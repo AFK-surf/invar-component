@@ -1,0 +1,333 @@
+///| An issue tracker's window (`SPEC.md` §2.5–§2.9): four tabs in a `MobileShell` (a count on the inbox, a dot on the
+///| projects) beside its new-issue circle, each tab's large title in a bar of its own over its page. My issues: filter
+///| chips, then the issues in groups by state (a `+` on each group's head, a state ring leading each row, a due date
+///| under those under way); its `⋯` menu opens a sheet to put the sidebar in order, the tab bar sinking under it and
+///| coming back as it starts down. A row pushes its issue over the whole window (iOS: a swipe from the left edge
+///| takes it back; Android: the system's Back). Search: a search field, recent searches while it is empty, the issues
+///| that match, or an empty state where none does. The system's Back closes, in turn, a confirmation, a menu, the
+///| sheet, a pushed issue, then goes to the first tab.
+
+import "headless_core"
+import "mobile_tokens"
+import "mobile_ui"
+import "nav"
+import "signals"
+import "ui"
+import "view"
+
+///| An issue: its key, title, state (`0` backlog to `3` done), priority (`0` urgent to `3` low), project, due date,
+///| parent and description.
+#derive(Eq)
+struct IssuesIssue {
+  id : String
+  title : String
+  status : Int
+  priority : Int
+  project : String
+  due : String
+  parent : String
+  about : String
+}
+
+///| The made-up issues of the pages.
+let issues_all : Array[IssuesIssue] = [
+  IssuesIssue::{
+    id: "ENG-142",
+    title: "Build a weekly progress chart for habits",
+    status: 2,
+    priority: 1,
+    project: "Mobile app",
+    due: "Due Friday",
+    parent: "ENG-120",
+    about: "Add a weekly view so people can see at a glance how steady they have been. Start with bars per day and keep the colours of each habit.",
+  },
+  IssuesIssue::{
+    id: "ENG-151",
+    title: "Reminders at a set time of day",
+    status: 2,
+    priority: 2,
+    project: "Mobile app",
+    due: "Due next week",
+    parent: "ENG-120",
+    about: "Let each habit carry its own reminder time and repeat days.",
+  },
+  IssuesIssue::{ id: "ENG-138", title: "Sync streaks across devices", status: 1, priority: 1, project: "Sync", due: "", parent: "ENG-101", about: "Streaks should match on every device a person signs in on." },
+  IssuesIssue::{ id: "ENG-160", title: "Dark mode for the home widget", status: 1, priority: 3, project: "Widgets", due: "", parent: "ENG-150", about: "The widget follows the system's appearance." },
+  IssuesIssue::{ id: "ENG-162", title: "Share a habit with a friend", status: 1, priority: 2, project: "Social", due: "", parent: "ENG-155", about: "Invite one friend to keep a habit together." },
+  IssuesIssue::{ id: "ENG-171", title: "Export history as a spreadsheet", status: 0, priority: 3, project: "Data", due: "", parent: "ENG-101", about: "One file with every check-in, a row per day." },
+  IssuesIssue::{ id: "ENG-175", title: "Calendar heat map", status: 0, priority: 3, project: "Mobile app", due: "", parent: "ENG-120", about: "A year of check-ins, a square per day." },
+]
+
+///| The issue with key `id` (a parent not in the list gets a page of its own words).
+fn issues_find(id : String) -> IssuesIssue {
+  for i in issues_all {
+    if i.id == id {
+      return i
+    }
+  }
+  IssuesIssue::{ id, title: "Habit insights for the new year", status: 1, priority: 2, project: "Mobile app", due: "", parent: "ENG-100", about: "The work that groups the charts and reminders of this quarter." }
+}
+
+///| The issues whose title holds `q` (any case).
+fn issues_matching(q : String) -> Array[IssuesIssue] {
+  let low = headless_core::ascii_lower(q)
+  let out : Array[IssuesIssue] = []
+  for i in issues_all {
+    if headless_core::ascii_lower(i.title).contains(low) {
+      out.push(i)
+    }
+  }
+  out
+}
+
+///| The window's tabs.
+fn issues_tabs() -> Array[mobile_ui::TabItem] {
+  [
+    mobile_ui::TabItem::new("My issues", icon="check-circle"),
+    mobile_ui::TabItem::new("Inbox", icon="inbox", badge=fn() { mobile_ui::Count("3") }),
+    mobile_ui::TabItem::new("Search", icon="search"),
+    mobile_ui::TabItem::new("Projects", icon="layers", badge=fn() { mobile_ui::Dot }),
+  ]
+}
+
+///| What the window holds: the tab on screen, the stack its issues are pushed on, the sheet and what covers the
+///| window, the sidebar's order, the search, and the menu, confirmation and toasts over it all.
+struct IssuesState {
+  tab : signals::Signal[Int]
+  nav : nav::NavController[String]
+  presence : mobile_ui::SheetPresence
+  sheet : mobile_ui::SheetHost
+  order : signals::Signal[Array[String]]
+  query : ui::Field
+  hosts : PagesHosts
+  pushes : signals::Ref[Int]
+}
+
+///|
+fn IssuesState::new() -> IssuesState {
+  IssuesState::{
+    tab: signals::signal(0),
+    nav: nav::NavController::new("root", ""),
+    presence: mobile_ui::SheetPresence::new(),
+    sheet: mobile_ui::SheetHost::new(),
+    order: signals::signal(["My issues", "Inbox", "Favorites", "Projects", "Views", "Teams"]),
+    query: ui::Field::new(),
+    hosts: PagesHosts::new(),
+    pushes: ui::ref_new(0),
+  }
+}
+
+///| The issue `id` pushed over the window.
+fn IssuesState::open(self : IssuesState, id : String) -> Unit {
+  self.pushes.v = self.pushes.v + 1
+  self.nav.push("issue-\{self.pushes.v}", id)
+}
+
+///| The sidebar's glyphs.
+fn issues_sidebar_icon(name : String) -> String {
+  match name {
+    "My issues" => "user"
+    "Inbox" => "inbox"
+    "Favorites" => "star"
+    "Projects" => "layers"
+    "Views" => "layout-grid"
+    _ => "users"
+  }
+}
+
+///| A row of an issue: its state ring, its title, and its due date under it where it has one; pressed, it is pushed.
+fn issues_row(col : view::View, i : IssuesIssue, st : IssuesState) -> Unit {
+  if i.due != "" {
+    let _ = mobile_ui::ListRow(col, title=fn() { i.title }, subtitle=fn() { i.due }, leading=fn(l) { pages_status_dot(l, i.status) }, on_press=fn() { st.open(i.id) })
+  } else {
+    let _ = mobile_ui::ListRow(col, title=fn() { i.title }, leading=fn(l) { pages_status_dot(l, i.status) }, on_press=fn() { st.open(i.id) })
+  }
+}
+
+///| The room a tab's page keeps at its top for its bar (the shell's column clears the status bar already).
+fn issues_bar_room(col : view::View) -> Double {
+  mobile_ui::nav_bar_room(col, mode=mobile_ui::TitleMode::Large) - mobile_tokens::safe_top(col)
+}
+
+///| My issues: the filter chips, then a group per state, a rule between groups.
+fn issues_mine(col : view::View, st : IssuesState) -> Unit {
+  let filter = signals::signal(0)
+  let _ = mobile_ui::ChipRow(col, label="Filters", children=fn(row) {
+    let _ = mobile_ui::Chip(row, label=fn() { "Assigned" }, selected=fn() { filter.get() == 0 }, on_press=fn() { filter.set(0) }, count=fn() { "7" })
+    let _ = mobile_ui::Chip(row, label=fn() { "Created" }, selected=fn() { filter.get() == 1 }, on_press=fn() { filter.set(1) }, count=fn() { "4" })
+    let _ = mobile_ui::Chip(row, label=fn() { "Subscribed" }, selected=fn() { filter.get() == 2 }, on_press=fn() { filter.set(2) }, count=fn() { "12" })
+    let _ = mobile_ui::Chip(row, label=fn() { "Display" }, selected=fn() { filter.get() == 3 }, on_press=fn() { filter.set(3) }, trailing_icon="sliders")
+  })
+  pages_space(col, fn() { mobile_tokens::sp_8 })
+  for g, state in [2, 1, 0] {
+    if g > 0 {
+      let _ = mobile_ui::GroupRule(col)
+    }
+    let name = detail_states[state]
+    let _ = mobile_ui::GroupHeader(col, title=fn() { name }, on_add=fn() { st.hosts.toast.show(mobile_ui::ToastKind::Note, "New issue in \{name}") })
+    for i in issues_all {
+      if i.status == state {
+        issues_row(col, i, st)
+      }
+    }
+  }
+}
+
+///| The inbox: what happened to the person's issues, newest first.
+fn issues_inbox(col : view::View, st : IssuesState) -> Unit {
+  for n in [
+    ("Sam Ortiz mentioned you", "Build a weekly progress chart for habits", "at-sign", "ENG-142"),
+    ("Ana Ruiz assigned you", "Sync streaks across devices", "user-plus", "ENG-138"),
+    ("Lin Park changed the due date", "Reminders at a set time of day", "calendar", "ENG-151"),
+    ("A pull request was merged", "Dark mode for the home widget", "git-pr", "ENG-160"),
+  ] {
+    let (what, title, icon, id) = n
+    let _ = mobile_ui::ListRow(col, title=fn() { what }, subtitle=fn() { title }, icon~, on_press=fn() { st.open(id) })
+  }
+}
+
+///| Search: the field, then recent searches while it is empty, else the issues matching it or an empty state.
+fn issues_search(col : view::View, st : IssuesState) -> Unit {
+  let _ = col.box(fn(f : view::View) -> Unit {
+    let _ = f.padding(view::Live::Is((mobile_tokens::chrome_x, 0.0, mobile_tokens::chrome_x, mobile_tokens::sp_8)))
+    let _ = mobile_ui::SearchField(f, field=st.query, placeholder="Search issues", label="Search issues")
+  })
+  let words = fn() { st.query.text().trim(" ").to_string() }
+  col.show(fn() { words() == "" }, fn(r : view::View) -> Unit {
+    let _ = mobile_ui::GroupHeader(r, title=fn() { "Recent" })
+    for q in ["chart", "reminders", "widget"] {
+      let _ = mobile_ui::ListRow(r, title=fn() { q }, icon="clock", on_press=fn() { st.query.set(q) })
+    }
+  }, at_once=true)
+  col.show(fn() { words() != "" && issues_matching(words()).length() > 0 }, fn(r : view::View) -> Unit {
+    r.each(fn() { issues_matching(words()) }, fn(i : IssuesIssue) -> String { i.id }, fn(row : view::View, i : signals::Signal[IssuesIssue]) -> Unit {
+      issues_row(row, signals::untracked(fn() { i.get() }), st)
+    }, at_once=true)
+  }, at_once=true)
+  col.show(fn() { words() != "" && issues_matching(words()).length() == 0 }, fn(r : view::View) -> Unit {
+    let _ = r.min_height(view::Live::Is(Some(360.0)))
+    let _ = mobile_ui::EmptyState(r, icon="search", title=fn() { "No results" }, message=fn() { "No issue matches “\{words()}”. Try fewer or other words." })
+  }, at_once=true)
+}
+
+///| Projects: each with how many issues are open in it.
+fn issues_projects(col : view::View) -> Unit {
+  for p in [("Mobile app", "12 open issues", "layers"), ("Sync", "4 open issues", "refresh"), ("Widgets", "3 open issues", "layout-grid"), ("Social", "6 open issues", "users"), ("Data", "2 open issues", "database")] {
+    let (name, open, icon) = p
+    let _ = mobile_ui::ListRow(col, title=fn() { name }, subtitle=fn() { open }, icon~)
+  }
+}
+
+///| The large title of tab `tab` over its page, folding as `sc` scrolls, its buttons at its end.
+fn issues_bar(layer : view::View, tab : Int, sc : PagesScroll, st : IssuesState) -> Unit {
+  let title = ["My issues", "Inbox", "Search", "Projects"][tab]
+  let scrolled = fn() { sc.scrolled() }
+  match tab {
+    0 => {
+      let more = pages_anchor()
+      let _ = mobile_ui::NavBar(layer, title=fn() { title }, mode=mobile_ui::TitleMode::Large, scrolled~, trailing=fn(tr) {
+        let _ = mobile_ui::IconGroup(tr, label="Issue list actions", children=fn(g) {
+          let _ = mobile_ui::IconButton(g, icon="edit", label="New issue", kind=mobile_ui::IconButtonKind::Plain, on_press=fn() {
+            st.hosts.toast.show(mobile_ui::ToastKind::Note, "New issue drafted")
+          })
+          more.v = Some(
+            mobile_ui::IconButton(g, icon="more-horizontal", label="More", kind=mobile_ui::IconButtonKind::Plain, on_press=fn() {
+              pages_menu_from(st.hosts.menu, more, [
+                mobile_ui::MenuItem::new("Customize", on_press=fn() { st.sheet.open() }, icon="sliders"),
+                mobile_ui::MenuItem::new("Group by state", on_press=fn() { () }, checked=true, header="Grouping"),
+                mobile_ui::MenuItem::new("Group by project", on_press=fn() { () }),
+                mobile_ui::MenuItem::new("Show sub-issues", on_press=fn() { () }, section=true, icon="git-branch"),
+              ])
+            }),
+          )
+        })
+      })
+    }
+    1 => {
+      let _ = mobile_ui::NavBar(layer, title=fn() { title }, mode=mobile_ui::TitleMode::Large, scrolled~, trailing=fn(tr) {
+        let _ = mobile_ui::IconButton(tr, icon="check", label="Mark all as read", on_press=fn() { st.hosts.toast.show(mobile_ui::ToastKind::Success, "All caught up") })
+      })
+    }
+    _ => {
+      let _ = mobile_ui::NavBar(layer, title=fn() { title }, mode=mobile_ui::TitleMode::Large, scrolled~)
+    }
+  }
+}
+
+///| The window of `st` over `parent`.
+fn issues_window(parent : view::View, st : IssuesState) -> Unit {
+  let _ = parent.box(fn(root : view::View) -> Unit {
+    pages_screen(root)
+    let scrolls = [PagesScroll::new(), PagesScroll::new(), PagesScroll::new(), PagesScroll::new()]
+    let _ = mobile_ui::NavStack(root, nav=st.nav, root=fn(home : view::View) -> Unit {
+      let _ = home.ground(view::Live::By(fn() { mobile_tokens::theme(home).canvas }))
+      let _ = mobile_ui::MobileShell(
+        home,
+        tabs=issues_tabs(),
+        selected=fn() { st.tab.get() },
+        on_select=fn(i) { st.tab.set(i) },
+        presence=st.presence,
+        action=("compose", "New issue", fn() { st.hosts.toast.show(mobile_ui::ToastKind::Note, "New issue drafted") }),
+        page=fn(col : view::View, tab : Int) -> Unit {
+          scrolls[tab].find(col)
+          pages_space(col, fn() { issues_bar_room(col) })
+          match tab {
+            0 => issues_mine(col, st)
+            1 => issues_inbox(col, st)
+            2 => issues_search(col, st)
+            _ => issues_projects(col)
+          }
+        },
+      )
+      // (each tab's bar over its page, out of its scroll)
+      let _ = home.box(fn(layer : view::View) -> Unit {
+        let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+        for i = 0; i < 4; i = i + 1 {
+          let tab = i
+          layer.show(fn() { st.tab.get() == tab }, fn(b : view::View) -> Unit {
+            let _ = b.over(view::Live::Is(true)).points(view::Live::Is(false))
+            issues_bar(b, tab, scrolls[tab], st)
+          }, at_once=true)
+        }
+      })
+    }, page=fn(v : view::View, id : String) -> Unit {
+      detail_page(v, id, st.hosts, fn() { let _ = st.nav.pop() }, fn(other) { st.open(other) })
+    })
+    let _ = mobile_ui::Sheet(
+      root,
+      host=st.sheet,
+      presence=st.presence,
+      head=fn(hd) {
+        let _ = mobile_ui::SheetHead(hd, title=fn() { "Customize" }, on_close=fn() { st.sheet.close() }, confirm=("Done", fn() { st.sheet.close() }))
+      },
+      content=fn(c) {
+        // (the sheet's body stands 16 in already; its groups are laid 16 in from what holds them again)
+        let _ = c.box(fn(w : view::View) -> Unit {
+          let _ = w.margin(view::Live::Is((-mobile_tokens::sp_16, 0.0, -mobile_tokens::sp_16, 0.0))).gap(view::Live::Is(mobile_tokens::sp_16))
+          let _ = mobile_ui::ReorderList(
+            w,
+            items=fn() { st.order.get() },
+            icon=issues_sidebar_icon,
+            badge=fn(name) { if name == "Inbox" { "3" } else { "" } },
+            on_move=fn(from, to) { st.order.set(mobile_ui::reorder_moved(st.order.untracked(), from, to)) },
+            label="Sidebar",
+          )
+          let _ = w.box(fn(e : view::View) -> Unit {
+            let _ = e.padding(view::Live::Is((mobile_tokens::sp_16, 0.0, mobile_tokens::sp_16, 0.0)))
+            let _ = mobile_ui::InlineEmpty(e, text=fn() { "No hidden items" })
+          })
+        })
+      },
+    )
+    pages_overlays(root, st.hosts)
+  })
+}
+
+///| The issue tracker's window, a whole screen: its tabs, the issues they push and the sheet that customizes them.
+#render_thread
+pub fn IssuesApp(parent : view::View) -> view::View {
+  parent.box(fn(root : view::View) -> Unit {
+    let _ = root.fill()
+    issues_window(root, IssuesState::new())
+  })
+}

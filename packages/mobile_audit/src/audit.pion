@@ -1,0 +1,176 @@
+///| Gates every mobile screen of ours passes in its tests: what a native phone screen never is (a scroll in a scroll,
+///| glass, a target a finger misses, words too small to read, words crowding a corner), a screen at rest that still
+///| draws, and motion said on a host that draws only the frames asked for that never moves.
+
+import "halt"
+import "mobile_tokens"
+import "ui"
+import "view"
+
+///| The least a finger presses: `44pt` on iOS, `48dp` on Android, across both ways.
+pub fn min_target(android : Bool) -> Double {
+  if android { 48.0 } else { 44.0 }
+}
+
+///| The roles a finger presses.
+let pressed_roles : Array[view::Role] = [
+  view::Role::Button,
+  view::Role::Switch,
+  view::Role::Tab,
+  view::Role::Radio,
+  view::Role::Checkbox,
+  view::Role::MenuItem,
+  view::Role::Link,
+]
+
+///| What breaks a native phone screen in the frame drawn last, each said.
+pub fn mobile_native_faults(t : ui::Tester, allow_glass~ : Bool = false, android~ : Bool = false) -> Array[String] {
+  let out : Array[String] = []
+  let drawn = t.drawn()
+  // (1) no scroll that scrolls up and down inside another that does
+  match ui::view_tree() {
+    Some(tree) => {
+      let scrollers : Array[(view::NodeId, Double, Double, Double, Double)] = []
+      for d in drawn {
+        if tree.is_scroller(d.id) && d.w > 0.0 && d.h > 0.0 {
+          scrollers.push((d.id, d.x, d.y, d.w, d.h))
+        }
+      }
+      let vertical = fn(s : (view::NodeId, Double, Double, Double, Double)) -> Bool {
+        for d in drawn {
+          if tree.is_scroll_held(d.id) && tree.holds(s.0, d.id) && d.w > s.3 + 1.0 {
+            return false
+          }
+        }
+        true
+      }
+      for outer in scrollers {
+        for inner in scrollers {
+          if outer.0 != inner.0 && tree.holds(outer.0, inner.0) && vertical(outer) && vertical(inner) {
+            out.push("nested vertical scroll: a scroller at (\{inner.1}, \{inner.2}) \{inner.3}×\{inner.4} scrolls inside another at (\{outer.1}, \{outer.2})")
+          }
+        }
+      }
+    }
+    None => ()
+  }
+  // (2) no glass
+  if !allow_glass {
+    let glass = t.drawn_glass()
+    if glass.length() > 0 {
+      out.push("glass drawn: \{glass.length()} glass surface(s); a mobile screen of ours is solid paper")
+    }
+  }
+  // (3) every target a finger reaches
+  for role in pressed_roles {
+    for n in t.all(role) {
+      if n.hidden || n.disabled {
+        continue
+      }
+      let (x, y, w, h) = n.rect
+      if w <= 0.0 || h <= 0.0 {
+        continue
+      }
+      let least = min_target(android)
+      if w < least - 0.01 || h < least - 0.01 {
+        out.push("small target: \{role.to_string()} \"\{n.label}\" at (\{x}, \{y}) is \{w}×\{h}, under \{least}pt")
+      }
+    }
+  }
+  // (4) nothing read under 12pt
+  for d in drawn {
+    if d.words.length() > 0 && d.alpha > 0.01 && d.words_look.size < mobile_tokens::t_min - 0.01 {
+      out.push("small words: \"\{d.words}\" at \{d.words_look.size}pt, under \{mobile_tokens::t_min}pt")
+    }
+  }
+  // (5) words and square pieces clear of a rounded container's corners, and every scroller bounded
+  for f in t.corner_clearance_faults() {
+    out.push("corner: " + f)
+  }
+  for f in t.scroll_faults() {
+    out.push("scroll: " + f)
+  }
+  // (6) an icon, mark or switch beside a block of several lines sits on the middle of its first line
+  for f in t.first_line_faults() {
+    out.push("first line: " + f)
+  }
+  out
+}
+
+///| Fails the test with every fault `mobile_native_faults` finds, under `label`.
+pub fn assert_mobile_native(t : ui::Tester, label~ : String = "", allow_glass~ : Bool = false, android~ : Bool = false) -> Unit {
+  let faults = mobile_native_faults(t, allow_glass=allow_glass, android=android)
+  if faults.length() > 0 {
+    let mut s = "mobile_native \{label}: \{faults.length()} fault(s)"
+    for f in faults {
+      s = s + "\n  " + f
+    }
+    halt::saying(s, loc="mobile_audit/audit.pion")
+  }
+}
+
+///| How many frames a host that draws only those asked for draws over the next `ms` (each display frame walked by
+///| `Tester::frame_as_host`), recording them as the host gets them.
+pub fn host_frames_over(t : ui::Tester, ms : Double) -> Int {
+  t.record_host()
+  let mut drew = 0
+  let end = t.time() + ms
+  while t.time() < end {
+    if t.frame_as_host() {
+      drew = drew + 1
+    }
+  }
+  let _ = t.host_frames()
+  drew
+}
+
+///| A screen at rest draws nothing: over `ms` of display frames as a host walks them, at most `most` drawn (`0`: none),
+///| and nothing asks for a frame at the end.
+pub fn assert_idle_quiet(t : ui::Tester, ms~ : Double = 1000.0, most~ : Int = 0, label~ : String = "") -> Unit {
+  let drew = host_frames_over(t, ms)
+  if drew > most {
+    halt::saying("idle \{label}: \{drew} frame(s) drawn over \{ms}ms at rest, at most \{most}", loc="mobile_audit/audit.pion")
+  }
+}
+
+///| What a state change moves, seen as a host that draws only the frames asked for sees it: `act` (a press, a signal
+///| set), then the display's frames walked for `ms`, `probe` read after each frame drawn. Holds that at least
+///| `min_frames` were drawn, that `probe` took at least three values on its way (it moved, not jumped) and that it ended
+///| at least `min_travel` from where it began. The values seen, oldest first.
+pub fn assert_host_driven_motion(
+  t : ui::Tester,
+  act~ : () -> Unit,
+  probe~ : () -> Double,
+  ms~ : Double = 500.0,
+  min_frames~ : Int = 5,
+  min_travel~ : Double = 1.0,
+  label~ : String = "",
+) -> Array[Double] {
+  t.record_host()
+  let before = probe()
+  act()
+  let seen : Array[Double] = [before]
+  let mut drew = 0
+  let end = t.time() + ms
+  while t.time() < end {
+    if t.frame_as_host() {
+      drew = drew + 1
+      seen.push(probe())
+    }
+  }
+  let _ = t.host_frames()
+  let mut distinct = 1
+  for i = 1; i < seen.length(); i = i + 1 {
+    if (seen[i] - seen[i - 1]).abs() > 0.01 {
+      distinct = distinct + 1
+    }
+  }
+  let after = seen[seen.length() - 1]
+  if drew < min_frames || distinct < 3 || (after - before).abs() < min_travel {
+    halt::saying(
+      "motion \{label}: \{drew} frame(s) drawn as a host draws them, \{distinct} distinct value(s), from \{before} to \{after} (at least \{min_frames} frames, 3 values and \{min_travel} of travel wanted)",
+      loc="mobile_audit/audit.pion",
+    )
+  }
+  seen
+}

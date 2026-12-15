@@ -1,0 +1,167 @@
+///| The phone's window (`SPEC.md` §2.5, §1.5, §3): each tab's page on a scroll of its own, kept as it was while another
+///| shows (switched at once, never sliding: back on it, it is where it was left), the canvas easing in over the foot
+///| under the floating tab bar, and the system's Back answered: what a page pushed first, then the first tab (Android).
+///| A sheet presented over the window sinks the tab bar `10pt` and fades it on the sheet's spring, never unmounting it.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "ui_context"
+import "view"
+
+///| How many sheets cover the window: a sheet counts itself in as it is presented and out the moment it starts down
+///| (`Sheet(presence=...)` does both), so the tab bar comes back with the scrim as the last one leaves.
+pub struct SheetPresence {
+  covering : signals::Signal[Int]
+}
+
+///|
+pub fn SheetPresence::new() -> SheetPresence {
+  SheetPresence::{ covering: signals::signal(0) }
+}
+
+///| A sheet presented (`by` 1), or starting down (`-1`).
+pub fn SheetPresence::count(self : SheetPresence, by : Int) -> Unit {
+  let n = self.covering.untracked() + by
+  self.covering.set(if n < 0 { 0 } else { n })
+}
+
+///| Whether a sheet covers the window and is not on its way out (followed).
+pub fn SheetPresence::covers(self : SheetPresence) -> Bool {
+  self.covering.get() > 0
+}
+
+///| What a tab's own pages tell its shell: how to take a pushed page back (`true` where there was one to take).
+struct ShellSlot {
+  pops : Array[() -> Bool]
+}
+
+///|
+let shell_slot_ctx : ui_context::Context[Option[ShellSlot]] = ui_context::Context::new(fn() { None })
+
+///| How far the canvas under the tab bar fades in above its top.
+let shell_fade : Double = 24.0
+
+///| What a stack of pages in a tab of a `MobileShell` (anything under `v`) says to take its pushed page back: `pop`
+///| gives `true` where it took one. A press on the tab on screen asks it before taking the page to its top; it is
+///| forgotten as `v` goes. Outside a shell, nothing.
+pub fn shell_takes_reselect(v : view::View, pop : () -> Bool) -> Unit {
+  match shell_slot_ctx.untracked(v) {
+    Some(slot) => {
+      slot.pops.push(pop)
+      let _ = v.owns(fn() {
+        let mut at = -1
+        for i, p in slot.pops {
+          if physical_equal(p, pop) {
+            at = i
+          }
+        }
+        if at >= 0 {
+          let _ = slot.pops.remove(at)
+        }
+      })
+    }
+    None => ()
+  }
+}
+
+///| The room a page keeps under its last row: past the tab bar and the canvas's fade over it.
+pub fn shell_page_tail(v : view::View) -> Double {
+  mobile_tokens::foot_of(v) + mobile_tokens::tab_h + shell_fade
+}
+
+///| The scroll `sc` taken to its top over `m_snap` from where it is drawn (at once with motion reduced), each step put
+///| at the frame's moment.
+fn shell_scroll_home(v : view::View, sc : view::Scroll) -> Unit {
+  let from = sc.drawn_now()
+  if from <= 0.5 {
+    return
+  }
+  if signals::untracked(ui::reduced_motion) {
+    sc.put(0.0)
+    return
+  }
+  let way = motion::NodeWay::new(from)
+  way.go(v, 0.0, mobile_tokens::m_snap)
+  let step : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  step.v = Some(fn() {
+    let t = v.cause_at()
+    sc.put(way.value_at(t))
+    if way.goes_at(t) {
+      match step.v {
+        Some(f) => { let _ = v.at_moment(t + 1000.0 / 120.0, f) }
+        None => ()
+      }
+    }
+  })
+  match step.v {
+    Some(f) => f()
+    None => ()
+  }
+}
+
+///| The window: `tabs` in a `TabBar` (with `action`, its circle) at the foot, tab `i`'s page built by `page` once,
+///| into a column on a scroll of its own that clears the status bar at its top and the tab bar at its foot, kept with
+///| where it was scrolled while another tab shows. A press on the tab on screen takes back what its pages pushed
+///| (`shell_takes_reselect`), else scrolls its page to its top. While `presence` covers the window the tab bar sinks
+///| and fades on `m_present`. On Android the system's Back on a tab past the first goes to the first (what a page
+///| pushed takes it before).
+#render_thread
+pub fn MobileShell(
+  parent : view::View,
+  tabs~ : Array[TabItem],
+  selected~ : () -> Int,
+  on_select~ : (Int) -> Unit,
+  page~ : (view::View, Int) -> Unit,
+  presence~ : SheetPresence,
+  action? : (String, String, () -> Unit),
+) -> view::View {
+  parent.box(fn(root : view::View) -> Unit {
+    let _ = root.fill().ground(view::Live::By(fn() { mobile_tokens::theme(root).canvas }))
+    // (the system's Back on a tab past the first: the first tab; under every page, so what a page pushed takes it first)
+    if mobile_tokens::platform_now(root) == mobile_tokens::MobilePlatform::Android {
+      root.show(fn() { selected() != 0 }, fn(bk : view::View) -> Unit {
+        let _ = bk.over(view::Live::Is(true)).points(view::Live::Is(false)).takes_back(fn() { on_select(0) })
+      }, at_once=true)
+    }
+    let slots : Array[ShellSlot] = []
+    let scrolls : Array[view::Scroll] = []
+    for _t in tabs {
+      slots.push(ShellSlot::{ pops: [] })
+      scrolls.push(view::Scroll::new())
+    }
+    let _ = root.box(fn(pages : view::View) -> Unit {
+      let _ = pages.over(view::Live::Is(true))
+      pages.switch_kept(selected, fn(tv : view::View, tab : Int) -> Unit {
+        let _ = tv.fill()
+        if tab < 0 || tab >= slots.length() {
+          return
+        }
+        shell_slot_ctx.provide_is(tv, Some(slots[tab]))
+        let _ = ui::scroll_box(tv, fn(col : view::View) -> Unit {
+          let _ = col.padding(view::Live::By(fn() { (0.0, mobile_tokens::safe_top(col), 0.0, shell_page_tail(col)) }))
+          page(col, tab)
+        }, scroll=scrolls[tab])
+      }, keeps=true)
+    })
+    let reselect = fn(i : Int) -> Unit {
+      if i < 0 || i >= slots.length() {
+        return
+      }
+      let pops = slots[i].pops
+      for k = pops.length() - 1; k >= 0; k = k - 1 {
+        if (pops[k])() {
+          return
+        }
+      }
+      shell_scroll_home(root, scrolls[i])
+    }
+    let _ = EasingEdge(root, top=false, height=0.0, fade=shell_fade, reach=shell_page_tail)
+    let _ = root.box(fn(foot : view::View) -> Unit {
+      let _ = foot.over(view::Live::Is(true)).points(view::Live::Is(false))
+      let way = mobile_tokens::way_on(foot, fn() { presence.covers() }, spec=mobile_tokens::m_present)
+      let _ = TabBar(foot, items=tabs, selected~, on_select~, on_reselect=reselect, action?=action, hidden=fn() { way.shown(foot) })
+    })
+  })
+}

@@ -1,0 +1,249 @@
+///| The tab bar (`SPEC.md` §2.5): a floating capsule of glyphs `56pt` tall at the screen's foot and, beside it, an
+///| action circle of its own.
+///|
+///| The capsule stands `28pt` in from the screen's left and `foot_of` above its foot, its tabs sharing its width alike,
+///| each a `24pt` Medium glyph (no words drawn: each tab says its name). One pill grey capsule `48pt` tall stands `4pt`
+///| in under the chosen tab and slides on `m_move` as another is chosen, each glyph's ink following how near it is
+///| drawn. A finger put down on the pill drags it one to one; one put down on another tab presses that tab however far
+///| it slips. A press on the tab on screen is a reselect. A tab may carry a badge: an accent dot, or a count.
+
+import "headless"
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| What a tab's glyph carries at its top-right: nothing, an accent dot, or a count (`"3"`, `"99+"`).
+#derive(Eq)
+pub enum Badge {
+  NoBadge
+  Dot
+  Count(String)
+}
+
+///| One tab: its name (what a screen reader says), its glyph and its badge (followed).
+pub struct TabItem {
+  pub label : String
+  pub icon : String
+  pub badge : () -> Badge
+}
+
+///|
+pub fn TabItem::new(label : String, icon~ : String, badge~ : () -> Badge = fn() { NoBadge }) -> TabItem {
+  TabItem::{ label, icon, badge }
+}
+
+///| The pill's inset from the capsule's edge, and its height (`56 − 2 × 4`).
+let tabbar_inset : Double = 4.0
+
+///|
+let tabbar_pill_h : Double = 48.0
+
+///| A tab's glyph, and the action circle's.
+let tabbar_glyph : Double = 24.0
+
+///| How far a badge's dot (or count) reaches past the glyph's top-right corner, the dot's diameter, the ring round it.
+let tabbar_badge_out : Double = 2.0
+
+///|
+let tabbar_dot : Double = 8.0
+
+///|
+let tabbar_ring : Double = 2.0
+
+///| A count's height (its least width too) and its sides.
+let tabbar_count_h : Double = 16.0
+
+///|
+let tabbar_count_pad : Double = 5.0
+
+///| How far the bar sinks as `hidden` reaches `1`.
+let tabbar_sink : Double = 10.0
+
+///| How far a finger slips on the pill before it drags it (a press under it until then).
+let tabbar_slop : Double = 6.0
+
+///|
+fn tabbar_clamp(x : Double, lo : Double, hi : Double) -> Double {
+  if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+///| The badge over a `24pt` glyph box `g`, ringed in what is under it (`ground`, followed).
+fn tabbar_badge(g : view::View, badge : () -> Badge, ground : () -> Int64) -> Unit {
+  // (the dot's edge `2pt` past the glyph's top and right; a count grows rightwards from where the dot starts, its
+  // middle at the dot's)
+  let dot_left = tabbar_glyph + tabbar_badge_out - tabbar_dot
+  let dot_mid = tabbar_dot / 2.0 - tabbar_badge_out
+  let ring_left = dot_left - tabbar_ring
+  let tall = fn() { if badge() is Count(_) { tabbar_count_h } else { tabbar_dot } }
+  let _ = g.box(fn(ring : view::View) -> Unit {
+    let _ = ring
+    .over(view::Live::Is(true))
+    .over_at(view::Live::By(fn() { (Some(ring_left), Some(dot_mid - tall() / 2.0 - tabbar_ring), None, None) }))
+    .points(view::Live::Is(false))
+    .padding(view::Live::Is((tabbar_ring, tabbar_ring, tabbar_ring, tabbar_ring)))
+    .radius(view::Live::By(fn() { tall() / 2.0 + tabbar_ring }))
+    .ground(view::Live::By(ground))
+    .alpha(view::Live::By(fn() { if badge() == NoBadge { 0.0 } else { 1.0 } }))
+    ring.show(fn() { badge() == Dot }, fn(dot : view::View) -> Unit {
+      let _ = dot
+      .fixed(tabbar_dot, tabbar_dot)
+      .radius(view::Live::Is(tabbar_dot / 2.0))
+      .ground(view::Live::By(fn() { mobile_tokens::theme(dot).accent }))
+    }, at_once=true)
+    ring.show(fn() { badge() is Count(_) }, fn(pill : view::View) -> Unit {
+      let _ = pill
+      .min_width(view::Live::Is(Some(tabbar_count_h)))
+      .min_height(view::Live::Is(Some(tabbar_count_h)))
+      .padding(view::Live::Is((tabbar_count_pad, 0.0, tabbar_count_pad, 0.0)))
+      .radius(view::Live::Is(tabbar_count_h / 2.0))
+      .ground(view::Live::By(fn() { mobile_tokens::theme(pill).accent }))
+      .center()
+      let _ = Label(pill, text=fn() { match badge() { Count(s) => s; _ => "" } }, style=mobile_tokens::TextStyle::Caption1, weight=600, ink=Ink::OnAccent, tabular=true)
+    }, at_once=true)
+  })
+}
+
+///| The floating tab bar over `parent`'s foot: `items` sharing a `56pt` capsule `28pt` in from the screen's left and
+///| `foot_of` above its foot, and `action` (`(icon, label, on_press)`) a `56pt` circle `8pt` right of it and `28pt` in
+///| from the right (without one, the capsule reaches `28pt` from the right). The chosen tab (`selected`) stands on the
+///| pill, which slides on `m_move`; a press on another tab gives it to `on_select` (a selection tick with it), a press
+///| on the chosen one to `on_reselect`. `hidden` (`0` to `1`, followed) sinks the bar `10pt` and fades it out, its
+///| presses off from half way: a sheet's scrim coming over it. It is laid over `parent` whole and takes no press but
+///| its own.
+#render_thread
+pub fn TabBar(
+  parent : view::View,
+  items~ : Array[TabItem],
+  selected~ : () -> Int,
+  on_select~ : (Int) -> Unit,
+  on_reselect? : (Int) -> Unit,
+  action? : (String, String, () -> Unit),
+  hidden~ : () -> Double = fn() { 0.0 },
+) -> view::View {
+  let n = items.length()
+  let count = if n > 0 { n.to_double() } else { 1.0 }
+  let last = if n > 0 { (n - 1).to_double() } else { 0.0 }
+  let choose = fn(i : Int) -> Unit {
+    if i != signals::untracked(selected) {
+      mobile_tokens::haptic_select()
+      on_select(i)
+    }
+  }
+  parent.box(fn(lane : view::View) -> Unit {
+    let _ = lane
+    .over(view::Live::Is(true))
+    .points(view::Live::Is(false))
+    .lies_along(view::Live::Is(view::Lies::End))
+    .padding(view::Live::By(fn() { (mobile_tokens::foot_x, 0.0, mobile_tokens::foot_x, mobile_tokens::foot_of(lane)) }))
+    let _ = lane.box(fn(bar : view::View) -> Unit {
+      let _ = bar
+      .row(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .height(view::Live::Is(Some(mobile_tokens::tab_h)))
+      .gap(view::Live::Is(mobile_tokens::sp_8))
+      .offset(view::Live::By(fn() { (0.0, hidden() * tabbar_sink) }))
+      .group_alpha(view::Live::By(fn() { 1.0 - hidden() }))
+      .presses(view::Live::By(fn() { hidden() < 0.5 }))
+      .hides(view::Live::By(fn() { hidden() >= 0.5 }))
+      let _ = bar.box(fn(cap : view::View) -> Unit {
+        let _ = gives_way(cap)
+        .height(view::Live::Is(Some(mobile_tokens::tab_h)))
+        .radius(view::Live::Is(mobile_tokens::r_capsule(mobile_tokens::tab_h)))
+        .padding(view::Live::Is((tabbar_inset, 0.0, tabbar_inset, 0.0)))
+        let _ = floating_look(cap)
+        let _ = headless::radio_group(cap, fn() { "Tabs" }, selected, choose, kind=headless::GroupKind::Tab, fn(row : view::View, rg : headless::RadioGroup[Int]) -> Unit {
+          let _ = row.row(view::Live::Is(true)).fill().lines_up(view::Live::Is(Some(view::Along::Middle)))
+          let at = motion::NodeWay::new(signals::untracked(selected).to_double())
+          // (from where the pill is drawn, as fast as it goes then or as `speed` says: a finger's, let go)
+          let slide = fn(to : Double, speed : Option[Double]) -> Unit {
+            match speed {
+              Some(v) => at.go(row, to, mobile_tokens::m_move, velocity=v, marks_turn=true)
+              None => at.go(row, to, mobile_tokens::m_move, marks_turn=true)
+            }
+          }
+          row.reacts(selected, at_start=false, fn(i : Int) { if at.target() != i.to_double() { slide(i.to_double(), None) } })
+          // (the pill, under the glyphs: a layer over the row moved a tab's width per tab, never laid out again for it)
+          let _ = row.box(fn(layer : view::View) -> Unit {
+            let _ = layer
+            .over(view::Live::Is(true))
+            .points(view::Live::Is(false))
+            .row(view::Live::Is(true))
+            .lines_up(view::Live::Is(Some(view::Along::Middle)))
+            let _ = mobile_tokens::moved_by_way(layer, at, fn(w : Double, _h : Double, t : Double) -> (Double, Double) { (at.value_at(t) * w / count, 0.0) })
+            let _ = layer.box(fn(pill : view::View) -> Unit {
+              let _ = pill
+              .width_share(view::Live::Is(1.0 / count))
+              .height(view::Live::Is(Some(tabbar_pill_h)))
+              .radius(view::Live::Is(mobile_tokens::concentric(mobile_tokens::r_capsule(mobile_tokens::tab_h), tabbar_inset)))
+              .ground(view::Live::By(fn() { mobile_tokens::theme(pill).pill }))
+            })
+          })
+          // (only a finger put down on the pill drags it: where it took hold, where the pill stood then, a tab's width)
+          let held = ui::ref_new((0.0, 0.0, 1.0))
+          let tab_w = fn() { let w = row.laid_size().0 / count; if w > 0.0 { w } else { 1.0 } }
+          let _ = row
+          .claims(fn(dx : Double, dy : Double) -> Bool { dx.abs() > tabbar_slop && dx.abs() > dy.abs() }, from=fn(x : Double, _y : Double) -> Bool {
+            let pos = at.value_at(row.cause_at())
+            let w = tab_w()
+            x >= pos * w && x < (pos + 1.0) * w
+          })
+          .on_drag(whole=true, fn(d : view::Drag) -> Unit {
+            match d.kind {
+              view::DragIs::Down => {
+                let pos = at.value_at(row.cause_at())
+                at.put(pos)
+                held.v = (d.wx, pos, tab_w())
+              }
+              view::DragIs::Moved => at.put(tabbar_clamp(held.v.1 + (d.wx - held.v.0) / held.v.2, 0.0, last))
+              view::DragIs::Up => {
+                let pos = tabbar_clamp(held.v.1 + (d.wx - held.v.0) / held.v.2, 0.0, last)
+                let to = tabbar_clamp((pos + 0.5).floor(), 0.0, last)
+                // (the finger's speed, points a ms, in tabs a second)
+                slide(to, Some(d.vx() * 1000.0 / held.v.2))
+                choose(to.to_int())
+              }
+              view::DragIs::Off => slide(signals::untracked(selected).to_double(), None)
+            }
+          })
+          for i, item in items {
+            let idx = i
+            let t = rg.item(row, fn() { idx }, fn() { item.label }, fn(t : view::View, _it : headless::RadioItem) -> Unit {
+              mobile_tokens::press_feel(t)
+              let _ = gives_way(t).height(view::Live::Is(Some(mobile_tokens::tab_h))).center()
+              let lit = fn() { segment_lit(at.shown(t), idx) }
+              let _ = t.box(fn(g : view::View) -> Unit {
+                let _ = g.fixed(tabbar_glyph, tabbar_glyph).points(view::Live::Is(false))
+                let _ = Glyph(g, name=item.icon, size=tabbar_glyph, weight=.Medium, ink_by=fn() {
+                  mobile_tokens::theme(g).ink
+                })
+                tabbar_badge(g, item.badge, fn() {
+                  let th = mobile_tokens::theme(g)
+                  mobile_tokens::lerp_color(th.floating, th.pill, lit())
+                })
+              })
+            })
+            // (the item's own press chooses only another tab: a press on the chosen one is a reselect)
+            let _ = t.on_press(fn() {
+              if signals::untracked(selected) != idx {
+                choose(idx)
+              } else {
+                match on_reselect {
+                  Some(f) => f(idx)
+                  None => ()
+                }
+              }
+            })
+          }
+        })
+      })
+      match action {
+        Some((icon, label, on_press)) => {
+          let _ = IconButton(bar, icon~, label~, on_press~, size=mobile_tokens::tab_h, glyph=tabbar_glyph)
+        }
+        None => ()
+      }
+    })
+  })
+}

@@ -1,0 +1,274 @@
+///| A grey group whose rows a finger puts in another order (`SPEC.md` §2.7), as a sheet that customises a sidebar
+///| holds one: each row `52pt`, a `≡` grip at its end.
+///|
+///| Only the grip takes a drag, and it takes it the moment the finger goes down: the row lifts (`1.02`, the `overlay`
+///| shadow) and follows the finger one to one, the others making way on `m_move` from wherever they are drawn, so the
+///| finger can turn back mid-way without a jump. Held between two places, the lifted row never sits on another's
+///| words: the rows on the side it leans towards close up a little each (the lean shared among them, so no two rows
+///| overlap by more than the room above and below their words), and the place it would land is the one of the two
+///| beside it that leaves the least to share. Let go, the row springs into its place, a selection tick says it
+///| landed, and `on_move(from, to)` is told. Every row stands at its place by a way of its own (never laid out again
+///| for a move), so a new order said while rows are still on their way takes them on from where they are.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| The grip's three bars: `20pt` wide, `4/3pt` thick, `14/3pt` apart (the reference's, measured at `3×`).
+let list_reorder_grip_w : Double = 20.0
+
+///|
+let list_reorder_grip_bar : Double = 4.0 / 3.0
+
+///|
+let list_reorder_grip_pitch : Double = 14.0 / 3.0
+
+///| From the grip's right edge to the well's: as from the well's left edge to a glyph.
+let list_reorder_grip_end : Double = 20.0
+
+///| A lifted row's size, and its corners as it lifts (its ground is the well's, whole: what it passes over is hidden,
+///| never seen through it).
+let list_reorder_lift_scale : Double = 1.02
+
+///|
+let list_reorder_lift_radius : Double = 12.0
+
+///| Where `key` stands in `order` (`-1`: nowhere).
+fn list_reorder_place_of(order : Array[String], key : String) -> Int {
+  for i, k in order {
+    if k == key {
+      return i
+    }
+  }
+  -1
+}
+
+///| `order` with what stands at `from` moved to `to`.
+pub fn reorder_moved(order : Array[String], from : Int, to : Int) -> Array[String] {
+  let out = order.copy()
+  if from < 0 || from >= out.length() || to < 0 || to >= out.length() || from == to {
+    return out
+  }
+  let k = out.remove(from)
+  out.insert(to, k)
+  out
+}
+
+///| Where a row stands while another is held: `c` its place among the rows not held, `at` where the held row would
+///| land, `pos` where the held row is drawn (in rows), `last` the last place. Its place (`c`, or `c + 1` past the gap)
+///| plus its share of the held row's lean: leaning `d = pos − at` towards the `k` rows on one side, the nearest gives
+///| way `d·(k−1)/k`, the next `d·(k−2)/k` and so on, the farthest none, so every meeting overlaps `d/k`.
+pub fn reorder_making_way(c : Int, at : Int, pos : Double, last : Int) -> Double {
+  let place = if c < at { c } else { c + 1 }
+  let d = pos - at.to_double()
+  let share = if d > 0.0 && c >= at {
+    let k = (last - at).to_double()
+    let i = (c - at + 1).to_double()
+    if k > 0.0 { d * (k - i) / k } else { 0.0 }
+  } else if d < 0.0 && c < at {
+    let k = at.to_double()
+    let i = (at - c).to_double()
+    if k > 0.0 { d * (k - i) / k } else { 0.0 }
+  } else {
+    0.0
+  }
+  place.to_double() + share
+}
+
+///| How much each meeting overlaps (in rows) if the row held at `pos` would land at `at`: its lean shared among the
+///| rows on that side (none there to share it: as good as never).
+fn list_reorder_crowding(at : Int, pos : Double, last : Int) -> Double {
+  let d = pos - at.to_double()
+  let k = if d > 0.0 { last - at } else { at }
+  if d == 0.0 {
+    0.0
+  } else if k <= 0 {
+    1.0e9
+  } else {
+    (if d > 0.0 { d } else { -d }) / k.to_double()
+  }
+}
+
+///| Where the row held at `pos` would land: of the two places beside it, the one leaving the less to share, staying at
+///| `now` unless the other is clearly better (no flicker at the turn).
+pub fn reorder_landing(pos : Double, now : Int, last : Int) -> Int {
+  let lo = pos.floor().to_int()
+  let hi = if lo + 1 > last { last } else { lo + 1 }
+  let (a, b) = (list_reorder_crowding(lo, pos, last), list_reorder_crowding(hi, pos, last))
+  let best = if a <= b { lo } else { hi }
+  if (now == lo || now == hi) && list_reorder_crowding(now, pos, last) <= list_reorder_crowding(best, pos, last) + 0.02 {
+    now
+  } else {
+    best
+  }
+}
+
+///|
+fn list_reorder_max_of(a : Double, b : Double) -> Double {
+  if a > b { a } else { b }
+}
+
+///|
+fn list_reorder_clamp(x : Double, lo : Double, hi : Double) -> Double {
+  if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+///| The `≡` grip: three bars in `ink3`.
+fn list_reorder_grip_bars(parent : view::View) -> Unit {
+  let _ = parent.box(fn(g : view::View) -> Unit {
+    let _ = g.width(view::Live::Is(Some(list_reorder_grip_w))).shrink(view::Live::Is(0.0)).gap(view::Live::Is(list_reorder_grip_pitch - list_reorder_grip_bar)).points(view::Live::Is(false))
+    for _ in 0..<3 {
+      let _ = g.box(fn(b : view::View) -> Unit {
+        let _ = b
+        .height(view::Live::Is(Some(list_reorder_grip_bar)))
+        .radius(view::Live::Is(list_reorder_grip_bar / 2.0))
+        .ground(view::Live::By(fn() { mobile_tokens::theme(b).ink3 }))
+      })
+    }
+  })
+}
+
+///| A grey group of rows to put in order: `items` by their titles (each title one row, its key), `icon` a row's glyph
+///| and `badge` its count (`""`: none), by title. Dropping a row tells `on_move(from, to)`; the list shows the new order
+///| at once and keeps to `items` as it changes.
+#render_thread
+pub fn ReorderList(
+  parent : view::View,
+  items~ : () -> Array[String],
+  icon? : (String) -> String,
+  badge? : (String) -> String,
+  on_move~ : (Int, Int) -> Unit,
+  label~ : String,
+) -> view::View {
+  parent.box(fn(w : view::View) -> Unit {
+    list_well_look(w)
+    said_group(w, label)
+    let rh = mobile_tokens::well_row_h
+    // (the order shown: `items`, or a drop's ahead of it; the row held, where it was taken from, where it would land)
+    let order = signals::signal(signals::untracked(items))
+    w.reacts(items, fn(now : Array[String]) -> Unit { order.set(now) }, at_start=false)
+    let held : signals::Signal[Option[String]] = signals::signal(None)
+    let from = ui::ref_new(0)
+    let at = signals::signal(0)
+    let pos = signals::signal(0.0)
+    let _ = w.height(view::Live::By(fn() { Some(order.get().length().to_double() * rh) }))
+    let slot_of = fn(key : String) -> Double {
+      let j = list_reorder_place_of(order.get(), key)
+      match held.get() {
+        Some(k) if k != key => {
+          let c = if j > from.v { j - 1 } else { j }
+          reorder_making_way(c, at.get(), pos.get(), order.get().length() - 1)
+        }
+        _ => j.to_double()
+      }
+    }
+    w.each(fn() { order.get() }, fn(k : String) -> String { k }, at_once=true, fn(row : view::View, item : signals::Signal[String]) -> Unit {
+      let key = item.untracked()
+      let way = motion::NodeWay::new(signals::untracked(fn() { slot_of(key) }))
+      row.reacts(fn() { slot_of(key) }, at_start=false, fn(s : Double) -> Unit {
+        if held.untracked() != Some(key) && way.target() != s {
+          way.go(row, s, mobile_tokens::m_move, marks_turn=true)
+        }
+      })
+      let lifted = fn() { held.get() == Some(key) }
+      let lift = mobile_tokens::way_on(row, lifted, spec=mobile_tokens::m_press)
+      let _ = row
+      .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
+      .height(view::Live::Is(Some(rh)))
+      .drawn_over_in(w, view::Live::By(fn() { lifted() || lift.shown(row) > 0.001 }))
+      .scale(view::Live::By(fn() { 1.0 + (list_reorder_lift_scale - 1.0) * lift.shown(row) }))
+      .corners(view::Live::By(fn() {
+        // (the well's corners where it stands at an end of the well, a lifted card's all round)
+        let p = way.shown(row)
+        let last = (order.get().length() - 1).to_double()
+        let lifting = list_reorder_lift_radius * lift.shown(row)
+        let top = list_reorder_max_of(mobile_tokens::r_l * list_reorder_clamp(1.0 - p, 0.0, 1.0), lifting)
+        let bottom = list_reorder_max_of(mobile_tokens::r_l * list_reorder_clamp(1.0 - (last - p), 0.0, 1.0), lifting)
+        Some((top, top, bottom, bottom))
+      }))
+      .ground(view::Live::By(fn() { mobile_tokens::theme(row).well }))
+      .shadow(view::Live::By(fn() {
+        let s = mobile_tokens::theme(row).shadow_overlay
+        (s.blur, s.dy, mobile_tokens::with_alpha(s.ink, lift.shown(row)))
+      }))
+      let _ = mobile_tokens::moved_by_way(row, way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (0.0, way.value_at(t) * rh) })
+      // (the rule over every row but the first, gone while it is lifted)
+      let _ = row.box(fn(l : view::View) -> Unit {
+        let _ = l
+        .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
+        .height(view::Live::By(fn() { Some(1.0 / l.pixel_scale()) }))
+        .points(view::Live::Is(false))
+        .ground(view::Live::By(fn() {
+          let first = way.target() < 0.5 && !lifted()
+          mobile_tokens::with_alpha(mobile_tokens::theme(l).sheet, if first { 0.0 } else { 1.0 - lift.shown(l) })
+        }))
+      })
+      let hit = hit_of(row)
+      list_well_row_frame(row, fn() { item.get() }, match icon { Some(f) => Some(f(key)); None => None }, list_reorder_grip_end - (hit - list_reorder_grip_w) / 2.0)
+      match badge {
+        Some(f) => list_count_badge(row, fn() { f(item.get()) })
+        None => ()
+      }
+      // (the grip: the only place a drag starts, taken the moment the finger goes down)
+      let start = ui::ref_new((0.0, 0.0))
+      let _ = row.box(fn(g : view::View) -> Unit {
+        let _ = g
+        .width(view::Live::Is(Some(hit)))
+        .height(view::Live::Is(Some(hit)))
+        .shrink(view::Live::Is(0.0))
+        .margin(view::Live::Is((mobile_tokens::sp_12 - (hit - list_reorder_grip_w) / 2.0, 0.0, 0.0, 0.0)))
+        .center()
+        .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label="Reorder " + item.get())) }))
+        .on_drag(whole=true, fn(d : view::Drag) -> Unit {
+          let last = (order.untracked().length() - 1).to_double()
+          match d.kind {
+            view::DragIs::Down =>
+            if held.untracked() is None {
+              let i = list_reorder_place_of(order.untracked(), key)
+              let here = way.value_at(row.cause_at())
+              way.put(here)
+              start.v = (here, d.wy)
+              from.v = i
+              at.set(i)
+              pos.set(i.to_double())
+              held.set(Some(key))
+            }
+            view::DragIs::Moved =>
+            if held.untracked() == Some(key) {
+              let p = list_reorder_clamp(start.v.0 + (d.wy - start.v.1) / rh, 0.0, last)
+              way.put(p)
+              let to = reorder_landing(p, at.untracked(), last.to_int())
+              signals::batch(fn() {
+                pos.set(p)
+                if to != at.untracked() {
+                  at.set(to)
+                }
+              })
+            }
+            view::DragIs::Up =>
+            if held.untracked() == Some(key) {
+              let (f, to) = (from.v, at.untracked())
+              way.go(row, to.to_double(), mobile_tokens::m_move, marks_turn=true)
+              if to != f {
+                order.set(reorder_moved(order.untracked(), f, to))
+              }
+              held.set(None)
+              mobile_tokens::haptic_select()
+              if to != f {
+                on_move(f, to)
+              }
+            }
+            view::DragIs::Off =>
+            if held.untracked() == Some(key) {
+              way.go(row, from.v.to_double(), mobile_tokens::m_move, marks_turn=true)
+              held.set(None)
+            }
+          }
+        })
+        list_reorder_grip_bars(g)
+      })
+    })
+  })
+}
