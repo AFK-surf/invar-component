@@ -89,6 +89,23 @@ GLOBAL_MUT_RE = re.compile(r"\b(?:Ref\s*\[|ref_new\s*\(|signals::signal\s*\()")
 TEST_HOOK_NAME_RE = re.compile(
     r"(?:_(?:test|probe|spy|mock|debug_count|measured)\b|^reset_.*_count\b)"
 )
+WINDOW_SIZE_RE = re.compile(r"\.window_[wh]\s*\(")
+# Explicit allowlist of non-overlay files permitted to read raw window dimensions.
+# Every overlay (Sheet, ShareSheet, DateSheet, Dialog, Alert, ColorPicker, Menu,
+# Popover, EditMenu, ImageViewer, Toast, FAB, Toolbar) must use `base_overlay_room`
+# / `base_overlay_size` so embedded phone frames inside wide windows stay bounded.
+WINDOW_SIZE_WHITELIST = {
+    "base.pion",
+    "page_inset.pion",
+    "nav_stack.pion",
+    "list.pion",
+    "list_reorder.pion",
+    "m_section.pion",
+    "m_media_strip.pion",
+    "media_picker_field.pion",
+    "composer.pion",
+    "swipe_tabs.pion",
+}
 
 
 def parse_manifest_deps(toml_path):
@@ -286,12 +303,28 @@ def check_test_isolation(root):
     return faults
 
 
+def check_window_size_usage(root):
+    faults = []
+    for name, rel, path in cl.sources("packages/mobile_ui/src", root=root):
+        if name in WINDOW_SIZE_WHITELIST:
+            continue
+        with open(path, encoding="utf-8") as f:
+            stripped = cl.strip_pion_source(f.read())
+        for m in WINDOW_SIZE_RE.finditer(stripped):
+            lineno = stripped[: m.start()].count("\n") + 1
+            faults.append(
+                f"[OVERLAY_WINDOW_SIZE] {rel}:{lineno}: direct `{m.group(0).strip()}` call outside WINDOW_SIZE_WHITELIST (use `base_overlay_room` / `base_overlay_size`)"
+            )
+    return faults
+
+
 def check_arch(root=cl.ROOT):
     faults = []
     faults.extend(check_package_deps(root))
     faults.extend(check_foundation_tokens(root))
     faults.extend(check_atom_ui_calls(root))
     faults.extend(check_test_isolation(root))
+    faults.extend(check_window_size_usage(root))
     for f in faults:
         print("check_arch: " + f)
     if faults:

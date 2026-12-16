@@ -484,6 +484,50 @@ def test_compiler_nonzero_exit_fails_gate():
         )
 
 
+def test_window_size_whitelist_gate():
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/sheet.pion"] = (
+            'import "view"\n'
+            "pub fn BadSheet(s : view::View) -> Double { s.window_h() }\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "OVERLAY_WINDOW_SIZE" in out and "sheet.pion" in out, (
+            f"expected non-whitelisted .window_h() to fail:\n{out}"
+        )
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/dialog.pion"] = (
+            'import "view"\n'
+            "pub fn BadDialog(col : view::View) -> Double { col.window_w() }\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "OVERLAY_WINDOW_SIZE" in out and "dialog.pion" in out, (
+            f"expected non-whitelisted .window_w() to fail:\n{out}"
+        )
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/base.pion"] = (
+            'import "mobile_tokens"\n'
+            'import "view"\n'
+            "pub fn base_rule(v : view::View) -> Double { let _ = mobile_tokens::rule_w\n v.window_w() + v.window_h() }\n"
+        )
+        files["packages/mobile_ui/src/popover.pion"] = (
+            '// comment mentioning s.window_w() and s.window_h()\n'
+            'pub fn SafePopover() -> String { "literal .window_w()" }\n'
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected whitelisted base.pion + comments/strings to pass:\n{out}"
+
+
 def main():
     tests = [
         ("clean baseline (layers + arch)", test_clean_baseline),
@@ -495,6 +539,7 @@ def main():
         ("package reverse import/manifest (prod vs test) & pure logic RED", test_package_reverse_imports_and_pure_logic),
         ("playground strict registry.py (generic ctor, stale, no --partial, skip)", test_playground_strict_gate),
         ("gates.sh compiler non-zero exit with ok=true JSON RED, exit 0 GREEN", test_compiler_nonzero_exit_fails_gate),
+        ("window_w()/window_h() overlay whitelist gate RED/GREEN", test_window_size_whitelist_gate),
     ]
     print("selftest_gates: running counterexample suite")
     for name, fn in tests:
