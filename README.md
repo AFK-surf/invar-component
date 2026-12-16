@@ -184,3 +184,7 @@ A scenario's own height is in its JSON (`h`; `page_settings_scroll` is 560pt), t
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+`mobile_ui` carries a subset of the Barlow font (its figures and an amount's signs, SemiBold and Bold) for large figures
+(`AmountDisplay`, `NumberPad`): Copyright 2017 The Barlow Project Authors, under the SIL Open Font License 1.1, see
+[packages/mobile_ui/fonts/OFL-Barlow.txt](packages/mobile_ui/fonts/OFL-Barlow.txt).
