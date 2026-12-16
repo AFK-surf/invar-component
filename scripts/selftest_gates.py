@@ -528,6 +528,47 @@ def test_window_size_whitelist_gate():
         assert rc == 0, f"expected whitelisted base.pion + comments/strings to pass:\n{out}"
 
 
+def test_design_ladder_gates():
+    red = {
+        "TOKEN_LITERAL_SPACING": ("packages/mobile_tokens/src/widget.pion", "pub let widget_gap : Double = 10.0\n"),
+        "GLYPH_LADDER": ("packages/mobile_tokens/src/widget.pion", "pub let widget_glyph : Double = 18.0\n"),
+        "RADIUS_LADDER": ("packages/mobile_tokens/src/widget.pion", "pub let widget_r : Double = 16.0\n"),
+        "UI_LOCAL_VALUE": ("packages/mobile_ui/src/widget.pion", "let widget_pad : Double = 14.0\n"),
+        "ROUND_TIER": (
+            "packages/mobile_ui/src/widget.pion",
+            "pub fn W(v : view::View) -> Unit { let _ = IconButton(v, icon=\"x\", label=\"X\", on_press=fn() { () }, size=36.0, glyph=18.0) }\n",
+        ),
+        "WEIGHT_LITERAL": ("packages/mobile_ui/src/widget.pion", "pub fn W(v : view::View) -> Unit { let _ = Label(v, text=fn() { \"a\" }, weight=500) }\n"),
+    }
+    for code, (path, body) in red.items():
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            files = base_fixture()
+            files[path] = body
+            write_tree(root, files)
+            rc, out = run_arch(root)
+            assert rc == 1 and code in out, f"expected {code} RED:\n{out}"
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_tokens/src/widget.pion"] = (
+            "pub let widget_gap : Double = sp_8\n"
+            "pub let widget_glyph : Double = g_20\n"
+            "pub let widget_r : Double = concentric(r_l, sp_8)\n"
+            "pub let widget_h : Double = 120.0\n"
+            "pub let priority_bar_gap : Double = 2.5\n"
+        )
+        files["packages/mobile_ui/src/widget.pion"] = (
+            "let widget_pi : Double = 3.141592653589793\n"
+            "// let widget_pad : Double = 14.0 in a comment, weight=500 too\n"
+            "pub fn W(v : view::View) -> Unit { let _ = IconButton(v, icon=\"x\", label=\"X\", on_press=fn() { () }, tier=RoundTier::Compact) }\n"
+            "pub fn T(v : view::View) -> Unit { let _ = IconButton(v, icon=\"x\", label=\"X\", on_press=fn() { () }, size=mobile_tokens::tab_h, glyph=mobile_tokens::g_24) }\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected ladder-named tokens, a tier, an exempt tab and a mark GREEN:\n{out}"
+
+
 def main():
     tests = [
         ("clean baseline (layers + arch)", test_clean_baseline),
@@ -540,6 +581,7 @@ def main():
         ("playground strict registry.py (generic ctor, stale, no --partial, skip)", test_playground_strict_gate),
         ("gates.sh compiler non-zero exit with ok=true JSON RED, exit 0 GREEN", test_compiler_nonzero_exit_fails_gate),
         ("window_w()/window_h() overlay whitelist gate RED/GREEN", test_window_size_whitelist_gate),
+        ("design ladders: spacing/glyph/radius literal, ui local measure, round tier, weight literal RED/GREEN", test_design_ladder_gates),
     ]
     print("selftest_gates: running counterexample suite")
     for name, fn in tests:

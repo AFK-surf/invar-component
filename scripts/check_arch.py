@@ -8,6 +8,9 @@ Enforces zero-tolerance rules (no baseline waiver file):
   2. Shared foundation files (`text.pion`, `base.pion`) forbidden from reading component/business token files.
   3. Atoms (`a_*.pion`, `base.pion`, `text.pion`) forbidden from calling higher-layer `mobile_ui` functions or
      generic constructors (e.g. `pub fn SnapCarousel[T : Eq](`).
+  5. Design ladders: component tokens say spacing, glyphs and corners by their ladder step (`TOKEN_LITERAL_SPACING`,
+     `GLYPH_LADDER`, `RADIUS_LADDER`), `mobile_ui` keeps no local measure (`UI_LOCAL_VALUE`), a round button is one of
+     two tiers (`ROUND_TIER`), words are set in named weights (`WEIGHT_LITERAL`).
   4. Production/test isolation: zero module-level mutable `Ref`/`Signal` state (including multiline bindings) or
      undocumented test-only hooks in non-test `.pion` files.
 
@@ -321,6 +324,131 @@ def check_window_size_usage(root):
     return faults
 
 
+# --- Design-system ladders (one ladder per kind of measure; README "Design rules") ----------------------------------
+# A component's token file names what it measures; a spacing, a glyph or a corner is said by its ladder step's name
+# (`sp_*`, `g_*`, `r_*`, `round_*`, `cap_*`, `btn_*`) or worked out from them, never written as a number. What a mark
+# draws inside itself (a chart's stroke, a priority mark's ticks, an optical nudge) is no step of a ladder: it is named
+# here, one by one.
+CORE_LADDER_FILES = {"metrics.pion", "type.pion", "theme.pion", "a_surface.pion", "platform.pion", "motion.pion", "a_pressable.pion"}
+LADDER_GAP_RE = re.compile(r"gap|pad|inset|_x$|_y$|side|edge|between|above|below|_in$|top|drop|_under|_end$|_start$|room|_out$|_step")
+LADDER_GAP_NOT_RE = re.compile(r"share|scale|ring_pad|_w$|height|sigma|ref_w|soft|rise|pull|hold|_ms$|speed|least|most|min|max|thumb$|tile$|_h$|_d$|repeat|quicken|drop_to")
+LADDER_GLYPH_RE = re.compile(r"glyph|_icon$|icon$|_tick$|_eye$|star$|star_small$|^acc_(chevron|updown|external|check|plus|danger|clear)$|token_x$")
+LADDER_GLYPH_NOT_RE = re.compile(r"gap|pad|_w$|_d$|room")
+LADDER_RADIUS_RE = re.compile(r"_r$|radius")
+LADDER_RADIUS_NOT_RE = re.compile(r"dot_r|mark_dot")
+TOKEN_LITERAL_RE = re.compile(r"^pub\s+let\s+([a-z_0-9]+)\s*:\s*Double\s*=\s*(-?[0-9]+(?:\.[0-9]+)?)\s*$", re.M)
+MARK_TOKENS = {
+    # a badge's words in its 16pt corner capsule; a dialog's hero mark (as wide as the compact disc)
+    "badge_corner_pad", "dialog_icon",
+    # a priority mark's ticks and bars
+    "priority_bar_gap", "priority_bar_r", "priority_inset", "priority_urgent_r", "priority_bang_gap", "priority_dash_gap",
+    # swatches, rings and stacked cards: a ring's own gap
+    "color_well_gap", "color_swatch_gap", "story_ring_gap", "send_later_edge", "inspector_tool_in",
+    # a plain section head's optical drop toward its rows; a swipe's step; the mood pad's drawn field
+    "section_drop", "md_editor_swipe_step", "mood_pad_inset_x", "mood_pad_inset_y",
+    "mood_dot_axis_r", "mood_dot_center_r", "mood_dot_max_r",
+    # a chart's bars and swatches
+    "share_chart_bar_r", "share_chart_bar_inner_r", "share_chart_swatch_r",
+    # the icon button's badge dot, nudged onto the glyph's corner
+    "icon_button_badge_in",
+}
+
+
+def check_token_ladders(root):
+    faults = []
+    for name, rel, path in cl.sources("packages/mobile_tokens/src", root=root):
+        if name in CORE_LADDER_FILES:
+            continue
+        with open(path, encoding="utf-8") as f:
+            stripped = cl.strip_pion_source(f.read())
+        for m in TOKEN_LITERAL_RE.finditer(stripped):
+            sym, value = m.group(1), m.group(2)
+            if sym in MARK_TOKENS:
+                continue
+            kind = None
+            if LADDER_GLYPH_RE.search(sym) and not LADDER_GLYPH_NOT_RE.search(sym):
+                kind = "GLYPH_LADDER", "a `g_*` step or `round_*_glyph`"
+            elif LADDER_RADIUS_RE.search(sym) and not LADDER_RADIUS_NOT_RE.search(sym):
+                kind = "RADIUS_LADDER", "an `r_*` step or `concentric(...)`"
+            elif LADDER_GAP_RE.search(sym) and not LADDER_GAP_NOT_RE.search(sym):
+                kind = "TOKEN_LITERAL_SPACING", "an `sp_*` step or a measure worked out from the ladder"
+            if kind:
+                lineno = stripped[: m.start()].count("\n") + 1
+                faults.append(f"[{kind[0]}] {rel}:{lineno}: `{sym}` written as `{value}`; say it as {kind[1]}")
+    return faults
+
+
+# `mobile_ui` takes its values from tokens: no local measure written as a number (a circle's constant aside, and the
+# icon set's own drawing grid in `text.pion`).
+UI_LOCAL_VALUE_RE = re.compile(r"^(?:pub\s+)?let\s+([a-z_0-9]+)\s*:\s*Double\s*=\s*-?[0-9][0-9.]*\s*$", re.M)
+UI_LOCAL_VALUE_OK = re.compile(r"(^|_)(pi|tau)$")
+UI_LOCAL_VALUE_FILES_OK = {"text.pion"}
+
+
+def check_ui_local_values(root):
+    faults = []
+    for name, rel, path in cl.sources("packages/mobile_ui/src", root=root):
+        if name in UI_LOCAL_VALUE_FILES_OK:
+            continue
+        with open(path, encoding="utf-8") as f:
+            stripped = cl.strip_pion_source(f.read())
+        for m in UI_LOCAL_VALUE_RE.finditer(stripped):
+            if UI_LOCAL_VALUE_OK.search(m.group(1)):
+                continue
+            lineno = stripped[: m.start()].count("\n") + 1
+            faults.append(f"[UI_LOCAL_VALUE] {rel}:{lineno}: `{m.group(1)}` is a measure written in `mobile_ui`; put it in `mobile_tokens`")
+    return faults
+
+
+# A round button is one of two sizes (`IconButton(tier=...)`): `size=` / `glyph=` only for the main actions and tabs
+# that stand apart (a FAB, a toolbar's main disc, a tab, the remove badge on a picture).
+# (the composer card's floating `+` stands as tall as the one-line card beside it, `composer_h`: the card's main action)
+ROUND_TIER_SIZE_OK = {"mobile_tokens::tab_h", "mobile_tokens::toolbar_primary_d", "mobile_tokens::remove_badge_d", "mobile_tokens::fab_d", "mobile_tokens::addon_add_d"}
+ICON_BUTTON_CALL_RE = re.compile(r"\bIconButton\(")
+
+
+def check_round_tiers(root):
+    faults = []
+    for rel_dir in ("packages/mobile_ui/src", "packages/mobile_pages/src"):
+        for name, rel, path in cl.sources(rel_dir, root=root):
+            with open(path, encoding="utf-8") as f:
+                text = cl.strip_pion_source(f.read(), keep_strings=True)
+            for m in ICON_BUTTON_CALL_RE.finditer(text):
+                i, depth = m.end(), 1
+                while depth and i < len(text):
+                    depth += {"(": 1, ")": -1}.get(text[i], 0)
+                    i += 1
+                call = text[m.end(): i - 1]
+                if "parent : view::View" in call:
+                    continue
+                size = re.search(r"\bsize=([^,\n)]+)", call)
+                glyph = re.search(r"\bglyph=([^,\n)]+)", call)
+                if (size and size.group(1).strip() not in ROUND_TIER_SIZE_OK) or (glyph and not size):
+                    lineno = text[: m.start()].count("\n") + 1
+                    faults.append(f"[ROUND_TIER] {rel}:{lineno}: a round button sized by hand; use `tier=RoundTier::Regular|Compact`")
+    return faults
+
+
+# Words are set in a named weight (`w_*`, a role's), never a number.
+WEIGHT_LITERAL_RE = re.compile(r"(?<![\w.])[4-7]00(?![\w.])")
+
+
+def check_weight_literals(root):
+    faults = []
+    for rel_dir in ("packages/mobile_ui/src", "packages/mobile_pages/src", "packages/mobile_tokens/src"):
+        for name, rel, path in cl.sources(rel_dir, root=root):
+            if name == "type.pion":
+                continue
+            with open(path, encoding="utf-8") as f:
+                stripped = cl.strip_pion_source(f.read())
+            for lineno, line in enumerate(stripped.split("\n"), 1):
+                if "weight" not in line or "=>" in line:
+                    continue
+                if WEIGHT_LITERAL_RE.search(line):
+                    faults.append(f"[WEIGHT_LITERAL] {rel}:{lineno}: a weight written as a number; use `mobile_tokens::w_*`")
+    return faults
+
+
 def check_arch(root=cl.ROOT):
     faults = []
     faults.extend(check_package_deps(root))
@@ -328,6 +456,10 @@ def check_arch(root=cl.ROOT):
     faults.extend(check_atom_ui_calls(root))
     faults.extend(check_test_isolation(root))
     faults.extend(check_window_size_usage(root))
+    faults.extend(check_token_ladders(root))
+    faults.extend(check_ui_local_values(root))
+    faults.extend(check_round_tiers(root))
+    faults.extend(check_weight_literals(root))
     for f in faults:
         print("check_arch: " + f)
     if faults:
