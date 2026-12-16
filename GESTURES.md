@@ -78,6 +78,8 @@ round it's.
 | Down an index, section by section, a tick each (the first chosen on the down) | `IndexBar` |
 | Across a pager of tabs' pages, one to one, a rubber band past the ends | `SwipeTabs` |
 
+A press on a stacked menu's first row, or on what shows of a card behind, takes back the cards in front (`StackedMenu`); a press on a question card's answer answers it and goes on (`QuestionCard`, never modal: the conversation over it takes presses). Back and `Escape` take back a stacked menu's front card, dock an open `DockWindow`, step a `MorphTray` back and close a `QuestionCard`.
+
 A promotion (`PromoStage`, `GuideStep`, `Walkthrough`, `FeaturePromo`) adds no gesture of its own: it is read and
 scrolled; what its stage's card holds keeps its own (a switch, a row), and its one commit is a `Button` on its foot.
 
@@ -99,6 +101,7 @@ a pager's `decel_fast` (0.99). Past a speed, a flick commits whatever the distan
 | Across a pager, to the next card | `SnapCarousel`, `DateSheet` (months), `SwipeTabs` (pages) |
 | From the left edge, back from a detail to its list (folded) | `SplitView` (its `NavStack`) |
 | Down a photograph at `1×`, closed (past 18% of the screen or flicked; else back with its speed) | `ImageViewer` |
+| A docking window by its head (docked or open) or its body from its top, one to one, rubber-banded past the window and the docked head; let go, docked or opened (where it would land or where flicked) | `DockWindow` |
 | Down a list past its top, a refresh (let go past `refresh_pull`; held open while it runs) | `PullToRefresh` |
 
 ## Pinch
