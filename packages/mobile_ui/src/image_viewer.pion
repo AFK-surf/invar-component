@@ -70,7 +70,19 @@ pub fn ImageViewerHost::holds(self : ImageViewerHost, thumb : view::View) -> Boo
 pub fn ImageViewerHost::close(self : ImageViewerHost) -> Unit {
   match self.steer.v {
     Some(go) if self.open.untracked() => go()
-    _ => self.open.set(false)
+    _ => self.let_go()
+  }
+}
+
+///| Closed with no viewer to close it (none made, or it went): nothing held of a thumbnail any more, so the thumbnail
+///| is drawn again and the next `open` opens.
+fn ImageViewerHost::let_go(self : ImageViewerHost) -> Unit {
+  self.from.v = None
+  if self.lifted.untracked() is Some(_) {
+    self.lifted.set(None)
+  }
+  if self.open.untracked() {
+    self.open.set(false)
   }
 }
 
@@ -287,13 +299,20 @@ pub fn ImageViewer(
         }
         guard thumb_now() is Some(th) else { return false }
         let at = s.cause_at()
-        // (all it is drawn by now folded into the flight: its pan, pull and zoom, and the ground as faded)
+        // (all it is drawn by now folded into the flight: its pan, pull and zoom, and the ground as faded; each as fast
+        // as it goes now (the finger's speed added to what it holds), taken a millisecond on)
         let room_h = room().1
-        let pull = py.value_at(at)
-        let k = zoom.value_at(at) * (1.0 - image_viewer_pull_shrink(pull, room_h)) * fs.value_at(at)
-        let ox = tx.value_at(at) + px.value_at(at) + fx.value_at(at)
-        let oy = ty.value_at(at) + py.value_at(at) + fy.value_at(at)
-        let g = shown.value_at(at) * (1.0 - image_viewer_pull_share(pull, room_h))
+        let drawn_at = fn(t : Double) -> (Double, Double, Double, Double) {
+          let e = t - at
+          let pull = py.value_at(t) + vy / 1000.0 * e
+          let k = zoom.value_at(t) * (1.0 - image_viewer_pull_shrink(pull, room_h)) * fs.value_at(t)
+          let ox = tx.value_at(t) + px.value_at(t) + vx / 1000.0 * e + fx.value_at(t)
+          let oy = ty.value_at(t) + pull + fy.value_at(t)
+          (ox, oy, k, shown.value_at(t) * (1.0 - image_viewer_pull_share(pull, room_h)))
+        }
+        let (ox, oy, k, g) = drawn_at(at)
+        let (ox1, oy1, k1, g1) = drawn_at(at + 1.0)
+        let (vox, voy, vk, vg) = ((ox1 - ox) * 1000.0, (oy1 - oy) * 1000.0, (k1 - k) * 1000.0, (g1 - g) * 1000.0)
         for w in [zoom, fs] {
           w.put(1.0)
         }
@@ -306,11 +325,11 @@ pub fn ImageViewer(
         shown.put(g)
         let (to_x, to_y, to_k) = flight_of(th)
         homing.v = true
-        mobile_tokens::go_way(fx, s, to_x, mobile_tokens::m_viewer_fly_pt, reach=1.0, tint=0.0, velocity=vx)
-        mobile_tokens::go_way(fy, s, to_y, mobile_tokens::m_viewer_fly_pt, reach=1.0, tint=0.0, velocity=vy)
-        mobile_tokens::go_way(fs, s, to_k, mobile_tokens::m_viewer_fly, reach=signals::untracked(fitted).1, tint=0.0)
+        mobile_tokens::go_way(fx, s, to_x, mobile_tokens::m_viewer_fly_pt, reach=1.0, tint=0.0, velocity=vox)
+        mobile_tokens::go_way(fy, s, to_y, mobile_tokens::m_viewer_fly_pt, reach=1.0, tint=0.0, velocity=voy)
+        mobile_tokens::go_way(fs, s, to_k, mobile_tokens::m_viewer_fly, reach=signals::untracked(fitted).1, tint=0.0, velocity=vk)
         mobile_tokens::go_way(fc, s, 0.0, mobile_tokens::m_viewer_fly, reach=signals::untracked(fitted).1, tint=0.0)
-        mobile_tokens::go_way(shown, s, 0.0, mobile_tokens::m_present, tint=1.0)
+        mobile_tokens::go_way(shown, s, 0.0, mobile_tokens::m_present, tint=1.0, velocity=vg)
         match pending.v {
           Some(stop) => stop()
           None => ()
@@ -395,6 +414,9 @@ pub fn ImageViewer(
           }
           None => ()
         }
+        // (taken down before it had gone (the viewer itself unmade on its way home, or up): what it held of the host let
+        // go, the thumbnail drawn again and the host ready to open anew)
+        host.let_go()
       })
       let active = fn() { host.open.get() && !closing.get() }
       let _ = base_overlay_modal(s.over(view::Live::Is(true)), active, on_dismiss=fade_out)
@@ -671,6 +693,49 @@ fn image_viewer_hand(
     }
     unfly(at)
   }
+  // (one finger at (`x`, `y`) past the slop from where it went down: taken, a pan (zoomed) or a pull (at `1×`, down,
+  // or any way where it was caught on its way home), else nothing more. One to one from the point it passed the slop
+  // at, so nothing jumps there and every point of the way past it counts, however few moves the host told on the way)
+  let claim = fn(x : Double, y : Double) -> Bool {
+    let dx = x - sx.v
+    let dy = y - sy.v
+    let slop = ui::touch_slop()
+    let dist = (dx * dx + dy * dy).sqrt()
+    if dist <= slop {
+      return false
+    }
+    sx.v = sx.v + dx / dist * slop
+    sy.v = sy.v + dy / dist * slop
+    tap_at.v = -1.0e9
+    if zoomed() {
+      bx.v = signals::untracked(fn() { tx.target() })
+      by.v = signals::untracked(fn() { ty.target() })
+      hand.v = ImageViewerHand::ViewerPan
+    } else if free() || dy.abs() > dx.abs() {
+      bx.v = signals::untracked(fn() { px.target() })
+      by.v = signals::untracked(fn() { py.target() })
+      hand.v = ImageViewerHand::ViewerPull
+    } else {
+      hand.v = ImageViewerHand::ViewerSpent
+    }
+    true
+  }
+  // (a pan or pull taken: where the finger is at (`x`, `y`) in a stage `w` by `h`, one to one, a pan past its edges by
+  // a rubber band)
+  let follow = fn(x : Double, y : Double, w : Double, h : Double) {
+    match hand.v {
+      ViewerPan => {
+        let k = signals::untracked(fn() { zoom.target() })
+        tx.put(motion::rubber_band_clamped(bx.v + x - sx.v, -bound_x(k), bound_x(k), w, coeff=mobile_tokens::rubber_band))
+        ty.put(motion::rubber_band_clamped(by.v + y - sy.v, -bound_y(k), bound_y(k), h, coeff=mobile_tokens::rubber_band))
+      }
+      ViewerPull => {
+        px.put(bx.v + x - sx.v)
+        py.put(by.v + y - sy.v)
+      }
+      _ => ()
+    }
+  }
   fn(d : view::Drag) -> Unit {
     // (the stage covers the window: its size the window's, as it is now)
     room_w.v = signals::untracked(fn() { stage.window_w() })
@@ -712,37 +777,8 @@ fn image_viewer_hand(
         xs[i] = d.x
         ys[i] = d.y
         match hand.v {
-          ViewerPending => {
-            let dx = d.x - sx.v
-            let dy = d.y - sy.v
-            let slop = ui::touch_slop()
-            if dx * dx + dy * dy > slop * slop {
-              // (taken past the slop: from here on, one to one)
-              sx.v = d.x
-              sy.v = d.y
-              tap_at.v = -1.0e9
-              if zoomed() {
-                bx.v = signals::untracked(fn() { tx.target() })
-                by.v = signals::untracked(fn() { ty.target() })
-                hand.v = ImageViewerHand::ViewerPan
-              } else if free() || dy.abs() > dx.abs() {
-                bx.v = signals::untracked(fn() { px.target() })
-                by.v = signals::untracked(fn() { py.target() })
-                hand.v = ImageViewerHand::ViewerPull
-              } else {
-                hand.v = ImageViewerHand::ViewerSpent
-              }
-            }
-          }
-          ViewerPan => {
-            let k = signals::untracked(fn() { zoom.target() })
-            tx.put(motion::rubber_band_clamped(bx.v + d.x - sx.v, -bound_x(k), bound_x(k), w, coeff=mobile_tokens::rubber_band))
-            ty.put(motion::rubber_band_clamped(by.v + d.y - sy.v, -bound_y(k), bound_y(k), h, coeff=mobile_tokens::rubber_band))
-          }
-          ViewerPull => {
-            px.put(bx.v + d.x - sx.v)
-            py.put(by.v + d.y - sy.v)
-          }
+          ViewerPending => if claim(d.x, d.y) { follow(d.x, d.y, w, h) }
+          ViewerPan | ViewerPull => follow(d.x, d.y, w, h)
           ViewerPinch => pinch_move()
           _ => ()
         }
@@ -766,6 +802,14 @@ fn image_viewer_hand(
             hand.v = ImageViewerHand::ViewerSpent
           }
           return
+        }
+        // (where it lifted settled first: a finger that went past the slop with no move told on the way (the host's
+        // moves run together) is taken there, and a pan or pull goes to where it lifted)
+        if !off && hand.v == ImageViewerHand::ViewerPending {
+          let _ = claim(d.x, d.y)
+        }
+        if !off {
+          follow(d.x, d.y, w, h)
         }
         let was = hand.v
         hand.v = ImageViewerHand::ViewerIdle
