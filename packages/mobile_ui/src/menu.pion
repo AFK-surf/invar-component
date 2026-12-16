@@ -65,6 +65,9 @@ pub struct MenuHost {
   opened : signals::Signal[Int]
   // (the ways (scale, opacity) of the one closing, for a same-anchor reopen to continue from seamlessly)
   going : signals::Ref[Option[(motion::NodeWay, motion::NodeWay)]]
+  // (what it grew out of is gone, and where it stood in the window then: the menu closes fading where it stands, beside
+  // that place, with no corner to go back into)
+  lost : signals::Ref[Option[(Double, Double, Double, Double)]]
 }
 
 ///|
@@ -77,6 +80,7 @@ pub fn MenuHost::new() -> MenuHost {
     closing: ui::ref_new(None),
     opened: signals::signal(0),
     going: ui::ref_new(None),
+    lost: ui::ref_new(None),
   }
 }
 
@@ -94,6 +98,7 @@ pub fn MenuHost::show(self : MenuHost, from : view::View, items : Array[MenuItem
   let (x, _, w, _) = from.placed_window_now()
   self.at_end.v = x + w / 2.0 > signals::untracked(fn() { from.window_w() }) / 2.0
   self.from.v = Some(from)
+  self.lost.v = None
   self.items.v = items
   if long_press {
     mobile_tokens::haptic_menu()
@@ -115,24 +120,29 @@ pub fn MenuHost::close(self : MenuHost) -> Unit {
   }
 }
 
-///| Closed now, drawn no more, if it is open and grows out of `from` itself (that very node): what it grew out of is
-///| going away (a strip of actions laid out anew). Opened since out of something else, it is that one's and is left
-///| alone. In this package only: `close` stays what callers hand on.
+///| Closed, if it is open and grows out of `from` itself (that very node): what it grew out of is going away (a strip
+///| of actions laid out anew). With no corner to go back into it fades out where it stands, taking no press from the
+///| moment it starts (the matrix's lost anchor: it leaves, never blocks); never reopened out of the tile that is gone.
+///| Opened since out of something else, it is that one's and is left alone. In this package only: `close` stays what
+///| callers hand on.
 fn MenuHost::close_now_from(self : MenuHost, from : view::View) -> Unit {
   let open = signals::untracked(fn() { self.open.get() })
   match self.from.v {
     Some(f) if open && f.id() == from.id() => {
-      self.closing.v = None
+      self.lost.v = Some(from.placed_window_now())
+      match self.closing.v {
+        Some(close) => close()
+        None => self.open.set(false)
+      }
       self.going.v = None
-      self.open.set(false)
     }
     _ => ()
   }
 }
 
-///| `from` (a control the menu may grow out of) closes the menu at once as it starts leaving, if the menu then grows out
-///| of it (`close_now_from`): a menu is never left drawn over a control that is gone. Once for each control. In this
-///| package only.
+///| `from` (a control the menu may grow out of) closes the menu as it starts leaving, if the menu then grows out of it
+///| (`close_now_from`, fading where it stands): a menu is never left standing over a control that is gone. Once for
+///| each control. In this package only.
 fn MenuHost::goes_with(self : MenuHost, from : view::View) -> Unit {
   let _ = from.on_leaving(fn() { self.close_now_from(from) })
 }
@@ -192,6 +202,31 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int) -> Unit {
   // (closing from the moment it starts: what is under it takes the system's Back and every press from then)
   let closing = signals::signal(false)
   let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  // (where the card stands beside: what it grew out of, or, that gone, a stand-in where it stood in the window, so the
+  // card fades out in its place rather than laid out where nothing anchors it)
+  let stand_in : signals::Signal[(Double, Double, Double, Double)] = signals::signal((0.0, 0.0, 0.0, 0.0))
+  let ghost = m.box(fn(g : view::View) -> Unit {
+    let _ = g
+    .over(view::Live::Is(true))
+    .points(view::Live::Is(false))
+    .width(view::Live::By(fn() { Some(stand_in.get().2) }))
+    .height(view::Live::By(fn() { Some(stand_in.get().3) }))
+    .offset(view::Live::By(fn() { (stand_in.get().0, stand_in.get().1) }))
+  })
+  let anchor : signals::Signal[view::NodeId] = signals::signal(match host.from.v {
+    Some(f) => f.id()
+    None => ghost.id()
+  })
+  let stand = fn() {
+    match host.lost.v {
+      Some((x, y, w, h)) => {
+        let (mx, my, _, _) = m.placed_window_now()
+        stand_in.set((x - mx, y - my, w, h))
+        anchor.set(ghost.id())
+      }
+      None => ()
+    }
+  }
   // (closed from rest: immediately shrinks back toward the anchor on `m_menu` while the whole group fades smoothly over
   // `m_menu_fade_out`, zero wait and zero empty shell; closed mid-open: eases `k` forward from its current position and
   // velocity without reversing (preserving Invar's gaps-steady gate) while fading uniformly over `m_menu_fade_out`;
@@ -202,6 +237,7 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int) -> Unit {
     }
     closing.set(true)
     host.going.v = Some((k, shown))
+    stand()
     let now = m.cause_at()
     let gone = fn() {
       pending.v = None
@@ -210,7 +246,8 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int) -> Unit {
         host.open.set(false)
       }
     }
-    if faded || k.goes_at(now) {
+    // (its anchor gone: no corner to go back into, it fades out where it stands, at the scale it is drawn)
+    if faded || k.goes_at(now) || host.lost.v is Some(_) {
       // (eased to rest from where it is and as fast as it goes, never turned: the spring's own rest from here,
       // `x + v / ω`, so it slows to a stop rather than stopping dead)
       if !faded {
@@ -253,8 +290,8 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int) -> Unit {
   let ww = signals::untracked(fn() { m.window_w() })
   let most = ww - 2.0 * mobile_tokens::menu_gap
   let _ = m.box(fn(card : view::View) -> Unit {
-    let _ = card.float_beside(
-      host.from.v,
+    let _ = card.over(view::Live::Is(true)).beside_by(
+      view::Live::By(fn() { anchor.get() }),
       side=view::Side::Bottom,
       along=if host.at_end.v { view::Along::End } else { view::Along::Start },
       offset=mobile_tokens::menu_gap,
