@@ -1,0 +1,449 @@
+import "headless_core"
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Build a mobile test page hosting `make` inside a `ScrollColumn` (with optional `scroll` handle).
+fn swipe_test_page(
+  make : (view::View) -> Unit,
+  scroll? : view::Scroll,
+  w~ : Double = 393.0,
+  h~ : Double = 852.0,
+  dark~ : Bool = false,
+  android~ : Bool = false,
+  reduced_motion~ : Bool = false,
+) -> ui::Tester {
+  ui::Tester::tree(w=w, h=h, platform=if android { 2 } else { 1 }, dark=dark, fn(root : view::View) {
+    ui::set_reduced_motion(Some(reduced_motion))
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill()
+      let _ = Screen(p, children=fn(s : view::View) -> Unit {
+        let _ = ScrollColumn(s, scroll?=scroll, top=fn(v) { mobile_tokens::safe_top(v) + mobile_tokens::sp_8 }, foot=fn(v) { mobile_tokens::safe_bottom(v) + mobile_tokens::sp_16 }, children=fn(col) {
+          make(col)
+        })
+      })
+    })
+  })
+}
+
+///| Drag from `(x0, y0)` to `(x1, y1)` across `steps` frames of `step_ms` ms each.
+fn swipe_test_drag(
+  t : ui::Tester,
+  x0 : Double,
+  y0 : Double,
+  x1 : Double,
+  y1 : Double,
+  steps~ : Int = 10,
+  step_ms~ : Double = 16.0,
+) -> Unit {
+  t.touch(0, x0, y0)
+  for i = 1; i <= steps; i = i + 1 {
+    let f = i.to_double() / steps.to_double()
+    let _ = t.frame(ms=step_ms)
+    t.touch(1, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f)
+  }
+  let _ = t.frame(ms=step_ms)
+  t.touch(2, x1, y1)
+}
+
+///| Read the current layout pass count of the active view tree.
+fn swipe_test_laid() -> Int {
+  match ui::view_tree() {
+    Some(tr) => tr.work_count(view::TreeCount::Laid)
+    None => -1
+  }
+}
+
+///| Find the x coordinate of drawn text containing `needle`.
+fn swipe_test_text_x(t : ui::Tester, needle : String) -> Option[Double] {
+  for d in t.drawn() {
+    if d.words.contains(needle) {
+      return Some(d.x)
+    }
+  }
+  None
+}
+
+///| Find the center `(x, y)` of a semantic button with exact `label`.
+fn swipe_test_button_center(t : ui::Tester, label : String) -> Option[(Double, Double)] {
+  for n in t.all(view::Role::Button) {
+    if n.label == label && !n.hidden && !n.disabled {
+      let (x, y, w, h) = n.rect
+      if w > 0.0 && h > 0.0 {
+        return Some((x + w / 2.0, y + h / 2.0))
+      }
+    }
+  }
+  None
+}
+
+test "swipe_row: trailing swipe reveals actions, settles with zero relayout, tap triggers and closes" {
+  let archived = ui::ref_new(0)
+  let deleted = ui::ref_new(0)
+  let row_tapped = ui::ref_new(0)
+  let sides : Array[headless_core::SwipeSide] = []
+  let t = swipe_test_page(fn(col) {
+    let _ = SwipeRow(
+      col,
+      trailing=[
+        swipe_action(label="Archive", icon="archive", tone=SwipeActionTone::SwipeAccent, on_press=fn() { archived.v = archived.v + 1 }),
+        swipe_action(label="Delete", icon="trash", tone=SwipeActionTone::SwipeDanger, on_press=fn() { deleted.v = deleted.v + 1 }),
+      ],
+      on_open=fn(s) { sides.push(s) },
+      children=fn(r) {
+        let _ = ListRow(r, title=fn() { "Quarterly Notes" }, subtitle=fn() { "Updated today" }, icon="file-text", on_press=fn() { row_tapped.v = row_tapped.v + 1 })
+      },
+    )
+  })
+  let _ = t.frames(2, ms=16.0)
+  let x0 = swipe_test_text_x(t, "Quarterly Notes").unwrap_or(-1.0)
+  debug_assert(x0 > 0.0, "row title drawn at rest")
+  // Action buttons are hidden while closed
+  debug_assert(swipe_test_button_center(t, "Delete") is None, "delete button hidden while closed")
+
+  // Drag left to reveal trailing tray (2 actions = 152pt)
+  let laid_before = swipe_test_laid()
+  t.touch(0, 300.0, 96.0)
+  let _ = t.frame(ms=16.0)
+  let laid_down = swipe_test_laid()
+  for i = 1; i <= 10; i = i + 1 {
+    let f = i.to_double() / 10.0
+    let _ = t.frame(ms=16.0)
+    t.touch(1, 300.0 + (140.0 - 300.0) * f, 96.0)
+  }
+  let _ = t.frame(ms=16.0)
+  let laid_move = swipe_test_laid()
+  t.touch(2, 140.0, 96.0)
+  let _ = t.frame(ms=16.0)
+  let laid_up = swipe_test_laid()
+  let _ = t.frames(40, ms=16.0)
+  let laid_after = swipe_test_laid()
+  debug_assert(laid_after == laid_before, "swipe drag + spring settle must not relayout (before=\{laid_before}, down=\{laid_down}, move=\{laid_move}, up=\{laid_up}, after=\{laid_after})")
+
+  let x_open = swipe_test_text_x(t, "Quarterly Notes").unwrap_or(x0)
+  let expected_shift = mobile_tokens::swipe_action_w * 2.0
+  debug_assert((x0 - x_open - expected_shift).abs() <= 1.5, "row shifted left by trailing tray width: x0=\{x0}, x_open=\{x_open}, exp=\{expected_shift}")
+  debug_assert(deleted.v == 0 && archived.v == 0, "revealing actions never fires callbacks automatically")
+  debug_assert(sides.length() >= 1 && sides[sides.length() - 1] == headless_core::SwipeSide::Trailing, "on_open reported Trailing")
+
+  // Tap Delete button -> fires callback and closes row
+  let del_pt = swipe_test_button_center(t, "Delete")
+  debug_assert(del_pt is Some(_), "Delete button reachable while open")
+  match del_pt {
+    Some((bx, by)) => t.tap(bx, by)
+    None => ()
+  }
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(deleted.v == 1, "tapping Delete triggered callback once (got \{deleted.v})")
+  debug_assert(row_tapped.v == 0, "tapping Delete did not fire row body on_press")
+  let x_closed = swipe_test_text_x(t, "Quarterly Notes").unwrap_or(-1.0)
+  debug_assert((x_closed - x0).abs() <= 1.5, "row closed back to rest after action tap: x0=\{x0}, x_closed=\{x_closed}")
+  // Tap closed row body -> fires inner ListRow on_press normally
+  t.tap(100.0, 96.0)
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(row_tapped.v == 1, "tapping closed row body fires wrapped row on_press (got \{row_tapped.v})")
+  mobile_audit::assert_idle_quiet(t, label="swipe_row trailing settled")
+  t.dispose()
+}
+
+test "swipe_row: full-swipe across entire row NEVER auto-triggers danger delete" {
+  let deleted = ui::ref_new(0)
+  let t = swipe_test_page(fn(col) {
+    let _ = SwipeRow(
+      col,
+      trailing=[
+        swipe_action(label="Delete", icon="trash", tone=SwipeActionTone::SwipeDanger, on_press=fn() { deleted.v = deleted.v + 1 }),
+      ],
+      children=fn(r) {
+        let _ = ListRow(r, title=fn() { "Invoice 2048" }, icon="file-text")
+      },
+    )
+  })
+  let _ = t.frames(2, ms=16.0)
+  // Aggressive full-width fast swipe left
+  swipe_test_drag(t, 360.0, 92.0, 20.0, 92.0, steps=6, step_ms=10.0)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(deleted.v == 0, "full-swipe MUST NOT auto-trigger delete (got \{deleted.v})")
+  debug_assert(swipe_test_button_center(t, "Delete") is Some(_), "full-swipe settles open revealing Delete button")
+  t.dispose()
+}
+
+test "swipe_row: leading swipe reveals leading action and wraps TransactionRow" {
+  let pinned = ui::ref_new(0)
+  let t = swipe_test_page(fn(col) {
+    let _ = SwipeRow(
+      col,
+      leading=[
+        swipe_action(label="Pin", icon="bookmark", tone=SwipeActionTone::SwipePositive, on_press=fn() { pinned.v = pinned.v + 1 }),
+      ],
+      trailing=[
+        swipe_action(label="Archive", icon="archive", tone=SwipeActionTone::SwipeNeutral, on_press=fn() { () }),
+      ],
+      children=fn(r) {
+        let _ = TransactionRow(
+          r,
+          title=fn() { "Studio Prints" },
+          subtitle=fn() { "Posted · Mar 27" },
+          amount=fn() { "-48.50 CR" },
+          lead=TxLead::glyph("camera"),
+          on_press=fn() { () },
+        )
+      },
+    )
+  })
+  let _ = t.frames(2, ms=16.0)
+  let x0 = swipe_test_text_x(t, "Studio Prints").unwrap_or(-1.0)
+  debug_assert(x0 > 0.0, "TransactionRow title drawn")
+  // Swipe right to reveal leading Pin action
+  swipe_test_drag(t, 80.0, 98.0, 220.0, 98.0, steps=10, step_ms=16.0)
+  let _ = t.frames(40, ms=16.0)
+  let x_open = swipe_test_text_x(t, "Studio Prints").unwrap_or(x0)
+  debug_assert((x_open - x0 - mobile_tokens::swipe_action_w).abs() <= 1.5, "TransactionRow shifted right by leading width")
+  debug_assert(pinned.v == 0, "leading swipe does not auto-fire")
+  match swipe_test_button_center(t, "Pin") {
+    Some((bx, by)) => t.tap(bx, by)
+    None => debug_assert(false, "Pin button must be reachable")
+  }
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(pinned.v == 1, "Pin callback fired once")
+  t.dispose()
+}
+
+test "swipe_row: SwipeHost mutual exclusion, tap-body close, and scroll close" {
+  let host = SwipeHost::new()
+  let sc = view::Scroll::new()
+  let tap1 = ui::ref_new(0)
+  let tap2 = ui::ref_new(0)
+  let t = swipe_test_page(scroll=sc, fn(col) {
+    host.close_on_scroll(col, sc)
+    let _ = SwipeRow(
+      col,
+      host=host,
+      trailing=[swipe_action(label="Delete", icon="trash", tone=SwipeActionTone::SwipeDanger, on_press=fn() { () })],
+      children=fn(r) {
+        let _ = ListRow(r, title=fn() { "Row Alpha" }, on_press=fn() { tap1.v = tap1.v + 1 })
+      },
+    )
+    let _ = SwipeRow(
+      col,
+      host=host,
+      trailing=[swipe_action(label="Archive", icon="archive", tone=SwipeActionTone::SwipeAccent, on_press=fn() { () })],
+      children=fn(r) {
+        let _ = ListRow(r, title=fn() { "Row Beta" }, on_press=fn() { tap2.v = tap2.v + 1 })
+      },
+    )
+    // Add enough rows to make the ScrollColumn scrollable
+    for i = 0; i < 20; i = i + 1 {
+      let label = "Filler \{i}"
+      let _ = ListRow(col, title=fn() { label })
+    }
+  })
+  let _ = t.frames(2, ms=16.0)
+  let a0 = swipe_test_text_x(t, "Row Alpha").unwrap_or(-1.0)
+  let b0 = swipe_test_text_x(t, "Row Beta").unwrap_or(-1.0)
+  debug_assert(!host.has_open(), "host starts closed")
+
+  // Open Row Alpha
+  swipe_test_drag(t, 300.0, 90.0, 180.0, 90.0, steps=8, step_ms=16.0)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(host.has_open(), "host reports open after Alpha swiped")
+  let a_open = swipe_test_text_x(t, "Row Alpha").unwrap_or(a0)
+  debug_assert(a0 - a_open > 40.0, "Row Alpha is open")
+
+  // Open Row Beta -> Row Alpha closes automatically
+  swipe_test_drag(t, 300.0, 140.0, 180.0, 140.0, steps=8, step_ms=16.0)
+  let _ = t.frames(40, ms=16.0)
+  let a_after = swipe_test_text_x(t, "Row Alpha").unwrap_or(-1.0)
+  let b_open = swipe_test_text_x(t, "Row Beta").unwrap_or(b0)
+  debug_assert((a_after - a0).abs() <= 1.5, "Row Alpha closed when Row Beta opened (a0=\{a0}, a_after=\{a_after})")
+  debug_assert(b0 - b_open > 40.0, "Row Beta is now open")
+
+  // Tap Row Beta body -> closes Row Beta without firing Row Beta's on_press
+  t.tap(100.0, 140.0)
+  let _ = t.frames(40, ms=16.0)
+  let b_closed = swipe_test_text_x(t, "Row Beta").unwrap_or(-1.0)
+  debug_assert((b_closed - b0).abs() <= 1.5, "tapping Row Beta body closed it")
+  debug_assert(tap2.v == 0, "tapping open row body did not invoke row on_press")
+  debug_assert(!host.has_open(), "host closed after body tap")
+
+  // Re-open Row Alpha, then scroll vertically -> Row Alpha closes
+  swipe_test_drag(t, 300.0, 90.0, 180.0, 90.0, steps=8, step_ms=16.0)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(host.has_open(), "Row Alpha re-opened")
+  swipe_test_drag(t, 200.0, 400.0, 200.0, 220.0, steps=8, step_ms=16.0)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(!host.has_open(), "scrolling closed open row")
+  t.dispose()
+}
+
+test "swipe_row: vertical drag yields to parent ScrollColumn" {
+  let sc = view::Scroll::new()
+  let t = swipe_test_page(scroll=sc, fn(col) {
+    for i = 0; i < 24; i = i + 1 {
+      let title = "Item \{i}"
+      let _ = SwipeRow(
+        col,
+        trailing=[swipe_action(label="Delete", icon="trash", tone=SwipeActionTone::SwipeDanger, on_press=fn() { () })],
+        children=fn(r) {
+          let _ = ListRow(r, title=fn() { title })
+        },
+      )
+    }
+  })
+  let _ = t.frames(2, ms=16.0)
+  let y0 = sc.drawn_now()
+  // Vertical drag starting directly on a SwipeRow
+  swipe_test_drag(t, 200.0, 300.0, 204.0, 140.0, steps=10, step_ms=16.0)
+  let _ = t.frames(25, ms=16.0)
+  debug_assert(sc.drawn_now() > y0 + 20.0, "vertical drag scrolled parent ScrollColumn (y0=\{y0}, now=\{sc.drawn_now()})")
+  debug_assert(swipe_test_button_center(t, "Delete") is None, "vertical drag did not open any SwipeRow")
+  t.dispose()
+}
+
+test "swipe_row: disabled blocks drag and mid-drag disable immediately closes without firing" {
+  let dis = signals::signal(true)
+  let fired = ui::ref_new(0)
+  let t = swipe_test_page(fn(col) {
+    let _ = SwipeRow(
+      col,
+      disabled=fn() { dis.get() },
+      trailing=[swipe_action(label="Delete", icon="trash", tone=SwipeActionTone::SwipeDanger, on_press=fn() { fired.v = fired.v + 1 })],
+      children=fn(r) {
+        let _ = ListRow(r, title=fn() { "Locked Row" })
+      },
+    )
+  })
+  let _ = t.frames(2, ms=16.0)
+  let x0 = swipe_test_text_x(t, "Locked Row").unwrap_or(-1.0)
+  swipe_test_drag(t, 300.0, 90.0, 160.0, 90.0, steps=8, step_ms=16.0)
+  let _ = t.frames(25, ms=16.0)
+  let x1 = swipe_test_text_x(t, "Locked Row").unwrap_or(-1.0)
+  debug_assert((x1 - x0).abs() <= 0.5, "disabled row does not move on drag")
+
+  // Enable, begin dragging mid-way, then flip disabled=true mid-drag
+  dis.set(false)
+  let _ = t.frames(2, ms=16.0)
+  t.touch(0, 300.0, 90.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, 220.0, 90.0)
+  let _ = t.frame(ms=16.0)
+  dis.set(true)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, 160.0, 90.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, 160.0, 90.0)
+  let _ = t.frames(40, ms=16.0)
+  let x2 = swipe_test_text_x(t, "Locked Row").unwrap_or(-1.0)
+  debug_assert((x2 - x0).abs() <= 1.5, "mid-drag disable snapped row closed (x0=\{x0}, x2=\{x2})")
+  debug_assert(fired.v == 0, "mid-drag disable never fired callback")
+  t.dispose()
+}
+
+test "swipe_row: unmount cleans up SwipeHost registration via owns" {
+  let host = SwipeHost::new()
+  let show = signals::signal(true)
+  let t = swipe_test_page(fn(col) {
+    let _ = col.show(fn() { show.get() }, fn(w) {
+      let _ = SwipeRow(
+        w,
+        host=host,
+        trailing=[swipe_action(label="Archive", icon="archive", tone=SwipeActionTone::SwipeAccent, on_press=fn() { () })],
+        children=fn(r) {
+          let _ = ListRow(r, title=fn() { "Ephemeral Row" })
+        },
+      )
+    })
+  })
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(host.mounted_count() == 1, "mounted row registered with host")
+  swipe_test_drag(t, 300.0, 90.0, 180.0, 90.0, steps=8, step_ms=16.0)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(host.has_open(), "ephemeral row opened")
+  show.set(false)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(host.mounted_count() == 0, "unmount cleaned up host registration via owns")
+  debug_assert(!host.has_open(), "unmount cleared open_id on host")
+  t.dispose()
+}
+
+test "swipe_row: Reduce Motion snaps immediately with zero idle frames" {
+  let t = swipe_test_page(reduced_motion=true, fn(col) {
+    let _ = SwipeRow(
+      col,
+      trailing=[swipe_action(label="Delete", icon="trash", tone=SwipeActionTone::SwipeDanger, on_press=fn() { () })],
+      children=fn(r) {
+        let _ = ListRow(r, title=fn() { "Instant Row" })
+      },
+    )
+  })
+  let _ = t.frames(2, ms=16.0)
+  let x0 = swipe_test_text_x(t, "Instant Row").unwrap_or(-1.0)
+  swipe_test_drag(t, 300.0, 90.0, 180.0, 90.0, steps=6, step_ms=16.0)
+  // With Reduce Motion, a single frame lands at target with zero trailing spring frames
+  let _ = t.frame(ms=16.0)
+  let x_open = swipe_test_text_x(t, "Instant Row").unwrap_or(x0)
+  debug_assert((x0 - x_open - mobile_tokens::swipe_action_w).abs() <= 1.5, "Reduce Motion snapped immediately")
+  mobile_audit::assert_idle_quiet(t, label="swipe_row reduced motion idle")
+  t.dispose()
+}
+
+test "swipe_row: light/dark, iOS/Android, EN/ZH, 320x1.3, and screen reader semantics" {
+  let cases : Array[(Double, Bool, Bool, Bool)] = [
+    (393.0, false, false, false),
+    (393.0, true, false, false),
+    (393.0, false, true, false),
+    (320.0, false, false, true),
+    (430.0, true, true, false),
+  ]
+  for c in cases {
+    let (w, dark, android, zh_big) = c
+    let t = swipe_test_page(w=w, dark=dark, android=android, fn(col) {
+      let _ = SwipeRow(
+        col,
+        label=fn() { if zh_big { "旅行账单" } else { "Travel Receipt" } },
+        leading=[swipe_action(label=if zh_big { "置顶" } else { "Pin" }, icon="bookmark", tone=SwipeActionTone::SwipeAccent, on_press=fn() { () })],
+        trailing=[
+          swipe_action(label=if zh_big { "归档" } else { "Archive" }, icon="archive", tone=SwipeActionTone::SwipeNeutral, on_press=fn() { () }),
+          swipe_action(label=if zh_big { "删除" } else { "Delete" }, icon="trash", tone=SwipeActionTone::SwipeDanger, on_press=fn() { () }),
+        ],
+        children=fn(r) {
+          let _ = TransactionRow(
+            r,
+            title=fn() { if zh_big { "冲印工坊 · 旅拍相册" } else { "Print Lab · Photo Book" } },
+            subtitle=fn() { if zh_big { "已完成 · 3 月 27 日" } else { "Posted · Mar 27" } },
+            amount=fn() { if zh_big { "-48.50 点" } else { "-48.50 CR" } },
+            lead=TxLead::glyph("camera"),
+            on_press=fn() { () },
+          )
+        },
+      )
+    })
+    if zh_big {
+      t.set_font_scale(1.3)
+    } else {
+      t.set_font_scale(1.0)
+    }
+    let _ = t.frames(2, ms=16.0)
+    mobile_audit::assert_mobile_native(t, label="swipe_row closed \{w} dark=\{dark} android=\{android}", android=android)
+    // Open trailing and verify native targets (>=44pt / 48dp) and a11y
+    swipe_test_drag(t, w - 40.0, 96.0, 60.0, 96.0, steps=8, step_ms=16.0)
+    let _ = t.frames(40, ms=16.0)
+    mobile_audit::assert_mobile_native(t, label="swipe_row open \{w} dark=\{dark} android=\{android}", android=android)
+    mobile_audit::assert_idle_quiet(t, label="swipe_row open idle \{w}")
+    let exp_btn = if zh_big { "删除" } else { "Delete" }
+    debug_assert(swipe_test_button_center(t, exp_btn) is Some(_), "a11y exposes revealed action \{exp_btn}")
+    let mut found_group = false
+    for g in t.all(view::Role::Group) {
+      if g.description.contains(exp_btn) && g.expanded == Some(true) {
+        found_group = true
+      }
+    }
+    debug_assert(found_group, "a11y group announces expanded state and action description \{exp_btn}")
+    t.dispose()
+  }
+}

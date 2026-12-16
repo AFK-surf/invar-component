@@ -1,0 +1,645 @@
+///| Composable horizontal swipe-to-reveal action shell (`SwipeRow`, `SwipeHost`, `SwipeAction`, `SwipeActionTone`).
+///|
+///| One reusable shell wrapping any row content (`ListRow`, `TransactionRow`, or custom row bodies) without modifying
+///| the wrapped row's signature or visual layout.
+///|
+///| Safety & interaction contract:
+///| - **No destructive full-swipe auto-trigger**: dragging past the tray width applies rubber-band damping via
+///|   `headless_core::swipe_damp` and snaps open via `headless_core::swipe_resolve_horizontal`; action callbacks run
+///|   only when the user explicitly taps a revealed action button.
+///| - **Zero relayout during swipe**: horizontal follow and spring settle run exclusively on the compositor layer via
+///|   `mobile_tokens::moved_by_way_on_pixels` (`laid == 0`) and `mobile_tokens::go_way` (`m_snap_pt`).
+///| - **Vertical scroll handoff**: `View::claims` yields vertical and diagonal gestures (`!(|dx| > slop && |dx| > |dy|)`)
+///|   to an enclosing `ScrollColumn` / `Scroll`.
+///| - **Mutual exclusion & lifecycle**: `SwipeHost` ensures at most one row in a list is open at a time, automatically
+///|   closing the previously open row on new drag, row-body tap, or scroll, and cleans up via `View::owns` on unmount.
+
+import "headless_core"
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| Semantic fill and ink role of a revealed swipe action button.
+#derive(Eq)
+pub enum SwipeActionTone {
+  /// Accent ground, `on_accent` icon and label (e.g. Archive, Mark Read).
+  SwipeAccent
+  /// Positive ground, `on_accent` icon and label (e.g. Pin, Done).
+  SwipePositive
+  /// Warning ground, dark ink icon and label (e.g. Flag, Snooze).
+  SwipeWarning
+  /// Danger ground, `on_accent` icon and label (e.g. Delete, Remove).
+  SwipeDanger
+  /// Neutral pill ground, primary ink icon and label (e.g. More, Mute).
+  SwipeNeutral
+}
+
+///| One action button revealed in a `SwipeRow`'s leading or trailing tray.
+pub struct SwipeAction {
+  pub label : String
+  pub icon : String
+  pub tone : SwipeActionTone
+  pub on_press : () -> Unit
+}
+
+///| Construct a `SwipeAction`.
+pub fn swipe_action(
+  label~ : String,
+  icon~ : String,
+  tone~ : SwipeActionTone = SwipeActionTone::SwipeNeutral,
+  on_press~ : () -> Unit,
+) -> SwipeAction {
+  SwipeAction::{ label, icon, tone, on_press }
+}
+
+///| Per-list mutual-exclusion handle ensuring at most one `SwipeRow` is open at a time (zero global mutable state).
+pub struct SwipeHost {
+  priv open_id : signals::Signal[Option[Int]]
+  priv next_id : signals::Ref[Int]
+  priv closers : signals::Ref[Array[(Int, () -> Unit)]]
+}
+
+///| Create a new `SwipeHost` for a list of `SwipeRow`s.
+pub fn SwipeHost::new() -> SwipeHost {
+  SwipeHost::{
+    open_id: signals::signal(None),
+    next_id: ui::ref_new(1),
+    closers: ui::ref_new([]),
+  }
+}
+
+///| Whether any row registered with this host is currently open (tracked).
+pub fn SwipeHost::has_open(self : SwipeHost) -> Bool {
+  self.open_id.get() is Some(_)
+}
+
+///| Number of currently mounted rows registered with this host.
+pub fn SwipeHost::mounted_count(self : SwipeHost) -> Int {
+  self.closers.v.length()
+}
+
+///| Register a mounted row's close callback and return its unique host-scoped id.
+fn SwipeHost::register(self : SwipeHost, close : () -> Unit) -> Int {
+  let id = self.next_id.v
+  self.next_id.v = id + 1
+  self.closers.v.push((id, close))
+  id
+}
+
+///| Unregister a row on unmount and clear `open_id` if it was open.
+fn SwipeHost::unregister(self : SwipeHost, id : Int) -> Unit {
+  let kept : Array[(Int, () -> Unit)] = []
+  for entry in self.closers.v {
+    if entry.0 != id {
+      kept.push(entry)
+    }
+  }
+  self.closers.v = kept
+  if self.open_id.untracked() == Some(id) {
+    self.open_id.set(None)
+  }
+}
+
+///| Close a specific row id if still mounted.
+fn SwipeHost::close_id(self : SwipeHost, id : Int) -> Unit {
+  for entry in self.closers.v {
+    if entry.0 == id {
+      (entry.1)()
+      return
+    }
+  }
+}
+
+///| Claim the open slot for `id`, closing any previously open sibling row first.
+fn SwipeHost::claim(self : SwipeHost, id : Int) -> Unit {
+  match self.open_id.untracked() {
+    Some(prev) if prev != id => self.close_id(prev)
+    _ => ()
+  }
+  if self.open_id.untracked() != Some(id) {
+    self.open_id.set(Some(id))
+  }
+}
+
+///| Release the open slot if currently held by `id`.
+fn SwipeHost::release(self : SwipeHost, id : Int) -> Unit {
+  if self.open_id.untracked() == Some(id) {
+    self.open_id.set(None)
+  }
+}
+
+///| Whether a sibling row other than `id` is currently open (tracked).
+fn SwipeHost::other_open(self : SwipeHost, id : Int) -> Bool {
+  match self.open_id.get() {
+    Some(cur) => cur != id
+    None => false
+  }
+}
+
+///| Close whichever row is currently open in this host.
+pub fn SwipeHost::close_all(self : SwipeHost) -> Unit {
+  match self.open_id.untracked() {
+    Some(prev) => {
+      self.open_id.set(None)
+      self.close_id(prev)
+    }
+    None => ()
+  }
+}
+
+///| Bind a vertical `Scroll` on `on` so scrolling closes any open row in this host; disposed when `on` unmounts.
+pub fn SwipeHost::close_on_scroll(self : SwipeHost, on : view::View, scroll : view::Scroll) -> Unit {
+  let last = ui::ref_new(signals::untracked(fn() { scroll.drawn_now() }))
+  let _ = on.reacts(
+    fn() { scroll.drawn_now() },
+    fn(now : Double) -> Unit {
+      if (now - last.v).abs() > 1.0 {
+        last.v = now
+        self.close_all()
+      }
+    },
+    at_start=false,
+  )
+}
+
+///| Pure helper computing tray width for `actions`.
+pub fn swipe_tray_width(actions : Array[SwipeAction]) -> Double {
+  actions.length().to_double() * mobile_tokens::swipe_action_w
+}
+
+///| Ground fill for a revealed swipe action button in `th`.
+fn swipe_tone_fill(v : view::View, th : mobile_tokens::Theme, tone : SwipeActionTone) -> Int64 {
+  match tone {
+    SwipeAccent => th.accent
+    SwipePositive => th.positive
+    SwipeWarning => th.warning
+    SwipeDanger => th.danger
+    SwipeNeutral => pressable_fill(v, SurfaceKind::Pill)
+  }
+}
+
+///| Foreground ink for a revealed swipe action button's glyph and label (static when theme-independent).
+fn swipe_tone_ink(tone : SwipeActionTone) -> Ink {
+  match tone {
+    SwipeAccent | SwipePositive | SwipeDanger => Ink::OnAccent
+    SwipeWarning => Ink::Primary
+    SwipeNeutral => Ink::Primary
+  }
+}
+
+///| Reactive foreground ink colour for `SwipeWarning` (dark ink on yellow in both light and dark themes).
+fn swipe_warning_ink(th : mobile_tokens::Theme) -> Int64 {
+  if th.dark { th.canvas } else { th.ink }
+}
+
+///| Haptic feedback played when an action button is tapped.
+fn swipe_tone_haptic(tone : SwipeActionTone) -> Haptic {
+  match tone {
+    SwipeDanger => Haptic::Reject
+    _ => Haptic::Confirm
+  }
+}
+
+///| Build a screen-reader description summarizing available swipe actions for `leading` and `trailing`.
+pub fn swipe_row_actions_said(leading : Array[SwipeAction], trailing : Array[SwipeAction]) -> String {
+  let names : Array[String] = []
+  for a in leading {
+    if a.label != "" {
+      names.push(a.label)
+    }
+  }
+  for a in trailing {
+    if a.label != "" {
+      names.push(a.label)
+    }
+  }
+  if names.length() == 0 {
+    return ""
+  }
+  let mut out = ""
+  for i = 0; i < names.length(); i = i + 1 {
+    if i > 0 {
+      out = out + ", "
+    }
+    out = out + names[i]
+  }
+  out
+}
+
+///| Build one revealed action button inside a swipe tray.
+#render_thread
+fn swipe_action_button(
+  parent : view::View,
+  action : SwipeAction,
+  able : () -> Bool,
+  on_fire : () -> Unit,
+) -> view::View {
+  let ink = swipe_tone_ink(action.tone)
+  let is_warning = action.tone == SwipeActionTone::SwipeWarning
+  parent.box(fn(btn : view::View) -> Unit {
+    let _ = btn
+    .width(view::Live::Is(Some(mobile_tokens::swipe_action_w)))
+    .shrink(view::Live::Is(0.0))
+    .lies_along(view::Live::Is(view::Lies::Middle))
+    .align_items(view::Along::Middle)
+    .gap(view::Live::Is(mobile_tokens::swipe_action_gap))
+    .padding(view::Live::Is((
+      mobile_tokens::swipe_action_pad_x,
+      mobile_tokens::swipe_action_pad_y,
+      mobile_tokens::swipe_action_pad_x,
+      mobile_tokens::swipe_action_pad_y,
+    )))
+    let _ = pressable(
+      btn,
+      label=fn() { action.label },
+      on_press=on_fire,
+      feel=PressFeel::None,
+      haptic=swipe_tone_haptic(action.tone),
+      disabled=fn() { !able() },
+    )
+    pressable_tint(btn, by=btn, fn(t) { swipe_tone_fill(btn, t, action.tone) })
+    if is_warning {
+      let _ = Glyph(btn, name=action.icon, size=mobile_tokens::swipe_action_icon, ink_by=fn() { swipe_warning_ink(mobile_tokens::theme(btn)) })
+      let _ = Label(
+        btn,
+        text=fn() { action.label },
+        style=mobile_tokens::TextStyle::Caption1,
+        weight=600,
+        ink_by=fn() { swipe_warning_ink(mobile_tokens::theme(btn)) },
+        lines=Lines::One,
+        centered=true,
+      )
+    } else {
+      let _ = Glyph(btn, name=action.icon, size=mobile_tokens::swipe_action_icon, ink=ink)
+      let _ = Label(
+        btn,
+        text=fn() { action.label },
+        style=mobile_tokens::TextStyle::Caption1,
+        weight=600,
+        ink=ink,
+        lines=Lines::One,
+        centered=true,
+      )
+    }
+  })
+}
+
+///| Composable swipe-to-reveal row shell wrapping arbitrary row content (`ListRow`, `TransactionRow`, etc.).
+///|
+///| - Swipe right to reveal `leading` actions; swipe left to reveal `trailing` actions.
+///| - Full-swipe never auto-triggers callbacks; users explicitly tap a revealed action button.
+///| - Pass a shared `SwipeHost` across rows in a list for mutual exclusion (at most one row open).
+///| - Pass `disabled` to block dragging and immediately close if disabled mid-drag or while open.
+#render_thread
+pub fn SwipeRow(
+  parent : view::View,
+  leading~ : Array[SwipeAction] = [],
+  trailing~ : Array[SwipeAction] = [],
+  host? : SwipeHost,
+  disabled~ : () -> Bool = fn() { false },
+  label~ : () -> String = fn() { "" },
+  close_label~ : () -> String = fn() { "Close actions" },
+  on_open? : (headless_core::SwipeSide) -> Unit,
+  children~ : (view::View) -> Unit,
+) -> view::View {
+  let leading_w = swipe_tray_width(leading)
+  let trailing_w = swipe_tray_width(trailing)
+  let actions_desc = swipe_row_actions_said(leading, trailing)
+  let fg_surface = signals::untracked(fn() { surface_on(parent) })
+
+  let slide_way = motion::NodeWay::new(0.0)
+  let open_side : signals::Signal[headless_core::SwipeSide] = signals::signal(headless_core::SwipeSide::Closed)
+  let shown_side : signals::Signal[headless_core::SwipeSide] = signals::signal(headless_core::SwipeSide::Closed)
+  let dragging : signals::Signal[Bool] = signals::signal(false)
+  let close_gen : signals::Ref[Int] = ui::ref_new(0)
+  let row_id : signals::Ref[Int] = ui::ref_new(0)
+  let root_ref : signals::Ref[Option[view::View]] = ui::ref_new(None)
+
+  let snap_to = fn(side : headless_core::SwipeSide, velocity_ps : Double, notify_host : Bool) -> Unit {
+    let target = match side {
+      headless_core::SwipeSide::Leading => leading_w
+      headless_core::SwipeSide::Trailing => -trailing_w
+      headless_core::SwipeSide::Closed => 0.0
+    }
+    let prev = open_side.untracked()
+    close_gen.v = close_gen.v + 1
+    let gen = close_gen.v
+    if side != headless_core::SwipeSide::Closed {
+      shown_side.set(side)
+      if notify_host {
+        match host {
+          Some(h) => h.claim(row_id.v)
+          None => ()
+        }
+      }
+    } else if notify_host {
+      match host {
+        Some(h) => h.release(row_id.v)
+        None => ()
+      }
+    }
+    open_side.set(side)
+    if prev != side {
+      match on_open {
+        Some(cb) => cb(side)
+        None => ()
+      }
+    }
+    match root_ref.v {
+      Some(r) => {
+        if signals::untracked(ui::reduced_motion) {
+          slide_way.put(target)
+          if side == headless_core::SwipeSide::Closed {
+            shown_side.set(headless_core::SwipeSide::Closed)
+          }
+        } else {
+          mobile_tokens::go_way(slide_way, r, target, mobile_tokens::m_snap_pt, reach=1.0, tint=0.0, velocity=velocity_ps)
+          if side == headless_core::SwipeSide::Closed {
+            let _ = r.at_moment(slide_way.end(), fn() {
+              if close_gen.v == gen && open_side.untracked() == headless_core::SwipeSide::Closed && !dragging.untracked() {
+                shown_side.set(headless_core::SwipeSide::Closed)
+              }
+            })
+          }
+        }
+      }
+      None => {
+        slide_way.put(target)
+        if side == headless_core::SwipeSide::Closed {
+          shown_side.set(headless_core::SwipeSide::Closed)
+        }
+      }
+    }
+  }
+
+  let close_from_host = fn() -> Unit {
+    dragging.set(false)
+    snap_to(headless_core::SwipeSide::Closed, 0.0, false)
+  }
+
+  let root = parent.box(fn(r : view::View) -> Unit {
+    root_ref.v = Some(r)
+    let _ = r.clips(view::Live::Is(true))
+    // Semantic group announcing available swipe actions and expanded state
+    let _ = r.says(view::Live::By(fn() {
+      let open = open_side.get() != headless_core::SwipeSide::Closed
+      let dis = disabled()
+      let acts : Array[view::Action] = if dis || (leading_w <= 0.0 && trailing_w <= 0.0) {
+        []
+      } else if open {
+        [view::Action::Collapse]
+      } else {
+        [view::Action::Expand]
+      }
+      Some(view::said(
+        view::Role::Group,
+        label=label(),
+        description=actions_desc,
+        expanded=open,
+        actions=acts,
+        disabled=dis,
+      ))
+    }))
+
+    // Register with SwipeHost and unregister on unmount via owns
+    match host {
+      Some(h) => {
+        let id = h.register(close_from_host)
+        row_id.v = id
+        let _ = r.owns(fn() { h.unregister(id) })
+      }
+      None => ()
+    }
+
+    // Reactive disabled guard: if disabled flips true mid-drag or while open, immediately close
+    let _ = r.reacts(
+      disabled,
+      fn(is_dis : Bool) -> Unit {
+        if is_dis && (dragging.untracked() || open_side.untracked() != headless_core::SwipeSide::Closed) {
+          dragging.set(false)
+          snap_to(headless_core::SwipeSide::Closed, 0.0, true)
+        }
+      },
+      at_start=false,
+    )
+
+    // Action trays layer underneath the sliding foreground row
+    let _ = r.box(fn(trays : view::View) -> Unit {
+      let _ = trays
+      .over(view::Live::Is(true))
+      .row(view::Live::Is(true))
+      .lies_along(view::Live::Is(view::Lies::Between))
+
+      // Leading tray (left)
+      let _ = trays.box(fn(lt : view::View) -> Unit {
+        let _ = lt
+        .row(view::Live::Is(true))
+        .width(view::Live::Is(Some(leading_w)))
+        .shrink(view::Live::Is(0.0))
+        .alpha(view::Live::By(fn() {
+          if leading_w > 0.0 && shown_side.get() == headless_core::SwipeSide::Leading { 1.0 } else { 0.0 }
+        }))
+        .hides(view::Live::By(fn() {
+          open_side.get() != headless_core::SwipeSide::Leading || disabled()
+        }))
+        .points(view::Live::By(fn() {
+          open_side.get() == headless_core::SwipeSide::Leading && !disabled()
+        }))
+        for act in leading {
+          let a = act
+          let _ = swipe_action_button(
+            lt,
+            a,
+            fn() { !disabled() },
+            fn() {
+              if open_side.untracked() == headless_core::SwipeSide::Leading && !signals::untracked(disabled) {
+                (a.on_press)()
+                snap_to(headless_core::SwipeSide::Closed, 0.0, true)
+              }
+            },
+          )
+        }
+      })
+
+      // Trailing tray (right)
+      let _ = trays.box(fn(rt : view::View) -> Unit {
+        let _ = rt
+        .row(view::Live::Is(true))
+        .width(view::Live::Is(Some(trailing_w)))
+        .shrink(view::Live::Is(0.0))
+        .alpha(view::Live::By(fn() {
+          if trailing_w > 0.0 && shown_side.get() == headless_core::SwipeSide::Trailing { 1.0 } else { 0.0 }
+        }))
+        .hides(view::Live::By(fn() {
+          open_side.get() != headless_core::SwipeSide::Trailing || disabled()
+        }))
+        .points(view::Live::By(fn() {
+          open_side.get() == headless_core::SwipeSide::Trailing && !disabled()
+        }))
+        for act in trailing {
+          let a = act
+          let _ = swipe_action_button(
+            rt,
+            a,
+            fn() { !disabled() },
+            fn() {
+              if open_side.untracked() == headless_core::SwipeSide::Trailing && !signals::untracked(disabled) {
+                (a.on_press)()
+                snap_to(headless_core::SwipeSide::Closed, 0.0, true)
+              }
+            },
+          )
+        }
+      })
+    })
+
+    // Foreground row layer: opaque surface sliding on compositor layer (laid == 0)
+    let grab_wx : signals::Ref[Double] = ui::ref_new(0.0)
+    let grab_x : signals::Ref[Double] = ui::ref_new(0.0)
+    let start_side : signals::Ref[headless_core::SwipeSide] = ui::ref_new(headless_core::SwipeSide::Closed)
+    let claimed : signals::Ref[Bool] = ui::ref_new(false)
+    let slop_shifted : signals::Ref[Bool] = ui::ref_new(false)
+
+    let _ = r.box(fn(fg : view::View) -> Unit {
+      let _ = surface(fg, fg_surface, radius=SurfaceRadius::Keep)
+      let _ = mobile_tokens::moved_by_way_on_pixels(fg, slide_way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+        (slide_way.value_at(t), 0.0)
+      })
+      let _ = fg
+      .claims(fn(dx : Double, dy : Double) -> Bool {
+        if signals::untracked(disabled) || (leading_w <= 0.0 && trailing_w <= 0.0) {
+          return false
+        }
+        let ax = dx.abs()
+        let ay = dy.abs()
+        if !(ax > ui::touch_slop() && ax > ay) {
+          return false
+        }
+        let cur = slide_way.value_at(r.cause_at())
+        cur.abs() > 0.5 || (dx > 0.0 && leading_w > 0.0) || (dx < 0.0 && trailing_w > 0.0)
+      })
+      .on_drag(fn(d : view::Drag) -> Unit {
+        if signals::untracked(disabled) || (leading_w <= 0.0 && trailing_w <= 0.0) {
+          if claimed.v {
+            claimed.v = false
+            slop_shifted.v = false
+            dragging.set(false)
+            snap_to(headless_core::SwipeSide::Closed, 0.0, true)
+          }
+          return
+        }
+        match d.kind {
+          view::DragIs::Down => {
+            grab_wx.v = d.wx
+            grab_x.v = slide_way.value_at(d.at)
+            start_side.v = open_side.untracked()
+            claimed.v = true
+            slop_shifted.v = false
+            close_gen.v = close_gen.v + 1
+            dragging.set(true)
+            match host {
+              Some(h) => h.claim(row_id.v)
+              None => ()
+            }
+          }
+          view::DragIs::Moved => {
+            if !claimed.v {
+              return
+            }
+            if !slop_shifted.v {
+              let raw_dx = d.wx - grab_wx.v
+              if raw_dx != 0.0 {
+                let s = ui::touch_slop()
+                grab_wx.v = grab_wx.v + (if raw_dx > 0.0 { s } else { -s })
+                slop_shifted.v = true
+              }
+            }
+            let raw = grab_x.v + (d.wx - grab_wx.v)
+            let damped = headless_core::swipe_damp(raw, leading_w, trailing_w, mobile_tokens::swipe_rubber)
+            if damped > 0.0 && shown_side.untracked() != headless_core::SwipeSide::Leading {
+              shown_side.set(headless_core::SwipeSide::Leading)
+            } else if damped < 0.0 && shown_side.untracked() != headless_core::SwipeSide::Trailing {
+              shown_side.set(headless_core::SwipeSide::Trailing)
+            }
+            slide_way.put(damped)
+          }
+          view::DragIs::Up => {
+            if !claimed.v {
+              return
+            }
+            claimed.v = false
+            slop_shifted.v = false
+            dragging.set(false)
+            let cur = slide_way.value_at(d.at)
+            let next = headless_core::swipe_resolve_horizontal(
+              cur,
+              d.vx(),
+              start_side.v,
+              leading_w,
+              trailing_w,
+              mobile_tokens::swipe_open_threshold,
+              mobile_tokens::swipe_velocity_threshold,
+            )
+            snap_to(next, d.vx() * 1000.0, true)
+          }
+          view::DragIs::Off => {
+            if !claimed.v {
+              return
+            }
+            claimed.v = false
+            slop_shifted.v = false
+            dragging.set(false)
+            snap_to(start_side.v, 0.0, true)
+          }
+        }
+      })
+
+      // Wrapped row body (ListRow, TransactionRow, or any custom row)
+      children(fg)
+
+      // Dismiss catcher over foreground body while this row or a sibling host row is open
+      let _ = fg.box(fn(catcher : view::View) -> Unit {
+        let needs_catch = fn() -> Bool {
+          if open_side.get() != headless_core::SwipeSide::Closed {
+            true
+          } else {
+            match host {
+              Some(h) => h.other_open(row_id.v)
+              None => false
+            }
+          }
+        }
+        let needs_catch_now = fn() -> Bool {
+          if open_side.untracked() != headless_core::SwipeSide::Closed {
+            true
+          } else {
+            match host {
+              Some(h) => signals::untracked(fn() { h.other_open(row_id.v) })
+              None => false
+            }
+          }
+        }
+        let _ = catcher
+        .over(view::Live::Is(true))
+        .hides(view::Live::By(fn() { !needs_catch() }))
+        .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=close_label(), actions=[view::Action::Activate])) }))
+        .takes(fn(w : Double, h : Double, _t : Double) -> Array[(Double, Double, Double, Double)] {
+          if needs_catch_now() { [(0.0, 0.0, w, h)] } else { [] }
+        })
+        .on_press(fn() {
+          if open_side.untracked() != headless_core::SwipeSide::Closed {
+            snap_to(headless_core::SwipeSide::Closed, 0.0, true)
+          } else {
+            match host {
+              Some(h) => h.close_all()
+              None => ()
+            }
+          }
+        })
+      })
+    })
+  })
+  root
+}
