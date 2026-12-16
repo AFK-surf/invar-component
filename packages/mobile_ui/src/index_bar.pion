@@ -1,0 +1,249 @@
+///| The index bar (organism): a list's sections' letters in a column at the trailing edge of the room it is laid over,
+///| a finger's reach wide (`44pt`, Android `48dp`), each letter Caption1 600 in the accent on a row `16pt` tall,
+///| standing in the middle of the room's height. A finger put on it chooses the section under it at once (feedback on
+///| the down) and, held and moved up and down, one to one the section under it as it goes: each section it comes to a
+///| selection tick and `on_select(i)` once (a `WindowedList` put there). Beside the finger, on its leading side, a disc
+///| on the accent (`64pt`, an `L` avatar's) says the letter chosen: it pops in on `m_index_bubble` from
+///| `pop_from_scale`, follows the finger up and down on the compositor (`moved_by_way`: nothing laid out as it goes),
+///| and as the finger lifts it shrinks and fades out from where it is drawn; caught on its way out by another touch it
+///| comes back from there. With motion reduced it is there and gone at once, never scaled.
+///|
+///| Where the room is too short for every letter on its own row, it shows every second (third, …) letter, the finger
+///| still choosing every one: the bar's height is shared by all the sections alike. A screen reader finds it as one
+///| adjustable control (its value the letter chosen, increment and decrement a section on). `disabled`: drawn at
+///| `press_off_alpha`, it takes no finger, and a finger holding it is let go of at once (the bubble going).
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| Which of `n` sections a finger `y` points down a column `top` … `top + tall` chooses: each an equal share of it,
+///| clamped to the first and the last.
+pub fn index_bar_at(y : Double, top : Double, tall : Double, n : Int) -> Int {
+  if n <= 0 {
+    return -1
+  }
+  if tall <= 0.0 {
+    return 0
+  }
+  let k = ((y - top) / tall * n.to_double()).floor().to_int()
+  if k < 0 {
+    0
+  } else if k >= n {
+    n - 1
+  } else {
+    k
+  }
+}
+
+///| Every how many letters one is shown, `n` of them on rows `row` tall in `room` points: `1` where all fit.
+pub fn index_bar_every(n : Int, room : Double, row : Double) -> Int {
+  if n <= 0 || row <= 0.0 || room <= 0.0 {
+    return 1
+  }
+  let fit = (room / row).floor().to_int()
+  if fit >= n {
+    1
+  } else if fit <= 1 {
+    n
+  } else {
+    (n + fit - 1) / fit
+  }
+}
+
+///| The index bar over `parent`'s trailing edge: `letters` the sections' (followed), `on_select` told the section a
+///| finger comes to. `label`: what a screen reader calls it.
+#render_thread
+pub fn IndexBar(
+  parent : view::View,
+  letters~ : () -> Array[String],
+  on_select~ : (Int) -> Unit,
+  label~ : String = "Section index",
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  parent.box(fn(lane : view::View) -> Unit {
+    let _ = lane.over(view::Live::Is(true)).points(view::Live::Is(false))
+    let list = lane.memo(letters)
+    let chosen = signals::signal(-1)
+    let held = ui::ref_new(false)
+    let d = mobile_tokens::index_bubble_d
+    let pop_reach = (1.0 - mobile_tokens::pop_from_scale) * d / 2.0
+    // (the bubble: how far it is shown, and where down the lane the finger is)
+    let shown = motion::NodeWay::new(0.0)
+    let at_y = motion::NodeWay::new(0.0)
+    // (where the column of letters stands in the window: its top and height, as last laid out)
+    let col : signals::Ref[(Double, Double)] = ui::ref_new((0.0, 0.0))
+    let show = fn(on : Bool) -> Unit {
+      let to = if on { 1.0 } else { 0.0 }
+      if shown.target() != to {
+        mobile_tokens::go_way(shown, lane, to, mobile_tokens::m_index_bubble, reach=pop_reach)
+      }
+    }
+    // (the section told last in this hold: each told once as the finger comes to it)
+    let told = ui::ref_new(-1)
+    let choose = fn(i : Int) -> Unit {
+      if i >= 0 && i != told.v {
+        told.v = i
+        chosen.set(i)
+        mobile_tokens::haptic_select()
+        on_select(i)
+      }
+    }
+    let follow = fn(wy : Double) -> Unit {
+      let (top, tall) = col.v
+      let y = if wy < top { top } else if wy > top + tall { top + tall } else { wy }
+      at_y.put(y - lane.rect().1)
+      choose(index_bar_at(wy, top, tall, signals::untracked(list).length()))
+    }
+    let let_go = fn() -> Unit {
+      if held.v {
+        held.v = false
+        show(false)
+      }
+    }
+    // (a finger on the bar: put down on a letter, the column's at once (feedback on the down); taken over by the bar
+    // as it goes down past the slop, so nothing scrolling round it takes it, the bar's from there)
+    let drag = fn(dr : view::Drag) -> Unit {
+      match dr.kind {
+        view::DragIs::Down => {
+          if signals::untracked(disabled) || signals::untracked(list).length() == 0 {
+            return
+          }
+          held.v = true
+          follow(dr.wy)
+          // (caught on its way out, it comes back from where it is drawn)
+          show(true)
+        }
+        view::DragIs::Moved => {
+          if !held.v {
+            return
+          }
+          if signals::untracked(disabled) {
+            let_go()
+            return
+          }
+          follow(dr.wy)
+        }
+        // (lifted: the next hold chooses anew, even the section chosen last)
+        view::DragIs::Up => {
+          let_go()
+          told.v = -1
+        }
+        // (called off: taken over by the bar going on with it, or by something else)
+        view::DragIs::Off => let_go()
+      }
+    }
+    lane.reacts(disabled, at_start=false, fn(off : Bool) -> Unit {
+      if off {
+        let_go()
+        told.v = -1
+      }
+    })
+    let _ = lane.owns(fn() {
+      held.v = false
+      shown.stop()
+      at_y.stop()
+    })
+    // (the bubble, on a layer over the lane: laid out once at its top left, moved by the compositor)
+    let _ = lane.box(fn(layer : view::View) -> Unit {
+      let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false)).hides(view::Live::Is(true))
+      let _ = mobile_tokens::moved_by_way(layer, at_y, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
+        (w - hit_of(layer) - mobile_tokens::index_bubble_gap - d, at_y.value_at(t) - d / 2.0)
+      }, also=[shown])
+      let _ = layer.box(fn(bubble : view::View) -> Unit {
+        let _ = bubble
+        .fixed(d, d)
+        .group_alpha(view::Live::By(fn() { shown.shown(bubble) }))
+        .scale(view::Live::By(fn() {
+          if ui::reduced_motion() { 1.0 } else { mobile_tokens::pop_from_scale + (1.0 - mobile_tokens::pop_from_scale) * shown.shown(bubble) }
+        }), moves_besides=false)
+        let _ = Avatar(bubble, content=fn() { AvatarContent::Initials("") }, size=AvatarSize::L, tint=AvatarTint::Accent)
+        // (every letter laid out once over the disc, the chosen one alone seen: a section on changes no words, so
+        // nothing is measured or laid out again as the finger goes)
+        let _ = bubble.box(fn(marks : view::View) -> Unit {
+          let _ = marks.over(view::Live::Is(true))
+          marks.each(fn() {
+            let out : Array[(Int, String)] = []
+            for i, s in list() {
+              out.push((i, s))
+            }
+            out
+          }, fn(e : (Int, String)) -> String { "\{e.0}:\{e.1}" }, fn(m : view::View, e : signals::Signal[(Int, String)]) -> Unit {
+            let _ = m.over(view::Live::Is(true)).center().alpha(view::Live::By(fn() { if chosen.get() == e.get().0 { 1.0 } else { 0.0 } }))
+            let _ = Label(m, text=fn() { e.get().1 }, style=mobile_tokens::TextStyle::Title2, weight=600, ink=Ink::OnAccent, centered=true)
+          }, at_once=true)
+        })
+      })
+    })
+    // (the bar: a finger's reach wide at the lane's trailing edge, the column of letters in the middle of its height)
+    let _ = lane.box(fn(edge : view::View) -> Unit {
+      let _ = edge
+      .over(view::Live::Is(true))
+      .points(view::Live::Is(false))
+      .row(view::Live::Is(true))
+      .lies_along(view::Live::Is(view::Lies::End))
+      let _ = edge.by_room(fn(holder : view::View, room : view::Room) -> Unit {
+        let _ = holder.shrink(view::Live::Is(0.0)).lies_along(view::Live::Is(view::Lies::Middle))
+        let every = holder.memo(fn() {
+          let tall = match room.height() {
+            Some(h) => h
+            None => 0.0
+          }
+          index_bar_every(list().length(), tall - 2.0 * mobile_tokens::index_bar_y, mobile_tokens::index_bar_row)
+        })
+        let _ = holder.box(fn(bar : view::View) -> Unit {
+          let _ = bar
+          .width(view::Live::By(fn() { Some(hit_of(bar)) }))
+          .shrink(view::Live::Is(0.0))
+          .group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
+          .says(view::Live::By(fn() {
+            let ls = list()
+            let i = chosen.get()
+            let n = ls.length()
+            Some(view::said(
+              view::Role::Slider,
+              label~,
+              value=if i >= 0 && i < n { ls[i] } else { "" },
+              range=(0.0, (if i < 0 { 0 } else { i }).to_double(), (if n > 0 { n - 1 } else { 0 }).to_double()),
+              actions=[view::Action::Increment, view::Action::Decrement],
+              disabled=disabled(),
+            ))
+          }))
+          .on_step(fn(by : Int) -> Unit {
+            let n = signals::untracked(list).length()
+            if n <= 0 || signals::untracked(disabled) {
+              return
+            }
+            let cur = chosen.untracked()
+            let to = if cur < 0 { 0 } else if cur + by < 0 { 0 } else if cur + by >= n { n - 1 } else { cur + by }
+            choose(to)
+          })
+          .claims(fn(dx : Double, dy : Double) -> Bool {
+            !signals::untracked(disabled) && dy.abs() > ui::touch_slop() && dy.abs() > dx.abs()
+          })
+          .on_drag(whole=true, drag)
+          let _ = bar.box(fn(column : view::View) -> Unit {
+            let _ = column.fills_across(view::Live::Is(true)).on_drag(whole=true, drag)
+            let _ = column.on_layout(fn(_x, y, _w, h) { col.v = (y, h) })
+            column.each(fn() {
+              let ls = list()
+              let k = every()
+              let out : Array[(Int, String)] = []
+              for i, s in ls {
+                if i % k == 0 {
+                  out.push((i, s))
+                }
+              }
+              out
+            }, fn(e : (Int, String)) -> String { "\{e.0}:\{e.1}" }, fn(row : view::View, e : signals::Signal[(Int, String)]) -> Unit {
+              let _ = row.height(view::Live::Is(Some(mobile_tokens::index_bar_row))).fills_across(view::Live::Is(true)).center()
+              let _ = Label(row, text=fn() { e.get().1 }, style=mobile_tokens::TextStyle::Caption1, weight=600, ink=Ink::Accent, centered=true)
+            }, at_once=true)
+          })
+        })
+      })
+    })
+  })
+}
