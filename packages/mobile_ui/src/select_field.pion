@@ -1,0 +1,566 @@
+///| Selection field (`SelectField`) and option sheet (`SelectSheet`): choosing one value from a list in a detached
+///| bottom sheet rather than a web dropdown.
+///|
+///| - `SelectField`: reuses `FieldStyle` (`Filled` 44pt well-grey capsule with an optional title over it, or `InRow`
+///|   52pt well row inside a `WellGroup`), never bordered. Shows placeholder in tertiary ink while empty, the selected
+///|   label in primary ink truncated on one line with an ellipsis so long text never overflows, `AccessoryKind::UpDown`
+///|   at its end, optional `InlineNotice(..., tone=Danger)` error underneath, and dims to `press_off_alpha` while
+///|   disabled (taking no press and marked disabled for screen readers).
+///| - `SelectSheet`: detached `Sheet` (`scroll=false` with a single windowed `View::scrolls_reused` list of `RadioRow`s
+///|   so 100+ options stay bounded with zero nested vertical scrolling), optional built-in `SearchField` (native
+///|   keyboard) that clears on close and reopen, and explicit `SelectCommit` (`CommitOnApply` draft + `Ink` foot commit with
+///|   cancel-restore on ×, scrim, drag or Android Back; or `CommitOnTap` tap-to-commit).
+
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| One choice in a `SelectSheet`: `value` is the stable identifier, `label` is shown on the row and in `SelectField`,
+///| optional `detail` is a grey second line, optional `icon` leads the row, and optional `keywords` are searched
+///| alongside `label`, `detail` and `value`.
+#derive(Eq)
+pub struct SelectOption {
+  pub value : String
+  pub label : String
+  pub detail : String
+  pub icon : String
+  pub keywords : String
+}
+
+///|
+pub fn SelectOption::new(
+  value : String,
+  label : String,
+  detail~ : String = "",
+  icon~ : String = "",
+  keywords~ : String = "",
+) -> SelectOption {
+  SelectOption::{ value, label, detail, icon, keywords }
+}
+
+///| When a choice in `SelectSheet` is handed to `on_select`:
+///| - `CommitOnApply`: tapping a `RadioRow` updates the sheet's draft; the `Ink` foot button commits and closes, while ×,
+///|   scrim, drag-down and Android Back cancel and restore the previous value.
+///| - `CommitOnTap`: tapping a `RadioRow` commits and closes at once; ×, scrim, drag-down and Android Back leave the
+///|   previous value unchanged.
+#derive(Eq)
+pub enum SelectCommit {
+  CommitOnApply
+  CommitOnTap
+}
+
+///| Copy for `SelectSheet` in one language.
+pub struct SelectWords {
+  pub title : String
+  pub search_placeholder : String
+  pub cancel : String
+  pub apply : String
+  pub empty : String
+}
+
+///| English copy for `SelectSheet`.
+pub fn SelectWords::en() -> SelectWords {
+  SelectWords::{
+    title: "Select",
+    search_placeholder: "Search",
+    cancel: "Cancel",
+    apply: "Done",
+    empty: "No matches",
+  }
+}
+
+///| Simplified Chinese copy for `SelectSheet`.
+pub fn SelectWords::zh() -> SelectWords {
+  SelectWords::{
+    title: "选择",
+    search_placeholder: "搜索",
+    cancel: "取消",
+    apply: "确定",
+    empty: "没有匹配项",
+  }
+}
+
+///| The same words with selected fields replaced.
+pub fn SelectWords::with(
+  self : SelectWords,
+  title? : String,
+  search_placeholder? : String,
+  cancel? : String,
+  apply? : String,
+  empty? : String,
+) -> SelectWords {
+  SelectWords::{
+    title: title.unwrap_or(self.title),
+    search_placeholder: search_placeholder.unwrap_or(self.search_placeholder),
+    cancel: cancel.unwrap_or(self.cancel),
+    apply: apply.unwrap_or(self.apply),
+    empty: empty.unwrap_or(self.empty),
+  }
+}
+
+///| Lowercase ASCII letters in `s` (leaving non-ASCII UTF-8 intact) for case-insensitive option filtering.
+fn select_field_ascii_lower(s : String) -> String {
+  let buf = StringBuilder::new()
+  for i = 0; i < s.length(); i = i + 1 {
+    let c = s.code_unit_at(i)
+    if c >= 65 && c <= 90 {
+      buf.write_char((c + 32).unsafe_to_char())
+    } else {
+      buf.write_char(c.unsafe_to_char())
+    }
+  }
+  buf.to_string()
+}
+
+///| Whether `haystack` contains `needle` (already ASCII-lowercased).
+fn select_field_contains_lower(haystack : String, needle : String) -> Bool {
+  if needle == "" {
+    return true
+  }
+  select_field_ascii_lower(haystack).contains(needle)
+}
+
+///| Indices of `options` matching `query` (trimmed, case-insensitive across `label`, `detail`, `value` and `keywords`).
+pub fn select_filter(options : Array[SelectOption], query : String) -> Array[Int] {
+  let q = select_field_ascii_lower(query.trim(" ").to_string())
+  let out : Array[Int] = []
+  if q == "" {
+    for i in 0..<options.length() {
+      out.push(i)
+    }
+    return out
+  }
+  for i, opt in options {
+    if select_field_contains_lower(opt.label, q) ||
+    select_field_contains_lower(opt.detail, q) ||
+    select_field_contains_lower(opt.value, q) ||
+    select_field_contains_lower(opt.keywords, q) {
+      out.push(i)
+    }
+  }
+  out
+}
+
+///| Label of the option whose `value` matches `selected`, or `None`.
+pub fn select_label_of(options : Array[SelectOption], selected : Option[String]) -> Option[String] {
+  match selected {
+    None => None
+    Some(v) => {
+      for opt in options {
+        if opt.value == v {
+          return Some(opt.label)
+        }
+      }
+      None
+    }
+  }
+}
+
+///| Whether `selected` matches a non-empty option `value` in `options`.
+fn select_field_has_value(options : Array[SelectOption], selected : Option[String]) -> Bool {
+  match selected {
+    None => false
+    Some(v) => {
+      if v == "" {
+        return false
+      }
+      for opt in options {
+        if opt.value == v {
+          return true
+        }
+      }
+      false
+    }
+  }
+}
+
+///| Fallback option while a reused row is between keys or out of bounds.
+let select_field_empty_opt : SelectOption = SelectOption::{ value: "", label: "", detail: "", icon: "", keywords: "" }
+
+///| Active error string for `error`, or `""` when none.
+fn select_field_error_text(error : Option[() -> Option[String]]) -> String {
+  match error {
+    Some(f) =>
+    match f() {
+      Some(msg) => msg
+      None => ""
+    }
+    None => ""
+  }
+}
+
+///| A selection trigger in `FieldStyle::Filled` (44pt well-grey capsule with optional label above) or
+///| `FieldStyle::InRow` (52pt well row inside a `WellGroup`), never bordered. Shows `placeholder` in tertiary ink while
+///| `value` is `None` or `""`, the selected text truncated on one line with an ellipsis in primary ink, `⌃⌄` at its
+///| end, optional `InlineNotice(..., tone=Danger)` error below, and `press_off_alpha` + disabled semantics while
+///| `disabled` is true.
+#render_thread
+pub fn SelectField(
+  parent : view::View,
+  label~ : () -> String,
+  value~ : () -> Option[String],
+  placeholder~ : () -> String,
+  on_open~ : () -> Unit,
+  style~ : FieldStyle = FieldStyle::Filled,
+  leading? : String,
+  error? : () -> Option[String],
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  let has_value = fn() -> Bool {
+    match value() {
+      Some(s) => s != ""
+      None => false
+    }
+  }
+  let shown_text = fn() -> String {
+    match value() {
+      Some(s) if s != "" => s
+      _ => placeholder()
+    }
+  }
+  match style {
+    Filled =>
+    parent.box(fn(col : view::View) -> Unit {
+      let _ = col.shrink(view::Live::Is(0.0)).gap(view::Live::Is(mobile_tokens::sp_8))
+      let title_lbl = Label(
+        col,
+        text=label,
+        style=mobile_tokens::TextStyle::Subheadline,
+        weight=500,
+        ink=Ink::Secondary,
+        lines=Lines::Wrap,
+      )
+      let _ = title_lbl.laid_nowhere(view::Live::By(fn() { label() == "" }))
+      let lead = match leading {
+        Some(_) => mobile_tokens::field_lead_pad
+        None => mobile_tokens::field_pad_x
+      }
+      let trigger = Pressable(
+        col,
+        label~,
+        value=shown_text,
+        on_press=on_open,
+        feel=PressFeel::Sink,
+        disabled~,
+        role=view::Role::Button,
+        children=fn(b : view::View) -> Unit {
+          pressable_extend(b, visual=mobile_tokens::field_h, wide=true)
+          let _ = b
+          .fills_across(view::Live::Is(true))
+          .group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
+          let _ = b.box(fn(cap : view::View) -> Unit {
+            let _ = cap
+            .row(view::Live::Is(true))
+            .fills_across(view::Live::Is(true))
+            .height(view::Live::Is(Some(mobile_tokens::field_h)))
+            .padding(view::Live::Is((lead, 0.0, mobile_tokens::field_pad_x, 0.0)))
+            .gap(view::Live::Is(mobile_tokens::field_icon_gap))
+            .lines_up(view::Live::Is(Some(view::Along::Middle)))
+            .points(view::Live::Is(false))
+            pressable_wash(cap, by=b, feel=PressFeel::Wash(SurfaceKind::Well), radius=SurfaceRadius::Capsule)
+            match leading {
+              Some(g) => {
+                let _ = Glyph(cap, name=g, size=mobile_tokens::field_icon, ink=Ink::Secondary)
+              }
+              None => ()
+            }
+            let _ = cap.box(fn(slot : view::View) -> Unit {
+              let _ = gives_way(slot)
+              slot.pick(has_value, fn(s : view::View, has : Bool) -> Unit {
+                let _ = Label(
+                  s,
+                  text=shown_text,
+                  style=mobile_tokens::TextStyle::Body,
+                  ink=if has { Ink::Primary } else { Ink::Tertiary },
+                  lines=Lines::One,
+                )
+              }, at_once=true, contents=true)
+            })
+            let _ = Accessory(cap, kind=AccessoryKind::UpDown)
+          })
+        },
+      )
+      let _ = trigger.says_over(fn(s : view::Said) -> view::Said {
+        view::Said::{ ..s, haspopup: Some(view::SaidPopup::Menu) }
+      })
+      if error is Some(_) {
+        col.show(fn() { select_field_error_text(error) != "" }, fn(e : view::View) -> Unit {
+          let _ = InlineNotice(e, text=fn() { select_field_error_text(error) }, tone=NoticeTone::Danger)
+        }, at_once=true)
+      }
+    })
+    InRow =>
+    parent.box(fn(wrap : view::View) -> Unit {
+      let _ = wrap.shrink(view::Live::Is(0.0))
+      separated_over(wrap, tone=SeparatorTone::Cut)
+      let row = Pressable(
+        wrap,
+        label~,
+        value=shown_text,
+        on_press=on_open,
+        feel=PressFeel::RowWash,
+        disabled~,
+        role=view::Role::Button,
+        children=fn(r : view::View) -> Unit {
+          let _ = r
+          .row(view::Live::Is(true))
+          .shrink(view::Live::Is(0.0))
+          .min_height(view::Live::Is(Some(mobile_tokens::well_row_h)))
+          .padding(view::Live::Is((mobile_tokens::sp_16, 0.0, mobile_tokens::sp_16, 0.0)))
+          .gap(view::Live::Is(mobile_tokens::in_row_gap))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          .group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
+          let _ = Label(r, text=label, style=mobile_tokens::TextStyle::Callout, ink=Ink::Primary, lines=Lines::One)
+          let _ = r.box(fn(slot : view::View) -> Unit {
+            let _ = gives_way(slot).row(view::Live::Is(true)).justify(view::Lies::End)
+            slot.pick(has_value, fn(s : view::View, has : Bool) -> Unit {
+              let _ = Label(
+                s,
+                text=shown_text,
+                style=mobile_tokens::TextStyle::Callout,
+                ink=if has { Ink::Secondary } else { Ink::Tertiary },
+                lines=Lines::One,
+              )
+            }, at_once=true, contents=true)
+          })
+          let _ = Accessory(r, kind=AccessoryKind::UpDown)
+        },
+      )
+      let _ = row.says_over(fn(s : view::Said) -> view::Said {
+        view::Said::{ ..s, haspopup: Some(view::SaidPopup::Menu) }
+      })
+      if error is Some(_) {
+        wrap.show(fn() { select_field_error_text(error) != "" }, fn(e : view::View) -> Unit {
+          let _ = e.padding(view::Live::Is((mobile_tokens::sp_16, 0.0, mobile_tokens::sp_16, mobile_tokens::sp_8)))
+          let _ = InlineNotice(e, text=fn() { select_field_error_text(error) }, tone=NoticeTone::Danger)
+        }, at_once=true)
+      }
+    })
+  }
+}
+
+///| Detached bottom sheet for choosing one option from `options`:
+///| - Built on `Sheet(..., scroll=false, list_scroll=list_scroll)` so the option list uses `View::scrolls_reused`
+///|   (windowed `RadioRow`s for 100+ items with zero nested vertical scrolling).
+///| - With `searchable=true`, mounts a `SearchField` fixed above the list; closing or reopening clears the search query
+///|   and releases the keyboard so state never leaks across sessions.
+///| - In `SelectCommit::CommitOnApply` (default), tapping a row updates the draft (shown in `SheetHead`'s subtitle), the
+///|   `Ink` foot button commits via `on_select` and closes, and × / scrim / drag / Android Back cancel and restore.
+///| - In `SelectCommit::CommitOnTap`, tapping a row commits via `on_select` and closes at once.
+#render_thread
+pub fn SelectSheet(
+  parent : view::View,
+  host~ : SheetHost,
+  options~ : () -> Array[SelectOption],
+  selected~ : () -> Option[String],
+  on_select~ : (String) -> Unit,
+  words~ : SelectWords = SelectWords::en(),
+  searchable~ : Bool = false,
+  commit~ : SelectCommit = SelectCommit::CommitOnApply,
+  detents~ : Array[Detent] = [Detent::Medium, Detent::Large],
+  presence? : SheetPresence,
+  on_closed? : () -> Unit,
+  search_field? : ui::Field,
+) -> view::View {
+  let draft : signals::Signal[Option[String]] = signals::signal(signals::untracked(selected))
+  let query_field = search_field.unwrap_or(ui::Field::new())
+  let list_scroll = view::Scroll::list()
+  let committed : signals::Ref[Bool] = ui::ref_new(false)
+  let reset_search = fn() {
+    if query_field.text() != "" {
+      query_field.set("")
+    }
+    query_field.let_go()
+    list_scroll.put(0.0)
+  }
+  let restart = fn() {
+    committed.v = false
+    draft.set(signals::untracked(selected))
+    reset_search()
+  }
+  parent.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    layer.reacts(fn() { host.presence() > 0.5 }, fn(on : Bool) {
+      if on {
+        restart()
+      } else {
+        // (release keyboard as closing begins, keeping filtered results intact until on_closed so it never flashes)
+        query_field.let_go()
+      }
+    }, at_start=false)
+    let draft_valid = fn() -> Bool { select_field_has_value(options(), draft.get()) }
+    let head = fn(hd : view::View) {
+      match commit {
+        CommitOnApply => {
+          let sub = hd.memo(fn() { select_label_of(options(), draft.get()).unwrap_or("") })
+          let _ = SheetHead(
+            hd,
+            title=fn() { words.title },
+            subtitle=sub,
+            on_close=fn() { host.close() },
+          )
+        }
+        CommitOnTap => {
+          let _ = SheetHead(hd, title=fn() { words.title }, on_close=fn() { host.close() })
+        }
+      }
+    }
+    let foot : Option[(view::View) -> Unit] = match commit {
+      CommitOnApply =>
+      Some(fn(ft : view::View) {
+        let _ = PageInset(ft, side=InsetSide::TextColumn, children=fn(i : view::View) -> Unit {
+          let _ = Button(
+            i,
+            label=fn() { words.apply },
+            kind=ButtonKind::Ink,
+            fill=true,
+            disabled=fn() { !draft_valid() },
+            on_press=fn() {
+              if !committed.v {
+                match signals::untracked(fn() { draft.get() }) {
+                  Some(v) if select_field_has_value(signals::untracked(options), Some(v)) => {
+                    committed.v = true
+                    on_select(v)
+                    host.close()
+                  }
+                  _ => ()
+                }
+              }
+            },
+          )
+        })
+      })
+      CommitOnTap => None
+    }
+    let _ = Sheet(
+      layer,
+      host=host,
+      detents=detents,
+      presence?=presence,
+      on_closed=fn() {
+        reset_search()
+        match on_closed {
+          Some(f) => f()
+          None => ()
+        }
+      },
+      head=head,
+      foot?=foot,
+      scroll=false,
+      list_scroll=list_scroll,
+      content=fn(c : view::View) {
+        let filtered = c.memo(fn() {
+          let q = if searchable { query_field.text() } else { "" }
+          select_filter(options(), q)
+        })
+        let has_detail = c.memo(fn() {
+          for opt in options() {
+            if opt.detail != "" {
+              return true
+            }
+          }
+          false
+        })
+        if searchable {
+          c.reacts(fn() { query_field.text() }, fn(_q : String) { list_scroll.put(0.0) }, at_start=false)
+          let _ = PageInset(c, side=InsetSide::WellInset, children=fn(i : view::View) -> Unit {
+            let _ = SearchField(
+              i,
+              field=query_field,
+              placeholder=words.search_placeholder,
+              label=words.search_placeholder,
+              cancel_label=words.cancel,
+            )
+          })
+        }
+        let _ = c.box(fn(vp : view::View) -> Unit {
+          let _ = gives_way(vp)
+          let est = if signals::untracked(has_detail) { mobile_tokens::row2_h } else { mobile_tokens::row_h }
+          vp.show(fn() { filtered().length() == 0 }, fn(em : view::View) -> Unit {
+            let _ = PageInset(em, side=InsetSide::WellInset, children=fn(i : view::View) -> Unit {
+              let _ = InlineEmpty(i, text=fn() { words.empty })
+            })
+          }, at_once=true)
+          vp.show(fn() { filtered().length() > 0 }, fn(holder : view::View) -> Unit {
+            let _ = holder.fill()
+            let _ = holder.scrolls_reused(
+              list_scroll,
+              filtered,
+              fn(row : view::View, key : () -> Int) -> Unit {
+                let opt = row.memo(fn() {
+                  let opts = options()
+                  let idx = key()
+                  if idx >= 0 && idx < opts.length() { opts[idx] } else { select_field_empty_opt }
+                })
+                let is_sel = fn() -> Bool {
+                  let cur = match commit {
+                    CommitOnApply => draft.get()
+                    CommitOnTap => selected()
+                  }
+                  let v = opt().value
+                  v != "" && cur == Some(v)
+                }
+                let pick_row = fn() {
+                  let v = signals::untracked(fn() { opt().value })
+                  if v == "" {
+                    return
+                  }
+                  match commit {
+                    CommitOnApply => draft.set(Some(v))
+                    CommitOnTap => {
+                      if !committed.v && select_field_has_value(signals::untracked(options), Some(v)) {
+                        committed.v = true
+                        draft.set(Some(v))
+                        on_select(v)
+                        host.close()
+                      }
+                    }
+                  }
+                }
+                row.pick(fn() { (opt().icon, opt().detail != "") }, fn(slot : view::View, shape : (String, Bool)) -> Unit {
+                  let (icon, with_detail) = shape
+                  let _ = match (icon != "", with_detail) {
+                    (true, true) =>
+                    RadioRow(
+                      slot,
+                      title=fn() { opt().label },
+                      subtitle=fn() { opt().detail },
+                      icon=icon,
+                      selected=is_sel,
+                      on_select=pick_row,
+                    )
+                    (true, false) =>
+                    RadioRow(
+                      slot,
+                      title=fn() { opt().label },
+                      icon=icon,
+                      selected=is_sel,
+                      on_select=pick_row,
+                    )
+                    (false, true) =>
+                    RadioRow(
+                      slot,
+                      title=fn() { opt().label },
+                      subtitle=fn() { opt().detail },
+                      selected=is_sel,
+                      on_select=pick_row,
+                    )
+                    (false, false) =>
+                    RadioRow(
+                      slot,
+                      title=fn() { opt().label },
+                      selected=is_sel,
+                      on_select=pick_row,
+                    )
+                  }
+                }, at_once=true, contents=true)
+              },
+              est~,
+            )
+          }, at_once=true)
+        })
+      },
+    )
+  })
+}

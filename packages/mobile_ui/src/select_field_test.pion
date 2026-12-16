@@ -1,0 +1,597 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///|
+fn select_test_paper_options() -> Array[SelectOption] {
+  [
+    SelectOption::new("matte", "Matte Fine Art", detail="310 gsm cotton rag", keywords="cotton paper"),
+    SelectOption::new("lustre", "Satin Lustre", detail="260 gsm resin coated", keywords="semi-gloss"),
+    SelectOption::new("glossy", "High Gloss", detail="280 gsm photo paper", keywords="shiny"),
+    SelectOption::new("baryta", "Archival Baryta", detail="315 gsm fiber base", keywords="museum"),
+  ]
+}
+
+///|
+fn select_test_many_options(n : Int) -> Array[SelectOption] {
+  let out : Array[SelectOption] = []
+  for i in 0..<n {
+    let zone = "UTC+\{i % 12}:00"
+    out.push(
+      SelectOption::new(
+        "tz_\{i}",
+        "Region \{i + 1} — City \{i + 1}",
+        detail=zone,
+        keywords="zone \{i + 1} \{zone}",
+      ),
+    )
+  }
+  out
+}
+
+///|
+fn select_test_phone(
+  w~ : Double = 390.0,
+  h~ : Double = 852.0,
+  dark~ : Bool = false,
+  android~ : Bool = false,
+  body : (view::View) -> Unit,
+) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      body(p)
+    })
+  }, w=w, h=h, platform=if android { 2 } else { 1 }, dark=dark)
+}
+
+///|
+fn select_test_tap(t : ui::Tester, n : ui::SemNode) -> Unit {
+  t.tap(n.rect.0 + n.rect.2 / 2.0, n.rect.1 + n.rect.3 / 2.0)
+}
+
+///|
+fn select_test_has_words(t : ui::Tester, needle : String) -> Bool {
+  for d in t.drawn() {
+    if d.words == needle {
+      return true
+    }
+  }
+  false
+}
+
+///|
+test "select_field: pure filter (case-insensitive, keywords, detail, Chinese) and label lookup" {
+  let opts = [
+    SelectOption::new("tokyo", "Asia/Tokyo", detail="UTC+09:00 · 日本标准时间", keywords="japan jst 东京"),
+    SelectOption::new("zurich", "Europe/Zurich", detail="UTC+01:00", keywords="switzerland cet"),
+    SelectOption::new("auckland", "Pacific/Auckland", detail="UTC+12:00", keywords="new zealand"),
+  ]
+  debug_assert(select_filter(opts, "").length() == 3, "empty query returns all")
+  debug_assert(select_filter(opts, "   ").length() == 3, "whitespace query returns all")
+  debug_assert(select_filter(opts, "TOKYO") == [0], "case-insensitive label match")
+  debug_assert(select_filter(opts, "switzerland") == [1], "keywords match")
+  debug_assert(select_filter(opts, "UTC+12") == [2], "detail match")
+  debug_assert(select_filter(opts, "东京") == [0], "Chinese match")
+  debug_assert(select_filter(opts, "nomatch").length() == 0, "no match returns empty")
+  debug_assert(select_label_of(opts, Some("zurich")) == Some("Europe/Zurich"), "label lookup hit")
+  debug_assert(select_label_of(opts, Some("missing")) is None, "label lookup miss")
+  debug_assert(select_label_of(opts, None) is None, "label lookup none")
+}
+
+///|
+test "select_field: empty, selected (long text no overflow), error, disabled states" {
+  let chosen : signals::Signal[Option[String]] = signals::signal(None)
+  let err : signals::Signal[Option[String]] = signals::signal(Some("Please choose a print paper."))
+  let off = signals::signal(false)
+  let opens = ui::ref_new(0)
+  let t = select_test_phone(w=320.0, fn(p) {
+    let _ = p.box(fn(col) {
+      let _ = col.padding(view::Live::Is((mobile_tokens::page_x, 80.0, mobile_tokens::page_x, 20.0))).gap(view::Live::Is(mobile_tokens::sp_12))
+      let _ = SelectField(
+        col,
+        label=fn() { "Print paper" },
+        value=fn() { chosen.get() },
+        placeholder=fn() { "Select paper" },
+        on_open=fn() { opens.v = opens.v + 1 },
+        error=fn() { err.get() },
+        disabled=fn() { off.get() },
+      )
+    })
+  })
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(select_test_has_words(t, "Select paper"), "placeholder visible when empty")
+  debug_assert(select_test_has_words(t, "Please choose a print paper."), "error visible")
+  mobile_audit::assert_mobile_native(t, android=false, label="select_field_empty_err")
+  // (tap opens)
+  let btns = t.all(view::Role::Button, label="Print paper")
+  debug_assert(btns.length() == 1, "one select button")
+  select_test_tap(t, btns[0])
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(opens.v == 1, "tap triggers on_open")
+  // (select super-long text, clear error: must not overflow 320px width)
+  chosen.set(Some("Extra-long Archival Cotton Rag Museum Grade Paper 350gsm (Limited Edition Print Series)"))
+  err.set(None)
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(!select_test_has_words(t, "Please choose a print paper."), "error cleared")
+  for d in t.drawn() {
+    debug_assert(d.x + d.w <= 320.0 + 0.5, "no horizontal overflow on 320px")
+  }
+  mobile_audit::assert_mobile_native(t, android=false, label="select_field_long")
+  // (disabled: cannot open and screen reader marks disabled=true)
+  off.set(true)
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(t.all(view::Role::Button, label="Print paper", disabled=true).length() == 1, "screen reader marks disabled")
+  let db = t.all(view::Role::Button, label="Print paper", disabled=true)[0]
+  select_test_tap(t, db)
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(opens.v == 1, "disabled field ignores tap")
+  mobile_audit::assert_idle_quiet(t, label="select_field_states")
+  t.dispose()
+}
+
+///|
+test "select_field: InRow style inside WellGroup passes native audit on iOS and Android" {
+  for look in [(false, false), (true, true)] {
+    let (dark, android) = look
+    let chosen : signals::Signal[Option[String]] = signals::signal(Some("English (UK)"))
+    let t = select_test_phone(dark~, android~, fn(p) {
+      let _ = p.box(fn(col) {
+        let _ = col.padding(view::Live::Is((0.0, 80.0, 0.0, 20.0)))
+        let _ = WellGroup(col, label="Preferences", children=fn(g) {
+          let _ = SelectField(
+            g,
+            label=fn() { "Language" },
+            value=fn() { chosen.get() },
+            placeholder=fn() { "Choose" },
+            on_open=fn() { () },
+            style=FieldStyle::InRow,
+          )
+        })
+      })
+    })
+    let _ = t.frames(4, ms=16.0)
+    debug_assert(select_test_has_words(t, "English (UK)"), "InRow value visible")
+    mobile_audit::assert_mobile_native(t, android~, label="select_in_row")
+    mobile_audit::assert_idle_quiet(t, label="select_in_row")
+    t.dispose()
+  }
+}
+
+///|
+test "select_sheet: Confirm mode draft, cancel-restore (Close & Android Back), Done commit" {
+  let host = SheetHost::new()
+  let opts = select_test_paper_options()
+  let selected : signals::Signal[Option[String]] = signals::signal(Some("matte"))
+  let committed : Array[String] = []
+  let t = select_test_phone(android=true, fn(p) {
+    let _ = SelectField(
+      p,
+      label=fn() { "Paper" },
+      value=fn() { select_label_of(opts, selected.get()) },
+      placeholder=fn() { "Choose paper" },
+      on_open=fn() { host.open(detent=Detent::Large) },
+    )
+    let _ = SelectSheet(
+      p,
+      host=host,
+      options=fn() { opts },
+      selected=fn() { selected.get() },
+      on_select=fn(v) {
+        committed.push(v)
+        selected.set(Some(v))
+      },
+      words=SelectWords::en().with(title="Paper"),
+      searchable=true,
+      commit=SelectCommit::CommitOnApply,
+    )
+  })
+  let _ = t.frame(ms=16.0)
+  host.open(detent=Detent::Large)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(host.is_open(), "sheet opened")
+  // (initially matte is checked)
+  debug_assert(t.all(view::Role::Radio, label="Matte Fine Art", checked=view::Check::On).length() == 1, "matte initially checked")
+  // (tap High Gloss -> draft updates, committed unchanged)
+  let gloss = t.all(view::Role::Radio, label="High Gloss")
+  debug_assert(gloss.length() == 1, "gloss radio present")
+  select_test_tap(t, gloss[0])
+  let _ = t.frames(6, ms=16.0)
+  debug_assert(t.all(view::Role::Radio, label="High Gloss", checked=view::Check::On).length() == 1, "draft checked High Gloss")
+  debug_assert(committed.length() == 0 && selected.get() == Some("matte"), "not committed yet")
+  // (Android Back cancels and restores original selection)
+  t.back()
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!host.is_open(), "Back closes sheet")
+  debug_assert(committed.length() == 0 && selected.get() == Some("matte"), "Back did not commit")
+  // (Reopen: matte must be restored as checked, NOT High Gloss)
+  host.open(detent=Detent::Large)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(t.all(view::Role::Radio, label="Matte Fine Art", checked=view::Check::On).length() == 1, "reopen restored matte")
+  debug_assert(t.all(view::Role::Radio, label="High Gloss", checked=view::Check::Off).length() == 1, "High Gloss unchecked on reopen")
+  // (Pick Archival Baryta and press Done -> commits)
+  let baryta = t.all(view::Role::Radio, label="Archival Baryta")[0]
+  select_test_tap(t, baryta)
+  let _ = t.frames(4, ms=16.0)
+  let done_btn = t.all(view::Role::Button, label="Done")[0]
+  select_test_tap(t, done_btn)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!host.is_open(), "Done closes sheet")
+  debug_assert(committed == ["baryta"] && selected.get() == Some("baryta"), "Done committed baryta")
+  mobile_audit::assert_idle_quiet(t, label="select_confirm")
+  t.dispose()
+}
+
+///|
+test "select_sheet: Immediate mode commits on row tap and closes" {
+  let host = SheetHost::new()
+  let opts = select_test_paper_options()
+  let selected : signals::Signal[Option[String]] = signals::signal(Some("matte"))
+  let committed : Array[String] = []
+  let t = select_test_phone(fn(p) {
+    let _ = SelectSheet(
+      p,
+      host=host,
+      options=fn() { opts },
+      selected=fn() { selected.get() },
+      on_select=fn(v) {
+        committed.push(v)
+        selected.set(Some(v))
+      },
+      words=SelectWords::en().with(title="Paper"),
+      commit=SelectCommit::CommitOnTap,
+    )
+  })
+  let _ = t.frame(ms=16.0)
+  host.open(detent=Detent::Medium)
+  let _ = t.frames(60, ms=16.0)
+  let lustre = t.all(view::Role::Radio, label="Satin Lustre")[0]
+  select_test_tap(t, lustre)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!host.is_open(), "Immediate closes on tap")
+  debug_assert(committed == ["lustre"] && selected.get() == Some("lustre"), "Immediate committed lustre")
+  t.dispose()
+}
+
+///|
+test "select_sheet: search filters live, shows empty notice, and resets cleanly on close and reopen" {
+  let host = SheetHost::new()
+  let opts = select_test_paper_options()
+  let selected : signals::Signal[Option[String]] = signals::signal(Some("matte"))
+  let t = select_test_phone(android=true, fn(p) {
+    let _ = SelectSheet(
+      p,
+      host=host,
+      options=fn() { opts },
+      selected=fn() { selected.get() },
+      on_select=fn(v) { selected.set(Some(v)) },
+      words=SelectWords::en().with(title="Paper"),
+      searchable=true,
+    )
+  })
+  let _ = t.frame(ms=16.0)
+  host.open(detent=Detent::Large)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(t.all(view::Role::Radio).length() == 4, "all 4 options initially")
+  // (focus search field and type "baryta")
+  let sf = t.all(view::Role::TextField, label="Search")[0]
+  select_test_tap(t, sf)
+  let _ = t.frames(4, ms=16.0)
+  t.type_text("baryta")
+  let _ = t.frames(6, ms=16.0)
+  debug_assert(t.all(view::Role::Radio).length() == 1, "filtered down to 1 option")
+  debug_assert(t.all(view::Role::Radio, label="Archival Baryta").length() == 1, "matched Archival Baryta")
+  // (unmatched query shows empty notice)
+  t.type_text("zzz")
+  let _ = t.frames(6, ms=16.0)
+  debug_assert(t.all(view::Role::Radio).length() == 0, "0 matches")
+  debug_assert(select_test_has_words(t, "No matches"), "empty notice visible")
+  // (close via Back, reopen -> search cleared, all 4 options back)
+  t.back()
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!host.is_open(), "closed via Back")
+  host.open(detent=Detent::Large)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(t.all(view::Role::Radio).length() == 4, "reopen cleared search and restored all 4 options")
+  t.dispose()
+}
+
+///|
+test "select_sheet: large list (150 items) is windowed (bounded radios) with zero nested vertical scroll" {
+  let host = SheetHost::new()
+  let opts = select_test_many_options(150)
+  let selected : signals::Signal[Option[String]] = signals::signal(Some("tz_0"))
+  let t = select_test_phone(fn(p) {
+    let _ = SelectSheet(
+      p,
+      host=host,
+      options=fn() { opts },
+      selected=fn() { selected.get() },
+      on_select=fn(v) { selected.set(Some(v)) },
+      words=SelectWords::en().with(title="Time zone"),
+      searchable=true,
+    )
+  })
+  let _ = t.frame(ms=16.0)
+  host.open(detent=Detent::Large)
+  let _ = t.frames(60, ms=16.0)
+  let radios = t.all(view::Role::Radio)
+  debug_assert(radios.length() > 0 && radios.length() < 60, "windowed list materializes far fewer than 150 rows: got \{radios.length()}")
+  mobile_audit::assert_mobile_native(t, android=false, label="select_large_list")
+  mobile_audit::assert_idle_quiet(t, label="select_large_list")
+  t.dispose()
+}
+
+///|
+test "select_sheet: matrix light/dark, iOS/Android, 320/393/430, zh/en, Dynamic Type 1.3x, Reduce Motion, host-driven" {
+  let opts = [
+    SelectOption::new("sh", "亚洲 / 上海", detail="UTC+08:00 标准时间"),
+    SelectOption::new("ty", "亚洲 / 东京", detail="UTC+09:00 标准时间"),
+    SelectOption::new("ld", "欧洲 / 伦敦", detail="UTC+00:00 格林威治时间"),
+  ]
+  for look in [(false, false, 320.0, 1.3), (true, false, 393.0, 1.0), (false, true, 430.0, 1.0)] {
+    let (dark, android, w, scale) = look
+    ui::set_font_scale(Some(scale))
+    let host = SheetHost::new()
+    let selected : signals::Signal[Option[String]] = signals::signal(Some("sh"))
+    let t = select_test_phone(w~, dark~, android~, fn(p) {
+      let _ = p.box(fn(col) {
+        let _ = col.padding(view::Live::Is((mobile_tokens::page_x, 80.0, mobile_tokens::page_x, 20.0)))
+        let _ = SelectField(
+          col,
+          label=fn() { "时区选择" },
+          value=fn() { select_label_of(opts, selected.get()) },
+          placeholder=fn() { "请选择时区" },
+          on_open=fn() { host.open(detent=Detent::Large) },
+        )
+      })
+      let _ = SelectSheet(
+        p,
+        host=host,
+        options=fn() { opts },
+        selected=fn() { selected.get() },
+        on_select=fn(v) { selected.set(Some(v)) },
+        words=SelectWords::zh().with(title="选择时区"),
+        searchable=true,
+      )
+    })
+    let _ = t.frame(ms=16.0)
+    // (host-driven motion on open: sheet Dialog top rises across frames)
+    let sheet_y = fn() -> Double {
+      let ds = t.all(view::Role::Dialog)
+      if ds.length() > 0 { ds[0].rect.1 } else { 852.0 }
+    }
+    let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { host.open(detent=Detent::Large) }, probe=sheet_y, ms=500.0, min_travel=100.0, label="select_open")
+    let _ = t.frames(60, ms=16.0)
+    mobile_audit::assert_mobile_native(t, android~, label="select_matrix")
+    mobile_audit::assert_idle_quiet(t, label="select_matrix")
+    t.dispose()
+  }
+  ui::set_font_scale(None)
+  // (Reduce Motion: arrives at once)
+  ui::set_reduced_motion(Some(true))
+  let host = SheetHost::new()
+  let selected : signals::Signal[Option[String]] = signals::signal(Some("sh"))
+  let t = select_test_phone(fn(p) {
+    let _ = SelectSheet(
+      p,
+      host=host,
+      options=fn() { opts },
+      selected=fn() { selected.get() },
+      on_select=fn(v) { selected.set(Some(v)) },
+      words=SelectWords::zh().with(title="选择时区"),
+      searchable=true,
+    )
+  })
+  let _ = t.frame(ms=16.0)
+  host.open(detent=Detent::Large)
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(host.is_open(), "reduced motion opens")
+  mobile_audit::assert_idle_quiet(t, label="select_reduced_motion")
+  t.dispose()
+  ui::set_reduced_motion(None)
+}
+
+///|
+test "select_sheet: Close button and scrim tap cancel-restore without committing" {
+  let host = SheetHost::new()
+  let opts = select_test_paper_options()
+  let selected : signals::Signal[Option[String]] = signals::signal(Some("matte"))
+  let committed : Array[String] = []
+  let t = select_test_phone(fn(p) {
+    let _ = SelectSheet(
+      p,
+      host=host,
+      options=fn() { opts },
+      selected=fn() { selected.get() },
+      on_select=fn(v) {
+        committed.push(v)
+        selected.set(Some(v))
+      },
+      words=SelectWords::en().with(title="Paper"),
+      searchable=true,
+    )
+  })
+  let _ = t.frame(ms=16.0)
+  // (1. Close button cancels draft and restores on reopen)
+  host.open(detent=Detent::Medium)
+  let _ = t.frames(60, ms=16.0)
+  select_test_tap(t, t.all(view::Role::Radio, label="High Gloss")[0])
+  let _ = t.frames(4, ms=16.0)
+  select_test_tap(t, t.all(view::Role::Button, label="Close")[0])
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!host.is_open() && committed.length() == 0, "Close cancels")
+  // (2. Reopen restores matte, pick Satin Lustre, tap scrim above Medium sheet -> cancels)
+  host.open(detent=Detent::Medium)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(t.all(view::Role::Radio, label="Matte Fine Art", checked=view::Check::On).length() == 1, "matte restored after Close")
+  select_test_tap(t, t.all(view::Role::Radio, label="Satin Lustre")[0])
+  let _ = t.frames(4, ms=16.0)
+  t.tap(195.0, 120.0)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!host.is_open() && committed.length() == 0, "scrim tap cancels")
+  host.open(detent=Detent::Medium)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(t.all(view::Role::Radio, label="Matte Fine Art", checked=view::Check::On).length() == 1, "matte restored after scrim")
+  t.dispose()
+}
+
+///|
+test "select_field: dynamic mount/unmount lifecycle and leading icon + InRow disabled/error" {
+  let shown = signals::signal(true)
+  let host = SheetHost::new()
+  let opts = select_test_paper_options()
+  let selected : signals::Signal[Option[String]] = signals::signal(Some("matte"))
+  let t = select_test_phone(fn(p) {
+    p.show(fn() { shown.get() }, fn(sub) {
+      let _ = sub.box(fn(col) {
+        let _ = col.padding(view::Live::Is((mobile_tokens::page_x, 80.0, mobile_tokens::page_x, 20.0))).gap(view::Live::Is(mobile_tokens::sp_12))
+        let _ = SelectField(
+          col,
+          label=fn() { "Region" },
+          value=fn() { select_label_of(opts, selected.get()) },
+          placeholder=fn() { "Choose region" },
+          on_open=fn() { host.open(detent=Detent::Large) },
+          leading="globe",
+        )
+        let _ = WellGroup(col, label="Settings", children=fn(g) {
+          let _ = SelectField(
+            g,
+            label=fn() { "Paper" },
+            value=fn() { None },
+            placeholder=fn() { "None" },
+            on_open=fn() { () },
+            style=FieldStyle::InRow,
+            error=fn() { Some("Required") },
+            disabled=fn() { true },
+          )
+        })
+      })
+      let _ = SelectSheet(
+        sub,
+        host=host,
+        options=fn() { opts },
+        selected=fn() { selected.get() },
+        on_select=fn(v) { selected.set(Some(v)) },
+        searchable=true,
+      )
+    }, at_once=true)
+  })
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(t.all(view::Role::Button, label="Paper", disabled=true).length() == 1, "InRow disabled")
+  debug_assert(select_test_has_words(t, "Required"), "InRow error visible")
+  mobile_audit::assert_mobile_native(t, android=false, label="select_lifecycle_mounted")
+  shown.set(false)
+  let _ = t.frames(4, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="select_lifecycle_unmounted")
+  t.dispose()
+}
+
+///|
+test "select_sheet: live option deletion disables Done and blocks stale commit; reorder, filtered draft, external selected" {
+  let host = SheetHost::new()
+  let opts = signals::signal(select_test_paper_options())
+  let selected : signals::Signal[Option[String]] = signals::signal(Some("matte"))
+  let committed : Array[String] = []
+  let t = select_test_phone(fn(p) {
+    let _ = SelectSheet(
+      p,
+      host=host,
+      options=fn() { opts.get() },
+      selected=fn() { selected.get() },
+      on_select=fn(v) {
+        committed.push(v)
+        selected.set(Some(v))
+      },
+      words=SelectWords::en().with(title="Paper"),
+      searchable=true,
+      commit=SelectCommit::CommitOnApply,
+    )
+  })
+  let _ = t.frame(ms=16.0)
+  host.open(detent=Detent::Large)
+  let _ = t.frames(60, ms=16.0)
+  // (1. Search filters out the drafted item "matte", but "matte" still exists in unfiltered options -> Done stays enabled)
+  let sf = t.all(view::Role::TextField, label="Search")[0]
+  select_test_tap(t, sf)
+  let _ = t.frames(4, ms=16.0)
+  t.type_text("baryta")
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(t.all(view::Role::Radio).length() == 1, "filtered to baryta only")
+  debug_assert(t.all(view::Role::Button, label="Done", disabled=false).length() == 1, "Done still enabled while drafted matte exists in unfiltered options")
+  // (2. Delete "matte" from live options while draft is "matte" -> Done MUST become disabled and tapping it must not commit)
+  opts.set([
+    SelectOption::new("lustre", "Satin Lustre", detail="260 gsm resin coated"),
+    SelectOption::new("baryta", "Archival Baryta", detail="315 gsm fiber base"),
+    SelectOption::new("glossy", "High Gloss", detail="280 gsm photo paper"),
+  ])
+  let _ = t.frames(6, ms=16.0)
+  debug_assert(t.all(view::Role::Button, label="Done", disabled=true).length() == 1, "Done disabled when drafted option is deleted from live options")
+  let done_disabled = t.all(view::Role::Button, label="Done", disabled=true)[0]
+  select_test_tap(t, done_disabled)
+  let _ = t.frames(10, ms=16.0)
+  debug_assert(committed.length() == 0 && host.is_open(), "stale deleted draft cannot be committed")
+  // (3. Pick "baryta" -> Done re-enables; reorder options -> draft stays valid by value and commits "baryta")
+  select_test_tap(t, t.all(view::Role::Radio, label="Archival Baryta")[0])
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(t.all(view::Role::Button, label="Done", disabled=false).length() == 1, "Done re-enabled after picking valid option")
+  opts.set([
+    SelectOption::new("glossy", "High Gloss", detail="280 gsm photo paper"),
+    SelectOption::new("baryta", "Archival Baryta", detail="315 gsm fiber base"),
+    SelectOption::new("lustre", "Satin Lustre", detail="260 gsm resin coated"),
+  ])
+  let _ = t.frames(4, ms=16.0)
+  select_test_tap(t, t.all(view::Role::Button, label="Done")[0])
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!host.is_open() && committed == ["baryta"], "reordered valid option committed by value")
+  // (4. External selected update while closed -> next open picks up new selected)
+  selected.set(Some("glossy"))
+  host.open(detent=Detent::Large)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(t.all(view::Role::Radio, label="High Gloss", checked=view::Check::On).length() == 1, "external selected update reflected on open")
+  t.dispose()
+}
+
+///|
+test "select_sheet: closing transition does not flash back full list before sheet finishes closing" {
+  let host = SheetHost::new()
+  let opts = select_test_paper_options()
+  let selected : signals::Signal[Option[String]] = signals::signal(Some("matte"))
+  let t = select_test_phone(android=true, fn(p) {
+    let _ = SelectSheet(
+      p,
+      host=host,
+      options=fn() { opts },
+      selected=fn() { selected.get() },
+      on_select=fn(v) { selected.set(Some(v)) },
+      words=SelectWords::en().with(title="Paper"),
+      searchable=true,
+    )
+  })
+  let _ = t.frame(ms=16.0)
+  host.open(detent=Detent::Large)
+  let _ = t.frames(60, ms=16.0)
+  let sf = t.all(view::Role::TextField, label="Search")[0]
+  select_test_tap(t, sf)
+  let _ = t.frames(4, ms=16.0)
+  t.type_text("baryta")
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(t.all(view::Role::Radio).length() == 1, "1 filtered radio before close")
+  // (Trigger close via Android Back, advance 3 frames mid-exit while sheet is still sliding down)
+  t.back()
+  let _ = t.frames(3, ms=16.0)
+  debug_assert(host.is_open(), "sheet still in closing transition after 3 frames")
+  debug_assert(t.all(view::Role::Radio).length() == 1, "filtered list must NOT flash back to 4 rows during closing transition")
+  // (Finish closing, reopen -> search is now cleared and all 4 options return)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!host.is_open(), "sheet finished closing")
+  host.open(detent=Detent::Large)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(t.all(view::Role::Radio).length() == 4, "reopen clears search and restores all 4 options")
+  t.dispose()
+}
