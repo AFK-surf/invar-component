@@ -29,6 +29,11 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 
 ## Motion rules (hard)
 
+- Frame budget: a 240Hz display's frame, `4.167ms` (`mobile_tokens::frame_budget_ms`). A component's work on a frame
+  of its motion or a gesture fits in it with room to spare; nothing on such a frame lays out (`laid == 0`), nothing
+  grows with how much data it holds (windowed, not walked), and nothing is stepped by a clock slower than it. Motion
+  tests run at 120Hz and 240Hz where the rate could show.
+
 Every new or reworked component ships these with its first version, its tests in the same commit, never added later:
 
 - Continuity: what slides (a chosen capsule or ring, a disclosure, a value or progress, an overlay coming or going)
