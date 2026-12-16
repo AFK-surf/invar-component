@@ -72,6 +72,8 @@ fn list_reorder_crowding(at : Int, pos : Double, last : Int) -> Double {
 ///| Where the row held at `pos` would land: of the two places beside it, the one leaving the less to share, staying at
 ///| `now` unless the other is clearly better (no flicker at the turn).
 pub fn reorder_landing(pos : Double, now : Int, last : Int) -> Int {
+  let last = if last < 0 { 0 } else { last }
+  let pos = list_reorder_clamp(pos, 0.0, last.to_double())
   let lo = pos.floor().to_int()
   let hi = if lo + 1 > last { last } else { lo + 1 }
   let (a, b) = (list_reorder_crowding(lo, pos, last), list_reorder_crowding(hi, pos, last))
@@ -105,6 +107,7 @@ struct ListReorderRow {
   way : motion::NodeWay
   grip : signals::Ref[Option[view::View]]
   take : (Double) -> Unit
+  reanchor : (Double) -> Unit
   fall_back : () -> Unit
 }
 
@@ -303,7 +306,17 @@ fn list_reorder_in(
             sync_slots()
           } else {
             from.v = found
-            let clamped = list_reorder_clamp(pos.v, 0.0, next_last.to_double())
+            let cur_p = match row_entries.get(hk) {
+              Some(entry) => entry.way.value_at(entry.row.cause_at())
+              None => pos.v
+            }
+            let clamped = list_reorder_clamp(cur_p, 0.0, next_last.to_double())
+            if cur_p != clamped {
+              match row_entries.get(hk) {
+                Some(entry) => (entry.reanchor)(clamped)
+                None => ()
+              }
+            }
             pos.v = clamped
             at.v = reorder_landing(clamped, if at.v > next_last { next_last } else { at.v }, next_last)
             signals::batch(fn() {
@@ -398,8 +411,14 @@ fn list_reorder_in(
         lift_shown=fn() { lift.shown(row) },
       )
       let _ = mobile_tokens::moved_by_way(row, way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (0.0, way.value_at(t) * rh) })
-      // (where the row stood as it was taken, in rows, and the finger then, in the window)
+      // (where the row stood as it was taken, in rows, and the finger then, in the window; and the last finger y seen)
       let start = ui::ref_new((0.0, 0.0))
+      let last_wy = ui::ref_new(0.0)
+      let reanchor = fn(clamped : Double) {
+        way.put(clamped)
+        start.v = (clamped, last_wy.v)
+        scroll_from.v = scrolled()
+      }
       // (taken: lifted where it is drawn now, the finger then at `wy`)
       let take = fn(wy : Double) {
         let i = index_of(key)
@@ -409,6 +428,7 @@ fn list_reorder_in(
         let here = way.value_at(row.cause_at())
         way.put(here)
         start.v = (here, wy)
+        last_wy.v = wy
         scroll_from.v = scrolled()
         from.v = i
         at.v = i
@@ -431,6 +451,7 @@ fn list_reorder_in(
       // room between them again and again), so the room is under the row as the scroll ends; stopped short (the finger
       // out of the zone), they make way for where it is then, from where they are drawn)
       let follow = fn(wy : Double) {
+        last_wy.v = wy
         let n = order.untracked().length()
         if n == 0 {
           return
@@ -506,15 +527,15 @@ fn list_reorder_in(
       let drop = fn() {
         edge_stop()
         let f = index_of(key)
-        if f < 0 {
+        let n = order.untracked().length()
+        if f < 0 || n == 0 {
           cancel_drag()
           sync_slots()
           return
         }
         from.v = f
-        let n = order.untracked().length()
-        let last = if n > 0 { n - 1 } else { 0 }
-        let p = way.value_at(row.cause_at())
+        let last = n - 1
+        let p = list_reorder_clamp(way.value_at(row.cause_at()), 0.0, last.to_double())
         pos.v = p
         let to = reorder_landing(p, at.v, last)
         at.v = to
@@ -542,7 +563,7 @@ fn list_reorder_in(
         sync_slots()
       }
       let grip_of : signals::Ref[Option[view::View]] = ui::ref_new(None)
-      row_entries.set(key, ListReorderRow::{ row, way, grip: grip_of, take, fall_back })
+      row_entries.set(key, ListReorderRow::{ row, way, grip: grip_of, take, reanchor, fall_back })
       let _ = row.owns(fn() { row_entries.remove(key) })
       let _ = row
       .claims(fn(dx : Double, dy : Double) -> Bool {
