@@ -65,11 +65,7 @@ pub struct MenuHost {
   closing : signals::Ref[Option[() -> Unit]]
   // (how many times it was opened: opened on its way back, it is made anew)
   opened : signals::Signal[Int]
-  // (the ways (scale, opacity) of the one closing, for a same-anchor reopen to continue from seamlessly)
-  going : signals::Ref[Option[(motion::NodeWay, motion::NodeWay)]]
-  // (what it grew out of is gone, and where it stood in the window then: the menu closes fading where it stands, beside
-  // that place, with no corner to go back into)
-  lost : signals::Ref[Option[(Double, Double, Double, Double)]]
+  keep : PopoverKeep
 }
 
 ///|
@@ -82,8 +78,7 @@ pub fn MenuHost::new() -> MenuHost {
     lifted: ui::ref_new(0.0),
     closing: ui::ref_new(None),
     opened: signals::signal(0),
-    going: ui::ref_new(None),
-    lost: ui::ref_new(None),
+    keep: PopoverKeep::new(),
   }
 }
 
@@ -91,25 +86,18 @@ pub fn MenuHost::new() -> MenuHost {
 ///| closing on the same anchor, it continues from where that one is drawn; switched to a different anchor, it opens
 ///| freshly out of the new anchor and cancels the old close deadline.
 pub fn MenuHost::show(self : MenuHost, from : view::View, items : Array[MenuItem], long_press~ : Bool = false) -> Unit {
-  let same_anchor = match self.from.v {
-    Some(prev) => prev.id() == from.id()
-    None => false
-  }
-  if !same_anchor {
-    self.going.v = None
-  }
+  self.keep.shown_from(self.from.v, from, fn() { self.close_now_from(from) })
   let (x, _, w, _) = from.placed_window_now()
   self.at_end.v = x + w / 2.0 > signals::untracked(fn() { from.window_w() }) / 2.0
   // (opened by a finger's hold, `from` lifts toward the card as it grows (`pressable_hold`): the card is laid out
   // once, its gap off the lifted edge; asked by the secondary button or the menu key, nothing is held nor lifted)
   self.lifted.v = if long_press && signals::untracked(fn() { from.press_shown() }) { pressable_lift_reach(from) } else { 0.0 }
   self.from.v = Some(from)
-  self.lost.v = None
   self.items.v = items
   if long_press {
     mobile_tokens::haptic_menu()
   }
-  let again = signals::untracked(fn() { self.open.get() }) || self.going.v is Some(_)
+  let again = signals::untracked(fn() { self.open.get() }) || self.keep.going.v is Some(_)
   view::transition(fn() {
     self.open.set(true)
     if again {
@@ -132,18 +120,7 @@ pub fn MenuHost::close(self : MenuHost) -> Unit {
 ///| Opened since out of something else, it is that one's and is left alone. In this package only: `close` stays what
 ///| callers hand on.
 fn MenuHost::close_now_from(self : MenuHost, from : view::View) -> Unit {
-  let open = signals::untracked(fn() { self.open.get() })
-  match self.from.v {
-    Some(f) if open && f.id() == from.id() => {
-      self.lost.v = Some(from.placed_window_now())
-      match self.closing.v {
-        Some(close) => close()
-        None => self.open.set(false)
-      }
-      self.going.v = None
-    }
-    _ => ()
-  }
+  self.keep.lose(signals::untracked(fn() { self.open.get() }), self.from.v, from, fn() { self.close() })
 }
 
 ///| `from` (a control the menu may grow out of) closes the menu as it starts leaving, if the menu then grows out of it
@@ -182,6 +159,7 @@ fn menu_reach(items : Array[MenuItem], most : Double) -> Double {
 pub fn ContextMenu(parent : view::View, host~ : MenuHost) -> view::View {
   parent.box(fn(layer : view::View) -> Unit {
     let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    let _ = layer.owns(fn() { host.keep.disconnect() })
     layer.show(fn() { host.open.get() }, fn(o : view::View) -> Unit {
       // (made anew as it is opened on its way back: View::switch_by, the one before let go at once)
       let _ = o.over(view::Live::Is(true))
@@ -194,7 +172,7 @@ pub fn ContextMenu(parent : view::View, host~ : MenuHost) -> view::View {
 fn menu_up(m : view::View, host : MenuHost, mine : Int, layer : view::View) -> Unit {
   // (kept in its layer's room, not the window's (a phone's frame in a wide browser window): its widest, and which end
   // of what opened it it lines up with, by which half of that room it stands in)
-  let (room_x, _, room_w, _) = popover_room(layer)
+  let (room_x, _, room_w, _) = base_overlay_room(layer)
   let at_end = match host.from.v {
     Some(f) => {
       let (x, _, w, _) = signals::untracked(fn() { f.placed_window_now() })
@@ -205,8 +183,8 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int, layer : view::View) -> U
   // (`k`: `0` in its corner, `1` whole, the card scaled by it; `shown`: how opaque the card is. With motion reduced it
   // is not scaled. Reopened on the same anchor mid-close, it continues smoothly from those ways)
   let faded = signals::untracked(ui::reduced_motion)
-  let (k, shown) = host.going.v.unwrap_or((motion::NodeWay::new(0.0), motion::NodeWay::new(0.0)))
-  host.going.v = None
+  let (k, shown) = host.keep.going.v.unwrap_or((motion::NodeWay::new(0.0), motion::NodeWay::new(0.0)))
+  host.keep.going.v = None
   // (its scale's way moves no colour: it lands as its card's far corner comes within half a device pixel)
   let reach = menu_reach(host.items.v, room_w - 2.0 * mobile_tokens::menu_gap)
   if !faded {
@@ -218,31 +196,7 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int, layer : view::View) -> U
   // (closing from the moment it starts: what is under it takes the system's Back and every press from then)
   let closing = signals::signal(false)
   let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
-  // (where the card stands beside: what it grew out of, or, that gone, a stand-in where it stood in the window, so the
-  // card fades out in its place rather than laid out where nothing anchors it)
-  let stand_in : signals::Signal[(Double, Double, Double, Double)] = signals::signal((0.0, 0.0, 0.0, 0.0))
-  let ghost = m.box(fn(g : view::View) -> Unit {
-    let _ = g
-    .over(view::Live::Is(true))
-    .points(view::Live::Is(false))
-    .width(view::Live::By(fn() { Some(stand_in.get().2) }))
-    .height(view::Live::By(fn() { Some(stand_in.get().3) }))
-    .offset(view::Live::By(fn() { (stand_in.get().0, stand_in.get().1) }))
-  })
-  let anchor : signals::Signal[view::NodeId] = signals::signal(match host.from.v {
-    Some(f) => f.id()
-    None => ghost.id()
-  })
-  let stand = fn() {
-    match host.lost.v {
-      Some((x, y, w, h)) => {
-        let (mx, my, _, _) = m.placed_window_now()
-        stand_in.set((x - mx, y - my, w, h))
-        anchor.set(ghost.id())
-      }
-      None => ()
-    }
-  }
+  let (anchor, freeze_anchor) = popover_stand_in(m, host.from.v)
   // (closed from rest: immediately shrinks back toward the anchor on `m_menu` while the whole group fades smoothly over
   // `m_menu_fade_out`, zero wait and zero empty shell; closed mid-open: eases `k` forward from its current position and
   // velocity without reversing (preserving Invar's gaps-steady gate) while fading uniformly over `m_menu_fade_out`;
@@ -252,24 +206,20 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int, layer : view::View) -> U
       return
     }
     closing.set(true)
-    host.going.v = Some((k, shown))
-    stand()
+    host.keep.going.v = Some((k, shown))
+    let _ = freeze_anchor(host.keep.lost.v)
     let now = m.cause_at()
     let gone = fn() {
       pending.v = None
       if signals::untracked(fn() { host.opened.get() }) == mine {
-        host.going.v = None
+        host.keep.going.v = None
         host.open.set(false)
       }
     }
     // (its anchor gone: no corner to go back into, it fades out where it stands, at the scale it is drawn)
-    if faded || k.goes_at(now) || host.lost.v is Some(_) {
-      // (eased to rest from where it is and as fast as it goes, never turned: the spring's own rest from here,
-      // `x + v / ω`, so it slows to a stop rather than stopping dead)
+    if faded || k.goes_at(now) || host.keep.lost.v is Some(_) {
       if !faded {
-        let cur = k.value_at(now)
-        let v = k.speed_at(now)
-        mobile_tokens::go_way(k, m, cur + v * mobile_tokens::menu_response / (2.0 * 3.141592653589793), mobile_tokens::m_menu, reach~, tint=0.0, velocity=v)
+        popover_ease_rest(k, m, now, reach)
       }
       let fade_spec = if faded { mobile_tokens::m_fade_out } else { mobile_tokens::m_menu_fade_out }
       mobile_tokens::go_way(shown, m, 0.0, fade_spec, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
@@ -280,7 +230,7 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int, layer : view::View) -> U
     pending.v = Some(m.at_moment(shown.end(), gone))
   }
   host.closing.v = Some(close)
-  // (let go of: cancel any pending close deadline and NodeWay end timers; keep `host.going` only when a newer
+  // (let go of: cancel any pending close deadline and NodeWay end timers; keep `host.keep.going` only when a newer
   // same-anchor generation is inheriting it)
   let _ = m.owns(fn() {
     if pending.v is Some(cancel) {
@@ -291,7 +241,7 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int, layer : view::View) -> U
     shown.stop()
     if signals::untracked(fn() { host.opened.get() }) == mine {
       host.closing.v = None
-      host.going.v = None
+      host.keep.going.v = None
     }
   })
   let _ = base_overlay_modal(m.over(view::Live::Is(true)).takes_back(close), fn() { !closing.get() }, on_dismiss=close)

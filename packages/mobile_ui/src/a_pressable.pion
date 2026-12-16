@@ -251,22 +251,19 @@ pub struct PressSink {
   target_scale : Double
 }
 
-///| Create a `PressSink` following `by` (with ancestor-sink guard so nested pressables never double-shrink).
-pub fn pressable_sink_way(by : view::View, scale~ : Double = mobile_tokens::press_scale) -> PressSink {
-  let target = pressable_target(by)
+///| Shared ancestor-sink guard and spring reaction attaching a press sink to `face` driven by `target`:
+///| returns `None` when `face` or an ancestor already owns a sink for `target`, preventing double-shrinking.
+fn pressable_attach_sink(face : view::View, target : view::View, scale : Double) -> Option[motion::NodeWay] {
   pressable_follow(target)
-  let way = motion::NodeWay::new(0.0)
-  let parent_sink = pressable_sink_ctx.untracked(target)
-  let blocked = match parent_sink {
-    Some((_, tid, _)) if tid == target.id() => true
-    _ => false
-  }
-  if blocked {
-    return PressSink::{ way, bounds: target, target_scale: 1.0 }
+  let parent_sink = pressable_sink_ctx.untracked(face)
+  match parent_sink {
+    Some((fid, tid, _)) if fid == face.id() || tid == target.id() => return None
+    _ => ()
   }
   let child_active = signals::signal(0)
-  pressable_sink_ctx.provide_is(target, Some((target.id(), target.id(), child_active)))
-  pressable_presented_ctx.provide_is(target, Some((target.id(), target, way, scale)))
+  pressable_sink_ctx.provide_is(face, Some((face.id(), target.id(), child_active)))
+  let way = motion::NodeWay::new(0.0)
+  pressable_presented_ctx.provide_is(target, Some((target.id(), face, way, scale)))
   let claimed_parent = signals::ref_new(false)
   let set_parent_claim = fn(on : Bool) -> Unit {
     if claimed_parent.v == on {
@@ -282,18 +279,27 @@ pub fn pressable_sink_way(by : view::View, scale~ : Double = mobile_tokens::pres
       None => ()
     }
   }
-  let _ = target.owns(fn() { set_parent_claim(false) })
-  let reach = fn() { pressable_reach_of(scale, target, target) }
-  target.reacts(fn() { pressable_held(target) && child_active.get() == 0 }, fn(now : Bool) -> Unit {
+  let _ = face.owns(fn() { set_parent_claim(false) })
+  let reach = fn() { pressable_reach_of(scale, face, target) }
+  face.reacts(fn() { pressable_held(target) && child_active.get() == 0 }, fn(now : Bool) -> Unit {
     if !now {
       set_parent_claim(false)
-      mobile_tokens::go_way(way, target, 0.0, mobile_tokens::m_press, reach=reach(), tint=0.0)
+      mobile_tokens::go_way(way, face, 0.0, mobile_tokens::m_press, reach=reach(), tint=0.0)
     } else if signals::untracked(fn() { target.window_held() }) {
       set_parent_claim(true)
-      mobile_tokens::go_way(way, target, 1.0, mobile_tokens::m_press_in, reach=reach(), tint=0.0)
+      mobile_tokens::go_way(way, face, 1.0, mobile_tokens::m_press_in, reach=reach(), tint=0.0)
     }
   }, at_start=false)
-  PressSink::{ way, bounds: target, target_scale: scale }
+  Some(way)
+}
+
+///| Create a `PressSink` following `by` (with ancestor-sink guard so nested pressables never double-shrink).
+pub fn pressable_sink_way(by : view::View, scale~ : Double = mobile_tokens::press_scale) -> PressSink {
+  let target = pressable_target(by)
+  match pressable_attach_sink(target, target, scale) {
+    Some(way) => PressSink::{ way, bounds: target, target_scale: scale }
+    None => PressSink::{ way: motion::NodeWay::new(0.0), bounds: target, target_scale: 1.0 }
+  }
 }
 
 ///| Current scale factor of `self` as drawn on `v` (`1.0` at rest or under Reduce Motion), derived from `self.bounds`.
@@ -330,44 +336,12 @@ pub fn PressSink::apply_in(self : PressSink, child : view::View, container : vie
 ///| `face` stays at `1.0` (no spatial scale jump). A scale draws on the compositor alone: it lays nothing out.
 pub fn pressable_sink_of(face : view::View, by~ : view::View, scale~ : Double = mobile_tokens::press_scale) -> Unit {
   let target = pressable_target(by)
-  pressable_follow(target)
-  let parent_sink = pressable_sink_ctx.untracked(face)
-  match parent_sink {
-    // (already attached on this face, or an ancestor already sinks for the exact same press target: never double-scale)
-    Some((fid, tid, _)) if fid == face.id() || tid == target.id() => return
-    _ => ()
+  match pressable_attach_sink(face, target, scale) {
+    Some(way) => {
+      let _ = face.scale(view::Live::By(fn() { pressable_scale_at(scale, face, target, way.shown(face), tracked=true) }), moves_besides=false)
+    }
+    None => ()
   }
-  let child_active = signals::signal(0)
-  pressable_sink_ctx.provide_is(face, Some((face.id(), target.id(), child_active)))
-  let way = motion::NodeWay::new(0.0)
-  pressable_presented_ctx.provide_is(target, Some((target.id(), face, way, scale)))
-  let claimed_parent = signals::ref_new(false)
-  let set_parent_claim = fn(on : Bool) -> Unit {
-    if claimed_parent.v == on {
-      return
-    }
-    claimed_parent.v = on
-    match parent_sink {
-      Some((_, _, counter)) => {
-        let cur = counter.untracked()
-        let next = if on { cur + 1 } else if cur > 0 { cur - 1 } else { 0 }
-        counter.set(next)
-      }
-      None => ()
-    }
-  }
-  let _ = face.owns(fn() { set_parent_claim(false) })
-  let reach = fn() { pressable_reach_of(scale, face, target) }
-  face.reacts(fn() { pressable_held(target) && child_active.get() == 0 }, fn(now : Bool) -> Unit {
-    if !now {
-      set_parent_claim(false)
-      mobile_tokens::go_way(way, face, 0.0, mobile_tokens::m_press, reach=reach(), tint=0.0)
-    } else if signals::untracked(fn() { target.window_held() }) {
-      set_parent_claim(true)
-      mobile_tokens::go_way(way, face, 1.0, mobile_tokens::m_press_in, reach=reach(), tint=0.0)
-    }
-  }, at_start=false)
-  let _ = face.scale(view::Live::By(fn() { pressable_scale_at(scale, face, target, way.shown(face), tracked=true) }), moves_besides=false)
 }
 
 ///| `v` drawn compressed about its middle while it is held (`pressable_held`). Prefer `pressable_sink_of(face, by=hit)`

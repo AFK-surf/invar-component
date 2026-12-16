@@ -45,6 +45,17 @@ fn PopoverKeep::new() -> PopoverKeep {
   PopoverKeep::{ going: ui::ref_new(None), lost: ui::ref_new(None), leaving: ui::ref_new(None) }
 }
 
+///| Stop following the previous anchor's leaving lifecycle (called when the overlay layer unmounts).
+fn PopoverKeep::disconnect(self : PopoverKeep) -> Unit {
+  match self.leaving.v {
+    Some(stop) => {
+      self.leaving.v = None
+      stop()
+    }
+    None => ()
+  }
+}
+
 ///| Shown out of `from` (`was` what it was last shown out of): out of another control its way out is not gone on
 ///| from; `from` followed as it leaves (`gone` told then), the control before let go of.
 fn PopoverKeep::shown_from(self : PopoverKeep, was : Option[view::View], from : view::View, gone : () -> Unit) -> Unit {
@@ -56,10 +67,7 @@ fn PopoverKeep::shown_from(self : PopoverKeep, was : Option[view::View], from : 
     self.going.v = None
   }
   self.lost.v = None
-  match self.leaving.v {
-    Some(stop) => stop()
-    None => ()
-  }
+  self.disconnect()
   self.leaving.v = Some(from.on_leaving_while(gone))
 }
 
@@ -140,6 +148,7 @@ pub fn popover_arrow_at(at : Double, w : Double, radius : Double) -> Double {
 pub fn Popover(parent : view::View, host~ : PopoverHost) -> view::View {
   parent.box(fn(layer : view::View) -> Unit {
     let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    let _ = layer.owns(fn() { host.keep.disconnect() })
     layer.show(fn() { host.open.get() }, fn(o : view::View) -> Unit {
       let _ = o.over(view::Live::Is(true))
       o.switch_by(fn() { host.shown.get() }, fn(m : view::View, mine : Int) -> Unit { popover_up(m, host, mine, layer) })
@@ -147,27 +156,56 @@ pub fn Popover(parent : view::View, host~ : PopoverHost) -> view::View {
   })
 }
 
-///| Where an overlay's own layer `layer` stands in the window and how big (its left, top, width, height): the room a
-///| popover, menu or edit menu is kept in, never the window's when it is held in less of it (a phone's frame in a wide
-///| browser window); the window's where the layer is not laid out yet.
-fn popover_room(layer : view::View) -> (Double, Double, Double, Double) {
-  let (x, y, w, h) = signals::untracked(fn() { layer.placed_window_now() })
-  if w > 0.0 && h > 0.0 {
-    (x, y, w, h)
-  } else {
-    (0.0, 0.0, signals::untracked(fn() { layer.window_w() }), signals::untracked(fn() { layer.window_h() }))
+///| A stand-in ghost box placed where a lost anchor stood in `m`, plus the live `anchor` `NodeId` signal and a helper
+///| to switch `anchor` onto that stand-in when `lost` carries the anchor's last window rect.
+fn popover_stand_in(
+  m : view::View,
+  from : Option[view::View],
+) -> (signals::Signal[view::NodeId], (Option[(Double, Double, Double, Double)]) -> Bool) {
+  let stand_in : signals::Signal[(Double, Double, Double, Double)] = signals::signal((0.0, 0.0, 0.0, 0.0))
+  let ghost = m.box(fn(g : view::View) -> Unit {
+    let _ = g
+    .over(view::Live::Is(true))
+    .points(view::Live::Is(false))
+    .width(view::Live::By(fn() { Some(stand_in.get().2) }))
+    .height(view::Live::By(fn() { Some(stand_in.get().3) }))
+    .offset(view::Live::By(fn() { (stand_in.get().0, stand_in.get().1) }))
+  })
+  let anchor : signals::Signal[view::NodeId] = signals::signal(match from {
+    Some(f) => f.id()
+    None => ghost.id()
+  })
+  let freeze = fn(lost : Option[(Double, Double, Double, Double)]) -> Bool {
+    match lost {
+      Some((x, y, w, h)) => {
+        let (mx, my, _, _) = m.placed_window_now()
+        stand_in.set((x - mx, y - my, w, h))
+        anchor.set(ghost.id())
+        true
+      }
+      None => false
+    }
   }
+  (anchor, freeze)
+}
+
+///| Ease an anchored overlay's scale `k` smoothly to rest from its current position and velocity (`x + v / ω`) without
+///| reversing direction (used when its anchor is lost or when closed mid-open).
+fn popover_ease_rest(k : motion::NodeWay, m : view::View, now : Double, reach : Double) -> Unit {
+  let cur = k.value_at(now)
+  let v = k.speed_at(now)
+  mobile_tokens::go_way(k, m, cur + v * mobile_tokens::menu_response / (2.0 * 3.141592653589793), mobile_tokens::m_menu, reach~, tint=0.0, velocity=v)
 }
 
 ///| The popover of `host` built in `m`, kept in its layer's room (`room`).
 fn popover_up(m : view::View, host : PopoverHost, mine : Int, room : view::View) -> Unit {
-  let (_, _, room_w, _) = popover_room(room)
+  let (_, _, room_w, _) = base_overlay_room(room)
   let most = room_w - 2.0 * mobile_tokens::popover_gap
   let card_w = if most > 0.0 && most < host.width.v { most } else { host.width.v }
   let body = host.body.v
   let current = fn() { signals::untracked(fn() { host.shown.get() }) == mine }
   let close = popover_layer(m, card_w, host.keep, current, host.from.v, fn() { host.open.set(false) }, fn(fade : PopoverFade) {
-    popover_anchored(m, host.from.v, host.label.v, card_w, view::Side::Bottom, mobile_tokens::popover_r, fade, room=popover_room(room), fn(card) {
+    popover_anchored(m, host.from.v, host.label.v, card_w, view::Side::Bottom, mobile_tokens::popover_r, fade, room=base_overlay_room(room), fn(card) {
       let _ = card.padding(view::Live::Is((mobile_tokens::popover_pad, mobile_tokens::popover_pad, mobile_tokens::popover_pad, mobile_tokens::popover_pad)))
       body(card)
     })
@@ -205,20 +243,7 @@ fn popover_layer(
   let faded = signals::untracked(ui::reduced_motion)
   let (k, shown) = keep.going.v.unwrap_or((motion::NodeWay::new(if faded { 1.0 } else { 0.0 }), motion::NodeWay::new(0.0)))
   keep.going.v = None
-  // (where the card stands beside: its control, or, that gone, a stand-in where it stood in the window)
-  let stand_in : signals::Signal[(Double, Double, Double, Double)] = signals::signal((0.0, 0.0, 0.0, 0.0))
-  let ghost = m.box(fn(g : view::View) -> Unit {
-    let _ = g
-    .over(view::Live::Is(true))
-    .points(view::Live::Is(false))
-    .width(view::Live::By(fn() { Some(stand_in.get().2) }))
-    .height(view::Live::By(fn() { Some(stand_in.get().3) }))
-    .offset(view::Live::By(fn() { (stand_in.get().0, stand_in.get().1) }))
-  })
-  let anchor : signals::Signal[view::NodeId] = signals::signal(match from {
-    Some(f) => f.id()
-    None => ghost.id()
-  })
+  let (anchor, freeze_anchor) = popover_stand_in(m, from)
   let fade = PopoverFade::{ faded, k, shown, anchor, lost: signals::signal(false) }
   // (its scale's way lands as its far corner comes within half a device pixel: its width's share of the way)
   let reach = (1.0 - mobile_tokens::menu_from_scale) * card_w
@@ -236,23 +261,13 @@ fn popover_layer(
     }
     closing.set(true)
     keep.going.v = Some((k, shown))
-    let gone = match keep.lost.v {
-      Some((x, y, w, h)) => {
-        let (mx, my, _, _) = m.placed_window_now()
-        stand_in.set((x - mx, y - my, w, h))
-        anchor.set(ghost.id())
-        fade.lost.set(true)
-        true
-      }
-      None => false
+    let gone = freeze_anchor(keep.lost.v)
+    if gone {
+      fade.lost.set(true)
     }
     if !faded {
       if gone {
-        // (no control to go back into: eased to rest from where it is and as fast as it goes, `x + v / ω`)
-        let now = m.cause_at()
-        let cur = k.value_at(now)
-        let v = k.speed_at(now)
-        mobile_tokens::go_way(fade.k, m, cur + v * mobile_tokens::menu_response / (2.0 * 3.141592653589793), mobile_tokens::m_menu, reach~, tint=0.0, velocity=v)
+        popover_ease_rest(fade.k, m, m.cause_at(), reach)
       } else {
         mobile_tokens::go_way(fade.k, m, 0.0, mobile_tokens::m_menu, reach~, tint=0.0)
       }
