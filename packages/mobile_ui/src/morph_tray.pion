@@ -214,8 +214,24 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
     }
   }
   let first = ui::ref_new(true)
+  // (with motion reduced, the card going from one step's place to the next is never seen jumping there: it is put
+  // there unseen and fades in)
+  let swap = motion::NodeWay::new(1.0)
   let go_to = fn(edges : (Double, Double, Double, Double, Double)) {
     let (l, t, r, b, c) = edges
+    if faded && !first.v && (et.target() != t || eb.target() != b || el.target() != l || er.target() != r) {
+      // (faded out where it stands, put at the next step's place unseen, faded in there)
+      swap.go(s, 0.0, motion::tween(mobile_tokens::tray_out_ms, ease=.Out))
+      let _ = s.at_moment(swap.end(), fn() {
+        el.put(l)
+        et.put(t)
+        er.put(r)
+        eb.put(b)
+        ec.put(c)
+        swap.go(s, 1.0, motion::tween(mobile_tokens::tray_in_ms, ease=.InOut))
+      })
+      return
+    }
     if first.v {
       // (made under the room's foot: it rises from there)
       first.v = false
@@ -297,9 +313,10 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
   // (its ground: drawn only, taking no press, so a press on the scrim round it reaches the scrim)
   let ground : signals::Ref[Option[view::View]] = ui::ref_new(None)
   let _ = Surface(s, kind=SurfaceKind::Dialog, radius=SurfaceRadius::Keep, drawn_by=fn() {
+    // (before its node is made, the shape seen from the layer: read, so it is drawn anew once the node is there)
     match ground.v {
       Some(g) => shape(g)
-      None => view::ground_as_laid
+      None => shape(s)
     }
   }, children=fn(g : view::View) -> Unit {
     ground.v = Some(g)
@@ -307,6 +324,12 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
     .over(view::Live::Is(true))
     .presses(view::Live::Is(false))
     .group_alpha(view::Live::By(fn() { if faded { shown.shown(g) } else { 1.0 } }))
+    if faded {
+      // (put at a step's place unseen and faded in: read at the moment drawn, so the frame it is put there shows none)
+      let _ = g.visual_look(alpha_only=true, fn(t : Double) -> (Double, Double, Double, Double) {
+        (swap.value_at(t), 0.0, 0.0, if swap.goes_at(t) { -1.0 } else { 1.0e300 })
+      })
+    }
   })
   // (what it holds, cut to the same shape)
   let _ = s.box(fn(card : view::View) -> Unit {
@@ -316,6 +339,11 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
     .clips(view::Live::Is(true))
     .ground_drawn(view::Live::By(fn() { shape(card) }))
     .group_alpha(view::Live::By(fn() { if faded { shown.shown(card) } else { 1.0 } }))
+    if faded {
+      let _ = card.visual_look(alpha_only=true, fn(t : Double) -> (Double, Double, Double, Double) {
+        (swap.value_at(t), 0.0, 0.0, if swap.goes_at(t) { -1.0 } else { 1.0e300 })
+      })
+    }
     // (what each step holds: the steps up now and the ones fading out, each faded on its own way)
     let mounted : signals::Signal[Array[String]] = signals::signal(signals::untracked(fn() { host.keys.get() }).copy())
     let fades : signals::Ref[Array[(String, motion::NodeWay)]] = ui::ref_new([])
@@ -361,7 +389,13 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
         } else {
           motion::tween(mobile_tokens::tray_in_ms, ease=.InOut, delay=if keep.length() > 1 { mobile_tokens::tray_out_ms } else { 0.0 })
         }
-        w.go(card, to, spec)
+        // (with motion reduced the card is where the next step puts it at once: the one it leaves goes at once with it,
+        // never seen standing where the card no longer is)
+        if faded && to == 0.0 {
+          w.put(0.0)
+        } else {
+          w.go(card, to, spec)
+        }
         if to == 0.0 {
           // (let go of once faded out, unless it is the top again by then)
           let _ = card.at_moment(w.end(), fn() {
@@ -442,23 +476,88 @@ pub fn TrayAnswer::new(label : String, kind~ : ButtonKind = ButtonKind::Secondar
   TrayAnswer::{ label, kind, run }
 }
 
-///| What a tray's step holds, laid out as every step is: its title at the start (Title 3, 600; a whole step's the
-///| large title, under the status bar) and a quiet round `×` at its end where `close` is given, what it holds under it,
-///| and its answers side by side under all of it, each as wide; `dialog_pad` in (a whole step: the page's sides).
+///| The head every floating card of the family wears (`ColorPicker`, `ReactionPicker`, `OptionFormCard`, a tray's step,
+///| `InspectorCard`'s steps): its title at the start (Title 3, 600), a quiet round `<` before it where `back` is given
+///| (a step under another), a quiet round × at its end where `close` is given (both the compact round button,
+///| `round_compact_d` with a `round_compact_glyph` glyph, its reach a finger's), and where `rule`, a rule under it
+///| `float_head_rule_gap` clear of the words, as wide as what holds it and `bleed` past each of its sides (the card's
+///| padding: edge to edge of the card).
+#render_thread
+pub fn FloatingCardHead(
+  parent : view::View,
+  title~ : () -> String,
+  close? : () -> Unit,
+  back? : () -> Unit,
+  rule~ : Bool = false,
+  bleed~ : Double = 0.0,
+  close_label~ : String = "Close",
+  back_label~ : String = "Back",
+) -> view::View {
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+    let _ = col.box(fn(h : view::View) -> Unit {
+      let _ = h.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+      match back {
+        Some(f) => {
+          let _ = h.box(fn(x : view::View) -> Unit {
+            let _ = x.shrink(view::Live::Is(0.0)).margin(view::Live::Is((0.0, 0.0, mobile_tokens::float_back_gap, 0.0)))
+            let _ = IconButton(x, icon="chevron-left", label=back_label, kind=IconButtonKind::Quiet, size=mobile_tokens::round_compact_d, glyph=mobile_tokens::round_compact_glyph, on_press=f)
+          })
+        }
+        None => ()
+      }
+      let _ = h.box(fn(w : view::View) -> Unit {
+        let _ = gives_way(w)
+        let _ = Title(w, text=title, level=3, weight=600)
+      })
+      match close {
+        Some(f) => {
+          let _ = h.box(fn(x : view::View) -> Unit {
+            let _ = x.shrink(view::Live::Is(0.0)).margin(view::Live::Is((mobile_tokens::dialog_close_gap, 0.0, 0.0, 0.0)))
+            let _ = IconButton(x, icon="close", label=close_label, kind=IconButtonKind::Quiet, size=mobile_tokens::round_compact_d, glyph=mobile_tokens::round_compact_glyph, on_press=f)
+          })
+        }
+        None => ()
+      }
+    })
+    if rule {
+      let _ = Separator(col, inset=SeparatorInset::Leading(-bleed), end=-bleed, above=mobile_tokens::float_head_rule_gap)
+    }
+  })
+}
+
+///| What a tray's step holds, laid out as every step is: its head (`FloatingCardHead`: its title at the start, a quiet
+///| `<` before it where `back` is given, a quiet round × at its end where `close` is given, a rule under it where
+///| `rule`; a whole step's the large title under the status bar), what it holds under it, and its answers side by side
+///| under all of it, each as wide; `dialog_pad` in (a whole step: the page's sides). `on_card`: laid on the card's own
+///| fill, what it holds told it stands on the card (wells and rules in the card's colours and lines).
 #render_thread
 pub fn TrayPane(
   parent : view::View,
   title~ : () -> String,
   whole~ : Bool = false,
   close? : () -> Unit,
+  back? : () -> Unit,
+  rule~ : Bool = false,
+  on_card~ : Bool = false,
   answers~ : Array[TrayAnswer] = [],
   children~ : (view::View) -> Unit,
 ) -> view::View {
   parent.box(fn(col : view::View) -> Unit {
     let pad = mobile_tokens::dialog_pad
+    if on_card && !whole {
+      // (laid on the card's own fill, and told so: what it holds (wells, rules) takes the card's colours and lines up
+      // with its sides; the same colour as the card under it, so nothing of it shows as it fades)
+      // (with motion reduced the steps swap at once where they stand, the card's own fill under them: none of its own,
+      // so one step's fill is never seen turning into the next's height)
+      if !signals::untracked(ui::reduced_motion) {
+        let _ = surface(col, SurfaceKind::Canvas, fill_by=fn() { surface_fill(mobile_tokens::theme(col), SurfaceKind::Dialog) }, tells=false)
+      }
+      surface_on_ctx.provide_is(col, Some(SurfaceKind::Dialog))
+    }
     let _ = col
     .fills_across(view::Live::Is(true))
-    .gap(view::Live::Is(mobile_tokens::sp_12))
+    .gap(view::Live::Is(if rule { mobile_tokens::float_head_rule_gap } else { mobile_tokens::sp_12 }))
     .padding(view::Live::By(fn() {
       if whole {
         (mobile_tokens::page_x, mobile_tokens::safe_top(col) + mobile_tokens::sp_8, mobile_tokens::page_x, mobile_tokens::safe_bottom(col))
@@ -466,27 +565,20 @@ pub fn TrayPane(
         (pad, pad, pad, pad)
       }
     }))
-    let x = fn(h : view::View) {
-      match close {
-        Some(f) => {
-          let _ = IconButton(h, icon="close", label="Close", kind=IconButtonKind::Quiet, size=mobile_tokens::viewer_close_d, glyph=mobile_tokens::viewer_close_glyph, on_press=f)
-        }
-        None => ()
-      }
-    }
     if whole {
       // (a page: the × at its top corner, the large title under it)
       let _ = col.box(fn(h : view::View) -> Unit {
         let _ = h.row(view::Live::Is(true)).fills_across(view::Live::Is(true))
-        x(h)
+        match close {
+          Some(f) => {
+            let _ = IconButton(h, icon="close", label="Close", kind=IconButtonKind::Quiet, size=mobile_tokens::viewer_close_d, glyph=mobile_tokens::viewer_close_glyph, on_press=f)
+          }
+          None => ()
+        }
       })
       let _ = Title(col, text=title, level=1, lines=Lines::Wrap)
     } else {
-      let _ = col.box(fn(h : view::View) -> Unit {
-        let _ = h.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
-        let _ = Title(h, text=title, level=3, weight=600).grow(view::Live::Is(1.0))
-        x(h)
-      })
+      let _ = FloatingCardHead(col, title~, close?=close, back?=back, rule~, bleed=pad)
     }
     let _ = col.box(fn(body : view::View) -> Unit {
       let _ = body.fills_across(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::sp_8))
