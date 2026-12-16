@@ -1,0 +1,221 @@
+///| Search and clearable filter bar (`FilterBar`): pairs `SearchField` with a horizontal `ChipRow` of toggleable
+///| filters and a contextual "Clear all" control. Reuses `SearchField`, `ChipRow`, `Chip`, `Pressable` and `Label`
+///| directly with zero custom surfaces or styling calls.
+
+import "headless_core"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| One filter option shown as a chip in `FilterBar`.
+#derive(Eq)
+pub struct FilterItem {
+  pub id : String
+  pub label : String
+  pub count : Option[String]
+  pub trailing_icon : Option[String]
+  pub spoken : Option[String]
+}
+
+///| Builds a `FilterItem`.
+pub fn filter_item(
+  id : String,
+  label : String,
+  count? : String,
+  trailing_icon? : String,
+  spoken? : String,
+) -> FilterItem {
+  FilterItem::{ id, label, count, trailing_icon, spoken }
+}
+
+///| Localisable labels for `FilterBar`.
+#derive(Eq)
+pub struct FilterWords {
+  pub placeholder : String
+  pub search_label : String
+  pub cancel_label : String
+  pub filters_label : String
+  pub clear_all : String
+  pub clear_item_prefix : String
+}
+
+///| Builds `FilterWords` with English defaults.
+pub fn filter_words(
+  placeholder~ : String = "Search",
+  search_label~ : String = "Search",
+  cancel_label~ : String = "Cancel",
+  filters_label~ : String = "Filters",
+  clear_all~ : String = "Clear all",
+  clear_item_prefix~ : String = "Remove filter",
+) -> FilterWords {
+  FilterWords::{ placeholder, search_label, cancel_label, filters_label, clear_all, clear_item_prefix }
+}
+
+///| Whether `id` is currently active in `active`.
+pub fn filter_has(active : Array[String], id : String) -> Bool {
+  for x in active {
+    if x == id {
+      return true
+    }
+  }
+  false
+}
+
+///| Returns a new active-id array with `id` toggled on or off.
+pub fn filter_toggle(active : Array[String], id : String) -> Array[String] {
+  let out : Array[String] = []
+  let mut removed = false
+  for x in active {
+    if x == id {
+      removed = true
+    } else {
+      out.push(x)
+    }
+  }
+  if !removed {
+    out.push(id)
+  }
+  out
+}
+
+///| Combined query + active-tag matcher: `text` must contain the trimmed `query` (ASCII case-insensitive, aligned with
+///| `SelectField`) and `tags` must include every id in `active`.
+pub fn filter_matches(query : String, text : String, active : Array[String], tags : Array[String]) -> Bool {
+  let q = base_ascii_lower(headless_core::str_trim(query))
+  if q != "" && !base_ascii_lower(text).contains(q) {
+    return false
+  }
+  for id in active {
+    if !filter_has(tags, id) {
+      return false
+    }
+  }
+  true
+}
+
+///| Search and clearable filter bar: `SearchField` over a horizontally scrolling `ChipRow` of `items`.
+///| Pressing an inactive chip activates it; pressing an active chip clears it; when any filter is active or the search
+///| field holds text, a "Clear all" action appears at the end of the bar to reset both in one tap.
+#render_thread
+pub fn FilterBar(
+  parent : view::View,
+  field~ : ui::Field,
+  items~ : () -> Array[FilterItem],
+  active~ : () -> Array[String],
+  on_toggle~ : (String) -> Unit,
+  on_clear_all~ : () -> Unit,
+  on_submit? : (String) -> Unit,
+  on_cancel? : () -> Unit,
+  words~ : FilterWords = filter_words(),
+) -> view::View {
+  parent.box(fn(bar : view::View) -> Unit {
+    let _ = bar.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0)).gap(view::Live::Is(mobile_tokens::sp_8))
+    said_group(bar, words.filters_label)
+    // (O(1) active lookup built once per `active()` change via `View::memo_by`, disposed with `bar`)
+    let active_index = bar.memo_by(
+      fn() {
+        let cur = active()
+        let m : Map[String, Bool] = Map::new()
+        for id in cur {
+          m.set(id, true)
+        }
+        (cur, m)
+      },
+      fn(a : (Array[String], Map[String, Bool]), b : (Array[String], Map[String, Bool])) -> Bool {
+        a.0 == b.0
+      },
+    )
+    let is_active = fn(id : String) -> Bool { active_index().1.get(id).unwrap_or(false) }
+    let has_any = bar.memo(fn() { field.text() != "" || active_index().0.length() > 0 })
+    let _ = bar.box(fn(search_box : view::View) -> Unit {
+      let _ = search_box.fills_across(view::Live::Is(true)).padding(view::Live::Is((mobile_tokens::page_x, 0.0, mobile_tokens::page_x, 0.0)))
+      let _ = SearchField(
+        search_box,
+        field~,
+        placeholder=words.placeholder,
+        label=words.search_label,
+        cancel_label=words.cancel_label,
+        on_submit?=on_submit,
+        on_cancel?=on_cancel,
+      )
+    })
+    let _ = bar.box(fn(chip_bar : view::View) -> Unit {
+      let _ = chip_bar
+      .fills_across(view::Live::Is(true))
+      .shrink(view::Live::Is(0.0))
+      .row(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      let _ = chip_bar.box(fn(strip_slot : view::View) -> Unit {
+        let _ = gives_way(strip_slot)
+        let _ = ChipRow(strip_slot, label=words.filters_label, children=fn(row : view::View) -> Unit {
+          row.each(items, fn(it : FilterItem) { it.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[FilterItem]) -> Unit {
+            let _ = slot.shrink(view::Live::Is(0.0))
+            let selected = fn() { is_active(sig.get().id) }
+            let spoken = fn() {
+              let cur = sig.get()
+              let base = match cur.spoken {
+                Some(s) => s
+                None => cur.label
+              }
+              if is_active(cur.id) && words.clear_item_prefix != "" {
+                "\{words.clear_item_prefix}: \{base}"
+              } else {
+                base
+              }
+            }
+            // (rebuild this chip only when its trailing icon name or count presence changes; label/count text and
+            // selection animate in place without rebuilding)
+            slot.pick(
+              fn() {
+                let cur = sig.get()
+                (cur.trailing_icon, cur.count is Some(_))
+              },
+              fn(face_slot : view::View, shape : (Option[String], Bool)) -> Unit {
+                let (trailing_icon, has_count) = shape
+                let count_fn : Option[() -> String] = if has_count {
+                  Some(fn() { sig.get().count.unwrap_or("") })
+                } else {
+                  None
+                }
+                let _ = Chip(
+                  face_slot,
+                  label=fn() { sig.get().label },
+                  selected~,
+                  on_press=fn() { on_toggle(sig.get().id) },
+                  trailing_icon?=trailing_icon,
+                  count?=count_fn,
+                  spoken~,
+                )
+              },
+              at_once=true,
+            )
+          })
+        })
+      })
+      chip_bar.show(has_any, fn(clear_slot : view::View) -> Unit {
+        let _ = clear_slot.shrink(view::Live::Is(0.0)).padding(view::Live::Is((mobile_tokens::sp_4, 0.0, mobile_tokens::page_x - mobile_tokens::sp_8, 0.0)))
+        let _ = Pressable(
+          clear_slot,
+          label=fn() { words.clear_all },
+          on_press=fn() {
+            field.set("")
+            on_clear_all()
+          },
+          feel=PressFeel::Sink,
+          haptic=Haptic::Select,
+          children=fn(b : view::View) -> Unit {
+            let reach = hit_of(b)
+            let _ = b
+            .shrink(view::Live::Is(0.0))
+            .min_height(view::Live::Is(Some(reach)))
+            .min_width(view::Live::Is(Some(reach)))
+            .padding(view::Live::Is((mobile_tokens::sp_8, 0.0, mobile_tokens::sp_8, 0.0)))
+            .center()
+            let _ = Label(b, text=fn() { words.clear_all }, style=mobile_tokens::TextStyle::Subheadline, weight=600, ink=Ink::Accent)
+          },
+        )
+      }, at_once=true)
+    })
+  })
+}
