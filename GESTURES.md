@@ -33,7 +33,8 @@ has a name (`.says`, `headless::button`).
 
 ## Double tap
 
-Only where a control says it zooms or toggles by a double tap (a photograph's viewer: `1×` ↔ `2.5×`). Never on a
+Only where a control says it zooms or toggles by a double tap (a photograph's viewer, `ImageViewer`: `1×` ↔ `2.5×` about
+the point tapped, turned on its way from where it is drawn). Never on a
 control that is also tapped: no control waits to see whether a second tap comes.
 
 ## Touch and hold
@@ -81,11 +82,12 @@ a pager's `decel_fast` (0.99). Past a speed, a flick commits whatever the distan
 | Across a row, its actions revealed (never a full swipe that deletes by itself: an action runs only when pressed) | `SwipeRow` + `SwipeHost` (one row open at a time; scrolling closes it) |
 | Down a sheet, to its next detent or closed | `Sheet` |
 | Across a pager, to the next card | `SnapCarousel`, `DateSheet` (months) |
+| Down a photograph at `1×`, closed (past 18% of the screen or flicked; else back with its speed) | `ImageViewer` |
 | Down a list past its top, a refresh (let go past `refresh_pull`; held open while it runs) | `PullToRefresh` |
 
 ## Pinch
 
-Only where a control says it zooms (a photograph's viewer): about the middle of the two fingers, held within its least
+Only where a control says it zooms (a photograph's viewer, `ImageViewer`, `1×` … `4×`): about the middle of the two fingers, held within its least
 and most zoom by a rubber band, springing back into them as the fingers lift.
 
 ## The system's Back
