@@ -9,9 +9,9 @@ One visual language on both platforms: solid floating surfaces, system type at H
 | Package | What it holds |
 |---|---|
 | `packages/mobile_tokens` | Theme (light / dark), text styles, radii, shadows, spacing, `group_x`, hit sizes, safe area and `foot_of`, springs and tweens, haptics, `moved_by_way` / `go_way`, and each component's own sizes |
-| `packages/mobile_ui` | The components, in layers. Atoms (`a_*.pion`, `text.pion`): Surface, Separator, Badge, Accessory, Avatar, StatusIcon / SelectionIndicator / StatusRing, PriorityIcon, Spinner / ProgressBar / ProgressRing, Grabber, Mark, Pressable, Scrim, Label / Title / Body / Caption / Footnote / Glyph. Molecules (`m_*.pion`): Row, SectionHeader / SectionFooter, TextField / TextArea, Tag / StatusPill, Checkbox, Stepper, Slider, MessageBubble / MessageActions, ActivityItem, Banner / InlineNotice, ValueMark / `value_mark`. Screen layout: Screen, ScreenLayer, ScrollColumn, FootBar, Spacer, PageInset, SheetGroups. Organisms: Button, IconButton / IconGroup, NavBar / EasingEdge, NavStack, MobileShell / TabBar, ChipRow / Chip / Segmented, ListRow and the settings rows (NavRow, MenuRow, LinkRow, ValueRow, ToggleRow, SettingRow, CheckRow, RadioRow, DestructiveRow), WellGroup / WellRow, ReorderList, ContextMenu, Sheet / SheetHead, ConfirmationDialog, Composer, SearchField, Toggle, ToastOverlay, EmptyState / InlineEmpty |
+| `packages/mobile_ui` | The components, in layers. Atoms (`a_*.pion`, `text.pion`): Surface, Separator, Badge, Accessory, Avatar, StatusIcon / SelectionIndicator / StatusRing, PriorityIcon, Spinner / ProgressBar / ProgressRing, Grabber, Mark, Pressable, Scrim, Label / Title / Body / Caption / Footnote / Glyph, Thumbnail, DayMark, Rail, TrendLine, `across_window`, MonthBars, Wheel. Molecules (`m_*.pion`): Row, SectionHeader / SectionFooter, TextField / TextArea, Tag / StatusPill, Checkbox, Stepper, Slider, MessageBubble / MessageActions, ActivityItem, Banner / InlineNotice, ValueMark / `value_mark`, PhotoStack, MediaStrip, CoverGrid, Timeline, Metric, MetricSelector, ShareRows, AvatarStack. Screen layout: Screen, ScreenLayer, ScrollColumn, FootBar, Spacer, PageInset, SheetGroups. Organisms: Button, IconButton / IconGroup, NavBar / EasingEdge, NavStack, MobileShell / TabBar, ChipRow / Chip / Segmented, ListRow and the settings rows (NavRow, MenuRow, LinkRow, ValueRow, ToggleRow, SettingRow, CheckRow, RadioRow, DestructiveRow), WellGroup / WellRow, ReorderList, ContextMenu, Sheet / SheetHead, DateSheet, ConfirmationDialog, Composer, SearchField, AmountField, Toggle, ToastOverlay, EmptyState / InlineEmpty, ActionStrip, PeopleList, AgendaDay / AgendaRow / AgendaDetailHead, TimeSheet, TimeSpanGroup |
 | `packages/mobile_audit` | Test assertions: `assert_mobile_native`, `assert_idle_quiet`, `assert_host_driven_motion`, `assert_lands_near`; budgets `assert_node_budget`, `assert_inst_budget`, `assert_motion_composited`, `motion_dirty` |
-| `packages/mobile_pages` | Four complete example screens built only from public components, with their tests: `AssistantHome`, `IssuesApp` (tabs, a pushed issue, a customize sheet), `IssueDetail`, `SettingsPage` |
+| `packages/mobile_pages` | Seven complete example screens built only from public components, with their tests: `AssistantHome`, `IssuesApp` (tabs, a pushed issue, a customize sheet), `IssueDetail`, `SettingsPage`, `AgendaPage`, `PrintOrders` / `PrintOrder`, `TravelPage` |
 | `packages/mobile_shots` | Off-screen 3x pictures of every component and page (native renderer; not a workspace member) |
 | `packages/mobile_films` | Motion films: gesture scripts played frame by frame and recorded at 3x, 120fps, as H.264 with a JSON of the frames (native renderer; not a workspace member) |
 | `packages/mobile_bench` | Frame-by-frame performance of every component and page as an on-demand 120 Hz host draws them, written as JSON, with `report.py` for tables (native renderer; not a workspace member) |
@@ -84,13 +84,15 @@ MOBILE_SHOTS_OUT=shots_out MOBILE_SHOTS_ONLY=sheet ./mobile_shots-*   # leave MO
 `MOBILE_SHOTS_ONLY` takes one name (the list in `packages/mobile_shots/src/main.pion`):
 
 - tokens and atoms: `tokens`, `a_surface`, `a_separator`, `a_badge`, `a_avatar`, `a_accessory`, `a_status`,
-  `a_status_ring`, `a_progress`, `a_grabber`, `a_pressable`, `a_textforms`;
+  `a_status_ring`, `a_progress`, `a_grabber`, `a_pressable`, `a_textforms`, `a_thumbnail`, `a_trend_line`,
+  `a_month_bars`;
 - molecules: `m_row`, `m_section`, `m_tag`, `m_activity`, `m_banner`, `m_field`, `m_choice`, `m_stepper`, `m_slider`,
-  `m_message`, `m_value_mark`;
+  `m_message`, `m_value_mark`, `m_photo_stack`, `m_media_strip`, `m_media_strip_data`, `m_timeline`, `m_metric`,
+  `m_metric_selector`, `m_share_rows`, `m_avatar_stack`;
 - screen layout: `screen`, `screen_layer`, `foot_bar`, `scroll_column`, `spacer`, `page_inset`, `sheet_groups`;
-- organisms: `button`, `icon_button`, `navbar`, `tabbar`, `chips`, `list`, `menu`, `sheet`, `composer`, `search`,
-  `toggle`, `toast`, `empty`;
-- the example pages: `pages`.
+- organisms: `button`, `icon_button`, `navbar`, `tabbar`, `chips`, `list`, `menu`, `sheet`, `date_sheet`, `composer`,
+  `search`, `amount_field`, `toggle`, `toast`, `empty`, `action_strip`, `agenda_row`, `time_span`;
+- the example pages and perf probes: `pages`, `travel`, `prints`, `trend_perf`, `bars_perf`.
 
 Rendering needs the Metal host (macOS).
 
@@ -110,9 +112,11 @@ look is written as `<film>-<look>.mp4`. `MOBILE_FILMS_ONLY` takes one name (the 
 `packages/mobile_films/src/main.pion`): `button`, `sheet`, `segmented`, `chips`, `tabbar`, `press_button`,
 `press_icon`, `press_toggle`, `press_list`, `menu`, `dialog`, `toast`, `press2_tabbar`, `press2_search`,
 `press2_composer`, `press2_loading`, `pages`, `mfocus_search`, `mfocus_textfield`, `mfocus_composer`, `nav`,
-`nav_swipe`, `nav_back`, `back_chain`, `mlist_reorder`, `mlist_slider`, `mlist_stepper`, `mlist_checkbox`, and the
+`nav_swipe`, `nav_back`, `back_chain`, `mlist_reorder`, `mlist_slider`, `mlist_stepper`, `mlist_checkbox`, the
 example pages' gestures `mpage_edge`, `mpage_sheet`, `mpage_reorder`, `mpage_segmented`, `mpage_pull`, `mpage_hold`,
-`mpage_push`, `mpage_toast`. A new film is a `films_<name>.pion` calling `film_looks(dir, name, body, script)`,
+`mpage_push`, `mpage_toast`, and `amount_field`, `m_strip_drags`, `m_strip_fling`, `m_strip_push`, `date_sheet`,
+`date_sheet_presets_zh`, `m_timeline`, `prints`, `action_strip`, `action_strip_reflow`, `metric_selector`,
+`metric_empty`, `month_bars`, `time_span`. A new film is a `films_<name>.pion` calling `film_looks(dir, name, body, script)`,
 registered in `main.pion`. Recording needs the Metal host (macOS).
 
 ## Performance
