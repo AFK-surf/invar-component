@@ -286,6 +286,8 @@ pub fn MoodPad(
   motion~ : MoodPadMotion = MoodPadMotion::none(),
 ) -> view::View {
   let dragging = signals::signal(false)
+  let init_pt = signals::untracked(value)
+  let default_motion = mood_motion_state_new(init_pt)
   let shown_point = fn() -> MoodPoint {
     match motion.presented_point {
       Some(f) => f()
@@ -296,20 +298,22 @@ pub fn MoodPad(
     let p = shown_point()
     (p.x, p.y)
   }
-  let shown_field_xy = fn() -> (Double, Double) {
-    let p = match motion.presented_field_point {
-      Some(f) => f()
-      None => shown_point()
-    }
-    (p.x, p.y)
-  }
-  let shown_drag = fn() -> Double {
-    match motion.presented_drag {
-      Some(f) => mobile_tokens::mood_clamp(f(), 0.0, 1.0)
-      None => if dragging.get() { 1.0 } else { 0.0 }
-    }
-  }
   parent.box(fn(root : view::View) -> Unit {
+    let shown_field_xy = fn() -> (Double, Double) {
+      match motion.presented_field_point {
+        Some(f) => {
+          let p = f()
+          (p.x, p.y)
+        }
+        None => default_motion.shown_field_xy(root, shown_point)
+      }
+    }
+    let shown_drag = fn() -> Double {
+      match motion.presented_drag {
+        Some(f) => mobile_tokens::mood_clamp(f(), 0.0, 1.0)
+        None => default_motion.shown_drag(root, dragging)
+      }
+    }
     // Owned by `root` so the memo subscription disposes cleanly with the view subtree.
     let resolved = root.memo_by(fn() { (words.resolve)(shown_point()) }, fn(a : MoodEntry, b : MoodEntry) -> Bool { a == b })
     let _ = root
@@ -353,22 +357,7 @@ pub fn MoodPad(
         }
         match motion.word_row {
           Some(render_row) => render_row(line2, fn() { resolved() }, word_ink)
-          None => {
-            let _ = Label(
-              line2,
-              text=fn() { resolved().word },
-              style=mobile_tokens::TextStyle::Title3,
-              ink_by=word_ink,
-              lines=Lines::Clip,
-            )
-            let _ = Label(
-              line2,
-              text=fn() { resolved().suffix },
-              style=mobile_tokens::TextStyle::Title3,
-              ink=Ink::Primary,
-              lines=Lines::Wrap,
-            )
-          }
+          None => mood_pad_word_row(line2, fn() { resolved() }, word_ink)
         }
       })
     })
@@ -378,6 +367,22 @@ pub fn MoodPad(
     let start_pt : signals::Ref[Option[MoodPoint]] = signals::ref_new(None)
     let last_pt : signals::Ref[Option[MoodPoint]] = signals::ref_new(None)
     let last_t : signals::Ref[Double] = signals::ref_new(0.0)
+    let in_drag : signals::Ref[Bool] = signals::ref_new(false)
+
+    // Keep the continuous 2D dot-matrix field spring following every point update (drag, tap, cancel, a11y, programmatic).
+    root.reacts(shown_point, at_start=false, fn(next : MoodPoint) -> Unit {
+      default_motion.on_point_change(root, next, pad_ref.v)
+    })
+
+    let set_dragging = fn(on : Bool) -> Unit {
+      if signals::untracked(fn() { dragging.get() }) != on {
+        dragging.set(on)
+        default_motion.on_drag_change(root, on)
+        if motion.on_drag_state is Some(f) {
+          f(on)
+        }
+      }
+    }
 
     let emit_change = fn(next : MoodPoint, now_t : Double) -> Unit {
       let prev = signals::untracked(value)
@@ -414,13 +419,49 @@ pub fn MoodPad(
         start_pt.v = Some(signals::untracked(value))
         last_pt.v = None
         last_t.v = now_t
-        dragging.set(true)
-        if motion.on_drag_state is Some(f) {
-          f(true)
-        }
+        set_dragging(true)
       }
       emit_change(point_from_window(wx, wy), now_t)
     }
+
+    let finish_drag = fn(final_pt : MoodPoint, now_t : Double) -> Unit {
+      emit_change(final_pt, now_t)
+      in_drag.v = false
+      set_dragging(false)
+      start_pt.v = None
+      last_pt.v = None
+      if on_end is Some(f) {
+        f(final_pt)
+      }
+    }
+
+    let cancel_drag = fn() -> Unit {
+      in_drag.v = false
+      set_dragging(false)
+      match start_pt.v {
+        Some(orig) => {
+          if signals::untracked(value) != orig {
+            on_change(orig)
+          }
+        }
+        None => ()
+      }
+      start_pt.v = None
+      last_pt.v = None
+    }
+
+    // If unmounted mid-drag (e.g. sheet closed programmatically), clear external drag state cleanly without `on_end`.
+    let _ = root.owns(fn() {
+      in_drag.v = false
+      if signals::untracked(fn() { dragging.get() }) {
+        dragging.set(false)
+        if motion.on_drag_state is Some(f) {
+          f(false)
+        }
+      }
+      start_pt.v = None
+      last_pt.v = None
+    })
 
     let pad = a_mood_pad_canvas(
       root,
@@ -467,70 +508,35 @@ pub fn MoodPad(
     })
     .on_press(fn() -> Unit {
       let (wx, wy) = signals::untracked(fn() { pad.window_down_point() })
-      let final_pt = point_from_window(wx, wy)
-      emit_change(final_pt, pad.drawn_at())
-      if signals::untracked(fn() { dragging.get() }) {
-        dragging.set(false)
-        if motion.on_drag_state is Some(f) {
-          f(false)
-        }
-      }
-      start_pt.v = None
-      last_pt.v = None
-      if on_end is Some(f) {
-        f(final_pt)
-      }
+      finish_drag(point_from_window(wx, wy), pad.cause_at())
     })
     // Claim any drag starting on the pad so an enclosing Sheet or ScrollColumn never steals it.
     .claims(fn(_dx : Double, _dy : Double) -> Bool { true })
-    .on_drag(whole=true, fn(d : view::Drag) -> Unit {
-      let now_t = pad.drawn_at()
+    .on_drag(whole=true, captures=true, fn(d : view::Drag) -> Unit {
       match d.kind {
-        view::DragIs::Down => begin_drag(d.wx, d.wy, now_t)
-        view::DragIs::Moved => begin_drag(d.wx, d.wy, now_t)
-        view::DragIs::Up => {
-          let final_pt = point_from_window(d.wx, d.wy)
-          emit_change(final_pt, now_t)
-          if signals::untracked(fn() { dragging.get() }) {
-            dragging.set(false)
-            if motion.on_drag_state is Some(f) {
-              f(false)
-            }
-          }
-          start_pt.v = None
-          last_pt.v = None
-          if on_end is Some(f) {
-            f(final_pt)
-          }
+        view::DragIs::Down => {
+          in_drag.v = true
+          begin_drag(d.wx, d.wy, d.at)
         }
-        view::DragIs::Off => {
-          if signals::untracked(fn() { dragging.get() }) {
-            dragging.set(false)
-            if motion.on_drag_state is Some(f) {
-              f(false)
-            }
-          }
-          match start_pt.v {
-            Some(orig) => {
-              if signals::untracked(value) != orig {
-                on_change(orig)
-              }
-            }
-            None => ()
-          }
-          start_pt.v = None
-          last_pt.v = None
+        view::DragIs::Moved => {
+          in_drag.v = true
+          begin_drag(d.wx, d.wy, d.at)
         }
+        view::DragIs::Up => finish_drag(point_from_window(d.wx, d.wy), d.at)
+        view::DragIs::Off => cancel_drag()
       }
     })
-    // Immediate touch-down direct landing (mirrors reference frame #50 before pointer moves past slop).
+    // Immediate touch-down direct landing (#50) and unclaimed cancel recovery (Off / host cancel / multi-touch before slop).
     pad.reacts(fn() { pad.pressed() }, at_start=false, fn(down : Bool) -> Unit {
       if down {
-        let (wx, wy) = signals::untracked(fn() { pad.window_down_point() })
-        begin_drag(wx, wy, pad.drawn_at())
+        in_drag.v = false
+        if !signals::untracked(fn() { dragging.get() }) {
+          let (wx, wy) = signals::untracked(fn() { pad.window_down_point() })
+          begin_drag(wx, wy, pad.cause_at())
+        }
+      } else if !in_drag.v && signals::untracked(fn() { dragging.get() }) {
+        cancel_drag()
       }
     })
-    // Keep reduced_motion reactive reference clean for callers checking Reduce Motion readiness.
-    let _ = ui::reduced_motion
   })
 }
