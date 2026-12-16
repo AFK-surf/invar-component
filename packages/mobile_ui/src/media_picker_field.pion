@@ -7,8 +7,11 @@
 ///| glass and zero raw styling calls (`check_layers: 0`). Derived layout state is owned by `View::memo` and in-flight
 ///| native pick callbacks are guarded by `View::owns` so nothing fires after unmount.
 
+import "headless"
+import "headless_core"
 import "hostapi"
 import "mobile_tokens"
+import "motion"
 import "signals"
 import "ui"
 import "view"
@@ -136,6 +139,8 @@ fn media_picker_render_item(
   on_item_press : Option[(String) -> Unit],
   disabled : () -> Bool,
   words : MediaPickerWords,
+  lift_shown~ : Option[() -> Double] = None,
+  press_allowed~ : () -> Bool = fn() { true },
 ) -> Unit {
   let read_item = fn() -> Option[MediaPickerItem] {
     match slot.get().1 {
@@ -151,6 +156,19 @@ fn media_picker_render_item(
     // Tile box (`104×104pt`)
     let _ = col.box(fn(tile : view::View) -> Unit {
       let _ = tile.fixed(mobile_tokens::media_picker_tile, mobile_tokens::media_picker_tile)
+      match lift_shown {
+        Some(ls) => {
+          let _ = surface(
+            tile,
+            SurfaceKind::Well,
+            lift=SurfaceLift::Overlay,
+            part_of=true,
+            radius=SurfaceRadius::R(mobile_tokens::media_picker_tile_r),
+            lift_shown=ls,
+          )
+        }
+        None => ()
+      }
       let _ = tile.says(view::Live::By(fn() {
         match read_item() {
           Some(it) => Some(view::said(view::Role::Group, label=media_picker_item_said(it, words)))
@@ -178,7 +196,7 @@ fn media_picker_render_item(
         on_press?=match on_item_press {
           Some(f) => Some(fn() {
             match signals::untracked(read_item) {
-              Some(it) if it.state == MediaUploadState::MediaReady && !signals::untracked(disabled) => f(it.id)
+              Some(it) if it.state == MediaUploadState::MediaReady && !signals::untracked(disabled) && signals::untracked(press_allowed) => f(it.id)
               _ => ()
             }
           })
@@ -360,7 +378,594 @@ fn media_picker_release_all(files : Array[hostapi::Picked], from~ : Int = 0) -> 
   }
 }
 
-///| A media picker field supporting Add, Remove, Uploading (`ProgressRing`) and Failed-Retry states.
+///| Clamp `x` into `[lo, hi]`.
+fn media_picker_clamp(x : Double, lo : Double, hi : Double) -> Double {
+  if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+///| Extract stable item keys (`id`) in display order for `headless_core::ReorderCore`.
+fn media_picker_keys(items : Array[MediaPickerItem]) -> Array[String] {
+  let out : Array[String] = []
+  for it in items {
+    out.push(it.id)
+  }
+  out
+}
+
+///| Find the live index of `key` in `items` (`-1` if absent).
+fn media_picker_find_index(items : Array[MediaPickerItem], key : String) -> Int {
+  for i, it in items {
+    if it.id == key {
+      return i
+    }
+  }
+  -1
+}
+
+///| Live per-tile handles for horizontal long-press drag-to-reorder.
+struct MediaPickerTileEntry {
+  v : view::View
+  way : motion::NodeWay
+  take : (Double) -> Unit
+  reanchor : (Double) -> Unit
+  fall_back : () -> Unit
+}
+
+///| Reorderable horizontal virtualised strip used only when `on_move` is supplied.
+///| Uses `headless_core::ReorderCore[String]` and resolves `(from, to)` against live `items()` by stable key on drop
+///| so concurrent external insertions, deletions or shortenings never fire out-of-bounds or mis-indexed callbacks.
+fn media_picker_render_reorder_strip(
+  sv : view::View,
+  alive : signals::Ref[Bool],
+  title : () -> String,
+  items : () -> Array[MediaPickerItem],
+  max_items : Int,
+  has_picker : Bool,
+  trigger_pick : () -> Unit,
+  on_remove : Option[(String) -> Unit],
+  on_retry : Option[(String) -> Unit],
+  on_item_press : Option[(String) -> Unit],
+  on_move : (Int, Int) -> Unit,
+  disabled : () -> Bool,
+  words : MediaPickerWords,
+) -> Unit {
+  let step = mobile_tokens::media_picker_tile + mobile_tokens::media_picker_tile_gap
+  let sc = view::Scroll::across()
+  let core : headless_core::ReorderCore[String] = headless_core::ReorderCore::new()
+  let strip_alive = signals::ref_new(true)
+  let init_items = signals::untracked(items)
+  let order : signals::Signal[Array[MediaPickerItem]] = signals::signal(init_items)
+  let index_map = signals::computed_ref(fn(_prev : Option[Map[String, Int]]) -> Map[String, Int] {
+    let arr = order.get()
+    let m : Map[String, Int] = Map::new()
+    for i, it in arr {
+      m.set(it.id, i)
+    }
+    m
+  })
+  let index_of = fn(key : String) -> Int {
+    match signals::untracked(fn() { index_map.get() }).get(key) {
+      Some(i) => i
+      None => -1
+    }
+  }
+  let held : signals::Ref[Option[String]] = ui::ref_new(None)
+  let held_key : signals::Signal[Option[String]] = signals::signal(None)
+  let lifting : signals::Keyed[String] = signals::keyed()
+  let hold = fn(k : Option[String]) {
+    held.v = k
+    signals::batch(fn() {
+      held_key.set(k)
+      lifting.set(match k {
+        Some(x) => [x]
+        None => []
+      })
+    })
+  }
+  let from = ui::ref_new(0)
+  let at = ui::ref_new(0)
+  let pos = ui::ref_new(0.0)
+  let pressed_long = ui::ref_new(false)
+  let strayed = ui::ref_new(false)
+  let long_off : signals::Ref[() -> Unit] = ui::ref_new(fn() { })
+  let scroll_from = ui::ref_new(0.0)
+  let edge_v = ui::ref_new(0.0)
+  let edge_off : signals::Ref[() -> Unit] = ui::ref_new(fn() { })
+  let tile_entries : Map[String, MediaPickerTileEntry] = Map::new()
+
+  let scrolled = fn() -> Double {
+    match ui::view_tree() {
+      Some(tr) => sc.at(tr)
+      None => 0.0
+    }
+  }
+  let edge_stop = fn() {
+    (edge_off.v)()
+    edge_off.v = fn() { }
+    if edge_v.v != 0.0 {
+      edge_v.v = 0.0
+      sc.edge_toward(0.0)
+    }
+  }
+  let cancel_drag = fn() {
+    edge_stop()
+    (long_off.v)()
+    long_off.v = fn() { }
+    let _ = core.cancel()
+    pressed_long.v = false
+    hold(None)
+  }
+  let _ = sv.owns(fn() {
+    strip_alive.v = false
+    edge_stop()
+    (long_off.v)()
+    long_off.v = fn() { }
+    let _ = core.cancel()
+    pressed_long.v = false
+    held.v = None
+    index_map.dispose()
+  })
+
+  let slot_for = fn(key : String) -> Double {
+    let j = index_of(key)
+    if j < 0 {
+      return 0.0
+    }
+    match held.v {
+      Some(k) if k != key => {
+        let n = order.untracked().length()
+        let last = if n > 0 { n - 1 } else { 0 }
+        let c = if j > from.v { j - 1 } else { j }
+        reorder_making_way(c, at.v, pos.v, last)
+      }
+      _ => j.to_double()
+    }
+  }
+  let sync_slots = fn() {
+    let arr = order.untracked()
+    let n = arr.length()
+    let last = if n > 0 { n - 1 } else { 0 }
+    match held.v {
+      Some(hk) => {
+        let f = from.v
+        let a = at.v
+        let p = pos.v
+        for j = 0; j < n; j = j + 1 {
+          let k = arr[j].id
+          if k != hk {
+            match tile_entries.get(k) {
+              Some(entry) => {
+                let c = if j > f { j - 1 } else { j }
+                let s = reorder_making_way(c, a, p, last)
+                if entry.way.target() != s {
+                  mobile_tokens::go_way(entry.way, entry.v, s, mobile_tokens::m_move, reach=step, tint=0.0, marks_turn=true)
+                }
+              }
+              None => ()
+            }
+          }
+        }
+      }
+      None => {
+        for j = 0; j < n; j = j + 1 {
+          let k = arr[j].id
+          match tile_entries.get(k) {
+            Some(entry) => {
+              let s = j.to_double()
+              if entry.way.target() != s {
+                mobile_tokens::go_way(entry.way, entry.v, s, mobile_tokens::m_move, reach=step, tint=0.0, marks_turn=true)
+              }
+            }
+            None => ()
+          }
+        }
+      }
+    }
+  }
+
+  sv.reacts(disabled, fn(is_dis : Bool) -> Unit {
+    if is_dis {
+      (long_off.v)()
+      long_off.v = fn() { }
+      match held.v {
+        Some(hk) =>
+        match tile_entries.get(hk) {
+          Some(entry) => (entry.fall_back)()
+          None => cancel_drag()
+        }
+        None => ()
+      }
+    }
+  }, at_start=false)
+
+  sv.reacts(items, fn(now : Array[MediaPickerItem]) -> Unit {
+    if now == order.untracked() {
+      return
+    }
+    match held.v {
+      Some(hk) => {
+        let found = media_picker_find_index(now, hk)
+        if found < 0 || now.length() <= 1 {
+          signals::batch(fn() {
+            order.set(now)
+            cancel_drag()
+          })
+          sync_slots()
+        } else {
+          let next_last = now.length() - 1
+          from.v = found
+          let (cur_p, target_past) = match tile_entries.get(hk) {
+            Some(entry) => (entry.way.value_at(entry.v.cause_at()), entry.way.target() > next_last.to_double())
+            None => (pos.v, pos.v > next_last.to_double())
+          }
+          let clamped = media_picker_clamp(cur_p, 0.0, next_last.to_double())
+          if cur_p != clamped || target_past || edge_v.v != 0.0 {
+            edge_stop()
+            match tile_entries.get(hk) {
+              Some(entry) => (entry.reanchor)(clamped)
+              None => ()
+            }
+          }
+          pos.v = clamped
+          let new_at = reorder_landing(clamped, if at.v > next_last { next_last } else { at.v }, next_last)
+          at.v = new_at
+          let _ = core.grab_by(media_picker_keys(now), hk, fn(a, b) { a == b })
+          let _ = core.move_to(new_at, now.length())
+          order.set(now)
+          sync_slots()
+        }
+      }
+      None => {
+        order.set(now)
+        sync_slots()
+      }
+    }
+  }, at_start=false)
+
+  let strip_lay = sv.memo(fn() {
+    let cur = order.get()
+    let can_add = has_picker && !disabled() && (max_items <= 0 || cur.length() < max_items)
+    media_picker_lay(cur, can_add)
+  })
+
+  let container_ref : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let vp = ui::scroll_row(sv, scroll=sc, fill=false, bar=false, fn(row : view::View) -> Unit {
+    let _ = row.padding(view::Live::Is((mobile_tokens::page_x, 0.0, mobile_tokens::page_x, 0.0)))
+    let _ = row.box(fn(c : view::View) -> Unit {
+      container_ref.v = Some(c)
+      let _ = c
+      .height(view::Live::Is(Some(mobile_tokens::media_picker_strip_h)))
+      .width(view::Live::By(fn() { Some(strip_lay().spans.end()) }))
+      .shrink(view::Live::Is(0.0))
+
+      let mounted_slots = fn() -> Array[(Int, MediaPickerSlot)] {
+        let l = strip_lay()
+        let s = l.spans
+        let (lo, hi) = across_window_range(s, sc.drawn_now(), mobile_tokens::page_x, c.window_w())
+        let out : Array[(Int, MediaPickerSlot)] = []
+        let hk = held_key.get()
+        let mut has_held = false
+        for i = lo; i < hi; i = i + 1 {
+          if i < l.items.length() {
+            let it = l.items[i]
+            if hk == Some(it.id) {
+              has_held = true
+            }
+            out.push((i, MediaPickerSlot::MediaSlotItem(it)))
+          } else {
+            out.push((i, MediaPickerSlot::MediaSlotAdd))
+          }
+        }
+        match hk {
+          Some(k) if !has_held => {
+            let j = index_of(k)
+            if j >= 0 && j < l.items.length() {
+              out.push((j, MediaPickerSlot::MediaSlotItem(l.items[j])))
+            }
+          }
+          _ => ()
+        }
+        out
+      }
+
+      c.each(
+        mounted_slots,
+        fn(p : (Int, MediaPickerSlot)) -> String {
+          match p.1 {
+            MediaSlotItem(it) => "item:\{it.id}"
+            MediaSlotAdd => "__add__"
+          }
+        },
+        fn(v : view::View, p : signals::Signal[(Int, MediaPickerSlot)]) -> Unit {
+          match p.untracked().1 {
+            MediaSlotAdd => {
+              let _ = v
+              .over(view::Live::Is(true))
+              .over_at(view::Live::By(fn() {
+                (Some(order.get().length().to_double() * step), Some(0.0), None, None)
+              }))
+              .width(view::Live::Is(Some(mobile_tokens::media_picker_tile)))
+              media_picker_render_add_tile(v, trigger_pick, disabled, words)
+            }
+            MediaSlotItem(init_it) => {
+              let key = init_it.id
+              let way = motion::NodeWay::new(slot_for(key))
+              let lifted = fn() { lifting.has(key) }
+              let lift = mobile_tokens::way_on(v, lifted, spec=mobile_tokens::m_press)
+              let _ = v
+              .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None))
+              .width(view::Live::Is(Some(mobile_tokens::media_picker_tile)))
+              .drawn_over_in(c, view::Live::By(fn() { lifted() || lift.shown(v) > 0.001 }))
+              .scale(view::Live::By(fn() { 1.0 + (mobile_tokens::reorder_lift_scale - 1.0) * lift.shown(v) }))
+              let _ = mobile_tokens::moved_by_way(v, way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+                (way.value_at(t) * step, 0.0)
+              })
+
+              let start = ui::ref_new((0.0, 0.0))
+              let last_wx = ui::ref_new(0.0)
+              let reanchor = fn(clamped : Double) {
+                way.put(clamped)
+                start.v = (clamped, last_wx.v)
+                scroll_from.v = scrolled()
+              }
+              let take = fn(wx : Double) {
+                let cur = signals::untracked(items)
+                if cur.length() <= 1 || signals::untracked(disabled) {
+                  return
+                }
+                let i = media_picker_find_index(cur, key)
+                if i < 0 {
+                  return
+                }
+                if cur != order.untracked() {
+                  order.set(cur)
+                }
+                let here = way.value_at(v.cause_at())
+                way.put(here)
+                start.v = (here, wx)
+                last_wx.v = wx
+                scroll_from.v = scrolled()
+                from.v = i
+                at.v = i
+                pos.v = i.to_double()
+                let _ = core.grab_by(media_picker_keys(cur), key, fn(a, b) { a == b })
+                hold(Some(key))
+              }
+              let lean_at = fn(p_slot : Double) {
+                let n = order.untracked().length()
+                let last = if n > 0 { n - 1 } else { 0 }
+                let to = reorder_landing(p_slot, at.v, last)
+                pos.v = p_slot
+                at.v = to
+                let _ = core.move_to(to, n)
+                sync_slots()
+              }
+              let lean = fn() { lean_at(way.value_at(v.cause_at())) }
+              let follow = fn(wx : Double) {
+                last_wx.v = wx
+                let n = order.untracked().length()
+                if n <= 1 {
+                  return
+                }
+                let last = (n - 1).to_double()
+                let p_slot = media_picker_clamp(start.v.0 + (wx - start.v.1 + scrolled() - scroll_from.v) / step, 0.0, last)
+                way.put(p_slot)
+                let ev = if !signals::untracked(ui::reduced_motion) {
+                  match sc.shown_by() {
+                    Some(svp) => {
+                      let (sx, _, sw, _) = svp.rect()
+                      let edge = mobile_tokens::edge_scroll_speed
+                      let raw = headless::edge_scroll_speed(wx, sx, sx + sw, zone=mobile_tokens::edge_scroll_zone, max_speed=edge)
+                      let spd = if raw > 0.0 { edge } else if raw < 0.0 { -edge } else { 0.0 }
+                      let x = scrolled()
+                      if (spd > 0.0 && x >= sc.most() - 0.5) || (spd < 0.0 && x <= 0.5) { 0.0 } else { spd }
+                    }
+                    None => 0.0
+                  }
+                } else {
+                  0.0
+                }
+                if ev == 0.0 {
+                  edge_stop()
+                  lean()
+                } else {
+                  (edge_off.v)()
+                  if ev != edge_v.v {
+                    edge_v.v = ev
+                    sc.edge_toward(ev)
+                  }
+                  let x = scrolled()
+                  let room = if ev > 0.0 { sc.most() - x } else { x }
+                  let slots = if ev > 0.0 { last - p_slot } else { p_slot }
+                  let go = if room / step < slots { room / step } else { slots }
+                  if go > 0.0 {
+                    let now_t = v.cause_at()
+                    let ms = match sc.glides_till() {
+                      Some(e) if room / step <= slots && e > now_t => e - now_t
+                      _ => go * step / ev.abs()
+                    }
+                    let end = if ev > 0.0 { p_slot + go } else { p_slot - go }
+                    way.go(v, end, motion::tween(ms, ease=.Linear))
+                    lean_at(end)
+                    edge_off.v = v.at_moment(v.cause_at() + ms, fn() {
+                      edge_off.v = fn() { }
+                      if alive.v && strip_alive.v && held.v == Some(key) {
+                        edge_stop()
+                        lean()
+                      }
+                    })
+                  } else {
+                    edge_stop()
+                    lean()
+                  }
+                }
+              }
+              let fall_back = fn() {
+                edge_stop()
+                let _ = core.cancel()
+                let f = index_of(key)
+                if f >= 0 {
+                  mobile_tokens::go_way(way, v, f.to_double(), mobile_tokens::m_move, reach=step, tint=0.0, marks_turn=true)
+                }
+                hold(None)
+                pressed_long.v = false
+                sync_slots()
+              }
+              let drop = fn() {
+                edge_stop()
+                if !alive.v || !strip_alive.v || signals::untracked(disabled) {
+                  fall_back()
+                  return
+                }
+                let cur = signals::untracked(items)
+                let live_from = media_picker_find_index(cur, key)
+                if live_from < 0 || cur.length() <= 1 {
+                  cancel_drag()
+                  order.set(cur)
+                  sync_slots()
+                  return
+                }
+                let last = cur.length() - 1
+                let p_slot = media_picker_clamp(way.value_at(v.cause_at()), 0.0, last.to_double())
+                let clamped_at = if at.v > last { last } else if at.v < 0 { 0 } else { at.v }
+                let live_to = reorder_landing(p_slot, clamped_at, last)
+                from.v = live_from
+                pos.v = p_slot
+                at.v = live_to
+                let _ = core.grab_by(media_picker_keys(cur), key, fn(a, b) { a == b })
+                let _ = core.move_to(live_to, cur.length())
+                let committed = core.commit()
+                mobile_tokens::go_way(way, v, live_to.to_double(), mobile_tokens::m_move, reach=step, tint=0.0, marks_turn=true)
+                hold(None)
+                pressed_long.v = false
+                match committed {
+                  Some((f, to)) if f != to => {
+                    order.set(headless_core::reorder_apply(cur, f, to))
+                    sync_slots()
+                    mobile_tokens::haptic_select()
+                    on_move(f, to)
+                  }
+                  _ => {
+                    order.set(cur)
+                    sync_slots()
+                    mobile_tokens::haptic_select()
+                  }
+                }
+              }
+
+              tile_entries.set(key, MediaPickerTileEntry::{ v, way, take, reanchor, fall_back })
+              let _ = v.owns(fn() { tile_entries.remove(key) })
+              let _ = v
+              .claims(fn(dx : Double, dy : Double) -> Bool {
+                if pressed_long.v && held.v == Some(key) {
+                  true
+                } else {
+                  let slop = mobile_tokens::press_slop()
+                  if dx * dx + dy * dy > slop * slop {
+                    strayed.v = true
+                    (long_off.v)()
+                    long_off.v = fn() { }
+                  }
+                  false
+                }
+              })
+              .on_drag(fn(d : view::Drag) -> Unit {
+                guard pressed_long.v && held.v == Some(key) else { return }
+                match d.kind {
+                  view::DragIs::Down => follow(d.wx)
+                  view::DragIs::Moved => follow(d.wx)
+                  view::DragIs::Up => drop()
+                  view::DragIs::Off => fall_back()
+                }
+              })
+
+              media_picker_render_item(
+                v,
+                p,
+                on_remove,
+                on_retry,
+                on_item_press,
+                disabled,
+                words,
+                lift_shown=Some(fn() { lift.shown(v) }),
+                press_allowed=fn() { !pressed_long.v && held.v is None },
+              )
+            }
+          }
+        },
+        at_once=true,
+      )
+    })
+  })
+  let _ = vp.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+  let _ = vp.says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=title())) }))
+
+  sv.reacts(fn() {
+    match container_ref.v {
+      Some(c) => c.window_held()
+      None => false
+    }
+  }, at_start=false, fn(down : Bool) -> Unit {
+    (long_off.v)()
+    long_off.v = fn() { }
+    if down {
+      if held.v is None && !signals::untracked(disabled) {
+        let cur = signals::untracked(items)
+        if cur.length() > 1 {
+          match container_ref.v {
+            Some(c) => {
+              let (dx, dy) = c.window_down_point()
+              let (vx, vy, vw, vh) = vp.rect()
+              if dx >= vx && dx < vx + vw && dy >= vy && dy < vy + vh {
+                for it in cur {
+                  let key = it.id
+                  match tile_entries.get(key) {
+                    Some(entry) => {
+                      let (rx, ry, rw, rh) = entry.v.rect()
+                      if dx >= rx && dx < rx + rw && dy >= ry && dy < ry + rh {
+                        strayed.v = false
+                        long_off.v = entry.v.at_moment(entry.v.cause_at() + ui::long_press_ms, fn() {
+                          long_off.v = fn() { }
+                          let live = signals::untracked(items)
+                          if alive.v
+                          && strip_alive.v
+                          && !strayed.v
+                          && held.v is None
+                          && !signals::untracked(disabled)
+                          && live.length() > 1
+                          && media_picker_find_index(live, key) >= 0
+                          && signals::untracked(fn() { c.window_held() }) {
+                            pressed_long.v = true
+                            (entry.take)(dx)
+                            mobile_tokens::haptic_menu()
+                          }
+                        })
+                        break
+                      }
+                    }
+                    None => ()
+                  }
+                }
+              }
+            }
+            None => ()
+          }
+        }
+      }
+    } else if pressed_long.v {
+      match held.v {
+        Some(hk) =>
+        match tile_entries.get(hk) {
+          Some(entry) => (entry.fall_back)()
+          None => cancel_drag()
+        }
+        None => ()
+      }
+    }
+  })
+}
+
+///| A media picker field supporting Add, Remove, Uploading (`ProgressRing`), Failed-Retry and optional drag-to-reorder.
 ///|
 ///| Native media picking & async safety:
 ///| - When `on_pick` is supplied, tapping Add invokes `on_pick()` (caller opens a sheet/menu or custom picker).
@@ -385,6 +990,7 @@ pub fn MediaPickerField(
   on_remove? : (String) -> Unit,
   on_retry? : (String) -> Unit,
   on_item_press? : (String) -> Unit,
+  on_move? : (Int, Int) -> Unit,
   disabled~ : () -> Bool = fn() { false },
   words~ : MediaPickerWords = media_picker_words_en(),
 ) -> view::View {
@@ -515,44 +1121,64 @@ pub fn MediaPickerField(
       })
     })
 
-    // Non-empty state: horizontal virtualised strip via `across_window`
+    // Non-empty state: horizontal virtualised strip via `across_window` (or reorderable strip when `on_move` is set)
     root.show(fn() { !lay().items.is_empty() }, at_once=true, fn(sv : view::View) -> Unit {
-      let sc = view::Scroll::across()
-      let vp = ui::scroll_row(sv, scroll=sc, fill=false, bar=false, fn(row : view::View) -> Unit {
-        let _ = row.padding(view::Live::Is((mobile_tokens::page_x, 0.0, mobile_tokens::page_x, 0.0)))
-        let _ = row.box(fn(c : view::View) -> Unit {
-          let _ = c.height(view::Live::Is(Some(mobile_tokens::media_picker_strip_h)))
-          across_window(
-            c,
-            sc,
-            spans=fn() { lay().spans },
-            lead=mobile_tokens::page_x,
-            wide=fn() { c.window_w() },
-            item=fn(i : Int) -> MediaPickerSlot {
-              let l = lay()
-              if i < l.items.length() {
-                MediaPickerSlot::MediaSlotItem(l.items[i])
-              } else {
-                MediaPickerSlot::MediaSlotAdd
-              }
-            },
-            key=fn(slot : MediaPickerSlot) -> String {
-              match slot {
-                MediaSlotItem(it) => "item:\{it.id}"
-                MediaSlotAdd => "__add__"
-              }
-            },
-            make=fn(v : view::View, p : signals::Signal[(Int, MediaPickerSlot)]) -> Unit {
-              match p.untracked().1 {
-                MediaSlotItem(_) => media_picker_render_item(v, p, on_remove, on_retry, on_item_press, disabled, words)
-                MediaSlotAdd => media_picker_render_add_tile(v, trigger_pick, disabled, words)
-              }
-            },
-          )
-        })
-      })
-      let _ = vp.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
-      let _ = vp.says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=title())) }))
+      match on_move {
+        Some(move_cb) =>
+        media_picker_render_reorder_strip(
+          sv,
+          alive,
+          title,
+          items,
+          max_items,
+          has_picker,
+          trigger_pick,
+          on_remove,
+          on_retry,
+          on_item_press,
+          move_cb,
+          disabled,
+          words,
+        )
+        None => {
+          let sc = view::Scroll::across()
+          let vp = ui::scroll_row(sv, scroll=sc, fill=false, bar=false, fn(row : view::View) -> Unit {
+            let _ = row.padding(view::Live::Is((mobile_tokens::page_x, 0.0, mobile_tokens::page_x, 0.0)))
+            let _ = row.box(fn(c : view::View) -> Unit {
+              let _ = c.height(view::Live::Is(Some(mobile_tokens::media_picker_strip_h)))
+              across_window(
+                c,
+                sc,
+                spans=fn() { lay().spans },
+                lead=mobile_tokens::page_x,
+                wide=fn() { c.window_w() },
+                item=fn(i : Int) -> MediaPickerSlot {
+                  let l = lay()
+                  if i < l.items.length() {
+                    MediaPickerSlot::MediaSlotItem(l.items[i])
+                  } else {
+                    MediaPickerSlot::MediaSlotAdd
+                  }
+                },
+                key=fn(slot : MediaPickerSlot) -> String {
+                  match slot {
+                    MediaSlotItem(it) => "item:\{it.id}"
+                    MediaSlotAdd => "__add__"
+                  }
+                },
+                make=fn(v : view::View, p : signals::Signal[(Int, MediaPickerSlot)]) -> Unit {
+                  match p.untracked().1 {
+                    MediaSlotItem(_) => media_picker_render_item(v, p, on_remove, on_retry, on_item_press, disabled, words)
+                    MediaSlotAdd => media_picker_render_add_tile(v, trigger_pick, disabled, words)
+                  }
+                },
+              )
+            })
+          })
+          let _ = vp.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+          let _ = vp.says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=title())) }))
+        }
+      }
     })
   })
 }
