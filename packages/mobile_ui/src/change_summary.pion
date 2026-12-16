@@ -1,0 +1,907 @@
+///| Before/after comparison (`ChangeSummary`) and editable/copyable detail summary (`SummarySection`), sharing
+///| `WellGroup` + `SeparatedGroup` geometry, Dynamic Type reflow (`by_room`), `SectionHeader` edit actions and
+///| `View::memo` / `View::memo_by` / `View::owns` lifecycle-scoped state.
+
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| One side (before or after) of a `ChangeSummary` comparison entry.
+#derive(Eq)
+pub struct ChangeValue {
+  title : String
+  detail : String
+  icon : Option[String]
+}
+
+///| Make a `ChangeValue`.
+pub fn ChangeValue::new(title : String, detail~ : String = "", icon? : String) -> ChangeValue {
+  ChangeValue::{ title, detail, icon }
+}
+
+///| One compared field in a `ChangeSummary`.
+pub struct ChangeEntry {
+  key : String
+  label : () -> String
+  before : () -> ChangeValue
+  after : () -> ChangeValue
+  on_edit : Option[() -> Unit]
+  edit_label : Option[String]
+}
+
+///| Make a `ChangeEntry`.
+pub fn ChangeEntry::new(
+  key : String,
+  label~ : () -> String,
+  before~ : () -> ChangeValue,
+  after~ : () -> ChangeValue,
+  on_edit? : () -> Unit,
+  edit_label? : String,
+) -> ChangeEntry {
+  ChangeEntry::{ key, label, before, after, on_edit, edit_label }
+}
+
+///| Localized words for `ChangeSummary`.
+pub struct ChangeSummaryWords {
+  before_label : String
+  after_label : String
+  changed_badge : String
+  unchanged_badge : String
+  edit_label : String
+}
+
+///| English words for `ChangeSummary`.
+pub fn ChangeSummaryWords::en() -> ChangeSummaryWords {
+  ChangeSummaryWords::{
+    before_label: "Before",
+    after_label: "After",
+    changed_badge: "Changed",
+    unchanged_badge: "Unchanged",
+    edit_label: "Change",
+  }
+}
+
+///| Simplified Chinese words for `ChangeSummary`.
+pub fn ChangeSummaryWords::zh() -> ChangeSummaryWords {
+  ChangeSummaryWords::{
+    before_label: "修改前",
+    after_label: "修改后",
+    changed_badge: "已变更",
+    unchanged_badge: "未变更",
+    edit_label: "修改",
+  }
+}
+
+///| Whether two `ChangeValue`s represent a real change.
+pub fn change_value_changed(before : ChangeValue, after : ChangeValue) -> Bool {
+  before != after
+}
+
+///| Measure text width with a character-count fallback when called outside a host font context.
+fn change_summary_text_w(s : String, size : Double, weight : Int) -> Double {
+  if s == "" {
+    return 0.0
+  }
+  let m = ui::measure_text_width(s, size, weight~).ceil()
+  if m > 0.0 {
+    m
+  } else {
+    s.length().to_double() * size * 0.55
+  }
+}
+
+///| Measure the natural single-line width needed inside one comparison column.
+fn change_summary_col_need(v : ChangeValue) -> Double {
+  let s = mobile_tokens::type_scale()
+  let icon_w = match v.icon {
+    Some(_) => mobile_tokens::change_card_icon + mobile_tokens::change_card_icon_gap
+    None => 0.0
+  }
+  let tw = icon_w + change_summary_text_w(v.title, mobile_tokens::TextStyle::Callout.size() * s, 600)
+  let dw = if v.detail == "" {
+    0.0
+  } else {
+    change_summary_text_w(v.detail, mobile_tokens::TextStyle::Footnote.size() * s, 400)
+  }
+  let raw = if tw > dw { tw } else { dw }
+  raw * 1.08 + 6.0
+}
+
+///| Whether a `ChangeSummary` entry fits side-by-side in `avail` points at the current Dynamic Type scale.
+///| Switches to vertical (top-to-bottom) stacking for narrow widths, large Dynamic Type or long values.
+pub fn change_summary_side_by_side(avail : Double, before : ChangeValue, after : ChangeValue) -> Bool {
+  if avail <= 0.0 {
+    return false
+  }
+  let arrow_span = mobile_tokens::change_arrow_size + 2.0 * mobile_tokens::change_card_gap
+  let side_w = (avail - arrow_span) / 2.0
+  if side_w < mobile_tokens::change_side_min {
+    return false
+  }
+  change_summary_col_need(before) <= side_w && change_summary_col_need(after) <= side_w
+}
+
+///| Whether a `SummarySection` row must stack vertically in `avail` points at the current Dynamic Type scale.
+pub fn summary_row_stacked(avail : Double, label : String, value : String, emphasized : Bool, extra_w : Double) -> Bool {
+  if avail <= 0.0 {
+    return false
+  }
+  let s = mobile_tokens::type_scale()
+  let c_size = mobile_tokens::TextStyle::Callout.size() * s
+  let lw = change_summary_text_w(label, c_size, 400)
+  let vw = if value == "" {
+    0.0
+  } else {
+    change_summary_text_w(value, c_size, if emphasized { 600 } else { 400 })
+  }
+  lw + mobile_tokens::row_end_gap + vw + extra_w + 6.0 > avail
+}
+
+///| Shared section shell for `ChangeSummary` and `SummarySection`: optional inset `SectionHeader` (with optional
+///| edit `SectionAction::Link`), `WellGroup` body, and optional inset `SectionFooter`.
+fn change_summary_group_shell(
+  parent : view::View,
+  title : Option[() -> String],
+  on_edit : Option[() -> Unit],
+  edit_label : String,
+  footer : Option[() -> String],
+  label : String,
+  children : (view::View) -> Unit,
+) -> view::View {
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.shrink(view::Live::Is(0.0))
+    match (title, on_edit) {
+      (Some(t), Some(go)) => {
+        let _ = SectionHeader(col, title=t, style=SectionStyle::Inset, action=SectionAction::Link(edit_label, go))
+      }
+      (Some(t), None) => {
+        let _ = SectionHeader(col, title=t, style=SectionStyle::Inset)
+      }
+      (None, Some(go)) => {
+        let _ = SectionHeader(col, title=fn() { label }, style=SectionStyle::Inset, action=SectionAction::Link(edit_label, go))
+      }
+      (None, None) => ()
+    }
+    let _ = WellGroup(col, label~, children~)
+    match footer {
+      Some(f) => {
+        let _ = SectionFooter(col, text=f, style=SectionStyle::Inset)
+      }
+      None => ()
+    }
+  })
+}
+
+///| One side column (Before or After) laid directly on the `WellGroup` surface (no nested capsule box).
+fn change_summary_side_column(
+  parent : view::View,
+  side_label : String,
+  value : () -> ChangeValue,
+  highlight : () -> Bool,
+  grow : Bool,
+) -> Unit {
+  let col = parent.box(fn(c : view::View) -> Unit {
+    let _ = c.gap(view::Live::Is(mobile_tokens::change_meta_gap))
+    let _ = Label(
+      c,
+      text=fn() { side_label },
+      style=mobile_tokens::TextStyle::Caption1,
+      ink_by=fn() {
+        let th = mobile_tokens::theme(c)
+        if highlight() { th.accent } else { th.ink3 }
+      },
+      weight_by=fn() { if highlight() { 600 } else { 400 } },
+      lines=Lines::One,
+    )
+    let _ = c.box(fn(row : view::View) -> Unit {
+      let _ = row
+      .row(view::Live::Is(true))
+      .gap(view::Live::Is(mobile_tokens::change_card_icon_gap))
+      .lines_up(view::Live::Is(Some(view::Along::Start)))
+      row.pick(fn() { value().icon }, fn(slot, icon_opt) {
+        match icon_opt {
+          Some(name) => {
+            let g = Glyph(
+              slot,
+              name~,
+              size=mobile_tokens::change_card_icon,
+              ink_by=fn() {
+                let th = mobile_tokens::theme(slot)
+                if highlight() { th.accent } else { th.ink2 }
+              },
+            )
+            let _ = g.margin(view::Live::By(fn() {
+              let line = mobile_tokens::TextStyle::Callout.line() * mobile_tokens::type_scale()
+              let top = (line - mobile_tokens::change_card_icon) / 2.0
+              (0.0, if top > 0.0 { top } else { 0.0 }, 0.0, 0.0)
+            }))
+          }
+          None => ()
+        }
+      }, at_once=true, contents=true)
+      let title_v = Label(
+        row,
+        text=fn() { value().title },
+        style=mobile_tokens::TextStyle::Callout,
+        ink_by=fn() {
+          let th = mobile_tokens::theme(row)
+          if highlight() { th.ink } else { th.ink2 }
+        },
+        weight_by=fn() { if highlight() { 600 } else { 500 } },
+        lines=Lines::Wrap,
+      )
+      let _ = gives_way(title_v)
+    })
+    c.show(fn() { value().detail != "" }, at_once=true, contents=true, fn(slot : view::View) -> Unit {
+      let _ = Label(
+        slot,
+        text=fn() { value().detail },
+        style=mobile_tokens::TextStyle::Footnote,
+        ink_by=fn() {
+          let th = mobile_tokens::theme(slot)
+          if highlight() { th.ink2 } else { th.ink3 }
+        },
+        lines=Lines::Wrap,
+      )
+    })
+  })
+  if grow {
+    let _ = gives_way(col)
+  } else {
+    let _ = col.shrink(view::Live::Is(0.0))
+  }
+}
+
+///| O(1) lookup of the latest `ChangeEntry` for `key` from the memoized index map.
+fn change_summary_find_entry(entries_index : () -> (Array[String], Map[String, ChangeEntry]), key : String) -> Option[ChangeEntry] {
+  entries_index().1.get(key)
+}
+
+///| Spoken description for one `ChangeSummary` entry, read live via O(1) map lookup.
+fn change_summary_entry_said(entries_index : () -> (Array[String], Map[String, ChangeEntry]), key : String, words : ChangeSummaryWords) -> String {
+  match change_summary_find_entry(entries_index, key) {
+    None => ""
+    Some(entry) => {
+      let b = (entry.before)()
+      let a = (entry.after)()
+      let state = if change_value_changed(b, a) { words.changed_badge } else { words.unchanged_badge }
+      let old_s = if b.detail == "" { b.title } else { "\{b.title}, \{b.detail}" }
+      let new_s = if a.detail == "" { a.title } else { "\{a.title}, \{a.detail}" }
+      "\{(entry.label)()}, \{state}, \{words.before_label}: \{old_s}, \{words.after_label}: \{new_s}"
+    }
+  }
+}
+
+///| Render one `ChangeEntry` inside `ChangeSummary`'s `WellGroup`, reading live data in O(1) by `key`.
+fn change_summary_entry_body(
+  container : view::View,
+  entries_index : () -> (Array[String], Map[String, ChangeEntry]),
+  key : String,
+  words : ChangeSummaryWords,
+  editable : Bool,
+) -> Unit {
+  let empty_val = ChangeValue::new("")
+  let state = container.memo(fn() {
+    match change_summary_find_entry(entries_index, key) {
+      Some(entry) => {
+        let b = (entry.before)()
+        let a = (entry.after)()
+        ((entry.label)(), b, a, change_value_changed(b, a))
+      }
+      None => ("", empty_val, empty_val, false)
+    }
+  })
+  let _ = container.gap(view::Live::Is(mobile_tokens::change_head_gap))
+  // Entry header row: field label + Changed tag / Unchanged footnote + optional edit chevron
+  let _ = container.box(fn(head : view::View) -> Unit {
+    let _ = head
+    .row(view::Live::Is(true))
+    .gap(view::Live::Is(mobile_tokens::change_card_gap))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    let name_v = Footnote(head, text=fn() { state().0 }, weight=500, lines=Lines::Wrap)
+    let _ = gives_way(name_v)
+    head.pick(fn() { state().3 }, fn(slot, is_changed) {
+      if is_changed {
+        let _ = Tag(slot, label=fn() { words.changed_badge }, tone=TagTone::Accent)
+      } else {
+        let _ = Footnote(slot, text=fn() { words.unchanged_badge }, ink=Ink::Tertiary, lines=Lines::Clip)
+      }
+    }, at_once=true, contents=true)
+    if editable {
+      let _ = Accessory(head, kind=AccessoryKind::Chevron)
+    }
+  })
+  // Responsive comparison area: flat aligned columns (no nested box-in-box) with hairline separator / arrow
+  let _ = container.by_room(fn(inner : view::View, room : view::Room) -> Unit {
+    let side_by_side = inner.memo(fn() {
+      let (_, b, a, _) = state()
+      change_summary_side_by_side(room.width(), b, a)
+    })
+    inner.pick(side_by_side, fn(slot, across) {
+      if across {
+        let _ = slot
+        .row(view::Live::Is(true))
+        .gap(view::Live::Is(mobile_tokens::change_card_gap))
+        .lines_up(view::Live::Is(Some(view::Along::Start)))
+        change_summary_side_column(slot, words.before_label, fn() { state().1 }, fn() { false }, true)
+        let arrow = Glyph(
+          slot,
+          name="arrow-right",
+          size=mobile_tokens::change_arrow_size,
+          ink_by=fn() {
+            let th = mobile_tokens::theme(slot)
+            if state().3 { th.accent } else { th.ink3 }
+          },
+        )
+        // Align the arrow with the columns' first line ("Before" -> "After").
+        let _ = arrow.margin(view::Live::By(fn() {
+          let line = mobile_tokens::TextStyle::Caption1.line() * mobile_tokens::type_scale()
+          let top = (line - mobile_tokens::change_arrow_size) / 2.0
+          (0.0, if top > 0.0 { top } else { 0.0 }, 0.0, 0.0)
+        }))
+        change_summary_side_column(slot, words.after_label, fn() { state().2 }, fn() { state().3 }, true)
+      } else {
+        let _ = slot.gap(view::Live::Is(mobile_tokens::change_card_gap))
+        change_summary_side_column(slot, words.before_label, fn() { state().1 }, fn() { false }, false)
+        let _ = slot.box(fn(sep_row : view::View) -> Unit {
+          let _ = sep_row
+          .row(view::Live::Is(true))
+          .gap(view::Live::Is(mobile_tokens::change_card_gap))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          let _ = Glyph(
+            sep_row,
+            name="arrow-down",
+            size=mobile_tokens::change_arrow_size,
+            ink_by=fn() {
+              let th = mobile_tokens::theme(sep_row)
+              if state().3 { th.accent } else { th.ink3 }
+            },
+          )
+          let line = Separator(sep_row, inset=SeparatorInset::Full, tone=SeparatorTone::Cut)
+          let _ = gives_way(line)
+        })
+        change_summary_side_column(slot, words.after_label, fn() { state().2 }, fn() { state().3 }, false)
+      }
+    }, at_once=true)
+  })
+}
+
+///| Before/after comparison summary (`ChangeSummary`):
+///| - Clean flat two-column alignment (`Before → After`) directly on the `WellGroup` surface (no nested boxes)
+///|   when short; automatically switches to vertical (`Before ↓ After`) with a hairline separator for long text
+///|   or narrow widths (`320pt × 1.3`) with zero clipping.
+///| - Clearly distinguishes changed entries (accented After column + `Changed` tag) from unchanged entries (neutral).
+///| - Reads live entry data and edit callbacks by `key` so same-key updates take effect immediately.
+#render_thread
+pub fn ChangeSummary(
+  parent : view::View,
+  title? : () -> String,
+  entries~ : () -> Array[ChangeEntry],
+  words~ : ChangeSummaryWords = ChangeSummaryWords::en(),
+  on_edit? : () -> Unit,
+  edit_label? : String,
+  footer? : () -> String,
+  label~ : String = "Changes",
+) -> view::View {
+  let header_edit = match edit_label {
+    Some(s) => s
+    None => words.edit_label
+  }
+  change_summary_group_shell(parent, title, on_edit, header_edit, footer, label, fn(w : view::View) -> Unit {
+    // Build the key order and O(1) lookup map once per `entries()` update (eliminates O(n^2) scans).
+    let entries_index = w.memo_by(fn() -> (Array[String], Map[String, ChangeEntry]) {
+      let arr = entries()
+      let ks : Array[String] = []
+      let m : Map[String, ChangeEntry] = Map::new()
+      for e in arr {
+        ks.push(e.key)
+        m.set(e.key, e)
+      }
+      (ks, m)
+    }, fn(_, _) { false })
+    let keys = w.memo(fn() -> Array[String] { entries_index().0 })
+    w.each(keys, fn(k : String) -> String { k }, at_once=true, fn(holder : view::View, k_sig : signals::Signal[String]) -> Unit {
+      let k = signals::untracked(fn() { k_sig.get() })
+      let is_editable = holder.memo(fn() {
+        match change_summary_find_entry(entries_index, k) {
+          Some(e) => e.on_edit is Some(_)
+          None => false
+        }
+      })
+      holder.pick(is_editable, fn(slot, editable) {
+        if editable {
+          let _ = Pressable(
+            slot,
+            label=fn() {
+              let said = change_summary_entry_said(entries_index, k, words)
+              match change_summary_find_entry(entries_index, k) {
+                Some(e) =>
+                match e.edit_label {
+                  Some(el) => "\{el}: \{said}"
+                  None => said
+                }
+                None => said
+              }
+            },
+            on_press=fn() {
+              match signals::untracked(fn() { change_summary_find_entry(entries_index, k) }) {
+                Some(e) =>
+                match e.on_edit {
+                  Some(go) => go()
+                  None => ()
+                }
+                None => ()
+              }
+            },
+            feel=PressFeel::RowWash,
+            haptic=Haptic::Select,
+            children=fn(b : view::View) -> Unit {
+              let _ = b
+              .shrink(view::Live::Is(0.0))
+              .padding(view::Live::Is((mobile_tokens::row_well_pad, mobile_tokens::change_row_pad_y, mobile_tokens::row_well_pad, mobile_tokens::change_row_pad_y)))
+              change_summary_entry_body(b, entries_index, k, words, true)
+            },
+          )
+        } else {
+          let _ = slot
+          .shrink(view::Live::Is(0.0))
+          .padding(view::Live::Is((mobile_tokens::row_well_pad, mobile_tokens::change_row_pad_y, mobile_tokens::row_well_pad, mobile_tokens::change_row_pad_y)))
+          .says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=change_summary_entry_said(entries_index, k, words))) }))
+          change_summary_entry_body(slot, entries_index, k, words, false)
+        }
+      }, at_once=true)
+      separated_over(holder, tone=SeparatorTone::Cut, inset=SeparatorInset::Leading(mobile_tokens::row_well_pad))
+    })
+  })
+}
+
+///| One detail row in a `SummarySection`.
+pub struct SummaryRow {
+  key : String
+  label : () -> String
+  value : () -> String
+  detail : Option[() -> String]
+  emphasized : Bool
+  copy_value : Option[() -> String]
+  on_edit : Option[() -> Unit]
+  action_label : Option[String]
+}
+
+///| Make a `SummaryRow`.
+pub fn SummaryRow::new(
+  key : String,
+  label~ : () -> String,
+  value~ : () -> String,
+  detail? : () -> String,
+  emphasized~ : Bool = false,
+  copy_value? : () -> String,
+  on_edit? : () -> Unit,
+  action_label? : String,
+) -> SummaryRow {
+  SummaryRow::{ key, label, value, detail, emphasized, copy_value, on_edit, action_label }
+}
+
+///| Localized words for `SummarySection`.
+pub struct SummarySectionWords {
+  edit_label : String
+  copy_label : String
+  copied_label : String
+  copy_failed_label : String
+}
+
+///| English words for `SummarySection`.
+pub fn SummarySectionWords::en() -> SummarySectionWords {
+  SummarySectionWords::{
+    edit_label: "Change",
+    copy_label: "Copy",
+    copied_label: "Copied",
+    copy_failed_label: "Copy failed",
+  }
+}
+
+///| Simplified Chinese words for `SummarySection`.
+pub fn SummarySectionWords::zh() -> SummarySectionWords {
+  SummarySectionWords::{
+    edit_label: "修改",
+    copy_label: "复制",
+    copied_label: "已复制",
+    copy_failed_label: "复制失败",
+  }
+}
+
+///| O(1) lookup of the latest `SummaryRow` for `key` from the memoized index map.
+fn summary_section_find_row(rows_index : () -> (Array[String], Map[String, SummaryRow]), key : String) -> Option[SummaryRow] {
+  rows_index().1.get(key)
+}
+
+///| Read the current copyable text of `key` (`None` if row deleted or not copyable).
+fn summary_section_copy_of(rows_index : () -> (Array[String], Map[String, SummaryRow]), key : String) -> Option[String] {
+  match summary_section_find_row(rows_index, key) {
+    Some(r) =>
+    match r.copy_value {
+      Some(f) => Some(f())
+      None => None
+    }
+    None => None
+  }
+}
+
+///| Stable pill width for the copy button so toggling "Copy" <-> "Copied" never shifts sibling text.
+fn summary_section_copy_pill_w(words : SummarySectionWords) -> Double {
+  let s = mobile_tokens::type_scale()
+  let sz = mobile_tokens::TextStyle::Caption1.size() * s
+  let w1 = change_summary_text_w(words.copy_label, sz, 500)
+  let w2 = change_summary_text_w(words.copied_label, sz, 500)
+  let max_w = if w1 > w2 { w1 } else { w2 }
+  mobile_tokens::summary_copy_icon + mobile_tokens::change_meta_gap + max_w + 2.0 * mobile_tokens::tag_pad + 4.0
+}
+
+///| Orthogonal copy lifecycle state shared within one `SummarySection` instance (zero global mutable state):
+///| - `copied`: `Option[(key, value)]` — `None` cleanly distinguishes uncopied from empty-string keys (`""`).
+///| - `pending`: `Option[(req_id, key, value)]` — single in-flight request handle, consumed once on completion;
+///|   invalidating a completed `copied` entry never cancels an unrelated in-flight `pending` request.
+struct SummaryCopyState {
+  alive : signals::Ref[Bool]
+  copied : signals::Signal[Option[(String, String)]]
+  pending : signals::Signal[Option[(Int, String, String)]]
+  next_id : signals::Ref[Int]
+}
+
+///| Inline copy button for a `SummaryRow`: full `hit` target (`44pt` / `48dp`), calls `copy_text` and only updates
+///| `copied` / invokes `on_copied` when the one-shot in-flight request handle still matches on a mounted, unchanged row.
+fn summary_section_copy_button(
+  parent : view::View,
+  rows_index : () -> (Array[String], Map[String, SummaryRow]),
+  key : String,
+  words : SummarySectionWords,
+  cs : SummaryCopyState,
+  copy_text : (String, (Bool) -> Unit) -> Unit,
+  on_copied : Option[(String, Bool) -> Unit],
+) -> Unit {
+  let is_copied = fn() -> Bool {
+    match cs.copied.get() {
+      Some((ck, _)) => ck == key
+      None => false
+    }
+  }
+  let hit = hit_of(parent)
+  let _ = Pressable(
+    parent,
+    label=fn() {
+      let state = if is_copied() { words.copied_label } else { words.copy_label }
+      let lbl = match summary_section_find_row(rows_index, key) {
+        Some(r) => (r.label)()
+        None => ""
+      }
+      "\{state} \{lbl}"
+    },
+    on_press=fn() {
+      match signals::untracked(fn() { summary_section_copy_of(rows_index, key) }) {
+        None => ()
+        Some(text) => {
+          cs.next_id.v = cs.next_id.v + 1
+          let req_id = cs.next_id.v
+          cs.pending.set(Some((req_id, key, text)))
+          copy_text(text, fn(ok : Bool) -> Unit {
+            if !cs.alive.v {
+              return
+            }
+            match signals::untracked(fn() { cs.pending.get() }) {
+              Some((cur_id, cur_k, cur_v)) => if cur_id != req_id || cur_k != key || cur_v != text { return }
+              None => return
+            }
+            // One-shot consume of the in-flight request handle.
+            cs.pending.set(None)
+            let current = signals::untracked(fn() { summary_section_copy_of(rows_index, key) })
+            if current != Some(text) {
+              match signals::untracked(fn() { cs.copied.get() }) {
+                Some((ck, _)) => if ck == key { cs.copied.set(None) }
+                None => ()
+              }
+              return
+            }
+            if ok {
+              cs.copied.set(Some((key, text)))
+            } else {
+              match signals::untracked(fn() { cs.copied.get() }) {
+                Some((ck, _)) => if ck == key { cs.copied.set(None) }
+                None => ()
+              }
+            }
+            match on_copied {
+              Some(cb) => cb(key, ok)
+              None => ()
+            }
+          })
+        }
+      }
+    },
+    feel=PressFeel::Sink,
+    haptic=Haptic::Select,
+    children=fn(btn : view::View) -> Unit {
+      let _ = btn.shrink(view::Live::Is(0.0)).min_width(view::Live::Is(Some(hit))).min_height(view::Live::Is(Some(hit))).center()
+      let _ = Surface(btn, kind=SurfaceKind::Pill, radius=SurfaceRadius::Capsule, children=fn(pill : view::View) -> Unit {
+        let _ = pill
+        .row(view::Live::Is(true))
+        .gap(view::Live::Is(mobile_tokens::change_meta_gap))
+        .min_width(view::Live::By(fn() { Some(summary_section_copy_pill_w(words)) }))
+        .min_height(view::Live::Is(Some(mobile_tokens::tag_h)))
+        .padding(view::Live::Is((mobile_tokens::tag_pad, 0.0, mobile_tokens::tag_pad, 0.0)))
+        .center()
+        pill.pick(is_copied, fn(slot, done) {
+          let _ = Glyph(
+            slot,
+            name=if done { "check" } else { "copy" },
+            size=mobile_tokens::summary_copy_icon,
+            ink=if done { Ink::Positive } else { Ink::Accent },
+          )
+          let _ = Caption(
+            slot,
+            text=fn() { if done { words.copied_label } else { words.copy_label } },
+            ink=if done { Ink::Positive } else { Ink::Accent },
+            weight=500,
+            lines=Lines::Clip,
+          )
+        }, at_once=true, contents=true)
+      })
+    },
+  )
+}
+
+///| Content of one `SummaryRow`, read live in O(1) by `key` from `rows_index`.
+fn summary_section_row_content(
+  container : view::View,
+  rows_index : () -> (Array[String], Map[String, SummaryRow]),
+  key : String,
+  words : SummarySectionWords,
+  cs : SummaryCopyState,
+  copy_text : (String, (Bool) -> Unit) -> Unit,
+  on_copied : Option[(String, Bool) -> Unit],
+  has_edit : Bool,
+) -> Unit {
+  let hit = hit_of(container)
+  let row_snap = container.memo(fn() {
+    match summary_section_find_row(rows_index, key) {
+      Some(r) => {
+        let lbl = (r.label)()
+        let raw_v = (r.value)()
+        let det = match r.detail {
+          Some(df) => df()
+          None => ""
+        }
+        let (disp, action_only) = if raw_v == "" {
+          match r.action_label {
+            Some(al) => (al, true)
+            None => ("", false)
+          }
+        } else {
+          (raw_v, false)
+        }
+        (lbl, disp, det, r.emphasized, action_only, r.copy_value is Some(_))
+      }
+      None => ("", "", "", false, false, false)
+    }
+  })
+  let _ = container.by_room(fn(inner : view::View, room : view::Room) -> Unit {
+    let stacked = inner.memo(fn() {
+      let (lbl, disp, _, emph, _, has_copy) = row_snap()
+      let extra_w = (if has_copy {
+        let pill_w = summary_section_copy_pill_w(words)
+        (if pill_w > hit { pill_w } else { hit }) + mobile_tokens::summary_action_gap
+      } else {
+        0.0
+      }) + (if has_edit { accessory_look(AccessoryKind::Chevron).size + mobile_tokens::summary_action_gap } else { 0.0 })
+      summary_row_stacked(room.width(), lbl, disp, emph, extra_w)
+    })
+    let _ = inner
+    .row(view::Live::Is(true))
+    .gap(view::Live::Is(mobile_tokens::summary_action_gap))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    let _ = inner.box(fn(text_area : view::View) -> Unit {
+      let _ = gives_way(text_area)
+      text_area.pick(stacked, fn(slot, is_stacked) {
+        if is_stacked {
+          let _ = slot.gap(view::Live::Is(mobile_tokens::summary_stack_gap))
+          let _ = Label(
+            slot,
+            text=fn() { row_snap().0 },
+            style=mobile_tokens::TextStyle::Footnote,
+            ink_by=fn() {
+              let th = mobile_tokens::theme(slot)
+              if row_snap().3 { th.ink } else { th.ink2 }
+            },
+            weight_by=fn() { if row_snap().3 { 600 } else { 400 } },
+            lines=Lines::Wrap,
+          )
+          let _ = Label(
+            slot,
+            text=fn() { row_snap().1 },
+            style=mobile_tokens::TextStyle::Callout,
+            ink_by=fn() {
+              let th = mobile_tokens::theme(slot)
+              if row_snap().4 { th.accent } else { th.ink }
+            },
+            weight_by=fn() { if row_snap().3 { 600 } else { 400 } },
+            tabular=true,
+            lines=Lines::Wrap,
+          )
+        } else {
+          let _ = slot
+          .row(view::Live::Is(true))
+          .gap(view::Live::Is(mobile_tokens::row_end_gap))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          let lbl = Label(
+            slot,
+            text=fn() { row_snap().0 },
+            style=mobile_tokens::TextStyle::Callout,
+            ink_by=fn() {
+              let th = mobile_tokens::theme(slot)
+              if row_snap().3 { th.ink } else { th.ink2 }
+            },
+            weight_by=fn() { if row_snap().3 { 600 } else { 400 } },
+            lines=Lines::One,
+          )
+          let _ = gives_way(lbl)
+          let val_v = Label(
+            slot,
+            text=fn() { row_snap().1 },
+            style=mobile_tokens::TextStyle::Callout,
+            ink_by=fn() {
+              let th = mobile_tokens::theme(slot)
+              if row_snap().4 { th.accent } else { th.ink }
+            },
+            weight_by=fn() { if row_snap().3 { 600 } else { 400 } },
+            tabular=true,
+            lines=Lines::Clip,
+          )
+          let _ = val_v.shrink(view::Live::Is(0.0))
+        }
+        slot.show(fn() { row_snap().2 != "" }, at_once=true, contents=true, fn(d_slot : view::View) -> Unit {
+          let _ = Footnote(d_slot, text=fn() { row_snap().2 }, ink=Ink::Tertiary, lines=Lines::Wrap)
+        })
+      }, at_once=true)
+    })
+    inner.show(fn() { row_snap().5 }, at_once=true, contents=true, fn(c_slot : view::View) -> Unit {
+      summary_section_copy_button(c_slot, rows_index, key, words, cs, copy_text, on_copied)
+    })
+    if has_edit {
+      let _ = Accessory(inner, kind=AccessoryKind::Chevron)
+    }
+  })
+}
+
+///| Editable and copyable detail summary section (`SummarySection`), sharing `WellGroup` geometry, Dynamic Type
+///| reflow and `SectionHeader` edit callbacks with `ChangeSummary`.
+///| - Reads live row data and callbacks by `key` so same-key updates take effect immediately.
+///| - One-tap copy routes through `copy_text` (default `ui::clipboard_set_then`) and updates `Copied` / invokes
+///|   `on_copied` only when the active generation completes on a still-mounted, unchanged row.
+#render_thread
+pub fn SummarySection(
+  parent : view::View,
+  title? : () -> String,
+  rows~ : () -> Array[SummaryRow],
+  words~ : SummarySectionWords = SummarySectionWords::en(),
+  on_edit? : () -> Unit,
+  edit_label? : String,
+  footer? : () -> String,
+  copy_text~ : (String, (Bool) -> Unit) -> Unit = ui::clipboard_set_then,
+  on_copied? : (String, Bool) -> Unit,
+  label~ : String = "Summary",
+) -> view::View {
+  let header_edit = match edit_label {
+    Some(s) => s
+    None => words.edit_label
+  }
+  let cs = SummaryCopyState::{
+    alive: ui::ref_new(true),
+    copied: signals::signal(None),
+    pending: signals::signal(None),
+    next_id: ui::ref_new(0),
+  }
+  change_summary_group_shell(parent, title, on_edit, header_edit, footer, label, fn(w : view::View) -> Unit {
+    let _ = w.owns(fn() {
+      cs.alive.v = false
+      cs.pending.set(None)
+    })
+    // Build the key order and O(1) lookup map once per `rows()` update (eliminates O(n^2) scans).
+    let rows_index = w.memo_by(fn() -> (Array[String], Map[String, SummaryRow]) {
+      let arr = rows()
+      let ks : Array[String] = []
+      let m : Map[String, SummaryRow] = Map::new()
+      for r in arr {
+        ks.push(r.key)
+        m.set(r.key, r)
+      }
+      (ks, m)
+    }, fn(_, _) { false })
+    // Orthogonally invalidate completed `copied` and in-flight `pending` entries:
+    // mutating/deleting a completed row clears `copied` without cancelling an unrelated in-flight request.
+    let _ = w.reacts(fn() -> (Bool, Bool) {
+      let c_stale = match cs.copied.get() {
+        Some((ck, cv)) => summary_section_copy_of(rows_index, ck) != Some(cv)
+        None => false
+      }
+      let p_stale = match cs.pending.get() {
+        Some((_, pk, pv)) => summary_section_copy_of(rows_index, pk) != Some(pv)
+        None => false
+      }
+      (c_stale, p_stale)
+    }, fn(stale : (Bool, Bool)) -> Unit {
+      if stale.0 {
+        cs.copied.set(None)
+      }
+      if stale.1 {
+        cs.pending.set(None)
+      }
+    })
+    let keys = w.memo(fn() -> Array[String] { rows_index().0 })
+    w.each(keys, fn(k : String) -> String { k }, at_once=true, fn(holder : view::View, k_sig : signals::Signal[String]) -> Unit {
+      let k = signals::untracked(fn() { k_sig.get() })
+      let is_editable = holder.memo(fn() {
+        match summary_section_find_row(rows_index, k) {
+          Some(r) => r.on_edit is Some(_)
+          None => false
+        }
+      })
+      holder.pick(is_editable, fn(slot, editable) {
+        if editable {
+          let _ = Pressable(
+            slot,
+            label=fn() {
+              match summary_section_find_row(rows_index, k) {
+                None => ""
+                Some(r) => {
+                  let v = (r.value)()
+                  if v == "" {
+                    match r.action_label {
+                      Some(al) => "\{(r.label)()}, \{al}"
+                      None => (r.label)()
+                    }
+                  } else {
+                    "\{(r.label)()}, \{v}"
+                  }
+                }
+              }
+            },
+            on_press=fn() {
+              match signals::untracked(fn() { summary_section_find_row(rows_index, k) }) {
+                Some(r) =>
+                match r.on_edit {
+                  Some(go) => go()
+                  None => ()
+                }
+                None => ()
+              }
+            },
+            feel=PressFeel::RowWash,
+            haptic=Haptic::Select,
+            children=fn(b : view::View) -> Unit {
+              let _ = b
+              .shrink(view::Live::Is(0.0))
+              .padding(view::Live::Is((mobile_tokens::row_well_pad, mobile_tokens::change_row_pad_y, mobile_tokens::row_well_pad, mobile_tokens::change_row_pad_y)))
+              summary_section_row_content(b, rows_index, k, words, cs, copy_text, on_copied, true)
+            },
+          )
+        } else {
+          let _ = slot
+          .shrink(view::Live::Is(0.0))
+          .padding(view::Live::Is((mobile_tokens::row_well_pad, mobile_tokens::change_row_pad_y, mobile_tokens::row_well_pad, mobile_tokens::change_row_pad_y)))
+          summary_section_row_content(slot, rows_index, k, words, cs, copy_text, on_copied, false)
+          let _ = slot.says(view::Live::By(fn() {
+            match summary_section_find_row(rows_index, k) {
+              Some(r) =>
+              if r.copy_value is None {
+                Some(view::said(view::Role::Group, label="\{(r.label)()}, \{(r.value)()}"))
+              } else {
+                None
+              }
+              None => None
+            }
+          }))
+        }
+      }, at_once=true)
+      separated_over(holder, tone=SeparatorTone::Cut, inset=SeparatorInset::Leading(mobile_tokens::row_well_pad))
+    })
+  })
+}

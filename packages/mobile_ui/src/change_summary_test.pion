@@ -1,0 +1,574 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///|
+fn change_summary_test_overlap(a : (Double, Double, Double, Double), b : (Double, Double, Double, Double)) -> Bool {
+  let ox = (if a.0 + a.2 < b.0 + b.2 { a.0 + a.2 } else { b.0 + b.2 }) - (if a.0 > b.0 { a.0 } else { b.0 })
+  let oy = (if a.1 + a.3 < b.1 + b.3 { a.1 + a.3 } else { b.1 + b.3 }) - (if a.1 > b.1 { a.1 } else { b.1 })
+  ox > 0.01 && oy > 0.01
+}
+
+///|
+fn change_summary_test_word_rect(t : ui::Tester, text : String) -> Option[(Double, Double, Double, Double)] {
+  for d in t.drawn() {
+    if d.words == text {
+      return Some((d.x, d.y, d.w, d.h))
+    }
+  }
+  None
+}
+
+///|
+fn change_summary_test_tap_btn(t : ui::Tester, rect : (Double, Double, Double, Double)) -> Unit {
+  let _ = t.tap(rect.0 + rect.2 / 2.0, rect.1 + rect.3 / 2.0)
+}
+
+///|
+fn change_summary_test_screen(
+  w~ : Double = 393.0,
+  dark~ : Bool = false,
+  android~ : Bool = false,
+  body : (view::View) -> Unit,
+) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = p.box(fn(col : view::View) -> Unit {
+        let _ = col.padding(view::Live::By(fn() { (0.0, mobile_tokens::safe_top(col) + 16.0, 0.0, 0.0) })).gap(view::Live::Is(mobile_tokens::sp_12))
+        body(col)
+      })
+    })
+  }, w=w, h=852.0, platform=if android { 2 } else { 1 }, dark=dark)
+}
+
+///|
+test "change_summary: pure layout and changed-state predicates" {
+  let a = ChangeValue::new("Email", detail="lin@example.com")
+  let b = ChangeValue::new("Passkey", detail="Studio Key")
+  debug_assert(change_value_changed(a, b), "distinct values are changed")
+  debug_assert(!change_value_changed(a, ChangeValue::new("Email", detail="lin@example.com")), "identical values are unchanged")
+  ui::set_font_scale(None)
+  debug_assert(change_summary_side_by_side(329.0, a, b), "short values fit side-by-side at 393")
+  let long_a = ChangeValue::new("Automatic Cloud Archive", detail="High-resolution RAW + JPEG copies")
+  let long_b = ChangeValue::new("Local Studio Backup", detail="External SSD with daily verification")
+  debug_assert(!change_summary_side_by_side(329.0, long_a, long_b), "long values stack even at 393")
+  debug_assert(!change_summary_side_by_side(220.0, a, b), "very narrow width stacks")
+  debug_assert(!summary_row_stacked(329.0, "Format", "12 x 18 in", false, 0.0), "short summary row stays one line")
+  debug_assert(summary_row_stacked(256.0, "Delivery destination", "Studio North, Building 4, Floor 2, Room 208", false, 44.0), "long summary row stacks")
+}
+
+///|
+test "change_summary: side-by-side short vs stacked long/320x1.3, changed vs unchanged, edit callbacks" {
+  let group_edits : signals::Ref[Int] = ui::ref_new(0)
+  let row_edits : signals::Ref[Int] = ui::ref_new(0)
+  let short_entries = fn() -> Array[ChangeEntry] {
+    [
+      ChangeEntry::new(
+        "method",
+        label=fn() { "Backup method" },
+        before=fn() { ChangeValue::new("Email", detail="lin@example.com", icon="mail") },
+        after=fn() { ChangeValue::new("Passkey", detail="Studio Key", icon="key") },
+        on_edit=fn() { row_edits.v = row_edits.v + 1 },
+      ),
+      ChangeEntry::new(
+        "region",
+        label=fn() { "Region" },
+        before=fn() { ChangeValue::new("Tokyo", detail="ap-east") },
+        after=fn() { ChangeValue::new("Tokyo", detail="ap-east") },
+      ),
+    ]
+  }
+  let t = change_summary_test_screen(w=393.0, fn(col) {
+    let _ = ChangeSummary(
+      col,
+      title=fn() { "Review changes" },
+      entries=short_entries,
+      on_edit=fn() { group_edits.v = group_edits.v + 1 },
+      footer=fn() { "Only changed items will be updated." },
+    )
+  })
+  let _ = t.frames(4, ms=16.0)
+  let (ox, oy, ow, oh) = match change_summary_test_word_rect(t, "Email") {
+    Some(r) => r
+    None => {
+      debug_assert(false, "old title 'Email' drawn")
+      (0.0, 0.0, 0.0, 0.0)
+    }
+  }
+  let (nx, ny, _, _) = match change_summary_test_word_rect(t, "Passkey") {
+    Some(r) => r
+    None => {
+      debug_assert(false, "new title 'Passkey' drawn")
+      (0.0, 0.0, 0.0, 0.0)
+    }
+  }
+  debug_assert(nx > ox + ow, "short entries sit side-by-side: old=(\{ox},\{ow}) new=\{nx}")
+  debug_assert((ny - oy).abs() < oh, "side-by-side aligned vertically: oy=\{oy} ny=\{ny}")
+  debug_assert(change_summary_test_word_rect(t, "Changed") is Some(_), "changed tag shown")
+  debug_assert(change_summary_test_word_rect(t, "Unchanged") is Some(_), "unchanged label shown")
+  let btns = t.all(view::Role::Button)
+  debug_assert(btns.length() == 2, "expected 2 buttons (group Change + editable entry), got \{btns.length()}")
+  for b in btns {
+    debug_assert(b.rect.2 >= 44.0 - 0.01 && b.rect.3 >= 44.0 - 0.01, "hit target >= 44: \{b.label} \{b.rect.2}x\{b.rect.3}")
+  }
+  change_summary_test_tap_btn(t, btns[0].rect)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(group_edits.v == 1, "group edit fired")
+  change_summary_test_tap_btn(t, btns[1].rect)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(row_edits.v == 1, "entry edit fired")
+  mobile_audit::assert_mobile_native(t, android=false)
+  mobile_audit::assert_idle_quiet(t)
+
+  // Narrow 320pt + Dynamic Type 1.3 must stack old above new with zero horizontal overflow
+  let t320 = change_summary_test_screen(w=320.0, fn(col) {
+    let _ = ChangeSummary(col, title=fn() { "Review changes" }, entries=short_entries)
+  })
+  t320.set_font_scale(1.3)
+  let _ = t320.frames(4, ms=16.0)
+  let (_, oy320, _, oh320) = match change_summary_test_word_rect(t320, "Email") {
+    Some(r) => r
+    None => {
+      debug_assert(false, "320x1.3 draws old value")
+      (0.0, 0.0, 0.0, 0.0)
+    }
+  }
+  let (_, ny320, _, _) = match change_summary_test_word_rect(t320, "Passkey") {
+    Some(r) => r
+    None => {
+      debug_assert(false, "320x1.3 draws new value")
+      (0.0, 0.0, 0.0, 0.0)
+    }
+  }
+  debug_assert(ny320 > oy320 + oh320, "320x1.3 stacks old above new: oy=\{oy320} ny=\{ny320}")
+  for d in t320.drawn() {
+    debug_assert(d.x >= -0.5 && d.x + d.w <= 320.5, "no horizontal overflow at 320: \{d.words} \{d.x}..\{d.x + d.w}")
+  }
+  mobile_audit::assert_mobile_native(t320, android=false)
+  mobile_audit::assert_idle_quiet(t320)
+}
+
+///|
+test "change_summary / summary_section: copy callback prevents fake toast, handles failure, race guard, and group/row edit" {
+  let pending : signals::Ref[Array[(String, (Bool) -> Unit)]] = ui::ref_new([])
+  let copied_events : signals::Ref[Array[(String, Bool)]] = ui::ref_new([])
+  let group_edits : signals::Ref[Int] = ui::ref_new(0)
+  let row_edits : signals::Ref[Int] = ui::ref_new(0)
+  let rows = fn() -> Array[SummaryRow] {
+    [
+      SummaryRow::new("ref", label=fn() { "Reference ID" }, value=fn() { "ALB-2026-0842" }, copy_value=fn() { "ALB-2026-0842" }),
+      SummaryRow::new("code", label=fn() { "Share code" }, value=fn() { "SUNSET-491" }, copy_value=fn() { "SUNSET-491" }),
+      SummaryRow::new("note", label=fn() { "Delivery note" }, value=fn() { "" }, action_label="Add delivery note", on_edit=fn() { row_edits.v = row_edits.v + 1 }),
+      SummaryRow::new("total", label=fn() { "Total prints" }, value=fn() { "24 sheets" }, emphasized=true),
+    ]
+  }
+  let t = change_summary_test_screen(w=393.0, fn(col) {
+    let _ = SummarySection(
+      col,
+      title=fn() { "Print summary" },
+      rows=rows,
+      on_edit=fn() { group_edits.v = group_edits.v + 1 },
+      copy_text=fn(text, done) { pending.v.push((text, done)) },
+      on_copied=fn(k, ok) { copied_events.v.push((k, ok)) },
+    )
+  })
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(change_summary_test_word_rect(t, "Copied") is None, "not copied initially")
+  let btns = t.all(view::Role::Button)
+  debug_assert(btns.length() == 4, "expected 4 buttons, got \{btns.length()}")
+  for i, a in btns {
+    debug_assert(a.rect.2 >= 44.0 - 0.01 && a.rect.3 >= 44.0 - 0.01, "hit >= 44 for \{a.label}")
+    for j = i + 1; j < btns.length(); j = j + 1 {
+      debug_assert(!change_summary_test_overlap(a.rect, btns[j].rect), "no overlap between \{a.label} and \{btns[j].label}")
+    }
+  }
+  // Tap Copy on first row: callback not invoked yet -> must NOT show Copied
+  change_summary_test_tap_btn(t, btns[1].rect)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(pending.v.length() == 1 && pending.v[0].0 == "ALB-2026-0842", "copy_text called with value")
+  debug_assert(change_summary_test_word_rect(t, "Copied") is None, "must not fake Copied before callback")
+  // Simulate failure: ok = false -> still no Copied state, callback receives (ref, false)
+  (pending.v[0].1)(false)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(change_summary_test_word_rect(t, "Copied") is None, "must not show Copied on failure")
+  debug_assert(copied_events.v.length() == 1 && copied_events.v[0] == ("ref", false), "on_copied got failure")
+  // Tap row 1 then row 2 before row 1 completes (stale callback race guard)
+  change_summary_test_tap_btn(t, btns[1].rect)
+  change_summary_test_tap_btn(t, btns[2].rect)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(pending.v.length() == 3, "two more copy requests queued")
+  (pending.v[2].1)(true)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(change_summary_test_word_rect(t, "Copied") is Some(_), "Copied shown after ok=true")
+  debug_assert(copied_events.v.length() == 2 && copied_events.v[1] == ("code", true), "on_copied got success for code")
+  // Stale callback from row 1 finishes with false: must not clear row 2's Copied state
+  (pending.v[1].1)(false)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(change_summary_test_word_rect(t, "Copied") is Some(_), "stale callback must not clear latest Copied state")
+  // Group edit & row edit callbacks
+  change_summary_test_tap_btn(t, btns[0].rect)
+  change_summary_test_tap_btn(t, btns[3].rect)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(group_edits.v == 1 && row_edits.v == 1, "group and row edits fired")
+  mobile_audit::assert_mobile_native(t, android=false)
+  mobile_audit::assert_idle_quiet(t)
+}
+
+///|
+test "change_summary & summary_section: matrix light/dark, iOS/Android, en/zh, 320/393/430, 1.3x, reduce motion, default clipboard, empty" {
+  for w in [320.0, 393.0, 430.0] {
+    for look in [(false, false), (true, false), (false, true)] {
+      let (dark, android) = look
+      for zh in [false, true] {
+        if w == 320.0 {
+          ui::set_reduced_motion(Some(true))
+        } else {
+          ui::set_reduced_motion(None)
+        }
+        let cw = if zh { ChangeSummaryWords::zh() } else { ChangeSummaryWords::en() }
+        let sw = if zh { SummarySectionWords::zh() } else { SummarySectionWords::en() }
+        let t = change_summary_test_screen(w~, dark~, android~, fn(col) {
+          let _ = ChangeSummary(
+            col,
+            title=fn() { if zh { "变更确认" } else { "Review changes" } },
+            words=cw,
+            entries=fn() {
+              [
+                ChangeEntry::new(
+                  "sync",
+                  label=fn() { if zh { "相册同步方式" } else { "Album sync method" } },
+                  before=fn() { ChangeValue::new(if zh { "仅无线网络" } else { "Wi-Fi only" }, detail=if zh { "原图备份" } else { "Original files" }) },
+                  after=fn() { ChangeValue::new(if zh { "无线网络与蜂窝数据" } else { "Wi-Fi and cellular" }, detail=if zh { "自动压缩预览" } else { "Optimized previews" }) },
+                  on_edit=fn() { () },
+                ),
+                ChangeEntry::new(
+                  "album",
+                  label=fn() { if zh { "目标相册" } else { "Target album" } },
+                  before=fn() { ChangeValue::new(if zh { "秋日旅拍" } else { "Autumn trip" }) },
+                  after=fn() { ChangeValue::new(if zh { "秋日旅拍" } else { "Autumn trip" }) },
+                ),
+              ]
+            },
+            on_edit=fn() { () },
+          )
+          let _ = SummarySection(
+            col,
+            title=fn() { if zh { "冲印明细" } else { "Print details" } },
+            words=sw,
+            rows=fn() {
+              [
+                SummaryRow::new(
+                  "id",
+                  label=fn() { if zh { "订单编号" } else { "Reference" } },
+                  value=fn() { "PRT-2026-88412" },
+                  copy_value=fn() { "PRT-2026-88412" },
+                ),
+                SummaryRow::new(
+                  "addr",
+                  label=fn() { if zh { "收件地点" } else { "Pickup studio" } },
+                  value=fn() { if zh { "北区光影工坊二层东侧自助取件柜 18 号" } else { "North Studio Annex, Floor 2, Locker 18" } },
+                ),
+                SummaryRow::new(
+                  "total",
+                  label=fn() { if zh { "总计张数" } else { "Total" } },
+                  value=fn() { if zh { "36 张" } else { "36 prints" } },
+                  emphasized=true,
+                ),
+              ]
+            },
+            on_edit=fn() { () },
+          )
+        })
+        if w == 320.0 {
+          t.set_font_scale(1.3)
+        }
+        let _ = t.frames(4, ms=16.0)
+        mobile_audit::assert_mobile_native(t, android~)
+        mobile_audit::assert_idle_quiet(t)
+      }
+    }
+  }
+  ui::set_reduced_motion(None)
+  // Empty boundary + default clipboard path + unmount cleanup
+  let shown = signals::signal(true)
+  let code_val = signals::signal("INIT-001")
+  let t_edge = change_summary_test_screen(w=393.0, fn(col) {
+    col.show(fn() { shown.get() }, at_once=true, fn(inner) {
+      let _ = ChangeSummary(inner, entries=fn() { [] })
+      let _ = SummarySection(
+        inner,
+        rows=fn() { [SummaryRow::new("r1", label=fn() { "Code" }, value=fn() { code_val.get() }, copy_value=fn() { code_val.get() })] },
+      )
+    })
+  })
+  let _ = t_edge.frames(3, ms=16.0)
+  let btns = t_edge.all(view::Role::Button)
+  debug_assert(btns.length() == 1, "one copy button")
+  change_summary_test_tap_btn(t_edge, btns[0].rect)
+  let _ = t_edge.frames(2, ms=16.0)
+  shown.set(false)
+  let _ = t_edge.frames(2, ms=16.0)
+  code_val.set("AFTER-UNMOUNT")
+  let _ = t_edge.frames(2, ms=16.0)
+  mobile_audit::assert_idle_quiet(t_edge)
+}
+
+///|
+test "change_summary: same key replaced data updates displayed text and edit callbacks live" {
+  let ver = signals::signal(0)
+  let old_cs_hits : signals::Ref[Int] = ui::ref_new(0)
+  let new_cs_hits : signals::Ref[Int] = ui::ref_new(0)
+  let old_ss_hits : signals::Ref[Int] = ui::ref_new(0)
+  let new_ss_hits : signals::Ref[Int] = ui::ref_new(0)
+  let t = change_summary_test_screen(w=393.0, fn(col) {
+    let _ = ChangeSummary(
+      col,
+      title=fn() { "Sync" },
+      entries=fn() {
+        if ver.get() == 0 {
+          [
+            ChangeEntry::new(
+              "same-key",
+              label=fn() { "Old field" },
+              before=fn() { ChangeValue::new("Email") },
+              after=fn() { ChangeValue::new("Passkey") },
+              on_edit=fn() { old_cs_hits.v = old_cs_hits.v + 1 },
+            ),
+          ]
+        } else {
+          [
+            ChangeEntry::new(
+              "same-key",
+              label=fn() { "New field" },
+              before=fn() { ChangeValue::new("SMS") },
+              after=fn() { ChangeValue::new("Hardware Key") },
+              on_edit=fn() { new_cs_hits.v = new_cs_hits.v + 1 },
+            ),
+          ]
+        }
+      },
+    )
+    let _ = SummarySection(
+      col,
+      title=fn() { "Details" },
+      rows=fn() {
+        if ver.get() == 0 {
+          [
+            SummaryRow::new(
+              "row-key",
+              label=fn() { "Old label" },
+              value=fn() { "Old val" },
+              on_edit=fn() { old_ss_hits.v = old_ss_hits.v + 1 },
+            ),
+          ]
+        } else {
+          [
+            SummaryRow::new(
+              "row-key",
+              label=fn() { "New label" },
+              value=fn() { "New val" },
+              on_edit=fn() { new_ss_hits.v = new_ss_hits.v + 1 },
+            ),
+          ]
+        }
+      },
+    )
+  })
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(change_summary_test_word_rect(t, "Old field") is Some(_), "initial entry label")
+  debug_assert(change_summary_test_word_rect(t, "Old val") is Some(_), "initial row value")
+  // Replace both arrays under the exact same keys
+  ver.set(1)
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(change_summary_test_word_rect(t, "New field") is Some(_), "updated entry label shown")
+  debug_assert(change_summary_test_word_rect(t, "Hardware Key") is Some(_), "updated entry after shown")
+  debug_assert(change_summary_test_word_rect(t, "New label") is Some(_), "updated row label shown")
+  debug_assert(change_summary_test_word_rect(t, "New val") is Some(_), "updated row value shown")
+  let btns = t.all(view::Role::Button)
+  debug_assert(btns.length() == 2, "2 editable buttons")
+  change_summary_test_tap_btn(t, btns[0].rect)
+  change_summary_test_tap_btn(t, btns[1].rect)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(old_cs_hits.v == 0 && new_cs_hits.v == 1, "ChangeSummary invokes latest on_edit: old=\{old_cs_hits.v} new=\{new_cs_hits.v}")
+  debug_assert(old_ss_hits.v == 0 && new_ss_hits.v == 1, "SummarySection invokes latest on_edit: old=\{old_ss_hits.v} new=\{new_ss_hits.v}")
+  mobile_audit::assert_idle_quiet(t)
+}
+
+///|
+test "change_summary / summary_section: stale copy callbacks suppressed on race, value change, row deletion, and unmount" {
+  let pending : signals::Ref[Array[(String, (Bool) -> Unit)]] = ui::ref_new([])
+  let events : signals::Ref[Array[(String, Bool)]] = ui::ref_new([])
+  let shown = signals::signal(true)
+  let include_r1 = signals::signal(true)
+  let r1_val = signals::signal("CODE-A")
+  let t = change_summary_test_screen(w=393.0, fn(col) {
+    col.show(fn() { shown.get() }, at_once=true, fn(inner) {
+      let _ = SummarySection(
+        inner,
+        title=fn() { "Codes" },
+        rows=fn() {
+          let out : Array[SummaryRow] = []
+          if include_r1.get() {
+            out.push(SummaryRow::new("r1", label=fn() { "Primary" }, value=fn() { r1_val.get() }, copy_value=fn() { r1_val.get() }))
+          }
+          out.push(SummaryRow::new("r2", label=fn() { "Backup" }, value=fn() { "CODE-B" }, copy_value=fn() { "CODE-B" }))
+          out
+        },
+        copy_text=fn(text, done) { pending.v.push((text, done)) },
+        on_copied=fn(k, ok) { events.v.push((k, ok)) },
+      )
+    })
+  })
+  let _ = t.frames(4, ms=16.0)
+  // 1) Out-of-order race: tap r1 then r2; complete r2 first, then stale r1 must NOT fire on_copied
+  let btns = t.all(view::Role::Button)
+  change_summary_test_tap_btn(t, btns[0].rect)
+  change_summary_test_tap_btn(t, btns[1].rect)
+  let _ = t.frames(2, ms=16.0)
+  (pending.v[1].1)(true)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(events.v.length() == 1 && events.v[0] == ("r2", true), "r2 succeeded")
+  (pending.v[0].1)(true)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(events.v.length() == 1, "stale r1 callback must NOT invoke on_copied, got \{events.v.length()}")
+
+  // 2) Value change resets Copied state and invalidates in-flight copy
+  change_summary_test_tap_btn(t, btns[0].rect)
+  let _ = t.frames(2, ms=16.0)
+  (pending.v[2].1)(true)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(change_summary_test_word_rect(t, "Copied") is Some(_), "r1 Copied shown")
+  r1_val.set("CODE-A2")
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(change_summary_test_word_rect(t, "Copied") is None, "value change resets Copied state")
+  // In-flight copy invalidated by value change
+  change_summary_test_tap_btn(t, btns[0].rect)
+  let _ = t.frames(2, ms=16.0)
+  r1_val.set("CODE-A3")
+  let _ = t.frames(2, ms=16.0)
+  let before_ev = events.v.length()
+  (pending.v[3].1)(true)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(change_summary_test_word_rect(t, "Copied") is None, "stale copy after value change must not set Copied")
+  debug_assert(events.v.length() == before_ev, "stale copy after value change must not fire on_copied")
+
+  // 3) Row deletion invalidates in-flight copy
+  change_summary_test_tap_btn(t, btns[0].rect)
+  let _ = t.frames(2, ms=16.0)
+  include_r1.set(false)
+  let _ = t.frames(2, ms=16.0)
+  let before_del = events.v.length()
+  (pending.v[4].1)(true)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(change_summary_test_word_rect(t, "Copied") is None, "deleted row callback must not set Copied")
+  debug_assert(events.v.length() == before_del, "deleted row callback must not fire on_copied")
+
+  // 4) Unmount invalidates in-flight copy
+  let btns2 = t.all(view::Role::Button)
+  change_summary_test_tap_btn(t, btns2[0].rect)
+  let _ = t.frames(2, ms=16.0)
+  shown.set(false)
+  let _ = t.frames(2, ms=16.0)
+  let before_unmount = events.v.length()
+  (pending.v[5].1)(true)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(events.v.length() == before_unmount, "unmounted callback must not fire on_copied")
+  mobile_audit::assert_idle_quiet(t)
+}
+
+///|
+test "change_summary / summary_section: orthogonal copy state (A copied -> B in-flight -> mutate/delete A -> B succeeds), repeat tap, empty key" {
+  let pending : signals::Ref[Array[(String, (Bool) -> Unit)]] = ui::ref_new([])
+  let events : signals::Ref[Array[(String, Bool)]] = ui::ref_new([])
+  let include_a = signals::signal(true)
+  let a_val = signals::signal("VAL-A1")
+  let b_val = signals::signal("VAL-B1")
+  let empty_val = signals::signal("EMPTY-KEY-1")
+  let t = change_summary_test_screen(w=393.0, fn(col) {
+    let _ = SummarySection(
+      col,
+      title=fn() { "Concurrent copy" },
+      rows=fn() {
+        let out : Array[SummaryRow] = []
+        if include_a.get() {
+          out.push(SummaryRow::new("a", label=fn() { "Row A" }, value=fn() { a_val.get() }, copy_value=fn() { a_val.get() }))
+        }
+        out.push(SummaryRow::new("b", label=fn() { "Row B" }, value=fn() { b_val.get() }, copy_value=fn() { b_val.get() }))
+        out.push(SummaryRow::new("", label=fn() { "Empty key" }, value=fn() { empty_val.get() }, copy_value=fn() { empty_val.get() }))
+        out
+      },
+      copy_text=fn(text, done) { pending.v.push((text, done)) },
+      on_copied=fn(k, ok) { events.v.push((k, ok)) },
+    )
+  })
+  let _ = t.frames(4, ms=16.0)
+  // Empty string key must NOT be treated as "Copied" initially
+  debug_assert(change_summary_test_word_rect(t, "Copied") is None, "empty key is not initially Copied")
+
+  // 1) A succeeds -> B starts in-flight -> mutate A's value -> B completes and MUST succeed & fire on_copied
+  let btns = t.all(view::Role::Button)
+  debug_assert(btns.length() == 3, "3 copy buttons")
+  change_summary_test_tap_btn(t, btns[0].rect)
+  let _ = t.frames(2, ms=16.0)
+  (pending.v[0].1)(true)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(events.v.length() == 1 && events.v[0] == ("a", true), "A copied")
+  // Start B in-flight
+  change_summary_test_tap_btn(t, btns[1].rect)
+  let _ = t.frames(2, ms=16.0)
+  // Mutate A while B is in-flight: must clear A's Copied state without cancelling B
+  a_val.set("VAL-A2")
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(change_summary_test_word_rect(t, "Copied") is None, "A Copied cleared on value change")
+  (pending.v[1].1)(true)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(events.v.length() == 2 && events.v[1] == ("b", true), "B MUST still complete and fire on_copied after A mutated")
+  debug_assert(change_summary_test_word_rect(t, "Copied") is Some(_), "B Copied shown")
+
+  // 2) A succeeds again -> B starts in-flight -> delete A -> B completes and MUST succeed & fire on_copied
+  let btns2 = t.all(view::Role::Button)
+  change_summary_test_tap_btn(t, btns2[0].rect)
+  let _ = t.frames(2, ms=16.0)
+  (pending.v[2].1)(true)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(events.v.length() == 3 && events.v[2] == ("a", true), "A copied again")
+  change_summary_test_tap_btn(t, btns2[1].rect)
+  let _ = t.frames(2, ms=16.0)
+  include_a.set(false)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(change_summary_test_word_rect(t, "Copied") is None, "A Copied cleared on delete")
+  (pending.v[3].1)(true)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(events.v.length() == 4 && events.v[3] == ("b", true), "B MUST still complete and fire on_copied after A deleted")
+
+  // 3) Repeat tap on same item B: first callback dropped, second succeeds once
+  let btns3 = t.all(view::Role::Button)
+  change_summary_test_tap_btn(t, btns3[0].rect)
+  change_summary_test_tap_btn(t, btns3[0].rect)
+  let _ = t.frames(2, ms=16.0)
+  let ev_before_rep = events.v.length()
+  (pending.v[4].1)(true)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(events.v.length() == ev_before_rep, "superseded first repeat tap ignored")
+  (pending.v[5].1)(true)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(events.v.length() == ev_before_rep + 1 && events.v[ev_before_rep] == ("b", true), "latest repeat tap succeeds")
+
+  // 4) Empty string key "" copies cleanly and resets on value change
+  change_summary_test_tap_btn(t, btns3[1].rect)
+  let _ = t.frames(2, ms=16.0)
+  (pending.v[6].1)(true)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(events.v[events.v.length() - 1] == ("", true), "empty key copy event fired")
+  debug_assert(change_summary_test_word_rect(t, "Copied") is Some(_), "empty key shows Copied")
+  empty_val.set("EMPTY-KEY-2")
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(change_summary_test_word_rect(t, "Copied") is None, "empty key Copied resets on value change")
+  mobile_audit::assert_idle_quiet(t)
+}
