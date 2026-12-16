@@ -1,0 +1,393 @@
+///| The drawer in the keyboard's place under a composer (`ComposerDrawer`): one floating card `drawer_side` off the
+///| screen's sides and foot, its corners concentric with the display's (`drawer_r`), holding one pane at a time (a
+///| date's wheels, a sketch pad: `DrawerPane`). The composer over it stands on its top (`ComposerCard(drawer=…)`).
+///|
+///| Opened, it rises from under the screen's foot on `m_present_pt`, the composer riding its top, the gap between them
+///| never closing; closed, it goes back down the same way. Going to another pane it stays the same card: its top goes
+///| from the height it was to the new one on the compositor (`CardMorph`, its foot kept), its ground turning from one
+///| pane's to the other's, what it held fading out where it stands and the next fading in once that is gone. Turned
+///| back on its way it goes on from where it is drawn, as fast. A pane with a grabber is pulled down by it, one to one,
+///| and let go goes on with the finger's speed: closed past `drawer_close_share` of its height or flicked down, back up
+///| otherwise. The system's Back and `Escape` close it. With motion reduced it is where it goes at once, and fades.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| One pane of a drawer: `key` tells it apart, `said` is what a screen reader is told of it, `dark` whether it
+///| stands on the sketch pad's dark ground (else the floating surface's), `grabber` whether it is pulled down by one,
+///| and `build` lays out what it holds (given its drawer's host).
+pub struct DrawerPane {
+  key : String
+  said : String
+  dark : Bool
+  grabber : Bool
+  build : (view::View, DrawerHost) -> Unit
+}
+
+///|
+pub fn DrawerPane::new(key : String, said~ : String, dark~ : Bool = false, grabber~ : Bool = false, build~ : (view::View, DrawerHost) -> Unit) -> DrawerPane {
+  DrawerPane::{ key, said, dark, grabber, build }
+}
+
+///| What opens a drawer, puts another pane in it and closes it, and how far it is drawn up (what a composer over it
+///| rides).
+pub struct DrawerHost {
+  // (the key of the pane open, `""` while closed)
+  key : signals::Signal[String]
+  // (every pane it has been given, by key)
+  panes : signals::Ref[Array[DrawerPane]]
+  // (the height of the pane it holds or last held, as laid out)
+  tall : signals::Signal[Double]
+  // (how far it is up: `0` under the foot, `1` up)
+  shown : motion::NodeWay
+  // (its height going from one pane's to another's)
+  morph : CardMorph
+}
+
+///|
+pub fn DrawerHost::new() -> DrawerHost {
+  DrawerHost::{ key: signals::signal(""), panes: ui::ref_new([]), tall: signals::signal(0.0), shown: motion::NodeWay::new(0.0), morph: CardMorph::new() }
+}
+
+///| Open it on `pane` (or go on to it, from the one open).
+pub fn DrawerHost::open(self : DrawerHost, pane : DrawerPane) -> Unit {
+  let kept : Array[DrawerPane] = []
+  for p in self.panes.v {
+    if p.key != pane.key {
+      kept.push(p)
+    }
+  }
+  kept.push(pane)
+  self.panes.v = kept
+  self.key.set(pane.key)
+}
+
+///| Close it, down from where it is drawn.
+pub fn DrawerHost::close(self : DrawerHost) -> Unit {
+  self.key.set("")
+}
+
+///| Open it on `pane`, or close it when that is the pane open.
+pub fn DrawerHost::toggle(self : DrawerHost, pane : DrawerPane) -> Unit {
+  if self.key.untracked() == pane.key {
+    self.close()
+  } else {
+    self.open(pane)
+  }
+}
+
+///| The key of the pane open (followed), `""` while closed.
+pub fn DrawerHost::open_key(self : DrawerHost) -> String {
+  self.key.get()
+}
+
+///| Whether it is open (followed).
+pub fn DrawerHost::is_open(self : DrawerHost) -> Bool {
+  self.key.get() != ""
+}
+
+///| The way it rises and falls (`0` under the foot, `1` up), for what moves with it.
+pub fn DrawerHost::way(self : DrawerHost) -> motion::NodeWay {
+  self.shown
+}
+
+///| The way its height goes from pane to pane, for what moves with it.
+pub fn DrawerHost::morph_way(self : DrawerHost) -> motion::NodeWay {
+  self.morph.way()
+}
+
+///| How far over the window's foot what stands on it is laid out (followed): over its top and `drawer_gap` while it
+///| is open, the screen's foot (`foot_of`) while it is closed.
+pub fn DrawerHost::room(self : DrawerHost, v : view::View) -> Double {
+  if self.key.get() != "" && self.tall.get() > 0.0 {
+    mobile_tokens::drawer_side + self.tall.get() + mobile_tokens::drawer_gap
+  } else {
+    mobile_tokens::foot_of(v)
+  }
+}
+
+///| How far over the window's foot what stands on it is drawn at `t`: from the screen's foot to over its top as it
+///| rises, its top's height as it goes from pane to pane.
+pub fn DrawerHost::room_at(self : DrawerHost, v : view::View, t : Double) -> Double {
+  let foot = signals::untracked(fn() { mobile_tokens::foot_of(v) })
+  let tall = signals::untracked(fn() { self.tall.get() })
+  let up = mobile_tokens::drawer_side + tall - self.morph.off_at(t) + mobile_tokens::drawer_gap
+  let p = self.shown.value_at(t)
+  foot + (up - foot) * p
+}
+
+///| How much lower than laid out what stands on it is drawn at `t` (`0` at rest).
+pub fn DrawerHost::lag_at(self : DrawerHost, v : view::View, t : Double) -> Double {
+  signals::untracked(fn() { self.room(v) }) - self.room_at(v, t)
+}
+
+///| The pane of `key` it has been given.
+fn DrawerHost::pane_of(self : DrawerHost, key : String) -> Option[DrawerPane] {
+  for p in self.panes.v {
+    if p.key == key {
+      return Some(p)
+    }
+  }
+  None
+}
+
+///| The drawer of `host`, at the foot of `parent` (as wide as it, `drawer_side` in).
+#render_thread
+pub fn ComposerDrawer(parent : view::View, host~ : DrawerHost) -> view::View {
+  parent.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    host.shown.put(0.0)
+    // (the key it shows: the open one's, or the one it is closing on till it is down)
+    let showing : signals::Signal[String] = signals::signal(host.key.untracked())
+    let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+    let cancel = fn() {
+      match pending.v {
+        Some(stop) => {
+          pending.v = None
+          stop()
+        }
+        None => ()
+      }
+    }
+    let _ = layer.owns(cancel)
+    let rise = fn(velocity : Option[Double]) {
+      cancel()
+      let reach = signals::untracked(fn() { host.tall.get() }) + mobile_tokens::drawer_side
+      mobile_tokens::go_way(host.shown, layer, 1.0, mobile_tokens::m_present_pt, reach~, tint=0.0, velocity?=velocity, reduced_fade_ms=mobile_tokens::fade_out_ms)
+    }
+    let fall = fn(velocity : Option[Double]) {
+      cancel()
+      let reach = signals::untracked(fn() { host.tall.get() }) + mobile_tokens::drawer_side
+      mobile_tokens::go_way(host.shown, layer, 0.0, mobile_tokens::m_present_pt, reach~, tint=0.0, velocity?=velocity, reduced_fade_ms=mobile_tokens::fade_out_ms)
+      pending.v = Some(layer.at_moment(host.shown.end(), fn() {
+        pending.v = None
+        if host.key.untracked() == "" {
+          showing.set("")
+        }
+      }))
+    }
+    layer.reacts(fn() { host.key.get() }, at_start=false, fn(k : String) {
+      if k == "" {
+        fall(None)
+      } else {
+        cancel()
+        showing.set(k)
+        // (up once its pane is laid out: at once where it already is)
+        if signals::untracked(fn() { host.tall.get() }) > 0.0 && host.shown.target() < 1.0 {
+          rise(None)
+        }
+      }
+    })
+    layer.reacts(fn() { host.tall.get() }, at_start=false, fn(h : Double) {
+      if h > 0.0 && host.key.untracked() != "" && host.shown.target() < 1.0 {
+        rise(None)
+      }
+    })
+    layer.show(fn() { showing.get() != "" }, fn(s : view::View) -> Unit { composer_drawer_up(s, host, showing, rise, fall) })
+  })
+}
+
+///| The card of `host` made in `s`, on the panes `showing` says.
+fn composer_drawer_up(
+  s : view::View,
+  host : DrawerHost,
+  showing : signals::Signal[String],
+  rise : (Option[Double]) -> Unit,
+  fall : (Option[Double]) -> Unit,
+) -> Unit {
+  let faded = signals::untracked(ui::reduced_motion)
+  let side = mobile_tokens::drawer_side
+  // (how dark its ground is: `1` the sketch pad's)
+  let dark_of = fn() -> Double {
+    match host.pane_of(showing.get()) {
+      Some(p) => if p.dark { 1.0 } else { 0.0 }
+      None => 0.0
+    }
+  }
+  let dark = mobile_tokens::way_on(s, fn() { dark_of() > 0.5 }, tint_by=fn() {
+    let th = mobile_tokens::theme(s)
+    mobile_tokens::turn_tint(th.canvas, th.floating, mobile_tokens::sketch_ground)
+  })
+  // (where a finger took the grabber: the drawer's `shown` then and the finger's window y)
+  let grab : signals::Ref[Option[(Double, Double)]] = ui::ref_new(None)
+  let _ = s
+  .over(view::Live::Is(true), edges=(Some(side), None, Some(side), Some(side)))
+  .height(view::Live::By(fn() { Some(host.tall.get()) }))
+  .takes_back(fn() { host.close() })
+  // (out of sight under the foot as it is down, up as it rises; its top as the morph has it)
+  let _ = mobile_tokens::moved_by_way(s, host.shown, fn(_w : Double, h : Double, t : Double) -> (Double, Double) {
+    let p = host.shown.value_at(t)
+    if faded {
+      (0.0, 0.0)
+    } else {
+      (0.0, (1.0 - p) * (h + side + mobile_tokens::drawer_gap))
+    }
+  }, also=[host.morph.way()])
+  let _ = s.group_alpha(view::Live::By(fn() { if faded { host.shown.shown(s) } else { 1.0 } }))
+  // (its height told the morph as it changes, its top drawn from the height it was)
+  s.reacts(fn() { host.tall.get() }, fn(h : Double) {
+    host.morph.told(s, h, s.cause_at(), goes=!faded && host.shown.target() == 1.0 && !host.shown.goes(s))
+  })
+  let _ = surface(s, SurfaceKind::Floating, radius=SurfaceRadius::R(mobile_tokens::drawer_r), fill_by=fn() {
+    let th = mobile_tokens::theme(s)
+    mobile_tokens::lerp_color(th.floating, mobile_tokens::sketch_ground, dark.shown(s))
+  }, drawn_by=fn() {
+    let more = host.morph.way().shown(s)
+    if more != 0.0 {
+      view::GroundShape::{ ..view::ground_as_laid, dy: -more, dh: more }
+    } else {
+      view::ground_as_laid
+    }
+  })
+  let _ = s.clips(view::Live::Is(true))
+  // (the panes up: the one shown and those fading out, each faded on its own way)
+  let mounted : signals::Signal[Array[String]] = signals::signal([signals::untracked(fn() { showing.get() })])
+  let fades : signals::Ref[Array[(String, motion::NodeWay)]] = ui::ref_new([])
+  let fade_of = fn(key : String, from : Double) -> motion::NodeWay {
+    for kv in fades.v {
+      if kv.0 == key {
+        return kv.1
+      }
+    }
+    let w = motion::NodeWay::new(from)
+    fades.v.push((key, w))
+    w
+  }
+  let _ = fade_of(signals::untracked(fn() { showing.get() }), 1.0)
+  s.reacts(fn() { host.key.get() }, at_start=false, fn(top : String) {
+    if top == "" {
+      return
+    }
+    let keep : Array[String] = []
+    for m in mounted.untracked() {
+      if m != top {
+        keep.push(m)
+      }
+    }
+    keep.push(top)
+    for m in keep {
+      let w = fade_of(m, 0.0)
+      if m == top {
+        let delay = if keep.length() > 1 && !faded { mobile_tokens::tray_out_ms } else { 0.0 }
+        w.go(s, 1.0, motion::tween(mobile_tokens::tray_in_ms, ease=.InOut, delay~))
+      } else {
+        w.go(s, 0.0, motion::tween(mobile_tokens::tray_out_ms, ease=.Out))
+        let _ = s.at_moment(w.end(), fn() {
+          if host.key.untracked() != m {
+            let rest : Array[String] = []
+            for k in mounted.untracked() {
+              if k != m {
+                rest.push(k)
+              }
+            }
+            mounted.set(rest)
+            let kept : Array[(String, motion::NodeWay)] = []
+            for kv in fades.v {
+              if kv.0 != m {
+                kept.push(kv)
+              }
+            }
+            fades.v = kept
+          }
+        })
+      }
+    }
+    mounted.set(keep)
+  })
+  s.each(fn() { mounted.get() }, fn(k : String) -> String { k }, at_once=true, fn(pane : view::View, key : signals::Signal[String]) -> Unit {
+    let k = signals::untracked(fn() { key.get() })
+    guard host.pane_of(k) is Some(p) else { return }
+    let w = fade_of(k, 1.0)
+    let live = fn() { host.key.get() == k }
+    let _ = pane
+    .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
+    .group_alpha(view::Live::By(fn() { w.shown(pane) }))
+    .presses(view::Live::By(live))
+    .hides(view::Live::By(fn() { !live() }))
+    .says(view::Live::Is(Some(view::said(view::Role::Group, label=p.said))))
+    // (riding the card's top as its height goes)
+    let _ = mobile_tokens::moved_by_way(pane, host.morph.way(), fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (0.0, host.morph.off_at(t)) })
+    // (its height as laid out told to the drawer, while it is the one open)
+    let told = pane.on_layout(fn(_x : Double, _y : Double, _w : Double, h : Double) {
+      if host.key.untracked() == k && (host.tall.untracked() - h).abs() > 0.25 {
+        host.tall.set(h)
+      }
+    })
+    let _ = pane.owns(told)
+    if p.grabber {
+      composer_drawer_grabber(pane, host, grab, rise, fall)
+    }
+    (p.build)(pane, host)
+  })
+}
+
+///| A grabber `grabber_top` under the pane's top and the band it stands in (`drawer_grab_room` and a finger's reach),
+///| pulling the drawer down one to one; let go, closed past `drawer_close_share` of it or flicked down, back up else.
+fn composer_drawer_grabber(
+  pane : view::View,
+  host : DrawerHost,
+  grab : signals::Ref[Option[(Double, Double)]],
+  rise : (Option[Double]) -> Unit,
+  fall : (Option[Double]) -> Unit,
+) -> Unit {
+  let _ = pane.box(fn(band : view::View) -> Unit {
+    let reach = hit_of(pane)
+    let _ = band
+    .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
+    .height(view::Live::Is(Some(reach)))
+    .row(view::Live::Is(true))
+    let _ = band.box(fn(g : view::View) -> Unit {
+      let _ = g
+      .over(view::Live::Is(true), edges=(Some(0.0), Some(mobile_tokens::grabber_top), Some(0.0), None))
+      .row(view::Live::Is(true))
+      .center()
+      .points(view::Live::Is(false))
+      let _ = Grabber(g)
+    })
+    // (how far down the drawer goes for a unit of `shown`: its height and the room under it)
+    let span = fn() { host.tall.untracked() + mobile_tokens::drawer_side + mobile_tokens::drawer_gap }
+    let _ = band
+    .claims(fn(dx : Double, dy : Double) -> Bool { dy.abs() > mobile_tokens::press_slop() && dy.abs() > dx.abs() })
+    .on_drag(whole=true, fn(d : view::Drag) -> Unit {
+      match d.kind {
+        view::DragIs::Down => grab.v = Some((host.shown.value_at(band.drawn_at()), d.wy))
+        view::DragIs::Moved =>
+        match grab.v {
+          Some((p0, y0)) => {
+            let raw = p0 - (d.wy - y0) / span()
+            // (pulled up past its top: a rubber band)
+            let p = if raw > 1.0 { 1.0 + (raw - 1.0) * mobile_tokens::rubber_band } else if raw < 0.0 { 0.0 } else { raw }
+            host.shown.put(p)
+          }
+          None => ()
+        }
+        view::DragIs::Up =>
+        match grab.v {
+          Some(_) => {
+            grab.v = None
+            let speed = -d.vy() / span()
+            let p = host.shown.value_at(band.drawn_at())
+            if d.vy() > mobile_tokens::swipe_velocity_threshold || p < 1.0 - mobile_tokens::drawer_close_share {
+              host.close()
+              fall(Some(speed))
+            } else {
+              rise(Some(speed))
+            }
+          }
+          None => ()
+        }
+        view::DragIs::Off =>
+        match grab.v {
+          Some(_) => {
+            grab.v = None
+            rise(None)
+          }
+          None => ()
+        }
+      }
+    })
+  })
+}
