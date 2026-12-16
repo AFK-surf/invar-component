@@ -72,6 +72,18 @@ Do not work out a fold of your own from the scroll, fade either title yourself, 
 bar's snap rides the scroll's own fling (`Scroll::settle_to`) and is caught by a finger like any fling; one pushed
 frame by frame from outside is not. RECIPES.md §1 and §2 show both bars in full.
 
+### One corner ladder: `r_xl` and `r_menu` are gone
+
+Every corner is a step of one ladder: `r_sheet` 38 (what floats off the screen's edges), `r_l` 24 (cards, the menu,
+the popover), `r_m` 16 (a control's box: fields, tiles), `r_s` 12 (thumbnails), `r_xs` 6, or a capsule. `r_xl` (28)
+and `r_menu` (32) are gone: use `r_l`, and `concentric(outer, inset)` for what stands inside. A text field's corners
+are `field_r`.
+
+### Tokens nothing read are gone
+
+`change_card_pad`, `menu_words_at`, `menu_card_out`, `mood_pad_pad_y`, `mood_step` and `trend_ink` were read by
+nothing in 0.2 and are gone (a trend line's ink is said by its `ink` parameter).
+
 ### `Theme` has more fields
 
 `Theme` gained `track`, `pill_on_well`, `knob` and `shadow_knob`. Code that builds a `Theme` with a struct literal
@@ -97,5 +109,12 @@ No compatibility mode keeps 0.1's motion or look: what 0.2 draws differently, it
   with a mouse attached too.
 - **`assert_mobile_native`** judges nested scrolling by each scroll's real direction, not by its size: a horizontal
   strip in a vertical page is no longer reported, two vertical scrolls inside each other still are.
+- **Titles a step quieter.** Large Title 30/36, Title 1 24/30, Title 2 21/27, Title 3 19/24, all semibold (Headline
+  17/22 semibold unchanged): a page's large title, a dialog's and an empty state's are smaller and lighter.
+- **The Family look.** Alerts and confirmations are a floating card with their title at the start and a round × for
+  Cancel; fields and a page's search field are the well grey with a control's corners (16) instead of a capsule;
+  `Tinted` and `Destructive` buttons stand on a tint of their colour; a chosen row's mark is an accent badge with a
+  white tick; the menu and the popover have a card's corners (24); a toast is a capsule; a `RangeBar`'s capsule slides
+  between periods.
 - **Tokens** with new values: `menu_from_scale` 0.62 (was 0.6); `m_knob` is `spring_of(1.0, 0.18)` (was Invar's
   `motion::knob_spring`). `m_menu` is unchanged (1.0 / 0.30), now said through `menu_response`.
