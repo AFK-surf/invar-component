@@ -531,11 +531,87 @@ struct TrendLaid {
   lines : Array[paint::Line]
 }
 
+///| `pts` (left to right) at `n` points evenly across its own span, each on the straight piece through it: what a
+///| line is drawn through, for one to turn into another point by point.
+fn trend_resampled(pts : Array[(Double, Double)], n : Int) -> Array[(Double, Double)] {
+  let out : Array[(Double, Double)] = []
+  if pts.length() == 0 {
+    return out
+  }
+  if pts.length() == 1 || n < 2 {
+    for _i = 0; _i < (if n > 1 { n } else { 1 }); _i = _i + 1 {
+      out.push(pts[0])
+    }
+    return out
+  }
+  let x0 = pts[0].0
+  let x1 = pts[pts.length() - 1].0
+  let mut at = 0
+  for j = 0; j < n; j = j + 1 {
+    let x = x0 + (x1 - x0) * j.to_double() / (n - 1).to_double()
+    while at + 2 < pts.length() && pts[at + 1].0 < x {
+      at = at + 1
+    }
+    let (ax, ay) = pts[at]
+    let (bx, by) = pts[at + 1]
+    let f = if bx - ax > 1.0e-9 { (x - ax) / (bx - ax) } else { 0.0 }
+    let f = if f < 0.0 { 0.0 } else if f > 1.0 { 1.0 } else { f }
+    out.push((x, ay + (by - ay) * f))
+  }
+  out
+}
+
+///| Line `a` turned `k` of the way (`0 … 1`) into line `b`: both through as many points (the more of theirs, at most
+///| `trend_morph_most`), each point, the width and the colour a share between them.
+fn trend_morph_line(a : paint::Line, b : paint::Line, k : Double) -> paint::Line {
+  let most = mobile_tokens::trend_morph_most
+  let n0 = if a.points.length() > b.points.length() { a.points.length() } else { b.points.length() }
+  let n = if n0 > most { most } else if n0 < 2 { 2 } else { n0 }
+  let pa = trend_resampled(a.points, n)
+  let pb = trend_resampled(b.points, n)
+  let pts : Array[(Double, Double)] = []
+  for j = 0; j < n; j = j + 1 {
+    pts.push((pa[j].0 + (pb[j].0 - pa[j].0) * k, pa[j].1 + (pb[j].1 - pa[j].1) * k))
+  }
+  paint::line(pts, width=a.width + (b.width - a.width) * k, color=mobile_tokens::lerp_color(a.color, b.color, k))
+}
+
+///| The lines `from` (as drawn when the numbers changed) turned `k` of the way into `to`: the first `rules` of each
+///| (the rules, where they are drawn) paired in order, the rest (the compared period, the line) paired from the last
+///| (the line with the line), so a compared period coming or going never turns into the line; one with nothing to pair
+///| with fades out (of `from`) or in (of `to`).
+fn trend_morphed(from : Array[paint::Line], to : Array[paint::Line], k : Double, rules : Int) -> Array[paint::Line] {
+  let out : Array[paint::Line] = []
+  let ra = if from.length() < rules { from.length() } else { rules }
+  let rb = if to.length() < rules { to.length() } else { rules }
+  for i = 0; i < rb; i = i + 1 {
+    out.push(if i < ra { trend_morph_line(from[i], to[i], k) } else { to[i] })
+  }
+  let na = from.length() - ra
+  let nb = to.length() - rb
+  // (the ones only `from` has, first: under the rest, fading out)
+  for j = nb; j < na; j = j + 1 {
+    let l = from[from.length() - 1 - j]
+    out.push(paint::line(l.points, width=l.width, color=mobile_tokens::with_alpha(l.color, 1.0 - k)))
+  }
+  for j = nb - 1; j >= 0; j = j - 1 {
+    let b = to[to.length() - 1 - j]
+    if j < na {
+      out.push(trend_morph_line(from[from.length() - 1 - j], b, k))
+    } else {
+      out.push(paint::line(b.points, width=b.width, color=mobile_tokens::with_alpha(b.color, k)))
+    }
+  }
+  out
+}
+
 ///| `v` made a plot drawing the snapshot `shown` gives with its lines at `share` of their colours (`0 … 1`; the rules
 ///| always whole) in its one node. Where the lines lie is kept (`View::memo_by`) and worked out again only as the
 ///| snapshot shown (its `rev`), the width, the pixel columns, the inset or the theme change: a fade changes colours
 ///| alone, never samples the numbers again. `on_laid` is called only when the geometry is worked out anew (tests pass
-///| a local counter).
+///| a local counter). `morph` (asked as the snapshot shown changes): its lines turn out of the ones drawn into the new
+///| ones point by point on `m_choose` rather than being drawn anew at once, again from where they are drawn should the
+///| numbers change on the way; at once with motion reduced.
 fn trend_plot(
   v : view::View,
   shown : () -> TrendSnap,
@@ -546,6 +622,7 @@ fn trend_plot(
   on_laid~ : () -> Unit = fn() { () },
   interactive~ : Bool = false,
   style~ : TrendStyle = TrendPlot,
+  morph~ : () -> Bool = fn() { false },
 ) -> Unit {
   let _ = v.height(view::Live::Is(Some(height))).fills_across(view::Live::Is(true))
   if !interactive {
@@ -573,8 +650,35 @@ fn trend_plot(
       kept.v = Some(TrendLaid::{ rev: sn.rev, w, cols, inset: at, theme: th, lines })
       lines
     }, fn(a : Array[paint::Line], b : Array[paint::Line]) -> Bool { signals::same_ref(a, b) })
+    // (turning from the lines as drawn to new numbers' lines: what was drawn as they changed, and how far it is)
+    let way = motion::NodeWay::new(1.0)
+    let from : signals::Ref[Array[paint::Line]] = signals::ref_new([])
+    let drawn : signals::Ref[Array[paint::Line]] = signals::ref_new([])
+    let rev_seen = signals::ref_new(signals::untracked(fn() { shown().rev }))
+    plot.reacts(fn() { shown().rev }, at_start=false, fn(rev : Int) -> Unit {
+      if rev == rev_seen.v {
+        return
+      }
+      rev_seen.v = rev
+      if !signals::untracked(morph) || signals::untracked(ui::reduced_motion) || drawn.v.length() == 0 {
+        from.v = []
+        way.put(1.0)
+        return
+      }
+      from.v = drawn.v
+      way.put(0.0)
+      mobile_tokens::go_way(way, plot, 1.0, mobile_tokens::m_choose, reach=height, tint=0.0)
+    })
+    let rules = if style == TrendPlot { mobile_tokens::trend_ticks } else { 0 }
     let _ = plot.lines(view::Live::By(fn() {
       let all = laid()
+      let k = way.shown(plot)
+      if k < 1.0 && from.v.length() > 0 {
+        let now = trend_morphed(from.v, all, k, rules)
+        drawn.v = now
+        return now
+      }
+      drawn.v = all
       let k = share()
       if k >= 1.0 {
         return all
@@ -760,10 +864,11 @@ fn trend_swatch(r : view::View, color : (mobile_tokens::Theme) -> Int64, w : Dou
 ///| `compare_label` names the compared period, a legend: the accent's swatch and `now_label`, the grey's and
 ///| `compare_label`. With no number at all only `empty` shows (`No data`, `无数据` by `label`'s language). Said as one
 ///| picture named `label` with what it shows (`trend_said_of`), or as `said` says. Its nodes are the same whatever
-///| `values` holds and as it changes. `fade_on`: a key (the metric chosen) whose change is shown as one: the lines and
-///| tick numbers shown fade out, the new ones fade in, on `m_choose`, the rules staying (paint alone, nothing laid out
+///| `values` holds and as it changes. `fade_on`: a key (the metric chosen) whose change is shown as one: the line turns
+///| out of the one drawn into the new one point by point and the tick numbers shown fade out, the new ones in, on
+///| `m_choose`, the rules staying (paint alone, nothing laid out
 ///| but the tick numbers' words once at the turn); at once with motion reduced; changed again mid-way it goes on from
-///| what shows. Other changes of the numbers (new data for the same key) show at once.
+///| what shows. Other changes of the numbers (new data for the same key) turn the line the same way, the numbers at once.
 ///| Attach finger-scrub inspection to the plot box `p`: horizontal drags (`dx > dy` past slop) or a hold-in-place
 ///| (`ui::long_press_ms`) claim the gesture while vertical swipes yield to any ancestor `Scroll`. Emits `on_scrub`
 ///| only when the clamped sample index changes (and `None` at most once on release, data emptying, or unmount).
@@ -1066,6 +1171,9 @@ fn trend_line_view(
     let snap = trend_snapshot(v, values, compare, bare~)
     // (without `fade_on`, no `old` snapshot or `NodeWay` is allocated or held; with `fade_on`, `old` holds the
     // leaving snapshot only while `way < 0.5` and is cleared to `None` as soon as the fade passes the turn)
+    // (another key chosen with numbers before and after: the line turns point by point (`morph`), the plot drawing the
+    // new numbers from the start while the tick numbers fade across; to or from no numbers, all of it fades)
+    let morphing = signals::signal(false)
     let (shown, share) : (() -> TrendSnap, () -> Double) = match fade_on {
       None => (snap, fn() { 1.0 })
       Some(key) => {
@@ -1085,6 +1193,7 @@ fn trend_line_view(
           let k = signals::untracked(key)
           if k != key_seen.v {
             key_seen.v = k
+            morphing.set(!signals::untracked(ui::reduced_motion) && !seen.v.scale.empty && !now.scale.empty)
             if signals::untracked(ui::reduced_motion) {
               // (motion reduced: the new one at once, nothing old held)
               set_old(None)
@@ -1150,9 +1259,13 @@ fn trend_line_view(
         let _ = c.box(fn(p : view::View) -> Unit {
           // (bare: the line's own half stroke in from its top and foot, never cut by them)
           let inset = if bare { fn() { mobile_tokens::trend_bare_w } } else { fn() { trend_label_line() / 2.0 } }
-          trend_plot(p, shown, share, ink, height, inset, on_laid~, interactive=has_scrub, style~)
+          // (another period chosen: its line turns out of the one drawn, point by point, the tick numbers fading
+          // across; without `fade_on`, new numbers are drawn at once)
+          let geometry = if fade_on is Some(_) { fn() { if morphing.get() { snap() } else { shown() } } } else { shown }
+          let line_share = fn() { if morphing.get() { 1.0 } else { share() } }
+          trend_plot(p, geometry, line_share, ink, height, inset, on_laid~, interactive=has_scrub, style~, morph=fn() { morphing.get() })
           if on_scrub is Some(cb) {
-            trend_scrub_attach(p, shown, ink, height, cb, inset~)
+            trend_scrub_attach(p, geometry, ink, height, cb, inset~)
           }
           // (no number at all: one line of words on the plot's middle, nothing else; shown, and faded, with the plot)
           let _ = p.box(fn(e : view::View) -> Unit {

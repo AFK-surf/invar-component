@@ -237,40 +237,25 @@ fn m_metric_selector_test_line(t : ui::Tester) -> (Double, Double) {
   ((l.color & 0xFFL).to_double() / 255.0, l.points[0].1)
 }
 
-test "m_metric_selector: choosing another metric fades the line it leaves out and the chosen one in, on frames the host draws; paint alone; quiet after" {
+test "m_metric_selector: choosing another metric turns the line out of the one drawn into the chosen one, whole, on frames the host draws; paint alone; quiet after" {
   let chosen = signals::signal(0)
   let t = ui::Tester::tree(m_metric_selector_test_tree(chosen), w=393.0, h=852.0, platform=1)
   let _ = t.frames(3, ms=16.0)
   let (a0, visits_y) = m_metric_selector_test_line(t)
   debug_assert(a0 == 1.0, "whole at rest")
-  // (on a host that draws only the frames asked for: the fade runs on its own frames)
-  // (how far along: the old line going out counts 0 … ½, the new one coming in ½ … 1)
-  let along = fn() {
-    let (a, y) = m_metric_selector_test_line(t)
-    if y == visits_y { (1.0 - a) / 2.0 } else { 0.5 + a / 2.0 }
-  }
-  let progress = mobile_audit::assert_host_driven_motion(t, act=fn() { chosen.set(1) }, probe=along, ms=600.0, min_frames=8, min_travel=0.9, label="trend fade")
-  let seen : Array[Double] = []
-  for p in progress {
-    seen.push(if p < 0.5 { 1.0 - 2.0 * p } else { 2.0 * p - 1.0 })
-  }
-  // (down to nothing, then up to whole: never back the other way within a half)
-  let mut low = 0
-  for i = 1; i < seen.length(); i = i + 1 {
-    if seen[i] < seen[low] {
-      low = i
-    }
-  }
-  debug_assert(seen[low] <= 0.1, "fades out: \{seen[low]}")
-  for i = 1; i <= low; i = i + 1 {
-    debug_assert(seen[i] <= seen[i - 1] + 0.001, "out, never back up: \{i}")
-  }
-  for i = low + 1; i < seen.length(); i = i + 1 {
-    debug_assert(seen[i] >= seen[i - 1] - 0.001, "in, never back down: \{i}")
-  }
+  // (on a host that draws only the frames asked for: the turn runs on its own frames; its first point's height
+  // carried from the line left to the chosen one)
+  let at_y = fn() { m_metric_selector_test_line(t).1 }
+  let ys = mobile_audit::assert_host_driven_motion(t, act=fn() { chosen.set(1) }, probe=at_y, ms=600.0, min_frames=8, min_travel=2.0, label="trend turn")
   let (a1, saves_y) = m_metric_selector_test_line(t)
   debug_assert(a1 == 1.0 && saves_y != visits_y, "the chosen line, whole")
-  mobile_audit::assert_idle_quiet(t, label="after the fade")
+  // (from the one left to the chosen one, never past either)
+  let up = saves_y > visits_y
+  for i = 1; i < ys.length(); i = i + 1 {
+    let (lo, hi) = if up { (visits_y, saves_y) } else { (saves_y, visits_y) }
+    debug_assert(ys[i] >= lo - 0.5 && ys[i] <= hi + 0.5, "between the two: \{ys[i]}")
+  }
+  mobile_audit::assert_idle_quiet(t, label="after the turn")
   t.dispose()
 }
 
@@ -336,44 +321,34 @@ test "m_metric_selector: with motion reduced the chosen line is there at once, w
   t.dispose()
 }
 
-test "m_metric_selector: at 120 Hz the fade's last steps under one alpha level draw nothing anew, and once the line is whole at most one frame follows" {
+test "m_metric_selector: at 120 Hz the turn draws its line whole each frame, and once it lands at most one frame follows" {
   let chosen = signals::signal(0)
   let t = ui::Tester::tree(m_metric_selector_test_tree(chosen), w=393.0, h=852.0, platform=1, scale=3.0)
   t.set_frame_period(1000.0 / 120.0)
   let _ = t.frames(3, ms=16.0)
+  let (_, y0) = m_metric_selector_test_line(t)
   let (x, y) = m_metric_selector_test_tab(t, "Saves 86, down 4% from last week")
-  let dirty = signals::ref_new(0.0)
-  let id = ui::on_frame_stats(fn(s) { dirty.v = s.dirty_share })
   t.touch(0, x, y)
-  let mut last_level = 255.0
-  let mut whole_at = -1
-  let mut drawn_after_whole = 0
-  let mut faded = false
+  let ys : Array[Double] = []
   for i = 0; i < 120; i = i + 1 {
     if i == 6 {
       t.touch(2, x, y)
     }
-    dirty.v = -1.0
     if t.frame_as_host() {
-      let level = (m_metric_selector_test_line(t).0 * 255.0).round()
-      if level < 255.0 {
-        faded = true
-      }
-      // (a frame whose line is as it was draws nothing anew)
-      if i > 6 && level == last_level && level < 255.0 {
-        debug_assert(dirty.v == 0.0, "frame \{i}: the same level \{level}, yet \{dirty.v} of the screen drawn anew")
-      }
-      if faded && whole_at >= 0 {
-        drawn_after_whole = drawn_after_whole + 1
-      }
-      if faded && level == 255.0 && whole_at < 0 {
-        whole_at = i
-      }
-      last_level = level
+      let (a, yy) = m_metric_selector_test_line(t)
+      debug_assert(a == 1.0, "frame \{i}: the line whole")
+      ys.push(yy)
     }
   }
-  ui::remove_frame_stats(id)
-  debug_assert(faded && whole_at > 0, "it faded and came back whole")
-  debug_assert(drawn_after_whole <= 1, "at most one frame once whole: \{drawn_after_whole}")
+  let end = ys[ys.length() - 1]
+  debug_assert(end != y0, "it turned to the chosen line")
+  // (frames drawn once it shows where it lands: at most one more)
+  let mut at_end = 0
+  for yy in ys {
+    if (yy - end).abs() < 0.01 {
+      at_end = at_end + 1
+    }
+  }
+  debug_assert(at_end <= 2, "at most one frame once landed: \{at_end}")
   t.dispose()
 }
