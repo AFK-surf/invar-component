@@ -23,6 +23,7 @@ import "headless"
 import "headless_core"
 import "mobile_tokens"
 import "signals"
+import "ui"
 import "view"
 
 ///| What the sheet picks: one day, or a span of days (its first and last press; either order).
@@ -518,6 +519,108 @@ fn date_sheet_lit(ranges : Array[(DatePreset, headless_core::DateRange)], draft 
   }
 }
 
+///| The natural compact width of a quick-period label at `scale`: its measured width plus `date_preset_pad_x` either
+///| side, and at least a finger's reach (`reach`).
+fn date_sheet_preset_natural(label : String, scale : Double, reach : Double) -> Double {
+  let size = mobile_tokens::TextStyle::Subheadline.size() * scale
+  let need = ui::measure_text_width(label, size, weight=500).ceil() + 2.0 * mobile_tokens::date_preset_pad_x
+  if need > reach { need } else { reach }
+}
+
+///| How the quick-period row lays out `labels` in `room_w` at `scale`:
+///| `0` — equal columns across the content column (`room_w - 2 * page_x`), when every item fits in `col_w / n`;
+///| `1` — natural compact widths (`date_preset_pad_x` padding) sharing remaining space evenly across the content column;
+///| `2` — horizontal scrolling `ChipRow`, when even compact natural widths exceed the content column.
+fn date_sheet_presets_mode(room_w : Double, labels : Array[String], scale : Double, reach : Double) -> Int {
+  let n = labels.length()
+  if n == 0 || room_w <= 0.0 {
+    return 2
+  }
+  let col_w = room_w - 2.0 * mobile_tokens::page_x
+  if col_w <= 0.0 {
+    return 2
+  }
+  let slot_w = col_w / n.to_double()
+  let mut equal_fits = slot_w >= reach
+  let mut sum = 0.0
+  for s in labels {
+    let nat = date_sheet_preset_natural(s, scale, reach)
+    if nat > slot_w {
+      equal_fits = false
+    }
+    sum = sum + nat
+  }
+  if equal_fits {
+    0
+  } else if sum <= col_w {
+    1
+  } else {
+    2
+  }
+}
+
+///| The quick-period row: equal columns when every label fits `col_w / n`; else natural widths with `date_preset_pad_x`
+///| sharing remaining space evenly across the content column; else the scrollable `ChipRow` so nothing is cut.
+#render_thread
+fn date_sheet_presets_row(
+  parent : view::View,
+  ranges : Array[(DatePreset, headless_core::DateRange)],
+  words : DateWords,
+  core : headless_core::CalendarCore,
+  pressed : signals::Signal[Option[Int]],
+  lit : () -> Option[Int],
+) -> Unit {
+  let labels : Array[String] = []
+  for pr in ranges {
+    labels.push((words.preset)(pr.0))
+  }
+  // (shared across all layout tiers so equal, spread and scrolled rows always select identically)
+  let pick = fn(i : Int, r : headless_core::DateRange) -> Unit {
+    if core.set_range(Some(r)) {
+      pressed.set(Some(i))
+      core.focus_date(r.end)
+    }
+  }
+  let _ = parent.by_room(fn(inner : view::View, room : view::Room) -> Unit {
+    let mode = inner.memo(fn() {
+      date_sheet_presets_mode(room.width(), labels, mobile_tokens::type_scale(), hit_of(inner))
+    })
+    inner.show(fn() { mode() != 2 }, fn(box : view::View) {
+      let _ = box
+      .row(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .fills_across(view::Live::Is(true))
+      .shrink(view::Live::Is(0.0))
+      .padding(view::Live::Is((mobile_tokens::page_x, 0.0, mobile_tokens::page_x, 0.0)))
+      said_group(box, words.presets)
+      let reach = hit_of(box)
+      for i, pr in ranges {
+        let (p, r) = pr
+        let text = labels[i]
+        let _ = chip_in(
+          box,
+          label=fn() { (words.preset)(p) },
+          spoken=fn() { (words.preset_spoken)(p) },
+          selected=fn() { lit() == Some(i) },
+          on_press=fn() { pick(i, r) },
+          pad_x=mobile_tokens::date_preset_pad_x,
+          fill=true,
+          basis=fn() { if mode() == 0 { 0.0 } else { date_sheet_preset_natural(text, mobile_tokens::type_scale(), reach) } },
+        )
+      }
+    }, at_once=true)
+    inner.show(fn() { mode() == 2 }, fn(box : view::View) {
+      let _ = box.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+      let _ = ChipRow(box, label=words.presets, children=fn(row : view::View) {
+        for i, pr in ranges {
+          let (p, r) = pr
+          let _ = Chip(row, label=fn() { (words.preset)(p) }, spoken=fn() { (words.preset_spoken)(p) }, selected=fn() { lit() == Some(i) }, on_press=fn() { pick(i, r) })
+        }
+      })
+    }, at_once=true)
+  }).fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+}
+
 ///| A date sheet of `host` (open it with `host.open(detent=Detent::Large)`): one day or a span (`mode`) picked from the
 ///| month's days or, for a span, a quick period (`presets`, up to `today`), starting each time it opens from `value`
 ///| and handed to `on_apply` only by its commit, which closes it; closed any other way it hands over nothing.
@@ -660,17 +763,7 @@ pub fn DateSheet(
     }
     let _ = Sheet(layer, host=host, detents=[Detent::Large], presence?=presence, on_closed?=on_closed, head=head, foot=foot, fit=fn() { date_sheet_grid_fits(layer, layer.window_w()) }, content=fn(c : view::View) {
       if ranges.length() > 0 {
-        let _ = ChipRow(c, label=words.presets, children=fn(row : view::View) {
-          for i, pr in ranges {
-            let (p, r) = pr
-            let _ = Chip(row, label=fn() { (words.preset)(p) }, spoken=fn() { (words.preset_spoken)(p) }, selected=fn() { lit() == Some(i) }, on_press=fn() {
-              if core.set_range(Some(r)) {
-                pressed.set(Some(i))
-                core.focus_date(r.end)
-              }
-            })
-          }
-        })
+        date_sheet_presets_row(c, ranges, words, core, pressed, lit)
       }
       let _ = headless::calendar(c, core, fn() { words.title }, fn(v : view::View, cal : headless::Calendar) {
         date_sheet_month_bar(v, core, words)
