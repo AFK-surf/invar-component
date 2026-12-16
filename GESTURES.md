@@ -74,6 +74,9 @@ round it's.
 | Down an index, section by section, a tick each (the first chosen on the down) | `IndexBar` |
 | Across a pager of tabs' pages, one to one, a rubber band past the ends | `SwipeTabs` |
 
+A promotion (`PromoStage`, `GuideStep`, `Walkthrough`, `FeaturePromo`) adds no gesture of its own: it is read and
+scrolled; what its stage's card holds keeps its own (a switch, a row), and its one commit is a `Button` on its foot.
+
 ## Flick
 
 A drag let go fast enough goes where its speed takes it: a scroll's deceleration `decel_normal` (0.998), a sheet's and
