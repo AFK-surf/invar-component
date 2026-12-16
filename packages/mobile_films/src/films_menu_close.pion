@@ -76,46 +76,54 @@ fn films_menu_measure_case(
         .over(view::Live::Is(true), edges=(Some(trigger_x), Some(trigger_y), None, None))
         .width(view::Live::Is(Some(44.0)))
         .height(view::Live::Is(Some(44.0)))
-        .says(view::Live::Is(Some(view::said(view::Role::Button, label="More"))))
-        .on_press(fn() {
-          host.show(b, [
-            mobile_ui::MenuItem::new("Sort by Date", icon="clock", checked=true, on_press=fn() { picked.v = picked.v + 1 }),
-            mobile_ui::MenuItem::new("Filter Active", icon="sliders", on_press=fn() { picked.v = picked.v + 1 }),
-            mobile_ui::MenuItem::new("Archive All", icon="archive", section=true, on_press=fn() { picked.v = picked.v + 1 }),
-          ])
-        })
+        let _ = mobile_ui::IconButton(
+          b,
+          icon="more",
+          label="More",
+          on_press=fn() {
+            host.show(b, [
+              mobile_ui::MenuItem::new("Sort by Date", icon="clock", checked=true, on_press=fn() { picked.v = picked.v + 1 }),
+              mobile_ui::MenuItem::new("Filter Active", icon="sliders", on_press=fn() { picked.v = picked.v + 1 }),
+              mobile_ui::MenuItem::new("Archive All", icon="archive", section=true, on_press=fn() { picked.v = picked.v + 1 }),
+            ])
+          },
+        )
       })
       let _ = mobile_ui::ContextMenu(p, host=host)
     }, status=true)
-  }, w=390.0, h=844.0, scale=3.0, platform=1, dark=dark, corners_held=false, unnamed_press_held=false, unseen_press_held=false, effect_in_view_held=false, untracked_read_held=false, fanout_limit=0)
+  }, w=390.0, h=844.0, scale=3.0, platform=1, dark=dark)
   t.set_frame_period(period)
   let _ = t.frames(4, ms=period)
   t.click(view::Role::Button, label="More")
   let open_n = if mid_open_frames > 0 { mid_open_frames } else { (650.0 / period).round().to_int() }
   let _ = t.frames(open_n, ms=period)
 
-  let (ax0, ay0, w0) = match menu_film_card(t) {
-    Some(c) => (if right { c.x + c.w } else { c.x }, if above { c.y + c.h } else { c.y }, c.w)
-    None => (0.0, 0.0, 248.0)
+  let (ax0, ay0, w0, a0) = match menu_film_card(t) {
+    Some(c) => (if right { c.x + c.w } else { c.x }, if above { c.y + c.h } else { c.y }, c.w, c.alpha)
+    None => (0.0, 0.0, 248.0, 1.0)
   }
   let t0 = t.time()
+  let mut close_t0 = t.time()
   if close_way == "choice" {
     let item = t.all(view::Role::MenuItem, label="Sort by Date")[0].rect
     let ix = item.0 + item.2 * 0.5
     let iy = item.1 + item.3 * 0.5
     t.touch(0, ix, iy)
     let _ = t.frames((120.0 / period).round().to_int(), ms=period)
+    close_t0 = t.time()
     t.touch(2, ix, iy)
   } else if close_way == "outside" {
     let ox = if trigger_x > 200.0 { 20.0 } else { 370.0 }
     let oy = if trigger_y > 400.0 { 100.0 } else { 780.0 }
+    close_t0 = t.time()
     t.touch(0, ox, oy)
     t.touch(2, ox, oy)
   } else {
+    // Record close_t0 before t.back() so any frame self-driven by t.back() is included in the closing window.
+    close_t0 = t.time()
     t.back()
   }
 
-  let close_t0 = t.time()
   let frames_json : Array[String] = []
   let mut part_frames = 0
   let mut empty_shell_frames = 0
@@ -123,13 +131,32 @@ fn films_menu_measure_case(
   let mut max_anchor_drift = 0.0
   let mut max_laid_closing = 0
   let mut max_alpha_step = 0.0
-  let mut prev_a = 1.0
+  let mut prev_a = a0
   let mut close_frames = 0
   let mut settle_at = 0.0
   let max_steps = (800.0 / period).round().to_int()
 
+  // If the close trigger (e.g. t.back()) self-drove a frame, capture its delta before stepping further.
+  if t.time() > close_t0 {
+    close_frames = close_frames + 1
+    settle_at = t.time() - close_t0
+    match menu_film_card(t) {
+      Some(c) => {
+        let da = prev_a - c.alpha
+        if da > max_alpha_step {
+          max_alpha_step = da
+        }
+        prev_a = c.alpha
+        if c.alpha > 0.02 && c.alpha < 0.98 {
+          part_frames = part_frames + 1
+        }
+      }
+      None => ()
+    }
+  }
+
   for _ in 0..<max_steps {
-    if t.all(view::Role::Menu).length() == 0 {
+    if !host.is_open() {
       break
     }
     let (m0, lg0, l0, ms0) = match ui::view_tree() {
@@ -159,7 +186,7 @@ fn films_menu_measure_case(
       close_frames = close_frames + 1
       settle_at = t.time() - close_t0
     }
-    let still_open = t.all(view::Role::Menu).length() > 0
+    let still_open = host.is_open()
     if still_open && dl > max_laid_closing {
       max_laid_closing = dl
     }
@@ -218,11 +245,12 @@ fn films_menu_measure_case(
     )
   }
 
-  // True 2000ms post-close idle check (tracks exact timestamp of any stray wakeup such as 566.67ms!)
+  // Split post-close idle check: first 350ms (tracks upstream hand_at_end wakes) vs post-2000ms at rest.
   let idle_start = t.time()
-  let mut idle_frames = 0
+  let mut idle_first_350ms = 0
+  let mut idle_post_2s = 0
   let idle_notes : Array[String] = []
-  while t.time() < idle_start + 2000.0 {
+  while t.time() < idle_start + 2350.0 {
     let (m0, lg0, l0, ms0) = match ui::view_tree() {
       Some(tree) => (
         tree.work_count(view::TreeCount::Made),
@@ -233,7 +261,11 @@ fn films_menu_measure_case(
       None => (0, 0, 0, 0)
     }
     if t.frame_as_host() {
-      idle_frames = idle_frames + 1
+      if t.time() <= idle_start + 350.0 {
+        idle_first_350ms = idle_first_350ms + 1
+      } else {
+        idle_post_2s = idle_post_2s + 1
+      }
       let (m1, lg1, l1, ms1) = match ui::view_tree() {
         Some(tree) => (
           tree.work_count(view::TreeCount::Made),
@@ -249,11 +281,11 @@ fn films_menu_measure_case(
     }
   }
   t.dispose()
-  "{\"scenario\":\"\{name}\",\"hz\":\{hz},\"close_frames\":\{close_frames},\"settle_ms\":\{menu_film_round4(settle_at)}," +
+  "{\"scenario\":\"\{name}\",\"hz\":\{hz},\"start_a\":\{menu_film_round4(a0)},\"close_frames\":\{close_frames},\"settle_ms\":\{menu_film_round4(settle_at)}," +
   "\"part_frames\":\{part_frames},\"empty_shell_frames\":\{empty_shell_frames}," +
   "\"max_phase_diff\":\{menu_film_round4(max_phase_diff)},\"max_alpha_step\":\{menu_film_round4(max_alpha_step)}," +
   "\"max_anchor_drift_pt\":\{menu_film_round4(max_anchor_drift)},\"max_laid_closing\":\{max_laid_closing}," +
-  "\"idle_frames_2s\":\{idle_frames},\"idle_wakeups\":[\{idle_notes.join(",")}]," +
+  "\"idle_first_350ms\":\{idle_first_350ms},\"idle_post_2s\":\{idle_post_2s},\"idle_wakeups\":[\{idle_notes.join(",")}]," +
   "\"frames\":[\{frames_json.join(",")}]}"
 }
 
