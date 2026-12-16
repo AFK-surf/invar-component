@@ -5,6 +5,12 @@ the components below keep it, their tests hold them to it, and a new component t
 named here, never one of its own. Sizes in points (iOS pt = Android dp). [CATALOG.md](CATALOG.md) lists the
 components by category.
 
+## A new component
+
+Takes every gesture through the primitive named below and ships, with its first version and in the same commit, the
+tests that hold it to the contract here and to the motion rules in [AGENTS.md](AGENTS.md) (continuity on the
+compositor, interruption from where it is drawn, Reduce Motion). Never a gesture of its own, never tests added later.
+
 ## Everything a finger touches
 
 - **Target.** Never under a finger's reach: `44pt` on iOS, `48dp` on Android (`hit_of`, `mobile_tokens::press_hit`),

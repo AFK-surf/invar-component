@@ -17,9 +17,27 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 - No web idioms (CATALOG.md, "Never"): no select dropdowns, no in-place disclosure instead of a push, no bordered inputs or boxes in boxes, no hover or tooltips, no nested vertical scrolling, no checkbox instead of a confirmation, no hit target under 44pt / 48dp, no `·`-joined metadata, no full-width bars, rules or color strips.
 - Text: HIG text styles only, weights 400 / 500 / 600 / 700, nothing under 12pt.
 - Corners are concentric: inner radius = outer radius - inset.
+- Corners come from one ladder (`mobile_tokens/src/metrics.pion`): `r_sheet` 38 floating off the screen's edges (sheet,
+  dialog, alert), `r_l` 24 cards and what pops over (wells, menu, popover, carousel cards), `r_m` 16 a control's box
+  (fields, choice tiles, media and action tiles), `r_s` 12 compact (thumbnails), `r_xs` 6 small marks, a capsule for
+  what is pressed or chosen (buttons, chips, segments, the tab bar, toasts). What stands inside one takes
+  `concentric(outer, inset)`. No other radius, and no radius written as a number in a component.
+- One visual language: a floating surface's head is its title at the start (Title 3, 600) and a 32pt round quiet × at
+  its end; fields are a soft solid fill with no border at rest; a chosen row shows an accent badge with a white tick,
+  a chosen tile a 2pt accent ring, a chosen period or segment a quiet capsule.
 
 ## Motion rules (hard)
 
+Every new or reworked component ships these with its first version, its tests in the same commit, never added later:
+
+- Continuity: what slides (a chosen capsule or ring, a disclosure, a value or progress, an overlay coming or going)
+  moves on a spring on the compositor (`laid == 0` on its frames, `idle_2s == 0` at rest), never a cut and never a
+  fade out here and in there instead of travelling. Interrupted (closed while opening, opened while closing, tapped
+  back and forth, the window or keyboard changing, its anchor gone, unmounted) it goes on from where it is drawn, as
+  fast; Reduce Motion fades. Its tests cover each that applies.
+- Gestures: only through the primitives `GESTURES.md` names (`Pressable`, `pressable_hold`, `View::claims`,
+  `rubber_band`, `base_overlay_modal`), with its contract held: a finger's reach, disabled mid-drag ending safely, the
+  system's Back and `Escape` in stack order.
 - Springs from `mobile_tokens` (damping ratio + response). Press feedback on down, not up.
 - Gestures follow the finger 1:1 and keep the grab offset; release hands the velocity to the spring.
 - Every animation is interruptible from its presented value.
