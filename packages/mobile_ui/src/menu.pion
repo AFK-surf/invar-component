@@ -3,17 +3,15 @@
 ///| stands `8pt` off the near edge of what opened it, lined up with that control's near side (its end where the
 ///| control sits in the window's right half), `8pt` clear of the window, above the control where there is no room
 ///| below. It grows out of the control's corner from `menu_from_scale` on `m_menu`, laid out once at its whole size and
-///| only scaled as it grows (no frame of its way lays anything out). It shows and goes in a blink (`menu_blink_ms`, one
-///| or two frames), ground, rim and shadow as one group, its words with them, a frame later at the most: while the
-///| card is part clear its words are not drawn, so they never lie, both seen, over words under it (Invar's
-///| words-over-words gate). It goes back the same way from where it is drawn, its words leaving a frame before the card
-///| at the most, the card gone in a blink once it is near its corner (the spring's tail not waited for). Closed while
-///| it still grows, its scale eases to rest where it is (never turned back) and it fades out as one, words and all, over `m_fade_out`, then
-///| is closed. With motion reduced it is not scaled: it shows in that blink and fades out as one over `m_fade_out`.
-///| A press outside it, a system back or a choice closes it; a choice runs once
-///| it is closing. From the moment it starts closing it is let go of: the system's Back and every press go to what is
-///| under it while it is still drawn on its way out; opened again on that way, it is made anew with what it is opened
-///| with now and grows from where it is drawn.
+///| only scaled as it grows (no frame of its way lays anything out). Ground, rim, shadow, icons, rules and words fade
+///| as one compositing group (`group_alpha`): opening in `menu_blink_ms`, closing immediately from release with `m_menu`
+///| shrinking back toward the anchor corner while `group_alpha` fades smoothly in lockstep over `m_menu_fade_out` (zero
+///| wait, zero empty shell, zero abrupt word cut). Closed while it still grows, its scale eases to rest from its current
+///| position and velocity (never turned back, keeping Invar's gaps-steady gate) while fading out as one over `m_fade_out`.
+///| With motion reduced it is not scaled: it shows in that blink and fades out as one over `m_fade_out`.
+///| A press outside it, a system back or a choice closes it; a choice runs once it is closing. From the moment it starts
+///| closing it is let go of: the system's Back and every press go to what is under it while it is still drawn on its way
+///| out; opened again on that way, it is made anew with what it is opened with now and grows from where it is drawn.
 
 import "mobile_tokens"
 import "motion"
@@ -65,7 +63,7 @@ pub struct MenuHost {
   closing : signals::Ref[Option[() -> Unit]]
   // (how many times it was opened: opened on its way back, it is made anew)
   opened : signals::Signal[Int]
-  // (the ways (scale, opacity) of the one closing, for the one opened then to go on from)
+  // (the ways (scale, opacity) of the one closing, for a same-anchor reopen to continue from seamlessly)
   going : signals::Ref[Option[(motion::NodeWay, motion::NodeWay)]]
 }
 
@@ -83,8 +81,16 @@ pub fn MenuHost::new() -> MenuHost {
 }
 
 ///| Open `items` growing out of `from`. `long_press`: the menu's tick, as one opened by holding. Opened while one is
-///| closing, it takes that one's place, growing from where that one is drawn.
+///| closing on the same anchor, it continues from where that one is drawn; switched to a different anchor, it opens
+///| freshly out of the new anchor and cancels the old close deadline.
 pub fn MenuHost::show(self : MenuHost, from : view::View, items : Array[MenuItem], long_press~ : Bool = false) -> Unit {
+  let same_anchor = match self.from.v {
+    Some(prev) => prev.id() == from.id()
+    None => false
+  }
+  if !same_anchor {
+    self.going.v = None
+  }
   let (x, _, w, _) = from.placed_window_now()
   self.at_end.v = x + w / 2.0 > signals::untracked(fn() { from.window_w() }) / 2.0
   self.from.v = Some(from)
@@ -92,7 +98,7 @@ pub fn MenuHost::show(self : MenuHost, from : view::View, items : Array[MenuItem
   if long_press {
     mobile_tokens::haptic_menu()
   }
-  let again = self.going.v is Some(_)
+  let again = signals::untracked(fn() { self.open.get() }) || self.going.v is Some(_)
   view::transition(fn() {
     self.open.set(true)
     if again {
@@ -154,20 +160,6 @@ fn menu_reach(items : Array[MenuItem], most : Double) -> Double {
   (1.0 - mobile_tokens::menu_from_scale) * (w * w + h * h).sqrt()
 }
 
-///| The first moment from `from` that `way` is at or under `at`: from then on the card is out of sight. Its way's end
-///| if it never gets there.
-fn menu_gone_at(way : motion::NodeWay, from : Double, at : Double) -> Double {
-  let end = way.end()
-  let mut t = from
-  while t < end {
-    if way.value_at(t) <= at {
-      return t
-    }
-    t = t + 1.0
-  }
-  end
-}
-
 ///| The layer the menu of `host` is drawn in: put it over everything a menu may open over (the window's topmost
 ///| layer).
 #render_thread
@@ -184,26 +176,26 @@ pub fn ContextMenu(parent : view::View, host~ : MenuHost) -> view::View {
 
 ///| The menu of `host`, the `mine`th time it is opened, built in `m`.
 fn menu_up(m : view::View, host : MenuHost, mine : Int) -> Unit {
-  // (`k`: `0` in its corner, `1` whole, the card scaled by it; `shown`: how opaque the card is, in a blink. With
-  // motion reduced it is not scaled. Opened on the way back of the one before, they go on from that one's ways)
+  // (`k`: `0` in its corner, `1` whole, the card scaled by it; `shown`: how opaque the card is. With motion reduced it
+  // is not scaled. Reopened on the same anchor mid-close, it continues smoothly from those ways)
   let faded = signals::untracked(ui::reduced_motion)
   let (k, shown) = host.going.v.unwrap_or((motion::NodeWay::new(0.0), motion::NodeWay::new(0.0)))
   host.going.v = None
   // (its scale's way moves no colour: it lands as its card's far corner comes within half a device pixel)
   let reach = menu_reach(host.items.v, signals::untracked(fn() { m.window_w() }) - 2.0 * mobile_tokens::menu_gap)
   if !faded {
-    mobile_tokens::go_way(k, m, 1.0, mobile_tokens::m_menu, reach~, tint=0.0)
+    let v = k.speed_at(m.cause_at())
+    // (reopening mid-close keeps exact presented scale without dipping smaller first on stale closing momentum)
+    mobile_tokens::go_way(k, m, 1.0, mobile_tokens::m_menu, reach~, tint=0.0, velocity=if v < 0.0 { 0.0 } else { v })
   }
-  shown.go_ms(m, 1.0, mobile_tokens::menu_blink_ms)
+  mobile_tokens::go_way(shown, m, 1.0, motion::tween(mobile_tokens::menu_blink_ms, ease=.Out), tint=1.0)
   // (closing from the moment it starts: what is under it takes the system's Back and every press from then)
   let closing = signals::signal(false)
   let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
-  // (closed part way in (or with motion reduced): it fades out as one, words and all, where it stands)
-  let fading_out = signals::signal(false)
-  // (from rest, back to its corner on its spring; near it, the card goes in a blink and it is closed, the spring's
-  // tail not waited for. Closed while it still grows, its scale eases to rest where it is, never turned back (turned,
-  // the rooms between its rows would open and close again under words seen: Invar's gaps-steady gate), and it fades
-  // out as one over `m_fade_out`, then is closed)
+  // (closed from rest: immediately shrinks back toward the anchor on `m_menu` while the whole group fades smoothly over
+  // `m_menu_fade_out`, zero wait and zero empty shell; closed mid-open: eases `k` forward from its current position and
+  // velocity without reversing (preserving Invar's gaps-steady gate) while fading as one over `m_fade_out`; motion
+  // reduced: in place, unscaled, fading over `m_fade_out`)
   let close = fn() {
     if pending.v is Some(_) {
       return
@@ -212,32 +204,37 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int) -> Unit {
     host.going.v = Some((k, shown))
     let now = m.cause_at()
     let gone = fn() {
-      // (the spring's unseen tail called off with it: no frame asked for its end)
-      k.stop()
-      host.going.v = None
-      host.open.set(false)
+      pending.v = None
+      if signals::untracked(fn() { host.opened.get() }) == mine {
+        host.going.v = None
+        host.open.set(false)
+      }
     }
     if faded || k.goes_at(now) {
       // (eased to rest from where it is and as fast as it goes, never turned: the spring's own rest from here,
       // `x + v / ω`, so it slows to a stop rather than stopping dead)
       if !faded {
+        let cur = k.value_at(now)
         let v = k.speed_at(now)
-        mobile_tokens::go_way(k, m, k.value_at(now) + v * mobile_tokens::menu_response / (2.0 * 3.141592653589793), mobile_tokens::m_menu, reach~, tint=0.0, velocity=v)
+        mobile_tokens::go_way(k, m, cur + v * mobile_tokens::menu_response / (2.0 * 3.141592653589793), mobile_tokens::m_menu, reach~, tint=0.0, velocity=v)
       }
-      fading_out.set(true)
-      shown.go(m, 0.0, mobile_tokens::m_fade_out, reduced_fade_ms=mobile_tokens::fade_out_ms)
-      pending.v = Some(m.at_moment(shown.end(), gone))
+      mobile_tokens::go_way(shown, m, 0.0, mobile_tokens::m_fade_out, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
     } else {
       mobile_tokens::go_way(k, m, 0.0, mobile_tokens::m_menu, reach~, tint=0.0)
-      pending.v = Some(m.at_moment(menu_gone_at(k, now, mobile_tokens::menu_card_out), fn() {
-        shown.go_ms(m, 0.0, mobile_tokens::menu_blink_ms)
-        pending.v = Some(m.at_moment(shown.end(), gone))
-      }))
+      mobile_tokens::go_way(shown, m, 0.0, mobile_tokens::m_menu_fade_out, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
     }
+    pending.v = Some(m.at_moment(shown.end(), gone))
   }
   host.closing.v = Some(close)
-  // (let go of: what it told the host forgotten, but where one opened since has taken its place)
+  // (let go of: cancel any pending close deadline and NodeWay end timers; keep `host.going` only when a newer
+  // same-anchor generation is inheriting it)
   let _ = m.owns(fn() {
+    if pending.v is Some(cancel) {
+      pending.v = None
+      cancel()
+    }
+    k.stop()
+    shown.stop()
     if signals::untracked(fn() { host.opened.get() }) == mine {
       host.closing.v = None
       host.going.v = None
@@ -272,18 +269,14 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int) -> Unit {
     let _ = surface(card, SurfaceKind::Menu)
     let _ = card
     .scale(view::Live::By(fn() { if faded { 1.0 } else { mobile_tokens::menu_from_scale + (1.0 - mobile_tokens::menu_from_scale) * k.shown(card) } }), about=view::Pivot::FromBeside)
-    // (ground, rim and shadow one group: the shadow never shows through a part-clear ground nor outlasts it)
+    // (ground, rim, shadow, icons, rules and words share one compositing group: always in lockstep phase)
     .group_alpha(view::Live::By(fn() { shown.shown(card) }))
-    // (the scale and blink read their ways as drawn; these ask a host that draws only the frames asked for for them)
-    let _ = mobile_tokens::moved_by_way(card, k, fn(_w, _h, _t) { (0.0, 0.0) })
     let mut ticked = false
     for it in items {
       ticked = ticked || it.checked
     }
     let _ = card.box(fn(col : view::View) -> Unit {
-      // (its words drawn only on a card all but whole)
-      let _ = col.alpha(view::Live::By(fn() { if fading_out.get() || shown.shown(col) >= mobile_tokens::menu_words_at { 1.0 } else { 0.0 } }))
-      let _ = mobile_tokens::moved_by_way(col, shown, fn(_w, _h, _t) { (0.0, 0.0) })
+      // (words, icons and rules inherit `card`'s single `group_alpha` with zero threshold cutoff: never an empty shell)
       for i, it in items {
         if MenuItem::ruled(items, i) {
           menu_rule(col)
