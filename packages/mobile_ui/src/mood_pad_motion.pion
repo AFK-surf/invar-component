@@ -2,9 +2,11 @@
 ///| - 1:1 direct orb tracking with a single continuous critically damped 2D spring (`m_mood_field`, omega ~= 24.2/s)
 ///|   for the 11x11 dot-matrix field center (~5-6 frames of trail at 60Hz, zero per-dot springs).
 ///| - Smooth knob press/release radius spring (`m_mood_knob`, 19pt <-> 38pt).
-///| - Zero-churn two-slot mood word dissolve (non-overlapping out -> in) + continuous un-faded black suffix translation
-///|   (`m_knob` via `moved_by_way`) that redirects with velocity continuity on rapid reversals and lays nothing out on
-///|   animation frames.
+///| - Zero-churn two-slot mood word dissolve (non-overlapping out -> in, handling triple rapid A->B->C switches without
+///|   abruptly popping an in-flight outgoing word) + continuous un-faded black suffix translation (`m_knob` with
+///|   `marks_turn=true`) + dynamic-width sliding compositor clip (`lays_out_alone` relayout boundary so word changes
+///|   never cascade layout into `head`/`root`/`MoodSheet` and arbitrary long words never overflow or collide at any
+///|   viewport width or Dynamic Type scale).
 ///| - Full Reduce Motion support: snaps all ways immediately with zero travel and zero idle frames.
 
 import "mobile_tokens"
@@ -89,10 +91,11 @@ fn MoodMotionState::shown_drag(
   }
 }
 
-///| Two-slot zero-churn mood word dissolve (non-overlapping out -> in so glyphs never collide) paired with a continuous
-///| un-faded black suffix slide (`m_knob` via `moved_by_way`). The suffix stays in normal flow (preserving exact
-///| `Title3` height at any Dynamic Type scale) and glides purely on the compositor, laying nothing out on animation
-///| frames.
+///| Two-slot zero-churn mood word dissolve + un-faded black suffix slide (`m_knob` via `moved_by_way`).
+///| Uses `lays_out_alone()` on both `line2` (fixed dynamic `Title3` line height) and `clip_box` (full `line2` width)
+///| so word changes never cascade layout into `head`/`root`/`MoodSheet`, and dynamically clamps suffix position to
+///| `[0, line_w - suf_w]` so arbitrary external long words, `320pt x 1.3x` Dynamic Type, and runtime resizes never
+///| overflow or collide.
 fn mood_pad_word_row(
   line2 : view::View,
   entry : () -> MoodEntry,
@@ -110,20 +113,38 @@ fn mood_pad_word_row(
   let suffix_x = motion::NodeWay::new(0.0)
   let suffix_inited : signals::Ref[Bool] = signals::ref_new(false)
   let slot_w : Array[Double] = [0.0, 0.0]
+  let line_w : signals::Ref[Double] = signals::ref_new(0.0)
+  let suf_w : signals::Ref[Double] = signals::ref_new(0.0)
   let suffix_ref : signals::Ref[Option[view::View]] = signals::ref_new(None)
   let slot_refs : Array[Option[view::View]] = [None, None]
   let last_word : signals::Ref[String] = signals::ref_new(init.word)
 
-  let move_suffix = fn(w : Double) -> Unit {
-    if w <= 0.0 {
+  // Memoize suffix text so unchanged suffixes (e.g. Japanese "という気持ち") never re-dirty `suf` on word changes.
+  let suffix_text = line2.memo_by(fn() { entry().suffix }, fn(a : String, b : String) -> Bool { a == b })
+
+  // Clamp suffix leading X so even arbitrarily long external words leave the suffix visible inside `line2`.
+  let clamped_x = fn(raw_w : Double) -> Double {
+    let mut x = if raw_w > 0.0 { raw_w } else { 0.0 }
+    if line_w.v > 0.0 {
+      let max_x = if line_w.v > suf_w.v { line_w.v - suf_w.v } else { 0.0 }
+      if x > max_x {
+        x = max_x
+      }
+    }
+    x
+  }
+
+  let move_suffix = fn(raw_w : Double, snap : Bool) -> Unit {
+    if raw_w <= 0.0 {
       return
     }
+    let w = clamped_x(raw_w)
     if !suffix_inited.v {
       suffix_x.put(w)
       suffix_inited.v = true
       return
     }
-    if signals::untracked(ui::reduced_motion) {
+    if snap || signals::untracked(ui::reduced_motion) {
       suffix_x.put(w)
     } else {
       match suffix_ref.v {
@@ -136,9 +157,24 @@ fn mood_pad_word_row(
   let record_slot_w = fn(idx : Int, w : Double) -> Unit {
     slot_w[idx] = w
     if active.untracked() == idx {
-      move_suffix(w)
+      move_suffix(w, false)
     }
   }
+
+  // Isolate `line2` with dynamic `Title3` line height so word/suffix relayout never cascades into `head`/`MoodSheet`.
+  let _ = line2
+  .height(view::Live::By(fn() { Some(mobile_tokens::TextStyle::Title3.line() * mobile_tokens::type_scale()) }))
+  .clips(view::Live::Is(true))
+  .lays_out_alone()
+  .on_layout(fn(_x : Double, _y : Double, w : Double, _h : Double) -> Unit {
+    if (w - line_w.v).abs() > 0.5 {
+      line_w.v = w
+      let cur = active.untracked()
+      if slot_w[cur] > 0.0 {
+        move_suffix(slot_w[cur], true)
+      }
+    }
+  })
 
   let build_slot = fn(
     holder : view::View,
@@ -187,100 +223,139 @@ fn mood_pad_word_row(
     })
   }
 
-  // Sliding compositor clip (`clip_box` shifted by `x - clip_w`, `inner` counter-shifted by `clip_w - x`):
-  // keeps word glyphs strictly stationary at `x = 0` while scissoring them cleanly at the leading edge `x` of the
-  // gliding black suffix (`[0, x] ∩ [x, ...] = ∅`), guaranteeing zero `words-over-words` and zero layout on every frame.
-  let clip_w = 260.0
+  // Dynamic-width sliding compositor clip (`clip_box` fills `line2`'s real width `w`, shifts by `cx - w`, `inner`
+  // counter-shifts by `w - cx`): keeps word glyphs stationary at `x = 0` while scissoring cleanly at `cx` (the leading
+  // edge of `suf`), guaranteeing zero `words-over-words`, zero overflow at any width/scale, and zero layout cascade.
   let _ = line2.box(fn(clip_box : view::View) -> Unit {
     let _ = clip_box
-    .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, Some(0.0)))
-    .width(view::Live::Is(Some(clip_w)))
+    .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
     .clips(view::Live::Is(true))
+    .lays_out_alone()
     .points(view::Live::Is(false))
-    let _ = mobile_tokens::moved_by_way(clip_box, suffix_x, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+    let _ = mobile_tokens::moved_by_way(clip_box, suffix_x, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
       let x = if ui::reduced_motion() { suffix_x.target() } else { suffix_x.value_at(t) }
-      (x - clip_w, 0.0)
+      let cx = if w > 0.0 && x > w { w } else if x < 0.0 { 0.0 } else { x }
+      (cx - w, 0.0)
     })
     let _ = clip_box.box(fn(inner : view::View) -> Unit {
       let _ = inner
-      .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, Some(0.0)))
-      .width(view::Live::Is(Some(clip_w)))
+      .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
       .points(view::Live::Is(false))
-      let _ = mobile_tokens::moved_by_way(inner, suffix_x, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+      let _ = mobile_tokens::moved_by_way(inner, suffix_x, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
         let x = if ui::reduced_motion() { suffix_x.target() } else { suffix_x.value_at(t) }
-        (clip_w - x, 0.0)
+        let cx = if w > 0.0 && x > w { w } else if x < 0.0 { 0.0 } else { x }
+        (w - cx, 0.0)
       })
       build_slot(inner, 0, text_a, frozen_a, way_a)
       build_slot(inner, 1, text_b, frozen_b, way_b)
     })
   })
 
-  // Un-faded primary black suffix: normal flow preserves exact line height; compositor `moved_by_way` glides smoothly.
+  // Un-faded primary black suffix: normal flow inside `line2`; compositor `moved_by_way` glides smoothly.
   let suf = Label(
     line2,
-    text=fn() { entry().suffix },
+    text=fn() { suffix_text() },
     style=mobile_tokens::TextStyle::Title3,
     ink=Ink::Primary,
     lines=Lines::Clip,
   )
   suffix_ref.v = Some(suf)
+  let _ = suf.on_layout(fn(_x : Double, _y : Double, w : Double, _h : Double) -> Unit {
+    if (w - suf_w.v).abs() > 0.5 {
+      suf_w.v = w
+      let cur = active.untracked()
+      if slot_w[cur] > 0.0 {
+        move_suffix(slot_w[cur], !suffix_inited.v)
+      }
+    }
+  })
   let _ = mobile_tokens::moved_by_way(suf, suffix_x, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
     let x = if ui::reduced_motion() { suffix_x.target() } else { suffix_x.value_at(t) }
-    (x, 0.0)
+    (if x < 0.0 { 0.0 } else { x }, 0.0)
   })
 
-  // React to mood word transitions: freeze outgoing color, run non-overlapping out -> in dissolve, and retarget suffix.
+  // React to mood word transitions: freeze outgoing color, run non-overlapping out -> in dissolve (reusing an
+  // invisible pending slot on rapid A -> B -> C switches so an in-flight outgoing word never pops), and retarget suffix.
   line2.reacts(entry, at_start=false, fn(next : MoodEntry) -> Unit {
     if next.word == last_word.v {
       return
     }
     last_word.v = next.word
     let cur_idx = active.untracked()
-    let next_idx = if cur_idx == 0 { 1 } else { 0 }
+    let other_idx = if cur_idx == 0 { 1 } else { 0 }
     let cur_ink = signals::untracked(word_ink)
     let reduced = signals::untracked(ui::reduced_motion)
+    let now = line2.cause_at()
 
-    let (out_frozen, out_way, out_view, in_text, in_way, in_view) = if cur_idx == 0 {
-      (frozen_a, way_a, slot_refs[0], text_b, way_b, slot_refs[1])
+    let (cur_text, cur_frozen, cur_way, cur_view, oth_text, oth_way, oth_view) = if cur_idx == 0 {
+      (text_a, frozen_a, way_a, slot_refs[0], text_b, way_b, slot_refs[1])
     } else {
-      (frozen_b, way_b, slot_refs[1], text_a, way_a, slot_refs[0])
+      (text_b, frozen_b, way_b, slot_refs[1], text_a, way_a, slot_refs[0])
     }
-    out_frozen.v = cur_ink
-    let reusing_same_word = in_text.untracked() == next.word
-    if !reusing_same_word {
-      in_text.set(next.word)
-    }
-    active.set(next_idx)
 
     if reduced {
-      out_way.put(0.0)
-      in_way.put(1.0)
-    } else {
-      let now = line2.cause_at()
-      let cur_out_a = mobile_tokens::mood_clamp(out_way.value_at(now), 0.0, 1.0)
-      let out_ms = 55.0 * cur_out_a
-      if out_ms >= 1.0 {
-        match out_view {
-          Some(ov) => out_way.go(ov, 0.0, motion::tween(out_ms, ease=.Out))
-          None => out_way.put(0.0)
-        }
-      } else {
-        out_way.put(0.0)
+      let reusing = oth_text.untracked() == next.word
+      if !reusing {
+        oth_text.set(next.word)
       }
-      let in_delay = if out_ms >= 1.0 { out_ms } else { 0.0 }
-      if !reusing_same_word {
-        in_way.put(0.0)
+      active.set(other_idx)
+      cur_way.put(0.0)
+      oth_way.put(1.0)
+      if slot_w[other_idx] > 0.0 {
+        move_suffix(slot_w[other_idx], true)
       }
-      match in_view {
-        Some(iv) => in_way.go(iv, 1.0, motion::tween(120.0, ease=.Out, delay=in_delay))
-        None => in_way.put(1.0)
-      }
+      return
     }
 
-    // Immediately redirect suffix if the incoming slot already holds a measured width (covers A->B->A and same-width
-    // word swaps where `on_layout` may not fire; if `on_layout` fires with a new width on this frame, it updates cleanly).
-    if slot_w[next_idx] > 0.0 {
-      move_suffix(slot_w[next_idx])
+    let cur_a = mobile_tokens::mood_clamp(cur_way.value_at(now), 0.0, 1.0)
+    let oth_a = mobile_tokens::mood_clamp(oth_way.value_at(now), 0.0, 1.0)
+
+    // Triple rapid switch (`A -> B -> C` while `A` is still fading out in `other_idx` and `B` in `cur_idx` has not
+    // yet begun fading in): swap `C` into the still-invisible `cur_idx` so `A` finishes fading out smoothly.
+    if cur_a <= 0.01 && oth_a > 0.01 && oth_text.untracked() != next.word {
+      if cur_text.untracked() != next.word {
+        cur_text.set(next.word)
+      }
+      let rem = oth_way.end() - now
+      let in_delay = if rem > 1.0 { rem } else { 0.0 }
+      cur_way.put(0.0)
+      match cur_view {
+        Some(cv) => cur_way.go(cv, 1.0, motion::tween(120.0, ease=.Out, delay=in_delay))
+        None => cur_way.put(1.0)
+      }
+      if slot_w[cur_idx] > 0.0 {
+        move_suffix(slot_w[cur_idx], false)
+      }
+      return
+    }
+
+    cur_frozen.v = cur_ink
+    let reusing_same_word = oth_text.untracked() == next.word
+    if !reusing_same_word {
+      oth_text.set(next.word)
+    }
+    active.set(other_idx)
+
+    let out_ms = 55.0 * cur_a
+    if out_ms >= 1.0 {
+      match cur_view {
+        Some(cv) => cur_way.go(cv, 0.0, motion::tween(out_ms, ease=.Out))
+        None => cur_way.put(0.0)
+      }
+    } else {
+      cur_way.put(0.0)
+    }
+    let in_delay = if out_ms >= 1.0 { out_ms } else { 0.0 }
+    if !reusing_same_word {
+      oth_way.put(0.0)
+    }
+    match oth_view {
+      Some(ov) => oth_way.go(ov, 1.0, motion::tween(120.0, ease=.Out, delay=in_delay))
+      None => oth_way.put(1.0)
+    }
+
+    if slot_w[other_idx] > 0.0 {
+      move_suffix(slot_w[other_idx], false)
     }
   })
 }

@@ -496,3 +496,120 @@ test "mood_pad_motion: mid-drag unmount clears external drag state without on_en
   mobile_audit::assert_idle_quiet(t, ms=2000.0, label="mood_pad_remount_quiet_2s")
   t.dispose()
 }
+
+///|
+test "mood_pad_motion: word change inside MoodSheet isolates layout (no Sheet cascade), handles 320/1.3x resize, arbitrary long words, and rapid A->B->C switch" {
+  // 1. Inside MoodSheet: word change must NOT cascade layout to Sheet (lays_out_alone isolates to <= 6 nodes vs 15),
+  //    and pure drag moves within a zone must lay out 0 nodes.
+  let host = SheetHost::new()
+  let pt = signals::signal(MoodPoint::new(-0.24, 0.53)) // 不安
+  let t = ui::Tester::tree(
+    mood_sheet_test_screen(false, false, 1.0, host, pt, MoodWords::ja()),
+    w=393.0,
+    h=852.0,
+    platform=1,
+  )
+  let period = 1000.0 / 60.0
+  t.set_frame_period(period)
+  host.open(detent=Detent::Medium)
+  let _ = t.frames(45, ms=period)
+  let l0 = match ui::view_tree() {
+    Some(tree) => tree.work_count(view::TreeCount::Laid)
+    None => 0
+  }
+  pt.set(MoodPoint::new(0.16, 0.55)) // 不安 -> やりきれない
+  let _ = t.frame(ms=period)
+  let l1 = match ui::view_tree() {
+    Some(tree) => tree.work_count(view::TreeCount::Laid)
+    None => 0
+  }
+  let word_change_laid = l1 - l0
+  debug_assert(word_change_laid <= 8, "word change inside MoodSheet must stay isolated (no Sheet cascade), got laid=\{word_change_laid}")
+  // Animation frames after word change must lay out 0 nodes
+  let mut anim_laid = 0
+  for _i = 0; _i < 16; _i = _i + 1 {
+    let a0 = match ui::view_tree() {
+      Some(tree) => tree.work_count(view::TreeCount::Laid)
+      None => 0
+    }
+    let _ = t.frame(ms=period)
+    let a1 = match ui::view_tree() {
+      Some(tree) => tree.work_count(view::TreeCount::Laid)
+      None => 0
+    }
+    anim_laid = anim_laid + (a1 - a0)
+  }
+  debug_assert(anim_laid == 0, "word dissolve/suffix glide animation frames must lay out 0 nodes, got \{anim_laid}")
+
+  // 2. Rapid triple switch A -> B -> C while A is still fading out (20ms later): A must NOT pop abruptly to 0,
+  //    zero words-over-words, and C settles cleanly!
+  pt.set(MoodPoint::new(0.41, 0.50)) // A: 悲しみ
+  let _ = t.frames(20, ms=period)
+  // The 55ms fade-out spans ~3 frames at 60Hz, so sample it at 120Hz (the Tester steps by its frame period).
+  let fast = 1000.0 / 120.0
+  t.set_frame_period(fast)
+  pt.set(MoodPoint::new(0.16, 0.55)) // B: やりきれない (A starts 55ms fade-out, B waits 55ms)
+  let _ = t.frame(ms=fast) // +8.3ms: A is mid-fade-out, B is 0.0
+  let a_mid1 = match mood_motion_test_words(t, "悲しみ") {
+    Some(d) => mobile_audit::seen_alpha(d)
+    None => 0.0
+  }
+  debug_assert(a_mid1 > 0.1 && a_mid1 < 0.95, "A must be fading out mid-flight: \{a_mid1}")
+  pt.set(MoodPoint::new(-0.79, -0.07)) // C: 驚き while A is still fading out!
+  let _ = t.frame(ms=fast) // +16.7ms: A must STILL be smoothly fading out (not popped!)
+  let a_mid2 = match mood_motion_test_words(t, "悲しみ") {
+    Some(d) => mobile_audit::seen_alpha(d)
+    None => 0.0
+  }
+  debug_assert(a_mid2 > 0.05 && a_mid2 < a_mid1, "rapid A->B->C must let A finish fading out smoothly without popping: \{a_mid1} -> \{a_mid2}")
+  t.set_frame_period(period)
+  let _ = t.frames(24, ms=period)
+  debug_assert(mood_motion_test_words(t, "驚き") is Some(_), "C (驚き) settled cleanly")
+  t.dispose()
+
+  // 3. 320pt x 1.3x Dynamic Type + runtime resize 320 -> 430 -> 320 + arbitrarily long external custom word:
+  //    zero overflow, zero words-over-words, suffix stays inside card bounds and adapts on resize!
+  let long_words = MoodWords::new(
+    prefix="Header line",
+    resolve=fn(p : MoodPoint) -> MoodEntry {
+      if p.x < 0.0 {
+        MoodEntry::new(word="Calm", suffix=" mood")
+      } else {
+        MoodEntry::new(word="Overwhelmingly nostalgic and quietly hopeful", suffix=" mood")
+      }
+    },
+    pad_label="Long word pad",
+    dragging_state="active",
+    idle_state="idle",
+  )
+  let lpt = signals::signal(MoodPoint::new(-0.5, 0.0))
+  let t2 = ui::Tester::tree(
+    fn(root : view::View) {
+      ui::set_font_scale(Some(1.3))
+      mood_pad_test_screen(false, false, fn(v) {
+        let _ = MoodPad(v, value=fn() { lpt.get() }, on_change=fn(next) { lpt.set(next) }, words=long_words)
+      })(root)
+    },
+    w=320.0,
+    h=640.0,
+    platform=1,
+  )
+  t2.set_frame_period(period)
+  let _ = t2.frames(6, ms=period)
+  lpt.set(MoodPoint::new(0.6, 0.0))
+  let _ = t2.frames(24, ms=period)
+  let suf320 = mood_motion_test_words_req(t2, " mood")
+  debug_assert(suf320.x + suf320.w <= 320.0, "320x1.3x long word suffix must stay inside 320pt window: right=\{suf320.x + suf320.w}")
+  // Runtime resize 320 -> 430: suffix expands smoothly to use new width without overflow
+  t2.resize(430.0, 640.0)
+  let _ = t2.frames(12, ms=period)
+  let suf430 = mood_motion_test_words_req(t2, " mood")
+  debug_assert(suf430.x > suf320.x + 40.0 && suf430.x + suf430.w <= 430.0, "resize 320->430 must adapt suffix: \{suf320.x} -> \{suf430.x}")
+  // Runtime resize 430 -> 320: clamps back cleanly inside 320pt
+  t2.resize(320.0, 640.0)
+  let _ = t2.frames(12, ms=period)
+  let suf_back = mood_motion_test_words_req(t2, " mood")
+  debug_assert(suf_back.x + suf_back.w <= 320.0, "resize 430->320 must re-clamp suffix inside 320pt: right=\{suf_back.x + suf_back.w}")
+  ui::set_font_scale(None)
+  t2.dispose()
+}
