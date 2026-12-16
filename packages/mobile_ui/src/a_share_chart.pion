@@ -1,0 +1,526 @@
+///| The share chart atoms: a donut ring (`a_share_chart_ring`) built on `headless_core::PolarFrame`, `headless_core::pie`,
+///| `headless_core::ring_piece` and `headless_core::hit_polar_slice_in`, a horizontal segmented bar (`a_share_chart_bar`)
+///| built on `headless_core::stack` (`StackOffset::Expand`), plus legend swatch and chosen-row tint atoms so the
+///| molecule layer (`m_share_chart.pion`) stays strictly free of painting calls (`check_layers: 0`).
+
+import "headless_core"
+import "mobile_tokens"
+import "motion"
+import "paint"
+import "signals"
+import "ui"
+import "view"
+
+///|
+let a_share_chart_tau : Double = 6.28318530717958647692
+
+///| One positive slice of a donut ring, in `PolarFrame` radians (12 o'clock clockwise).
+#derive(Eq)
+struct ShareChartSlice {
+  index : Int
+  key : String
+  start : Double
+  end : Double
+  pad : Double
+  positive : Bool
+}
+
+///| One positive segment of a horizontal segmented bar, in points from the bar's left edge.
+#derive(Eq)
+struct ShareChartSegment {
+  index : Int
+  key : String
+  x : Double
+  w : Double
+  positive : Bool
+}
+
+///| Water-fill positive weights `pos_f` (summing to > 0) across `avail` so every positive item receives at least
+///| `min_each` while the total stays exactly `avail`.
+fn a_share_chart_distribute(pos_f : Array[Double], avail : Double, min_each : Double) -> Array[Double] {
+  let k = pos_f.length()
+  let out : Array[Double] = []
+  if k == 0 || !(avail > 0.0) {
+    return out
+  }
+  let floor_w = if min_each * k.to_double() <= avail { min_each } else { avail / k.to_double() }
+  let locked = Array::make(k, false)
+  let mut f_sum = 0.0
+  for f in pos_f {
+    f_sum = f_sum + f
+  }
+  for f in pos_f {
+    out.push(if f_sum > 0.0 { f / f_sum * avail } else { avail / k.to_double() })
+  }
+  for _iter = 0; _iter < k; _iter = _iter + 1 {
+    let mut changed = false
+    for i = 0; i < k; i = i + 1 {
+      if !locked[i] && out[i] < floor_w {
+        locked[i] = true
+        out[i] = floor_w
+        changed = true
+      }
+    }
+    if !changed {
+      break
+    }
+    let mut locked_sum = 0.0
+    let mut free_f = 0.0
+    for i = 0; i < k; i = i + 1 {
+      if locked[i] {
+        locked_sum = locked_sum + out[i]
+      } else {
+        free_f = free_f + pos_f[i]
+      }
+    }
+    let rem = if avail - locked_sum > 0.0 { avail - locked_sum } else { 0.0 }
+    if free_f > 0.0 {
+      for i = 0; i < k; i = i + 1 {
+        if !locked[i] {
+          out[i] = pos_f[i] / free_f * rem
+        }
+      }
+    }
+  }
+  out
+}
+
+///| Compute the donut ring slices for `fractions` and `keys` via `headless_core::pie`. Zero-value items are omitted
+///| from the ring; a single positive item takes the full `2π` ring with zero gap; tiny `<1%` positive items keep at
+///| least `share_chart_ring_min_sweep` radians while all spans sum to `2π`.
+fn share_chart_ring_slices(fractions : Array[Double], keys : Array[String]) -> Array[ShareChartSlice] {
+  let n = if fractions.length() < keys.length() { fractions.length() } else { keys.length() }
+  let pos_idx : Array[Int] = []
+  let pos_f : Array[Double] = []
+  for i = 0; i < n; i = i + 1 {
+    let f = fractions[i]
+    if f == f && f > 0.0 && f < 1.0e300 {
+      pos_idx.push(i)
+      pos_f.push(f)
+    }
+  }
+  let k = pos_idx.length()
+  let out : Array[ShareChartSlice] = []
+  if k == 0 {
+    return out
+  }
+  if k == 1 {
+    let ps = headless_core::pie([1.0], start=0.0, end=a_share_chart_tau, pad=0.0)
+    if ps.length() == 1 {
+      let idx = pos_idx[0]
+      out.push(ShareChartSlice::{ index: idx, key: keys[idx], start: ps[0].start, end: ps[0].end, pad: 0.0, positive: true })
+    }
+    return out
+  }
+  let max_pad = a_share_chart_tau / (k.to_double() * 2.0)
+  let pad = if mobile_tokens::share_chart_ring_pad < max_pad { mobile_tokens::share_chart_ring_pad } else { max_pad }
+  let avail = a_share_chart_tau - pad * k.to_double()
+  let weights = a_share_chart_distribute(pos_f, avail, mobile_tokens::share_chart_ring_min_sweep)
+  let ps = headless_core::pie(weights, start=0.0, end=a_share_chart_tau, pad=pad)
+  for j = 0; j < k && j < ps.length(); j = j + 1 {
+    let idx = pos_idx[j]
+    out.push(ShareChartSlice::{ index: idx, key: keys[idx], start: ps[j].start, end: ps[j].end, pad: ps[j].pad, positive: true })
+  }
+  out
+}
+
+///| Compute the horizontal segmented bar spans for `fractions` and `keys` across `width` via `headless_core::stack`
+///| (`StackOffset::Expand`). Zero-value items are omitted; a single positive item takes the full width with zero gap;
+///| tiny `<1%` positive items keep at least `share_chart_bar_min_w` points.
+fn share_chart_bar_segments(fractions : Array[Double], keys : Array[String], width : Double) -> Array[ShareChartSegment] {
+  let n = if fractions.length() < keys.length() { fractions.length() } else { keys.length() }
+  let out : Array[ShareChartSegment] = []
+  if !(width > 0.0) || n == 0 {
+    return out
+  }
+  let pos_idx : Array[Int] = []
+  let series : Array[Array[Double]] = []
+  for i = 0; i < n; i = i + 1 {
+    let f = fractions[i]
+    if f == f && f > 0.0 && f < 1.0e300 {
+      pos_idx.push(i)
+      series.push([f])
+    }
+  }
+  let k = pos_idx.length()
+  if k == 0 {
+    return out
+  }
+  if k == 1 {
+    let idx = pos_idx[0]
+    out.push(ShareChartSegment::{ index: idx, key: keys[idx], x: 0.0, w: width, positive: true })
+    return out
+  }
+  let stacked = headless_core::stack(series, offset=headless_core::StackOffset::Expand, order=headless_core::StackOrder::None)
+  let norm : Array[Double] = []
+  for j = 0; j < k; j = j + 1 {
+    let span = stacked.hi[j][0] - stacked.lo[j][0]
+    norm.push(if span > 0.0 { span } else { 0.0 })
+  }
+  let gaps = (k - 1).to_double()
+  let max_gap = width / (gaps * 2.0)
+  let gap = if mobile_tokens::share_chart_bar_gap < max_gap { mobile_tokens::share_chart_bar_gap } else { max_gap }
+  let avail = width - gap * gaps
+  let widths = a_share_chart_distribute(norm, avail, mobile_tokens::share_chart_bar_min_w)
+  let mut cursor = 0.0
+  for j = 0; j < k; j = j + 1 {
+    let idx = pos_idx[j]
+    let seg_w = widths[j]
+    out.push(ShareChartSegment::{ index: idx, key: keys[idx], x: cursor, w: seg_w, positive: true })
+    cursor = cursor + seg_w + gap
+  }
+  out
+}
+
+///| Choose the largest HIG text style (`Title2` down to `Caption1`, never under `12pt`) whose measured width and height
+///| fit comfortably inside a donut ring of inner radius `inner_r` at Dynamic Type `scale`, leaving at least
+///| `share_chart_ring_inset` clearance from the inner edge.
+fn share_chart_center_style(value : String, has_subtitle : Bool, inner_r : Double, scale : Double) -> mobile_tokens::TextStyle {
+  let k = if scale > 0.5 { scale } else { 1.0 }
+  let clear_r = inner_r - mobile_tokens::share_chart_ring_inset
+  let safe_w = if clear_r > 12.0 { clear_r * 2.0 * 0.86 } else { 24.0 }
+  let safe_h = if clear_r > 12.0 { clear_r * 2.0 * 0.86 } else { 24.0 }
+  let sub_h = if has_subtitle { mobile_tokens::TextStyle::Caption1.line() * k + 2.0 } else { 0.0 }
+  let styles : Array[mobile_tokens::TextStyle] = [
+    mobile_tokens::TextStyle::Title2,
+    mobile_tokens::TextStyle::Title3,
+    mobile_tokens::TextStyle::Headline,
+    mobile_tokens::TextStyle::Subheadline,
+    mobile_tokens::TextStyle::Footnote,
+    mobile_tokens::TextStyle::Caption1,
+  ]
+  for st in styles {
+    let raw = ui::measure_text_width(value, st.size() * k, weight=600).ceil()
+    let tw = if raw > 0.0 { raw } else { (value.length().to_double() * st.size() * k * 0.62).ceil() }
+    let th = st.line() * k + sub_h
+    // (leave 8pt horizontal margin so CoreText on Metal never clips past Tester's narrower measure)
+    if tw + 8.0 <= safe_w && th <= safe_h {
+      return st
+    }
+  }
+  mobile_tokens::TextStyle::Caption1
+}
+
+///| Interpolate slice emphasis (`0` unselected dim, `1` normal/selected) and radial lift (`0 … 1`) between `prev` and
+///| `curr` selections at progress `t`.
+fn a_share_chart_mix(key : String, prev : Option[String], curr : Option[String], t : Double) -> (Double, Double) {
+  let a0 = match prev {
+    None => 1.0
+    Some(p) => if p == key { 1.0 } else { mobile_tokens::share_chart_dim_alpha }
+  }
+  let a1 = match curr {
+    None => 1.0
+    Some(c) => if c == key { 1.0 } else { mobile_tokens::share_chart_dim_alpha }
+  }
+  let l0 = match prev {
+    Some(p) => if p == key { 1.0 } else { 0.0 }
+    None => 0.0
+  }
+  let l1 = match curr {
+    Some(c) => if c == key { 1.0 } else { 0.0 }
+    None => 0.0
+  }
+  (a0 + (a1 - a0) * t, l0 + (l1 - l0) * t)
+}
+
+///| Build a selection-transition `NodeWay` that springs `0 → 1` on `m_choose` whenever `selected` changes (instant
+///| under Reduce Motion, zero idle frames at rest).
+fn a_share_chart_sel_way(v : view::View, selected : () -> Option[String], reach : Double) -> (signals::Ref[Option[String]], motion::NodeWay) {
+  let init = signals::untracked(selected)
+  let prev : signals::Ref[Option[String]] = signals::ref_new(init)
+  let last : signals::Ref[Option[String]] = signals::ref_new(init)
+  let way = motion::NodeWay::new(1.0)
+  v.reacts(selected, fn(now : Option[String]) -> Unit {
+    if now != last.v {
+      prev.v = last.v
+      last.v = now
+      if signals::untracked(ui::reduced_motion) {
+        way.put(1.0)
+      } else {
+        way.put(0.0)
+        mobile_tokens::go_way(way, v, 1.0, mobile_tokens::m_choose, reach~, tint=1.0 - mobile_tokens::share_chart_dim_alpha)
+      }
+    }
+  }, at_start=false)
+  (prev, way)
+}
+
+///| Render the ring graphic + centered text inside `ring_box` (shared between interactive and non-interactive modes).
+#render_thread
+fn a_share_chart_ring_inner(
+  ring_box : view::View,
+  slices : () -> Array[ShareChartSlice],
+  selected : () -> Option[String],
+  center_value : () -> String,
+  center_label : () -> String,
+) -> Unit {
+  let d = mobile_tokens::share_chart_ring_d
+  let stroke_w = mobile_tokens::share_chart_ring_w
+  let lift = mobile_tokens::share_chart_ring_lift
+  let box_d = d + lift * 2.0
+  let c = box_d / 2.0
+  let r1 = d / 2.0
+  let r0 = r1 - stroke_w
+  let safe_w = (r0 - mobile_tokens::share_chart_ring_inset) * 2.0 * 0.86
+  let _ = ring_box.fixed(box_d, box_d).shrink(view::Live::Is(0.0)).center()
+  let (prev, way) = a_share_chart_sel_way(ring_box, selected, lift)
+  let frame = headless_core::PolarFrame::new(c, c)
+  let _ = ring_box.box(fn(canvas : view::View) -> Unit {
+    let _ = canvas
+    .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+    .points(view::Live::Is(false))
+    .shapes(view::Live::By(fn() {
+      let th = mobile_tokens::theme(canvas)
+      let sl = slices()
+      let out : Array[paint::Shape] = []
+      if sl.length() == 0 {
+        let track = headless_core::ring_piece(frame, r0, r1, 0.0, a_share_chart_tau)
+        out.push(paint::shape_of([track], fill=th.track))
+        return out
+      }
+      let curr = selected()
+      let t = way.shown(canvas)
+      let multi = sl.length() > 1
+      let corner = if multi { mobile_tokens::share_chart_ring_corner } else { 0.0 }
+      for s in sl {
+        let (alpha, lift_k) = a_share_chart_mix(s.key, prev.v, curr, t)
+        let half_p = s.pad / 2.0
+        let a0 = s.start + half_p
+        let a1 = s.end - half_p
+        if a1 > a0 {
+          let dr = lift * lift_k
+          let piece = headless_core::ring_piece(frame, r0 + dr * 0.35, r1 + dr, a0, a1, corner~)
+          let base = mobile_tokens::share_chart_color(th, s.index)
+          let col = if alpha < 0.999 { mobile_tokens::with_alpha(base, alpha) } else { base }
+          out.push(paint::shape_of([piece], fill=col))
+        }
+      }
+      out
+    }))
+  })
+  // Center metric + subtitle: strictly clamped inside the inner hole, points(false) so taps hit the ring
+  let _ = ring_box.box(fn(mid : view::View) -> Unit {
+    let _ = mid
+    .max_width(view::Live::Is(Some(safe_w)))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .points(view::Live::Is(false))
+    mid.pick(fn() {
+      let v = center_value()
+      let has_sub = center_label() != ""
+      share_chart_center_style(v, has_sub, r0, mobile_tokens::type_scale())
+    }, fn(slot : view::View, st : mobile_tokens::TextStyle) -> Unit {
+      let _ = Label(slot, text=center_value, style=st, weight=600, ink=.Primary, tabular=true, lines=Lines::One)
+    }, at_once=true, contents=true)
+    mid.show(fn() { center_label() != "" }, fn(sub : view::View) -> Unit {
+      let _ = Label(sub, text=center_label, style=.Caption1, ink=.Secondary, tabular=true, lines=Lines::One)
+    }, at_once=true, contents=true)
+  })
+}
+
+///| Donut ring atom: draws slices from the memoized `slices` via `headless_core::PolarFrame` + `ring_piece`.
+///| Always exposed as non-focusable `Role::Text` (all keyboard/a11y navigation goes through the legend `Role::Tab`
+///| rows). Direct pointer taps hit-test via `headless_core::hit_polar_slice_in` using a fresh pointer-down point
+///| captured on `pressed()` and consumed once on `on_press`, never reusing stale coordinates on non-pointer activation.
+#render_thread
+fn a_share_chart_ring(
+  parent : view::View,
+  slices~ : () -> Array[ShareChartSlice],
+  selected~ : () -> Option[String],
+  interactive~ : () -> Bool,
+  on_toggle~ : (String) -> Unit,
+  center_value~ : () -> String,
+  center_label~ : () -> String,
+  chart_label~ : () -> String,
+) -> view::View {
+  let d = mobile_tokens::share_chart_ring_d
+  let stroke_w = mobile_tokens::share_chart_ring_w
+  let lift = mobile_tokens::share_chart_ring_lift
+  let box_d = d + lift * 2.0
+  let c = box_d / 2.0
+  let r1 = d / 2.0
+  let r0 = r1 - stroke_w
+  parent.box(fn(ring_box : view::View) -> Unit {
+    let ptr_down : signals::Ref[Option[(Double, Double)]] = signals::ref_new(None)
+    let _ = ring_box
+    .presses(view::Live::By(interactive))
+    .focusable(view::Live::Is(false))
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Text, label=chart_label())) }))
+    .on_press(fn() {
+      if !signals::untracked(interactive) {
+        ptr_down.v = None
+        return
+      }
+      guard ptr_down.v is Some((wx, wy)) else { return }
+      ptr_down.v = None
+      let sl = signals::untracked(slices)
+      if sl.length() == 0 {
+        return
+      }
+      let (rx, ry, _, _) = ring_box.rect()
+      let lx = wx - rx
+      let ly = wy - ry
+      let starts : Array[Double] = []
+      let ends : Array[Double] = []
+      for s in sl {
+        starts.push(s.start)
+        ends.push(s.end)
+      }
+      let frame = headless_core::PolarFrame::new(c, c)
+      match headless_core::hit_polar_slice_in(frame, r0 - 4.0, r1 + lift + 4.0, starts, ends, lx, ly) {
+        Some(hit_i) => {
+          if hit_i >= 0 && hit_i < sl.length() {
+            mobile_tokens::haptic_select()
+            on_toggle(sl[hit_i].key)
+          }
+        }
+        None => ()
+      }
+    })
+    ring_box.reacts(fn() { ring_box.pressed() }, fn(down : Bool) -> Unit {
+      if down && signals::untracked(interactive) {
+        ptr_down.v = Some(signals::untracked(fn() { ring_box.window_down_point() }))
+      }
+    }, at_start=false)
+    a_share_chart_ring_inner(ring_box, slices, selected, center_value, center_label)
+  })
+}
+
+///| Render the horizontal segmented bar inside `bar_box` using an owned `View::memo_by` so `headless_core::stack`
+///| runs only when `fractions`, `keys` or `room.width()` change (never per animation frame), and shares that exact
+///| memoized segment array with hit-testing via `segs_out`.
+#render_thread
+fn a_share_chart_bar_inner(
+  bar_box : view::View,
+  fractions : () -> Array[Double],
+  keys : () -> Array[String],
+  indices : () -> Array[Int],
+  selected : () -> Option[String],
+  segs_out : signals::Ref[() -> Array[ShareChartSegment]],
+) -> Unit {
+  let bar_h = mobile_tokens::share_chart_bar_h
+  let hit_h = hit_of(bar_box)
+  let bar_y = (hit_h - bar_h) / 2.0
+  let _ = bar_box.fills_across(view::Live::Is(true)).height(view::Live::Is(Some(hit_h))).shrink(view::Live::Is(0.0))
+  let (prev, way) = a_share_chart_sel_way(bar_box, selected, 0.0)
+  let _ = bar_box.by_room(fn(slot : view::View, room : view::Room) -> Unit {
+    let _ = slot.fill().points(view::Live::Is(false))
+    let segs_memo = slot.memo_by(fn() { share_chart_bar_segments(fractions(), keys(), room.width()) }, fn(a : Array[ShareChartSegment], b : Array[ShareChartSegment]) -> Bool {
+      a == b
+    })
+    segs_out.v = segs_memo
+    let _ = slot.box(fn(canvas : view::View) -> Unit {
+      let _ = canvas
+      .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+      .points(view::Live::Is(false))
+      .shapes(view::Live::By(fn() {
+        let th = mobile_tokens::theme(canvas)
+        let w = room.width()
+        let out : Array[paint::Shape] = []
+        if !(w > 0.0) {
+          return out
+        }
+        let segs = segs_memo()
+        if segs.length() == 0 {
+          let pen = paint::Pen::new()
+          pen.round_rect(0.0, bar_y, w, bar_h, mobile_tokens::share_chart_bar_r)
+          pen.fill(th.track)
+          return pen.shapes()
+        }
+        let idxs = indices()
+        let curr = selected()
+        let t = way.shown(canvas)
+        let multi = segs.length() > 1
+        let r = if multi { mobile_tokens::share_chart_bar_inner_r } else { mobile_tokens::share_chart_bar_r }
+        let pen = paint::Pen::new()
+        for seg in segs {
+          let color_idx = if seg.index >= 0 && seg.index < idxs.length() { idxs[seg.index] } else { seg.index }
+          let (alpha, _) = a_share_chart_mix(seg.key, prev.v, curr, t)
+          let base = mobile_tokens::share_chart_color(th, color_idx)
+          let col = if alpha < 0.999 { mobile_tokens::with_alpha(base, alpha) } else { base }
+          let eff_r = if seg.w / 2.0 < r { seg.w / 2.0 } else { r }
+          pen.begin()
+          pen.round_rect(seg.x, bar_y, seg.w, bar_h, eff_r)
+          pen.fill(col)
+        }
+        pen.shapes()
+      }))
+    })
+  }).fill()
+}
+
+///| Horizontal segmented bar atom: memoizes `share_chart_bar_segments` per `(data, width)`. Always exposed as
+///| non-focusable `Role::Text`; direct pointer taps consume a fresh pointer-down point captured on `pressed()`.
+#render_thread
+fn a_share_chart_bar(
+  parent : view::View,
+  fractions~ : () -> Array[Double],
+  keys~ : () -> Array[String],
+  indices~ : () -> Array[Int],
+  selected~ : () -> Option[String],
+  interactive~ : () -> Bool,
+  on_toggle~ : (String) -> Unit,
+  chart_label~ : () -> String,
+) -> view::View {
+  parent.box(fn(bar_box : view::View) -> Unit {
+    let segs_ref : signals::Ref[() -> Array[ShareChartSegment]] = signals::ref_new(fn() { [] })
+    let ptr_down : signals::Ref[Option[(Double, Double)]] = signals::ref_new(None)
+    let _ = bar_box
+    .presses(view::Live::By(interactive))
+    .focusable(view::Live::Is(false))
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Text, label=chart_label())) }))
+    .on_press(fn() {
+      if !signals::untracked(interactive) {
+        ptr_down.v = None
+        return
+      }
+      guard ptr_down.v is Some((wx, _)) else { return }
+      ptr_down.v = None
+      let segs = signals::untracked(segs_ref.v)
+      if segs.length() == 0 {
+        return
+      }
+      let (rx, _, _, _) = bar_box.rect()
+      let lx = wx - rx
+      for seg in segs {
+        if lx >= seg.x - 2.0 && lx <= seg.x + seg.w + 2.0 {
+          mobile_tokens::haptic_select()
+          on_toggle(seg.key)
+          return
+        }
+      }
+    })
+    bar_box.reacts(fn() { bar_box.pressed() }, fn(down : Bool) -> Unit {
+      if down && signals::untracked(interactive) {
+        ptr_down.v = Some(signals::untracked(fn() { bar_box.window_down_point() }))
+      }
+    }, at_start=false)
+    a_share_chart_bar_inner(bar_box, fractions, keys, indices, selected, segs_ref)
+  })
+}
+
+///| Legend color swatch atom: rounded square for donut, circular dot for segmented bar, dimming when unselected.
+#render_thread
+fn a_share_chart_swatch(parent : view::View, color_index~ : () -> Int, dimmed~ : () -> Bool, round~ : () -> Bool) -> view::View {
+  let d = mobile_tokens::share_chart_swatch_d
+  parent.box(fn(s : view::View) -> Unit {
+    let _ = s
+    .fixed(d, d)
+    .shrink(view::Live::Is(0.0))
+    .points(view::Live::Is(false))
+    .radius(view::Live::By(fn() { if round() { d / 2.0 } else { mobile_tokens::share_chart_swatch_r } }))
+    .ground(view::Live::By(fn() {
+      let th = mobile_tokens::theme(s)
+      let base = mobile_tokens::share_chart_color(th, color_index())
+      if dimmed() { mobile_tokens::with_alpha(base, mobile_tokens::share_chart_dim_alpha) } else { base }
+    }))
+  })
+}
+
+///| Legend row highlight background atom: paints a subtle `pill` highlight behind the selected legend row.
+fn a_share_chart_legend_surface(v : view::View, chosen~ : () -> Bool) -> view::View {
+  v
+  .radius(view::Live::Is(mobile_tokens::r_s))
+  .ground(view::Live::By(fn() {
+    if chosen() { mobile_tokens::theme(v).pill } else { 0L }
+  }))
+}
