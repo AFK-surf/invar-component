@@ -320,13 +320,14 @@ pub fn Sheet(
         }
         tell_presence(1.0)
       }
-      // (down on a spring from where it is drawn, as fast as it goes or at `speed`; closed once out of sight)
+      // (down on a spring from where it is drawn, as fast as it goes or at `speed` (caught on its way up, it turns as a
+      // spring turns: marked, for the steady-sizes check); closed once out of sight)
       let close = fn(speed : Option[Double]) {
         if pending.v is Some(_) {
           return
         }
         tell_presence(0.0)
-        mobile_tokens::go_way(pos, s, out_of_sight(), sheet_present, reach=1.0, tint=0.0, velocity?=speed)
+        mobile_tokens::go_way(pos, s, out_of_sight(), sheet_present, reach=1.0, tint=0.0, velocity?=speed, marks_turn=true)
         let out = sheet_gone_at(pos, s.cause_at(), room.v.0)
         gone.set(Some(out))
         pending.v = Some(s.at_moment(out, fn() {
@@ -339,7 +340,10 @@ pub fn Sheet(
           }
         }))
       }
-      // (to detent `i` on `spec`, its top going `speed` and its height `grows` points a second, else as fast as each goes)
+      // (to detent `i` on `spec`, its top going `speed` and its height `grows` points a second, else as fast as each goes.
+      // Its foot is where its top and height put it: set out as fast up as its top goes (`grows` = -`speed`), on one
+      // spring with it, its foot goes on as it was, never over the window's foot on the way (a top let go or caught
+      // under its lowest detent: its foot as far under the window's as its top is under that detent, nearing it as one)
       let go_to = fn(i : Int, spec : motion::Spec, speed : Option[Double], grows : Option[Double]) {
         cancel_close()
         rest_at.v = i
@@ -351,7 +355,7 @@ pub fn Sheet(
           laid_h.set(peak_h)
         }
         // (ways in points, a point a unit; the scrim turns by far less than a level a point)
-        mobile_tokens::go_way(pos, s, top, spec, reach=1.0, tint=0.0, velocity?=speed)
+        mobile_tokens::go_way(pos, s, top, spec, reach=1.0, tint=0.0, velocity?=speed, marks_turn=true)
         mobile_tokens::go_way(size, s, dest_h, spec, reach=1.0, tint=0.0, velocity?=grows)
         if !holding.v && !size.goes_at(s.cause_at()) && signals::untracked(fn() { laid_h.get() }) != dest_h {
           laid_h.set(dest_h)
@@ -389,12 +393,31 @@ pub fn Sheet(
           }
         })
       }
-      // (the window laid out anew: at its detent there at once, or out of sight while closed)
+      // (the window laid out anew (the keyboard coming or going, the phone turned): its foot on the window's new foot
+      // at once. At rest, at its detent there at once (a host that moves the window on with its keyboard moves it so);
+      // on its way, on from where its top is drawn, as fast, to its detent there; held, still under the finger; on its
+      // way out, on out of the new window's sight, closed once out of it; closed, out of sight)
       s.reacts(fn() { (s.window_h(), mobile_tokens::safe_top(s)) }, at_start=false, fn(r : (Double, Double)) {
         room.v = r
+        let now = s.cause_at()
         if !signals::untracked(up) {
           pos.put(out_of_sight())
-        } else if pending.v is None {
+        } else if pending.v is Some(stop) {
+          pending.v = None
+          stop()
+          close(None)
+        } else if holding.v {
+          let h = height_at(signals::untracked(fn() { pos.target() }))
+          size.put(h)
+          if h > signals::untracked(fn() { laid_h.get() }) {
+            laid_h.set(h)
+          }
+        } else if !signals::untracked(ui::reduced_motion) && (pos.goes_at(now) || size.goes_at(now)) {
+          let top = pos.value_at(now)
+          let speed = pos.speed_at(now)
+          size.put(height_at(top))
+          go_to(rest_at.v, sheet_present, None, Some(-speed))
+        } else {
           let h = height_at(tops()[rest_at.v])
           pos.put(tops()[rest_at.v])
           size.put(h)
@@ -425,7 +448,7 @@ pub fn Sheet(
       // (the system's Back and presses its own only while it is up and not on its way down (its presence `1`): from the
       // moment it starts down, what is under it takes them)
       let _ = base_overlay_modal(s, fn() { up() && host.presence.get() > 0.0 }, on_dismiss=fn() { close(None) })
-      let pull = sheet_pull(pos, size, highest, fn() { room.v.0 }, fn() { height_at(lowest()) }, fn() {
+      let pull = sheet_pull(pos, size, highest, fn() { room.v.0 }, foot, fn() { height_at(lowest()) }, fn() {
         holding.v = true
         cancel_close()
       }, fn(h : Double) {
@@ -438,7 +461,7 @@ pub fn Sheet(
         holding.v = false
         fitted.v = fit_told.v
         match sheet_settle(tops(), top, speed, room.v.0) {
-          Some(i) => go_to(i, sheet_snap, Some(speed), Some(if top < lowest() { -speed } else { 0.0 }))
+          Some(i) => go_to(i, sheet_snap, Some(speed), Some(-speed))
           None => close(Some(speed))
         }
       })
@@ -680,14 +703,15 @@ fn sheet_build_quiet(layer : view::View, kept : signals::Signal[Bool], held : si
 }
 
 ///| A finger moving the sheet: taken from where it is drawn that moment (one caught mid-spring included), its top then
-///| following the finger (`sheet_held_top`) and its height growing as its top goes over where it was, never under
-///| `least` (its height at its lowest detent); let go, `settle` is told where its top is and how fast it goes down
-///| (points a second).
+///| following the finger (`sheet_held_top`) and its height reaching from there to `foot` (the card's foot, on the
+///| window's: kept as the window changes under the finger), never under `least` (its height at its lowest detent); let
+///| go, `settle` is told where its top is and how fast it goes down (points a second).
 fn sheet_pull(
   pos : motion::NodeWay,
   size : motion::NodeWay,
   highest : () -> Double,
   wh : () -> Double,
+  foot : () -> Double,
   least : () -> Double,
   take : () -> Unit,
   grow : (Double) -> Unit,
@@ -695,11 +719,10 @@ fn sheet_pull(
 ) -> (view::Drag) -> Unit {
   let from_y : signals::Ref[Double] = ui::ref_new(0.0)
   let from_top : signals::Ref[Double] = ui::ref_new(0.0)
-  let from_h : signals::Ref[Double] = ui::ref_new(0.0)
   let held : signals::Ref[Bool] = ui::ref_new(false)
   let top_now = fn(d : view::Drag) { sheet_held_top(from_top.v + d.wy - from_y.v, highest(), wh()) }
   let hold = fn(top : Double) {
-    let h = from_h.v + from_top.v - top
+    let h = foot() - top
     let low = least()
     let target_h = if h > low { h } else { low }
     grow(target_h)
@@ -713,9 +736,8 @@ fn sheet_pull(
         held.v = true
         from_y.v = d.wy
         from_top.v = pos.value_at(d.at)
-        from_h.v = size.value_at(d.at)
         pos.put(from_top.v)
-        size.put(from_h.v)
+        size.put(size.value_at(d.at))
       }
       view::DragIs::Moved if held.v => hold(top_now(d))
       view::DragIs::Up if held.v => {
