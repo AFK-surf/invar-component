@@ -1,0 +1,235 @@
+///| The popover (Apple HIG Presentation › Popovers): a little content in a card standing off what opened it, an arrow
+///| on the card's near edge pointing at that control's middle. Under the control where there is the room, else over
+///| it (the arrow turning with it); lined up on the control's middle, moved along to keep `popover_gap` clear of the
+///| window's edges, the arrow staying on the control as the card moves (never on a corner's curve). The card is the
+///| menu's surface, `popover_w` wide at most, `popover_r` round, its content `popover_pad` in.
+///|
+///| It grows out of the control as a menu does (from `menu_from_scale` on `m_menu`, fading in over `menu_blink_ms`) and
+///| fades out as one over `m_menu_fade_out` as it shrinks back; laid out once at its size, only scaled on its way. A
+///| press anywhere outside it, the system's Back or `Escape` closes it, the press reaching nothing under it. With
+///| motion reduced it is not scaled: it fades in and out in place.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| A screen's popover: what opened it, what it shows, whether it is up.
+pub struct PopoverHost {
+  open : signals::Signal[Bool]
+  from : signals::Ref[Option[view::View]]
+  label : signals::Ref[String]
+  width : signals::Ref[Double]
+  body : signals::Ref[(view::View) -> Unit]
+  closing : signals::Ref[Option[() -> Unit]]
+  // (how many times it was shown: shown again on its way out, it is made anew)
+  shown : signals::Signal[Int]
+}
+
+///|
+pub fn PopoverHost::new() -> PopoverHost {
+  PopoverHost::{
+    open: signals::signal(false),
+    from: ui::ref_new(None),
+    label: ui::ref_new(""),
+    width: ui::ref_new(mobile_tokens::popover_w),
+    body: ui::ref_new(fn(_v) { () }),
+    closing: ui::ref_new(None),
+    shown: signals::signal(0),
+  }
+}
+
+///| Show what `content` puts in the card (called `label` to a screen reader), out of `from`, `width` wide at most.
+pub fn PopoverHost::show(self : PopoverHost, from~ : view::View, label~ : String, width~ : Double = mobile_tokens::popover_w, content~ : (view::View) -> Unit) -> Unit {
+  self.from.v = Some(from)
+  self.label.v = label
+  self.width.v = width
+  self.body.v = content
+  view::transition(fn() {
+    self.open.set(true)
+    self.shown.set(self.shown.untracked() + 1)
+  })
+}
+
+///| Close it (back into what opened it as it fades).
+pub fn PopoverHost::close(self : PopoverHost) -> Unit {
+  match self.closing.v {
+    Some(f) => f()
+    None => self.open.set(false)
+  }
+}
+
+///| Whether it is up (followed): on its way out too.
+pub fn PopoverHost::is_open(self : PopoverHost) -> Bool {
+  self.open.get()
+}
+
+///| Where along a card `w` wide (as laid out) and `radius` round the arrow's middle stands for a control whose middle
+///| is `at` (in the card's own terms): there, kept off the corners' curves.
+pub fn popover_arrow_at(at : Double, w : Double, radius : Double) -> Double {
+  let least = radius + mobile_tokens::popover_arrow_w / 2.0
+  let most = w - least
+  if most < least {
+    w / 2.0
+  } else if at < least {
+    least
+  } else if at > most {
+    most
+  } else {
+    at
+  }
+}
+
+///| The layer the popover of `host` is drawn in: put it over everything it may open over.
+#render_thread
+pub fn Popover(parent : view::View, host~ : PopoverHost) -> view::View {
+  parent.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    layer.show(fn() { host.open.get() }, fn(o : view::View) -> Unit {
+      let _ = o.over(view::Live::Is(true))
+      o.switch_by(fn() { host.shown.get() }, fn(m : view::View, _mine : Int) -> Unit { popover_up(m, host) })
+    })
+  })
+}
+
+///| The popover of `host` built in `m`.
+fn popover_up(m : view::View, host : PopoverHost) -> Unit {
+  let most = signals::untracked(fn() { m.window_w() }) - 2.0 * mobile_tokens::popover_gap
+  let card_w = if most > 0.0 && most < host.width.v { most } else { host.width.v }
+  let body = host.body.v
+  let close = popover_layer(m, card_w, fn() { host.open.set(false) }, fn(fade : PopoverFade) {
+    popover_anchored(m, host.from.v, host.label.v, card_w, view::Side::Bottom, mobile_tokens::popover_r, fade, fn(card) {
+      let _ = card.padding(view::Live::Is((mobile_tokens::popover_pad, mobile_tokens::popover_pad, mobile_tokens::popover_pad, mobile_tokens::popover_pad)))
+      body(card)
+    })
+  })
+  host.closing.v = Some(close)
+}
+
+///| How an anchored card comes and goes: `k` its growth (`0` at `menu_from_scale`, `1` its size; `1` at once with
+///| motion reduced, `faded`), `shown` how opaque it is.
+struct PopoverFade {
+  faded : Bool
+  k : motion::NodeWay
+  shown : motion::NodeWay
+}
+
+///| The layer of a card anchored to a control (a popover, an edit menu) built in `m`, `card_w` wide (what its way of
+///| growing lands by): it grows in and fades in as `card` builds it (given how it comes and goes), modal from then; a
+///| press anywhere outside it, the system's Back or `Escape` close it, back into the control as it fades, `closed`
+///| told once it is out of sight. Gives what closes it (once; again, nothing).
+fn popover_layer(m : view::View, card_w : Double, closed : () -> Unit, card : (PopoverFade) -> Unit) -> () -> Unit {
+  let faded = signals::untracked(ui::reduced_motion)
+  let fade = PopoverFade::{ faded, k: motion::NodeWay::new(if faded { 1.0 } else { 0.0 }), shown: motion::NodeWay::new(0.0) }
+  // (its scale's way lands as its far corner comes within half a device pixel: its width's share of the way)
+  let reach = (1.0 - mobile_tokens::menu_from_scale) * card_w
+  if !faded {
+    mobile_tokens::go_way(fade.k, m, 1.0, mobile_tokens::m_menu, reach~, tint=0.0)
+  }
+  mobile_tokens::go_way(fade.shown, m, 1.0, motion::tween(mobile_tokens::menu_blink_ms, ease=.Out), tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+  let closing = signals::signal(false)
+  let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  let close = fn() {
+    if pending.v is Some(_) {
+      return
+    }
+    closing.set(true)
+    if !faded {
+      mobile_tokens::go_way(fade.k, m, 0.0, mobile_tokens::m_menu, reach~, tint=0.0)
+    }
+    let out = if faded { mobile_tokens::m_fade_out } else { mobile_tokens::m_menu_fade_out }
+    mobile_tokens::go_way(fade.shown, m, 0.0, out, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+    pending.v = Some(m.at_moment(fade.shown.end(), fn() {
+      pending.v = None
+      closed()
+    }))
+  }
+  let _ = m.owns(fn() {
+    match pending.v {
+      Some(stop) => stop()
+      None => ()
+    }
+    fade.k.stop()
+    fade.shown.stop()
+  })
+  let _ = base_overlay_modal(m.over(view::Live::Is(true)).takes_back(close), fn() { !closing.get() }, on_dismiss=close)
+  // (a press anywhere outside the card closes it and reaches nothing under it)
+  let _ = m.box(fn(catch : view::View) -> Unit {
+    let _ = catch
+    .over(view::Live::Is(true))
+    .says(view::Live::Is(Some(view::said(view::Role::Button, label="Dismiss"))))
+    .on_press(close)
+  })
+  card(fade)
+  close
+}
+
+///| A card `card_w` wide in `m` beside control `from` (on `side`, over or under it; the other where it has not the
+///| room), lined up on its middle and moved along to keep `popover_gap` clear of the window's sides, `radius` round,
+///| an arrow on its near edge pointing at the control's middle (kept off the corners' curves). It grows out of the
+///| arrow's tip and fades as `fade` says; `body` puts what it holds in it. Said as `label`.
+fn popover_anchored(
+  m : view::View,
+  from : Option[view::View],
+  label : String,
+  card_w : Double,
+  side : view::Side,
+  radius : Double,
+  fade : PopoverFade,
+  body : (view::View) -> Unit,
+) -> Unit {
+  // (the arrow between card and control: its tip `popover_gap` off the control, its base a point into the card)
+  let offset = mobile_tokens::popover_gap + mobile_tokens::popover_arrow_h - 1.0
+  // (where along the card the arrow stands: the control's middle, the card lined up on it and moved along to keep
+  // `popover_gap` clear of the window's sides (as `view::place_beside` moves it), the arrow kept off its corners)
+  let arrow_at = match from {
+    Some(a) => {
+      let (ax, _, aw, _) = a.placed_window_now()
+      let ww = signals::untracked(fn() { m.window_w() })
+      let mid = ax + aw / 2.0
+      let most_x = ww - mobile_tokens::popover_gap - card_w
+      let want = mid - card_w / 2.0
+      let x = if want > most_x { most_x } else { want }
+      let x = if x < mobile_tokens::popover_gap { mobile_tokens::popover_gap } else { x }
+      popover_arrow_at(mid - x, card_w, radius)
+    }
+    None => card_w / 2.0
+  }
+  // (whether it went under the control, as it is placed: told by where it is laid out, never by where it is drawn)
+  let below = signals::signal(side == view::Side::Bottom)
+  let _ = m.box(fn(pop : view::View) -> Unit {
+    let _ = pop.float_beside(from, side~, along=view::Along::Middle, offset~, padding=mobile_tokens::popover_gap)
+    let _ = pop.width(view::Live::Is(Some(card_w))).says(view::Live::Is(Some(view::said(view::Role::Dialog, label~))))
+    match from {
+      Some(a) => {
+        let stop = pop.on_layout(fn(_x : Double, y : Double, _w : Double, h : Double) {
+          let (_, ay, _, ah) = a.rect()
+          let under = y + h / 2.0 > ay + ah / 2.0
+          if under != below.untracked() {
+            below.set(under)
+          }
+        })
+        let _ = pop.owns(stop)
+      }
+      None => ()
+    }
+    // (grown out of the arrow's tip: made again, once, where it turns out to go on the other side of the control)
+    pop.switch_by(fn() { below.get() }, fn(card_box : view::View, under : Bool) -> Unit {
+      let _ = card_box
+      .scale(view::Live::By(fn() {
+        if fade.faded { 1.0 } else { mobile_tokens::menu_from_scale + (1.0 - mobile_tokens::menu_from_scale) * fade.k.shown(card_box) }
+      }), about=view::Pivot::At(arrow_at / card_w, if under { 0.0 } else { 1.0 }))
+      // (card, arrow and content one compositing group, fading as one)
+      .group_alpha(view::Live::By(fn() { fade.shown.shown(card_box) }))
+      let _ = Surface(card_box, kind=SurfaceKind::Menu, radius=SurfaceRadius::R(radius), clips=true, children=body)
+      // (the arrow over the card's near edge, its base a point into the card so no seam shows between them)
+      let _ = card_box.box(fn(arr : view::View) -> Unit {
+        let tuck = 1.0 - mobile_tokens::popover_arrow_h
+        let left = arrow_at - mobile_tokens::popover_arrow_w / 2.0
+        let _ = arr.over(view::Live::Is(true), edges=if under { (Some(left), Some(tuck), None, None) } else { (Some(left), None, None, Some(tuck)) })
+        let _ = popover_arrow(arr, up=fn() { under }, fill=fn() { surface_fill(mobile_tokens::theme(arr), SurfaceKind::Menu) })
+      })
+    })
+  })
+}
