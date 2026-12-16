@@ -1,0 +1,230 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A page that scrolls down (a header `head` tall, the strip, room under it), in the given look and system.
+fn m_media_strip_motion_page(dark : Bool, android : Bool, items : () -> Array[MediaItem], pressed : signals::Signal[Int], head~ : Double = 200.0) -> (view::View) -> Unit {
+  fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = ScrollColumn(p, top=fn(v) { mobile_tokens::safe_top(v) }, foot=fn(v) { mobile_tokens::safe_bottom(v) }, children=fn(c) {
+        let _ = c.box(fn(s : view::View) -> Unit { let _ = s.height(view::Live::Is(Some(head))) })
+        let _ = MediaStrip(c, items~, label="Photos", on_press=fn(i) { pressed.set(i) })
+        let _ = c.box(fn(s : view::View) -> Unit { let _ = s.height(view::Live::Is(Some(1600.0))) })
+      })
+    })
+  }
+}
+
+///| Twenty photographs, landscape and portrait in turn.
+fn m_media_strip_motion_items() -> Array[MediaItem] {
+  let out : Array[MediaItem] = []
+  for i = 0; i < 20; i = i + 1 {
+    out.push(MediaItem::new("mo/\{i}.jpg", aspect=if i % 2 == 0 { 1.5 } else { 860.0 / 1290.0 }, label="Photo \{i}"))
+  }
+  out
+}
+
+///| Photograph `i` as drawn.
+fn m_media_strip_motion_face(t : ui::Tester, i : Int) -> view::Drawn {
+  for d in t.drawn() {
+    match d.image {
+      Some((s, _, _)) if s == "mo/\{i}.jpg" => return d
+      _ => ()
+    }
+  }
+  abort("photo \{i} not drawn")
+}
+
+///| How far the strip is scrolled, read off any photograph drawn (where it is drawn less where it lies along the strip).
+fn m_media_strip_motion_scrolled(t : ui::Tester) -> Double {
+  let starts = m_media_strip_starts(m_media_strip_motion_items(), mobile_tokens::strip_h)
+  for d in t.drawn() {
+    match d.image {
+      Some((s, _, _)) if s.starts_with("mo/") => {
+        let k = s.slice(3, s.length() - 4).to_int().unwrap_or(0)
+        return 20.0 + starts[k] - d.x
+      }
+      _ => ()
+    }
+  }
+  abort("nothing drawn")
+}
+
+///| How many nodes the tree laid out, bindings it ran, so far.
+fn m_media_strip_motion_work() -> (Int, Int) {
+  match ui::view_tree() {
+    Some(tree) => (tree.work_count(view::TreeCount::Laid), tree.work_count(view::TreeCount::BindingsRun))
+    None => (0, 0)
+  }
+}
+
+///| A finger from `(x0, y0)` by `(dx, dy)` over `frames` frames of `ms`, then lifted (`still`: held still first).
+fn m_media_strip_motion_drag(t : ui::Tester, x0 : Double, y0 : Double, dx : Double, dy : Double, frames~ : Int = 20, ms~ : Double = 16.0, still~ : Bool = false) -> Unit {
+  t.touch(0, x0, y0)
+  let _ = t.frame(ms~)
+  for k = 1; k <= frames; k = k + 1 {
+    let f = k.to_double() / frames.to_double()
+    t.touch(1, x0 + dx * f, y0 + dy * f)
+    let _ = t.frame(ms~)
+  }
+  if still {
+    let _ = t.frames(8, ms~)
+  }
+  t.touch(2, x0 + dx, y0 + dy)
+}
+
+test "m_media_strip motion: a photograph sinks the moment it is held; held and slid across, the strip takes it, the press called off and back at rest" {
+  for android in [false, true] {
+    let pressed = signals::signal(-1)
+    let t = ui::Tester::tree(m_media_strip_motion_page(false, android, m_media_strip_motion_items, pressed), w=393.0, h=852.0, platform=if android { 2 } else { 1 })
+    let _ = t.frames(2, ms=16.0)
+    let rest = m_media_strip_motion_face(t, 1)
+    let (x, y) = (rest.x + rest.w / 2.0, rest.y + rest.h / 2.0)
+    t.touch(0, x, y)
+    // (in what scrolls a press is shown a moment late, so a scroll flashes nothing: `View::press_shown`)
+    let _ = t.frames(14, ms=16.0)
+    let held = m_media_strip_motion_face(t, 1)
+    debug_assert(held.w < rest.w - 1.0, "android=\{android}: sunk while held: \{held.w} of \{rest.w}")
+    for k = 1; k <= 12; k = k + 1 {
+      t.touch(1, x - 8.0 * k.to_double(), y)
+      let _ = t.frame(ms=16.0)
+    }
+    t.touch(2, x - 96.0, y)
+    let _ = t.frames(90, ms=16.0)
+    let after = m_media_strip_motion_face(t, 1)
+    debug_assert(pressed.untracked() == -1, "android=\{android}: slid, nothing pressed")
+    debug_assert((after.w - rest.w).abs() < 0.05 && after.x < rest.x - 60.0, "android=\{android}: back at rest, the strip moved: \{after.x} from \{rest.x}")
+    mobile_audit::assert_idle_quiet(t, label="after the slide")
+    t.dispose()
+  }
+}
+
+test "m_media_strip motion: flung, a finger put down catches it in the frame it comes, and lifting presses nothing" {
+  let pressed = signals::signal(-1)
+  let t = ui::Tester::tree(m_media_strip_motion_page(false, false, m_media_strip_motion_items, pressed), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  let y = m_media_strip_motion_face(t, 0).y + 70.0
+  // (a quick flick: let go at its speed)
+  t.touch(0, 360.0, y)
+  let _ = t.frame(ms=8.0)
+  for k = 1; k <= 6; k = k + 1 {
+    t.touch(1, 360.0 - 40.0 * k.to_double(), y)
+    let _ = t.frame(ms=8.0)
+  }
+  t.touch(2, 120.0, y)
+  let _ = t.frames(4, ms=16.0)
+  let a = m_media_strip_motion_scrolled(t)
+  let _ = t.frame(ms=16.0)
+  let b = m_media_strip_motion_scrolled(t)
+  debug_assert(b > a + 2.0, "still gliding: \{a} -> \{b}")
+  t.touch(0, 200.0, y)
+  let _ = t.frame(ms=16.0)
+  let caught = m_media_strip_motion_scrolled(t)
+  let _ = t.frames(10, ms=16.0)
+  let held = m_media_strip_motion_scrolled(t)
+  // (caught in the frame the finger comes: at most that frame's own glide, then still under it)
+  debug_assert((held - caught).abs() < 0.5 && caught - b < (b - a) + 0.5, "caught where it was: \{b} -> \{caught} -> \{held}")
+  t.touch(2, 200.0, y)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(pressed.untracked() == -1, "catching it pressed nothing: \{pressed.untracked()}")
+  t.dispose()
+}
+
+test "m_media_strip motion: a drag mostly down scrolls the page, the strip still; one mostly across scrolls the strip, the page still" {
+  for android in [false, true] {
+    let pressed = signals::signal(-1)
+    let t = ui::Tester::tree(m_media_strip_motion_page(false, android, m_media_strip_motion_items, pressed), w=393.0, h=852.0, platform=if android { 2 } else { 1 })
+    let _ = t.frames(2, ms=16.0)
+    let f0 = m_media_strip_motion_face(t, 0)
+    m_media_strip_motion_drag(t, 200.0, f0.y + 70.0, 30.0, -160.0, still=true)
+    let _ = t.frames(60, ms=16.0)
+    let f1 = m_media_strip_motion_face(t, 0)
+    debug_assert((f1.x - f0.x).abs() < 0.5 && f1.y < f0.y - 100.0, "android=\{android}: down: page moved \{f0.y - f1.y}, strip moved \{f1.x - f0.x}")
+    m_media_strip_motion_drag(t, 300.0, f1.y + 70.0, -160.0, 30.0, still=true)
+    let _ = t.frames(60, ms=16.0)
+    let f2 = m_media_strip_motion_face(t, 0)
+    debug_assert((f2.y - f1.y).abs() < 0.5 && f2.x < f1.x - 100.0, "android=\{android}: across: strip moved \{f1.x - f2.x}, page moved \{f2.y - f1.y}")
+    debug_assert(pressed.untracked() == -1, "nothing pressed")
+    t.dispose()
+  }
+}
+
+test "m_media_strip motion: pulled past either end it stays at that end (Invar's across scroll has no rubber band) and rests" {
+  let pressed = signals::signal(-1)
+  let t = ui::Tester::tree(m_media_strip_motion_page(false, false, m_media_strip_motion_items, pressed), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  let y = m_media_strip_motion_face(t, 0).y + 70.0
+  let mut most = 0.0
+  t.touch(0, 100.0, y)
+  let _ = t.frame(ms=16.0)
+  for k = 1; k <= 12; k = k + 1 {
+    t.touch(1, 100.0 + 10.0 * k.to_double(), y)
+    let _ = t.frame(ms=16.0)
+    let past = -m_media_strip_motion_scrolled(t)
+    if past > most {
+      most = past
+    }
+  }
+  t.touch(2, 220.0, y)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(most < 4.0, "past its start at most the touch slop's worth: \{most}")
+  debug_assert(m_media_strip_motion_scrolled(t).abs() < 0.5, "at its start: \{m_media_strip_motion_scrolled(t)}")
+  // (and at its end)
+  for _k = 0; _k < 8; _k = _k + 1 {
+    m_media_strip_motion_drag(t, 380.0, y, -360.0, 0.0, frames=6, ms=8.0)
+    let _ = t.frames(4, ms=16.0)
+  }
+  let _ = t.frames(240, ms=16.0)
+  let end = m_media_strip_motion_scrolled(t)
+  m_media_strip_motion_drag(t, 300.0, y, -150.0, 0.0, still=true)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert((m_media_strip_motion_scrolled(t) - end).abs() < 0.5, "at its end, pulled on, it stays: \{end} -> \{m_media_strip_motion_scrolled(t)}")
+  mobile_audit::assert_idle_quiet(t, label="at an end")
+  t.dispose()
+}
+
+test "m_media_strip motion: at rest, scrolled and settled it draws nothing; a drag's frames lay out only the photographs coming in" {
+  let pressed = signals::signal(-1)
+  let t = ui::Tester::tree(m_media_strip_motion_page(false, false, m_media_strip_motion_items, pressed), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="at rest")
+  let y = m_media_strip_motion_face(t, 0).y + 70.0
+  let (l0, b0) = m_media_strip_motion_work()
+  m_media_strip_motion_drag(t, 360.0, y, -200.0, 0.0, still=true)
+  let (l1, b1) = m_media_strip_motion_work()
+  debug_assert(l1 - l0 <= 40 && b1 - b0 <= 2000, "a 200pt drag: \{l1 - l0} laid, \{b1 - b0} bindings run")
+  let _ = t.frames(120, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="settled")
+  t.dispose()
+}
+
+test "m_media_strip motion: with motion reduced a held photograph sinks at once; at 320 the press, slide and catch behave alike" {
+  let pressed = signals::signal(-1)
+  let t = ui::Tester::tree(m_media_strip_motion_page(false, false, m_media_strip_motion_items, pressed), w=320.0, h=852.0, platform=1)
+  t.set_reduce_motion(true)
+  let _ = t.frames(2, ms=16.0)
+  let rest = m_media_strip_motion_face(t, 0)
+  t.touch(0, rest.x + rest.w / 2.0, rest.y + rest.h / 2.0)
+  // (shown once the scroller's press delay is past, then whole in that frame)
+  let mut k = 0
+  while k < 20 && m_media_strip_motion_face(t, 0).w == rest.w {
+    let _ = t.frame(ms=16.0)
+    k = k + 1
+  }
+  let now = m_media_strip_motion_face(t, 0).w
+  debug_assert((now - rest.w * mobile_tokens::press_scale).abs() < 0.2, "at once, no way between: \{now} after \{k} frames")
+  t.touch(2, rest.x + rest.w / 2.0, rest.y + rest.h / 2.0)
+  let _ = t.frames(20, ms=16.0)
+  debug_assert(pressed.untracked() == 0, "the press done: \{pressed.untracked()}")
+  m_media_strip_motion_drag(t, 280.0, rest.y + 70.0, -150.0, 0.0, still=true)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(m_media_strip_motion_face(t, 2).x < 320.0 && pressed.untracked() == 0, "slid at 320, nothing more pressed")
+  mobile_audit::assert_idle_quiet(t, label="reduced, at rest")
+  t.dispose()
+}

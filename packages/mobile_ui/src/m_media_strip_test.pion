@@ -1,0 +1,442 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| What a test draws in: a theme, a system, a column from the screen's sides (the strip keeps its own `20`).
+fn m_media_strip_test_screen(dark : Bool, android : Bool, body : (view::View) -> Unit) -> (view::View) -> Unit {
+  fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().padding(view::Live::Is((0.0, 100.0, 0.0, 0.0))).gap(view::Live::Is(12.0)).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      body(p)
+    })
+  }
+}
+
+///|
+fn m_media_strip_test_near(a : Double, b : Double, tol~ : Double = 0.01) -> Bool {
+  (a - b).abs() < tol
+}
+
+///| The travel strip: a lake house, misty peaks upright, a boat, a road upright, the night sky (as taken).
+fn m_media_strip_test_travel(prefix : String) -> Array[MediaItem] {
+  [
+    MediaItem::new("\{prefix}1.jpg", aspect=860.0 / 573.0, label="Lake house"),
+    MediaItem::new("\{prefix}9.jpg", aspect=860.0 / 1290.0, label="Peaks in mist"),
+    MediaItem::new("\{prefix}7.jpg", aspect=860.0 / 573.0, label="Boat on the lake"),
+    MediaItem::new("\{prefix}5.jpg", aspect=860.0 / 1290.0, label="Desert road"),
+    MediaItem::new("\{prefix}6.jpg", aspect=860.0 / 574.0, label="Night sky"),
+  ]
+}
+
+///| The photographs drawn whose source starts `prefix`, left to right.
+fn m_media_strip_test_faces(t : ui::Tester, prefix : String) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    match d.image {
+      Some((s, _, _)) if s.starts_with(prefix) => out.push(d)
+      _ => ()
+    }
+  }
+  out
+}
+
+test "m_media_strip: one height, each as wide as it was taken (cut past 1:2 and 2:1), 8 apart from 20 in" {
+  let items = m_media_strip_test_travel("a/")
+  items.push(MediaItem::new("a/tall.jpg", aspect=0.2, label="Very tall"))
+  items.push(MediaItem::new("a/wide.jpg", aspect=5.0, label="Panorama"))
+  let t = ui::Tester::tree(m_media_strip_test_screen(false, false, fn(p) {
+    let _ = MediaStrip(p, items=fn() { items }, label="Photos")
+  }), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  let faces = m_media_strip_test_faces(t, "a/")
+  // (what shows and a screen past it made: the rest as the strip is scrolled on, their places worked out alike)
+  debug_assert(faces.length() == 5, "five made of seven: \{faces.length()}")
+  let starts = m_media_strip_starts(items, mobile_tokens::strip_h)
+  debug_assert(starts.length() == 8 && m_media_strip_test_near(starts[6], starts[5] + mobile_tokens::strip_h * 0.5 + 8.0, tol=0.05) && m_media_strip_test_near(starts[7], starts[6] + mobile_tokens::strip_h * 2.0, tol=0.05), "the very tall cut to 1:2, the panorama to 2:1, where they lie")
+  let h = mobile_tokens::strip_h
+  debug_assert(h == 152.0, "152 tall")
+  let wants = [h * 860.0 / 573.0, h * 860.0 / 1290.0, h * 860.0 / 573.0, h * 860.0 / 1290.0, h * 860.0 / 574.0, h * 0.5, h * 2.0]
+  let mut x = 20.0
+  for i = 0; i < faces.length(); i = i + 1 {
+    let f = faces[i]
+    debug_assert(m_media_strip_test_near(f.h, h) && m_media_strip_test_near(f.w, wants[i], tol=0.05), "\{i}: \{f.w}x\{f.h}, \{wants[i]} wanted")
+    debug_assert(m_media_strip_test_near(f.x, x, tol=0.05) && f.radius == mobile_tokens::thumb_r && f.image_cover, "\{i}: at \{x}, 16 round, covering")
+    x = x + wants[i] + mobile_tokens::strip_gap
+  }
+  mobile_audit::assert_idle_quiet(t, label="strip at rest")
+  t.dispose()
+}
+
+test "m_media_strip: at 320, 393 and 430 the screen's edge cuts through a photograph, never between two" {
+  for w in [320.0, 393.0, 430.0] {
+    let t = ui::Tester::tree(m_media_strip_test_screen(false, false, fn(p) {
+      let _ = MediaStrip(p, items=fn() { m_media_strip_test_travel("e/") }, label="Photos")
+    }), w~, h=852.0, platform=1)
+    let _ = t.frames(2, ms=16.0)
+    let mut cut = 0
+    for f in m_media_strip_test_faces(t, "e/") {
+      if f.x < w - 16.0 && f.x + f.w > w + 16.0 {
+        cut = cut + 1
+      }
+      debug_assert(!(f.x + f.w <= w && f.x + f.w > w - 16.0) && !(f.x >= w - 16.0 && f.x < w), "w=\{w}: no edge of a photograph within 16 of the screen's")
+    }
+    debug_assert(cut == 1, "w=\{w}: one photograph cut by the edge, more than 16 of it on each side")
+    t.dispose()
+  }
+}
+
+test "m_media_strip: scrolls across alone, the finger moving it one to one; a photograph pressed is told its place" {
+  let got = signals::signal(-1)
+  let t = ui::Tester::tree(m_media_strip_test_screen(false, false, fn(p) {
+    let _ = MediaStrip(p, items=fn() { m_media_strip_test_travel("s/") }, label="Photos", on_press=fn(i) { got.set(i) })
+  }), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  let second = m_media_strip_test_faces(t, "s/")[1]
+  let (x, y) = (second.x + second.w / 2.0, second.y + second.h / 2.0)
+  t.touch(0, x, y)
+  let _ = t.frames(4, ms=16.0)
+  t.touch(2, x, y)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(got.untracked() == 1, "the second told: \{got.untracked()}")
+  debug_assert(t.all(view::Role::Button, label="Peaks in mist").length() == 1, "named")
+  let before = m_media_strip_test_faces(t, "s/")[0].x
+  t.touch(0, 300.0, y)
+  for k = 1; k <= 10; k = k + 1 {
+    t.touch(1, 300.0 - 10.0 * k.to_double(), y + 2.0)
+    let _ = t.frame(ms=16.0)
+  }
+  let moved = m_media_strip_test_faces(t, "s/")[0]
+  debug_assert(moved.x < before - 60.0 && m_media_strip_test_near(moved.y, second.y, tol=0.5), "across with the finger, not up nor down: \{before} -> \{moved.x}")
+  t.touch(2, 200.0, y + 2.0)
+  let _ = t.frames(200, ms=16.0)
+  debug_assert(got.untracked() == 1, "a drag presses nothing")
+  mobile_audit::assert_idle_quiet(t, label="strip settled")
+  t.dispose()
+}
+
+test "m_media_strip: pictures that cannot be decoded are the grey, at the size they were taken; none: no strip" {
+  for dark in [false, true] {
+    let items = signals::signal(m_media_strip_test_travel("x/"))
+    let t = ui::Tester::tree(m_media_strip_test_screen(dark, false, fn(p) {
+      let _ = MediaStrip(p, items=fn() { items.get() }, label="Photos")
+    }), w=393.0, h=852.0, platform=1, dark~)
+    let _ = t.frames(4, ms=16.0)
+    let th = mobile_tokens::Theme::of(dark)
+    let faces = m_media_strip_test_faces(t, "x/")
+    debug_assert(faces.length() == 5, "five")
+    for f in faces {
+      debug_assert(f.ground == th.pill && m_media_strip_test_near(f.h, mobile_tokens::strip_h), "dark=\{dark}: the grey, the strip's height")
+    }
+    debug_assert(m_media_strip_test_near(faces[1].w, mobile_tokens::strip_h * 860.0 / 1290.0, tol=0.05), "a portrait stays one")
+    items.set([])
+    let _ = t.frames(2, ms=16.0)
+    debug_assert(m_media_strip_test_faces(t, "x/").length() == 0, "none: none drawn")
+    mobile_audit::assert_idle_quiet(t, label="empty")
+    t.dispose()
+  }
+}
+
+test "m_media_strip: native on iOS and Android, light and dark, at 320, 390 and 430, Dynamic Type 1.3, in a page that scrolls down" {
+  for w in [320.0, 390.0, 430.0] {
+    for android in [false, true] {
+      let t = ui::Tester::tree(m_media_strip_test_screen(android, android, fn(p) {
+        let _ = ScrollColumn(p, top=fn(_v) { 0.0 }, foot=fn(_v) { 34.0 }, children=fn(c) {
+          let _ = Label(c, text=fn() { if android { "多洛米蒂之夏，十二天的旅行照片" } else { "Summer in the Dolomites, twelve days of photos" } }, lines=Lines::Wrap)
+          let _ = MediaStrip(c, items=fn() { m_media_strip_test_travel("n/") }, label="Photos", on_press=fn(_i) { () })
+          let _ = c.box(fn(s : view::View) -> Unit { let _ = s.height(view::Live::Is(Some(1200.0))) })
+        })
+      }), w~, h=852.0, platform=if android { 2 } else { 1 }, dark=android)
+      t.set_font_scale(1.3)
+      let _ = t.frames(3, ms=16.0)
+      debug_assert(m_media_strip_test_faces(t, "n/").length() >= 4, "what shows and a screen past it made: \{m_media_strip_test_faces(t, "n/").length()}")
+      mobile_audit::assert_mobile_native(t, android~, label="media strip w=\{w} android=\{android}")
+      t.dispose()
+    }
+  }
+}
+
+///| How many nodes the window's tree holds, and has made, so far.
+fn m_media_strip_test_counts() -> (Int, Int) {
+  match ui::view_tree() {
+    Some(tree) => (tree.alive(), tree.work_count(view::TreeCount::Made))
+    None => (0, 0)
+  }
+}
+
+///| `n` photographs of the travel strip's proportions, each its own source.
+fn m_media_strip_test_many(n : Int, from~ : Int = 0) -> Array[MediaItem] {
+  let out : Array[MediaItem] = []
+  for i = from; i < from + n; i = i + 1 {
+    out.push(MediaItem::new("c/\{i}.jpg", aspect=if i % 2 == 0 { 1.5 } else { 860.0 / 1290.0 }, label="Photo \{i}"))
+  }
+  out
+}
+
+///| What a strip of `n` costs: nodes held and asked pictures at first, nodes made appending one, removing the first,
+///| and dragging it `600pt` across (with the most nodes laid out in one frame of that), pictures asked by then.
+fn m_media_strip_test_cost(n : Int) -> (Int, Int, Int, Int, Int, Int, Int) {
+  let items = signals::signal(m_media_strip_test_many(n))
+  let empty = ui::Tester::tree(m_media_strip_test_screen(false, false, fn(p) {
+    let _ = MediaStrip(p, items=fn() { [] }, label="Photos")
+  }), w=393.0, h=852.0, platform=1)
+  let _ = empty.frames(2, ms=16.0)
+  let (base, _) = m_media_strip_test_counts()
+  empty.dispose()
+  let t = ui::Tester::tree(m_media_strip_test_screen(false, false, fn(p) {
+    let _ = MediaStrip(p, items=fn() { items.get() }, label="Photos")
+  }), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  let (alive, _) = m_media_strip_test_counts()
+  let loads = t.image_loads().length()
+  let (_, m0) = m_media_strip_test_counts()
+  items.set(m_media_strip_test_many(n + 1))
+  let _ = t.frames(2, ms=16.0)
+  let (_, m1) = m_media_strip_test_counts()
+  items.set(m_media_strip_test_many(n, from=1))
+  let _ = t.frames(2, ms=16.0)
+  let (_, m2) = m_media_strip_test_counts()
+  let y = 100.0 + mobile_tokens::strip_h / 2.0
+  t.touch(0, 380.0, y)
+  let mut most_laid = 0
+  for k = 1; k <= 30; k = k + 1 {
+    t.touch(1, 380.0 - 20.0 * k.to_double(), y)
+    let _ = t.frame(ms=16.0)
+    let p = t.frame_perf()
+    let l = if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+    if l > most_laid {
+      most_laid = l
+    }
+  }
+  t.touch(2, 380.0 - 600.0, y)
+  let _ = t.frames(5, ms=16.0)
+  let (_, m3) = m_media_strip_test_counts()
+  let loads_after = t.image_loads().length()
+  t.dispose()
+  (alive - base, loads, m1 - m0, m2 - m1, m3 - m2, most_laid, loads_after)
+}
+
+test "m_media_strip: bounded by what shows, not by how many: 10, 100 and 1000 photos hold and make alike; one added or taken makes at most one" {
+  let at10 = m_media_strip_test_cost(10)
+  for n in [100, 1000] {
+    let (nodes, loads, add, remove, drag, _laid, loads2) = m_media_strip_test_cost(n)
+    debug_assert(nodes <= 40 && nodes == at10.0, "n=\{n}: \{nodes} nodes held (10 photos: \{at10.0})")
+    debug_assert(loads <= 6 && loads2 <= 12 && loads2 > loads, "n=\{n}: \{loads} pictures asked, \{loads2} after a drag (those come in drawn)")
+    debug_assert(add <= 2, "n=\{n}: one appended past what shows made \{add}")
+    debug_assert(remove <= 2, "n=\{n}: the first taken off made \{remove}")
+    debug_assert(drag <= 30, "n=\{n}: a 600pt drag made \{drag}")
+  }
+}
+
+///| The photographs drawn, left to right as they lie.
+fn m_media_strip_test_sorted(t : ui::Tester, prefix : String) -> Array[view::Drawn] {
+  let out = m_media_strip_test_faces(t, prefix)
+  // (in place, one by one: a few dozen at most)
+  for i = 1; i < out.length(); i = i + 1 {
+    let mut j = i
+    while j > 0 && out[j - 1].x > out[j].x {
+      let d = out[j]
+      out[j] = out[j - 1]
+      out[j - 1] = d
+      j = j - 1
+    }
+  }
+  out
+}
+
+///| No two photographs drawn over each other: each starts at least `strip_gap` past the one before it ends.
+fn m_media_strip_test_apart(t : ui::Tester, prefix : String, what : String) -> Unit {
+  let f = m_media_strip_test_sorted(t, prefix)
+  for i = 1; i < f.length(); i = i + 1 {
+    debug_assert(f[i].x >= f[i - 1].x + f[i - 1].w + mobile_tokens::strip_gap - 0.05, "\{what}: \{i} at \{f[i].x}, the one before ends at \{f[i - 1].x + f[i - 1].w}")
+  }
+}
+
+///| A fast flick from `x0` leftwards by `by` on the strip, then left to settle.
+fn m_media_strip_test_flick(t : ui::Tester, x0 : Double, by : Double, frames~ : Int = 6) -> Unit {
+  let y = 100.0 + mobile_tokens::strip_h / 2.0
+  t.touch(0, x0, y)
+  for k = 1; k <= frames; k = k + 1 {
+    t.touch(1, x0 - by * k.to_double() / frames.to_double(), y)
+    let _ = t.frame(ms=8.0)
+  }
+  t.touch(2, x0 - by, y)
+}
+
+///| `n` photographs all `aspect`, of `source` (each its own where `source` is `""`).
+fn m_media_strip_test_alike(n : Int, aspect : Double, source~ : String = "") -> Array[MediaItem] {
+  let out : Array[MediaItem] = []
+  for i = 0; i < n; i = i + 1 {
+    out.push(MediaItem::new(if source == "" { "p/\{i}.jpg" } else { source }, aspect~, label="Photo \{i}"))
+  }
+  out
+}
+
+test "m_media_strip: a source turned from 2:1 to 1:2 is drawn at its new width, the next one moved up to it (regression)" {
+  let items = signals::signal([MediaItem::new("r/a.jpg", aspect=2.0, label="A"), MediaItem::new("r/b.jpg", aspect=1.0, label="B")])
+  let got = signals::signal(-1)
+  let t = ui::Tester::tree(m_media_strip_test_screen(false, false, fn(p) {
+    let _ = MediaStrip(p, items=fn() { items.get() }, label="Photos", on_press=fn(i) { got.set(i) })
+  }), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  let h = mobile_tokens::strip_h
+  items.set([MediaItem::new("r/a.jpg", aspect=0.5, label="A"), MediaItem::new("r/b.jpg", aspect=1.0, label="B")])
+  let _ = t.frames(2, ms=16.0)
+  let a = m_media_strip_test_faces(t, "r/a")[0]
+  let b = m_media_strip_test_faces(t, "r/b")[0]
+  debug_assert(m_media_strip_test_near(a.w, h * 0.5, tol=0.05), "the new width: \{a.w}")
+  debug_assert(m_media_strip_test_near(b.x, 20.0 + h * 0.5 + 8.0, tol=0.05), "the next one moved up: \{b.x}")
+  m_media_strip_test_apart(t, "r/", "turned")
+  // (the target where it is drawn: a press past the narrowed one's end is the next one's)
+  t.touch(0, a.x + a.w + 20.0, a.y + 40.0)
+  let _ = t.frames(3, ms=16.0)
+  t.touch(2, a.x + a.w + 20.0, a.y + 40.0)
+  let _ = t.frames(20, ms=16.0)
+  debug_assert(got.untracked() == 1, "the press there is the next one's: \{got.untracked()}")
+  t.dispose()
+}
+
+test "m_media_strip: one source many times: scrolled, swapped and turned, never drawn over itself" {
+  let mixed : Array[MediaItem] = []
+  for i = 0; i < 30; i = i + 1 {
+    mixed.push(MediaItem::new("d/same.jpg", aspect=if i % 3 == 0 { 2.0 } else if i % 3 == 1 { 0.5 } else { 1.0 }, label="Same \{i}"))
+  }
+  let items = signals::signal(mixed)
+  let got = signals::signal(-1)
+  let t = ui::Tester::tree(m_media_strip_test_screen(false, false, fn(p) {
+    let _ = MediaStrip(p, items=fn() { items.get() }, label="Photos", on_press=fn(i) { got.set(i) })
+  }), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  m_media_strip_test_apart(t, "d/", "at rest")
+  m_media_strip_test_flick(t, 360.0, 300.0, frames=20)
+  let _ = t.frames(60, ms=16.0)
+  m_media_strip_test_apart(t, "d/", "scrolled")
+  let swapped = mixed.copy()
+  let first = swapped[0]
+  swapped[0] = swapped[1]
+  swapped[1] = first
+  items.set(swapped)
+  let _ = t.frames(2, ms=16.0)
+  m_media_strip_test_apart(t, "d/", "swapped")
+  debug_assert(m_media_strip_test_faces(t, "d/").length() > 2, "drawn")
+  t.dispose()
+}
+
+test "m_media_strip: names changed and order swapped, a press tells the photograph's place now and says its new name" {
+  let items = signals::signal([
+    MediaItem::new("l/a.jpg", aspect=1.5, label="Lake"),
+    MediaItem::new("l/b.jpg", aspect=1.5, label="Road"),
+  ])
+  let got = signals::signal(-1)
+  let t = ui::Tester::tree(m_media_strip_test_screen(false, false, fn(p) {
+    let _ = MediaStrip(p, items=fn() { items.get() }, label="Photos", on_press=fn(i) { got.set(i) })
+  }), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  items.set([MediaItem::new("l/b.jpg", aspect=1.5, label="Desert road"), MediaItem::new("l/a.jpg", aspect=1.5, label="Lake house")])
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(t.all(view::Role::Button, label="Lake house").length() == 1 && t.all(view::Role::Button, label="Lake").length() == 0, "the new name said")
+  let a = m_media_strip_test_faces(t, "l/a")[0]
+  t.touch(0, a.x + a.w / 2.0, a.y + a.h / 2.0)
+  let _ = t.frames(3, ms=16.0)
+  t.touch(2, a.x + a.w / 2.0, a.y + a.h / 2.0)
+  let _ = t.frames(20, ms=16.0)
+  debug_assert(got.untracked() == 1, "its place now, 1: \{got.untracked()}")
+  t.dispose()
+}
+
+test "m_media_strip: a height of none (0, negative, NaN) still makes only what shows of 1000" {
+  for h in [0.0, -10.0, 0.0 / 0.0] {
+    let t = ui::Tester::tree(m_media_strip_test_screen(false, false, fn(p) {
+      let _ = MediaStrip(p, items=fn() { m_media_strip_test_alike(1000, 1.5) }, label="Photos", height=h)
+    }), w=393.0, h=852.0, platform=1)
+    let _ = t.frames(2, ms=16.0)
+    let n = m_media_strip_test_faces(t, "p/").length()
+    debug_assert(n > 0 && n <= 12, "h=\{h}: \{n} made")
+    t.dispose()
+  }
+}
+
+test "m_media_strip: 1000 wide, 1000 narrow, 1000 of one source: flung to the end, what shows is made and a press tells its place" {
+  let cases = [("wide", m_media_strip_test_alike(1000, 2.0)), ("narrow", m_media_strip_test_alike(1000, 0.5)), ("same", m_media_strip_test_alike(1000, 1.0, source="p/one.jpg"))]
+  for c in cases {
+    let (name, list) = c
+    let got = signals::signal(-1)
+    let t = ui::Tester::tree(m_media_strip_test_screen(false, false, fn(p) {
+      let _ = MediaStrip(p, items=fn() { list }, label="Photos", on_press=fn(i) { got.set(i) })
+    }), w=393.0, h=852.0, platform=1)
+    let _ = t.frames(2, ms=16.0)
+    for _k = 0; _k < 40; _k = _k + 1 {
+      m_media_strip_test_flick(t, 380.0, 360.0)
+      let _ = t.frames(4, ms=16.0)
+      m_media_strip_test_apart(t, "p/", name)
+    }
+    let _ = t.frames(600, ms=16.0)
+    let (alive, _) = m_media_strip_test_counts()
+    let shown = m_media_strip_test_sorted(t, "p/")
+    debug_assert(shown.length() > 0 && shown.length() <= 40 && alive < 200, "\{name}: \{shown.length()} drawn, \{alive} nodes")
+    m_media_strip_test_apart(t, "p/", "\{name} at rest")
+    // (one whose middle is in sight pressed there)
+    let mut seen = shown[0]
+    for f in shown {
+      if f.x + f.w / 2.0 > 20.0 && f.x + f.w / 2.0 < 373.0 {
+        seen = f
+      }
+    }
+    t.touch(0, seen.x + seen.w / 2.0, seen.y + seen.h / 2.0)
+    let _ = t.frames(3, ms=16.0)
+    t.touch(2, seen.x + seen.w / 2.0, seen.y + seen.h / 2.0)
+    let _ = t.frames(20, ms=16.0)
+    let said = t.all(view::Role::Button, label="Photo \{got.untracked()}")
+    let mut rects = ""
+    for b in t.all(view::Role::Button) {
+      rects = rects + " \{b.label}@\{b.rect.0},\{b.rect.1},\{b.rect.2},\{b.rect.3}"
+    }
+    debug_assert(got.untracked() > 100 && said.length() == 1, "\{name}: pressed \{got.untracked()} at \{seen.x},\{seen.y} \{seen.w}x\{seen.h}, said as that one; targets:\{rects}")
+    t.dispose()
+  }
+}
+
+test "m_media_strip: cut to a few while it scrolls, what is left shows (never an empty strip)" {
+  let items = signals::signal(m_media_strip_test_alike(1000, 1.5))
+  let t = ui::Tester::tree(m_media_strip_test_screen(false, false, fn(p) {
+    let _ = MediaStrip(p, items=fn() { items.get() }, label="Photos")
+  }), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  for _k = 0; _k < 10; _k = _k + 1 {
+    m_media_strip_test_flick(t, 380.0, 360.0)
+    let _ = t.frames(2, ms=16.0)
+  }
+  // (mid-fling)
+  items.set(m_media_strip_test_alike(3, 1.5))
+  let _ = t.frames(120, ms=16.0)
+  let shown = m_media_strip_test_sorted(t, "p/")
+  debug_assert(shown.length() == 3, "the three left made: \{shown.length()}")
+  let last = shown[shown.length() - 1]
+  debug_assert(m_media_strip_test_near(last.x + last.w, 393.0 - 20.0, tol=0.5), "scrolled back to its end, the last one in sight: \{last.x + last.w}")
+  t.dispose()
+}
+
+test "m_media_strip: what gives the items is asked once per change of them, never per frame scrolled" {
+  let asked = signals::ref_new(0)
+  let source = signals::signal(1000)
+  let t = ui::Tester::tree(m_media_strip_test_screen(false, false, fn(p) {
+    // (a caller that maps its data each time it is asked: a thousand made at each ask)
+    let _ = MediaStrip(p, items=fn() {
+      asked.v = asked.v + 1
+      m_media_strip_test_alike(source.get(), 1.5)
+    }, label="Photos")
+  }), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  let before = asked.v
+  m_media_strip_test_flick(t, 380.0, 360.0, frames=30)
+  let _ = t.frames(120, ms=16.0)
+  debug_assert(asked.v == before, "asked \{asked.v - before} times as it scrolled")
+  source.set(999)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(asked.v == before + 1, "asked once for the change: \{asked.v - before}")
+  t.dispose()
+}

@@ -1,0 +1,189 @@
+///| A strip of photographs scrolled across (molecule: thumbnails laid along a row that scrolls across alone, never up
+///| and down, so it may stand in a page that scrolls down): every photograph one height (`strip_h`), each as wide as
+///| its own proportions make it (a landscape wide, a portrait narrow: how it was taken kept, cut only past `1:2` and
+///| `2:1`), `strip_gap` apart, the first `page_x` in from the screen's start; the screen's end cuts through the next one,
+///| so the strip says it goes on. Each photograph may be pressed (`a_pressable`'s sink) and is named.
+
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| One photograph of a strip: its picture's source, its proportions (width for height, as taken: known before it is
+///| decoded, so the strip never shifts as pictures come), and its name (what a screen reader says).
+#derive(Eq)
+pub struct MediaItem {
+  source : String
+  aspect : Double
+  label : String
+}
+
+///|
+pub fn MediaItem::new(source : String, aspect~ : Double, label~ : String) -> MediaItem {
+  MediaItem::{ source, aspect, label }
+}
+
+///| Its picture's source.
+pub fn MediaItem::source(self : MediaItem) -> String {
+  self.source
+}
+
+///| Its name (what a screen reader says).
+pub fn MediaItem::label(self : MediaItem) -> String {
+  self.label
+}
+
+///| How wide it is drawn for as tall: its own proportions, kept between `strip_aspect_min` and `strip_aspect_max`.
+pub fn MediaItem::drawn_aspect(self : MediaItem) -> Double {
+  let a = self.aspect
+  if !(a > mobile_tokens::strip_aspect_min) {
+    mobile_tokens::strip_aspect_min
+  } else if a > mobile_tokens::strip_aspect_max {
+    mobile_tokens::strip_aspect_max
+  } else {
+    a
+  }
+}
+
+///| Where photograph `at` of a strip lies along it (`x`, from the strip's start, past its `page_x`), as wide as it is
+///| drawn, and what it is kept by (`MediaStripLay`'s key).
+#derive(Eq)
+struct MediaStripSlot {
+  at : Int
+  item : MediaItem
+  x : Double
+  w : Double
+  key : String
+}
+
+///| A strip's photographs laid along it, worked out once per change of them (never per frame scrolled): where each
+///| starts and how wide it is drawn, where the strip ends (`end`), and what each is kept by: its source, which of that
+///| source it is (the first, the second… of the same picture), and its width, so a photograph keeps its node while it
+///| stays what it was (moved along, renamed), and only one drawn at another width is made anew.
+struct MediaStripLay {
+  items : Array[MediaItem]
+  starts : Array[Double]
+  widths : Array[Double]
+  keys : Array[String]
+  end : Double
+}
+
+///| The height a strip is drawn at: `h` where it is one (finite, over `0`), else `strip_h` (a strip of no height would
+///| have every photograph in sight at once).
+pub fn media_strip_h(h : Double) -> Double {
+  if h > 0.0 && h < 1.0e6 { h } else { mobile_tokens::strip_h }
+}
+
+///| `items` laid along a strip `h` tall, `strip_gap` apart from `0`.
+fn m_media_strip_lay(items : Array[MediaItem], h : Double) -> MediaStripLay {
+  let starts : Array[Double] = []
+  let widths : Array[Double] = []
+  let keys : Array[String] = []
+  let seen : Map[String, Int] = Map::new()
+  let mut x = 0.0
+  for i = 0; i < items.length(); i = i + 1 {
+    let item = items[i]
+    let w = h * item.drawn_aspect()
+    let nth = seen.get(item.source).unwrap_or(0)
+    seen.set(item.source, nth + 1)
+    starts.push(x)
+    widths.push(w)
+    // (its width in hundredths: a photograph turned another width is another node)
+    keys.push("\{item.source}\u{0}\{nth}\u{0}\{(w * 100.0).round().to_int()}")
+    x = x + w + (if i + 1 < items.length() { mobile_tokens::strip_gap } else { 0.0 })
+  }
+  MediaStripLay::{ items, starts, widths, keys, end: x }
+}
+
+///| Where each of `items` starts along a strip `h` tall, and, last, where the strip ends.
+fn m_media_strip_starts(items : Array[MediaItem], h : Double) -> Array[Double] {
+  let lay = m_media_strip_lay(items, media_strip_h(h))
+  let out = lay.starts.copy()
+  out.push(lay.end)
+  out
+}
+
+///| The photographs `lay` holds that lie within `from … upto` along the strip: what is made; the
+///| first found by halving, the rest walked while they start before `upto` (never the whole strip).
+fn m_media_strip_window(lay : MediaStripLay, from : Double, upto : Double) -> Array[MediaStripSlot] {
+  let items = lay.items
+  let n = lay.starts.length()
+  let mut lo = 0
+  let mut hi = n
+  while lo < hi {
+    let mid = (lo + hi) / 2
+    if lay.starts[mid] + lay.widths[mid] < from {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  let out : Array[MediaStripSlot] = []
+  let mut i = lo
+  while i < n && lay.starts[i] <= upto {
+    out.push(MediaStripSlot::{ at: i, item: items[i], x: lay.starts[i], w: lay.widths[i], key: lay.keys[i] })
+    i = i + 1
+  }
+  out
+}
+
+///| A strip of `items` (followed) under one name (`label`), each photograph `height` tall (`media_strip_h`: one of no
+///| height is `strip_h`); `on_press`, given the photograph's place in `items` as it is when pressed, makes each one a
+///| target. Only what shows, and a screen's width each side of it, is made (the strip scrolled on, what comes in is
+///| made and what goes far out let go); each photograph keeps its node by its source, which of that source it is and
+///| its width (`MediaStripLay`), so one added, taken off, moved or renamed makes and lets go only what changed. Where
+///| the strip comes to end before where it is scrolled (cut short as it scrolls), what is made is its end's. A picture
+///| is asked for only as it is drawn. Every change is there at once: nothing travels.
+#render_thread
+pub fn MediaStrip(
+  parent : view::View,
+  items~ : () -> Array[MediaItem],
+  label~ : String,
+  height~ : Double = mobile_tokens::strip_h,
+  on_press? : (Int) -> Unit,
+) -> view::View {
+  let sc = view::Scroll::across()
+  let h = media_strip_h(height)
+  // (the items asked for and laid out once per change of them; what is scrolled reads only this, never `items`)
+  let lay = signals::computed_ref(fn(_) { m_media_strip_lay(items(), h) })
+  let vp = ui::scroll_row(parent, scroll=sc, fill=false, bar=false, fn(row : view::View) -> Unit {
+    let _ = row.padding(view::Live::Is((mobile_tokens::page_x, 0.0, mobile_tokens::page_x, 0.0)))
+    let _ = row.box(fn(c : view::View) -> Unit {
+      let _ = c
+      .width(view::Live::By(fn() { Some(lay.get().end) }))
+      .height(view::Live::By(fn() { if lay.get().starts.length() == 0 { Some(0.0) } else { Some(h) } }))
+      .shrink(view::Live::Is(0.0))
+      c.each(
+        fn() {
+          let l = lay.get()
+          let wide = c.window_w()
+          // (where it is scrolled, kept within the strip as it now is: cut short past where it was, its end shows)
+          let most = l.end + 2.0 * mobile_tokens::page_x - wide
+          let scrolled = sc.drawn_now()
+          let at = (if scrolled > most { most } else { scrolled }) - mobile_tokens::page_x
+          let at = if at < -mobile_tokens::page_x { -mobile_tokens::page_x } else { at }
+          // (a screen's width each side of what shows, so what comes in is there before it is seen)
+          m_media_strip_window(l, at - wide, at + 2.0 * wide)
+        },
+        fn(slot : MediaStripSlot) { slot.key },
+        fn(v : view::View, slot : signals::Signal[MediaStripSlot]) -> Unit {
+          // (its width is part of its key: the slot this node is made for keeps it)
+          let first = slot.untracked()
+          let size = ThumbnailSize::Box(first.w, h)
+          let source = fn() { slot.get().item.source }
+          let name = fn() { slot.get().item.label }
+          let t = match on_press {
+            Some(f) => Thumbnail(v, source~, size~, label=name, on_press=fn() { f(slot.untracked().at) })
+            None => Thumbnail(v, source~, size~, label=name)
+          }
+          let _ = t.over(view::Live::Is(true)).over_at(view::Live::By(fn() { (Some(slot.get().x), Some(0.0), None, None) }))
+        },
+        at_once=true,
+        contents=true,
+      )
+    })
+  })
+  let _ = vp.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+  said_group(vp, label)
+  vp
+}
