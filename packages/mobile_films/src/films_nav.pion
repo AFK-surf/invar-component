@@ -4,6 +4,10 @@
 ///| a sheet, a confirmation, a pushed issue and the tab on screen (Android).
 
 import "mobile_pages"
+import "mobile_shots"
+import "mobile_tokens"
+import "signals"
+import "ui"
 import "view"
 
 ///| The issue tracker's window as it opens.
@@ -109,4 +113,202 @@ pub fn films_nav_back(dir : String) -> Int {
     wait(500.0),
   ])
   film_looks(dir, "nav-back-chain", films_nav_issues, chain, tail=600.0, android_only=true)
+}
+
+///| `IssuesApp` inside a container whose width steps through `resizes` `(at_ms, new_w)` on a fixed `430 × 844` canvas,
+///| for 120fps original-speed before/after comparison of `NavStack` resize continuity.
+fn films_nav_resizable_body(w0 : Double, resizes : Array[(Double, Double)]) -> (view::View) -> Unit {
+  fn(p : view::View) -> Unit {
+    let w_sig = signals::signal(w0)
+    let _ = p.box(fn(stage : view::View) -> Unit {
+      let _ = stage.fill().ground(view::Live::By(fn() { mobile_tokens::theme(stage).well }))
+      let _ = stage.box(fn(win : view::View) -> Unit {
+        let _ = win.width(view::Live::By(fn() { Some(w_sig.get()) })).height(view::Live::Is(Some(844.0))).clip()
+        let _ = mobile_pages::IssuesApp(win)
+      })
+    })
+    let t0 = p.cause_at()
+    for step in resizes {
+      let (at_ms, w_next) = step
+      let _ = p.at_moment(t0 + at_ms, fn() { w_sig.set(w_next) })
+    }
+  }
+}
+
+///| 120fps 3× films of `NavStack` during viewport width changes: `320 -> 430 -> 320` mid-pop, `430 -> 320 -> 430`
+///| mid-pop, and edge swipe held + released + caught across `320 -> 430 -> 320`.
+pub fn films_nav_resize(dir : String) -> Int {
+  let mut failed = 0
+  // (1) 320 -> 430 -> 320 mid-pop: tap row at 250ms, settle, tap Back at 1000ms, widen 320->430 at 1120ms, narrow 430->320 at 1500ms
+  let pop_script = steps([wait(250.0), tap(160.0, 416.0), wait(700.0), tap(42.0, 81.0), wait(900.0)])
+  let metrics_only = ui::env("MOBILE_FILMS_METRICS_ONLY") == "1"
+  for look in scene_looks() {
+    if metrics_only {
+      break
+    }
+    let (dark, android, tag) = look
+    if android {
+      continue
+    }
+    if !film_scene(
+      dir,
+      "nav-resize-pop-widen-\{tag}",
+      films_nav_resizable_body(320.0, [(1120.0, 430.0), (1500.0, 320.0)]),
+      pop_script,
+      dark=dark,
+      android=false,
+      w=430.0,
+      h=844.0,
+      scale=3.0,
+      fps=120,
+      tail=500.0,
+      status=false,
+      // (1120ms = frame 134 -> frame 136 right after widen; frame 158 = 1317ms late in pop exit)
+      stills=[(136, "nav-resize-pop-widen-mid-\{tag}"), (158, "nav-resize-pop-widen-late-\{tag}")],
+    ) {
+      failed = failed + 1
+    }
+    // (2) 430 -> 320 -> 430 mid-pop: narrow at 1120ms, widen back at 1220ms
+    if !film_scene(
+      dir,
+      "nav-resize-pop-narrow-\{tag}",
+      films_nav_resizable_body(430.0, [(1120.0, 320.0), (1220.0, 430.0)]),
+      pop_script,
+      dark=dark,
+      android=false,
+      w=430.0,
+      h=844.0,
+      scale=3.0,
+      fps=120,
+      tail=500.0,
+      status=false,
+    ) {
+      failed = failed + 1
+    }
+    // (3) Edge swipe held across 320 -> 430 -> 320, dragged 1:1, released to pop
+    let swipe_script = steps([
+      wait(250.0),
+      tap(160.0, 416.0),
+      wait(700.0),
+      "down 10 420",
+      "move 180 420 350",
+      "wait 220",
+      "move 270 420 200",
+      "wait 100",
+      "up",
+      wait(700.0),
+    ])
+    if !film_scene(
+      dir,
+      "nav-resize-swipe-\{tag}",
+      films_nav_resizable_body(320.0, [(1420.0, 430.0), (1560.0, 320.0)]),
+      swipe_script,
+      dark=dark,
+      android=false,
+      w=430.0,
+      h=844.0,
+      scale=3.0,
+      fps=120,
+      tail=500.0,
+      status=false,
+      // (1420ms = frame 170 -> frame 172 right after widen while finger holds page)
+      stills=[(172, "nav-resize-swipe-held-\{tag}")],
+    ) {
+      failed = failed + 1
+    }
+  }
+  films_nav_resize_metrics(dir)
+  failed
+}
+
+///| Reads `words` x-position from `t.drawn()`, or `-1000` if hidden/unmounted.
+fn films_nav_word_x(t : ui::Tester, words : String) -> Double {
+  for d in t.drawn() {
+    if d.words == words && d.alpha > 0.002 {
+      return d.x
+    }
+  }
+  -1000.0
+}
+
+///| Reads the nav scrim alpha fraction `[0, 1]` from `t.drawn()`.
+fn films_nav_scrim_a(t : ui::Tester) -> Double {
+  for d in t.drawn() {
+    if d.ground == 0x24L && d.words == "" && d.w >= 200.0 && d.h >= 400.0 {
+      return d.alpha
+    }
+  }
+  0.0
+}
+
+///| Writes raw per-frame measurement JSON (`dir/nav-resize-metrics.json`) for `320->430` and `430->320` mid-pop /
+///| mid-push at 10/50/90% and held edge swipe on `mobile_pages::IssuesApp`.
+fn films_nav_resize_metrics(dir : String) -> Unit {
+  let parts : Array[String] = []
+  let measure = fn(name : String, w0 : Double, w1 : Double, is_pop : Bool, frac : Double) -> Unit {
+    let t = ui::Tester::tree(fn(root : view::View) {
+      mobile_shots::phone(root, false, false, films_nav_issues, status=false)
+    }, w=w0, h=844.0, scale=3.0, platform=1, dark=false)
+    t.check_looks(false)
+    t.motion = ui::MotionJudged::Count
+    t.set_frame_period(1000.0 / 120.0)
+    let _ = t.frames(4, ms=16.0)
+    if is_pop {
+      t.tap(160.0, 416.0)
+      let _ = t.frames(90, ms=1000.0 / 120.0)
+      t.click(view::Role::Button, label="Back")
+    } else {
+      t.tap(160.0, 416.0)
+    }
+    let t0 = t.time()
+    let rows : Array[String] = []
+    let mut cur_w = w0
+    let mut resized = false
+    for i = 0; i < 120; i = i + 1 {
+      let before_made = match ui::view_tree() {
+        Some(tr) => tr.work_count(view::TreeCount::Made) + tr.work_count(view::TreeCount::LetGo)
+        None => 0
+      }
+      if t.frame_as_host() {
+        let after_made = match ui::view_tree() {
+          Some(tr) => tr.work_count(view::TreeCount::Made) + tr.work_count(view::TreeCount::LetGo)
+          None => 0
+        }
+        let p = t.frame_perf()
+        let laid = if after_made != before_made { 0 } else if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+        let dx_top = films_nav_word_x(t, "Delete issue")
+        let top = if dx_top == -1000.0 { -1000.0 } else { dx_top - 20.0 }
+        let dx_under = films_nav_word_x(t, "My issues")
+        let under = if dx_under == -1000.0 { -1000.0 } else { dx_under - 20.0 }
+        let scrim = films_nav_scrim_a(t)
+        let dt = t.time() - t0
+        rows.push("{\"f\":\{i},\"t\":\{dt},\"w\":\{cur_w},\"top\":\{top},\"under\":\{under},\"scrim\":\{scrim},\"laid\":\{laid}}")
+        if !resized && top != -1000.0 {
+          let hit = if is_pop { top >= w0 * frac } else { top <= w0 * (1.0 - frac) }
+          if hit {
+            resized = true
+            cur_w = w1
+            t.resize_next(w1, 844.0)
+          }
+        }
+      }
+    }
+    // (check 2s idle quiet)
+    let mut idle_2s = 0
+    let idle_end = t.time() + 2000.0
+    while t.time() < idle_end {
+      if t.frame_as_host() {
+        idle_2s = idle_2s + 1
+      }
+    }
+    parts.push("{\"scenario\":\"\{name}\",\"w0\":\{w0},\"w1\":\{w1},\"pop\":\{is_pop},\"frac\":\{frac},\"idle_2s\":\{idle_2s},\"frames\":[\{rows.join(",")}]}")
+    t.dispose()
+  }
+  for frac in [0.1, 0.5, 0.9] {
+    measure("pop_320_430_\{frac}", 320.0, 430.0, true, frac)
+    measure("pop_430_320_\{frac}", 430.0, 320.0, true, frac)
+    measure("push_320_430_\{frac}", 320.0, 430.0, false, frac)
+    measure("push_430_320_\{frac}", 430.0, 320.0, false, frac)
+  }
+  scene_sidecars.push(("\{dir}/nav-resize-metrics.json", "{\"scenarios\":[\{parts.join(",")}]}\n"))
 }

@@ -506,3 +506,553 @@ test "nav stack: a page caught on its way out whose touch the system takes back 
   mobile_audit::assert_idle_quiet(t, label="nav stack caught, called off")
   t.dispose()
 }
+
+///| A phone of initial width `w` with clickable actions on both root (`RootAction`) and pushed pages (`Back`, `PageAction`),
+///| for testing viewport width changes during push, pop and edge swipe.
+fn nav_stack_test_phone_w(
+  nav : nav::NavController[String],
+  w : Double,
+  hits : Array[String],
+  android~ : Bool = false,
+  dark~ : Bool = false,
+) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill()
+      let _ = NavStack(
+        p,
+        nav=nav,
+        root=fn(v) { nav_stack_test_page_hit(v, "Inbox", false, nav, hits) },
+        page=fn(v, route) { nav_stack_test_page_hit(v, route, true, nav, hits) },
+      )
+    })
+  }, w=w, h=852.0, platform=if android { 2 } else { 1 }, dark=dark)
+}
+
+///| A page with a hit-testable button below its label.
+fn nav_stack_test_page_hit(
+  v : view::View,
+  name : String,
+  pushed : Bool,
+  nav : nav::NavController[String],
+  hits : Array[String],
+) -> Unit {
+  let _ = v.ground(view::Live::By(fn() { mobile_tokens::theme(v).canvas }))
+  let _ = v.box(fn(c : view::View) -> Unit {
+    let _ = c.padding(view::Live::Is((20.0, 200.0, 20.0, 0.0))).gap(view::Live::Is(16.0))
+    let _ = Label(c, text=fn() { name + " page" }, style=mobile_tokens::TextStyle::Callout)
+    let _ = Button(c, label=fn() { name + "Action" }, on_press=fn() { hits.push(name) })
+  })
+  if pushed {
+    let _ = NavBar(v, title=fn() { name }, leading=fn(l) { let _ = IconButton(l, icon="chevron-left", label="Back", on_press=fn() { let _ = nav.pop() }) })
+  } else {
+    let _ = NavBar(v, title=fn() { name }, mode=TitleMode::Large)
+  }
+}
+
+///| Page left edge derived from `"<name> page"` text at `padding.left = 20`, or `-1000` when hidden/unmounted.
+fn nav_stack_test_edge(t : ui::Tester, name : String) -> Double {
+  let x = nav_stack_test_x(t, name + " page")
+  if x == -1000.0 { -1000.0 } else { x - 20.0 }
+}
+
+///| Effective scrim shown fraction `[0, 1]` on the covered page, or `0` when none is drawn.
+fn nav_stack_test_scrim(t : ui::Tester) -> Double {
+  let want = nav::scrim_ink(nav::nav_scrim_max_alpha)
+  for d in t.drawn() {
+    if d.ground == want && d.words == "" && d.w >= 200.0 && d.h >= 400.0 {
+      return d.alpha
+    }
+  }
+  0.0
+}
+
+///| Advance until a push from `w0` crosses progress `frac` (`0.1 / 0.5 / 0.9`), returning `(frames, edge)`.
+fn nav_stack_test_step_push_to(t : ui::Tester, name : String, w0 : Double, frac : Double, period : Double) -> (Int, Double) {
+  let target = w0 * (1.0 - frac)
+  let mut k = 0
+  let mut edge = nav_stack_test_edge(t, name)
+  while k < 120 && (edge == -1000.0 || edge > target) {
+    let _ = t.frame(ms=period)
+    k = k + 1
+    edge = nav_stack_test_edge(t, name)
+  }
+  (k, edge)
+}
+
+///| Advance until a pop across `w0` crosses progress `frac` (`0.1 / 0.5 / 0.9`), returning `(frames, edge)`.
+fn nav_stack_test_step_pop_to(t : ui::Tester, name : String, w0 : Double, frac : Double, period : Double) -> (Int, Double) {
+  let target = w0 * frac
+  let mut k = 0
+  let mut edge = nav_stack_test_edge(t, name)
+  while k < 120 && edge != -1000.0 && edge < target {
+    let _ = t.frame(ms=period)
+    k = k + 1
+    edge = nav_stack_test_edge(t, name)
+  }
+  (k, edge)
+}
+
+test "nav stack: resize 320->430->320 and 430->320->430 mid-pop at 10/50/90% keeps leaving page until truly offscreen with continuous edge, under and scrim" {
+  let cases : Array[(Double, Double, Double, String)] = [
+    (320.0, 430.0, 320.0, "320->430->320"),
+    (430.0, 320.0, 430.0, "430->320->430"),
+  ]
+  for c in cases {
+    let (w0, w1, w2, tag) = c
+    for frac in [0.1, 0.5, 0.9] {
+      // (1) single resize w0 -> w1: verify leaving page stays mounted until >= w1, under/scrim continuous, zero extra relayout
+      let hits : Array[String] = []
+      let nav = nav::NavController::new("root", "Inbox")
+      let t = nav_stack_test_phone_w(nav, w0, hits)
+      t.set_scale(3.0)
+      t.set_frame_period(1000.0 / 120.0)
+      let _ = t.frames(4, ms=16.0)
+      nav.push("detail", "Detail")
+      let _ = t.frames(80, ms=8.333333)
+      let _ = nav.pop()
+      let (_, top_pre) = nav_stack_test_step_pop_to(t, "Detail", w0, frac, 1000.0 / 120.0)
+      let under_pre = nav_stack_test_edge(t, "Inbox")
+      let scrim_pre = nav_stack_test_scrim(t)
+      debug_assert(top_pre > 0.0 && top_pre < w0, "\{tag} pop \{frac}: mid-pop top=\{top_pre}")
+      // (resize on the next display frame as a host does)
+      t.resize_next(w1, 852.0)
+      let _ = t.frame_as_host()
+      let top_r = nav_stack_test_edge(t, "Detail")
+      let under_r = nav_stack_test_edge(t, "Inbox")
+      let scrim_r = nav_stack_test_scrim(t)
+      // (under and scrim must not snap on resize: no 33pt under yank, no scrim darkening flash)
+      debug_assert(
+        (under_r - under_pre).abs() < 8.0,
+        "\{tag} pop \{frac}: under jumped across resize: \{under_pre} -> \{under_r}",
+      )
+      debug_assert(
+        scrim_r <= scrim_pre + 0.03 && (scrim_r - scrim_pre).abs() < 0.08,
+        "\{tag} pop \{frac}: scrim jumped across resize: \{scrim_pre} -> \{scrim_r}",
+      )
+      if top_pre < w1 {
+        // (leaving page is still on screen: must remain mounted and continuous from top_pre)
+        debug_assert(top_r != -1000.0, "\{tag} pop \{frac}: leaving page vanished prematurely at resize")
+        debug_assert(
+          top_r >= top_pre - 0.5 && (top_r - top_pre).abs() < 35.0,
+          "\{tag} pop \{frac}: top jumped across resize: \{top_pre} -> \{top_r}",
+        )
+      } else {
+        // (narrowed past leaving page: leaving page is already out of bounds, must not reappear)
+        debug_assert(top_r == -1000.0 || top_r >= w1, "\{tag} pop \{frac}: already out of bounds top=\{top_r}")
+      }
+      // (walk remaining frames as host: verify zero relayout after resize, leaving page exits past w1 before unmounting, and monotonic under/scrim)
+      let mut prev_top = top_r
+      let mut prev_under = under_r
+      let mut prev_scrim = scrim_r
+      let mut last_visible_top = top_r
+      let mut max_laid_after = 0
+      let mut seen_unmount = top_r == -1000.0
+      for i = 0; i < 140; i = i + 1 {
+        let before_made = match ui::view_tree() {
+          Some(tr) => tr.work_count(view::TreeCount::Made) + tr.work_count(view::TreeCount::LetGo)
+          None => 0
+        }
+        if t.frame_as_host() {
+          let after_made = match ui::view_tree() {
+            Some(tr) => tr.work_count(view::TreeCount::Made) + tr.work_count(view::TreeCount::LetGo)
+            None => 0
+          }
+          if after_made == before_made {
+            let p = t.frame_perf()
+            let laid = if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+            if laid > max_laid_after {
+              max_laid_after = laid
+            }
+          }
+          let cur_top = nav_stack_test_edge(t, "Detail")
+          let cur_under = nav_stack_test_edge(t, "Inbox")
+          let cur_scrim = nav_stack_test_scrim(t)
+          if cur_top != -1000.0 {
+            debug_assert(!seen_unmount, "\{tag} pop \{frac} frame \{i}: leaving page reappeared at \{cur_top}")
+            debug_assert(cur_top >= prev_top - 0.5, "\{tag} pop \{frac} frame \{i}: top moved left \{prev_top} -> \{cur_top}")
+            last_visible_top = cur_top
+            prev_top = cur_top
+          } else {
+            seen_unmount = true
+          }
+          debug_assert(
+            cur_under >= prev_under - 0.5 && (cur_under - prev_under).abs() < 12.0,
+            "\{tag} pop \{frac} frame \{i}: under discontinuity \{prev_under} -> \{cur_under}",
+          )
+          debug_assert(
+            cur_scrim <= prev_scrim + 0.015,
+            "\{tag} pop \{frac} frame \{i}: scrim darkened \{prev_scrim} -> \{cur_scrim}",
+          )
+          prev_under = cur_under
+          prev_scrim = cur_scrim
+        }
+      }
+      debug_assert(max_laid_after == 0, "\{tag} pop \{frac}: motion frames laid out \{max_laid_after} nodes")
+      if top_pre < w1 {
+        // (leaving page must have travelled all the way near w1 before unmounting — not stuck at w0=320!)
+        debug_assert(
+          last_visible_top >= w1 - 2.0,
+          "\{tag} pop \{frac}: leaving page unmounted early at \{last_visible_top} (w1=\{w1})",
+        )
+      }
+      debug_assert(nav.depth() == 1 && nav_stack_test_near(nav_stack_test_edge(t, "Inbox"), 0.0, tol=0.5), "\{tag} pop \{frac}: settled at root")
+      debug_assert(nav_stack_test_edge(t, "Detail") == -1000.0, "\{tag} pop \{frac}: leaving unmounted")
+      mobile_audit::assert_idle_quiet(t, ms=2000.0, label="\{tag} pop \{frac} idle 2s")
+      t.click(view::Role::Button, label="InboxAction")
+      debug_assert(hits.length() == 1 && hits[0] == "Inbox", "\{tag} pop \{frac}: root hit works")
+      t.dispose()
+
+      // (2) double resize w0 -> w1 -> w2 mid-pop: must stay continuous and settle cleanly at w2
+      let hits2 : Array[String] = []
+      let nav2 = nav::NavController::new("root", "Inbox")
+      let t2 = nav_stack_test_phone_w(nav2, w0, hits2)
+      t2.set_scale(3.0)
+      t2.set_frame_period(1000.0 / 120.0)
+      let _ = t2.frames(4, ms=16.0)
+      nav2.push("detail", "Detail")
+      let _ = t2.frames(80, ms=8.333333)
+      let _ = nav2.pop()
+      let (_, top_p1) = nav_stack_test_step_pop_to(t2, "Detail", w0, frac, 1000.0 / 120.0)
+      t2.resize_next(w1, 852.0)
+      let _ = t2.frame_as_host()
+      let _ = t2.frame_as_host()
+      let _ = t2.frame_as_host()
+      let under_mid = nav_stack_test_edge(t2, "Inbox")
+      let scrim_mid = nav_stack_test_scrim(t2)
+      let top_mid = nav_stack_test_edge(t2, "Detail")
+      t2.resize_next(w2, 852.0)
+      let _ = t2.frame_as_host()
+      let under_r2 = nav_stack_test_edge(t2, "Inbox")
+      let scrim_r2 = nav_stack_test_scrim(t2)
+      let top_r2 = nav_stack_test_edge(t2, "Detail")
+      debug_assert(
+        (under_r2 - under_mid).abs() < 8.0,
+        "\{tag} double pop \{frac}: under jumped on second resize \{under_mid} -> \{under_r2}",
+      )
+      debug_assert(
+        (scrim_r2 - scrim_mid).abs() < 0.08,
+        "\{tag} double pop \{frac}: scrim jumped on second resize \{scrim_mid} -> \{scrim_r2}",
+      )
+      if top_p1 >= w1 {
+        // (once out of bounds at w1, widening back to w2 must NOT resurrect the leaving page)
+        debug_assert(top_r2 == -1000.0, "\{tag} double pop \{frac}: leaving page resurrected at \{top_r2}")
+      } else if top_mid != -1000.0 && top_mid < w2 {
+        debug_assert(
+          top_r2 != -1000.0 && (top_r2 - top_mid).abs() < 35.0,
+          "\{tag} double pop \{frac}: top jumped on second resize \{top_mid} -> \{top_r2}",
+        )
+      }
+      let _ = t2.frames(140, ms=1000.0 / 120.0)
+      debug_assert(nav2.depth() == 1 && nav_stack_test_near(nav_stack_test_edge(t2, "Inbox"), 0.0, tol=0.5), "\{tag} double pop \{frac}: settled")
+      debug_assert(nav_stack_test_edge(t2, "Detail") == -1000.0, "\{tag} double pop \{frac}: leaving gone")
+      mobile_audit::assert_idle_quiet(t2, ms=2000.0, label="\{tag} double pop \{frac} idle 2s")
+      t2.click(view::Role::Button, label="InboxAction")
+      debug_assert(hits2.length() == 1 && hits2[0] == "Inbox", "\{tag} double pop \{frac}: root hit")
+      t2.dispose()
+    }
+  }
+}
+
+test "nav stack: resize 320->430->320 and 430->320->430 mid-push at 10/50/90% preserves continuity, velocity and zero per-frame relayout" {
+  let cases : Array[(Double, Double, Double, String)] = [
+    (320.0, 430.0, 320.0, "320->430->320"),
+    (430.0, 320.0, 430.0, "430->320->430"),
+  ]
+  for c in cases {
+    let (w0, w1, w2, tag) = c
+    for frac in [0.1, 0.5, 0.9] {
+      let hits : Array[String] = []
+      let nav = nav::NavController::new("root", "Inbox")
+      let t = nav_stack_test_phone_w(nav, w0, hits)
+      t.set_scale(3.0)
+      t.set_frame_period(1000.0 / 120.0)
+      let _ = t.frames(4, ms=16.0)
+      nav.push("detail", "Detail")
+      let (_, top_pre) = nav_stack_test_step_push_to(t, "Detail", w0, frac, 1000.0 / 120.0)
+      let under_pre = nav_stack_test_edge(t, "Inbox")
+      let scrim_pre = nav_stack_test_scrim(t)
+      debug_assert(top_pre > 0.0 && top_pre < w0, "\{tag} push \{frac}: mid-push top=\{top_pre}")
+      t.resize_next(w1, 852.0)
+      let _ = t.frame_as_host()
+      let top_r1 = nav_stack_test_edge(t, "Detail")
+      let under_r1 = nav_stack_test_edge(t, "Inbox")
+      let scrim_r1 = nav_stack_test_scrim(t)
+      debug_assert(
+        (under_r1 - under_pre).abs() < 10.0,
+        "\{tag} push \{frac}: under jumped on resize 1: \{under_pre} -> \{under_r1}",
+      )
+      debug_assert(
+        (scrim_r1 - scrim_pre).abs() < 0.08,
+        "\{tag} push \{frac}: scrim jumped on resize 1: \{scrim_pre} -> \{scrim_r1}",
+      )
+      if top_pre <= w1 {
+        debug_assert(
+          top_r1 <= top_pre + 0.5 && (top_r1 - top_pre).abs() < 35.0,
+          "\{tag} push \{frac}: top jumped on resize 1: \{top_pre} -> \{top_r1}",
+        )
+      } else {
+        // (narrowed past incoming edge: enters immediately on next frame without stalling offscreen)
+        let _ = t.frame_as_host()
+        let top_next = nav_stack_test_edge(t, "Detail")
+        debug_assert(
+          top_next < w1 - 1.0,
+          "\{tag} push \{frac}: stalled offscreen after narrow: top_r1=\{top_r1} top_next=\{top_next}",
+        )
+      }
+      // (second resize w1 -> w2 mid-push)
+      let _ = t.frame_as_host()
+      let top_m2 = nav_stack_test_edge(t, "Detail")
+      let under_m2 = nav_stack_test_edge(t, "Inbox")
+      let scrim_m2 = nav_stack_test_scrim(t)
+      t.resize_next(w2, 852.0)
+      let _ = t.frame_as_host()
+      let top_r2 = nav_stack_test_edge(t, "Detail")
+      let under_r2 = nav_stack_test_edge(t, "Inbox")
+      let scrim_r2 = nav_stack_test_scrim(t)
+      if under_m2 != -1000.0 && under_r2 != -1000.0 {
+        debug_assert(
+          (under_r2 - under_m2).abs() < 10.0,
+          "\{tag} push \{frac}: under jumped on resize 2: \{under_m2} -> \{under_r2}",
+        )
+        debug_assert(
+          (scrim_r2 - scrim_m2).abs() < 0.08,
+          "\{tag} push \{frac}: scrim jumped on resize 2: \{scrim_m2} -> \{scrim_r2}",
+        )
+      }
+      if top_m2 <= w2 {
+        debug_assert(
+          top_r2 <= top_m2 + 0.5 && (top_r2 - top_m2).abs() < 35.0,
+          "\{tag} push \{frac}: top jumped on resize 2: \{top_m2} -> \{top_r2}",
+        )
+      }
+      let mut max_laid_after = 0
+      for _i = 0; _i < 140; _i = _i + 1 {
+        let before_made = match ui::view_tree() {
+          Some(tr) => tr.work_count(view::TreeCount::Made) + tr.work_count(view::TreeCount::LetGo)
+          None => 0
+        }
+        if t.frame_as_host() {
+          let after_made = match ui::view_tree() {
+            Some(tr) => tr.work_count(view::TreeCount::Made) + tr.work_count(view::TreeCount::LetGo)
+            None => 0
+          }
+          if after_made == before_made {
+            let p = t.frame_perf()
+            let laid = if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+            if laid > max_laid_after {
+              max_laid_after = laid
+            }
+          }
+        }
+      }
+      debug_assert(max_laid_after == 0, "\{tag} push \{frac}: motion laid out \{max_laid_after}")
+      debug_assert(nav.depth() == 2 && nav_stack_test_near(nav_stack_test_edge(t, "Detail"), 0.0, tol=0.5), "\{tag} push \{frac}: landed")
+      debug_assert(nav_stack_test_edge(t, "Inbox") == -1000.0, "\{tag} push \{frac}: under parked")
+      mobile_audit::assert_idle_quiet(t, ms=2000.0, label="\{tag} push \{frac} idle 2s")
+      t.click(view::Role::Button, label="DetailAction")
+      debug_assert(hits.length() == 1 && hits[0] == "Detail", "\{tag} push \{frac}: top hit works")
+      t.dispose()
+    }
+  }
+}
+
+test "nav stack: edge swipe held, released, cancelled (Off) and caught mid-flight across 320->430->320 and 430->320->430 has zero drift under finger and smooth under/scrim" {
+  // (1) Held at 170pt across 320 -> 430 -> 320: zero drift under finger, 1:1 tracking after resize, smooth under/scrim
+  let hits : Array[String] = []
+  let nav = nav::NavController::new("root", "Inbox")
+  let t = nav_stack_test_phone_w(nav, 320.0, hits)
+  t.set_scale(3.0)
+  t.set_frame_period(1000.0 / 120.0)
+  let _ = t.frames(4, ms=16.0)
+  nav.push("detail", "Detail")
+  let _ = t.frames(80, ms=8.333333)
+  t.touch(0, 10.0, 400.0)
+  for x in [40.0, 100.0, 180.0] {
+    let _ = t.frame(ms=16.0)
+    t.touch(1, x, 400.0)
+  }
+  let _ = t.frame(ms=16.0)
+  let held_pre = nav_stack_test_edge(t, "Detail")
+  let under_pre = nav_stack_test_edge(t, "Inbox")
+  let scrim_pre = nav_stack_test_scrim(t)
+  debug_assert(nav_stack_test_near(held_pre, 170.0, tol=0.6), "held at 170: \{held_pre}")
+  t.resize_next(430.0, 852.0)
+  let _ = t.frame_as_host()
+  let held_w = nav_stack_test_edge(t, "Detail")
+  let under_w = nav_stack_test_edge(t, "Inbox")
+  let scrim_w = nav_stack_test_scrim(t)
+  debug_assert(nav_stack_test_near(held_w, held_pre, tol=0.6), "zero drift under finger on widen: \{held_pre} -> \{held_w}")
+  debug_assert((under_w - under_pre).abs() < 8.0, "under smooth on held widen: \{under_pre} -> \{under_w}")
+  debug_assert((scrim_w - scrim_pre).abs() < 0.05, "scrim smooth on held widen: \{scrim_pre} -> \{scrim_w}")
+  // (move finger 20pt right while widened: 1:1 with zero drift)
+  t.touch(1, 200.0, 400.0)
+  let _ = t.frame(ms=16.0)
+  let held_m = nav_stack_test_edge(t, "Detail")
+  debug_assert(nav_stack_test_near(held_m, 190.0, tol=0.6), "1:1 after widen: \{held_m}")
+  // (still release at 190 / 430 = 44.2% < 50%: cancels cleanly back to 0)
+  let _ = t.frames(15, ms=16.0)
+  t.touch(2, 200.0, 400.0)
+  let _ = t.frames(100, ms=1000.0 / 120.0)
+  debug_assert(nav.depth() == 2 && nav_stack_test_near(nav_stack_test_edge(t, "Detail"), 0.0, tol=0.5), "cancelled on 430")
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, label="swipe held widen cancel 2s")
+  t.dispose()
+
+  // (2) Held past narrowed edge (430 -> 320 at d.x=370, held_at=360): re-anchors immediately (zero dead zone on drag left, clean Off)
+  let hits2 : Array[String] = []
+  let nav2 = nav::NavController::new("root", "Inbox")
+  let t2 = nav_stack_test_phone_w(nav2, 430.0, hits2)
+  t2.set_scale(3.0)
+  t2.set_frame_period(1000.0 / 120.0)
+  let _ = t2.frames(4, ms=16.0)
+  nav2.push("detail", "Detail")
+  let _ = t2.frames(80, ms=8.333333)
+  t2.touch(0, 10.0, 400.0)
+  for x in [90.0, 190.0, 290.0, 370.0] {
+    let _ = t2.frame(ms=16.0)
+    t2.touch(1, x, 400.0)
+  }
+  let _ = t2.frame(ms=16.0)
+  let under_n0 = nav_stack_test_edge(t2, "Inbox")
+  t2.resize_next(320.0, 852.0)
+  let _ = t2.frame_as_host()
+  let under_n1 = nav_stack_test_edge(t2, "Inbox")
+  debug_assert((under_n1 - under_n0).abs() < 8.0, "under smooth on narrow past held: \{under_n0} -> \{under_n1}")
+  // (drag left 20pt from 370 -> 350: must immediately move page from 320 -> 300, no stale 40pt dead zone!)
+  t2.touch(1, 350.0, 400.0)
+  let _ = t2.frame(ms=16.0)
+  let dragged_back = nav_stack_test_edge(t2, "Detail")
+  debug_assert(nav_stack_test_near(dragged_back, 300.0, tol=1.0), "zero dead zone dragging back: \{dragged_back}")
+  // (system Off: springs cleanly back to 0)
+  t2.touch(3, 350.0, 400.0)
+  let _ = t2.frames(120, ms=1000.0 / 120.0)
+  debug_assert(nav2.depth() == 2 && nav_stack_test_near(nav_stack_test_edge(t2, "Detail"), 0.0, tol=0.5), "Off returned cleanly")
+  mobile_audit::assert_idle_quiet(t2, ms=2000.0, label="swipe narrow Off 2s")
+  t2.dispose()
+
+  // (3) Catch mid-pop at 320 -> resize 320 -> 430 -> drag 1:1 -> flick right -> pops all the way to 430
+  let hits3 : Array[String] = []
+  let nav3 = nav::NavController::new("root", "Inbox")
+  let t3 = nav_stack_test_phone_w(nav3, 320.0, hits3)
+  t3.set_scale(3.0)
+  t3.set_frame_period(1000.0 / 120.0)
+  let _ = t3.frames(4, ms=16.0)
+  nav3.push("detail", "Detail")
+  let _ = t3.frames(80, ms=8.333333)
+  let _ = nav3.pop()
+  let (_, _) = nav_stack_test_step_pop_to(t3, "Detail", 320.0, 0.4, 1000.0 / 120.0)
+  t3.touch(0, 200.0, 400.0)
+  let _ = t3.frame(ms=16.0)
+  debug_assert(nav3.depth() == 2, "caught back onto stack")
+  let caught = nav_stack_test_edge(t3, "Detail")
+  t3.resize_next(430.0, 852.0)
+  let _ = t3.frame_as_host()
+  let caught_w = nav_stack_test_edge(t3, "Detail")
+  debug_assert(nav_stack_test_near(caught_w, caught, tol=0.6), "caught page zero drift on widen: \{caught} -> \{caught_w}")
+  // (drag right 120pt fast and release: commits and exits all the way to 430)
+  for x in [240.0, 280.0, 320.0] {
+    t3.touch(1, x, 400.0)
+    let _ = t3.frame(ms=16.0)
+  }
+  t3.touch(2, 320.0, 400.0)
+  let mut last_vis = nav_stack_test_edge(t3, "Detail")
+  for _i = 0; _i < 120; _i = _i + 1 {
+    if t3.frame_as_host() {
+      let cur = nav_stack_test_edge(t3, "Detail")
+      if cur != -1000.0 {
+        last_vis = cur
+      }
+    }
+  }
+  debug_assert(last_vis >= 428.0, "caught flick exited to 430, not old 320: \{last_vis}")
+  debug_assert(nav3.depth() == 1 && nav_stack_test_near(nav_stack_test_edge(t3, "Inbox"), 0.0, tol=0.5), "popped cleanly")
+  mobile_audit::assert_idle_quiet(t3, ms=2000.0, label="caught widen flick 2s")
+  t3.dispose()
+}
+
+test "nav stack: old pop settle after resize cannot unmount a newly pushed page; 60Hz, 120Hz and Reduce Motion all settle cleanly" {
+  // (1) Old settle cannot unmount a new page pushed mid-pop after resize
+  let hits : Array[String] = []
+  let nav = nav::NavController::new("root", "Inbox")
+  let t = nav_stack_test_phone_w(nav, 320.0, hits)
+  t.set_scale(3.0)
+  t.set_frame_period(1000.0 / 120.0)
+  let _ = t.frames(4, ms=16.0)
+  nav.push("detail", "Detail")
+  let _ = t.frames(80, ms=8.333333)
+  let _ = nav.pop()
+  let (_, _) = nav_stack_test_step_pop_to(t, "Detail", 320.0, 0.5, 1000.0 / 120.0)
+  t.resize_next(430.0, 852.0)
+  let _ = t.frame_as_host()
+  let _ = t.frames(3, ms=1000.0 / 120.0)
+  // (push a brand new route while old pop is still gliding to 430)
+  nav.push("other", "Other")
+  // (advance well past both the old 320 settle and the redirected 430 settle)
+  let _ = t.frames(160, ms=1000.0 / 120.0)
+  debug_assert(nav.depth() == 2, "new page still on stack")
+  debug_assert(nav_stack_test_near(nav_stack_test_edge(t, "Other"), 0.0, tol=0.5), "new page landed and not unmounted")
+  debug_assert(nav_stack_test_edge(t, "Detail") == -1000.0, "old leaving page gone")
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, label="new push over resized pop 2s")
+  t.click(view::Role::Button, label="OtherAction")
+  debug_assert(hits.length() == 1 && hits[0] == "Other", "new page clickable")
+  t.dispose()
+
+  // (2) 60Hz and 120Hz mid-pop widen 320 -> 430
+  for hz in [60.0, 120.0] {
+    let period = 1000.0 / hz
+    let h_hits : Array[String] = []
+    let h_nav = nav::NavController::new("root", "Inbox")
+    let ht = nav_stack_test_phone_w(h_nav, 320.0, h_hits)
+    ht.set_scale(3.0)
+    ht.set_frame_period(period)
+    let _ = ht.frames(4, ms=period)
+    h_nav.push("detail", "Detail")
+    let _ = ht.frames(60, ms=period)
+    let _ = h_nav.pop()
+    let (_, _) = nav_stack_test_step_pop_to(ht, "Detail", 320.0, 0.5, period)
+    ht.resize_next(430.0, 852.0)
+    let _ = ht.frame_as_host()
+    let mut last_vis = nav_stack_test_edge(ht, "Detail")
+    for _i = 0; _i < 120; _i = _i + 1 {
+      if ht.frame_as_host() {
+        let cur = nav_stack_test_edge(ht, "Detail")
+        if cur != -1000.0 {
+          last_vis = cur
+        }
+      }
+    }
+    debug_assert(last_vis >= 428.0, "\{hz}Hz widen pop exited to 430: \{last_vis}")
+    debug_assert(h_nav.depth() == 1 && nav_stack_test_near(nav_stack_test_edge(ht, "Inbox"), 0.0, tol=0.5), "\{hz}Hz settled")
+    mobile_audit::assert_idle_quiet(ht, ms=2000.0, label="\{hz}Hz widen pop 2s")
+    ht.dispose()
+  }
+
+  // (3) Reduce Motion: resize during held swipe and release lands immediately, zero traveling frames, 2s idle quiet
+  let r_hits : Array[String] = []
+  let r_nav = nav::NavController::new("root", "Inbox")
+  let rt = nav_stack_test_phone_w(r_nav, 320.0, r_hits)
+  rt.set_scale(3.0)
+  rt.set_reduce_motion(true)
+  let _ = rt.frames(3, ms=16.0)
+  r_nav.push("detail", "Detail")
+  let _ = rt.frame(ms=16.0)
+  rt.touch(0, 10.0, 400.0)
+  for x in [60.0, 140.0, 180.0] {
+    let _ = rt.frame(ms=16.0)
+    rt.touch(1, x, 400.0)
+  }
+  let _ = rt.frame(ms=16.0)
+  rt.resize_next(430.0, 852.0)
+  let _ = rt.frame_as_host()
+  debug_assert(nav_stack_test_near(nav_stack_test_edge(rt, "Detail"), 170.0, tol=0.6), "RM held zero drift")
+  // (at 170/430 < 0.5, let go lands at 0 in one frame)
+  let _ = rt.frames(5, ms=16.0)
+  rt.touch(2, 180.0, 400.0)
+  let _ = rt.frame(ms=16.0)
+  debug_assert(r_nav.depth() == 2 && nav_stack_test_near(nav_stack_test_edge(rt, "Detail"), 0.0, tol=0.5), "RM landed at once")
+  mobile_audit::assert_idle_quiet(rt, ms=2000.0, label="RM resize 2s")
+  rt.dispose()
+}
