@@ -52,7 +52,8 @@ let chips_drag_slop : Double = 6.0
 ///| (the way between on `m_choose`, the press wash under the finger). `trailing_icon` (a `16pt` glyph) or `count`
 ///| (secondary figures) trails the words behind a hairline `8pt` either side of it, drawn while chosen (its room kept
 ///| either way, so choosing never moves a chip). Drawn `36pt` tall, pressed anywhere in the `44pt` (`48dp`) band.
-///| `spoken`: what a screen reader calls it, where that is longer than its words (none: its words).
+///| `spoken`: what a screen reader calls it, where that is longer than its words (none: its words). `disabled`: drawn at
+///| `press_off_alpha`, taking no press, no focus and no haptic, handing gestures to what scrolls round it.
 ///|
 ///| Made of atoms only: a `Pressable` (a toggle button saying whether it is chosen) holding a `Floating` surface faded
 ///| in as it is chosen, washed as it is pressed; `Label`s, an upright `Hair` separator and a `Glyph`.
@@ -65,8 +66,9 @@ pub fn Chip(
   trailing_icon? : String,
   count? : () -> String,
   spoken? : () -> String,
+  disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
-  chip_in(parent, label~, selected~, on_press~, trailing_icon?=trailing_icon, count?=count, spoken?=spoken)
+  chip_in(parent, label~, selected~, on_press~, trailing_icon?=trailing_icon, count?=count, spoken?=spoken, disabled~)
 }
 
 ///| A filter chip, with optional horizontal padding (`pad_x`) and equal-column fill (`fill`) for rows that share the
@@ -80,13 +82,15 @@ fn chip_in(
   trailing_icon? : String,
   count? : () -> String,
   spoken? : () -> String,
+  disabled~ : () -> Bool = fn() { false },
   pad_x~ : Double = chip_pad_x,
   fill~ : Bool = false,
   basis? : () -> Double,
 ) -> view::View {
   // (read out by `spoken` where its words are shortened for the eye: "7 days" read "Last 7 days")
-  Pressable(parent, label=spoken.unwrap_or(label), on_press~, feel=PressFeel::None, selected~, children=fn(hit : view::View) -> Unit {
+  Pressable(parent, label=spoken.unwrap_or(label), on_press~, feel=PressFeel::None, selected~, disabled~, children=fn(hit : view::View) -> Unit {
     let reach = hit_of(hit)
+    let _ = hit.group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
     if fill {
       let b = match basis {
         Some(f) => view::Live::By(fn() { Some(f()) })
@@ -311,6 +315,9 @@ pub fn segment_widths(words : Array[Double], room : Double, gap : Double, reach 
 ///| Every frame of its motion is the compositor's: the capsule is laid out once and moved (`moved_by_way`), its width
 ///| between two segments' drawn by its ground alone; each label is two runs of words laid one over the other, the
 ///| secondary one fading out as the ink one fades in, so no ink changes and nothing is measured or shaped again.
+///| `disabled`: drawn at `press_off_alpha`, taking no press, drag, focus or keys (a drag in hand is called off at once
+///| and returns the pill without committing), handing gestures to what scrolls round it; external `selected` changes
+///| still update the pill and words.
 #render_thread
 pub fn Segmented(
   parent : view::View,
@@ -319,11 +326,12 @@ pub fn Segmented(
   on_select~ : (Int) -> Unit,
   label~ : String = "Segmented Control",
   fill~ : Bool = false,
+  disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
   let n = labels.length()
   let last = if n > 0 { (n - 1).to_double() } else { 0.0 }
   let pick = fn(i : Int) -> Unit {
-    if i != signals::untracked(selected) {
+    if !signals::untracked(disabled) && i != signals::untracked(selected) {
       mobile_tokens::haptic_select()
       on_select(i)
     }
@@ -344,7 +352,7 @@ pub fn Segmented(
       }
       measured.v.1
     }
-    let _ = headless::radio_group(inner, fn() { label }, selected, pick, fn(row : view::View, rg : headless::RadioGroup[Int]) -> Unit {
+    let _ = headless::radio_group(inner, fn() { label }, selected, pick, disabled=disabled, fn(row : view::View, rg : headless::RadioGroup[Int]) -> Unit {
       let reach = hit_of(row)
       let _ = row
       .row(view::Live::Is(true))
@@ -352,6 +360,7 @@ pub fn Segmented(
       .height(view::Live::Is(Some(reach)))
       .gap(view::Live::Is(gap))
       .shrink(view::Live::Is(0.0))
+      .group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
       if fill {
         let _ = row.fills_across(view::Live::Is(true))
       }
@@ -450,9 +459,32 @@ pub fn Segmented(
         })
       }
       // (only a finger put down on the pill drags it; where it took hold, where the pill's edge stood then)
+      let dragging = ui::ref_new(false)
       let held = ui::ref_new((0.0, 0.0))
+      let cancel_drag = fn() -> Unit {
+        dragging.v = false
+        held.v = (0.0, 0.0)
+        go(signals::untracked(selected).to_double(), None)
+      }
+      row.reacts(disabled, at_start=false, fn(off : Bool) -> Unit {
+        if off && dragging.v {
+          cancel_drag()
+        }
+      })
+      let _ = row.owns(fn() {
+        dragging.v = false
+        held.v = (0.0, 0.0)
+        leg.v = None
+        slide.at.stop()
+        slide.fade.stop()
+      })
       let _ = row
-      .claims(fn(dx : Double, dy : Double) -> Bool { dx.abs() > chips_drag_slop && dx.abs() > dy.abs() }, from=fn(x : Double, _y : Double) -> Bool {
+      .claims(fn(dx : Double, dy : Double) -> Bool {
+        !signals::untracked(disabled) && dx.abs() > chips_drag_slop && dx.abs() > dy.abs()
+      }, from=fn(x : Double, _y : Double) -> Bool {
+        if signals::untracked(disabled) {
+          return false
+        }
         let (starts, ws) = now_geometry()
         let (px, pw) = drawn_at(starts, ws, slide.at.value_at(row.cause_at()))
         pw > 0.0 && x >= px && x < px + pw
@@ -461,14 +493,36 @@ pub fn Segmented(
         let (starts, ws) = now_geometry()
         match d.kind {
           view::DragIs::Down => {
+            if signals::untracked(disabled) {
+              dragging.v = false
+              return
+            }
+            dragging.v = true
             // (caught mid-slide: held where it is drawn, between the segments it stands between from now on)
             let pos = pos_at(starts, drawn_at(starts, ws, slide.at.value_at(row.cause_at())).0).0
             leg.v = None
             slide.hold(pos)
             held.v = (d.wx, pill_at(starts, ws, pos).0)
           }
-          view::DragIs::Moved => slide.hold(pos_at(starts, held.v.1 + d.wx - held.v.0).0)
+          view::DragIs::Moved => {
+            if !dragging.v {
+              return
+            }
+            if signals::untracked(disabled) {
+              cancel_drag()
+              return
+            }
+            slide.hold(pos_at(starts, held.v.1 + d.wx - held.v.0).0)
+          }
           view::DragIs::Up => {
+            if !dragging.v {
+              return
+            }
+            if signals::untracked(disabled) {
+              cancel_drag()
+              return
+            }
+            dragging.v = false
             let (pos, step) = pos_at(starts, held.v.1 + d.wx - held.v.0)
             // (the finger's speed, points a ms, in segments a second)
             let speed = d.vx() * 1000.0 / step
@@ -476,7 +530,10 @@ pub fn Segmented(
             go(to, Some(speed))
             pick(to.to_int())
           }
-          view::DragIs::Off => go(signals::untracked(selected).to_double(), None)
+          view::DragIs::Off =>
+          if dragging.v {
+            cancel_drag()
+          }
         }
       })
       for i, name in labels {

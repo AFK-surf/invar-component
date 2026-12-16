@@ -603,3 +603,348 @@ test "chips: made of atoms in as few nodes as before, the hairline the floating 
   debug_assert(seg <= 15, "a switch of three: \{seg} nodes")
   t2.dispose()
 }
+
+///| The effective alpha of `s` drawn in `t`.
+fn chips_test_word_alpha(t : ui::Tester, s : String) -> Double {
+  mobile_audit::seen_alpha(word(t, s))
+}
+
+///|
+fn chips_test_near(a : Double, b : Double, tol~ : Double = 0.02) -> Bool {
+  (a - b).abs() <= tol
+}
+
+test "chip: disabled dims to press_off_alpha, blocks tap, in-flight up, a11y and keys, yields drag to parent scroll, follows external selected, re-enables cleanly" {
+  let chosen = signals::signal(0)
+  let off = signals::signal(true)
+  let hits = ui::ref_new(0)
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) {
+    chips_test_screen(root, false, false, fn(p) {
+      let _ = ChipRow(p, label="Filters", children=fn(row : view::View) -> Unit {
+        for i, name in ["Assigned", "Created", "Subscribed", "Archived", "Longer extra filter"] {
+          let idx = i
+          let _ = Chip(
+            row,
+            label=fn() { name },
+            selected=fn() { chosen.get() == idx },
+            on_press=fn() {
+              hits.v = hits.v + 1
+              chosen.set(idx)
+            },
+            trailing_icon?=if i == 1 { Some("filter") } else { None },
+            count?=if i == 2 { Some(fn() { "3" }) } else { None },
+            disabled=fn() { off.get() },
+          )
+        }
+      })
+    })
+  })
+  let _ = t.frames(2, ms=16.0)
+  // (drawn at press_off_alpha, both chosen and unchosen)
+  debug_assert(chips_test_near(chips_test_word_alpha(t, "Assigned"), mobile_tokens::press_off_alpha), "chosen chip dimmed: \{chips_test_word_alpha(t, "Assigned")}")
+  debug_assert(chips_test_near(chips_test_word_alpha(t, "Created"), mobile_tokens::press_off_alpha), "unchosen chip dimmed: \{chips_test_word_alpha(t, "Created")}")
+  // (screen reader: disabled=true and no Activate action)
+  let cr_sem = t.all(view::Role::Button, label="Created")[0]
+  debug_assert(cr_sem.disabled, "chip said disabled")
+  debug_assert(!cr_sem.actions.contains(view::Action::Activate), "disabled chip stops Activate action")
+  // (tap / click / a11y Activate / keyboard Tab+Enter all blocked)
+  let ticks0 = t.haptics().length()
+  let (cx, cy) = middle_of(t, view::Role::Button, "Created")
+  t.tap(cx, cy)
+  let _ = t.frames(10, ms=16.0)
+  t.act(view::Role::Button, view::Action::Activate, label="Created")
+  let _ = t.frames(5, ms=16.0)
+  t.tab()
+  t.enter()
+  let _ = t.frames(5, ms=16.0)
+  debug_assert(hits.v == 0 && chosen.get() == 0 && t.haptics().length() == ticks0, "disabled chip blocks all interaction")
+  // (gesture handoff: horizontal drag starting on a disabled chip scrolls parent ChipRow)
+  let before_x = word(t, "Assigned").x
+  let (sx, sy) = middle_of(t, view::Role::Button, "Subscribed")
+  t.drag(sx, sy, 30.0, sy, steps=8)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(word(t, "Assigned").x < before_x - 20.0, "drag on disabled chip scrolls parent ChipRow")
+  debug_assert(hits.v == 0 && chosen.get() == 0, "scroll did not commit chip")
+  // (external selected update still updates visual while disabled)
+  let th = mobile_tokens::Theme::light()
+  chosen.set(1)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(chip_faces(t)[1].ground == th.floating && word(t, "Created").ink == th.ink, "external selected updates disabled chip visuals")
+  debug_assert(chips_test_near(chips_test_word_alpha(t, "Created"), mobile_tokens::press_off_alpha), "still dimmed while disabled")
+  mobile_audit::assert_idle_quiet(t, label="disabled chip at rest")
+  // (re-enable: no stale commit, full opacity restored)
+  off.set(false)
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(hits.v == 0, "re-enable has no stale commit")
+  debug_assert(chips_test_near(chips_test_word_alpha(t, "Created"), 1.0), "full opacity on re-enable")
+  // (in-flight press: Down while enabled -> disabled flips true -> Up must not commit)
+  let (ax, ay) = middle_of(t, view::Role::Button, "Subscribed")
+  t.touch(0, ax, ay)
+  let _ = t.frames(2, ms=16.0)
+  off.set(true)
+  let _ = t.frames(2, ms=16.0)
+  t.touch(2, ax, ay)
+  let _ = t.frames(10, ms=16.0)
+  debug_assert(hits.v == 0 && chosen.get() == 1, "in-flight Up while disabled does not commit")
+  // (re-enable before Up: Down while enabled -> disabled flips true -> re-enabled before Up -> Up must not commit)
+  off.set(false)
+  let _ = t.frames(2, ms=16.0)
+  t.touch(0, ax, ay)
+  let _ = t.frames(2, ms=16.0)
+  off.set(true)
+  let _ = t.frames(2, ms=16.0)
+  off.set(false)
+  let _ = t.frames(2, ms=16.0)
+  t.touch(2, ax, ay)
+  let _ = t.frames(10, ms=16.0)
+  debug_assert(hits.v == 0 && chosen.get() == 1, "re-enable before Up does not commit stale press")
+  // (fresh tap after re-enable works)
+  t.click(view::Role::Button, label="Subscribed")
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(hits.v == 1 && chosen.get() == 2, "fresh tap after re-enable commits")
+  mobile_audit::assert_idle_quiet(t, label="chip re-enabled at rest")
+  t.dispose()
+}
+
+test "chip: disabled across dark, Android, Chinese, long words, 320x1.3 and mount/unmount" {
+  let chosen = signals::signal(0)
+  let shown = signals::signal(true)
+  let long = ["全部筛选条件", "我负责的问题", "Subscribed by me", "最近更新"]
+  for android in [false, true] {
+    let t = ui::Tester::tree(w=320.0, h=852.0, platform=if android { 2 } else { 1 }, dark=android, fn(root) {
+      chips_test_screen(root, android, android, fn(p) {
+        let _ = p.show(fn() { shown.get() }, fn(host) {
+          let _ = ChipRow(host, label="Filters", children=fn(row : view::View) -> Unit {
+            for i, name in long {
+              let idx = i
+              let _ = Chip(row, label=fn() { name }, selected=fn() { chosen.get() == idx }, on_press=fn() { chosen.set(idx) }, disabled=fn() { true })
+            }
+          })
+        })
+      })
+    })
+    t.set_font_scale(1.3)
+    let _ = t.frames(3, ms=16.0)
+    assert_words_apart(t, "disabled chips 320x1.3")
+    mobile_audit::assert_mobile_native(t, label="disabled chips", android=android)
+    mobile_audit::assert_idle_quiet(t, label="disabled chips quiet")
+    shown.set(false)
+    let _ = t.frames(2, ms=16.0)
+    mobile_audit::assert_idle_quiet(t, label="disabled chips unmounted quiet")
+    shown.set(true)
+    let _ = t.frames(2, ms=16.0)
+    t.dispose()
+  }
+}
+
+test "segmented: disabled dims to press_off_alpha, blocks tap/a11y/keys/focus, yields drag to parent scroll, follows external selected" {
+  let chosen = signals::signal(0)
+  let off = signals::signal(true)
+  let commits = ui::ref_new(0)
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) {
+    chips_test_screen(root, false, false, fn(p) {
+      let _ = ui::scroll_row(p, fill=false, bar=false, fn(sc : view::View) -> Unit {
+        let _ = sc.row(view::Live::Is(true)).padding(view::Live::Is((16.0, 0.0, 240.0, 0.0)))
+        let _ = sc.box(fn(bar : view::View) -> Unit {
+          let _ = bar.width(view::Live::Is(Some(360.0)))
+          let _ = Segmented(
+            bar,
+            labels=["Chats", "Sources", "Files"],
+            selected=fn() { chosen.get() },
+            on_select=fn(i) {
+              commits.v = commits.v + 1
+              chosen.set(i)
+            },
+            label="Pages",
+            disabled=fn() { off.get() },
+          )
+        })
+      }).fills_across(view::Live::Is(true))
+    })
+  })
+  let _ = t.frames(2, ms=16.0)
+  // (dimmed to press_off_alpha)
+  debug_assert(chips_test_near(chips_test_word_alpha(t, "Chats"), mobile_tokens::press_off_alpha), "disabled segmented dimmed: \{chips_test_word_alpha(t, "Chats")}")
+  // (screen reader: every radio item says disabled=true and stops Activate)
+  for r in t.all(view::Role::Radio) {
+    debug_assert(r.disabled, "\{r.label} said disabled")
+    debug_assert(!r.actions.contains(view::Action::Activate), "\{r.label} stops Activate action")
+  }
+  // (tap / a11y Activate / keyboard Tab + ArrowRight + End + Enter all blocked)
+  let ticks0 = t.haptics().length()
+  let (fx, fy) = middle_of(t, view::Role::Radio, "Files")
+  t.tap(fx, fy)
+  let _ = t.frames(10, ms=16.0)
+  t.act(view::Role::Radio, view::Action::Activate, label="Files")
+  let _ = t.frames(5, ms=16.0)
+  t.tab()
+  debug_assert(t.focused() is None, "disabled segmented takes no focus")
+  t.key(ui::key_code_right)
+  t.key(ui::key_code_end)
+  t.enter()
+  let _ = t.frames(5, ms=16.0)
+  debug_assert(commits.v == 0 && chosen.get() == 0 && t.haptics().length() == ticks0, "disabled segmented blocks tap/a11y/keys")
+  // (gesture handoff: horizontal drag starting ON the chosen pill scrolls parent scroll_row instead of dragging pill)
+  let before_x = word(t, "Chats").x
+  let (cx, cy) = middle_of(t, view::Role::Radio, "Chats")
+  t.drag(cx + 100.0, cy, cx - 40.0, cy, steps=8)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(word(t, "Chats").x < before_x - 20.0, "horizontal drag on disabled segmented scrolls parent")
+  debug_assert(commits.v == 0 && chosen.get() == 0, "parent scroll did not change selection")
+  // (external selected update still slides pill and updates ink while disabled)
+  let target_before = t.all(view::Role::Radio, label="Files")[0].rect
+  chosen.set(2)
+  let _ = t.frames(60, ms=16.0)
+  let p = pill(t)
+  debug_assert((p.x - target_before.0).abs() < 1.0, "external selected moves pill while disabled: \{p.x} vs \{target_before.0}")
+  debug_assert(word(t, "Files").ink == mobile_tokens::Theme::light().ink, "external selected lights words while disabled")
+  mobile_audit::assert_idle_quiet(t, label="disabled segmented at rest")
+  t.dispose()
+}
+
+test "segmented: mid-drag disable cancels immediately, in-flight Up never commits, re-enable has no stale commit" {
+  let chosen = signals::signal(0)
+  let off = signals::signal(false)
+  let commits = ui::ref_new(0)
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) {
+    chips_test_screen(root, false, false, fn(p) {
+      let _ = p.box(fn(bar : view::View) -> Unit {
+        let _ = bar.padding(view::Live::Is((16.0, 0.0, 16.0, 0.0)))
+        let _ = Segmented(
+          bar,
+          labels=["Chats", "Sources", "Files"],
+          selected=fn() { chosen.get() },
+          on_select=fn(i) {
+            commits.v = commits.v + 1
+            chosen.set(i)
+          },
+          label="Pages",
+          disabled=fn() { off.get() },
+        )
+      })
+    })
+  })
+  let _ = t.frames(2, ms=16.0)
+  let rest_x = pill(t).x
+  let (cx, y) = middle_of(t, view::Role::Radio, "Chats")
+  let (sx, _) = middle_of(t, view::Role::Radio, "Sources")
+  let ticks0 = t.haptics().length()
+  // (start dragging pill past midpoint toward Sources)
+  t.touch(0, cx, y)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, cx + 12.0, y)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, sx + 10.0, y)
+  let _ = t.frame(ms=16.0)
+  let dragged_x = pill(t).x
+  debug_assert(dragged_x > rest_x + 40.0, "pill dragged past midpoint: \{dragged_x}")
+  // (disable mid-drag: immediately cancels drag and springs pill back to segment 0 without waiting for Up)
+  off.set(true)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert((pill(t).x - rest_x).abs() < 1.0, "mid-drag disable cancels and returns pill to rest: \{pill(t).x} vs \{rest_x}")
+  // (further Moved while disabled does not move pill)
+  t.touch(1, sx + 30.0, y)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert((pill(t).x - rest_x).abs() < 1.0, "further Moved ignored after cancel")
+  // (in-flight Up does not commit)
+  t.touch(2, sx + 30.0, y)
+  let _ = t.frames(20, ms=16.0)
+  debug_assert(commits.v == 0 && chosen.get() == 0 && t.haptics().length() == ticks0, "in-flight Up does not commit")
+  // (re-enable before Up: start another drag, disable mid-drag, re-enable before Up, then Up -> STILL no stale commit!)
+  off.set(false)
+  let _ = t.frames(2, ms=16.0)
+  t.touch(0, cx, y)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, cx + 12.0, y)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, sx + 10.0, y)
+  let _ = t.frame(ms=16.0)
+  off.set(true)
+  let _ = t.frames(2, ms=16.0)
+  off.set(false)
+  let _ = t.frames(2, ms=16.0)
+  t.touch(2, sx + 10.0, y)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(commits.v == 0 && chosen.get() == 0, "re-enable before Up has no stale commit")
+  debug_assert((pill(t).x - rest_x).abs() < 1.0, "pill back at rest")
+  // (fresh tap after re-enable works normally)
+  t.click(view::Role::Radio, label="Files")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(commits.v == 1 && chosen.get() == 2, "fresh tap works after re-enable")
+  mobile_audit::assert_idle_quiet(t, label="segmented after cancel and re-enable")
+  t.dispose()
+}
+
+test "segmented: unmount mid-drag cleans up via owns without stale commit, remount works cleanly" {
+  let chosen = signals::signal(0)
+  let shown = signals::signal(true)
+  let commits = ui::ref_new(0)
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) {
+    chips_test_screen(root, false, false, fn(p) {
+      let _ = p.show(fn() { shown.get() }, fn(host) {
+        let _ = host.box(fn(bar : view::View) -> Unit {
+          let _ = bar.padding(view::Live::Is((16.0, 0.0, 16.0, 0.0)))
+          let _ = Segmented(
+            bar,
+            labels=["Chats", "Sources", "Files"],
+            selected=fn() { chosen.get() },
+            on_select=fn(i) {
+              commits.v = commits.v + 1
+              chosen.set(i)
+            },
+            label="Pages",
+          )
+        })
+      })
+    })
+  })
+  let _ = t.frames(2, ms=16.0)
+  let (cx, y) = middle_of(t, view::Role::Radio, "Chats")
+  let (sx, _) = middle_of(t, view::Role::Radio, "Sources")
+  // (begin dragging pill)
+  t.touch(0, cx, y)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, cx + 12.0, y)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, sx + 10.0, y)
+  let _ = t.frame(ms=16.0)
+  // (unmount mid-drag before Up)
+  shown.set(false)
+  let _ = t.frames(2, ms=16.0)
+  t.touch(1, sx + 20.0, y)
+  t.touch(2, sx + 20.0, y)
+  let _ = t.frames(10, ms=16.0)
+  debug_assert(commits.v == 0 && chosen.get() == 0, "unmount mid-drag causes no stale commit")
+  mobile_audit::assert_idle_quiet(t, label="segmented unmounted mid-drag quiet")
+  // (remount: clean state, interactive again)
+  shown.set(true)
+  let _ = t.frames(2, ms=16.0)
+  t.click(view::Role::Radio, label="Sources")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(commits.v == 1 && chosen.get() == 1, "remounted segmented interactive")
+  mobile_audit::assert_idle_quiet(t, label="segmented remounted quiet")
+  t.dispose()
+}
+
+test "segmented: disabled across dark, Android, Chinese, long words and 320x1.3" {
+  for android in [false, true] {
+    let t = ui::Tester::tree(w=320.0, h=852.0, platform=if android { 2 } else { 1 }, dark=android, fn(root) {
+      chips_test_screen(root, android, android, fn(p) {
+        let _ = p.box(fn(bar : view::View) -> Unit {
+          let _ = bar.padding(view::Live::Is((16.0, 0.0, 16.0, 0.0)))
+          let _ = Segmented(bar, labels=["全部消息", "进行中任务", "已归档"], selected=fn() { 1 }, on_select=fn(_i) { () }, label="分类", disabled=fn() { true })
+        })
+        let _ = p.box(fn(bar : view::View) -> Unit {
+          let _ = bar.padding(view::Live::Is((16.0, 0.0, 16.0, 0.0)))
+          let _ = Segmented(bar, labels=["Overview", "Updates", "Issues"], selected=fn() { 0 }, on_select=fn(_i) { () }, label="Pages", fill=true, disabled=fn() { true })
+        })
+      })
+    })
+    t.set_font_scale(1.3)
+    let _ = t.frames(3, ms=16.0)
+    assert_words_apart(t, "disabled segmented 320x1.3")
+    mobile_audit::assert_mobile_native(t, label="disabled segmented", android=android)
+    mobile_audit::assert_idle_quiet(t, label="disabled segmented quiet")
+    t.dispose()
+  }
+}
