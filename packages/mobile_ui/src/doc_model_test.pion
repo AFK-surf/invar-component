@@ -1,0 +1,278 @@
+///| A document of the kinds and words of `doc`, as `kind:words` joined by `|` (what a test compares).
+fn doc_model_test_said(doc : DocModel) -> String {
+  let out : Array[String] = []
+  for b in doc.blocks {
+    let k = match b.kind {
+      DocPara => "p"
+      DocHeading(l) => "h\{l}"
+      DocBullet(i) => "b\{i}"
+      DocTask(c, i) => if c { "x\{i}" } else { "t\{i}" }
+      DocCode(l) => "c(\{l})"
+      DocQuote => "q"
+    }
+    out.push(k + ":" + b.text)
+  }
+  out.join("|")
+}
+
+///|
+let doc_model_test_md : String =
+#|## HBT-14: Build weekly progress chart
+#|
+#|We want to add weekly progress visualization so users can quickly understand how
+#|consistent they are with their habits.
+#|
+#|@samlee will work on this.
+#|
+#|- Show habit completion per day
+#|- Display data for the last 7 days
+#|  - Must work for both single habit view and all habits view
+#|
+#|- [ ] Create chart component
+#|- [x] Fetch completion data from backend
+#|  - [ ] Map completion counts per day
+#|
+#|```JavaScript
+#|let name = "Alex";
+#|function introduce(person) {
+#|  return `${person.name}`;
+#|}
+#|```
+#|
+#|> The chart should update immediately after a
+#|> habit is marked as complete
+
+///|
+test "doc_model: reads every kind of block from Markdown and writes it back as it was" {
+  let doc = DocModel::from_markdown(doc_model_test_md)
+  let said = doc_model_test_said(doc)
+  let want = "h2:HBT-14: Build weekly progress chart|p:We want to add weekly progress visualization so users can quickly understand how\nconsistent they are with their habits.|p:@samlee will work on this.|b0:Show habit completion per day|b0:Display data for the last 7 days|b1:Must work for both single habit view and all habits view|t0:Create chart component|x0:Fetch completion data from backend|t1:Map completion counts per day|c(JavaScript):let name = \"Alex\";\nfunction introduce(person) {\n  return `${person.name}`;\n}|q:The chart should update immediately after a\nhabit is marked as complete"
+  debug_assert(said == want, "read: \{said}")
+  // (ids 0 up, the next one past them)
+  debug_assert(doc.ids() == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] && doc.next_id == 11, "ids")
+  // (written and read back: the same document)
+  let again = DocModel::from_markdown(doc.to_markdown())
+  debug_assert(doc_model_test_said(again) == said, "round trip: \{again.to_markdown()}")
+  debug_assert(again.to_markdown() == doc.to_markdown(), "the same Markdown twice")
+}
+
+///|
+test "doc_model: words that would read as marks, empty blocks, fences inside code and Chinese survive the round trip" {
+  let doc = DocModel::of([
+    (DocKind::DocPara, "- not a bullet\n\n# not a heading\n  spaced\n\\slash"),
+    (DocKind::DocPara, ""),
+    (DocKind::DocBullet(0), "[ ] not a task"),
+    (DocKind::DocBullet(1), ""),
+    (DocKind::DocTask(true, 1), "\\escaped"),
+    (DocKind::DocTask(false, 0), ""),
+    (DocKind::DocHeading(1), "# hash"),
+    (DocKind::DocHeading(3), ""),
+    (DocKind::DocQuote, "> inner\n\nafter a blank"),
+    (DocKind::DocQuote, ""),
+    (DocKind::DocCode(""), "```\nfenced\n````"),
+    (DocKind::DocCode("Pion"), ""),
+    (DocKind::DocPara, "每周进度图表 @李雷 完成"),
+    (DocKind::DocBullet(0), "中文列表"),
+  ])
+  let md = doc.to_markdown()
+  let back = DocModel::from_markdown(md)
+  let a = doc_model_test_said(doc)
+  let b = doc_model_test_said(back)
+  debug_assert(a == b, "lossless:\n\{a}\n---\n\{b}\n---\n\{md}")
+  // (a heading, bullet or task holds one line: a break put in it is a space)
+  let one = DocModel::of([(DocKind::DocBullet(0), "a\nb"), (DocKind::DocHeading(2), "c\nd"), (DocKind::DocTask(false, 0), "e\r\nf")])
+  debug_assert(doc_model_test_said(one) == "b0:a b|h2:c d|t0:e  f", "one line: \{doc_model_test_said(one)}")
+  // (other ways of writing a list and a task, read as the same)
+  let alt = DocModel::from_markdown("* star\n+ plus\n- [X] Done\n####### seven\r\n")
+  debug_assert(doc_model_test_said(alt) == "b0:star|b0:plus|x0:Done|p:####### seven", "alt: \{doc_model_test_said(alt)}")
+  // (nothing: one empty paragraph)
+  debug_assert(doc_model_test_said(DocModel::from_markdown("")) == "p:", "empty")
+  debug_assert(DocModel::of([]) == DocModel::new(), "of none")
+}
+
+///|
+test "doc_model: Enter splits at the caret, keeps a list, a task (not done) or a quote going, and a paragraph after a heading" {
+  let doc = DocModel::of([(DocKind::DocPara, "Hello world"), (DocKind::DocTask(true, 1), "Ship it"), (DocKind::DocHeading(2), "Title"), (DocKind::DocQuote, "Quoted")])
+  let e = doc.split_on_enter(0, 5)
+  debug_assert(doc_model_test_said(e.doc).starts_with("p:Hello|p: world|"), "paragraph split: \{doc_model_test_said(e.doc)}")
+  debug_assert(e.focus == 4 && e.caret == 0 && e.doc.next_id == 5, "focus the new block at its start")
+  let t = doc.split_on_enter(1, 7)
+  debug_assert(doc_model_test_said(t.doc) == "p:Hello world|x1:Ship it|t1:|h2:Title|q:Quoted", "task goes on undone: \{doc_model_test_said(t.doc)}")
+  let h = doc.split_on_enter(2, 5)
+  debug_assert(doc_model_test_said(h.doc) == "p:Hello world|x1:Ship it|h2:Title|p:|q:Quoted", "heading then paragraph")
+  let q = doc.split_on_enter(3, 0)
+  debug_assert(doc_model_test_said(q.doc) == "p:Hello world|x1:Ship it|h2:Title|q:|q:Quoted", "quote goes on")
+  // (a caret past the words is at their end; one before them at their start)
+  debug_assert(doc_model_test_said(doc.split_on_enter(0, 99).doc).starts_with("p:Hello world|p:|"), "clamped end")
+  debug_assert(doc_model_test_said(doc.split_on_enter(0, -3).doc).starts_with("p:|p:Hello world|"), "clamped start")
+  // (no such block: as it was)
+  debug_assert(doc.split_on_enter(42, 0).doc == doc && doc.split_on_enter(42, 0).focus == -1, "none")
+}
+
+///|
+test "doc_model: Enter on an empty item steps it out, then makes it a paragraph; on an empty quote a paragraph" {
+  let doc = DocModel::of([(DocKind::DocBullet(1), ""), (DocKind::DocTask(false, 0), ""), (DocKind::DocQuote, ""), (DocKind::DocBullet(0), "")])
+  let a = doc.split_on_enter(0, 0)
+  debug_assert(doc_model_test_said(a.doc).starts_with("b0:|"), "nested bullet steps out: \{doc_model_test_said(a.doc)}")
+  let b = a.doc.split_on_enter(0, 0)
+  debug_assert(doc_model_test_said(b.doc).starts_with("p:|"), "then a paragraph")
+  debug_assert(doc_model_test_said(doc.split_on_enter(1, 0).doc) == "b1:|p:|q:|b0:", "empty task: paragraph")
+  debug_assert(doc_model_test_said(doc.split_on_enter(2, 0).doc) == "b1:|t0:|p:|b0:", "empty quote: paragraph")
+  debug_assert(doc.split_on_enter(2, 0).doc.blocks.length() == 4, "nothing added")
+}
+
+///|
+test "doc_model: Enter in code is a line break; on an empty last line it leaves the block for a paragraph" {
+  let doc = DocModel::of([(DocKind::DocCode("Bash"), "ls")])
+  let a = doc.split_on_enter(0, 2)
+  debug_assert(doc_model_test_said(a.doc) == "c(Bash):ls\n" && a.focus == 0 && a.caret == 3, "a break: \{doc_model_test_said(a.doc)}")
+  let b = a.doc.split_on_enter(0, 3)
+  debug_assert(doc_model_test_said(b.doc) == "c(Bash):ls|p:" && b.focus == 1 && b.caret == 0, "left: \{doc_model_test_said(b.doc)}")
+  let mid = doc.split_on_enter(0, 1)
+  debug_assert(doc_model_test_said(mid.doc) == "c(Bash):l\ns", "mid")
+}
+
+///|
+test "doc_model: Backspace at a block's start steps out, makes it a paragraph, or joins it to the block before" {
+  let doc = DocModel::of([(DocKind::DocPara, "One"), (DocKind::DocPara, "two"), (DocKind::DocBullet(1), "b"), (DocKind::DocQuote, "q"), (DocKind::DocCode("CSS"), "a {}")])
+  let j = doc.backspace_at_start(1)
+  debug_assert(doc_model_test_said(j.doc).starts_with("p:Onetwo|b1:b"), "joined: \{doc_model_test_said(j.doc)}")
+  debug_assert(j.focus == 0 && j.caret == 3, "caret between")
+  debug_assert(doc_model_test_said(doc.backspace_at_start(2).doc).contains("b0:b"), "steps out")
+  debug_assert(doc_model_test_said(doc.backspace_at_start(3).doc).contains("p:q"), "quote to paragraph")
+  debug_assert(doc_model_test_said(doc.backspace_at_start(4).doc).ends_with("p:a {}"), "code to paragraph")
+  let first = doc.backspace_at_start(0)
+  debug_assert(first.doc == doc && first.focus == 0 && first.caret == 0, "the first stays")
+  debug_assert(doc.backspace_at_start(9).focus == -1, "none")
+}
+
+///|
+test "doc_model: indent and outdent step bullets and tasks in and out; a paragraph steps in as a bullet" {
+  let doc = DocModel::of([(DocKind::DocPara, "p"), (DocKind::DocBullet(0), "b"), (DocKind::DocTask(true, 0), "t"), (DocKind::DocHeading(2), "h"), (DocKind::DocCode(""), "c")])
+  debug_assert(doc.can_indent(0) && doc.can_indent(1) && doc.can_indent(2), "can in")
+  debug_assert(!doc.can_indent(3) && !doc.can_indent(4) && !doc.can_indent(77), "cannot in")
+  debug_assert(!doc.can_outdent(0) && doc.can_outdent(1) && doc.can_outdent(2) && !doc.can_outdent(3), "out")
+  let mut d = doc
+  for id in [0, 1, 2, 3, 4] {
+    d = d.indent(id).doc
+  }
+  debug_assert(doc_model_test_said(d) == "b0:p|b1:b|x1:t|h2:h|c():c", "in: \{doc_model_test_said(d)}")
+  debug_assert(!d.can_indent(1) && d.can_outdent(1), "the second step is the last")
+  debug_assert(d.indent(1).doc == d, "past the last: as it was")
+  for id in [0, 1, 2] {
+    d = d.outdent(id).doc
+  }
+  debug_assert(doc_model_test_said(d) == "p:p|b0:b|x0:t|h2:h|c():c", "out: \{doc_model_test_said(d)}")
+  d = d.outdent(1).doc.outdent(2).doc
+  debug_assert(doc_model_test_said(d) == "p:p|p:b|p:t|h2:h|c():c", "out of the first step: paragraphs")
+  debug_assert(d.outdent(0).doc == d, "a paragraph does not step out")
+  debug_assert(d.indent(0).caret == -1, "the caret stays where it is")
+}
+
+///|
+test "doc_model: toggling a kind turns a block into it or back to a paragraph; tasks tick; code takes a language" {
+  let doc = DocModel::of([(DocKind::DocBullet(1), "item"), (DocKind::DocPara, "words")])
+  let t = doc.toggle_block_kind(0, DocShape::AsTodo)
+  debug_assert(doc_model_test_said(t.doc).starts_with("t1:item"), "a bullet's step kept: \{doc_model_test_said(t.doc)}")
+  debug_assert(t.focus == 0 && t.caret == 4, "caret at its end")
+  let back = t.doc.toggle_block_kind(0, DocShape::AsTodo)
+  debug_assert(doc_model_test_said(back.doc).starts_with("p:item"), "again: a paragraph")
+  for s in [DocShape::AsText, DocShape::AsHeading, DocShape::AsList, DocShape::AsTodo, DocShape::AsCode, DocShape::AsQuote] {
+    let k = doc.toggle_block_kind(1, s).doc.blocks[1].kind
+    debug_assert(k.shape() == s, "into its shape")
+  }
+  debug_assert(doc.toggle_block_kind(1, DocShape::AsCode).doc.blocks[1].kind == DocKind::DocCode("Plaintext"), "plain code")
+  debug_assert(doc.toggle_block_kind(9, DocShape::AsQuote).focus == -1, "none")
+  let ticked = DocModel::of([(DocKind::DocTask(false, 0), "a"), (DocKind::DocPara, "b")]).toggle_task(0)
+  debug_assert(ticked.blocks[0].kind == DocKind::DocTask(true, 0), "ticked")
+  debug_assert(ticked.toggle_task(0).blocks[0].kind == DocKind::DocTask(false, 0), "unticked")
+  debug_assert(ticked.toggle_task(1) == ticked, "not a task: as it was")
+  let code = doc.toggle_block_kind(1, DocShape::AsCode).doc.set_code_lang(1, "Rust")
+  debug_assert(code.blocks[1].kind == DocKind::DocCode("Rust"), "Rust")
+  debug_assert(code.set_code_lang(0, "Rust") == code, "not code: as it was")
+  // (many at once: all into it, or all back where every one already is it)
+  let many = DocModel::of([(DocKind::DocPara, "a"), (DocKind::DocBullet(1), "b"), (DocKind::DocQuote, "c")])
+  let all = many.convert_blocks([0, 1, 2], DocShape::AsTodo)
+  debug_assert(doc_model_test_said(all) == "t0:a|t1:b|t0:c", "all todo: \{doc_model_test_said(all)}")
+  debug_assert(doc_model_test_said(all.convert_blocks([0, 1, 2], DocShape::AsTodo)) == "p:a|p:b|p:c", "all back")
+}
+
+///|
+test "doc_model: blocks move, are copied and deleted, ids kept, the document never empty" {
+  let doc = DocModel::of([(DocKind::DocPara, "a"), (DocKind::DocPara, "b"), (DocKind::DocPara, "c")])
+  let m = doc.move_block(0, 2)
+  debug_assert(m.ids() == [1, 2, 0], "moved down")
+  debug_assert(doc.move_block(2, 0).ids() == [2, 0, 1], "moved up")
+  debug_assert(doc.move_block(1, 1) == doc && doc.move_block(-1, 0) == doc && doc.move_block(0, 3) == doc, "out of range")
+  let c = doc.duplicate_block(1)
+  debug_assert(doc_model_test_said(c.doc) == "p:a|p:b|p:b|p:c" && c.focus == 3 && c.caret == 1, "copied after it")
+  let d = doc.delete_block(1)
+  debug_assert(d.doc.ids() == [0, 2] && d.focus == 0 && d.caret == 1, "deleted, the caret before")
+  let first = doc.delete_block(0)
+  debug_assert(first.focus == 1 && first.caret == 0, "the first gone: the next at its start")
+  let gone = doc.delete_blocks([0, 1, 2])
+  debug_assert(doc_model_test_said(gone.doc) == "p:" && gone.focus == 3 && gone.doc.next_id == 4, "one empty paragraph left")
+  debug_assert(doc.delete_blocks([7]).focus == -1, "none")
+  debug_assert(doc.block(1) == Some(DocBlock::{ id: 1, kind: DocKind::DocPara, text: "b" }) && doc.block(5) is None, "block")
+  let ins = doc.insert_block(99, DocKind::DocHeading(1), "end")
+  debug_assert(ins.doc.ids() == [0, 1, 2, 3] && ins.caret == 3, "clamped insert")
+  debug_assert(doc.insert_block(-4, DocKind::DocQuote, "").doc.ids() == [3, 0, 1, 2], "clamped to the start")
+}
+
+///|
+test "doc_model: an @ being written is found before the caret and replaced with a mention and a space" {
+  debug_assert(doc_mention_at("Hi @sam", 7) == Some(DocMention::{ start: 3, query: "sam" }), "found")
+  debug_assert(doc_mention_at("@", 1) == Some(DocMention::{ start: 0, query: "" }), "just typed")
+  debug_assert(doc_mention_at("a\n@s.l-e_1+", 11) == Some(DocMention::{ start: 2, query: "s.l-e_1+" }), "after a break, a handle's letters")
+  debug_assert(doc_mention_at("mail@example", 12) is None, "inside a word: not a mention")
+  debug_assert(doc_mention_at("@sam lee", 8) is None, "past a space")
+  debug_assert(doc_mention_at("no at", 5) is None, "none")
+  debug_assert(doc_mention_at("@sam", 99) == Some(DocMention::{ start: 0, query: "sam" }), "caret clamped")
+  let doc = DocModel::of([(DocKind::DocPara, "Ask @sa now")])
+  let m = match doc_mention_at("Ask @sa now", 7) {
+    Some(x) => x
+    None => abort("no mention")
+  }
+  let e = doc.insert_mention(0, m, 7, "samlee.mobbin1")
+  debug_assert(e.doc.blocks[0].text == "Ask @samlee.mobbin1  now" && e.caret == 20, "inserted: \{e.doc.blocks[0].text} \{e.caret}")
+  debug_assert(doc.insert_mention(5, m, 7, "x").focus == -1, "none")
+  debug_assert(doc_mention_matches(["samlee", "Sarah", "alex"], "SA") == ["samlee", "Sarah"], "matches")
+  debug_assert(doc_mention_matches(["a", "b"], "") == ["a", "b"], "all for nothing")
+}
+
+///|
+test "doc_model: a / command at a line's start is found; Markdown marks typed at a paragraph's start make the block" {
+  debug_assert(doc_slash_at("/", 1) == Some(""), "slash")
+  debug_assert(doc_slash_at("/tod", 4) == Some("tod"), "query")
+  debug_assert(doc_slash_at("/to do", 6) is None, "a space ends it")
+  debug_assert(doc_slash_at("a/", 2) is None && doc_slash_at("", 0) is None, "not at the start")
+  let cases : Array[(String, String)] = [
+    ("- a", "b0:a"),
+    ("* a", "b0:a"),
+    ("[] a", "t0:a"),
+    ("[ ] a", "t0:a"),
+    ("> a", "q:a"),
+    ("# a", "h1:a"),
+    ("## a", "h2:a"),
+    ("### a", "h3:a"),
+    ("```", "c(Plaintext):"),
+  ]
+  for c in cases {
+    let doc = DocModel::of([(DocKind::DocPara, c.0)])
+    match doc.apply_shortcut(0) {
+      Some(e) => debug_assert(doc_model_test_said(e.doc) == c.1 && e.caret == 0, "shortcut \{c.0}: \{doc_model_test_said(e.doc)}")
+      None => abort("no shortcut for \{c.0}")
+    }
+  }
+  debug_assert(DocModel::of([(DocKind::DocPara, "-a")]).apply_shortcut(0) is None, "no space: words")
+  debug_assert(DocModel::of([(DocKind::DocBullet(0), "- a")]).apply_shortcut(0) is None, "only a paragraph")
+  debug_assert(DocModel::new().apply_shortcut(4) is None, "none")
+}
+
+///|
+test "doc_model: shapes, steps and the languages the picker lists" {
+  debug_assert(DocKind::DocTask(true, 1).indent() == 1 && DocKind::DocQuote.indent() == 0, "indent")
+  debug_assert(DocKind::DocQuote.multiline() && !DocKind::DocHeading(1).multiline(), "multiline")
+  debug_assert(DocShape::AsList.kind(indent=1) == DocKind::DocBullet(1) && DocShape::AsHeading.kind() == DocKind::DocHeading(2), "kind")
+  debug_assert(doc_code_langs.length() == 10 && doc_code_langs[0] == doc_plain_lang && doc_code_langs.contains("Pion"), "languages")
+}
