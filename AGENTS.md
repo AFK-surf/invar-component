@@ -22,9 +22,10 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   (fields, choice tiles, media and action tiles), `r_s` 12 compact (thumbnails), `r_xs` 6 small marks, a capsule for
   what is pressed or chosen (buttons, chips, segments, the tab bar, toasts). What stands inside one takes
   `concentric(outer, inset)`. No other radius, and no radius written as a number in a component.
-- One visual language: a floating surface's head is its title at the start (Title 3, 600) and a 32pt round quiet × at
-  its end; fields are a soft solid fill with no border at rest; a chosen row shows an accent badge with a white tick,
-  a chosen tile a 2pt accent ring, a chosen period or segment a quiet capsule.
+- One visual language: a dialog's or an alert's head is its title at the start (Title 3, 600) and a 32pt round quiet ×
+  at its end; a sheet's head is balanced, its quiet × at the start, its title centred, an accent ✓ at the end; fields
+  are a soft solid fill with no border at rest; a chosen row shows an accent badge with a white tick, a chosen tile a
+  2pt accent ring, a chosen period or segment a quiet capsule.
 
 ## Motion rules (hard)
 
