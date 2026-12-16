@@ -250,57 +250,102 @@ fn motion_finite(x : Double) -> Bool {
   x == x && x.abs() < 1.0e300
 }
 
-///| Whether a spring qualifies for the critically damped (`ratio == 1`, `v == 0`, `0 < sqrt(k) <= 40`) monotone fast
-///| path: `x(t) = d (1 + w t) exp(-w t)` decreases monotonically in magnitude and `x(t - h) / x(t) < exp(w h) < 2`
-///| for `h = land_frame_ms / 1000`, so `step <= off` everywhere.
-fn motion_crit_fast(ratio : Double, stiffness : Double, d : Double, v : Double) -> Bool {
-  if ratio != 1.0 || v != 0.0 || !motion_finite(d) || !motion_finite(stiffness) || stiffness <= 0.0 {
-    return false
+///| A critically damped spring (`ratio == 1`) let go `d` off its end at `v`, by its shape `x(t) = (A + B t) e^(-ωt)`
+///| (`A = d`, `B = v + ωd`, `ω = sqrt(stiffness)`): `Some((ω, B))` when every number is finite, else `None`.
+fn motion_crit(ratio : Double, stiffness : Double, d : Double, v : Double) -> Option[(Double, Double)] {
+  if ratio != 1.0 || !motion_finite(d) || !motion_finite(v) || !motion_finite(stiffness) || stiffness <= 0.0 {
+    return None
   }
   let w = stiffness.sqrt()
-  w > 0.0 && w <= 40.0
+  let b = v + w * d
+  if motion_finite(b) { Some((w, b)) } else { None }
+}
+
+///| Where (seconds, `0` at the least) a critically damped spring's one turn is (`x' = 0`, its farthest past a zero, if
+///| any): `t_ext = 1/ω - A/B`; none (`0`) when `B` is `0`, a plain decay.
+fn motion_crit_turn(w : Double, d : Double, b : Double) -> Double {
+  if b == 0.0 {
+    return 0.0
+  }
+  let t = 1.0 / w - d / b
+  if t > 0.0 { t } else { 0.0 }
+}
+
+///| Whether the spring is still a least step from its end at `t` ms, or moved one in the frame up to `t`
+///| (`spring_lands_ms`'s test, read at one moment).
+fn motion_lands_after(ratio : Double, stiffness : Double, d : Double, v : Double, per : Double, t : Int) -> Bool {
+  let x = motion::spring_at(ratio, stiffness, d, v, t.to_double() / 1000.0).0
+  let before = t.to_double() - land_frame_ms
+  let x0 = if before > 0.0 { motion::spring_at(ratio, stiffness, d, v, before / 1000.0).0 } else { d }
+  x.abs() * per >= 1.0 || (x - x0).abs() * per >= 1.0
 }
 
 ///| When (ms from its setting out, its delay not counted) a spring of `ratio` and `stiffness` let go `d` off its end
 ///| at `v` (a second) lands, one unit of it `per` least steps (`land_per`): the first moment from a frame before which
 ///| on it stays within a least step of its end and moves less than one a frame (`land_frame_ms`). `0`: there at once
 ///| (nothing it draws ever a step off).
+///|
+///| Critically damped (every token spring a hand did not throw), it is found in a few dozen readings, not one a
+///| millisecond: past its turn `t_ext` (`motion_crit_turn`) `|x|` only falls, and past its inflection `t_ext + 1/ω` so
+///| does `|x'|`, so a frame later the frame's step falls too. From there on the test holds up to one moment and never
+///| again, found by halves; before it, read back from there to the first moment it holds (a finger's throw holds it
+///| through its turn, so none). The same millisecond as reading every one (`tokens_test`).
 pub fn spring_lands_ms(ratio : Double, stiffness : Double, d : Double, v : Double, per : Double) -> Double {
   if per <= 0.0 || (d == 0.0 && v == 0.0) {
     return 0.0
   }
-  if motion_crit_fast(ratio, stiffness, d, v) && motion_finite(per) {
-    if d.abs() * per < 1.0 {
-      return 0.0
-    }
-    let mut lo = 0
-    let mut hi = 60000
-    while lo + 1 < hi {
-      let mid = (lo + hi) / 2
-      let x = motion::spring_at(ratio, stiffness, d, 0.0, mid.to_double() / 1000.0).0
-      if x.abs() * per >= 1.0 {
-        lo = mid
+  let crit = if motion_finite(per) { motion_crit(ratio, stiffness, d, v) } else { None }
+  let mut last = -1
+  match crit {
+    Some((w, b)) => {
+      let end = 60000
+      let falls = ((motion_crit_turn(w, d, b) + (if b == 0.0 { 0.0 } else { 1.0 / w })) * 1000.0 + land_frame_ms).ceil()
+      let from = if falls < end.to_double() { falls.to_int() } else { end }
+      let holds = fn(t : Int) { motion_lands_after(ratio, stiffness, d, v, per, t) }
+      if from < end && holds(from) {
+        // (holds at `from`, fails for good somewhere after: the last moment it holds, by halves)
+        if holds(end - 1) {
+          last = end - 1
+        } else {
+          let mut lo = from
+          let mut hi = end - 1
+          while lo + 1 < hi {
+            let mid = (lo + hi) / 2
+            if holds(mid) {
+              lo = mid
+            } else {
+              hi = mid
+            }
+          }
+          last = lo
+        }
       } else {
-        hi = mid
+        let mut t = from - 1
+        while t >= 0 && last < 0 {
+          if holds(t) {
+            last = t
+          }
+          t = t - 1
+        }
       }
     }
-    return (lo.to_double() + 1.0 + land_frame_ms).ceil()
-  }
-  let mut last = -1
-  let mut t = 0
-  while t < 60000 {
-    let (x, vel) = motion::spring_at(ratio, stiffness, d, v, t.to_double() / 1000.0)
-    let off = x.abs() * per
-    // (how far it went in the frame up to `t`: on a quick spring far more than its speed at `t` a frame)
-    let before = t.to_double() - land_frame_ms
-    let x0 = if before > 0.0 { motion::spring_at(ratio, stiffness, d, v, before / 1000.0).0 } else { d }
-    let step = (x - x0).abs() * per
-    if off >= 1.0 || step >= 1.0 {
-      last = t
-    } else if off < 0.001 && step < 0.001 && vel.abs() * per < 0.001 {
-      break
+    None => {
+      let mut t = 0
+      while t < 60000 {
+        let (x, vel) = motion::spring_at(ratio, stiffness, d, v, t.to_double() / 1000.0)
+        let off = x.abs() * per
+        // (how far it went in the frame up to `t`: on a quick spring far more than its speed at `t` a frame)
+        let before = t.to_double() - land_frame_ms
+        let x0 = if before > 0.0 { motion::spring_at(ratio, stiffness, d, v, before / 1000.0).0 } else { d }
+        let step = (x - x0).abs() * per
+        if off >= 1.0 || step >= 1.0 {
+          last = t
+        } else if off < 0.001 && step < 0.001 && vel.abs() * per < 0.001 {
+          break
+        }
+        t = t + 1
+      }
     }
-    t = t + 1
   }
   if last < 0 {
     0.0
@@ -331,8 +376,21 @@ pub fn spring_threshold_for(ratio : Double, stiffness : Double, d : Double, v : 
     return lo
   }
   let mut top = 0.0
-  if motion_crit_fast(ratio, stiffness, d, v) && motion_finite(ms) {
-    top = motion::spring_at(ratio, stiffness, d, 0.0, ms / 1000.0).0.abs()
+  let crit = if motion_finite(ms) && ms < 60000.0 { motion_crit(ratio, stiffness, d, v) } else { None }
+  if crit is Some((w, b)) {
+    // (`|x|` from `ms` on, read a millisecond apart: where it stands at `ms`, or, its turn still ahead, the readings
+    // either side of the turn, the most it is off its end past any zero it crosses first)
+    let at = fn(t : Double) { motion::spring_at(ratio, stiffness, d, v, t / 1000.0).0.abs() }
+    top = at(ms)
+    let turn = motion_crit_turn(w, d, b) * 1000.0
+    if turn > ms {
+      let j = (turn - ms).floor()
+      for k in [j, j + 1.0] {
+        if k < 60000.0 && at(ms + k) > top {
+          top = at(ms + k)
+        }
+      }
+    }
   } else {
     let mut t = ms
     while t < ms + 60000.0 {
