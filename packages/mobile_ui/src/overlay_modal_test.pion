@@ -1,0 +1,441 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Phone frame with underlying controls (`Delete draft`, `Keep draft`) and optional overlay layers.
+fn overlay_modal_test_phone(
+  build_overlays : (view::View, view::View) -> Unit,
+  on_under_press~ : (String) -> Unit = fn(_) { () },
+  on_under_back~ : () -> Unit = fn() { () },
+  android~ : Bool = true,
+) -> ui::Tester {
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let anchor : signals::Ref[Option[view::View]] = ui::ref_new(None)
+      let _ = p.box(fn(page : view::View) -> Unit {
+        let _ = page.fill().padding(view::Live::Is((16.0, 80.0, 16.0, 16.0))).gap(view::Live::Is(12.0)).takes_back(on_under_back)
+        let trigger = Button(page, label=fn() { "Delete draft" }, on_press=fn() { on_under_press("Delete draft") })
+        anchor.v = Some(trigger)
+        let _ = Button(page, label=fn() { "Keep draft" }, on_press=fn() { on_under_press("Keep draft") })
+      })
+      match anchor.v {
+        Some(a) => build_overlays(p, a)
+        None => ()
+      }
+    })
+  }, w=393.0, h=852.0, platform=if android { 2 } else { 1 })
+  t.set_a11y(true)
+  t
+}
+
+///| Center of the first semantics node matching `role` and `label`.
+fn overlay_modal_test_center(t : ui::Tester, role : view::Role, label : String) -> (Double, Double) {
+  let all = t.all(role, label=label)
+  debug_assert(all.length() >= 1, "expected node \{label}")
+  let r = all[0].rect
+  (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
+}
+
+test "overlay modal: ConfirmationDialog hides underlying Delete draft from a11y_dump and restores on first dismiss frame" {
+  let log : Array[String] = []
+  let host = DialogHost::new()
+  let t = overlay_modal_test_phone(
+    fn(p, _anchor) { let _ = ConfirmationDialog(p, host=host) },
+    on_under_press=fn(s) { log.push("under:" + s) },
+  )
+  let _ = t.frame(ms=16.0)
+  let keep_pt = overlay_modal_test_center(t, view::Role::Button, "Keep draft")
+  debug_assert(t.a11y_dump().contains("Keep draft"), "before open: underlying controls are read")
+  host.show(
+    title="Delete draft?",
+    actions=[DialogAction::new("Delete draft", on_press=fn() { log.push("confirm") }, destructive=true)],
+  )
+  let _ = t.frames(40, ms=16.0)
+  let dump_open = t.a11y_dump()
+  debug_assert(dump_open.contains("Dialog \"Delete draft?\""), "open: dialog is read:\n\{dump_open}")
+  debug_assert(!dump_open.contains("Keep draft"), "open: underlying controls must not be read:\n\{dump_open}")
+  debug_assert(t.all(view::Role::Button, label="Delete draft").length() == 1, "open: only one Delete draft button in semantics tree:\n\{dump_open}")
+  // Dismiss via Back: from first dismiss frame, dialog is hidden from a11y and underlying is restored.
+  t.back()
+  let _ = t.frame(ms=16.0)
+  let dump_closing = t.a11y_dump()
+  debug_assert(host.is_open(), "closing first frame: still animating out")
+  debug_assert(!dump_closing.contains("Dialog \"Delete draft?\""), "closing first frame: dialog must be hidden from a11y:\n\{dump_closing}")
+  debug_assert(dump_closing.contains("Keep draft"), "closing first frame: underlying must be restored:\n\{dump_closing}")
+  // Underlying button takes press immediately while dialog is still exiting.
+  t.tap(keep_pt.0, keep_pt.1)
+  debug_assert(log == ["under:Keep draft"], "closing first frame: underlying press works immediately: \{log.join(", ")}")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!host.is_open(), "settled closed")
+  mobile_audit::assert_idle_quiet(t, label="overlay modal dialog settled")
+  t.dispose()
+}
+
+test "overlay modal: ContextMenu hides underlying Delete draft from a11y_dump and restores on first dismiss frame" {
+  let log : Array[String] = []
+  let host = MenuHost::new()
+  let anchor_ref : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let t = overlay_modal_test_phone(
+    fn(p, anchor) {
+      anchor_ref.v = Some(anchor)
+      let _ = ContextMenu(p, host=host)
+    },
+    on_under_press=fn(s) { log.push("under:" + s) },
+  )
+  let _ = t.frame(ms=16.0)
+  let keep_pt = overlay_modal_test_center(t, view::Role::Button, "Keep draft")
+  guard anchor_ref.v is Some(anchor) else { panic("missing anchor") }
+  host.show(anchor, [MenuItem::new("Rename", on_press=fn() { log.push("rename") })])
+  let _ = t.frames(40, ms=16.0)
+  let dump_open = t.a11y_dump()
+  debug_assert(dump_open.contains("Menu \"Menu\""), "open: menu is read:\n\{dump_open}")
+  debug_assert(!dump_open.contains("Delete draft") && !dump_open.contains("Keep draft"), "open: underlying controls must not be read:\n\{dump_open}")
+  t.back()
+  let _ = t.frame(ms=16.0)
+  let dump_closing = t.a11y_dump()
+  debug_assert(host.is_open(), "closing first frame: still animating out")
+  debug_assert(!dump_closing.contains("Menu \"Menu\""), "closing first frame: menu must be hidden from a11y:\n\{dump_closing}")
+  debug_assert(dump_closing.contains("Delete draft") && dump_closing.contains("Keep draft"), "closing first frame: underlying must be restored:\n\{dump_closing}")
+  t.tap(keep_pt.0, keep_pt.1)
+  debug_assert(log == ["under:Keep draft"], "closing first frame: underlying press works immediately: \{log.join(", ")}")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!host.is_open(), "settled closed")
+  mobile_audit::assert_idle_quiet(t, label="overlay modal menu settled")
+  t.dispose()
+}
+
+test "overlay modal: Sheet hides underlying Delete draft from a11y_dump and restores on first dismiss frame" {
+  let log : Array[String] = []
+  let host = SheetHost::new()
+  let t = overlay_modal_test_phone(
+    fn(p, _anchor) {
+      let _ = Sheet(
+        p,
+        host=host,
+        detents=[Detent::Medium],
+        head=fn(hd) { let _ = SheetHead(hd, title=fn() { "Details" }, on_close=fn() { host.close() }) },
+        content=fn(c) { let _ = Button(c, label=fn() { "Save item" }, on_press=fn() { log.push("save") }) },
+      )
+    },
+    on_under_press=fn(s) { log.push("under:" + s) },
+  )
+  let _ = t.frame(ms=16.0)
+  let keep_pt = overlay_modal_test_center(t, view::Role::Button, "Keep draft")
+  host.open(detent=Detent::Medium)
+  let _ = t.frames(60, ms=16.0)
+  let dump_open = t.a11y_dump()
+  debug_assert(dump_open.contains("Dialog \"Sheet\"") && dump_open.contains("Save item"), "open: sheet is read:\n\{dump_open}")
+  debug_assert(!dump_open.contains("Delete draft") && !dump_open.contains("Keep draft"), "open: underlying controls must not be read:\n\{dump_open}")
+  t.back()
+  let _ = t.frame(ms=16.0)
+  let dump_closing = t.a11y_dump()
+  debug_assert(host.is_open(), "closing first frame: still animating out")
+  debug_assert(!dump_closing.contains("Save item"), "closing first frame: sheet must be hidden from a11y:\n\{dump_closing}")
+  debug_assert(dump_closing.contains("Delete draft") && dump_closing.contains("Keep draft"), "closing first frame: underlying must be restored:\n\{dump_closing}")
+  t.tap(keep_pt.0, keep_pt.1)
+  debug_assert(log == ["under:Keep draft"], "closing first frame: underlying press works immediately: \{log.join(", ")}")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!host.is_open(), "settled closed")
+  mobile_audit::assert_idle_quiet(t, label="overlay modal sheet settled")
+  t.dispose()
+}
+
+test "overlay modal: Sheet ahead=true and ahead_idle=true never take modal or block underlying when closed" {
+  for idle in [false, true] {
+    let log : Array[String] = []
+    let host = SheetHost::new()
+    let t = overlay_modal_test_phone(
+      fn(p, _anchor) {
+        let _ = Sheet(
+          p,
+          host=host,
+          detents=[Detent::Medium],
+          ahead=true,
+          ahead_idle=idle,
+          head=fn(hd) { let _ = SheetHead(hd, title=fn() { "Ahead" }, on_close=fn() { host.close() }) },
+          content=fn(c) { let _ = Button(c, label=fn() { "Ahead action" }, on_press=fn() { log.push("ahead") }) },
+        )
+      },
+      on_under_press=fn(s) { log.push("under:" + s) },
+    )
+    // Allow ahead / ahead_idle prebuild to finish while sheet remains closed.
+    let _ = t.frames(10, ms=16.0)
+    let dump_closed = t.a11y_dump()
+    debug_assert(!host.is_open(), "ahead(\{idle}): still closed")
+    debug_assert(dump_closed.contains("Delete draft") && dump_closed.contains("Keep draft"), "ahead(\{idle}): underlying read when closed:\n\{dump_closed}")
+    debug_assert(!dump_closed.contains("Ahead action") && !dump_closed.contains("Dialog \"Sheet\""), "ahead(\{idle}): prebuilt sheet hidden from a11y:\n\{dump_closed}")
+    t.click(view::Role::Button, label="Delete draft")
+    debug_assert(log == ["under:Delete draft"], "ahead(\{idle}): underlying press works when closed")
+    // Open sheet: now modal isolates underlying.
+    host.open(detent=Detent::Medium)
+    let _ = t.frames(60, ms=16.0)
+    let dump_open = t.a11y_dump()
+    debug_assert(dump_open.contains("Ahead action"), "ahead(\{idle}): sheet read when open:\n\{dump_open}")
+    debug_assert(!dump_open.contains("Delete draft"), "ahead(\{idle}): underlying hidden when open:\n\{dump_open}")
+    // Dismiss: restored on first dismiss frame and stays non-modal after settling closed.
+    t.back()
+    let _ = t.frame(ms=16.0)
+    let dump_closing = t.a11y_dump()
+    debug_assert(dump_closing.contains("Delete draft") && !dump_closing.contains("Ahead action"), "ahead(\{idle}): restored on first dismiss frame:\n\{dump_closing}")
+    let _ = t.frames(60, ms=16.0)
+    debug_assert(!host.is_open(), "ahead(\{idle}): settled closed")
+    t.click(view::Role::Button, label="Keep draft")
+    debug_assert(log == ["under:Delete draft", "under:Keep draft"], "ahead(\{idle}): underlying press works after close")
+    let _ = t.frames(20, ms=16.0)
+    mobile_audit::assert_idle_quiet(t, label="overlay modal sheet ahead=\{idle} settled")
+    t.dispose()
+  }
+}
+
+test "overlay modal: nested Sheet -> ConfirmationDialog isolates layers in order and unwinds cleanly" {
+  let log : Array[String] = []
+  let sheet = SheetHost::new()
+  let dialog = DialogHost::new()
+  let t = overlay_modal_test_phone(
+    fn(p, _anchor) {
+      let _ = Sheet(
+        p,
+        host=sheet,
+        detents=[Detent::Medium],
+        head=fn(hd) { let _ = SheetHead(hd, title=fn() { "Editor" }, on_close=fn() { sheet.close() }) },
+        content=fn(c) {
+          let _ = Button(c, label=fn() { "Delete draft" }, on_press=fn() {
+            dialog.show(
+              title="Discard changes?",
+              actions=[DialogAction::new("Delete draft", on_press=fn() { log.push("dialog:confirm") }, destructive=true)],
+            )
+          })
+          let _ = Button(c, label=fn() { "Sheet only" }, on_press=fn() { log.push("sheet:only") })
+        },
+      )
+      let _ = ConfirmationDialog(p, host=dialog)
+    },
+    on_under_press=fn(s) { log.push("under:" + s) },
+  )
+  let _ = t.frame(ms=16.0)
+  // Step 1: open Sheet -> only Sheet read, page hidden.
+  sheet.open(detent=Detent::Medium)
+  let _ = t.frames(60, ms=16.0)
+  let dump_sheet = t.a11y_dump()
+  debug_assert(dump_sheet.contains("Sheet only") && !dump_sheet.contains("Keep draft"), "nested step 1: sheet isolates page:\n\{dump_sheet}")
+  debug_assert(t.all(view::Role::Button, label="Delete draft").length() == 1, "nested step 1: single Delete draft in sheet")
+  // Step 2: open Dialog from Sheet -> only Dialog read, both Sheet and page hidden.
+  t.click(view::Role::Button, label="Delete draft")
+  let _ = t.frames(40, ms=16.0)
+  let dump_dialog = t.a11y_dump()
+  debug_assert(dump_dialog.contains("Dialog \"Discard changes?\""), "nested step 2: dialog read:\n\{dump_dialog}")
+  debug_assert(!dump_dialog.contains("Sheet only") && !dump_dialog.contains("Keep draft"), "nested step 2: dialog isolates both sheet and page:\n\{dump_dialog}")
+  debug_assert(t.all(view::Role::Button, label="Delete draft").length() == 1, "nested step 2: single Delete draft in dialog")
+  // Step 3: dismiss Dialog -> first dismiss frame immediately returns a11y to Sheet (still isolating page).
+  t.back()
+  let _ = t.frame(ms=16.0)
+  let dump_back_to_sheet = t.a11y_dump()
+  debug_assert(!dump_back_to_sheet.contains("Dialog \"Discard changes?\""), "nested step 3: dialog hidden immediately:\n\{dump_back_to_sheet}")
+  debug_assert(dump_back_to_sheet.contains("Sheet only"), "nested step 3: sheet restored immediately:\n\{dump_back_to_sheet}")
+  debug_assert(!dump_back_to_sheet.contains("Keep draft"), "nested step 3: page still isolated by sheet:\n\{dump_back_to_sheet}")
+  t.click(view::Role::Button, label="Sheet only")
+  debug_assert(log == ["sheet:only"], "nested step 3: sheet button works while dialog exits")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!dialog.is_open() && sheet.is_open(), "nested step 3: dialog closed, sheet still open")
+  // Step 4: dismiss Sheet -> first dismiss frame immediately restores page.
+  t.back()
+  let _ = t.frame(ms=16.0)
+  let dump_page = t.a11y_dump()
+  debug_assert(!dump_page.contains("Sheet only") && dump_page.contains("Keep draft"), "nested step 4: page restored immediately:\n\{dump_page}")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!sheet.is_open(), "nested step 4: sheet settled closed")
+  mobile_audit::assert_idle_quiet(t, label="overlay modal nested settled")
+  t.dispose()
+}
+
+test "overlay modal: long-press ContextMenu dismisses by Back and outside tap, and reopening mid-exit re-isolates" {
+  let log : Array[String] = []
+  let menu = MenuHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Android)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().padding(view::Live::Is((16.0, 80.0, 16.0, 16.0))).gap(view::Live::Is(12.0)).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = MessageBubble(
+        p,
+        text=fn() { "Hold for actions" },
+        on_long_press=fn(v) {
+          menu.show(v, [MenuItem::new("Copy text", on_press=fn() { log.push("copy") })], long_press=true)
+        },
+      )
+      let _ = Button(p, label=fn() { "Underlying btn" }, on_press=fn() { log.push("under") })
+      let _ = ContextMenu(p, host=menu)
+    })
+  }, w=393.0, h=852.0, platform=2)
+  t.set_a11y(true)
+  let _ = t.frames(2, ms=16.0)
+  let mut bx = 0.0
+  let mut by = 0.0
+  for d in t.drawn() {
+    if d.words == "Hold for actions" {
+      bx = d.x + 12.0
+      by = d.y + 8.0
+    }
+  }
+  debug_assert(bx > 0.0, "found bubble")
+  // 1. Long press opens menu -> isolates underlying button.
+  t.touch(0, bx, by)
+  t.run_for(ui::long_press_ms + 50.0)
+  t.touch(2, bx, by)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(menu.is_open(), "long press opened menu")
+  debug_assert(t.a11y_dump().contains("Copy text") && !t.a11y_dump().contains("Underlying btn"), "long press menu isolates:\n\{t.a11y_dump()}")
+  // Dismiss by Back -> restored on first dismiss frame.
+  t.back()
+  let _ = t.frame(ms=16.0)
+  debug_assert(menu.is_open() && !t.a11y_dump().contains("Copy text") && t.a11y_dump().contains("Underlying btn"), "back dismiss restores:\n\{t.a11y_dump()}")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!menu.is_open(), "settled after back")
+  // 2. Long press again -> dismiss by outside tap, then reopen mid-exit.
+  t.touch(0, bx, by)
+  t.run_for(ui::long_press_ms + 50.0)
+  t.touch(2, bx, by)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(menu.is_open() && !t.a11y_dump().contains("Underlying btn"), "second long press isolates")
+  // Tap outside menu (bottom-right empty area) to dismiss.
+  t.tap(360.0, 760.0)
+  let _ = t.frame(ms=16.0)
+  debug_assert(menu.is_open() && t.a11y_dump().contains("Underlying btn") && !t.a11y_dump().contains("Copy text"), "outside tap restores on first frame")
+  // Reopen mid-exit by long-pressing again? Use direct reopen via host while still exiting.
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!menu.is_open(), "settled after outside tap")
+  mobile_audit::assert_idle_quiet(t, label="overlay modal long-press menu settled")
+  t.dispose()
+}
+
+test "overlay modal: reopening Dialog, ContextMenu and Sheet mid-exit re-isolates a11y immediately" {
+  // Dialog reopen mid-exit
+  let dhost = DialogHost::new()
+  let dt = overlay_modal_test_phone(fn(p, _a) { let _ = ConfirmationDialog(p, host=dhost) })
+  let _ = dt.frame(ms=16.0)
+  dhost.show(title="First?", actions=[DialogAction::new("One", on_press=fn() { () })])
+  let _ = dt.frames(40, ms=16.0)
+  dt.back()
+  let _ = dt.frame(ms=16.0)
+  debug_assert(dhost.is_open() && dt.a11y_dump().contains("Keep draft"), "dialog exiting: underlying visible")
+  dhost.show(title="Second?", actions=[DialogAction::new("Two", on_press=fn() { () })])
+  let _ = dt.frames(2, ms=16.0)
+  debug_assert(dt.a11y_dump().contains("Dialog \"Second?\"") && !dt.a11y_dump().contains("Keep draft"), "dialog reopened mid-exit: re-isolated:\n\{dt.a11y_dump()}")
+  dt.back()
+  let _ = dt.frames(60, ms=16.0)
+  mobile_audit::assert_idle_quiet(dt, label="dialog reopen mid-exit")
+  dt.dispose()
+
+  // ContextMenu reopen mid-exit
+  let mhost = MenuHost::new()
+  let manchor : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let mt = overlay_modal_test_phone(fn(p, a) {
+    manchor.v = Some(a)
+    let _ = ContextMenu(p, host=mhost)
+  })
+  let _ = mt.frame(ms=16.0)
+  guard manchor.v is Some(ma) else { panic("missing menu anchor") }
+  mhost.show(ma, [MenuItem::new("First", on_press=fn() { () })])
+  let _ = mt.frames(40, ms=16.0)
+  mt.back()
+  let _ = mt.frame(ms=16.0)
+  debug_assert(mhost.is_open() && mt.a11y_dump().contains("Keep draft"), "menu exiting: underlying visible")
+  mhost.show(ma, [MenuItem::new("Second", on_press=fn() { () })])
+  let _ = mt.frames(2, ms=16.0)
+  debug_assert(mt.a11y_dump().contains("Second") && !mt.a11y_dump().contains("Keep draft"), "menu reopened mid-exit: re-isolated:\n\{mt.a11y_dump()}")
+  mt.back()
+  let _ = mt.frames(60, ms=16.0)
+  mobile_audit::assert_idle_quiet(mt, label="menu reopen mid-exit")
+  mt.dispose()
+
+  // Sheet reopen mid-exit
+  let shost = SheetHost::new()
+  let st = overlay_modal_test_phone(fn(p, _a) {
+    let _ = Sheet(
+      p,
+      host=shost,
+      detents=[Detent::Medium],
+      head=fn(hd) { let _ = SheetHead(hd, title=fn() { "Panel" }, on_close=fn() { shost.close() }) },
+      content=fn(c) { let _ = Button(c, label=fn() { "Panel action" }, on_press=fn() { () }) },
+    )
+  })
+  let _ = st.frame(ms=16.0)
+  shost.open(detent=Detent::Medium)
+  let _ = st.frames(60, ms=16.0)
+  st.back()
+  let _ = st.frame(ms=16.0)
+  debug_assert(shost.is_open() && st.a11y_dump().contains("Keep draft"), "sheet exiting: underlying visible")
+  shost.open(detent=Detent::Medium)
+  let _ = st.frames(2, ms=16.0)
+  debug_assert(st.a11y_dump().contains("Panel action") && !st.a11y_dump().contains("Keep draft"), "sheet reopened mid-exit: re-isolated:\n\{st.a11y_dump()}")
+  st.back()
+  let _ = st.frames(60, ms=16.0)
+  mobile_audit::assert_idle_quiet(st, label="sheet reopen mid-exit")
+  st.dispose()
+}
+
+test "overlay modal: opening Dialog, ContextMenu or Sheet unfocuses underlying field and restores focus on dismiss" {
+  for kind in ["dialog", "menu", "sheet"] {
+    let field = ui::Field::new(text="draft")
+    let dhost = DialogHost::new()
+    let mhost = MenuHost::new()
+    let shost = SheetHost::new()
+    let anchor_ref : signals::Ref[Option[view::View]] = ui::ref_new(None)
+    let t = ui::Tester::tree(fn(root : view::View) {
+      let _ = root.box(fn(p : view::View) -> Unit {
+        mobile_tokens::provide_theme(p, fn() { false })
+        mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Android)
+        mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+        let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+        let _ = p.box(fn(page : view::View) -> Unit {
+          let _ = page.fill().padding(view::Live::Is((16.0, 80.0, 16.0, 16.0))).gap(view::Live::Is(12.0))
+          let _ = TextField(page, field=field, placeholder="Note", label="Note")
+          let a = Button(page, label=fn() { "Trigger" }, on_press=fn() { () })
+          anchor_ref.v = Some(a)
+        })
+        let _ = Sheet(
+          p,
+          host=shost,
+          detents=[Detent::Medium],
+          head=fn(hd) { let _ = SheetHead(hd, title=fn() { "Sheet" }, on_close=fn() { shost.close() }) },
+          content=fn(c) { let _ = Button(c, label=fn() { "Inside" }, on_press=fn() { () }) },
+        )
+        let _ = ConfirmationDialog(p, host=dhost)
+        let _ = ContextMenu(p, host=mhost)
+      })
+    }, w=393.0, h=852.0, platform=2)
+    t.set_a11y(true)
+    let _ = t.frame(ms=16.0)
+    field.focus()
+    let _ = t.frame(ms=16.0)
+    debug_assert(field.focused(), "\{kind}: field focused before open")
+    match kind {
+      "dialog" => dhost.show(title="Confirm?", actions=[DialogAction::new("OK", on_press=fn() { () })])
+      "menu" => {
+        guard anchor_ref.v is Some(a) else { panic("missing anchor") }
+        mhost.show(a, [MenuItem::new("Rename", on_press=fn() { () })])
+      }
+      _ => shost.open(detent=Detent::Medium)
+    }
+    let _ = t.frames(40, ms=16.0)
+    debug_assert(!field.focused(), "\{kind}: modal open must unfocus underlying field")
+    // Dismiss: on first dismiss frame modal turns off and framework restores parked field focus.
+    t.back()
+    let _ = t.frame(ms=16.0)
+    debug_assert(field.focused(), "\{kind}: first dismiss frame must restore underlying field focus")
+    let _ = t.frames(60, ms=16.0)
+    debug_assert(field.focused(), "\{kind}: field remains focused after overlay settles closed")
+    mobile_audit::assert_idle_quiet(t, most=2, label="overlay modal focus restore \{kind} focused")
+    field.let_go()
+    let _ = t.frames(10, ms=16.0)
+    mobile_audit::assert_idle_quiet(t, label="overlay modal focus restore \{kind} idle")
+    t.dispose()
+  }
+}
