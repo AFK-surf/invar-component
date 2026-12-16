@@ -423,3 +423,197 @@ test "filter_bar: UTF-8 safe ASCII folding preserves CJK/emoji, trims tabs, and 
   let hit = select_filter(opts, "  \t A中🟢 \t ")
   debug_assert(hit.length() == 1 && hit[0] == 0, "select_filter preserves CJK/emoji and trims tabs")
 }
+
+///| Finds the first drawn node whose text equals `text`.
+fn filter_bar_test_words(t : ui::Tester, text : String) -> view::Drawn {
+  for d in t.drawn() {
+    if d.words == text {
+      return d
+    }
+  }
+  abort("no words \"\{text}\" drawn")
+}
+
+///|
+test "filter_bar: disabled blocks search, chip toggle, clear all, clears focus, drops mid-press Up, hands drag to scroll, updates externally, re-enables cleanly" {
+  let field = ui::Field::new()
+  let active : signals::Signal[Array[String]] = signals::signal(["photos"])
+  let off = signals::signal(false)
+  let toggles = signals::ref_new(0)
+  let clears = signals::ref_new(0)
+  let submits = signals::ref_new(0)
+  let cancels = signals::ref_new(0)
+  let t = ui::Tester::tree(w=393.0, h=600.0, platform=1, dark=false, fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      let _ = p.fill()
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = Screen(p, children=fn(sc : view::View) -> Unit {
+        let _ = ScrollColumn(sc, top=fn(_) { 40.0 }, foot=fn(_) { 40.0 }, gap=mobile_tokens::sp_8, children=fn(col : view::View) -> Unit {
+          let _ = FilterBar(
+            col,
+            field~,
+            items=fn() { filter_bar_test_items() },
+            active=fn() { active.get() },
+            on_toggle=fn(id) {
+              toggles.v = toggles.v + 1
+              active.set(filter_toggle(active.untracked(), id))
+            },
+            on_clear_all=fn() {
+              clears.v = clears.v + 1
+              active.set([])
+            },
+            on_submit=fn(_s) { submits.v = submits.v + 1 },
+            on_cancel=fn() { cancels.v = cancels.v + 1 },
+            disabled=fn() { off.get() },
+          )
+          for i in 0..<12 {
+            let _ = ListRow(col, title=fn() { "Catalog row \{i}" })
+          }
+        })
+      })
+    })
+  })
+  filter_bar_test_settle(t)
+
+  // Focus search field and type while enabled.
+  field.focus()
+  let _ = t.frames(6, ms=16.0)
+  debug_assert(field.focused(), "search focused while enabled")
+  field.set("harbor")
+  let _ = t.frames(4, ms=16.0)
+
+  // Mid-press disable on "Notes" chip: press down, disable while held, then lift Up -> must NOT toggle.
+  let notes_rect = t.all(view::Role::Button, label="Notes")[0].rect
+  t.touch(0, notes_rect.0 + notes_rect.2 / 2.0, notes_rect.1 + notes_rect.3 / 2.0)
+  let _ = t.frames(6, ms=16.0)
+  off.set(true)
+  let _ = t.frames(10, ms=16.0)
+  t.touch(2, notes_rect.0 + notes_rect.2 / 2.0, notes_rect.1 + notes_rect.3 / 2.0)
+  filter_bar_test_settle(t)
+  debug_assert(toggles.v == 0 && !filter_has(active.untracked(), "notes"), "in-flight chip Up after disable must not toggle")
+  debug_assert(!field.focused(), "disabling FilterBar clears search focus")
+
+  // Disabled semantics and 0.4 alpha.
+  debug_assert(t.all(view::Role::Button, label="Notes", disabled=true).length() == 1, "Notes chip said disabled")
+  debug_assert(t.all(view::Role::Button, label="Clear all", disabled=true).length() == 1, "Clear all said disabled")
+  let notes_drawn = filter_bar_test_words(t, "Notes")
+  let notes_alpha = mobile_audit::seen_alpha(notes_drawn)
+  debug_assert((notes_alpha - mobile_tokens::press_off_alpha).abs() <= 0.02, "FilterBar dimmed to 0.4: \{notes_alpha}")
+  debug_assert(t.all(view::Role::TextField, label="Search", disabled=true).length() == 1, "Search field said disabled")
+
+  // Disabled blocks search tap/focus/typing, chip tap, clear all tap, and keys.
+  let clear_rect = t.all(view::Role::Button, label="Clear all")[0].rect
+  t.tap(clear_rect.0 + clear_rect.2 / 2.0, clear_rect.1 + clear_rect.3 / 2.0)
+  t.tap(notes_rect.0 + notes_rect.2 / 2.0, notes_rect.1 + notes_rect.3 / 2.0)
+  let sr = t.all(view::Role::TextField, label="Search", disabled=true)[0].rect
+  t.tap(sr.0 + sr.2 / 2.0, sr.1 + sr.3 / 2.0)
+  let _ = t.key_named("enter")
+  let _ = t.key_named("space")
+  filter_bar_test_settle(t)
+  debug_assert(!field.focused(), "disabled search refuses focus on tap")
+  debug_assert(toggles.v == 0 && clears.v == 0 && submits.v == 0 && cancels.v == 0, "disabled blocks all callbacks")
+  debug_assert(field.text() == "harbor", "disabled clear all did not clear field")
+
+  // Vertical drag starting on disabled FilterBar scrolls parent ScrollColumn.
+  let row0_before = filter_bar_test_words(t, "Catalog row 0").y
+  let (fx, fy) = (notes_rect.0 + notes_rect.2 / 2.0, notes_rect.1 + notes_rect.3 / 2.0)
+  t.touch(0, fx, fy)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, fx, fy - 60.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, fx, fy - 120.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, fx, fy - 120.0)
+  filter_bar_test_settle(t)
+  let row0_after = filter_bar_test_words(t, "Catalog row 0").y
+  debug_assert(row0_after < row0_before - 20.0, "drag on disabled FilterBar scrolls parent: \{row0_before} -> \{row0_after}")
+  // Scroll back to top so FilterBar is back in viewport for subsequent interaction checks.
+  t.touch(0, fx, 300.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, fx, 460.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, fx, 460.0)
+  filter_bar_test_settle(t)
+
+  // External state changes still update visuals while disabled.
+  field.set("mountain")
+  active.set(["photos", "notes"])
+  filter_bar_test_settle(t)
+  debug_assert(t.all(view::Role::TextField, label="Search", disabled=true)[0].value == "mountain", "external search update visible while disabled")
+  debug_assert(t.all(view::Role::Button, label="Remove filter: Notes", disabled=true).length() == 1, "external active chip update visible while disabled")
+
+  // Re-enable: no stale commits, alpha restored, interactive again.
+  off.set(false)
+  filter_bar_test_settle(t)
+  debug_assert(toggles.v == 0 && clears.v == 0 && submits.v == 0 && cancels.v == 0, "no stale callbacks on re-enable")
+  let notes_restored = filter_bar_test_words(t, "Notes")
+  let restored_alpha = mobile_audit::seen_alpha(notes_restored)
+  debug_assert((restored_alpha - 1.0).abs() <= 0.02, "alpha restored to 1.0: \{restored_alpha}")
+  t.click(view::Role::Button, label="Clear all")
+  filter_bar_test_settle(t)
+  debug_assert(clears.v == 1 && field.text() == "" && active.untracked().length() == 0, "re-enabled Clear all works")
+  mobile_audit::assert_idle_quiet(t, label="filter_bar disabled cycle quiet")
+  t.dispose()
+}
+
+///|
+test "filter_bar: disabled native across iOS/Android, light/dark, EN/ZH, 320x1.3, mount/unmount, idle quiet" {
+  for dark in [false, true] {
+    for android in [false, true] {
+      for zh in [false, true] {
+        let field = ui::Field::new(text=if zh { "海港旅拍" } else { "harbor" })
+        let active : signals::Signal[Array[String]] = signals::signal(["photos"])
+        let mounted = signals::signal(true)
+        let words = if zh {
+          filter_words(placeholder="搜索条目与标签", search_label="搜索", cancel_label="取消", filters_label="筛选条件", clear_all="清除全部", clear_item_prefix="移除筛选")
+        } else {
+          filter_words(placeholder="Search items and tags")
+        }
+        let items = if zh {
+          [filter_item("photos", "照片", count="12"), filter_item("notes", "笔记", count="7")]
+        } else {
+          filter_bar_test_items()
+        }
+        let t = ui::Tester::tree(w=320.0, h=852.0, platform=if android { 2 } else { 1 }, dark~, fn(root : view::View) {
+          let _ = root.box(fn(p : view::View) -> Unit {
+            let _ = p.fill()
+            mobile_tokens::provide_theme(p, fn() { dark })
+            mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+            let _ = Screen(p, children=fn(sc : view::View) -> Unit {
+              let _ = sc.box(fn(top : view::View) -> Unit {
+                let _ = top.fills_across(view::Live::Is(true)).padding(view::Live::By(fn() { (0.0, mobile_tokens::safe_top(top) + 12.0, 0.0, mobile_tokens::sp_8) }))
+                top.show(fn() { mounted.get() }, at_once=true, fn(slot : view::View) -> Unit {
+                  let _ = slot.fills_across(view::Live::Is(true))
+                  let _ = FilterBar(
+                    slot,
+                    field~,
+                    items=fn() { items },
+                    active=fn() { active.get() },
+                    on_toggle=fn(_id) { () },
+                    on_clear_all=fn() { () },
+                    words~,
+                    disabled=fn() { true },
+                  )
+                })
+              })
+            })
+          })
+        })
+        t.set_font_scale(1.3)
+        t.set_reduce_motion(true)
+        filter_bar_test_settle(t)
+        mobile_audit::assert_mobile_native(t, android~, label="filter_bar disabled 320x1.3 dark=\{dark} android=\{android} zh=\{zh}")
+        mobile_audit::assert_idle_quiet(t, label="filter_bar disabled idle")
+        mounted.set(false)
+        filter_bar_test_settle(t)
+        debug_assert(t.all(view::Role::Button, label=words.clear_all, disabled=true).length() == 0, "unmounted cleanly")
+        mounted.set(true)
+        filter_bar_test_settle(t)
+        debug_assert(t.all(view::Role::Button, label=words.clear_all, disabled=true).length() == 1, "remounted cleanly")
+        mobile_audit::assert_idle_quiet(t, label="filter_bar disabled remount idle")
+        t.dispose()
+      }
+    }
+  }
+}
