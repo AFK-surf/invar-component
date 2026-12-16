@@ -10,8 +10,9 @@ holds every file to that. [RECIPES.md](RECIPES.md) shows how they combine into s
 **Type** (`TextStyle`: system font, HIG text styles, scaled by Dynamic Type; weights 400 / 500 / 600 / 700; nothing under 12):
 `LargeTitle 30/36 600` · `Title1 24/30 600` large page title (`TitleMode::Large`) · `Title2 21/27 600` ·
 `Title3 19/24 600` empty state, dialog and alert title (the titles a step quieter than Apple's) · `Headline 17/22 600` bar / sheet title, L button ·
-`Body 17/22 400` input, menu item, message · `Callout 16/21 400` list rows · `Subheadline 15/20 400` chip, toast, S button ·
-`Footnote 13/18 400` section title, second line · `Caption1 12/16 400` bar subtitle, tag.
+`Body 17/22 400` input, menu item, list row (`row_title_style`), message · `Callout 16/21 400` a card's body · `Subheadline 15/20 400` chip, toast, S button ·
+`Footnote 13/18 400` section title, second line · `Caption1 12/16 400` bar subtitle, tag. Weights by name
+(`w_regular` … `w_bold`; a commit's words `w_commit` 600, a choice's `w_choice` 500), never a number.
 
 **Colors** (`Theme`, light / dark): canvas `#FFFFFF / #0F0F0F`, floating `#FFFFFF / #212121`, menu `#F9F9F9 / #262626`,
 sheet `#FFFFFF / #1A1A1A`, well `#F2F2F2 / #262626`, pill `#F2F2F2 / #2E2E2E` (on a well `pill_on_well`
@@ -30,11 +31,16 @@ menu, popover, carousel cards, banners); `r_m` 16 a control's box (fields, choic
 **Shadows** (solid only): raised σ6 dy1, float σ16 dy4 (round buttons, tab capsule, composer, chosen chip), overlay
 σ24 dy8 (menu, toast, lifted row), knob σ8 dy3 (slider knob).
 
-**Layout**: 4pt grid (`sp_4` … `sp_28`); text column `page_x` 20 from the edge; floating top buttons `chrome_x` 16 from
+**Layout**: 4pt grid (`sp_4` … `sp_28`, `sp_32`, `sp_40`; under it only `sp_2` between a block's stacked lines and
+`sp_6` between a glyph and its words in a compact control); every spacing named by its step or worked out from the
+ladder (a line centred in a row: `(h - line) / 2`); text column `page_x` 20 from the edge; floating top buttons `chrome_x` 16 from
 the edge; grey groups `group_x(width)` from the sides of the surface they lie on (16, or 20 from 414 wide: the screen's
 or a sheet card's, never added twice); bottom floats `foot_x` 28 from the sides and `foot_of` = max(safe_bottom - 6, 16)
-from the bottom. Control heights: buttons 50 / 44 / 36, round button 44, bar 44, tab capsule 56, chip 36, segment 44,
-row 48 (two lines 64, well 52), menu row 44, search 44, composer 48, switch 51×31.
+from the bottom. Control heights: buttons 50 / 44 / 36 and the compact capsule 32 (`MetaChip`: 12 in, a 16 glyph 6 before
+Subheadline 500), round buttons in two tiers (`IconButton(tier=)`: `Regular` 44 / glyph 22, `Compact` 32 / glyph 16;
+only a FAB 56, a toolbar's main disc 52, the composer card's `+`, a tab and the remove badge 20 on a picture apart), bar 44, tab capsule 56, chip 36, segment 44,
+row 48 (two lines 64, well 52), menu row 44, search 44, composer 48, switch 51×31. Glyphs on one ladder: 12 · 14 ·
+16 · 20 · 22 · 24 · 28 (`g_*`), a glyph beside words one step over them (Body 20, Subheadline 16, Footnote 14).
 
 **Soft edge** (`scroll_edge.pion`): what scrolls under a bar eases out over `edge_soft` 40 once it goes under, as long as its gap at rest before that (`edge_soft_reach(rest, past)`); curve `edge_soft_seen(t)` = `t³(4 − 3t)` (`edge_soft_smooth`). A page let go part way through its large title's way rests at an end within `title_snap_rest` 0.25.
 
