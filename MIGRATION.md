@@ -48,7 +48,7 @@ the press off when the finger moves into a scroll:
 
 | 0.1 | 0.2 |
 |---|---|
-| `mobile_tokens::press_feel(v)` on a control you made pressable yourself | `mobile_ui::pressable(v, label=…, on_press=…)` (its `feel` is `Sink`, 0.97) |
+| `mobile_tokens::press_feel(v)` on a control you made pressable yourself | `mobile_ui::pressable(v, label=…, on_press=…)` (its `feel` is `Sink`, `press_scale_for`) |
 | `mobile_tokens::press_feel(v, row=true)` | `mobile_ui::pressable(v, label=…, on_press=…, feel=mobile_ui::PressFeel::RowWash)` |
 | the sink alone, on a node whose press something else already takes (a `headless::button`) | `mobile_ui::pressable_sink(v)` |
 

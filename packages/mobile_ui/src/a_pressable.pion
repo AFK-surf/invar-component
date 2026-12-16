@@ -13,7 +13,8 @@ import "ui"
 import "ui_context"
 import "view"
 
-///| How a press shows: `Sink`, the target drawn at `0.97` about its middle; `RowWash`, a clear row washed with the
+///| How a press shows: `Sink`, the target drawn subtly compressed about its middle (`mobile_tokens::press_scale_for`,
+///| no spatial scale under Reduce Motion); `RowWash`, a clear row washed with the
 ///| theme's `press` under the finger; `Wash(kind)`, `press` laid over the surface `kind`'s fill; `Ink`, an ink ground
 ///| (`Theme::ink`) turned a little towards the canvas (a darkening wash does not show on it); `None`, nothing (its look
 ///| its own).
@@ -199,22 +200,59 @@ fn pressable_way_on(face : view::View, on : () -> Bool, reach~ : Double = 0.0, t
   way
 }
 
+///| Effective layout box `(w, h)` governing press scale and `go_way` reach for `(face, target)` (tracked via
+///| `laid_size_told` when `tracked=true`, falling back to `laid_size` before the first post-layout pass).
+fn pressable_bounds_size(face : view::View, target : view::View, tracked : Bool) -> (Double, Double) {
+  let size_of = fn(v : view::View) -> (Double, Double) {
+    if tracked {
+      match v.laid_size_told() {
+        Some(sz) => sz
+        None => signals::untracked(fn() { v.laid_size() })
+      }
+    } else {
+      signals::untracked(fn() { v.laid_size() })
+    }
+  }
+  let (fw, fh) = size_of(face)
+  if face.id() == target.id() {
+    (fw, fh)
+  } else {
+    let (tw, th) = size_of(target)
+    (if fw > tw { fw } else { tw }, if fh > th { fh } else { th })
+  }
+}
+
+///| Single-source pressed scale at progress `k` (`0 … 1`) for `(face, target)` with tier floor `base`.
+///| Returns `1.0` at rest (`k == 0`) or under Reduce Motion (identical across live draw and presented readback).
+fn pressable_scale_at(base : Double, face : view::View, target : view::View, k : Double, tracked~ : Bool) -> Double {
+  if k == 0.0 || (if tracked { ui::reduced_motion() } else { signals::untracked(ui::reduced_motion) }) {
+    return 1.0
+  }
+  let (w, h) = pressable_bounds_size(face, target, tracked)
+  1.0 - (1.0 - mobile_tokens::press_scale_for(base, w, h)) * k
+}
+
+///| Single-source per-side travel (`reach` in pt) for `go_way` on `(face, target)` with tier floor `base` (`0` under RM).
+fn pressable_reach_of(base : Double, face : view::View, target : view::View) -> Double {
+  if signals::untracked(ui::reduced_motion) {
+    return 0.0
+  }
+  let (w, h) = pressable_bounds_size(face, target, false)
+  mobile_tokens::press_reach_for(base, w, h)
+}
+
 ///| A press sink's live spring state driven by a target (`pressable_sink_way`): lets a control either compose its scale
 ///| with another scale (`PressSink::scale`, e.g. clear button pop + press sink) or apply a shared center-anchored
 ///| affine compression across sibling children without adding a wrapper node (`PressSink::apply_in`, e.g. list rows
 ///| keeping outer hit target, full-width wash and separators stationary at zero node cost).
 pub struct PressSink {
   way : motion::NodeWay
+  bounds : view::View
   target_scale : Double
-  no_scale_reduced : Bool
 }
 
 ///| Create a `PressSink` following `by` (with ancestor-sink guard so nested pressables never double-shrink).
-pub fn pressable_sink_way(
-  by : view::View,
-  scale~ : Double = mobile_tokens::press_scale,
-  no_scale_reduced~ : Bool = false,
-) -> PressSink {
+pub fn pressable_sink_way(by : view::View, scale~ : Double = mobile_tokens::press_scale) -> PressSink {
   let target = pressable_target(by)
   pressable_follow(target)
   let way = motion::NodeWay::new(0.0)
@@ -224,7 +262,7 @@ pub fn pressable_sink_way(
     _ => false
   }
   if blocked {
-    return PressSink::{ way, target_scale: 1.0, no_scale_reduced }
+    return PressSink::{ way, bounds: target, target_scale: 1.0 }
   }
   let child_active = signals::signal(0)
   pressable_sink_ctx.provide_is(target, Some((target.id(), target.id(), child_active)))
@@ -245,10 +283,7 @@ pub fn pressable_sink_way(
     }
   }
   let _ = target.owns(fn() { set_parent_claim(false) })
-  let reach = fn() {
-    let (tw, th) = signals::untracked(fn() { target.laid_size() })
-    (1.0 - scale) * (if tw > th { tw } else { th }) / 2.0
-  }
+  let reach = fn() { pressable_reach_of(scale, target, target) }
   target.reacts(fn() { pressable_held(target) && child_active.get() == 0 }, fn(now : Bool) -> Unit {
     if !now {
       set_parent_claim(false)
@@ -258,21 +293,17 @@ pub fn pressable_sink_way(
       mobile_tokens::go_way(way, target, 1.0, mobile_tokens::m_press_in, reach=reach(), tint=0.0)
     }
   }, at_start=false)
-  PressSink::{ way, target_scale: scale, no_scale_reduced }
+  PressSink::{ way, bounds: target, target_scale: scale }
 }
 
-///| Current scale factor of `self` as drawn on `v` (`1.0` at rest or under reduced motion when `no_scale_reduced`).
+///| Current scale factor of `self` as drawn on `v` (`1.0` at rest or under Reduce Motion), derived from `self.bounds`.
 pub fn PressSink::scale(self : PressSink, v : view::View) -> Double {
-  if self.no_scale_reduced && ui::reduced_motion() {
-    1.0
-  } else {
-    1.0 - (1.0 - self.target_scale) * self.way.shown(v)
-  }
+  pressable_scale_at(self.target_scale, self.bounds, self.bounds, self.way.shown(v), tracked=true)
 }
 
 ///| Apply `self` to `child` inside `container` as an exact affine compression about `container`'s center (scaling
-///| `child` and pulling its center towards `container`'s center via compositor-only `drawn_off`), adding zero wrapper
-///| nodes and leaving sibling overlays (like row separators) completely stationary.
+///| `child` by `container`'s own scale and pulling its center towards `container`'s center via compositor-only
+///| `drawn_off`), adding zero wrapper nodes and leaving sibling overlays (like row separators) completely stationary.
 pub fn PressSink::apply_in(self : PressSink, child : view::View, container : view::View) -> Unit {
   let _ = child
   .scale(view::Live::By(fn() { self.scale(child) }), moves_besides=false)
@@ -281,23 +312,23 @@ pub fn PressSink::apply_in(self : PressSink, child : view::View, container : vie
     if s == 1.0 {
       (0.0, 0.0)
     } else {
-      let (rw, rh) = signals::untracked(fn() { container.laid_size() })
+      let (rw, rh) = match container.laid_size_told() {
+        Some(sz) => sz
+        None => signals::untracked(fn() { container.laid_size() })
+      }
+      // Track child size & Dynamic Type while held so resize or font reflow updates the center offset immediately.
+      let _ = child.laid_size_told()
+      let _ = mobile_tokens::type_scale()
       let (cx, cy, cw, ch) = signals::untracked(fn() { child.laid_place_now() })
       ((cx + cw / 2.0 - rw / 2.0) * (s - 1.0), (cy + ch / 2.0 - rh / 2.0) * (s - 1.0))
     }
-  }))
+  }), exact=true)
 }
 
-///| `face` drawn at `scale` about its middle while `by` is held (`pressable_held`), keeping `by`'s hit target unshrunk
-///| (scaling `face` instead of the hit box) and preventing ancestor/descendant double-shrinking. With
-///| `no_scale_reduced`, motion reduced leaves `face` at `1.0` so controls that already show an instant wash avoid a
-///| spatial jump. A scale draws on the compositor alone: it lays nothing out.
-pub fn pressable_sink_of(
-  face : view::View,
-  by~ : view::View,
-  scale~ : Double = mobile_tokens::press_scale,
-  no_scale_reduced~ : Bool = false,
-) -> Unit {
+///| `face` drawn compressed about its middle while `by` is held (`pressable_held`), keeping `by`'s hit target unshrunk
+///| (scaling `face` instead of the hit box) and preventing ancestor/descendant double-shrinking. Under Reduce Motion,
+///| `face` stays at `1.0` (no spatial scale jump). A scale draws on the compositor alone: it lays nothing out.
+pub fn pressable_sink_of(face : view::View, by~ : view::View, scale~ : Double = mobile_tokens::press_scale) -> Unit {
   let target = pressable_target(by)
   pressable_follow(target)
   let parent_sink = pressable_sink_ctx.untracked(face)
@@ -326,14 +357,7 @@ pub fn pressable_sink_of(
     }
   }
   let _ = face.owns(fn() { set_parent_claim(false) })
-  // (a scale alone: its farthest edge, half the longer side of face or target from its middle, goes `1 - scale` a unit)
-  let reach = fn() {
-    let (fw, fh) = signals::untracked(fn() { face.laid_size() })
-    let (tw, th) = signals::untracked(fn() { target.laid_size() })
-    let w = if fw > tw { fw } else { tw }
-    let h = if fh > th { fh } else { th }
-    (1.0 - scale) * (if w > h { w } else { h }) / 2.0
-  }
+  let reach = fn() { pressable_reach_of(scale, face, target) }
   face.reacts(fn() { pressable_held(target) && child_active.get() == 0 }, fn(now : Bool) -> Unit {
     if !now {
       set_parent_claim(false)
@@ -343,36 +367,30 @@ pub fn pressable_sink_of(
       mobile_tokens::go_way(way, face, 1.0, mobile_tokens::m_press_in, reach=reach(), tint=0.0)
     }
   }, at_start=false)
-  let _ = face.scale(view::Live::By(fn() {
-    if no_scale_reduced && ui::reduced_motion() {
-      1.0
-    } else {
-      1.0 - (1.0 - scale) * way.shown(face)
-    }
-  }), moves_besides=false)
+  let _ = face.scale(view::Live::By(fn() { pressable_scale_at(scale, face, target, way.shown(face), tracked=true) }), moves_besides=false)
 }
 
-///| `v` drawn at `press_scale` about its middle while it is held (`pressable_held`). Prefer `pressable_sink_of(face, by=hit)`
+///| `v` drawn compressed about its middle while it is held (`pressable_held`). Prefer `pressable_sink_of(face, by=hit)`
 ///| when separating the visual face from the unscaled hit target.
 pub fn pressable_sink(v : view::View) -> Unit {
   pressable_sink_of(v, by=v)
 }
 
-///| The scale `v`'s visual face is currently presented at (`1.0` at rest), sampled at `v.cause_at()`.
+///| The scale `v`'s visual face is currently presented at (`1.0` at rest or under Reduce Motion), sampled at `v.cause_at()`.
 pub fn pressable_presented_scale(v : view::View) -> Double {
   let target = pressable_target(v)
   match pressable_presented_ctx.untracked(target) {
-    Some((tid, _, way, scale)) if tid == target.id() => 1.0 - (1.0 - scale) * way.value_at(target.cause_at())
+    Some((tid, face, way, scale)) if tid == target.id() => pressable_scale_at(scale, face, target, way.value_at(target.cause_at()), tracked=false)
     _ => 1.0
   }
 }
 
 ///| The window-space rectangle `(x, y, w, h)` of `v`'s visual face as currently presented (including any active press
-///| scale about its center), for chaining menus or morph transitions directly from the drawn frame.
+///| scale about its center, `1.0` under Reduce Motion), for chaining menus or morph transitions directly from the drawn frame.
 pub fn pressable_presented_rect(v : view::View) -> (Double, Double, Double, Double) {
   let target = pressable_target(v)
   let (face, s) = match pressable_presented_ctx.untracked(target) {
-    Some((tid, f, way, scale)) if tid == target.id() => (f, 1.0 - (1.0 - scale) * way.value_at(target.cause_at()))
+    Some((tid, f, way, scale)) if tid == target.id() => (f, pressable_scale_at(scale, f, target, way.value_at(target.cause_at()), tracked=false))
     _ => (target, 1.0)
   }
   let (x, y, w, h) = face.placed_window_now()
@@ -415,8 +433,11 @@ pub fn Pressable(
 ) -> view::View {
   parent.box(fn(b : view::View) -> Unit {
     if feel == PressFeel::Sink {
-      // (keep the hit target `b` unscaled so edge taps never drop while the inner visual box scales)
+      // (keep the hit target `b` unscaled so edge taps never drop while the inner visual box scales;
+      // center `face` along the main axis so shorter visuals stay vertically centered in 44pt/48dp hit boxes
+      // without losing default cross-axis stretch or forcing children taller)
       let _ = pressable(b, label=label, on_press=on_press, feel=PressFeel::None, hit=hit, haptic=haptic, disabled=disabled, role=role, value?=value, selected?=selected, capsule=capsule)
+      let _ = b.lies_along(view::Live::Is(view::Lies::Middle))
       let _ = b.box(fn(face : view::View) -> Unit {
         pressable_host_ctx.provide_is(face, Some((face.id(), b)))
         pressable_sink_of(face, by=b)
