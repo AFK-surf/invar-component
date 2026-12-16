@@ -1,0 +1,93 @@
+# Gestures
+
+How every component takes a finger, after Apple's Human Interface Guidelines › Gestures. One contract per gesture:
+the components below keep it, their tests hold them to it, and a new component takes a gesture through the primitive
+named here, never one of its own. Sizes in points (iOS pt = Android dp). [CATALOG.md](CATALOG.md) lists the
+components by category.
+
+## Everything a finger touches
+
+- **Target.** Never under a finger's reach: `44pt` on iOS, `48dp` on Android (`hit_of`, `mobile_tokens::press_hit`),
+  reaching past what is drawn where the control is smaller, never taking more room for it.
+- **Feedback on the down, the act on the up.** A press shows the moment the finger comes down; what it does runs as
+  the finger lifts on it, not as it comes down. Slid off before it lifts, nothing is done and the feedback goes back.
+- **Slop.** A finger that moves past `ui::touch_slop()` (`press_slop`: 6pt, Android 8dp) before anything claims it is
+  what scrolls round it's: the press is called off, the scroll goes on from the finger.
+- **Disabled.** Drawn at `press_off_alpha` (0.4), it takes no press, no focus, no key, and a screen reader hears it
+  disabled; a drag it had already started still gets its end (`Up` / `Off`), so nothing is left holding.
+- **Reduce Motion.** Every gesture still works; what it moves arrives at once or fades, never travels.
+
+## Tap
+
+`Pressable` (`pressable`, `pressable_sink_of`, `pressable_wash`) for everything pressed. It sinks on the press
+spring (`m_press_in`, back on `m_press`) to one of three tiers, `press_scale` 0.98, rows `press_scale_row` 0.99,
+menus `press_scale_menu` 0.995, never more than `press_max_inset` 3.5pt a side; its ground washed with the theme's
+`press`. Nested pressables never both sink. With Reduce Motion it washes without scaling. A control that is a button
+has a name (`.says`, `headless::button`).
+
+## Double tap
+
+Only where a control says it zooms or toggles by a double tap (a photograph's viewer: `1×` ↔ `2.5×`). Never on a
+control that is also tapped: no control waits to see whether a second tap comes.
+
+## Touch and hold
+
+`pressable_hold` (atom), for everything that opens something by a hold: held still for `ui::long_press_ms` (400ms),
+or asked for its menu (the secondary button, the menu key). It sinks from the finger's down, so the hold shows before
+it opens, and is back as what it opens opens or the finger lifts; the opening plays the menu's tick
+(`mobile_tokens::haptic_menu`, `long_press=true` on the host). Past the slop before then, the finger is what scrolls
+round it's.
+
+| Opens | Component |
+|---|---|
+| A context menu out of what is held | `ContextMenuTrigger`, `MessageBubble(on_long_press)` |
+| An edit menu over what is held | `EditMenuHost::show(long_press=true)` |
+| Lifting a row to reorder it | `ReorderList`, `MediaPickerField(on_move)` (the hold lifts; the drag then follows) |
+| Reading a chart's values under the finger | `TrendLine(on_scrub)` |
+
+## Drag
+
+- **Claimed by its axis.** A drag is a control's only once it has gone past the slop more along the control's axis
+  than across it (`View::claims`); across, it is what scrolls round it's (a row's swipe hands a vertical drag to the
+  page, a page's back swipe hands a vertical one to its list).
+- **One to one.** What is dragged follows the finger, the grab kept (where the finger took it stays under the
+  finger), moved on the compositor (`moved_by_way`, `moved_by_way_on_pixels`): no frame of a drag lays anything out.
+- **Past a bound, a rubber band.** `rubber_band` 0.55 (UIScrollView's), a swipe row's tray `swipe_rubber` 0.35.
+- **Let go, the speed goes on.** The finger's speed is handed to the spring that settles it (`go_way(velocity=…)`),
+  so nothing stops dead and jumps.
+- **Caught.** A finger put on something moving on its own catches it where it is drawn and holds it.
+- **Gone or disabled mid-drag.** Called off at once, nothing committed; unmounted, its subscriptions and deadlines go
+  with it (`View::owns`).
+
+## Flick
+
+A drag let go fast enough goes where its speed takes it: a scroll's deceleration `decel_normal` (0.998), a sheet's and
+a pager's `decel_fast` (0.99). Past a speed, a flick commits whatever the distance: a swipe row at
+`swipe_velocity_threshold` (0.45pt/ms), a sheet one detent on (`ui::flung_away`), a page back at
+`nav::nav_commit_velocity_pt_s`. Below it, where it would land decides (a swipe row opens past `swipe_open_threshold`
+40% of its tray, a page goes back past half the screen, a sheet closes landing 40% of its lowest detent under it).
+
+## Swipe
+
+| Swipe | Component |
+|---|---|
+| From the left edge, back one page (iOS; Android's system Back gesture is the system's) | `NavStack` (28pt edge zone) |
+| Across a row, its actions revealed (never a full swipe that deletes by itself: an action runs only when pressed) | `SwipeRow` + `SwipeHost` (one row open at a time; scrolling closes it) |
+| Down a sheet, to its next detent or closed | `Sheet` |
+| Across a pager, to the next card | `SnapCarousel`, `DateSheet` (months) |
+
+## Pinch
+
+Only where a control says it zooms (a photograph's viewer): about the middle of the two fingers, held within its least
+and most zoom by a rubber band, springing back into them as the fingers lift.
+
+## The system's Back
+
+Android's Back key or gesture, and `Escape` on a keyboard, close the topmost thing first, one at a time, and the
+moment one starts closing, Back is what is under it's:
+
+`Alert` (answers Cancel; one with no Cancel stays) → `ConfirmationDialog` → `EditMenu`, `ContextMenu`, `Popover` →
+`Sheet` → a pushed page (`NavStack`) → the first tab.
+
+An overlay takes Back, presses and the screen reader only while it is up and not on its way out
+(`base_overlay_modal`).
