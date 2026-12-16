@@ -76,6 +76,8 @@ python3 scripts/check_hygiene.py "$@"
 python3 scripts/check_layers.py
 # Real dependency direction, foundation isolation, and production/test isolation (zero waivers).
 python3 scripts/check_arch.py
+# Every public component reached by the showcase app (mobile_pages/src/showcase*.pion).
+python3 scripts/check_showcase.py
 # Red/green counterexample selftest for layering, architecture, and Playground strict gates.
 python3 scripts/selftest_gates.py
 # Strict Playground gate when packages/mobile_playground is present (never --partial).

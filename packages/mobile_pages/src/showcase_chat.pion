@@ -1,0 +1,347 @@
+///| The showcase's Chat tab: a thousand conversations, windowed (only those in sight made), each led by its person or
+///| its task's state, swiped to pin or archive it. A conversation pushes over the window: the task it is about
+///| (its state, priority and labels), the messages (a message held for its menu, a reply's actions under the last),
+///| photographs attached from a sheet, and the composer sending real messages; Select puts the messages in a
+///| choosing state, the toolbar on the foot deleting them behind a confirmation or forwarding them to a name asked in
+///| an alert.
+
+import "mobile_tokens"
+import "mobile_ui"
+import "signals"
+import "ui"
+import "view"
+
+///| What the chat keeps while the app runs.
+struct ShowcaseChat {
+  pinned : signals::Signal[Array[String]]
+  archived : signals::Signal[Array[String]]
+  swipes : mobile_ui::SwipeHost
+  messages : signals::Signal[Array[(Int, String, Bool)]]
+  next_id : signals::Ref[Int]
+  draft : ui::Field
+  attached : signals::Signal[Array[mobile_ui::Attachment]]
+  picker : mobile_ui::SheetHost
+  picked : signals::Signal[Array[mobile_ui::MediaPickerItem]]
+  selecting : signals::Signal[Bool]
+  chosen : signals::Signal[Array[Int]]
+  task_done : signals::Signal[Bool]
+}
+
+///|
+fn ShowcaseChat::new(photos : Array[String]) -> ShowcaseChat {
+  let photo = fn(i : Int) { if photos.length() == 0 { "" } else { photos[i % photos.length()] } }
+  ShowcaseChat::{
+    pinned: signals::signal(["0"]),
+    archived: signals::signal([]),
+    swipes: mobile_ui::SwipeHost::new(),
+    messages: signals::signal([
+      (1, "Are we still on for the photo walk?", false),
+      (2, "Yes! Old harbour at 4:30.", true),
+      (3, "I'll bring the wide lens. Can you book the print shop for Thursday?", false),
+      (4, "On it. I'll send the order once it's in.", true),
+    ]),
+    next_id: ui::ref_new(5),
+    draft: ui::Field::new(),
+    attached: signals::signal([]),
+    picker: mobile_ui::SheetHost::new(),
+    picked: signals::signal([
+      mobile_ui::MediaPickerItem::new("m1", source=photo(1), label="Harbour"),
+      mobile_ui::MediaPickerItem::new("m2", source=photo(4), label="Street"),
+    ]),
+    selecting: signals::signal(false),
+    chosen: signals::signal([]),
+    task_done: signals::signal(false),
+  }
+}
+
+///| Conversation `i`: its person (or task), the last message, when, how many unread, and whether it is a task's.
+fn showcase_thread(i : Int) -> (String, String, String, Int, Bool) {
+  let (name, _) = showcase_friends[i % showcase_friends.length()]
+  let lines = ["See you at the harbour!", "Sent 3 photos", "The prints look great", "Can you check the order?", "Thanks for today"]
+  let times = ["9:41", "9:12", "Yesterday", "Monday", "Mar 12"]
+  if i % 7 == 3 {
+    ("Print order #\{1200 + i}", "Waiting on the print shop", times[i % times.length()], 0, true)
+  } else {
+    (if i < showcase_friends.length() { name } else { "\{name} \{i}" }, lines[i % lines.length()], times[i % times.length()], if i < 4 { 4 - i } else { 0 }, false)
+  }
+}
+
+///| The conversations' keys: a thousand, the archived out.
+fn showcase_chat_keys(c : ShowcaseChat) -> Array[String] {
+  let out : Array[String] = []
+  let gone = c.archived.get()
+  for i = 0; i < 1000; i = i + 1 {
+    let k = i.to_string()
+    if !gone.contains(k) {
+      out.push(k)
+    }
+  }
+  out
+}
+
+///| A conversation's key as a number.
+fn showcase_key_number(k : String) -> Int {
+  let mut n = 0
+  for i = 0; i < k.length(); i = i + 1 {
+    n = n * 10 + (k.code_unit_at(i).to_int() - 48)
+  }
+  n
+}
+
+///| Chat's bar: its large title, a new conversation at its end.
+fn showcase_chat_bar(layer : view::View, st : ShowcaseState, scrolled : () -> Double, scroll : () -> Option[view::Scroll]) -> Unit {
+  let _ = mobile_ui::NavBar(layer, title=fn() { "Chat" }, mode=mobile_ui::TitleMode::Large, scrolled~, scroll~, trailing=fn(tr) {
+    let _ = mobile_ui::IconButton(tr, icon="compose", label="New conversation", on_press=fn() { st.push("chat:0") })
+  })
+}
+
+///| The Chat tab's page in `col`: nothing of its own (its conversations stand over it, `showcase_chat_list`).
+fn showcase_chat_page(_col : view::View, _st : ShowcaseState) -> Unit {
+  ()
+}
+
+///| The conversations in `layer`, windowed on `sc` (only those in sight made), clear of the bar over them and of the
+///| tab bar under them.
+fn showcase_chat_list(layer : view::View, st : ShowcaseState, sc : view::Scroll) -> Unit {
+  let c = st.chat
+  let _ = mobile_ui::WindowedList(
+    layer,
+    keys=fn() { showcase_chat_keys(c) },
+    scroll=sc,
+    top=showcase_list_top,
+    foot=fn(_v) { mobile_tokens::sp_16 },
+    rows=mobile_ui::WindowedRows::Fixed(mobile_tokens::row2_h),
+    row=fn(r : view::View, key : () -> String) -> Unit {
+      let at = fn() { showcase_key_number(key()) }
+      let _ = mobile_ui::SwipeRow(
+        r,
+        host=c.swipes,
+        label=fn() { showcase_thread(at()).0 },
+        leading=[mobile_ui::swipe_action(label="Pin", icon="bookmark", tone=mobile_ui::SwipeActionTone::SwipePositive, on_press=fn() {
+          c.pinned.set(showcase_toggled(c.pinned.untracked(), signals::untracked(key)))
+        })],
+        trailing=[mobile_ui::swipe_action(label="Archive", icon="archive", tone=mobile_ui::SwipeActionTone::SwipeAccent, on_press=fn() {
+          let k = signals::untracked(key)
+          c.archived.set(showcase_toggled(c.archived.untracked(), k))
+          st.say("Archived")
+        })],
+        children=fn(row) {
+          let _ = mobile_ui::ListRow(
+            row,
+            title=fn() { showcase_thread(at()).0 },
+            subtitle=fn() { showcase_thread(at()).1 },
+            leading=fn(l) {
+              let task = fn() { showcase_thread(at()).4 }
+              l.show(task, fn(s : view::View) -> Unit {
+                let _ = mobile_ui::StatusIcon(s, status=fn() { if c.task_done.get() { mobile_ui::Status::Done } else { mobile_ui::Status::InProgress } })
+              }, at_once=true)
+              l.show(fn() { !task() }, fn(a : view::View) -> Unit {
+                let _ = mobile_ui::Avatar(a, content=fn() {
+                  let (_, init) = showcase_friends[at() % showcase_friends.length()]
+                  mobile_ui::AvatarContent::Initials(init)
+                }, size=mobile_ui::AvatarSize::S, tint=mobile_ui::avatar_tint_of(showcase_thread(signals::untracked(at)).0), badge=fn() {
+                  if c.pinned.get().contains(key()) { mobile_ui::BadgeKind::Dot } else { mobile_ui::BadgeKind::NoBadge }
+                })
+              }, at_once=true)
+            },
+            trailing=fn(e) {
+              // (unread: how many; read: when)
+              let unread = fn() { showcase_thread(at()).3 > 0 }
+              e.show(unread, fn(b : view::View) -> Unit {
+                let _ = mobile_ui::Badge(b, kind=fn() { mobile_ui::BadgeKind::Count(showcase_thread(at()).3.to_string()) })
+              }, at_once=true)
+              e.show(fn() { !unread() }, fn(b : view::View) -> Unit {
+                let _ = mobile_ui::Caption(b, text=fn() { showcase_thread(at()).2 }, tabular=true)
+              }, at_once=true)
+            },
+            on_press=fn() { st.push("chat:\{signals::untracked(key)}") },
+          )
+        },
+      )
+    },
+    empty=fn(e : view::View) -> Unit {
+      let _ = mobile_ui::EmptyState(e, icon="chat", title=fn() { "No conversations" }, message=fn() { "Archived ones are kept for you." })
+    },
+  )
+}
+
+///| A message of the conversation: its words, from the person (`true`) or the other side, held for its menu; in the
+///| choosing state a row of its words led by its checkbox.
+fn showcase_chat_message(col : view::View, st : ShowcaseState, i : Int, words : String, mine : Bool) -> Unit {
+  let c = st.chat
+  col.show(fn() { c.selecting.get() }, fn(s : view::View) -> Unit {
+    let _ = mobile_ui::ListRow(s, title=fn() { words }, subtitle=fn() { if mine { "You" } else { "Them" } }, leading=fn(l) {
+      let _ = mobile_ui::Checkbox(l, checked=fn() { c.chosen.get().contains(i) }, on_change=fn(on) {
+        let out : Array[Int] = []
+        for x in c.chosen.untracked() {
+          if x != i {
+            out.push(x)
+          }
+        }
+        if on {
+          out.push(i)
+        }
+        c.chosen.set(out)
+      }, label="Choose message \{i}")
+    })
+  }, at_once=true)
+  col.show(fn() { !c.selecting.get() }, fn(b : view::View) -> Unit {
+    let _ = mobile_ui::PageInset(b, side=mobile_ui::InsetSide::Chrome, children=fn(p) {
+      let _ = mobile_ui::MessageBubble(p, text=fn() { words }, side=if mine { mobile_ui::MessageSide::Mine } else { mobile_ui::MessageSide::Theirs }, on_long_press=fn(from) {
+        st.hosts.menu.show(from, [
+          mobile_ui::MenuItem::new("Reply", on_press=fn() { c.draft.set("> \{words}\n") }, icon="reply"),
+          mobile_ui::MenuItem::new("Copy", on_press=fn() { st.say("Copied", kind=mobile_ui::ToastKind::Success) }, icon="copy"),
+          mobile_ui::MenuItem::new("Select", on_press=fn() {
+            c.selecting.set(true)
+            c.chosen.set([i])
+          }, icon="check-circle"),
+        ], long_press=true)
+      })
+    })
+  }, at_once=true)
+}
+
+///| A conversation pushed over the window.
+fn showcase_chat_thread(v : view::View, st : ShowcaseState, what : String) -> Unit {
+  let c = st.chat
+  let (name, _, _, _, task) = showcase_thread(showcase_key_number(what))
+  let _ = mobile_ui::screen(v)
+  let room = signals::signal(signals::untracked(fn() { mobile_ui::nav_bar_room(v, mode=mobile_ui::TitleMode::Inline, leads=true) }))
+  let sc = view::Scroll::list()
+  let tail = fn(p : view::View) -> Double { mobile_tokens::foot_of(p) + mobile_tokens::composer_h + mobile_tokens::sp_24 }
+  let _ = mobile_ui::ScrollColumn(v, scroll=sc, top=fn(_p) { room.get() + mobile_tokens::sp_8 }, foot=tail, gap=mobile_tokens::sp_8, children=fn(col) {
+    // (the task it is about)
+    if task {
+      let _ = mobile_ui::ListRow(col, title=fn() { "Book the print shop" }, subtitle=fn() { "High priority" }, leading=fn(l) {
+        let _ = mobile_ui::PriorityIcon(l, priority=fn() { mobile_ui::Priority::High })
+      }, trailing=fn(e) {
+        let _ = mobile_ui::StatusPill(e, status=fn() { if c.task_done.get() { mobile_ui::Status::Done } else { mobile_ui::Status::InProgress } }, label=fn() { if c.task_done.get() { "Done" } else { "In progress" } })
+      }, on_press=fn() { c.task_done.set(!c.task_done.untracked()) })
+      let _ = mobile_ui::ChipRow(col, label="Labels", children=fn(r) {
+        let _ = mobile_ui::Tag(r, label=fn() { "Prints" }, tone=mobile_ui::TagTone::Accent, icon="image")
+        let _ = mobile_ui::Tag(r, label=fn() { "Due Thursday" })
+      })
+      let _ = mobile_ui::GroupHeader(col, title=fn() { "Steps" }, on_add=fn() { st.say("Step added") })
+      let _ = mobile_ui::ListRow(col, title=fn() { "Choose the paper" }, leading=fn(l) { let _ = mobile_ui::StatusRing(l, status=mobile_ui::Status::Done) })
+      let _ = mobile_ui::ListRow(col, title=fn() { "Send the files" }, leading=fn(l) { let _ = mobile_ui::StatusRing(l, status=mobile_ui::Status::Todo) })
+    }
+    // (the messages)
+    col.each(fn() { c.messages.get() }, fn(m : (Int, String, Bool)) -> Int { m.0 }, at_once=true, fn(row : view::View, m : signals::Signal[(Int, String, Bool)]) -> Unit {
+      let (id, words, mine) = signals::untracked(fn() { m.get() })
+      showcase_chat_message(row, st, id, words, mine)
+    })
+    // (a reply's actions under the last message)
+    let _ = mobile_ui::PageInset(col, side=mobile_ui::InsetSide::Chrome, children=fn(p) {
+      let _ = mobile_ui::MessageActions(p, actions=[
+        mobile_ui::MessageAction::{ icon: "heart", label: "Like", on_press: fn() { st.say("Liked") } },
+        mobile_ui::MessageAction::{ icon: "reply", label: "Reply", on_press: fn() { c.draft.set("> ") } },
+        mobile_ui::MessageAction::{ icon: "share", label: "Forward", on_press: fn() { st.say("Forwarded") } },
+      ])
+    })
+  })
+  // (the composer, or, while choosing, the toolbar)
+  let _ = mobile_ui::ScreenLayer(v, shown=fn() { !c.selecting.get() }, children=fn(f : view::View) -> Unit {
+    let _ = mobile_ui::Composer(
+      f,
+      field=c.draft,
+      placeholder="Message \{name}",
+      attachments=fn() { c.attached.get() },
+      on_remove=fn(id) {
+        let out : Array[mobile_ui::Attachment] = []
+        for a in c.attached.untracked() {
+          if a.id != id {
+            out.push(a)
+          }
+        }
+        c.attached.set(out)
+      },
+      on_add=fn() { c.picker.open() },
+      on_send=fn(words) {
+        let now = c.messages.untracked()
+        let next = now.copy()
+        let said = if words == "" { "📷 \{c.attached.untracked().length()} photos" } else { words }
+        next.push((c.next_id.v, said, true))
+        c.next_id.v = c.next_id.v + 1
+        c.messages.set(next)
+        c.attached.set([])
+      },
+    )
+  })
+  let _ = mobile_ui::Toolbar(
+    v,
+    leading=[mobile_ui::ToolbarItem::new("Forward", icon="share", on_press=fn() {
+      let to = ui::Field::new()
+      st.alert.show(title="Forward to", message="Who should get these messages?", field=mobile_ui::AlertField::new(to, placeholder="Name"), actions=[
+        mobile_ui::AlertAction::new("Cancel", on_press=fn() { () }, style=mobile_ui::AlertActionStyle::AlertCancel),
+        mobile_ui::AlertAction::new("Forward", on_press=fn() {
+          st.say("Forwarded to \{to.text()}", kind=mobile_ui::ToastKind::Success)
+          c.selecting.set(false)
+        }, preferred=true),
+      ])
+    }, disabled=fn() { c.chosen.get().length() == 0 })],
+    primary=mobile_ui::ToolbarItem::new("Done", icon="check", on_press=fn() {
+      c.selecting.set(false)
+      c.chosen.set([])
+    }),
+    trailing=[mobile_ui::ToolbarItem::new("Delete", icon="trash", on_press=fn() {
+      let n = c.chosen.untracked().length()
+      st.hosts.dialog.show(title="Delete \{n} messages?", message="They are deleted for you; \{name} keeps theirs.", actions=[
+        mobile_ui::DialogAction::new("Delete", destructive=true, on_press=fn() {
+          let gone = c.chosen.untracked()
+          let out : Array[(Int, String, Bool)] = []
+          for m in c.messages.untracked() {
+            if !gone.contains(m.0) {
+              out.push(m)
+            }
+          }
+          c.messages.set(out)
+          c.chosen.set([])
+          c.selecting.set(false)
+        }),
+      ])
+    }, disabled=fn() { c.chosen.get().length() == 0 })],
+    shown=fn() { c.selecting.get() },
+    label="Messages chosen",
+  )
+  // (photographs to attach, picked in a sheet)
+  let _ = mobile_ui::Sheet(v, host=c.picker, presence=st.presence, fit=fn() { true }, detents=[mobile_ui::Detent::Large], head=fn(hd) {
+    let _ = mobile_ui::SheetHead(hd, title=fn() { "Attach photos" }, on_close=fn() { c.picker.close() }, confirm=("Attach", fn() {
+      let out : Array[mobile_ui::Attachment] = []
+      for i, p in c.picked.untracked() {
+        out.push(mobile_ui::Attachment::new(p.id, p.label, tint=mobile_tokens::color_palette[(i * 3 + 5) % mobile_tokens::color_palette.length()].1))
+      }
+      c.attached.set(out)
+      c.picker.close()
+    }))
+  }, content=fn(cnt) {
+    let _ = mobile_ui::PageInset(cnt, side=mobile_ui::InsetSide::WellInset, below=mobile_tokens::sp_16, children=fn(i) {
+      let _ = mobile_ui::MediaPickerField(i, title=fn() { "Photos" }, items=fn() { c.picked.get() }, max_items=6, on_pick=fn() {
+        let now = c.picked.untracked()
+        let next = now.copy()
+        next.push(mobile_ui::MediaPickerItem::new("m\{now.length() + 1}", source=st.photo(now.length() + 2), label="Photo \{now.length() + 1}"))
+        c.picked.set(next)
+      }, on_remove=fn(id) {
+        let out : Array[mobile_ui::MediaPickerItem] = []
+        for p in c.picked.untracked() {
+          if p.id != id {
+            out.push(p)
+          }
+        }
+        c.picked.set(out)
+      }, on_move=fn(from, to) {
+        let now = c.picked.untracked().copy()
+        let it = now.remove(from)
+        now.insert(to, it)
+        c.picked.set(now)
+      })
+    })
+  })
+  let _ = mobile_ui::NavBar(v, title=fn() { name }, subtitle=fn() { if task { "Task" } else { "Online" } }, scrolled=fn() { sc.drawn_now() }, room~, leading=fn(l) {
+    let _ = mobile_ui::IconButton(l, icon="chevron-left", label="Back", on_press=fn() { st.back() })
+  }, trailing=fn(tr) {
+    let _ = mobile_ui::IconButton(tr, icon="check-circle", label="Select messages", on_press=fn() {
+      c.selecting.set(!c.selecting.untracked())
+      c.chosen.set([])
+    })
+  })
+}
