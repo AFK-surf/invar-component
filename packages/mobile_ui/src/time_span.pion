@@ -1,0 +1,493 @@
+///| A start-and-end date/time group (`TimeSpanGroup`) with its sheets (`TimeSpanHost`, `TimeSpanSheets`): a `WellGroup`
+///| of two rows ("Start" / "End"), each holding pressable date and time pills (an overnight `+1 day` / `+N days` badge
+///| on the end row when the span crosses midnight), and an optional `SectionFooter` under it for the time zone.
+///|
+///| Invariants (`TimeSpan`):
+///| - `end` is never before `start` (no negative duration).
+///| - Changing the start date or start time shifts `end` by the previous duration (preserving it across midnight,
+///|   month, year and leap-day boundaries via `CalDate::add_days`).
+///| - Changing the end date or end time to a moment before `start` clamps `end` to `start` (duration 0).
+///|
+///| At narrow widths or large Dynamic Type (`320pt` × `1.3`), a row whose title and controls do not fit on one line
+///| stacks the controls onto a second line with zero clipping and full `44pt` / `48dp` targets.
+
+import "headless_core"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| One moment on a calendar day: `date` and `minutes` from midnight (`0 … 1439`).
+#derive(Eq)
+pub struct DateTime {
+  date : headless_core::CalDate
+  minutes : Int
+}
+
+///| Make a `DateTime`, clamping `minutes` to `0 … 1439`.
+pub fn DateTime::new(date : headless_core::CalDate, minutes : Int) -> DateTime {
+  DateTime::{ date, minutes: time_clamp(minutes) }
+}
+
+///| Compare two moments (`-1`, `0`, `1`).
+pub fn DateTime::compare(self : DateTime, other : DateTime) -> Int {
+  let d = self.date.compare(other.date)
+  if d != 0 {
+    d
+  } else if self.minutes < other.minutes {
+    -1
+  } else if self.minutes > other.minutes {
+    1
+  } else {
+    0
+  }
+}
+
+///| Add `delta` minutes (positive or negative), rolling calendar days via `CalDate::add_days`.
+pub fn DateTime::add_minutes(self : DateTime, delta : Int) -> DateTime {
+  let total = self.minutes + delta
+  let day_m = mobile_tokens::day_minutes
+  let day_delta = if total >= 0 { total / day_m } else { -((-total + day_m - 1) / day_m) }
+  let rem = total - day_delta * day_m
+  DateTime::{ date: self.date.add_days(day_delta), minutes: rem }
+}
+
+///| A start and end moment, guaranteed `end >= start`.
+#derive(Eq)
+pub struct TimeSpan {
+  start : DateTime
+  end : DateTime
+}
+
+///| Make a `TimeSpan`; if `end < start`, `end` is clamped to `start` (duration 0).
+pub fn TimeSpan::new(start : DateTime, end : DateTime) -> TimeSpan {
+  if end.compare(start) < 0 {
+    TimeSpan::{ start, end: start }
+  } else {
+    TimeSpan::{ start, end }
+  }
+}
+
+///| Duration in minutes (`>= 0`).
+pub fn TimeSpan::duration_minutes(self : TimeSpan) -> Int {
+  let days = self.end.date.to_epoch_days() - self.start.date.to_epoch_days()
+  let d = days * mobile_tokens::day_minutes + (self.end.minutes - self.start.minutes)
+  if d < 0 { 0 } else { d }
+}
+
+///| Calendar day offset between `start.date` and `end.date` (`0` same day, `1` next day, `N` days later).
+pub fn TimeSpan::day_offset(self : TimeSpan) -> Int {
+  let d = self.end.date.to_epoch_days() - self.start.date.to_epoch_days()
+  if d < 0 { 0 } else { d }
+}
+
+///| Change the start date, shifting `end` to keep the same duration.
+pub fn TimeSpan::with_start_date(self : TimeSpan, date : headless_core::CalDate) -> TimeSpan {
+  let dur = self.duration_minutes()
+  let ns = DateTime::{ date, minutes: self.start.minutes }
+  TimeSpan::{ start: ns, end: ns.add_minutes(dur) }
+}
+
+///| Change the start time, shifting `end` to keep the same duration.
+pub fn TimeSpan::with_start_time(self : TimeSpan, minutes : Int) -> TimeSpan {
+  let dur = self.duration_minutes()
+  let ns = DateTime::new(self.start.date, minutes)
+  TimeSpan::{ start: ns, end: ns.add_minutes(dur) }
+}
+
+///| Change the end date; if the resulting end is before `start`, clamp to `start`.
+pub fn TimeSpan::with_end_date(self : TimeSpan, date : headless_core::CalDate) -> TimeSpan {
+  TimeSpan::new(self.start, DateTime::{ date, minutes: self.end.minutes })
+}
+
+///| Change the end time; if the resulting end is before `start`, clamp to `start`.
+pub fn TimeSpan::with_end_time(self : TimeSpan, minutes : Int) -> TimeSpan {
+  TimeSpan::new(self.start, DateTime::new(self.end.date, minutes))
+}
+
+///| Which end of the span a sheet is editing.
+#derive(Eq)
+pub enum TimeSpanEnd {
+  Start
+  End
+}
+
+///| Coordinates `TimeSpanGroup` with `TimeSpanSheets` (its date and time sheets).
+pub struct TimeSpanHost {
+  date_host : SheetHost
+  time_host : SheetHost
+  editing : signals::Signal[TimeSpanEnd]
+}
+
+///|
+pub fn TimeSpanHost::new() -> TimeSpanHost {
+  TimeSpanHost::{
+    date_host: SheetHost::new(),
+    time_host: SheetHost::new(),
+    editing: signals::signal_by(TimeSpanEnd::Start, same=fn(a, b) { a == b }),
+  }
+}
+
+///| Open the date sheet for `end`.
+pub fn TimeSpanHost::open_date(self : TimeSpanHost, end : TimeSpanEnd) -> Unit {
+  self.editing.set(end)
+  self.date_host.open(detent=Detent::Large)
+}
+
+///| Open the time sheet for `end`.
+pub fn TimeSpanHost::open_time(self : TimeSpanHost, end : TimeSpanEnd) -> Unit {
+  self.editing.set(end)
+  self.time_host.open(detent=Detent::Large)
+}
+
+///| Words for `TimeSpanGroup` and its sheets, in one language.
+pub struct TimeSpanWords {
+  group : String
+  start : String
+  end : String
+  start_date_label : String
+  start_time_label : String
+  end_date_label : String
+  end_time_label : String
+  format_date : (headless_core::CalDate, Bool) -> String
+  day_offset : (Int) -> String
+  date_words : DateWords
+  time_words : TimeWords
+}
+
+///|
+let time_span_months_en : Array[String] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+///| English words for `TimeSpanGroup`.
+pub fn TimeSpanWords::en() -> TimeSpanWords {
+  TimeSpanWords::{
+    group: "Schedule",
+    start: "Start",
+    end: "End",
+    start_date_label: "Start date",
+    start_time_label: "Start time",
+    end_date_label: "End date",
+    end_time_label: "End time",
+    format_date: fn(d, with_year) {
+      let md = "\{time_span_months_en[d.month - 1]} \{d.day}"
+      if with_year { "\{md}, \{d.year}" } else { md }
+    },
+    day_offset: fn(n) { if n == 1 { "+1 day" } else { "+\{n} days" } },
+    date_words: DateWords::en(),
+    time_words: TimeWords::en(),
+  }
+}
+
+///| Simplified Chinese words for `TimeSpanGroup`.
+pub fn TimeSpanWords::zh() -> TimeSpanWords {
+  TimeSpanWords::{
+    group: "时间",
+    start: "开始",
+    end: "结束",
+    start_date_label: "开始日期",
+    start_time_label: "开始时间",
+    end_date_label: "结束日期",
+    end_time_label: "结束时间",
+    format_date: fn(d, with_year) {
+      if with_year { "\{d.year}年\{d.month}月\{d.day}日" } else { "\{d.month}月\{d.day}日" }
+    },
+    day_offset: fn(n) { "+\{n} 天" },
+    date_words: DateWords::zh(),
+    time_words: TimeWords::zh(),
+  }
+}
+
+///| How tall a date/time value pill is drawn (grows with Dynamic Type).
+fn time_span_pill_h() -> Double {
+  let line = mobile_tokens::TextStyle::Callout.line() * mobile_tokens::type_scale() + mobile_tokens::sp_8
+  if line > mobile_tokens::time_value_h { line } else { mobile_tokens::time_value_h }
+}
+
+///| One pressable date or time value pill inside a span row: full `hit` target (`44pt` / `48dp`), pill-on-well face
+///| centred inside it, washed on press.
+fn time_span_value_pill(
+  parent : view::View,
+  label : String,
+  text : () -> String,
+  on_press : () -> Unit,
+) -> Unit {
+  let _ = Pressable(
+    parent,
+    label=fn() { label },
+    value=text,
+    on_press~,
+    feel=PressFeel::None,
+    haptic=Haptic::Select,
+    children=fn(btn : view::View) -> Unit {
+      let _ = btn.shrink(view::Live::Is(0.0)).center()
+      let face = Surface(btn, kind=SurfaceKind::Pill, radius=SurfaceRadius::R(mobile_tokens::r_s), children=fn(f : view::View) -> Unit {
+        let _ = f
+        .height(view::Live::By(fn() { Some(time_span_pill_h()) }))
+        .padding(view::Live::Is((mobile_tokens::time_value_x, 0.0, mobile_tokens::time_value_x, 0.0)))
+        .center()
+        let _ = Label(f, text~, style=mobile_tokens::TextStyle::Callout, weight=500, tabular=true)
+      })
+      pressable_wash(face, by=btn, feel=PressFeel::Wash(SurfaceKind::Pill))
+    },
+  )
+}
+
+///| Measure the width of a date/time pill with text `s` at the current Dynamic Type scale.
+fn time_span_pill_w(s : String, hit : Double) -> Double {
+  let size = mobile_tokens::TextStyle::Callout.size() * mobile_tokens::type_scale()
+  let w = ui::measure_text_width(s, size, weight=500).ceil() + 2.0 * mobile_tokens::time_value_x
+  if w > hit { w } else { hit }
+}
+
+///| Measure whether a row needs title-above-pills stacking and whether the two pills themselves must also stack.
+fn time_span_row_fits(avail : Double, hit : Double, title : String, badge : String, date_s : String, time_s : String) -> (Bool, Bool) {
+  let s = mobile_tokens::type_scale()
+  let c_size = mobile_tokens::TextStyle::Callout.size() * s
+  let tw = ui::measure_text_width(title, c_size, weight=mobile_tokens::TextStyle::Callout.weight()).ceil()
+  let bw = if badge == "" {
+    0.0
+  } else {
+    let f_size = mobile_tokens::TextStyle::Footnote.size() * s
+    ui::measure_text_width(badge, f_size, weight=600).ceil() + 2.0 * mobile_tokens::badge_count_pad + mobile_tokens::time_value_gap
+  }
+  let dw = time_span_pill_w(date_s, hit)
+  let tmw = time_span_pill_w(time_s, hit)
+  let pills_w = dw + mobile_tokens::time_value_gap + tmw
+  let pills_stacked = pills_w > avail
+  let row_stacked = pills_stacked || tw + bw + mobile_tokens::row_end_gap + pills_w > avail
+  (row_stacked, pills_stacked)
+}
+
+///| One row of `TimeSpanGroup` ("Start" or "End"), driven by the group's shared memoized layout `(stacked, pills_stacked)`
+///| so both rows always align on the same columns and never overflow.
+fn time_span_row(
+  holder : view::View,
+  layout : () -> (Bool, Bool),
+  title : String,
+  badge : () -> String,
+  date_label : String,
+  date_text : () -> String,
+  time_label : String,
+  time_text : () -> String,
+  on_date : () -> Unit,
+  on_time : () -> Unit,
+) -> Unit {
+  let _ = holder.box(fn(r : view::View) -> Unit {
+    text_column_ctx.provide_is(r, mobile_tokens::row_well_pad)
+    let _ = r
+    .shrink(view::Live::Is(0.0))
+    .min_height(view::Live::Is(Some(mobile_tokens::well_row_h)))
+    .padding(view::Live::Is((mobile_tokens::row_well_pad, mobile_tokens::sp_4, mobile_tokens::row_well_pad, mobile_tokens::sp_4)))
+    let _ = r.box(fn(inner : view::View) -> Unit {
+      let _ = inner
+      .width_share(view::Live::Is(1.0))
+      .row(view::Live::By(fn() { !layout().0 }))
+      .lines_up(view::Live::By(fn() { if layout().0 { Some(view::Along::Start) } else { Some(view::Along::Middle) } }))
+      .gap(view::Live::By(fn() { if layout().0 { mobile_tokens::sp_4 } else { mobile_tokens::row_end_gap } }))
+      .padding(view::Live::By(fn() { if layout().0 { (0.0, mobile_tokens::sp_4, 0.0, mobile_tokens::sp_4) } else { (0.0, 0.0, 0.0, 0.0) } }))
+      // (title + optional +N day badge)
+      let _ = inner.box(fn(head : view::View) -> Unit {
+        let _ = head
+        .row(view::Live::Is(true))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        .gap(view::Live::Is(mobile_tokens::time_value_gap))
+        .grow(view::Live::By(fn() { if layout().0 { 0.0 } else { 1.0 } }))
+        let _ = Label(head, text=fn() { title }, style=mobile_tokens::TextStyle::Callout)
+        let _ = Badge(head, kind=fn() {
+          let b = badge()
+          if b == "" { BadgeKind::NoBadge } else { BadgeKind::Text(b) }
+        })
+      })
+      // (date and time pressable pills: side by side, or stacked when even the two pills exceed room)
+      let _ = inner.box(fn(ctrls : view::View) -> Unit {
+        let _ = ctrls
+        .row(view::Live::By(fn() { !layout().1 }))
+        .shrink(view::Live::Is(0.0))
+        .lines_up(view::Live::By(fn() { if layout().1 { Some(view::Along::Start) } else { Some(view::Along::Middle) } }))
+        .gap(view::Live::By(fn() { if layout().1 { mobile_tokens::sp_4 } else { mobile_tokens::time_value_gap } }))
+        time_span_value_pill(ctrls, date_label, date_text, on_date)
+        time_span_value_pill(ctrls, time_label, time_text, on_time)
+      })
+    })
+    separated_over(r, inset=SeparatorInset::Text, tone=SeparatorTone::Cut)
+  })
+}
+
+///| Internal implementation of `TimeSpanGroup` with an optional local `on_measure` hook for unit tests (zero global
+///| mutable state; multiple groups on one screen are completely isolated).
+#render_thread
+fn time_span_group_in(
+  parent : view::View,
+  value~ : () -> TimeSpan,
+  host~ : TimeSpanHost,
+  clock~ : TimeClock = TimeClock::Hour12,
+  words~ : TimeSpanWords = TimeSpanWords::en(),
+  timezone? : () -> String,
+  show_year~ : Bool = false,
+  on_measure? : () -> Unit,
+) -> view::View {
+  parent.box(fn(g : view::View) -> Unit {
+    let cross_year = fn() {
+      let s = value()
+      show_year || s.start.date.year != s.end.date.year
+    }
+    let start_date_s = fn() { (words.format_date)(value().start.date, cross_year()) }
+    let start_time_s = fn() { words.time_words.format_time(value().start.minutes, clock) }
+    let end_date_s = fn() { (words.format_date)(value().end.date, cross_year()) }
+    let end_time_s = fn() { words.time_words.format_time(value().end.minutes, clock) }
+    let end_badge = fn() {
+      let d = value().day_offset()
+      if d > 0 { (words.day_offset)(d) } else { "" }
+    }
+    let _ = WellGroup(g, label=words.group, children=fn(well : view::View) -> Unit {
+      let _ = well.by_room(fn(holder : view::View, room : view::Room) -> Unit {
+        let _ = holder.width_share(view::Live::Is(1.0))
+        let layout = holder.memo(fn() {
+          match on_measure {
+            Some(f) => f()
+            None => ()
+          }
+          let avail = room.width() - 2.0 * mobile_tokens::row_well_pad
+          let hit = hit_of(holder)
+          let (s_row, s_pills) = time_span_row_fits(avail, hit, words.start, "", start_date_s(), start_time_s())
+          let (e_row, e_pills) = time_span_row_fits(avail, hit, words.end, end_badge(), end_date_s(), end_time_s())
+          (s_row || e_row, s_pills || e_pills)
+        })
+        time_span_row(
+          holder,
+          layout,
+          words.start,
+          fn() { "" },
+          words.start_date_label,
+          start_date_s,
+          words.start_time_label,
+          start_time_s,
+          fn() { host.open_date(TimeSpanEnd::Start) },
+          fn() { host.open_time(TimeSpanEnd::Start) },
+        )
+        time_span_row(
+          holder,
+          layout,
+          words.end,
+          end_badge,
+          words.end_date_label,
+          end_date_s,
+          words.end_time_label,
+          end_time_s,
+          fn() { host.open_date(TimeSpanEnd::End) },
+          fn() { host.open_time(TimeSpanEnd::End) },
+        )
+      })
+    })
+    match timezone {
+      Some(tz) => {
+        let _ = SectionFooter(g, text=tz, style=SectionStyle::Inset)
+      }
+      None => ()
+    }
+  })
+}
+
+///| A start-and-end date/time group: a `WellGroup` with "Start" and "End" rows, pressable date and time pills, an
+///| overnight `+1 day` / `+N days` badge on the end row when crossing midnight, and an optional `SectionFooter` for
+///| the time zone. Both rows share the wider row's layout decision (memoized once per room/scale/value change) so
+///| columns stay aligned even at `320pt` × `1.3`.
+#render_thread
+pub fn TimeSpanGroup(
+  parent : view::View,
+  value~ : () -> TimeSpan,
+  host~ : TimeSpanHost,
+  clock~ : TimeClock = TimeClock::Hour12,
+  words~ : TimeSpanWords = TimeSpanWords::en(),
+  timezone? : () -> String,
+  show_year~ : Bool = false,
+) -> view::View {
+  time_span_group_in(parent, value~, host~, clock~, words~, timezone?=timezone, show_year~)
+}
+
+///| The date and time sheets for a `TimeSpanGroup`, mounted at the screen root so they are never clipped by a scroll
+///| or well. Editing End date disables days before `value().start.date`; applying Start shifts End preserving duration;
+///| applying End clamps to Start if earlier.
+#render_thread
+pub fn TimeSpanSheets(
+  parent : view::View,
+  host~ : TimeSpanHost,
+  value~ : () -> TimeSpan,
+  on_change~ : (TimeSpan) -> Unit,
+  today~ : headless_core::CalDate,
+  clock~ : TimeClock = TimeClock::Hour12,
+  words~ : TimeSpanWords = TimeSpanWords::en(),
+  minute_step~ : Int = mobile_tokens::time_minute_step,
+  presence? : SheetPresence,
+) -> view::View {
+  parent.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    let _ = DateSheet(
+      layer,
+      host=host.date_host,
+      mode=DatePickMode::Day,
+      today~,
+      words=words.date_words,
+      value=fn() {
+        let s = value()
+        let d = match host.editing.get() {
+          Start => s.start.date
+          End => s.end.date
+        }
+        Some(headless_core::DateRange::{ start: d, end: d })
+      },
+      is_disabled=fn(d) {
+        match signals::untracked(fn() { host.editing.get() }) {
+          End => d.compare(signals::untracked(value).start.date) < 0
+          Start => false
+        }
+      },
+      on_apply=fn(r) {
+        match r {
+          Some(range) => {
+            let cur = signals::untracked(value)
+            let next = match signals::untracked(fn() { host.editing.get() }) {
+              Start => cur.with_start_date(range.start)
+              End => cur.with_end_date(range.start)
+            }
+            on_change(next)
+          }
+          None => ()
+        }
+      },
+      presence?=presence,
+    )
+    let _ = TimeSheet(
+      layer,
+      host=host.time_host,
+      clock~,
+      words=words.time_words,
+      minute_step~,
+      min_minutes=fn() {
+        match host.editing.get() {
+          End => {
+            let s = value()
+            if s.end.date == s.start.date { Some(s.start.minutes) } else { None }
+          }
+          Start => None
+        }
+      },
+      value=fn() {
+        let s = value()
+        match host.editing.get() {
+          Start => s.start.minutes
+          End => s.end.minutes
+        }
+      },
+      on_apply=fn(m) {
+        let cur = signals::untracked(value)
+        let next = match signals::untracked(fn() { host.editing.get() }) {
+          Start => cur.with_start_time(m)
+          End => cur.with_end_time(m)
+        }
+        on_change(next)
+      },
+      presence?=presence,
+    )
+  })
+}

@@ -1,0 +1,323 @@
+///| A wheel (`Wheel`): one column of a picker, its items a row each a finger's reach tall (`44pt` / `48dp`), five in
+///| sight, the one on the middle chosen. It is Invar's own column scroll (`view::Scroll::new`): a finger drags it one to
+///| one from where it took it, let go it flings on, slowing, and a finger down on its way stops it where it is drawn. Let
+///| go anywhere, it comes to rest with a row on the middle (`Scroll::settle_to`, UIKit's targetContentOffset: its fling's
+///| end moved to the nearest row, reached on the same way at the same speed; let go still, drawn there as by a spring).
+///| Its ends fade out (the scroll's own `fades`), the rows coming from and going under them. It draws no band: what
+///| holds wheels lays one band under all their middle rows (`TimeSheet`).
+///|
+///| The wheel does not go round: its first item is its top and its last its foot, where the scroll's own rubber band
+///| (iOS) or stretch (Android) shows past them.
+///|
+///| What it shows on its middle is its value. As a row comes onto the middle (dragged, flung, settling) the wheel tells
+///| its caller (`on_change`) and plays the selection tick (`mobile_tokens::haptic_select`: iOS's, Android's clock
+///| tick); a value said by its caller (`value`) while no finger holds it and it is at rest is put there at once (it
+///| arrives, never travels: the same with motion reduced). A screen reader reads it as an adjustable (a `Slider`): its
+///| name (`label`), the item on the middle (`spoken`, else as written), stepped one row up or down.
+
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| How tall a wheel's row stands in `v`: a finger's reach (`44pt` / `48dp`).
+pub fn wheel_row_h(v : view::View) -> Double {
+  hit_of(v)
+}
+
+///| `i` held within `0 … count - 1`.
+fn a_wheel_clamp(i : Int, count : Int) -> Int {
+  if i < 0 {
+    0
+  } else if i > count - 1 {
+    count - 1
+  } else {
+    i
+  }
+}
+
+///| The row nearest to scrolled-by `at` with rows `row` tall, within `0 … count - 1`.
+pub fn wheel_row_at(at : Double, row : Double, count : Int) -> Int {
+  if row <= 0.0 {
+    return 0
+  }
+  a_wheel_clamp((at / row + 0.5).floor().to_int(), count)
+}
+
+///| Where a wheel of `count` rows `row` tall comes to rest let go where its way would have it rest at `predicted`: the
+///| top of the row nearest that.
+pub fn wheel_settle(predicted : Double, row : Double, count : Int) -> Double {
+  wheel_row_at(predicted, row, count).to_double() * row
+}
+
+///| The words of a wheel's item: Title2's size at the regular weight, figures of one width.
+let a_wheel_style : mobile_tokens::TextStyle = mobile_tokens::TextStyle::Title2
+
+///|
+let a_wheel_weight : Int = 400
+
+///| How wide the widest of `count` items `item` gives (and optional `tail`) is written at the type's size now, plus room.
+fn a_wheel_width(count : Int, item : (Int) -> String, extra : Option[String]) -> Double {
+  if count <= 0 && extra is None {
+    return 0.0
+  }
+  let size = a_wheel_style.size() * mobile_tokens::type_scale()
+  let mut most = 0.0
+  for i in 0..<count {
+    let w = ui::measure_text_width(item(i), size, weight=a_wheel_weight).ceil()
+    if w > most {
+      most = w
+    }
+  }
+  match extra {
+    Some(s) => {
+      let w = ui::measure_text_width(s, size, weight=a_wheel_weight).ceil()
+      if w > most {
+        most = w
+      }
+    }
+    None => ()
+  }
+  most + 2.0 * mobile_tokens::wheel_side
+}
+
+///| A wheel of `count` items (`item` writes each, `spoken` says it where that is longer: "8 o'clock"), named `label`,
+///| on `value` (followed, `0 … count - 1`), each row come onto its middle told to `on_change`. Optional `min_index`
+///| clamps `settle_to` and step actions to `>= min_index()`; optional `tail` appends one reactive `(display, spoken)`
+///| row at index `count` (e.g. an off-step last-hour lower bound). As wide as its widest item and `wheel_side` either
+///| side (at least `hit`, read again as the type's size changes), as tall as five rows. When `count <= 0` and no tail,
+///| neither `item`, `spoken` nor `on_change` is called.
+///| Internal implementation of `Wheel` with an optional `on_align_sched` hook for unit tests (zero global mutable state).
+#render_thread
+fn wheel_in(
+  parent : view::View,
+  label~ : () -> String,
+  count~ : Int,
+  item~ : (Int) -> String,
+  spoken? : (Int) -> String,
+  min_index? : () -> Int,
+  tail? : () -> Option[(String, String)],
+  value~ : () -> Int,
+  on_change~ : (Int) -> Unit,
+  on_align_sched? : () -> Unit,
+  live_row? : signals::Ref[() -> Int],
+) -> view::View {
+  let n = if count < 0 { 0 } else { count }
+  let say = spoken.unwrap_or(item)
+  let count_now = fn() -> Int {
+    match tail {
+      Some(f) if f() is Some(_) => n + 1
+      _ => n
+    }
+  }
+  let say_at = fn(i : Int) -> String {
+    if i < n {
+      say(i)
+    } else {
+      match tail {
+        Some(f) =>
+        match f() {
+          Some((_, sp)) => sp
+          None => ""
+        }
+        None => ""
+      }
+    }
+  }
+  let clamp_min = fn(i : Int) -> Int {
+    let cn = signals::untracked(count_now)
+    let c = a_wheel_clamp(i, cn)
+    match min_index {
+      Some(f) => {
+        let lo = a_wheel_clamp(signals::untracked(f), cn)
+        if c < lo { lo } else { c }
+      }
+      None => c
+    }
+  }
+  parent.box(fn(w : view::View) -> Unit {
+    let row = fn() { wheel_row_h(w) }
+    // (whether Scroll::aimed called settle_to on the last release: true means the glide already lands on the exact row)
+    let aimed_ok : signals::Ref[Bool] = ui::ref_new(false)
+    let sc = view::Scroll::new().settle_to(fn(predicted : Double, _v : Double) -> Double {
+      let cn = signals::untracked(count_now)
+      if cn <= 0 {
+        0.0
+      } else {
+        aimed_ok.v = true
+        let raw_i = wheel_row_at(predicted, row(), cn)
+        let ci = clamp_min(raw_i)
+        ci.to_double() * row()
+      }
+    })
+    if signals::untracked(count_now) > 0 {
+      sc.put(a_wheel_clamp(signals::untracked(value), signals::untracked(count_now)).to_double() * signals::untracked(row))
+    }
+    match live_row {
+      Some(slot) => {
+        slot.v = fn() {
+          let cn = signals::untracked(count_now)
+          if cn <= 0 {
+            0
+          } else {
+            let r = signals::untracked(row)
+            let ci = clamp_min(wheel_row_at(sc.drawn_now(), r, cn))
+            // (halt any active glide at the committed row so the wheel never keeps spinning while the sheet closes)
+            sc.put(ci.to_double() * r)
+            ci
+          }
+        }
+      }
+      None => ()
+    }
+    // (the row on the middle as it is drawn: told as it changes, once a row)
+    let shown = w.memo(fn() {
+      let cn = count_now()
+      if cn <= 0 { 0 } else { wheel_row_at(sc.drawn_now(), row(), cn) }
+    })
+    let _ = w
+    .shrink(view::Live::Is(0.0))
+    .width(view::Live::By(fn() {
+      let min_w = row()
+      let extra = match tail {
+        Some(f) =>
+        match f() {
+          Some((txt, _)) => Some(txt)
+          None => None
+        }
+        None => None
+      }
+      let ww = a_wheel_width(n, item, extra)
+      Some(if ww > min_w { ww } else { min_w })
+    }))
+    .height(view::Live::By(fn() { Some(row() * mobile_tokens::wheel_rows_shown.to_double()) }))
+    .fades(view::Live::By(fn() {
+      let f = row() * mobile_tokens::wheel_fade_rows
+      (0.0, f, 0.0, f)
+    }), smooth=true)
+    .says(view::Live::By(fn() {
+      let cn = count_now()
+      if cn <= 0 {
+        Some(view::said(view::Role::Slider, label=label(), value="", range=(0.0, 0.0, 0.0), actions=[]))
+      } else {
+        let i = shown()
+        Some(view::said(view::Role::Slider, label=label(), value=say_at(i), range=(0.0, i.to_double(), (cn - 1).to_double()), actions=[view::Action::Increment, view::Action::Decrement]))
+      }
+    }))
+    .on_step(fn(by : Int) {
+      if signals::untracked(count_now) <= 0 {
+        return
+      }
+      let to = clamp_min(signals::untracked(shown) + by)
+      sc.put(to.to_double() * signals::untracked(row))
+    })
+    if n > 0 || tail is Some(_) {
+      w.reacts(shown, fn(i : Int) -> Unit {
+        if signals::untracked(count_now) > 0 && i != signals::untracked(value) {
+          mobile_tokens::haptic_select()
+          on_change(i)
+        }
+      }, at_start=false)
+      // (said from outside, at rest and in no finger: there at once)
+      w.reacts(fn() {
+        let cn = count_now()
+        if cn <= 0 { -1 } else { a_wheel_clamp(value(), cn) }
+      }, fn(i : Int) -> Unit {
+        if i >= 0 && i != signals::untracked(shown) && !signals::untracked(fn() { sc.in_hand() }) && sc.glides_till() is None {
+          sc.put(i.to_double() * signals::untracked(row))
+        }
+      }, at_start=false)
+      // (at rest after a tap-stop mid-glide or a caller clamp: align to the exact row center)
+      let pending_snap : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+      let cancel_snap = fn() {
+        match pending_snap.v {
+          Some(stop) => {
+            pending_snap.v = None
+            stop()
+          }
+          None => ()
+        }
+      }
+      let _ = w.owns(cancel_snap)
+      let align_if_needed = fn() {
+        if signals::untracked(count_now) > 0 && !signals::untracked(fn() { sc.in_hand() }) {
+          let r = signals::untracked(row)
+          let want = clamp_min(signals::untracked(value)).to_double() * r
+          let cur = signals::untracked(fn() { sc.drawn_now() })
+          if (cur - want).abs() > 0.5 {
+            sc.put(want)
+          }
+        }
+      }
+      // (edge-triggered on in_hand release only — never per-frame on drawn_now: if Scroll::aimed already called
+      // settle_to, zero timers are scheduled; only a tap-stop or edge-bounce aligns once at rest)
+      w.reacts(fn() { sc.in_hand() }, fn(held : Bool) -> Unit {
+        cancel_snap()
+        if held {
+          aimed_ok.v = false
+        } else if !aimed_ok.v && signals::untracked(count_now) > 0 {
+          match sc.glides_till() {
+            Some(end_ms) => {
+              match on_align_sched {
+                Some(f) => f()
+                None => ()
+              }
+              pending_snap.v = Some(w.at_moment(end_ms + 1.0, fn() {
+                pending_snap.v = None
+                align_if_needed()
+              }))
+            }
+            None => align_if_needed()
+          }
+        }
+      }, at_start=false)
+      let _ = w.scrolls(sc, fn(col : view::View) -> Unit {
+        // (two rows' room over the first and under the last: either can come onto the middle)
+        let _ = col.padding(view::Live::By(fn() {
+          let pad = row() * ((mobile_tokens::wheel_rows_shown - 1) / 2).to_double()
+          (0.0, pad, 0.0, pad)
+        }))
+        for i in 0..<n {
+          let _ = col.box(fn(r : view::View) -> Unit {
+            let _ = r.height(view::Live::By(fn() { Some(row()) })).center()
+            let _ = Label(r, text=fn() { item(i) }, style=a_wheel_style, weight=a_wheel_weight, tabular=true, centered=true)
+          })
+        }
+        match tail {
+          Some(tf) =>
+          col.show(fn() { tf() is Some(_) }, fn(r : view::View) -> Unit {
+            let _ = r.height(view::Live::By(fn() { Some(row()) })).center()
+            let _ = Label(r, text=fn() {
+              match tf() {
+                Some((txt, _)) => txt
+                None => ""
+              }
+            }, style=a_wheel_style, weight=a_wheel_weight, tabular=true, centered=true)
+          }, at_once=true)
+          None => ()
+        }
+      })
+    }
+  })
+}
+
+///| A wheel of `count` items (`item` writes each, `spoken` says it where that is longer: "8 o'clock"), named `label`,
+///| on `value` (followed, `0 … count - 1`), each row come onto its middle told to `on_change`. Optional `min_index`
+///| clamps `settle_to` and step actions to `>= min_index()`; optional `tail` appends one reactive `(display, spoken)`
+///| row at index `count` (e.g. an off-step last-hour lower bound). As wide as its widest item and `wheel_side` either
+///| side (at least `hit`, read again as the type's size changes), as tall as five rows. When `count <= 0` and no tail,
+///| neither `item`, `spoken` nor `on_change` is called.
+#render_thread
+pub fn Wheel(
+  parent : view::View,
+  label~ : () -> String,
+  count~ : Int,
+  item~ : (Int) -> String,
+  spoken? : (Int) -> String,
+  min_index? : () -> Int,
+  tail? : () -> Option[(String, String)],
+  value~ : () -> Int,
+  on_change~ : (Int) -> Unit,
+) -> view::View {
+  wheel_in(parent, label~, count~, item~, spoken?=spoken, min_index?=min_index, tail?=tail, value~, on_change~)
+}

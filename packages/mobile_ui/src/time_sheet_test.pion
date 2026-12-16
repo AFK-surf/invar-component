@@ -1,0 +1,461 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///|
+fn time_sheet_test_phone(
+  host : SheetHost,
+  value : signals::Signal[Int],
+  applied~ : Array[Int] = [],
+  clock~ : TimeClock = TimeClock::Hour12,
+  words~ : TimeWords = TimeWords::en(),
+  minute_step~ : Int = mobile_tokens::time_minute_step,
+  w~ : Double = 390.0,
+  dark~ : Bool = false,
+  android~ : Bool = false,
+) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = TimeSheet(p, host=host, value=fn() { value.get() }, on_apply=fn(m) {
+        applied.push(m)
+        value.set(m)
+      }, clock=clock, words=words, minute_step=minute_step)
+    })
+  }, w=w, h=852.0, platform=if android { 2 } else { 1 }, dark=dark)
+}
+
+///|
+fn time_sheet_test_open(host : SheetHost, t : ui::Tester) -> Unit {
+  let _ = t.frame(ms=16.0)
+  host.open(detent=Detent::Large)
+  let _ = t.frames(60, ms=16.0)
+}
+
+///|
+test "time_sheet: pure time clamping, floor step rounding (no carry), and 12h/24h conversion" {
+  debug_assert(time_clamp(-5) == 0, "clamp low")
+  debug_assert(time_clamp(1440) == 1439, "clamp high")
+  // (8:58 floored to 8:55, never carried to 9:00)
+  debug_assert(time_round_step(8 * 60 + 58) == 8 * 60 + 55, "8:58 -> 8:55")
+  debug_assert(time_round_step(23 * 60 + 59) == 23 * 60 + 55, "23:59 -> 23:55, no next-day carry")
+  debug_assert(time_round_step(18 * 60 + 30) == 18 * 60 + 30, "18:30 unchanged")
+  // (12h conversion round-trip across all 24 hours)
+  for h in 0..<24 {
+    let (h_idx, pm) = time_to_12h(h)
+    debug_assert(time_from_12h(h_idx, pm) == h, "12h round-trip for \{h}")
+  }
+  debug_assert(TimeWords::en().format_time(0, TimeClock::Hour12) == "12:00 AM", "en midnight 12h")
+  debug_assert(TimeWords::en().format_time(12 * 60, TimeClock::Hour12) == "12:00 PM", "en noon 12h")
+  debug_assert(TimeWords::en().format_time(18 * 60 + 30, TimeClock::Hour12) == "6:30 PM", "en 18:30 12h")
+  debug_assert(TimeWords::en().format_time(18 * 60 + 30, TimeClock::Hour24) == "18:30", "en 18:30 24h")
+  debug_assert(TimeWords::zh().format_time(18 * 60 + 30, TimeClock::Hour12) == "下午 6:30", "zh 18:30 12h")
+  debug_assert(TimeWords::zh().format_time(8 * 60 + 5, TimeClock::Hour24) == "08:05", "zh 08:05 24h")
+}
+
+///|
+test "time_sheet: 12h and 24h wheel counts, native audit (no nested scroll), light/dark, iOS/Android" {
+  for clock in [TimeClock::Hour12, TimeClock::Hour24] {
+    for look in [(false, false), (true, false), (false, true), (true, true)] {
+      let (dark, android) = look
+      let host = SheetHost::new()
+      let value = signals::signal(18 * 60 + 30)
+      let t = time_sheet_test_phone(host, value, clock~, dark~, android~)
+      time_sheet_test_open(host, t)
+      let sliders = t.all(view::Role::Slider)
+      let want = if clock == TimeClock::Hour12 { 3 } else { 2 }
+      debug_assert(sliders.length() == want, "sliders count \{sliders.length()} != \{want}")
+      mobile_audit::assert_mobile_native(t, android=android, label="time_sheet")
+      mobile_audit::assert_idle_quiet(t, label="time_sheet")
+      t.dispose()
+    }
+  }
+}
+
+///|
+test "time_sheet: opening floors non-step value (8:58 -> 8:55), Apply commits, Close and Back cancel" {
+  let host = SheetHost::new()
+  let value = signals::signal(8 * 60 + 58)
+  let applied : Array[Int] = []
+  let t = time_sheet_test_phone(host, value, applied~, clock=TimeClock::Hour24, android=true)
+  time_sheet_test_open(host, t)
+  // (head subtitle shows floored 08:55)
+  let mut found_0855 = false
+  for d in t.drawn() {
+    if d.words == "08:55" {
+      found_0855 = true
+    }
+  }
+  debug_assert(found_0855, "floored to 08:55 on open")
+  // (Android Back closes without applying)
+  t.back()
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!host.is_open() && applied.length() == 0 && value.get() == 8 * 60 + 58, "back cancels")
+  // (re-open and press Apply commits 8:55)
+  time_sheet_test_open(host, t)
+  t.click(view::Role::Button, label="Apply")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!host.is_open() && applied.length() == 1 && applied[0] == 8 * 60 + 55, "apply commits 8:55")
+  mobile_audit::assert_idle_quiet(t, label="time_sheet closed")
+  t.dispose()
+}
+
+///|
+test "time_sheet: 320/390/430 wide at Dynamic Type 1.3 in en and zh, and Reduce Motion arrives at once" {
+  for w in [320.0, 390.0, 430.0] {
+    for words in [TimeWords::en(), TimeWords::zh()] {
+      let host = SheetHost::new()
+      let value = signals::signal(20 * 60 + 15)
+      let t = time_sheet_test_phone(host, value, words~, w~, clock=TimeClock::Hour12)
+      t.set_font_scale(1.3)
+      time_sheet_test_open(host, t)
+      mobile_audit::assert_mobile_native(t, label="time_sheet w=\{w}")
+      mobile_audit::assert_idle_quiet(t, label="time_sheet w=\{w}")
+      t.dispose()
+    }
+  }
+  // (Reduce Motion)
+  ui::set_reduced_motion(Some(true))
+  let host = SheetHost::new()
+  let value = signals::signal(9 * 60)
+  let t = time_sheet_test_phone(host, value, clock=TimeClock::Hour12)
+  let _ = t.frame(ms=16.0)
+  host.open(detent=Detent::Large)
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(host.is_open() && t.all(view::Role::Slider).length() == 3, "open at once under reduce motion")
+  ui::set_reduced_motion(None)
+  t.dispose()
+}
+
+///|
+test "time_sheet: dragging hour wheel updates live subtitle and Apply commits the new time" {
+  let host = SheetHost::new()
+  let value = signals::signal(10 * 60 + 30)
+  let applied : Array[Int] = []
+  let t = time_sheet_test_phone(host, value, applied~, clock=TimeClock::Hour24)
+  time_sheet_test_open(host, t)
+  let hr = t.get(view::Role::Slider, label="Hour")
+  let cx = hr.rect.0 + hr.rect.2 / 2.0
+  let cy = hr.rect.1 + hr.rect.3 / 2.0
+  // (drag up by 2 rows = 88pt -> hour 12)
+  t.touch(0, cx, cy)
+  let _ = t.frame(ms=16.0)
+  for i = 1; i <= 10; i = i + 1 {
+    t.touch(1, cx, cy - 88.0 * i.to_double() / 10.0)
+    let _ = t.frame(ms=16.0)
+  }
+  t.touch(1, cx, cy - 88.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, cx, cy - 88.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, cx, cy - 88.0)
+  let _ = t.frames(80, ms=16.0)
+  t.click(view::Role::Button, label="Apply")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(applied.length() == 1 && applied[0] == 12 * 60 + 30, "committed 12:30, len=\{applied.length()}")
+  mobile_audit::assert_idle_quiet(t, label="time_sheet applied")
+  t.dispose()
+}
+
+///|
+test "time_sheet: min_minutes live-clamps preview and wheels so preview matches committed value; cancel+reopen resets draft; double-tap Apply commits once" {
+  let host = SheetHost::new()
+  let value = signals::signal(20 * 60)
+  let applied : Array[Int] = []
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = TimeSheet(
+        p,
+        host=host,
+        value=fn() { value.get() },
+        on_apply=fn(m) {
+          applied.push(m)
+          value.set(m)
+        },
+        clock=TimeClock::Hour24,
+        min_minutes=fn() { Some(18 * 60 + 30) },
+      )
+    })
+  }, w=390.0, h=852.0, platform=1)
+  time_sheet_test_open(host, t)
+  // (drag hour wheel down by 4 rows -> 16:00, earlier than min 18:30)
+  let hr = t.get(view::Role::Slider, label="Hour")
+  let cx = hr.rect.0 + hr.rect.2 / 2.0
+  let cy = hr.rect.1 + hr.rect.3 / 2.0
+  t.touch(0, cx, cy)
+  let _ = t.frame(ms=16.0)
+  for i = 1; i <= 10; i = i + 1 {
+    t.touch(1, cx, cy + 176.0 * i.to_double() / 10.0)
+    let _ = t.frame(ms=16.0)
+  }
+  t.touch(1, cx, cy + 176.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, cx, cy + 176.0)
+  let _ = t.frames(180, ms=16.0)
+  // (preview subtitle must show clamped 18:30, NOT 16:00)
+  let mut saw_1830 = false
+  let mut saw_1600 = false
+  for d in t.drawn() {
+    if d.words == "18:30" {
+      saw_1830 = true
+    }
+    if d.words == "16:00" {
+      saw_1600 = true
+    }
+  }
+  debug_assert(saw_1830 && !saw_1600, "preview clamped to 18:30 (saw_1830=\{saw_1830}, saw_1600=\{saw_1600})")
+  // (the Hour wheel itself must also have snapped back to 18, centered in its middle)
+  let hr_now = t.get(view::Role::Slider, label="Hour")
+  let hr_mid = hr_now.rect.1 + hr_now.rect.3 / 2.0
+  let mut hr_centered_18 = false
+  let mut found_18 = ""
+  for d in t.drawn() {
+    if d.words == "18" {
+      found_18 = found_18 + "(\{d.x},\{d.y},\{d.h}) "
+      if (d.y + d.h / 2.0 - hr_mid).abs() <= 1.0 {
+        hr_centered_18 = true
+      }
+    }
+  }
+  debug_assert(hr_centered_18, "Hour wheel must snap back to 18: val=\{hr_now.value} mid=\{hr_mid} found=\{found_18}")
+  // (cancel via Close, reopen immediately -> draft must reset to committed 20:00)
+  t.click(view::Role::Button, label="Close")
+  let _ = t.frames(4, ms=16.0)
+  host.open(detent=Detent::Large)
+  let _ = t.frames(60, ms=16.0)
+  let mut saw_2000 = false
+  for d in t.drawn() {
+    if d.words == "20:00" {
+      saw_2000 = true
+    }
+  }
+  debug_assert(saw_2000, "reopen after cancel reset draft to 20:00")
+  // (drag down below min again, then double-tap Apply -> commits 18:30 exactly ONCE)
+  let hr2 = t.get(view::Role::Slider, label="Hour")
+  let cx2 = hr2.rect.0 + hr2.rect.2 / 2.0
+  let cy2 = hr2.rect.1 + hr2.rect.3 / 2.0
+  t.touch(0, cx2, cy2)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, cx2, cy2 + 176.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, cx2, cy2 + 176.0)
+  let _ = t.frames(80, ms=16.0)
+  let ap = t.get(view::Role::Button, label="Apply")
+  let ax = ap.rect.0 + ap.rect.2 / 2.0
+  let ay = ap.rect.1 + ap.rect.3 / 2.0
+  t.touch(0, ax, ay)
+  t.touch(2, ax, ay)
+  t.touch(0, ax, ay)
+  t.touch(2, ax, ay)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(applied.length() == 1 && applied[0] == 18 * 60 + 30, "committed 18:30 once, len=\{applied.length()}")
+  mobile_audit::assert_idle_quiet(t, label="time_sheet min_minutes")
+  t.dispose()
+}
+
+///|
+test "time_sheet: 12h wheel is monotonic (12, 1..11) so 9 PM min cannot scroll to 12 PM, and handles noon/midnight cleanly" {
+  // (12 AM = index 0, 1 AM = 1, ..., 11 AM = 11; 12 PM = index 0, 9 PM = 9, 11 PM = 11)
+  debug_assert(time_to_12h(0) == (0, false), "12 AM is index 0")
+  debug_assert(time_to_12h(12) == (0, true), "12 PM is index 0")
+  debug_assert(time_to_12h(21) == (9, true), "9 PM is index 9")
+  debug_assert(time_to_12h(23) == (11, true), "11 PM is index 11")
+  let host = SheetHost::new()
+  let value = signals::signal(22 * 60)
+  let applied : Array[Int] = []
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = TimeSheet(
+        p,
+        host=host,
+        value=fn() { value.get() },
+        on_apply=fn(m) {
+          applied.push(m)
+          value.set(m)
+        },
+        clock=TimeClock::Hour12,
+        min_minutes=fn() { Some(21 * 60) },
+      )
+    })
+  }, w=390.0, h=852.0, platform=1)
+  time_sheet_test_open(host, t)
+  // (drag Hour wheel UP toward index 11 (11 PM) and DOWN toward index 0 (12 PM); cannot settle on 12 PM)
+  let hr = t.get(view::Role::Slider, label="Hour")
+  let cx = hr.rect.0 + hr.rect.2 / 2.0
+  let cy = hr.rect.1 + hr.rect.3 / 2.0
+  // (drag up 2 rows from 10 PM -> 11 PM, never 12 PM)
+  t.touch(0, cx, cy)
+  let _ = t.frame(ms=16.0)
+  for i = 1; i <= 8; i = i + 1 {
+    t.touch(1, cx, cy - 88.0 * i.to_double() / 8.0)
+    let _ = t.frame(ms=16.0)
+  }
+  t.touch(1, cx, cy - 88.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, cx, cy - 88.0)
+  let _ = t.frames(120, ms=16.0)
+  let hr_hi = t.get(view::Role::Slider, label="Hour")
+  debug_assert(hr_hi.value == "11 o'clock", "clamped at 11 PM (not 12 PM), got \{hr_hi.value}")
+  // (drag down 4 rows from 11 PM -> below 9 PM -> must bounce back to 9 PM)
+  t.touch(0, cx, cy)
+  let _ = t.frame(ms=16.0)
+  for i = 1; i <= 10; i = i + 1 {
+    t.touch(1, cx, cy + 176.0 * i.to_double() / 10.0)
+    let _ = t.frame(ms=16.0)
+  }
+  t.touch(1, cx, cy + 176.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, cx, cy + 176.0)
+  let _ = t.frames(180, ms=16.0)
+  let hr_lo = t.get(view::Role::Slider, label="Hour")
+  debug_assert(hr_lo.value == "9 o'clock", "bounced back to 9 PM, got \{hr_lo.value}")
+  t.click(view::Role::Button, label="Apply")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(applied.length() == 1 && applied[0] == 21 * 60, "committed 9:00 PM")
+  mobile_audit::assert_idle_quiet(t, label="12h monotonic")
+  t.dispose()
+}
+
+///|
+test "time_sheet: last hour off-step min (23:58, step=5) keeps 58 slot so wheel ink == preview == commit, and live min raise while open clamps immediately" {
+  let host = SheetHost::new()
+  let value = signals::signal(23 * 60 + 58)
+  let min_sig : signals::Signal[Option[Int]] = signals::signal(Some(23 * 60 + 58))
+  let applied : Array[Int] = []
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = TimeSheet(
+        p,
+        host=host,
+        value=fn() { value.get() },
+        on_apply=fn(m) {
+          applied.push(m)
+          value.set(m)
+        },
+        clock=TimeClock::Hour24,
+        minute_step=5,
+        min_minutes=fn() { min_sig.get() },
+      )
+    })
+  }, w=390.0, h=852.0, platform=1)
+  time_sheet_test_open(host, t)
+  // (preview says 23:58, Minute wheel says 58 minutes and its drawn "58" is centered)
+  let min_w = t.get(view::Role::Slider, label="Minute")
+  let min_mid = min_w.rect.1 + min_w.rect.3 / 2.0
+  let mut saw_preview = false
+  let mut saw_58_centered = false
+  for d in t.drawn() {
+    if d.words == "23:58" {
+      saw_preview = true
+    }
+    if d.words == "58" && (d.y + d.h / 2.0 - min_mid).abs() <= 1.0 {
+      saw_58_centered = true
+    }
+  }
+  debug_assert(saw_preview && saw_58_centered && min_w.value == "58 minutes", "23:58 preview=\{saw_preview} centered58=\{saw_58_centered} val=\{min_w.value}")
+  // (raise min dynamically to 23:59 while sheet is open -> wheel, preview, and commit all move to 23:59)
+  min_sig.set(Some(23 * 60 + 59))
+  let _ = t.frames(10, ms=16.0)
+  let min_w2 = t.get(view::Role::Slider, label="Minute")
+  let mut saw_2359 = false
+  let mut saw_59_centered = false
+  for d in t.drawn() {
+    if d.words == "23:59" {
+      saw_2359 = true
+    }
+    if d.words == "59" && (d.y + d.h / 2.0 - min_mid).abs() <= 1.0 {
+      saw_59_centered = true
+    }
+  }
+  debug_assert(saw_2359 && saw_59_centered && min_w2.value == "59 minutes", "live raise to 23:59 preview=\{saw_2359} centered59=\{saw_59_centered} val=\{min_w2.value}")
+  t.click(view::Role::Button, label="Apply")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(applied.length() == 1 && applied[0] == 23 * 60 + 59, "committed 23:59")
+  // (relax min to None for cross-day -> opens at 23:55 floored normally)
+  min_sig.set(None)
+  time_sheet_test_open(host, t)
+  debug_assert(t.get(view::Role::Slider, label="Minute").value == "55 minutes", "cross-day floors 23:59 -> 55")
+  mobile_audit::assert_idle_quiet(t, label="23:58 and dynamic min")
+  t.dispose()
+}
+
+///|
+test "time_sheet: Apply while wheel is mid-glide or in the same frame min_minutes rises commits the live snapped/clamped value, never stale" {
+  // (1: min_minutes rises in the exact same frame Apply is tapped — no intermediate frame to flush reacts(min_bound))
+  let host1 = SheetHost::new()
+  let val1 = signals::signal(9 * 60)
+  let min1 : signals::Signal[Option[Int]] = signals::signal(None)
+  let got1 : Array[Int] = []
+  let t1 = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = TimeSheet(p, host=host1, value=fn() { val1.get() }, on_apply=fn(m) { got1.push(m) }, clock=TimeClock::Hour24, min_minutes=fn() { min1.get() })
+    })
+  }, w=390.0, h=852.0, platform=1)
+  time_sheet_test_open(host1, t1)
+  // (raise min_minutes to 12:30 inside the same batch as Apply release — before reacts(min_bound) flushes)
+  let ap1 = t1.get(view::Role::Button, label="Apply")
+  let ax1 = ap1.rect.0 + ap1.rect.2 / 2.0
+  let ay1 = ap1.rect.1 + ap1.rect.3 / 2.0
+  t1.touch(0, ax1, ay1)
+  signals::batch(fn() {
+    min1.set(Some(12 * 60 + 30))
+    t1.touch(2, ax1, ay1)
+  })
+  let _ = t1.frames(60, ms=16.0)
+  debug_assert(got1.length() == 1 && got1[0] == 12 * 60 + 30, "same-frame min rise must commit 12:30 (750), got len=\{got1.length()} val=\{if got1.length() > 0 { got1[0] } else { -1 }}")
+  t1.dispose()
+
+  // (2: Apply tapped on the very same frame a wheel drag/fling releases before reacts(shown) flushes -> commits live snapped value > 09:00, never stale 09:00)
+  let host2 = SheetHost::new()
+  let val2 = signals::signal(9 * 60)
+  let got2 : Array[Int] = []
+  let t2 = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = TimeSheet(p, host=host2, value=fn() { val2.get() }, on_apply=fn(m) { got2.push(m) }, clock=TimeClock::Hour24)
+    })
+  }, w=390.0, h=852.0, platform=1)
+  time_sheet_test_open(host2, t2)
+  let hr = t2.get(view::Role::Slider, label="Hour")
+  let cx = hr.rect.0 + hr.rect.2 / 2.0
+  let cy = hr.rect.1 + hr.rect.3 / 2.0
+  let ap2 = t2.get(view::Role::Button, label="Apply")
+  let ax2 = ap2.rect.0 + ap2.rect.2 / 2.0
+  let ay2 = ap2.rect.1 + ap2.rect.3 / 2.0
+  t2.touch(0, cx, cy)
+  let _ = t2.frame(ms=16.0)
+  // (drag up 2 rows = 88pt over a real 16ms step and release, then immediately tap Apply while wheel is still mid-glide)
+  t2.touch(1, cx, cy - 88.0)
+  let _ = t2.frame(ms=16.0)
+  t2.touch(2, cx, cy - 88.0)
+  t2.touch(0, ax2, ay2)
+  t2.touch(2, ax2, ay2)
+  let _ = t2.frames(60, ms=16.0)
+  debug_assert(got2.length() == 1 && got2[0] > 9 * 60 && got2[0] % 5 == 0, "unsettled wheel Apply must commit live snapped > 09:00 (540), got len=\{got2.length()} val=\{if got2.length() > 0 { got2[0] } else { -1 }}")
+  mobile_audit::assert_idle_quiet(t2, label="mid-glide Apply")
+  t2.dispose()
+}

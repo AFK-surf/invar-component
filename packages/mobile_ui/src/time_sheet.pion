@@ -1,0 +1,403 @@
+///| A sheet to pick a time of day by (`TimeSheet`): a fitted `Large` sheet (`Sheet(foot?, fit=true, scroll=false)`)
+///| whose head shows the draft time (its quiet × closes it and changes nothing), its body holds two or three `Wheel`
+///| columns (hours and minutes, plus AM/PM in 12-hour mode) over a single pill grey band (`SurfaceKind::Pill`), and
+///| its fixed foot holds one `Ink` commit (`Button`) that hands the picked time to its caller and closes the sheet.
+///|
+///| A time of day is an `Int` in `0 … 1439` (minutes from midnight). Minutes step by `minute_step` (default `5`:
+///| `0, 5, … 55`) and never wrap or carry into the hour; an external value off the step is floored when the sheet
+///| opens (`8:58 → 8:55`, `23:59 → 23:55`).
+
+import "mobile_tokens"
+import "signals"
+import "view"
+
+///| Whether the time picker shows a 12-hour clock (with an AM/PM wheel) or a 24-hour clock.
+#derive(Eq)
+pub enum TimeClock {
+  Hour12
+  Hour24
+}
+
+///| What the time sheet says, in one language: its title, commit, column names, AM/PM labels, whether AM/PM comes
+///| before the time, and how each column's spoken value is read out.
+pub struct TimeWords {
+  title : String
+  apply : String
+  hour : String
+  minute : String
+  period : String
+  am : String
+  pm : String
+  period_first : Bool
+  hour_spoken : (Int, TimeClock) -> String
+  minute_spoken : (Int) -> String
+}
+
+///| The same words with another title and commit.
+pub fn TimeWords::with(self : TimeWords, title? : String, apply? : String) -> TimeWords {
+  { ..self, title: title.unwrap_or(self.title), apply: apply.unwrap_or(self.apply) }
+}
+
+///|
+fn time_sheet_pad2(n : Int) -> String {
+  if n < 10 { "0\{n}" } else { n.to_string() }
+}
+
+///| Clamp `minutes` to `0 … 1439`.
+pub fn time_clamp(minutes : Int) -> Int {
+  if minutes < 0 {
+    0
+  } else if minutes >= mobile_tokens::day_minutes {
+    mobile_tokens::day_minutes - 1
+  } else {
+    minutes
+  }
+}
+
+///| Normalize `step` into `1 … 30`.
+fn time_sheet_step(step : Int) -> Int {
+  if step < 1 {
+    1
+  } else if step > 30 {
+    30
+  } else {
+    step
+  }
+}
+
+///| Floor `minutes` down to the nearest multiple of `step` within the same hour (never carries into the next hour or
+///| day: `8:58 → 8:55`, `23:59 → 23:55`).
+pub fn time_round_step(minutes : Int, step~ : Int = mobile_tokens::time_minute_step) -> Int {
+  let m = time_clamp(minutes)
+  let s = time_sheet_step(step)
+  let h = m / 60
+  let min = ((m % 60) / s) * s
+  h * 60 + min
+}
+
+///| Convert a 24-hour hour (`0 … 23`) to monotonic `(wheel_index 0…11 for 12, 1…11, is_pm)`.
+pub fn time_to_12h(hour24 : Int) -> (Int, Bool) {
+  let h = if hour24 < 0 { 0 } else if hour24 > 23 { 23 } else { hour24 }
+  (h % 12, h >= 12)
+}
+
+///| Convert monotonic `(wheel_index 0…11 for 12, 1…11, is_pm)` back to a 24-hour hour (`0 … 23`).
+pub fn time_from_12h(idx : Int, pm : Bool) -> Int {
+  let c = if idx < 0 { 0 } else if idx > 11 { 11 } else { idx }
+  if pm { 12 + c } else { c }
+}
+
+///| Format `minutes` (`0 … 1439`) in `self`'s language and `clock`.
+pub fn TimeWords::format_time(self : TimeWords, minutes : Int, clock : TimeClock) -> String {
+  let m = time_clamp(minutes)
+  let h = m / 60
+  let min = time_sheet_pad2(m % 60)
+  match clock {
+    Hour24 => "\{time_sheet_pad2(h)}:\{min}"
+    Hour12 => {
+      let (idx, pm) = time_to_12h(h)
+      let p = if pm { self.pm } else { self.am }
+      let h12 = if idx == 0 { 12 } else { idx }
+      if self.period_first { "\{p} \{h12}:\{min}" } else { "\{h12}:\{min} \{p}" }
+    }
+  }
+}
+
+///| English time words.
+pub fn TimeWords::en() -> TimeWords {
+  TimeWords::{
+    title: "Time",
+    apply: "Apply",
+    hour: "Hour",
+    minute: "Minute",
+    period: "Period",
+    am: "AM",
+    pm: "PM",
+    period_first: false,
+    hour_spoken: fn(h, _clock) { "\{h} o'clock" },
+    minute_spoken: fn(m) { "\{time_sheet_pad2(m)} minutes" },
+  }
+}
+
+///| Simplified Chinese time words.
+pub fn TimeWords::zh() -> TimeWords {
+  TimeWords::{
+    title: "时间",
+    apply: "确定",
+    hour: "小时",
+    minute: "分钟",
+    period: "时段",
+    am: "上午",
+    pm: "下午",
+    period_first: true,
+    hour_spoken: fn(h, _clock) { "\{h} 点" },
+    minute_spoken: fn(m) { "\{time_sheet_pad2(m)} 分" },
+  }
+}
+
+///| A time sheet of `host` (open it with `host.open(detent=Detent::Large)`): picks a time of day (`0 … 1439` minutes)
+///| on `Wheel` columns, starting each time it opens from `time_round_step(value(), step=minute_step)` and handing the
+///| draft to `on_apply` only when its `Ink` commit is pressed. With `min_minutes`, any draft below the bound is clamped
+///| live so the head preview, wheels and committed value always agree.
+#render_thread
+pub fn TimeSheet(
+  parent : view::View,
+  host~ : SheetHost,
+  value~ : () -> Int,
+  on_apply~ : (Int) -> Unit,
+  clock~ : TimeClock = TimeClock::Hour12,
+  words~ : TimeWords = TimeWords::en(),
+  minute_step~ : Int = mobile_tokens::time_minute_step,
+  min_minutes? : () -> Option[Int],
+  presence? : SheetPresence,
+  on_closed? : () -> Unit,
+) -> view::View {
+  let step = time_sheet_step(minute_step)
+  let min_count = 59 / step + 1
+  let max_step = (min_count - 1) * step
+  let min_bound = fn() -> Option[Int] {
+    match min_minutes {
+      Some(f) =>
+      match f() {
+        Some(lo) => {
+          let lo_c = time_clamp(lo)
+          let lo_h = lo_c / 60
+          let lo_min = lo_c % 60
+          let lo_up = if lo_min % step == 0 {
+            lo_c
+          } else {
+            let next_m = (lo_min / step + 1) * step
+            if next_m < 60 {
+              lo_h * 60 + next_m
+            } else if lo_h < 23 {
+              (lo_h + 1) * 60
+            } else {
+              // (last hour has no step-aligned minute >= lo_c: keep exact lo_c as an extra tail slot)
+              lo_c
+            }
+          }
+          Some(lo_up)
+        }
+        None => None
+      }
+      None => None
+    }
+  }
+  let extra_min = fn() -> Option[Int] {
+    match min_bound() {
+      Some(lo) if lo / 60 == 23 && lo % 60 > max_step => Some(lo % 60)
+      _ => None
+    }
+  }
+  let clamp_draft = fn(m : Int) -> Int {
+    let mc = time_clamp(m)
+    let snapped = match signals::untracked(extra_min) {
+      Some(em) if mc / 60 == 23 && mc % 60 >= em => 23 * 60 + em
+      _ => time_round_step(mc, step~)
+    }
+    match signals::untracked(min_bound) {
+      Some(lo_up) if snapped < lo_up => lo_up
+      _ => snapped
+    }
+  }
+  let draft : signals::Signal[Int] = signals::signal(clamp_draft(signals::untracked(value)))
+  let committed : signals::Ref[Bool] = ui::ref_new(false)
+  let live_period : signals::Ref[() -> Int] = ui::ref_new(fn() { if signals::untracked(fn() { draft.get() }) / 60 >= 12 { 1 } else { 0 } })
+  let live_hour : signals::Ref[() -> Int] = ui::ref_new(fn() {
+    let h = signals::untracked(fn() { draft.get() }) / 60
+    match clock {
+      Hour24 => h
+      Hour12 => time_to_12h(h).0
+    }
+  })
+  let live_min : signals::Ref[() -> Int] = ui::ref_new(fn() {
+    let mm = signals::untracked(fn() { draft.get() }) % 60
+    if mm > max_step { min_count } else { mm / step }
+  })
+  let live_draft = fn() -> Int {
+    let h = match clock {
+      Hour24 => (live_hour.v)()
+      Hour12 => time_from_12h((live_hour.v)(), (live_period.v)() == 1)
+    }
+    let mi = (live_min.v)()
+    let mm = if mi < min_count {
+      mi * step
+    } else {
+      signals::untracked(extra_min).unwrap_or(max_step)
+    }
+    clamp_draft(h * 60 + mm)
+  }
+  let restart = fn() {
+    committed.v = false
+    draft.set(clamp_draft(signals::untracked(value)))
+  }
+  parent.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    // (react to presence > 0.5 so even immediate cancel -> reopen while closing resets draft and commit guard)
+    layer.reacts(fn() { host.presence() > 0.5 }, fn(on : Bool) { if on { restart() } }, at_start=false)
+    // (if min_minutes rises while the sheet is open, clamp draft immediately so preview, wheels and commit stay in sync)
+    layer.reacts(min_bound, fn(_mb : Option[Int]) {
+      if signals::untracked(fn() { host.presence() > 0.5 }) {
+        let cur = signals::untracked(fn() { draft.get() })
+        let next = clamp_draft(cur)
+        if next != cur {
+          draft.set(next)
+        }
+      }
+    }, at_start=false)
+    let head = fn(hd : view::View) {
+      let _ = SheetHead(hd, title=fn() { words.title }, subtitle=fn() { words.format_time(draft.get(), clock) }, on_close=fn() { host.close() })
+    }
+    let foot = fn(ft : view::View) {
+      let _ = PageInset(ft, side=InsetSide::TextColumn, children=fn(i : view::View) -> Unit {
+        let _ = Button(i, label=fn() { words.apply }, kind=ButtonKind::Ink, fill=true, on_press=fn() {
+          if !committed.v {
+            committed.v = true
+            let final_m = live_draft()
+            draft.set(final_m)
+            on_apply(final_m)
+            host.close()
+          }
+        })
+      })
+    }
+    let _ = Sheet(layer, host=host, detents=[Detent::Large], presence?=presence, on_closed?=on_closed, head=head, foot=foot, fit=fn() { true }, scroll=false, content=fn(c : view::View) {
+      restart()
+      let _ = c.box(fn(area : view::View) -> Unit {
+        let row_h = fn() { wheel_row_h(area) }
+        let _ = area
+        .width_share(view::Live::Is(1.0))
+        .height(view::Live::By(fn() { Some(row_h() * mobile_tokens::wheel_rows_shown.to_double()) }))
+        .center()
+        // (the pill grey selection band behind the middle row of all wheels)
+        let band = Surface(area, kind=SurfaceKind::Pill, radius=SurfaceRadius::Capsule, children=fn(_b : view::View) -> Unit { })
+        let _ = band
+        .over(view::Live::Is(true))
+        .over_at(view::Live::By(fn() {
+          let top = row_h() * ((mobile_tokens::wheel_rows_shown - 1) / 2).to_double()
+          (Some(mobile_tokens::wheel_band_x), Some(top), Some(mobile_tokens::wheel_band_x), None)
+        }))
+        .height(view::Live::By(fn() { Some(row_h()) }))
+        .points(view::Live::Is(false))
+        let _ = area.box(fn(cols : view::View) -> Unit {
+          let _ = cols.row(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::wheel_gap)).center()
+          let add_period = fn() {
+            let _ = wheel_in(
+              cols,
+              label=fn() { words.period },
+              count=2,
+              item=fn(i) { if i == 0 { words.am } else { words.pm } },
+              min_index=fn() {
+                match min_bound() {
+                  Some(lo) if lo >= 12 * 60 => 1
+                  _ => 0
+                }
+              },
+              value=fn() { if draft.get() / 60 >= 12 { 1 } else { 0 } },
+              live_row=live_period,
+              on_change=fn(i) {
+                let cur = signals::untracked(fn() { draft.get() })
+                let (h_idx, _) = time_to_12h(cur / 60)
+                let nh = time_from_12h(h_idx, i == 1)
+                draft.set(clamp_draft(nh * 60 + cur % 60))
+              },
+            )
+          }
+          if clock == TimeClock::Hour12 && words.period_first {
+            add_period()
+          }
+          match clock {
+            Hour24 => {
+              let _ = wheel_in(
+                cols,
+                label=fn() { words.hour },
+                count=24,
+                item=time_sheet_pad2,
+                spoken=fn(i) { (words.hour_spoken)(i, TimeClock::Hour24) },
+                min_index=fn() {
+                  match min_bound() {
+                    Some(lo) => lo / 60
+                    None => 0
+                  }
+                },
+                value=fn() { draft.get() / 60 },
+                live_row=live_hour,
+                on_change=fn(h) {
+                  let cur = signals::untracked(fn() { draft.get() })
+                  draft.set(clamp_draft(h * 60 + cur % 60))
+                },
+              )
+            }
+            Hour12 => {
+              let _ = wheel_in(
+                cols,
+                label=fn() { words.hour },
+                count=12,
+                item=fn(i) { (if i == 0 { 12 } else { i }).to_string() },
+                spoken=fn(i) { (words.hour_spoken)(if i == 0 { 12 } else { i }, TimeClock::Hour12) },
+                min_index=fn() {
+                  match min_bound() {
+                    Some(lo) => {
+                      let cur_pm = draft.get() / 60 >= 12
+                      let lo_h = lo / 60
+                      let lo_pm = lo_h >= 12
+                      if cur_pm == lo_pm { lo_h % 12 } else { 0 }
+                    }
+                    None => 0
+                  }
+                },
+                value=fn() { time_to_12h(draft.get() / 60).0 },
+                live_row=live_hour,
+                on_change=fn(idx) {
+                  let cur = signals::untracked(fn() { draft.get() })
+                  let pm = cur / 60 >= 12
+                  let nh = time_from_12h(idx, pm)
+                  draft.set(clamp_draft(nh * 60 + cur % 60))
+                },
+              )
+            }
+          }
+          let _ = wheel_in(
+            cols,
+            label=fn() { words.minute },
+            count=min_count,
+            item=fn(i) { time_sheet_pad2(i * step) },
+            spoken=fn(i) { (words.minute_spoken)(i * step) },
+            tail=fn() {
+              match extra_min() {
+                Some(em) => Some((time_sheet_pad2(em), (words.minute_spoken)(em)))
+                None => None
+              }
+            },
+            min_index=fn() {
+              match min_bound() {
+                Some(lo) if draft.get() / 60 == lo / 60 => {
+                  let lm = lo % 60
+                  if lm > max_step { min_count } else { lm / step }
+                }
+                _ => 0
+              }
+            },
+            value=fn() {
+              let mm = draft.get() % 60
+              if mm > max_step { min_count } else { mm / step }
+            },
+            live_row=live_min,
+            on_change=fn(i) {
+              let cur = signals::untracked(fn() { draft.get() })
+              let mm = if i < min_count {
+                i * step
+              } else {
+                signals::untracked(extra_min).unwrap_or(max_step)
+              }
+              draft.set(clamp_draft((cur / 60) * 60 + mm))
+            },
+          )
+          if clock == TimeClock::Hour12 && !words.period_first {
+            add_period()
+          }
+        })
+      })
+    })
+  })
+}
