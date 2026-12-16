@@ -1,0 +1,558 @@
+///| Media picker field (`MediaPickerField`, `MediaPickerItem`, `MediaUploadState`, `MediaPickerWords`):
+///| supports adding media via the host's native picker (`ui::pick` / `hostapi::PickKind`, or a caller-supplied
+///| `on_pick` trigger), removing items, showing determinate upload progress (`ProgressRing`), and retrying failed
+///| uploads. Virtualises the horizontal tile strip via `across_window` so large media sets only mount visible tiles.
+///|
+///| Reuses `Thumbnail`, `ProgressRing`, `IconButton`, `Surface`, `Pressable`, `Glyph` and `across_window` with zero
+///| glass and zero raw styling calls (`check_layers: 0`). Derived layout state is owned by `View::memo` and in-flight
+///| native pick callbacks are guarded by `View::owns` so nothing fires after unmount.
+
+import "hostapi"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Upload lifecycle state of one picked media item.
+#derive(Eq)
+pub enum MediaUploadState {
+  ///| Ready to display or submit.
+  MediaReady
+  ///| Uploading with determinate progress in `0.0 .. 1.0`.
+  MediaUploading(Double)
+  ///| Upload failed with a short caller-supplied reason (empty falls back to `words.failed`).
+  MediaFailed(String)
+}
+
+///| One media item displayed in `MediaPickerField`.
+#derive(Eq)
+pub struct MediaPickerItem {
+  pub id : String
+  pub source : String
+  pub label : String
+  pub state : MediaUploadState
+}
+
+///|
+pub fn MediaPickerItem::new(
+  id : String,
+  source~ : String = "",
+  label~ : String,
+  state~ : MediaUploadState = MediaUploadState::MediaReady,
+) -> MediaPickerItem {
+  MediaPickerItem::{ id, source, label, state }
+}
+
+///| Localised copy for `MediaPickerField` controls, empty well and screen reader announcements.
+#derive(Eq)
+pub struct MediaPickerWords {
+  pub add_label : String
+  pub empty_title : String
+  pub empty_hint : String
+  pub remove_prefix : String
+  pub retry_prefix : String
+  pub uploading_prefix : String
+  pub failed : String
+}
+
+///| Default English copy for `MediaPickerField`.
+pub fn media_picker_words_en() -> MediaPickerWords {
+  MediaPickerWords::{
+    add_label: "Add media",
+    empty_title: "Add photos or videos",
+    empty_hint: "Select from library or files",
+    remove_prefix: "Remove ",
+    retry_prefix: "Retry ",
+    uploading_prefix: "Uploading ",
+    failed: "Upload failed",
+  }
+}
+
+///| Default Chinese copy for `MediaPickerField`.
+pub fn media_picker_words_zh() -> MediaPickerWords {
+  MediaPickerWords::{
+    add_label: "添加媒体",
+    empty_title: "添加照片或视频",
+    empty_hint: "从相册或文件选取",
+    remove_prefix: "移除 ",
+    retry_prefix: "重试 ",
+    uploading_prefix: "上传中 ",
+    failed: "上传失败",
+  }
+}
+
+///| Clamp upload progress to `0..100` integer percent.
+fn media_picker_pct(p : Double) -> Int {
+  (mobile_tokens::progress_clamp(p) * 100.0).round().to_int()
+}
+
+///| Screen-reader summary of one media item tile.
+pub fn media_picker_item_said(item : MediaPickerItem, words : MediaPickerWords) -> String {
+  match item.state {
+    MediaReady => item.label
+    MediaUploading(p) => "\{item.label}, \{words.uploading_prefix}\{media_picker_pct(p)}%"
+    MediaFailed(msg) => {
+      let reason = if msg != "" { msg } else { words.failed }
+      "\{item.label}, \{reason}"
+    }
+  }
+}
+
+///| One slot in the virtualised horizontal strip: either a media item or the trailing Add tile.
+#derive(Eq)
+enum MediaPickerSlot {
+  MediaSlotItem(MediaPickerItem)
+  MediaSlotAdd
+}
+
+///| Derived strip layout cached via `View::memo`.
+#derive(Eq)
+struct MediaPickerLay {
+  items : Array[MediaPickerItem]
+  show_add : Bool
+  spans : AcrossSpans
+}
+
+///| Build the strip layout from `items` and whether the trailing Add tile is shown.
+fn media_picker_lay(items : Array[MediaPickerItem], show_add : Bool) -> MediaPickerLay {
+  let count = items.length() + (if show_add { 1 } else { 0 })
+  let widths : Array[Double] = []
+  for _ in 0..<count {
+    widths.push(mobile_tokens::media_picker_tile)
+  }
+  MediaPickerLay::{
+    items,
+    show_add,
+    spans: across_sums(widths, gap=mobile_tokens::media_picker_tile_gap),
+  }
+}
+
+///| Render one media tile inside `host` (width `media_picker_tile`, height `media_picker_strip_h`).
+fn media_picker_render_item(
+  host : view::View,
+  slot : signals::Signal[(Int, MediaPickerSlot)],
+  on_remove : Option[(String) -> Unit],
+  on_retry : Option[(String) -> Unit],
+  on_item_press : Option[(String) -> Unit],
+  disabled : () -> Bool,
+  words : MediaPickerWords,
+) -> Unit {
+  let read_item = fn() -> Option[MediaPickerItem] {
+    match slot.get().1 {
+      MediaSlotItem(it) => Some(it)
+      MediaSlotAdd => None
+    }
+  }
+  let _ = host.box(fn(col : view::View) -> Unit {
+    let _ = col
+    .width(view::Live::Is(Some(mobile_tokens::media_picker_tile)))
+    .gap(view::Live::Is(mobile_tokens::media_picker_caption_gap))
+
+    // Tile box (`104×104pt`)
+    let _ = col.box(fn(tile : view::View) -> Unit {
+      let _ = tile.fixed(mobile_tokens::media_picker_tile, mobile_tokens::media_picker_tile)
+      let _ = tile.says(view::Live::By(fn() {
+        match read_item() {
+          Some(it) => Some(view::said(view::Role::Group, label=media_picker_item_said(it, words)))
+          None => None
+        }
+      }))
+
+      // Base thumbnail (dimmed while uploading or failed)
+      let thumb = Thumbnail(
+        tile,
+        source=fn() {
+          match read_item() {
+            Some(it) => it.source
+            None => ""
+          }
+        },
+        size=ThumbnailSize::Box(mobile_tokens::media_picker_tile, mobile_tokens::media_picker_tile),
+        label=fn() {
+          match read_item() {
+            Some(it) => it.label
+            None => ""
+          }
+        },
+        radius=SurfaceRadius::R(mobile_tokens::media_picker_tile_r),
+        on_press?=match on_item_press {
+          Some(f) => Some(fn() {
+            match signals::untracked(read_item) {
+              Some(it) if it.state == MediaUploadState::MediaReady && !signals::untracked(disabled) => f(it.id)
+              _ => ()
+            }
+          })
+          None => None
+        },
+      )
+      let _ = thumb.alpha(view::Live::By(fn() {
+        match read_item() {
+          Some(it) =>
+          match it.state {
+            MediaReady => 1.0
+            MediaUploading(_) | MediaFailed(_) => mobile_tokens::media_picker_dim_alpha
+          }
+          None => 1.0
+        }
+      }))
+
+      // Uploading overlay: centered floating disc holding ProgressRing
+      tile.show(
+        fn() {
+          match read_item() {
+            Some(it) => it.state is MediaUploadState::MediaUploading(_)
+            None => false
+          }
+        },
+        at_once=true,
+        fn(ov : view::View) -> Unit {
+          let _ = ov
+          .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+          .center()
+          .points(view::Live::Is(false))
+          let _ = Surface(ov, kind=SurfaceKind::Floating, radius=SurfaceRadius::Capsule, children=fn(disc : view::View) -> Unit {
+            let _ = disc.fixed(mobile_tokens::media_picker_ring_disc, mobile_tokens::media_picker_ring_disc).center()
+            let _ = ProgressRing(
+              disc,
+              value=fn() {
+                match read_item() {
+                  Some(it) =>
+                  match it.state {
+                    MediaUploading(p) => p
+                    _ => 0.0
+                  }
+                  None => 0.0
+                }
+              },
+              size=mobile_tokens::media_picker_ring_d,
+              ink=Ink::Accent,
+            )
+          })
+        },
+      )
+
+      // Failed overlay: lower-center Retry IconButton (separated vertically from top-right Remove target)
+      match on_retry {
+        Some(retry_cb) =>
+        tile.show(
+          fn() {
+            match read_item() {
+              Some(it) => it.state is MediaUploadState::MediaFailed(_)
+              None => false
+            }
+          },
+          at_once=true,
+          fn(ov : view::View) -> Unit {
+            let left = (mobile_tokens::media_picker_tile - mobile_tokens::media_picker_retry_btn) / 2.0
+            let _ = ov.over(
+              view::Live::Is(true),
+              edges=(Some(left), None, None, Some(mobile_tokens::media_picker_retry_bottom)),
+            )
+            let initial_label = match signals::untracked(read_item) {
+              Some(it) => words.retry_prefix + it.label
+              None => words.retry_prefix
+            }
+            let _ = IconButton(
+              ov,
+              icon="refresh",
+              label=initial_label,
+              on_press=fn() {
+                match signals::untracked(read_item) {
+                  Some(it) => retry_cb(it.id)
+                  None => ()
+                }
+              },
+              kind=IconButtonKind::Accent,
+              size=mobile_tokens::media_picker_retry_btn,
+              glyph=mobile_tokens::media_picker_retry_glyph,
+              disabled=disabled,
+            )
+          },
+        )
+        None => ()
+      }
+
+      // Top-right Remove button (`24pt` visual disc, `44/48` hit target via `IconButton`)
+      match on_remove {
+        Some(rem_cb) => {
+          let _ = tile.box(fn(rb : view::View) -> Unit {
+            let _ = rb.over(
+              view::Live::Is(true),
+              edges=(None, Some(mobile_tokens::media_picker_remove_inset), Some(mobile_tokens::media_picker_remove_inset), None),
+            )
+            let initial_label = match signals::untracked(read_item) {
+              Some(it) => words.remove_prefix + it.label
+              None => words.remove_prefix
+            }
+            let _ = IconButton(
+              rb,
+              icon="close",
+              label=initial_label,
+              on_press=fn() {
+                match signals::untracked(read_item) {
+                  Some(it) => rem_cb(it.id)
+                  None => ()
+                }
+              },
+              kind=IconButtonKind::Floating,
+              size=mobile_tokens::media_picker_remove_btn,
+              glyph=mobile_tokens::media_picker_remove_glyph,
+              disabled=disabled,
+            )
+          })
+        }
+        None => ()
+      }
+    })
+
+    // Status caption under the tile (`Uploading 65%` / failure reason)
+    let _ = col.box(fn(cap : view::View) -> Unit {
+      let _ = cap.height(view::Live::Is(Some(mobile_tokens::media_picker_caption_h))).fills_across(view::Live::Is(true))
+      let _ = Label(
+        cap,
+        text=fn() {
+          match read_item() {
+            Some(it) =>
+            match it.state {
+              MediaReady => ""
+              MediaUploading(p) => "\{media_picker_pct(p)}%"
+              MediaFailed(msg) => if msg != "" { msg } else { words.failed }
+            }
+            None => ""
+          }
+        },
+        style=mobile_tokens::TextStyle::Caption1,
+        ink_by=fn() {
+          let is_failed = match read_item() {
+            Some(it) => it.state is MediaUploadState::MediaFailed(_)
+            None => false
+          }
+          ink_of(mobile_tokens::theme(cap), if is_failed { Ink::Danger } else { Ink::Secondary })
+        },
+        lines=Lines::One,
+        tabular=true,
+      )
+    })
+  })
+}
+
+///| Render the trailing Add tile inside `host` (`104×104pt` Well surface with `+` glyph).
+fn media_picker_render_add_tile(host : view::View, trigger : () -> Unit, disabled : () -> Bool, words : MediaPickerWords) -> Unit {
+  let _ = host.box(fn(col : view::View) -> Unit {
+    let _ = col.width(view::Live::Is(Some(mobile_tokens::media_picker_tile)))
+    let _ = Surface(col, kind=SurfaceKind::Well, radius=SurfaceRadius::R(mobile_tokens::media_picker_tile_r), children=fn(tile : view::View) -> Unit {
+      let _ = tile.fixed(mobile_tokens::media_picker_tile, mobile_tokens::media_picker_tile).center().gap(view::Live::Is(mobile_tokens::sp_4))
+      let _ = pressable(tile, label=fn() { words.add_label }, on_press=trigger, feel=PressFeel::Sink, haptic=Haptic::Select, disabled=disabled)
+      let _ = Glyph(tile, name="plus", size=mobile_tokens::media_picker_add_glyph, ink=Ink::Secondary, weight=.Semibold)
+      let _ = Caption(tile, text=fn() { words.add_label }, ink=Ink::Secondary, lines=Lines::One)
+    })
+  })
+}
+
+///| Release host-held file handles (`Picked.held > 0`) for any picked files dropped by `MediaPickerField`
+///| (unmounted, superseded by a newer pick, disabled in-flight, or truncated past `max_items`).
+///| Inlined files (`Picked.held == 0`, e.g. `bytes` or desktop `by_path`) have no host handle to release.
+fn media_picker_release_all(files : Array[hostapi::Picked], from~ : Int = 0) -> Unit {
+  for i = from; i < files.length(); i = i + 1 {
+    if files[i].held > 0 {
+      ui::picked_release(files[i].held)
+    }
+  }
+}
+
+///| A media picker field supporting Add, Remove, Uploading (`ProgressRing`) and Failed-Retry states.
+///|
+///| Native media picking & async safety:
+///| - When `on_pick` is supplied, tapping Add invokes `on_pick()` (caller opens a sheet/menu or custom picker).
+///| - Otherwise, when `on_picked` is supplied, tapping Add directly invokes Invar's native host picker
+///|   `ui::pick(pick_kind, hold=hold, by_path=by_path, on_got=...)` (iOS `PHPickerViewController` / Android
+///|   `ACTION_PICK_IMAGES` / desktop open panel / Web `<input type="file">`).
+///| - Each pick carries a monotonic request id (`pick_epoch`): unmounting (`View::owns`) or starting a newer pick
+///|   invalidates any older in-flight pick. When the host answers, `MediaPickerField` re-validates `alive`,
+///|   `req_id == pick_epoch`, `!disabled()`, and live remaining capacity (`max_items - items().length()`), truncating
+///|   overflow files and explicitly calling `ui::picked_release(f.held)` on every dropped host-held file (`held > 0`).
+#render_thread
+pub fn MediaPickerField(
+  parent : view::View,
+  title~ : () -> String,
+  items~ : () -> Array[MediaPickerItem],
+  max_items~ : Int = 6,
+  pick_kind~ : hostapi::PickKind = hostapi::PickKind::Photos,
+  hold~ : Bool = false,
+  by_path~ : Bool = false,
+  on_picked? : (Array[hostapi::Picked]) -> Unit,
+  on_pick? : () -> Unit,
+  on_remove? : (String) -> Unit,
+  on_retry? : (String) -> Unit,
+  on_item_press? : (String) -> Unit,
+  disabled~ : () -> Bool = fn() { false },
+  words~ : MediaPickerWords = media_picker_words_en(),
+) -> view::View {
+  parent.box(fn(root : view::View) -> Unit {
+    let _ = root.shrink(view::Live::Is(0.0)).fills_across(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::media_picker_head_gap))
+
+    // Lifecycle & monotonic request epoch guard so unmounted or superseded picks never deliver stale callbacks
+    let alive = signals::ref_new(true)
+    let pick_epoch = signals::ref_new(0)
+    let _ = root.owns(fn() {
+      alive.v = false
+      pick_epoch.v = pick_epoch.v + 1
+    })
+
+    let has_picker = on_pick is Some(_) || on_picked is Some(_)
+    let trigger_pick = fn() -> Unit {
+      if signals::untracked(disabled) {
+        return
+      }
+      if max_items > 0 && signals::untracked(items).length() >= max_items {
+        return
+      }
+      match on_pick {
+        Some(f) => f()
+        None =>
+        match on_picked {
+          Some(cb) => {
+            pick_epoch.v = pick_epoch.v + 1
+            let req_id = pick_epoch.v
+            let _ = ui::pick(
+              pick_kind,
+              hold=hold,
+              by_path=by_path,
+              on_got=fn(files : Array[hostapi::Picked]) -> Unit {
+                if files.is_empty() {
+                  return
+                }
+                if !alive.v || req_id != pick_epoch.v || signals::untracked(disabled) {
+                  media_picker_release_all(files)
+                  return
+                }
+                if max_items > 0 {
+                  let rem = max_items - signals::untracked(items).length()
+                  if rem <= 0 {
+                    media_picker_release_all(files)
+                    return
+                  }
+                  if rem < files.length() {
+                    let accepted : Array[hostapi::Picked] = []
+                    for i = 0; i < rem; i = i + 1 {
+                      accepted.push(files[i])
+                    }
+                    media_picker_release_all(files, from=rem)
+                    cb(accepted)
+                    return
+                  }
+                }
+                cb(files)
+              },
+            )
+          }
+          None => ()
+        }
+      }
+    }
+
+    // Header row: title + optional tabular count (`n / max_items`)
+    let _ = root.box(fn(head : view::View) -> Unit {
+      let _ = head
+      .row(view::Live::Is(true))
+      .fills_across(view::Live::Is(true))
+      .padding(view::Live::Is((mobile_tokens::page_x, 0.0, mobile_tokens::page_x, 0.0)))
+      .gap(view::Live::Is(mobile_tokens::sp_8))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+
+      let lbl = Label(head, text=title, style=mobile_tokens::TextStyle::Footnote, weight=500, ink=Ink::Secondary, lines=Lines::One)
+      let _ = gives_way(lbl)
+
+      if max_items > 0 {
+        let _ = Footnote(
+          head,
+          text=fn() { "\{items().length()} / \{max_items}" },
+          ink=Ink::Secondary,
+          lines=Lines::Clip,
+          tabular=true,
+        )
+      }
+    })
+
+    // Memoized strip layout disposed with `root`
+    let lay = root.memo(fn() {
+      let cur = items()
+      let can_add = has_picker && !disabled() && (max_items <= 0 || cur.length() < max_items)
+      media_picker_lay(cur, can_add)
+    })
+
+    // Empty state: prominent Add well in `invar-mobile` Well surface
+    root.show(fn() { lay().items.is_empty() }, at_once=true, fn(ev : view::View) -> Unit {
+      let _ = ev
+      .fills_across(view::Live::Is(true))
+      .padding(view::Live::Is((mobile_tokens::page_x, 0.0, mobile_tokens::page_x, 0.0)))
+      let _ = Surface(ev, kind=SurfaceKind::Well, radius=SurfaceRadius::Auto, children=fn(well : view::View) -> Unit {
+        let _ = well
+        .fills_across(view::Live::Is(true))
+        .min_height(view::Live::Is(Some(mobile_tokens::media_picker_empty_h)))
+        .padding(view::Live::Is((mobile_tokens::media_picker_empty_pad, mobile_tokens::media_picker_empty_pad, mobile_tokens::media_picker_empty_pad, mobile_tokens::media_picker_empty_pad)))
+        .center()
+        .gap(view::Live::Is(mobile_tokens::sp_8))
+        .group_alpha(view::Live::By(fn() { if disabled() || !has_picker { mobile_tokens::press_off_alpha } else { 1.0 } }))
+        if has_picker {
+          let _ = pressable(
+            well,
+            label=fn() { words.add_label },
+            on_press=trigger_pick,
+            feel=PressFeel::Sink,
+            haptic=Haptic::Select,
+            disabled=disabled,
+          )
+        }
+        let _ = Surface(well, kind=SurfaceKind::Pill, radius=SurfaceRadius::Capsule, children=fn(disc : view::View) -> Unit {
+          let _ = disc.fixed(mobile_tokens::media_picker_empty_disc, mobile_tokens::media_picker_empty_disc).center().points(view::Live::Is(false))
+          let _ = Glyph(disc, name="image", size=mobile_tokens::media_picker_add_glyph, ink=Ink::Secondary)
+        })
+        let _ = Label(well, text=fn() { words.empty_title }, style=mobile_tokens::TextStyle::Callout, weight=500, ink=Ink::Primary, lines=Lines::Wrap)
+        if words.empty_hint != "" {
+          let _ = Footnote(well, text=fn() { words.empty_hint }, ink=Ink::Secondary, lines=Lines::Wrap)
+        }
+      })
+    })
+
+    // Non-empty state: horizontal virtualised strip via `across_window`
+    root.show(fn() { !lay().items.is_empty() }, at_once=true, fn(sv : view::View) -> Unit {
+      let sc = view::Scroll::across()
+      let vp = ui::scroll_row(sv, scroll=sc, fill=false, bar=false, fn(row : view::View) -> Unit {
+        let _ = row.padding(view::Live::Is((mobile_tokens::page_x, 0.0, mobile_tokens::page_x, 0.0)))
+        let _ = row.box(fn(c : view::View) -> Unit {
+          let _ = c.height(view::Live::Is(Some(mobile_tokens::media_picker_strip_h)))
+          across_window(
+            c,
+            sc,
+            spans=fn() { lay().spans },
+            lead=mobile_tokens::page_x,
+            wide=fn() { c.window_w() },
+            item=fn(i : Int) -> MediaPickerSlot {
+              let l = lay()
+              if i < l.items.length() {
+                MediaPickerSlot::MediaSlotItem(l.items[i])
+              } else {
+                MediaPickerSlot::MediaSlotAdd
+              }
+            },
+            key=fn(slot : MediaPickerSlot) -> String {
+              match slot {
+                MediaSlotItem(it) => "item:\{it.id}"
+                MediaSlotAdd => "__add__"
+              }
+            },
+            make=fn(v : view::View, p : signals::Signal[(Int, MediaPickerSlot)]) -> Unit {
+              match p.untracked().1 {
+                MediaSlotItem(_) => media_picker_render_item(v, p, on_remove, on_retry, on_item_press, disabled, words)
+                MediaSlotAdd => media_picker_render_add_tile(v, trigger_pick, disabled, words)
+              }
+            },
+          )
+        })
+      })
+      let _ = vp.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+      let _ = vp.says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=title())) }))
+    })
+  })
+}

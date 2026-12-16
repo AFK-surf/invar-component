@@ -1,0 +1,381 @@
+import "hostapi"
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A page `w` wide on the canvas holding `make` inside a `ScrollColumn`.
+fn media_picker_test_page(make : (view::View) -> Unit, w~ : Double = 393.0, h~ : Double = 852.0, dark~ : Bool = false, android~ : Bool = false) -> ui::Tester {
+  ui::Tester::tree(w=w, h=h, platform=if android { 2 } else { 1 }, dark=dark, fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill()
+      let _ = Screen(p, children=fn(s : view::View) -> Unit {
+        let _ = ScrollColumn(s, top=fn(v) { mobile_tokens::safe_top(v) + mobile_tokens::sp_8 }, foot=fn(v) { mobile_tokens::safe_bottom(v) + mobile_tokens::sp_16 }, children=fn(col) {
+          make(col)
+        })
+      })
+    })
+  })
+}
+
+///| Tap the first button with accessibility label `label`; returns whether one was found.
+fn media_picker_test_tap(t : ui::Tester, label : String) -> Bool {
+  let btns = t.all(view::Role::Button, label=label)
+  if btns.is_empty() {
+    return false
+  }
+  let r = btns[0].rect
+  let _ = t.tap(r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
+  true
+}
+
+///| Whether any drawn text node contains `sub`.
+fn media_picker_test_has_words(t : ui::Tester, sub : String) -> Bool {
+  for w in t.drawn_words_found() {
+    if w.3.contains(sub) {
+      return true
+    }
+  }
+  false
+}
+
+test "media_picker: native hostapi pick integration, add, max limit, remove" {
+  let empty : Array[MediaPickerItem] = []
+  let items = signals::signal(empty)
+  let next_id = signals::ref_new(1)
+  let t = media_picker_test_page(fn(col) {
+    let _ = MediaPickerField(
+      col,
+      title=fn() { "Media" },
+      items=fn() { items.get() },
+      max_items=2,
+      pick_kind=hostapi::PickKind::Photos,
+      on_picked=fn(files) {
+        let cur = items.untracked().copy()
+        for f in files {
+          if cur.length() < 2 {
+            let id = "m-\{next_id.v}"
+            next_id.v = next_id.v + 1
+            cur.push(MediaPickerItem::new(id, source=f.src, label=f.name, state=MediaUploadState::MediaReady))
+          }
+        }
+        items.set(cur)
+      },
+      on_remove=fn(id) {
+        let out : Array[MediaPickerItem] = []
+        for it in items.untracked() {
+          if it.id != id {
+            out.push(it)
+          }
+        }
+        items.set(out)
+      },
+    )
+  })
+  mobile_audit::assert_mobile_native(t, android=false)
+  mobile_audit::assert_idle_quiet(t)
+
+  // Configure Tester native host picker to return one photo
+  t.picks([("studio-01.jpg", "jpg-bytes".to_bytes())])
+  debug_assert(media_picker_test_tap(t, "Add media"), "Add media button found")
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  debug_assert(t.pick_asks().length() == 1, "native host picker asked once")
+  debug_assert(t.pick_asks()[0] == hostapi::PickKind::Photos, "asked hostapi::PickKind::Photos")
+  debug_assert(items.untracked().length() == 1, "one item added from native pick")
+  debug_assert(items.untracked()[0].label == "studio-01.jpg", "picked filename preserved")
+
+  // Add second item to hit max_items = 2
+  t.picks([("studio-02.jpg", "jpg-bytes-2".to_bytes())])
+  debug_assert(media_picker_test_tap(t, "Add media"), "trailing Add media tile found")
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  debug_assert(items.untracked().length() == 2, "second item added")
+  debug_assert(media_picker_test_has_words(t, "2 / 2"), "count shows 2 / 2 at max limit")
+
+  // At max_items, Add media button is hidden (cannot trigger 3rd pick)
+  debug_assert(!media_picker_test_tap(t, "Add media"), "at max_items Add media tile is hidden")
+  debug_assert(t.pick_asks().length() == 2, "at max_items no additional pick ask")
+
+  // Remove first item frees a slot
+  debug_assert(media_picker_test_tap(t, "Remove studio-01.jpg"), "Remove button found")
+  t.frame(ms=16.0)
+  debug_assert(items.untracked().length() == 1, "removing item reduces count to 1")
+  debug_assert(media_picker_test_has_words(t, "1 / 2"), "count updates to 1 / 2")
+}
+
+test "media_picker: uploading progress ring and failed retry state" {
+  let items = signals::signal([
+    MediaPickerItem::new("a", source="", label="Lake sunrise", state=MediaUploadState::MediaReady),
+    MediaPickerItem::new("b", source="", label="Pine trail", state=MediaUploadState::MediaUploading(0.65)),
+    MediaPickerItem::new("c", source="", label="Harbor dusk", state=MediaUploadState::MediaFailed("Upload failed")),
+  ])
+  let retried = signals::ref_new("")
+  for android in [false, true] {
+    for dark in [false, true] {
+      retried.v = ""
+      let t = media_picker_test_page(dark~, android~, fn(col) {
+        let _ = MediaPickerField(
+          col,
+          title=fn() { "Media" },
+          items=fn() { items.get() },
+          max_items=6,
+          on_pick=fn() { () },
+          on_remove=fn(_) { () },
+          on_retry=fn(id) { retried.v = id },
+        )
+      })
+      mobile_audit::assert_mobile_native(t, android~)
+      mobile_audit::assert_idle_quiet(t)
+
+      // ProgressRing + uploading text + failed text + a11y
+      debug_assert(media_picker_test_has_words(t, "65%"), "uploading progress percentage visible")
+      debug_assert(media_picker_test_has_words(t, "Upload failed"), "failed error text visible")
+
+      let mut said_uploading = false
+      let mut said_failed = false
+      for g in t.all(view::Role::Group) {
+        if g.label.contains("Pine trail") && g.label.contains("65%") {
+          said_uploading = true
+        }
+        if g.label.contains("Harbor dusk") && g.label.contains("Upload failed") {
+          said_failed = true
+        }
+      }
+      debug_assert(said_uploading, "screen reader announces uploading state and percent")
+      debug_assert(said_failed, "screen reader announces failed state")
+
+      // Tapping retry calls on_retry with item id
+      debug_assert(media_picker_test_tap(t, "Retry Harbor dusk"), "Retry button found")
+      t.frame(ms=16.0)
+      debug_assert(retried.v == "c", "retry button invokes on_retry with failed item id")
+    }
+  }
+}
+
+test "media_picker: 320/393/430 widths, EN and ZH, Dynamic Type 1.3, reduce motion" {
+  ui::set_font_scale(Some(1.3))
+  for w in [320.0, 393.0, 430.0] {
+    for zh in [false, true] {
+      let t = media_picker_test_page(w=w, h=852.0, fn(col) {
+        let _ = MediaPickerField(
+          col,
+          title=fn() { if zh { "媒体素材" } else { "Media attachments" } },
+          items=fn() {
+            [
+              MediaPickerItem::new("1", source="", label=if zh { "雪山日出" } else { "Alpine sunrise" }, state=MediaUploadState::MediaReady),
+              MediaPickerItem::new("2", source="", label=if zh { "林间小径" } else { "Forest path" }, state=MediaUploadState::MediaUploading(0.42)),
+              MediaPickerItem::new("3", source="", label=if zh { "海港黄昏" } else { "Harbor dusk" }, state=MediaUploadState::MediaFailed(if zh { "上传失败" } else { "Upload failed" })),
+            ]
+          },
+          max_items=6,
+          on_pick=fn() { () },
+          on_remove=fn(_) { () },
+          on_retry=fn(_) { () },
+          words=if zh { media_picker_words_zh() } else { media_picker_words_en() },
+        )
+      })
+      t.set_reduce_motion(true)
+      t.frame(ms=16.0)
+      mobile_audit::assert_mobile_native(t, android=false)
+      mobile_audit::assert_idle_quiet(t)
+    }
+  }
+  ui::set_font_scale(None)
+}
+
+test "media_picker: unmount during in-flight native pick does not fire stale callback" {
+  let shown = signals::signal(true)
+  let mut picked_calls = 0
+  let t = media_picker_test_page(fn(col) {
+    col.show(fn() { shown.get() }, at_once=true, fn(v) {
+      let _ = MediaPickerField(
+        v,
+        title=fn() { "Media" },
+        items=fn() { [] },
+        max_items=4,
+        on_picked=fn(_) { picked_calls = picked_calls + 1 },
+      )
+    })
+  })
+  t.picks_by_hand()
+  t.picks([("late.jpg", "bytes".to_bytes())])
+  debug_assert(media_picker_test_tap(t, "Add media"), "Add media button found")
+  t.frame(ms=16.0)
+  debug_assert(t.pick_asks().length() == 1, "pick started")
+  // Unmount before host answers
+  shown.set(false)
+  t.frame(ms=16.0)
+  t.pick_answer(1)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  debug_assert(picked_calls == 0, "unmounted MediaPickerField ignores late host pick callback")
+}
+
+test "media_picker: async race - external fill to max_items drops late pick and releases held handle" {
+  let items = signals::signal([
+    MediaPickerItem::new("m1", source="", label="Existing", state=MediaUploadState::MediaReady),
+  ])
+  let mut picked_calls = 0
+  let t = media_picker_test_page(fn(col) {
+    let _ = MediaPickerField(
+      col,
+      title=fn() { "Media" },
+      items=fn() { items.get() },
+      max_items=2,
+      hold=true,
+      on_picked=fn(_) { picked_calls = picked_calls + 1 },
+    )
+  })
+  t.picks_by_hand()
+  t.picks_held([("late-fill.jpg", "bytes".to_bytes(), "")])
+  debug_assert(media_picker_test_tap(t, "Add media"), "Add media tapped with 1 slot remaining")
+  t.frame(ms=16.0)
+  debug_assert(t.pick_asks().length() == 1, "pick 1 started")
+  // External state fills the last slot while native picker is open
+  items.set([
+    MediaPickerItem::new("m1", source="", label="Existing", state=MediaUploadState::MediaReady),
+    MediaPickerItem::new("m2", source="", label="External", state=MediaUploadState::MediaReady),
+  ])
+  t.frame(ms=16.0)
+  t.pick_answer(1)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  debug_assert(picked_calls == 0, "late pick dropped when remaining capacity became 0")
+  debug_assert(t.picked_release_calls().length() == 1, "dropped held file handle released")
+}
+
+test "media_picker: async race - disabled while pick in-flight drops callback and releases held handle" {
+  let is_disabled = signals::signal(false)
+  let mut picked_calls = 0
+  let t = media_picker_test_page(fn(col) {
+    let _ = MediaPickerField(
+      col,
+      title=fn() { "Media" },
+      items=fn() { [] },
+      max_items=4,
+      hold=true,
+      disabled=fn() { is_disabled.get() },
+      on_picked=fn(_) { picked_calls = picked_calls + 1 },
+    )
+  })
+  t.picks_by_hand()
+  t.picks_held([("disabled-late.jpg", "bytes".to_bytes(), "")])
+  debug_assert(media_picker_test_tap(t, "Add media"), "Add media tapped while enabled")
+  t.frame(ms=16.0)
+  // Become disabled before host answers
+  is_disabled.set(true)
+  t.frame(ms=16.0)
+  t.pick_answer(1)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  debug_assert(picked_calls == 0, "late pick dropped when field became disabled")
+  debug_assert(t.picked_release_calls().length() == 1, "dropped held file handle released when disabled")
+}
+
+test "media_picker: async race - host multi-select past remaining capacity truncates and releases dropped handles" {
+  let items = signals::signal([
+    MediaPickerItem::new("m1", source="", label="Existing", state=MediaUploadState::MediaReady),
+  ])
+  let received : Array[String] = []
+  let t = media_picker_test_page(fn(col) {
+    let _ = MediaPickerField(
+      col,
+      title=fn() { "Media" },
+      items=fn() { items.get() },
+      max_items=2,
+      hold=true,
+      on_picked=fn(files) {
+        for f in files {
+          received.push(f.name)
+        }
+      },
+    )
+  })
+  t.picks_by_hand()
+  t.picks_held([
+    ("keep-1.jpg", "b1".to_bytes(), ""),
+    ("drop-2.jpg", "b2".to_bytes(), ""),
+    ("drop-3.jpg", "b3".to_bytes(), ""),
+  ])
+  debug_assert(media_picker_test_tap(t, "Add media"), "Add media tapped with 1 slot remaining")
+  t.frame(ms=16.0)
+  t.pick_answer(1)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  debug_assert(received.length() == 1 && received[0] == "keep-1.jpg", "only first file within remaining capacity passed to on_picked")
+  debug_assert(t.picked_release_calls().length() == 2, "2 overflow held file handles released")
+}
+
+test "media_picker: async race - re-entrant pick supersedes stale in-flight request and releases its handles" {
+  let received : Array[String] = []
+  let t = media_picker_test_page(fn(col) {
+    let _ = MediaPickerField(
+      col,
+      title=fn() { "Media" },
+      items=fn() { [] },
+      max_items=4,
+      hold=true,
+      on_picked=fn(files) {
+        for f in files {
+          received.push(f.name)
+        }
+      },
+    )
+  })
+  t.picks_by_hand()
+  // Start pick #1
+  debug_assert(media_picker_test_tap(t, "Add media"), "pick 1 triggered")
+  t.frame(ms=16.0)
+  // Start pick #2 before pick #1 answers (supersedes #1)
+  debug_assert(media_picker_test_tap(t, "Add media"), "pick 2 triggered")
+  t.frame(ms=16.0)
+  debug_assert(t.pick_asks().length() == 2, "two picks started")
+
+  // Answer stale pick #1 first -> must be ignored and released
+  t.picks_held([("stale-1.jpg", "old".to_bytes(), "")])
+  t.pick_answer(1)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  debug_assert(received.is_empty(), "stale pick 1 ignored")
+  debug_assert(t.picked_release_calls().length() == 1, "stale pick 1 held handle released")
+
+  // Answer latest pick #2 -> must be accepted
+  t.picks_held([("fresh-2.jpg", "new".to_bytes(), "")])
+  t.pick_answer(2)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  debug_assert(received.length() == 1 && received[0] == "fresh-2.jpg", "latest pick 2 delivered")
+}
+
+test "media_picker: unmount during in-flight held pick releases held handle" {
+  let shown = signals::signal(true)
+  let mut picked_calls = 0
+  let t = media_picker_test_page(fn(col) {
+    col.show(fn() { shown.get() }, at_once=true, fn(v) {
+      let _ = MediaPickerField(
+        v,
+        title=fn() { "Media" },
+        items=fn() { [] },
+        max_items=4,
+        hold=true,
+        on_picked=fn(_) { picked_calls = picked_calls + 1 },
+      )
+    })
+  })
+  t.picks_by_hand()
+  t.picks_held([("unmounted-held.jpg", "bytes".to_bytes(), "")])
+  debug_assert(media_picker_test_tap(t, "Add media"), "Add media button found")
+  t.frame(ms=16.0)
+  shown.set(false)
+  t.frame(ms=16.0)
+  t.pick_answer(1)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  debug_assert(picked_calls == 0, "unmounted field drops late held pick")
+  debug_assert(t.picked_release_calls().length() == 1, "unmounted field releases late held handle")
+}
