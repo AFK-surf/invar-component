@@ -1,0 +1,589 @@
+///| A photograph shown whole over the screen (after the Photos app; HIG › Gestures: Pinch, Double tap, Drag, Flick):
+///| the screen's ground (`canvas`, white in light, black in dark) laid over what opened it, the photograph fitted to the
+///| screen in its middle (`ViewerPhoto`), a quiet round `×` (`32pt`, its target `44pt` / `48dp`) at its top corner.
+///|
+///| Four numbers draw it, each a spring way from where it is drawn (`mobile_tokens::go_way`), none laying anything out:
+///| how big the photograph is drawn (its zoom, `1×` fitted), how far it is panned across and down from the middle, and
+///| how far it is pulled off (at `1×`). Two fingers pinch it about the point between them (that point of the photograph
+///| kept under them), past its least and most zoom by a rubber band (`viewer_zoom_band`), springing back into them as
+///| they lift. A double tap zooms it to `2.5×` about the point tapped (that point kept under the finger, the
+///| photograph's edges kept on the screen), and from anywhere else back to `1×`; tapped again on its way, it turns
+///| from where it is drawn. Zoomed, one finger pans it one to one, past its edges by a rubber band (`rubber_band`, over
+///| the screen's size); let go, its speed coasts on (`decel_normal`) and stops at an edge with a small bounce. At `1×`,
+///| a finger pulled down past the slop pulls it off: it follows the finger (the grab kept), drawn smaller as it goes
+///| (`viewer_pull_shrink`), the ground fading as it is pulled (`viewer_fade_share`); let go past `viewer_close_share` of
+///| the screen or flicked down (`ui::flung_away`), it goes on down at the finger's speed and the viewer closes; else it
+///| springs back with that speed. A finger put down on it while it moves catches it where it is drawn. The `×`, the
+///| system's Back and `Escape` close it by a fade from where it stands. From the moment it starts to close it takes no
+///| press, Back or Escape: what is under it does. With Reduce Motion every gesture still works; what a spring would move
+///| is there at once, and the viewer closes by a fade.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| A screen's photograph viewer: what opens and closes it.
+pub struct ImageViewerHost {
+  open : signals::Signal[Bool]
+  steer : signals::Ref[Option[() -> Unit]]
+}
+
+///|
+pub fn ImageViewerHost::new() -> ImageViewerHost {
+  ImageViewerHost::{ open: signals::signal(false), steer: ui::ref_new(None) }
+}
+
+///| Open it (fading in, the photograph at `1×`); nothing while it is up.
+pub fn ImageViewerHost::open(self : ImageViewerHost) -> Unit {
+  if !self.open.untracked() {
+    view::transition(fn() { self.open.set(true) })
+  }
+}
+
+///| Close it by a fade from where it stands; it is closed once faded out.
+pub fn ImageViewerHost::close(self : ImageViewerHost) -> Unit {
+  match self.steer.v {
+    Some(go) if self.open.untracked() => go()
+    _ => self.open.set(false)
+  }
+}
+
+///| Whether it is up (followed): from its opening till it has gone.
+pub fn ImageViewerHost::is_open(self : ImageViewerHost) -> Bool {
+  self.open.get()
+}
+
+///| The photograph of proportion `aspect` (width for height) fitted whole into `w` by `h`: its size.
+pub fn image_viewer_fit(w : Double, h : Double, aspect : Double) -> (Double, Double) {
+  let a = thumbnail_aspect(aspect)
+  if w <= 0.0 || h <= 0.0 {
+    return (0.0, 0.0)
+  }
+  if w / h > a {
+    (h * a, h)
+  } else {
+    (w, w / a)
+  }
+}
+
+///| How far a photograph `side` long (fitted), drawn at `zoom`, may be panned from the middle of a screen `room` long:
+///| so far that its edge stands on the screen's, none while it is no longer than the screen.
+pub fn image_viewer_bound(zoom : Double, side : Double, room : Double) -> Double {
+  let over = (zoom * side - room) / 2.0
+  if over > 0.0 { over } else { 0.0 }
+}
+
+///| A zoom `raw` drawn within `least` and `most`: there one to one, past either by a rubber band over
+///| `viewer_zoom_band` of that bound.
+pub fn image_viewer_band_zoom(raw : Double, least : Double, most : Double) -> Double {
+  if raw > most {
+    most + motion::rubber_band(raw - most, most * mobile_tokens::viewer_zoom_band, coeff=mobile_tokens::rubber_band)
+  } else if raw < least {
+    least + motion::rubber_band(raw - least, least * mobile_tokens::viewer_zoom_band, coeff=mobile_tokens::rubber_band)
+  } else {
+    raw
+  }
+}
+
+///| `x` within `-b … b`.
+fn image_viewer_clamp(x : Double, b : Double) -> Double {
+  if x > b {
+    b
+  } else if x < -b {
+    -b
+  } else {
+    x
+  }
+}
+
+///| `x` within `lo … hi`.
+fn image_viewer_within(x : Double, lo : Double, hi : Double) -> Double {
+  if x > hi {
+    hi
+  } else if x < lo {
+    lo
+  } else {
+    x
+  }
+}
+
+///| Where a pan `at` (within `-b … b`, or past it) let go at `speed` (points a second) goes, and on which spring:
+///| past an edge, back onto it on the bounce; coasting past one, onto it on the bounce, its speed handed on; else where
+///| its speed takes it at a scroll's deceleration, on the glide. `None`: still, where it is.
+pub fn image_viewer_pan_settle(at : Double, speed : Double, b : Double) -> Option[(Double, motion::Spec)] {
+  if at > b || at < -b {
+    return Some((image_viewer_clamp(at, b), mobile_tokens::m_viewer_bounce_pt))
+  }
+  if speed == 0.0 {
+    return None
+  }
+  let lands = motion::project_landing(at, speed, decel_rate=mobile_tokens::decel_normal)
+  if lands > b || lands < -b {
+    Some((image_viewer_clamp(lands, b), mobile_tokens::m_viewer_bounce_pt))
+  } else {
+    Some((lands, mobile_tokens::m_viewer_glide))
+  }
+}
+
+///| Whether a photograph pulled `pull` points down (at `1×`) and let go going `speed` points a second down closes the
+///| viewer on a screen `room` tall: past `viewer_close_share` of it, or flicked down.
+pub fn image_viewer_pull_closes(pull : Double, speed : Double, room : Double) -> Bool {
+  pull > room * mobile_tokens::viewer_close_share || speed >= ui::flung_away * 1000.0 && pull > 0.0
+}
+
+///| How much of the way to gone a pull of `pull` points on a screen `room` tall is (`0 … 1`): what fades the ground and
+///| shrinks the photograph.
+pub fn image_viewer_pull_share(pull : Double, room : Double) -> Double {
+  if room <= 0.0 {
+    return 0.0
+  }
+  image_viewer_within(pull.abs() / (room * mobile_tokens::viewer_fade_share), 0.0, 1.0)
+}
+
+///| How much smaller a photograph pulled `pull` points on a screen `room` tall is drawn (`0` none): `viewer_pull_shrink`
+///| at the whole of `viewer_fade_share`, then ever less more, never stopping dead (`x (1 + a) / (x + a)` of it, `a`
+///| `0.5`: one to one in shape at first, at most half as much again).
+pub fn image_viewer_pull_shrink(pull : Double, room : Double) -> Double {
+  if room <= 0.0 {
+    return 0.0
+  }
+  let x = pull.abs() / (room * mobile_tokens::viewer_fade_share)
+  mobile_tokens::viewer_pull_shrink * x * 1.5 / (x + 0.5)
+}
+
+///| What a finger on the viewer is doing: none yet (down, not past the slop), panning, pulling it off, pinching, or
+///| nothing more till every finger lifts.
+#derive(Eq)
+enum ImageViewerHand {
+  ViewerIdle
+  ViewerPending
+  ViewerPan
+  ViewerPull
+  ViewerPinch
+  ViewerSpent
+}
+
+///| The viewer of `host`'s, over all of `parent`: the photograph of `source` (followed), `aspect` its proportion
+///| (width for height, followed), named `label` (followed) to a screen reader. `zoom_most`: the most it zooms to.
+///| `on_closed`: told once it has gone.
+#render_thread
+pub fn ImageViewer(
+  parent : view::View,
+  host~ : ImageViewerHost,
+  source~ : () -> String,
+  aspect~ : () -> Double,
+  label~ : () -> String,
+  zoom_most~ : Double = mobile_tokens::viewer_zoom_most,
+  on_closed? : () -> Unit,
+) -> view::View {
+  let least = mobile_tokens::viewer_zoom_least
+  let most = if zoom_most > least { zoom_most } else { least }
+  parent.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    layer.show(fn() { host.open.get() }, fn(s : view::View) -> Unit {
+      // (the five ways: shown (the fade in and out), zoom, pan across and down, pull across and down)
+      let shown = motion::NodeWay::new(0.0)
+      let zoom = motion::NodeWay::new(least)
+      let tx = motion::NodeWay::new(0.0)
+      let ty = motion::NodeWay::new(0.0)
+      let px = motion::NodeWay::new(0.0)
+      let py = motion::NodeWay::new(0.0)
+      let closing = signals::signal(false)
+      let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+      let room = fn() -> (Double, Double) { (s.window_w(), s.window_h()) }
+      let fitted = fn() -> (Double, Double) {
+        let (w, h) = room()
+        image_viewer_fit(w, h, aspect())
+      }
+      let reduced = fn() { signals::untracked(ui::reduced_motion) }
+      // (gone: closed, told)
+      let gone = fn() {
+        pending.v = None
+        host.open.set(false)
+        match on_closed {
+          Some(f) => f()
+          None => ()
+        }
+      }
+      let wait_gone = fn(at : Double) { pending.v = Some(s.at_moment(at, gone)) }
+      // (by a fade from where it stands: the ×, Back, Escape, the host)
+      let fade_out = fn() {
+        if signals::untracked(fn() { closing.get() }) {
+          return
+        }
+        closing.set(true)
+        mobile_tokens::go_way(shown, s, 0.0, mobile_tokens::m_present, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+        wait_gone(shown.end())
+      }
+      // (pulled off: on down at the finger's speed, out of sight; with motion reduced, a fade)
+      let pull_out = fn(speed : Double) {
+        if reduced() {
+          fade_out()
+          return
+        }
+        closing.set(true)
+        let (_, h) = room()
+        let (_, fh) = fitted()
+        mobile_tokens::go_way(py, s, h / 2.0 + fh, mobile_tokens::m_present_pt, reach=1.0, tint=0.0, velocity=speed)
+        mobile_tokens::go_way(px, s, signals::untracked(fn() { px.target() }), mobile_tokens::m_present_pt, reach=1.0, tint=0.0)
+        wait_gone(py.end())
+      }
+      host.steer.v = Some(fade_out)
+      let _ = s.owns(fn() {
+        host.steer.v = None
+        match pending.v {
+          Some(stop) => {
+            pending.v = None
+            stop()
+          }
+          None => ()
+        }
+      })
+      let active = fn() { host.open.get() && !closing.get() }
+      let _ = base_overlay_modal(s.over(view::Live::Is(true)), active, on_dismiss=fade_out)
+      s.show(active, fn(bk : view::View) -> Unit {
+        let _ = bk.over(view::Live::Is(true)).points(view::Live::Is(false)).takes_back(fade_out)
+      }, at_once=true)
+      // (in: a fade from nothing, the photograph at `1×`)
+      mobile_tokens::go_way(shown, s, 1.0, mobile_tokens::m_present, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+      let pulled = fn(t : Double) { image_viewer_pull_share(py.value_at(t), room().1) }
+      // (the ground: the canvas, as opaque as it is shown and not pulled away)
+      let _ = s.box(fn(g : view::View) -> Unit {
+        let _ = scrim_shade(
+          g,
+          ink=fn() { mobile_tokens::theme(g).canvas },
+          shown_at=fn(t : Double) { shown.value_at(t) * (1.0 - pulled(t)) },
+          moving_at=fn(t : Double) { shown.goes_at(t) || py.goes_at(t) },
+        )
+      })
+      // (the stage: every finger on the viewer, the photograph in its middle)
+      let _ = s.box(fn(stage : view::View) -> Unit {
+        let _ = stage.over(view::Live::Is(true))
+        let _ = stage.on_drag(image_viewer_hand(stage, zoom, tx, ty, px, py, least, most, fitted, pull_out), fingers=2, whole=true)
+        let _ = stage.box(fn(mover : view::View) -> Unit {
+          let _ = mover.over(view::Live::Is(true)).center().points(view::Live::Is(false))
+          let _ = mobile_tokens::moved_by_way(mover, tx, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+            (tx.value_at(t) + px.value_at(t), ty.value_at(t) + py.value_at(t))
+          }, until=fn() {
+            // (each way's end followed: the move is over as the last of them is)
+            let mut end = tx.end()
+            for w in [ty, px, py] {
+              let _ = w.target()
+              end = if w.end() > end { w.end() } else { end }
+            }
+            Some(end)
+          })
+          let most_px = {
+            let (w, h) = signals::untracked(room)
+            let long = if w > h { w } else { h }
+            let px = (long * 3.0 * most).ceil().to_int()
+            if px > 8192 { 8192 } else { px }
+          }
+          let photo = ViewerPhoto(mover, source~, label~, size=fitted, most=most_px)
+          let _ = photo
+          .scale(view::Live::By(fn() {
+            zoom.shown(photo) * (1.0 - image_viewer_pull_shrink(py.shown(photo), room().1))
+          }), about=view::Pivot::At(0.5, 0.5))
+          .group_alpha(view::Live::By(fn() { shown.shown(photo) }))
+        })
+      })
+      // (the ×: at the top corner, faded with the ground)
+      let _ = s.box(fn(c : view::View) -> Unit {
+        let _ = c
+        .over(view::Live::Is(true), edges=(None, Some(0.0), Some(mobile_tokens::chrome_x), None))
+        .padding(view::Live::By(fn() { (0.0, mobile_tokens::safe_top(c) + mobile_tokens::sp_8, 0.0, 0.0) }))
+        .points(view::Live::Is(false))
+        let _ = c.group_alpha(view::Live::By(fn() {
+          shown.shown(c) * (1.0 - image_viewer_pull_share(py.shown(c), room().1))
+        }))
+        let _ = IconButton(
+          c,
+          icon="close",
+          label="Close",
+          on_press=fade_out,
+          kind=IconButtonKind::Quiet,
+          size=mobile_tokens::viewer_close_d,
+          glyph=mobile_tokens::viewer_close_glyph,
+        )
+      })
+    })
+  })
+}
+
+///| What the fingers on the stage do (`View::on_drag`, two at most): see `ImageViewer`. `fitted`: the photograph's
+///| size at `1×`; `pull_out`: told to close it at a speed down.
+fn image_viewer_hand(
+  stage : view::View,
+  zoom : motion::NodeWay,
+  tx : motion::NodeWay,
+  ty : motion::NodeWay,
+  px : motion::NodeWay,
+  py : motion::NodeWay,
+  least : Double,
+  most : Double,
+  fitted : () -> (Double, Double),
+  pull_out : (Double) -> Unit,
+) -> (view::Drag) -> Unit {
+  // (the two fingers' ids (-1: none) and where each is on the stage)
+  let ids : Array[Int] = [-1, -1]
+  let xs : Array[Double] = [0.0, 0.0]
+  let ys : Array[Double] = [0.0, 0.0]
+  let hand : signals::Ref[ImageViewerHand] = ui::ref_new(ImageViewerHand::ViewerIdle)
+  // (one finger: where it went down (or took over), the pan or pull then)
+  let sx : signals::Ref[Double] = ui::ref_new(0.0)
+  let sy : signals::Ref[Double] = ui::ref_new(0.0)
+  let bx : signals::Ref[Double] = ui::ref_new(0.0)
+  let by : signals::Ref[Double] = ui::ref_new(0.0)
+  // (a pinch: the zoom it began at, the photograph's point between the fingers then (in points at `1×` from its
+  // middle), how far apart they were)
+  let k0 : signals::Ref[Double] = ui::ref_new(1.0)
+  let ux : signals::Ref[Double] = ui::ref_new(0.0)
+  let uy : signals::Ref[Double] = ui::ref_new(0.0)
+  let d0 : signals::Ref[Double] = ui::ref_new(1.0)
+  // (the last tap: its moment and where; a double tap is a second within `ui::double_tap_ms` and its slop)
+  let tap_at : signals::Ref[Double] = ui::ref_new(-1.0e9)
+  let tap_x : signals::Ref[Double] = ui::ref_new(0.0)
+  let tap_y : signals::Ref[Double] = ui::ref_new(0.0)
+  let count = fn() { (if ids[0] >= 0 { 1 } else { 0 }) + (if ids[1] >= 0 { 1 } else { 0 }) }
+  let slot = fn(f : Int) {
+    if ids[0] == f {
+      0
+    } else if ids[1] == f {
+      1
+    } else {
+      -1
+    }
+  }
+  let only = fn() { if ids[0] >= 0 { 0 } else { 1 } }
+  // (the stage's size, as the last event on it said)
+  let room_w : signals::Ref[Double] = ui::ref_new(0.0)
+  let room_h : signals::Ref[Double] = ui::ref_new(0.0)
+  let bound_x = fn(k : Double) { image_viewer_bound(k, fitted().0, room_w.v) }
+  let bound_y = fn(k : Double) { image_viewer_bound(k, fitted().1, room_h.v) }
+  // (every way caught where it is drawn at `at`, still)
+  let catch = fn(at : Double) {
+    for w in [zoom, tx, ty, px, py] {
+      w.put(w.value_at(at))
+    }
+  }
+  let zoomed = fn() { signals::untracked(fn() { zoom.target() }) > least + 0.001 }
+  // (zoom and pan to `k`, the point of it at (`mx`, `my`) from the stage's middle kept there, its edges on the screen;
+  // on `spec` (`pt`: its points' twin))
+  let zoom_about = fn(k : Double, mx : Double, my : Double, at : Double) {
+    let k_now = zoom.value_at(at)
+    let k_now = if k_now > 0.0 { k_now } else { least }
+    let u = (mx - tx.value_at(at)) / k_now
+    let v = (my - ty.value_at(at)) / k_now
+    let to_x = if k <= least { 0.0 } else { image_viewer_clamp(mx - k * u, bound_x(k)) }
+    let to_y = if k <= least { 0.0 } else { image_viewer_clamp(my - k * v, bound_y(k)) }
+    mobile_tokens::go_way(zoom, stage, k, mobile_tokens::m_viewer_zoom, reach=fitted().1, tint=0.0)
+    mobile_tokens::go_way(tx, stage, to_x, mobile_tokens::m_viewer_zoom_pt, reach=1.0, tint=0.0)
+    mobile_tokens::go_way(ty, stage, to_y, mobile_tokens::m_viewer_zoom_pt, reach=1.0, tint=0.0)
+  }
+  let pinch_begin = fn() {
+    let w = room_w.v
+    let h = room_h.v
+    let mx = (xs[0] + xs[1]) / 2.0 - w / 2.0
+    let my = (ys[0] + ys[1]) / 2.0 - h / 2.0
+    let k = signals::untracked(fn() { zoom.target() })
+    k0.v = if k > 0.0 { k } else { least }
+    ux.v = (mx - signals::untracked(fn() { tx.target() })) / k0.v
+    uy.v = (my - signals::untracked(fn() { ty.target() })) / k0.v
+    let dx = xs[0] - xs[1]
+    let dy = ys[0] - ys[1]
+    let d = (dx * dx + dy * dy).sqrt()
+    d0.v = if d > 1.0 { d } else { 1.0 }
+    hand.v = ImageViewerHand::ViewerPinch
+  }
+  let pinch_move = fn() {
+    let w = room_w.v
+    let h = room_h.v
+    let mx = (xs[0] + xs[1]) / 2.0 - w / 2.0
+    let my = (ys[0] + ys[1]) / 2.0 - h / 2.0
+    let dx = xs[0] - xs[1]
+    let dy = ys[0] - ys[1]
+    let d = (dx * dx + dy * dy).sqrt()
+    let k = image_viewer_band_zoom(k0.v * d / d0.v, least, most)
+    let to_x = motion::rubber_band_clamped(mx - k * ux.v, -bound_x(k), bound_x(k), w, coeff=mobile_tokens::rubber_band)
+    let to_y = motion::rubber_band_clamped(my - k * uy.v, -bound_y(k), bound_y(k), h, coeff=mobile_tokens::rubber_band)
+    zoom.put(k)
+    tx.put(to_x)
+    ty.put(to_y)
+  }
+  // (a pinch let go about (`mx`, `my`): back within its least and most, the point between the fingers kept)
+  let pinch_settle = fn(mx : Double, my : Double, at : Double) {
+    let k = image_viewer_within(zoom.value_at(at), least, most)
+    zoom_about(k, mx, my, at)
+  }
+  // (let go still, where it was caught (a tap, or fingers that came to nothing): whatever is off where it may rest
+  // goes back there from where it is drawn: the zoom into its bounds, the pan onto its edges, a pull home)
+  let rest = fn(at : Double) {
+    let k = zoom.value_at(at)
+    if k < least - 0.0005 || k > most + 0.0005 {
+      zoom_about(image_viewer_within(k, least, most), 0.0, 0.0, at)
+    } else {
+      for a in [(tx, bound_x(k)), (ty, bound_y(k))] {
+        let (way, b) = a
+        match image_viewer_pan_settle(way.value_at(at), 0.0, b) {
+          Some((to, spec)) => mobile_tokens::go_way(way, stage, to, spec, reach=1.0, tint=0.0)
+          None => ()
+        }
+      }
+    }
+    for way in [px, py] {
+      if way.value_at(at) != 0.0 {
+        mobile_tokens::go_way(way, stage, 0.0, mobile_tokens::m_viewer_bounce_pt, reach=1.0, tint=0.0)
+      }
+    }
+  }
+  fn(d : view::Drag) -> Unit {
+    // (the stage covers the window: its size the window's, as it is now)
+    room_w.v = signals::untracked(fn() { stage.window_w() })
+    room_h.v = signals::untracked(fn() { stage.window_h() })
+    let w = room_w.v
+    let h = room_h.v
+    match d.kind {
+      view::DragIs::Down => {
+        let i = if ids[0] < 0 { 0 } else if ids[1] < 0 { 1 } else { -1 }
+        if i < 0 {
+          return
+        }
+        ids[i] = d.finger
+        xs[i] = d.x
+        ys[i] = d.y
+        if count() == 1 {
+          // (caught where it is drawn)
+          catch(d.at)
+          hand.v = ImageViewerHand::ViewerPending
+          sx.v = d.x
+          sy.v = d.y
+        } else {
+          // (a second finger: a pinch from here; a pull under way goes back as it begins)
+          if hand.v == ImageViewerHand::ViewerPull {
+            mobile_tokens::go_way(px, stage, 0.0, mobile_tokens::m_viewer_bounce_pt, reach=1.0, tint=0.0)
+            mobile_tokens::go_way(py, stage, 0.0, mobile_tokens::m_viewer_bounce_pt, reach=1.0, tint=0.0)
+          }
+          tap_at.v = -1.0e9
+          pinch_begin()
+        }
+      }
+      view::DragIs::Moved => {
+        let i = slot(d.finger)
+        if i < 0 {
+          return
+        }
+        xs[i] = d.x
+        ys[i] = d.y
+        match hand.v {
+          ViewerPending => {
+            let dx = d.x - sx.v
+            let dy = d.y - sy.v
+            let slop = ui::touch_slop()
+            if dx * dx + dy * dy > slop * slop {
+              // (taken past the slop: from here on, one to one)
+              sx.v = d.x
+              sy.v = d.y
+              tap_at.v = -1.0e9
+              if zoomed() {
+                bx.v = signals::untracked(fn() { tx.target() })
+                by.v = signals::untracked(fn() { ty.target() })
+                hand.v = ImageViewerHand::ViewerPan
+              } else if dy.abs() > dx.abs() {
+                bx.v = signals::untracked(fn() { px.target() })
+                by.v = signals::untracked(fn() { py.target() })
+                hand.v = ImageViewerHand::ViewerPull
+              } else {
+                hand.v = ImageViewerHand::ViewerSpent
+              }
+            }
+          }
+          ViewerPan => {
+            let k = signals::untracked(fn() { zoom.target() })
+            tx.put(motion::rubber_band_clamped(bx.v + d.x - sx.v, -bound_x(k), bound_x(k), w, coeff=mobile_tokens::rubber_band))
+            ty.put(motion::rubber_band_clamped(by.v + d.y - sy.v, -bound_y(k), bound_y(k), h, coeff=mobile_tokens::rubber_band))
+          }
+          ViewerPull => {
+            px.put(bx.v + d.x - sx.v)
+            py.put(by.v + d.y - sy.v)
+          }
+          ViewerPinch => pinch_move()
+          _ => ()
+        }
+      }
+      _ => {
+        let i = slot(d.finger)
+        if i < 0 {
+          return
+        }
+        let off = d.kind == view::DragIs::Off
+        xs[i] = d.x
+        ys[i] = d.y
+        let mx = (xs[0] + xs[1]) / 2.0 - w / 2.0
+        let my = (ys[0] + ys[1]) / 2.0 - h / 2.0
+        ids[i] = -1
+        if count() == 1 {
+          // (one of a pinch's fingers lifted: it settles about the point between them as they last were; the other
+          // does nothing more)
+          if hand.v == ImageViewerHand::ViewerPinch {
+            pinch_settle(mx, my, d.at)
+            hand.v = ImageViewerHand::ViewerSpent
+          }
+          return
+        }
+        let was = hand.v
+        hand.v = ImageViewerHand::ViewerIdle
+        match was {
+          ViewerPending if !off => {
+            // (a tap: the second of two near enough in time and place zooms)
+            let ddx = d.x - tap_x.v
+            let ddy = d.y - tap_y.v
+            let near = ddx.abs() <= ui::double_tap_slop && ddy.abs() <= ui::double_tap_slop
+            if d.at - tap_at.v <= ui::double_tap_ms && near {
+              tap_at.v = -1.0e9
+              let to = if zoomed() { least } else { image_viewer_within(mobile_tokens::viewer_zoom_double, least, most) }
+              zoom_about(to, d.x - w / 2.0, d.y - h / 2.0, d.at)
+              for way in [px, py] {
+                if way.value_at(d.at) != 0.0 {
+                  mobile_tokens::go_way(way, stage, 0.0, mobile_tokens::m_viewer_bounce_pt, reach=1.0, tint=0.0)
+                }
+              }
+            } else {
+              tap_at.v = d.at
+              tap_x.v = d.x
+              tap_y.v = d.y
+              rest(d.at)
+            }
+          }
+          ViewerPan => {
+            let k = signals::untracked(fn() { zoom.target() })
+            let vx = if off { 0.0 } else { d.vx() * 1000.0 }
+            let vy = if off { 0.0 } else { d.vy() * 1000.0 }
+            let axes = [(tx, vx, bound_x(k)), (ty, vy, bound_y(k))]
+            for a in axes {
+              let (way, speed, b) = a
+              match image_viewer_pan_settle(way.value_at(d.at), speed, b) {
+                Some((to, spec)) => mobile_tokens::go_way(way, stage, to, spec, reach=1.0, tint=0.0, velocity=speed)
+                None => ()
+              }
+            }
+          }
+          ViewerPull => {
+            let vy = if off { 0.0 } else { d.vy() * 1000.0 }
+            let vx = if off { 0.0 } else { d.vx() * 1000.0 }
+            let pull = py.value_at(d.at)
+            if !off && image_viewer_pull_closes(pull, vy, h) {
+              pull_out(vy)
+            } else {
+              mobile_tokens::go_way(px, stage, 0.0, mobile_tokens::m_viewer_bounce_pt, reach=1.0, tint=0.0, velocity=vx)
+              mobile_tokens::go_way(py, stage, 0.0, mobile_tokens::m_viewer_bounce_pt, reach=1.0, tint=0.0, velocity=vy)
+            }
+          }
+          ViewerPinch => pinch_settle(mx, my, d.at)
+          _ => rest(d.at)
+        }
+      }
+    }
+  }
+}
