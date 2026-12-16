@@ -105,6 +105,9 @@ WINDOW_SIZE_WHITELIST = {
     "media_picker_field.pion",
     "composer.pion",
     "swipe_tabs.pion",
+    # (insets that follow the window's width, as page_inset's: what a PageInset laid in, a grey group's group_x)
+    "a_surface.pion",
+    "mood_pad.pion",
 }
 
 
