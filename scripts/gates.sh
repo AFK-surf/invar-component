@@ -84,7 +84,7 @@ if [ -d packages/mobile_playground ]; then
   python3 packages/mobile_playground/registry.py
   gate check --json packages/mobile_playground
   gate check --target wasm32 --json packages/mobile_playground
-  gate test --json packages/mobile_playground
+  gate test --deps --json packages/mobile_playground
 else
   echo "skip mobile_playground gate: packages/mobile_playground not present"
 fi

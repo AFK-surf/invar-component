@@ -434,7 +434,8 @@ def test_playground_strict_gate():
     assert "--partial" not in gates_code, "gates.sh must never pass --partial to registry.py"
     assert "gate check --json packages/mobile_playground" in gates_code, "gates.sh missing native playground check"
     assert "gate check --target wasm32 --json packages/mobile_playground" in gates_code, "gates.sh missing wasm32 playground check"
-    assert "gate test --json packages/mobile_playground" in gates_code, "gates.sh missing playground test"
+    assert "gate test --deps --json packages/mobile_playground" in gates_code, "gates.sh missing playground test with --deps"
+    assert "gate test --json packages/mobile_playground" not in gates_code, "gates.sh must pass --deps to single-package playground test"
     assert "skip mobile_playground gate" in gates_code, "gates.sh missing explicit skip message when playground absent"
 
 
