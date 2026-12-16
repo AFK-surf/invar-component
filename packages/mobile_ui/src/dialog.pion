@@ -9,7 +9,9 @@
 ///| It rises from below the window's foot on `m_present` as its scrim fades in; an answer, the × , a press on the scrim
 ///| (a confirmation's; an alert takes none) or the system's Back sends it down from where it is drawn as the scrim
 ///| fades out, and it is closed once out of sight (an answer runs as it goes). With motion reduced both only fade, in
-///| place. The window changing under it (a keyboard) moves it on from where it is drawn to the new foot, as fast. Its
+///| place. The window changing under it (a keyboard, up or on its way) moves it on from where it is drawn to the new
+///| foot, as fast; its own height changing on its way (other words asked, the window turned) keeps its foot where it
+///| is drawn and goes on from there. Its
 ///| card is made and laid out on the frame it is asked on and drawn from the next (out of sight below the window then).
 ///| From the moment it starts down it is let go of: the system's Back and every press go to what is under it while it
 ///| is still drawn on its way out; asked again on that way, it is made anew and turns back up from where it is drawn.
@@ -43,8 +45,17 @@ pub struct DialogHost {
   closing : signals::Ref[Option[() -> Unit]]
   // (how many times it was asked: asked on its way down, it is made anew)
   asked : signals::Signal[Int]
-  // (the way of the one on its way down, for the one asked then to go on from)
-  going : signals::Ref[Option[motion::NodeWay]]
+  // (the ways of the one on its way down, for the one asked then to go on from)
+  going : signals::Ref[Option[DialogGoing]]
+}
+
+///| What a floating card on its way down hands the one asked then: how far up it is (`shown`), how far it is drawn
+///| off its foot (`lift`, a keyboard come or gone on its way), and how tall it was (what `shown` moved it by), so the
+///| one asked goes on from where that one is drawn, whatever its own height.
+struct DialogGoing {
+  shown : motion::NodeWay
+  lift : motion::NodeWay
+  tall : Double
 }
 
 ///|
@@ -165,7 +176,7 @@ fn dialog_up(s : view::View, host : DialogHost, mine : Int) -> Unit {
 ///| go of. Gives what cancels it.
 fn dialog_present(
   s : view::View,
-  going : signals::Ref[Option[motion::NodeWay]],
+  going : signals::Ref[Option[DialogGoing]],
   closed : () -> Unit,
   let_go : () -> Unit,
   role : view::Role,
@@ -180,10 +191,17 @@ fn dialog_present(
   let faded = signals::untracked(ui::reduced_motion)
   let carried = going.v
   going.v = None
-  let shown = carried.unwrap_or(motion::NodeWay::new(0.0))
+  let shown = match carried {
+    Some(g) => g.shown
+    None => motion::NodeWay::new(0.0)
+  }
   // (how tall what rises is, a unit of `shown` moving it that far: what its way lands by. Before it is laid out, a
-  // card of a title, two lines of message and two answers)
-  let tall : signals::Ref[Double] = ui::ref_new(signals::untracked(fn() { dialog_tall_guess(s) }))
+  // card of a title, two lines of message and two answers; asked on the way down of one before, that one's height
+  // till its own is laid out)
+  let tall : signals::Ref[Double] = ui::ref_new(match carried {
+    Some(g) => g.tall
+    None => signals::untracked(fn() { dialog_tall_guess(s) })
+  })
   let go = fn(to : Double) {
     let tint = signals::untracked(fn() { mobile_tokens::fade_tint_any([mobile_tokens::theme(s).scrim]) })
     mobile_tokens::go_way(shown, s, to, mobile_tokens::m_present, reach=tall.v, tint~, reduced_fade_ms=mobile_tokens::fade_out_ms)
@@ -203,9 +221,12 @@ fn dialog_present(
   // (on its way down from the moment it starts: what is under it takes the system's Back and every press from then)
   let closing = signals::signal(false)
   let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
-  // (how far it is drawn off where the window's foot lays it: the window changed under it on its way, it goes on from
-  // where it was drawn and this way takes it to the new foot, as fast as it went)
-  let lift = motion::NodeWay::new(0.0)
+  // (how far it is drawn off where the window's foot lays it: the window changed under it, or its own height on its
+  // way, it goes on from where it was drawn and this way takes it to the new foot, as fast as it went)
+  let lift = match carried {
+    Some(g) => g.lift
+    None => motion::NodeWay::new(0.0)
+  }
   // (closed once out of sight: its way down over, and what it was drawn off by)
   let out_at = fn() {
     let a = shown.end()
@@ -221,9 +242,23 @@ fn dialog_present(
   }
   let down = fn() {
     closing.set(true)
-    going.v = Some(shown)
+    going.v = Some(DialogGoing::{ shown, lift, tall: tall.v })
     go(0.0)
     close_at()
+  }
+  // (drawn `by` further off its foot than it was at `now`, then on to the foot from there as fast as it went, its
+  // close moved to when it is out of sight now)
+  let drawn_off = fn(by : Double, now : Double) {
+    let v = lift.speed_at(now)
+    lift.put(lift.value_at(now) + by)
+    mobile_tokens::go_way(lift, s, 0.0, mobile_tokens::m_present, reach=1.0, tint=0.0, velocity=v, marks_turn=true)
+    match pending.v {
+      Some(stop) => {
+        stop()
+        close_at()
+      }
+      None => ()
+    }
   }
   let answer = fn(run : () -> Unit) {
     if pending.v is Some(_) {
@@ -237,29 +272,36 @@ fn dialog_present(
       answer(cancel_run)
     }
   }
-  // (the window laid out anew (the keyboard coming or going, the phone turned) while it rises or sinks: on from where
-  // it is drawn, as fast, to where the new foot puts it, closed once out of the new window's sight. At rest, on the new
-  // foot at once (a host that moves the window on with its keyboard moves it so); with motion reduced, in place there)
+  // (the window laid out anew (the keyboard coming or going, the phone turned), up or on its way: on from where it is
+  // drawn, as fast, to where the new foot puts it, closed once out of the new window's sight; with motion reduced, in
+  // place there at once)
   let foot_was : signals::Ref[Double] = ui::ref_new(signals::untracked(fn() { s.window_h() }))
   s.reacts(fn() { s.window_h() }, at_start=false, fn(h : Double) {
     // (a window laid out for the first time (none before: asked as the screen is built) moved nothing it was drawn on)
     let moved = if foot_was.v > 0.0 { h - foot_was.v } else { 0.0 }
     foot_was.v = h
     let now = s.cause_at()
-    if faded || moved == 0.0 || !(shown.goes_at(now) || lift.goes_at(now)) {
+    if faded || moved == 0.0 {
       return
     }
-    let v = lift.speed_at(now)
-    lift.put(lift.value_at(now) - moved)
-    mobile_tokens::go_way(lift, s, 0.0, mobile_tokens::m_present, reach=1.0, tint=0.0, velocity=v, marks_turn=true)
-    match pending.v {
-      Some(stop) => {
-        stop()
-        close_at()
-      }
-      None => ()
-    }
+    drawn_off(-moved, now)
   })
+  // (its own height changed on its way (other words asked on the way down of one before, the window turned): its foot
+  // kept where it is drawn, `(1 - shown)` of the change taken up by `lift` and gone on from there as fast)
+  let seen_tall : signals::Ref[Double] = ui::ref_new(tall.v)
+  let regrown = fn(ch : Double) {
+    let was = seen_tall.v
+    seen_tall.v = ch
+    let now = s.cause_at()
+    // (laid out before it is first drawn: nothing seen to keep)
+    if faded || was <= 0.0 || !signals::untracked(fn() { drawn.get() }) || !(shown.goes_at(now) || lift.goes_at(now)) {
+      return
+    }
+    let d = (1.0 - shown.value_at(now)) * (ch - was)
+    if d.abs() > 0.01 {
+      drawn_off(-d, now)
+    }
+  }
   let _ = s.owns(let_go)
   let _ = base_overlay_modal(
     s
@@ -290,13 +332,15 @@ fn dialog_present(
       (side, 0.0, side, if foot > side { foot } else { side })
     }))
     .says(view::Live::Is(Some(view::said(role, label=said))))
+    let stop = col.on_layout(fn(_x : Double, _y : Double, _w : Double, h : Double) { regrown(h) })
+    let _ = col.owns(stop)
     // (it rises from below the window's foot by its own height)
     let _ = mobile_tokens::moved_by_way(col, shown, fn(_w : Double, ch : Double, t : Double) -> (Double, Double) {
       if ch > 0.0 {
         tall.v = ch
       }
       if faded { (0.0, 0.0) } else { (0.0, (1.0 - shown.value_at(t)) * ch + lift.value_at(t)) }
-    }, until=fn() { Some(out_at()) })
+    }, until=fn() { Some(out_at()) }, also=[lift])
     card(col, answer, cancel)
   })
   cancel
