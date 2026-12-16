@@ -20,6 +20,15 @@ import "signals"
 import "ui"
 import "view"
 
+///| How a trend line is drawn: `TrendPlot` over three rules with their numbers beside it and the period's ends under
+///| it; `TrendBare` the line alone (`trend_bare_w`), across all of its room, no rule, number, end or legend: a price's
+///| line under its figure, its period chosen beside it.
+#derive(Eq)
+pub enum TrendStyle {
+  TrendPlot
+  TrendBare
+}
+
 ///| The ticks of a plot: the number at its foot (`lo`) and the step from rule to rule (`step`), the top
 ///| `lo + 2 × step`; `empty` where there was no number to show (nothing drawn but a line of words).
 #derive(Eq)
@@ -139,6 +148,22 @@ pub fn trend_scale_of(a : TrendStats, b : TrendStats) -> TrendScale {
     tries = tries + 1
   }
   TrendScale::{ lo: mn, step: (mx - mn) / spans, empty: false }
+}
+
+///| The span a bare line (`TrendBare`) is drawn over: from the least to the most of both, so the line fills its
+///| room top to foot (no rule asks for round numbers); the same number throughout drawn on the middle.
+pub fn trend_scale_bare(a : TrendStats, b : TrendStats) -> TrendScale {
+  if a.count + b.count == 0 {
+    return TrendScale::{ lo: 0.0, step: 1.0, empty: true }
+  }
+  let least = if b.count == 0 { a.least } else if a.count == 0 { b.least } else if a.least < b.least { a.least } else { b.least }
+  let most = if b.count == 0 { a.most } else if a.count == 0 { b.most } else if a.most > b.most { a.most } else { b.most }
+  let spans = (mobile_tokens::trend_ticks - 1).to_double()
+  if most - least <= 0.0 {
+    let pad = if least.abs() > 0.0 { least.abs() } else { 1.0 }
+    return TrendScale::{ lo: least - pad, step: 2.0 * pad / spans, empty: false }
+  }
+  TrendScale::{ lo: least, step: (most - least) / spans, empty: false }
 }
 
 ///| The ticks for `values` and `compare` together (`trend_scale_of` of their `trend_stats`).
@@ -426,6 +451,7 @@ pub fn trend_lines(
   inset : Double,
   cols : Int,
   ink~ : Ink = Ink::Accent,
+  style~ : TrendStyle = TrendPlot,
 ) -> Array[paint::Line] {
   let out : Array[paint::Line] = []
   if !(w > 0.0) || s.empty {
@@ -433,11 +459,13 @@ pub fn trend_lines(
   }
   let top = inset
   let plot = if h - 2.0 * inset > 0.0 { h - 2.0 * inset } else { 0.0 }
-  let spans = mobile_tokens::trend_ticks - 1
-  let rule = mobile_tokens::trend_rule_ink(th)
-  for k = 0; k <= spans; k = k + 1 {
-    let y = top + plot * k.to_double() / spans.to_double()
-    out.push(paint::line([(0.0, y), (w, y)], width=mobile_tokens::trend_rule_w, color=rule))
+  if style == TrendPlot {
+    let spans = mobile_tokens::trend_ticks - 1
+    let rule = mobile_tokens::trend_rule_ink(th)
+    for k = 0; k <= spans; k = k + 1 {
+      let y = top + plot * k.to_double() / spans.to_double()
+      out.push(paint::line([(0.0, y), (w, y)], width=mobile_tokens::trend_rule_w, color=rule))
+    }
   }
   let (lo, hi) = (s.lo, s.hi())
   let cmp = trend_points(compare, w, top, plot, lo, hi, cols)
@@ -447,7 +475,13 @@ pub fn trend_lines(
   }
   let pts = trend_points(values, w, top, plot, lo, hi, cols)
   if pts.length() > 0 {
-    let d = if pts.length() == 1 { mobile_tokens::trend_dot_d } else { mobile_tokens::trend_line_w }
+    let d = if pts.length() == 1 {
+      mobile_tokens::trend_dot_d
+    } else if style == TrendBare {
+      mobile_tokens::trend_bare_w
+    } else {
+      mobile_tokens::trend_line_w
+    }
     out.push(paint::line(pts, width=d, color=ink_of(th, ink)))
   }
   out
@@ -474,7 +508,7 @@ struct TrendSnap {
 
 ///| The snapshot of `values` and `compare` owned by `v` (`View::memo_by`, a `signals::computed` let go with the node):
 ///| the getters read once each time something they read changes, never by the snapshot's readers.
-fn trend_snapshot(v : view::View, values : () -> Array[Double], compare : () -> Array[Double]) -> () -> TrendSnap {
+fn trend_snapshot(v : view::View, values : () -> Array[Double], compare : () -> Array[Double], bare~ : Bool = false) -> () -> TrendSnap {
   let revs = signals::ref_new(0)
   v.memo_by(fn() {
     revs.v = revs.v + 1
@@ -482,7 +516,7 @@ fn trend_snapshot(v : view::View, values : () -> Array[Double], compare : () -> 
     let cs = compare().copy()
     let a = trend_stats(vs)
     let b = trend_stats(cs)
-    TrendSnap::{ rev: revs.v, values: vs, compare: cs, a, b, scale: trend_scale_of(a, b) }
+    TrendSnap::{ rev: revs.v, values: vs, compare: cs, a, b, scale: if bare { trend_scale_bare(a, b) } else { trend_scale_of(a, b) } }
   }, fn(_x : TrendSnap, _y : TrendSnap) -> Bool { false })
 }
 
@@ -511,6 +545,7 @@ fn trend_plot(
   inset : () -> Double,
   on_laid~ : () -> Unit = fn() { () },
   interactive~ : Bool = false,
+  style~ : TrendStyle = TrendPlot,
 ) -> Unit {
   let _ = v.height(view::Live::Is(Some(height))).fills_across(view::Live::Is(true))
   if !interactive {
@@ -534,7 +569,7 @@ fn trend_plot(
         None => ()
       }
       on_laid()
-      let lines = trend_lines(th, sn.scale, sn.values, sn.compare, w, height, at, cols, ink~)
+      let lines = trend_lines(th, sn.scale, sn.values, sn.compare, w, height, at, cols, ink~, style~)
       kept.v = Some(TrendLaid::{ rev: sn.rev, w, cols, inset: at, theme: th, lines })
       lines
     }, fn(a : Array[paint::Line], b : Array[paint::Line]) -> Bool { signals::same_ref(a, b) })
@@ -548,7 +583,7 @@ fn trend_plot(
       let out : Array[paint::Line] = []
       for i = 0; i < all.length(); i = i + 1 {
         let l = all[i]
-        if i < mobile_tokens::trend_ticks {
+        if style == TrendPlot && i < mobile_tokens::trend_ticks {
           out.push(l)
         } else {
           out.push(paint::line(l.points, width=l.width, color=mobile_tokens::with_alpha(l.color, k)))
@@ -739,6 +774,7 @@ fn trend_scrub_attach(
   ink : Ink,
   height : Double,
   on_scrub : (Option[Int]) -> Unit,
+  inset~ : () -> Double = fn() { trend_label_line() / 2.0 },
 ) -> Unit {
   let vis_way = motion::NodeWay::new(0.0)
   let scrub_pos_rev = signals::signal(0)
@@ -765,7 +801,7 @@ fn trend_scrub_attach(
     if idx < 0 || idx >= n {
       return
     }
-    let top = signals::untracked(trend_label_line) / 2.0
+    let top = signals::untracked(inset)
     let plot_h = if height - 2.0 * top > 0.0 { height - 2.0 * top } else { 0.0 }
     last_x.v = trend_point_x(idx, n, pw)
     last_top.v = top
@@ -982,6 +1018,7 @@ pub fn TrendLine(
   said? : () -> String,
   fade_on? : () -> Int,
   on_scrub? : (Option[Int]) -> Unit,
+  style~ : TrendStyle = TrendPlot,
 ) -> view::View {
   trend_line_view(
     parent,
@@ -998,6 +1035,7 @@ pub fn TrendLine(
     said~,
     fade_on~,
     on_scrub~,
+    style~,
   )
 }
 
@@ -1020,10 +1058,12 @@ fn trend_line_view(
   on_scrub~ : Option[(Option[Int]) -> Unit] = None,
   on_laid~ : () -> Unit = fn() { () },
   old_held~ : signals::Ref[Bool] = signals::ref_new(false),
+  style~ : TrendStyle = TrendPlot,
 ) -> view::View {
+  let bare = style == TrendBare
   parent.box(fn(v : view::View) -> Unit {
     // (one snapshot of the numbers for the plot, the tick numbers and what is said)
-    let snap = trend_snapshot(v, values, compare)
+    let snap = trend_snapshot(v, values, compare, bare~)
     // (without `fade_on`, no `old` snapshot or `NodeWay` is allocated or held; with `fade_on`, `old` holds the
     // leaving snapshot only while `way < 0.5` and is cleared to `None` as soon as the fade passes the turn)
     let (shown, share) : (() -> TrendSnap, () -> Double) = match fade_on {
@@ -1108,9 +1148,11 @@ fn trend_line_view(
           let _ = c.points(view::Live::Is(false))
         }
         let _ = c.box(fn(p : view::View) -> Unit {
-          trend_plot(p, shown, share, ink, height, fn() { trend_label_line() / 2.0 }, on_laid~, interactive=has_scrub)
+          // (bare: the line's own half stroke in from its top and foot, never cut by them)
+          let inset = if bare { fn() { mobile_tokens::trend_bare_w } } else { fn() { trend_label_line() / 2.0 } }
+          trend_plot(p, shown, share, ink, height, inset, on_laid~, interactive=has_scrub, style~)
           if on_scrub is Some(cb) {
-            trend_scrub_attach(p, shown, ink, height, cb)
+            trend_scrub_attach(p, shown, ink, height, cb, inset~)
           }
           // (no number at all: one line of words on the plot's middle, nothing else; shown, and faded, with the plot)
           let _ = p.box(fn(e : view::View) -> Unit {
@@ -1134,38 +1176,41 @@ fn trend_line_view(
           .fills_across(view::Live::Is(true))
           .lies_along(view::Live::Is(view::Lies::Between))
           .gap(view::Live::Is(mobile_tokens::trend_axis_gap))
-          .laid_nowhere(view::Live::By(fn() { is_empty() || start() == "" && end() == "" }))
+          .laid_nowhere(view::Live::By(fn() { bare || is_empty() || start() == "" && end() == "" }))
           .points(view::Live::Is(false))
           let _ = Label(foot, text=start, style=.Caption1, ink=.Secondary, shrinks=true)
           let _ = Label(foot, text=end, style=.Caption1, ink=.Secondary, shrinks=true)
         })
       })
-      // (the rules' numbers, top first, each on its rule's middle, in a column of one width whatever they are)
-      let _ = r.box(fn(col : view::View) -> Unit {
-        let _ = col
-        .height(view::Live::Is(Some(height)))
-        .width(view::Live::By(fn() { Some(mobile_tokens::trend_axis_w * mobile_tokens::type_scale()) }))
-        .shrink(view::Live::Is(0.0))
-        .lies_along(view::Live::Is(view::Lies::Between))
-        .lines_up(view::Live::Is(Some(view::Along::End)))
-        .points(view::Live::Is(false))
-        let spans = mobile_tokens::trend_ticks - 1
-        for k = spans; k >= 0; k = k - 1 {
-          let at = k
-          // (a box a Caption1 line tall, as the plot counts it, its number on its middle however tall the host sets it)
-          let _ = col.box(fn(b : view::View) -> Unit {
-            let _ = b
-            .height(view::Live::By(fn() { Some(trend_label_line()) }))
-            .shrink(view::Live::Is(0.0))
-            .lies_along(view::Live::Is(view::Lies::Middle))
-            .points(view::Live::Is(false))
-            let _ = Label(b, text=fn() {
-              let s = shown().scale
-              if s.empty { "" } else { trend_tick_text(s.lo + s.step * at.to_double(), s.step) }
-            }, style=.Caption1, ink_by=fn() { mobile_tokens::with_alpha(mobile_tokens::theme(b).ink2, share()) }, tabular=true, lines=Lines::One)
-          })
-        }
-      })
+      // (the rules' numbers, top first, each on its rule's middle, in a column of one width whatever they are; none
+      // drawn bare)
+      if !bare {
+        let _ = r.box(fn(col : view::View) -> Unit {
+          let _ = col
+          .height(view::Live::Is(Some(height)))
+          .width(view::Live::By(fn() { Some(mobile_tokens::trend_axis_w * mobile_tokens::type_scale()) }))
+          .shrink(view::Live::Is(0.0))
+          .lies_along(view::Live::Is(view::Lies::Between))
+          .lines_up(view::Live::Is(Some(view::Along::End)))
+          .points(view::Live::Is(false))
+          let spans = mobile_tokens::trend_ticks - 1
+          for k = spans; k >= 0; k = k - 1 {
+            let at = k
+            // (a box a Caption1 line tall, as the plot counts it, its number on its middle however tall the host sets it)
+            let _ = col.box(fn(b : view::View) -> Unit {
+              let _ = b
+              .height(view::Live::By(fn() { Some(trend_label_line()) }))
+              .shrink(view::Live::Is(0.0))
+              .lies_along(view::Live::Is(view::Lies::Middle))
+              .points(view::Live::Is(false))
+              let _ = Label(b, text=fn() {
+                let s = shown().scale
+                if s.empty { "" } else { trend_tick_text(s.lo + s.step * at.to_double(), s.step) }
+              }, style=.Caption1, ink_by=fn() { mobile_tokens::with_alpha(mobile_tokens::theme(b).ink2, share()) }, tabular=true, lines=Lines::One)
+            })
+          }
+        })
+      }
     })
     // (the legend: what the accent line is, what the grey one is)
     let _ = v.box(fn(lg : view::View) -> Unit {
@@ -1173,7 +1218,7 @@ fn trend_line_view(
       .row(view::Live::Is(true))
       .gap(view::Live::Is(mobile_tokens::sp_16))
       .lines_up(view::Live::Is(Some(view::Along::Middle)))
-      .laid_nowhere(view::Live::By(fn() { is_empty() || compare_label() == "" }))
+      .laid_nowhere(view::Live::By(fn() { bare || is_empty() || compare_label() == "" }))
       .points(view::Live::Is(false))
       for item in [(true, now_label), (false, compare_label)] {
         let (now, words) = item
