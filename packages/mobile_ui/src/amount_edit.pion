@@ -1,0 +1,320 @@
+///| A number typed with the system's keyboard into an `AmountField`, as plain functions of its words. Only what an edit
+///| actually leaves in the field is looked at (`amount_edit`): digits and one point kept, the point shown as the
+///| place's own separator (`.` or `,`), what is typed past the number's length or places not taken, a lone leading `0`
+///| given up for the digit after it, `0.` and a point or zeros at the end (`12.`, `12.50`) kept as typed. `""` is
+///| nothing typed: the field shows its placeholder. The number read back (`amount_raw`) is always written with `.`.
+
+///| How long a number may be: `whole` digits at most before its point, `places` at most after it (`0`: no point).
+#derive(Eq)
+pub struct AmountRules {
+  pub whole : Int
+  pub places : Int
+}
+
+///| The domain of a number: at most `amount_digits_most` digits in all (what a whole `Int64` holds whatever they
+///| are, so every sum below is exact) and at most `amount_places_most` places.
+pub let amount_digits_most : Int = 18
+
+///|
+pub let amount_places_most : Int = 9
+
+///| `whole` kept within `1 …`, `places` within `0 … amount_places_most`, the two within `amount_digits_most`.
+pub fn AmountRules::new(whole~ : Int = 7, places~ : Int = 2) -> AmountRules {
+  let p = if places < 0 { 0 } else if places > amount_places_most { amount_places_most } else { places }
+  let most = amount_digits_most - p
+  AmountRules::{ whole: if whole < 1 { 1 } else if whole > most { most } else { whole }, places: p }
+}
+
+///| The separator said as a UTF-16 unit: `,` where it is a comma, else `.` (an empty or odd one is a point).
+pub fn amount_separator(separator : String) -> Int {
+  if separator.length() == 1 && separator.code_unit_at(0) == ','.to_int() { ','.to_int() } else { '.'.to_int() }
+}
+
+///| Whether `now` is `was` with one run of it taken out and nothing put in (a delete, a cut).
+pub fn amount_is_cut(was : String, now : String) -> Bool {
+  let n = now.length()
+  let w = was.length()
+  if n >= w {
+    return false
+  }
+  let mut head = 0
+  while head < n && was.code_unit_at(head) == now.code_unit_at(head) {
+    head = head + 1
+  }
+  let mut tail = 0
+  while tail < n - head && was.code_unit_at(w - 1 - tail) == now.code_unit_at(n - 1 - tail) {
+    tail = tail + 1
+  }
+  head + tail == n
+}
+
+///| Where the point is in `raw`, if there is one.
+fn amount_point_at(raw : String) -> Option[Int] {
+  for i in 0..<raw.length() {
+    if raw.code_unit_at(i) == '.'.to_int() {
+      return Some(i)
+    }
+  }
+  None
+}
+
+///| How many digits `raw` has before its point and after it.
+pub fn amount_digits(raw : String) -> (Int, Int) {
+  match amount_point_at(raw) {
+    Some(i) => (i, raw.length() - i - 1)
+    None => (raw.length(), 0)
+  }
+}
+
+///| Whether `c` (a UTF-16 unit) is a decimal point a keyboard may type: `.` or `,` (a place's own, whichever its
+///| keyboard has: iOS's decimal pad and Android's both type the locale's).
+fn amount_is_point(c : Int) -> Bool {
+  c == '.'.to_int() || c == ','.to_int()
+}
+
+///| What an edit of the field leaves in it, `was` (its selection `was_from … was_to`) turned by the person into `now`
+///| (its caret at `caret`): `(words, from, to)`, the words to keep and the selection to give them.
+///|
+///| Of what `now` holds only digits and points are kept (a paste of `12 in` keeps `12`), each point written as
+///| `separator`; a point first is `0` and the point; a `0` first with a digit after it goes (`05` is `5`, `0.` stays).
+///| What is typed past `rules` (a second point, a point where it takes no places, a digit past `whole` before the point
+///| or past `places` after it) is not taken: `was` stays as it was, its selection too. What only takes away (a delete,
+///| a cut) is always taken, even where what is left is longer than `whole` (a point taken out from between digits).
+///| `12.` and `12.50` stay as they are. The caret stays after what it was after.
+pub fn amount_edit(
+  was : String,
+  was_from : Int,
+  was_to : Int,
+  now : String,
+  caret : Int,
+  rules : AmountRules,
+  separator : String,
+) -> (String, Int, Int) {
+  if now == was {
+    return (now, caret, caret)
+  }
+  let sep = amount_separator(separator)
+  let zero = '0'.to_int()
+  // (one pass: digits and points kept, the caret counted in what is kept)
+  let kept : Array[Int] = []
+  let mut at = 0
+  let mut points = 0
+  for i in 0..<now.length() {
+    let c = now.code_unit_at(i)
+    let take = if c >= zero && c <= '9'.to_int() {
+      kept.push(c)
+      true
+    } else if amount_is_point(c) {
+      kept.push(sep)
+      points = points + 1
+      true
+    } else {
+      false
+    }
+    if take && i < caret {
+      at = at + 1
+    }
+  }
+  // (a second point is never taken, whatever else the edit did)
+  if points > 1 {
+    return (was, was_from, was_to)
+  }
+  // (zeros first: all but one go where a digit follows them, all but one stay before a point; a point first gets
+  // its zero: in one pass, the caret moved back by those that go)
+  let mut zeros = 0
+  while zeros < kept.length() && kept[zeros] == zero {
+    zeros = zeros + 1
+  }
+  let drop = if zeros == 0 {
+    0
+  } else if zeros == kept.length() || kept[zeros] == sep {
+    zeros - 1
+  } else {
+    zeros
+  }
+  let out : Array[Int] = []
+  if kept.length() > 0 && kept[0] == sep {
+    out.push(zero)
+    if at > 0 {
+      at = at + 1
+    }
+  }
+  for k in drop..<kept.length() {
+    out.push(kept[k])
+  }
+  at = if at > drop { at - drop } else { 0 }
+  let words = amount_words(out)
+  let (whole, places) = amount_digits_at(out, sep)
+  let past = (points == 1 && rules.places <= 0) || whole > rules.whole || places > rules.places
+  // (past the rules only a true cut stays: what was there less one run of it)
+  if past && !amount_is_cut(was, now) {
+    return (was, was_from, was_to)
+  }
+  (words, at, at)
+}
+
+///| UTF-16 units as words.
+fn amount_words(units : Array[Int]) -> String {
+  let sb = StringBuilder::new()
+  for u in units {
+    sb.write_char(u.unsafe_to_char())
+  }
+  sb.to_string()
+}
+
+///| How many digits `units` has before its point `sep` and after it.
+fn amount_digits_at(units : Array[Int], sep : Int) -> (Int, Int) {
+  let mut whole = 0
+  let mut places = 0
+  let mut after = false
+  for u in units {
+    if u == sep {
+      after = true
+    } else if after {
+      places = places + 1
+    } else {
+      whole = whole + 1
+    }
+  }
+  (whole, places)
+}
+
+///| The field's words as a number written with `.` (whichever point it shows): what `amount_value` and
+///| `amount_convert` read.
+pub fn amount_raw(words : String) -> String {
+  let units : Array[Int] = []
+  for i in 0..<words.length() {
+    let c = words.code_unit_at(i)
+    units.push(if amount_is_point(c) { '.'.to_int() } else { c })
+  }
+  amount_words(units)
+}
+
+///| `raw` as the place shows it: its point as `separator` (`.` or `,`).
+pub fn amount_shown(raw : String, separator : String) -> String {
+  match amount_point_at(raw) {
+    Some(i) => raw.slice(0, i) + amount_words([amount_separator(separator)]) + raw.slice(i + 1, raw.length())
+    None => raw
+  }
+}
+
+///| `raw` as a whole number of its least places: `(units, places)`, `12.5` is `(125, 1)`, `""` and `.` alone `(0, 0)`;
+///| none past the domain (more than `amount_digits_most` digits: an `Int64` would not hold them).
+pub fn amount_units(raw : String) -> Option[(Int64, Int)] {
+  let mut units = 0L
+  let mut places = 0
+  let mut digits = 0
+  let mut after = false
+  for i in 0..<raw.length() {
+    let c = raw.code_unit_at(i)
+    if c == '.'.to_int() {
+      after = true
+    } else if c >= '0'.to_int() && c <= '9'.to_int() {
+      digits = digits + 1
+      if digits > amount_digits_most {
+        return None
+      }
+      units = units * 10L + (c - '0'.to_int()).to_int64()
+      if after {
+        places = places + 1
+      }
+    }
+  }
+  Some((units, places))
+}
+
+///| `raw`'s value (read as a double: any length, the nearest it holds).
+pub fn amount_value(raw : String) -> Double {
+  let mut v = 0.0
+  let mut scale = 1.0
+  let mut after = false
+  for i in 0..<raw.length() {
+    let c = raw.code_unit_at(i)
+    if c == '.'.to_int() {
+      after = true
+    } else if c >= '0'.to_int() && c <= '9'.to_int() {
+      v = v * 10.0 + (c - '0'.to_int()).to_double()
+      if after {
+        scale = scale * 10.0
+      }
+    }
+  }
+  v / scale
+}
+
+///| `a · b` for `a, b ≥ 0`, none where an `Int64` would not hold it.
+fn amount_times(a : Int64, b : Int64) -> Option[Int64] {
+  if a == 0L || b == 0L {
+    return Some(0L)
+  }
+  if a > amount_int_most / b {
+    None
+  } else {
+    Some(a * b)
+  }
+}
+
+///|
+let amount_int_most : Int64 = 9223372036854775807L
+
+///| `10` to the power `n`.
+fn amount_ten(n : Int) -> Int64 {
+  // (never past what an `Int64` holds: `10^18` at the most)
+  let n = if n > amount_digits_most { amount_digits_most } else { n }
+  let mut p = 1L
+  for _ in 0..<n {
+    p = p * 10L
+  }
+  p
+}
+
+///| `units` of `places` places (kept within `0 … amount_places_most`) written out the shortest way: no point where it is whole, no zero at the end of what
+///| follows the point (`(2540, 2)` is `25.4`, `(1000, 2)` is `10`, `(0, 1)` is `0`).
+fn amount_of_units(units : Int64, places : Int) -> String {
+  let places = if places < 0 { 0 } else if places > amount_places_most { amount_places_most } else { places }
+  let ten = amount_ten(places)
+  let whole = units / ten
+  let mut rest = units % ten
+  let mut left = places
+  while left > 0 && rest % 10L == 0L {
+    rest = rest / 10L
+    left = left - 1
+  }
+  if left == 0 {
+    return whole.to_string()
+  }
+  let digits = rest.to_string()
+  let mut pad = ""
+  for _ in 0..<(left - digits.length()) {
+    pad = pad + "0"
+  }
+  whole.to_string() + "." + pad + digits
+}
+
+///| `raw` times `num / den`, rounded half up to `places` places (`0 … amount_places_most`) and written out the
+///| shortest way (`amount_of_units`): a number in another unit. Inches to centimetres are `254 / 100` (exactly),
+///| centimetres to inches `100 / 254`. `""` is `""`. Exact in whole numbers all the way (no binary fraction), or none
+///| where it cannot be: `raw` past the domain, a product past what an `Int64` holds, a measure not above `0`.
+pub fn amount_convert(raw : String, num~ : Int64, den~ : Int64, places~ : Int) -> Option[String] {
+  if raw == "" {
+    return Some("")
+  }
+  if num <= 0L || den <= 0L {
+    return None
+  }
+  let p = if places < 0 { 0 } else if places > amount_places_most { amount_places_most } else { places }
+  guard amount_units(raw) is Some((units, from)) else { return None }
+  // (units · num · 10^p / (den · 10^from), half up)
+  guard amount_times(units, num) is Some(a) else { return None }
+  guard amount_times(a, amount_ten(p)) is Some(top) else { return None }
+  guard amount_times(den, amount_ten(from)) is Some(bottom) else { return None }
+  let q = top / bottom
+  let r = top % bottom
+  let n = if r >= bottom - r { q + 1L } else { q }
+  // (what it comes to read back within the domain too)
+  let out = amount_of_units(n, p)
+  match amount_units(out) {
+    Some(_) => Some(out)
+    None => None
+  }
+}

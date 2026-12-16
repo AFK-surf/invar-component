@@ -1,0 +1,300 @@
+///| A number typed with the system's own keyboard, large, its unit in a grey capsule beside it (a print's width in
+///| inches or centimetres). The number is Invar's own field (`ui::field`): Invar draws its words, caret and selection
+///| and takes its edits; the keyboard it asks for, and what that keyboard types, pastes and dictates, are the system's.
+///| What an edit leaves in it is kept to a number
+///| (`amount_edit`): digits and one point shown as the place's separator, what is typed past the number's length or
+///| places not taken, `12.` and `12.50` shown as typed, nothing typed showing the placeholder in `ink3`.
+///|
+///| The number is never cut and never runs into its unit: it is drawn in the largest of `amount_steps` (Large Title,
+///| Title 1, Title 2) its whole width fits in beside the unit, at any width and size of words; where not even the last
+///| fits it wraps onto a second line in that last. The unit's capsule keeps its own width (`amount_unit_*`) and opens
+///| the screen's menu of units (`ContextMenu`, `⌃⌄` the menu's own mark): the field never draws a picker of its own.
+///| Disabled, the whole is drawn at `press_off_alpha`, takes no press and lets the keyboard go.
+
+import "hostapi"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| One unit a number may be in: `short`, what the capsule shows (`in`, `cm`); `name`, what the menu and a screen
+///| reader say (`Inches`); `num / den`, how many of the units' common measure one of it is (an inch `254 / 100`
+///| centimetres, a centimetre `1 / 1`: whole numbers, so a change of unit is exact before it is rounded); `places`,
+///| how many places after the point it takes (`-1`: as the field's rules say).
+pub struct AmountUnit {
+  pub short : String
+  pub name : String
+  pub num : Int64
+  pub den : Int64
+  pub places : Int
+}
+
+///|
+pub fn AmountUnit::new(short : String, name~ : String, num~ : Int64 = 1L, den~ : Int64 = 1L, places~ : Int = -1) -> AmountUnit {
+  AmountUnit::{ short, name, num, den, places }
+}
+
+///| `raw` (written with `.`) in unit `from` written in unit `to`: times `from`'s measure over `to`'s, half up to `to`'s
+///| places (`rules`' where it says none), the shortest way (`amount_convert`). `""` stays `""`; none where it cannot
+///| be done exactly (past the domain, `amount_convert`).
+pub fn amount_unit_convert(raw : String, from : AmountUnit, to : AmountUnit, rules : AmountRules) -> Option[String] {
+  let places = if to.places >= 0 { to.places } else { rules.places }
+  guard amount_times(from.num, to.den) is Some(num) else { return None }
+  guard amount_times(from.den, to.num) is Some(den) else { return None }
+  amount_convert(raw, num~, den~, places~)
+}
+
+///| How the number is drawn: its style, and whether its words fit on one line in it.
+fn amount_fit(words : String, width : Double) -> (mobile_tokens::TextStyle, Bool) {
+  let steps = mobile_tokens::amount_steps
+  for s in steps {
+    if amount_field_measure(words, field_type_drawn(s).0) + mobile_tokens::amount_slack <= width {
+      return (s, true)
+    }
+  }
+  (steps[steps.length() - 1], false)
+}
+
+///| The style of `amount_steps` the number `words` is drawn in, `width` wide, words `scale` times their size: the
+///| largest its whole width fits in (`amount_slack` kept for the caret), else the last. `measure`: how wide words are at
+///| a size (the host's own shaping).
+pub fn amount_style_for(words : String, width : Double, scale : Double, measure~ : (String, Double) -> Double = amount_field_measure) -> mobile_tokens::TextStyle {
+  let steps = mobile_tokens::amount_steps
+  for s in steps {
+    if measure(words, s.size() * scale) + mobile_tokens::amount_slack <= width {
+      return s
+    }
+  }
+  steps[steps.length() - 1]
+}
+
+///| How many times words were shaped to be measured (tests count it).
+let amount_field_measured : signals::Ref[Int] = signals::ref_new(0)
+
+///| How wide `words` are at `size` (the host's shaping, the field's weight).
+fn amount_field_measure(words : String, size : Double) -> Double {
+  amount_field_measured.v = amount_field_measured.v + 1
+  ui::measure_text_width(words, size)
+}
+
+///| The capsule of the unit: its short name and the menu's `⌃⌄` in the pill grey, sinking and washed as it is
+///| pressed (a secondary button's feel); pressed, `menu` opens out of it with every unit, the one now ticked.
+fn amount_field_unit(
+  row : view::View,
+  units : Array[AmountUnit],
+  unit : () -> Int,
+  on_unit : (Int) -> Unit,
+  menu : MenuHost,
+  label : String,
+  disabled : () -> Bool,
+) -> Unit {
+  let now = fn() {
+    let i = unit()
+    if i >= 0 && i < units.length() { units[i] } else { AmountUnit::new("", name="") }
+  }
+  let cap_ref : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let _ = Pressable(
+    row,
+    label=fn() { label },
+    value=fn() { now().name },
+    disabled~,
+    on_press=fn() {
+      let i = signals::untracked(unit)
+      let items = []
+      for k in 0..<units.length() {
+        let u = units[k]
+        items.push(MenuItem::new(u.name, on_press=fn() { if k != i { on_unit(k) } }, checked=k == i))
+      }
+      match cap_ref.v {
+        Some(c) => menu.show(c, items)
+        None => ()
+      }
+    },
+    children=fn(b : view::View) -> Unit {
+      pressable_extend(b, visual=mobile_tokens::amount_unit_h, wide=true)
+      let _ = b.shrink(view::Live::Is(0.0))
+      let _ = b.box(fn(cap : view::View) -> Unit {
+        cap_ref.v = Some(cap)
+        let _ = cap
+        .row(view::Live::Is(true))
+        .height(view::Live::Is(Some(mobile_tokens::amount_unit_h)))
+        .padding(view::Live::Is((mobile_tokens::amount_unit_pad, 0.0, mobile_tokens::amount_unit_pad_end, 0.0)))
+        .gap(view::Live::Is(mobile_tokens::amount_unit_gap))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        pressable_wash(cap, by=b, feel=PressFeel::Wash(SurfaceKind::Pill), radius=SurfaceRadius::Capsule)
+        let _ = Label(cap, text=fn() { now().short }, style=mobile_tokens::TextStyle::Body, weight=mobile_tokens::amount_unit_weight)
+        let _ = Accessory(cap, kind=AccessoryKind::UpDown)
+      })
+    },
+  )
+}
+
+///| A large number typed in `field` with the system's keyboard, its unit beside it.
+///|
+///| `title`: drawn over the number (Subheadline, `ink2`) and what a screen reader calls the field. `units`, `unit`,
+///| `on_unit`: the units it may be in, the one it is in, told the one chosen from `menu` (the screen's `ContextMenu`
+///| draws it). `converts`: a unit chosen, the number is written in it (`amount_unit_convert`: exact, then half up to
+///| its places); changed back before any edit, the number is the one it was (not converted twice); else the number
+///| is left as it is. `unit_label`: what a screen reader calls the
+///| capsule (it says the unit's name). `rules`: how many digits before the point and after it (a unit's own `places`
+///| said over them). `separator`: the
+///| place's decimal separator (`.` or `,`), how the point is shown. `placeholder`: shown while nothing is typed.
+///| `note`: a grey line under the number (Footnote). `disabled`: drawn at `press_off_alpha`, no press, no keyboard.
+///| `on_change`: the number (`amount_raw`, written with `.`) after each edit that is taken. `on_done`: the keyboard's
+///| action key (Android's Done; iOS's decimal pad has none, so a screen also gives a done control of its own, a sheet
+///| head's ✓ that lets `field` go). `keyboard`: what keyboard it asks for (`hostapi::ime_action_*`): the decimal one
+///| unless said (`ime_action_decimal`: iOS's decimal pad, Android's number keyboard with its point, a page's
+///| `inputmode=decimal`).
+#render_thread
+pub fn AmountField(
+  parent : view::View,
+  field~ : ui::Field,
+  title~ : () -> String,
+  units~ : Array[AmountUnit],
+  unit~ : () -> Int,
+  on_unit~ : (Int) -> Unit,
+  menu~ : MenuHost,
+  unit_label~ : String = "Unit",
+  rules~ : AmountRules = AmountRules::new(),
+  separator~ : String = ".",
+  placeholder~ : String = "0",
+  note? : () -> String,
+  disabled~ : () -> Bool = fn() { false },
+  on_change? : (String) -> Unit,
+  on_done? : () -> Unit,
+  converts~ : Bool = true,
+  keyboard~ : Int = hostapi::ime_action_decimal,
+) -> view::View {
+  let able = fn() { !disabled() }
+  // (the rules of the unit it is in: its own places where it says them)
+  let rules_now = fn() {
+    let i = signals::untracked(unit)
+    if i >= 0 && i < units.length() && units[i].places >= 0 {
+      AmountRules::new(whole=rules.whole, places=units[i].places)
+    } else {
+      rules
+    }
+  }
+  // (the number as first written and its unit, kept with the words and unit it was last shown as converted: while
+  // the field still shows those words in that unit and no edit was taken since, every change of unit converts from the
+  // first, never from a rounded one, and a change back to it shows it as it was; an edit taken (even one typing the
+  // same words back) or other words the app set make what it shows the first again. A refused edit keeps it.)
+  let origin : signals::Ref[Option[(Int, String, Int, String)]] = signals::ref_new(None)
+  let choose = fn(k : Int) {
+    let i = signals::untracked(unit)
+    if !converts || i < 0 || i >= units.length() || k < 0 || k >= units.length() || k == i {
+      on_unit(k)
+      return
+    }
+    let words = field.text()
+    let (from_unit, from_words) = match origin.v {
+      Some((u0, w0, shown_unit, shown)) if shown_unit == i && shown == words => (u0, w0)
+      _ => (i, words)
+    }
+    let next = if from_unit == k {
+      Some(from_words)
+    } else {
+      match amount_unit_convert(amount_raw(from_words), units[from_unit], units[k], rules) {
+        Some(raw) => Some(amount_shown(raw, separator))
+        None => None
+      }
+    }
+    match next {
+      // (past the domain: no unit it cannot be written in exactly; the number and its unit kept)
+      None => mobile_tokens::haptic_reject()
+      Some(w) => {
+        field.set(w, caret=w.length())
+        origin.v = Some((from_unit, from_words, k, w))
+        match on_change {
+          Some(tell) => tell(amount_raw(w))
+          None => ()
+        }
+        on_unit(k)
+      }
+    }
+  }
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.gap(view::Live::Is(mobile_tokens::amount_line_gap)).group_alpha(view::Live::By(fn() {
+      if disabled() { mobile_tokens::press_off_alpha } else { 1.0 }
+    }))
+    said_group(col, signals::untracked(title))
+    let _ = Label(col, text=title, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::Secondary, lines=Lines::Max(2))
+    let _ = col.box(fn(row : view::View) -> Unit {
+      let _ = row.row(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::amount_gap)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+      let _ = gives_way(row.by_room(fn(held : view::View, room : view::Room) -> Unit {
+        // (the style its words fit whole in at the room's width, and whether on one line, as they and the room and
+        // the size of words change: worked out once for each of those, every read of it after that the one kept)
+        let kept : signals::Ref[Option[(String, Double, Double, mobile_tokens::TextStyle, Bool)]] = signals::ref_new(None)
+        let look = fn() {
+          let typed = field.text()
+          let w = if typed == "" { placeholder } else { typed }
+          let width = room.width()
+          let scale = mobile_tokens::type_scale()
+          match kept.v {
+            Some((kw, kwidth, kscale, s, one)) if kw == w && kwidth == width && kscale == scale => (s, one)
+            _ => {
+              let (s, one) = amount_fit(w, width)
+              kept.v = Some((w, width, scale, s, one))
+              (s, one)
+            }
+          }
+        }
+        let f = ui::field(
+          held,
+          field,
+          placeholder~,
+          min_lines=1,
+          max_lines=mobile_tokens::amount_lines_most,
+          max_lines_by=fn() { if look().1 { 1 } else { mobile_tokens::amount_lines_most } },
+          size_by=fn() { field_type_size(look().0) },
+          line_by=fn() { field_type_line(look().0) },
+          enter_sends=true,
+          ime_action=keyboard,
+          submitted=fn(_w : String) {
+            match on_done {
+              Some(go) => go()
+              None => field.let_go()
+            }
+          },
+          edit=fn(e : ui::FieldEdit) {
+            if e.now == e.was {
+              return
+            }
+            let (words, from, to) = amount_edit(e.was, e.was_selection.0, e.was_selection.1, e.now, e.selection.1, rules_now(), separator)
+            if words != e.now {
+              field.set(words, caret=to)
+              if from != to {
+                field.pick(from, to)
+              }
+            }
+            if words != e.was {
+              // (an edit taken: what it shows is its own number now, the one a change of unit came from let go)
+              origin.v = None
+              match on_change {
+                Some(tell) => tell(amount_raw(words))
+                None => ()
+              }
+            }
+          },
+          label_by=title,
+          colors_by=fn() {
+            let th = mobile_tokens::theme(held)
+            (ink_of(th, Ink::Primary), ink_of(th, Ink::Tertiary), ink_of(th, Ink::Accent))
+          },
+        )
+        let _ = f.presses(view::Live::By(able)).focusable(view::Live::By(able))
+      }))
+      amount_field_unit(row, units, unit, choose, menu, unit_label, disabled)
+    })
+    match note {
+      Some(n) => { let _ = Footnote(col, text=n) }
+      None => ()
+    }
+    // (disabled while it has the keyboard: the keyboard goes)
+    col.reacts(disabled, fn(off : Bool) -> Unit {
+      if off && signals::untracked(fn() { field.focused() }) {
+        field.let_go()
+      }
+    }, at_start=false)
+  })
+}
