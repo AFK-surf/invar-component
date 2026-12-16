@@ -287,10 +287,12 @@ pub fn Sheet(
       }
       let rest_at : signals::Ref[Int] = ui::ref_new(index_of(host.detent.v))
       let out_of_sight = fn() { room.v.0 + sheet_inset }
-      // (two ways: where its top is drawn, and how tall it is laid out. Between its detents they go on one spring, its
-      // foot kept; on its way out of sight its height stays as it is, so it never stops dead there)
+      // (two ways: where its top is drawn, and how tall it is drawn (`size`); `laid_h` is the card's laid-out height,
+      // expanded to `highest` on drag start / peak on spring and settled back to the resting detent once `size` lands,
+      // so drag and spring frames never re-layout while `Scroll::goes/most/reach` stays exact at rest)
       let pos = motion::NodeWay::new(out_of_sight())
       let size = motion::NodeWay::new(height_at(tops()[rest_at.v]))
+      let laid_h = signals::signal(height_at(tops()[rest_at.v]))
       let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
       // (on its way out, the moment it is out of sight, when it is let go: its move over then; else none)
       let gone : signals::Signal[Option[Double]] = signals::signal(None)
@@ -329,10 +331,27 @@ pub fn Sheet(
         cancel_close()
         rest_at.v = i
         let top = tops()[i]
+        let dest_h = height_at(top)
+        let cur_h = size.value_at(s.cause_at())
+        let peak_h = if dest_h > cur_h { dest_h } else { cur_h }
+        if peak_h > signals::untracked(fn() { laid_h.get() }) {
+          laid_h.set(peak_h)
+        }
         // (ways in points, a point a unit; the scrim turns by far less than a level a point)
         mobile_tokens::go_way(pos, s, top, spec, reach=1.0, tint=0.0, velocity?=speed)
-        mobile_tokens::go_way(size, s, height_at(top), spec, reach=1.0, tint=0.0, velocity?=grows)
+        mobile_tokens::go_way(size, s, dest_h, spec, reach=1.0, tint=0.0, velocity?=grows)
+        if !holding.v && !size.goes_at(s.cause_at()) && signals::untracked(fn() { laid_h.get() }) != dest_h {
+          laid_h.set(dest_h)
+        }
       }
+      s.reacts(fn() { size.goes(s) }, at_start=false, fn(going : Bool) {
+        if !going && !holding.v {
+          let target = signals::untracked(fn() { size.target() })
+          if signals::untracked(fn() { laid_h.get() }) != target {
+            laid_h.set(target)
+          }
+        }
+      })
       host.steer.v = Some(fn(to : Option[Detent]) {
         match to {
           Some(d) => go_to(index_of(d), sheet_present, None, None)
@@ -363,8 +382,10 @@ pub fn Sheet(
         if !signals::untracked(up) {
           pos.put(out_of_sight())
         } else if pending.v is None {
+          let h = height_at(tops()[rest_at.v])
           pos.put(tops()[rest_at.v])
-          size.put(height_at(tops()[rest_at.v]))
+          size.put(h)
+          laid_h.set(h)
         }
       })
       // (built ahead, kept while closed: drawn and read out only while it is up; up from out of sight as it opens)
@@ -379,7 +400,10 @@ pub fn Sheet(
           rest_at.v = index_of(host.detent.v)
           go_to(rest_at.v, sheet_present, None, None)
         } else {
+          let rest_h = height_at(tops()[rest_at.v])
           pos.put(out_of_sight())
+          size.put(rest_h)
+          laid_h.set(rest_h)
         }
       })
       if signals::untracked(up) {
@@ -391,6 +415,12 @@ pub fn Sheet(
       let pull = sheet_pull(pos, size, highest, fn() { room.v.0 }, fn() { height_at(lowest()) }, fn() {
         holding.v = true
         cancel_close()
+      }, fn(h : Double) {
+        let cur = signals::untracked(fn() { laid_h.get() })
+        let want = height_at(highest())
+        if h > cur && want > cur {
+          laid_h.set(want)
+        }
       }, fn(top : Double, speed : Double) {
         holding.v = false
         fitted.v = fit_told.v
@@ -415,12 +445,23 @@ pub fn Sheet(
         if wh > low { (wh - pos.value_at(t)) / (wh - low) } else { 1.0 }
       })
       let _ = s.box(fn(card : view::View) -> Unit {
-        // (the sheet's surface: `38pt` round at its head, `47pt` at its foot, a rim in dark)
-        let _ = surface(card, SurfaceKind::Sheet)
+        // (the sheet's surface: `38pt` round at its head, `47pt` at its foot, a rim in dark; drawn at `size`'s height
+        // while laid out at `laid_h` so drag and spring frames stay on the compositor)
+        let _ = surface(card, SurfaceKind::Sheet, drawn_by=fn() {
+          let dh = size.shown(card) - laid_h.get()
+          if dh != 0.0 {
+            view::GroundShape::{ ..view::ground_as_laid, dh }
+          } else {
+            view::ground_as_laid
+          }
+        })
         let _ = card
         .over(view::Live::Is(true), edges=(Some(sheet_inset), None, Some(sheet_inset), Some(sheet_inset)))
-        .height(view::Live::By(fn() { Some(size.shown(card)) }))
+        .height(view::Live::By(fn() { Some(laid_h.get()) }))
         .clip()
+        .takes(fn(w : Double, _h : Double, t : Double) -> Array[(Double, Double, Double, Double)] {
+          [(0.0, 0.0, w, signals::untracked(fn() { size.value_at(t) }))]
+        })
         .says(view::Live::Is(Some(view::said(view::Role::Dialog, label="Sheet"))))
         // (laid out from its foot as tall as `size` has it, drawn with its top where `pos` has it; on its way out its move
         // is over the moment it is out of sight, as it is let go, so nothing wakes the host after it for the spring's
@@ -447,6 +488,12 @@ pub fn Sheet(
         let body_scroll = view::Scroll::new()
         let _ = card.box(fn(b : view::View) -> Unit {
           let _ = gives_way(b)
+          if actions is Some(_) {
+            let _ = b.clips(view::Live::Is(true)).clips_past(view::Live::By(fn() {
+              let d = size.shown(b) - laid_h.get()
+              if d < 0.0 { d } else { 0.0 }
+            }))
+          }
           let _ = ui::scroll_box(b, scroll=body_scroll, fn(list : view::View) -> Unit {
             let _ = list.box(fn(pane : view::View) -> Unit {
               // (flush with the card's sides: what it holds stands itself in, a grey group `group_x` as on a page, and
@@ -504,6 +551,12 @@ pub fn Sheet(
               if fit is Some(_) {
                 let _ = ft.on_layout(fn(_x, _y, _w, h) { sheet_told(foot_h, h) })
               }
+              let _ = mobile_tokens::moved_by_way(ft, size, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+                (0.0, size.value_at(t) - signals::untracked(fn() { laid_h.get() }))
+              }, until=fn() {
+                let _ = laid_h.get()
+                None
+              })
               f(ft)
             })
           }
@@ -539,88 +592,65 @@ fn sheet_build_ahead(layer : view::View, kept : signals::Signal[Bool], held : Op
   })
 }
 
-///| Built in the quiet: `kept` set once the window has drawn no frame of anything else for `sheet_ahead_quiet`, and
-///| `held` (what its body holds) `sheet_ahead_step` after that if it is quiet still, so neither is built in a frame a
-///| motion, a finger or a key drew. The frames are watched as they are drawn (`ui::on_frame_stats`, nothing asked of
-///| the host by it); a frame drawn meanwhile puts the build off to `sheet_ahead_quiet` after it. Each moment it asks
-///| to be woken at is one frame: at rest none more than the build's two, after a motion at most one more, where the
-///| motion ended before the moment asked during it. Opened before then, it is built as it opens and kept from the first
-///| of those moments on.
+///| Built in the quiet via `ui::when_idle` (8ms budget): stage 1 sets `kept` (scrim, card, head) and yields (`false`) so
+///| stage 2 sets `held` (body `content`) on the next idle turn (`true`). Never runs while anything moves, input is down,
+///| or a frame is owed. Opening the sheet (`up`) or unmounting `layer` cancels the idle task immediately; opening at any
+///| stage sets `kept` and `held` so the sheet builds as it opens and stays kept.
 fn sheet_build_quiet(layer : view::View, kept : signals::Signal[Bool], held : signals::Signal[Bool], up : () -> Bool) -> Unit {
-  // (the moment of the last frame drawn for anything else; whether the frame being drawn is one it woke itself; the
-  // frame watch)
-  let last = ui::ref_new(layer.cause_at())
-  let woken = ui::ref_new(false)
-  let hook : signals::Ref[Option[Int]] = ui::ref_new(None)
-  let unwatch = fn() {
-    match hook.v {
-      Some(id) => {
-        hook.v = None
-        ui::remove_frame_stats(id)
+  if signals::untracked(up) {
+    if !signals::untracked(fn() { kept.get() }) {
+      kept.set(true)
+    }
+    if !signals::untracked(fn() { held.get() }) {
+      held.set(true)
+    }
+    return
+  }
+  let task : signals::Ref[Option[ui::IdleTask]] = ui::ref_new(None)
+  let cancel = fn() {
+    match task.v {
+      Some(t) => {
+        task.v = None
+        t.cancel()
       }
       None => ()
     }
   }
-  hook.v = Some(
-    ui::on_frame_stats(fn(_f : ui::FrameStats) {
-      let at = layer.cause_at()
-      if woken.v {
-        woken.v = false
-      } else if at > last.v {
-        last.v = at
+  let _ = layer.owns(cancel)
+  layer.reacts(up, at_start=false, fn(on : Bool) {
+    if on {
+      cancel()
+      if !signals::untracked(fn() { kept.get() }) {
+        kept.set(true)
       }
-    }),
-  )
-  let _ = layer.owns(unwatch)
-  let step : signals::Ref[Option[(Double) -> Unit]] = ui::ref_new(None)
-  // (the moment its frame was built)
-  let built = ui::ref_new(-1.0)
-  // (woken at `at`: its frame built where the window has been quiet long enough, then its body where nothing else has
-  // been drawn since; else put off to the quiet after the last frame drawn)
-  step.v = Some(fn(at : Double) {
-    let _ = layer.at_moment(at, fn() {
-      let now = layer.cause_at()
-      woken.v = true
-      let quiet_since = last.v
-      if signals::untracked(fn() { held.get() }) || signals::untracked(up) {
-        // (opened before it was built: built as it opened, kept from then on)
+      if !signals::untracked(fn() { held.get() }) {
+        held.set(true)
+      }
+    }
+  })
+  task.v = Some(
+    ui::when_idle(budget=8.0, fn(_d : ui::IdleDeadline) -> Bool {
+      if signals::untracked(up) {
         if !signals::untracked(fn() { kept.get() }) {
           kept.set(true)
         }
         if !signals::untracked(fn() { held.get() }) {
           held.set(true)
         }
-        unwatch()
-      } else if signals::untracked(fn() { kept.get() }) {
-        // (its body: a frame drawn since its frame was built puts it off to the quiet again)
-        if quiet_since <= built.v + 0.5 || now >= quiet_since + mobile_tokens::sheet_ahead_quiet - 0.5 {
-          held.set(true)
-          unwatch()
-        } else {
-          match step.v {
-            Some(f) => f(quiet_since + mobile_tokens::sheet_ahead_quiet)
-            None => ()
-          }
-        }
-      } else if now >= quiet_since + mobile_tokens::sheet_ahead_quiet - 0.5 {
-        kept.set(true)
-        built.v = now
-        match step.v {
-          Some(f) => f(now + mobile_tokens::sheet_ahead_step)
-          None => ()
-        }
-      } else {
-        match step.v {
-          Some(f) => f(quiet_since + mobile_tokens::sheet_ahead_quiet)
-          None => ()
-        }
+        task.v = None
+        return true
       }
-    })
-  })
-  match step.v {
-    Some(f) => f(last.v + mobile_tokens::sheet_ahead_quiet)
-    None => ()
-  }
+      if !signals::untracked(fn() { kept.get() }) {
+        kept.set(true)
+        return false
+      }
+      if !signals::untracked(fn() { held.get() }) {
+        held.set(true)
+      }
+      task.v = None
+      true
+    }),
+  )
 }
 
 ///| A finger moving the sheet: taken from where it is drawn that moment (one caught mid-spring included), its top then
@@ -634,6 +664,7 @@ fn sheet_pull(
   wh : () -> Double,
   least : () -> Double,
   take : () -> Unit,
+  grow : (Double) -> Unit,
   settle : (Double, Double) -> Unit,
 ) -> (view::Drag) -> Unit {
   let from_y : signals::Ref[Double] = ui::ref_new(0.0)
@@ -644,8 +675,10 @@ fn sheet_pull(
   let hold = fn(top : Double) {
     let h = from_h.v + from_top.v - top
     let low = least()
+    let target_h = if h > low { h } else { low }
+    grow(target_h)
     pos.put(top)
-    size.put(if h > low { h } else { low })
+    size.put(target_h)
   }
   fn(d : view::Drag) -> Unit {
     match d.kind {

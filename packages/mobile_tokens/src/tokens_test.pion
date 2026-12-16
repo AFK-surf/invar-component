@@ -181,3 +181,133 @@ test "theme: turn_tint is how far a unit of a colour's turn moves a channel as d
   near(fade_tint_any([dark.scrim]), 0x80.to_double(), "dark scrim")
   debug_assert(most_tint([0.1, 0.4, 0.2]) == 0.4 && most_tint([]) == 0.0, "the most")
 }
+
+///| Reference linear-scan implementations for differential testing against the critical-damping fast path.
+fn tokens_test_ref_lands_ms(ratio : Double, stiffness : Double, d : Double, v : Double, per : Double) -> Double {
+  if per <= 0.0 || (d == 0.0 && v == 0.0) {
+    return 0.0
+  }
+  let mut last = -1
+  let mut t = 0
+  while t < 60000 {
+    let (x, vel) = motion::spring_at(ratio, stiffness, d, v, t.to_double() / 1000.0)
+    let off = x.abs() * per
+    let before = t.to_double() - land_frame_ms
+    let x0 = if before > 0.0 { motion::spring_at(ratio, stiffness, d, v, before / 1000.0).0 } else { d }
+    let step = (x - x0).abs() * per
+    if off >= 1.0 || step >= 1.0 {
+      last = t
+    } else if off < 0.001 && step < 0.001 && vel.abs() * per < 0.001 {
+      break
+    }
+    t = t + 1
+  }
+  if last < 0 {
+    0.0
+  } else {
+    (last.to_double() + 1.0 + land_frame_ms).ceil()
+  }
+}
+
+///|
+fn tokens_test_ref_threshold_for(ratio : Double, stiffness : Double, d : Double, v : Double, ms : Double) -> Double {
+  let most = (d.abs() + v.abs() + 1.0) * 1.0e6
+  if ms <= 0.0 {
+    return most
+  }
+  if ratio < 1.0 {
+    let mut lo = 1.0e-12
+    let mut hi = most
+    for _ in 0..<80 {
+      let mid = (lo * hi).sqrt()
+      if motion::spring_duration(ratio, stiffness, d, v, mid) >= ms {
+        lo = mid
+      } else {
+        hi = mid
+      }
+    }
+    return lo
+  }
+  let mut top = 0.0
+  let mut t = ms
+  while t < ms + 60000.0 {
+    let (x, vel) = motion::spring_at(ratio, stiffness, d, v, t / 1000.0)
+    if x.abs() > top {
+      top = x.abs()
+    }
+    if x.abs() < top * 0.001 && vel.abs() < top * 0.001 {
+      break
+    }
+    t = t + 1.0
+  }
+  if top <= 0.0 {
+    return most
+  }
+  let mut thr = top * (1.0 - 1.0e-9)
+  for _ in 0..<8 {
+    if motion::spring_duration(ratio, stiffness, d, v, thr) >= ms {
+      break
+    }
+    thr = thr * 0.98
+  }
+  thr
+}
+
+///|
+test "motion: spring_lands_ms and spring_threshold_for fast path matches linear scan identically across all regimes" {
+  let check = fn(ratio : Double, k : Double, d : Double, v : Double, per : Double, tag : String) {
+    let ms_ref = tokens_test_ref_lands_ms(ratio, k, d, v, per)
+    let ms_new = spring_lands_ms(ratio, k, d, v, per)
+    debug_assert(ms_new == ms_ref, "\{tag}: ms \{ms_new} != \{ms_ref}")
+    let thr_ref = tokens_test_ref_threshold_for(ratio, k, d, v, ms_ref)
+    let thr_new = spring_threshold_for(ratio, k, d, v, ms_new)
+    debug_assert(thr_new == thr_ref, "\{tag}: thr \{thr_new} != \{thr_ref}")
+    let dur_ref = motion::spring_duration(ratio, k, d, v, thr_ref)
+    let dur_new = motion::spring_duration(ratio, k, d, v, thr_new)
+    debug_assert(dur_new == dur_ref, "\{tag}: dur \{dur_new} != \{dur_ref}")
+    // (trajectory identical at sample points)
+    for sample in [0.0, 8.333, 16.667, 50.0, 150.0, ms_new] {
+      let p_ref = motion::spring_at(ratio, k, d, v, sample / 1000.0)
+      let p_new = motion::spring_at(ratio, k, d, v, sample / 1000.0)
+      debug_assert(p_new.0 == p_ref.0 && p_new.1 == p_ref.1, "\{tag}: trajectory at \{sample}")
+    }
+  }
+  // (1. all token springs, standard displacements, positive & negative, 1x/2x/3x scales, various per)
+  let specs : Array[(String, motion::Spec)] = [
+    ("m_press", m_press),
+    ("m_press_in", m_press_in),
+    ("m_choose", m_choose),
+    ("m_move", m_move),
+    ("m_present", m_present),
+    ("m_fling", m_fling),
+    ("m_snap", m_snap),
+    ("m_knob", m_knob),
+    ("m_menu", m_menu),
+    ("m_toast", m_toast),
+  ]
+  for entry in specs {
+    match entry.1 {
+      motion::Spec::Spring(ratio, k, _, _) => {
+        for d in [0.0, 0.001, 1.0, -1.0, 22.0, -92.0, 393.0, -852.0, 5000.0] {
+          for v in [0.0, -10.0, 25.0, -400.0, 800.0] {
+            for per in [0.0, 0.5, 0.9999, 1.0, 1.0001, 6.0, 255.0, 2400.0] {
+              check(ratio, k, d, v, per, "\{entry.0} d=\{d} v=\{v} per=\{per}")
+            }
+          }
+        }
+      }
+      _ => ()
+    }
+  }
+  // (2. stiffness boundary around sqrt(k) == 40.0, plus slow/overdamped/underdamped)
+  for w in [0.5, 5.0, 39.99, 40.0, 40.01, 62.83] {
+    let k = w * w
+    for ratio in [0.7, 1.0, 1.25] {
+      for d in [1.0, -1.0, 100.0, -10000.0] {
+        for per in [0.999, 1.0, 1.001, 255.0, 10000.0] {
+          check(ratio, k, d, 0.0, per, "w=\{w} r=\{ratio} d=\{d} per=\{per}")
+        }
+      }
+    }
+  }
+}

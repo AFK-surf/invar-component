@@ -840,3 +840,190 @@ test "composer: Dynamic Type draws the words, placeholder, caret and selection a
   }
   t.dispose()
 }
+
+///|
+test "composer: attachments opening and closing animate on the compositor (laid=0), including simultaneously with words" {
+  let field = ui::Field::new()
+  let files : signals::Signal[Array[Attachment]] = signals::signal([])
+  let t = composer_test_tree(field, attachments=files)
+  composer_test_settle(t)
+  let foot = { let c = composer_test_card(t); c.y + c.h }
+  // (open attachments alone: composited, laid=0 on animation frames)
+  let laid_open = mobile_audit::assert_motion_composited(t, during=fn() { files.set(composer_test_files(2)) }, frames=60, label="attachments open")
+  debug_assert(laid_open.length() >= 8, "open drawn on host frames: \{laid_open.length()}")
+  composer_test_settle(t)
+  composer_test_near(composer_test_h(t), 140.0, "open height")
+  // (close attachments alone: composited, laid=0 on animation frames)
+  let laid_close = mobile_audit::assert_motion_composited(t, during=fn() { files.set([]) }, frames=60, label="attachments close")
+  debug_assert(laid_close.length() >= 8, "close drawn on host frames: \{laid_close.length()}")
+  composer_test_settle(t)
+  composer_test_near(composer_test_h(t), 48.0, "closed height")
+  // (both words and attachments growing simultaneously)
+  let laid_both_up = mobile_audit::assert_motion_composited(
+    t,
+    during=fn() {
+      field.set("First line\nsecond line")
+      files.set(composer_test_files(2))
+    },
+    frames=60,
+    label="both grow",
+  )
+  debug_assert(laid_both_up.length() >= 8, "both grow drawn: \{laid_both_up.length()}")
+  composer_test_settle(t)
+  composer_test_near(composer_test_h(t), 162.0, "two lines + attachments")
+  composer_test_near(composer_test_card(t).y + composer_test_card(t).h, foot, "foot stays after both grow")
+  // (mid-way check when both grow together: thumbs stay inside drawn card and above words)
+  field.set("")
+  files.set([])
+  composer_test_settle(t)
+  field.set("First line\nsecond line")
+  files.set(composer_test_files(1))
+  let _ = t.frames(4, ms=16.0)
+  let c_mid = composer_test_card(t)
+  let top_mid = match ui::view_tree() {
+    Some(tree) => c_mid.y + tree.ground_drawn_of(c_mid.id).dy
+    None => c_mid.y
+  }
+  let h_mid = composer_test_h(t)
+  debug_assert(h_mid > 50.0 && h_mid < 160.0, "mid way both grow: \{h_mid}")
+  composer_test_near(c_mid.y + c_mid.h, foot, "foot stays mid way")
+  let thumb_mid = match composer_test_thumb_of(t, 0x8AA9C1FFL) {
+    Some(d) => d
+    None => abort("one thumb mid way")
+  }
+  composer_test_near(thumb_mid.y + thumb_mid.h / 2.0 - top_mid, 12.0 + 36.0, "thumb centred 48 under drawn top mid way")
+  composer_test_settle(t)
+  // (both words shrinking and attachments closing simultaneously)
+  let laid_both_down = mobile_audit::assert_motion_composited(
+    t,
+    during=fn() {
+      field.set("")
+      files.set([])
+    },
+    frames=60,
+    label="both shrink",
+  )
+  debug_assert(laid_both_down.length() >= 8, "both shrink drawn: \{laid_both_down.length()}")
+  composer_test_settle(t)
+  composer_test_near(composer_test_h(t), 48.0, "back to 48")
+  mobile_audit::assert_idle_quiet(t, label="after simultaneous")
+  t.dispose()
+}
+
+///|
+test "composer: restoring an attachment mid-close turns smoothly from drawn height on the compositor" {
+  let field = ui::Field::new()
+  let files = signals::signal(composer_test_files(1))
+  let t = composer_test_tree(field, attachments=files)
+  composer_test_settle(t)
+  composer_test_near(composer_test_h(t), 140.0, "open")
+  files.set([])
+  let _ = t.frames(5, ms=16.0)
+  let mid = composer_test_h(t)
+  debug_assert(mid > 55.0 && mid < 135.0, "mid-close: \{mid}")
+  // (restore mid-close: no jump, composited)
+  let laid = mobile_audit::assert_motion_composited(t, during=fn() { files.set(composer_test_files(1)) }, frames=60, label="restore mid-close")
+  debug_assert(laid.length() >= 6, "restore drawn: \{laid.length()}")
+  composer_test_settle(t)
+  composer_test_near(composer_test_h(t), 140.0, "back to 140")
+  debug_assert(composer_test_thumbs(t).length() == 1, "thumb restored")
+  // (verify no single-frame jump on turn)
+  files.set([])
+  let _ = t.frames(5, ms=16.0)
+  let mid2 = composer_test_h(t)
+  files.set(composer_test_files(1))
+  let _ = t.frame(ms=16.0)
+  let turned = composer_test_h(t)
+  debug_assert((turned - mid2).abs() < 15.0, "turned without jump: \{mid2} → \{turned}")
+  composer_test_settle(t)
+  mobile_audit::assert_idle_quiet(t, label="after restore")
+  t.dispose()
+}
+
+///|
+test "composer: mid-height tap hits page above drawn card and badge inside it; after attachments vanish empty space passes taps through; page scrolls vertically" {
+  let field = ui::Field::new()
+  let files : signals::Signal[Array[Attachment]] = signals::signal([])
+  let behind_taps = signals::ref_new(0)
+  let removed : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      // (a vertically scrollable page behind the composer, with a target positioned in the band where attachments stand)
+      let _ = ui::scroll_box(p, fn(col : view::View) -> Unit {
+        let _ = col.padding(view::Live::Is((16.0, 59.0, 16.0, 120.0))).gap(view::Live::Is(8.0))
+        for i = 0; i < 20; i = i + 1 {
+          let idx = i
+          let _ = Pressable(col, label=fn() { "Row \{idx}" }, on_press=fn() { behind_taps.v = behind_taps.v + 1 }, children=fn(b : view::View) -> Unit {
+            let _ = b.fills_across(view::Live::Is(true)).height(view::Live::Is(Some(60.0))).center()
+            let _ = Label(b, text=fn() { "Row \{idx}" })
+          })
+        }
+      })
+      let on_remove = fn(id : String) {
+        removed.v.push(id)
+        let left : Array[Attachment] = []
+        for a in files.untracked() {
+          if a.id != id {
+            left.push(a)
+          }
+        }
+        files.set(left)
+      }
+      let _ = Composer(p, field=field, attachments=fn() { files.get() }, on_remove=on_remove, on_add=fn() { }, on_send=fn(_) { }, on_voice=fn() { })
+    })
+  }, w=393.0, h=852.0, platform=1, dark=false)
+  composer_test_settle(t)
+  // (open attachments, then start closing: mid-way, the band above the drawn card top passes taps through to the page)
+  files.set(composer_test_files(1))
+  composer_test_settle(t)
+  let c_open = composer_test_card(t)
+  let open_top = c_open.y
+  let foot = c_open.y + c_open.h
+  files.set([])
+  let _ = t.frames(7, ms=16.0)
+  let h_mid = composer_test_h(t)
+  let drawn_top = foot - h_mid
+  debug_assert(drawn_top > open_top + 25.0 && drawn_top < foot - 55.0, "mid-close drawn_top: \{drawn_top} (open_top=\{open_top}, foot=\{foot})")
+  // (tap in the empty space above the drawn card top, inside the laid-out attachment band: must hit the page behind)
+  let taps_before = behind_taps.v
+  let probe_y = open_top + 10.0
+  t.tap(200.0, probe_y)
+  debug_assert(behind_taps.v == taps_before + 1, "mid-height tap above drawn top hit page behind: \{behind_taps.v}")
+  // (once attachments finish closing, tapping where the attachment band stood passes through to the page behind)
+  composer_test_settle(t)
+  composer_test_near(composer_test_h(t), 48.0, "closed to 48")
+  let taps_after_close = behind_taps.v
+  t.tap(200.0, open_top + 30.0)
+  debug_assert(behind_taps.v == taps_after_close + 1, "tap in vanished attachment space passed through: \{behind_taps.v}")
+  // (vertical page scrolling works while attachments are open, mid-close, and after vanishing)
+  let row0_y0 = t.all(view::Role::Button, label="Row 0")[0].rect.1
+  t.drag(200.0, 500.0, 200.0, 250.0, steps=10)
+  composer_test_settle(t)
+  let row0_y1 = t.all(view::Role::Button, label="Row 0")[0].rect.1
+  debug_assert(row0_y1 < row0_y0 - 80.0, "page scrolled up: \{row0_y0} → \{row0_y1}")
+  // (scroll back down)
+  t.drag(200.0, 250.0, 200.0, 500.0, steps=10)
+  composer_test_settle(t)
+  let row0_y2 = t.all(view::Role::Button, label="Row 0")[0].rect.1
+  debug_assert(row0_y2 > row0_y1 + 80.0, "page scrolled back down: \{row0_y1} → \{row0_y2}")
+  // (mid-opening: tap above drawn top passes through; tap the remove badge at its drawn position hits badge)
+  files.set(composer_test_files(1))
+  let _ = t.frames(3, ms=16.0)
+  let h_open_mid = composer_test_h(t)
+  let open_drawn_top = foot - h_open_mid
+  debug_assert(open_drawn_top > open_top + 15.0 && open_drawn_top < foot - 50.0, "mid-open drawn_top: \{open_drawn_top}")
+  let taps_before_open = behind_taps.v
+  t.tap(200.0, open_top + 8.0)
+  debug_assert(behind_taps.v == taps_before_open + 1, "mid-open tap above drawn top passed through: \{behind_taps.v}")
+  let _ = t.frames(3, ms=16.0)
+  let removed_before = removed.v.length()
+  t.click(view::Role::Button, label="Remove Photo 1")
+  debug_assert(removed.v.length() == removed_before + 1, "badge tapped mid-open")
+  let _ = t.frames(120, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="page scroll and pass-through")
+  t.dispose()
+}
