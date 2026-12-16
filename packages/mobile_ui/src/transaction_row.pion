@@ -1,0 +1,417 @@
+///| Transaction / ledger rows (organism: `TransactionRow`, `TransactionGroup`, `TxPrivacyToggle`, `TxKind`, `TxState`,
+///| `TxLead`, `TxWords`): a two-column activity row on the canvas built from existing atoms (`Avatar`, `Label`,
+///| `Footnote`, `Pressable`, `SeparatedGroup`, `IconButton`).
+///|
+///| Left column: `Avatar` M (`40pt`, optional corner `Badge`), wrapping title (`Callout 600`), optional secondary
+///| subtitle / status (`Footnote` in `ink2`). Right column: tabular primary amount (`Callout 600`, `Ink::Positive` for
+///| `Income`, `Ink::Primary` for `Expense`/`Transfer`) and optional secondary amount or conversion note (`Footnote` in
+///| `ink2`).
+///|
+///| - **Canceled (`TxState::Canceled`)**: dims the avatar (`tx_canceled_alpha`), switches title and amount to theme
+///|   `ink2`, and draws a theme-colored strike line across the primary amount (zero hardcoded colors).
+///| - **Privacy mask (`masked`)**: replaces rendered amounts with `words.mask` and hides `sub_amount` so neither the
+///|   rendered text nor the accessibility tree leaks real figures (`tx_row_said` announces `words.hidden_said`).
+///| - **Narrow / Dynamic Type adaptation**: uses `by_room` to stack the amount block cleanly below the left words when
+///|   a narrow viewport (e.g. `320pt` at `1.3×`) cannot fit a long amount beside the minimum title column width.
+
+import "mobile_tokens"
+import "ui"
+import "view"
+
+///| Direction of a transaction row: normal outgoing expense, incoming credit (positive accent), or internal transfer.
+#derive(Eq)
+pub enum TxKind {
+  TxExpense
+  TxIncome
+  TxTransfer
+}
+
+///| Lifecycle state of a transaction row: settled (`TxPosted`), in flight (`TxPending`), or voided (`TxCanceled`).
+#derive(Eq)
+pub enum TxState {
+  TxPosted
+  TxPending
+  TxCanceled
+}
+
+///| Leading visual of a transaction row, rendered via the `Avatar` M (`40pt`) atom.
+pub struct TxLead {
+  pub content : () -> AvatarContent
+  pub tint : AvatarTint
+  pub badge : () -> BadgeKind
+}
+
+///| A glyph lead inside a circular `Avatar` M (neutral pill ground by default).
+pub fn TxLead::glyph(
+  name : String,
+  tint~ : AvatarTint = AvatarTint::Neutral,
+  badge~ : () -> BadgeKind = fn() { BadgeKind::NoBadge },
+) -> TxLead {
+  TxLead::{ content: fn() { AvatarContent::Glyph(name) }, tint, badge }
+}
+
+///| An initials lead inside a circular `Avatar` M (hashed hue tint by default).
+pub fn TxLead::initials(
+  text : String,
+  tint? : AvatarTint,
+  badge~ : () -> BadgeKind = fn() { BadgeKind::NoBadge },
+) -> TxLead {
+  let t = match tint {
+    Some(x) => x
+    None => avatar_tint_of(text)
+  }
+  TxLead::{ content: fn() { AvatarContent::Initials(text) }, tint: t, badge }
+}
+
+///| An image lead inside a circular `Avatar` M.
+pub fn TxLead::image(
+  src : String,
+  tint~ : AvatarTint = AvatarTint::Neutral,
+  badge~ : () -> BadgeKind = fn() { BadgeKind::NoBadge },
+) -> TxLead {
+  TxLead::{ content: fn() { AvatarContent::Image(src) }, tint, badge }
+}
+
+///| A reactive lead built from dynamic `AvatarContent`.
+pub fn TxLead::of(
+  content~ : () -> AvatarContent,
+  tint~ : AvatarTint = AvatarTint::Neutral,
+  badge~ : () -> BadgeKind = fn() { BadgeKind::NoBadge },
+) -> TxLead {
+  TxLead::{ content, tint, badge }
+}
+
+///| Localized mask glyph and screen-reader words for `TransactionRow`.
+pub struct TxWords {
+  pub mask : String
+  pub hidden_said : String
+  pub canceled_said : String
+  pub pending_said : String
+  pub income_said : String
+}
+
+///| English words for `TransactionRow`.
+pub fn tx_words_en() -> TxWords {
+  TxWords::{
+    mask: "••••",
+    hidden_said: "Amount hidden",
+    canceled_said: "Canceled",
+    pending_said: "Pending",
+    income_said: "Incoming",
+  }
+}
+
+///| Chinese words for `TransactionRow`.
+pub fn tx_words_zh() -> TxWords {
+  TxWords::{
+    mask: "••••",
+    hidden_said: "金额已隐藏",
+    canceled_said: "已取消",
+    pending_said: "处理中",
+    income_said: "入账",
+  }
+}
+
+///| Screen-reader summary for a transaction row. When `masked` is true, neither `amount` nor `sub_amount` is included;
+///| `words.hidden_said` is announced instead so screen readers never leak sensitive figures.
+pub fn tx_row_said(
+  title : String,
+  subtitle : String,
+  amount : String,
+  sub_amount : String,
+  kind : TxKind,
+  state : TxState,
+  masked : Bool,
+  words : TxWords,
+) -> String {
+  let parts : Array[String] = []
+  if title != "" {
+    parts.push(title)
+  }
+  if kind == TxKind::TxIncome && words.income_said != "" {
+    parts.push(words.income_said)
+  }
+  match state {
+    TxCanceled => if words.canceled_said != "" && !subtitle.contains(words.canceled_said) { parts.push(words.canceled_said) }
+    TxPending => if words.pending_said != "" && !subtitle.contains(words.pending_said) { parts.push(words.pending_said) }
+    TxPosted => ()
+  }
+  if subtitle != "" {
+    parts.push(subtitle)
+  }
+  if masked {
+    if words.hidden_said != "" {
+      parts.push(words.hidden_said)
+    }
+  } else {
+    if amount != "" {
+      parts.push(amount)
+    }
+    if sub_amount != "" {
+      parts.push(sub_amount)
+    }
+  }
+  let mut out = ""
+  for i, p in parts {
+    if i > 0 {
+      out = out + ", "
+    }
+    out = out + p
+  }
+  out
+}
+
+///| Ink for the primary amount given `kind`, `state` and `masked` (always a theme token, never hardcoded).
+fn tx_row_amount_ink(kind : TxKind, state : TxState, masked : Bool) -> Ink {
+  if state == TxState::TxCanceled || masked {
+    Ink::Secondary
+  } else if kind == TxKind::TxIncome {
+    Ink::Positive
+  } else {
+    Ink::Primary
+  }
+}
+
+///| Whether the secondary amount / rate line is visible (non-empty and not masked). Short-circuits on `masked()`.
+fn tx_row_has_sub(sub_amount : Option[() -> String], masked : () -> Bool) -> Bool {
+  if masked() {
+    return false
+  }
+  match sub_amount {
+    Some(f) => f() != ""
+    None => false
+  }
+}
+
+///| Single mounted amount block (primary amount + optional secondary amount/rate). Switches between right-aligned
+///| beside the words (`!stacked`) and left-aligned wrapping beneath them (`stacked`) without duplicate subtrees, so
+///| ultra-long amounts wrap cleanly at narrow widths (`280pt` / `320pt × 1.3×`) instead of clipping digits.
+fn tx_row_amounts(
+  parent : view::View,
+  amount : () -> String,
+  sub_amount : Option[() -> String],
+  kind : () -> TxKind,
+  state : () -> TxState,
+  masked : () -> Bool,
+  stacked : () -> Bool,
+  single_line_amt : () -> Bool,
+  words : TxWords,
+) -> view::View {
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col
+    .shrink(view::Live::By(fn() { if stacked() { 1.0 } else { 0.0 } }))
+    .min_width(view::Live::Is(Some(0.0)))
+    .fills_across(view::Live::By(stacked))
+    .gap(view::Live::Is(mobile_tokens::tx_line_gap))
+    .lines_up(view::Live::By(fn() { Some(if stacked() { view::Along::Start } else { view::Along::End }) }))
+    .margin(view::Live::By(fn() {
+      if stacked() {
+        (0.0, mobile_tokens::tx_stack_gap, 0.0, 0.0)
+      } else {
+        (mobile_tokens::tx_col_gap, 0.0, 0.0, 0.0)
+      }
+    }))
+    let _ = col.box(fn(amt_wrap : view::View) -> Unit {
+      let _ = amt_wrap
+      .shrink(view::Live::By(fn() { if stacked() { 1.0 } else { 0.0 } }))
+      .min_width(view::Live::Is(Some(0.0)))
+      let _ = Label(
+        amt_wrap,
+        text=fn() { if masked() { words.mask } else { amount() } },
+        style=mobile_tokens::tx_primary_style,
+        weight=mobile_tokens::tx_primary_weight,
+        ink_by=fn() { ink_of(mobile_tokens::theme(amt_wrap), tx_row_amount_ink(kind(), state(), masked())) },
+        tabular=true,
+        lines=Lines::Wrap,
+        shrinks=true,
+      )
+      separator_strike(
+        amt_wrap,
+        shown=fn() { state() == TxState::TxCanceled && !masked() && single_line_amt() },
+        ink=Ink::Secondary,
+        top=fn() { (mobile_tokens::tx_primary_style.line() * mobile_tokens::type_scale() - mobile_tokens::rule_w) / 2.0 },
+      )
+    })
+    match sub_amount {
+      Some(sub) => {
+        let s = Footnote(
+          col,
+          text=fn() { if masked() { "" } else { sub() } },
+          ink=Ink::Secondary,
+          tabular=true,
+          lines=Lines::Wrap,
+        )
+        let _ = s.shrink(view::Live::By(fn() { if stacked() { 1.0 } else { 0.0 } })).min_width(view::Live::Is(Some(0.0)))
+        let _ = s.laid_nowhere(view::Live::By(fn() { !tx_row_has_sub(sub_amount, masked) }))
+      }
+      None => ()
+    }
+  })
+}
+
+///| A two-column transaction / activity row on the canvas: `Avatar` M (`lead`), wrapping title + optional subtitle on
+///| the left, tabular primary amount + optional secondary amount / conversion note on the right. Inside a
+///| `TransactionGroup` (`SeparatedGroup`), draws a `1pt` text-inset rule at `tx_text_x` (`72pt`) over every row after
+///| the first. With `on_press`, the whole row is a single `RowWash` button whose accessibility label mirrors `masked`.
+#render_thread
+pub fn TransactionRow(
+  parent : view::View,
+  title~ : () -> String,
+  subtitle? : () -> String,
+  amount~ : () -> String,
+  sub_amount? : () -> String,
+  lead~ : TxLead,
+  kind~ : () -> TxKind = fn() { TxKind::TxExpense },
+  state~ : () -> TxState = fn() { TxState::TxPosted },
+  masked~ : () -> Bool = fn() { false },
+  words~ : TxWords = tx_words_en(),
+  on_press? : () -> Unit,
+) -> view::View {
+  let said = fn() {
+    let sub_t = match subtitle {
+      Some(f) => f()
+      None => ""
+    }
+    let is_masked = masked()
+    let amt_s = if is_masked { "" } else { amount() }
+    let sub_a = if is_masked {
+      ""
+    } else {
+      match sub_amount {
+        Some(f) => f()
+        None => ""
+      }
+    }
+    tx_row_said(title(), sub_t, amt_s, sub_a, kind(), state(), is_masked, words)
+  }
+  let body = fn(row : view::View) -> Unit {
+    text_column_ctx.provide_is(row, mobile_tokens::tx_text_x)
+    let _ = row
+    .row(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .fills_across(view::Live::Is(true))
+    .min_height(view::Live::Is(Some(mobile_tokens::row2_h)))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::Is(mobile_tokens::tx_lead_gap))
+    .padding(view::Live::Is((mobile_tokens::page_x, mobile_tokens::tx_pad_y, mobile_tokens::page_x, mobile_tokens::tx_pad_y)))
+    separated_over(row, inset=SeparatorInset::Text, tone=SeparatorTone::Rule)
+    let av = Avatar(row, content=lead.content, size=AvatarSize::M, tint=lead.tint, badge=lead.badge)
+    let _ = av.alpha(view::Live::By(fn() {
+      if state() == TxState::TxCanceled { mobile_tokens::tx_canceled_alpha } else { 1.0 }
+    }))
+    let room = row.by_room(fn(inner : view::View, r : view::Room) -> Unit {
+      // (measure once per change via View::memo; short-circuits amount/sub reads while masked)
+      let fit = inner.memo(fn() -> (Bool, Bool) {
+        let scale = mobile_tokens::type_scale()
+        let is_masked = masked()
+        let p_style = mobile_tokens::tx_primary_style
+        let p_txt = if is_masked { words.mask } else { amount() }
+        let pw = ui::measure_text_width(p_txt, p_style.size() * scale, weight=mobile_tokens::tx_primary_weight).ceil()
+        let mut aw = pw
+        if !is_masked {
+          match sub_amount {
+            Some(sf) => {
+              let sub_txt = sf()
+              if sub_txt != "" {
+                let s_style = mobile_tokens::tx_secondary_style
+                let sw = ui::measure_text_width(sub_txt, s_style.size() * scale, weight=s_style.weight()).ceil()
+                if sw > aw {
+                  aw = sw
+                }
+              }
+            }
+            None => ()
+          }
+        }
+        let avail = r.width()
+        let min_title = mobile_tokens::tx_title_min_w * scale
+        (aw + mobile_tokens::tx_col_gap + min_title > avail, pw <= avail)
+      })
+      let stacked = fn() { fit().0 }
+      let single_line_amt = fn() { fit().1 }
+      let _ = inner
+      .row(view::Live::By(fn() { !stacked() }))
+      .lines_up(view::Live::By(fn() { Some(if stacked() { view::Along::Start } else { view::Along::Middle }) }))
+      let _ = inner.box(fn(left : view::View) -> Unit {
+        let _ = left
+        .grow(view::Live::By(fn() { if stacked() { 0.0 } else { 1.0 } }))
+        .shrink(view::Live::Is(1.0))
+        .min_width(view::Live::Is(Some(0.0)))
+        .fills_across(view::Live::By(stacked))
+        .gap(view::Live::Is(mobile_tokens::tx_line_gap))
+        let _ = Label(
+          left,
+          text=title,
+          style=mobile_tokens::tx_primary_style,
+          weight=mobile_tokens::tx_primary_weight,
+          ink_by=fn() {
+            ink_of(mobile_tokens::theme(left), if state() == TxState::TxCanceled { Ink::Secondary } else { Ink::Primary })
+          },
+          lines=Lines::Max(2),
+          shrinks=true,
+        )
+        match subtitle {
+          Some(s) => {
+            let sub_lbl = Footnote(left, text=s, ink=Ink::Secondary, lines=Lines::Max(2))
+            let _ = sub_lbl.laid_nowhere(view::Live::By(fn() { s() == "" }))
+          }
+          None => ()
+        }
+      })
+      let _ = tx_row_amounts(inner, amount, sub_amount, kind, state, masked, stacked, single_line_amt, words)
+    })
+    let _ = gives_way(room)
+  }
+  match on_press {
+    Some(f) => Pressable(parent, label=said, on_press=f, feel=PressFeel::RowWash, children=body)
+    None =>
+    parent.box(fn(row : view::View) -> Unit {
+      body(row)
+      let _ = row.says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=said())) }))
+    })
+  }
+}
+
+///| A dated or named group of `TransactionRow`s on the canvas: a plain `SectionHeader` over a `SeparatedGroup`.
+#render_thread
+pub fn TransactionGroup(
+  parent : view::View,
+  title~ : () -> String,
+  action? : SectionAction,
+  children~ : (view::View) -> Unit,
+) -> view::View {
+  parent.box(fn(g : view::View) -> Unit {
+    let _ = g.shrink(view::Live::Is(0.0)).fills_across(view::Live::Is(true))
+    let _ = SectionHeader(g, title~, style=SectionStyle::Plain, action?=action)
+    let _ = g.box(fn(rows : view::View) -> Unit {
+      let _ = rows.shrink(view::Live::Is(0.0)).fills_across(view::Live::Is(true))
+      SeparatedGroup::start(rows)
+      children(rows)
+    })
+  })
+}
+
+///| A lightweight privacy toggle button (`eye` / `eye-off`) built from `IconButton` to pair with `TransactionRow`
+///| lists, keeping platform 44pt / 48dp hit targets and updating its accessibility label when toggled.
+#render_thread
+pub fn TxPrivacyToggle(
+  parent : view::View,
+  masked~ : () -> Bool,
+  on_toggle~ : () -> Unit,
+  label_show~ : String = "Show amounts",
+  label_hide~ : String = "Hide amounts",
+  kind~ : IconButtonKind = IconButtonKind::Quiet,
+) -> view::View {
+  parent.box(fn(box : view::View) -> Unit {
+    let _ = box.shrink(view::Live::Is(0.0))
+    box.pick(masked, fn(slot : view::View, hidden : Bool) -> Unit {
+      let _ = IconButton(
+        slot,
+        icon=if hidden { "eye-off" } else { "eye" },
+        label=if hidden { label_show } else { label_hide },
+        kind~,
+        on_press=on_toggle,
+      )
+    }, at_once=true, contents=true)
+  })
+}
