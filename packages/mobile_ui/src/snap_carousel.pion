@@ -398,61 +398,69 @@ pub fn SnapCarousel(
       }
     }, at_start=true)
 
-    // (1b: data/identity change: tracks current selected() slot so per-slot key signals always stay subscribed;
-    // O(1) when active_key stays at selected index, linear scan only when active_key moved)
+    // (1b: single converged (count, selected, key) reactor — eliminates dual consumption of `selected()` by
+    // cleanly separating: (a) own `shown -> on_select` write-back, (b) external `selected` jump, (c) data/key mutation.
+    // O(1) when active_key stays at selected index; O(n) linear scan only when active_key or pending_ext moved.)
     inner.reacts(fn() {
       let n = n_memo()
+      let raw_sel = selected()
       if n <= 0 {
-        (0, -1, None)
+        (0, raw_sel, -1, None)
       } else {
-        let cur = snap_carousel_clamp_i(selected(), n)
-        (n, cur, Some(key(cur)))
+        let cur = snap_carousel_clamp_i(raw_sel, n)
+        (n, raw_sel, cur, Some(key(cur)))
       }
-    }, fn(probe : (Int, Int, Option[String])) -> Unit {
-      let (n, cur, probe_key) = probe
+    }, fn(ev : (Int, Int, Int, Option[String])) -> Unit {
+      let (n, raw_sel, cur, probe_key) = ev
       if n <= 0 {
         st.active_key = None
+        st.pending_ext = None
+        st.last_sel = raw_sel
         if st.phase == SnapPhase::SnapIdle {
           put_offset(0.0)
         }
         return
       }
-      let w = signals::untracked(fn() { room.width() })
-      if !(w > 0.0) || st.phase == SnapPhase::SnapHolding {
+      // (a) Own `shown -> on_select` write-back: pure no-op, never cuts active glide or fights finger hold
+      if raw_sel == st.last_sel && cur == raw_sel && probe_key == st.active_key {
         return
       }
-      let raw_sel = signals::untracked(selected)
-      let ext_changed = raw_sel != st.last_sel
+      // (b) External `selected` jump: apply immediately when idle; queue stable key in pending_ext during hold/glide
+      if raw_sel != st.last_sel {
+        st.last_sel = raw_sel
+        match st.phase {
+          SnapIdle => {
+            st.pending_ext = None
+            if signals::untracked(fn() { room.width() }) > 0.0 {
+              apply_index(cur, false)
+            } else {
+              st.active_key = probe_key
+            }
+          }
+          SnapHolding | SnapGliding(_) =>
+          match probe_key {
+            Some(k) => st.pending_ext = Some((k, cur))
+            None => ()
+          }
+        }
+        return
+      }
+      // (c) Data / key mutation (same-length reorder, prepend, delete, 0 -> N, or per-slot key swap)
+      if st.phase == SnapPhase::SnapHolding || !(signals::untracked(fn() { room.width() }) > 0.0) {
+        return
+      }
       let target = match st.pending_ext {
         Some((ext_key, fallback)) => resolve_key(ext_key, fallback)
         None =>
-        if ext_changed {
-          cur
-        } else {
-          match st.active_key {
-            None => cur
-            Some(ak) =>
-            if probe_key == Some(ak) {
-              cur
-            } else {
-              resolve_key(ak, cur)
-            }
-          }
+        match st.active_key {
+          None => cur
+          Some(ak) => if probe_key == Some(ak) { cur } else { resolve_key(ak, cur) }
         }
       }
-      st.active_key = Some(signals::untracked(fn() { key(target) }))
       match st.phase {
         SnapIdle => {
           st.pending_ext = None
-          let m = signals::untracked(metrics)
-          let want = snap_carousel_offset(m, target)
-          if (signals::untracked(fn() { sc.drawn_now() }) - want).abs() > 0.5 {
-            put_offset(want)
-          }
-          if target != raw_sel {
-            st.last_sel = target
-            on_select(target)
-          }
+          apply_index(target, true)
         }
         SnapGliding(_) => {
           cancel_timer()
@@ -463,26 +471,6 @@ pub fn SnapCarousel(
         SnapHolding => ()
       }
     }, at_start=true)
-
-    // (2: external selected change: apply immediately if idle, else store stable target key in pending_ext)
-    inner.reacts(selected, fn(idx : Int) -> Unit {
-      if idx == st.last_sel {
-        return
-      }
-      st.last_sel = idx
-      let n = signals::untracked(n_memo)
-      if n <= 0 {
-        return
-      }
-      match st.phase {
-        SnapIdle => apply_index(idx, false)
-        SnapHolding | SnapGliding(_) => {
-          let ci = snap_carousel_clamp_i(idx, n)
-          let k = signals::untracked(fn() { key(ci) })
-          st.pending_ext = Some((k, ci))
-        }
-      }
-    }, at_start=false)
 
     // (3: user scroll crossing page boundary: only while actively holding/gliding and no pending external override)
     inner.reacts(shown, fn(i : Int) -> Unit {

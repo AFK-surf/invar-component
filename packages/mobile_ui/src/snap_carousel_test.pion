@@ -924,3 +924,82 @@ test "snap_carousel r4: per-slot key signals follow moved key after external sel
     t.dispose()
   }
 }
+
+test "snap_carousel r5: mid-glide shown write-back and external select preserve glide continuity without mid-flight cut" {
+  let items = snap_carousel_test_photos()
+  let m = snap_carousel_metrics(items.length(), 393.0, align=SnapAlign::SnapCenter)
+
+  // (A) Fast fling from page 0 -> crosses page 1 mid-glide (shown -> on_select -> sel.set(1)):
+  // sc.glides_till() MUST stay Some(_) after sel flips 0 -> 1, and frame-to-frame dx must stay smooth (no hard jump)!
+  {
+    let sel = signals::signal(0)
+    let sc = view::Scroll::across()
+    let t = ui::Tester::tree(snap_carousel_test_page(false, false, fn(c) {
+      let _ = snap_carousel_test_photo_carousel(c, fn() { items }, fn() { sel.get() }, fn(i) { sel.set(i) }, fn() { "GlideA" }, scroll=sc)
+    }), w=393.0, h=852.0, platform=1)
+    let _ = t.frames(3, ms=16.0)
+    let y = 200.0
+    // Fast flick left (only ~120pt drag so page 1 is crossed AFTER release, during SnapGliding!)
+    t.touch(0, 350.0, y)
+    let _ = t.frame(ms=8.0)
+    t.touch(1, 290.0, y)
+    let _ = t.frame(ms=8.0)
+    t.touch(1, 230.0, y)
+    let _ = t.frame(ms=8.0)
+    t.touch(2, 230.0, y)
+    debug_assert(sel.untracked() == 0, "still on page 0 at release, got \{sel.untracked()}")
+    debug_assert(sc.glides_till() is Some(_), "flick started an active glide")
+    let mut prev_x = sc.drawn_now()
+    let mut crossed_while_gliding = false
+    for _f = 0; _f < 80; _f = _f + 1 {
+      let _ = t.frame(ms=8.0)
+      let x = sc.drawn_now()
+      let dx = (x - prev_x).abs()
+      debug_assert(dx < 60.0, "mid-glide frame jump too large (cut glide!): dx=\{dx} from \{prev_x} to \{x}")
+      if sel.untracked() >= 1 && !crossed_while_gliding {
+        // On the exact frame sel flips 0 -> 1 mid-glide, glide MUST still be active (not killed by Reactor 1b)!
+        debug_assert(sc.glides_till() is Some(_), "shown -> on_select mid-glide must NOT kill sc.glides_till() at x=\{x}")
+        crossed_while_gliding = true
+      }
+      prev_x = x
+    }
+    debug_assert(crossed_while_gliding, "glide crossed page 1 while gliding")
+    debug_assert(sel.untracked() >= 1 && snap_carousel_test_near(sc.drawn_now(), snap_carousel_offset(m, sel.untracked()), tol=1.0), "glide settled cleanly on page \{sel.untracked()}")
+    mobile_audit::assert_idle_quiet(t, label="r5 glide A")
+    t.dispose()
+  }
+
+  // (B) Fast fling from page 0, external sel.set(3) mid-glide (no resize):
+  // must NOT hard-jump on that frame (queues pending_ext while gliding), and must converge to page 3 at glide end!
+  {
+    let sel = signals::signal(0)
+    let sc = view::Scroll::across()
+    let t = ui::Tester::tree(snap_carousel_test_page(false, false, fn(c) {
+      let _ = snap_carousel_test_photo_carousel(c, fn() { items }, fn() { sel.get() }, fn(i) { sel.set(i) }, fn() { "GlideB" }, scroll=sc)
+    }), w=393.0, h=852.0, platform=1)
+    let _ = t.frames(3, ms=16.0)
+    let y = 200.0
+    t.touch(0, 350.0, y)
+    let _ = t.frame(ms=8.0)
+    t.touch(1, 290.0, y)
+    let _ = t.frame(ms=8.0)
+    t.touch(1, 230.0, y)
+    let _ = t.frame(ms=8.0)
+    t.touch(2, 230.0, y)
+    let _ = t.frame(ms=8.0)
+    debug_assert(sc.glides_till() is Some(_), "active glide before external sel.set(3)")
+    let x_before_ext = sc.drawn_now()
+    sel.set(3)
+    for _k = 0; _k < 3; _k = _k + 1 {
+      let _ = t.frame(ms=8.0)
+      let x_now = sc.drawn_now()
+      debug_assert(x_now < 800.0 && (x_now - x_before_ext).abs() < 180.0, "external sel.set(3) mid-glide must NOT hard-jump to page 3 immediately: \{x_before_ext} -> \{x_now}")
+    }
+    debug_assert(sc.glides_till() is Some(_), "external sel.set(3) mid-glide queues pending_ext without killing glide mid-frame")
+    let _ = t.frames(120, ms=8.0)
+    debug_assert(sel.untracked() == 3, "converges to external page 3 after glide ends, got \{sel.untracked()}")
+    debug_assert(snap_carousel_test_near(sc.drawn_now(), snap_carousel_offset(m, 3), tol=1.0), "scroll converged to page 3")
+    mobile_audit::assert_idle_quiet(t, label="r5 glide B")
+    t.dispose()
+  }
+}
