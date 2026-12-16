@@ -439,3 +439,265 @@ test "overlay modal: opening Dialog, ContextMenu or Sheet unfocuses underlying f
     t.dispose()
   }
 }
+
+test "overlay escape: ConfirmationDialog, ContextMenu and Sheet dismiss on unmodified Escape" {
+  // ConfirmationDialog
+  let dhost = DialogHost::new()
+  let dt = overlay_modal_test_phone(fn(p, _a) { let _ = ConfirmationDialog(p, host=dhost) })
+  let _ = dt.frame(ms=16.0)
+  dhost.show(title="Delete draft?", actions=[DialogAction::new("Delete draft", on_press=fn() { () }, destructive=true)])
+  let _ = dt.frames(40, ms=16.0)
+  debug_assert(dhost.is_open() && !dt.a11y_dump().contains("Keep draft"), "dialog open")
+  dt.key(ui::key_escape)
+  let _ = dt.frame(ms=16.0)
+  debug_assert(dt.a11y_dump().contains("Keep draft") && !dt.a11y_dump().contains("Dialog \"Delete draft?\""), "dialog Escape must start exit on first frame:\n\{dt.a11y_dump()}")
+  let _ = dt.frames(60, ms=16.0)
+  debug_assert(!dhost.is_open(), "dialog must close on Escape")
+  mobile_audit::assert_idle_quiet(dt, label="overlay escape dialog")
+  dt.dispose()
+
+  // ContextMenu
+  let mhost = MenuHost::new()
+  let manchor : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let mt = overlay_modal_test_phone(fn(p, a) {
+    manchor.v = Some(a)
+    let _ = ContextMenu(p, host=mhost)
+  })
+  let _ = mt.frame(ms=16.0)
+  guard manchor.v is Some(ma) else { panic("missing menu anchor") }
+  mhost.show(ma, [MenuItem::new("Rename", on_press=fn() { () })])
+  let _ = mt.frames(40, ms=16.0)
+  debug_assert(mhost.is_open() && !mt.a11y_dump().contains("Keep draft"), "menu open")
+  mt.key(ui::key_escape)
+  let _ = mt.frame(ms=16.0)
+  debug_assert(mt.a11y_dump().contains("Keep draft") && !mt.a11y_dump().contains("Menu \"Menu\""), "menu Escape must start exit on first frame:\n\{mt.a11y_dump()}")
+  let _ = mt.frames(60, ms=16.0)
+  debug_assert(!mhost.is_open(), "menu must close on Escape")
+  mobile_audit::assert_idle_quiet(mt, label="overlay escape menu")
+  mt.dispose()
+
+  // Sheet
+  let shost = SheetHost::new()
+  let st = overlay_modal_test_phone(fn(p, _a) {
+    let _ = Sheet(
+      p,
+      host=shost,
+      detents=[Detent::Medium],
+      head=fn(hd) { let _ = SheetHead(hd, title=fn() { "Details" }, on_close=fn() { shost.close() }) },
+      content=fn(c) { let _ = Button(c, label=fn() { "Save item" }, on_press=fn() { () }) },
+    )
+  })
+  let _ = st.frame(ms=16.0)
+  shost.open(detent=Detent::Medium)
+  let _ = st.frames(60, ms=16.0)
+  debug_assert(shost.is_open() && !st.a11y_dump().contains("Keep draft"), "sheet open")
+  st.key(ui::key_escape)
+  let _ = st.frame(ms=16.0)
+  debug_assert(st.a11y_dump().contains("Keep draft") && !st.a11y_dump().contains("Save item"), "sheet Escape must start exit on first frame:\n\{st.a11y_dump()}")
+  let _ = st.frames(60, ms=16.0)
+  debug_assert(!shost.is_open(), "sheet must close on Escape")
+  mobile_audit::assert_idle_quiet(st, label="overlay escape sheet")
+  st.dispose()
+}
+
+test "overlay escape: nested Sheet -> ConfirmationDialog dismisses one layer per Escape and underlying page never backs out" {
+  let back_count : signals::Ref[Int] = ui::ref_new(0)
+  let sheet = SheetHost::new()
+  let dialog = DialogHost::new()
+  let t = overlay_modal_test_phone(
+    fn(p, _a) {
+      let _ = Sheet(
+        p,
+        host=sheet,
+        detents=[Detent::Medium],
+        head=fn(hd) { let _ = SheetHead(hd, title=fn() { "Editor" }, on_close=fn() { sheet.close() }) },
+        content=fn(c) {
+          let _ = Button(c, label=fn() { "Ask" }, on_press=fn() {
+            dialog.show(title="Discard?", actions=[DialogAction::new("Discard", on_press=fn() { () }, destructive=true)])
+          })
+        },
+      )
+      let _ = ConfirmationDialog(p, host=dialog)
+    },
+    on_under_back=fn() { back_count.v = back_count.v + 1 },
+  )
+  let _ = t.frame(ms=16.0)
+  sheet.open(detent=Detent::Medium)
+  let _ = t.frames(60, ms=16.0)
+  t.click(view::Role::Button, label="Ask")
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(sheet.is_open() && dialog.is_open(), "both open")
+  // First Escape closes only Dialog; Sheet stays active and page does not back out.
+  t.key(ui::key_escape)
+  let _ = t.frame(ms=16.0)
+  debug_assert(t.a11y_dump().contains("Ask") && !t.a11y_dump().contains("Dialog \"Discard?\""), "first Escape returns to Sheet:\n\{t.a11y_dump()}")
+  debug_assert(back_count.v == 0, "first Escape must not trigger page back")
+  // Second Escape closes Sheet (even while Dialog is still finishing its exit animation).
+  t.key(ui::key_escape)
+  let _ = t.frame(ms=16.0)
+  debug_assert(t.a11y_dump().contains("Keep draft") && !t.a11y_dump().contains("Ask"), "second Escape returns to page:\n\{t.a11y_dump()}")
+  // Third Escape after both overlays yielded must not trigger underlying page back.
+  t.key(ui::key_escape)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!dialog.is_open() && !sheet.is_open() && back_count.v == 0, "settled closed and page never backed out: \{back_count.v}")
+  mobile_audit::assert_idle_quiet(t, label="overlay escape nested")
+  t.dispose()
+}
+
+test "overlay escape: plain keys and modified Escape are not swallowed by active overlays" {
+  let seen : Array[(Int, Int)] = []
+  let shost = SheetHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Android)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = Sheet(
+        p,
+        host=shost,
+        detents=[Detent::Medium],
+        head=fn(hd) { let _ = SheetHead(hd, title=fn() { "Keys" }, on_close=fn() { shost.close() }) },
+        content=fn(c) {
+          let _ = c.on_key(fn(k : view::Key) -> Bool {
+            if k.code == 65 || (k.code == ui::key_escape && k.mods != 0) {
+              seen.push((k.code, k.mods))
+              return true
+            }
+            false
+          })
+          let _ = Button(c, label=fn() { "Keep open" }, on_press=fn() { () })
+        },
+      )
+    })
+  }, w=393.0, h=852.0, platform=2)
+  t.set_a11y(true)
+  let _ = t.frame(ms=16.0)
+  shost.open(detent=Detent::Medium)
+  let _ = t.frames(60, ms=16.0)
+  // Plain key and modified Escape (Shift/Ctrl/Alt/Cmd) must not close Sheet and must pass through.
+  t.key(65, mods=0)
+  t.key(ui::key_escape, mods=1)
+  t.key(ui::key_escape, mods=2)
+  t.key(ui::key_escape, mods=4)
+  t.key(ui::key_escape, mods=8)
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(shost.is_open() && t.a11y_dump().contains("Keep open"), "plain keys and modified Escape must keep Sheet open")
+  debug_assert(seen.length() == 5, "all 5 non-unmodified-Escape keys reached inner handler: \{seen.length()}")
+  // Unmodified Escape closes Sheet cleanly.
+  t.key(ui::key_escape, mods=0)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!shost.is_open(), "unmodified Escape closes Sheet")
+  mobile_audit::assert_idle_quiet(t, label="overlay escape modifiers")
+  t.dispose()
+}
+
+test "overlay escape: inner IME composition and inner on_key take Escape before Sheet closes" {
+  let inner_esc : signals::Ref[Int] = ui::ref_new(0)
+  let inner_handles = signals::signal(true)
+  let field = ui::Field::new(text="note")
+  let shost = SheetHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Android)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = Sheet(
+        p,
+        host=shost,
+        detents=[Detent::Medium],
+        head=fn(hd) { let _ = SheetHead(hd, title=fn() { "Compose" }, on_close=fn() { shost.close() }) },
+        content=fn(c) {
+          let _ = c.box(fn(inner : view::View) -> Unit {
+            let _ = inner.on_key(fn(k : view::Key) -> Bool {
+              if k.code == ui::key_escape && k.mods == 0 && signals::untracked(fn() { inner_handles.get() }) {
+                inner_esc.v = inner_esc.v + 1
+                inner_handles.set(false)
+                return true
+              }
+              false
+            })
+            let _ = TextField(inner, field=field, placeholder="Type", label="Type")
+          })
+        },
+      )
+    })
+  }, w=393.0, h=852.0, platform=2)
+  t.set_a11y(true)
+  let _ = t.frame(ms=16.0)
+  shost.open(detent=Detent::Medium)
+  let _ = t.frames(60, ms=16.0)
+  field.focus()
+  let _ = t.frame(ms=16.0)
+  // 1. Mid-IME composition: Escape is swallowed by IME before inner on_key or Sheet.
+  t.compose("nihao")
+  t.key(ui::key_escape)
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(shost.is_open() && inner_esc.v == 0, "IME composition takes Escape first: esc=\{inner_esc.v}")
+  t.compose("")
+  let _ = t.frame(ms=16.0)
+  // 2. Inner key handler consumes Escape first; Sheet remains open.
+  t.key(ui::key_escape)
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(shost.is_open() && inner_esc.v == 1, "inner on_key takes Escape before Sheet: esc=\{inner_esc.v}")
+  // 3. Once inner handler declines, Escape closes Sheet.
+  t.key(ui::key_escape)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!shost.is_open(), "Sheet closes once inner handler declines Escape")
+  field.let_go()
+  let _ = t.frames(10, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="overlay escape inner priority")
+  t.dispose()
+}
+
+test "overlay escape: closed ahead Sheet and exiting overlays do not swallow Escape" {
+  let page_esc : signals::Ref[Int] = ui::ref_new(0)
+  let shost = SheetHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Android)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = p.box(fn(page : view::View) -> Unit {
+        let _ = page.fill().on_key(fn(k : view::Key) -> Bool {
+          if k.code == ui::key_escape && k.mods == 0 {
+            page_esc.v = page_esc.v + 1
+            return true
+          }
+          false
+        })
+        let _ = Button(page, label=fn() { "Keep draft" }, on_press=fn() { () })
+      })
+      let _ = Sheet(
+        p,
+        host=shost,
+        detents=[Detent::Medium],
+        ahead=true,
+        ahead_idle=true,
+        head=fn(hd) { let _ = SheetHead(hd, title=fn() { "Ahead" }, on_close=fn() { shost.close() }) },
+        content=fn(c) { let _ = Button(c, label=fn() { "Inside" }, on_press=fn() { () }) },
+      )
+    })
+  }, w=393.0, h=852.0, platform=2)
+  t.set_a11y(true)
+  let _ = t.frames(10, ms=16.0)
+  // 1. Prebuilt closed ahead Sheet must not swallow Escape.
+  t.key(ui::key_escape)
+  let _ = t.frame(ms=16.0)
+  debug_assert(!shost.is_open() && page_esc.v == 1, "closed ahead Sheet must not swallow Escape: \{page_esc.v}")
+  // 2. Open Sheet: first Escape closes Sheet (page does not see it); second Escape while exiting goes to page.
+  shost.open(detent=Detent::Medium)
+  let _ = t.frames(60, ms=16.0)
+  t.key(ui::key_escape)
+  let _ = t.frame(ms=16.0)
+  debug_assert(shost.is_open() && page_esc.v == 1, "active Sheet consumes Escape: \{page_esc.v}")
+  t.key(ui::key_escape)
+  let _ = t.frame(ms=16.0)
+  debug_assert(page_esc.v == 2, "exiting Sheet must not swallow Escape: \{page_esc.v}")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!shost.is_open(), "Sheet settled closed")
+  mobile_audit::assert_idle_quiet(t, label="overlay escape ahead and exiting")
+  t.dispose()
+}
