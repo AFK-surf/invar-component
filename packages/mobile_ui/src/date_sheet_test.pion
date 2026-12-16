@@ -1167,3 +1167,319 @@ test "date_sheet: r5 active capsules fill equal slots flush with the content col
     t.dispose()
   }
 }
+
+///| Helper: center of the active calendar grid (below weekday header, middle of week 2-3).
+fn date_sheet_test_grid_mid(t : ui::Tester, month_label : String) -> (Double, Double) {
+  let g = t.get(view::Role::Grid, label=month_label).rect
+  (g.0 + g.2 / 2.0, g.1 + g.3 * 0.55)
+}
+
+///| Helper: count how many drawn text labels equal `s` inside the grid's vertical band.
+fn date_sheet_test_words_in_grid(t : ui::Tester, s : String, grid_rect : (Double, Double, Double, Double)) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.words == s && d.y >= grid_rect.1 && d.y <= grid_rect.1 + grid_rect.3 {
+      out.push(d)
+    }
+  }
+  out
+}
+
+///|
+test "date_sheet: horizontal swipe lazily mounts adjacent month side-by-side with zero layout during drag, commits on release and unmounts back to 42-cell steady state" {
+  let host = SheetHost::new()
+  let value = signals::signal_by(date_sheet_test_r(date_sheet_test_d(2026, 3, 3), date_sheet_test_d(2026, 3, 9)), same=fn(a, b) { a == b })
+  let t = date_sheet_test_phone(host, value, today=date_sheet_test_d(2026, 3, 16), max_date=date_sheet_test_d(2026, 6, 30))
+  date_sheet_test_open(host, t)
+  mobile_audit::assert_idle_quiet(t, label="swipe steady start")
+  let live0 = date_sheet_test_live()
+  let grid_r = t.get(view::Role::Grid, label="March 2026").rect
+  let (mx, my) = date_sheet_test_grid_mid(t, "March 2026")
+  // (touch down and drag left past slop: adjacent April mounts lazily)
+  t.touch(0, mx + 90.0, my)
+  let _ = t.frame_as_host()
+  t.touch(1, mx + 40.0, my)
+  let _ = t.frame_as_host()
+  // (continue dragging left 140pt total: subsequent compositor drag frames must have laid == 0)
+  let laid_before = date_sheet_test_count(view::TreeCount::Laid)
+  for step in 1..=6 {
+    let x = mx + 40.0 - 15.0 * step.to_double()
+    t.touch(1, x, my)
+    let _ = t.frame_as_host()
+  }
+  let laid_drag = date_sheet_test_count(view::TreeCount::Laid) - laid_before
+  debug_assert(laid_drag == 0, "drag follow must be compositor-only (laid == 0), got \{laid_drag}")
+  // (mid-drag: both current month and lazily mounted next month are drawn side-by-side — two '15's visible/drawn!)
+  let live_mid = date_sheet_test_live()
+  debug_assert(live_mid > live0, "adjacent month lazily mounted during drag: \{live_mid} vs \{live0}")
+  let drawn15 = date_sheet_test_words_in_grid(t, "15", grid_r)
+  debug_assert(drawn15.length() >= 2, "mid-drag must draw both March 15 and April 15 side-by-side, got \{drawn15.length()}")
+  // (March 15 moved left of its original slot; April's '1' entered from the right inside viewport)
+  let drawn1 = date_sheet_test_words_in_grid(t, "1", grid_r)
+  debug_assert(drawn1.length() >= 2, "mid-drag must draw both March 1 and April 1, got \{drawn1.length()}")
+  // (release past threshold: glides to April 2026, updates title, and unmounts adjacent month)
+  t.touch(2, mx - 50.0, my)
+  let _ = t.frames(90, ms=16.0)
+  debug_assert(t.query(view::Role::Grid, label="April 2026") is Some(_), "swiped left to April 2026")
+  debug_assert(date_sheet_test_words(t, "April 2026") is Some(_), "month title updated to April 2026")
+  debug_assert(date_sheet_test_days(t).length() == 30, "April has 30 days")
+  // (swipe right back to March 2026: live nodes return strictly to live0)
+  let (mx2, my2) = date_sheet_test_grid_mid(t, "April 2026")
+  date_sheet_test_drag(t, mx2 - 80.0, my2, 160.0, 0.0)
+  let _ = t.frames(90, ms=16.0)
+  debug_assert(t.query(view::Role::Grid, label="March 2026") is Some(_), "swiped right back to March 2026")
+  let live_back = date_sheet_test_live()
+  debug_assert(live_back == live0, "unmounted adjacent month back to 42-cell steady state: \{live_back} vs \{live0}")
+  // (tapping a day still works after swiping)
+  t.click(view::Role::GridCell, label="Thursday, March 12, 2026")
+  date_sheet_test_settle(t)
+  debug_assert(date_sheet_test_words(t, "Pick the last day") is Some(_), "tapping day works after swipe")
+  mobile_audit::assert_idle_quiet(t, label="swipe back steady")
+  t.dispose()
+}
+
+///|
+test "date_sheet: short horizontal swipe under threshold springs back and cancels without turning month" {
+  let host = SheetHost::new()
+  let value = signals::signal_by(date_sheet_test_r(date_sheet_test_d(2026, 3, 3), date_sheet_test_d(2026, 3, 9)), same=fn(a, b) { a == b })
+  let t = date_sheet_test_phone(host, value, today=date_sheet_test_d(2026, 3, 16), max_date=date_sheet_test_d(2026, 6, 30))
+  date_sheet_test_open(host, t)
+  let live0 = date_sheet_test_live()
+  let (mx, my) = date_sheet_test_grid_mid(t, "March 2026")
+  // (drag only 45pt and stop still before lifting)
+  date_sheet_test_drag(t, mx, my, -45.0, 0.0)
+  let _ = t.frames(90, ms=16.0)
+  debug_assert(t.query(view::Role::Grid, label="March 2026") is Some(_), "short drag cancels back to March 2026")
+  let live_after = date_sheet_test_live()
+  debug_assert(live_after == live0, "cancelled swipe unmounts adjacent month: \{live_after} vs \{live0}")
+  mobile_audit::assert_idle_quiet(t, label="swipe cancel quiet")
+  t.dispose()
+}
+
+///|
+test "date_sheet: vertical drag on calendar grid yields to Sheet dismissal without changing month" {
+  let host = SheetHost::new()
+  let value = signals::signal_by(date_sheet_test_r(date_sheet_test_d(2026, 3, 3), date_sheet_test_d(2026, 3, 9)), same=fn(a, b) { a == b })
+  let t = date_sheet_test_phone(host, value, today=date_sheet_test_d(2026, 3, 16), max_date=date_sheet_test_d(2026, 6, 30))
+  date_sheet_test_open(host, t)
+  let (mx, my) = date_sheet_test_grid_mid(t, "March 2026")
+  date_sheet_test_drag(t, mx, my, 10.0, 420.0)
+  let _ = t.frames(90, ms=16.0)
+  debug_assert(!signals::untracked(fn() { host.is_open() }), "vertical drag on calendar grid dismisses sheet")
+  mobile_audit::assert_idle_quiet(t, label="vertical drag dismissed")
+  t.dispose()
+}
+
+///|
+test "date_sheet: boundary rubber-band at min_date and max_date dampens without mounting out-of-bounds month or crossing bounds" {
+  let host = SheetHost::new()
+  let value : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
+  let t = date_sheet_test_phone(host, value, today=date_sheet_test_d(2026, 3, 16), min_date=date_sheet_test_d(2026, 3, 1), max_date=date_sheet_test_d(2026, 3, 31))
+  date_sheet_test_open(host, t)
+  let live0 = date_sheet_test_live()
+  let (mx, my) = date_sheet_test_grid_mid(t, "March 2026")
+  let d15_x0 = match date_sheet_test_words(t, "15") {
+    Some(d) => d.x
+    None => 0.0
+  }
+  // (drag left at max boundary: dampened rubber band, no extra month mounted)
+  t.touch(0, mx + 80.0, my)
+  let _ = t.frame_as_host()
+  for step in 1..=6 {
+    t.touch(1, mx + 80.0 - 25.0 * step.to_double(), my)
+    let _ = t.frame_as_host()
+  }
+  let live_bound = date_sheet_test_live()
+  debug_assert(live_bound == live0, "at max boundary no adjacent month mounted: \{live_bound} vs \{live0}")
+  let d15_x1 = match date_sheet_test_words(t, "15") {
+    Some(d) => d.x
+    None => 0.0
+  }
+  let moved = d15_x0 - d15_x1
+  debug_assert(moved > 5.0 && moved < 100.0, "rubber-band dampens 150pt drag to bounded offset: \{moved}")
+  t.touch(2, mx - 70.0, my)
+  let _ = t.frames(90, ms=16.0)
+  debug_assert(t.query(view::Role::Grid, label="March 2026") is Some(_), "stayed in March 2026 at max boundary")
+  // (drag right at min boundary: stays in March 2026)
+  date_sheet_test_drag(t, mx - 80.0, my, 180.0, 0.0)
+  let _ = t.frames(90, ms=16.0)
+  debug_assert(t.query(view::Role::Grid, label="March 2026") is Some(_), "stayed in March 2026 at min boundary")
+  mobile_audit::assert_idle_quiet(t, label="boundary rubber band quiet")
+  t.dispose()
+}
+
+///|
+test "date_sheet: swipe across year boundary (2026-12 <-> 2027-01) preserves range highlight and updates title" {
+  let host = SheetHost::new()
+  let span = date_sheet_test_r(date_sheet_test_d(2026, 12, 28), date_sheet_test_d(2027, 1, 3))
+  let value = signals::signal_by(span, same=fn(a, b) { a == b })
+  let t = date_sheet_test_phone(host, value, today=date_sheet_test_d(2026, 12, 20), max_date=date_sheet_test_d(2027, 3, 31))
+  date_sheet_test_open(host, t)
+  debug_assert(t.query(view::Role::Grid, label="December 2026") is Some(_), "opens on December 2026")
+  let th = mobile_tokens::Theme::of(false)
+  debug_assert(date_sheet_test_lit(t, th) == 1, "Dec 28 lit")
+  let (mx, my) = date_sheet_test_grid_mid(t, "December 2026")
+  date_sheet_test_drag(t, mx + 90.0, my, -180.0, 0.0)
+  let _ = t.frames(90, ms=16.0)
+  debug_assert(t.query(view::Role::Grid, label="January 2027") is Some(_), "swiped across year to January 2027")
+  debug_assert(date_sheet_test_words(t, "January 2027") is Some(_), "title January 2027")
+  debug_assert(date_sheet_test_lit(t, th) == 1, "Jan 3 lit")
+  debug_assert(t.get(view::Role::GridCell, label="Sunday, January 3, 2027, last day of the range").selected == Some(true), "Jan 3 end preserved")
+  debug_assert(t.get(view::Role::GridCell, label="Friday, January 1, 2027, in the range").selected == Some(false), "Jan 1 in range preserved")
+  // (swipe back to December 2026)
+  let (mx2, my2) = date_sheet_test_grid_mid(t, "January 2027")
+  date_sheet_test_drag(t, mx2 - 90.0, my2, 180.0, 0.0)
+  let _ = t.frames(90, ms=16.0)
+  debug_assert(t.query(view::Role::Grid, label="December 2026") is Some(_), "swiped back to December 2026")
+  debug_assert(t.get(view::Role::GridCell, label="Monday, December 28, 2026, first day of the range").selected == Some(true), "Dec 28 start preserved")
+  mobile_audit::assert_idle_quiet(t, label="cross-year swipe quiet")
+  t.dispose()
+}
+
+///|
+test "date_sheet: leap year Feb 2024 (29 days, 2024-01 <-> 2024-02 <-> 2024-03) and non-leap Feb 2026 (28 days) via swipe" {
+  let host = SheetHost::new()
+  let span = date_sheet_test_r(date_sheet_test_d(2024, 2, 26), date_sheet_test_d(2024, 3, 2))
+  let value = signals::signal_by(span, same=fn(a, b) { a == b })
+  let t = date_sheet_test_phone(host, value, today=date_sheet_test_d(2024, 2, 20), min_date=date_sheet_test_d(2024, 1, 1), max_date=date_sheet_test_d(2024, 4, 30))
+  date_sheet_test_open(host, t)
+  debug_assert(t.query(view::Role::Grid, label="February 2024") is Some(_), "opens on February 2024")
+  debug_assert(date_sheet_test_days(t).length() == 29, "leap Feb 2024 has 29 days")
+  debug_assert(t.query(view::Role::GridCell, label="Thursday, February 29, 2024, in the range") is Some(_), "Feb 29 in range")
+  // (swipe right to Jan 2024)
+  let (mx, my) = date_sheet_test_grid_mid(t, "February 2024")
+  date_sheet_test_drag(t, mx - 90.0, my, 180.0, 0.0)
+  let _ = t.frames(90, ms=16.0)
+  debug_assert(t.query(view::Role::Grid, label="January 2024") is Some(_) && date_sheet_test_days(t).length() == 31, "Jan 2024 31 days")
+  // (swipe left back to Feb 2024, then to Mar 2024)
+  date_sheet_test_drag(t, mx + 90.0, my, -180.0, 0.0)
+  let _ = t.frames(90, ms=16.0)
+  debug_assert(t.query(view::Role::Grid, label="February 2024") is Some(_) && date_sheet_test_days(t).length() == 29, "back to Feb 2024 29 days")
+  date_sheet_test_drag(t, mx + 90.0, my, -180.0, 0.0)
+  let _ = t.frames(90, ms=16.0)
+  debug_assert(t.query(view::Role::Grid, label="March 2024") is Some(_) && date_sheet_test_days(t).length() == 31, "Mar 2024 31 days")
+  debug_assert(t.get(view::Role::GridCell, label="Saturday, March 2, 2024, last day of the range").selected == Some(true), "Mar 2 end preserved")
+  mobile_audit::assert_idle_quiet(t, label="leap year swipe quiet")
+  t.dispose()
+  // (non-leap Feb 2026: 28 days via swipe from March 2026)
+  let host2 = SheetHost::new()
+  let value2 : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
+  let t2 = date_sheet_test_phone(host2, value2, today=date_sheet_test_d(2026, 3, 16))
+  date_sheet_test_open(host2, t2)
+  let (mx2, my2) = date_sheet_test_grid_mid(t2, "March 2026")
+  date_sheet_test_drag(t2, mx2 - 90.0, my2, 180.0, 0.0)
+  let _ = t2.frames(90, ms=16.0)
+  debug_assert(t2.query(view::Role::Grid, label="February 2026") is Some(_) && date_sheet_test_days(t2).length() == 28, "non-leap Feb 2026 has 28 days")
+  mobile_audit::assert_idle_quiet(t2, label="non-leap feb quiet")
+  t2.dispose()
+}
+
+///|
+test "date_sheet: mid-drag direction reversal, mid-glide catch cancel, unmount owns cleanup, and Reduce Motion immediate switch" {
+  // (1: mid-drag reversal: drag left 50pt then reverse right +180pt -> commits to February 2026)
+  let host = SheetHost::new()
+  let value : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
+  let t = date_sheet_test_phone(host, value, today=date_sheet_test_d(2026, 3, 16), max_date=date_sheet_test_d(2026, 6, 30))
+  date_sheet_test_open(host, t)
+  let live0 = date_sheet_test_live()
+  let (mx, my) = date_sheet_test_grid_mid(t, "March 2026")
+  t.touch(0, mx, my)
+  let _ = t.frame_as_host()
+  for i in 1..=4 {
+    t.touch(1, mx - 12.0 * i.to_double(), my)
+    let _ = t.frame_as_host()
+  }
+  for i in 1..=10 {
+    t.touch(1, mx - 48.0 + 22.0 * i.to_double(), my)
+    let _ = t.frame_as_host()
+  }
+  t.touch(2, mx + 172.0, my)
+  let _ = t.frames(90, ms=16.0)
+  debug_assert(t.query(view::Role::Grid, label="February 2026") is Some(_), "mid-drag reversal committed to February 2026")
+  // (2: mid-glide catch: drag left past threshold, release, catch 2 frames later and drag back to origin -> cancels)
+  t.touch(0, mx + 90.0, my)
+  let _ = t.frame_as_host()
+  for i in 1..=6 {
+    t.touch(1, mx + 90.0 - 30.0 * i.to_double(), my)
+    let _ = t.frame_as_host()
+  }
+  t.touch(2, mx - 90.0, my)
+  let _ = t.frames(2, ms=16.0)
+  // (catch mid-glide and pull back to right)
+  t.touch(0, mx - 60.0, my)
+  let _ = t.frame_as_host()
+  for i in 1..=6 {
+    t.touch(1, mx - 60.0 + 30.0 * i.to_double(), my)
+    let _ = t.frame_as_host()
+  }
+  t.touch(1, mx + 120.0, my)
+  let _ = t.frame_as_host()
+  t.touch(2, mx + 120.0, my)
+  let _ = t.frames(90, ms=16.0)
+  debug_assert(t.query(view::Role::Grid, label="February 2026") is Some(_), "mid-glide catch cancelled turn")
+  mobile_audit::assert_idle_quiet(t, label="mid-glide catch quiet")
+  // (3: unmount mid-glide via close / resize: clean owns disposal, no dangling timer)
+  t.touch(0, mx + 90.0, my)
+  let _ = t.frame_as_host()
+  for i in 1..=6 {
+    t.touch(1, mx + 90.0 - 30.0 * i.to_double(), my)
+    let _ = t.frame_as_host()
+  }
+  t.touch(2, mx - 90.0, my)
+  let _ = t.frames(2, ms=16.0)
+  host.close()
+  let _ = t.frames(90, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="unmount mid-glide quiet")
+  t.dispose()
+  // (4: Reduce Motion: immediate switch on release with zero travel frames)
+  ui::set_reduced_motion(Some(true))
+  let host_rm = SheetHost::new()
+  let value_rm : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
+  let t_rm = date_sheet_test_phone(host_rm, value_rm, today=date_sheet_test_d(2026, 3, 16), max_date=date_sheet_test_d(2026, 6, 30))
+  date_sheet_test_open(host_rm, t_rm)
+  let (rmx, rmy) = date_sheet_test_grid_mid(t_rm, "March 2026")
+  date_sheet_test_drag(t_rm, rmx + 90.0, rmy, -180.0, 0.0)
+  let _ = t_rm.frame(ms=16.0)
+  debug_assert(t_rm.query(view::Role::Grid, label="April 2026") is Some(_), "Reduce Motion switches immediately to April 2026")
+  mobile_audit::assert_idle_quiet(t_rm, label="Reduce Motion swipe quiet")
+  t_rm.dispose()
+  ui::set_reduced_motion(None)
+  ignore(live0)
+}
+
+///|
+test "date_sheet: fast horizontal flick and host-driven glide commit with zero layout during glide frames" {
+  let host = SheetHost::new()
+  let value = signals::signal_by(date_sheet_test_r(date_sheet_test_d(2026, 3, 3), date_sheet_test_d(2026, 3, 9)), same=fn(a, b) { a == b })
+  let t = date_sheet_test_phone(host, value, today=date_sheet_test_d(2026, 3, 16), max_date=date_sheet_test_d(2026, 6, 30))
+  date_sheet_test_open(host, t)
+  let (mx, my) = date_sheet_test_grid_mid(t, "March 2026")
+  // (fast flick: only 54pt distance over 3 frames = ~1.12 pt/ms, well below 0.25*w distance but above velocity threshold)
+  t.touch(0, mx + 30.0, my)
+  let _ = t.frame_as_host()
+  t.touch(1, mx + 12.0, my)
+  let _ = t.frame_as_host()
+  t.touch(1, mx - 6.0, my)
+  let _ = t.frame_as_host()
+  t.touch(1, mx - 24.0, my)
+  let _ = t.frame_as_host()
+  let laid_before_glide = date_sheet_test_count(view::TreeCount::Laid)
+  t.touch(2, mx - 24.0, my)
+  // (first few glide frames driven strictly by frame_as_host must have zero layout)
+  let mut drawn_glide = 0
+  for _ in 0..<4 {
+    if t.frame_as_host() {
+      drawn_glide = drawn_glide + 1
+    }
+  }
+  let laid_glide = date_sheet_test_count(view::TreeCount::Laid) - laid_before_glide
+  debug_assert(drawn_glide >= 3, "host-driven glide draws frames: \{drawn_glide}")
+  debug_assert(laid_glide == 0, "glide frames before settle must have laid == 0, got \{laid_glide}")
+  // (drive remaining glide frames strictly via frame_as_host until settle timer commits April 2026)
+  for _ in 0..<120 {
+    let _ = t.frame_as_host()
+  }
+  debug_assert(t.query(view::Role::Grid, label="April 2026") is Some(_), "fast flick committed April 2026 via host-driven frames")
+  mobile_audit::assert_idle_quiet(t, label="host-driven flick quiet")
+  t.dispose()
+}
