@@ -23,16 +23,6 @@ import "signals"
 import "ui"
 import "view"
 
-///| Where `key` stands in `order` (`-1`: nowhere).
-fn list_reorder_place_of(order : Array[String], key : String) -> Int {
-  for i, k in order {
-    if k == key {
-      return i
-    }
-  }
-  -1
-}
-
 ///| `order` with what stands at `from` moved to `to`.
 pub fn reorder_moved(order : Array[String], from : Int, to : Int) -> Array[String] {
   let out = order.copy()
@@ -108,6 +98,16 @@ fn list_reorder_clamp(x : Double, lo : Double, hi : Double) -> Double {
   if x < lo { lo } else if x > hi { hi } else { x }
 }
 
+///| One row's live handles kept by `ReorderList` so slot updates and long-press hit testing run without per-row global
+///| signal subscriptions.
+struct ListReorderRow {
+  row : view::View
+  way : motion::NodeWay
+  grip : signals::Ref[Option[view::View]]
+  take : (Double) -> Unit
+  fall_back : () -> Unit
+}
+
 ///| A grey group of rows to put in order: `items` by their titles (each title one row, its key), `icon` a row's glyph
 ///| and `badge` its count (`""`: none), by title. Dropping a row tells `on_move(from, to)`; the list shows the new order
 ///| at once and keeps to `items` as it changes.
@@ -120,33 +120,70 @@ pub fn ReorderList(
   on_move~ : (Int, Int) -> Unit,
   label~ : String,
 ) -> view::View {
+  list_reorder_in(parent, items~, icon?=icon, badge?=badge, on_move~, label~)
+}
+
+///| Package-private body of `ReorderList` with optional local test hooks (`on_map_build`, `on_slot_sync`) so tests
+///| never require global mutable counters.
+#render_thread
+fn list_reorder_in(
+  parent : view::View,
+  items~ : () -> Array[String],
+  icon? : (String) -> String,
+  badge? : (String) -> String,
+  on_move~ : (Int, Int) -> Unit,
+  label~ : String,
+  on_map_build? : (Int) -> Unit,
+  on_slot_sync? : () -> Unit,
+) -> view::View {
   parent.box(fn(w : view::View) -> Unit {
     let _ = list_well_room(surface(w, SurfaceKind::Well))
     // (its rows a group of their own: never counted as rows of a separated group round it)
     separated_ctx.provide_is(w, None)
     said_group(w, label)
     let rh = mobile_tokens::well_row_h
-    // (the order shown: `items`, or a drop's ahead of it; the row held, where it was taken from, where it would land)
-    let order = signals::signal(signals::untracked(items))
-    w.reacts(items, fn(now : Array[String]) -> Unit { order.set(now) }, at_start=false)
-    let held : signals::Signal[Option[String]] = signals::signal(None)
+    // (the order shown: `items`, or a drop's ahead of it; a memoized `key -> index` map rebuilt only when `order`
+    // changes; the row held, where it currently stands in `order`, where it would land, and its drag position)
+    let init_items = signals::untracked(items)
+    let order = signals::signal(init_items)
+    let last_slot : signals::Signal[Double] = signals::broadcast_signal((if init_items.length() > 0 { init_items.length() - 1 } else { 0 }).to_double())
+    let index_map = signals::computed_ref(fn(_prev : Option[Map[String, Int]]) -> Map[String, Int] {
+      let arr = order.get()
+      let m : Map[String, Int] = Map::new()
+      for i, k in arr {
+        m.set(k, i)
+      }
+      match on_map_build {
+        Some(tell) => tell(arr.length())
+        None => ()
+      }
+      m
+    })
+    let index_of = fn(key : String) -> Int {
+      match signals::untracked(fn() { index_map.get() }).get(key) {
+        Some(i) => i
+        None => -1
+      }
+    }
+    let held : signals::Ref[Option[String]] = ui::ref_new(None)
     // (the row held, as each row asks whether it is the one: told to that row alone, not to every row of a long list)
     let lifting : signals::Keyed[String] = signals::keyed()
     let hold = fn(k : Option[String]) {
-      signals::batch(fn() {
-        held.set(k)
-        lifting.set(match k {
-          Some(x) => [x]
-          None => []
-        })
+      held.v = k
+      lifting.set(match k {
+        Some(x) => [x]
+        None => []
       })
     }
     let from = ui::ref_new(0)
-    let at = signals::signal(0)
-    let pos = signals::signal(0.0)
+    let at = ui::ref_new(0)
+    let pos = ui::ref_new(0.0)
+    let row_entries : Map[String, ListReorderRow] = Map::new()
     // (a long press holds it: no drag of the grip's; the scroll round the list as the row was taken; the hand past its
     // edge as said (points a ms); what calls off the next look at where it would land)
     let pressed_long = ui::ref_new(false)
+    let long_off : signals::Ref[() -> Unit] = ui::ref_new(fn() { })
+    let strayed = ui::ref_new(false)
     let scroll_from = ui::ref_new(0.0)
     let edge_v = ui::ref_new(0.0)
     let edge_off : signals::Ref[() -> Unit] = ui::ref_new(fn() { })
@@ -166,26 +203,176 @@ pub fn ReorderList(
         }
       }
     }
-    let _ = w.owns(edge_stop)
+    let _ = w.owns(fn() {
+      edge_stop()
+      (long_off.v)()
+      long_off.v = fn() { }
+      index_map.dispose()
+    })
     let _ = w.height(view::Live::By(fn() { Some(order.get().length().to_double() * rh) }))
-    let slot_of = fn(key : String) -> Double {
-      let j = list_reorder_place_of(order.get(), key)
-      match held.get() {
+    let tell_slot = fn() {
+      match on_slot_sync {
+        Some(tell) => tell()
+        None => ()
+      }
+    }
+    let slot_for = fn(key : String) -> Double {
+      tell_slot()
+      let j = index_of(key)
+      if j < 0 {
+        return 0.0
+      }
+      match held.v {
         Some(k) if k != key => {
+          let n = order.untracked().length()
+          let last = if n > 0 { n - 1 } else { 0 }
           let c = if j > from.v { j - 1 } else { j }
-          reorder_making_way(c, at.get(), pos.get(), order.get().length() - 1)
+          reorder_making_way(c, at.v, pos.v, last)
         }
         _ => j.to_double()
       }
     }
+    let sync_slots = fn() {
+      let arr = order.untracked()
+      let n = arr.length()
+      let last = if n > 0 { n - 1 } else { 0 }
+      match held.v {
+        Some(hk) => {
+          let f = from.v
+          let a = at.v
+          let p = pos.v
+          for j, k in arr {
+            if k != hk {
+              match row_entries.get(k) {
+                Some(entry) => {
+                  let c = if j > f { j - 1 } else { j }
+                  let s = reorder_making_way(c, a, p, last)
+                  tell_slot()
+                  if entry.way.target() != s {
+                    mobile_tokens::go_way(entry.way, entry.row, s, mobile_tokens::m_move, reach=rh, tint=0.0, marks_turn=true)
+                  }
+                }
+                None => ()
+              }
+            }
+          }
+        }
+        None => {
+          for j, k in arr {
+            match row_entries.get(k) {
+              Some(entry) => {
+                let s = j.to_double()
+                tell_slot()
+                if entry.way.target() != s {
+                  mobile_tokens::go_way(entry.way, entry.row, s, mobile_tokens::m_move, reach=rh, tint=0.0, marks_turn=true)
+                }
+              }
+              None => ()
+            }
+          }
+        }
+      }
+    }
+    let cancel_drag = fn() {
+      edge_stop()
+      (long_off.v)()
+      long_off.v = fn() { }
+      pressed_long.v = false
+      hold(None)
+    }
+    w.reacts(items, fn(now : Array[String]) -> Unit {
+      if now == order.untracked() {
+        return
+      }
+      let next_last = if now.length() > 0 { now.length() - 1 } else { 0 }
+      match held.v {
+        Some(hk) => {
+          let mut found = -1
+          for i, k in now {
+            if k == hk {
+              found = i
+              break
+            }
+          }
+          if found < 0 {
+            signals::batch(fn() {
+              order.set(now)
+              last_slot.set(next_last.to_double())
+              cancel_drag()
+            })
+            sync_slots()
+          } else {
+            from.v = found
+            let clamped = list_reorder_clamp(pos.v, 0.0, next_last.to_double())
+            pos.v = clamped
+            at.v = reorder_landing(clamped, if at.v > next_last { next_last } else { at.v }, next_last)
+            signals::batch(fn() {
+              order.set(now)
+              last_slot.set(next_last.to_double())
+            })
+            sync_slots()
+          }
+        }
+        None => {
+          signals::batch(fn() {
+            order.set(now)
+            last_slot.set(next_last.to_double())
+          })
+          sync_slots()
+        }
+      }
+    }, at_start=false)
+    // (a single window-level press observer for long-press initiation so N rows never fan out on `window_held`)
+    w.reacts(fn() { w.window_held() }, at_start=false, fn(down : Bool) -> Unit {
+      (long_off.v)()
+      long_off.v = fn() { }
+      if down {
+        if held.v is None {
+          let (dx, dy) = w.window_down_point()
+          let (wx, wy, ww, wh) = w.rect()
+          if dx >= wx && dx < wx + ww && dy >= wy && dy < wy + wh {
+            let idx = ((dy - wy) / rh).floor().to_int()
+            let arr = order.untracked()
+            if idx >= 0 && idx < arr.length() {
+              let key = arr[idx]
+              match row_entries.get(key) {
+                Some(entry) => {
+                  let (rx, ry, rw, rhh) = entry.row.rect()
+                  let gx = match entry.grip.v {
+                    Some(g) => g.rect().0
+                    None => rx + rw
+                  }
+                  if dx >= rx && dx < gx && dy >= ry && dy < ry + rhh {
+                    strayed.v = false
+                    long_off.v = entry.row.at_moment(entry.row.cause_at() + ui::long_press_ms, fn() {
+                      long_off.v = fn() { }
+                      if !strayed.v && held.v is None && index_of(key) >= 0 && signals::untracked(fn() { w.window_held() }) {
+                        pressed_long.v = true
+                        (entry.take)(dy)
+                        mobile_tokens::haptic_menu()
+                      }
+                    })
+                  }
+                }
+                None => ()
+              }
+            }
+          }
+        }
+      } else if pressed_long.v {
+        match held.v {
+          Some(hk) =>
+          match row_entries.get(hk) {
+            Some(entry) => (entry.fall_back)()
+            None => cancel_drag()
+          }
+          None => ()
+        }
+      }
+    })
     w.each(fn() { order.get() }, fn(k : String) -> String { k }, at_once=true, fn(row : view::View, item : signals::Signal[String]) -> Unit {
       let key = item.untracked()
-      let way = motion::NodeWay::new(signals::untracked(fn() { slot_of(key) }))
-      row.reacts(fn() { slot_of(key) }, at_start=false, fn(s : Double) -> Unit {
-        if held.untracked() != Some(key) && way.target() != s {
-          mobile_tokens::go_way(way, row, s, mobile_tokens::m_move, reach=rh, tint=0.0, marks_turn=true)
-        }
-      })
+      let way = motion::NodeWay::new(slot_for(key))
       let lifted = fn() { lifting.has(key) }
       let lift = mobile_tokens::way_on(row, lifted, spec=mobile_tokens::m_press)
       let _ = row
@@ -202,7 +389,7 @@ pub fn ReorderList(
         part_of=true,
         corners_by=fn() {
           let p = way.shown(row)
-          let last = (order.get().length() - 1).to_double()
+          let last = last_slot.get()
           let lifting = mobile_tokens::reorder_lift_radius * lift.shown(row)
           let top = list_reorder_max_of(mobile_tokens::r_l * list_reorder_clamp(1.0 - p, 0.0, 1.0), lifting)
           let bottom = list_reorder_max_of(mobile_tokens::r_l * list_reorder_clamp(1.0 - (last - p), 0.0, 1.0), lifting)
@@ -215,25 +402,27 @@ pub fn ReorderList(
       let start = ui::ref_new((0.0, 0.0))
       // (taken: lifted where it is drawn now, the finger then at `wy`)
       let take = fn(wy : Double) {
-        let i = list_reorder_place_of(order.untracked(), key)
+        let i = index_of(key)
+        if i < 0 {
+          return
+        }
         let here = way.value_at(row.cause_at())
         way.put(here)
         start.v = (here, wy)
         scroll_from.v = scrolled()
         from.v = i
-        at.set(i)
-        pos.set(i.to_double())
+        at.v = i
+        pos.v = i.to_double()
         hold(Some(key))
       }
       // (where it would land, from where it is drawn now)
       let lean_at = fn(p : Double) {
-        let to = reorder_landing(p, at.untracked(), order.untracked().length() - 1)
-        signals::batch(fn() {
-          pos.set(p)
-          if to != at.untracked() {
-            at.set(to)
-          }
-        })
+        let n = order.untracked().length()
+        let last = if n > 0 { n - 1 } else { 0 }
+        let to = reorder_landing(p, at.v, last)
+        pos.v = p
+        at.v = to
+        sync_slots()
       }
       let lean = fn() { lean_at(way.value_at(row.cause_at())) }
       // (the finger at `wy`: the row under it, the scroll round the list on by itself near its ends, the row going with
@@ -242,7 +431,11 @@ pub fn ReorderList(
       // room between them again and again), so the room is under the row as the scroll ends; stopped short (the finger
       // out of the zone), they make way for where it is then, from where they are drawn)
       let follow = fn(wy : Double) {
-        let last = (order.untracked().length() - 1).to_double()
+        let n = order.untracked().length()
+        if n == 0 {
+          return
+        }
+        let last = (n - 1).to_double()
         let p = list_reorder_clamp(start.v.0 + (wy - start.v.1 + scrolled() - scroll_from.v) / rh, 0.0, last)
         way.put(p)
         let v = match w.scroll_holding() {
@@ -298,7 +491,7 @@ pub fn ReorderList(
             // (at its end, where it lands worked out again from where it is)
             edge_off.v = row.at_moment(row.cause_at() + ms, fn() {
               edge_off.v = fn() { }
-              if held.untracked() == Some(key) {
+              if held.v == Some(key) {
                 edge_stop()
                 lean()
               }
@@ -312,14 +505,26 @@ pub fn ReorderList(
       // (let go: into its place on `m_move`, a tick, the move told)
       let drop = fn() {
         edge_stop()
-        lean()
-        let (f, to) = (from.v, at.untracked())
+        let f = index_of(key)
+        if f < 0 {
+          cancel_drag()
+          sync_slots()
+          return
+        }
+        from.v = f
+        let n = order.untracked().length()
+        let last = if n > 0 { n - 1 } else { 0 }
+        let p = way.value_at(row.cause_at())
+        pos.v = p
+        let to = reorder_landing(p, at.v, last)
+        at.v = to
         mobile_tokens::go_way(way, row, to.to_double(), mobile_tokens::m_move, reach=rh, tint=0.0, marks_turn=true)
         if to != f {
           order.set(reorder_moved(order.untracked(), f, to))
         }
         hold(None)
         pressed_long.v = false
+        sync_slots()
         mobile_tokens::haptic_select()
         if to != f {
           on_move(f, to)
@@ -328,44 +533,20 @@ pub fn ReorderList(
       // (called off, or a long press let go unmoved: back where it was taken from, nothing told)
       let fall_back = fn() {
         edge_stop()
-        mobile_tokens::go_way(way, row, from.v.to_double(), mobile_tokens::m_move, reach=rh, tint=0.0, marks_turn=true)
+        let f = index_of(key)
+        if f >= 0 {
+          mobile_tokens::go_way(way, row, f.to_double(), mobile_tokens::m_move, reach=rh, tint=0.0, marks_turn=true)
+        }
         hold(None)
         pressed_long.v = false
+        sync_slots()
       }
-      // (a finger held still on the row off its grip for a long press takes it; one that strays first, or lands on the
-      // grip, does not)
-      let long_off : signals::Ref[() -> Unit] = ui::ref_new(fn() { })
-      let strayed = ui::ref_new(false)
       let grip_of : signals::Ref[Option[view::View]] = ui::ref_new(None)
-      row.reacts(fn() { row.window_held() }, at_start=false, fn(down : Bool) -> Unit {
-        (long_off.v)()
-        long_off.v = fn() { }
-        if down {
-          let (dx, dy) = row.window_down_point()
-          let (rx, ry, rw, rhh) = row.rect()
-          let gx = match grip_of.v {
-            Some(g) => g.rect().0
-            None => rx + rw
-          }
-          if held.untracked() is None && dx >= rx && dx < gx && dy >= ry && dy < ry + rhh {
-            strayed.v = false
-            long_off.v = row.at_moment(row.cause_at() + ui::long_press_ms, fn() {
-              long_off.v = fn() { }
-              if !strayed.v && held.untracked() is None && signals::untracked(fn() { row.window_held() }) {
-                pressed_long.v = true
-                take(dy)
-                mobile_tokens::haptic_menu()
-              }
-            })
-          }
-        } else if pressed_long.v && held.untracked() == Some(key) {
-          // (let go unmoved after the long press: set down where it was; moved, `on_drag` has it)
-          fall_back()
-        }
-      })
+      row_entries.set(key, ListReorderRow::{ row, way, grip: grip_of, take, fall_back })
+      let _ = row.owns(fn() { row_entries.remove(key) })
       let _ = row
       .claims(fn(dx : Double, dy : Double) -> Bool {
-        if pressed_long.v && held.untracked() == Some(key) {
+        if pressed_long.v && held.v == Some(key) {
           true
         } else {
           if dx * dx + dy * dy > mobile_tokens::press_slop() * mobile_tokens::press_slop() {
@@ -375,7 +556,7 @@ pub fn ReorderList(
         }
       })
       .on_drag(fn(d : view::Drag) -> Unit {
-        guard pressed_long.v && held.untracked() == Some(key) else { return }
+        guard pressed_long.v && held.v == Some(key) else { return }
         match d.kind {
           view::DragIs::Down => follow(d.wy)
           view::DragIs::Moved => follow(d.wy)
@@ -388,10 +569,10 @@ pub fn ReorderList(
         label=fn() { "Reorder " + item.get() },
         on_drag=fn(d : view::Drag) -> Unit {
           match d.kind {
-            view::DragIs::Down => if held.untracked() is None { take(d.wy) }
-            view::DragIs::Moved => if held.untracked() == Some(key) && !pressed_long.v { follow(d.wy) }
-            view::DragIs::Up => if held.untracked() == Some(key) && !pressed_long.v { drop() }
-            view::DragIs::Off => if held.untracked() == Some(key) && !pressed_long.v { fall_back() }
+            view::DragIs::Down => if held.v is None { take(d.wy) }
+            view::DragIs::Moved => if held.v == Some(key) && !pressed_long.v { follow(d.wy) }
+            view::DragIs::Up => if held.v == Some(key) && !pressed_long.v { drop() }
+            view::DragIs::Off => if held.v == Some(key) && !pressed_long.v { fall_back() }
           }
         },
         badge?=match badge {
