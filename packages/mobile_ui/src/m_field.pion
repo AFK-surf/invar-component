@@ -45,7 +45,9 @@ fn m_field_words(
   secure~ : Bool = false,
   ime~ : Int = hostapi::ime_action_none,
   on_submit? : () -> Unit,
+  disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
+  let able = fn() { !disabled() }
   let f = ui::field(
     holder,
     field,
@@ -57,13 +59,33 @@ fn m_field_words(
     enter_sends=max_lines <= 1,
     ime_action=ime,
     secret=secure,
-    submitted=fn(_words : String) { if on_submit is Some(go) { go() } },
+    submitted=fn(_words : String) {
+      if !signals::untracked(disabled) {
+        if on_submit is Some(go) { go() }
+      }
+    },
     label=label,
     colors_by=fn() {
       let th = mobile_tokens::theme(holder)
       (ink_of(th, Ink::Primary), ink_of(th, Ink::Tertiary), ink_of(th, Ink::Accent))
     },
   )
+  let _ = f
+  .presses(view::Live::By(able))
+  .focusable(view::Live::By(able), keys=0)
+  .cursor(view::Live::By(fn() { if disabled() { None } else { Some(view::Cursor::IBeam) } }))
+  .says_over(fn(s : view::Said) -> view::Said {
+    if disabled() {
+      view::Said::{ ..s, disabled: Some(true), actions: [] }
+    } else {
+      s
+    }
+  })
+  f.reacts(disabled, fn(off : Bool) -> Unit {
+    if off {
+      field.let_go()
+    }
+  }, at_start=true)
   gives_way(f)
 }
 
@@ -105,13 +127,50 @@ fn m_field_pops(x : view::View, grows : motion::NodeWay, fades : motion::NodeWay
   }), moves_besides=false)
 }
 
+///| Active error string for `error`, or `""` when none.
+fn m_field_error_text(error : Option[() -> Option[String]]) -> String {
+  match error {
+    Some(f) =>
+    match f() {
+      Some(msg) => msg
+      None => ""
+    }
+    None => ""
+  }
+}
+
+///| Mounts an optional `InlineNotice(..., tone=Danger)` error slot directly in `parent` bound to `owner`'s
+///| lifetime so absent or empty errors add zero wrapper nodes.
+fn m_field_error_slot(
+  parent : view::View,
+  owner : view::View,
+  style : FieldStyle,
+  error : Option[() -> Option[String]],
+) -> Unit {
+  if error is Some(_) {
+    parent.show(fn() { m_field_error_text(error) != "" }, fn(e : view::View) -> Unit {
+      match style {
+        InRow => { let _ = e.padding(view::Live::Is((mobile_tokens::sp_16, 0.0, mobile_tokens::sp_16, mobile_tokens::sp_8))) }
+        Filled => ()
+      }
+      let _ = InlineNotice(e, text=fn() { m_field_error_text(error) }, tone=NoticeTone::Danger)
+    }, at_once=true, lives_with=owner)
+  }
+}
+
 ///| The clear button over `row`'s end (its room in the row is its caller's, given at once): the well's clear disc in a
 ///| square a finger reaches, coming in faded and scaled as `field` takes words and going out so as it empties, on
 ///| `m_choose` (`m_field_pops`), made only while it shows or goes. Pressed, it empties the field and keeps (or gives it)
 ///| the keyboard; it takes no focus of its own. Its slot, what it stands in, is given to `slot` (a search field's moves
 ///| it with the capsule's end).
-fn m_field_clear(row : view::View, field : ui::Field, label : String, slot~ : (view::View) -> Unit = fn(_s) { }) -> Unit {
-  let words = fn() { field.text() != "" }
+fn m_field_clear(
+  row : view::View,
+  field : ui::Field,
+  label : String,
+  slot~ : (view::View) -> Unit = fn(_s) { },
+  disabled~ : () -> Bool = fn() { false },
+) -> Unit {
+  let words = fn() { !disabled() && field.text() != "" }
   // (two ways said as one on `m_choose`, each landing by what it draws: the scale once the disc's edge, `1 -
   // pop_from_scale` of its half a unit, is within half a pixel; the fade once its ink over what it stands on is within
   // a level)
@@ -125,7 +184,10 @@ fn m_field_clear(row : view::View, field : ui::Field, label : String, slot~ : (v
     let reach = hit_of(x)
     let _ = x.over(view::Live::Is(true), edges=(None, Some(0.0), Some(0.0), Some(0.0))).width(view::Live::Is(Some(reach))).center()
     slot(x)
-    let b = Pressable(x, label=fn() { label }, on_press=fn() {
+    let b = Pressable(x, label=fn() { label }, disabled~, on_press=fn() {
+      if signals::untracked(disabled) {
+        return
+      }
       field.set("")
       if !field.focused() {
         field.focus()
@@ -143,7 +205,14 @@ fn m_field_clear(row : view::View, field : ui::Field, label : String, slot~ : (v
 
 ///| `row` laid as a field's row in `style`: its height, its sides (the end's room given to the clear button while it
 ///| shows), its things on its middle. `lead`: how far in its start is.
-fn m_field_row(row : view::View, style : FieldStyle, field : ui::Field, clears : Bool, lead : Double) -> Unit {
+fn m_field_row(
+  row : view::View,
+  style : FieldStyle,
+  field : ui::Field,
+  clears : Bool,
+  lead : Double,
+  disabled : () -> Bool,
+) -> Unit {
   let pad_x = match style {
     Filled => mobile_tokens::field_pad_x
     InRow => mobile_tokens::sp_16
@@ -153,7 +222,7 @@ fn m_field_row(row : view::View, style : FieldStyle, field : ui::Field, clears :
   .shrink(view::Live::Is(0.0))
   .lines_up(view::Live::Is(Some(view::Along::Middle)))
   .padding(view::Live::By(fn() {
-    let end = if clears && field.text() != "" { 0.0 } else { pad_x }
+    let end = if clears && !disabled() && field.text() != "" { 0.0 } else { pad_x }
     (lead, 0.0, end, 0.0)
   }))
   let _ = match style {
@@ -168,6 +237,8 @@ fn m_field_row(row : view::View, style : FieldStyle, field : ui::Field, clears :
 ///| (`Filled`). `clear`: the clear button while it holds words (called `clear_label`). `secure`: its words hidden as
 ///| typed. `keyboard`: the keyboard it asks for and its action key (`hostapi::ime_action_*`: search, go, number,
 ///| email, plain; a secure field's own unless said). `on_submit`: told as the action key gives its words up.
+///| `disabled`: drawn at `press_off_alpha`, takes no focus/input/clear/submit and drops IME focus immediately.
+///| `error`: optional `InlineNotice(..., tone=Danger)` shown underneath only when non-empty (zero wrapper nodes when absent).
 #render_thread
 pub fn TextField(
   parent : view::View,
@@ -181,13 +252,15 @@ pub fn TextField(
   keyboard? : Int,
   on_submit? : () -> Unit,
   clear_label~ : String = "Clear",
+  disabled~ : () -> Bool = fn() { false },
+  error? : () -> Option[String],
 ) -> view::View {
   let said = label.unwrap_or(placeholder)
   let ime = match keyboard {
     Some(k) => k
     None => if secure { hostapi::ime_action_secret } else { hostapi::ime_action_none }
   }
-  parent.box(fn(r : view::View) -> Unit {
+  let v = parent.box(fn(r : view::View) -> Unit {
     let lead = match (style, leading) {
       (Filled, Some(_)) => mobile_tokens::field_lead_pad
       (Filled, None) => mobile_tokens::field_pad_x
@@ -197,7 +270,8 @@ pub fn TextField(
       Filled => { let _ = surface(r, SurfaceKind::Well, radius=SurfaceRadius::Capsule) }
       InRow => separated_over(r, tone=SeparatorTone::Cut)
     }
-    m_field_row(r, style, field, clear, lead)
+    let _ = r.group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
+    m_field_row(r, style, field, clear, lead, disabled)
     match (style, leading, label) {
       (Filled, Some(g), _) => {
         let icon = Glyph(r, name=g, size=mobile_tokens::field_icon, ink=Ink::Secondary)
@@ -209,23 +283,26 @@ pub fn TextField(
       }
       _ => ()
     }
-    let words = m_field_words(r, field, placeholder, said, m_field_style(style), secure=secure, ime=ime, on_submit?=on_submit)
+    let words = m_field_words(r, field, placeholder, said, m_field_style(style), secure=secure, ime=ime, on_submit?=on_submit, disabled~)
     if style == InRow && label is Some(_) {
       let _ = words.min_width(view::Live::Is(Some(mobile_tokens::in_row_input_min)))
     }
     if clear {
       // (the clear button's room, given to it at once as words come and back to the words as they go)
       let _ = r.box(fn(room : view::View) -> Unit {
-        let _ = room.shrink(view::Live::Is(0.0)).width(view::Live::By(fn() { Some(if field.text() != "" { hit_of(room) } else { 0.0 }) }))
+        let _ = room.shrink(view::Live::Is(0.0)).width(view::Live::By(fn() { Some(if !disabled() && field.text() != "" { hit_of(room) } else { 0.0 }) }))
       })
-      m_field_clear(r, field, clear_label)
+      m_field_clear(r, field, clear_label, disabled~)
     }
   })
+  m_field_error_slot(parent, v, style, error)
+  v
 }
 
 ///| A field of several lines showing and editing `field`: `placeholder` while empty (and what a screen reader calls it
 ///| unless `label` says), as tall as `min_lines` and growing a line at a time with its words up to `max_lines`, then
-///| scrolling inside. Return gives a new line.
+///| scrolling inside. Return gives a new line. `disabled`: drawn at `press_off_alpha`, takes no focus/input and yields
+///| drag to parent scroll. `error`: optional `InlineNotice(..., tone=Danger)` shown underneath only when non-empty.
 #render_thread
 pub fn TextArea(
   parent : view::View,
@@ -235,10 +312,12 @@ pub fn TextArea(
   max_lines~ : Int = 8,
   style~ : FieldStyle = Filled,
   label? : String,
+  disabled~ : () -> Bool = fn() { false },
+  error? : () -> Option[String],
 ) -> view::View {
   let type_style = m_field_style(style)
   let most = if max_lines < min_lines { min_lines } else { max_lines }
-  parent.box(fn(a : view::View) -> Unit {
+  let v = parent.box(fn(a : view::View) -> Unit {
     let pad = match style {
       Filled => {
         let _ = surface(a, SurfaceKind::Well)
@@ -249,7 +328,13 @@ pub fn TextArea(
         (mobile_tokens::sp_16, (mobile_tokens::well_row_h - type_style.line()) / 2.0)
       }
     }
-    let _ = a.row(view::Live::Is(true)).shrink(view::Live::Is(0.0)).padding(view::Live::Is((pad.0, pad.1, pad.0, pad.1)))
-    let _ = m_field_words(a, field, placeholder, label.unwrap_or(placeholder), type_style, min_lines=min_lines, max_lines=most)
+    let _ = a
+    .row(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .padding(view::Live::Is((pad.0, pad.1, pad.0, pad.1)))
+    .group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
+    let _ = m_field_words(a, field, placeholder, label.unwrap_or(placeholder), type_style, min_lines=min_lines, max_lines=most, disabled~)
   })
+  m_field_error_slot(parent, v, style, error)
+  v
 }

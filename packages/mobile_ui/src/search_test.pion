@@ -824,3 +824,137 @@ test "search: Cancel room is shared via per-component computed across focus, can
   debug_assert(w_focused_13x < w_focused_1x - 5.0, "capsule narrowed at 1.3x: \{w_focused_1x} → \{w_focused_13x}")
   search_test_near(w_focused_back, w_focused_1x, "capsule returned at 1.0x")
 }
+
+///|
+test "search: disabled blocks focus/edit/clear/cancel/submit, drops IME focus mid-input, updates external text, exposes disabled semantics, yields scroll, and re-enables cleanly" {
+  for android in [false, true] {
+    for dark in [false, true] {
+      for floating in [false, true] {
+        let off = signals::signal(false)
+        let mounted = signals::signal(true)
+        let field = ui::Field::new()
+        let cancelled : signals::Ref[Int] = signals::ref_new(0)
+        let submitted : signals::Ref[Int] = signals::ref_new(0)
+        let last_sub : signals::Ref[String] = signals::ref_new("")
+        let t = ui::Tester::tree(fn(root : view::View) {
+          let _ = root.box(fn(p : view::View) -> Unit {
+            mobile_tokens::provide_theme(p, fn() { dark })
+            mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+            let _ = p.fill().padding(view::Live::Is((20.0, 16.0, 20.0, 0.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+            p.show(fn() { mounted.get() }, fn(slot) {
+              let _ = SearchField(
+                slot,
+                field~,
+                floating~,
+                disabled=fn() { off.get() },
+                on_cancel=fn() { cancelled.v = cancelled.v + 1 },
+                on_submit=fn(s : String) {
+                  submitted.v = submitted.v + 1
+                  last_sub.v = s
+                },
+              )
+            }, at_once=true, contents=true)
+          })
+        }, w=393.0, h=852.0, platform=if android { 2 } else { 1 }, dark=dark)
+        settle(t)
+        // Focus & type so both Clear and Cancel are shown, then disable mid-input.
+        field.focus()
+        settle(t)
+        t.type_text("ramen")
+        settle(t)
+        debug_assert(field.focused(), "focused before disable")
+        debug_assert(t.all(view::Role::Button, label="Cancel").length() == 1, "Cancel shown before disable")
+        debug_assert(t.all(view::Role::Button, label="Clear").length() == 1, "Clear shown before disable")
+        // Disable mid-input: IME focus dropped at once; clicking retreating Cancel/Clear does nothing.
+        off.set(true)
+        let _ = t.frames(2, ms=16.0)
+        debug_assert(!field.focused(), "IME focus dropped immediately on disable")
+        for b in t.all(view::Role::Button, label="Cancel") {
+          let (bx, by, bw, bh) = b.rect
+          t.tap(bx + bw / 2.0, by + bh / 2.0)
+        }
+        for b in t.all(view::Role::Button, label="Clear") {
+          let (bx, by, bw, bh) = b.rect
+          t.tap(bx + bw / 2.0, by + bh / 2.0)
+        }
+        settle(t)
+        debug_assert(field.text() == "ramen", "retreating Clear/Cancel ignored while disabled")
+        debug_assert(cancelled.v == 0, "on_cancel not fired while disabled")
+        debug_assert(t.all(view::Role::Button, label="Cancel").length() == 0, "Cancel gone once disabled")
+        debug_assert(t.all(view::Role::Button, label="Clear").length() == 0, "Clear gone once disabled")
+        // Disabled blocks programmatic focus, tap focus, typing, and submit.
+        field.focus()
+        t.frames(5)
+        debug_assert(!field.focused(), "programmatic focus blocked while disabled")
+        let (fx, fy, fw, fh) = field_rect(t)
+        t.tap(fx + fw / 2.0, fy + fh / 2.0)
+        t.frames(5)
+        debug_assert(!field.focused(), "tap focus blocked while disabled")
+        t.type_text("sushi")
+        t.enter()
+        t.frames(5)
+        debug_assert(field.text() == "ramen", "typing ignored while disabled")
+        debug_assert(submitted.v == 0, "submit suppressed while disabled")
+        // Screen-reader semantics expose disabled=true.
+        debug_assert(t.all(view::Role::TextField, label="Search", disabled=true).length() == 1, "SearchField a11y disabled=true")
+        // External text update still renders while disabled (layout and a11y value).
+        field.set("matcha latte")
+        t.frames(5)
+        match field.lines() {
+          Some(l) => {
+            let (end_x, _) = l.place("matcha latte".length())
+            debug_assert(end_x > 30.0, "disabled SearchField re-laid out external text: \{end_x}")
+          }
+          None => abort("disabled SearchField not laid out")
+        }
+        debug_assert(t.all(view::Role::TextField, label="Search", disabled=true)[0].value == "matcha latte", "external text a11y value updated")
+        // Re-enable: no stale submit or cancel; focus & submit work again.
+        off.set(false)
+        settle(t)
+        debug_assert(submitted.v == 0 && cancelled.v == 0, "no stale submit/cancel on re-enable")
+        field.focus()
+        settle(t)
+        debug_assert(field.focused(), "focuses after re-enable")
+        t.enter()
+        t.frames(5)
+        debug_assert(submitted.v == 1 && last_sub.v == "matcha latte", "submit works after re-enable")
+        field.let_go()
+        settle(t)
+        mobile_audit::assert_mobile_native(t, android=android, label="search disabled")
+        mobile_audit::assert_idle_quiet(t, label="search disabled")
+        // Unmount cleanly.
+        mounted.set(false)
+        settle(t)
+        mobile_audit::assert_idle_quiet(t, label="search unmounted")
+        t.dispose()
+      }
+    }
+  }
+  // Disabled SearchField yields drag gesture to parent scroll_box + 320x1.3 zh/en.
+  let scroll = view::Scroll::new()
+  let field = ui::Field::new(text="搜索全部项目与历史记录")
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill().padding(view::Live::Is((20.0, 16.0, 20.0, 0.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = ui::scroll_box(p, scroll=scroll, fn(content : view::View) -> Unit {
+        let _ = content.padding(view::Live::Is((0.0, 0.0, 0.0, 900.0)))
+        let _ = SearchField(content, field~, placeholder="搜索", label="搜索", cancel_label="取消", disabled=fn() { true })
+      })
+    })
+  }, w=320.0, h=852.0, platform=1, dark=false)
+  t.set_font_scale(1.3)
+  settle(t)
+  let fs = t.all(view::Role::TextField, label="搜索", disabled=true)
+  debug_assert(fs.length() == 1, "zh disabled search field exposed")
+  let (fx, fy, fw, fh) = fs[0].rect
+  t.drag(fx + fw / 2.0, fy + fh / 2.0, fx + fw / 2.0, fy + fh / 2.0 - 120.0, steps=10)
+  t.frames(10)
+  debug_assert(scroll.drawn_now() > 20.0, "parent scroll moved from disabled SearchField drag: \{scroll.drawn_now()}")
+  debug_assert(!field.focused(), "disabled SearchField stayed unfocused")
+  let _ = t.frames(120, ms=16.0)
+  mobile_audit::assert_mobile_native(t, label="search disabled 320x1.3 zh")
+  mobile_audit::assert_idle_quiet(t, label="search disabled 320x1.3 zh")
+  t.dispose()
+}
