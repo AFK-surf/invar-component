@@ -7,7 +7,7 @@ components, new optional arguments with defaults), and code calling it as 0.1 di
 
 ## Pin both repositories together
 
-The packages are pinned by commit, and 0.2 is pinned to a newer Invar (`4f4e7521`, see the root `pion.toml`). Move
+The packages are pinned by commit, and 0.2 is pinned to a newer Invar (`d61b1ef5`, see the root `pion.toml`). Move
 your own Invar pin to the same revision in the same change as the invar-mobile one, so the build holds one Invar:
 the components are built against that revision's `view` and `ui`, and are tested only with it.
 
