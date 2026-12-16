@@ -49,7 +49,7 @@ round it's.
 |---|---|
 | A context menu out of what is held | `ContextMenuTrigger`, `MessageBubble(on_long_press)` |
 | An edit menu over what is held | `EditMenuHost::show(long_press=true)` |
-| Lifting a row to reorder it | `ReorderList`, `MediaPickerField(on_move)` (the hold lifts; the drag then follows) |
+| Lifting a row to reorder it | `ReorderList`, `MediaPickerField(on_move)`, `MarkdownEditor` (a block: the hold chooses and lifts it; the drag then follows) |
 | Reading a chart's values under the finger | `TrendLine(on_scrub)` |
 | Deleting on by itself, ever faster, a tick each (its lift deletes no more) | `NumberPad` (delete) |
 
