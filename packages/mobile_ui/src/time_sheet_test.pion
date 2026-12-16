@@ -426,7 +426,7 @@ test "time_sheet: Apply while wheel is mid-glide or in the same frame min_minute
   debug_assert(got1.length() == 1 && got1[0] == 12 * 60 + 30, "same-frame min rise must commit 12:30 (750), got len=\{got1.length()} val=\{if got1.length() > 0 { got1[0] } else { -1 }}")
   t1.dispose()
 
-  // (2: Apply tapped on the very same frame a wheel drag/fling releases before reacts(shown) flushes -> commits live snapped value > 09:00, never stale 09:00)
+  // (2: Apply tapped mid-glide commits the exact centered drawn hour ink on that frame, never stale 09:00)
   let host2 = SheetHost::new()
   let val2 = signals::signal(9 * 60)
   let got2 : Array[Int] = []
@@ -448,14 +448,114 @@ test "time_sheet: Apply while wheel is mid-glide or in the same frame min_minute
   let ay2 = ap2.rect.1 + ap2.rect.3 / 2.0
   t2.touch(0, cx, cy)
   let _ = t2.frame(ms=16.0)
-  // (drag up 2 rows = 88pt over a real 16ms step and release, then immediately tap Apply while wheel is still mid-glide)
+  // (drag up 2 rows = 88pt over a real 16ms step, release, advance 2 glide frames, then read centered drawn ink)
   t2.touch(1, cx, cy - 88.0)
   let _ = t2.frame(ms=16.0)
   t2.touch(2, cx, cy - 88.0)
+  let _ = t2.frame(ms=16.0)
+  let _ = t2.frame(ms=16.0)
+  let mut best_dist = 1.0e9
+  let mut best_hour = -1
+  for d in t2.drawn() {
+    let dx = d.x + d.w / 2.0
+    if dx >= hr.rect.0 && dx <= hr.rect.0 + hr.rect.2 {
+      let mut parsed = -1
+      for h in 0..<24 {
+        if d.words == time_sheet_pad2(h) {
+          parsed = h
+        }
+      }
+      if parsed >= 0 {
+        let dist = (d.y + d.h / 2.0 - cy).abs()
+        if dist < best_dist {
+          best_dist = dist
+          best_hour = parsed
+        }
+      }
+    }
+  }
+  debug_assert(best_hour > 9, "mid-glide centered hour ink must have moved past 09, got \{best_hour}")
   t2.touch(0, ax2, ay2)
   t2.touch(2, ax2, ay2)
   let _ = t2.frames(60, ms=16.0)
-  debug_assert(got2.length() == 1 && got2[0] > 9 * 60 && got2[0] % 5 == 0, "unsettled wheel Apply must commit live snapped > 09:00 (540), got len=\{got2.length()} val=\{if got2.length() > 0 { got2[0] } else { -1 }}")
+  debug_assert(got2.length() == 1 && got2[0] == best_hour * 60, "mid-glide Apply must commit exact centered ink \{best_hour * 60}, got len=\{got2.length()} val=\{if got2.length() > 0 { got2[0] } else { -1 }}")
   mobile_audit::assert_idle_quiet(t2, label="mid-glide Apply")
+  t2.dispose()
+}
+
+///|
+test "time_sheet: immediate reopen after mid-glide Apply or Cancel never receives write-back from the old glide" {
+  // (1: Apply mid-glide -> immediate reopen keeps fresh value 09:00, no stale glide write-back)
+  let host1 = SheetHost::new()
+  let val1 = signals::signal(9 * 60)
+  let got1 : Array[Int] = []
+  let t1 = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = TimeSheet(p, host=host1, value=fn() { val1.get() }, on_apply=fn(m) { got1.push(m) }, clock=TimeClock::Hour24)
+    })
+  }, w=390.0, h=852.0, platform=1)
+  time_sheet_test_open(host1, t1)
+  let hr1 = t1.get(view::Role::Slider, label="Hour")
+  let cx1 = hr1.rect.0 + hr1.rect.2 / 2.0
+  let cy1 = hr1.rect.1 + hr1.rect.3 / 2.0
+  let ap1 = t1.get(view::Role::Button, label="Apply")
+  let ax1 = ap1.rect.0 + ap1.rect.2 / 2.0
+  let ay1 = ap1.rect.1 + ap1.rect.3 / 2.0
+  t1.touch(0, cx1, cy1)
+  let _ = t1.frame(ms=16.0)
+  t1.touch(1, cx1, cy1 - 110.0)
+  let _ = t1.frame(ms=16.0)
+  t1.touch(2, cx1, cy1 - 110.0)
+  let _ = t1.frame(ms=16.0)
+  t1.touch(0, ax1, ay1)
+  t1.touch(2, ax1, ay1)
+  // (immediately reopen while sheet is still closing)
+  host1.open(detent=Detent::Large)
+  let _ = t1.frames(60, ms=16.0)
+  let hr1_after = t1.get(view::Role::Slider, label="Hour")
+  debug_assert(got1.length() == 1 && got1[0] > 9 * 60, "mid-glide Apply committed > 09:00")
+  debug_assert(hr1_after.value == "9 o'clock", "reopened after mid-glide Apply must stay at 9 o'clock, got \{hr1_after.value}")
+  mobile_audit::assert_idle_quiet(t1, label="reopen after mid-glide Apply")
+  t1.dispose()
+
+  // (2: Cancel mid-glide -> immediate reopen keeps fresh value 09:00, no stale glide write-back)
+  let host2 = SheetHost::new()
+  let val2 = signals::signal(9 * 60)
+  let got2 : Array[Int] = []
+  let t2 = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = TimeSheet(p, host=host2, value=fn() { val2.get() }, on_apply=fn(m) { got2.push(m) }, clock=TimeClock::Hour24)
+    })
+  }, w=390.0, h=852.0, platform=1)
+  time_sheet_test_open(host2, t2)
+  let hr2 = t2.get(view::Role::Slider, label="Hour")
+  let cx2 = hr2.rect.0 + hr2.rect.2 / 2.0
+  let cy2 = hr2.rect.1 + hr2.rect.3 / 2.0
+  let cl2 = t2.get(view::Role::Button, label="Close")
+  let clx2 = cl2.rect.0 + cl2.rect.2 / 2.0
+  let cly2 = cl2.rect.1 + cl2.rect.3 / 2.0
+  t2.touch(0, cx2, cy2)
+  let _ = t2.frame(ms=16.0)
+  t2.touch(1, cx2, cy2 - 110.0)
+  let _ = t2.frame(ms=16.0)
+  t2.touch(2, cx2, cy2 - 110.0)
+  let _ = t2.frame(ms=16.0)
+  t2.touch(0, clx2, cly2)
+  t2.touch(2, clx2, cly2)
+  // (immediately reopen while sheet is still closing)
+  host2.open(detent=Detent::Large)
+  let _ = t2.frames(60, ms=16.0)
+  let hr2_after = t2.get(view::Role::Slider, label="Hour")
+  debug_assert(got2.length() == 0, "Cancel must not call on_apply")
+  debug_assert(hr2_after.value == "9 o'clock", "reopened after mid-glide Cancel must stay at 9 o'clock, got \{hr2_after.value}")
+  mobile_audit::assert_idle_quiet(t2, label="reopen after mid-glide Cancel")
   t2.dispose()
 }

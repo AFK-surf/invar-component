@@ -265,3 +265,135 @@ test "a_wheel: fling does not re-schedule at_moment per frame at 60Hz or 120Hz a
     t.dispose()
   }
 }
+
+///|
+test "a_wheel: wheel_row_at returns -1 for count <= 0 regardless of offset and wheel_settle returns 0" {
+  debug_assert(wheel_row_at(0.0, 44.0, 0) == -1, "count=0 at=0 -> -1")
+  debug_assert(wheel_row_at(-100.0, 44.0, 0) == -1, "count=0 at=-100 -> -1")
+  debug_assert(wheel_row_at(100.0, 44.0, 0) == -1, "count=0 at=100 -> -1")
+  debug_assert(wheel_row_at(0.0, 0.0, 0) == -1, "count=0 row=0 -> -1")
+  debug_assert(wheel_row_at(0.0, 44.0, -3) == -1, "count<0 -> -1")
+  debug_assert(wheel_settle(88.0, 44.0, 0) == 0.0, "settle count=0 -> 0.0")
+  debug_assert(wheel_settle(-88.0, 44.0, 0) == 0.0, "settle count=0 neg -> 0.0")
+}
+
+///|
+test "a_wheel: value initialized below min_index and dynamic min_index raise both clamp immediately" {
+  // (1: value initialized below min_index)
+  let v1 = signals::signal(2)
+  let t1 = ui::Tester::tree(a_wheel_test_screen(false, false, fn(p) {
+    let _ = Wheel(
+      p,
+      label=fn() { "Hour" },
+      count=12,
+      item=a_wheel_test_pad2,
+      min_index=fn() { 5 },
+      value=fn() { v1.get() },
+      on_change=fn(i) { v1.set(i) },
+    )
+  }), w=390.0, h=852.0, platform=1)
+  let _ = t1.frames(2, ms=16.0)
+  let s1 = t1.get(view::Role::Slider, label="Hour")
+  debug_assert(s1.value == "05", "initial value below min_index must start clamped at 05, got \{s1.value}")
+  t1.dispose()
+
+  // (2: dynamic min_index raise while open snaps wheel and fires on_change)
+  let v2 = signals::signal(2)
+  let lo2 = signals::signal(0)
+  let changes : Array[Int] = []
+  let t2 = ui::Tester::tree(a_wheel_test_screen(false, false, fn(p) {
+    let _ = Wheel(
+      p,
+      label=fn() { "Hour" },
+      count=12,
+      item=a_wheel_test_pad2,
+      min_index=fn() { lo2.get() },
+      value=fn() { v2.get() },
+      on_change=fn(i) {
+        changes.push(i)
+        v2.set(i)
+      },
+    )
+  }), w=390.0, h=852.0, platform=1)
+  let _ = t2.frames(2, ms=16.0)
+  let s2a = t2.get(view::Role::Slider, label="Hour")
+  debug_assert(s2a.value == "02", "starts at 02, got \{s2a.value}")
+  lo2.set(7)
+  let _ = t2.frames(2, ms=16.0)
+  let s2b = t2.get(view::Role::Slider, label="Hour")
+  debug_assert(s2b.value == "07", "dynamic min_index raise to 7 must snap to 07, got \{s2b.value}")
+  debug_assert(v2.get() == 7 && changes.length() == 1 && changes[0] == 7, "on_change must report 7 once, got v=\{v2.get()} len=\{changes.length()}")
+  mobile_audit::assert_idle_quiet(t2, label="wheel dynamic min_index raise")
+  t2.dispose()
+}
+
+///|
+test "a_wheel: live_row releases on unmount and isolates owners across overlapping remount" {
+  let show_a = signals::signal(true)
+  let show_b = signals::signal(false)
+  let slot : signals::Ref[Option[WheelLive]] = ui::ref_new(None)
+  let t = ui::Tester::tree(a_wheel_test_screen(false, false, fn(p) {
+    p.show(fn() { show_a.get() }, fn(box : view::View) -> Unit {
+      let _ = wheel_in(
+        box,
+        label=fn() { "A" },
+        count=12,
+        item=a_wheel_test_pad2,
+        value=fn() { 3 },
+        on_change=fn(_) { },
+        live_row=slot,
+      )
+    }, at_once=true)
+    p.show(fn() { show_b.get() }, fn(box : view::View) -> Unit {
+      let _ = wheel_in(
+        box,
+        label=fn() { "B" },
+        count=12,
+        item=a_wheel_test_pad2,
+        value=fn() { 8 },
+        on_change=fn(_) { },
+        live_row=slot,
+      )
+    }, at_once=true)
+  }), w=390.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  let owner_a = match slot.v {
+    Some(h) => {
+      debug_assert((h.snap)() == 3, "A snaps to 3")
+      Some(h.owner)
+    }
+    None => {
+      debug_assert(false, "slot must be populated when A is mounted")
+      None
+    }
+  }
+  // (mount B before A unmounts: slot transfers to B)
+  show_b.set(true)
+  let _ = t.frames(2, ms=16.0)
+  let owner_b = match slot.v {
+    Some(h) => {
+      debug_assert(Some(h.owner) != owner_a, "B must have a distinct owner NodeId")
+      debug_assert((h.snap)() == 8, "B snaps to 8")
+      Some(h.owner)
+    }
+    None => {
+      debug_assert(false, "slot must be populated by B")
+      None
+    }
+  }
+  // (unmount A: A's cleanup must NOT clobber B's live_row)
+  show_a.set(false)
+  let _ = t.frames(2, ms=16.0)
+  match slot.v {
+    Some(h) => {
+      debug_assert(Some(h.owner) == owner_b, "unmounting A must preserve B as owner")
+      debug_assert((h.snap)() == 8, "B still snaps to 8 after A unmounts")
+    }
+    None => debug_assert(false, "unmounting A must not clear B's slot")
+  }
+  // (unmount B: slot must now clear to None, releasing w/sc)
+  show_b.set(false)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(slot.v is None, "unmounting B must clear live_row to None")
+  t.dispose()
+}

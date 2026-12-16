@@ -202,24 +202,35 @@ pub fn TimeSheet(
   }
   let draft : signals::Signal[Int] = signals::signal(clamp_draft(signals::untracked(value)))
   let committed : signals::Ref[Bool] = ui::ref_new(false)
-  let live_period : signals::Ref[() -> Int] = ui::ref_new(fn() { if signals::untracked(fn() { draft.get() }) / 60 >= 12 { 1 } else { 0 } })
-  let live_hour : signals::Ref[() -> Int] = ui::ref_new(fn() {
-    let h = signals::untracked(fn() { draft.get() }) / 60
-    match clock {
-      Hour24 => h
-      Hour12 => time_to_12h(h).0
-    }
-  })
-  let live_min : signals::Ref[() -> Int] = ui::ref_new(fn() {
-    let mm = signals::untracked(fn() { draft.get() }) % 60
-    if mm > max_step { min_count } else { mm / step }
-  })
+  let live_period : signals::Ref[Option[WheelLive]] = ui::ref_new(None)
+  let live_hour : signals::Ref[Option[WheelLive]] = ui::ref_new(None)
+  let live_min : signals::Ref[Option[WheelLive]] = ui::ref_new(None)
   let live_draft = fn() -> Int {
+    let cur = signals::untracked(fn() { draft.get() })
+    let cur_h = cur / 60
+    let cur_m = cur % 60
     let h = match clock {
-      Hour24 => (live_hour.v)()
-      Hour12 => time_from_12h((live_hour.v)(), (live_period.v)() == 1)
+      Hour24 =>
+      match live_hour.v {
+        Some(lh) => (lh.snap)()
+        None => cur_h
+      }
+      Hour12 => {
+        let p = match live_period.v {
+          Some(lp) => (lp.snap)() == 1
+          None => cur_h >= 12
+        }
+        let hi = match live_hour.v {
+          Some(lh) => (lh.snap)()
+          None => time_to_12h(cur_h).0
+        }
+        time_from_12h(hi, p)
+      }
     }
-    let mi = (live_min.v)()
+    let mi = match live_min.v {
+      Some(lm) => (lm.snap)()
+      None => if cur_m > max_step { min_count } else { cur_m / step }
+    }
     let mm = if mi < min_count {
       mi * step
     } else {
@@ -227,14 +238,48 @@ pub fn TimeSheet(
     }
     clamp_draft(h * 60 + mm)
   }
+  let halt_wheels = fn() {
+    match live_period.v {
+      Some(lp) => { let _ = (lp.snap)() }
+      None => ()
+    }
+    match live_hour.v {
+      Some(lh) => { let _ = (lh.snap)() }
+      None => ()
+    }
+    match live_min.v {
+      Some(lm) => { let _ = (lm.snap)() }
+      None => ()
+    }
+  }
   let restart = fn() {
     committed.v = false
-    draft.set(clamp_draft(signals::untracked(value)))
+    let target = clamp_draft(signals::untracked(value))
+    draft.set(target)
+    let th = target / 60
+    let tm = target % 60
+    let tmi = if tm > max_step { min_count } else { tm / step }
+    match live_period.v {
+      Some(lp) => (lp.put)(if th >= 12 { 1 } else { 0 })
+      None => ()
+    }
+    match live_hour.v {
+      Some(lh) =>
+      (lh.put)(match clock {
+        Hour24 => th
+        Hour12 => time_to_12h(th).0
+      })
+      None => ()
+    }
+    match live_min.v {
+      Some(lm) => (lm.put)(tmi)
+      None => ()
+    }
   }
   parent.box(fn(layer : view::View) -> Unit {
     let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
-    // (react to presence > 0.5 so even immediate cancel -> reopen while closing resets draft and commit guard)
-    layer.reacts(fn() { host.presence() > 0.5 }, fn(on : Bool) { if on { restart() } }, at_start=false)
+    // (react to presence > 0.5 so closing halts any active glide and immediate reopen resets draft + wheels cleanly)
+    layer.reacts(fn() { host.presence() > 0.5 }, fn(on : Bool) { if on { restart() } else { halt_wheels() } }, at_start=false)
     // (if min_minutes rises while the sheet is open, clamp draft immediately so preview, wheels and commit stay in sync)
     layer.reacts(min_bound, fn(_mb : Option[Int]) {
       if signals::untracked(fn() { host.presence() > 0.5 }) {
@@ -246,7 +291,10 @@ pub fn TimeSheet(
       }
     }, at_start=false)
     let head = fn(hd : view::View) {
-      let _ = SheetHead(hd, title=fn() { words.title }, subtitle=fn() { words.format_time(draft.get(), clock) }, on_close=fn() { host.close() })
+      let _ = SheetHead(hd, title=fn() { words.title }, subtitle=fn() { words.format_time(draft.get(), clock) }, on_close=fn() {
+        halt_wheels()
+        host.close()
+      })
     }
     let foot = fn(ft : view::View) {
       let _ = PageInset(ft, side=InsetSide::TextColumn, children=fn(i : view::View) -> Unit {
