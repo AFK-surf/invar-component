@@ -1,0 +1,690 @@
+///| A sheet to pick a date or a span of dates by (`DateSheet`): a `Large` sheet whose head says what is picked so far
+///| (its quiet × closes it and changes nothing), a row of quick periods (`Chip`s: the last 7 days, the last 30, this
+///| month, this year) where a span is picked, the month shown with its turn buttons, the month's days, and one ink
+///| commit (`Button`) under them that hands what was picked to its caller and closes the sheet.
+///|
+///| What is picked is a draft while the sheet is up: it starts as the caller's value each time the sheet opens, and
+///| only the commit hands it over. The ×, the scrim, a drag down and the system's Back all close it with the caller's
+///| value as it was before the sheet opened.
+///|
+///| The days are Invar's: a `headless_core::CalendarCore` holds the month shown, the focus and the draft, and
+///| `headless::calendar` makes the month a `Grid`, its weekdays `ColumnHeader`s and each day a `GridCell` read out by its
+///| whole date and its state ("Today", the range's first or last day, in the range), selected where it is chosen, and
+///| disabled where it cannot be picked. Which days can be picked is the core's: before `min_date`, after `max_date` and
+///| where `is_disabled` says so, a day takes no press and no focus.
+///| Every date sum (a month's first day, a week back, the month before) is the core's `CalDate`'s.
+///|
+///| A day is a finger's reach square (`44pt` / `48dp`). Where seven of them do not fit across the sheet's card
+///| (`mobile_tokens::date_grid_fits`: under `340pt` wide on iOS, `368dp` on Android), the month's days are listed down
+///| instead, one a row: the same days of the same core, read out and picked the same way, never squeezed under a
+///| finger's reach. (Invar's hosts offer no system date picker to hand the narrow case to.)
+
+import "headless"
+import "headless_core"
+import "mobile_tokens"
+import "signals"
+import "view"
+
+///| What the sheet picks: one day, or a span of days (its first and last press; either order).
+#derive(Eq)
+pub enum DatePickMode {
+  Day
+  Span
+}
+
+///| A quick period, up to today: the last `n` days (today the last of them), this month, the month before, this year.
+#derive(Eq)
+pub enum DatePreset {
+  LastDays(Int)
+  ThisMonth
+  LastMonth
+  ThisYear
+}
+
+///| The quick periods offered unless said: the last 7 days, the last 30, this month, this year.
+pub let date_presets_default : Array[DatePreset] = [LastDays(7), LastDays(30), ThisMonth, ThisYear]
+
+///| What the sheet says, in one language: its words, the weekdays' heads, the first day of a week (`0` Sunday … `6`
+///| Saturday), how a month, a day and a span are written and read out, and what each state of a day is called where a
+///| screen reader names it (`sep` between the parts of that name), and the short marks a listed day's row shows at
+///| the range's ends (`start_mark`, `end_mark`).
+pub struct DateWords {
+  title : String
+  apply : String
+  none : String
+  pick_end : String
+  presets : String
+  prev_month : String
+  next_month : String
+  week_start : Int
+  weekday_short : Array[String]
+  weekday_long : Array[String]
+  month_title : (Int, Int) -> String
+  day_spoken : (headless_core::CalDate) -> String
+  span : (headless_core::DateRange) -> String
+  span_spoken : (headless_core::DateRange) -> String
+  preset : (DatePreset) -> String
+  preset_spoken : (DatePreset) -> String
+  today : String
+  start : String
+  end : String
+  within : String
+  start_mark : String
+  end_mark : String
+  sep : String
+}
+
+///| Words of one's own: the parts as `DateWords` names them.
+pub fn DateWords::new(
+  title~ : String,
+  apply~ : String,
+  none~ : String,
+  pick_end~ : String,
+  presets~ : String,
+  prev_month~ : String,
+  next_month~ : String,
+  week_start~ : Int,
+  weekday_short~ : Array[String],
+  weekday_long~ : Array[String],
+  month_title~ : (Int, Int) -> String,
+  day_spoken~ : (headless_core::CalDate) -> String,
+  span~ : (headless_core::DateRange) -> String,
+  span_spoken? : (headless_core::DateRange) -> String,
+  preset~ : (DatePreset) -> String,
+  preset_spoken? : (DatePreset) -> String,
+  today~ : String,
+  start~ : String,
+  end~ : String,
+  within~ : String,
+  start_mark~ : String,
+  end_mark~ : String,
+  sep~ : String,
+) -> DateWords {
+  DateWords::{ title, apply, none, pick_end, presets, prev_month, next_month, week_start, weekday_short, weekday_long, month_title, day_spoken, span, span_spoken: span_spoken.unwrap_or(span), preset, preset_spoken: preset_spoken.unwrap_or(preset), today, start, end, within, start_mark, end_mark, sep }
+}
+
+///| The same words with another title and commit (`"Shot date"`, `"Show photos"`).
+pub fn DateWords::with(self : DateWords, title? : String, apply? : String) -> DateWords {
+  { ..self, title: title.unwrap_or(self.title), apply: apply.unwrap_or(self.apply) }
+}
+
+///|
+pub fn DateWords::title(self : DateWords) -> String {
+  self.title
+}
+
+///|
+pub fn DateWords::apply(self : DateWords) -> String {
+  self.apply
+}
+
+///| How the sheet says a day of `d` (its spoken name: "Monday, March 16, 2026").
+pub fn DateWords::day_spoken(self : DateWords, d : headless_core::CalDate) -> String {
+  (self.day_spoken)(d)
+}
+
+///| How the sheet writes `r` in its head.
+pub fn DateWords::span(self : DateWords, r : headless_core::DateRange) -> String {
+  (self.span)(r)
+}
+
+///| How a screen reader says `r` (each end whole, its year said).
+pub fn DateWords::span_spoken(self : DateWords, r : headless_core::DateRange) -> String {
+  (self.span_spoken)(r)
+}
+
+///| How the sheet names `p` on its chip ("7 days").
+pub fn DateWords::preset(self : DateWords, p : DatePreset) -> String {
+  (self.preset)(p)
+}
+
+///| How a screen reader names `p`'s chip ("Last 7 days").
+pub fn DateWords::preset_spoken(self : DateWords, p : DatePreset) -> String {
+  (self.preset_spoken)(p)
+}
+
+///|
+let date_sheet_months_short_en : Array[String] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+///| "Mar 16" (with ", 2026" where `year`).
+fn date_sheet_short_en(d : headless_core::CalDate, year : Bool) -> String {
+  let md = "\{date_sheet_months_short_en[d.month - 1]} \{d.day}"
+  if year { md + ", \{d.year}" } else { md }
+}
+
+///| English (US): weeks from Sunday, "March 2026", "Mar 3 – Mar 16, 2026".
+pub fn DateWords::en() -> DateWords {
+  DateWords::{
+    title: "Date",
+    apply: "Apply",
+    none: "No date picked",
+    pick_end: "Pick the last day",
+    presets: "Quick periods",
+    prev_month: "Previous month",
+    next_month: "Next month",
+    week_start: 0,
+    weekday_short: ["S", "M", "T", "W", "T", "F", "S"],
+    weekday_long: headless_core::weekday_names_en,
+    month_title: fn(y, m) { "\{headless_core::month_name_en(m)} \{y}" },
+    day_spoken: fn(d) { d.spoken_en() },
+    span: fn(r) {
+      if r.start == r.end {
+        "\{headless_core::weekday_names_en[r.start.weekday()]}, \{date_sheet_short_en(r.start, true)}"
+      } else if r.start.year == r.end.year && r.start.month == r.end.month {
+        "\{date_sheet_short_en(r.start, false)} – \{r.end.day}, \{r.end.year}"
+      } else if r.start.year == r.end.year {
+        "\{date_sheet_short_en(r.start, false)} – \{date_sheet_short_en(r.end, true)}"
+      } else {
+        "\{date_sheet_short_en(r.start, true)} – \{date_sheet_short_en(r.end, true)}"
+      }
+    },
+    span_spoken: fn(r) {
+      if r.start == r.end {
+        r.start.spoken_en()
+      } else {
+        "\{headless_core::month_name_en(r.start.month)} \{r.start.day}, \{r.start.year} to \{headless_core::month_name_en(r.end.month)} \{r.end.day}, \{r.end.year}"
+      }
+    },
+    preset: fn(p) {
+      match p {
+        LastDays(n) => "\{n} days"
+        ThisMonth => "This month"
+        LastMonth => "Last month"
+        ThisYear => "This year"
+      }
+    },
+    preset_spoken: fn(p) {
+      match p {
+        LastDays(n) => "Last \{n} days"
+        ThisMonth => "This month"
+        LastMonth => "Last month"
+        ThisYear => "This year"
+      }
+    },
+    today: "Today",
+    start: "first day of the range",
+    end: "last day of the range",
+    within: "in the range",
+    start_mark: "Start",
+    end_mark: "End",
+    sep: ", ",
+  }
+}
+
+///|
+let date_sheet_weekdays_zh : Array[String] = ["日", "一", "二", "三", "四", "五", "六"]
+
+///| Simplified Chinese: weeks from Monday, "2026年3月", "2026年3月3日至3月16日".
+pub fn DateWords::zh() -> DateWords {
+  DateWords::{
+    title: "日期",
+    apply: "确定",
+    none: "未选择日期",
+    pick_end: "再选结束日期",
+    presets: "快捷时段",
+    prev_month: "上个月",
+    next_month: "下个月",
+    week_start: 1,
+    weekday_short: date_sheet_weekdays_zh,
+    weekday_long: ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"],
+    month_title: fn(y, m) { "\{y}年\{m}月" },
+    day_spoken: fn(d) { "\{d.year}年\{d.month}月\{d.day}日 星期\{date_sheet_weekdays_zh[d.weekday()]}" },
+    span: fn(r) {
+      if r.start == r.end {
+        "\{r.start.year}年\{r.start.month}月\{r.start.day}日 星期\{date_sheet_weekdays_zh[r.start.weekday()]}"
+      } else if r.start.year == r.end.year && r.start.month == r.end.month {
+        "\{r.start.year}年\{r.start.month}月\{r.start.day}日至\{r.end.day}日"
+      } else if r.start.year == r.end.year {
+        "\{r.start.year}年\{r.start.month}月\{r.start.day}日至\{r.end.month}月\{r.end.day}日"
+      } else {
+        "\{r.start.year}年\{r.start.month}月\{r.start.day}日至\{r.end.year}年\{r.end.month}月\{r.end.day}日"
+      }
+    },
+    span_spoken: fn(r) {
+      if r.start == r.end {
+        "\{r.start.year}年\{r.start.month}月\{r.start.day}日 星期\{date_sheet_weekdays_zh[r.start.weekday()]}"
+      } else {
+        "\{r.start.year}年\{r.start.month}月\{r.start.day}日至\{r.end.year}年\{r.end.month}月\{r.end.day}日"
+      }
+    },
+    preset: fn(p) {
+      match p {
+        LastDays(n) => "近 \{n} 天"
+        ThisMonth => "本月"
+        LastMonth => "上个月"
+        ThisYear => "今年"
+      }
+    },
+    preset_spoken: fn(p) {
+      match p {
+        LastDays(n) => "近 \{n} 天"
+        ThisMonth => "本月"
+        LastMonth => "上个月"
+        ThisYear => "今年"
+      }
+    },
+    today: "今天",
+    start: "开始日期",
+    end: "结束日期",
+    within: "在所选范围内",
+    start_mark: "开始",
+    end_mark: "结束",
+    sep: "，",
+  }
+}
+
+///| The span `p` is, up to `today`, kept within `min` … `max`; none where nothing of it is left.
+pub fn date_preset_range(p : DatePreset, today : headless_core::CalDate, min_date? : headless_core::CalDate, max_date? : headless_core::CalDate) -> Option[headless_core::DateRange] {
+  let first = headless_core::CalDate::new(today.year, today.month, 1)
+  let (a, b) = match p {
+    LastDays(n) => (today.add_days(1 - (if n < 1 { 1 } else { n })), today)
+    ThisMonth => (first, today)
+    LastMonth => {
+      let last = first.add_days(-1)
+      (headless_core::CalDate::new(last.year, last.month, 1), last)
+    }
+    ThisYear => (headless_core::CalDate::new(today.year, 1, 1), today)
+  }
+  let from = match min_date {
+    Some(lo) if a.compare(lo) < 0 => lo
+    _ => a
+  }
+  let until = match max_date {
+    Some(hi) if b.compare(hi) > 0 => hi
+    _ => b
+  }
+  if from.compare(until) > 0 {
+    None
+  } else {
+    Some(headless_core::DateRange::normalized(from, until))
+  }
+}
+
+///| Whether the sheet's card holds a week of days a finger's reach each in a window `w` wide on the system `v` plays.
+pub fn date_sheet_grid_fits(v : view::View, w : Double) -> Bool {
+  mobile_tokens::date_grid_fits(w - 2.0 * mobile_tokens::sheet_inset, hit_of(v))
+}
+
+///| A day's spoken name with its state: "Today, " before it, the range's end it is (or being in it) after it. Chosen
+///| is said by the cell itself (`selected`), and a day that cannot be picked takes no press, which is said as disabled.
+fn date_sheet_day_name(words : DateWords, core : headless_core::CalendarCore, d : headless_core::CalDate, today : Bool) -> String {
+  let parts : Array[String] = []
+  parts.push(if today { words.today + words.sep + (words.day_spoken)(d) } else { (words.day_spoken)(d) })
+  match core.range() {
+    Some(r) => {
+      if r.start == d && r.end != d {
+        parts.push(words.start)
+      } else if r.end == d && r.start != d {
+        parts.push(words.end)
+      } else if r.contains(d) && r.start != d {
+        parts.push(words.within)
+      }
+    }
+    None =>
+    match core.pending_start() {
+      Some(s) if s == d && core.mode() == headless_core::CalendarMode::Range => parts.push(words.start)
+      _ => ()
+    }
+  }
+  parts.join(words.sep)
+}
+
+///| What a day of the core shows now (followed: what it reads of the core is told it alone).
+fn date_sheet_state(day : headless::CalendarDay) -> DayState {
+  let start = day.range_start()
+  let end = day.range_end()
+  DayState::new(chosen=day.selected(), start=start, end=end, within=day.in_range(), today=day.today(), off=day.disabled())
+}
+
+///| The draft as `mode` keeps it in the core: a day a span of one.
+fn date_sheet_one(d : Option[headless_core::CalDate]) -> Option[headless_core::DateRange] {
+  match d {
+    Some(x) => Some(headless_core::DateRange::{ start: x, end: x })
+    None => None
+  }
+}
+
+///| The first day of `r`, none for none.
+fn date_sheet_first(r : Option[headless_core::DateRange]) -> Option[headless_core::CalDate] {
+  match r {
+    Some(x) => Some(x.start)
+    None => None
+  }
+}
+
+///| The bar over the days: the month shown (headline, from the words' column) and its turn buttons, each disabled where
+///| the core can turn no further.
+fn date_sheet_month_bar(v : view::View, core : headless_core::CalendarCore, words : DateWords) -> Unit {
+  let _ = v.box(fn(bar : view::View) -> Unit {
+    let _ = bar
+    .row(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .padding(view::Live::Is((mobile_tokens::page_x, 0.0, mobile_tokens::sp_8, 0.0)))
+    let _ = bar.box(fn(t : view::View) -> Unit {
+      let _ = gives_way(t)
+      let _ = Label(t, text=fn() { let (y, m) = core.view_month(); (words.month_title)(y, m) }, style=mobile_tokens::TextStyle::Headline, shrinks=true)
+    })
+    let _ = IconButton(bar, icon="chevron-left", label=words.prev_month, kind=IconButtonKind::Plain, on_press=fn() { core.prev_month() }, disabled=fn() { !core.can_prev_month() })
+    let _ = IconButton(bar, icon="chevron-right", label=words.next_month, kind=IconButtonKind::Plain, on_press=fn() { core.next_month() }, disabled=fn() { !core.can_next_month() })
+  })
+}
+
+///| Whether `d` is a day of the month (`y`, `m`).
+fn date_sheet_own(d : headless_core::CalDate, ym : (Int, Int)) -> Bool {
+  d.year == ym.0 && d.month == ym.1
+}
+
+///| The month a grid shows and its six weeks of dates, read once for all its places (followed): a turn of the month is
+///| told to every place at once, as a theme is (a broadcast, `signals::broadcast_computed`), each place then telling
+///| only what of its own day changed. Let go with `v`.
+fn date_sheet_shown(v : view::View, g : headless::CalendarGrid) -> () -> ((Int, Int), Array[Array[headless_core::CalDate]]) {
+  let c = signals::detached(fn() { signals::broadcast_computed(fn(_) { (g.month(), g.weeks()) }) })
+  let _ = v.owns(fn() { c.dispose() })
+  fn() { c.get() }
+}
+
+///| The date of week `w`, column `c` of what `shown` gives: the grid always shows six weeks.
+fn date_sheet_at(shown : () -> ((Int, Int), Array[Array[headless_core::CalDate]]), w : Int, c : Int) -> headless_core::CalDate {
+  let ws = shown().1
+  ws[w][c]
+}
+
+///| The place of week `w`, column `c` in `cell`, kept as the months turn (its day node given the new date: the core's
+///| `Grid::day` follows its `date`): a day of the month shown, made by `make`, where its date is one; empty (no target,
+///| nothing read out) where it is a day of the month before or after.
+fn date_sheet_slot(cell : view::View, shown : () -> ((Int, Int), Array[Array[headless_core::CalDate]]), w : Int, c : Int, make : (view::View, () -> headless_core::CalDate) -> Unit) -> Unit {
+  // (each place reads the month's weeks once, as its own memo: what it holds reads that)
+  let date = cell.memo(fn() { date_sheet_at(shown, w, c) })
+  let own = cell.memo(fn() { date_sheet_own(date(), shown().0) })
+  cell.show(own, fn(slot : view::View) { make(slot, date) }, at_once=true)
+}
+
+///| The month as a grid: the weekdays' heads, then six weeks of days a finger's reach tall, as wide as the card gives
+///| them (never under a finger's reach: `date_grid_fits`); a day outside the month an empty place. The 42 places are
+///| kept as the months turn: a turn gives their days new dates, it makes and lets go only the places a month's first
+///| and last days move into or out of.
+fn date_sheet_grid(gv : view::View, g : headless::CalendarGrid, words : DateWords) -> Unit {
+  let shown = date_sheet_shown(gv, g)
+  let _ = gv.box(fn(head : view::View) -> Unit {
+    let _ = head.row(view::Live::Is(true)).min_height(view::Live::Is(Some(mobile_tokens::date_weekday_h)))
+    for c in 0..<mobile_tokens::date_week_days {
+      let _ = g.weekday(head, c, fn(h : view::View) {
+        let _ = h.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).center()
+        let _ = Label(h, text=fn() { words.weekday_short[g.weekday_at(c)] }, style=mobile_tokens::TextStyle::Footnote, weight=500, ink=Ink::Secondary, centered=true)
+      }, label=fn() { words.weekday_long[g.weekday_at(c)] })
+    }
+  })
+  for w in 0..<6 {
+    let _ = g.week(gv, fn(row : view::View) {
+      let _ = row.row(view::Live::Is(true))
+      for c in 0..<mobile_tokens::date_week_days {
+        let _ = row.box(fn(cell : view::View) -> Unit {
+          let _ = cell.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).height(view::Live::By(fn() { Some(hit_of(cell)) }))
+          date_sheet_slot(cell, shown, w, c, fn(slot, date) {
+            let _ = g.day(slot, date, fn(dv : view::View, day : headless::CalendarDay) {
+              let _ = dv.grow(view::Live::Is(1.0)).row(view::Live::Is(true))
+              let _ = DayMark(dv, number=fn() { day.date().day.to_string() }, state=fn() { date_sheet_state(day) }, by=dv, key=fn() { day.date().to_epoch_days() })
+            }, in_node=true)
+          })
+        })
+      }
+    })
+  }
+}
+
+///| The month as a list, one day a row a finger's reach tall: its mark (the range's band running down through the
+///| rows), its weekday's name (grey where it cannot be picked), then which end of the range it is. Its places are the
+///| grid's, kept the same way as the months turn.
+fn date_sheet_list(gv : view::View, g : headless::CalendarGrid, words : DateWords) -> Unit {
+  let shown = date_sheet_shown(gv, g)
+  for w in 0..<6 {
+    let _ = g.week(gv, fn(col : view::View) {
+      for c in 0..<mobile_tokens::date_week_days {
+        let _ = col.box(fn(cell : view::View) -> Unit {
+          date_sheet_slot(cell, shown, w, c, fn(slot, date) {
+            let _ = g.day(slot, date, fn(dv : view::View, day : headless::CalendarDay) {
+              let _ = dv
+              .row(view::Live::Is(true))
+              .height(view::Live::By(fn() { Some(hit_of(dv)) }))
+              .lines_up(view::Live::Is(Some(view::Along::Middle)))
+              .padding(view::Live::Is((mobile_tokens::sp_8, 0.0, mobile_tokens::page_x, 0.0)))
+              .gap(view::Live::Is(mobile_tokens::date_list_gap))
+              let _ = DayMark(dv, number=fn() { day.date().day.to_string() }, state=fn() { date_sheet_state(day) }, by=dv, axis=DayAxis::Down, key=fn() { day.date().to_epoch_days() })
+              let _ = dv.box(fn(t : view::View) -> Unit {
+                let _ = gives_way(t)
+                // (a day that cannot be picked: its weekday as grey as its number)
+                let _ = Label(t, text=fn() { words.weekday_long[day.date().weekday()] }, style=mobile_tokens::TextStyle::Callout, ink_by=fn() {
+                  ink_of(mobile_tokens::theme(t), if day.disabled() { Ink::Tertiary } else { Ink::Primary })
+                }, shrinks=true)
+              })
+              let _ = Label(dv, text=fn() {
+                let s = date_sheet_state(day)
+                if s.start && !s.end {
+                  words.start_mark
+                } else if s.end && !s.start {
+                  words.end_mark
+                } else {
+                  ""
+                }
+              }, style=mobile_tokens::TextStyle::Footnote, ink=Ink::Secondary)
+            }, in_node=true)
+          })
+        })
+      }
+    })
+  }
+}
+
+///| Whether the core would take `r` as a range: its ends days that can be picked (in the months one can turn to), and,
+///| where a span may not run over a day that cannot be picked (`spans_off` false), none such between them. The days
+///| between are walked with the core's own `CalDate::add_days` and `is_disabled`.
+fn date_sheet_takes(core : headless_core::CalendarCore, r : headless_core::DateRange, spans_off : Bool) -> Bool {
+  if core.is_disabled(r.start) || core.is_disabled(r.end) || core.is_hidden(r.start) || core.is_hidden(r.end) {
+    return false
+  }
+  if !spans_off {
+    let mut d = r.start
+    while d.compare(r.end) < 0 {
+      if core.is_disabled(d) {
+        return false
+      }
+      d = d.add_days(1)
+    }
+  }
+  true
+}
+
+///| Which quick period's chip is lit for `draft`, of `ranges`: none while a range is half picked or none is picked;
+///| else the one pressed last where the draft is still its range (`pressed`); else, a range picked by hand that is the
+///| span of one or more periods, the first of them in the row (so at most one chip is lit, and the same one each time).
+fn date_sheet_lit(ranges : Array[(DatePreset, headless_core::DateRange)], draft : Option[headless_core::DateRange], pending : Bool, pressed : Option[Int]) -> Option[Int] {
+  if pending {
+    return None
+  }
+  match draft {
+    None => None
+    Some(r) => {
+      match pressed {
+        Some(i) if i < ranges.length() && ranges[i].1 == r => return Some(i)
+        _ => ()
+      }
+      for i, pr in ranges {
+        if pr.1 == r {
+          return Some(i)
+        }
+      }
+      None
+    }
+  }
+}
+
+///| A date sheet of `host` (open it with `host.open(detent=Detent::Large)`): one day or a span (`mode`) picked from the
+///| month's days or, for a span, a quick period (`presets`, up to `today`), starting each time it opens from `value`
+///| and handed to `on_apply` only by its commit, which closes it; closed any other way it hands over nothing.
+///| `today`: the day marked today and that the periods end on. `min_date` / `max_date` / `is_disabled`: the days that
+///| cannot be picked (a photo library's: none before its first photo, none after today); `spans_off`: whether a span
+///| may run over such days (its ends never). `words`: its language (`DateWords::en`, `DateWords::zh`, or one's own).
+///| `presence`, `on_closed`: as `Sheet` takes them.
+///|
+///| What it starts from is taken as the core takes a pick: a value whose ends cannot be picked (out of bounds, disabled,
+///| over a disabled day where `spans_off` is false), or of more than one day where one is picked, starts it with none.
+///| A period whose span the core would not take has no chip. At most one chip is lit (`date_sheet_lit`).
+///| The commit stands in the sheet's fixed foot (`Sheet`'s `foot`), so it is in reach without scrolling the days. As a
+///| grid the sheet is only as tall as it needs (`Sheet`'s `fit`): six weeks are always kept, so its height never moves as
+///| the months turn; listed, it is `Large` and the list scrolls. The head's grey line says the draft on up to two lines.
+#render_thread
+pub fn DateSheet(
+  parent : view::View,
+  host~ : SheetHost,
+  value~ : () -> Option[headless_core::DateRange],
+  on_apply~ : (Option[headless_core::DateRange]) -> Unit,
+  today~ : headless_core::CalDate,
+  mode~ : DatePickMode = DatePickMode::Span,
+  words~ : DateWords = DateWords::en(),
+  presets~ : Array[DatePreset] = date_presets_default,
+  min_date? : headless_core::CalDate,
+  max_date? : headless_core::CalDate,
+  is_disabled? : (headless_core::CalDate) -> Bool,
+  spans_off~ : Bool = true,
+  presence? : SheetPresence,
+  on_closed? : () -> Unit,
+) -> view::View {
+  let draft : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
+  // (the chip pressed last; any other write of the draft lets it go)
+  let pressed : signals::Signal[Option[Int]] = signals::signal_by(None, same=fn(a, b) { a == b })
+  let write = fn(r : Option[headless_core::DateRange]) {
+    pressed.set(None)
+    draft.set(r)
+  }
+  let from = match date_sheet_first(signals::untracked(value)) {
+    Some(d) => d
+    None => today
+  }
+  let core = match mode {
+    Day =>
+    headless_core::CalendarCore::new(
+      from,
+      mode=headless_core::CalendarMode::Single,
+      today=today,
+      week_start=words.week_start,
+      min_date?=min_date,
+      max_date?=max_date,
+      is_disabled?=is_disabled,
+      allow_disabled_in_range=spans_off,
+      selected=fn() { date_sheet_first(draft.get()) },
+      on_selected=fn(d) { write(date_sheet_one(d)) },
+    )
+    Span =>
+    headless_core::CalendarCore::new(
+      from,
+      mode=headless_core::CalendarMode::Range,
+      today=today,
+      week_start=words.week_start,
+      min_date?=min_date,
+      max_date?=max_date,
+      is_disabled?=is_disabled,
+      allow_disabled_in_range=spans_off,
+      range=fn() { draft.get() },
+      on_range=fn(r) { write(r) },
+    )
+  }
+  // (each opening starts from the caller's value, as the core takes it: the month of its first day, or today's)
+  let restart = fn() {
+    write(None)
+    let _ = core.cancel_pending()
+    match signals::untracked(value) {
+      Some(r) =>
+      match mode {
+        Span => { let _ = core.set_range(Some(r)) }
+        Day => if r.start == r.end { let _ = core.select(r.start) }
+      }
+      None => ()
+    }
+    let d = match date_sheet_first(signals::untracked(fn() { draft.get() })) {
+      Some(x) => x
+      None => today
+    }
+    core.go_to_month(d.year, d.month)
+    core.focus_date(d)
+  }
+  let ready = fn() {
+    draft.get() is Some(_) && core.pending_start() is None
+  }
+  let summary = fn() {
+    match core.pending_start() {
+      Some(_) => words.pick_end
+      None =>
+      match draft.get() {
+        Some(r) => (words.span)(r)
+        None => words.none
+      }
+    }
+  }
+  let summary_said = fn() {
+    match core.pending_start() {
+      Some(_) => words.pick_end
+      None =>
+      match draft.get() {
+        Some(r) => (words.span_spoken)(r)
+        None => words.none
+      }
+    }
+  }
+  let ranges : Array[(DatePreset, headless_core::DateRange)] = []
+  if mode == DatePickMode::Span {
+    for p in presets {
+      match date_preset_range(p, today, min_date?=min_date, max_date?=max_date) {
+        Some(r) if date_sheet_takes(core, r, spans_off) => ranges.push((p, r))
+        _ => ()
+      }
+    }
+  }
+  let lit = fn() { date_sheet_lit(ranges, draft.get(), core.pending_start() is Some(_), pressed.get()) }
+  parent.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    layer.reacts(fn() { host.is_open() }, fn(on : Bool) { if on { restart() } }, at_start=false)
+    restart()
+    let head = fn(hd : view::View) {
+      // (the span on up to two lines, never cut; read out with each end whole)
+      let _ = SheetHead(hd, title=fn() { words.title }, subtitle=summary, subtitle_said=summary_said, subtitle_lines=2, on_close=fn() { host.close() })
+    }
+    let foot = fn(ft : view::View) {
+      let _ = PageInset(ft, side=InsetSide::TextColumn, children=fn(i : view::View) -> Unit {
+        let _ = Button(i, label=fn() { words.apply }, kind=ButtonKind::Ink, fill=true, disabled=fn() { !ready() }, on_press=fn() {
+          if signals::untracked(ready) {
+            on_apply(signals::untracked(fn() { draft.get() }))
+            host.close()
+          }
+        })
+      })
+    }
+    let _ = Sheet(layer, host=host, detents=[Detent::Large], presence?=presence, on_closed?=on_closed, head=head, foot=foot, fit=fn() { date_sheet_grid_fits(layer, layer.window_w()) }, content=fn(c : view::View) {
+      if ranges.length() > 0 {
+        let _ = ChipRow(c, label=words.presets, children=fn(row : view::View) {
+          for i, pr in ranges {
+            let (p, r) = pr
+            let _ = Chip(row, label=fn() { (words.preset)(p) }, spoken=fn() { (words.preset_spoken)(p) }, selected=fn() { lit() == Some(i) }, on_press=fn() {
+              if core.set_range(Some(r)) {
+                pressed.set(Some(i))
+                core.focus_date(r.end)
+              }
+            })
+          }
+        })
+      }
+      let _ = headless::calendar(c, core, fn() { words.title }, fn(v : view::View, cal : headless::Calendar) {
+        date_sheet_month_bar(v, core, words)
+        let _ = cal.grid(v, 0, fn(gv : view::View, g : headless::CalendarGrid) {
+          gv.show(fn() { date_sheet_grid_fits(gv, gv.window_w()) }, fn(box : view::View) {
+            let _ = box.padding(view::Live::Is((mobile_tokens::date_grid_x, mobile_tokens::sp_8, mobile_tokens::date_grid_x, 0.0)))
+            date_sheet_grid(box, g, words)
+          }, at_once=true)
+          gv.show(fn() { !date_sheet_grid_fits(gv, gv.window_w()) }, fn(box : view::View) {
+            let _ = box.padding(view::Live::Is((0.0, mobile_tokens::sp_8, 0.0, 0.0)))
+            date_sheet_list(box, g, words)
+          }, at_once=true)
+        }, label=fn() { let (y, m) = core.view_month(); (words.month_title)(y, m) })
+      }, day_label=fn(d, today) { date_sheet_day_name(words, core, d, today) })
+    })
+  })
+}

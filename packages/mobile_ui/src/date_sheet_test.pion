@@ -1,0 +1,870 @@
+import "headless_core"
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///|
+fn date_sheet_test_d(y : Int, m : Int, d : Int) -> headless_core::CalDate {
+  headless_core::CalDate::new(y, m, d)
+}
+
+///|
+fn date_sheet_test_r(a : headless_core::CalDate, b : headless_core::CalDate) -> Option[headless_core::DateRange] {
+  Some(headless_core::DateRange::normalized(a, b))
+}
+
+///| A phone (`59pt` status bar, `34pt` home indicator) with the date sheet of `host` over a page: its value in `value`,
+///| each commit told to `applied`.
+fn date_sheet_test_phone(
+  host : SheetHost,
+  value : signals::Signal[Option[headless_core::DateRange]],
+  applied~ : Array[Option[headless_core::DateRange]] = [],
+  mode~ : DatePickMode = DatePickMode::Span,
+  words~ : DateWords = DateWords::en(),
+  today~ : headless_core::CalDate = date_sheet_test_d(2026, 3, 16),
+  min_date? : headless_core::CalDate,
+  max_date? : headless_core::CalDate,
+  w~ : Double = 390.0,
+  dark~ : Bool = false,
+  android~ : Bool = false,
+) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = DateSheet(p, host=host, value=fn() { value.get() }, on_apply=fn(r) {
+        applied.push(r)
+        value.set(r)
+      }, today=today, mode=mode, words=words, min_date?=min_date, max_date?=max_date)
+    })
+  }, w=w, h=852.0, platform=if android { 2 } else { 1 }, dark=dark)
+}
+
+///| The sheet opened and settled.
+fn date_sheet_test_open(host : SheetHost, t : ui::Tester) -> Unit {
+  let _ = t.frame(ms=16.0)
+  host.open(detent=Detent::Large)
+  let _ = t.frames(60, ms=16.0)
+}
+
+///| Frames enough for any spring to settle.
+fn date_sheet_test_settle(t : ui::Tester) -> Unit {
+  let _ = t.frames(60, ms=16.0)
+}
+
+///|
+fn date_sheet_test_near(a : Double, b : Double, tol~ : Double = 0.51) -> Bool {
+  (a - b).abs() <= tol
+}
+
+///| The days shown, as read out.
+fn date_sheet_test_days(t : ui::Tester) -> Array[ui::SemNode] {
+  t.all(view::Role::GridCell)
+}
+
+///| Whether two boxes overlap by more than a hair.
+fn date_sheet_test_overlap(a : (Double, Double, Double, Double), b : (Double, Double, Double, Double)) -> Bool {
+  let ox = (if a.0 + a.2 < b.0 + b.2 { a.0 + a.2 } else { b.0 + b.2 }) - (if a.0 > b.0 { a.0 } else { b.0 })
+  let oy = (if a.1 + a.3 < b.1 + b.3 { a.1 + a.3 } else { b.1 + b.3 }) - (if a.1 > b.1 { a.1 } else { b.1 })
+  ox > 0.01 && oy > 0.01
+}
+
+///| A finger down at `(x, y)`, moved by `(dx, dy)` over twelve frames, held a moment, let go.
+fn date_sheet_test_drag(t : ui::Tester, x : Double, y : Double, dx : Double, dy : Double) -> Unit {
+  t.touch(0, x, y)
+  let _ = t.frame(ms=16.0)
+  for i = 1; i <= 12; i = i + 1 {
+    t.touch(1, x + dx * i.to_double() / 12.0, y + dy * i.to_double() / 12.0)
+    let _ = t.frame(ms=16.0)
+  }
+  t.touch(1, x + dx, y + dy)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, x + dx, y + dy)
+}
+
+///| The chips said chosen now, by their spoken names.
+fn date_sheet_test_lit_chips(t : ui::Tester) -> Array[String] {
+  let out : Array[String] = []
+  match t.query(view::Role::Group, label="Quick periods") {
+    Some(row) => {
+      for b in t.all(view::Role::Button, within=row) {
+        if b.pressed == Some(true) {
+          out.push(b.label)
+        }
+      }
+    }
+    None => ()
+  }
+  out
+}
+
+///| Every day a finger's reach at least, none over another.
+fn date_sheet_test_targets(t : ui::Tester, hit : Double, at : String) -> Unit {
+  let days = date_sheet_test_days(t)
+  debug_assert(days.length() >= 28, "\{at}: days shown \{days.length()}")
+  for i, a in days {
+    debug_assert(a.rect.2 >= hit - 0.01 && a.rect.3 >= hit - 0.01, "\{at}: \{a.label} \{a.rect.2}×\{a.rect.3} under \{hit}")
+    for j = i + 1; j < days.length(); j = j + 1 {
+      debug_assert(!date_sheet_test_overlap(a.rect, days[j].rect), "\{at}: \{a.label} over \{days[j].label}")
+    }
+  }
+}
+
+///| The words drawn that read `s`.
+fn date_sheet_test_words(t : ui::Tester, s : String) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.words == s {
+      return Some(d)
+    }
+  }
+  None
+}
+
+///| How many discs are drawn in the accent (fully).
+fn date_sheet_test_lit(t : ui::Tester, th : mobile_tokens::Theme) -> Int {
+  let mut n = 0
+  for d in t.drawn() {
+    if date_sheet_test_near(d.w, mobile_tokens::date_disc, tol=0.01) && date_sheet_test_near(d.h, mobile_tokens::date_disc, tol=0.01) && d.ground == th.accent {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///| How many band halves are drawn (the pill grey, as tall as a disc).
+fn date_sheet_test_bands(t : ui::Tester, th : mobile_tokens::Theme) -> Int {
+  let mut n = 0
+  for d in t.drawn() {
+    if d.ground == th.pill && date_sheet_test_near(d.h, mobile_tokens::date_disc, tol=0.01) && d.w < 40.0 {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///|
+test "date_sheet: at 390 the month is a grid of seven days a row, each a finger's reach, none over another, in every look" {
+  for look in [(false, false), (true, false), (false, true), (true, true)] {
+    let (dark, android) = look
+    let hit = if android { 48.0 } else { 44.0 }
+    let host = SheetHost::new()
+    let value = signals::signal_by(date_sheet_test_r(date_sheet_test_d(2026, 3, 3), date_sheet_test_d(2026, 3, 9)), same=fn(a, b) { a == b })
+    let t = date_sheet_test_phone(host, value, dark~, android~)
+    date_sheet_test_open(host, t)
+    let at = "dark=\{dark} android=\{android}"
+    debug_assert(t.query(view::Role::Grid, label="March 2026") is Some(_), "\{at}: March's grid")
+    let days = date_sheet_test_days(t)
+    debug_assert(days.length() == 31, "\{at}: March's 31 days, none of the month round it: \{days.length()}")
+    date_sheet_test_targets(t, hit, at)
+    // (seven a row: the 1st (Sunday) and the 7th (Saturday) on one row, the 8th under the 1st)
+    let d1 = t.get(view::Role::GridCell, label="Sunday, March 1, 2026").rect
+    let d7 = t.get(view::Role::GridCell, label="Saturday, March 7, 2026, in the range", selected=false).rect
+    let d8 = t.get(view::Role::GridCell, label="Sunday, March 8, 2026, in the range").rect
+    debug_assert(date_sheet_test_near(d1.1, d7.1) && d7.0 > d1.0 + 5.0 * hit, "\{at}: a week across")
+    debug_assert(date_sheet_test_near(d8.0, d1.0) && date_sheet_test_near(d8.1, d1.1 + hit), "\{at}: the next week under it")
+    debug_assert(date_sheet_test_near(d1.3, hit), "\{at}: a row a finger's reach tall: \{d1.3}")
+    // (the range's two ends on accent discs, the band between)
+    let th = mobile_tokens::Theme::of(dark)
+    debug_assert(date_sheet_test_lit(t, th) == 2, "\{at}: two accent discs: \{date_sheet_test_lit(t, th)}")
+    debug_assert(date_sheet_test_bands(t, th) == 12, "\{at}: band halves from the 3rd to the 9th: \{date_sheet_test_bands(t, th)}")
+    match date_sheet_test_words(t, "3") {
+      Some(n) => debug_assert(n.ink == th.on_accent, "\{at}: a chosen number on_accent")
+      None => debug_assert(false, "\{at}: the 3rd drawn")
+    }
+    match date_sheet_test_words(t, "16") {
+      Some(n) => debug_assert(n.ink == th.accent && n.words_look.weight == 600, "\{at}: today accent 600")
+      None => debug_assert(false, "\{at}: today drawn")
+    }
+    debug_assert(t.query(view::Role::Button, label="Apply") is Some(_), "\{at}: the commit")
+    mobile_audit::assert_mobile_native(t, android=android, label="date grid \{at}")
+    mobile_audit::assert_idle_quiet(t, label="date grid \{at}")
+    t.dispose()
+  }
+}
+
+///|
+test "date_sheet: where seven days of a finger's reach do not fit, the month's days are listed down, one a row" {
+  debug_assert(mobile_tokens::date_grid_fits(340.0 - 16.0, 44.0) && !mobile_tokens::date_grid_fits(339.0 - 16.0, 44.0), "iOS from 340")
+  debug_assert(mobile_tokens::date_grid_fits(368.0 - 16.0, 48.0) && !mobile_tokens::date_grid_fits(367.0 - 16.0, 48.0), "Android from 368")
+  for look in [(320.0, false), (320.0, true), (360.0, true), (430.0, false), (430.0, true)] {
+    let (w, android) = look
+    let hit = if android { 48.0 } else { 44.0 }
+    let host = SheetHost::new()
+    let value = signals::signal_by(date_sheet_test_r(date_sheet_test_d(2026, 3, 10), date_sheet_test_d(2026, 3, 12)), same=fn(a, b) { a == b })
+    let t = date_sheet_test_phone(host, value, w~, android~)
+    date_sheet_test_open(host, t)
+    let at = "w=\{w} android=\{android}"
+    let days = date_sheet_test_days(t)
+    debug_assert(days.length() == 31, "\{at}: 31 days")
+    date_sheet_test_targets(t, hit, at)
+    let d1 = t.get(view::Role::GridCell, label="Sunday, March 1, 2026").rect
+    let d2 = t.get(view::Role::GridCell, label="Monday, March 2, 2026").rect
+    let listed = !mobile_tokens::date_grid_fits(w - 16.0, hit)
+    if listed {
+      debug_assert(date_sheet_test_near(d2.0, d1.0) && date_sheet_test_near(d2.1, d1.1 + hit), "\{at}: listed down")
+      debug_assert(d1.2 >= w - 16.0 - 1.0, "\{at}: a row across the card: \{d1.2}")
+      // (the weekday's name beside it, the range's ends named)
+      debug_assert(date_sheet_test_words(t, "Sunday") is Some(_), "\{at}: weekday named")
+      debug_assert(date_sheet_test_words(t, "Start") is Some(_) && date_sheet_test_words(t, "End") is Some(_), "\{at}: ends named")
+      let th = mobile_tokens::Theme::of(false)
+      debug_assert(date_sheet_test_lit(t, th) == 2, "\{at}: two accent discs")
+    } else {
+      debug_assert(date_sheet_test_near(d2.1, d1.1) && d2.0 > d1.0, "\{at}: a grid")
+    }
+    mobile_audit::assert_mobile_native(t, android=android, label="date \{at}")
+    mobile_audit::assert_idle_quiet(t, label="date \{at}")
+    t.dispose()
+  }
+}
+
+///|
+test "date_sheet: days before the first photo and after today take no press, are read out disabled; turns and periods stop there" {
+  let host = SheetHost::new()
+  let value : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
+  let applied : Array[Option[headless_core::DateRange]] = []
+  let t = date_sheet_test_phone(host, value, applied~, min_date=date_sheet_test_d(2026, 3, 5), max_date=date_sheet_test_d(2026, 3, 16))
+  date_sheet_test_open(host, t)
+  for label in ["Tuesday, March 17, 2026", "Wednesday, March 4, 2026", "Tuesday, March 31, 2026"] {
+    debug_assert(t.get(view::Role::GridCell, label=label).disabled, "\{label}: disabled")
+    t.click(view::Role::GridCell, label=label)
+    let _ = t.frames(10, ms=16.0)
+    debug_assert(signals::untracked(fn() { value.get() }) is None && date_sheet_test_words(t, "No date picked") is Some(_), "\{label}: picks nothing")
+  }
+  debug_assert(!t.get(view::Role::GridCell, label="Thursday, March 5, 2026").disabled, "the first photo's day can be picked")
+  match date_sheet_test_words(t, "17") {
+    Some(n) => debug_assert(n.ink == mobile_tokens::Theme::of(false).ink3, "a disabled number ink3")
+    None => debug_assert(false, "the 17th drawn")
+  }
+  debug_assert(t.get(view::Role::Button, label="Previous month").disabled && t.get(view::Role::Button, label="Next month").disabled, "no month to turn to")
+  debug_assert(t.get(view::Role::Button, label="Apply").disabled, "nothing to apply")
+  // (the last 30 days start at the first photo; this year too)
+  t.click(view::Role::Button, label="Last 30 days")
+  date_sheet_test_settle(t)
+  debug_assert(t.get(view::Role::Button, label="Last 30 days").pressed == Some(true), "the chip said chosen")
+  debug_assert(date_sheet_test_words(t, "Mar 5 – 16, 2026") is Some(_), "kept to the first photo")
+  debug_assert(t.get(view::Role::Button, label="Last 7 days").pressed == Some(false), "another period not chosen")
+  t.click(view::Role::Button, label="Apply")
+  date_sheet_test_settle(t)
+  debug_assert(applied.length() == 1 && applied[0] == date_sheet_test_r(date_sheet_test_d(2026, 3, 5), date_sheet_test_d(2026, 3, 16)), "applied once")
+  debug_assert(!signals::untracked(fn() { host.is_open() }), "the commit closes it")
+  mobile_audit::assert_idle_quiet(t, label="date applied")
+  t.dispose()
+}
+
+///|
+test "date_sheet: a span across two months, its ends and its middle read out, applied as one range" {
+  let host = SheetHost::new()
+  let value : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
+  let applied : Array[Option[headless_core::DateRange]] = []
+  let t = date_sheet_test_phone(host, value, applied~, today=date_sheet_test_d(2026, 4, 10), max_date=date_sheet_test_d(2026, 4, 10))
+  date_sheet_test_open(host, t)
+  debug_assert(t.query(view::Role::Grid, label="April 2026") is Some(_), "opens on today's month")
+  debug_assert(t.query(view::Role::GridCell, label="Today, Friday, April 10, 2026") is Some(_), "today named")
+  t.click(view::Role::Button, label="Previous month")
+  date_sheet_test_settle(t)
+  debug_assert(t.query(view::Role::Grid, label="March 2026") is Some(_), "turned back")
+  t.click(view::Role::GridCell, label="Saturday, March 28, 2026")
+  date_sheet_test_settle(t)
+  debug_assert(date_sheet_test_words(t, "Pick the last day") is Some(_), "the head asks for the other end")
+  debug_assert(t.get(view::Role::GridCell, label="Saturday, March 28, 2026, first day of the range").selected == Some(true), "the first end chosen")
+  debug_assert(t.get(view::Role::Button, label="Apply").disabled, "half a range is not applied")
+  t.click(view::Role::Button, label="Next month")
+  date_sheet_test_settle(t)
+  t.click(view::Role::GridCell, label="Friday, April 3, 2026")
+  date_sheet_test_settle(t)
+  debug_assert(date_sheet_test_words(t, "Mar 28 – Apr 3, 2026") is Some(_), "the head says the span")
+  debug_assert(t.get(view::Role::GridCell, label="Friday, April 3, 2026, last day of the range").selected == Some(true), "the last end")
+  debug_assert(t.get(view::Role::GridCell, label="Wednesday, April 1, 2026, in the range").selected == Some(false), "the middle: in the range, not chosen")
+  t.click(view::Role::Button, label="Previous month")
+  date_sheet_test_settle(t)
+  debug_assert(t.query(view::Role::GridCell, label="Saturday, March 28, 2026, first day of the range") is Some(_), "the first end in March")
+  debug_assert(t.query(view::Role::GridCell, label="Tuesday, March 31, 2026, in the range") is Some(_), "March's end in it")
+  let th = mobile_tokens::Theme::of(false)
+  // (Mar 28: after; 29, 30: both; 31: both; the band runs to the month's last day)
+  debug_assert(date_sheet_test_bands(t, th) == 7, "the band in March: \{date_sheet_test_bands(t, th)}")
+  t.click(view::Role::Button, label="Apply")
+  date_sheet_test_settle(t)
+  debug_assert(applied.length() == 1 && applied[0] == date_sheet_test_r(date_sheet_test_d(2026, 3, 28), date_sheet_test_d(2026, 4, 3)), "one range applied")
+  t.dispose()
+}
+
+///|
+test "date_sheet: the leap day: February 2028 has 29 days and the 29th is picked and applied as one day" {
+  let host = SheetHost::new()
+  let value : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
+  let applied : Array[Option[headless_core::DateRange]] = []
+  let t = date_sheet_test_phone(host, value, applied~, mode=DatePickMode::Day, today=date_sheet_test_d(2028, 3, 5))
+  date_sheet_test_open(host, t)
+  debug_assert(t.query(view::Role::Button, label="Last 7 days") is None, "no periods for one day")
+  t.click(view::Role::Button, label="Previous month")
+  date_sheet_test_settle(t)
+  debug_assert(t.query(view::Role::Grid, label="February 2028") is Some(_), "February 2028")
+  debug_assert(date_sheet_test_days(t).length() == 29, "29 days: \{date_sheet_test_days(t).length()}")
+  t.click(view::Role::GridCell, label="Tuesday, February 29, 2028")
+  date_sheet_test_settle(t)
+  debug_assert(t.get(view::Role::GridCell, label="Tuesday, February 29, 2028").selected == Some(true), "chosen")
+  debug_assert(date_sheet_test_words(t, "Tuesday, Feb 29, 2028") is Some(_), "the head says the day")
+  debug_assert(date_sheet_test_lit(t, mobile_tokens::Theme::of(false)) == 1, "one accent disc")
+  t.click(view::Role::Button, label="Apply")
+  date_sheet_test_settle(t)
+  debug_assert(applied.length() == 1 && applied[0] == date_sheet_test_r(date_sheet_test_d(2028, 2, 29), date_sheet_test_d(2028, 2, 29)), "the leap day applied")
+  // (a year on, February has 28)
+  date_sheet_test_open(host, t)
+  for _ in 0..<12 {
+    t.click(view::Role::Button, label="Next month")
+    let _ = t.frames(2, ms=16.0)
+  }
+  date_sheet_test_settle(t)
+  debug_assert(t.query(view::Role::Grid, label="February 2029") is Some(_) && date_sheet_test_days(t).length() == 28, "February 2029: 28 days")
+  t.dispose()
+}
+
+///|
+test "date_sheet: closed by its ×, the scrim or Android's Back, it hands nothing over and opens again on what was there" {
+  for way in ["×", "scrim", "Back", "drag"] {
+    let host = SheetHost::new()
+    let before = date_sheet_test_r(date_sheet_test_d(2026, 3, 3), date_sheet_test_d(2026, 3, 9))
+    let value = signals::signal_by(before, same=fn(a, b) { a == b })
+    let applied : Array[Option[headless_core::DateRange]] = []
+    let t = date_sheet_test_phone(host, value, applied~, android=way == "Back")
+    date_sheet_test_open(host, t)
+    debug_assert(date_sheet_test_words(t, "Mar 3 – 9, 2026") is Some(_), "\{way}: opens on the value")
+    // (a period, then a range half picked)
+    t.click(view::Role::Button, label="Last 7 days")
+    date_sheet_test_settle(t)
+    debug_assert(date_sheet_test_words(t, "Mar 10 – 16, 2026") is Some(_), "\{way}: the draft moved")
+    t.click(view::Role::GridCell, label="Monday, March 2, 2026")
+    date_sheet_test_settle(t)
+    if way == "Back" {
+      debug_assert(t.takes_back(), "Back is the sheet's")
+    }
+    match way {
+      "×" => t.click(view::Role::Button, label="Close")
+      "scrim" => {
+        t.touch(0, 20.0, 30.0)
+        t.touch(2, 20.0, 30.0)
+      }
+      // (pulled down by its head, far and fast)
+      "drag" => {
+        let close = t.get(view::Role::Button, label="Close").rect
+        date_sheet_test_drag(t, 195.0, close.1 + close.3 / 2.0, 0.0, 600.0)
+      }
+      _ => t.back()
+    }
+    let _ = t.frames(90, ms=16.0)
+    debug_assert(!signals::untracked(fn() { host.is_open() }), "\{way}: closed")
+    debug_assert(applied.length() == 0 && signals::untracked(fn() { value.get() }) == before, "\{way}: nothing handed over")
+    mobile_audit::assert_idle_quiet(t, label="date closed by \{way}")
+    date_sheet_test_open(host, t)
+    debug_assert(date_sheet_test_words(t, "Mar 3 – 9, 2026") is Some(_), "\{way}: opened again on the value")
+    debug_assert(t.query(view::Role::GridCell, label="Tuesday, March 3, 2026, first day of the range") is Some(_), "\{way}: its first day chosen again")
+    debug_assert(t.get(view::Role::Button, label="Last 7 days").pressed == Some(false), "\{way}: no period chosen")
+    debug_assert(date_sheet_test_words(t, "Pick the last day") is None, "\{way}: the half-picked range let go")
+    t.dispose()
+  }
+}
+
+///|
+test "date_sheet: Dynamic Type 1.3 at 320, 390 and 430 wide, English and Chinese, every day still a finger's reach" {
+  for words in [DateWords::en(), DateWords::zh()] {
+    for w in [320.0, 390.0, 430.0] {
+      for android in [false, true] {
+        let host = SheetHost::new()
+        let value = signals::signal_by(date_sheet_test_r(date_sheet_test_d(2026, 3, 3), date_sheet_test_d(2026, 3, 9)), same=fn(a, b) { a == b })
+        let t = date_sheet_test_phone(host, value, words~, w~, android~)
+        t.set_font_scale(1.3)
+        date_sheet_test_open(host, t)
+        let at = "\{words.title()} w=\{w} android=\{android} type 1.3"
+        date_sheet_test_targets(t, if android { 48.0 } else { 44.0 }, at)
+        mobile_audit::assert_mobile_native(t, android=android, label=at)
+        mobile_audit::assert_idle_quiet(t, label=at)
+        t.dispose()
+      }
+    }
+  }
+}
+
+///|
+test "date_sheet: read out: the month a grid by its name, weekdays by their whole names, days by their whole dates, today current; in Chinese from Monday" {
+  let host = SheetHost::new()
+  let value = signals::signal_by(date_sheet_test_r(date_sheet_test_d(2026, 3, 3), date_sheet_test_d(2026, 3, 9)), same=fn(a, b) { a == b })
+  let t = date_sheet_test_phone(host, value)
+  date_sheet_test_open(host, t)
+  t.set_a11y(true)
+  t.draw()
+  let dump = t.a11y_dump()
+  debug_assert(dump.contains("Grid \"March 2026\""), "the month: " + dump)
+  debug_assert(dump.contains("ColumnHeader \"Sunday\""), "the weekdays by their names")
+  debug_assert(dump.contains("GridCell \"Today, Monday, March 16, 2026\" current=date"), "today")
+  debug_assert(t.get(view::Role::GridCell, label="Tuesday, March 3, 2026, first day of the range").selected == Some(true), "the first day selected")
+  debug_assert(t.get(view::Role::GridCell, label="Monday, March 9, 2026, last day of the range").selected == Some(true), "the last day selected")
+  debug_assert(t.get(view::Role::GridCell, label="Thursday, March 5, 2026, in the range").selected == Some(false), "the middle in it")
+  debug_assert(t.get(view::Role::GridCell, label="Tuesday, March 17, 2026").disabled == false, "no limits: enabled")
+  t.dispose()
+  let host2 = SheetHost::new()
+  let value2 = signals::signal_by(date_sheet_test_r(date_sheet_test_d(2026, 3, 3), date_sheet_test_d(2026, 3, 9)), same=fn(a, b) { a == b })
+  let t2 = date_sheet_test_phone(host2, value2, words=DateWords::zh(), max_date=date_sheet_test_d(2026, 3, 16))
+  date_sheet_test_open(host2, t2)
+  debug_assert(t2.query(view::Role::Grid, label="2026年3月") is Some(_), "月份")
+  let heads = t2.all(view::Role::ColumnHeader)
+  debug_assert(heads.length() == 7 && heads[0].label == "星期一" && heads[6].label == "星期日", "从星期一起: \{heads[0].label}")
+  debug_assert(heads[0].rect.0 < heads[6].rect.0, "星期一在左")
+  debug_assert(t2.query(view::Role::GridCell, label="今天，2026年3月16日 星期一") is Some(_), "今天")
+  debug_assert(t2.get(view::Role::GridCell, label="2026年3月3日 星期二，开始日期").selected == Some(true), "开始日期")
+  debug_assert(t2.get(view::Role::GridCell, label="2026年3月9日 星期一，结束日期").selected == Some(true), "结束日期")
+  debug_assert(t2.get(view::Role::GridCell, label="2026年3月17日 星期二").disabled, "未来日期禁用")
+  debug_assert(date_sheet_test_words(t2, "2026年3月3日至9日") is Some(_), "标题行写出范围")
+  debug_assert(t2.query(view::Role::Button, label="近 7 天") is Some(_) && t2.query(view::Role::Button, label="确定") is Some(_), "中文按钮")
+  t2.dispose()
+}
+
+///|
+test "date_sheet: a picked day's disc fades in on frames the host draws, a second pick takes over from where it is, then nothing is drawn" {
+  let host = SheetHost::new()
+  let value : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
+  let t = date_sheet_test_phone(host, value, mode=DatePickMode::Day)
+  date_sheet_test_open(host, t)
+  let th = mobile_tokens::Theme::of(false)
+  // (the most accent any disc is drawn in, 0 … 255)
+  let lit = fn() {
+    let mut most = 0.0
+    for d in t.drawn() {
+      if date_sheet_test_near(d.w, mobile_tokens::date_disc, tol=0.01) && (d.ground >> 8) == (th.accent >> 8) {
+        let a = (d.ground & 0xFFL).to_double()
+        most = if a > most { a } else { most }
+      }
+    }
+    most
+  }
+  let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { t.click(view::Role::GridCell, label="Tuesday, March 10, 2026") }, probe=lit, ms=500.0, min_travel=200.0, label="a day picked")
+  // (picked again mid-fade: the first fades out from where it is, the second in)
+  t.click(view::Role::GridCell, label="Wednesday, March 11, 2026")
+  let _ = t.frames(3, ms=16.0)
+  t.click(view::Role::GridCell, label="Thursday, March 12, 2026")
+  date_sheet_test_settle(t)
+  debug_assert(t.get(view::Role::GridCell, label="Thursday, March 12, 2026").selected == Some(true), "the last pick holds")
+  debug_assert(date_sheet_test_lit(t, th) == 1, "one disc lit")
+  mobile_audit::assert_idle_quiet(t, label="date picks settled")
+  t.dispose()
+}
+
+///|
+test "date_sheet: periods cut to the same span light one chip: the one pressed last, else the first of them in the row" {
+  let host = SheetHost::new()
+  let value : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
+  let t = date_sheet_test_phone(host, value, min_date=date_sheet_test_d(2026, 3, 5), max_date=date_sheet_test_d(2026, 3, 16))
+  date_sheet_test_open(host, t)
+  for label in ["Last 30 days", "This year", "This month"] {
+    t.click(view::Role::Button, label=label)
+    date_sheet_test_settle(t)
+    let lit = date_sheet_test_lit_chips(t)
+    debug_assert(lit == [label], "pressed \{label}: lit \{lit.join(", ")}")
+  }
+  // (picked by hand: Mar 5 to Mar 16 is 30 days, this month and this year at once: the first of them in the row)
+  t.click(view::Role::GridCell, label="Thursday, March 5, 2026, first day of the range")
+  date_sheet_test_settle(t)
+  debug_assert(date_sheet_test_lit_chips(t).length() == 0, "half picked: none lit")
+  t.click(view::Role::GridCell, label="Today, Monday, March 16, 2026")
+  date_sheet_test_settle(t)
+  let lit = date_sheet_test_lit_chips(t)
+  debug_assert(lit == ["Last 30 days"], "by hand: \{lit.join(", ")}")
+  t.dispose()
+}
+
+///|
+test "date_sheet: a period the core would not take has no chip; a value it would not take opens as none and cannot be applied as it was" {
+  // (today itself cannot be picked: every period ends on it)
+  let host = SheetHost::new()
+  let value : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill()
+      let _ = DateSheet(p, host=host, value=fn() { value.get() }, on_apply=fn(r) { value.set(r) }, today=date_sheet_test_d(2026, 3, 16), is_disabled=fn(d) { d == date_sheet_test_d(2026, 3, 16) })
+    })
+  }, w=390.0, h=852.0, platform=1)
+  date_sheet_test_open(host, t)
+  debug_assert(t.query(view::Role::Button, label="Last 7 days") is None && t.query(view::Role::Group, label="Quick periods") is None, "no chip that does nothing")
+  t.dispose()
+  // (values out of bounds, on a disabled day, of many days for one)
+  let cases : Array[(String, DatePickMode, Option[headless_core::DateRange])] = [
+    ("past today", DatePickMode::Span, date_sheet_test_r(date_sheet_test_d(2026, 3, 10), date_sheet_test_d(2026, 3, 20))),
+    ("before the first photo", DatePickMode::Span, date_sheet_test_r(date_sheet_test_d(2026, 2, 1), date_sheet_test_d(2026, 3, 9))),
+    ("a disabled end", DatePickMode::Span, date_sheet_test_r(date_sheet_test_d(2026, 3, 7), date_sheet_test_d(2026, 3, 9))),
+    ("many days for one", DatePickMode::Day, date_sheet_test_r(date_sheet_test_d(2026, 3, 3), date_sheet_test_d(2026, 3, 9))),
+  ]
+  for c in cases {
+    let (at, mode, v) = c
+    let host = SheetHost::new()
+    let value = signals::signal_by(v, same=fn(a, b) { a == b })
+    let applied : Array[Option[headless_core::DateRange]] = []
+    let t = ui::Tester::tree(fn(root : view::View) {
+      let _ = root.box(fn(p : view::View) -> Unit {
+        mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+        let _ = p.fill()
+        let _ = DateSheet(p, host=host, value=fn() { value.get() }, on_apply=fn(r) { applied.push(r) }, today=date_sheet_test_d(2026, 3, 16), mode=mode, min_date=date_sheet_test_d(2026, 3, 1), max_date=date_sheet_test_d(2026, 3, 16), is_disabled=fn(d) { d == date_sheet_test_d(2026, 3, 7) })
+      })
+    }, w=390.0, h=852.0, platform=1)
+    date_sheet_test_open(host, t)
+    debug_assert(date_sheet_test_words(t, "No date picked") is Some(_), "\{at}: opens with none")
+    debug_assert(t.get(view::Role::Button, label="Apply").disabled, "\{at}: nothing to apply")
+    t.click(view::Role::Button, label="Apply")
+    date_sheet_test_settle(t)
+    debug_assert(applied.length() == 0, "\{at}: not handed over as it was")
+    t.dispose()
+  }
+}
+
+///|
+test "date_sheet: a span that may not run over a day that cannot be picked: a period over one has no chip" {
+  let host = SheetHost::new()
+  let value : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill()
+      let _ = DateSheet(p, host=host, value=fn() { value.get() }, on_apply=fn(r) { value.set(r) }, today=date_sheet_test_d(2026, 3, 16), is_disabled=fn(d) { d == date_sheet_test_d(2026, 3, 2) }, spans_off=false)
+    })
+  }, w=390.0, h=852.0, platform=1)
+  date_sheet_test_open(host, t)
+  debug_assert(t.query(view::Role::Button, label="Last 7 days") is Some(_), "Mar 10 to 16: clear")
+  for gone in ["Last 30 days", "This month", "This year"] {
+    debug_assert(t.query(view::Role::Button, label=gone) is None, "\{gone}: runs over Mar 2, no chip")
+  }
+  // (picked by hand over it: the core starts again from the second press)
+  t.click(view::Role::GridCell, label="Sunday, March 1, 2026")
+  t.click(view::Role::GridCell, label="Tuesday, March 3, 2026")
+  date_sheet_test_settle(t)
+  debug_assert(t.get(view::Role::Button, label="Apply").disabled, "no range over it")
+  t.dispose()
+}
+
+///|
+test "date_sheet: English chips read short and are said in full; the last one scrolls into reach and is chosen" {
+  let host = SheetHost::new()
+  let value : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
+  let t = date_sheet_test_phone(host, value, w=320.0)
+  date_sheet_test_open(host, t)
+  debug_assert(date_sheet_test_words(t, "7 days") is Some(_) && date_sheet_test_words(t, "30 days") is Some(_), "short words")
+  debug_assert(date_sheet_test_words(t, "Last 7 days") is None, "not the long ones")
+  debug_assert(t.query(view::Role::Button, label="Last 7 days") is Some(_), "said in full")
+  let last = fn() { t.get(view::Role::Button, label="This year").rect }
+  debug_assert(last().0 + last().2 > 320.0, "This year starts out of sight: \{last().0}")
+  let row = t.get(view::Role::Group, label="Quick periods").rect
+  date_sheet_test_drag(t, 200.0, row.1 + row.3 / 2.0, -260.0, 0.0)
+  date_sheet_test_settle(t)
+  debug_assert(last().0 + last().2 <= 320.0 + 0.5 && last().0 >= 0.0, "scrolled into reach: \{last().0}")
+  t.click(view::Role::Button, label="This year")
+  date_sheet_test_settle(t)
+  debug_assert(date_sheet_test_lit_chips(t) == ["This year"], "chosen")
+  t.dispose()
+}
+
+///|
+test "date_sheet: at 320 the commit is in reach without scrolling the days; the last day scrolls up over it, is picked and applied" {
+  for android in [false, true] {
+    let host = SheetHost::new()
+    let value : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
+    let applied : Array[Option[headless_core::DateRange]] = []
+    let t = date_sheet_test_phone(host, value, applied~, mode=DatePickMode::Day, w=320.0, android~, today=date_sheet_test_d(2026, 3, 20))
+    date_sheet_test_open(host, t)
+    let apply = t.get(view::Role::Button, label="Apply").rect
+    debug_assert(apply.1 + apply.3 <= 852.0 - 34.0 + 0.5, "android=\{android}: the commit over the home indicator: \{apply.1 + apply.3}")
+    let card = t.get(view::Role::Dialog, label="Sheet").rect
+    debug_assert(apply.1 + apply.3 >= card.1 + card.3 - 34.0 - 16.0 - 0.5, "android=\{android}: at the card's foot")
+    let day = fn() { t.get(view::Role::GridCell, label="Tuesday, March 31, 2026").rect }
+    debug_assert(day().1 > apply.1, "android=\{android}: the 31st under the commit to start")
+    for _ in 0..<3 {
+      date_sheet_test_drag(t, 160.0, 600.0, 0.0, -400.0)
+      date_sheet_test_settle(t)
+    }
+    debug_assert(day().1 + day().3 <= apply.1 + 0.5 && day().1 > card.1, "android=\{android}: the 31st scrolled up over the commit: \{day().1}")
+    t.click(view::Role::GridCell, label="Tuesday, March 31, 2026")
+    date_sheet_test_settle(t)
+    t.click(view::Role::Button, label="Apply")
+    date_sheet_test_settle(t)
+    debug_assert(applied.length() == 1 && applied[0] == date_sheet_test_r(date_sheet_test_d(2026, 3, 31), date_sheet_test_d(2026, 3, 31)), "android=\{android}: applied")
+    mobile_audit::assert_idle_quiet(t, label="date 320 applied")
+    t.dispose()
+  }
+}
+
+///|
+test "date_sheet: listed, a day that cannot be picked has its weekday as grey as its number" {
+  let host = SheetHost::new()
+  let value : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
+  let t = date_sheet_test_phone(host, value, w=320.0, max_date=date_sheet_test_d(2026, 3, 16))
+  date_sheet_test_open(host, t)
+  let th = mobile_tokens::Theme::of(false)
+  for c in [("Tuesday, March 17, 2026", "Tuesday", true), ("Tuesday, March 10, 2026", "Tuesday", false)] {
+    let (label, wd, off) = c
+    let r = t.get(view::Role::GridCell, label=label).rect
+    let mut ink = 0L
+    for d in t.drawn() {
+      if d.words == wd && d.y >= r.1 && d.y < r.1 + r.3 {
+        ink = d.ink
+      }
+    }
+    debug_assert(ink == (if off { th.ink3 } else { th.ink }), "\{label}: weekday ink \{ink}")
+  }
+  t.dispose()
+}
+
+///|
+test "date_sheet: the weekdays' heads grow with Dynamic Type" {
+  let host = SheetHost::new()
+  let value : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
+  let t = date_sheet_test_phone(host, value)
+  t.set_font_scale(1.3)
+  date_sheet_test_open(host, t)
+  let head = t.all(view::Role::ColumnHeader)[0].rect
+  let line = mobile_tokens::TextStyle::Footnote.line() * 1.3
+  debug_assert(head.3 >= line - 0.01, "head \{head.3} under its line \{line}")
+  let first = t.get(view::Role::GridCell, label="Sunday, March 1, 2026").rect
+  debug_assert(first.1 >= head.1 + head.3 - 0.01, "days under the heads")
+  t.dispose()
+}
+
+///|
+test "date_sheet: the window turning narrow and wide again turns the grid to a list and back, the pick kept" {
+  let host = SheetHost::new()
+  let value : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
+  let t = date_sheet_test_phone(host, value, w=390.0)
+  date_sheet_test_open(host, t)
+  t.click(view::Role::GridCell, label="Tuesday, March 3, 2026")
+  t.click(view::Role::GridCell, label="Monday, March 9, 2026")
+  date_sheet_test_settle(t)
+  let grid = fn() {
+    let a = t.get(view::Role::GridCell, label="Sunday, March 1, 2026").rect
+    let b = t.get(view::Role::GridCell, label="Monday, March 2, 2026").rect
+    date_sheet_test_near(a.1, b.1)
+  }
+  debug_assert(grid(), "a grid at 390")
+  for w in [320.0, 390.0] {
+    t.resize(w, 852.0)
+    date_sheet_test_settle(t)
+    debug_assert(grid() == (w == 390.0), "w=\{w}: grid \{grid()}")
+    debug_assert(t.get(view::Role::GridCell, label="Tuesday, March 3, 2026, first day of the range").selected == Some(true), "w=\{w}: kept")
+    debug_assert(date_sheet_test_words(t, "Mar 3 – 9, 2026") is Some(_), "w=\{w}: the head kept")
+    mobile_audit::assert_mobile_native(t, label="w=\{w}")
+    mobile_audit::assert_idle_quiet(t, label="w=\{w}")
+  }
+  t.dispose()
+}
+
+///| One of the window tree's running counts (`view::TreeCount`).
+fn date_sheet_test_count(c : view::TreeCount) -> Int {
+  match ui::view_tree() {
+    Some(tree) => tree.work_count(c)
+    None => 0
+  }
+}
+
+///| Live nodes: made less let go.
+fn date_sheet_test_live() -> Int {
+  date_sheet_test_count(view::TreeCount::Made) - date_sheet_test_count(view::TreeCount::LetGo)
+}
+
+///| A finger's press on the button called `label`, lifted, the frames drawn as a host draws them (as `mobile_bench`
+///| does): what the tree made, let go of and laid out from the lift on.
+fn date_sheet_test_turn(t : ui::Tester, label : String) -> (Int, Int, Int) {
+  let r = t.get(view::Role::Button, label=label).rect
+  let (x, y) = (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
+  t.touch(0, x, y)
+  for _ in 0..<12 {
+    let _ = t.frame_as_host()
+  }
+  let made = date_sheet_test_count(view::TreeCount::Made)
+  let gone = date_sheet_test_count(view::TreeCount::LetGo)
+  let laid = date_sheet_test_count(view::TreeCount::Laid)
+  t.touch(2, x, y)
+  for _ in 0..<60 {
+    let _ = t.frame_as_host()
+  }
+  (date_sheet_test_count(view::TreeCount::Made) - made, date_sheet_test_count(view::TreeCount::LetGo) - gone, date_sheet_test_count(view::TreeCount::Laid) - laid)
+}
+
+///|
+test "date_sheet: a month turned makes and lets go only the places the months' ends move through, and rests at zero frames (counts)" {
+  let host = SheetHost::new()
+  let value = signals::signal_by(date_sheet_test_r(date_sheet_test_d(2026, 3, 3), date_sheet_test_d(2026, 3, 9)), same=fn(a, b) { a == b })
+  let t = date_sheet_test_phone(host, value)
+  date_sheet_test_open(host, t)
+  mobile_audit::assert_idle_quiet(t, label="before the turn")
+  let live0 = date_sheet_test_live()
+  // (to February 2026: 28 days to March's 31)
+  let (made1, gone1, laid1) = date_sheet_test_turn(t, "Previous month")
+  debug_assert(t.query(view::Role::Grid, label="February 2026") is Some(_), "turned")
+  let live1 = date_sheet_test_live()
+  mobile_audit::assert_idle_quiet(t, label="month turned")
+  let (made2, gone2, laid2) = date_sheet_test_turn(t, "Next month")
+  debug_assert(t.query(view::Role::Grid, label="March 2026") is Some(_), "turned back")
+  let live2 = date_sheet_test_live()
+  mobile_audit::assert_idle_quiet(t, label="month turned back")
+  debug_assert(live2 == live0, "back to March: \{live2} live nodes, \{live0} before")
+  debug_assert(live0 - live1 > 0 && live0 - live1 <= 3 * 12, "February lets go of 3 days' nodes: \{live0} to \{live1}")
+  // (counted as a host draws: live 420 → 396 → 420; to February made 0, let go 24, laid 40; back made 24, let go 0,
+  // laid 88: the same numbers as mobile_bench's `date_sheet` month phases. r2, every day keyed by its date: made
+  // 308 / 332, laid 562 / 610)
+  debug_assert(made1 == 0 && gone1 <= 3 * 8 && made2 <= 3 * 8 && gone2 == 0, "only the places a month's ends move through: \{made1}/\{gone1} \{made2}/\{gone2}")
+  debug_assert(laid1 <= 60 && laid2 <= 120, "laid \{laid1} \{laid2}")
+  t.dispose()
+}
+
+///|
+test "date_sheet: as a grid the sheet is as tall as it holds, six weeks kept so the months never move it; listed, it is Large" {
+  for android in [false, true] {
+    let host = SheetHost::new()
+    let value = signals::signal_by(date_sheet_test_r(date_sheet_test_d(2026, 3, 3), date_sheet_test_d(2026, 3, 9)), same=fn(a, b) { a == b })
+    let t = date_sheet_test_phone(host, value, android~, max_date=date_sheet_test_d(2026, 12, 31))
+    date_sheet_test_open(host, t)
+    let card = fn() { t.get(view::Role::Dialog, label="Sheet").rect }
+    let first = card()
+    debug_assert(first.1 > 59.0 + 8.0 + 100.0, "android=\{android}: fitted under Large: top \{first.1}")
+    debug_assert(date_sheet_test_near(first.1 + first.3, 852.0 - 8.0), "its foot kept")
+    // (from the sixth week's row to the commit: the body's own 16 and the foot's 0)
+    let apply = t.get(view::Role::Button, label="Apply").rect
+    let hit = if android { 48.0 } else { 44.0 }
+    let grid = t.get(view::Role::Grid, label="March 2026").rect
+    debug_assert(apply.1 - (grid.1 + grid.3) <= 16.0 + (hit - 50.0).abs() + 1.0, "android=\{android}: no room under the weeks: \{apply.1 - (grid.1 + grid.3)}")
+    // (February 2026 fills four weeks, August 2026 six: the card stays)
+    for turn in ["Previous month", "Next month", "Next month", "Next month", "Next month", "Next month", "Next month"] {
+      t.click(view::Role::Button, label=turn)
+      date_sheet_test_settle(t)
+      debug_assert(date_sheet_test_near(card().1, first.1, tol=0.01) && date_sheet_test_near(card().3, first.3, tol=0.01), "android=\{android}: \{turn}: the card moved to \{card().1}")
+    }
+    debug_assert(t.query(view::Role::Grid, label="August 2026") is Some(_), "to August")
+    mobile_audit::assert_idle_quiet(t, label="fitted")
+    t.dispose()
+  }
+  let host = SheetHost::new()
+  let value = signals::signal_by(date_sheet_test_r(date_sheet_test_d(2026, 3, 3), date_sheet_test_d(2026, 3, 9)), same=fn(a, b) { a == b })
+  let t = date_sheet_test_phone(host, value, w=320.0)
+  date_sheet_test_open(host, t)
+  debug_assert(date_sheet_test_near(t.get(view::Role::Dialog, label="Sheet").rect.1, 59.0 + 8.0), "listed: Large")
+  t.dispose()
+}
+
+///| Whether the words reading `s` are drawn cut short (an ellipsis or lines left off).
+fn date_sheet_test_cut(t : ui::Tester, s : String) -> Bool {
+  match ui::view_tree() {
+    Some(tree) => {
+      for d in t.drawn() {
+        if d.words == s {
+          match tree.view_of(d.id) {
+            Some(v) => return v.words_cut_now()
+            None => ()
+          }
+        }
+      }
+    }
+    None => ()
+  }
+  true
+}
+
+///|
+test "date_sheet: the head writes a span short and whole on up to two lines, and reads each end out in full" {
+  let cases : Array[(DateWords, Double, Option[headless_core::DateRange], String, String)] = [
+    (DateWords::zh(), 320.0, date_sheet_test_r(date_sheet_test_d(2026, 3, 3), date_sheet_test_d(2026, 3, 9)), "2026年3月3日至9日", "2026年3月3日至2026年3月9日"),
+    (DateWords::en(), 320.0, date_sheet_test_r(date_sheet_test_d(2026, 3, 3), date_sheet_test_d(2026, 3, 9)), "Mar 3 – 9, 2026", "March 3, 2026 to March 9, 2026"),
+    (DateWords::zh(), 320.0, date_sheet_test_r(date_sheet_test_d(2025, 12, 28), date_sheet_test_d(2026, 1, 3)), "2025年12月28日至2026年1月3日", "2025年12月28日至2026年1月3日"),
+    (DateWords::en(), 320.0, date_sheet_test_r(date_sheet_test_d(2025, 12, 28), date_sheet_test_d(2026, 1, 3)), "Dec 28, 2025 – Jan 3, 2026", "December 28, 2025 to January 3, 2026"),
+    (DateWords::en(), 390.0, date_sheet_test_r(date_sheet_test_d(2026, 2, 24), date_sheet_test_d(2026, 3, 5)), "Feb 24 – Mar 5, 2026", "February 24, 2026 to March 5, 2026"),
+  ]
+  for c in cases {
+    let (words, w, v, shown, said) = c
+    let host = SheetHost::new()
+    let value = signals::signal_by(v, same=fn(a, b) { a == b })
+    let t = date_sheet_test_phone(host, value, words~, w~)
+    t.set_font_scale(1.3)
+    date_sheet_test_open(host, t)
+    debug_assert(date_sheet_test_words(t, shown) is Some(_), "written \{shown}")
+    debug_assert(!date_sheet_test_cut(t, shown), "\{shown}: whole at \{w}, 1.3")
+    debug_assert(t.query(view::Role::Text, label=said) is Some(_), "read out \{said}")
+    mobile_audit::assert_mobile_native(t, label=shown)
+    t.dispose()
+  }
+}
+
+///|
+test "date_sheet: the places kept as the months turn: April starts on Wednesday, a press gives the new date, a disabled place takes none, the pick and the focus follow, nothing fades" {
+  let host = SheetHost::new()
+  let value : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
+  let applied : Array[Option[headless_core::DateRange]] = []
+  let t = date_sheet_test_phone(host, value, applied~, mode=DatePickMode::Day, max_date=date_sheet_test_d(2026, 4, 10))
+  date_sheet_test_open(host, t)
+  t.click(view::Role::GridCell, label="Tuesday, March 3, 2026")
+  date_sheet_test_settle(t)
+  let th = mobile_tokens::Theme::of(false)
+  // (March starts on Sunday: its 1st in the first column; April on Wednesday: its 1st under W, in a place March's 4th was)
+  let wed = t.all(view::Role::ColumnHeader)[3].rect
+  let mar4 = t.get(view::Role::GridCell, label="Wednesday, March 4, 2026").rect
+  t.click(view::Role::Button, label="Next month")
+  let _ = t.frame(ms=16.0)
+  // (the turn's first frame: no disc lit in April, none fading)
+  debug_assert(date_sheet_test_lit(t, th) == 0, "no disc carried into April")
+  let apr1 = t.get(view::Role::GridCell, label="Wednesday, April 1, 2026").rect
+  debug_assert(date_sheet_test_near(apr1.0 + apr1.2 / 2.0, wed.0 + wed.2 / 2.0) && date_sheet_test_near(apr1.0, mar4.0) && date_sheet_test_near(apr1.1, mar4.1), "April 1 under W, March 4's place")
+  debug_assert(t.query(view::Role::GridCell, label="Tuesday, March 31, 2026") is None, "March 31 not read out in April")
+  debug_assert(t.get(view::Role::GridCell, label="Saturday, April 11, 2026").disabled, "past the last day: disabled")
+  t.click(view::Role::GridCell, label="Saturday, April 11, 2026")
+  date_sheet_test_settle(t)
+  debug_assert(date_sheet_test_words(t, "Tuesday, Mar 3, 2026") is Some(_), "the disabled place took nothing")
+  // (a press in a kept place gives its new date)
+  let (x, y) = (apr1.0 + apr1.2 / 2.0, apr1.1 + apr1.3 / 2.0)
+  t.touch(0, x, y)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, x, y)
+  date_sheet_test_settle(t)
+  debug_assert(t.get(view::Role::GridCell, label="Wednesday, April 1, 2026").selected == Some(true), "April 1 picked")
+  debug_assert(date_sheet_test_lit(t, th) == 1, "its disc")
+  // (back: March 3 no longer picked, at once)
+  t.click(view::Role::Button, label="Previous month")
+  let _ = t.frame(ms=16.0)
+  debug_assert(date_sheet_test_lit(t, th) == 0 && t.get(view::Role::GridCell, label="Tuesday, March 3, 2026").selected == Some(false), "March: nothing picked, nothing fading")
+  // (the one stop of Tab's among the days, and keys move the focus across the turn)
+  let mut stops = 0
+  for s in t.semantics() {
+    if s.role == view::Role::GridCell && !s.hidden && s.actions.contains(view::Action::Focus) {
+      stops = stops + 1
+    }
+  }
+  debug_assert(stops == 1, "one stop of Tab's: \{stops}")
+  t.click(view::Role::Button, label="Next month")
+  date_sheet_test_settle(t)
+  t.click(view::Role::Button, label="Apply")
+  date_sheet_test_settle(t)
+  debug_assert(applied.length() == 1 && applied[0] == date_sheet_test_r(date_sheet_test_d(2026, 4, 1), date_sheet_test_d(2026, 4, 1)), "April 1 applied")
+  mobile_audit::assert_idle_quiet(t, label="kept places")
+  t.dispose()
+}
+
+///|
+test "date_sheet: its scrim covers all of the screen to its edges, safe areas within: every corner pixel and the lowest row darkened, at 320, 393 and 430, iOS and Android, light and dark, Dynamic Type 1.3" {
+  let fails : Array[String] = []
+  for w in [320.0, 393.0, 430.0] {
+    for look in [(false, false), (true, false), (false, true), (true, true)] {
+      let (dark, android) = look
+      for scale in [1.0, 1.3] {
+        let host = SheetHost::new()
+        let value : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
+        let t = date_sheet_test_phone(host, value, w=w, dark=dark, android=android)
+        t.set_font_scale(scale)
+        let _ = t.frames(4, ms=16.0)
+        let under = a_scrim_test_edges_seen(t, w, 852.0)
+        date_sheet_test_open(host, t)
+        let label = "date_sheet \{w} dark=\{dark} android=\{android} type=\{scale}"
+        for f in a_scrim_test_edges(t, under, w, 852.0, dark, label) {
+          fails.push(f)
+        }
+        t.dispose()
+      }
+    }
+  }
+  debug_assert(fails.length() == 0, fails.join("\n"))
+}
