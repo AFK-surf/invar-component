@@ -829,3 +829,419 @@ test "a_trend_line: old snapshot is not held without fade_on and is released onc
   mobile_audit::assert_idle_quiet(t, label="old snapshot released")
   t.dispose()
 }
+
+///| Helper: find the plot box drawn rect (the box holding the plotted lines) in `t`.
+fn a_trend_line_test_plot_rect(t : ui::Tester) -> (Double, Double, Double, Double) {
+  for d in t.drawn() {
+    if d.lines.length() > 0 {
+      return (d.x, d.y, d.w, d.h)
+    }
+  }
+  abort("a_trend_line_test_plot_rect: no drawn plot lines found")
+}
+
+///|
+test "a_trend_line: scrub O(1) inverse projection matches plotted X coordinates and clamps edges, empty and single point" {
+  let w = 300.0
+  // Empty array never returns Some
+  debug_assert(trend_index_at(0.0, 0, w) == None, "empty at 0")
+  debug_assert(trend_index_at(150.0, 0, w) == None, "empty at mid")
+  // Single point always lands at 0, drawn at x = w
+  debug_assert((trend_point_x(0, 1, w) - w).abs() < 1.0e-9, "single point drawn at right end")
+  for x in [-50.0, 0.0, 150.0, w, w + 50.0] {
+    debug_assert(trend_index_at(x, 1, w) == Some(0), "single point at \{x}")
+  }
+  // Exact round-trip parity with trend_point_x and trend_points across sizes
+  for n in [2, 7, 30, 120] {
+    let vs : Array[Double] = []
+    for i = 0; i < n; i = i + 1 {
+      // Alternating up/down so trend_merged keeps every point
+      vs.push(if i % 2 == 0 { 10.0 + i.to_double() } else { 5.0 + i.to_double() })
+    }
+    let pts = trend_points(vs, w, 8.0, 144.0, 0.0, 200.0, 900)
+    debug_assert(pts.length() == n, "all points kept for n=\{n}: \{pts.length()}")
+    for i = 0; i < n; i = i + 1 {
+      let x = trend_point_x(i, n, w)
+      debug_assert((pts[i].0 - x).abs() < 1.0e-9, "plotted X matches trend_point_x at n=\{n} i=\{i}")
+      debug_assert(trend_index_at(x, n, w) == Some(i), "inverse matches i at n=\{n} i=\{i}")
+    }
+    // Left and right out-of-bounds clamp to 0 and n - 1
+    debug_assert(trend_index_at(-100.0, n, w) == Some(0), "left clamp n=\{n}")
+    debug_assert(trend_index_at(-0.001, n, w) == Some(0), "near-left clamp n=\{n}")
+    debug_assert(trend_index_at(w + 0.001, n, w) == Some(n - 1), "near-right clamp n=\{n}")
+    debug_assert(trend_index_at(w + 100.0, n, w) == Some(n - 1), "right clamp n=\{n}")
+  }
+  // Large series O(1) spot-check (5,000 points)
+  for i in [0, 1, 1234, 2500, 4998, 4999] {
+    let x = trend_point_x(i, 5000, w)
+    debug_assert(trend_index_at(x, 5000, w) == Some(i), "5000-point inverse at \{i}")
+  }
+}
+
+///|
+test "a_trend_line: default on_scrub=None adds zero extra nodes and only 2 compositor nodes when enabled" {
+  let values = a_trend_line_test_series(30)
+  let t0 = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill().padding(view::Live::Is((mobile_tokens::page_x, 80.0, mobile_tokens::page_x, 40.0)))
+      let _ = TrendLine(p, values=fn() { values }, label=fn() { "Visits" })
+    })
+  }, w=393.0, h=852.0, platform=1, scale=3.0)
+  let _ = t0.frames(2, ms=16.0)
+  let n_plain = match ui::view_tree() {
+    Some(tr) => tr.alive()
+    None => 0
+  }
+  t0.dispose()
+
+  let t1 = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill().padding(view::Live::Is((mobile_tokens::page_x, 80.0, mobile_tokens::page_x, 40.0)))
+      let _ = TrendLine(p, values=fn() { values }, label=fn() { "Visits" }, on_scrub=fn(_) { () })
+    })
+  }, w=393.0, h=852.0, platform=1, scale=3.0)
+  let _ = t1.frames(2, ms=16.0)
+  let n_scrub = match ui::view_tree() {
+    Some(tr) => tr.alive()
+    None => 0
+  }
+  t1.dispose()
+
+  debug_assert(n_scrub == n_plain + 2, "only 2 compositor indicator nodes added when on_scrub is Some: plain=\{n_plain} scrub=\{n_scrub}")
+}
+
+///|
+test "a_trend_line: horizontal scrub fires only on index change, clamps endpoints, and clears once on release" {
+  let values = [10.0, 22.0, 15.0, 30.0, 28.0, 45.0, 38.0, 52.0, 41.0, 60.0]
+  let log : Array[Option[Int]] = []
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill().padding(view::Live::Is((mobile_tokens::page_x, 80.0, mobile_tokens::page_x, 40.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = TrendLine(p, values=fn() { values }, label=fn() { "Visits" }, start=fn() { "Day 1" }, end=fn() { "Day 10" }, on_scrub=fn(i) { log.push(i) })
+    })
+  }, w=393.0, h=852.0, platform=1, scale=3.0)
+  let _ = t.frames(3, ms=16.0)
+  let (px, py, pw, ph) = a_trend_line_test_plot_rect(t)
+  let y = py + ph / 2.0
+  // Start near index 2 and drag right past slop into index 3
+  let x2 = px + trend_point_x(2, 10, pw)
+  let x3 = px + trend_point_x(3, 10, pw)
+  t.touch(0, x2, y)
+  let _ = t.frame(ms=16.0)
+  debug_assert(log.length() == 0, "no scrub on immediate down before move or hold")
+  t.touch(1, x3, y)
+  let _ = t.frame(ms=16.0)
+  debug_assert(log.length() == 1 && log[0] == Some(3), "claimed horizontal drag emits Some(3): \{log.length()}")
+  // Micro-jitter inside index 3 bucket must NOT re-emit
+  t.touch(1, x3 + 2.0, y)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, x3 - 2.0, y)
+  let _ = t.frame(ms=16.0)
+  debug_assert(log.length() == 1, "jitter within same index does not re-emit: \{log.length()}")
+  // Drag past left edge -> clamps to 0
+  t.touch(1, px - 40.0, y)
+  let _ = t.frame(ms=16.0)
+  debug_assert(log.length() == 2 && log[1] == Some(0), "left out-of-bounds clamps to 0")
+  // Staying past left edge does not re-emit
+  t.touch(1, px - 80.0, y)
+  let _ = t.frame(ms=16.0)
+  debug_assert(log.length() == 2, "continued left out-of-bounds does not re-emit")
+  // Drag past right edge -> clamps to 9
+  t.touch(1, px + pw + 40.0, y)
+  let _ = t.frame(ms=16.0)
+  debug_assert(log.length() == 3 && log[2] == Some(9), "right out-of-bounds clamps to 9")
+  // Release -> clears None once
+  t.touch(2, px + pw + 40.0, y)
+  let _ = t.frame(ms=16.0)
+  debug_assert(log.length() == 4 && log[3] == None, "release emits None once")
+  let _ = t.frames(30, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="after scrub release")
+  t.dispose()
+}
+
+///|
+test "a_trend_line: scrub empty array never emits Some and single value stays at 0" {
+  // Empty array
+  let log_empty : Array[Option[Int]] = []
+  let t0 = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill().padding(view::Live::Is((mobile_tokens::page_x, 80.0, mobile_tokens::page_x, 40.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = TrendLine(p, values=fn() { [] }, label=fn() { "Saves" }, on_scrub=fn(i) { log_empty.push(i) })
+    })
+  }, w=393.0, h=852.0, platform=1, scale=3.0)
+  let _ = t0.frames(3, ms=16.0)
+  t0.touch(0, 120.0, 160.0)
+  let _ = t0.frame(ms=16.0)
+  t0.touch(1, 220.0, 160.0)
+  let _ = t0.frame(ms=16.0)
+  t0.touch(2, 220.0, 160.0)
+  let _ = t0.frame(ms=16.0)
+  debug_assert(log_empty.length() == 0, "empty array never emits Some or spurious None: \{log_empty.length()}")
+  t0.dispose()
+
+  // Single value
+  let log_one : Array[Option[Int]] = []
+  let t1 = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill().padding(view::Live::Is((mobile_tokens::page_x, 80.0, mobile_tokens::page_x, 40.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = TrendLine(p, values=fn() { [42.0] }, label=fn() { "Saves" }, end=fn() { "Today" }, on_scrub=fn(i) { log_one.push(i) })
+    })
+  }, w=393.0, h=852.0, platform=1, scale=3.0)
+  let _ = t1.frames(3, ms=16.0)
+  let (px, py, pw, ph) = a_trend_line_test_plot_rect(t1)
+  let y = py + ph / 2.0
+  t1.touch(0, px + 20.0, y)
+  let _ = t1.frame(ms=16.0)
+  t1.touch(1, px + 80.0, y)
+  let _ = t1.frame(ms=16.0)
+  t1.touch(1, px + pw - 10.0, y)
+  let _ = t1.frame(ms=16.0)
+  t1.touch(2, px + pw - 10.0, y)
+  let _ = t1.frame(ms=16.0)
+  debug_assert(log_one.length() == 2 && log_one[0] == Some(0) && log_one[1] == None, "single point emits Some(0) once then None: \{log_one.length()}")
+  t1.dispose()
+}
+
+///|
+test "a_trend_line: vertical swipe yields to parent Scroll; long-press claims scrub inside Scroll" {
+  let values = a_trend_line_test_series(20)
+  let log : Array[Option[Int]] = []
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = ui::scroll_box(p, fn(s : view::View) -> Unit {
+        let _ = s.padding(view::Live::Is((mobile_tokens::page_x, 220.0, mobile_tokens::page_x, 1200.0)))
+        let _ = TrendLine(s, values=fn() { values }, label=fn() { "Visits" }, start=fn() { "Nov 16" }, end=fn() { "Dec 15" }, on_scrub=fn(i) { log.push(i) })
+      })
+    })
+  }, w=393.0, h=600.0, platform=1, scale=3.0)
+  let _ = t.frames(3, ms=16.0)
+  let (px, py, pw, ph) = a_trend_line_test_plot_rect(t)
+  let cx = px + pw / 2.0
+  let cy = py + ph / 2.0
+  // Vertical swipe up -> must scroll parent, never scrub (pause before up so plot stays onscreen)
+  t.touch(0, cx, cy)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, cx + 2.0, cy - 20.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, cx + 3.0, cy - 70.0)
+  let _ = t.frames(6, ms=16.0)
+  t.touch(2, cx + 3.0, cy - 70.0)
+  let _ = t.frames(10, ms=16.0)
+  let (_, py_after, _, _) = a_trend_line_test_plot_rect(t)
+  debug_assert(py_after < py - 20.0, "parent scroll moved upward: before=\{py} after=\{py_after}")
+  debug_assert(log.length() == 0, "vertical swipe never triggered scrub: \{log.length()}")
+
+  // Long-press on the plot (still visible onscreen) -> activates scrub and claims subsequent moves
+  let (px2, py2, pw2, ph2) = a_trend_line_test_plot_rect(t)
+  debug_assert(py2 >= 60.0, "plot still onscreen after gentle scroll: py2=\{py2}")
+  let hx = px2 + trend_point_x(10, 20, pw2)
+  let hy = py2 + ph2 / 2.0
+  t.touch(0, hx, hy)
+  t.run_for(ui::long_press_ms + 30.0)
+  debug_assert(log.length() == 1 && log[0] == Some(10), "long-press activates scrub at held index: \{log.length()}")
+  // Move diagonally/vertically after hold -> still scrubbing, scroll does NOT move
+  t.touch(1, px2 + trend_point_x(15, 20, pw2), hy - 40.0)
+  let _ = t.frame(ms=16.0)
+  let (_, py_held, _, _) = a_trend_line_test_plot_rect(t)
+  debug_assert((py_held - py2).abs() < 1.0, "scroll stayed put after long-press claim: py2=\{py2} py_held=\{py_held}")
+  let last_v = match log[log.length() - 1] {
+    Some(x) => x
+    None => -1
+  }
+  debug_assert(log.length() == 2 && log[1] == Some(15), "scrub moved to 15 after hold: len=\{log.length()} last=\{last_v}")
+  t.touch(2, px2 + trend_point_x(15, 20, pw2), hy - 40.0)
+  let _ = t.frame(ms=16.0)
+  debug_assert(log.length() == 3 && log[2] == None, "release after hold emits None once")
+  t.dispose()
+}
+
+///|
+test "a_trend_line: data length shrink or emptying mid-scrub re-clamps or clears to None" {
+  let values = signals::signal(a_trend_line_test_series(20))
+  let log : Array[Option[Int]] = []
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill().padding(view::Live::Is((mobile_tokens::page_x, 80.0, mobile_tokens::page_x, 40.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = TrendLine(p, values=fn() { values.get() }, label=fn() { "Visits" }, on_scrub=fn(i) { log.push(i) })
+    })
+  }, w=393.0, h=852.0, platform=1, scale=3.0)
+  let _ = t.frames(3, ms=16.0)
+  let (px, py, pw, ph) = a_trend_line_test_plot_rect(t)
+  let y = py + ph / 2.0
+  // Scrub near right end (index 18 of 20)
+  let x18 = px + trend_point_x(18, 20, pw)
+  t.touch(0, px + pw / 2.0, y)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, x18, y)
+  let _ = t.frame(ms=16.0)
+  debug_assert(log.length() == 1 && log[0] == Some(18), "scrubbing at 18")
+  // Shrink to 5 points mid-scrub -> immediately re-clamped within [0, 4]
+  values.set(a_trend_line_test_series(5))
+  let _ = t.frame(ms=16.0)
+  debug_assert(log.length() == 2, "shrink triggered re-clamp callback: \{log.length()}")
+  match log[1] {
+    Some(idx) => debug_assert(idx >= 0 && idx < 5, "re-clamped in bounds [0, 5): \{idx}")
+    None => abort("expected Some after shrink to 5")
+  }
+  // Empty mid-scrub -> immediately clears to None
+  values.set([])
+  let _ = t.frame(ms=16.0)
+  debug_assert(log.length() == 3 && log[2] == None, "emptying mid-scrub clears to None")
+  // Release after already cleared -> must NOT emit duplicate None
+  t.touch(2, x18, y)
+  let _ = t.frame(ms=16.0)
+  debug_assert(log.length() == 3, "no duplicate None on release after data emptied: \{log.length()}")
+  t.dispose()
+}
+
+///|
+test "a_trend_line: unmounting mid-scrub emits None at most once and never duplicates after lift" {
+  let values = a_trend_line_test_series(12)
+  // Case A: unmount while actively scrubbing -> emits None once
+  let shown_a = signals::signal(true)
+  let log_a : Array[Option[Int]] = []
+  let ta = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill().padding(view::Live::Is((mobile_tokens::page_x, 80.0, mobile_tokens::page_x, 40.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      p.show(fn() { shown_a.get() }, fn(h : view::View) -> Unit {
+        let _ = TrendLine(h, values=fn() { values }, label=fn() { "Visits" }, on_scrub=fn(i) { log_a.push(i) })
+      }, at_once=true)
+    })
+  }, w=393.0, h=852.0, platform=1, scale=3.0)
+  let _ = ta.frames(3, ms=16.0)
+  let (px, py, pw, ph) = a_trend_line_test_plot_rect(ta)
+  ta.touch(0, px + 20.0, py + ph / 2.0)
+  let _ = ta.frame(ms=16.0)
+  ta.touch(1, px + pw * 0.6, py + ph / 2.0)
+  let _ = ta.frame(ms=16.0)
+  debug_assert(log_a.length() == 1 && log_a[0] is Some(_), "actively scrubbing before unmount")
+  shown_a.set(false)
+  let _ = ta.frame(ms=16.0)
+  debug_assert(log_a.length() == 2 && log_a[1] == None, "unmount mid-scrub emits None once: \{log_a.length()}")
+  ta.dispose()
+  debug_assert(log_a.length() == 2, "dispose after unmount does not emit second None")
+
+  // Case B: lift finger first, then unmount -> still only one None total
+  let shown_b = signals::signal(true)
+  let log_b : Array[Option[Int]] = []
+  let tb = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill().padding(view::Live::Is((mobile_tokens::page_x, 80.0, mobile_tokens::page_x, 40.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      p.show(fn() { shown_b.get() }, fn(h : view::View) -> Unit {
+        let _ = TrendLine(h, values=fn() { values }, label=fn() { "Visits" }, on_scrub=fn(i) { log_b.push(i) })
+      }, at_once=true)
+    })
+  }, w=393.0, h=852.0, platform=1, scale=3.0)
+  let _ = tb.frames(3, ms=16.0)
+  let (pxb, pyb, pwb, phb) = a_trend_line_test_plot_rect(tb)
+  tb.touch(0, pxb + 20.0, pyb + phb / 2.0)
+  let _ = tb.frame(ms=16.0)
+  tb.touch(1, pxb + pwb * 0.5, pyb + phb / 2.0)
+  let _ = tb.frame(ms=16.0)
+  tb.touch(2, pxb + pwb * 0.5, pyb + phb / 2.0)
+  let _ = tb.frame(ms=16.0)
+  debug_assert(log_b.length() == 2 && log_b[1] == None, "lift emitted None once")
+  shown_b.set(false)
+  let _ = tb.frame(ms=16.0)
+  debug_assert(log_b.length() == 2, "unmount after lift does not duplicate None: \{log_b.length()}")
+  tb.dispose()
+}
+
+///|
+test "a_trend_line: scrub indicator uses compositor motion (laid == 0), Reduce Motion, and passes mobile_native matrix" {
+  let values = a_trend_line_test_series(30)
+  // 1. Composited motion (laid == 0) during scrub drag across points + Reduce Motion
+  let laid_max = signals::ref_new(0)
+  let counting = signals::ref_new(false)
+  let stat_id = ui::on_frame_stats(fn(s) {
+    if counting.v && s.perf.laid > laid_max.v {
+      laid_max.v = s.perf.laid
+    }
+  })
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill().padding(view::Live::Is((mobile_tokens::page_x, 80.0, mobile_tokens::page_x, 40.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = TrendLine(p, values=fn() { values }, label=fn() { "Visits" }, start=fn() { "Nov 16" }, end=fn() { "Dec 15" }, on_scrub=fn(_) { () })
+    })
+  }, w=393.0, h=852.0, platform=1, scale=3.0)
+  let _ = t.frames(3, ms=16.0)
+  let (px, py, pw, ph) = a_trend_line_test_plot_rect(t)
+  let y = py + ph / 2.0
+  counting.v = true
+  t.touch(0, px + 20.0, y)
+  let _ = t.frame(ms=16.0)
+  for k in 1..=10 {
+    t.touch(1, px + 20.0 + k.to_double() * (pw - 40.0) / 10.0, y)
+    let _ = t.frame(ms=16.0)
+  }
+  t.touch(2, px + pw - 20.0, y)
+  let _ = t.frames(20, ms=16.0)
+  counting.v = false
+  ui::remove_frame_stats(stat_id)
+  debug_assert(laid_max.v == 0, "scrub indicator laid out zero nodes: laid_max=\{laid_max.v}")
+  mobile_audit::assert_idle_quiet(t, label="scrub compositor settled")
+
+  // Reduce Motion: instant show/hide and idle quiet immediately after release
+  t.set_reduce_motion(true)
+  t.touch(0, px + 20.0, y)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, px + pw * 0.5, y)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, px + pw * 0.5, y)
+  let _ = t.frame(ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="scrub reduced motion immediate quiet")
+  t.dispose()
+
+  // 2. Light/Dark, iOS/Android, EN/ZH, 320pt x Dynamic Type 1.3 matrix
+  let cases : Array[(Bool, Bool, Double, Double, String, String, String)] = [
+    (false, false, 393.0, 1.0, "Visits", "Nov 16", "Dec 15"),
+    (true, false, 393.0, 1.0, "Visits", "Nov 16", "Dec 15"),
+    (false, true, 393.0, 1.0, "相册浏览量", "11月16日", "12月15日"),
+    (true, true, 320.0, 1.3, "相册浏览量", "11月16日", "12月15日"),
+  ]
+  for c in cases {
+    let (dark, android, w, fs, lbl, st, en) = c
+    let plat = if android { 2 } else { 1 }
+    let tm = ui::Tester::tree(fn(root : view::View) {
+      let _ = root.box(fn(p : view::View) -> Unit {
+        mobile_tokens::provide_theme(p, fn() { dark })
+        mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+        let _ = p.fill().padding(view::Live::Is((mobile_tokens::page_x, 80.0, mobile_tokens::page_x, 40.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+        let _ = TrendLine(p, values=fn() { values }, label=fn() { lbl }, start=fn() { st }, end=fn() { en }, on_scrub=fn(_) { () })
+      })
+    }, w=w, h=852.0, platform=plat, scale=3.0)
+    tm.set_font_scale(fs)
+    let _ = tm.frames(3, ms=16.0)
+    let (mpx, mpy, mpw, mph) = a_trend_line_test_plot_rect(tm)
+    tm.touch(0, mpx + 10.0, mpy + mph / 2.0)
+    let _ = tm.frame(ms=16.0)
+    tm.touch(1, mpx + mpw * 0.6, mpy + mph / 2.0)
+    let _ = tm.frames(10, ms=16.0)
+    mobile_audit::assert_mobile_native(tm, android~, label="scrub matrix dark=\{dark} android=\{android} w=\{w}")
+    tm.touch(2, mpx + mpw * 0.6, mpy + mph / 2.0)
+    let _ = tm.frames(20, ms=16.0)
+    mobile_audit::assert_idle_quiet(tm, label="scrub matrix quiet dark=\{dark} android=\{android} w=\{w}")
+    tm.dispose()
+  }
+}

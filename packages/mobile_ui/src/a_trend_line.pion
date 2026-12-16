@@ -310,6 +310,47 @@ fn trend_merged(pts : Array[(Double, Double)]) -> Array[(Double, Double)] {
   out
 }
 
+///| The X coordinate of equidistant sample `index` (out of `n`) in a plot `w` wide: the exact projection shared by
+///| drawing (`trend_points_all`) and scrub hit-testing (`trend_index_at`). A single point sits at the right end (`w`).
+pub fn trend_point_x(index : Int, n : Int, w : Double) -> Double {
+  if n <= 0 || !(w > 0.0) {
+    return 0.0
+  }
+  if n == 1 {
+    return w
+  }
+  let i = if index < 0 { 0 } else if index >= n { n - 1 } else { index }
+  w * i.to_double() / (n - 1).to_double()
+}
+
+///| The Y coordinate of sample value `v` in a plot whose top is `top`, height is `h`, and vertical scale is `lo .. hi`.
+pub fn trend_point_y(v : Double, top : Double, h : Double, lo : Double, hi : Double) -> Double {
+  let span = if hi > lo { hi - lo } else { 1.0 }
+  top + h - (v - lo) / span * h
+}
+
+///| O(1) inverse of `trend_point_x`: maps a local plot X coordinate `x` to the nearest sample index in `0 .. n - 1`.
+///| Returns `None` when `n <= 0`, `Some(0)` for a single point (`n == 1`), and clamps left/right out-of-bounds to
+///| `0` / `n - 1`.
+pub fn trend_index_at(x : Double, n : Int, w : Double) -> Option[Int] {
+  if n <= 0 {
+    return None
+  }
+  if n == 1 || !(w > 0.0) {
+    return Some(0)
+  }
+  let t = x / w
+  if !(t > 0.0) {
+    return Some(0)
+  }
+  if t >= 1.0 {
+    return Some(n - 1)
+  }
+  let idx = (t * (n - 1).to_double()).round().to_int()
+  let clamped = if idx < 0 { 0 } else if idx >= n { n - 1 } else { idx }
+  Some(clamped)
+}
+
 ///| The points before any are merged (`trend_points`).
 fn trend_points_all(values : Array[Double], w : Double, top : Double, h : Double, lo : Double, hi : Double, cols : Int) -> Array[(Double, Double)] {
   let out : Array[(Double, Double)] = []
@@ -318,20 +359,19 @@ fn trend_points_all(values : Array[Double], w : Double, top : Double, h : Double
     return out
   }
   let span = if hi > lo { hi - lo } else { 1.0 }
-  let y_of = fn(v : Double) -> Double { top + h - (v - lo) / span * h }
+  let y_of = fn(v : Double) -> Double { trend_point_y(v, top, h, lo, hi) }
   if n == 1 {
     if trend_finite(values[0]) {
-      out.push((w, y_of(values[0])))
+      out.push((trend_point_x(0, 1, w), y_of(values[0])))
     }
     return out
   }
   let cols = if cols < 1 { 1 } else { cols }
   if n <= cols {
-    let last = (n - 1).to_double()
     for i = 0; i < n; i = i + 1 {
       let v = values[i]
       if trend_finite(v) {
-        out.push((w * i.to_double() / last, y_of(v)))
+        out.push((trend_point_x(i, n, w), y_of(v)))
       }
     }
     return out
@@ -470,8 +510,12 @@ fn trend_plot(
   height : Double,
   inset : () -> Double,
   on_laid~ : () -> Unit = fn() { () },
+  interactive~ : Bool = false,
 ) -> Unit {
-  let _ = v.height(view::Live::Is(Some(height))).fills_across(view::Live::Is(true)).points(view::Live::Is(false))
+  let _ = v.height(view::Live::Is(Some(height))).fills_across(view::Live::Is(true))
+  if !interactive {
+    let _ = v.points(view::Live::Is(false))
+  }
   let _ = v.by_room(fn(plot : view::View, room : view::Room) -> Unit {
     let _ = plot.height(view::Live::Is(Some(height))).fills_across(view::Live::Is(true)).points(view::Live::Is(false))
     // (what the lines were last worked out for, and the lines: kept while those stay as they were, whatever else
@@ -685,6 +729,243 @@ fn trend_swatch(r : view::View, color : (mobile_tokens::Theme) -> Int64, w : Dou
 ///| tick numbers shown fade out, the new ones fade in, on `m_choose`, the rules staying (paint alone, nothing laid out
 ///| but the tick numbers' words once at the turn); at once with motion reduced; changed again mid-way it goes on from
 ///| what shows. Other changes of the numbers (new data for the same key) show at once.
+///| Attach finger-scrub inspection to the plot box `p`: horizontal drags (`dx > dy` past slop) or a hold-in-place
+///| (`ui::long_press_ms`) claim the gesture while vertical swipes yield to any ancestor `Scroll`. Emits `on_scrub`
+///| only when the clamped sample index changes (and `None` at most once on release, data emptying, or unmount).
+///| The vertical indicator line and highlight dot are positioned purely via `mobile_tokens::moved_by_way` (`laid == 0`).
+fn trend_scrub_attach(
+  p : view::View,
+  shown : () -> TrendSnap,
+  ink : Ink,
+  height : Double,
+  on_scrub : (Option[Int]) -> Unit,
+) -> Unit {
+  let vis_way = motion::NodeWay::new(0.0)
+  let scrub_pos_rev = signals::signal(0)
+  let last_dot_ok = signals::signal(false)
+  let last_x = signals::ref_new(0.0)
+  let last_y = signals::ref_new(0.0)
+  let last_top = signals::ref_new(0.0)
+  let last_emitted : signals::Ref[Option[Int]] = signals::ref_new(None)
+  let scrubbing = signals::ref_new(false)
+  let held_scrub = signals::ref_new(false)
+  let strayed = signals::ref_new(false)
+  let finger_down = signals::ref_new(false)
+  let down_wx = signals::ref_new(0.0)
+  let last_wx = signals::ref_new(0.0)
+  let hold_cancel : signals::Ref[() -> Unit] = signals::ref_new(fn() { })
+
+  let cancel_hold = fn() -> Unit {
+    (hold_cancel.v)()
+    hold_cancel.v = fn() { }
+  }
+
+  let update_indicator_pos = fn(idx : Int, sn : TrendSnap, pw : Double) -> Unit {
+    let n = sn.values.length()
+    if idx < 0 || idx >= n {
+      return
+    }
+    let top = signals::untracked(trend_label_line) / 2.0
+    let plot_h = if height - 2.0 * top > 0.0 { height - 2.0 * top } else { 0.0 }
+    last_x.v = trend_point_x(idx, n, pw)
+    last_top.v = top
+    let v = sn.values[idx]
+    if trend_finite(v) {
+      last_y.v = trend_point_y(v, top, plot_h, sn.scale.lo, sn.scale.hi())
+      if !last_dot_ok.untracked() {
+        last_dot_ok.set(true)
+      }
+    } else if last_dot_ok.untracked() {
+      last_dot_ok.set(false)
+    }
+    scrub_pos_rev.set(scrub_pos_rev.untracked() + 1)
+  }
+
+  let emit_scrub = fn(next : Option[Int], animate : Bool) -> Unit {
+    if last_emitted.v != next {
+      last_emitted.v = next
+      if animate {
+        match next {
+          Some(_) => {
+            mobile_tokens::haptic_select()
+            if signals::untracked(ui::reduced_motion) {
+              vis_way.put(1.0)
+            } else if signals::untracked(fn() { vis_way.target() }) != 1.0 {
+              mobile_tokens::go_way(vis_way, p, 1.0, mobile_tokens::m_press_in, tint=1.0)
+            }
+          }
+          None =>
+          if signals::untracked(ui::reduced_motion) {
+            vis_way.put(0.0)
+          } else if signals::untracked(fn() { vis_way.target() }) != 0.0 {
+            mobile_tokens::go_way(vis_way, p, 0.0, mobile_tokens::m_fade_out, tint=1.0)
+          }
+        }
+      }
+      on_scrub(next)
+    }
+  }
+
+  let scrub_at_wx = fn(wx : Double) -> Unit {
+    last_wx.v = wx
+    let sn = signals::untracked(shown)
+    let n = sn.values.length()
+    if n == 0 || sn.a.count == 0 {
+      emit_scrub(None, true)
+      return
+    }
+    let (px, _, pw, _) = p.rect()
+    match trend_index_at(wx - px, n, pw) {
+      Some(idx) => {
+        update_indicator_pos(idx, sn, pw)
+        emit_scrub(Some(idx), true)
+      }
+      None => emit_scrub(None, true)
+    }
+  }
+
+  let end_scrub = fn() -> Unit {
+    cancel_hold()
+    finger_down.v = false
+    scrubbing.v = false
+    held_scrub.v = false
+    strayed.v = false
+    emit_scrub(None, true)
+  }
+
+  // Re-clamp or clear immediately if underlying data or plot width changes mid-scrub
+  p.reacts(fn() { (shown().rev, p.laid_size().0) }, fn(_pair : (Int, Double)) -> Unit {
+    if scrubbing.v {
+      scrub_at_wx(last_wx.v)
+    }
+  }, at_start=false)
+
+  // Clean up on unmount: cancel timer and emit None at most once if still actively scrubbing
+  let _ = p.owns(fn() {
+    cancel_hold()
+    finger_down.v = false
+    scrubbing.v = false
+    held_scrub.v = false
+    strayed.v = false
+    emit_scrub(None, false)
+  })
+
+  // Compositor-only vertical hairline indicator (laid == 0)
+  let rule_w = mobile_tokens::trend_scrub_rule_w
+  let _ = p.box(fn(rule : view::View) -> Unit {
+    let _ = rule
+    .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None))
+    .width(view::Live::Is(Some(rule_w)))
+    .height(view::Live::By(fn() {
+      let ins = trend_label_line() / 2.0
+      Some(if height - 2.0 * ins > 0.0 { height - 2.0 * ins } else { 0.0 })
+    }))
+    .ground(view::Live::By(fn() { mobile_tokens::trend_scrub_rule_ink(mobile_tokens::theme(rule)) }))
+    .alpha(view::Live::By(fn() { vis_way.shown(rule) }))
+    .points(view::Live::Is(false))
+    let _ = mobile_tokens::moved_by_way(
+      rule,
+      vis_way,
+      fn(_w : Double, _h : Double, _t : Double) -> (Double, Double) { (last_x.v - rule_w / 2.0, last_top.v) },
+      until=fn() {
+        let _ = scrub_pos_rev.get()
+        None
+      },
+    )
+  })
+
+  // Compositor-only highlighted point dot (laid == 0)
+  let dot_d = mobile_tokens::trend_scrub_dot_d
+  let dot_r = dot_d / 2.0
+  let _ = p.box(fn(dot : view::View) -> Unit {
+    let _ = dot
+    .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None))
+    .fixed(dot_d, dot_d)
+    .radius(view::Live::Is(dot_r))
+    .ground(view::Live::By(fn() { ink_of(mobile_tokens::theme(dot), ink) }))
+    .edge(view::Live::By(fn() { (mobile_tokens::trend_scrub_dot_ring, mobile_tokens::theme(dot).canvas) }))
+    .alpha(view::Live::By(fn() { if last_dot_ok.get() { vis_way.shown(dot) } else { 0.0 } }))
+    .points(view::Live::Is(false))
+    let _ = mobile_tokens::moved_by_way(
+      dot,
+      vis_way,
+      fn(_w : Double, _h : Double, _t : Double) -> (Double, Double) { (last_x.v - dot_r, last_y.v - dot_r) },
+      until=fn() {
+        let _ = scrub_pos_rev.get()
+        None
+      },
+    )
+  })
+
+  // Window-level touch observer for hold-to-scrub initiation (works inside Scroll before drag is claimed)
+  p.reacts(fn() { p.window_held() }, fn(down : Bool) -> Unit {
+    cancel_hold()
+    if down {
+      let (dx, dy) = p.window_down_point()
+      let (px, py, pw, ph) = p.rect()
+      if dx >= px && dx < px + pw && dy >= py && dy < py + ph {
+        finger_down.v = true
+        strayed.v = false
+        held_scrub.v = false
+        scrubbing.v = false
+        down_wx.v = dx
+        last_wx.v = dx
+        hold_cancel.v = p.at_moment(p.cause_at() + ui::long_press_ms, fn() {
+          hold_cancel.v = fn() { }
+          if finger_down.v && !strayed.v && !scrubbing.v && signals::untracked(fn() { p.window_held() }) {
+            let sn = signals::untracked(shown)
+            if sn.values.length() > 0 && sn.a.count > 0 {
+              held_scrub.v = true
+              scrubbing.v = true
+              scrub_at_wx(down_wx.v)
+            }
+          }
+        })
+      }
+    } else if finger_down.v || held_scrub.v || scrubbing.v {
+      end_scrub()
+    }
+  }, at_start=false)
+
+  // Gesture arbitration: claim only on horizontal dominance (dx > dy past slop) or after hold timer fires
+  let _ = p
+  .claims(fn(dx : Double, dy : Double) -> Bool {
+    let sn = signals::untracked(shown)
+    if sn.values.length() == 0 || sn.a.count == 0 {
+      return false
+    }
+    if held_scrub.v || scrubbing.v {
+      return true
+    }
+    let slop = mobile_tokens::press_slop()
+    if dx.abs() > slop && dx.abs() > dy.abs() {
+      cancel_hold()
+      true
+    } else {
+      if dx * dx + dy * dy > slop * slop {
+        strayed.v = true
+        cancel_hold()
+      }
+      false
+    }
+  })
+  .on_drag(whole=true, fn(d : view::Drag) -> Unit {
+    match d.kind {
+      view::DragIs::Down => {
+        down_wx.v = d.wx
+        last_wx.v = d.wx
+      }
+      view::DragIs::Moved => {
+        cancel_hold()
+        scrubbing.v = true
+        scrub_at_wx(d.wx)
+      }
+      view::DragIs::Up => end_scrub()
+      view::DragIs::Off => end_scrub()
+    }
+  })
+}
+
 #render_thread
 pub fn TrendLine(
   parent : view::View,
@@ -700,6 +981,7 @@ pub fn TrendLine(
   height~ : Double = mobile_tokens::trend_h,
   said? : () -> String,
   fade_on? : () -> Int,
+  on_scrub? : (Option[Int]) -> Unit,
 ) -> view::View {
   trend_line_view(
     parent,
@@ -715,6 +997,7 @@ pub fn TrendLine(
     height~,
     said~,
     fade_on~,
+    on_scrub~,
   )
 }
 
@@ -734,6 +1017,7 @@ fn trend_line_view(
   height~ : Double = mobile_tokens::trend_h,
   said~ : Option[() -> String] = None,
   fade_on~ : Option[() -> Int] = None,
+  on_scrub~ : Option[(Option[Int]) -> Unit] = None,
   on_laid~ : () -> Unit = fn() { () },
   old_held~ : signals::Ref[Bool] = signals::ref_new(false),
 ) -> view::View {
@@ -811,13 +1095,23 @@ fn trend_line_view(
       }
       Some(view::said(view::Role::Image, label=words))
     }))
+    let has_scrub = on_scrub is Some(_)
     let _ = v.box(fn(r : view::View) -> Unit {
-      let _ = r.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Start))).gap(view::Live::Is(mobile_tokens::trend_axis_gap)).points(view::Live::Is(false))
+      let _ = r.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Start))).gap(view::Live::Is(mobile_tokens::trend_axis_gap))
+      if !has_scrub {
+        let _ = r.points(view::Live::Is(false))
+      }
       // (the plot and, under it, the period's ends: as wide as the plot, never under the rules' numbers)
       let _ = r.box(fn(c : view::View) -> Unit {
-        let _ = c.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0))).gap(view::Live::Is(mobile_tokens::trend_axis_gap)).points(view::Live::Is(false))
+        let _ = c.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0))).gap(view::Live::Is(mobile_tokens::trend_axis_gap))
+        if !has_scrub {
+          let _ = c.points(view::Live::Is(false))
+        }
         let _ = c.box(fn(p : view::View) -> Unit {
-          trend_plot(p, shown, share, ink, height, fn() { trend_label_line() / 2.0 }, on_laid~)
+          trend_plot(p, shown, share, ink, height, fn() { trend_label_line() / 2.0 }, on_laid~, interactive=has_scrub)
+          if on_scrub is Some(cb) {
+            trend_scrub_attach(p, shown, ink, height, cb)
+          }
           // (no number at all: one line of words on the plot's middle, nothing else; shown, and faded, with the plot)
           let _ = p.box(fn(e : view::View) -> Unit {
             let _ = e
