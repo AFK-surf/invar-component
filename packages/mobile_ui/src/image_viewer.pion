@@ -17,6 +17,15 @@
 ///| system's Back and `Escape` close it by a fade from where it stands. From the moment it starts to close it takes no
 ///| press, Back or Escape: what is under it does. With Reduce Motion every gesture still works; what a spring would move
 ///| is there at once, and the viewer closes by a fade.
+///|
+///| Opened from a thumbnail (`ImageViewerHost::open(from=…)`), the photograph grows out of it: from the thumbnail's place,
+///| size and corners (cut as the thumbnail cuts it) to the screen fitted whole, its corners squared, on `m_viewer_fly`,
+///| the ground fading in under it; the thumbnail is not drawn meanwhile (`ImageViewerHost::holds`). Closed then (pulled
+///| off, the `×`, Back, `Escape`, the host), it goes back into the thumbnail where it now stands, from where it is drawn
+///| and as fast as the finger left it, the ground fading out; a finger put down on its way catches it there, pulls it on
+///| and lets it go back up or home again. The thumbnail out of sight or gone by then, it closes as without one. The
+///| window turned under it, a zoomed photograph's pan goes back onto its new edges, and one on its way home goes on to
+///| the thumbnail's new place.
 
 import "mobile_tokens"
 import "motion"
@@ -28,18 +37,33 @@ import "view"
 pub struct ImageViewerHost {
   open : signals::Signal[Bool]
   steer : signals::Ref[Option[() -> Unit]]
+  // (the thumbnail it was opened from, and its corners)
+  from : signals::Ref[Option[(view::View, Double)]]
+  // (the thumbnail not drawn while the photograph stands for it)
+  lifted : signals::Signal[Option[view::NodeId]]
 }
 
 ///|
 pub fn ImageViewerHost::new() -> ImageViewerHost {
-  ImageViewerHost::{ open: signals::signal(false), steer: ui::ref_new(None) }
+  ImageViewerHost::{ open: signals::signal(false), steer: ui::ref_new(None), from: ui::ref_new(None), lifted: signals::signal(None) }
 }
 
-///| Open it (fading in, the photograph at `1×`); nothing while it is up.
-pub fn ImageViewerHost::open(self : ImageViewerHost) -> Unit {
+///| Open it, the photograph at `1×`; nothing while it is up. `from`: the thumbnail it is opened from (its corners
+///| `from_radius`), the photograph growing out of it and going back into it as it closes; else it fades in.
+pub fn ImageViewerHost::open(self : ImageViewerHost, from? : view::View, from_radius~ : Double = mobile_tokens::r_s) -> Unit {
   if !self.open.untracked() {
+    self.from.v = match from {
+      Some(v) => Some((v, from_radius))
+      None => None
+    }
     view::transition(fn() { self.open.set(true) })
   }
+}
+
+///| Whether `thumb` is the thumbnail the photograph stands for now (followed): from its opening till it has gone back
+///| into it. What draws the thumbnail leaves it out meanwhile (its `group_alpha` `0`), so it is never drawn twice.
+pub fn ImageViewerHost::holds(self : ImageViewerHost, thumb : view::View) -> Bool {
+  self.lifted.get() == Some(thumb.id())
 }
 
 ///| Close it by a fade from where it stands; it is closed once faded out.
@@ -201,6 +225,8 @@ pub fn ImageViewer(
       // (gone: closed, told)
       let gone = fn() {
         pending.v = None
+        host.lifted.set(None)
+        host.from.v = None
         host.open.set(false)
         match on_closed {
           Some(f) => f()
@@ -208,21 +234,150 @@ pub fn ImageViewer(
         }
       }
       let wait_gone = fn(at : Double) { pending.v = Some(s.at_moment(at, gone)) }
-      // (by a fade from where it stands: the ×, Back, Escape, the host)
-      let fade_out = fn() {
-        if signals::untracked(fn() { closing.get() }) {
+      // (out of a thumbnail and back: the photograph's middle off the screen's (`fx`, `fy`), its scale against `1×`
+      // (`fs`), and how far its cut has opened from the thumbnail's to the photograph's whole (`fc`, `0 … 1`))
+      let fx = motion::NodeWay::new(0.0)
+      let fy = motion::NodeWay::new(0.0)
+      let fs = motion::NodeWay::new(1.0)
+      let fc = motion::NodeWay::new(1.0)
+      // (drawn whole while it flies: out of the thumbnail and back it is the thumbnail, never faded)
+      let flies = signals::signal(false)
+      // (on its way back into the thumbnail)
+      let homing = ui::ref_new(false)
+      // (the thumbnail's place in the window as it stands now, and its corners: none where it is gone or out of sight)
+      let thumb_now = fn() -> Option[(Double, Double, Double, Double, Double)] {
+        match host.from.v {
+          Some((v, r)) =>
+          match v.seen_place() {
+            Some(p) if p.seen is Some(_) => {
+              let (x, y, w, h) = p.box
+              if w > 0.0 && h > 0.0 { Some((x, y, w, h, r)) } else { None }
+            }
+            _ => None
+          }
+          None => None
+        }
+      }
+      // (the thumbnail the flight goes to or comes from: its size, and the photograph's scale there)
+      let thumb_seen : signals::Ref[Option[(Double, Double, Double)]] = ui::ref_new(None)
+      // (where the photograph stands at a thumbnail `th`: its middle off the screen's, its scale against `1×` (as the
+      // thumbnail covers its box with it); kept as the flight's thumbnail)
+      let flight_of = fn(th : (Double, Double, Double, Double, Double)) -> (Double, Double, Double) {
+        let (x, y, w, h, _) = th
+        // (the stage covers the window: its middle the window's)
+        let (sw, sh) = signals::untracked(room)
+        let (sx, sy) = (0.0, 0.0)
+        let (fw, fh) = signals::untracked(fitted)
+        let k = if fw > 0.0 && fh > 0.0 { if w / fw > h / fh { w / fw } else { h / fh } } else { 1.0 }
+        thumb_seen.v = Some((w, h, k))
+        (x + w / 2.0 - (sx + sw / 2.0), y + h / 2.0 - (sy + sh / 2.0), k)
+      }
+      let flight_end = fn() {
+        let mut end = fx.end()
+        for w in [fy, fs, fc] {
+          end = if w.end() > end { w.end() } else { end }
+        }
+        end
+      }
+      // (back into the thumbnail from where it is drawn, as fast as `vx`, `vy` (points a second); false where it is
+      // gone, out of sight, or motion is reduced: closed some other way then)
+      let go_home = fn(vx : Double, vy : Double) -> Bool {
+        if reduced() || !flies.untracked() {
+          return false
+        }
+        guard thumb_now() is Some(th) else { return false }
+        let at = s.cause_at()
+        // (all it is drawn by now folded into the flight: its pan, pull and zoom, and the ground as faded)
+        let room_h = room().1
+        let pull = py.value_at(at)
+        let k = zoom.value_at(at) * (1.0 - image_viewer_pull_shrink(pull, room_h)) * fs.value_at(at)
+        let ox = tx.value_at(at) + px.value_at(at) + fx.value_at(at)
+        let oy = ty.value_at(at) + py.value_at(at) + fy.value_at(at)
+        let g = shown.value_at(at) * (1.0 - image_viewer_pull_share(pull, room_h))
+        for w in [zoom, fs] {
+          w.put(1.0)
+        }
+        for w in [tx, ty, px, py] {
+          w.put(0.0)
+        }
+        fs.put(k)
+        fx.put(ox)
+        fy.put(oy)
+        shown.put(g)
+        let (to_x, to_y, to_k) = flight_of(th)
+        homing.v = true
+        mobile_tokens::go_way(fx, s, to_x, mobile_tokens::m_viewer_fly_pt, reach=1.0, tint=0.0, velocity=vx)
+        mobile_tokens::go_way(fy, s, to_y, mobile_tokens::m_viewer_fly_pt, reach=1.0, tint=0.0, velocity=vy)
+        mobile_tokens::go_way(fs, s, to_k, mobile_tokens::m_viewer_fly, reach=signals::untracked(fitted).1, tint=0.0)
+        mobile_tokens::go_way(fc, s, 0.0, mobile_tokens::m_viewer_fly, reach=signals::untracked(fitted).1, tint=0.0)
+        mobile_tokens::go_way(shown, s, 0.0, mobile_tokens::m_present, tint=1.0)
+        match pending.v {
+          Some(stop) => stop()
+          None => ()
+        }
+        wait_gone(flight_end())
+        true
+      }
+      // (caught by a finger on its way home: held where it is drawn, no longer going)
+      let caught = fn(at : Double) {
+        if homing.v {
+          homing.v = false
+          match pending.v {
+            Some(stop) => {
+              pending.v = None
+              stop()
+            }
+            None => ()
+          }
+          for w in [fx, fy, fs, fc, shown] {
+            w.put(w.value_at(at))
+          }
+        }
+      }
+      // (let go short of closing: whatever of the flight is off the screen's goes back up, from where it is drawn)
+      let unfly = fn(at : Double) {
+        if homing.v {
           return
         }
+        for a in [(fx, 0.0), (fy, 0.0)] {
+          let (w, to) = a
+          if w.value_at(at) != to {
+            mobile_tokens::go_way(w, s, to, mobile_tokens::m_viewer_fly_pt, reach=1.0, tint=0.0)
+          }
+        }
+        for w in [fs, fc] {
+          if w.value_at(at) != 1.0 {
+            mobile_tokens::go_way(w, s, 1.0, mobile_tokens::m_viewer_fly, reach=signals::untracked(fitted).1, tint=0.0)
+          }
+        }
+        if shown.value_at(at) != 1.0 && !signals::untracked(fn() { closing.get() }) {
+          mobile_tokens::go_way(shown, s, 1.0, mobile_tokens::m_present, tint=1.0)
+        }
+      }
+      // (by a fade from where it stands: the ×, Back, Escape, the host; opened from a thumbnail, back into it)
+      let fade_out = fn() {
+        if signals::untracked(fn() { closing.get() }) || homing.v {
+          return
+        }
+        if go_home(0.0, 0.0) {
+          return
+        }
+        flies.set(false)
         closing.set(true)
         mobile_tokens::go_way(shown, s, 0.0, mobile_tokens::m_present, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
         wait_gone(shown.end())
       }
-      // (pulled off: on down at the finger's speed, out of sight; with motion reduced, a fade)
-      let pull_out = fn(speed : Double) {
+      // (pulled off: back into its thumbnail, or on down at the finger's speed, out of sight; with motion reduced, a
+      // fade)
+      let pull_out = fn(vx : Double, speed : Double) {
+        if go_home(vx, speed) {
+          return
+        }
         if reduced() {
           fade_out()
           return
         }
+        flies.set(false)
         closing.set(true)
         let (_, h) = room()
         let (_, fh) = fitted()
@@ -246,8 +401,57 @@ pub fn ImageViewer(
       s.show(active, fn(bk : view::View) -> Unit {
         let _ = bk.over(view::Live::Is(true)).points(view::Live::Is(false)).takes_back(fade_out)
       }, at_once=true)
-      // (in: a fade from nothing, the photograph at `1×`)
+      // (in: a fade from nothing, the photograph at `1×`; from a thumbnail, out of its place, size and corners)
+      match (if reduced() { None } else { thumb_now() }) {
+        Some(th) => {
+          let (x0, y0, k0) = flight_of(th)
+          fx.put(x0)
+          fy.put(y0)
+          fs.put(k0)
+          fc.put(0.0)
+          flies.set(true)
+          match host.from.v {
+            Some((v, _)) => host.lifted.set(Some(v.id()))
+            None => ()
+          }
+          mobile_tokens::go_way(fx, s, 0.0, mobile_tokens::m_viewer_fly_pt, reach=1.0, tint=0.0)
+          mobile_tokens::go_way(fy, s, 0.0, mobile_tokens::m_viewer_fly_pt, reach=1.0, tint=0.0)
+          mobile_tokens::go_way(fs, s, 1.0, mobile_tokens::m_viewer_fly, reach=signals::untracked(fitted).1, tint=0.0)
+          mobile_tokens::go_way(fc, s, 1.0, mobile_tokens::m_viewer_fly, reach=signals::untracked(fitted).1, tint=0.0)
+        }
+        None => ()
+      }
       mobile_tokens::go_way(shown, s, 1.0, mobile_tokens::m_present, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+      // (the window turned: a zoomed photograph's pan back onto its new edges, from where it is drawn; on its way home,
+      // on to the thumbnail's new place)
+      s.reacts(fn() { (s.window_w(), s.window_h()) }, at_start=false, fn(_wh : (Double, Double)) {
+        let at = s.cause_at()
+        let k = zoom.target()
+        let (fw, fh) = fitted()
+        let (w, h) = room()
+        for a in [(tx, image_viewer_bound(k, fw, w)), (ty, image_viewer_bound(k, fh, h))] {
+          let (way, b) = a
+          if way.target().abs() > b + 0.01 {
+            mobile_tokens::go_way(way, s, image_viewer_clamp(way.target(), b), mobile_tokens::m_viewer_bounce_pt, reach=1.0, tint=0.0, velocity=way.speed_at(at))
+          }
+        }
+        if homing.v {
+          match thumb_now() {
+            Some(th) => {
+              let (to_x, to_y, to_k) = flight_of(th)
+              mobile_tokens::go_way(fx, s, to_x, mobile_tokens::m_viewer_fly_pt, reach=1.0, tint=0.0)
+              mobile_tokens::go_way(fy, s, to_y, mobile_tokens::m_viewer_fly_pt, reach=1.0, tint=0.0)
+              mobile_tokens::go_way(fs, s, to_k, mobile_tokens::m_viewer_fly, reach=fh, tint=0.0)
+              match pending.v {
+                Some(stop) => stop()
+                None => ()
+              }
+              wait_gone(flight_end())
+            }
+            None => ()
+          }
+        }
+      })
       let pulled = fn(t : Double) { image_viewer_pull_share(py.value_at(t), room().1) }
       // (the ground: the canvas, as opaque as it is shown and not pulled away)
       let _ = s.box(fn(g : view::View) -> Unit {
@@ -261,15 +465,15 @@ pub fn ImageViewer(
       // (the stage: every finger on the viewer, the photograph in its middle)
       let _ = s.box(fn(stage : view::View) -> Unit {
         let _ = stage.over(view::Live::Is(true))
-        let _ = stage.on_drag(image_viewer_hand(stage, zoom, tx, ty, px, py, least, most, fitted, pull_out), fingers=2, whole=true)
+        let _ = stage.on_drag(image_viewer_hand(stage, zoom, tx, ty, px, py, least, most, fitted, pull_out, caught~, unfly~, free=fn() { flies.untracked() }), fingers=2, whole=true)
         let _ = stage.box(fn(mover : view::View) -> Unit {
           let _ = mover.over(view::Live::Is(true)).center().points(view::Live::Is(false))
           let _ = mobile_tokens::moved_by_way(mover, tx, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
-            (tx.value_at(t) + px.value_at(t), ty.value_at(t) + py.value_at(t))
+            (tx.value_at(t) + px.value_at(t) + fx.value_at(t), ty.value_at(t) + py.value_at(t) + fy.value_at(t))
           }, until=fn() {
             // (each way's end followed: the move is over as the last of them is)
             let mut end = tx.end()
-            for w in [ty, px, py] {
+            for w in [ty, px, py, fx, fy] {
               let _ = w.target()
               end = if w.end() > end { w.end() } else { end }
             }
@@ -281,12 +485,37 @@ pub fn ImageViewer(
             let px = (long * 3.0 * most).ceil().to_int()
             if px > 8192 { 8192 } else { px }
           }
-          let photo = ViewerPhoto(mover, source~, label~, size=fitted, most=most_px)
-          let _ = photo
-          .scale(view::Live::By(fn() {
-            zoom.shown(photo) * (1.0 - image_viewer_pull_shrink(py.shown(photo), room().1))
-          }), about=view::Pivot::At(0.5, 0.5))
-          .group_alpha(view::Live::By(fn() { shown.shown(photo) }))
+          // (the photograph in its cut: the thumbnail's, scaled back by the flight's scale, opening to its whole)
+          let _ = mover.box(fn(cut : view::View) -> Unit {
+            let _ = cut
+            .shrink(view::Live::Is(0.0))
+            .width(view::Live::By(fn() { Some(fitted().0) }))
+            .height(view::Live::By(fn() { Some(fitted().1) }))
+            .clips(view::Live::Is(true))
+            .points(view::Live::Is(false))
+            .ground_drawn(view::Live::By(fn() {
+              let c = fc.shown(cut)
+              match (if c >= 1.0 { None } else { host.from.v }) {
+                Some((_, r)) => {
+                  let (fw, fh) = fitted()
+                  let (tw, th, k0) = match thumb_seen.v {
+                    Some(t) => t
+                    None => (fw, fh, 1.0)
+                  }
+                  let cw = tw / k0 + (fw - tw / k0) * c
+                  let ch = th / k0 + (fh - th / k0) * c
+                  let rr = r / k0 * (1.0 - c)
+                  view::GroundShape::{ dx: (fw - cw) / 2.0, dy: (fh - ch) / 2.0, dw: cw - fw, dh: ch - fh, corners: Some((rr, rr, rr, rr)) }
+                }
+                None => view::ground_as_laid
+              }
+            }))
+            .scale(view::Live::By(fn() {
+              zoom.shown(cut) * (1.0 - image_viewer_pull_shrink(py.shown(cut), room().1)) * fs.shown(cut)
+            }), about=view::Pivot::At(0.5, 0.5))
+            .group_alpha(view::Live::By(fn() { if flies.get() { 1.0 } else { shown.shown(cut) } }))
+            let _ = ViewerPhoto(cut, source~, label~, size=fitted, most=most_px)
+          })
         })
       })
       // (the ×: at the top corner, faded with the ground)
@@ -324,7 +553,10 @@ fn image_viewer_hand(
   least : Double,
   most : Double,
   fitted : () -> (Double, Double),
-  pull_out : (Double) -> Unit,
+  pull_out : (Double, Double) -> Unit,
+  caught~ : (Double) -> Unit,
+  unfly~ : (Double) -> Unit,
+  free~ : () -> Bool,
 ) -> (view::Drag) -> Unit {
   // (the two fingers' ids (-1: none) and where each is on the stage)
   let ids : Array[Int] = [-1, -1]
@@ -437,6 +669,7 @@ fn image_viewer_hand(
         mobile_tokens::go_way(way, stage, 0.0, mobile_tokens::m_viewer_bounce_pt, reach=1.0, tint=0.0)
       }
     }
+    unfly(at)
   }
   fn(d : view::Drag) -> Unit {
     // (the stage covers the window: its size the window's, as it is now)
@@ -454,7 +687,8 @@ fn image_viewer_hand(
         xs[i] = d.x
         ys[i] = d.y
         if count() == 1 {
-          // (caught where it is drawn)
+          // (caught where it is drawn: on its way home too)
+          caught(d.at)
           catch(d.at)
           hand.v = ImageViewerHand::ViewerPending
           sx.v = d.x
@@ -466,6 +700,7 @@ fn image_viewer_hand(
             mobile_tokens::go_way(py, stage, 0.0, mobile_tokens::m_viewer_bounce_pt, reach=1.0, tint=0.0)
           }
           tap_at.v = -1.0e9
+          unfly(d.at)
           pinch_begin()
         }
       }
@@ -490,7 +725,7 @@ fn image_viewer_hand(
                 bx.v = signals::untracked(fn() { tx.target() })
                 by.v = signals::untracked(fn() { ty.target() })
                 hand.v = ImageViewerHand::ViewerPan
-              } else if dy.abs() > dx.abs() {
+              } else if free() || dy.abs() > dx.abs() {
                 bx.v = signals::untracked(fn() { px.target() })
                 by.v = signals::untracked(fn() { py.target() })
                 hand.v = ImageViewerHand::ViewerPull
@@ -574,10 +809,11 @@ fn image_viewer_hand(
             let vx = if off { 0.0 } else { d.vx() * 1000.0 }
             let pull = py.value_at(d.at)
             if !off && image_viewer_pull_closes(pull, vy, h) {
-              pull_out(vy)
+              pull_out(vx, vy)
             } else {
               mobile_tokens::go_way(px, stage, 0.0, mobile_tokens::m_viewer_bounce_pt, reach=1.0, tint=0.0, velocity=vx)
               mobile_tokens::go_way(py, stage, 0.0, mobile_tokens::m_viewer_bounce_pt, reach=1.0, tint=0.0, velocity=vy)
+              unfly(d.at)
             }
           }
           ViewerPinch => pinch_settle(mx, my, d.at)
