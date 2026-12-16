@@ -81,6 +81,7 @@ a pager's `decel_fast` (0.99). Past a speed, a flick commits whatever the distan
 | Across a row, its actions revealed (never a full swipe that deletes by itself: an action runs only when pressed) | `SwipeRow` + `SwipeHost` (one row open at a time; scrolling closes it) |
 | Down a sheet, to its next detent or closed | `Sheet` |
 | Across a pager, to the next card | `SnapCarousel`, `DateSheet` (months) |
+| Down a list past its top, a refresh (let go past `refresh_pull`; held open while it runs) | `PullToRefresh` |
 
 ## Pinch
 

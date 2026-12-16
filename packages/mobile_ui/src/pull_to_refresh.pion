@@ -1,0 +1,124 @@
+///| Pull to refresh (Apple HIG Lists and tables › Refresh content controls): a list pulled down past its top shows a
+///| floating disc (`refresh_mark_d`) holding the spinner's arc drawn as far as it is pulled (whole at `refresh_pull`),
+///| in the middle of the room the pull opens under the list's top (as far down as `refresh_mark_most`; over the list
+///| where it stretches instead), fading in over the first `refresh_fade` of the pull. Pulled past `refresh_pull` it ticks
+///| (`haptic_select`); let go there, it asks for a refresh (`on_refresh`), and while `refreshing` the list is held open
+///| `refresh_hold` (`Scroll::holds_top`), the arc turning as the spinner. The list goes there from where the finger
+///| left it, as fast, and back up from where it is drawn once the refresh is done, the spinner fading with the room it
+///| stands in; a finger catches it on its way, and rows that come in meanwhile keep it held. Every frame of it is the
+///| compositor's and the list's own scroll: nothing is laid out again. With motion reduced the spinner holds still.
+///| Said as a busy progress mark while it refreshes.
+
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Where a pull stands: none (the arc drawn as far as it is pulled), refreshing (the spinner), or its refresh done and
+///| the list on its way back (the spinner fading with the room) till a finger takes it with nothing held open.
+#derive(Eq)
+enum PullPhase {
+  PullIdle
+  PullRefreshing
+  PullEnding
+}
+
+///| How much of the mark is seen with the list pulled `p`: whole `refresh_fade` on.
+fn pull_seen(p : Double) -> Double {
+  let k = p / mobile_tokens::refresh_fade
+  if k < 0.0 { 0.0 } else if k > 1.0 { 1.0 } else { k }
+}
+
+///| The refresh of the list `scroll` scrolls (a list's: `view::Scroll::list()`), drawn over it: `refreshing`
+///| (followed) whether its refresh runs (set by `on_refresh`, told once a pull past `refresh_pull` is let go, and back
+///| when it is done), `top` where the list's first line stands under the bars over it, said `label` while it refreshes.
+#render_thread
+pub fn PullToRefresh(
+  parent : view::View,
+  scroll~ : view::Scroll,
+  refreshing~ : () -> Bool,
+  on_refresh~ : () -> Unit,
+  top~ : (view::View) -> Double,
+  label~ : String = "Refreshing",
+) -> view::View {
+  parent.box(fn(layer : view::View) -> Unit {
+    let d = mobile_tokens::refresh_mark_d
+    let _ = layer
+    .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
+    .height(view::Live::Is(Some(d)))
+    .row(view::Live::Is(true))
+    .lies_along(view::Live::Is(view::Lies::Middle))
+    .points(view::Live::Is(false))
+    let phase = signals::signal(if signals::untracked(refreshing) { PullRefreshing } else { PullIdle })
+    let _ = layer.says(view::Live::By(fn() { if phase.get() == PullRefreshing { Some(view::said(view::Role::ProgressBar, label~)) } else { None } }))
+    // (held open while it refreshes; let go of as this goes)
+    scroll.holds_top(fn() { if refreshing() { mobile_tokens::refresh_hold } else { 0.0 } })
+    layer.reacts(refreshing, at_start=false, fn(on : Bool) {
+      if on {
+        phase.set(PullRefreshing)
+      } else if phase.untracked() == PullRefreshing {
+        phase.set(PullEnding)
+      }
+    })
+    // (while a finger holds it: whether it is pulled past `refresh_pull` (looked at each frame, a tick as it passes))
+    let past = ui::ref_new(false)
+    let hook = ui::ref_new(0)
+    let unhook = fn() {
+      if hook.v != 0 {
+        ui::remove_before_frame(hook.v)
+        hook.v = 0
+      }
+    }
+    let pulled = fn() { signals::untracked(fn() { scroll.pull_now() }) }
+    layer.reacts(fn() { scroll.in_hand() }, at_start=false, fn(held : Bool) {
+      unhook()
+      if held {
+        // (taken with nothing held open: a new pull)
+        if phase.untracked() == PullEnding && pulled() <= 0.5 {
+          phase.set(PullIdle)
+        }
+        past.v = false
+        hook.v = ui::on_before_frame(fn() {
+          let now = pulled() >= mobile_tokens::refresh_pull
+          if now && !past.v && !signals::untracked(refreshing) {
+            mobile_tokens::haptic_select()
+          }
+          past.v = now
+        })
+      } else {
+        let go = (past.v || pulled() >= mobile_tokens::refresh_pull) && !signals::untracked(refreshing)
+        past.v = false
+        if go {
+          on_refresh()
+        }
+      }
+    })
+    let _ = layer.owns(fn() {
+      unhook()
+      scroll.holds_top(fn() { 0.0 })
+    })
+    // (the mark: in the middle of the room the pull opens under the list's top, moved there on the compositor)
+    let _ = layer.box(fn(mark : view::View) -> Unit {
+      let _ = surface(mark, SurfaceKind::Floating, lift=SurfaceLift::Overlay)
+      let _ = mark
+      .fixed(d, d)
+      .points(view::Live::Is(false))
+      .alpha(view::Live::By(fn() { pull_seen(scroll.pull_now()) }))
+      .offset(view::Live::By(fn() {
+        let p = scroll.pull_now()
+        let p = if p > mobile_tokens::refresh_mark_most { mobile_tokens::refresh_mark_most } else { p }
+        (0.0, top(mark) + p / 2.0 - d / 2.0)
+      }))
+      // (pulled: the arc as far as it is pulled)
+      let _ = mark.box(fn(a : view::View) -> Unit {
+        let _ = a.over(view::Live::Is(true)).center().alpha(view::Live::By(fn() { if phase.get() == PullIdle { 1.0 } else { 0.0 } }))
+        let _ = a.box(fn(arc : view::View) -> Unit { let _ = pull_arc(arc, k=fn() { scroll.pull_now() / mobile_tokens::refresh_pull }, ink=Ink::Accent) })
+      })
+      // (refreshing and on its way back: the spinner, the whole arc turning)
+      let _ = mark.box(fn(s : view::View) -> Unit {
+        let _ = s.over(view::Live::Is(true)).center().alpha(view::Live::By(fn() { if phase.get() == PullIdle { 0.0 } else { 1.0 } }))
+        let _ = s.box(fn(sp : view::View) -> Unit { let _ = spinner(sp, ink=Ink::Accent) })
+      })
+    })
+  })
+}
