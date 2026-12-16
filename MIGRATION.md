@@ -116,5 +116,12 @@ No compatibility mode keeps 0.1's motion or look: what 0.2 draws differently, it
   `Tinted` and `Destructive` buttons stand on a tint of their colour; a chosen row's mark is an accent badge with a
   white tick; the menu and the popover have a card's corners (24); a toast is a capsule; a `RangeBar`'s capsule slides
   between periods.
+- **Faces beside two lines.** A `Leading::Avatar` beside a second line is 40 (M) on both lines' middle in a grey group
+  too (it was 24 there); a `ListRow` whose `leading` is a face says so with `lead_centred=true` (else what leads a
+  two-line row stays on the first line's middle, as a glyph does).
+- **One inset, never two.** A row in a `DisclosureGroup` stands on the group's own 16 (`row_side_ctx`), its title on
+  the head's line and its end on the chevron's; a `CoverGrid` inside a `PageInset` takes `inset=false`.
+- **Overlays a fifth brisker.** `m_dialog` 0.29, `m_present` 0.32, `menu_response` 0.16 with a 72ms fade, `m_toast` 0.28.
+- **Hidden passwords** draw their dots at `secure_dot_scale` (1.4) the size of words, as the system's secure field.
 - **Tokens** with new values: `menu_from_scale` 0.62 (was 0.6); `m_knob` is `spring_of(1.0, 0.18)` (was Invar's
   `motion::knob_spring`). `m_menu` is unchanged (1.0 / 0.30), now said through `menu_response`.

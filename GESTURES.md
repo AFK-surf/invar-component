@@ -51,6 +51,7 @@ round it's.
 | An edit menu over what is held | `EditMenuHost::show(long_press=true)` |
 | Lifting a row to reorder it | `ReorderList`, `MediaPickerField(on_move)` (the hold lifts; the drag then follows) |
 | Reading a chart's values under the finger | `TrendLine(on_scrub)` |
+| Deleting on by itself, ever faster, a tick each (its lift deletes no more) | `NumberPad` (delete) |
 
 ## Drag
 
@@ -65,6 +66,13 @@ round it's.
 - **Caught.** A finger put on something moving on its own catches it where it is drawn and holds it.
 - **Gone or disabled mid-drag.** Called off at once, nothing committed; unmounted, its subscriptions and deadlines go
   with it (`View::owns`).
+
+| Drags | Component |
+|---|---|
+| A voice message's played share, one to one across its waveform (called off back where it began) | `VoiceBubble` |
+| Either thumb of a range, never past the other by its least gap | `RangeSlider` |
+| Down an index, section by section, a tick each (the first chosen on the down) | `IndexBar` |
+| Across a pager of tabs' pages, one to one, a rubber band past the ends | `SwipeTabs` |
 
 ## Flick
 
@@ -81,7 +89,8 @@ a pager's `decel_fast` (0.99). Past a speed, a flick commits whatever the distan
 | From the left edge, back one page (iOS; Android's system Back gesture is the system's) | `NavStack` (28pt edge zone) |
 | Across a row, its actions revealed (never a full swipe that deletes by itself: an action runs only when pressed) | `SwipeRow` + `SwipeHost` (one row open at a time; scrolling closes it) |
 | Down a sheet, to its next detent or closed | `Sheet` |
-| Across a pager, to the next card | `SnapCarousel`, `DateSheet` (months) |
+| Across a pager, to the next card | `SnapCarousel`, `DateSheet` (months), `SwipeTabs` (pages) |
+| From the left edge, back from a detail to its list (folded) | `SplitView` (its `NavStack`) |
 | Down a photograph at `1×`, closed (past 18% of the screen or flicked; else back with its speed) | `ImageViewer` |
 | Down a list past its top, a refresh (let go past `refresh_pull`; held open while it runs) | `PullToRefresh` |
 
@@ -96,7 +105,8 @@ Android's Back key or gesture, and `Escape` on a keyboard, close the topmost thi
 moment one starts closing, Back is what is under it's:
 
 `Alert` (answers Cancel; one with no Cancel stays) → `ConfirmationDialog` → `EditMenu`, `ContextMenu`, `Popover` →
-`Sheet` → a pushed page (`NavStack`) → the first tab.
+`Sheet` (a `ShareSheet` too) → a floating button's speed dial (`FAB`) → a split view's detail, folded (`SplitView`) → a
+pushed page (`NavStack`) → the first tab.
 
 An overlay takes Back, presses and the screen reader only while it is up and not on its way out
 (`base_overlay_modal`).
