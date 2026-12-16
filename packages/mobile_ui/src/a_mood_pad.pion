@@ -1,0 +1,320 @@
+///| MoodPad atom: paints the rounded 2D mood pad surface, the constant 11x11 dot matrix (with stronger center axes,
+///| hollow center ring, and screen-space circular Gaussian magnification/tinting), smooth local colored glow, and
+///| translucent glossy knob so magnified dots beneath remain clearly visible.
+///|
+///| Constant node count (3 nodes inside the pad: container, dot-matrix layer, knob layer). Precomputed unit-circle
+///| templates eliminate per-frame trigonometry; moving the knob or changing its drag emphasis updates `View::shapes`
+///| and `View::ground` only — zero node rebuilds and zero layout (`laid = 0`).
+
+import "mobile_tokens"
+import "paint"
+import "view"
+
+///|
+let a_mood_pi : Double = 3.141592653589793
+
+///| Build a static unit-circle `(cos, sin)` template once at module init.
+fn a_mood_make_unit(segs : Int) -> Array[Double] {
+  let out : Array[Double] = []
+  let step = 2.0 * a_mood_pi / segs.to_double()
+  for i = 0; i < segs; i = i + 1 {
+    let a = step * i.to_double()
+    out.push(a.cos())
+    out.push(a.sin())
+  }
+  out
+}
+
+///| Precomputed unit-circle templates: 10-gon (small dots), 16-gon (magnified dots/rings), 24-gon (knob/glow).
+let a_mood_unit_10 : Array[Double] = a_mood_make_unit(10)
+
+///|
+let a_mood_unit_16 : Array[Double] = a_mood_make_unit(16)
+
+///|
+let a_mood_unit_24 : Array[Double] = a_mood_make_unit(24)
+
+///| Scale and translate a precomputed unit-circle template around `(cx, cy)` with radius `r` (zero trig calls).
+fn a_mood_circle_unit(cx : Double, cy : Double, r : Double, unit : Array[Double]) -> Array[Double] {
+  let n = unit.length()
+  let out : Array[Double] = []
+  let mut i = 0
+  while i < n {
+    out.push(cx + r * unit[i])
+    out.push(cy + r * unit[i + 1])
+    i = i + 2
+  }
+  out
+}
+
+///| Convert normalized `(x, y)` in `[-1, 1]^2` to pad-local pixel coordinates `(px, py)`.
+pub fn a_mood_pad_to_local(x : Double, y : Double, w : Double, h : Double) -> (Double, Double) {
+  let ix = mobile_tokens::mood_pad_inset_x
+  let iy = mobile_tokens::mood_pad_inset_y
+  let span_x = if w > 2.0 * ix { w - 2.0 * ix } else { 1.0 }
+  let span_y = if h > 2.0 * iy { h - 2.0 * iy } else { 1.0 }
+  let u = (mobile_tokens::mood_clamp(x, -1.0, 1.0) + 1.0) * 0.5
+  let v = (mobile_tokens::mood_clamp(y, -1.0, 1.0) + 1.0) * 0.5
+  (ix + u * span_x, iy + v * span_y)
+}
+
+///| Convert pad-local pointer coordinates `(lx, ly)` to clamped normalized `(x, y)` in `[-1, 1]^2`.
+pub fn a_mood_pad_from_local(lx : Double, ly : Double, w : Double, h : Double) -> (Double, Double) {
+  let ix = mobile_tokens::mood_pad_inset_x
+  let iy = mobile_tokens::mood_pad_inset_y
+  let span_x = if w > 2.0 * ix { w - 2.0 * ix } else { 1.0 }
+  let span_y = if h > 2.0 * iy { h - 2.0 * iy } else { 1.0 }
+  let nx = mobile_tokens::mood_clamp(((lx - ix) / span_x) * 2.0 - 1.0, -1.0, 1.0)
+  let ny = mobile_tokens::mood_clamp(((ly - iy) / span_y) * 2.0 - 1.0, -1.0, 1.0)
+  (nx, ny)
+}
+
+///| Build the shapes for the constant 11x11 dot matrix around the dot-matrix field center `(fx, fy)`.
+///| Completely decoupled from the 1:1 knob position so a motion layer can drive `(fx, fy)` with a single spring.
+fn a_mood_dot_shapes(
+  th : mobile_tokens::Theme,
+  w : Double,
+  h : Double,
+  fx : Double,
+  fy : Double,
+  drag_t : Double,
+) -> Array[paint::Shape] {
+  let out : Array[paint::Shape] = []
+  if w <= 1.0 || h <= 1.0 {
+    return out
+  }
+  let (fkx, fky) = a_mood_pad_to_local(fx, fy, w, h)
+  let mag = mobile_tokens::mood_intensity(fx, fy)
+  let t = mobile_tokens::mood_clamp(drag_t, 0.0, 1.0)
+
+  // Constant 11x11 dot matrix with screen-space circular Gaussian kernel and continuous soft-edge feathering.
+  let cols = mobile_tokens::mood_grid_cols
+  let rows = mobile_tokens::mood_grid_rows
+  let mid = mobile_tokens::mood_grid_center
+  let ix = mobile_tokens::mood_pad_inset_x
+  let iy = mobile_tokens::mood_pad_inset_y
+  let span_x = if w > 2.0 * ix { w - 2.0 * ix } else { 1.0 }
+  let span_y = if h > 2.0 * iy { h - 2.0 * iy } else { 1.0 }
+  let step_x = span_x / (cols - 1).to_double()
+  let step_y = span_y / (rows - 1).to_double()
+  let base_off = mobile_tokens::mood_dot_base_ink(th, false)
+  let base_axis = mobile_tokens::mood_dot_base_ink(th, true)
+
+  for r = 0; r < rows; r = r + 1 {
+    let gy = (r - mid).to_double() / mid.to_double()
+    let cy = iy + r.to_double() * step_y
+    for c = 0; c < cols; c = c + 1 {
+      let gx = (c - mid).to_double() / mid.to_double()
+      let cx = ix + c.to_double() * step_x
+      let is_center = c == mid && r == mid
+      let on_axis = c == mid || r == mid
+      let infl = mobile_tokens::mood_dot_influence_pt(cx, cy, fkx, fky, w, mag, t)
+      let base_ink = if on_axis { base_axis } else { base_off }
+      if is_center {
+        let dot_col = if infl > 0.02 {
+          let local_c = mobile_tokens::mood_color_at(gx, gy, th.dark)
+          mobile_tokens::lerp_color(base_axis, local_c, mobile_tokens::mood_clamp(infl * 1.2, 0.0, 1.0))
+        } else {
+          base_axis
+        }
+        let rad = mobile_tokens::mood_dot_center_r + infl * 1.6
+        out.push(
+          paint::shape_of(
+            [(a_mood_circle_unit(cx, cy, rad, a_mood_unit_16), true)],
+            stroke=dot_col,
+            width=mobile_tokens::mood_dot_center_stroke,
+          ),
+        )
+      } else {
+        let base_r = if on_axis { mobile_tokens::mood_dot_axis_r } else { mobile_tokens::mood_dot_r }
+        let rad = base_r + infl * (mobile_tokens::mood_dot_max_r - base_r)
+        let dot_col = if infl > 0.02 {
+          let local_c = mobile_tokens::mood_color_at(gx, gy, th.dark)
+          mobile_tokens::lerp_color(base_ink, local_c, mobile_tokens::mood_clamp(infl * 1.45, 0.0, 1.0))
+        } else {
+          base_ink
+        }
+        let ft = mobile_tokens::mood_dot_feather(rad)
+        if ft > 0.01 {
+          // Continuous soft feathered edge (`ft` ramps 0->1 over rad 2.6..4.0pt, zero step jump).
+          let feather = mobile_tokens::with_alpha(dot_col, 0.28 * ft)
+          let core = mobile_tokens::with_alpha(dot_col, 1.0 - 0.14 * ft)
+          out.push(paint::shape_of([(a_mood_circle_unit(cx, cy, rad * (1.0 + 0.14 * ft), a_mood_unit_16), true)], fill=feather))
+          out.push(paint::shape_of([(a_mood_circle_unit(cx, cy, rad * (1.0 - 0.10 * ft), a_mood_unit_16), true)], fill=core))
+        } else {
+          out.push(paint::shape_of([(a_mood_circle_unit(cx, cy, rad, a_mood_unit_10), true)], fill=dot_col))
+        }
+      }
+    }
+  }
+  out
+}
+
+///| Build the shapes for the translucent glossy knob at `(px, py)` with drag factor `drag_t` in `[0, 1]`.
+///| Semi-transparent body + soft sheen let magnified dots directly beneath remain clearly visible.
+fn a_mood_knob_shapes(
+  th : mobile_tokens::Theme,
+  w : Double,
+  h : Double,
+  px : Double,
+  py : Double,
+  drag_t : Double,
+) -> Array[paint::Shape] {
+  let out : Array[paint::Shape] = []
+  if w <= 1.0 || h <= 1.0 {
+    return out
+  }
+  let (kx, ky) = a_mood_pad_to_local(px, py, w, h)
+  let t = mobile_tokens::mood_clamp(drag_t, 0.0, 1.0)
+  let d = mobile_tokens::mood_knob_idle + (mobile_tokens::mood_knob_drag - mobile_tokens::mood_knob_idle) * t
+  let r = d * 0.5
+  let mood_c = mobile_tokens::mood_color_at(px, py, th.dark)
+  let body_fill = mobile_tokens::mood_knob_fill(th, px, py, t)
+  let inner_glow = mobile_tokens::mood_knob_inner_glow(th, px, py, t)
+  let refract_col = mobile_tokens::mood_knob_refract(th, px, py, t)
+  let rim_col = mobile_tokens::mood_knob_rim_of(th, px, py)
+  let sh_col = mobile_tokens::mood_knob_shadow(th)
+
+  // Soft tinted ambient shadow beneath the luminous orb.
+  out.push(
+    paint::shape_of(
+      [(a_mood_circle_unit(kx, ky + 1.4, r + 1.6, a_mood_unit_24), true)],
+      fill=mobile_tokens::lerp_color(sh_col, mobile_tokens::with_alpha(mood_c, 0.16), 0.55),
+    ),
+  )
+
+  // High-luminance translucent orb core (brightens whole orb while letting magnified dots shine through).
+  out.push(paint::shape_of([(a_mood_circle_unit(kx, ky, r, a_mood_unit_24), true)], fill=body_fill))
+
+  // Smooth centered inner luminance bloom (no harsh oval sticker; radiates across the orb).
+  out.push(paint::shape_of([(a_mood_circle_unit(kx, ky - r * 0.06, r * 0.78, a_mood_unit_24), true)], fill=inner_glow))
+
+  // Subtle lower-hemisphere same-hue chromatic refraction.
+  out.push(
+    paint::shape_of(
+      [(a_mood_circle_unit(kx, ky + r * 0.16, r * 0.68, a_mood_unit_24), true)],
+      fill=refract_col,
+    ),
+  )
+
+  // Delicate bright luminous rim stroke.
+  out.push(
+    paint::shape_of(
+      [(a_mood_circle_unit(kx, ky, r - mobile_tokens::mood_knob_rim_w * 0.5, a_mood_unit_24), true)],
+      stroke=rim_col,
+      width=mobile_tokens::mood_knob_rim_w,
+    ),
+  )
+  out
+}
+
+///| Apply the ambient mood card wash background to `v` (atom-level styling helper).
+pub fn a_mood_card_wash(v : view::View, point~ : () -> (Double, Double), rounded~ : Bool = true) -> view::View {
+  let _ = v.ground(view::Live::By(fn() {
+    let (x, y) = point()
+    mobile_tokens::mood_card_wash(mobile_tokens::theme(v), x, y)
+  }))
+  if rounded {
+    let _ = v.radius(view::Live::Is(mobile_tokens::r_l))
+  }
+  v
+}
+
+///| Paint the 2D mood pad surface, 11x11 dot matrix, and glossy knob inside `parent`.
+///| Constant 3-node subtree (`panel`, `dots`, `knob`); zero layout on drag frames.
+#render_thread
+pub fn a_mood_pad_canvas(
+  parent : view::View,
+  point~ : () -> (Double, Double),
+  field_point~ : () -> (Double, Double),
+  drag_t~ : () -> Double,
+  on_pad_view? : (view::View) -> Unit,
+) -> view::View {
+  let h = mobile_tokens::mood_pad_height
+  parent.box(fn(panel : view::View) -> Unit {
+    let _ = panel
+    .fills_across(view::Live::Is(true))
+    .height(view::Live::Is(Some(h)))
+    .radius(view::Live::Is(mobile_tokens::mood_pad_radius))
+    .clips(view::Live::Is(true))
+    .shadow(view::Live::By(fn() {
+      let (x, y) = point()
+      (mobile_tokens::mood_panel_halo_blur, 0.0, mobile_tokens::mood_panel_halo(mobile_tokens::theme(panel), x, y))
+    }))
+    .ground(view::Live::By(fn() {
+      let (x, y) = point()
+      mobile_tokens::mood_panel_ground(mobile_tokens::theme(panel), x, y)
+    }))
+    if on_pad_view is Some(f) {
+      f(panel)
+    }
+    let _ = panel.by_room(fn(host : view::View, room : view::Room) -> Unit {
+      let _ = host
+      .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+      .points(view::Live::Is(false))
+      // Uniform GPU Gaussian glow behind the orb (single node, zero concentric ring banding in light & dark, laid=0).
+      let glow_d = mobile_tokens::mood_knob_drag
+      let glow_r = glow_d * 0.5
+      let _ = host.box(fn(glow : view::View) -> Unit {
+        let _ = glow
+        .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None))
+        .fixed(glow_d, glow_d)
+        .radius(view::Live::Is(glow_r))
+        .points(view::Live::Is(false))
+        .moved_by(
+          fn(_w : Double, _h : Double, _t : Double) -> (Double, Double) {
+            let w = signals::untracked(fn() { room.width() })
+            let (px, py) = signals::untracked(point)
+            let (kx, ky) = a_mood_pad_to_local(px, py, w, h)
+            (kx - glow_r, ky - glow_r)
+          },
+          fn(_w : Double, _h : Double) -> Double {
+            let _ = room.width()
+            let _ = point()
+            0.0
+          },
+        )
+        .ground(view::Live::By(fn() {
+          let (px, py) = point()
+          let dt = drag_t()
+          let th = mobile_tokens::theme(glow)
+          let gs = mobile_tokens::mood_glow_strength(mobile_tokens::mood_intensity(px, py), dt)
+          let c = mobile_tokens::mood_color_at(px, py, th.dark)
+          let a = if th.dark { mobile_tokens::mood_glow_fill_alpha_dark } else { mobile_tokens::mood_glow_fill_alpha_light }
+          mobile_tokens::with_alpha(c, a * gs)
+        }))
+        .shadow(view::Live::By(fn() {
+          let (px, py) = point()
+          let dt = drag_t()
+          let th = mobile_tokens::theme(glow)
+          let gs = mobile_tokens::mood_glow_strength(mobile_tokens::mood_intensity(px, py), dt)
+          let c = mobile_tokens::mood_color_at(px, py, th.dark)
+          let a = if th.dark { mobile_tokens::mood_glow_shadow_alpha_dark } else { mobile_tokens::mood_glow_shadow_alpha_light }
+          (mobile_tokens::mood_glow_blur, 0.0, mobile_tokens::with_alpha(c, a * gs))
+        }))
+      })
+      let _ = host.box(fn(dots : view::View) -> Unit {
+        let _ = dots
+        .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+        .points(view::Live::Is(false))
+        .shapes(view::Live::By(fn() {
+          let w = room.width()
+          let (fx, fy) = field_point()
+          let dt = drag_t()
+          a_mood_dot_shapes(mobile_tokens::theme(dots), w, h, fx, fy, dt)
+        }))
+      })
+      let _ = host.box(fn(knob : view::View) -> Unit {
+        let _ = knob
+        .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+        .points(view::Live::Is(false))
+        .shapes(view::Live::By(fn() {
+          let w = room.width()
+          let (px, py) = point()
+          let dt = drag_t()
+          a_mood_knob_shapes(mobile_tokens::theme(knob), w, h, px, py, dt)
+        }))
+      })
+    })
+  })
+}
