@@ -31,6 +31,10 @@ menus `press_scale_menu` 0.995, never more than `press_max_inset` 3.5pt a side; 
 `press`. Nested pressables never both sink. With Reduce Motion it washes without scaling. A control that is a button
 has a name (`.says`, `headless::button`).
 
+A press that takes something away is a `Pressable` named for it ("Remove <name>"): an `AttachmentCard` shrinks and
+fades where it stands on `m_move` and is told gone only as it ends (pressed again on its way, nothing more), an
+`AgentComposer` reference goes at once, as does the last one by Backspace with nothing typed before it.
+
 ## Double tap
 
 Only where a control says it zooms or toggles by a double tap (a photograph's viewer, `ImageViewer`: `1×` ↔ `2.5×` about
