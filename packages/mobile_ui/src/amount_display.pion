@@ -1,12 +1,15 @@
 ///| A hero amount (as a payment app shows what is being typed on its pad, `NumberPad`): the figure in `Display`
-///| (`80/88` bold, tabular, the numeral face: Barlow, DIN's proportions), its `prefix` before it, `placeholder` (a grey `0`) while nothing is typed, centred across and
-///| down in the room it is given, one line ever: past its room it is drawn smaller to fit (on the compositor, never cut,
-///| never wrapped).
+///| (`68/76` bold, tabular, the numeral face: Barlow, DIN's proportions), its `prefix` before it, `placeholder` (a grey
+///| `0`) while nothing is typed, centred across and down in the room it is given, one line ever: past `shrink_after`
+///| figures it is drawn smaller (`shrink_after / n`, never under `amount_shrink_least`), and smaller still to fit its
+///| room, on the compositor on one spring from the size it is drawn at, never cut, never wrapped.
 ///|
 ///| It moves as it is typed, every frame of it on the compositor (laid out once, as the key is pressed; `laid == 0`
-///| after): a figure put on pops in, up from a little lower and smaller on `m_amount_pop`, while those already there
-///| glide across to where the wider figure centres them (on `m_move`, from where they are drawn); one taken back
-///| shrinks and fades where it stood as the rest glide back; a key that changes nothing (`refused` counting up: a ninth
+///| after): a figure put on turns over into its place, up from lower, smaller, turned and blurred (on `m_amount_pop`;
+///| the blur on that figure alone, none from `amount_blur_done` of its way on), while those already there glide across
+///| to where the wider figure centres them (on `m_move`, from where they are drawn); one taken back turns over the
+///| same way out, blurring as it fades, as the rest glide back; the whole drawn smaller or larger as figures pass
+///| `shrink_after`; a key that changes nothing (`refused` counting up: a ninth
 ///| figure, a second mark) shakes it across (`m_field_shake`) with the system's refusal haptic. Pressed again on the
 ///| way, each goes on from where it is drawn. With motion reduced nothing travels: figures come and go by fading, and
 ///| nothing shakes (the haptic still plays). At rest it draws nothing. Said as one line: `label`, then the amount.
@@ -26,6 +29,22 @@ fn amount_display_chars(s : String) -> Array[String] {
   out
 }
 
+///| `v` drawn as a figure is on its way in (`k` of it: `0` gone, `1` in its place) or out: lower, smaller, turned and
+///| blurred by what is left of its way (`from`: how small at its start), all on the compositor; the blur on it alone and
+///| none from `amount_blur_done` on. With motion reduced it only fades.
+fn amount_display_turning(v : view::View, way : motion::NodeWay, k : () -> Double, from~ : Double = mobile_tokens::amount_pop_from) -> Unit {
+  let _ = mobile_tokens::moved_by_way(v, way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+    if ui::reduced_motion() { (0.0, 0.0) } else { (0.0, (1.0 - way.value_at(t)) * mobile_tokens::amount_pop_rise) }
+  })
+  let _ = v.scale(view::Live::By(fn() { if ui::reduced_motion() { 1.0 } else { from + (1.0 - from) * k() } }), about=view::Pivot::At(0.5, 1.0), moves_besides=false)
+  let _ = v.turn(view::Live::By(fn() { if ui::reduced_motion() { 0.0 } else { (1.0 - k()) * mobile_tokens::amount_pop_turn } }))
+  let _ = v.blur(view::Live::By(fn() {
+    let now = k()
+    if ui::reduced_motion() || now >= mobile_tokens::amount_blur_done || now <= 0.0 { 0.0 } else { (1.0 - now) * mobile_tokens::amount_pop_blur }
+  }))
+  let _ = v.group_alpha(view::Live::By(k))
+}
+
 ///| The amount `text` (followed) with `prefix` before it, `placeholder` while it is empty, `refused` (followed) counting
 ///| the keys that changed nothing. `fill`: it takes what is left of its column's height (the room over a pad), the
 ///| figure in its middle.
@@ -38,6 +57,7 @@ pub fn AmountDisplay(
   refused~ : () -> Int = fn() { 0 },
   label~ : String = "Amount",
   fill~ : Bool = false,
+  shrink_after~ : Int = mobile_tokens::amount_shrink_after,
 ) -> view::View {
   let style = mobile_tokens::TextStyle::Display
   let size = fn() { style.size() * mobile_tokens::type_scale() }
@@ -52,9 +72,24 @@ pub fn AmountDisplay(
     .says(view::Live::By(fn() { Some(view::said(view::Role::Text, label="\{label}, \{shown()}")) }))
     // (what fits: the figure drawn smaller past its room, as its way says)
     let fit_of = fn(s : String) -> Double {
+      // (past `shrink_after` figures, smaller by how many)
+      let mut n = 0
+      for i in 0..<s.length() {
+        let u = s.code_unit_at(i).to_int()
+        if u >= 48 && u <= 57 {
+          n = n + 1
+        }
+      }
+      let by_count = if n > shrink_after && n > 0 {
+        let k = shrink_after.to_double() / n.to_double()
+        if k < mobile_tokens::amount_shrink_least { mobile_tokens::amount_shrink_least } else { k }
+      } else {
+        1.0
+      }
       let w = width_of(s)
       let r = room.width()
-      if w > r && w > 0.0 && r > 0.0 { r / w } else { 1.0 }
+      let by_room = if w > r && w > 0.0 && r > 0.0 { r / w } else { 1.0 }
+      if by_room < by_count { by_room } else { by_count }
     }
     let fit = motion::NodeWay::new(signals::untracked(fn() { fit_of(shown()) }))
     let shift = motion::NodeWay::new(0.0)
@@ -65,7 +100,19 @@ pub fn AmountDisplay(
     let chars = signals::signal(signals::untracked(fn() { amount_display_chars(shown()) }))
     let row = inner.box(fn(row : view::View) -> Unit {
       let _ = numeral_face_on(row)
-      let _ = row.row(view::Live::Is(true)).shrink(view::Live::Is(0.0)).lines_up(view::Live::Is(Some(view::Along::End)))
+      // (laid out as wide as its figures are, whatever room it has: drawn smaller to fit, never squeezed)
+      let _ = row
+      .row(view::Live::Is(true))
+      .shrink(view::Live::Is(0.0))
+      .lines_up(view::Live::Is(Some(view::Along::End)))
+      .lies_along(view::Live::Is(view::Lies::Middle))
+      .min_width(view::Live::By(fn() { Some(width_of(shown())) }))
+      // (wider than its room: standing out of it on both sides alike, so it is drawn smaller about the room's middle)
+      .margin(view::Live::By(fn() {
+        let over = width_of(shown()) - room.width()
+        let m = if over > 0.0 { -over / 2.0 } else { 0.0 }
+        (m, 0.0, m, 0.0)
+      }))
       row.each(fn() {
         let out : Array[(Int, String)] = []
         for i, c in chars.get() {
@@ -79,16 +126,10 @@ pub fn AmountDisplay(
           let th = mobile_tokens::theme(slot)
           if placeholder_now() { th.ink3 } else { th.ink }
         })
-        // (a figure put on after the first frame pops in)
+        // (a figure put on after the first frame turns over into its place)
         if ready.v {
           let pop = motion::NodeWay::new(0.0)
-          let _ = mobile_tokens::moved_by_way(slot, pop, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
-            if ui::reduced_motion() { (0.0, 0.0) } else { (0.0, (1.0 - pop.value_at(t)) * mobile_tokens::amount_pop_rise) }
-          })
-          let _ = slot.scale(view::Live::By(fn() {
-            if ui::reduced_motion() { 1.0 } else { mobile_tokens::amount_pop_from + (1.0 - mobile_tokens::amount_pop_from) * pop.shown(slot) }
-          }), about=view::Pivot::At(0.5, 1.0), moves_besides=false)
-          let _ = slot.group_alpha(view::Live::By(fn() { pop.shown(slot) }))
+          amount_display_turning(slot, pop, fn() { pop.shown(slot) })
           mobile_tokens::go_way(pop, slot, 1.0, mobile_tokens::m_amount_pop, reach=mobile_tokens::amount_pop_rise)
           let _ = slot.owns(fn() { pop.stop() })
         }
@@ -101,11 +142,11 @@ pub fn AmountDisplay(
         .points(view::Live::Is(false))
         .width(view::Live::By(fn() { Some(width_of("0")) }))
         .lines_up(view::Live::Is(Some(view::Along::Start)))
-        let _ = Label(g, text=fn() { ghost.get() }, style~, tabular=true, lines=Lines::Clip)
-        let _ = g.scale(view::Live::By(fn() {
-          if ui::reduced_motion() { 1.0 } else { mobile_tokens::amount_drop_to + (1.0 - mobile_tokens::amount_drop_to) * ghost_way.shown(g) }
-        }), about=view::Pivot::At(0.0, 1.0), moves_besides=false)
-        let _ = g.group_alpha(view::Live::By(fn() { ghost_way.shown(g) }))
+        let _ = g.box(fn(fig : view::View) -> Unit {
+          let _ = fig.shrink(view::Live::Is(0.0))
+          let _ = Label(fig, text=fn() { ghost.get() }, style~, tabular=true, lines=Lines::Clip)
+          amount_display_turning(fig, ghost_way, fn() { ghost_way.shown(fig) }, from=mobile_tokens::amount_drop_to)
+        })
       })
     })
     let _ = mobile_tokens::moved_by_way(row, shift, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
