@@ -568,29 +568,114 @@ pub fn pressable_extend(v : view::View, visual~ : Double, wide~ : Bool = false) 
 
 ///| Touch and hold (Apple HIG Gestures), one way for every control that opens something by it (a context menu, an
 ///| edit menu, a message's menu): `v` held still (a finger, `ui::long_press_ms`) or asked for its menu (the secondary
-///| button, the menu key): `f` told of it. From the finger's down it sinks about its middle (`m_press_in`, unified with `pressable_scale_at` /
-///| `pressable_reach_of`; no spatial scale under Reduce Motion), and is
-///| back on `m_press` from where it is drawn as the finger lifts, as the hold opens what it opens (the finger still
-///| down), or as what holds it takes the finger past the slop to scroll (the press called off): its down is its own,
-///| so a pressed message shows it, but past `press_slop` it is what scrolls round it's. A sink is a scale: it lays
-///| nothing out.
+///| button, the menu key): `f` told of it. From the finger's down it sinks about its middle as a press does
+///| (`m_press_in`, to `press_scale_for`), and the finger staying still deepens it (`m_hold`, from `hold_delay_ms` after
+///| its down; `m_hold_after` where the press shows late, under what scrolls) to `hold_scale_for` by the moment the hold
+///| is told; told, it lifts out of the sink past rest to `lift_scale_for` (`m_lift`, from where it is drawn, as fast as
+///| it went) as what it opens comes, the finger still down, and is back to rest on `m_press` as the finger lifts.
+///| Lifted early, or taken past the slop by what scrolls round it (the press called off: its down is its own, but past
+///| `press_slop` it is what scrolls round it's), it is back to rest on `m_press` from where it is drawn, nothing told.
+///| Asked by the secondary button or the menu key, nothing is held: it opens without a lift. A sink and a lift are a
+///| scale: they lay nothing out. Reduce Motion: unscaled throughout.
 pub fn pressable_hold(v : view::View, f : (view::View) -> Unit) -> Unit {
   // (the hold told since this finger went down: the sink let go though the finger stays)
   let told = signals::signal(false)
+  // (when this finger went down: a press shown late, under what scrolls, still deepens to land as the hold is told)
+  let down_at = signals::ref_new(0.0)
   let _ = v
-  .gesture(mobile_tokens::press_slop(), press=fn(_d : view::Drag) { told.set(false) }, hold=(ui::long_press_ms, fn(_d : view::Drag) {
+  .gesture(mobile_tokens::press_slop(), press=fn(d : view::Drag) {
+    if d.kind == view::DragIs::Down {
+      down_at.v = d.at
+    }
+    told.set(false)
+  }, hold=(ui::long_press_ms, fn(_d : view::Drag) {
     told.set(true)
     f(v)
   }))
   .on_menu(fn(_m : view::Menu) { f(v) })
-  let reach = fn() { pressable_reach_of(mobile_tokens::press_scale, v, v) }
-  let way = motion::NodeWay::new(0.0)
-  v.reacts(fn() { v.press_shown() && !told.get() }, fn(now : Bool) -> Unit {
-    if now {
-      mobile_tokens::go_way(way, v, 1.0, mobile_tokens::m_press_in, reach=reach(), tint=0.0)
+  // (three ways, one scale: the press's sink, the hold deepening it, the lift; each a unit, each from where drawn)
+  let press = motion::NodeWay::new(0.0)
+  let hold = motion::NodeWay::new(0.0)
+  let lift = motion::NodeWay::new(0.0)
+  let size = fn(tracked : Bool) -> (Double, Double) {
+    if tracked {
+      match v.laid_size_told() {
+        Some(sz) => sz
+        None => signals::untracked(fn() { v.laid_size() })
+      }
     } else {
-      mobile_tokens::go_way(way, v, 0.0, mobile_tokens::m_press, reach=reach(), tint=0.0)
+      signals::untracked(fn() { v.laid_size() })
+    }
+  }
+  // (the farthest edge's travel a unit of each way: its change of scale times half the longer side)
+  let reaches = fn() -> (Double, Double, Double) {
+    if signals::untracked(ui::reduced_motion) {
+      return (0.0, 0.0, 0.0)
+    }
+    let (w, h) = size(false)
+    let half = (if w > h { w } else { h }) / 2.0
+    let p = mobile_tokens::press_scale_for(mobile_tokens::press_scale, w, h)
+    let d = mobile_tokens::hold_scale_for(w, h)
+    let l = mobile_tokens::lift_scale_for(w, h)
+    ((1.0 - p) * half, (p - d) * half, (l - 1.0) * half)
+  }
+  // (told, it stays lifted while the finger is down anywhere: what it opens (a modal menu) takes the press off it, the
+  // finger still there; let go, the hold is done)
+  v.reacts(fn() { v.window_held() }, fn(down : Bool) -> Unit {
+    if !down {
+      told.set(false)
     }
   }, at_start=false)
-  let _ = v.scale(view::Live::By(fn() { pressable_scale_at(mobile_tokens::press_scale, v, v, way.shown(v), tracked=true) }), moves_besides=false)
+  // (0: at rest or going back; 1: pressed, the hold deepening it; 2: told, lifted while the finger stays)
+  v.reacts(fn() {
+    if told.get() && v.window_held() {
+      2
+    } else if !v.press_shown() || told.get() {
+      0
+    } else {
+      1
+    }
+  }, fn(now : Int) -> Unit {
+    let (rp, rh, rl) = reaches()
+    match now {
+      1 => {
+        mobile_tokens::go_way(press, v, 1.0, mobile_tokens::m_press_in, reach=rp, tint=0.0)
+        let since = v.cause_at() - down_at.v
+        let spec = mobile_tokens::m_hold_after(if since < ui::long_press_ms { since } else { 0.0 })
+        mobile_tokens::go_way(hold, v, 1.0, spec, reach=rh, tint=0.0)
+        mobile_tokens::go_way(lift, v, 0.0, mobile_tokens::m_press, reach=rl, tint=0.0)
+      }
+      2 => {
+        mobile_tokens::go_way(press, v, 0.0, mobile_tokens::m_lift, reach=rp, tint=0.0)
+        mobile_tokens::go_way(hold, v, 0.0, mobile_tokens::m_lift, reach=rh, tint=0.0)
+        mobile_tokens::go_way(lift, v, 1.0, mobile_tokens::m_lift, reach=rl, tint=0.0)
+      }
+      _ => {
+        mobile_tokens::go_way(press, v, 0.0, mobile_tokens::m_press, reach=rp, tint=0.0)
+        mobile_tokens::go_way(hold, v, 0.0, mobile_tokens::m_press, reach=rh, tint=0.0)
+        mobile_tokens::go_way(lift, v, 0.0, mobile_tokens::m_press, reach=rl, tint=0.0)
+      }
+    }
+  }, at_start=false)
+  let _ = v.scale(view::Live::By(fn() {
+    if ui::reduced_motion() {
+      return 1.0
+    }
+    let (w, h) = size(true)
+    let p = mobile_tokens::press_scale_for(mobile_tokens::press_scale, w, h)
+    let d = mobile_tokens::hold_scale_for(w, h)
+    let l = mobile_tokens::lift_scale_for(w, h)
+    1.0 - (1.0 - p) * press.shown(v) - (p - d) * hold.shown(v) + (l - 1.0) * lift.shown(v)
+  }), moves_besides=false)
+}
+
+///| How far `v` (a `pressable_hold` target) is lifted past its laid edge toward what opens beside it, at most, as its
+///| hold is told: half its laid height's growth at `lift_scale_for` (`0` under Reduce Motion). What opens beside a
+///| lifted thing stands its gap off the lifted edge, laid out once.
+pub fn pressable_lift_reach(v : view::View) -> Double {
+  if signals::untracked(ui::reduced_motion) {
+    return 0.0
+  }
+  let (w, h) = signals::untracked(fn() { v.laid_size() })
+  (mobile_tokens::lift_scale_for(w, h) - 1.0) * h / 2.0
 }
