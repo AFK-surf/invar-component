@@ -1,0 +1,730 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A print order's steps: the first `done` done, the next current, the rest pending; each titled as its state says
+///| (done "Printed", current "Printing", pending "To print"), a time once reached.
+fn m_timeline_test_order(done : Int) -> Array[TimelineItem] {
+  let names = [
+    ("placed", "Order placed", "Order placed", "Order placed", "Mon 9:41"),
+    ("paid", "Paid", "Paying", "To pay", "Mon 9:42"),
+    ("print", "Printed", "Printing", "To print", "Tue 10:20"),
+    ("ship", "Shipped", "Shipping", "To ship", "Wed 8:05"),
+    ("deliver", "Delivered", "Out for delivery", "To deliver", "Thu 14:30"),
+  ]
+  let out : Array[TimelineItem] = []
+  for i, n in names {
+    let item = if i < done {
+      TimelineItem::new(n.0, n.1, StepState::Complete, time=n.4)
+    } else if i == done {
+      TimelineItem::new(n.0, n.2, StepState::Active, time=n.4)
+    } else {
+      TimelineItem::new(n.0, n.3, StepState::Upcoming)
+    }
+    out.push(item)
+  }
+  out
+}
+
+///| The window's tree's running count of `c` (nodes made, let go, laid out, bindings run).
+fn m_timeline_test_count(c : view::TreeCount) -> Int {
+  match ui::view_tree() {
+    Some(tree) => tree.work_count(c)
+    None => -1
+  }
+}
+
+///| One display frame as a host draws it, after `act`: whether it drew, and what it did (made, let go, laid out,
+///| bindings run, the share of the window it drew again).
+struct TimelineTestWork {
+  drew : Bool
+  made : Int
+  gone : Int
+  laid : Int
+  bound : Int
+  dirty : Double
+}
+
+///| `frames` display frames as a host draws them after `act`, each one's work.
+fn m_timeline_test_work(t : ui::Tester, act : () -> Unit, frames : Int) -> Array[TimelineTestWork] {
+  let dirty : Array[Double] = []
+  let id = ui::on_frame_stats(fn(s : ui::FrameStats) { dirty.push(s.dirty_share) })
+  t.record_host()
+  act()
+  let out : Array[TimelineTestWork] = []
+  for _i in 0..<frames {
+    let made = m_timeline_test_count(view::TreeCount::Made)
+    let gone = m_timeline_test_count(view::TreeCount::LetGo)
+    let bound = m_timeline_test_count(view::TreeCount::BindingsRun)
+    let seen = dirty.length()
+    let drew = t.frame_as_host()
+    let p = t.frame_perf()
+    out.push(TimelineTestWork::{
+      drew,
+      made: m_timeline_test_count(view::TreeCount::Made) - made,
+      gone: m_timeline_test_count(view::TreeCount::LetGo) - gone,
+      laid: if drew { if p.tree_laid > p.laid { p.tree_laid } else { p.laid } } else { 0 },
+      bound: m_timeline_test_count(view::TreeCount::BindingsRun) - bound,
+      dirty: if dirty.length() > seen { dirty[dirty.length() - 1] } else { 0.0 },
+    })
+  }
+  let _ = t.host_frames()
+  ui::remove_frame_stats(id)
+  out
+}
+
+///| The frames that drew, said in a line each (for a failing test's message and the report).
+fn m_timeline_test_work_said(w : Array[TimelineTestWork]) -> String {
+  let out : Array[String] = []
+  for i, f in w {
+    if f.drew {
+      out.push("#\{i} made \{f.made} gone \{f.gone} laid \{f.laid} bound \{f.bound} dirty \{f.dirty}")
+    }
+  }
+  out.join(" | ")
+}
+
+///| The drawn nodes of the danger glyph shown (alpha over `0`).
+fn m_timeline_test_failed(t : ui::Tester) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for x in m_section_test_glyphs(t, timeline_failed_glyph, 18.0) {
+    if x.alpha > 0.0 {
+      out.push(x)
+    }
+  }
+  out
+}
+
+///| Whether any mark draws a canceled step's grey disc (never a timeline's).
+fn m_timeline_test_cross(t : ui::Tester, th : mobile_tokens::Theme) -> Bool {
+  for x in t.drawn() {
+    if m_section_test_near(x.w, 18.0) && x.ground == th.ink3 && x.alpha > 0.0 {
+      return true
+    }
+  }
+  false
+}
+
+///| A rail segment as drawn: its top, height, whether it shows (its alpha) and how far its run colour stands.
+struct TimelineTestRail {
+  x : Double
+  y : Double
+  h : Double
+  shown : Double
+  run : Double
+}
+
+///| Every rail segment drawn (shown or not), top to bottom.
+fn m_timeline_test_rails(t : ui::Tester, th : mobile_tokens::Theme) -> Array[TimelineTestRail] {
+  let all = t.drawn()
+  let out : Array[TimelineTestRail] = []
+  for d in all {
+    if m_section_test_near(d.w, mobile_tokens::timeline_rail_w) && d.ground == mobile_tokens::timeline_rail_rest(th) {
+      let mut run = 0.0
+      for e in all {
+        if e.id != d.id && m_section_test_near(e.w, d.w) && m_section_test_near(e.x, d.x) && m_section_test_near(e.y, d.y) && m_section_test_near(e.h, d.h) && e.ground == mobile_tokens::timeline_rail_done(th) {
+          run = e.alpha
+        }
+      }
+      out.push(TimelineTestRail::{ x: d.x, y: d.y, h: d.h, shown: d.alpha, run })
+    }
+  }
+  // (top to bottom)
+  for i in 1..<out.length() {
+    let mut j = i
+    while j > 0 && out[j - 1].y > out[j].y {
+      let x = out[j]
+      out[j] = out[j - 1]
+      out[j - 1] = x
+      j = j - 1
+    }
+  }
+  out
+}
+
+///| The rail segments that show.
+fn m_timeline_test_shown(t : ui::Tester, th : mobile_tokens::Theme) -> Array[TimelineTestRail] {
+  let out : Array[TimelineTestRail] = []
+  for r in m_timeline_test_rails(t, th) {
+    if r.shown > 0.0 {
+      out.push(r)
+    }
+  }
+  out
+}
+
+///| The marks (`18pt` state marks' boxes), top to bottom.
+fn m_timeline_test_marks(t : ui::Tester) -> Array[view::Drawn] {
+  let out = m_section_test_where(t, fn(d) { m_section_test_near(d.w, 18.0) && m_section_test_near(d.h, 18.0) && d.ground == 0L && d.shapes.length() == 0 && d.words == "" })
+  // (a mark's box holds its layers at its corner: one box per mark is the one first at each place)
+  let seen : Array[view::Drawn] = []
+  for d in out {
+    let mut fresh = true
+    for s in seen {
+      if m_section_test_near(s.y, d.y) {
+        fresh = false
+      }
+    }
+    if fresh {
+      seen.push(d)
+    }
+  }
+  for i in 1..<seen.length() {
+    let mut j = i
+    while j > 0 && seen[j - 1].y > seen[j].y {
+      let x = seen[j]
+      seen[j] = seen[j - 1]
+      seen[j - 1] = x
+      j = j - 1
+    }
+  }
+  seen
+}
+
+///| The screen reader's items: their labels in order.
+fn m_timeline_test_said(t : ui::Tester) -> Array[String] {
+  let items = t.all(view::Role::ListItem)
+  for i in 1..<items.length() {
+    let mut j = i
+    while j > 0 && items[j - 1].rect.1 > items[j].rect.1 {
+      let x = items[j]
+      items[j] = items[j - 1]
+      items[j - 1] = x
+      j = j - 1
+    }
+  }
+  let out : Array[String] = []
+  for i in items {
+    out.push(i.label)
+  }
+  out
+}
+
+///| Whether the rails drawn are the rails `items` say: none over the first and under the last, one each side of
+///| every other mark, `gap` clear of it, each run as the data in order says.
+fn m_timeline_test_rails_hold(t : ui::Tester, items : Array[TimelineItem], th : mobile_tokens::Theme, label : String) -> Unit {
+  let rails = m_timeline_test_shown(t, th)
+  let n = items.length()
+  debug_assert(rails.length() == n - 1, "\{label}: \{rails.length()} segments for \{n} steps")
+  let titles : Array[view::Drawn] = []
+  for i in items {
+    titles.push(m_section_test_words(t, i.title)[0])
+  }
+  for i in 0..<n {
+    debug_assert(i == 0 || titles[i].y > titles[i - 1].y, "\{label}: drawn in the data's order")
+  }
+  let marks = m_timeline_test_marks(t)
+  debug_assert(marks.length() == n, "\{label}: \{marks.length()} marks")
+  let gap = mobile_tokens::timeline_rail_gap
+  for i in 0..<(n - 1) {
+    let seg = rails[i]
+    // (one piece from `gap` under mark i to `gap` over mark i + 1)
+    debug_assert(m_section_test_near(seg.y, marks[i].y + 18.0 + gap), "\{label}: segment \{i} starts \{gap} under its mark")
+    debug_assert(m_section_test_near(seg.y + seg.h, marks[i + 1].y - gap), "\{label}: segment \{i} ends \{gap} over the next")
+    debug_assert(m_section_test_near(seg.x + 1.0, 30.0), "\{label}: on the marks' middle")
+    let run = items[i].state == StepState::Complete && items[i + 1].state != StepState::Upcoming
+    let want = if run { 1.0 } else { 0.0 }
+    debug_assert(seg.run == want, "\{label}: segment \{i} run=\{run}: \{seg.run}")
+  }
+  debug_assert(rails.length() == 0 || rails[0].y > marks[0].y, "\{label}: nothing over the first mark")
+  debug_assert(rails.length() == 0 || rails[rails.length() - 1].y < marks[n - 1].y, "\{label}: nothing under the last")
+}
+
+test "m_timeline: a plain two-line row's frame, the mark on the first line's middle, the words' column at 52" {
+  for scale in [1.0, 1.3] {
+    let t = m_section_test_page(fn(p) { let _ = Timeline(p, steps=fn() { m_timeline_test_order(2) }) })
+    t.set_font_scale(scale)
+    let _ = t.frames(2, ms=16.0)
+    let marks = m_timeline_test_marks(t)
+    debug_assert(marks.length() == 5, "five marks: \{marks.length()}")
+    for i, item in m_timeline_test_order(2) {
+      let w = m_section_test_words(t, item.title)[0]
+      debug_assert(m_section_test_near(w.x, 52.0), "column 52: \{w.x}")
+      debug_assert(m_section_test_near(marks[i].x, 21.0), "mark in the 20pt lead: \{marks[i].x}")
+      let first = mobile_tokens::TextStyle::Callout.line() * scale
+      debug_assert(m_section_test_near(marks[i].y + 9.0, w.y + first / 2.0), "\{item.title} mark on the first line's middle at \{scale}")
+      if item.time != "" {
+        let when = m_section_test_words(t, item.time)[0]
+        debug_assert(m_section_test_near(when.y - (w.y + w.h), 2.0) && m_section_test_near(when.x, 52.0), "time 2 under")
+        debug_assert(when.words_look.size == 13.0, "a footnote")
+      }
+    }
+    if scale == 1.0 {
+      // (a step with a time or none: one pitch, a plain two-line row's)
+      for i in 1..<5 {
+        debug_assert(m_section_test_near(marks[i].y - marks[i - 1].y, 64.0), "64pt pitch: \{marks[i].y - marks[i - 1].y}")
+      }
+    }
+    m_timeline_test_rails_hold(t, m_timeline_test_order(2), mobile_tokens::Theme::light(), "order at \{scale}")
+    t.dispose()
+  }
+}
+
+test "m_timeline: inks and weights: the current step at 600, pending grey, a failed step's reason grey under the danger glyph" {
+  for dark in [false, true] {
+    let th = mobile_tokens::Theme::of(dark)
+    let items = [
+      TimelineItem::new("a", "Order placed", StepState::Complete, time="Mon 9:41"),
+      TimelineItem::new("b", "Printing failed", StepState::Failed, time="Photo 12 too small for 20 × 30 cm"),
+      TimelineItem::new("c", "Printing", StepState::Active, time="Tue 10:20"),
+      TimelineItem::new("d", "To deliver", StepState::Upcoming),
+    ]
+    let t = m_section_test_page(fn(p) { let _ = Timeline(p, steps=fn() { items }) }, dark~)
+    let _ = t.frames(30, ms=16.0)
+    let look = fn(s : String) { m_section_test_words(t, s)[0] }
+    debug_assert(look("Order placed").ink == th.ink && look("Order placed").words_look.weight == 400, "done ink 400")
+    debug_assert(look("Printing").ink == th.ink && look("Printing").words_look.weight == 600, "current ink 600")
+    debug_assert(look("To deliver").ink == th.ink2 && look("To deliver").words_look.weight == 400, "pending grey 400")
+    debug_assert(look("Printing failed").ink == th.ink && look("Printing failed").words_look.weight == 400, "failed title ink 400")
+    debug_assert(look("Photo 12 too small for 20 × 30 cm").ink == th.ink2, "failed reason grey")
+    debug_assert(look("Mon 9:41").ink == th.ink2, "time grey")
+    let g = m_timeline_test_failed(t)
+    debug_assert(g.length() == 1 && g[0].tint == th.danger && g[0].alpha == 1.0, "one danger glyph shown")
+    let failed = look("Printing failed")
+    debug_assert(m_section_test_near(g[0].x, 21.0) && m_section_test_near(g[0].y + 9.0, failed.y + 10.5), "on the first line's middle")
+    let done_disc = m_section_test_where(t, fn(d) { m_section_test_near(d.w, 18.0) && d.ground == mobile_tokens::status_done(th) && d.alpha == 1.0 })
+    debug_assert(done_disc.length() == 1, "one done disc")
+    debug_assert(!m_timeline_test_cross(t, th), "no canceled cross")
+    m_timeline_test_rails_hold(t, items, th, "failed dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "m_timeline: one step draws no rail; two steps one segment; many steps one segment between each" {
+  for n in [1, 2, 3, 12] {
+    let items : Array[TimelineItem] = []
+    for i in 0..<n {
+      items.push(TimelineItem::new("k\{i}", "Step title \{i}", if i < n / 2 { StepState::Complete } else if i == n / 2 { StepState::Active } else { StepState::Upcoming }))
+    }
+    let t = m_section_test_page(fn(p) { let _ = Timeline(p, steps=fn() { items }) })
+    let _ = t.frames(2, ms=16.0)
+    m_timeline_test_rails_hold(t, items, mobile_tokens::Theme::light(), "\{n} steps")
+    t.dispose()
+  }
+}
+
+test "m_timeline: a step taken out or moved: rails and their colours follow the data's order, rows kept" {
+  let th = mobile_tokens::Theme::light()
+  let o = m_timeline_test_order(2)
+  let steps = signals::signal(o)
+  let t = m_section_test_page(fn(p) { let _ = Timeline(p, steps=fn() { steps.get() }) })
+  let _ = t.frames(2, ms=16.0)
+  m_timeline_test_rails_hold(t, steps.get(), th, "made")
+  let id_of = fn(s : String) { m_section_test_words(t, s)[0].id }
+  let paid = id_of("Paid")
+  let printing = id_of("Printing")
+  // (the first taken out: the second, made after it, now first: nothing over it)
+  steps.set([o[1], o[2], o[3], o[4]])
+  let _ = t.frames(30, ms=16.0)
+  m_timeline_test_rails_hold(t, steps.get(), th, "first out")
+  debug_assert(id_of("Paid") == paid && id_of("Printing") == printing, "rows kept")
+  // (the last taken out: the one before it, made before it, now last: nothing under it)
+  steps.set([o[1], o[2], o[3]])
+  let _ = t.frames(30, ms=16.0)
+  m_timeline_test_rails_hold(t, steps.get(), th, "last out")
+  // (moved: the made-last first, the made-first last; a done step after a pending one)
+  steps.set([o[4], o[2], o[0], o[1]])
+  let _ = t.frames(30, ms=16.0)
+  m_timeline_test_rails_hold(t, steps.get(), th, "moved")
+  debug_assert(id_of("Paid") == paid && id_of("Printing") == printing, "moved rows kept")
+  // (one in the middle out, the rest closing up)
+  steps.set([o[4], o[0], o[1]])
+  let _ = t.frames(30, ms=16.0)
+  m_timeline_test_rails_hold(t, steps.get(), th, "middle out")
+  mobile_audit::assert_idle_quiet(t, label="timeline after moves")
+  t.dispose()
+}
+
+test "m_timeline: a step done and the next current: frame by frame nothing made or let go, two rows laid out once, only their room drawn again" {
+  let th = mobile_tokens::Theme::light()
+  let steps = signals::signal(m_timeline_test_order(2))
+  let t = m_section_test_page(fn(p) { let _ = Timeline(p, steps=fn() { steps.get() }) })
+  let _ = t.frames(2, ms=16.0)
+  let before = t.drawn()
+  let printing = m_section_test_words(t, "Printing")[0]
+  let to_ship = m_section_test_words(t, "To ship")[0]
+  debug_assert(printing.words_look.weight == 600 && to_ship.words_look.weight == 400, "current at 600 before")
+  let work = m_timeline_test_work(t, fn() { steps.set(m_timeline_test_order(3)) }, 40)
+  let said = m_timeline_test_work_said(work)
+  let mut drew = 0
+  let mut first = true
+  for f in work {
+    debug_assert(f.made == 0 && f.gone == 0, "nothing made or let go: \{said}")
+    if f.drew {
+      drew = drew + 1
+      // (what changed of the two rows (their marks, titles, the segment between them), not the window: measured
+      // 1.4% the first frame, 0.6% as it fades)
+      debug_assert(f.dirty > 0.0 && f.dirty <= 0.03, "only the two rows drawn again: \{said}")
+      if first {
+        // (the step done and the one now current: their titles set again (weight, words), their times)
+        debug_assert(f.laid > 0 && f.laid <= 12, "the two rows laid out: \{said}")
+        first = false
+      } else {
+        debug_assert(f.laid == 0, "the fade lays nothing out: \{said}")
+        debug_assert(f.bound <= 8, "the fade runs a few bindings: \{said}")
+      }
+    }
+  }
+  debug_assert(drew >= 5, "drawn as it fades: \{said}")
+  // (same key, same nodes: their words and weights changed in place)
+  let printed = m_section_test_words(t, "Printed")[0]
+  let shipping = m_section_test_words(t, "Shipping")[0]
+  debug_assert(printed.id == printing.id && printed.words_look.weight == 400, "done at 400, same node")
+  debug_assert(shipping.id == to_ship.id && shipping.words_look.weight == 600, "current at 600, same node")
+  let after = t.drawn()
+  let top = printing.y - 11.5
+  let foot = to_ship.y - 11.5 + 64.0
+  let mut changed = 0
+  for a in after {
+    let b : Array[view::Drawn] = []
+    for x in before {
+      if x.id == a.id {
+        b.push(x)
+      }
+    }
+    // (a time shown where it was none: drawn now, kept before at no height)
+    if b.length() == 0 {
+      debug_assert(a.words == "Wed 8:05", "only the new time drawn anew: \{a.words}")
+      continue
+    }
+    let b = b[0]
+    if a.alpha != b.alpha || a.ground != b.ground || a.ink != b.ink || a.tint != b.tint || a.y != b.y || a.h != b.h || a.words != b.words {
+      changed = changed + 1
+      debug_assert(a.y >= top - 0.01 && a.y + a.h <= foot + 0.01, "changed only in the two rows: \{a.y} \{a.h} (\{top} … \{foot})")
+    }
+  }
+  debug_assert(changed > 0, "something changed")
+  m_timeline_test_rails_hold(t, steps.get(), th, "advanced")
+  mobile_audit::assert_idle_quiet(t, label="advanced at rest")
+  t.dispose()
+}
+
+test "m_timeline: a long current title at 320 and 1.3 set again at 400 once done, then still" {
+  let long = "Printing your lake house album on matte paper, thirty pages bound in linen"
+  let items = fn(done : Bool) {
+    [
+      TimelineItem::new("a", "Order placed", StepState::Complete, time="Mon 9:41"),
+      TimelineItem::new("b", long, if done { StepState::Complete } else { StepState::Active }, time="Tue 10:20"),
+      TimelineItem::new("c", "To ship", if done { StepState::Active } else { StepState::Upcoming }),
+    ]
+  }
+  let steps = signals::signal(items(false))
+  let t = m_section_test_page(fn(p) { let _ = Timeline(p, steps=fn() { steps.get() }) }, w=320.0)
+  t.set_font_scale(1.3)
+  let _ = t.frames(2, ms=16.0)
+  let bold = m_section_test_words(t, long)[0]
+  let work = m_timeline_test_work(t, fn() { steps.set(items(true)) }, 40)
+  let said = m_timeline_test_work_said(work)
+  let regular = m_section_test_words(t, long)[0]
+  debug_assert(bold.id == regular.id && bold.words_look.weight == 600 && regular.words_look.weight == 400, "same node, 600 to 400")
+  let mut first = true
+  for w in work {
+    if w.drew {
+      if first {
+        debug_assert(w.laid > 0, "set again once: \{said}")
+        first = false
+      } else {
+        debug_assert(w.laid == 0, "then never again: \{said}")
+      }
+    }
+  }
+  mobile_audit::assert_idle_quiet(t, label="long at rest")
+  t.dispose()
+  // (set again as a fresh one at 400 is)
+  let fresh = m_section_test_page(fn(p) { let _ = Timeline(p, steps=fn() { items(true) }) }, w=320.0)
+  fresh.set_font_scale(1.3)
+  let _ = fresh.frames(2, ms=16.0)
+  let f = m_section_test_words(fresh, long)[0]
+  debug_assert(f.w == regular.w && f.h == regular.h && f.y == regular.y, "laid out as made at 400: \{f.w}x\{f.h} vs \{regular.w}x\{regular.h}")
+  fresh.dispose()
+}
+
+test "m_timeline: advancing fades the rail and the mark in on the host, interruptible, and rests" {
+  let th = mobile_tokens::Theme::light()
+  let steps = signals::signal(m_timeline_test_order(2))
+  let t = m_section_test_page(fn(p) { let _ = Timeline(p, steps=fn() { steps.get() }) })
+  let _ = t.frames(2, ms=16.0)
+  // (the segment from the print step (3rd) to the ship step (4th))
+  let run = fn() { m_timeline_test_shown(t, th)[2].run }
+  let seen = mobile_audit::assert_host_driven_motion(t, act=fn() { steps.set(m_timeline_test_order(3)) }, probe=run, min_travel=0.99, label="segment runs")
+  let mut part = false
+  for v in seen {
+    if v > 0.1 && v < 0.9 {
+      part = true
+    }
+  }
+  debug_assert(part, "seen part-way")
+  // (taken back half-way: it turns back from where it stands)
+  steps.set(m_timeline_test_order(2))
+  let _ = t.frames(4, ms=16.0)
+  let mid = run()
+  debug_assert(mid > 0.0 && mid < 1.0, "part-way back: \{mid}")
+  // (and on again: from where it stands, never a jump, to its end)
+  steps.set(m_timeline_test_order(3))
+  let mut last = mid
+  for _i in 0..<40 {
+    let _ = t.frames(1, ms=16.0)
+    let now = run()
+    debug_assert((now - last).abs() < 0.3, "no jump: \{last} to \{now}")
+    last = now
+  }
+  debug_assert(last == 1.0, "run at rest")
+  m_timeline_test_rails_hold(t, steps.get(), th, "rests advanced")
+  mobile_audit::assert_idle_quiet(t, label="advanced at rest")
+  t.dispose()
+}
+
+test "m_timeline: current, failed, current again half-way: the danger glyph fades over the ring from where it stands, never a grey cross, nothing made" {
+  let th = mobile_tokens::Theme::light()
+  let at = fn(failed : Bool) {
+    let o = m_timeline_test_order(2)
+    if failed {
+      o[2] = TimelineItem::new("print", "Printing failed", StepState::Failed, time="Photo 12 too small for 20 × 30 cm")
+    }
+    o
+  }
+  let steps = signals::signal(at(false))
+  let t = m_section_test_page(fn(p) { let _ = Timeline(p, steps=fn() { steps.get() }) })
+  let _ = t.frames(2, ms=16.0)
+  let glyph = fn() {
+    let mut most = 0.0
+    for x in m_section_test_glyphs(t, timeline_failed_glyph, 18.0) {
+      most = if x.alpha > most { x.alpha } else { most }
+    }
+    most
+  }
+  // (the under-way ring's dot: the warning disc `6/14` of the mark)
+  let ring = fn() {
+    let mut most = 0.0
+    for x in t.drawn() {
+      if m_section_test_near(x.w, 18.0) && x.edge.1 == th.warning {
+        most = if x.alpha > most { x.alpha } else { most }
+      }
+    }
+    most
+  }
+  debug_assert(glyph() == 0.0 && ring() == 1.0, "current: the ring")
+  let held = t.boxes_held().length()
+  let made = m_timeline_test_count(view::TreeCount::Made)
+  let gone = m_timeline_test_count(view::TreeCount::LetGo)
+  let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { steps.set(at(true)) }, probe=glyph, ms=500.0, min_travel=0.99, label="fails")
+  debug_assert(ring() == 0.0, "the ring gone under it")
+  // (failed, then current again half-way)
+  steps.set(at(false))
+  let _ = t.frames(4, ms=16.0)
+  let mid = glyph()
+  debug_assert(mid > 0.0 && mid < 1.0, "half-way back: \{mid}")
+  steps.set(at(true))
+  let mut last = mid
+  for _i in 0..<40 {
+    let _ = t.frames(1, ms=16.0)
+    debug_assert(!m_timeline_test_cross(t, th), "never a grey cross")
+    let now = glyph()
+    debug_assert((now - last).abs() < 0.3, "no jump: \{last} to \{now}")
+    last = now
+  }
+  debug_assert(last == 1.0 && ring() == 0.0, "failed at rest")
+  steps.set(at(false))
+  let _ = t.frames(4, ms=16.0)
+  steps.set(at(true))
+  let _ = t.frames(2, ms=16.0)
+  steps.set(at(false))
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(glyph() == 0.0 && ring() == 1.0 && !m_timeline_test_cross(t, th), "current again at rest")
+  debug_assert(
+    t.boxes_held().length() == held && m_timeline_test_count(view::TreeCount::Made) == made && m_timeline_test_count(view::TreeCount::LetGo) == gone,
+    "nothing made or let go",
+  )
+  mobile_audit::assert_idle_quiet(t, label="failed and back at rest")
+  t.dispose()
+}
+
+test "m_timeline: a screen reader reads a list: step n of m, state, title, time; exactly one step said current" {
+  let t = m_section_test_page(fn(p) { let _ = Timeline(p, steps=fn() { m_timeline_test_order(2) }, label=fn() { "Print order" }) })
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(t.all(view::Role::List, label="Print order").length() == 1, "one list")
+  let said = m_timeline_test_said(t)
+  debug_assert(
+    said ==
+    ["Step 1 of 5, Done, Order placed, Mon 9:41", "Step 2 of 5, Done, Paid, Mon 9:42", "Step 3 of 5, Current, Printing, Tue 10:20", "Step 4 of 5, Not started, To ship", "Step 5 of 5, Not started, To deliver"],
+    "said " + said.join(" | "),
+  )
+  for x in t.all(view::Role::Text) {
+    debug_assert(x.label != "Printing", "words not read twice")
+  }
+  debug_assert(t.all(view::Role::Button).length() == 0, "takes no press")
+  t.set_a11y(true)
+  let _ = t.frames(2, ms=16.0)
+  let a11y = t.a11y_said()
+  // (the host is told the list and its five items, nothing more; exactly one says `current` (ARIA's `step`), the
+  // current step's: the labels say `Step` with a capital)
+  let lines : Array[String] = []
+  for line in a11y.split("\n") {
+    if line != "" {
+      lines.push(line)
+    }
+  }
+  debug_assert(lines.length() == 6, "a list and its five items: \{a11y}")
+  let mut items = 0
+  let current : Array[String] = []
+  for line in lines {
+    if line.contains("ListItem") {
+      items = items + 1
+    }
+    if line.contains("step") {
+      current.push(line)
+    }
+  }
+  debug_assert(items == 5 && lines[0].contains("List") && lines[0].contains("Print order"), "the list first, then five items: \{a11y}")
+  debug_assert(current.length() == 1 && current[0].contains("Step 3 of 5, Current, Printing"), "exactly one current, the third: \{a11y}")
+  t.dispose()
+  let zh = [
+    TimelineItem::new("a", "已下单", StepState::Complete, time="6 月 3 日 9:41"),
+    TimelineItem::new("b", "冲印失败", StepState::Failed, time="第 12 张照片太小", says_state=true),
+    TimelineItem::new("c", "冲印中", StepState::Active),
+    TimelineItem::new("d", "待送达", StepState::Upcoming),
+  ]
+  let t = m_section_test_page(fn(p) { let _ = Timeline(p, steps=fn() { zh }, speech=TimelineSpeech::chinese()) })
+  let _ = t.frames(2, ms=16.0)
+  let said = m_timeline_test_said(t)
+  // (a title said to say its state itself (`says_state`) is not told it again: no "失败，冲印失败")
+  debug_assert(
+    said == ["第 1 步，共 4 步，已完成，已下单，6 月 3 日 9:41", "第 2 步，共 4 步，冲印失败，第 12 张照片太小", "第 3 步，共 4 步，当前，冲印中", "第 4 步，共 4 步，待处理，待送达"],
+    "said " + said.join(" | "),
+  )
+  t.dispose()
+  let en = TimelineSpeech::english()
+  debug_assert(en.line(StepPlace::new(2, 3), StepState::Failed, "Printing failed", "", says_state=true) == "Step 2 of 3, Printing failed", "said once where told")
+  debug_assert(en.line(StepPlace::new(2, 3), StepState::Failed, "Printing", "") == "Step 2 of 3, Failed, Printing", "the state said")
+}
+
+test "m_timeline: long English and Chinese titles wrap inside the column at 320 / 390 / 430 and Dynamic Type 1.3" {
+  let en = "Printing your lake house album on matte paper, thirty pages bound in linen"
+  let zh = "正在用哑光纸冲印你的湖边小屋相册，共三十页，亚麻布面精装，预计两天完成"
+  for w in [320.0, 390.0, 430.0] {
+    for scale in [1.0, 1.3] {
+      let items = [
+        TimelineItem::new("a", "Order placed", StepState::Complete, time="Mon 9:41"),
+        TimelineItem::new("b", en, StepState::Active, time="Tue 10:20"),
+        TimelineItem::new("c", zh, StepState::Upcoming),
+        TimelineItem::new("d", "待送达", StepState::Upcoming),
+      ]
+      let t = m_section_test_page(fn(p) { let _ = Timeline(p, steps=fn() { items }) }, w~)
+      t.set_font_scale(scale)
+      let _ = t.frames(2, ms=16.0)
+      for s in [en, zh] {
+        let x = m_section_test_words(t, s)[0]
+        debug_assert(x.h > 21.0 * scale * 1.5, "wrapped at \{w} \{scale}")
+        debug_assert(x.x + x.w <= w - 20.0 + 0.01, "inside the column at \{w}")
+      }
+      m_timeline_test_rails_hold(t, items, mobile_tokens::Theme::light(), "long at \{w} \{scale}")
+      t.dispose()
+    }
+  }
+}
+
+test "m_timeline: light and dark, a native screen on iOS and Android, at rest drawing nothing" {
+  for android in [false, true] {
+    for dark in [false, true] {
+      let t = m_section_test_page(fn(p) { let _ = Timeline(p, steps=fn() { m_timeline_test_order(2) }) }, dark~, android~)
+      let _ = t.frames(2, ms=16.0)
+      let th = mobile_tokens::Theme::of(dark)
+      let rails = m_timeline_test_shown(t, th)
+      debug_assert(rails.length() == 4, "rails dark=\{dark}")
+      mobile_audit::assert_mobile_native(t, android~, label="timeline dark=\{dark} android=\{android}")
+      mobile_audit::assert_idle_quiet(t, label="timeline dark=\{dark}")
+      t.dispose()
+    }
+  }
+}
+
+test "m_timeline: a lone step placed by hand (TimelineStep) draws as the timeline's" {
+  let t = m_section_test_page(fn(p) {
+    let _ = TimelineStep(p, title=fn() { "Paid" }, state=fn() { StepState::Complete }, place=fn() { StepPlace::new(2, 3, after_reached=true) }, time=fn() { "Mon 9:42" })
+  })
+  let _ = t.frames(2, ms=16.0)
+  let rails = m_timeline_test_shown(t, mobile_tokens::Theme::light())
+  debug_assert(rails.length() == 1 && rails[0].run == 1.0, "run under it")
+  debug_assert(t.all(view::Role::ListItem)[0].label == "Step 2 of 3, Done, Paid, Mon 9:42", "said")
+  t.dispose()
+}
+
+test "m_timeline: nodes held: a step 16 (18 while it held a whole StatusIcon and a glyph over it), five steps 89 (99)" {
+  let one = m_section_test_nodes(fn(p) {
+    let _ = TimelineStep(p, title=fn() { "Paid" }, state=fn() { StepState::Complete }, place=fn() { StepPlace::new(2, 3, after_reached=true) })
+  })
+  let five = m_section_test_nodes(fn(p) { let _ = Timeline(p, steps=fn() { m_timeline_test_order(2) }) })
+  debug_assert(one <= 16 && five <= 89, "nodes: a step \{one}, five steps \{five}")
+}
+
+test "m_timeline: failing and back half-way, frame by frame: nothing made or let go, laid out on the change alone, a few bindings, a small room" {
+  let at = fn(failed : Bool) {
+    let o = m_timeline_test_order(2)
+    if failed {
+      o[2] = TimelineItem::new("print", "Printing failed", StepState::Failed, time="Photo 12 too small for 20 × 30 cm")
+    }
+    o
+  }
+  let steps = signals::signal(at(false))
+  let t = m_section_test_page(fn(p) { let _ = Timeline(p, steps=fn() { steps.get() }) })
+  let _ = t.frames(2, ms=16.0)
+  for round in 0..<2 {
+    // (round 0: fails and rests; round 1: back half-way, then failing again from there)
+    let work = if round == 0 {
+      m_timeline_test_work(t, fn() { steps.set(at(true)) }, 40)
+    } else {
+      steps.set(at(false))
+      let _ = t.frames(4, ms=16.0)
+      m_timeline_test_work(t, fn() { steps.set(at(true)) }, 40)
+    }
+    let said = m_timeline_test_work_said(work)
+    let mut drew = 0
+    for i, f in work {
+      debug_assert(f.made == 0 && f.gone == 0, "nothing made or let go: \{said}")
+      if f.drew {
+        drew = drew + 1
+        debug_assert(f.dirty > 0.0 && f.dirty <= 0.03, "a small room drawn again: \{said}")
+        if i > 0 {
+          debug_assert(f.laid == 0 && f.bound <= 4, "the fade lays nothing out: \{said}")
+        }
+      }
+    }
+    debug_assert(drew >= 5, "drawn as it fades: \{said}")
+  }
+  mobile_audit::assert_idle_quiet(t, label="failed at rest")
+  t.dispose()
+}
+
+test "m_timeline: the state is always said unless the step says it carries it: titles holding a state's word, emoji" {
+  let en = TimelineSpeech::english()
+  let zh = TimelineSpeech::chinese()
+  let at = StepPlace::new(1, 2)
+  // (words that hold a state's name are never taken for it)
+  debug_assert(en.line(at, StepState::Active, "Current account", "") == "Step 1 of 2, Current, Current account", en.line(at, StepState::Active, "Current account", ""))
+  debug_assert(en.line(at, StepState::Complete, "Undone", "Mon 9:41") == "Step 1 of 2, Done, Undone, Mon 9:41", en.line(at, StepState::Complete, "Undone", "Mon 9:41"))
+  debug_assert(en.line(at, StepState::Failed, "Printing failed", "") == "Step 1 of 2, Failed, Printing failed", "failed said unless told")
+  debug_assert(zh.line(at, StepState::Active, "当前地址", "") == "第 1 步，共 2 步，当前，当前地址", zh.line(at, StepState::Active, "当前地址", ""))
+  debug_assert(zh.line(at, StepState::Complete, "已完成的相册", "") == "第 1 步，共 2 步，已完成，已完成的相册", "已完成 said")
+  // (emoji, a surrogate pair and a joined family, kept whole)
+  let emoji = "📸 Prints of 👨‍👩‍👧 ready"
+  debug_assert(en.line(at, StepState::Active, emoji, "🕘 9:41") == "Step 1 of 2, Current, \{emoji}, 🕘 9:41", en.line(at, StepState::Active, emoji, "🕘 9:41"))
+  debug_assert(en.line(at, StepState::Failed, "📸 Printing failed", "", says_state=true) == "Step 1 of 2, 📸 Printing failed", "told: said once")
+  // (and as a screen reader reads a timeline of them)
+  let items = [
+    TimelineItem::new("a", "Current account linked", StepState::Complete, time="Mon 9:41"),
+    TimelineItem::new("b", emoji, StepState::Active, time="🕘 9:42"),
+    TimelineItem::new("c", "📸 Printing failed", StepState::Failed, says_state=true),
+    TimelineItem::new("d", "当前地址", StepState::Upcoming),
+  ]
+  let t = m_section_test_page(fn(p) { let _ = Timeline(p, steps=fn() { items }) })
+  let _ = t.frames(2, ms=16.0)
+  let said = m_timeline_test_said(t)
+  debug_assert(
+    said == ["Step 1 of 4, Done, Current account linked, Mon 9:41", "Step 2 of 4, Current, \{emoji}, 🕘 9:42", "Step 3 of 4, 📸 Printing failed", "Step 4 of 4, Not started, 当前地址"],
+    "said " + said.join(" | "),
+  )
+  debug_assert(m_section_test_words(t, emoji).length() == 1, "the emoji title drawn whole")
+  t.dispose()
+}

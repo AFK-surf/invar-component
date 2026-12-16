@@ -1,0 +1,431 @@
+///| A travel album's print orders (a composition of existing components alone): a root page listing the orders, and
+///| an order pushed over it: a back button and a large title that folds into the inline one as the page scrolls, the
+///| order in a row (its cover's thumbnail, its photos and paper), its progress down a `Timeline`, what was ordered in
+///| value rows (its number, size, where it goes), and at the foot the one action that is good now: "Contact support"
+///| while it is under way, failed or not begun, "Print again" once every step is done, each told to the caller with the
+///| order's id (where none is given: the order's help, or its sizes to print again, in a sheet; nothing is ordered).
+///| Its steps are a signal the host app keeps (a live update changes the rows it changes).
+
+import "mobile_tokens"
+import "mobile_ui"
+import "nav"
+import "signals"
+import "ui"
+import "view"
+
+///| One order's steps: the first `done` done, the next current (failed where `failed`), the rest to come; each titled
+///| as its state says, a time once reached.
+pub fn prints_order_steps(done : Int, failed~ : Bool = false) -> Array[mobile_ui::TimelineItem] {
+  let names = [
+    ("placed", "Order placed", "Order placed", "Order placed", "Mon, Jun 3, 9:41"),
+    ("paid", "Paid", "Paying", "To be paid", "Mon, Jun 3, 9:42"),
+    ("print", "Printed", "Printing", "To be printed", "Tue, Jun 4, 10:20"),
+    ("ship", "Shipped", "Shipping", "To be shipped", "Wed, Jun 5, 8:05"),
+    ("deliver", "Delivered", "Out for delivery", "To be delivered", "Thu, Jun 6, 14:30"),
+  ]
+  let out : Array[mobile_ui::TimelineItem] = []
+  for i, n in names {
+    let item = if i < done {
+      mobile_ui::TimelineItem::new(n.0, n.1, mobile_ui::StepState::Complete, time=n.4)
+    } else if i == done && failed {
+      mobile_ui::TimelineItem::new(n.0, "\{n.2} failed", mobile_ui::StepState::Failed, time="Photo 12 is too small for 20 × 30 cm", says_state=true)
+    } else if i == done {
+      mobile_ui::TimelineItem::new(n.0, n.2, mobile_ui::StepState::Active, time=n.4)
+    } else {
+      mobile_ui::TimelineItem::new(n.0, n.3, mobile_ui::StepState::Upcoming)
+    }
+    out.push(item)
+  }
+  out
+}
+
+///| An order of the list: its key, its album, how many photos on what paper, its number and size, its steps.
+struct PrintsOrder {
+  id : String
+  album : String
+  photos : String
+  paper : String
+  number : String
+  size_at : Int
+  steps : signals::Signal[Array[mobile_ui::TimelineItem]]
+}
+
+///| The sizes an order can be printed again at.
+let prints_sizes : Array[String] = ["10 × 15 cm", "13 × 18 cm", "20 × 30 cm"]
+
+///| The window's state: its stack of pages, its orders and their covers, what the foot's actions do, and where the
+///| caller says none, the sheets they open (made only then): the order a sheet is for, the size drafted to print it
+///| again at (`-1`: no draft; one is made as the sheet opens, from the order's own size, and let go as it closes),
+///| whether that draft was confirmed (once a sheet), and the toasts saying what was done.
+struct PrintsState {
+  nav : nav::NavController[String]
+  orders : Array[PrintsOrder]
+  pushes : signals::Ref[Int]
+  photo : (String) -> String
+  on_support : (String) -> Unit
+  on_reprint : (String) -> Unit
+  on_reprinted : Option[(String, String) -> Unit]
+  help : Option[mobile_ui::SheetHost]
+  reprint : Option[mobile_ui::SheetHost]
+  presence : mobile_ui::SheetPresence
+  toast : mobile_ui::ToastHost
+  sheet_for : signals::Signal[String]
+  draft : signals::Signal[Int]
+  confirmed : signals::Ref[Bool]
+}
+
+///| The orders, the lake house album's steps `steps`, their covers `photo` (an order's id to its picture's source);
+///| the foot's actions `on_support` and `on_reprint` (where `None`, the sheets'), `on_reprinted` what confirming a
+///| size to print again at does (where `None`, a toast says it: nothing is ordered).
+fn PrintsState::new(
+  steps : signals::Signal[Array[mobile_ui::TimelineItem]],
+  on_support : Option[(String) -> Unit],
+  on_reprint : Option[(String) -> Unit],
+  photo~ : (String) -> String = fn(_id) { "" },
+  on_reprinted? : (String, String) -> Unit,
+) -> PrintsState {
+  let help = match on_support {
+    Some(_) => None
+    None => Some(mobile_ui::SheetHost::new())
+  }
+  let reprint = match on_reprint {
+    Some(_) => None
+    None => Some(mobile_ui::SheetHost::new())
+  }
+  let sheet_for = signals::signal("")
+  let draft = signals::signal(-1)
+  let confirmed = ui::ref_new(false)
+  let lake = PrintsOrder::{
+    id: "PR-20481",
+    album: "Lake house album",
+    photos: "30 photos",
+    paper: "Matte paper",
+    number: "PR-20481",
+    size_at: 2,
+    steps,
+  }
+  let sky = PrintsOrder::{
+    id: "PR-20476",
+    album: "Night sky prints",
+    photos: "12 photos",
+    paper: "Glossy paper",
+    number: "PR-20476",
+    size_at: 1,
+    steps: signals::signal(prints_order_steps(5)),
+  }
+  let orders = [lake, sky]
+  PrintsState::{
+    nav: nav::NavController::new("root", ""),
+    orders,
+    pushes: ui::ref_new(0),
+    photo,
+    on_support: match (on_support, help) {
+      (Some(f), _) => f
+      (None, Some(h)) =>
+      fn(id) {
+        sheet_for.set(id)
+        h.open()
+      }
+      (None, None) => fn(_id) { () }
+    },
+    on_reprint: match (on_reprint, reprint) {
+      (Some(f), _) => f
+      (None, Some(h)) =>
+      fn(id) {
+        // (a draft from the order's own size, each time the sheet opens)
+        let mut at = 0
+        for o in orders {
+          if o.id == id {
+            at = o.size_at
+          }
+        }
+        sheet_for.set(id)
+        draft.set(at)
+        confirmed.v = false
+        h.open()
+      }
+      (None, None) => fn(_id) { () }
+    },
+    on_reprinted,
+    help,
+    reprint,
+    presence: mobile_ui::SheetPresence::new(),
+    toast: mobile_ui::ToastHost::new(),
+    sheet_for,
+    draft,
+    confirmed,
+  }
+}
+
+///| The order `id` (the first where there is none).
+fn PrintsState::find(self : PrintsState, id : String) -> PrintsOrder {
+  for o in self.orders {
+    if o.id == id {
+      return o
+    }
+  }
+  self.orders[0]
+}
+
+///| What an order's state is said as in the list: its current or failed step's title; else the last step reached
+///| (all done: the last); none reached, its first step's; no steps, that there are no updates yet.
+fn prints_state_said(steps : Array[mobile_ui::TimelineItem]) -> String {
+  if steps.length() == 0 {
+    return "No updates yet"
+  }
+  for s in steps {
+    if s.state == mobile_ui::StepState::Active || s.state == mobile_ui::StepState::Failed {
+      return s.title
+    }
+  }
+  let mut reached = ""
+  for s in steps {
+    if s.state != mobile_ui::StepState::Upcoming {
+      reached = s.title
+    }
+  }
+  if reached != "" { reached } else { steps[0].title }
+}
+
+///| Whether an order has steps and every one is done.
+fn prints_delivered(steps : Array[mobile_ui::TimelineItem]) -> Bool {
+  if steps.length() == 0 {
+    return false
+  }
+  for s in steps {
+    if s.state != mobile_ui::StepState::Complete {
+      return false
+    }
+  }
+  true
+}
+
+///| Where an order is: its current or failed step (else the last reached, or its first) with that step's time.
+fn prints_where(steps : Array[mobile_ui::TimelineItem]) -> String {
+  let said = prints_state_said(steps)
+  for s in steps {
+    if s.title == said && s.time != "" {
+      return "\{said}, \{s.time}"
+    }
+  }
+  said
+}
+
+///| How far over the foot an order's last row stands clear of its foot bar: the button's height and the canvas's fade.
+fn prints_tail(v : view::View) -> Double {
+  mobile_tokens::foot_of(v) + mobile_tokens::btn_l + mobile_tokens::sp_24
+}
+
+///| An order's cover as a row's lead: its thumbnail of `st`'s photo for it (the grey till it comes, or where it has
+///| none), called `label` (blank: unsaid, where the row's own words name it).
+fn prints_cover(l : view::View, order : PrintsOrder, st : PrintsState, label : String) -> Unit {
+  let _ = mobile_ui::Thumbnail(l, source=fn() { (st.photo)(order.id) }, size=mobile_ui::ThumbnailSize::Box(mobile_tokens::avatar_m, mobile_tokens::avatar_m), label=fn() {
+    label
+  })
+}
+
+///| The root page: its large title over the orders, each pushing its page.
+fn prints_root(home : view::View, st : PrintsState) -> Unit {
+  let _ = mobile_ui::screen(home)
+  let sc = view::Scroll::list()
+  let _ = mobile_ui::ScrollColumn(home, scroll=sc, top=fn(p) { mobile_ui::nav_bar_room(p, mode=mobile_ui::TitleMode::Large) }, foot=fn(_p) { mobile_tokens::sp_24 }, children=fn(col : view::View) -> Unit {
+    for o in st.orders {
+      let order = o
+      let _ = mobile_ui::ListRow(
+        col,
+        title=fn() { order.album },
+        subtitle=fn() { prints_state_said(order.steps.get()) },
+        leading=fn(l) { prints_cover(l, order, st, "") },
+        trailing=fn(e) { let _ = mobile_ui::Accessory(e, kind=mobile_ui::AccessoryKind::Chevron) },
+        on_press=fn() {
+          st.pushes.v = st.pushes.v + 1
+          st.nav.push("order-\{st.pushes.v}", order.id)
+        },
+      )
+    }
+  })
+  let _ = mobile_ui::NavBar(home, title=fn() { "Prints" }, mode=mobile_ui::TitleMode::Large, scrolled=fn() { sc.drawn_now() }, scroll=fn() { Some(sc) })
+}
+
+///| The page of `order` over `v`, its foot's actions `st`'s: `on_back` pops it.
+fn prints_order_page(v : view::View, order : PrintsOrder, st : PrintsState, on_back : () -> Unit) -> Unit {
+  let _ = mobile_ui::screen(v)
+  let room = signals::signal(signals::untracked(fn() { mobile_ui::nav_bar_room(v, mode=mobile_ui::TitleMode::Large, leads=true) }))
+  let sc = view::Scroll::list()
+  let _ = mobile_ui::ScrollColumn(v, scroll=sc, top=fn(_p) { room.get() }, foot=prints_tail, children=fn(page : view::View) -> Unit {
+    mobile_ui::nav_fold_room(page, v, fn() { room.get() })
+    let _ = mobile_ui::ListRow(page, title=fn() { order.photos }, subtitle=fn() { order.paper }, leading=fn(l) { prints_cover(l, order, st, order.album) })
+    let _ = mobile_ui::SectionHeader(page, title=fn() { "Progress" })
+    page.show(fn() { order.steps.get().length() == 0 }, fn(e : view::View) -> Unit {
+      let _ = mobile_ui::PageInset(e, children=fn(n : view::View) -> Unit { let _ = mobile_ui::Footnote(n, text=fn() { "No updates yet" }) })
+    }, at_once=true)
+    let _ = mobile_ui::Timeline(page, steps=fn() { order.steps.get() }, label=fn() { "Progress" })
+    let _ = mobile_ui::GroupRule(page)
+    let _ = mobile_ui::SectionHeader(page, title=fn() { "Order" })
+    let _ = mobile_ui::ValueRow(page, title=fn() { "Order number" }, value=fn() { order.number })
+    let _ = mobile_ui::ValueRow(page, title=fn() { "Size" }, value=fn() { prints_sizes[order.size_at] })
+    let _ = mobile_ui::ValueRow(page, title=fn() { "Ship to" }, value=fn() { "Lin Park" })
+  })
+  let _ = mobile_ui::EasingEdge(v, top=false, height=0.0, reach=prints_tail, past=fn() { mobile_ui::scroll_past_foot(sc) })
+  let _ = mobile_ui::FootBar(v, children=fn(row : view::View) -> Unit {
+    let _ = row.box(fn(b : view::View) -> Unit {
+      let _ = mobile_ui::gives_way(b)
+      let _ = mobile_ui::Button(
+        b,
+        label=fn() { if prints_delivered(order.steps.get()) { "Print again" } else { "Contact support" } },
+        kind=mobile_ui::ButtonKind::Ink,
+        fill=true,
+        on_press=fn() {
+          if signals::untracked(fn() { prints_delivered(order.steps.get()) }) {
+            (st.on_reprint)(order.id)
+          } else {
+            (st.on_support)(order.id)
+          }
+        },
+      )
+    })
+  })
+  let _ = mobile_ui::NavBar(
+    v,
+    title=fn() { order.album },
+    mode=mobile_ui::TitleMode::Large,
+    scrolled=fn() { sc.drawn_now() },
+    scroll=fn() { Some(sc) },
+    room~,
+    leading=fn(l) { let _ = mobile_ui::IconButton(l, icon="chevron-left", label="Back", on_press=on_back) },
+  )
+}
+
+///| The sheets the foot's actions open where the caller gives none (each made only then), and the toasts they say
+///| what was done in: an order's help (where it is, a photo that looks wrong, where it goes, each said in a toast as
+///| the sheet closes), its sizes to print it again at (drafted from its own; confirmed once, told to `on_reprinted`
+///| or said in a toast; let go unconfirmed by ×, Back or a drag down; nothing is ordered).
+fn prints_sheets(root : view::View, st : PrintsState) -> Unit {
+  let order = fn() { st.find(st.sheet_for.get()) }
+  match st.help {
+    Some(help) => {
+      let said = fn(text : () -> String) {
+        let words = signals::untracked(text)
+        help.close()
+        st.toast.show(mobile_ui::ToastKind::Note, words)
+      }
+      let _ = mobile_ui::Sheet(
+        root,
+        host=help,
+        presence=st.presence,
+        detents=[mobile_ui::Detent::Large],
+        fit=fn() { true },
+        on_closed=fn() { st.sheet_for.set("") },
+        head=fn(hd) { let _ = mobile_ui::SheetHead(hd, title=fn() { "Order help" }, subtitle=fn() { st.sheet_for.get() }, on_close=fn() { help.close() }) },
+        content=fn(c) {
+          let _ = mobile_ui::SheetGroups(c, children=fn(w : view::View) -> Unit {
+            let _ = mobile_ui::WellGroup(w, label="Order help", children=fn(g) {
+              let _ = mobile_ui::WellRow(g, title=fn() { "Where is my order" }, icon="send", on_press=fn() {
+                said(fn() { prints_where(order().steps.get()) })
+              })
+              let _ = mobile_ui::WellRow(g, title=fn() { "A photo looks wrong" }, icon="image", on_press=fn() {
+                said(fn() { "Send its number to help@example.com: it is printed again" })
+              })
+              let _ = mobile_ui::WellRow(g, title=fn() { "Change where it goes" }, icon="pin", on_press=fn() {
+                said(fn() { "It goes to Lin Park, 12 Harbor Road. Write to help@example.com before it ships" })
+              })
+            })
+          })
+        },
+      )
+    }
+    None => ()
+  }
+  match st.reprint {
+    Some(reprint) => {
+      let confirm = fn() {
+        // (once a sheet: a second press of Done as it closes does nothing)
+        if !st.confirmed.v {
+          st.confirmed.v = true
+          let o = signals::untracked(order)
+          let at = signals::untracked(fn() { st.draft.get() })
+          let size = prints_sizes[if at >= 0 { at } else { o.size_at }]
+          match st.on_reprinted {
+            Some(f) => f(o.id, size)
+            None => st.toast.show(mobile_ui::ToastKind::Note, "\{o.album} at \{size}: ready to print again, not ordered")
+          }
+        }
+        reprint.close()
+      }
+      let _ = mobile_ui::Sheet(
+        root,
+        host=reprint,
+        presence=st.presence,
+        detents=[mobile_ui::Detent::Large],
+        fit=fn() { true },
+        // (closed, confirmed or not: its draft let go)
+        on_closed=fn() {
+          st.draft.set(-1)
+          st.sheet_for.set("")
+        },
+        head=fn(hd) {
+          let _ = mobile_ui::SheetHead(hd, title=fn() { "Print again" }, subtitle=fn() { st.sheet_for.get() }, on_close=fn() { reprint.close() }, confirm=("Done", confirm))
+        },
+        content=fn(c) {
+          let _ = mobile_ui::SheetGroups(c, children=fn(w : view::View) -> Unit {
+            let _ = mobile_ui::WellGroup(w, label="Print size", children=fn(g) {
+              for i, name in prints_sizes {
+                let at = i
+                let _ = mobile_ui::WellRow(g, title=fn() { name }, trailing=fn(e) {
+                  let _ = mobile_ui::SelectionIndicator(e, selected=fn() { st.draft.get() == at }, style=mobile_ui::SelectionStyle::Check)
+                }, on_press=fn() { st.draft.set(at) })
+              }
+            })
+          })
+        },
+      )
+    }
+    None => ()
+  }
+  match (st.help, st.reprint) {
+    (None, None) => ()
+    _ => { let _ = mobile_ui::ToastOverlay(root, host=st.toast) }
+  }
+}
+
+///| A travel album's print orders, a whole screen: the list, and each order pushed over it. `steps`: the lake house
+///| album's steps as they come (an app's live updates). `on_support`, `on_reprint`: what the foot's action does, told
+///| the order's id (where none is given, a sheet: the order's help, its sizes to print again; `on_reprinted` told the
+///| order's id and the size confirmed there, else a toast says it). `photo`: an order's id to its cover's source
+///| (`""`: none, the grey).
+#render_thread
+pub fn PrintOrders(
+  parent : view::View,
+  steps~ : signals::Signal[Array[mobile_ui::TimelineItem]] = signals::signal(prints_order_steps(2)),
+  on_support? : (String) -> Unit,
+  on_reprint? : (String) -> Unit,
+  on_reprinted? : (String, String) -> Unit,
+  photo~ : (String) -> String = fn(_id) { "" },
+) -> view::View {
+  let st = PrintsState::new(steps, on_support, on_reprint, photo~, on_reprinted?=on_reprinted)
+  mobile_ui::Screen(parent, children=fn(root : view::View) -> Unit {
+    let _ = mobile_ui::NavStack(root, nav=st.nav, root=fn(home : view::View) -> Unit { prints_root(home, st) }, page=fn(v : view::View, id : String) -> Unit {
+      prints_order_page(v, st.find(id), st, fn() { let _ = st.nav.pop() })
+    })
+    prints_sheets(root, st)
+  })
+}
+
+///| The lake house album's order on its own, a whole screen: its steps `steps` as they come, `on_back` what its back
+///| button does, `on_support` and `on_reprint` as `PrintOrders`'.
+#render_thread
+pub fn PrintOrder(
+  parent : view::View,
+  steps~ : signals::Signal[Array[mobile_ui::TimelineItem]] = signals::signal(prints_order_steps(2)),
+  on_back~ : () -> Unit = fn() { () },
+  on_support? : (String) -> Unit,
+  on_reprint? : (String) -> Unit,
+  on_reprinted? : (String, String) -> Unit,
+  photo~ : (String) -> String = fn(_id) { "" },
+) -> view::View {
+  let st = PrintsState::new(steps, on_support, on_reprint, photo~, on_reprinted?=on_reprinted)
+  mobile_ui::Screen(parent, children=fn(root : view::View) -> Unit {
+    prints_order_page(root, st.find("PR-20481"), st, on_back)
+    prints_sheets(root, st)
+  })
+}
