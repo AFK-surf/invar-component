@@ -162,6 +162,32 @@ fn select_field_has_value(options : Array[SelectOption], selected : Option[Strin
   }
 }
 
+///| Deduplicated option index built once per `options()` update (first occurrence wins for duplicate `value`s; empty
+///| `value`s are excluded so every key handed to `scrolls_reused` is unique and O(1)-indexed by `by_value`).
+struct SelectFieldIndex {
+  unique : Array[SelectOption]
+  by_value : Map[String, SelectOption]
+  has_detail : Bool
+}
+
+///| Build a deduplicated `SelectFieldIndex` in a single pass.
+fn select_field_build_index(options : Array[SelectOption]) -> SelectFieldIndex {
+  let unique : Array[SelectOption] = []
+  let by_value : Map[String, SelectOption] = Map::new()
+  let mut has_detail = false
+  for opt in options {
+    if opt.value == "" || by_value.contains(opt.value) {
+      continue
+    }
+    by_value.set(opt.value, opt)
+    unique.push(opt)
+    if opt.detail != "" {
+      has_detail = true
+    }
+  }
+  SelectFieldIndex::{ unique, by_value, has_detail }
+}
+
 ///| Fallback option while a reused row is between keys or out of bounds.
 let select_field_empty_opt : SelectOption = SelectOption::{ value: "", label: "", detail: "", icon: "", keywords: "" }
 
@@ -437,17 +463,19 @@ pub fn SelectSheet(
       scroll=false,
       list_scroll=list_scroll,
       content=fn(c : view::View) {
-        let filtered = c.memo(fn() {
+        let index = c.memo_by(
+          fn() { select_field_build_index(options()) },
+          fn(_a : SelectFieldIndex, _b : SelectFieldIndex) -> Bool { false },
+        )
+        let filtered_keys = c.memo(fn() {
           let q = if searchable { query_field.text() } else { "" }
-          select_filter(options(), q)
-        })
-        let has_detail = c.memo(fn() {
-          for opt in options() {
-            if opt.detail != "" {
-              return true
-            }
+          let u = index().unique
+          let hits = select_filter(u, q)
+          let out : Array[String] = []
+          for i in hits {
+            out.push(u[i].value)
           }
-          false
+          out
         })
         if searchable {
           c.reacts(fn() { query_field.text() }, fn(_q : String) { list_scroll.put(0.0) }, at_start=false)
@@ -463,22 +491,23 @@ pub fn SelectSheet(
         }
         let _ = c.box(fn(vp : view::View) -> Unit {
           let _ = gives_way(vp)
-          let est = if signals::untracked(has_detail) { mobile_tokens::row2_h } else { mobile_tokens::row_h }
-          vp.show(fn() { filtered().length() == 0 }, fn(em : view::View) -> Unit {
+          let est = if signals::untracked(fn() { index().has_detail }) { mobile_tokens::row2_h } else { mobile_tokens::row_h }
+          vp.show(fn() { filtered_keys().length() == 0 }, fn(em : view::View) -> Unit {
             let _ = PageInset(em, side=InsetSide::WellInset, children=fn(i : view::View) -> Unit {
               let _ = InlineEmpty(i, text=fn() { words.empty })
             })
           }, at_once=true)
-          vp.show(fn() { filtered().length() > 0 }, fn(holder : view::View) -> Unit {
+          vp.show(fn() { filtered_keys().length() > 0 }, fn(holder : view::View) -> Unit {
             let _ = holder.fill()
             let _ = holder.scrolls_reused(
               list_scroll,
-              filtered,
-              fn(row : view::View, key : () -> Int) -> Unit {
+              filtered_keys,
+              fn(row : view::View, key : () -> String) -> Unit {
                 let opt = row.memo(fn() {
-                  let opts = options()
-                  let idx = key()
-                  if idx >= 0 && idx < opts.length() { opts[idx] } else { select_field_empty_opt }
+                  match index().by_value.get(key()) {
+                    Some(o) => o
+                    None => select_field_empty_opt
+                  }
                 })
                 let is_sel = fn() -> Bool {
                   let cur = match commit {
