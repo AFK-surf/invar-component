@@ -74,11 +74,11 @@ fn tabbar_test_pill_alpha(t : ui::Tester, x : Double) -> Double {
   0.0
 }
 
-///| The `24pt` glyph drawn in the middle of tab `label`.
+///| The `24pt` glyph drawn in the middle of tab `label` (including while pressed and scaled by `pressable_sink`).
 fn tabbar_test_glyph(t : ui::Tester, label : String) -> view::Drawn {
   let (x, y, w, h) = t.all(view::Role::Tab, label~)[0].rect
   tabbar_test_find(t, "glyph of " + label, fn(d) {
-    d.shapes.length() > 0 && (d.w - 24.0).abs() < 0.01 && (d.x + 12.0 - (x + w / 2.0)).abs() < 0.5 && (d.y + 12.0 - (y + h / 2.0)).abs() < 0.5
+    d.shapes.length() > 0 && d.w >= 20.0 && d.w <= 25.0 && (d.x + d.w / 2.0 - (x + w / 2.0)).abs() < 1.0 && (d.y + d.h / 2.0 - (y + h / 2.0)).abs() < 1.0
   })
 }
 
@@ -451,4 +451,138 @@ test "tabbar: a tab sinks on the first frame down and back on m_press never past
     )
     t.dispose()
   }
+}
+
+///| Whether a drawn glyph has any filled shape (not strokes alone).
+fn tabbar_test_has_fill(d : view::Drawn) -> Bool {
+  for s in d.shapes {
+    if s.fill != 0L {
+      return true
+    }
+  }
+  false
+}
+
+///| Assert that among `labels`, only `active` draws a filled glyph, and every tab keeps `th.ink`.
+fn tabbar_test_assert_only_filled(t : ui::Tester, labels : Array[String], active : String, th : mobile_tokens::Theme, where : String) -> Unit {
+  for label in labels {
+    let g = tabbar_test_glyph(t, label)
+    debug_assert(g.shapes.length() > 0, "\{where}: \{label} has shapes")
+    debug_assert(g.tint == th.ink, "\{where}: \{label} keeps th.ink")
+    let filled = tabbar_test_has_fill(g)
+    if label == active {
+      debug_assert(filled, "\{where}: active tab \{label} must draw filled")
+    } else {
+      debug_assert(!filled, "\{where}: inactive tab \{label} must draw outline")
+    }
+  }
+}
+
+test "tabbar: active tab alone draws filled across external set, clicks, rapid reversal, light and dark" {
+  let labels = ["Inbox", "My issues", "Favorites", "Projects"]
+  for dark in [false, true] {
+    let chosen = signals::signal(0)
+    let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, dark~, fn(root) {
+      tabbar_test_screen(root, dark, false, fn(p) { tabbar_test_bar(p, chosen) })
+    })
+    let _ = t.frames(2, ms=16.0)
+    let th = mobile_tokens::Theme::of(dark)
+    tabbar_test_assert_only_filled(t, labels, "Inbox", th, "initial dark=\{dark}")
+    // (check-circle-filled uses even_odd with two contours: solid disc + hollow tick)
+    chosen.set(1)
+    let _ = t.frames(2, ms=16.0)
+    tabbar_test_assert_only_filled(t, labels, "My issues", th, "external set 1 dark=\{dark}")
+    let cc = tabbar_test_glyph(t, "My issues")
+    debug_assert(cc.shapes.length() == 1 && cc.shapes[0].even_odd && cc.shapes[0].outlines.length() == 2, "check-circle-filled is solid disc with hollow tick")
+    // (click switches to Favorites, zero layout)
+    let laid = mobile_audit::assert_motion_composited(t, during=fn() { t.click(view::Role::Tab, label="Favorites") }, frames=60, exempt=0, label="tab filled click")
+    debug_assert(laid.length() >= 1, "click drew frames")
+    tabbar_test_assert_only_filled(t, labels, "Favorites", th, "click Favorites dark=\{dark}")
+    // (rapid reversal: click Projects then back to Inbox mid-slide)
+    t.click(view::Role::Tab, label="Projects")
+    let _ = t.frames(3, ms=16.0)
+    tabbar_test_assert_only_filled(t, labels, "Projects", th, "mid-slide Projects dark=\{dark}")
+    t.click(view::Role::Tab, label="Inbox")
+    let _ = t.frames(40, ms=16.0)
+    tabbar_test_assert_only_filled(t, labels, "Inbox", th, "reversed back Inbox dark=\{dark}")
+    mobile_audit::assert_idle_quiet(t, label="tabbar filled idle dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "tabbar: dragging past other tabs and cancelling keeps the originally selected tab alone filled" {
+  let labels = ["Inbox", "My issues", "Favorites", "Projects"]
+  let chosen = signals::signal(0)
+  let again = ui::ref_new(0)
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) {
+    tabbar_test_screen(root, false, false, fn(p) { tabbar_test_bar(p, chosen, again~) })
+  })
+  let _ = t.frames(2, ms=16.0)
+  let th = mobile_tokens::Theme::light()
+  let (x0, y) = tabbar_test_mid(t, "Inbox")
+  let (x2, _) = tabbar_test_mid(t, "Favorites")
+  // (drag pill over My issues and Favorites without lifting: selection has not changed, Inbox stays sole filled)
+  t.touch(0, x0, y)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, x2, y)
+  let _ = t.frames(3, ms=16.0)
+  debug_assert(chosen.get() == 0, "selection unchanged mid-drag")
+  tabbar_test_assert_only_filled(t, labels, "Inbox", th, "mid-drag over Favorites")
+  // (cancel drag: pill returns, Inbox still sole filled)
+  t.touch(3, x2, y)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(chosen.get() == 0, "selection unchanged after cancel")
+  tabbar_test_assert_only_filled(t, labels, "Inbox", th, "after drag cancel")
+  // (reselect active tab keeps it filled and fires on_reselect)
+  t.click(view::Role::Tab, label="Inbox")
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(again.v == 1 && chosen.get() == 0, "reselect fired")
+  tabbar_test_assert_only_filled(t, labels, "Inbox", th, "after reselect")
+  mobile_audit::assert_idle_quiet(t, label="tabbar after drag cancel and reselect")
+  t.dispose()
+}
+
+test "tabbar: normalizes -filled names, emphasizes open stroke icons without blobbing, and falls back for unpaired icons" {
+  let chosen = signals::signal(0)
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) {
+    tabbar_test_screen(root, false, false, fn(p) {
+      let items = [
+        TabItem::new("Star", icon="star-filled"),
+        TabItem::new("Search", icon="search"),
+        TabItem::new("Hash", icon="hash"),
+        TabItem::new("Term", icon="terminal"),
+      ]
+      let _ = TabBar(p, items~, selected=fn() { chosen.get() }, on_select=fn(i) { chosen.set(i) })
+    })
+  })
+  let _ = t.frames(2, ms=16.0)
+  let star_on = tabbar_test_glyph(t, "Star")
+  let search_off = tabbar_test_glyph(t, "Search")
+  let hash_off = tabbar_test_glyph(t, "Hash")
+  let term_off = tabbar_test_glyph(t, "Term")
+  debug_assert(tabbar_test_has_fill(star_on), "star-filled active draws filled")
+  debug_assert(search_off.shapes.length() > 0 && !tabbar_test_has_fill(search_off), "search inactive is outline")
+  debug_assert(hash_off.shapes.length() > 0 && !tabbar_test_has_fill(hash_off), "hash inactive is outline")
+  debug_assert(term_off.shapes.length() > 0 && !tabbar_test_has_fill(term_off), "terminal inactive is non-empty")
+  // (switch to Search: star-filled normalizes to outline; search draws thick filled ring with negative-space hole + bold handle)
+  chosen.set(1)
+  let _ = t.frames(2, ms=16.0)
+  let star_off = tabbar_test_glyph(t, "Star")
+  let search_on = tabbar_test_glyph(t, "Search")
+  debug_assert(!tabbar_test_has_fill(star_off), "star-filled normalizes to outline when inactive")
+  debug_assert(search_on.shapes.length() == 2, "search active has filled ring + handle")
+  debug_assert(search_on.shapes[0].fill != 0L && search_on.shapes[0].even_odd && search_on.shapes[0].outlines.length() == 2, "search active ring has negative-space hole (never solid black disc)")
+  debug_assert(search_on.shapes[1].stroke != 0L && search_on.shapes[1].width > search_off.shapes[0].width, "search active handle uses heavier stroke")
+  // (switch to Hash: thicker stroke, not filled)
+  chosen.set(2)
+  let _ = t.frames(2, ms=16.0)
+  let hash_on = tabbar_test_glyph(t, "Hash")
+  debug_assert(!tabbar_test_has_fill(hash_on) && hash_on.shapes.length() > 0, "hash active stays stroked")
+  debug_assert(hash_on.shapes[0].width > hash_off.shapes[0].width, "hash active uses heavier stroke")
+  // (switch to Term: unpaired icon gracefully falls back to original shapes, never empty)
+  chosen.set(3)
+  let _ = t.frames(2, ms=16.0)
+  let term_on = tabbar_test_glyph(t, "Term")
+  debug_assert(term_on.shapes.length() > 0 && term_on.shapes == term_off.shapes, "unpaired icon falls back to original shapes")
+  t.dispose()
 }
