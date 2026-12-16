@@ -1,0 +1,232 @@
+///| A row that scrolls across and makes only what is in sight: the one place a strip of many things (months' bars, a
+///| photograph strip) works out which of them to make. How the things lie along the row is said once per change of
+///| them (`AcrossSpans`): all as wide (`Even`, a place found by dividing: nothing worked out per thing), or each its own
+///| width from sums of the widths before it (`Sums`, a place found by halving). As the row is scrolled, what lies in
+///| sight and one screen's width on each side of it is made, each by its key, kept while it stays in that window and
+///| let go as it leaves it; nothing else is ever made, so a row of six hundred costs as one of twenty. The row says how
+///| far to scroll to bring one of them into sight (`across_bring`), its edges a margin in.
+///|
+///| Invar keeps a row that scrolls to fifty kept nodes a list unless it is a list it makes only in sight of, and its
+///| lists made so run down a column alone: this is that for a row (`INVAR_ISSUES`, a list in sight across).
+
+import "signals"
+import "view"
+
+///| How things lie along a row, from `0`: `Even(n, w)`, `n` of them each `w` wide, side by side; `Sums(starts,
+///| widths)`, each where `starts` says, as wide as `widths` says (in order, none over the next: `across_sums`).
+#derive(Eq)
+pub enum AcrossSpans {
+  Even(Int, Double)
+  Sums(Array[Double], Array[Double])
+}
+
+///| Whether `x` is a number to lay out by (neither NaN nor infinite).
+fn across_finite(x : Double) -> Bool {
+  x == x && x < 1.0e300 && x > -1.0e300
+}
+
+///| `widths` laid side by side from `0`, `gap` between each valid thing and the next (`Sums`). A width that is not a
+///| number, infinite or `<= 0` is laid at the current offset with width `0` and takes no `gap` (so it never pushes
+///| what follows or creates empty holes, an all-invalid list has `end() == 0`, and `across_window` skips it without
+///| calling `item(i)` or making a node).
+pub fn across_sums(widths : Array[Double], gap~ : Double = 0.0) -> AcrossSpans {
+  let g = if across_finite(gap) && gap > 0.0 { gap } else { 0.0 }
+  let starts : Array[Double] = []
+  let kept : Array[Double] = []
+  let mut x = 0.0
+  let mut any = false
+  for i = 0; i < widths.length(); i = i + 1 {
+    let w = widths[i]
+    if across_finite(w) && w > 0.0 {
+      if any {
+        x = x + g
+      }
+      starts.push(x)
+      kept.push(w)
+      x = x + w
+      any = true
+    } else {
+      starts.push(x)
+      kept.push(0.0)
+    }
+  }
+  AcrossSpans::Sums(starts, kept)
+}
+
+///| How many things there are.
+pub fn AcrossSpans::count(self : AcrossSpans) -> Int {
+  match self {
+    Even(n, _) => if n > 0 { n } else { 0 }
+    Sums(s, _) => s.length()
+  }
+}
+
+///| Where thing `i` starts (`0` when out of bounds, e.g. while a shortened `Sums` updates before stale nodes unmount).
+pub fn AcrossSpans::start(self : AcrossSpans, i : Int) -> Double {
+  match self {
+    Even(n, w) => if i < 0 || i >= n { 0.0 } else { w * i.to_double() }
+    Sums(s, _) => if i < 0 || i >= s.length() { 0.0 } else { s[i] }
+  }
+}
+
+///| How wide thing `i` is (`0` when out of bounds, e.g. while a shortened `Sums` updates before stale nodes unmount).
+pub fn AcrossSpans::width(self : AcrossSpans, i : Int) -> Double {
+  match self {
+    Even(n, w) => if i < 0 || i >= n { 0.0 } else { w }
+    Sums(_, ws) => if i < 0 || i >= ws.length() { 0.0 } else { ws[i] }
+  }
+}
+
+///| Where the last thing ends (`0` with none).
+pub fn AcrossSpans::end(self : AcrossSpans) -> Double {
+  let n = self.count()
+  if n == 0 { 0.0 } else { self.start(n - 1) + self.width(n - 1) }
+}
+
+///| The things that lie, even in part, within `from … upto`: the first of them and one past the last (`(k, k)` for
+///| none). `Even` by dividing, `Sums` by halving: never a walk over all of them. Bounds that are not numbers, or
+///| spans whose total width `end()` is `<= 0` or not finite (including `Even` of non-positive/non-finite width or
+///| `Sums` of all invalid widths), exit at once with `(0, 0)` — nothing, never everything.
+pub fn AcrossSpans::range(self : AcrossSpans, from : Double, upto : Double) -> (Int, Int) {
+  let n = self.count()
+  let total = self.end()
+  if n == 0 || !(from == from) || !(upto == upto) || upto < from || !(total > 0.0 && across_finite(total)) {
+    return (0, 0)
+  }
+  match self {
+    Even(_, w) => {
+      if !(w > 0.0 && across_finite(w)) {
+        return (0, 0)
+      }
+      let a = (from / w).floor()
+      let b = (upto / w).floor() + 1.0
+      let lo = if a < 0.0 { 0 } else if a > n.to_double() { n } else { a.to_int() }
+      let hi = if b < 0.0 { 0 } else if b > n.to_double() { n } else { b.to_int() }
+      (lo, if hi < lo { lo } else { hi })
+    }
+    Sums(s, ws) => {
+      // (the first that ends at or past `from`)
+      let mut lo = 0
+      let mut hi = n
+      while lo < hi {
+        let mid = (lo + hi) / 2
+        if s[mid] + ws[mid] < from {
+          lo = mid + 1
+        } else {
+          hi = mid
+        }
+      }
+      let first = lo
+      // (one past the last that starts at or before `upto`)
+      let mut lo = first
+      let mut hi = n
+      while lo < hi {
+        let mid = (lo + hi) / 2
+        if s[mid] <= upto {
+          lo = mid + 1
+        } else {
+          hi = mid
+        }
+      }
+      (first, lo)
+    }
+  }
+}
+
+///| Where the things' start is scrolled to along them, from a row scrolled `scrolled` that is `wide` across, its things
+///| `lead` in from its start and as far from its end: kept within the row as it now is (cut short past where it was
+///| scrolled, its end shows) and never before its start.
+pub fn across_seen_at(spans : AcrossSpans, scrolled : Double, lead : Double, wide : Double) -> Double {
+  let most = spans.end() + 2.0 * lead - wide
+  let at = (if scrolled > most { most } else { scrolled }) - lead
+  if at < -lead { -lead } else { at }
+}
+
+///| The things to make for a row scrolled `scrolled`, `wide` across, things `lead` in: those in sight and those within
+///| one screen's width on either side.
+pub fn across_window_range(spans : AcrossSpans, scrolled : Double, lead : Double, wide : Double) -> (Int, Int) {
+  // (a window of no width, or one not a number: nothing in it, never everything)
+  if !(wide > 0.0 && across_finite(wide)) {
+    return (0, 0)
+  }
+  let at = across_seen_at(spans, scrolled, lead, wide)
+  spans.range(at - wide, at + 2.0 * wide)
+}
+
+///| How far to scroll a row (scrolled `scrolled`, `wide` across, things `lead` in) so that thing `i` is all in sight,
+///| `margin` in from the edge it was past: the least move (`None` where it is in sight already, or there is no such
+///| thing), kept within how far the row goes.
+pub fn across_bring(spans : AcrossSpans, i : Int, scrolled : Double, lead : Double, wide : Double, margin~ : Double = 0.0) -> Option[Double] {
+  if i < 0 || i >= spans.count() || !(wide > 0.0 && across_finite(wide)) {
+    return None
+  }
+  let w = spans.width(i)
+  if !(w > 0.0 && across_finite(w)) {
+    return None
+  }
+  let most = spans.end() + 2.0 * lead - wide
+  let most = if most > 0.0 { most } else { 0.0 }
+  let cur = if scrolled > most { most } else if scrolled < 0.0 { 0.0 } else { scrolled }
+  let left = lead + spans.start(i)
+  let right = left + spans.width(i)
+  let to = if left - margin < cur {
+    left - margin
+  } else if right + margin > cur + wide {
+    right + margin - wide
+  } else {
+    return None
+  }
+  let to = if to > most { most } else if to < 0.0 { 0.0 } else { to }
+  if (to - scrolled).abs() < 0.01 { None } else { Some(to) }
+}
+
+///| In `c` (a box along a row scrolled by `sc`, its things `lead` in from the row's start, the row `wide()` across):
+///| a node for each valid thing in the window (`across_window_range`, skipping any item whose `width(i)` is not finite
+///| and `> 0`: `item(i)` is never called and no node is made for it), each laid over `c` where its thing starts, as
+///| wide as it (as tall as `make` makes it); `c` itself as wide as all of them. Thing `i` is `item(i)` (read as the
+///| window or `spans` changes, never for a thing out of it) and kept by `key` of it: `make` builds a node once for a
+///| key while it stays in the window, handed its place and item as they change (set again only as they come out
+///| otherwise).
+pub fn across_window[T : Eq](
+  c : view::View,
+  sc : view::Scroll,
+  spans~ : () -> AcrossSpans,
+  lead~ : Double,
+  wide~ : () -> Double,
+  item~ : (Int) -> T,
+  key~ : (T) -> String,
+  make~ : (view::View, signals::Signal[(Int, T)]) -> Unit,
+) -> Unit {
+  let _ = c.width(view::Live::By(fn() { Some(spans().end()) })).shrink(view::Live::Is(0.0))
+  c.each(
+    fn() {
+      let s = spans()
+      let (lo, hi) = across_window_range(s, sc.drawn_now(), lead, wide())
+      let out : Array[(Int, T)] = []
+      for i = lo; i < hi; i = i + 1 {
+        let w = s.width(i)
+        if w > 0.0 && across_finite(w) {
+          out.push((i, item(i)))
+        }
+      }
+      out
+    },
+    fn(p : (Int, T)) -> String { key(p.1) },
+    fn(v : view::View, p : signals::Signal[(Int, T)]) -> Unit {
+      let _ = v
+      .over(view::Live::Is(true))
+      .over_at(view::Live::By(fn() {
+        let s = spans()
+        let idx = p.get().0
+        (Some(if idx >= 0 && idx < s.count() { s.start(idx) } else { 0.0 }), Some(0.0), None, None)
+      }))
+      .width(view::Live::By(fn() {
+        let s = spans()
+        let idx = p.get().0
+        Some(if idx >= 0 && idx < s.count() { s.width(idx) } else { 0.0 })
+      }))
+      make(v, p)
+    },
+    at_once=true,
+  )
+}
