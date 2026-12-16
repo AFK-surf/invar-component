@@ -100,6 +100,12 @@ fn list_reorder_clamp(x : Double, lo : Double, hi : Double) -> Double {
   if x < lo { lo } else if x > hi { hi } else { x }
 }
 
+///| Above this many rows `ReorderList` mounts only the visible viewport window plus overscan buffer and the grabbed row.
+let list_reorder_window_threshold : Int = 40
+
+///| Overscan rows mounted above and below the visible window.
+let list_reorder_window_buf : Int = 4
+
 ///| One row's live handles kept by `ReorderList` so slot updates and long-press hit testing run without per-row global
 ///| signal subscriptions.
 struct ListReorderRow {
@@ -169,14 +175,76 @@ fn list_reorder_in(
       }
     }
     let held : signals::Ref[Option[String]] = ui::ref_new(None)
+    let held_key : signals::Signal[Option[String]] = signals::signal(None)
     // (the row held, as each row asks whether it is the one: told to that row alone, not to every row of a long list)
     let lifting : signals::Keyed[String] = signals::keyed()
     let hold = fn(k : Option[String]) {
       held.v = k
-      lifting.set(match k {
-        Some(x) => [x]
-        None => []
+      signals::batch(fn() {
+        held_key.set(k)
+        lifting.set(match k {
+          Some(x) => [x]
+          None => []
+        })
       })
+    }
+    let window_range = signals::computed(fn(_prev : Option[(Int, Int)]) -> (Int, Int) {
+      let n = order.get().length()
+      if n <= list_reorder_window_threshold {
+        return (0, n)
+      }
+      let (rel_top, vh) = match w.scroll_holding() {
+        Some(s) => {
+          let sc = s.drawn_now()
+          match s.shown_by() {
+            Some(sv) => {
+              let (_, sv_y, _, sv_h) = sv.rect()
+              let (_, w_y, _, w_h) = w.rect()
+              let h = if sv_h > 1.0 { sv_h } else { let wh = sv.window_h(); if wh > 1.0 { wh } else { 900.0 } }
+              let top = if sv_h > 1.0 && w_h > 1.0 { sv_y - w_y } else { sc }
+              (top, h)
+            }
+            None => (sc, 900.0)
+          }
+        }
+        None => {
+          let (_, w_y, _, w_h) = w.rect()
+          let wh = w.window_h()
+          let h = if wh > 1.0 { wh } else { 900.0 }
+          let top = if w_h > 1.0 { -w_y } else { 0.0 }
+          (top, h)
+        }
+      }
+      let lo0 = (rel_top / rh).floor().to_int() - list_reorder_window_buf
+      let hi0 = ((rel_top + vh) / rh).ceil().to_int() + list_reorder_window_buf
+      let lo = if lo0 < 0 { 0 } else if lo0 > n { n } else { lo0 }
+      let hi = if hi0 < lo { lo } else if hi0 > n { n } else { hi0 }
+      (lo, hi)
+    })
+    let mounted_keys = fn() -> Array[String] {
+      let arr = order.get()
+      let n = arr.length()
+      let (lo0, hi0) = window_range.get()
+      let lo = if lo0 < 0 { 0 } else if lo0 > n { n } else { lo0 }
+      let hi = if hi0 < lo { lo } else if hi0 > n { n } else { hi0 }
+      let out : Array[String] = []
+      let hk = held_key.get()
+      let mut has_held = false
+      for i = lo; i < hi; i = i + 1 {
+        let k = arr[i]
+        if hk == Some(k) {
+          has_held = true
+        }
+        out.push(k)
+      }
+      match hk {
+        Some(k) if !has_held =>
+        if index_of(k) >= 0 {
+          out.push(k)
+        }
+        _ => ()
+      }
+      out
     }
     let from = ui::ref_new(0)
     let at = ui::ref_new(0)
@@ -211,6 +279,7 @@ fn list_reorder_in(
       (long_off.v)()
       long_off.v = fn() { }
       index_map.dispose()
+      window_range.dispose()
     })
     let _ = w.height(view::Live::By(fn() { Some(order.get().length().to_double() * rh) }))
     let tell_slot = fn() {
@@ -239,12 +308,16 @@ fn list_reorder_in(
       let arr = order.untracked()
       let n = arr.length()
       let last = if n > 0 { n - 1 } else { 0 }
+      let (lo0, hi0) = signals::untracked(fn() { window_range.get() })
+      let lo = if lo0 < 0 { 0 } else if lo0 > n { n } else { lo0 }
+      let hi = if hi0 < lo { lo } else if hi0 > n { n } else { hi0 }
       match held.v {
         Some(hk) => {
           let f = from.v
           let a = at.v
           let p = pos.v
-          for j, k in arr {
+          for j = lo; j < hi; j = j + 1 {
+            let k = arr[j]
             if k != hk {
               match row_entries.get(k) {
                 Some(entry) => {
@@ -261,7 +334,8 @@ fn list_reorder_in(
           }
         }
         None => {
-          for j, k in arr {
+          for j = lo; j < hi; j = j + 1 {
+            let k = arr[j]
             match row_entries.get(k) {
               Some(entry) => {
                 let s = j.to_double()
@@ -383,7 +457,7 @@ fn list_reorder_in(
         }
       }
     })
-    w.each(fn() { order.get() }, fn(k : String) -> String { k }, at_once=true, fn(row : view::View, item : signals::Signal[String]) -> Unit {
+    w.each(mounted_keys, fn(k : String) -> String { k }, at_once=true, fn(row : view::View, item : signals::Signal[String]) -> Unit {
       let key = item.untracked()
       let way = motion::NodeWay::new(slot_for(key))
       let lifted = fn() { lifting.has(key) }
