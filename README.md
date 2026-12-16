@@ -8,13 +8,16 @@ One visual language on both platforms: solid floating surfaces, system type at H
 
 | Package | What it holds |
 |---|---|
-| `packages/mobile_tokens` | Theme (light / dark), text styles, radii, shadows, spacing, hit sizes, safe area, springs, haptics, `moved_by_way` |
-| `packages/mobile_ui` | The components: Button, IconButton, NavBar + NavStack, TabBar + MobileShell, ChipRow / Segmented, List rows and groups, ReorderList, ContextMenu, Sheet, ConfirmationDialog, Composer, SearchField, Toggle, Toast, EmptyState |
-| `packages/mobile_audit` | Test assertions: `assert_mobile_native`, `assert_idle_quiet`, `assert_host_driven_motion` |
-| `packages/mobile_pages` | Four complete example screens built only from the components, with their tests |
+| `packages/mobile_tokens` | Theme (light / dark), text styles, radii, shadows, spacing, `group_x`, hit sizes, safe area and `foot_of`, springs and tweens, haptics, `moved_by_way` / `go_way`, and each component's own sizes |
+| `packages/mobile_ui` | The components, in layers. Atoms (`a_*.pion`, `text.pion`): Surface, Separator, Badge, Accessory, Avatar, StatusIcon / SelectionIndicator / StatusRing, PriorityIcon, Spinner / ProgressBar / ProgressRing, Grabber, Mark, Pressable, Scrim, Label / Title / Body / Caption / Footnote / Glyph. Molecules (`m_*.pion`): Row, SectionHeader / SectionFooter, TextField / TextArea, Tag / StatusPill, Checkbox, Stepper, Slider, MessageBubble / MessageActions, ActivityItem, Banner / InlineNotice, ValueMark / `value_mark`. Screen layout: Screen, ScreenLayer, ScrollColumn, FootBar, Spacer, PageInset, SheetGroups. Organisms: Button, IconButton / IconGroup, NavBar / EasingEdge, NavStack, MobileShell / TabBar, ChipRow / Chip / Segmented, ListRow and the settings rows (NavRow, MenuRow, LinkRow, ValueRow, ToggleRow, SettingRow, CheckRow, RadioRow, DestructiveRow), WellGroup / WellRow, ReorderList, ContextMenu, Sheet / SheetHead, ConfirmationDialog, Composer, SearchField, Toggle, ToastOverlay, EmptyState / InlineEmpty |
+| `packages/mobile_audit` | Test assertions: `assert_mobile_native`, `assert_idle_quiet`, `assert_host_driven_motion`, `assert_lands_near`; budgets `assert_node_budget`, `assert_inst_budget`, `assert_motion_composited`, `motion_dirty` |
+| `packages/mobile_pages` | Four complete example screens built only from public components, with their tests: `AssistantHome`, `IssuesApp` (tabs, a pushed issue, a customize sheet), `IssueDetail`, `SettingsPage` |
 | `packages/mobile_shots` | Off-screen 3x pictures of every component and page (native renderer; not a workspace member) |
+| `packages/mobile_films` | Motion films: gesture scripts played frame by frame and recorded at 3x, 120fps, as H.264 with a JSON of the frames (native renderer; not a workspace member) |
+| `packages/mobile_bench` | Frame-by-frame performance of every component and page as an on-demand 120 Hz host draws them, written as JSON, with `report.py` for tables (native renderer; not a workspace member) |
 
-See [CATALOG.md](CATALOG.md) for every component on one page.
+See [CATALOG.md](CATALOG.md) for every component on one page, and [RECIPES.md](RECIPES.md) for common screens put
+together from them. Coming from 0.1? [MIGRATION.md](MIGRATION.md) lists what changed and what to rewrite.
 
 ## Use
 
@@ -45,7 +48,29 @@ export PIONC="$HOME/.cache/pion-toolchain/pionc" PION_QBE="$HOME/.cache/pion-too
 bash scripts/gates.sh
 ```
 
-Runs `fmt --check`, `check` (native and `wasm32`), the whole test suite, a no-glass grep and the publishing hygiene check. CI runs the same script on Linux and macOS.
+In order, each step failing the run:
+
+1. `pionc fmt --check`.
+2. `pionc check` of the workspace, then `pionc check --target wasm32` of `mobile_tokens`, `mobile_ui`, `mobile_audit`
+   and `mobile_pages`.
+3. `pionc check` of the tool packages, which are not workspace members: `packages/mobile_shots` and
+   `packages/mobile_bench` natively, `packages/mobile_films` natively and for `wasm32` (type-checked only; they are
+   run by hand, below).
+4. `scripts/check_invar_rev.py`: every `pion.toml` (the root's and each package's) and every `pion.lock` (the root's
+   and those of the tool packages, which lock Invar themselves) pins Invar at the one revision the root `pion.toml`
+   names. Raise the pin in all of them together.
+5. `pionc test`: every test passes, none skipped. Each compiler step also holds the root `pion.toml` to one pinned
+   Invar revision.
+6. No glass: no `Glass::liquid`, `.glass(`, `import "lg"` or `import "glass"` under `packages/`.
+7. `scripts/check_hygiene.py`: no private paths, machine names, personal e-mail addresses or tokens in tracked files
+   or commit messages.
+8. `scripts/check_layers.py`: only atoms paint. Atoms (`a_*.pion`, `base.pion`, `text.pion`) may call `view`'s styling
+   API; molecules and organisms only lay out and move; pages use public components only (no styling or layout calls);
+   no raw colour literal outside tokens and atoms. What a file still breaks is counted in `scripts/layers_known.txt`
+   and may only fall (`python3 scripts/check_layers.py --update` lowers the counts, never raises one).
+
+CI runs the same script on Linux and macOS. Rendering pictures and films and running the bench need the Metal host,
+so the gates only type-check those three programs.
 
 ## Pictures
 
@@ -56,7 +81,96 @@ $PIONC build packages/mobile_shots
 MOBILE_SHOTS_OUT=shots_out MOBILE_SHOTS_ONLY=sheet ./mobile_shots-*   # leave MOBILE_SHOTS_ONLY unset for all
 ```
 
-Names: `tokens`, `button`, `icon_button`, `navbar`, `tabbar`, `chips`, `list`, `menu`, `sheet`, `composer`, `search`, `toggle`, `toast`, `empty`, `pages`. Rendering needs the Metal host (macOS).
+`MOBILE_SHOTS_ONLY` takes one name (the list in `packages/mobile_shots/src/main.pion`):
+
+- tokens and atoms: `tokens`, `a_surface`, `a_separator`, `a_badge`, `a_avatar`, `a_accessory`, `a_status`,
+  `a_status_ring`, `a_progress`, `a_grabber`, `a_pressable`, `a_textforms`;
+- molecules: `m_row`, `m_section`, `m_tag`, `m_activity`, `m_banner`, `m_field`, `m_choice`, `m_stepper`, `m_slider`,
+  `m_message`, `m_value_mark`;
+- screen layout: `screen`, `screen_layer`, `foot_bar`, `scroll_column`, `spacer`, `page_inset`, `sheet_groups`;
+- organisms: `button`, `icon_button`, `navbar`, `tabbar`, `chips`, `list`, `menu`, `sheet`, `composer`, `search`,
+  `toggle`, `toast`, `empty`;
+- the example pages: `pages`.
+
+Rendering needs the Metal host (macOS).
+
+## Films
+
+`packages/mobile_films` plays a gesture script (finger down, move, up, flick, system Back) on a phone frame by frame,
+as an on-demand host draws it, and records it offscreen at 3x (390 x 844 points), 120fps, into an H.264 mp4 with a
+`.json` beside it (frames, gesture events per frame, which frames changed):
+
+```sh
+$PIONC build packages/mobile_films
+MOBILE_FILMS_OUT=films_out MOBILE_FILMS_ONLY=sheet MOBILE_FILMS_LOOKS=all ./mobile_films-*
+```
+
+`MOBILE_FILMS_LOOKS` is `light` (default), `dark`, `light-android`, `dark-android`, comma separated, or `all`; each
+look is written as `<film>-<look>.mp4`. `MOBILE_FILMS_ONLY` takes one name (the list in
+`packages/mobile_films/src/main.pion`): `button`, `sheet`, `segmented`, `chips`, `tabbar`, `press_button`,
+`press_icon`, `press_toggle`, `press_list`, `menu`, `dialog`, `toast`, `press2_tabbar`, `press2_search`,
+`press2_composer`, `press2_loading`, `pages`, `mfocus_search`, `mfocus_textfield`, `mfocus_composer`, `nav`,
+`nav_swipe`, `nav_back`, `back_chain`, `mlist_reorder`, `mlist_slider`, `mlist_stepper`, `mlist_checkbox`, and the
+example pages' gestures `mpage_edge`, `mpage_sheet`, `mpage_reorder`, `mpage_segmented`, `mpage_pull`, `mpage_hold`,
+`mpage_push`, `mpage_toast`. A new film is a `films_<name>.pion` calling `film_looks(dir, name, body, script)`,
+registered in `main.pion`. Recording needs the Metal host (macOS).
+
+## Performance
+
+`packages/mobile_bench` opens each scenario (a component at rest and in its interactions, each example page) in a Tester
+with the machine's text, walks 120 Hz display frames as an on-demand host does, and writes every frame drawn (nodes laid
+out, instances, build / layout / paint time on the render thread's CPU clock, share of the screen drawn again, offscreen
+GPU time) and the caches' counts as JSON:
+
+```sh
+$PIONC build packages/mobile_bench
+MOBILE_BENCH_OUT=bench.json MOBILE_BENCH_ONLY=sheet ./mobile_bench-*   # leave MOBILE_BENCH_ONLY unset for all
+python3 packages/mobile_bench/report.py bench.json --compare baseline.json > report.md
+```
+
+`MOBILE_BENCH_LIST=1` lists the scenarios; the head of `packages/mobile_bench/src/main.pion` lists every setting:
+
+- `MOBILE_BENCH_ONLY=a,b`: the scenarios whose name holds one of the parts; with `MOBILE_BENCH_EXACT=1` each part is a
+  whole name (`reorder` alone, not `reorder_edge` too).
+- `MOBILE_BENCH_ANDROID=1`, `MOBILE_BENCH_DARK=1`: Android's system, the dark look.
+- `MOBILE_BENCH_RUNS=n`: each scenario run `n` times (default 5).
+- `MOBILE_BENCH_CLOCK=wall`: time by the wall clock instead of the render thread's CPU clock.
+- `MOBILE_BENCH_TEXT=fake`: the Tester's made-up text metrics (what a unit test sees) instead of the machine's.
+- `MOBILE_BENCH_AHEAD=0`: every glyph rasterised in paint, as the Tester's own host does, instead of ahead of the
+  frame off the render thread as the native host (and a phone) does.
+- `MOBILE_BENCH_GPU=0`: no offscreen GPU time per frame.
+
+The frames are the Tester's simulated 120 Hz clock, not a display's: a scenario's length over 8.33ms is how many
+periods it spans, waits at rest included, not how many frames a screen showed. The JSON's head says what was measured:
+`glyphs_ahead` is whether glyphs were in fact drawn ahead (what the host said once the text was in place; `false` with
+the fake text or `MOBILE_BENCH_AHEAD=0`), `glyphs_ahead_asked` what the settings asked for. Scenarios that measure a
+page scrolling check that it did; when a check fails, the JSON is still written, the failure is printed as
+`CHECK FAILED`, and the program exits with code 3: that scenario's numbers measure nothing and must not be compared.
+`--compare` is optional; without it the report shows this run alone.
+
+`MOBILE_BENCH_FRAMES=all` adds, per phase, every run's frames (`runs_frames`: one row of numbers a frame, its columns
+named once in the head's `frame_cols`), counts (`runs_counts`) and length (`runs_ms`), and every run's fingers and keys
+(`touches_runs`); left unset, the JSON keeps the first run's frames alone and the first run's fingers. A comparison
+of two builds sums its totals (CPU, wakes, area drawn again, nodes laid out) from these raw frames, one value a
+process, never a median times a count:
+
+```sh
+$PIONC build packages/mobile_bench
+# one scenario a process, every run's raw frames; repeat per build and round, alternating the two builds
+MOBILE_BENCH_ONLY=page_detail MOBILE_BENCH_EXACT=1 MOBILE_BENCH_RUNS=5 MOBILE_BENCH_FRAMES=all \
+  MOBILE_BENCH_OUT=r00_page_detail.json ./mobile_bench-* < /dev/null
+MOBILE_BENCH_LIST=1 ./mobile_bench-*        # every scenario, the self-tests left out
+MOBILE_BENCH_ONLY=selftest_missing_marker ./mobile_bench-*; echo $?   # the self-test: must print CHECK FAILED and exit 3
+```
+
+- `MOBILE_BENCH_FRAMES=all`: every run's frames, counts and fingers, as above (default: the light output).
+- `MOBILE_BENCH_WORDS=1`: the words the screen reader is told as each scenario opens, with their y, on the log (to choose
+  a scroll check's marker).
+- Scenarios named `selftest_…` are made to fail their checks: they are not listed by `MOBILE_BENCH_LIST=1` and do not
+  run unless named whole in `MOBILE_BENCH_ONLY`.
+
+A scenario's own height is in its JSON (`h`; `page_settings_scroll` is 560pt), the offscreen GPU's target in
+`gpu_target` (393×852 always); the head's `h_default` is the phone the others open at.
 
 ## License
 

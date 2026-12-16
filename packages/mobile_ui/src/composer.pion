@@ -3,7 +3,6 @@
 ///| voice disc while it is empty, or the send disc once there is something to send. Files waiting to go stand over the
 ///| words as `72pt` thumbnails, scrolling across. Its height and corners follow the snap spring, never a jump.
 
-import "headless"
 import "motion"
 import "mobile_tokens"
 import "signals"
@@ -55,14 +54,11 @@ let composer_thumb_in : Double = 12.0
 ///|
 let composer_thumb_under : Double = 8.0
 
-///| The remove badge: its disc, how far in it stands from its thumbnail's top-right corner, its ground and its cross.
+///| The remove badge: its disc (`on_media_fill`), how far in it stands from its thumbnail's top-right corner, its cross.
 let composer_badge : Double = 20.0
 
 ///|
 let composer_badge_in : Double = 4.0
-
-///|
-let composer_badge_ground : Int64 = 0x000000B3L
 
 ///|
 let composer_badge_glyph : Double = 12.0
@@ -84,9 +80,15 @@ fn composer_thumbs_h() -> Double {
   composer_thumb_in + composer_thumb + composer_thumb_under
 }
 
-///| The line the words are laid on (Dynamic Type grows it with them).
+///| The size and line the words' field is told (`field_type_size` / `field_type_line`: drawn at Body's times the size of
+///| words, once); what the field measures and lays out comes back in drawn points.
+fn composer_size() -> Double {
+  field_type_size(mobile_tokens::TextStyle::Body)
+}
+
+///|
 fn composer_line() -> Double {
-  mobile_tokens::TextStyle::Body.line() * mobile_tokens::type_scale()
+  field_type_line(mobile_tokens::TextStyle::Body)
 }
 
 ///| The corner of a card `h` tall: `24` (a capsule) on one line, `28` from two lines on, in proportion between, so the
@@ -106,14 +108,15 @@ fn composer_follow(v : view::View, read : () -> Double) -> motion::NodeWay {
       if signals::untracked(ui::reduced_motion) {
         way.put(to)
       } else {
-        way.go(v, to, mobile_tokens::m_snap)
+        // (a height in points: a point a unit)
+        mobile_tokens::go_way(way, v, to, mobile_tokens::m_snap, reach=1.0, tint=0.0)
       }
     }
   }, at_start=false)
   way
 }
 
-///| A disc button that swaps with another in one slot: drawn scaled from `0.6` and faded in as `shown` goes to `1`
+///| A disc button that swaps with another in one slot: drawn scaled from `pop_from_scale` and faded in as `shown` goes to `1`
 ///| (the choose spring), made only while it shows or goes so a hidden one is never a target.
 fn composer_swap(slot : view::View, way : motion::NodeWay, on : Bool, body : (view::View) -> Unit) -> Unit {
   let k = fn(v : view::View) -> Double { if on { way.shown(v) } else { 1.0 - way.shown(v) } }
@@ -122,7 +125,7 @@ fn composer_swap(slot : view::View, way : motion::NodeWay, on : Bool, body : (vi
     .over(view::Live::Is(true))
     .center()
     .group_alpha(view::Live::By(fn() { k(x) }))
-    .scale(view::Live::By(fn() { 0.6 + 0.4 * k(x) }), about=view::Pivot::At(0.5, 0.5))
+    .scale(view::Live::By(fn() { mobile_tokens::pop_from_scale + (1.0 - mobile_tokens::pop_from_scale) * k(x) }), about=view::Pivot::At(0.5, 0.5))
     body(x)
   }, at_once=true)
 }
@@ -139,45 +142,99 @@ fn composer_wave(parent : view::View) -> Unit {
     .points(view::Live::Is(false))
     for h in composer_wave_heights {
       let _ = w.box(fn(bar : view::View) -> Unit {
-        let _ = bar
-        .fixed(composer_wave_bar, h)
-        .radius(view::Live::Is(composer_wave_bar / 2.0))
-        .ground(view::Live::By(fn() { mobile_tokens::theme(bar).on_accent }))
+        let _ = surface(bar.fixed(composer_wave_bar, h), SurfaceKind::Pill, radius=SurfaceRadius::R(composer_wave_bar / 2.0), fill_by=fn() {
+          mobile_tokens::theme(bar).on_accent
+        })
       })
     }
   })
 }
 
-///| One thumbnail, its remove badge at its top-right (a `20pt` disc a finger reaches `44pt` round).
-fn composer_thumbnail(row : view::View, a : signals::Signal[Attachment], on_remove : Option[(String) -> Unit]) -> Unit {
+///| How far one thumbnail stands from the next: its width and the gap.
+fn composer_pitch() -> Double {
+  composer_thumb + composer_thumb_gap
+}
+
+///| How far a unit of a thumbnail's pop (`m_field_pops`) moves its farthest edge (`1 - pop_from_scale` of half its
+///| side) and turns a channel: its `fill`, its badge laid on it and the badge's cross, faded in over the card `under`.
+fn composer_thumb_lands(th : mobile_tokens::Theme, under : Int64, fill : Int64) -> (Double, Double) {
+  let reach = (1.0 - mobile_tokens::pop_from_scale) * composer_thumb / 2.0
+  (reach, mobile_tokens::fade_tint_of(under, [fill, mobile_tokens::over(fill, mobile_tokens::on_media_fill), th.on_accent]))
+}
+
+///| One thumbnail, its remove badge at its top-right (a `20pt` disc a finger reaches `44pt` round). `fresh`: it came
+///| after the composer was made, so it comes in faded and scaled on `m_choose` (`m_field_pops`; faded alone with motion
+///| reduced). As the ones before it come or go its place (`at`, its index) changes in one layout and it is drawn on its
+///| way there from where it stood, on the move spring from where it is drawn (there at once with motion reduced).
+fn composer_thumbnail(
+  row : view::View,
+  a : signals::Signal[Attachment],
+  on_remove : Option[(String) -> Unit],
+  at~ : () -> Int,
+  fresh~ : Bool,
+) -> Unit {
   let _ = row.box(fn(t : view::View) -> Unit {
+    let _ = surface(t, SurfaceKind::Well, radius=SurfaceRadius::R(mobile_tokens::r_m), fill_by=fn() { a.get().tint })
     let _ = t
     .fixed(composer_thumb, composer_thumb)
-    .radius(view::Live::Is(mobile_tokens::r_m))
-    .ground(view::Live::By(fn() { a.get().tint }))
     .says(view::Live::By(fn() { Some(view::said(view::Role::Image, label=a.get().label)) }))
+    // (in: faded and scaled, drawn only)
+    let come = motion::NodeWay::new(if fresh { 0.0 } else { 1.0 })
+    if fresh {
+      let (reach, tint) = signals::untracked(fn() {
+        composer_thumb_lands(mobile_tokens::theme(row), surface_fill_here(row), a.get().tint)
+      })
+      mobile_tokens::go_way(come, t, 1.0, mobile_tokens::m_choose, reach~, tint~, reduced_fade_ms=motion::reduced_fade)
+    }
+    m_field_pops(t, come, come)
+    // (across: laid where it now stands, drawn from where it stood)
+    let slide = motion::NodeWay::new(0.0)
+    let was = signals::ref_new(signals::untracked(at))
+    t.reacts(at, fn(now : Int) -> Unit {
+      if now >= 0 && now != was.v {
+        let from = (was.v - now).to_double() * composer_pitch()
+        was.v = now
+        if signals::untracked(ui::reduced_motion) {
+          slide.put(0.0)
+        } else {
+          let at_ = t.cause_at()
+          mobile_tokens::put_way_at(slide, t, slide.value_at(at_) + from, 0.0, mobile_tokens::m_move, at_, reach=1.0, tint=0.0)
+        }
+      }
+    }, at_start=false)
+    let _ = mobile_tokens::moved_by_way(t, slide, fn(_w : Double, _h : Double, tm : Double) -> (Double, Double) { (slide.value_at(tm), 0.0) })
     match on_remove {
       Some(remove) => {
         let reach = hit_of(t)
         // (the reach centred on the badge, the badge `4pt` in from the corner)
-        let at = composer_badge_in + composer_badge / 2.0 - reach / 2.0
-        let _ = headless::button(t, fn() { "Remove " + a.get().label }, fn(_b : view::View) -> Unit { remove(a.get().id) }, fn(b : view::View, _btn : headless::Button) -> Unit {
-          mobile_tokens::press_feel(b)
-          let _ = b.over(view::Live::Is(true), edges=(None, Some(at), Some(at), None)).fixed(reach, reach).center()
+        let inset = composer_badge_in + composer_badge / 2.0 - reach / 2.0
+        let b = Pressable(t, label=fn() { "Remove " + a.get().label }, on_press=fn() { remove(a.get().id) }, children=fn(b : view::View) -> Unit {
+          let _ = b.center()
           let _ = b.box(fn(disc : view::View) -> Unit {
-            let _ = disc
-            .fixed(composer_badge, composer_badge)
-            .radius(view::Live::Is(composer_badge / 2.0))
-            .center()
-            .points(view::Live::Is(false))
-            .ground(view::Live::Is(composer_badge_ground))
+            let _ = disc.fixed(composer_badge, composer_badge).center().points(view::Live::Is(false))
+            let _ = surface(disc, SurfaceKind::Pill, radius=SurfaceRadius::R(composer_badge / 2.0), fill_by=fn() { mobile_tokens::on_media_fill })
             let _ = Glyph(disc, name="close", size=composer_badge_glyph, ink=Ink::OnAccent, weight=.Semibold)
           })
         })
+        let _ = b.over(view::Live::Is(true), edges=(None, Some(inset), Some(inset), None)).fixed(reach, reach)
       }
       None => ()
     }
   })
+}
+
+///| A thumbnail let go (`index` where it stood): drawn where it stood over the row, fading and shrinking out as `way`
+///| goes to `0` (`m_field_pops`), its badge and its press gone with it, made only while it goes.
+fn composer_gone_thumb(layer : view::View, a : Attachment, index : Int, way : motion::NodeWay) -> Unit {
+  layer.show(fn() { way.goes(layer) }, fn(t : view::View) -> Unit {
+    let _ = surface(t, SurfaceKind::Well, radius=SurfaceRadius::R(mobile_tokens::r_m), fill_by=fn() { a.tint })
+    let x = composer_thumb_in + index.to_double() * composer_pitch()
+    let _ = t
+    .over(view::Live::Is(true), edges=(Some(x), Some(composer_thumb_in), None, None))
+    .fixed(composer_thumb, composer_thumb)
+    .points(view::Live::Is(false))
+    m_field_pops(t, way, way)
+  }, at_once=true)
 }
 
 ///| A composer writing into `field`, floating `16pt` in from its screen's sides and standing on the screen's foot
@@ -205,7 +262,12 @@ pub fn Composer(
         field.set("")
       }
     }
-    let send_way = mobile_tokens::way_on(c, can_send)
+    // (the mic fades out and the send disc fades and grows in over the card, or back: a unit turns the accent disc, its
+    // white arrow and the mic's ink in over the card, and moves the disc's edge `1 - pop_from_scale` of its half)
+    let send_way = mobile_tokens::way_on(c, can_send, reach=(1.0 - mobile_tokens::pop_from_scale) * mobile_tokens::send_d / 2.0, tint_by=fn() {
+      let th = mobile_tokens::theme(c)
+      mobile_tokens::fade_tint_of(surface_fill_here(c), [th.accent, th.on_accent, th.ink])
+    })
     // (how wide the words are laid: the card less its buttons, the mic's room only while it shows)
     let words_w = fn() {
       let card = c.window_w() - 2.0 * mobile_tokens::chrome_x
@@ -213,10 +275,18 @@ pub fn Composer(
       let w = card - 2.0 * composer_pad - 2.0 * composer_slot - 2.0 * composer_words_x - mic
       if w > 1.0 { w } else { 1.0 }
     }
+    // (how tall the words are: the window they show through is laid out at once as tall as they come to, one layout a
+    // line, and the card drawn on the way there (`words_drawn`))
     let words_h = composer_follow(c, fn() {
-      let line = composer_line()
-      field.size_at(Some(words_w()), font_size=mobile_tokens::TextStyle::Body.size(), line=line, min_lines=1, max_lines=composer_most_lines).1
+      field.size_at(Some(words_w()), font_size=composer_size(), line=composer_line(), min_lines=1, max_lines=composer_most_lines).1
     })
+    // (at a moment `t` of a card growing, how far its words' way still has to go: the window and what stands over it
+    // drawn that far down, cut at the card's foot, so a new line opens from there rather than jumps; none as it
+    // shrinks, what it held already gone)
+    let words_short_at = fn(t : Double) -> Double {
+      let d = signals::untracked(fn() { words_h.target() - words_h.value_at(t) })
+      if d > 0.0 { d } else { 0.0 }
+    }
     let thumbs_h = composer_follow(c, fn() { if attachments().length() > 0 { composer_thumbs_h() } else { 0.0 } })
     // (the card's height as both ways stand: what its corner follows)
     let card_h = fn(v : view::View) -> Double {
@@ -230,30 +300,91 @@ pub fn Composer(
       let kb = c.keyboard_inset()
       (0.0, 0.0, 0.0, if kb > 0.0 { composer_over_keyboard } else { mobile_tokens::foot_of(c) })
     }))
-    .radius(view::Live::By(fn() { composer_radius(card_h(c)) }))
     .clips(view::Live::Is(true))
     said_group(c, placeholder)
-    let _ = floating_look(c)
-    // (the attachments: their room opens on the snap spring, the last ones kept in it as it closes)
-    let last : signals::Ref[Array[Attachment]] = signals::ref_new([])
+    // (its corner on the card's way; its ground, shadow and all, and so the cut of what it holds, drawn as tall as the
+    // words' way has it, its foot where it is laid: a line opened or taken back drawn every frame and laid out once)
+    let _ = surface(c, SurfaceKind::Floating, radius_by=fn() { composer_radius(card_h(c)) }, drawn_by=fn() {
+      let more = words_h.shown(c) - words_h.target()
+      if more != 0.0 {
+        view::GroundShape::{ ..view::ground_as_laid, dy: -more, dh: more }
+      } else {
+        view::ground_as_laid
+      }
+    })
+    // (the attachments: their room opens and closes on the snap spring; each comes in popped, the ones after it moved
+    // along drawn; one let go fades out where it stood, drawn over the row, as those after it close in on it)
+    let built = signals::ref_new(false)
+    let gone : signals::Signal[Array[(Attachment, Int)]] = signals::signal([])
+    let gone_ways : signals::Ref[Array[(String, motion::NodeWay)]] = signals::ref_new([])
+    let had : signals::Ref[Array[Attachment]] = signals::ref_new(signals::untracked(attachments))
+    c.reacts(attachments, fn(now : Array[Attachment]) -> Unit {
+      let ids : Array[String] = []
+      for a in now {
+        ids.push(a.id)
+      }
+      let kept : Array[(Attachment, Int)] = []
+      let kept_ways : Array[(String, motion::NodeWay)] = []
+      // (the ones still going and not back)
+      for g in signals::untracked(fn() { gone.get() }) {
+        for w in gone_ways.v {
+          if w.0 == g.0.id && w.1.end_count() == 0 && !ids.contains(g.0.id) {
+            kept.push(g)
+            kept_ways.push(w)
+          }
+        }
+      }
+      // (the ones let go now)
+      for i = 0; i < had.v.length(); i = i + 1 {
+        let a = had.v[i]
+        if !ids.contains(a.id) {
+          let way = motion::NodeWay::new(1.0)
+          let (reach, tint) = signals::untracked(fn() { composer_thumb_lands(mobile_tokens::theme(c), surface_fill_here(c), a.tint) })
+          mobile_tokens::go_way(way, c, 0.0, mobile_tokens::m_choose, reach~, tint~, reduced_fade_ms=motion::reduced_fade)
+          kept.push((a, i))
+          kept_ways.push((a.id, way))
+        }
+      }
+      had.v = now
+      gone_ways.v = kept_ways
+      gone.set(kept)
+    }, at_start=false)
     c.show(fn() { attachments().length() > 0 || thumbs_h.goes(c) }, fn(room : view::View) -> Unit {
       let _ = room
       .height(view::Live::By(fn() { Some(thumbs_h.shown(room)) }))
       .shrink(view::Live::Is(0.0))
       .clips(view::Live::Is(true))
+      let _ = mobile_tokens::moved_by_way(room, words_h, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (0.0, words_short_at(t)) })
       let vp = ui::scroll_row(room, fill=false, bar=false, fn(row : view::View) -> Unit {
         let _ = row
         .row(view::Live::Is(true))
         .padding(view::Live::Is((composer_thumb_in, composer_thumb_in, composer_thumb_in, composer_thumb_under)))
         .gap(view::Live::Is(composer_thumb_gap))
-        row.each(fn() {
-          let now = attachments()
-          if now.length() > 0 {
-            last.v = now
+        // (the ones let go, under the ones staying)
+        let _ = row.box(fn(layer : view::View) -> Unit {
+          let _ = layer.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).points(view::Live::Is(false))
+          layer.each(fn() { gone.get() }, fn(g : (Attachment, Int)) { g.0.id }, fn(cell : view::View, g : signals::Signal[(Attachment, Int)]) -> Unit {
+            let (a, i) = signals::untracked(fn() { g.get() })
+            for w in gone_ways.v {
+              if w.0 == a.id {
+                composer_gone_thumb(cell, a, i, w.1)
+              }
+            }
+          }, at_once=true)
+        })
+        row.each(attachments, fn(a : Attachment) { a.id }, fn(cell : view::View, a : signals::Signal[Attachment]) -> Unit {
+          let at = fn() {
+            let id = a.get().id
+            let all = attachments()
+            let mut i = -1
+            for k = 0; k < all.length(); k = k + 1 {
+              if all[k].id == id {
+                i = k
+              }
+            }
+            i
           }
-          last.v
-        }, fn(a : Attachment) { a.id }, fn(cell : view::View, a : signals::Signal[Attachment]) -> Unit {
-          composer_thumbnail(cell, a, on_remove)
+          composer_thumbnail(cell, a, on_remove, at~, fresh=built.v)
         }, at_once=true)
       })
       let _ = vp.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
@@ -270,19 +401,24 @@ pub fn Composer(
         let _ = s.fixed(composer_slot, composer_slot).center()
         let _ = IconButton(s, icon="plus", label="Add", on_press=on_add, kind=IconButtonKind::Plain)
       })
-      // (the words: shown through a window as tall as the way has it, so a new line opens rather than jumps)
+      // (the words: shown through a window laid as tall as they come to, drawn down and cut on the card's way there)
       let _ = r.box(fn(w : view::View) -> Unit {
         let pad_y = (composer_slot - mobile_tokens::TextStyle::Body.line()) / 2.0
         let _ = gives_way(w)
-        .height(view::Live::By(fn() { Some(words_h.shown(w)) }))
+        .height(view::Live::By(fn() { Some(words_h.target()) }))
         .margin(view::Live::Is((composer_words_x, pad_y, composer_words_x, pad_y)))
         .clips(view::Live::Is(true))
-        let body = mobile_tokens::TextStyle::Body
+        let _ = mobile_tokens::moved_by_way(w, words_h, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (0.0, words_short_at(t)) })
+        // (and cut where it is laid, not past it into the card's foot: drawn only, as far short of its foot as it is moved)
+        let _ = w.clips_past(view::Live::By(fn() {
+          let d = words_h.target() - words_h.shown(w)
+          if d > 0.0 { -d } else { 0.0 }
+        }))
         let f = ui::field(
           w,
           field,
           placeholder=placeholder,
-          font_size=body.size(),
+          size_by=composer_size,
           line_by=composer_line,
           max_lines=composer_most_lines,
           enter_sends=false,
@@ -294,15 +430,19 @@ pub fn Composer(
         )
         let _ = f.fills_across(view::Live::Is(true))
       })
-      // (the mic's room closes as the send disc comes, the words taking it)
+      // (the mic's room: given to the words at once as the send disc comes (laid out once, the words' width with it),
+      // and the mic fading out where it stood, laid over that room's end, so nothing is laid out frame by frame)
       let _ = r.box(fn(m : view::View) -> Unit {
         let _ = m
-        .width(view::Live::By(fn() { Some((1.0 - send_way.shown(m)) * (composer_slot + composer_mic_gap)) }))
+        .width(view::Live::By(fn() { Some(if send_way.target() > 0.0 { 0.0 } else { composer_slot + composer_mic_gap }) }))
         .height(view::Live::Is(Some(composer_slot)))
         .shrink(view::Live::Is(0.0))
-        .clips(view::Live::Is(true))
         m.show(fn() { send_way.target() == 0.0 || send_way.goes(m) }, fn(x : view::View) -> Unit {
-          let _ = x.fixed(composer_slot, composer_slot).center().group_alpha(view::Live::By(fn() { 1.0 - send_way.shown(x) }))
+          let _ = x
+          .over(view::Live::Is(true), edges=(None, Some(0.0), Some(composer_mic_gap), None))
+          .fixed(composer_slot, composer_slot)
+          .center()
+          .group_alpha(view::Live::By(fn() { 1.0 - send_way.shown(x) }))
           let _ = IconButton(x, icon="mic", label="Dictate", on_press=fn() { field.focus() }, kind=IconButtonKind::Plain)
         }, at_once=true)
       })
@@ -324,5 +464,6 @@ pub fn Composer(
         })
       })
     })
+    built.v = true
   })
 }

@@ -340,3 +340,144 @@ test "toast: its action runs and the toast goes" {
   debug_assert(!host.is_up(), "and the toast goes")
   t.dispose()
 }
+
+test "toast: one said while another is up drops in over it as the one before fades out where it stood, then rests" {
+  let host = ToastHost::new()
+  let t = toast_phone(host)
+  t.set_frame_period(1000.0 / 60.0)
+  host.show(ToastKind::Success, "Saved to Library")
+  let _ = t.frames(40, ms=16.0)
+  let was = toast_test_words_of(t, "Saved to Library")
+  host.show(ToastKind::Note, "Moved to Archive", detail="Find it under Archived chats")
+  let mut a = 1.0
+  let mut y = -1000.0
+  let mut seen_both = false
+  let mut frames = 0
+  for _i = 0; _i < 60; _i = _i + 1 {
+    if !t.frame_as_host() {
+      continue
+    }
+    frames = frames + 1
+    for d in t.drawn() {
+      if d.words == "Saved to Library" {
+        debug_assert(toast_test_near(d.y, was.y) && toast_test_near(d.x, was.x), "the one before stays where it stood: \{d.x}, \{d.y}")
+        debug_assert(d.alpha <= a + 0.001, "and only fades: \{a} then \{d.alpha}")
+        a = d.alpha
+      }
+    }
+    let now = toast_test_capsule(t).1
+    debug_assert(now >= y - 0.01, "the new one only falls: \{y} then \{now}")
+    y = now
+    seen_both = seen_both || (shows_words(t, "Saved to Library") && now > -40.0)
+  }
+  debug_assert(seen_both, "it drops in over the one fading")
+  debug_assert(toast_test_near(y, 57.0) && !shows_words(t, "Saved to Library"), "the new one stands, the one before is gone")
+  debug_assert(frames >= 15 && frames <= 45, "one drop: \{frames} frames")
+  debug_assert(t.all(view::Role::Status).length() == 1, "one toast said")
+  // (the first's clock, called off as the second was said, still wakes the host once at its moment: the framework
+  // keeps a called-off moment on its timeline; nothing is drawn anew for it)
+  mobile_audit::assert_idle_quiet(t, most=1, label="replaced")
+  t.dispose()
+}
+
+test "toast: dropping in, replacing and going lay nothing out after the frame that makes them" {
+  let host = ToastHost::new()
+  let t = toast_phone(host)
+  let _ = t.frame(ms=16.0)
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { host.show(ToastKind::Success, "Saved") }, frames=60, label="toast in")
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { host.show(ToastKind::Failure, "Not sent", detail="Try again later") }, frames=60, label="toast replaced")
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { host.hide() }, frames=60, label="toast away")
+  debug_assert(t.all(view::Role::Status).length() == 0, "gone")
+  t.dispose()
+}
+
+///| How many nodes the window's tree has made so far.
+fn toast_test_made() -> Int {
+  match ui::view_tree() {
+    Some(tree) => tree.work_count(view::TreeCount::Made)
+    None => 0
+  }
+}
+
+///| `during` set going, then `frames` display frames walked as a host walks them: the nodes made, and those laid out
+///| anew (the window's tree's and the frame's own, the more of the two), over the frames drawn.
+fn toast_test_work(t : ui::Tester, during : () -> Unit, frames~ : Int = 60) -> (Int, Int) {
+  let made = toast_test_made()
+  during()
+  let mut laid = 0
+  for _i = 0; _i < frames; _i = _i + 1 {
+    if t.frame_as_host() {
+      let p = t.frame_perf()
+      laid = laid + (if p.tree_laid > p.laid { p.tree_laid } else { p.laid })
+    }
+  }
+  (toast_test_made() - made, laid)
+}
+
+test "toast: going, or done fading out under the one that replaced it, it leaves no node made in its place (perf, regression)" {
+  let host = ToastHost::new()
+  let t = toast_phone(host)
+  let _ = t.frame(ms=16.0)
+  let _ = toast_test_work(t, fn() { host.show(ToastKind::Success, "Saved") })
+  // (replaced: the one before is made anew to fade out over the frames that follow, and let go as it is done)
+  let (made_replaced, _) = toast_test_work(t, fn() { host.show(ToastKind::Failure, "Not sent") }, frames=1)
+  let (made_faded, _) = toast_test_work(t, fn() { () })
+  debug_assert(made_replaced > 0 && made_faded == 0, "the one replaced let go with nothing made: \{made_replaced} then \{made_faded}")
+  // (v0.1 made nothing and laid out 4 nodes as its toast went; a slot keyed by `0` with none up made one more and laid
+  // out 6)
+  let (made_gone, laid_gone) = toast_test_work(t, fn() { host.hide() })
+  debug_assert(t.all(view::Role::Status).length() == 0, "gone")
+  debug_assert(made_gone == 0 && laid_gone <= 5, "gone: \{made_gone} made, \{laid_gone} laid out")
+  mobile_audit::assert_idle_quiet(t, label="toast gone")
+  t.dispose()
+}
+
+test "toast: with motion reduced one replacing another takes its place at once and fades in where it stands" {
+  let host = ToastHost::new()
+  let t = toast_phone(host)
+  t.set_reduce_motion(true)
+  host.show(ToastKind::Note, "First")
+  let _ = t.frames(20, ms=16.0)
+  host.show(ToastKind::Note, "Second")
+  let _ = t.frame(ms=16.0)
+  debug_assert(toast_test_near(toast_test_capsule(t).1, 57.0) && !shows_words(t, "First"), "in place at once, the other gone")
+  let mut a = 0.0
+  let mut seen_part = false
+  for _i = 0; _i < 8; _i = _i + 1 {
+    let s = toast_test_words_of(t, "Second")
+    debug_assert(s.alpha >= a - 0.001, "fading in")
+    seen_part = seen_part || s.alpha < 0.99
+    a = s.alpha
+    let _ = t.frame(ms=16.0)
+  }
+  debug_assert(seen_part && a > 0.999, "faded in")
+  let _ = t.frames(10, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="reduced replaced")
+  t.dispose()
+}
+
+test "toast: its action sinks under the finger as a Pressable does, back unpassed; slid off it, nothing is done" {
+  for android in [false, true] {
+    let host = ToastHost::new()
+    let undone = signals::ref_new(0)
+    let t = toast_phone(host, android=android)
+    host.show(ToastKind::Success, "Deleted", ms=60000.0, action=("Undo", fn() { undone.v = undone.v + 1 }))
+    let _ = t.frames(60, ms=16.0)
+    let (x, y, w, h) = t.all(view::Role::Button, label="Undo")[0].rect
+    a_pressable_test_component(
+      t,
+      x=x + w / 2.0,
+      y=y + h / 2.0,
+      off=(200.0, 500.0),
+      probe=fn() { a_pressable_test_mid_w(t, x + w / 2.0, y + h / 2.0, w + 1.0) },
+      acted=fn() { undone.v },
+      lifts=false,
+      label="toast action",
+    )
+    debug_assert(host.is_up(), "slid off it: still up")
+    t.click(view::Role::Button, label="Undo")
+    let _ = t.frames(40, ms=16.0)
+    debug_assert(undone.v == 1 && !host.is_up(), "a tap on it runs it and the toast goes")
+    t.dispose()
+  }
+}

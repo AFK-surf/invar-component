@@ -185,7 +185,7 @@ test "dialog: a choice runs and closes it; the scrim and the system's Back cance
   t.dispose()
 }
 
-test "dialog: it rises and sinks on a host that draws only the frames asked for, then draws nothing; it turns back mid-way; reduced motion is there at once" {
+test "dialog: it rises and sinks on a host that draws only the frames asked for, then draws nothing; it turns back mid-way; reduced motion fades it in place" {
   let log : Array[String] = []
   let host = DialogHost::new()
   let t = dialog_test_phone(host)
@@ -222,8 +222,87 @@ test "dialog: it rises and sinks on a host that draws only the frames asked for,
   let _ = t2.frame(ms=16.0)
   dialog_test_ask(host2, log)
   let _ = t2.frames(2, ms=16.0)
-  debug_assert(dialog_test_near(dialog_test_words(t2, "Cancel").y + dialog_test_words(t2, "Cancel").h / 2.0, 852.0 - 34.0 - 28.5, tol=1.0), "at once with motion reduced")
+  let mut a = 0.0
+  let mut seen_part = false
+  for _i = 0; _i < 12; _i = _i + 1 {
+    let c = dialog_test_words(t2, "Cancel")
+    debug_assert(dialog_test_near(c.y + c.h / 2.0, 852.0 - 34.0 - 28.5, tol=1.0), "in place with motion reduced: \{c.y}")
+    debug_assert(c.alpha >= a - 0.001, "only fades in: \{a} then \{c.alpha}")
+    seen_part = seen_part || c.alpha < 0.99
+    a = c.alpha
+    let _ = t2.frame(ms=16.0)
+  }
+  debug_assert(seen_part && dialog_test_words(t2, "Cancel").alpha > 0.999, "faded in")
+  t2.back()
+  let mut frames = 0
+  while dialog_test_is_open(host2) && frames < 30 {
+    let _ = t2.frame(ms=16.0)
+    frames = frames + 1
+    for d in t2.drawn() {
+      if d.words == "Cancel" {
+        debug_assert(dialog_test_near(d.y + d.h / 2.0, 852.0 - 34.0 - 28.5, tol=1.0) && d.alpha <= a + 0.001, "fades out in place")
+        a = d.alpha
+      }
+    }
+  }
+  debug_assert(frames <= 12, "faded out and closed: \{frames} frames")
   t2.dispose()
+}
+
+test "dialog: one rise and one sink each way, never back; nothing laid out after the frame that makes it" {
+  let log : Array[String] = []
+  let host = DialogHost::new()
+  let t = dialog_test_phone(host)
+  t.set_frame_period(1000.0 / 60.0)
+  let _ = t.frame(ms=16.0)
+  let laid = mobile_audit::assert_motion_composited(t, during=fn() { dialog_test_ask(host, log) }, frames=60, label="dialog up")
+  debug_assert(laid.length() >= 15 && laid.length() <= 45, "rose over \{laid.length()} frames")
+  let down = mobile_audit::assert_motion_composited(t, during=fn() { t.touch(0, 200.0, 200.0); t.touch(2, 200.0, 200.0) }, frames=60, label="dialog down")
+  debug_assert(down.length() >= 15 && down.length() <= 45 && !dialog_test_is_open(host), "sank over \{down.length()} frames")
+  // (its Cancel only rises, then only sinks)
+  dialog_test_ask(host, log)
+  let mut y = 2000.0
+  let mut up_frames = 0
+  for _i = 0; _i < 60; _i = _i + 1 {
+    if t.frame_as_host() {
+      up_frames = up_frames + 1
+      for d in t.drawn() {
+        if d.words == "Cancel" {
+          debug_assert(d.y <= y + 0.01, "only rises: \{y} then \{d.y}")
+          y = d.y
+        }
+      }
+    }
+  }
+  t.back()
+  for _i = 0; _i < 60; _i = _i + 1 {
+    if t.frame_as_host() {
+      for d in t.drawn() {
+        if d.words == "Cancel" {
+          debug_assert(d.y >= y - 0.01, "only sinks: \{y} then \{d.y}")
+          y = d.y
+        }
+      }
+    }
+  }
+  debug_assert(!dialog_test_is_open(host), "closed by Back")
+  mobile_audit::assert_idle_quiet(t, label="dialog gone")
+  t.dispose()
+}
+
+test "dialog: its cards are made on the frame it is asked on and drawn from the next" {
+  let log : Array[String] = []
+  let host = DialogHost::new()
+  let t = dialog_test_phone(host)
+  let _ = t.frame(ms=16.0)
+  dialog_test_ask(host, log)
+  let _ = t.frame(ms=16.0)
+  debug_assert(t.all(view::Role::Button, label="Cancel").length() == 1, "made and laid out at once")
+  let first = dialog_test_words(t, "Cancel").alpha
+  let _ = t.frame(ms=16.0)
+  let second = dialog_test_words(t, "Cancel").alpha
+  debug_assert(first < 0.001 && second > 0.999, "drawn from the frame after: \{first} then \{second}")
+  t.dispose()
 }
 
 test "dialog: long Chinese and English choices and titles fit at 320, 390 and 430; Dynamic Type 1.3 keeps rows apart" {
@@ -263,5 +342,163 @@ test "dialog: long Chinese and English choices and titles fit at 320, 390 and 43
   debug_assert(b.y >= a.y + a.h && a.y >= m.y + m.h, "apart at 1.3")
   debug_assert(t.all(view::Role::Button, label="Delete")[0].rect.3 >= 57.0 - 0.01, "rows no shorter at 1.3")
   mobile_audit::assert_mobile_native(t, label="dialog type 1.3")
+  t.dispose()
+}
+
+test "dialog: its rows wash under the finger as a Pressable row does; slid off one, the wash goes back and nothing is done" {
+  for dark in [false, true] {
+    let log : Array[String] = []
+    let host = DialogHost::new()
+    let t = dialog_test_phone(host, dark=dark)
+    dialog_test_shown(host, t, log)
+    let most = ((if dark { mobile_tokens::Theme::dark() } else { mobile_tokens::Theme::light() }).press & 0xFFL).to_double()
+    for label in ["Delete", "Cancel"] {
+      menu_test_row_press(t, view::Role::Button, label, off=(200.0, 200.0), most~, acted=fn() { log.length() }, up=fn() { dialog_test_is_open(host) })
+    }
+    t.click(view::Role::Button, label="Delete")
+    let _ = t.frames(60, ms=16.0)
+    debug_assert(log == ["Delete"] && !dialog_test_is_open(host), "a tap on it runs it")
+    t.dispose()
+  }
+}
+
+///| An Android phone (`59pt` status bar, `34pt` home indicator) with a page that takes the system's Back and every
+///| press (`log` told `back` and `press`), and the confirmation of `host` over it.
+fn dialog_test_over_page(host : DialogHost, log : Array[String]) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Android)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = p.box(fn(page : view::View) -> Unit {
+        let _ = page
+        .over(view::Live::Is(true))
+        .says(view::Live::Is(Some(view::said(view::Role::Button, label="Page"))))
+        .on_press(fn() { log.push("press") })
+        .takes_back(fn() { log.push("back") })
+      })
+      let _ = ConfirmationDialog(p, host=host)
+    })
+  }, w=393.0, h=852.0, platform=2)
+}
+
+///| Where its Cancel's words are drawn (`2000` with none drawn).
+fn dialog_test_cancel_drawn(t : ui::Tester) -> Double {
+  for d in t.drawn() {
+    if d.words == "Cancel" {
+      return d.y
+    }
+  }
+  2000.0
+}
+
+test "dialog: from the moment it starts down (Back, the scrim, Cancel, a choice), Back and presses are the page's under it" {
+  let rest = 852.0 - 34.0 - 57.0
+  for way in ["Back", "scrim", "Cancel", "choice"] {
+    let log : Array[String] = []
+    let host = DialogHost::new()
+    let t = dialog_test_over_page(host, log)
+    dialog_test_shown(host, t, log)
+    debug_assert(t.takes_back() && dialog_test_near(dialog_test_cancel_drawn(t), rest + 18.5, tol=20.0), "\{way}: up")
+    match way {
+      "Back" => t.back()
+      "scrim" => t.tap(200.0, 200.0)
+      "Cancel" => t.click(view::Role::Button, label="Cancel")
+      _ => t.click(view::Role::Button, label="Delete")
+    }
+    let _ = t.frames(2, ms=16.0)
+    let mid = dialog_test_cancel_drawn(t)
+    debug_assert(dialog_test_is_open(host) && mid > rest + 30.0 && mid < 852.0, "\{way}: on its way down, still drawn: \{mid}")
+    // (a second Back and a press, mid-way: the page's)
+    t.back()
+    t.tap(200.0, 200.0)
+    let chosen : Array[String] = if way == "choice" { ["Delete", "back", "press"] } else { ["back", "press"] }
+    debug_assert(log == chosen, "\{way}: the page took them: \{log.join(", ")}")
+    // (its way down not cut by them)
+    let mut y = dialog_test_cancel_drawn(t)
+    debug_assert(dialog_test_is_open(host) && y >= mid, "\{way}: still going down: \{mid} then \{y}")
+    for _i = 0; _i < 60; _i = _i + 1 {
+      let _ = t.frame(ms=16.0)
+      let now = dialog_test_cancel_drawn(t)
+      debug_assert(now >= y - 0.01, "\{way}: only down: \{y} then \{now}")
+      y = now
+    }
+    debug_assert(!dialog_test_is_open(host) && log == chosen, "\{way}: closed, nothing more told: \{log.join(", ")}")
+    mobile_audit::assert_idle_quiet(t, label="dialog closed by \{way}, at rest")
+    t.dispose()
+  }
+  // (nothing under it: the host told at once that the app takes Back no more, while it is still drawn)
+  let host = DialogHost::new()
+  let t = dialog_test_phone(host, android=true)
+  dialog_test_shown(host, t, [])
+  debug_assert(t.takes_back(), "up: the app takes Back")
+  t.back()
+  debug_assert(!t.takes_back() && dialog_test_is_open(host) && dialog_test_cancel_drawn(t) < 852.0, "on its way down: Back the system's")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!t.takes_back() && !dialog_test_is_open(host), "closed")
+  t.dispose()
+}
+
+test "dialog: asked again on its way down, it turns back up from where it is drawn with what it is asked now, Back its own again" {
+  let log : Array[String] = []
+  let host = DialogHost::new()
+  let t = dialog_test_over_page(host, log)
+  dialog_test_shown(host, t, log)
+  t.back()
+  let _ = t.frames(2, ms=16.0)
+  let mut was = dialog_test_cancel_drawn(t)
+  debug_assert(was > 852.0 - 34.0 - 57.0 + 30.0 && was < 852.0 - 34.0, "mid-way down: \{was}")
+  dialog_test_ask(host, log, title="Another?", labels=["Other"])
+  debug_assert(t.takes_back(), "asked again: Back its own at once")
+  for _i = 0; _i < 40; _i = _i + 1 {
+    let _ = t.frame(ms=16.0)
+    let y = dialog_test_cancel_drawn(t)
+    debug_assert((y - was).abs() < 40.0, "no jump: \{was} to \{y}")
+    was = y
+  }
+  debug_assert(dialog_test_near(dialog_test_cancel_top(t), 852.0 - 34.0 - 57.0), "back up: \{dialog_test_cancel_top(t)}")
+  debug_assert(t.all(view::Role::Button, label="Other").length() == 1 && t.all(view::Role::Button, label="Delete").length() == 0, "what it is asked now")
+  mobile_audit::assert_idle_quiet(t, label="dialog asked again, at rest")
+  t.back()
+  debug_assert(log.length() == 0 && dialog_test_is_open(host), "Back closes it, not the page")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!dialog_test_is_open(host), "closed")
+  // (asked again on its way down by a press at once on the page under it: the press the page's, then up)
+  dialog_test_shown(host, t, log)
+  t.back()
+  t.tap(200.0, 200.0)
+  dialog_test_ask(host, log)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(log == ["press"] && dialog_test_is_open(host), "up again: \{log.join(", ")}")
+  t.click(view::Role::Button, label="Delete")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(log == ["press", "Delete"] && !dialog_test_is_open(host), "its choices its own")
+  mobile_audit::assert_idle_quiet(t, label="dialog closed again, at rest")
+  t.dispose()
+}
+
+test "dialog: let go of as it starts down, it is still moved by the compositor alone; two Backs at once close it and the page's" {
+  let log : Array[String] = []
+  let host = DialogHost::new()
+  let t = dialog_test_over_page(host, log)
+  t.set_frame_period(1000.0 / 60.0)
+  dialog_test_shown(host, t, log)
+  let down = mobile_audit::assert_motion_composited(t, during=fn() {
+    t.back()
+    t.back()
+  }, frames=60, label="dialog down by Back")
+  debug_assert(down.length() >= 15 && down.length() <= 45 && !dialog_test_is_open(host), "sank over \{down.length()} frames")
+  debug_assert(log == ["back"], "the second Back the page's: \{log.join(", ")}")
+  mobile_audit::assert_idle_quiet(t, label="dialog gone")
+  // (turned back up mid-way: nothing laid out but on the frame it is made anew)
+  dialog_test_shown(host, t, log)
+  let turned = mobile_audit::assert_motion_composited(t, during=fn() {
+    t.back()
+    let _ = t.frames(4, ms=16.0)
+    dialog_test_ask(host, log)
+  }, frames=60, label="dialog turned up")
+  debug_assert(turned.length() >= 10 && dialog_test_is_open(host), "rose again over \{turned.length()} frames")
+  mobile_audit::assert_idle_quiet(t, label="dialog up again")
   t.dispose()
 }

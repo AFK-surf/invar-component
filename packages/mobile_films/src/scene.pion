@@ -1,0 +1,239 @@
+///| One film: `body` in a phone (`mobile_shots::phone`, its status bar over it), a gesture script played on it frame by
+///| frame, recorded offscreen by the native renderer into an H.264 mp4 at `fps`, with a sidecar `.json` of its frames
+///| (when the finger moved, which frames drew something new) for post-processing (slow copies, frame strips).
+
+import "film"
+import "hostapi"
+import "mobile_shots"
+import "signals"
+import "ui"
+import "view"
+
+///| The films' sidecars (path, JSON), written by `main` once every film is done.
+let scene_sidecars : Array[(String, String)] = []
+
+///|
+pub fn scene_sidecars_taken() -> Array[(String, String)] {
+  scene_sidecars
+}
+
+///| The finger's mark: a ring `44pt` across (a fingertip's contact) with a faint fill, drawn over everything while the
+///| finger is down, taking no press; a ring, not a dot, so what it presses on stays readable in a strip.
+let scene_finger_size : Double = 44.0
+
+///| A dot over the whole of `root` where `finger` says (x, y, down).
+fn scene_finger(root : view::View, finger : signals::Signal[(Double, Double, Bool)], dark : Bool) -> Unit {
+  let _ = root.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).points(view::Live::Is(false))
+    let _ = layer.box(fn(dot : view::View) -> Unit {
+      let r = scene_finger_size / 2.0
+      let _ = dot
+      .width(view::Live::Is(Some(scene_finger_size)))
+      .height(view::Live::Is(Some(scene_finger_size)))
+      .radius(view::Live::Is(r))
+      .margin(view::Live::By(fn() {
+        let (x, y, _) = finger.get()
+        (x - r, y - r, 0.0, 0.0)
+      }))
+      .ground(view::Live::Is(if dark { 0xFFFFFF14L } else { 0x3C3C4314L }))
+      .edge(view::Live::Is((2.0, if dark { 0xFFFFFFA6L } else { 0x3C3C43A6L })))
+      .group_alpha(view::Live::By(fn() { if finger.get().2 { 1.0 } else { 0.0 } }))
+      .points(view::Live::Is(false))
+    })
+  })
+}
+
+///| JSON of a film's frames.
+fn scene_json(
+  name : String,
+  dark : Bool,
+  android : Bool,
+  w : Double,
+  h : Double,
+  scale : Double,
+  fps : Int,
+  frames : Int,
+  touches : Array[FilmTouch],
+  changed : Array[Int],
+  off_grid : Int,
+  script : String,
+) -> String {
+  let ts : Array[String] = []
+  for t in touches {
+    ts.push("{\"frame\":\{t.frame},\"kind\":\{t.kind},\"x\":\{t.x},\"y\":\{t.y}}")
+  }
+  let cs : Array[String] = []
+  for c in changed {
+    cs.push(c.to_string())
+  }
+  let first_touch = if touches.length() > 0 { touches[0].frame } else { -1 }
+  let last_touch = if touches.length() > 0 { touches[touches.length() - 1].frame } else { -1 }
+  let first_change = if changed.length() > 0 { changed[0] } else { -1 }
+  let last_change = if changed.length() > 0 { changed[changed.length() - 1] } else { -1 }
+  "{\"name\":\"\{name}\",\"dark\":\{dark},\"system\":\"\{if android { "android" } else { "ios" }}\"," +
+  "\"w\":\{w},\"h\":\{h},\"scale\":\{scale},\"fps\":\{fps},\"frames\":\{frames}," +
+  "\"first_touch\":\{first_touch},\"last_touch\":\{last_touch},\"first_change\":\{first_change},\"last_change\":\{last_change}," +
+  "\"off_grid\":\{off_grid},\"script\":\{hostapi::json_escape_string(script)},\"touches\":[\{ts.join(",")}],\"changed\":[\{cs.join(",")}]}\n"
+}
+
+///| Whether two frames' instances are the same (the first `n` numbers).
+fn scene_same(a : FixedArray[Float], b : FixedArray[Float], n : Int) -> Bool {
+  if a.length() < n || b.length() < n {
+    return false
+  }
+  for i = 0; i < n; i = i + 1 {
+    if a[i] != b[i] {
+      return false
+    }
+  }
+  true
+}
+
+///| A film of `body` played by `script` (`gesture.pion`), written to `dir/name.mp4` with `dir/name.json` beside it.
+///| `w × h` points at `scale` (`390 × 844` at `3×`: a `1170 × 2532` video), `fps` frames a second, light or `dark`, iOS
+///| or `android`. It runs till the script is done and nothing has moved for `tail` ms (at most `max` frames). `finger`:
+///| the finger's dot drawn over it. `transitions_only`: as `film::film`'s (what changes outside a `view::transition`
+///| jumps rather than moves; a component's own `NodeWay`s and springs move either way). Whether it was written.
+pub fn film_scene(
+  dir : String,
+  name : String,
+  body : (view::View) -> Unit,
+  script : String,
+  dark~ : Bool = false,
+  android~ : Bool = false,
+  w~ : Double = 390.0,
+  h~ : Double = 844.0,
+  scale~ : Double = 3.0,
+  fps~ : Int = 120,
+  tail~ : Double = 500.0,
+  max~ : Int = 900,
+  finger~ : Bool = true,
+  status~ : Bool = true,
+  transitions_only~ : Bool = true,
+) -> Bool {
+  let out = "\{dir}/\{name}.mp4"
+  let plan = match gesture_plan(script, fps) {
+    Ok(p) => p
+    Err(e) => {
+      film::say("films: \{name}: script: \{e}")
+      return false
+    }
+  }
+  if !film::is_supported() || !film::ensure_parent_dir(out) || !native_init(w, h, scale) {
+    film::say("films: \{name}: no offscreen renderer, or \{dir} cannot be made")
+    return false
+  }
+  let started = film::now_ms()
+  let spot : signals::Signal[(Double, Double, Bool)] = signals::signal((0.0, 0.0, false))
+  let tree = fn(root : view::View) -> Unit {
+    mobile_shots::phone(root, dark, android, body, status=status)
+    if finger {
+      scene_finger(root, spot, dark)
+    }
+  }
+  let stop = view::faults_stop.v
+  view::faults_stop.v = false
+  let t = native_tester(tree, w, h, scale, if android { 2 } else { 1 }, dark, transitions_only)
+  let period = 1000.0 / fps.to_double()
+  t.set_frame_period(period)
+  let t0 = t.time()
+  let opened = film::film_open(out, (w * scale).round().to_int(), (h * scale).round().to_int(), fps)
+  let changed : Array[Int] = []
+  let mut ok = opened
+  let mut last : FixedArray[Float] = FixedArray::make(0, 0.0f)
+  let mut last_n = -1
+  let mut off_grid = 0
+  let mut k = 0
+  let mut next = 0
+  let mut quiet = 0.0
+  while ok && k < max {
+    // (frame `k`'s events come half a frame before its vsync, at their own moment: the clock is taken there first, so
+    // what they set off (a release's spring) starts then, as on a host, not a whole frame early at the last vsync)
+    if k > 0 && next < plan.length() && plan[next].frame == k {
+      t.advance(period / 2.0)
+      while next < plan.length() && plan[next].frame == k {
+        let p = plan[next]
+        // (the system's Back as a host hands it on: at its moment, no frame drawn by it, unlike `Tester::back`)
+        if p.kind == gesture_back {
+          t.back_raw(2, 0.0, t.time())
+        } else {
+          t.touch(p.kind, p.x, p.y)
+          spot.set((p.x, p.y, p.kind != 2 && p.kind != 3))
+        }
+        next = next + 1
+      }
+    }
+    let drew = k == 0 || t.frame_as_host()
+    if ((t.time() - t0) / period - k.to_double()).abs() > 0.01 {
+      off_grid = off_grid + 1
+    }
+    let mut moved = false
+    if drew {
+      let (inst, n) = film::prepare_metal_instances(t.scene())
+      moved = n != last_n || !scene_same(inst, last, n * ui::inst_size)
+      if moved {
+        ok = native_draw_inst(inst, n, dark)
+        last = inst
+        last_n = n
+      }
+    }
+    if moved && k > 0 {
+      changed.push(k)
+    }
+    ok = ok && film::film_put_frame(k)
+    k = k + 1
+    if next >= plan.length() {
+      quiet = if moved { 0.0 } else { quiet + period }
+      if quiet >= tail {
+        break
+      }
+    }
+  }
+  let closed = opened && film::film_close(k)
+  let published = film::film_finish(ok && closed)
+  native_dispose(t)
+  view::faults_stop.v = stop
+  let done = ok && closed && published
+  let secs = ((film::now_ms() - started) / 100.0).round() / 10.0
+  film::say("films: \{out} \{if done { "ok" } else { "FAILED" }}: \{k} frames, \{changed.length()} moved, \{secs}s" + (if off_grid > 0 { ", \{off_grid} off the 60Hz grid" } else { "" }))
+  if done {
+    scene_sidecars.push(("\{dir}/\{name}.json", scene_json(name, dark, android, w, h, scale, fps, k, plan, changed, off_grid, script)))
+  }
+  done
+}
+
+///| The looks `MOBILE_FILMS_LOOKS` asks for (comma separated: `light`, `dark`, `light-android`, `dark-android`, or
+///| `all`; `light` when unset), as (dark, android, tag).
+fn scene_looks() -> Array[(Bool, Bool, String)] {
+  let all = [(false, false, "light"), (true, false, "dark"), (false, true, "light-android"), (true, true, "dark-android")]
+  let want = ui::env("MOBILE_FILMS_LOOKS")
+  if want == "all" {
+    return all
+  }
+  let asked = if want == "" { "light" } else { want }
+  let out : Array[(Bool, Bool, String)] = []
+  for look in all {
+    for part in asked.split(",") {
+      if part.to_string().trim(" ").to_string() == look.2 {
+        out.push(look)
+      }
+    }
+  }
+  out
+}
+
+///| `film_scene` in each look `MOBILE_FILMS_LOOKS` asks for (only Android's with `android_only`: a film of the system's
+///| Back), as `dir/name-<look>.mp4`. How many failed.
+pub fn film_looks(dir : String, name : String, body : (view::View) -> Unit, script : String, tail~ : Double = 500.0, android_only~ : Bool = false) -> Int {
+  let mut failed = 0
+  for look in scene_looks() {
+    let (dark, android, tag) = look
+    if android_only && !android {
+      continue
+    }
+    if !film_scene(dir, "\{name}-\{tag}", body, script, dark=dark, android=android, tail=tail) {
+      failed = failed + 1
+    }
+  }
+  failed
+}

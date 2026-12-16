@@ -5,13 +5,12 @@
 ///| optional trailing text action ("Undo"). It drops in on `m_toast`, follows a finger 1:1 upward (a rubber band
 ///| downward) and goes back up once pushed `16pt` or flicked; otherwise it springs home with the finger's speed. It
 ///| hides itself after `ms` (`2.4s`), the clock held while a finger holds it. Each toast said has a number of its own
-///| (its generation), so the clock of one said before never hides one said after it. At rest, up or gone, it asks no
-///| frame.
+///| (its generation), so the clock of one said before never hides one said after it. One said while another is up drops
+///| in over it from the top as the one before fades out where it stood. With motion reduced it fades in and out in
+///| place. At rest, up or gone, it asks no frame.
 
-import "headless"
 import "mobile_tokens"
 import "motion"
-import "paint"
 import "signals"
 import "ui"
 import "view"
@@ -35,6 +34,15 @@ pub struct ToastHost {
   ms : signals::Ref[Double]
   layer : signals::Ref[Option[view::View]]
   clock : signals::Ref[Option[() -> Unit]]
+  was : signals::Ref[Option[ToastSay]]
+}
+
+///| What one toast says: its kind, its words, its grey second line, its trailing action.
+struct ToastSay {
+  kind : ToastKind
+  text : String
+  detail : String
+  action : Option[(String, () -> Unit)]
 }
 
 ///|
@@ -49,7 +57,13 @@ pub fn ToastHost::new() -> ToastHost {
     ms: ui::ref_new(2400.0),
     layer: ui::ref_new(None),
     clock: ui::ref_new(None),
+    was: ui::ref_new(None),
   }
+}
+
+///| What the toast numbered last says.
+fn ToastHost::said(self : ToastHost) -> ToastSay {
+  ToastSay::{ kind: self.kind.v, text: self.text.v, detail: self.detail.v, action: self.action.v }
 }
 
 ///| The number of the toast said last, `0` before any.
@@ -73,6 +87,7 @@ pub fn ToastHost::show(
   detail~ : String = "",
   action? : (String, () -> Unit),
 ) -> Unit {
+  self.was.v = if self.up.untracked() { Some(self.said()) } else { None }
   self.kind.v = kind
   self.text.v = text
   self.detail.v = detail
@@ -144,9 +159,6 @@ let toast_pad_start : Double = 16.0
 let toast_pad_end : Double = 18.0
 
 ///|
-let toast_glyph : Double = 20.0
-
-///|
 let toast_gap : Double = 10.0
 
 ///| The room inside the action's target before and after its words.
@@ -164,94 +176,47 @@ let toast_dismiss_flick : Double = 0.5
 ///| How far below where it stands it drops from, past its own height: the shadow's reach out of sight.
 let toast_shadow_reach : Double = 32.0
 
-///| A dot of radius `r` round (`cx`, `cy`), as an outline.
-fn dot_outline(cx : Double, cy : Double, r : Double) -> Array[Double] {
-  let out : Array[Double] = []
-  let n = 24
-  for i = 0; i < n; i = i + 1 {
-    let a = 2.0 * 3.141592653589793 * i.to_double() / n.to_double()
-    out.push(cx + r * a.cos())
-    out.push(cy + r * a.sin())
-  }
-  out
-}
-
-///| The mark knocked out of a kind's disc, in a `20pt` square: a tick, an exclamation, an `i`.
-fn mark_shapes(kind : ToastKind) -> Array[paint::Shape] {
-  let ink = 0x000000FFL
-  let w = 2.0
+///| A kind's filled mark: a tick on the positive colour, an exclamation on the danger one, an `i` on the accent.
+fn toast_mark_of(kind : ToastKind) -> (MarkKind, Ink) {
   match kind {
-    Success => [paint::shape_of([([6.0, 10.4, 8.8, 13.1, 14.2, 7.5], false)], stroke=ink, width=w)]
-    Failure =>
-    [
-      paint::shape_of([([10.0, 5.6, 10.0, 11.0], false)], stroke=ink, width=w),
-      paint::shape_of([(dot_outline(10.0, 14.3, 1.25), true)], fill=ink),
-    ]
-    Note =>
-    [
-      paint::shape_of([(dot_outline(10.0, 5.9, 1.25), true)], fill=ink),
-      paint::shape_of([([10.0, 9.0, 10.0, 14.4], false)], stroke=ink, width=w),
-    ]
+    Success => (MarkTick, Ink::Positive)
+    Failure => (MarkAlert, Ink::Danger)
+    Note => (MarkInfo, Ink::Accent)
   }
-}
-
-///| A kind's filled glyph: a disc in its colour (positive, danger, accent), its mark in `on_accent`.
-fn toast_glyph_of(parent : view::View, kind : ToastKind) -> Unit {
-  let _ = parent.box(fn(d : view::View) -> Unit {
-    let _ = d
-    .width(view::Live::Is(Some(toast_glyph)))
-    .height(view::Live::Is(Some(toast_glyph)))
-    .shrink(view::Live::Is(0.0))
-    .radius(view::Live::Is(toast_glyph / 2.0))
-    .points(view::Live::Is(false))
-    .ground(view::Live::By(fn() {
-      let th = mobile_tokens::theme(d)
-      match kind {
-        Success => th.positive
-        Failure => th.danger
-        Note => th.accent
-      }
-    }))
-    let _ = d.box(fn(m : view::View) -> Unit {
-      let _ = m
-      .width(view::Live::Is(Some(toast_glyph)))
-      .height(view::Live::Is(Some(toast_glyph)))
-      .shapes(view::Live::Is(mark_shapes(kind)))
-      .tint(view::Live::By(fn() { mobile_tokens::theme(m).on_accent }))
-    })
-  })
 }
 
 ///| The trailing word: accent, `subheadline` semibold, its target the system's least (`44` / `48`) tall and wide, its
-///| words `12pt` in from the target's ends.
-fn toast_action(parent : view::View, host : ToastHost, label : String, act : () -> Unit) -> Unit {
-  let _ = headless::button(parent, fn() { label }, fn(_b : view::View) -> Unit {
-    host.hide()
-    act()
-  }, fn(b : view::View, _btn : headless::Button) -> Unit {
+///| words `12pt` in from the target's ends, sinking under the finger.
+fn toast_action(parent : view::View, host : ToastHost, label : String, act : () -> Unit, live : Bool) -> Unit {
+  let _ = parent.box(fn(b : view::View) -> Unit {
     let hit = hit_of(b)
-    mobile_tokens::press_feel(b)
-    press_wash_clear(b)
+    let _ = pressable(b, label=fn() { label }, capsule=true, on_press=fn() {
+      if live {
+        host.hide()
+        act()
+      }
+    })
     let _ = b
     .height(view::Live::Is(Some(hit)))
     .min_width(view::Live::Is(Some(hit)))
     .shrink(view::Live::Is(0.0))
-    .radius(view::Live::Is(hit / 2.0))
     .padding(view::Live::Is((toast_action_pad, 0.0, toast_action_pad, 0.0)))
     .center()
     let _ = Label(b, text=fn() { label }, style=mobile_tokens::TextStyle::Subheadline, weight=600, ink=Ink::Accent)
   })
 }
 
-///| What a toast says: its glyph, its words (and grey second line), its action. Over a second line the words are a
-///| title, semibold, as in the reference's two-line card.
-fn toast_content(c : view::View, host : ToastHost) -> Unit {
+///| What a toast says: its glyph, its words (and grey second line), its action (pressable only on the toast up now, not
+///| on one fading out under it). Over a second line the words are a title, semibold, as in the reference's two-line
+///| card.
+fn toast_content(c : view::View, host : ToastHost, say : ToastSay, live : Bool) -> Unit {
   // (the glyph and the action on the middle of the first line, never of a two-line block)
   let _ = c.row(view::Live::Is(true)).gap(view::Live::Is(toast_gap)).lines_up_first_line(view::Live::Is(true))
   let _ = gives_way(c)
-  toast_glyph_of(c, host.kind.v)
-  let text = host.text.v
-  let detail = host.detail.v
+  let (mark_kind, mark_fill) = toast_mark_of(say.kind)
+  let _ = Mark(c, kind=mark_kind, fill=mark_fill)
+  let text = say.text
+  let detail = say.detail
   let _ = c.box(fn(words : view::View) -> Unit {
     let _ = gives_way(words).padding(view::Live::Is((0.0, toast_pad_y, 0.0, toast_pad_y)))
     let weight = if detail == "" { 500 } else { 600 }
@@ -260,10 +225,39 @@ fn toast_content(c : view::View, host : ToastHost) -> Unit {
       let _ = Label(words, text=fn() { detail }, style=mobile_tokens::TextStyle::Footnote, ink=Ink::Secondary, wrap=true, max_lines=2, shrinks=true)
     }
   })
-  match host.action.v {
-    Some((label, act)) => toast_action(c, host, label, act)
+  match say.action {
+    Some((label, act)) => toast_action(c, host, label, if live { act } else { fn() { () } }, live)
     None => ()
   }
+}
+
+///| A toast's capsule: a row `48pt` at least, `360pt` at most, `24pt` round, the floating ground and the overlay
+///| shadow, its padding at its end less where an action's target carries its own.
+fn toast_capsule(cap : view::View, has_action : () -> Bool) -> Unit {
+  let _ = cap
+  .row(view::Live::Is(true))
+  .shrink(view::Live::Is(0.0))
+  .max_width(view::Live::Is(Some(toast_max_w)))
+  .min_height(view::Live::Is(Some(toast_min_h)))
+  .padding(view::Live::By(fn() {
+    let end = if has_action() { toast_pad_end - toast_action_pad } else { toast_pad_end }
+    (toast_pad_start, 0.0, end, 0.0)
+  }))
+  .lines_up(view::Live::Is(Some(view::Along::Middle)))
+  let _ = surface(cap, SurfaceKind::Floating, radius=SurfaceRadius::R(mobile_tokens::r_l), lift=SurfaceLift::Overlay)
+}
+
+///| Where a slot of the layer stands its toast: over all of the layer, the toast centred across it under the top bar's
+///| row.
+fn toast_slot(layer : view::View, build : (view::View) -> Unit) -> Unit {
+  let _ = layer.box(fn(slot : view::View) -> Unit {
+    let _ = slot
+    .over(view::Live::Is(true))
+    .points(view::Live::Is(false))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .padding(view::Live::By(fn() { (mobile_tokens::sp_16, mobile_tokens::safe_top(slot) + toast_drop, mobile_tokens::sp_16, 0.0) }))
+    build(slot)
+  })
 }
 
 ///| The layer the toasts of `host` are drawn in: the last of a window's overlays, so a toast floats over every sheet.
@@ -275,95 +269,138 @@ pub fn ToastOverlay(parent : view::View, host~ : ToastHost) -> view::View {
       host.stop_clock()
       host.layer.v = None
     })
-    let _ = layer
-    .over(view::Live::Is(true))
-    .points(view::Live::Is(false))
-    .lines_up(view::Live::Is(Some(view::Along::Middle)))
-    .padding(view::Live::By(fn() { (mobile_tokens::sp_16, mobile_tokens::safe_top(layer) + toast_drop, mobile_tokens::sp_16, 0.0) }))
+    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    let top = signals::untracked(fn() { mobile_tokens::safe_top(layer) })
+    let reach = fn(h : Double) -> Double { h + top + toast_drop + toast_shadow_reach }
     // (`drop`: `1` standing, `0` out of sight above; past `1` pulled down. With motion reduced it says how opaque the
     // toast is instead, a `120ms` fade in place.)
     let drop = motion::NodeWay::new(if host.up.untracked() { 1.0 } else { 0.0 })
     let faded = signals::signal(false)
+    // (how tall the toast in sight was laid out last: what a unit of `drop` moves it is `reach` of that)
+    let tall : signals::Ref[Double] = ui::ref_new(toast_min_h)
     let go = fn(to : Double, spec : motion::Spec, velocity : Double) -> Unit {
       faded.set(signals::untracked(ui::reduced_motion))
       // (a way turned mid-flight keeps its own speed; one a finger let go of sets out at the finger's)
       if velocity == 0.0 {
-        drop.go(layer, to, spec, marks_turn=true, reduced_fade_ms=toast_fade_reduced)
+        mobile_tokens::go_way(drop, layer, to, spec, reach=reach(tall.v), tint=0.0, marks_turn=true, reduced_fade_ms=toast_fade_reduced)
       } else {
-        drop.go(layer, to, spec, velocity=velocity, reduced_fade_ms=toast_fade_reduced)
+        mobile_tokens::go_way(drop, layer, to, spec, reach=reach(tall.v), tint=0.0, velocity~, reduced_fade_ms=toast_fade_reduced)
       }
     }
+    // (the toast before one said while it was up: what it said and how far down it stood, numbered so each one replaced
+    // is made anew under the new one; with none fading, no node at all, so its going makes nothing in its place)
+    let before : signals::Ref[Option[(ToastSay, Double)]] = ui::ref_new(None)
+    let before_n = signals::signal(0)
+    toast_slot(layer, fn(slot : view::View) -> Unit {
+      slot.each(fn() { if before_n.get() > 0 { [before_n.get()] } else { [] } }, fn(n : Int) -> Int { n }, at_once=true, fn(cap : view::View, _n : signals::Signal[Int]) -> Unit {
+        match before.v {
+          Some((say, at)) => {
+            // (it fades out where it stood, then is let go)
+            let fade = motion::NodeWay::new(1.0)
+            // (it fades over whatever the page holds under it: its fill, its shadow, its words, its action)
+            let tint = signals::untracked(fn() {
+              let th = mobile_tokens::theme(cap)
+              mobile_tokens::fade_tint_any([surface_fill(th, SurfaceKind::Floating), th.shadow_overlay.ink, th.ink, th.ink2, th.accent])
+            })
+            mobile_tokens::go_way(fade, cap, 0.0, mobile_tokens::m_toast, tint~, reduced_fade_ms=toast_fade_reduced)
+            let _ = cap.at_moment(fade.end(), fn() {
+              before.v = None
+              before_n.set(0)
+            })
+            toast_capsule(cap, fn() { say.action is Some(_) })
+            let _ = cap.points(view::Live::Is(false)).alpha(view::Live::By(fn() { fade.shown(cap) }))
+            let _ = mobile_tokens::moved_by_way(cap, fade, fn(_w : Double, h : Double, _t : Double) -> (Double, Double) {
+              (0.0, (at - 1.0) * reach(h))
+            })
+            let _ = cap.box(fn(c : view::View) -> Unit { toast_content(c, host, say, false) })
+          }
+          None => ()
+        }
+      })
+    })
     layer.reacts(fn() { host.up.get() }, fn(now : Bool) -> Unit {
       let to = if now { 1.0 } else { 0.0 }
       if drop.target() != to {
         go(to, mobile_tokens::m_toast, 0.0)
       }
     }, at_start=false)
-    host.wind()
-    layer.show(fn() { host.up.get() || drop.goes(layer) }, fn(cap : view::View) -> Unit {
-      let top = signals::untracked(fn() { mobile_tokens::safe_top(layer) })
-      let reach = fn(h : Double) -> Double { h + top + toast_drop + toast_shadow_reach }
-      let _ = mobile_tokens::moved_by_way(cap, drop, fn(_w : Double, h : Double, t : Double) -> (Double, Double) {
-        if faded.untracked() { (0.0, 0.0) } else { (0.0, (drop.value_at(t) - 1.0) * reach(h)) }
-      })
-      let _ = cap
-      .row(view::Live::Is(true))
-      .shrink(view::Live::Is(0.0))
-      .max_width(view::Live::Is(Some(toast_max_w)))
-      .min_height(view::Live::Is(Some(toast_min_h)))
-      .padding(view::Live::By(fn() {
-        let _ = host.gen.get()
-        // (an action's target carries its own `12pt` before its words' end)
-        let end = if host.action.v is Some(_) { toast_pad_end - toast_action_pad } else { toast_pad_end }
-        (toast_pad_start, 0.0, end, 0.0)
-      }))
-      .radius(view::Live::Is(mobile_tokens::r_l))
-      .lines_up(view::Live::Is(Some(view::Along::Middle)))
-      .alpha(view::Live::By(fn() { if faded.get() { drop.shown(layer) } else { 1.0 } }))
-      .says(view::Live::By(fn() { let _ = host.gen.get(); Some(view::said(view::Role::Status, label=host.text.v)) }))
-      let _ = floating_look(cap, shadow=fn(th) { th.shadow_overlay })
-      // (a finger: 1:1 from where it took hold, a rubber band below where it stands; let go, up and away past `16pt`
-      // or a flick, else home with the finger's speed; the clock held meanwhile)
-      let from = ui::ref_new((0.0, 1.0))
-      let held = ui::ref_new(false)
-      let home = fn(vy : Double) -> Unit {
-        go(1.0, mobile_tokens::m_snap, vy * 1000.0 / reach(cap.laid_size().1))
-        host.wind()
-      }
-      let _ = cap.on_drag(fn(d : view::Drag) -> Unit {
-        // (one on its way out is not caught: it is said gone)
-        if d.kind == view::DragIs::Down {
-          held.v = host.up.untracked()
-        }
-        if !held.v {
-          return
-        }
-        let r = reach(cap.laid_size().1)
-        match d.kind {
-          view::DragIs::Down => {
-            host.stop_clock()
-            faded.set(false)
-            let at = drop.value_at(cap.cause_at())
-            drop.put(at)
-            from.v = (d.wy, at)
-          }
-          view::DragIs::Moved => {
-            let p = from.v.1 + (d.wy - from.v.0) / r
-            drop.put(if p <= 1.0 { p } else { 1.0 + rubber((p - 1.0) * r, cap.laid_size().1) / r })
-          }
-          view::DragIs::Up => {
-            let dy = d.wy - from.v.0
-            if dy < -toast_dismiss_drag || (dy < 0.0 && d.vy() < -toast_dismiss_flick) {
-              go(0.0, mobile_tokens::m_toast, d.vy() * 1000.0 / r)
-              host.hide()
-            } else {
-              home(d.vy())
+    // (one said while another is in sight: that one left fading where it is drawn, this one dropped in from the top)
+    layer.reacts(fn() { host.gen.get() }, fn(_g : Int) -> Unit {
+      match host.was.v {
+        Some(say) => {
+          host.was.v = None
+          let at = drop.value_at(layer.cause_at())
+          if at > 0.0 {
+            // (with motion reduced the one before goes at once: two toasts' words never lie over each other)
+            if !signals::untracked(ui::reduced_motion) {
+              before.v = Some((say, if at > 1.0 { 1.0 } else { at }))
+              before_n.set(before_n.untracked() + 1)
             }
+            drop.put(0.0)
+            go(1.0, mobile_tokens::m_toast, 0.0)
           }
-          view::DragIs::Off => home(0.0)
         }
+        None => ()
+      }
+    }, at_start=false)
+    host.wind()
+    // (made anew for each toast said, so one replacing another is a toast of its own, never the one before jumping;
+    // gone, no node at all, so its going makes nothing in its place)
+    toast_slot(layer, fn(slot : view::View) -> Unit {
+      let shown = fn() -> Array[Int] { if host.up.get() || drop.goes(layer) { [host.gen.get()] } else { [] } }
+      slot.each(shown, fn(g : Int) -> Int { g }, at_once=true, fn(cap : view::View, _g : signals::Signal[Int]) -> Unit {
+        let _ = mobile_tokens::moved_by_way(cap, drop, fn(_w : Double, h : Double, t : Double) -> (Double, Double) {
+          tall.v = h
+          if faded.untracked() { (0.0, 0.0) } else { (0.0, (drop.value_at(t) - 1.0) * reach(h)) }
+        })
+        let say = host.said()
+        toast_capsule(cap, fn() { say.action is Some(_) })
+        let _ = cap
+        .alpha(view::Live::By(fn() { if faded.get() { drop.shown(layer) } else { 1.0 } }))
+        .says(view::Live::Is(Some(view::said(view::Role::Status, label=say.text))))
+        // (a finger: 1:1 from where it took hold, a rubber band below where it stands; let go, up and away past `16pt`
+        // or a flick, else home with the finger's speed; the clock held meanwhile)
+        let from = ui::ref_new((0.0, 1.0))
+        let held = ui::ref_new(false)
+        let home = fn(vy : Double) -> Unit {
+          go(1.0, mobile_tokens::m_snap, vy * 1000.0 / reach(cap.laid_size().1))
+          host.wind()
+        }
+        let _ = cap.on_drag(fn(d : view::Drag) -> Unit {
+          // (one on its way out is not caught: it is said gone)
+          if d.kind == view::DragIs::Down {
+            held.v = host.up.untracked()
+          }
+          if !held.v {
+            return
+          }
+          let r = reach(cap.laid_size().1)
+          match d.kind {
+            view::DragIs::Down => {
+              host.stop_clock()
+              faded.set(false)
+              let at = drop.value_at(cap.cause_at())
+              drop.put(at)
+              from.v = (d.wy, at)
+            }
+            view::DragIs::Moved => {
+              let p = from.v.1 + (d.wy - from.v.0) / r
+              drop.put(if p <= 1.0 { p } else { 1.0 + rubber((p - 1.0) * r, cap.laid_size().1) / r })
+            }
+            view::DragIs::Up => {
+              let dy = d.wy - from.v.0
+              if dy < -toast_dismiss_drag || (dy < 0.0 && d.vy() < -toast_dismiss_flick) {
+                go(0.0, mobile_tokens::m_toast, d.vy() * 1000.0 / r)
+                host.hide()
+              } else {
+                home(d.vy())
+              }
+            }
+            view::DragIs::Off => home(0.0)
+          }
+        })
+        let _ = cap.box(fn(c : view::View) -> Unit { toast_content(c, host, say, true) })
       })
-      cap.switch_by(fn() { host.gen.get() }, fn(c : view::View, _g : Int) -> Unit { toast_content(c, host) })
     })
   })
 }

@@ -1,5 +1,6 @@
 import "mobile_audit"
 import "mobile_tokens"
+import "motion"
 import "nav"
 import "ui"
 import "view"
@@ -32,10 +33,10 @@ fn nav_stack_test_page(v : view::View, name : String, pushed : Bool, nav : nav::
   }
 }
 
-///| Where the words `s` are drawn across, or `-1000` where they are not.
+///| Where the words `s` are drawn across, or `-1000` where they are not (or drawn fully transparent).
 fn nav_stack_test_x(t : ui::Tester, s : String) -> Double {
   for d in t.drawn() {
-    if d.words == s {
+    if d.words == s && d.alpha > 0.002 {
       return d.x
     }
   }
@@ -191,4 +192,317 @@ test "nav stack: caught mid-push by a pop it turns back from where it is drawn; 
 ///|
 fn nav_stack_test_near(a : Double, b : Double, tol~ : Double = 0.51) -> Bool {
   (a - b).abs() <= tol
+}
+
+test "nav stack: a push, a pop and a swipe back lay nothing out past the new page's first frame, and the page under keeps its place" {
+  let nav = nav::NavController::new("root", "Inbox")
+  let t = nav_stack_test_phone(nav)
+  let _ = t.frames(10, ms=16.0)
+  // (the push: its first frame builds and lays out the new page, every other frame the host's alone)
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { nav.push("detail", "Detail") }, frames=50, exempt=1, label="push")
+  // (the pop by its button: nothing laid out at all, not even as it settles)
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { let _ = nav.pop() }, frames=50, exempt=0, label="pop")
+  nav.push("detail", "Detail")
+  let _ = t.frames(60, ms=16.0)
+  // (the swipe from the edge, held, let go past half: nothing laid out from down to rest)
+  let swipe = fn() {
+    t.touch(0, 10.0, 400.0)
+    for x in [40.0, 100.0, 160.0, 220.0, 260.0] {
+      let _ = t.frame(ms=16.0)
+      t.touch(1, x, 400.0)
+    }
+    let _ = t.frame(ms=16.0)
+    t.touch(2, 260.0, 400.0)
+  }
+  let _ = mobile_audit::assert_motion_composited(t, during=swipe, frames=50, exempt=0, label="swipe back")
+  debug_assert(nav.depth() == 1 && nav_stack_test_near(nav_stack_test_x(t, "Inbox page"), 20.0, tol=0.01), "swiped back to the root")
+  mobile_audit::assert_idle_quiet(t, label="nav stack after the swipe")
+  t.dispose()
+}
+
+test "nav stack: the page under and its scrim move by the top page's one number, a third of the way under at the start" {
+  let nav = nav::NavController::new("root", "Inbox")
+  let t = nav_stack_test_phone(nav)
+  nav.push("detail", "Detail")
+  let _ = t.frames(60, ms=16.0)
+  t.touch(0, 10.0, 400.0)
+  let _ = t.frame(ms=16.0)
+  for x in [60.0, 120.0, 200.0, 140.0, 80.0] {
+    t.touch(1, x, 400.0)
+    let _ = t.frame(ms=16.0)
+    let top = nav_stack_test_x(t, "Detail page") - 20.0
+    let under = nav_stack_test_x(t, "Inbox page") - 20.0
+    // (the page under stands where the top page's offset puts it, whichever way the finger goes)
+    let want = -nav::nav_parallax_ratio * (393.0 - top)
+    debug_assert(nav_stack_test_near(under, want, tol=0.6), "under at \{under} for the top at \{top}, not \{want}")
+  }
+  t.touch(2, 80.0, 400.0)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(nav.depth() == 2 && nav_stack_test_x(t, "Inbox page") == -1000.0, "sprung back, the root out of sight again")
+  t.dispose()
+}
+
+test "nav stack: a finger put down on a page going out catches it where it is drawn, holds it one to one and, let go short, brings it back" {
+  let nav = nav::NavController::new("root", "Inbox")
+  let t = nav_stack_test_phone(nav)
+  nav.push("detail", "Detail")
+  let _ = t.frames(60, ms=16.0)
+  // (thrown back from the edge: it goes out on its own)
+  t.touch(0, 10.0, 400.0)
+  for x in [40.0, 90.0, 150.0, 220.0] {
+    let _ = t.frame(ms=16.0)
+    t.touch(1, x, 400.0)
+  }
+  let _ = t.frame(ms=16.0)
+  t.touch(2, 220.0, 400.0)
+  let _ = t.frames(3, ms=16.0)
+  debug_assert(nav.depth() == 1, "popped as it was let go")
+  let going = nav_stack_test_x(t, "Detail page")
+  debug_assert(going > 220.0 && going < 393.0, "on its way out: \{going}")
+  // (caught mid-way: it stops where it is drawn, its route back on the stack)
+  t.touch(0, 300.0, 400.0)
+  let _ = t.frame(ms=16.0)
+  let caught = nav_stack_test_x(t, "Detail page")
+  debug_assert((caught - going).abs() < 30.0, "caught where it was drawn: \{going} then \{caught}")
+  debug_assert(nav.depth() == 2, "taken back onto the stack")
+  let _ = t.frames(3, ms=16.0)
+  debug_assert(nav_stack_test_near(nav_stack_test_x(t, "Detail page"), caught, tol=0.01), "held still while the finger is")
+  // (dragged left one to one, the grab kept)
+  for x in [260.0, 200.0, 140.0] {
+    t.touch(1, x, 400.0)
+    let _ = t.frame(ms=16.0)
+  }
+  let held = nav_stack_test_x(t, "Detail page")
+  debug_assert(nav_stack_test_near(held, caught - 160.0, tol=0.6), "one to one from where it was caught: \{caught} then \{held}")
+  // (let go still, short of half: it comes back, and rests)
+  debug_assert(held - 20.0 < 393.0 * 0.5, "short of half: \{held}")
+  let _ = t.frames(10, ms=16.0)
+  t.touch(2, 140.0, 400.0)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(nav.depth() == 2 && nav_stack_test_near(nav_stack_test_x(t, "Detail page"), 20.0, tol=0.01), "back in its place: \{nav.depth()} \{nav_stack_test_x(t, "Detail page")}")
+  mobile_audit::assert_idle_quiet(t, label="nav stack caught and brought back")
+  // (a page coming in caught and thrown right goes)
+  nav.push("more", "More")
+  let _ = t.frames(6, ms=16.0)
+  let coming = nav_stack_test_x(t, "More page")
+  debug_assert(coming > 20.5, "still coming in: \{coming}")
+  t.touch(0, 200.0, 400.0)
+  let _ = t.frame(ms=16.0)
+  for x in [230.0, 270.0, 320.0] {
+    t.touch(1, x, 400.0)
+    let _ = t.frame(ms=16.0)
+  }
+  t.touch(2, 320.0, 400.0)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(nav.depth() == 2 && nav_stack_test_near(nav_stack_test_x(t, "Detail page"), 20.0, tol=0.01), "thrown out, the page under it back")
+  mobile_audit::assert_idle_quiet(t, label="nav stack thrown out")
+  t.dispose()
+}
+
+test "nav stack: with motion reduced a swipe still follows the finger, but let go the page is gone or back at once" {
+  let nav = nav::NavController::new("root", "Inbox")
+  let t = nav_stack_test_phone(nav)
+  t.set_reduce_motion(true)
+  nav.push("detail", "Detail")
+  let _ = t.frame(ms=16.0)
+  t.touch(0, 10.0, 400.0)
+  for x in [40.0, 90.0, 120.0] {
+    let _ = t.frame(ms=16.0)
+    t.touch(1, x, 400.0)
+  }
+  let _ = t.frame(ms=16.0)
+  debug_assert(nav_stack_test_near(nav_stack_test_x(t, "Detail page"), 20.0 + 110.0, tol=0.6), "following the finger")
+  let _ = t.frames(10, ms=16.0)
+  t.touch(2, 120.0, 400.0)
+  let _ = t.frame(ms=16.0)
+  debug_assert(nav_stack_test_near(nav_stack_test_x(t, "Detail page"), 20.0, tol=0.01), "back at once, never travelling")
+  t.touch(0, 10.0, 400.0)
+  for x in [60.0, 160.0, 260.0] {
+    let _ = t.frame(ms=16.0)
+    t.touch(1, x, 400.0)
+  }
+  let _ = t.frames(10, ms=16.0)
+  t.touch(2, 260.0, 400.0)
+  let _ = t.frame(ms=16.0)
+  debug_assert(nav.depth() == 1 && nav_stack_test_x(t, "Detail page") == -1000.0, "gone at once")
+  debug_assert(nav_stack_test_near(nav_stack_test_x(t, "Inbox page"), 20.0, tol=0.01), "the root in its place at once")
+  mobile_audit::assert_idle_quiet(t, label="nav stack reduced swipe")
+  t.dispose()
+}
+
+test "nav stack: (perf) a push, a pop and a swipe back set both pages on the host's whole pixels every frame, so what they hold is moved as kept" {
+  let nav = nav::NavController::new("root", "Inbox")
+  let t = nav_stack_test_phone(nav)
+  t.set_scale(3.0)
+  let _ = t.frames(10, ms=16.0)
+  let on_pixels = fn(label : String) {
+    for s in ["Detail page", "Inbox page"] {
+      let x = nav_stack_test_x(t, s)
+      if x != -1000.0 {
+        let px = x * 3.0
+        debug_assert((px - px.round()).abs() < 0.001, "\{label}: \{s} drawn at \{x}, off the 1/3pt grid")
+      }
+    }
+  }
+  nav.push("detail", "Detail")
+  for i = 0; i < 90; i = i + 1 {
+    let _ = t.frame(ms=8.0)
+    on_pixels("push frame \{i}")
+  }
+  let _ = nav.pop()
+  for i = 0; i < 40; i = i + 1 {
+    let _ = t.frame(ms=8.0)
+    on_pixels("pop frame \{i}")
+  }
+  nav.push("detail", "Detail")
+  let _ = t.frames(60, ms=16.0)
+  t.touch(0, 10.0, 400.0)
+  for x in [40.0, 91.7, 152.2, 230.9] {
+    let _ = t.frame(ms=16.0)
+    t.touch(1, x, 400.0)
+    on_pixels("held at \{x}")
+  }
+  let _ = t.frame(ms=16.0)
+  t.touch(2, 230.9, 400.0)
+  for i = 0; i < 40; i = i + 1 {
+    let _ = t.frame(ms=8.0)
+    on_pixels("let go frame \{i}")
+  }
+  debug_assert(nav.depth() == 1, "swiped back")
+  t.dispose()
+}
+
+test "nav stack: a push and a pop go by Invar's own stack's spring (nav::nav_spring), not the presentation's" {
+  match (mobile_tokens::m_push_pt, nav::nav_spring) {
+    (motion::Spec::Spring(r, k, th, _), motion::Spec::Spring(nr, nk, nth, _)) => {
+      debug_assert(r == nr, "damping \{r}, not the stack's \{nr}")
+      debug_assert((k - nk).abs() < 1.0e-6 * nk, "stiffness \{k}, not the stack's \{nk}")
+      // (at rest as near, in points, as the stack's is in its 0..1 across a 393pt screen)
+      debug_assert((th - nth * 393.0).abs() < 0.01, "at rest within \{th}pt, not \{nth * 393.0}")
+    }
+    _ => debug_assert(false, "springs")
+  }
+  // (and the stack's way takes it: in from the right and at rest within the stack's own time, 0.6s at most)
+  let nav = nav::NavController::new("root", "Inbox")
+  let t = nav_stack_test_phone(nav)
+  let _ = t.frames(10, ms=16.0)
+  nav.push("detail", "Detail")
+  let mut n = 0
+  while n < 100 && !nav_stack_test_near(nav_stack_test_x(t, "Detail page"), 20.0, tol=0.001) {
+    let _ = t.frame(ms=8.0)
+    n = n + 1
+  }
+  debug_assert(n >= 40 && n <= 75, "at rest after \{n} frames of 8ms")
+  t.dispose()
+}
+
+test "nav stack: a push and a pop land from a frame within half a device pixel of their end, then draw nothing" {
+  let nav = nav::NavController::new("root", "Inbox")
+  let t = nav_stack_test_phone(nav)
+  t.set_scale(3.0)
+  t.set_frame_period(1000.0 / 120.0)
+  let _ = t.frames(10, ms=16.0)
+  // (the page that comes, its words in half device pixels across, set on whole pixels: the one it covers or leaves is
+  // let go at the end)
+  let probe = fn(s : String) -> () -> Array[Double] { fn() { [nav_stack_test_x(t, s) * 3.0 / mobile_tokens::land_px] } }
+  let _ = mobile_audit::assert_lands_near(t, act=fn() { nav.push("detail", "Detail") }, probe=probe("Detail page"), ms=900.0, snapped=true, label="push")
+  let _ = mobile_audit::assert_lands_near(t, act=fn() { let _ = nav.pop() }, probe=probe("Inbox page"), ms=900.0, snapped=true, label="pop")
+  mobile_audit::assert_idle_quiet(t, label="nav stack popped")
+  t.dispose()
+}
+
+///| `Detail page` across, frame by frame for `n` frames: never drawn back left of where it was, nor in sight again
+///| once out of it (the top page let go at the screen's edge goes on out, it does not show again to go out once more).
+fn nav_stack_test_goes_out(t : ui::Tester, from : Double, n : Int, label : String) -> Unit {
+  let mut last = from
+  let mut out = from == -1000.0 || from >= 393.0
+  for i = 0; i < n; i = i + 1 {
+    let _ = t.frame(ms=1000.0 / 120.0)
+    let x = nav_stack_test_x(t, "Detail page")
+    let gone = x == -1000.0 || x >= 393.0
+    debug_assert(!(out && !gone), "\{label}: frame \{i} the page in sight again at \{x}")
+    if x != -1000.0 {
+      debug_assert(last == -1000.0 || x >= last - 0.01, "\{label}: frame \{i} the page drawn back left: \{last} then \{x}")
+      last = x
+    }
+    out = out || gone
+  }
+}
+
+test "nav stack: dragged from the edge to the right edge and past it, let go there it goes on out, never shown again on its way" {
+  for still in [true, false] {
+    let nav = nav::NavController::new("root", "Inbox")
+    let t = nav_stack_test_phone(nav)
+    nav.push("detail", "Detail")
+    let _ = t.frames(60, ms=16.0)
+    t.touch(0, 0.0, 400.0)
+    let mut x = 0.0
+    while x < 393.0 + 60.0 {
+      x = x + 30.0
+      t.touch(1, x, 400.0)
+      let _ = t.frame(ms=1000.0 / 120.0)
+    }
+    // (held still past the edge, or let go on the way)
+    if still {
+      let _ = t.frames(12, ms=1000.0 / 120.0)
+    }
+    let held = nav_stack_test_x(t, "Detail page")
+    debug_assert(held == -1000.0 || held >= 393.0, "held at the edge: \{held}")
+    t.touch(2, x, 400.0)
+    nav_stack_test_goes_out(t, held, 90, "let go past the edge still=\{still}")
+    debug_assert(nav.depth() == 1 && nav_stack_test_near(nav_stack_test_x(t, "Inbox page"), 20.0, tol=0.01), "popped, the root in its place")
+    mobile_audit::assert_idle_quiet(t, label="nav stack let go past the edge")
+    t.dispose()
+  }
+}
+
+test "nav stack: a page caught on its way out and dragged to the right edge, let go there, goes on out, never shown again" {
+  for still in [true, false] {
+    let nav = nav::NavController::new("root", "Inbox")
+    let t = nav_stack_test_phone(nav)
+    nav.push("detail", "Detail")
+    let _ = t.frames(60, ms=16.0)
+    t.click(view::Role::Button, label="Back")
+    let _ = t.frames(4, ms=1000.0 / 120.0)
+    let going = nav_stack_test_x(t, "Detail page")
+    debug_assert(nav.depth() == 1 && going > 20.5 && going < 393.0, "on its way out: \{going}")
+    t.touch(0, 200.0, 400.0)
+    let _ = t.frame(ms=1000.0 / 120.0)
+    debug_assert(nav.depth() == 2, "caught: back on the stack")
+    let mut x = 200.0
+    while x < 393.0 + 200.0 {
+      x = x + 30.0
+      t.touch(1, x, 400.0)
+      let _ = t.frame(ms=1000.0 / 120.0)
+    }
+    if still {
+      let _ = t.frames(12, ms=1000.0 / 120.0)
+    }
+    let held = nav_stack_test_x(t, "Detail page")
+    debug_assert(held == -1000.0 || held >= 393.0, "held at the edge: \{held}")
+    t.touch(2, x, 400.0)
+    nav_stack_test_goes_out(t, held, 90, "caught, let go past the edge still=\{still}")
+    debug_assert(nav.depth() == 1 && nav_stack_test_near(nav_stack_test_x(t, "Inbox page"), 20.0, tol=0.01), "popped, the root in its place")
+    mobile_audit::assert_idle_quiet(t, label="nav stack caught, let go past the edge")
+    t.dispose()
+  }
+}
+
+test "nav stack: a page caught on its way out whose touch the system takes back unmoved (Off) comes back to its place" {
+  let nav = nav::NavController::new("root", "Inbox")
+  let t = nav_stack_test_phone(nav)
+  nav.push("detail", "Detail")
+  let _ = t.frames(60, ms=16.0)
+  t.click(view::Role::Button, label="Back")
+  let _ = t.frames(4, ms=1000.0 / 120.0)
+  let going = nav_stack_test_x(t, "Detail page")
+  debug_assert(nav.depth() == 1 && going > 20.5 && going < 393.0, "on its way out: \{going}")
+  t.touch(0, 200.0, 400.0)
+  let _ = t.frame(ms=1000.0 / 120.0)
+  let caught = nav_stack_test_x(t, "Detail page")
+  t.touch(3, 200.0, 400.0)
+  let _ = t.frames(90, ms=1000.0 / 120.0)
+  debug_assert(nav.depth() == 2 && nav_stack_test_near(nav_stack_test_x(t, "Detail page"), 20.0, tol=0.01), "called off: back in its place, still on the stack: depth \{nav.depth()} x \{nav_stack_test_x(t, "Detail page")} (caught at \{caught})")
+  mobile_audit::assert_idle_quiet(t, label="nav stack caught, called off")
+  t.dispose()
 }

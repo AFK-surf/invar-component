@@ -32,15 +32,19 @@ pub fn SheetPresence::covers(self : SheetPresence) -> Bool {
   self.covering.get() > 0
 }
 
-///| What a tab's own pages tell its shell: how to take a pushed page back (`true` where there was one to take).
+///| A tab's own: what its pages tell its shell (how to take a pushed page back, `true` where there was one to take), and
+///| its page's way to its top while it goes: what calls it off (`homing`) and the step it takes each frame (`step`),
+///| both `None` at rest.
 struct ShellSlot {
   pops : Array[() -> Bool]
+  homing : signals::Ref[Option[() -> Unit]]
+  step : signals::Ref[Option[() -> Unit]]
 }
 
 ///|
 let shell_slot_ctx : ui_context::Context[Option[ShellSlot]] = ui_context::Context::new(fn() { None })
 
-///| How far the canvas under the tab bar fades in above its top.
+///| How far the canvas under the tab bar fades in above its top at rest (the soft edge's length with nothing under it).
 let shell_fade : Double = 24.0
 
 ///| What a stack of pages in a tab of a `MobileShell` (anything under `v`) says to take its pushed page back: `pop`
@@ -71,9 +75,29 @@ pub fn shell_page_tail(v : view::View) -> Double {
   mobile_tokens::foot_of(v) + mobile_tokens::tab_h + shell_fade
 }
 
-///| The scroll `sc` taken to its top over `m_snap` from where it is drawn (at once with motion reduced), each step put
-///| at the frame's moment.
-fn shell_scroll_home(v : view::View, sc : view::Scroll) -> Unit {
+///| How far ahead each step of a page's way to its top aims: a 60Hz display's frame.
+let shell_home_frame : Double = 1000.0 / 60.0
+
+///| The scroll `sc` taken to its top on `m_snap` from where it is drawn (at once with motion reduced). The spring is
+///| followed by the scroll's own glide (`Scroll::edge_toward`, said again each frame at the speed that meets the spring
+///| a frame on), so the scroll glides by itself between frames and the framework catches it as it catches a fling: a
+///| finger down on the page stops it where it is drawn that frame, presses nothing, and has it from there 1:1
+///| (`Scroll::in_hand`, which also calls off the step to come). `slot.homing` holds what calls the way off while it goes; a
+///| press on the tab again meanwhile adds nothing (it is on its way there already).
+///|
+///| It lands at `land`: the moment the spring comes within half a device pixel of the top (where it draws at the top),
+///| found by halves (about ten reads of the spring) as it sets out. Each glide said asks for a frame at the moment it
+///| would reach the top at its speed, and that is never taken back (INVAR_ISSUES #18), so no glide is said that would
+///| reach it after `land`: each goes at
+///| least fast enough to be there by then (the spring's sub-pixel tail a straight last step), the last parking itself
+///| there. Nothing asks for a frame past `land`.
+// TODO(INVAR_ISSUES #30): `Scroll` has no public spring glide to a place (`glide_to` is private, `Tree::list_bring` is a
+// page list's only), so the spring is stepped from here; once it has one, hand this to it and drop the steps.
+fn shell_scroll_home(v : view::View, sc : view::Scroll, slot : ShellSlot) -> Unit {
+  let homing = slot.homing
+  if homing.v is Some(_) {
+    return
+  }
   let from = sc.drawn_now()
   if from <= 0.5 {
     return
@@ -83,16 +107,65 @@ fn shell_scroll_home(v : view::View, sc : view::Scroll) -> Unit {
     return
   }
   let way = motion::NodeWay::new(from)
-  way.go(v, 0.0, mobile_tokens::m_snap)
-  let step : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  // (a scroll in points: a point a unit)
+  mobile_tokens::go_way(way, v, 0.0, mobile_tokens::m_snap, reach=1.0, tint=0.0)
+  // (read, never drawn: its end moment no wake of its own)
+  way.stop()
+  // (the first whole millisecond it is within half a device pixel of the top, where it draws there: found by halves
+  // between now and the end `go_way` gave it (`landing`'s, a frame on from that moment), `m_snap` critically damped and
+  // set out from rest, so it only falls on its way)
+  let px = signals::untracked(fn() { v.pixel_scale() })
+  let near = mobile_tokens::land_px / (if px > 0.0 { px } else { 1.0 })
+  let t0 = v.cause_at()
+  let mut lo = 0.0
+  let mut hi = (way.ends_at() - t0).ceil()
+  if hi < 1.0 {
+    hi = 1.0
+  }
+  while hi - lo > 1.0 {
+    let mid = ((lo + hi) / 2.0).floor()
+    if way.value_at(t0 + mid) >= near {
+      lo = mid
+    } else {
+      hi = mid
+    }
+  }
+  let land = t0 + hi
+  let next : signals::Ref[() -> Unit] = ui::ref_new(fn() { })
+  let step = slot.step
+  // (called off, landed or let go with the window: the step to come, and the step itself, which holds itself, let go)
+  let stop = fn() {
+    (next.v)()
+    next.v = fn() { }
+    step.v = None
+    homing.v = None
+  }
+  homing.v = Some(stop)
   step.v = Some(fn() {
+    next.v = fn() { }
+    // (the hand on it: its from here, nothing put over it)
+    if signals::untracked(fn() { sc.in_hand() }) {
+      stop()
+      return
+    }
     let t = v.cause_at()
-    sc.put(way.value_at(t))
-    if way.goes_at(t) {
-      match step.v {
-        Some(f) => { let _ = v.at_moment(t + 1000.0 / 120.0, f) }
-        None => ()
-      }
+    let x = sc.at(v.tree)
+    // (a millisecond kept in hand: a glide's end is counted up to whole milliseconds)
+    let left = land - t - 1.0
+    if x <= 0.0 || left < 1.0 {
+      // (there, or as good as: put, which asks for nothing after it)
+      sc.put(0.0)
+      stop()
+      return
+    }
+    let ahead = way.value_at(t + shell_home_frame)
+    let speed = (x - ahead) / shell_home_frame
+    let least = x / left
+    sc.edge_toward(-(if speed > least { speed } else { least }))
+    match step.v {
+      Some(f) if left > shell_home_frame => next.v = v.at_moment(t + 1000.0 / 120.0, f)
+      // (the last frame's: the glide parks itself at the top by `land`)
+      _ => stop()
     }
   })
   match step.v {
@@ -118,7 +191,7 @@ pub fn MobileShell(
   action? : (String, String, () -> Unit),
 ) -> view::View {
   parent.box(fn(root : view::View) -> Unit {
-    let _ = root.fill().ground(view::Live::By(fn() { mobile_tokens::theme(root).canvas }))
+    let _ = surface(root.fill(), SurfaceKind::Canvas)
     // (the system's Back on a tab past the first: the first tab; under every page, so what a page pushed takes it first)
     if mobile_tokens::platform_now(root) == mobile_tokens::MobilePlatform::Android {
       root.show(fn() { selected() != 0 }, fn(bk : view::View) -> Unit {
@@ -128,9 +201,27 @@ pub fn MobileShell(
     let slots : Array[ShellSlot] = []
     let scrolls : Array[view::Scroll] = []
     for _t in tabs {
-      slots.push(ShellSlot::{ pops: [] })
-      scrolls.push(view::Scroll::new())
+      let home : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+      slots.push(ShellSlot::{ pops: [], homing: home, step: ui::ref_new(None) })
+      let sc = view::Scroll::list()
+      scrolls.push(sc)
+      // (a finger on the page calls its way to the top off as it lands)
+      root.reacts(fn() { sc.in_hand() }, fn(held : Bool) -> Unit {
+        match home.v {
+          Some(stop) if held => stop()
+          _ => ()
+        }
+      }, at_start=false)
     }
+    // (the window let go: each page's way to its top called off, its steps let go with it)
+    let _ = root.owns(fn() {
+      for slot in slots {
+        match slot.homing.v {
+          Some(stop) => stop()
+          None => ()
+        }
+      }
+    })
     let _ = root.box(fn(pages : view::View) -> Unit {
       let _ = pages.over(view::Live::Is(true))
       pages.switch_kept(selected, fn(tv : view::View, tab : Int) -> Unit {
@@ -139,10 +230,12 @@ pub fn MobileShell(
           return
         }
         shell_slot_ctx.provide_is(tv, Some(slots[tab]))
+        // (no scroll bar: a phone's is never drawn (ui's `tree_scroll_bar` shows for a mouse alone), yet its hold and fade
+        // would still wake the window 0.9-1.1s after every scroll, drawing nothing: INVAR_ISSUES #32)
         let _ = ui::scroll_box(tv, fn(col : view::View) -> Unit {
           let _ = col.padding(view::Live::By(fn() { (0.0, mobile_tokens::safe_top(col), 0.0, shell_page_tail(col)) }))
           page(col, tab)
-        }, scroll=scrolls[tab])
+        }, scroll=scrolls[tab], bar=false)
       }, keeps=true)
     })
     let reselect = fn(i : Int) -> Unit {
@@ -155,12 +248,22 @@ pub fn MobileShell(
           return
         }
       }
-      shell_scroll_home(root, scrolls[i])
+      shell_scroll_home(root, scrolls[i], slots[i])
     }
-    let _ = EasingEdge(root, top=false, height=0.0, fade=shell_fade, reach=shell_page_tail)
+    // (the soft edge over the tab bar grows as far as what the tab on screen holds goes on under it)
+    let past = fn() {
+      let i = selected()
+      if i >= 0 && i < scrolls.length() { scroll_past_foot(scrolls[i]) } else { 0.0 }
+    }
+    let _ = EasingEdge(root, top=false, height=0.0, fade=shell_fade, reach=shell_page_tail, past~)
     let _ = root.box(fn(foot : view::View) -> Unit {
       let _ = foot.over(view::Live::Is(true)).points(view::Live::Is(false))
-      let way = mobile_tokens::way_on(foot, fn() { presence.covers() }, spec=mobile_tokens::m_present)
+      // (a unit sinks the bar `tabbar_sink` and fades it over whatever the page holds under it: its capsule, the pill,
+      // its glyphs, an accent badge, its shadow)
+      let way = mobile_tokens::way_on(foot, fn() { presence.covers() }, spec=mobile_tokens::m_present, reach=tabbar_sink, tint_by=fn() {
+        let th = mobile_tokens::theme(foot)
+        mobile_tokens::fade_tint_any([surface_fill(th, SurfaceKind::Floating), surface_fill(th, SurfaceKind::Pill), th.ink, th.accent, th.on_accent, th.shadow_float.ink])
+      })
       let _ = TabBar(foot, items=tabs, selected~, on_select~, on_reselect=reselect, action?=action, hidden=fn() { way.shown(foot) })
     })
   })

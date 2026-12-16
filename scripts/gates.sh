@@ -57,6 +57,12 @@ for package in mobile_tokens mobile_ui mobile_audit mobile_pages; do
 done
 # The picture program links the native renderer: type-checked here, run by hand (see README).
 gate check --json packages/mobile_shots
+gate check --json packages/mobile_bench
+# The film program (its own package, as the two above): type-checked native and for wasm32, as the library is.
+gate check --json packages/mobile_films
+gate check --target wasm32 --json packages/mobile_films
+# The tool packages lock Invar themselves: every manifest and lock at the root pion.toml's rev.
+python3 scripts/check_invar_rev.py
 gate test --json
 # No glass anywhere in the library.
 if grep -rn --include='*.pion' -E 'Glass::liquid|\.glass\(|import "lg"|import "glass"' packages/; then
@@ -64,3 +70,5 @@ if grep -rn --include='*.pion' -E 'Glass::liquid|\.glass\(|import "lg"|import "g
   exit 1
 fi
 python3 scripts/check_hygiene.py "$@"
+# Only atoms paint: styling past atoms (and layout in pages) only falls (scripts/layers_known.txt).
+python3 scripts/check_layers.py

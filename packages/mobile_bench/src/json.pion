@@ -1,0 +1,218 @@
+///| A scenario said as JSON: every frame drawn, and per phase what a reader compares (p50 / p95 / max of the frame's
+///| times, the most laid out and drawn, the share of the screen drawn again, the caches' counts).
+
+import "hostapi"
+
+///| `x` in JSON: `null` where it is no number, else rounded to `0.0001`.
+fn json_num(x : Double) -> String {
+  if x != x || x > 1.0e300 || x < -1.0e300 {
+    return "null"
+  }
+  let r = (x * 10000.0).round() / 10000.0
+  if r == r.floor() && r.abs() < 1.0e15 {
+    r.to_int64().to_string()
+  } else {
+    r.to_string()
+  }
+}
+
+///| `s` as a JSON string.
+fn json_str(s : String) -> String {
+  hostapi::json_escape_string(s)
+}
+
+///| The parts joined by commas, with `sep` after each comma.
+fn json_list(parts : Array[String], sep~ : String = "") -> String {
+  let sb = StringBuilder::new()
+  for i, p in parts {
+    if i > 0 {
+      sb.write_string(",")
+      sb.write_string(sep)
+    }
+    sb.write_string(p)
+  }
+  sb.to_string()
+}
+
+///| `xs` sorted, smallest first.
+fn json_sorted(xs : Array[Double]) -> Array[Double] {
+  let a = xs.copy()
+  for i = 1; i < a.length(); i = i + 1 {
+    let v = a[i]
+    let mut j = i
+    while j > 0 && a[j - 1] > v {
+      a[j] = a[j - 1]
+      j = j - 1
+    }
+    a[j] = v
+  }
+  a
+}
+
+///| The `p`th percentile of sorted `a` (nearest rank); `-1` of none.
+fn json_pct(a : Array[Double], p : Double) -> Double {
+  if a.length() == 0 {
+    return -1.0
+  }
+  let k = (p / 100.0 * a.length().to_double()).ceil().to_int() - 1
+  a[if k < 0 { 0 } else if k >= a.length() { a.length() - 1 } else { k }]
+}
+
+///| `{"p50":…,"p95":…,"max":…}` of `xs`.
+fn json_spread(xs : Array[Double]) -> String {
+  let a = json_sorted(xs)
+  "{\"p50\":\{json_num(json_pct(a, 50.0))},\"p95\":\{json_num(json_pct(a, 95.0))},\"max\":\{json_num(json_pct(a, 100.0))}}"
+}
+
+///|
+fn json_frame(f : BenchFrame) -> String {
+  "{\"at\":\{json_num(f.at)},\"nodes\":\{f.nodes},\"alive\":\{f.alive},\"made\":\{f.made},\"tree_laid\":\{f.tree_laid},\"measured\":\{f.measured},\"laid\":\{f.laid},\"placed\":\{f.placed},\"same\":\{f.same},\"insts\":\{f.insts},\"looks\":\{f.looks},\"painted\":\{f.painted},\"passes\":\{f.passes},\"build_ms\":\{json_num(f.build_ms)},\"layout_ms\":\{json_num(f.layout_ms)},\"paint_ms\":\{json_num(f.paint_ms)},\"tree_ms\":\{json_num(f.tree_ms)},\"present_ms\":\{json_num(f.present_ms)},\"total_ms\":\{json_num(f.total_ms)},\"dirty_share\":\{json_num(f.dirty_share)},\"gpu_ms\":\{json_num(f.gpu_ms)}}"
+}
+
+///| The columns of a frame said as a row (`json_frame_row`), in order.
+pub let json_frame_cols : String = "[\"at\",\"nodes\",\"alive\",\"made\",\"tree_laid\",\"measured\",\"laid\",\"placed\",\"same\",\"insts\",\"looks\",\"painted\",\"passes\",\"build_ms\",\"layout_ms\",\"paint_ms\",\"tree_ms\",\"present_ms\",\"total_ms\",\"dirty_share\",\"gpu_ms\"]"
+
+///| A frame as a row of numbers, in the order of `json_frame_cols` (`looks`, `painted`: 1 or 0).
+fn json_frame_row(f : BenchFrame) -> String {
+  "[\{json_num(f.at)},\{f.nodes},\{f.alive},\{f.made},\{f.tree_laid},\{f.measured},\{f.laid},\{f.placed},\{f.same},\{f.insts},\{if f.looks { 1 } else { 0 }},\{if f.painted { 1 } else { 0 }},\{f.passes},\{json_num(f.build_ms)},\{json_num(f.layout_ms)},\{json_num(f.paint_ms)},\{json_num(f.tree_ms)},\{json_num(f.present_ms)},\{json_num(f.total_ms)},\{json_num(f.dirty_share)},\{json_num(f.gpu_ms)}]"
+}
+
+///|
+fn json_counts(c : BenchCounts) -> String {
+  "{\"shape_rasterized\":\{c.shape_rasterized},\"shape_lru_hits\":\{c.shape_lru_hits},\"shape_atlas_puts\":\{c.shape_atlas_puts},\"shape_gpu_emits\":\{c.shape_gpu_emits},\"halos_blurred\":\{c.halos_blurred},\"halos_put\":\{c.halos_put},\"text_shapes\":\{c.text_shapes},\"text_glyphs\":\{c.text_glyphs},\"text_glyph_puts\":\{c.text_glyph_puts},\"meter_shape_runs\":\{c.meter_shape_runs},\"meter_glyph_hits\":\{c.meter_glyph_hits},\"meter_glyph_raster\":\{c.meter_glyph_raster},\"meter_glyph_uploads\":\{c.meter_glyph_uploads}}"
+}
+
+///| A phase as every run drew it: its summary over all their frames, the caches' counts of the first run and of the
+///| last, then the first run's frames.
+fn json_phase(runs : Array[BenchPhase]) -> String {
+  let p = runs[0]
+  let all : Array[BenchFrame] = []
+  let drawn : Array[Double] = []
+  for r in runs {
+    for f in r.frames {
+      all.push(f)
+    }
+    drawn.push(r.frames.length().to_double())
+  }
+  let total : Array[Double] = []
+  let paint : Array[Double] = []
+  let build : Array[Double] = []
+  let layout : Array[Double] = []
+  let share : Array[Double] = []
+  let gpu : Array[Double] = []
+  let mut laid_most = 0
+  let mut laid_frames = 0
+  let mut insts_most = 0
+  let mut made_sum = 0
+  let mut over_1ms = 0
+  let mut over_budget = 0
+  for f in all {
+    total.push(f.total_ms)
+    paint.push(f.paint_ms)
+    build.push(f.build_ms)
+    layout.push(f.layout_ms)
+    share.push(f.dirty_share)
+    if f.gpu_ms >= 0.0 {
+      gpu.push(f.gpu_ms)
+    }
+    // (laid out anew: the window's tree's nodes and the frame's own boxes, whichever said more)
+    let laid = if f.tree_laid > f.laid { f.tree_laid } else { f.laid }
+    if laid > laid_most {
+      laid_most = laid
+    }
+    if laid > 0 {
+      laid_frames = laid_frames + 1
+    }
+    made_sum = made_sum + f.made
+    if f.insts > insts_most {
+      insts_most = f.insts
+    }
+    if f.total_ms > 1.0 {
+      over_1ms = over_1ms + 1
+    }
+    if f.total_ms > bench_period {
+      over_budget = over_budget + 1
+    }
+  }
+  let fs : Array[String] = []
+  for f in p.frames {
+    fs.push(json_frame(f))
+  }
+  let frames = json_list(fs)
+  // (`MOBILE_BENCH_FRAMES=all`: every run's frames, as rows, its counts and its length)
+  let every = if bench_config.all_frames {
+    let rs : Array[String] = []
+    let cs : Array[String] = []
+    let ms : Array[String] = []
+    for r in runs {
+      let rows : Array[String] = []
+      for f in r.frames {
+        rows.push(json_frame_row(f))
+      }
+      rs.push("[" + json_list(rows) + "]")
+      cs.push(json_counts(r.counts))
+      ms.push(json_num(r.ms))
+    }
+    ",\"runs_frames\":[\{json_list(rs, sep="\n      ")}],\"runs_counts\":[\{json_list(cs)}],\"runs_ms\":[\{json_list(ms)}]"
+  } else {
+    ""
+  }
+  "{\"name\":\{json_str(p.name)},\"ms\":\{json_num(p.ms)},\"runs\":\{runs.length()},\"frames_drawn\":\{json_spread(drawn)},\"total_ms\":\{json_spread(total)},\"build_ms\":\{json_spread(build)},\"layout_ms\":\{json_spread(layout)},\"paint_ms\":\{json_spread(paint)},\"gpu_ms\":\{json_spread(gpu)},\"dirty_share\":\{json_spread(share)},\"laid_max\":\{laid_most},\"frames_laid\":\{laid_frames},\"insts_max\":\{insts_most},\"nodes_made\":\{made_sum},\"frames_over_1ms\":\{over_1ms},\"frames_over_budget\":\{over_budget},\"counts\":\{json_counts(p.counts)},\"counts_last_run\":\{json_counts(runs[runs.length() - 1].counts)},\"frames\":[\{frames}]\{every}}"
+}
+
+///| A scenario run `runs.length()` times: the first run's first frame (the screen built whole), the first frame's time
+///| in every run, its phases, what each run drew at rest and why the first still asked, the atlas's pages.
+pub fn bench_json(runs : Array[Bench]) -> String {
+  let b = runs[0]
+  let first = if b.phases.length() > 0 && b.phases[0].frames.length() > 0 {
+    json_frame(b.phases[0].frames[0])
+  } else {
+    "null"
+  }
+  // (the screen built whole again in the runs after the first: what is kept across them kept)
+  let again : Array[Double] = []
+  let idle : Array[String] = []
+  for r in runs {
+    if r.phases.length() > 0 && r.phases[0].frames.length() > 0 {
+      again.push(r.phases[0].frames[0].total_ms)
+    }
+    idle.push(r.idle_frames.to_string())
+  }
+  let ps : Array[String] = []
+  for i, p in b.phases {
+    let same : Array[BenchPhase] = []
+    for r in runs {
+      if i < r.phases.length() && r.phases[i].name == p.name {
+        same.push(r.phases[i])
+      }
+    }
+    ps.push(json_phase(same))
+  }
+  let phases = json_list(ps, sep="\n    ")
+  // (whether the host drew glyphs ahead, each run's; the fingers and keys handed on: every run's with
+  // `MOBILE_BENCH_FRAMES=all`, the first run's otherwise)
+  let aheads : Array[String] = []
+  for r in runs {
+    aheads.push(if r.ahead_able { "true" } else { "false" })
+  }
+  let ahead = json_list(aheads)
+  // (every run's checks: run, phase, what, ok, what was seen)
+  let check_rows : Array[String] = []
+  for ri, r in runs {
+    for c in r.checks {
+      check_rows.push("[\{ri},\{json_str(c.phase)},\{json_str(c.what)},\{c.ok},\{json_str(c.said)}]")
+    }
+  }
+  let touch_runs : Array[String] = []
+  for ri, r in runs {
+    if ri > 0 && !bench_config.all_frames {
+      break
+    }
+    let ts : Array[String] = []
+    for x in r.touches {
+      ts.push("[\{json_str(x.phase)},\{json_num(x.at)},\{x.kind},\{json_num(x.x)},\{json_num(x.y)}]")
+    }
+    touch_runs.push("[" + json_list(ts) + "]")
+  }
+  "{\"name\":\{json_str(b.name)},\"group\":\{json_str(b.group)},\"w\":\{json_num(bench_w)},\"h\":\{json_num(b.h)},\"gpu_target\":{\"w\":\{json_num(bench_w)},\"h\":\{json_num(bench_h)}},\"runs\":\{runs.length()},\"first_frame\":\{first},\"first_frame_total_ms\":\{json_spread(again)},\"idle\":{\"ms\":\{json_num(bench_idle_ms)},\"frames\":[\{json_list(idle)}],\"why\":\{json_str(b.idle_why)}},\"atlas_pages\":\{b.atlas_pages},\"atlas_pages_colour\":\{b.atlas_pages_colour},\"ahead_able\":[\{ahead}],\"checks\":[\{json_list(check_rows)}],\"touches_runs\":[\{json_list(touch_runs, sep="\n    ")}],\"phases\":[\n    \{phases}]}"
+}

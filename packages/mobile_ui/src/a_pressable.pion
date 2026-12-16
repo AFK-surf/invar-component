@@ -1,0 +1,332 @@
+///| What a finger presses: the one place a control gets its press feedback, its target, its name and its haptic.
+///| Feedback starts the moment the finger comes down (never as it lifts: `m_press_in`) and springs back on `m_press`
+///| from wherever it is drawn, never past its rest; the target is never under `44pt` (`48dp` on Android); a press that
+///| turns into a scroll (the finger moving past Invar's touch slop, `mobile_tokens::press_slop`) is called off and does
+///| nothing; a finger slid off the target lets the feedback go back (and does nothing as it lifts there), slid back on
+///| it shows it again; a disabled one takes no press and plays no haptic. Motion reduced, sink and wash are there at
+///| once. A sink is a scale and a wash a colour: neither lays anything out.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui_context"
+import "view"
+
+///| How a press shows: `Sink`, the target drawn at `0.97` about its middle; `RowWash`, a clear row washed with the
+///| theme's `press` under the finger; `Wash(kind)`, `press` laid over the surface `kind`'s fill; `Ink`, an ink ground
+///| (`Theme::ink`) turned a little towards the canvas (a darkening wash does not show on it); `None`, nothing (its look
+///| its own).
+#derive(Eq)
+pub enum PressFeel {
+  Sink
+  RowWash
+  Wash(SurfaceKind)
+  Ink
+  None
+}
+
+///| What a press plays as it is done.
+#derive(Eq)
+pub enum Haptic {
+  None
+  /// A choice made: a tab, a segment.
+  Select
+  /// Something done.
+  Confirm
+  /// Something refused.
+  Reject
+}
+
+///| `haptic` played.
+fn pressable_play(haptic : Haptic) -> Unit {
+  match haptic {
+    Haptic::None => ()
+    Select => mobile_tokens::haptic_select()
+    Confirm => mobile_tokens::haptic_confirm()
+    Reject => mobile_tokens::haptic_reject()
+  }
+}
+
+///| `v` made a target called `label` (with `value` said beside it) in `role` (a `Button`, `Link` or `Tab`), at least
+///| `hit` across and down (`0`: the least a finger presses, `44pt` / `48dp`; never less than that), its press shown as
+///| `feel` says. Pressed, `haptic` plays and `on_press` runs; while `disabled` it takes no press, no focus and plays
+///| nothing (how it is drawn then is its caller's: `mobile_tokens::press_off_alpha`). A blank `label` is a target with
+///| no name: the Tester's gate says it `UNNAMED_PRESS`. `capsule`: a target as tall as that least reach, its ends round
+///| (half of it), so a press in a corner of its box is off it (a toast's trailing word).
+pub fn pressable(
+  v : view::View,
+  label~ : () -> String,
+  on_press~ : () -> Unit,
+  feel~ : PressFeel = PressFeel::Sink,
+  hit~ : Double = 0.0,
+  haptic~ : Haptic = Haptic::None,
+  disabled~ : () -> Bool = fn() { false },
+  role~ : view::Role = view::Role::Button,
+  value? : () -> String,
+  selected? : () -> Bool,
+  capsule~ : Bool = false,
+) -> view::View {
+  let reach = mobile_tokens::press_hit(mobile_tokens::platform_now(v), hit)
+  let able = fn() { !disabled() }
+  if capsule {
+    let _ = v.radius(view::Live::Is(reach / 2.0))
+  }
+  let _ = v
+  .min_width(view::Live::Is(Some(reach)))
+  .min_height(view::Live::Is(Some(reach)))
+  .presses(view::Live::By(able))
+  .focusable(view::Live::By(able))
+  .says(view::Live::By(fn() {
+    let words = match value {
+      Some(f) => f()
+      Option::None => ""
+    }
+    Some(pressable_said(role, label(), words, match selected { Some(f) => Some(f()); Option::None => Option::None }))
+  }))
+  .on_press(fn() {
+    // (a press on its way as it was disabled, the tree not yet told: none)
+    if able() {
+      pressable_play(haptic)
+      on_press()
+    }
+  })
+  match feel {
+    Sink => pressable_sink(v)
+    None => ()
+    _ => pressable_wash(v, by=v, feel=feel)
+  }
+  v
+}
+
+///| Whether the finger held on a target is still over it (`pressable_follow`), kept on the target with its id, so a
+///| target inside another never reads the outer one's.
+let pressable_over_ctx : ui_context::Context[Option[(view::NodeId, signals::Signal[Bool])]] = ui_context::Context::new(fn() {
+  None
+})
+
+///| `v` told, as the finger held on it moves, whether it is still over it: the tree's own test of where a press let go
+///| lands (`View::finger_target`), so what is shown is what lifting there does. Asked of `v` at each move
+///| (`View::claims`, the innermost asked first) and never taking the finger over: what scrolls round it still takes it
+///| past the slop. Once per target.
+fn pressable_follow(v : view::View) -> Unit {
+  match pressable_over_ctx.untracked(v) {
+    Some((id, _)) if id == v.id() => return
+    _ => ()
+  }
+  let over = signals::signal(true)
+  pressable_over_ctx.provide_is(v, Some((v.id(), over)))
+  let _ = v.claims(fn(dx : Double, dy : Double) -> Bool {
+    let (x0, y0) = v.window_down_point()
+    let now = v.finger_target(x0 + dx, y0 + dy)
+    if now != over.untracked() {
+      over.set(now)
+    }
+    false
+  })
+  v.reacts(fn() { v.pressed() }, fn(down : Bool) -> Unit {
+    if !down && !over.untracked() {
+      over.set(true)
+    }
+  }, at_start=false)
+}
+
+///| Whether `by` is shown pressed now (followed): its press shown (`press_shown`: at once, but a moment late in what
+///| scrolls, so a scroll flashes nothing) while the finger is still over it.
+pub fn pressable_held(by : view::View) -> Bool {
+  let over = match pressable_over_ctx.get(by) {
+    Some((id, s)) if id == by.id() => s.get()
+    _ => true
+  }
+  by.press_shown() && over
+}
+
+///| A way from `0` to `1` on `face` following `on`: in on `m_press_in` (the press answered the moment it comes), out on
+///| `m_press` (critically damped: back to rest without passing it), from wherever it is drawn; at once with motion
+///| reduced. It lands as `go_way` does for `reach` and the colour it turns (`tint`, read untracked each time it sets
+///| out: the colours as the theme draws them then).
+fn pressable_way_on(face : view::View, on : () -> Bool, reach~ : Double = 0.0, tint~ : () -> Double) -> motion::NodeWay {
+  let way = motion::NodeWay::new(0.0)
+  face.reacts(on, fn(now : Bool) -> Unit {
+    let tint = signals::untracked(tint)
+    if now {
+      mobile_tokens::go_way(way, face, 1.0, mobile_tokens::m_press_in, reach~, tint~)
+    } else {
+      mobile_tokens::go_way(way, face, 0.0, mobile_tokens::m_press, reach~, tint~)
+    }
+  }, at_start=false)
+  way
+}
+
+///| `v` drawn at `press_scale` about its middle while it is held (`pressable_held`): in on `m_press_in`, back on
+///| `m_press`, as a wash (`pressable_way_on`). A press only the Tester lights (every control at once, to measure the
+///| looks) sinks nothing. A scale draws: it lays nothing out.
+pub fn pressable_sink(v : view::View) -> Unit {
+  pressable_follow(v)
+  let way = motion::NodeWay::new(0.0)
+  // (a scale alone: its farthest edge, half its longer side from its middle, goes `1 - press_scale` of that a unit)
+  let reach = fn() {
+    let (w, h) = signals::untracked(fn() { v.laid_size() })
+    (1.0 - mobile_tokens::press_scale) * (if w > h { w } else { h }) / 2.0
+  }
+  v.reacts(fn() { pressable_held(v) }, fn(now : Bool) -> Unit {
+    if !now {
+      mobile_tokens::go_way(way, v, 0.0, mobile_tokens::m_press, reach=reach(), tint=0.0)
+    } else if signals::untracked(fn() { v.window_held() }) {
+      mobile_tokens::go_way(way, v, 1.0, mobile_tokens::m_press_in, reach=reach(), tint=0.0)
+    }
+  }, at_start=false)
+  let _ = v.scale(view::Live::By(fn() { 1.0 - (1.0 - mobile_tokens::press_scale) * way.shown(v) }), moves_besides=false)
+}
+
+///| What a target in `role` called `label` says, `value` beside it, `chosen` where it is one of a choice: checked
+///| (a checkbox, a switch, a radio, a menu's checked item), pressed (a toggle button: a filter chip), else selected (a
+///| tab, a segment, an option).
+fn pressable_said(role : view::Role, label : String, value : String, chosen : Option[Bool]) -> view::Said {
+  match chosen {
+    Option::None => view::said(role, label~, value~)
+    Some(on) =>
+    match role {
+      Checkbox | Switch | Radio | MenuItemCheckbox | MenuItemRadio =>
+      view::said(role, label~, value~, check=if on { view::Check::On } else { view::Check::Off })
+      Button => view::said(role, label~, value~, pressed=on)
+      _ => view::said(role, label~, value~, selected=on)
+    }
+  }
+}
+
+///| A target (`pressable`) holding what `children` puts in it.
+#render_thread
+pub fn Pressable(
+  parent : view::View,
+  label~ : () -> String,
+  on_press~ : () -> Unit,
+  feel~ : PressFeel = PressFeel::Sink,
+  hit~ : Double = 0.0,
+  haptic~ : Haptic = Haptic::None,
+  disabled~ : () -> Bool = fn() { false },
+  role~ : view::Role = view::Role::Button,
+  value? : () -> String,
+  selected? : () -> Bool,
+  capsule~ : Bool = false,
+  children~ : (view::View) -> Unit,
+) -> view::View {
+  parent.box(fn(b : view::View) -> Unit {
+    let _ = pressable(b, label=label, on_press=on_press, feel=feel, hit=hit, haptic=haptic, disabled=disabled, role=role, value?=value, selected?=selected, capsule=capsule)
+    children(b)
+  })
+}
+
+///| A wash (`RowWash`, `Wash`, `Ink`) drawn on `face` as the target `by` is held (`pressable_held`): where what is seen
+///| is not the target itself (a capsule inside a taller target, a disc inside its reach). `Sink` and `None` draw nothing
+///| here (a sink is the target's own). The way between rest and pressed is `pressable_way_on`'s, as a sink's, so the
+///| two come and go together. `Wash(kind)` washes `kind`'s fill as it stands where `face` is (a pill on a well its step
+///| darker: `surface_fill_on`). `shown` (followed, `0 … 1`, `Wash(kind)` only): how much of the surface is there under
+///| the wash, as `surface`'s `shown` fades it: none, a clear wash (`RowWash`'s); all, the surface's own wash; between,
+///| the two in proportion. `radius`: `face`'s corners, where what the wash fills is a shape of no surface's own (a
+///| capsule, a disc): `Auto` the corners of `Wash(kind)`'s surface, under any other feel the face's own (as unsaid).
+pub fn pressable_wash(face : view::View, by~ : view::View, feel~ : PressFeel, shown? : () -> Double, radius? : SurfaceRadius) -> Unit {
+  match radius {
+    Some(r) => pressable_corners(face, feel, r)
+    None => ()
+  }
+  match feel {
+    RowWash => {
+      let way = pressable_way_on(face, pressable_on(by), tint=fn() { mobile_tokens::fade_tint(surface_fill_here(face), mobile_tokens::theme(face).press) })
+      let _ = face.ground(view::Live::By(fn() { mobile_tokens::with_alpha(mobile_tokens::theme(face).press, way.shown(face)) }))
+    }
+    Wash(kind) =>
+    match shown {
+      Some(f) => {
+        // (between a clear wash and the surface's own, as `f` says: it turns no channel more than the more of the two)
+        let way = pressable_way_on(face, pressable_on(by), tint=fn() {
+          let th = mobile_tokens::theme(face)
+          let fill = pressable_fill(face, kind)
+          let own = mobile_tokens::turn_tint(fill, fill, mobile_tokens::over(fill, th.press))
+          // (the clear wash over what shows where the surface is not: the one round it)
+          let here = surface_on(face)
+          let clear = mobile_tokens::fade_tint(surface_fill(th, if here == kind { surface_under(face) } else { here }), th.press)
+          if own > clear { own } else { clear }
+        })
+        let _ = face.ground(view::Live::By(fn() {
+          let th = mobile_tokens::theme(face)
+          let k = way.shown(face)
+          let fill = pressable_fill(face, kind)
+          let clear = mobile_tokens::with_alpha(th.press, k)
+          mobile_tokens::lerp_color(clear, mobile_tokens::lerp_color(fill, mobile_tokens::over(fill, th.press), k), f())
+        }))
+      }
+      None => pressable_tint(face, by~, fn(_th) { pressable_fill(face, kind) })
+    }
+    Ink =>
+    pressable_tint(face, by~, fn(th) { th.ink }, pressed=fn(th, base) {
+      mobile_tokens::lerp_color(base, th.canvas, mobile_tokens::press_ink_to_canvas)
+    })
+    _ => ()
+  }
+}
+
+///| `face`'s ground `rest` (followed), turned to `pressed` (the theme's `press` laid over it, unless said) as the target
+///| `by` is held, the way between `pressable_way_on`'s: a wash over a ground that is no surface's (an accent capsule),
+///| `face`'s corners as `radius` says (`Auto`: the face's own, as unsaid).
+fn pressable_tint(
+  face : view::View,
+  by~ : view::View,
+  rest : (mobile_tokens::Theme) -> Int64,
+  pressed~ : (mobile_tokens::Theme, Int64) -> Int64 = fn(th, base) { mobile_tokens::over(base, th.press) },
+  radius? : SurfaceRadius,
+) -> Unit {
+  match radius {
+    Some(r) => pressable_corners(face, PressFeel::None, r)
+    None => ()
+  }
+  // (it lands by the turn from `rest` to `pressed`, over what `face` stands on)
+  let way = pressable_way_on(face, pressable_on(by), tint=fn() {
+    let th = mobile_tokens::theme(face)
+    let base = rest(th)
+    mobile_tokens::turn_tint(surface_fill_here(face), base, pressed(th, base))
+  })
+  let _ = face.ground(view::Live::By(fn() {
+    let th = mobile_tokens::theme(face)
+    let base = rest(th)
+    mobile_tokens::lerp_color(base, pressed(th, base), way.shown(face))
+  }))
+}
+
+///| `face`'s corners as `radius` says for the wash `feel` draws on it: `Auto` the surface's own under `Wash(kind)`,
+///| the face's own under any other.
+fn pressable_corners(face : view::View, feel : PressFeel, radius : SurfaceRadius) -> Unit {
+  let kind = match feel {
+    Wash(k) => k
+    _ => SurfaceKind::Canvas
+  }
+  surface_corners(face, kind, radius)
+}
+
+///| Whether `by` is held, as a wash follows it: told as the finger moves off it and back (`pressable_follow`).
+fn pressable_on(by : view::View) -> () -> Bool {
+  pressable_follow(by)
+  fn() { pressable_held(by) }
+}
+
+///| The fill of `kind` drawn on `face` (followed): as it stands on the surface round `face`, or round `face`'s own
+///| surface where `face` is one of `kind` (a chip's capsule): a pill on a well its step darker.
+fn pressable_fill(face : view::View, kind : SurfaceKind) -> Int64 {
+  let here = surface_on(face)
+  let on = if here == kind { surface_under(face) } else { here }
+  surface_fill_on(mobile_tokens::theme(face), kind, on)
+}
+
+///| The target `v` reaching past what is seen of it, `visual` points across, to the least a finger presses: clear, as
+///| much past it on each side, its middle where the visual's is, laid out as the visual alone (nothing beside it
+///| pushed). `wide`: what is seen is as wide as what it holds (a capsule of words): it reaches past it above and below
+///| only, and is at least a finger's reach across. Nothing where the visual is already that large.
+pub fn pressable_extend(v : view::View, visual~ : Double, wide~ : Bool = false) -> Unit {
+  let reach = hit_of(v)
+  let out = if reach > visual { (reach - visual) / 2.0 } else { 0.0 }
+  let side = visual + 2.0 * out
+  if wide {
+    let _ = v.height(view::Live::Is(Some(side))).min_width(view::Live::Is(Some(reach))).margin(view::Live::Is((0.0, -out, 0.0, -out))).center()
+  } else {
+    let _ = v.fixed(side, side).margin(view::Live::Is((-out, -out, -out, -out))).center()
+  }
+}

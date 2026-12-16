@@ -4,7 +4,8 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 
 ## Before a commit
 
-- `bash scripts/gates.sh` passes: format, check (native + `wasm32`), every test, no glass, hygiene.
+- `bash scripts/gates.sh` passes: format, check (native + `wasm32`, the tool packages too), one Invar revision in every
+  manifest and lock, every test, no glass, hygiene, layers (README, "Gates").
 - A visible change comes with its 3x pictures from `packages/mobile_shots`, before and after, same size and data.
 - One component per file in `packages/mobile_ui/src/`, its tests beside it in `<file>_test.pion`, its pictures in `packages/mobile_shots/src/shots_<name>.pion`.
 

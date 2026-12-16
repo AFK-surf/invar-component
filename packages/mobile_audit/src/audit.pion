@@ -36,13 +36,21 @@ pub fn mobile_native_faults(t : ui::Tester, allow_glass~ : Bool = false, android
           scrollers.push((d.id, d.x, d.y, d.w, d.h))
         }
       }
+      // (up and down unless it is itself the node a scroll across scrolls in: read off its Scroll, never guessed from
+      // how wide what it holds is, so a row across that all fits, or a column holding a wide row, reads as it is)
       let vertical = fn(s : (view::NodeId, Double, Double, Double, Double)) -> Bool {
-        for d in drawn {
-          if tree.is_scroll_held(d.id) && tree.holds(s.0, d.id) && d.w > s.3 + 1.0 {
-            return false
+        match tree.view_of(s.0) {
+          Some(v) =>
+          match v.scroll_holding(across=true) {
+            Some(sc) =>
+            match sc.shown_by() {
+              Some(host) => host.id() != s.0
+              None => true
+            }
+            None => true
           }
+          None => true
         }
-        true
       }
       for outer in scrollers {
         for inner in scrollers {
@@ -173,4 +181,84 @@ pub fn assert_host_driven_motion(
     )
   }
   seen
+}
+
+///| How a spring said by `act` lands, seen frame by frame as a host that draws only the frames asked for draws them for
+///| `ms`: `probe` read after each frame drawn, each of its numbers in least steps (a place in half device pixels, a
+///| colour in 8-bit levels: `mobile_tokens::land_px`, `land_level`). Holds that it lands (draws its end, still, from
+///| some frame on, and asks for no frame more) from a frame within one least step of its end in every number, having
+///| moved less than one in the frame before that (`mobile_tokens::go_way`). `snapped`: what it moves is set on whole
+///| device pixels (`moved_by_way_on_pixels`), so each step drawn is a whole pixel (two least steps): then the last one
+///| is one pixel at most and comes while the spring still goes (a frame drawn the same after it), landing drawing none.
+///| Gives the moment it was first drawn at its end (ms after `act`) and the frames drawn up to it.
+pub fn assert_lands_near(
+  t : ui::Tester,
+  act~ : () -> Unit,
+  probe~ : () -> Array[Double],
+  ms~ : Double = 800.0,
+  snapped~ : Bool = false,
+  label~ : String = "",
+) -> (Double, Int) {
+  t.record_host()
+  let start = t.time()
+  let seen : Array[Array[Double]] = [probe()]
+  let at : Array[Double] = [0.0]
+  act()
+  let end = start + ms
+  while t.time() < end {
+    if t.frame_as_host() {
+      seen.push(probe())
+      at.push(t.time() - start)
+    }
+  }
+  let _ = t.host_frames()
+  let n = seen.length()
+  let last = seen[n - 1]
+  let same = fn(a : Array[Double], b : Array[Double]) -> Bool {
+    if a.length() != b.length() {
+      return false
+    }
+    for i in 0..<a.length() {
+      if (a[i] - b[i]).abs() > 1.0e-6 {
+        return false
+      }
+    }
+    true
+  }
+  // (the first frame from which on it is drawn at its end)
+  let mut k = n - 1
+  while k > 0 && same(seen[k - 1], last) {
+    k = k - 1
+  }
+  let say = fn() -> String {
+    let mut s = ""
+    for i in 0..<n {
+      s = s + "\n  \{at[i]}ms"
+      for x in seen[i] {
+        s = s + " \{x}"
+      }
+    }
+    s
+  }
+  if k < 2 || !same(seen[n - 1], probe()) {
+    halt::saying("lands \{label}: no way seen landing (\{k} frame(s) before its end)\{say()}", loc="mobile_audit/audit.pion")
+  }
+  if snapped && k > n - 2 {
+    halt::saying("lands \{label}: its last pixel step drawn as it landed, no frame of its spring after it\{say()}", loc="mobile_audit/audit.pion")
+  }
+  let most = if snapped { 2.0 + 1.0e-6 } else { 1.0 }
+  for i in 0..<last.length() {
+    let off = (seen[k - 1][i] - last[i]).abs()
+    let step = (seen[k - 1][i] - seen[k - 2][i]).abs()
+    if (snapped && (off > most || step > most)) || (!snapped && (off >= most || step >= most)) {
+      halt::saying(
+        "lands \{label}: number \{i} a frame before it lands is \{off} least steps off its end, moved \{step} in the frame before (under 1 each wanted)\{say()}",
+        loc="mobile_audit/audit.pion",
+      )
+    }
+  }
+  if host_frames_over(t, 100.0) > 0 {
+    halt::saying("lands \{label}: frames asked for after it landed", loc="mobile_audit/audit.pion")
+  }
+  (at[k], k)
 }

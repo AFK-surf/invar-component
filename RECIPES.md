@@ -1,0 +1,223 @@
+# Recipes
+
+Common screens put together from public components only, as the example pages in `packages/mobile_pages` do. Each
+recipe is a short, complete piece of code and points at the page that does the same in full. They assume
+
+```pion
+import "mobile_tokens"
+import "mobile_ui"
+import "nav"
+import "signals"
+import "ui"
+import "view"
+```
+
+and a package with `[render_thread] enabled = true` (see `packages/mobile_pages/pion.toml`). Sizes and behaviour of each
+component are in [CATALOG.md](CATALOG.md).
+
+Three rules every recipe follows:
+
+- A screen is a `Screen`; what scrolls is one `ScrollColumn` (never two vertical scrolls); bars and floats are laid
+  over it after it, overlays (`ContextMenu`, `ConfirmationDialog`, `ToastOverlay`) last, so they are on top and the
+  system's Back reaches them first.
+- The column keeps clear of the bars with `top` / `foot` (`nav_bar_room`, `foot_of`), and a bar reads the column's
+  scroll (`scrolled`, and `scroll` under a large title): never work out a fold of your own or move the scroll to snap
+  it. What scrolls under a bar goes out of sight on its soft edge, which is right only over the plain canvas.
+- A page calls no `view` styling or layout itself (`scripts/check_layers.py`): spacing is `Spacer` / `PageInset`, the
+  rest is component arguments.
+
+## 1. Root page: large title over a list
+
+A settings-style root page: `TitleMode::Large` beside the buttons, rows on the canvas, a rule between groups.
+
+```pion
+#render_thread
+pub fn MySettings(parent : view::View) -> view::View {
+  mobile_ui::Screen(parent, children=fn(root : view::View) -> Unit {
+    let sc = view::Scroll::list()
+    let haptics = signals::signal(true)
+    let top = fn(col : view::View) -> Double { mobile_ui::nav_bar_room(col, mode=mobile_ui::TitleMode::Large) }
+    let foot = fn(col : view::View) -> Double { mobile_tokens::foot_of(col) + mobile_tokens::sp_24 }
+    let _ = mobile_ui::ScrollColumn(root, scroll=sc, top~, foot~, children=fn(col : view::View) -> Unit {
+      let _ = mobile_ui::NavRow(col, title=fn() { "Appearance" }, value=fn() { "Automatic" }, on_push=fn() { () })
+      let _ = mobile_ui::GroupRule(col)
+      let _ = mobile_ui::ToggleRow(col, title=fn() { "Haptics" }, on=fn() { haptics.get() }, on_change=fn(v) { haptics.set(v) })
+      let _ = mobile_ui::LinkRow(col, title=fn() { "Help center" }, on_open=fn() { () })
+    })
+    // (after the column: the bar lies over it; `scroll` keeps it from resting part way through the title's fold)
+    let _ = mobile_ui::NavBar(root, title=fn() { "Settings" }, mode=mobile_ui::TitleMode::Large, scrolled=fn() { sc.drawn_now() }, scroll=fn() { Some(sc) })
+  })
+}
+```
+
+In full: `settings_page` in `packages/mobile_pages/src/settings.pion` (the column, every row preset, the bar at the
+end); a tab's root page with buttons in its bar is `issues_bar` / `issues_mine` in
+`packages/mobile_pages/src/issues.pion`.
+
+## 2. Push a detail page
+
+`NavStack` over a `nav::NavController`: a row pushes a route, the page built for it has a back button and a large
+title under it that folds into the inline one. iOS takes it back with a swipe from the left edge, Android with Back.
+
+```pion
+#render_thread
+pub fn MyIssues(parent : view::View) -> view::View {
+  mobile_ui::Screen(parent, children=fn(root : view::View) -> Unit {
+    let stack : nav::NavController[String] = nav::NavController::new("root", "")
+    let _ = mobile_ui::NavStack(root, nav=stack, root=fn(home : view::View) -> Unit {
+      let _ = mobile_ui::screen(home)
+      let _ = mobile_ui::ScrollColumn(home, top=fn(c : view::View) -> Double { mobile_ui::nav_bar_room(c) }, foot=fn(c : view::View) -> Double { mobile_tokens::foot_of(c) }, children=fn(col : view::View) -> Unit {
+        let _ = mobile_ui::ListRow(col, title=fn() { "Sync streaks across devices" }, subtitle=fn() { "Due Friday" }, on_press=fn() { stack.push("issue-1", "ENG-138") })
+      })
+      let _ = mobile_ui::NavBar(home, title=fn() { "Issues" })
+    }, page=fn(v : view::View, id : String) -> Unit {
+      let _ = mobile_ui::screen(v)
+      let sc = view::Scroll::list()
+      // (where the column starts: told by the bar as its title wraps)
+      let room = signals::signal(signals::untracked(fn() { mobile_ui::nav_bar_room(v, mode=mobile_ui::TitleMode::Large, leads=true) }))
+      let _ = mobile_ui::ScrollColumn(v, scroll=sc, top=fn(_c : view::View) -> Double { room.get() }, foot=fn(c : view::View) -> Double { mobile_tokens::foot_of(c) }, children=fn(page : view::View) -> Unit {
+        // (tall enough for the large title to go all the way under the bar)
+        mobile_ui::nav_fold_room(page, v, fn() { room.get() })
+        let _ = mobile_ui::PageInset(page, children=fn(d : view::View) -> Unit {
+          let _ = mobile_ui::Body(d, text=fn() { "Streaks should match on every device." }, compact=true)
+        })
+      })
+      let _ = mobile_ui::NavBar(v, title=fn() { "Sync streaks across devices" }, subtitle=fn() { id }, mode=mobile_ui::TitleMode::Large, scrolled=fn() { sc.drawn_now() }, scroll=fn() { Some(sc) }, room~, leading=fn(l) {
+        let _ = mobile_ui::IconButton(l, icon="chevron-left", label="Back", on_press=fn() { let _ = stack.pop() })
+      })
+    })
+  })
+}
+```
+
+In full: `issues_window` in `packages/mobile_pages/src/issues.pion` (the `NavStack` over the tab shell,
+`IssuesState::open` pushing, `page=` building the issue) and `detail_page` in `packages/mobile_pages/src/detail.pion`
+(the `room` signal, `nav_fold_room`, the bar with back and an `IconGroup`).
+
+## 3. A sheet of grey groups
+
+A `Sheet` with a `SheetHead` (quiet ×, accent ✓) holding `SheetGroups`: each group lays itself `group_x` in from the
+card, so nothing adds a margin of its own. `SheetPresence` sinks a `MobileShell`'s tab bar while it is up.
+
+```pion
+fn my_customize(root : view::View, sheet : mobile_ui::SheetHost, presence : mobile_ui::SheetPresence) -> Unit {
+  let sub_issues = signals::signal(true)
+  let _ = mobile_ui::Sheet(root, host=sheet, presence~, head=fn(hd : view::View) -> Unit {
+    let _ = mobile_ui::SheetHead(hd, title=fn() { "Customize" }, on_close=fn() { sheet.close() }, confirm=("Done", fn() { sheet.close() }))
+  }, content=fn(c : view::View) -> Unit {
+    let _ = mobile_ui::SheetGroups(c, children=fn(w : view::View) -> Unit {
+      let _ = mobile_ui::WellGroup(w, label="Display", children=fn(g : view::View) -> Unit {
+        let _ = mobile_ui::WellRow(g, title=fn() { "Show sub-issues" }, icon="git-branch", trailing=fn(e : view::View) -> Unit {
+          let _ = mobile_ui::Toggle(e, label=fn() { "Show sub-issues" }, on=fn() { sub_issues.get() }, on_change=fn(v) { sub_issues.set(v) })
+        })
+      })
+      let _ = mobile_ui::PageInset(w, side=mobile_ui::InsetSide::WellInset, children=fn(e : view::View) -> Unit {
+        let _ = mobile_ui::InlineEmpty(e, text=fn() { "No hidden items" })
+      })
+    })
+  })
+}
+```
+
+Open it with `sheet.open()` (`Medium`) or `sheet.open(detent=mobile_ui::Detent::Large)`. In full: the `Sheet` in
+`issues_window` (`packages/mobile_pages/src/issues.pion`), opened from the `⋯` menu's "Customize" in `issues_bar`,
+built ahead in the quiet (`ahead=true, ahead_idle=true`).
+
+## 4. Menus: tapped and long-pressed
+
+One `MenuHost` per screen and its `ContextMenu` layer laid last. A menu grows out of the view it is shown from: a
+button, a row (`MenuRow` hands itself to `on_open`) or a message held still (`long_press=true` adds the haptic tick).
+
+```pion
+fn my_thread(root : view::View, col : view::View) -> Unit {
+  let menu = mobile_ui::MenuHost::new()
+  let start = signals::signal(0)
+  let starts = ["My issues", "Inbox"]
+  let _ = mobile_ui::MenuRow(col, title=fn() { "Start page" }, value=fn() { starts[start.get()] }, on_open=fn(row : view::View) {
+    menu.show(row, [
+      mobile_ui::MenuItem::new("My issues", on_press=fn() { start.set(0) }, checked=signals::untracked(fn() { start.get() }) == 0),
+      mobile_ui::MenuItem::new("Inbox", on_press=fn() { start.set(1) }, checked=signals::untracked(fn() { start.get() }) == 1),
+    ])
+  })
+  let _ = mobile_ui::MessageBubble(col, text=fn() { "Plan a day in Lisbon" }, on_long_press=fn(v : view::View) {
+    menu.show(v, [
+      mobile_ui::MenuItem::new("Copy", on_press=fn() { () }, icon="copy"),
+      mobile_ui::MenuItem::new("Delete", on_press=fn() { () }, icon="trash", destructive=true, section=true),
+    ], long_press=true)
+  })
+  let _ = mobile_ui::ContextMenu(root, host=menu)
+}
+```
+
+In full: long press in `assistant_held` / `assistant_mine` / `assistant_reply` (`packages/mobile_pages/src/assistant.pion`);
+a `MenuRow` in `settings_page` (`settings.pion`); a `WellRow` ending in `value_mark(..., mark=UpDown)` opening a menu
+of states in `detail_page` (`detail.pion`, with `detail_choices`); a bar button's menu with a group header and a
+section in `issues_bar` (`issues.pion`). `pages_menu_from` / `pages_anchor` in `pages.pion` keep the view a menu grows
+out of.
+
+## 5. Drag to reorder
+
+`ReorderList` in a sheet's groups: the `≡` grip takes a drag at once, a long press anywhere on a row takes it too;
+`reorder_moved` applies the move.
+
+```pion
+fn my_sidebar(w : view::View, order : signals::Signal[Array[String]]) -> Unit {
+  let _ = mobile_ui::ReorderList(
+    w,
+    items=fn() { order.get() },
+    icon=fn(name) { if name == "Inbox" { "inbox" } else { "star" } },
+    badge=fn(name) { if name == "Inbox" { "3" } else { "" } },
+    on_move=fn(from, to) { order.set(mobile_ui::reorder_moved(order.untracked(), from, to)) },
+    label="Sidebar",
+  )
+}
+```
+
+In full: the `ReorderList` inside `SheetGroups` in `issues_window` (`packages/mobile_pages/src/issues.pion`), its order
+held in `IssuesState.order`.
+
+## 6. A conversation with a Composer
+
+Messages on the canvas in one `ScrollColumn` that stands clear of the composer, the soft edge over the composer's top
+(24 at rest, growing to 40 as messages go on under it: `past`), the `Composer` on the screen's foot (8 over the
+keyboard while it is up).
+
+```pion
+#render_thread
+pub fn MyChat(parent : view::View) -> view::View {
+  mobile_ui::Screen(parent, children=fn(root : view::View) -> Unit {
+    let field = ui::Field::new()
+    let said : signals::Signal[Array[String]] = signals::signal([])
+    let sc = view::Scroll::list()
+    let top = fn(col : view::View) -> Double { mobile_ui::nav_bar_room(col) }
+    let tail = fn(v : view::View) -> Double { mobile_tokens::foot_of(v) + mobile_tokens::composer_h + mobile_tokens::sp_24 }
+    let _ = mobile_ui::ScrollColumn(root, scroll=sc, top~, foot=tail, gap=mobile_tokens::sp_24, children=fn(col : view::View) -> Unit {
+      col.each(fn() { said.get() }, fn(s : String) -> String { s }, fn(row : view::View, s : signals::Signal[String]) -> Unit {
+        let _ = mobile_ui::MessageBubble(row, text=fn() { s.get() })
+      }, at_once=true)
+    })
+    let _ = mobile_ui::NavBar(root, title=fn() { "Assistant" }, subtitle=fn() { "Quick answers" }, scrolled=fn() { sc.drawn_now() })
+    let _ = mobile_ui::EasingEdge(root, top=false, height=0.0, reach=tail, past=fn() { mobile_ui::scroll_past_foot(sc) })
+    let _ = mobile_ui::Composer(root, field~, placeholder="Ask anything", on_add=fn() { () }, on_send=fn(s : String) {
+      let all = said.untracked().copy()
+      all.push(s)
+      said.set(all)
+    })
+  })
+}
+```
+
+In full: `assistant_home` in `packages/mobile_pages/src/assistant.pion` (replies with `MessageActions`, an empty chat's
+greeting in a `ScreenLayer` with `EmptyState`, an `IconGroup` and menu in the bar, `assistant_tail`).
+
+## More, in the example pages
+
+| Screen | Where |
+|---|---|
+| Tabs: `MobileShell` with badges and an action circle, each tab's bar in its own `ScreenLayer` | `issues_window`, `issues_tabs`, `issues_bar` in `issues.pion` |
+| Filter chips over grouped rows (`ChipRow`, `GroupHeader` with `+`, `StatusRing` leads) | `issues_mine`, `issues_row` in `issues.pion` |
+| Search with recent searches, results and an empty state (`SearchField`, `PageInset(side=Flush, least=empty_least_h)`, `EmptyState`) | `issues_search` in `issues.pion` |
+| A destructive confirmation and a toast (`DialogHost::show`, `DialogAction`, `ToastHost::show`) | `ask_delete` in `detail_page` (`detail.pion`); the Log out row in `settings_page` (`settings.pion`); the layers in `pages_overlays` (`detail.pion`) |
+| A foot bar: a round button beside the one commit (`EasingEdge` at the foot, `FootBar`, `gives_way`, `Button(kind=Ink, fill=true)`) | the end of `detail_page` in `detail.pion` |
+| A segmented switch between two lists (`Segmented` in `PageInset(side=Chrome)`) | `detail_page` in `detail.pion` |
+| An account row with an avatar, switches in `SettingRow` | `settings_avatar`, `settings_switch`, `settings_page` in `settings.pion` |

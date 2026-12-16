@@ -1,0 +1,1123 @@
+import "headless"
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A screen in the given look and system, `20` from the sides, `12` between what `body` puts in it.
+fn a_pressable_test_screen(dark : Bool, android : Bool, body : (view::View) -> Unit) -> (view::View) -> Unit {
+  fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      let _ = p.fill().padding(view::Live::Is((20.0, 80.0, 20.0, 40.0))).gap(view::Live::Is(12.0)).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      body(p)
+    })
+  }
+}
+
+///| What is drawn of node `v`.
+fn a_pressable_test_drawn(t : ui::Tester, v : view::View) -> view::Drawn {
+  let id = v.id()
+  for d in t.drawn() {
+    if d.id == id {
+      return d
+    }
+  }
+  abort("node not drawn")
+}
+
+///| The node a ref holds.
+fn a_pressable_test_node(r : signals::Ref[Option[view::View]]) -> view::View {
+  match r.v {
+    Some(v) => v
+    None => abort("no node")
+  }
+}
+
+///| A face `w` by `h` (no look of its own).
+fn a_pressable_test_face(v : view::View, w : Double, h : Double) -> Unit {
+  let _ = v.box(fn(f : view::View) -> Unit { let _ = f.fixed(w, h).points(view::Live::Is(false)) })
+}
+
+///|
+fn a_pressable_test_near(a : Double, b : Double, tol~ : Double = 0.01) -> Bool {
+  (a - b).abs() <= tol
+}
+
+///|
+fn a_pressable_test_nothing() -> Unit {
+  ()
+}
+
+///| What `probe` reads of `v` frame by frame: a finger down on its middle for `down` frames, then up for `up` frames,
+///| then left to settle.
+fn a_pressable_test_press_run(t : ui::Tester, v : view::View, probe : (view::Drawn) -> Double, down~ : Int = 8, up~ : Int = 30) -> Array[Double] {
+  let rest = a_pressable_test_drawn(t, v)
+  let (x, y) = (rest.x + rest.w / 2.0, rest.y + rest.h / 2.0)
+  let seen : Array[Double] = [probe(rest)]
+  t.touch(0, x, y)
+  for _ in 0..<down {
+    let _ = t.frame(ms=16.0)
+    seen.push(probe(a_pressable_test_drawn(t, v)))
+  }
+  t.touch(2, x, y)
+  for _ in 0..<up {
+    let _ = t.frame(ms=16.0)
+    seen.push(probe(a_pressable_test_drawn(t, v)))
+  }
+  let _ = t.frames(60, ms=16.0)
+  seen
+}
+
+///| A run said.
+fn a_pressable_test_say(a : Array[Double]) -> String {
+  let out : Array[String] = []
+  for x in a {
+    out.push(x.to_string())
+  }
+  out.join(" ")
+}
+
+///| Whether two runs are the same, frame for frame.
+fn a_pressable_test_same(a : Array[Double], b : Array[Double]) -> Bool {
+  if a.length() != b.length() {
+    return false
+  }
+  for i in 0..<a.length() {
+    if (a[i] - b[i]).abs() > 0.000001 {
+      return false
+    }
+  }
+  true
+}
+
+test "a_pressable: Sink goes in from the first frame down on m_press_in and back on m_press, never past its rest" {
+  let mine : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = ui::Tester::tree(a_pressable_test_screen(false, false, fn(p) {
+    let _ = Pressable(p, label=fn() { "Sink" }, on_press=a_pressable_test_nothing, children=fn(b) {
+      mine.v = Some(b)
+      a_pressable_test_face(b, 200.0, 50.0)
+    })
+  }), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  let a = a_pressable_test_press_run(t, a_pressable_test_node(mine), fn(d) { d.w }, down=12, up=40)
+  let low = a[0] * mobile_tokens::press_scale
+  let share = fn(w : Double) -> Double { (a[0] - w) / (a[0] - low) }
+  // (in: seen on the first frame, a short way rather than a cut, there within about 100ms)
+  debug_assert(share(a[1]) > 0.15 && share(a[1]) < 0.6, "part of the way on the first frame down: \{share(a[1])}")
+  debug_assert(share(a[2]) > share(a[1]) && share(a[6]) > 0.97, "there within six frames: \{a_pressable_test_say(a)}")
+  debug_assert(a_pressable_test_near(a[12], low, tol=0.05), "at 0.97 held: \{a[12]} of \{a[0]}")
+  // (back: critically damped, every frame nearer rest, never wider than it)
+  for i in 13..<a.length() {
+    debug_assert(a[i] >= a[i - 1] - 0.000001 && a[i] <= a[0] + 0.000001, "back without passing rest, frame \{i}: \{a_pressable_test_say(a)}")
+  }
+  debug_assert(share(a[14]) > 0.5, "the release a spring, not a cut: \{share(a[14])}")
+  debug_assert(a_pressable_test_near(a[a.length() - 1], a[0], tol=0.05), "back to rest")
+  t.dispose()
+}
+
+test "a_pressable: RowWash, Wash(kind) and Ink are their ground pressed, coming and going with the sink frame for frame, light and dark" {
+  let kinds : Array[(SurfaceKind, (mobile_tokens::Theme) -> Int64)] = [
+    (SurfaceKind::Canvas, fn(th) { th.canvas }),
+    (SurfaceKind::Floating, fn(th) { th.floating }),
+    (SurfaceKind::Menu, fn(th) { th.menu }),
+    (SurfaceKind::Sheet, fn(th) { th.sheet }),
+    (SurfaceKind::Well, fn(th) { th.well }),
+    (SurfaceKind::Pill, fn(th) { th.pill }),
+    (SurfaceKind::Raised, fn(th) { th.floating }),
+    (SurfaceKind::Dialog, fn(th) { if th.dark { th.well } else { th.sheet } }),
+  ]
+  for dark in [false, true] {
+    let th = mobile_tokens::Theme::of(dark)
+    // (the sink's share of the way, frame by frame: what every wash follows)
+    let sink : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let row : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let t = ui::Tester::tree(a_pressable_test_screen(dark, false, fn(p) {
+      let _ = Pressable(p, label=fn() { "Sink" }, on_press=a_pressable_test_nothing, children=fn(b) {
+        sink.v = Some(b)
+        a_pressable_test_face(b, 353.0, 48.0)
+      })
+      let _ = Pressable(p, label=fn() { "Row" }, on_press=a_pressable_test_nothing, feel=RowWash, children=fn(b) {
+        row.v = Some(b)
+        a_pressable_test_face(b, 353.0, 48.0)
+      })
+    }), w=393.0, h=852.0, dark=dark, platform=1)
+    let _ = t.frames(2, ms=16.0)
+    let w = a_pressable_test_press_run(t, a_pressable_test_node(sink), fn(d) { d.w }, down=30)
+    let k : Array[Double] = []
+    for x in w {
+      k.push((w[0] - x) / (w[0] * (1.0 - mobile_tokens::press_scale)))
+    }
+    let a = a_pressable_test_press_run(t, a_pressable_test_node(row), fn(d) { (d.ground & 0xFFL).to_double() }, down=30)
+    let most = (th.press & 0xFFL).to_double()
+    for i in 0..<a.length() {
+      debug_assert((a[i] - most * k[i]).abs() < 1.01, "row wash with the sink, frame \{i}: \{a[i]} against \{most * k[i]}")
+    }
+    debug_assert(a[0] == 0.0 && a[1] > 0.0 && a[30] == most, "clear at rest, washed on the first frame down, the press held")
+    debug_assert(a_pressable_test_drawn(t, a_pressable_test_node(row)).w == 353.0, "a row never sinks")
+    t.dispose()
+    // (each surface's Wash, and Ink)
+    let feels : Array[(PressFeel, (mobile_tokens::Theme) -> Int64, (mobile_tokens::Theme) -> Int64)] = []
+    for e in kinds {
+      let (kind, fill) = e
+      feels.push((Wash(kind), fill, fn(th) { mobile_tokens::over(fill(th), th.press) }))
+    }
+    feels.push((PressFeel::Ink, fn(th) { th.ink }, fn(th) { mobile_tokens::lerp_color(th.ink, th.canvas, mobile_tokens::press_ink_to_canvas) }))
+    for e in feels {
+      let (feel, rest, pressed) = e
+      let mine : signals::Ref[Option[view::View]] = signals::ref_new(None)
+      let t = ui::Tester::tree(a_pressable_test_screen(dark, false, fn(p) {
+        let _ = Pressable(p, label=fn() { "Wash" }, on_press=a_pressable_test_nothing, feel~, children=fn(b) {
+          mine.v = Some(b)
+          a_pressable_test_face(b, 120.0, 44.0)
+        })
+      }), w=393.0, h=852.0, dark=dark, platform=1)
+      let _ = t.frames(2, ms=16.0)
+      let a = a_pressable_test_press_run(t, a_pressable_test_node(mine), fn(d) { d.ground.to_double() }, down=30)
+      debug_assert(a[0] == rest(th).to_double() && a[1] != a[0], "its ground at rest, washed on the first frame down")
+      debug_assert(a[30] == pressed(th).to_double() && a[a.length() - 1] == a[0], "pressed held, back to rest")
+      t.dispose()
+    }
+  }
+}
+
+test "a_pressable: a secondary button made of Pressable is the button, its target, sink and wash frame for frame" {
+  let mine : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let cap_w = 160.0
+  let t = ui::Tester::tree(a_pressable_test_screen(false, true, fn(p) {
+    let _ = p.lines_up(view::Live::Is(Some(view::Along::Start)))
+    let _ = Button(p, label=fn() { "Before" }, on_press=a_pressable_test_nothing, kind=.Secondary, size=.S)
+    let _ = Pressable(p, label=fn() { "After" }, on_press=a_pressable_test_nothing, children=fn(b) {
+      pressable_extend(b, visual=mobile_tokens::btn_s, wide=true)
+      let _ = b.box(fn(cap : view::View) -> Unit {
+        mine.v = Some(cap)
+        let _ = cap.fixed(cap_w, mobile_tokens::btn_s).radius(view::Live::Is(mobile_tokens::r_capsule(mobile_tokens::btn_s))).points(view::Live::Is(false))
+        pressable_wash(cap, by=b, feel=Wash(SurfaceKind::Pill))
+      })
+    })
+  }), w=393.0, h=852.0, platform=2)
+  let _ = t.frames(2, ms=16.0)
+  let before = t.all(view::Role::Button, label="Before")[0].rect
+  let after = t.all(view::Role::Button, label="After")[0].rect
+  debug_assert(a_pressable_test_near(before.3, 48.0) && a_pressable_test_near(after.3, 48.0), "48dp targets: \{before.3} \{after.3}")
+  // (the capsules laid one after the other, 36dp each and a 12 gap: the targets reach past them, pushing nothing)
+  let cap = a_pressable_test_drawn(t, a_pressable_test_node(mine))
+  debug_assert(a_pressable_test_near(cap.y - (before.1 + 6.0), 36.0 + 12.0), "laid as its capsule: \{cap.y}")
+  debug_assert(a_pressable_test_near(after.1 + after.3 / 2.0, cap.y + cap.h / 2.0), "target round the capsule")
+  let button_cap = fn() -> view::Drawn {
+    let mut best : Option[view::Drawn] = None
+    for d in t.drawn() {
+      if d.radius >= 10.0 && d.y < before.1 + before.3 && d.y + d.h > before.1 {
+        best = Some(d)
+      }
+    }
+    match best {
+      Some(d) => d
+      None => abort("no capsule")
+    }
+  }
+  let probe = fn(d : view::Drawn) -> Double { d.ground.to_double() }
+  let a = a_pressable_test_press_run(t, a_pressable_test_node(mine), probe)
+  // (the button's capsule pressed through its own target)
+  let rest = button_cap()
+  let (x, y) = (rest.x + rest.w / 2.0, rest.y + rest.h / 2.0)
+  let b : Array[Double] = [probe(rest)]
+  let ra : Array[Double] = []
+  let rb : Array[Double] = [1.0]
+  t.touch(0, x, y)
+  for _ in 0..<8 {
+    let _ = t.frame(ms=16.0)
+    b.push(probe(button_cap()))
+    rb.push(button_cap().w / rest.w)
+  }
+  t.touch(2, x, y)
+  for _ in 0..<30 {
+    let _ = t.frame(ms=16.0)
+    b.push(probe(button_cap()))
+    rb.push(button_cap().w / rest.w)
+  }
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(a_pressable_test_same(a, b), "the same wash: \{a_pressable_test_say(a)} against \{a_pressable_test_say(b)}")
+  // (the sink, as a share of the capsule)
+  let node = a_pressable_test_node(mine)
+  let rest_w = a_pressable_test_drawn(t, node).w
+  ra.push(1.0)
+  let at = a_pressable_test_drawn(t, node)
+  t.touch(0, at.x + at.w / 2.0, at.y + at.h / 2.0)
+  for _ in 0..<8 {
+    let _ = t.frame(ms=16.0)
+    ra.push(a_pressable_test_drawn(t, node).w / rest_w)
+  }
+  t.touch(2, at.x + at.w / 2.0, at.y + at.h / 2.0)
+  for _ in 0..<30 {
+    let _ = t.frame(ms=16.0)
+    ra.push(a_pressable_test_drawn(t, node).w / rest_w)
+  }
+  // (the same sink frame for frame, but where one has landed (`mobile_tokens::go_way`: once its edge is within half a
+  // device pixel of its rest, `press_scale` or `1`) and the other, wider (`cap_w` against the button's own), goes on a
+  // frame more; each from within half a device pixel of its rest, by its own width)
+  let g = signals::untracked(fn() { a_pressable_test_node(mine).pixel_scale() })
+  let at_rest = fn(x : Double) -> Bool { (x - mobile_tokens::press_scale).abs() <= 0.000001 || (x - 1.0).abs() <= 0.000001 }
+  let mut same = ra.length() == rb.length()
+  let mut apart = 0
+  if same {
+    for i in 0..<ra.length() {
+      if (ra[i] - rb[i]).abs() > 0.000001 {
+        apart = apart + 1
+        same = same && (at_rest(ra[i]) || at_rest(rb[i]))
+      }
+    }
+  }
+  debug_assert(same && apart <= 4, "the same sink: \{a_pressable_test_say(ra)} against \{a_pressable_test_say(rb)}")
+  let lands_near = fn(xs : Array[Double], w : Double) {
+    for i = 1; i < xs.length(); i = i + 1 {
+      if at_rest(xs[i]) && !at_rest(xs[i - 1]) {
+        let off = (xs[i] - xs[i - 1]).abs() * w / 2.0 * g
+        debug_assert(off < mobile_tokens::land_px, "lands from within half a device pixel: \{off}px at frame \{i} of \{a_pressable_test_say(xs)}")
+      }
+    }
+  }
+  lands_near(ra, rest_w)
+  lands_near(rb, rest.w)
+  t.dispose()
+}
+
+test "a_pressable: the press moves on the host's own frames, turns back from where it is drawn, and at rest draws nothing" {
+  let mine : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = ui::Tester::tree(a_pressable_test_screen(false, false, fn(p) {
+    let _ = Pressable(p, label=fn() { "Press" }, on_press=a_pressable_test_nothing, children=fn(b) {
+      mine.v = Some(b)
+      a_pressable_test_face(b, 300.0, 50.0)
+    })
+  }), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="before")
+  let v = a_pressable_test_node(mine)
+  let rest = a_pressable_test_drawn(t, v)
+  let (x, y) = (rest.x + rest.w / 2.0, rest.y + rest.h / 2.0)
+  let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { t.touch(0, x, y) }, probe=fn() { a_pressable_test_drawn(t, v).w }, ms=400.0, min_travel=5.0, label="sink")
+  let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { t.touch(2, x, y) }, probe=fn() { a_pressable_test_drawn(t, v).w }, ms=600.0, min_travel=5.0, label="release")
+  mobile_audit::assert_idle_quiet(t, label="after")
+  // (let go one frame into its sink: back from there, no step larger than half the way)
+  t.touch(0, x, y)
+  let _ = t.frame(ms=16.0)
+  let mid = a_pressable_test_drawn(t, v).w
+  debug_assert(mid < rest.w - 0.5 && mid > rest.w * mobile_tokens::press_scale + 0.1, "mid-sink: \{mid}")
+  t.touch(2, x, y)
+  let mut was = mid
+  let mut most = 0.0
+  for _ in 0..<60 {
+    let _ = t.frame(ms=16.0)
+    let now = a_pressable_test_drawn(t, v).w
+    if (now - was).abs() > most {
+      most = (now - was).abs()
+    }
+    was = now
+  }
+  let travel = rest.w * (1.0 - mobile_tokens::press_scale)
+  debug_assert(most < travel / 2.0, "no jump after the reversal: the largest step \{most} of \{travel}")
+  debug_assert(a_pressable_test_near(a_pressable_test_drawn(t, v).w, rest.w, tol=0.05), "settled whole")
+  mobile_audit::assert_idle_quiet(t, label="settled")
+  t.dispose()
+}
+
+test "a_pressable: a row's wash moves on the host's frames, and lands at once with motion reduced" {
+  let mine : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = ui::Tester::tree(a_pressable_test_screen(false, false, fn(p) {
+    let _ = Pressable(p, label=fn() { "Row" }, on_press=a_pressable_test_nothing, feel=RowWash, children=fn(b) {
+      mine.v = Some(b)
+      a_pressable_test_face(b, 353.0, 48.0)
+    })
+  }), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  let v = a_pressable_test_node(mine)
+  let rest = a_pressable_test_drawn(t, v)
+  let (x, y) = (rest.x + rest.w / 2.0, rest.y + rest.h / 2.0)
+  let alpha = fn() { (a_pressable_test_drawn(t, v).ground & 0xFFL).to_double() }
+  let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { t.touch(0, x, y) }, probe=alpha, ms=400.0, min_frames=3, min_travel=5.0, label="wash")
+  t.touch(2, x, y)
+  let _ = t.frames(60, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="washed off")
+  t.set_reduce_motion(true)
+  let _ = t.frames(2, ms=16.0)
+  t.touch(0, x, y)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(a_pressable_test_drawn(t, v).ground == mobile_tokens::Theme::light().press, "reduced: washed at once")
+  t.touch(2, x, y)
+  t.dispose()
+}
+
+test "a_pressable: with motion reduced, the sink lands at once" {
+  let mine : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = ui::Tester::tree(a_pressable_test_screen(false, false, fn(p) {
+    let _ = Pressable(p, label=fn() { "Press" }, on_press=a_pressable_test_nothing, children=fn(b) {
+      mine.v = Some(b)
+      a_pressable_test_face(b, 300.0, 50.0)
+    })
+  }), w=393.0, h=852.0, platform=1)
+  t.set_reduce_motion(true)
+  let _ = t.frames(2, ms=16.0)
+  let v = a_pressable_test_node(mine)
+  let rest = a_pressable_test_drawn(t, v)
+  t.touch(0, rest.x + rest.w / 2.0, rest.y + rest.h / 2.0)
+  let _ = t.frames(2, ms=16.0)
+  let now = a_pressable_test_drawn(t, v).w
+  debug_assert(a_pressable_test_near(now, rest.w * mobile_tokens::press_scale, tol=0.2), "at 0.97 at once: \{now}")
+  t.touch(2, rest.x + rest.w / 2.0, rest.y + rest.h / 2.0)
+  t.dispose()
+}
+
+test "a_pressable: the target is 44pt on iOS and 48dp on Android at the least, more where asked, never less" {
+  for android in [false, true] {
+    let least = if android { 48.0 } else { 44.0 }
+    let t = ui::Tester::tree(a_pressable_test_screen(false, android, fn(p) {
+      let _ = p.lines_up(view::Live::Is(Some(view::Along::Start)))
+      let _ = Pressable(p, label=fn() { "Least" }, on_press=a_pressable_test_nothing, children=fn(b) { a_pressable_test_face(b, 20.0, 20.0) })
+      let _ = Pressable(p, label=fn() { "Asked less" }, on_press=a_pressable_test_nothing, hit=30.0, children=fn(b) { a_pressable_test_face(b, 20.0, 20.0) })
+      let _ = Pressable(p, label=fn() { "Asked more" }, on_press=a_pressable_test_nothing, hit=56.0, children=fn(b) { a_pressable_test_face(b, 20.0, 20.0) })
+    }), w=393.0, h=852.0, platform=if android { 2 } else { 1 })
+    let _ = t.frames(2, ms=16.0)
+    for k in [("Least", least), ("Asked less", least), ("Asked more", 56.0)] {
+      let (name, want) = k
+      let r = t.all(view::Role::Button, label=name)[0].rect
+      debug_assert(a_pressable_test_near(r.2, want) && a_pressable_test_near(r.3, want), "\{name} android=\{android}: \{r.2}×\{r.3}")
+    }
+    mobile_audit::assert_mobile_native(t, label="hit", android=android)
+    t.dispose()
+  }
+}
+
+test "a_pressable: pressable_extend reaches past a small visual, its middle kept, laying out nothing differently" {
+  for android in [false, true] {
+    let least = if android { 48.0 } else { 44.0 }
+    let lay = fn(extend : Bool) -> (view::View) -> Unit {
+      a_pressable_test_screen(false, android, fn(p) {
+        let _ = p.box(fn(r : view::View) -> Unit {
+          let _ = r.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).gap(view::Live::Is(8.0))
+          a_pressable_test_face(r, 30.0, 30.0)
+          if extend {
+            let _ = Pressable(r, label=fn() { "Small" }, on_press=a_pressable_test_nothing, children=fn(b) {
+              pressable_extend(b, visual=24.0)
+              let _ = b.box(fn(g : view::View) -> Unit { let _ = g.fixed(24.0, 24.0).ground(view::Live::Is(0x0285FFFFL)) })
+            })
+          } else {
+            let _ = r.box(fn(g : view::View) -> Unit { let _ = g.fixed(24.0, 24.0).ground(view::Live::Is(0x0285FFFFL)) })
+          }
+          let _ = r.box(fn(g : view::View) -> Unit { let _ = g.fixed(30.0, 30.0).ground(view::Live::Is(0xDC3B3BFFL)) })
+        })
+        let _ = Pressable(p, label=fn() { "Wide" }, on_press=a_pressable_test_nothing, children=fn(b) {
+          pressable_extend(b, visual=36.0, wide=true)
+          let _ = b.box(fn(g : view::View) -> Unit { let _ = g.fixed(120.0, 36.0).ground(view::Live::Is(0x34C759FFL)) })
+        })
+        let _ = p.box(fn(g : view::View) -> Unit { let _ = g.fixed(30.0, 30.0).ground(view::Live::Is(0xE3C24DFFL)) })
+      })
+    }
+    let spots = fn(t : ui::Tester) -> Array[(Double, Double, Double, Double)] {
+      let out : Array[(Double, Double, Double, Double)] = []
+      for d in t.drawn() {
+        if d.ground == 0x0285FFFFL || d.ground == 0xDC3B3BFFL || d.ground == 0x34C759FFL || d.ground == 0xE3C24DFFL {
+          out.push((d.x, d.y, d.w, d.h))
+        }
+      }
+      out
+    }
+    let t = ui::Tester::tree(lay(true), w=393.0, h=852.0, platform=if android { 2 } else { 1 })
+    let _ = t.frames(2, ms=16.0)
+    let with = spots(t)
+    let small = t.all(view::Role::Button, label="Small")[0].rect
+    let wide = t.all(view::Role::Button, label="Wide")[0].rect
+    mobile_audit::assert_mobile_native(t, label="extend", android=android)
+    t.dispose()
+    let t = ui::Tester::tree(fn(root) {
+      lay(false)(root)
+    }, w=393.0, h=852.0, platform=if android { 2 } else { 1 })
+    let _ = t.frames(2, ms=16.0)
+    let without = spots(t)
+    t.dispose()
+    // (the visuals where they stand without the small one's target)
+    debug_assert(with.length() == 4 && without.length() == 4, "four visuals: \{with.length()}")
+    for i in 0..<4 {
+      debug_assert(with[i] == without[i], "piece \{i} unmoved: \{with[i].0},\{with[i].1} against \{without[i].0},\{without[i].1}")
+    }
+    let blue = with[0]
+    debug_assert(a_pressable_test_near(small.2, least) && a_pressable_test_near(small.3, least), "a finger's reach: \{small.2}×\{small.3}")
+    debug_assert(
+      a_pressable_test_near(small.0 + small.2 / 2.0, blue.0 + 12.0) && a_pressable_test_near(small.1 + small.3 / 2.0, blue.1 + 12.0),
+      "centred on the visual",
+    )
+    let green = with[2]
+    let yellow = with[3]
+    debug_assert(a_pressable_test_near(wide.3, least) && a_pressable_test_near(wide.1 + wide.3 / 2.0, green.1 + 18.0), "wide: reach above and below")
+    debug_assert(a_pressable_test_near(yellow.1, green.1 + 36.0 + 12.0), "wide: what follows stands after the visual")
+  }
+}
+
+test "a_pressable: disabled takes no press, plays nothing and does not sink; enabled again it does" {
+  let off = signals::signal(true)
+  let presses = signals::ref_new(0)
+  let mine : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = ui::Tester::tree(a_pressable_test_screen(false, false, fn(p) {
+    let _ = Pressable(p, label=fn() { "Send" }, on_press=fn() { presses.v = presses.v + 1 }, haptic=Confirm, disabled=fn() { off.get() }, children=fn(b) {
+      mine.v = Some(b)
+      a_pressable_test_face(b, 200.0, 50.0)
+    })
+  }), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  let v = a_pressable_test_node(mine)
+  let rest = a_pressable_test_drawn(t, v)
+  let (x, y) = (rest.x + rest.w / 2.0, rest.y + rest.h / 2.0)
+  debug_assert(t.all(view::Role::Button, label="Send")[0].disabled, "said disabled")
+  t.touch(0, x, y)
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(a_pressable_test_drawn(t, v).w == rest.w, "no sink")
+  t.touch(2, x, y)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(presses.v == 0 && t.haptics().length() == 0, "nothing done, nothing played")
+  debug_assert(a_pressable_test_drawn(t, v).alpha == 1.0, "drawn as its caller draws it")
+  off.set(false)
+  let _ = t.frames(2, ms=16.0)
+  t.touch(0, x, y)
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(a_pressable_test_drawn(t, v).w < rest.w - 1.0, "sinks")
+  t.touch(2, x, y)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(presses.v == 1 && t.haptics() == [ui::Haptic::Confirm], "done once, one haptic: \{t.haptics().length()}")
+  t.dispose()
+}
+
+test "a_pressable: each haptic plays as the press is done, none for None" {
+  let t = ui::Tester::tree(a_pressable_test_screen(false, true, fn(p) {
+    let _ = Pressable(p, label=fn() { "Quiet" }, on_press=a_pressable_test_nothing, children=fn(b) { a_pressable_test_face(b, 100.0, 48.0) })
+    let _ = Pressable(p, label=fn() { "Pick" }, on_press=a_pressable_test_nothing, haptic=Select, children=fn(b) { a_pressable_test_face(b, 100.0, 48.0) })
+    let _ = Pressable(p, label=fn() { "Done" }, on_press=a_pressable_test_nothing, haptic=Confirm, children=fn(b) { a_pressable_test_face(b, 100.0, 48.0) })
+    let _ = Pressable(p, label=fn() { "Refuse" }, on_press=a_pressable_test_nothing, haptic=Reject, children=fn(b) { a_pressable_test_face(b, 100.0, 48.0) })
+  }), w=393.0, h=852.0, platform=2)
+  let _ = t.frames(2, ms=16.0)
+  t.click(view::Role::Button, label="Quiet")
+  debug_assert(t.haptics().length() == 0, "none")
+  // (a finger's press: down plays nothing, the press as it lifts plays its one)
+  let r = t.all(view::Role::Button, label="Pick")[0].rect
+  t.touch(0, r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
+  let _ = t.frame(ms=16.0)
+  debug_assert(t.haptics().length() == 0, "nothing on the way down")
+  t.touch(2, r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
+  let _ = t.frame(ms=16.0)
+  t.click(view::Role::Button, label="Done")
+  t.click(view::Role::Button, label="Refuse")
+  debug_assert(t.haptics() == [ui::Haptic::TextHandleMove, ui::Haptic::Confirm, ui::Haptic::Reject], "select, confirm, reject in order")
+  let _ = t.frames(60, ms=16.0)
+  mobile_audit::assert_mobile_native(t, label="haptics", android=true)
+  t.dispose()
+}
+
+test "a_pressable: named in its role with its value; a blank name is UNNAMED_PRESS" {
+  let t = ui::Tester::tree(a_pressable_test_screen(false, false, fn(p) {
+    let _ = Pressable(p, label=fn() { "Help" }, on_press=a_pressable_test_nothing, role=view::Role::Link, children=fn(b) { a_pressable_test_face(b, 100.0, 44.0) })
+    let _ = Pressable(p, label=fn() { "Inbox" }, on_press=a_pressable_test_nothing, role=view::Role::Tab, value=fn() { "3 unread" }, children=fn(b) {
+      a_pressable_test_face(b, 100.0, 44.0)
+    })
+    let _ = Pressable(p, label=fn() { "Save" }, on_press=a_pressable_test_nothing, children=fn(b) { a_pressable_test_face(b, 100.0, 44.0) })
+  }), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(t.all(view::Role::Link, label="Help").length() == 1, "a link")
+  let tab = t.all(view::Role::Tab, label="Inbox")
+  debug_assert(tab.length() == 1 && tab[0].value == "3 unread", "a tab with its value")
+  debug_assert(t.all(view::Role::Button, label="Save").length() == 1, "a button")
+  debug_assert(t.unnamed_press_faults().length() == 0, "every target named")
+  mobile_audit::assert_mobile_native(t, label="roles")
+  t.dispose()
+  let blank = ui::Tester::tree(a_pressable_test_screen(false, false, fn(p) {
+    let _ = Pressable(p, label=fn() { "" }, on_press=a_pressable_test_nothing, children=fn(b) { a_pressable_test_face(b, 100.0, 44.0) })
+  }), w=393.0, h=852.0, platform=1, unnamed_press_held=false)
+  let _ = blank.frames(2, ms=16.0)
+  let faults = blank.unnamed_press_faults()
+  debug_assert(faults.length() == 1 && faults[0].starts_with("[UNNAMED_PRESS]"), "a blank name said: \{faults.join(" | ")}")
+  blank.dispose()
+}
+
+test "a_pressable: in a scroller a finger moving past the touch slop calls the press off; within it the press is done" {
+  for android in [false, true] {
+    let presses = signals::ref_new(0)
+    let mine : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let t = ui::Tester::tree(fn(root : view::View) {
+      let _ = root.box(fn(p : view::View) -> Unit {
+        mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+        let _ = p.fill()
+        let _ = ui::scroll_box(p, fn(c : view::View) -> Unit {
+          let _ = Pressable(c, label=fn() { "Row" }, on_press=fn() { presses.v = presses.v + 1 }, feel=RowWash, children=fn(b) {
+            mine.v = Some(b)
+            a_pressable_test_face(b, 393.0, 48.0)
+          })
+          a_pressable_test_face(c, 393.0, 2000.0)
+        })
+      })
+    }, w=393.0, h=852.0, platform=if android { 2 } else { 1 })
+    let _ = t.frames(2, ms=16.0)
+    let v = a_pressable_test_node(mine)
+    let rest = a_pressable_test_drawn(t, v)
+    let (x, y) = (rest.x + rest.w / 2.0, rest.y + rest.h / 2.0)
+    let slop = mobile_tokens::press_slop()
+    // (past the slop: the scroller takes the finger, the wash goes, nothing is done)
+    t.touch(0, x, y)
+    // (in what scrolls the wash comes a moment late: `press_shown`)
+    let _ = t.frames(12, ms=16.0)
+    debug_assert((a_pressable_test_drawn(t, v).ground & 0xFFL) > 0L, "washed under the finger")
+    t.touch(1, x, y - slop * 0.5)
+    t.touch(1, x, y - slop * 3.0)
+    let _ = t.frames(30, ms=16.0)
+    debug_assert((a_pressable_test_drawn(t, v).ground & 0xFFL) == 0L, "the wash called off as it scrolls")
+    t.touch(2, x, y - slop * 3.0)
+    let _ = t.frames(30, ms=16.0)
+    debug_assert(presses.v == 0, "a scroll is no press")
+    // (within it: a press)
+    let at = a_pressable_test_drawn(t, v)
+    let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
+    t.touch(0, x, y)
+    let _ = t.frame(ms=16.0)
+    t.touch(1, x, y - slop * 0.5)
+    let _ = t.frame(ms=16.0)
+    t.touch(2, x, y - slop * 0.5)
+    let _ = t.frames(30, ms=16.0)
+    debug_assert(presses.v == 1, "a press within the slop")
+    t.dispose()
+  }
+}
+
+test "a_pressable: a row of long words at 320 and 430, light and dark, both systems, Dynamic Type 1.3" {
+  let en = "Notifications for every project you follow, delivered as they happen"
+  let zh = "你关注的每个项目的通知都会在发生时立即送达这里并保留历史记录"
+  for w in [320.0, 430.0] {
+    for dark in [false, true] {
+      for android in [false, true] {
+        let t = ui::Tester::tree(fn(root : view::View) {
+          let _ = root.box(fn(p : view::View) -> Unit {
+            mobile_tokens::provide_theme(p, fn() { dark })
+            mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+            let _ = p.fill().padding(view::Live::Is((0.0, 80.0, 0.0, 40.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+            for words in [en, zh] {
+              let _ = Pressable(p, label=fn() { words }, on_press=a_pressable_test_nothing, feel=RowWash, children=fn(b) {
+                let _ = b.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).padding(view::Live::Is((mobile_tokens::page_x, 0.0, mobile_tokens::page_x, 0.0)))
+                let _ = Body(b, text=fn() { words }, lines=Lines::One)
+              })
+            }
+          })
+        }, w=w, h=852.0, dark=dark, platform=if android { 2 } else { 1 })
+        t.set_font_scale(1.3)
+        let _ = t.frames(3, ms=16.0)
+        let mut foot = 0.0
+        for words in [en, zh] {
+          let r = t.all(view::Role::Button, label=words)[0].rect
+          debug_assert(r.0 >= 0.0 && r.0 + r.2 <= w + 0.01, "\{w}: row across the screen")
+          debug_assert(r.1 >= foot - 0.01, "\{w}: rows one after the other")
+          foot = r.1 + r.3
+          for d in t.drawn() {
+            if d.words == words {
+              debug_assert(d.x >= mobile_tokens::page_x - 0.01 && d.x + d.w <= w - mobile_tokens::page_x + 0.01, "\{w}: words inside the row")
+              debug_assert(d.y >= r.1 && d.y + d.h <= r.1 + r.3 + 0.01, "\{w}: words in their row at 1.3")
+            }
+          }
+        }
+        mobile_audit::assert_mobile_native(t, label="rows \{w} \{dark} \{android}", android=android)
+        t.dispose()
+      }
+    }
+  }
+}
+
+test "a_pressable: an ink button made of Pressable is Button(.Ink), its ground turned towards the canvas frame for frame" {
+  for dark in [false, true] {
+    let mine : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let t = ui::Tester::tree(a_pressable_test_screen(dark, false, fn(p) {
+      let _ = p.lines_up(view::Live::Is(Some(view::Along::Start)))
+      let _ = Button(p, label=fn() { "Before" }, on_press=a_pressable_test_nothing, kind=.Ink, size=.M)
+      let _ = Pressable(p, label=fn() { "After" }, on_press=a_pressable_test_nothing, children=fn(b) {
+        let _ = b.box(fn(cap : view::View) -> Unit {
+          mine.v = Some(cap)
+          let _ = cap.fixed(160.0, mobile_tokens::btn_m).radius(view::Live::Is(mobile_tokens::r_capsule(mobile_tokens::btn_m))).points(view::Live::Is(false))
+          pressable_wash(cap, by=b, feel=PressFeel::Ink)
+        })
+      })
+    }), w=393.0, h=852.0, dark=dark, platform=1)
+    let _ = t.frames(2, ms=16.0)
+    let th = mobile_tokens::Theme::of(dark)
+    let probe = fn(d : view::Drawn) -> Double { d.ground.to_double() }
+    let a = a_pressable_test_press_run(t, a_pressable_test_node(mine), probe, down=30)
+    // (the button's capsule, its ground the ink's way, pressed through its target)
+    let before = t.all(view::Role::Button, label="Before")[0].rect
+    let cap = fn() -> view::Drawn {
+      let mut best : Option[view::Drawn] = None
+      for d in t.drawn() {
+        if d.radius >= 10.0 && d.y < before.1 + before.3 && d.y + d.h > before.1 {
+          best = Some(d)
+        }
+      }
+      match best {
+        Some(d) => d
+        None => abort("no capsule")
+      }
+    }
+    let rest = cap()
+    let (x, y) = (rest.x + rest.w / 2.0, rest.y + rest.h / 2.0)
+    let b : Array[Double] = [probe(rest)]
+    t.touch(0, x, y)
+    for _ in 0..<30 {
+      let _ = t.frame(ms=16.0)
+      b.push(probe(cap()))
+    }
+    t.touch(2, x, y)
+    for _ in 0..<30 {
+      let _ = t.frame(ms=16.0)
+      b.push(probe(cap()))
+    }
+    debug_assert(a_pressable_test_same(a, b), "the same ink press dark=\{dark}: \{a_pressable_test_say(a)} against \{a_pressable_test_say(b)}")
+    debug_assert(a[0] == th.ink.to_double() && a[30] == mobile_tokens::lerp_color(th.ink, th.canvas, 0.18).to_double(), "ink at rest, 0.18 towards the canvas held")
+    t.dispose()
+  }
+}
+
+test "a_pressable: selected is said as the role says a choice: selected for a tab, pressed for a toggle button, checked for a checkbox" {
+  let on = signals::signal(true)
+  let t = ui::Tester::tree(a_pressable_test_screen(false, false, fn(p) {
+    let _ = Pressable(p, label=fn() { "Inbox" }, on_press=a_pressable_test_nothing, role=view::Role::Tab, selected=fn() { on.get() }, children=fn(b) {
+      a_pressable_test_face(b, 100.0, 44.0)
+    })
+    let _ = Pressable(p, label=fn() { "Open" }, on_press=a_pressable_test_nothing, selected=fn() { on.get() }, children=fn(b) { a_pressable_test_face(b, 100.0, 44.0) })
+    let _ = Pressable(p, label=fn() { "Done" }, on_press=a_pressable_test_nothing, role=view::Role::Checkbox, selected=fn() { on.get() }, children=fn(b) {
+      a_pressable_test_face(b, 100.0, 44.0)
+    })
+    let _ = Pressable(p, label=fn() { "Plain" }, on_press=a_pressable_test_nothing, children=fn(b) { a_pressable_test_face(b, 100.0, 44.0) })
+  }), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(t.all(view::Role::Tab, label="Inbox", selected=true).length() == 1, "a selected tab")
+  debug_assert(t.all(view::Role::Button, label="Open")[0].pressed == Some(true), "a pressed toggle button")
+  debug_assert(t.all(view::Role::Checkbox, label="Done", checked=view::Check::On).length() == 1, "a checked box")
+  let plain = t.all(view::Role::Button, label="Plain")[0]
+  debug_assert(plain.selected is None && plain.pressed is None && plain.check is None, "nothing said of a plain one")
+  on.set(false)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(t.all(view::Role::Tab, label="Inbox", selected=false).length() == 1, "followed: not selected")
+  debug_assert(t.all(view::Role::Button, label="Open")[0].pressed == Some(false), "followed: not pressed")
+  debug_assert(t.all(view::Role::Checkbox, label="Done", checked=view::Check::Off).length() == 1, "followed: unchecked")
+  mobile_audit::assert_mobile_native(t, label="selected")
+  t.dispose()
+}
+
+test "a_pressable: in a scroller the sink and the wash come on the same frame, a moment after the finger" {
+  for android in [false, true] {
+    let mine : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let face : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let t = ui::Tester::tree(fn(root : view::View) {
+      let _ = root.box(fn(p : view::View) -> Unit {
+        mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+        let _ = p.fill()
+        let _ = ui::scroll_box(p, fn(c : view::View) -> Unit {
+          let _ = Pressable(c, label=fn() { "Row" }, on_press=a_pressable_test_nothing, children=fn(b) {
+            mine.v = Some(b)
+            let _ = b.box(fn(f : view::View) -> Unit {
+              face.v = Some(f)
+              let _ = f.fixed(353.0, 48.0).points(view::Live::Is(false))
+              pressable_wash(f, by=b, feel=Wash(SurfaceKind::Pill))
+            })
+          })
+          a_pressable_test_face(c, 393.0, 2000.0)
+        })
+      })
+    }, w=393.0, h=852.0, platform=if android { 2 } else { 1 })
+    let _ = t.frames(2, ms=16.0)
+    let v = a_pressable_test_node(mine)
+    let f = a_pressable_test_node(face)
+    let rest = a_pressable_test_drawn(t, f)
+    let rest_w = a_pressable_test_drawn(t, v).w
+    t.touch(0, rest.x + rest.w / 2.0, rest.y + rest.h / 2.0)
+    let mut sunk = -1
+    let mut washed = -1
+    for i in 0..<30 {
+      let _ = t.frame(ms=16.0)
+      let d = a_pressable_test_drawn(t, f)
+      if sunk < 0 && a_pressable_test_drawn(t, v).w < rest_w - 0.01 {
+        sunk = i
+      }
+      if washed < 0 && d.ground != rest.ground {
+        washed = i
+      }
+    }
+    debug_assert(sunk > 0 && sunk == washed, "android=\{android}: sunk on frame \{sunk}, washed on frame \{washed}")
+    t.touch(2, rest.x + rest.w / 2.0, rest.y + rest.h / 2.0)
+    t.dispose()
+  }
+}
+
+test "a_pressable: a finger slid off the target lets sink and wash go back and lifts there doing nothing; slid back on, they come again and the press is done" {
+  let presses = signals::ref_new(0)
+  let mine : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let face : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = ui::Tester::tree(a_pressable_test_screen(false, false, fn(p) {
+    let _ = Pressable(p, label=fn() { "Press" }, on_press=fn() { presses.v = presses.v + 1 }, children=fn(b) {
+      mine.v = Some(b)
+      let _ = b.box(fn(f : view::View) -> Unit {
+        face.v = Some(f)
+        let _ = f.fixed(200.0, 50.0).points(view::Live::Is(false))
+        pressable_wash(f, by=b, feel=Wash(SurfaceKind::Pill))
+      })
+    })
+  }), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  let v = a_pressable_test_node(mine)
+  let f = a_pressable_test_node(face)
+  let rest = a_pressable_test_drawn(t, v)
+  let rest_ground = a_pressable_test_drawn(t, f).ground
+  let (x, y) = (rest.x + rest.w / 2.0, rest.y + rest.h / 2.0)
+  let th = mobile_tokens::Theme::light()
+  for back_on in [false, true] {
+    t.touch(0, x, y)
+    let _ = t.frames(20, ms=16.0)
+    debug_assert(a_pressable_test_drawn(t, v).w < rest.w - 1.0, "sunk")
+    // (slid off below it: back from where it is, a spring, not a cut)
+    t.touch(1, x, y + 30.0)
+    let _ = t.frame(ms=16.0)
+    t.touch(1, x, y + 80.0)
+    let _ = t.frame(ms=16.0)
+    let first = a_pressable_test_drawn(t, v).w
+    debug_assert(first < rest.w - 0.5, "going back, not there at once: \{first}")
+    let _ = t.frames(40, ms=16.0)
+    debug_assert(a_pressable_test_near(a_pressable_test_drawn(t, v).w, rest.w, tol=0.05), "whole again off it")
+    debug_assert(a_pressable_test_drawn(t, f).ground == rest_ground, "the wash gone off it")
+    if back_on {
+      t.touch(1, x + 10.0, y)
+      let _ = t.frames(20, ms=16.0)
+      debug_assert(a_pressable_test_drawn(t, v).w < rest.w - 1.0, "sunk again back on it")
+      debug_assert(a_pressable_test_drawn(t, f).ground == mobile_tokens::over(th.pill, th.press), "washed again")
+      t.touch(2, x + 10.0, y)
+    } else {
+      t.touch(2, x, y + 80.0)
+    }
+    let _ = t.frames(40, ms=16.0)
+    debug_assert(presses.v == (if back_on { 1 } else { 0 }), "lifted off it: nothing; back on it: the press (\{presses.v})")
+  }
+  mobile_audit::assert_idle_quiet(t, label="after sliding")
+  t.dispose()
+}
+
+test "a_pressable: Wash(Pill) on a well is the Pill surface there (pill_on_well) at rest, the press over that; off a well the pill, light and dark" {
+  for dark in [false, true] {
+    let th = mobile_tokens::Theme::of(dark)
+    let washed : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let surfaced : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let chip : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let bare : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let t = ui::Tester::tree(a_pressable_test_screen(dark, false, fn(p) {
+      let _ = Surface(p, kind=SurfaceKind::Well, children=fn(w : view::View) -> Unit {
+        let _ = w.padding(view::Live::Is((16.0, 16.0, 16.0, 16.0))).gap(view::Live::Is(12.0))
+        // (a wash on a face that is no surface; one on a face that is a Pill surface itself; the surface alone)
+        let _ = Pressable(w, label=fn() { "Washed" }, on_press=a_pressable_test_nothing, feel=Wash(SurfaceKind::Pill), children=fn(b) {
+          washed.v = Some(b)
+          a_pressable_test_face(b, 120.0, 44.0)
+        })
+        let _ = Pressable(w, label=fn() { "Chip" }, on_press=a_pressable_test_nothing, children=fn(b) {
+          let _ = b.box(fn(c : view::View) -> Unit {
+            chip.v = Some(c)
+            let _ = surface(c, SurfaceKind::Pill)
+            let _ = c.fixed(120.0, 44.0).points(view::Live::Is(false))
+            pressable_wash(c, by=b, feel=Wash(SurfaceKind::Pill))
+          })
+        })
+        let _ = Surface(w, kind=SurfaceKind::Pill, children=fn(s : view::View) -> Unit {
+          surfaced.v = Some(s)
+          let _ = s.fixed(120.0, 44.0)
+        })
+      })
+      let _ = Pressable(p, label=fn() { "Bare" }, on_press=a_pressable_test_nothing, feel=Wash(SurfaceKind::Pill), children=fn(b) {
+        bare.v = Some(b)
+        a_pressable_test_face(b, 120.0, 44.0)
+      })
+    }), w=393.0, h=852.0, dark=dark, platform=1)
+    let _ = t.frames(2, ms=16.0)
+    let ground = fn(r : signals::Ref[Option[view::View]]) -> Int64 { a_pressable_test_drawn(t, a_pressable_test_node(r)).ground }
+    debug_assert(th.pill_on_well != th.pill, "a step apart")
+    debug_assert(ground(surfaced) == th.pill_on_well, "the Pill surface on a well")
+    debug_assert(ground(washed) == ground(surfaced) && ground(chip) == ground(surfaced), "Wash(Pill) on a well is that surface at rest")
+    debug_assert(ground(bare) == th.pill, "off a well: the pill, as before")
+    let a = a_pressable_test_press_run(t, a_pressable_test_node(washed), fn(d) { d.ground.to_double() }, down=30)
+    debug_assert(a[30] == mobile_tokens::over(th.pill_on_well, th.press).to_double(), "the press over pill_on_well")
+    debug_assert(a[a.length() - 1] == th.pill_on_well.to_double(), "back to it")
+    let c = a_pressable_test_drawn(t, a_pressable_test_node(chip))
+    let b = a_pressable_test_press_run(t, a_pressable_test_node(chip), fn(d) { d.ground.to_double() }, down=30)
+    debug_assert(b[30] == mobile_tokens::over(th.pill_on_well, th.press).to_double() && c.ground == th.pill_on_well, "a Pill face washed the same")
+    let d = a_pressable_test_press_run(t, a_pressable_test_node(bare), fn(d) { d.ground.to_double() }, down=30)
+    debug_assert(d[30] == mobile_tokens::over(th.pill, th.press).to_double(), "off a well: the press over the pill")
+    t.dispose()
+  }
+}
+
+test "a_pressable: a press and its release draw on the compositor alone, laying nothing out" {
+  for feel in [PressFeel::Sink, PressFeel::RowWash, Wash(SurfaceKind::Pill), PressFeel::Ink] {
+    let mine : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let t = ui::Tester::tree(a_pressable_test_screen(false, false, fn(p) {
+      let _ = Pressable(p, label=fn() { "Press" }, on_press=a_pressable_test_nothing, feel~, children=fn(b) {
+        mine.v = Some(b)
+        a_pressable_test_face(b, 200.0, 50.0)
+      })
+    }), w=393.0, h=852.0, platform=1)
+    let _ = t.frames(2, ms=16.0)
+    let rest = a_pressable_test_drawn(t, a_pressable_test_node(mine))
+    let (x, y) = (rest.x + rest.w / 2.0, rest.y + rest.h / 2.0)
+    let down = mobile_audit::assert_motion_composited(t, during=fn() { t.touch(0, x, y) }, frames=30, label="press")
+    let up = mobile_audit::assert_motion_composited(t, during=fn() { t.touch(2, x, y) }, frames=40, label="release")
+    debug_assert(down.length() >= 5 && up.length() >= 10, "frames drawn: \{down.length()} down, \{up.length()} up")
+    mobile_audit::assert_idle_quiet(t, label="after")
+    t.dispose()
+  }
+}
+
+///| What a probe of a sink reads at a target's middle `(cx, cy)`: the widest thing drawn with its middle there (within a
+///| point) no wider than `most` (`0`: none). A sink scales about the middle, so that middle stays put.
+fn a_pressable_test_mid_w(t : ui::Tester, cx : Double, cy : Double, most : Double) -> Double {
+  let mut w = 0.0
+  for d in t.drawn() {
+    if (d.x + d.w / 2.0 - cx).abs() < 1.0 && (d.y + d.h / 2.0 - cy).abs() < 1.0 && d.w <= most && d.w > w && d.alpha > 0.0 {
+      w = d.w
+    }
+  }
+  w
+}
+
+///| What `probe` reads after each frame a host that draws only the frames asked for draws, over `n` display frames.
+fn a_pressable_test_host_run(t : ui::Tester, n : Int, probe : () -> Double) -> Array[Double] {
+  let seen : Array[Double] = []
+  for _ in 0..<n {
+    if t.frame_as_host() {
+      seen.push(probe())
+    }
+  }
+  seen
+}
+
+///| That `seen` climbs back to `rest` and never past it, moving over at least three values (a spring, not a cut). A `0`
+///| read is the target gone (a Cancel sliding out once at rest): the run ends there.
+fn a_pressable_test_back_unpassed(all : Array[Double], rest : Double, what : String) -> Unit {
+  let seen : Array[Double] = []
+  for s in all {
+    if s == 0.0 {
+      break
+    }
+    seen.push(s)
+  }
+  debug_assert(seen.length() >= 3, what + ": \{seen.length()} frame(s) drawn")
+  let mut distinct = 1
+  for i in 1..<seen.length() {
+    debug_assert(seen[i] >= seen[i - 1] - 0.000001, what + ": went back down, \{seen[i - 1]} to \{seen[i]} (\{a_pressable_test_say(seen)})")
+    if (seen[i] - seen[i - 1]).abs() > 0.001 {
+      distinct = distinct + 1
+    }
+  }
+  for s in seen {
+    debug_assert(s <= rest + 0.000001, what + ": past its rest \{rest}: \{s}")
+  }
+  debug_assert(distinct >= 3, what + ": not a spring (\{a_pressable_test_say(seen)})")
+  debug_assert(a_pressable_test_near(seen[seen.length() - 1], rest, tol=0.02), what + ": not back at \{rest}: \{seen[seen.length() - 1]}")
+}
+
+///| A component's press as `pressable_sink` gives it, the target's middle `(x, y)`, `probe` reading what it scales
+///| (at rest now), `acted` counting what its presses did. Down, it is smaller on the first frame a host draws from
+///| `shown_after` ms on (a scroller's tap indication delay: untouched before), laying nothing out; slid off to `off` while held, it goes back on the host's frames never past its rest, lays nothing
+///| out, and lifted there does nothing. `lifts`: the press leaves the target where it was, so let go on it, it is done
+///| once and goes back the same way (`laid_release`: laying nothing out, where the press itself moves nothing laid
+///| out). Without `lifts` the press takes the target away, and only the way in and the slide off are followed. Quiet
+///| after each (`idle_most`: frames a caret blinking in a focused field draws).
+fn a_pressable_test_component(
+  t : ui::Tester,
+  x~ : Double,
+  y~ : Double,
+  off~ : (Double, Double),
+  probe~ : () -> Double,
+  acted~ : () -> Int,
+  lifts~ : Bool = true,
+  laid_release~ : Bool = true,
+  shown_after~ : Double = 0.0,
+  idle_most~ : Int = 0,
+  label~ : String,
+) -> Unit {
+  let rest = probe()
+  let (ox, oy) = off
+  let n0 = acted()
+  // (slid off: back unpassed, nothing done)
+  t.touch(0, x, y)
+  let down_at = t.time()
+  let into : Array[Double] = []
+  let mut first = true
+  for _ in 0..<20 {
+    if t.frame_as_host() {
+      let now = probe()
+      into.push(now)
+      if t.time() - down_at < shown_after - 0.5 {
+        debug_assert(now == rest, label + ": shown \{t.time() - down_at}ms down, before \{shown_after}ms (\{now})")
+      } else if first {
+        first = false
+        debug_assert(now < rest, label + ": not in on the first frame shown (\{a_pressable_test_say(into)}, rest \{rest})")
+      }
+    }
+  }
+  debug_assert(!first, label + ": never shown")
+  let sunk = into[into.length() - 1]
+  debug_assert(a_pressable_test_near(sunk, rest * mobile_tokens::press_scale, tol=0.05), label + ": sunk to \{sunk}, not 0.97 of \{rest}")
+  t.touch(1, ox, oy)
+  a_pressable_test_back_unpassed(a_pressable_test_host_run(t, 40, probe), rest, label + " slid off")
+  t.touch(2, ox, oy)
+  let _ = t.frames(10, ms=16.0)
+  debug_assert(acted() == n0, label + ": lifted off it, yet done")
+  mobile_audit::assert_idle_quiet(t, most=idle_most, label=label + " after sliding off")
+  // (in and off on the compositor alone)
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.touch(0, x, y) }, frames=30, label=label + " press")
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.touch(1, ox, oy) }, frames=40, label=label + " slid off")
+  t.touch(2, ox, oy)
+  let _ = t.frames(10, ms=16.0)
+  debug_assert(acted() == n0, label + ": lifted off it, yet done")
+  if lifts {
+    t.touch(0, x, y)
+    let _ = a_pressable_test_host_run(t, 30, probe)
+    t.touch(2, x, y)
+    a_pressable_test_back_unpassed(a_pressable_test_host_run(t, 40, probe), rest, label + " let go")
+    let _ = t.frames(60, ms=16.0)
+    debug_assert(acted() == n0 + 1, label + ": let go on it, done \{acted() - n0} time(s)")
+    if laid_release {
+      t.touch(0, x, y)
+      let _ = t.frames(30, ms=16.0)
+      let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.touch(2, x, y) }, frames=40, label=label + " release")
+      let _ = t.frames(60, ms=16.0)
+    }
+  }
+  mobile_audit::assert_idle_quiet(t, most=idle_most, label=label + " after")
+}
+
+///|
+test "a_pressable: a wash's radius said: Auto the Wash surface's corners (else the face's), R its own on any feel, unsaid left as the face says" {
+  let cases : Array[(String, (view::View, view::View) -> Unit, Double)] = [
+    ("Wash(Pill) Auto", fn(f, b) { pressable_wash(f, by=b, feel=Wash(SurfaceKind::Pill), radius=SurfaceRadius::Auto) }, mobile_tokens::r_capsule_any),
+    ("Wash(Well) Auto", fn(f, b) { pressable_wash(f, by=b, feel=Wash(SurfaceKind::Well), radius=SurfaceRadius::Auto) }, mobile_tokens::r_l),
+    ("RowWash R", fn(f, b) { pressable_wash(f, by=b, feel=RowWash, radius=SurfaceRadius::R(18.0)) }, 18.0),
+    ("Ink R", fn(f, b) { pressable_wash(f, by=b, feel=PressFeel::Ink, radius=SurfaceRadius::R(12.0)) }, 12.0),
+    ("RowWash Auto: the face's own", fn(f, b) { pressable_wash(f, by=b, feel=RowWash, radius=SurfaceRadius::Auto) }, 7.0),
+    ("unsaid", fn(f, b) { pressable_wash(f, by=b, feel=Wash(SurfaceKind::Pill)) }, 7.0),
+    ("tint R", fn(f, b) { pressable_tint(f, by=b, fn(th) { th.accent }, radius=SurfaceRadius::R(22.0)) }, 22.0),
+    ("tint unsaid", fn(f, b) { pressable_tint(f, by=b, fn(th) { th.accent }) }, 7.0),
+  ]
+  for c in cases {
+    let (what, wash, want) = c
+    let mine : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let t = ui::Tester::tree(a_pressable_test_screen(false, false, fn(p) {
+      let _ = Pressable(p, label=fn() { "Wash" }, on_press=a_pressable_test_nothing, feel=PressFeel::None, children=fn(b) {
+        let _ = b.box(fn(f : view::View) -> Unit {
+          mine.v = Some(f)
+          // (the face's own corners, what a radius unsaid leaves)
+          let _ = f.fixed(120.0, 44.0).radius(view::Live::Is(7.0)).points(view::Live::Is(false))
+          wash(f, b)
+        })
+      })
+    }), w=393.0, h=852.0, platform=1)
+    let _ = t.frames(2, ms=16.0)
+    let d = a_pressable_test_drawn(t, a_pressable_test_node(mine))
+    debug_assert(a_pressable_test_near(d.radius, want), "\{what}: \{d.radius} drawn, \{want} wanted")
+    t.dispose()
+  }
+}
+
+///|
+test "a_pressable: capsule rounds the target's ends to half of the least reach (22 on iOS, 24 on Android); without it, square" {
+  for android in [false, true] {
+    let least = if android { 48.0 } else { 44.0 }
+    let round : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let square : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let t = ui::Tester::tree(a_pressable_test_screen(false, android, fn(p) {
+      let _ = p.lines_up(view::Live::Is(Some(view::Along::Start)))
+      let a = Pressable(p, label=fn() { "Undo" }, on_press=a_pressable_test_nothing, capsule=true, children=fn(b) { a_pressable_test_face(b, 60.0, 20.0) })
+      round.v = Some(a)
+      let b = Pressable(p, label=fn() { "Square" }, on_press=a_pressable_test_nothing, children=fn(b) { a_pressable_test_face(b, 60.0, 20.0) })
+      square.v = Some(b)
+    }), w=393.0, h=852.0, platform=if android { 2 } else { 1 })
+    let _ = t.frames(2, ms=16.0)
+    let r = a_pressable_test_drawn(t, a_pressable_test_node(round))
+    let s = a_pressable_test_drawn(t, a_pressable_test_node(square))
+    debug_assert(a_pressable_test_near(r.h, least) && a_pressable_test_near(r.radius, least / 2.0), "capsule android=\{android}: \{r.h} r\{r.radius}")
+    debug_assert(s.radius == 0.0, "square without it android=\{android}: r\{s.radius}")
+    mobile_audit::assert_mobile_native(t, label="capsule", android=android)
+    t.dispose()
+  }
+}
+
+///| What `probe` reads (8-bit channels as drawn) frame by frame as a host draws them for `ms` after `act`: from the
+///| first frame drawn at its end on, the frame before it no channel more than one level off (landing turns none by more
+///| than that). Gives the last frame drawn (ms after `act`): where its way lands.
+fn a_pressable_test_lands_levels(t : ui::Tester, act : () -> Unit, probe : () -> Array[Double], ms : Double, label : String) -> Double {
+  t.record_host()
+  let start = t.time()
+  let seen : Array[Array[Double]] = [probe()]
+  let at : Array[Double] = [0.0]
+  act()
+  while t.time() < start + ms {
+    if t.frame_as_host() {
+      seen.push(probe())
+      at.push(t.time() - start)
+    }
+  }
+  let _ = t.host_frames()
+  let n = seen.length()
+  let end = seen[n - 1]
+  let same = fn(a : Array[Double]) -> Bool {
+    for i in 0..<a.length() {
+      if a[i] != end[i] {
+        return false
+      }
+    }
+    true
+  }
+  let mut k = n - 1
+  while k > 0 && same(seen[k - 1]) {
+    k = k - 1
+  }
+  debug_assert(k >= 2, "\{label}: nothing seen going")
+  for i in 0..<end.length() {
+    debug_assert((seen[k - 1][i] - end[i]).abs() <= 1.0, "\{label}: channel \{i} jumps \{seen[k - 1][i]} to \{end[i]} as it lands at \{at[k]}ms")
+  }
+  at[n - 1]
+}
+
+test "a_pressable: a wash lands as its own colours turn: no channel drawn jumps more than one 8-bit level, sooner than black to white would, light and dark" {
+  for dark in [false, true] {
+    for named in [("RowWash", PressFeel::RowWash), ("Wash(Pill)", PressFeel::Wash(SurfaceKind::Pill)), ("Ink", PressFeel::Ink)] {
+      let (name, feel) = named
+      let mine : signals::Ref[Option[view::View]] = signals::ref_new(None)
+      let t = ui::Tester::tree(a_pressable_test_screen(dark, false, fn(p) {
+        let _ = Pressable(p, label=fn() { "Wash" }, on_press=a_pressable_test_nothing, feel~, children=fn(b) {
+          mine.v = Some(b)
+          a_pressable_test_face(b, 300.0, 50.0)
+        })
+      }), w=393.0, h=852.0, platform=1)
+      t.set_scale(3.0)
+      t.set_frame_period(1000.0 / 120.0)
+      let _ = t.frames(30, ms=16.0)
+      let th = mobile_tokens::Theme::of(dark)
+      let v = a_pressable_test_node(mine)
+      let rest = a_pressable_test_drawn(t, v)
+      let (x, y) = (rest.x + rest.w / 2.0, rest.y + rest.h / 2.0)
+      // (each channel as drawn over the canvas)
+      let probe = fn() -> Array[Double] {
+        let c = mobile_tokens::over(th.canvas, a_pressable_test_drawn(t, v).ground)
+        [((c >> 24) & 0xFFL).to_double(), ((c >> 16) & 0xFFL).to_double(), ((c >> 8) & 0xFFL).to_double()]
+      }
+      let label = "\{if dark { "dark" } else { "light" }} \{name}"
+      let _ = a_pressable_test_lands_levels(t, fn() { t.touch(0, x, y) }, probe, 400.0, label + " in")
+      let back = a_pressable_test_lands_levels(t, fn() { t.touch(2, x, y) }, probe, 600.0, label + " back")
+      // (black to white would land it no sooner than a level of the whole way off)
+      let worst = mobile_tokens::landing(mobile_tokens::m_press, 1.0, 0.0, 0.0, 3.0, tint=1.0).duration(1.0, 0.0, 0.0)
+      debug_assert(back < worst - 30.0, "\{label}: back at \{back}ms, black to white at \{worst}ms")
+      // (a darkening wash turns far less than an ink ground's `press_ink_to_canvas`, the one tint all washes once landed by)
+      let once = mobile_tokens::landing(mobile_tokens::m_press, 1.0, 0.0, 0.0, 3.0, tint=mobile_tokens::press_ink_to_canvas).duration(1.0, 0.0, 0.0)
+      if name != "Ink" {
+        debug_assert(back < once - 16.0, "\{label}: back at \{back}ms, by one tint for all at \{once}ms")
+      }
+      t.dispose()
+    }
+  }
+}

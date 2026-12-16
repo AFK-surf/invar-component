@@ -10,8 +10,10 @@
 ///| detent; let go, the finger's speed goes on in a spring to the detent where it would land at the sheet's
 ///| deceleration (`0.99`), a flick one detent on, closing when it would land `40%` of its lowest height under it, or on
 ///| a flick down from its lowest. Whatever closes it (a drag, its head's ×, a press on the scrim, the system's Back,
-///| `SheetHost::close`) sends it down on a spring from where it is drawn, as fast as it goes, and tells the close once
-///| it is out of sight; opened again on its way down, it turns back up from where it is.
+///| `SheetHost::close`) sends it down on a spring from where it is drawn, as fast as it goes, and tells the close the
+///| moment its top passes the window's foot; opened again on its way down, it turns back up from where it is. From the
+///| moment it starts down it is let go of: the system's Back and every press (its scrim's too) go to what is under it
+///| while it is still drawn on its way out, and are its own again as it turns back up.
 
 import "mobile_tokens"
 import "motion"
@@ -43,8 +45,8 @@ pub fn SheetHost::new() -> SheetHost {
 ///| Open it at `detent` (to that detent from where it is, if it is up or on its way down).
 pub fn SheetHost::open(self : SheetHost, detent~ : Detent = Medium) -> Unit {
   match self.steer.v {
-    Some(go) => go(Some(detent))
-    None => {
+    Some(go) if self.open.untracked() => go(Some(detent))
+    _ => {
       self.detent.v = detent
       view::transition(fn() { self.open.set(true) })
     }
@@ -54,8 +56,8 @@ pub fn SheetHost::open(self : SheetHost, detent~ : Detent = Medium) -> Unit {
 ///| Send it down; it is closed once out of sight.
 pub fn SheetHost::close(self : SheetHost) -> Unit {
   match self.steer.v {
-    Some(go) => go(None)
-    None => self.open.set(false)
+    Some(go) if self.open.untracked() => go(None)
+    _ => self.open.set(false)
   }
 }
 
@@ -69,24 +71,14 @@ pub fn SheetHost::presence(self : SheetHost) -> Double {
   self.presence.get()
 }
 
-///| Its springs: `m_present`'s and `m_snap`'s, at rest within a quarter of a point (theirs rest within `0.002` of a
-///| way `0` to `1`; this one is in points, hundreds of them long).
-let sheet_present : motion::Spec = mobile_tokens::spring_of(1.0, 0.40, threshold=0.25)
+///| Its springs: `m_present` and `m_snap` for a way in points.
+let sheet_present : motion::Spec = mobile_tokens::m_present_pt
 
 ///|
-let sheet_snap : motion::Spec = mobile_tokens::spring_of(1.0, 0.30, threshold=0.25)
+let sheet_snap : motion::Spec = mobile_tokens::m_snap_pt
 
 ///| How far it stands from the screen's sides and foot, and its `Large` top under the status bar.
 let sheet_inset : Double = 8.0
-
-///| The grabber, and how far under the sheet's top it stands.
-let sheet_grabber_w : Double = 36.0
-
-///|
-let sheet_grabber_h : Double = 5.0
-
-///|
-let sheet_grabber_top : Double = 6.0
 
 ///| Let go this share of its lowest height under its lowest detent (where it is, or where it would land), it closes.
 let sheet_close_share : Double = 0.4
@@ -154,16 +146,30 @@ fn sheet_settle(tops : Array[Double], top : Double, speed : Double, wh : Double)
   motion::snap_detent(top, speed, tops, close_past=line, decel_rate=mobile_tokens::decel_fast)
 }
 
-///| `x` held between `0` and `1`.
-fn sheet_clamp01(x : Double) -> Double {
-  if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+///| The first moment from `from` its top (`way`) is at or under `wh`, the window's foot: from then on nothing of it is in
+///| sight (a flick's swing past where it goes and back not waited for). Its way's end if it never gets there.
+fn sheet_gone_at(way : motion::NodeWay, from : Double, wh : Double) -> Double {
+  let end = way.end()
+  let mut t = from
+  while t < end {
+    if way.value_at(t) >= wh {
+      return t
+    }
+    t = t + 1.0
+  }
+  end
 }
 
 ///| The layer the sheet of `host` is drawn in (over the page it opens on): `content` in its body, which scrolls only
 ///| when it is taller than the room it has; `head` (a `SheetHead`) fixed over it, where it is held too. `detents`:
 ///| where it may rest (the one `SheetHost::open` asks for, or the first). `on_closed`: told once it is out of sight;
 ///| `on_presence`: told its presence as it changes (`SheetHost::presence`); `presence`, the window's `SheetPresence`
-///| (what sinks a `MobileShell`'s tab bar), counted in and out with it.
+///| (what sinks a `MobileShell`'s tab bar), counted in and out with it. `ahead`: built the frame after the layer is
+///| first laid out and kept while it is closed (laid out out of sight under the window, taking no press and read out
+///| by nothing), so the frame it opens in builds and lays out nothing; closed, it is kept so again. `ahead_idle` (with
+///| `ahead`): built instead in the quiet after the window's first screen, over two frames (`sheet_ahead_quiet` on, its
+///| own frame: scrim, card, head; `sheet_ahead_step` later, what `content` holds), so the first screen builds none of
+///| it; opened before then, what is not built yet is built as it opens.
 #render_thread
 pub fn Sheet(
   parent : view::View,
@@ -174,6 +180,8 @@ pub fn Sheet(
   presence? : SheetPresence,
   head? : (view::View) -> Unit,
   content~ : (view::View) -> Unit,
+  ahead~ : Bool = false,
+  ahead_idle~ : Bool = false,
 ) -> view::View {
   let rests = if detents.length() > 0 { detents } else { [Detent::Medium] }
   let tell_presence = fn(p : Double) {
@@ -191,7 +199,15 @@ pub fn Sheet(
   }
   parent.box(fn(layer : view::View) -> Unit {
     let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
-    layer.show(fn() { host.open.get() }, fn(s : view::View) -> Unit {
+    let kept = signals::signal(false)
+    // (what the body holds: built with the sheet, but a frame after it where built ahead in the quiet)
+    let idle = ahead && ahead_idle
+    let held = signals::signal(!idle)
+    if ahead {
+      sheet_build_ahead(layer, kept, if idle { Some(held) } else { None }, fn() { host.open.get() })
+    }
+    let up = fn() { host.open.get() }
+    layer.show(fn() { up() || kept.get() }, fn(s : view::View) -> Unit {
       // (the window's height and the status bar's, as last laid out: what every detent is worked out from)
       let room : signals::Ref[(Double, Double)] = ui::ref_new(signals::untracked(fn() { (s.window_h(), mobile_tokens::safe_top(s)) }))
       let foot = fn() { room.v.0 - sheet_inset }
@@ -236,10 +252,13 @@ pub fn Sheet(
       let pos = motion::NodeWay::new(out_of_sight())
       let size = motion::NodeWay::new(height_at(tops()[rest_at.v]))
       let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+      // (on its way out, the moment it is out of sight, when it is let go: its move over then; else none)
+      let gone : signals::Signal[Option[Double]] = signals::signal(None)
       let cancel_close = fn() {
         match pending.v {
           Some(stop) => {
             pending.v = None
+            gone.set(None)
             stop()
           }
           None => ()
@@ -252,9 +271,12 @@ pub fn Sheet(
           return
         }
         tell_presence(0.0)
-        pos.go(s, out_of_sight(), sheet_present, velocity?=speed)
-        pending.v = Some(s.at_moment(pos.end(), fn() {
+        mobile_tokens::go_way(pos, s, out_of_sight(), sheet_present, reach=1.0, tint=0.0, velocity?=speed)
+        let out = sheet_gone_at(pos, s.cause_at(), room.v.0)
+        gone.set(Some(out))
+        pending.v = Some(s.at_moment(out, fn() {
           pending.v = None
+          gone.set(None)
           host.open.set(false)
           match on_closed {
             Some(f) => f()
@@ -267,8 +289,9 @@ pub fn Sheet(
         cancel_close()
         rest_at.v = i
         let top = tops()[i]
-        pos.go(s, top, spec, velocity?=speed)
-        size.go(s, height_at(top), spec, velocity?=grows)
+        // (ways in points, a point a unit; the scrim turns by far less than a level a point)
+        mobile_tokens::go_way(pos, s, top, spec, reach=1.0, tint=0.0, velocity?=speed)
+        mobile_tokens::go_way(size, s, height_at(top), spec, reach=1.0, tint=0.0, velocity?=grows)
       }
       host.steer.v = Some(fn(to : Option[Detent]) {
         match to {
@@ -280,55 +303,77 @@ pub fn Sheet(
         host.steer.v = None
         tell_presence(0.0)
       })
-      // (the window laid out anew: at its detent there at once)
+      // (the window laid out anew: at its detent there at once, or out of sight while closed)
       s.reacts(fn() { (s.window_h(), mobile_tokens::safe_top(s)) }, at_start=false, fn(r : (Double, Double)) {
         room.v = r
-        if pending.v is None {
+        if !signals::untracked(up) {
+          pos.put(out_of_sight())
+        } else if pending.v is None {
           pos.put(tops()[rest_at.v])
           size.put(height_at(tops()[rest_at.v]))
         }
       })
-      go_to(rest_at.v, sheet_present, None, None)
+      // (built ahead, kept while closed: drawn and read out only while it is up; up from out of sight as it opens)
+      if ahead {
+        let _ = s.hides(view::Live::By(fn() { !up() })).group_alpha(view::Live::By(fn() { if up() { 1.0 } else { 0.0 } }))
+      }
+      s.reacts(up, at_start=false, fn(on : Bool) {
+        if on {
+          if idle && !signals::untracked(fn() { held.get() }) {
+            held.set(true)
+          }
+          rest_at.v = index_of(host.detent.v)
+          go_to(rest_at.v, sheet_present, None, None)
+        } else {
+          pos.put(out_of_sight())
+        }
+      })
+      if signals::untracked(up) {
+        go_to(rest_at.v, sheet_present, None, None)
+      }
+      // (the system's Back and presses its own only while it is up and not on its way down (its presence `1`): from the
+      // moment it starts down, what is under it takes them)
+      let _ = s.presses(view::Live::By(fn() { up() && host.presence.get() > 0.0 }))
       let pull = sheet_pull(pos, size, highest, fn() { room.v.0 }, fn() { height_at(lowest()) }, cancel_close, fn(top : Double, speed : Double) {
         match sheet_settle(tops(), top, speed, room.v.0) {
           Some(i) => go_to(i, sheet_snap, Some(speed), Some(if top < lowest() { -speed } else { 0.0 }))
           None => close(Some(speed))
         }
       })
-      let _ = s.over(view::Live::Is(true)).takes_back(fn() { close(None) })
+      let _ = s.over(view::Live::Is(true))
+      // (the system's Back closes it while it is up; kept closed, it is none of its)
+      if ahead {
+        s.show(up, fn(bk : view::View) -> Unit {
+          let _ = bk.over(view::Live::Is(true)).points(view::Live::Is(false)).takes_back(fn() { close(None) })
+        }, at_once=true)
+      } else {
+        let _ = s.takes_back(fn() { close(None) })
+      }
       // (the scrim: as opaque as the lowest detent's height is in sight; a press on it closes the sheet)
-      let _ = s.box(fn(scrim : view::View) -> Unit {
-        let _ = scrim
-        .over(view::Live::Is(true))
-        .scrim_under()
-        .ground(view::Live::By(fn() { mobile_tokens::theme(scrim).scrim }))
-        .says(view::Live::Is(Some(view::said(view::Role::Button, label="Dismiss"))))
-        .on_press(fn() { close(None) })
-        .visual_look(alpha_only=true, fn(t : Double) -> (Double, Double, Double, Double) {
-          let wh = room.v.0
-          let low = lowest()
-          let a = if wh > low { sheet_clamp01((wh - pos.value_at(t)) / (wh - low)) } else { 1.0 }
-          (a, 0.0, 0.0, if pos.goes_at(t) { -1.0 } else { 1.0e300 })
-        })
+      let _ = Scrim(s, on_dismiss=fn() { close(None) }, moving_at=fn(t : Double) { pos.goes_at(t) }, shown_at=fn(t : Double) {
+        let wh = room.v.0
+        let low = lowest()
+        if wh > low { (wh - pos.value_at(t)) / (wh - low) } else { 1.0 }
       })
       let _ = s.box(fn(card : view::View) -> Unit {
+        // (the sheet's surface: `38pt` round at its head, `47pt` at its foot, a rim in dark)
+        let _ = surface(card, SurfaceKind::Sheet)
         let _ = card
         .over(view::Live::Is(true), edges=(Some(sheet_inset), None, Some(sheet_inset), Some(sheet_inset)))
         .height(view::Live::By(fn() { Some(size.shown(card)) }))
-        .corners(view::Live::Is(Some((mobile_tokens::r_sheet, mobile_tokens::r_sheet, mobile_tokens::r_sheet_foot, mobile_tokens::r_sheet_foot))))
         .clip()
-        .ground(view::Live::By(fn() { mobile_tokens::theme(card).sheet }))
-        .edge(view::Live::By(fn() { let th = mobile_tokens::theme(card); if th.dark { (1.0 / 3.0, th.rim) } else { (0.0, 0L) } }))
         .says(view::Live::Is(Some(view::said(view::Role::Dialog, label="Sheet"))))
-        // (laid out from its foot as tall as `size` has it, drawn with its top where `pos` has it)
+        // (laid out from its foot as tall as `size` has it, drawn with its top where `pos` has it; on its way out its move
+        // is over the moment it is out of sight, as it is let go, so nothing wakes the host after it for the spring's
+        // tail no one sees)
         let _ = mobile_tokens::moved_by_way(card, pos, fn(_w : Double, h : Double, t : Double) -> (Double, Double) {
           (0.0, pos.value_at(t) - (room.v.0 - sheet_inset - h))
-        })
+        }, until=fn() { gone.get() })
         // (its head, the grabber over it: held anywhere, it moves the sheet)
         let _ = card.box(fn(hd : view::View) -> Unit {
           let _ = hd
           .shrink(view::Live::Is(0.0))
-          .min_height(view::Live::Is(Some(sheet_head_pad + sheet_grabber_top)))
+          .min_height(view::Live::Is(Some(sheet_head_pad + mobile_tokens::grabber_top)))
           .claims(fn(dx : Double, dy : Double) -> Bool { dy.abs() > ui::touch_slop() && dy.abs() > dx.abs() })
           .on_drag(pull)
           match head {
@@ -342,10 +387,12 @@ pub fn Sheet(
           let _ = gives_way(b)
           let _ = ui::scroll_box(b, scroll=body_scroll, fn(list : view::View) -> Unit {
             let _ = list.box(fn(pane : view::View) -> Unit {
+              // (flush with the card's sides: what it holds stands itself in, a grey group `group_x` as on a page, and
+              // words in a `PageInset` of side `WellInset`; so a group is never in twice)
               let _ = pane
               .padding(view::Live::By(fn() {
                 let foot = mobile_tokens::safe_bottom(pane)
-                (sheet_head_pad, sheet_head_pad, sheet_head_pad, if foot > sheet_head_pad { foot } else { sheet_head_pad })
+                (0.0, sheet_head_pad, 0.0, if foot > sheet_head_pad { foot } else { sheet_head_pad })
               }))
               .gap(view::Live::Is(mobile_tokens::sp_16))
               // (asked before the scroll that holds it: a body that fits never scrolls, every drag of it the sheet's;
@@ -361,13 +408,119 @@ pub fn Sheet(
                 at_top && (dy > 0.0 || signals::untracked(fn() { pos.target() }) > highest() + 0.5)
               })
               .on_drag(pull)
-              content(pane)
+              if idle {
+                pane.show(fn() { held.get() || up() }, content, contents=true)
+              } else {
+                content(pane)
+              }
             })
           })
         })
       })
     })
   })
+}
+
+///| `kept` set as the frame after the one that first lays `layer` out ends (asked as that frame ends, so it is due at
+///| the next): a sheet built ahead is built then, not in the frame its window is. With `held` (built ahead in the
+///| quiet), it waits for the window to be quiet instead (`sheet_build_quiet`).
+fn sheet_build_ahead(layer : view::View, kept : signals::Signal[Bool], held : Option[signals::Signal[Bool]], up : () -> Bool) -> Unit {
+  let asked = ui::ref_new(false)
+  let _ = layer.on_layout(fn(_x, _y, _w, _h) {
+    if !asked.v {
+      asked.v = true
+      ui::after_frame(fn() {
+        match held {
+          None => { let _ = layer.at_moment(layer.cause_at() + 1.0, fn() { kept.set(true) }) }
+          Some(h) => sheet_build_quiet(layer, kept, h, up)
+        }
+      })
+    }
+  })
+}
+
+///| Built in the quiet: `kept` set once the window has drawn no frame of anything else for `sheet_ahead_quiet`, and
+///| `held` (what its body holds) `sheet_ahead_step` after that if it is quiet still, so neither is built in a frame a
+///| motion, a finger or a key drew. The frames are watched as they are drawn (`ui::on_frame_stats`, nothing asked of
+///| the host by it); a frame drawn meanwhile puts the build off to `sheet_ahead_quiet` after it. Each moment it asks
+///| to be woken at is one frame: at rest none more than the build's two, after a motion at most one more, where the
+///| motion ended before the moment asked during it. Opened before then, it is built as it opens and kept from the first
+///| of those moments on.
+fn sheet_build_quiet(layer : view::View, kept : signals::Signal[Bool], held : signals::Signal[Bool], up : () -> Bool) -> Unit {
+  // (the moment of the last frame drawn for anything else; whether the frame being drawn is one it woke itself; the
+  // frame watch)
+  let last = ui::ref_new(layer.cause_at())
+  let woken = ui::ref_new(false)
+  let hook : signals::Ref[Option[Int]] = ui::ref_new(None)
+  let unwatch = fn() {
+    match hook.v {
+      Some(id) => {
+        hook.v = None
+        ui::remove_frame_stats(id)
+      }
+      None => ()
+    }
+  }
+  hook.v = Some(
+    ui::on_frame_stats(fn(_f : ui::FrameStats) {
+      let at = layer.cause_at()
+      if woken.v {
+        woken.v = false
+      } else if at > last.v {
+        last.v = at
+      }
+    }),
+  )
+  let _ = layer.owns(unwatch)
+  let step : signals::Ref[Option[(Double) -> Unit]] = ui::ref_new(None)
+  // (the moment its frame was built)
+  let built = ui::ref_new(-1.0)
+  // (woken at `at`: its frame built where the window has been quiet long enough, then its body where nothing else has
+  // been drawn since; else put off to the quiet after the last frame drawn)
+  step.v = Some(fn(at : Double) {
+    let _ = layer.at_moment(at, fn() {
+      let now = layer.cause_at()
+      woken.v = true
+      let quiet_since = last.v
+      if signals::untracked(fn() { held.get() }) || signals::untracked(up) {
+        // (opened before it was built: built as it opened, kept from then on)
+        if !signals::untracked(fn() { kept.get() }) {
+          kept.set(true)
+        }
+        if !signals::untracked(fn() { held.get() }) {
+          held.set(true)
+        }
+        unwatch()
+      } else if signals::untracked(fn() { kept.get() }) {
+        // (its body: a frame drawn since its frame was built puts it off to the quiet again)
+        if quiet_since <= built.v + 0.5 || now >= quiet_since + mobile_tokens::sheet_ahead_quiet - 0.5 {
+          held.set(true)
+          unwatch()
+        } else {
+          match step.v {
+            Some(f) => f(quiet_since + mobile_tokens::sheet_ahead_quiet)
+            None => ()
+          }
+        }
+      } else if now >= quiet_since + mobile_tokens::sheet_ahead_quiet - 0.5 {
+        kept.set(true)
+        built.v = now
+        match step.v {
+          Some(f) => f(now + mobile_tokens::sheet_ahead_step)
+          None => ()
+        }
+      } else {
+        match step.v {
+          Some(f) => f(quiet_since + mobile_tokens::sheet_ahead_quiet)
+          None => ()
+        }
+      }
+    })
+  })
+  match step.v {
+    Some(f) => f(last.v + mobile_tokens::sheet_ahead_quiet)
+    None => ()
+  }
 }
 
 ///| A finger moving the sheet: taken from where it is drawn that moment (one caught mid-spring included), its top then
@@ -422,20 +575,15 @@ fn sheet_pull(
   }
 }
 
-///| The grabber: `36 × 5pt` in the third ink, `6pt` under the sheet's top, over its head and never pressed.
+///| The grabber (`Grabber`) `grabber_top` under the sheet's top, over its head and never pressed.
 fn sheet_grabber(hd : view::View) -> Unit {
   let _ = hd.box(fn(g : view::View) -> Unit {
     let _ = g
-    .over(view::Live::Is(true), edges=(Some(0.0), Some(sheet_grabber_top), Some(0.0), None))
+    .over(view::Live::Is(true), edges=(Some(0.0), Some(mobile_tokens::grabber_top), Some(0.0), None))
     .row(view::Live::Is(true))
     .center()
     .points(view::Live::Is(false))
-    let _ = g.box(fn(c : view::View) -> Unit {
-      let _ = c
-      .fixed(sheet_grabber_w, sheet_grabber_h)
-      .radius(view::Live::Is(sheet_grabber_h / 2.0))
-      .ground(view::Live::By(fn() { mobile_tokens::theme(c).ink3 }))
-    })
+    let _ = Grabber(g)
   })
 }
 

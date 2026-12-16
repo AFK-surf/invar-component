@@ -14,6 +14,7 @@ fn shell_test_window(
   android~ : Bool = false,
   built~ : signals::Ref[Int] = ui::ref_new(0),
   pushed~ : signals::Signal[Bool] = signals::signal(false),
+  slots~ : Array[ShellSlot] = [],
 ) -> Unit {
   let _ = root.box(fn(p : view::View) -> Unit {
     mobile_tokens::provide_theme(p, fn() { dark })
@@ -23,6 +24,11 @@ fn shell_test_window(
     let tabs = [TabItem::new("Inbox", icon="inbox", badge=fn() { Dot }), TabItem::new("Issues", icon="check-circle"), TabItem::new("Projects", icon="layers")]
     let _ = MobileShell(p, tabs~, selected=fn() { chosen.get() }, on_select=fn(i) { chosen.set(i) }, presence~, action=("compose", "New issue", fn() { () }), page=fn(col : view::View, tab : Int) -> Unit {
       built.v = built.v + 1
+      // (the tab's own, as its shell keeps it: its way to the top read off it)
+      match shell_slot_ctx.untracked(col) {
+        Some(slot) => slots.push(slot)
+        None => ()
+      }
       let name = ["Inbox", "Issues", "Projects"][tab]
       if tab == 1 {
         shell_takes_reselect(col, fn() { if pushed.get() { pushed.set(false); true } else { false } })
@@ -62,7 +68,40 @@ fn shell_test_scroll(t : ui::Tester, by : Double) -> Unit {
   let _ = t.frames(10, ms=16.0)
   t.touch(1, 200.0, 600.0 - by)
   t.touch(2, 200.0, 600.0 - by)
-  let _ = t.frames(120, ms=16.0)
+  let _ = shell_test_settles(t, label="let go after a drag")
+}
+
+///| The host's frames walked for `ms` from now: the moment (ms from now) of the last that drew anything new, and of the
+///| last drawn at all (`-1`: none).
+fn shell_test_frames_till(t : ui::Tester, ms : Double) -> (Double, Double) {
+  t.record_host()
+  let start = t.time()
+  let mut hash = t.frame_hash()
+  let mut changed = -1.0
+  let mut last = -1.0
+  while t.time() < start + ms {
+    if t.frame_as_host() {
+      last = t.time() - start
+      let h = t.frame_hash()
+      if h != hash {
+        changed = last
+        hash = h
+      }
+    }
+  }
+  let _ = t.host_frames()
+  (changed, last)
+}
+
+///| Comes to rest as measured, not waited out: over the next `ms` the last frame drawn comes at most one 60Hz frame
+///| after the last one that drew anything new (the motion's own end, nothing after it), and from then on the host draws
+///| nothing at all for 2000ms (past where a scroll bar's hold and fade, 900 + 200ms, would end). The last frame's moment.
+fn shell_test_settles(t : ui::Tester, ms~ : Double = 1000.0, label~ : String = "") -> Double {
+  let (changed, last) = shell_test_frames_till(t, ms)
+  let most = (if changed < 0.0 { 0.0 } else { changed }) + 1000.0 / 60.0 + 0.01
+  debug_assert(last <= most, "\{label}: a frame drawn at \{last}ms, the last new one at \{changed}ms")
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, label~)
+  last
 }
 
 ///| The least group alpha drawn (the tab bar's, faded).
@@ -129,7 +168,25 @@ test "shell: a press on the tab on screen takes back what its pages pushed, else
   let last = seen[seen.length() - 1]
   debug_assert((last - top).abs() < 0.5, "at its top again: \{last} vs \{top}")
   debug_assert(chosen.get() == 1, "still the same tab")
-  mobile_audit::assert_idle_quiet(t, label="shell after going to top")
+  let _ = shell_test_settles(t, label="shell after going to top")
+  t.dispose()
+}
+
+test "shell: the spring back to the top lays nothing out again; with motion reduced the page is at its top at once" {
+  let chosen = signals::signal(0)
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) { shell_test_window(root, chosen, SheetPresence::new()) })
+  let _ = t.frames(2, ms=16.0)
+  let top = match shell_test_words_y(t, "Inbox 10") { Some(y) => y; None => abort("row 10") }
+  shell_test_scroll(t, 300.0)
+  let laid = mobile_audit::assert_motion_composited(t, during=fn() { t.click(view::Role::Tab, label="Inbox") }, frames=60, exempt=0, label="shell to top")
+  debug_assert(laid.length() >= 10, "the way to the top drew its frames: \{laid.length()}")
+  debug_assert(shell_test_words_y(t, "Inbox 10") == Some(top), "at its top")
+  t.set_reduce_motion(true)
+  shell_test_scroll(t, 300.0)
+  t.click(view::Role::Tab, label="Inbox")
+  let _ = t.frame(ms=16.0)
+  debug_assert(shell_test_words_y(t, "Inbox 10") == Some(top), "at its top at once, motion reduced")
+  mobile_audit::assert_idle_quiet(t, label="shell at its top")
   t.dispose()
 }
 
@@ -190,13 +247,290 @@ test "shell: the canvas eases in over the foot under the tab bar; light, dark, i
     let canvas = mobile_tokens::Theme::of(dark).canvas
     let mut edge = false
     for d in t.drawn() {
-      // (foot 28 + capsule 56 + fade 24)
-      if d.ground == canvas && (d.h - 108.0).abs() < 0.01 && (d.y + d.h - 852.0).abs() < 0.01 && (d.w - 393.0).abs() < 0.01 {
+      // (foot 28 + capsule 56 + the page's 24 at its end, laid out reaching the whole soft edge, 40, past the bar's top)
+      if d.ground == canvas && (d.h - (108.0 - 24.0 + 40.0)).abs() < 0.01 && d.y + d.h >= 852.0 - 0.01 && (d.w - 393.0).abs() < 0.01 {
         edge = true
       }
     }
-    debug_assert(edge, "a 108pt canvas edge over the foot (dark \{dark}, android \{android})")
+    debug_assert(edge, "a canvas edge over the foot (dark \{dark}, android \{android})")
+    // (what scrolls under it out of sight at the bar's top, 24 over the capsule's)
+    let mut line = false
+    for f in t.drawn_fades() {
+      let (_, y, h, top_cut, top_soft, _, _) = f
+      if y + h >= 852.0 - 0.01 && top_soft > 0.0 && (top_cut + top_soft - (852.0 - 108.0 + 24.0)).abs() < 0.34 {
+        line = true
+      }
+    }
+    debug_assert(line, "out of sight at the bar's top (dark \{dark}, android \{android})")
     mobile_audit::assert_mobile_native(t, label="shell \{dark} \{android}", android~)
+    t.dispose()
+  }
+}
+
+///| How far tab `name`'s page is drawn scrolled: read off whichever of its rows shows (`48pt` each), its first row's
+///| words drawn at `59 + 13.5` at its top.
+fn shell_test_offset(t : ui::Tester, name : String) -> Double {
+  for i = 0; i < 40; i = i + 1 {
+    match shell_test_words_y(t, "\{name} \{i}") {
+      Some(y) => return 59.0 + 13.5 + 48.0 * i.to_double() - y
+      None => ()
+    }
+  }
+  abort("no row of \{name} in sight")
+}
+
+///| The page of tab `name` taken `by` down, the tab on screen pressed again, and the host's frames walked `frames`
+///| times after it: how far the page is drawn scrolled after each (the first before any).
+fn shell_test_home_seen(t : ui::Tester, name : String, frames : Int, again_at~ : Int = -1) -> Array[Double] {
+  t.record_host()
+  let seen = [shell_test_offset(t, name)]
+  t.click(view::Role::Tab, label=name)
+  for k = 0; k < frames; k = k + 1 {
+    if k == again_at {
+      t.click(view::Role::Tab, label=name)
+    }
+    let _ = t.frame_as_host()
+    seen.push(shell_test_offset(t, name))
+  }
+  let _ = t.host_frames()
+  seen
+}
+
+test "shell: a finger down on the page on its way to its top catches it that frame and holds it there, iOS and Android" {
+  for platform in [1, 2] {
+    let chosen = signals::signal(0)
+    let t = ui::Tester::tree(w=393.0, h=852.0, platform~, fn(root) { shell_test_window(root, chosen, SheetPresence::new(), android=platform == 2) })
+    let _ = t.frames(2, ms=16.0)
+    shell_test_scroll(t, 600.0)
+    let seen = shell_test_home_seen(t, "Inbox", 6)
+    let caught = seen[seen.length() - 1]
+    debug_assert(caught < seen[0] - 20.0 && caught > 20.0, "on its way: \{seen[0]} → \{caught}")
+    t.touch(0, 200.0, 500.0)
+    t.record_host()
+    for k = 0; k < 30; k = k + 1 {
+      let _ = t.frame_as_host()
+      let now = shell_test_offset(t, "Inbox")
+      debug_assert((now - caught).abs() < 0.01, "held where the finger caught it, frame \{k}: \{now} vs \{caught}")
+    }
+    let _ = t.host_frames()
+    t.touch(2, 200.0, 500.0)
+    let _ = shell_test_settles(t, label="shell caught on its way to its top")
+    debug_assert((shell_test_offset(t, "Inbox") - caught).abs() < 0.01, "let go still: where it was caught")
+    t.dispose()
+  }
+}
+
+test "shell: a finger caught on the page on its way to its top drags it back 1:1" {
+  let chosen = signals::signal(0)
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) { shell_test_window(root, chosen, SheetPresence::new()) })
+  let _ = t.frames(2, ms=16.0)
+  shell_test_scroll(t, 600.0)
+  let _ = shell_test_home_seen(t, "Inbox", 6)
+  t.touch(0, 200.0, 500.0)
+  t.record_host()
+  let _ = t.frame_as_host()
+  // (up past the slop first, then 10pt a frame: the page under the finger all the way)
+  let mut y = 500.0
+  for k = 0; k < 3; k = k + 1 {
+    y = y - 10.0
+    t.touch(1, 200.0, y)
+    let _ = t.frame_as_host()
+  }
+  for k = 0; k < 12; k = k + 1 {
+    let was = shell_test_offset(t, "Inbox")
+    y = y - 10.0
+    t.touch(1, 200.0, y)
+    let _ = t.frame_as_host()
+    let now = shell_test_offset(t, "Inbox")
+    debug_assert((now - was - 10.0).abs() < 0.01, "frame \{k} followed the finger 10pt: \{was} → \{now}")
+  }
+  let _ = t.host_frames()
+  let _ = t.frames(10, ms=16.0)
+  t.touch(2, 200.0, y)
+  let _ = shell_test_settles(t, label="shell dragged back")
+  t.dispose()
+}
+
+test "shell: the tab on screen pressed again on the page's way to its top adds no second way" {
+  let run = fn(again_at : Int) -> Array[Double] {
+    let chosen = signals::signal(0)
+    let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) { shell_test_window(root, chosen, SheetPresence::new()) })
+    let _ = t.frames(2, ms=16.0)
+    shell_test_scroll(t, 600.0)
+    let seen = shell_test_home_seen(t, "Inbox", 50, again_at~)
+    let _ = shell_test_settles(t, label="shell after pressed again")
+    t.dispose()
+    seen
+  }
+  let once = run(-1)
+  let twice = run(5)
+  debug_assert(once.length() == twice.length(), "as many frames")
+  for i in 0..<once.length() {
+    debug_assert((once[i] - twice[i]).abs() < 0.01, "frame \{i}: \{twice[i]} pressed twice vs \{once[i]} once")
+  }
+  debug_assert(once[once.length() - 1].abs() < 0.01, "at its top: \{once[once.length() - 1]}")
+}
+
+///| A window scrolled `600pt` down on a display of `period` (ms), its tab pressed again.
+fn shell_test_homing(period : Double) -> ui::Tester {
+  let chosen = signals::signal(0)
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) { shell_test_window(root, chosen, SheetPresence::new()) })
+  t.set_frame_period(period)
+  let _ = t.frames(2, ms=16.0)
+  shell_test_scroll(t, 600.0)
+  t
+}
+
+test "shell: back to its top on 60Hz and 120Hz the last frame is the one that lands it; nothing after, no waiting out" {
+  for period in [1000.0 / 60.0, 1000.0 / 120.0] {
+    let t = shell_test_homing(period)
+    t.click(view::Role::Tab, label="Inbox")
+    let (changed, last) = shell_test_frames_till(t, 1500.0)
+    // (measured: the page drawn at its top ~480ms on, the glide parked by the next 60Hz frame)
+    debug_assert(changed > 300.0 && changed < 520.0, "landed at \{changed}ms (\{period})")
+    debug_assert(last <= changed + 1000.0 / 60.0 + 0.01, "a frame at \{last}ms after it landed at \{changed}ms (\{period})")
+    debug_assert(shell_test_offset(t, "Inbox").abs() < 0.01, "at its top")
+    mobile_audit::assert_idle_quiet(t, ms=2000.0, label="at its top (\{period})")
+    t.dispose()
+  }
+}
+
+test "shell: a finger down on the page as it lands, just after, or where a bar's fade would be, holds it and drags it 1:1" {
+  for period in [1000.0 / 60.0, 1000.0 / 120.0] {
+    // (ms after the press on the tab: the spring's last pixels, its landing, a scroll bar's hold, a scroll bar's fade)
+    for after in [420.0, 520.0, 1000.0, 1500.0] {
+      let t = shell_test_homing(period)
+      t.click(view::Role::Tab, label="Inbox")
+      let start = t.time()
+      while t.time() < start + after {
+        let _ = t.frame_as_host()
+      }
+      let caught = shell_test_offset(t, "Inbox")
+      t.touch(0, 200.0, 400.0)
+      for k = 0; k < 6; k = k + 1 {
+        let _ = t.frame_as_host()
+        let now = shell_test_offset(t, "Inbox")
+        debug_assert((now - caught).abs() < 0.01, "\{after}ms (\{period}): held where it was, frame \{k}: \{now} vs \{caught}")
+      }
+      // (up the screen past the slop, then 10pt a frame: the page under the finger)
+      let mut y = 400.0
+      for k = 0; k < 3; k = k + 1 {
+        y = y - 10.0
+        t.touch(1, 200.0, y)
+        let _ = t.frame_as_host()
+      }
+      for k = 0; k < 8; k = k + 1 {
+        let was = shell_test_offset(t, "Inbox")
+        y = y - 10.0
+        t.touch(1, 200.0, y)
+        let _ = t.frame_as_host()
+        let now = shell_test_offset(t, "Inbox")
+        debug_assert((now - was - 10.0).abs() < 0.01, "\{after}ms (\{period}): frame \{k} 10pt with the finger: \{was} → \{now}")
+      }
+      // (held still before let go: nothing flung; let go past 400ms from the press, as a press let go sooner draws one
+      // empty frame of the framework's at 400ms: INVAR_ISSUES #32, pinned by its own test below)
+      let held = t.time()
+      while t.time() < held + 250.0 {
+        let _ = t.frame_as_host()
+      }
+      t.touch(2, 200.0, y)
+      let _ = shell_test_settles(t, label="caught at \{after}ms (\{period})")
+      t.dispose()
+    }
+  }
+}
+
+test "shell: a drag on the page let go within 400ms of its press draws no stale empty frame at 400ms (INVAR_ISSUES #32, fixed in the pinned Invar)" {
+  let chosen = signals::signal(0)
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) { shell_test_window(root, chosen, SheetPresence::new()) })
+  t.set_frame_period(1000.0 / 120.0)
+  let _ = t.frames(2, ms=16.0)
+  t.touch(0, 200.0, 600.0)
+  let down = t.time()
+  let _ = t.frame_as_host()
+  for k = 1; k <= 20; k = k + 1 {
+    t.touch(1, 200.0, 600.0 - 10.0 * k.to_double())
+    let _ = t.frame_as_host()
+  }
+  let still = t.time()
+  while t.time() < still + 100.0 {
+    let _ = t.frame_as_host()
+  }
+  t.touch(2, 200.0, 400.0)
+  t.record_host()
+  let at : Array[Double] = []
+  let mut hash = t.frame_hash()
+  let end = t.time() + 2500.0
+  while t.time() < end {
+    if t.frame_as_host() {
+      let h = t.frame_hash()
+      if h == hash {
+        at.push(t.time() - down)
+      }
+      hash = h
+    }
+  }
+  let _ = t.host_frames()
+  // (the let go's own frame only: no frame drawing nothing at the press's 400ms, no scroll bar's wakes after)
+  debug_assert(at.length() == 1 && at[0] < 400.0 - 8.4, "\{at.length()} empty frame(s), the last at \{if at.length() > 0 { at[at.length() - 1] } else { -1.0 }}ms from the press")
+  t.dispose()
+}
+
+test "shell: a page's way to its top lets its steps go as it lands, is caught, or its window goes; nothing wakes after" {
+  for ending in ["lands", "caught", "window goes"] {
+    let slots : Array[ShellSlot] = []
+    let chosen = signals::signal(0)
+    let shown = signals::signal(true)
+    let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) {
+      let _ = root.box(fn(p : view::View) -> Unit {
+        let _ = p.fill()
+        p.show(fn() { shown.get() }, fn(w : view::View) -> Unit {
+          let _ = w.over(view::Live::Is(true))
+          shell_test_window(w, chosen, SheetPresence::new(), slots~)
+        }, at_once=true)
+      })
+    })
+    let _ = t.frames(2, ms=16.0)
+    shell_test_scroll(t, 600.0)
+    let seen = shell_test_home_seen(t, "Inbox", 6)
+    debug_assert(seen[6] < seen[0] - 20.0 && seen[6] > 20.0, "\{ending}: on its way: \{seen[0]} → \{seen[6]}")
+    debug_assert(slots.length() == 1 && slots[0].step.v is Some(_) && slots[0].homing.v is Some(_), "\{ending}: its step and what calls it off held on its way")
+    match ending {
+      "lands" => {
+        let start = t.time()
+        while t.time() < start + 1000.0 {
+          let _ = t.frame_as_host()
+        }
+      }
+      "caught" => {
+        // (held past 400ms before let go: INVAR_ISSUES #32's frame aside)
+        t.touch(0, 200.0, 500.0)
+        let down = t.time()
+        while t.time() < down + 450.0 {
+          let _ = t.frame_as_host()
+        }
+        t.touch(2, 200.0, 500.0)
+        let _ = shell_test_settles(t, label="caught and let go")
+      }
+      _ => {
+        shown.set(false)
+        let _ = t.frame_as_host()
+        debug_assert(t.all(view::Role::Tab).length() == 0, "the window gone")
+        // (nothing of ours left to wake it; the glides said on the way each left the framework a frame asked for at
+        // the moment they would have reached the top, never taken back (INVAR_ISSUES #18), none past the way's landing:
+        // a few empty frames within it, then none)
+        let gone = t.time()
+        let mut last = -1.0
+        while t.time() < gone + 600.0 {
+          if t.frame_as_host() {
+            last = t.time() - gone
+          }
+        }
+        debug_assert(last < 450.0, "a frame \{last}ms after the window went, past where its way would have landed")
+      }
+    }
+    debug_assert(slots[0].step.v is None && slots[0].homing.v is None, "\{ending}: its step or what calls it off still held")
+    mobile_audit::assert_idle_quiet(t, ms=2000.0, label="after its way to the top \{ending}")
     t.dispose()
   }
 }

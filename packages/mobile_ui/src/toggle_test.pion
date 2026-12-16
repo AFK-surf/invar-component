@@ -363,3 +363,121 @@ test "toggle: a flick short of the middle still turns it, the knob leaving the f
   debug_assert((knob_at(t) - 20.0).abs() < 0.01, "rests on")
   t.dispose()
 }
+
+test "toggle: a drag taken past the middle and brought back lands where it began, turning nothing" {
+  let on = signals::signal(false)
+  let changes = signals::ref_new(0)
+  let t = scene(on, changes=changes)
+  let _ = t.frames(2, ms=16.0)
+  let (x, y, _, h) = switch_rect(t)
+  let x0 = x + 15.0
+  let cy = y + h / 2.0
+  t.touch(0, x0, cy)
+  let _ = t.frame(ms=16.0)
+  for i in 1..<9 {
+    t.touch(1, x0 + i.to_double() * 2.0, cy)
+    let _ = t.frame(ms=16.0)
+  }
+  debug_assert(knob_at(t) > 10.0, "past the middle: \{knob_at(t)}")
+  debug_assert((track(t).ground) != mobile_tokens::Theme::light().toggle_off, "the track's colour with it")
+  // (back to where it went down, still a moment, let go)
+  for i in 1..<9 {
+    t.touch(1, x0 + 16.0 - i.to_double() * 2.0, cy)
+    let _ = t.frame(ms=16.0)
+  }
+  debug_assert(knob_at(t).abs() < 0.05, "one to one back to its start: \{knob_at(t)}")
+  let _ = t.frames(6, ms=16.0)
+  t.touch(2, x0, cy)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(!on.get() && changes.v == 0 && t.haptics().length() == 0, "nothing turned, no tick")
+  debug_assert(knob_at(t).abs() < 0.01 && (knob_drawn(t).1 - 27.0).abs() < 0.05, "off, round again")
+  mobile_audit::assert_idle_quiet(t, label="after taking it back")
+  t.dispose()
+}
+
+test "toggle: the knob stretches from the first frame down and, slid off the switch, goes back round; lifting there turns nothing" {
+  let on = signals::signal(false)
+  let changes = signals::ref_new(0)
+  let t = scene(on, changes=changes)
+  let _ = t.frames(2, ms=16.0)
+  let (x, y, w, h) = switch_rect(t)
+  let (cx, cy) = (x + w / 2.0, y + h / 2.0)
+  t.touch(0, cx, cy)
+  let _ = t.frame(ms=16.0)
+  let first = knob_drawn(t).1
+  debug_assert(first > 27.3 && first < 30.5, "stretching on the first frame, not there at once: \{first}")
+  let _ = t.frames(20, ms=16.0)
+  debug_assert((knob_drawn(t).1 - 31.0).abs() < 0.05, "held: 31")
+  // (straight down off it: no drag of the knob, the hold let go of)
+  let seen = mobile_audit::assert_host_driven_motion(t, act=fn() { t.touch(1, cx, cy + 60.0) }, probe=fn() { knob_drawn(t).1 }, ms=500.0, min_travel=1.0, label="slid off")
+  for i in 1..<seen.length() {
+    debug_assert(seen[i] <= seen[i - 1] + 0.000001 && seen[i] >= 27.0 - 0.000001, "back without passing round: \{seen[i - 1]} to \{seen[i]}")
+  }
+  t.touch(2, cx, cy + 60.0)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(!on.get() && changes.v == 0, "lifted off it: not turned")
+  mobile_audit::assert_idle_quiet(t, label="after")
+  t.dispose()
+}
+
+test "toggle: a tap, a drag and a throw move the knob, its stretch and the track's colour without laying anything out" {
+  let on = signals::signal(false)
+  let t = scene(on)
+  let _ = t.frames(2, ms=16.0)
+  let (x, y, w, h) = switch_rect(t)
+  let (cx, cy) = (x + w / 2.0, y + h / 2.0)
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.touch(0, cx, cy) }, frames=30, label="tap down")
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.touch(2, cx, cy) }, frames=60, label="tap up")
+  debug_assert(on.get(), "tapped on")
+  // (a drag: each move a frame as a host draws it, none laid out after the one that took the hold)
+  t.touch(0, x + 35.0, cy)
+  let _ = t.frame_as_host()
+  let laid : Array[Int] = []
+  for i in 1..<14 {
+    t.touch(1, x + 35.0 - i.to_double() * 2.5, cy)
+    if t.frame_as_host() {
+      let p = t.frame_perf()
+      laid.push(if p.tree_laid > p.laid { p.tree_laid } else { p.laid })
+    }
+  }
+  debug_assert(laid.length() >= 10, "a frame a move: \{laid.length()}")
+  match mobile_audit::motion_fault(laid) {
+    Some(f) => abort("drag: " + f)
+    None => ()
+  }
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.touch(2, x + 2.5, cy) }, frames=60, label="let go")
+  debug_assert(!on.get(), "dragged off")
+  mobile_audit::assert_idle_quiet(t, label="after")
+  t.dispose()
+}
+
+test "toggle: a tap's turn draws a new knob place on every frame a host draws, none past the end, then nothing" {
+  for at_once in [true, false] {
+    let on = signals::signal(false)
+    let t = scene(on)
+    let _ = t.frames(2, ms=16.0)
+    let (x, y, w, h) = switch_rect(t)
+    t.record_host()
+    // (down and up in one moment, as `click` does, or a frame apart)
+    t.touch(0, x + w / 2.0, y + h / 2.0)
+    if !at_once {
+      let _ = t.frame_as_host()
+    }
+    t.touch(2, x + w / 2.0, y + h / 2.0)
+    let mut last = (-1.0, -1.0, 0L)
+    let mut drew = 0
+    for _ in 0..<40 {
+      if t.frame_as_host() {
+        drew = drew + 1
+        let (kx, kw) = knob_drawn(t)
+        let now = (kx, kw, track(t).ground)
+        debug_assert(now != last, "at once \{at_once}: frame \{drew} drawn showing nothing new (\{kx}, \{kw})")
+        last = now
+      }
+    }
+    let _ = t.host_frames()
+    debug_assert(on.get() && (knob_at(t) - 20.0).abs() < 0.001, "turned on")
+    mobile_audit::assert_idle_quiet(t, label="after the turn")
+    t.dispose()
+  }
+}

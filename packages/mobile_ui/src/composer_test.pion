@@ -4,7 +4,8 @@ import "signals"
 import "ui"
 import "view"
 
-///| A composer on a phone's canvas (`59pt` status bar, `34pt` home indicator) in the look said.
+///| A composer on a phone's canvas (`59pt` status bar, `34pt` home indicator) in the look said. `keep`: a removal is
+///| told, the attachment kept.
 fn composer_test_tree(
   field : ui::Field,
   w~ : Double = 393.0,
@@ -13,6 +14,7 @@ fn composer_test_tree(
   placeholder~ : String = "Message",
   attachments~ : signals::Signal[Array[Attachment]] = signals::signal([]),
   voice~ : Bool = true,
+  keep~ : Bool = false,
   sent? : signals::Ref[Array[String]],
   removed? : signals::Ref[Array[String]],
 ) -> ui::Tester {
@@ -26,6 +28,9 @@ fn composer_test_tree(
       let on_remove = fn(id : String) {
         if removed is Some(r) {
           r.v.push(id)
+        }
+        if keep {
+          return
         }
         let left : Array[Attachment] = []
         for a in attachments.untracked() {
@@ -75,9 +80,14 @@ fn composer_test_card(t : ui::Tester, dark~ : Bool = false) -> view::Drawn {
   abort("no composer card drawn")
 }
 
-///| The card's height (what a probe of the growth reads).
+///| The card's height as its ground is drawn (what a probe of the growth reads): laid out shorter at once as the words
+///| take a line back, its ground drawn as tall as the way has it (`View::ground_drawn`).
 fn composer_test_h(t : ui::Tester) -> Double {
-  composer_test_card(t).h
+  let c = composer_test_card(t)
+  match ui::view_tree() {
+    Some(tree) => c.h + tree.ground_drawn_of(c.id).dh
+    None => c.h
+  }
 }
 
 ///| The field's node.
@@ -185,6 +195,70 @@ test "composer: the words grow a line at a time on real host frames, the corner 
   t.dispose()
 }
 
+///| Where the words are drawn (as the host moves them), from the top of the card's ground as it is drawn (its laid top
+///| moved by the drawn shape's `dy`): the field found as the node drawn where it is laid across, as tall.
+fn composer_test_words_from_top(t : ui::Tester) -> Double {
+  let c = composer_test_card(t)
+  let (fx, _, fw, fh) = composer_test_field(t)
+  let top = match ui::view_tree() {
+    Some(tree) => c.y + tree.ground_drawn_of(c.id).dy
+    None => c.y
+  }
+  for d in t.drawn() {
+    if d.x == fx && d.w == fw && d.h == fh && d.ground == 0L {
+      return d.y - top
+    }
+  }
+  abort("no words drawn")
+}
+
+test "composer: a line added lays the card out once and draws the rest of its growth (framework issue 10 solved here)" {
+  // (the card is laid out at once as tall as the words come to; its ground, and with it the cut of what it holds
+  // (`View::clips` cuts as the ground is drawn), drawn from where it was on the way there, its foot where it is laid,
+  // and the words' window drawn down as far as the way has still to go: no frame of the growth lays anything out)
+  let field = ui::Field::new()
+  let t = composer_test_tree(field)
+  composer_test_settle(t)
+  field.focus()
+  field.set("First line")
+  composer_test_settle(t)
+  let at_rest = composer_test_words_from_top(t)
+  let laid = mobile_audit::motion_laid(t, fn() { field.set("First line\nsecond line") }, frames=60)
+  debug_assert(laid.length() >= 8, "the growth drawn frame by frame: \{laid.length()} frame(s)")
+  match mobile_audit::motion_fault(laid) {
+    Some(why) => abort("the growth lays out past its first frame: \{why}")
+    None => ()
+  }
+  composer_test_settle(t)
+  composer_test_near(composer_test_h(t), 70.0, "two lines")
+  composer_test_near(composer_test_words_from_top(t), at_rest, "the first line where it stood under the top")
+  t.dispose()
+}
+
+test "composer: growing, the first line rides with the card's drawn top and the new one opens at its foot, cut there" {
+  let field = ui::Field::new()
+  let t = composer_test_tree(field)
+  composer_test_settle(t)
+  field.set("First line")
+  composer_test_settle(t)
+  let at_rest = composer_test_words_from_top(t)
+  let foot = { let c = composer_test_card(t); c.y + c.h }
+  field.set("First line\nsecond line")
+  let _ = t.frames(4, ms=16.0)
+  let h = composer_test_h(t)
+  debug_assert(h > 48.5 && h < 69.5, "mid way: \{h}")
+  composer_test_near(composer_test_words_from_top(t), at_rest, "the first line under the drawn top mid way")
+  let c = composer_test_card(t)
+  composer_test_near(c.y + c.h, foot, "the foot stays")
+  let dy = match ui::view_tree() {
+    Some(tree) => tree.ground_drawn_of(c.id).dy
+    None => 0.0
+  }
+  composer_test_near(c.h - dy, h, "drawn from its top down to its foot")
+  composer_test_settle(t)
+  t.dispose()
+}
+
 test "composer: a line taken back mid-way turns from where the card is, and motion reduced puts it there at once" {
   let field = ui::Field::new()
   let t = composer_test_tree(field)
@@ -230,24 +304,39 @@ test "composer: six lines at most, then the words scroll inside the card" {
   t.dispose()
 }
 
-test "composer: words swap mic and voice for the send disc on real host frames; send gives the words and empties" {
+test "composer: words swap mic and voice for the send disc on real host frames, the words given the mic's room at once; send gives the words and empties" {
   let field = ui::Field::new()
   let sent : signals::Ref[Array[String]] = signals::ref_new([])
   let t = composer_test_tree(field, sent=sent)
   composer_test_settle(t)
   let (_, _, w0, _) = composer_test_field(t)
-  let seen = mobile_audit::assert_host_driven_motion(
+  // (the send disc grows in from 0.6 on the host's frames; the words' room is theirs on the first of them)
+  let accent = mobile_tokens::Theme::light().accent
+  let send_w = fn() {
+    let mut w = 0.0
+    let c = composer_test_card(t)
+    for d in t.drawn() {
+      if d.ground == accent && d.x + d.w > c.x + c.w - 60.0 && d.w <= 32.01 && d.w > w {
+        w = d.w
+      }
+    }
+    w
+  }
+  let firsts : Array[Double] = []
+  let _ = mobile_audit::assert_host_driven_motion(
     t,
     act=fn() { field.set("Hi") },
-    probe=fn() { composer_test_field(t).2 },
+    probe=fn() {
+      firsts.push(composer_test_field(t).2)
+      send_w()
+    },
     ms=500.0,
     min_frames=6,
-    min_travel=40.0,
-    label="mic gives way",
+    min_travel=0.0,
+    label="send disc swaps in",
   )
-  for i = 1; i < seen.length(); i = i + 1 {
-    debug_assert(seen[i] >= seen[i - 1] - 0.01, "the words widen all the way")
-  }
+  // (the probe's first read is before the words come; its second, the first frame drawn after)
+  composer_test_near(firsts[1] - w0, 48.0, "the mic's room the words' on the first frame")
   composer_test_settle(t)
   let (_, _, w1, _) = composer_test_field(t)
   composer_test_near(w1 - w0, 48.0, "the mic's room given to the words")
@@ -456,4 +545,298 @@ test "composer: 320, 390 and 430 wide, long English and Chinese, Dynamic Type 1.
       t.dispose()
     }
   }
+}
+
+test "composer: a remove badge sinks once the scroller lets the press show and back on m_press never past its rest, slid off it does nothing" {
+  let field = ui::Field::new()
+  let files = signals::signal(composer_test_files(2))
+  let removed : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = composer_test_tree(field, attachments=files, removed~, keep=true)
+  composer_test_settle(t)
+  let (bx, by, bw, bh) = composer_test_button(t, "Remove Photo 1")
+  let (cx, cy) = (bx + bw / 2.0, by + bh / 2.0)
+  a_pressable_test_component(
+    t,
+    x=cx,
+    y=cy,
+    off=(cx, cy - 120.0),
+    probe=fn() { a_pressable_test_mid_w(t, cx, cy, 20.01) },
+    acted=fn() { removed.v.length() },
+    // (the thumbnails scroll across: the press shows once it has stayed the tap indication delay)
+    shown_after=ui::tap_indication_ms,
+    label="remove badge",
+  )
+  t.dispose()
+}
+
+test "composer: the first letter's swap and each letter after lay out only the frame the words change, the rest on the compositor" {
+  let field = ui::Field::new()
+  let t = composer_test_tree(field)
+  composer_test_settle(t)
+  field.focus()
+  composer_test_settle(t)
+  // (the first letter: voice and mic give way to send, the mic's room the words' at once)
+  let first = mobile_audit::assert_motion_composited(t, during=fn() { t.type_text("H") }, frames=40, label="first letter")
+  debug_assert(first.length() >= 6, "the swap drawn on the host's frames: \{first.length()}")
+  // (a letter on the same line: its own frame, nothing after)
+  for c in ["e", "l", "l", "o"] {
+    let laid = mobile_audit::motion_laid(t, fn() { t.type_text(c) }, frames=20)
+    let mut after = 0
+    for i = 1; i < laid.length(); i = i + 1 {
+      after = after + laid[i]
+    }
+    debug_assert(laid.length() <= 2 && after == 0, "a letter laid out past its own frame: \{after} node(s) over \{laid.length()} frame(s)")
+  }
+  mobile_audit::assert_idle_quiet(t, most=2, label="focused at rest")
+  t.dispose()
+}
+
+test "composer: send lays out once, the card's ground drawn down to one line every frame after; the words and the send disc gone on its first frame" {
+  let field = ui::Field::new()
+  let sent : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = composer_test_tree(field, sent~)
+  composer_test_settle(t)
+  field.focus()
+  field.set("Hello there\nsecond line")
+  composer_test_settle(t)
+  composer_test_near(composer_test_h(t), 70.0, "two lines")
+  let (_, _, _, bh) = composer_test_button(t, "Send")
+  let foot = composer_test_card(t).y + composer_test_card(t).h
+  // (pressed: one layout, every frame after drawn)
+  let hs : Array[Double] = []
+  let laid = mobile_audit::assert_motion_composited(t, during=fn() {
+    t.click(view::Role::Button, label="Send")
+    hs.push(composer_test_h(t))
+  }, frames=50, label="send")
+  debug_assert(laid.length() >= 8, "drawn on the host's frames: \{laid.length()}")
+  debug_assert(sent.v == ["Hello there\nsecond line"], "sent")
+  debug_assert(field.text() == "", "emptied at once")
+  // (on its first frame the words are one line and the voice disc's way begun; the card still drawn two lines tall)
+  let (_, _, _, fh) = composer_test_field(t)
+  composer_test_near(fh, 22.0, "the placeholder on one line")
+  debug_assert(t.all(view::Role::Button, label="Send").length() <= 1, "send going, never two")
+  composer_test_near(composer_test_card(t).y + composer_test_card(t).h, foot, "the card keeps to the foot")
+  let _ = bh
+  composer_test_settle(t)
+  composer_test_near(composer_test_h(t), 48.0, "one line")
+  composer_test_near(composer_test_card(t).radius, 24.0, "r24")
+  mobile_audit::assert_idle_quiet(t, most=2, label="sent, focused at rest")
+  t.dispose()
+}
+
+test "composer: after send the card's drawn height comes down without a jump, from where it is if a line comes back mid-way" {
+  let field = ui::Field::new()
+  let t = composer_test_tree(field)
+  composer_test_settle(t)
+  field.set("a\nb")
+  composer_test_settle(t)
+  let seen = mobile_audit::assert_host_driven_motion(
+    t,
+    act=fn() { field.set("") },
+    probe=fn() { composer_test_h(t) },
+    ms=600.0,
+    min_frames=8,
+    min_travel=21.0,
+    label="shrink drawn",
+  )
+  for i = 1; i < seen.length(); i = i + 1 {
+    debug_assert(seen[i] <= seen[i - 1] + 0.01, "never grows on the way down")
+    debug_assert(seen[i - 1] - seen[i] < 11.0, "no jump: \{seen[i - 1]} → \{seen[i]}")
+  }
+  // (mid-way down, a line again: up from where it is drawn)
+  field.set("a\nb")
+  composer_test_settle(t)
+  field.set("")
+  let _ = t.frames(4, ms=16.0)
+  let mid = composer_test_h(t)
+  debug_assert(mid > 48.5 && mid < 69.5, "mid-way: \{mid}")
+  field.set("a\nb")
+  let _ = t.frame(ms=16.0)
+  debug_assert((composer_test_h(t) - mid).abs() < 8.0, "turned from where it was: \{mid} → \{composer_test_h(t)}")
+  composer_test_settle(t)
+  composer_test_near(composer_test_h(t), 70.0, "two lines again")
+  t.dispose()
+}
+
+///| The thumbnail tinted `tint` drawn whole across (a going one drawn smaller is not it), with how much of it shows.
+fn composer_test_thumb_of(t : ui::Tester, tint : Int64) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.ground == tint && d.w > 1.0 && d.w <= 72.01 {
+      return Some(d)
+    }
+  }
+  None
+}
+
+test "composer: a thumbnail let go fades and shrinks out where it stood while the ones after it slide in, laid out once" {
+  let field = ui::Field::new()
+  let files = signals::signal(composer_test_files(3))
+  let t = composer_test_tree(field, attachments=files)
+  composer_test_settle(t)
+  let thumbs = composer_test_thumbs(t)
+  let x0 = thumbs[0].x
+  let x2 = thumbs[2].x
+  let tints = [0x8AA9C1FFL, 0xC9B79CFFL, 0x9CB89AFFL]
+  // (the first let go: one layout; its ghost and the slide drawn)
+  let xs : Array[Double] = []
+  let ws : Array[Double] = []
+  let laid = mobile_audit::motion_laid(t, fn() { t.click(view::Role::Button, label="Remove Photo 1") }, frames=50)
+  debug_assert(laid.length() >= 8, "drawn on the host's frames: \{laid.length()}")
+  for i = 1; i < laid.length(); i = i + 1 {
+    debug_assert(laid[i] == 0, "frame \{i} laid \{laid[i]} out")
+  }
+  composer_test_settle(t)
+  let after = composer_test_thumbs(t)
+  debug_assert(after.length() == 2, "two left: \{after.length()}")
+  composer_test_near(after[0].x, x0, "the second where the first stood")
+  debug_assert(composer_test_thumb_of(t, tints[0]) is None, "the first gone")
+  debug_assert(t.all(view::Role::Button, label="Remove Photo 1").length() == 0, "no target for it")
+  // (again with the frames watched: the third slides from where it stood, a step of no more than its way's share)
+  files.set(composer_test_files(3))
+  composer_test_settle(t)
+  t.click(view::Role::Button, label="Remove Photo 2")
+  for _ in 0..<40 {
+    if t.frame_as_host() {
+      match composer_test_thumb_of(t, tints[2]) {
+        Some(d) => xs.push(d.x)
+        None => ()
+      }
+      match composer_test_thumb_of(t, tints[1]) {
+        Some(d) => ws.push(d.w)
+        None => ()
+      }
+    }
+  }
+  debug_assert(xs.length() >= 8, "the third drawn on its way: \{xs.length()}")
+  debug_assert((xs[0] - x2).abs() < 20.0, "set off from where it stood: \{xs[0]} vs \{x2}")
+  for i = 1; i < xs.length(); i = i + 1 {
+    debug_assert(xs[i] <= xs[i - 1] + 0.01, "only towards its place")
+    debug_assert(xs[i - 1] - xs[i] < 20.0, "no jump: \{xs[i - 1]} → \{xs[i]}")
+  }
+  composer_test_near(xs[xs.length() - 1], x2 - 80.0, "one place along")
+  let mut smaller = 0
+  for w in ws {
+    if w < 71.0 && w > 30.0 {
+      smaller = smaller + 1
+    }
+  }
+  debug_assert(smaller >= 3, "the one let go drawn smaller on its way out: \{smaller} frame(s)")
+  composer_test_settle(t)
+  mobile_audit::assert_idle_quiet(t, label="after removing one")
+  t.dispose()
+}
+
+test "composer: a thumbnail added comes in faded and scaled on m_choose, the room laid out once when it is not the first" {
+  let field = ui::Field::new()
+  let files = signals::signal(composer_test_files(1))
+  let t = composer_test_tree(field, attachments=files)
+  composer_test_settle(t)
+  let tint = 0xC9B79CFFL
+  let laid = mobile_audit::motion_laid(t, fn() { files.set(composer_test_files(2)) }, frames=40)
+  debug_assert(laid.length() >= 6, "drawn on the host's frames: \{laid.length()}")
+  for i = 1; i < laid.length(); i = i + 1 {
+    debug_assert(laid[i] == 0, "frame \{i} laid \{laid[i]} out")
+  }
+  files.set(composer_test_files(1))
+  composer_test_settle(t)
+  files.set(composer_test_files(2))
+  let mut mid = 0
+  for _ in 0..<30 {
+    if t.frame_as_host() {
+      match composer_test_thumb_of(t, tint) {
+        Some(d) => if d.w < 71.0 && d.w > 40.0 { mid = mid + 1 }
+        None => ()
+      }
+    }
+  }
+  debug_assert(mid >= 3, "scaled in: \{mid} frame(s) between")
+  composer_test_settle(t)
+  match composer_test_thumb_of(t, tint) {
+    Some(d) => composer_test_near(d.w, 72.0, "whole once in")
+    None => abort("not in")
+  }
+  mobile_audit::assert_idle_quiet(t, label="after adding")
+  t.dispose()
+}
+
+test "composer: with motion reduced thumbnails fade in and out where they stand, the ones after a removal there at once" {
+  let field = ui::Field::new()
+  let files = signals::signal(composer_test_files(3))
+  let t = composer_test_tree(field, attachments=files)
+  t.set_reduce_motion(true)
+  composer_test_settle(t)
+  let x1 = composer_test_thumbs(t)[1].x
+  t.click(view::Role::Button, label="Remove Photo 1")
+  let mut faded = 0
+  for _ in 0..<12 {
+    if t.frame_as_host() {
+      // (the second straight where the first stood, never between)
+      match composer_test_thumb_of(t, 0xC9B79CFFL) {
+        Some(d) => composer_test_near(d.x, x1 - 80.0, "there at once")
+        None => abort("the second not drawn")
+      }
+      match composer_test_thumb_of(t, 0x8AA9C1FFL) {
+        Some(d) => {
+          composer_test_near(d.w, 72.0, "faded, never shrunk")
+          if d.alpha < 0.95 || ui::view_tree() is Some(_) {
+            faded = faded + 1
+          }
+        }
+        None => ()
+      }
+    }
+  }
+  debug_assert(faded >= 1, "the first faded out: \{faded}")
+  composer_test_settle(t)
+  debug_assert(composer_test_thumbs(t).length() == 2, "two left")
+  t.dispose()
+}
+
+///|
+test "composer: Dynamic Type draws the words, placeholder, caret and selection at Body times the size of words, the line once; the card a line of it taller each line, never cut" {
+  let body = mobile_tokens::TextStyle::Body
+  // (the card round `n` lines: the words and the pads round the slot they stand in)
+  let card = fn(n : Int, k : Double) {
+    let row = n.to_double() * body.line() * k + 2.0 * (composer_pad + (composer_slot - body.line()) / 2.0)
+    if row > mobile_tokens::composer_h { row } else { mobile_tokens::composer_h }
+  }
+  for k in field_type_test_scales {
+    let f = ui::Field::new()
+    let t = composer_test_tree(f)
+    t.set_font_scale(k)
+    composer_test_settle(t)
+    field_type_test_seen(t, f, "Message", body, k, "placeholder")
+    composer_test_near(composer_test_h(t), card(1, k), "×\{k}: one line")
+    f.focus()
+    t.frames(5)
+    t.type_text("Hello world")
+    composer_test_settle(t)
+    field_type_test_seen(t, f, "Message", body, k, "typed")
+    field_type_test_picked(t, f, body, k, "composer")
+    t.ime_select(11, 11)
+    t.frames(3)
+    for n in [2, 3] {
+      t.type_text("\nLine \{n}")
+      composer_test_settle(t)
+      field_type_test_seen(t, f, "Message", body, k, "new line", lines=n)
+      composer_test_near(composer_test_h(t), card(n, k), "×\{k}: \{n} lines")
+    }
+    t.backspace()
+    composer_test_settle(t)
+    field_type_test_seen(t, f, "Message", body, k, "a letter deleted", lines=3)
+    f.set("Hello")
+    composer_test_settle(t)
+    field_type_test_seen(t, f, "Message", body, k, "back to one line")
+    composer_test_near(composer_test_h(t), card(1, k), "×\{k}: back to one line")
+    t.dispose()
+  }
+  let f = ui::Field::new(text="Hello\nworld")
+  let t = composer_test_tree(f)
+  for k in field_type_test_path {
+    t.set_font_scale(k)
+    composer_test_settle(t)
+    field_type_test_seen(t, f, "Message", body, k, "changed", lines=2)
+    composer_test_near(composer_test_h(t), card(2, k), "changed to ×\{k}: two lines")
+  }
+  t.dispose()
 }

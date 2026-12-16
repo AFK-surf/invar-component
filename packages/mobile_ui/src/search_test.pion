@@ -1,6 +1,7 @@
 import "hostapi"
 import "mobile_audit"
 import "mobile_tokens"
+import "motion"
 import "signals"
 import "ui"
 import "view"
@@ -35,14 +36,26 @@ fn search_tree(
   }, w=w, h=852.0, platform=if android { 2 } else { 1 }, dark=dark)
 }
 
-///| The search_test_capsule: the node drawn `44pt` tall in `ground`.
+///| The capsule: the node drawn `44pt` tall in `ground`, as its ground is drawn (`View::ground_drawn`: on its way the
+///| capsule is laid out where it comes to and drawn where it is).
 fn search_test_capsule(t : ui::Tester, ground : Int64, h~ : Double = 44.0) -> (Double, Double, Double, Double) {
   for d in t.drawn() {
     if d.ground == ground && (d.h - h).abs() < 0.01 && d.w > h {
-      return (d.x, d.y, d.w, d.h)
+      return search_test_as_drawn(d)
     }
   }
   abort("no search_test_capsule drawn")
+}
+
+///| Where `d`'s ground is drawn (its box as laid out, reshaped as `View::ground_drawn` says).
+fn search_test_as_drawn(d : view::Drawn) -> (Double, Double, Double, Double) {
+  match ui::view_tree() {
+    Some(tree) => {
+      let g = tree.ground_drawn_of(d.id)
+      (d.x + g.dx, d.y + g.dy, d.w + g.dw, d.h + g.dh)
+    }
+    None => (d.x, d.y, d.w, d.h)
+  }
 }
 
 ///| The field's node.
@@ -306,4 +319,451 @@ test "search: 320, 390 and 430 wide, a long placeholder and Cancel in two langua
       t.dispose()
     }
   }
+}
+
+test "search: clear and Cancel sink on the first frame down and back on m_press never past their rest, slid off they do nothing" {
+  let field = ui::Field::new()
+  let cancelled = signals::ref_new(0)
+  let t = search_tree(field, cancelled~)
+  settle(t)
+  field.focus()
+  settle(t)
+  t.type_text("noodles")
+  settle(t)
+  // (the clear button: pressed, it empties the field and goes, so only the way in and the slide off are followed)
+  let (bx, by, bw, bh) = t.all(view::Role::Button, label="Clear")[0].rect
+  let (cx, cy) = (bx + bw / 2.0, by + bh / 2.0)
+  a_pressable_test_component(
+    t,
+    x=cx,
+    y=cy,
+    off=(cx, cy + 120.0),
+    probe=fn() { a_pressable_test_mid_w(t, cx, cy, mobile_tokens::acc_clear + 0.01) },
+    acted=fn() { if field.text() == "" { 1 } else { 0 } },
+    lifts=false,
+    idle_most=2,
+    label="clear",
+  )
+  // (Cancel: let go on it, the capsule takes its room back in one layout and Cancel slides out drawn, its words
+  // sinking back as they go: the release on the compositor too)
+  let (kx, ky, kw, kh) = t.all(view::Role::Button, label="Cancel")[0].rect
+  let words_h = fn() {
+    let mut h = 0.0
+    for d in t.drawn() {
+      if d.words == "Cancel" {
+        h = d.h
+      }
+    }
+    h
+  }
+  a_pressable_test_component(
+    t,
+    x=kx + kw / 2.0,
+    y=ky + kh / 2.0,
+    off=(kx + kw / 2.0, ky + kh / 2.0 + 120.0),
+    probe=words_h,
+    acted=fn() { cancelled.v },
+    // (let go on it, Cancel is gone: a second press there would land on the field and give it the keyboard again)
+    laid_release=false,
+    idle_most=2,
+    label="cancel",
+  )
+  mobile_audit::assert_idle_quiet(t, label="cancelled, at rest")
+  t.dispose()
+}
+
+///| The faintest group opacity bound in the tree (`View::group_alpha`; `1` where none is less): with the field empty,
+///| Cancel's own (nothing else in it fades as a group then).
+fn search_test_group(t : ui::Tester) -> Double {
+  let _ = t
+  let g = signals::ref_new(1.0)
+  match ui::view_tree() {
+    Some(tree) => tree.group_alpha_bound_each(fn(_id, a) { if a < g.v { g.v = a } })
+    None => ()
+  }
+  g.v
+}
+
+///| Cancel's words as drawn: where they stand across and how much of them shows (`search_test_group`).
+fn search_test_cancel(t : ui::Tester, label~ : String = "Cancel") -> Option[(Double, Double)] {
+  for w in t.words() {
+    if w.0 == label {
+      return Some((w.1, w.5 * search_test_group(t)))
+    }
+  }
+  None
+}
+
+///| Where Cancel's words stand across once it is there.
+fn search_test_cancel_x(t : ui::Tester) -> Double {
+  match search_test_cancel(t) {
+    Some((x, _)) => x
+    None => abort("no Cancel drawn")
+  }
+}
+
+test "search: focus and Cancel lay out once, every frame of the way on the compositor; the end of the capsule and Cancel keep 12 apart all the way" {
+  let field = ui::Field::new()
+  let t = search_tree(field)
+  settle(t)
+  let well = mobile_tokens::Theme::light().well
+  let (_, _, w0, _) = search_test_capsule(t, well)
+  // (the keyboard comes: the change's own frame lays the capsule and Cancel's room out, none after it)
+  let laid_in = mobile_audit::assert_motion_composited(t, during=fn() { field.focus() }, frames=50, label="focus")
+  debug_assert(laid_in.length() >= 12, "drawn on the host's frames: \{laid_in.length()}")
+  settle(t)
+  let (_, _, w1, _) = search_test_capsule(t, well)
+  // (on the way: Cancel's words stand where the capsule's drawn end leaves them, the gap and Cancel's own inset)
+  let rest_x = search_test_cancel_x(t)
+  let inset = rest_x - (20.0 + w1)
+  field.let_go()
+  let mut mid = 0
+  for _ in 0..<40 {
+    if t.frame_as_host() {
+      let (cx, _, cw, _) = search_test_capsule(t, well)
+      match search_test_cancel(t) {
+        Some((x, a)) => {
+          search_test_near(x - (cx + cw), inset, "Cancel rides the capsule's end")
+          if a > 0.05 && a < 0.95 {
+            mid = mid + 1
+          }
+        }
+        None => ()
+      }
+    }
+  }
+  debug_assert(mid >= 4, "Cancel fades as it goes: \{mid} frame(s) between")
+  settle(t)
+  search_test_near(search_test_capsule(t, well).2, w0, "back to its full width")
+  // (and out: one layout, the rest drawn)
+  field.focus()
+  settle(t)
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { field.let_go() }, frames=50, label="let go")
+  mobile_audit::assert_idle_quiet(t, label="let go, at rest")
+  t.dispose()
+}
+
+test "search: Cancel pressed mid-way in turns from where the capsule is drawn, never a jump, and comes to rest at full width" {
+  let field = ui::Field::new()
+  let t = search_tree(field)
+  settle(t)
+  let well = mobile_tokens::Theme::light().well
+  let (_, _, w0, _) = search_test_capsule(t, well)
+  field.focus()
+  let _ = t.frames(5, ms=16.0)
+  let (_, _, w_mid, _) = search_test_capsule(t, well)
+  debug_assert(w_mid < w0 - 5.0, "on its way in: \{w_mid}")
+  let seen = mobile_audit::assert_host_driven_motion(
+    t,
+    act=fn() { t.click(view::Role::Button, label="Cancel") },
+    probe=fn() { search_test_capsule(t, well).2 },
+    ms=600.0,
+    min_frames=8,
+    min_travel=5.0,
+    label="cancel mid-way",
+  )
+  debug_assert(!field.focused(), "the keyboard let go")
+  // (from where it was drawn, as fast as it went: a frame or two narrower still, then wider, never a step past one
+  // frame's travel)
+  debug_assert((seen[1] - w_mid).abs() < 8.0, "turned from where it was: \{w_mid} → \{seen[1]}")
+  let mut turned = 0
+  for i = 2; i < seen.length(); i = i + 1 {
+    debug_assert((seen[i] - seen[i - 1]).abs() < 8.0, "no jump: \{seen[i - 1]} → \{seen[i]}")
+    if seen[i] < seen[i - 1] - 0.01 {
+      turned = i
+    }
+  }
+  debug_assert(turned <= 3, "carried on narrowing only as its speed ran out: until frame \{turned}")
+  settle(t)
+  search_test_near(search_test_capsule(t, well).2, w0, "full width")
+  debug_assert(t.all(view::Role::Button, label="Cancel").length() == 0, "Cancel gone")
+  t.dispose()
+}
+
+test "search: with motion reduced the capsule is at once as wide as it comes to and Cancel fades where it rests, never travels" {
+  let field = ui::Field::new()
+  let t = search_tree(field)
+  t.set_reduce_motion(true)
+  settle(t)
+  field.focus()
+  settle(t)
+  let rest_x = search_test_cancel_x(t)
+  let (_, _, w1, _) = search_test_capsule(t, mobile_tokens::Theme::light().well)
+  field.let_go()
+  settle(t)
+  field.focus()
+  let mut faded = 0
+  for _ in 0..<12 {
+    if t.frame_as_host() {
+      search_test_near(search_test_capsule(t, mobile_tokens::Theme::light().well).2, w1, "the capsule at once")
+      match search_test_cancel(t) {
+        Some((x, a)) => {
+          search_test_near(x, rest_x, "Cancel where it rests")
+          if a > 0.05 && a < 0.95 {
+            faded = faded + 1
+          }
+        }
+        None => ()
+      }
+    }
+  }
+  debug_assert(faded >= 2, "Cancel fades in: \{faded} frame(s) between")
+  t.dispose()
+}
+
+test "search: the clear button fades and scales in and out on m_choose, laid out once, riding the capsule's end" {
+  let field = ui::Field::new()
+  let t = search_tree(field)
+  settle(t)
+  field.focus()
+  settle(t)
+  let disc = fn() -> Option[view::Drawn] {
+    for d in t.drawn() {
+      if d.ground == mobile_tokens::Theme::light().ink3 && d.w > 1.0 {
+        return Some(d)
+      }
+    }
+    None
+  }
+  // (the first letter: the clear's room laid out on its own frame, the button drawn in after it)
+  let laid = mobile_audit::motion_laid(t, fn() { t.type_text("r") }, frames=40)
+  debug_assert(laid.length() >= 8, "drawn on the host's frames: \{laid.length()}")
+  for i = 1; i < laid.length(); i = i + 1 {
+    debug_assert(laid[i] == 0, "frame \{i} laid \{laid[i]} out")
+  }
+  settle(t)
+  match disc() {
+    Some(d) => search_test_near(d.w, mobile_tokens::acc_clear, "whole once there")
+    None => abort("no clear disc once there")
+  }
+  // (emptied: it goes drawn smaller and fainter, then is gone)
+  field.set("")
+  let _ = t.frames(4, ms=16.0)
+  match disc() {
+    Some(m) => {
+      let a = m.alpha * search_test_group(t)
+      debug_assert(m.w < mobile_tokens::acc_clear - 0.5 && a < 0.99, "on its way out: \{m.w} at \{a}")
+    }
+    None => abort("gone at once")
+  }
+  settle(t)
+  debug_assert(disc() is None, "gone once out")
+  debug_assert(t.all(view::Role::Button, label="Clear").length() == 0, "no target once out")
+  mobile_audit::assert_idle_quiet(t, most=2, label="emptied, focused at rest")
+  t.dispose()
+}
+
+test "search: the clear button's way in redraws the disc alone, not the reach round it, laying nothing out" {
+  let field = ui::Field::new()
+  let t = search_tree(field)
+  settle(t)
+  field.focus()
+  settle(t)
+  // (the first frame sets the letter and lays the clear's room out; every one after it draws the disc's way in: its
+  // few points and what the caret's blink takes, never the 44pt reach round it)
+  let shares = mobile_audit::motion_dirty(t, fn() { t.type_text("r") }, frames=60)
+  debug_assert(shares.length() >= 8, "drawn on the host's frames: \{shares.length()}")
+  let screen = 393.0 * 852.0
+  let disc = mobile_tokens::acc_clear + 12.0
+  let most = (disc * disc + 6.0 * 24.0) / screen
+  let reach = 44.0 * 44.0 / screen
+  for i = 1; i < shares.length(); i = i + 1 {
+    debug_assert(shares[i] <= most, "frame \{i} redrew \{shares[i] * screen}pt², over the disc's \{most * screen}")
+    debug_assert(shares[i] < reach, "frame \{i} redrew the reach round the disc")
+  }
+  t.dispose()
+}
+
+test "search: the clear button pops in and lands from a frame within half a device pixel and a level (of its ink over the well) of its end, its tail cut" {
+  let field = ui::Field::new()
+  let t = search_tree(field)
+  t.set_scale(3.0)
+  t.set_frame_period(1000.0 / 120.0)
+  settle(t)
+  field.focus()
+  settle(t)
+  let g = 3.0
+  // (its disc in least steps: its edges in half device pixels, how opaque it is in levels of its ink over the well;
+  // not drawn yet, nothing)
+  let th = mobile_tokens::Theme::light()
+  let levels = mobile_tokens::fade_tint(th.well, th.ink3) / mobile_tokens::land_level
+  let probe = fn() -> Array[Double] {
+    for d in t.drawn() {
+      if d.ground == th.ink3 && d.w > 1.0 {
+        let a = d.alpha * search_test_group(t)
+        return [d.x * g / mobile_tokens::land_px, (d.x + d.w) * g / mobile_tokens::land_px, d.y * g / mobile_tokens::land_px, (d.y + d.h) * g / mobile_tokens::land_px, a * levels]
+      }
+    }
+    [0.0, 0.0, 0.0, 0.0, 0.0]
+  }
+  let (at, frames) = mobile_audit::assert_lands_near(t, act=fn() { t.type_text("r") }, probe~, ms=800.0, label="clear pop")
+  // (its way's own end, as `m_choose` rests within 0.001: some 367ms, 44 frames at 120Hz, the last ones under a pixel)
+  let whole = mobile_tokens::m_choose.duration(0.0, 1.0, 0.0)
+  debug_assert(at < whole - 16.0, "landed at \{at}ms, \{frames} frames, not before its spring's own end \{whole}ms")
+  t.dispose()
+}
+
+///| The clear disc drawn frame by frame as a host draws them at 120Hz (3x) for `ms` from `act`: when (ms after `act`),
+///| how far its scale has come (`0` at `pop_from_scale`, `1` whole) and how opaque it is. Nothing drawn: `(-1, -1)`.
+fn search_test_pops(t : ui::Tester, act : () -> Unit, ms : Double) -> Array[(Double, Double, Double)] {
+  let ink = mobile_tokens::Theme::light().ink3
+  let read = fn() -> (Double, Double) {
+    for d in t.drawn() {
+      if d.ground == ink && d.w > 1.0 {
+        let s = d.w / mobile_tokens::acc_clear
+        return ((s - mobile_tokens::pop_from_scale) / (1.0 - mobile_tokens::pop_from_scale), d.alpha * search_test_group(t))
+      }
+    }
+    (-1.0, -1.0)
+  }
+  t.record_host()
+  let start = t.time()
+  let out : Array[(Double, Double, Double)] = []
+  act()
+  while t.time() < start + ms {
+    if t.frame_as_host() {
+      let (k, a) = read()
+      out.push((t.time() - start, k, a))
+    }
+  }
+  let _ = t.host_frames()
+  out
+}
+
+///| `m_choose`'s damping ratio and stiffness.
+fn search_test_choose() -> (Double, Double) {
+  match mobile_tokens::m_choose {
+    motion::Spec::Spring(r, k, _, _) => (r, k)
+    _ => abort("m_choose is a spring")
+  }
+}
+
+///| A 3x 120Hz search field, focused, still.
+fn search_test_still() -> (ui::Field, ui::Tester) {
+  let field = ui::Field::new()
+  let t = search_tree(field)
+  t.set_scale(3.0)
+  t.set_frame_period(1000.0 / 120.0)
+  settle(t)
+  field.focus()
+  settle(t)
+  (field, t)
+}
+
+test "search: the clear button's scale and fade are two ways on one spring from one moment: the one way's values till each lands, each landing by what it draws" {
+  let (_field, t) = search_test_still()
+  let (ratio, k) = search_test_choose()
+  let th = mobile_tokens::Theme::light()
+  // (least steps a unit: the disc's edge `1 - pop_from_scale` of its half in half device pixels; its ink over the well
+  // in levels. The one way it was drew both, landing by the most there is: a level of black to white)
+  let reach = (1.0 - mobile_tokens::pop_from_scale) * mobile_tokens::acc_clear / 2.0
+  let tint = mobile_tokens::fade_tint(th.well, th.ink3)
+  let grow_steps = mobile_tokens::land_per(3.0, reach, 0.0)
+  let fade_steps = mobile_tokens::land_per(3.0, 0.0, tint)
+  let lands = fn(reach : Double, tint : Double) { mobile_tokens::landing(mobile_tokens::m_choose, 0.0, 1.0, 0.0, 3.0, reach~, tint~).duration(0.0, 1.0, 0.0) }
+  let grows_at = lands(reach, 0.0)
+  let fades_at = lands(0.0, tint)
+  let one_at = lands(0.0, 1.0)
+  let seen = search_test_pops(t, fn() { t.type_text("r") }, 600.0)
+  let mut grew = -1.0
+  let mut faded = -1.0
+  // (the first frame drawn after the fade landed: none for 100ms, only the caret's blink after that)
+  let mut after = -1.0
+  for f in seen {
+    let (at, ks, ka) = f
+    // (the one way's value then: the spring from where it stood, set out as the words came)
+    let one = 1.0 + motion::spring_at(ratio, k, -1.0, 0.0, at / 1000.0).0
+    if at < grows_at {
+      debug_assert((ks - one).abs() < 1.0e-6, "scale at \{at}ms: \{ks}, the one way's \{one}")
+    } else {
+      debug_assert(ks == 1.0 && (1.0 - one) * grow_steps < 1.0, "scale landed at \{at}ms: \{ks}; the one way \{(1.0 - one) * grow_steps} half pixels off")
+      if grew < 0.0 {
+        grew = at
+      }
+    }
+    if at < fades_at {
+      debug_assert((ka - one).abs() < 1.0e-6, "opacity at \{at}ms: \{ka}, the one way's \{one}")
+    } else {
+      debug_assert(ka == 1.0 && (1.0 - one) * fade_steps < 1.0, "fade landed at \{at}ms: \{ka}; the one way \{(1.0 - one) * fade_steps} levels off")
+      if faded < 0.0 {
+        faded = at
+      } else if after < 0.0 {
+        after = at
+      }
+    }
+  }
+  // (each lands on the first frame from its own landing on, the scale first, both before the one way did; and no
+  // frame is drawn after the fade lands)
+  debug_assert(grew >= grows_at && grew < grows_at + 1000.0 / 120.0, "the scale landed on the frame at \{grew}ms, its way at \{grows_at}ms")
+  debug_assert(faded >= fades_at && faded < fades_at + 1000.0 / 120.0, "the fade landed on the frame at \{faded}ms, its way at \{fades_at}ms")
+  debug_assert(after < 0.0 || after > faded + 100.0, "a frame drawn at \{after}ms, after the fade landed at \{faded}ms")
+  debug_assert(grows_at < fades_at && fades_at < one_at - 40.0, "the scale \{grows_at}ms, the fade \{fades_at}ms, the one way \{one_at}ms")
+  // (locked: at 3x and 120Hz in light, the scale lands at the frame of 216.7ms, the fade at 275ms; the one way, at 325ms)
+  debug_assert((grew - 216.667).abs() < 0.01 && (faded - 275.0).abs() < 0.01, "landed at \{grew}ms / \{faded}ms")
+  t.dispose()
+}
+
+test "search: emptied mid-way, the clear button's scale and fade turn at one moment, as one way till the scale lands; after it, within half a pixel" {
+  for turn_at in [100.0, 240.0] {
+    let (field, t) = search_test_still()
+    let th = mobile_tokens::Theme::light()
+    let reach = (1.0 - mobile_tokens::pop_from_scale) * mobile_tokens::acc_clear / 2.0
+    let grow_steps = mobile_tokens::land_per(3.0, reach, 0.0)
+    let tint = mobile_tokens::fade_tint(th.well, th.ink3)
+    let grows_at = mobile_tokens::landing(mobile_tokens::m_choose, 0.0, 1.0, 0.0, 3.0, reach~, tint=0.0).duration(0.0, 1.0, 0.0)
+    let fades_at = mobile_tokens::landing(mobile_tokens::m_choose, 0.0, 1.0, 0.0, 3.0, reach=0.0, tint~).duration(0.0, 1.0, 0.0)
+    debug_assert(turn_at < grows_at || (turn_at > grows_at && turn_at < fades_at), "\{turn_at}ms: before the scale lands, or between")
+    let _ = search_test_pops(t, fn() { t.type_text("r") }, turn_at)
+    let seen = search_test_pops(t, fn() { field.set("") }, 600.0)
+    let mut went = 0
+    for f in seen {
+      let (at, ks, ka) = f
+      if ks < 0.0 {
+        break
+      }
+      went = went + 1
+      if turn_at < grows_at && ks > 0.0 && ks < 1.0 && ka > 0.0 && ka < 1.0 {
+        // (both still on their way: the one way's value, alike)
+        debug_assert((ks - ka).abs() < 1.0e-6, "turned at \{turn_at}ms, \{at}ms on: scale \{ks}, opacity \{ka}")
+      }
+      debug_assert((ks - ka).abs() * grow_steps < 1.0, "turned at \{turn_at}ms, \{at}ms on: the scale \{(ks - ka).abs() * grow_steps} half pixels off the fade's way")
+    }
+    // (both set out back on the first frame after the turn)
+    debug_assert(went > 3 && seen[0].1 < 1.0 && seen[0].2 < 1.0, "turned at \{turn_at}ms: the first frame back \{seen[0].1} \{seen[0].2}")
+    t.dispose()
+  }
+}
+
+///|
+test "search: Dynamic Type draws the words, placeholder, caret and selection at Body times the size of words, the line once; smaller, larger and changed while shown" {
+  let body = mobile_tokens::TextStyle::Body
+  for k in field_type_test_scales {
+    let empty = ui::Field::new()
+    let t = search_tree(empty)
+    t.set_font_scale(k)
+    t.frames(5)
+    field_type_test_seen(t, empty, "Search", body, k, "placeholder")
+    t.dispose()
+    let f = ui::Field::new(text="Hello world")
+    let t = search_tree(f)
+    t.set_font_scale(k)
+    t.frames(5)
+    field_type_test_seen(t, f, "Search", body, k, "words")
+    field_type_test_picked(t, f, body, k, "search")
+    settle(t)
+    field_type_test_seen(t, f, "Search", body, k, "picked, Cancel in")
+    t.backspace()
+    t.type_text("Ramen near the station, open late tonight")
+    t.frames(5)
+    field_type_test_seen(t, f, "Search", body, k, "typed over")
+    t.dispose()
+  }
+  let f = ui::Field::new(text="Hello world")
+  let t = search_tree(f)
+  for k in field_type_test_path {
+    t.set_font_scale(k)
+    t.frames(5)
+    field_type_test_seen(t, f, "Search", body, k, "changed")
+  }
+  t.dispose()
 }

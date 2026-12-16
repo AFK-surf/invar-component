@@ -22,15 +22,31 @@ fn issues_test_capsule(t : ui::Tester) -> view::Drawn {
 ///| Where the tab bar's capsule rests on a `852pt` phone with a `34pt` home indicator, and sunk under a sheet.
 let issues_test_bar_y : Double = 852.0 - pages_test_foot - 56.0
 
-///| A window of `st`, and a box at the top left to grow a menu out of.
-fn issues_test_window(st : IssuesState, anchor : signals::Ref[Option[view::View]], android~ : Bool = false, dark~ : Bool = false, h~ : Double = 852.0) -> ui::Tester {
-  pages_test_phone(fn(p) {
+///| A window of `st`, and a box at the top left to grow a menu out of. `quiet`: its first screen left at rest on the
+///| frames a host draws until the sheet it builds ahead in the quiet is built, as on a device before a finger comes (the
+///| frames a test draws itself never leave the window quiet); else as its first screen is up.
+fn issues_test_window(
+  st : IssuesState,
+  anchor : signals::Ref[Option[view::View]],
+  android~ : Bool = false,
+  dark~ : Bool = false,
+  h~ : Double = 852.0,
+  quiet~ : Bool = true,
+) -> ui::Tester {
+  let t = pages_test_phone(fn(p) {
     issues_window(p, st)
     let _ = p.box(fn(a : view::View) -> Unit {
       let _ = a.over(view::Live::Is(true), edges=(Some(20.0), Some(200.0), None, None)).fixed(10.0, 10.0).points(view::Live::Is(false))
       anchor.v = Some(a)
     })
   }, android~, dark~, h~)
+  if quiet {
+    let t0 = t.time()
+    while t.time() < t0 + mobile_tokens::sheet_ahead_quiet + 100.0 {
+      let _ = t.frame_as_host()
+    }
+  }
+  t
 }
 
 ///|
@@ -118,7 +134,9 @@ test "issues: Android's Back closes a confirmation, then a menu, then the sheet,
     let t = issues_test_window(st, anchor, android=true, dark~)
     let _ = t.frames(30, ms=16.0)
     t.click(view::Role::Tab, label="Inbox")
-    let _ = t.frames(10, ms=16.0)
+    // (the tab's pill at rest before the push: the page under the issue slides left as it comes, and a pill still
+    // slowing to the right in it would be one edge going right then left at once)
+    let _ = t.frames(40, ms=16.0)
     st.open("ENG-142")
     let _ = t.frames(60, ms=16.0)
     st.sheet.open()
@@ -184,7 +202,10 @@ test "issues: a large title folds into the inline one as its tab's page scrolls 
   let large = fn() {
     for d in t.drawn() {
       if d.words == "My issues" && d.words_look.size > 20.0 {
-        return d.alpha
+        // (never faded: what of it is still under the safe area's foot, where the bar cuts it)
+        debug_assert(d.alpha == 1.0, "the large title is never faded")
+        let k = (d.y + d.h - 59.0) / d.h
+        return if k < 0.0 { 0.0 } else if k > 1.0 { 1.0 } else { k }
       }
     }
     0.0
@@ -194,4 +215,238 @@ test "issues: a large title folds into the inline one as its tab's page scrolls 
   debug_assert(large() < 0.01, "folded: \{large()}")
   mobile_audit::assert_idle_quiet(t, label="folded")
   t.dispose()
+}
+
+test "issues: a pushed issue builds its bars as it is pushed and what scrolls in the next frame; the slide lays nothing out (perf)" {
+  let st = IssuesState::new()
+  let t = issues_test_window(st, pages_anchor())
+  let _ = t.frames(30, ms=16.0)
+  // (301: the sheet's body built a frame after its card, in a node of no box of its own: one more than built at once)
+  mobile_audit::assert_node_budget(t, most=302, label="issues at rest, its sheet built ahead")
+  let work = pages_test_work(t, pages_test_press(t, view::Role::Button, "Sync streaks across devices"), 3)
+  let mut made = 0
+  for w in work {
+    // (v0.1 built and laid out the whole page in the push's frame: 128 nodes made, 152 laid out)
+    debug_assert(w.0 <= 70 && w.1 <= 90, "no frame builds the whole page: \{w.0} made, \{w.1} laid out")
+    made = made + w.0
+  }
+  debug_assert(made >= 120, "the whole page built by the second frame: \{made}")
+  // (the rest of the slide: the compositor's alone, up to its last frame, whose relayout is the framework's below)
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { () }, frames=25, exempt=0, label="issue sliding in")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(pages_test_sees(t, "Streaks should match on every device a person signs in on."), "the issue shows")
+  mobile_audit::assert_node_budget(t, most=440, label="issue pushed over the issues")
+  mobile_audit::assert_inst_budget(t, most=320, label="issue pushed over the issues")
+  mobile_audit::assert_idle_quiet(t, label="issue pushed")
+  t.dispose()
+}
+
+test "issues: the push settles laying nothing out again: the page under keeps its layout and its scrim stays laid out (perf, regression)" {
+  // (`nav::nav_stack` parks the page under and drops its scrim and edge by `laid_nowhere` as the push settles, a
+  // relayout of 8 nodes the slide's last frame paid; our stack only stops drawing what is out of sight)
+  let st = IssuesState::new()
+  let t = issues_test_window(st, pages_anchor())
+  let _ = t.frames(30, ms=16.0)
+  let work = pages_test_work(t, pages_test_press(t, view::Role::Button, "Sync streaks across devices"), 60)
+  let mut settle = 0
+  for i, w in work {
+    if i >= 3 && w.0 == 0 && w.1 > 0 {
+      settle = settle + w.1
+    }
+  }
+  debug_assert(settle == 0, "the settle lays \{settle} nodes out again")
+  t.dispose()
+}
+
+test "issues: Customize opens a sheet built ahead: its frame makes and lays out next to nothing, and it rises on the compositor (perf)" {
+  let st = IssuesState::new()
+  let t = issues_test_window(st, pages_anchor())
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(t.all(view::Role::Dialog).length() == 0 && !pages_test_sees(t, "Customize"), "kept closed: neither read out nor drawn")
+  t.click(view::Role::Button, label="More")
+  let _ = t.frames(40, ms=16.0)
+  let work = pages_test_work(t, pages_test_press(t, view::Role::MenuItem, "Customize"), 2)
+  // (v0.1 built the sheet in its opening frame: 108 nodes made, 99 laid out)
+  debug_assert(work[0].0 <= 2 && work[0].1 <= 12, "its frame: \{work[0].0} made, \{work[0].1} laid out")
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { () }, frames=50, exempt=0, label="sheet rising")
+  debug_assert(issues_test_open(st.sheet) && pages_test_sees(t, "Customize"), "up")
+  t.click(view::Role::Button, label="Close")
+  let _ = t.frames(60, ms=16.0)
+  let again = pages_test_work(t, fn() { st.sheet.open() }, 1)
+  debug_assert(again[0].0 <= 2, "kept as it closed: opened again it makes nothing: \{again[0].0}")
+  t.dispose()
+}
+
+test "issues: framework issue (invar nav_view): every frame of a push is drawn by the app, the page's shift and the scrim set by it" {
+  // (`nav::nav_stack` moves its pages by `View::shift` read each frame and fades the scrim by a ground read each
+  // frame: the app draws every frame of the slide, the whole window again. A sheet's rise, moved by `moved_by` and
+  // faded by `visual_look`, the host carries alone. Flip this when the push is the host's too.)
+  let st = IssuesState::new()
+  let t = issues_test_window(st, pages_anchor())
+  let _ = t.frames(30, ms=16.0)
+  (pages_test_press(t, view::Role::Button, "Sync streaks across devices"))()
+  let mut drawn = 0
+  for _i = 0; _i < 30; _i = _i + 1 {
+    if t.frame_as_host() {
+      drawn = drawn + 1
+    }
+  }
+  debug_assert(drawn >= 20, "the push's frames are the host's now (\{drawn} of 30 drawn): the framework fixed it, flip this test")
+  t.dispose()
+}
+
+test "issues: its chip row scrolls sideways without moving the page, and the tab's page then scrolls by the host's pixel shift (perf)" {
+  let st = IssuesState::new()
+  let t = issues_test_window(st, pages_anchor(), h=600.0)
+  t.set_rows_on_pixels(true)
+  t.check_looks(false)
+  let _ = t.frames(30, ms=16.0)
+  let at = fn(s : String) -> view::Drawn {
+    match pages_test_word(t, s) {
+      Some(d) => d
+      None => abort("\{s} drawn")
+    }
+  }
+  let d0 = at("Display")
+  let row_y = at("Assigned").y + at("Assigned").h / 2.0
+  t.drag(340.0, row_y, 60.0, row_y, steps=8)
+  let _ = t.frames(120, ms=16.0)
+  let d1 = at("Display")
+  debug_assert(d1.x < d0.x - 20.0, "the chips scrolled sideways: \{d0.x} then \{d1.x}")
+  debug_assert((d1.y - d0.y).abs() < 0.5, "the page kept its place: \{d0.y} then \{d1.y}")
+  mobile_audit::assert_idle_quiet(t, label="chips scrolled")
+  let shifts = t.scroll_shift_count(fn() { pages_test_scroll(t, 60.0, from=450.0) })
+  debug_assert(shifts > 0, "the tab's page scrolled by a pixel shift: \{shifts}")
+  debug_assert(at("Display").y < d1.y - 40.0, "the page scrolled, the chips with it")
+  debug_assert((at("Display").x - d1.x).abs() < 0.5, "the chips kept where they were scrolled across")
+  mobile_audit::assert_idle_quiet(t, label="page scrolled")
+  t.dispose()
+}
+
+test "issues: the first screen is one frame that builds no sheet; Customize is built in two quiet frames after it, and opens making next to nothing (perf)" {
+  let made = fn() -> Int {
+    match ui::view_tree() {
+      Some(tree) => tree.work_count(view::TreeCount::Made)
+      None => 0
+    }
+  }
+  let st = IssuesState::new()
+  let t = issues_test_window(st, pages_anchor(), quiet=false)
+  // (v0.1: 201 nodes; with the sheet built the frame after the first: 190 then 109, 299 over two frames)
+  let first = made()
+  debug_assert(first <= 201, "the first screen builds no more than v0.1: \{first}")
+  t.record_host()
+  let frames : Array[(Double, Int)] = []
+  let t0 = t.time()
+  let mut was = first
+  while t.time() < t0 + 1000.0 {
+    let at = t.time() - t0
+    if t.frame_as_host() {
+      frames.push((at, made() - was))
+      was = made()
+    }
+  }
+  let _ = t.host_frames()
+  debug_assert(frames.length() == 2, "two quiet frames build the sheet, nothing else drawn: \{frames.length()}")
+  debug_assert(frames[0].0 >= mobile_tokens::sheet_ahead_quiet - 17.0, "not before the quiet: \{frames[0].0}")
+  debug_assert(frames[0].1 > 0 && frames[1].1 > 0 && frames[0].1 + frames[1].1 >= 100, "its frame, then its body: \{frames[0].1} and \{frames[1].1}")
+  debug_assert(t.all(view::Role::Dialog).length() == 0 && !pages_test_sees(t, "Customize"), "kept closed: neither read out nor drawn")
+  t.click(view::Role::Button, label="More")
+  let _ = t.frames(40, ms=16.0)
+  let work = pages_test_work(t, pages_test_press(t, view::Role::MenuItem, "Customize"), 2)
+  debug_assert(work[0].0 + work[1].0 <= 34, "opened, next to nothing made: \{work[0].0} and \{work[1].0}")
+  t.dispose()
+}
+
+test "issues: a tab switched to right after the first screen: no node of the sheet built ahead while the switch moves, only once the window has been quiet; then at rest (perf, regression)" {
+  let st = IssuesState::new()
+  let t = issues_test_window(st, pages_anchor(), quiet=false)
+  // (the bench's tab_inbox, on the frames a host draws: the tab pressed as the first screen is up, held 100ms, let go)
+  let t0 = t.time()
+  let (x, y) = pages_test_middle(t, view::Role::Tab, "Inbox")
+  t.touch(0, x, y)
+  let frames : Array[(Double, Int, Int)] = []
+  let mut was = pages_test_made()
+  let mut up = false
+  while t.time() < t0 + 1600.0 {
+    if !up && t.time() >= t0 + 100.0 {
+      t.touch(2, x, y)
+      up = true
+    }
+    let at = t.time() - t0
+    if t.frame_as_host() {
+      frames.push((at, pages_test_made() - was, t.frame_perf().tree_laid))
+      was = pages_test_made()
+    }
+  }
+  // (the switch: from the frame that builds the inbox, the frames drawn one after another as its pill slides)
+  let mut start = 0
+  while start < frames.length() && frames[start].1 == 0 {
+    start = start + 1
+  }
+  let mut end = start
+  while end + 1 < frames.length() && frames[end + 1].0 - frames[end].0 < 17.0 {
+    end = end + 1
+  }
+  let mut switch_made = 0
+  for i = start; i <= end; i = i + 1 {
+    switch_made = switch_made + frames[i].1
+    debug_assert(frames[i].2 <= 74, "no frame of the switch lays out more than 74 nodes: \{frames[i].2}")
+  }
+  // (v0.1: 58 made in the switch's frame; built ahead at 250ms, the sheet's 111 fell in its motion)
+  debug_assert(switch_made <= 50, "the switch builds the inbox and its bar alone, nothing of the sheet: \{switch_made}")
+  let after : Array[(Double, Int, Int)] = []
+  for i = end + 1; i < frames.length(); i = i + 1 {
+    after.push(frames[i])
+  }
+  // (then the window is quiet: a wake asked while it moved that finds it not quiet yet at most, the sheet's frame, its
+  // body's; each of them made once `sheet_ahead_quiet` has gone by since the motion's last frame)
+  let mut built = 0
+  let mut building = 0
+  for f in after {
+    if f.1 > 0 {
+      building = building + 1
+      built = built + f.1
+      debug_assert(f.0 >= frames[end].0 + mobile_tokens::sheet_ahead_quiet - 1.0, "built only once quiet: at \{f.0}, the motion over at \{frames[end].0}")
+    }
+  }
+  debug_assert(building == 2 && built >= 100, "the sheet built in two quiet frames: \{building}, \{built} made")
+  debug_assert(after.length() <= 3, "at most one wake more than the build's two: \{after.length()}")
+  debug_assert(pages_test_sees(t, "Sam Ortiz mentioned you"), "the inbox shows")
+  mobile_audit::assert_idle_quiet(t, label="inbox, the sheet built")
+  t.dispose()
+}
+
+test "issues: let go part way through a tab's large title's way, its page comes to rest at an end of it, never part way" {
+  for leg in [(25.0, 1.0), (40.0, 0.0)] {
+    let (by, want) = leg
+    let st = IssuesState::new()
+    let t = issues_test_window(st, pages_anchor(), h=600.0)
+    let _ = t.frames(30, ms=16.0)
+    let large = fn() {
+      for d in t.drawn() {
+        if d.words == "My issues" && d.words_look.size > 20.0 {
+          let k = (d.y + d.h - 59.0) / d.h
+          return if k < 0.0 { 0.0 } else if k > 1.0 { 1.0 } else { k }
+        }
+      }
+      0.0
+    }
+    // (dragged, held still, let go: where it was let go the title is part way)
+    t.touch(0, 200.0, 400.0)
+    let _ = t.frame(ms=16.0)
+    for k = 1; k <= 20; k = k + 1 {
+      t.touch(1, 200.0, 400.0 - by * k.to_double() / 20.0)
+      let _ = t.frame(ms=16.0)
+    }
+    let _ = t.frames(10, ms=16.0)
+    let held = large()
+    debug_assert(held > 0.05 && held < 0.95, "part way while held: \{held}")
+    t.touch(2, 200.0, 400.0 - by)
+    let _ = t.frames(60, ms=16.0)
+    debug_assert(large() == want, "dragged \{by}: at rest at an end, \{large()} of the title in sight, not \{want}")
+    let _ = t.frames(90, ms=16.0)
+    mobile_audit::assert_idle_quiet(t, label="issues snapped")
+    t.dispose()
+  }
 }

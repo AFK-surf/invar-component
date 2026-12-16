@@ -36,15 +36,50 @@ fn chip_faces(t : ui::Tester) -> Array[view::Drawn] {
   out
 }
 
-///| The segmented pill drawn: a `44pt` capsule of the pill grey.
+///| The segmented pill seen: a `44pt` capsule of the pill grey, where and as wide as its ground is drawn (laid out
+///| once, its width between two segments' its ground's alone).
 fn pill(t : ui::Tester, dark~ : Bool = false) -> view::Drawn {
   let grey = mobile_tokens::Theme::of(dark).pill
   for d in t.drawn() {
-    if (d.h - 44.0).abs() < 0.01 && (d.radius - 22.0).abs() < 0.01 && d.ground == grey {
-      return d
+    if (d.h - 44.0).abs() < 0.01 && (d.radius - 22.0).abs() < 0.01 && d.ground == grey && d.alpha > 0.5 {
+      return match ui::view_tree() {
+        Some(tree) => {
+          let g = tree.ground_drawn_of(d.id)
+          { ..d, x: d.x + g.dx, w: d.w + g.dw }
+        }
+        None => d
+      }
     }
   }
   abort("no pill drawn")
+}
+
+///| Each segmented pill seen (the one under the chosen segment, and with motion reduced the one it left fading out):
+///| where its ground is drawn, how wide, how opaque.
+fn chips_test_pills(t : ui::Tester) -> Array[(Double, Double, Double)] {
+  let grey = mobile_tokens::Theme::light().pill
+  let out : Array[(Double, Double, Double)] = []
+  let tree = match ui::view_tree() {
+    Some(tree) => tree
+    None => return out
+  }
+  for d in t.drawn() {
+    if (d.h - 44.0).abs() < 0.01 && (d.radius - 22.0).abs() < 0.01 && d.ground == grey && d.alpha > 0.001 {
+      let g = tree.ground_drawn_of(d.id)
+      out.push((d.x + g.dx, d.w + g.dw, d.alpha))
+    }
+  }
+  out
+}
+
+///| How opaque the segmented pill standing at `x` is seen (`0`: none there).
+fn chips_test_pill_alpha(t : ui::Tester, x : Double) -> Double {
+  for p in chips_test_pills(t) {
+    if (p.0 - x).abs() < 0.01 {
+      return p.2
+    }
+  }
+  0.0
 }
 
 ///| The middle of a pressable found by its role and name.
@@ -143,6 +178,37 @@ test "chip: 36pt capsule, 14pt sides, 8pt apart from 20pt in, Subheadline 15/500
     }
   }
   debug_assert(lines == 1, "one hairline, behind the chosen chip only: \{lines}")
+  t.dispose()
+}
+
+test "chip: chosen, its float comes in frame by frame as a host draws them, nothing laid out again, then rests; turned back mid-way from where it is; at once with motion reduced" {
+  let chosen = signals::signal(0)
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) { chips_test_screen(root, false, false, fn(p) { filter_row(p, chosen, names) }) })
+  let _ = t.frames(2, ms=16.0)
+  let float = fn() { (chip_faces(t)[1].ground & 0xFFL).to_double() }
+  let seen = mobile_audit::assert_host_driven_motion(t, act=fn() { t.click(view::Role::Button, label="Created") }, probe=float, ms=500.0, min_travel=200.0, label="chip float")
+  debug_assert(seen[seen.length() - 1] == 255.0, "whole once there")
+  mobile_audit::assert_idle_quiet(t, label="chip at rest")
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.click(view::Role::Button, label="Assigned") }, frames=40, exempt=0, label="chip choice")
+  // (caught mid-way and sent back: from where it is drawn, no jump)
+  t.click(view::Role::Button, label="Created")
+  let _ = t.frames(4, ms=16.0)
+  let mid = float()
+  debug_assert(mid > 20.0 && mid < 235.0, "under way: \{mid}")
+  t.click(view::Role::Button, label="Assigned")
+  let mut last = mid
+  for _i = 0; _i < 30; _i = _i + 1 {
+    let _ = t.frame(ms=16.0)
+    let a = float()
+    // (its speed kept as it turns: on a little before it comes back, never a jump)
+    debug_assert((a - last).abs() < 60.0, "turned back from where it was: \{last} → \{a}")
+    last = a
+  }
+  debug_assert(last == 0.0, "gone again: \{last}")
+  t.set_reduce_motion(true)
+  t.click(view::Role::Button, label="Subscribed")
+  let _ = t.frame(ms=16.0)
+  debug_assert((chip_faces(t)[2].ground & 0xFFL) == 255L, "there at once, motion reduced")
   t.dispose()
 }
 
@@ -273,14 +339,59 @@ test "segmented: caught mid-slide and sent back, the pill turns from where it is
   t.dispose()
 }
 
-test "segmented: with motion reduced the pill is there at once" {
+test "segmented: with motion reduced the pill never travels: there at once, faded in as the one it left fades out" {
   let chosen = signals::signal(0)
   let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) { chips_test_screen(root, false, false, fn(p) { switch_of(p, chosen, ["Chats", "Sources"]) }) })
   t.set_reduce_motion(true)
   let _ = t.frames(2, ms=16.0)
-  t.click(view::Role::Radio, label="Sources")
-  let _ = t.frame(ms=16.0)
-  debug_assert((pill(t).x - t.all(view::Role::Radio, label="Sources")[0].rect.0).abs() < 0.01, "there at once")
+  let to = t.all(view::Role::Radio, label="Sources")[0].rect.0
+  let seen = mobile_audit::assert_host_driven_motion(t, act=fn() { t.click(view::Role::Radio, label="Sources") }, probe=fn() {
+    // (every pill seen stands under one segment or the other, never between)
+    for p in chips_test_pills(t) {
+      debug_assert((p.0 - 16.0).abs() < 0.01 || (p.0 - to).abs() < 0.01, "a pill between the segments: \{p.0}")
+    }
+    chips_test_pill_alpha(t, to)
+  }, ms=400.0, min_travel=0.99, label="segmented fade, motion reduced")
+  debug_assert(seen[1] > 0.0 && seen[1] < 1.0, "faded in, not there whole at once: \{seen[1]}")
+  debug_assert(chips_test_pill_alpha(t, 16.0) == 0.0, "the pill it left faded out")
+  debug_assert(word(t, "Sources").ink == mobile_tokens::Theme::light().ink && word(t, "Chats").ink == mobile_tokens::Theme::light().ink2, "the words crossed")
+  mobile_audit::assert_idle_quiet(t, label="segmented after a fade")
+  t.dispose()
+}
+
+test "segmented: every frame of a slide, a drag, a flick and a fade is the compositor's: nothing laid out again" {
+  let chosen = signals::signal(0)
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) { chips_test_screen(root, false, false, fn(p) { switch_of(p, chosen, ["Chats", "Sources", "Files"]) }) })
+  let _ = t.frames(2, ms=16.0)
+  // (a choice: the pill grows from one segment's width to another's on its way)
+  let laid = mobile_audit::assert_motion_composited(t, during=fn() { t.click(view::Role::Radio, label="Files") }, frames=60, exempt=0, label="segmented slide")
+  debug_assert(laid.length() >= 10, "the slide drew its frames: \{laid.length()}")
+  // (a drag from the chosen pill across two segments, one frame a finger's step, then a flick let go)
+  let (x, y) = middle_of(t, view::Role::Radio, "Files")
+  let (x0, _) = middle_of(t, view::Role::Radio, "Chats")
+  t.touch(0, x, y)
+  let _ = t.frame_as_host()
+  let drag : Array[Int] = []
+  for k = 1; k <= 12; k = k + 1 {
+    for n in mobile_audit::motion_laid(t, fn() { t.touch(1, x + (x0 - x) * k.to_double() / 12.0, y) }, frames=1) {
+      drag.push(n)
+    }
+  }
+  // (held still a moment, then let go)
+  for n in mobile_audit::motion_laid(t, fn() { t.touch(1, x0, y) }, frames=12) {
+    drag.push(n)
+  }
+  for n in mobile_audit::motion_laid(t, fn() { t.touch(2, x0, y) }, frames=60) {
+    drag.push(n)
+  }
+  match mobile_audit::motion_fault(drag, exempt=0) {
+    Some(f) => abort("segmented drag: " + f)
+    None => ()
+  }
+  debug_assert(chosen.get() == 0, "dragged back to the first: \{chosen.get()}")
+  // (with motion reduced, the fade)
+  t.set_reduce_motion(true)
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.click(view::Role::Radio, label="Sources") }, frames=20, exempt=0, label="segmented fade")
   t.dispose()
 }
 
@@ -299,6 +410,29 @@ test "segmented: a finger put down on another segment chooses it however far it 
   t.touch(2, x + 12.0, y + 1.0)
   let _ = t.frames(40, ms=16.0)
   debug_assert(chosen.get() == 1, "the slipped press chose it: \{chosen.get()}")
+  t.dispose()
+}
+
+test "segmented: a press on another segment that slips less than 6pt chooses it; on the pill, it drags nothing" {
+  let chosen = signals::signal(0)
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) { chips_test_screen(root, false, false, fn(p) { switch_of(p, chosen, ["Chats", "Sources", "Files"]) }) })
+  let _ = t.frames(2, ms=16.0)
+  let (cx, y) = middle_of(t, view::Role::Radio, "Chats")
+  t.touch(0, cx, y)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, cx + 4.0, y)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, cx + 4.0, y)
+  let _ = t.frames(20, ms=16.0)
+  debug_assert(chosen.get() == 0 && (pill(t).x - 16.0).abs() < 0.01, "a slip on the pill moves nothing")
+  let (x, _) = middle_of(t, view::Role::Radio, "Files")
+  t.touch(0, x, y)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, x - 4.0, y + 1.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, x - 4.0, y + 1.0)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(chosen.get() == 2, "the slipped press chose it: \{chosen.get()}")
   t.dispose()
 }
 
@@ -323,8 +457,10 @@ test "segmented: a finger put down on the pill drags it one to one and lets it g
   let th = mobile_tokens::Theme::light()
   debug_assert(lit != th.ink2 && lit != th.ink, "the next words part lit mid-drag")
   let s = t.all(view::Role::Radio, label="Sources")[0].rect
+  // (let go still, a little past half way to the second)
   t.touch(1, s.0 - 16.0 + 18.0, y)
-  let _ = t.frame(ms=16.0)
+  let _ = t.frames(10, ms=16.0)
+  t.touch(1, s.0 - 16.0 + 18.0, y)
   t.touch(2, s.0 - 16.0 + 18.0, y)
   let _ = t.frames(60, ms=16.0)
   debug_assert(chosen.get() == 1 && t.haptics().length() == ticks + 1, "let go nearest the second: chosen, one tick")
@@ -333,14 +469,14 @@ test "segmented: a finger put down on the pill drags it one to one and lets it g
   t.dispose()
 }
 
-test "segmented: a flick let go past a segment hands its speed on (the pill runs on before it turns back)" {
+test "segmented: a flick goes where its speed would carry the pill, nearest the finger or not, and hands that speed on" {
   let chosen = signals::signal(0)
   let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) { chips_test_screen(root, false, false, fn(p) { switch_of(p, chosen, ["Chats", "Sources", "Files"]) }) })
   let _ = t.frames(2, ms=16.0)
   let (x, y) = middle_of(t, view::Role::Radio, "Chats")
   let s = t.all(view::Role::Radio, label="Sources")[0].rect
-  // (let go a fifth of a step past the second segment, moving fast rightwards)
-  let past = s.0 - 16.0 + 0.2 * (s.0 - 16.0)
+  // (let go a quarter of a step on from the first, nearer it than the second, moving fast rightwards)
+  let past = 0.25 * (s.0 - 16.0)
   t.touch(0, x, y)
   let _ = t.frame(ms=16.0)
   for k = 1; k <= 4; k = k + 1 {
@@ -354,7 +490,18 @@ test "segmented: a flick let go past a segment hands its speed on (the pill runs
   debug_assert(next > let_go + 0.5, "the pill runs on with the finger's speed: \{let_go} → \{next}")
   debug_assert(next - let_go < 40.0, "and does not jump")
   let _ = t.frames(80, ms=16.0)
-  debug_assert(chosen.get() == 1 && (pill(t).x - s.0).abs() < 0.5, "then settles under the nearest: \{pill(t).x} vs \{s.0}")
+  debug_assert(chosen.get() == 1 && (pill(t).x - s.0).abs() < 0.5, "then settles under the second, where the flick would carry it: \{pill(t).x} vs \{s.0}")
+  // (and back the other way, fast, let go nearer the second: past the first's middle it would land, so the first)
+  let (x2, _) = middle_of(t, view::Role::Radio, "Sources")
+  t.touch(0, x2, y)
+  let _ = t.frame(ms=16.0)
+  for k = 1; k <= 6; k = k + 1 {
+    t.touch(1, x2 - 0.4 * (s.0 - 16.0) * k.to_double() / 6.0, y)
+    let _ = t.frame(ms=16.0)
+  }
+  t.touch(2, x2 - 0.4 * (s.0 - 16.0), y)
+  let _ = t.frames(80, ms=16.0)
+  debug_assert(chosen.get() == 0 && (pill(t).x - 16.0).abs() < 0.5, "a flick back lands on the first: \{pill(t).x}")
   mobile_audit::assert_idle_quiet(t, label="segmented after a flick")
   t.dispose()
 }
@@ -414,4 +561,45 @@ test "segmented: fill shares the room alike; Dynamic Type 1.3 and long words at 
     debug_assert((pill(t).w - first.2).abs() < 0.5, "the pill follows its segment's new width: \{pill(t).w} vs \{first.2}")
     t.dispose()
   }
+}
+
+///| How many nodes `v` is, with all it holds.
+fn chips_test_nodes(v : view::View) -> Int {
+  let mut n = 1
+  for k in v.kids() {
+    n = n + chips_test_nodes(k)
+  }
+  n
+}
+
+test "chips: made of atoms in as few nodes as before, the hairline the floating surface's own in dark" {
+  let chosen = signals::signal(2)
+  let held : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, dark=true, fn(root) {
+    chips_test_screen(root, true, false, fn(p) { held.v = Some(p); filter_row(p, chosen, names) })
+  })
+  let _ = t.frames(2, ms=16.0)
+  // (the screen 1, the scroller and its row 2; a chip 3 (target, surface, words), and 2 more with a trail (hairline,
+  // glyph or count): 3 + 5 + 5 + 3)
+  let chips = match held.v { Some(v) => chips_test_nodes(v); None => 0 }
+  debug_assert(chips <= 19, "a row of four chips, two trailing: \{chips} nodes")
+  let th = mobile_tokens::Theme::dark()
+  let mut lines = 0
+  for d in t.drawn() {
+    if (d.h - 17.0).abs() < 0.01 && (d.w - 1.0 / 3.0).abs() < 0.01 && (d.ground & 0xFFL) > 0L {
+      debug_assert(d.ground == mobile_tokens::lerp_color(th.floating, th.ink, 0.2), "the hairline a fifth from the float to ink")
+      lines = lines + 1
+    }
+  }
+  debug_assert(lines == 1, "one hairline, behind the chosen chip: \{lines}")
+  t.dispose()
+  let t2 = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) {
+    chips_test_screen(root, false, false, fn(p) { held.v = Some(p); switch_of(p, chosen, ["Chats", "Sources", "Files"]) })
+  })
+  let _ = t2.frames(2, ms=16.0)
+  // (15: the screen, the switch's holders, the pill's layer and the pill, the same again for the pill left fading out
+  // with motion reduced, a target and its words a segment)
+  let seg = match held.v { Some(v) => chips_test_nodes(v); None => 0 }
+  debug_assert(seg <= 15, "a switch of three: \{seg} nodes")
+  t2.dispose()
 }

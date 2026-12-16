@@ -1,0 +1,151 @@
+///| A stepper, as iOS's: a `32pt` capsule of the pill grey, `−` in its first half and `+` in its second, a cut between
+///| them. Each half is a target a finger reaches (`48pt` across, `44pt` tall, `48dp` on Android) and steps the value by
+///| `step` within `min … max`; a half that would step past its end takes no press and fades there on `m_choose` (at
+///| once with motion reduced), back as the value leaves the end.
+///|
+///| A press sinks the half the moment the finger comes down and steps once as it lifts. Held still, the half steps on
+///| by itself: first after `m_stepper_repeat_after`, then ever faster (each wait `m_stepper_repeat_quicken` of the one
+///| before, never under `m_stepper_repeat_least`), a selection tick each step, till the finger lifts or slides off or
+///| the end is reached; a hold that stepped takes no step more as it lifts. The stepper draws no value: what shows it
+///| beside it draws it in tabular figures, so a step moves nothing.
+
+import "mobile_tokens"
+import "signals"
+import "view"
+
+///| How long a half is held before it steps by itself (ms). Proposed for `mobile_tokens`.
+let m_stepper_repeat_after : Double = 500.0
+
+///| The wait before the second step held (ms), each next `m_stepper_repeat_quicken` of it, down to
+///| `m_stepper_repeat_least` (about twenty steps a second).
+let m_stepper_repeat_first : Double = 200.0
+
+///|
+let m_stepper_repeat_quicken : Double = 0.8
+
+///|
+let m_stepper_repeat_least : Double = 50.0
+
+///| The wait after the one of `wait` while held: quicker, never under the least.
+fn m_stepper_next_wait(wait : Double) -> Double {
+  let w = wait * m_stepper_repeat_quicken
+  if w < m_stepper_repeat_least { m_stepper_repeat_least } else { w }
+}
+
+///| `v` kept within `lo … hi`.
+fn m_stepper_clamp(v : Int, lo : Int, hi : Int) -> Int {
+  if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+///| One half of the capsule: `glyph` in a target called `label` saying the value, doing `go`, taking no press while
+///| `at_end` (faded there on its way); held still, it steps on by itself, ever faster.
+fn m_stepper_half(pill : view::View, glyph : String, label : String, value : () -> Int, at_end : () -> Bool, go : () -> Unit) -> Unit {
+  // (a hold that stepped by itself: its lift steps no more)
+  let repeated = signals::ref_new(false)
+  let _ = Pressable(
+    pill,
+    label=fn() { label },
+    on_press=fn() {
+      if repeated.v {
+        repeated.v = false
+      } else {
+        mobile_tokens::haptic_select()
+        go()
+      }
+    },
+    disabled=at_end,
+    value=fn() { value().to_string() },
+    children=fn(b : view::View) -> Unit {
+      // (its target reaches past the capsule above and below, laid out as the capsule's height)
+      pressable_extend(b, visual=mobile_tokens::stepper_h, wide=true)
+      let _ = b.width(view::Live::Is(Some(mobile_tokens::stepper_half_w)))
+      m_stepper_repeats(b, at_end, repeated, go)
+      let g = Glyph(b, name=glyph, size=mobile_tokens::stepper_glyph, weight=.Semibold)
+      // (at its end the glyph fades to `press_off_alpha` over the capsule: that share of ink off its fill a unit)
+      let off = mobile_tokens::way_on(g, at_end, tint_by=fn() {
+        (1.0 - mobile_tokens::press_off_alpha) * mobile_tokens::fade_tint(surface_fill_here(g), mobile_tokens::theme(g).ink)
+      })
+      let _ = g.alpha(view::Live::By(fn() { 1.0 - (1.0 - mobile_tokens::press_off_alpha) * off.shown(g) }))
+    },
+  )
+}
+
+///| The half `b` stepping by itself while held still on it (`pressable_held`): `go` after `m_stepper_repeat_after`,
+///| then on quicker waits, a tick each, till it lets go, slides off or reaches its end (`at_end`); `repeated` says it
+///| stepped so. Each step is a moment of the tree's clock, no frame's.
+fn m_stepper_repeats(b : view::View, at_end : () -> Bool, repeated : signals::Ref[Bool], go : () -> Unit) -> Unit {
+  let off : signals::Ref[() -> Unit] = signals::ref_new(fn() { })
+  let stop = fn() {
+    (off.v)()
+    off.v = fn() { }
+  }
+  b.reacts(fn() { pressable_held(b) }, fn(now : Bool) -> Unit {
+    stop()
+    if now && signals::untracked(fn() { b.window_held() }) {
+      repeated.v = false
+      m_stepper_step(b, b.cause_at() + m_stepper_repeat_after, m_stepper_repeat_first, at_end, repeated, off, go)
+    }
+  }, at_start=false)
+  let _ = b.owns(stop)
+}
+
+///| A step of `b` held still said at `at`, the next `wait` after it, `off` calling it off.
+fn m_stepper_step(
+  b : view::View,
+  at : Double,
+  wait : Double,
+  at_end : () -> Bool,
+  repeated : signals::Ref[Bool],
+  off : signals::Ref[() -> Unit],
+  go : () -> Unit,
+) -> Unit {
+  off.v = b.at_moment(at, fn() {
+    off.v = fn() { }
+    if signals::untracked(fn() { pressable_held(b) && b.window_held() }) && !signals::untracked(at_end) {
+      repeated.v = true
+      mobile_tokens::haptic_select()
+      go()
+      if !signals::untracked(at_end) {
+        m_stepper_step(b, at + wait, m_stepper_next_wait(wait), at_end, repeated, off, go)
+      }
+    }
+  })
+}
+
+///| A stepper of `value` from `min` to `max` by `step`, `on_change` told each new value. `label` is what a screen reader
+///| calls it (said, not drawn: the row it ends draws its name and value); its halves are called `decrement_label` and
+///| `increment_label`, each saying the value.
+#render_thread
+pub fn Stepper(
+  parent : view::View,
+  value~ : () -> Int,
+  on_change~ : (Int) -> Unit,
+  min~ : Int,
+  max~ : Int,
+  step~ : Int = 1,
+  label~ : String,
+  decrement_label~ : String = "Decrement",
+  increment_label~ : String = "Increment",
+) -> view::View {
+  let by = if step > 0 { step } else { 1 }
+  let to = fn(d : Int) {
+    let now = signals::untracked(value)
+    let next = m_stepper_clamp(now + d, min, max)
+    if next != now {
+      on_change(next)
+    }
+  }
+  Surface(parent, kind=SurfaceKind::Pill, radius=SurfaceRadius::Capsule, children=fn(pill : view::View) -> Unit {
+    let _ = pill.row(view::Live::Is(true)).fixed(2.0 * mobile_tokens::stepper_half_w, mobile_tokens::stepper_h)
+    said_group(pill, label)
+    m_stepper_half(pill, "minus", decrement_label, value, fn() { value() <= min }, fn() { to(-by) })
+    m_stepper_half(pill, "plus", increment_label, value, fn() { value() >= max }, fn() { to(by) })
+    separator_over(
+      pill,
+      inset=SeparatorInset::Leading(mobile_tokens::stepper_rule_inset),
+      tone=SeparatorTone::Cut,
+      end=mobile_tokens::stepper_rule_inset,
+      at_x=mobile_tokens::stepper_half_w,
+    )
+  })
+}
