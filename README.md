@@ -160,8 +160,13 @@ $PIONC build packages/mobile_bench
 MOBILE_BENCH_ONLY=page_detail MOBILE_BENCH_EXACT=1 MOBILE_BENCH_RUNS=5 MOBILE_BENCH_FRAMES=all \
   MOBILE_BENCH_OUT=r00_page_detail.json ./mobile_bench-* < /dev/null
 MOBILE_BENCH_LIST=1 ./mobile_bench-*        # every scenario, the self-tests left out
+MOBILE_BENCH_ONLY=e2e_consumer MOBILE_BENCH_EXACT=1 ./mobile_bench-*   # end-to-end multi-component consumer flow
 MOBILE_BENCH_ONLY=selftest_missing_marker ./mobile_bench-*; echo $?   # the self-test: must print CHECK FAILED and exit 3
+MOBILE_BENCH_ONLY=selftest_e2e_no_push ./mobile_bench-*; echo $?      # negative e2e self-test: must fail when nav push does not happen
 ```
+
+- `e2e_consumer`: multi-component consumer journey across tabs, navigation push/pop, sheet and list interactions, verifying real end-to-end navigation and frame budgets (`packages/mobile_bench/src/scenes_e2e.pion`).
+- `selftest_e2e_no_push`: negative self-test that omits the expected navigation push and must fail with `CHECK FAILED` (exit 3) to prove the e2e check catches silent no-op navigation.
 
 - `MOBILE_BENCH_FRAMES=all`: every run's frames, counts and fingers, as above (default: the light output).
 - `MOBILE_BENCH_WORDS=1`: the words the screen reader is told as each scenario opens, with their y, on the log (to choose
