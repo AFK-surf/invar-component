@@ -8,8 +8,9 @@ trap 'rm -f "$result"' EXIT
 
 gate() {
   echo "+ pionc $*"
-  "$compiler" "$@" > "$result" || true
-  python3 - "$1" "$result" <<'PY'
+  local rc=0
+  "$compiler" "$@" > "$result" || rc=$?
+  python3 - "$1" "$result" "$rc" <<'PY'
 import json
 import re
 import sys
@@ -24,8 +25,9 @@ for d in result.get("diagnostics", []):
 for t in result.get("tests", []):
     if not t.get("ok"):
         print(f"  FAIL {t.get('name')}\n{t.get('output', '')[:3000]}")
-if result.get("ok") is not True:
-    sys.exit("Compiler gate failed")
+rc = int(sys.argv[3])
+if result.get("ok") is not True or rc != 0:
+    sys.exit(f"Compiler gate failed (exit={rc}, ok={result.get('ok')})")
 with open("pion.toml") as manifest:
     invar_revs = set(re.findall(r'AFK-surf/invar\.git",\s*rev\s*=\s*"([0-9a-f]{40})"', manifest.read()))
 if len(invar_revs) != 1:
@@ -72,3 +74,17 @@ fi
 python3 scripts/check_hygiene.py "$@"
 # Only atoms paint: styling past atoms (and layout in pages) only falls (scripts/layers_known.txt).
 python3 scripts/check_layers.py
+# Real dependency direction, foundation isolation, and production/test isolation (zero waivers).
+python3 scripts/check_arch.py
+# Red/green counterexample selftest for layering, architecture, and Playground strict gates.
+python3 scripts/selftest_gates.py
+# Strict Playground gate when packages/mobile_playground is present (never --partial).
+if [ -d packages/mobile_playground ]; then
+  echo "+ python3 packages/mobile_playground/registry.py"
+  python3 packages/mobile_playground/registry.py
+  gate check --json packages/mobile_playground
+  gate check --target wasm32 --json packages/mobile_playground
+  gate test --json packages/mobile_playground
+else
+  echo "skip mobile_playground gate: packages/mobile_playground not present"
+fi
