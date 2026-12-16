@@ -431,3 +431,207 @@ test "m_slider: with motion reduced a tap puts the knob there at once" {
   mobile_audit::assert_idle_quiet(t, label="reduced")
   t.dispose()
 }
+
+///| The group opacity `v` is drawn at.
+fn m_slider_test_group_alpha(v : view::View) -> Double {
+  match ui::view_tree() {
+    Some(tree) => tree.group_alpha_of(v.id())
+    None => 1.0
+  }
+}
+
+///|
+test "m_slider: disabled draws at press_off_alpha, marks a11y disabled without step actions, and blocks tap, drag, hotkey, and screen-reader step across looks and 320x1.3" {
+  for android in [false, true] {
+    for dark in [false, true] {
+      for name in ["Volume", "通知音量"] {
+        let v = signals::signal(0.4)
+        let changes = signals::ref_new(0)
+        let made : signals::Ref[Option[view::View]] = signals::ref_new(None)
+        let t = ui::Tester::tree(m_slider_test_screen(dark, android, fn(p) {
+          made.v = Some(Slider(
+            p,
+            value=fn() { v.get() },
+            on_change=fn(x) {
+              changes.v = changes.v + 1
+              v.set(x)
+            },
+            label=name,
+            leading="volume-mute",
+            trailing="volume",
+            disabled=fn() { true },
+          ))
+        }), w=320.0, h=400.0, platform=if android { 2 } else { 1 }, dark=dark)
+        t.set_font_scale(1.3)
+        t.frame()
+        let th = mobile_tokens::Theme::of(dark)
+        let a = match made.v {
+          Some(node) => m_slider_test_group_alpha(node)
+          None => 1.0
+        }
+        debug_assert(m_slider_test_near(a, mobile_tokens::press_off_alpha), "disabled alpha: \{a}")
+        let s = t.all(view::Role::Slider, label=name)[0]
+        debug_assert(s.disabled, "a11y disabled=true")
+        debug_assert(s.actions.length() == 0, "a11y step actions cleared when disabled")
+        let (tr, _, kn) = m_slider_test_parts(t, th)
+        let y = kn.y + kn.h / 2.0
+        let x_at = fn(p : Double) { tr.x + 14.0 + p * (tr.w - 28.0) }
+        // (tap on track blocked)
+        t.touch(0, x_at(0.85), y)
+        t.touch(2, x_at(0.85), y)
+        t.frame()
+        // (drag from knob blocked)
+        let kx = kn.x + kn.w / 2.0
+        t.touch(0, kx, y)
+        t.frame()
+        for i in 1..=6 {
+          t.touch(1, kx + i.to_double() * 12.0, y)
+          t.frame()
+        }
+        t.touch(2, kx + 72.0, y)
+        t.frame()
+        // (screen reader step blocked)
+        t.act(view::Role::Slider, label=name, view::Action::Increment)
+        t.act(view::Role::Slider, label=name, view::Action::Decrement)
+        t.frame()
+        // (keyboard hotkeys blocked)
+        let _ = t.key_named("Tab")
+        let _ = t.key_named("ArrowRight")
+        let _ = t.key_named("ArrowLeft")
+        let _ = t.key_named("Space")
+        let _ = t.key_named("Return")
+        t.frame()
+        debug_assert(v.get() == 0.4 && changes.v == 0, "no change while disabled: v=\{v.get()} changes=\{changes.v}")
+        debug_assert(!t.all(view::Role::Slider, label=name)[0].focused, "disabled slider does not take focus")
+        mobile_audit::assert_mobile_native(t, android=android, label="slider disabled")
+        mobile_audit::assert_idle_quiet(t, label="slider disabled")
+        t.dispose()
+      }
+    }
+  }
+}
+
+///|
+test "m_slider: disabling mid-drag cancels immediately, in-flight up and re-enable do not commit stale draft, external updates still draw" {
+  let v = signals::signal(0.25)
+  let off = signals::signal(false)
+  let changes = signals::ref_new(0)
+  let t = ui::Tester::tree(m_slider_test_screen(false, false, fn(p) {
+    let _ = Slider(
+      p,
+      value=fn() { v.get() },
+      on_change=fn(x) {
+        changes.v = changes.v + 1
+        v.set(x)
+      },
+      min=0.0,
+      max=1.0,
+      step=0.25,
+      label="StepVolume",
+      disabled=fn() { off.get() },
+    )
+  }), w=393.0, h=400.0, platform=1)
+  t.frame()
+  let (tr, _, kn) = m_slider_test_parts(t, mobile_tokens::Theme::light())
+  let travel = tr.w - 28.0
+  let y = kn.y + kn.h / 2.0
+  let x0 = kn.x + kn.w / 2.0
+  // (start dragging knob slightly right: visual knob moves to ~0.35 while snapped value stays 0.25)
+  t.touch(0, x0, y)
+  t.frame(ms=16.0)
+  t.touch(1, x0 + 0.1 * travel, y)
+  t.frame(ms=16.0)
+  debug_assert(m_slider_test_at(t) > 0.30, "dragged away from 0.25: \{m_slider_test_at(t)}")
+  debug_assert(v.get() == 0.25 && changes.v == 0, "still snapped to 0.25")
+  // (disable mid-drag: cancels immediately and springs back to 0.25)
+  off.set(true)
+  t.frames(40, ms=16.0)
+  debug_assert(m_slider_test_near(m_slider_test_at(t), 0.25, tol=0.005), "cancelled back to 0.25: \{m_slider_test_at(t)}")
+  // (continued move while disabled does nothing)
+  t.touch(1, x0 + 0.55 * travel, y)
+  t.frame(ms=16.0)
+  debug_assert(v.get() == 0.25 && changes.v == 0, "moved while disabled ignored")
+  // (external value update while disabled still moves knob and updates a11y)
+  v.set(0.75)
+  t.frames(40, ms=16.0)
+  debug_assert(m_slider_test_near(m_slider_test_at(t), 0.75, tol=0.005), "external update drawn while disabled: \{m_slider_test_at(t)}")
+  debug_assert(t.all(view::Role::Slider, label="StepVolume")[0].value == "75%", "a11y updated while disabled")
+  // (re-enable BEFORE lifting old finger: old in-flight Up must NOT commit stale draft)
+  off.set(false)
+  t.frame(ms=16.0)
+  t.touch(1, x0 + 0.6 * travel, y)
+  t.touch(2, x0 + 0.6 * travel, y)
+  t.frames(30, ms=16.0)
+  debug_assert(v.get() == 0.75 && changes.v == 0, "re-enabled in-flight up did not commit stale draft: v=\{v.get()} changes=\{changes.v}")
+  // (fresh drag after re-enable works normally)
+  let (_, _, kn2) = m_slider_test_parts(t, mobile_tokens::Theme::light())
+  let x1 = kn2.x + kn2.w / 2.0
+  t.touch(0, x1, y)
+  t.frame(ms=16.0)
+  t.touch(1, x1 - 0.5 * travel, y)
+  t.frame(ms=16.0)
+  t.touch(2, x1 - 0.5 * travel, y)
+  t.frames(30, ms=16.0)
+  debug_assert(v.get() == 0.25 && changes.v == 1, "fresh drag works after re-enable: v=\{v.get()} changes=\{changes.v}")
+  mobile_audit::assert_idle_quiet(t, label="slider mid-drag disable")
+  t.dispose()
+}
+
+///|
+test "m_slider: disabled slider hands horizontal drag to parent scroll_row and cleans up owns on mid-drag unmount" {
+  let v = signals::signal(0.3)
+  let changes = signals::ref_new(0)
+  let sc = view::Scroll::across()
+  let t = ui::Tester::tree(m_slider_test_screen(false, false, fn(p) {
+    let _ = ui::scroll_row(p, scroll=sc, fill=false, bar=false, fn(r : view::View) -> Unit {
+      let _ = r.box(fn(item : view::View) -> Unit {
+        let _ = item.width(view::Live::Is(Some(320.0))).shrink(view::Live::Is(0.0))
+        let _ = Slider(item, value=fn() { v.get() }, on_change=fn(x) {
+          changes.v = changes.v + 1
+          v.set(x)
+        }, label="ScrollSlider", disabled=fn() { true })
+      })
+      let _ = r.box(fn(tail : view::View) -> Unit {
+        let _ = tail.width(view::Live::Is(Some(600.0))).height(view::Live::Is(Some(44.0))).shrink(view::Live::Is(0.0))
+      })
+    })
+  }), w=393.0, h=400.0, platform=1)
+  t.frame()
+  let (_, _, kn) = m_slider_test_parts(t, mobile_tokens::Theme::light())
+  let (x0, y0) = (kn.x + kn.w / 2.0, kn.y + kn.h / 2.0)
+  t.touch(0, x0, y0)
+  for i in 1..=10 {
+    t.touch(1, x0 - i.to_double() * 12.0, y0)
+    t.frame(ms=16.0)
+  }
+  t.touch(2, x0 - 120.0, y0)
+  t.frames(30, ms=16.0)
+  let (_, _, kn2) = m_slider_test_parts(t, mobile_tokens::Theme::light())
+  debug_assert(kn2.x < kn.x - 40.0, "parent scroll_row took horizontal drag: \{kn.x} -> \{kn2.x}")
+  debug_assert(v.get() == 0.3 && changes.v == 0, "disabled slider did not change value")
+  t.dispose()
+  // (unmount mid-drag cleans up via owns without stale state)
+  let mounted = signals::signal(true)
+  let v2 = signals::signal(0.3)
+  let t2 = ui::Tester::tree(m_slider_test_screen(false, false, fn(p) {
+    let _ = p.show(fn() { mounted.get() }, fn(host : view::View) -> Unit {
+      let _ = Slider(host, value=fn() { v2.get() }, on_change=fn(x) { v2.set(x) }, label="TempSlider")
+    }, at_once=true)
+  }), w=393.0, h=400.0, platform=1)
+  t2.frame()
+  let (_, _, km) = m_slider_test_parts(t2, mobile_tokens::Theme::light())
+  let (mx, my) = (km.x + km.w / 2.0, km.y + km.h / 2.0)
+  t2.touch(0, mx, my)
+  t2.frame(ms=16.0)
+  t2.touch(1, mx + 30.0, my)
+  t2.frame(ms=16.0)
+  mounted.set(false)
+  t2.frame(ms=16.0)
+  t2.touch(2, mx + 30.0, my)
+  t2.frames(10, ms=16.0)
+  mobile_audit::assert_idle_quiet(t2, label="slider unmounted mid-drag")
+  mounted.set(true)
+  t2.frame(ms=16.0)
+  debug_assert(t2.all(view::Role::Slider, label="TempSlider").length() == 1, "remounted cleanly")
+  t2.dispose()
+}
