@@ -1,0 +1,483 @@
+///| Swipe tabs (organism): a row of tabs over a pager of pages, one page a tab. A finger drags the pages across one to
+///| one, the grab kept, and the chosen tab's pill grey capsule follows them: where it stands and how wide it is are the
+///| pages' place between two tabs, so pill and page never part. Let go, the pages go to the page nearest where they
+///| stand, or, flicked faster than `swipe_tabs_flick`, on one page the way they were thrown (never more than one from
+///| where the finger took them), the finger's speed handed to the spring (`m_swipe_tabs`). Past the first or the last
+///| page they rubber band (`rubber_band`, 0.55). A tab pressed slides the pages to its page from where they are drawn;
+///| a finger put on the pages as they move catches them where they are drawn and holds them.
+///|
+///| One number moves it all: the pages' place, in pages (`NodeWay`). Every page is laid out once, as large as the
+///| pager, and moved across by the compositor (`moved_by_way_on_pixels`); the capsule is moved along the row
+///| (`moved_by_way`), its width between two tabs' drawn by its ground; each tab's words turn from secondary to ink as
+///| the capsule comes under them. No frame of a drag or a slide lays anything out. Only the pages between where the
+///| pages stand and where they go are drawn: the rest stand at `alpha 0`, take no press and are read out by nothing.
+///|
+///| The tab row shares its width alike (`scrolls=false`), or, `scrolls=true`, each tab as wide as its words `+32pt`
+///| in a row that scrolls across, the chosen tab brought into sight as its page comes to rest. A drag is the pages'
+///| only once it has gone past the slop more across than down (`View::claims`): down, it is what scrolls in the page.
+///| With motion reduced a tab pressed or a page let go is there at once, never travelling. `disabled`: the pages take
+///| no drag (one in hand is called off and goes back to the chosen page), the tabs no press.
+
+import "headless"
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///|
+fn swipe_tabs_clamp_i(i : Int, last : Int) -> Int {
+  if i < 0 { 0 } else if i > last { last } else { i }
+}
+
+///|
+fn swipe_tabs_floor(x : Double, last : Int) -> Int {
+  swipe_tabs_clamp_i(x.floor().to_int(), last)
+}
+
+///|
+fn swipe_tabs_ceil(x : Double, last : Int) -> Int {
+  swipe_tabs_clamp_i(x.ceil().to_int(), last)
+}
+
+///| The page pages let go at `pos` (pages) go to, the finger going `vx` (points a ms, right positive), taken from page
+///| `from`: flicked at least `swipe_tabs_flick` one page on the way it was thrown, else the nearest; never more than
+///| one page from `from`, within `0 … last`.
+pub fn swipe_tabs_landing(pos : Double, vx : Double, from : Int, last : Int) -> Int {
+  if last <= 0 {
+    return 0
+  }
+  let to = if vx <= -mobile_tokens::swipe_tabs_flick {
+    // (thrown left: the pages on to the next)
+    (pos + 0.001).floor().to_int() + 1
+  } else if vx >= mobile_tokens::swipe_tabs_flick {
+    (pos - 0.001).ceil().to_int() - 1
+  } else {
+    (pos + 0.5).floor().to_int()
+  }
+  let lo = if from - 1 > 0 { from - 1 } else { 0 }
+  let hi = if from + 1 < last { from + 1 } else { last }
+  if to < lo {
+    lo
+  } else if to > hi {
+    hi
+  } else {
+    to
+  }
+}
+
+///| The speed (pages a second) pages let go at `pos` going `speed` are handed on to `to` with: the finger's, but no more
+///| than the spring takes there without passing it (critically damped: `ω·d`), so pages thrown hard come to their page
+///| and stop there, never past it to spring back.
+pub fn swipe_tabs_arriving(pos : Double, to : Double, speed : Double) -> Double {
+  let w = match mobile_tokens::m_swipe_tabs {
+    motion::Spec::Spring(_, k, _, _) => k.sqrt()
+    _ => return speed
+  }
+  let most = w * (to - pos).abs()
+  if to >= pos {
+    if speed > most { most } else if speed < -most { -most } else { speed }
+  } else if speed < -most {
+    -most
+  } else if speed > most {
+    most
+  } else {
+    speed
+  }
+}
+
+///| Where pages dragged to `raw` (pages) are drawn: one to one within `0 … last`, past either end a rubber band
+///| (`rubber_band`) over a page `w` points wide.
+pub fn swipe_tabs_banded(raw : Double, last : Int, w : Double) -> Double {
+  if w <= 0.0 {
+    return raw
+  }
+  motion::rubber_band_clamped(raw * w, 0.0, last.to_double() * w, w, coeff=mobile_tokens::rubber_band) / w
+}
+
+///| Swipe tabs over `parent`'s room: `tabs` the tabs' names, `page` building page `i` (its own vertical scroll, if
+///| any: a `ScrollColumn`), `selected` the chosen tab (followed) and `on_select` told of a tab pressed or a page swiped
+///| to (a selection tick with it). `label`: what a screen reader calls the row. `scrolls`: the tab row scrolls across,
+///| each tab as wide as its words. `disabled`: no swipe, no press.
+#render_thread
+pub fn SwipeTabs(
+  parent : view::View,
+  tabs~ : Array[String],
+  selected~ : () -> Int,
+  on_select~ : (Int) -> Unit,
+  page~ : (view::View, Int) -> Unit,
+  label~ : String = "Tabs",
+  scrolls~ : Bool = false,
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  let n = tabs.length()
+  let last = if n > 0 { n - 1 } else { 0 }
+  parent.box(fn(b : view::View) -> Unit {
+    let _ = b.fill()
+    let start = swipe_tabs_clamp_i(signals::untracked(selected), last)
+    // (where the pages stand, in pages; which are drawn; whether they move on their own; whether a finger holds them)
+    let pos = motion::NodeWay::new(start.to_double())
+    let win : signals::Signal[(Int, Int)] = signals::signal_by((start, start), same=fn(a, c) { a == c })
+    let moving = signals::signal(false)
+    let held = signals::signal(false)
+    let page_w : signals::Ref[Double] = ui::ref_new(0.0)
+    let timer : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+    // (where the finger took them: its x, the pages' place then, the page then, whether the slop is taken out yet,
+    // whether it caught them on their way and where they were going)
+    let grab : signals::Ref[(Double, Double, Int, Bool, Bool, Int)] = ui::ref_new((0.0, 0.0, 0, false, false, 0))
+    let rested : signals::Ref[(Int) -> Unit] = ui::ref_new(fn(_i : Int) { () })
+    let wide = fn() -> Double {
+      if page_w.v > 1.0 {
+        page_w.v
+      } else {
+        let w = signals::untracked(fn() { b.window_w() })
+        if w > 1.0 { w } else { 1.0 }
+      }
+    }
+    let cancel_timer = fn() -> Unit {
+      match timer.v {
+        Some(stop) => {
+          timer.v = None
+          stop()
+        }
+        None => ()
+      }
+    }
+    let rest = fn(to : Int) -> Unit {
+      moving.set(false)
+      win.set((to, to))
+      (rested.v)(to)
+    }
+    // (a tab's words turn from secondary to ink as the pages come under it)
+    let tint = fn() {
+      signals::untracked(fn() {
+        let th = mobile_tokens::theme(b)
+        mobile_tokens::turn_tint(th.ink, th.ink2, th.ink)
+      })
+    }
+    // (to page `to` from where the pages are drawn, as fast as they go then or as `speed` says (a finger's, pages a
+    // second); drawn meanwhile: the pages between)
+    let go = fn(to : Int, speed : Option[Double]) -> Unit {
+      cancel_timer()
+      let now = pos.value_at(b.cause_at())
+      let lo = swipe_tabs_floor(now, last)
+      let hi = swipe_tabs_ceil(now, last)
+      if signals::untracked(ui::reduced_motion) {
+        pos.put(to.to_double())
+        rest(to)
+        return
+      }
+      win.set((if to < lo { to } else { lo }, if to > hi { to } else { hi }))
+      let v = match speed {
+        Some(s) => Some(swipe_tabs_arriving(now, to.to_double(), s))
+        None => None
+      }
+      mobile_tokens::go_way(pos, b, to.to_double(), mobile_tokens::m_swipe_tabs, reach=wide(), tint=tint(), velocity?=v, marks_turn=true)
+      let end = pos.end()
+      if end <= b.cause_at() + 0.5 {
+        rest(to)
+      } else {
+        moving.set(true)
+        timer.v = Some(b.at_moment(end + 1.0, fn() {
+          timer.v = None
+          rest(to)
+        }))
+      }
+    }
+    let choose = fn(i : Int) -> Unit {
+      if i != signals::untracked(selected) {
+        mobile_tokens::haptic_select()
+        on_select(i)
+      }
+    }
+    let shown_sel = fn() -> Int { swipe_tabs_clamp_i(signals::untracked(selected), last) }
+    // (chosen elsewhere, a tab pressed among them: the pages there from where they are drawn; a finger's hold first)
+    b.reacts(selected, at_start=false, fn(i : Int) -> Unit {
+      let to = swipe_tabs_clamp_i(i, last)
+      if !held.untracked() && pos.target() != to.to_double() {
+        go(to, None)
+      }
+    })
+    let let_go = fn() -> Unit {
+      if held.untracked() {
+        held.set(false)
+        go(shown_sel(), None)
+      }
+    }
+    b.reacts(disabled, at_start=false, fn(off : Bool) -> Unit {
+      if off {
+        let_go()
+      }
+    })
+    let _ = b.owns(fn() {
+      cancel_timer()
+      pos.stop()
+    })
+    let drag = fn(caught : Bool) -> (view::Drag) -> Unit {
+      fn(d : view::Drag) -> Unit {
+        match d.kind {
+          view::DragIs::Down => {
+            if signals::untracked(disabled) || n < 2 {
+              return
+            }
+            let going = pos.target().to_int()
+            cancel_timer()
+            let now = pos.value_at(d.at)
+            pos.put(now)
+            held.set(true)
+            moving.set(false)
+            win.set((swipe_tabs_floor(now, last), swipe_tabs_ceil(now, last)))
+            // (caught on their way: from where they are drawn, one to one at once; else the slop is taken out at the
+            // first move, so the pages set out from where they stand, however far that move went)
+            grab.v = (d.wx, now, swipe_tabs_clamp_i((now + 0.5).floor().to_int(), last), caught, caught && (going.to_double() - now).abs() > 0.001, going)
+          }
+          view::DragIs::Moved => {
+            if !held.untracked() {
+              return
+            }
+            if signals::untracked(disabled) {
+              let_go()
+              return
+            }
+            let (x0, p0, from, slopped, was_going, going) = grab.v
+            let mut x = x0
+            if !slopped {
+              let dx = d.wx - x0
+              if dx != 0.0 {
+                let s = ui::touch_slop()
+                let cut = if dx.abs() < s { dx.abs() } else { s }
+                x = x0 + (if dx > 0.0 { cut } else { -cut })
+                grab.v = (x, p0, from, true, was_going, going)
+              }
+            }
+            let w = wide()
+            let at = swipe_tabs_banded(p0 - (d.wx - x) / w, last, w)
+            pos.put(at)
+            win.set((swipe_tabs_floor(at, last), swipe_tabs_ceil(at, last)))
+          }
+          view::DragIs::Up => {
+            if !held.untracked() {
+              return
+            }
+            held.set(false)
+            let (x0, _p0, from, _slopped, was_going, going) = grab.v
+            let now = pos.value_at(d.at)
+            // (caught and let go where it was caught, a tap: on where they were going)
+            let to = if was_going && (d.wx - x0).abs() < ui::touch_slop() {
+              swipe_tabs_clamp_i(going, last)
+            } else {
+              swipe_tabs_landing(now, d.vx(), from, last)
+            }
+            go(to, Some(-d.vx() * 1000.0 / wide()))
+            choose(to)
+            // (a page the app turned down: back to the chosen one from where they are drawn)
+            let on = shown_sel()
+            if on != to {
+              go(on, None)
+            }
+          }
+          view::DragIs::Off => let_go()
+        }
+      }
+    }
+    // (the tab row)
+    let _ = b.box(fn(head : view::View) -> Unit {
+      let _ = head
+      .fills_across(view::Live::Is(true))
+      .shrink(view::Live::Is(0.0))
+      .padding(view::Live::Is((if scrolls { 0.0 } else { mobile_tokens::swipe_tabs_x }, 0.0, if scrolls { 0.0 } else { mobile_tokens::swipe_tabs_x }, mobile_tokens::swipe_tabs_gap)))
+      if scrolls {
+        let sc = view::Scroll::across()
+        let bar_w : signals::Ref[Double] = ui::ref_new(0.0)
+        let _ = head.on_layout(fn(_x, _y, w, _h) { bar_w.v = w })
+        let vp = ui::scroll_row(head, scroll=sc, fill=false, bar=false, fn(row : view::View) -> Unit {
+          let _ = row.padding(view::Live::Is((mobile_tokens::swipe_tabs_x, 0.0, mobile_tokens::swipe_tabs_x, 0.0)))
+          let geometry = swipe_tabs_row(row, tabs, pos, selected, choose, label, false, disabled)
+          // (the chosen tab into sight as its page comes to rest, the row's least way; never while a finger holds it)
+          rested.v = fn(i : Int) {
+            if sc.in_hand() {
+              return
+            }
+            let (starts, ws) = geometry()
+            if i < 0 || i >= starts.length() || bar_w.v <= 0.0 {
+              return
+            }
+            let x0 = starts[i] + mobile_tokens::swipe_tabs_x
+            let x1 = x0 + ws[i]
+            let at = sc.drawn_now()
+            let room = bar_w.v
+            let pad = mobile_tokens::swipe_tabs_x
+            let to = if x0 - pad < at { x0 - pad } else if x1 + pad > at + room { x1 + pad - room } else { at }
+            let most = sc.most()
+            let to = if to < 0.0 { 0.0 } else if to > most { most } else { to }
+            if (to - at).abs() > 0.5 {
+              sc.put(to)
+            }
+          }
+        })
+        let _ = vp.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+      } else {
+        let _ = swipe_tabs_row(head, tabs, pos, selected, choose, label, true, disabled)
+      }
+    })
+    // (the pages)
+    let _ = b.box(fn(pager : view::View) -> Unit {
+      let _ = gives_way(pager).clip()
+      let _ = pager.on_layout(fn(_x, _y, w, _h) {
+        if w > 1.0 {
+          page_w.v = w
+        }
+      })
+      let _ = pager
+      .claims(fn(dx : Double, dy : Double) -> Bool {
+        n > 1 && !signals::untracked(disabled) && dx.abs() > ui::touch_slop() && dx.abs() > dy.abs()
+      })
+      .on_drag(drag(false))
+      for i = 0; i < n; i = i + 1 {
+        let idx = i
+        let _ = pager.box(fn(pv : view::View) -> Unit {
+          let drawn = fn() {
+            let (lo, hi) = win.get()
+            idx >= lo && idx <= hi
+          }
+          let _ = pv
+          .over(view::Live::Is(true))
+          .clip()
+          .alpha(view::Live::By(fn() { if drawn() { 1.0 } else { 0.0 } }))
+          .presses(view::Live::By(fn() { drawn() && !moving.get() && !held.get() }))
+          .hides(view::Live::By(fn() { win.get() != (idx, idx) }))
+          let _ = mobile_tokens::moved_by_way_on_pixels(pv, pos, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
+            ((idx.to_double() - pos.value_at(t)) * w, 0.0)
+          })
+          let _ = pv.box(fn(content : view::View) -> Unit {
+            let _ = content.fill()
+            page(content, idx)
+          })
+        })
+      }
+      // (while the pages move on their own, a finger put anywhere on them catches them where they are drawn)
+      let _ = pager.box(fn(k : view::View) -> Unit {
+        let _ = k
+        .over(view::Live::Is(true))
+        .presses(view::Live::By(fn() { moving.get() || held.get() }))
+        .on_drag(whole=true, drag(true))
+      })
+    })
+  })
+}
+
+///| The tabs' row in `holder`: a pill grey capsule under the tab the pages stand at (`pos`), moved along the row and
+///| drawn as wide as where it stands says; each tab its name in Body 17/500, turning from secondary to ink as the capsule
+///| comes under it, a finger's reach tall, pressed to choose it (`choose`). `fill`: the tabs share the row's width
+///| alike; else each is as wide as its words `+32pt`, `8pt` apart. What each tab's place and width are, as laid now.
+fn swipe_tabs_row(
+  holder : view::View,
+  tabs : Array[String],
+  pos : motion::NodeWay,
+  selected : () -> Int,
+  choose : (Int) -> Unit,
+  label : String,
+  fill : Bool,
+  disabled : () -> Bool,
+) -> () -> (Array[Double], Array[Double]) {
+  let n = tabs.length()
+  let gap = if fill { 0.0 } else { mobile_tokens::swipe_tabs_between }
+  let row_w : signals::Ref[Double] = ui::ref_new(0.0)
+  // (each tab's width by its words at the size drawn now (Dynamic Type followed), measured once a size)
+  let measured : signals::Ref[(Double, Array[Double])] = ui::ref_new((-1.0, []))
+  let widths = fn(reach : Double) -> Array[Double] {
+    let size = mobile_tokens::TextStyle::Body.size() * mobile_tokens::type_scale()
+    if measured.v.0 != size {
+      let out : Array[Double] = []
+      for s in tabs {
+        let w = ui::measure_text_width(s, size, weight=500).ceil() + 2.0 * mobile_tokens::swipe_tabs_pad_x
+        out.push(if w > reach { w } else { reach })
+      }
+      measured.v = (size, out)
+    }
+    measured.v.1
+  }
+  let geometry = fn(w : Double, reach : Double) -> (Array[Double], Array[Double]) {
+    let starts : Array[Double] = []
+    if fill {
+      let each = if n > 0 { w / n.to_double() } else { 0.0 }
+      let ws : Array[Double] = []
+      for i = 0; i < n; i = i + 1 {
+        starts.push(i.to_double() * each)
+        ws.push(each)
+      }
+      (starts, ws)
+    } else {
+      let ws = widths(reach)
+      let mut x = 0.0
+      for sw in ws {
+        starts.push(x)
+        x = x + sw + gap
+      }
+      (starts, ws)
+    }
+  }
+  let out : signals::Ref[() -> (Array[Double], Array[Double])] = ui::ref_new(fn() { ([], []) })
+  let _ = headless::radio_group(holder, fn() { label }, selected, choose, kind=headless::GroupKind::Tab, disabled~, fn(row : view::View, rg : headless::RadioGroup[Int]) -> Unit {
+    let reach = hit_of(row)
+    let _ = row
+    .row(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .height(view::Live::Is(Some(reach)))
+    .gap(view::Live::Is(gap))
+    .shrink(view::Live::Is(0.0))
+    .group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
+    if fill {
+      let _ = row.fills_across(view::Live::Is(true))
+    }
+    let _ = row.on_layout(fn(_x, _y, w, _h) { row_w.v = w })
+    out.v = fn() { signals::untracked(fn() { geometry(row_w.v, reach) }) }
+    let _ = row.box(fn(layer : view::View) -> Unit {
+      let _ = layer
+      .over(view::Live::Is(true))
+      .points(view::Live::Is(false))
+      .row(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      let _ = mobile_tokens::moved_by_way(layer, pos, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
+        let (starts, ws) = signals::untracked(fn() { geometry(w, reach) })
+        (pill_at(starts, ws, pos.value_at(t)).0, 0.0)
+      })
+      let _ = layer.box(fn(pill : view::View) -> Unit {
+        let first = fn() {
+          let ws = geometry(row_w.v, reach).1
+          if ws.length() > 0 { ws[0] } else { 0.0 }
+        }
+        // (laid out as wide as the first tab, its ground drawn as wide as where it stands says)
+        let stretch = fn() {
+          let _ = pos.target()
+          let (starts, ws) = geometry(row_w.v, reach)
+          let w = pill_at(starts, ws, pos.shown(pill)).1
+          view::GroundShape::{ dx: 0.0, dy: 0.0, dw: w - first(), dh: 0.0, corners: None }
+        }
+        let _ = surface(pill, SurfaceKind::Pill, radius=SurfaceRadius::R(mobile_tokens::r_capsule(mobile_tokens::swipe_tabs_pill_h)), drawn_by=stretch)
+        let _ = pill.height(view::Live::Is(Some(mobile_tokens::swipe_tabs_pill_h)))
+        if fill {
+          let _ = pill.width_share(view::Live::Is(if n > 0 { 1.0 / n.to_double() } else { 1.0 }))
+        } else {
+          let _ = pill.width(view::Live::By(fn() { Some(first()) }))
+        }
+      })
+    })
+    for i, name in tabs {
+      let idx = i
+      let _ = rg.item(row, fn() { idx }, fn() { name }, fn(it : view::View, _ri : headless::RadioItem) -> Unit {
+        let _ = it.height(view::Live::Is(Some(reach))).center()
+        if fill {
+          let _ = gives_way(it)
+        } else {
+          let _ = it.shrink(view::Live::Is(0.0)).width(view::Live::By(fn() { Some(widths(reach)[idx]) }))
+        }
+        let _ = Label(it, text=fn() { name }, weight=500, shrinks=true, ink_by=fn() {
+          let th = mobile_tokens::theme(it)
+          mobile_tokens::lerp_color(th.ink2, th.ink, segment_lit(pos.shown(it), idx))
+        })
+      })
+    }
+  })
+  fn() { (out.v)() }
+}
