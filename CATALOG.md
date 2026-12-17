@@ -32,6 +32,24 @@ menu, popover, carousel cards, banners); `r_m` 16 a control's box (fields, choic
 **Shadows** (solid only): raised σ6 dy1, float σ16 dy4 (round buttons, tab capsule, composer, chosen chip), overlay
 σ24 dy8 (menu, toast, lifted row), knob σ8 dy3 (slider knob).
 
+**Material** (`material.pion`, `liquid_glass.pion`): `SurfaceMaterial::Solid` (the default, everything above) or
+`LiquidGlass`, said for a subtree by `provide_material` (followed: switched while up, every surface turns at once) or
+for one tab bar by its `material`. Of liquid glass, the chrome that floats over what scrolls under it is iOS 27's
+regular glass (veil `0x67` light / dark, its band `min(side/4, 20)` and bend `min(side/2, 60)` by its box's smaller
+side, a control's sharp from 64 down, a panel's blurred σ6.8 from 160 up, its own shadow σ`4 + 20·panel` dy8, one
+copy of the page shared by a bar's glass): the tab bar's capsule and circle, a page's floating and quiet round buttons
+and an `IconGroup`'s capsule, a sheet's × and ✓ (a commit's glass: the accent all but solid), a menu's and a popover's
+card (glass to read words on whatever its size: veil `0xD9` and blur σ16, its secondary words 4.5:1 on a vivid page;
+no arrow on glass).
+A pressed glass button lights under the finger and turns white (`0.75` light, `0.16` dark),
+never darker. A knob a finger lifts turns into Invar's measured clear lens as it lifts (a slider's and a range
+slider's role 1, a switch's role 2), all of a glass by half its lift; the tab bar's chosen pill is a selection lying
+in the glass (8% / 30% black) that lifts into the tab lens (role 4): 20 wider and 20 taller at a whole lift, drawn out
+along its way and pressed in across it (`1 + s`, `1 − 1.4s`, `s` up to 0.15 at 800pt/s), the bar grown 4.86% and
+turned white (`0.75` / `0.07`) under it, each glyph it comes over grown 1.15, shown lifted at least 120ms after a tap
+and flying on lifted when let go. Glass the system draws solid (less transparency, heat) is drawn `Solid`; with motion
+reduced the glass stays and nothing lifts. Glass is drawn by one atom (`a_liquid_glass.pion`) and nowhere else.
+
 **Layout**: 4pt grid (`sp_4` … `sp_28`, `sp_32`, `sp_40`; under it only `sp_2` between a block's stacked lines and
 `sp_6` between a glyph and its words in a compact control); every spacing named by its step or worked out from the
 ladder (a line centred in a row: `(h - line) / 2`); text column `page_x` 20 from the edge; floating top buttons `chrome_x` 16 from
@@ -301,11 +319,12 @@ component uses them: press feedback is `pressable` / `pressable_wash`, a ground 
 7. Hit targets under 44pt (48dp).
 8. Stacked search boxes and engine jargon.
 9. Metadata joined with `·`: use lines and grey levels.
-10. Full-width solid bars, rules or color strips across the top or bottom; floats are solid blocks, never glass.
+10. Full-width solid bars, rules or color strips across the top or bottom; floats are solid blocks, or glass only of
+    the liquid glass material (`provide_material`), never a glass bar across the screen.
 
 ## Testing (`mobile_audit`)
 
-- `assert_mobile_native(t, android=...)`: no nested vertical scrolling (each scroll judged by the way it really scrolls, not by its size: a horizontal strip in a page is not nested), no glass, hit targets ≥ 44 / 48, no text under 12, corner clearance, and alignment (`alignment_faults`, `assert_aligned`: a block across a page or a sheet's card on a line of ours, `0` / `8` / `16` / `group_x` / `20`, never two added, and as far in on both sides; a capsule's words and glyphs on its middle; no rounded ground cut flat by the clip round it but along a scroll or under a ground over the cut; lines between rows inside their ground, to a group's end, and starting under the words of the row over them or at its side; what floats (a menu, a popover, a toast) at least `sheet_inset` off the window's sides) (`mobile_native_faults` lists them).
+- `assert_mobile_native(t, android=...)`: no nested vertical scrolling (each scroll judged by the way it really scrolls, not by its size: a horizontal strip in a page is not nested), no glass (`allow_glass=true` for a screen drawn of the liquid glass material), hit targets ≥ 44 / 48, no text under 12, corner clearance, and alignment (`alignment_faults`, `assert_aligned`: a block across a page or a sheet's card on a line of ours, `0` / `8` / `16` / `group_x` / `20`, never two added, and as far in on both sides; a capsule's words and glyphs on its middle; no rounded ground cut flat by the clip round it but along a scroll or under a ground over the cut; lines between rows inside their ground, to a group's end, and starting under the words of the row over them or at its side; what floats (a menu, a popover, a toast) at least `sheet_inset` off the window's sides) (`mobile_native_faults` lists them).
 - `assert_idle_quiet(t)`: zero frames at rest.
 - `assert_host_driven_motion(t, ...)`: a state change drives real on-demand frames on the host; `host_frames_over` counts them.
 - `assert_lands_near(...)`: a spring lands within half a device pixel, drawing no frame for its unseen tail.

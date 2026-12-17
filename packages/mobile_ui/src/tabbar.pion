@@ -31,27 +31,6 @@ pub fn TabItem::new(label : String, icon~ : String, badge~ : () -> BadgeKind = f
   TabItem::{ label, icon, badge }
 }
 
-///| What the tab bar's capsule and pill are drawn of. `Solid` (the default): solid floating surfaces, as every surface of
-///| the library. `LiquidGlass` is said ahead of its material: today it draws exactly as `Solid` (no blur, no glass:
-///| `scripts/gates.sh` holds the library to that); `tabbar_surface` is where a liquid glass material will be drawn.
-#derive(Eq)
-pub enum TabBarMaterial {
-  Solid
-  LiquidGlass
-}
-
-///| The one place the tab bar's capsule (`SurfaceKind::Floating`) and its pill (`SurfaceKind::Pill`) are given their
-///| material. This is the single seam for porting the Android liquid glass of `AFK-surf/Cue` (catsjuice's) to the tab
-///| bar: only this function changes, nothing that lays the bar out or moves it. Until then both materials draw the
-///| same solid surface, with no blur pass and no glass.
-fn tabbar_surface(v : view::View, material : TabBarMaterial, kind : SurfaceKind, radius~ : SurfaceRadius) -> view::View {
-  match material {
-    Solid => surface(v, kind, radius~)
-    // (the liquid glass port lands here; solid until then)
-    LiquidGlass => surface(v, kind, radius~)
-  }
-}
-
 ///|
 fn tabbar_clamp(x : Double, lo : Double, hi : Double) -> Double {
   if x < lo { lo } else if x > hi { hi } else { x }
@@ -111,14 +90,41 @@ fn tabbar_pulse(way : motion::NodeWay, v : view::View) -> Unit {
   way.go(v, 0.0, mobile_tokens::m_tabbar_pulse, velocity=speed + mobile_tokens::tabbar_pulse_kick)
 }
 
+///| The lifted lens's size over a selection `pw` by `ph` at rest, `lift` lifted (past `1` as its spring overshoots) and
+///| `stretch` stretched along its way (`liquid_lens_stretch`): from the selection's size to `liquid_tab_lift_w` wider
+///| and `liquid_tab_lift_h` taller as it lifts (`lensSize`), its width and height then drawn out and pressed in by its
+///| stretch as far as it is up (`lensWidthShare`, `lensHeightShare`).
+fn tabbar_lens_size(pw : Double, ph : Double, lift : Double, stretch : Double) -> (Double, Double) {
+  let raised = if lift > 0.0 { lift } else { 0.0 }
+  let up = tabbar_clamp(lift, 0.0, 1.0)
+  let w = mobile_tokens::liquid_lens_size(pw, pw + mobile_tokens::liquid_tab_lift_w, raised) * (1.0 + (mobile_tokens::liquid_lens_width_share(stretch) - 1.0) * up)
+  let h = mobile_tokens::liquid_lens_size(ph, ph + mobile_tokens::liquid_tab_lift_h, raised) * (1.0 + (mobile_tokens::liquid_lens_height_share(stretch) - 1.0) * up)
+  (w, h)
+}
+
+///| A box `pw` by `ph` (the selection at rest) drawn `w` by `h` about its middle, round ends.
+fn tabbar_lens_shape(pw : Double, ph : Double, w : Double, h : Double) -> view::GroundShape {
+  let r = h / 2.0
+  view::GroundShape::{ dx: (pw - w) / 2.0, dy: (ph - h) / 2.0, dw: w - pw, dh: h - ph, corners: Some((r, r, r, r)) }
+}
+
 ///| The floating tab bar over `parent`'s foot: `items` sharing a `56pt` capsule `28pt` in from the screen's left and
 ///| `foot_of` above its foot, and `action` (`(icon, label, on_press)`) a `56pt` circle `8pt` right of it and `28pt` in
 ///| from the right (without one, the capsule reaches `28pt` from the right). The chosen tab (`selected`) stands on the
 ///| pill, which lifts and flies on `m_tabbar_fly`; a press on another tab gives it to `on_select` (a selection tick
 ///| with it), a press on the chosen one to `on_reselect` (the pill pulsing). `hidden` (`0` to `1`, followed) sinks the
-///| bar `10pt` and fades it out, its presses off from half way: a sheet's scrim coming over it. `material`: what the
-///| capsule and pill are drawn of (`TabBarMaterial`, solid by default). It is laid over `parent` whole and takes no
-///| press but its own.
+///| bar `10pt` and fades it out, its presses off from half way: a sheet's scrim coming over it. It is laid over `parent`
+///| whole and takes no press but its own.
+///|
+///| Drawn of liquid glass (its subtree's material, `mobile_tokens::provide_material`, or `material` for this bar alone):
+///| the capsule and the circle are regular glass sharing one copy of the page under them, the pill a selection lying in
+///| the glass (`liquid_selection`), and as the pill lifts it is a clear lens (`liquid_lens_tab`) over the glass and the
+///| glyphs, one thing with the selection: as it forms (`liquid_lens_formed`, all of it by half its lift) the selection
+///| under it gives way, `liquid_tab_lift_w` by `liquid_tab_lift_h` larger lifted, drawn out along its way and pressed in
+///| across it as fast as it goes (`liquid_lens_stretch`), the bar growing (`liquid_tab_grow`) and turning white
+///| (`liquid_tab_veil`) under it and each glyph it comes over growing in place (`liquid_tab_zoom_at`); a tap shows it
+///| lifted at least `liquid_lens_up_ms`. Landed, it is flat on the selection to the pixel. With motion reduced nothing
+///| lifts: the glass stays, the selection fades across.
 #render_thread
 pub fn TabBar(
   parent : view::View,
@@ -129,7 +135,7 @@ pub fn TabBar(
   action? : (String, String, () -> Unit),
   hidden~ : () -> Double = fn() { 0.0 },
   hidden_way? : motion::NodeWay,
-  material~ : TabBarMaterial = Solid,
+  material? : mobile_tokens::SurfaceMaterial,
 ) -> view::View {
   let n = items.length()
   let count = if n > 0 { n.to_double() } else { 1.0 }
@@ -140,7 +146,70 @@ pub fn TabBar(
       on_select(i)
     }
   }
+  // (where the pill stands and fades, said before the bar it lies in: the bar's glass grows and whitens under it)
+  let slide = chips_slide(signals::untracked(selected))
+  // (how lifted a finger's hold draws the pill, `0 … 1`; how far a flight's take-off has come; a reselect's pulse over
+  // it; a drag's speed, tabs a second, easing off once the finger slows: what the pill's own way does not say of it)
+  let press = motion::NodeWay::new(0.0)
+  let takeoff = motion::NodeWay::new(1.0)
+  let pulse = motion::NodeWay::new(0.0)
+  let jelly = motion::NodeWay::new(0.0)
+  // (the row of tabs, once made: a tab's width, how far the pill goes a tab)
+  let row_of : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let tab_wide = fn() -> Double {
+    match row_of.v {
+      Some(row) => signals::untracked(fn() { row.laid_size().0 }) / count
+      None => 0.0
+    }
+  }
+  // (how lifted and stretched the pill is at the moment `t`: none with motion reduced)
+  let fly_at = fn(t : Double) -> Double { tabbar_flight_lift(slide.at.target() - slide.at.value_at(t), takeoff.value_at(t)) }
+  let lift_at = fn(t : Double) -> Double { tabbar_lift_of(fly_at(t), press.value_at(t), pulse.value_at(t)) }
+  let stretch_at = fn(t : Double) -> Double {
+    let a = slide.at.speed_at(t).abs()
+    let b = jelly.value_at(t).abs()
+    tabbar_stretch_of(if a > b { a } else { b }, takeoff.value_at(t))
+  }
+  // (the same as `v` is drawn)
+  let lift_shown = fn(v : view::View) -> Double {
+    if ui::reduced_motion() {
+      return 0.0
+    }
+    let (pos, _) = slide.at.motion(v)
+    tabbar_lift_of(tabbar_flight_lift(slide.at.target() - pos, takeoff.shown(v)), press.shown(v), pulse.shown(v))
+  }
+  let stretch_shown = fn(v : view::View) -> Double {
+    if ui::reduced_motion() {
+      return 0.0
+    }
+    let (_, speed) = slide.at.motion(v)
+    let a = speed.abs()
+    let b = jelly.shown(v).abs()
+    tabbar_stretch_of(if a > b { a } else { b }, takeoff.shown(v))
+  }
+  // (the lens drawn out along its way as fast as the pill or the finger goes, in points a second; none with motion
+  // reduced)
+  let lens_stretch_shown = fn(v : view::View) -> Double {
+    if ui::reduced_motion() {
+      return 0.0
+    }
+    let (_, speed) = slide.at.motion(v)
+    let a = speed.abs()
+    let b = jelly.shown(v).abs()
+    mobile_tokens::liquid_lens_stretch((if a > b { a } else { b }) * tab_wide()) * tabbar_clamp(takeoff.shown(v), 0.0, 1.0)
+  }
+  // (as lifted as the lens is drawn, `0 … 1`, where the bar is drawn of glass; `0` solid)
+  let lens_up = fn(v : view::View) -> Double { if liquid_drawn(v) { tabbar_clamp(lift_shown(v), 0.0, 1.0) } else { 0.0 } }
+  // (the lens over the selection `pw` by `ph` at rest, drawn on `v`)
+  let lens_drawn = fn(v : view::View, pw : Double, ph : Double) -> view::GroundShape {
+    let (w, h) = tabbar_lens_size(pw, ph, lift_shown(v), lens_stretch_shown(v))
+    tabbar_lens_shape(pw, ph, w, h)
+  }
   parent.box(fn(lane : view::View) -> Unit {
+    match material {
+      Some(m) => mobile_tokens::provide_material(lane, fn() { m })
+      None => ()
+    }
     let _ = lane
     .over(view::Live::Is(true))
     .points(view::Live::Is(false))
@@ -195,20 +264,26 @@ pub fn TabBar(
         }
       }
       let _ = bar.box(fn(cap : view::View) -> Unit {
-        let _ = tabbar_surface(cap, material, SurfaceKind::Floating, radius=SurfaceRadius::R(mobile_tokens::r_capsule(mobile_tokens::tab_h)))
+        // (of glass: regular glass, grown about its middle and turned white under its lifted lens)
+        let _ = surface(
+          cap,
+          SurfaceKind::Floating,
+          radius=SurfaceRadius::R(mobile_tokens::r_capsule(mobile_tokens::tab_h)),
+          liquid=LiquidLook::sheet(lit=fn(v) { mobile_tokens::liquid_tab_veil(mobile_tokens::theme(v).dark) * lens_up(v) }),
+          drawn_by=fn() {
+            let k = mobile_tokens::liquid_tab_grow * lens_up(cap)
+            match cap.laid_size_told() {
+              Some((w, h)) if k > 0.0 => tabbar_lens_shape(w, h, w * (1.0 + k), h * (1.0 + k))
+              _ => view::ground_as_laid
+            }
+          },
+        )
         let _ = gives_way(cap).height(view::Live::Is(Some(mobile_tokens::tab_h))).padding(view::Live::Is((mobile_tokens::tabbar_inset, 0.0, mobile_tokens::tabbar_inset, 0.0)))
         let _ = headless::radio_group(cap, fn() { "Tabs" }, selected, choose, kind=headless::GroupKind::Tab, fn(row : view::View, rg : headless::RadioGroup[Int]) -> Unit {
+          row_of.v = Some(row)
           let _ = row.row(view::Live::Is(true)).fill().lines_up(view::Live::Is(Some(view::Along::Middle)))
-          let slide = chips_slide(signals::untracked(selected))
-          // (how lifted a finger's hold draws the pill, `0 … 1`; how far a flight's take-off has come; a reselect's
-          // pulse over it; a drag's speed, tabs a second, easing off once the finger slows: what the pill's own way does
-          // not say of it)
-          let press = motion::NodeWay::new(0.0)
-          let takeoff = motion::NodeWay::new(1.0)
-          let pulse = motion::NodeWay::new(0.0)
-          let jelly = motion::NodeWay::new(0.0)
-          // (a tab's width: how far the pill goes a tab)
-          let tab_wide = fn() { signals::untracked(fn() { row.laid_size().0 }) / count }
+          // (of glass, what the bar holds grows with it under the lifted lens: the selection, the glyphs, the lens)
+          .scale(view::Live::By(fn() { 1.0 + mobile_tokens::liquid_tab_grow * lens_up(row) }), moves_besides=false)
           // (how far the pill's farthest edge goes a unit of its lift, and of a drag's speed: how near its end each lands)
           let lift_reach = fn() { tab_wide() * (mobile_tokens::tabbar_lift_scale - 1.0) / 2.0 }
           let jelly_reach = fn() { tab_wide() * mobile_tokens::tabbar_stretch_most / mobile_tokens::tabbar_stretch_half_speed }
@@ -220,58 +295,46 @@ pub fn TabBar(
               mobile_tokens::turn_tint(fill, fill, surface_fill(th, SurfaceKind::Pill))
             })
           }
-          // (how lifted and stretched the pill is at the moment `t`: none with motion reduced)
-          let fly_at = fn(t : Double) -> Double { tabbar_flight_lift(slide.at.target() - slide.at.value_at(t), takeoff.value_at(t)) }
-          let lift_at = fn(t : Double) -> Double { tabbar_lift_of(fly_at(t), press.value_at(t), pulse.value_at(t)) }
-          let stretch_at = fn(t : Double) -> Double {
-            let a = slide.at.speed_at(t).abs()
-            let b = jelly.value_at(t).abs()
-            tabbar_stretch_of(if a > b { a } else { b }, takeoff.value_at(t))
-          }
-          // (the same as `v` is drawn)
-          let lift_shown = fn(v : view::View) -> Double {
-            if ui::reduced_motion() {
-              return 0.0
-            }
-            let (pos, _) = slide.at.motion(v)
-            tabbar_lift_of(tabbar_flight_lift(slide.at.target() - pos, takeoff.shown(v)), press.shown(v), pulse.shown(v))
-          }
-          let stretch_shown = fn(v : view::View) -> Double {
-            if ui::reduced_motion() {
-              return 0.0
-            }
-            let (_, speed) = slide.at.motion(v)
-            let a = speed.abs()
-            let b = jelly.shown(v).abs()
-            tabbar_stretch_of(if a > b { a } else { b }, takeoff.shown(v))
-          }
           // (a flight: the pill takes off from as lifted as its flight draws it now, so one from rest lifts on
-          // `m_tabbar_lift_in` and one turned mid-flight goes on lifted)
+          // `m_tabbar_lift_in` and one turned mid-flight goes on lifted. Of glass, a lens a finger lets go of flies on
+          // to its tab still lifted, as lifted as the hand had it (`TabBarLens.drop`): it never dips between the two)
           let fly = fn(to : Double, speed : Option[Double]) -> Unit {
             if !signals::untracked(ui::reduced_motion) {
               let at = row.cause_at()
-              takeoff.put(signals::untracked(fn() { fly_at(at) }))
+              takeoff.put(signals::untracked(fn() {
+                let flown = fly_at(at)
+                let held = if liquid_drawn(row) { press.value_at(at) } else { 0.0 }
+                if held > flown { tabbar_clamp(held, 0.0, 1.0) } else { flown }
+              }))
               mobile_tokens::go_way(takeoff, row, 1.0, mobile_tokens::m_tabbar_lift_in, reach=lift_reach(), tint=0.0)
             }
             slide.go(row, to, speed, tab_wide(), tab_tint(), spec=mobile_tokens::m_tabbar_fly)
           }
           row.reacts(selected, at_start=false, fn(i : Int) { if slide.at.target() != i.to_double() { fly(i.to_double(), None) } })
-          // (held: a finger down on the chosen tab, or dragging the pill; lifted as long as either holds it)
+          // (held: a finger down on the chosen tab, or dragging the pill; lifted as long as either holds it. Of glass, a
+          // lens a tap barely showed lands only once it has been up `liquid_lens_up_ms`)
           let dragging = ui::ref_new(false)
           let held_tab = ui::ref_new(-1)
+          let lifted_at = ui::ref_new(0.0)
           let hold_lift = fn() -> Unit {
             if signals::untracked(ui::reduced_motion) {
               return
             }
             if dragging.v || held_tab.v >= 0 {
+              if press.target() < 1.0 {
+                lifted_at.v = row.cause_at()
+              }
               mobile_tokens::go_way(press, row, 1.0, mobile_tokens::m_tabbar_lift_in, reach=lift_reach(), tint=0.0)
             } else {
-              mobile_tokens::go_way(press, row, 0.0, mobile_tokens::m_tabbar_lift_out, reach=lift_reach(), tint=0.0)
+              let wait = if signals::untracked(fn() { liquid_drawn(row) }) { mobile_tokens::liquid_lens_land_delay(row.cause_at() - lifted_at.v) } else { 0.0 }
+              mobile_tokens::go_way(press, row, 0.0, mobile_tokens::m_tabbar_lift_out.delayed(wait), reach=lift_reach(), tint=0.0)
             }
           }
           // (the pill, under the glyphs: layers over the row moved a tab's width per tab, never laid out again for it,
           // scaled about its middle as it lifts. Two halves drawn as one capsule, set apart as it stretches along its
-          // way; with motion reduced they stand as one, and the pill it left stays where it stood under it, fading out)
+          // way; with motion reduced they stand as one, and the pill it left stays where it stood under it, fading out.
+          // Of glass it is the selection lying in the glass, one capsule drawn as the lens is (the lens's size and
+          // stretch: never a second ring inside the lens), giving way as the lens forms)
           for part in [0, 1, 2] {
             let left = part == 0
             let side = if part == 1 { -0.5 } else if part == 2 { 0.5 } else { 0.0 }
@@ -286,24 +349,47 @@ pub fn TabBar(
                   return (slide.from.v * w / count, 0.0)
                 }
                 let x = slide.at.value_at(t) * w / count
-                if signals::untracked(ui::reduced_motion) {
+                if signals::untracked(ui::reduced_motion) || signals::untracked(fn() { liquid_drawn(layer) }) {
                   (x, 0.0)
                 } else {
                   (x + side * tabbar_pill_spread(w / count, lift_at(t), stretch_at(t)), 0.0)
                 }
               }, also=if left { [] } else { [press, takeoff, pulse, jelly] })
               let _ = layer.box(fn(pill : view::View) -> Unit {
-                let _ = tabbar_surface(pill, material, SurfaceKind::Pill, radius=SurfaceRadius::Concentric(mobile_tokens::r_capsule(mobile_tokens::tab_h), mobile_tokens::tabbar_inset))
+                let _ = surface(
+                  pill,
+                  SurfaceKind::Pill,
+                  radius=SurfaceRadius::Concentric(mobile_tokens::r_capsule(mobile_tokens::tab_h), mobile_tokens::tabbar_inset),
+                  liquid=LiquidLook::Selection,
+                  drawn_by=fn() {
+                    if left || !liquid_drawn(pill) {
+                      return view::ground_as_laid
+                    }
+                    match pill.laid_size_told() {
+                      Some((pw, ph)) => lens_drawn(pill, pw, ph)
+                      None => view::ground_as_laid
+                    }
+                  },
+                )
                 let _ = pill
                 .width_share(view::Live::Is(1.0 / count))
                 .height(view::Live::Is(Some(mobile_tokens::tabbar_pill_h)))
                 .alpha(view::Live::By(fn() {
                   let k = slide.fade.shown(pill)
-                  // (the second half only while it can stand apart: with motion reduced the one pill fades alone)
-                  if left { 1.0 - k } else if part == 2 && ui::reduced_motion() { 0.0 } else { k }
+                  // (the second half only while it can stand apart: with motion reduced, or of glass, the one pill
+                  // alone; of glass it gives way as the lens over it forms)
+                  if left {
+                    1.0 - k
+                  } else if part == 2 && (ui::reduced_motion() || liquid_drawn(pill)) {
+                    0.0
+                  } else if liquid_drawn(pill) {
+                    k * (1.0 - mobile_tokens::liquid_lens_formed(lift_shown(pill)))
+                  } else {
+                    k
+                  }
                 }))
                 if !left {
-                  let _ = pill.scale(view::Live::By(fn() { tabbar_pill_scale(lift_shown(pill), stretch_shown(pill)) }), moves_besides=false)
+                  let _ = pill.scale(view::Live::By(fn() { if liquid_drawn(pill) { 1.0 } else { tabbar_pill_scale(lift_shown(pill), stretch_shown(pill)) } }), moves_besides=false)
                 }
               })
             })
@@ -385,7 +471,8 @@ pub fn TabBar(
               let lit = fn() { slide.lit(t, idx) }
               let _ = t.box(fn(g : view::View) -> Unit {
                 // (a glyph pops as a finger presses its tab (on the down) and as the lifted pill comes over it, back to
-                // rest as the pill settles; never with motion reduced)
+                // rest as the pill settles; of glass, it grows in place as the lifted lens comes over it; never with
+                // motion reduced)
                 let target = pressable_target(t)
                 pressable_follow(target)
                 // (a finger down on the chosen tab lifts the pill from the first frame, before it could drag it)
@@ -406,16 +493,28 @@ pub fn TabBar(
                   if ui::reduced_motion() {
                     return 1.0
                   }
-                  let over = slide.lit(g, idx) * tabbar_clamp(lift_shown(g), 0.0, 1.0)
                   let k = pressed.shown(g)
+                  let pop = 1.0 + (mobile_tokens::tabbar_tab_pop - 1.0) * k
+                  if liquid_drawn(g) {
+                    // (how far this glyph's middle is from the lens's, and how wide the lens is drawn)
+                    let w = tab_wide()
+                    let (lw, _) = tabbar_lens_size(w, mobile_tokens::tabbar_pill_h, lift_shown(g), lens_stretch_shown(g))
+                    let zoom = mobile_tokens::liquid_tab_zoom_at((idx.to_double() - slide.at.shown(g)) * w, lw, lens_up(g))
+                    return if zoom > pop { zoom } else { pop }
+                  }
+                  let over = slide.lit(g, idx) * tabbar_clamp(lift_shown(g), 0.0, 1.0)
                   1.0 + (mobile_tokens::tabbar_tab_pop - 1.0) * (if k > over { k } else { over })
                 }), moves_besides=false)
                 let _ = Glyph(g, name=item.icon, size=mobile_tokens::tabbar_glyph, weight=.Medium, filled=fn() { selected() == idx }, ink_by=fn() {
                   mobile_tokens::theme(g).ink
                 })
-                // (ringed in what is under it: the capsule, the pill as it comes under the tab)
+                // (ringed in what is under it: the capsule, the pill as it comes under the tab; of glass no ring, what is
+                // under it the glass, of no one colour)
                 badge_corner(g, kind=item.badge, box=mobile_tokens::tabbar_glyph, words=false, ring_by=fn() {
                   let th = mobile_tokens::theme(g)
+                  if liquid_drawn(g) {
+                    return mobile_tokens::with_alpha(th.floating, 0.0)
+                  }
                   mobile_tokens::lerp_color(surface_fill(th, SurfaceKind::Floating), surface_fill(th, SurfaceKind::Pill), lit())
                 })
               })
@@ -435,6 +534,30 @@ pub fn TabBar(
               }
             })
           }
+          // (of glass, the lifted lens over the selection, the bar's glass and the glyphs, one with the selection: moved
+          // as the pill is, drawn as large and as stretched as the selection under it, a clear lens as it forms)
+          row.show(fn() { liquid_drawn(row) }, fn(layer : view::View) -> Unit {
+            let _ = layer
+            .over(view::Live::Is(true))
+            .points(view::Live::Is(false))
+            .row(view::Live::Is(true))
+            .lines_up(view::Live::Is(Some(view::Along::Middle)))
+            let _ = mobile_tokens::moved_by_way(layer, slide.at, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
+              (slide.at.value_at(t) * w / count, 0.0)
+            }, also=[press, takeoff, pulse, jelly])
+            let _ = layer.box(fn(lens : view::View) -> Unit {
+              let _ = lens
+              .width_share(view::Live::Is(1.0 / count))
+              .height(view::Live::Is(Some(mobile_tokens::tabbar_pill_h)))
+              .points(view::Live::Is(false))
+              liquid_lens_over(lens, mobile_tokens::liquid_lens_tab, formed=fn(v) { mobile_tokens::liquid_lens_formed(lift_shown(v)) }, drawn=fn() {
+                match lens.laid_size_told() {
+                  Some((pw, ph)) => lens_drawn(lens, pw, ph)
+                  None => view::ground_as_laid
+                }
+              })
+            })
+          }, at_once=true)
         })
       })
       match action {

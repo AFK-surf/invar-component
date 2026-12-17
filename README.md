@@ -2,7 +2,7 @@
 
 Native-feeling mobile components for [Invar](https://github.com/AFK-surf/invar), for iOS and Android.
 
-One visual language on both platforms: solid floating surfaces, Inter at HIG text styles, critically damped springs, 1:1 gestures, no glass, no web idioms. Platform only changes hit size (44pt / 48dp), back behaviour and haptics.
+One visual language on both platforms: solid floating surfaces (or, switched to by a subtree, iOS 27's liquid glass for the chrome that floats over what scrolls under it), Inter at HIG text styles, critically damped springs, 1:1 gestures, no web idioms. Platform only changes hit size (44pt / 48dp), back behaviour and haptics.
 
 ## Packages
 
@@ -77,7 +77,8 @@ In order, each step failing the run:
    names. Raise the pin in all of them together.
 5. `pionc test`: every test passes, none skipped. Each compiler step also holds the root `pion.toml` to one pinned
    Invar revision.
-6. No glass: no `Glass::liquid`, `.glass(`, `import "lg"` or `import "glass"` under `packages/`.
+6. Glass in one place: `Glass::` and `.glass(` only in `packages/mobile_ui/src/a_liquid_glass.pion` (the liquid glass
+   material's one atom), and no `import "lg"` or `import "glass"` under `packages/`.
 7. `scripts/check_hygiene.py`: no private paths, machine names, personal e-mail addresses or tokens in tracked files
    or commit messages, and the icon pack staged and committed is the open one.
 8. `scripts/check_layers.py`: only atoms paint. Atoms (`a_*.pion`, `base.pion`, `text.pion`) may call `view`'s styling
@@ -108,7 +109,10 @@ MOBILE_SHOTS_OUT=shots_out MOBILE_SHOTS_ONLY=sheet ./mobile_shots-*   # leave MO
 - screen layout: `screen`, `screen_layer`, `foot_bar`, `scroll_column`, `spacer`, `page_inset`, `sheet_groups`;
 - organisms: `button`, `icon_button`, `navbar`, `tabbar`, `chips`, `list`, `menu`, `sheet`, `date_sheet`, `composer`,
   `search`, `amount_field`, `toggle`, `toast`, `empty`, `action_strip`, `agenda_row`, `time_span`;
-- the example pages and perf probes: `pages`, `travel`, `prints`, `trend_perf`, `bars_perf`.
+- the example pages and perf probes: `pages`, `travel`, `prints`, `trend_perf`, `bars_perf`;
+- the liquid glass material beside the solid one (`liquid_glass`: `liquid_glass-<scene>-<solid|glass>-<light|dark>`,
+  over a page of colour bands and stripes: the bars at rest, the tab lens held and dragged, a sheet's head, a slider's
+  and a switch's knob held, a popover).
 
 Rendering needs the Metal host (macOS).
 

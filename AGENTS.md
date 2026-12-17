@@ -5,7 +5,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 ## Before a commit
 
 - `bash scripts/gates.sh` passes: format, check (native + `wasm32`, the tool packages too), one Invar revision in every
-  manifest and lock, every test, no glass, hygiene, layers (README, "Gates").
+  manifest and lock, every test, glass in one place, hygiene, layers (README, "Gates").
 - A visible change comes with its 3x pictures from `packages/mobile_shots`, before and after, same size and data.
 - One component per file in `packages/mobile_ui/src/`, its tests beside it in `<file>_test.pion`, its pictures in `packages/mobile_shots/src/shots_<name>.pion`.
 
@@ -19,8 +19,15 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   the compact 32. What only a mark draws inside itself is named one by one in `MARK_TOKENS`. A flat fill (a well, a
   pill) never takes its holder's colour (`surface_fill_on` steps it up `fill_ladder`).
 - One look on both platforms. `MobilePlatform` only changes hit size (44pt / 48dp), back behaviour and haptics.
-- Solid floating surfaces with solid shadows. No glass, no blur pass, no `lg` / `glass` packages. The one blur: a single
-  figure's motion blur while it turns in or out (`AmountDisplay`), none from `amount_blur_done` of its way, never at rest.
+- Solid floating surfaces with solid shadows, by default. Liquid glass is a material a subtree switches its chrome to
+  (`mobile_tokens::provide_material`, `SurfaceMaterial::LiquidGlass`, `Solid` unless said): only the chrome that floats
+  over what scrolls under it says how it is glass (`surface`'s `liquid`: the tab bar, a page's round buttons and their
+  capsules, a sheet's head, a menu, a popover, and the knob a finger lifts into a lens), drawn by the one atom
+  `a_liquid_glass.pion` (the only file that touches `paint`'s glass or `View::glass`), every number of it in
+  `mobile_tokens/src/liquid_glass.pion`. `Solid` draws no glass at all, and glass the system draws solid (less
+  transparency, a device slowed by its heat) is drawn as `Solid`. No blur pass, no `lg` / `glass` packages. The one
+  blur: a single figure's motion blur while it turns in or out (`AmountDisplay`), none from `amount_blur_done` of its
+  way, never at rest.
 - No web idioms (CATALOG.md, "Never"): no select dropdowns, no in-place disclosure instead of a push, no bordered inputs or boxes in boxes, no hover or tooltips, no nested vertical scrolling, no checkbox instead of a confirmation, no hit target under 44pt / 48dp, no `·`-joined metadata, no full-width bars, rules or color strips.
 - Text: HIG text styles only, weights 400 / 500 / 600 / 700, nothing under 12pt.
 - Corners are concentric: inner radius = outer radius - inset.

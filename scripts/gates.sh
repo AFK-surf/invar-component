@@ -66,9 +66,14 @@ gate check --target wasm32 --json packages/mobile_films
 # The tool packages lock Invar themselves: every manifest and lock at the root pion.toml's rev.
 python3 scripts/check_invar_rev.py
 gate test --json
-# No glass anywhere in the library.
-if grep -rn --include='*.pion' -E 'Glass::liquid|\.glass\(|import "lg"|import "glass"' packages/; then
-  echo "glass or lg found in the library" >&2
+# Glass is drawn in one place, the liquid glass atom (`mobile_ui/src/a_liquid_glass.pion`), behind the material
+# switch; nothing imports Invar's `lg` or `glass` packages.
+if grep -rn --include='*.pion' -E 'import "lg"|import "glass"' packages/; then
+  echo "lg or glass package imported by the library" >&2
+  exit 1
+fi
+if grep -rn --include='*.pion' -E 'Glass::|\.glass\(' packages/ | grep -v '^packages/mobile_ui/src/a_liquid_glass\.pion:'; then
+  echo "glass drawn outside packages/mobile_ui/src/a_liquid_glass.pion" >&2
   exit 1
 fi
 python3 scripts/check_hygiene.py "$@"
