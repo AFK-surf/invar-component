@@ -10,6 +10,7 @@ One visual language on both platforms: solid floating surfaces, Inter at HIG tex
 |---|---|
 | `packages/mobile_tokens` | Theme (light / dark), text styles, radii, shadows, spacing, `group_x`, hit sizes, safe area and `foot_of`, springs and tweens, haptics, `moved_by_way` / `go_way`, and each component's own sizes |
 | `packages/mobile_ui` | The 149 components, in layers: atoms (`a_*.pion`, `text.pion`) the only ones that paint, molecules (`m_*.pion`), screen layout, and organisms. [CATALOG.md](CATALOG.md) lists every one by Apple HIG category with its measures and motion |
+| `packages/mobile_icon_pack` | The icon pack `mobile_ui` looks a glyph up in first: open (draws nothing) as committed; Central Icons in AFK's own builds (below) |
 | `packages/mobile_audit` | Test assertions: `assert_mobile_native`, `assert_idle_quiet`, `assert_host_driven_motion`, `assert_lands_near`; budgets `assert_node_budget`, `assert_inst_budget`, `assert_motion_composited`, `motion_dirty` |
 | `packages/mobile_pages` | Complete example screens built only from public components, with their tests: `ShowcaseApp` (five tabs of a real product reaching every component, `scripts/check_showcase.py` holding it to all of them), `AssistantHome`, `IssuesApp` (tabs, a pushed issue, a customize sheet), `IssueDetail`, `SettingsPage`, `AgendaPage`, `PrintOrders` / `PrintOrder`, `TravelPage` |
 | `packages/mobile_shots` | Off-screen 3x pictures of every component and page (native renderer; not a workspace member) |
@@ -30,6 +31,21 @@ mobile_ui = { git = "https://github.com/AFK-surf/invar-mobile.git", rev = "<sha>
 ```
 
 Every component follows the Pion-JSX protocol: first argument `parent : view::View`, returns `view::View`, content through `children~`.
+
+## Icons
+
+Glyphs are Invar's MIT icons and the library's own (`mobile_ui::glyph_shapes`), each with its filled counterpart where a
+chosen tab or toggle draws one. AFK's own builds can draw Central Icons (Iconists) instead, outlined and filled in pairs:
+
+```sh
+INVAR_MOBILE_ICONS=central bash scripts/deps_icons.sh   # Central Icons into packages/mobile_icon_pack
+bash scripts/deps_icons.sh                              # back to the open pack, as committed
+```
+
+Central Icons are licensed to AFK's products and must not be handed on, so they are never committed: the central mode
+fetches the pinned npm packages into `deps/` (gitignored), generates (and formats with `$PIONC`) only the names in `scripts/icon_map.txt` over
+`packages/mobile_icon_pack/src/pack.pion` and marks that file skip-worktree; `scripts/check_hygiene.py` fails an index
+or commit whose pack is not the open one. `mobile_ui::glyph_pack()` says which pack is drawing.
 
 ## Toolchain
 
@@ -63,7 +79,7 @@ In order, each step failing the run:
    Invar revision.
 6. No glass: no `Glass::liquid`, `.glass(`, `import "lg"` or `import "glass"` under `packages/`.
 7. `scripts/check_hygiene.py`: no private paths, machine names, personal e-mail addresses or tokens in tracked files
-   or commit messages.
+   or commit messages, and the icon pack staged and committed is the open one.
 8. `scripts/check_layers.py`: only atoms paint. Atoms (`a_*.pion`, `base.pion`, `text.pion`) may call `view`'s styling
    API; molecules and organisms only lay out and move; pages use public components only (no styling or layout calls);
    no raw colour literal outside tokens and atoms. What a file still breaks is counted in `scripts/layers_known.txt`

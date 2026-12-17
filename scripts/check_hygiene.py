@@ -32,6 +32,9 @@ def private_reference(line):
     return any(token.lower() in line.lower() for token in os.getenv("HYGIENE_PRIVATE_TERMS", "").split())
 
 
+ICON_PACK = "packages/mobile_icon_pack/src/pack.pion"
+
+
 def git(*args):
     return subprocess.check_output(["git", *args])
 
@@ -53,13 +56,22 @@ def main():
                 if private_reference(line):
                     print(f"{path}:{i}: private reference")
                     failed = True
+    commits = []
     if subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD"], stdout=subprocess.DEVNULL).returncode == 0:
         revision = f"{args.commits}..HEAD" if args.commits else "HEAD"
-        for sha in git("rev-list", revision).decode().splitlines():
+        commits = git("rev-list", revision).decode().splitlines()
+        for sha in commits:
             message = git("show", "-s", "--format=%B", sha).decode()
             if private_reference(message) or trailer.search(message):
                 print(f"{sha}: private reference or disallowed trailer")
                 failed = True
+    # (the icon pack as staged and in every commit looked over is the open one: Central Icons are licensed, never
+    # handed on)
+    for where in [""] + commits:
+        blob = subprocess.run(["git", "show", f"{where}:{ICON_PACK}"], capture_output=True)
+        if blob.returncode == 0 and (b'"open"' not in blob.stdout or b"Iconists" in blob.stdout):
+            print(f"{ICON_PACK} ({where or 'index'}): not the open icon pack; INVAR_MOBILE_ICONS=open bash scripts/deps_icons.sh")
+            failed = True
     if not failed:
         print("Repository hygiene passed.")
     return int(failed)

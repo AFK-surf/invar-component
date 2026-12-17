@@ -70,4 +70,5 @@ Each component test covers, where it applies: sizes from CATALOG.md read from `t
 
 ## Publishing hygiene
 
-No private paths, machine names, personal e-mail addresses or tokens in files or commit messages (`scripts/check_hygiene.py`). Example data uses invented names and `example.com`. Commits carry no generated-by or co-author trailers.
+No private paths, machine names, personal e-mail addresses or tokens in files or commit messages (`scripts/check_hygiene.py`). Example data uses invented names and `example.com`. Commits carry no generated-by or co-author trailers. Never commit Central Icons (Iconists, licensed) path data: they reach
+`packages/mobile_icon_pack` only through `INVAR_MOBILE_ICONS=central bash scripts/deps_icons.sh` (README, "Icons").
