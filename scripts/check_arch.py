@@ -471,6 +471,163 @@ def check_step_fade_gaps(root):
     return faults
 
 
+# Curves and presses every component draws the one way (`a_curve.pion`, AGENTS.md "Design rules"): an arc or a ring
+# stroked is `paint::arc_line` (drawn round by the renderer, never cut into pieces), a round corner a node's `radius` or a
+# `paint::rect`'s corners; what must be points (a glyph's outline, a filled ring piece) is cut for the pixels it is drawn
+# at (`tol=paint::curve_tol(v.pixel_scale())`, or `curve_tol_once` for an outline built once), never a fixed count of
+# pieces nor a tolerance written as a number; a press shown is `press_shown()`.
+CURVE_HELPER_FILE = "a_curve.pion"
+# What may cut a curve into a fixed count of pieces, and why: the eye morph lays its outlines point to point on one
+# another (`icon_morph_front_page`'s 59 on `icon_morph_tick`'s), so their counts are its own, each dense enough that a
+# piece strays under `paint::curve_px` of a pixel at 4x (corners 2.1 round in 6 pieces: 0.018 of a grid unit).
+FIXED_STEP_ALLOW = {"a_icon_morph.pion"}
+POLYLINE_ARC_RE = re.compile(r"\bpaint::line\s*\(")
+ARC_CALL_RE = re.compile(r"\bpaint::arc\s*\(")
+TOL_CALL_RE = re.compile(r"\b(?:ring_piece|polar_arc|paint::circle|paint::arc)\s*\(")
+TOL_LITERAL_RE = re.compile(r"\btol\s*[=~:]\s*(?:Double\s*=\s*)?-?[0-9]")
+TOL_OK_RE = re.compile(r"\btol\s*[=~]?\s*[,)]|tol\s*=\s*[^,)]*\b(?:curve_tol|curve_tol_once)\b|\btol~")
+PEN_RE = re.compile(r"\bPen::new\s*\(")
+FOR_RE = re.compile(r"\bfor\b[^{\n]*\{")
+TRIG_RE = re.compile(r"\.(?:cos|sin)\s*\(\s*\)|\bdmath::(?:cos|sin)\s*\(")
+BEZIER_RE = re.compile(r"\bu\s*\*\s*u\s*\*|\(1\.0\s*-\s*t\)\s*\*\s*\(1\.0\s*-\s*t\)")
+OPTICAL_INK_RE = re.compile(r"\bwords_optical_ink\s*\(")
+PRESSED_RE = re.compile(r"\.pressed\s*\(\s*\)")
+HOVERED_RE = re.compile(r"\.hovered\s*\(\s*\)")
+HELD_RE = re.compile(r"\bwindow_held\s*\(\s*\)")
+VISUAL_CALLS = ("way_on", "Live::By", "view::Live::By")
+CALL_NAME_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)\s*$")
+
+
+def _balanced_call(text, open_paren_idx):
+    depth = 0
+    for i in range(open_paren_idx, len(text)):
+        ch = text[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return text[open_paren_idx : i + 1]
+    return text[open_paren_idx:]
+
+
+def _balanced_block(text, open_brace_idx):
+    depth = 0
+    for i in range(open_brace_idx, len(text)):
+        ch = text[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[open_brace_idx : i + 1]
+    return text[open_brace_idx:]
+
+
+def _enclosing_calls(text, idx):
+    """The calls still open at `idx`, innermost first, each `(name, open_paren_index)`."""
+    out = []
+    depth = 0
+    for i in range(idx - 1, -1, -1):
+        ch = text[i]
+        if ch == ")":
+            depth += 1
+        elif ch == "(":
+            if depth == 0:
+                m = CALL_NAME_RE.search(text[max(0, i - 80) : i])
+                out.append((m.group(1) if m else "", i))
+            else:
+                depth -= 1
+    return out
+
+
+def _visual_call(text, idx):
+    """The outermost visual call (`way_on(`, `Live::By(`) `idx` stands in, as its text, or None."""
+    found = None
+    for name, at in _enclosing_calls(text, idx):
+        if name.split("::")[-1] == "way_on" or name.endswith("Live::By"):
+            found = _balanced_call(text, at)
+    return found
+
+
+def check_smooth_arcs_and_press(root):
+    faults = []
+    for name, rel, path in cl.sources("packages/mobile_ui/src", root=root):
+        with open(path, encoding="utf-8") as f:
+            stripped = cl.strip_pion_source(f.read())
+
+        def at(i):
+            return stripped[:i].count("\n") + 1
+
+        # (an arc stroked as a line of points: it shows its pieces; `paint::arc_line` is drawn round)
+        for m in POLYLINE_ARC_RE.finditer(stripped):
+            if ARC_CALL_RE.search(_balanced_call(stripped, m.end() - 1)):
+                faults.append(
+                    f"[POLYLINE_ARC] {rel}:{at(m.start())}: an arc stroked through its points (`paint::line(paint::arc(...))`) shows its pieces; draw it with `paint::arc_line(...)`, which the renderer draws round"
+                )
+        # (a curve cut into pieces at a tolerance not of the pixels it is drawn at)
+        for m in TOL_CALL_RE.finditer(stripped):
+            call = _balanced_call(stripped, m.end() - 1)
+            if name == CURVE_HELPER_FILE and "tol~" in call:
+                continue
+            if "curve_tol" not in call and not re.search(r"\btol~", call):
+                faults.append(
+                    f"[COARSE_CURVE_TOL] {rel}:{at(m.start())}: `{m.group(0).rstrip('( ')}(` is cut into pieces by a default tolerance; pass `tol=paint::curve_tol(v.pixel_scale())` (or `curve_tol_once(s)` for an outline built once)"
+                )
+        for m in TOL_LITERAL_RE.finditer(stripped):
+            faults.append(
+                f"[COARSE_CURVE_TOL] {rel}:{at(m.start())}: a curve's tolerance written as a number; take it from `paint::curve_tol(v.pixel_scale())` or `curve_tol_once`"
+            )
+        # (a pen flattens its arcs and curves at a fixed 0.25–0.30pt, whatever the screen)
+        for m in PEN_RE.finditer(stripped):
+            faults.append(
+                f"[PEN_FIXED_TOL] {rel}:{at(m.start())}: `paint::Pen` cuts its curves at a fixed 0.25pt whatever the screen; draw round corners as `paint::rect(..., corners=...)` / a node's `radius`, arcs as `paint::arc_line`, outlines with `a_curve.pion`"
+                )
+        # (a circle, an arc or a bend walked in a fixed count of pieces)
+        if name != CURVE_HELPER_FILE and name not in FIXED_STEP_ALLOW:
+            seen = set()
+            for m in FOR_RE.finditer(stripped):
+                body = _balanced_block(stripped, m.end() - 1)
+                if TRIG_RE.search(body) or BEZIER_RE.search(body):
+                    line = at(m.start())
+                    if line in seen:
+                        continue
+                    seen.add(line)
+                    faults.append(
+                        f"[FIXED_STEP_CURVE] {rel}:{line}: a curve walked in a fixed count of pieces (`cos`/`sin` or a Bézier in a loop) shows its corners on a larger glyph or a denser screen; use `paint::arc_line`, `paint::circle` / `paint::arc` with `tol=`, or `curve_arc_into` / `curve_quad_into` (`a_curve.pion`)"
+                    )
+        # (the optical ink trim leans a pixel on a glyph's antialiased edge: `words_trim(true)` trims to cap and baseline)
+        for m in OPTICAL_INK_RE.finditer(stripped):
+            faults.append(
+                f"[NO_OPTICAL_INK] {rel}:{at(m.start())}: `words_optical_ink(` trims to a glyph's antialiased ink (a pixel off); use `words_trim(view::Live::Is(true))`"
+            )
+        # (what a press shows: `press_shown()`, held a beat after a quick tap and not shown while a finger scrolls)
+        for m in PRESSED_RE.finditer(stripped):
+            if _visual_call(stripped, m.start()) is not None:
+                faults.append(
+                    f"[VISUAL_PRESSED] {rel}:{at(m.start())}: a press shown reads `.press_shown()` (not `.pressed()`), so a quick tap still shows and a scroll's finger shows none"
+                )
+        for m in HOVERED_RE.finditer(stripped):
+            call = _visual_call(stripped, m.start())
+            if call is not None and not re.search(r"\.(?:press_shown|pressed|focused)\s*\(", call):
+                faults.append(
+                    f"[HOVER_WITHOUT_PRESS] {rel}:{at(m.start())}: a look only a pointer's hover reaches; show it under a finger too (`press_shown()`, or `focused()` for a keyboard)"
+                )
+        for m in HELD_RE.finditer(stripped):
+            call = _visual_call(stripped, m.start())
+            if call is not None and re.search(r"\.press_shown\s*\(", call):
+                faults.append(
+                    f"[HELD_GATES_PRESS_SHOWN] {rel}:{at(m.start())}: `window_held()` gating `press_shown()` swallows a quick tap's pulse once the finger is up; read `press_shown()` alone"
+                )
+    for pkg in ("packages/mobile_pages/src",):
+        for name, rel, path in cl.sources(pkg, root=root):
+            with open(path, encoding="utf-8") as f:
+                stripped = cl.strip_pion_source(f.read())
+            for m in OPTICAL_INK_RE.finditer(stripped):
+                faults.append(f"[NO_OPTICAL_INK] {rel}:{stripped[: m.start()].count(chr(10)) + 1}: use `words_trim(view::Live::Is(true))`")
+    return faults
+
+
 def check_arch(root=cl.ROOT):
     faults = []
     faults.extend(check_package_deps(root))
@@ -483,6 +640,7 @@ def check_arch(root=cl.ROOT):
     faults.extend(check_round_tiers(root))
     faults.extend(check_weight_literals(root))
     faults.extend(check_step_fade_gaps(root))
+    faults.extend(check_smooth_arcs_and_press(root))
     for f in faults:
         print("check_arch: " + f)
     if faults:

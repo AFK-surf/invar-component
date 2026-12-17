@@ -31,6 +31,42 @@ fn align_round(d : view::Drawn) -> Double {
 ///| How far a control's content may stand off its middle: one point.
 let align_mid_slack : Double = 1.0
 
+///| How far a glyph's ink and the words at a capsule's other end may stand in unlike: the words' box keeps a hair of
+///| side bearing round their ink, a glyph's ink its antialiased edge.
+let align_ink_slack : Double = 1.5
+
+///| How much clear room `d`'s box keeps before and after the ink of the shapes it draws across (its outlines, each
+///| stroke's half width past them).
+fn align_shapes_clear(d : view::Drawn) -> (Double, Double) {
+  let mut lo = 1.0e9
+  let mut hi = -1.0e9
+  for sh in d.shapes {
+    let half = if sh.stroke != 0L { sh.width / 2.0 } else { 0.0 }
+    for o in sh.outlines {
+      let (pts, _) = o
+      let mut i = 0
+      while i + 1 < pts.length() {
+        if pts[i] - half < lo {
+          lo = pts[i] - half
+        }
+        if pts[i] + half > hi {
+          hi = pts[i] + half
+        }
+        i = i + 2
+      }
+    }
+  }
+  if hi < lo {
+    return (0.0, 0.0)
+  }
+  (if lo > 0.0 { lo } else { 0.0 }, if d.w - hi > 0.0 { d.w - hi } else { 0.0 })
+}
+
+///| Whether `d` is a glyph drawn by its outlines (shapes), not words, a dot, a line or an image.
+fn align_drawn_glyph(d : view::Drawn) -> Bool {
+  d.words.length() == 0 && d.image is None && d.shapes.length() > 0
+}
+
 ///| A ground's own alpha as it is seen (its ink's alpha by the node's).
 fn align_ground_alpha(d : view::Drawn) -> Double {
   (d.ground & 0xFFL).to_int().to_double() / 255.0 * d.alpha
@@ -288,10 +324,17 @@ fn middle_faults(tree : view::Tree, drawn : Array[view::Drawn], grounds : Array[
   if capsules.length() == 0 {
     return out
   }
-  let contents : Array[view::Drawn] = []
+  let owner_id = fn(d : view::Drawn) -> Option[view::NodeId] {
+    match owner(d) {
+      Some(g) => Some(g.id)
+      None => None
+    }
+  }
+  // (what is content, with the ground it belongs to)
+  let contents : Array[(view::Drawn, Option[view::NodeId])] = []
   for d in drawn {
     if align_is_content(d) && seen_alpha(d) > 0.01 {
-      contents.push(d)
+      contents.push((d, owner_id(d)))
     }
   }
   for d in drawn {
@@ -299,10 +342,18 @@ fn middle_faults(tree : view::Tree, drawn : Array[view::Drawn], grounds : Array[
     if !(align_is_content(d) || small_mark) || seen_alpha(d) <= 0.01 {
       continue
     }
-    // (a mark lying over another's corner, a badge on a glyph, belongs to that glyph, not to the control's middle)
+    let mine = owner(d)
+    let mine_id = match mine {
+      Some(g) => Some(g.id)
+      None => None
+    }
+    // (a mark lying over another's corner, a badge on a glyph, belongs to that glyph, not to the control's middle: the
+    // glyph is the same control's, so what another control draws over it (words of a bar's end standing over a chip
+    // the row scrolls under them) never takes a mark out of its own control)
     let mut over = false
-    for o in contents {
-      if o.id != d.id && !(d.words.length() > 0) && o.x < d.x + d.w && o.x + o.w > d.x && o.y < d.y + d.h && o.y + o.h > d.y && !(o.x <= d.x && o.y <= d.y && o.x + o.w >= d.x + d.w && o.y + o.h >= d.y + d.h) {
+    for c in contents {
+      let (o, o_owner) = c
+      if o.id != d.id && o_owner == mine_id && !(d.words.length() > 0) && o.x < d.x + d.w && o.x + o.w > d.x && o.y < d.y + d.h && o.y + o.h > d.y && !(o.x <= d.x && o.y <= d.y && o.x + o.w >= d.x + d.w && o.y + o.h >= d.y + d.h) {
         over = true
         break
       }
@@ -310,7 +361,7 @@ fn middle_faults(tree : view::Tree, drawn : Array[view::Drawn], grounds : Array[
     if over {
       continue
     }
-    match owner(d) {
+    match mine {
       Some(o) => marks.push((d, o.id))
       None => ()
     }
@@ -328,6 +379,13 @@ fn middle_faults(tree : view::Tree, drawn : Array[view::Drawn], grounds : Array[
     // ink, so a capsule ending in one (a ×, a ⌃⌄) stands it nearer its end on purpose)
     let mut first_glyph = false
     let mut last_glyph = false
+    // (and whether that glyph is drawn by its outline (shapes, lines, a picture), its box keeping clear room round its
+    // ink, not a dot or an image as large as its box)
+    let mut first_drawn = false
+    let mut last_drawn = false
+    // (how far in its box the ink of the glyph at either end starts and stops)
+    let mut first_clear = 0.0
+    let mut last_clear = 0.0
     for m in marks {
       let d = m.0
       if m.1 != g.id {
@@ -350,6 +408,8 @@ fn middle_faults(tree : view::Tree, drawn : Array[view::Drawn], grounds : Array[
       if d.x < x0 {
         x0 = d.x
         first_glyph = d.words.length() == 0
+        first_drawn = first_glyph && align_drawn_glyph(d)
+        first_clear = if first_drawn { align_shapes_clear(d).0 } else { 0.0 }
       }
       if d.y < y0 {
         y0 = d.y
@@ -357,6 +417,8 @@ fn middle_faults(tree : view::Tree, drawn : Array[view::Drawn], grounds : Array[
       if d.x + d.w > x1 {
         x1 = d.x + d.w
         last_glyph = d.words.length() == 0
+        last_drawn = last_glyph && align_drawn_glyph(d)
+        last_clear = if last_drawn { align_shapes_clear(d).1 } else { 0.0 }
       }
       if d.y + d.h > y1 {
         y1 = d.y + d.h
@@ -375,8 +437,19 @@ fn middle_faults(tree : view::Tree, drawn : Array[view::Drawn], grounds : Array[
     if words && g.w <= sw * 0.5 {
       let l = x0 - g.x
       let r = g.x + g.w - x1
+      // (a glyph drawn by its outline ending it on one side, words on the other: what the eye weighs is the glyph's ink,
+      // not its box, so its ink stands as far in as the words do on theirs (`mobile_tokens::capsule_sides` takes the
+      // clear room its box keeps back from that side); a dot or an image ending it may stand up to `sp_4`
+      // nearer; glyphs on both sides or on neither: even)
       let glyph_end = (r < l && last_glyph) || (l < r && first_glyph)
-      if (l - r).abs() > align_mid_slack * 2.0 && !(glyph_end && (l - r).abs() <= mobile_tokens::sp_4 + align_slack) {
+      if first_glyph != last_glyph && (if first_glyph { first_drawn } else { last_drawn }) {
+        let (gl, gr) = if first_glyph { (l + first_clear, r) } else { (l, r + last_clear) }
+        if (gl - gr).abs() > align_ink_slack {
+          out.push(
+            "middle: what \{tree.drawn_name(g.id)}, a capsule at (\{align_tenth(g.x)}, \{align_tenth(g.y)}) \{align_tenth(g.w)}×\{align_tenth(g.h)} ending in a glyph at its \{if first_glyph { "start" } else { "end" }}, shows its ink stands \{align_tenth(gl)} from its start and \{align_tenth(gr)} from its end: the glyph's side wants its box's clear room taken back (`mobile_tokens::capsule_sides`, `glyph_clear`)",
+          )
+        }
+      } else if (l - r).abs() > align_mid_slack * 2.0 && !(glyph_end && (l - r).abs() <= mobile_tokens::sp_4 + align_slack) {
         out.push(
           "middle: what \{tree.drawn_name(g.id)}, a capsule at (\{align_tenth(g.x)}, \{align_tenth(g.y)}) \{align_tenth(g.w)}×\{align_tenth(g.h)}, shows stands \{align_tenth(l)} from its start and \{align_tenth(r)} from its end",
         )

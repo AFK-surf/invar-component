@@ -679,6 +679,80 @@ def test_gates_arguments():
             assert r.returncode == 2 and not calls, f"{args}: rc={r.returncode} compiler ran {calls}"
 
 
+def test_smooth_arcs_and_press_gate():
+    ui = "packages/mobile_ui/src/"
+    bad_cases = [
+        ("POLYLINE_ARC", "pub fn A() -> Unit { let _ = paint::line(paint::arc(1.0, 1.0, 5.0, from=0.0, sweep=3.0, tol=paint::curve_tol(2.0)), width=1.0, color=0L) }\n"),
+        ("COARSE_CURVE_TOL", "pub fn A() -> Unit { let _ = paint::arc(1.0, 1.0, 5.0, from=0.0, sweep=3.0) }\n"),
+        ("COARSE_CURVE_TOL", "pub fn A() -> Unit { let _ = headless_core::ring_piece(f, 1.0, 2.0, 0.0, 3.0) }\n"),
+        ("COARSE_CURVE_TOL", "pub fn A() -> Unit { let _ = headless_core::ring_piece(f, 1.0, 2.0, 0.0, 3.0, tol=0.25) }\n"),
+        ("COARSE_CURVE_TOL", "pub fn A() -> Unit { let _ = headless_core::ring_piece(f, r(), 2.0, 0.0, 3.0, tol=0.25) }\n"),
+        ("COARSE_CURVE_TOL", "pub fn A() -> Unit { let _ = paint::circle(1.0, 1.0, 5.0, tol=0.02) }\n"),
+        ("COARSE_CURVE_TOL", "pub fn A() -> Unit { let _ = headless_core::polar_arc(f, 1.0, 0.0, 3.0, 0.1, out) }\n"),
+        ("PEN_FIXED_TOL", "pub fn A() -> Unit { let pen = paint::Pen::new()\n  pen.round_rect(0.0, 0.0, 9.0, 9.0, 3.0) }\n"),
+        ("FIXED_STEP_CURVE", "fn a_dot(r : Double) -> Array[Double] {\n  let out = []\n  for i = 0; i < 24; i = i + 1 {\n    let a = 6.28 * i.to_double() / 24.0\n    out.push(r * a.cos())\n  }\n  out\n}\n"),
+        ("FIXED_STEP_CURVE", "fn a_dot(r : Double) -> Array[Double] {\n  let out = []\n  for k in 0..=4 {\n    out.push(dmath::sin(k.to_double()))\n  }\n  out\n}\n"),
+        ("FIXED_STEP_CURVE", "fn a_bend() -> Array[Double] {\n  let out = []\n  for k in 0..=4 {\n    let t = k.to_double() / 4.0\n    let u = 1.0 - t\n    out.push(u * u * 1.0 + t * t * 2.0)\n  }\n  out\n}\n"),
+        ("NO_OPTICAL_INK", "pub fn A(v : view::View) -> Unit { let _ = v.words_optical_ink(view::Live::Is(true)) }\n"),
+        ("VISUAL_PRESSED", "pub fn A(v : view::View) -> Unit { let _ = mobile_tokens::way_on(v, fn() { v.pressed() }) }\n"),
+        ("VISUAL_PRESSED", "pub fn A(v : view::View) -> Unit {\n  let _ = v.alpha(view::Live::By(fn() {\n    if v.pressed() { 0.5 } else { 1.0 }\n  }))\n}\n"),
+        ("HOVER_WITHOUT_PRESS", "pub fn A(v : view::View) -> Unit { let _ = v.ground(view::Live::By(fn() { if v.hovered() { 1L } else { 0L } })) }\n"),
+        ("HELD_GATES_PRESS_SHOWN", "pub fn A(v : view::View) -> Unit { let _ = mobile_tokens::way_on(v, fn() { v.window_held() && v.press_shown() }) }\n"),
+    ]
+    for code, body in bad_cases:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            files = base_fixture()
+            files[ui + "a_widget.pion"] = body
+            write_tree(root, files)
+            rc, out = run_arch(root)
+            assert rc == 1 and f"[{code}]" in out and "a_widget.pion" in out, f"expected {code} RED for {body!r}:\n{out}"
+    # (an optical ink trim in a page is said too)
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_pages/src/page.pion"] = "pub fn P(v : view::View) -> Unit { let _ = v.words_optical_ink(view::Live::Is(true)) }\n"
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[NO_OPTICAL_INK]" in out and "page.pion" in out, f"expected NO_OPTICAL_INK RED in a page:\n{out}"
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files[ui + "a_widget.pion"] = (
+            "// paint::arc(1, 2, 3), ring_piece(f, 1, 2, 0, 3) and Pen::new() in a comment; for i in 0..=4 { a.cos() }\n"
+            "pub fn A(v : view::View) -> Unit {\n"
+            "  let _ = paint::arc_line(1.0, 1.0, 5.0, from=0.0, sweep=3.0, width=1.0, color=0L)\n"
+            "  let _ = paint::line([(0.0, 0.0), (1.0, 1.0)], width=1.0, color=0L)\n"
+            "  let _ = paint::arc(1.0, 1.0, 5.0, from=0.0, sweep=3.0, tol=paint::curve_tol(v.pixel_scale()))\n"
+            "  let _ = paint::circle(1.0, 1.0, 5.0, tol=curve_tol_once(1.0))\n"
+            "  let _ = headless_core::ring_piece(f, 1.0, 2.0, 0.0, 3.0, tol=paint::curve_tol(v.pixel_scale()))\n"
+            "  let _ = headless_core::ring_piece(f, r(), 2.0, 0.0, 3.0, tol=paint::curve_tol(v.pixel_scale()))\n"
+            "  let _ = paint::rect(0.0, 0.0, 9.0, 9.0, color=0L, corners=(3.0, 3.0, 3.0, 3.0))\n"
+            "  let _ = mobile_tokens::way_on(v, fn() { v.press_shown() })\n"
+            "  let _ = v.ground(view::Live::By(fn() { if v.hovered() || v.press_shown() { 1L } else { 0L } }))\n"
+            "  let _ = v.words_trim(view::Live::Is(true))\n"
+            "  v.reacts(fn() { v.pressed() }, fn(down : Bool) { () })\n"
+            "  v.reacts(fn() { v.window_held() }, fn(down : Bool) { () })\n"
+            "  for i in 0..<3 {\n    let _ = i.to_double() * 2.0\n  }\n"
+            "  let a = 0.3\n  let _ = a.sin()\n"
+            "}\n"
+            "fn a_dashes(n : Int) -> Array[paint::Line] {\n  let out = []\n  for i in 0..<n {\n    out.push(paint::arc_line(0.0, 0.0, 4.0, from=i.to_double(), sweep=0.2, width=1.0, color=0L))\n  }\n  out\n}\n"
+            "fn a_take(tol~ : Double) -> Double { tol }\n"
+        )
+        files[ui + "a_widget_test.pion"] = (
+            'test "ok" { let _ = paint::arc(1.0, 1.0, 5.0, from=0.0, sweep=3.0)\n  for i in 0..=4 { let _ = i.to_double().cos() } }\n'
+        )
+        # (the one atom that cuts curves, and the morph whose outlines are laid point to point, cut them their way)
+        files[ui + "a_curve.pion"] = (
+            "fn curve_arc_into(out : Array[Double], tol~ : Double) -> Unit {\n  for p in paint::arc(0.0, 0.0, 1.0, from=0.0, sweep=1.0, tol~) { out.push(p.0) }\n}\n"
+            "fn curve_quad_even_into(out : Array[Double], n : Int) -> Unit {\n  for k in 0..=n {\n    let t = k.to_double()\n    let u = 1.0 - t\n    out.push(u * u * t)\n  }\n}\n"
+        )
+        files[ui + "a_icon_morph.pion"] = "fn icon_morph_circle(n : Int) -> Array[Double] {\n  let out = []\n  for i in 0..<n {\n    out.push(i.to_double().cos())\n  }\n  out\n}\n"
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected arc_line / curve_tol / rect corners / press_shown / reacts / comment / test / a_curve GREEN:\n{out}"
+
+
 def main():
     tests = [
         ("clean baseline (layers + arch)", test_clean_baseline),
@@ -695,6 +769,7 @@ def main():
         ("step fade gap: a tray_out_ms delay in mobile_ui RED, way out/comment/string/test GREEN", test_step_fade_gap_gate),
         ("showcase: unreached/self-call/test/comment RED, showcase or component call GREEN, rule = one pass", test_showcase_gate),
         ("gates.sh --native-only runs the native checks and tests alone; unknown or misplaced arguments exit 2", test_gates_arguments),
+        ("curves and presses: polyline arc / default or literal tol / Pen / fixed-step loop / optical ink / visual pressed / hover alone / held-gated press RED; arc_line / curve_tol / rect / press_shown / reacts / a_curve GREEN", test_smooth_arcs_and_press_gate),
     ]
     print("selftest_gates: running counterexample suite")
     for name, fn in tests:

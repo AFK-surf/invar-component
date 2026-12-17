@@ -41,6 +41,19 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   at its end; a sheet's head is balanced, its quiet × at the start, its title centred, an accent ✓ at the end; fields
   are a soft solid fill with no border at rest; a chosen row shows an accent badge with a white tick, a chosen tile a
   2pt accent ring, a chosen period or segment a quiet capsule.
+- Curves are drawn round, never in a fixed count of pieces (`scripts/check_arch.py`: `POLYLINE_ARC`, `COARSE_CURVE_TOL`,
+  `PEN_FIXED_TOL`, `FIXED_STEP_CURVE`): a ring or an arc stroked is `paint::arc_line`, a round corner a node's `radius` or
+  a `paint::rect`'s corners; an outline that must be points is cut for the pixels it is drawn at
+  (`tol=paint::curve_tol(v.pixel_scale())`, or `curve_tol_once` / `curve_arc_into` / `curve_quad_into` of
+  `a_curve.pion` for one built once), never a tolerance written as a number, never `paint::Pen`.
+- One line of words in a capsule, a disc or a key is trimmed to its cap height and baseline (`words_trim(true)`), never
+  to its ink (`words_optical_ink`: `NO_OPTICAL_INK`); paragraphs and lines that must share a line height are not.
+- A capsule of a glyph and words stands the glyph's ink as far in as the words (`mobile_tokens::capsule_sides` with the
+  glyph's `glyph_clear`); `mobile_audit` measures the ink of every capsule a screen draws.
+- What a press shows reads `press_shown()`, never `pressed()`, never gated by `window_held()`, and a hover's look shows
+  under a finger too (`VISUAL_PRESSED`, `HELD_GATES_PRESS_SHOWN`, `HOVER_WITHOUT_PRESS`).
+- A raised thing in a row that scrolls across has room above and below for its shadow (`mobile_audit`: `shadow:`); an
+  overlay takes presses only while it is not closing (`base_overlay_modal`'s `active`).
 
 ## Motion rules (hard)
 
