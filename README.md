@@ -86,8 +86,10 @@ In order, each step failing the run:
    no raw colour literal outside tokens and atoms. What a file still breaks is counted in `scripts/layers_known.txt`
    and may only fall (`python3 scripts/check_layers.py --update` lowers the counts, never raises one).
 
-CI runs the same script on Linux and macOS. Rendering pictures and films and running the bench need the Metal host,
-so the gates only type-check those three programs.
+CI runs the script in full on Linux and `bash scripts/gates.sh --native-only` on macOS: only what can differ by machine,
+the native checks of steps 2 and 3 and the tests of step 5 (the format, `wasm32` and script gates are the same on every
+machine). Rendering pictures and films and running the bench need the Metal host, so the gates only type-check those
+three programs.
 
 ## Pictures
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Red/green counterexample selftest for `check_layers.py`, `check_arch.py`, and strict Playground gating.
+"""Red/green counterexample selftest for `check_layers.py`, `check_arch.py`, `check_showcase.py`, strict Playground
+gating and the arguments of `gates.sh`.
 
 Runs exclusively in isolated temporary directories so the repository working tree is never modified.
 usage: python3 scripts/selftest_gates.py
@@ -19,6 +20,7 @@ if SCRIPT_DIR not in sys.path:
 
 import check_arch
 import check_layers
+import check_showcase
 
 
 def write_tree(root: Path, files: dict):
@@ -597,6 +599,86 @@ def test_step_fade_gap_gate():
         assert rc == 0, f"expected a tray_out_ms way out, a comment, a string and a test GREEN:\n{out}"
 
 
+def test_showcase_gate():
+    ui = "packages/mobile_ui/src/"
+    pages = "packages/mobile_pages/src/"
+
+    def reached(files):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write_tree(root, files)
+            names, seen = check_showcase.reach(str(root))
+            return [n for n in names if n not in seen]
+
+    base = {
+        ui + "card.pion": "pub fn Card(parent : Int) -> Int { Title(parent) }\n",
+        ui + "title.pion": "pub fn Title(parent : Int) -> Int { parent }\n",
+        ui + "card_test.pion": "fn card_test_all() -> Int { Badge(0) }\n",
+        ui + "badge.pion": "pub fn Badge(parent : Int) -> Int {\n  Badge(parent)\n}\n",
+        pages + "showcase.pion": "fn showcase_tab(p : Int) -> Int { mobile_ui::Card(p) }\n",
+        pages + "showcase_test.pion": "fn showcase_test_all() -> Int { mobile_ui::Badge(0) }\n",
+    }
+    # Called by the showcase (Card) and by what it calls (Title) is reached; Badge, called only by itself, its test and
+    # the showcase's test, is not.
+    assert reached(base) == ["Badge"], reached(base)
+    # A showcase call reaches it.
+    files = dict(base)
+    files[pages + "showcase.pion"] += "fn showcase_more(p : Int) -> Int { mobile_ui::Badge(p) }\n"
+    assert reached(files) == [], reached(files)
+    # A call behind a line comment is no call.
+    files = dict(base)
+    files[pages + "showcase.pion"] += "// mobile_ui::Badge(p)\n"
+    files[ui + "card.pion"] += "// Badge(parent)\n"
+    assert reached(files) == ["Badge"], reached(files)
+    # Through another component's file it is reached, inside a line or at a line's start.
+    files = dict(base)
+    files[ui + "title.pion"] = "pub fn Title(parent : Int) -> Int { Badge(parent) }\n"
+    assert reached(files) == [], reached(files)
+    files[ui + "title.pion"] = "pub fn Title(parent : Int) -> Int {\nBadge(parent) }\n"
+    assert reached(files) == [], reached(files)
+    # The single pass says what the rule says name by name, in every corner of it.
+    names = {"Foo", "Bar", "FooBar", "Ba"}
+    for text in [
+        "Foo(", "a.Foo(", "\nFoo(", "xFoo(", "\n.Foo(", "pub fn Foo(", "pub fn Foo(Foo(", "pub fn Foo( x Foo(",
+        "\npub fn Bar(\nBar(", " pub fn FooBar(", "pub fn Ba(r(", "FooBar(", "é.Bar(", "Bar_(", "",
+    ]:
+        slow = {n for n in names if check_showcase.calls_slow(n, text)}
+        fast = check_showcase.file_calls(text, names)
+        assert slow == fast, f"{text!r}: rule {sorted(slow)}, single pass {sorted(fast)}"
+
+
+def test_gates_arguments():
+    with tempfile.TemporaryDirectory() as td:
+        log = Path(td, "calls")
+        fake = Path(td, "fake_pionc.sh")
+        fake.write_text(
+            "#!/usr/bin/env bash\n"
+            f'echo "$*" >> "{log}"\n'
+            "echo '{\"ok\": true, \"total\": 0, \"passed\": 0, \"failed\": 0, \"deps_skipped\": 0}'\n",
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        gates = os.path.join(check_layers.ROOT, "scripts", "gates.sh")
+        env = dict(os.environ, PIONC=str(fake))
+
+        def run(*args):
+            if log.exists():
+                log.unlink()
+            r = subprocess.run(["bash", gates, *args], capture_output=True, text=True, env=env)
+            return r, (log.read_text(encoding="utf-8").splitlines() if log.exists() else [])
+
+        r, calls = run("--native-only")
+        assert r.returncode == 0, f"--native-only: rc={r.returncode} {r.stdout}{r.stderr}"
+        native = ["check --json", "check --json packages/mobile_shots", "check --json packages/mobile_bench",
+                  "check --json packages/mobile_films", "test --json"]
+        if os.path.isdir(os.path.join(check_layers.ROOT, "packages", "mobile_playground")):
+            native += ["check --json packages/mobile_playground", "test --deps --json packages/mobile_playground"]
+        assert calls == native, f"--native-only ran {calls}"
+        for args in (["--bogus"], ["--native-only", "--list"], ["--commits"], ["--native-only", "--commits", "HEAD"]):
+            r, calls = run(*args)
+            assert r.returncode == 2 and not calls, f"{args}: rc={r.returncode} compiler ran {calls}"
+
+
 def main():
     tests = [
         ("clean baseline (layers + arch)", test_clean_baseline),
@@ -611,6 +693,8 @@ def main():
         ("window_w()/window_h() overlay whitelist gate RED/GREEN", test_window_size_whitelist_gate),
         ("design ladders: spacing/glyph/radius literal, ui local measure, round tier, weight literal RED/GREEN", test_design_ladder_gates),
         ("step fade gap: a tray_out_ms delay in mobile_ui RED, way out/comment/string/test GREEN", test_step_fade_gap_gate),
+        ("showcase: unreached/self-call/test/comment RED, showcase or component call GREEN, rule = one pass", test_showcase_gate),
+        ("gates.sh --native-only runs the native checks and tests alone; unknown or misplaced arguments exit 2", test_gates_arguments),
     ]
     print("selftest_gates: running counterexample suite")
     for name, fn in tests:

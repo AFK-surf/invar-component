@@ -1,7 +1,28 @@
 #!/usr/bin/env bash
 # The one list of gates, run before every commit and by CI.
+#
+# usage: bash scripts/gates.sh [--commits BASE] [--native-only]
+#   --commits BASE  also look over the commits since BASE (scripts/check_hygiene.py --commits).
+#   --native-only   only what depends on the machine: the native checks and the tests. A second CI platform runs this,
+#                   the format, wasm32 and script gates being the same on every machine and run in full on the first.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+native_only=0
+hygiene=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --native-only) native_only=1; shift ;;
+    --commits)
+      [ "$#" -ge 2 ] || { echo "gates.sh: --commits needs a base" >&2; exit 2; }
+      hygiene+=(--commits "$2"); shift 2 ;;
+    --commits=*) hygiene+=("$1"); shift ;;
+    *) echo "gates.sh: unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+if [ "$native_only" = 1 ] && [ "${#hygiene[@]}" -gt 0 ]; then
+  echo "gates.sh: --commits is a script gate, not run with --native-only" >&2
+  exit 2
+fi
 compiler="${PIONC:-pionc}"
 result="$(mktemp)"
 trap 'rm -f "$result"' EXIT
@@ -52,6 +73,19 @@ if sys.argv[1] == "test" and (result.get("failed") != 0 or result.get("deps_skip
 PY
 }
 
+if [ "$native_only" = 1 ]; then
+  gate check --json
+  gate check --json packages/mobile_shots
+  gate check --json packages/mobile_bench
+  gate check --json packages/mobile_films
+  gate test --json
+  if [ -d packages/mobile_playground ]; then
+    gate check --json packages/mobile_playground
+    gate test --deps --json packages/mobile_playground
+  fi
+  exit 0
+fi
+
 gate fmt --check --json
 gate check --json
 for package in mobile_tokens mobile_ui mobile_audit mobile_pages; do
@@ -76,7 +110,7 @@ if grep -rn --include='*.pion' -E 'Glass::|\.glass\(' packages/ | grep -v '^pack
   echo "glass drawn outside packages/mobile_ui/src/a_liquid_glass.pion" >&2
   exit 1
 fi
-python3 scripts/check_hygiene.py "$@"
+python3 scripts/check_hygiene.py ${hygiene[@]+"${hygiene[@]}"}
 # Only atoms paint: styling past atoms (and layout in pages) only falls (scripts/layers_known.txt).
 python3 scripts/check_layers.py
 # Real dependency direction, foundation isolation, and production/test isolation (zero waivers).
