@@ -1,12 +1,12 @@
 ///| A wheel (`Wheel`): one column of a picker, seven rows in sight (`wheel_rows_shown`) projected onto a vertical
-///| cylinder (`wheel_row_pose`: compositor-only `drawn_off`, `scale`, `group_alpha`, zero layout during scroll/fling),
-///| the one on the middle chosen. It is Invar's own column scroll (`view::Scroll::new`): a finger drags it one to
-///| one from where it took it, let go it flings on, slowing, and a finger down on its way stops it where it is drawn. Let
-///| go anywhere, it comes to rest with a row on the middle (`Scroll::settle_to`, UIKit's targetContentOffset: its fling's
-///| end moved to the nearest row, reached on the same way at the same speed; let go still, drawn there as by a spring).
-///| Its ends fade out (the scroll's own `fades`), the rows coming from and going under them. It draws no band itself:
-///| containers holding wheels call `wheel_band` to lay one shared rounded band behind all their middle rows (`TimeSheet`,
-///| `DateWheelDrawer`).
+///| cylinder (`wheel_row_pose`: compositor-only `drawn_off` + hardware `ui::perspective_3d` `rotate_x`/`translate_z`/`alpha`,
+///| zero layout during scroll/fling), the one on the middle chosen. It is Invar's own column scroll (`view::Scroll::new`):
+///| a finger drags it one to one from where it took it, let go it flings on, slowing, and a finger down on its way stops
+///| it where it is drawn. Let go anywhere, it comes to rest with a row on the middle (`Scroll::settle_to`, UIKit's
+///| targetContentOffset: its fling's end moved to the nearest row, reached on the same way at the same speed; let go
+///| still, drawn there as by a spring). Its ends fade smoothly via `Perspective3D.alpha` as rows curve back on the
+///| cylinder. It draws no band itself: containers holding wheels call `wheel_band` to lay one shared rounded band behind
+///| all their middle rows (`TimeSheet`, `DateWheelDrawer`).
 ///|
 ///| The wheel does not go round: its first item is its top and its last its foot, where the scroll's own rubber band
 ///| (iOS) or stretch (Android) shows past them.
@@ -34,13 +34,17 @@ pub fn wheel_view_h(v : view::View) -> Double {
   wheel_row_h(v) * mobile_tokens::wheel_view_rows
 }
 
-///| Compositor-only cylindrical pose of one wheel row at signed distance `d` (in rows) from the center.
-///| Future upstream `scale_xy` support upgrades vertical foreshortening in `wheel_row_pose` alone.
+///| Compositor-only true 3D cylindrical pose of one wheel row at signed distance `d` (in rows) from the center.
+///| Upper rows (`d < 0`) tilt back with `rotate_x > 0` (narrower top edge); lower rows (`d > 0`) tilt back with
+///| `rotate_x < 0` (narrower bottom edge). Center (`|d| < wheel_center_eps`) and offscreen (`|d| >= wheel_cull_rows`)
+///| rows set `flat = true` so `ui::perspective_3d` uses the zero-layer identity path.
 #derive(Eq)
 pub struct WheelRowPose {
   pub dy : Double
-  pub scale : Double
+  pub rotate_x : Double
+  pub translate_z : Double
   pub alpha : Double
+  pub flat : Bool
 }
 
 ///| Smooth piecewise opacity falloff by unsigned distance `ad` (in rows) from the wheel center.
@@ -53,33 +57,39 @@ fn a_wheel_alpha(ad : Double) -> Double {
     mobile_tokens::wheel_alpha_1 + (mobile_tokens::wheel_alpha_2 - mobile_tokens::wheel_alpha_1) * (ad - 1.0)
   } else if ad < 3.0 {
     mobile_tokens::wheel_alpha_2 + (mobile_tokens::wheel_alpha_3 - mobile_tokens::wheel_alpha_2) * (ad - 2.0)
-  } else if ad < mobile_tokens::wheel_cull_rows {
-    let span = mobile_tokens::wheel_cull_rows - 3.0
+  } else if ad < mobile_tokens::wheel_fade_rows {
+    let span = mobile_tokens::wheel_fade_rows - 3.0
     if span <= 0.0 { 0.0 } else { mobile_tokens::wheel_alpha_3 * (1.0 - (ad - 3.0) / span) }
   } else {
     0.0
   }
 }
 
-///| Pure cylindrical perspective projection for a row at signed distance `d` (in rows) from the center, with row pitch
-///| `pitch`. Rows beyond `wheel_cull_rows` short-circuit to a constant horizon pose so `r.memo` skips offscreen updates.
-///| Under `reduced_motion`, displacement and scale are disabled (`dy = 0, scale = 1`) while opacity keeps clear hierarchy.
+///| Pure 3D cylindrical perspective projection for a row at signed distance `d` (in rows) from the center, with row
+///| pitch `pitch`. Center rows (`|d| < wheel_center_eps`) and offscreen rows (`|d| >= wheel_cull_rows`) short-circuit
+///| with `flat = true` so `ui::perspective_3d` allocates zero offscreen layers for them.
+///| Under `reduced_motion`, 3D tilt and arc displacement are disabled (`dy = 0, rotate_x = 0, translate_z = 0`) while
+///| opacity keeps clear hierarchy.
 pub fn wheel_row_pose(d : Double, pitch : Double, reduced_motion~ : Bool = false) -> WheelRowPose {
   let ad = d.abs()
+  if ad < mobile_tokens::wheel_center_eps {
+    return WheelRowPose::{ dy: 0.0, rotate_x: 0.0, translate_z: 0.0, alpha: 1.0, flat: true }
+  }
+  if ad >= mobile_tokens::wheel_cull_rows || pitch <= 0.0 {
+    return WheelRowPose::{ dy: 0.0, rotate_x: 0.0, translate_z: 0.0, alpha: 0.0, flat: true }
+  }
   if reduced_motion {
-    let alpha = if ad <= 0.0 {
-      1.0
-    } else if ad < 1.0 {
+    let alpha = if ad < 1.0 {
       1.0 + (mobile_tokens::wheel_reduced_alpha - 1.0) * ad
-    } else if ad < mobile_tokens::wheel_cull_rows {
+    } else if ad < 3.0 {
       mobile_tokens::wheel_reduced_alpha
+    } else if ad < mobile_tokens::wheel_fade_rows {
+      let span = mobile_tokens::wheel_fade_rows - 3.0
+      if span <= 0.0 { 0.0 } else { mobile_tokens::wheel_reduced_alpha * (1.0 - (ad - 3.0) / span) }
     } else {
       0.0
     }
-    return WheelRowPose::{ dy: 0.0, scale: 1.0, alpha }
-  }
-  if ad >= mobile_tokens::wheel_cull_rows || pitch <= 0.0 {
-    return WheelRowPose::{ dy: 0.0, scale: mobile_tokens::wheel_scale_base, alpha: 0.0 }
+    return WheelRowPose::{ dy: 0.0, rotate_x: 0.0, translate_z: 0.0, alpha, flat: false }
   }
   let raw_theta = d * mobile_tokens::wheel_rad_per_row
   let theta = if raw_theta > mobile_tokens::wheel_max_rad {
@@ -91,9 +101,24 @@ pub fn wheel_row_pose(d : Double, pitch : Double, reduced_motion~ : Bool = false
   }
   let r = pitch / mobile_tokens::wheel_rad_per_row
   let dy = r * theta.sin() - d * pitch
-  let scale = mobile_tokens::wheel_scale_base + mobile_tokens::wheel_scale_span * theta.cos()
+  let rotate_x = -theta
+  let translate_z = r * (theta.cos() - 1.0)
   let alpha = a_wheel_alpha(ad)
-  WheelRowPose::{ dy, scale, alpha }
+  WheelRowPose::{ dy, rotate_x, translate_z, alpha, flat: false }
+}
+
+///| Convert a `WheelRowPose` into its hardware `ui::Perspective3D` spec (`is_identity() == true` when `flat`).
+fn a_wheel_perspective(p : WheelRowPose) -> ui::Perspective3D {
+  if p.flat {
+    ui::Perspective3D::of()
+  } else {
+    ui::Perspective3D::of(
+      rotate_x=p.rotate_x,
+      perspective=mobile_tokens::wheel_perspective,
+      translate_z=p.translate_z,
+      alpha=p.alpha,
+    )
+  }
 }
 
 ///| Shared rounded selection band behind the middle row of one or more `Wheel` columns (`TimeSheet`, `DateWheelDrawer`),
@@ -194,7 +219,8 @@ struct WheelLive {
 }
 
 ///| One wheel row bound to its per-row `WheelRowPose` signal (updated in O(1) for the visible window only, so
-///| `sc.drawn_now()` keeps O(1) subscribers regardless of row count).
+///| `sc.drawn_now()` keeps O(1) subscribers regardless of row count). `Label` keeps constant `theme(r).ink` while
+///| opacity lives in `Perspective3D.alpha`, so `ui::perspective_3d` hits its `same_layer` texture cache during scroll.
 #render_thread
 fn a_wheel_row(
   r : view::View,
@@ -206,13 +232,12 @@ fn a_wheel_row(
   .height(view::Live::By(fn() { Some(row()) }))
   .center()
   .drawn_off(view::Live::By(fn() { (0.0, pose.get().dy) }))
-  .scale(view::Live::By(fn() { pose.get().scale }), moves_besides=false)
+  ui::perspective_3d(r, fn() { a_wheel_perspective(pose.get()) })
   let _ = Label(
     r,
     text~,
     style=a_wheel_style,
     weight=a_wheel_weight,
-    ink_by=fn() { mobile_tokens::with_alpha(mobile_tokens::theme(r).ink, pose.get().alpha) },
     tabular=true,
     centered=true,
   )
@@ -339,10 +364,6 @@ fn wheel_in(
       Some(if ww > min_w { ww } else { min_w })
     }))
     .height(view::Live::By(fn() { Some(wheel_view_h(w)) }))
-    .fades(view::Live::By(fn() {
-      let f = row() * mobile_tokens::wheel_fade_rows
-      (0.0, f, 0.0, f)
-    }), smooth=true)
     .says(view::Live::By(fn() {
       let cn = count_now()
       if cn <= 0 {
