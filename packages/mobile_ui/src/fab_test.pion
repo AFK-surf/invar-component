@@ -37,8 +37,9 @@ fn fab_test_tree(
   dial~ : Bool = false,
   kind~ : FabKind = FabKind::Accent,
   label~ : String = "New note",
+  words_over_held~ : Bool = true,
 ) -> ui::Tester {
-  ui::Tester::tree(w=w, h=852.0, platform=if android { 2 } else { 1 }, dark=dark, fn(root : view::View) {
+  ui::Tester::tree(w=w, h=852.0, platform=if android { 2 } else { 1 }, dark=dark, words_over_held~, fn(root : view::View) {
     let _ = root.box(fn(p : view::View) -> Unit {
       mobile_tokens::provide_theme(p, fn() { dark })
       mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
@@ -243,6 +244,7 @@ test "fab: hidden it goes down out of sight on the compositor and back, from whe
         s.hidden.set(true)
       }
       if i == (140.0 / period).to_int() {
+        t.tap(10.0, 10.0)
         s.hidden.set(false)
       }
       t.frame(ms=period)
@@ -344,7 +346,8 @@ test "fab: the dial closed on its way open, or opened on its way closed, each ac
   for period in [1000.0 / 120.0, 1000.0 / 240.0] {
     for to_w in [0.0, 320.0] {
       let s = FabTestState::new()
-      let t = fab_test_tree(s, dial=true)
+      // Programmatic mid-flight open -> close -> open reverses the fan-out gap (60 * t) by construction.
+      let t = fab_test_tree(s, dial=true, words_over_held=false)
       t.set_frame_period(period)
       t.frames(4, ms=16.0)
       let base = fab_test_fab(t).y
@@ -458,4 +461,182 @@ test "fab: extended toggle at 240Hz runs compositor-only with zero layout frames
   debug_assert(laid_after == 0, "240Hz extend spring must not re-layout: laid_after=\{laid_after}")
   mobile_audit::assert_idle_quiet(t, label="fab 240hz extended")
   t.dispose()
+}
+
+///| The speed dial's mini discs as drawn, ordered nearest (`0`) to farthest (`n - 1`).
+fn fab_test_dial_discs(t : ui::Tester, dark~ : Bool = false) -> Array[view::Drawn] {
+  let fill = mobile_tokens::Theme::of(dark).floating
+  let raw : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.ground == fill && fab_test_near(d.w, d.h, tol=0.5) && d.w >= 15.0 && d.w <= 45.0 && d.radius >= d.w / 2.0 - 1.0 {
+      raw.push(d)
+    }
+  }
+  let out : Array[view::Drawn] = []
+  for k = raw.length() - 1; k >= 0; k = k - 1 {
+    out.push(raw[k])
+  }
+  out
+}
+
+///|
+test "fab: speed dial discs stay locked to the main FAB vertical axis (+33/+66/+100ms), rise from the main disc with farther items travelling further, and settle fast (<200ms open, <150ms close)" {
+  let s = FabTestState::new()
+  let t = fab_test_tree(s, dial=true)
+  let period = 1000.0 / 120.0
+  t.set_frame_period(period)
+  t.frames(2, ms=16.0)
+  let f = fab_test_fab(t)
+  let fab_cx = f.x + f.w / 2.0
+  let fab_cy = f.y + f.h / 2.0
+
+  // Kick open
+  fab_test_tap(t)
+  let laid_before = match ui::view_tree() {
+    Some(tree) => tree.work_count(view::TreeCount::Laid)
+    None => 0
+  }
+  let mut open_95_ms = -1.0
+  let rest_cy : Array[Double] = [
+    fab_cy - mobile_tokens::fab_dial_origin_dy(0),
+    fab_cy - mobile_tokens::fab_dial_origin_dy(1),
+    fab_cy - mobile_tokens::fab_dial_origin_dy(2),
+  ]
+  let start_cy : Array[Double] = [0.0, 0.0, 0.0]
+  let prev_cy : Array[Double] = [1.0e9, 1.0e9, 1.0e9]
+  let mut checked_frames = 0
+  for step = 1; step <= 45; step = step + 1 {
+    t.frame(ms=period)
+    let ms = step.to_double() * period
+    let discs = fab_test_dial_discs(t)
+    debug_assert(discs.length() == 3, "open step \{step}: 3 discs drawn, got \{discs.length()}")
+    let mut all_95 = true
+    for k = 0; k < 3; k = k + 1 {
+      let cx = discs[k].x + discs[k].w / 2.0
+      let cy = discs[k].y + discs[k].h / 2.0
+      if step == 4 || step == 8 || step == 12 {
+        debug_assert((cx - fab_cx).abs() < 0.5, "open \{ms}ms k=\{k}: disc cx=\{cx} vs fab_cx=\{fab_cx}")
+        checked_frames = checked_frames + 1
+      }
+      if step == 1 {
+        start_cy[k] = cy
+      }
+      // Monotonic upward travel (allow 1.5pt tolerance for slight underdamped settle at the end)
+      debug_assert(cy <= prev_cy[k] + 1.5, "open \{ms}ms k=\{k}: monotonic upward \{prev_cy[k]} -> \{cy}")
+      prev_cy[k] = cy
+      let origin = mobile_tokens::fab_dial_origin_dy(k)
+      if (cy - rest_cy[k]).abs() > 0.05 * origin {
+        all_95 = false
+      }
+    }
+    if all_95 && open_95_ms < 0.0 {
+      open_95_ms = ms
+    }
+  }
+  let laid_open = match ui::view_tree() {
+    Some(tree) => tree.work_count(view::TreeCount::Laid) - laid_before
+    None => 0
+  }
+  debug_assert(laid_open == 0, "open motion must be compositor-only: laid=\{laid_open}")
+  debug_assert(checked_frames == 9, "checked 3 discs across +33/+66/+100ms")
+  debug_assert(open_95_ms > 0.0 && open_95_ms < 200.0, "open 95% settle < 200ms: \{open_95_ms}ms")
+  let travel0 = start_cy[0] - rest_cy[0]
+  let travel1 = start_cy[1] - rest_cy[1]
+  let travel2 = start_cy[2] - rest_cy[2]
+  debug_assert(travel0 < travel1 && travel1 < travel2 && travel2 > 140.0, "farther items travel further: \{travel0} < \{travel1} < \{travel2}")
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, label="fab dial open idle")
+
+  // Kick close (first frame unmounts Back handler; every motion frame before unmount must have laid == 0)
+  fab_test_tap(t)
+  t.frame(ms=period)
+  let laid_close_before = match ui::view_tree() {
+    Some(tree) => tree.work_count(view::TreeCount::Laid)
+    None => 0
+  }
+  let mut close_95_ms = -1.0
+  let mut laid_during_close_motion = 0
+  for step = 2; step <= 36; step = step + 1 {
+    t.frame(ms=period)
+    let ms = step.to_double() * period
+    let discs = fab_test_dial_discs(t)
+    if discs.length() == 0 {
+      if close_95_ms < 0.0 {
+        close_95_ms = ms
+      }
+    } else {
+      let now_laid = match ui::view_tree() {
+        Some(tree) => tree.work_count(view::TreeCount::Laid) - laid_close_before
+        None => 0
+      }
+      if now_laid > laid_during_close_motion {
+        laid_during_close_motion = now_laid
+      }
+      let mut all_95 = true
+      for k = 0; k < discs.length(); k = k + 1 {
+        let cx = discs[k].x + discs[k].w / 2.0
+        let cy = discs[k].y + discs[k].h / 2.0
+        if step == 4 || step == 8 {
+          debug_assert((cx - fab_cx).abs() < 0.5, "close \{ms}ms k=\{k}: disc cx=\{cx} vs fab_cx=\{fab_cx}")
+        }
+        let origin = mobile_tokens::fab_dial_origin_dy(k)
+        if (cy - fab_cy).abs() > 0.05 * origin {
+          all_95 = false
+        }
+      }
+      if all_95 && close_95_ms < 0.0 {
+        close_95_ms = ms
+      }
+    }
+  }
+  debug_assert(laid_during_close_motion == 0, "close motion must be compositor-only: laid=\{laid_during_close_motion}")
+  debug_assert(close_95_ms > 0.0 && close_95_ms < 150.0, "close 95% settle < 150ms: \{close_95_ms}ms")
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, label="fab dial close idle")
+  t.dispose()
+}
+
+///|
+test "fab: speed dial capsules and discs draw liquid glass under LiquidGlass material and zero glass under Solid" {
+  // Default Solid: zero glass
+  let s_solid = FabTestState::new()
+  let t_solid = fab_test_tree(s_solid, dial=true)
+  t_solid.frames(2, ms=16.0)
+  fab_test_tap(t_solid)
+  t_solid.frames(30, ms=16.0)
+  let mut solid_glass = 0
+  for d in t_solid.drawn() {
+    if d.glass is Some(_) {
+      solid_glass = solid_glass + 1
+    }
+  }
+  debug_assert(solid_glass == 0, "Solid draws zero glass: \{solid_glass}")
+  t_solid.dispose()
+
+  // LiquidGlass: main FAB + 3 caps + 3 discs all draw glass
+  let s_lg = FabTestState::new()
+  let t_lg = ui::Tester::tree(w=393.0, h=852.0, platform=1, dark=false, fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      mobile_tokens::provide_material(p, fn() { mobile_tokens::SurfaceMaterial::LiquidGlass })
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let actions = [
+        FabAction::new("camera", "Photo", on_press=fn() { s_lg.ran.push("Photo") }),
+        FabAction::new("mic", "Voice memo", on_press=fn() { s_lg.ran.push("Voice memo") }),
+        FabAction::new("edit", "Text note", on_press=fn() { s_lg.ran.push("Text note") }),
+      ]
+      let _ = FAB(p, icon="plus", label=fn() { "New note" }, actions~, dial=s_lg.dial)
+    })
+  })
+  t_lg.frames(2, ms=16.0)
+  fab_test_tap(t_lg)
+  t_lg.frames(30, ms=16.0)
+  let mut lg_glass = 0
+  for d in t_lg.drawn() {
+    if d.glass is Some(_) {
+      lg_glass = lg_glass + 1
+    }
+  }
+  debug_assert(lg_glass >= 7, "LiquidGlass FAB + 3 caps + 3 discs draw glass: \{lg_glass}")
+  t_lg.dispose()
 }
