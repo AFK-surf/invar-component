@@ -28,7 +28,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   transparency, a device slowed by its heat) is drawn as `Solid`. No blur pass, no `lg` / `glass` packages. The one
   blur: a single figure's motion blur while it turns in or out (`AmountDisplay`), none from `amount_blur_done` of its
   way, never at rest.
-- No web idioms (CATALOG.md, "Never"): no select dropdowns, no in-place disclosure instead of a push, no bordered inputs or boxes in boxes, no hover or tooltips, no nested vertical scrolling, no checkbox instead of a confirmation, no hit target under 44pt / 48dp, no `·`-joined metadata, no full-width bars, rules or color strips.
+- No web idioms (CATALOG.md, "Never"): no select dropdowns, no in-place disclosure instead of a push, no bordered inputs or boxes in boxes, nothing only hover reaches (a `Tooltip` repeats what a control already says), no nested vertical scrolling, no checkbox instead of a confirmation, no hit target under 44pt / 48dp, no `·`-joined metadata, no full-width bars, rules or color strips.
 - Text: HIG text styles only, weights 400 / 500 / 600 / 700, nothing under 12pt.
 - Corners are concentric: inner radius = outer radius - inset.
 - Corners come from one ladder (`mobile_tokens/src/metrics.pion`): `r_sheet` 38 floating off the screen's edges (sheet,
