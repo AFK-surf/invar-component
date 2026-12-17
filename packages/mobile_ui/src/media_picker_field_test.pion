@@ -797,7 +797,7 @@ fn media_picker_test_seen(t : ui::Tester, id : view::NodeId) -> (Double, Double)
   (0.0, 0.0)
 }
 
-test "media_picker: a tile let go by its x shrinks to 0.72 and fades out where it stands on the compositor, told gone as it lands, then quiet; with motion reduced it only fades; at 120Hz and 240Hz" {
+test "media_picker: a tile let go by its x shrinks back to the pop scale and fades out where it stands on the compositor, told gone as it lands, then quiet; with motion reduced it only fades; at 120Hz and 240Hz" {
   for reduced in [false, true] {
     for hz in [120.0, 240.0] {
       let p = 1000.0 / hz
@@ -851,12 +851,265 @@ test "media_picker: a tile let go by its x shrinks to 0.72 and fades out where i
       if reduced {
         debug_assert(least > 0.999, "\{reduced} \{hz}: with motion reduced it is not scaled: \{least}")
       } else {
-        debug_assert(least < 0.8 && least >= 0.72 - 0.001, "\{reduced} \{hz}: shrinks toward 0.72: \{least}")
+        debug_assert(least < 0.8 && least >= mobile_tokens::pop_from_scale - 0.001, "\{reduced} \{hz}: shrinks toward pop_from_scale: \{least}")
       }
-      let _ = t.frames(4, ms=p)
+      // (those after it close up as it goes, so they settle a little after it is told gone)
+      let _ = t.frames((hz * 0.5).to_int(), ms=p)
       debug_assert(t.all(view::Role::Button, label="Remove Alpine sunrise").length() == 0, "\{reduced} \{hz}: gone")
       mobile_audit::assert_idle_quiet(t, label="\{reduced} \{hz} media gone")
       t.dispose()
     }
   }
+}
+
+///| Where the first button labelled `label` is drawn along (its left edge), `-1` where none is.
+fn media_picker_test_button_x(t : ui::Tester, label : String) -> Double {
+  let btns = t.all(view::Role::Button, label=label)
+  if btns.is_empty() { -1.0 } else { btns[0].rect.0 }
+}
+
+///| Where the tile whose name holds `sub` is drawn along (its left edge), `-1` where none is.
+fn media_picker_test_tile_x(t : ui::Tester, sub : String) -> Double {
+  for g in t.all(view::Role::Group) {
+    if g.label.contains(sub) {
+      return g.rect.0
+    }
+  }
+  -1.0
+}
+
+///| Where the tile whose name holds `sub` is drawn down (its top edge).
+fn media_picker_test_tile_top(t : ui::Tester, sub : String) -> Double {
+  for g in t.all(view::Role::Group) {
+    if g.label.contains(sub) {
+      return g.rect.1
+    }
+  }
+  abort("no tile \{sub}")
+}
+
+///| The nodes drawn now.
+fn media_picker_test_drawn_ids(t : ui::Tester) -> Array[view::NodeId] {
+  let out : Array[view::NodeId] = []
+  for d in t.drawn() {
+    out.push(d.id)
+  }
+  out
+}
+
+///| How the tile new since `before` is seen: its picture (the widest square node drawn now but not among `before`, at or
+///| below `top`: the strip's, not the count above it), how big it is drawn (its scale and its holders') and how opaque;
+///| `(0, 0)` where none is.
+fn media_picker_test_new_seen(t : ui::Tester, before : Array[view::NodeId], top : Double) -> (Double, Double) {
+  let best : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if !before.contains(d.id) && d.y >= top - 1.0 && (d.w - d.h).abs() < 0.5 && (best.is_empty() || d.w > best[0].w) {
+      if best.is_empty() {
+        best.push(d)
+      } else {
+        best[0] = d
+      }
+    }
+  }
+  match (best.is_empty(), ui::view_tree()) {
+    (false, Some(tree)) => (tree.drawn_scale(best[0].id), mobile_audit::seen_alpha(best[0]))
+    _ => (0.0, 0.0)
+  }
+}
+
+test "media_picker: one picked pops in where it lands while the Add tile slides a slot on, composited; with motion reduced the Add tile is there at once and nothing scales; at 120Hz and 240Hz" {
+  for reduced in [false, true] {
+    for hz in [120.0, 240.0] {
+      let p = 1000.0 / hz
+      let items = signals::signal([
+        MediaPickerItem::new("a", source="a.jpg", label="Alpine sunrise", state=MediaUploadState::MediaReady),
+        MediaPickerItem::new("b", source="b.jpg", label="Forest trail", state=MediaUploadState::MediaReady),
+      ])
+      let t = media_picker_test_page(fn(col) {
+        let _ = MediaPickerField(col, title=fn() { "Media" }, items=fn() { items.get() }, max_items=6, on_pick=fn() {
+          let next = items.untracked().copy()
+          next.push(MediaPickerItem::new("c", source="c.jpg", label="Canyon mist", state=MediaUploadState::MediaReady))
+          items.set(next)
+        }, on_remove=fn(_) { () })
+      })
+      t.set_frame_period(p)
+      t.set_reduce_motion(reduced)
+      let _ = t.frames(4, ms=p)
+      let step = mobile_tokens::media_picker_tile + mobile_tokens::media_picker_tile_gap
+      let x0 = media_picker_test_button_x(t, "Add media")
+      debug_assert(media_picker_test_near(x0 - media_picker_test_tile_x(t, "Alpine sunrise"), 2.0 * step), "\{reduced} \{hz}: Add after two tiles")
+      let before = media_picker_test_drawn_ids(t)
+      let top = media_picker_test_tile_top(t, "Alpine sunrise")
+      let looks : Array[(Double, Double)] = []
+      let changed : Array[Bool] = []
+      let (seen, laid) = mobile_audit::motion_track(t, fn() {
+        debug_assert(media_picker_test_tap(t, "Add media"), "\{reduced} \{hz}: Add tapped")
+      }, fn(t) {
+        looks.push(media_picker_test_new_seen(t, before, top))
+        media_picker_test_button_x(t, "Add media")
+      }, frames=(hz * 0.8).to_int(), changed~)
+      debug_assert(items.untracked().length() == 3, "\{reduced} \{hz}: picked")
+      match mobile_audit::motion_fault(laid, exempt=1, changed~, opens=2) {
+        Some(f) => abort("\{reduced} \{hz}: \{f}")
+        None => ()
+      }
+      let x1 = x0 + step
+      debug_assert(media_picker_test_near(seen[seen.length() - 1], x1), "\{reduced} \{hz}: Add lands a slot on: \{seen[seen.length() - 1]} vs \{x1}")
+      debug_assert(media_picker_test_near(media_picker_test_tile_x(t, "Canyon mist"), x0), "\{reduced} \{hz}: the new one where Add stood")
+      if reduced {
+        for lk in looks {
+          debug_assert(lk.0 == 0.0 || (lk.0 - 1.0).abs() < 0.001, "\{reduced} \{hz}: with motion reduced nothing scales: \{lk.0}")
+        }
+      } else {
+        match mobile_audit::way_fault(seen, from=x0, to=x1, most=15.0) {
+          Some(f) => abort("\{reduced} \{hz}: Add slides: \{f}")
+          None => ()
+        }
+        let mut between = 0
+        for x in seen {
+          if x > x0 + 1.0 && x < x1 - 1.0 {
+            between = between + 1
+          }
+        }
+        debug_assert(between >= 3, "\{reduced} \{hz}: Add drawn between its slots, not cut: \{between}")
+        let first = looks[0]
+        debug_assert(first.0 > 0.0 && first.0 < 0.8 && first.1 < 0.9, "\{reduced} \{hz}: the new one comes in small and faint: \{first.0} \{first.1}")
+        let mut most = 0.0
+        for lk in looks {
+          if lk.0 > most {
+            most = lk.0
+          }
+        }
+        debug_assert(most <= 1.06, "\{reduced} \{hz}: popped, not blown up: \{most}")
+      }
+      let last = looks[looks.length() - 1]
+      debug_assert((last.0 - 1.0).abs() < 0.001 && last.1 > 0.99, "\{reduced} \{hz}: the new one whole: \{last.0} \{last.1}")
+      mobile_audit::assert_idle_quiet(t, label="\{reduced} \{hz} media picked")
+      t.dispose()
+    }
+  }
+}
+
+///| Whether `under` is drawn before the unscaled tile drawn at `x` along (so under it).
+fn media_picker_test_drawn_under(t : ui::Tester, under : view::NodeId, x : Double) -> Bool {
+  let ds = t.drawn()
+  let at : Array[Int] = [-1, -1]
+  for j, d in ds {
+    if d.id == under {
+      at[0] = j
+    }
+    if at[1] < 0 && d.id != under && (d.w - mobile_tokens::media_picker_tile).abs() < 0.5 && (d.x - x).abs() < 1.0 {
+      at[1] = j
+    }
+  }
+  at[0] >= 0 && at[1] > at[0]
+}
+
+test "media_picker: those after one let go by its x and the Add tile close up as it goes, drawn over it, not after it has gone; nothing laid out, no cut as it is told gone; at 120Hz and 240Hz" {
+  for hz in [120.0, 240.0] {
+    let p = 1000.0 / hz
+    let items = signals::signal([
+      MediaPickerItem::new("a", source="a.jpg", label="Alpine sunrise", state=MediaUploadState::MediaReady),
+      MediaPickerItem::new("b", source="b.jpg", label="Forest trail", state=MediaUploadState::MediaReady),
+    ])
+    let removed : signals::Ref[Array[String]] = signals::ref_new([])
+    let t = media_picker_test_page(fn(col) {
+      let _ = MediaPickerField(col, title=fn() { "Media" }, items=fn() { items.get() }, max_items=6, on_pick=fn() { () }, on_remove=fn(id) {
+        removed.v.push(id)
+        let out : Array[MediaPickerItem] = []
+        for it in items.untracked() {
+          if it.id != id {
+            out.push(it)
+          }
+        }
+        items.set(out)
+      })
+    })
+    t.set_frame_period(p)
+    let _ = t.frames(4, ms=p)
+    let step = mobile_tokens::media_picker_tile + mobile_tokens::media_picker_tile_gap
+    let ax0 = media_picker_test_tile_x(t, "Alpine sunrise")
+    let bx0 = media_picker_test_tile_x(t, "Forest trail")
+    let add0 = media_picker_test_button_x(t, "Add media")
+    let gone_tile = media_picker_test_first_tile(t)
+    debug_assert(media_picker_test_tap(t, "Remove Alpine sunrise"), "\{hz}: the x")
+    let bs : Array[Double] = []
+    let adds : Array[Double] = []
+    let mut laid = 0
+    let mut told_at = -1
+    let mut under = false
+    for i = 0; i < (hz * 1.2).to_int(); i = i + 1 {
+      let _ = t.frame(ms=p)
+      if removed.v.is_empty() {
+        laid = laid + t.frame_perf().laid
+      } else if told_at < 0 {
+        told_at = i
+      }
+      bs.push(media_picker_test_tile_x(t, "Forest trail"))
+      adds.push(media_picker_test_button_x(t, "Add media"))
+      // (while it goes, the one closing up over it is drawn after it)
+      if told_at < 0 && i == (hz * 0.08).to_int() {
+        under = media_picker_test_drawn_under(t, gone_tile, bs[i])
+      }
+    }
+    debug_assert(removed.v == ["a"], "\{hz}: told gone")
+    debug_assert(told_at > 2, "\{hz}: told as it lands, not at once: \{told_at}")
+    debug_assert(laid == 0, "\{hz}: nothing laid out as it goes and the rest close up: \{laid}")
+    debug_assert(under, "\{hz}: the one let go is drawn under those closing up over it")
+    // (closing up as it goes: Forest trail well on its way before it is told gone)
+    debug_assert(bs[2] < bx0 - 0.5, "\{hz}: those after it set off at once: \{bs[2]} vs \{bx0}")
+    debug_assert(bs[told_at - 1] < bx0 - step * 0.5, "\{hz}: more than half way closed up as it is told gone: \{bs[told_at - 1]}")
+    match mobile_audit::way_fault(bs, from=bx0, to=ax0, most=15.0) {
+      Some(f) => abort("\{hz}: Forest trail closes up: \{f}")
+      None => ()
+    }
+    match mobile_audit::way_fault(adds, from=add0, to=add0 - step, most=15.0) {
+      Some(f) => abort("\{hz}: Add closes up with no cut as it is told gone: \{f}")
+      None => ()
+    }
+    mobile_audit::assert_idle_quiet(t, label="\{hz} media closed up")
+    t.dispose()
+  }
+}
+
+test "media_picker: one let go by its x and taken away by the caller first goes on fading, told nothing; one the caller keeps comes back" {
+  let items = signals::signal([
+    MediaPickerItem::new("a", source="a.jpg", label="Alpine sunrise", state=MediaUploadState::MediaReady),
+    MediaPickerItem::new("b", source="b.jpg", label="Forest trail", state=MediaUploadState::MediaReady),
+  ])
+  let removed : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = media_picker_test_page(fn(col) {
+    let _ = MediaPickerField(col, title=fn() { "Media" }, items=fn() { items.get() }, max_items=6, on_pick=fn() { () }, on_remove=fn(id) {
+      removed.v.push(id)
+    })
+  })
+  let _ = t.frames(4, ms=8.0)
+  let ax0 = media_picker_test_tile_x(t, "Alpine sunrise")
+  let bx0 = media_picker_test_tile_x(t, "Forest trail")
+  let tile = media_picker_test_first_tile(t)
+
+  // 1. Kept by the caller: it comes back where it stood, the other makes way again
+  debug_assert(media_picker_test_tap(t, "Remove Alpine sunrise"), "the x")
+  let _ = t.frames(120, ms=8.0)
+  debug_assert(removed.v == ["a"], "told once")
+  debug_assert(media_picker_test_near(media_picker_test_tile_x(t, "Alpine sunrise"), ax0), "kept one back in its slot")
+  debug_assert(media_picker_test_near(media_picker_test_tile_x(t, "Forest trail"), bx0), "the other back after it")
+  let (s1, a1) = media_picker_test_seen(t, tile)
+  debug_assert((s1 - 1.0).abs() < 0.001 && a1 > 0.99, "kept one whole again: \{s1} \{a1}")
+  mobile_audit::assert_idle_quiet(t, label="kept")
+
+  // 2. Taken away by the caller mid-way: drawn on, fading, never told
+  debug_assert(media_picker_test_tap(t, "Remove Alpine sunrise"), "the x again")
+  let _ = t.frames(4, ms=8.0)
+  let (_, a_mid) = media_picker_test_seen(t, tile)
+  items.set([MediaPickerItem::new("b", source="b.jpg", label="Forest trail", state=MediaUploadState::MediaReady)])
+  let _ = t.frames(2, ms=8.0)
+  let (_, a_after) = media_picker_test_seen(t, tile)
+  debug_assert(a_after > 0.0 && a_after <= a_mid + 0.001, "goes on fading where it is: \{a_mid} → \{a_after}")
+  let _ = t.frames(120, ms=8.0)
+  debug_assert(removed.v == ["a"], "taken away first: not told again: \{removed.v.length()}")
+  debug_assert(media_picker_test_near(media_picker_test_tile_x(t, "Forest trail"), ax0), "the other closed up")
+  debug_assert(t.all(view::Role::Button, label="Remove Alpine sunrise").length() == 0, "gone")
+  mobile_audit::assert_idle_quiet(t, label="taken away")
+  t.dispose()
 }
