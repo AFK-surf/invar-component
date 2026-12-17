@@ -1,5 +1,6 @@
 import "mobile_audit"
 import "mobile_tokens"
+import "paint"
 import "signals"
 import "ui"
 import "view"
@@ -417,42 +418,251 @@ test "voice_bubble: a drag called off, or the bubble disabled under it, goes bac
   t.dispose()
 }
 
-///|
-test "voice_bubble: the disc plays and pauses on the finger's lift, its glyph turning on m_choose; tapped back and forth it turns from where it is" {
-  let pl = VoiceBubbleTestPlayer::new()
-  let t = voice_bubble_test_tree(pl)
-  let play = t.all(view::Role::Button, label="Play")[0]
-  let (cx, cy) = (play.rect.0 + play.rect.2 / 2.0, play.rect.1 + play.rect.3 / 2.0)
-  // (the pause glyph's layer: how far it shows; the two glyphs are the shapes drawn inside the disc, play then pause)
-  let pause_shown = fn() -> Double {
-    let seen : Array[Double] = []
-    for d in t.drawn() {
-      if d.shapes.length() > 0 && d.x >= play.rect.0 && d.x < play.rect.0 + play.rect.2 && d.y >= play.rect.1 && d.y < play.rect.1 + play.rect.3 {
-        seen.push(mobile_audit::seen_alpha(d))
+///| The disc's centre on `t`'s screen.
+fn voice_bubble_test_disc(t : ui::Tester) -> (Double, Double, (Double, Double, Double, Double)) {
+  let all = t.all(view::Role::Button, label="Play")
+  let play = if all.length() > 0 { all[0] } else { t.all(view::Role::Button, label="Pause")[0] }
+  (play.rect.0 + play.rect.2 / 2.0, play.rect.1 + play.rect.3 / 2.0, play.rect)
+}
+
+///| The top of the right piece of a play-pause outline (its least `y`).
+fn voice_bubble_test_top(sh : paint::Shape) -> Double {
+  let (pts, _) = sh.outlines[1]
+  let mut top = pts[1]
+  for i = 1; i < pts.length(); i = i + 2 {
+    if pts[i] < top {
+      top = pts[i]
+    }
+  }
+  top
+}
+
+///| The glyph drawn in the disc at `rect`: how far it has turned from play (`0`) to pause (`1`), read off its outline
+///| (its right piece's top, from where the triangle's point has it to where the right bar has it), and how opaque it is
+///| drawn. Exactly one node draws shapes in the disc, and its one shape is the two pieces of the turning glyph.
+fn voice_bubble_test_glyph(t : ui::Tester, rect : (Double, Double, Double, Double)) -> (Double, Double, paint::Shape) {
+  let seen : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && d.x >= rect.0 && d.x < rect.0 + rect.2 && d.y >= rect.1 && d.y < rect.1 + rect.3 {
+      seen.push(d)
+    }
+  }
+  if seen.length() != 1 || seen[0].shapes.length() != 1 || seen[0].shapes[0].outlines.length() != 2 {
+    abort("one turning glyph in the disc: \{seen.length()}")
+  }
+  let g = mobile_tokens::voice_play_glyph
+  let (p, q) = (voice_bubble_test_top(play_pause_shapes(0.0, g)[0]), voice_bubble_test_top(play_pause_shapes(1.0, g)[0]))
+  let sh = seen[0].shapes[0]
+  ((voice_bubble_test_top(sh) - p) / (q - p), mobile_audit::seen_alpha(seen[0]), sh)
+}
+
+///| Whether two shapes are drawn alike, point for point within `tol`.
+fn voice_bubble_test_same(a : paint::Shape, b : paint::Shape, tol~ : Double = 0.001) -> Bool {
+  if a.outlines.length() != b.outlines.length() {
+    return false
+  }
+  for i in 0..<a.outlines.length() {
+    let (pa, _) = a.outlines[i]
+    let (pb, _) = b.outlines[i]
+    if pa.length() != pb.length() {
+      return false
+    }
+    for j in 0..<pa.length() {
+      if (pa[j] - pb[j]).abs() > tol {
+        return false
       }
     }
-    if seen.length() != 2 {
-      abort("glyphs in the disc: \{seen.length()}")
-    }
-    seen[1]
   }
+  true
+}
+
+///|
+test "voice_bubble: the disc plays and pauses on the finger's lift, its one glyph turning by its shape on m_choose; tapped back and forth it turns from where it is" {
+  let pl = VoiceBubbleTestPlayer::new()
+  let t = voice_bubble_test_tree(pl)
+  let (cx, cy, rect) = voice_bubble_test_disc(t)
+  let g = mobile_tokens::voice_play_glyph
+  let turned = fn() { voice_bubble_test_glyph(t, rect).0 }
+  // (at rest: play-filled's triangle, centred by its ink, drawn whole)
+  let (k0, a0, s0) = voice_bubble_test_glyph(t, rect)
+  debug_assert(voice_bubble_test_near(k0, 0.0, tol=0.0001) && a0 == 1.0 && voice_bubble_test_same(s0, play_pause_shapes(0.0, g)[0]), "play at rest: \{k0}")
   t.touch(0, cx, cy)
   t.frame()
   debug_assert(!pl.playing.get(), "nothing on the down")
   t.touch(2, cx, cy)
   t.frame()
   debug_assert(pl.playing.get(), "played on the lift")
-  let seen = mobile_audit::assert_host_driven_motion(t, act=fn() { () }, probe=pause_shown, ms=120.0, min_frames=3, min_travel=0.2, label="glyph turning")
+  let seen = mobile_audit::assert_host_driven_motion(t, act=fn() { () }, probe=turned, ms=120.0, min_frames=3, min_travel=0.2, label="glyph turning")
   let mid = seen[seen.length() - 1]
   debug_assert(mid > 0.2 && mid < 0.999, "on its way: \{mid}")
   // (paused mid-turn: back from there, no jump)
   t.tap(cx, cy)
   let _ = t.frame_as_host()
-  let back = pause_shown()
+  let back = turned()
   debug_assert((back - mid).abs() < 0.3, "from where it was: \{mid} → \{back}")
   t.frames(60)
-  debug_assert(pause_shown() < 0.01 && !pl.playing.get(), "play again")
+  debug_assert(turned() < 0.01 && !pl.playing.get(), "play again")
   mobile_audit::assert_idle_quiet(t, label="disc")
+  t.dispose()
+}
+
+///|
+test "voice_bubble: play to pause and pause to play turn the glyph on the compositor at 120Hz and 240Hz, laying nothing out, then draw nothing" {
+  for period in [1000.0 / 120.0, 1000.0 / 240.0] {
+    let pl = VoiceBubbleTestPlayer::new()
+    let t = voice_bubble_test_tree(pl)
+    t.set_frame_period(period)
+    // (part played, so its time reads where it is whether it plays or not: only the glyph changes as it is toggled)
+    pl.position.set(2.0)
+    t.frames(30)
+    // (600ms of frames at its rate: the turn on `m_choose` and its landing)
+    let frames = (600.0 / period).to_int()
+    let (cx, cy, rect) = voice_bubble_test_disc(t)
+    let laid = mobile_audit::assert_motion_composited(t, during=fn() { t.tap(cx, cy) }, frames~, exempt=0, label="play to pause")
+    debug_assert(laid.length() > 3 && pl.playing.get(), "turned to pause: \{laid.length()}")
+    debug_assert(voice_bubble_test_near(voice_bubble_test_glyph(t, rect).0, 1.0, tol=0.0001), "the bars at rest")
+    // (its message plays on now, its share drawn on every frame: the glyph itself asks for none, as the pause shows)
+    pl.playing.set(false)
+    let laid = mobile_audit::assert_motion_composited(t, during=fn() { () }, frames~, exempt=0, label="pause to play")
+    debug_assert(laid.length() > 3, "turned back to play: \{laid.length()}")
+    debug_assert(voice_bubble_test_near(voice_bubble_test_glyph(t, rect).0, 0.0, tol=0.0001), "the triangle at rest")
+    mobile_audit::assert_idle_quiet(t, label="played glyph")
+    t.dispose()
+  }
+}
+
+///|
+test "voice_bubble: half way between play and pause the disc draws one figure part way between the two, wholly opaque, never the two glyphs faded across" {
+  let g = mobile_tokens::voice_play_glyph
+  let pl = VoiceBubbleTestPlayer::new()
+  let t = voice_bubble_test_tree(pl)
+  t.set_frame_period(1000.0 / 240.0)
+  let (cx, cy, rect) = voice_bubble_test_disc(t)
+  t.tap(cx, cy)
+  let mut mid : Option[(Double, Double, paint::Shape)] = None
+  for _ in 0..<120 {
+    let _ = t.frame_as_host()
+    let (k, a, sh) = voice_bubble_test_glyph(t, rect)
+    debug_assert(a == 1.0, "drawn wholly opaque on every frame: \{a}")
+    if mid is None && k >= 0.4 && k <= 0.6 {
+      mid = Some((k, a, sh))
+    }
+  }
+  guard mid is Some((k, _, sh)) else { abort("no frame near half way") }
+  debug_assert(!voice_bubble_test_same(sh, play_pause_shapes(0.0, g)[0], tol=0.1) && !voice_bubble_test_same(sh, play_pause_shapes(1.0, g)[0], tol=0.1), "neither end at \{k}")
+  // (the figure there: the right piece's point opened part way, its two outer corners apart, the left piece's cut
+  // part way to the left bar's right edge)
+  let (left, _) = sh.outlines[0]
+  let mut right_edge = left[0]
+  for i = 0; i < left.length(); i = i + 2 {
+    if left[i] > right_edge {
+      right_edge = left[i]
+    }
+  }
+  let s = g / 24.0
+  debug_assert(right_edge < 13.6 * s && right_edge > 9.8 * s, "the cut on its way: \{right_edge / s}")
+  t.dispose()
+}
+
+///| The turning glyph's outlines at `k`, `k` of the way, as `play_pause_shapes` makes them: one figure, its points as
+///| many at every `k`, each moving on without a jump, the overlap along the cut gone once the halves part.
+test "play_pause_shapes: one figure all the way, its points moving on without a jump from play-filled's triangle to the two bars" {
+  let g = mobile_tokens::voice_play_glyph
+  let s = g / 24.0
+  let mut last = play_pause_shapes(0.0, g)[0]
+  for i in 1..=400 {
+    let k = i.to_double() / 400.0
+    let sh = play_pause_shapes(k, g)[0]
+    debug_assert(sh.outlines.length() == 2 && sh.outlines[0].0.length() == 40 && sh.outlines[1].0.length() == 40, "two pieces of twenty points")
+    debug_assert(voice_bubble_test_same(sh, last, tol=0.25 * s), "no jump at \{k}")
+    last = sh
+  }
+  // (at the end: the bars, as pause-filled stands, on the glyph's middle)
+  let (l, _) = last.outlines[0]
+  let (r, _) = last.outlines[1]
+  let mut lo = l[0]
+  let mut hi = r[0]
+  for i = 0; i < 40; i = i + 2 {
+    lo = if l[i] < lo { l[i] } else { lo }
+    hi = if r[i] > hi { r[i] } else { hi }
+  }
+  debug_assert(voice_bubble_test_near(lo, 5.4 * s, tol=0.001) && voice_bubble_test_near(hi, 18.6 * s, tol=0.001), "the bars from 5.4 to 18.6: \{lo / s} … \{hi / s}")
+  // (at the start: as far forward as play-filled's triangle reads centred)
+  let dx = glyph_optical_dx(glyph_shapes("play-filled", g, .Medium), g)
+  let (p, _) = play_pause_shapes(0.0, g)[0].outlines[0]
+  let mut back = p[0]
+  for i = 0; i < 40; i = i + 2 {
+    back = if p[i] < back { p[i] } else { back }
+  }
+  debug_assert(dx > 0.0 && voice_bubble_test_near(back, 6.2 * s + dx, tol=0.001), "the triangle forward by its ink: \{dx}")
+  // (the cut: the halves laid over one another at the start, apart soon after)
+  let (l0, _) = play_pause_shapes(0.0, g)[0].outlines[0]
+  let (r0, _) = play_pause_shapes(0.0, g)[0].outlines[1]
+  let mut l_most = l0[0]
+  let mut r_least = r0[0]
+  for i = 0; i < 40; i = i + 2 {
+    l_most = if l0[i] > l_most { l0[i] } else { l_most }
+    r_least = if r0[i] < r_least { r0[i] } else { r_least }
+  }
+  debug_assert(l_most > r_least, "laid over one another along the cut: \{l_most / s} over \{r_least / s}")
+}
+
+///|
+test "voice_bubble: tapped back mid-turn the glyph turns back from where it is drawn without a jump, then draws nothing" {
+  for period in [1000.0 / 120.0, 1000.0 / 240.0] {
+    let pl = VoiceBubbleTestPlayer::new()
+    let t = voice_bubble_test_tree(pl)
+    t.set_frame_period(period)
+    let (cx, cy, rect) = voice_bubble_test_disc(t)
+    let turned = fn() { voice_bubble_test_glyph(t, rect).0 }
+    t.tap(cx, cy)
+    let ks : Array[Double] = []
+    for _ in 0..<200 {
+      let _ = t.frame_as_host()
+      ks.push(turned())
+      if ks[ks.length() - 1] > 0.45 {
+        break
+      }
+    }
+    let top = ks[ks.length() - 1]
+    debug_assert(top > 0.45 && top < 0.95, "half way: \{top}")
+    // (back to play: on from there, its steps no bigger than the way's own, never back to where it began at once)
+    t.tap(cx, cy)
+    debug_assert(!pl.playing.get(), "paused")
+    let mut prev = top
+    let mut most_step = 0.0
+    for i in 0..<200 {
+      let _ = t.frame_as_host()
+      let k = turned()
+      let step = (k - prev).abs()
+      most_step = if step > most_step { step } else { most_step }
+      if i == 0 {
+        debug_assert(k > 0.25, "not cut back to play: \{top} → \{k}")
+      }
+      prev = k
+    }
+    debug_assert(most_step < 0.3, "no jump on its way back: \{most_step}")
+    debug_assert(turned() < 0.0001, "play again")
+    mobile_audit::assert_idle_quiet(t, label="turned back")
+    t.dispose()
+  }
+}
+
+///|
+test "voice_bubble: with motion reduced, the disc's glyph is play or pause at once and asks for no frame" {
+  ui::set_reduced_motion(Some(true))
+  let pl = VoiceBubbleTestPlayer::new()
+  let t = voice_bubble_test_tree(pl)
+  let (cx, cy, rect) = voice_bubble_test_disc(t)
+  t.tap(cx, cy)
+  t.frame()
+  debug_assert(pl.playing.get() && voice_bubble_test_near(voice_bubble_test_glyph(t, rect).0, 1.0, tol=0.0001), "pause at once")
+  pl.position.set(10.0)
+  pl.playing.set(false)
+  t.frame()
+  debug_assert(voice_bubble_test_near(voice_bubble_test_glyph(t, rect).0, 0.0, tol=0.0001), "play at once")
+  mobile_audit::assert_idle_quiet(t, label="reduced glyph")
+  ui::set_reduced_motion(None)
   t.dispose()
 }
 
