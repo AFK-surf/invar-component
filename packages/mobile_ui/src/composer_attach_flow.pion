@@ -5,11 +5,13 @@
 ///| taken or chosen, the card goes down into the composer's card and is gone into it, as what was attached comes into
 ///| the composer's head; let go of with nothing (the scrim pressed, Back from the menu), it goes back into the `+`.
 ///|
-///| Photographs added fly there themselves (`AttachFlight`): each leaves its tile where it is drawn, and on one spring
-///| (`m_present`) goes on the compositor from that tile's place, size and square corners to its thumbnail's in the
-///| composer's head (`attached_thumb`, `attached_thumb_r`), following the head as the composer opens to it; its
-///| thumbnail, laid out at once, is not seen till it lands, and is seen in its place on the frame it lands, the two
-///| drawn alike. A tile scrolled out of the card is not flown: its thumbnail pops in. With motion reduced none flies.
+///| Photographs added fly there themselves (`AttachFlight`): each leaves its tile where it is drawn (or, for a tile
+///| scrolled out of the card, emerges from the card's matching inner edge fading in), and on a lightly staggered spring
+///| (`m_attach_fly`) goes on the compositor from its start rect and square corners to its thumbnail's in the composer's
+///| head (`attached_thumb`, `attached_thumb_r`), lifting with a soft shadow mid-flight and following the head as the
+///| composer opens to it; its thumbnail, laid out at once, is not seen till it lands, and is seen in its place on the
+///| frame it lands, the two drawn alike. A target off the horizontal thumbnail strip's visible edge is clamped inside
+///| the strip and fades smoothly into the edge, never protruding past the composer card. With motion reduced none flies.
 ///|
 ///| Every edge of the card and its corners go on springs (`m_present_pt`) from where they are drawn to where the next
 ///| step puts them, its ground and cut drawn there by the compositor alone, its ground turning from the menu's to the
@@ -46,21 +48,25 @@ pub struct AttachHost {
   front : signals::Signal[Bool]
   // (the card as drawn in the window, for tests and what moves with it)
   seen : signals::Ref[(Double, Double, Double, Double)]
-  // (the photographs' tiles as they are made, their thumbnails in the composer's head where laid out, and the
-  // photographs flying from the one to the other)
+  // (the photographs' tiles as they are made, their thumbnails in the composer's head where laid out, the thumbnail
+  // strip's visible viewport rect, and the photographs flying from the one to the other)
   tiles : signals::Ref[Array[(String, view::View)]]
   slots : signals::Ref[Array[(String, (Double, Double, Double, Double))]]
+  strip : signals::Ref[Option[(Double, Double, Double, Double)]]
   flights : signals::Ref[Array[AttachFlight]]
   flight_keys : signals::Signal[Array[String]]
   serial : signals::Ref[Int]
 }
 
-///| A photograph flying from its tile to its thumbnail: where it left from in the window (`x, y, w, h`), how far it is
-///| on its way (`0` to `1`), whether it has landed, and where it was drawn last (for tests).
+///| A photograph flying from its tile (or the card's inner edge when scrolled out) to its thumbnail: where it left from
+///| in the window (`x, y, w, h`), whether it emerged from the card's edge (`from_edge`), its frame-0 estimated landing
+///| point (`est`), how far it is on its way (`0` to `1`), whether it has landed, and where it was drawn last (for tests).
 pub struct AttachFlight {
   key : String
   photo : AttachPhoto
   from : (Double, Double, Double, Double)
+  from_edge : Bool
+  est : (Double, Double)
   way : motion::NodeWay
   landed : signals::Signal[Bool]
   drawn : signals::Ref[(Double, Double, Double, Double)]
@@ -80,6 +86,7 @@ pub fn AttachHost::new() -> AttachHost {
     seen: ui::ref_new((0.0, 0.0, 0.0, 0.0)),
     tiles: ui::ref_new([]),
     slots: ui::ref_new([]),
+    strip: ui::ref_new(None),
     flights: ui::ref_new([]),
     flight_keys: signals::signal([]),
     serial: ui::ref_new(0),
@@ -123,7 +130,7 @@ pub fn AttachHost::flight_of(self : AttachHost, id : String) -> Option[((Double,
   None
 }
 
-///| The thumbnail of `id` laid out at `r` in the window (`None`: gone).
+///| The thumbnail of `id` laid out at `r` in the window (`None`: gone; cancels any active flight for `id`).
 pub fn AttachHost::place_slot(self : AttachHost, id : String, r : Option[(Double, Double, Double, Double)]) -> Unit {
   let next : Array[(String, (Double, Double, Double, Double))] = []
   for kv in self.slots.v {
@@ -133,9 +140,32 @@ pub fn AttachHost::place_slot(self : AttachHost, id : String, r : Option[(Double
   }
   match r {
     Some(x) => next.push((id, x))
-    None => ()
+    None => self.cancel(id)
   }
   self.slots.v = next
+}
+
+///| The horizontal thumbnail strip's visible viewport rect in the window (`None`: unmounted).
+pub fn AttachHost::place_strip(self : AttachHost, r : Option[(Double, Double, Double, Double)]) -> Unit {
+  self.strip.v = r
+}
+
+///| Cancel any active flight for photograph `id` so `flying(id)` never remains stuck when removed mid-flight.
+pub fn AttachHost::cancel(self : AttachHost, id : String) -> Unit {
+  for f in self.flights.v {
+    if f.photo.id == id && !f.landed.untracked() {
+      f.landed.set(true)
+    }
+  }
+}
+
+///| Cancel all active flights (e.g. when the composer sends or clears mid-flight).
+pub fn AttachHost::cancel_all(self : AttachHost) -> Unit {
+  for f in self.flights.v {
+    if !f.landed.untracked() {
+      f.landed.set(true)
+    }
+  }
 }
 
 ///| Where the thumbnail of `id` is laid out in the window.
@@ -279,17 +309,14 @@ pub fn ComposerAttachFlow(
       if got.length() > 0 {
         on_attach(got)
         host.close(attached=true)
-        host.chosen.set([])
       }
     }
-    // (how far the step's pane is drawn off where it is laid out at a moment: where its tiles are drawn)
-    let pane_off : signals::Ref[(Double) -> (Double, Double)] = ui::ref_new(fn(_t : Double) -> (Double, Double) { (0.0, 0.0) })
     let add = fn(got : Array[AttachPhoto]) {
-      composer_attach_flow_fly(layer, host, got, pane_off)
+      composer_attach_flow_fly(layer, host, anchors, laid, got)
       attach(got)
     }
     layer.show(fn() { host.up.get() }, fn(s : view::View) -> Unit {
-      composer_attach_flow_up(s, host, anchors, laid, photos, attach, add, pane_off, on_take, on_files, on_plugins, on_all, words, grid_words)
+      composer_attach_flow_up(s, host, anchors, laid, photos, attach, add, on_take, on_files, on_plugins, on_all, words, grid_words)
     })
     // (the photographs flying into the composer's head, over all of it; none left unseen once it is gone)
     let _ = layer.box(fn(fl : view::View) -> Unit {
@@ -311,9 +338,19 @@ pub fn ComposerAttachFlow(
   })
 }
 
-///| The photographs `got` set flying from their tiles (as drawn now, in a pane drawn `pane_off` off its place), those
-///| landed before let go of; none where motion is reduced, nor one whose tile is out of the card.
-fn composer_attach_flow_fly(layer : view::View, host : AttachHost, got : Array[AttachPhoto], pane_off : signals::Ref[(Double) -> (Double, Double)]) -> Unit {
+///| The photographs `got` set flying from their tiles (or from the card's top/bottom inner edge when scrolled out of
+///| viewport), those landed before let go of; none where motion is reduced.
+fn composer_attach_flow_fly(
+  layer : view::View,
+  host : AttachHost,
+  anchors : ComposerAnchors,
+  laid : signals::Signal[(Double, Double, Double, Double)],
+  got : Array[AttachPhoto],
+) -> Unit {
+  // Cancel any stale active flight for an id being re-added.
+  for p in got {
+    host.cancel(p.id)
+  }
   let kept : Array[AttachFlight] = []
   for f in host.flights.v {
     if !f.landed.untracked() {
@@ -321,32 +358,70 @@ fn composer_attach_flow_fly(layer : view::View, host : AttachHost, got : Array[A
     }
   }
   if !signals::untracked(ui::reduced_motion) {
-    let now = layer.cause_at()
-    let (ox, oy) = (pane_off.v)(now)
-    let (_, cy, _, ch) = host.seen.v
-    for p in got {
-      match host.tile_of(p.id) {
+    let (seen_x, seen_y, seen_w, seen_h) = host.seen.v
+    let (cx, cy, cw, ch) = if seen_w > 0.0 && seen_h > 0.0 {
+      (seen_x, seen_y, seen_w, seen_h)
+    } else {
+      let (lx, ly, lw, lh) = signals::untracked(fn() { laid.get() })
+      let (el, et, er, eb, _) = attach_flow_edges(Some(AttachPhotos), false, lw, lh, (0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0), mobile_tokens::safe_top(layer), mobile_tokens::safe_bottom(layer))
+      (lx + el, ly + et, lw - el - er, lh - et - eb)
+    }
+    let d = mobile_tokens::attached_thumb
+    let gap = mobile_tokens::attached_gap
+    let inset = mobile_tokens::addon_inset
+    let edge_s = d * mobile_tokens::attach_fly_edge_scale
+    let min_x = cx + inset
+    let max_x = if cx + cw - inset - edge_s > min_x { cx + cw - inset - edge_s } else { min_x }
+    let clamp_x = fn(v : Double) { if v < min_x { min_x } else if v > max_x { max_x } else { v } }
+    let prev = host.slots.v.length()
+    let total_n = prev + got.length()
+    let total_w = total_n.to_double() * d + (if total_n > 1 { (total_n - 1).to_double() * gap } else { 0.0 })
+    let (card_x, card_y, card_w, _) = signals::untracked(fn() { anchors.card_at.get() })
+    for idx, p in got {
+      let (from, from_edge) = match host.tile_of(p.id) {
         Some(tile) => {
-          let (x, y, w, h) = tile.placed_window_now()
-          let from = (x + ox, y + oy, w, h)
-          if w > 0.0 && from.1 + h > cy && from.1 < cy + ch {
-            host.serial.v = host.serial.v + 1
-            let way = motion::NodeWay::new(0.0)
-            let f = AttachFlight::{
-              key: p.id + "#" + host.serial.v.to_string(),
-              photo: p,
-              from,
-              way,
-              landed: signals::signal(false),
-              drawn: ui::ref_new(from),
-              last: ui::ref_new(None),
-            }
-            mobile_tokens::go_way(way, layer, 1.0, mobile_tokens::m_present, reach=mobile_tokens::attach_fly_reach, tint=0.0)
-            kept.push(f)
+          let (fx, fy, tw, th) = tile.placed_window_now()
+          let mid_y = fy + th / 2.0
+          if tw > 0.0 && mid_y >= cy && mid_y <= cy + ch {
+            ((fx, fy, tw, th), false)
+          } else if tw > 0.0 && mid_y < cy {
+            ((clamp_x(fx + tw / 2.0 - edge_s / 2.0), cy + inset, edge_s, edge_s), true)
+          } else if tw > 0.0 {
+            ((clamp_x(fx + tw / 2.0 - edge_s / 2.0), cy + ch - inset - edge_s, edge_s, edge_s), true)
+          } else {
+            ((cx + (cw - edge_s) / 2.0, cy + ch - inset - edge_s, edge_s, edge_s), true)
           }
         }
-        None => ()
+        None => ((cx + (cw - edge_s) / 2.0, cy + ch - inset - edge_s, edge_s, edge_s), true)
       }
+      // Estimate frame-0 landing point so the photograph starts moving toward the composer immediately with zero pause.
+      let est = match host.strip.v {
+        Some((sx, sy, sw, _)) if sw > 0.0 => {
+          let scroll_x = if prev > 0 && total_w > sw { total_w - sw } else { 0.0 }
+          (sx + (prev + idx).to_double() * (d + gap) - scroll_x, sy)
+        }
+        _ =>
+        if card_w > 0.0 {
+          (card_x + inset + idx.to_double() * (d + gap), card_y - d)
+        } else {
+          (from.0, from.1)
+        }
+      }
+      host.serial.v = host.serial.v + 1
+      let way = motion::NodeWay::new(0.0)
+      let f = AttachFlight::{
+        key: p.id + "#" + host.serial.v.to_string(),
+        photo: p,
+        from,
+        from_edge,
+        est,
+        way,
+        landed: signals::signal(false),
+        drawn: ui::ref_new(from),
+        last: ui::ref_new(None),
+      }
+      mobile_tokens::go_way(way, layer, 1.0, mobile_tokens::m_attach_fly(idx), reach=mobile_tokens::attach_fly_reach, tint=0.0)
+      kept.push(f)
     }
   }
   host.flights.v = kept
@@ -357,10 +432,27 @@ fn composer_attach_flow_fly(layer : view::View, host : AttachHost, got : Array[A
   host.flight_keys.set(keys)
 }
 
-///| Where `f` lands at `t`: its thumbnail where it is laid out, drawn off as the head is (its last, else where it
-///| left from, while the thumbnail is laid out nowhere).
-fn composer_attach_flow_dest(host : AttachHost, anchors : ComposerAnchors, f : AttachFlight, t : Double) -> (Double, Double) {
-  match host.slot_of(f.photo.id) {
+///| Horizontal visible bounds `(left, right)` of the composer's thumbnail strip in the window.
+fn composer_attach_flow_strip_bounds(host : AttachHost, anchors : ComposerAnchors) -> Option[(Double, Double)] {
+  match host.strip.v {
+    Some((sx, _, sw, _)) if sw > 0.0 => Some((sx, sx + sw))
+    _ => {
+      let (cx, _, cw, _) = signals::untracked(fn() { anchors.card_at.get() })
+      if cw > 0.0 {
+        Some((cx + mobile_tokens::addon_inset, cx + cw - mobile_tokens::addon_inset))
+      } else {
+        None
+      }
+    }
+  }
+}
+
+///| Where `f` lands at `t` (`tx, ty, to_edge`): its thumbnail where laid out (or frame-0 estimate `f.est`), drawn off
+///| as the head is. If the target falls completely outside the visible thumbnail strip, `tx` is clamped to the strip's
+///| matching inner edge and `to_edge` is `true` so the photograph fades smoothly into the edge instead of protruding
+///| outside the composer card.
+fn composer_attach_flow_dest(host : AttachHost, anchors : ComposerAnchors, f : AttachFlight, t : Double) -> (Double, Double, Bool) {
+  let (rx, ry) = match host.slot_of(f.photo.id) {
     Some((x, y, _, _)) => {
       f.last.v = Some((x, y))
       (x, y + anchors.head_off_at(t))
@@ -368,14 +460,28 @@ fn composer_attach_flow_dest(host : AttachHost, anchors : ComposerAnchors, f : A
     None =>
     match f.last.v {
       Some((x, y)) => (x, y + anchors.head_off_at(t))
-      None => (f.from.0, f.from.1)
+      None => (f.est.0, f.est.1 + anchors.head_off_at(t))
     }
+  }
+  let d = mobile_tokens::attached_thumb
+  match composer_attach_flow_strip_bounds(host, anchors) {
+    Some((left, right)) =>
+    if rx + d <= left + 0.5 {
+      (left, ry, true)
+    } else if rx >= right - 0.5 {
+      let edge_x = if right - d > left { right - d } else { left }
+      (edge_x, ry, true)
+    } else {
+      (rx, ry, false)
+    }
+    None => (rx, ry, false)
   }
 }
 
 ///| One photograph flying (`f`) in `n`: laid as big as its thumbnail at the room's corner, drawn from its tile's place
-///| and size to its thumbnail's, scaled about its top corner, its corners going from square to the thumbnail's; let
-///| go of for the thumbnail once it is there and the head is drawn where it is laid out.
+///| and size (or the card's inner edge) to its thumbnail's, scaled about its top corner, its corners going from square
+///| to the thumbnail's with a soft mid-flight lift shadow; let go of for the thumbnail once it is there and the head is
+///| drawn where it is laid out.
 fn composer_attach_flow_flyer(
   n : view::View,
   host : AttachHost,
@@ -388,21 +494,83 @@ fn composer_attach_flow_flyer(
   let s0 = sw / d
   let r_to = attached_thumb_r()
   let scale_of = fn(k : Double) { s0 + (1.0 - s0) * k }
+  let clamp01 = fn(v : Double) { if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v } }
+  let fade = mobile_tokens::attach_fly_fade_share
   let _ = n
   .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None))
   .fixed(d, d)
   .points(view::Live::Is(false))
   .clips(view::Live::Is(true))
-  .group_alpha(view::Live::By(fn() { if f.landed.get() { 0.0 } else { 1.0 } }))
-  .scale(view::Live::By(fn() { scale_of(f.way.shown(n)) }), about=view::Pivot::At(0.0, 0.0))
-  .ground_drawn(view::Live::By(fn() {
-    let k = f.way.shown(n)
-    let c = r_to * k / scale_of(k)
-    view::GroundShape::{ ..view::ground_as_laid, corners: Some((c, c, c, c)) }
+  .group_alpha(view::Live::By(fn() {
+    if f.landed.get() {
+      0.0
+    } else {
+      let kc = clamp01(f.way.shown(n))
+      let mut a = 1.0
+      if f.from_edge {
+        let fi = clamp01(kc / fade)
+        if fi < a {
+          a = fi
+        }
+      }
+      let (_, _, to_edge) = composer_attach_flow_dest(host, anchors, f, n.cause_at())
+      if to_edge {
+        let fo = clamp01((1.0 - kc) / fade)
+        if fo < a {
+          a = fo
+        }
+      }
+      a
+    }
   }))
+  .scale(view::Live::By(fn() { scale_of(f.way.shown(n)) }), about=view::Pivot::At(0.0, 0.0))
+  let _ = surface(
+    n,
+    SurfaceKind::Well,
+    radius=SurfaceRadius::Keep,
+    fill_by=fn() { mobile_tokens::with_alpha(mobile_tokens::theme(n).canvas, 0.0) },
+    lift=SurfaceLift::Float,
+    lift_shown=fn() {
+      if f.landed.get() {
+        0.0
+      } else {
+        let kc = clamp01(f.way.shown(n))
+        4.0 * kc * (1.0 - kc)
+      }
+    },
+    drawn_by=fn() {
+      let kc = clamp01(f.way.shown(n))
+      let sc = scale_of(kc)
+      let c = r_to * kc / sc
+      let mut dx = 0.0
+      let mut dw = 0.0
+      if kc > 0.65 {
+        match composer_attach_flow_strip_bounds(host, anchors) {
+          Some((left, right)) => {
+            let (tx, _, to_edge) = composer_attach_flow_dest(host, anchors, f, n.cause_at())
+            if !to_edge {
+              let x = sx + (tx - sx) * kc
+              let w = d * sc
+              let blend = clamp01((kc - 0.65) / 0.35)
+              if x + w > right {
+                dw = -(x + w - right) * blend / sc
+              } else if x < left {
+                let over = (left - x) * blend / sc
+                dx = over
+                dw = -over
+              }
+            }
+          }
+          None => ()
+        }
+      }
+      view::GroundShape::{ ..view::ground_as_laid, dx, dw, corners: Some((c, c, c, c)) }
+    },
+    tells=false,
+  )
   let _ = mobile_tokens::moved_by_way(n, f.way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
     let k = f.way.value_at(t)
-    let (tx, ty) = composer_attach_flow_dest(host, anchors, f, t)
+    let (tx, ty, _) = composer_attach_flow_dest(host, anchors, f, t)
     let (lx, ly, _, _) = signals::untracked(fn() { laid.get() })
     let x = sx + (tx - sx) * k
     let y = sy + (ty - sy) * k
@@ -472,7 +640,6 @@ fn composer_attach_flow_up(
   photos : Array[AttachPhoto],
   attach : (Array[AttachPhoto]) -> Unit,
   add : (Array[AttachPhoto]) -> Unit,
-  pane_off : signals::Ref[(Double) -> (Double, Double)],
   on_take : () -> AttachPhoto,
   on_files : () -> Unit,
   on_plugins : () -> Unit,
@@ -527,7 +694,6 @@ fn composer_attach_flow_up(
     let card = in_room(Some(anchors.card_at.get()))
     attach_flow_edges(step, host.landing.v, w, h, add, card, mobile_tokens::safe_top(s), mobile_tokens::safe_bottom(s))
   }
-  pane_off.v = fn(t : Double) -> (Double, Double) { (el.value_at(t), et.value_at(t)) }
   let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
   let cancel = fn() {
     match pending.v {
@@ -564,13 +730,14 @@ fn composer_attach_flow_up(
     } else {
       if clears() && !faded {
         // (its photographs flying out: gone quickly where it stands, before they are half way, nothing of it under them)
-        shown.go(s, 0.0, motion::tween(mobile_tokens::tray_out_ms, ease=.Out))
+        shown.go(s, 0.0, motion::tween(mobile_tokens::attach_fly_card_out_ms, ease=.Out))
       } else {
         mobile_tokens::go_way(shown, s, 0.0, mobile_tokens::m_present, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
       }
       pending.v = Some(s.at_moment(end_of(), fn() {
         pending.v = None
         if host.on.untracked() is None {
+          host.chosen.set([])
           host.up.set(false)
         }
       }))
