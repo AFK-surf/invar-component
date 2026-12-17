@@ -4,7 +4,6 @@
 ///| A sheet presented over the window sinks the tab bar `10pt` and fades it on the sheet's spring, never unmounting it.
 
 import "mobile_tokens"
-import "motion"
 import "signals"
 import "ui"
 import "ui_context"
@@ -33,12 +32,10 @@ pub fn SheetPresence::covers(self : SheetPresence) -> Bool {
 }
 
 ///| A tab's own: what its pages tell its shell (how to take a pushed page back, `true` where there was one to take), and
-///| its page's way to its top while it goes: what calls it off (`homing`) and the step it takes each frame (`step`),
-///| both `None` at rest.
+///| the end moment of an in-flight `Scroll::spring_to(0.0)` glide so a second press on the active tab adds no second way.
 struct ShellSlot {
   pops : Array[() -> Bool]
-  homing : signals::Ref[Option[() -> Unit]]
-  step : signals::Ref[Option[() -> Unit]]
+  homing_end : signals::Ref[Option[Double]]
 }
 
 ///|
@@ -72,104 +69,20 @@ pub fn shell_page_tail(v : view::View) -> Double {
   mobile_tokens::foot_of(v) + mobile_tokens::tab_h + mobile_tokens::shell_fade
 }
 
-///| How far ahead each step of a page's way to its top aims: matched to the 240Hz step cadence (`frame_budget_ms`).
-let shell_home_frame : Double = mobile_tokens::frame_budget_ms
-
-///| The scroll `sc` taken to its top on `m_snap` from where it is drawn (at once with motion reduced). The spring is
-///| followed by the scroll's own glide (`Scroll::edge_toward`, said again each frame at the speed that meets the spring
-///| a frame on), so the scroll glides by itself between frames and the framework catches it as it catches a fling: a
-///| finger down on the page stops it where it is drawn that frame, presses nothing, and has it from there 1:1
-///| (`Scroll::in_hand`, which also calls off the step to come). `slot.homing` holds what calls the way off while it goes; a
-///| press on the tab again meanwhile adds nothing (it is on its way there already).
-///|
-///| It lands at `land`: the moment the spring comes within half a device pixel of the top (where it draws at the top),
-///| found by halves (about ten reads of the spring) as it sets out. Each glide said asks for a frame at the moment it
-///| would reach the top at its speed, and that is never taken back (INVAR_ISSUES #18), so no glide is said that would
-///| reach it after `land`: each goes at
-///| least fast enough to be there by then (the spring's sub-pixel tail a straight last step), the last parking itself
-///| there. Nothing asks for a frame past `land`.
-// TODO(INVAR_ISSUES #30): `Scroll` has no public spring glide to a place (`glide_to` is private, `Tree::list_bring` is a
-// page list's only), so the spring is stepped from here; once it has one, hand this to it and drop the steps.
-fn shell_scroll_home(v : view::View, sc : view::Scroll, slot : ShellSlot) -> Unit {
-  let homing = slot.homing
-  if homing.v is Some(_) {
+///| The scroll `sc` taken to its top on a critically damped spring (`Scroll::spring_to(0.0)`) from where it is drawn (at
+///| once with motion reduced): a finger down catches it where drawn, and pressing the active tab again while this glide
+///| is still under way adds no second way.
+fn shell_scroll_home(sc : view::Scroll, slot : ShellSlot) -> Unit {
+  match (slot.homing_end.v, sc.glides_till()) {
+    (Some(end), Some(now)) if end == now => return
+    _ => ()
+  }
+  if sc.drawn_now() <= 0.5 {
+    slot.homing_end.v = None
     return
   }
-  let from = sc.drawn_now()
-  if from <= 0.5 {
-    return
-  }
-  if signals::untracked(ui::reduced_motion) {
-    sc.put(0.0)
-    return
-  }
-  let way = motion::NodeWay::new(from)
-  // (a scroll in points: a point a unit)
-  mobile_tokens::go_way(way, v, 0.0, mobile_tokens::m_snap, reach=1.0, tint=0.0)
-  // (read, never drawn: its end moment no wake of its own)
-  way.stop()
-  // (the first whole millisecond it is within half a device pixel of the top, where it draws there: found by halves
-  // between now and the end `go_way` gave it (`landing`'s, a frame on from that moment), `m_snap` critically damped and
-  // set out from rest, so it only falls on its way)
-  let px = signals::untracked(fn() { v.pixel_scale() })
-  let near = mobile_tokens::land_px / (if px > 0.0 { px } else { 1.0 })
-  let t0 = v.cause_at()
-  let mut lo = 0.0
-  let mut hi = (way.ends_at() - t0).ceil()
-  if hi < 1.0 {
-    hi = 1.0
-  }
-  while hi - lo > 1.0 {
-    let mid = ((lo + hi) / 2.0).floor()
-    if way.value_at(t0 + mid) >= near {
-      lo = mid
-    } else {
-      hi = mid
-    }
-  }
-  let land = t0 + hi
-  let next : signals::Ref[() -> Unit] = ui::ref_new(fn() { })
-  let step = slot.step
-  // (called off, landed or let go with the window: the step to come, and the step itself, which holds itself, let go)
-  let stop = fn() {
-    (next.v)()
-    next.v = fn() { }
-    step.v = None
-    homing.v = None
-  }
-  homing.v = Some(stop)
-  step.v = Some(fn() {
-    next.v = fn() { }
-    // (the hand on it: its from here, nothing put over it)
-    if signals::untracked(fn() { sc.in_hand() }) {
-      stop()
-      return
-    }
-    let t = v.cause_at()
-    let x = sc.at(v.tree)
-    // (a millisecond kept in hand: a glide's end is counted up to whole milliseconds)
-    let left = land - t - 1.0
-    if x <= 0.0 || left < 1.0 {
-      // (there, or as good as: put, which asks for nothing after it)
-      sc.put(0.0)
-      stop()
-      return
-    }
-    let ahead = way.value_at(t + shell_home_frame)
-    let speed = (x - ahead) / shell_home_frame
-    let least = x / left
-    sc.edge_toward(-(if speed > least { speed } else { least }))
-    match step.v {
-      // (stepped a 240Hz frame on: a slower display draws its own frames between, each request met at its next one)
-      Some(f) if left > shell_home_frame => next.v = v.at_moment(t + mobile_tokens::frame_budget_ms, f)
-      // (the last frame's: the glide parks itself at the top by `land`)
-      _ => stop()
-    }
-  })
-  match step.v {
-    Some(f) => f()
-    None => ()
-  }
+  sc.spring_to(0.0)
+  slot.homing_end.v = sc.glides_till()
 }
 
 ///| The window: `tabs` in a `TabBar` (with `action`, its circle) at the foot, tab `i`'s page built by `page` once,
@@ -199,27 +112,9 @@ pub fn MobileShell(
     let slots : Array[ShellSlot] = []
     let scrolls : Array[view::Scroll] = []
     for _t in tabs {
-      let home : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
-      slots.push(ShellSlot::{ pops: [], homing: home, step: ui::ref_new(None) })
-      let sc = view::Scroll::list()
-      scrolls.push(sc)
-      // (a finger on the page calls its way to the top off as it lands)
-      root.reacts(fn() { sc.in_hand() }, fn(held : Bool) -> Unit {
-        match home.v {
-          Some(stop) if held => stop()
-          _ => ()
-        }
-      }, at_start=false)
+      slots.push(ShellSlot::{ pops: [], homing_end: ui::ref_new(None) })
+      scrolls.push(view::Scroll::list())
     }
-    // (the window let go: each page's way to its top called off, its steps let go with it)
-    let _ = root.owns(fn() {
-      for slot in slots {
-        match slot.homing.v {
-          Some(stop) => stop()
-          None => ()
-        }
-      }
-    })
     let _ = root.box(fn(pages : view::View) -> Unit {
       let _ = pages.over(view::Live::Is(true))
       pages.switch_kept(selected, fn(tv : view::View, tab : Int) -> Unit {
@@ -246,7 +141,7 @@ pub fn MobileShell(
           return
         }
       }
-      shell_scroll_home(root, scrolls[i], slots[i])
+      shell_scroll_home(scrolls[i], slots[i])
     }
     // (the soft edge over the tab bar grows as far as what the tab on screen holds goes on under it)
     let past = fn() {
@@ -262,7 +157,7 @@ pub fn MobileShell(
         let th = mobile_tokens::theme(foot)
         mobile_tokens::fade_tint_any([surface_fill(th, SurfaceKind::Floating), surface_fill(th, SurfaceKind::Pill), th.ink, th.accent, th.on_accent, th.shadow_float.ink])
       })
-      let _ = TabBar(foot, items=tabs, selected~, on_select~, on_reselect=reselect, action?=action, hidden=fn() { way.shown(foot) })
+      let _ = TabBar(foot, items=tabs, selected~, on_select~, on_reselect=reselect, action?=action, hidden=fn() { way.shown(foot) }, hidden_way=way)
     })
   })
 }
