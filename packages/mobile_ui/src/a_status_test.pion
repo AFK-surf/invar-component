@@ -229,13 +229,14 @@ test "a_selection: Check is a chosen row's badge, an accent 22pt disc with a whi
     mobile_audit::assert_idle_quiet(t, label="badge at rest")
     // (turned back on its way out: it grows again from where it is drawn)
     on.set(false)
-    let _ = t.frames(3)
+    // (a third of the way through `m_select_leave`'s 80ms)
+    t.frame(ms=30.0)
     let (a1, w1) = disc()
     debug_assert(a1 > 0.05 && a1 < 0.95 && w1 < 22.0, "on its way out: \{a1} \{w1}")
     on.set(true)
     let _ = t.frame()
-    let (a2, _) = disc()
-    debug_assert((a2 - a1).abs() < 0.2, "no jump on the turn: \{a1} then \{a2}")
+    let (a2, w2) = disc()
+    debug_assert((a2 - a1).abs() < 0.3 && (w2 - w1).abs() < 1.5, "no jump on the turn: \{a1} \{w1} then \{a2} \{w2}")
     let _ = t.frames(60)
     debug_assert(disc().0 == 1.0, "back in")
     mobile_audit::assert_idle_quiet(t, label="badge turned")
@@ -251,13 +252,168 @@ test "a_selection: Circle is 22pt, a 1.5pt ink3 ring off, an accent disc with a 
     let _ = t.frames(2, ms=16.0)
     let ring = fn() { a_status_test_where(a_status_test_sized(t, 22.0), fn(x) { x.edge.0 > 0.0 }) }
     debug_assert(ring().length() == 1 && ring()[0].edge == (1.5, th.ink3) && ring()[0].radius == 11.0 && ring()[0].alpha == 1.0, "ring")
-    let disc = fn() { a_status_test_alpha(t, 22.0, fn(x) { x.ground == th.accent }) }
+    let disc = fn() { a_status_test_badge(t, th).0 }
     debug_assert(disc() == 0.0, "no disc off")
     let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { on.set(true) }, probe=disc, min_travel=0.99, label="circle fills")
     let tick = a_status_test_where(t.drawn(), fn(x) { x.w == 22.0 && x.shapes.length() == 1 && x.tint == th.on_accent && x.alpha == 1.0 })
     debug_assert(tick.length() == 1, "white tick")
     debug_assert(ring()[0].alpha == 0.0, "no ring under the disc")
     mobile_audit::assert_idle_quiet(t, label="circle at rest")
+    t.dispose()
+  }
+}
+
+///| The choice's disc drawn now (`SelectionIndicator`): the most opaque accent disc's alpha and width (`0`s: none).
+fn a_status_test_badge(t : ui::Tester, th : mobile_tokens::Theme) -> (Double, Double) {
+  let mut out = (0.0, 0.0)
+  for x in t.drawn() {
+    if x.ground == th.accent && x.alpha > out.0 {
+      out = (x.alpha, x.w)
+    }
+  }
+  out
+}
+
+///| The frames drawn as a host draws them for `ms` after `act`: the moment each is drawn (ms after `act`) and what
+///| `probe` reads then.
+fn a_status_test_trace(t : ui::Tester, act : () -> Unit, probe : () -> (Double, Double), ms~ : Double = 400.0) -> Array[(Double, Double, Double)] {
+  let from = t.time()
+  act()
+  let out : Array[(Double, Double, Double)] = []
+  while t.time() < from + ms {
+    if t.frame_as_host() {
+      let (a, w) = probe()
+      out.push((t.time() - from, a, w))
+    }
+  }
+  out
+}
+
+///| When `trace` last changed (ms after its act): where it came to rest.
+fn a_status_test_rests(trace : Array[(Double, Double, Double)]) -> Double {
+  let mut at = 0.0
+  for i = 1; i < trace.length(); i = i + 1 {
+    let (ms, a, w) = trace[i]
+    let (_, a0, w0) = trace[i - 1]
+    if (a - a0).abs() > 0.0001 || (w - w0).abs() > 0.0001 {
+      at = ms
+    }
+  }
+  at
+}
+
+test "a_selection: chosen, the badge is solid within 40ms and pops a touch past its size; taken away it is clear while small within 75ms, quicker than it came; at 120Hz and 240Hz, laying nothing out" {
+  for style in [SelectionStyle::Check, SelectionStyle::Circle] {
+    for hz in [120.0, 240.0] {
+      let th = mobile_tokens::Theme::light()
+      let d = mobile_tokens::select_circle
+      let on = signals::signal(false)
+      let t = a_status_test_page(fn(p) { let _ = SelectionIndicator(p, selected=fn() { on.get() }, style=style) })
+      t.set_frame_period(1000.0 / hz)
+      let _ = t.frames(2, ms=16.0)
+      let probe = fn() { a_status_test_badge(t, th) }
+      let into = a_status_test_trace(t, fn() { on.set(true) }, probe)
+      debug_assert(into.length() >= 10, "\{hz}Hz: drawn on the host's frames: \{into.length()}")
+      let mut seen = false
+      let mut most = 0.0
+      for f in into {
+        let (ms, a, w) = f
+        if ms <= 20.0 && a > 0.0 {
+          seen = true
+        }
+        if ms >= 40.0 && ms < 40.0 + 1000.0 / hz {
+          debug_assert(a == 1.0, "\{hz}Hz: solid by 40ms, not a pale wash: \{a} at \{ms}ms")
+        }
+        if w > most {
+          most = w
+        }
+      }
+      debug_assert(seen, "\{hz}Hz: seen within 20ms")
+      debug_assert(most > d + 0.15 && most < d * 1.03, "\{hz}Hz: a touch past its size and back: \{most}")
+      let (_, a_in, w_in) = into[into.length() - 1]
+      debug_assert(a_in == 1.0 && (w_in - d).abs() < 0.01, "\{hz}Hz: whole: \{a_in} \{w_in}")
+      mobile_audit::assert_idle_quiet(t, label="\{hz}Hz chosen")
+      let out = a_status_test_trace(t, fn() { on.set(false) }, probe)
+      let mut clear = -1.0
+      for f in out {
+        let (ms, a, w) = f
+        // (no pale mark of its whole size left fading: faded, it is small)
+        if a > 0.0 && a < 1.0 {
+          debug_assert(w < d * 0.85, "\{hz}Hz: faded only once small: \{a} at \{w}pt, \{ms}ms")
+        }
+        if a == 0.0 && clear < 0.0 {
+          clear = ms
+        }
+      }
+      debug_assert(clear > 0.0 && clear <= 75.0, "\{hz}Hz: clear within 75ms: \{clear}ms")
+      debug_assert(a_status_test_rests(out) < a_status_test_rests(into), "\{hz}Hz: gone quicker than it came: \{a_status_test_rests(out)}ms against \{a_status_test_rests(into)}ms")
+      mobile_audit::assert_idle_quiet(t, label="\{hz}Hz taken away")
+      let _ = mobile_audit::assert_motion_composited(t, during=fn() { on.set(true) }, frames=hz.to_int(), label="\{hz}Hz in")
+      let _ = mobile_audit::assert_motion_composited(t, during=fn() { on.set(false) }, frames=hz.to_int(), label="\{hz}Hz out")
+      mobile_audit::assert_idle_quiet(t, label="\{hz}Hz composited")
+      t.dispose()
+    }
+  }
+}
+
+test "a_selection: turned back either way mid-way, at 120Hz and 240Hz, the badge goes on from where it is drawn, no step bigger than its own" {
+  for style in [SelectionStyle::Check, SelectionStyle::Circle] {
+    for hz in [120.0, 240.0] {
+      for from_on in [false, true] {
+        let th = mobile_tokens::Theme::light()
+        let on = signals::signal(from_on)
+        let t = a_status_test_page(fn(p) { let _ = SelectionIndicator(p, selected=fn() { on.get() }, style=style) })
+        t.set_frame_period(1000.0 / hz)
+        let _ = t.frames(2, ms=16.0)
+        let probe = fn() { a_status_test_badge(t, th) }
+        // (mid-way: still turning, both in size and opacity)
+        let first = a_status_test_trace(t, fn() { on.set(!from_on) }, probe, ms=30.0)
+        let mut step = 0.0
+        for i = 1; i < first.length(); i = i + 1 {
+          let dw = (first[i].2 - first[i - 1].2).abs()
+          if dw > step {
+            step = dw
+          }
+        }
+        let (_, _, w1) = first[first.length() - 1]
+        let back = a_status_test_trace(t, fn() { on.set(from_on) }, probe)
+        let (_, _, w2) = back[0]
+        debug_assert((w2 - w1).abs() <= step + 0.01, "\{hz}Hz from \{from_on}: no jump on the turn: \{w1} then \{w2} (its steps \{step})")
+        let (_, a_end, _) = back[back.length() - 1]
+        debug_assert(a_end == (if from_on { 1.0 } else { 0.0 }), "\{hz}Hz from \{from_on}: back where it was: \{a_end}")
+        mobile_audit::assert_idle_quiet(t, label="\{hz}Hz turned from \{from_on}")
+        t.dispose()
+      }
+    }
+  }
+}
+
+test "a_selection: with motion reduced the badge comes and goes at once, never scaled on any frame" {
+  for style in [SelectionStyle::Check, SelectionStyle::Circle] {
+    let th = mobile_tokens::Theme::light()
+    let d = mobile_tokens::select_circle
+    let on = signals::signal(false)
+    let t = a_status_test_page(fn(p) { let _ = SelectionIndicator(p, selected=fn() { on.get() }, style=style) })
+    t.set_reduce_motion(true)
+    t.set_frame_period(1000.0 / 120.0)
+    let _ = t.frames(2, ms=16.0)
+    let probe = fn() { a_status_test_badge(t, th) }
+    let into = a_status_test_trace(t, fn() { on.set(true) }, probe, ms=200.0)
+    for f in into {
+      let (ms, a, w) = f
+      debug_assert(a == 0.0 || (w - d).abs() < 0.001, "never scaled: \{w} at \{ms}ms")
+    }
+    t.frame()
+    debug_assert(probe().0 == 1.0, "there")
+    let out = a_status_test_trace(t, fn() { on.set(false) }, probe, ms=200.0)
+    for f in out {
+      let (ms, a, w) = f
+      debug_assert(a == 0.0 || (w - d).abs() < 0.001, "never scaled going: \{w} at \{ms}ms")
+    }
+    t.frame()
+    debug_assert(probe().0 == 0.0, "gone")
+    mobile_audit::assert_idle_quiet(t, label="reduced")
+    t.set_reduce_motion(false)
     t.dispose()
   }
 }
