@@ -141,14 +141,27 @@ pub fn ComposerPluginPopover(
   parent.box(fn(layer : view::View) -> Unit {
     let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
     let way = motion::NodeWay::new(0.0)
+    let gm_keep = GlassMorphKeep::new()
+    let gm_alive = signals::signal(
+      signals::untracked(fn() { host.shown.get() }) &&
+      signals::untracked(fn() { liquid_drawn(layer) }) &&
+      !signals::untracked(ui::reduced_motion),
+    )
     layer.reacts(fn() { host.shown.get() }, at_start=false, fn(on : Bool) {
+      let use_gm = signals::untracked(fn() { liquid_drawn(layer) }) && !signals::untracked(ui::reduced_motion)
       if on {
-        mobile_tokens::go_way(way, layer, 1.0, mobile_tokens::m_addon_pop, reach=mobile_tokens::plugin_head_h, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
-      } else {
+        if use_gm {
+          gm_alive.set(true)
+        } else {
+          mobile_tokens::go_way(way, layer, 1.0, mobile_tokens::m_addon_pop, reach=mobile_tokens::plugin_head_h, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+        }
+      } else if !use_gm {
         way.go(layer, 0.0, mobile_tokens::m_menu_fade_out, reduced_fade_ms=mobile_tokens::fade_out_ms)
       }
     })
-    layer.show(fn() { host.shown.get() || way.goes(layer) }, fn(s : view::View) -> Unit { composer_plugins_up(s, host, items, anchors, on_pick, on_settings, title, none, way) })
+    layer.show(fn() { host.shown.get() || way.goes(layer) || gm_alive.get() }, fn(s : view::View) -> Unit {
+      composer_plugins_up(s, host, items, anchors, on_pick, on_settings, title, none, way, gm_keep, gm_alive)
+    })
   })
 }
 
@@ -163,8 +176,53 @@ fn composer_plugins_up(
   title : String,
   none : String,
   way : motion::NodeWay,
+  gm_keep : GlassMorphKeep,
+  gm_alive : signals::Signal[Bool],
 ) -> Unit {
   let faded = signals::untracked(ui::reduced_motion)
+  let gm = GlassMorph::new(s, None, radius=mobile_tokens::r_l, fallback_start=fn() {
+    let (cx, cy, _, ch) = anchors.card_rect()
+    let d = if ch > 0.0 { ch } else { mobile_tokens::round_regular_d }
+    (cx, cy, d, d)
+  }, keep=gm_keep)
+  let gm_pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  if gm.active {
+    gm.open(s)
+    s.reacts(fn() { host.shown.get() }, at_start=false, fn(on : Bool) {
+      if on {
+        match gm_pending.v {
+          Some(cancel) => {
+            gm_pending.v = None
+            cancel()
+          }
+          None => ()
+        }
+        gm.open(s)
+      } else if gm_pending.v is None {
+        gm_pending.v = Some(gm.close(s, fn() {
+          gm_pending.v = None
+          if !signals::untracked(fn() { host.shown.get() }) {
+            gm_keep.clear()
+            gm_alive.set(false)
+          }
+        }, keep=gm_keep))
+      }
+    })
+    let _ = s.owns(fn() {
+      match gm_pending.v {
+        Some(cancel) => {
+          gm_pending.v = None
+          cancel()
+        }
+        None => ()
+      }
+      gm.stop()
+      if !signals::untracked(fn() { host.shown.get() }) {
+        gm_keep.clear()
+        gm_alive.set(false)
+      }
+    })
+  }
   let shown = fn() { plugins_matching(items, host.query.get()) }
   let rows_h = fn() {
     let n = shown().length()
@@ -201,19 +259,40 @@ fn composer_plugins_up(
     .height(view::Live::By(fn() { Some(tall()) }))
     .says(view::Live::Is(Some(view::said(view::Role::Menu, label=title))))
     // (its height told as it is narrowed: drawn from the height it had, its foot kept)
-    card.reacts(tall, fn(h : Double) { morph.told(card, h, card.cause_at(), goes=!faded && !way.goes(card)) })
-    let _ = surface(card, SurfaceKind::Menu, radius=SurfaceRadius::R(mobile_tokens::r_l), drawn_by=fn() {
-      let more = morph.way().shown(card)
-      if more != 0.0 { view::GroundShape::{ ..view::ground_as_laid, dy: -more, dh: more } } else { view::ground_as_laid }
-    })
-    let _ = card
-    .clips(view::Live::Is(true))
-    .group_alpha(view::Live::By(fn() { way.shown(card) }))
-    .scale(view::Live::By(fn() {
-      if faded { 1.0 } else { mobile_tokens::addon_pop_from + (1.0 - mobile_tokens::addon_pop_from) * way.shown(card) }
-    }), about=view::Pivot::At(0.5, 1.0))
+    card.reacts(tall, fn(h : Double) { morph.told(card, h, card.cause_at(), goes=!faded && !way.goes(card) && !gm.goes(card)) })
+    if gm.active {
+      let _ = surface(card, SurfaceKind::Menu, radius=SurfaceRadius::R(mobile_tokens::r_l), liquid=gm.liquid_look(), drawn_by=fn() {
+        let more = morph.way().shown(card)
+        if gm.goes(card) || gm.closing.get() {
+          gm.drawn(card)
+        } else if more != 0.0 {
+          view::GroundShape::{ ..view::ground_as_laid, dy: -more, dh: more }
+        } else {
+          view::ground_as_laid
+        }
+      })
+      let _ = card
+      .clips(view::Live::Is(true))
+      .group_alpha(view::Live::By(fn() { gm.card_alpha(card) }))
+    } else {
+      let _ = surface(card, SurfaceKind::Menu, radius=SurfaceRadius::R(mobile_tokens::r_l), liquid=LiquidLook::sheet(overlay=true), drawn_by=fn() {
+        let more = morph.way().shown(card)
+        if more != 0.0 { view::GroundShape::{ ..view::ground_as_laid, dy: -more, dh: more } } else { view::ground_as_laid }
+      })
+      let _ = card
+      .clips(view::Live::Is(true))
+      .group_alpha(view::Live::By(fn() { way.shown(card) }))
+      .scale(view::Live::By(fn() {
+        if faded { 1.0 } else { mobile_tokens::addon_pop_from + (1.0 - mobile_tokens::addon_pop_from) * way.shown(card) }
+      }), about=view::Pivot::At(0.5, 1.0))
+    }
     let _ = card.box(fn(col : view::View) -> Unit {
       let _ = col.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None)).padding(view::Live::Is((mobile_tokens::plugin_pad, 0.0, mobile_tokens::plugin_pad, mobile_tokens::plugin_pad)))
+      if gm.active {
+        let _ = col
+        .group_alpha(view::Live::By(fn() { gm.rows_alpha(col) }))
+        .scale(view::Live::By(fn() { gm.rows_scale(col) }))
+      }
       // (riding the card's top as its height goes)
       let _ = mobile_tokens::moved_by_way(col, morph.way(), fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (0.0, morph.off_at(t)) })
       // (its head: the title in grey, settings at its end)

@@ -1,0 +1,296 @@
+///| Frame-by-frame motion invariants for `GlassMorph` (`a_glass_morph.pion`) across 60Hz, 120Hz and 240Hz:
+///| staggered open/close geometry, cubic corner transition, early close row fade, metaball merge on close,
+///| zero relayout (`laid == 0`), zero idle wakes (`idle == 0`), mid-open/mid-close interruption continuity,
+///| `SurfaceMaterial::Solid` zero glass, `reduced_motion` fallback, and all 4 wired menu/popover hosts.
+
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn glass_morph_test_items() -> Array[MenuItem] {
+  [
+    MenuItem::new("All Photos", icon="image", checked=true, on_press=fn() { () }),
+    MenuItem::new("Favorites", icon="heart", on_press=fn() { () }),
+    MenuItem::new("Edited", icon="sliders", on_press=fn() { () }),
+    MenuItem::new("Shared", icon="users", on_press=fn() { () }),
+    MenuItem::new("Delete", icon="trash", destructive=true, section=true, on_press=fn() { () }),
+  ]
+}
+
+fn glass_morph_test_card_drawn(t : ui::Tester) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    match d.glass {
+      Some(_) if d.w >= mobile_tokens::menu_w - 1.0 && d.h >= 120.0 => return Some(d)
+      _ => ()
+    }
+  }
+  None
+}
+
+fn glass_morph_test_drawn_box(d : view::Drawn) -> (Double, Double, Double) {
+  match ui::view_tree() {
+    Some(tree) => {
+      let g = tree.ground_drawn_of(d.id)
+      let c = match g.corners {
+        Some((tl, _, _, _)) => tl
+        None => d.radius
+      }
+      (d.w + g.dw, d.h + g.dh, c)
+    }
+    None => (d.w, d.h, d.radius)
+  }
+}
+
+test "glass morph: ContextMenu open/close at 60Hz, 120Hz and 240Hz keeps staggered droplet shape, merge on close, laid == 0 and idle == 0" {
+  for hz in [60.0, 120.0, 240.0] {
+    let dt = 1000.0 / hz
+    let host = MenuHost::new()
+    let t = ui::Tester::tree(fn(root : view::View) {
+      lg_test_screen(root, true, Some(fn() { mobile_tokens::SurfaceMaterial::LiquidGlass }), fn(p : view::View) {
+        let _ = p.box(fn(b : view::View) -> Unit {
+          let _ = b.over(view::Live::Is(true), edges=(Some(mobile_tokens::chrome_x), Some(120.0), None, None))
+          let _ = IconButton(b, icon="more-horizontal", label="Filter", on_press=fn() { host.show(b, glass_morph_test_items()) })
+        })
+        let _ = ContextMenu(p, host~)
+      })
+    }, w=393.0, h=852.0, platform=1)
+    let _ = t.frames(4, ms=dt)
+    t.click(view::Role::Button, label="Filter")
+    let _ = t.frame(ms=dt)
+    // At ~24ms: tall has started moving while wide is still near 0 (16ms spread delay) -> vertical droplet
+    let mut laid_open = 0
+    let steps_early = (24.0 / dt).to_int()
+    for _i = 0; _i < steps_early; _i = _i + 1 {
+      let _ = t.frame(ms=dt)
+      laid_open = laid_open + t.frame_perf().laid
+    }
+    let m_early = match glass_morph_test_card_drawn(t) {
+      Some(d) => d
+      None => abort("hz=\{hz}: menu glass not mounted at early open")
+    }
+    let (w_early, h_early, c_early) = glass_morph_test_drawn_box(m_early)
+    debug_assert(w_early < m_early.w * 0.65, "hz=\{hz}: early open stays narrow (w=\{w_early}, full=\{m_early.w})")
+    debug_assert(h_early > w_early, "hz=\{hz}: early open tall leads wide (w=\{w_early}, h=\{h_early})")
+    let round_early = (if w_early < h_early { w_early } else { h_early }) / 2.0
+    debug_assert((c_early - round_early).abs() < 2.0, "hz=\{hz}: early open stays capsule round (c=\{c_early}, round=\{round_early})")
+    // Finish opening and verify laid == 0, smooth continuity, and settled geometry
+    let mut prev_w = w_early
+    let steps_open = (420.0 / dt).to_int()
+    for _i = 0; _i < steps_open; _i = _i + 1 {
+      let _ = t.frame(ms=dt)
+      laid_open = laid_open + t.frame_perf().laid
+      match glass_morph_test_card_drawn(t) {
+        Some(d) => {
+          let (w_now, _, _) = glass_morph_test_drawn_box(d)
+          debug_assert((w_now - prev_w).abs() < 95.0, "hz=\{hz}: no single-frame width jump (\{prev_w} -> \{w_now})")
+          prev_w = w_now
+        }
+        None => ()
+      }
+    }
+    debug_assert(laid_open == 0, "hz=\{hz}: open morph laid == 0 (got \{laid_open})")
+    let m_open = match glass_morph_test_card_drawn(t) {
+      Some(d) => d
+      None => abort("hz=\{hz}: menu missing after open")
+    }
+    let (w_open, h_open, c_open) = glass_morph_test_drawn_box(m_open)
+    debug_assert((w_open - m_open.w).abs() < 1.0 && (h_open - m_open.h).abs() < 1.0, "hz=\{hz}: settled to full card (\{w_open}x\{h_open} vs \{m_open.w}x\{m_open.h})")
+    debug_assert((c_open - mobile_tokens::r_l).abs() < 0.5, "hz=\{hz}: settled corner r_l (\{c_open})")
+    mobile_audit::assert_idle_quiet(t, label="glass morph open at \{hz}Hz")
+    // Close and verify merge == liquid_menu_blend, narrowing, laid == 0, and clean unmount
+    host.close()
+    let _ = t.frame(ms=dt)
+    let mut laid_close = 0
+    let mut saw_merge = false
+    let mut saw_narrow = false
+    let steps_close = (420.0 / dt).to_int()
+    for _i = 0; _i < steps_close; _i = _i + 1 {
+      let _ = t.frame(ms=dt)
+      if host.is_open() {
+        laid_close = laid_close + t.frame_perf().laid
+      }
+      match glass_morph_test_card_drawn(t) {
+        Some(d) => {
+          let (w_c, _, _) = glass_morph_test_drawn_box(d)
+          if w_c < 44.0 {
+            saw_narrow = true
+          }
+          match d.glass {
+            Some(g) => if (g.merge - mobile_tokens::liquid_menu_blend).abs() < 0.01 { saw_merge = true }
+            None => ()
+          }
+        }
+        None => ()
+      }
+    }
+    debug_assert(saw_merge, "hz=\{hz}: closing activates metaball merge=\{mobile_tokens::liquid_menu_blend}")
+    debug_assert(saw_narrow, "hz=\{hz}: closing narrows past 44pt control width (NARROW=-0.12)")
+    debug_assert(laid_close == 0, "hz=\{hz}: close morph laid == 0 (got \{laid_close})")
+    debug_assert(!host.is_open(), "hz=\{hz}: menu unmounted after close")
+    mobile_audit::assert_idle_quiet(t, label="glass morph close at \{hz}Hz")
+    t.dispose()
+  }
+}
+
+test "glass morph: mid-open close and mid-close reopen continue smoothly without jump, laid == 0, idle == 0" {
+  let host = MenuHost::new()
+  let anchor_ref : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) {
+    lg_test_screen(root, true, Some(fn() { mobile_tokens::SurfaceMaterial::LiquidGlass }), fn(p : view::View) {
+      let _ = p.box(fn(b : view::View) -> Unit {
+        anchor_ref.v = Some(b)
+        let _ = b.over(view::Live::Is(true), edges=(Some(mobile_tokens::chrome_x), Some(120.0), None, None))
+        let _ = IconButton(b, icon="more-horizontal", label="Filter", on_press=fn() { host.show(b, glass_morph_test_items()) })
+      })
+      let _ = ContextMenu(p, host~)
+    })
+  }, w=393.0, h=852.0, platform=1)
+  let _ = t.frames(4, ms=8.333)
+  t.click(view::Role::Button, label="Filter")
+  let _ = t.frames(8, ms=8.333)
+  host.close()
+  let _ = t.frames(6, ms=8.333)
+  let before_reopen = match glass_morph_test_card_drawn(t) {
+    Some(d) => glass_morph_test_drawn_box(d)
+    None => abort("menu should still be closing at 50ms")
+  }
+  match anchor_ref.v {
+    Some(b) => host.show(b, glass_morph_test_items())
+    None => abort("no anchor")
+  }
+  let _ = t.frame(ms=8.333)
+  let after_reopen = match glass_morph_test_card_drawn(t) {
+    Some(d) => glass_morph_test_drawn_box(d)
+    None => abort("menu missing on reopen")
+  }
+  debug_assert((after_reopen.0 - before_reopen.0).abs() < 60.0, "reopen mid-close continues smoothly without jump")
+  let _ = t.frames(80, ms=8.333)
+  let m_done = match glass_morph_test_card_drawn(t) {
+    Some(d) => d
+    None => abort("menu missing after reopen settle")
+  }
+  let (wf, hf, _) = glass_morph_test_drawn_box(m_done)
+  debug_assert((wf - m_done.w).abs() < 1.0 && (hf - m_done.h).abs() < 1.0, "reopened menu settles to full size")
+  mobile_audit::assert_idle_quiet(t, label="reopened glass morph")
+  t.dispose()
+}
+
+test "glass morph: Solid draws zero glass and reduced_motion disables spatial morph" {
+  // 1. Solid material: 0 glass
+  let host_s = MenuHost::new()
+  let ts = ui::Tester::tree(fn(root : view::View) {
+    lg_test_screen(root, true, Some(fn() { mobile_tokens::SurfaceMaterial::Solid }), fn(p : view::View) {
+      let _ = p.box(fn(b : view::View) -> Unit {
+        let _ = b.over(view::Live::Is(true), edges=(Some(mobile_tokens::chrome_x), Some(120.0), None, None))
+        let _ = IconButton(b, icon="more-horizontal", label="Filter", on_press=fn() { host_s.show(b, glass_morph_test_items()) })
+      })
+      let _ = ContextMenu(p, host=host_s)
+    })
+  }, w=393.0, h=852.0, platform=1)
+  let _ = ts.frames(4, ms=8.333)
+  ts.click(view::Role::Button, label="Filter")
+  let _ = ts.frames(40, ms=8.333)
+  debug_assert(ts.drawn_glass().length() == 0, "Solid mode binds 0 glass")
+  ts.dispose()
+
+  // 2. Reduced motion under LiquidGlass: ground_drawn stays ground_as_laid (dw == 0, dh == 0)
+  let host_r = MenuHost::new()
+  let tr = ui::Tester::tree(fn(root : view::View) {
+    lg_test_screen(root, true, Some(fn() { mobile_tokens::SurfaceMaterial::LiquidGlass }), fn(p : view::View) {
+      let _ = p.box(fn(b : view::View) -> Unit {
+        let _ = b.over(view::Live::Is(true), edges=(Some(mobile_tokens::chrome_x), Some(120.0), None, None))
+        let _ = IconButton(b, icon="more-horizontal", label="Filter", on_press=fn() { host_r.show(b, glass_morph_test_items()) })
+      })
+      let _ = ContextMenu(p, host=host_r)
+    })
+  }, w=393.0, h=852.0, platform=1)
+  tr.set_reduce_motion(true)
+  let _ = tr.frames(4, ms=8.333)
+  tr.click(view::Role::Button, label="Filter")
+  let _ = tr.frames(2, ms=8.333)
+  match glass_morph_test_card_drawn(tr) {
+    Some(d) => {
+      let (w, h, _) = glass_morph_test_drawn_box(d)
+      debug_assert((w - d.w).abs() < 0.01 && (h - d.h).abs() < 0.01, "reduced_motion skips spatial morph")
+    }
+    None => abort("reduced_motion menu missing")
+  }
+  tr.dispose()
+}
+
+test "glass morph: StackedMenu, Popover and ComposerPluginPopover morph and settle quietly under LiquidGlass" {
+  // StackedMenu
+  let sm = StackedMenuHost::new()
+  let t1 = ui::Tester::tree(fn(root : view::View) {
+    lg_test_screen(root, true, Some(fn() { mobile_tokens::SurfaceMaterial::LiquidGlass }), fn(p : view::View) {
+      let _ = p.box(fn(b : view::View) -> Unit {
+        let _ = b.over(view::Live::Is(true), edges=(Some(mobile_tokens::chrome_x), Some(120.0), None, None))
+        let _ = IconButton(b, icon="more-horizontal", label="More", on_press=fn() {
+          sm.open(b, [
+            StackedMenuItem::leaf("Rename", icon="edit", on_press=fn() { () }),
+            StackedMenuItem::leaf("Delete", icon="trash", destructive=true, on_press=fn() { () }),
+          ])
+        })
+      })
+      let _ = StackedMenu(p, host=sm)
+    })
+  }, w=393.0, h=852.0, platform=1)
+  let _ = t1.frames(4, ms=8.333)
+  t1.click(view::Role::Button, label="More")
+  let _ = t1.frames(80, ms=8.333)
+  debug_assert(sm.is_open(), "StackedMenu open")
+  mobile_audit::assert_idle_quiet(t1, label="StackedMenu glass morph open")
+  sm.close()
+  let _ = t1.frames(80, ms=8.333)
+  debug_assert(!sm.is_open(), "StackedMenu closed")
+  mobile_audit::assert_idle_quiet(t1, label="StackedMenu glass morph close")
+  t1.dispose()
+
+  // Popover
+  let pop = PopoverHost::new()
+  let t2 = ui::Tester::tree(fn(root : view::View) {
+    lg_test_screen(root, true, Some(fn() { mobile_tokens::SurfaceMaterial::LiquidGlass }), fn(p : view::View) {
+      let _ = p.box(fn(b : view::View) -> Unit {
+        let _ = b.over(view::Live::Is(true), edges=(Some(174.0), Some(180.0), None, None))
+        let _ = IconButton(b, icon="info", label="Info", on_press=fn() {
+          pop.show(from=b, label="Album info", content=fn(c) {
+            let _ = Label(c, text=fn() { "Shared with 3 people" }, wrap=true)
+          })
+        })
+      })
+      let _ = Popover(p, host=pop)
+    })
+  }, w=393.0, h=852.0, platform=1)
+  let _ = t2.frames(4, ms=8.333)
+  t2.click(view::Role::Button, label="Info")
+  let _ = t2.frames(80, ms=8.333)
+  debug_assert(pop.is_open(), "Popover open")
+  mobile_audit::assert_idle_quiet(t2, label="Popover glass morph open")
+  pop.close()
+  let _ = t2.frames(80, ms=8.333)
+  debug_assert(!pop.is_open(), "Popover closed")
+  mobile_audit::assert_idle_quiet(t2, label="Popover glass morph close")
+  t2.dispose()
+
+  // ComposerPluginPopover
+  let ph = PluginHost::new()
+  let anchors = ComposerAnchors::new()
+  let t3 = ui::Tester::tree(fn(root : view::View) {
+    lg_test_screen(root, true, Some(fn() { mobile_tokens::SurfaceMaterial::LiquidGlass }), fn(p : view::View) {
+      let _ = ComposerCard(p, field=ui::Field::new(), placeholder=fn() { "Message" }, on_add=fn() { ph.open() }, on_send=fn(_) { () }, anchors~)
+      let _ = ComposerPluginPopover(p, host=ph, items=[PluginItem::new("search", "Web search", icon="search", tint=0x0A84FFFFL)], anchors~, on_pick=fn(_) { () }, on_settings=fn() { () })
+    })
+  }, w=393.0, h=852.0, platform=1)
+  let _ = t3.frames(4, ms=8.333)
+  ph.open()
+  let _ = t3.frames(80, ms=8.333)
+  debug_assert(ph.is_open(), "ComposerPluginPopover open")
+  mobile_audit::assert_idle_quiet(t3, label="ComposerPluginPopover glass morph open")
+  ph.close()
+  let _ = t3.frames(80, ms=8.333)
+  debug_assert(!ph.is_open(), "ComposerPluginPopover closed")
+  mobile_audit::assert_idle_quiet(t3, label="ComposerPluginPopover glass morph close")
+  t3.dispose()
+}

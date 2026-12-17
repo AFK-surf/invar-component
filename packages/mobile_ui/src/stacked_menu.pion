@@ -332,13 +332,18 @@ fn stacked_menu_up(m : view::View, host : StackedMenuHost, mine : Int, layer : v
   // out of the same control on its way back, both go on from where they are drawn)
   let (k, shown) = host.keep.going.v.unwrap_or((motion::NodeWay::new(0.0), motion::NodeWay::new(0.0)))
   host.keep.going.v = None
+  let gm = GlassMorph::new(m, host.from.v, radius=mobile_tokens::r_l, keep=host.keep.morph)
   let root_items = if host.levels.v.length() > 0 { host.levels.v[0].items } else { [] }
   let reach = stacked_menu_reach(root_items.length(), false, if mobile_tokens::menu_max_w < run.most { mobile_tokens::menu_max_w } else { run.most }, mobile_tokens::menu_from_scale)
-  if !run.faded {
-    let v = k.speed_at(m.cause_at())
-    mobile_tokens::go_way(k, m, 1.0, mobile_tokens::m_stack, reach~, tint=0.0, velocity=if v < 0.0 { 0.0 } else { v })
+  if gm.active {
+    gm.open(m)
+  } else {
+    if !run.faded {
+      let v = k.speed_at(m.cause_at())
+      mobile_tokens::go_way(k, m, 1.0, mobile_tokens::m_stack, reach~, tint=0.0, velocity=if v < 0.0 { 0.0 } else { v })
+    }
+    mobile_tokens::go_way(shown, m, 1.0, motion::tween(mobile_tokens::menu_blink_ms, ease=.Out), tint=1.0)
   }
-  mobile_tokens::go_way(shown, m, 1.0, motion::tween(mobile_tokens::menu_blink_ms, ease=.Out), tint=1.0)
   let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
   let (anchor, freeze_anchor) = popover_stand_in(m, host.from.v)
   // (as the menu's: from rest back into the corner as the whole stack fades; closed while it grows, its scale eased to
@@ -348,27 +353,32 @@ fn stacked_menu_up(m : view::View, host : StackedMenuHost, mine : Int, layer : v
       return
     }
     run.closing.set(true)
-    host.keep.going.v = Some((k, shown))
     let _ = freeze_anchor(host.keep.lost.v)
     let now = m.cause_at()
     let gone = fn() {
       pending.v = None
       if signals::untracked(fn() { host.opened.get() }) == mine {
         host.keep.going.v = None
+        host.keep.morph.clear()
         host.open.set(false)
       }
     }
-    if run.faded || k.goes_at(now) || host.keep.lost.v is Some(_) {
-      if !run.faded {
-        popover_ease_rest(k, m, now, reach)
-      }
-      let fade_spec = if run.faded { mobile_tokens::m_fade_out } else { mobile_tokens::m_menu_fade_out }
-      mobile_tokens::go_way(shown, m, 0.0, fade_spec, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+    if gm.active {
+      pending.v = Some(gm.close(m, gone, keep=host.keep.morph, lost=host.keep.lost.v is Some(_)))
     } else {
-      mobile_tokens::go_way(k, m, 0.0, mobile_tokens::m_menu, reach~, tint=0.0)
-      mobile_tokens::go_way(shown, m, 0.0, mobile_tokens::m_menu_fade_out, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+      host.keep.going.v = Some((k, shown))
+      if run.faded || k.goes_at(now) || host.keep.lost.v is Some(_) {
+        if !run.faded {
+          popover_ease_rest(k, m, now, reach)
+        }
+        let fade_spec = if run.faded { mobile_tokens::m_fade_out } else { mobile_tokens::m_menu_fade_out }
+        mobile_tokens::go_way(shown, m, 0.0, fade_spec, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+      } else {
+        mobile_tokens::go_way(k, m, 0.0, mobile_tokens::m_menu, reach~, tint=0.0)
+        mobile_tokens::go_way(shown, m, 0.0, mobile_tokens::m_menu_fade_out, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+      }
+      pending.v = Some(m.at_moment(shown.end(), gone))
     }
-    pending.v = Some(m.at_moment(shown.end(), gone))
   }
   host.closing.v = Some(close)
   let _ = m.owns(fn() {
@@ -378,9 +388,11 @@ fn stacked_menu_up(m : view::View, host : StackedMenuHost, mine : Int, layer : v
     }
     k.stop()
     shown.stop()
+    gm.stop()
     if signals::untracked(fn() { host.opened.get() }) == mine {
       host.closing.v = None
       host.keep.going.v = None
+      host.keep.morph.clear()
     }
   })
   let back = fn() { if !signals::untracked(fn() { run.closing.get() }) { host.back() } }
@@ -394,8 +406,10 @@ fn stacked_menu_up(m : view::View, host : StackedMenuHost, mine : Int, layer : v
   })
   // (every card in one group: the whole stack fades as one as it closes)
   let _ = m.box(fn(all : view::View) -> Unit {
-    let _ = all.over(view::Live::Is(true)).points(view::Live::Is(false)).group_alpha(view::Live::By(fn() { shown.shown(all) }))
-    stacked_menu_card(all, host, 0, run, k=k, anchor=anchor)
+    let _ = all.over(view::Live::Is(true)).points(view::Live::Is(false)).group_alpha(view::Live::By(fn() {
+      if gm.active { gm.card_alpha(all) } else { shown.shown(all) }
+    }))
+    stacked_menu_card(all, host, 0, run, k=k, anchor=anchor, morph=gm)
   })
 }
 
@@ -418,6 +432,7 @@ fn stacked_menu_card(
   run : StackedMenuRun,
   k? : motion::NodeWay,
   anchor? : signals::Signal[view::NodeId],
+  morph? : GlassMorph,
 ) -> Unit {
   guard i < host.levels.v.length() else { return }
   let level = host.levels.v[i]
@@ -490,7 +505,13 @@ fn stacked_menu_card(
         let _ = card.min_width(view::Live::Is(Some(card_w))).max_width(view::Live::Is(Some(card_w)))
       }
     }
-    let _ = card.scale(view::Live::By(fn() { if run.faded { 1.0 } else { from + (1.0 - from) * grow.shown(card) } }), about=view::Pivot::FromBeside)
+    let root_morphing = match morph {
+      Some(gm) if root && gm.active => true
+      _ => false
+    }
+    if !root_morphing {
+      let _ = card.scale(view::Live::By(fn() { if run.faded { 1.0 } else { from + (1.0 - from) * grow.shown(card) } }), about=view::Pivot::FromBeside)
+    }
     if !root {
       // (taken back or let go of, it takes nothing and is read out no more, still drawn on its way out)
       let _ = card
@@ -505,7 +526,14 @@ fn stacked_menu_card(
       .clip()
       .says(view::Live::Is(Some(view::said(view::Role::Menu, label=if root { "Menu" } else { level.title }))))
       // (the menu's card: its fill, `r_l` corners, rim and `overlay` shadow, stepped back about its middle)
-      let _ = surface(face, SurfaceKind::Menu)
+      match morph {
+        Some(gm) if root && gm.active => {
+          let _ = surface(face, SurfaceKind::Menu, liquid=gm.liquid_look(), drawn_by=fn() { gm.drawn(face) })
+        }
+        _ => {
+          let _ = surface(face, SurfaceKind::Menu, liquid=LiquidLook::sheet(overlay=true))
+        }
+      }
       let _ = face.scale(view::Live::By(fn() {
         if run.faded {
           1.0
@@ -515,10 +543,23 @@ fn stacked_menu_card(
       }))
       let iconned = stacked_menu_iconned(level)
       let _ = face.box(fn(col : view::View) -> Unit {
-        let _ = col.group_alpha(view::Live::By(fn() {
-          let b = behind.shown(col)
-          1.0 - back_tint * (if b > 1.0 { 1.0 } else { b })
-        }))
+        match morph {
+          Some(gm) if root && gm.active => {
+            let _ = col
+            .group_alpha(view::Live::By(fn() {
+              let b = behind.shown(col)
+              let back_a = 1.0 - back_tint * (if b > 1.0 { 1.0 } else { b })
+              back_a * gm.rows_alpha(col)
+            }))
+            .scale(view::Live::By(fn() { gm.rows_scale(col) }))
+          }
+          _ => {
+            let _ = col.group_alpha(view::Live::By(fn() {
+              let b = behind.shown(col)
+              1.0 - back_tint * (if b > 1.0 { 1.0 } else { b })
+            }))
+          }
+        }
         if !root {
           stacked_menu_head(col, host, i, level, iconned, fn() {
             if run.faded {

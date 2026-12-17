@@ -36,13 +36,14 @@ pub struct PopoverHost {
 ///| control stood as it went (gone, the card fades out there); what stops following that control's leaving.
 struct PopoverKeep {
   going : signals::Ref[Option[(motion::NodeWay, motion::NodeWay)]]
+  morph : GlassMorphKeep
   lost : signals::Ref[Option[(Double, Double, Double, Double)]]
   leaving : signals::Ref[Option[() -> Unit]]
 }
 
 ///|
 fn PopoverKeep::new() -> PopoverKeep {
-  PopoverKeep::{ going: ui::ref_new(None), lost: ui::ref_new(None), leaving: ui::ref_new(None) }
+  PopoverKeep::{ going: ui::ref_new(None), morph: GlassMorphKeep::new(), lost: ui::ref_new(None), leaving: ui::ref_new(None) }
 }
 
 ///| Stop following the previous anchor's leaving lifecycle (called when the overlay layer unmounts).
@@ -65,6 +66,7 @@ fn PopoverKeep::shown_from(self : PopoverKeep, was : Option[view::View], from : 
   }
   if !same {
     self.going.v = None
+    self.morph.clear()
   }
   self.lost.v = None
   self.disconnect()
@@ -80,6 +82,7 @@ fn PopoverKeep::lose(self : PopoverKeep, open : Bool, now_from : Option[view::Vi
       self.leaving.v = None
       close()
       self.going.v = None
+      self.morph.clear()
     }
     _ => ()
   }
@@ -204,7 +207,7 @@ fn popover_up(m : view::View, host : PopoverHost, mine : Int, room : view::View)
   let card_w = if most > 0.0 && most < host.width.v { most } else { host.width.v }
   let body = host.body.v
   let current = fn() { signals::untracked(fn() { host.shown.get() }) == mine }
-  let close = popover_layer(m, card_w, host.keep, current, host.from.v, fn() { host.open.set(false) }, fn(fade : PopoverFade) {
+  let close = popover_layer(m, card_w, host.keep, current, host.from.v, fn() { host.open.set(false) }, morph_radius=mobile_tokens::popover_r, fn(fade : PopoverFade) {
     popover_anchored(m, host.from.v, host.label.v, card_w, view::Side::Bottom, mobile_tokens::popover_r, fade, room=base_overlay_room(room), fn(card) {
       let _ = card.padding(view::Live::Is((mobile_tokens::popover_pad, mobile_tokens::popover_pad, mobile_tokens::popover_pad, mobile_tokens::popover_pad)))
       // (a row in it stands on the card's own `popover_pad`, never in twice)
@@ -222,6 +225,7 @@ struct PopoverFade {
   faded : Bool
   k : motion::NodeWay
   shown : motion::NodeWay
+  morph : Option[GlassMorph]
   anchor : signals::Signal[view::NodeId]
   lost : signals::Signal[Bool]
 }
@@ -240,21 +244,31 @@ fn popover_layer(
   current : () -> Bool,
   from : Option[view::View],
   closed : () -> Unit,
+  morph_radius? : Double,
   card : (PopoverFade) -> Unit,
 ) -> () -> Unit {
   let faded = signals::untracked(ui::reduced_motion)
   let (k, shown) = keep.going.v.unwrap_or((motion::NodeWay::new(if faded { 1.0 } else { 0.0 }), motion::NodeWay::new(0.0)))
   keep.going.v = None
+  let morph = match morph_radius {
+    Some(r) => Some(GlassMorph::new(m, from, radius=r, keep=keep.morph))
+    None => None
+  }
   let (anchor, freeze_anchor) = popover_stand_in(m, from)
-  let fade = PopoverFade::{ faded, k, shown, anchor, lost: signals::signal(false) }
+  let fade = PopoverFade::{ faded, k, shown, morph, anchor, lost: signals::signal(false) }
   // (its scale's way lands as its far corner comes within half a device pixel: its width's share of the way)
   let reach = (1.0 - mobile_tokens::menu_from_scale) * card_w
-  if !faded {
-    // (shown again on its way out: on from where it is drawn, its speed kept but never back down first)
-    let v = k.speed_at(m.cause_at())
-    mobile_tokens::go_way(fade.k, m, 1.0, mobile_tokens::m_menu, reach~, tint=0.0, velocity=if v < 0.0 { 0.0 } else { v })
+  match morph {
+    Some(gm) if gm.active => gm.open(m)
+    _ => {
+      if !faded {
+        // (shown again on its way out: on from where it is drawn, its speed kept but never back down first)
+        let v = k.speed_at(m.cause_at())
+        mobile_tokens::go_way(fade.k, m, 1.0, mobile_tokens::m_menu, reach~, tint=0.0, velocity=if v < 0.0 { 0.0 } else { v })
+      }
+      mobile_tokens::go_way(fade.shown, m, 1.0, motion::tween(mobile_tokens::menu_blink_ms, ease=.Out), tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+    }
   }
-  mobile_tokens::go_way(fade.shown, m, 1.0, motion::tween(mobile_tokens::menu_blink_ms, ease=.Out), tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
   let closing = signals::signal(false)
   let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
   let close = fn() {
@@ -262,27 +276,36 @@ fn popover_layer(
       return
     }
     closing.set(true)
-    keep.going.v = Some((k, shown))
     let gone = freeze_anchor(keep.lost.v)
     if gone {
       fade.lost.set(true)
     }
-    if !faded {
-      if gone {
-        popover_ease_rest(fade.k, m, m.cause_at(), reach)
-      } else {
-        mobile_tokens::go_way(fade.k, m, 0.0, mobile_tokens::m_menu, reach~, tint=0.0)
-      }
-    }
-    let out = if faded { mobile_tokens::m_fade_out } else { mobile_tokens::m_menu_fade_out }
-    mobile_tokens::go_way(fade.shown, m, 0.0, out, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
-    pending.v = Some(m.at_moment(fade.shown.end(), fn() {
+    let finish = fn() {
       pending.v = None
       if current() {
         keep.going.v = None
+        keep.morph.clear()
         closed()
       }
-    }))
+    }
+    match morph {
+      Some(gm) if gm.active => {
+        pending.v = Some(gm.close(m, finish, keep=keep.morph, lost=gone))
+      }
+      _ => {
+        keep.going.v = Some((k, shown))
+        if !faded {
+          if gone {
+            popover_ease_rest(fade.k, m, m.cause_at(), reach)
+          } else {
+            mobile_tokens::go_way(fade.k, m, 0.0, mobile_tokens::m_menu, reach~, tint=0.0)
+          }
+        }
+        let out = if faded { mobile_tokens::m_fade_out } else { mobile_tokens::m_menu_fade_out }
+        mobile_tokens::go_way(fade.shown, m, 0.0, out, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+        pending.v = Some(m.at_moment(fade.shown.end(), finish))
+      }
+    }
   }
   // (let go of: its deadline and ways stopped; its ways kept only for a newer showing going on from them)
   let _ = m.owns(fn() {
@@ -295,8 +318,13 @@ fn popover_layer(
     }
     fade.k.stop()
     fade.shown.stop()
+    match morph {
+      Some(gm) => gm.stop()
+      None => ()
+    }
     if current() {
       keep.going.v = None
+      keep.morph.clear()
     }
   })
   let _ = base_overlay_modal(m.over(view::Live::Is(true)).takes_back(close), fn() { !closing.get() }, on_dismiss=close)
@@ -379,15 +407,32 @@ fn popover_anchored(
     }
     // (grown out of the arrow's tip: made again, once, where it turns out to go on the other side of the control)
     pop.switch_by(fn() { below.get() }, fn(card_box : view::View, under : Bool) -> Unit {
-      let _ = card_box
-      .scale(view::Live::By(fn() {
-        if fade.faded { 1.0 } else { mobile_tokens::menu_from_scale + (1.0 - mobile_tokens::menu_from_scale) * fade.k.shown(card_box) }
-      }), about=view::Pivot::At(arrow_now / card_w, if under { 0.0 } else { 1.0 }))
-      // (card, arrow and content one compositing group, fading as one)
-      .group_alpha(view::Live::By(fn() { fade.shown.shown(card_box) }))
-      // (of glass where its subtree is drawn of it: glass to read words on, its veil and blur keeping them readable on
-      // any page)
-      let _ = Surface(card_box, kind=SurfaceKind::Menu, radius=SurfaceRadius::R(radius), clips=true, liquid=LiquidLook::sheet(overlay=true), children=body)
+      match fade.morph {
+        Some(gm) if gm.active => {
+          let _ = card_box.group_alpha(view::Live::By(fn() { gm.card_alpha(card_box) }))
+          let _ = card_box.box(fn(s : view::View) -> Unit {
+            let _ = surface(s, SurfaceKind::Menu, radius=SurfaceRadius::R(radius), liquid=gm.liquid_look(), drawn_by=fn() { gm.drawn(s) })
+            let _ = s.clips(view::Live::Is(true))
+            let _ = s.box(fn(rows : view::View) -> Unit {
+              let _ = rows
+              .group_alpha(view::Live::By(fn() { gm.rows_alpha(rows) }))
+              .scale(view::Live::By(fn() { gm.rows_scale(rows) }))
+              body(rows)
+            })
+          })
+        }
+        _ => {
+          let _ = card_box
+          .scale(view::Live::By(fn() {
+            if fade.faded { 1.0 } else { mobile_tokens::menu_from_scale + (1.0 - mobile_tokens::menu_from_scale) * fade.k.shown(card_box) }
+          }), about=view::Pivot::At(arrow_now / card_w, if under { 0.0 } else { 1.0 }))
+          // (card, arrow and content one compositing group, fading as one)
+          .group_alpha(view::Live::By(fn() { fade.shown.shown(card_box) }))
+          // (of glass where its subtree is drawn of it: glass to read words on, its veil and blur keeping them readable on
+          // any page)
+          let _ = Surface(card_box, kind=SurfaceKind::Menu, radius=SurfaceRadius::R(radius), clips=true, liquid=LiquidLook::sheet(overlay=true), children=body)
+        }
+      }
       // (the arrow over the card's near edge, its base a point into the card so no seam shows between them)
       let _ = card_box.box(fn(arr : view::View) -> Unit {
         let tuck = 1.0 - mobile_tokens::popover_arrow_h

@@ -182,14 +182,19 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int, layer : view::View) -> U
   let faded = signals::untracked(ui::reduced_motion)
   let (k, shown) = host.keep.going.v.unwrap_or((motion::NodeWay::new(0.0), motion::NodeWay::new(0.0)))
   host.keep.going.v = None
+  let gm = GlassMorph::new(m, host.from.v, radius=mobile_tokens::r_l, keep=host.keep.morph)
   // (its scale's way moves no colour: it lands as its card's far corner comes within half a device pixel)
   let reach = menu_reach(host.items.v, room_w - 2.0 * mobile_tokens::menu_gap)
-  if !faded {
-    let v = k.speed_at(m.cause_at())
-    // (reopening mid-close keeps exact presented scale without dipping smaller first on stale closing momentum)
-    mobile_tokens::go_way(k, m, 1.0, mobile_tokens::m_menu_open, reach~, tint=0.0, velocity=if v < 0.0 { 0.0 } else { v })
+  if gm.active {
+    gm.open(m)
+  } else {
+    if !faded {
+      let v = k.speed_at(m.cause_at())
+      // (reopening mid-close keeps exact presented scale without dipping smaller first on stale closing momentum)
+      mobile_tokens::go_way(k, m, 1.0, mobile_tokens::m_menu_open, reach~, tint=0.0, velocity=if v < 0.0 { 0.0 } else { v })
+    }
+    mobile_tokens::go_way(shown, m, 1.0, motion::tween(mobile_tokens::menu_blink_ms, ease=.Out), tint=1.0)
   }
-  mobile_tokens::go_way(shown, m, 1.0, motion::tween(mobile_tokens::menu_blink_ms, ease=.Out), tint=1.0)
   // (closing from the moment it starts: what is under it takes the system's Back and every press from then)
   let closing = signals::signal(false)
   let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
@@ -203,28 +208,33 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int, layer : view::View) -> U
       return
     }
     closing.set(true)
-    host.keep.going.v = Some((k, shown))
     let _ = freeze_anchor(host.keep.lost.v)
     let now = m.cause_at()
     let gone = fn() {
       pending.v = None
       if signals::untracked(fn() { host.opened.get() }) == mine {
         host.keep.going.v = None
+        host.keep.morph.clear()
         host.open.set(false)
       }
     }
-    // (its anchor gone: no corner to go back into, it fades out where it stands, at the scale it is drawn)
-    if faded || k.goes_at(now) || host.keep.lost.v is Some(_) {
-      if !faded {
-        popover_ease_rest(k, m, now, reach)
-      }
-      let fade_spec = if faded { mobile_tokens::m_fade_out } else { mobile_tokens::m_menu_fade_out }
-      mobile_tokens::go_way(shown, m, 0.0, fade_spec, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+    if gm.active {
+      pending.v = Some(gm.close(m, gone, keep=host.keep.morph, lost=host.keep.lost.v is Some(_)))
     } else {
-      mobile_tokens::go_way(k, m, 0.0, mobile_tokens::m_menu, reach~, tint=0.0)
-      mobile_tokens::go_way(shown, m, 0.0, mobile_tokens::m_menu_fade_out, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+      host.keep.going.v = Some((k, shown))
+      // (its anchor gone: no corner to go back into, it fades out where it stands, at the scale it is drawn)
+      if faded || k.goes_at(now) || host.keep.lost.v is Some(_) {
+        if !faded {
+          popover_ease_rest(k, m, now, reach)
+        }
+        let fade_spec = if faded { mobile_tokens::m_fade_out } else { mobile_tokens::m_menu_fade_out }
+        mobile_tokens::go_way(shown, m, 0.0, fade_spec, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+      } else {
+        mobile_tokens::go_way(k, m, 0.0, mobile_tokens::m_menu, reach~, tint=0.0)
+        mobile_tokens::go_way(shown, m, 0.0, mobile_tokens::m_menu_fade_out, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+      }
+      pending.v = Some(m.at_moment(shown.end(), gone))
     }
-    pending.v = Some(m.at_moment(shown.end(), gone))
   }
   host.closing.v = Some(close)
   // (let go of: cancel any pending close deadline and NodeWay end timers; keep `host.keep.going` only when a newer
@@ -236,9 +246,11 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int, layer : view::View) -> U
     }
     k.stop()
     shown.stop()
+    gm.stop()
     if signals::untracked(fn() { host.opened.get() }) == mine {
       host.closing.v = None
       host.keep.going.v = None
+      host.keep.morph.clear()
     }
   })
   let _ = base_overlay_modal(m.over(view::Live::Is(true)).takes_back(close), fn() { !closing.get() }, on_dismiss=close)
@@ -267,16 +279,26 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int, layer : view::View) -> U
     .says(view::Live::Is(Some(view::said(view::Role::Menu, label="Menu"))))
     // (the menu's card: its fill, `r_l` corners, rim and `overlay` shadow; a rule on it takes the menu's rule ink. Of
     // glass where its subtree is drawn of it: glass to read words on, its veil and blur keeping them readable on any page)
-    let _ = surface(card, SurfaceKind::Menu, liquid=LiquidLook::sheet(overlay=true))
-    let _ = card
-    .scale(view::Live::By(fn() { if faded { 1.0 } else { mobile_tokens::menu_from_scale + (1.0 - mobile_tokens::menu_from_scale) * k.shown(card) } }), about=view::Pivot::FromBeside)
-    // (ground, rim, shadow, icons, rules and words share one compositing group: always in lockstep phase)
-    .group_alpha(view::Live::By(fn() { shown.shown(card) }))
+    if gm.active {
+      let _ = surface(card, SurfaceKind::Menu, liquid=gm.liquid_look(), drawn_by=fn() { gm.drawn(card) })
+      let _ = card.group_alpha(view::Live::By(fn() { gm.card_alpha(card) }))
+    } else {
+      let _ = surface(card, SurfaceKind::Menu, liquid=LiquidLook::sheet(overlay=true))
+      let _ = card
+      .scale(view::Live::By(fn() { if faded { 1.0 } else { mobile_tokens::menu_from_scale + (1.0 - mobile_tokens::menu_from_scale) * k.shown(card) } }), about=view::Pivot::FromBeside)
+      // (ground, rim, shadow, icons, rules and words share one compositing group: always in lockstep phase)
+      .group_alpha(view::Live::By(fn() { shown.shown(card) }))
+    }
     let mut ticked = false
     for it in items {
       ticked = ticked || it.checked
     }
     let _ = card.box(fn(col : view::View) -> Unit {
+      if gm.active {
+        let _ = col
+        .group_alpha(view::Live::By(fn() { gm.rows_alpha(col) }))
+        .scale(view::Live::By(fn() { gm.rows_scale(col) }))
+      }
       // (words, icons and rules inherit `card`'s single `group_alpha` with zero threshold cutoff: never an empty shell)
       for i, it in items {
         if MenuItem::ruled(items, i) {
