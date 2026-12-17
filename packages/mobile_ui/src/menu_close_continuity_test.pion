@@ -13,6 +13,18 @@ fn menu_cont_anchor(c : view::Drawn, right : Bool, above : Bool) -> (Double, Dou
   (ax, ay)
 }
 
+///| The steepest a frame of `m_menu_fade_out` falls at `hz`: its ease-out curve's steepest (`1.72` on its first frames,
+///| CSS's ease-out), a frame of it, and a tenth over.
+fn menu_cont_max_step(hz : Double) -> Double {
+  1.75 * (1000.0 / hz) / mobile_tokens::menu_fade_out_ms * 1.1
+}
+
+///| How many frames at `hz` at the least `m_menu_fade_out` draws part way (between `0.02` and `0.98`): its eased ends
+///| (about a tenth of it each) left out, less the frame it starts on.
+fn menu_cont_min_part(hz : Double) -> Int {
+  (0.78 * mobile_tokens::menu_fade_out_ms / (1000.0 / hz)).floor().to_int() - 1
+}
+
 ///| Verify every visible closing frame has overlapping smooth scale + unified group_alpha (words/icons/card in lockstep,
 ///| zero empty shell, zero sudden word cut, zero anchor jump, zero layout, and zero post-close 2s idle wakeups).
 fn menu_cont_assert_close(
@@ -109,7 +121,8 @@ fn menu_cont_assert_close(
           // Monotonic shrink & fade
           debug_assert(c.w <= last_w + 0.02, "\{tag}: width must only shrink: \{last_w} -> \{c.w}")
           debug_assert(c.alpha <= last_a + 0.001, "\{tag}: alpha must only fall: \{last_a} -> \{c.alpha}")
-          let da = last_a - c.alpha
+          // (the first frame drawn after the close can fall a frame on from it: its step two frames' worth)
+          let da = if frames == 1 { (last_a - c.alpha) / 2.0 } else { last_a - c.alpha }
           if da > max_alpha_step {
             max_alpha_step = da
           }
@@ -154,12 +167,12 @@ fn menu_cont_assert_close(
   debug_assert(!is_open(host) && t.all(view::Role::Menu).length() == 0, "\{tag}: must finish closing")
   // Immediate fade + shrink overlap from frame 1 (no waiting for k<=0.15!)
   debug_assert(first_close_alpha < 0.999 && first_close_w < w0 - 0.1, "\{tag}: close must start fading and shrinking immediately on frame 1 (alpha=\{first_close_alpha}, w=\{first_close_w}/\{w0})")
-  // (the fade's whole frames less the first and last it starts and ends on)
-  let min_part = (mobile_tokens::menu_fade_out_ms / (1000.0 / hz)).floor().to_int() - 1
+  // (the fade's frames drawn part way: at 60Hz six at the least, never a two-frame blink)
+  let min_part = menu_cont_min_part(hz)
   debug_assert(part_frames >= min_part, "\{tag}: expected >= \{min_part} smooth fading frames, got \{part_frames}")
   debug_assert(overlap_frames >= min_part - 1, "\{tag}: opacity and scale must overlap across >= \{min_part - 1} frames, got \{overlap_frames}")
-  // (a linear fade's step, two frames of it (the first drawn after the close can fall a frame on), and a tenth over)
-  let max_step_ok = 2.0 * (1000.0 / hz) / mobile_tokens::menu_fade_out_ms * 1.1
+  // (the eased fade's steepest frame, a tenth over: never a cliff)
+  let max_step_ok = menu_cont_max_step(hz)
   debug_assert(max_alpha_step < max_step_ok, "\{tag}: alpha dropped too abruptly in 1 frame: \{max_alpha_step}")
 
   // Closed, nothing wakes the host: a called-off way's `hand_at_end` goes with it (Invar's per-node cancellable
@@ -202,8 +215,8 @@ test "menu_close_continuity: mid-close reopen inherits current scale and opacity
   t.click(view::Role::Button, label="More")
   let _ = t.frames(75, ms=period)
   press_outside(t)
-  // Advance 2 frames @120Hz (~16.7ms into 120ms close) -> card is already shrinking & fading
-  let _ = t.frames(2, ms=period)
+  // Advance 3 frames @120Hz (~25ms into the close) -> card is already shrinking & fading (eased out: at once)
+  let _ = t.frames(3, ms=period)
   let mid = match card_drawn(t) {
     Some(c) => c
     None => {
@@ -285,7 +298,7 @@ test "menu_close_continuity: rapid switch to different anchor mid-close cancels 
   let card_b0 = card_now(t)
   // Fresh open from AnchorB corner: starts near bottom-left and starts small (does NOT inherit AnchorA's scale)
   debug_assert(card_b0.y > 400.0 && card_b0.x < 60.0, "AnchorB opened bottom-left: (\{card_b0.x},\{card_b0.y})")
-  debug_assert(card_b0.w < 190.0, "different anchor must grow freshly from corner, got w=\{card_b0.w}")
+  debug_assert(card_b0.w < 248.0 * (mobile_tokens::menu_from_scale + 0.6 * (1.0 - mobile_tokens::menu_from_scale)), "different anchor must grow freshly from corner, got w=\{card_b0.w}")
   // 2. Stale deadline test: advance past AnchorA's original close deadline (120ms) and well beyond (350ms)
   let _ = t.frames(50, ms=period)
   debug_assert(is_open(host) && t.all(view::Role::Menu).length() == 1, "stale AnchorA deadline must NOT close AnchorB")
@@ -411,7 +424,7 @@ test "menu_close_continuity: Reduce Motion closes in place unscaled with unified
 }
 
 ///|
-test "menu_close_continuity: mid-open close uses the menu's linear fade (menu_fade_out_ms) with no frame-1 alpha cliff at 60Hz and 120Hz" {
+test "menu_close_continuity: mid-open close uses the menu's eased fade (menu_fade_out_ms) with no frame-1 alpha cliff at 60Hz and 120Hz" {
   for hz in [60, 120] {
     let period = 1000.0 / hz.to_double()
     let host = MenuHost::new()
@@ -436,8 +449,8 @@ test "menu_close_continuity: mid-open close uses the menu's linear fade (menu_fa
     }
     let mut prev_a = before.alpha
     press_outside(t)
-    // (a linear fade's step a frame, and a tenth over it: never a cliff)
-    let max_allowed = 1000.0 / hz.to_double() / mobile_tokens::menu_fade_out_ms * 1.1
+    // (the eased fade's steepest frame, and a tenth over it: never a cliff)
+    let max_allowed = menu_cont_max_step(hz.to_double())
     let mut max_step = 0.0
     let mut part = 0
     for _ in 0..<40 {
@@ -470,7 +483,7 @@ test "menu_close_continuity: mid-open close uses the menu's linear fade (menu_fa
     }
     debug_assert(!is_open(host), "mid-open \{hz}Hz closed")
     debug_assert(max_step <= max_allowed, "mid-open \{hz}Hz alpha cliff: max_step=\{max_step} > \{max_allowed}")
-    debug_assert(part >= (mobile_tokens::menu_fade_out_ms / (1000.0 / hz.to_double())).floor().to_int() - 1, "mid-open \{hz}Hz too few fade frames: \{part}")
+    debug_assert(part >= menu_cont_min_part(hz.to_double()), "mid-open \{hz}Hz too few fade frames: \{part}")
     t.dispose()
   }
 }

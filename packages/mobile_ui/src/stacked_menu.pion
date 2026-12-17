@@ -3,7 +3,8 @@
 ///| card it came out of: its first row the branch's icon and name in bold with the chevron turned down (`⌄`), a rule,
 ///| then its choices. The card it came out of stays behind it, stepped back (`stack_back_scale` about its middle) and
 ///| what it holds faded to `stack_back_shown`; a branch of a branch stacks a third card the same way, to any depth.
-///| Each card comes in on `m_stack` (a light bounce) and goes on `m_menu` with `m_menu_fade_out` (none). A press on a
+///| Each card comes in on `m_stack` (a light bounce) fading in on `m_menu_fade_in`, and goes on `m_menu` with
+///| `m_menu_fade_out` (no bounce). A press on a
 ///| card's first row, on what shows of a card behind, the system's Back or `Escape` takes back only the cards in front
 ///| of that one (the one behind stepping forward again as it goes); a choice runs as the whole menu closes; a press
 ///| outside every card closes it. Every way goes on from where it is drawn when turned (a branch opened again on its
@@ -65,11 +66,14 @@ struct StackedMenuLevel {
   rows : Array[Option[view::View]]
 }
 
-///| What the host says to a card's ways: come in (again, from where it is drawn), go out, step back `n` cards' worth.
+///| What the host says to a card's ways: come in (again, from where it is drawn), go out, step back `n` cards' worth,
+///| turn its own fade back where it is drawn if it still comes in (the whole menu closing: it goes out from there with the
+///| stack's fade, never brightening, never held part way over the row it covers).
 struct StackedMenuWays {
   come : () -> Unit
   go : () -> Unit
   recede : (Double) -> Unit
+  hold : () -> Unit
 }
 
 ///| The stacked menu of a screen: what opens it says what it grows out of and what it holds; the `StackedMenu` layer
@@ -304,7 +308,7 @@ struct StackedMenuRun {
   faded : Bool
   closing : signals::Signal[Bool]
   most : Double
-  at_end : Bool
+  along : view::Along
   room_x : Double
   room_y : Double
 }
@@ -312,18 +316,11 @@ struct StackedMenuRun {
 ///| The stacked menu of `host`, the `mine`th time it is opened, built in `m`.
 fn stacked_menu_up(m : view::View, host : StackedMenuHost, mine : Int, layer : view::View) -> Unit {
   let (room_x, room_y, room_w, _) = base_overlay_room(layer)
-  let at_end = match host.from.v {
-    Some(f) => {
-      let (x, _, w, _) = signals::untracked(fn() { f.placed_window_now() })
-      x + w / 2.0 > room_x + room_w / 2.0
-    }
-    None => false
-  }
   let run = StackedMenuRun::{
     faded: signals::untracked(ui::reduced_motion),
     closing: signals::signal(false),
     most: room_w - 2.0 * mobile_tokens::menu_gap,
-    at_end,
+    along: menu_along(room_x, room_w, host.from.v),
     room_x,
     room_y,
   }
@@ -338,23 +335,18 @@ fn stacked_menu_up(m : view::View, host : StackedMenuHost, mine : Int, layer : v
   if gm.active {
     gm.open(m)
   } else {
-    if !run.faded {
-      let v = k.speed_at(m.cause_at())
-      mobile_tokens::go_way(k, m, 1.0, mobile_tokens::m_stack, reach~, tint=0.0, velocity=if v < 0.0 { 0.0 } else { v })
-    }
-    mobile_tokens::go_way(shown, m, 1.0, motion::tween(mobile_tokens::menu_blink_ms, ease=.Out), tint=1.0)
+    menu_come(k, shown, m, reach, run.faded, spring=mobile_tokens::m_stack)
   }
   let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
   let (anchor, freeze_anchor) = popover_stand_in(m, host.from.v)
-  // (as the menu's: from rest back into the corner as the whole stack fades; closed while it grows, its scale eased to
-  // rest; its control gone, faded where it stands; motion reduced, faded in place)
+  // (as the menu's (`menu_go`): once grown, settling or not, back into the corner as the whole stack fades; closed
+  // early in its growth, its scale eased to rest; its control gone, faded where it stands; motion reduced, in place)
   let close = fn() {
     if pending.v is Some(_) {
       return
     }
     run.closing.set(true)
     let _ = freeze_anchor(host.keep.lost.v)
-    let now = m.cause_at()
     let gone = fn() {
       pending.v = None
       if signals::untracked(fn() { host.opened.get() }) == mine {
@@ -367,16 +359,15 @@ fn stacked_menu_up(m : view::View, host : StackedMenuHost, mine : Int, layer : v
       pending.v = Some(gm.close(m, gone, keep=host.keep.morph, lost=host.keep.lost.v is Some(_)))
     } else {
       host.keep.going.v = Some((k, shown))
-      if run.faded || k.goes_at(now) || host.keep.lost.v is Some(_) {
-        if !run.faded {
-          popover_ease_rest(k, m, now, reach)
+      // (a card still fading in turns back where it is drawn as the stack's one fade takes every card out: none
+      // brightening as the menu goes, none held part way over the row it covers)
+      for w in host.ways.v {
+        match w {
+          Some(ws) => (ws.hold)()
+          None => ()
         }
-        let fade_spec = if run.faded { mobile_tokens::m_fade_out } else { mobile_tokens::m_menu_fade_out }
-        mobile_tokens::go_way(shown, m, 0.0, fade_spec, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
-      } else {
-        mobile_tokens::go_way(k, m, 0.0, mobile_tokens::m_menu, reach~, tint=0.0)
-        mobile_tokens::go_way(shown, m, 0.0, mobile_tokens::m_menu_fade_out, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
       }
+      menu_go(k, shown, m, reach, run.faded, host.keep.lost.v is Some(_))
       pending.v = Some(m.at_moment(shown.end(), gone))
     }
   }
@@ -481,7 +472,7 @@ fn stacked_menu_card(
         let _ = card.over(view::Live::Is(true)).beside_by(
           view::Live::By(fn() { a.get() }),
           side=view::Side::Bottom,
-          along=if run.at_end { view::Along::End } else { view::Along::Start },
+          along=run.along,
           offset=mobile_tokens::menu_gap,
           padding=mobile_tokens::menu_gap,
         )
@@ -586,25 +577,10 @@ fn stacked_menu_card(
     })
   })
   // (its ways as the host drives them)
-  let come = fn() {
-    if !run.faded {
-      let v = grow.speed_at(card.cause_at())
-      mobile_tokens::go_way(grow, card, 1.0, mobile_tokens::m_stack, reach~, tint=0.0, velocity=if v < 0.0 { 0.0 } else { v })
-    }
-    mobile_tokens::go_way(seen, card, 1.0, motion::tween(mobile_tokens::menu_blink_ms, ease=.Out), tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
-  }
-  let go = fn() {
-    if !run.faded {
-      let now = card.cause_at()
-      if grow.goes_at(now) && grow.speed_at(now) > 0.0 {
-        // (taken back while it still grows: its scale eased to rest from where it is, never turned back)
-        popover_ease_rest(grow, card, now, reach)
-      } else {
-        mobile_tokens::go_way(grow, card, 0.0, mobile_tokens::m_menu, reach~, tint=0.0)
-      }
-    }
-    mobile_tokens::go_way(seen, card, 0.0, mobile_tokens::m_menu_fade_out, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
-  }
+  let come = fn() { menu_come(grow, seen, card, reach, run.faded, spring=mobile_tokens::m_stack) }
+  // (taken back early in its growth: its scale eased to rest from where it is, never turned back; once grown, back
+  // into its row; with motion reduced only faded)
+  let go = fn() { menu_go(grow, seen, card, reach, run.faded, false) }
   let recede = fn(n : Double) {
     let to = if n > mobile_tokens::stack_back_most { mobile_tokens::stack_back_most } else { n }
     if signals::untracked(fn() { behind.target() }) != to {
@@ -613,7 +589,13 @@ fn stacked_menu_card(
     }
   }
   if i < host.ways.v.length() {
-    host.ways.v[i] = Some(StackedMenuWays::{ come, go, recede })
+    let hold = fn() {
+      // (only one still coming in: one going out goes on going)
+      if seen.goes(card) && signals::untracked(fn() { seen.target() }) == 1.0 {
+        mobile_tokens::go_way(seen, card, 0.0, mobile_tokens::m_menu_fade_out, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+      }
+    }
+    host.ways.v[i] = Some(StackedMenuWays::{ come, go, recede, hold })
   }
   let _ = card.owns(fn() {
     seen.stop()
