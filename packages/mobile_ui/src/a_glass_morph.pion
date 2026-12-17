@@ -1,49 +1,33 @@
-///| Liquid glass menu and popover morph (`GlassMenuMorph.kt`): the one shared physics and geometry primitive for a glass
-///| control turning into a floating card (`ContextMenu`, `StackedMenu`, `Popover`, `ComposerPluginPopover`) and melting
-///| back into the control on close.
-///|
-///| The card keeps its final layout throughout (`laid == 0`); its drawn bounds and corners move purely on the compositor
-///| (`View::ground_drawn` via `surface`'s `drawn_by`), its content scales and fades inside that live clip, and on close
-///| a sibling anchor capsule merges with the shrinking droplet (`liquid_menu_blend`) before handing back over `HANDOVER`.
-///| Under `SurfaceMaterial::Solid`, reduced transparency, or reduced motion, `active` is `false` and callers stay on
-///| their solid path with zero glass and zero extra work.
+///| Liquid glass menu and popover morph (`GlassMenuMorph.kt`), as it was asked before `MenuMorph` (`a_menu_morph.pion`)
+///| took it in: a `MenuMorph` active only where liquid glass is drawn (under `SurfaceMaterial::Solid`, reduced
+///| transparency or reduced motion `active` is false), its control not handed over. Kept for what calls it; the library's
+///| own menus use `MenuMorph`, both materials.
 
 import "mobile_tokens"
-import "motion"
-import "signals"
-import "ui"
 import "view"
 
-///| Carried across generations on the same anchor so reopening mid-close continues smoothly from the live `(wide, tall)`.
+///| Carried across openings on the same control (`MenuMorphKeep`).
 pub struct GlassMorphKeep {
-  going : signals::Ref[Option[(motion::NodeWay, motion::NodeWay)]]
+  keep : MenuMorphKeep
 }
 
 ///|
 pub fn GlassMorphKeep::new() -> GlassMorphKeep {
-  GlassMorphKeep::{ going: ui::ref_new(None) }
+  GlassMorphKeep::{ keep: MenuMorphKeep::new() }
 }
 
-///| Clear carried ways (when switching to another anchor or losing the anchor).
+///| Let go of the carried ways.
 pub fn GlassMorphKeep::clear(self : GlassMorphKeep) -> Unit {
-  self.going.v = None
+  self.keep.clear()
 }
 
-///| One opening's liquid glass morph state.
+///| One opening's liquid glass morph.
 pub struct GlassMorph {
   pub active : Bool
-  wide : motion::NodeWay
-  tall : motion::NodeWay
-  closing : signals::Signal[Bool]
-  lost : signals::Signal[Bool]
-  from : Option[view::View]
-  start_rect : signals::Ref[(Double, Double, Double, Double)]
-  fallback_start : Option[() -> (Double, Double, Double, Double)]
-  end_radius : Double
+  morph : MenuMorph
 }
 
-///| Create a morph bound to `m`, anchored at `from` (or `fallback_start` when there is no anchor node) with settled
-///| corner radius `radius`. Active only when liquid glass is drawn and motion is not reduced.
+///| A glass-only morph bound to `m` (`MenuMorph::new`'s `glass_only`).
 pub fn GlassMorph::new(
   m : view::View,
   from : Option[view::View],
@@ -51,207 +35,61 @@ pub fn GlassMorph::new(
   fallback_start? : () -> (Double, Double, Double, Double),
   keep? : GlassMorphKeep,
 ) -> GlassMorph {
-  let active = signals::untracked(fn() { liquid_drawn(m) }) && !signals::untracked(ui::reduced_motion)
-  let (wide, tall) = match keep {
-    Some(k) => {
-      let carried = k.going.v
-      k.going.v = None
-      carried.unwrap_or((motion::NodeWay::new(0.0), motion::NodeWay::new(0.0)))
-    }
-    None => (motion::NodeWay::new(0.0), motion::NodeWay::new(0.0))
-  }
-  let initial = match from {
-    Some(f) => signals::untracked(fn() { f.placed_window_now() })
-    None =>
-    match fallback_start {
-      Some(fb) => signals::untracked(fb)
-      None => (0.0, 0.0, 0.0, 0.0)
-    }
-  }
-  GlassMorph::{
-    active,
-    wide,
-    tall,
-    closing: signals::signal(false),
-    lost: signals::signal(false),
-    from,
-    start_rect: ui::ref_new(initial),
-    fallback_start,
-    end_radius: radius,
-  }
+  let morph = MenuMorph::new(m, from, radius~, fallback_start?=fallback_start, keep?=match keep { Some(k) => Some(k.keep); None => None }, glass_only=true)
+  GlassMorph::{ active: morph.active, morph }
 }
 
-///| Whether either axis of the morph is currently moving at `v`'s frame time.
+///|
 pub fn GlassMorph::goes(self : GlassMorph, v : view::View) -> Bool {
-  self.active && (self.wide.goes(v) || self.tall.goes(v))
+  self.morph.goes(v)
 }
 
-///| Start the opening trajectory: vertical drop leads immediately, horizontal spread follows after `16ms` (or at once
-///| when resuming mid-close, clamping stale negative velocity so the shape never dips smaller first).
+///|
 pub fn GlassMorph::open(self : GlassMorph, m : view::View) -> Unit {
-  if !self.active {
-    return
-  }
-  self.closing.set(false)
-  let now = m.cause_at()
-  let w_cur = self.wide.value_at(now)
-  let t_cur = self.tall.value_at(now)
-  let resuming = w_cur > mobile_tokens::liquid_menu_threshold || t_cur > mobile_tokens::liquid_menu_threshold
-  let t_vel = self.tall.speed_at(now)
-  let w_vel = self.wide.speed_at(now)
-  self.tall.go(m, 1.0, mobile_tokens::m_glass_open_tall, velocity=if t_vel < 0.0 { 0.0 } else { t_vel })
-  let w_spec = if resuming { mobile_tokens::m_glass_open_wide_now } else { mobile_tokens::m_glass_open_wide }
-  self.wide.go(m, 1.0, w_spec, velocity=if w_vel < 0.0 { 0.0 } else { w_vel })
+  self.morph.open(m)
 }
 
-///| Start the closing trajectory: width narrows past the control (`NARROW = -0.12`) first, height retracts after `20ms`
-///| (`DRAW_DELAY_MS`), calling `done` once the droplet has handed back to the control. Returns the cancel handle.
-pub fn GlassMorph::close(
-  self : GlassMorph,
-  m : view::View,
-  done : () -> Unit,
-  keep? : GlassMorphKeep,
-  lost~ : Bool = false,
-) -> () -> Unit {
-  self.closing.set(true)
-  if lost {
-    self.lost.set(true)
-  }
-  match keep {
-    Some(k) => if !lost { k.going.v = Some((self.wide, self.tall)) }
-    None => ()
-  }
-  if !self.active {
-    return fn() { () }
-  }
-  if lost {
-    // (anchor gone: ease out in place via handover alpha without pulling back toward a missing control)
-    let now = m.cause_at()
-    self.wide.put(self.wide.value_at(now))
-    self.tall.go(m, 0.0, mobile_tokens::m_fade_out)
-    return m.at_moment(self.tall.end(), done)
-  }
-  let now = m.cause_at()
-  let w_vel = self.wide.speed_at(now)
-  let t_vel = self.tall.speed_at(now)
-  self.wide.go(m, mobile_tokens::liquid_menu_narrow, mobile_tokens::m_glass_close_wide, velocity=w_vel)
-  self.tall.go(m, 0.0, mobile_tokens::m_glass_close_tall, velocity=t_vel)
-  m.at_moment(self.tall.end(), done)
+///|
+pub fn GlassMorph::close(self : GlassMorph, m : view::View, done : () -> Unit, keep? : GlassMorphKeep, lost~ : Bool = false) -> () -> Unit {
+  self.morph.close(m, done, keep?=match keep { Some(k) => Some(k.keep); None => None }, lost~)
 }
 
-///| Stop both spring ways on unmount.
+///|
 pub fn GlassMorph::stop(self : GlassMorph) -> Unit {
-  self.wide.stop()
-  self.tall.stop()
+  self.morph.stop()
 }
 
-///| Resolve the current anchor rectangle in window coordinates (refreshing from `from` while it is still live).
-fn GlassMorph::anchor_window_rect(self : GlassMorph) -> (Double, Double, Double, Double) {
-  if !signals::untracked(fn() { self.lost.get() }) {
-    match self.from {
-      Some(f) => {
-        let r = signals::untracked(fn() { f.placed_window_now() })
-        if r.2 > 0.0 && r.3 > 0.0 {
-          self.start_rect.v = r
-        }
-      }
-      None =>
-      match self.fallback_start {
-        Some(fb) => {
-          let r = signals::untracked(fb)
-          if r.2 > 0.0 && r.3 > 0.0 {
-            self.start_rect.v = r
-          }
-        }
-        None => ()
-      }
-    }
-  }
-  self.start_rect.v
-}
-
-///| Live drawn rectangle `(l, t, w, h)` in `card`'s local coordinates, paired with `card`'s laid `(cw, ch)` and `wide`.
-fn GlassMorph::local_shape(self : GlassMorph, card : view::View) -> Option[(Double, Double, Double, Double, Double, Double, Double)] {
-  if !self.active {
-    return None
-  }
-  let _ = card.laid_size_told()
-  let (cx, cy, cw, ch) = signals::untracked(fn() { card.placed_window_now() })
-  if cw <= 0.0 || ch <= 0.0 {
-    return None
-  }
-  let (ax, ay, aw, ah) = self.anchor_window_rect()
-  let local_start = if aw > 0.0 && ah > 0.0 {
-    (ax - cx, ay - cy, aw, ah)
-  } else {
-    (0.0, 0.0, cw, ch)
-  }
-  let w_v = self.wide.shown(card)
-  let t_v = self.tall.shown(card)
-  let (l, t, w, h) = mobile_tokens::liquid_menu_rect(local_start, (0.0, 0.0, cw, ch), w_v, t_v)
-  Some((l, t, w, h, cw, ch, w_v))
-}
-
-///| Compositor-only `GroundShape` for `surface(..., drawn_by=...)`: moves the glass silhouette, clip and shadow without
-///| laying the card out again (`laid == 0`).
+///|
 pub fn GlassMorph::drawn(self : GlassMorph, card : view::View) -> view::GroundShape {
-  match self.local_shape(card) {
-    Some((l, t, w, h, cw, ch, w_v)) => {
-      let c = mobile_tokens::liquid_menu_corner(w, h, self.end_radius, w_v)
-      view::GroundShape::{ dx: l, dy: t, dw: w - cw, dh: h - ch, corners: Some((c, c, c, c)) }
-    }
-    None => view::ground_as_laid
-  }
+  self.morph.drawn(card)
 }
 
-///| Live smaller side of the morphing droplet (pt) so bezel, refraction and shadow scale smoothly from the control's
-///| size to the card's size.
+///|
 pub fn GlassMorph::side(self : GlassMorph, card : view::View) -> Double {
-  match self.local_shape(card) {
-    Some((_, _, w, h, _, _, _)) => if w < h { w } else { h }
-    None => liquid_side(card)
-  }
+  self.morph.side(card)
 }
 
-///| Metaball merge reach (pt): `liquid_menu_blend` while closing so the shrinking droplet melts into the anchor
-///| capsule, `0.0` at rest.
-pub fn GlassMorph::merge(self : GlassMorph, _v : view::View) -> Double {
-  if self.active && self.closing.get() && !self.lost.get() {
-    mobile_tokens::liquid_menu_blend
-  } else {
-    0.0
-  }
+///|
+pub fn GlassMorph::merge(self : GlassMorph, v : view::View) -> Double {
+  self.morph.merge(v)
 }
 
-///| `LiquidLook` for the morphing card's `surface(..., liquid=...)`.
+///|
 pub fn GlassMorph::liquid_look(self : GlassMorph) -> LiquidLook {
-  LiquidLook::sheet(
-    overlay=true,
-    merge=fn(v) { self.merge(v) },
-    side=fn(v) { self.side(v) },
-  )
+  self.morph.liquid_look()
 }
 
-///| Card opacity during close handover (`1.0` until `tall < HANDOVER`, then smoothly `1.0 -> 0.0`).
+///|
 pub fn GlassMorph::card_alpha(self : GlassMorph, v : view::View) -> Double {
-  if !self.active {
-    return 1.0
-  }
-  mobile_tokens::liquid_menu_handover_alpha(self.tall.shown(v), self.closing.get())
+  self.morph.card_alpha(v)
 }
 
-///| Content rows opacity (`0 … 1`): appears after `ROWS_FROM` on open and exits early by `ROWS_GONE` on close.
+///|
 pub fn GlassMorph::rows_alpha(self : GlassMorph, v : view::View) -> Double {
-  if !self.active {
-    return 1.0
-  }
-  mobile_tokens::liquid_menu_rows_alpha(self.wide.shown(v), self.closing.get())
+  self.morph.rows_alpha(v)
 }
 
-///| Content rows scale: sharpens from `1 + ROWS_GROWTH * (1 - wide)` down to `1.0`.
+///|
 pub fn GlassMorph::rows_scale(self : GlassMorph, v : view::View) -> Double {
-  if !self.active {
-    return 1.0
-  }
-  mobile_tokens::liquid_menu_rows_scale(self.wide.shown(v))
+  self.morph.rows_scale(v)
 }
