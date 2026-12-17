@@ -515,3 +515,208 @@ test "m_message: in what scrolls (its press shown late), the hold's sink still l
   debug_assert((m_message_test_sunk(t, rest) - 1.0).abs() < 0.0001, "at rest once lifted")
   t.dispose()
 }
+
+///| The bubbles drawn round the words `s` (the pill grey under its words' middle), top first, each with how far in it is
+///| seen.
+fn m_message_test_rounds(t : ui::Tester, s : String) -> Array[(view::Drawn, Double)] {
+  let grey = mobile_tokens::Theme::light().pill
+  let out : Array[(view::Drawn, Double)] = []
+  for w in t.drawn() {
+    if w.words != s {
+      continue
+    }
+    let mx = w.x + w.w / 2.0
+    let my = w.y + w.h / 2.0
+    for d in t.drawn() {
+      if d.ground == grey && d.x <= mx && mx <= d.x + d.w && d.y <= my && my <= d.y + d.h {
+        let at = out.length()
+        out.push((d, mobile_audit::seen_alpha(d)))
+        // (kept top first)
+        let mut i = at
+        while i > 0 && out[i - 1].0.y > out[i].0.y {
+          let x = out[i - 1]
+          out[i - 1] = out[i]
+          out[i] = x
+          i = i - 1
+        }
+        break
+      }
+    }
+  }
+  out
+}
+
+///| The one bubble drawn round the words `s` and how far in it is seen.
+fn m_message_test_round(t : ui::Tester, s : String) -> (view::Drawn, Double) {
+  let all = m_message_test_rounds(t, s)
+  if all.length() == 0 {
+    abort("no bubble round \"" + s + "\"")
+  }
+  all[0]
+}
+
+///| A bubble of `s` made as `on` turns true, `arrives` as said, in the test's column (iOS, light).
+fn m_message_test_sent(on : signals::Signal[Bool], s : String, arrives : Bool) -> ui::Tester {
+  ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) {
+    m_message_test_screen(root, false, false, fn(p) {
+      p.show(fn() { on.get() }, fn(x : view::View) -> Unit { let _ = MessageBubble(x, text=fn() { s }, arrives~) }, at_once=true)
+    })
+  })
+}
+
+test "m_message: a bubble sent comes into place as the Router chat's does: from 72pt under it, smaller about its foot's end corner, faded in over a third of its way, on the send spring and the compositor, landing where a bubble not sent stands; with motion reduced it only fades in place (120Hz, 240Hz)" {
+  // (where a bubble of the same words stands, made at once)
+  let on0 = signals::signal(true)
+  let t0 = m_message_test_sent(on0, "333", false)
+  let _ = t0.frames(2, ms=16.0)
+  let (rest, _) = m_message_test_round(t0, "333")
+  t0.dispose()
+  debug_assert((rest.h - (2.0 * mobile_tokens::message_bubble_pad_y + mobile_tokens::TextStyle::Body.line())).abs() < 0.5, "a one-line bubble: \{rest.h}")
+  for hz in [120.0, 240.0] {
+    for reduced in [false, true] {
+      let tag = "\{hz}Hz reduced=\{reduced}"
+      let on = signals::signal(false)
+      let t = m_message_test_sent(on, "333", true)
+      t.set_reduce_motion(reduced)
+      t.set_frame_period(1000.0 / hz)
+      let _ = t.frames(3, ms=16.0)
+      // (drawn frame by frame as a host draws them: how far under its place its foot is, how big, how far in seen)
+      let dys : Array[Double] = []
+      let ks : Array[Double] = []
+      let als : Array[Double] = []
+      let changed : Array[Bool] = []
+      let (_, laid) = mobile_audit::motion_track(t, fn() { on.set(true) }, fn(t) {
+        // (a frame drawing it wholly unseen may leave it out)
+        let all = m_message_test_rounds(t, "333")
+        if all.length() == 0 {
+          return 0.0
+        }
+        let (b, a) = all[0]
+        dys.push(b.y + b.h - (rest.y + rest.h))
+        ks.push(b.h / rest.h)
+        als.push(a)
+        debug_assert((b.x + b.w - (rest.x + rest.w)).abs() < 0.01, "\{tag}: its end edge stays where it rests (grown about its foot's end corner): \{b.x + b.w}")
+        0.0
+      }, frames=(hz * 0.9).to_int(), changed~)
+      match mobile_audit::motion_fault(laid, exempt=1, changed~, opens=1) {
+        Some(f) => abort("\{tag}: \{f}")
+        None => ()
+      }
+      debug_assert(dys.length() >= 3, "\{tag}: drawn over frames: \{dys.length()}")
+      if reduced {
+        for i, dy in dys {
+          debug_assert(dy.abs() < 0.01 && (ks[i] - 1.0).abs() < 0.001, "\{tag}: in place and whole every frame: \{dy} \{ks[i]}")
+        }
+        debug_assert(als[0] < 0.5, "\{tag}: faded at first: \{als[0]}")
+      } else {
+        // (its first frame: about the Router chat's start, `72pt` under, `0.88` big, nearly unseen)
+        debug_assert(dys[0] > mobile_tokens::message_send_rise * 0.9, "\{tag}: from under its place: \{dys[0]}")
+        debug_assert(ks[0] < mobile_tokens::message_send_from_scale + 0.02, "\{tag}: from smaller: \{ks[0]}")
+        debug_assert(als[0] < 0.2, "\{tag}: nearly unseen at first: \{als[0]}")
+        match mobile_audit::way_fault(dys, from=mobile_tokens::message_send_rise, to=0.0, most=mobile_tokens::message_send_rise * 0.25) {
+          Some(f) => abort("\{tag}: its rise: \{f}")
+          None => ()
+        }
+        let mut part = 0
+        for i = 1; i < dys.length(); i = i + 1 {
+          debug_assert(ks[i] >= ks[i - 1] - 0.0005, "\{tag}: only grows: \{ks[i - 1]} then \{ks[i]}")
+          if dys[i] > 1.0 && dys[i] < mobile_tokens::message_send_rise - 1.0 {
+            part = part + 1
+          }
+          // (seen whole by a third of its way, never before it has begun)
+          let p = 1.0 - dys[i] / mobile_tokens::message_send_rise
+          debug_assert((als[i] - (if p * 3.0 < 1.0 { p * 3.0 } else { 1.0 })).abs() < 0.02, "\{tag}: faded in over a third of its way: \{als[i]} at \{p}")
+        }
+        debug_assert(part >= 3, "\{tag}: on its way over frames: \{part}")
+      }
+      for i = 1; i < als.length(); i = i + 1 {
+        debug_assert(als[i] >= als[i - 1] - 0.001, "\{tag}: only fades in")
+      }
+      // (at rest: just where, and as big as, a bubble made at once)
+      let (b, a) = m_message_test_round(t, "333")
+      debug_assert((b.x - rest.x).abs() < 0.01 && (b.y - rest.y).abs() < 0.01 && (b.w - rest.w).abs() < 0.01 && (b.h - rest.h).abs() < 0.01 && a > 0.999, "\{tag}: lands where it rests: \{b.x},\{b.y} \{b.w}×\{b.h} \{a}")
+      mobile_audit::assert_idle_quiet(t, label="\{tag} sent")
+      mobile_audit::assert_mobile_native(t, label="\{tag} sent")
+      t.dispose()
+    }
+  }
+}
+
+test "m_message: two bubbles sent one after the other, the second while the first still rises, each go on from where they are drawn and land the height of one made at once; history is there at once" {
+  for hz in [120.0, 240.0] {
+    let tag = "\{hz}Hz"
+    let sent : signals::Signal[Array[Int]] = signals::signal([])
+    let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) {
+      m_message_test_screen(root, false, false, fn(p) {
+        let _ = MessageBubble(p, text=fn() { "Earlier" })
+        p.each(fn() { sent.get() }, fn(k : Int) -> Int { k }, at_once=true, fn(row : view::View, k : signals::Signal[Int]) -> Unit {
+          ignore(k)
+          let _ = MessageBubble(row, text=fn() { "333" }, arrives=true)
+        })
+      })
+    })
+    t.set_frame_period(1000.0 / hz)
+    let _ = t.frames(3, ms=16.0)
+    // (history, made with the screen: whole and in place from its first frame)
+    let (old, oa) = m_message_test_round(t, "Earlier")
+    debug_assert(oa > 0.999, "\{tag}: history is there at once: \{oa}")
+    // (the first sent; a few frames on, the second)
+    sent.set([0])
+    let firsts : Array[Double] = []
+    for _i = 0; _i < (hz * 0.06).to_int(); _i = _i + 1 {
+      let _ = t.frame(ms=1000.0 / hz)
+      let all = m_message_test_rounds(t, "333")
+      if all.length() > 0 {
+        firsts.push(all[0].0.y + all[0].0.h)
+      }
+    }
+    let changed : Array[Bool] = []
+    let (_, laid) = mobile_audit::motion_track(t, fn() { sent.set([0, 1]) }, fn(t) {
+      let (b, _) = m_message_test_round(t, "333")
+      firsts.push(b.y + b.h)
+      0.0
+    }, frames=hz.to_int(), changed~)
+    match mobile_audit::motion_fault(laid, exempt=1, changed~, opens=1) {
+      Some(f) => abort("\{tag}: \{f}")
+      None => ()
+    }
+    for i = 1; i < firsts.length(); i = i + 1 {
+      debug_assert(firsts[i] <= firsts[i - 1] + 0.01, "\{tag}: the first goes on rising as the second comes, never back: \{firsts[i - 1]} then \{firsts[i]}")
+    }
+    let both = m_message_test_rounds(t, "333")
+    debug_assert(both.length() == 2, "\{tag}: two sent: \{both.length()}")
+    let (a, aa) = both[0]
+    let (b, ba) = both[1]
+    debug_assert((a.h - b.h).abs() < 0.01 && (a.h - old.h).abs() < 0.01, "\{tag}: each the height of one made at once: \{a.h} \{b.h} \{old.h}")
+    debug_assert(aa > 0.999 && ba > 0.999, "\{tag}: both seen whole")
+    debug_assert((b.y - (a.y + a.h) - 24.0).abs() < 0.01, "\{tag}: a turn apart: \{b.y - (a.y + a.h)}")
+    mobile_audit::assert_idle_quiet(t, label="\{tag} sent twice")
+    t.dispose()
+  }
+}
+
+test "m_message: a bubble sent is drawn by the host as it comes, and held as it lands it sinks as any bubble does" {
+  let on = signals::signal(false)
+  let held : signals::Ref[Int] = ui::ref_new(0)
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) {
+    m_message_test_screen(root, false, false, fn(p) {
+      p.show(fn() { on.get() }, fn(x : view::View) -> Unit { let _ = MessageBubble(x, text=fn() { "333" }, arrives=true, on_long_press=fn(_v) { held.v = held.v + 1 }) }, at_once=true)
+    })
+  })
+  let _ = t.frames(2, ms=16.0)
+  let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { on.set(true) }, probe=fn() {
+    let all = m_message_test_rounds(t, "333")
+    if all.length() > 0 { all[0].0.y } else { 0.0 }
+  }, ms=800.0, min_travel=0.0, label="sent")
+  let (rest, _) = m_message_test_round(t, "333")
+  let w = m_message_test_word(t, "333")
+  t.touch(0, w.x + 5.0, w.y + 5.0)
+  t.run_for(ui::long_press_ms + 50.0)
+  t.touch(2, w.x + 5.0, w.y + 5.0)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(held.v == 1, "the hold told once: \{held.v}")
+  let (b, _) = m_message_test_round(t, "333")
+  debug_assert((b.w - rest.w).abs() < 0.01 && (b.y - rest.y).abs() < 0.01, "back where it rests after the hold")
+  mobile_audit::assert_idle_quiet(t, label="sent then held")
+  t.dispose()
+}
