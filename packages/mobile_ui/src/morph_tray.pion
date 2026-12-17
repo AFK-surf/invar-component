@@ -4,9 +4,10 @@
 ///| Its steps stand in a stack (`TrayHost::push`, `back`, `close`). A step is a tray (as tall as what it holds) or
 ///| whole (the whole room, its corners square). Going to another step, the card's edges and corners go on springs
 ///| (`m_present_pt`) from where they are drawn to where the new step puts them, the card's ground and its cut drawn
-///| there by the compositor alone (`View::ground_drawn`, nothing laid out on the way); what the step before held fades
-///| out where it stands as the new one fades in on `m_choose`, each drawn from the card's top corner as it goes. The
-///| scrim stays as it is between steps. It rises from under the room's foot as it opens and goes back down as it closes.
+///| there by the compositor alone (`View::ground_drawn`, nothing laid out on the way); what the step before held and
+///| what the new one holds cross over one another as it goes (`step_crossfade`: the new one in from the first frame
+///| over the one it leaves, never an empty card between them), each drawn from the card's top corner. The scrim stays
+///| as it is between steps. It rises from under the room's foot as it opens and goes back down as it closes.
 ///| Turned back on its way (back, or another step), every edge goes on from where it is drawn, as fast.
 ///|
 ///| The system's Back and `Escape` go back a step, and close it from its first; a press on the scrim closes it. It is
@@ -344,20 +345,9 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
         (swap.value_at(t), 0.0, 0.0, if swap.goes_at(t) { -1.0 } else { 1.0e300 })
       })
     }
-    // (what each step holds: the steps up now and the ones fading out, each faded on its own way)
-    let mounted : signals::Signal[Array[String]] = signals::signal(signals::untracked(fn() { host.keys.get() }).copy())
-    let fades : signals::Ref[Array[(String, motion::NodeWay)]] = ui::ref_new([])
-    let fade_of = fn(key : String) -> motion::NodeWay {
-      for kv in fades.v {
-        if kv.0 == key {
-          return kv.1
-        }
-      }
-      let w = motion::NodeWay::new(0.0)
-      fades.v.push((key, w))
-      w
-    }
-    card.reacts(fn() { host.keys.get() }, fn(keys : Array[String]) {
+    // (what each step holds: the one up now crossing over the ones it leaves (`step_crossfade`); each step known by
+    // its key, the ones gone from the stack too, so the one left is still made as it fades out)
+    card.reacts(fn() { host.keys.get() }, fn(_keys : Array[String]) {
       for st in host.steps.v {
         let mut seen = false
         for k in known.v {
@@ -369,59 +359,16 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
           known.v.push(st)
         }
       }
-      let top_key = if keys.length() > 0 { keys[keys.length() - 1] } else { "" }
-      // (what shows: the top step; those it leaves fade out where they stand)
-      let keep : Array[String] = []
-      for m in mounted.untracked() {
-        if m != top_key {
-          keep.push(m)
-        }
-      }
-      if top_key != "" {
-        keep.push(top_key)
-      }
-      for m in keep {
-        let w = fade_of(m)
-        let to = if m == top_key { 1.0 } else { 0.0 }
-        // (out quickly where it stands while the next fades in at once on its own card-coloured ground: zero empty-card
-        // flash and never bare words over words)
-        let spec = if to == 0.0 {
-          motion::tween(mobile_tokens::tray_out_ms, ease=.Out)
-        } else {
-          motion::tween(mobile_tokens::tray_in_ms, ease=.Out)
-        }
-        // (with motion reduced the card is where the next step puts it at once: the one it leaves goes at once with it,
-        // never seen standing where the card no longer is)
-        if faded && to == 0.0 {
-          w.put(0.0)
-        } else {
-          w.go(card, to, spec)
-        }
-        if to == 0.0 {
-          // (let go of once faded out, unless it is the top again by then)
-          let _ = card.at_moment(w.end(), fn() {
-            let ks = host.keys.untracked()
-            let on_top = ks.length() > 0 && ks[ks.length() - 1] == m
-            if !on_top {
-              let rest : Array[String] = []
-              for k in mounted.untracked() {
-                if k != m {
-                  rest.push(k)
-                }
-              }
-              mounted.set(rest)
-            }
-          })
-        }
-      }
-      mounted.set(keep)
     })
-    card.each(fn() { mounted.get() }, fn(k : String) -> String { k }, at_once=true, fn(pane : view::View, st : signals::Signal[String]) -> Unit {
-      let step = match step_of(signals::untracked(fn() { st.get() })) {
+    let top_key = fn() {
+      let ks = host.keys.get()
+      if ks.length() > 0 { ks[ks.length() - 1] } else { "" }
+    }
+    step_crossfade(card, now=top_key, ground=SurfaceKind::Dialog, pane=fn(pane : view::View, key : String, on : () -> Bool, _crowded : () -> Bool) -> Unit {
+      let step = match step_of(key) {
         Some(x) => x
         None => return
       }
-      let w = fade_of(step.key)
       let width = fn() {
         let (rw, _) = room()
         if step.whole { rw } else { rw - 2.0 * mobile_tokens::dialog_side }
@@ -429,19 +376,9 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
       let _ = pane
       .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None))
       .width(view::Live::By(fn() { Some(width()) }))
-      .presses(view::Live::By(fn() { match top() { Some(t) => t.key == step.key && !closing.get(); None => false } }))
-      .hides(view::Live::By(fn() { match top() { Some(t) => t.key != step.key; None => true } }))
+      .presses(view::Live::By(fn() { on() && !closing.get() }))
+      .hides(view::Live::By(fn() { !on() }))
       .says(view::Live::Is(Some(view::said(view::Role::Dialog, label=step.said))))
-      .group_alpha(view::Live::By(fn() { w.shown(pane) }))
-      if !faded {
-        // (while two steps overlap, paint a solid card-coloured backing inside this step's group_alpha layer before its
-        // content so the incoming step fades in from 0ms as one opaque sheet; unmounted once alone at rest)
-        pane.show(fn() { mounted.get().length() > 1 }, at_once=true, fn(back : view::View) -> Unit {
-          let _ = surface(back.over(view::Live::Is(true)).presses(view::Live::Is(false)), SurfaceKind::Canvas, fill_by=fn() {
-            surface_fill(mobile_tokens::theme(back), SurfaceKind::Dialog)
-          }, tells=false)
-        })
-      }
       // (drawn from the card's top corner as it goes)
       let _ = mobile_tokens::moved_by_way_on_pixels(pane, el, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
         (el.value_at(t), et.value_at(t))
