@@ -3,12 +3,18 @@
 ///|
 ///| The capsule stands `28pt` in from the screen's left and `foot_of` above its foot, its tabs sharing its width alike,
 ///| each a `24pt` Medium glyph (no words drawn: each tab says its name). One pill grey capsule `48pt` tall stands `4pt`
-///| in under the chosen tab and slides on `m_move` as another is chosen, each glyph's ink following how near it is
-///| drawn. A finger put down on the pill drags it one to one; one put down on another tab presses that tab however far
-///| it slips. A press on the tab on screen is a reselect. A tab may carry a badge: an accent dot, or a count.
+///| in under the chosen tab. As another is chosen the pill lifts (`tabbar_lift_scale`, past the capsule's inset) and
+///| flies to it on `m_tabbar_fly`, drawn a little stretched along its way as fast as it goes, landing with a slight
+///| overshoot and settling back to rest; each glyph's ink follows how near the pill is drawn, and a glyph the lifted
+///| pill comes over pops (`tabbar_tab_pop`). A finger put down on the pill lifts it and drags it one to one, past the
+///| first and last tab on a rubber band; one put down on another tab presses that tab however far it slips. A press on
+///| the tab on screen is a reselect: the pill pulses. With motion reduced nothing lifts, stretches or travels: the pill
+///| fades across. Everything that moves is drawn on the compositor (an offset, a scale, an opacity): nothing is laid
+///| out again for it.
 
 import "headless"
 import "mobile_tokens"
+import "motion"
 import "signals"
 import "ui"
 import "view"
@@ -25,18 +31,94 @@ pub fn TabItem::new(label : String, icon~ : String, badge~ : () -> BadgeKind = f
   TabItem::{ label, icon, badge }
 }
 
+///| What the tab bar's capsule and pill are drawn of. `Solid` (the default): solid floating surfaces, as every surface of
+///| the library. `LiquidGlass` is said ahead of its material: today it draws exactly as `Solid` (no blur, no glass:
+///| `scripts/gates.sh` holds the library to that); `tabbar_surface` is where a liquid glass material will be drawn.
+#derive(Eq)
+pub enum TabBarMaterial {
+  Solid
+  LiquidGlass
+}
+
+///| The one place the tab bar's capsule (`SurfaceKind::Floating`) and its pill (`SurfaceKind::Pill`) are given their
+///| material. This is the single seam for porting the Android liquid glass of `AFK-surf/Cue` (catsjuice's) to the tab
+///| bar: only this function changes, nothing that lays the bar out or moves it. Until then both materials draw the
+///| same solid surface, with no blur pass and no glass.
+fn tabbar_surface(v : view::View, material : TabBarMaterial, kind : SurfaceKind, radius~ : SurfaceRadius) -> view::View {
+  match material {
+    Solid => surface(v, kind, radius~)
+    // (the liquid glass port lands here; solid until then)
+    LiquidGlass => surface(v, kind, radius~)
+  }
+}
+
 ///|
 fn tabbar_clamp(x : Double, lo : Double, hi : Double) -> Double {
   if x < lo { lo } else if x > hi { hi } else { x }
 }
 
+///| Where a finger drags the pill to, `raw` tabs from the first, `w` points a tab: one to one between the first and the
+///| `last`, past either by a rubber band (`rubber_band`) over `tabbar_band_room`.
+fn tabbar_band(raw : Double, last : Double, w : Double) -> Double {
+  if w <= 0.0 {
+    return tabbar_clamp(raw, 0.0, last)
+  }
+  motion::rubber_band_clamped(raw * w, 0.0, last * w, mobile_tokens::tabbar_band_room, coeff=mobile_tokens::rubber_band) / w
+}
+
+///| How lifted (`0 … 1`) the pill flying to its tab is drawn, `left` tabs from it: whole while it is more than
+///| `tabbar_settle_share` of a tab away, settling (eased) to rest as it closes that last share, never more than its
+///| take-off has come (`takeoff`, `0 … 1`: a flight from rest lifts on `m_tabbar_lift_in`, not in one frame). Read of
+///| where it is, not how fast: a flight turned back mid-way stays lifted as it turns.
+fn tabbar_flight_lift(left : Double, takeoff : Double) -> Double {
+  let x = tabbar_clamp(left.abs() / mobile_tokens::tabbar_settle_share, 0.0, 1.0)
+  let near = x * x * (3.0 - 2.0 * x)
+  if takeoff < near { takeoff } else { near }
+}
+
+///| How lifted the pill is drawn: by its flight (`fly`, `tabbar_flight_lift`), a finger's hold (`press`) and a
+///| reselect's pulse (`pulse`), never below rest by more than the pulse's bounce.
+fn tabbar_lift_of(fly : Double, press : Double, pulse : Double) -> Double {
+  (if fly > press { fly } else { press }) + pulse
+}
+
+///| How stretched (a share of its width) the pill going `speed` tabs a second is drawn: up to `tabbar_stretch_most`,
+///| no more than its take-off has come (`takeoff`).
+fn tabbar_stretch_of(speed : Double, takeoff : Double) -> Double {
+  let v = speed.abs()
+  mobile_tokens::tabbar_stretch_most * v / (v + mobile_tokens::tabbar_stretch_half_speed) * tabbar_clamp(takeoff, 0.0, 1.0)
+}
+
+///| The pill's whole scale as drawn, `lift` lifted and `stretch` stretched: lifted by `tabbar_lift_scale`, squashed
+///| across its way by half the stretch.
+fn tabbar_pill_scale(lift : Double, stretch : Double) -> Double {
+  (1.0 + (mobile_tokens::tabbar_lift_scale - 1.0) * lift) * (1.0 - stretch / 2.0)
+}
+
+///| How far apart (pt) the pill's two halves are drawn, `pw` points wide, `lift` lifted and `stretch` stretched: the
+///| capsule they draw together is `pw × scale + spread` wide, `1 + stretch` of the lifted pill's width.
+fn tabbar_pill_spread(pw : Double, lift : Double, stretch : Double) -> Double {
+  pw * (1.0 + (mobile_tokens::tabbar_lift_scale - 1.0) * lift) * stretch * 1.5
+}
+
+///| A reselect's pulse on `way` (a lift, at rest `0`): kicked up by `tabbar_pulse_kick` from where it is drawn, back
+///| to rest on `m_tabbar_pulse`.
+fn tabbar_pulse(way : motion::NodeWay, v : view::View) -> Unit {
+  let at = v.cause_at()
+  let now = way.value_at(at)
+  let speed = way.speed_at(at)
+  way.put(if now.abs() < mobile_tokens::land_level { mobile_tokens::land_level } else { now })
+  way.go(v, 0.0, mobile_tokens::m_tabbar_pulse, velocity=speed + mobile_tokens::tabbar_pulse_kick)
+}
+
 ///| The floating tab bar over `parent`'s foot: `items` sharing a `56pt` capsule `28pt` in from the screen's left and
 ///| `foot_of` above its foot, and `action` (`(icon, label, on_press)`) a `56pt` circle `8pt` right of it and `28pt` in
 ///| from the right (without one, the capsule reaches `28pt` from the right). The chosen tab (`selected`) stands on the
-///| pill, which slides on `m_move`; a press on another tab gives it to `on_select` (a selection tick with it), a press
-///| on the chosen one to `on_reselect`. `hidden` (`0` to `1`, followed) sinks the bar `10pt` and fades it out, its
-///| presses off from half way: a sheet's scrim coming over it. It is laid over `parent` whole and takes no press but
-///| its own.
+///| pill, which lifts and flies on `m_tabbar_fly`; a press on another tab gives it to `on_select` (a selection tick
+///| with it), a press on the chosen one to `on_reselect` (the pill pulsing). `hidden` (`0` to `1`, followed) sinks the
+///| bar `10pt` and fades it out, its presses off from half way: a sheet's scrim coming over it. `material`: what the
+///| capsule and pill are drawn of (`TabBarMaterial`, solid by default). It is laid over `parent` whole and takes no
+///| press but its own.
 #render_thread
 pub fn TabBar(
   parent : view::View,
@@ -46,6 +128,7 @@ pub fn TabBar(
   on_reselect? : (Int) -> Unit,
   action? : (String, String, () -> Unit),
   hidden~ : () -> Double = fn() { 0.0 },
+  material~ : TabBarMaterial = Solid,
 ) -> view::View {
   let n = items.length()
   let count = if n > 0 { n.to_double() } else { 1.0 }
@@ -73,13 +156,23 @@ pub fn TabBar(
       .presses(view::Live::By(fn() { hidden() < 0.5 }))
       .hides(view::Live::By(fn() { hidden() >= 0.5 }))
       let _ = bar.box(fn(cap : view::View) -> Unit {
-        let _ = surface(cap, SurfaceKind::Floating, radius=SurfaceRadius::R(mobile_tokens::r_capsule(mobile_tokens::tab_h)))
+        let _ = tabbar_surface(cap, material, SurfaceKind::Floating, radius=SurfaceRadius::R(mobile_tokens::r_capsule(mobile_tokens::tab_h)))
         let _ = gives_way(cap).height(view::Live::Is(Some(mobile_tokens::tab_h))).padding(view::Live::Is((mobile_tokens::tabbar_inset, 0.0, mobile_tokens::tabbar_inset, 0.0)))
         let _ = headless::radio_group(cap, fn() { "Tabs" }, selected, choose, kind=headless::GroupKind::Tab, fn(row : view::View, rg : headless::RadioGroup[Int]) -> Unit {
           let _ = row.row(view::Live::Is(true)).fill().lines_up(view::Live::Is(Some(view::Along::Middle)))
           let slide = chips_slide(signals::untracked(selected))
+          // (how lifted a finger's hold draws the pill, `0 … 1`; how far a flight's take-off has come; a reselect's
+          // pulse over it; a drag's speed, tabs a second, easing off once the finger slows: what the pill's own way does
+          // not say of it)
+          let press = motion::NodeWay::new(0.0)
+          let takeoff = motion::NodeWay::new(1.0)
+          let pulse = motion::NodeWay::new(0.0)
+          let jelly = motion::NodeWay::new(0.0)
           // (a tab's width: how far the pill goes a tab)
           let tab_wide = fn() { signals::untracked(fn() { row.laid_size().0 }) / count }
+          // (how far the pill's farthest edge goes a unit of its lift, and of a drag's speed: how near its end each lands)
+          let lift_reach = fn() { tab_wide() * (mobile_tokens::tabbar_lift_scale - 1.0) / 2.0 }
+          let jelly_reach = fn() { tab_wide() * mobile_tokens::tabbar_stretch_most / mobile_tokens::tabbar_stretch_half_speed }
           // (a tab's way turns a badge's ring from the capsule's fill to the pill's)
           let tab_tint = fn() {
             signals::untracked(fn() {
@@ -88,10 +181,61 @@ pub fn TabBar(
               mobile_tokens::turn_tint(fill, fill, surface_fill(th, SurfaceKind::Pill))
             })
           }
-          row.reacts(selected, at_start=false, fn(i : Int) { if slide.at.target() != i.to_double() { slide.go(row, i.to_double(), None, tab_wide(), tab_tint()) } })
-          // (the pill, under the glyphs: a layer over the row moved a tab's width per tab, never laid out again for it.
-          // With motion reduced, the pill it left stays where it stood under it, fading out)
-          for left in [true, false] {
+          // (how lifted and stretched the pill is at the moment `t`: none with motion reduced)
+          let fly_at = fn(t : Double) -> Double { tabbar_flight_lift(slide.at.target() - slide.at.value_at(t), takeoff.value_at(t)) }
+          let lift_at = fn(t : Double) -> Double { tabbar_lift_of(fly_at(t), press.value_at(t), pulse.value_at(t)) }
+          let stretch_at = fn(t : Double) -> Double {
+            let a = slide.at.speed_at(t).abs()
+            let b = jelly.value_at(t).abs()
+            tabbar_stretch_of(if a > b { a } else { b }, takeoff.value_at(t))
+          }
+          // (the same as `v` is drawn)
+          let lift_shown = fn(v : view::View) -> Double {
+            if ui::reduced_motion() {
+              return 0.0
+            }
+            let (pos, _) = slide.at.motion(v)
+            tabbar_lift_of(tabbar_flight_lift(slide.at.target() - pos, takeoff.shown(v)), press.shown(v), pulse.shown(v))
+          }
+          let stretch_shown = fn(v : view::View) -> Double {
+            if ui::reduced_motion() {
+              return 0.0
+            }
+            let (_, speed) = slide.at.motion(v)
+            let a = speed.abs()
+            let b = jelly.shown(v).abs()
+            tabbar_stretch_of(if a > b { a } else { b }, takeoff.shown(v))
+          }
+          // (a flight: the pill takes off from as lifted as its flight draws it now, so one from rest lifts on
+          // `m_tabbar_lift_in` and one turned mid-flight goes on lifted)
+          let fly = fn(to : Double, speed : Option[Double]) -> Unit {
+            if !signals::untracked(ui::reduced_motion) {
+              let at = row.cause_at()
+              takeoff.put(signals::untracked(fn() { fly_at(at) }))
+              mobile_tokens::go_way(takeoff, row, 1.0, mobile_tokens::m_tabbar_lift_in, reach=lift_reach(), tint=0.0)
+            }
+            slide.go(row, to, speed, tab_wide(), tab_tint(), spec=mobile_tokens::m_tabbar_fly)
+          }
+          row.reacts(selected, at_start=false, fn(i : Int) { if slide.at.target() != i.to_double() { fly(i.to_double(), None) } })
+          // (held: a finger down on the chosen tab, or dragging the pill; lifted as long as either holds it)
+          let dragging = ui::ref_new(false)
+          let held_tab = ui::ref_new(-1)
+          let hold_lift = fn() -> Unit {
+            if signals::untracked(ui::reduced_motion) {
+              return
+            }
+            if dragging.v || held_tab.v >= 0 {
+              mobile_tokens::go_way(press, row, 1.0, mobile_tokens::m_tabbar_lift_in, reach=lift_reach(), tint=0.0)
+            } else {
+              mobile_tokens::go_way(press, row, 0.0, mobile_tokens::m_tabbar_lift_out, reach=lift_reach(), tint=0.0)
+            }
+          }
+          // (the pill, under the glyphs: layers over the row moved a tab's width per tab, never laid out again for it,
+          // scaled about its middle as it lifts. Two halves drawn as one capsule, set apart as it stretches along its
+          // way; with motion reduced they stand as one, and the pill it left stays where it stood under it, fading out)
+          for part in [0, 1, 2] {
+            let left = part == 0
+            let side = if part == 1 { -0.5 } else if part == 2 { 0.5 } else { 0.0 }
             let _ = row.box(fn(layer : view::View) -> Unit {
               let _ = layer
               .over(view::Live::Is(true))
@@ -99,20 +243,39 @@ pub fn TabBar(
               .row(view::Live::Is(true))
               .lines_up(view::Live::Is(Some(view::Along::Middle)))
               let _ = mobile_tokens::moved_by_way(layer, if left { slide.fade } else { slide.at }, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
-                ((if left { slide.from.v } else { slide.at.value_at(t) }) * w / count, 0.0)
-              })
+                if left {
+                  return (slide.from.v * w / count, 0.0)
+                }
+                let x = slide.at.value_at(t) * w / count
+                if signals::untracked(ui::reduced_motion) {
+                  (x, 0.0)
+                } else {
+                  (x + side * tabbar_pill_spread(w / count, lift_at(t), stretch_at(t)), 0.0)
+                }
+              }, also=if left { [] } else { [press, takeoff, pulse, jelly] })
               let _ = layer.box(fn(pill : view::View) -> Unit {
-                let _ = surface(pill, SurfaceKind::Pill, radius=SurfaceRadius::Concentric(mobile_tokens::r_capsule(mobile_tokens::tab_h), mobile_tokens::tabbar_inset))
+                let _ = tabbar_surface(pill, material, SurfaceKind::Pill, radius=SurfaceRadius::Concentric(mobile_tokens::r_capsule(mobile_tokens::tab_h), mobile_tokens::tabbar_inset))
                 let _ = pill
                 .width_share(view::Live::Is(1.0 / count))
                 .height(view::Live::Is(Some(mobile_tokens::tabbar_pill_h)))
-                .alpha(view::Live::By(fn() { let k = slide.fade.shown(pill); if left { 1.0 - k } else { k } }))
+                .alpha(view::Live::By(fn() {
+                  let k = slide.fade.shown(pill)
+                  // (the second half only while it can stand apart: with motion reduced the one pill fades alone)
+                  if left { 1.0 - k } else if part == 2 && ui::reduced_motion() { 0.0 } else { k }
+                }))
+                if !left {
+                  let _ = pill.scale(view::Live::By(fn() { tabbar_pill_scale(lift_shown(pill), stretch_shown(pill)) }), moves_besides=false)
+                }
               })
             })
           }
           // (only a finger put down on the pill drags it: where it took hold, where the pill stood then, a tab's width)
           let held = ui::ref_new((0.0, 0.0, 1.0))
           let tab_w = fn() { let w = row.laid_size().0 / count; if w > 0.0 { w } else { 1.0 } }
+          let let_go = fn() {
+            dragging.v = false
+            hold_lift()
+          }
           let _ = row
           .claims(fn(dx : Double, dy : Double) -> Bool { dx.abs() > mobile_tokens::tabbar_slop && dx.abs() > dy.abs() }, from=fn(x : Double, _y : Double) -> Bool {
             let pos = slide.at.value_at(row.cause_at())
@@ -122,27 +285,59 @@ pub fn TabBar(
           .on_drag(whole=true, fn(d : view::Drag) -> Unit {
             match d.kind {
               view::DragIs::Down => {
-                let pos = slide.at.value_at(row.cause_at())
+                let at = row.cause_at()
+                let pos = slide.at.value_at(at)
+                let speed = slide.at.speed_at(at)
+                if !signals::untracked(ui::reduced_motion) {
+                  // (caught in flight: lifted and stretched from as it is drawn, so nothing jumps; then lifted whole)
+                  let lift = signals::untracked(fn() { tabbar_lift_of(fly_at(at), press.value_at(at), 0.0) })
+                  press.put(if lift > 1.0 { 1.0 } else { lift })
+                  let was = jelly.value_at(at).abs()
+                  let now = speed.abs() * tabbar_clamp(takeoff.value_at(at), 0.0, 1.0)
+                  jelly.put(if now > was { now } else { was })
+                  mobile_tokens::go_way(jelly, row, 0.0, mobile_tokens::m_tabbar_jelly, reach=jelly_reach(), tint=0.0)
+                }
                 slide.hold(pos)
                 held.v = (d.wx, pos, tab_w())
+                dragging.v = true
+                hold_lift()
               }
-              view::DragIs::Moved => slide.hold(tabbar_clamp(held.v.1 + (d.wx - held.v.0) / held.v.2, 0.0, last))
+              view::DragIs::Moved => {
+                slide.hold(tabbar_band(held.v.1 + (d.wx - held.v.0) / held.v.2, last, held.v.2))
+                if !signals::untracked(ui::reduced_motion) {
+                  // (the finger's speed, tabs a second, smoothed with the last: stretches the pill, easing off as it stops)
+                  let at = row.cause_at()
+                  let now = (d.vx() * 1000.0 / held.v.2).abs()
+                  jelly.put((jelly.value_at(at).abs() + now) / 2.0)
+                  mobile_tokens::go_way(jelly, row, 0.0, mobile_tokens::m_tabbar_jelly, reach=jelly_reach(), tint=0.0)
+                }
+              }
               view::DragIs::Up => {
-                let pos = tabbar_clamp(held.v.1 + (d.wx - held.v.0) / held.v.2, 0.0, last)
+                let pos = tabbar_band(held.v.1 + (d.wx - held.v.0) / held.v.2, last, held.v.2)
                 // (the finger's speed, points a ms, in tabs a second; the tab nearest where it would carry the pill)
                 let speed = d.vx() * 1000.0 / held.v.2
                 let to = chips_landing(pos, speed, last)
-                slide.go(row, to, Some(speed), tab_wide(), tab_tint())
+                fly(to, Some(speed))
+                let_go()
                 choose(to.to_int())
                 // (a choice the app turned down: the pill on its way back to the tab on screen from where it is drawn,
                 // so pill and filled glyph never part)
                 let on = signals::untracked(selected).to_double()
                 if on != to {
-                  slide.go(row, on, None, tab_wide(), tab_tint())
+                  fly(on, None)
                 }
               }
-              view::DragIs::Off => slide.go(row, signals::untracked(selected).to_double(), None, tab_wide(), tab_tint())
+              view::DragIs::Off => {
+                fly(signals::untracked(selected).to_double(), None)
+                let_go()
+              }
             }
+          })
+          let _ = row.owns(fn() {
+            press.stop()
+            takeoff.stop()
+            pulse.stop()
+            jelly.stop()
           })
           for i, item in items {
             let idx = i
@@ -150,8 +345,32 @@ pub fn TabBar(
               let _ = gives_way(t).height(view::Live::Is(Some(mobile_tokens::tab_h))).center()
               let lit = fn() { slide.lit(t, idx) }
               let _ = t.box(fn(g : view::View) -> Unit {
-                pressable_sink_of(g, by=t)
-                let _ = g.fixed(mobile_tokens::tabbar_glyph, mobile_tokens::tabbar_glyph).points(view::Live::Is(false))
+                // (a glyph pops as a finger presses its tab (on the down) and as the lifted pill comes over it, back to
+                // rest as the pill settles; never with motion reduced)
+                let target = pressable_target(t)
+                pressable_follow(target)
+                // (a finger down on the chosen tab lifts the pill from the first frame, before it could drag it)
+                g.reacts(fn() { pressable_held(target) && selected() == idx }, at_start=false, fn(on : Bool) {
+                  if on {
+                    held_tab.v = idx
+                    hold_lift()
+                  } else if held_tab.v == idx {
+                    held_tab.v = -1
+                    hold_lift()
+                  }
+                })
+                let pressed = pressable_way_on(g, fn() { pressable_held(target) }, reach=mobile_tokens::tabbar_glyph * (mobile_tokens::tabbar_tab_pop - 1.0) / 2.0, tint=fn() { 0.0 })
+                let _ = g
+                .fixed(mobile_tokens::tabbar_glyph, mobile_tokens::tabbar_glyph)
+                .points(view::Live::Is(false))
+                .scale(view::Live::By(fn() {
+                  if ui::reduced_motion() {
+                    return 1.0
+                  }
+                  let over = slide.lit(g, idx) * tabbar_clamp(lift_shown(g), 0.0, 1.0)
+                  let k = pressed.shown(g)
+                  1.0 + (mobile_tokens::tabbar_tab_pop - 1.0) * (if k > over { k } else { over })
+                }), moves_besides=false)
                 let _ = Glyph(g, name=item.icon, size=mobile_tokens::tabbar_glyph, weight=.Medium, filled=fn() { selected() == idx }, ink_by=fn() {
                   mobile_tokens::theme(g).ink
                 })
@@ -162,11 +381,14 @@ pub fn TabBar(
                 })
               })
             })
-            // (the item's own press chooses only another tab: a press on the chosen one is a reselect)
+            // (the item's own press chooses only another tab: a press on the chosen one is a reselect, the pill pulsing)
             let _ = t.on_press(fn() {
               if signals::untracked(selected) != idx {
                 choose(idx)
               } else {
+                if !signals::untracked(ui::reduced_motion) {
+                  tabbar_pulse(pulse, row)
+                }
                 match on_reselect {
                   Some(f) => f(idx)
                   None => ()
