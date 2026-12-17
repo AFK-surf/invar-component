@@ -11,6 +11,8 @@ Enforces zero-tolerance rules (no baseline waiver file):
   5. Design ladders: component tokens say spacing, glyphs and corners by their ladder step (`TOKEN_LITERAL_SPACING`,
      `GLYPH_LADDER`, `RADIUS_LADDER`), `mobile_ui` keeps no local measure (`UI_LOCAL_VALUE`), a round button is one of
      two tiers (`ROUND_TIER`), words are set in named weights (`WEIGHT_LITERAL`).
+  6. Motion: one step of a card never fades in only once the one it leaves is gone (`STEP_FADE_GAP`: a delay of
+     `tray_out_ms` in `mobile_ui`); the two cross over one another (`step_crossfade`).
   4. Production/test isolation: zero module-level mutable `Ref`/`Signal` state (including multiline bindings) or
      undocumented test-only hooks in non-test `.pion` files.
 
@@ -449,6 +451,26 @@ def check_weight_literals(root):
     return faults
 
 
+# One step of a card going to the next crosses over it (`step_crossfade`): the next never waits for the one it leaves to
+# be gone (a delay of `tray_out_ms`), which leaves the card empty between them.
+STEP_FADE_GAP_RE = re.compile(r"\bdelay\s*=[^\n]*\btray_out_ms\b")
+
+
+def check_step_fade_gaps(root):
+    faults = []
+    for name, rel, path in cl.sources("packages/mobile_ui/src", root=root):
+        if name.endswith("_test.pion"):
+            continue
+        with open(path, encoding="utf-8") as f:
+            stripped = cl.strip_pion_source(f.read())
+        for m in STEP_FADE_GAP_RE.finditer(stripped):
+            lineno = stripped[: m.start()].count("\n") + 1
+            faults.append(
+                f"[STEP_FADE_GAP] {rel}:{lineno}: the next step fades in only once the one it leaves is gone (`tray_out_ms` delay), an empty card between them; use `step_crossfade`"
+            )
+    return faults
+
+
 def check_arch(root=cl.ROOT):
     faults = []
     faults.extend(check_package_deps(root))
@@ -460,6 +482,7 @@ def check_arch(root=cl.ROOT):
     faults.extend(check_ui_local_values(root))
     faults.extend(check_round_tiers(root))
     faults.extend(check_weight_literals(root))
+    faults.extend(check_step_fade_gaps(root))
     for f in faults:
         print("check_arch: " + f)
     if faults:

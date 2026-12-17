@@ -569,6 +569,34 @@ def test_design_ladder_gates():
         assert rc == 0, f"expected ladder-named tokens, a tier, an exempt tab and a mark GREEN:\n{out}"
 
 
+def test_step_fade_gap_gate():
+    for body in (
+        "pub fn W(v : view::View) -> Unit { fade.go(v, 1.0, motion::tween(mobile_tokens::tray_in_ms, ease=.InOut, delay=mobile_tokens::tray_out_ms)) }\n",
+        "pub fn W(v : view::View) -> Unit {\n  let delay = if many { mobile_tokens::tray_out_ms } else { 0.0 }\n  w.go(v, 1.0, motion::tween(mobile_tokens::tray_in_ms, delay~))\n}\n",
+    ):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            files = base_fixture()
+            files["packages/mobile_ui/src/widget.pion"] = body
+            write_tree(root, files)
+            rc, out = run_arch(root)
+            assert rc == 1 and "STEP_FADE_GAP" in out and "widget.pion" in out, f"expected a tray_out_ms delay RED:\n{out}"
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/widget.pion"] = (
+            "// a delay=mobile_tokens::tray_out_ms in a comment\n"
+            "pub fn W(v : view::View) -> Unit { w.go(v, 0.0, motion::tween(mobile_tokens::tray_out_ms, ease=.Out))\n"
+            "  let s = \"delay=tray_out_ms\" }\n"
+        )
+        files["packages/mobile_ui/src/widget_test.pion"] = (
+            "test \"w\" { let _ = motion::tween(1.0, delay=mobile_tokens::tray_out_ms) }\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected a tray_out_ms way out, a comment, a string and a test GREEN:\n{out}"
+
+
 def main():
     tests = [
         ("clean baseline (layers + arch)", test_clean_baseline),
@@ -582,6 +610,7 @@ def main():
         ("gates.sh compiler non-zero exit with ok=true JSON RED, exit 0 GREEN", test_compiler_nonzero_exit_fails_gate),
         ("window_w()/window_h() overlay whitelist gate RED/GREEN", test_window_size_whitelist_gate),
         ("design ladders: spacing/glyph/radius literal, ui local measure, round tier, weight literal RED/GREEN", test_design_ladder_gates),
+        ("step fade gap: a tray_out_ms delay in mobile_ui RED, way out/comment/string/test GREEN", test_step_fade_gap_gate),
     ]
     print("selftest_gates: running counterexample suite")
     for name, fn in tests:

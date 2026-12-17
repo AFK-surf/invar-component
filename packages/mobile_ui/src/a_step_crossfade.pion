@@ -17,12 +17,19 @@ import "ui"
 import "view"
 
 ///| The steps of a card in `area`, by key: `now` the one shown (followed; `""` none, all going out), `ground` the kind of
-///| the card's surface (what the one coming in is backed with while another is still there), `pane` what makes a step
+///| the card's surface (what the one coming in is backed with while another is still there; `fill_by` its colour where
+///| the card's ground is not its kind's own, followed), `pane` what makes a step
 ///| in its node, told its key, whether it is the one shown and whether another is still there with it (both followed).
 ///| Where each pane is laid out is `pane`'s to say (laid over what holds it while another is there with it, so the one
 ///| shown lies over the one it leaves, never beside it in its flow); how opaque it is drawn, this one's.
 #render_thread
-pub fn step_crossfade(area : view::View, now~ : () -> String, ground~ : SurfaceKind, pane~ : (view::View, String, () -> Bool, () -> Bool) -> Unit) -> Unit {
+pub fn step_crossfade(
+  area : view::View,
+  now~ : () -> String,
+  ground~ : SurfaceKind,
+  fill_by? : () -> Int64,
+  pane~ : (view::View, String, () -> Bool, () -> Bool) -> Unit,
+) -> Unit {
   let faded = signals::untracked(ui::reduced_motion)
   let first = signals::untracked(now)
   // (the steps drawn: the one shown last, so drawn over the ones it leaves)
@@ -118,10 +125,98 @@ pub fn step_crossfade(area : view::View, now~ : () -> String, ground~ : SurfaceK
       // nor an empty card; let go of once it is alone)
       p.show(fn() { mounted.get().length() > 1 }, at_once=true, fn(back : view::View) -> Unit {
         let _ = surface(back.over(view::Live::Is(true)).presses(view::Live::Is(false)), SurfaceKind::Canvas, fill_by=fn() {
-          surface_fill(mobile_tokens::theme(back), ground)
+          match fill_by {
+            Some(f) => f()
+            None => surface_fill(mobile_tokens::theme(back), ground)
+          }
         }, tells=false)
       })
     }
     pane(p, key, on, fn() { mounted.get().length() > 1 })
+  })
+}
+
+///| `step_crossfade` in a card's flow (`QuestionCard`'s questions, `ColorPicker`'s ways), the card's height going on by
+///| `morph`: alone, the step shown is laid out in `area`'s flow; while another is still there with it, each is laid
+///| over `area` from its top, the one shown over those it leaves, and `area` kept as tall as the one shown (told as it
+///| is laid out, in the same pass), so the card is laid out at its new height at once and `morph` draws it there. What
+///| it holds is cut where the card is drawn (`area`'s foot as far off as the card is drawn taller or shorter): what
+///| keeps to the card's foot under it (`CardMorph::keeps_foot`) is never run over by a step leaving or coming, and the
+///| card never seen empty. The step shown alone takes presses and is read out. `bleed`: how far past `area`'s top and
+///| sides what it holds may still be drawn (a knob's shadow as it swells, up to the card's padding: the card cuts it
+///| there itself); its foot is cut where it is. `pane`: as `step_crossfade`'s.
+#render_thread
+pub fn step_crossfade_flow(
+  area : view::View,
+  morph~ : CardMorph,
+  now~ : () -> String,
+  ground~ : SurfaceKind,
+  bleed~ : Double = 0.0,
+  pane~ : (view::View, String, () -> Bool, () -> Bool) -> Unit,
+) -> Unit {
+  // (how tall the step shown is, and whether another is still there with it, as the panes are told it)
+  let shown_h = signals::signal(0.0)
+  let crowded_now = signals::signal(false)
+  // (cut where the card is drawn: its foot as far off as the card is drawn taller or shorter, its top and sides
+  // `bleed` out, laid out so, what it holds kept where it stands inside)
+  let _ = area
+  .fills_across(view::Live::Is(true))
+  .shrink(view::Live::Is(0.0))
+  .margin(view::Live::Is((-bleed, -bleed, -bleed, 0.0)))
+  .padding(view::Live::Is((bleed, bleed, bleed, 0.0)))
+  .clips(view::Live::Is(true))
+  .ground_drawn(view::Live::By(fn() {
+    let more = morph.way().shown(area)
+    if more != 0.0 {
+      view::GroundShape::{ ..view::ground_as_laid, dh: more }
+    } else {
+      view::ground_as_laid
+    }
+  }))
+  let _ = area.box(fn(steps : view::View) -> Unit {
+    let _ = steps.fills_across(view::Live::Is(true))
+    let _ = steps.box(fn(room : view::View) -> Unit {
+      let _ = room.fills_across(view::Live::Is(true)).height(view::Live::By(fn() { Some(if crowded_now.get() { shown_h.get() } else { 0.0 }) }))
+    })
+    step_crossfade_flow_panes(steps, now, ground, shown_h, crowded_now, pane)
+  })
+}
+
+///| `step_crossfade_flow`'s steps in `steps`: each laid over it while another is there, told as it is laid out.
+fn step_crossfade_flow_panes(
+  steps : view::View,
+  now : () -> String,
+  ground : SurfaceKind,
+  shown_h : signals::Signal[Double],
+  crowded_now : signals::Signal[Bool],
+  pane : (view::View, String, () -> Bool, () -> Bool) -> Unit,
+) -> Unit {
+  step_crossfade(steps, now~, ground~, pane=fn(p : view::View, key : String, on : () -> Bool, crowded : () -> Bool) -> Unit {
+    p.reacts(crowded, fn(c : Bool) {
+      if signals::untracked(fn() { crowded_now.get() }) != c {
+        crowded_now.set(c)
+      }
+    })
+    let _ = p
+    .fills_across(view::Live::Is(true))
+    .over(view::Live::By(crowded), edges=(Some(0.0), Some(0.0), Some(0.0), None))
+    .presses(view::Live::By(on))
+    .hides(view::Live::By(fn() { !on() }))
+    // (its height as laid out, told to the area while it is the one shown, and again as it is shown anew (turned back
+    // to while it fades out, laid out as it was))
+    let laid_h : signals::Ref[Double] = ui::ref_new(-1.0)
+    let tell = fn() {
+      let h = laid_h.v
+      if h >= 0.0 && signals::untracked(on) && (signals::untracked(fn() { shown_h.get() }) - h).abs() >= 0.01 {
+        shown_h.set(h)
+      }
+    }
+    let told = p.on_layout(fn(_x : Double, _y : Double, _w : Double, h : Double) {
+      laid_h.v = h
+      tell()
+    })
+    let _ = p.owns(told)
+    p.reacts(on, at_start=false, fn(_o : Bool) { tell() })
+    pane(p, key, on, crowded)
   })
 }
