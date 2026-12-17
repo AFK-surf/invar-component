@@ -35,6 +35,25 @@ A press that takes something away is a `Pressable` named for it ("Remove <name>"
 fades where it stands on `m_move` and is told gone only as it ends (pressed again on its way, nothing more), an
 `AgentComposer` reference goes at once, as does the last one by Backspace with nothing typed before it.
 
+## Haptics
+
+Every press is felt, as strongly as what it does weighs: six strengths, lightest first, each the system's own feedback
+on both platforms (`mobile_tokens::haptic_*`, `Haptic` on a `Pressable`), never a pattern of our own. A disabled
+control plays nothing; a press called off (slid off, taken by a scroll) plays nothing; a press plays once, as it is
+done (on the up), a hold as what it opens opens, a drag as it passes a step. A component says its strength by its
+role; a caller changes it only where the role is not the one the component guesses (`Button(haptic=)`,
+`IconButton(haptic=)`).
+
+| Strength | `Haptic` / token | iOS | Android | Played by |
+|---|---|---|---|---|
+| Select: a choice made, a step passed | `Select` / `haptic_select` | `UISelectionFeedbackGenerator` `selectionChanged` | `TEXT_HANDLE_MOVE` | `TabBar`, `Segmented`, `Toggle`, `Chip` / `FilterBar`, chosen `ListRow` (radio, check), `Wheel`, `ChoiceTiles`, `MonthBars`, `ShareChart` / `TrendLine` scrub, `DateSheet` days, `ColorPicker`, `ReorderList` a slot crossed, `Slider` each step and either end, `RangeSlider` a stop, `PullToRefresh` past its pull, `Stepper`, `IndexBar` |
+| Tap: an everyday press | `Tap` / `haptic_tap` | `UIImpactFeedbackGenerator(.light)` | `KEYBOARD_TAP` | `Button` `Secondary` / `Tinted` / `Text`, `IconButton` (every kind but `Accent`: back, close, tools, `RemoveBadge`), `NumberPad` keys and delete, `DisclosureGroup`, `SelectField`, `PasswordField`'s eye, `Composer` / `AgentComposer` tools, `Banner` action and ×, `ShareSheet` targets, `AttachmentCard` removed, `FilterBar` clear all, a closing `Fab` dial |
+| Rigid: a commit locked in | `Rigid` / `haptic_menu` | `UIImpactFeedbackGenerator(.rigid)` | `CONTEXT_CLICK` | `Button` `Primary` / `Ink`, `IconButton` `Accent` (send, a sheet's ✓), `AgentComposer` send / stop, `Fab`, a menu opened by a hold (`ContextMenuTrigger`, `EditMenuHost`), `SwipeRow` dragged out to its whole tray |
+| Impact: a heavy act | `Impact` / `haptic_impact` | `UIImpactFeedbackGenerator(.medium)` | `LONG_PRESS` | `Button` `Destructive` / `DestructiveFilled` (an `Alert`'s or `ConfirmationDialog`'s destructive answer), a `SwipeRow` destructive action, a row, tile or block lifted to be carried (`ReorderList`, `MediaPickerField`, `MarkdownEditor`), `MarkdownEditor` blocks deleted, `Composer` voice |
+| Confirm: something done | `Confirm` / `haptic_confirm` | `UINotificationFeedbackGenerator` `.success` | `CONFIRM` | `Toast` success, a copy made (`MarkdownView` code block, `SummarySection` once the clipboard says so), a `SwipeRow` action other than destructive |
+| Reject: something refused | `Reject` / `haptic_reject` | `UINotificationFeedbackGenerator` `.error` | `REJECT` | `AmountDisplay` / `AmountField` / `AmountPair` a key refused, `OtpField` a code refused, `FieldGroup` an error again, `TokenField`, `Toast` failure |
+| None | `None` | nothing | nothing | a plain `Pressable` (the default), a navigation row with nothing chosen, menu rows, what is disabled, words and containers |
+
 ## Double tap
 
 Only where a control says it zooms or toggles by a double tap (a photograph's viewer, `ImageViewer`: `1×` ↔ `2.5×` about
@@ -46,8 +65,8 @@ control that is also tapped: no control waits to see whether a second tap comes.
 `pressable_hold` (atom), for everything that opens something by a hold: held still for `ui::long_press_ms` (400ms),
 or asked for its menu (the secondary button, the menu key). It sinks from the finger's down, so the hold shows before
 it opens, and is back as what it opens opens or the finger lifts; the opening plays the menu's tick
-(`mobile_tokens::haptic_menu`, `long_press=true` on the host). Past the slop before then, the finger is what scrolls
-round it's.
+(`mobile_tokens::haptic_menu`, `long_press=true` on the host), a row lifted to be carried the heavier one
+(`mobile_tokens::haptic_impact`). Past the slop before then, the finger is what scrolls round it's.
 
 | Opens | Component |
 |---|---|

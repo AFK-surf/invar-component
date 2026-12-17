@@ -354,6 +354,18 @@ fn date_sheet_first(r : Option[headless_core::DateRange]) -> Option[headless_cor
   }
 }
 
+///| What is chosen, said as one key (`""`: nothing): the span or day, then the start of a span being picked.
+fn date_sheet_chosen(r : Option[headless_core::DateRange], pending : Option[headless_core::CalDate]) -> String {
+  let span = match r {
+    Some(x) => "\{x.start.to_epoch_days()}-\{x.end.to_epoch_days()}"
+    None => ""
+  }
+  match pending {
+    Some(d) => "\{span}>\{d.to_epoch_days()}"
+    None => span
+  }
+}
+
 ///| The bar over the days: the month shown (headline, from the words' column) and its turn buttons, each disabled where
 ///| the core can turn no further.
 fn date_sheet_month_bar(v : view::View, core : headless_core::CalendarCore, words : DateWords) -> Unit {
@@ -807,17 +819,21 @@ fn date_sheet_presets_row(
   core : headless_core::CalendarCore,
   pressed : signals::Signal[Option[Int]],
   lit : () -> Option[Int],
+  quietly : (() -> Unit) -> Unit,
 ) -> Unit {
   let labels : Array[String] = []
   for pr in ranges {
     labels.push((words.preset)(pr.0))
   }
   // (shared across all layout tiers so equal, spread and scrolled rows always select identically)
+  // (the chip's own tick is its press's: the days' tick held back for what it chooses)
   let pick = fn(i : Int, r : headless_core::DateRange) -> Unit {
-    if core.set_range(Some(r)) {
-      pressed.set(Some(i))
-      core.focus_date(r.end)
-    }
+    quietly(fn() {
+      if core.set_range(Some(r)) {
+        pressed.set(Some(i))
+        core.focus_date(r.end)
+      }
+    })
   }
   let _ = parent.by_room(fn(inner : view::View, room : view::Room) -> Unit {
     let mode = inner.memo(fn() {
@@ -982,10 +998,29 @@ pub fn DateSheet(
     }
   }
   let lit = fn() { date_sheet_lit(ranges, draft.get(), core.pending_start() is Some(_), pressed.get()) }
+  // (a day pressed or keyed is a choice: the selection tick as what is chosen changes. What the sheet sets itself (its
+  // opening) and what a preset chip sets (its own press ticks) change it quietly: `hush` while they run, `skip` the
+  // key they leave, whichever way the change is told)
+  let chosen = fn() { date_sheet_chosen(draft.get(), core.pending_start()) }
+  let hush : signals::Ref[Bool] = signals::ref_new(false)
+  let skip : signals::Ref[Option[String]] = signals::ref_new(None)
+  let quietly = fn(f : () -> Unit) -> Unit {
+    hush.v = true
+    f()
+    hush.v = false
+    skip.v = Some(signals::untracked(chosen))
+  }
   parent.box(fn(layer : view::View) -> Unit {
     let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
-    layer.reacts(fn() { host.is_open() }, fn(on : Bool) { if on { restart() } }, at_start=false)
-    restart()
+    layer.reacts(fn() { host.is_open() }, fn(on : Bool) { if on { quietly(restart) } }, at_start=false)
+    quietly(restart)
+    layer.reacts(chosen, fn(k : String) -> Unit {
+      let held = hush.v || skip.v == Some(k)
+      skip.v = None
+      if !held && k != "" {
+        mobile_tokens::haptic_select()
+      }
+    }, at_start=false)
     let head = fn(hd : view::View) {
       // (the span on up to two lines, never cut; read out with each end whole)
       let _ = SheetHead(hd, title=fn() { words.title }, subtitle=summary, subtitle_said=summary_said, subtitle_lines=2, on_close=fn() { host.close() })
@@ -1003,7 +1038,7 @@ pub fn DateSheet(
     let layer_size = base_overlay_size(layer)
     let _ = Sheet(layer, host=host, detents=[Detent::Large], presence?=presence, on_closed?=on_closed, head=head, foot=foot, fit=fn() { date_sheet_grid_fits(layer, layer_size().0) }, content=fn(c : view::View) {
       if ranges.length() > 0 {
-        date_sheet_presets_row(c, ranges, words, core, pressed, lit)
+        date_sheet_presets_row(c, ranges, words, core, pressed, lit, quietly)
       }
       let _ = headless::calendar(c, core, fn() { words.title }, fn(v : view::View, cal : headless::Calendar) {
         date_sheet_month_bar(v, core, words)
