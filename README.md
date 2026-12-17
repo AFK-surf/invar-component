@@ -2,7 +2,7 @@
 
 Native-feeling mobile components for [Invar](https://github.com/AFK-surf/invar), for iOS and Android.
 
-One visual language on both platforms: solid floating surfaces, system type at HIG text styles, critically damped springs, 1:1 gestures, no glass, no web idioms. Platform only changes hit size (44pt / 48dp), back behaviour and haptics.
+One visual language on both platforms: solid floating surfaces, Inter at HIG text styles, critically damped springs, 1:1 gestures, no glass, no web idioms. Platform only changes hit size (44pt / 48dp), back behaviour and haptics.
 
 ## Packages
 
@@ -188,3 +188,8 @@ MIT, see [LICENSE](LICENSE).
 `mobile_ui` carries a subset of the Barlow font (its figures and an amount's signs, SemiBold and Bold) for large figures
 (`AmountDisplay`, `NumberPad`): Copyright 2017 The Barlow Project Authors, under the SIL Open Font License 1.1, see
 [packages/mobile_ui/fonts/OFL-Barlow.txt](packages/mobile_ui/fonts/OFL-Barlow.txt).
+
+`mobile_tokens` carries a subset of the Inter font (Latin, punctuation and currency signs, Regular, Medium, SemiBold
+and Bold, its single-storey `a` and open figures made its own; `scripts/subset_inter.py`), the face every word is set
+in: Copyright 2016 The Inter Project Authors, under the SIL Open Font License 1.1, see
+[packages/mobile_tokens/fonts/OFL-Inter.txt](packages/mobile_tokens/fonts/OFL-Inter.txt).
