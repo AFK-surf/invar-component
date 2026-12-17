@@ -1,0 +1,301 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| A sheet holding a list of `order` to put in order, counting each row the list sends to a place (`syncs`).
+fn list_reorder_test_page(order : signals::Signal[Array[String]], moves : signals::Ref[Array[(Int, Int)]], syncs : signals::Ref[Int]) -> ui::Tester {
+  ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).sheet })).padding(view::Live::Is((0.0, 40.0, 0.0, 0.0)))
+      let _ = list_reorder_in(
+        p,
+        items=fn() { order.get() },
+        icon=fn(_s) { "star" },
+        on_move=fn(f, to) {
+          moves.v.push((f, to))
+          order.set(reorder_moved(order.untracked(), f, to))
+        },
+        label="Customize",
+        on_slot_sync=fn() { syncs.v = syncs.v + 1 },
+      )
+    })
+  })
+}
+
+///|
+fn list_reorder_test_rows(n : Int) -> Array[String] {
+  let out : Array[String] = []
+  for i = 0; i < n; i = i + 1 {
+    out.push("Row \{i}")
+  }
+  out
+}
+
+///| The middle of row `name`'s grip.
+fn list_reorder_test_grip(t : ui::Tester, name : String) -> (Double, Double) {
+  let all = t.all(view::Role::Button, label="Reorder " + name)
+  debug_assert(all.length() == 1, "one grip for \{name}: \{all.length()}")
+  let (x, y, w, h) = all[0].rect
+  (x + w / 2.0, y + h / 2.0)
+}
+
+///| The middle of row `name`'s words as drawn.
+fn list_reorder_test_mid(t : ui::Tester, name : String) -> Double {
+  for d in t.drawn() {
+    if d.words == name {
+      return d.y + d.h / 2.0
+    }
+  }
+  abort("no row \"\{name}\" drawn")
+}
+
+///| The finger moved to `y`, then a frame `ms` long: what that frame laid out (the window's tree's or its own, the more).
+fn list_reorder_test_move(t : ui::Tester, x : Double, y : Double, ms : Double) -> Int {
+  t.touch(1, x, y)
+  t.frame(ms~)
+  let p = t.frame_perf()
+  if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+}
+
+///| A display frame at `hz`, in ms.
+fn list_reorder_test_period(hz : Int) -> Double {
+  1000.0 / hz.to_double()
+}
+
+test "list_reorder: a row not held stands at its place, or the next past the gap" {
+  debug_assert(reorder_place(0, 2) == 0 && reorder_place(1, 2) == 1, "before the gap: its own place")
+  debug_assert(reorder_place(2, 2) == 3 && reorder_place(4, 0) == 5, "at or past the gap: one on")
+}
+
+test "list_reorder: the held row lands by places, turning only past the middle, however many it passes in one move" {
+  let slack = mobile_tokens::reorder_turn_slack
+  // (within the middle and the slack past it: where it was)
+  debug_assert(reorder_landing_by(0.4, 0, 5) == 0 && reorder_landing_by(0.5 + slack * 0.5, 0, 5) == 0, "short of the turn")
+  debug_assert(reorder_landing_by(0.5 + slack * 2.0, 0, 5) == 1, "past it: the next")
+  // (back from 1: it stays at 1 till it is as far past the middle the other way)
+  debug_assert(reorder_landing_by(0.5 - slack * 0.5, 1, 5) == 1 && reorder_landing_by(0.5 - slack * 2.0, 1, 5) == 0, "a turn back holds as far")
+  // (a fling across many places in one move lands at the nearest at once)
+  debug_assert(reorder_landing_by(3.4, 0, 9) == 3 && reorder_landing_by(8.7, 1, 9) == 9 && reorder_landing_by(0.2, 7, 9) == 0, "flung")
+  // (outside the list: its ends; a place the list no longer holds: the nearest)
+  debug_assert(reorder_landing_by(-3.0, 2, 5) == 0 && reorder_landing_by(9.0, 0, 5) == 5 && reorder_landing_by(2.2, 7, 3) == 2, "clamped")
+  debug_assert(reorder_landing_by(0.0, 0, -1) == 0, "an empty list: the first place")
+}
+
+test "list_reorder: held and moved within its place at 120Hz and 240Hz, only the held row moves: no row sent anywhere, no way said, nothing laid out" {
+  for hz in [120, 240] {
+    let order = signals::signal(list_reorder_test_rows(30))
+    let moves : signals::Ref[Array[(Int, Int)]] = signals::ref_new([])
+    let syncs = signals::ref_new(0)
+    let t = list_reorder_test_page(order, moves, syncs)
+    let ms = list_reorder_test_period(hz)
+    let _ = t.frames(2, ms=16.0)
+    let (x, y) = list_reorder_test_grip(t, "Row 5")
+    let m0 = list_reorder_test_mid(t, "Row 5")
+    let below = list_reorder_test_mid(t, "Row 6")
+    t.touch(0, x, y)
+    let _ = t.frames(20, ms~)
+    let (said0, syncs0) = (motion::ways_said(), syncs.v)
+    // (to and fro over ±24pt, a step a frame: never past the middle of the way to the next place, 26pt)
+    let mut most_laid = 0
+    for i = 0; i < 4 * hz / 10; i = i + 1 {
+      let k = i % 16
+      let dy = if k < 8 { -24.0 + 6.0 * k.to_double() } else { 24.0 - 6.0 * (k - 8).to_double() }
+      let laid = list_reorder_test_move(t, x, y + dy, ms)
+      if laid > most_laid {
+        most_laid = laid
+      }
+      debug_assert((list_reorder_test_mid(t, "Row 5") - m0 - dy).abs() < 0.6, "\{hz}Hz frame \{i}: one to one")
+    }
+    debug_assert(most_laid == 0, "\{hz}Hz: nothing laid out: \{most_laid}")
+    debug_assert(motion::ways_said() == said0, "\{hz}Hz: no way said: \{motion::ways_said() - said0}")
+    debug_assert(syncs.v == syncs0, "\{hz}Hz: no row sent: \{syncs.v - syncs0}")
+    debug_assert((list_reorder_test_mid(t, "Row 6") - below).abs() < 0.01, "\{hz}Hz: the row below at its place")
+    t.touch(2, x, y)
+    let _ = t.frames(hz, ms~)
+    debug_assert(moves.v.length() == 0, "\{hz}Hz: nothing moved")
+    mobile_audit::assert_idle_quiet(t, label="\{hz}Hz held in place")
+    t.dispose()
+  }
+}
+
+test "list_reorder: flung five rows down in one frame, those five rows alone set off, each once, nothing laid out; back up, the same five back" {
+  for hz in [120, 240] {
+    let order = signals::signal(list_reorder_test_rows(30))
+    let moves : signals::Ref[Array[(Int, Int)]] = signals::ref_new([])
+    let syncs = signals::ref_new(0)
+    let t = list_reorder_test_page(order, moves, syncs)
+    let ms = list_reorder_test_period(hz)
+    let rh = mobile_tokens::well_row_h
+    let _ = t.frames(2, ms=16.0)
+    let (x, y) = list_reorder_test_grip(t, "Row 2")
+    let mids : Array[Double] = []
+    for i = 0; i < 12; i = i + 1 {
+      mids.push(list_reorder_test_mid(t, "Row \{i}"))
+    }
+    t.touch(0, x, y)
+    let _ = t.frames(20, ms~)
+    let (said0, syncs0) = (motion::ways_said(), syncs.v)
+    let laid = list_reorder_test_move(t, x, y + 5.0 * rh, ms)
+    debug_assert(laid == 0, "\{hz}Hz: the fling laid nothing out: \{laid}")
+    debug_assert(syncs.v - syncs0 == 5, "\{hz}Hz: five rows sent: \{syncs.v - syncs0}")
+    debug_assert(motion::ways_said() - said0 == 5, "\{hz}Hz: five ways said: \{motion::ways_said() - said0}")
+    let mut most_laid = 0
+    for _ in 0..<(hz / 2) {
+      t.frame(ms~)
+      let p = t.frame_perf()
+      let l = if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+      if l > most_laid {
+        most_laid = l
+      }
+    }
+    debug_assert(most_laid == 0, "\{hz}Hz: making way laid nothing out: \{most_laid}")
+    for i = 3; i <= 7; i = i + 1 {
+      debug_assert((list_reorder_test_mid(t, "Row \{i}") - mids[i - 1]).abs() < 0.01, "\{hz}Hz: Row \{i} a place up")
+    }
+    debug_assert((list_reorder_test_mid(t, "Row 8") - mids[8]).abs() < 0.01 && (list_reorder_test_mid(t, "Row 1") - mids[1]).abs() < 0.01, "\{hz}Hz: the rows round them stay")
+    // (back up in one frame: the same five back, five more ways, none else)
+    let (said1, syncs1) = (motion::ways_said(), syncs.v)
+    let laid2 = list_reorder_test_move(t, x, y, ms)
+    debug_assert(laid2 == 0 && syncs.v - syncs1 == 5 && motion::ways_said() - said1 == 5, "\{hz}Hz: back: \{laid2} \{syncs.v - syncs1} \{motion::ways_said() - said1}")
+    t.touch(2, x, y)
+    let _ = t.frames(hz, ms~)
+    debug_assert(moves.v.length() == 0, "\{hz}Hz: let go where it began: nothing moved")
+    for i = 0; i < 12; i = i + 1 {
+      debug_assert((list_reorder_test_mid(t, "Row \{i}") - mids[i]).abs() < 0.01, "\{hz}Hz: Row \{i} home")
+    }
+    debug_assert(t.fanout_faults().length() == 0, "\{hz}Hz: no fan-out")
+    mobile_audit::assert_idle_quiet(t, label="\{hz}Hz flung")
+    t.dispose()
+  }
+}
+
+test "list_reorder: turned to and fro over a middle every frame at 240Hz, one row sent at each turn and no other, no frame jumps, nothing laid out" {
+  let order = signals::signal(list_reorder_test_rows(30))
+  let moves : signals::Ref[Array[(Int, Int)]] = signals::ref_new([])
+  let syncs = signals::ref_new(0)
+  let t = list_reorder_test_page(order, moves, syncs)
+  let ms = list_reorder_test_period(240)
+  let _ = t.frames(2, ms=16.0)
+  let (x, y) = list_reorder_test_grip(t, "Row 4")
+  t.touch(0, x, y)
+  let _ = t.frames(20, ms~)
+  let (said0, syncs0) = (motion::ways_said(), syncs.v)
+  let ys : Array[Double] = [list_reorder_test_mid(t, "Row 5")]
+  let mut most_laid = 0
+  let turns = 60
+  for i = 0; i < turns; i = i + 1 {
+    // (34pt down and 18pt down in turn: past the middle (26pt) and back short of it, each frame)
+    let laid = list_reorder_test_move(t, x, y + (if i % 2 == 0 { 34.0 } else { 18.0 }), ms)
+    if laid > most_laid {
+      most_laid = laid
+    }
+    ys.push(list_reorder_test_mid(t, "Row 5"))
+  }
+  debug_assert(most_laid == 0, "nothing laid out: \{most_laid}")
+  debug_assert(syncs.v - syncs0 == turns && motion::ways_said() - said0 == turns, "one row each turn: \{syncs.v - syncs0} \{motion::ways_said() - said0}")
+  let mut most = 0.0
+  for i = 1; i < ys.length(); i = i + 1 {
+    let step = (ys[i] - ys[i - 1]).abs()
+    if step > most {
+      most = step
+    }
+  }
+  // (a frame of 4.2ms on `m_reorder` from where it is drawn: a few points at most)
+  debug_assert(most < 6.0, "no frame jumps: largest step \{most}")
+  t.touch(2, x, y + 18.0)
+  let _ = t.frames(240, ms~)
+  debug_assert(moves.v.length() == 0 && order.untracked()[4] == "Row 4", "let go short of the middle: nothing moved")
+  mobile_audit::assert_idle_quiet(t, label="to and fro")
+  t.dispose()
+}
+
+test "list_reorder: a hundred rows (those in sight mounted), flung eight places down and back: rows sent as many as the places passed, never the window's" {
+  let order = signals::signal(list_reorder_test_rows(100))
+  let moves : signals::Ref[Array[(Int, Int)]] = signals::ref_new([])
+  let syncs = signals::ref_new(0)
+  let t = list_reorder_test_page(order, moves, syncs)
+  let ms = list_reorder_test_period(240)
+  let rh = mobile_tokens::well_row_h
+  let _ = t.frames(2, ms=16.0)
+  let mounted = t.all(view::Role::Button).length()
+  debug_assert(mounted < 40, "the rows in sight mounted, not all: \{mounted}")
+  let (x, y) = list_reorder_test_grip(t, "Row 3")
+  t.touch(0, x, y)
+  let _ = t.frames(20, ms~)
+  let (said0, syncs0) = (motion::ways_said(), syncs.v)
+  let most_laid = signals::ref_new(0)
+  // (eight rows down in eight frames, held till they have made way, and back up as fast: each way passes eight middles)
+  let fling = fn(from : Double, to : Double) {
+    for k = 1; k <= 8; k = k + 1 {
+      let l = list_reorder_test_move(t, x, y + rh * (from + (to - from) * k.to_double() / 8.0), ms)
+      if l > most_laid.v {
+        most_laid.v = l
+      }
+    }
+    let _ = t.frames(120, ms~)
+  }
+  fling(0.0, 8.0)
+  fling(8.0, 0.0)
+  fling(0.0, 8.0)
+  fling(8.0, 0.0)
+  let passed = 4 * 8
+  debug_assert(most_laid.v == 0, "nothing laid out: \{most_laid.v}")
+  debug_assert(syncs.v - syncs0 == passed && motion::ways_said() - said0 == passed, "a row a place passed: \{syncs.v - syncs0} \{motion::ways_said() - said0} of \{passed}")
+  // (then two rows down, held there till the rows have made way, and let go)
+  for k = 1; k <= 4; k = k + 1 {
+    t.touch(1, x, y + rh * 2.0 * k.to_double() / 4.0)
+    t.frame(ms~)
+  }
+  let _ = t.frames(120, ms~)
+  t.touch(2, x, y + rh * 2.0)
+  let _ = t.frames(240, ms~)
+  debug_assert(moves.v.length() == 1 && moves.v[0] == (3, 5), "landed two down: \{moves.v.length()}")
+  debug_assert(t.fanout_faults().length() == 0, "no fan-out")
+  mobile_audit::assert_idle_quiet(t, label="hundred flung")
+  t.dispose()
+}
+
+test "list_reorder: lifted and held, the row is drawn over the list with a card's corners all round, set down it takes the well's again" {
+  let order = signals::signal(list_reorder_test_rows(6))
+  let moves : signals::Ref[Array[(Int, Int)]] = signals::ref_new([])
+  let syncs = signals::ref_new(0)
+  let t = list_reorder_test_page(order, moves, syncs)
+  let _ = t.frames(2, ms=16.0)
+  // (the row's own ground: the node as tall as a row, under its words, drawn with corners of its own)
+  let corners_of = fn(name : String) -> (Double, Double, Double, Double) {
+    let mid = list_reorder_test_mid(t, name)
+    for d in t.drawn() {
+      match d.corners {
+        Some(c) if d.h > mobile_tokens::well_row_h - 0.5 && d.h < mobile_tokens::well_row_h * 1.05 && mid > d.y && mid < d.y + d.h => return c
+        _ => ()
+      }
+    }
+    let seen : Array[String] = []
+    for d in t.drawn() {
+      if mid > d.y && mid < d.y + d.h {
+        seen.push("h=\{d.h} r=\{d.radius} corners=\{d.corners is Some(_)} words=\{d.words}")
+      }
+    }
+    abort("no row \"\{name}\" drawn: \{seen.join("; ")}")
+  }
+  let r = mobile_tokens::r_l
+  let card = mobile_tokens::reorder_lift_radius
+  debug_assert(corners_of("Row 0") == (r, r, 0.0, 0.0) && corners_of("Row 5") == (0.0, 0.0, r, r), "at rest the well's corners at its ends: \{corners_of("Row 0").0} \{corners_of("Row 5").2}")
+  let (x, y) = list_reorder_test_grip(t, "Row 0")
+  t.touch(0, x, y)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(corners_of("Row 0") == (card, card, card, card), "held: a card's all round: \{corners_of("Row 0").0} \{corners_of("Row 0").2}")
+  t.touch(1, x, y + 10.0)
+  t.frame(ms=16.0)
+  debug_assert(corners_of("Row 0") == (card, card, card, card), "moved: still a card's")
+  t.touch(2, x, y + 10.0)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(corners_of("Row 0") == (r, r, 0.0, 0.0), "set down: the well's again: \{corners_of("Row 0").0} \{corners_of("Row 0").2}")
+  mobile_audit::assert_idle_quiet(t, label="corners")
+  t.dispose()
+}
