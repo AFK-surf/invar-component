@@ -357,6 +357,8 @@ test "snap_carousel r2: same-length reorder preserves selected key identity" {
   let _ = t.frames(4, ms=16.0)
   debug_assert(sel.untracked() == 2, "same-length reorder keeps p-ridge selected at new index 2, got \{sel.untracked()}")
   debug_assert(snap_carousel_test_near(sc.drawn_now(), snap_carousel_offset(m, 2), tol=1.0), "scroll follows p-ridge to index 2")
+  // (the page dots lighting their new page, on the compositor)
+  let _ = t.frames(30, ms=16.0)
   mobile_audit::assert_idle_quiet(t, label="after reorder")
   t.dispose()
 }
@@ -484,6 +486,8 @@ test "snap_carousel r2: unmount and reuse the same Scroll cleanly without stale 
   let _ = t.frames(4, ms=16.0)
   debug_assert(snap_carousel_test_near(sc.drawn_now(), snap_carousel_offset(m, 3), tol=1.0), "B controls reused Scroll cleanly")
   debug_assert(sel_a.untracked() == 2, "unmounted A still untouched")
+  // (the page dots lighting their new page, on the compositor)
+  let _ = t.frames(30, ms=16.0)
   mobile_audit::assert_idle_quiet(t, label="after scroll reuse")
   t.dispose()
 }
@@ -501,7 +505,8 @@ test "snap_carousel r2: PageDots with 10,000 items stays O(1) bounded nodes and 
   }), w=393.0, h=852.0, platform=1)
   for idx in [0, 5000, 9999] {
     cur.set(idx)
-    let _ = t.frames(3, ms=16.0)
+    // (the edge dots shrinking and the page's lighting, on the compositor, settled)
+    let _ = t.frames(30, ms=16.0)
     let mut dots = 0
     let mut small_dots = 0
     for d in t.drawn() {
@@ -521,6 +526,113 @@ test "snap_carousel r2: PageDots with 10,000 items stays O(1) bounded nodes and 
   }
   mobile_audit::assert_idle_quiet(t, label="pagedots 10k")
   t.dispose()
+}
+
+///| The page dots drawn, left to right: where each is drawn across, how wide, its ground.
+fn snap_carousel_test_dots(t : ui::Tester) -> Array[(Double, Double, Int64)] {
+  let out : Array[(Double, Double, Int64)] = []
+  for d in t.drawn() {
+    if d.w > 0.0 && d.w <= 10.0 && d.h > 0.0 && d.h <= 10.0 && (d.w - d.h).abs() < 0.1 {
+      out.push((d.x + d.w / 2.0, d.w, d.ground))
+    }
+  }
+  // (left to right: as few as a row of dots holds, put in order one by one)
+  for i = 1; i < out.length(); i = i + 1 {
+    let mut j = i
+    while j > 0 && out[j - 1].0 > out[j].0 {
+      let a = out[j - 1]
+      out[j - 1] = out[j]
+      out[j] = a
+      j = j - 1
+    }
+  }
+  out
+}
+
+///| How far `c`'s red channel has turned from `a`'s towards `b`'s (`0 … 1`).
+fn snap_carousel_test_turned(c : Int64, a : Int64, b : Int64) -> Double {
+  let ch = fn(x : Int64) -> Double { ((x >> 24) & 0xFFL).to_double() }
+  let span = ch(b) - ch(a)
+  if span == 0.0 { 1.0 } else { (ch(c) - ch(a)) / span }
+}
+
+test "snap_carousel r2: PageDots turns a page and slides its window on the compositor at 120Hz and 240Hz, each dot shrinking and lighting from where it is drawn, interrupted mid-way, then drawing nothing; motion reduced, at once" {
+  for hz in [120.0, 240.0] {
+    for reduced in [false, true] {
+      let tag = "@\{hz}Hz reduced=\{reduced}"
+      let cur = signals::signal(2)
+      let t = ui::Tester::tree(snap_carousel_test_page(false, false, fn(c) {
+        let _ = PageDots(c, count=fn() { 10000 }, current=fn() { cur.get() })
+      }), w=393.0, h=852.0, platform=1)
+      t.set_frame_period(1000.0 / hz)
+      t.set_reduce_motion(reduced)
+      let _ = t.frames((600.0 * hz / 1000.0).round().to_int(), ms=1000.0 / hz)
+      let th = mobile_tokens::Theme::light()
+      let d = mobile_tokens::carousel_dot_d
+      let small = mobile_tokens::carousel_dot_small_d
+      let rest = snap_carousel_test_dots(t)
+      debug_assert(rest.length() == mobile_tokens::carousel_dots_max, "\{tag}: 7 dots, got \{rest.length()}")
+      debug_assert(rest[2].2 == th.ink && rest[3].2 == th.track && snap_carousel_test_near(rest[0].1, d, tol=0.01) && snap_carousel_test_near(rest[6].1, small, tol=0.01), "\{tag}: page 3 lit, the last dot small")
+      let n = (400.0 * hz / 1000.0).round().to_int()
+      // (each frame: the first dot's width, the third and fourth dots' light)
+      let w0 : Array[Double] = []
+      let lit3 : Array[Double] = []
+      let lit2 : Array[Double] = []
+      let probe = fn(t : ui::Tester) -> Double {
+        let ds = snap_carousel_test_dots(t)
+        w0.push(ds[0].1)
+        lit2.push(snap_carousel_test_turned(ds[2].2, th.track, th.ink))
+        lit3.push(snap_carousel_test_turned(ds[3].2, th.track, th.ink))
+        ds[0].1
+      }
+      // (a page turned inside the window: the light goes from the third dot to the fourth)
+      let (_, laid) = mobile_audit::motion_track(t, fn() { cur.set(3) }, probe, frames=n)
+      for i = 1; i < laid.length(); i = i + 1 {
+        debug_assert(laid[i] == 0, "\{tag}: turning a page laid out \{laid[i]} on frame \{i}")
+      }
+      let mid = fn(xs : Array[Double]) -> Int {
+        let mut k = 0
+        for x in xs {
+          if x > 0.02 && x < 0.98 {
+            k = k + 1
+          }
+        }
+        k
+      }
+      if reduced {
+        debug_assert(lit3[0] == 1.0 && lit2[0] == 0.0, "\{tag}: lit at once: \{lit2[0]} \{lit3[0]}")
+      } else {
+        debug_assert(mid(lit3) >= 3 && mid(lit2) >= 3, "\{tag}: the light moved over frames: \{mid(lit2)} \{mid(lit3)}")
+        for i = 1; i < lit3.length(); i = i + 1 {
+          debug_assert(lit3[i] >= lit3[i - 1] - 0.001 && lit2[i] <= lit2[i - 1] + 0.001, "\{tag}: the light only goes on its way")
+        }
+      }
+      debug_assert(lit3[lit3.length() - 1] == 1.0 && lit2[lit2.length() - 1] == 0.0, "\{tag}: page 4 lit")
+      mobile_audit::assert_idle_quiet(t, ms=2000.0, label="page dots turned \{tag}")
+      // (the window slid by one: the first dot shrinks; mid-way the page turned back: it grows again from where it is)
+      w0.clear()
+      let (_, laid2) = mobile_audit::motion_track(t, fn() { cur.set(4) }, probe, frames=(40.0 * hz / 1000.0).round().to_int())
+      let (_, laid3) = mobile_audit::motion_track(t, fn() { cur.set(3) }, probe, frames=n)
+      for l in [laid2, laid3] {
+        for i = 1; i < l.length(); i = i + 1 {
+          debug_assert(l[i] == 0, "\{tag}: sliding the window laid out \{l[i]} on frame \{i}")
+        }
+      }
+      if reduced {
+        debug_assert(snap_carousel_test_near(w0[0], small, tol=0.01), "\{tag}: shrunk at once: \{w0[0]}")
+      } else {
+        let turn = (40.0 * hz / 1000.0).round().to_int()
+        let low = w0[turn - 1]
+        debug_assert(low < d - 0.2 && low > small + 0.2, "\{tag}: mid-way when turned back: \{low}")
+        for i = 1; i < w0.length(); i = i + 1 {
+          debug_assert((w0[i] - w0[i - 1]).abs() < 0.5, "\{tag}: the first dot jumped \{w0[i - 1]} to \{w0[i]} on frame \{i}")
+        }
+      }
+      debug_assert(snap_carousel_test_near(w0[w0.length() - 1], d, tol=0.01), "\{tag}: whole again: \{w0[w0.length() - 1]}")
+      mobile_audit::assert_idle_quiet(t, ms=2000.0, label="page dots slid back \{tag}")
+      t.dispose()
+    }
+  }
 }
 
 test "snap_carousel viewport width change: 393 -> 320 -> 430 -> 844 -> 393 keeps active page centered without drift" {
@@ -888,6 +1000,8 @@ test "snap_carousel r4: per-slot key signals follow moved key after external sel
     let m320 = snap_carousel_metrics(3, 320.0, align=SnapAlign::SnapCenter)
     debug_assert(sel.untracked() == 2, "per-slot swap of s1/s2 after external select B must follow B to index 2, got \{sel.untracked()}")
     debug_assert(snap_carousel_test_near(sc.drawn_now(), snap_carousel_offset(m320, 2), tol=1.0), "scroll centered on B at index 2 for width 320")
+    // (the page dots lighting their new page, on the compositor)
+    let _ = t.frames(30, ms=16.0)
     mobile_audit::assert_idle_quiet(t, label="r4 per-slot swap")
     t.dispose()
   }

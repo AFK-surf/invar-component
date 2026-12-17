@@ -3,12 +3,16 @@
 ///| card it came out of: its first row the branch's icon and name in bold with the chevron turned down (`⌄`), a rule,
 ///| then its choices. The card it came out of stays behind it, stepped back (`stack_back_scale` about its middle) and
 ///| what it holds faded to `stack_back_shown`; a branch of a branch stacks a third card the same way, to any depth.
-///| Each card comes in on `m_stack` (a light bounce) fading in on `m_menu_fade_in`, and goes on `m_menu` with
-///| `m_menu_fade_out` (no bounce). A press on a
+///| The root comes in out of its control on `m_stack` (a light bounce) fading in on `m_menu_fade_in`. A branch's card
+///| is laid out once where it ends and grows out of its row, never scaled nor narrowed: drawn first over that row, one
+///| row tall, its head on it, it slides to its place as its ground grows down to whole (`m_stack`), its choices cut by
+///| that ground's foot as it goes, coming whole under its head (`stack_rows_melt_k`); taken back it shrinks and slides
+///| back over its row on `m_menu` (critical, no bounce), its choices melting first, and melts into that row as it
+///| arrives (`stack_card_melt_k`). Everything of it moves on the compositor. A press on a
 ///| card's first row, on what shows of a card behind, the system's Back or `Escape` takes back only the cards in front
 ///| of that one (the one behind stepping forward again as it goes); a choice runs as the whole menu closes; a press
-///| outside every card closes it. Every way goes on from where it is drawn when turned (a branch opened again on its
-///| way out comes back from there). With motion reduced nothing is scaled: cards and the dimming fade.
+///| outside every card closes it. Every way goes on from where it is drawn when turned, as fast (a branch opened again
+///| on its way out grows back from there). With motion reduced nothing is scaled nor moved: cards and the dimming fade.
 
 import "mobile_tokens"
 import "motion"
@@ -355,18 +359,18 @@ fn stacked_menu_up(m : view::View, host : StackedMenuHost, mine : Int, layer : v
         host.open.set(false)
       }
     }
+    // (a card still coming in turns back or comes to rest where it is drawn as the whole menu goes, out of its control
+    // or turning back into it: none brightening as the menu goes, none held part way over the row it covers)
+    for w in host.ways.v {
+      match w {
+        Some(ws) => (ws.hold)()
+        None => ()
+      }
+    }
     if gm.active {
       pending.v = Some(gm.close(m, gone, keep=host.keep.morph, lost=host.keep.lost.v is Some(_)))
     } else {
       host.keep.going.v = Some((k, shown))
-      // (a card still fading in turns back where it is drawn as the stack's one fade takes every card out: none
-      // brightening as the menu goes, none held part way over the row it covers)
-      for w in host.ways.v {
-        match w {
-          Some(ws) => (ws.hold)()
-          None => ()
-        }
-      }
       menu_go(k, shown, m, reach, run.faded, host.keep.lost.v is Some(_))
       pending.v = Some(m.at_moment(shown.end(), gone))
     }
@@ -404,14 +408,31 @@ fn stacked_menu_up(m : view::View, host : StackedMenuHost, mine : Int, layer : v
   })
 }
 
-///| How far the farthest corner of a card of `rows` rows (a branch's head over them where `head`) at most `w` wide
-///| goes a unit of its scale's way grown from `from` about a corner: what its way lands by.
-fn stacked_menu_reach(rows : Int, head : Bool, w : Double, from : Double) -> Double {
+///| How tall a card of `rows` rows (a branch's head over them where `head`) is laid out at the least.
+fn stacked_menu_tall(rows : Int, head : Bool) -> Double {
   let mut h = 2.0 * mobile_tokens::menu_pad_y + rows.to_double() * mobile_tokens::menu_row_h
   if head {
     h = h + mobile_tokens::menu_row_h + 2.0 * mobile_tokens::menu_rule_room
   }
+  h
+}
+
+///| How far the farthest corner of a card of `rows` rows (a branch's head over them where `head`) at most `w` wide
+///| goes a unit of its scale's way grown from `from` about a corner: what its way lands by.
+fn stacked_menu_reach(rows : Int, head : Bool, w : Double, from : Double) -> Double {
+  let h = stacked_menu_tall(rows, head)
   (1.0 - from) * (w * w + h * h).sqrt()
+}
+
+///| `g` (a branch's growth) as far as `k` of it, eased in and out: `0` at `0` and under, `1` at `k` and past.
+fn stacked_menu_melt(g : Double, k : Double) -> Double {
+  let x = if g <= 0.0 { 0.0 } else if g >= k { 1.0 } else { g / k }
+  x * x * (3.0 - 2.0 * x)
+}
+
+///| `g` held to `0 … 1`.
+fn stacked_menu_unit(g : Double) -> Double {
+  if g < 0.0 { 0.0 } else if g > 1.0 { 1.0 } else { g }
 }
 
 ///| Card `i` of the stack built in `slot` (the root's `k` is its growth out of its control, `anchor` that control),
@@ -428,13 +449,14 @@ fn stacked_menu_card(
   guard i < host.levels.v.length() else { return }
   let level = host.levels.v[i]
   let root = i == 0
-  // (`grow`: `0` where it grows from, `1` whole; `seen`: a branch's own opacity, the root's being the group's;
+  // (`grow`: `0` where it grows from (the root its control's corner, a branch the row it opened from), `1` whole;
+  // `seen`: a branch's own fade with motion reduced (its look else its growth's), the root's being the group's;
   // `behind`: how many cards stand in front of it, `0 … stack_back_most`)
   let grow = match k {
     Some(w) => w
     None => motion::NodeWay::new(0.0)
   }
-  let seen = motion::NodeWay::new(if root { 1.0 } else { 0.0 })
+  let seen = motion::NodeWay::new(if root || !run.faded { 1.0 } else { 0.0 })
   let behind = motion::NodeWay::new(0.0)
   let (row_x, row_y, row_w, row_h) = match level.row {
     Some(r) => signals::untracked(fn() { r.placed_window_now() })
@@ -455,8 +477,26 @@ fn stacked_menu_card(
     }))
   }
   let most_w = if root { if mobile_tokens::menu_max_w < run.most { mobile_tokens::menu_max_w } else { run.most } } else { row_w }
-  let from = if root { mobile_tokens::menu_from_scale } else { mobile_tokens::stack_from_scale }
-  let reach = stacked_menu_reach(level.items.length(), !root, most_w, from)
+  let from = mobile_tokens::menu_from_scale
+  // (a branch's growth moves its top from its row to its place and its foot from under its row to its own: never
+  // farther a unit of it than it is tall)
+  let reach = if root { stacked_menu_reach(level.items.length(), false, most_w, from) } else { stacked_menu_tall(level.items.length(), true) }
+  // (a branch drawn over its row: one row tall, the card's padding round it)
+  let h0 = row_h + 2.0 * mobile_tokens::menu_pad_y
+  // (how drawn a branch's growth is, motion reduced: whole)
+  let grown = fn(v : view::View) -> Double { if run.faded { 1.0 } else { grow.shown(v) } }
+  // (a branch as it is laid out, told once it is (and again as it is laid out anew): how far its top stands from over
+  // its row (`dy0`: up, where the room keeps it up), how wide and tall it is. Till it is told it is drawn not at all, so
+  // no frame of it is drawn from where it stood before it was laid out)
+  let told : signals::Signal[Option[(Double, Double, Double)]] = signals::signal(None)
+  // (how far out of its row a branch is drawn as opaque as at most: as far as it had come when the whole menu began to
+  // close, so it never brightens as it comes to rest and goes; past its whole till then)
+  let lit_most : signals::Signal[Double] = signals::signal(2.0)
+  let lit = fn(v : view::View, k : Double) -> Double {
+    let g = grown(v)
+    let most = lit_most.get()
+    stacked_menu_melt(if g < most { g } else { most }, k)
+  }
   let back_reach = (1.0 - mobile_tokens::stack_back_scale) * stacked_menu_reach(level.items.length(), !root, most_w, 0.0) / 2.0
   let back_tint = 1.0 - mobile_tokens::stack_back_shown
   let card = slot.box(fn(card : view::View) -> Unit {
@@ -501,13 +541,22 @@ fn stacked_menu_card(
       Some(gm) if root && gm.active => true
       _ => false
     }
-    if !root_morphing {
+    if root && !root_morphing {
       let _ = card.scale(view::Live::By(fn() { if run.faded { 1.0 } else { from + (1.0 - from) * grow.shown(card) } }), about=view::Pivot::FromBeside)
     }
     if !root {
-      // (taken back or let go of, it takes nothing and is read out no more, still drawn on its way out)
+      // (taken back or let go of, it takes nothing and is read out no more, still drawn on its way out; drawn as much
+      // as it has come out of its row, melting back into it as it arrives there)
       let _ = card
-      .group_alpha(view::Live::By(fn() { seen.shown(card) }))
+      .group_alpha(view::Live::By(fn() {
+        if run.faded {
+          seen.shown(card)
+        } else if told.get() is Some(_) {
+          lit(card, mobile_tokens::stack_card_melt_k)
+        } else {
+          0.0
+        }
+      }))
       .presses(view::Live::By(kept))
       .hides(view::Live::By(fn() { !kept() }))
     }
@@ -522,9 +571,53 @@ fn stacked_menu_card(
         Some(gm) if root && gm.active => {
           let _ = surface(face, SurfaceKind::Menu, liquid=gm.liquid_look(), drawn_by=fn() { gm.drawn(face) }, lift_shown=fn() { gm.shadow_shown(face) })
         }
-        _ => {
+        _ if root => {
           let _ = surface(face, SurfaceKind::Menu, liquid=LiquidLook::sheet(overlay=true))
         }
+        _ => {
+          // (a branch's ground, glass and shadow drawn from one row tall to whole as it grows, its foot cutting what it
+          // holds (`clip`): laid out once, nothing laid out on the way)
+          let drawn_h = fn() -> Option[(Double, Double, Double)] {
+            match told.get() {
+              Some((_, w, h)) if h > h0 => Some((w, h, h - (h - h0) * (1.0 - stacked_menu_unit(grown(face)))))
+              Some((_, w, h)) => Some((w, h, h))
+              None => None
+            }
+          }
+          let side = fn(_v : view::View) -> Double {
+            match drawn_h() {
+              Some((w, _, d)) => if w < d { w } else { d }
+              None => 0.0
+            }
+          }
+          let _ = surface(face, SurfaceKind::Menu, liquid=LiquidLook::sheet(overlay=true, side~), drawn_by=fn() {
+            match drawn_h() {
+              Some((_, h, d)) if d < h => view::GroundShape::{ ..view::ground_as_laid, dh: d - h }
+              _ => view::ground_as_laid
+            }
+          })
+        }
+      }
+      if !root && !run.faded {
+        face.reacts(fn() { face.laid_size_told() }, fn(size) {
+          match size {
+            Some((w, h)) if h > 0.0 => {
+              let (_, fy, _, _) = signals::untracked(fn() { face.laid_window_now() })
+              told.set(Some((row_y - mobile_tokens::menu_pad_y - fy, w, h)))
+            }
+            _ => ()
+          }
+        }, at_start=true)
+        // (its top from over its row to its place, what it holds with it)
+        let _ = mobile_tokens::moved_by_way(face, grow, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+          match told.get() {
+            Some((dy0, _, _)) => {
+              let g = grow.value_at(t)
+              (0.0, dy0 * (1.0 - (if g < 0.0 { 0.0 } else { g })))
+            }
+            None => (0.0, 0.0)
+          }
+        })
       }
       let _ = face.scale(view::Live::By(fn() {
         if run.faded {
@@ -549,18 +642,21 @@ fn stacked_menu_card(
             }))
           }
         }
-        if !root {
-          stacked_menu_head(col, host, i, level, iconned, fn() {
-            if run.faded {
-              mobile_tokens::disclosure_turn
-            } else {
-              mobile_tokens::disclosure_turn * grow.shown(col)
+        if root {
+          for at, it in level.items {
+            stacked_menu_row(col, host, i, at, it, iconned, active)
+          }
+        } else {
+          stacked_menu_head(col, host, i, level, iconned, fn() { mobile_tokens::disclosure_turn * grown(col) }, active)
+          // (its choices under its head: whole once it has grown `stack_rows_melt_k` out of its row, melted before it
+          // is one row tall again)
+          let _ = col.box(fn(body : view::View) -> Unit {
+            let _ = body.group_alpha(view::Live::By(fn() { lit(body, mobile_tokens::stack_rows_melt_k) }))
+            menu_rule(body)
+            for at, it in level.items {
+              stacked_menu_row(body, host, i, at, it, iconned, active)
             }
-          }, active)
-          menu_rule(col)
-        }
-        for at, it in level.items {
-          stacked_menu_row(col, host, i, at, it, iconned, active)
+          })
         }
       })
       // (what shows of it behind a card in front: a press there takes back every card in front of it)
@@ -574,11 +670,23 @@ fn stacked_menu_card(
       })
     })
   })
-  // (its ways as the host drives them)
-  let come = fn() { menu_come(grow, seen, card, reach, run.faded, spring=mobile_tokens::m_stack) }
-  // (taken back early in its growth: its scale eased to rest from where it is, never turned back; once grown, back
-  // into its row; with motion reduced only faded)
-  let go = fn() { menu_go(grow, seen, card, reach, run.faded, false) }
+  // (its ways as the host drives them: the root's as the menu's; a branch's growth turned from where it is drawn, as
+  // fast, out on `m_stack` and back on `m_menu` (critical: it never passes its row), a turn back said as one (its
+  // place and size turning with it); with motion reduced only faded)
+  let come = fn() {
+    if root || run.faded {
+      menu_come(grow, seen, card, reach, run.faded, spring=mobile_tokens::m_stack)
+    } else {
+      mobile_tokens::go_way(grow, card, 1.0, mobile_tokens::m_stack, reach~, marks_turn=true)
+    }
+  }
+  let go = fn() {
+    if root || run.faded {
+      menu_go(grow, seen, card, reach, run.faded, false)
+    } else {
+      mobile_tokens::go_way(grow, card, 0.0, mobile_tokens::m_menu, reach~, marks_turn=true)
+    }
+  }
   let recede = fn(n : Double) {
     let to = if n > mobile_tokens::stack_back_most { mobile_tokens::stack_back_most } else { n }
     if signals::untracked(fn() { behind.target() }) != to {
@@ -588,8 +696,15 @@ fn stacked_menu_card(
   }
   if i < host.ways.v.length() {
     let hold = fn() {
-      // (only one still coming in: one going out goes on going)
-      if seen.goes(card) && signals::untracked(fn() { seen.target() }) == 1.0 {
+      // (only one still coming in: one going out goes on going. A branch growing out of its row eases to rest where it
+      // is drawn, as fast as it goes, never turned back: no jolt, and it comes no further out as the menu goes)
+      if !root && !run.faded {
+        if grow.goes(card) && signals::untracked(fn() { grow.target() }) == 1.0 {
+          let now = card.cause_at()
+          lit_most.set(grow.value_at(now))
+          popover_ease_rest(grow, card, now, reach)
+        }
+      } else if seen.goes(card) && signals::untracked(fn() { seen.target() }) == 1.0 {
         mobile_tokens::go_way(seen, card, 0.0, mobile_tokens::m_menu_fade_out, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
       }
     }
