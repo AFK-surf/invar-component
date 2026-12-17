@@ -121,7 +121,10 @@ No compatibility mode keeps 0.1's motion or look: what 0.2 draws differently, it
   two-line row stays on the first line's middle, as a glyph does).
 - **One inset, never two.** A row in a `DisclosureGroup` stands on the group's own 16 (`row_side_ctx`), its title on
   the head's line and its end on the chevron's; a `CoverGrid` inside a `PageInset` takes `inset=false`.
-- **Overlays a fifth brisker.** `m_dialog` 0.29, `m_present` 0.32, `menu_response` 0.16 with a 72ms fade, `m_toast` 0.28.
+- **Overlays brisker, and gone quicker than they come.** A sheet rises on `m_present` 0.25 and goes on
+  `m_present_close` 0.20 (`m_present_close_pt` for a way in points); a dialog rises on `m_dialog` 0.23 and goes on
+  `m_dialog_close` 0.19; `m_snap` 0.24 (`snap_response`); a menu opens on `m_menu_open` 0.78 / 0.17 and closes on
+  `menu_response` 0.12 with a 60ms fade; `m_toast` 0.28.
 - **Hidden passwords** draw their dots at `secure_dot_scale` (1.4) the size of words, as the system's secure field.
 - **Tokens** with new values: `menu_from_scale` 0.62 (was 0.6); `m_knob` is `spring_of(1.0, 0.18)` (was Invar's
   `motion::knob_spring`). `m_menu` is unchanged (1.0 / 0.30), now said through `menu_response`.
