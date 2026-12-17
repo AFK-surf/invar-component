@@ -1,10 +1,12 @@
-///| A wheel (`Wheel`): one column of a picker, its items a row each a finger's reach tall (`44pt` / `48dp`), five in
-///| sight, the one on the middle chosen. It is Invar's own column scroll (`view::Scroll::new`): a finger drags it one to
+///| A wheel (`Wheel`): one column of a picker, seven rows in sight (`wheel_rows_shown`) projected onto a vertical
+///| cylinder (`wheel_row_pose`: compositor-only `drawn_off`, `scale`, `group_alpha`, zero layout during scroll/fling),
+///| the one on the middle chosen. It is Invar's own column scroll (`view::Scroll::new`): a finger drags it one to
 ///| one from where it took it, let go it flings on, slowing, and a finger down on its way stops it where it is drawn. Let
 ///| go anywhere, it comes to rest with a row on the middle (`Scroll::settle_to`, UIKit's targetContentOffset: its fling's
 ///| end moved to the nearest row, reached on the same way at the same speed; let go still, drawn there as by a spring).
-///| Its ends fade out (the scroll's own `fades`), the rows coming from and going under them. It draws no band: what
-///| holds wheels lays one band under all their middle rows (`TimeSheet`).
+///| Its ends fade out (the scroll's own `fades`), the rows coming from and going under them. It draws no band itself:
+///| containers holding wheels call `wheel_band` to lay one shared rounded band behind all their middle rows (`TimeSheet`,
+///| `DateWheelDrawer`).
 ///|
 ///| The wheel does not go round: its first item is its top and its last its foot, where the scroll's own rubber band
 ///| (iOS) or stretch (Android) shows past them.
@@ -20,9 +22,98 @@ import "signals"
 import "ui"
 import "view"
 
-///| How tall a wheel's row stands in `v`: a finger's reach (`44pt` / `48dp`).
-pub fn wheel_row_h(v : view::View) -> Double {
-  hit_of(v)
+///| How tall one row pitch of a wheel stands: compact `wheel_row_pt` (`36pt`) at Dynamic Type `1.0`, growing cleanly
+///| with Dynamic Type so `1.3×` never clips or overlaps.
+pub fn wheel_row_h(_v : view::View) -> Double {
+  let line = (a_wheel_style.line() * mobile_tokens::type_scale() + mobile_tokens::sp_4).ceil()
+  if line > mobile_tokens::wheel_row_pt { line } else { mobile_tokens::wheel_row_pt }
+}
+
+///| Visible viewport height of a wheel (`wheel_row_h * wheel_view_rows`: `216pt` at `1.0`, matching iOS `UIPickerView`).
+pub fn wheel_view_h(v : view::View) -> Double {
+  wheel_row_h(v) * mobile_tokens::wheel_view_rows
+}
+
+///| Compositor-only cylindrical pose of one wheel row at signed distance `d` (in rows) from the center.
+///| Future upstream `scale_xy` support upgrades vertical foreshortening in `wheel_row_pose` alone.
+#derive(Eq)
+pub struct WheelRowPose {
+  pub dy : Double
+  pub scale : Double
+  pub alpha : Double
+}
+
+///| Smooth piecewise opacity falloff by unsigned distance `ad` (in rows) from the wheel center.
+fn a_wheel_alpha(ad : Double) -> Double {
+  if ad <= 0.0 {
+    1.0
+  } else if ad < 1.0 {
+    1.0 + (mobile_tokens::wheel_alpha_1 - 1.0) * ad
+  } else if ad < 2.0 {
+    mobile_tokens::wheel_alpha_1 + (mobile_tokens::wheel_alpha_2 - mobile_tokens::wheel_alpha_1) * (ad - 1.0)
+  } else if ad < 3.0 {
+    mobile_tokens::wheel_alpha_2 + (mobile_tokens::wheel_alpha_3 - mobile_tokens::wheel_alpha_2) * (ad - 2.0)
+  } else if ad < mobile_tokens::wheel_cull_rows {
+    let span = mobile_tokens::wheel_cull_rows - 3.0
+    if span <= 0.0 { 0.0 } else { mobile_tokens::wheel_alpha_3 * (1.0 - (ad - 3.0) / span) }
+  } else {
+    0.0
+  }
+}
+
+///| Pure cylindrical perspective projection for a row at signed distance `d` (in rows) from the center, with row pitch
+///| `pitch`. Rows beyond `wheel_cull_rows` short-circuit to a constant horizon pose so `r.memo` skips offscreen updates.
+///| Under `reduced_motion`, displacement and scale are disabled (`dy = 0, scale = 1`) while opacity keeps clear hierarchy.
+pub fn wheel_row_pose(d : Double, pitch : Double, reduced_motion~ : Bool = false) -> WheelRowPose {
+  let ad = d.abs()
+  if reduced_motion {
+    let alpha = if ad <= 0.0 {
+      1.0
+    } else if ad < 1.0 {
+      1.0 + (mobile_tokens::wheel_reduced_alpha - 1.0) * ad
+    } else if ad < mobile_tokens::wheel_cull_rows {
+      mobile_tokens::wheel_reduced_alpha
+    } else {
+      0.0
+    }
+    return WheelRowPose::{ dy: 0.0, scale: 1.0, alpha }
+  }
+  if ad >= mobile_tokens::wheel_cull_rows || pitch <= 0.0 {
+    return WheelRowPose::{ dy: 0.0, scale: mobile_tokens::wheel_scale_base, alpha: 0.0 }
+  }
+  let raw_theta = d * mobile_tokens::wheel_rad_per_row
+  let theta = if raw_theta > mobile_tokens::wheel_max_rad {
+    mobile_tokens::wheel_max_rad
+  } else if raw_theta < -mobile_tokens::wheel_max_rad {
+    -mobile_tokens::wheel_max_rad
+  } else {
+    raw_theta
+  }
+  let r = pitch / mobile_tokens::wheel_rad_per_row
+  let dy = r * theta.sin() - d * pitch
+  let scale = mobile_tokens::wheel_scale_base + mobile_tokens::wheel_scale_span * theta.cos()
+  let alpha = a_wheel_alpha(ad)
+  WheelRowPose::{ dy, scale, alpha }
+}
+
+///| Shared rounded selection band behind the middle row of one or more `Wheel` columns (`TimeSheet`, `DateWheelDrawer`),
+///| standing `inset_x` in from its holder's sides.
+#render_thread
+pub fn wheel_band(parent : view::View, inset_x~ : Double = mobile_tokens::wheel_band_x) -> view::View {
+  let band_h = fn() -> Double {
+    let h = wheel_row_h(parent)
+    if h > mobile_tokens::wheel_band_h { h } else { mobile_tokens::wheel_band_h }
+  }
+  let band = Surface(parent, kind=SurfaceKind::Pill, radius=SurfaceRadius::R(mobile_tokens::wheel_band_r), children=fn(_b : view::View) -> Unit { () })
+  let _ = band
+  .over(view::Live::Is(true))
+  .over_at(view::Live::By(fn() {
+    let top = (wheel_view_h(parent) - band_h()) / 2.0
+    (Some(inset_x), Some(top), Some(inset_x), None)
+  }))
+  .height(view::Live::By(fn() { Some(band_h()) }))
+  .points(view::Live::Is(false))
+  band
 }
 
 ///| `i` held within `0 … count - 1` (or `-1` when `count <= 0`).
@@ -100,6 +191,31 @@ struct WheelLive {
   owner : view::NodeId
   snap : () -> Int
   put : (Int) -> Unit
+}
+
+///| One wheel row bound to its per-row `WheelRowPose` signal (updated in O(1) for the visible window only, so
+///| `sc.drawn_now()` keeps O(1) subscribers regardless of row count).
+#render_thread
+fn a_wheel_row(
+  r : view::View,
+  row : () -> Double,
+  pose : signals::Signal[WheelRowPose],
+  text : () -> String,
+) -> Unit {
+  let _ = r
+  .height(view::Live::By(fn() { Some(row()) }))
+  .center()
+  .drawn_off(view::Live::By(fn() { (0.0, pose.get().dy) }))
+  .scale(view::Live::By(fn() { pose.get().scale }), moves_besides=false)
+  let _ = Label(
+    r,
+    text~,
+    style=a_wheel_style,
+    weight=a_wheel_weight,
+    ink_by=fn() { mobile_tokens::with_alpha(mobile_tokens::theme(r).ink, pose.get().alpha) },
+    tabular=true,
+    centered=true,
+  )
 }
 
 ///| Internal implementation of `Wheel` with an optional `on_align_sched` hook for unit tests (zero global mutable state).
@@ -210,7 +326,7 @@ fn wheel_in(
     let _ = w
     .shrink(view::Live::Is(0.0))
     .width(view::Live::By(fn() {
-      let min_w = row()
+      let min_w = hit_of(w)
       let extra = match tail {
         Some(f) =>
         match f() {
@@ -222,7 +338,7 @@ fn wheel_in(
       let ww = a_wheel_width(n, item, extra)
       Some(if ww > min_w { ww } else { min_w })
     }))
-    .height(view::Live::By(fn() { Some(row() * mobile_tokens::wheel_rows_shown.to_double()) }))
+    .height(view::Live::By(fn() { Some(wheel_view_h(w)) }))
     .fades(view::Live::By(fn() {
       let f = row() * mobile_tokens::wheel_fade_rows
       (0.0, f, 0.0, f)
@@ -250,24 +366,31 @@ fn wheel_in(
           on_change(i)
         }
       }, at_start=false)
-      // (said from outside or min_index raised, at rest and in no finger: there at once)
+      // (said from outside, min_index raised, or Dynamic Type pitch changed, at rest and in no finger: there at once)
       w.reacts(fn() {
         let cn = count_now()
+        let r = row()
         if cn <= 0 {
-          -1
+          (-1, r)
         } else {
           let c = a_wheel_clamp(value(), cn)
-          match min_index {
+          let idx = match min_index {
             Some(f) => {
               let lo = a_wheel_clamp(f(), cn)
               if c < lo { lo } else { c }
             }
             None => c
           }
+          (idx, r)
         }
-      }, fn(i : Int) -> Unit {
-        if i >= 0 && i != signals::untracked(shown) && !signals::untracked(fn() { sc.in_hand() }) && sc.glides_till() is None {
-          sc.put(i.to_double() * signals::untracked(row))
+      }, fn(st : (Int, Double)) -> Unit {
+        let (i, r) = st
+        if i >= 0 && !signals::untracked(fn() { sc.in_hand() }) && sc.glides_till() is None {
+          let want = i.to_double() * r
+          let cur = signals::untracked(fn() { sc.drawn_now() })
+          if (cur - want).abs() > 0.5 {
+            sc.put(want)
+          }
         }
       }, at_start=false)
       // (at rest after a tap-stop mid-glide or a caller clamp: align to the exact row center)
@@ -314,28 +437,70 @@ fn wheel_in(
           }
         }
       }, at_start=false)
+      let total_slots = if tail is Some(_) { n + 1 } else { n }
+      let init_r = signals::untracked(row)
+      let init_pos = if signals::untracked(count_now) > 0 { clamp_min(signals::untracked(value)).to_double() } else { 0.0 }
+      let init_rm = signals::untracked(ui::reduced_motion)
+      let poses : Array[signals::Signal[WheelRowPose]] = []
+      for i in 0..<total_slots {
+        poses.push(signals::signal_by(wheel_row_pose(i.to_double() - init_pos, init_r, reduced_motion=init_rm), same=fn(a, b) { a == b }))
+      }
+      let half_win = mobile_tokens::wheel_cull_rows.ceil().to_int()
+      let init_c = init_pos.floor().to_int()
+      let active_lo : signals::Ref[Int] = ui::ref_new(if init_c - half_win < 0 { 0 } else { init_c - half_win })
+      let active_hi : signals::Ref[Int] = ui::ref_new(if init_c + half_win + 1 >= total_slots { total_slots - 1 } else { init_c + half_win + 1 })
+      // (single O(1) sliding-window pose dispatcher: updates only rows in the visible cylinder so sc.drawn_now() never
+      // fans out to offscreen rows regardless of wheel length)
+      w.reacts(fn() {
+        let r = row()
+        let pos = if r > 0.0 { sc.drawn_now() / r } else { 0.0 }
+        (pos, r, ui::reduced_motion())
+      }, fn(st : (Double, Double, Bool)) -> Unit {
+        if total_slots <= 0 {
+          return
+        }
+        let (pos, r, rm) = st
+        let c = pos.floor().to_int()
+        let lo = if c - half_win < 0 { 0 } else { c - half_win }
+        let hi = if c + half_win + 1 >= total_slots { total_slots - 1 } else { c + half_win + 1 }
+        let prev_lo = active_lo.v
+        let prev_hi = active_hi.v
+        let culled = wheel_row_pose(mobile_tokens::wheel_cull_rows + 1.0, r, reduced_motion=rm)
+        signals::batch(fn() {
+          if prev_lo <= prev_hi {
+            for i = prev_lo; i <= prev_hi; i = i + 1 {
+              if i < lo || i > hi {
+                poses[i].set(culled)
+              }
+            }
+          }
+          for i = lo; i <= hi; i = i + 1 {
+            poses[i].set(wheel_row_pose(i.to_double() - pos, r, reduced_motion=rm))
+          }
+        })
+        active_lo.v = lo
+        active_hi.v = hi
+      }, at_start=false)
       let _ = w.scrolls(sc, fn(col : view::View) -> Unit {
-        // (two rows' room over the first and under the last: either can come onto the middle)
+        // (half-viewport room over the first and under the last: either can come onto the middle)
         let _ = col.padding(view::Live::By(fn() {
-          let pad = row() * ((mobile_tokens::wheel_rows_shown - 1) / 2).to_double()
+          let pad = (wheel_view_h(w) - row()) / 2.0
           (0.0, pad, 0.0, pad)
         }))
         for i in 0..<n {
           let _ = col.box(fn(r : view::View) -> Unit {
-            let _ = r.height(view::Live::By(fn() { Some(row()) })).center()
-            let _ = Label(r, text=fn() { item(i) }, style=a_wheel_style, weight=a_wheel_weight, tabular=true, centered=true)
+            a_wheel_row(r, row, poses[i], fn() { item(i) })
           })
         }
         match tail {
           Some(tf) =>
           col.show(fn() { tf() is Some(_) }, fn(r : view::View) -> Unit {
-            let _ = r.height(view::Live::By(fn() { Some(row()) })).center()
-            let _ = Label(r, text=fn() {
+            a_wheel_row(r, row, poses[n], fn() {
               match tf() {
                 Some((txt, _)) => txt
                 None => ""
               }
-            }, style=a_wheel_style, weight=a_wheel_weight, tabular=true, centered=true)
+            })
           }, at_once=true)
           None => ()
         }
