@@ -12,11 +12,12 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 ## Design rules (hard)
 
 - Values come from `mobile_tokens`. A new size, color, radius or spring goes into tokens first, never as a local literal.
-- One ladder per measure, said by name (`scripts/check_arch.py`): spacing `sp_*` (or worked out from the ladder), glyphs
-  `g_*`, corners `r_*` / `concentric`, words in `TextStyle` and named weights (`w_*`), round buttons by
-  `IconButton(tier=Regular|Compact)` (44 / 22, 32 / 16), capsules 50 / 44 / 36 and the compact 32. What only a mark draws
-  inside itself is named one by one in `MARK_TOKENS`. A flat fill (a well, a pill) never takes its holder's colour
-  (`surface_fill_on` steps it up `fill_ladder`).
+- One ladder per measure, said by name (`scripts/check_arch.py`): spacing `sp_*` or a `Spacing` step (`spacing.pion`:
+  `None` 0 … `X11l` 160; `Gap`, `Padded` lay them out), glyphs `g_*`, corners `r_*` / `concentric` or a `Radius` step
+  (`radius.pion`: `None` 0 … `X4l` 24, `Full`; `SurfaceRadius::Step` / `StepIn`), words in `TextStyle` and named
+  weights (`w_*`), round buttons by `IconButton(tier=Regular|Compact)` (44 / 22, 32 / 16), capsules 50 / 44 / 36 and
+  the compact 32. What only a mark draws inside itself is named one by one in `MARK_TOKENS`. A flat fill (a well, a
+  pill) never takes its holder's colour (`surface_fill_on` steps it up `fill_ladder`).
 - One look on both platforms. `MobilePlatform` only changes hit size (44pt / 48dp), back behaviour and haptics.
 - Solid floating surfaces with solid shadows. No glass, no blur pass, no `lg` / `glass` packages. The one blur: a single
   figure's motion blur while it turns in or out (`AmountDisplay`), none from `amount_blur_done` of its way, never at rest.
@@ -26,8 +27,9 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 - Corners come from one ladder (`mobile_tokens/src/metrics.pion`): `r_sheet` 38 floating off the screen's edges (sheet,
   dialog, alert), `r_l` 24 cards and what pops over (wells, menu, popover, carousel cards), `r_m` 16 a control's box
   (fields, choice tiles, media and action tiles), `r_s` 12 compact (thumbnails), `r_xs` 6 small marks, a capsule for
-  what is pressed or chosen (buttons, chips, segments, the tab bar, toasts). What stands inside one takes
-  `concentric(outer, inset)`. No other radius, and no radius written as a number in a component.
+  what is pressed or chosen (buttons, chips, segments, the tab bar, toasts). These are steps of the `Radius` ladder
+  (`r_xs` `Sm`, `r_s` `Xl`, `r_m` `X2l`, `r_l` `X4l`, a capsule `Full`); a corner no role names takes a step of it. What
+  stands inside one takes `concentric(outer, inset)` (`Radius::inner`). No radius written as a number in a component.
 - One visual language: a dialog's or an alert's head is its title at the start (Title 3, 600) and a 32pt round quiet ×
   at its end; a sheet's head is balanced, its quiet × at the start, its title centred, an accent ✓ at the end; fields
   are a soft solid fill with no border at rest; a chosen row shows an accent badge with a white tick, a chosen tile a
