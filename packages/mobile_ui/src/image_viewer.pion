@@ -36,6 +36,8 @@ import "view"
 ///| A screen's photograph viewer: what opens and closes it.
 pub struct ImageViewerHost {
   open : signals::Signal[Bool]
+  gen : signals::Signal[Int]
+  going : signals::Ref[Bool]
   steer : signals::Ref[Option[() -> Unit]]
   // (the thumbnail it was opened from, and its corners)
   from : signals::Ref[Option[(view::View, Double)]]
@@ -45,17 +47,23 @@ pub struct ImageViewerHost {
 
 ///|
 pub fn ImageViewerHost::new() -> ImageViewerHost {
-  ImageViewerHost::{ open: signals::signal(false), steer: ui::ref_new(None), from: ui::ref_new(None), lifted: signals::signal(None) }
+  ImageViewerHost::{ open: signals::signal(false), gen: signals::signal(0), going: ui::ref_new(false), steer: ui::ref_new(None), from: ui::ref_new(None), lifted: signals::signal(None) }
 }
 
-///| Open it, the photograph at `1×`; nothing while it is up. `from`: the thumbnail it is opened from (its corners
-///| `from_radius`), the photograph growing out of it and going back into it as it closes; else it fades in.
+///| Open it, the photograph at `1×`; replaces one already closing or flying home, ignored while steady open.
+///| `from`: the thumbnail it is opened from (its corners `from_radius`), the photograph growing out of it and going
+///| back into it as it closes; else it fades in.
 pub fn ImageViewerHost::open(self : ImageViewerHost, from? : view::View, from_radius~ : Double = mobile_tokens::r_s) -> Unit {
-  if !self.open.untracked() {
+  if !self.open.untracked() || self.going.v {
+    self.going.v = false
+    if from is None && self.lifted.untracked() is Some(_) {
+      self.lifted.set(None)
+    }
     self.from.v = match from {
       Some(v) => Some((v, from_radius))
       None => None
     }
+    self.gen.set(self.gen.untracked() + 1)
     view::transition(fn() { self.open.set(true) })
   }
 }
@@ -77,6 +85,7 @@ pub fn ImageViewerHost::close(self : ImageViewerHost) -> Unit {
 ///| Closed with no viewer to close it (none made, or it went): nothing held of a thumbnail any more, so the thumbnail
 ///| is drawn again and the next `open` opens.
 fn ImageViewerHost::let_go(self : ImageViewerHost) -> Unit {
+  self.going.v = false
   self.from.v = None
   if self.lifted.untracked() is Some(_) {
     self.lifted.set(None)
@@ -227,7 +236,11 @@ pub fn ImageViewer(
       }
     })
     let _ = layer.owns(stop)
-    layer.show(fn() { host.open.get() }, fn(s : view::View) -> Unit {
+    layer.pick(fn() { if host.open.get() { host.gen.get() } else { 0 } }, fn(s : view::View, my_gen : Int) -> Unit {
+      if my_gen == 0 {
+        let _ = s.points(view::Live::Is(false))
+        return
+      }
       // (the five ways: shown (the fade in and out), zoom, pan across and down, pull across and down)
       let shown = motion::NodeWay::new(0.0)
       let zoom = motion::NodeWay::new(least)
@@ -251,9 +264,13 @@ pub fn ImageViewer(
         image_viewer_fit(w, h, aspect())
       }
       let reduced = fn() { signals::untracked(ui::reduced_motion) }
-      // (gone: closed, told)
+      // (gone: closed, told; skipped if a newer `open` already replaced this instance)
       let gone = fn() {
         pending.v = None
+        if host.gen.untracked() != my_gen {
+          return
+        }
+        host.going.v = false
         host.lifted.set(None)
         host.from.v = None
         host.open.set(false)
@@ -342,6 +359,7 @@ pub fn ImageViewer(
         shown.put(g)
         let (to_x, to_y, to_k) = flight_of(th)
         homing.v = true
+        host.going.v = true
         mobile_tokens::go_way(fx, s, to_x, mobile_tokens::m_viewer_fly_pt, reach=1.0, tint=0.0, velocity=vox)
         mobile_tokens::go_way(fy, s, to_y, mobile_tokens::m_viewer_fly_pt, reach=1.0, tint=0.0, velocity=voy)
         mobile_tokens::go_way(fs, s, to_k, mobile_tokens::m_viewer_fly, reach=signals::untracked(fitted).1, tint=0.0, velocity=vk)
@@ -358,6 +376,7 @@ pub fn ImageViewer(
       let caught = fn(at : Double) {
         if homing.v {
           homing.v = false
+          host.going.v = false
           match pending.v {
             Some(stop) => {
               pending.v = None
@@ -395,11 +414,12 @@ pub fn ImageViewer(
         if signals::untracked(fn() { closing.get() }) || homing.v {
           return
         }
+        closing.set(true)
+        host.going.v = true
         if go_home(0.0, 0.0) {
           return
         }
         flies.set(false)
-        closing.set(true)
         mobile_tokens::go_way(shown, s, 0.0, mobile_tokens::m_present, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
         wait_gone(shown.end())
       }
@@ -415,6 +435,7 @@ pub fn ImageViewer(
         }
         flies.set(false)
         closing.set(true)
+        host.going.v = true
         let (_, h) = room()
         let (_, fh) = fitted()
         mobile_tokens::go_way(py, s, h / 2.0 + fh, mobile_tokens::m_present_pt, reach=1.0, tint=0.0, velocity=speed)
@@ -423,7 +444,6 @@ pub fn ImageViewer(
       }
       host.steer.v = Some(fade_out)
       let _ = s.owns(fn() {
-        host.steer.v = None
         match pending.v {
           Some(stop) => {
             pending.v = None
@@ -431,9 +451,12 @@ pub fn ImageViewer(
           }
           None => ()
         }
-        // (taken down before it had gone (the viewer itself unmade on its way home, or up): what it held of the host let
-        // go, the thumbnail drawn again and the host ready to open anew)
-        host.let_go()
+        if host.gen.untracked() == my_gen {
+          host.steer.v = None
+          // (taken down before it had gone (the viewer itself unmade on its way home, or up): what it held of the host let
+          // go, the thumbnail drawn again and the host ready to open anew)
+          host.let_go()
+        }
       })
       let active = fn() { host.open.get() && !closing.get() }
       let _ = base_overlay_modal(s.over(view::Live::Is(true)), active, on_dismiss=fade_out)
@@ -504,7 +527,12 @@ pub fn ImageViewer(
       // (the stage: every finger on the viewer, the photograph in its middle)
       let _ = s.box(fn(stage : view::View) -> Unit {
         let _ = stage.over(view::Live::Is(true))
-        let _ = stage.on_drag(image_viewer_hand(stage, zoom, tx, ty, px, py, least, most, fitted, pull_out, caught~, unfly~, free=fn() { flies.untracked() }), fingers=2, whole=true)
+        let hand_fn = image_viewer_hand(stage, zoom, tx, ty, px, py, least, most, fitted, pull_out, caught~, unfly~, free=fn() { flies.untracked() })
+        let _ = stage.on_drag(fn(d : view::Drag) {
+          if !closing.untracked() {
+            hand_fn(d)
+          }
+        }, fingers=2, whole=true)
         let _ = stage.box(fn(mover : view::View) -> Unit {
           let _ = mover.over(view::Live::Is(true)).center().points(view::Live::Is(false))
           let _ = mobile_tokens::moved_by_way(mover, tx, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
