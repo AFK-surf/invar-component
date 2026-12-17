@@ -1,51 +1,16 @@
 ///| MoodPad atom: paints the 2D mood pad on the theme's well (`r_l` round, as a grey group in a sheet is), the constant
 ///| 11x11 dot matrix (faint ink, stronger center axes, a hollow center ring; the dots near the knob grow and take the
-///| mood's colour), and the knob, a slider's: white in both looks with its shadow.
+///| mood's colour), and the knob, a slider's: a `Knob` surface, white in both looks, its round ground and its shadow
+///| (`shadow_knob`) drawn by the renderer as a slider's knob is, never cut into pieces.
 ///|
-///| Constant node count (3 nodes inside the pad: container, dot-matrix layer, knob layer). Precomputed unit-circle
-///| templates eliminate per-frame trigonometry; moving the knob or changing its drag emphasis updates `View::shapes`
-///| and `View::ground` only — zero node rebuilds and zero layout (`laid = 0`).
+///| Constant node count (3 nodes inside the pad: container, dot-matrix layer, knob). The dots' circles are cut for the
+///| pixels they are drawn at (`paint::circle` within `paint::curve_tol(View::pixel_scale())`: round at a phone's 3x and
+///| at a film's 8x alike); moving the knob or changing its drag emphasis updates the dots' `View::shapes` and the
+///| knob's `View::ground_drawn` only — zero node rebuilds and zero layout (`laid = 0`).
 
 import "mobile_tokens"
 import "paint"
 import "view"
-
-///|
-let a_mood_pi : Double = 3.141592653589793
-
-///| Build a static unit-circle `(cos, sin)` template once at module init.
-fn a_mood_make_unit(segs : Int) -> Array[Double] {
-  let out : Array[Double] = []
-  let step = 2.0 * a_mood_pi / segs.to_double()
-  for i = 0; i < segs; i = i + 1 {
-    let a = step * i.to_double()
-    out.push(a.cos())
-    out.push(a.sin())
-  }
-  out
-}
-
-///| Precomputed unit-circle templates: 10-gon (small dots), 16-gon (magnified dots/rings), 24-gon (knob/glow).
-let a_mood_unit_10 : Array[Double] = a_mood_make_unit(10)
-
-///|
-let a_mood_unit_16 : Array[Double] = a_mood_make_unit(16)
-
-///|
-let a_mood_unit_24 : Array[Double] = a_mood_make_unit(24)
-
-///| Scale and translate a precomputed unit-circle template around `(cx, cy)` with radius `r` (zero trig calls).
-fn a_mood_circle_unit(cx : Double, cy : Double, r : Double, unit : Array[Double]) -> Array[Double] {
-  let n = unit.length()
-  let out : Array[Double] = []
-  let mut i = 0
-  while i < n {
-    out.push(cx + r * unit[i])
-    out.push(cy + r * unit[i + 1])
-    i = i + 2
-  }
-  out
-}
 
 ///| Convert normalized `(x, y)` in `[-1, 1]^2` to pad-local pixel coordinates `(px, py)`.
 pub fn a_mood_pad_to_local(x : Double, y : Double, w : Double, h : Double) -> (Double, Double) {
@@ -69,7 +34,8 @@ pub fn a_mood_pad_from_local(lx : Double, ly : Double, w : Double, h : Double) -
   (nx, ny)
 }
 
-///| Build the shapes for the constant 11x11 dot matrix around the dot-matrix field center `(fx, fy)`.
+///| Build the shapes for the constant 11x11 dot matrix around the dot-matrix field center `(fx, fy)`, each circle cut
+///| within `tol` points of it (`paint::curve_tol` of the pixels a point is where it is drawn).
 ///| Completely decoupled from the 1:1 knob position so a motion layer can drive `(fx, fy)` with a single spring.
 fn a_mood_dot_shapes(
   th : mobile_tokens::Theme,
@@ -78,6 +44,7 @@ fn a_mood_dot_shapes(
   fx : Double,
   fy : Double,
   drag_t : Double,
+  tol~ : Double = paint::curve_px,
 ) -> Array[paint::Shape] {
   let out : Array[paint::Shape] = []
   if w <= 1.0 || h <= 1.0 {
@@ -120,7 +87,7 @@ fn a_mood_dot_shapes(
         let rad = mobile_tokens::mood_dot_center_r + infl * 1.6
         out.push(
           paint::shape_of(
-            [(a_mood_circle_unit(cx, cy, rad, a_mood_unit_16), true)],
+            [(paint::circle(cx, cy, rad, tol~), true)],
             stroke=dot_col,
             width=mobile_tokens::mood_dot_center_stroke,
           ),
@@ -139,10 +106,10 @@ fn a_mood_dot_shapes(
           // Continuous soft feathered edge (`ft` ramps 0->1 over rad 2.6..4.0pt, zero step jump).
           let feather = mobile_tokens::with_alpha(dot_col, 0.28 * ft)
           let core = mobile_tokens::with_alpha(dot_col, 1.0 - 0.14 * ft)
-          out.push(paint::shape_of([(a_mood_circle_unit(cx, cy, rad * (1.0 + 0.14 * ft), a_mood_unit_16), true)], fill=feather))
-          out.push(paint::shape_of([(a_mood_circle_unit(cx, cy, rad * (1.0 - 0.10 * ft), a_mood_unit_16), true)], fill=core))
+          out.push(paint::shape_of([(paint::circle(cx, cy, rad * (1.0 + 0.14 * ft), tol~), true)], fill=feather))
+          out.push(paint::shape_of([(paint::circle(cx, cy, rad * (1.0 - 0.10 * ft), tol~), true)], fill=core))
         } else {
-          out.push(paint::shape_of([(a_mood_circle_unit(cx, cy, rad, a_mood_unit_10), true)], fill=dot_col))
+          out.push(paint::shape_of([(paint::circle(cx, cy, rad, tol~), true)], fill=dot_col))
         }
       }
     }
@@ -150,37 +117,12 @@ fn a_mood_dot_shapes(
   out
 }
 
-///| Build the shapes for the knob at `(px, py)` with drag factor `drag_t` in `[0, 1]`: a slider's knob (`th.knob`,
-///| white in both looks), its shadow under it (`shadow_knob`'s fall and ink, as solid discs), a hairline edge in light.
-fn a_mood_knob_shapes(
-  th : mobile_tokens::Theme,
-  w : Double,
-  h : Double,
-  px : Double,
-  py : Double,
-  drag_t : Double,
-) -> Array[paint::Shape] {
-  let out : Array[paint::Shape] = []
-  if w <= 1.0 || h <= 1.0 {
-    return out
-  }
+///| Where the knob at `(px, py)` with drag factor `drag_t` in `[0, 1]` is drawn in a pad `w` by `h`: its middle and
+///| its diameter (`mood_knob_idle` at rest, `mood_knob_drag` held).
+fn a_mood_knob_at(w : Double, h : Double, px : Double, py : Double, drag_t : Double) -> (Double, Double, Double) {
   let (kx, ky) = a_mood_pad_to_local(px, py, w, h)
   let t = mobile_tokens::mood_clamp(drag_t, 0.0, 1.0)
-  let d = mobile_tokens::mood_knob_idle + (mobile_tokens::mood_knob_drag - mobile_tokens::mood_knob_idle) * t
-  let r = d * 0.5
-  let sh = th.shadow_knob
-  // (its shadow: `shadow_knob`'s ink falling `dy` under it, softened as two discs, the wider the fainter)
-  out.push(paint::shape_of([(a_mood_circle_unit(kx, ky + sh.dy, r + sh.blur * 0.35, a_mood_unit_24), true)], fill=mobile_tokens::with_alpha(sh.ink, 0.3)))
-  out.push(paint::shape_of([(a_mood_circle_unit(kx, ky + sh.dy * 0.6, r + sh.blur * 0.12, a_mood_unit_24), true)], fill=mobile_tokens::with_alpha(sh.ink, 0.45)))
-  out.push(paint::shape_of([(a_mood_circle_unit(kx, ky, r, a_mood_unit_24), true)], fill=th.knob))
-  out.push(
-    paint::shape_of(
-      [(a_mood_circle_unit(kx, ky, r - mobile_tokens::mood_knob_edge_w * 0.5, a_mood_unit_24), true)],
-      stroke=if th.dark { th.rim } else { th.rule },
-      width=mobile_tokens::mood_knob_edge_w,
-    ),
-  )
-  out
+  (kx, ky, mobile_tokens::mood_knob_idle + (mobile_tokens::mood_knob_drag - mobile_tokens::mood_knob_idle) * t)
 }
 
 ///| Paint the 2D mood pad surface, 11x11 dot matrix, and glossy knob inside `parent`.
@@ -216,18 +158,24 @@ pub fn a_mood_pad_canvas(
           let w = room.width()
           let (fx, fy) = field_point()
           let dt = drag_t()
-          a_mood_dot_shapes(mobile_tokens::theme(dots), w, h, fx, fy, dt)
+          a_mood_dot_shapes(mobile_tokens::theme(dots), w, h, fx, fy, dt, tol=paint::curve_tol(dots.pixel_scale()))
         }))
       })
+      // (the knob: a slider's, laid out at rest's size at the pad's top left and its ground drawn where the knob is, as
+      // big as it is held: its round ground, its shadow and its hairline edge in light drawn by the renderer)
       let _ = host.box(fn(knob : view::View) -> Unit {
-        let _ = knob
-        .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+        let d0 = mobile_tokens::mood_knob_idle
+        let _ = surface(knob, SurfaceKind::Knob, radius=SurfaceRadius::Capsule, drawn_by=fn() {
+          let (kx, ky, d) = a_mood_knob_at(room.width(), h, point().0, point().1, drag_t())
+          let r = d * 0.5
+          view::GroundShape::{ dx: kx - r, dy: ky - r, dw: d - d0, dh: d - d0, corners: Some((r, r, r, r)) }
+        })
+        .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None))
         .points(view::Live::Is(false))
-        .shapes(view::Live::By(fn() {
-          let w = room.width()
-          let (px, py) = point()
-          let dt = drag_t()
-          a_mood_knob_shapes(mobile_tokens::theme(knob), w, h, px, py, dt)
+        .fixed(d0, d0)
+        .edge(view::Live::By(fn() {
+          let th = mobile_tokens::theme(knob)
+          (mobile_tokens::mood_knob_edge_w, if th.dark { th.rim } else { th.rule })
         }))
       })
     })
