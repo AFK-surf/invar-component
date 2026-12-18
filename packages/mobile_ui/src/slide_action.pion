@@ -1,0 +1,364 @@
+///| A full-width slide-to-confirm capsule (`SlideAction`): a floating capsule (`76pt` tall, `r38`) holding a circular
+///| accent knob (`52pt` diameter, `12pt` inset, strictly concentric `r26`) on the left and a centred single-line muted
+///| grey title with a soft left-to-right shimmer sweep (`slide_action_shimmer_label`).
+///|
+///| Pressing or holding the knob gives immediate tactile spring feedback (`1.07×` lift on `m_sink_in` / `m_sink_out`,
+///| deepened knob shadow, subtle press tint, and `+2.5pt` arrow nudge; unscaled under Reduce Motion). Dragging starts
+///| only from the knob once the finger moves past the touch slop horizontally (leaving vertical drags to enclosing
+///| scrollers). The knob follows the finger 1:1 preserving the grab offset over `[0, max_travel]` while the shimmer
+///| pauses, the title fades, and a neutral light-grey trail (`SurfaceKind::Pill` on `Floating`) sweeps open behind it on
+///| the compositor (`laid == 0`). Releasing past `82%` (or flinging rightward past `55%` at `>= 0.45pt/ms`) plays
+///| `Haptic::Confirm`, invokes `on_confirm()`, and springs back cleanly; releasing earlier, cancelling (`Off`), or
+///| disabling mid-drag springs back on `m_snap` with velocity handoff and remains interruptible mid-flight. Keyboard
+///| `Enter`/`Space`, screen-reader activation, and tapping under Reduce Motion confirm directly with `Haptic::Confirm`.
+
+import "headless"
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| Clamp `x` into `0 … 1` (NaN maps to `0`).
+fn slide_action_unit(x : Double) -> Double {
+  if x > 0.0 {
+    if x < 1.0 { x } else { 1.0 }
+  } else {
+    0.0
+  }
+}
+
+///| Horizontal knob travel distance for a capsule of width `w`.
+fn slide_action_travel_for(w : Double) -> Double {
+  let t = w - 2.0 * mobile_tokens::slide_action_inset - mobile_tokens::slide_action_knob_d
+  if t > 0.0 { t } else { 0.0 }
+}
+
+///| A slide-to-confirm capsule with a single-line reactive `title`, invoking `on_confirm` when slid past the
+///| confirmation threshold (or activated via keyboard, screen reader, or tap under Reduce Motion).
+#render_thread
+pub fn SlideAction(
+  parent : view::View,
+  title~ : () -> String,
+  on_confirm~ : () -> Unit,
+  icon~ : String = "arrow-right",
+  disabled~ : () -> Bool = fn() { false },
+  label? : () -> String,
+) -> view::View {
+  let spoken = match label {
+    Some(f) => f
+    None => title
+  }
+  let way = motion::NodeWay::new(0.0)
+  let hold_way = motion::NodeWay::new(0.0)
+  let dragging = signals::ref_new(false)
+  let holding = signals::signal(false)
+  let grab : signals::Ref[Option[(Double, Double)]] = signals::ref_new(None)
+  let caught : signals::Ref[Option[(Double, Double, Double)]] = signals::ref_new(None)
+  // Tracks whether the current activation started from a pointer press on this control so plain taps do not confirm
+  // unless Reduce Motion is enabled, while keyboard Enter/Space and screen-reader actions always confirm.
+  let from_pointer = signals::ref_new(false)
+  headless::button(parent, spoken, fn(_b : view::View) -> Unit {
+    if signals::untracked(disabled) {
+      from_pointer.v = false
+      return
+    }
+    let was_pointer = from_pointer.v
+    from_pointer.v = false
+    if was_pointer && !signals::untracked(ui::reduced_motion) {
+      return
+    }
+    pressable_play(Haptic::Confirm)
+    on_confirm()
+  }, fn(root : view::View, _btn : headless::Button) -> Unit {
+    let inset = mobile_tokens::slide_action_inset
+    let knob_d = mobile_tokens::slide_action_knob_d
+    let knob_r = knob_d / 2.0
+    let travel = fn() -> Double {
+      slide_action_travel_for(signals::untracked(fn() { root.laid_size().0 }))
+    }
+    let set_holding = fn(on : Bool) -> Unit {
+      if holding.untracked() != on {
+        holding.set(on)
+      }
+    }
+    let snap_back = fn(velocity : Double) -> Unit {
+      let tr = travel()
+      let at = way.value_at(root.cause_at())
+      if at == 0.0 && !way.goes_at(root.cause_at()) {
+        return
+      }
+      mobile_tokens::go_way(
+        way,
+        root,
+        0.0,
+        mobile_tokens::m_snap,
+        reach=if tr > 0.0 { tr } else { knob_d },
+        tint=1.0,
+        velocity~,
+        marks_turn=true,
+      )
+    }
+    let cancel_drag = fn() -> Unit {
+      grab.v = None
+      caught.v = None
+      from_pointer.v = false
+      set_holding(false)
+      if dragging.v {
+        dragging.v = false
+        snap_back(0.0)
+      } else if way.target() != 0.0 || way.value_at(root.cause_at()) > 0.0 {
+        snap_back(0.0)
+      }
+    }
+    let _ = surface(
+      root,
+      SurfaceKind::Floating,
+      radius=SurfaceRadius::R(mobile_tokens::slide_action_r),
+      lift=SurfaceLift::Raised,
+      liquid=LiquidLook::sheet(pressed=root),
+    )
+    let _ = root
+    .fills_across(view::Live::Is(true))
+    .height(view::Live::Is(Some(mobile_tokens::slide_action_h)))
+    .shrink(view::Live::Is(0.0))
+    .group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
+    // Neutral light-grey trail clipped to the capsule's corners, moved solely on the compositor.
+    let _ = Surface(
+      root,
+      kind=SurfaceKind::Floating,
+      radius=SurfaceRadius::R(mobile_tokens::slide_action_r),
+      clips=true,
+      lift=SurfaceLift::Flat,
+      shown=fn() { 0.0 },
+      tells=false,
+      children=fn(clip : view::View) -> Unit {
+        let _ = clip.over(view::Live::Is(true)).points(view::Live::Is(false))
+        let _ = clip.box(fn(trail : view::View) -> Unit {
+          let _ = surface(
+            trail,
+            SurfaceKind::Pill,
+            radius=SurfaceRadius::R(mobile_tokens::slide_action_r),
+            lift=SurfaceLift::Flat,
+            fill_by=fn() {
+              surface_fill_on(mobile_tokens::theme(trail), SurfaceKind::Pill, SurfaceKind::Floating)
+            },
+            tells=false,
+          )
+          let _ = trail
+          .over(view::Live::Is(true))
+          .points(view::Live::Is(false))
+          .alpha(view::Live::By(fn() {
+            let p = slide_action_unit(way.shown(trail))
+            if p <= 0.0 {
+              0.0
+            } else {
+              slide_action_unit(p / mobile_tokens::slide_action_trail_ramp)
+            }
+          }))
+          let _ = mobile_tokens::moved_by_way(trail, way, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
+            let tr = slide_action_travel_for(w)
+            let p = slide_action_unit(way.value_at(t))
+            (-(1.0 - p) * tr, 0.0)
+          })
+        })
+      },
+    )
+    // Centred single-line muted-grey title with compositor-only shimmer sweep while resting and enabled.
+    let _ = slide_action_shimmer_label(
+      root,
+      title~,
+      active=fn() {
+        !disabled() && !ui::reduced_motion() && !holding.get() && way.shown(root) <= 0.001
+      },
+      alpha=fn() {
+        let p = slide_action_unit(way.shown(root))
+        slide_action_unit(1.0 - p / mobile_tokens::slide_action_fade_span)
+      },
+    )
+    // Circular accent knob inside its inset lane, slid strictly on the compositor (`laid == 0`).
+    let _ = root.box(fn(lane : view::View) -> Unit {
+      let _ = lane
+      .over(view::Live::Is(true), edges=(Some(inset), Some(inset), Some(inset), Some(inset)))
+      .points(view::Live::Is(false))
+      let _ = mobile_tokens::moved_by_way(lane, way, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
+        let tr = if w > knob_d { w - knob_d } else { 0.0 }
+        (slide_action_unit(way.value_at(t)) * tr, 0.0)
+      })
+      let _ = lane.box(fn(knob : view::View) -> Unit {
+        let _ = surface(
+          knob,
+          SurfaceKind::Knob,
+          radius=SurfaceRadius::R(mobile_tokens::slide_action_knob_r),
+          fill_by=fn() {
+            let th = mobile_tokens::theme(knob)
+            let k = slide_action_unit(hold_way.shown(knob))
+            mobile_tokens::lerp_color(th.accent, mobile_tokens::over(th.accent, th.press), k)
+          },
+          shadow_by=fn(th) { slide_action_knob_shadow(th, slide_action_unit(hold_way.shown(knob))) },
+          tells=false,
+        )
+        let _ = knob
+        .fixed(knob_d, knob_d)
+        .center()
+        .points(view::Live::Is(false))
+        .scale(view::Live::By(fn() {
+          if ui::reduced_motion() {
+            1.0
+          } else {
+            1.0 + (mobile_tokens::slide_action_knob_hold_scale - 1.0) * slide_action_unit(hold_way.shown(knob))
+          }
+        }), moves_besides=false)
+        let _ = Glyph(knob, name=icon, size=mobile_tokens::slide_action_knob_glyph, ink=Ink::OnAccent, weight=.Semibold)
+        .drawn_off(view::Live::By(fn() {
+          if ui::reduced_motion() {
+            (0.0, 0.0)
+          } else {
+            (mobile_tokens::slide_action_arrow_nudge * slide_action_unit(hold_way.shown(knob)), 0.0)
+          }
+        }), exact=true)
+      })
+    })
+    // Tactile knob hold spring (`m_sink_in` on press/hold, `m_sink_out` on release).
+    root.reacts(fn() { holding.get() && !disabled() }, at_start=false, fn(on : Bool) -> Unit {
+      let reach = (mobile_tokens::slide_action_knob_hold_scale - 1.0) * knob_r
+      if on {
+        mobile_tokens::go_way(hold_way, root, 1.0, mobile_tokens::m_sink_in, reach~, tint=0.25)
+      } else {
+        mobile_tokens::go_way(hold_way, root, 0.0, mobile_tokens::m_sink_out, reach~, tint=0.25)
+      }
+    })
+    root.reacts(disabled, at_start=false, fn(off : Bool) -> Unit {
+      if off {
+        cancel_drag()
+      }
+    })
+    let _ = root.owns(fn() {
+      grab.v = None
+      caught.v = None
+      dragging.v = false
+      from_pointer.v = false
+      set_holding(false)
+      way.stop()
+      hold_way.stop()
+    })
+    // Track pointer downs on this control, engage knob hold feedback, and allow catching mid-spring.
+    root.reacts(fn() { root.window_downs() }, at_start=false, fn(_n : Int) -> Unit {
+      let now = root.cause_at()
+      let (px, py) = signals::untracked(fn() { root.window_down_point() })
+      let (rx, ry, rw, rh) = signals::untracked(fn() { root.rect() })
+      let in_root = px >= rx && px <= rx + rw && py >= ry && py <= ry + rh
+      from_pointer.v = in_root
+      if !in_root || signals::untracked(disabled) {
+        return
+      }
+      let at = slide_action_unit(way.value_at(now))
+      let mid = rx + inset + knob_r + at * travel()
+      let on_knob = (px - mid).abs() <= knob_r
+      if on_knob {
+        set_holding(true)
+      }
+      if !dragging.v && on_knob && way.goes_at(now) {
+        caught.v = Some((now, at, way.speed_at(now)))
+        way.put(at)
+      }
+    })
+    root.reacts(fn() { root.window_held() }, at_start=false, fn(held : Bool) -> Unit {
+      if held {
+        return
+      }
+      from_pointer.v = false
+      set_holding(false)
+      guard caught.v is Some((at_t, _at, speed)) else { return }
+      caught.v = None
+      if dragging.v {
+        return
+      }
+      if root.cause_at() - at_t < 1.0 {
+        snap_back(speed)
+      } else {
+        snap_back(0.0)
+      }
+    })
+    let _ = root
+    .claims(
+      fn(dx : Double, dy : Double) -> Bool {
+        !signals::untracked(disabled) && dx.abs() > mobile_tokens::press_slop() && dx.abs() > dy.abs()
+      },
+      from=fn(x : Double, _y : Double) -> Bool {
+        if signals::untracked(disabled) {
+          return false
+        }
+        let at = slide_action_unit(way.value_at(root.cause_at()))
+        let mid = inset + knob_r + at * travel()
+        (x - mid).abs() <= knob_r
+      },
+    )
+    .on_drag(whole=true, fn(d : view::Drag) -> Unit {
+      match d.kind {
+        view::DragIs::Down => {
+          if signals::untracked(disabled) {
+            grab.v = None
+            set_holding(false)
+            return
+          }
+          let (rx, _, _, _) = root.rect()
+          let at = slide_action_unit(way.value_at(root.drawn_at()))
+          let mid = rx + inset + knob_r + at * travel()
+          if (d.wx - mid).abs() <= knob_r {
+            grab.v = Some((d.wx, at))
+            set_holding(true)
+          } else {
+            grab.v = None
+          }
+        }
+        view::DragIs::Moved => {
+          if signals::untracked(disabled) {
+            cancel_drag()
+            return
+          }
+          guard grab.v is Some((wx, at)) else { return }
+          let tr = travel()
+          let p = if tr > 0.0 { slide_action_unit(at + (d.wx - wx) / tr) } else { 0.0 }
+          caught.v = None
+          dragging.v = true
+          set_holding(true)
+          way.put(p)
+        }
+        view::DragIs::Up => {
+          if signals::untracked(disabled) {
+            cancel_drag()
+            return
+          }
+          set_holding(false)
+          let tr = travel()
+          let p = match grab.v {
+            Some((wx, at)) if dragging.v => if tr > 0.0 { slide_action_unit(at + (d.wx - wx) / tr) } else { 0.0 }
+            _ => {
+              grab.v = None
+              return
+            }
+          }
+          grab.v = None
+          caught.v = None
+          dragging.v = false
+          from_pointer.v = false
+          way.put(p)
+          let vx = d.vx()
+          let confirmed = p >= mobile_tokens::slide_action_confirm_share ||
+          (p >= mobile_tokens::slide_action_flick_share && vx >= mobile_tokens::slide_action_flick_speed)
+          if confirmed {
+            pressable_play(Haptic::Confirm)
+            on_confirm()
+            snap_back(0.0)
+          } else {
+            let v_p = if tr > 0.0 { vx * 1000.0 / tr } else { 0.0 }
+            let handoff = mobile_tokens::move_handoff(v_p, -p, response=mobile_tokens::snap_response)
+            snap_back(handoff)
+          }
+        }
+        view::DragIs::Off => cancel_drag()
+      }
+    })
+  }, disabled=disabled)
+}
