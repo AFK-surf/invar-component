@@ -53,7 +53,7 @@ or commit whose pack is not the committed Lucide one. `mobile_ui::glyph_pack()` 
 The workspace is pinned to one Invar revision (see `pion.toml`) and one Pion compiler build. Fetch the prebuilt compiler and point the build at it:
 
 ```sh
-export PION_SHA=7f48b0a8e9f928e2113240dda13ac2cf67b6d0f1   # the build CI uses, see .github/workflows/ci.yml
+export PION_SHA=ce7262240902d3053ec07587c801d3a716a9db2c   # the build CI uses, see .github/workflows/ci.yml
 scripts/ci-fetch-pion-prebuilt.sh darwin-arm64 "$HOME/.cache/pion-toolchain"   # or linux-x86_64
 export PIONC="$HOME/.cache/pion-toolchain/pionc" PION_QBE="$HOME/.cache/pion-toolchain/qbe" \
   PION_RT_LIB="$HOME/.cache/pion-toolchain/libpionrt.a"
