@@ -280,7 +280,7 @@ What a screen tells of state: progress, badges, status marks, tags and banners.
 
 | Component | Layer | Use | Measures |
 |---|---|---|---|
-| `Badge(kind~)`, `badge_corner` | atom | `BadgeKind`: `NoBadge`, `Dot`, `Count(s)`, `Text(s)`, on the accent (or `tone`) | Inline: 20 capsule, Footnote 13/600, 6 in. Corner: 16 capsule, Caption1 12/600, 5 in, 2 past the box's top-right. Dot 8, ring 2 |
+| `Badge(kind~)`, `badge_corner` | atom | `BadgeKind`: `NoBadge`, `Dot`, `Count(s)`, `Text(s)`, on the accent (or `tone`) | Inline: 20 capsule, Footnote 13/600, 6 in (one character 4 in: a true 20 disc). Corner: 16 capsule, Caption1 12/600, 5 in (one character 2 in: a true 16 disc), 2 past the box's top-right. A count's figures as they are, not tabular (it stands in no column). Dot 8, ring 2 |
 | `StatusIcon(status~)`, `SelectionIndicator(selected~, style~)`, `StatusRing(status~)` | atom | Work-item state (`Backlog`, `Todo`, `InProgress`, `Done`, `Canceled`), cross-fading on `m_choose`; a chosen row's badge (an accent disc with a white tick, popping in on `m_choose` from `pop_from_scale`) or a multiple choice's circle; a dense list's plain ring | Status 18 (strokes 1.5, dot 6 at 14); badge 22; circle 22, ring 1.5; StatusRing 14 in the 20 lead, drawn once |
 | `PriorityIcon(priority~)` | atom | `NoPriority`, `Urgent`, `High`, `Medium`, `Low` | 16 square: rising bars, urgent a danger square with `!` |
 | `Spinner`, `ProgressBar(value~)`, `ProgressRing(value~)` | atom | Unknown-length work; known progress | Spinner 20 (stroke 2, 800ms a turn, still with Reduce Motion, nothing drawn out of sight); bar 4 capsule on `track`; ring 24 (stroke 2.5); values follow `m_move` |
