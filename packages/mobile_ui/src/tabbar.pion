@@ -45,17 +45,26 @@ fn tabbar_band(raw : Double, last : Double, w : Double) -> Double {
   motion::rubber_band_clamped(raw * w, 0.0, last * w, mobile_tokens::tabbar_band_room, coeff=mobile_tokens::rubber_band) / w
 }
 
-///| How lifted (`0 … 1`) the pill flying to its tab is drawn, `left` tabs from it: whole while it is more than
-///| `settle` of a tab away (`tabbar_settle_share`; of glass, `tabbar_settle_of`), settling (eased) to rest as it closes
-///| that last share, as far as its take-off
-///| has come (`takeoff`, `0 … 1`: a flight from rest lifts on `m_tabbar_lift_in`, not in one frame). Read of where it
-///| is, not how fast: a flight turned back mid-way stays lifted as it turns. The two together as a product, never the
-///| lesser of the two: that steps its pace where one passes the other (`sizes_steady`, `sizes_across`); a take-off's
-///| breath of overshoot is eased into whole where it is drawn (`tabbar_lift_up`), never cut off here.
-fn tabbar_flight_lift(left : Double, takeoff : Double, settle~ : Double = mobile_tokens::tabbar_settle_share) -> Double {
-  let x = tabbar_clamp(left.abs() / settle, 0.0, 1.0)
-  let near = x * x * (3.0 - 2.0 * x)
-  takeoff * near
+///| How lifted (`0 … 1`) the pill flying to its tab is drawn: as far as its take-off has come (`takeoff`, `0 … 1`: a
+///| flight from rest lifts on `m_tabbar_lift_in`, not in one frame), less as far as its landing has (`land`, `0 … 1`,
+///| eased out of rest: it lands on `m_tabbar_lift_out` from the moment it comes `tabbar_settle_of` from its tab, and
+///| never before it has been up `tabbar_flight_up_ms`). Both are springs of time, so what the lift draws (a lens's
+///| width, height and edges) rises, turns and comes down as one smooth curve at any frame rate, never stopped dead
+///| where a landing read of where the pill is would set in at once (`sizes_steady`, `sizes_across`). A flight turned
+///| back mid-way takes off again from as lifted as it is drawn and stays lifted as it turns.
+fn tabbar_flight_lift(takeoff : Double, land : Double) -> Double {
+  let x = tabbar_clamp(land, 0.0, 1.0)
+  takeoff * (1.0 - x * x * (3.0 - 2.0 * x))
+}
+
+///| How long (ms from `at`) the pill flying on `way` to `to` takes to come within `settle` (in tabs) of it: when it
+///| starts landing, no sooner than `tabbar_flight_up_ms` after it took off.
+fn tabbar_land_wait(way : motion::NodeWay, at : Double, to : Double, settle : Double) -> Double {
+  let mut t = 0.0
+  while t < mobile_tokens::tabbar_flight_most_ms && (to - way.value_at(at + t)).abs() >= settle {
+    t = t + 1.0
+  }
+  if t > mobile_tokens::tabbar_flight_up_ms { t } else { mobile_tokens::tabbar_flight_up_ms }
 }
 
 ///| How near its tab (a share of a tab `tab` wide) the flying pill starts settling: `tabbar_settle_share`; of glass
@@ -164,10 +173,11 @@ pub fn TabBar(
   }
   // (where the pill stands and fades, said before the bar it lies in: the bar's glass grows and whitens under it)
   let slide = chips_slide(signals::untracked(selected))
-  // (how lifted a finger's hold draws the pill, `0 … 1`; how far a flight's take-off has come; a reselect's pulse over
-  // it; a drag's speed, tabs a second, easing off once the finger slows: what the pill's own way does not say of it)
+  // (how lifted a finger's hold draws the pill, `0 … 1`; how far a flight's take-off and its landing have come; a
+  // reselect's pulse over it; a drag's speed, tabs a second, easing off once the finger slows: what the pill's own way does not say of it)
   let press = motion::NodeWay::new(0.0)
   let takeoff = motion::NodeWay::new(1.0)
+  let land = motion::NodeWay::new(1.0)
   let pulse = motion::NodeWay::new(0.0)
   let jelly = motion::NodeWay::new(0.0)
   // (the row of tabs, once made: a tab's width, how far the pill goes a tab)
@@ -185,9 +195,7 @@ pub fn TabBar(
       None => false
     }
   }
-  let fly_at = fn(t : Double) -> Double {
-    tabbar_flight_lift(slide.at.target() - slide.at.value_at(t), takeoff.value_at(t), settle=tabbar_settle_of(tab_wide(), glass_now()))
-  }
+  let fly_at = fn(t : Double) -> Double { tabbar_flight_lift(takeoff.value_at(t), land.value_at(t)) }
   let lift_at = fn(t : Double) -> Double { tabbar_lift_of(fly_at(t), press.value_at(t), pulse.value_at(t)) }
   let stretch_at = fn(t : Double) -> Double {
     let a = slide.at.speed_at(t).abs()
@@ -199,9 +207,7 @@ pub fn TabBar(
     if ui::reduced_motion() {
       return 0.0
     }
-    let (pos, _) = slide.at.motion(v)
-    let settle = tabbar_settle_of(tab_wide(), liquid_drawn(v))
-    tabbar_lift_of(tabbar_flight_lift(slide.at.target() - pos, takeoff.shown(v), settle~), press.shown(v), pulse.shown(v))
+    tabbar_lift_of(tabbar_flight_lift(takeoff.shown(v), land.shown(v)), press.shown(v), pulse.shown(v))
   }
   let stretch_shown = fn(v : view::View) -> Double {
     if ui::reduced_motion() {
@@ -321,16 +327,19 @@ pub fn TabBar(
             })
           }
           // (a flight: the pill takes off from as lifted as its flight draws it now, so one from rest lifts on
-          // `m_tabbar_lift_in` and one turned mid-flight goes on lifted. Of glass, a lens a finger lets go of flies on
-          // to its tab still lifted, as lifted as the hand had it (`TabBarLens.drop`): it never dips between the two)
+          // `m_tabbar_lift_in` and one turned mid-flight goes on lifted, and lands from when it comes near its tab
+          // (`tabbar_land_wait`). Of glass, a lens a finger lets go of flies on to its tab still lifted, as lifted as the
+          // hand had it (`TabBarLens.drop`): it never dips between the two)
           let fly = fn(to : Double, speed : Option[Double]) -> Unit {
-            if !signals::untracked(ui::reduced_motion) {
-              let at = row.cause_at()
+            let at = row.cause_at()
+            let moving = !signals::untracked(ui::reduced_motion)
+            if moving {
               takeoff.put(signals::untracked(fn() {
                 let flown = fly_at(at)
                 let held = if liquid_drawn(row) { press.value_at(at) } else { 0.0 }
                 if held > flown { tabbar_clamp(held, 0.0, 1.0) } else { flown }
               }))
+              land.put(0.0)
               mobile_tokens::go_way(takeoff, row, 1.0, mobile_tokens::m_tabbar_lift_in, reach=lift_reach(), tint=0.0)
               // (a flight turned mid-way keeps the stretch it had and lets it go on `m_tabbar_jelly`, as a drag's: drawn
               // by its speed alone, the pill would stretch, go round through none as it turns and stretch again, a shake
@@ -343,6 +352,11 @@ pub fn TabBar(
               }
             }
             slide.go(row, to, speed, tab_wide(), tab_tint(), spec=mobile_tokens::m_tabbar_fly)
+            if moving {
+              let settle = tabbar_settle_of(tab_wide(), signals::untracked(fn() { liquid_drawn(row) }))
+              let wait = tabbar_land_wait(slide.at, at, to, settle)
+              mobile_tokens::go_way(land, row, 1.0, mobile_tokens::m_tabbar_lift_out.delayed(wait), reach=lift_reach(), tint=0.0)
+            }
           }
           row.reacts(selected, at_start=false, fn(i : Int) { if slide.at.target() != i.to_double() { fly(i.to_double(), None) } })
           // (held: a finger down on the chosen tab, or dragging the pill; lifted as long as either holds it. Of glass, a
@@ -388,7 +402,7 @@ pub fn TabBar(
                 } else {
                   (x + side * tabbar_pill_spread(w / count, lift_at(t), stretch_at(t)), 0.0)
                 }
-              }, also=if left { [] } else { [press, takeoff, pulse, jelly] })
+              }, also=if left { [] } else { [press, takeoff, land, pulse, jelly] })
               let _ = layer.box(fn(pill : view::View) -> Unit {
                 let _ = surface(
                   pill,
@@ -451,6 +465,8 @@ pub fn TabBar(
                   // (caught in flight: lifted and stretched from as it is drawn, so nothing jumps; then lifted whole)
                   let lift = signals::untracked(fn() { tabbar_lift_of(fly_at(at), press.value_at(at), 0.0) })
                   press.put(if lift > 1.0 { 1.0 } else { lift })
+                  // (the hand's lift is the flight's now: the flight lands at once under it)
+                  land.put(1.0)
                   let was = jelly.value_at(at).abs()
                   let now = speed.abs() * mobile_tokens::tabbar_lift_up(takeoff.value_at(at))
                   jelly.put(if now > was { now } else { was })
@@ -495,6 +511,7 @@ pub fn TabBar(
           let _ = row.owns(fn() {
             press.stop()
             takeoff.stop()
+            land.stop()
             pulse.stop()
             jelly.stop()
           })
@@ -578,7 +595,7 @@ pub fn TabBar(
             .lines_up(view::Live::Is(Some(view::Along::Middle)))
             let _ = mobile_tokens::moved_by_way(layer, slide.at, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
               (slide.at.value_at(t) * w / count, 0.0)
-            }, also=[press, takeoff, pulse, jelly])
+            }, also=[press, takeoff, land, pulse, jelly])
             let _ = layer.box(fn(lens : view::View) -> Unit {
               let _ = lens
               .width_share(view::Live::Is(1.0 / count))
