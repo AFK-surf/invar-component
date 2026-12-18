@@ -184,8 +184,8 @@ pub fn MenuMorph::give_back(self : MenuMorph) -> Unit {
   }
 }
 
-///| Set out opening, both materials on one way: its height leads, its width follows `menu_morph_spread_delay_ms`
-///| after (at once when opened again on its way back), each as fast as it already goes and never smaller first.
+///| Set out opening, both materials on one way: height and width together, each launched at its velocity of what is
+///| left (the height the quicker, so it draws out of the control as a drop), never smaller first.
 pub fn MenuMorph::open(self : MenuMorph, m : view::View) -> Unit {
   if !self.active {
     return
@@ -193,14 +193,17 @@ pub fn MenuMorph::open(self : MenuMorph, m : view::View) -> Unit {
   self.closing.set(false)
   self.yield_to(m.id(), true)
   let now = m.cause_at()
-  let w_cur = self.wide.value_at(now)
-  let t_cur = self.tall.value_at(now)
-  let resuming = w_cur > mobile_tokens::liquid_menu_threshold || t_cur > mobile_tokens::liquid_menu_threshold
-  let t_vel = self.tall.speed_at(now)
-  let w_vel = self.wide.speed_at(now)
-  self.tall.go(m, 1.0, mobile_tokens::m_menu_morph_open_tall, velocity=if t_vel < 0.0 { 0.0 } else { t_vel })
-  let w_spec = if resuming { mobile_tokens::m_menu_morph_open_wide_now } else { mobile_tokens::m_menu_morph_open_wide }
-  self.wide.go(m, 1.0, w_spec, velocity=if w_vel < 0.0 { 0.0 } else { w_vel })
+  // (each axis launched at its velocity of what is left, or as fast as it already goes, whichever is more: opened again
+  // on its way back it goes on from where it is drawn, never smaller first)
+  let launch = fn(way : motion::NodeWay, k : Double) -> Double {
+    let cur = way.value_at(now)
+    let v = way.speed_at(now)
+    let rem = if cur < 1.0 { 1.0 - cur } else { 0.0 }
+    let l = rem * k
+    if v > l { v } else { l }
+  }
+  self.tall.go(m, 1.0, mobile_tokens::m_menu_morph_open_tall, velocity=launch(self.tall, mobile_tokens::menu_morph_open_tall_velocity))
+  self.wide.go(m, 1.0, mobile_tokens::m_menu_morph_open_wide, velocity=launch(self.wide, mobile_tokens::menu_morph_open_wide_velocity))
 }
 
 ///| Set out closing, `done` told once the card has handed back to its control; gives the cancel. Its control gone
@@ -312,10 +315,11 @@ fn MenuMorph::local_shape(self : MenuMorph, card : view::View) -> Option[(Double
 }
 
 ///| The four corners `(tl, tr, br, bl)` of the morphing shape drawn `w` by `h`, `u` of its width's way, out of a control
-///| `sw` by `sh` whose middle stands at `(ax, ay)` in a card `cw` by `ch` settling at `radius`: a drop. The corners
-///| away from the control stay a full round (half the short side) till late and close to `radius` by `u³`; the one or
-///| two at the control go from the control's round by `u²`, pulled `menu_morph_anchor_pull` toward the free ones, so
-///| the shape is tight where it leaves the control and swells away from it.
+///| `sw` by `sh` whose middle stands at `(ax, ay)` in a card `cw` by `ch` settling at `radius`, opening or on its way
+///| back (`closing`): a drop. The corners away from the control stay a full round (half the short side) while the width
+///| is under `menu_morph_free_hold` of its way and settle to `radius` by `(1 − k)^menu_morph_free_ease` over the rest
+///| (on the way back they round up again by `u²`); the one or two at the control go from the control's round by `u²`,
+///| pulled `menu_morph_anchor_pull` toward the free ones: tight at the control, swelling away from it.
 fn menu_morph_corners(
   w : Double,
   h : Double,
@@ -327,11 +331,19 @@ fn menu_morph_corners(
   cw : Double,
   ch : Double,
   radius : Double,
+  closing : Bool,
 ) -> (Double, Double, Double, Double) {
   let u = menu_morph_unit(u_raw)
   let rd = (if w < h { w } else { h }) / 2.0
   let r_start = (if sw < sh { sw } else { sh }) / 2.0
-  let free_r = rd + (radius - rd) * u * u * u
+  let free_r = if closing {
+    rd + (radius - rd) * u * u
+  } else if u <= mobile_tokens::menu_morph_free_hold {
+    rd
+  } else {
+    let k = (u - mobile_tokens::menu_morph_free_hold) / (1.0 - mobile_tokens::menu_morph_free_hold)
+    radius + (rd - radius) * (1.0 - k).pow(mobile_tokens::menu_morph_free_ease)
+  }
   let r_free = if free_r < rd { free_r } else { rd }
   let anc_base = r_start + (radius - r_start) * u * u
   let anc = anc_base + (r_free - anc_base) * mobile_tokens::menu_morph_anchor_pull
@@ -359,7 +371,7 @@ pub fn MenuMorph::drawn(self : MenuMorph, card : view::View) -> view::GroundShap
   match self.local_shape(card) {
     Some((l, t, w, h, cw, ch, w_v, sw, sh)) => {
       let (sx, sy) = self.start_middle(card, cw, ch)
-      let c = menu_morph_corners(w, h, w_v, sw, sh, sx, sy, cw, ch, self.end_radius)
+      let c = menu_morph_corners(w, h, w_v, sw, sh, sx, sy, cw, ch, self.end_radius, signals::untracked(fn() { self.closing.get() }))
       view::GroundShape::{ dx: l, dy: t, dw: w - cw, dh: h - ch, corners: Some(c) }
     }
     None => view::ground_as_laid
@@ -375,25 +387,95 @@ pub fn MenuMorph::side(self : MenuMorph, card : view::View) -> Double {
   }
 }
 
-///| How far glass melts into its control (pt): `liquid_menu_blend` on its way back, and as it first draws out of the
-///| control (pulling away from it like a drop, till `menu_morph_merge_until` of the way); none at rest or solid.
+///| How far glass melts into its control (pt): within `liquid_morph_blend` while the morph is under
+///| `liquid_morph_blend_from` of its way, letting go by `liquid_morph_blend_until`, both ways, in the morph's own glass
+///| layer (nothing else of the page drawn into it); none at rest, with its control gone, or solid.
 pub fn MenuMorph::merge(self : MenuMorph, v : view::View) -> Double {
   if !self.active || !self.glassy || self.lost.get() {
     return 0.0
   }
-  if self.closing.get() {
-    return mobile_tokens::liquid_menu_blend
-  }
   let p = self.progress(v)
-  if p >= mobile_tokens::menu_morph_merge_until {
+  if p >= mobile_tokens::liquid_morph_blend_until {
     return 0.0
   }
-  mobile_tokens::liquid_menu_blend * (1.0 - menu_morph_smooth((p - mobile_tokens::menu_morph_merge_from) / (mobile_tokens::menu_morph_merge_until - mobile_tokens::menu_morph_merge_from)))
+  mobile_tokens::liquid_morph_blend * (1.0 - menu_morph_smooth((p - mobile_tokens::liquid_morph_blend_from) / (mobile_tokens::liquid_morph_blend_until - mobile_tokens::liquid_morph_blend_from)))
 }
 
-///| The `LiquidLook` of the morphing card's `surface(..., liquid=...)` (solid draws none of it).
+///| How far its glass has gone from the control's through a clear drop to the menu's panel (`0 … 1`,
+///| `mobile_tokens::liquid_morph_glass`): to the clear drop over the first `menu_morph_stage_clear` of the way, clear
+///| till `menu_morph_stage_panel`, the panel's by its end; both ways. The panel's at rest.
+pub fn MenuMorph::stage(self : MenuMorph, v : view::View) -> Double {
+  if !self.active || self.lost.get() {
+    return 1.0
+  }
+  let p = self.progress(v)
+  if p < mobile_tokens::menu_morph_stage_clear {
+    0.5 * menu_morph_smooth(p / mobile_tokens::menu_morph_stage_clear)
+  } else if p < mobile_tokens::menu_morph_stage_panel {
+    0.5
+  } else {
+    0.5 + 0.5 * menu_morph_smooth((p - mobile_tokens::menu_morph_stage_panel) / (mobile_tokens::menu_morph_stage_whole - mobile_tokens::menu_morph_stage_panel))
+  }
+}
+
+///| How much of the card's shadow is drawn (`0 … 1`): none while it is a drop at its control, whole as a card.
+pub fn MenuMorph::shadow_shown(self : MenuMorph, v : view::View) -> Double {
+  if !self.active || self.lost.get() {
+    return 1.0
+  }
+  menu_morph_smooth((self.progress(v) - mobile_tokens::menu_morph_shadow_from) / (mobile_tokens::menu_morph_shadow_until - mobile_tokens::menu_morph_shadow_from))
+}
+
+///| The `LiquidLook` of the morphing card's `surface(..., liquid=...)` (solid draws none of it): its glass in three stages
+///| (`stage`), in the morph's private layer while it melts into its control.
 pub fn MenuMorph::liquid_look(self : MenuMorph) -> LiquidLook {
-  LiquidLook::sheet(overlay=true, merge=fn(v) { self.merge(v) }, side=fn(v) { self.side(v) })
+  if !self.active {
+    return LiquidLook::sheet(overlay=true)
+  }
+  LiquidLook::sheet(
+    overlay=true,
+    merge=fn(v) { self.merge(v) },
+    side=fn(v) { self.side(v) },
+    stage=fn(v) { self.stage(v) },
+    layer=mobile_tokens::liquid_morph_layer,
+  )
+}
+
+///| Its rows, `col` in `card`, drawn as the morph says: their opacity (`rows_alpha`, times `also`), their scale to the
+///| drawn width (`rows_scale`), carried with the shape (`rows_offset`), and of glass coming into focus as they appear and
+///| going out of it as they go (`liquid_content_lens`); as laid out, whole and sharp at rest.
+pub fn MenuMorph::bind_rows(self : MenuMorph, col : view::View, card : view::View, also? : (view::View) -> Double) -> Unit {
+  let _ = col
+  .group_alpha(view::Live::By(fn() {
+    let a = self.rows_alpha(col)
+    match also {
+      Some(f) => f(col) * a
+      None => a
+    }
+  }))
+  .scale(view::Live::By(fn() { self.rows_scale(card) }))
+  .drawn_off(view::Live::By(fn() { self.rows_offset(card) }))
+  if self.active && self.glassy {
+    liquid_content_lens(col, fn(v) { self.lens(v) })
+  }
+}
+
+///| How far out of focus its rows are drawn (`0` sharp … `1` the most): as they come in, from the most to sharp by
+///| `(1 − k)^liquid_morph_lens_ease` over their way in; as they go, out of focus as they fade; none at rest, while they
+///| are not seen, or solid.
+pub fn MenuMorph::lens(self : MenuMorph, v : view::View) -> Double {
+  if !self.active || !self.glassy || self.lost.get() {
+    return 0.0
+  }
+  let a = self.rows_alpha(v)
+  if a <= 0.01 || a >= 0.995 {
+    return 0.0
+  }
+  if self.closing.get() {
+    1.0 - a
+  } else {
+    (1.0 - a).pow(mobile_tokens::liquid_morph_lens_ease)
+  }
 }
 
 ///| How opaque the card is drawn: glass whole till its handover on the way back; solid showing over its control as
