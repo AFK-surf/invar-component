@@ -1,17 +1,15 @@
-///| Atoms for `SlideAction`: the compositor-only feathered text shimmer veil (`slide_action_shimmer_label`), the
+///| Atoms for `SlideAction`: the compositor-only glyph-level text shimmer (`slide_action_shimmer_label`), the
 ///| tactile hold shadow interpolation (`slide_action_knob_shadow`), and the press-width capsule geometry
 ///| (`slide_action_knob_shape`, `slide_action_glyph_offset`, `slide_action_trail_shape`).
 ///|
-///| Optical veil shimmer: the title is drawn once in `peak_ink` and covered by a wide `th.floating` veil strip with a
-///| feathered `paint::linear_gradient` transparency notch (`veil -> clear -> veil`). Because `th.floating` matches the
-///| capsule ground identically, the veil is completely invisible over the capsule background (zero hard edges or box
-///| seams) while dimming the title to muted grey everywhere outside the travelling highlight peak. Driven solely by
-///| `ui::cycle_look` on the compositor (`laid == 0`), automatically frozen under `ui::reduced_motion()`, and unmounted
-///| immediately while dragging, moving, or disabled so idle/reduced states draw zero frames.
+///| Glyph-level shimmer: the title is drawn once in `base_ink` (`with_alpha(th.ink, 1 - veil_alpha)`) and swept
+///| directly on its glyphs by `ui::text_shimmer` (`base_ink -> peak_ink -> base_ink`, cosine bell). Zero background
+///| rectangles or veil strips are painted, so Solid and LiquidGlass capsules render identically without ever cutting
+///| into glass refraction or edge highlights. Runs solely at paint time (`laid == 0`), pauses automatically under
+///| `ui::reduced_motion()`, and stops immediately while dragging, holding, or disabled so idle/reduced states draw
+///| zero frames.
 
 import "mobile_tokens"
-import "paint"
-import "signals"
 import "ui"
 import "view"
 
@@ -20,7 +18,7 @@ pub fn slide_action_peak_ink(th : mobile_tokens::Theme) -> Int64 {
   th.ink
 }
 
-///| Veil opacity over `peak_ink` in `th`.
+///| Dimming factor applied to `peak_ink` outside the shimmer highlight peak in `th`.
 fn slide_action_veil_alpha(th : mobile_tokens::Theme) -> Double {
   if th.dark {
     mobile_tokens::slide_action_shimmer_veil_dark
@@ -29,9 +27,9 @@ fn slide_action_veil_alpha(th : mobile_tokens::Theme) -> Double {
   }
 }
 
-///| Resting muted-grey ink matching `peak_ink` seen through the capsule-coloured veil (zero colour pop when pausing).
+///| Resting muted-grey ink derived by alpha-dimming `peak_ink`, blending naturally over both Solid and LiquidGlass.
 pub fn slide_action_base_ink(th : mobile_tokens::Theme) -> Int64 {
-  mobile_tokens::over(th.floating, mobile_tokens::with_alpha(slide_action_peak_ink(th), 1.0 - slide_action_veil_alpha(th)))
+  mobile_tokens::with_alpha(slide_action_peak_ink(th), 1.0 - slide_action_veil_alpha(th))
 }
 
 ///| Clamp `u` into `0 … 1` (NaN maps to `0`).
@@ -41,12 +39,6 @@ fn slide_action_clamp01(u : Double) -> Double {
   } else {
     0.0
   }
-}
-
-///| Smoothstep easing in `0 … 1`.
-fn slide_action_smooth(u : Double) -> Double {
-  let c = slide_action_clamp01(u)
-  c * c * (3.0 - 2.0 * c)
 }
 
 ///| Compositor-only `GroundShape` for the knob while held or dragged: stretches horizontally from a `52pt` disc to a
@@ -101,7 +93,7 @@ pub fn slide_action_knob_shadow(th : mobile_tokens::Theme, k : Double) -> mobile
   }
 }
 
-///| Centred single-line title with a compositor-only feathered shimmer sweep while `active()` is true.
+///| Centred single-line title with a compositor-only glyph-level shimmer sweep while `active()` is true.
 #render_thread
 pub fn slide_action_shimmer_label(
   parent : view::View,
@@ -110,9 +102,7 @@ pub fn slide_action_shimmer_label(
   alpha~ : () -> Double,
 ) -> view::View {
   let pad = mobile_tokens::slide_action_text_pad
-  let band = mobile_tokens::slide_action_shimmer_band
-  let wing = mobile_tokens::slide_action_shimmer_veil_w
-  let sweep_share = mobile_tokens::slide_action_shimmer_sweep
+  let band_width = 2.0 * mobile_tokens::slide_action_shimmer_band
   parent.box(fn(words : view::View) -> Unit {
     let _ = words
     .over(view::Live::Is(true), edges=(Some(pad), Some(0.0), Some(pad), Some(0.0)))
@@ -120,80 +110,23 @@ pub fn slide_action_shimmer_label(
     .clips(view::Live::Is(true))
     .points(view::Live::Is(false))
     .group_alpha(view::Live::By(alpha))
-    let _ = Label(
+    let lbl = Label(
       words,
       text=title,
       style=mobile_tokens::TextStyle::Headline,
       weight=mobile_tokens::w_choice,
-      ink_by=fn() {
-        let th = mobile_tokens::theme(words)
-        if active() {
-          slide_action_peak_ink(th)
-        } else {
-          slide_action_base_ink(th)
-        }
-      },
+      ink_by=fn() { slide_action_base_ink(mobile_tokens::theme(words)) },
       lines=Lines::One,
     )
     .allow_ellipsis(view::Live::Is(true))
     .words_trim(view::Live::Is(true))
-    words.show(active, at_once=true, fn(host : view::View) -> Unit {
-      let _ = host.over(view::Live::Is(true)).points(view::Live::Is(false))
-      let _ = host.box(fn(strip : view::View) -> Unit {
-        let veil_col = fn() -> Int64 {
-          let th = mobile_tokens::theme(strip)
-          mobile_tokens::with_alpha(th.floating, slide_action_veil_alpha(th))
-        }
-        let clear_col = fn() -> Int64 {
-          mobile_tokens::with_alpha(mobile_tokens::theme(strip).floating, 0.0)
-        }
-        let _ = strip
-        .over(view::Live::Is(true), edges=(Some(-(wing + 2.0 * band)), Some(0.0), None, Some(0.0)))
-        .row(view::Live::Is(true))
-        .width(view::Live::Is(Some(2.0 * wing + 2.0 * band)))
-        .points(view::Live::Is(false))
-        let sweep_look = fn(p : Double) -> ui::Look {
-          let w = signals::untracked(fn() {
-            let lw = words.laid_size().0
-            if lw > 0.0 { lw } else { 200.0 }
-          })
-          let dist = w + 2.0 * band
-          let dx = if p < sweep_share {
-            slide_action_smooth(p / sweep_share) * dist
-          } else {
-            dist
-          }
-          ui::look(dx=dx)
-        }
-        // Left solid veil wing
-        let _ = strip.box(fn(s : view::View) -> Unit {
-          let _ = s.width(view::Live::Is(Some(wing))).shrink(view::Live::Is(0.0)).ground(view::Live::By(veil_col)).points(view::Live::Is(false))
-          ui::cycle_look(s, mobile_tokens::slide_action_shimmer_period, sweep_look, held=true, same_box=false)
-        })
-        // Left feathered ramp: veil -> clear
-        let _ = strip.box(fn(s : view::View) -> Unit {
-          let _ = s
-          .width(view::Live::Is(Some(band)))
-          .shrink(view::Live::Is(0.0))
-          .gradient(view::Live::By(fn() { Some(paint::linear_gradient(from=veil_col(), to=clear_col(), angle=90.0)) }))
-          .points(view::Live::Is(false))
-          ui::cycle_look(s, mobile_tokens::slide_action_shimmer_period, sweep_look, held=true, same_box=false)
-        })
-        // Right feathered ramp: clear -> veil
-        let _ = strip.box(fn(s : view::View) -> Unit {
-          let _ = s
-          .width(view::Live::Is(Some(band)))
-          .shrink(view::Live::Is(0.0))
-          .gradient(view::Live::By(fn() { Some(paint::linear_gradient(from=clear_col(), to=veil_col(), angle=90.0)) }))
-          .points(view::Live::Is(false))
-          ui::cycle_look(s, mobile_tokens::slide_action_shimmer_period, sweep_look, held=true, same_box=false)
-        })
-        // Right solid veil wing
-        let _ = strip.box(fn(s : view::View) -> Unit {
-          let _ = s.width(view::Live::Is(Some(wing))).shrink(view::Live::Is(0.0)).ground(view::Live::By(veil_col)).points(view::Live::Is(false))
-          ui::cycle_look(s, mobile_tokens::slide_action_shimmer_period, sweep_look, held=true, same_box=false)
-        })
-      })
-    })
+    let _ = ui::text_shimmer(
+      lbl,
+      view::Live::By(fn() { slide_action_base_ink(mobile_tokens::theme(lbl)) }),
+      view::Live::By(fn() { slide_action_peak_ink(mobile_tokens::theme(lbl)) }),
+      active=view::Live::By(active),
+      period=mobile_tokens::slide_action_shimmer_period,
+      band_width~,
+    )
   })
 }
