@@ -547,8 +547,9 @@ fn media_picker_render_strip(
   let edge_v = ui::ref_new(0.0)
   let edge_off : signals::Ref[() -> Unit] = ui::ref_new(fn() { })
   let tile_entries : Map[String, MediaPickerTileEntry] = Map::new()
-  // (the Add tile's way along and its node, while it is made; whether it pops in as it is made next)
-  let add_entry : signals::Ref[Option[(motion::NodeWay, view::View)]] = ui::ref_new(None)
+  // (the Add tile's way along, how much of it is shown and its node, while it is made; whether it pops in as it is made
+  // next)
+  let add_entry : signals::Ref[Option[(motion::NodeWay, motion::NodeWay, view::View)]] = ui::ref_new(None)
   let add_pops = ui::ref_new(false)
 
   let scrolled = fn() -> Double {
@@ -639,12 +640,23 @@ fn media_picker_render_strip(
         }
       }
     }
-    // (the Add tile after the last that stays)
+    // (the Add tile after the last that stays; the last of them going, it stays where it stands and goes with it, never
+    // over it, as the field turns to its empty well; one coming back (declined), it comes back with it)
     match add_entry.v {
-      Some((way, v)) => {
-        let s = n.to_double()
-        if way.target() != s {
-          mobile_tokens::go_way(way, v, s, mobile_tokens::m_move, reach=step, tint=0.0, marks_turn=true)
+      Some((way, come, v)) => {
+        let pop_reach = (1.0 - mobile_tokens::pop_from_scale) * mobile_tokens::media_picker_tile / 2.0
+        if n == 0 && !leaving.untracked().is_empty() {
+          if come.target() != 0.0 {
+            mobile_tokens::go_way(come, v, 0.0, mobile_tokens::m_choose, reach=pop_reach, reduced_fade_ms=motion::reduced_fade, marks_turn=true)
+          }
+        } else {
+          let s = n.to_double()
+          if way.target() != s {
+            mobile_tokens::go_way(way, v, s, mobile_tokens::m_move, reach=step, tint=0.0, marks_turn=true)
+          }
+          if come.target() != 1.0 {
+            mobile_tokens::go_way(come, v, 1.0, mobile_tokens::m_choose, reach=pop_reach, reduced_fade_ms=motion::reduced_fade, marks_turn=true)
+          }
         }
       }
       None => ()
@@ -825,10 +837,10 @@ fn media_picker_render_strip(
                   mobile_tokens::go_way(come, v, 1.0, mobile_tokens::m_choose, reach=(1.0 - mobile_tokens::pop_from_scale) * mobile_tokens::media_picker_tile / 2.0, reduced_fade_ms=motion::reduced_fade, marks_turn=true)
                 }))
               }
-              add_entry.v = Some((way, v))
+              add_entry.v = Some((way, come, v))
               let _ = v.owns(fn() {
                 match add_entry.v {
-                  Some((_, n)) => if n.id() == v.id() { add_entry.v = None }
+                  Some((_, _, n)) => if n.id() == v.id() { add_entry.v = None }
                   None => ()
                 }
               })
@@ -1174,7 +1186,29 @@ pub fn MediaPickerField(
   disabled~ : () -> Bool = fn() { false },
   words~ : MediaPickerWords = media_picker_words_en(),
 ) -> view::View {
-  parent.box(fn(root : view::View) -> Unit {
+  // (what moves as the field turns empty or no longer is, for that cause alone, from where each is drawn: its room goes
+  // from the strip's height to the empty well's and back, what stands under it in its column riding its foot. Laid out
+  // once; every frame after drawn by the compositor, on `m_move`)
+  let empty = fn() { items().is_empty() }
+  let riders : Array[view::NodeId] = []
+  let root_of : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let moves_of : signals::Ref[Option[motion::Moves]] = signals::ref_new(None)
+  let ride_under = fn() {
+    guard root_of.v is Some(r) else { return }
+    guard moves_of.v is Some(moves) else { return }
+    let mut after = false
+    for k in parent.kids() {
+      if after && !riders.contains(k.id()) {
+        riders.push(k.id())
+        moves.moves_with(k)
+      }
+      if k.id() == r.id() {
+        after = true
+      }
+    }
+  }
+  let field = parent.box(fn(root : view::View) -> Unit {
+    root_of.v = Some(root)
     let _ = root.shrink(view::Live::Is(0.0)).fills_across(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::media_picker_head_gap))
 
     // Lifecycle & monotonic request epoch guard so unmounted or superseded picks never deliver stale callbacks
@@ -1271,9 +1305,20 @@ pub fn MediaPickerField(
 
     // Empty state: prominent Add well in `invar-mobile` Well surface
     root.show(fn() { lay().items.is_empty() }, at_once=true, fn(ev : view::View) -> Unit {
+      // (turned to as its last item goes: it comes in where it stands, faded and grown from a little smaller; made with
+      // the field, it is there at once)
+      let come = motion::NodeWay::new(if ready.v { 0.0 } else { 1.0 })
+      if ready.v {
+        mobile_tokens::go_way(come, ev, 1.0, mobile_tokens::m_choose, reach=(1.0 - mobile_tokens::media_picker_empty_from_scale) * mobile_tokens::media_picker_empty_h / 2.0, reduced_fade_ms=motion::reduced_fade)
+      }
       let _ = ev
       .fills_across(view::Live::Is(true))
       .padding(page_x_padding(ev))
+      .group_alpha(view::Live::By(fn() { come.shown(ev) }))
+      .scale(view::Live::By(fn() {
+        let from = mobile_tokens::media_picker_empty_from_scale
+        if ui::reduced_motion() { 1.0 } else { from + (1.0 - from) * come.shown(ev) }
+      }), moves_besides=false)
       let _ = Surface(ev, kind=SurfaceKind::Well, radius=SurfaceRadius::Auto, children=fn(well : view::View) -> Unit {
         let _ = well
         .fills_across(view::Live::Is(true))
@@ -1326,4 +1371,13 @@ pub fn MediaPickerField(
     // (after the strip or the empty well above is made, as the field first is)
     signals::after_flush(fn() { ready.v = true })
   })
+  // (said once the field is made, after what turns it from its strip to its empty well, so what moves for it is laid
+  // out as that turn has it; what stands under it now rides it as it sets out)
+  parent.reacts(empty, fn(_e : Bool) -> Unit {
+    ride_under()
+    view::transition(fn() { () }, within=parent)
+  }, at_start=false)
+  moves_of.v = Some(motion::moves_for(parent, empty, spec=mobile_tokens::m_move))
+  signals::after_flush(fn() { ride_under() })
+  field
 }

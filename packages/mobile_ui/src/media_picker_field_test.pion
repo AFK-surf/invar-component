@@ -1113,3 +1113,111 @@ test "media_picker: one let go by its x and taken away by the caller first goes 
   mobile_audit::assert_idle_quiet(t, label="taken away")
   t.dispose()
 }
+
+///| How opaque what is drawn inside `r` is seen at most (`0` none).
+fn media_picker_test_seen_in(t : ui::Tester, r : (Double, Double, Double, Double)) -> Double {
+  let mut most = 0.0
+  for d in t.drawn() {
+    if d.w > 1.0 && d.x >= r.0 - 0.5 && d.x + d.w <= r.0 + r.2 + 0.5 && d.y >= r.1 - 0.5 && d.y + d.h <= r.1 + r.3 + 0.5 {
+      let a = mobile_audit::seen_alpha(d)
+      most = if a > most { a } else { most }
+    }
+  }
+  most
+}
+
+///| Where the words `s` are drawn down and how opaque they are seen (`(-1, 0)` none).
+fn media_picker_test_words_at(t : ui::Tester, s : String) -> (Double, Double) {
+  for d in t.drawn() {
+    if d.words == s {
+      return (d.y, mobile_audit::seen_alpha(d))
+    }
+  }
+  (-1.0, 0.0)
+}
+
+test "media_picker: the last one let go (1/6 to 0/6): the Add tile fades where it stands with it, never over it; the empty well comes in, never cut in; what is under it follows on the compositor; declined, both come back; at 120Hz and 240Hz" {
+  for keep in [false, true] {
+    for hz in [120.0, 240.0] {
+      let p = 1000.0 / hz
+      let items = signals::signal([MediaPickerItem::new("a", source="a.jpg", label="Alpine sunrise", state=MediaUploadState::MediaReady)])
+      let removed : signals::Ref[Array[String]] = signals::ref_new([])
+      let t = media_picker_test_page(fn(col) {
+        let _ = MediaPickerField(col, title=fn() { "Media" }, items=fn() { items.get() }, max_items=6, on_pick=fn() { () }, on_remove=fn(id) {
+          removed.v.push(id)
+          if !keep {
+            items.set([])
+          }
+        })
+        let _ = Footnote(col, text=fn() { "Under the field" })
+      })
+      t.set_frame_period(p)
+      let _ = t.frames(4, ms=p)
+      // (where the Add tile's middle is drawn across, `-1` none)
+      let add_mid = fn() {
+        let b = t.all(view::Role::Button, label="Add media")
+        if b.is_empty() { -1.0 } else { b[0].rect.0 + b[0].rect.2 / 2.0 }
+      }
+      let add0 = add_mid()
+      let add_r = t.all(view::Role::Button, label="Add media")[0].rect
+      let (under0, _) = media_picker_test_words_at(t, "Under the field")
+      debug_assert(add0 > 0.0 && media_picker_test_seen_in(t, add_r) > 0.99, "\{keep} \{hz}: the Add tile after the one")
+      debug_assert(media_picker_test_tap(t, "Remove Alpine sunrise"), "\{keep} \{hz}: the x")
+      let mut told_at = -1
+      let mut laid = 0
+      let adds : Array[Double] = []
+      let seen_add : Array[Double] = []
+      let wells : Array[Double] = []
+      let unders : Array[Double] = []
+      for i = 0; i < (hz * 1.2).to_int(); i = i + 1 {
+        let _ = t.frame(ms=p)
+        if removed.v.is_empty() {
+          laid = laid + t.frame_perf().laid
+          adds.push(add_mid())
+          seen_add.push(media_picker_test_seen_in(t, add_r))
+        } else if told_at < 0 {
+          told_at = i
+        } else {
+          laid = laid + t.frame_perf().laid
+        }
+        if !keep && told_at >= 0 {
+          wells.push(media_picker_test_words_at(t, media_picker_words_en().empty_title).1)
+        }
+        unders.push(media_picker_test_words_at(t, "Under the field").0)
+      }
+      debug_assert(removed.v == ["a"], "\{keep} \{hz}: told")
+      debug_assert(laid == 0, "\{keep} \{hz}: nothing laid out but as it is told: \{laid}")
+      // (the Add tile stays where it stands, fading with the one going, never sliding over it)
+      for i, x in adds {
+        debug_assert((x - add0).abs() < 0.5, "\{keep} \{hz}: the Add tile stays where it stands: \{x} vs \{add0} at \{i}")
+      }
+      for i = 1; i < seen_add.length(); i = i + 1 {
+        debug_assert(seen_add[i] <= seen_add[i - 1] + 0.001, "\{keep} \{hz}: the Add tile only fading: \{seen_add[i - 1]} → \{seen_add[i]}")
+      }
+      debug_assert(seen_add[seen_add.length() - 1] < 0.2, "\{keep} \{hz}: nearly gone as it is told: \{seen_add[seen_add.length() - 1]}")
+      if keep {
+        // (declined: the one and the Add tile come back where they were)
+        debug_assert(t.all(view::Role::Button, label="Remove Alpine sunrise").length() == 1, "\{hz}: kept")
+        debug_assert((add_mid() - add0).abs() < 0.5 && media_picker_test_seen_in(t, add_r) > 0.99, "\{hz}: the Add tile back")
+      } else {
+        // (the empty well comes in from nothing, never cut in at once)
+        debug_assert(wells.length() > 2 && wells[0] < 0.9, "\{hz}: the well comes in, not cut in: \{wells[0]}")
+        for i = 1; i < wells.length(); i = i + 1 {
+          debug_assert(wells[i] >= wells[i - 1] - 0.001, "\{hz}: the well only coming in")
+        }
+        debug_assert(wells[wells.length() - 1] > 0.99, "\{hz}: the well there")
+        // (what is under it follows its height on its way, no jump)
+        let mut most = 0.0
+        for i = 1; i < unders.length(); i = i + 1 {
+          let d = (unders[i] - unders[i - 1]).abs()
+          most = if d > most { d } else { most }
+        }
+        let under1 = unders[unders.length() - 1]
+        debug_assert((under1 - under0).abs() > 1.0, "\{hz}: the field's height changed: \{under0} → \{under1}")
+        debug_assert(most < (under1 - under0).abs() * 0.6, "\{hz}: what is under it follows on its way, no jump: \{most} of \{under1 - under0}")
+      }
+      mobile_audit::assert_idle_quiet(t, label="\{keep} \{hz} last let go")
+      t.dispose()
+    }
+  }
+}
