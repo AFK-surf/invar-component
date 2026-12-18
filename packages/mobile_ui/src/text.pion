@@ -205,10 +205,11 @@ pub fn Footnote(
 }
 
 ///| A glyph of the icon set `size` points square that takes no press, drawn in one colour (a tint: a colour change
-///| draws it again without new outlines), turned by `turn` radians about its middle; `dx` nudges it for optical
-///| centring (a chevron sits half a point towards where it points), and `optical` centres it so by itself: moved by
-///| `glyph_optical_dx`, the middle of its solid ink on its box's middle (a solid play triangle in a disc). When `filled` is given, both outline and filled
-///| shapes are prepared once at build time and swapped on the same node only when the boolean flips.
+///| draws it again without new outlines), turned by `turn` radians about its middle; `dx` and `dy` nudge it for optical
+///| centring, and `optical` centres it automatically via `glyph_optical_offset(name, size, weight)` (both solid-ink
+///| centroids such as `play-filled` / `delete-left-filled` and directional stroked glyphs such as `chevron-*`,
+///| `arrow-*`, `play`, `alert-triangle`, `delete-left`, `send`, `log-out`). When `filled` is given, both outline and
+///| filled shapes are prepared once at build time and swapped on the same node only when the boolean flips.
 #render_thread
 pub fn Glyph(
   parent : view::View,
@@ -220,18 +221,21 @@ pub fn Glyph(
   filled? : () -> Bool,
   turn? : () -> Double,
   dx~ : Double = 0.0,
+  dy~ : Double = 0.0,
   optical~ : Bool = false,
   loc~ : String = "",
 ) -> view::View {
-  let dx = if optical { dx + glyph_optical_dx(glyph_shapes(name, size, weight), size) } else { dx }
+  let (odx, ody) = if optical { glyph_optical_offset(name, size, weight) } else { (0.0, 0.0) }
+  let dx = dx + odx
+  let dy = dy + ody
   parent.box(loc=loc, fn(g : view::View) -> Unit {
     let _ = g
     .width(view::Live::Is(Some(size)))
     .height(view::Live::Is(Some(size)))
     .shrink(view::Live::Is(0.0))
     .points(view::Live::Is(false))
-    if dx != 0.0 {
-      let _ = g.margin(view::Live::Is((dx, 0.0, -dx, 0.0)))
+    if dx != 0.0 || dy != 0.0 {
+      let _ = g.margin(view::Live::Is((dx, dy, -dx, -dy)))
     }
     match filled {
       Some(is_filled) => {
@@ -971,14 +975,17 @@ pub fn glyph_clear(name : String, size : Double, weight : icons::IconWeight) -> 
   shapes_clear(glyph_shapes(name, size, weight), size)
 }
 
-///| How far a glyph's shapes, drawn in a box `size` square, stand off its optical middle across: the middle of its
-///| solid ink (the area-weighted centroid of its filled outlines) from the middle of its box, so a glyph moved by it
-///| reads centred wherever its outline was put on its grid (a play triangle, heavy at its back, goes forward). `0` for
-///| a glyph of no solid ink, or one as heavy on both sides of its box's middle.
-pub fn glyph_optical_dx(shapes : Array[paint::Shape], size : Double) -> Double {
+///| Area-weighted centroid offset `(dx, dy)` of purely solid-fill shapes from the middle of a `size` square box.
+///| Returns `(0.0, 0.0)` when the glyph contains any stroked outline (mixed fill+stroke icons such as `key` or
+///| `search-filled` carry a small filled accent off-centre and must not be shifted by that accent alone) or has no area.
+fn text_solid_optical_offset(shapes : Array[paint::Shape], size : Double) -> (Double, Double) {
   let mut area = 0.0
   let mut mx = 0.0
+  let mut my = 0.0
   for sh in shapes {
+    if sh.stroke != 0L {
+      return (0.0, 0.0)
+    }
     if sh.fill == 0L {
       continue
     }
@@ -988,20 +995,51 @@ pub fn glyph_optical_dx(shapes : Array[paint::Shape], size : Double) -> Double {
       if n < 3 {
         continue
       }
-      // (shoelace: the outline's signed area and its first moment across)
+      // (shoelace: the outline's signed area and its first moments across and down)
       for i in 0..<n {
         let j = (i + 1) % n
         let (x0, y0, x1, y1) = (pts[i * 2], pts[i * 2 + 1], pts[j * 2], pts[j * 2 + 1])
         let cr = x0 * y1 - x1 * y0
         area = area + cr / 2.0
         mx = mx + (x0 + x1) * cr / 6.0
+        my = my + (y0 + y1) * cr / 6.0
       }
     }
   }
   if area.abs() < 1.0e-9 {
-    return 0.0
+    return (0.0, 0.0)
   }
-  size / 2.0 - mx / area
+  (size / 2.0 - mx / area, size / 2.0 - my / area)
+}
+
+///| How far a glyph's shapes, drawn in a box `size` square, stand off its optical middle across: the middle of its
+///| solid ink (the area-weighted centroid of its filled outlines) from the middle of its box, so a glyph moved by it
+///| reads centred wherever its outline was put on its grid (a play triangle, heavy at its back, goes forward). `0` for
+///| a glyph of no solid ink, a mixed fill+stroke glyph, or one as heavy on both sides of its box's middle.
+pub fn glyph_optical_dx(shapes : Array[paint::Shape], size : Double) -> Double {
+  text_solid_optical_offset(shapes, size).0
+}
+
+///| The single source of truth for optical centering `(dx, dy)` of a glyph `name` drawn `size` square at `weight` inside
+///| a disc, square or pill container. Directional and asymmetric stroked glyphs scale proportionally via
+///| `mobile_tokens::optical_*`; purely solid glyphs (`play-filled`, `delete-left-filled`) use their exact area centroid.
+pub fn glyph_optical_offset(name : String, size : Double, weight : icons::IconWeight) -> (Double, Double) {
+  match name {
+    "chevron-left" => (-size * mobile_tokens::optical_chevron_shift, 0.0)
+    "chevron-right" => (size * mobile_tokens::optical_chevron_shift, 0.0)
+    "chevron-up" => (0.0, -size * mobile_tokens::optical_chevron_shift)
+    "chevron-down" => (0.0, size * mobile_tokens::optical_chevron_shift)
+    "arrow-left" => (size * mobile_tokens::optical_arrow_shift, 0.0)
+    "arrow-right" => (-size * mobile_tokens::optical_arrow_shift, 0.0)
+    "arrow-up" => (0.0, size * mobile_tokens::optical_arrow_shift)
+    "arrow-down" => (0.0, -size * mobile_tokens::optical_arrow_shift)
+    "play" => (size * mobile_tokens::optical_play_shift, 0.0)
+    "alert-triangle" => (0.0, -size * mobile_tokens::optical_triangle_y)
+    "delete-left" => (-size * mobile_tokens::optical_delete_shift, 0.0)
+    "send" => (-size * mobile_tokens::optical_send_shift, size * mobile_tokens::optical_send_shift)
+    "log-out" => (size * mobile_tokens::optical_logout_shift, 0.0)
+    _ => text_solid_optical_offset(glyph_shapes(name, size, weight), size)
+  }
 }
 
 ///| `delete-left` on the 24-point grid: a tag pointing back (its tip at the left, its corners round) with an × in its

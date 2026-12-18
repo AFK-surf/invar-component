@@ -835,6 +835,63 @@ def test_hygiene_icon_pack_gate():
             expect(Path(td), 1, "--commits", "HEAD~1")
 
 
+def test_optical_governance_gate():
+    # (1) Local `fn optical_dx` outside text.pion -> RED
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/bad_opt_fn.pion"] = (
+            "fn optical_dx(icon : String) -> Double { 0.0 }\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[OPTICAL_LOCAL_FN]" in out, f"expected OPTICAL_LOCAL_FN caught:\n{out}"
+
+    # (2) Literal `dx=-0.5` in `Glyph(` -> RED
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/bad_opt_lit.pion"] = (
+            'pub fn BadPromo(p : Int) -> Int {\n'
+            '  let _ = Glyph(p, name="chevron-left", dx=-0.5)\n'
+            '  p\n'
+            '}\n'
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[OPTICAL_LITERAL_DX]" in out, f"expected OPTICAL_LITERAL_DX caught:\n{out}"
+
+    # (3) `Glyph(` inside `dark_disc(` without `optical=true` -> RED
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/bad_disc.pion"] = (
+            'pub fn BadDisc(p : Int) -> Int {\n'
+            '  let _ = dark_disc(p, d=44.0)\n'
+            '  let _ = Glyph(p, name="chevron-left", size=22.0)\n'
+            '  p\n'
+            '}\n'
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[OPTICAL_DISC_MISSING]" in out, f"expected OPTICAL_DISC_MISSING caught:\n{out}"
+
+    # (4) `Glyph(` inside `dark_disc(` with `optical=true` -> GREEN
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/good_disc.pion"] = (
+            'pub fn GoodDisc(p : Int) -> Int {\n'
+            '  let _ = dark_disc(p, d=44.0)\n'
+            '  let _ = Glyph(p, name="chevron-left", size=22.0, optical=true)\n'
+            '  p\n'
+            '}\n'
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected good_disc to pass:\n{out}"
+
+
 def main():
     tests = [
         ("clean baseline (layers + arch)", test_clean_baseline),
@@ -853,6 +910,7 @@ def main():
         ("gates.sh --native-only runs the native checks and tests alone; unknown or misplaced arguments exit 2", test_gates_arguments),
         ("curves and presses: polyline arc / default or literal tol / Pen / fixed-step loop / optical ink / visual pressed / hover alone / held-gated press RED; arc_line / curve_tol / rect / press_shown / reacts / a_curve GREEN", test_smooth_arcs_and_press_gate),
         ("icon pack: open stub before HEAD GREEN; central / Iconists anywhere, open at HEAD, in a change or staged RED", test_hygiene_icon_pack_gate),
+        ("optical governance: local optical_dx / literal Glyph dx / dark_disc without optical=true RED; optical=true GREEN", test_optical_governance_gate),
     ]
     print("selftest_gates: running counterexample suite")
     for name, fn in tests:

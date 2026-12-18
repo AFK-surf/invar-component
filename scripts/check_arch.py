@@ -628,6 +628,62 @@ def check_smooth_arcs_and_press(root):
     return faults
 
 
+# Optical glyph alignment governance (`AGENTS.md` "Design rules"):
+# - No scattered local `fn optical_dx` / `fn optical_dy` / `fn optical_offset` outside `text.pion`.
+# - No literal numeric `dx=` / `dy=` passed to `Glyph(` outside `text.pion`.
+# - Any `Glyph(` placed inside a round disc helper (`dark_disc(` / `ink_disc(`) without `turn=` must enable
+#   `optical=true` (unless explicitly marked with `// optical-exempt`).
+OPTICAL_LOCAL_FN_RE = re.compile(r"^\s*(?:pub\s+)?fn\s+optical_(?:dx|dy|offset)\b", re.M)
+GLYPH_CALL_RE = re.compile(r"\bGlyph\s*\(")
+GLYPH_LITERAL_DXY_RE = re.compile(r"\b(?:dx|dy)\s*=\s*-?[0-9]+(?:\.[0-9]+)?\b")
+DISC_HELPER_RE = re.compile(r"\b(?:dark_disc|ink_disc)\s*\(")
+
+
+def check_optical_governance(root):
+    faults = []
+    for name, rel, path in cl.sources("packages/mobile_ui/src", root=root):
+        if name == "text.pion":
+            continue
+        with open(path, encoding="utf-8") as f:
+            raw = f.read()
+        stripped = cl.strip_pion_source(raw, keep_strings=True)
+
+        def at(i):
+            return stripped[:i].count("\n") + 1
+
+        for m in OPTICAL_LOCAL_FN_RE.finditer(stripped):
+            faults.append(
+                f"[OPTICAL_LOCAL_FN] {rel}:{at(m.start())}: local optical helper defined outside `text.pion`; use `Glyph(..., optical=true)` or `glyph_optical_offset`"
+            )
+
+        for m in GLYPH_CALL_RE.finditer(stripped):
+            call = _balanced_call(stripped, m.end() - 1)
+            if "parent : view::View" in call:
+                continue
+            if GLYPH_LITERAL_DXY_RE.search(call):
+                faults.append(
+                    f"[OPTICAL_LITERAL_DX] {rel}:{at(m.start())}: literal numeric `dx`/`dy` in `Glyph(...)`; use `optical=true` or a `mobile_tokens::optical_*` token"
+                )
+
+        # Check functions that construct a round disc via `dark_disc(` / `ink_disc(`
+        raw_lines = raw.splitlines()
+        for start_line, stmt in top_level_statements(stripped, include_bodies=True):
+            if not DISC_HELPER_RE.search(stmt):
+                continue
+            for m in GLYPH_CALL_RE.finditer(stmt):
+                call = _balanced_call(stmt, m.end() - 1)
+                if "optical=true" in call or re.search(r"\bturn\s*=", call):
+                    continue
+                lineno = start_line + stmt[: m.start()].count("\n")
+                raw_line = raw_lines[lineno - 1] if 0 < lineno <= len(raw_lines) else ""
+                if "optical-exempt" in raw_line:
+                    continue
+                faults.append(
+                    f"[OPTICAL_DISC_MISSING] {rel}:{lineno}: `Glyph(...)` inside a round disc (`dark_disc`/`ink_disc`) without `optical=true`"
+                )
+    return faults
+
+
 def check_arch(root=cl.ROOT):
     faults = []
     faults.extend(check_package_deps(root))
@@ -641,6 +697,7 @@ def check_arch(root=cl.ROOT):
     faults.extend(check_weight_literals(root))
     faults.extend(check_step_fade_gaps(root))
     faults.extend(check_smooth_arcs_and_press(root))
+    faults.extend(check_optical_governance(root))
     for f in faults:
         print("check_arch: " + f)
     if faults:

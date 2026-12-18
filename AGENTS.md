@@ -52,6 +52,10 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   to its ink (`words_optical_ink`: `NO_OPTICAL_INK`); paragraphs and lines that must share a line height are not.
 - A capsule of a glyph and words stands the glyph's ink as far in as the words (`mobile_tokens::capsule_sides` with the
   glyph's `glyph_clear`); `mobile_audit` measures the ink of every capsule a screen draws.
+- Optical glyph alignment (`scripts/check_arch.py`: `OPTICAL_LOCAL_FN`, `OPTICAL_LITERAL_DX`, `OPTICAL_DISC_MISSING`;
+  `mobile_audit`: `optical:`): every glyph inside a round disc, square button or pill uses `Glyph(..., optical=true)`
+  (or `glyph_optical_offset`), scaled by `mobile_tokens::optical_*`; never define local `optical_dx` helpers or pass
+  literal `dx`/`dy` numbers in `mobile_ui`.
 - What a press shows reads `press_shown()`, never `pressed()`, never gated by `window_held()`, and a hover's look shows
   under a finger too (`VISUAL_PRESSED`, `HELD_GATES_PRESS_SHOWN`, `HOVER_WITHOUT_PRESS`).
 - A raised thing in a row that scrolls across has room above and below for its shadow (`mobile_audit`: `shadow:`); an

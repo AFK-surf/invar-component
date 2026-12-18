@@ -216,6 +216,9 @@ pub fn alignment_faults(t : ui::Tester) -> Array[String] {
   for f in middle_faults(tree, drawn, grounds, sw) {
     out.push(f)
   }
+  for f in optical_faults(tree, drawn, grounds, sw) {
+    out.push(f)
+  }
   for f in cut_faults(tree, drawn, scrollers) {
     out.push(f)
   }
@@ -606,6 +609,144 @@ fn rule_faults(
         }
       }
       None => ()
+    }
+  }
+  out
+}
+
+///| Single-glyph round discs and compact square buttons whose directional or asymmetric glyph is geometrically centred
+///| without optical compensation:
+///| - An open 3-point chevron (`chevron-left/right/up/down`): its visual mass lies toward the open side (hull centroid
+///|   offset from bbox midpoint), so the glyph must sit nudged toward its tip (`Glyph(..., optical=true)`).
+///| - A purely filled asymmetric glyph (`play-filled`, `delete-left-filled`): its area-weighted ink centroid must sit
+///|   within `align_mid_slack` of the disc's middle.
+fn optical_faults(tree : view::Tree, drawn : Array[view::Drawn], grounds : Array[view::Drawn], sw : Double) -> Array[String] {
+  let out : Array[String] = []
+  let owner = fn(d : view::Drawn) -> Option[view::Drawn] {
+    let mut best : Option[view::Drawn] = None
+    for g in grounds {
+      if g.id == d.id || !tree.holds(g.id, d.id) {
+        continue
+      }
+      match best {
+        Some(b) => if g.w * g.h < b.w * b.h { best = Some(g) }
+        None => best = Some(g)
+      }
+    }
+    best
+  }
+  // (round discs and compact square buttons that hold a single drawn glyph)
+  let discs : Array[view::Drawn] = []
+  for g in grounds {
+    if g.h >= 20.0 && g.h <= 64.0 && (g.w - g.h).abs() <= 4.0 && !align_is_rule(g) && g.radius >= g.h * 0.5 - align_slack && g.x >= 0.0 && g.x + g.w <= sw {
+      discs.push(g)
+    }
+  }
+  if discs.length() == 0 {
+    return out
+  }
+  for g in discs {
+    let items : Array[view::Drawn] = []
+    for d in drawn {
+      if !align_is_content(d) || seen_alpha(d) <= 0.01 {
+        continue
+      }
+      match owner(d) {
+        Some(o) if o.id == g.id => items.push(d)
+        _ => ()
+      }
+    }
+    if items.length() != 1 {
+      continue
+    }
+    let d = items[0]
+    if !align_drawn_glyph(d) || !align_within(d, g, align_slack) {
+      continue
+    }
+    let gx = g.x + g.w / 2.0
+    let gy = g.y + g.h / 2.0
+    let ix = d.x + d.w / 2.0
+    let iy = d.y + d.h / 2.0
+    // (1) Open 3-point chevron: single stroked open outline of 3 points (6 coords) forming a symmetric V
+    // (equal arms and endpoints sharing either x or y; excludes asymmetric ticks like `check`)
+    if d.shapes.length() == 1 && d.shapes[0].stroke != 0L && d.shapes[0].fill == 0L && d.shapes[0].outlines.length() == 1 {
+      let (pts, closed) = d.shapes[0].outlines[0]
+      if !closed && pts.length() == 6 {
+        let (x0, y0, x1, y1, x2, y2) = (pts[0], pts[1], pts[2], pts[3], pts[4], pts[5])
+        let l1 = ((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)).sqrt()
+        let l2 = ((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1)).sqrt()
+        let sym_arms = l1 > 0.5 && (l1 - l2).abs() <= l1 * 0.1
+        let axis_aligned = (x0 - x2).abs() <= 0.5 || (y0 - y2).abs() <= 0.5
+        let min_x = if x0 < x1 { if x0 < x2 { x0 } else { x2 } } else if x1 < x2 { x1 } else { x2 }
+        let max_x = if x0 > x1 { if x0 > x2 { x0 } else { x2 } } else if x1 > x2 { x1 } else { x2 }
+        let min_y = if y0 < y1 { if y0 < y2 { y0 } else { y2 } } else if y1 < y2 { y1 } else { y2 }
+        let max_y = if y0 > y1 { if y0 > y2 { y0 } else { y2 } } else if y1 > y2 { y1 } else { y2 }
+        let span_x = max_x - min_x
+        let span_y = max_y - min_y
+        // (guard against degenerate lines and check chevron aspect: one axis is the open mouth, the other is its depth)
+        if sym_arms && axis_aligned && span_x > d.w * 0.15 && span_y > d.h * 0.15 {
+          let hdx = (x0 + x1 + x2) / 3.0 - (min_x + max_x) / 2.0
+          let hdy = (y0 + y1 + y2) / 3.0 - (min_y + max_y) / 2.0
+          let min_nudge_x = d.w * 0.015
+          let min_nudge_y = d.h * 0.015
+          if hdx.abs() >= d.w * 0.03 {
+            let off_x = ix - gx
+            let toward_tip = if hdx > 0.0 { -off_x } else { off_x }
+            if toward_tip < min_nudge_x {
+              out.push(
+                "optical: \{tree.drawn_name(g.id)} at (\{align_tenth(g.x)}, \{align_tenth(g.y)}) \{align_tenth(g.w)}×\{align_tenth(g.h)} holds a chevron centred geometrically (dx=\{align_tenth(off_x)}) instead of optically toward its tip (`Glyph(..., optical=true)`)",
+              )
+            }
+          }
+          if hdy.abs() >= d.h * 0.03 {
+            let off_y = iy - gy
+            let toward_tip = if hdy > 0.0 { -off_y } else { off_y }
+            if toward_tip < min_nudge_y {
+              out.push(
+                "optical: \{tree.drawn_name(g.id)} at (\{align_tenth(g.x)}, \{align_tenth(g.y)}) \{align_tenth(g.w)}×\{align_tenth(g.h)} holds a chevron centred geometrically (dy=\{align_tenth(off_y)}) instead of optically toward its tip (`Glyph(..., optical=true)`)",
+              )
+            }
+          }
+        }
+      }
+    }
+    // (2) Purely solid filled asymmetric glyph: area-weighted ink centroid must sit within `align_mid_slack` of disc middle
+    let mut pure_fill = true
+    let mut area = 0.0
+    let mut mx = 0.0
+    let mut my = 0.0
+    for sh in d.shapes {
+      if sh.stroke != 0L {
+        pure_fill = false
+        break
+      }
+      if sh.fill == 0L {
+        continue
+      }
+      for o in sh.outlines {
+        let (pts, _) = o
+        let n = pts.length() / 2
+        if n < 3 {
+          continue
+        }
+        for i in 0..<n {
+          let j = (i + 1) % n
+          let (x0, y0, x1, y1) = (pts[i * 2], pts[i * 2 + 1], pts[j * 2], pts[j * 2 + 1])
+          let cr = x0 * y1 - x1 * y0
+          area = area + cr / 2.0
+          mx = mx + (x0 + x1) * cr / 6.0
+          my = my + (y0 + y1) * cr / 6.0
+        }
+      }
+    }
+    if pure_fill && area.abs() > 1.0e-6 {
+      let cx = d.x + mx / area
+      let cy = d.y + my / area
+      if (cx - gx).abs() > align_mid_slack || (cy - gy).abs() > align_mid_slack {
+        out.push(
+          "optical: \{tree.drawn_name(g.id)} at (\{align_tenth(g.x)}, \{align_tenth(g.y)}) \{align_tenth(g.w)}×\{align_tenth(g.h)} holds a solid glyph whose ink centroid stands off its middle by (\{align_tenth(cx - gx)}, \{align_tenth(cy - gy)}) (`Glyph(..., optical=true)`)",
+        )
+      }
     }
   }
   out
