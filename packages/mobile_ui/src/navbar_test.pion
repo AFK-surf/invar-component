@@ -1099,3 +1099,153 @@ test "navbar snap: a root page held still within half a point short of its large
     }
   }
 }
+
+///| Group alphas currently bound in the tree.
+fn navbar_test_group_alphas() -> Array[Double] {
+  let out : Array[Double] = []
+  match ui::view_tree() {
+    Some(tree) => tree.group_alpha_bound_each(fn(_id, a) { out.push(a) })
+    None => ()
+  }
+  out
+}
+
+test "navbar: backdrop renders above the main eased canvas, below titles and buttons, and does not intercept trailing presses" {
+  for platform in [1, 2] {
+    for dark in [false, true] {
+      let android = platform == 2
+      let pressed = signals::ref_new(0)
+      let th = mobile_tokens::Theme::of(dark)
+      let t = navbar_test_phone(fn(p) {
+        let _ = NavBar(
+          p,
+          title=fn() { "Discover" },
+          mode=TitleMode::Large,
+          trailing=fn(end) {
+            let _ = IconButton(end, icon="more-horizontal", label="More", on_press=fn() { pressed.v = pressed.v + 1 })
+          },
+          backdrop=fn(bg) {
+            let _ = bg.box(fn(fill : view::View) -> Unit {
+              let _ = fill.width_share(view::Live::Is(1.0)).height(view::Live::Is(Some(120.0))).ground(view::Live::Is(th.accent)).points(view::Live::Is(false))
+            })
+          },
+        )
+      }, dark=dark, android=android)
+      let _ = t.frames(3, ms=16.0)
+      let drawn = t.drawn()
+      let mut main_edge_idx = -1
+      let mut backdrop_idx = -1
+      let mut large_title_idx = -1
+      let mut inline_title_idx = -1
+      let mut trailing_idx = -1
+      let (bx, by, bw, bh) = navbar_test_disc(t, "More", android)
+      for i, d in drawn {
+        if d.w == 393.0 && navbar_test_near(d.y, 24.0 - 40.0, tol=0.01) && d.h == 59.0 + 44.0 + 40.0 && d.ground == th.canvas {
+          main_edge_idx = i
+        }
+        if d.w == 393.0 && navbar_test_near(d.h, 120.0, tol=0.01) && d.ground == th.accent {
+          backdrop_idx = i
+        }
+        if d.words == "Discover" {
+          if d.words_look.size == mobile_tokens::TextStyle::Title1.size() {
+            large_title_idx = i
+          } else {
+            inline_title_idx = i
+          }
+        }
+        if i > backdrop_idx && backdrop_idx >= 0 && navbar_test_near(d.x, bx, tol=1.0) && navbar_test_near(d.y, by, tol=1.0) && navbar_test_near(d.w, bw, tol=1.0) && navbar_test_near(d.h, bh, tol=1.0) {
+          trailing_idx = i
+        }
+      }
+      debug_assert(main_edge_idx >= 0, "main eased canvas drawn")
+      debug_assert(backdrop_idx > main_edge_idx, "backdrop drawn above main eased canvas: \{main_edge_idx} -> \{backdrop_idx}")
+      debug_assert(large_title_idx > backdrop_idx, "large title drawn above backdrop: \{backdrop_idx} -> \{large_title_idx}")
+      debug_assert(inline_title_idx > backdrop_idx, "inline title drawn above backdrop: \{backdrop_idx} -> \{inline_title_idx}")
+      debug_assert(trailing_idx > backdrop_idx, "trailing button drawn above backdrop: \{backdrop_idx} -> \{trailing_idx}")
+      // (tapping the trailing button succeeds even though the backdrop spans y=0..120 over it)
+      t.tap(bx + bw / 2.0, by + bh / 2.0)
+      let _ = t.frames(12, ms=16.0)
+      debug_assert(pressed.v == 1, "trailing button pressed through backdrop: \{pressed.v}")
+      mobile_audit::assert_mobile_native(t, label="navbar backdrop", android=android)
+      mobile_audit::assert_idle_quiet(t, label="navbar backdrop")
+      t.dispose()
+    }
+  }
+}
+
+test "navbar: root page with backdrop keeps status-bar soft edge clear at rest and fades it in composited on scroll" {
+  for dark in [false, true] {
+    let s = signals::signal(0.0)
+    let th = mobile_tokens::Theme::of(dark)
+    let t = navbar_test_phone(fn(p) {
+      let _ = NavBar(
+        p,
+        title=fn() { "Issues" },
+        mode=TitleMode::Large,
+        scrolled=fn() { s.get() },
+        trailing=navbar_test_more,
+        backdrop=fn(bg) {
+          let _ = bg.box(fn(fill : view::View) -> Unit {
+            let _ = fill.width_share(view::Live::Is(1.0)).height(view::Live::Is(Some(120.0))).ground(view::Live::Is(th.accent)).points(view::Live::Is(false))
+          })
+        },
+      )
+    }, dark=dark)
+    let _ = t.frames(3, ms=16.0)
+    // (at rest and pulled past top: status-bar EasingEdge is clear so backdrop at y < safe_top is not cut)
+    for at in [0.0, -20.0] {
+      s.set(at)
+      let _ = t.frame(ms=16.0)
+      debug_assert(navbar_test_group_alphas().contains(0.0), "status-bar edge clear at \{at}")
+      let mut status_band_seen = false
+      for d in t.drawn() {
+        if d.w == 393.0 && navbar_test_near(d.h, 59.0 + 40.0, tol=0.5) && d.ground == th.canvas && mobile_audit::seen_alpha(d) > 0.01 {
+          status_band_seen = true
+        }
+      }
+      debug_assert(!status_band_seen, "no opaque status-bar canvas band over backdrop at \{at}")
+    }
+    // (scrolling partway through navbar_root_rest: composited mid-fade, zero layout)
+    let rest = navbar_root_rest()
+    s.set(rest * 0.5)
+    let _ = t.frame(ms=16.0)
+    let p_mid = t.frame_perf()
+    debug_assert(p_mid.laid == 0 && p_mid.tree_laid == 0, "mid-fade laid nothing out: \{p_mid.laid}/\{p_mid.tree_laid}")
+    let mut has_mid = false
+    for a in navbar_test_group_alphas() {
+      if a > 0.25 && a < 0.75 {
+        has_mid = true
+      }
+    }
+    debug_assert(has_mid, "status-bar edge mid-fade at \{rest * 0.5}")
+    // (scrolled to rest and past it: status-bar EasingEdge is fully opaque and masks the rising large title at safe_top, zero layout)
+    for at in [rest, 24.0, 60.0] {
+      s.set(at)
+      let _ = t.frame(ms=16.0)
+      let p = t.frame_perf()
+      debug_assert(p.laid == 0 && p.tree_laid == 0, "scrolled \{at} laid nothing out: \{p.laid}/\{p.tree_laid}")
+      let mut has_full = false
+      for a in navbar_test_group_alphas() {
+        if navbar_test_near(a, 1.0, tol=0.001) {
+          has_full = true
+        }
+      }
+      debug_assert(has_full, "status-bar edge full alpha at \{at}")
+      let mut eased = false
+      for f in t.drawn_fades() {
+        let (_, top, _, _, _, foot_cut, foot_soft) = f
+        if top <= 0.0 && foot_soft > 0.0 && navbar_test_near(foot_cut - foot_soft, 59.0, tol=0.34) {
+          eased = true
+        }
+      }
+      debug_assert(eased, "status-bar soft edge masks large title at safe_top when scrolled \{at}")
+    }
+    // (back to rest: clear again, zero layout, idle quiet)
+    s.set(0.0)
+    let _ = t.frames(15, ms=16.0)
+    debug_assert(navbar_test_group_alphas().contains(0.0), "status-bar edge clear again at rest")
+    mobile_audit::assert_mobile_native(t, label="navbar backdrop root")
+    mobile_audit::assert_idle_quiet(t, label="navbar backdrop root")
+    t.dispose()
+  }
+}
