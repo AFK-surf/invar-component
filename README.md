@@ -133,7 +133,7 @@ MOBILE_FILMS_OUT=films_out MOBILE_FILMS_ONLY=sheet MOBILE_FILMS_LOOKS=all ./mobi
 `MOBILE_FILMS_LOOKS` is `light` (default), `dark`, `light-android`, `dark-android`, comma separated, or `all`; each
 look is written as `<film>-<look>.mp4`. `MOBILE_FILMS_ONLY` takes one name (the list in
 `packages/mobile_films/src/main.pion`): `button`, `sheet`, `segmented`, `chips`, `tabbar`, `tabbar_glass` (the lens of liquid glass flying across three tabs), `press_button`,
-`press_icon`, `press_toggle`, `press_list`, `menu`, `dialog`, `toast`, `press2_tabbar`, `press2_search`,
+`press_icon`, `press_toggle`, `reorder_switch` (a sheet's switch taking a row out of a list to put in order and back), `press_list`, `menu`, `dialog`, `toast`, `press2_tabbar`, `press2_search`,
 `press2_composer`, `press2_loading`, `pages`, `mfocus_search`, `mfocus_textfield`, `mfocus_composer`, `nav`,
 `nav_swipe`, `nav_back`, `back_chain`, `mlist_reorder`, `mlist_slider`, `mlist_stepper`, `mlist_checkbox`, the
 example pages' gestures `mpage_edge`, `mpage_sheet`, `mpage_reorder`, `mpage_segmented`, `mpage_pull`, `mpage_hold`,
