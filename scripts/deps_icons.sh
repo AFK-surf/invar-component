@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Chooses the icon pack packages/mobile_icon_pack draws from (mobile_ui looks a glyph up there first).
 #
-#   bash scripts/deps_icons.sh                             # default: the open pack as committed (Invar's MIT icons and
-#                                                          # the library's own glyphs, solid twins included)
+#   bash scripts/deps_icons.sh                             # default: the committed Lucide pack (https://lucide.dev/, ISC)
+#   INVAR_MOBILE_ICONS=lucide bash scripts/deps_icons.sh   # same (alias: open)
 #   INVAR_MOBILE_ICONS=central bash scripts/deps_icons.sh  # AFK's own builds: Central Icons by Iconists, outlined and
 #                                                          # filled in pairs, for the names in scripts/icon_map.txt
 #
@@ -10,15 +10,15 @@
 # but the icons themselves must not be handed on, and this repository is public. So they are never committed: central
 # fetches the pinned npm packages into deps/ (gitignored), writes the generated pack over
 # packages/mobile_icon_pack/src/pack.pion and marks that file skip-worktree, so git status, git add and git commit -a
-# pass it by; scripts/check_hygiene.py fails any commit or index whose pack is not the open one. The default mode puts
-# the committed file back.
+# pass it by; scripts/check_hygiene.py fails any commit or index whose pack is not the committed Lucide one. The
+# default mode puts the committed file back.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PACK=packages/mobile_icon_pack/src/pack.pion
 VER=1.2.31
-mode=${INVAR_MOBILE_ICONS:-open}
+mode=${INVAR_MOBILE_ICONS:-lucide}
 case "$mode" in
-  open)
+  open|lucide)
     git update-index --no-skip-worktree "$PACK"
     git checkout -- "$PACK"
     ;;
@@ -39,7 +39,7 @@ case "$mode" in
     "${PIONC:-pionc}" fmt "$PACK" >/dev/null
     ;;
   *)
-    echo "deps_icons: INVAR_MOBILE_ICONS must be open or central, got $mode" >&2
+    echo "deps_icons: INVAR_MOBILE_ICONS must be lucide, open, or central, got $mode" >&2
     exit 1
     ;;
 esac
