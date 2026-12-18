@@ -29,6 +29,8 @@ fn menu_morph_test_tester(
   capsule~ : Bool = false,
   long_press~ : Bool = false,
   glass~ : Bool = false,
+  size~ : ButtonSize = ButtonSize::M,
+  tier~ : RoundTier = RoundTier::Regular,
 ) -> ui::Tester {
   ui::Tester::tree(fn(root : view::View) {
     lg_test_screen(root, true, Some(fn() { if glass { mobile_tokens::SurfaceMaterial::LiquidGlass } else { mobile_tokens::SurfaceMaterial::Solid } }), fn(p : view::View) {
@@ -41,9 +43,9 @@ fn menu_morph_test_tester(
           }
         }
         let v = if capsule {
-          Button(b, label=fn() { "Show Menu" }, icon="more-horizontal", kind=ButtonKind::Secondary, size=ButtonSize::M, on_press=show)
+          Button(b, label=fn() { "Show Menu" }, icon="more-horizontal", kind=ButtonKind::Secondary, size~, on_press=show)
         } else {
-          IconButton(b, icon="more-horizontal", label="More", on_press=show)
+          IconButton(b, icon="more-horizontal", label="More", tier~, on_press=show)
         }
         trigger.v = Some(v)
       })
@@ -593,5 +595,166 @@ test "menu morph: of glass its rows come into focus through a lens as they appea
     debug_assert(!is_open(host) && menu_morph_test_lens_most() == 0.0, "glass \{glass}: closed, no lens")
     mobile_audit::assert_idle_quiet(t, ms=2000.0, label="glass \{glass} lens closed")
     t.dispose()
+  }
+}
+
+///| The morphing card as drawn, either material: the node `id` where one is said, else the one as wide as a menu whose
+///| drawn shape is moved off its laid box (`ground_drawn`); its node, its drawn `(x, y, w, h)` and its opacity with its
+///| group's.
+fn menu_morph_test_morphing(t : ui::Tester, id : Option[view::NodeId]) -> Option[(view::Drawn, (Double, Double, Double, Double), Double)] {
+  let tree = match ui::view_tree() {
+    Some(tree) => tree
+    None => return None
+  }
+  for d in t.drawn() {
+    let g = tree.ground_drawn_of(d.id)
+    let hit = match id {
+      Some(i) => d.id == i
+      None => d.w >= mobile_tokens::menu_w - 1.0 && d.w <= mobile_tokens::menu_max_w + 1.0 && g.corners is Some(_)
+    }
+    if hit {
+      return Some((d, (d.x + g.dx, d.y + g.dy, d.w + g.dw, d.h + g.dh), d.alpha * menu_test_group(d.id)))
+    }
+  }
+  None
+}
+
+///| A menu opened out of `trigger` (its button called `label`) at 120Hz and closed again, frame by frame: the control's
+///| visual face and hit box, the card's first drawn opacity, and each closing frame's drawn `(x, y, w, h)`, its opacity
+///| and the card's laid `(w, h)`.
+fn menu_morph_test_round_trip(
+  t : ui::Tester,
+  host : MenuHost,
+  label : String,
+  tag : String,
+) -> ((Double, Double, Double, Double), (Double, Double, Double, Double), Double, Array[(Double, Double, Double, Double, Double, Double, Double)]) {
+  let p = 1000.0 / 120.0
+  t.set_frame_period(p)
+  let _ = t.frames(6, ms=p)
+  let hit = t.all(view::Role::Button, label~)[0].rect
+  t.click(view::Role::Button, label~)
+  let b = match host.from.v {
+    Some(b) => b
+    None => abort("\{tag}: no control told the menu")
+  }
+  let face = signals::untracked(fn() { pressable_face_rect(b) })
+  let mut first_alpha = -1.0
+  let mut card : Option[view::NodeId] = None
+  // (the frame the tap itself draws: the card's first)
+  match menu_morph_test_morphing(t, None) {
+    Some((d, _, a)) => {
+      card = Some(d.id)
+      first_alpha = a
+    }
+    None => ()
+  }
+  for _s = 0; _s < 60; _s = _s + 1 {
+    if t.frame_as_host() && card is None {
+      match menu_morph_test_morphing(t, None) {
+        Some((d, _, a)) => {
+          card = Some(d.id)
+          first_alpha = a
+        }
+        None => ()
+      }
+    }
+  }
+  debug_assert(is_open(host), "\{tag}: open")
+  t.back()
+  let closing : Array[(Double, Double, Double, Double, Double, Double, Double)] = []
+  for _s = 0; _s < 60; _s = _s + 1 {
+    if t.frame_as_host() {
+      match menu_morph_test_morphing(t, card) {
+        Some((d, (sx, sy, sw, sh), a)) => closing.push((sx, sy, sw, sh, a, d.w, d.h))
+        None => ()
+      }
+    }
+  }
+  debug_assert(!is_open(host), "\{tag}: closed")
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, label="\{tag} closed")
+  (face, hit, first_alpha, closing)
+}
+
+test "menu morph: a ButtonSize::S capsule and a Compact round button go back into their drawn face (36pt, 32pt), not their 44pt hit box, in either material" {
+  for glass in [false, true] {
+    for capsule in [true, false] {
+      let host = MenuHost::new()
+      let trigger : signals::Ref[Option[view::View]] = ui::ref_new(None)
+      let x = if capsule { 196.5 - 60.0 } else { 333.0 }
+      let t = menu_morph_test_tester(host, trigger, x~, capsule~, glass~, size=ButtonSize::S, tier=RoundTier::Compact)
+      let tag = "\{if capsule { "S capsule" } else { "Compact round" }} glass \{glass}"
+      let label = if capsule { "Show Menu" } else { "More" }
+      let (face, hit, _, closing) = menu_morph_test_round_trip(t, host, label, tag)
+      let want = if capsule { mobile_tokens::btn_s } else { mobile_tokens::round_compact_d }
+      debug_assert((face.3 - want).abs() < 0.5, "\{tag}: face \{face.3}pt high, \{want} wanted")
+      debug_assert(hit.3 > face.3 + 4.0, "\{tag}: hit box \{hit.3} larger than face \{face.3}")
+      debug_assert(closing.length() > 3, "\{tag}: frames closing")
+      // (its last frames settle onto the face: never as tall as the hit box, never under the face)
+      let (lx, ly, lw, lh, _, _, _) = closing[closing.length() - 1]
+      debug_assert((lh - face.3).abs() < 2.0 && (lw - face.2).abs() < 2.0, "\{tag}: last frame \{lw}×\{lh} on the face \{face.2}×\{face.3}")
+      debug_assert((ly - face.1).abs() < 2.0 && (lx - face.0).abs() < 2.0, "\{tag}: last frame at \{lx},\{ly} on the face \{face.0},\{face.1}")
+      for f in closing {
+        let (_, _, w, h, _, _, _) = f
+        debug_assert(w >= face.2 - 0.5 && h >= face.3 - 0.5, "\{tag}: never under its face: \{w}×\{h}")
+      }
+      t.dispose()
+    }
+  }
+}
+
+test "menu morph: of glass, the card fades in softly off a plain + and melts back without a thin bar or a last-frame snap: never narrower than the +, never a bar taller than 1.8× its width, no white drop on its first frame" {
+  for agent in [false, true] {
+    let host = MenuHost::new()
+    let t = ui::Tester::tree(fn(root : view::View) {
+      lg_test_screen(root, true, Some(fn() { mobile_tokens::SurfaceMaterial::LiquidGlass }), fn(p : view::View) {
+        if agent {
+          let _ = AgentComposer(p, field=ui::Field::new(), menu=host, add_items=fn() { menu_morph_test_items() }, on_send=fn() { () }, on_foot=true)
+        } else {
+          // (a picture attached: the composer about 136pt high, the + at its foot)
+          let _ = Composer(p, field=ui::Field::new(), attachments=fn() { [Attachment::new("a1", "Lake week", tint=0x8AB4F8FFL)] }, on_add=fn() { () }, on_send=fn(_) { () }, menu=host, add_items=fn() { menu_morph_test_items() })
+        }
+        let _ = ContextMenu(p, host~)
+      })
+    }, w=393.0, h=852.0, platform=1, dark=true)
+    let tag = "glass \{if agent { "AgentComposer" } else { "Composer with a picture" }}"
+    let (face, _, first_alpha, closing) = menu_morph_test_round_trip(t, host, "Add", tag)
+    debug_assert(first_alpha >= 0.0 && first_alpha < 0.5, "\{tag}: first frame soft, no white drop: \{first_alpha}")
+    debug_assert(closing.length() > 3, "\{tag}: frames closing")
+    for f in closing {
+      let (_, _, w, h, a, cw, ch) = f
+      debug_assert(w >= face.2 - 0.5, "\{tag}: never narrower than the +: \{w} against \{face.2}")
+      if a > 0.02 {
+        debug_assert(h <= 1.8 * w || w > 0.5 * cw, "\{tag}: no thin bar: \{w}×\{h}")
+      }
+      // (both axes within 0.15 of their way: p <= 0.15, softly gone)
+      if w - face.2 <= 0.15 * (cw - face.2) && h - face.3 <= 0.15 * (ch - face.3) {
+        debug_assert(a < 0.4, "\{tag}: soft by its tail: \{a} at \{w}×\{h}")
+      }
+    }
+    t.dispose()
+  }
+}
+
+test "menu morph: of glass, its veil and its blur never fall as it turns from its control into its panel (no clear-cloudy-clear flash at either end), and it rests as the panel's glass" {
+  for dark in [false, true] {
+    for side in [32.0, 44.0, 120.0, 220.0] {
+      let mut last_a = -1.0
+      let mut last_blur = -1.0
+      for i = 0; i <= 200; i = i + 1 {
+        let s = i.to_double() / 200.0
+        let (veil, blur, rim, _, _, _) = mobile_tokens::liquid_morph_glass(s, dark, side)
+        let a = (veil & 0xFFL).to_double()
+        debug_assert(a >= last_a - 1.0e-9, "dark \{dark} side \{side}: veil never falls at \{s}: \{last_a} then \{a}")
+        debug_assert(blur >= last_blur - 1.0e-9, "dark \{dark} side \{side}: blur never falls at \{s}: \{last_blur} then \{blur}")
+        if i == 0 {
+          debug_assert(a == 0.0 && blur <= mobile_tokens::liquid_morph_clear_blur && rim == 0.0, "dark \{dark}: no veil, blur or rim at its control")
+        }
+        last_a = a
+        last_blur = blur
+      }
+      let (veil, blur, _, _, _, _) = mobile_tokens::liquid_morph_glass(1.0, dark, side)
+      let most = if mobile_tokens::liquid_blur(side) < mobile_tokens::liquid_overlay_blur { mobile_tokens::liquid_overlay_blur } else { mobile_tokens::liquid_blur(side) }
+      debug_assert(veil == mobile_tokens::liquid_veil_words(dark) && blur == most, "dark \{dark}: rests as the panel's glass")
+    }
   }
 }
