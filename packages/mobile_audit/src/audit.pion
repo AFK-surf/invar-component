@@ -98,9 +98,12 @@ pub fn mobile_native_faults(t : ui::Tester, allow_glass~ : Bool = false, android
   for f in t.scroll_faults() {
     out.push("scroll: " + f)
   }
-  // (6) an icon, mark or switch beside a block of several lines sits on the middle of its first line
+  // (6) an icon, mark or switch beside a block of several lines sits on the middle of its first line, except marks
+  // explicitly marked as centred on both lines of a two-line row (`two_line_centered_mark_ctx`)
   for f in t.first_line_faults() {
-    out.push("first line: " + f)
+    if !audit_is_centered_two_line_mark(drawn, f) {
+      out.push("first line: " + f)
+    }
   }
   // (7) blocks on a page's lines, never an inset added twice; a control's content on its middle; no rounded ground cut
   // by what clips it; lines between rows within their ground (align.pion)
@@ -113,6 +116,117 @@ pub fn mobile_native_faults(t : ui::Tester, allow_glass~ : Bool = false, android
     out.push("shadow: " + f)
   }
   out
+}
+
+///| Parse a signed decimal number from `s` starting at `pos`, returning `(value, next_pos)` or `None`.
+fn audit_parse_num(s : String, pos : Int) -> Option[(Double, Int)] {
+  let n = s.length()
+  let mut i = pos
+  let mut sign = 1.0
+  if i < n && s[i] == 45 {
+    sign = -1.0
+    i = i + 1
+  }
+  let start = i
+  let mut num = 0.0
+  while i < n && s[i] >= 48 && s[i] <= 57 {
+    num = num * 10.0 + (s[i] - 48).to_double()
+    i = i + 1
+  }
+  if i < n && s[i] == 46 {
+    i = i + 1
+    let mut frac = 0.1
+    while i < n && s[i] >= 48 && s[i] <= 57 {
+      num = num + (s[i] - 48).to_double() * frac
+      frac = frac * 0.1
+      i = i + 1
+    }
+  }
+  if i == start {
+    None
+  } else {
+    Some((sign * num, i))
+  }
+}
+
+///| Whether `s` matches `pat` at code-unit offset `pos`.
+fn audit_has_at(s : String, pos : Int, pat : String) -> Bool {
+  let plen = pat.length()
+  if pos < 0 || pos + plen > s.length() {
+    return false
+  }
+  for k = 0; k < plen; k = k + 1 {
+    if s[pos + k] != pat[k] {
+      return false
+    }
+  }
+  true
+}
+
+///| Extract `(x, y, w, h)` tuples from `"(at X,Y W×H, "` occurrences in a `first_line_faults` message.
+fn audit_parse_at_rects(s : String) -> Array[(Double, Double, Double, Double)] {
+  let out : Array[(Double, Double, Double, Double)] = []
+  let n = s.length()
+  let times = "×"
+  let tlen = times.length()
+  let mut i = 0
+  while i + 4 < n {
+    if audit_has_at(s, i, "(at ") {
+      match audit_parse_num(s, i + 4) {
+        Some((x, p1)) if p1 < n && s[p1] == 44 =>
+        match audit_parse_num(s, p1 + 1) {
+          Some((y, p2)) if p2 < n && s[p2] == 32 =>
+          match audit_parse_num(s, p2 + 1) {
+            Some((w, p3)) if audit_has_at(s, p3, times) =>
+            match audit_parse_num(s, p3 + tlen) {
+              Some((h, p4)) => {
+                out.push((x, y, w, h))
+                i = p4
+                continue
+              }
+              None => ()
+            }
+            _ => ()
+          }
+          _ => ()
+        }
+        _ => ()
+      }
+    }
+    i = i + 1
+  }
+  out
+}
+
+///| Whether a `first_line_faults` entry is an intentionally centred mark on a two-line row (`two_line_centered_mark_ctx`),
+///| verified to sit on the vertical middle of its two-line text block.
+fn audit_is_centered_two_line_mark(drawn : Array[view::Drawn], fault : String) -> Bool {
+  if !fault.contains(" of the 2 lines beside it ") {
+    return false
+  }
+  let rects = audit_parse_at_rects(fault)
+  if rects.length() < 2 {
+    return false
+  }
+  let (mx, my, mw, mh) = rects[0]
+  let (_, by, _, bh) = rects[1]
+  let block_mid = by + bh / 2.0
+  guard ui::view_tree() is Some(tree) else { return false }
+  for d in drawn {
+    if (d.x.round() - mx).abs() <= 1.0 &&
+    (d.y.round() - my).abs() <= 1.0 &&
+    (d.w.round() - mw).abs() <= 1.0 &&
+    (d.h.round() - mh).abs() <= 1.0 {
+      match tree.view_of(d.id) {
+        Some(v) if mobile_tokens::two_line_centered_mark_ctx.untracked(v) =>
+        if (d.y + d.h / 2.0 - block_mid).abs() <= 1.5 {
+          return true
+        }
+        _ => ()
+      }
+    }
+  }
+  false
 }
 
 ///| How far past its box a shadow is seen, in its blur's sigmas: past one it is under a sixth of its strength, and a
