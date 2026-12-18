@@ -65,6 +65,8 @@ pub struct MenuHost {
   open : signals::Signal[Bool]
   items : signals::Ref[Array[MenuItem]]
   from : signals::Ref[Option[view::View]]
+  // (what the card stands by at rest, when not `from` itself: the box `from` sits in, its near edges the card's)
+  align_to : signals::Ref[Option[view::View]]
   // (how far what it grew out of is lifted toward it by its hold: the card stands its gap off the lifted edge)
   lifted : signals::Ref[Double]
   closing : signals::Ref[Option[() -> Unit]]
@@ -81,6 +83,7 @@ pub fn MenuHost::new() -> MenuHost {
     open: signals::signal(false),
     items: ui::ref_new([]),
     from: ui::ref_new(None),
+    align_to: ui::ref_new(None),
     lifted: ui::ref_new(0.0),
     closing: ui::ref_new(None),
     opened: signals::signal(0),
@@ -89,11 +92,15 @@ pub fn MenuHost::new() -> MenuHost {
   }
 }
 
-///| Open `items` growing out of `from`. `long_press`: the menu's tick, as one opened by holding. Opened while one is
-///| closing on the same anchor, it continues from where that one is drawn; switched to a different anchor, it opens
-///| freshly out of the new anchor and cancels the old close deadline.
-pub fn MenuHost::show(self : MenuHost, from : view::View, items : Array[MenuItem], long_press~ : Bool = false) -> Unit {
+///| Open `items` growing out of `from`. `long_press`: the menu's tick, as one opened by holding. `align_to`: the box
+///| the card stands by at rest instead of `from` (a field's card or capsule `from` sits in, its corner the card's):
+///| over it, its near edges on that box's (`menu.left == box.left`, `menu.bottom == box.bottom` opening up), while it
+///| still turns out of `from` and back into it, and lines up by the third of the room `from` stands in. Opened while
+///| one is closing on the same anchor, it continues from where that one is drawn; switched to a different anchor, it
+///| opens freshly out of the new anchor and cancels the old close deadline.
+pub fn MenuHost::show(self : MenuHost, from : view::View, items : Array[MenuItem], long_press~ : Bool = false, align_to? : view::View) -> Unit {
   self.keep.shown_from(self.from.v, from, fn() { self.close_now_from(from) })
+  self.align_to.v = align_to
   // (opened by a finger's hold, `from` lifts toward the card as it grows (`pressable_hold`): the card is laid out
   // once, its gap off the lifted edge; asked by the secondary button or the menu key, nothing is held nor lifted)
   self.lifted.v = if long_press && signals::untracked(fn() { from.press_shown() }) { pressable_lift_reach(from) } else { 0.0 }
@@ -126,7 +133,7 @@ pub fn MenuHost::close(self : MenuHost) -> Unit {
 ///| Opened since out of something else, it is that one's and is left alone. In this package only: `close` stays what
 ///| callers hand on.
 fn MenuHost::close_now_from(self : MenuHost, from : view::View) -> Unit {
-  self.keep.lose(signals::untracked(fn() { self.open.get() }), self.from.v, from, fn() { self.close() })
+  self.keep.lose(signals::untracked(fn() { self.open.get() }), self.from.v, from, fn() { self.close() }, at=self.align_to.v.unwrap_or(from))
 }
 
 ///| `from` (a control the menu may grow out of) closes the menu as it starts leaving, if the menu then grows out of it
@@ -181,12 +188,13 @@ fn menu_along(room_x : Double, room_w : Double, from : Option[view::View]) -> vi
 
 ///| How far a menu stands off what opened it (`beside_by`'s `offset`): out of a control, as iOS's (`MenuMorph`'s way
 ///| or not, Reduce Motion too), over it, its near edge on the control's (`menu.top == control.top` opening down,
-///| `menu.bottom == control.bottom` opening up: the control's height back); out of what is no control or opened by a
-///| hold (`long_press`: what was held, lifted toward it by `lifted`, stays seen), `menu_gap` off it.
-fn menu_offset(m : view::View, from : Option[view::View], long_press : Bool, lifted : Double) -> Double {
+///| `menu.bottom == control.bottom` opening up: the control's height back), or on the box it stands by (`at`, the
+///| `align_to` of `MenuHost::show`: that box's height back); out of what is no control or opened by a hold
+///| (`long_press`: what was held, lifted toward it by `lifted`, stays seen), `menu_gap` off it.
+fn menu_offset(m : view::View, from : Option[view::View], long_press : Bool, lifted : Double, at~ : Option[view::View] = None) -> Double {
   match from {
     Some(f) if !long_press && (menu_trigger_yields(f) || signals::untracked(fn() { liquid_drawn(m) })) => {
-      let (_, _, _, h) = signals::untracked(fn() { f.placed_window_now() })
+      let (_, _, _, h) = signals::untracked(fn() { at.unwrap_or(f).placed_window_now() })
       if h > 0.0 { -h } else { 0.0 }
     }
     _ => mobile_tokens::menu_gap + lifted
@@ -286,7 +294,12 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int, layer : view::View) -> U
   // (closing from the moment it starts: what is under it takes the system's Back and every press from then)
   let closing = signals::signal(false)
   let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
-  let (anchor, freeze_anchor) = popover_stand_in(m, host.from.v)
+  // (it stands by the box it is aligned to where one is said, else by what opened it)
+  let stands_by = match host.align_to.v {
+    Some(a) => Some(a)
+    None => host.from.v
+  }
+  let (anchor, freeze_anchor) = popover_stand_in(m, stands_by)
   // (closed once grown, settling or not: shrinks back toward the anchor on `m_menu` at once as the whole group fades
   // over `m_menu_fade_out`, no wait, no empty shell; closed early in its growth (`menu_mid_open`) or its anchor gone:
   // `k` eased to rest from where it is drawn and as fast, never turned back, as it fades; motion reduced: in place,
@@ -346,7 +359,7 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int, layer : view::View) -> U
       view::Live::By(fn() { anchor.get() }),
       side=view::Side::Bottom,
       along~,
-      offset=menu_offset(m, host.from.v, host.long_press.v, host.lifted.v),
+      offset=menu_offset(m, host.from.v, host.long_press.v, host.lifted.v, at=host.align_to.v),
       padding=mobile_tokens::menu_gap,
     )
     let _ = card
