@@ -33,6 +33,15 @@ def private_reference(line):
 
 
 ICON_PACK = "packages/mobile_icon_pack/src/pack.pion"
+# (the name the pack's one `pack_name()` declaration returns, read with comments taken out so a comment naming a pack
+# or holding a declaration never counts)
+PACK_NAME = re.compile(rb'^pub\s+fn\s+pack_name\s*\(\s*\)\s*->\s*String\s*\{\s*"([^"]+)"\s*\}', re.M)
+COMMENT = re.compile(rb'/\*.*?\*/|//[^\n]*', re.S)
+
+
+def pack_name(source):
+    matches = PACK_NAME.findall(COMMENT.sub(b"", source))
+    return matches[0] if len(matches) == 1 else None
 
 
 def git(*args):
@@ -65,11 +74,17 @@ def main():
             if private_reference(message) or trailer.search(message):
                 print(f"{sha}: private reference or disallowed trailer")
                 failed = True
-    # (the icon pack as staged and in every commit looked over is the open-source Lucide one: Central Icons are
-    # licensed, never handed on)
+    # (Central Icons are licensed, never handed on: no commit looked over ever holds them. The icon pack as staged, at
+    # HEAD and in every commit a change brings (`--commits BASE`) is the open-source Lucide one; a full-history scan
+    # also lets the commits before HEAD hold the empty open-source stub (`"open"`) the Lucide pack replaced)
+    current = set(commits if args.commits else commits[:1])
     for where in [""] + commits:
         blob = subprocess.run(["git", "show", f"{where}:{ICON_PACK}"], capture_output=True)
-        if blob.returncode == 0 and (b'"lucide"' not in blob.stdout or b'"central"' in blob.stdout or b"Iconists" in blob.stdout):
+        if blob.returncode != 0:
+            continue
+        name = pack_name(blob.stdout)
+        allowed = (b"lucide",) if where == "" or where in current else (b"lucide", b"open")
+        if name not in allowed or b"iconists" in blob.stdout.lower():
             print(f"{ICON_PACK} ({where or 'index'}): not the committed Lucide icon pack; INVAR_MOBILE_ICONS=lucide bash scripts/deps_icons.sh")
             failed = True
     if not failed:

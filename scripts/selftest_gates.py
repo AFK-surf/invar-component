@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Red/green counterexample selftest for `check_layers.py`, `check_arch.py`, `check_showcase.py`, strict Playground
-gating and the arguments of `gates.sh`.
+gating, the arguments of `gates.sh` and the icon pack gate of `check_hygiene.py`.
 
 Runs exclusively in isolated temporary directories so the repository working tree is never modified.
 usage: python3 scripts/selftest_gates.py
@@ -753,6 +753,88 @@ def test_smooth_arcs_and_press_gate():
         assert rc == 0, f"expected arc_line / curve_tol / rect corners / press_shown / reacts / comment / test / a_curve GREEN:\n{out}"
 
 
+def test_hygiene_icon_pack_gate():
+    hygiene = os.path.join(SCRIPT_DIR, "check_hygiene.py")
+    pack = "packages/mobile_icon_pack/src/pack.pion"
+
+    def pack_src(name, extra=""):
+        return f"{extra}pub fn pack_name() -> String {{\n  \"{name}\"\n}}\n"
+
+    # (the open-source stub the Lucide pack replaced names the generated pack in its doc comment)
+    open_stub = pack_src("open", '///| Which pack this is: `"open"` here, `"central"` in the generated one.\n')
+    lucide = pack_src("lucide")
+    central = pack_src("central", "// Central Icons by Iconists\n")
+    fake_lucide = pack_src("lucide", "// Central Icons by Iconists\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "HYGIENE_"))}
+
+    def git(root, *args):
+        return subprocess.run(["git", *args], cwd=root, env=env, check=True, capture_output=True, text=True).stdout.strip()
+
+    def repo(root, *versions):
+        git(root, "init", "-q")
+        git(root, "config", "user.name", "Lin")
+        git(root, "config", "user.email", "lin@example.com")
+        git(root, "config", "commit.gpgsign", "false")
+        shas = []
+        for i, src in enumerate(versions):
+            write_tree(root, {pack: src})
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", f"icons {i}")
+            shas.append(git(root, "rev-parse", "HEAD"))
+        return shas
+
+    def hygiene_rc(root, *args):
+        r = subprocess.run([sys.executable, hygiene, *args], cwd=root, env=env, capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    def expect(root, want, *args):
+        rc, out = hygiene_rc(root, *args)
+        assert rc == want, f"check_hygiene.py {' '.join(args)}: expected rc={want}, got {rc}:\n{out}"
+
+    with tempfile.TemporaryDirectory() as td:
+        # (a full-history scan lets an earlier commit hold the open stub, its doc comment naming "central")
+        repo(Path(td), open_stub, lucide)
+        expect(Path(td), 0)
+    for history in (central, fake_lucide):
+        with tempfile.TemporaryDirectory() as td:
+            # (and never Central Icons, nor anything by Iconists, anywhere in history)
+            repo(Path(td), history, lucide)
+            expect(Path(td), 1)
+    with tempfile.TemporaryDirectory() as td:
+        # (HEAD going back to the stub is caught with and without --commits)
+        repo(Path(td), lucide, open_stub)
+        expect(Path(td), 1)
+        expect(Path(td), 1, "--commits", "HEAD~1")
+    with tempfile.TemporaryDirectory() as td:
+        # (every commit a change brings is held to Lucide, not only its last)
+        first, _, _ = repo(Path(td), lucide, open_stub, lucide)
+        expect(Path(td), 1, "--commits", first)
+        expect(Path(td), 0)
+    for staged in (open_stub, central):
+        with tempfile.TemporaryDirectory() as td:
+            # (the index is held to Lucide)
+            repo(Path(td), lucide)
+            write_tree(Path(td), {pack: staged})
+            git(Path(td), "add", pack)
+            expect(Path(td), 1)
+    with tempfile.TemporaryDirectory() as td:
+        # (a pack claiming to be Lucide but carrying Iconists' marks is caught at HEAD and in a change)
+        repo(Path(td), lucide, fake_lucide)
+        expect(Path(td), 1)
+        expect(Path(td), 1, "--commits", "HEAD~1")
+    for disguised in (
+        "// pub fn pack_name() -> String { \"lucide\" }\n" + pack_src("central"),
+        "/*\npub fn pack_name() -> String {\n  \"lucide\"\n}\n*/\n" + pack_src("central"),
+        pack_src("lucide", "// round icons from iconists.co\n"),
+        pack_src("lucide") + pack_src("central"),
+    ):
+        with tempfile.TemporaryDirectory() as td:
+            # (a Lucide declaration in a comment, a second declaration or a lower-case iconists mark is caught)
+            repo(Path(td), lucide, disguised)
+            expect(Path(td), 1)
+            expect(Path(td), 1, "--commits", "HEAD~1")
+
+
 def main():
     tests = [
         ("clean baseline (layers + arch)", test_clean_baseline),
@@ -770,6 +852,7 @@ def main():
         ("showcase: unreached/self-call/test/comment RED, showcase or component call GREEN, rule = one pass", test_showcase_gate),
         ("gates.sh --native-only runs the native checks and tests alone; unknown or misplaced arguments exit 2", test_gates_arguments),
         ("curves and presses: polyline arc / default or literal tol / Pen / fixed-step loop / optical ink / visual pressed / hover alone / held-gated press RED; arc_line / curve_tol / rect / press_shown / reacts / a_curve GREEN", test_smooth_arcs_and_press_gate),
+        ("icon pack: open stub before HEAD GREEN; central / Iconists anywhere, open at HEAD, in a change or staged RED", test_hygiene_icon_pack_gate),
     ]
     print("selftest_gates: running counterexample suite")
     for name, fn in tests:
