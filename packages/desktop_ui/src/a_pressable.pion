@@ -1,0 +1,864 @@
+///| What a pointer (or a finger) presses: the one place a control gets its hover and press feedback, its focus ring,
+///| its pointer's shape, its target, its name and its haptic. On a desktop the pointer over a control shows a quieter
+///| wash than a press (`hover_share` of it, on `m_hover_in` / `m_hover_out`), the keyboard's focus a concentric ring
+///| (`focus_w`, `focus_gap` out, the theme's `focus`), and the pointer stays an arrow over a control (a hand only over a
+///| link, `pressable_cursor`). A control faded nearly out (`shown` under `press_seen_least`) takes no press and no
+///| focus, so nothing is pressed through where it is no longer seen.
+///| Feedback starts the moment the button or finger comes down (never as it lifts: a sink or swell on `m_sink_in`, a
+///| wash on `m_press_in`) and springs back from wherever it is drawn (a sink or swell on `m_sink_out`, a touch past its
+///| rest and back; a wash on `m_press`, never past it); the target is never under `hit` (`24pt`); a press that turns
+///| into a scroll (moving past Invar's touch slop, `desktop_tokens::press_slop`) is called off and does nothing; a
+///| pointer slid off the target lets the feedback go back (and does nothing as it lifts there), slid back on it shows
+///| it again; a disabled one takes no press and plays no haptic. Motion reduced, sink and wash are there at
+///| once. A sink is a scale and a wash a colour: neither lays anything out.
+
+import "desktop_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "ui_context"
+import "view"
+
+///| How a press shows: `Sink`, the target drawn pressed in about its middle, or swelled where it is a small round
+///| face (`desktop_tokens::press_scale_for`, no spatial scale under Reduce Motion); `RowWash`, a clear row washed with the
+///| theme's `press` under the finger; `Wash(kind)`, `press` laid over the surface `kind`'s fill; `Ink`, an ink ground
+///| (`Theme::ink`) turned a little towards the canvas (a darkening wash does not show on it); `None`, nothing (its look
+///| its own).
+#derive(Eq)
+pub enum PressFeel {
+  Sink
+  RowWash
+  Wash(SurfaceKind)
+  Ink
+  None
+}
+
+///| What a press plays as it is done: one of the six strengths, lightest first, each the system's own where it has one
+///| (a trackpad's tick; `desktop_tokens::haptic_*`). A bare target plays nothing; what it stands for says
+///| how strong it is.
+#derive(Eq)
+pub enum Haptic {
+  None
+  /// A choice made or a step passed: a tab, a segment, a chip (selection tick).
+  Select
+  /// An everyday press: a quiet button, a round icon button, a key (light impact).
+  Tap
+  /// A commit locked in: a screen's main button, send, a sheet's ✓ (rigid impact).
+  Rigid
+  /// A heavy act: a destructive button, a row lifted to be moved (medium impact).
+  Impact
+  /// Something done (success).
+  Confirm
+  /// Something refused (error).
+  Reject
+}
+
+///| `haptic` played.
+fn pressable_play(haptic : Haptic) -> Unit {
+  match haptic {
+    Haptic::None => ()
+    Select => desktop_tokens::haptic_select()
+    Tap => desktop_tokens::haptic_tap()
+    Rigid => desktop_tokens::haptic_menu()
+    Impact => desktop_tokens::haptic_impact()
+    Confirm => desktop_tokens::haptic_confirm()
+    Reject => desktop_tokens::haptic_reject()
+  }
+}
+
+///| `v` made a target called `label` (with `value` said beside it) in `role` (a `Button`, `Link` or `Tab`), at least
+///| `hit` across and down (`0`: the least a finger presses, `44pt` / `48dp`; never less than that), its press shown as
+///| `feel` says. Pressed, `haptic` plays and `on_press` runs; while `disabled` it takes no press, no focus and plays
+///| nothing (how it is drawn then is its caller's: `desktop_tokens::press_off_alpha`). A blank `label` is a target with
+///| no name: the Tester's gate says it `UNNAMED_PRESS`. `capsule`: a target as tall as that least reach, its ends round
+///| (half of it), so a press in a corner of its box is off it (a toast's trailing word).
+pub fn pressable(
+  v : view::View,
+  label~ : () -> String,
+  on_press~ : () -> Unit,
+  feel~ : PressFeel = PressFeel::Sink,
+  hit~ : Double = 0.0,
+  haptic~ : Haptic = Haptic::None,
+  disabled~ : () -> Bool = fn() { false },
+  role~ : view::Role = view::Role::Button,
+  value? : () -> String,
+  selected? : () -> Bool,
+  capsule~ : Bool = false,
+  shown? : () -> Double,
+) -> view::View {
+  let reach = desktop_tokens::press_hit(desktop_tokens::platform_now(v), hit)
+  // (a control faded nearly out takes no press: nothing is pressed through where it is no longer seen)
+  let seen = match shown {
+    Some(f) => fn() { f() >= desktop_tokens::press_seen_least }
+    Option::None => fn() { true }
+  }
+  let able = fn() { !disabled() && seen() }
+  let link = match role {
+    view::Role::Link => true
+    _ => false
+  }
+  if capsule {
+    let _ = v.radius(view::Live::By(fn() { desktop_tokens::theme(v).capsule(reach) }))
+  }
+  let _ = v
+  .min_width(view::Live::Is(Some(reach)))
+  .min_height(view::Live::Is(Some(reach)))
+  .presses(view::Live::By(able))
+  .focusable(view::Live::By(able))
+  .cursor(view::Live::By(fn() { Some(pressable_cursor(link, able())) }))
+  .focus_ring(view::Live::By(fn() { Some((desktop_tokens::focus_w, desktop_tokens::focus_gap, desktop_tokens::theme(v).focus)) }))
+  .says(view::Live::By(fn() {
+    let words = match value {
+      Some(f) => f()
+      Option::None => ""
+    }
+    Some(pressable_said(role, label(), words, match selected { Some(f) => Some(f()); Option::None => Option::None }))
+  }))
+  .on_press(fn() {
+    // (a press on its way as it was disabled, the tree not yet told: none)
+    if able() {
+      pressable_play(haptic)
+      on_press()
+    }
+  })
+  pressable_follow_able(v, able)
+  match feel {
+    Sink => pressable_sink(v)
+    None => ()
+    _ => pressable_wash(v, by=v, feel=feel)
+  }
+  v
+}
+
+///| The pointer's shape over a control: an arrow, as a desktop's own controls keep it (a hand only over a link, where
+///| the web's idiom is the system's too); an arrow over one that takes no press (disabled, or faded under
+///| `press_seen_least`), never a forbidden sign: the control's own look says it is off.
+pub fn pressable_cursor(link : Bool, able : Bool) -> view::Cursor {
+  if link && able {
+    view::Cursor::Hand
+  } else {
+    view::Cursor::Arrow
+  }
+}
+
+///| Maps a `Pressable`'s inner scaled visual box back to its outer unscaled hit target, so `pressable_wash`,
+///| `pressable_held`, `pressable_extend` and `pressable_presented_rect` work identically on either node.
+let pressable_host_ctx : ui_context::Context[Option[(view::NodeId, view::View)]] = ui_context::Context::new(fn() {
+  None
+})
+
+///| The hit target node backing `v` (`v` itself unless `v` is the inner visual box of `Pressable`).
+fn pressable_target(v : view::View) -> view::View {
+  match pressable_host_ctx.untracked(v) {
+    Some((id, host)) if id == v.id() => host
+    _ => v
+  }
+}
+
+///| Whether the finger held on a target is still over it (`pressable_follow`), plus its live `able` predicate, kept on
+///| the target with its id, so a target inside another never reads the outer one's.
+let pressable_over_ctx : ui_context::Context[Option[(view::NodeId, signals::Signal[Bool], () -> Bool)]] = ui_context::Context::new(fn() {
+  None
+})
+
+///| Tracks active sink ownership in an ancestor subtree `(face_id, target_id, active_descendants)` so nested pressables
+///| or duplicate sink bindings never double-shrink a parent and child at the same time.
+let pressable_sink_ctx : ui_context::Context[Option[(view::NodeId, view::NodeId, signals::Signal[Int])]] = ui_context::Context::new(fn() {
+  None
+})
+
+///| Tracks the active press sink state `(target_id, face, way, scale)` on a target so chained transitions can read the
+///| actual presented rectangle (`pressable_presented_rect`) at the moment `on_press` runs.
+let pressable_presented_ctx : ui_context::Context[Option[(view::NodeId, view::View, motion::NodeWay, Double)]] = ui_context::Context::new(fn() {
+  None
+})
+
+///| A target's hand-over to what it opens (`MenuMorph`): on the target with its id, what holds, while the target is
+///| turning into its menu or back, the owner (the menu's node, one each opening) and how opaque the target is drawn
+///| then (`0 … 1`, read as it is drawn), and a count told each time that changes. None at rest: the target drawn whole.
+let pressable_yield_ctx : ui_context::Context[Option[(view::NodeId, PressableYield)]] = ui_context::Context::new(fn() {
+  None
+})
+
+///| What a target holds of its hand-over: a count told each time it changes, and the owner and the opacity while it is
+///| handed over.
+struct PressableYield {
+  told : signals::Signal[Int]
+  held : signals::Ref[Option[(view::NodeId, (view::View) -> Double)]]
+}
+
+///| How opaque `v` (a `Button`, an `IconButton`, a `Pressable`, or what `pressable` makes) is drawn as it hands over to
+///| the menu it turned into (`menu_trigger_yield_bind`): `1` at rest. Followed: read it in a `view::Live::By`.
+pub fn menu_trigger_alpha(v : view::View) -> Double {
+  let target = pressable_target(v)
+  match pressable_yield_ctx.untracked(target) {
+    Some((id, y)) if id == target.id() => {
+      let _ = y.told.get()
+      match y.held.v {
+        Some((_, f)) => f(v)
+        None => 1.0
+      }
+    }
+    _ => 1.0
+  }
+}
+
+///| Whether `v` is a control that can hand itself over to what it opens (a target `pressable_follow_able` follows: a
+///| `Button`, an `IconButton`, a `Pressable`, what `pressable` makes).
+pub fn menu_trigger_yields(v : view::View) -> Bool {
+  let target = pressable_target(v)
+  match pressable_yield_ctx.untracked(target) {
+    Some((id, _)) => id == target.id()
+    None => false
+  }
+}
+
+///| Hand `v` (a target `pressable_follow_able` follows) over to what it turns into: `alpha` how opaque it is drawn
+///| meanwhile, said by `owner` (the menu's node of this opening); `None` gives it back, only if `owner` still holds it
+///| (a newer opening's hand-over never undone by an older one let go). Nothing on what is no target.
+pub fn menu_trigger_yield_bind(v : view::View, owner : view::NodeId, alpha : Option[(view::View) -> Double]) -> Unit {
+  let target = pressable_target(v)
+  match pressable_yield_ctx.untracked(target) {
+    Some((id, y)) if id == target.id() =>
+    match alpha {
+      Some(f) => {
+        y.held.v = Some((owner, f))
+        y.told.set(y.told.untracked() + 1)
+      }
+      None =>
+      match y.held.v {
+        Some((o, _)) if o == owner => {
+          y.held.v = None
+          y.told.set(y.told.untracked() + 1)
+        }
+        _ => ()
+      }
+    }
+    _ => ()
+  }
+}
+
+///| `v` told, as the finger held on it moves, whether it is still over it: the tree's own test of where a press let go
+///| lands (`View::finger_target`), so what is shown is what lifting there does. Asked of `v` at each move
+///| (`View::claims`, the innermost asked first) and never taking the finger over: what scrolls round it still takes it
+///| past the slop. Once per target; `able` lets a control that becomes disabled mid-press release immediately.
+fn pressable_follow_able(v : view::View, able : () -> Bool) -> Unit {
+  let target = pressable_target(v)
+  match pressable_over_ctx.untracked(target) {
+    Some((id, over, _)) if id == target.id() => {
+      pressable_over_ctx.provide_is(target, Some((target.id(), over, able)))
+      return
+    }
+    _ => ()
+  }
+  let over = signals::signal(true)
+  pressable_over_ctx.provide_is(target, Some((target.id(), over, able)))
+  pressable_yield_ctx.provide_is(target, Some((target.id(), PressableYield::{ told: signals::signal(0), held: ui::ref_new(None) })))
+  let _ = target.claims(fn(dx : Double, dy : Double) -> Bool {
+    let (x0, y0) = target.window_down_point()
+    let now = target.finger_target(x0 + dx, y0 + dy)
+    if now != over.untracked() {
+      over.set(now)
+    }
+    false
+  })
+  target.reacts(fn() { target.pressed() }, fn(down : Bool) -> Unit {
+    if !down && !over.untracked() {
+      over.set(true)
+    }
+  }, at_start=false)
+}
+
+///|
+fn pressable_follow(v : view::View) -> Unit {
+  let target = pressable_target(v)
+  match pressable_over_ctx.untracked(target) {
+    Some((id, _, _)) if id == target.id() => return
+    _ => pressable_follow_able(target, fn() { true })
+  }
+}
+
+///| Whether `by` is shown pressed now (followed): its press shown (`press_shown`: at once, but a moment late in what
+///| scrolls, so a scroll flashes nothing) while the finger is still over it and the target remains enabled.
+pub fn pressable_held(by : view::View) -> Bool {
+  let target = pressable_target(by)
+  let (over, able) = match pressable_over_ctx.get(target) {
+    Some((id, s, a)) if id == target.id() => (s.get(), a())
+    _ => (true, true)
+  }
+  target.press_shown() && over && able
+}
+
+///| Whether the pointer is over `by` now (followed), the target taking presses: what a hover wash shows.
+pub fn pressable_hovered(by : view::View) -> Bool {
+  let target = pressable_target(by)
+  let able = match pressable_over_ctx.get(target) {
+    Some((id, _, a)) if id == target.id() => a()
+    _ => true
+  }
+  target.pointed() && able
+}
+
+///| How much of a pressed look `face` shows now (followed, `0 … 1`): the press's way, or the pointer's over it at
+///| `hover_share` of it, the more of the two. Both ways go from wherever they are drawn and land by `tint`.
+fn pressable_look(face : view::View, by : view::View, tint~ : () -> Double) -> () -> Double {
+  let press = pressable_way_on(face, pressable_on(by), tint~)
+  let hover = motion::NodeWay::new(0.0)
+  face.reacts(fn() { pressable_hovered(by) }, fn(now : Bool) -> Unit {
+    let tint = signals::untracked(tint)
+    if now {
+      desktop_tokens::go_way(hover, face, 1.0, desktop_tokens::m_hover_in, tint~)
+    } else {
+      desktop_tokens::go_way(hover, face, 0.0, desktop_tokens::m_hover_out, tint~)
+    }
+  }, at_start=false)
+  fn() {
+    let p = press.shown(face)
+    let h = hover.shown(face) * desktop_tokens::hover_share
+    if p > h { p } else { h }
+  }
+}
+
+///| A way from `0` to `1` on `face` following `on`: in on `m_press_in` (the press answered the moment it comes), out on
+///| `m_press` (critically damped: back to rest without passing it), from wherever it is drawn; at once with motion
+///| reduced. It lands as `go_way` does for `reach` and the colour it turns (`tint`, read untracked each time it sets
+///| out: the colours as the theme draws them then).
+fn pressable_way_on(face : view::View, on : () -> Bool, reach~ : Double = 0.0, tint~ : () -> Double) -> motion::NodeWay {
+  let way = motion::NodeWay::new(0.0)
+  face.reacts(on, fn(now : Bool) -> Unit {
+    let tint = signals::untracked(tint)
+    if now {
+      desktop_tokens::go_way(way, face, 1.0, desktop_tokens::m_press_in, reach~, tint~)
+    } else {
+      desktop_tokens::go_way(way, face, 0.0, desktop_tokens::m_press, reach~, tint~)
+    }
+  }, at_start=false)
+  way
+}
+
+///| Effective layout box `(w, h)` governing press scale and `go_way` reach for `(face, target)` (tracked via
+///| `laid_size_told` when `tracked=true`, falling back to `laid_size` before the first post-layout pass).
+fn pressable_bounds_size(face : view::View, target : view::View, tracked : Bool) -> (Double, Double) {
+  let size_of = fn(v : view::View) -> (Double, Double) {
+    if tracked {
+      match v.laid_size_told() {
+        Some(sz) => sz
+        None => signals::untracked(fn() { v.laid_size() })
+      }
+    } else {
+      signals::untracked(fn() { v.laid_size() })
+    }
+  }
+  let (fw, fh) = size_of(face)
+  if face.id() == target.id() {
+    (fw, fh)
+  } else {
+    let (tw, th) = size_of(target)
+    (if fw > tw { fw } else { tw }, if fh > th { fh } else { th })
+  }
+}
+
+///| Single-source pressed scale at progress `k` (`0 … 1`) for `(face, target)` with tier floor `base`.
+///| Returns `1.0` at rest (`k == 0`) or under Reduce Motion (identical across live draw and presented readback).
+fn pressable_scale_at(base : Double, face : view::View, target : view::View, k : Double, tracked~ : Bool) -> Double {
+  if k == 0.0 || (if tracked { ui::reduced_motion() } else { signals::untracked(ui::reduced_motion) }) {
+    return 1.0
+  }
+  let (w, h) = pressable_bounds_size(face, target, tracked)
+  1.0 - (1.0 - desktop_tokens::press_scale_for(base, w, h)) * k
+}
+
+///| Single-source per-side travel (`reach` in pt) for `go_way` on `(face, target)` with tier floor `base` (`0` under RM).
+fn pressable_reach_of(base : Double, face : view::View, target : view::View) -> Double {
+  if signals::untracked(ui::reduced_motion) {
+    return 0.0
+  }
+  let (w, h) = pressable_bounds_size(face, target, false)
+  desktop_tokens::press_reach_for(base, w, h)
+}
+
+///| A press sink's live spring state driven by a target (`pressable_sink_way`): lets a control either compose its scale
+///| with another scale (`PressSink::scale`, e.g. clear button pop + press sink) or apply a shared center-anchored
+///| affine compression across sibling children without adding a wrapper node (`PressSink::apply_in`, e.g. list rows
+///| keeping outer hit target, full-width wash and separators stationary at zero node cost).
+pub struct PressSink {
+  way : motion::NodeWay
+  bounds : view::View
+  target_scale : Double
+}
+
+///| Shared ancestor-sink guard and spring reaction attaching a press sink to `face` driven by `target`:
+///| returns `None` when `face` or an ancestor already owns a sink for `target`, preventing double-shrinking.
+fn pressable_attach_sink(face : view::View, target : view::View, scale : Double) -> Option[motion::NodeWay] {
+  pressable_follow(target)
+  let parent_sink = pressable_sink_ctx.untracked(face)
+  match parent_sink {
+    Some((fid, tid, _)) if fid == face.id() || tid == target.id() => return None
+    _ => ()
+  }
+  let child_active = signals::signal(0)
+  pressable_sink_ctx.provide_is(face, Some((face.id(), target.id(), child_active)))
+  let way = motion::NodeWay::new(0.0)
+  pressable_presented_ctx.provide_is(target, Some((target.id(), face, way, scale)))
+  let claimed_parent = signals::ref_new(false)
+  let set_parent_claim = fn(on : Bool) -> Unit {
+    if claimed_parent.v == on {
+      return
+    }
+    claimed_parent.v = on
+    match parent_sink {
+      Some((_, _, counter)) => {
+        let cur = counter.untracked()
+        let next = if on { cur + 1 } else if cur > 0 { cur - 1 } else { 0 }
+        counter.set(next)
+      }
+      None => ()
+    }
+  }
+  let _ = face.owns(fn() { set_parent_claim(false) })
+  let reach = fn() { pressable_reach_of(scale, face, target) }
+  face.reacts(fn() { pressable_held(target) && child_active.get() == 0 }, fn(now : Bool) -> Unit {
+    if !now {
+      set_parent_claim(false)
+      desktop_tokens::go_way(way, face, 0.0, desktop_tokens::m_sink_out, reach=reach(), tint=0.0)
+    } else if signals::untracked(fn() { target.window_held() || !target.pressed() }) {
+      set_parent_claim(true)
+      desktop_tokens::go_way(way, face, 1.0, desktop_tokens::m_sink_in, reach=reach(), tint=0.0)
+    }
+  }, at_start=false)
+  Some(way)
+}
+
+///| Create a `PressSink` following `by` (with ancestor-sink guard so nested pressables never double-shrink).
+pub fn pressable_sink_way(by : view::View, scale~ : Double = desktop_tokens::press_scale) -> PressSink {
+  let target = pressable_target(by)
+  match pressable_attach_sink(target, target, scale) {
+    Some(way) => PressSink::{ way, bounds: target, target_scale: scale }
+    None => PressSink::{ way: motion::NodeWay::new(0.0), bounds: target, target_scale: 1.0 }
+  }
+}
+
+///| Current scale factor of `self` as drawn on `v` (`1.0` at rest or under Reduce Motion), derived from `self.bounds`.
+pub fn PressSink::scale(self : PressSink, v : view::View) -> Double {
+  pressable_scale_at(self.target_scale, self.bounds, self.bounds, self.way.shown(v), tracked=true)
+}
+
+///| Apply `self` to `child` inside `container` as an exact affine compression about `container`'s center (scaling
+///| `child` by `container`'s own scale and pulling its center towards `container`'s center via compositor-only
+///| `drawn_off`), adding zero wrapper nodes and leaving sibling overlays (like row separators) completely stationary.
+pub fn PressSink::apply_in(self : PressSink, child : view::View, container : view::View) -> Unit {
+  let _ = child
+  .scale(view::Live::By(fn() { self.scale(child) }), moves_besides=false)
+  .drawn_off(view::Live::By(fn() {
+    let s = self.scale(child)
+    if s == 1.0 {
+      (0.0, 0.0)
+    } else {
+      let (rw, rh) = match container.laid_size_told() {
+        Some(sz) => sz
+        None => signals::untracked(fn() { container.laid_size() })
+      }
+      // Track child size & Dynamic Type while held so resize or font reflow updates the center offset immediately.
+      let _ = child.laid_size_told()
+      let _ = desktop_tokens::type_scale()
+      let (cx, cy, cw, ch) = signals::untracked(fn() { child.laid_place_now() })
+      ((cx + cw / 2.0 - rw / 2.0) * (s - 1.0), (cy + ch / 2.0 - rh / 2.0) * (s - 1.0))
+    }
+  }), exact=true)
+}
+
+///| `face` drawn compressed about its middle while `by` is held (`pressable_held`), keeping `by`'s hit target unshrunk
+///| (scaling `face` instead of the hit box) and preventing ancestor/descendant double-shrinking. Under Reduce Motion,
+///| `face` stays at `1.0` (no spatial scale jump). A scale draws on the compositor alone: it lays nothing out.
+pub fn pressable_sink_of(face : view::View, by~ : view::View, scale~ : Double = desktop_tokens::press_scale) -> Unit {
+  let target = pressable_target(by)
+  match pressable_attach_sink(face, target, scale) {
+    Some(way) => {
+      let _ = face.scale(view::Live::By(fn() { pressable_scale_at(scale, face, target, way.shown(face), tracked=true) }), moves_besides=false)
+    }
+    None => ()
+  }
+}
+
+///| `v` drawn compressed about its middle while it is held (`pressable_held`). Prefer `pressable_sink_of(face, by=hit)`
+///| when separating the visual face from the unscaled hit target.
+pub fn pressable_sink(v : view::View) -> Unit {
+  pressable_sink_of(v, by=v)
+}
+
+///| The scale `v`'s visual face is currently presented at (`1.0` at rest or under Reduce Motion), sampled at `v.cause_at()`.
+pub fn pressable_presented_scale(v : view::View) -> Double {
+  let target = pressable_target(v)
+  match pressable_presented_ctx.untracked(target) {
+    Some((tid, face, way, scale)) if tid == target.id() => pressable_scale_at(scale, face, target, way.value_at(target.cause_at()), tracked=false)
+    _ => 1.0
+  }
+}
+
+///| The window-space rectangle `(x, y, w, h)` of `v`'s visual face as currently presented (including any active press
+///| scale about its center, `1.0` under Reduce Motion), for chaining menus or morph transitions directly from the drawn frame.
+pub fn pressable_presented_rect(v : view::View) -> (Double, Double, Double, Double) {
+  let target = pressable_target(v)
+  let (face, s) = match pressable_presented_ctx.untracked(target) {
+    Some((tid, f, way, scale)) if tid == target.id() => (f, pressable_scale_at(scale, f, target, way.value_at(target.cause_at()), tracked=false))
+    _ => (target, 1.0)
+  }
+  let (x, y, w, h) = face.placed_window_now()
+  let nw = w * s
+  let nh = h * s
+  (x + (w - nw) / 2.0, y + (h - nh) / 2.0, nw, nh)
+}
+
+///| The window-space rectangle `(x, y, w, h)` of `v`'s visual face at rest (no press scale): the capsule or round
+///| button drawn, not the larger hit box around it (a `ButtonSize::S` capsule's `36pt`, not its `44pt` target). What a
+///| menu goes back into as it closes, the same face it came out of (`pressable_presented_rect`).
+pub fn pressable_face_rect(v : view::View) -> (Double, Double, Double, Double) {
+  let target = pressable_target(v)
+  match pressable_presented_ctx.untracked(target) {
+    Some((tid, f, _, _)) if tid == target.id() => f.placed_window_now()
+    _ => target.placed_window_now()
+  }
+}
+
+///| What a target in `role` called `label` says, `value` beside it, `chosen` where it is one of a choice: checked
+///| (a checkbox, a switch, a radio, a menu's checked item), pressed (a toggle button: a filter chip), else selected (a
+///| tab, a segment, an option).
+fn pressable_said(role : view::Role, label : String, value : String, chosen : Option[Bool]) -> view::Said {
+  match chosen {
+    Option::None => view::said(role, label~, value~)
+    Some(on) =>
+    match role {
+      Checkbox | Switch | Radio | MenuItemCheckbox | MenuItemRadio =>
+      view::said(role, label~, value~, check=if on { view::Check::On } else { view::Check::Off })
+      Button => view::said(role, label~, value~, pressed=on)
+      _ => view::said(role, label~, value~, selected=on)
+    }
+  }
+}
+
+///| A target (`pressable`) holding what `children` puts in it.
+#render_thread
+pub fn Pressable(
+  parent : view::View,
+  label~ : () -> String,
+  on_press~ : () -> Unit,
+  feel~ : PressFeel = PressFeel::Sink,
+  hit~ : Double = 0.0,
+  haptic~ : Haptic = Haptic::None,
+  disabled~ : () -> Bool = fn() { false },
+  role~ : view::Role = view::Role::Button,
+  value? : () -> String,
+  selected? : () -> Bool,
+  capsule~ : Bool = false,
+  shown? : () -> Double,
+  children~ : (view::View) -> Unit,
+) -> view::View {
+  parent.box(fn(b : view::View) -> Unit {
+    if feel == PressFeel::Sink {
+      // (keep the hit target `b` unscaled so edge taps never drop while the inner visual box scales;
+      // center `face` along the main axis so shorter visuals stay vertically centered in 44pt/48dp hit boxes
+      // without losing default cross-axis stretch or forcing children taller)
+      let _ = pressable(b, label=label, on_press=on_press, feel=PressFeel::None, hit=hit, haptic=haptic, disabled=disabled, role=role, value?=value, selected?=selected, capsule=capsule, shown?=shown)
+      // (handed over to the menu it turns into: drawn as the morph says, whole at rest)
+      let _ = b.lies_along(view::Live::Is(view::Lies::Middle)).group_alpha(view::Live::By(fn() { menu_trigger_alpha(b) }))
+      let _ = b.box(fn(face : view::View) -> Unit {
+        pressable_host_ctx.provide_is(face, Some((face.id(), b)))
+        pressable_sink_of(face, by=b)
+        children(face)
+      })
+    } else {
+      let _ = pressable(b, label=label, on_press=on_press, feel=feel, hit=hit, haptic=haptic, disabled=disabled, role=role, value?=value, selected?=selected, capsule=capsule, shown?=shown)
+      let _ = b.group_alpha(view::Live::By(fn() { menu_trigger_alpha(b) }))
+      children(b)
+    }
+  })
+}
+
+///| A wash (`RowWash`, `Wash`, `Ink`) drawn on `face` as the target `by` is held (`pressable_held`): where what is seen
+///| is not the target itself (a capsule inside a taller target, a disc inside its reach). `Sink` and `None` draw nothing
+///| here (a sink is the target's own). The way between rest and pressed is `pressable_way_on`'s, as a sink's, so the
+///| two come and go together. `Wash(kind)` washes `kind`'s fill as it stands where `face` is (a pill on a well its step
+///| darker: `surface_fill_on`). `shown` (followed, `0 … 1`, `Wash(kind)` only): how much of the surface is there under
+///| the wash, as `surface`'s `shown` fades it: none, a clear wash (`RowWash`'s); all, the surface's own wash; between,
+///| the two in proportion. `radius`: `face`'s corners, where what the wash fills is a shape of no surface's own (a
+///| capsule, a disc): `Auto` the corners of `Wash(kind)`'s surface; unsaid, `RowWash` takes `press_wash_r` (`r_s`) and any
+///| other feel the face's own.
+pub fn pressable_wash(face : view::View, by~ : view::View, feel~ : PressFeel, shown? : () -> Double, radius? : SurfaceRadius) -> Unit {
+  match radius {
+    Some(r) => pressable_corners(face, feel, r)
+    // (a row's wash says its corners where nothing else does: a compact step, never a square grey block)
+    None => if feel == PressFeel::RowWash { pressable_corners(face, feel, SurfaceRadius::R(desktop_tokens::press_wash_r)) }
+  }
+  match feel {
+    RowWash => {
+      let look = pressable_look(face, by, tint=fn() { desktop_tokens::fade_tint(surface_fill_here(face), desktop_tokens::theme(face).press) })
+      let _ = face.ground(view::Live::By(fn() { desktop_tokens::with_alpha(desktop_tokens::theme(face).press, look()) }))
+    }
+    Wash(kind) =>
+    match shown {
+      Some(f) => {
+        // (between a clear wash and the surface's own, as `f` says: it turns no channel more than the more of the two)
+        let look = pressable_look(face, by, tint=fn() {
+          let th = desktop_tokens::theme(face)
+          let fill = pressable_fill(face, kind)
+          let own = desktop_tokens::turn_tint(fill, fill, desktop_tokens::over(fill, th.press))
+          // (the clear wash over what shows where the surface is not: the one round it)
+          let here = surface_on(face)
+          let clear = desktop_tokens::fade_tint(surface_fill(th, if here == kind { surface_under(face) } else { here }), th.press)
+          if own > clear { own } else { clear }
+        })
+        let _ = face.ground(view::Live::By(fn() {
+          let th = desktop_tokens::theme(face)
+          let k = look()
+          let fill = pressable_fill(face, kind)
+          let clear = desktop_tokens::with_alpha(th.press, k)
+          desktop_tokens::lerp_color(clear, desktop_tokens::lerp_color(fill, desktop_tokens::over(fill, th.press), k), f())
+        }))
+      }
+      None => pressable_tint(face, by~, fn(_th) { pressable_fill(face, kind) })
+    }
+    Ink =>
+    pressable_tint(face, by~, fn(th) { th.ink }, pressed=fn(th, base) {
+      desktop_tokens::lerp_color(base, th.canvas, desktop_tokens::press_ink_to_canvas)
+    })
+    _ => ()
+  }
+}
+
+///| `face`'s ground `rest` (followed), turned to `pressed` (the theme's `press` laid over it, unless said) as the target
+///| `by` is held, the way between `pressable_way_on`'s: a wash over a ground that is no surface's (an accent capsule),
+///| `face`'s corners as `radius` says (`Auto`: the face's own, as unsaid).
+fn pressable_tint(
+  face : view::View,
+  by~ : view::View,
+  rest : (desktop_tokens::Theme) -> Int64,
+  pressed~ : (desktop_tokens::Theme, Int64) -> Int64 = fn(th, base) { desktop_tokens::over(base, th.press) },
+  radius? : SurfaceRadius,
+) -> Unit {
+  match radius {
+    Some(r) => pressable_corners(face, PressFeel::None, r)
+    None => ()
+  }
+  // (it lands by the turn from `rest` to `pressed`, over what `face` stands on)
+  let look = pressable_look(face, by, tint=fn() {
+    let th = desktop_tokens::theme(face)
+    let base = rest(th)
+    desktop_tokens::turn_tint(surface_fill_here(face), base, pressed(th, base))
+  })
+  let _ = face.ground(view::Live::By(fn() {
+    let th = desktop_tokens::theme(face)
+    let base = rest(th)
+    desktop_tokens::lerp_color(base, pressed(th, base), look())
+  }))
+}
+
+///| `face`'s corners as `radius` says for the wash `feel` draws on it: `Auto` the surface's own under `Wash(kind)`,
+///| the face's own under any other.
+fn pressable_corners(face : view::View, feel : PressFeel, radius : SurfaceRadius) -> Unit {
+  let kind = match feel {
+    Wash(k) => k
+    _ => SurfaceKind::Canvas
+  }
+  surface_corners(face, kind, radius)
+}
+
+///| Whether `by` is held, as a wash follows it: told as the finger moves off it and back (`pressable_follow`).
+fn pressable_on(by : view::View) -> () -> Bool {
+  pressable_follow(by)
+  fn() { pressable_held(by) }
+}
+
+///| The fill of `kind` drawn on `face` (followed): as it stands on the surface round `face`, or round `face`'s own
+///| surface where `face` is one of `kind` (a chip's capsule): a pill on a well its step darker, or a translucent pill
+///| fill where a flat `Well`/`Pill` stands on a liquid glass surface.
+fn pressable_fill(face : view::View, kind : SurfaceKind) -> Int64 {
+  let th = desktop_tokens::theme(face)
+  if (kind == SurfaceKind::Well || kind == SurfaceKind::Pill) && surface_on_glass(face) && liquid_drawn(face) {
+    return desktop_tokens::liquid_pill_on_glass(th.dark)
+  }
+  let here = surface_on(face)
+  let on = if here == kind { surface_under(face) } else { here }
+  surface_fill_on(th, kind, on)
+}
+
+///| The target `v` reaching past what is seen of it, `visual` points across, to the least a finger presses: clear, as
+///| much past it on each side, its middle where the visual's is, laid out as the visual alone (nothing beside it
+///| pushed). `wide`: what is seen is as wide as what it holds (a capsule of words): it reaches past it above and below
+///| only, and is at least a finger's reach across. Nothing where the visual is already that large.
+pub fn pressable_extend(v : view::View, visual~ : Double, wide~ : Bool = false) -> Unit {
+  let target = pressable_target(v)
+  let reach = hit_of(target)
+  let out = if reach > visual { (reach - visual) / 2.0 } else { 0.0 }
+  let side = visual + 2.0 * out
+  if wide {
+    let _ = target.height(view::Live::Is(Some(side))).min_width(view::Live::Is(Some(reach))).margin(view::Live::Is((0.0, -out, 0.0, -out))).center()
+  } else {
+    let _ = target.fixed(side, side).margin(view::Live::Is((-out, -out, -out, -out))).center()
+  }
+}
+
+///| Touch and hold (Apple HIG Gestures), one way for every control that opens something by it (a context menu, an
+///| edit menu, a message's menu): `v` held still (a finger, `ui::long_press_ms`) or asked for its menu (the secondary
+///| button, the menu key): `f` told of it. From the finger's down it sinks about its middle as a press does
+///| (`m_press_in`, to `press_scale_for`), and the finger staying still deepens it (`m_hold`, from `hold_delay_ms` after
+///| its down; `m_hold_after` where the press shows late, under what scrolls) to `hold_scale_for` by the moment the hold
+///| is told; told, it lifts out of the sink past rest to `lift_scale_for` (`m_lift`, from where it is drawn, as fast as
+///| it went) as what it opens comes, the finger still down, and is back to rest on `m_press` as the finger lifts.
+///| Lifted early, or taken past the slop by what scrolls round it (the press called off: its down is its own, but past
+///| `press_slop` it is what scrolls round it's), it is back to rest on `m_press` from where it is drawn, nothing told.
+///| Asked by the secondary button or the menu key, nothing is held: it opens without a lift. A sink and a lift are a
+///| scale: they lay nothing out. Reduce Motion: unscaled throughout.
+pub fn pressable_hold(v : view::View, f : (view::View) -> Unit) -> Unit {
+  // (the hold told since this finger went down: the sink let go though the finger stays)
+  let told = signals::signal(false)
+  // (when this finger went down: a press shown late, under what scrolls, still deepens to land as the hold is told)
+  let down_at = signals::ref_new(0.0)
+  let _ = v
+  .gesture(desktop_tokens::press_slop(), press=fn(d : view::Drag) {
+    if d.kind == view::DragIs::Down {
+      down_at.v = d.at
+    }
+    told.set(false)
+  }, hold=(ui::long_press_ms, fn(_d : view::Drag) {
+    told.set(true)
+    f(v)
+  }))
+  .on_menu(fn(_m : view::Menu) { f(v) })
+  // (three ways, one scale: the press's sink, the hold deepening it, the lift; each a unit, each from where drawn)
+  let press = motion::NodeWay::new(0.0)
+  let hold = motion::NodeWay::new(0.0)
+  let lift = motion::NodeWay::new(0.0)
+  let size = fn(tracked : Bool) -> (Double, Double) {
+    if tracked {
+      match v.laid_size_told() {
+        Some(sz) => sz
+        None => signals::untracked(fn() { v.laid_size() })
+      }
+    } else {
+      signals::untracked(fn() { v.laid_size() })
+    }
+  }
+  // (the farthest edge's travel a unit of each way: its change of scale times half the longer side)
+  let reaches = fn() -> (Double, Double, Double) {
+    if signals::untracked(ui::reduced_motion) {
+      return (0.0, 0.0, 0.0)
+    }
+    let (w, h) = size(false)
+    let half = (if w > h { w } else { h }) / 2.0
+    let p = desktop_tokens::press_scale_for(desktop_tokens::press_scale, w, h)
+    let d = desktop_tokens::hold_scale_for(w, h)
+    let l = desktop_tokens::lift_scale_for(w, h)
+    ((1.0 - p) * half, (p - d) * half, (l - 1.0) * half)
+  }
+  // (told, it stays lifted while the finger is down anywhere: what it opens (a modal menu) takes the press off it, the
+  // finger still there; let go, the hold is done)
+  v.reacts(fn() { v.window_held() }, fn(down : Bool) -> Unit {
+    if !down {
+      told.set(false)
+    }
+  }, at_start=false)
+  // (0: at rest or going back; 1: pressed, the hold deepening it; 2: told, lifted while the finger stays)
+  v.reacts(fn() {
+    if told.get() && v.window_held() {
+      2
+    } else if !v.press_shown() || told.get() {
+      0
+    } else {
+      1
+    }
+  }, fn(now : Int) -> Unit {
+    let (rp, rh, rl) = reaches()
+    match now {
+      1 => {
+        desktop_tokens::go_way(press, v, 1.0, desktop_tokens::m_press_in, reach=rp, tint=0.0)
+        let since = v.cause_at() - down_at.v
+        let spec = desktop_tokens::m_hold_after(if since < ui::long_press_ms { since } else { 0.0 })
+        desktop_tokens::go_way(hold, v, 1.0, spec, reach=rh, tint=0.0)
+        desktop_tokens::go_way(lift, v, 0.0, desktop_tokens::m_press, reach=rl, tint=0.0)
+      }
+      2 => {
+        desktop_tokens::go_way(press, v, 0.0, desktop_tokens::m_lift, reach=rp, tint=0.0)
+        desktop_tokens::go_way(hold, v, 0.0, desktop_tokens::m_lift, reach=rh, tint=0.0)
+        desktop_tokens::go_way(lift, v, 1.0, desktop_tokens::m_lift, reach=rl, tint=0.0)
+      }
+      _ => {
+        desktop_tokens::go_way(press, v, 0.0, desktop_tokens::m_press, reach=rp, tint=0.0)
+        desktop_tokens::go_way(hold, v, 0.0, desktop_tokens::m_press, reach=rh, tint=0.0)
+        desktop_tokens::go_way(lift, v, 0.0, desktop_tokens::m_press, reach=rl, tint=0.0)
+      }
+    }
+  }, at_start=false)
+  let _ = v.scale(view::Live::By(fn() {
+    if ui::reduced_motion() {
+      return 1.0
+    }
+    let (w, h) = size(true)
+    let p = desktop_tokens::press_scale_for(desktop_tokens::press_scale, w, h)
+    let d = desktop_tokens::hold_scale_for(w, h)
+    let l = desktop_tokens::lift_scale_for(w, h)
+    1.0 - (1.0 - p) * press.shown(v) - (p - d) * hold.shown(v) + (l - 1.0) * lift.shown(v)
+  }), moves_besides=false)
+}
+
+///| How far `v` (a `pressable_hold` target) is lifted past its laid edge toward what opens beside it, at most, as its
+///| hold is told: half its laid height's growth at `lift_scale_for` (`0` under Reduce Motion). What opens beside a
+///| lifted thing stands its gap off the lifted edge, laid out once.
+pub fn pressable_lift_reach(v : view::View) -> Double {
+  if signals::untracked(ui::reduced_motion) {
+    return 0.0
+  }
+  let (w, h) = signals::untracked(fn() { v.laid_size() })
+  (desktop_tokens::lift_scale_for(w, h) - 1.0) * h / 2.0
+}
+
+///| A slider's knob under the finger (`Slider`, `RangeSlider`, the colour picker's tracks): a round knob `d` across
+///| swells as a small round button pressed does (`press_scale_for` of `press_scale`, `press_grow`), out on `m_sink_in`
+///| the moment a finger comes down on it, held so while it is carried, and back on `m_sink_out` (a touch past its rest)
+///| as it is let go or its drag is called off, each from where it is drawn. A scale on the compositor: nothing laid
+///| out. Reduce Motion: unscaled throughout. Made before its knob (`pressable_knob`), put on it with
+///| `PressKnob::on`, and following whether it is held with `PressKnob::follow`.
+pub struct PressKnob {
+  way : motion::NodeWay
+  knob : signals::Ref[Option[view::View]]
+  d : Double
+}
+
+///| A `PressKnob` for a round knob `d` across, at rest.
+pub fn pressable_knob(d : Double) -> PressKnob {
+  PressKnob::{ way: motion::NodeWay::new(0.0), knob: signals::ref_new(None), d }
+}
+
+///| How large the knob is drawn when held, at most: its swell.
+pub fn PressKnob::grown(self : PressKnob) -> Double {
+  desktop_tokens::press_scale_for(desktop_tokens::press_scale, self.d, self.d)
+}
+
+///| `k`, the knob, scaled about its middle by how far `self` is held.
+pub fn PressKnob::on(self : PressKnob, k : view::View) -> view::View {
+  self.knob.v = Some(k)
+  let g = self.grown()
+  k.scale(view::Live::By(fn() {
+    if ui::reduced_motion() {
+      1.0
+    } else {
+      1.0 + (g - 1.0) * self.way.shown(k)
+    }
+  }), moves_besides=false)
+}
+
+///| The knob following `on` (followed, on `v`): held while it says so (a finger down on it, shown pressed as a press is,
+///| or carrying it), let go as it no longer does (up, taken by what scrolls round it, called off, disabled).
+pub fn PressKnob::follow(self : PressKnob, v : view::View, on : () -> Bool) -> Unit {
+  v.reacts(on, fn(held : Bool) -> Unit { self.hold(held) }, at_start=false)
+}
+
+///| The knob held (`true`) or let go (`false`), sprung from where it is drawn. Under Reduce Motion it is never held.
+pub fn PressKnob::hold(self : PressKnob, held : Bool) -> Unit {
+  guard self.knob.v is Some(k) else { return }
+  let reach = (self.grown() - 1.0) * self.d / 2.0
+  if held && !signals::untracked(ui::reduced_motion) {
+    desktop_tokens::go_way(self.way, k, 1.0, desktop_tokens::m_sink_in, reach~, tint=0.0)
+  } else {
+    desktop_tokens::go_way(self.way, k, 0.0, desktop_tokens::m_sink_out, reach~, tint=0.0)
+  }
+}

@@ -1,0 +1,531 @@
+///| Surfaces: the one place a ground, its corners, its shadow and its dark rim are said. Each kind is one row of the
+///| table below, read from the theme:
+///|
+///| | kind     | fill       | shadow           | rim                     | corners (`Auto`)        |
+///| |----------|------------|------------------|-------------------------|-------------------------|
+///| | Canvas   | `canvas`   | none             | none                    | square                  |
+///| | Floating | `floating` | `shadow_float`   | in dark                 | capsule                 |
+///| | Menu     | `menu`     | `shadow_overlay` | `menu_rim` 0.5, always  | `r_l` 24                |
+///| | Sheet    | `sheet`    | none             | in dark                 | 38 at its head, 47 foot |
+///| | Well     | `well`     | none             | none                    | `r_l` 24                |
+///| | Pill     | `pill`     | none             | none                    | capsule                 |
+///| | Raised   | `floating` | `shadow_raised`  | in dark                 | capsule                 |
+///| | Dialog   | `sheet` (`well` in dark) | none | in dark                | `r_sheet` 38            |
+///| | Knob     | `knob` (white)  | `shadow_knob`   | none                    | capsule                 |
+///|
+///| A pill standing on a well takes `pill_on_well` (a step darker), so it still shows on the grey group.
+///|
+///| A surface that floats over what scrolls under it says how it is drawn of liquid glass (`liquid`, a `LiquidLook`):
+///| where its subtree is drawn of that material (`desktop_tokens::provide_material`) its ground, rim and shadow are its
+///| glass's and the glass is drawn under them (`a_liquid_glass.pion`, the one place glass is drawn); solid otherwise.
+///|
+///| A surface also tells what it holds which surface they stand on (`surface_on`) and which one stands round it
+///| (`surface_under`): a rule on a menu takes the menu's own rule ink, a cut between a well's rows shows the sheet.
+
+import "desktop_tokens"
+import "ui_context"
+import "view"
+
+///| What a surface is.
+#derive(Eq)
+pub enum SurfaceKind {
+  ///| The screen behind everything.
+  Canvas
+  ///| A round button, the tab capsule, the search and composer capsules, a chosen chip, a toast (with `lift=Overlay`).
+  Floating
+  ///| An anchored menu's card.
+  Menu
+  ///| A sheet's card.
+  Sheet
+  ///| A grey group inside a sheet.
+  Well
+  ///| The chosen pill of a segmented control or a tab bar, a secondary button, a quiet icon button.
+  Pill
+  ///| A floating surface lifted only a little.
+  Raised
+  ///| A confirmation dialog's card: the sheet's fill, the well's in dark (two steps over the sheet it may open on).
+  Dialog
+  ///| A knob dragged along a track (a slider's): white in both looks, its own small shadow.
+  Knob
+}
+
+///| How round a surface's corners are.
+#derive(Eq)
+pub enum SurfaceRadius {
+  ///| The kind's own (the table above).
+  Auto
+  ///| Round ends, whatever its height.
+  Capsule
+  ///| This radius.
+  R(Double)
+  ///| Concentric with an `outer` corner it stands `inset` in from: `outer - inset`.
+  Concentric(Double, Double)
+  ///| A step of the corner ladder (`Radius::Full`: round ends, as `Capsule`).
+  Step(desktop_tokens::Radius)
+  ///| Concentric with a step of the corner ladder it stands a step of the spacing ladder in from (`Radius::inner`).
+  StepIn(desktop_tokens::Radius, desktop_tokens::Spacing)
+  ///| None said here: the corners are what the node says of them itself.
+  Keep
+}
+
+///| A surface's shadow when it is not its kind's (a toast: the floating fill lifted as high as a menu).
+#derive(Eq)
+pub enum SurfaceLift {
+  Flat
+  Raised
+  Float
+  Overlay
+  Knob
+  ///| A switch's knob: the small close shadow it stands on its track by (`shadow_switch`).
+  Switch
+}
+
+///| Where a surface's rim is drawn.
+#derive(Eq)
+enum SurfaceRim {
+  SurfaceNoRim
+  SurfaceRimDark
+  SurfaceRimMenu
+}
+
+///| The fill of `kind` in `th`.
+pub fn surface_fill(th : desktop_tokens::Theme, kind : SurfaceKind) -> Int64 {
+  match kind {
+    Canvas => th.canvas
+    Floating | Raised => th.floating
+    Menu => th.menu
+    Sheet => th.sheet
+    Well => th.well
+    Pill => th.pill
+    Dialog => if th.dark { th.well } else { th.sheet }
+    Knob => th.knob
+  }
+}
+
+///| The fill of `kind` standing on the surface `on`: a pill on a well its own step darker, a well on a dialog in dark
+///| that step too (a dark dialog is the well's own grey: a field or a box on it would not be seen), any other its kind's.
+pub fn surface_fill_on(th : desktop_tokens::Theme, kind : SurfaceKind, on : SurfaceKind) -> Int64 {
+  match (kind, on) {
+    (Pill, Well) => th.pill_on_well
+    (Well, Dialog) => if th.dark { th.pill_on_well } else { surface_fill(th, kind) }
+    // (any other flat fill (a well, a pill: told apart by its fill alone, no shadow lifting it) standing on another kind
+    // drawn in its own colour steps one up the look's ladder (`fill_step`): never lost in what holds it)
+    (Well, _) | (Pill, _) => {
+      let fill = surface_fill(th, kind)
+      if on != kind && fill == surface_fill(th, on) { desktop_tokens::fill_step(th, fill) } else { fill }
+    }
+    _ => surface_fill(th, kind)
+  }
+}
+
+///| The fill of `kind` standing on `on`, itself standing on `under`: `surface_fill_on`'s, a step up `fill_ladder`
+///| where a flat fill (a well, a pill) would come out in its holder's colour as that one is drawn on `under` (a pill
+///| on a well on a dark dialog: the well already a step up, the pill one more). `part_of`: it is a piece of the surface
+///| of its own kind it stands on (a well's row lifted out of it), drawn as that one is drawn on `under` (a well a step
+///| up on a sheet of its own colour, its rows that same step), never its kind's bare fill.
+pub fn surface_fill_in(th : desktop_tokens::Theme, kind : SurfaceKind, on : SurfaceKind, under : SurfaceKind, part_of~ : Bool = false) -> Int64 {
+  if part_of && kind == on {
+    return surface_fill_on(th, on, under)
+  }
+  let fill = surface_fill_on(th, kind, on)
+  match kind {
+    Well | Pill => if on != kind && fill == surface_fill_on(th, on, under) { desktop_tokens::fill_step(th, fill) } else { fill }
+    _ => fill
+  }
+}
+
+///| The fill of the surface `v` stands on, as it is drawn there (a pill on a well its step darker): what a cut-out mark
+///| in `v` shows (tracked).
+pub fn surface_fill_here(v : view::View) -> Int64 {
+  surface_fill_on(desktop_tokens::theme(v), surface_on(v), surface_under(v))
+}
+
+///| How far a unit of `surface`'s `shown` turns a channel drawn, a surface of `kind` standing on `on` faded in over
+///| `under` in `th`: its fill, its rim laid over it, its shadow at its darkest (a soft shadow is nowhere darker than its
+///| ink).
+pub fn surface_shown_tint(th : desktop_tokens::Theme, kind : SurfaceKind, on : SurfaceKind, under : Int64) -> Double {
+  let fill = surface_fill_on(th, kind, on)
+  let (_, rim) = surface_rim(th, kind)
+  let a = desktop_tokens::fade_tint(under, fill)
+  let b = desktop_tokens::fade_tint(under, desktop_tokens::over(fill, rim))
+  let c = desktop_tokens::fade_tint(under, surface_shadow(th, surface_lift_of(kind)).ink)
+  let ab = if a > b { a } else { b }
+  if ab > c { ab } else { c }
+}
+
+///| The shadow `kind` is lifted by.
+pub fn surface_lift_of(kind : SurfaceKind) -> SurfaceLift {
+  match kind {
+    Floating => Float
+    Menu => Overlay
+    Raised => Raised
+    Knob => Knob
+    Canvas | Sheet | Well | Pill | Dialog => Flat
+  }
+}
+
+///| The shadow of `lift` in `th` (none at all for `Flat`).
+pub fn surface_shadow(th : desktop_tokens::Theme, lift : SurfaceLift) -> desktop_tokens::Shadow {
+  match lift {
+    Flat => desktop_tokens::Shadow::{ blur: 0.0, dy: 0.0, ink: 0L }
+    Raised => th.shadow_raised
+    Float => th.shadow_float
+    Overlay => th.shadow_overlay
+    Knob => th.shadow_knob
+    Switch => desktop_tokens::shadow_switch
+  }
+}
+
+///|
+fn surface_rim_of(kind : SurfaceKind) -> SurfaceRim {
+  match kind {
+    Floating | Sheet | Raised | Dialog => SurfaceRimDark
+    Menu => SurfaceRimMenu
+    Canvas | Well | Pill | Knob => SurfaceNoRim
+  }
+}
+
+///| The rim of `kind` in `th`: how wide, its colour (`0` wide: none).
+pub fn surface_rim(th : desktop_tokens::Theme, kind : SurfaceKind) -> (Double, Int64) {
+  match surface_rim_of(kind) {
+    SurfaceRimMenu => (desktop_tokens::menu_rim_w, desktop_tokens::menu_rim(th))
+    // (a desktop's floating surfaces take a hairline in both looks: white on white needs an edge as black on black does)
+    SurfaceRimDark => (desktop_tokens::rim_w, th.rim)
+    _ => (0.0, 0L)
+  }
+}
+
+///| The corner `Auto` gives `kind`, as a role of the corner ladder (moved along it by the suite's style).
+pub fn surface_radius_of(kind : SurfaceKind) -> SurfaceRadius {
+  match kind {
+    Canvas => R(0.0)
+    Floating | Pill | Raised | Knob => Capsule
+    Menu => R(desktop_tokens::r_l)
+    Sheet => R(desktop_tokens::r_sheet)
+    Well => R(desktop_tokens::r_l)
+    Dialog => R(desktop_tokens::r_sheet)
+  }
+}
+
+///| The surface a node stands on (`None`: none said, the canvas).
+let surface_on_ctx : ui_context::Context[Option[SurfaceKind]] = ui_context::Context::new(fn() { None })
+
+///| The surface round the one a node stands on (`None`: none said).
+let surface_under_ctx : ui_context::Context[Option[SurfaceKind]] = ui_context::Context::new(fn() { None })
+
+///| Whether a node stands inside a regular liquid glass surface (`surface(..., liquid=LiquidLook::Regular(_))`).
+let surface_on_glass_ctx : ui_context::Context[Bool] = ui_context::Context::new(fn() { false })
+
+///| Whether `v` stands on a regular liquid glass surface (untracked, structural).
+pub fn surface_on_glass(v : view::View) -> Bool {
+  surface_on_glass_ctx.untracked(v)
+}
+
+///| The surface `v` stands on: the nearest one round it, else the canvas (tracked).
+pub fn surface_on(v : view::View) -> SurfaceKind {
+  surface_on_ctx.get(v).unwrap_or(SurfaceKind::Canvas)
+}
+
+///| The surface round the one `v` stands on, what shows through a cut in it (tracked). Where none is said, a sheet:
+///| the only surface a well stands in.
+pub fn surface_under(v : view::View) -> SurfaceKind {
+  surface_under_ctx.get(v).unwrap_or(SurfaceKind::Sheet)
+}
+
+///| `v` drawn as a surface of `kind`: its fill (`fill_by`, followed: another than its kind's, as a switch's track
+///| turning with its knob), its corners (`radius_by` follows a corner that moves, as a growing composer's), its shadow
+///| (`lift`: another than its kind's), its rim. `shown` (followed, `0 … 1`) fades its fill, rim and shadow together and
+///| never what it holds (a chosen chip's float coming and going under its words). `drawn_by` (followed) draws the
+///| ground off its box without laying it out again (a switch's knob widening as it is held, a segmented pill stretched
+///| as it slides). What `v` holds is told it stands on `kind`, so call this before `v` holds anything; unless `tells`
+///| is `false`: then what it holds is told what it was told before (a screen's canvas, under which nothing is said).
+///|
+///| `corners_by` (followed) says each corner apart, top left, top right, bottom right, bottom left (a well's row
+///| taking the well's corners at its ends and a card's as it lifts). `lift_shown` (followed, `0 … 1`) fades the shadow
+///| alone (a row lifted out of its well, whole all along, its shadow coming as it rises). `part_of`: `v` is a piece of
+///| the surface of its own kind it stands on (a well's row lifted out of it): what stands round it stays what stands
+///| round that one, so a cut in it shows what a cut in that one shows.
+///|
+///| `liquid`: how it is drawn where its subtree is drawn of liquid glass (`liquid_drawn`, followed): its ground, its rim
+///| and its shadow those of its glass (`liquid_ground`, `liquid_shadow_of`; no rim: glass draws its own outline), the
+///| glass under them (`liquid_glass`); the solid surface above everywhere else. Unsaid, it is solid whatever the
+///| material: only the chrome that floats over what scrolls under it says how it is glass.
+pub fn surface(
+  v : view::View,
+  kind : SurfaceKind,
+  radius~ : SurfaceRadius = Auto,
+  lift? : SurfaceLift,
+  radius_by? : () -> Double,
+  shown? : () -> Double,
+  fill_by? : () -> Int64,
+  drawn_by? : () -> view::GroundShape,
+  corners_by? : () -> (Double, Double, Double, Double),
+  lift_shown? : () -> Double,
+  shadow_by? : (desktop_tokens::Theme) -> desktop_tokens::Shadow,
+  part_of~ : Bool = false,
+  tells~ : Bool = true,
+  liquid? : LiquidLook,
+) -> view::View {
+  let held_on = surface_on_ctx.untracked(v)
+  let on = held_on.unwrap_or(SurfaceKind::Canvas)
+  // (what the surface it stands on stands on: a flat fill is told apart from its holder as that one is drawn there)
+  let held_under = surface_under_ctx.untracked(v).unwrap_or(SurfaceKind::Canvas)
+  let on_glass = surface_on_glass_ctx.untracked(v)
+  if tells {
+    if !(part_of && held_on == Some(kind)) {
+      surface_under_ctx.provide_is(v, held_on)
+    }
+    surface_on_ctx.provide_is(v, Some(kind))
+    match liquid {
+      Some(LiquidLook::Regular(_)) => surface_on_glass_ctx.provide_is(v, true)
+      None if !(part_of && held_on == Some(kind)) => surface_on_glass_ctx.provide_is(v, false)
+      _ => ()
+    }
+    // (what it holds measures its insets from its sides)
+    edge_from_here(v)
+    // (a surface of its own, not a piece of the one it stands on (a well's row lifted out of it, a swiped row's face
+    // keeping its holder's corners): rows in it stand in by their own density again, whatever stood them on its line
+    // round it, so a grey group in a tray or a disclosure keeps its rows off its sides)
+    if !(held_on == Some(kind) && (part_of || radius == Keep)) {
+      row_side_ctx.provide_is(v, None)
+      row_lane_ctx.provide_is(v, None)
+    }
+  }
+  let faded = fn(c : Int64) -> Int64 {
+    match shown {
+      Some(f) => desktop_tokens::with_alpha(c, f())
+      None => c
+    }
+  }
+  let solid_fill = fn() -> Int64 {
+    faded(
+      match fill_by {
+        Some(f) => f()
+        None => {
+          let th = desktop_tokens::theme(v)
+          if on_glass && liquid is None && (kind == SurfaceKind::Well || kind == SurfaceKind::Pill) && liquid_drawn(v) {
+            desktop_tokens::liquid_pill_on_glass(th.dark)
+          } else {
+            surface_fill_in(th, kind, on, held_under, part_of=part_of && held_on == Some(kind))
+          }
+        }
+      },
+    )
+  }
+  // (glass only where a look is said: its material followed as it is drawn, solid otherwise)
+  let glassy = fn() -> Bool {
+    match liquid {
+      Some(_) => liquid_drawn(v)
+      None => false
+    }
+  }
+  let _ = v.ground(view::Live::By(fn() {
+    match liquid {
+      Some(look) if glassy() => liquid_ground(v, look, solid_fill())
+      _ => solid_fill()
+    }
+  }))
+  match (corners_by, radius_by) {
+    (Some(f), _) => { let _ = v.corners(view::Live::By(fn() { Some(f()) })) }
+    (None, Some(f)) => { let _ = v.radius(view::Live::By(f)) }
+    (None, None) => surface_corners(v, kind, radius)
+  }
+  if surface_rim_of(kind) != SurfaceNoRim {
+    let _ = v.edge(view::Live::By(fn() {
+      if glassy() {
+        (0.0, 0L)
+      } else {
+        let (w, c) = surface_rim(desktop_tokens::theme(v), kind)
+        (w, faded(c))
+      }
+    }))
+  }
+  let up = lift.unwrap_or(surface_lift_of(kind))
+  if up != Flat || liquid is Some(_) || shadow_by is Some(_) {
+    let risen = fn(c : Int64) -> Int64 {
+      match lift_shown {
+        Some(f) => desktop_tokens::with_alpha(c, f())
+        None => c
+      }
+    }
+    let _ = lift(v, fn(th) {
+      let s = match shadow_by {
+        Some(f) => f(th)
+        None => surface_shadow(th, up)
+      }
+      let solid : desktop_tokens::Shadow = { ..s, ink: risen(faded(s.ink)) }
+      match liquid {
+        Some(look) if glassy() => liquid_shadow_of(v, look, solid)
+        _ => solid
+      }
+    })
+  }
+  match drawn_by {
+    Some(f) => { let _ = v.ground_drawn(view::Live::By(f)) }
+    None => ()
+  }
+  match liquid {
+    Some(look) => liquid_glass(v, look, solid_fill)
+    None => ()
+  }
+  v
+}
+
+///| The corner a step of the ladder says (`Step`, `StepIn`; `Full` drawn as a capsule's round ends), any other its
+///| own radius where it says one (`R`, `Concentric`, `Capsule`), `0` where it leaves it to the kind or the node.
+pub fn surface_radius_pt(radius : SurfaceRadius) -> Double {
+  match radius {
+    Step(desktop_tokens::Radius::Full) | StepIn(desktop_tokens::Radius::Full, _) | Capsule => desktop_tokens::r_capsule_any
+    Step(r) => r.pt()
+    StepIn(r, inset) => r.inner(inset.pt())
+    R(r) => r
+    Concentric(outer, inset) => desktop_tokens::concentric(outer, inset)
+    Auto | Keep => 0.0
+  }
+}
+
+///| `v`'s corners as `radius` says for `kind`.
+fn surface_corners(v : view::View, kind : SurfaceKind, radius : SurfaceRadius) -> Unit {
+  match (radius, kind) {
+    (Auto, Canvas) | (Keep, _) => ()
+    (Auto, _) => surface_corners(v, kind, surface_radius_of(kind))
+    // (round ends, or square where the style squares every corner)
+    (Capsule, _) => { let _ = v.radius(view::Live::By(fn() { desktop_tokens::theme(v).corner(desktop_tokens::r_capsule_any) })) }
+    // (a corner of a role moves along the ladder as the suite's style says: drawn again, nothing laid out)
+    (R(r), _) => { let _ = v.radius(view::Live::By(fn() { desktop_tokens::theme(v).corner(r) })) }
+    (Concentric(outer, inset), _) => {
+      let _ = v.radius(view::Live::By(fn() { desktop_tokens::concentric(desktop_tokens::theme(v).corner(outer), inset) }))
+    }
+    (Step(r), _) => { let _ = v.radius(view::Live::By(fn() { desktop_tokens::theme(v).corner(r.pt()) })) }
+    (StepIn(r, inset), _) => {
+      let _ = v.radius(view::Live::By(fn() { desktop_tokens::concentric(desktop_tokens::theme(v).corner(r.pt()), inset.pt()) }))
+    }
+  }
+}
+
+///| A surface of `kind` holding what `children` puts in it; `clips` cuts what it holds to its corners; `tells` and
+///| `liquid` as `surface` says.
+#render_thread
+pub fn Surface(
+  parent : view::View,
+  kind~ : SurfaceKind,
+  radius~ : SurfaceRadius = Auto,
+  clips~ : Bool = false,
+  lift? : SurfaceLift,
+  radius_by? : () -> Double,
+  shown? : () -> Double,
+  fill_by? : () -> Int64,
+  drawn_by? : () -> view::GroundShape,
+  corners_by? : () -> (Double, Double, Double, Double),
+  lift_shown? : () -> Double,
+  shadow_by? : (desktop_tokens::Theme) -> desktop_tokens::Shadow,
+  part_of~ : Bool = false,
+  tells~ : Bool = true,
+  liquid? : LiquidLook,
+  children~ : (view::View) -> Unit,
+) -> view::View {
+  parent.box(fn(s : view::View) -> Unit {
+    let _ = surface(
+      s,
+      kind,
+      radius=radius,
+      lift?=lift,
+      radius_by?=radius_by,
+      shown?=shown,
+      fill_by?=fill_by,
+      drawn_by?=drawn_by,
+      corners_by?=corners_by,
+      lift_shown?=lift_shown,
+      shadow_by?=shadow_by,
+      part_of~,
+      tells~,
+      liquid?=liquid,
+    )
+    if clips {
+      let _ = s.clips(view::Live::Is(true))
+    }
+    children(s)
+  })
+}
+
+///| `v` drawn as a ring of `ink` `width` wide inside its edge, `radius` round, nothing filled under it: what marks the
+///| chosen one of a few tiles (`ChoiceTiles`).
+pub fn chosen_ring(v : view::View, radius~ : Double, width~ : Double, ink~ : Ink = Ink::Accent) -> view::View {
+  v
+  .radius(view::Live::By(fn() { desktop_tokens::theme(v).corner(radius) }))
+  .edge(view::Live::By(fn() { (width, ink_of(desktop_tokens::theme(v), ink)) }))
+  .ground(view::Live::By(fn() { desktop_tokens::with_alpha(ink_of(desktop_tokens::theme(v), ink), 0.0) }))
+}
+
+///| How far in from the sides of the surface it lies on what a node holds already stands, from the window's width:
+///| what the `PageInset`s round it laid it in by, nothing on a surface of its own (a surface says so for what it holds).
+let surface_edge_taken_ctx : ui_context::Context[(Double) -> Double] = ui_context::Context::new(fn() { surface_edge_none })
+
+///| How far a row stands what it holds in from its sides where what holds it says so (`Some`): a container that
+///| already stands what it holds in from its own sides (a disclosure group's `16pt`, a tray step's `dialog_pad`), so a
+///| row's lead, its words and its end line up with the container's own words and its head's ×, never in twice. `None`
+///| (as unsaid, and again on every surface of its own: a grey group in such a container): the row's density says.
+pub let row_side_ctx : ui_context::Context[Option[Double]] = ui_context::Context::new(fn() { None })
+
+///| The side line rows straight in what says so stand on (`Some`, how far in from the sides of the surface it lies on
+///| in a window so wide: a sheet's body, `sheet_x`): such a row, drawn on nothing at rest, stands what it holds (its
+///| lead, its words, its end) on that line, on the edges of the head's ×, of a field and of a grey group over or under
+///| it; its box (its wash, a control's corners, `row_lane_r`) reaches out past the line to `row_lane_wash_inset` from
+///| the surface's sides, never onto them (`desktop_tokens::row_lane_box_x` / `row_lane_pad`, less what laid it in
+///| already, `edge_taken`, so never in twice). `None` (as unsaid, again on every surface of its own, and wherever
+///| `row_side_ctx` says how far in rows stand): the row stands across what holds it, as its density says.
+pub let row_lane_ctx : ui_context::Context[Option[(Double) -> Double]] = ui_context::Context::new(fn() { None })
+
+///| Nothing laid in.
+fn surface_edge_none(_w : Double) -> Double {
+  0.0
+}
+
+///| What `v` holds measures its insets from the sides of the surface `v` is (a well's, a sheet's card's): nothing laid
+///| in yet. Said by `surface` for every surface that tells what it holds what it stands on.
+pub fn edge_from_here(v : view::View) -> Unit {
+  surface_edge_taken_ctx.provide_is(v, surface_edge_none)
+}
+
+///| How far in from the sides of the surface it lies on what `v` holds already stands (what the `PageInset`s round it
+///| laid it in by). Read where the window's width is followed.
+pub fn edge_taken(v : view::View) -> Double {
+  surface_edge_taken_ctx.untracked(v)(v.window_w())
+}
+
+///| How far in what `v` holds lays itself to stand `x` in from the sides of the surface it lies on: `x` less what
+///| the `PageInset`s round it laid it in already (never below `0`). Every component that lays itself in from those
+///| sides (`page_x`, `group_x`) takes its inset through this, so one placed in a `PageInset` (or anything that laid it
+///| in) never stands in twice. Read where the window's width is followed (`View::window_w`).
+pub fn edge_x(v : view::View, x : Double) -> Double {
+  let taken = surface_edge_taken_ctx.untracked(v)(v.window_w())
+  if x > taken { x - taken } else { 0.0 }
+}
+
+///| How far in what `v` holds lays itself to stand on the side line `line` draws in a window so wide (`sheet_x`,
+///| `group_x`), less what laid it in already (`edge_x`). Read where the window's width is followed.
+pub fn edge_line_x(v : view::View, line : (Double) -> Double) -> Double {
+  edge_x(v, line(v.window_w()))
+}
+
+///| How far in from the sides of the surface it lies on a row in `v` on the side line `line` draws stands its box (its
+///| wash): `row_lane_wash_inset` at most, less what laid it in already (`desktop_tokens::row_lane_box_x`); and
+///| (`lane_pad`) how far that box stands what it holds in, so it is on the line, never in twice
+///| (`desktop_tokens::row_lane_pad`). Read where the window's width is followed.
+pub fn lane_box_x(v : view::View, line : (Double) -> Double) -> Double {
+  desktop_tokens::row_lane_box_x(line(v.window_w()), edge_taken(v))
+}
+
+///|
+pub fn lane_pad(v : view::View, line : (Double) -> Double) -> Double {
+  desktop_tokens::row_lane_pad(line(v.window_w()), edge_taken(v))
+}
+
+///| `v`'s padding standing what it holds `page_x` in from the sides of the surface it lies on (less what laid it in
+///| already: `edge_x`), `above` over it and `below` under it.
+pub fn page_x_padding(v : view::View, above~ : Double = 0.0, below~ : Double = 0.0) -> view::Live[(Double, Double, Double, Double)] {
+  view::Live::By(fn() {
+    let x = edge_x(v, desktop_tokens::page_x)
+    (x, above, x, below)
+  })
+}
