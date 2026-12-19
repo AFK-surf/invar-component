@@ -41,6 +41,8 @@ pub struct CreateSt {
   ///| The axis whose options are open (`Menu::CreateAxisMenu`).
   pub axis : signals::Signal[Int]
   pub dialog : signals::Signal[CreateDialog]
+  ///| The trigger node that opened the active workbench dialog (`None` when opened by shortcut).
+  pub dialog_opener : signals::Ref[Option[view::NodeId]]
   pub preview : signals::Signal[CreatePreview]
   ///| What was copied last (`"preset"`, `"code"`), its tick shown a moment; bumped each copy.
   pub copied : signals::Signal[String]
@@ -56,6 +58,7 @@ pub fn CreateSt::new() -> CreateSt {
     locks: signals::signal(Array::make(suite_axes.length(), false)),
     axis: signals::signal(0),
     dialog: signals::signal(CreateDialog::NoDialog),
+    dialog_opener: ui::ref_new(None),
     preview: signals::signal(CreatePreview::Bento),
     copied: signals::signal(""),
     copied_n: signals::signal(0),
@@ -175,16 +178,22 @@ pub fn St::create_toggle_lock(self : St, a : Int) -> Unit {
   }
 }
 
+///| Open a workbench dialog, remembering `opener` (when triggered by a button) so focus returns to it on close.
+pub fn St::open_create_dialog(self : St, d : CreateDialog, opener~ : Option[view::NodeId] = None) -> Unit {
+  self.create.dialog_opener.v = opener
+  signals::batch(fn() {
+    self.menu.set(Menu::NoMenu)
+    self.create.dialog.set(d)
+  })
+}
+
 ///| What a key or a Menu row asks for, done.
 pub fn St::create_act(self : St, act : CreateAct) -> Unit {
   let c = self.create
   let h = signals::untracked(fn() { c.hist.get() })
   match act {
     CreateAct::Navigate => self.open_cmdk()
-    CreateAct::OpenPreset => {
-      self.menu.set(Menu::NoMenu)
-      c.dialog.set(CreateDialog::OpenPresetDialog)
-    }
+    CreateAct::OpenPreset => self.open_create_dialog(CreateDialog::OpenPresetDialog)
     CreateAct::Shuffle => self.create_shuffle()
     CreateAct::LightDark => self.set_dark(!signals::untracked(fn() { self.dark.get() }))
     CreateAct::Undo => if h.can_undo() { self.create_commit(h.undo()) }
@@ -371,14 +380,40 @@ fn canvas_btn(parent : view::View, st : St, look : signals::Computed[SuiteLook],
   }, disabled=fn() { !can() })
 }
 
-///| The workbench's dialogs over the window: Open Preset and Get Code, each a card over a scrim, Escape or a press
-///| outside closing it.
+///| The workbench's dialogs over the window: Open Preset and Get Code, each a card over a scrim with modal focus
+///| isolation (Tab/Shift+Tab stay inside, Escape or a press outside closes it and returns focus to its opener).
 pub fn create_dialog_layer(layer : view::View, st : St, p : Presence) -> Unit {
   let close = fn() { st.create.dialog.set(CreateDialog::NoDialog) }
+  let dialog_top = fn() -> Double {
+    let wh = layer.window_h()
+    if wh > 700.0 { 120.0 } else if wh > 520.0 { 48.0 } else { 16.0 }
+  }
+  let dialog_bot = 16.0
+  // (modal focus isolation: Tab/Shift+Tab cannot leak to background; focus returns to opener on close/Esc)
   let _ = layer
   .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
   .lines_up(view::Live::Is(Some(view::Along::Middle)))
+  .modal(view::Live::By(fn() { p.up() }))
   .presses(view::Live::By(fn() { p.up() }))
+  .hides(view::Live::By(fn() { !p.up() }))
+  .on_key(fn(k) {
+    let cmd = (k.mods & (ui::mod_cmd | ui::mod_ctrl)) != 0
+    if cmd && k.code == 1107 {
+      st.open_cmdk()
+      true
+    } else if k.code == ui::key_escape {
+      close()
+      true
+    } else {
+      false
+    }
+  })
+  match st.create.dialog_opener.v {
+    Some(oid) => {
+      let _ = layer.opened_by(view::Opener::ByNode(oid))
+    }
+    None => ()
+  }
   let _ = layer.box(fn(scrim : view::View) {
     let _ = scrim
     .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
@@ -389,13 +424,23 @@ pub fn create_dialog_layer(layer : view::View, st : St, p : Presence) -> Unit {
   })
   // (the dialog opened, held as it goes: what it shows does not change on its way out)
   let which = signals::untracked(fn() { st.create.dialog.get() })
+  let focus_target : signals::Ref[Option[view::View]] = ui::ref_new(None)
   let _ = layer.box(fn(card : view::View) {
     let _ = card
-    .margin(view::Live::By(fn() { (12.0, if layer.window_h() > 700.0 { 120.0 } else { 48.0 }, 12.0, 16.0) }))
+    .margin(view::Live::By(fn() { (12.0, dialog_top(), 12.0, dialog_bot) }))
     .width(view::Live::By(fn() {
       let most = if which == CreateDialog::CodeDialog { 720.0 } else { 460.0 }
       let w = layer.window_w() - 24.0
       Some(if w > most { most } else { w })
+    }))
+    .max_height(view::Live::By(fn() {
+      let wh = layer.window_h()
+      if wh > 0.0 {
+        let avail = wh - dialog_top() - dialog_bot
+        Some(if avail > 160.0 { avail } else { 160.0 })
+      } else {
+        None
+      }
     }))
     .padding(view::Live::Is((dialog_pad, dialog_pad, dialog_pad, dialog_pad)))
     .gap(view::Live::Is(14.0))
@@ -410,15 +455,23 @@ pub fn create_dialog_layer(layer : view::View, st : St, p : Presence) -> Unit {
     let _ = p.moves(card, 0.0, -8.0)
     match which {
       CreateDialog::CodeDialog => code_dialog(card, st, close)
-      _ => preset_dialog(card, st, close)
+      _ => focus_target.v = preset_dialog(card, st, close)
     }
   })
+  match focus_target.v {
+    Some(fv) => {
+      let _ = layer.focus_opens(fv)
+    }
+    None => {
+      let _ = layer.focus_opens_first()
+    }
+  }
 }
 
 ///| A dialog's head: its title, a line under it, the close button.
 fn dialog_head(card : view::View, st : St, title : () -> String, line : () -> String, close : () -> Unit) -> Unit {
   let _ = hrow(card, 8.0, fn(r) {
-    let _ = r.lines_up(view::Live::Is(Some(view::Along::Start)))
+    let _ = r.lines_up(view::Live::Is(Some(view::Along::Start))).shrink(view::Live::Is(0.0))
     let _ = vcol(r, 4.0, fn(c) {
       let _ = c.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
       let _ = txt(c, st, title, 17.0, weight=600, tracking=-0.2)
@@ -430,8 +483,9 @@ fn dialog_head(card : view::View, st : St, title : () -> String, line : () -> St
 
 ///| Open Preset: a field a code is pasted or typed in, its suite opened the moment it reads as one (a step undone
 ///| like any other), what it says shown under the field.
-fn preset_dialog(card : view::View, st : St, close : () -> Unit) -> Unit {
+fn preset_dialog(card : view::View, st : St, close : () -> Unit) -> Option[view::View] {
   let field = ui::Field::new()
+  let field_view : signals::Ref[Option[view::View]] = ui::ref_new(None)
   let text = signals::signal("")
   let read = signals::computed(fn(_p) { suite_of_code(text.get()) })
   dialog_head(card, st, fn() { st.tr("Open Preset", "打开预设") }, fn() {
@@ -442,6 +496,7 @@ fn preset_dialog(card : view::View, st : St, close : () -> Unit) -> Unit {
     .row(view::Live::Is(true))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     .height(view::Live::Is(Some(44.0)))
+    .shrink(view::Live::Is(0.0))
     .padding(view::Live::Is((14.0, 0.0, 14.0, 0.0)))
     .radius(view::Live::Is(dialog_inner_r))
     .ground(view::Live::By(fn() { st.p().muted }))
@@ -452,7 +507,7 @@ fn preset_dialog(card : view::View, st : St, close : () -> Unit) -> Unit {
     let _ = txt(box, st, fn() { "--preset" }, 14.0, ink=fn(p) { p.ink3 }, mono=true)
     let _ = box.box(fn(f : view::View) {
       let _ = f.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0))).margin(view::Live::Is((8.0, 0.0, 0.0, 0.0)))
-      let _ = ui::field(f, field, placeholder=suite_default().encode(), font_size=14.0, line=20.0, max_lines=1, enter_sends=true, mono=true, colors_by=fn() {
+      let fv = ui::field(f, field, placeholder=suite_default().encode(), font_size=14.0, line=20.0, max_lines=1, enter_sends=true, mono=true, colors_by=fn() {
         let p = st.p()
         (p.ink, p.ink3, p.accent)
       }, edited=fn(s) {
@@ -465,6 +520,7 @@ fn preset_dialog(card : view::View, st : St, close : () -> Unit) -> Unit {
           None => ()
         }
       }, submitted=fn(s) { if suite_of_code(s) is Some(_) { close() } }, label="Preset code")
+      field_view.v = Some(fv)
     })
   })
   let _ = txt(card, st, fn() {
@@ -476,15 +532,17 @@ fn preset_dialog(card : view::View, st : St, close : () -> Unit) -> Unit {
     if read.get() is Some(_) { p.positive } else if text.get().trim(" \t\n\r") == "" { p.ink3 } else { p.danger }
   })
   let _ = hrow(card, 8.0, fn(r) {
+    let _ = r.shrink(view::Live::Is(0.0))
     spring(r)
     let _ = pill(r, st, fn() { st.tr("Done", "完成") }, close, h=34.0, solid=true, pad=16.0)
   })
   // (the field taken at once: a code pasted straight in)
   field.focus()
+  field_view.v
 }
 
-///| Get Code: the suite's theme in Pion and its `pion.toml` line, coloured as the library's code is, and Copy (its
-///| glyph turning to a tick a moment once it is copied).
+///| Get Code: the suite's theme in Pion and its `pion.toml` line, coloured as the library's code is, vertically
+///| scrollable on short viewports so the footer Copy bar stays pinned inside the viewport.
 fn code_dialog(card : view::View, st : St, close : () -> Unit) -> Unit {
   let code = signals::computed(fn(_p) { suite_code_snippet(st.create.suite()) })
   dialog_head(card, st, fn() { st.tr("Get Code", "获取代码") }, fn() {
@@ -492,22 +550,28 @@ fn code_dialog(card : view::View, st : St, close : () -> Unit) -> Unit {
   }, close)
   let _ = card.box(fn(block : view::View) {
     let _ = block
+    .shrink(view::Live::Is(1.0))
+    .min_height(view::Live::Is(Some(0.0)))
+    .clips(view::Live::Is(true))
     .padding(view::Live::Is((14.0, 12.0, 14.0, 12.0)))
     .radius(view::Live::Is(dialog_inner_r))
     .ground(view::Live::By(fn() { st.p().muted }))
     .edge(view::Live::By(fn() { (1.0, st.p().card_edge) }))
-    // (its lines whole, scrolled across where the card has not the room for the longest)
-    let _ = ui::scroll_row(block, fn(src : view::View) {
-      src.pick(fn() { code.get() }, fn(col, text) {
-        for l in code_lines(text, most=code_dialog_cols) {
-          let _ = col.box(fn(ln : view::View) {
-            let _ = ln.words_runs(view::Live::By(fn() { line_runs(l, st.p()) }), look=view::WordsLook::of(12.5, line=20.0, wrap=false)).words_face(view::Live::Is(Some(3)))
-          })
-        }
-      }, at_once=true)
-    }, fill=false, bar=false)
+    // (scrolls vertically on short landscape/mobile screens and horizontally on narrow cards)
+    let _ = ui::scroll_box(block, fn(vsc : view::View) {
+      let _ = ui::scroll_row(vsc, fn(src : view::View) {
+        src.pick(fn() { code.get() }, fn(col, text) {
+          for l in code_lines(text, most=code_dialog_cols) {
+            let _ = col.box(fn(ln : view::View) {
+              let _ = ln.words_runs(view::Live::By(fn() { line_runs(l, st.p()) }), look=view::WordsLook::of(12.5, line=20.0, wrap=false)).words_face(view::Live::Is(Some(3)))
+            })
+          }
+        }, at_once=true)
+      }, fill=false, bar=false)
+    }, fill=false)
   })
   let _ = hrow(card, 8.0, fn(r) {
+    let _ = r.shrink(view::Live::Is(0.0))
     let _ = txt(r, st, fn() { "--preset " + st.create.suite().encode() }, 12.0, ink=fn(p) { p.ink3 }, mono=true)
     spring(r)
     copy_pill(r, st, "code", fn() { st.tr("Copy", "复制") }, fn() { code.get() }, solid=true)
