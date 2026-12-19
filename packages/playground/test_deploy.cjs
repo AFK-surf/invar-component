@@ -1,4 +1,4 @@
-// node packages/mobile_playground/test_deploy.cjs <invar checkout> — four releases published by deploy.py into a
+// INVAR_MOBILE_ROOT=<invar-mobile checkout> node packages/playground/test_deploy.cjs <invar checkout> — four releases published by deploy.py into a
 // temporary root: hashed assets with their .gz / .gzb / .br twins, a boot index.html that parses, `current` swapped
 // atomically, and each release keeping only the two before it's own hashed assets (never what those kept).
 "use strict";
@@ -30,7 +30,7 @@ function wasmOf(n) {
 }
 function release(n) {
   const src = fs.mkdtempSync(path.join(os.tmpdir(), "pg-src-"));
-  fs.writeFileSync(path.join(src, "mobile_playground.wasm"), wasmOf(n));
+  fs.writeFileSync(path.join(src, "invar_playground.wasm"), wasmOf(n));
   fs.writeFileSync(path.join(src, "index.html"), "<!doctype html><title>x</title>");
   for (const f of ["host.js", "host_webgpu.js", "pion_host_bridge.mjs", "pion_wasm_rt_web.min.mjs"]) {
     fs.writeFileSync(path.join(src, f), `// ${f} of release ${n}\nexport const v = ${n};\n`.repeat(n === 1 ? 1 : 2));
@@ -112,7 +112,10 @@ check("the shell's palette is AffectUI's (affect_theme.pion + mobile_tokens them
 });
 check("the palette's values are the ones the Pion sources hold", () => {
   const src = fs.readFileSync(path.join(here, "src", "affect_theme.pion"), "utf8");
-  const tok = fs.readFileSync(path.join(here, "..", "mobile_tokens", "src", "theme.pion"), "utf8");
+  // (mobile_tokens is the pinned AFK-surf/invar-mobile's: INVAR_MOBILE_ROOT is a checkout of the revision pion.toml names)
+  const mobile = process.env.INVAR_MOBILE_ROOT;
+  assert.ok(mobile, "set INVAR_MOBILE_ROOT to the pinned invar-mobile checkout");
+  const tok = fs.readFileSync(path.join(mobile, "packages", "mobile_tokens", "src", "theme.pion"), "utf8");
   for (const v of ["0x262626FFL", "0xFFFFFF12L", "0xE8E8E8FFL", "0x0D0D0D0EL"]) assert.ok(src.includes(v), v);
   for (const v of ["0xF2F2F2FFL", "0xF9F9F9FFL", "0xE7E7E7FFL", "0x0D0D0DFFL", "0x6B6B6BFFL", "0xA3A3A3FFL", "0x0285FFFFL",
     "0x0F0F0FFFL", "0x1A1A1AFFL", "0x212121FFL", "0x2C2C2EFFL", "0x363638FFL", "0xF5F5F5FFL", "0x9C9C9CFFL", "0x5E5E5EFFL", "0x3D9BFFFFL"]) {
@@ -125,7 +128,7 @@ function boot({ saved, search = "", hash = "", language = "en-US" }) {
   const script = [...bootHtml().matchAll(/<script(?:[^>]*)>([\s\S]*?)<\/script>/g)].map(m => m[1]).filter(s => s.trim())[0];
   const meta = { a: { content: "#F2F2F2" }, setAttribute(k, v) { this.a[k] = String(v); }, getAttribute(k) { return this.a[k]; } };
   const de = { className: "", style: {}, dataset: {} };
-  const store = new Map(saved === undefined ? [] : [["invar-mobile-playground-v1", typeof saved === "string" ? saved : JSON.stringify(saved)]]);
+  const store = new Map(saved === undefined ? [] : [["invar-component-playground-v1", typeof saved === "string" ? saved : JSON.stringify(saved)]]);
   const sandbox = {
     document: {
       readyState: "loading", documentElement: de, head: { appendChild() {} },
@@ -188,8 +191,8 @@ check("boot: ?pg= and ?dark= over localStorage", () => {
 });
 check("boot: routes", () => {
   const r = h => boot({ hash: h }).de.dataset.route;
-  assert.deepStrictEqual(["", "#", "#/", "#/desktop", "#/design-system", "#/saved", "#/device", "#/components/avatar"].map(r),
-    ["lib", "lib", "lib", "desktop", "lib", "saved", "device", "detail"]);
+  assert.deepStrictEqual(["", "#", "#/", "#/desktop", "#/desktop/window", "#/design-system", "#/saved", "#/device", "#/components/avatar"].map(r),
+    ["lib", "lib", "lib", "desktop", "desktop", "lib", "saved", "device", "detail"]);
 });
 
 fs.rmSync(root, { recursive: true, force: true });

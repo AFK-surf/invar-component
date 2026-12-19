@@ -1,4 +1,4 @@
-// node packages/mobile_playground/storage_test.cjs — the playground's web storage, clipboard, route and links out, each case in
+// node packages/playground/storage_test.cjs — the playground's web storage, clipboard, route and links out, each case in
 // a fresh context with its own localStorage / IndexedDB / navigator fakes.
 "use strict";
 const fs = require("fs");
@@ -7,7 +7,7 @@ const vm = require("vm");
 const assert = require("assert");
 
 const source = fs.readFileSync(path.join(__dirname, "storage.mjs"), "utf8");
-const K = { main: "invar-mobile-playground-v1", spill: "invar-mobile-playground-pending", migrated: "invar-mobile-playground-idb-migrated-v1" };
+const K = { main: "invar-component-playground-v1", spill: "invar-component-playground-pending", migrated: "invar-component-playground-idb-migrated-v1" };
 
 function fakeLocalStorage(init = {}, opts = {}) {
   const m = new Map(Object.entries(init));

@@ -65,7 +65,7 @@ async function newPage() {
 const shoot = async p => (step("screenshot"), 0) || (await p.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false })).data;
 const raf2 = "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))";
 
-// The page under test, with the wasm held: every request for mobile_playground.<h>.wasm paused until let go.
+// The page under test, with the wasm held: every request for invar_playground.<h>.wasm paused until let go.
 const page = await newPage();
 await page.send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: DSF, mobile: false });
 await page.send("Network.enable");
@@ -74,7 +74,7 @@ let held = [], holding = false;
 page.listeners.push(m => {
   if (m.method !== "Fetch.requestPaused") return;
   const { requestId, request } = m.params;
-  if (holding && /mobile_playground\.[0-9a-f]{12}\.wasm/.test(request.url)) held.push(requestId);
+  if (holding && /invar_playground\.[0-9a-f]{12}\.wasm/.test(request.url)) held.push(requestId);
   else page.send("Fetch.continueRequest", { requestId }).catch(() => {});
 });
 await page.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] });
@@ -163,7 +163,7 @@ async function scene(name, hash, dark) {
     await within(l, 20000, "DOMContentLoaded (navigate)");
     await waitReady();
   }
-  await page.evalJs(`localStorage.setItem("invar-mobile-playground-v1", ${JSON.stringify(JSON.stringify(dark ? [["pg dark", "pg dark 1"]] : [["pg dark", "pg dark 0"]]))}); 1`);
+  await page.evalJs(`localStorage.setItem("invar-component-playground-v1", ${JSON.stringify(JSON.stringify(dark ? [["pg dark", "pg dark 1"]] : [["pg dark", "pg dark 0"]]))}); 1`);
   holding = true; held = [];
   const l = loaded();
   step(name + ": reload, wasm held");

@@ -21,7 +21,7 @@ def make_fake_release(d: Path, tag: str) -> dict[str, bytes]:
     d.mkdir(parents=True, exist_ok=True)
     files = {
         'index.html': b'<!doctype html>',
-        'mobile_playground.wasm': b'\0asm\x01\x00\x00\x00' + tag.encode() * 10,
+        'invar_playground.wasm': b'\0asm\x01\x00\x00\x00' + tag.encode() * 10,
         'host.js': f'globalThis.__hostTag = "{tag}"; globalThis.__mbhost = {{ sawPending: !!globalThis.__invarPendingWebGPU, tag: "{tag}" }};'.encode(),
         'host_webgpu.js': f'globalThis.__invarPendingWebGPU = {{ abi: 3, tag: "{tag}", factory: () => ({{}}) }};'.encode(),
         'pion_host_bridge.mjs': f'export function attachHostBridge() {{ return {{ enter() {{}}, frameTimes: [] }}; }} // {tag}'.encode(),
@@ -149,7 +149,7 @@ async function runCase(name, opts) {
     clearTimeout,
     queueMicrotask,
     console,
-    location: { href: 'https://example.com/invar-mobile/' + (opts.search || ''), search: opts.search || '', hash: '', reload() {} },
+    location: { href: 'https://example.com/invar-component/' + (opts.search || ''), search: opts.search || '', hash: '', reload() {} },
     WebAssembly: { RuntimeError: class {}, CompileError: class {}, LinkError: class {}, async compile() { return {}; }, async instantiate() { return { exports: {} }; } },
     addEventListener(t, fn) { (listeners[t] ||= []).push(fn); },
     removeEventListener() {},
@@ -204,7 +204,7 @@ async function runCase(name, opts) {
 
   ctxObj.fetch = async (url) => {
     const u = String(url);
-    if (u.includes('mobile_playground')) {
+    if (u.includes('invar_playground')) {
       return { ok: true, status: 200, headers: { get: () => 'application/wasm' }, async arrayBuffer() { return Buffer.from('\0asm\x01\x00\x00\x00'); } };
     }
     return { ok: false, status: 404 };

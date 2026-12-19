@@ -2,9 +2,9 @@
 // The playground's settings kept in localStorage, read synchronously at load so the first frame already has them;
 // a one-time idle migration of the old IndexedDB store; the clipboard; and the address bar's hash (#/components/<id>,
 // #/device, #/desktop, #/saved) followed both ways, with Back and Forward.
-const storageKey = "invar-mobile-playground-v1";
-const legacySpillKey = "invar-mobile-playground-pending";
-const migratedKey = "invar-mobile-playground-idb-migrated-v1";
+const storageKey = "invar-component-playground-v1";
+const legacySpillKey = "invar-component-playground-pending";
+const migratedKey = "invar-component-playground-idb-migrated-v1";
 const records = new Map();
 const warn = error => { try { console.warn("Playground settings unavailable", error); } catch {} };
 
@@ -106,7 +106,7 @@ function markMigrated() {
 function migrateLegacyIndexedDB() {
   try {
     if (typeof indexedDB === "undefined" || !indexedDB || !indexedDB.open) return;
-    const request = indexedDB.open("invar-mobile-playground", 1);
+    const request = indexedDB.open("invar-component-playground", 1);
     request.onerror = () => {};
     request.onupgradeneeded = () => {
       // (a fresh database holds nothing to migrate: drop it unmade, and only then call it done)

@@ -94,6 +94,7 @@ function pngStats(buf) {
 
 const shots = [
   ["01_webgpu_light_library_1280", 1280, 800, "#/", ""],
+  ["02_webgpu_dark_desktop_1280", 1280, 800, "#/desktop", "dark"],
   ["09_webgpu_liquid_glass_1280", 1280, 800, "#/components/tab-bar", "glass"],
 ];
 const report = { shots: [] };

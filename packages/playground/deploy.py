@@ -20,7 +20,7 @@ DELTA_ASSET_RE = re.compile(r'^[0-9a-f]{12}-[0-9a-f]{12}\.delta(?:\.gz|\.gzb|\.b
 RETAIN_PREV_RELEASES = 2
 EXPECTED = {
     'index.html',
-    'mobile_playground.wasm',
+    'invar_playground.wasm',
     'host.js',
     'host_webgpu.js',
     'pion_host_bridge.mjs',
@@ -153,7 +153,7 @@ def generate_wasm_deltas(root: Path, release_dir: Path, wasm_path: Path, new_sha
                     'make',
                     '--old', str(old_wasm),
                     '--new', str(wasm_path),
-                    '--name', 'mobile_playground.wasm',
+                    '--name', 'invar_playground.wasm',
                     '--out', str(cached_delta),
                 ],
                 capture_output=True,
@@ -222,7 +222,7 @@ def build_boot_html(manifest: dict, root: Path, keep_font_preload: bool = False)
 const M={manifest_json};
 const Y=window,D=document,K=location,W=WebAssembly,N=()=>performance.now(),F=n=>+n.toFixed(2);
 const q=new URLSearchParams(K.search),dk=q.get("dark"),pg=(q.get("pg")||"").split(","),cw=q.get("wasm");
-const LS_PG="invar-mobile-playground-v1",LS_WH="invar-pg-wasm-h";
+const LS_PG="invar-component-playground-v1",LS_WH="invar-component-pg-wasm-h";
 
 // 0ms synchronous theme / sidebar / language / route resolution before first paint.
 // Reads what storage.mjs writes: JSON of [key, line] pairs (also plain lines or {{key: line}}), the main key then the
@@ -230,7 +230,7 @@ const LS_PG="invar-mobile-playground-v1",LS_WH="invar-pg-wasm-h";
 // old `pg zh 1|0` over the language said (the bare `dark 1` / `side 0` / `glass 1` / `lang <tag>` still read).
 const LT=t=>{{t=String(t||"").toLowerCase();return t.startsWith("zh")?"zh":t.startsWith("ko")?"ko":t.startsWith("ja")?"ja":t.startsWith("de")?"de":t.startsWith("es")?"es":"en"}};
 let isDark=null,sideOpen=true,lang="",glass=false,said="",legacy="";
-for(const lk of[LS_PG,"invar-mobile-playground-pending"]){{
+for(const lk of[LS_PG,"invar-component-playground-pending"]){{
   try{{
     const raw=Y.localStorage?.getItem(lk);
     if(!raw)continue;
@@ -264,7 +264,7 @@ de.className=isDark?"d":"l";
 if(de.style)de.style.colorScheme=isDark?"dark":"light";
 try{{D.querySelector?.('meta[name="theme-color"]')?.setAttribute("content",isDark?"#0F0F0F":"#F2F2F2")}}catch{{}}
 const hs=K.hash||"";
-const route=(!hs||hs==="#"||hs==="#/"||hs==="#/design-system")?"lib":hs==="#/desktop"?"desktop":hs==="#/saved"?"saved":hs==="#/device"?"device":"detail";
+const route=(!hs||hs==="#"||hs==="#/"||hs==="#/design-system")?"lib":(hs==="#/desktop"||hs.startsWith("#/desktop/"))?"desktop":hs==="#/saved"?"saved":hs==="#/device"?"device":"detail";
 if(de.dataset){{
   de.dataset.side=sideOpen?"1":"0";
   de.dataset.lang=lang;
@@ -304,7 +304,7 @@ const rawB=(q.get("INVAR_WEB_BACKEND")??q.get("MBUI_WEB_BACKEND")??"").trim().to
 const hasGpu=(()=>{{try{{const nav=Y.navigator||(typeof navigator!=="undefined"?navigator:null);return !!(nav?.gpu&&typeof nav.gpu.requestAdapter==="function")}}catch{{return false}}}})();
 const wantWgpu=!!M.webgpu&&hasGpu&&(rawB==="webgpu"||((!rawB||rawB==="auto")&&!isAutoFb()));
 
-const openCache=()=>{{try{{return "caches"in Y&&Y.caches?Y.caches.open("invar-pg-v2").catch(()=>null):Promise.resolve(null)}}catch{{return Promise.resolve(null)}}}};
+const openCache=()=>{{try{{return "caches"in Y&&Y.caches?Y.caches.open("invar-component-pg-v2").catch(()=>null):Promise.resolve(null)}}catch{{return Promise.resolve(null)}}}};
 
 async function cleanPrefix(cache,keepUrl,re){{
   if(!cache)return;
@@ -371,7 +371,7 @@ async function fetchDeltaBytes(dInfo,signal){{
 }}
 
 let pendingCacheSave=null;
-const wasmRe=/\\/mobile_playground\\.[0-9a-f]{{12}}\\.wasm$/;
+const wasmRe=/\\/invar_playground\\.[0-9a-f]{{12}}\\.wasm$/;
 
 async function compileWasmResponse(res,t0){{
   const k=N();
@@ -426,14 +426,14 @@ async function loadWasm(){{
       try{{
         let oldReq=null,old12=null;
         if(saved&&M.deltas[saved]){{
-          const cand=abs("./mobile_playground."+saved+".wasm");
+          const cand=abs("./invar_playground."+saved+".wasm");
           const hit=await cache.match(cand);
           if(hit&&hit.ok){{oldReq=cand;old12=saved}}
         }}
         if(!oldReq){{
           const ks=await cache.keys();
           for(const req of ks){{
-            const m=req.url.match(/\\/mobile_playground\\.([0-9a-f]{{12}})\\.wasm$/);
+            const m=req.url.match(/\\/invar_playground\\.([0-9a-f]{{12}})\\.wasm$/);
             if(m&&m[1]!==M.wasm.h&&M.deltas[m[1]]){{oldReq=req;old12=m[1];break}}
           }}
         }}
@@ -589,8 +589,11 @@ else startApp();
         '<html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
         '<meta name="theme-color" content="#F2F2F2">'
-        '<link rel="icon" href="data:,"><title>Invar</title>'
-        '<meta name="description" content="Invar">'
+        '<link rel="icon" href="data:,"><title>Invar Components</title>'
+        '<meta name="description" content="Invar Components: native-feeling GPU components for Pion and Invar, Mobile and Desktop.">'
+        '<meta property="og:title" content="Invar Components">'
+        '<meta property="og:url" content="https://afk-surf.github.io/invar-component/">'
+        '<link rel="canonical" href="https://afk-surf.github.io/invar-component/">'
         f'{preloads}'
         f'<script>{boot_js}</script>'
         '<style>'
@@ -661,7 +664,7 @@ else startApp();
 
 
 def prepare_release(root: Path, d: Path, keep_font_preload: bool = False) -> dict:
-    assert (d / 'mobile_playground.wasm').read_bytes()[:4] == b'\0asm'
+    assert (d / 'invar_playground.wasm').read_bytes()[:4] == b'\0asm'
 
     # Copy browser wasm-delta applier into release dir
     delta_web_src = root / 'tools' / 'web' / 'wasm-delta.mjs'
@@ -674,7 +677,7 @@ def prepare_release(root: Path, d: Path, keep_font_preload: bool = False) -> dic
         ('webgpu', 'host_webgpu.js', 'host_webgpu', '.js'),
         ('rt', 'pion_wasm_rt_web.min.mjs', 'pion_wasm_rt_web', '.mjs'),
         ('bridge', 'pion_host_bridge.mjs', 'pion_host_bridge', '.mjs'),
-        ('wasm', 'mobile_playground.wasm', 'mobile_playground', '.wasm'),
+        ('wasm', 'invar_playground.wasm', 'invar_playground', '.wasm'),
     ]
     if (d / 'wasm_delta.mjs').is_file():
         specs.append(('deltaMod', 'wasm_delta.mjs', 'wasm_delta', '.mjs'))
@@ -710,7 +713,7 @@ def prepare_release(root: Path, d: Path, keep_font_preload: bool = False) -> dic
         manifest[key] = entry
 
     # Generate SFDELTA1 patches against previous WASM bases
-    manifest['deltas'] = generate_wasm_deltas(root, d, d / 'mobile_playground.wasm', wasm_sha, wasm_gz_len)
+    manifest['deltas'] = generate_wasm_deltas(root, d, d / 'invar_playground.wasm', wasm_sha, wasm_gz_len)
 
     # Emit optimized (minified) boot shell index.html
     html = build_boot_html(manifest, root, keep_font_preload=keep_font_preload)
