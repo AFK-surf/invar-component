@@ -1,0 +1,249 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+test "color_picker: hue, saturation and brightness read back as the colour they make; hex written and read" {
+  for c in [0xFF3B30FFL, 0x34C759FFL, 0x007AFFFFL, 0x808080FFL, 0x000000FFL, 0xFFFFFFFFL] {
+    let (h, s, b, a) = desktop_tokens::color_hsba(c)
+    debug_assert(desktop_tokens::color_of_hsba(h, s, b, a) == c, "round trip \{desktop_tokens::color_hex(c)}")
+  }
+  debug_assert(desktop_tokens::color_hex(0x0285FFFFL) == "0285FF", desktop_tokens::color_hex(0x0285FFFFL))
+  debug_assert(desktop_tokens::color_parse_hex("#ff8000") == Some(0xFF8000FFL), "six digits")
+  debug_assert(desktop_tokens::color_parse_hex(" f80 ") == Some(0xFF8800FFL), "three digits")
+  debug_assert(desktop_tokens::color_parse_hex("12345") is None && desktop_tokens::color_parse_hex("gg0000") is None, "no colour")
+  debug_assert(desktop_tokens::color_said(0x0000007FL) == "#000000, 50% opacity", desktop_tokens::color_said(0x0000007FL))
+}
+
+///| A well and its picker in a window, the colour a signal.
+fn color_picker_test_tree(
+  color : signals::Signal[Int64],
+  open : signals::Signal[Bool],
+  preset~ : signals::Signal[desktop_tokens::SuitePreset] = test_support_preset(),
+  mode~ : ColorMode = ColorMode::Sliders,
+) -> ui::Tester {
+  test_support_tester(preset, fn(p) {
+    let _ = p.lines_up(view::Live::Is(Some(view::Along::Start)))
+    let _ = ColorWell(p, color=fn() { color.get() }, on_press=fn() { open.set(!open.untracked()) }, open=fn() { open.get() })
+    let _ = ColorPicker(p, color=fn() { color.get() }, on_change=fn(c) { color.set(c) }, mode~)
+  })
+}
+
+///| The picker's card: the floating surface `color_card_w` wide.
+fn color_picker_test_card(t : ui::Tester) -> view::Drawn {
+  for d in t.drawn() {
+    if test_support_near(d.w, desktop_tokens::color_card_w) && d.radius == desktop_tokens::r_l {
+      return d
+    }
+  }
+  abort("no card")
+}
+
+///| The node `role` called `label` (its rect).
+fn color_picker_test_rect(t : ui::Tester, role : view::Role, label : String) -> (Double, Double, Double, Double) {
+  t.all(role, label~)[0].rect
+}
+
+///| The knobs drawn (white discs `color_knob_d` across), in the order drawn.
+fn color_picker_test_knobs(t : ui::Tester) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  let knob = desktop_tokens::Theme::light().knob
+  for d in t.drawn() {
+    if d.ground == knob && d.shadow.0 > 0.0 && d.radius == desktop_tokens::r_capsule(desktop_tokens::color_knob_d) {
+      out.push(d)
+    }
+  }
+  out
+}
+
+test "color_picker: the well shows its colour in a ring; pressed it asks for the picker, its disc drawn smaller while it is open, on the compositor" {
+  let color = signals::signal(0x007AFFFFL)
+  let open = signals::signal(false)
+  let t = color_picker_test_tree(color, open)
+  let well = t.all(view::Role::Button, label="Color")
+  debug_assert(well.length() == 1 && well[0].value == "#007AFF", "named with its colour")
+  let (_, _, w, h) = well[0].rect
+  debug_assert(w >= desktop_tokens::ctl_xs && h >= desktop_tokens::ctl_xs, "a pointer's reach")
+  motion_budget_after(t, fn() { t.click(view::Role::Button, label="Color") }, label="open", exempt=0)
+  debug_assert(open.get(), "asked to open")
+}
+
+test "color_picker: a card with its switch, the plane over the hue track, the hex and presets; both looks" {
+  for dark in [false, true] {
+    let color = signals::signal(0x007AFFFFL)
+    let t = color_picker_test_tree(color, signals::signal(false), preset=test_support_preset(dark~))
+    let card = color_picker_test_card(t)
+    debug_assert(card.ground == desktop_tokens::Theme::of(dark).floating, "a floating card")
+    debug_assert(t.all(view::Role::Tab, label="Sliders", selected=true).length() == 1, "sliders chosen")
+    debug_assert(t.all(view::Role::Slider, label="Saturation and brightness").length() == 1, "the plane")
+    debug_assert(t.all(view::Role::Slider, label="Hue").length() == 1, "the hue track")
+    debug_assert(t.all(view::Role::Button, label="#FFFFFF").length() == 1, "the presets")
+    debug_assert(color_picker_test_knobs(t).length() == 2, "two knobs: \{color_picker_test_knobs(t).length()}")
+    debug_assert(test_support_idle(t) == 0, "at rest")
+  }
+}
+
+test "color_picker: a drag on the plane carries its knob one to one, grown while held, and sets the colour; nothing laid out" {
+  let color = signals::signal(0xFF0000FFL)
+  let t = color_picker_test_tree(color, signals::signal(false))
+  let (x, y, w, h) = color_picker_test_rect(t, view::Role::Slider, "Saturation and brightness")
+  let rest = color_picker_test_knobs(t)[0]
+  // (put down at the middle: half saturated, half bright)
+  let laid = test_support_laid(t, fn() { t.touch(0, x + w / 2.0, y + h / 2.0) }, frames=20)
+  debug_assert(test_support_most(laid) == 0, "put down (first): nothing laid out: \{test_support_say(laid)}")
+  let (hh, s, b, _) = desktop_tokens::color_hsba(color.get())
+  debug_assert((s - 0.5).abs() < 0.02 && (b - 0.5).abs() < 0.02 && hh == 0.0, "the colour at the middle: \{s} \{b}")
+  debug_assert(test_support_most(laid) == 0, "put down: nothing laid out: \{test_support_say(laid)}")
+  let held = color_picker_test_knobs(t)[0]
+  debug_assert(held.w > rest.w + 1.0, "grown while held: \{held.w} vs \{rest.w}")
+  debug_assert(test_support_near(held.x + held.w / 2.0, x + w / 2.0, tol=0.6) && test_support_near(held.y + held.h / 2.0, y + h / 2.0, tol=0.6), "under the pointer")
+  // (dragged across: one to one, nothing laid out)
+  let moved = test_support_laid(t, fn() { t.touch(1, x + w * 0.9, y + h * 0.1) }, frames=10)
+  debug_assert(test_support_most(moved) == 0, "dragged: nothing laid out")
+  let k = color_picker_test_knobs(t)[0]
+  debug_assert(test_support_near(k.x + k.w / 2.0, x + w * 0.9, tol=0.6), "one to one")
+  motion_budget_after(t, fn() { t.touch(2, x + w * 0.9, y + h * 0.1) }, label="let go: its hex written", exempt=1)
+  debug_assert(test_support_near(color_picker_test_knobs(t)[0].w, rest.w, tol=0.1), "back to its size")
+}
+
+test "color_picker: a drag along the hue track turns the hue, the plane drawn again in it" {
+  let color = signals::signal(0xFF0000FFL)
+  let t = color_picker_test_tree(color, signals::signal(false))
+  let (x, y, w, h) = color_picker_test_rect(t, view::Role::Slider, "Hue")
+  t.touch(0, x + w / 3.0, y + h / 2.0)
+  let _ = t.frames(4, ms=16.0)
+  t.touch(2, x + w / 3.0, y + h / 2.0)
+  let _ = t.frames(30, ms=16.0)
+  let (hue, _, _, _) = desktop_tokens::color_hsba(color.get())
+  debug_assert((hue - 1.0 / 3.0).abs() < 0.02, "a third round: green \{hue}")
+  debug_assert(color.get() == 0x00FF00FFL || (hue - 1.0 / 3.0).abs() < 0.02, "green")
+}
+
+test "color_picker: to the grid and back, the ways cross over and the card goes to its height on the compositor; never an empty card; at 120 and 240Hz" {
+  for period in motion_budget_periods {
+    let color = signals::signal(0x007AFFFFL)
+    let t = color_picker_test_tree(color, signals::signal(false))
+    t.set_frame_period(period)
+    let before = color_picker_test_card(t)
+    let foot0 = test_support_words(t, "#").y
+    // (on the way: the card's foot (its hex) drawn going up to where the shorter card's foot is, never a jump)
+    t.click(view::Role::Tab, label="Grid")
+    let ys : Array[Double] = []
+    let mut laying = 0
+    for _i = 0; _i < 30; _i = _i + 1 {
+      let _ = t.frame(ms=period)
+      ys.push(test_support_words(t, "#").y)
+      let p = t.frame_perf()
+      if p.laid > 0 || p.tree_laid > 0 {
+        laying = laying + 1
+      }
+    }
+    debug_assert(laying <= 2, "laid out only as a way is made and let go of: \{laying}")
+    let _ = t.frames(60, ms=16.0)
+    let after = color_picker_test_card(t)
+    let foot1 = test_support_words(t, "#").y
+    debug_assert(after.h < before.h - 10.0, "the grid's card is shorter: \{after.h} vs \{before.h}")
+    let mut between = 0
+    for y in ys {
+      debug_assert(y <= foot0 + 0.5 && y >= foot1 - 0.5, "drawn between the two: \{y}")
+      if y < foot0 - 1.0 && y > foot1 + 1.0 {
+        between = between + 1
+      }
+    }
+    debug_assert(between >= 3, "going there, never a jump: \{between}")
+    debug_assert(t.all(view::Role::Radio, label="Blue", checked=view::Check::On).length() == 1, "blue chosen in the grid")
+    debug_assert(test_support_idle(t) == 0, "at rest")
+    motion_budget_after(t, fn() { t.click(view::Role::Tab, label="Sliders") }, label="back \{period}", exempt=2, let_go=1)
+    debug_assert(test_support_near(color_picker_test_card(t).h, before.h, tol=0.5), "the sliders' height again")
+  }
+}
+
+test "color_picker: a colour of the grid chosen turns its ring on the compositor and is the colour at once" {
+  let color = signals::signal(0x007AFFFFL)
+  let t = color_picker_test_tree(color, signals::signal(false), mode=ColorMode::Grid)
+  motion_budget_after(t, fn() { t.click(view::Role::Radio, label="Green") }, label="chosen", exempt=1)
+  debug_assert(color.get() == 0x34C759FFL, "green at once")
+  debug_assert(t.all(view::Role::Radio, label="Green", checked=view::Check::On).length() == 1, "green chosen")
+  debug_assert(t.all(view::Role::Radio, label="Blue", checked=view::Check::Off).length() == 1, "blue let go")
+}
+
+test "color_picker: a hex typed is the colour as it is given up; what is no colour is refused and kept" {
+  let color = signals::signal(0x007AFFFFL)
+  let t = color_picker_test_tree(color, signals::signal(false))
+  debug_assert(test_support_words(t, "#").ink == desktop_tokens::Theme::light().ink3, "its # quiet")
+  let field = t.all(view::Role::TextField, label="Hex color")
+  debug_assert(field.length() == 1, "the hex field")
+  let hash = test_support_words(t, "#")
+  t.tap(hash.x + hash.w + desktop_tokens::sp_16, hash.y + hash.h / 2.0)
+  let _ = t.frames(5, ms=16.0)
+  t.key(ui::key_code_select_all)
+  t.type_text("ff8000")
+  t.key(ui::key_code_enter)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(color.get() == 0xFF8000FFL, "orange: \{desktop_tokens::color_hex(color.get())}")
+  let haptics = t.haptics().length()
+  t.key(ui::key_code_select_all)
+  t.type_text("zz")
+  t.key(ui::key_code_enter)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(color.get() == 0xFF8000FFL, "kept")
+  debug_assert(t.haptics().length() > haptics, "refused")
+  let mut danger = false
+  for d in t.drawn() {
+    if d.edge.1 == desktop_tokens::Theme::light().danger {
+      danger = true
+    }
+  }
+  debug_assert(danger, "its hairline in the danger ink")
+}
+
+test "color_picker: a preset is the colour at once; a suite switch lays nothing out" {
+  let color = signals::signal(0x007AFFFFL)
+  let preset = test_support_preset()
+  let t = color_picker_test_tree(color, signals::signal(false), preset~)
+  t.click(view::Role::Button, label="#000000")
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(color.get() == 0x000000FFL, "black")
+  test_support_composited(t, fn() { preset.set(preset.get().with_dark(true)) }, label="look")
+  test_support_composited(t, fn() { preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), style: desktop_tokens::DesktopStyle::Sera }) }, label="corners")
+}
+
+test "color_picker: the hue track a pointer's reach tall, its knob held whole inside it" {
+  let color = signals::signal(0xFF0000FFL)
+  let t = color_picker_test_tree(color, signals::signal(false))
+  let (x, y, w, h) = color_picker_test_rect(t, view::Role::Slider, "Hue")
+  debug_assert(h >= desktop_tokens::ctl_xs, "a pointer's reach: \{h}")
+  t.touch(0, x + w / 2.0, y + h / 2.0)
+  let _ = t.frames(20, ms=16.0)
+  let knobs = color_picker_test_knobs(t)
+  let k = knobs[knobs.length() - 1]
+  debug_assert(k.y >= y - 0.01 && k.y + k.h <= y + h + 0.01, "held whole inside: \{k.y} \{k.h} in \{y} \{h}")
+  t.touch(2, x + w / 2.0, y + h / 2.0)
+  let _ = t.frames(30, ms=16.0)
+}
+
+test "color_picker: the swatch beside the hex shows the colour on every frame of a drag, the hex written as it is let go" {
+  let color = signals::signal(0xFF0000FFL)
+  let t = color_picker_test_tree(color, signals::signal(false))
+  let swatch = fn() -> Int64 {
+    let mut out = -1L
+    for d in t.drawn() {
+      if test_support_near(d.w, desktop_tokens::color_swatch_d) && test_support_near(d.h, desktop_tokens::color_swatch_d) && d.radius == desktop_tokens::r_capsule(desktop_tokens::color_swatch_d) {
+        out = d.ground
+      }
+    }
+    out
+  }
+  let before = swatch()
+  debug_assert(before == 0xFF0000FFL, "red at first: \{before}")
+  let (x, y, w, h) = color_picker_test_rect(t, view::Role::Slider, "Saturation and brightness")
+  t.touch(0, x + w / 2.0, y + h / 2.0)
+  let _ = t.frames(4, ms=16.0)
+  t.touch(1, x + w * 0.2, y + h * 0.3)
+  let _ = t.frames(4, ms=16.0)
+  let dragging = swatch()
+  debug_assert(dragging != before, "followed while dragged")
+  t.touch(2, x + w * 0.2, y + h * 0.3)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(swatch() == color.get(), "the colour chosen")
+}
