@@ -1,0 +1,778 @@
+///| The workbench's canvas: the suite drawn on the cards of a real screen (ui.shadcn.com/create's: Contribution
+///| History, Payout Threshold, Savings Targets, Distribute Track, Claimable Balance, Recent Transactions), on every
+///| control in its states (`parts`), or at a phone's width beside the desktop's (`devices`). Every colour, corner,
+///| height, room and face is read from the suite's look as it changes (`SuiteLook`, one computed value): a pick on any
+///| axis is drawn the next frame, nothing built again; only the number of columns, as the canvas is resized, builds
+///| the grid anew.
+
+import "desktop_tokens"
+import "desktop_ui"
+import "headless"
+import "mobile_tokens"
+import "mobile_ui"
+import "signals"
+import "ui"
+import "view"
+
+///| What the cards hold that a person changes: the currency, the payout, the notes, the transactions' page.
+struct BentoSt {
+  currency : signals::Signal[Int]
+  payout : signals::Signal[Double]
+  page : signals::Signal[Int]
+  notify : signals::Signal[Bool]
+  agree : signals::Signal[Bool]
+  tab : signals::Signal[Int]
+}
+
+///|
+fn BentoSt::new() -> BentoSt {
+  BentoSt::{
+    currency: signals::signal(0),
+    payout: signals::signal(2500.0),
+    page: signals::signal(0),
+    notify: signals::signal(true),
+    agree: signals::signal(false),
+    tab: signals::signal(0),
+  }
+}
+
+///| The currencies the payout's select steps through.
+let currencies : Array[(String, String)] = [("USD — United States Dollar", "$"), ("EUR — Euro", "€"), ("GBP — British Pound", "£"), ("JPY — Japanese Yen", "¥")]
+
+///| How many columns of cards a canvas `w` wide holds.
+pub fn bento_cols(w : Double) -> Int {
+  if w >= 940.0 {
+    3
+  } else if w >= 600.0 {
+    2
+  } else {
+    1
+  }
+}
+
+///| `s` in capitals (ASCII).
+fn caps_of(s : String) -> String {
+  let mut out = ""
+  for p in s.split("") {
+    let b = byte_at(p, 0)
+    out = out + (if p.length() == 1 && b >= 97 && b <= 122 { (b - 32).unsafe_to_char().to_string() } else { p })
+  }
+  out
+}
+
+///| The suite's look and material handed down the canvas `v` (the cards' liquid glass follows the Material pick).
+fn provide_suite(v : view::View, st : St, look : signals::Computed[SuiteLook]) -> Unit {
+  mobile_tokens::provide_theme(v, fn() { st.dark.get() })
+  mobile_tokens::provide_material(v, fn() { if look.get().glass { mobile_tokens::SurfaceMaterial::LiquidGlass } else { mobile_tokens::SurfaceMaterial::Solid } })
+}
+
+///| Words in the suite's look: `heading` in its heading face, `numeral` in Barlow (figures standing alone and large),
+///| else in its body face; `label` a small label, set in tracked capitals where the style says so.
+fn ct(parent : view::View, look : signals::Computed[SuiteLook], text : () -> String, size : Double, weight~ : Int = 400, ink~ : (SuiteLook) -> Int64 = fn(l) { l.ink }, heading~ : Bool = false, numeral~ : Bool = false, label~ : Bool = false, wrap~ : Bool = false, line~ : Double = 0.0) -> view::View {
+  parent.box(fn(t : view::View) {
+    let words : () -> String = if label { fn() { if look.get().caps { caps_of(text()) } else { text() } } } else { text }
+    let _ = t.words(view::Live::By(words), look=view::WordsLook::of(size, weight=weight, line=line, wrap=wrap, tracking=view::Spacing::Points(if label { 0.4 } else if heading { -0.2 } else { 0.0 }))).ink(view::Live::By(fn() { ink(look.get()) }))
+    let _ = t.words_face(view::Live::By(fn() {
+      let l = look.get()
+      Some(if numeral { mobile_tokens::numeral_face } else if heading { l.heading_face } else { l.body_face })
+    }))
+    // (never wider than its row allows: one line cut, words wrapped within it)
+    let _ = t.min_width(view::Live::Is(Some(0.0)))
+  })
+}
+
+///| A control's corner at height `h`: the style's, never past round ends.
+fn ctrl_r_at(l : SuiteLook, h : Double) -> Double {
+  if l.ctrl_r > h / 2.0 { h / 2.0 } else { l.ctrl_r }
+}
+
+///| A card of the canvas: the suite's card colour and corner, its room and gap, edged and lifted as the style says,
+///| of liquid glass where the Material pick is.
+fn bcard(parent : view::View, look : signals::Computed[SuiteLook], body : (view::View) -> Unit) -> Unit {
+  let _ = parent.box(fn(c : view::View) {
+    let _ = mobile_ui::surface(c, mobile_ui::SurfaceKind::Raised, radius_by=fn() { look.get().card_r }, fill_by=fn() { look.get().card }, lift_shown=fn() {
+      let l = look.get()
+      if l.lifted || l.glass { 1.0 } else { 0.0 }
+    }, liquid=mobile_ui::LiquidLook::sheet())
+    let _ = c
+    .edge(view::Live::By(fn() {
+      let l = look.get()
+      (if l.edged && !l.glass { 1.0 } else { 0.0 }, l.edge)
+    }))
+    .padding(view::Live::By(fn() {
+      let p = look.get().pad
+      (p, p, p, p)
+    }))
+    .gap(view::Live::By(fn() { look.get().gap }))
+    .shrink(view::Live::Is(0.0))
+    body(c)
+  })
+}
+
+///| A card's title and the line under it, `end` drawn at the title row's end.
+fn bhead(parent : view::View, look : signals::Computed[SuiteLook], title : () -> String, line : () -> String, end? : (view::View) -> Unit) -> Unit {
+  let _ = hrow(parent, 12.0, fn(r) {
+    let _ = r.lines_up(view::Live::Is(Some(view::Along::Start)))
+    let _ = vcol(r, 4.0, fn(c) {
+      // (from no width up: its words' own width never pushes what stands at the row's end past the card)
+      let _ = c.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).min_width(view::Live::Is(Some(0.0)))
+      let _ = ct(c, look, title, 17.0, weight=600, heading=true)
+      if signals::untracked(line) != "" {
+        let _ = ct(c, look, line, 13.0, ink=fn(l) { l.ink2 }, wrap=true, line=19.0)
+      }
+    })
+    match end {
+      Some(f) => f(r)
+      None => ()
+    }
+  })
+}
+
+///| Which way a button is drawn.
+#derive(Eq)
+enum BtnKind {
+  Primary
+  Outline
+  Muted
+  Ghost
+  Danger
+}
+
+///| A button in the suite's look: `full` as wide as what holds it, `small` a step lower.
+fn bbtn(parent : view::View, st : St, look : signals::Computed[SuiteLook], label : () -> String, on : () -> Unit, kind~ : BtnKind = BtnKind::Primary, full~ : Bool = false, small~ : Bool = false, icon~ : String = "") -> Unit {
+  let _ = press(parent, label, on, fn(b, hb) {
+    let h = fn() { look.get().ctrl_h - (if small { 6.0 } else { 0.0 }) }
+    let _ = b
+    .row(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .lies_along(view::Live::Is(view::Lies::Middle))
+    .gap(view::Live::Is(6.0))
+    .height(view::Live::By(fn() { Some(h()) }))
+    .padding(view::Live::Is((if small { 10.0 } else { 14.0 }, 0.0, if small { 10.0 } else { 14.0 }, 0.0)))
+    .shrink(view::Live::Is(0.0))
+    .radius(view::Live::By(fn() { ctrl_r_at(look.get(), h()) }))
+    .ground(view::Live::By(fn() {
+      let l = look.get()
+      let hot = hb.hovered() || hb.pressed()
+      match kind {
+        BtnKind::Primary => if hot { with_alpha(l.primary, 0xE0) } else { l.primary }
+        BtnKind::Danger => if hot { 0xDC2626E0L } else { 0xDC2626FFL }
+        BtnKind::Muted => if hot { l.edge } else { l.muted }
+        BtnKind::Outline | BtnKind::Ghost => if hot { l.muted } else { 0L }
+      }
+    }))
+    if kind == BtnKind::Outline {
+      let _ = b.edge(view::Live::By(fn() { (1.0, look.get().edge) }))
+    }
+    if full {
+      let _ = b.fills_across(view::Live::Is(true))
+    }
+    let ink = fn(l : SuiteLook) -> Int64 {
+      match kind {
+        BtnKind::Primary => l.on_primary
+        BtnKind::Danger => 0xFFFFFFFFL
+        _ => l.ink
+      }
+    }
+    if icon != "" {
+      let _ = desktop_ui::Glyph(b, name=icon, size=15.0, ink_by=fn() { ink(look.get()) })
+    }
+    let _ = ct(b, look, label, if small { 12.0 } else { 13.0 }, weight=500, ink~)
+  })
+}
+
+///| A tile inside a card: the suite's muted ground at its control corner.
+fn btile(parent : view::View, look : signals::Computed[SuiteLook], body : (view::View) -> Unit) -> Unit {
+  let _ = parent.box(fn(t : view::View) {
+    let _ = t
+    .padding(view::Live::Is((12.0, 12.0, 12.0, 12.0)))
+    .gap(view::Live::Is(4.0))
+    .radius(view::Live::By(fn() { look.get().ctrl_r }))
+    .ground(view::Live::By(fn() { look.get().muted }))
+    body(t)
+  })
+}
+
+///| A hairline across a card, from edge to edge (its room taken back).
+fn bline(parent : view::View, look : signals::Computed[SuiteLook]) -> Unit {
+  let _ = parent.box(fn(r : view::View) {
+    let _ = r
+    .height(view::Live::Is(Some(1.0)))
+    .margin(view::Live::By(fn() {
+      let p = look.get().pad
+      (-p, 0.0, -p, 0.0)
+    }))
+    .ground(view::Live::By(fn() { look.get().edge }))
+  })
+}
+
+///| A bar of progress `part` (`0 … 1`) in the theme's colour on the muted track.
+fn bprogress(parent : view::View, look : signals::Computed[SuiteLook], part : () -> Double, h~ : Double = 6.0) -> Unit {
+  let _ = parent.box(fn(track : view::View) {
+    let _ = track
+    .row(view::Live::Is(true))
+    .height(view::Live::Is(Some(h)))
+    .radius(view::Live::By(fn() { ctrl_r_at(look.get(), h) }))
+    .clips(view::Live::Is(true))
+    .ground(view::Live::By(fn() { look.get().edge }))
+    let _ = track.box(fn(fill : view::View) {
+      let _ = fill.grow(view::Live::By(fn() { part() })).basis(view::Live::Is(Some(0.0))).ground(view::Live::By(fn() { look.get().primary }))
+    })
+    let _ = track.box(fn(rest : view::View) {
+      let _ = rest.grow(view::Live::By(fn() { 1.0 - part() })).basis(view::Live::Is(Some(0.0)))
+    })
+  })
+}
+
+///| The cards of a real screen, in as many columns as the canvas holds.
+pub fn bento(parent : view::View, st : St, look : signals::Computed[SuiteLook]) -> Unit {
+  mobile_ui::numeral_face_ready()
+  let bs = BentoSt::new()
+  let w = signals::signal(0.0)
+  let _ = parent.box(fn(area : view::View) {
+    provide_suite(area, st, look)
+    let _ = area.on_layout(fn(_x, _y, ww, _h) { w.set(ww) })
+    glass_backdrop(area, look)
+    area.pick(fn() { bento_cols(w.get()) }, fn(grid, n) { bento_grid(grid, st, look, bs, n) }, at_once=true)
+  })
+}
+
+///| The six cards in `n` columns, each card in the column its turn falls to (across, then down).
+fn bento_grid(grid : view::View, st : St, look : signals::Computed[SuiteLook], bs : BentoSt, n : Int) -> Unit {
+  let cards : Array[(view::View) -> Unit] = [
+    fn(c) { contribution_card(c, st, look) },
+    fn(c) { payout_card(c, st, look, bs) },
+    fn(c) { savings_card(c, st, look) },
+    fn(c) { distribute_card(c, st, look) },
+    fn(c) { balance_card(c, look) },
+    fn(c) { transactions_card(c, st, look, bs) },
+  ]
+  let _ = grid
+  .row(view::Live::Is(true))
+  .lines_up(view::Live::Is(Some(view::Along::Start)))
+  .gap(view::Live::By(fn() { look.get().gap }))
+  for col_i in 0..<n {
+    let _ = grid.box(fn(col : view::View) {
+      let _ = col.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).min_width(view::Live::Is(Some(0.0))).gap(view::Live::By(fn() { look.get().gap }))
+      let mut i = col_i
+      while i < cards.length() {
+        (cards[i])(col)
+        i = i + n
+      }
+    })
+  }
+}
+
+///| Behind liquid glass cards: two soft lights of the theme and the chart colours for the glass to bend (nothing
+///| behind solid ones).
+fn glass_backdrop(area : view::View, look : signals::Computed[SuiteLook]) -> Unit {
+  area.show(fn() { look.get().glass }, fn(bg : view::View) {
+    let _ = bg.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).points(view::Live::Is(false))
+    for spot in [(0.0, 40.0, 360.0, true), (420.0, 360.0, 420.0, false)] {
+      let (x, y, d, first) = spot
+      let _ = bg.box(fn(b : view::View) {
+        let _ = b
+        .over(view::Live::Is(true), edges=(Some(x), Some(y), None, None))
+        .size(d, d)
+        .radius(view::Live::Is(d / 2.0))
+        .blur(view::Live::Is(60.0))
+        .ground(view::Live::By(fn() {
+          let l = look.get()
+          with_alpha(if first { l.primary } else { l.chart }, 0x8C)
+        }))
+      })
+    }
+  }, at_once=true)
+}
+
+///| Contribution History: six months of bars, the next payment and the plan, View Full Report.
+fn contribution_card(parent : view::View, st : St, look : signals::Computed[SuiteLook]) -> Unit {
+  bcard(parent, look, fn(c) {
+    bhead(c, look, fn() { "Contribution History" }, fn() { "Last 6 months of activity" })
+    let months = ["Dec", "Jan", "Feb", "Mar", "Apr", "May"]
+    let parts = [0.55, 0.7, 0.62, 0.85, 0.52, 0.94]
+    let _ = c.box(fn(chart : view::View) {
+      let _ = chart.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::End))).height(view::Live::Is(Some(200.0))).gap(view::Live::Is(10.0))
+      for i in 0..<months.length() {
+        let _ = chart.box(fn(col : view::View) {
+          let _ = col.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).lines_up(view::Live::Is(Some(view::Along::Middle))).gap(view::Live::Is(8.0))
+          let _ = press(col, fn() { months[i] }, fn() { () }, fn(bar, hb) {
+            let _ = bar
+            .fills_across(view::Live::Is(true))
+            .height(view::Live::Is(Some(170.0 * parts[i])))
+            .radius(view::Live::By(fn() {
+              let r = look.get().ctrl_r
+              if r > 6.0 { 6.0 } else { r }
+            }))
+            .ground(view::Live::By(fn() {
+              let l = look.get()
+              if hb.hovered() || hb.pressed() { l.primary } else { l.chart }
+            }))
+          })
+          let _ = ct(col, look, fn() { months[i] }, 12.0, ink=fn(l) { l.ink2 })
+        })
+      }
+    })
+    let _ = hrow(c, 10.0, fn(r) {
+      // (both tiles as tall as the taller, side by side)
+      let _ = r.lines_up(view::Live::Is(None))
+      for t in [("Upcoming", "May 25, 2024", "$1,000 scheduled"), ("Auto-Save Plan", "Accelerated", "Recurring weekly")] {
+        let _ = r.box(fn(half : view::View) {
+          let _ = half.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).min_width(view::Live::Is(Some(0.0)))
+          btile(half, look, fn(tile) {
+            let _ = tile.grow(view::Live::Is(1.0))
+            let _ = ct(tile, look, fn() { t.0 }, 11.0, weight=500, ink=fn(l) { l.ink2 }, label=true)
+            let _ = ct(tile, look, fn() { t.1 }, 15.5, weight=600, heading=true, wrap=true, line=20.0)
+            let _ = ct(tile, look, fn() { t.2 }, 12.0, ink=fn(l) { l.ink2 }, wrap=true, line=16.0)
+          })
+        })
+      }
+    })
+    bline(c, look)
+    bbtn(c, st, look, fn() { "View Full Report" }, fn() { st.say(st.tr("Report opened", "已打开报告")) }, full=true)
+  })
+}
+
+///| Payout Threshold: the currency (a select stepping through four), the least payout (a slider), notes, Save.
+fn payout_card(parent : view::View, st : St, look : signals::Computed[SuiteLook], bs : BentoSt) -> Unit {
+  bcard(parent, look, fn(c) {
+    bhead(c, look, fn() { "Payout Threshold" }, fn() { "Set the minimum balance required before a payout is triggered." }, end=fn(r) {
+      let _ = press(r, fn() { "Close" }, fn() { () }, fn(b, hb) {
+        let _ = b
+        .size(28.0, 28.0)
+        .center()
+        .shrink(view::Live::Is(0.0))
+        .radius(view::Live::By(fn() { ctrl_r_at(look.get(), 28.0) }))
+        .ground(view::Live::By(fn() { if hb.hovered() { look.get().edge } else { look.get().muted } }))
+        let _ = desktop_ui::Glyph(b, name="close", size=14.0, ink_by=fn() { look.get().ink })
+      })
+    })
+    let _ = vcol(c, 8.0, fn(f) {
+      let _ = ct(f, look, fn() { "Preferred Currency" }, 13.0, weight=500)
+      let _ = press(f, fn() { currencies[bs.currency.get()].0 }, fn() { bs.currency.set((bs.currency.get() + 1) % currencies.length()) }, fn(b, hb) {
+        let _ = b
+        .row(view::Live::Is(true))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        .height(view::Live::By(fn() { Some(look.get().ctrl_h + 4.0) }))
+        .padding(view::Live::Is((12.0, 0.0, 10.0, 0.0)))
+        .radius(view::Live::By(fn() { ctrl_r_at(look.get(), look.get().ctrl_h + 4.0) }))
+        .ground(view::Live::By(fn() { if hb.hovered() { look.get().muted } else { 0L } }))
+        .edge(view::Live::By(fn() { (1.0, look.get().edge) }))
+        let _ = ct(b, look, fn() { currencies[bs.currency.get()].0 }, 13.0)
+        spring(b)
+        let _ = desktop_ui::Glyph(b, name="chevron-down", size=15.0, ink_by=fn() { look.get().ink2 })
+      })
+    })
+    let _ = vcol(c, 10.0, fn(f) {
+      let _ = hrow(f, 8.0, fn(r) {
+        let _ = r.lines_up(view::Live::Is(Some(view::Along::End)))
+        let _ = ct(r, look, fn() { "Minimum Payout" }, 13.0, weight=500)
+        spring(r)
+        let _ = ct(r, look, fn() { currencies[bs.currency.get()].1 + money(bs.payout.get()) }, 24.0, weight=600, numeral=true)
+      })
+      let _ = headless::slider(f, fn() { "Minimum Payout Amount" }, fn() { bs.payout.get() }, min=50.0, max=10000.0, step=50.0, fn(v) { bs.payout.set(v) }, fn(v, s) {
+        let _ = v
+        .row(view::Live::Is(true))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        .height(view::Live::Is(Some(20.0)))
+        .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+        let _ = v.box(fn(fill : view::View) {
+          let _ = fill
+          .grow(view::Live::By(fn() { s.part() }))
+          .basis(view::Live::Is(Some(0.0)))
+          .height(view::Live::Is(Some(5.0)))
+          .radius(view::Live::By(fn() { ctrl_r_at(look.get(), 5.0) }))
+          .ground(view::Live::By(fn() { look.get().primary }))
+        })
+        let _ = v.box(fn(thumb : view::View) {
+          let _ = thumb
+          .size(16.0, 16.0)
+          .shrink(view::Live::Is(0.0))
+          .margin(view::Live::Is((-8.0, 0.0, -8.0, 0.0)))
+          .radius(view::Live::By(fn() { ctrl_r_at(look.get(), 16.0) }))
+          .ground(view::Live::By(fn() { look.get().card }))
+          .edge(view::Live::By(fn() { (if s.in_hand() || s.hovered() { 2.0 } else { 1.0 }, look.get().primary) }))
+          .shadow(view::Live::By(fn() { (4.0, 1.0, 0x00000033L) }))
+        })
+        let _ = v.box(fn(rest : view::View) {
+          let _ = rest
+          .grow(view::Live::By(fn() { 1.0 - s.part() }))
+          .basis(view::Live::Is(Some(0.0)))
+          .height(view::Live::Is(Some(5.0)))
+          .radius(view::Live::By(fn() { ctrl_r_at(look.get(), 5.0) }))
+          .ground(view::Live::By(fn() { look.get().edge }))
+        })
+      })
+      let _ = hrow(f, 8.0, fn(r) {
+        let _ = ct(r, look, fn() { currencies[bs.currency.get()].1 + "50 (MIN)" }, 12.0, ink=fn(l) { l.ink2 })
+        spring(r)
+        let _ = ct(r, look, fn() { currencies[bs.currency.get()].1 + "10,000 (MAX)" }, 12.0, ink=fn(l) { l.ink2 })
+      })
+    })
+    let _ = vcol(c, 8.0, fn(f) {
+      let _ = ct(f, look, fn() { "Notes" }, 13.0, weight=500)
+      let field = ui::Field::new()
+      let _ = f.box(fn(area : view::View) {
+        let _ = area
+        .padding(view::Live::Is((12.0, 10.0, 12.0, 10.0)))
+        .min_height(view::Live::Is(Some(96.0)))
+        .radius(view::Live::By(fn() { ctrl_r_at(look.get(), 96.0) }))
+        .edge(view::Live::By(fn() { (1.0, look.get().edge) }))
+        let _ = ui::field(area, field, placeholder="Add notes for this payout…", font_size=13.0, line=19.0, min_lines=3, max_lines=6, colors_by=fn() {
+          let l = look.get()
+          (l.ink, l.ink2, l.primary)
+        }, label="Notes")
+      })
+    })
+    bline(c, look)
+    bbtn(c, st, look, fn() { "Save Threshold" }, fn() { st.say(st.tr("Threshold saved", "已保存阈值")) }, full=true)
+  })
+}
+
+///| `v` with its thousands apart and two places (`2500` → `2,500.00`).
+pub fn money(v : Double) -> String {
+  let cents = (v * 100.0).round().to_int()
+  let whole = cents / 100
+  let frac = cents % 100
+  let mut digits = whole.to_string()
+  let mut out = ""
+  while digits.length() > 3 {
+    out = "," + digits.slice(digits.length() - 3, digits.length()).to_string() + out
+    digits = digits.slice(0, digits.length() - 3).to_string()
+  }
+  digits + out + "." + (if frac < 10 { "0" } else { "" }) + frac.to_string()
+}
+
+///| Savings Targets: two goals, each its figure, a bar of how far it is and what is put by; New Goal.
+fn savings_card(parent : view::View, st : St, look : signals::Computed[SuiteLook]) -> Unit {
+  bcard(parent, look, fn(c) {
+    bhead(c, look, fn() { "Savings Targets" }, fn() { "Active milestones for 2024" }, end=fn(r) {
+      bbtn(r, st, look, fn() { "New Goal" }, fn() { st.say(st.tr("New goal", "新目标")) }, kind=BtnKind::Outline, small=true)
+    })
+    for g in [("Retirement", "$420,000", 0.65, "$273,000"), ("Real Estate", "$85,000", 0.32, "$27,200")] {
+      btile(c, look, fn(t) {
+        let _ = t.gap(view::Live::Is(10.0))
+        let _ = ct(t, look, fn() { g.0 }, 11.0, weight=500, ink=fn(l) { l.ink2 }, label=true)
+        let _ = ct(t, look, fn() { g.1 }, 32.0, weight=600, numeral=true)
+        bprogress(t, look, fn() { g.2 })
+        let _ = hrow(t, 8.0, fn(r) {
+          let _ = ct(r, look, fn() { (g.2 * 100.0).round().to_int().to_string() + "% achieved" }, 13.0, ink=fn(l) { l.ink2 })
+          spring(r)
+          let _ = ct(r, look, fn() { g.3 }, 13.0, weight=500)
+        })
+      })
+    }
+    bline(c, look)
+    let _ = ct(c, look, fn() { "You have not met your targets for this year." }, 13.0, ink=fn(l) { l.ink2 }, wrap=true, line=19.0)
+  })
+}
+
+///| Distribute Track: an empty state, its plus, its words and Create Release.
+fn distribute_card(parent : view::View, st : St, look : signals::Computed[SuiteLook]) -> Unit {
+  bcard(parent, look, fn(c) {
+    let _ = c.lines_up(view::Live::Is(Some(view::Along::Middle))).padding(view::Live::By(fn() {
+      let p = look.get().pad
+      (p, p + 20.0, p, p + 20.0)
+    }))
+    let _ = press(c, fn() { "Add" }, fn() { () }, fn(b, hb) {
+      let _ = b
+      .size(44.0, 44.0)
+      .center()
+      .radius(view::Live::By(fn() { ctrl_r_at(look.get(), 44.0) }))
+      .ground(view::Live::By(fn() { if hb.hovered() { look.get().edge } else { look.get().muted } }))
+      let _ = desktop_ui::Glyph(b, name="plus", size=18.0, ink_by=fn() { look.get().ink })
+    })
+    let _ = ct(c, look, fn() { "Distribute Track" }, 17.0, weight=600, heading=true)
+    let _ = c.box(fn(w : view::View) {
+      let _ = w.lines_up(view::Live::Is(Some(view::Along::Middle)))
+      let _ = ct(w, look, fn() { "Upload your first master to start reaching listeners on Spotify, Apple Music, and more." }, 13.0, ink=fn(l) { l.ink2 }, wrap=true, line=20.0).words_centered(view::Live::Is(true))
+    })
+    bbtn(c, st, look, fn() { "Create Release" }, fn() { st.say(st.tr("Release created", "已创建发行")) }, small=true)
+  })
+}
+
+///| Claimable Balance: the balance large in Barlow, its state, and what makes it up.
+fn balance_card(parent : view::View, look : signals::Computed[SuiteLook]) -> Unit {
+  bcard(parent, look, fn(c) {
+    let _ = ct(c, look, fn() { "Claimable Balance" }, 13.0, ink=fn(l) { l.ink2 })
+    let _ = ct(c, look, fn() { "$0.00" }, 52.0, weight=600, numeral=true)
+    let _ = hrow(c, 0.0, fn(holder) {
+      let _ = holder.box(fn(badge : view::View) {
+        let _ = badge
+        .row(view::Live::Is(true))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        .gap(view::Live::Is(6.0))
+        .height(view::Live::Is(Some(24.0)))
+        .padding(view::Live::Is((8.0, 0.0, 10.0, 0.0)))
+        .radius(view::Live::By(fn() { ctrl_r_at(look.get(), 24.0) }))
+        .edge(view::Live::By(fn() { (1.0, look.get().edge) }))
+        let _ = badge.box(fn(dot : view::View) { let _ = dot.size(7.0, 7.0).radius(view::Live::Is(3.5)).ground(view::Live::Is(0xF59E0BFFL)) })
+        let _ = ct(badge, look, fn() { "Pending Setup" }, 12.0, weight=500)
+      })
+    })
+    btile(c, look, fn(t) {
+      let _ = t.gap(view::Live::Is(12.0))
+      for row in [("Net Royalties", "$0.00"), ("Processing Fee", "-$0.00")] {
+        let _ = hrow(t, 8.0, fn(r) {
+          let _ = ct(r, look, fn() { row.0 }, 13.0, ink=fn(l) { l.ink2 })
+          spring(r)
+          let _ = ct(r, look, fn() { row.1 }, 13.0, weight=500)
+        })
+      }
+      let _ = t.box(fn(rule : view::View) { let _ = rule.height(view::Live::Is(Some(1.0))).ground(view::Live::By(fn() { look.get().edge })) })
+      let _ = hrow(t, 8.0, fn(r) {
+        let _ = ct(r, look, fn() { "Total Ready to Claim" }, 13.0, ink=fn(l) { l.ink2 })
+        spring(r)
+        let _ = ct(r, look, fn() { "$0.00 USD" }, 13.0, weight=600)
+      })
+    })
+  })
+}
+
+///| The transactions of each page: glyph, name, kind, when.
+let transactions : Array[Array[(String, String, String, String)]] = [
+  [
+    ("zap", "Blue Bottle Coffee", "Food & Drink", "Today, 10:24"),
+    ("tag", "Whole Foods Market", "Groceries", "Yesterday"),
+    ("download", "Stripe Payout", "Income", "Oct 12"),
+    ("send", "Uber Technologies", "Transport", "Oct 11"),
+  ],
+  [
+    ("play", "Netflix", "Entertainment", "Oct 9"),
+    ("home", "Rent — October", "Housing", "Oct 1"),
+    ("volume", "Spotify", "Music", "Sep 28"),
+    ("heart", "City Gym", "Health", "Sep 26"),
+  ],
+]
+
+///| Recent Transactions: a page of four, and its pager.
+fn transactions_card(parent : view::View, st : St, look : signals::Computed[SuiteLook], bs : BentoSt) -> Unit {
+  bcard(parent, look, fn(c) {
+    bhead(c, look, fn() { "Recent Transactions" }, fn() { "Your latest account activity." })
+    c.pick(fn() { bs.page.get() }, fn(list, pg) {
+      let _ = list.gap(view::Live::Is(0.0))
+      let rows = transactions[pg]
+      for i in 0..<rows.length() {
+        let (icon, name, kind, when) = rows[i]
+        let _ = hrow(list, 12.0, fn(r) {
+          let _ = r.padding(view::Live::Is((0.0, 10.0, 0.0, 10.0)))
+          let _ = r.box(fn(tile : view::View) {
+            let _ = tile
+            .size(36.0, 36.0)
+            .center()
+            .shrink(view::Live::Is(0.0))
+            .radius(view::Live::By(fn() { ctrl_r_at(look.get(), 36.0) }))
+            .ground(view::Live::By(fn() { look.get().muted }))
+            .edge(view::Live::By(fn() { (1.0, look.get().edge) }))
+            let _ = desktop_ui::Glyph(tile, name=icon, size=16.0, ink_by=fn() { look.get().ink })
+          })
+          let _ = vcol(r, 2.0, fn(t) {
+            let _ = t.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+            let _ = ct(t, look, fn() { name }, 13.0, weight=500)
+            let _ = ct(t, look, fn() { kind }, 12.0, ink=fn(l) { l.ink2 })
+          })
+          let _ = ct(r, look, fn() { when }, 12.0, ink=fn(l) { l.ink2 })
+        })
+        if i + 1 < rows.length() {
+          let _ = list.box(fn(rule : view::View) { let _ = rule.height(view::Live::Is(Some(1.0))).ground(view::Live::By(fn() { look.get().edge })) })
+        }
+      }
+    }, at_once=true)
+    let _ = hrow(c, 4.0, fn(r) {
+      spring(r)
+      for pg in 0..<transactions.length() {
+        let _ = press(r, fn() { "Page " + (pg + 1).to_string() }, fn() { bs.page.set(pg) }, fn(b, hb) {
+          let on = fn() { bs.page.get() == pg }
+          let _ = b
+          .size(32.0, 28.0)
+          .center()
+          .radius(view::Live::By(fn() { ctrl_r_at(look.get(), 28.0) }))
+          .ground(view::Live::By(fn() {
+            let l = look.get()
+            if on() { l.primary } else if hb.hovered() { l.muted } else { 0L }
+          }))
+          let _ = ct(b, look, fn() { "0" + (pg + 1).to_string() }, 12.0, weight=500, ink=fn(l) { if on() { l.on_primary } else { l.ink2 } })
+        })
+      }
+    })
+  })
+}
+
+///| Every control in its states, in the suite's look: buttons, fields, a select, a slider, switches, checkboxes,
+///| badges, progress, tabs and avatars.
+pub fn parts(parent : view::View, st : St, look : signals::Computed[SuiteLook]) -> Unit {
+  mobile_ui::numeral_face_ready()
+  let bs = BentoSt::new()
+  let _ = parent.box(fn(area : view::View) {
+    provide_suite(area, st, look)
+    glass_backdrop(area, look)
+    let _ = area.gap(view::Live::By(fn() { look.get().gap }))
+    bcard(area, look, fn(c) {
+      bhead(c, look, fn() { "Buttons" }, fn() { "Primary, muted, outline, ghost and destructive, at both heights." })
+      for small in [false, true] {
+        let _ = c.box(fn(r : view::View) {
+          let _ = r.row(view::Live::Is(true)).wraps(view::Live::Is(Some(8.0))).gap(view::Live::Is(8.0)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+          bbtn(r, st, look, fn() { "Primary" }, fn() { () }, small~)
+          bbtn(r, st, look, fn() { "Muted" }, fn() { () }, kind=BtnKind::Muted, small~)
+          bbtn(r, st, look, fn() { "Outline" }, fn() { () }, kind=BtnKind::Outline, small~)
+          bbtn(r, st, look, fn() { "Ghost" }, fn() { () }, kind=BtnKind::Ghost, small~)
+          bbtn(r, st, look, fn() { "Delete" }, fn() { () }, kind=BtnKind::Danger, small~, icon="trash")
+        })
+      }
+    })
+    bcard(area, look, fn(c) {
+      bhead(c, look, fn() { "Choices" }, fn() { "Switches, checkboxes and tabs." })
+      let _ = hrow(c, 24.0, fn(r) {
+        bswitch(r, look, fn() { "Notifications" }, bs.notify)
+        bcheck(r, st, look, fn() { "Accept terms" }, bs.agree)
+      })
+      btabs(c, look, ["Overview", "Analytics", "Reports"], bs.tab)
+    })
+    bcard(area, look, fn(c) {
+      bhead(c, look, fn() { "Status" }, fn() { "Badges, progress and avatars." })
+      let _ = hrow(c, 8.0, fn(r) {
+        // (onto a second line where the card is too narrow for the badges and the avatars side by side)
+        let _ = r.wraps(view::Live::Is(Some(8.0)))
+        for b in [("Active", true), ("Draft", false), ("Archived", false)] {
+          let _ = r.box(fn(badge : view::View) {
+            let _ = badge
+            .height(view::Live::Is(Some(22.0)))
+            .padding(view::Live::Is((8.0, 0.0, 8.0, 0.0)))
+            .center()
+            .radius(view::Live::By(fn() { ctrl_r_at(look.get(), 22.0) }))
+            .ground(view::Live::By(fn() { if b.1 { look.get().primary } else { look.get().muted } }))
+            .edge(view::Live::By(fn() { (if b.1 { 0.0 } else { 1.0 }, look.get().edge) }))
+            let _ = ct(badge, look, fn() { b.0 }, 11.0, weight=500, ink=fn(l) { if b.1 { l.on_primary } else { l.ink } })
+          })
+        }
+        spring(r)
+        for who in ["AL", "MK", "JS"] {
+          let _ = r.box(fn(av : view::View) {
+            let _ = av.size(30.0, 30.0).center().radius(view::Live::Is(15.0)).ground(view::Live::By(fn() { look.get().chart2 }))
+            // (its initials dark on a light chart colour, light on a dark one — WCAG checked via desktop_tokens)
+            let _ = ct(av, look, fn() { who }, 11.0, weight=600, ink=fn(l) { desktop_tokens::ink_on_color(l.chart2) })
+          })
+        }
+      })
+      bprogress(c, look, fn() { bs.payout.get() / 10000.0 })
+      let _ = headless::slider(c, fn() { "Progress" }, fn() { bs.payout.get() }, min=0.0, max=10000.0, step=100.0, fn(v) { bs.payout.set(v) }, fn(v, s) {
+        let _ = v.height(view::Live::Is(Some(20.0))).row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).cursor(view::Live::Is(Some(view::Cursor::Hand)))
+        let _ = v.box(fn(f : view::View) { let _ = f.grow(view::Live::By(fn() { s.part() })).basis(view::Live::Is(Some(0.0))).height(view::Live::Is(Some(4.0))).ground(view::Live::By(fn() { look.get().primary })) })
+        let _ = v.box(fn(t : view::View) {
+          let _ = t.size(14.0, 14.0).margin(view::Live::Is((-7.0, 0.0, -7.0, 0.0))).radius(view::Live::By(fn() { ctrl_r_at(look.get(), 14.0) })).ground(view::Live::By(fn() { look.get().primary }))
+        })
+        let _ = v.box(fn(f : view::View) { let _ = f.grow(view::Live::By(fn() { 1.0 - s.part() })).basis(view::Live::Is(Some(0.0))).height(view::Live::Is(Some(4.0))).ground(view::Live::By(fn() { look.get().edge })) })
+      })
+    })
+  })
+}
+
+///| A switch in the suite's look: its track the theme's colour when on, its knob sliding.
+fn bswitch(parent : view::View, look : signals::Computed[SuiteLook], label : () -> String, on : signals::Signal[Bool]) -> Unit {
+  let _ = headless::toggle(parent, headless::ToggleKind::Switch, label, fn() { on.get() }, fn(v) { on.set(v) }, fn(b, t) {
+    let _ = b.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).gap(view::Live::Is(10.0)).cursor(view::Live::Is(Some(view::Cursor::Hand)))
+    let _ = b.box(fn(track : view::View) {
+      let _ = track
+      .row(view::Live::Is(true))
+      .size(38.0, 22.0)
+      .padding(view::Live::Is((2.0, 2.0, 2.0, 2.0)))
+      .lies_along(view::Live::By(fn() { if t.on() { view::Lies::End } else { view::Lies::Start } }))
+      .radius(view::Live::By(fn() { ctrl_r_at(look.get(), 22.0) }))
+      .ground(view::Live::By(fn() { if t.on() { look.get().primary } else { look.get().edge } }))
+      let _ = track.box(fn(knob : view::View) {
+        let _ = knob.size(18.0, 18.0).radius(view::Live::By(fn() { ctrl_r_at(look.get(), 18.0) })).ground(view::Live::Is(0xFFFFFFFFL))
+      })
+    })
+    let _ = ct(b, look, label, 13.0, weight=500)
+  })
+}
+
+///| A checkbox in the suite's look.
+fn bcheck(parent : view::View, st : St, look : signals::Computed[SuiteLook], label : () -> String, on : signals::Signal[Bool]) -> Unit {
+  let _ = headless::toggle(parent, headless::ToggleKind::Checkbox, label, fn() { on.get() }, fn(v) { on.set(v) }, fn(b, t) {
+    let _ = b.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).gap(view::Live::Is(10.0)).cursor(view::Live::Is(Some(view::Cursor::Hand)))
+    let _ = b.box(fn(box : view::View) {
+      let _ = box
+      .size(18.0, 18.0)
+      .center()
+      .radius(view::Live::By(fn() {
+        let r = look.get().ctrl_r
+        if r > 5.0 { 5.0 } else { r }
+      }))
+      .ground(view::Live::By(fn() { if t.on() { look.get().primary } else { 0L } }))
+      .edge(view::Live::By(fn() { (1.0, if t.on() { look.get().primary } else { look.get().ink2 }) }))
+      box.show(fn() { t.on() }, fn(k) { let _ = desktop_ui::Glyph(k, name="check", size=13.0, ink_by=fn() { look.get().on_primary }) }, at_once=true, contents=true)
+    })
+    let _ = ct(b, look, label, 13.0, weight=500)
+  })
+}
+
+///| Tabs in the suite's look: the chosen one raised on the muted track.
+fn btabs(parent : view::View, look : signals::Computed[SuiteLook], names : Array[String], at : signals::Signal[Int]) -> Unit {
+  let _ = parent.box(fn(track : view::View) {
+    let _ = track
+    .row(view::Live::Is(true))
+    .padding(view::Live::Is((3.0, 3.0, 3.0, 3.0)))
+    .gap(view::Live::Is(2.0))
+    .radius(view::Live::By(fn() { ctrl_r_at(look.get(), look.get().ctrl_h) }))
+    .ground(view::Live::By(fn() { look.get().muted }))
+    for i in 0..<names.length() {
+      let _ = press(track, fn() { names[i] }, fn() { at.set(i) }, fn(b, _hb) {
+        let on = fn() { at.get() == i }
+        let _ = b
+        .grow(view::Live::Is(1.0))
+        .basis(view::Live::Is(Some(0.0)))
+        .center()
+        .height(view::Live::By(fn() { Some(look.get().ctrl_h - 6.0) }))
+        .radius(view::Live::By(fn() { ctrl_r_at(look.get(), look.get().ctrl_h - 6.0) }))
+        .ground(view::Live::By(fn() { if on() { look.get().card } else { 0L } }))
+        let _ = ct(b, look, fn() { names[i] }, 13.0, weight=500, ink=fn(l) { if on() { l.ink } else { l.ink2 } })
+      })
+    }
+  })
+}
+
+///| The cards at a phone's width (390, one column) beside the desktop's, both live; one over the other where the canvas
+///| has not the room for both side by side.
+pub fn devices(parent : view::View, st : St, look : signals::Computed[SuiteLook]) -> Unit {
+  let w = signals::signal(0.0)
+  let _ = parent.box(fn(area : view::View) {
+    let _ = area.on_layout(fn(_x, _y, ww, _h) { w.set(ww) })
+    area.pick(fn() { w.get() <= 0.0 || w.get() >= devices_side_by_side }, fn(row, side) {
+      let _ = row.row(view::Live::Is(side)).lines_up(view::Live::Is(Some(if side { view::Along::Start } else { view::Along::Middle }))).gap(view::Live::Is(20.0))
+      let frame = fn(f : view::View, phone : Bool) {
+        let _ = f
+        .radius(view::Live::Is(if phone { 36.0 } else { 14.0 }))
+        .edge(view::Live::By(fn() { (if phone { 6.0 } else { 1.0 }, if phone { 0x1A1A1AFFL } else { look.get().edge }) }))
+        .padding(view::Live::Is(if phone { (14.0, 18.0, 14.0, 18.0) } else { (16.0, 16.0, 16.0, 16.0) }))
+        .ground(view::Live::By(fn() { look.get().bg }))
+        .clips(view::Live::Is(true))
+        if phone {
+          if side {
+            let _ = f.width(view::Live::Is(Some(phone_w))).shrink(view::Live::Is(0.0))
+          } else {
+            // (a phone's width, never more than the canvas has)
+            let _ = f.width(view::Live::By(fn() {
+              let cw = w.get()
+              Some(if cw > 0.0 && cw < phone_w { cw } else { phone_w })
+            }))
+          }
+        } else if side {
+          let _ = f.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).min_width(view::Live::Is(Some(0.0)))
+        } else {
+          let _ = f.fills_across(view::Live::Is(true))
+        }
+        bento(f, st, look)
+      }
+      let _ = row.box(fn(phone : view::View) { frame(phone, true) })
+      let _ = row.box(fn(desk : view::View) { frame(desk, false) })
+    }, at_once=true)
+  })
+}
+
+///| A phone's width, and the canvas width past which the phone and the desktop stand side by side (the phone, the gap
+///| and a desktop frame beside it).
+let phone_w : Double = 390.0
+
+///|
+let devices_side_by_side : Double = 390.0 + 20.0 + 440.0

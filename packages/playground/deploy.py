@@ -1,0 +1,870 @@
+"""Publishes a built playground (web.sh) as a release: content-hashed assets (.gz / .gzb / .br), SFDELTA1 wasm
+patches against recent bases, a minified boot index.html, the previous two releases' hashed assets hard-linked in
+(never recursively), and an atomic `current` swap. PG_DEPLOY_ROOT overrides the release root (tests)."""
+from __future__ import annotations
+
+from pathlib import Path
+import gzip
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+
+COMPRESSIBLE = {'.wasm', '.js', '.mjs', '.html', '.css', '.svg', '.json', '.delta'}
+HASHED_ASSET_RE = re.compile(r'\.[0-9a-f]{12}\.(?:wasm|js|mjs)(?:\.gz|\.gzb|\.br)?$')
+DELTA_ASSET_RE = re.compile(r'^[0-9a-f]{12}-[0-9a-f]{12}\.delta(?:\.gz|\.gzb|\.br)?$')
+RETAIN_PREV_RELEASES = 2
+EXPECTED = {
+    'index.html',
+    'invar_playground.wasm',
+    'host.js',
+    'host_webgpu.js',
+    'pion_host_bridge.mjs',
+    'pion_wasm_rt_web.min.mjs',
+}
+MAX_DELTA_BASES = 5
+DELTA_KEEP_RATIO = 0.85
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def find_esbuild(root: Path) -> str | None:
+    env_bin = (os.environ.get('INVAR_ESBUILD') or '').strip()
+    if env_bin and Path(env_bin).is_file():
+        return env_bin
+    for cand in [
+        shutil.which('esbuild'),
+        str(root / 'tools' / 'node_modules' / '.bin' / 'esbuild'),
+        str(root.parent / '_esb_local' / 'node_modules' / '.bin' / 'esbuild'),
+    ]:
+        if cand and Path(cand).is_file():
+            return cand
+    return None
+
+
+def minify_inline_js(code: str, root: Path) -> str:
+    esb = find_esbuild(root)
+    if esb:
+        res = subprocess.run(
+            [esb, '--loader=js', '--minify', '--target=es2022'],
+            input=code,
+            text=True,
+            capture_output=True,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    return code
+
+
+def precompress_files(files: list[Path], skip_existing_gz: bool = True) -> None:
+    targets = [p for p in files if p.is_file() and p.suffix in COMPRESSIBLE]
+    for p in targets:
+        gz = p.with_name(p.name + '.gz')
+        if skip_existing_gz and gz.is_file() and gz.stat().st_mtime >= p.stat().st_mtime:
+            continue
+        gz.write_bytes(gzip.compress(p.read_bytes(), compresslevel=9))
+    node = shutil.which('node')
+    br_targets = [
+        p for p in targets
+        if not (skip_existing_gz and p.with_name(p.name + '.br').is_file()
+                and p.with_name(p.name + '.br').stat().st_mtime >= p.stat().st_mtime)
+    ]
+    if node and br_targets:
+        script = (
+            "const fs=require('fs'),zlib=require('zlib');"
+            "for(const f of process.argv.slice(1)){"
+            "const out=f+'.br';"
+            "const raw=fs.readFileSync(f);"
+            "const br=zlib.brotliCompressSync(raw,{params:{[zlib.constants.BROTLI_PARAM_QUALITY]:11}});"
+            "fs.writeFileSync(out,br);}"
+        )
+        subprocess.run([node, '-e', script, *[str(p) for p in br_targets]], check=True)
+
+
+def precompress_dir(d: Path) -> None:
+    targets = [p for p in sorted(d.rglob('*')) if p.is_file() and p.suffix in COMPRESSIBLE]
+    precompress_files(targets, skip_existing_gz=True)
+
+
+def register_wasm_base(root: Path, wasm_path: Path) -> str:
+    """Register an existing WASM binary into releases/wasm-deltas as a historical base."""
+    store_dir = root / 'releases' / 'wasm-deltas'
+    store_dir.mkdir(parents=True, exist_ok=True)
+    bases_file = store_dir / 'bases.json'
+    history: list[str] = []
+    if bases_file.is_file():
+        try:
+            parsed = json.loads(bases_file.read_text('utf-8'))
+            if isinstance(parsed, list):
+                history = [x.lower() for x in parsed if isinstance(x, str) and len(x) == 64]
+        except Exception:
+            history = []
+    sha = sha256_bytes(wasm_path.read_bytes())
+    dst = store_dir / f'{sha}.wasm'
+    if not dst.is_file():
+        shutil.copy2(wasm_path, dst)
+    updated = [sha] + [x for x in history if x != sha]
+    bases_file.write_text(json.dumps(updated[:MAX_DELTA_BASES], indent=2) + '\n', 'utf-8')
+    return sha
+
+
+def generate_wasm_deltas(root: Path, release_dir: Path, wasm_path: Path, new_sha: str, new_gz_len: int) -> dict:
+    """Maintain recent WASM bases in releases/wasm-deltas and emit SFDELTA1 patches."""
+    delta_tool = root / 'tools' / 'scripts' / 'wasm-delta.mjs'
+    node = shutil.which('node')
+    if not delta_tool.is_file() or not node:
+        return {}
+
+    store_dir = root / 'releases' / 'wasm-deltas'
+    store_dir.mkdir(parents=True, exist_ok=True)
+    bases_file = store_dir / 'bases.json'
+    history: list[str] = []
+    if bases_file.is_file():
+        try:
+            parsed = json.loads(bases_file.read_text('utf-8'))
+            if isinstance(parsed, list):
+                history = [x.lower() for x in parsed if isinstance(x, str) and len(x) == 64]
+        except Exception:
+            history = []
+
+    deltas_map: dict = {}
+    out_deltas_dir = release_dir / 'deltas'
+    new12 = new_sha[:12]
+
+    for old_sha in history[:MAX_DELTA_BASES]:
+        if old_sha == new_sha:
+            continue
+        old_wasm = store_dir / f'{old_sha}.wasm'
+        if not old_wasm.is_file():
+            continue
+        old12 = old_sha[:12]
+        cached_delta = store_dir / f'{old_sha}-{new_sha}.delta'
+        if not cached_delta.is_file():
+            res = subprocess.run(
+                [
+                    node,
+                    str(delta_tool),
+                    'make',
+                    '--old', str(old_wasm),
+                    '--new', str(wasm_path),
+                    '--name', 'invar_playground.wasm',
+                    '--out', str(cached_delta),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            if res.returncode != 0:
+                print(f'warn: delta make failed for {old12}->{new12}: {res.stderr.strip()}', file=sys.stderr)
+                continue
+            if not cached_delta.is_file():
+                print(f'warn: delta make wrote nothing for {old12}->{new12}', file=sys.stderr)
+                continue
+        raw_delta = cached_delta.read_bytes()
+        gz_delta = gzip.compress(raw_delta, compresslevel=9)
+        if len(gz_delta) >= DELTA_KEEP_RATIO * new_gz_len:
+            continue
+        out_deltas_dir.mkdir(parents=True, exist_ok=True)
+        fname = f'{old12}-{new12}.delta'
+        dst = out_deltas_dir / fname
+        dst.write_bytes(raw_delta)
+        dst.with_name(fname + '.gz').write_bytes(gz_delta)
+        # .gzb raw gzip payload for DecompressionStream("gzip") + legacy serve.py zero-restart compat
+        dst.with_name(fname + '.gzb').write_bytes(gz_delta)
+        deltas_map[old12] = {
+            'u': f'./deltas/{fname}',
+            'gz': f'./deltas/{fname}.gzb',
+            'b': len(raw_delta),
+            'gzB': len(gz_delta),
+        }
+
+    # Record current WASM as newest base and prune older bases
+    new_base = store_dir / f'{new_sha}.wasm'
+    if not new_base.is_file():
+        shutil.copy2(wasm_path, new_base)
+    updated = [new_sha] + [x for x in history if x != new_sha]
+    kept = updated[:MAX_DELTA_BASES]
+    bases_file.write_text(json.dumps(kept, indent=2) + '\n', 'utf-8')
+    kept_set = set(kept)
+    for stale in store_dir.glob('*.wasm'):
+        if stale.stem not in kept_set:
+            try:
+                stale.unlink()
+            except OSError:
+                pass
+    return deltas_map
+
+
+def build_boot_html(manifest: dict, root: Path, keep_font_preload: bool = False) -> str:
+    manifest_json = json.dumps(manifest, separators=(',', ':'))
+    font_preload = (
+        '<link rel="preload" href="./inter.woff2" as="font" type="font/woff2" crossorigin>'
+        if keep_font_preload else ''
+    )
+    font_wait_js = (
+        'let fd=0,f1=()=>fd=1,fp=Promise.resolve().then(()=>Y.__mbhost?.faceAddAsync?.(1,"./inter.woff2",0)).then(f1,f1);'
+        'if(!fd){let ft=0;await Promise.race([fp,new Promise(x=>{ft=setTimeout(x,180)})]);clearTimeout(ft)}'
+        if keep_font_preload else ''
+    )
+    preloads = (
+        f'<link rel="preload" href="{manifest["host"]["u"]}" as="script">'
+        f'<link rel="modulepreload" href="{manifest["rt"]["u"]}">'
+        f'<link rel="modulepreload" href="{manifest["bridge"]["u"]}">'
+        f'{font_preload}'
+    )
+
+    boot_js_raw = f"""(()=>{{
+const M={manifest_json};
+const Y=window,D=document,K=location,W=WebAssembly,N=()=>performance.now(),F=n=>+n.toFixed(2);
+const q=new URLSearchParams(K.search),dk=q.get("dark"),pg=(q.get("pg")||"").split(","),cw=q.get("wasm");
+const LS_PG="invar-component-playground-v1",LS_WH="invar-component-pg-wasm-h";
+
+// 0ms synchronous theme / sidebar / language / route resolution before first paint.
+// Reads what storage.mjs writes: JSON of [key, line] pairs (also plain lines or {{key: line}}), the main key then the
+// old spill key, with state.pion's St::load rules: `pg dark 1|0`, `pg side 0|1`, `pg glass 1|0`, `lang -1 <tag>`, and an
+// old `pg zh 1|0` over the language said (the bare `dark 1` / `side 0` / `glass 1` / `lang <tag>` still read).
+const LT=t=>{{t=String(t||"").toLowerCase();return t.startsWith("zh")?"zh":t.startsWith("ko")?"ko":t.startsWith("ja")?"ja":t.startsWith("de")?"de":t.startsWith("es")?"es":"en"}};
+let isDark=null,sideOpen=true,lang="",glass=false,said="",legacy="";
+for(const lk of[LS_PG,"invar-component-playground-pending"]){{
+  try{{
+    const raw=Y.localStorage?.getItem(lk);
+    if(!raw)continue;
+    const v=JSON.parse(raw);
+    const ls=Array.isArray(v)?v.map(e=>Array.isArray(e)?e[1]:e):(v&&typeof v==="object"?Object.values(v):[]);
+    for(const ln of ls){{
+      if(typeof ln!=="string")continue;
+      let w=ln.trim().split(/\\s+/);
+      if(w[0]==="pg")w=w.slice(1);
+      else if(w[0]==="lang"){{if(w[1]==="-1")w=w.slice(1);if(w.length>=2&&w[1])said=LT(w[1]);continue}}
+      if(w.length<2)continue;
+      const x=w[1];
+      if(w[0]==="dark")isDark=x==="1";
+      else if(w[0]==="side")sideOpen=x!=="0";
+      else if(w[0]==="glass")glass=x==="1";
+      else if(w[0]==="zh"){{if(x==="1")legacy="zh";else if(x==="0")legacy="en";else legacy=""}}
+    }}
+  }}catch{{}}
+}}
+lang=legacy||said;
+if(pg.includes("dark"))isDark=true;
+else if(pg.includes("light"))isDark=false;
+if(pg.includes("collapsed"))sideOpen=false;
+if(pg.includes("glass"))glass=true;
+for(const l of["en","zh","ko","ja","de","es"])if(pg.includes(l))lang=l;
+if(dk==="0"||dk==="1")isDark=dk==="1";
+if(isDark===null)isDark=false;
+if(!lang)lang=LT(Y.navigator?.language||"en");
+const de=D.documentElement;
+de.className=isDark?"d":"l";
+if(de.style)de.style.colorScheme=isDark?"dark":"light";
+try{{D.querySelector?.('meta[name="theme-color"]')?.setAttribute("content",isDark?"#0F0F0F":"#F2F2F2")}}catch{{}}
+const hs=K.hash||"";
+const route=(!hs||hs==="#"||hs==="#/"||hs==="#/design-system")?"lib":(hs==="#/desktop"||hs.startsWith("#/desktop/"))?"desktop":hs==="#/saved"?"saved":hs==="#/device"?"device":(hs==="#/create"||hs.startsWith("#/create/"))?"create":"detail";
+if(de.dataset){{
+  de.dataset.side=sideOpen?"1":"0";
+  de.dataset.lang=lang;
+  de.dataset.glass=glass?"1":"0";
+  de.dataset.route=route;
+  de.dataset.page=route==="lib"?"lib":"other";
+}}
+
+const customWasm=cw&&/^\\.\\/(?!.*\\.\\.)[A-Za-z0-9._-]+\\.wasm$/.test(cw)?cw:null;
+const hasDS=typeof DecompressionStream==="function";
+const abs=u=>new URL(u,K.href).href;
+const p=Y.__perf={{wasmUrl:customWasm||M.wasm.u,wasmFetchMs:0,compileInstantiateMs:0,gpuInitMs:0,firstFrameMs:0,navToFirstFrameMs:0,wasmBytes:0,memoryMB:0,frameCount:0,frameTimesMs:[],wasmSource:"",jsSource:"",webgpuSource:"",wireBytes:0,deltaBytes:0}};
+Y.__invarReady=!1;
+const em=d=>{{try{{Y.__invarBoot?.(d)}}catch{{}}try{{Y.dispatchEvent(new CustomEvent("invar:boot",{{detail:d}}))}}catch{{}}}};
+
+// Same-origin static URL fallback for host.js resolveWgpuCompanionUrl()
+if(M.webgpu)Y.__invarWebgpuUrl=M.webgpu.u;
+// Mirrors AFK-surf/invar web/host.js autoFallbackReason() (mobile + Safari/WebKit desktop)
+// so browsers that auto-fallback to WebGL2 download 0 bytes of host_webgpu.
+const isAutoFb=()=>{{
+  try{{
+    const nav=Y.navigator||(typeof navigator!=="undefined"?navigator:null);
+    if(!nav)return false;
+    if(nav.userAgentData&&nav.userAgentData.mobile===true)return true;
+    const up=String(nav.userAgentData?.platform||""),np=String(nav.platform||""),ua=String(nav.userAgent||"");
+    const mr=/iphone|ipad|ipod|ios|ipados|android|mobile/i,tr=/\\btablet\\b(?!\\s*pc)/i;
+    if(mr.test(up)||mr.test(np)||mr.test(ua)||tr.test(up)||tr.test(np)||tr.test(ua))return true;
+    const mt=Number(nav.maxTouchPoints)||0;
+    if((/mac/i.test(up)||/mac/i.test(np)||/macintosh/i.test(ua))&&mt>1)return true;
+    if(!/win|mac/i.test(up+" "+np+" "+ua)&&mt>0&&typeof Y.orientation==="number")return true;
+    if(/^linux\\s+(?:armv|aarch64)/i.test(np)&&/x86_64/i.test(ua)&&mt>1)return true;
+    if(/applewebkit/i.test(ua)&&!/chrome|chromium|crios|edg|opr|opera|firefox|fxios|electron/i.test(ua))return true;
+    return false;
+  }}catch{{return false}}
+}};
+const rawB=(q.get("INVAR_WEB_BACKEND")??q.get("MBUI_WEB_BACKEND")??"").trim().toLowerCase();
+const hasGpu=(()=>{{try{{const nav=Y.navigator||(typeof navigator!=="undefined"?navigator:null);return !!(nav?.gpu&&typeof nav.gpu.requestAdapter==="function")}}catch{{return false}}}})();
+const wantWgpu=!!M.webgpu&&hasGpu&&(rawB==="webgpu"||((!rawB||rawB==="auto")&&!isAutoFb()));
+
+const openCache=()=>{{try{{return "caches"in Y&&Y.caches?Y.caches.open("invar-component-pg-v2").catch(()=>null):Promise.resolve(null)}}catch{{return Promise.resolve(null)}}}};
+
+async function cleanPrefix(cache,keepUrl,re){{
+  if(!cache)return;
+  try{{
+    const ks=await cache.keys();
+    for(const req of ks){{if(req.url!==keepUrl&&re.test(req.url))cache.delete(req).catch(()=>{{}});}}
+  }}catch{{}}
+}}
+
+function loadScript(url,timeoutMs){{
+  return new Promise((res,rej)=>{{
+    let done=false,tm=0;
+    const s=D.createElement("script");
+    s.src=url;
+    const fin=(ok,err)=>{{
+      if(done)return;
+      done=true;
+      tm&&clearTimeout(tm);
+      s.onload=s.onerror=null;
+      ok?res():rej(err||Error("Failed to load "+url));
+    }};
+    s.onload=()=>fin(true);
+    s.onerror=()=>fin(false,Error("Failed to load "+url));
+    if(timeoutMs)tm=setTimeout(()=>{{try{{s.remove?.()}}catch{{}}fin(false,Error("timeout "+url))}},timeoutMs);
+    (D.head||D.documentElement).appendChild(s);
+  }});
+}}
+
+// Native same-origin <script> tags so V8 caches parsed bytecode on disk (zero Blob/createObjectURL).
+// host.<h>.js is already preloaded in <head>; host_webgpu.<h>.js loads & executes strictly before host.js
+// when wantWgpu is true, with 2500ms timeout fallback; 0 bytes downloaded on mobile/Safari/no-GPU.
+async function loadHostAndWgpu(){{
+  if(wantWgpu){{
+    try{{
+      await loadScript(M.webgpu.u,2500);
+      p.webgpuSource="http";
+    }}catch{{
+      p.webgpuSource="fallback";
+    }}
+  }}
+  await loadScript(M.host.u,0);
+  return "http";
+}}
+
+async function fetchDeltaBytes(dInfo,signal){{
+  const tryOne=async(url,decompress)=>{{
+    const res=await fetch(url,signal?{{signal}}:undefined);
+    if(!res.ok)throw Error("HTTP "+res.status);
+    if(decompress&&hasDS&&res.body){{
+      const ab=await new Response(res.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+      return new Uint8Array(ab);
+    }}
+    const ab=await res.arrayBuffer();
+    if(decompress&&hasDS){{
+      const out=await new Response(new Response(ab).body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+      return new Uint8Array(out);
+    }}
+    return new Uint8Array(ab);
+  }};
+  if(hasDS&&dInfo.gz){{
+    try{{return await tryOne(dInfo.gz,true)}}catch(e){{if(signal?.aborted)throw e}}
+  }}
+  return tryOne(dInfo.u,false);
+}}
+
+let pendingCacheSave=null;
+const wasmRe=/\\/invar_playground\\.[0-9a-f]{{12}}\\.wasm$/;
+
+async function compileWasmResponse(res,t0){{
+  const k=N();
+  const ct=res.headers?.get?.("content-type")||"";
+  let mod;
+  if(W.compileStreaming&&/^\\s*application\\/wasm/.test(ct)){{
+    const fb=res.clone?.();
+    try{{mod=await W.compileStreaming(res)}}catch{{if(fb)res=fb}}
+  }}
+  if(!mod){{
+    const ab=await res.arrayBuffer();
+    p.wasmBytes=ab.byteLength;
+    mod=await W.compile(ab);
+  }}
+  return {{mod,compileMs:N()-k,fetchMs:k-t0}};
+}}
+
+// 0.05ms synchronous localStorage dispatch (zero caches.open on hot/cold critical path):
+// - Warm hit (saved === M.wasm.h): compileStreaming(fetch(M.wasm.u)) -> browser HTTP cache + V8 WASM code cache!
+// - Cross-version upgrade (M.deltas[saved]): SFDELTA1 patch from CacheStorage old base -> W.compile(patched)!
+// - Cold load: compileStreaming(fetch(M.wasm.u)) immediately at t=0, persist to CacheStorage after first frame!
+async function loadWasm(){{
+  const t0=N();
+  if(customWasm){{
+    const res=await fetch(customWasm);
+    if(!res.ok)throw Error("HTTP "+res.status);
+    p.wasmSource="custom";
+    const ab=await res.arrayBuffer();
+    p.wasmBytes=ab.byteLength;
+    p.wireBytes+=ab.byteLength;
+    const k=N();
+    const mod=await W.compile(ab);
+    return {{mod,fetchMs:k-t0,compileMs:N()-k}};
+  }}
+  const key=abs(M.wasm.u);
+  p.wasmBytes=M.wasm.b;
+  let saved="";
+  try{{saved=Y.localStorage?.getItem(LS_WH)||""}}catch{{}}
+
+  // 1. Warm hit: same wasm hash -> direct compileStreaming(fetch) hits HTTP cache + V8 WASM compiled code cache
+  if(saved===M.wasm.h){{
+    const res=await fetch(M.wasm.u);
+    if(!res.ok)throw Error("HTTP "+res.status);
+    p.wasmSource="http-cache";
+    return compileWasmResponse(res,t0);
+  }}
+
+  // 2. Cross-version SFDELTA1 incremental upgrade (when old base is cached in CacheStorage)
+  if(M.deltas&&Object.keys(M.deltas).length&&Y.crypto?.subtle){{
+    const cache=await openCache();
+    if(cache){{
+      try{{
+        let oldReq=null,old12=null;
+        if(saved&&M.deltas[saved]){{
+          const cand=abs("./invar_playground."+saved+".wasm");
+          const hit=await cache.match(cand);
+          if(hit&&hit.ok){{oldReq=cand;old12=saved}}
+        }}
+        if(!oldReq){{
+          const ks=await cache.keys();
+          for(const req of ks){{
+            const m=req.url.match(/\\/invar_playground\\.([0-9a-f]{{12}})\\.wasm$/);
+            if(m&&m[1]!==M.wasm.h&&M.deltas[m[1]]){{oldReq=req;old12=m[1];break}}
+          }}
+        }}
+        if(oldReq&&old12){{
+          const dInfo=M.deltas[old12];
+          const ac=new AbortController();
+          const timer=setTimeout(()=>ac.abort(Error("Delta timeout")),15000);
+          try{{
+            const [oldRes,dMod,deltaBytes]=await Promise.all([
+              cache.match(oldReq),
+              import(M.deltaMod.u),
+              fetchDeltaBytes(dInfo,ac.signal),
+            ]);
+            const oldBuf=new Uint8Array(await oldRes.arrayBuffer());
+            clearTimeout(timer);
+            const patched=await dMod.applyWasmDelta(oldBuf,deltaBytes,{{expectedSha256:M.wasm.sha}});
+            const fetchMs=N()-t0;
+            const k=N();
+            const mod=await W.compile(patched);
+            const compileMs=N()-k;
+            p.wasmSource="delta";
+            p.deltaBytes=dInfo.gzB||deltaBytes.byteLength;
+            p.wasmBytes=patched.byteLength;
+            p.wireBytes+=p.deltaBytes;
+            pendingCacheSave=async()=>{{
+              try{{
+                await cache.put(key,new Response(patched,{{headers:{{"Content-Type":"application/wasm"}}}}));
+                await cleanPrefix(cache,key,wasmRe);
+                Y.localStorage?.setItem(LS_WH,M.wasm.h);
+              }}catch{{}}
+            }};
+            return {{mod,fetchMs,compileMs}};
+          }}catch{{clearTimeout(timer)}}
+        }}
+      }}catch{{}}
+    }}
+  }}
+
+  // 3. Cold load: direct compileStreaming(fetch(M.wasm.u)) at t=0 (native gzip/br + V8 WASM code cache)
+  const res=await fetch(M.wasm.u);
+  if(!res.ok)throw Error("HTTP "+res.status);
+  p.wasmSource="http";
+  p.wireBytes+=M.wasm.gzB||M.wasm.b;
+  const out=await compileWasmResponse(res,t0);
+  pendingCacheSave=async()=>{{
+    try{{
+      const cache=await openCache();
+      if(cache){{
+        const r=await fetch(M.wasm.u,{{cache:"force-cache"}});
+        if(r.ok){{
+          await cache.put(key,r);
+          await cleanPrefix(cache,key,wasmRe);
+        }}
+      }}
+      Y.localStorage?.setItem(LS_WH,M.wasm.h);
+    }}catch{{}}
+  }};
+  return out;
+}}
+
+// Start ALL resources in parallel at t=0 with zero caches.open blocking
+const bootPromise=Promise.all([
+  loadHostAndWgpu(),
+  import(M.rt.u),
+  import(M.bridge.u),
+  loadWasm(),
+]);
+
+const HERO={{
+  en:"Native-feeling GPU components for Pion and Invar.",
+  zh:"为 Pion 与 Invar 打造的原生质感 GPU 组件。",
+  ko:"Pion과 Invar를 위한 네이티브 GPU 컴포넌트.",
+  ja:"Pion と Invar のための、ネイティブ品質の GPU コンポーネント。",
+  de:"GPU-Komponenten mit nativem Gefühl für Pion und Invar.",
+  es:"Componentes GPU con tacto nativo para Pion e Invar."
+}};
+
+const showErr=(title,msg)=>{{
+  let el=D.getElementById("pg-err");
+  if(!el){{
+    el=D.createElement("div");
+    el.id="pg-err";
+    el.setAttribute("role","alert");
+    el.innerHTML='<div class="pg-ec"><div class="pg-et"></div><div class="pg-em"></div><button class="pg-er" type="button">Reload</button></div>';
+    el.querySelector(".pg-er").onclick=()=>K.reload();
+    D.body?.appendChild(el);
+  }}
+  el.querySelector(".pg-et").textContent=title;
+  el.querySelector(".pg-em").textContent=msg;
+}};
+
+const HERO_DESK={{en:"Desktop Components",zh:"桌面组件库",ko:"데스크톱 컴포넌트",ja:"デスクトップコンポーネント",de:"Desktop-Komponenten",es:"Componentes de escritorio"}};
+
+const startApp=async()=>{{
+  const heroEl=D.getElementById("pg-hero");
+  if(heroEl){{const hm=route==="desktop"?HERO_DESK:HERO;if(hm[lang])heroEl.textContent=hm[lang];}}
+  const on=(t,f)=>Y.addEventListener(t,f),off=(t,f)=>Y.removeEventListener(t,f);
+  const C=Object.assign({{errorTitle:"Failed to load",stoppedTitle:"This page stopped after an error."}},Y.__invarBootConfig||{{}});
+  const se=e=>{{if(Y.__invarReady)return;const m=""+(e?.message||e);Y.__bootError=""+(e?.stack||e);em({{phase:"error",message:m,error:e}});showErr(C.errorTitle,m)}};
+  const stp=e=>{{showErr(C.stoppedTitle,""+(e?.message||e))}};
+  const isW=x=>[W.RuntimeError,W.CompileError,W.LinkError].some(c=>x instanceof c);
+  const oe=e=>{{if(isW(e.error))se(e.error||e.message||e)}};
+  const or=e=>{{if(isW(e.reason))se(e.reason)}};
+  on("error",oe);on("unhandledrejection",or);
+  on("invar:fatal",e=>Y.__invarReady?queueMicrotask(()=>e.defaultPrevented||stp(e.detail?.error)):se(e.detail?.error));
+  em({{phase:"fetch",loaded:0,total:0,progress:null}});
+  try{{
+    const [hostSrc,rtMod,bridgeMod,wasmRes]=await bootPromise;
+    p.jsSource=hostSrc;
+    p.wasmFetchMs=F(wasmRes.fetchMs);
+    if(!Y.__mbhost)throw Error("Failed to initialize host.js");
+    const R=rtMod.createPionRuntime,B=bridgeMod.attachHostBridge;
+    const rt=Y.__pionRt=R({{print:console.log,println:console.log,eprintln:console.error}});
+    const mb=()=>F(rt.getMemory()?.buffer.byteLength/(1<<20)||0);
+    const hb=Y.__hostBridge=B(rt,{{
+      onFirstFrame(d){{
+        p.firstFrameMs=d;p.navToFirstFrameMs=F(N());p.memoryMB=mb();
+        Y.__invarReady=!0;delete Y.__bootError;
+        off("error",oe);off("unhandledrejection",or);
+        D.getElementById("pg-shell")?.remove();
+        em({{phase:"ready",firstFrameMs:d,navToFirstFrameMs:p.navToFirstFrameMs}});
+        if(pendingCacheSave){{
+          const fn=pendingCacheSave;pendingCacheSave=null;
+          setTimeout(fn,80);
+        }}
+      }},
+      onFrame(){{p.frameCount++;p.frameTimesMs=hb.frameTimes;p.memoryMB=mb()}}
+    }});
+    const tInst=N();
+    const z=await W.instantiate(wasmRes.mod,rt.imports);
+    const inst=z.instance||z;
+    p.compileInstantiateMs=F(wasmRes.compileMs+N()-tInst);
+    em({{phase:"start",loaded:p.wasmBytes,total:p.wasmBytes,progress:1}});
+    {font_wait_js}
+    const ex=inst.exports;
+    rt.bindExports(ex);
+    p.memoryMB=mb();
+    Y.__pionInstance=inst;
+    const m0=ex.main||ex._start;
+    m0&&hb.enter(m0,0,0n);
+  }}catch(e){{se(e)}}
+}};
+
+if(D.readyState==="loading")D.addEventListener("DOMContentLoaded",startApp,{{once:true}});
+else startApp();
+}})();"""
+
+    boot_js = minify_inline_js(boot_js_raw, root)
+
+    return (
+        '<!doctype html>\n'
+        '<html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
+        '<meta name="theme-color" content="#F2F2F2">'
+        '<link rel="icon" href="data:,"><title>Invar Components</title>'
+        '<meta name="description" content="Invar Components: native-feeling GPU components for Pion and Invar, Mobile and Desktop.">'
+        '<meta property="og:title" content="Invar Components">'
+        '<meta property="og:url" content="https://afk-surf.github.io/invar-component/">'
+        '<link rel="canonical" href="https://afk-surf.github.io/invar-component/">'
+        f'{preloads}'
+        f'<script>{boot_js}</script>'
+        '<style>'
+        # (the panel's palette, AffectUI's, as affect_theme.pion's pal_of reads mobile_tokens' theme.pion: one byte for one)
+        ':root,:root.l{--bg:#F2F2F2;--pn:#FFFFFF;--ed:#E8E8E8;--cd:#FFFFFF;--ce:rgba(13,13,13,.055);--pv:#F9F9F9;--hv:#E7E7E7;--mt:#F2F2F2;--ik:#0D0D0D;--i2:#6B6B6B;--i3:#A3A3A3;--ac:#0285FF;color-scheme:light}'
+        '@media(prefers-color-scheme:dark){:root:not(.l){--bg:#0F0F0F;--pn:#1A1A1A;--ed:#262626;--cd:#212121;--ce:rgba(255,255,255,.07);--pv:#2C2C2E;--hv:#363638;--mt:#262626;--ik:#F5F5F5;--i2:#9C9C9C;--i3:#5E5E5E;--ac:#3D9BFF;color-scheme:dark}}'
+        ':root.d{--bg:#0F0F0F;--pn:#1A1A1A;--ed:#262626;--cd:#212121;--ce:rgba(255,255,255,.07);--pv:#2C2C2E;--hv:#363638;--mt:#262626;--ik:#F5F5F5;--i2:#9C9C9C;--i3:#5E5E5E;--ac:#3D9BFF;color-scheme:dark}'
+        '*{box-sizing:border-box}'
+        'html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ik);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",system-ui,sans-serif;-webkit-font-smoothing:antialiased;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}'
+        '#c,#ime,#pg-shell,#pg-err{position:fixed}#c,#pg-shell,#pg-err{inset:0}'
+        '#c{width:100%;height:100%;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}'
+        '#ime{left:0;top:0;width:2px;height:20px;opacity:0;padding:0;border:0;resize:none;white-space:pre;overflow:hidden;font-size:16px;color:#0000;background:0;outline:0;pointer-events:none}'
+        '#pg-shell{z-index:1;display:flex;background:var(--bg);pointer-events:none}'
+        '.pg-s{width:256px;flex:0 0 256px;padding:8px 10px 0;display:flex;flex-direction:column}'
+        ':root[data-side="0"] .pg-s{display:none}'
+        '.pg-sh{height:38px;padding:0 7.5px;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;letter-spacing:-.2px}'
+        '.pg-mk{width:18px;height:18px;border-radius:5px;background:var(--ac);display:grid;place-items:center}'
+        '.pg-mk i{width:6px;height:6px;border-radius:3px;background:#fff;display:block}'
+        '.pg-sb{margin-top:6px;height:34px;border-radius:8px;background:var(--cd);border:1px solid var(--ce);padding:0 10px;display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--i3)}'
+        '.pg-nv{margin-top:10.5px;display:flex;flex-direction:column;gap:1px}'
+        '.pg-ni{height:32px;border-radius:8px;padding:0 8px;display:flex;align-items:center;font-size:13px;font-weight:500;color:var(--ik)}'
+        ':root[data-route="lib"] .pg-ni[data-r="lib"],:root[data-route="saved"] .pg-ni[data-r="saved"],:root[data-route="device"] .pg-ni[data-r="device"],:root[data-route="create"] .pg-ni[data-r="create"],:root[data-route="desktop"] .pg-ni[data-r="desktop"]{background:var(--hv)}'
+        '.pg-sc{margin-top:24px;display:flex;flex-direction:column;gap:1px}'
+        '.pg-ns{height:29px;border-radius:8px;padding:0 8px;display:flex;align-items:center;font-size:13px;font-weight:500;color:var(--ik)}'
+        '.pg-dk{margin:auto -10px 0;padding:6px 10px 10px;position:relative}'
+        '.pg-dk:before{content:"";position:absolute;left:18px;right:18px;top:0;height:1px;background:var(--ed)}'
+        ':root[data-route="desktop"] .pg-dk{margin:1px 0 0;padding:0}'
+        ':root[data-route="desktop"] .pg-dk:before{display:none}'
+        '.pg-dk em{margin-left:auto;height:20px;padding:0 7px;border-radius:10px;background:var(--mt);color:var(--i3);font-style:normal;font-weight:500;font-size:12px;line-height:20px}'
+        '.pg-pn{flex:1;min-width:0;margin:8px 8px 8px 0;border-radius:18px;background:var(--pn);border:1px solid var(--ed);display:flex;flex-direction:column;overflow:hidden}'
+        ':root[data-side="0"] .pg-pn{margin-left:8px}'
+        '.pg-tb{height:54px;flex:0 0 54px;padding:0 28px;display:flex;align-items:center;justify-content:flex-end;gap:6px}'
+        '.pg-pl{height:32px;border-radius:16px;background:var(--mt);border:1px solid var(--ed)}'
+        '.pg-bd{flex:1;min-height:0;padding:0 28px;overflow:hidden;display:flex;flex-direction:column}'
+        '.pg-in{width:100%;max-width:1120px;margin:0 auto}'
+        ':root[data-page="other"]:not([data-route="saved"]):not([data-route="desktop"]) .pg-in{display:none}'
+        '#pg-hero{padding-top:22px;max-width:420px;min-height:101px;font-size:24px;font-weight:500;line-height:30px;letter-spacing:-.6px;color:var(--ik)}'
+        ':root[data-route="desktop"] #pg-hero{min-height:88px;font-weight:600}'
+        '.pg-fl{height:54px;display:flex;align-items:center;gap:10px}'
+        ':root[data-route="desktop"] .pg-fl{height:50px}'
+        '.pg-fp{height:32px;width:92px;border-radius:16px;background:var(--mt)}'
+        '.pg-gr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;padding-top:2px}'
+        ':root[data-route="desktop"] .pg-gr{padding-top:0}'
+        '.pg-cd{height:295px;border-radius:14px;background:var(--cd);border:1px solid var(--ce);padding:6px 6px 0;display:flex;flex-direction:column}'
+        '.pg-st{height:222px;border-radius:8px;background:var(--pv);border:1px solid var(--ce)}'
+        ':root[data-route="desktop"] .pg-st{height:176px;border-radius:10px}'
+        '@media(max-width:1200px){.pg-gr{grid-template-columns:repeat(2,minmax(0,1fr))}}'
+        '@media(max-width:860px){.pg-s{display:none}.pg-pn{margin:0;border-radius:0;border:0}.pg-tb{height:46px;flex-basis:46px;padding:0 12px;border-bottom:1px solid var(--ed)}.pg-bd{padding:0 16px}}'
+        '@media(max-width:760px){.pg-gr{grid-template-columns:1fr}}'
+        '#pg-err{z-index:2;display:grid;place-items:center;background:var(--bg);padding:24px}'
+        '.pg-ec{max-width:340px;text-align:center}.pg-et{font-size:16px;font-weight:600;margin-bottom:6px}'
+        '.pg-em{font-size:13px;color:var(--i2);word-break:break-word;margin-bottom:16px}'
+        '.pg-er{height:32px;padding:0 16px;border-radius:999px;border:1px solid var(--ed);background:var(--cd);color:var(--ik);font-family:inherit;font-weight:500;font-size:13px;line-height:1;cursor:pointer}'
+        '</style></head><body><canvas id="c"></canvas><textarea id="ime"></textarea>'
+        '<div id="pg-shell" aria-hidden="true">'
+        '<aside class="pg-s"><div class="pg-sh"><span class="pg-mk"><i></i></span><span>Invar</span></div>'
+        '<div class="pg-sb"><span>Search...</span><span>⌘K</span></div>'
+        '<nav class="pg-nv"><div class="pg-ni" data-r="lib">Library</div><div class="pg-ni" data-r="saved">Saved</div><div class="pg-ni" data-r="device">Mobile Preview</div><div class="pg-ni" data-r="create">Create</div></nav>'
+        '<div class="pg-sc"><div class="pg-ns">Style</div><div class="pg-ns">Language</div><div class="pg-ni" data-r="mobile">Mobile</div></div>'
+        '<div class="pg-dk"><div class="pg-ni" data-r="desktop">Desktop<em>23</em></div></div></aside>'
+        '<main class="pg-pn"><header class="pg-tb"><span class="pg-pl" style="width:58px"></span><span class="pg-pl" style="width:62px"></span><span class="pg-pl" style="width:68px"></span><span class="pg-pl" style="width:94px"></span></header>'
+        '<div class="pg-bd"><div class="pg-in">'
+        '<div id="pg-hero">Native-feeling GPU components for Pion and Invar.</div>'
+        '<div class="pg-fl"><span class="pg-fp"></span><span class="pg-fp" style="width:118px"></span><span class="pg-fp" style="width:108px"></span></div>'
+        '<div class="pg-gr">'
+        '<div class="pg-cd"><div class="pg-st"></div></div>'
+        '<div class="pg-cd"><div class="pg-st"></div></div>'
+        '<div class="pg-cd"><div class="pg-st"></div></div>'
+        '<div class="pg-cd"><div class="pg-st"></div></div>'
+        '<div class="pg-cd"><div class="pg-st"></div></div>'
+        '<div class="pg-cd"><div class="pg-st"></div></div>'
+        '</div></div></div></main></div>'
+        '<noscript>Invar requires JavaScript and WebGPU or WebGL2.</noscript></body></html>\n'
+    )
+
+
+def prepare_release(root: Path, d: Path, keep_font_preload: bool = False) -> dict:
+    assert (d / 'invar_playground.wasm').read_bytes()[:4] == b'\0asm'
+
+    # Copy browser wasm-delta applier into release dir
+    delta_web_src = root / 'tools' / 'web' / 'wasm-delta.mjs'
+    if delta_web_src.is_file():
+        shutil.copy2(delta_web_src, d / 'wasm_delta.mjs')
+
+    # Create content-hashed copies for immutable caching (single gzip pass per asset)
+    specs = [
+        ('host', 'host.js', 'host', '.js'),
+        ('webgpu', 'host_webgpu.js', 'host_webgpu', '.js'),
+        ('rt', 'pion_wasm_rt_web.min.mjs', 'pion_wasm_rt_web', '.mjs'),
+        ('bridge', 'pion_host_bridge.mjs', 'pion_host_bridge', '.mjs'),
+        ('wasm', 'invar_playground.wasm', 'invar_playground', '.wasm'),
+    ]
+    if (d / 'wasm_delta.mjs').is_file():
+        specs.append(('deltaMod', 'wasm_delta.mjs', 'wasm_delta', '.mjs'))
+
+    manifest: dict = {'deltas': {}}
+    wasm_sha = ''
+    wasm_gz_len = 0
+
+    for key, src_name, stem, ext in specs:
+        src_p = d / src_name
+        raw = src_p.read_bytes()
+        full_sha = sha256_bytes(raw)
+        h12 = full_sha[:12]
+        hashed_name = f'{stem}.{h12}{ext}'
+        hashed_p = d / hashed_name
+        hashed_p.write_bytes(raw)
+        gz_bytes = gzip.compress(raw, compresslevel=9)
+        # Write .gz (for standard Accept-Encoding) and .gzb (raw gzip for DecompressionStream + legacy serve.py)
+        hashed_p.with_name(hashed_name + '.gz').write_bytes(gz_bytes)
+        hashed_p.with_name(hashed_name + '.gzb').write_bytes(gz_bytes)
+        src_p.with_name(src_name + '.gz').write_bytes(gz_bytes)
+        entry = {
+            'u': f'./{hashed_name}',
+            'gz': f'./{hashed_name}.gzb',
+            'b': len(raw),
+            'gzB': len(gz_bytes),
+            'h': h12,
+        }
+        if key == 'wasm':
+            entry['sha'] = full_sha
+            wasm_sha = full_sha
+            wasm_gz_len = len(gz_bytes)
+        manifest[key] = entry
+
+    # Generate SFDELTA1 patches against previous WASM bases
+    manifest['deltas'] = generate_wasm_deltas(root, d, d / 'invar_playground.wasm', wasm_sha, wasm_gz_len)
+
+    # Emit optimized (minified) boot shell index.html
+    html = build_boot_html(manifest, root, keep_font_preload=keep_font_preload)
+    (d / 'index.html').write_text(html, 'utf-8')
+    (d / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', 'utf-8')
+
+    # Precompress remaining files (.gz where missing + .br) without re-gzipping already compressed files
+    precompress_dir(d)
+    # Retain content-hashed assets and deltas from the 2 most recent prior releases via hard links
+    # so users mid-load on the previous index.html never hit 404 across an atomic current swap.
+    retain_previous_hashed_assets(root, d)
+    verify_boot_html_syntax(d / 'index.html')
+    return manifest
+
+
+def link_or_copy(src: Path, dst: Path) -> None:
+    if dst.exists():
+        return
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
+def retain_previous_hashed_assets(root: Path, current_dir: Path) -> None:
+    releases_dir = root / 'releases'
+    if not releases_dir.is_dir():
+        return
+    cur_resolved = current_dir.resolve()
+    candidates = []
+    for p in releases_dir.iterdir():
+        if not p.is_dir() or p.name == 'wasm-deltas':
+            continue
+        if p.resolve() == cur_resolved:
+            continue
+        try:
+            mtime = p.stat().st_mtime
+        except OSError:
+            continue
+        candidates.append((mtime, p))
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    for _, prev_dir in candidates[:RETAIN_PREV_RELEASES]:
+        # Only what that release itself served (its manifest), never what it kept of the ones before it: the kept
+        # set never grows past two releases' own assets.
+        for rel in own_assets(prev_dir):
+            src = prev_dir / rel
+            if src.is_file():
+                link_or_copy(src, current_dir / rel)
+
+
+def own_assets(release_dir: Path) -> list[str]:
+    """The hashed asset and delta paths (relative) a release's own manifest names, with their compressed twins."""
+    mf = release_dir / 'manifest.json'
+    if not mf.is_file():
+        return []
+    try:
+        manifest = json.loads(mf.read_text('utf-8'))
+    except Exception:
+        return []
+    names: list[str] = []
+    entries = [v for k, v in manifest.items() if k != 'deltas' and isinstance(v, dict)]
+    entries += [v for v in (manifest.get('deltas') or {}).values() if isinstance(v, dict)]
+    for e in entries:
+        for key in ('u', 'gz'):
+            u = e.get(key)
+            if not isinstance(u, str) or not u.startswith('./'):
+                continue
+            rel = u[2:]
+            base = rel[:-4] if rel.endswith('.gzb') else rel
+            name = base.rsplit('/', 1)[-1]
+            if not (HASHED_ASSET_RE.search(name) or DELTA_ASSET_RE.match(name)):
+                continue
+            for suffix in ('', '.gz', '.gzb', '.br'):
+                if base + suffix not in names:
+                    names.append(base + suffix)
+    return names
+
+
+def verify_boot_html_syntax(html_p: Path) -> None:
+    node = shutil.which('node')
+    assert node, 'node required to verify boot html'
+    script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const html = fs.readFileSync(process.argv[1], 'utf8');
+const scripts = [...html.matchAll(/<script(?:[^>]*)>([\s\S]*?)<\/script>/g)].map(m => m[1]).filter(s => s.trim());
+if (scripts.length !== 1) throw new Error('expected 1 inline boot script, got ' + scripts.length);
+new vm.Script(scripts[0]);
+console.log('verify_boot_html_syntax OK (' + html.length + ' bytes)');
+"""
+    subprocess.run([node, '-e', script, str(html_p)], check=True)
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    keep_font = False
+    if '--keep-font-preload' in args:
+        keep_font = True
+        args.remove('--keep-font-preload')
+
+    root = Path(os.environ.get('PG_DEPLOY_ROOT') or Path(__file__).resolve().parent)
+    if len(args) == 2 and args[0] == '--precompress':
+        precompress_dir(Path(args[1]))
+        return
+    if len(args) == 2 and args[0] == '--register-base':
+        sha = register_wasm_base(root, Path(args[1]))
+        print('registered base:', sha[:12])
+        return
+
+    if len(args) == 3 and args[0] == '--from-dir':
+        src_dir, version = Path(args[1]), args[2]
+        d = root / 'releases' / version
+        if d.exists():
+            shutil.rmtree(d)
+        d.mkdir(parents=True, exist_ok=True)
+        for name in EXPECTED:
+            assert (src_dir / name).is_file(), f'missing {name} in {src_dir}'
+            shutil.copy2(src_dir / name, d / name)
+        manifest = prepare_release(root, d, keep_font_preload=keep_font)
+        prev = os.readlink(root / 'current') if (root / 'current').is_symlink() else '(none)'
+        print(prev, '->', version, f'deltas={len(manifest["deltas"])}')
+        inc = root / 'incoming'
+        if inc.is_symlink() or inc.exists():
+            inc.unlink()
+        inc.symlink_to(d.relative_to(root))
+        inc.replace(root / 'current')
+        return
+
+    src, version, digest = args
+    assert sha256_bytes(Path(src).read_bytes()) == digest
+    d = root / 'releases' / version
+    assert not d.exists()
+    with tarfile.open(src) as t:
+        assert all(x.isfile() for x in t) and set(t.getnames()) == EXPECTED
+        t.extractall(d, filter='data')
+    manifest = prepare_release(root, d, keep_font_preload=keep_font)
+    prev = os.readlink(root / 'current') if (root / 'current').is_symlink() else '(none)'
+    print(prev, '->', version, f'deltas={len(manifest["deltas"])}')
+    inc = root / 'incoming'
+    if inc.is_symlink() or inc.exists():
+        inc.unlink()
+    inc.symlink_to(d.relative_to(root))
+    inc.replace(root / 'current')
+
+
+if __name__ == '__main__':
+    main()
