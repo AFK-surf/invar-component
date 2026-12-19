@@ -331,3 +331,99 @@ test "agent_composer: it grows on m_composer_grow and shrinks on the quicker m_c
   mobile_audit::assert_idle_quiet(t, label="grow and shrink")
   t.dispose()
 }
+
+///| The send/stop button's single glyph node (zero or one shape while crossing over, never two overlapped).
+fn agent_composer_test_send_glyph(t : ui::Tester, rect : (Double, Double, Double, Double)) -> Option[view::Drawn] {
+  let seen : Array[view::Drawn] = []
+  for d in t.drawn() {
+    let (cx, cy) = (d.x + d.w / 2.0, d.y + d.h / 2.0)
+    if d.shapes.length() > 0 && cx >= rect.0 && cx <= rect.0 + rect.2 && cy >= rect.1 && cy <= rect.1 + rect.3 {
+      seen.push(d)
+    }
+  }
+  debug_assert(seen.length() <= 1, "never two glyphs overlapped: \{seen.length()}")
+  if seen.length() == 1 { Some(seen[0]) } else { None }
+}
+
+///|
+test "agent_composer: send↔stop morphs cleanly at 60/120/240Hz, handles rapid interruption, lays out nothing, rests quiet, and switches at once with Reduce Motion" {
+  for hz in [60.0, 120.0, 240.0] {
+    let p = 1000.0 / hz
+    ui::set_reduced_motion(Some(false))
+    let st = agent_composer_test_state(attached=0)
+    let t = agent_composer_test_tree(st)
+    t.set_frame_period(p)
+    let _ = t.frames(30, ms=16.0)
+    let rect = t.all(view::Role::Button, label="Send")[0].rect
+    // (at rest: stroked arrow-up)
+    match agent_composer_test_send_glyph(t, rect) {
+      Some(d) => {
+        debug_assert(d.shapes.length() == 1 && d.shapes[0].stroke == 0x000000FFL && d.shapes[0].fill == 0L, "\{hz}: starts as stroked arrow")
+        debug_assert(mobile_audit::seen_alpha(d) == 1.0, "\{hz}: arrow wholly opaque")
+      }
+      None => abort("\{hz}: missing send arrow")
+    }
+    // (send → stop on compositor: laid == 0)
+    let frames = (600.0 / p).to_int()
+    let laid_on = mobile_audit::assert_motion_composited(t, during=fn() { t.click(view::Role::Button, label="Send") }, frames~, exempt=0, label="send->stop \{hz}")
+    debug_assert(laid_on.length() > 2, "\{hz}: animated into stop: \{laid_on.length()}")
+    match agent_composer_test_send_glyph(t, rect) {
+      Some(d) => {
+        debug_assert(d.shapes.length() == 1 && d.shapes[0].fill == 0x000000FFL && d.shapes[0].stroke == 0L, "\{hz}: lands as solid filled stop square")
+        debug_assert(mobile_audit::seen_alpha(d) == 1.0, "\{hz}: stop wholly opaque")
+      }
+      None => abort("\{hz}: missing stop square")
+    }
+    mobile_audit::assert_idle_quiet(t, label="stop rest \{hz}")
+    // (stop → send on compositor: laid == 0)
+    let laid_off = mobile_audit::assert_motion_composited(t, during=fn() { t.click(view::Role::Button, label="Stop") }, frames~, exempt=0, label="stop->send \{hz}")
+    debug_assert(laid_off.length() > 2, "\{hz}: animated back to send: \{laid_off.length()}")
+    match agent_composer_test_send_glyph(t, rect) {
+      Some(d) => debug_assert(d.shapes.length() == 1 && d.shapes[0].stroke == 0x000000FFL && d.shapes[0].fill == 0L, "\{hz}: back to stroked arrow")
+      None => abort("\{hz}: missing send arrow after stop")
+    }
+    mobile_audit::assert_idle_quiet(t, label="send rest \{hz}")
+    // (mid-flight rapid double-tap interruption: send → mid-way → stop → settle cleanly with zero overlap)
+    t.click(view::Role::Button, label="Send")
+    let mid_steps = (30.0 / p).to_int()
+    for _ in 0..<mid_steps {
+      let _ = t.frame_as_host()
+      let _ = agent_composer_test_send_glyph(t, rect)
+    }
+    t.click(view::Role::Button, label="Stop")
+    for _ in 0..<frames {
+      let _ = t.frame_as_host()
+      let _ = agent_composer_test_send_glyph(t, rect)
+    }
+    match agent_composer_test_send_glyph(t, rect) {
+      Some(d) => debug_assert(d.shapes.length() == 1 && d.shapes[0].stroke == 0x000000FFL && d.shapes[0].fill == 0L, "\{hz}: interrupted back to arrow")
+      None => abort("\{hz}: missing send arrow after interrupt")
+    }
+    mobile_audit::assert_idle_quiet(t, label="interrupted rest \{hz}")
+    t.dispose()
+  }
+  // (Reduce Motion: switches at once, quiet immediately)
+  ui::set_reduced_motion(Some(true))
+  let st = agent_composer_test_state(attached=0)
+  let t = agent_composer_test_tree(st)
+  let _ = t.frames(30, ms=16.0)
+  let rect = t.all(view::Role::Button, label="Send")[0].rect
+  t.click(view::Role::Button, label="Send")
+  t.frame()
+  match agent_composer_test_send_glyph(t, rect) {
+    Some(d) => debug_assert(d.shapes.length() == 1 && d.shapes[0].fill == 0x000000FFL && d.shapes[0].stroke == 0L, "reduced: solid stop at once")
+    None => abort("reduced: missing stop")
+  }
+  let _ = t.frames(5, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="reduced stop")
+  t.click(view::Role::Button, label="Stop")
+  t.frame()
+  match agent_composer_test_send_glyph(t, rect) {
+    Some(d) => debug_assert(d.shapes.length() == 1 && d.shapes[0].stroke == 0x000000FFL && d.shapes[0].fill == 0L, "reduced: arrow at once")
+    None => abort("reduced: missing arrow")
+  }
+  let _ = t.frames(5, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="reduced send")
+  t.dispose()
+  ui::set_reduced_motion(None)
+}
