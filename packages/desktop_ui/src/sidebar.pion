@@ -1,0 +1,407 @@
+///| A desktop sidebar (`Sidebar`): the places of an app down its side, in groups under their titles (a group may fold
+///| away under its title, `SidebarGroup::folds`), each row a glyph, its words and what trails them (a count, a badge;
+///| the chevron of a row holding nested rows, which open under it). The row of the place shown is drawn chosen on the
+///| quiet pill grey (`Selection`'s `Quiet` tone: a step up from the sidebar's well, never the accent), its glyph in
+///| the ink; every row's press goes through `a_pressable` (a row's wash, the focus ring, an arrow pointer).
+///|
+///| It folds into a rail of glyphs (`rail`): its own button at its head, or the system's command key with `B` (`⌘B`,
+///| `Ctrl+B`) from anywhere in its window. Each glyph stays where it stood, the rail as wide as a glyph with as much
+///| room at its end as at its start (`sidebar_rail_w`); nested rows go, a row whose nested row is shown stands chosen
+///| for it, and each glyph says its words in a tip beside it (`Tooltip`, `TooltipSide::After`) gliding from row to row.
+///| A press on a row of nested rows in the rail opens the sidebar on them.
+///|
+///| Folding, opening and the rail are laid out once, as they are asked for (`Reshape`): then the compositor alone draws
+///| every row's ground and the sidebar's from the shape it had to the one it comes to, what each holds cut there, the
+///| rows under one that folds riding up to their places, the words fading on `sidebar_tempo`, and what stands after
+///| the sidebar in its parent (the page) riding its edge. Nothing is laid out on a frame of its way (`laid == 0`), and
+///| at rest nothing is drawn (`idle == 0`). With motion reduced it is there at once.
+///|
+///| Keys: the rows are one Tab stop (the chosen one), ↑ ↓ along them; Enter or Space presses the row the keys are on.
+
+import "desktop_tokens"
+import "headless"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| A place in a sidebar: its `id` (what `on_select` is told), its words, its glyph (`""` none), what trails its words
+///| (`badge`: a count or a word, `""` none), and the rows nested under it (their glyphs are not drawn: their words
+///| stand under their parent's).
+pub struct SidebarItem {
+  pub id : String
+  pub label : String
+  pub icon : String
+  pub badge : String
+  pub items : Array[SidebarItem]
+}
+
+///| A place `id` called `label`.
+pub fn SidebarItem::new(id : String, label : String, icon~ : String = "", badge~ : String = "", items~ : Array[SidebarItem] = []) -> SidebarItem {
+  SidebarItem::{ id, label, icon, badge, items }
+}
+
+///| A group of places under `title` (`""`: none), folding away under it where `folds`.
+pub struct SidebarGroup {
+  pub title : String
+  pub items : Array[SidebarItem]
+  pub folds : Bool
+}
+
+///| A group `title` of `items`.
+pub fn SidebarGroup::new(title : String, items~ : Array[SidebarItem], folds~ : Bool = false) -> SidebarGroup {
+  SidebarGroup::{ title, items, folds }
+}
+
+///| Whether `key` is among `keys`.
+fn sidebar_has(keys : Array[String], key : String) -> Bool {
+  for k in keys {
+    if k == key {
+      return true
+    }
+  }
+  false
+}
+
+///| `keys` with `key` turned: taken out where it is there, put in where it is not.
+pub fn sidebar_turned(keys : Array[String], key : String) -> Array[String] {
+  let out : Array[String] = []
+  for k in keys {
+    if k != key {
+      out.push(k)
+    }
+  }
+  if out.length() == keys.length() {
+    out.push(key)
+  }
+  out
+}
+
+///| How wide the sidebar stands in `th`: open (`sidebar_w`), or as a rail of glyphs, each where it stood open and as far
+///| in from the rail's end as from its start.
+pub fn sidebar_width(th : desktop_tokens::Theme, rail : Bool) -> Double {
+  if rail {
+    2.0 * (th.gap(desktop_tokens::sidebar_inset) + th.gap(desktop_tokens::sidebar_row_pad)) + desktop_tokens::sidebar_glyph
+  } else {
+    desktop_tokens::sidebar_w
+  }
+}
+
+///| How wide a row's words (and what trails them) are laid out in `th`, open or a rail alike: what a row leaves of the
+///| open sidebar past its glyph, so the rail cuts them and lays nothing of them out again.
+fn sidebar_words_w(th : desktop_tokens::Theme) -> Double {
+  desktop_tokens::sidebar_w -
+  2.0 * (th.gap(desktop_tokens::sidebar_inset) + th.gap(desktop_tokens::sidebar_row_pad)) -
+  desktop_tokens::sidebar_glyph -
+  th.gap(desktop_tokens::sidebar_row_gap)
+}
+
+///| The ids of the rows of `items` holding `id` in their nested rows.
+fn sidebar_opened_for(items : Array[SidebarItem], id : String) -> Array[String] {
+  let out : Array[String] = []
+  for it in items {
+    if sidebar_holds(it, id) {
+      out.push(it.id)
+    }
+  }
+  out
+}
+
+///| Whether `id` is one of the rows nested under `item`.
+fn sidebar_holds(item : SidebarItem, id : String) -> Bool {
+  for k in item.items {
+    if k.id == id || sidebar_holds(k, id) {
+      return true
+    }
+  }
+  false
+}
+
+///| The key a group folds by (none for a group without a title).
+fn sidebar_group_key(g : SidebarGroup) -> String {
+  "group:" + g.title
+}
+
+///| What a sidebar shares with its rows: the reshape of its cause, the rail, what is folded and opened, the words' way.
+struct SidebarState {
+  r : Reshape
+  rail : signals::Signal[Bool]
+  folded : signals::Signal[Array[String]]
+  opened : signals::Signal[Array[String]]
+  // (how far its words are seen: `1` open, `0` a rail)
+  wide : motion::NodeWay
+  rove : headless::RovingFocus
+  // (where the rail's tips are made: over the whole window, never cut by the sidebar nor drawn under the page)
+  tips : FloatLayer
+}
+
+///| A sidebar of `groups` in `parent`, the place shown `selected` (by id, followed), `on_select` told a row pressed;
+///| folded into a rail of glyphs while `rail` says so (its button and `⌘B` turn it). Read out a navigation landmark
+///| called `label`; its button `collapse` or `expand`. `shortcut`: `⌘B` (`Ctrl+B`) turns it from anywhere in its window.
+///| `layer`: where the rail's tips are made (a page's `FloatLayer`); else a layer of its own over the whole window.
+///| What stands after it in `parent` rides its edge as it folds and opens. The sidebar's node.
+#render_thread
+pub fn Sidebar(
+  parent : view::View,
+  groups~ : Array[SidebarGroup],
+  selected~ : () -> String,
+  on_select~ : (String) -> Unit,
+  rail~ : signals::Signal[Bool],
+  label~ : String = "Sidebar",
+  shortcut~ : Bool = true,
+  collapse~ : String = "Collapse sidebar",
+  expand~ : String = "Expand sidebar",
+  layer? : FloatLayer,
+) -> view::View {
+  let first = signals::untracked(selected)
+  let opened0 : Array[String] = []
+  for g in groups {
+    for id in sidebar_opened_for(g.items, first) {
+      opened0.push(id)
+    }
+  }
+  let folded : signals::Signal[Array[String]] = signals::signal([])
+  let opened : signals::Signal[Array[String]] = signals::signal(opened0)
+  // (the cause every shape in it changes for: the rail, a group folded, a row's nested rows opened)
+  let shape = fn() -> String {
+    let mut s = if rail.get() { "rail" } else { "open" }
+    for k in folded.get() {
+      s = s + "|" + k
+    }
+    for k in opened.get() {
+      s = s + "/" + k
+    }
+    s
+  }
+  let r = reshape_for(parent, shape, motion=desktop_tokens::sidebar_tempo)
+  let turn_rail = fn() { r.change(fn() { rail.set(!rail.untracked()) }) }
+  parent.box(fn(side : view::View) -> Unit {
+    r.card(side)
+    let _ = surface(side, SurfaceKind::Well, radius=SurfaceRadius::Step(desktop_tokens::Radius::None))
+    let _ = side
+    .width(view::Live::By(fn() { Some(sidebar_width(desktop_tokens::theme(side), rail.get())) }))
+    .shrink(view::Live::Is(0.0))
+    .clips(view::Live::Is(true))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(side).gap(desktop_tokens::sidebar_row_between) }))
+    .padding(view::Live::By(fn() {
+      let y = desktop_tokens::theme(side).gap(desktop_tokens::sidebar_inset)
+      (0.0, 0.0, 0.0, y)
+    }))
+    let _ = side.says(view::Live::Is(Some(view::said(view::Role::Navigation, label=label))))
+    let tempo = desktop_tokens::sidebar_tempo
+    let wide = desktop_tokens::way_on(side, fn() { !rail.get() }, spec=tempo.enter(), back=tempo.exit())
+    let rove = headless::RovingFocus::new(axis=headless::GroupAxis::Vertical, roving=true, wraps=false)
+    let tips = match layer {
+      Some(l) => l
+      None => {
+        let l = FloatLayer::new()
+        menu_layer(side, fn(over : view::View) -> Unit { let _ = FloatLayerHost(over, layer=l) })
+        l
+      }
+    }
+    let st = SidebarState::{ r, rail, folded, opened, wide, rove, tips }
+    let _ = side.on_key(fn(k : view::Key) -> Bool {
+      let p = desktop_tokens::platform_now(side)
+      let mods = if p == desktop_tokens::DesktopPlatform::Mac { ui::mod_cmd } else { ui::mod_ctrl }
+      if shortcut && k.code == ui::key_of_char(desktop_tokens::sidebar_toggle_key) && k.mods == mods {
+        turn_rail()
+        true
+      } else if k.mods == 0 {
+        match rove.step(k.code) {
+          Some(_) => true
+          None => false
+        }
+      } else {
+        false
+      }
+    })
+    // (its head: the button that turns it, where the rail keeps it)
+    let _ = side.box(fn(head : view::View) -> Unit {
+      let _ = head
+      .row(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .height(view::Live::Is(Some(desktop_tokens::sidebar_head_h)))
+      .shrink(view::Live::Is(0.0))
+      .padding(view::Live::By(fn() {
+        let x = desktop_tokens::theme(head).gap(desktop_tokens::sidebar_inset)
+        (x, 0.0, x, 0.0)
+      }))
+      let _ = IconButton(head, icon="panel-left", label=fn() { if rail.get() { expand } else { collapse } }, on_press=turn_rail)
+    })
+    for gi, g in groups {
+      let group = g
+      let key = sidebar_group_key(group)
+      let folded_now = fn() { group.folds && sidebar_has(folded.get(), key) }
+      if group.title != "" {
+        sidebar_title(side, st, group, gi > 0, folded_now)
+      }
+      for it in group.items {
+        sidebar_row(side, st, it, 0, selected, on_select, folded_now)
+        let item = it
+        for sub in item.items {
+          sidebar_row(side, st, sub, 1, selected, on_select, fn() {
+            folded_now() || rail.get() || !sidebar_has(opened.get(), item.id)
+          })
+        }
+      }
+    }
+  })
+}
+
+///| How far its words are seen on `v`'s frame (`1` open, `0` a rail).
+fn SidebarState::seen(self : SidebarState, v : view::View) -> Double {
+  self.wide.shown(v)
+}
+
+///| A slot of the sidebar `side` for one of its rows or titles: hidden while `hidden` says (laid as tall as nothing,
+///| its gap taken back), riding to its place and reshaped as the sidebar's cause changes. `build` puts it in.
+fn sidebar_slot(side : view::View, st : SidebarState, hidden : () -> Bool, build : (view::View) -> Unit) -> Unit {
+  let _ = side.box(fn(slot : view::View) -> Unit {
+    st.r.also(slot)
+    st.r.rides(slot)
+    let _ = reshape_hides(slot, hidden, gap=fn() { desktop_tokens::theme(slot).gap(desktop_tokens::sidebar_row_between) })
+    let _ = slot.padding(view::Live::By(fn() {
+      let x = desktop_tokens::theme(slot).gap(desktop_tokens::sidebar_inset)
+      (x, 0.0, x, 0.0)
+    }))
+    build(slot)
+  })
+}
+
+///| A group's title in `side`, `above` the room over it (a group after the first), folding its rows where it folds.
+fn sidebar_title(side : view::View, st : SidebarState, g : SidebarGroup, above : Bool, folded : () -> Bool) -> Unit {
+  sidebar_slot(side, st, fn() { false }, fn(slot : view::View) -> Unit {
+    if above {
+      let _ = slot.margin(view::Live::By(fn() { (0.0, desktop_tokens::theme(slot).gap(desktop_tokens::sidebar_group_above), 0.0, 0.0) }))
+    }
+    let face = fn(f : view::View) -> Unit {
+      let _ = f
+      .row(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .height(view::Live::Is(Some(desktop_tokens::sidebar_title_h)))
+      .clips(view::Live::Is(true))
+      .padding(view::Live::By(fn() {
+        let x = desktop_tokens::theme(f).gap(desktop_tokens::sidebar_row_pad)
+        (x, 0.0, x, 0.0)
+      }))
+      let _ = f.box(fn(words : view::View) -> Unit {
+        let _ = words
+        .row(view::Live::Is(true))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        .shrink(view::Live::Is(0.0))
+        .width(view::Live::By(fn() {
+          let th = desktop_tokens::theme(words)
+          Some(sidebar_words_w(th) + desktop_tokens::sidebar_glyph + th.gap(desktop_tokens::sidebar_row_gap))
+        }))
+        .group_alpha(view::Live::By(fn() { st.seen(words) }))
+        let l = Label(words, text=fn() { g.title }, style=desktop_tokens::sidebar_title_style, weight=desktop_tokens::sidebar_title_weight, ink=Ink::Secondary, lines=Lines::One)
+        let _ = l.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+        if g.folds {
+          let open = desktop_tokens::way_on(words, fn() { !folded() }, spec=desktop_tokens::sidebar_tempo.enter(), back=desktop_tokens::sidebar_tempo.exit())
+          let _ = Glyph(words, name="chevron-right", size=desktop_tokens::sidebar_chevron, ink=Ink::Tertiary, turn=fn() {
+            open.shown(words) * desktop_tokens::sidebar_chevron_turn
+          })
+        }
+      })
+    }
+    if g.folds {
+      let key = sidebar_group_key(g)
+      let _ = Pressable(slot, label=fn() { g.title }, on_press=fn() {
+        st.r.change(fn() { st.folded.set(sidebar_turned(st.folded.untracked(), key)) })
+      }, feel=PressFeel::RowWash, disabled=fn() { st.rail.get() }, children=face)
+    } else {
+      let _ = slot.box(face)
+    }
+  })
+}
+
+///| A row of `item` in `side` at `depth` (`0` a group's, `1` nested under one), hidden while `hidden` says.
+fn sidebar_row(
+  side : view::View,
+  st : SidebarState,
+  item : SidebarItem,
+  depth : Int,
+  selected : () -> String,
+  on_select : (String) -> Unit,
+  hidden : () -> Bool,
+) -> Unit {
+  let parent_row = item.items.length() > 0
+  let open_now = fn() { sidebar_has(st.opened.get(), item.id) }
+  // (chosen: the place shown, or in the rail the row its nested place shown is folded into)
+  let chosen = fn() {
+    let s = selected()
+    s == item.id || (parent_row && st.rail.get() && sidebar_holds(item, s))
+  }
+  let press = fn() {
+    if parent_row {
+      if st.rail.untracked() {
+        st.r.change(fn() {
+          st.rail.set(false)
+          if !sidebar_has(st.opened.untracked(), item.id) {
+            st.opened.set(sidebar_turned(st.opened.untracked(), item.id))
+          }
+        })
+      } else {
+        st.r.change(fn() { st.opened.set(sidebar_turned(st.opened.untracked(), item.id)) })
+      }
+    } else {
+      on_select(item.id)
+    }
+  }
+  sidebar_slot(side, st, hidden, fn(slot : view::View) -> Unit {
+    let _ = Tooltip(slot, text=item.label, side=TooltipSide::After, disabled=fn() { !st.rail.get() || hidden() }, layer=st.tips, children=fn(tip : view::View) -> Unit {
+      let b = Pressable(tip, label=fn() { item.label }, on_press=press, feel=PressFeel::RowWash, selected=chosen, children=fn(b : view::View) -> Unit {
+        st.r.also(b)
+        let _ = b.height(view::Live::Is(Some(desktop_tokens::sidebar_row_h))).shrink(view::Live::Is(0.0))
+        let _ = Selection(b, selected=chosen, children=fn(sel : view::View) -> Unit {
+          st.r.also(sel)
+          let _ = sel
+          .grow(view::Live::Is(1.0))
+          .row(view::Live::Is(true))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          .clips(view::Live::Is(true))
+          .gap(view::Live::By(fn() { desktop_tokens::theme(sel).gap(desktop_tokens::sidebar_row_gap) }))
+          .padding(view::Live::By(fn() {
+            let th = desktop_tokens::theme(sel)
+            let x = th.gap(desktop_tokens::sidebar_row_pad)
+            (if depth > 0 { x + desktop_tokens::sidebar_nest_in } else { x }, 0.0, x, 0.0)
+          }))
+          if depth == 0 && item.icon != "" {
+            let _ = Glyph(sel, name=item.icon, size=desktop_tokens::sidebar_glyph, ink_by=fn() {
+              let th = desktop_tokens::theme(sel)
+              if chosen() { th.ink } else { th.ink2 }
+            })
+          } else if depth == 0 {
+            // (a row without a glyph keeps its words where the glyphs' rows have theirs)
+            let _ = sel.box(fn(gap : view::View) -> Unit {
+              let _ = gap.width(view::Live::Is(Some(desktop_tokens::sidebar_glyph))).shrink(view::Live::Is(0.0))
+            })
+          }
+          let _ = sel.box(fn(words : view::View) -> Unit {
+            let _ = words
+            .row(view::Live::Is(true))
+            .lines_up(view::Live::Is(Some(view::Along::Middle)))
+            .gap(view::Live::By(fn() { desktop_tokens::theme(words).gap(desktop_tokens::sidebar_row_gap) }))
+            .shrink(view::Live::Is(0.0))
+            .width(view::Live::By(fn() { Some(sidebar_words_w(desktop_tokens::theme(words))) }))
+            .group_alpha(view::Live::By(fn() { st.seen(words) }))
+            let l = Label(words, text=fn() { item.label }, style=desktop_tokens::sidebar_row_style, ink_by=fn() {
+              desktop_tokens::theme(words).ink
+            }, lines=Lines::One)
+            let _ = l.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+            if item.badge != "" {
+              let _ = Badge(words, kind=fn() { BadgeKind::Count(item.badge) }, tone=Ink::Secondary)
+            }
+            if parent_row {
+              let open = desktop_tokens::way_on(words, open_now, spec=desktop_tokens::sidebar_tempo.enter(), back=desktop_tokens::sidebar_tempo.exit())
+              let _ = Glyph(words, name="chevron-right", size=desktop_tokens::sidebar_chevron, ink=Ink::Tertiary, turn=fn() {
+                open.shown(words) * desktop_tokens::sidebar_chevron_turn
+              })
+            }
+          })
+        })
+      })
+      st.rove.add(b, disabled=hidden, preferred=fn() { selected() == item.id })
+    })
+  })
+}

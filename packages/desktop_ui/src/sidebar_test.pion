@@ -1,0 +1,180 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| The groups of a sidebar: two places, one with nested places, a folding group of projects.
+fn sidebar_test_groups() -> Array[SidebarGroup] {
+  [
+    SidebarGroup::new("", items=[
+      SidebarItem::new("inbox", "Inbox", icon="inbox", badge="12"),
+      SidebarItem::new("docs", "Documents", icon="folder", items=[
+        SidebarItem::new("drafts", "Drafts"),
+        SidebarItem::new("shared", "Shared with me"),
+      ]),
+    ]),
+    SidebarGroup::new("Projects", folds=true, items=[
+      SidebarItem::new("atlas", "Atlas", icon="home"),
+      SidebarItem::new("settings", "Settings", icon="settings"),
+    ]),
+  ]
+}
+
+///| A sidebar beside a page, the place shown in `chosen`, folded into a rail while `rail` says so.
+fn sidebar_test_tester(
+  chosen : signals::Signal[String],
+  rail : signals::Signal[Bool],
+  preset~ : signals::Signal[desktop_tokens::SuitePreset] = test_support_preset(),
+  page~ : signals::Ref[Option[view::View]] = signals::ref_new(None),
+) -> ui::Tester {
+  let t = test_support_tester(preset, fn(p) {
+    let _ = p.box(fn(row : view::View) -> Unit {
+      let _ = row.row(view::Live::Is(true)).grow(view::Live::Is(1.0))
+      let _ = Sidebar(row, groups=sidebar_test_groups(), selected=fn() { chosen.get() }, on_select=fn(id) { chosen.set(id) }, rail~)
+      let _ = row.box(fn(pg : view::View) -> Unit {
+        page.v = Some(pg)
+        let _ = pg.grow(view::Live::Is(1.0))
+        let _ = Label(pg, text=fn() { "Page" })
+      })
+    })
+  })
+  t.set_frame_period(1000.0 / 240.0)
+  t
+}
+
+///| Whether the row called `label` is drawn chosen: the quiet pill grey over the sidebar's well, whole, under it.
+fn sidebar_test_chosen(t : ui::Tester, label : String) -> Bool {
+  let th = desktop_tokens::Theme::light()
+  let fill = selection_fill_of(th, SelectionTone::Quiet, th.well)
+  let (x, y, w, h) = nav_support_rect(t, view::Role::Button, label)
+  for d in t.drawn() {
+    if d.ground == fill && test_support_near(d.x, x, tol=0.5) && test_support_near(d.y, y, tol=0.5) && test_support_near(d.w, w, tol=0.5) && test_support_near(d.h, h, tol=0.5) {
+      return true
+    }
+  }
+  false
+}
+
+test "sidebar: rows under their groups, the place shown on the quiet grey, a press chooses another" {
+  let chosen = signals::signal("inbox")
+  let t = sidebar_test_tester(chosen, signals::signal(false))
+  assert_eq(t.all(view::Role::Navigation, label="Sidebar").length(), 1)
+  let _ = test_support_words(t, "Projects")
+  let _ = test_support_words(t, "12")
+  // (its nested rows folded: none of the place shown is among them)
+  assert_eq(t.all(view::Role::Button, label="Drafts").length(), 0)
+  let (_, _, w, h) = nav_support_rect(t, view::Role::Button, "Inbox")
+  assert_true(test_support_near(h, desktop_tokens::sidebar_row_h))
+  assert_true(w > 2.0 * desktop_tokens::sidebar_glyph)
+  assert_true(sidebar_test_chosen(t, "Inbox"))
+  nav_support_tap(t, view::Role::Button, "Atlas")
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(chosen.get(), "atlas")
+  assert_true(sidebar_test_chosen(t, "Atlas"))
+  assert_true(!sidebar_test_chosen(t, "Inbox"))
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "sidebar: nested rows open under their row, laid out once and composited, the chevron turning a quarter" {
+  let chosen = signals::signal("inbox")
+  let t = sidebar_test_tester(chosen, signals::signal(false))
+  let (_, y0, _, _) = nav_support_rect(t, view::Role::Button, "Atlas")
+  nav_support_once(t, fn() { nav_support_tap(t, view::Role::Button, "Documents") }, label="open")
+  let _ = test_support_words(t, "Shared with me")
+  let (_, y1, _, _) = nav_support_rect(t, view::Role::Button, "Atlas")
+  debug_assert(y1 > y0 + desktop_tokens::sidebar_row_h, "the rows under it moved down: \{y0} -> \{y1}")
+  let mut turned = false
+  for d in t.drawn() {
+    if (d.turn - desktop_tokens::sidebar_chevron_turn).abs() < 0.01 {
+      turned = true
+    }
+  }
+  debug_assert(turned, "the chevron a quarter turned")
+  nav_support_tap(t, view::Role::Button, "Drafts")
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(chosen.get(), "drafts")
+  nav_support_once(t, fn() { nav_support_tap(t, view::Role::Button, "Documents") }, label="fold")
+  assert_eq(t.all(view::Role::Button, label="Shared with me").length(), 0)
+}
+
+test "sidebar: a group folds away under its title and opens again" {
+  let chosen = signals::signal("inbox")
+  let t = sidebar_test_tester(chosen, signals::signal(false))
+  nav_support_once(t, fn() { nav_support_tap(t, view::Role::Button, "Projects") }, label="fold")
+  assert_eq(t.all(view::Role::Button, label="Atlas").length(), 0)
+  assert_eq(t.all(view::Role::Button, label="Atlas").length(), 0)
+  nav_support_once(t, fn() { nav_support_tap(t, view::Role::Button, "Projects") }, label="open")
+  let _ = test_support_words(t, "Atlas")
+}
+
+test "sidebar: ⌘B folds it into a rail of glyphs and the page rides its edge, laid out once; the glyphs stay put" {
+  let chosen = signals::signal("drafts")
+  let rail = signals::signal(false)
+  let page : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = sidebar_test_tester(chosen, rail, page~)
+  let side = t.all(view::Role::Navigation, label="Sidebar")[0]
+  let (sx, _, sw, _) = side.rect
+  assert_true(test_support_near(sw, desktop_tokens::sidebar_w))
+  let glyph0 = t.all(view::Role::Button, label="Inbox")[0].rect
+  nav_support_once(t, fn() { t.key(ui::key_of_char(desktop_tokens::sidebar_toggle_key), mods=ui::mod_cmd) }, label="rail")
+  assert_true(rail.get())
+  let th = desktop_tokens::Theme::light()
+  let (_, _, rw, _) = t.all(view::Role::Navigation, label="Sidebar")[0].rect
+  assert_true(test_support_near(rw, sidebar_width(th, true)))
+  // (each row a square tile round its glyph, where it stood)
+  let (gx, gy, gw, gh) = t.all(view::Role::Button, label="Inbox")[0].rect
+  assert_true(test_support_near(gx, glyph0.0) && test_support_near(gy, glyph0.1))
+  assert_true(test_support_near(gw, gh + 2.0 * th.gap(desktop_tokens::sidebar_row_pad) + desktop_tokens::sidebar_glyph - desktop_tokens::sidebar_row_h))
+  // (the page stands at the rail's edge; the words are gone; the nested place shown is chosen on its row)
+  let (px, _, _, _) = test_support_node(page).rect()
+  assert_true(test_support_near(px, sx + rw))
+  assert_eq(t.all(view::Role::Button, label="Drafts").length(), 0)
+  assert_eq(nav_support_alpha_past(t, "Inbox", 0.0), 0.0)
+  assert_true(sidebar_test_chosen(t, "Documents"))
+  // (Ctrl+B is not the Mac's)
+  t.key(ui::key_of_char(desktop_tokens::sidebar_toggle_key), mods=ui::mod_ctrl)
+  let _ = t.frames(10, ms=16.0)
+  assert_true(rail.get())
+  nav_support_once(t, fn() { nav_support_tap(t, view::Role::Button, "Expand sidebar") }, label="open")
+  assert_true(!rail.get())
+  let (_, _, ow, _) = t.all(view::Role::Navigation, label="Sidebar")[0].rect
+  assert_true(test_support_near(ow, desktop_tokens::sidebar_w))
+}
+
+test "sidebar: in the rail a glyph says its words in a tip beside it" {
+  let chosen = signals::signal("inbox")
+  let t = sidebar_test_tester(chosen, signals::signal(true))
+  let (x, y, w, h) = nav_support_rect(t, view::Role::Button, "Atlas")
+  // (its words faded out of the rail)
+  assert_eq(nav_support_alpha_past(t, "Atlas", 0.0), 0.0)
+  t.move_to(x + w / 2.0, y + h / 2.0)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(nav_support_alpha_past(t, "Atlas", x + w) > 0.99, "the tip beside the glyph")
+}
+
+test "sidebar: ↑ ↓ move the keys along the rows, Enter chooses" {
+  let chosen = signals::signal("inbox")
+  let t = sidebar_test_tester(chosen, signals::signal(false))
+  t.key(ui::key_tab)
+  t.key(ui::key_tab)
+  let _ = t.frames(5, ms=16.0)
+  t.key(ui::key_code_down)
+  t.key(ui::key_code_down)
+  t.key(ui::key_enter)
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(chosen.get(), "atlas")
+}
+
+test "sidebar: dark, Lyra's square corners and liquid glass switch with nothing laid out" {
+  let preset = test_support_preset()
+  let t = sidebar_test_tester(signals::signal("inbox"), signals::signal(false), preset~)
+  let set = fn(f : (desktop_tokens::SuitePreset) -> desktop_tokens::SuitePreset) -> () -> Unit {
+    fn() { preset.set(f(preset.get())) }
+  }
+  let laid = test_support_laid(t, set(fn(p) { p.with_dark(true) }))
+  assert_eq(test_support_most(laid), 0)
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, style: desktop_tokens::DesktopStyle::Lyra } }), label="Lyra")
+  let laid = test_support_laid(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, material: desktop_tokens::SurfaceMaterial::LiquidGlass } }))
+  assert_eq(test_support_most(laid), 0)
+  assert_eq(test_support_idle(t), 0)
+}

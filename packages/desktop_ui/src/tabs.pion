@@ -1,0 +1,145 @@
+///| A desktop tab strip (`Tabs`): a row of tabs, one chosen, a mark under it sliding to the next one chosen. Two looks
+///| (`TabsLook`): `Underline`, a `2pt` ink underline under the chosen tab's words over a hairline under the whole strip
+///| (a document's or a settings pane's tabs); `Pill`, a quiet pill grey capsule under the chosen tab (a toolbar's
+///| switch of views). The mark slides on `Motion::Small` from where it is drawn, as wide as each tab it passes, on the
+///| compositor (`SlideMark`: `laid == 0` on every frame of its way, nothing drawn at rest), each tab's words turning
+///| from the secondary ink to the primary as the mark comes under it.
+///|
+///| Keys: one Tab stop (the chosen tab), ← → along the tabs and round their ends, Home and End to the first and the
+///| last, each choosing what it comes to (WAI-ARIA's tabs with automatic activation). Every tab is a `Tab` read out
+///| selected or not, in a `TabList` called `label`; its press goes through `a_pressable` (the hover wash, the focus
+///| ring, an arrow pointer). `disabled`: the strip drawn at `press_off_alpha`, taking no press and no focus.
+
+import "desktop_tokens"
+import "headless"
+import "signals"
+import "view"
+
+///| How the chosen tab is marked.
+#derive(Eq)
+pub enum TabsLook {
+  ///| An ink underline under its words, a hairline under the strip.
+  Underline
+  ///| A quiet pill grey capsule under it.
+  Pill
+}
+
+///| A tab strip of `labels` (each with the glyph `glyphs` says at its index, if any), the chosen one `selected`'s,
+///| `on_select` told the one chosen by a press or a key; marked as `look` says.
+#render_thread
+pub fn Tabs(
+  parent : view::View,
+  labels~ : Array[String],
+  selected~ : () -> Int,
+  on_select~ : (Int) -> Unit,
+  look~ : TabsLook = TabsLook::Underline,
+  glyphs~ : Array[String] = [],
+  label~ : String = "Tabs",
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  let n = labels.length()
+  let mark = SlideMark::new(signals::untracked(selected), n)
+  let pick = fn(i : Int) -> Unit {
+    if !signals::untracked(disabled) && i != signals::untracked(selected) {
+      on_select(i)
+    }
+  }
+  parent.box(fn(strip : view::View) -> Unit {
+    let _ = strip.shrink(view::Live::Is(0.0))
+    let _ = strip.says(view::Live::Is(Some(view::said(view::Role::TabList, label=label))))
+    let _ = strip.group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+    let _ = strip.box(fn(row : view::View) -> Unit {
+      let _ = row
+      .row(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .gap(view::Live::By(fn() { desktop_tokens::theme(row).gap(desktop_tokens::tabs_between) }))
+      .height(view::Live::Is(Some(desktop_tokens::tabs_h)))
+      mark.row(row)
+      row.reacts(selected, at_start=false, fn(i : Int) {
+        if mark.at.target() != i.to_double() {
+          mark.go(row, i)
+        }
+      })
+      let _ = slide_mark_layer(
+        row,
+        mark,
+        fit=fn(r) {
+          let (x, y, w, h) = r
+          match look {
+            Underline => {
+              let inset = desktop_tokens::tabs_underline_inset
+              let u = desktop_tokens::tabs_underline_h
+              (x + inset, y + h - u, w - 2.0 * inset, u)
+            }
+            Pill => {
+              let inset = desktop_tokens::tabs_pill_inset
+              (x, y + inset, w, h - 2.0 * inset)
+            }
+          }
+        },
+        corner=fn(v, _w, h) { desktop_tokens::theme(v).capsule(h) },
+        draw=fn(layer, shape) {
+          match look {
+            Underline =>
+            { let _ = surface(layer, SurfaceKind::Pill, radius=SurfaceRadius::Keep, fill_by=fn() { desktop_tokens::theme(layer).ink }, drawn_by=shape) }
+            Pill => { let _ = surface(layer, SurfaceKind::Pill, radius=SurfaceRadius::Keep, drawn_by=shape) }
+          }
+        },
+      )
+      let rove = headless::RovingFocus::new(axis=headless::GroupAxis::Horizontal, roving=true, wraps=true)
+      let nodes : Array[view::View] = []
+      let _ = row.on_key(fn(k : view::Key) -> Bool {
+        match rove.step(k.code) {
+          Some(to) => {
+            for i, v in nodes {
+              if v.id() == to.id() {
+                pick(i)
+              }
+            }
+            true
+          }
+          None => false
+        }
+      })
+      for i, name in labels {
+        let idx = i
+        let glyph = if idx < glyphs.length() { glyphs[idx] } else { "" }
+        let tab = Pressable(
+          row,
+          label=fn() { name },
+          on_press=fn() { pick(idx) },
+          feel=PressFeel::RowWash,
+          haptic=Haptic::Select,
+          disabled~,
+          role=view::Role::Tab,
+          selected=fn() { selected() == idx },
+          children=fn(face : view::View) -> Unit {
+            let _ = face
+            .row(view::Live::Is(true))
+            .lines_up(view::Live::Is(Some(view::Along::Middle)))
+            .height(view::Live::Is(Some(desktop_tokens::tabs_h)))
+            .padding(view::Live::By(fn() {
+              let x = desktop_tokens::theme(face).gap(desktop_tokens::tabs_pad_x)
+              (x, 0.0, x, 0.0)
+            }))
+            .gap(view::Live::Is(desktop_tokens::tabs_glyph_gap))
+            let ink = fn() {
+              let th = desktop_tokens::theme(face)
+              desktop_tokens::lerp_color(th.ink2, th.ink, mark.lit(face, idx))
+            }
+            if glyph != "" {
+              let _ = Glyph(face, name=glyph, size=desktop_tokens::tabs_glyph, ink_by=ink)
+            }
+            let _ = Label(face, text=fn() { name }, style=desktop_tokens::tabs_style, weight=desktop_tokens::tabs_weight, ink_by=ink, lines=Lines::One)
+          },
+        )
+        nodes.push(tab)
+        mark.item(tab, idx)
+        rove.add(tab, disabled~, preferred=fn() { selected() == idx })
+      }
+    })
+    if look == TabsLook::Underline {
+      let _ = Separator(strip)
+    }
+  })
+}
