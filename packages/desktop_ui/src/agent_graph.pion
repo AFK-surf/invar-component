@@ -1,0 +1,1035 @@
+///| Agents, steps and decisions as graphs on the shared DAG atom (`a_dag_canvas`): `AgentGraph`, `AgentMetroMap`,
+///| `AgentSequence`, `AgentStateMachine`, `AgentTree`, `AgentTrail`, `AgentOverlapMap`, `FlowBuilder`, `PetriNet`,
+///| `RootCauseTree`, `CriticalPath`, `DecisionTree`, `DecisionPipeline` and `DecisionLoop`.
+///|
+///| Each is a card (`Surface` raised, its title and a one-line summary above) round one `DagCanvas`. What it knows of
+///| its data (shapes, statuses, the chosen or critical path, a metro line's colour, a lifeline's place, a Petri net's
+///| enabled steps) is worked out by the pure functions here once per change of the data or the look (`View::memo`, so
+///| the atom's layout, cached by the identity of its node and edge arrays, is never worked out again on a hover); the
+///| spec it hands the atom each frame only picks the corner the suite's style says (`Theme::corner`: square under
+///| `Lyra`) and the node chosen. Pan, zoom, hover lineage and choosing a node are the atom's: nothing laid out
+///| (`laid == 0`), nothing drawn at rest (`idle == 0`), its work culled to what the camera sees.
+
+import "desktop_tokens"
+import "signals"
+import "view"
+
+// ── Data ─────────────────────────────────────────────────────────────────────
+
+///| A node of an agent graph: told by `id`, called `label`, in `status`, drawn as `shape`, holding `tokens` (a Petri
+///| net's place), `group` saying which line, lane or kind it is of where a component reads one.
+#derive(Eq)
+pub struct GraphNode {
+  pub id : String
+  pub label : String
+  pub status : DagNodeStatus
+  pub shape : DagNodeShape
+  pub tokens : Int
+  pub group : Int
+}
+
+///| A `GraphNode`.
+pub fn graph_node(
+  id : String,
+  label~ : String = "",
+  status~ : DagNodeStatus = DagNodeStatus::Idle,
+  shape~ : DagNodeShape = DagNodeShape::Card,
+  tokens~ : Int = 0,
+  group~ : Int = 0,
+) -> GraphNode {
+  GraphNode::{ id, label, status, shape, tokens, group }
+}
+
+///| An edge from `from` to `to`: `active` (a call in flight, the path taken) drawn in the accent, `dashed` (a reply,
+///| an approval, an optional step) in dashes, `weight` how many times it was taken (`1` drawn at the atom's width).
+#derive(Eq)
+pub struct GraphEdge {
+  pub from : String
+  pub to : String
+  pub active : Bool
+  pub dashed : Bool
+  pub weight : Double
+}
+
+///| A `GraphEdge`.
+pub fn graph_edge(from : String, to : String, active~ : Bool = false, dashed~ : Bool = false, weight~ : Double = 1.0) -> GraphEdge {
+  GraphEdge::{ from, to, active, dashed, weight }
+}
+
+///| The dashes an edge said `dashed` is drawn in: a step of the spacing ladder on, one off.
+pub fn graph_dash() -> Array[Double] {
+  [desktop_tokens::sp_4, desktop_tokens::sp_4]
+}
+
+// ── Pure mapping ─────────────────────────────────────────────────────────────
+
+///| The atom's nodes of `nodes`: each its shape and status, a circle the atom's node height square.
+pub fn graph_dag_nodes(nodes : Array[GraphNode]) -> Array[DagNode] {
+  let out : Array[DagNode] = []
+  for n in nodes {
+    if n.shape == DagNodeShape::Circle {
+      out.push(dag_node(n.id, shape=n.shape, status=n.status, width=desktop_tokens::graph_dag_node_h, tokens=n.tokens))
+    } else {
+      out.push(dag_node(n.id, shape=n.shape, status=n.status, tokens=n.tokens))
+    }
+  }
+  out
+}
+
+///| The atom's edges of `edges`: told by their ends and place, dashed as said, wider as they were taken more often
+///| (the square root of `weight` times the atom's width, never under it).
+pub fn graph_dag_edges(edges : Array[GraphEdge], arrows~ : Bool = true) -> Array[DagEdge] {
+  let out : Array[DagEdge] = []
+  for i in 0..<edges.length() {
+    let e = edges[i]
+    let k = if e.weight > 1.0 { e.weight.sqrt() } else { 1.0 }
+    out.push(
+      dag_edge(
+        "\{i}:\{e.from}>\{e.to}",
+        e.from,
+        e.to,
+        weight=desktop_tokens::graph_dag_edge_w * k,
+        active=e.active,
+        dashed=if e.dashed { graph_dash() } else { [] },
+        arrow=arrows,
+      ),
+    )
+  }
+  out
+}
+
+///| How many of `nodes` are in `status`.
+pub fn graph_count(nodes : Array[GraphNode], status : DagNodeStatus) -> Int {
+  let mut n = 0
+  for x in nodes {
+    if x.status == status {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///| `n word` or `n words`.
+fn ag_count(n : Int, word : String) -> String {
+  "\{n} \{word}\{if n == 1 { "" } else { "s" }}"
+}
+
+///| `5 nodes · 6 edges`, and how many are running or need you where any do.
+pub fn graph_summary(nodes : Array[GraphNode], edges : Array[GraphEdge]) -> String {
+  let parts = [ag_count(nodes.length(), "node"), ag_count(edges.length(), "edge")]
+  let running = graph_count(nodes, DagNodeStatus::Running)
+  let waiting = graph_count(nodes, DagNodeStatus::Warning)
+  let failed = graph_count(nodes, DagNodeStatus::Error)
+  if running > 0 {
+    parts.push("\{running} running")
+  }
+  if waiting > 0 {
+    parts.push("\{waiting} need you")
+  }
+  if failed > 0 {
+    parts.push("\{failed} failed")
+  }
+  parts.join(" · ")
+}
+
+///| The ids on the path `edges` mark `active`, from the node that has no active edge into it.
+pub fn graph_active_path(edges : Array[GraphEdge]) -> Array[String] {
+  let into : Map[String, Bool] = Map::new()
+  let next : Map[String, String] = Map::new()
+  for e in edges {
+    if e.active && e.from != e.to {
+      into[e.to] = true
+      if !next.contains(e.from) {
+        next[e.from] = e.to
+      }
+    }
+  }
+  let out : Array[String] = []
+  for e in edges {
+    if e.active && !into.contains(e.from) {
+      let seen : Map[String, Bool] = Map::new()
+      let mut at = e.from
+      while !seen.contains(at) {
+        seen[at] = true
+        out.push(at)
+        match next.get(at) {
+          Some(n) => at = n
+          None => break
+        }
+      }
+      break
+    }
+  }
+  out
+}
+
+// ── The card and the canvas ──────────────────────────────────────────────────
+
+///| The card a graph stands in: a raised surface holding `title` and, at its end, `summary` (tabular, grey), then
+///| what `body` puts under them; said as a group called `title`. Its insets and gaps move with the suite's density.
+fn ag_card(parent : view::View, title : String, summary : () -> String, body : (view::View) -> Unit) -> view::View {
+  Surface(parent, kind=SurfaceKind::Raised, radius=SurfaceRadius::R(desktop_tokens::r_l), children=fn(card : view::View) -> Unit {
+    let _ = card
+    .fills_across(view::Live::Is(true))
+    .padding(
+      view::Live::By(fn() {
+        let g = desktop_tokens::theme(card).gap(desktop_tokens::sp_12)
+        (g, g, g, g)
+      }),
+    )
+    .gap(view::Live::By(fn() { desktop_tokens::theme(card).gap(desktop_tokens::sp_8) }))
+    said_group(card, title)
+    let _ = card.box(fn(head : view::View) -> Unit {
+      let _ = head
+      .row(view::Live::Is(true))
+      .fills_across(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .gap(view::Live::Is(desktop_tokens::sp_8))
+      let _ = Label(head, text=fn() { title }, style=desktop_tokens::TextStyle::Headline, lines=Lines::One)
+      let _ = head.box(fn(room : view::View) -> Unit { let _ = room.grow(view::Live::Is(1.0)) })
+      let _ = Caption(head, text=summary, lines=Lines::One, tabular=true)
+    })
+    body(card)
+  })
+}
+
+///| The graph canvas of a card: `data` (a memo of the atom's nodes and edges: its arrays keep their identity while they
+///| hold the same) laid out `direction`, its edges `style`, its corners the suite's (`Theme::corner`), the node
+///| pressed chosen (ringed, its lineage lit) and told `on_select`.
+fn ag_canvas(
+  card : view::View,
+  data : () -> (Array[DagNode], Array[DagEdge]),
+  direction : DagDirection,
+  style : DagEdgeStyle,
+  height : Double,
+  label : String,
+  on_select : (String) -> Unit,
+  lineage~ : Bool = true,
+) -> view::View {
+  let chosen = signals::signal("")
+  DagCanvas(
+    card,
+    spec=fn() {
+      let th = desktop_tokens::theme(card)
+      let (nodes, edges) = data()
+      dag_spec(
+        nodes,
+        edges,
+        direction~,
+        edge_style=style,
+        node_radius=th.corner(desktop_tokens::graph_dag_node_radius),
+        selected_id=chosen.get(),
+        highlight_lineage=lineage,
+      )
+    },
+    height~,
+    on_select=fn(h) {
+      chosen.set(h.id)
+      on_select(h.id)
+    },
+    label=fn() { label },
+  )
+}
+
+///| A card of `nodes` and `edges` as they are (their statuses and shapes their own), laid out `direction`, edges
+///| `style`: what most of the graphs here are.
+fn ag_plain(
+  parent : view::View,
+  nodes : () -> Array[GraphNode],
+  edges : () -> Array[GraphEdge],
+  title : String,
+  direction : DagDirection,
+  style : DagEdgeStyle,
+  height : Double,
+  on_select : (String) -> Unit,
+  summary? : () -> String,
+) -> view::View {
+  let said = match summary {
+    Some(f) => f
+    None => fn() { graph_summary(nodes(), edges()) }
+  }
+  ag_card(parent, title, said, fn(card) {
+    let data = card.memo(fn() { (graph_dag_nodes(nodes()), graph_dag_edges(edges())) })
+    let _ = ag_canvas(card, data, direction, style, height, title, on_select)
+  })
+}
+
+// ── AgentGraph, DecisionPipeline, DecisionLoop, AgentStateMachine ────────────
+
+///| Agents and the tools they call as a live network, left to right: a call in flight lit along its edge, an agent
+///| that needs you in the warning colour.
+#render_thread
+pub fn AgentGraph(
+  parent : view::View,
+  nodes~ : () -> Array[GraphNode],
+  edges~ : () -> Array[GraphEdge],
+  title~ : String = "Agents",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ag_plain(parent, nodes, edges, title, DagDirection::LeftToRight, DagEdgeStyle::Bezier, height, on_select)
+}
+
+///| One request passed through chained typed model calls (extract, check, infer, route), left to right on straight
+///| edges, the run's steps above.
+#render_thread
+pub fn DecisionPipeline(
+  parent : view::View,
+  steps~ : () -> Array[GraphNode],
+  title~ : String = "Decision pipeline",
+  height~ : Double = desktop_tokens::graph_flow_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  let edges = fn() { decision_pipeline_edges(steps()) }
+  ag_plain(parent, steps, edges, title, DagDirection::LeftToRight, DagEdgeStyle::Straight, height, on_select)
+}
+
+///| The edges of a pipeline: each step to the next, lit up to the first step not yet done.
+pub fn decision_pipeline_edges(steps : Array[GraphNode]) -> Array[GraphEdge] {
+  let out : Array[GraphEdge] = []
+  for i in 1..<steps.length() {
+    out.push(graph_edge(steps[i - 1].id, steps[i].id, active=steps[i - 1].status == DagNodeStatus::Success))
+  }
+  out
+}
+
+///| An AI decision as a cycle: event, typed choice and score, rule checks, action or human review, feedback into
+///| learning and back to the next event; `edges` close the loop.
+#render_thread
+pub fn DecisionLoop(
+  parent : view::View,
+  nodes~ : () -> Array[GraphNode],
+  edges~ : () -> Array[GraphEdge],
+  title~ : String = "Decision loop",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ag_plain(parent, nodes, edges, title, DagDirection::LeftToRight, DagEdgeStyle::Bezier, height, on_select)
+}
+
+///| One agent as a state diagram: states and transitions, each transition as wide as how often it was taken, the
+///| current state running.
+#render_thread
+pub fn AgentStateMachine(
+  parent : view::View,
+  states~ : () -> Array[GraphNode],
+  transitions~ : () -> Array[GraphEdge],
+  current~ : () -> String,
+  title~ : String = "State machine",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  let marked = fn() { state_machine_nodes(states(), current()) }
+  ag_plain(parent, marked, transitions, title, DagDirection::LeftToRight, DagEdgeStyle::Bezier, height, on_select, summary=fn() {
+    "\{ag_count(states().length(), "state")} · now \{current()}"
+  })
+}
+
+///| The states with `current` running and the rest idle (a state that failed or waits keeps its own status).
+pub fn state_machine_nodes(states : Array[GraphNode], current : String) -> Array[GraphNode] {
+  let out : Array[GraphNode] = []
+  for s in states {
+    let status = if s.id == current {
+      DagNodeStatus::Running
+    } else if s.status == DagNodeStatus::Running {
+      DagNodeStatus::Idle
+    } else {
+      s.status
+    }
+    out.push(GraphNode::{ ..s, status, })
+  }
+  out
+}
+
+// ── AgentTree, RootCauseTree, DecisionTree ───────────────────────────────────
+
+///| What of a tree shows with `collapsed` folded: every node whose ancestors are all open, and the edges between
+///| them.
+pub fn tree_visible(nodes : Array[GraphNode], edges : Array[GraphEdge], collapsed : Array[String]) -> (Array[GraphNode], Array[GraphEdge]) {
+  let folded : Map[String, Bool] = Map::new()
+  for c in collapsed {
+    folded[c] = true
+  }
+  let parent_of : Map[String, String] = Map::new()
+  for e in edges {
+    if !parent_of.contains(e.to) && e.from != e.to {
+      parent_of[e.to] = e.from
+    }
+  }
+  let hidden = fn(id : String) -> Bool {
+    let seen : Map[String, Bool] = Map::new()
+    let mut at = id
+    let mut out = false
+    while true {
+      match parent_of.get(at) {
+        Some(p) => {
+          if seen.contains(p) {
+            break
+          }
+          seen[p] = true
+          if folded.contains(p) {
+            out = true
+            break
+          }
+          at = p
+        }
+        None => break
+      }
+    }
+    out
+  }
+  let shown : Map[String, Bool] = Map::new()
+  let ns : Array[GraphNode] = []
+  for n in nodes {
+    if !hidden(n.id) {
+      shown[n.id] = true
+      ns.push(n)
+    }
+  }
+  let es : Array[GraphEdge] = []
+  for e in edges {
+    if shown.contains(e.from) && shown.contains(e.to) {
+      es.push(e)
+    }
+  }
+  (ns, es)
+}
+
+///| `collapsed` with `id` turned: let go where it was there, added where it was not.
+pub fn tree_toggle(collapsed : Array[String], id : String) -> Array[String] {
+  let out : Array[String] = []
+  let mut was = false
+  for c in collapsed {
+    if c == id {
+      was = true
+    } else {
+      out.push(c)
+    }
+  }
+  if !was {
+    out.push(id)
+  }
+  out
+}
+
+///| An orchestrator and its sub-agents as a tree, top down, each a card in its status; pressing an agent folds or
+///| opens its branch.
+#render_thread
+pub fn AgentTree(
+  parent : view::View,
+  nodes~ : () -> Array[GraphNode],
+  edges~ : () -> Array[GraphEdge],
+  title~ : String = "Agent tree",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  let collapsed : signals::Signal[Array[String]] = signals::signal([])
+  ag_card(parent, title, fn() {
+    let (ns, _) = tree_visible(nodes(), edges(), collapsed.get())
+    "\{ag_count(nodes().length(), "agent")} · \{ns.length()} shown"
+  }, fn(card) {
+    let data = card.memo(fn() {
+      let (ns, es) = tree_visible(nodes(), edges(), collapsed.get())
+      (graph_dag_nodes(ns), graph_dag_edges(es))
+    })
+    let _ = ag_canvas(card, data, DagDirection::TopToBottom, DagEdgeStyle::Metro, height, title, fn(id) {
+      collapsed.set(tree_toggle(collapsed.get(), id))
+      on_select(id)
+    })
+  })
+}
+
+///| A fault tree: the hypotheses checked in turn, top down, those ruled out muted, the confirmed cause failed, the path
+///| from the failure to it lit (`active` edges).
+#render_thread
+pub fn RootCauseTree(
+  parent : view::View,
+  nodes~ : () -> Array[GraphNode],
+  edges~ : () -> Array[GraphEdge],
+  title~ : String = "Root cause",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ag_plain(parent, nodes, edges, title, DagDirection::TopToBottom, DagEdgeStyle::Metro, height, on_select, summary=fn() {
+    let ns = nodes()
+    "\{graph_count(ns, DagNodeStatus::Muted)} ruled out · \{graph_count(ns, DagNodeStatus::Error)} confirmed"
+  })
+}
+
+///| An agent's options as a tree, top down: risky branches in the warning colour, the chosen path lit.
+#render_thread
+pub fn DecisionTree(
+  parent : view::View,
+  nodes~ : () -> Array[GraphNode],
+  edges~ : () -> Array[GraphEdge],
+  title~ : String = "Decision tree",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ag_plain(parent, nodes, edges, title, DagDirection::TopToBottom, DagEdgeStyle::Bezier, height, on_select, summary=fn() {
+    let path = graph_active_path(edges())
+    "\{ag_count(nodes().length(), "option")} · \{graph_count(nodes(), DagNodeStatus::Warning)} risky · path \{path.length()} deep"
+  })
+}
+
+// ── AgentTrail, FlowBuilder, AgentOverlapMap ─────────────────────────────────
+
+///| An agent's steps as a trail, left to right: those done succeeded, the current one running, an approval a diamond
+///| waiting, the edge into it dashed.
+pub fn trail_parts(steps : Array[GraphNode], approvals : Array[String]) -> (Array[GraphNode], Array[GraphEdge]) {
+  let is_approval : Map[String, Bool] = Map::new()
+  for a in approvals {
+    is_approval[a] = true
+  }
+  let ns : Array[GraphNode] = []
+  let es : Array[GraphEdge] = []
+  for i in 0..<steps.length() {
+    let s = steps[i]
+    let gate = is_approval.contains(s.id)
+    ns.push(GraphNode::{ ..s, shape: if gate { DagNodeShape::Diamond } else { s.shape } })
+    if i > 0 {
+      let prev = steps[i - 1]
+      es.push(graph_edge(prev.id, s.id, active=prev.status == DagNodeStatus::Success, dashed=gate))
+    }
+  }
+  (ns, es)
+}
+
+///| An agent's steps as a trail: finished steps, the current one running, approvals as dashed diamonds.
+#render_thread
+pub fn AgentTrail(
+  parent : view::View,
+  steps~ : () -> Array[GraphNode],
+  approvals~ : () -> Array[String] = fn() { [] },
+  title~ : String = "Trail",
+  height~ : Double = desktop_tokens::graph_flow_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ag_card(parent, title, fn() {
+    let ss = steps()
+    "\{graph_count(ss, DagNodeStatus::Success)} of \{ss.length()} done"
+  }, fn(card) {
+    let data = card.memo(fn() {
+      let (ns, es) = trail_parts(steps(), approvals())
+      (graph_dag_nodes(ns), graph_dag_edges(es))
+    })
+    let _ = ag_canvas(card, data, DagDirection::LeftToRight, DagEdgeStyle::Straight, height, title, on_select)
+  })
+}
+
+///| An automation as a top-down flow: its steps cards, each if/else a diamond, the step a test run is at (`running`)
+///| running and the edges it came by lit.
+#render_thread
+pub fn FlowBuilder(
+  parent : view::View,
+  nodes~ : () -> Array[GraphNode],
+  edges~ : () -> Array[GraphEdge],
+  running~ : () -> String = fn() { "" },
+  title~ : String = "Flow",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  let marked = fn() { flow_run_nodes(nodes(), running()) }
+  let lit = fn() { flow_run_edges(edges(), running()) }
+  ag_plain(parent, marked, lit, title, DagDirection::TopToBottom, DagEdgeStyle::Metro, height, on_select, summary=fn() {
+    let r = running()
+    "\{ag_count(nodes().length(), "step")}\{if r == "" { "" } else { " · at " + r }}"
+  })
+}
+
+///| The nodes with the one a test run is at running.
+pub fn flow_run_nodes(nodes : Array[GraphNode], running : String) -> Array[GraphNode] {
+  let out : Array[GraphNode] = []
+  for n in nodes {
+    out.push(if n.id == running { GraphNode::{ ..n, status: DagNodeStatus::Running } } else { n })
+  }
+  out
+}
+
+///| The edges with those into the step a test run is at lit.
+pub fn flow_run_edges(edges : Array[GraphEdge], running : String) -> Array[GraphEdge] {
+  let out : Array[GraphEdge] = []
+  for e in edges {
+    out.push(if e.to == running { GraphEdge::{ ..e, active: true } } else { e })
+  }
+  out
+}
+
+///| A conflict between agents: told by `id`, how `urgency` (higher first) it is, the agents it is between.
+#derive(Eq)
+pub struct Overlap {
+  pub id : String
+  pub urgency : Int
+  pub agents : Array[String]
+}
+
+///| An `Overlap`.
+pub fn overlap(id : String, agents : Array[String], urgency~ : Int = 0) -> Overlap {
+  Overlap::{ id, urgency, agents }
+}
+
+///| The agents as cards and each conflict as a diamond (failed past urgency `2`, waiting under it), its edges to the
+///| agents it is between; conflicts most urgent first.
+pub fn overlap_parts(agents : Array[String], overlaps : Array[Overlap]) -> (Array[DagNode], Array[DagEdge]) {
+  let order : Array[Int] = []
+  for i in 0..<overlaps.length() {
+    order.push(i)
+  }
+  // (most urgent first: insertion, a handful of conflicts)
+  for i in 1..<order.length() {
+    let x = order[i]
+    let mut j = i - 1
+    while j >= 0 && overlaps[order[j]].urgency < overlaps[x].urgency {
+      order[j + 1] = order[j]
+      j = j - 1
+    }
+    order[j + 1] = x
+  }
+  let ns : Array[GraphNode] = []
+  let es : Array[GraphEdge] = []
+  for k in order {
+    let o = overlaps[k]
+    ns.push(graph_node(o.id, shape=DagNodeShape::Diamond, status=if o.urgency > 2 { DagNodeStatus::Error } else { DagNodeStatus::Warning }))
+    for a in o.agents {
+      es.push(graph_edge(o.id, a, active=o.urgency > 2))
+    }
+  }
+  for a in agents {
+    ns.push(graph_node(a, status=DagNodeStatus::Running))
+  }
+  (graph_dag_nodes(ns), graph_dag_edges(es, arrows=false))
+}
+
+///| Agents and the conflicts between them: each conflict a diamond linked to the agents in it, the most urgent first.
+#render_thread
+pub fn AgentOverlapMap(
+  parent : view::View,
+  agents~ : () -> Array[String],
+  overlaps~ : () -> Array[Overlap],
+  title~ : String = "Overlaps",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ag_card(parent, title, fn() { "\{ag_count(agents().length(), "agent")} · \{ag_count(overlaps().length(), "conflict")}" }, fn(card) {
+    let data = card.memo(fn() { overlap_parts(agents(), overlaps()) })
+    let _ = ag_canvas(card, data, DagDirection::LeftToRight, DagEdgeStyle::Bezier, height, title, on_select)
+  })
+}
+
+// ── AgentMetroMap ────────────────────────────────────────────────────────────
+
+///| An agent's line on a metro map: its stations (steps) in order.
+#derive(Eq)
+pub struct MetroLine {
+  pub agent : String
+  pub stations : Array[String]
+}
+
+///| A `MetroLine`.
+pub fn metro_line(agent : String, stations : Array[String]) -> MetroLine {
+  MetroLine::{ agent, stations }
+}
+
+///| The stations as circles (an interchange, on more than one line, running: a hand-off) and each line's legs in its
+///| own chart ink, routed at 45°.
+pub fn metro_parts(lines : Array[MetroLine], th : desktop_tokens::Theme) -> (Array[DagNode], Array[DagEdge]) {
+  let count : Map[String, Int] = Map::new()
+  let order : Array[String] = []
+  for l in lines {
+    let seen : Map[String, Bool] = Map::new()
+    for s in l.stations {
+      if seen.contains(s) {
+        continue
+      }
+      seen[s] = true
+      match count.get(s) {
+        Some(c) => count[s] = c + 1
+        None => {
+          count[s] = 1
+          order.push(s)
+        }
+      }
+    }
+  }
+  let ns : Array[DagNode] = []
+  for s in order {
+    let shared = count.get(s).unwrap_or(1) > 1
+    ns.push(
+      dag_node(
+        s,
+        shape=DagNodeShape::Circle,
+        status=if shared { DagNodeStatus::Running } else { DagNodeStatus::Idle },
+        width=desktop_tokens::graph_dag_node_h,
+      ),
+    )
+  }
+  let es : Array[DagEdge] = []
+  for li in 0..<lines.length() {
+    let l = lines[li]
+    for k in 1..<l.stations.length() {
+      es.push(
+        dag_edge(
+          "\{li}:\{k}",
+          l.stations[k - 1],
+          l.stations[k],
+          weight=desktop_tokens::graph_dag_edge_w * 2.0,
+          color=th.chart.at(li),
+          arrow=false,
+        ),
+      )
+    }
+  }
+  (ns, es)
+}
+
+///| `3 lines · 2 interchanges`.
+pub fn metro_summary(lines : Array[MetroLine]) -> String {
+  let count : Map[String, Int] = Map::new()
+  let mut shared = 0
+  for l in lines {
+    // (a line that comes by a station twice stops there once: an interchange is a station of two lines)
+    let seen : Map[String, Bool] = Map::new()
+    for s in l.stations {
+      if seen.contains(s) {
+        continue
+      }
+      seen[s] = true
+      let c = count.get(s).unwrap_or(0)
+      if c == 1 {
+        shared = shared + 1
+      }
+      count[s] = c + 1
+    }
+  }
+  "\{ag_count(lines.length(), "line")} · \{ag_count(shared, "interchange")}"
+}
+
+///| A multi-agent run as a metro map: each agent a line in its own colour, its steps stations, the hand-offs between
+///| agents interchanges.
+#render_thread
+pub fn AgentMetroMap(
+  parent : view::View,
+  lines~ : () -> Array[MetroLine],
+  title~ : String = "Metro map",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ag_card(parent, title, fn() { metro_summary(lines()) }, fn(card) {
+    let data = card.memo(fn() { metro_parts(lines(), desktop_tokens::theme(card)) })
+    let _ = ag_canvas(card, data, DagDirection::LeftToRight, DagEdgeStyle::Metro, height, title, on_select, lineage=false)
+  })
+}
+
+// ── AgentSequence ────────────────────────────────────────────────────────────
+
+///| A message of a sequence: from one lifeline to another, a reply drawn dashed, `retried` in the warning colour.
+#derive(Eq)
+pub struct SequenceMessage {
+  pub from : String
+  pub to : String
+  pub reply : Bool
+  pub retried : Bool
+}
+
+///| A `SequenceMessage`.
+pub fn sequence_message(from : String, to : String, reply~ : Bool = false, retried~ : Bool = false) -> SequenceMessage {
+  SequenceMessage::{ from, to, reply, retried }
+}
+
+///| A sequence diagram laid out where it stands (`fixed_pos`): each participant a column `graph_dag_node_w` plus a
+///| layer gap apart, each message a row a node gap apart; at its row a dot on each end's lifeline joined by the
+///| message (solid, dashed for a reply), each lifeline drawn on from row to row in muted dashes. A participant's head
+///| card stands above its column.
+pub fn sequence_parts(participants : Array[String], messages : Array[SequenceMessage]) -> (Array[DagNode], Array[DagEdge]) {
+  let col : Map[String, Int] = Map::new()
+  for i in 0..<participants.length() {
+    col[participants[i]] = i
+  }
+  let dx = desktop_tokens::graph_dag_node_w + desktop_tokens::graph_dag_node_gap
+  let dy = desktop_tokens::graph_dag_node_h + desktop_tokens::graph_dag_node_gap
+  let dot = desktop_tokens::sp_12
+  let ns : Array[DagNode] = []
+  let es : Array[DagEdge] = []
+  let last : Array[String] = []
+  for i in 0..<participants.length() {
+    let x = i.to_double() * dx
+    ns.push(dag_node(participants[i], status=DagNodeStatus::Running, fixed_pos=(x, 0.0)))
+    last.push(participants[i])
+  }
+  let centre = (desktop_tokens::graph_dag_node_w - dot) * 0.5
+  for m in 0..<messages.length() {
+    let msg = messages[m]
+    let y = (m + 1).to_double() * dy
+    // (a message to itself: one dot on its lifeline)
+    let ends = if msg.from == msg.to { [msg.from] } else { [msg.from, msg.to] }
+    for k in 0..<ends.length() {
+      match col.get(ends[k]) {
+        Some(c) => {
+          let id = "\{ends[k]}@\{m}"
+          ns.push(
+            dag_node(
+              id,
+              shape=DagNodeShape::Circle,
+              status=if msg.retried { DagNodeStatus::Warning } else { DagNodeStatus::Idle },
+              width=dot,
+              height=dot,
+              fixed_pos=(c.to_double() * dx + centre, y),
+            ),
+          )
+          if last[c] != id {
+            es.push(dag_edge("life:\{id}", last[c], id, dashed=graph_dash(), arrow=false))
+            last[c] = id
+          }
+        }
+        None => ()
+      }
+    }
+    if col.contains(msg.from) && col.contains(msg.to) && msg.from != msg.to {
+      es.push(
+        dag_edge(
+          "msg:\{m}",
+          "\{msg.from}@\{m}",
+          "\{msg.to}@\{m}",
+          active=!msg.reply,
+          dashed=if msg.reply { graph_dash() } else { [] },
+        ),
+      )
+    }
+  }
+  (ns, es)
+}
+
+///| A sequence diagram of one run: lifelines for you, the agents and the tools, calls solid, replies dashed, retried
+///| messages in the warning colour.
+#render_thread
+pub fn AgentSequence(
+  parent : view::View,
+  participants~ : () -> Array[String],
+  messages~ : () -> Array[SequenceMessage],
+  title~ : String = "Sequence",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ag_card(parent, title, fn() { "\{ag_count(participants().length(), "lifeline")} · \{ag_count(messages().length(), "message")}" }, fn(card) {
+    let data = card.memo(fn() { sequence_parts(participants(), messages()) })
+    let _ = ag_canvas(card, data, DagDirection::TopToBottom, DagEdgeStyle::Straight, height, title, on_select, lineage=false)
+  })
+}
+
+// ── PetriNet ─────────────────────────────────────────────────────────────────
+
+///| A Petri net's step: told by `id`, firing from its `inputs` (places) into its `outputs`, `approval` a step that
+///| waits on a person.
+#derive(Eq)
+pub struct PetriStep {
+  pub id : String
+  pub inputs : Array[String]
+  pub outputs : Array[String]
+  pub approval : Bool
+}
+
+///| A `PetriStep`.
+pub fn petri_step(id : String, inputs : Array[String], outputs : Array[String], approval~ : Bool = false) -> PetriStep {
+  PetriStep::{ id, inputs, outputs, approval }
+}
+
+///| Whether `step` may fire: every place it takes from holds a token (`marking`: tokens by place).
+pub fn petri_enabled(step : PetriStep, marking : Map[String, Int]) -> Bool {
+  for p in step.inputs {
+    if marking.get(p).unwrap_or(0) <= 0 {
+      return false
+    }
+  }
+  true
+}
+
+///| The places as circles holding their tokens, the steps as cards (running where they may fire, an approval
+///| waiting), the arcs between them lit into a step that may fire.
+pub fn petri_parts(places : Array[(String, Int)], steps : Array[PetriStep]) -> (Array[DagNode], Array[DagEdge]) {
+  let marking : Map[String, Int] = Map::new()
+  let ns : Array[DagNode] = []
+  for pk in places {
+    let (p, k) = pk
+    marking[p] = k
+    ns.push(dag_node(p, shape=DagNodeShape::Circle, width=desktop_tokens::graph_dag_node_h, tokens=k))
+  }
+  let es : Array[DagEdge] = []
+  for s in steps {
+    let ready = petri_enabled(s, marking)
+    let status = if ready && s.approval {
+      DagNodeStatus::Warning
+    } else if ready {
+      DagNodeStatus::Running
+    } else {
+      DagNodeStatus::Idle
+    }
+    ns.push(dag_node(s.id, status~))
+    for p in s.inputs {
+      es.push(dag_edge("\{p}>\{s.id}", p, s.id, active=ready))
+    }
+    for p in s.outputs {
+      es.push(dag_edge("\{s.id}>\{p}", s.id, p, dashed=if s.approval { graph_dash() } else { [] }))
+    }
+  }
+  (ns, es)
+}
+
+///| `3 steps ready · 1 waits on approval`.
+pub fn petri_summary(places : Array[(String, Int)], steps : Array[PetriStep]) -> String {
+  let marking : Map[String, Int] = Map::new()
+  for pk in places {
+    let (p, k) = pk
+    marking[p] = k
+  }
+  let mut ready = 0
+  let mut waiting = 0
+  for s in steps {
+    if petri_enabled(s, marking) {
+      if s.approval {
+        waiting = waiting + 1
+      } else {
+        ready = ready + 1
+      }
+    }
+  }
+  "\{ag_count(ready, "step")} ready · \{waiting} wait\{if waiting == 1 { "s" } else { "" }} on approval"
+}
+
+///| Parallel agent work as a Petri net: tokens in places, steps that fire only when all their inputs hold one,
+///| approval steps waiting.
+#render_thread
+pub fn PetriNet(
+  parent : view::View,
+  places~ : () -> Array[(String, Int)],
+  steps~ : () -> Array[PetriStep],
+  title~ : String = "Petri net",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ag_card(parent, title, fn() { petri_summary(places(), steps()) }, fn(card) {
+    let data = card.memo(fn() { petri_parts(places(), steps()) })
+    let _ = ag_canvas(card, data, DagDirection::LeftToRight, DagEdgeStyle::Bezier, height, title, on_select)
+  })
+}
+
+// ── CriticalPath ─────────────────────────────────────────────────────────────
+
+///| A span of an agent's work that waits on others before it: told by `id`, on `agent`'s row, from `start` to `end`
+///| (milliseconds), after the spans `after` names.
+#derive(Eq)
+pub struct PathSpan {
+  pub id : String
+  pub agent : String
+  pub start : Double
+  pub end : Double
+  pub after : Array[String]
+}
+
+///| A `PathSpan`.
+pub fn path_span(id : String, agent : String, start : Double, end : Double, after~ : Array[String] = []) -> PathSpan {
+  PathSpan::{ id, agent, start, end, after }
+}
+
+///| The chain of spans that sets the run's end: from the span that ends last, back each time through the one it waits
+///| on that ends last. Ids, first to last.
+pub fn critical_path(spans : Array[PathSpan]) -> Array[String] {
+  let of_id : Map[String, Int] = Map::new()
+  for i in 0..<spans.length() {
+    of_id[spans[i].id] = i
+  }
+  let mut at = -1
+  for i in 0..<spans.length() {
+    if at < 0 || spans[i].end > spans[at].end {
+      at = i
+    }
+  }
+  let back : Array[String] = []
+  let seen : Map[String, Bool] = Map::new()
+  while at >= 0 && !seen.contains(spans[at].id) {
+    let s = spans[at]
+    seen[s.id] = true
+    back.push(s.id)
+    let mut next = -1
+    for a in s.after {
+      match of_id.get(a) {
+        Some(j) => if next < 0 || spans[j].end > spans[next].end { next = j }
+        None => ()
+      }
+    }
+    at = next
+  }
+  let out : Array[String] = []
+  let mut k = back.length() - 1
+  while k >= 0 {
+    out.push(back[k])
+    k = k - 1
+  }
+  out
+}
+
+///| The spans placed where they stand in time (the run `width` points wide, a row per agent a node and a gap tall),
+///| each as wide as it lasts (never under a node's height); the critical chain running, its waits lit; the rest idle.
+pub fn critical_parts(spans : Array[PathSpan], width : Double) -> (Array[DagNode], Array[DagEdge]) {
+  let mut t0 = 0.0
+  let mut t1 = 0.0
+  for i in 0..<spans.length() {
+    let a = if spans[i].start < spans[i].end { spans[i].start } else { spans[i].end }
+    let b = if spans[i].start < spans[i].end { spans[i].end } else { spans[i].start }
+    t0 = if i == 0 || a < t0 { a } else { t0 }
+    t1 = if i == 0 || b > t1 { b } else { t1 }
+  }
+  let scale = if t1 > t0 { width / (t1 - t0) } else { 1.0 }
+  let chain = critical_path(spans)
+  let on_chain : Map[String, Bool] = Map::new()
+  for id in chain {
+    on_chain[id] = true
+  }
+  let rows : Map[String, Int] = Map::new()
+  let next_row = signals::ref_new(0)
+  let dy = desktop_tokens::graph_dag_node_h + desktop_tokens::graph_dag_node_gap
+  let ns : Array[DagNode] = []
+  let es : Array[DagEdge] = []
+  for s in spans {
+    let row = match rows.get(s.agent) {
+      Some(r) => r
+      None => {
+        let r = next_row.v
+        next_row.v = r + 1
+        rows[s.agent] = r
+        r
+      }
+    }
+    let w = (s.end - s.start).abs() * scale
+    let x0 = if s.start < s.end { s.start } else { s.end }
+    ns.push(
+      dag_node(
+        s.id,
+        status=if on_chain.contains(s.id) { DagNodeStatus::Running } else { DagNodeStatus::Idle },
+        width=if w > desktop_tokens::graph_dag_node_h { w } else { desktop_tokens::graph_dag_node_h },
+        fixed_pos=((x0 - t0) * scale, row.to_double() * dy),
+      ),
+    )
+    for a in s.after {
+      es.push(dag_edge("\{a}>\{s.id}", a, s.id, active=on_chain.contains(a) && on_chain.contains(s.id)))
+    }
+  }
+  (ns, es)
+}
+
+///| Agent spans on a timeline, a row per agent, the chain of spans that sets the run's end lit.
+#render_thread
+pub fn CriticalPath(
+  parent : view::View,
+  spans~ : () -> Array[PathSpan],
+  title~ : String = "Critical path",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ag_card(parent, title, fn() {
+    let chain = critical_path(spans())
+    "\{ag_count(chain.length(), "span")} on the critical path"
+  }, fn(card) {
+    let data = card.memo(fn() { critical_parts(spans(), desktop_tokens::graph_dag_node_w * 6.0) })
+    let _ = ag_canvas(card, data, DagDirection::LeftToRight, DagEdgeStyle::Straight, height, title, on_select)
+  })
+}
