@@ -1,0 +1,302 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "hostapi"
+import "signals"
+import "ui"
+import "view"
+
+// InlineCameraCard's viewfinder holds Invar's own camera preview (ui::NativeView::camera). A Tester's fake host opens
+// no camera until the test says it has one (Tester::cameras_here) and says how it stands (Tester::set_camera); a frame
+// grabbed is said as its host would say it (Tester::view_said).
+
+///| What a test holds of a card: its switch, its side, the photo its caller holds and how often each was told.
+struct InlineCameraTestCard {
+  on : signals::Signal[Bool]
+  front : signals::Signal[Bool]
+  photo : signals::Signal[String]
+  shots : signals::Ref[Array[Bytes]]
+  cleared : signals::Ref[Int]
+}
+
+///|
+fn inline_camera_test_card(on~ : Bool = true) -> InlineCameraTestCard {
+  { on: signals::signal(on), front: signals::signal(true), photo: signals::signal(""), shots: signals::ref_new([]), cleared: signals::ref_new(0) }
+}
+
+///| A laptop's window holding the card `c` (shown once `up` is set), its host with a camera or not (`here`) before it
+///| opens one.
+fn inline_camera_test_tester(c : InlineCameraTestCard, here~ : Bool, opens~ : Bool = true, dark~ : Bool = false) -> (ui::Tester, signals::Signal[desktop_tokens::SuitePreset], signals::Signal[Bool]) {
+  let preset = test_support_preset(dark~)
+  let up = signals::signal(false)
+  let t = test_support_tester(preset, fn(p) {
+    p.show(fn() { up.get() }, at_once=true, fn(s : view::View) -> Unit {
+      let _ = s.width(view::Live::Is(Some(480.0)))
+      let _ = InlineCameraCard(
+        s,
+        on=c.on,
+        front=c.front,
+        photo=fn() { c.photo.get() },
+        on_photo=fn(png) {
+          c.shots.v.push(png)
+          c.photo.set("cam-test-\{c.shots.v.length()}")
+        },
+        on_clear=fn() {
+          c.cleared.v = c.cleared.v + 1
+          c.photo.set("")
+        },
+        opens~,
+      )
+    })
+  })
+  t.cameras_here(here)
+  up.set(true)
+  let _ = t.frames(4, ms=16.0)
+  (t, preset, up)
+}
+
+///| The camera views the fake host was asked to open (`open <id> 6 …`), their ids in order.
+fn inline_camera_test_opened(t : ui::Tester) -> Array[Int] {
+  let out : Array[Int] = []
+  let said = t.views()
+  for n = 0; n < 64; n = n + 1 {
+    if said.contains("open \{n} 6 5") || said.contains("open \{n} 6 4") {
+      out.push(n)
+    }
+  }
+  out
+}
+
+///| How many lines the fake host was told starting `prefix`.
+fn inline_camera_test_told(t : ui::Tester, prefix : String) -> Int {
+  let mut n = 0
+  for l in t.views() {
+    if l.starts_with(prefix) {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///| The picture of camera `id` the last frame drew (its hole): its size.
+fn inline_camera_test_hole(t : ui::Tester, id : Int) -> Option[(Double, Double)] {
+  let tex = (hostapi::view_tex_base + id).to_double()
+  for a in t.drawn_instances() {
+    if a.length() > 20 && a[5] == 9.0 && a[20] == tex {
+      return Some((a[2], a[3]))
+    }
+  }
+  None
+}
+
+///| Whether words `text` are drawn now.
+fn inline_camera_test_says(t : ui::Tester, text : String) -> Bool {
+  test_support_count(t, fn(d) { d.words == text }) > 0
+}
+
+///|
+test "inline_camera: how a camera stands is shown and said, and a photo is taken only from a live picture" {
+  assert_true(camera_shown(ui::CameraState::Requesting) == CameraShown::CameraAsking)
+  assert_true(camera_shown(ui::CameraState::Ready) == CameraShown::CameraLive)
+  assert_true(camera_shown(ui::CameraState::Denied) == CameraShown::CameraRefused)
+  assert_true(camera_shown(ui::CameraState::Unavailable) == CameraShown::CameraMissing)
+  assert_true(camera_shown(ui::CameraState::Unsupported) == CameraShown::CameraMissing)
+  assert_eq(camera_note(CameraShown::CameraLive), "")
+  for s in [CameraShown::CameraOff, CameraShown::CameraAsking, CameraShown::CameraRefused, CameraShown::CameraMissing] {
+    assert_true(camera_note(s) != "")
+    assert_true(!camera_can_take(s, "", false))
+  }
+  assert_true(camera_can_take(CameraShown::CameraLive, "", false))
+  assert_true(!camera_can_take(CameraShown::CameraLive, "shot", false))
+  assert_true(!camera_can_take(CameraShown::CameraLive, "", true))
+}
+
+///|
+test "inline_camera: a host without a camera opens none: no camera available, nothing to take, the switch and the flip still said back, at rest nothing drawn" {
+  let c = inline_camera_test_card()
+  let (t, _, _) = inline_camera_test_tester(c, here=false)
+  let _ = t.frames(20, ms=16.0)
+  assert_true(inline_camera_test_says(t, "No camera available"))
+  assert_eq(t.all(view::Role::Button, label="Take photo", disabled=true).length(), 1)
+  assert_eq(t.all(view::Role::Button, label="Clear photo", disabled=true).length(), 1)
+  t.click(view::Role::Button, label="Use back camera")
+  let _ = t.frames(20, ms=16.0)
+  assert_true(!c.front.get())
+  // (nothing asked of a camera never opened)
+  assert_eq(inline_camera_test_told(t, "control "), 0)
+  t.click(view::Role::Switch, label="Camera")
+  let _ = t.frames(30, ms=16.0)
+  assert_true(!c.on.get())
+  assert_true(inline_camera_test_says(t, "Camera is off"))
+  assert_eq(t.all(view::Role::Button, label="Use front camera", disabled=true).length(), 1)
+  assert_eq(test_support_idle(t), 0)
+  desktop_audit::assert_desktop_native(t, label="inline camera, none")
+  desktop_audit::assert_aligned(t, label="inline camera, none")
+  t.dispose()
+}
+
+///|
+test "inline_camera: a preview that opens no camera never asks the host for one, on or off" {
+  let c = inline_camera_test_card(on=false)
+  let (t, _, _) = inline_camera_test_tester(c, here=true, opens=false)
+  let _ = t.frames(20, ms=16.0)
+  assert_true(inline_camera_test_says(t, "Camera is off"))
+  c.on.set(true)
+  let _ = t.frames(20, ms=16.0)
+  assert_true(inline_camera_test_says(t, "No camera available"))
+  assert_eq(inline_camera_test_opened(t).length(), 0)
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+///|
+test "inline_camera: the live picture covers the viewfinder once ready; the flip turns the camera, the switch lets it go and asks again" {
+  let c = inline_camera_test_card()
+  let (t, _, _) = inline_camera_test_tester(c, here=true)
+  let opened = inline_camera_test_opened(t)
+  assert_eq(opened.length(), 1)
+  let id = opened[0]
+  assert_true(t.views().contains("open \{id} 6 5"))
+  assert_true(inline_camera_test_says(t, "Allow camera access"))
+  assert_eq(t.all(view::Role::Button, label="Take photo", disabled=true).length(), 1)
+  t.set_camera(id, ui::CameraState::Ready, natural=(1280.0, 720.0))
+  let _ = t.frames(20, ms=16.0)
+  assert_true(!inline_camera_test_says(t, "Allow camera access"))
+  let (_, _, vw, vh) = t.get(view::Role::Image, label="Camera preview").rect
+  match inline_camera_test_hole(t, id) {
+    Some((w, h)) => {
+      assert_true(test_support_near(w, vw, tol=0.75))
+      assert_true(test_support_near(h, desktop_tokens::camera_view_h, tol=0.75) && test_support_near(vh, desktop_tokens::camera_view_h, tol=0.75))
+    }
+    None => abort("the camera's picture not drawn")
+  }
+  assert_eq(t.all(view::Role::Button, label="Take photo", disabled=false).length(), 1)
+  // (the flip: the host told once, to the back camera, asking till it shows)
+  t.click(view::Role::Button, label="Use back camera")
+  let _ = t.frames(4, ms=16.0)
+  assert_eq(inline_camera_test_told(t, "control \{id} 30 0"), 1)
+  assert_true(inline_camera_test_says(t, "Allow camera access"))
+  t.set_camera(id, ui::CameraState::Ready, natural=(1280.0, 720.0))
+  let _ = t.frames(20, ms=16.0)
+  assert_true(inline_camera_test_hole(t, id) is Some(_))
+  // (off: the camera let go of at once, its picture gone)
+  t.click(view::Role::Switch, label="Camera")
+  let _ = t.frames(30, ms=16.0)
+  assert_true(t.views().contains("close \{id}"))
+  assert_true(inline_camera_test_hole(t, id) is None)
+  assert_true(inline_camera_test_says(t, "Camera is off"))
+  // (on again: a new camera asked for, facing as last said)
+  t.click(view::Role::Switch, label="Camera")
+  let _ = t.frames(30, ms=16.0)
+  let again = inline_camera_test_opened(t)
+  assert_eq(again.length(), 2)
+  assert_true(t.views().contains("open \{again[1]} 6 4"))
+  assert_eq(test_support_idle(t), 0)
+  desktop_audit::assert_desktop_native(t, label="inline camera, live")
+  t.dispose()
+}
+
+///|
+test "inline_camera: refused, it says so and Try again asks for a new camera, the one refused let go" {
+  let c = inline_camera_test_card()
+  let (t, _, _) = inline_camera_test_tester(c, here=true)
+  let id = inline_camera_test_opened(t)[0]
+  t.set_camera(id, ui::CameraState::Denied)
+  let _ = t.frames(20, ms=16.0)
+  assert_true(inline_camera_test_says(t, "Camera access denied"))
+  t.click(view::Role::Button, label="Try again")
+  let _ = t.frames(20, ms=16.0)
+  let opened = inline_camera_test_opened(t)
+  assert_eq(opened.length(), 2)
+  assert_true(t.views().contains("close \{id}"))
+  assert_true(inline_camera_test_says(t, "Allow camera access"))
+  t.set_camera(opened[1], ui::CameraState::Unavailable)
+  let _ = t.frames(20, ms=16.0)
+  assert_true(inline_camera_test_says(t, "No camera available"))
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+///|
+test "inline_camera: Take photo grabs the frame shown once, its PNG told back; the photo comes over the picture and goes as cleared, the compositor alone moving it" {
+  let c = inline_camera_test_card()
+  let (t, _, _) = inline_camera_test_tester(c, here=true)
+  let id = inline_camera_test_opened(t)[0]
+  t.set_camera(id, ui::CameraState::Ready)
+  let _ = t.frames(20, ms=16.0)
+  t.click(view::Role::Button, label="Take photo")
+  let _ = t.frames(4, ms=16.0)
+  assert_eq(inline_camera_test_told(t, "control \{id} 21 "), 1)
+  // (one grab at a time: pressed again while it is on its way, nothing more asked)
+  t.click(view::Role::Button, label="Take photo")
+  let _ = t.frames(4, ms=16.0)
+  assert_eq(inline_camera_test_told(t, "control \{id} 21 "), 1)
+  // (the host answers with the frame: told back once, and the photo comes in on the compositor alone)
+  // (the frame the grab is answered on lays the toolbar's new state out once: its motion's frames after it, nothing)
+  let _ = desktop_audit::assert_motion_composited(t, during=fn() {
+    assert_true(t.view_said("{\"still\":{\"view\":\{id}},\"b\":\"89504e47\"}"))
+  }, label="photo in")
+  assert_eq(test_support_idle(t), 0)
+  assert_eq(c.shots.v.length(), 1)
+  assert_eq(c.shots.v[0].length(), 4)
+  assert_eq(c.photo.get(), "cam-test-1")
+  assert_eq(t.all(view::Role::Image, label="Photo taken").length(), 1)
+  assert_eq(t.all(view::Role::Button, label="Take photo", disabled=true).length(), 1)
+  assert_eq(t.all(view::Role::Button, label="Use back camera", disabled=true).length(), 1)
+  // (cleared: its caller told, the photo going on its spring, the live picture there again and nothing laid out)
+  let _ = desktop_audit::assert_motion_composited(t, during=fn() { t.click(view::Role::Button, label="Clear photo") }, label="photo out")
+  assert_eq(test_support_idle(t), 0)
+  assert_eq(c.cleared.v, 1)
+  assert_eq(c.photo.get(), "")
+  assert_true(inline_camera_test_hole(t, id) is Some(_))
+  assert_eq(t.all(view::Role::Button, label="Take photo", disabled=false).length(), 1)
+  // (interrupted: said again on its way out, it comes back from where it is drawn, nothing laid out)
+  c.photo.set("cam-test-1")
+  let _ = t.frames(3, ms=1000.0 / 240.0)
+  let _ = desktop_audit::assert_motion_composited(t, during=fn() { c.photo.set("") }, label="photo back out")
+  assert_eq(test_support_idle(t), 0)
+  desktop_audit::assert_desktop_native(t, label="inline camera, photo")
+  t.dispose()
+}
+
+///|
+test "inline_camera: every control is reached by Tab and pressed by Space, the switch turning the camera off" {
+  let c = inline_camera_test_card()
+  let (t, _, _) = inline_camera_test_tester(c, here=true)
+  let id = inline_camera_test_opened(t)[0]
+  t.set_camera(id, ui::CameraState::Ready)
+  let _ = t.frames(20, ms=16.0)
+  desktop_audit::assert_tab_focus_ring(t, label="inline camera")
+  test_support_tab_to(t, "Use back camera")
+  t.key(ui::key_space)
+  let _ = t.frames(10, ms=16.0)
+  assert_true(!c.front.get())
+  t.set_camera(id, ui::CameraState::Ready)
+  let _ = t.frames(10, ms=16.0)
+  test_support_tab_to(t, "Take photo")
+  t.key(ui::key_code_enter)
+  let _ = t.frames(4, ms=16.0)
+  assert_eq(inline_camera_test_told(t, "control \{id} 21 "), 1)
+  test_support_tab_to(t, "Camera", most=10)
+  t.key(ui::key_space)
+  let _ = t.frames(30, ms=16.0)
+  assert_true(!c.on.get())
+  assert_true(t.views().contains("close \{id}"))
+  t.dispose()
+}
+
+///|
+test "inline_camera: dark and light, and the suite's colours switched, with nothing laid out; let go of, the camera goes with it" {
+  let c = inline_camera_test_card()
+  let (t, preset, up) = inline_camera_test_tester(c, here=true, dark=true)
+  let id = inline_camera_test_opened(t)[0]
+  t.set_camera(id, ui::CameraState::Ready)
+  let _ = t.frames(30, ms=16.0)
+  desktop_audit::assert_desktop_native(t, label="inline camera, dark")
+  let laid = test_support_laid(t, fn() { preset.set(preset.get().with_dark(false)) })
+  assert_eq(test_support_most(laid), 0)
+  assert_eq(test_support_idle(t), 0)
+  up.set(false)
+  let _ = t.frames(20, ms=16.0)
+  assert_true(t.views().contains("close \{id}"))
+  t.dispose()
+}
