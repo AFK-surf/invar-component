@@ -14,8 +14,9 @@
 ///| after it, the words being typed and what stands under the field in its column make their way to where they are laid
 ///| out now (FLIP: each drawn from where it stood to its new place on `m_token_field_move`, by the compositor alone, set
 ///| off again from where each is drawn when another change comes on its way). Laid out once as the tokens change, every
-///| frame after composited. With motion reduced they fade, nothing travelling. While `disabled` it draws at
-///| `press_off_alpha` and takes no focus, typing, Backspace or `×`.
+///| frame after composited; a token gone out is let go of once all of them have come to rest. With motion reduced they
+///| fade, nothing travelling. The keyboard's focus rings it in the accent inside its edge. Every inset and gap follows
+///| the suite's density. While `disabled` it draws at `press_off_alpha` and takes no focus, typing, Backspace or `×`.
 
 import "headless_core"
 import "desktop_tokens"
@@ -82,11 +83,16 @@ fn token_field_capsule(cell : view::View, text : () -> String, lit : () -> Doubl
   })
 }
 
-///| The `×` mark at a token's end, in `holder`, lit as `lit` shows.
-fn token_field_x(holder : view::View, lit : () -> Double) -> Unit {
+///| The `×` mark at a token's end, in `holder`, lit as `lit` shows: on its own round disc, washed under the pointer over
+///| the target `by` (none: a token going out, which takes none).
+fn token_field_x(holder : view::View, lit : () -> Double, by : Option[view::View]) -> Unit {
   let d = desktop_tokens::token_field_x_d
   let _ = holder.box(fn(disc : view::View) -> Unit {
     let _ = disc.fixed(d, d).center().points(view::Live::Is(false))
+    match by {
+      Some(b) => pressable_wash(disc, by=b, feel=PressFeel::RowWash, radius=SurfaceRadius::Capsule)
+      None => ()
+    }
     let _ = Glyph(disc, name="close", size=desktop_tokens::token_field_x_mark, weight=.Semibold, optical=true, ink_by=fn() {
       let th = desktop_tokens::theme(disc)
       desktop_tokens::lerp_color(ink_on(disc, Ink::Secondary), th.on_accent, lit())
@@ -106,6 +112,20 @@ fn token_field_pops(x : view::View, way : motion::NodeWay) -> Unit {
       desktop_tokens::pop_from_scale + (1.0 - desktop_tokens::pop_from_scale) * way.shown(x)
     }
   }), moves_besides=false)
+}
+
+///| `f` told on `cell` once the moment `until` says has come and `until` says no later one then (another change set off
+///| on the way puts it off again).
+fn token_field_when_still(cell : view::View, until : () -> Double, f : () -> Unit) -> Unit {
+  let at = until()
+  let stop = cell.at_moment(at, fn() {
+    if until() > at {
+      token_field_when_still(cell, until, f)
+    } else {
+      f()
+    }
+  })
+  let _ = cell.owns(stop)
 }
 
 ///| What slides in a token field as the tokens change: each token and the words being typed (`v`, with its ways across
@@ -264,6 +284,7 @@ pub fn TokenField(
       if c.0 == key {
         match box_of.v {
           Some(b) => {
+            // (where it is drawn now, its own slide on its way included: a token taken as it slides goes out from there)
             let (bx, by, _, _) = b.rect()
             let (x, y, w, _) = c.1.rect()
             ghost_n.v = ghost_n.v + 1
@@ -310,13 +331,27 @@ pub fn TokenField(
     .min_height(view::Live::Is(Some(desktop_tokens::token_field_h)))
     .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
     said_group(b, label)
+    // (the keyboard's focus: the accent ring inside its edge, faded in and out as the words take it and let it go)
+    let ring = desktop_tokens::way_on(b, fn() { able() && field.focused() }, spec=desktop_tokens::m_hover_in, back=desktop_tokens::m_hover_out, tint_by=fn() {
+      desktop_tokens::fade_tint(surface_fill_here(b), desktop_tokens::theme(b).focus)
+    })
+    let _ = b.owns(fn() {
+      ring.stop()
+      grow.stop()
+    })
+    let _ = b.box(fn(o : view::View) -> Unit {
+      let _ = chosen_ring(o, radius=desktop_tokens::token_field_r, width=desktop_tokens::focus_w, ink=Ink::Accent)
+      let _ = o.over(view::Live::Is(true)).points(view::Live::Is(false)).group_alpha(view::Live::By(fn() { ring.shown(o) }))
+    })
     let _ = b.box(fn(wrap : view::View) -> Unit {
-      let inset = desktop_tokens::token_field_inset
+      // (its insets and gaps along the suite's density ladder)
+      let inset = fn() { desktop_tokens::theme(wrap).gap(desktop_tokens::token_field_inset) }
+      let gap = fn() { desktop_tokens::theme(wrap).gap(desktop_tokens::token_field_gap) }
       let _ = wrap
       .row(view::Live::Is(true))
-      .wraps(view::Live::Is(Some(desktop_tokens::token_field_gap)))
-      .gap(view::Live::Is(desktop_tokens::token_field_gap))
-      .padding(view::Live::Is((inset, inset, inset, inset)))
+      .wraps(view::Live::By(fn() { Some(gap()) }))
+      .gap(view::Live::By(gap))
+      .padding(view::Live::By(fn() { (inset(), inset(), inset(), inset()) }))
       .lines_up(view::Live::Is(Some(view::Along::Middle)))
       .shrink(view::Live::Is(0.0))
       // (before the tokens' change is laid out: where everything stood)
@@ -361,8 +396,7 @@ pub fn TokenField(
               xb : view::View,
             ) -> Unit {
               let _ = xb.center()
-              token_field_x(xb, fn() { lit.shown(xb) })
-              pressable_wash(xb, by=xb, feel=PressFeel::RowWash, radius=SurfaceRadius::Capsule)
+              token_field_x(xb, fn() { lit.shown(xb) }, Some(xb))
             })
             pressable_extend(x, visual=desktop_tokens::token_field_x_d)
             let _ = x.focusable(view::Live::Is(false)).shrink(view::Live::Is(0.0))
@@ -383,14 +417,17 @@ pub fn TokenField(
       // (the words being typed: what is left of the last line, or a line of their own)
       let _ = wrap.box(fn(input : view::View) -> Unit {
         token_field_slide(input, slides)
-        let pad = desktop_tokens::token_field_pad - inset
+        let pad = fn() {
+          let p = desktop_tokens::theme(input).gap(desktop_tokens::token_field_pad) - inset()
+          if p > 0.0 { p } else { 0.0 }
+        }
         let _ = input
         .grow(view::Live::Is(1.0))
         .shrink(view::Live::Is(1.0))
         .basis(view::Live::Is(Some(desktop_tokens::token_field_input_min)))
         .min_width(view::Live::Is(Some(desktop_tokens::token_field_input_min)))
         .min_height(view::Live::Is(Some(desktop_tokens::token_field_token_h)))
-        .padding(view::Live::Is((pad, 0.0, pad, 0.0)))
+        .padding(view::Live::By(fn() { (pad(), 0.0, pad(), 0.0) }))
         .row(view::Live::Is(true))
         .lines_up(view::Live::Is(Some(view::Along::Middle)))
         let style = desktop_tokens::TextStyle::Body
@@ -443,15 +480,20 @@ pub fn TokenField(
           }
           let (parts, rest) = token_field_parts(s)
           if parts.length() > 0 {
-            let mut kept = rest
+            // (every part given that is taken; those refused left typed, to be changed, before what is still typed)
+            let refused : Array[String] = []
             for p in parts {
               if !give(p) && p.trim(" \t\n") != "" {
-                // (refused: left typed, to be changed)
-                kept = p + rest
-                break
+                refused.push(p.trim(" \t\n"))
               }
             }
-            field.set(kept)
+            if rest != "" || refused.length() == 0 {
+              refused.push(rest)
+            }
+            let kept = refused.join(", ")
+            if kept != s {
+              field.set(kept)
+            }
           }
         }, at_start=false)
         f.reacts(fn() { field.focused() }, fn(on : Bool) -> Unit {
@@ -474,7 +516,7 @@ pub fn TokenField(
         let shown = motion::NodeWay::new(seen)
         let _ = cell.box(fn(pop : view::View) -> Unit {
           token_field_pops(pop, shown)
-          token_field_capsule(pop, fn() { words }, fn() { lit }, fn(cap : view::View) -> Unit { token_field_x(cap, fn() { lit }) })
+          token_field_capsule(pop, fn() { words }, fn() { lit }, fn(cap : view::View) -> Unit { token_field_x(cap, fn() { lit }, None) })
         })
         desktop_tokens::go_way(
           shown,
@@ -485,7 +527,16 @@ pub fn TokenField(
           tint=1.0,
           reduced_fade_ms=motion::reduced_fade,
         )
-        let stop = cell.at_moment(shown.end(), fn() {
+        // (let go of once it is gone and all else has come to rest too: never a layout on a frame of their way)
+        token_field_when_still(cell, fn() {
+          let mut end = shown.end()
+          end = if grow.end() > end { grow.end() } else { end }
+          for sl in slides.v {
+            end = if sl.x.end() > end { sl.x.end() } else { end }
+            end = if sl.y.end() > end { sl.y.end() } else { end }
+          }
+          end
+        }, fn() {
           let kept : Array[(Int, String, Double, Double, Double, Double, Double)] = []
           for o in signals::untracked(fn() { ghosts.get() }) {
             if o.0 != id {
@@ -494,10 +545,7 @@ pub fn TokenField(
           }
           ghosts.set(kept)
         })
-        let _ = cell.owns(fn() {
-          stop()
-          shown.stop()
-        })
+        let _ = cell.owns(fn() { shown.stop() })
       })
     })
   })
