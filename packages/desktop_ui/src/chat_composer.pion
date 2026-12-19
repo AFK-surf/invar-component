@@ -19,6 +19,7 @@
 ///| told), Escape closes it till the words change.
 
 import "desktop_tokens"
+import "headless_core"
 import "motion"
 import "signals"
 import "ui"
@@ -65,20 +66,6 @@ pub fn ComposerMode::new(icon : String, label : String) -> ComposerMode {
   ComposerMode::{ icon, label }
 }
 
-///| `s` with its ASCII capitals made small (what a name is matched by, any case).
-fn chat_composer_lower(s : String) -> String {
-  let sb = StringBuilder()
-  for i = 0; i < s.length(); i = i + 1 {
-    let c = s.code_unit_at(i).to_int()
-    if c >= 'A'.to_int() && c <= 'Z'.to_int() {
-      sb.write_char((c + 32).unsafe_to_char())
-    } else {
-      sb.write_char(s.code_unit_at(i).unsafe_to_char())
-    }
-  }
-  sb.to_string()
-}
-
 ///| What the words `text` ask the plugins for: what is written after their last `@` where that `@` starts a word and
 ///| nothing but a name follows it (no space, no line), `None` where there is none.
 pub fn composer_plugin_query(text : String) -> Option[String] {
@@ -89,11 +76,7 @@ pub fn composer_plugin_query(text : String) -> Option[String] {
     let c = text.code_unit_at(i).to_int()
     if c == '@'.to_int() {
       if i == 0 || space(text.code_unit_at(i - 1).to_int()) {
-        let out = StringBuilder()
-        for k = i + 1; k < n; k = k + 1 {
-          out.write_char(text.code_unit_at(k).unsafe_to_char())
-        }
-        return Some(out.to_string())
+        return Some(text.slice(i + 1, n))
       }
       return None
     }
@@ -107,13 +90,13 @@ pub fn composer_plugin_query(text : String) -> Option[String] {
 
 ///| The plugins of `items` whose name holds `query`, any case (all of them for none), at most `plugin_rows_most`.
 pub fn composer_plugins_matching(items : Array[ComposerPlugin], query : String) -> Array[ComposerPlugin] {
-  let q = chat_composer_lower(query)
+  let q = headless_core::ascii_lower(query)
   let out : Array[ComposerPlugin] = []
   for it in items {
     if out.length() >= desktop_tokens::plugin_rows_most {
       break
     }
-    if q == "" || chat_composer_lower(it.label).contains(q) || chat_composer_lower(it.id).contains(q) {
+    if q == "" || headless_core::ascii_lower(it.label).contains(q) || headless_core::ascii_lower(it.id).contains(q) {
       out.push(it)
     }
   }
@@ -134,13 +117,7 @@ fn[T] chat_composer_keep(xs : Array[T], f : (T) -> Bool) -> Array[T] {
 ///| `text` with the `@` that asks the plugins and what follows it taken out.
 fn chat_composer_drop_query(text : String) -> String {
   match composer_plugin_query(text) {
-    Some(q) => {
-      let keep = StringBuilder()
-      for i = 0; i < text.length() - q.length() - 1; i = i + 1 {
-        keep.write_char(text.code_unit_at(i).unsafe_to_char())
-      }
-      keep.to_string()
-    }
+    Some(q) => text.slice(0, text.length() - q.length() - 1)
     None => text
   }
 }
@@ -173,7 +150,7 @@ pub fn AttachmentCard(
     }))
     let _ = card.says(view::Live::By(fn() { Some(view::said(view::Role::Text, label="\{title()}, \{subtitle()}")) }))
     let d = desktop_tokens::attach_tile_d
-    let _ = Surface(card, kind=SurfaceKind::Raised, radius=SurfaceRadius::R(desktop_tokens::attach_tile_r), children=fn(tile : view::View) -> Unit {
+    let _ = Surface(card, kind=SurfaceKind::Raised, radius=SurfaceRadius::Concentric(desktop_tokens::attach_r, desktop_tokens::attach_pad), children=fn(tile : view::View) -> Unit {
       let _ = tile.fixed(d, d).center()
       let _ = Glyph(tile, name=icon, size=desktop_tokens::attach_glyph, ink=Ink::Secondary, optical=true)
     })
@@ -295,31 +272,97 @@ struct ChatComposerGhost {
   w : Double
 }
 
+///| Where the attachments a strip lets go of are drawn going out: over a holder made once (the composer's card), so a
+///| strip made and let go again and again (the last attachment taken, another given) leaves nothing behind on it.
+pub struct AttachmentGhosts {
+  gone : signals::Signal[Array[ChatComposerGhost]]
+  n : signals::Ref[Int]
+  // (the slides of the strip that lets them go: one let go of only once those too have come to rest)
+  slides : signals::Ref[signals::Ref[Array[ChatComposerSlide]]]
+  holder : signals::Ref[Option[view::View]]
+  remove_label : String
+}
+
+///|
+pub fn AttachmentGhosts::new(remove_label~ : String = "Remove") -> AttachmentGhosts {
+  AttachmentGhosts::{ gone: signals::signal([]), n: signals::ref_new(0), slides: signals::ref_new(signals::ref_new([])), holder: signals::ref_new(None), remove_label }
+}
+
+///| The attachments let go of drawn over `holder` (once): each where it was drawn, from `holder`'s foot, which stays
+///| where it is, going out at the same time as the rest close up and the holder closes over it; let go of once it and
+///| every slide of its strip have come to rest, never a layout on a frame of their way.
+pub fn AttachmentGhosts::over(self : AttachmentGhosts, holder : view::View) -> Unit {
+  self.holder.v = Some(holder)
+  let _ = holder.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).points(view::Live::Is(false))
+    layer.each(fn() { self.gone.get() }, fn(g : ChatComposerGhost) -> Int { g.id }, at_once=true, fn(
+      cell : view::View,
+      g : signals::Signal[ChatComposerGhost],
+    ) -> Unit {
+      let ghost = signals::untracked(fn() { g.get() })
+      let _ = cell
+      .over(view::Live::Is(true), edges=(Some(ghost.x), None, None, Some(ghost.foot)))
+      .width(view::Live::Is(Some(ghost.w)))
+      .presses(view::Live::Is(false))
+      .hides(view::Live::Is(true))
+      let shown = motion::NodeWay::new(1.0)
+      let _ = cell.box(fn(pop : view::View) -> Unit {
+        chat_composer_pops(pop, shown)
+        let _ = AttachmentCard(pop, title=fn() { ghost.item.title }, subtitle=fn() { ghost.item.subtitle }, icon=ghost.item.icon, on_remove=fn() { () }, remove_label=self.remove_label)
+      })
+      desktop_tokens::go_way(
+        shown,
+        cell,
+        0.0,
+        desktop_tokens::m_attach_out,
+        reach=(1.0 - desktop_tokens::pop_from_scale) * ghost.w / 2.0,
+        tint=1.0,
+        reduced_fade_ms=motion::reduced_fade,
+      )
+      // (let go of once it is gone and the rest have come to rest too: never a layout on a frame of their way)
+      chat_composer_when_still(cell, fn() {
+        let mut end = shown.end()
+        for sl in self.slides.v.v {
+          end = if sl.x.end() > end { sl.x.end() } else { end }
+        }
+        end
+      }, fn() { self.gone.set(chat_composer_keep(self.gone.untracked(), fn(o) { o.id != ghost.id })) })
+      let _ = cell.owns(fn() { shown.stop() })
+    })
+  })
+}
+
 ///| The attachments `items` (followed) across, `attach_gap` apart, each an `AttachmentCard`: one given after the strip
 ///| was made pops in where it is laid out; one taken away by its `×` (`on_remove` told it at once) goes out where it was
-///| drawn, laid over `ghosts` (a holder that keeps its foot where it stands, the composer's card) while those after it
-///| close up at the same time; let go of once it and every slide have come to rest. `on_gone` told as each is let go.
+///| drawn, over what `ghosts` draws over (made once on a holder that keeps its foot where it stands, the composer's
+///| card; none given, over the strip itself) while those after it close up at the same time.
 #render_thread
 pub fn AttachmentStrip(
   parent : view::View,
   items~ : () -> Array[ComposerAttachment],
   on_remove? : (String) -> Unit,
-  ghosts? : view::View,
+  ghosts? : AttachmentGhosts,
   remove_label~ : String = "Remove",
 ) -> view::View {
   let slides : signals::Ref[Array[ChatComposerSlide]] = signals::ref_new([])
+  // (its own ghosts over itself where it is given none to lay them over)
+  let gh = match ghosts {
+    Some(g) => g
+    None => AttachmentGhosts::new(remove_label~)
+  }
+  gh.slides.v = slides
   let known : signals::Ref[Array[String]] = signals::ref_new([])
   for a in signals::untracked(items) {
     known.v.push(a.key)
   }
-  let gone : signals::Signal[Array[ChatComposerGhost]] = signals::signal([])
-  let gone_n = signals::ref_new(0)
   let cells : signals::Ref[Array[(String, view::View, motion::NodeWay)]] = signals::ref_new([])
-  let holder = ghosts.unwrap_or(parent)
   let take = fn(key : String) {
     for c in cells.v {
       if c.0 == key {
-        let (hx, hy, _, hh) = holder.rect()
+        let (hx, hy, _, hh) = match gh.holder.v {
+          Some(h) => h.rect()
+          None => parent.rect()
+        }
         let (x, y, w, h) = c.1.rect()
         let mut item : Option[ComposerAttachment] = None
         for a in signals::untracked(items) {
@@ -329,10 +372,10 @@ pub fn AttachmentStrip(
         }
         match item {
           Some(it) if !signals::untracked(ui::reduced_motion) => {
-            gone_n.v = gone_n.v + 1
-            let now = gone.untracked().copy()
-            now.push(ChatComposerGhost::{ id: gone_n.v, item: it, x: x - hx, foot: hy + hh - (y + h), w })
-            gone.set(now)
+            gh.n.v = gh.n.v + 1
+            let now = gh.gone.untracked().copy()
+            now.push(ChatComposerGhost::{ id: gh.n.v, item: it, x: x - hx, foot: hy + hh - (y + h), w })
+            gh.gone.set(now)
           }
           _ => ()
         }
@@ -402,42 +445,9 @@ pub fn AttachmentStrip(
       }
     })
   })
-  // (what was taken away, going out where it was drawn, at the same time as the rest close up and the card closes over
-  // it: laid over its holder from its foot, which stays where it is)
-  holder.each(fn() { gone.get() }, fn(g : ChatComposerGhost) -> Int { g.id }, at_once=true, fn(
-    cell : view::View,
-    g : signals::Signal[ChatComposerGhost],
-  ) -> Unit {
-    let ghost = signals::untracked(fn() { g.get() })
-    let _ = cell
-    .over(view::Live::Is(true), edges=(Some(ghost.x), None, None, Some(ghost.foot)))
-    .width(view::Live::Is(Some(ghost.w)))
-    .presses(view::Live::Is(false))
-    .hides(view::Live::Is(true))
-    let shown = motion::NodeWay::new(1.0)
-    let _ = cell.box(fn(pop : view::View) -> Unit {
-      chat_composer_pops(pop, shown)
-      let _ = AttachmentCard(pop, title=fn() { ghost.item.title }, subtitle=fn() { ghost.item.subtitle }, icon=ghost.item.icon, on_remove=fn() { () }, remove_label~)
-    })
-    desktop_tokens::go_way(
-      shown,
-      cell,
-      0.0,
-      desktop_tokens::m_attach_out,
-      reach=(1.0 - desktop_tokens::pop_from_scale) * ghost.w / 2.0,
-      tint=1.0,
-      reduced_fade_ms=motion::reduced_fade,
-    )
-    // (let go of once it is gone and the rest have come to rest too: never a layout on a frame of their way)
-    chat_composer_when_still(cell, fn() {
-      let mut end = shown.end()
-      for sl in slides.v {
-        end = if sl.x.end() > end { sl.x.end() } else { end }
-      }
-      end
-    }, fn() { gone.set(chat_composer_keep(gone.untracked(), fn(o) { o.id != ghost.id })) })
-    let _ = cell.owns(fn() { shown.stop() })
-  })
+  if ghosts is None {
+    gh.over(strip)
+  }
   strip
 }
 
@@ -454,18 +464,26 @@ pub fn ComposerPlugins(
   on_pick~ : (ComposerPlugin) -> Unit,
   label~ : String = "Plugins",
 ) -> view::View {
-  let shown = fn() {
+  let asked = fn() {
     match query() {
       Some(q) => composer_plugins_matching(items, q)
       None => []
     }
   }
-  let open = fn() { shown().length() > 0 }
+  let open = fn() { asked().length() > 0 }
+  // (the rows last shown: kept as it goes out, so it fades as it was and never empties into a frame first)
+  let kept : signals::Signal[Array[ComposerPlugin]] = signals::signal(signals::untracked(asked))
+  let shown = fn() { kept.get() }
   parent.box(fn(layer : view::View) -> Unit {
     let _ = layer
     .over(view::Live::Is(true), edges=(Some(0.0), None, None, Some(desktop_tokens::plugin_gap)))
     .max_width(view::Live::Is(Some(desktop_tokens::plugin_w)))
     .fills_across(view::Live::Is(true))
+    layer.reacts(asked, at_start=false, fn(now : Array[ComposerPlugin]) {
+      if now.length() > 0 {
+        kept.set(now)
+      }
+    })
     let way = desktop_tokens::way_on(layer, open, spec=desktop_tokens::m_plugin_in, back=desktop_tokens::m_plugin_out, reach=(1.0 - desktop_tokens::menu_from_scale) * desktop_tokens::plugin_w, tint=1.0)
     let _ = layer.owns(fn() { way.stop() })
     layer.show(fn() { open() || way.goes(layer) }, at_once=true, fn(card : view::View) -> Unit {
@@ -475,6 +493,7 @@ pub fn ComposerPlugins(
       .fills_across(view::Live::Is(true))
       .padding(view::Live::Is((p, p, p, p)))
       .presses(view::Live::By(fn() { open() && way.shown(card) >= desktop_tokens::press_seen_least }))
+      .in_use(view::Live::By(fn() { open() && way.shown(card) >= desktop_tokens::press_seen_least }))
       .group_alpha(view::Live::By(fn() { way.shown(card) }))
       .scale(view::Live::By(fn() {
         if ui::reduced_motion() {
@@ -484,6 +503,7 @@ pub fn ComposerPlugins(
         }
       }), about=view::Pivot::At(0.5, 1.0), moves_besides=false)
       .says(view::Live::Is(Some(view::said(view::Role::Menu, label~))))
+      .hides(view::Live::By(fn() { !open() }))
       let _ = card.box(fn(rows : view::View) -> Unit {
         let _ = rows.fills_across(view::Live::Is(true))
         // (the lit pill under the rows, sliding from row to row)
@@ -513,6 +533,7 @@ pub fn ComposerPlugins(
             b : view::View,
           ) -> Unit {
             let x = desktop_tokens::plugin_row_pad
+            pressable_wash(b, by=b, feel=PressFeel::RowWash, radius=SurfaceRadius::Concentric(desktop_tokens::r_l, desktop_tokens::plugin_pad))
             let _ = b
             .row(view::Live::Is(true))
             .fills_across(view::Live::Is(true))
@@ -740,9 +761,10 @@ pub fn ChatComposer(
       .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
       said_group(c, label)
       // (what it was given, across its top; those taken away going out over the card from its foot)
+      let ghosts = AttachmentGhosts::new()
       c.show(fn() { attachments().length() > 0 }, at_once=true, fn(s : view::View) -> Unit {
         let _ = s.fills_across(view::Live::Is(true))
-        let _ = AttachmentStrip(s, items=attachments, on_remove?=on_remove, ghosts=c)
+        let _ = AttachmentStrip(s, items=attachments, on_remove?=on_remove, ghosts~)
       })
       // (the words)
       let _ = c.box(fn(w : view::View) -> Unit {
@@ -824,6 +846,8 @@ pub fn ChatComposer(
         let _ = row.box(fn(s : view::View) -> Unit { let _ = gives_way(s) })
         let _ = chat_composer_send(row, running, fn() { disabled() || (!running() && empty()) }, send)
       })
+      // (over all of it: the attachments taken away, going out)
+      ghosts.over(c)
     })
     // (its height going on: laid out anew at once, its ground drawn from the height it had, told once a layout)
     let laid = card.on_layout(fn(_x : Double, _y : Double, _w : Double, h : Double) {
