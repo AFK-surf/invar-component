@@ -1218,9 +1218,127 @@ fn pt_in_poly(x : Double, y : Double, pts : Array[Double]) -> Bool {
   inside
 }
 
-///| Compute the mathematical ink-centroid optical centering offset `(dx, dy)` in points for decoded `shapes` drawn in a
-///| `size x size` box (nesting-parity area centroid for filled shapes, width-weighted arc-length centroid for stroked
-///| shapes, clamped to 6.25% of `size` and the icon's own box margins so ink never clips).
+fn hull_cross(ox : Double, oy : Double, ax : Double, ay : Double, bx : Double, by : Double) -> Double {
+  (ax - ox) * (by - oy) - (ay - oy) * (bx - ox)
+}
+
+fn convex_hull_centroid(xs : Array[Double], ys : Array[Double]) -> Option[(Double, Double)] {
+  let n = xs.length()
+  if n < 3 {
+    return None
+  }
+  // Shellsort indices lexicographically by (x, y)
+  let ord : Array[Int] = []
+  for i in 0..<n {
+    ord.push(i)
+  }
+  let mut gap = n / 2
+  while gap > 0 {
+    let mut i = gap
+    while i < n {
+      let tmp = ord[i]
+      let tx = xs[tmp]
+      let ty = ys[tmp]
+      let mut j = i
+      while j >= gap {
+        let prev = ord[j - gap]
+        let px = xs[prev]
+        let py = ys[prev]
+        if px > tx || (px == tx && py > ty) {
+          ord[j] = prev
+          j = j - gap
+        } else {
+          break
+        }
+      }
+      ord[j] = tmp
+      i = i + 1
+    }
+    gap = gap / 2
+  }
+  // Deduplicate exact points
+  let ux : Array[Double] = []
+  let uy : Array[Double] = []
+  for i in 0..<n {
+    let k = ord[i]
+    let x = xs[k]
+    let y = ys[k]
+    let m = ux.length()
+    if m == 0 || (x - ux[m - 1]).abs() > 1.0e-9 || (y - uy[m - 1]).abs() > 1.0e-9 {
+      ux.push(x)
+      uy.push(y)
+    }
+  }
+  let nu = ux.length()
+  if nu < 3 {
+    return None
+  }
+  let lo : Array[Int] = []
+  for i in 0..<nu {
+    while lo.length() >= 2 {
+      let m = lo.length()
+      let o = lo[m - 2]
+      let a = lo[m - 1]
+      if hull_cross(ux[o], uy[o], ux[a], uy[a], ux[i], uy[i]) <= 0.0 {
+        let _ = lo.pop()
+      } else {
+        break
+      }
+    }
+    lo.push(i)
+  }
+  let hi : Array[Int] = []
+  let mut ri = nu - 1
+  while ri >= 0 {
+    while hi.length() >= 2 {
+      let m = hi.length()
+      let o = hi[m - 2]
+      let a = hi[m - 1]
+      if hull_cross(ux[o], uy[o], ux[a], uy[a], ux[ri], uy[ri]) <= 0.0 {
+        let _ = hi.pop()
+      } else {
+        break
+      }
+    }
+    hi.push(ri)
+    ri = ri - 1
+  }
+  let hull : Array[Int] = []
+  for i in 0..<(lo.length() - 1) {
+    hull.push(lo[i])
+  }
+  for i in 0..<(hi.length() - 1) {
+    hull.push(hi[i])
+  }
+  let nh = hull.length()
+  if nh < 3 {
+    return None
+  }
+  let mut sa = 0.0
+  let mut smx = 0.0
+  let mut smy = 0.0
+  for i in 0..<nh {
+    let j = (i + 1) % nh
+    let a = hull[i]
+    let b = hull[j]
+    let x0 = ux[a]
+    let y0 = uy[a]
+    let x1 = ux[b]
+    let y1 = uy[b]
+    let cr = x0 * y1 - x1 * y0
+    sa = sa + cr * 0.5
+    smx = smx + (x0 + x1) * cr / 6.0
+    smy = smy + (y0 + y1) * cr / 6.0
+  }
+  if sa.abs() <= 1.0e-6 {
+    return None
+  }
+  Some((smx / sa, smy / sa))
+}
+
+///| Compute the perceptual optical centering offset `(dx, dy)` in points for decoded `shapes` drawn in a `size x size`
+///| box: 80% convex-hull area centroid (visual silhouette envelope) blended with 20% ink-mass centroid (nesting-parity
+///| fill area / width-weighted stroke arc length), clamped to `1.25 / 24` of `size` and the icon's own box margins.
 pub fn compute_shapes_optical_offset(shapes : Array[paint::Shape], size : Double) -> (Double, Double) {
   let mut total_m = 0.0
   let mut mx = 0.0
@@ -1229,6 +1347,8 @@ pub fn compute_shapes_optical_offset(shapes : Array[paint::Shape], size : Double
   let mut max_x = -1.0e9
   let mut min_y = 1.0e9
   let mut max_y = -1.0e9
+  let hull_xs : Array[Double] = []
+  let hull_ys : Array[Double] = []
   let base_stroke = 2.0 * (size / 24.0)
 
   for sh in shapes {
@@ -1256,6 +1376,8 @@ pub fn compute_shapes_optical_offset(shapes : Array[paint::Shape], size : Double
           sa = sa + cr * 0.5
           smx = smx + (x0 + x1) * cr / 6.0
           smy = smy + (y0 + y1) * cr / 6.0
+          hull_xs.push(x0)
+          hull_ys.push(y0)
           if x0 < min_x { min_x = x0 }
           if x0 > max_x { max_x = x0 }
           if y0 < min_y { min_y = y0 }
@@ -1301,6 +1423,8 @@ pub fn compute_shapes_optical_offset(shapes : Array[paint::Shape], size : Double
         for i in 0..<n {
           let x = pts[i * 2]
           let y = pts[i * 2 + 1]
+          hull_xs.push(x)
+          hull_ys.push(y)
           if x - hw < min_x { min_x = x - hw }
           if x + hw > max_x { max_x = x + hw }
           if y - hw < min_y { min_y = y - hw }
@@ -1328,9 +1452,17 @@ pub fn compute_shapes_optical_offset(shapes : Array[paint::Shape], size : Double
     return (0.0, 0.0)
   }
   let half = size * 0.5
-  let raw_dx = half - mx / total_m
-  let raw_dy = half - my / total_m
-  let cap = size * (1.5 / 24.0)
+  let cx = mx / total_m
+  let cy = my / total_m
+  let (hx, hy) = match convex_hull_centroid(hull_xs, hull_ys) {
+    Some(p) => p
+    None => (cx, cy)
+  }
+  let vx = 0.80 * hx + 0.20 * cx
+  let vy = 0.80 * hy + 0.20 * cy
+  let raw_dx = half - vx
+  let raw_dy = half - vy
+  let cap = size * (1.25 / 24.0)
   let left_room = if min_x > 0.0 { min_x } else { 0.0 }
   let right_room = if size - max_x > 0.0 { size - max_x } else { 0.0 }
   let top_room = if min_y > 0.0 { min_y } else { 0.0 }

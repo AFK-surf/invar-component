@@ -38,7 +38,8 @@ PHOSPHOR_VERSION = "2.1.1"
 REMIX_VERSION = "4.8.0"
 
 TOLERANCE = 0.025  # max control-point chord distance on the 24x24 grid
-OPTICAL_MAX = 1.5  # max optical shift in 24-unit grid units (6.25% of glyph size)
+OPTICAL_MAX = 1.25  # max optical shift in 24-unit grid units (5.21% of glyph size)
+HULL_WEIGHT = 0.80  # perceptual convex-envelope share vs 0.20 ink-mass share
 
 # Strict [0-9A-Za-z] base-62 alphabet: zero quotes, backslashes, punctuation, '@', '.', or '_'.
 ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
@@ -611,8 +612,42 @@ def pt_in_poly(x: float, y: float, pts) -> bool:
     return inside
 
 
+def convex_hull_2d(raw_pts):
+    """Andrew's monotone chain 2D convex hull (mirrored 1:1 in pack.pion)."""
+    if not raw_pts:
+        return []
+    pts = sorted(raw_pts)
+    uniq = [pts[0]]
+    for p in pts[1:]:
+        if abs(p[0] - uniq[-1][0]) > 1e-9 or abs(p[1] - uniq[-1][1]) > 1e-9:
+            uniq.append(p)
+    if len(uniq) <= 2:
+        return uniq
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower = []
+    for p in uniq:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0.0:
+            lower.pop()
+        lower.append(p)
+    upper = []
+    for p in reversed(uniq):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0.0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
 def compute_optical_offset_24(decoded_shapes):
-    """Exact mathematical optical offset (dx, dy) on 24x24 grid (mirrored 1:1 in pack.pion)."""
+    """Exact perceptual optical offset (dx, dy) on 24x24 grid (mirrored 1:1 in pack.pion).
+
+    Blends the glyph's convex-hull area centroid (80% perceptual envelope) with its ink-mass
+    centroid (20% nesting-parity fill area / width-weighted stroke arc length), clamped to
+    OPTICAL_MAX (1.25/24) and box margins so symmetric-span arrows stay visually balanced while
+    open chevrons, play triangles, and tapered silhouettes land on their true optical centre.
+    """
     total_m = 0.0
     mx = 0.0
     my = 0.0
@@ -620,6 +655,7 @@ def compute_optical_offset_24(decoded_shapes):
     max_x = -1e9
     min_y = 1e9
     max_y = -1e9
+    hull_pts = []
 
     for kind, rel, outlines in decoded_shapes:
         if kind in ("F", "E"):
@@ -635,6 +671,7 @@ def compute_optical_offset_24(decoded_shapes):
                     sa += cr * 0.5
                     smx += (x0 + x1) * cr / 6.0
                     smy += (y0 + y1) * cr / 6.0
+                    hull_pts.append((x0, y0))
                     if x0 < min_x:
                         min_x = x0
                     if x0 > max_x:
@@ -669,6 +706,7 @@ def compute_optical_offset_24(decoded_shapes):
                 if n < 2:
                     continue
                 for x, y in pts:
+                    hull_pts.append((x, y))
                     if x - hw < min_x:
                         min_x = x - hw
                     if x + hw > max_x:
@@ -691,8 +729,25 @@ def compute_optical_offset_24(decoded_shapes):
         return (0.0, 0.0)
     cx = mx / total_m
     cy = my / total_m
-    raw_dx = 12.0 - cx
-    raw_dy = 12.0 - cy
+    hx, hy = cx, cy
+    hull = convex_hull_2d(hull_pts)
+    if len(hull) >= 3:
+        hsa = hmx = hmy = 0.0
+        nh = len(hull)
+        for idx in range(nh):
+            x0, y0 = hull[idx]
+            x1, y1 = hull[(idx + 1) % nh]
+            cr = x0 * y1 - x1 * y0
+            hsa += cr * 0.5
+            hmx += (x0 + x1) * cr / 6.0
+            hmy += (y0 + y1) * cr / 6.0
+        if abs(hsa) > 1e-6:
+            hx = hmx / hsa
+            hy = hmy / hsa
+    vx = HULL_WEIGHT * hx + (1.0 - HULL_WEIGHT) * cx
+    vy = HULL_WEIGHT * hy + (1.0 - HULL_WEIGHT) * cy
+    raw_dx = 12.0 - vx
+    raw_dy = 12.0 - vy
     left_room = max(0.0, min_x)
     right_room = max(0.0, 24.0 - max_x)
     top_room = max(0.0, min_y)
@@ -1096,21 +1151,21 @@ def emit_icon_id_body(names):
             lines.append(f"    {c0} => if name == {json.dumps(only_name)} {{ {only_idx} }} else {{ -1 }}")
             continue
         lines.append(f"    {c0} =>")
-        lines.append("      match n {")
+        lines.append("    match n {")
         for length in sorted(by_len):
             bucket = by_len[length]
             if len(bucket) == 1:
                 only_name, only_idx = bucket[0]
-                lines.append(f"        {length} => if name == {json.dumps(only_name)} {{ {only_idx} }} else {{ -1 }}")
+                lines.append(f"      {length} => if name == {json.dumps(only_name)} {{ {only_idx} }} else {{ -1 }}")
             else:
-                lines.append(f"        {length} =>")
-                lines.append("          match name {")
+                lines.append(f"      {length} =>")
+                lines.append("      match name {")
                 for bname, bidx in bucket:
-                    lines.append(f"            {json.dumps(bname)} => {bidx}")
-                lines.append("            _ => -1")
-                lines.append("          }")
-        lines.append("        _ => -1")
-        lines.append("      }")
+                    lines.append(f"        {json.dumps(bname)} => {bidx}")
+                lines.append("        _ => -1")
+                lines.append("      }")
+        lines.append("      _ => -1")
+        lines.append("    }")
     lines.append("    _ => -1")
     lines.append("  }")
     return "\n".join(lines)
@@ -1592,9 +1647,127 @@ fn pt_in_poly(x : Double, y : Double, pts : Array[Double]) -> Bool {{
   inside
 }}
 
-///| Compute the mathematical ink-centroid optical centering offset `(dx, dy)` in points for decoded `shapes` drawn in a
-///| `size x size` box (nesting-parity area centroid for filled shapes, width-weighted arc-length centroid for stroked
-///| shapes, clamped to 6.25% of `size` and the icon's own box margins so ink never clips).
+fn hull_cross(ox : Double, oy : Double, ax : Double, ay : Double, bx : Double, by : Double) -> Double {{
+  (ax - ox) * (by - oy) - (ay - oy) * (bx - ox)
+}}
+
+fn convex_hull_centroid(xs : Array[Double], ys : Array[Double]) -> Option[(Double, Double)] {{
+  let n = xs.length()
+  if n < 3 {{
+    return None
+  }}
+  // Shellsort indices lexicographically by (x, y)
+  let ord : Array[Int] = []
+  for i in 0..<n {{
+    ord.push(i)
+  }}
+  let mut gap = n / 2
+  while gap > 0 {{
+    let mut i = gap
+    while i < n {{
+      let tmp = ord[i]
+      let tx = xs[tmp]
+      let ty = ys[tmp]
+      let mut j = i
+      while j >= gap {{
+        let prev = ord[j - gap]
+        let px = xs[prev]
+        let py = ys[prev]
+        if px > tx || (px == tx && py > ty) {{
+          ord[j] = prev
+          j = j - gap
+        }} else {{
+          break
+        }}
+      }}
+      ord[j] = tmp
+      i = i + 1
+    }}
+    gap = gap / 2
+  }}
+  // Deduplicate exact points
+  let ux : Array[Double] = []
+  let uy : Array[Double] = []
+  for i in 0..<n {{
+    let k = ord[i]
+    let x = xs[k]
+    let y = ys[k]
+    let m = ux.length()
+    if m == 0 || (x - ux[m - 1]).abs() > 1.0e-9 || (y - uy[m - 1]).abs() > 1.0e-9 {{
+      ux.push(x)
+      uy.push(y)
+    }}
+  }}
+  let nu = ux.length()
+  if nu < 3 {{
+    return None
+  }}
+  let lo : Array[Int] = []
+  for i in 0..<nu {{
+    while lo.length() >= 2 {{
+      let m = lo.length()
+      let o = lo[m - 2]
+      let a = lo[m - 1]
+      if hull_cross(ux[o], uy[o], ux[a], uy[a], ux[i], uy[i]) <= 0.0 {{
+        let _ = lo.pop()
+      }} else {{
+        break
+      }}
+    }}
+    lo.push(i)
+  }}
+  let hi : Array[Int] = []
+  let mut ri = nu - 1
+  while ri >= 0 {{
+    while hi.length() >= 2 {{
+      let m = hi.length()
+      let o = hi[m - 2]
+      let a = hi[m - 1]
+      if hull_cross(ux[o], uy[o], ux[a], uy[a], ux[ri], uy[ri]) <= 0.0 {{
+        let _ = hi.pop()
+      }} else {{
+        break
+      }}
+    }}
+    hi.push(ri)
+    ri = ri - 1
+  }}
+  let hull : Array[Int] = []
+  for i in 0..<(lo.length() - 1) {{
+    hull.push(lo[i])
+  }}
+  for i in 0..<(hi.length() - 1) {{
+    hull.push(hi[i])
+  }}
+  let nh = hull.length()
+  if nh < 3 {{
+    return None
+  }}
+  let mut sa = 0.0
+  let mut smx = 0.0
+  let mut smy = 0.0
+  for i in 0..<nh {{
+    let j = (i + 1) % nh
+    let a = hull[i]
+    let b = hull[j]
+    let x0 = ux[a]
+    let y0 = uy[a]
+    let x1 = ux[b]
+    let y1 = uy[b]
+    let cr = x0 * y1 - x1 * y0
+    sa = sa + cr * 0.5
+    smx = smx + (x0 + x1) * cr / 6.0
+    smy = smy + (y0 + y1) * cr / 6.0
+  }}
+  if sa.abs() <= 1.0e-6 {{
+    return None
+  }}
+  Some((smx / sa, smy / sa))
+}}
+
+///| Compute the perceptual optical centering offset `(dx, dy)` in points for decoded `shapes` drawn in a `size x size`
+///| box: 80% convex-hull area centroid (visual silhouette envelope) blended with 20% ink-mass centroid (nesting-parity
+///| fill area / width-weighted stroke arc length), clamped to `1.25 / 24` of `size` and the icon's own box margins.
 pub fn compute_shapes_optical_offset(shapes : Array[paint::Shape], size : Double) -> (Double, Double) {{
   let mut total_m = 0.0
   let mut mx = 0.0
@@ -1603,6 +1776,8 @@ pub fn compute_shapes_optical_offset(shapes : Array[paint::Shape], size : Double
   let mut max_x = -1.0e9
   let mut min_y = 1.0e9
   let mut max_y = -1.0e9
+  let hull_xs : Array[Double] = []
+  let hull_ys : Array[Double] = []
   let base_stroke = 2.0 * (size / 24.0)
 
   for sh in shapes {{
@@ -1630,6 +1805,8 @@ pub fn compute_shapes_optical_offset(shapes : Array[paint::Shape], size : Double
           sa = sa + cr * 0.5
           smx = smx + (x0 + x1) * cr / 6.0
           smy = smy + (y0 + y1) * cr / 6.0
+          hull_xs.push(x0)
+          hull_ys.push(y0)
           if x0 < min_x {{ min_x = x0 }}
           if x0 > max_x {{ max_x = x0 }}
           if y0 < min_y {{ min_y = y0 }}
@@ -1675,6 +1852,8 @@ pub fn compute_shapes_optical_offset(shapes : Array[paint::Shape], size : Double
         for i in 0..<n {{
           let x = pts[i * 2]
           let y = pts[i * 2 + 1]
+          hull_xs.push(x)
+          hull_ys.push(y)
           if x - hw < min_x {{ min_x = x - hw }}
           if x + hw > max_x {{ max_x = x + hw }}
           if y - hw < min_y {{ min_y = y - hw }}
@@ -1702,9 +1881,17 @@ pub fn compute_shapes_optical_offset(shapes : Array[paint::Shape], size : Double
     return (0.0, 0.0)
   }}
   let half = size * 0.5
-  let raw_dx = half - mx / total_m
-  let raw_dy = half - my / total_m
-  let cap = size * (1.5 / 24.0)
+  let cx = mx / total_m
+  let cy = my / total_m
+  let (hx, hy) = match convex_hull_centroid(hull_xs, hull_ys) {{
+    Some(p) => p
+    None => (cx, cy)
+  }}
+  let vx = 0.80 * hx + 0.20 * cx
+  let vy = 0.80 * hy + 0.20 * cy
+  let raw_dx = half - vx
+  let raw_dy = half - vy
+  let cap = size * (1.25 / 24.0)
   let left_room = if min_x > 0.0 {{ min_x }} else {{ 0.0 }}
   let right_room = if size - max_x > 0.0 {{ size - max_x }} else {{ 0.0 }}
   let top_room = if min_y > 0.0 {{ min_y }} else {{ 0.0 }}
@@ -1808,21 +1995,60 @@ def generate_central_blobs(rows, outlined_dir: Path, filled_dir: Path, lucide_di
     return blobs, hits
 
 
+def recompute_optical_in_place(out_dir: Path, names):
+    """Recompute `{style}_optical()` tables and `pack.pion` directly from committed `data_*.pion` blobs."""
+    core_sz = emit_pack_core(out_dir / "pack.pion", names)
+    for prefix, is_default in [("lucide", True), ("tabler", False), ("phosphor", False), ("remix", False)]:
+        path = out_dir / f"data_{prefix}.pion"
+        txt = path.read_text()
+
+        def extract(fn):
+            m = re.search(rf"fn {fn}\(\) -> String \{{(.*?)\n\}}", txt, re.S)
+            if not m:
+                raise SystemExit(f"{path}: missing fn {fn}()")
+            return "".join(re.findall(r'"([^"]*)"', m.group(1)))
+
+        flat = extract(f"{prefix}_blob")
+        idx = extract(f"{prefix}_index")
+        blobs = []
+        for i in range(len(names)):
+            s0 = (dec_digit(idx[i * 3]) * BASE + dec_digit(idx[i * 3 + 1])) * BASE + dec_digit(idx[i * 3 + 2])
+            s1 = (dec_digit(idx[(i + 1) * 3]) * BASE + dec_digit(idx[(i + 1) * 3 + 1])) * BASE + dec_digit(idx[(i + 1) * 3 + 2])
+            blobs.append(flat[s0:s1])
+        flat2, idx2, opt2 = pack_library(blobs)
+        assert flat2 == flat and idx2 == idx, f"{prefix}: blob/index mismatch during recompute"
+        m_header = re.match(r"((?://[^\n]*\n)+)", txt)
+        header = m_header.group(1).rstrip("\n") if m_header else ""
+        pack_id = prefix
+        ratio = 1.0
+        sz = emit_data_file(path, prefix, pack_id, ratio, header, flat2, idx2, opt2, is_default_slot=is_default)
+        print(f"  recomputed {path.name}: opt={len(opt2):,} B, file={sz:,} B")
+    print(f"gen_desktop_icons --recompute-optical: pack.pion={core_sz:,} B ({len(names)*4} glyphs)")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out", required=True, type=Path, help="Output src directory (packages/desktop_icon_pack/src)")
     p.add_argument("--map", required=True, type=Path, help="Semantic icon map file (scripts/desktop_icon_map.txt)")
-    p.add_argument("--lucide", required=True, type=Path, help="lucide-static/package/icons directory")
+    p.add_argument("--lucide", type=Path, help="lucide-static/package/icons directory")
     p.add_argument("--tabler", type=Path, help="@tabler/icons/package/icons directory")
     p.add_argument("--phosphor", type=Path, help="@phosphor-icons/core/package/assets directory")
     p.add_argument("--remix", type=Path, help="remixicon/package/icons directory")
     p.add_argument("--central-outlined", type=Path, help="Central Icons outlined package directory (build-time only)")
     p.add_argument("--central-filled", type=Path, help="Central Icons filled package directory (build-time only)")
+    p.add_argument("--recompute-optical", action="store_true", help="Recompute pack.pion and all 4 optical tables from existing blobs")
     args = p.parse_args()
 
     rows = read_map(args.map)
     names = [r[0] for r in rows]
     args.out.mkdir(parents=True, exist_ok=True)
+
+    if args.recompute_optical:
+        recompute_optical_in_place(args.out, names)
+        return
+
+    if not args.lucide:
+        raise SystemExit("requires --lucide (or --recompute-optical)")
 
     if args.central_outlined and args.central_filled:
         blobs, hits = generate_central_blobs(rows, args.central_outlined, args.central_filled, args.lucide)
