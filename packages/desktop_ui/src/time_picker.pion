@@ -1,0 +1,539 @@
+///| The desktop's time picker (`TimePicker`): a field-like trigger whose words are the time, typed into as a field
+///| ("9:30", "930", "9:30 pm", "21:30": read as it is given up with `Enter` or as the keys leave it, put back where it
+///| reads as no time), `↑` / `↓` in it stepping the minutes by `step` (the hour with `Shift`), the clock at its end
+///| opening the time's wheels in a dropdown card beside it (`m_dropdown.pion`, made with the trigger: opening and closing
+///| it lays nothing out). In 24 hours (`hour12` false) "09:30"; in 12, "9:30 AM", its wheels with the half of the day.
+///|
+///| A wheel (`time_picker_wheel`) is one column of a picker, five rows in sight on a cylinder (`wheel_rows`): each row
+///| projected by its distance from the middle (`time_picker_pose`: a turn about the x axis, a step back, a fade; the
+///| hardware's own perspective, `ui::perspective_3d`, nothing laid out as it turns), the one on the middle chosen and
+///| handed on as it comes there. It is the system's column scroll (`view::Scroll`): a wheel or a trackpad turns it, let
+///| go it comes to rest on the nearest row (`Scroll::settle_to`); a press on a row, `↑` / `↓` with the focus on it turn
+///| it there on a spring. Past the cylinder's edge the rows stay glued to it, unseen, so none jumps into sight. With
+///| motion reduced the rows stand flat, fading with their distance. A quiet band lies behind the middle rows.
+
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A time of day: its hour (`0 … 23`) and minute (`0 … 59`).
+#derive(Eq)
+pub struct TimeOfDay {
+  pub hour : Int
+  pub minute : Int
+}
+
+///| The time `hour`:`minute`, each held to its range.
+pub fn TimeOfDay::new(hour : Int, minute : Int) -> TimeOfDay {
+  let h = ((hour % 24) + 24) % 24
+  let m = if minute < 0 { 0 } else if minute > 59 { 59 } else { minute }
+  TimeOfDay::{ hour: h, minute: m }
+}
+
+///| `t` moved on by `minutes` (back where less than none), round the day.
+pub fn TimeOfDay::add_minutes(self : TimeOfDay, minutes : Int) -> TimeOfDay {
+  let all = (((self.hour * 60 + self.minute + minutes) % 1440) + 1440) % 1440
+  TimeOfDay::{ hour: all / 60, minute: all % 60 }
+}
+
+///| Two figures.
+fn time_picker_two(n : Int) -> String {
+  if n < 10 { "0\{n}" } else { "\{n}" }
+}
+
+///| An hour as a 12-hour clock says it (`12` for noon and midnight).
+fn time_picker_h12(h : Int) -> Int {
+  let k = h % 12
+  if k == 0 { 12 } else { k }
+}
+
+///| `t` as the trigger says it: `"09:30"` in 24 hours, `"9:30 AM"` in 12.
+pub fn time_format(t : TimeOfDay, hour12~ : Bool = false) -> String {
+  if hour12 {
+    "\{time_picker_h12(t.hour)}:\{time_picker_two(t.minute)} \{if t.hour < 12 { "AM" } else { "PM" }}"
+  } else {
+    "\{time_picker_two(t.hour)}:\{time_picker_two(t.minute)}"
+  }
+}
+
+///| The time words typed say, none where they say none: figures (`"9"`, `"930"`, `"0930"`), or an hour and minutes
+///| apart (`"9:30"`, `"9.30"`, `"9 30"`), then `am` / `pm` (`a` / `p`, any case) where the half of the day is said (a
+///| 12-hour clock's hour then). Spaces round it are let be.
+pub fn time_parse(s : String) -> Option[TimeOfDay] {
+  let groups : Array[Array[Int]] = [[]]
+  let mut half = 0
+  let mut m_said = false
+  for i in 0..<s.length() {
+    let c = s.code_unit_at(i)
+    if c >= 48 && c <= 57 {
+      if half != 0 {
+        return None
+      }
+      groups[groups.length() - 1].push(c - 48)
+    } else if c == 32 {
+      if groups[groups.length() - 1].length() > 0 {
+        groups.push([])
+      }
+    } else if c == 58 || c == 46 {
+      if half != 0 {
+        return None
+      }
+      if groups[groups.length() - 1].length() > 0 {
+        groups.push([])
+      }
+    } else if c == 97 || c == 65 || c == 112 || c == 80 {
+      // (the half of the day said once: `a` or `p`, then `m` at most once)
+      if half != 0 {
+        return None
+      }
+      half = if c == 97 || c == 65 { 1 } else { 2 }
+    } else if c == 109 || c == 77 {
+      if half == 0 || m_said {
+        return None
+      }
+      m_said = true
+    } else {
+      return None
+    }
+  }
+  let num = fn(ds : Array[Int]) -> Int {
+    let mut n = 0
+    for d in ds {
+      n = n * 10 + d
+    }
+    n
+  }
+  let full : Array[Array[Int]] = []
+  for g in groups {
+    if g.length() > 0 {
+      full.push(g)
+    }
+  }
+  let (h, m) = if full.length() == 0 {
+    return None
+  } else if full.length() == 1 {
+    let g = full[0]
+    match g.length() {
+      1 | 2 => (num(g), 0)
+      3 => (g[0], g[1] * 10 + g[2])
+      4 => (g[0] * 10 + g[1], g[2] * 10 + g[3])
+      _ => return None
+    }
+  } else if full.length() == 2 && full[0].length() <= 2 && full[1].length() <= 2 {
+    (num(full[0]), num(full[1]))
+  } else {
+    return None
+  }
+  if m > 59 {
+    return None
+  }
+  match half {
+    0 => if h > 23 { None } else { Some(TimeOfDay::new(h, m)) }
+    _ => {
+      if h < 1 || h > 12 {
+        return None
+      }
+      let base = if h == 12 { 0 } else { h }
+      Some(TimeOfDay::new(if half == 2 { base + 12 } else { base }, m))
+    }
+  }
+}
+
+///| How a wheel's row is posed `d` rows from the middle, rows `pitch` tall: drawn off its place to stand on the
+///| cylinder, turned about the x axis (back, away from the middle), stepped back, faded; flat and whole on the middle,
+///| culled (flat, unseen) past `wheel_cull_rows`. With motion reduced, flat where it is laid, faded by its distance.
+#derive(Eq)
+pub struct TimeWheelPose {
+  pub dy : Double
+  pub rotate_x : Double
+  pub translate_z : Double
+  pub alpha : Double
+  pub flat : Bool
+}
+
+///| How opaque a row stands `ad` rows from the middle.
+fn time_picker_alpha(ad : Double) -> Double {
+  if ad <= 0.0 {
+    1.0
+  } else if ad < 1.0 {
+    1.0 + (desktop_tokens::wheel_alpha_1 - 1.0) * ad
+  } else if ad < 2.0 {
+    desktop_tokens::wheel_alpha_1 + (desktop_tokens::wheel_alpha_2 - desktop_tokens::wheel_alpha_1) * (ad - 1.0)
+  } else if ad < desktop_tokens::wheel_fade_rows {
+    desktop_tokens::wheel_alpha_2 * (1.0 - (ad - 2.0) / (desktop_tokens::wheel_fade_rows - 2.0))
+  } else {
+    0.0
+  }
+}
+
+///| The pose of a row `d` rows from the middle, rows `pitch` tall. Past the cylinder's edge (`wheel_max_rad`) a row
+///| stays at the edge, glued to the rows before it (never spread again where it is not seen), unseen past
+///| `wheel_cull_rows`, where it is drawn flat (no layer of its own).
+pub fn time_picker_pose(d : Double, pitch : Double, reduced_motion~ : Bool = false) -> TimeWheelPose {
+  let ad = d.abs()
+  if ad < desktop_tokens::wheel_center_eps || pitch <= 0.0 {
+    return TimeWheelPose::{ dy: 0.0, rotate_x: 0.0, translate_z: 0.0, alpha: if pitch <= 0.0 { 0.0 } else { 1.0 }, flat: true }
+  }
+  if reduced_motion {
+    let a = if ad >= desktop_tokens::wheel_cull_rows {
+      0.0
+    } else if ad < 1.0 {
+      1.0 + (desktop_tokens::wheel_reduced_alpha - 1.0) * ad
+    } else {
+      desktop_tokens::wheel_reduced_alpha * time_picker_alpha(ad) / desktop_tokens::wheel_alpha_1
+    }
+    // (flat where it is laid: drawn in place, no layer of its own, faded by its row's own opacity)
+    return TimeWheelPose::{ dy: 0.0, rotate_x: 0.0, translate_z: 0.0, alpha: a, flat: true }
+  }
+  let raw = d * desktop_tokens::wheel_rad_per_row
+  let theta = if raw > desktop_tokens::wheel_max_rad { desktop_tokens::wheel_max_rad } else if raw < -desktop_tokens::wheel_max_rad { -desktop_tokens::wheel_max_rad } else { raw }
+  let r = pitch / desktop_tokens::wheel_rad_per_row
+  let dy = r * theta.sin() - d * pitch
+  if ad >= desktop_tokens::wheel_cull_rows {
+    return TimeWheelPose::{ dy, rotate_x: 0.0, translate_z: 0.0, alpha: 0.0, flat: true }
+  }
+  TimeWheelPose::{ dy, rotate_x: -theta, translate_z: r * (theta.cos() - 1.0), alpha: time_picker_alpha(ad), flat: false }
+}
+
+///| `p` drawn flat where it stands, as a wheel at rest out of sight is (its card closed): no layer of its own held.
+pub fn time_picker_rested(p : TimeWheelPose) -> TimeWheelPose {
+  TimeWheelPose::{ ..p, rotate_x: 0.0, translate_z: 0.0, flat: true }
+}
+
+///| The hardware perspective a pose is drawn by (none where it is flat).
+fn time_picker_perspective(p : TimeWheelPose) -> ui::Perspective3D {
+  if p.flat {
+    ui::Perspective3D::of()
+  } else {
+    ui::Perspective3D::of(rotate_x=p.rotate_x, perspective=desktop_tokens::wheel_perspective, translate_z=p.translate_z, alpha=p.alpha)
+  }
+}
+
+///| The row of `count` rows `row` tall nearest to scrolled-by `at` (`-1` of none).
+pub fn time_wheel_row_at(at : Double, row : Double, count : Int) -> Int {
+  if count <= 0 {
+    return -1
+  }
+  if row <= 0.0 {
+    return 0
+  }
+  let i = (at / row + 0.5).floor().to_int()
+  if i < 0 { 0 } else if i > count - 1 { count - 1 } else { i }
+}
+
+///| A wheel's view: as tall as its rows in sight.
+fn time_picker_view_h() -> Double {
+  desktop_tokens::wheel_row * desktop_tokens::wheel_rows
+}
+
+///| A wheel of `count` items (`item` writes each) called `label`, on `value` (followed), each row come onto its middle
+///| told to `on_change`; `wide` its width. While `rest` says so (its card closed and gone) every row is drawn flat, holding
+///| no layer of its own.
+fn time_picker_wheel(
+  parent : view::View,
+  label : String,
+  count : Int,
+  item : (Int) -> String,
+  value : () -> Int,
+  on_change : (Int) -> Unit,
+  wide : Double,
+  rest : () -> Bool,
+) -> view::View {
+  parent.box(fn(w : view::View) -> Unit {
+    let row = desktop_tokens::wheel_row
+    let clamp = fn(i : Int) -> Int { if i < 0 { 0 } else if i > count - 1 { count - 1 } else { i } }
+    let sc = view::Scroll::new().settle_to(fn(predicted : Double, _v : Double) -> Double { time_wheel_row_at(predicted, row, count).to_double() * row })
+    sc.put(clamp(signals::untracked(value)).to_double() * row)
+    // (the row on the middle as it is drawn: told as it changes, once a row)
+    let shown = w.memo(fn() { time_wheel_row_at(sc.drawn_now(), row, count) })
+    let go = fn(i : Int) { sc.spring_to(clamp(i).to_double() * row) }
+    // (a target with the keyboard's focus ring (`pressable`), read out as the adjustable it is)
+    let _ = pressable(w, label=fn() { label }, on_press=fn() { () }, feel=PressFeel::None, role=view::Role::Slider)
+    let _ = w
+    .shrink(view::Live::Is(0.0))
+    .width(view::Live::Is(Some(wide)))
+    .height(view::Live::Is(Some(time_picker_view_h())))
+    .says(view::Live::By(fn() {
+      let i = shown()
+      Some(view::said(view::Role::Slider, label~, value=item(i), range=(0.0, i.to_double(), (count - 1).to_double()), actions=[view::Action::Increment, view::Action::Decrement]))
+    }))
+    .on_step(fn(by : Int) { go(signals::untracked(shown) + by) })
+    .on_focused_key(fn(k : view::Key) -> Bool {
+      if k.mods != 0 {
+        false
+      } else if k.code == ui::key_code_down {
+        go(signals::untracked(shown) + 1)
+        true
+      } else if k.code == ui::key_code_up {
+        go(signals::untracked(shown) - 1)
+        true
+      } else {
+        false
+      }
+    })
+    w.reacts(shown, fn(i : Int) -> Unit {
+      if i != signals::untracked(value) {
+        desktop_tokens::haptic_select()
+        on_change(i)
+      }
+    }, at_start=false)
+    // (said from outside, in no hand and at rest: there at once)
+    w.reacts(value, fn(v : Int) -> Unit {
+      let want = clamp(v).to_double() * row
+      if !signals::untracked(fn() { sc.in_hand() }) && sc.glides_till() is None && (signals::untracked(fn() { sc.drawn_now() }) - want).abs() > 0.5 {
+        sc.put(want)
+      }
+    }, at_start=false)
+    // (one pose a row, each set as the wheel turns: a clock's wheel holds at most sixty, and what is not seen is
+    // glued to the cylinder's edge, so no row ever jumps or spreads where it comes into sight)
+    let start = clamp(signals::untracked(value)).to_double()
+    let rm0 = signals::untracked(ui::reduced_motion)
+    let rest0 = signals::untracked(rest)
+    let posed = fn(d : Double, rm : Bool, still : Bool) -> TimeWheelPose {
+      let p = time_picker_pose(d, row, reduced_motion=rm)
+      if still { time_picker_rested(p) } else { p }
+    }
+    let poses : Array[signals::Signal[TimeWheelPose]] = []
+    for i in 0..<count {
+      poses.push(signals::signal_by(posed(i.to_double() - start, rm0, rest0), same=fn(a, b) { a == b }))
+    }
+    w.reacts(fn() { (sc.drawn_now() / row, ui::reduced_motion(), rest()) }, fn(st : (Double, Bool, Bool)) -> Unit {
+      let (pos, rm, still) = st
+      signals::batch(fn() {
+        for i in 0..<count {
+          poses[i].set(posed(i.to_double() - pos, rm, still))
+        }
+      })
+    }, at_start=false)
+    let _ = w.scrolls(sc, fn(col : view::View) -> Unit {
+      // (half the view's room over the first row and under the last: either comes onto the middle)
+      let pad = (time_picker_view_h() - row) / 2.0
+      let _ = col.padding(view::Live::Is((0.0, pad, 0.0, pad)))
+      for i in 0..<count {
+        let _ = col.box(fn(r : view::View) -> Unit {
+          let _ = r
+          .height(view::Live::Is(Some(row)))
+          .center()
+          .drawn_off(view::Live::By(fn() { (0.0, poses[i].get().dy) }))
+          // (a flat row draws no layer of its own: its fade said here, none past the cylinder's edge)
+          .alpha(view::Live::By(fn() { let p = poses[i].get(); if p.flat { p.alpha } else { 1.0 } }))
+          // (a row pressed turns the wheel to it; one not seen takes no press)
+          .points(view::Live::By(fn() { poses[i].get().alpha > 0.0 }))
+          .says(view::Live::Is(Some(view::said(view::Role::Option, label=item(i)))))
+          .on_press(fn() {
+            let _ = w.ask_focus()
+            go(i)
+          })
+          ui::perspective_3d(r, fn() { time_picker_perspective(poses[i].get()) })
+          let _ = Label(r, text=fn() { item(i) }, style=desktop_tokens::TextStyle::Callout, tabular=true, centered=true).words_trim(view::Live::Is(true))
+        })
+      }
+    })
+  })
+}
+
+///| The time's wheels in `card`: hours (`0 … 23`, or `1 … 12` with the half of the day), minutes by `step`, on `value`
+///| (followed, `now` where none), each turn handed on.
+fn time_picker_wheels(
+  card : view::View,
+  value : () -> TimeOfDay,
+  on_change : (TimeOfDay) -> Unit,
+  hour12 : Bool,
+  step : Int,
+  first : signals::Ref[Option[view::View]],
+  rest : () -> Bool,
+) -> Unit {
+  let step = if step < 1 { 1 } else if step > 30 { 30 } else { step }
+  let minutes = (60 + step - 1) / step
+  let wide = desktop_tokens::time_seg_w + 2.0 * desktop_tokens::wheel_side
+  let _ = card.box(fn(wheels : view::View) -> Unit {
+    let _ = wheels.row(view::Live::Is(true)).padding(view::Live::Is((desktop_tokens::wheel_side, 0.0, desktop_tokens::wheel_side, 0.0)))
+    // (the band behind the middle rows, one for all the wheels)
+    let _ = Surface(wheels, kind=SurfaceKind::Pill, radius=SurfaceRadius::R(desktop_tokens::wheel_band_r), children=fn(b : view::View) -> Unit {
+      let top = (time_picker_view_h() - desktop_tokens::wheel_row) / 2.0
+      let _ = b
+      .over(view::Live::Is(true), edges=(Some(desktop_tokens::wheel_side), Some(top), Some(desktop_tokens::wheel_side), None))
+      .height(view::Live::Is(Some(desktop_tokens::wheel_row)))
+      .points(view::Live::Is(false))
+    })
+    let hours = if hour12 {
+      time_picker_wheel(wheels, "Hour", 12, fn(i) { "\{i + 1}" }, fn() { time_picker_h12(value().hour) - 1 }, fn(i) {
+        let t = signals::untracked(value)
+        let pm = t.hour >= 12
+        let h = if i + 1 == 12 { 0 } else { i + 1 }
+        on_change(TimeOfDay::new(if pm { h + 12 } else { h }, t.minute))
+      }, wide, rest)
+    } else {
+      time_picker_wheel(wheels, "Hour", 24, fn(i) { time_picker_two(i) }, fn() { value().hour }, fn(i) {
+        on_change(TimeOfDay::new(i, signals::untracked(value).minute))
+      }, wide, rest)
+    }
+    first.v = Some(hours)
+    let _ = time_picker_wheel(wheels, "Minute", minutes, fn(i) { time_picker_two(i * step) }, fn() { value().minute / step }, fn(i) {
+      on_change(TimeOfDay::new(signals::untracked(value).hour, i * step))
+    }, wide, rest)
+    if hour12 {
+      let _ = time_picker_wheel(wheels, "AM/PM", 2, fn(i) { if i == 0 { "AM" } else { "PM" } }, fn() { if value().hour >= 12 { 1 } else { 0 } }, fn(i) {
+        let t = signals::untracked(value)
+        let h = t.hour % 12
+        on_change(TimeOfDay::new(if i == 1 { h + 12 } else { h }, t.minute))
+      }, wide, rest)
+    }
+  })
+}
+
+///| A time picker called `label`: `value` the time picked (followed), `on_change` told the time typed or turned to;
+///| `hour12` a 12-hour clock; `step` the minutes a step (`↑` / `↓`, a wheel's row); `wheels` the clock opening the wheels'
+///| card (none: typed alone); `placeholder` shown where no time is; `disabled` (followed). `open`, where given, says
+///| whether its card is open; `field`, where given, holds the words typed.
+#render_thread
+pub fn TimePicker(
+  parent : view::View,
+  label~ : String,
+  value~ : () -> Option[TimeOfDay],
+  on_change~ : (TimeOfDay) -> Unit,
+  hour12~ : Bool = false,
+  step~ : Int = 1,
+  wheels~ : Bool = true,
+  placeholder? : String,
+  disabled~ : () -> Bool = fn() { false },
+  open? : signals::Signal[Bool],
+  field? : ui::Field,
+) -> view::View {
+  let open = open.unwrap_or(signals::signal(false))
+  let field = field.unwrap_or(ui::Field::new())
+  let hint = placeholder.unwrap_or(if hour12 { "--:-- --" } else { "--:--" })
+  let said = fn(v : Option[TimeOfDay]) -> String {
+    match v {
+      Some(t) => time_format(t, hour12~)
+      None => ""
+    }
+  }
+  let step = if step < 1 { 1 } else { step }
+  parent.box(fn(root : view::View) -> Unit {
+    let _ = root.min_width(view::Live::Is(Some(desktop_tokens::picker_min_w)))
+    // (the words put back to the time picked as it changes, and as what was typed reads as no time)
+    let put_back = fn() {
+      let want = said(signals::untracked(value))
+      if signals::untracked(fn() { field.text() }) != want {
+        field.set(want)
+      }
+    }
+    put_back()
+    root.reacts(value, fn(_v : Option[TimeOfDay]) -> Unit { put_back() }, at_start=false)
+    let commit = fn() {
+      match time_parse(signals::untracked(fn() { field.text() })) {
+        Some(t) => if signals::untracked(value) != Some(t) { on_change(t) } else { put_back() }
+        None => put_back()
+      }
+    }
+    let nudge = fn(by : Int) {
+      let t = match signals::untracked(value) {
+        Some(t) => t
+        None => TimeOfDay::new(0, 0)
+      }
+      on_change(t.add_minutes(by))
+    }
+    let _ = root.box(fn(f : view::View) -> Unit {
+      let _ = f
+      .row(view::Live::Is(true))
+      .height(view::Live::Is(Some(desktop_tokens::picker_h)))
+      .padding(view::Live::By(fn() { let th = desktop_tokens::theme(f); (th.gap(desktop_tokens::picker_pad_x), 0.0, th.gap(desktop_tokens::sp_4), 0.0) }))
+      .gap(view::Live::Is(desktop_tokens::picker_gap))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+      picker_face(f, by=f)
+      let words = ui::field(
+        f,
+        field,
+        placeholder=hint,
+        size_by=fn() { desktop_tokens::style_size_of(f, desktop_tokens::TextStyle::Body) },
+        line_by=fn() { desktop_tokens::style_line_of(f, desktop_tokens::TextStyle::Body) },
+        colors_by=fn() {
+          let th = desktop_tokens::theme(f)
+          (ink_of(th, Ink::Primary), ink_of(th, Ink::Tertiary), ink_of(th, Ink::Accent))
+        },
+        submitted=fn(_s) { commit() },
+        label~,
+      )
+      let able = fn() { !disabled() }
+      let _ = gives_way(words)
+      .presses(view::Live::By(able))
+      .focusable(view::Live::By(able), keys=0)
+      .cursor(view::Live::By(fn() { if disabled() { None } else { Some(view::Cursor::IBeam) } }))
+      .on_focused_key_first(fn(k : view::Key) -> Bool {
+        let shift = k.mods == ui::mod_shift_key
+        if k.code == ui::key_code_up && (k.mods == 0 || shift) {
+          nudge(if shift { 60 } else { step })
+          true
+        } else if k.code == ui::key_code_down && (k.mods == 0 || shift) {
+          nudge(if shift { -60 } else { -step })
+          true
+        } else {
+          false
+        }
+      })
+      // (given up as the keys leave it: read, or put back)
+      words.reacts(fn() { field.focused() }, fn(on : Bool) -> Unit { if !on { commit() } }, at_start=false)
+      if wheels {
+        let hour_wheel : signals::Ref[Option[view::View]] = ui::ref_new(None)
+        // (whether the wheels are at rest out of sight: from the end of the card's way out till it opens again)
+        let rest = signals::signal(true)
+        let clock = Pressable(f, label=fn() { "Choose \{label}" }, on_press=fn() {
+          if open.untracked() {
+            open.set(false)
+          } else if !signals::untracked(disabled) {
+            view::transition(fn() { open.set(true) })
+          }
+        }, feel=PressFeel::None, disabled~, children=fn(b : view::View) -> Unit {
+          let _ = b.fixed(desktop_tokens::ctl_xs, desktop_tokens::ctl_xs).center()
+          pressable_wash(b, by=b, feel=PressFeel::RowWash, radius=SurfaceRadius::R(desktop_tokens::r_s))
+          let _ = Glyph(b, name="clock", size=desktop_tokens::picker_glyph, ink=Ink::Secondary, optical=true)
+        })
+        let _ = clock.says_over(fn(s : view::Said) -> view::Said {
+          view::Said::{ ..s, haspopup: Some(view::SaidPopup::Dialog), expanded: Some(open.get()) }
+        })
+        let d = dropdown(
+          f,
+          open=fn() { open.get() },
+          dismiss=fn() { open.set(false) },
+          label~,
+          role=view::Role::Dialog,
+          anchor_wide=false,
+          min_w=0.0,
+          pad=desktop_tokens::dropdown_pad,
+          on_key=fn(k : view::Key) -> Bool {
+            if k.code == ui::key_code_enter && k.mods == 0 {
+              open.set(false)
+              true
+            } else {
+              false
+            }
+          },
+          focus=fn() { hour_wheel.v.unwrap_or(f) },
+          focus_back=fn() { clock },
+          body=fn(card : view::View) -> Unit {
+            time_picker_wheels(card, fn() { value().unwrap_or(TimeOfDay::new(0, 0)) }, on_change, hour12, step, hour_wheel, fn() { rest.get() })
+          },
+        )
+        let resting : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+        let _ = f.owns(fn() { if resting.v is Some(stop) { stop() } })
+        f.reacts(fn() { open.get() }, fn(on : Bool) -> Unit {
+          if resting.v is Some(stop) {
+            resting.v = None
+            stop()
+          }
+          if on {
+            rest.set(false)
+          } else {
+            resting.v = Some(f.at_moment(d.way.end(), fn() {
+              resting.v = None
+              rest.set(true)
+            }))
+          }
+        }, at_start=false)
+      }
+    })
+  })
+}

@@ -1,0 +1,212 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Cities in two groups.
+fn combobox_test_options() -> Array[SelectOption] {
+  [
+    SelectOption::new("ams", "Amsterdam", group="Europe"),
+    SelectOption::new("ber", "Berlin", group="Europe"),
+    SelectOption::new("lis", "Lisbon", group="Europe"),
+    SelectOption::new("osa", "Osaka", group="Asia"),
+    SelectOption::new("sel", "Seoul", group="Asia"),
+  ]
+}
+
+///| A window holding a combobox of `options` (what is chosen in `value`, its card open as `open` says, the words typed in
+///| `query`).
+fn combobox_test_window(
+  preset : signals::Signal[desktop_tokens::SuitePreset],
+  options : Array[SelectOption],
+  value : signals::Signal[Array[String]],
+  open : signals::Signal[Bool],
+  query : ui::Field,
+  multiple~ : Bool = false,
+) -> ui::Tester {
+  test_support_tester(preset, fn(p) {
+    let _ = p.box(fn(row : view::View) -> Unit {
+      let _ = row.width(view::Live::Is(Some(240.0)))
+      let _ = Combobox(row, label="City", options=fn() { options }, value=fn() { value.get() }, on_change=fn(v) { value.set(v) }, multiple~, open~, query~)
+    })
+  })
+}
+
+///| `during` sets a motion going with the keys in the search field: none of its frames lays anything out; then, the
+///| caret's blinks over (`ui::caret_blinks_for_ms`, as a system's field blinks a while), nothing is drawn.
+fn combobox_test_composited(t : ui::Tester, during : () -> Unit, label~ : String) -> Unit {
+  let laid = test_support_laid(t, during)
+  if laid.length() == 0 || test_support_most(laid) != 0 {
+    abort("\{label}: laid out on a frame of its motion: \{test_support_say(laid)}")
+  }
+  combobox_test_rest(t, label~)
+}
+
+///| Past the caret's blinks, nothing is drawn.
+fn combobox_test_rest(t : ui::Tester, label~ : String) -> Unit {
+  t.run_for(ui::caret_blinks_for_ms + 1000.0)
+  let idle = test_support_idle(t)
+  if idle != 0 {
+    abort("\{label}: \{idle} frame(s) drawn at rest")
+  }
+}
+
+test "combobox: the filter keeps what holds the words typed, any case, in order; the trigger says one or the first and how many more" {
+  let os = combobox_test_options()
+  assert_eq(combobox_filter(os, ""), [0, 1, 2, 3, 4])
+  assert_eq(combobox_filter(os, "  LIS "), [2])
+  assert_eq(combobox_filter(os, "on"), [2])
+  assert_eq(combobox_filter(os, "asia"), [3, 4])
+  assert_eq(combobox_filter(os, "zz"), [])
+  assert_eq(combobox_said(os, []), None)
+  assert_eq(combobox_said(os, ["osa"]), Some("Osaka"))
+  assert_eq(combobox_said(os, ["osa", "ams", "sel"]), Some("Osaka +2"))
+  assert_eq(combobox_toggle(["a", "b"], "a"), ["b"])
+  assert_eq(combobox_toggle(["b"], "a"), ["b", "a"])
+}
+
+test "combobox: the keys go to its search as it opens; typing filters the list, Enter chooses the first that stays" {
+  let value : signals::Signal[Array[String]] = signals::signal([])
+  let open = signals::signal(false)
+  let query = ui::Field::new()
+  let t = combobox_test_window(test_support_preset(), combobox_test_options(), value, open, query)
+  t.click(view::Role::Button, label="City")
+  let _ = t.frames(30, ms=16.0)
+  assert_true(open.get())
+  assert_true(query.focused())
+  t.type_text("se")
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(t.all(view::Role::Option).length(), 1)
+  let _ = t.get(view::Role::Option, label="Seoul")
+  t.key(ui::key_code_enter)
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(value.get(), ["sel"])
+  assert_true(!open.get())
+  // (opened again, the words typed are gone and every option is back)
+  t.click(view::Role::Button, label="City")
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(query.text(), "")
+  assert_eq(t.all(view::Role::Option).length(), 5)
+  t.key(ui::key_escape)
+  let _ = t.frames(30, ms=16.0)
+  assert_true(!open.get())
+  combobox_test_rest(t, label="closed")
+}
+
+test "combobox: nothing matching says so; the card follows the list on the compositor, its frames laying nothing out" {
+  let value : signals::Signal[Array[String]] = signals::signal([])
+  let open = signals::signal(false)
+  let query = ui::Field::new()
+  let t = combobox_test_window(test_support_preset(), combobox_test_options(), value, open, query)
+  combobox_test_composited(t, fn() { view::transition(fn() { open.set(true) }) }, label="open")
+  // (the words set lay out the rows they leave once, on the frame they change; the card's way to its new height after
+  // that is drawn only)
+  let laid = test_support_laid(t, fn() { query.set("zz") }, frames=60)
+  assert_true(laid.length() > 1)
+  for i in 1..<laid.length() {
+    assert_eq(laid[i], 0)
+  }
+  combobox_test_rest(t, label="filtered out")
+  let _ = test_support_words(t, "No results")
+  assert_eq(t.all(view::Role::Option).length(), 0)
+  let laid2 = test_support_laid(t, fn() { query.set("") }, frames=60)
+  for i in 1..<laid2.length() {
+    assert_eq(laid2[i], 0)
+  }
+  assert_eq(t.all(view::Role::Option).length(), 5)
+  test_support_composited(t, fn() { open.set(false) }, label="close")
+  combobox_test_composited(t, fn() { view::transition(fn() { open.set(true) }) }, label="reopen")
+}
+
+test "combobox: several chosen turn in and out with the card kept open, a tick before each" {
+  let value : signals::Signal[Array[String]] = signals::signal(["ams"])
+  let open = signals::signal(false)
+  let query = ui::Field::new()
+  let t = combobox_test_window(test_support_preset(), combobox_test_options(), value, open, query, multiple=true)
+  t.click(view::Role::Button, label="City")
+  let _ = t.frames(30, ms=16.0)
+  t.click(view::Role::Option, label="Osaka")
+  let _ = t.frames(30, ms=16.0)
+  assert_true(open.get())
+  assert_eq(value.get(), ["ams", "osa"])
+  let _ = t.get(view::Role::Option, label="Osaka", selected=true)
+  t.key(ui::key_code_down)
+  t.key(ui::key_code_enter)
+  let _ = t.frames(30, ms=16.0)
+  assert_true(open.get())
+  t.click(view::Role::Option, label="Amsterdam")
+  let _ = t.frames(30, ms=16.0)
+  assert_true(!value.get().contains("ams"))
+  t.key(ui::key_escape)
+  let _ = t.frames(30, ms=16.0)
+  assert_true(!open.get())
+  let _ = test_support_words(t, "Osaka +1")
+}
+
+test "combobox: thousands of options filter to a windowed list: only the rows in sight are made" {
+  let many : Array[SelectOption] = []
+  for i in 0..<5000 {
+    many.push(SelectOption::new("id\{i}", "Item \{i}"))
+  }
+  let value : signals::Signal[Array[String]] = signals::signal([])
+  let open = signals::signal(false)
+  let query = ui::Field::new()
+  let t = combobox_test_window(test_support_preset(), many, value, open, query)
+  t.click(view::Role::Button, label="City")
+  let _ = t.frames(30, ms=16.0)
+  assert_true(t.all(view::Role::Option).length() < 3 * desktop_tokens::dropdown_rows_shown)
+  t.type_text("49")
+  let _ = t.frames(30, ms=16.0)
+  let made = t.all(view::Role::Option).length()
+  assert_true(made > 0 && made < 3 * desktop_tokens::dropdown_rows_shown)
+  let _ = t.get(view::Role::Option, label="Item 49")
+}
+
+test "combobox: Lyra, dark and liquid glass switch with it open, nothing laid out" {
+  let preset = test_support_preset()
+  let value : signals::Signal[Array[String]] = signals::signal([])
+  let open = signals::signal(false)
+  let query = ui::Field::new()
+  let t = combobox_test_window(preset, combobox_test_options(), value, open, query)
+  open.set(true)
+  let _ = t.frames(30, ms=16.0)
+  let set = fn(f : (desktop_tokens::SuitePreset) -> desktop_tokens::SuitePreset) -> () -> Unit {
+    fn() { preset.set(f(preset.get())) }
+  }
+  combobox_test_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, style: desktop_tokens::DesktopStyle::Lyra } }), label="lyra")
+  combobox_test_composited(t, set(fn(p) { p.with_dark(true) }), label="dark")
+  combobox_test_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, material: desktop_tokens::SurfaceMaterial::LiquidGlass } }), label="glass")
+}
+
+test "combobox: a native desktop control closed and open" {
+  let value : signals::Signal[Array[String]] = signals::signal(["osa"])
+  let open = signals::signal(false)
+  let query = ui::Field::new()
+  let t = combobox_test_window(test_support_preset(), combobox_test_options(), value, open, query)
+  desktop_audit::assert_desktop_native(t, label="closed")
+  desktop_audit::assert_aligned(t, label="closed")
+  desktop_audit::assert_hover_hygiene(t, label="closed")
+  open.set(true)
+  let _ = t.frames(30, ms=16.0)
+  desktop_audit::assert_desktop_native(t, label="open")
+  desktop_audit::assert_aligned(t, label="open")
+}
+
+test "combobox: opened by its caller's open, its words are cleared and Enter picks the first option" {
+  let value : signals::Signal[Array[String]] = signals::signal([])
+  let open = signals::signal(false)
+  let query = ui::Field::new()
+  let t = combobox_test_window(test_support_preset(), combobox_test_options(), value, open, query)
+  query.set("zz")
+  let _ = t.frames(5, ms=16.0)
+  open.set(true)
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(query.text(), "")
+  t.key(ui::key_code_enter)
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(value.get(), ["ams"])
+  open.set(true)
+  let _ = t.frames(30, ms=16.0)
+  desktop_audit::assert_hover_hygiene(t, label="open")
+}
