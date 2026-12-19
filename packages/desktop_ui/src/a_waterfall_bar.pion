@@ -533,10 +533,41 @@ fn wf_build_interval_index(idxs : Array[Int], ss : Array[Double], es : Array[Dou
   WaterfallLaneIndex::{ indices: idxs, starts: ss, ends: es, seg_size, seg_max_end }
 }
 
-///| The ink a span's name takes on a bar seen as `seen` (opaque) and the contrast it keeps there
-///| (`desktop_tokens::graph_words_ink_on`): the bars of one colour's lighter and darker steps keep one ink.
+///| The ink a span's name takes on a bar seen as `seen` (opaque) and the contrast it keeps there: crisp white wherever
+///| white keeps `ink_on_least`, as on a filled control (`desktop_tokens::ink_on_color`: a mid blue, red or green bar),
+///| else the stronger of white and black (`desktop_tokens::graph_words_ink_on`), black on a light bar.
 pub fn waterfall_name_ink(seen : Int64) -> (Int64, Double) {
-  desktop_tokens::graph_words_ink_on(seen)
+  let on_white = 1.05 / (desktop_tokens::relative_luminance(seen) + 0.05)
+  if on_white >= desktop_tokens::ink_on_least {
+    (desktop_tokens::ink_on_color(seen), on_white)
+  } else {
+    desktop_tokens::graph_words_ink_on(seen)
+  }
+}
+
+///| The first span of `lane` after span `si` (starting at `s0`): the lowest start at or past `s0` of any other span in
+///| it, or `None`. O(log N_lane + spans starting at `s0`).
+fn wf_next_start(lane : WaterfallLaneIndex, si : Int, s0 : Double) -> Option[Double] {
+  let m = lane.starts.length()
+  let mut lo = 0
+  let mut hi = m
+  while lo < hi {
+    let mid = (lo + hi) / 2
+    if lane.starts[mid] < s0 {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  let mut j = lo
+  while j < m && lane.indices[j] == si {
+    j = j + 1
+  }
+  if j < m {
+    Some(lane.starts[j])
+  } else {
+    None
+  }
 }
 
 ///| `c` as it is seen laid over the opaque `ground`: a translucent bar (a wait's track) mixed into what is under it,
@@ -715,6 +746,19 @@ pub fn waterfall_axis_ticks(extent : Double) -> Array[Double] {
     out.push(k.to_double() * unit)
   }
   out
+}
+
+///| The times of the grid's lines over `[rel0, rel0 + t_span]` drawn `pw` wide: nice steps (`1`, `2` or `5` times a
+///| power of ten) aiming at `graph_wf_ticks` lines, fewer and wider on a narrow plot so lines stand at least
+///| `graph_wf_tick_least_px` apart and their figures never touch.
+pub fn waterfall_grid_ticks(rel0 : Double, t_span : Double, pw : Double) -> Array[Double] {
+  let mut count = desktop_tokens::graph_wf_ticks
+  let mut ticks = headless_core::nice_tick_values(rel0, rel0 + t_span, count~, mode=headless_core::NiceTicks::Snap125)
+  while count > 2 && ticks.length() > 1 && (ticks[1] - ticks[0]) / t_span * pw < desktop_tokens::graph_wf_tick_least_px {
+    count = count - 1
+    ticks = headless_core::nice_tick_values(rel0, rel0 + t_span, count~, mode=headless_core::NiceTicks::Snap125)
+  }
+  ticks
 }
 
 ///| Visit all spans in `lane` overlapping `[t0, t1]` in left-to-right start order in guaranteed O(log N_lane + K_overlap)
@@ -950,7 +994,7 @@ pub fn waterfall_build_batch(
   //    through it, each line's time just right of it (none hanging past the plot's end).
   if spec.show_grid {
     let rel0 = t0 - idx.t_min
-    let ticks = headless_core::nice_tick_values(rel0, rel0 + t_span, count=desktop_tokens::graph_wf_ticks, mode=headless_core::NiceTicks::Snap125)
+    let ticks = waterfall_grid_ticks(rel0, t_span, pw)
     let top = py0 - spec.axis_height
     for v in ticks {
       let gx = px0 + (v - rel0) / t_span * pw
@@ -990,6 +1034,8 @@ pub fn waterfall_build_batch(
   // connects into it there), else cut into its bar, else cut after it; elsewhere only in its bar)
   let pad = desktop_tokens::graph_wf_words_pad
   let least = desktop_tokens::graph_wf_words_least
+  // (a lane thinner than a name's line names none of its spans: a name would be cut through its middle)
+  let name_line = desktop_tokens::graph_words_name.line()
   let width_of = fn(ws : WaterfallWords, si : Int, label : String) -> Double {
     match ws.kept.get(si) {
       Some(t) => t
@@ -1006,6 +1052,8 @@ pub fn waterfall_build_batch(
       if ly + spec.lane_height < py0 || ly > py0 + ph {
         continue
       }
+      // (the furthest right any span drawn so far in this lane reaches: names beside a later bar keep clear of it)
+      let mut lane_reach = px0 - pad
       // Pending coalesced sub-pixel union bucket `[b_x0 .. b_x1]`
       let mut has_bucket = false
       let mut b_x0 = 0.0
@@ -1043,6 +1091,7 @@ pub fn waterfall_build_batch(
         // Union-emitting sub-pixel coalescing: adjacent < 1.5pt spans merge into one continuous union rect!
         if raw_w < coalesce_thresh && !is_selected && !is_hovered && !sp.critical {
           let span_end_x = wf_min(px0 + pw, rx0 + rw)
+          lane_reach = wf_max(lane_reach, span_end_x)
           if has_bucket && rx0 <= b_x1 + 1.0 {
             if span_end_x > b_x1 { b_x1 = span_end_x }
             coalesced_bars = coalesced_bars + 1
@@ -1072,27 +1121,35 @@ pub fn waterfall_build_batch(
         }
 
         match words {
-          Some(ws) if sp.label != "" && ly >= py0 - 0.5 => {
+          Some(ws) if sp.label != "" && ly >= py0 - 0.5 && spec.lane_height >= name_line => {
             let tw = width_of(ws, si, sp.label)
             let dim = if hover_idx >= 0 && !is_hovered { desktop_tokens::graph_wf_dim_alpha } else { 1.0 }
             let (bar_ink, reads) = waterfall_name_ink(wf_over(base_col, palette.ground))
             let on_bar = desktop_tokens::with_alpha(bar_ink, dim)
             let beside = desktop_tokens::with_alpha(palette.words, dim)
-            // (a bar its name would not read on at `graph_wf_words_contrast` holds none: the name stands beside it)
-            let inner = if reads >= desktop_tokens::graph_wf_words_contrast { rw - pad * 2.0 } else { 0.0 }
+            // (a bar its name would not read on at `ink_on_least` holds none: the name stands beside it)
+            let inner = if reads >= desktop_tokens::ink_on_least { rw - pad * 2.0 } else { 0.0 }
             let after_x = rx0 + rw + pad
-            let end_x = px0 + pw
+            // (beside its bar, a name keeps to the gap its lane leaves: up to the next span's start, from the furthest
+            // end of those before it, a pad from each; never over a neighbour's bar)
+            let end_x = match wf_next_start(idx.lanes[l], si, s0) {
+              Some(ns) => wf_min(px0 + pw, x_of(ns) - pad)
+              None => px0 + pw
+            }
+            let end_x = if lane_reach > rx0 + rw { after_x } else { end_x }
+            let start_x = wf_max(px0, lane_reach + pad)
             let into = need_conn && idx.parent_idx[si] >= 0
             let key = "\{si}"
             let word = fn(x : Double, room : Double, ink : Int64) {
               let cut = if room < tw { Some((0.0, room)) } else { None }
               span_words.push((key, WaterfallWord::{ x, y: ly, cut, ink, shown: true }))
+              lane_reach = wf_max(lane_reach, x + wf_min(tw, room))
             }
             if tw <= inner {
               word(rx0 + pad, tw, on_bar)
             } else if spec.mode == WaterfallMode::Waterfall && after_x + tw <= end_x {
               word(after_x, tw, beside)
-            } else if spec.mode == WaterfallMode::Waterfall && !into && rx0 - pad - tw >= px0 {
+            } else if spec.mode == WaterfallMode::Waterfall && !into && rx0 - pad - tw >= start_x {
               word(rx0 - pad - tw, tw, beside)
             } else if inner >= least {
               word(rx0 + pad, inner, on_bar)
@@ -1102,6 +1159,8 @@ pub fn waterfall_build_batch(
           }
           _ => ()
         }
+
+        lane_reach = wf_max(lane_reach, rx0 + rw)
 
         // O(1) parent connector lookup using pre-indexed `parent_idx` (no 256 cap, no O(V^2) scan!)
         if need_conn {

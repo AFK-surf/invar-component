@@ -1191,8 +1191,11 @@ pub fn flow_build_batch(
       // Thumb & pointer needle
       let (tx, ty) = frame.point(r_mid, a_val)
       let thumb_r = (r_out - r_in) * 0.48 + (if hover.target_kind == FlowHitKind::Segment { 1.5 } else { 0.0 })
-      lines.push(paint::line([(cx, cy), (tx, ty)], width=desktop_tokens::graph_chart_stroke_w, color=palette.needle))
-      shapes.push(paint::shape_of([(paint::circle(cx, cy, desktop_tokens::sp_4, tol~), true)], fill=palette.needle))
+      // (the needle from the pivot to just short of the thumb: it points at the value, never through the thumb)
+      let reach = fm_max(0.0, r_mid - thumb_r - desktop_tokens::graph_flow_dial_needle_gap)
+      let (nx, ny) = frame.point(reach, a_val)
+      lines.push(paint::line([(cx, cy), (nx, ny)], width=desktop_tokens::graph_chart_stroke_w, color=palette.needle))
+      shapes.push(paint::shape_of([(paint::circle(cx, cy, desktop_tokens::graph_flow_dial_pivot_w * 0.5, tol~), true)], fill=palette.needle))
       shapes.push(paint::shape_of([(paint::circle(tx, ty, thumb_r + 1.5, tol~), true)], fill=palette.halo))
       shapes.push(paint::shape_of([(paint::circle(tx, ty, thumb_r, tol~), true)], fill=act_col))
 
@@ -1309,8 +1312,9 @@ pub fn flow_legend(spec : FlowSpec, w : Double, h : Double, measure : (String) -
 
 ///| Where each of a meter's words stands this frame (`spec` as drawn, `names` as `flow_word_names` says them, a name
 ///| `name_w` wide, a figure `figure_w`): a Sankey node's name beside it (the first column's on its right, the last's on
-///| its left, a middle one's where there is more room), cut to the room before the next column (half of it where names
-///| come into it from both sides, never one over another); a funnel stage's name
+///| its left, a middle one's where there is more room), cut to the room before the next column (a name and one come in
+///| from the other side first sliding along their nodes to lines that do not meet; where they still meet, sharing it,
+///| never one over another); a funnel stage's name
 ///| at its start and its value at its end, inked to read on the stage; a named dial zone's name outside its arc at its
 ///| middle, the zone the value is in in the stronger ink; a legend entry's name after its dot. Each is shown only where
 ///| at least `graph_flow_words_least` of it has room.
@@ -1376,38 +1380,81 @@ pub fn flow_words(
           right_room >= left_room
         })
       }
-      // (corridor k lies between columns k and k + 1: named into from its left, from its right)
-      let from_left = Array::make(cols, false)
-      let from_right = Array::make(cols, false)
+      // (corridor k lies between columns k and k + 1: each name into it from its left or its right, on the line its
+      // node's middle sets. Names from the two sides whose lines meet first slide along their node's height to the
+      // nearest line clear of the other side's, so neither is cut; where a node is too short to slide, the two share
+      // the corridor: each keeps its whole width where both fit, else the room the other leaves, at least half)
+      let named_k : Array[Int] = []
+      let corridor : Array[Int] = []
+      let top : Array[Double] = []
+      let tws : Array[Double] = []
       for k in 0..<lay.nodes.length() {
         let nd = lay.nodes[k]
-        let c = if nd.col < 0 { 0 } else { nd.col }
-        if said.get("n\{nd.index}").unwrap_or("") != "" {
-          if side_right[k] && c + 1 < cols {
-            from_left[c] = true
-          } else if !side_right[k] && c > 0 {
-            from_right[c - 1] = true
-          }
-        }
-      }
-      let share = fn(room : Double, k : Int) -> Double {
-        if k >= 0 && k < cols && from_left[k] && from_right[k] { (room - gap) * 0.5 } else { room }
-      }
-      for k in 0..<lay.nodes.length() {
-        let nd = lay.nodes[k]
-        let key = "n\{nd.index}"
-        let text = said.get(key).unwrap_or("")
+        let text = said.get("n\{nd.index}").unwrap_or("")
         if text == "" {
           continue
         }
-        let tw = name_w(text)
-        let y = nd.y + nd.h * 0.5 - name_line * 0.5
+        let c = if nd.col < 0 { 0 } else { nd.col }
+        named_k.push(k)
+        corridor.push(if side_right[k] { if c + 1 < cols { c } else { -1 } } else if c > 0 { c - 1 } else { -1 })
+        top.push(nd.y + nd.h * 0.5 - name_line * 0.5)
+        tws.push(name_w(text))
+      }
+      let clear = desktop_tokens::graph_flow_words_clear
+      let facing = fn(m : Int, o : Int) -> Bool {
+        o != m && corridor[m] >= 0 && corridor[o] == corridor[m] && side_right[named_k[o]] != side_right[named_k[m]]
+      }
+      let meets = fn(o : Int, y : Double) -> Bool { top[o] < y + name_line + clear && top[o] + name_line + clear > y }
+      let free_at = fn(m : Int, y : Double) -> Bool {
+        let mut free = true
+        for o in 0..<named_k.length() {
+          if facing(m, o) && meets(o, y) {
+            free = false
+          }
+        }
+        free
+      }
+      for m in 0..<named_k.length() {
+        if free_at(m, top[m]) {
+          continue
+        }
+        let nd = lay.nodes[named_k[m]]
+        let lo = nd.y
+        let hi = fm_max(lo, nd.y + nd.h - name_line)
+        let mut best = top[m]
+        let mut best_d = -1.0
+        for o in 0..<named_k.length() {
+          if facing(m, o) {
+            for y in [top[o] - name_line - clear, top[o] + name_line + clear] {
+              let d = (y - top[m]).abs()
+              if y >= lo && y <= hi && free_at(m, y) && (best_d < 0.0 || d < best_d) {
+                best = y
+                best_d = d
+              }
+            }
+          }
+        }
+        top[m] = best
+      }
+      for m in 0..<named_k.length() {
+        let k = named_k[m]
+        let nd = lay.nodes[k]
+        let key = "n\{nd.index}"
+        let tw = tws[m]
+        let y = top[m]
+        let mut other = -1.0
+        for o in 0..<named_k.length() {
+          if facing(m, o) && meets(o, y) && tws[o] > other {
+            other = tws[o]
+          }
+        }
+        let share = fn(room : Double) -> Double { if other < 0.0 { room } else { fm_max((room - gap) * 0.5, room - gap - other) } }
         let c = if nd.col < 0 { 0 } else { nd.col }
         if side_right[k] {
-          let room = share((if c + 1 < cols { col_x(c + 1) } else { w - pad }) - (nd.x + nd.w) - gap * 2.0, c)
+          let room = share((if c + 1 < cols { col_x(c + 1) } else { w - pad }) - (nd.x + nd.w) - gap * 2.0)
           place(key, nd.x + nd.w + gap, y, tw, room, palette.words)
         } else {
-          let room = fm_max(0.0, share(nd.x - (if c > 0 { col_x(c - 1) + nw } else { pad }) - gap * 2.0, c - 1))
+          let room = fm_max(0.0, share(nd.x - (if c > 0 { col_x(c - 1) + nw } else { pad }) - gap * 2.0))
           place(key, nd.x - gap - fm_min(tw, room), y, tw, room, palette.words)
         }
       }
