@@ -1,0 +1,244 @@
+///| Billing over time for a desktop: when each line of a plan is billed and how each bill stands (`BillingSchedule`),
+///| and how much of each rate limit is used and when its window starts again (`RateLimitPlanner`).
+///|
+///| The timelines are the shared timeline atom (`a_waterfall_bar`), the bars the shared flow-meter atom
+///| (`a_flow_meter`): nothing here draws. A bill says how it stands (`BillingStatus`), never a colour: the atom draws it
+///| in the theme's state colour as it is drawn, so a new look draws it again and lays nothing out; a hover, a drag or a
+///| wheel moves the timeline on the compositor alone.
+
+import "desktop_tokens"
+import "signals"
+import "view"
+
+///| How a bill stands: still to come, the one under way, paid, due, overdue, or credited back.
+#derive(Eq)
+pub enum BillingStatus {
+  Upcoming
+  Current
+  Paid
+  Due
+  Overdue
+  Credited
+}
+
+///| The timeline atom's state a bill of `status` is drawn in.
+pub fn billing_span_status(status : BillingStatus) -> SpanStatus {
+  match status {
+    Upcoming => SpanStatus::Neutral
+    Current => SpanStatus::Running
+    Paid => SpanStatus::Ok
+    Due => SpanStatus::Warning
+    Overdue => SpanStatus::Error
+    Credited => SpanStatus::Cached
+  }
+}
+
+///| One bill of a `BillingSchedule`: its stable `key`, the line of the plan it is on (`line`, `0` the first), the
+///| time it covers (`start` to `end`, in the schedule's unit: days, say) and how it stands.
+#derive(Eq)
+pub struct BillingItem {
+  pub key : String
+  pub line : Int
+  pub start : Double
+  pub end : Double
+  pub status : BillingStatus
+}
+
+///| A `BillingItem`.
+pub fn billing_item(key : String, line : Int, start : Double, end : Double, status~ : BillingStatus = BillingStatus::Upcoming) -> BillingItem {
+  BillingItem::{ key, line, start, end, status }
+}
+
+///| The names standing beside a timeline's lanes, each level with its lane (`lane_height` tall, `lane_gap` apart, from
+///| `schedule_top`), `schedule_name_w` across.
+fn billing_lane_names(parent : view::View, names : Array[String]) -> Unit {
+  let _ = parent.box(fn(col : view::View) -> Unit {
+    let _ = col
+    .width(view::Live::Is(Some(desktop_tokens::schedule_name_w)))
+    .shrink(view::Live::Is(0.0))
+    .padding(view::Live::Is((0.0, desktop_tokens::schedule_top, 0.0, 0.0)))
+    .gap(view::Live::Is(desktop_tokens::graph_wf_lane_gap))
+    for n in names {
+      let _ = col.box(fn(cell : view::View) -> Unit {
+        let _ = cell
+        .height(view::Live::Is(Some(desktop_tokens::graph_wf_lane_h)))
+        .lies_along(view::Live::Is(view::Lies::Middle))
+        let _ = Footnote(cell, text=fn() { n }, ink=Ink::Primary, lines=Lines::One)
+      })
+    }
+  })
+}
+
+///| A timeline's height for `lanes` lanes: each lane and its gap, and its padding above and below.
+fn billing_height(lanes : Int) -> Double {
+  let n = if lanes < 1 { 1 } else { lanes }
+  desktop_tokens::schedule_top * 2.0 + n.to_double() * (desktop_tokens::graph_wf_lane_h + desktop_tokens::graph_wf_lane_gap)
+}
+
+///| When each line of a plan is billed: a lane a name of `lines` (the name beside it), a bar a bill of `items` in
+///| the state colour its status says, the billing `cycle` under way shaded in the accent where said, each invoice of
+///| `invoices` marked, and `today` drawn across where said; `start_name` and `end_name` under the timeline's ends. A
+///| hover lifts the bill under the pointer, the wheel zooms about it and a drag pans, all on the compositor; `on_select`
+///| told of a bill pressed (its `key`).
+#render_thread
+pub fn BillingSchedule(
+  parent : view::View,
+  lines~ : Array[String],
+  items~ : () -> Array[BillingItem],
+  cycle? : () -> (Double, Double),
+  today? : () -> Double,
+  invoices~ : () -> Array[Double] = fn() { [] },
+  start_name~ : String = "",
+  end_name~ : String = "",
+  label~ : String = "Billing schedule",
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.gap(view::Live::Is(desktop_tokens::chart_axis_gap))
+    let _ = col.box(fn(row : view::View) -> Unit {
+      let _ = row.row(view::Live::Is(true))
+      billing_lane_names(row, lines)
+      let _ = row.box(fn(plot : view::View) -> Unit {
+        let _ = plot.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+        let _ = WaterfallBar(
+          plot,
+          spec=fn() {
+            let spans : Array[WaterfallSpan] = []
+            for it in items() {
+              spans.push(waterfall_span(it.key, it.line, it.start, it.end, status=billing_span_status(it.status)))
+            }
+            let bands = match cycle {
+              Some(c) => {
+                let (s, e) = c()
+                [waterfall_band(s, e, desktop_tokens::with_alpha(desktop_tokens::theme(plot).accent, desktop_tokens::schedule_cycle_alpha))]
+              }
+              None => []
+            }
+            let marks : Array[WaterfallMarker] = []
+            for at in invoices() {
+              marks.push(waterfall_marker(at))
+            }
+            waterfall_spec(
+              spans,
+              mode=WaterfallMode::Schedule,
+              bands~,
+              markers=marks,
+              playhead?=match today {
+                Some(f) => Some(f())
+                None => None
+              },
+              show_connectors=false,
+              padding_left=0.0,
+              padding_right=0.0,
+            )
+          },
+          height=billing_height(lines.length()),
+          zoom_wheel=true,
+          on_select=fn(h) { if h.span_index >= 0 { on_select(h.id) } },
+          label=fn() { label },
+        )
+      })
+    })
+    if start_name != "" || end_name != "" {
+      let _ = col.box(fn(ends : view::View) -> Unit {
+        let _ = ends.row(view::Live::Is(true)).padding(view::Live::Is((desktop_tokens::schedule_name_w, 0.0, 0.0, 0.0)))
+        let _ = Caption(ends, text=fn() { start_name }, lines=Lines::One)
+        let _ = ends.box(fn(gap : view::View) -> Unit { let _ = gap.grow(view::Live::Is(1.0)) })
+        let _ = Caption(ends, text=fn() { end_name }, lines=Lines::One, ink=Ink::Secondary)
+      })
+    }
+  })
+}
+
+///| One rate limit of a `RateLimitPlanner`: its stable `key`, its name, how much of it is used of how much, how long
+///| its window is and how long until it starts again (in one unit: seconds, say).
+#derive(Eq)
+pub struct RateLimit {
+  pub key : String
+  pub label : String
+  pub used : Double
+  pub limit : Double
+  pub window : Double
+  pub resets_in : Double
+}
+
+///| A `RateLimit` (its window `window` long, starting again in `resets_in`).
+pub fn rate_limit(key : String, label : String, used : Double, limit : Double, window~ : Double = 0.0, resets_in~ : Double = 0.0) -> RateLimit {
+  RateLimit::{ key, label, used, limit, window, resets_in }
+}
+
+///| How far through its window a limit is (`0 … 1`): none of a window of no length.
+pub fn rate_window_share(l : RateLimit) -> Double {
+  if !(l.window > 0.0) {
+    return 0.0
+  }
+  let gone = (l.window - l.resets_in) / l.window
+  if gone < 0.0 { 0.0 } else if gone > 1.0 { 1.0 } else { gone }
+}
+
+///| The `i`th of `limits` as they are now (an empty one past their end).
+fn billing_limit_at(limits : Array[RateLimit], i : Int) -> RateLimit {
+  if i >= 0 && i < limits.length() { limits[i] } else { rate_limit("", "", 0.0, 0.0) }
+}
+
+///| A plan of rate limits: a `UsageMeter` a limit of `limits` (its use of its limit, the warning's ink from
+///| `meter_warn_at`, the danger's at the limit), then a timeline a lane a limit, every window on one scale from its
+///| start to its end, each as far along as its window has gone, in the state colour of how full the limit is (fine,
+///| near, at it): what runs out before its window starts again stands out at a glance. New use fills the bars and slides
+///| the windows on the move tempo, swapping the figures in place: nothing laid out.
+#render_thread
+pub fn RateLimitPlanner(
+  parent : view::View,
+  limits~ : () -> Array[RateLimit],
+  format~ : FigureFormat = figure_format(),
+  label~ : String = "Rate limits",
+) -> view::View {
+  let init = signals::untracked(limits)
+  let names : Array[String] = []
+  for l in init {
+    names.push(l.label)
+  }
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.gap(view::Live::Is(desktop_tokens::breakdown_row_gap))
+    for i in 0..<init.length() {
+      let _ = UsageMeter(
+        col,
+        label=init[i].label,
+        used=fn() { billing_limit_at(limits(), i).used },
+        limit=fn() { billing_limit_at(limits(), i).limit },
+        format~,
+      )
+    }
+    let _ = col.box(fn(row : view::View) -> Unit {
+      let _ = row.row(view::Live::Is(true))
+      billing_lane_names(row, names)
+      let _ = row.box(fn(plot : view::View) -> Unit {
+        let _ = plot.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+        let _ = WaterfallBar(
+          plot,
+          spec=fn() {
+            let spans : Array[WaterfallSpan] = []
+            let now = limits()
+            for i in 0..<now.length() {
+              let l = now[i]
+              let share = if l.limit > 0.0 { l.used / l.limit } else { 0.0 }
+              let status = if share >= desktop_tokens::meter_full_at {
+                SpanStatus::Error
+              } else if share >= desktop_tokens::meter_warn_at {
+                SpanStatus::Warning
+              } else {
+                SpanStatus::Ok
+              }
+              spans.push(waterfall_span(l.key, i, 0.0, rate_window_share(l), status~))
+            }
+            waterfall_spec(spans, mode=WaterfallMode::Timeline, show_connectors=false, padding_left=0.0, padding_right=0.0)
+          },
+          viewport=fn() { waterfall_viewport(0.0, 1.0) },
+          height=billing_height(init.length()),
+          interactive=false,
+          label=fn() { label + ": how far through each window" },
+        )
+      })
+    })
+  })
+}

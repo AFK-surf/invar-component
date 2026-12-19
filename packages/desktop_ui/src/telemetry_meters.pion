@@ -1,0 +1,404 @@
+///| Telemetry meters for a desktop: a dial of a value (`Gauge`), how much of a limit is used (`UsageMeter`), where a
+///| value stands in its range (`RangeBar`), latency spread by percentile (`LatencyRange`), a model's token budget
+///| (`TokenBudget`) and where token use is heading against it (`TokenForecast`).
+///|
+///| The dial, the ranges and the forecast are the shared chart atom (`a_chart_canvas`), the bars the shared flow-meter
+///| atom (`a_flow_meter`): nothing here draws. A meter turns to the warning's ink at `meter_warn_at` of its limit and
+///| to the danger's at the limit, its colours read from the theme as it is drawn; every figure is set in place once
+///| (`FigureLabel`, tabular), so a new reading, a hover or a new look lays nothing out.
+
+import "desktop_tokens"
+import "headless_core"
+import "signals"
+import "view"
+
+///| The tone a meter `share` of its limit full is drawn in: `tone` under `meter_warn_at`, the warning's from there,
+///| the danger's from the limit on.
+pub fn meter_tone(share : Double, tone : ChartTone) -> ChartTone {
+  if share >= desktop_tokens::meter_full_at {
+    ChartTone::Danger
+  } else if share >= desktop_tokens::meter_warn_at {
+    ChartTone::Warning
+  } else {
+    tone
+  }
+}
+
+///| `used` of `limit` as a share (`0` of no limit).
+fn meter_share(used : Double, limit : Double) -> Double {
+  if limit > 0.0 && used == used { used / limit } else { 0.0 }
+}
+
+///| A dial of `value` from `0` to `most` (a ring of three quarters, its sweep in `tone`, the warning's past
+///| `meter_warn_at` of it and the danger's at `most`), `height` tall, its value in figures `format` writes standing in
+///| the ring's middle (Barlow) over `label`. A new value sweeps the dial on the move tempo and swaps the figures in
+///| place, laying nothing out.
+#render_thread
+pub fn Gauge(
+  parent : view::View,
+  value~ : () -> Double,
+  most~ : Double = 100.0,
+  format~ : FigureFormat = figure_format(suffix="%"),
+  tone~ : ChartTone = ChartTone::C1,
+  label~ : String = "",
+  height~ : Double = desktop_tokens::gauge_h,
+) -> view::View {
+  let shown = fn() { if format.suffix == "%" && most > 0.0 { value() / most * 100.0 } else { value() } }
+  // (room for the most the dial says and a digit past it, a reading over the most still shown whole; a share, room for
+  // `100%` holds up to `999%`)
+  let pct = format.suffix == "%"
+  let room = figure_room([if pct { 100.0 } else { most }], format, headroom=if pct { 0 } else { 1 })
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.lines_up(view::Live::Is(Some(view::Along::Middle))).gap(view::Live::Is(desktop_tokens::chart_head_gap))
+    let _ = col.box(fn(dial : view::View) -> Unit {
+      let _ = dial.width(view::Live::Is(Some(height))).shrink(view::Live::Is(0.0))
+      let _ = ChartCanvas(
+        dial,
+        spec=fn() {
+          chart_spec(
+            ChartKind::Gauge,
+            gauge_value=value(),
+            gauge_max=most,
+            gauge_thresholds=[],
+            padding=chart_padding(left=0.0, top=0.0, right=0.0, bottom=0.0),
+          )
+        },
+        palette=fn() {
+          let th = desktop_tokens::theme(dial)
+          chart_palette_tones(th, [meter_tone(meter_share(value(), most), tone)])
+        },
+        height~,
+        interactive=false,
+        label=fn() { if label == "" { "Gauge" } else { label } },
+      )
+      let _ = dial.box(fn(foot : view::View) -> Unit {
+        let _ = foot
+        .over(view::Live::Is(true), edges=(Some(0.0), Some(desktop_tokens::gauge_figure_drop), Some(0.0), Some(0.0)))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        .lies_along(view::Live::Is(view::Lies::Middle))
+        let _ = FigureLabel(foot, value=shown, format=room, style=desktop_tokens::TextStyle::Title2, weight=desktop_tokens::w_bold, numeral=true, end=true, label~)
+      })
+    })
+    if label != "" {
+      let _ = Footnote(col, text=fn() { label }, lines=Lines::One, centered=true)
+    }
+  })
+}
+
+///| How much of a limit is used: `label` and the used and the limit (`format`, tabular) over a bar as full as the use
+///| is of the limit, in `tone`, the warning's past `meter_warn_at` (ticked there) and the danger's at the limit. A new
+///| reading fills the bar on the move tempo and swaps the figures in place, laying nothing out.
+#render_thread
+pub fn UsageMeter(
+  parent : view::View,
+  label~ : String,
+  used~ : () -> Double,
+  limit~ : () -> Double,
+  format~ : FigureFormat = figure_format(),
+  tone~ : ChartTone = ChartTone::C1,
+) -> view::View {
+  let room = figure_room([signals::untracked(limit), signals::untracked(used)], format)
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.gap(view::Live::Is(desktop_tokens::chart_legend_gap))
+    let _ = col.box(fn(head : view::View) -> Unit {
+      let _ = head
+      .row(view::Live::Is(true))
+      .gap(view::Live::Is(desktop_tokens::chart_legend_gap))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      let _ = head.box(fn(n : view::View) -> Unit {
+        let _ = n.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+        let _ = Footnote(n, text=fn() { label }, ink=Ink::Primary, lines=Lines::One)
+      })
+      let _ = FigureLabel(head, value=used, format=room, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, end=true, label=label + " used")
+      let _ = Footnote(head, text=fn() { "/" }, lines=Lines::Clip)
+      let _ = FigureLabel(head, value=limit, format=room, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, end=true, label="limit")
+    })
+    let _ = col.box(fn(bar : view::View) -> Unit {
+      let _ = FlowMeter(
+        bar,
+        spec=fn() {
+          let u = used()
+          let l = limit()
+          let cap = if l > u { l } else { u }
+          flow_stacked_bar_spec(
+            [flow_segment("used", if u > 0.0 { u } else { 0.0 })],
+            capacity=cap,
+            thresholds=[flow_threshold(if cap > 0.0 { l * desktop_tokens::meter_warn_at / cap } else { desktop_tokens::meter_warn_at })],
+            padding=0.0,
+          )
+        },
+        palette=fn() {
+          let th = desktop_tokens::theme(bar)
+          flow_palette_tones(th, [meter_tone(meter_share(used(), limit()), tone)])
+        },
+        height=desktop_tokens::meter_bar_h,
+        interactive=false,
+        label=fn() { label },
+      )
+    })
+  })
+}
+
+///| Where `value` stands in its range: a bar from `min` to `max` (the track), its span from `low` to `high` in `tone`,
+///| ticked at `value`, `range_bar_h` tall, with `low` and `high` (`format`) under its ends. A new reading slides it on
+///| the move tempo and swaps the figures in place.
+#render_thread
+pub fn RangeBar(
+  parent : view::View,
+  low~ : () -> Double,
+  high~ : () -> Double,
+  value~ : () -> Double,
+  min~ : Double = 0.0,
+  max~ : Double = 100.0,
+  format~ : FigureFormat = figure_format(),
+  tone~ : ChartTone = ChartTone::C1,
+  label~ : String = "Range",
+) -> view::View {
+  let room = figure_room([min, max], format)
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.gap(view::Live::Is(desktop_tokens::chart_head_gap))
+    let _ = ChartCanvas(
+      col,
+      spec=fn() {
+        chart_spec(
+          ChartKind::LatencyRange,
+          series=[chart_series("range", [high()], lows=[low()], mids=[value()])],
+          horizontal=true,
+          domain_min=min,
+          domain_max=max,
+          padding=chart_padding(left=0.0, top=0.0, right=0.0, bottom=0.0),
+          show_grid=false,
+          show_crosshair=false,
+          category_gap=0.0,
+        )
+      },
+      palette=fn() { chart_palette_tones(desktop_tokens::theme(col), [tone]) },
+      height=desktop_tokens::range_bar_h,
+      interactive=false,
+      label=fn() { label },
+    )
+    let _ = col.box(fn(ends : view::View) -> Unit {
+      let _ = ends.row(view::Live::Is(true))
+      let _ = FigureLabel(ends, value=low, format=room, style=desktop_tokens::TextStyle::Caption, ink=Ink::Secondary, label="low")
+      let _ = ends.box(fn(gap : view::View) -> Unit { let _ = gap.grow(view::Live::Is(1.0)) })
+      let _ = FigureLabel(ends, value=high, format=room, style=desktop_tokens::TextStyle::Caption, ink=Ink::Secondary, end=true, label="high")
+    })
+  })
+}
+
+///| One row of a `LatencyRange`: what is timed and its 50th, 95th and 99th percentiles.
+#derive(Eq)
+pub struct LatencySample {
+  pub label : String
+  pub p50 : Double
+  pub p95 : Double
+  pub p99 : Double
+}
+
+///| A `LatencySample`.
+pub fn latency_sample(label : String, p50 : Double, p95 : Double, p99 : Double) -> LatencySample {
+  LatencySample::{ label, p50, p95, p99 }
+}
+
+///| Latency spread by percentile: a row a sample of `samples` (its name beside it), a bar from its p50 to its p99 in
+///| `tone`, ticked at its p95, on one scale from `0`; a tooltip telling of the row under the pointer (p50, p95, p99 in
+///| figures `format` writes). New samples slide the bars on the move tempo, laying nothing out.
+#render_thread
+pub fn LatencyRange(
+  parent : view::View,
+  samples~ : () -> Array[LatencySample],
+  format~ : FigureFormat = figure_format(suffix=" ms"),
+  tone~ : ChartTone = ChartTone::C1,
+  label~ : String = "Latency",
+  on_select~ : (ChartHover) -> Unit = fn(_) { () },
+) -> view::View {
+  let init = signals::untracked(samples)
+  let names : Array[String] = []
+  for s in init {
+    names.push(s.label)
+  }
+  let data = fn() {
+    let p50 : Array[Double] = []
+    let p95 : Array[Double] = []
+    let p99 : Array[Double] = []
+    for s in samples() {
+      p50.push(s.p50)
+      p95.push(s.p95)
+      p99.push(s.p99)
+    }
+    [
+      chart_data("p50", p50, label="p50", tone~),
+      chart_data("p95", p95, label="p95", tone~),
+      chart_data("p99", p99, label="p99", tone~),
+    ]
+  }
+  let spec = fn() {
+    let d = data()
+    chart_spec(
+      ChartKind::LatencyRange,
+      series=[chart_series("latency", d[2].values, lows=d[0].values, mids=d[1].values)],
+      horizontal=true,
+      domain_min=0.0,
+    )
+  }
+  let pad = desktop_tokens::graph_chart_pad
+  let height = desktop_tokens::range_bar_h * init.length().to_double() + 2.0 * pad
+  chart_plot(parent, spec, data, [tone], height, true, names, 2, format, None, label, true, on_select)
+}
+
+///| How much of a model's token budget is used: the used and the budget (`format`) and the used share over a bar of
+///| `parts` (prompt, completion, cached: a segment each in its tone) as long as `budget` (the rest the track's grey,
+///| ticked at `meter_warn_at` of it), each part's name and count under it. New counts fill the bar on the move tempo and
+///| swap the figures in place, laying nothing out.
+#render_thread
+pub fn TokenBudget(
+  parent : view::View,
+  parts~ : () -> Array[BreakdownItem],
+  budget~ : () -> Double,
+  format~ : FigureFormat = figure_format(),
+  label~ : String = "Token budget",
+) -> view::View {
+  let init = signals::untracked(parts)
+  let tones : Array[ChartTone] = []
+  for i in 0..<init.length() {
+    tones.push(breakdown_tone(init, i))
+  }
+  let used = fn() { breakdown_total(parts()) }
+  let room = figure_room([signals::untracked(budget), signals::untracked(used)], format)
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.gap(view::Live::Is(desktop_tokens::breakdown_row_gap))
+    let _ = col.box(fn(head : view::View) -> Unit {
+      let _ = head
+      .row(view::Live::Is(true))
+      .gap(view::Live::Is(desktop_tokens::chart_legend_gap))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      let _ = head.box(fn(n : view::View) -> Unit {
+        let _ = n.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+        let _ = Footnote(n, text=fn() { label }, ink=Ink::Primary, lines=Lines::One)
+      })
+      let _ = FigureLabel(head, value=used, format=room, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, end=true, label="used")
+      let _ = Footnote(head, text=fn() { "/" }, lines=Lines::Clip)
+      let _ = FigureLabel(head, value=budget, format=room, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, end=true, label="budget")
+      let _ = FigureLabel(head, value=fn() { meter_share(used(), budget()) * 100.0 }, format=figure_format(whole=3, suffix="%"), style=desktop_tokens::TextStyle::Footnote, ink_by=fn() {
+        let th = desktop_tokens::theme(head)
+        chart_tone_color(th, meter_tone(meter_share(used(), budget()), ChartTone::Neutral))
+      }, end=true, label="of the budget")
+    })
+    let _ = col.box(fn(bar : view::View) -> Unit {
+      let _ = FlowMeter(
+        bar,
+        spec=fn() {
+          let segs : Array[FlowSegment] = []
+          for it in parts() {
+            segs.push(flow_segment(it.key, if it.value > 0.0 { it.value } else { 0.0 }))
+          }
+          let b = budget()
+          let u = used()
+          let cap = if b > u { b } else { u }
+          flow_stacked_bar_spec(
+            segs,
+            capacity=cap,
+            thresholds=[flow_threshold(if cap > 0.0 { b * desktop_tokens::meter_warn_at / cap } else { desktop_tokens::meter_warn_at })],
+            padding=0.0,
+          )
+        },
+        palette=fn() { flow_palette_tones(desktop_tokens::theme(bar), tones) },
+        height=desktop_tokens::meter_bar_h,
+        label=fn() { label },
+      )
+    })
+    let _ = col.box(fn(legend : view::View) -> Unit {
+      let _ = legend
+      .row(view::Live::Is(true))
+      .wraps(view::Live::Is(Some(desktop_tokens::chart_legend_row_gap)))
+      .gap(view::Live::Is(desktop_tokens::chart_legend_item_gap))
+      for i in 0..<init.length() {
+        let name = init[i].label
+        let tone = tones[i]
+        let _ = legend.box(fn(item : view::View) -> Unit {
+          let _ = item
+          .row(view::Live::Is(true))
+          .gap(view::Live::Is(desktop_tokens::chart_legend_gap))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          let _ = chart_swatch(item, fn() { chart_tone_color(desktop_tokens::theme(item), tone) })
+          let _ = Footnote(item, text=fn() { name }, lines=Lines::One)
+          let _ = FigureLabel(item, value=fn() {
+            let now = parts()
+            if i < now.length() { now[i].value } else { 0.0 }
+          }, format=room, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, label=name)
+        })
+      }
+    })
+  })
+}
+
+///| Where token use is heading: what has been used so far (`used`, a running total a category, solid in `tone`), the
+///| forecast on from its last point (`forecast`, a value a category still to come, dashed in the secondary grey) and
+///| the budget as a dashed line in the warning's ink; at its head the forecast's end against the budget (`format`).
+///| `height` tall, the first and last of `categories` under its ends, a tooltip telling of the points under the
+///| pointer. New counts turn the lines on the move tempo and swap the figures in place, laying nothing out.
+#render_thread
+pub fn TokenForecast(
+  parent : view::View,
+  used~ : () -> Array[Double],
+  forecast~ : () -> Array[Double],
+  budget~ : () -> Double,
+  categories~ : Array[String] = [],
+  format~ : FigureFormat = figure_format(),
+  tone~ : ChartTone = ChartTone::C1,
+  height~ : Double = desktop_tokens::forecast_h,
+  label~ : String = "Token forecast",
+) -> view::View {
+  let nan = 0.0 / 0.0
+  // (the forecast joined to the last count used, nothing drawn of it before)
+  let data = fn() {
+    let u = used()
+    let f = forecast()
+    let n = u.length() + f.length()
+    let ahead : Array[Double] = []
+    let budget_line : Array[Double] = []
+    let b = budget()
+    for i in 0..<n {
+      ahead.push(if i + 1 < u.length() { nan } else if i + 1 == u.length() { u[i] } else { f[i - u.length()] })
+      budget_line.push(b)
+    }
+    [
+      chart_data("used", u, label="Used", tone~),
+      chart_data("forecast", ahead, label="Forecast", tone=ChartTone::Neutral, dashed=true),
+      chart_data("budget", budget_line, label="Budget", tone=ChartTone::Warning, dashed=true),
+    ]
+  }
+  let end_of = fn() {
+    let f = forecast()
+    let u = used()
+    if f.length() > 0 { f[f.length() - 1] } else if u.length() > 0 { u[u.length() - 1] } else { 0.0 }
+  }
+  let room = figure_room([signals::untracked(end_of), signals::untracked(budget)], format)
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.gap(view::Live::Is(desktop_tokens::chart_card_gap))
+    let _ = col.box(fn(head : view::View) -> Unit {
+      let _ = head
+      .row(view::Live::Is(true))
+      .gap(view::Live::Is(desktop_tokens::chart_legend_gap))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      let _ = Footnote(head, text=fn() { "Forecast" }, lines=Lines::Clip)
+      let _ = FigureLabel(head, value=end_of, format=room, style=desktop_tokens::TextStyle::Headline, weight=desktop_tokens::w_semibold, numeral=true, ink_by=fn() {
+        let th = desktop_tokens::theme(head)
+        chart_tone_color(th, meter_tone(meter_share(end_of(), budget()), ChartTone::Neutral))
+      }, label="Forecast", after=fn(art) {
+        let _ = art.box(fn(of : view::View) -> Unit {
+          let _ = of
+          .row(view::Live::Is(true))
+          .shrink(view::Live::Is(0.0))
+          .margin(view::Live::Is((desktop_tokens::chart_legend_gap, 0.0, 0.0, 0.0)))
+          .gap(view::Live::Is(desktop_tokens::chart_legend_gap))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          let _ = Footnote(of, text=fn() { "of" }, lines=Lines::Clip)
+          let _ = FigureLabel(of, value=budget, format=room, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, label="Budget")
+        })
+      })
+    })
+    let _ = LineChart(col, data~, categories~, curve=headless_core::Curve::Linear, height~, format=room, label~)
+    let _ = ChartLegend(col, items=chart_legend_items(signals::untracked(data)))
+  })
+}
