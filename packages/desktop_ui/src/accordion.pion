@@ -1,0 +1,300 @@
+///| Sections that fold: `Accordion` (rows of titled sections, a hairline rule between them, a chevron at each head's
+///| end turning half a turn as it opens; one open at a time, or several where `multiple` says), `Collapsible` (one bare
+///| section: a chevron before its words turning a quarter, what it holds under its words) and `DisclosureGroup` (one
+///| section in a grey well card, its chevron at its head's end turning a quarter).
+///|
+///| A head is a `36pt` row (`fold_head_h`) washed under the pointer and pressed as a row is, a button said expanded or
+///| collapsed, named by its title; Space and Return press it where the keyboard's focus is. A press lays it out once,
+///| as it ends, and the compositor alone draws its way there (`motion::moves_for`): each section's ground goes from the
+///| height it had to the one it comes to, what it holds cut where that is drawn and fading in or out as its chevron
+///| turns, the heads, rules and whatever stands under it in its column riding along. Opening goes on `m_fold_open`,
+///| closing on the quicker `m_fold_close`. Pressed again on its way, every part turns back from where it is drawn.
+///| With motion reduced it opens and closes at once. Closed, what a section holds takes no press and is hidden from a
+///| screen reader. A disabled section draws at `press_off_alpha` and takes no press.
+
+import "desktop_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| One section of an accordion: `id` names it in what is open, `title` heads it.
+pub struct AccordionItem {
+  pub id : String
+  pub title : String
+  pub disabled : Bool
+}
+
+///|
+pub fn AccordionItem::new(id : String, title : String, disabled~ : Bool = false) -> AccordionItem {
+  AccordionItem::{ id, title, disabled }
+}
+
+///| How a run of sections is drawn: ruled rows, one bare section, or one section in a well card.
+#derive(Eq)
+enum AccordionLook {
+  AccordionRuled
+  AccordionBare
+  AccordionCard
+}
+
+///| `ids` with `id` turned: in where it was out, out where it was in; one at a time unless `multiple`.
+pub fn accordion_toggled(ids : Array[String], id : String, multiple~ : Bool) -> Array[String] {
+  if ids.contains(id) {
+    let out : Array[String] = []
+    for x in ids {
+      if x != id {
+        out.push(x)
+      }
+    }
+    out
+  } else if multiple {
+    let out = ids.copy()
+    out.push(id)
+    out
+  } else {
+    [id]
+  }
+}
+
+///| `change` done as one cause of the tree's motion (its way drawn on the compositor), or at once with motion reduced.
+fn accordion_change(change : () -> Unit) -> Unit {
+  if signals::untracked(ui::reduced_motion) {
+    change()
+  } else {
+    view::transition(change)
+  }
+}
+
+///| Every node laid after `from` in its column, then after its column in each column round it up to `top` (what rides
+///| a section's way), pushed once each into `riders` and given to `moves`.
+fn accordion_ride_under(from : view::View, top : view::View, moves : motion::Moves, riders : Array[view::NodeId]) -> Unit {
+  let mut node = from
+  while node.id() != top.id() {
+    guard node.parent() is Some(up) else { return }
+    let mut after = false
+    for k in up.kids() {
+      if after && !riders.contains(k.id()) {
+        riders.push(k.id())
+        moves.moves_with(k)
+      }
+      if k.id() == node.id() {
+        after = true
+      }
+    }
+    node = up
+  }
+}
+
+///| A head row of `title` in `head`, the chevron turning as `shown` says, pressing `toggle`.
+fn accordion_head(
+  head : view::View,
+  look : AccordionLook,
+  title : () -> String,
+  is_open : () -> Bool,
+  shown : motion::NodeWay,
+  disabled : () -> Bool,
+  toggle : () -> Unit,
+) -> Unit {
+  let _ = pressable(head, label=title, on_press=toggle, feel=PressFeel::RowWash, haptic=Haptic::Tap, disabled~)
+  let side = if look == AccordionLook::AccordionBare { 0.0 } else { desktop_tokens::fold_side }
+  let _ = head
+  .row(view::Live::Is(true))
+  .shrink(view::Live::Is(0.0))
+  .height(view::Live::Is(Some(desktop_tokens::fold_head_h)))
+  .padding(view::Live::Is((side, 0.0, side, 0.0)))
+  .gap(view::Live::Is(desktop_tokens::fold_glyph_gap))
+  .lines_up(view::Live::Is(Some(view::Along::Middle)))
+  .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=title(), expanded=is_open(), disabled=disabled())) }))
+  let chevron = fn() {
+    let (name, turn) = match look {
+      AccordionRuled => ("chevron-down", desktop_tokens::fold_flip)
+      _ => ("chevron-right", desktop_tokens::fold_quarter)
+    }
+    let _ = Glyph(head, name~, size=desktop_tokens::fold_glyph, ink=Ink::Tertiary, turn=fn() { turn * shown.shown(head) })
+  }
+  if look == AccordionLook::AccordionBare {
+    chevron()
+  }
+  let _ = head.box(fn(words : view::View) -> Unit {
+    let _ = gives_way(words)
+    let _ = Label(words, text=title, style=desktop_tokens::TextStyle::Body, weight=desktop_tokens::w_medium, lines=Lines::One)
+  })
+  if look != AccordionLook::AccordionBare {
+    chevron()
+  }
+}
+
+///| What a section holds in `body`: as tall as it is while open, none while closed, kept from presses and a screen
+///| reader while closed, seen as `shown` has it.
+fn accordion_body(body : view::View, look : AccordionLook, is_open : () -> Bool, shown : motion::NodeWay, make : (view::View) -> Unit) -> Unit {
+  let _ = body
+  .height(view::Live::By(fn() { if is_open() { None } else { Some(0.0) } }))
+  .shrink(view::Live::Is(0.0))
+  .presses(view::Live::By(is_open))
+  .hides(view::Live::By(fn() { !is_open() }))
+  .group_alpha(view::Live::By(fn() { shown.shown(body) }))
+  let _ = body.box(fn(inner : view::View) -> Unit {
+    let (l, r, b) = match look {
+      AccordionRuled => (desktop_tokens::fold_side, desktop_tokens::fold_side, desktop_tokens::fold_below)
+      AccordionBare => (desktop_tokens::fold_indent, 0.0, desktop_tokens::fold_below)
+      AccordionCard => (desktop_tokens::fold_card_pad, desktop_tokens::fold_card_pad, desktop_tokens::fold_card_pad)
+    }
+    let _ = inner.shrink(view::Live::Is(0.0)).padding(view::Live::Is((l, 0.0, r, b)))
+    // (its rows stand on its own sides, their words on the head's line, never in twice)
+    row_side_ctx.provide_is(inner, Some(0.0))
+    make(inner)
+  })
+}
+
+///| The sections `items` in `col` (a column of `parent`'s, or a card), drawn as `look` says, open as `open` says,
+///| `toggle(id)` asked as a head is pressed.
+fn accordion_build(
+  parent : view::View,
+  col : view::View,
+  items : Array[AccordionItem],
+  look : AccordionLook,
+  open : () -> Array[String],
+  toggle : (String) -> Unit,
+  disabled : () -> Bool,
+  content : (view::View, String) -> Unit,
+  titles~ : (AccordionItem) -> () -> String = fn(item) { fn() { item.title } },
+) -> Unit {
+  let moves = motion::moves_for(parent, open, spec=desktop_tokens::m_fold_open, spec_of=fn(was : Array[String], now : Array[String]) -> motion::Spec {
+    // (anything closing: the quicker exit, so what folds away is out of the way sooner than it came)
+    let mut closes = false
+    for id in was {
+      if !now.contains(id) {
+        closes = true
+      }
+    }
+    if closes { desktop_tokens::m_fold_close } else { desktop_tokens::m_fold_open }
+  })
+  let riders : Array[view::NodeId] = []
+  let shapes : Array[view::NodeId] = []
+  if look == AccordionLook::AccordionCard {
+    moves.reshapes(col)
+  }
+  // (what stands under each section rides it: said in the press, before it changes anything, and once all is made)
+  let ride = fn() {
+    if look == AccordionLook::AccordionCard {
+      accordion_ride_under(col, parent, moves, riders)
+    } else {
+      for k in col.kids() {
+        if !riders.contains(k.id()) {
+          riders.push(k.id())
+          // (a section's body reshapes; every head and rule rides)
+          if !shapes.contains(k.id()) {
+            moves.moves_with(k)
+          }
+        }
+      }
+      accordion_ride_under(col, parent, moves, riders)
+    }
+  }
+  signals::after_flush(fn() { ride() })
+  for i, item in items {
+    let id = item.id
+    let is_open = fn() { open().contains(id) }
+    let off = fn() { item.disabled || disabled() }
+    if look == AccordionLook::AccordionRuled && i > 0 {
+      let _ = Separator(col)
+    }
+    let shown = desktop_tokens::way_on(col, is_open, spec=desktop_tokens::m_fold_open, back=desktop_tokens::m_fold_close, reach=desktop_tokens::fold_glyph, tint=1.0)
+    let _ = col.box(fn(head : view::View) -> Unit {
+      let _ = head.group_alpha(view::Live::By(fn() { if off() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+      accordion_head(head, look, titles(item), is_open, shown, off, fn() {
+        ride()
+        // (pressed again on its way: it turns back from where it is drawn, as fast as it goes)
+        let at = head.cause_at()
+        if shown.goes_at(at) {
+          col.note_way_reversed(at)
+        }
+        accordion_change(fn() { toggle(id) })
+      })
+    })
+    let _ = col.box(fn(cut : view::View) -> Unit {
+      let _ = cut.shrink(view::Live::Is(0.0)).clips(view::Live::Is(true))
+      // (it clips, so it is drawn at its size on its way in every look: a card's too, else closing cuts it to nothing
+      // on the first frame)
+      moves.reshapes(cut, carry=fn() { true })
+      shapes.push(cut.id())
+      accordion_body(cut, look, is_open, shown, fn(inner) { content(inner, id) })
+    })
+  }
+}
+
+///| An accordion of `items`, open as `open` says (the ids open), told `on_change` what a press asks to be open; one open
+///| at a time (pressing an open one closes it) unless `multiple`. `content(v, id)` builds what the section `id` holds.
+#render_thread
+pub fn Accordion(
+  parent : view::View,
+  items~ : Array[AccordionItem],
+  open~ : () -> Array[String],
+  on_change~ : (Array[String]) -> Unit,
+  multiple~ : Bool = false,
+  disabled~ : () -> Bool = fn() { false },
+  content~ : (view::View, String) -> Unit,
+) -> view::View {
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+    accordion_build(parent, col, items, AccordionLook::AccordionRuled, open, fn(id) {
+      on_change(accordion_toggled(signals::untracked(open), id, multiple~))
+    }, disabled, content)
+  })
+}
+
+///| One bare section called `title`, open while `open` says, told `on_toggle` the state a press asks for; `children`
+///| is what it holds, standing under its words.
+#render_thread
+pub fn Collapsible(
+  parent : view::View,
+  title~ : () -> String,
+  open~ : () -> Bool,
+  on_toggle~ : (Bool) -> Unit,
+  disabled~ : () -> Bool = fn() { false },
+  children~ : (view::View) -> Unit,
+) -> view::View {
+  accordion_single(parent, AccordionLook::AccordionBare, title, open, on_toggle, disabled, children)
+}
+
+///| One section in a grey well card (`fold_card_r`), called `title`, open while `open` says, told `on_toggle` the
+///| state a press asks for; `children` is what it holds, `fold_card_pad` in from the card's sides.
+#render_thread
+pub fn DisclosureGroup(
+  parent : view::View,
+  title~ : () -> String,
+  open~ : () -> Bool,
+  on_toggle~ : (Bool) -> Unit,
+  disabled~ : () -> Bool = fn() { false },
+  children~ : (view::View) -> Unit,
+) -> view::View {
+  accordion_single(parent, AccordionLook::AccordionCard, title, open, on_toggle, disabled, children)
+}
+
+///| One section drawn as `look` says.
+fn accordion_single(
+  parent : view::View,
+  look : AccordionLook,
+  title : () -> String,
+  open : () -> Bool,
+  on_toggle : (Bool) -> Unit,
+  disabled : () -> Bool,
+  children : (view::View) -> Unit,
+) -> view::View {
+  let id = "section"
+  let item = AccordionItem::new(id, signals::untracked(title))
+  let ids = fn() { if open() { [id] } else { [] } }
+  let toggle = fn(_id : String) { on_toggle(!signals::untracked(open)) }
+  if look == AccordionLook::AccordionCard {
+    Surface(parent, kind=SurfaceKind::Well, radius=SurfaceRadius::R(desktop_tokens::fold_card_r), clips=true, children=fn(card : view::View) -> Unit {
+      let _ = card.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+      accordion_build(parent, card, [item], look, ids, toggle, disabled, fn(v, _id) { children(v) }, titles=fn(_item) { title })
+    })
+  } else {
+    parent.box(fn(col : view::View) -> Unit {
+      let _ = col.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+      accordion_build(parent, col, [item], look, ids, toggle, disabled, fn(v, _id) { children(v) }, titles=fn(_item) { title })
+    })
+  }
+}

@@ -1,0 +1,287 @@
+///| List rows (organisms):
+///|
+///| - `Item`: a desktop list row `36pt` (`item_h`) at least: a lead (a `16pt` glyph or an avatar) on its words' first
+///|   line, a title and a second line that wrap (never cut), what ends it, and the actions a pointer over it shows at its
+///|   end. Pressable where `on_press` says (washed under the pointer, pressed on the down), chosen as `selected` says
+///|   (`Selection`'s quiet fill). Its actions fade in as the pointer comes over the row, as the keyboard's focus comes
+///|   into it, or while it is chosen, and fade out again; while they are not seen they take no press (nothing is
+///|   pressed through a control that is not there), and they are always reachable by the keyboard. In a `WellGroup`
+///|   a cut lies between each two rows, never two together, never on the well's edge.
+///| - `AvatarGroup`: up to `avatar_group_most` avatars, each lying `avatar_overlap` over the one before it and ringed
+///|   in what it stands on (it reads cut out of the one under it), then how many more there are.
+///| - `PeopleList`: a long list of people (an avatar, a name, a second line), `48pt` rows, made only as they come in
+///|   sight and let go as they leave it: a thousand people cost what a screenful does (`View::scrolls_window`, its rows
+///|   reused as it scrolls), with the thin bar of a scroll area.
+
+import "desktop_tokens"
+import "signals"
+import "text"
+import "view"
+
+///| What leads a row: nothing, a glyph of the icon set, an avatar of a person (their name: initials and a hue of
+///| their own), or the caller's own.
+pub enum ItemLead {
+  LeadNone
+  LeadGlyph(String)
+  LeadAvatar(String)
+  LeadCustom((view::View) -> Unit)
+}
+
+///| An action a row shows at its end while the pointer is over it: a glyph called `label`, `on_press` pressed.
+pub struct ItemAction {
+  pub glyph : String
+  pub label : String
+  pub on_press : () -> Unit
+}
+
+///|
+pub fn ItemAction::new(glyph : String, label : String, on_press : () -> Unit) -> ItemAction {
+  ItemAction::{ glyph, label, on_press }
+}
+
+///| The initials of `name`: the first grapheme cluster of its first two words, whole (a Chinese character, a letter
+///| with its marks, a flag), never a byte cut out of one.
+pub fn item_initials(name : String) -> String {
+  let words = name.split(" ")
+  let out : Array[String] = []
+  for w in words {
+    if w.length() > 0 && out.length() < 2 {
+      out.push(w.slice(0, text::next_grapheme_utf8(w, 0)))
+    }
+  }
+  out.join("")
+}
+
+///| The lead `lead` in `row`, `big` an avatar a size up (a two-line row's).
+fn item_lead(row : view::View, lead : ItemLead, big : Bool) -> Unit {
+  match lead {
+    LeadNone => ()
+    LeadGlyph(name) => { let _ = Glyph(row, name~, size=desktop_tokens::item_glyph, ink=Ink::Secondary) }
+    LeadAvatar(name) => {
+      let _ = Avatar(row, content=fn() { AvatarContent::Initials(item_initials(name)) }, size=if big { AvatarSize::M } else { AvatarSize::S }, tint=avatar_tint_of(name))
+    }
+    LeadCustom(f) => f(row)
+  }
+}
+
+///| The actions `actions` at the end of `row`, seen as `reveal` has them (`0 … 1`), taking presses only while seen
+///| and none while `disabled`.
+fn item_actions(row : view::View, actions : Array[ItemAction], reveal : () -> Double, disabled : () -> Bool) -> Unit {
+  if actions.length() == 0 {
+    return
+  }
+  let _ = row.box(fn(acts : view::View) -> Unit {
+    let _ = acts
+    .row(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .gap(view::Live::Is(desktop_tokens::item_action_gap))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .group_alpha(view::Live::By(reveal))
+    for a in actions {
+      let _ = Pressable(
+        acts,
+        label=fn() { a.label },
+        on_press=a.on_press,
+        feel=PressFeel::None,
+        haptic=Haptic::Tap,
+        disabled~,
+        // (not seen, not pressed: nothing is pressed through where it no longer shows)
+        shown=reveal,
+        children=fn(b : view::View) -> Unit {
+          let _ = b.fixed(desktop_tokens::ctl_xs, desktop_tokens::ctl_xs).center()
+          pressable_wash(b, by=b, feel=PressFeel::Wash(SurfaceKind::Pill), radius=SurfaceRadius::R(desktop_tokens::r_s))
+          let _ = Glyph(b, name=a.glyph, size=desktop_tokens::item_glyph, ink=Ink::Secondary, optical=true)
+        },
+      )
+    }
+  })
+}
+
+///| A row called `title` (`subtitle` under it where said), led by `lead`, ended by `trailing` and, at its end, the
+///| `actions` a pointer over it shows; chosen as `selected` says; pressed, `on_press` runs (none: it takes no press but
+///| its actions'). While `disabled` it draws at `press_off_alpha` and takes no press.
+#render_thread
+pub fn Item(
+  parent : view::View,
+  title~ : () -> String,
+  subtitle? : () -> String,
+  lead~ : ItemLead = ItemLead::LeadNone,
+  trailing? : (view::View) -> Unit,
+  actions~ : Array[ItemAction] = [],
+  selected~ : () -> Bool = fn() { false },
+  on_press? : () -> Unit,
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  let body = fn(face : view::View, target : view::View) -> Unit {
+    // (its actions shown while the pointer is over it, the keyboard's focus is in it, or it is chosen)
+    let reveal = desktop_tokens::way_on(
+      face,
+      // (never while disabled: what takes no press shows none to take)
+      fn() { !disabled() && (target.pointed_in() || target.focused() || target.has_focus_within() || target.press_shown() || selected()) },
+      spec=desktop_tokens::m_hover_in,
+      back=desktop_tokens::m_hover_out,
+      tint=1.0,
+    )
+    let _ = Selection(face, selected~, children=fn(row : view::View) -> Unit {
+      let _ = row
+      .row(view::Live::Is(true))
+      .fills_across(view::Live::Is(true))
+      .min_height(view::Live::Is(Some(desktop_tokens::item_h)))
+      .padding(view::Live::By(fn() {
+        let th = desktop_tokens::theme(row)
+        (th.gap(desktop_tokens::item_side), th.gap(desktop_tokens::item_drop), th.gap(desktop_tokens::item_side), th.gap(desktop_tokens::item_drop))
+      }))
+      .gap(view::Live::Is(desktop_tokens::item_gap))
+      .lines_up_first_line(view::Live::Is(true))
+      .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+      item_lead(row, lead, subtitle is Some(_))
+      let _ = row.box(fn(words : view::View) -> Unit {
+        let _ = gives_way(words).gap(view::Live::Is(desktop_tokens::item_line_gap))
+        let _ = Label(words, text=title, style=desktop_tokens::row_title_style, lines=Lines::Wrap)
+        match subtitle {
+          Some(f) => { let _ = Label(words, text=f, style=desktop_tokens::row_sub_style, ink=Ink::Secondary, lines=Lines::Wrap) }
+          None => ()
+        }
+      })
+      match trailing {
+        Some(f) => f(row)
+        None => ()
+      }
+      item_actions(row, actions, fn() { reveal.shown(row) }, disabled)
+    })
+  }
+  match on_press {
+    Some(press) => {
+      let v = Pressable(parent, label=title, on_press=press, feel=PressFeel::RowWash, disabled~, selected~, children=fn(b : view::View) -> Unit {
+        let _ = b.fills_across(view::Live::Is(true))
+        body(b, b)
+      })
+      separated_over(v, tone=SeparatorTone::Cut, inset=SeparatorInset::Text)
+      v
+    }
+    None =>
+    parent.box(fn(b : view::View) -> Unit {
+      let _ = b.fills_across(view::Live::Is(true)).points(view::Live::Is(true))
+      // (no press of its own but actions: the row itself takes the keyboard's focus, so its actions show and are
+      // reached by the keyboard, never kept unseen and so unfocusable)
+      if actions.length() > 0 {
+        let _ = b
+        .focusable(view::Live::By(fn() { !disabled() }))
+        .says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=title(), disabled=disabled())) }))
+        let _ = focus_ring_on(b, by=b)
+      }
+      separated_over(b, tone=SeparatorTone::Cut, inset=SeparatorInset::Text)
+      body(b, b)
+    })
+  }
+}
+
+///| The avatars of `names` (followed), up to `most`, each lying `avatar_overlap` over the one before it, ringed in
+///| what the group stands on; past `most`, how many more there are in a pill of its own. Read out as a group of them.
+#render_thread
+pub fn AvatarGroup(
+  parent : view::View,
+  names~ : () -> Array[String],
+  most~ : Int = desktop_tokens::avatar_group_most,
+  size~ : AvatarSize = AvatarSize::S,
+) -> view::View {
+  parent.box(fn(g : view::View) -> Unit {
+    let _ = g.row(view::Live::Is(true)).shrink(view::Live::Is(0.0)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+    let _ = g.says(view::Live::By(fn() {
+      Some(view::said(view::Role::Group, label=names().join(", ")))
+    }))
+    let ring = fn() { surface_fill_here(g) }
+    g.pick(names, fn(row : view::View, all : Array[String]) -> Unit {
+      let _ = row.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+      let shown = if all.length() > most { most - 1 } else { all.length() }
+      for i = 0; i < shown; i = i + 1 {
+        let name = all[i]
+        let _ = row.box(fn(slot : view::View) -> Unit {
+          if i > 0 {
+            let _ = slot.margin(view::Live::Is((0.0 - desktop_tokens::avatar_overlap, 0.0, 0.0, 0.0)))
+          }
+          let _ = Avatar(slot, content=fn() { AvatarContent::Initials(item_initials(name)) }, size~, tint=avatar_tint_of(name), ring_by=ring)
+          let _ = slot.points(view::Live::Is(false))
+        })
+      }
+      if all.length() > shown {
+        let more = all.length() - shown
+        let _ = row.box(fn(slot : view::View) -> Unit {
+          let _ = slot.margin(view::Live::Is((0.0 - desktop_tokens::avatar_overlap, 0.0, 0.0, 0.0)))
+          let _ = Avatar(slot, content=fn() { AvatarContent::Initials("+\{more}") }, size~, tint=AvatarTint::Neutral, ring_by=ring, whole=true)
+        })
+      }
+    }, at_once=true)
+  })
+}
+
+///| One person of a people list: `id` keeps their row, `name` and `detail` (their role, their address) its two lines.
+#derive(Eq)
+pub struct Person {
+  pub id : String
+  pub name : String
+  pub detail : String
+}
+
+///|
+pub fn Person::new(id : String, name : String, detail : String) -> Person {
+  Person::{ id, name, detail }
+}
+
+///| A list of `people` (followed) in the room it is given, scrolling up and down with the thin bar of a scroll area,
+///| each a `48pt` row (an avatar, their name, `detail` under it) made only while it is in sight and reused as it
+///| scrolls; the one `selected` names chosen, `on_select` told the one pressed. `scroll`: how far it is scrolled (one
+///| its owner keeps; else its own).
+#render_thread
+pub fn PeopleList(
+  parent : view::View,
+  people~ : () -> Array[Person],
+  selected~ : () -> String = fn() { "" },
+  on_select~ : (String) -> Unit = fn(_id) { () },
+  scroll? : view::Scroll,
+) -> view::View {
+  parent.box(fn(area : view::View) -> Unit {
+    let _ = gives_way(area).fills_across(view::Live::Is(true))
+    let s = match scroll {
+      Some(s) => s
+      None => view::Scroll::list()
+    }
+    // (people kept by their id as the node's own: a row reads its own person by its key, told only as that one
+    // changes, never walking the list; the choice read by member, so a change of it tells the two rows it concerns)
+    let keyed = area.keyed_by(people, fn(p : Person) { p.id })
+    let keys = fn() { keyed.keys() }
+    let find = fn(id : String) -> Person {
+      match keyed.get(id) {
+        Some(p) => p
+        None => Person::new(id, "", "")
+      }
+    }
+    let chosen = area.selected(fn() {
+      let id = selected()
+      if id == "" { None } else { Some(id) }
+    })
+    let row_of = fn(v : view::View, key : () -> String) -> Unit {
+      let who = fn() { find(key()) }
+      let _ = v.fills_across(view::Live::Is(true)).height(view::Live::Is(Some(desktop_tokens::people_row_h)))
+      let _ = Item(
+        v,
+        title=fn() { who().name },
+        subtitle=fn() { who().detail },
+        lead=ItemLead::LeadCustom(fn(row) {
+          let _ = Avatar(row, content=fn() { AvatarContent::Initials(item_initials(who().name)) }, size=AvatarSize::M, tint=AvatarTint::Neutral)
+        }),
+        selected=fn() { chosen(key()) },
+        on_press=fn() { on_select(signals::untracked(key)) },
+      )
+    }
+    let _ = area.scrolls_window(
+      s,
+      keys,
+      fn(v : view::View, k : String) -> Unit { row_of(v, fn() { k }) },
+      est=desktop_tokens::people_row_h,
+      bar=scroll_bar_of(area),
+      reused=fn(_k : String) -> Option[Int] { Some(0) },
+      make_reused=row_of,
+    )
+  })
+}

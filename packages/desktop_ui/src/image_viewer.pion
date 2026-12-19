@@ -1,0 +1,387 @@
+///| Pictures (organisms):
+///|
+///| - `ImageViewer`: a lightbox over the window. The picture shown whole, `viewer_side` in from the window's sides, on
+///|   a scrim; a round close button at the top right, the one before and the one after at the sides. It comes growing
+///|   from `viewer_from_scale` and fading in with its scrim on `Motion::Medium` (out on the quicker exit), laid out
+///|   once. The wheel zooms it from whole to `viewer_zoom_most` about its middle on `m_viewer`, a drag pans it while it
+///|   is zoomed (followed one to one, kept where the picture still covers the stage), a double click zooms it in or
+///|   back out whole; `↑` and `↓` zoom by `viewer_zoom_key`. `←` and `→` (and the side buttons) go to
+///|   the picture before and after, whole again; Escape, the close button or a press on the scrim closes it. A zoom,
+///|   a pan and a step to another picture are drawn on the compositor (`laid == 0`); at rest nothing is drawn.
+///| - `Carousel`: slides one wide side by side, one shown, its track sliding on `m_slide` from where it is drawn;
+///|   dots under it say which is shown and go to their slide, quiet round buttons at their ends to the one before and
+///|   after (none before the first, none after the last), never over what a slide says; `←` `→` with the keyboard's
+///|   focus in it.
+///| - `CoverGrid`: square tiles of pictures `cover_r` round, `cover_gap` apart, `cover_columns` across; a press on one
+///|   opens it (washed as a press is, never scaled).
+///| - `PhotoStack`: up to `stack_most` pictures fanned one over another, each turned `stack_turn` from the one over it
+///|   and set off `stack_shift`, the first on top.
+
+import "desktop_tokens"
+import "headless"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| A picture to show: its `source` (what the host keeps it by) and `label`, what a screen reader calls it.
+#derive(Eq)
+pub struct ViewerPhoto {
+  pub source : String
+  pub label : String
+}
+
+///|
+pub fn ViewerPhoto::new(source : String, label : String) -> ViewerPhoto {
+  ViewerPhoto::{ source, label }
+}
+
+///| `x` kept inside `lo … hi`.
+fn image_viewer_clamp(x : Double, lo : Double, hi : Double) -> Double {
+  if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+///| How far a picture `w` by `h` zoomed `z` times may be panned off its middle, either way, so it still covers the
+///| stage it was fitted in.
+pub fn image_viewer_pan_most(w : Double, h : Double, z : Double) -> (Double, Double) {
+  let k = if z > 1.0 { (z - 1.0) / 2.0 } else { 0.0 }
+  (w * k, h * k)
+}
+
+///| A lightbox in `parent` (put it over a page's content, last) of `photos`, open while `open` says, showing the one
+///| `index` says; `label` what a screen reader calls it. The node of its layer.
+#render_thread
+pub fn ImageViewer(
+  parent : view::View,
+  photos~ : () -> Array[ViewerPhoto],
+  open~ : signals::Signal[Bool],
+  index~ : signals::Signal[Int],
+  label~ : String = "Photo viewer",
+) -> view::View {
+  let ways = FloatWays::new(tempo=desktop_tokens::Motion::Medium, from=desktop_tokens::viewer_from_scale)
+  let zoom = motion::NodeWay::new(1.0)
+  let pan = signals::signal((0.0, 0.0))
+  parent.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    let close = fn() { view::transition(fn() { open.set(false) }) }
+    let count = fn() { photos().length() }
+    let now = fn() {
+      let ps = photos()
+      let i = index.get()
+      if i >= 0 && i < ps.length() { ps[i] } else { ViewerPhoto::new("", "") }
+    }
+    // (the picture's stage: where it is fitted, read as it is laid out)
+    let stage_node : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let stage_size = fn() {
+      match stage_node.v {
+        Some(s) =>
+        match s.laid_size_told() {
+          Some(wh) => wh
+          None => (0.0, 0.0)
+        }
+        None => (0.0, 0.0)
+      }
+    }
+    let zoom_to = fn(v : view::View, z : Double) {
+      let to = image_viewer_clamp(z, desktop_tokens::viewer_zoom_least, desktop_tokens::viewer_zoom_most)
+      desktop_tokens::go_way(zoom, v, to, desktop_tokens::m_viewer, reach=signals::untracked(fn() { stage_size().0 }), tint=0.0)
+      // (the pan kept where the picture, as big as it is going, still covers the stage)
+      let (w, h) = signals::untracked(stage_size)
+      let (mx, my) = image_viewer_pan_most(w, h, to)
+      let (px, py) = signals::untracked(fn() { pan.get() })
+      pan.set((image_viewer_clamp(px, 0.0 - mx, mx), image_viewer_clamp(py, 0.0 - my, my)))
+    }
+    let go = fn(by : Int) {
+      let i = signals::untracked(fn() { index.get() }) + by
+      if i >= 0 && i < signals::untracked(count) {
+        zoom.stop()
+        zoom.put(1.0)
+        pan.set((0.0, 0.0))
+        index.set(i)
+      }
+    }
+    let _ = headless::overlay(
+      layer,
+      fn(_how : headless::OverlayDismiss) { close() },
+      fn(v : view::View, _o : headless::Overlay) {
+        let _ = v.over(view::Live::Is(true)).owns(fn() {
+          ways.stop()
+          zoom.stop()
+        })
+        ways.follow(v, fn() { open.get() }, reach=fn() { layer.window_w() * (1.0 - desktop_tokens::viewer_from_scale) / 2.0 })
+        // (opened again: whole, from its middle)
+        v.reacts(fn() { open.get() }, at_start=false, fn(on : Bool) {
+          if on {
+            zoom.stop()
+            zoom.put(1.0)
+            pan.set((0.0, 0.0))
+          }
+        })
+        // (the scrim: a press on it closes the viewer)
+        let _ = v.box(fn(s : view::View) -> Unit {
+          let _ = s.over(view::Live::Is(true)).on_press(close).says(view::Live::Is(Some(view::said(view::Role::Button, label="Close"))))
+          let _ = surface(s, SurfaceKind::Canvas, tells=false, fill_by=fn() { desktop_tokens::with_alpha(desktop_tokens::theme(s).scrim, ways.shown(s)) })
+        })
+        // (the picture, fitted whole, zoomed and panned on the compositor)
+        let _ = v.box(fn(stage : view::View) -> Unit {
+          let side = desktop_tokens::viewer_side
+          let _ = stage
+          .over(view::Live::Is(true))
+          .over_at(view::Live::Is((Some(side), Some(side), Some(side), Some(side))))
+          .clips(view::Live::Is(true))
+          .scale(view::Live::By(fn() { ways.scale(stage) }))
+          .group_alpha(view::Live::By(fn() { ways.shown(stage) }))
+          .says(view::Live::By(fn() {
+            Some(view::said(view::Role::Image, label=now().label, value="\{index.get() + 1} of \{count()}"))
+          }))
+          stage_node.v = Some(stage)
+          let _ = signals::untracked(fn() { stage.laid_size_told() })
+          let _ = stage.on_wheel(fn(w : view::Wheel) {
+            if w.dy != 0.0 {
+              zoom_to(stage, zoom.target() - w.dy / 100.0 * desktop_tokens::viewer_zoom_per_notch)
+            }
+          })
+          // (the keys, while it is open: its own node's, the overlay's Escape left to it)
+          let _ = stage.on_key(fn(k : view::Key) -> Bool {
+            if !open.untracked() || k.mods != 0 {
+              return false
+            }
+            if k.code == ui::key_code_left {
+              go(-1)
+            } else if k.code == ui::key_code_right {
+              go(1)
+            } else if k.code == ui::key_code_up {
+              zoom_to(stage, zoom.target() + desktop_tokens::viewer_zoom_key)
+            } else if k.code == ui::key_code_down {
+              zoom_to(stage, zoom.target() - desktop_tokens::viewer_zoom_key)
+            } else {
+              return false
+            }
+            true
+          })
+          let grab = signals::ref_new((0.0, 0.0))
+          let moved = signals::ref_new(false)
+          let _ = stage.on_drag(fn(d : view::Drag) {
+            match d.kind {
+              view::DragIs::Down => {
+                grab.v = signals::untracked(fn() { pan.get() })
+                moved.v = false
+              }
+              view::DragIs::Moved => {
+                moved.v = moved.v || d.ox.abs() > 0.5 || d.oy.abs() > 0.5
+                let (w, h) = signals::untracked(stage_size)
+                let (mx, my) = image_viewer_pan_most(w, h, zoom.target())
+                pan.set((image_viewer_clamp(grab.v.0 + d.ox, 0.0 - mx, mx), image_viewer_clamp(grab.v.1 + d.oy, 0.0 - my, my)))
+              }
+              // (a drag is no click: the next press starts a double click afresh)
+              view::DragIs::Up =>
+              if moved.v {
+                stage.twice_forgot()
+              } else if stage.twice(d) {
+                zoom_to(stage, if zoom.target() > desktop_tokens::viewer_zoom_least { desktop_tokens::viewer_zoom_least } else { desktop_tokens::viewer_zoom_least + 1.0 })
+              }
+              _ => ()
+            }
+          }, captures=true)
+          let _ = stage.box(fn(pic : view::View) -> Unit {
+            let _ = pic
+            .over(view::Live::Is(true))
+            .scale(view::Live::By(fn() { zoom.shown(pic) }))
+            .offset(view::Live::By(fn() { pan.get() }))
+            let _ = photo(pic, source=fn() { now().source }, label=fn() { now().label }, whole=true)
+          })
+        })
+        // (its buttons, on the floating fill: close at the top right, the one before and after at the sides)
+        let button = fn(icon : String, name : String, at : () -> (Option[Double], Option[Double], Option[Double], Option[Double]), able : () -> Bool, press : () -> Unit) {
+          let _ = v.box(fn(slot : view::View) -> Unit {
+            let _ = slot
+            .over(view::Live::Is(true))
+            .over_at(view::Live::By(at))
+            .group_alpha(view::Live::By(fn() { ways.shown(slot) }))
+            let _ = IconButton(slot, icon~, label=fn() { name }, on_press=press, kind=IconButtonKind::Floating, shape=IconButtonShape::Round, disabled=fn() { !able() })
+          })
+        }
+        let edge = desktop_tokens::viewer_button_side
+        let mid = fn() { Some(v.window_h() / 2.0 - desktop_tokens::viewer_button / 2.0) }
+        button("close", "Close", fn() { (None, Some(edge), Some(edge), None) }, fn() { true }, close)
+        button("chevron-left", "Previous photo", fn() { (Some(edge), mid(), None, None) }, fn() { index.get() > 0 }, fn() { go(-1) })
+        button("chevron-right", "Next photo", fn() { (None, mid(), Some(edge), None) }, fn() { index.get() < count() - 1 }, fn() { go(1) })
+      },
+      modal=true,
+      inert=fn() { !open.get() },
+      label=fn() { label },
+    )
+  })
+}
+
+///| A carousel of `count` slides in `parent`'s width, `slide(v, i)` building the `i`th, the one `index` says shown;
+///| `label` what a screen reader calls it; `arrows`: its side buttons drawn (else its holder steps it). Its track slides on `m_slide`, laying nothing out.
+#render_thread
+pub fn Carousel(
+  parent : view::View,
+  count~ : Int,
+  index~ : signals::Signal[Int],
+  slide~ : (view::View, Int) -> Unit,
+  label~ : String = "Carousel",
+  arrows~ : Bool = true,
+) -> view::View {
+  let way = motion::NodeWay::new(signals::untracked(fn() { index.get() }).to_double())
+  parent.box(fn(c : view::View) -> Unit {
+    let _ = c
+    .fills_across(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .gap(view::Live::Is(desktop_tokens::carousel_dots_above))
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Group, label~, value="\{index.get() + 1} of \{count}")) }))
+    let step = fn(to : Int) {
+      if to >= 0 && to < count {
+        index.set(to)
+      }
+    }
+    // (its laid width asked for while building, so the very first step already knows how far a slide goes)
+    let _ = signals::untracked(fn() { c.laid_size_told() })
+    c.reacts(fn() { index.get() }, at_start=false, fn(i : Int) {
+      desktop_tokens::go_way(way, c, i.to_double(), desktop_tokens::m_slide, reach=match c.laid_size_told() { Some((w, _)) => w; None => 0.0 }, tint=0.0)
+    })
+    let _ = c.on_focused_key(fn(k : view::Key) -> Bool {
+      if k.mods != 0 {
+        return false
+      }
+      if k.code == ui::key_code_left {
+        step(signals::untracked(fn() { index.get() }) - 1)
+        true
+      } else if k.code == ui::key_code_right {
+        step(signals::untracked(fn() { index.get() }) + 1)
+        true
+      } else {
+        false
+      }
+    })
+    let _ = c.box(fn(viewport : view::View) -> Unit {
+      let _ = viewport.fills_across(view::Live::Is(true)).clips(view::Live::Is(true))
+      let _ = signals::untracked(fn() { viewport.laid_size_told() })
+      let width = fn() {
+        match viewport.laid_size_told() {
+          Some((w, _)) => w
+          None => 0.0
+        }
+      }
+      let _ = viewport.box(fn(track : view::View) -> Unit {
+        let _ = track.row(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+        let _ = desktop_tokens::moved_by_way(track, way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+          (0.0 - way.value_at(t) * width(), 0.0)
+        })
+        for i = 0; i < count; i = i + 1 {
+          let at = i
+          let _ = track.box(fn(s : view::View) -> Unit {
+            let _ = s
+            .width(view::Live::By(fn() { Some(width()) }))
+            .shrink(view::Live::Is(0.0))
+            .clips(view::Live::Is(true))
+            .hides(view::Live::By(fn() { index.get() != at }))
+            slide(s, at)
+          })
+        }
+      })
+    })
+    // (its dots: which is shown, each going to its slide)
+    let _ = c.box(fn(dots : view::View) -> Unit {
+      let _ = dots
+      .row(view::Live::Is(true))
+      .lies_along(view::Live::Is(view::Lies::Middle))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .gap(view::Live::Is(desktop_tokens::carousel_dot_gap))
+      // (the one before and after, at the dots' ends: never over what a slide says)
+      let side = fn(icon : String, name : String, able : () -> Bool, by : Int) {
+        if arrows {
+          let _ = IconButton(dots, icon~, label=fn() { name }, on_press=fn() { step(signals::untracked(fn() { index.get() }) + by) }, kind=IconButtonKind::Ghost, size=IconButtonSize::Compact, shape=IconButtonShape::Round, disabled=fn() { !able() })
+        }
+      }
+      side("chevron-left", "Previous slide", fn() { index.get() > 0 }, -1)
+      for i = 0; i < count; i = i + 1 {
+        let at = i
+        let _ = Pressable(dots, label=fn() { "Slide \{at + 1}" }, on_press=fn() { step(at) }, feel=PressFeel::None, role=view::Role::Tab, selected=fn() { index.get() == at }, children=fn(hit : view::View) -> Unit {
+          let _ = hit.focusable(view::Live::Is(false))
+          pressable_extend(hit, visual=desktop_tokens::carousel_dot)
+          let _ = hit.box(fn(dot : view::View) -> Unit {
+            let shown = desktop_tokens::way_on(dot, fn() { index.get() == at }, spec=desktop_tokens::m_choose, tint=1.0)
+            let _ = carousel_dot(dot, shown=fn() { shown.shown(dot) })
+          })
+        })
+      }
+      side("chevron-right", "Next slide", fn() { index.get() < count - 1 }, 1)
+    })
+  })
+}
+
+///| A grid of `photos` (followed), `columns` across, square tiles `cover_r` round; `on_open` told which one a press
+///| opens.
+#render_thread
+pub fn CoverGrid(
+  parent : view::View,
+  photos~ : () -> Array[ViewerPhoto],
+  on_open~ : (Int) -> Unit,
+  columns~ : Int = desktop_tokens::cover_columns,
+) -> view::View {
+  parent.box(fn(g : view::View) -> Unit {
+    let _ = g.fills_across(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::cover_gap))
+    let ps = signals::untracked(photos)
+    // (never fewer than one across: no columns would be no grid, and a division by none)
+    let columns = if columns < 1 { 1 } else { columns }
+    let rows = (ps.length() + columns - 1) / columns
+    for r = 0; r < rows; r = r + 1 {
+      let _ = g.box(fn(line : view::View) -> Unit {
+        let _ = line.row(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::cover_gap))
+        for c = 0; c < columns; c = c + 1 {
+          let i = r * columns + c
+          let _ = line.box(fn(cell : view::View) -> Unit {
+            let _ = cell.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).min_width(view::Live::Is(Some(0.0)))
+            if i < ps.length() {
+              let item = fn() {
+                let now = photos()
+                if i < now.length() { now[i] } else { ps[i] }
+              }
+              let _ = Pressable(cell, label=fn() { item().label }, on_press=fn() { on_open(i) }, feel=PressFeel::None, children=fn(face : view::View) -> Unit {
+                let _ = face.fills_across(view::Live::Is(true))
+                let _ = AspectRatio(face, ratio=1.0, children=fn(box : view::View) -> Unit {
+                  let _ = photo(box, source=fn() { item().source }, label=fn() { item().label }, radius=SurfaceRadius::R(desktop_tokens::cover_r))
+                  // (the press's wash laid over the picture, never in place of its ground)
+                  let _ = box.box(fn(wash : view::View) -> Unit {
+                    let _ = wash.over(view::Live::Is(true)).points(view::Live::Is(false))
+                    pressable_wash(wash, by=face, feel=PressFeel::RowWash, radius=SurfaceRadius::R(desktop_tokens::cover_r))
+                  })
+                })
+              })
+            }
+          })
+        }
+      })
+    }
+  })
+}
+
+///| Up to `stack_most` of `photos` (followed) fanned one over another in a square `size` across (`stack_inset` in, so
+///| they fan inside it), the first on top, each under it turned `stack_turn` further and set off `stack_shift`; read out as one picture of them all.
+#render_thread
+pub fn PhotoStack(parent : view::View, photos~ : () -> Array[ViewerPhoto], size~ : Double = desktop_tokens::stack_side, label~ : String = "Photos") -> view::View {
+  parent.box(fn(s : view::View) -> Unit {
+    let _ = s.fixed(size, size).says(view::Live::By(fn() { Some(view::said(view::Role::Image, label~, value="\{photos().length()} photos")) }))
+    // (the last of those shown first, so the first is drawn on top)
+    let mut k = desktop_tokens::stack_most - 1
+    while k >= 0 {
+      let at = k
+      let _ = s.box(fn(p : view::View) -> Unit {
+        let shown = fn() { at < photos().length() }
+        let i = desktop_tokens::stack_inset
+        let _ = p
+        .over(view::Live::Is(true))
+        .over_at(view::Live::Is((Some(i), Some(i), Some(i), Some(i))))
+        .hides(view::Live::Is(true))
+        .group_alpha(view::Live::By(fn() { if shown() { 1.0 } else { 0.0 } }))
+        .turn(view::Live::Is(at.to_double() * desktop_tokens::stack_turn))
+        .offset(view::Live::Is((at.to_double() * desktop_tokens::stack_shift, 0.0 - at.to_double() * desktop_tokens::stack_shift)))
+        let _ = photo(p, source=fn() { if shown() { photos()[at].source } else { "" } }, label=fn() { if shown() { photos()[at].label } else { "" } }, radius=SurfaceRadius::R(desktop_tokens::stack_r))
+      })
+      k = k - 1
+    }
+  })
+}

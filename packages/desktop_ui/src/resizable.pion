@@ -1,0 +1,390 @@
+///| Panes a person sizes (organisms):
+///|
+///| - `ResizablePanelGroup` with its `ResizablePanel`s and `ResizableHandle`s: panels side by side (`PanelsAcross`)
+///|   or one over another (`PanelsDown`), each its share (in percent) of the group's length, a handle between each
+///|   two. Dragging a handle trades length between the two panels beside it, each kept inside its own least and most;
+///|   the arrow keys along it step it a twentieth of the group, Home and End to its ends, a screen reader's Increment
+///|   and Decrement as the arrows (`headless::split`: read out a separator with its value); a double click puts every
+///|   panel back to the share it said at first.
+///| - `SplitView`: a sidebar `split_sidebar_w` wide at first beside a detail filling the rest, its width dragged
+///|   between `split_sidebar_least` and `split_sidebar_most` (never leaving the detail under `split_detail_least`),
+///|   stepped by the keys, put back by a double click.
+///|
+///| A handle is laid out as its `1pt` rule (`a_split_line`), reaching `split_reach` across over the panes beside it,
+///| the pointer a two-headed arrow over it; under the pointer, held or with the keyboard's focus the rule turns the
+///| accent, a colour on `m_hover_in`: nothing laid out. A drag lays the two panes out once for each move of the
+///| pointer and nothing else; at rest nothing is drawn. Disabled, a handle takes no drag, key or focus and the pointer
+///| stays an arrow.
+
+import "desktop_tokens"
+import "headless"
+import "signals"
+import "ui"
+import "ui_context"
+import "view"
+
+///| Which way a group's panels lie.
+#derive(Eq)
+pub enum PanelsDirection {
+  ///| Side by side, its handles upright between them.
+  PanelsAcross
+  ///| One over another, its handles lying between them.
+  PanelsDown
+}
+
+///| A panel as the group keeps it: the share it said at first (`-1`: none), its least and most share.
+struct ResizablePanelSaid {
+  said : Double
+  least : Double
+  most : Double
+}
+
+///| A group as its parts read it: which way it lies, its panels in the order made (`made` how many, followed: a
+///| panel's share is read again as the next is made), the shares a handle moved them to
+///| (empty: as said), how many handles it holds, and its node.
+struct ResizableGroupInfo {
+  across : Bool
+  panels : Array[ResizablePanelSaid]
+  made : signals::Signal[Int]
+  moved : signals::Signal[Array[Double]]
+  handles : signals::Ref[Int]
+  node : view::View
+}
+
+///| The group a part made in a node stands in.
+let resizable_group_ctx : ui_context::Context[Option[ResizableGroupInfo]] = ui_context::Context::new(fn() { None }, same=fn(
+  a : Option[ResizableGroupInfo],
+  b : Option[ResizableGroupInfo],
+) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.panels, y.panels)
+    (None, None) => true
+    _ => false
+  }
+})
+
+///| The shares `panels` say at first, in percent adding up to `100`: each as said, those that say none an equal part
+///| of what the others leave (at least an equal part of the whole), all then made to add up to the whole.
+pub fn resizable_said_shares(said : Array[Double]) -> Array[Double] {
+  let mut total_said = 0.0
+  let mut unsaid = 0
+  for s in said {
+    if s < 0.0 {
+      unsaid = unsaid + 1
+    } else {
+      total_said = total_said + s
+    }
+  }
+  let n = said.length()
+  let fair = if n > 0 { 100.0 / n.to_double() } else { 0.0 }
+  let left = if total_said < 100.0 { 100.0 - total_said } else { 0.0 }
+  let each = if unsaid > 0 {
+    let e = left / unsaid.to_double()
+    if e > fair { e } else if left > 0.0 { e } else { fair }
+  } else {
+    0.0
+  }
+  let mut total = 0.0
+  for s in said {
+    total = total + (if s < 0.0 { each } else { s })
+  }
+  let out : Array[Double] = []
+  for s in said {
+    let v = if s < 0.0 { each } else { s }
+    out.push(if total > 0.0 { v * 100.0 / total } else { 0.0 })
+  }
+  out
+}
+
+///| `a` and `b` (shares of two panels beside each other, `(share, least, most)`) with the line between them put at
+///| `x` (the share of the first): kept inside both panels' least and most, their sum kept.
+pub fn resizable_traded(a : (Double, Double, Double), b : (Double, Double, Double), x : Double) -> (Double, Double) {
+  let total = a.0 + b.0
+  let lo = if a.1 > total - b.2 { a.1 } else { total - b.2 }
+  let hi = if a.2 < total - b.1 { a.2 } else { total - b.1 }
+  let v = if x < lo { lo } else if x > hi { hi } else { x }
+  (v, total - v)
+}
+
+///| The shares of `g`'s panels now (followed).
+fn ResizableGroupInfo::shares(self : ResizableGroupInfo) -> Array[Double] {
+  let _ = self.made.get()
+  let moved = self.moved.get()
+  if moved.length() == self.panels.length() {
+    return moved
+  }
+  let said : Array[Double] = []
+  for p in self.panels {
+    said.push(p.said)
+  }
+  resizable_said_shares(said)
+}
+
+///| The share of the `i`th panel now (followed).
+fn ResizableGroupInfo::share(self : ResizableGroupInfo, i : Int) -> Double {
+  let s = self.shares()
+  if i >= 0 && i < s.length() { s[i] } else { 0.0 }
+}
+
+///| The group's length its panels share, in points: its own less its handles' rules (`0` till it is laid out).
+fn ResizableGroupInfo::span(self : ResizableGroupInfo) -> Double {
+  match self.node.laid_size_told() {
+    Some((w, h)) => (if self.across { w } else { h }) - self.handles.v.to_double() * desktop_tokens::rule_w
+    None => 0.0
+  }
+}
+
+///| A group of panels in `parent`, filling what holds it, lying as `direction` says; its panels and handles made by
+///| `children`. `on_layout` told each panel's share (in percent, in the order made) as a handle moves them.
+#render_thread
+pub fn ResizablePanelGroup(
+  parent : view::View,
+  direction~ : PanelsDirection = PanelsDirection::PanelsAcross,
+  on_layout~ : (Array[Double]) -> Unit = fn(_s) { () },
+  children~ : (view::View) -> Unit,
+) -> view::View {
+  parent.box(fn(g : view::View) -> Unit {
+    let across = direction == PanelsDirection::PanelsAcross
+    let info = ResizableGroupInfo::{
+      across,
+      panels: [],
+      made: signals::signal(0),
+      moved: signals::signal_by([], same=fn(a : Array[Double], b : Array[Double]) -> Bool { a == b }),
+      handles: signals::ref_new(0),
+      node: g,
+    }
+    resizable_group_ctx.provide_is(g, Some(info))
+    let _ = g
+    .row(view::Live::Is(across))
+    .grow(view::Live::Is(1.0))
+    .shrink(view::Live::Is(1.0))
+    .fills_across(view::Live::Is(true))
+    .min_width(view::Live::Is(Some(0.0)))
+    .min_height(view::Live::Is(Some(0.0)))
+    // (asked for before the first layout: a drag reads it as it moves)
+    let _ = signals::untracked(fn() { g.laid_size_told() })
+    children(g)
+    g.reacts(fn() { info.shares() }, at_start=false, on_layout)
+  })
+}
+
+///| A panel of the group it is made in, `default_size` percent of it at first (shared out equally among those that
+///| say none), between `min_size` and `max_size` percent as a handle moves it; `children` fill it.
+#render_thread
+pub fn ResizablePanel(
+  parent : view::View,
+  default_size? : Double,
+  min_size~ : Double = 0.0,
+  max_size~ : Double = 100.0,
+  children~ : (view::View) -> Unit,
+) -> view::View {
+  parent.box(fn(p : view::View) -> Unit {
+    let _ = p.basis(view::Live::Is(Some(0.0))).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0))).min_height(view::Live::Is(Some(0.0))).clips(view::Live::Is(true))
+    match resizable_group_ctx.untracked(parent) {
+      Some(g) => {
+        let i = g.panels.length()
+        g.panels.push(ResizablePanelSaid::{ said: default_size.unwrap_or(-1.0), least: min_size, most: max_size })
+        g.made.set(g.panels.length())
+        let _ = p.grow(view::Live::By(fn() { g.share(i) }))
+      }
+      None => { let _ = p.grow(view::Live::Is(1.0)) }
+    }
+    children(p)
+  })
+}
+
+///| A handle node made by `headless::split` in `parent`: laid out as the rule, reaching `split_reach` across over
+///| what is beside it, the pointer a two-headed arrow over it while it is able, its look `split_line`'s.
+fn resizable_handle_look(h : view::View, sp : headless::Split, across : Bool, grip : Bool) -> Unit {
+  let out = (desktop_tokens::split_reach - desktop_tokens::rule_w) / 2.0
+  let _ = h.shrink(view::Live::Is(0.0)).fills_across(view::Live::Is(true)).stacked(view::Live::Is(1))
+  let _ = if across {
+    h.width(view::Live::Is(Some(desktop_tokens::split_reach))).margin(view::Live::Is((-out, 0.0, -out, 0.0)))
+  } else {
+    h.height(view::Live::Is(Some(desktop_tokens::split_reach))).margin(view::Live::Is((0.0, -out, 0.0, -out)))
+  }
+  let _ = h.cursor(view::Live::By(fn() {
+    if sp.disabled() {
+      None
+    } else {
+      Some(if across { view::Cursor::ResizeX } else { view::Cursor::ResizeY })
+    }
+  }))
+  split_line(h, across~, hot=fn() { !sp.disabled() && (sp.hovered() || sp.dragging() || sp.focus_shown()) }, grip~)
+}
+
+///| `h`'s keys taken only while the keyboard's focus is on it (`headless::split` answers every key of its window,
+///| focused or not, so of two handles the one made last would take them all): the arrows along it step `value` a
+///| twentieth of `lo … hi`, Home and End to its ends, `change` told the value clamped. Nothing while `disabled`.
+fn resizable_keys(h : view::View, across : Bool, value : () -> Double, lo : Double, hi : Double, change : (Double) -> Unit, disabled : () -> Bool) -> Unit {
+  let step = (hi - lo) / 20.0
+  let _ = h.on_focused_key(fn(k : view::Key) -> Bool {
+    if disabled() || k.mods != 0 {
+      return false
+    }
+    let (dec, inc) = if across { (ui::key_code_left, ui::key_code_right) } else { (ui::key_code_up, ui::key_code_down) }
+    let cur = value()
+    let to = if k.code == dec {
+      cur - step
+    } else if k.code == inc {
+      cur + step
+    } else if k.code == ui::key_code_home {
+      lo
+    } else if k.code == ui::key_code_end {
+      hi
+    } else {
+      return false
+    }
+    let next = if to < lo { lo } else if to > hi { hi } else { to }
+    if next != cur {
+      change(next)
+    }
+    true
+  })
+}
+
+///| The handle between the panel made before it and the one made after, in the group it is made in; a grip on it
+///| where `with_handle`. `label`: what a screen reader calls it. While `disabled` it takes no drag, key or focus.
+#render_thread
+pub fn ResizableHandle(
+  parent : view::View,
+  with_handle~ : Bool = false,
+  label~ : () -> String = fn() { "Resize" },
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  guard resizable_group_ctx.untracked(parent) is Some(g) else { abort("ResizableHandle made outside a ResizablePanelGroup") }
+  // (between the panel made last and the next one)
+  let a = g.panels.length() - 1
+  // (a handle with no panel before it has nothing to size)
+  guard a >= 0 else { abort("ResizableHandle made before any ResizablePanel of its group") }
+  let b = a + 1
+  g.handles.v = g.handles.v + 1
+  let bounds = fn(i : Int) -> (Double, Double, Double) {
+    if i >= 0 && i < g.panels.length() {
+      (g.share(i), g.panels[i].least, g.panels[i].most)
+    } else {
+      (0.0, 0.0, 0.0)
+    }
+  }
+  // (the line's place along the group: every share before it, the first panel's own included)
+  let before = fn() {
+    let s = g.shares()
+    let mut sum = 0.0
+    for i = 0; i < a; i = i + 1 {
+      sum = sum + s[i]
+    }
+    sum
+  }
+  let value = fn() { before() + g.share(a) }
+  let change = fn(x : Double) {
+    let s = signals::untracked(fn() { g.shares() })
+    if b >= s.length() {
+      return
+    }
+    let base = signals::untracked(before)
+    let (na, nb) = signals::untracked(fn() { resizable_traded(bounds(a), bounds(b), x - base) })
+    let next = s.copy()
+    next[a] = na
+    next[b] = nb
+    g.moved.set(next)
+  }
+  let h = headless::split(
+    parent,
+    label,
+    value,
+    min=0.0,
+    max=100.0,
+    step=0.0,
+    change,
+    fn(h : view::View, sp : headless::Split) { resizable_handle_look(h, sp, g.across, with_handle) },
+    axis=if g.across { headless::SplitAxis::Horizontal } else { headless::SplitAxis::Vertical },
+    span=fn() { g.span() },
+    reset=fn() { g.moved.set([]) },
+    said_value=fn(x : Double) { "\{(x - signals::untracked(before)).round().to_int()}%" },
+    disabled~,
+  )
+  resizable_keys(h, g.across, value, 0.0, 100.0, change, disabled)
+  h
+}
+
+///| A sidebar beside a detail in `parent`'s room: `sidebar` builds the sidebar, `detail` what fills the rest. Its
+///| width `width` (kept by its owner; none said: its own), `split_sidebar_w` at first (`default_width`), dragged
+///| between `least` and `most` and never leaving the detail under `split_detail_least`; a double click on the
+///| handle puts it back to `default_width`. `label`: what a screen reader calls the handle.
+#render_thread
+pub fn SplitView(
+  parent : view::View,
+  sidebar~ : (view::View) -> Unit,
+  detail~ : (view::View) -> Unit,
+  width? : signals::Signal[Double],
+  default_width~ : Double = desktop_tokens::split_sidebar_w,
+  least~ : Double = desktop_tokens::split_sidebar_least,
+  most~ : Double = desktop_tokens::split_sidebar_most,
+  label~ : () -> String = fn() { "Resize sidebar" },
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  let w = match width {
+    Some(s) => s
+    None => signals::signal(default_width)
+  }
+  parent.box(fn(row : view::View) -> Unit {
+    let _ = row
+    .row(view::Live::Is(true))
+    .grow(view::Live::Is(1.0))
+    .shrink(view::Live::Is(1.0))
+    .fills_across(view::Live::Is(true))
+    .min_width(view::Live::Is(Some(0.0)))
+    .min_height(view::Live::Is(Some(0.0)))
+    let _ = signals::untracked(fn() { row.laid_size_told() })
+    // (the most it may be now: its own most, less what would leave the detail under its least)
+    let room = fn() {
+      match row.laid_size_told() {
+        Some((rw, _)) => {
+          let fits = rw - desktop_tokens::split_detail_least - desktop_tokens::rule_w
+          let m = if fits < most { fits } else { most }
+          if m < least { least } else { m }
+        }
+        None => most
+      }
+    }
+    let clamp = fn(x : Double) {
+      let hi = room()
+      if x < least { least } else if x > hi { hi } else { x }
+    }
+    let _ = row.box(fn(side : view::View) -> Unit {
+      let _ = side
+      .width(view::Live::By(fn() { Some(clamp(w.get())) }))
+      .shrink(view::Live::Is(0.0))
+      .min_height(view::Live::Is(Some(0.0)))
+      .clips(view::Live::Is(true))
+      sidebar(side)
+    })
+    let value = fn() { clamp(w.get()) }
+    let set = fn(x : Double) { w.set(signals::untracked(fn() { clamp(x) })) }
+    let h = headless::split(
+      row,
+      label,
+      value,
+      min=least,
+      max=most,
+      step=0.0,
+      set,
+      fn(h : view::View, sp : headless::Split) { resizable_handle_look(h, sp, true, false) },
+      axis=headless::SplitAxis::Horizontal,
+      reset=fn() { w.set(signals::untracked(fn() { clamp(default_width) })) },
+      said_value=fn(x : Double) { "\{x.round().to_int()} points" },
+      disabled~,
+    )
+    resizable_keys(h, true, value, least, most, set, disabled)
+    let _ = row.box(fn(d : view::View) -> Unit {
+      let _ = d
+      .grow(view::Live::Is(1.0))
+      .shrink(view::Live::Is(1.0))
+      .basis(view::Live::Is(Some(0.0)))
+      .min_width(view::Live::Is(Some(0.0)))
+      .min_height(view::Live::Is(Some(0.0)))
+      .clips(view::Live::Is(true))
+      detail(d)
+    })
+  })
+}

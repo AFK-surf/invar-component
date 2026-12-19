@@ -1,0 +1,432 @@
+///| The tree view (organism): a desktop's outline of nested things (folders and files, a project's pages), each row
+///| `tree_row_h` tall and `tree_indent` further in for each level, an open or closed chevron in its lead where it holds
+///| more, a glyph and its words. Quiet guides (`a_tree_guide`) drop from under each open row's chevron to its
+///| children, each child's twig one smooth round turn out of the line, the line running on past every twig but the
+///| last's (`└`). Choosing a row (a press, or the keys) gives it `Selection`'s quiet fill and lights the way to it:
+///| its twig and the line down to it from each of its ancestors, turning on `m_choose`, a colour only.
+///|
+///| Every thing in it has a row, made once, those inside a closed row of no height, cut and unread: a row opened or
+///| closed is laid out once and its way drawn by the compositor alone (`m_reshape`), the rows coming growing out of
+///| nothing and fading in, those going closing and fading out, the rows under them and whatever stands under the tree
+///| riding along. The chevron turns a quarter on `m_tree_open` (`m_tree_close` back), from where it is drawn when
+///| pressed again on its way. With motion reduced it all arrives at once. A thing added or taken away makes the rows
+///| again, at once, its siblings' lines running on or stopping as it says.
+///|
+///| The tree is one stop of Tab, on the chosen row (the first where none is): `↓` `↑` choose the next and the one
+///| before, `→` opens a closed row or goes into an open one's first child, `←` closes an open row or goes up to its
+///| parent, Home and End the first and the last, the keyboard's focus going with the choice; Space chooses. A press on
+///| a chevron opens or closes its row alone; a press on a row chooses it. A screen reader reads a tree named `label`,
+///| each row an item of it, said expanded or collapsed where it holds more, and chosen.
+
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| One thing of a tree: `id` names it (in what is open and what is chosen, and keeps its row as the tree changes),
+///| `title` its words, `glyph` the icon leading them (`""`: none), `children` what it holds.
+pub struct TreeNode {
+  pub id : String
+  pub title : String
+  pub glyph : String
+  pub children : Array[TreeNode]
+}
+
+///|
+pub fn TreeNode::new(id : String, title : String, glyph~ : String = "", children~ : Array[TreeNode] = []) -> TreeNode {
+  TreeNode::{ id, title, glyph, children }
+}
+
+///| A row of the tree: its node's id, words and glyph, how many levels in, whether it holds more and is open, its
+///| parent's id (`""` for a root), whether each line over it runs on down it (`stems`, one a level) and is lit on the
+///| way to the chosen row (`lit`), whether its twig is (`twig_lit`), whether it is chosen, whether it shows (it and
+///| every row over it open), and its place among all the rows.
+#derive(Eq)
+pub struct TreeRow {
+  pub id : String
+  pub title : String
+  pub glyph : String
+  pub depth : Int
+  pub kids : Bool
+  pub open : Bool
+  pub parent : String
+  pub stems : Array[Bool]
+  pub lit : Array[Bool]
+  pub twig_lit : Bool
+  pub chosen : Bool
+  pub shows : Bool
+  pub at : Int
+}
+
+///| The rows of `list` (`depth` levels in, under `parent`, the lines over them running on as `stems` says, their
+///| ancestors' rows `up`, showing as `shows` says) and of what shows under them, pushed onto `out`, each one's ancestors onto `anc`.
+fn tree_view_walk(
+  list : Array[TreeNode],
+  depth : Int,
+  parent : String,
+  stems : Array[Bool],
+  up : Array[Int],
+  shows : Bool,
+  open : Array[String],
+  chosen : String,
+  out : Array[TreeRow],
+  anc : Array[Array[Int]],
+) -> Unit {
+  for i, n in list {
+    let last = i == list.length() - 1
+    let mine = stems.copy()
+    if depth > 0 {
+      mine.push(!last)
+    }
+    let kids = n.children.length() > 0
+    let is_open = kids && open.contains(n.id)
+    let at = out.length()
+    out.push(TreeRow::{
+      id: n.id,
+      title: n.title,
+      glyph: n.glyph,
+      depth,
+      kids,
+      open: is_open,
+      parent,
+      stems: mine,
+      lit: Array::make(depth, false),
+      twig_lit: false,
+      chosen: n.id == chosen,
+      shows,
+      at,
+    })
+    anc.push(up.copy())
+    if kids {
+      let below = stems.copy()
+      if depth > 0 {
+        below.push(!last)
+      }
+      let up2 = up.copy()
+      up2.push(at)
+      tree_view_walk(n.children, depth + 1, n.id, below, up2, shows && is_open, open, chosen, out, anc)
+    }
+  }
+}
+
+///| The rows of `nodes`, top to bottom, every one of them (those inside a closed row said not to show), with `open`
+///| the ids open and `chosen` the id chosen.
+pub fn tree_view_rows(nodes : Array[TreeNode], open : Array[String], chosen : String) -> Array[TreeRow] {
+  let out : Array[TreeRow] = []
+  // (each row's ancestors, root first, by their rows' places)
+  let anc : Array[Array[Int]] = []
+  tree_view_walk(nodes, 0, "", [], [], true, open, chosen, out, anc)
+  // (the way to the chosen row: from each of its ancestors' rows down to the next one's, that one's twig)
+  let mut s = -1
+  for i, r in out {
+    if r.chosen {
+      s = i
+    }
+  }
+  if s >= 0 {
+    let path = anc[s].copy()
+    path.push(s)
+    for k = 1; k < path.length(); k = k + 1 {
+      let from = path[k - 1]
+      let to = path[k]
+      let col = k - 1
+      out[to] = TreeRow::{ ..out[to], twig_lit: true }
+      for i = from + 1; i < to; i = i + 1 {
+        if col < out[i].lit.length() {
+          let lit = out[i].lit.copy()
+          lit[col] = true
+          out[i] = TreeRow::{ ..out[i], lit }
+        }
+      }
+    }
+  }
+  out
+}
+
+///| The rows of `rows` that show.
+fn tree_view_shown(rows : Array[TreeRow]) -> Array[TreeRow] {
+  let out : Array[TreeRow] = []
+  for r in rows {
+    if r.shows {
+      out.push(r)
+    }
+  }
+  out
+}
+
+///| Every node laid after `from` in its column, then after its column in each column round it out to the window's
+///| root (what rides the tree's way), pushed once each into `riders` and said to ride `reshape`.
+fn tree_view_ride_under(from : view::View, reshape : Reshape, riders : Array[view::NodeId]) -> Unit {
+  let mut node = from
+  while node.parent() is Some(up) {
+    let mut after = false
+    for k in up.kids() {
+      if after && !riders.contains(k.id()) {
+        riders.push(k.id())
+        reshape.rides(k)
+      }
+      if k.id() == node.id() {
+        after = true
+      }
+    }
+    node = up
+  }
+}
+
+///| A row's item, read by its key (`get`: followed); where its key has gone, the last one it had, not showing.
+struct TreeViewItem {
+  keyed : signals::KeyedList[String, TreeRow]
+  id : String
+  last : signals::Ref[TreeRow]
+}
+
+///|
+fn TreeViewItem::get(self : TreeViewItem) -> TreeRow {
+  match self.keyed.get(self.id) {
+    Some(r) => {
+      self.last.v = r
+      r
+    }
+    // (its thing taken away: closed where it was)
+    None => TreeRow::{ ..self.last.v, shows: false }
+  }
+}
+
+///| `ids` with `id` in where it was out, out where it was in.
+fn tree_view_toggled(ids : Array[String], id : String) -> Array[String] {
+  if ids.contains(id) {
+    let out : Array[String] = []
+    for x in ids {
+      if x != id {
+        out.push(x)
+      }
+    }
+    out
+  } else {
+    let out = ids.copy()
+    out.push(id)
+    out
+  }
+}
+
+///| The place of `id` among `rows`, `-1` where it does not show.
+fn tree_view_place(rows : Array[TreeRow], id : String) -> Int {
+  for i, r in rows {
+    if r.id == id {
+      return i
+    }
+  }
+  -1
+}
+
+///| A tree of `nodes` (followed), the rows `expanded` says open, the one `selected` says chosen; `on_expand` told the
+///| ids to be open as a chevron or a key opens or closes a row, `on_select` the id a press or a key chooses. Named
+///| `label` for a screen reader; `guides`: its lines drawn.
+#render_thread
+pub fn TreeView(
+  parent : view::View,
+  nodes~ : () -> Array[TreeNode],
+  expanded~ : () -> Array[String],
+  on_expand~ : (Array[String]) -> Unit,
+  selected~ : () -> String,
+  on_select~ : (String) -> Unit,
+  label~ : String = "Tree",
+  guides~ : Bool = true,
+) -> view::View {
+  parent.box(fn(tv : view::View) -> Unit {
+    let _ = tv
+    .fills_across(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .says(view::Live::Is(Some(view::said(view::Role::Tree, label~))))
+    let rows = fn() { tree_view_rows(nodes(), expanded(), selected()) }
+    let shown = fn() { tree_view_shown(rows()) }
+    // (each row reads its own item by its key: told as that one changes alone, in the same change as the tree's way is
+    // set off)
+    let keyed = tv.keyed_by(rows, fn(r : TreeRow) { r.id })
+    // (the rows are made once, and made again only as a thing is added or taken away: `made_n` counts those changes;
+    // an open or a close changes no row made, only how tall each is)
+    let made_of = signals::ref_new("")
+    let made_n = signals::signal(0)
+    tv.reacts(fn() {
+      let ids : Array[String] = []
+      for r in rows() {
+        ids.push(r.id)
+      }
+      ids.join("\n")
+    }, at_start=false, fn(now : String) {
+      if now != made_of.v {
+        made_of.v = now
+        made_n.set(made_n.untracked() + 1)
+      }
+    })
+    tv.switch_by(fn() { made_n.get() }, fn(host : view::View, _n : Int) {
+      let _ = host.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+      // (made untracked: nothing a row reads as it is made makes them all again)
+      signals::untracked(fn() {
+        let _ = host.box(fn(col : view::View) -> Unit {
+          let _ = col.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+          // (a row opened or closed: laid out once, its way drawn by the compositor (`m_reshape`), the rows coming growing
+          // out of nothing and fading in, the rows under them and what stands under the tree riding along)
+          let reshape = reshape_for(host, fn() {
+            let ids : Array[String] = []
+            for r in shown() {
+              ids.push(r.id)
+            }
+            ids
+          }, motion=desktop_tokens::Motion::Small)
+          reshape.card(col)
+          // (what stands under the tree, in every column round it, rides its foot: said as a change comes)
+          let riders : Array[view::NodeId] = []
+          let ride = fn() { tree_view_ride_under(col, reshape, riders) }
+          // (the row the Tab stop is on: the chosen one where it shows, else the first)
+          let active = fn() {
+            let rs = shown()
+            let s = selected()
+            if tree_view_place(rs, s) >= 0 { s } else if rs.length() > 0 { rs[0].id } else { "" }
+          }
+          let made : Array[(String, view::View)] = []
+          let focus_on = fn(id : String) {
+            signals::after_flush(fn() {
+              let mut i = made.length() - 1
+              while i >= 0 {
+                if made[i].0 == id && made[i].1.alive() {
+                  let _ = made[i].1.ask_focus(visible=true)
+                  return
+                }
+                i = i - 1
+              }
+            })
+          }
+          let toggle = fn(id : String) {
+            ride()
+            reshape.change(fn() { on_expand(tree_view_toggled(signals::untracked(expanded), id)) })
+          }
+          let make = fn(host : view::View, first : TreeRow) {
+            let id = first.id
+            let row = TreeViewItem::{ keyed, id, last: signals::ref_new(first) }
+            let _ = host.box(fn(outer : view::View) -> Unit {
+              let depth = first.depth
+              let _ = outer.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+              reshape.rides(outer)
+              let _ = outer.box(fn(rv : view::View) -> Unit {
+                // (a row inside a closed one: no height, cut, seen fading as it comes and goes, taking no press, unread)
+                let seen = desktop_tokens::way_on(rv, fn() { row.get().shows }, spec=desktop_tokens::m_tree_open, back=desktop_tokens::m_tree_close, tint=1.0)
+                let _ = reshape_hides(rv, fn() { !row.get().shows }).fills_across(view::Live::Is(true)).group_alpha(view::Live::By(fn() { seen.shown(rv) }))
+                reshape.also(rv)
+                let target = Pressable(
+                  rv,
+                  label=fn() { row.get().title },
+                  on_press=fn() { on_select(id) },
+                  feel=PressFeel::RowWash,
+                  role=view::Role::TreeItem,
+                  selected=fn() { row.get().chosen },
+                  children=fn(b : view::View) -> Unit {
+                    let _ = b.fills_across(view::Live::Is(true))
+                    let _ = Selection(b, selected=fn() { row.get().chosen }, children=fn(face : view::View) -> Unit {
+                      let _ = face
+                      .row(view::Live::Is(true))
+                      .fills_across(view::Live::Is(true))
+                      .height(view::Live::Is(Some(desktop_tokens::tree_row_h)))
+                      .padding(view::Live::Is((desktop_tokens::tree_side + depth.to_double() * desktop_tokens::tree_indent, 0.0, desktop_tokens::tree_side, 0.0)))
+                      .gap(view::Live::Is(desktop_tokens::tree_gap))
+                      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+                      if guides {
+                        tree_guide(
+                          face,
+                          depth~,
+                          mid=desktop_tokens::tree_row_h / 2.0,
+                          stem=fn(j) {
+                            let st = row.get().stems
+                            j < st.length() && st[j]
+                          },
+                          lit=fn(j) {
+                            let l = row.get().lit
+                            j < l.length() && l[j]
+                          },
+                          twig_lit=fn() { row.get().twig_lit },
+                        )
+                      }
+                      // (the lead: the chevron where it holds more, a press on it opening or closing the row alone)
+                      let _ = face.box(fn(lead : view::View) -> Unit {
+                        let _ = lead.fixed(desktop_tokens::tree_lead, desktop_tokens::tree_lead).center()
+                        if first.kids {
+                          let turn = desktop_tokens::way_on(lead, fn() { row.get().open }, spec=desktop_tokens::m_tree_open, back=desktop_tokens::m_tree_close, reach=desktop_tokens::tree_chevron, tint=0.0)
+                          let _ = Pressable(lead, label=fn() { if row.get().open { "Collapse \{row.get().title}" } else { "Expand \{row.get().title}" } }, on_press=fn() { toggle(id) }, feel=PressFeel::None, children=fn(hit : view::View) -> Unit {
+                            let _ = hit.focusable(view::Live::Is(false))
+                            pressable_extend(hit, visual=desktop_tokens::tree_lead)
+                            let _ = Glyph(hit, name="chevron-right", size=desktop_tokens::tree_chevron, ink=Ink::Tertiary, turn=fn() { desktop_tokens::fold_quarter * turn.shown(hit) })
+                          })
+                        }
+                      })
+                      if first.glyph != "" {
+                        let _ = Glyph(face, name=first.glyph, size=desktop_tokens::tree_glyph, ink=Ink::Secondary) // optical-exempt: on the row, in no disc
+                      }
+                      let _ = face.box(fn(words : view::View) -> Unit {
+                        let _ = gives_way(words)
+                        let _ = Label(words, text=fn() { row.get().title }, style=desktop_tokens::TextStyle::Body, lines=Lines::One)
+                      })
+                    })
+                  },
+                )
+                made.push((id, target))
+                let _ = target
+                .focusable(view::Live::By(fn() { active() == id }))
+                .says_over(fn(s : view::Said) -> view::Said {
+                  let r = row.get()
+                  if r.kids { view::Said::{ ..s, expanded: Some(r.open) } } else { s }
+                })
+                .on_focused_key(fn(k : view::Key) -> Bool {
+                  if k.mods != 0 {
+                    return false
+                  }
+                  let rs = signals::untracked(shown)
+                  let i = tree_view_place(rs, id)
+                  if i < 0 {
+                    return false
+                  }
+                  let r = rs[i]
+                  let go = fn(to : Int) {
+                    if to >= 0 && to < rs.length() && to != i {
+                      on_select(rs[to].id)
+                      focus_on(rs[to].id)
+                    }
+                  }
+                  if k.code == ui::key_code_down {
+                    go(i + 1)
+                  } else if k.code == ui::key_code_up {
+                    go(i - 1)
+                  } else if k.code == ui::key_code_home {
+                    go(0)
+                  } else if k.code == ui::key_code_end {
+                    go(rs.length() - 1)
+                  } else if k.code == ui::key_code_right {
+                    if r.kids && !r.open {
+                      toggle(id)
+                    } else if r.kids {
+                      go(i + 1)
+                    }
+                  } else if k.code == ui::key_code_left {
+                    if r.kids && r.open {
+                      toggle(id)
+                    } else if r.parent != "" {
+                      go(tree_view_place(rs, r.parent))
+                    }
+                  } else {
+                    return false
+                  }
+                  true
+                })
+              })
+            })
+          }
+          let ids : Array[String] = []
+          for r in rows() {
+            ids.push(r.id)
+            make(col, r)
+          }
+          made_of.v = ids.join("\n")
+        })
+      })
+    })
+  })
+}
