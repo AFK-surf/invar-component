@@ -1,0 +1,169 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "icons"
+import "signals"
+import "ui"
+import "view"
+
+///| Facts of an order: words, a badge, a link and words that copy, under labels of different widths.
+fn data_list_test_items(opened : signals::Signal[Int]) -> Array[DataItem] {
+  [
+    DataItem::new("Status", DataValue::Tag("Shipped", Ink::Positive)),
+    DataItem::new("Order", DataValue::Copy("A-10294")),
+    DataItem::new("Customer", DataValue::Words("Lin Moreau")),
+    DataItem::new("Tracking page", DataValue::Linked("track.example.com", fn() { opened.set(opened.get() + 1) })),
+  ]
+}
+
+///| A data list in a window.
+fn data_list_test_tree(
+  orientation~ : desktop_tokens::DataListOrientation = desktop_tokens::DataListOrientation::Horizontal,
+  size~ : desktop_tokens::SizeStep = desktop_tokens::SizeStep::S2,
+  opened~ : signals::Signal[Int] = signals::signal(0),
+  copied~ : signals::Signal[String] = signals::signal(""),
+  preset~ : signals::Signal[desktop_tokens::SuitePreset] = test_support_preset(),
+) -> ui::Tester {
+  test_support_tester(preset, fn(p) {
+    let _ = DataList(p, items=data_list_test_items(opened), orientation~, size~, label="Order", on_copy=fn(s) { copied.set(s) })
+  })
+}
+
+test "data list: side by side, every value starts in one column past the widest label, on its label's line; labels quieter" {
+  for size in desktop_tokens::size_steps {
+    let t = data_list_test_tree(size~)
+    let th = desktop_tokens::Theme::light()
+    let gap = desktop_tokens::data_list_column_gap(size)
+    let widest = test_support_words(t, "Tracking page")
+    let column = widest.x + (if widest.w > desktop_tokens::data_list_label_least_w { widest.w } else { desktop_tokens::data_list_label_least_w }) + gap
+    let lin = test_support_words(t, "Lin Moreau")
+    debug_assert(test_support_near(lin.x, column, tol=0.6), "size \{size.name()}: words in the column: \{lin.x} vs \{column}")
+    let link = test_support_words(t, "track.example.com")
+    debug_assert(test_support_near(link.x, column, tol=0.6), "the link in the column")
+    let order = test_support_words(t, "A-10294")
+    debug_assert(test_support_near(order.x, column, tol=0.6), "the copied words in the column")
+    let label = test_support_words(t, "Customer")
+    debug_assert(test_support_near(label.y, lin.y, tol=0.6), "on its label's line")
+    // (a row that copies stands as tall as one of words: every row one rhythm)
+    let o = test_support_words(t, "Order")
+    let c = test_support_words(t, "Customer")
+    let s = test_support_words(t, "Status")
+    let step = desktop_tokens::data_list_style(size).line() + desktop_tokens::data_list_row_gap(size)
+    debug_assert(test_support_near(c.y - o.y, step, tol=0.6), "size \{size.name()}: a copy row one line tall: \{c.y - o.y} vs \{step}")
+    debug_assert(o.y - s.y >= step - 0.6, "under the badge")
+    debug_assert(label.ink == th.ink2 && lin.ink == th.ink, "labels quieter than values")
+    debug_assert(test_support_words(t, "Shipped").words != "", "the badge")
+    debug_assert(t.all(view::Role::Button, label="Copy Order").length() == 1, "a copy control")
+    debug_assert(t.all(view::Role::Link, label="track.example.com").length() == 1, "a link")
+    desktop_audit::assert_desktop_native(t, label="data list \{size.name()}")
+    desktop_audit::assert_hover_hygiene(t, label="data list \{size.name()}")
+    debug_assert(test_support_idle(t) == 0, "at rest")
+  }
+}
+
+test "data list: one over the other, each label stands over its value, at its start" {
+  let t = data_list_test_tree(orientation=desktop_tokens::DataListOrientation::Vertical)
+  let label = test_support_words(t, "Customer")
+  let lin = test_support_words(t, "Lin Moreau")
+  debug_assert(test_support_near(label.x, lin.x, tol=0.6), "one start")
+  debug_assert(lin.y >= label.y + label.h + desktop_tokens::data_list_stack_gap(desktop_tokens::SizeStep::S2) - 0.6, "under it")
+  desktop_audit::assert_desktop_native(t, label="data list vertical")
+}
+
+test "data list: copying puts the words on the clipboard, its pages turning into a check on the compositor and back after a while" {
+  let copied = signals::signal("")
+  let t = data_list_test_tree(copied~)
+  // (the copy glyph as drawn: its pages, or the tick)
+  let glyph = fn() -> view::Drawn {
+    let (x, y, w, h) = t.all(view::Role::Button, label="Copy Order")[0].rect
+    for d in t.drawn() {
+      if d.shapes.length() > 0 && d.x >= x - 0.5 && d.y >= y - 0.5 && d.x + d.w <= x + w + 0.5 && d.y + d.h <= y + h + 0.5 {
+        return d
+      }
+    }
+    abort("no copy glyph drawn")
+  }
+  let pages = copy_check_shapes(0.0, desktop_tokens::data_list_copy_glyph, icons::IconWeight::Medium)
+  let tick = copy_check_shapes(1.0, desktop_tokens::data_list_copy_glyph, icons::IconWeight::Medium)
+  debug_assert(glyph().shapes == pages, "its pages at rest")
+  let start = t.time()
+  let laid = test_support_laid(t, fn() { t.click(view::Role::Button, label="Copy Order") }, frames=40)
+  debug_assert(test_support_most(laid) == 0, "turned on the compositor: \{test_support_say(laid)}")
+  debug_assert(copied.get() == "A-10294", "copied")
+  debug_assert(glyph().shapes == tick, "a check")
+  // (held, then back by its shape, nothing laid out)
+  let held = test_support_laid(t, fn() { () }, frames=20)
+  debug_assert(test_support_most(held) == 0 && glyph().shapes == tick, "held a while")
+  let back = test_support_laid(t, fn() { () }, frames=120)
+  debug_assert(test_support_most(back) == 0, "turned back on the compositor: \{test_support_say(back)}")
+  debug_assert(glyph().shapes == pages, "turned back")
+  debug_assert(t.time() - start >= desktop_tokens::data_list_copied_ms, "after a while")
+  debug_assert(test_support_idle(t) == 0, "at rest")
+}
+
+test "data list: its link is pressed; a look, an accent and a style switched lay nothing out" {
+  let opened = signals::signal(0)
+  let preset = test_support_preset()
+  let t = data_list_test_tree(opened~, preset~)
+  t.click(view::Role::Link, label="track.example.com")
+  debug_assert(opened.get() == 1, "opened")
+  let _ = t.frames(30, ms=16.0)
+  test_support_composited(t, fn() { preset.set(preset.get().with_dark(true)) }, label="look")
+  test_support_composited(t, fn() { preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), accent: desktop_tokens::AccentColor::Teal }) }, label="accent")
+  test_support_composited(t, fn() { preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), style: desktop_tokens::DesktopStyle::Lyra }) }, label="square")
+}
+
+///| Every pressable target of the window and every label's words, as laid out.
+fn data_list_test_boxes(t : ui::Tester) -> (Array[(Double, Double, Double, Double)], Array[(Double, Double, Double, Double)]) {
+  let targets : Array[(Double, Double, Double, Double)] = []
+  for n in t.all(view::Role::Button) {
+    targets.push(n.rect)
+  }
+  for n in t.all(view::Role::Link) {
+    targets.push(n.rect)
+  }
+  let labels : Array[(Double, Double, Double, Double)] = []
+  for name in ["Status", "Order", "Customer", "Tracking page"] {
+    let d = test_support_words(t, name)
+    labels.push((d.x, d.y, d.w, d.h))
+  }
+  (targets, labels)
+}
+
+///| Whether two boxes overlap (touching is not overlapping).
+fn data_list_test_meet(a : (Double, Double, Double, Double), b : (Double, Double, Double, Double)) -> Bool {
+  let (ax, ay, aw, ah) = a
+  let (bx, by, bw, bh) = b
+  ax < bx + bw - 0.01 && bx < ax + aw - 0.01 && ay < by + bh - 0.01 && by < ay + ah - 0.01
+}
+
+test "data list: no two targets, nor a target and a label, overlap at any size, either way, in any density" {
+  for style in [desktop_tokens::DesktopStyle::Vega, desktop_tokens::DesktopStyle::Nova, desktop_tokens::DesktopStyle::Maia] {
+    for orientation in [desktop_tokens::DataListOrientation::Horizontal, desktop_tokens::DataListOrientation::Vertical] {
+      for size in desktop_tokens::size_steps {
+        let preset = signals::signal(desktop_tokens::SuitePreset::{ ..desktop_tokens::SuitePreset::default(), style, })
+        let t = test_support_tester(preset, fn(p) {
+          let _ = DataList(p, items=[
+            DataItem::new("Status", DataValue::Copy("S-1")),
+            DataItem::new("Order", DataValue::Copy("A-10294")),
+            DataItem::new("Customer", DataValue::Linked("lin@example.com", fn() { () })),
+            DataItem::new("Tracking page", DataValue::Copy("track")),
+          ], orientation~, size~, label="Order")
+        })
+        let (targets, labels) = data_list_test_boxes(t)
+        let what = "\{style.name()} \{size.name()} \{orientation == desktop_tokens::DataListOrientation::Vertical}"
+        debug_assert(targets.length() == 4, "\{what}: four targets")
+        for i, a in targets {
+          debug_assert(a.3 >= desktop_tokens::ctl_xs - 0.01, "\{what}: a target at least a finger's reach")
+          for j, b in targets {
+            if i < j {
+              debug_assert(!data_list_test_meet(a, b), "\{what}: targets \{i} and \{j} overlap")
+            }
+          }
+          for b in labels {
+            debug_assert(!data_list_test_meet(a, b), "\{what}: a target over a label")
+          }
+        }
+      }
+    }
+  }
+}
