@@ -1,0 +1,897 @@
+///| A chat composer (`ChatComposer`, and the two kinds of it a page names: `RichComposer` with its `@` plugins and
+///| attachments, `AgentComposer` with a mode and a stop while its agent runs): a floating card (`composer_r`, the
+///| floating surface with its hairline and soft shadow, of liquid glass where the suite's material says so and its
+///| subtree floats over what scrolls) holding, top to bottom, the attachments across (`AttachmentStrip`), the words
+///| (Body, one line growing to `composer_max_lines`, Return sending, Shift-Return a new line), and a row of controls:
+///| a round `+` (`on_attach`), the mode capsule (`modes`: its glyph and name, a press going on to the next), and at its
+///| end the send disc (ink, an arrow up; faded with nothing to send; while `running` a solid rounded stop square: the
+///| arrow nudged up and cleared, then the square blooming from a dot at the middle, never the two at once, on
+///| `Motion::Small` from where they are drawn).
+///|
+///| It stands on its foot (a window's foot, under what scrolls): its height goes on as an attachment is given or taken
+///| or a line is written, laid out anew at once and its ground drawn from the height it had (`CardMorph`), the top going
+///| up or coming down on `m_composer_grow` / the quicker `m_composer_shrink`, on the compositor alone. An attachment
+///| taken away goes out where it was drawn while those after it close up and the card closes over its room, all at
+///| once (laid out once as it goes and once as it is gone, never on a frame between).
+///|
+///| An `@` written at a word's start opens the plugins over the card (`ComposerPlugins`), narrowed by what follows it:
+///| ↑ and ↓ light another (the lit pill sliding there), Return picks it (the `@` and its words taken out, `on_plugin`
+///| told), Escape closes it till the words change.
+
+import "desktop_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| One attachment given to a composer: the key it is known by (its own, never its place), its name, a grey line under
+///| it (its kind or size) and the glyph on its tile.
+#derive(Eq)
+pub struct ComposerAttachment {
+  pub key : String
+  pub title : String
+  pub subtitle : String
+  pub icon : String
+}
+
+///|
+pub fn ComposerAttachment::new(key : String, title : String, subtitle~ : String = "", icon~ : String = "file") -> ComposerAttachment {
+  ComposerAttachment::{ key, title, subtitle, icon }
+}
+
+///| One plugin an `@` lists: the id it is known by, its name, its glyph and a grey hint after its name.
+#derive(Eq)
+pub struct ComposerPlugin {
+  pub id : String
+  pub label : String
+  pub icon : String
+  pub hint : String
+}
+
+///|
+pub fn ComposerPlugin::new(id : String, label : String, icon~ : String = "puzzle", hint~ : String = "") -> ComposerPlugin {
+  ComposerPlugin::{ id, label, icon, hint }
+}
+
+///| A mode an agent's request goes in: its glyph and its name.
+#derive(Eq)
+pub struct ComposerMode {
+  pub icon : String
+  pub label : String
+}
+
+///|
+pub fn ComposerMode::new(icon : String, label : String) -> ComposerMode {
+  ComposerMode::{ icon, label }
+}
+
+///| `s` with its ASCII capitals made small (what a name is matched by, any case).
+fn chat_composer_lower(s : String) -> String {
+  let sb = StringBuilder()
+  for i = 0; i < s.length(); i = i + 1 {
+    let c = s.code_unit_at(i).to_int()
+    if c >= 'A'.to_int() && c <= 'Z'.to_int() {
+      sb.write_char((c + 32).unsafe_to_char())
+    } else {
+      sb.write_char(s.code_unit_at(i).unsafe_to_char())
+    }
+  }
+  sb.to_string()
+}
+
+///| What the words `text` ask the plugins for: what is written after their last `@` where that `@` starts a word and
+///| nothing but a name follows it (no space, no line), `None` where there is none.
+pub fn composer_plugin_query(text : String) -> Option[String] {
+  let n = text.length()
+  let space = fn(c : Int) { c == ' '.to_int() || c == '\n'.to_int() || c == '\t'.to_int() }
+  let mut i = n - 1
+  while i >= 0 {
+    let c = text.code_unit_at(i).to_int()
+    if c == '@'.to_int() {
+      if i == 0 || space(text.code_unit_at(i - 1).to_int()) {
+        let out = StringBuilder()
+        for k = i + 1; k < n; k = k + 1 {
+          out.write_char(text.code_unit_at(k).unsafe_to_char())
+        }
+        return Some(out.to_string())
+      }
+      return None
+    }
+    if space(c) {
+      return None
+    }
+    i = i - 1
+  }
+  None
+}
+
+///| The plugins of `items` whose name holds `query`, any case (all of them for none), at most `plugin_rows_most`.
+pub fn composer_plugins_matching(items : Array[ComposerPlugin], query : String) -> Array[ComposerPlugin] {
+  let q = chat_composer_lower(query)
+  let out : Array[ComposerPlugin] = []
+  for it in items {
+    if out.length() >= desktop_tokens::plugin_rows_most {
+      break
+    }
+    if q == "" || chat_composer_lower(it.label).contains(q) || chat_composer_lower(it.id).contains(q) {
+      out.push(it)
+    }
+  }
+  out
+}
+
+///| Those of `xs` that `f` keeps, in their order.
+fn[T] chat_composer_keep(xs : Array[T], f : (T) -> Bool) -> Array[T] {
+  let out : Array[T] = []
+  for x in xs {
+    if f(x) {
+      out.push(x)
+    }
+  }
+  out
+}
+
+///| `text` with the `@` that asks the plugins and what follows it taken out.
+fn chat_composer_drop_query(text : String) -> String {
+  match composer_plugin_query(text) {
+    Some(q) => {
+      let keep = StringBuilder()
+      for i = 0; i < text.length() - q.length() - 1; i = i + 1 {
+        keep.write_char(text.code_unit_at(i).unsafe_to_char())
+      }
+      keep.to_string()
+    }
+    None => text
+  }
+}
+
+///| An attachment drawn: a well card (`attach_r`) `attach_h` tall and at most `attach_w` wide, a floating tile at its
+///| start holding `icon`, its `title` over `subtitle`, and where it can be taken away (`on_remove`) a quiet `×` at its
+///| end with a round wash of its own under the pointer, said "Remove" and its name. Said as one, its name and its line.
+#render_thread
+pub fn AttachmentCard(
+  parent : view::View,
+  title~ : () -> String,
+  subtitle~ : () -> String = fn() { "" },
+  icon~ : String = "file",
+  on_remove? : () -> Unit,
+  remove_label~ : String = "Remove",
+) -> view::View {
+  parent.box(fn(card : view::View) -> Unit {
+    let _ = surface(card, SurfaceKind::Well, radius=SurfaceRadius::R(desktop_tokens::attach_r))
+    let _ = card
+    .row(view::Live::Is(true))
+    .height(view::Live::Is(Some(desktop_tokens::attach_h)))
+    .max_width(view::Live::Is(Some(desktop_tokens::attach_w)))
+    .shrink(view::Live::Is(1.0))
+    .min_width(view::Live::Is(Some(desktop_tokens::attach_h)))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(card).gap(desktop_tokens::attach_words_gap) }))
+    .padding(view::Live::By(fn() {
+      let p = desktop_tokens::theme(card).gap(desktop_tokens::attach_pad)
+      (p, p, p, p)
+    }))
+    let _ = card.says(view::Live::By(fn() { Some(view::said(view::Role::Text, label="\{title()}, \{subtitle()}")) }))
+    let d = desktop_tokens::attach_tile_d
+    let _ = Surface(card, kind=SurfaceKind::Raised, radius=SurfaceRadius::R(desktop_tokens::attach_tile_r), children=fn(tile : view::View) -> Unit {
+      let _ = tile.fixed(d, d).center()
+      let _ = Glyph(tile, name=icon, size=desktop_tokens::attach_glyph, ink=Ink::Secondary, optical=true)
+    })
+    let _ = card.box(fn(words : view::View) -> Unit {
+      let _ = gives_way(words).gap(view::Live::Is(desktop_tokens::sp_2))
+      let _ = Label(words, text=title, style=desktop_tokens::attach_title_style, weight=desktop_tokens::w_medium, lines=Lines::One)
+      let _ = Label(words, text=subtitle, style=desktop_tokens::attach_sub_style, ink=Ink::Secondary, lines=Lines::One)
+    })
+    match on_remove {
+      Some(go) => {
+        let cd = desktop_tokens::attach_close_d
+        let x = Pressable(card, label=fn() { "\{remove_label} \{title()}" }, on_press=go, feel=PressFeel::None, haptic=Haptic::Tap, capsule=true, children=fn(
+          xb : view::View,
+        ) -> Unit {
+          let _ = xb.center()
+          let _ = xb.box(fn(disc : view::View) -> Unit {
+            let _ = disc.fixed(cd, cd).center().points(view::Live::Is(false))
+            pressable_wash(disc, by=xb, feel=PressFeel::RowWash, radius=SurfaceRadius::Capsule)
+            let _ = Glyph(disc, name="close", size=desktop_tokens::attach_close_mark, ink=Ink::Secondary, weight=.Semibold, optical=true)
+          })
+        })
+        pressable_extend(x, visual=cd)
+        let _ = x.shrink(view::Live::Is(0.0))
+      }
+      None => ()
+    }
+  })
+}
+
+///| What slides in a strip as its attachments change: a cell and its way across.
+struct ChatComposerSlide {
+  v : view::View
+  x : motion::NodeWay
+}
+
+///| `v` made to slide across by a way of its own (`moved_by_way`, the compositor alone), kept in `all` while it lives.
+fn chat_composer_slide(v : view::View, all : signals::Ref[Array[ChatComposerSlide]]) -> Unit {
+  let s = ChatComposerSlide::{ v, x: motion::NodeWay::new(0.0) }
+  let _ = desktop_tokens::moved_by_way(v, s.x, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (s.x.value_at(t), 0.0) })
+  all.v.push(s)
+  let _ = v.owns(fn() {
+    s.x.stop()
+    let kept : Array[ChatComposerSlide] = []
+    for o in all.v {
+      if !physical_equal(o, s) {
+        kept.push(o)
+      }
+    }
+    all.v = kept
+  })
+}
+
+///| As the attachments change in `strip`: where each that slides is drawn across, taken now (before the change is laid
+///| out), and once it is laid out each sent from there to where it now stands on `m_attach_move` (the compositor
+///| alone). With motion reduced, there at once.
+fn chat_composer_flip(strip : view::View, all : signals::Ref[Array[ChatComposerSlide]]) -> Unit {
+  let at = strip.cause_at()
+  let was : Array[(ChatComposerSlide, Double)] = []
+  for s in all.v {
+    let (x, _, _, _) = s.v.placed_window_now()
+    was.push((s, x + s.x.value_at(at)))
+  }
+  signals::after_flush(fn() {
+    if !strip.alive() {
+      return
+    }
+    let faded = signals::untracked(ui::reduced_motion)
+    for w in was {
+      let (s, ox) = w
+      if !s.v.alive() {
+        continue
+      }
+      let (x, _, _, _) = s.v.laid_window_now()
+      let dx = ox - x
+      if faded {
+        s.x.put(0.0)
+      } else if dx.abs() > 0.01 {
+        desktop_tokens::put_way_at(s.x, s.v, dx, 0.0, desktop_tokens::m_attach_move, at, reach=1.0, tint=0.0)
+      }
+    }
+  })
+}
+
+///| `v` drawn as much as `way` shows it: grown from `pop_from_scale` about its middle and faded in together; faded alone
+///| with motion reduced. Drawn only: nothing laid out again.
+fn chat_composer_pops(v : view::View, way : motion::NodeWay) -> Unit {
+  let _ = v
+  .group_alpha(view::Live::By(fn() { way.shown(v) }))
+  .scale(view::Live::By(fn() {
+    if ui::reduced_motion() {
+      1.0
+    } else {
+      desktop_tokens::pop_from_scale + (1.0 - desktop_tokens::pop_from_scale) * way.shown(v)
+    }
+  }), moves_besides=false)
+}
+
+///| `f` told on `v` once the moment `until` says has come and `until` says no later one then.
+fn chat_composer_when_still(v : view::View, until : () -> Double, f : () -> Unit) -> Unit {
+  let at = until()
+  let stop = v.at_moment(at, fn() {
+    if until() > at {
+      chat_composer_when_still(v, until, f)
+    } else {
+      f()
+    }
+  })
+  let _ = v.owns(stop)
+}
+
+///| An attachment taken away as it goes out: an id, what it showed, where it was drawn in its holder (from its start
+///| and from its foot) and how wide.
+#derive(Eq)
+struct ChatComposerGhost {
+  id : Int
+  item : ComposerAttachment
+  x : Double
+  foot : Double
+  w : Double
+}
+
+///| The attachments `items` (followed) across, `attach_gap` apart, each an `AttachmentCard`: one given after the strip
+///| was made pops in where it is laid out; one taken away by its `×` (`on_remove` told it at once) goes out where it was
+///| drawn, laid over `ghosts` (a holder that keeps its foot where it stands, the composer's card) while those after it
+///| close up at the same time; let go of once it and every slide have come to rest. `on_gone` told as each is let go.
+#render_thread
+pub fn AttachmentStrip(
+  parent : view::View,
+  items~ : () -> Array[ComposerAttachment],
+  on_remove? : (String) -> Unit,
+  ghosts? : view::View,
+  remove_label~ : String = "Remove",
+) -> view::View {
+  let slides : signals::Ref[Array[ChatComposerSlide]] = signals::ref_new([])
+  let known : signals::Ref[Array[String]] = signals::ref_new([])
+  for a in signals::untracked(items) {
+    known.v.push(a.key)
+  }
+  let gone : signals::Signal[Array[ChatComposerGhost]] = signals::signal([])
+  let gone_n = signals::ref_new(0)
+  let cells : signals::Ref[Array[(String, view::View, motion::NodeWay)]] = signals::ref_new([])
+  let holder = ghosts.unwrap_or(parent)
+  let take = fn(key : String) {
+    for c in cells.v {
+      if c.0 == key {
+        let (hx, hy, _, hh) = holder.rect()
+        let (x, y, w, h) = c.1.rect()
+        let mut item : Option[ComposerAttachment] = None
+        for a in signals::untracked(items) {
+          if a.key == key {
+            item = Some(a)
+          }
+        }
+        match item {
+          Some(it) if !signals::untracked(ui::reduced_motion) => {
+            gone_n.v = gone_n.v + 1
+            let now = gone.untracked().copy()
+            now.push(ChatComposerGhost::{ id: gone_n.v, item: it, x: x - hx, foot: hy + hh - (y + h), w })
+            gone.set(now)
+          }
+          _ => ()
+        }
+        break
+      }
+    }
+    match on_remove {
+      Some(f) => view::transition(fn() { f(key) })
+      None => ()
+    }
+  }
+  let strip = parent.box(fn(row : view::View) -> Unit {
+    let _ = row
+    .row(view::Live::Is(true))
+    .fills_across(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(row).gap(desktop_tokens::attach_gap) }))
+    // (before the change is laid out: where every card stood)
+    row.reacts(fn() {
+      let ks : Array[String] = []
+      for a in items() {
+        ks.push(a.key)
+      }
+      ks.join("\n")
+    }, fn(_now : String) { chat_composer_flip(row, slides) }, at_start=false)
+    row.each(items, fn(a : ComposerAttachment) -> String { a.key }, at_once=true, fn(cell : view::View, a : signals::Signal[ComposerAttachment]) -> Unit {
+      let key = signals::untracked(fn() { a.get().key })
+      let _ = cell.shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+      chat_composer_slide(cell, slides)
+      let fresh = !known.v.contains(key)
+      if fresh {
+        known.v.push(key)
+      }
+      let shown = motion::NodeWay::new(if fresh { 0.0 } else { 1.0 })
+      cells.v.push((key, cell, shown))
+      let _ = cell.owns(fn() {
+        shown.stop()
+        cells.v = chat_composer_keep(cells.v, fn(c) { c.0 != key })
+        known.v = chat_composer_keep(known.v, fn(k) { k != key })
+      })
+      let _ = cell.box(fn(pop : view::View) -> Unit {
+        let _ = pop.shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+        chat_composer_pops(pop, shown)
+        let _ = AttachmentCard(
+          pop,
+          title=fn() { a.get().title },
+          subtitle=fn() { a.get().subtitle },
+          icon=signals::untracked(fn() { a.get().icon }),
+          on_remove?=match on_remove {
+            Some(_) => Some(fn() { take(key) })
+            None => None
+          },
+          remove_label~,
+        )
+      })
+      if fresh {
+        desktop_tokens::go_way(
+          shown,
+          cell,
+          1.0,
+          desktop_tokens::m_attach_in,
+          reach=(1.0 - desktop_tokens::pop_from_scale) * desktop_tokens::attach_w / 2.0,
+          tint=1.0,
+          reduced_fade_ms=motion::reduced_fade,
+        )
+      }
+    })
+  })
+  // (what was taken away, going out where it was drawn, at the same time as the rest close up and the card closes over
+  // it: laid over its holder from its foot, which stays where it is)
+  holder.each(fn() { gone.get() }, fn(g : ChatComposerGhost) -> Int { g.id }, at_once=true, fn(
+    cell : view::View,
+    g : signals::Signal[ChatComposerGhost],
+  ) -> Unit {
+    let ghost = signals::untracked(fn() { g.get() })
+    let _ = cell
+    .over(view::Live::Is(true), edges=(Some(ghost.x), None, None, Some(ghost.foot)))
+    .width(view::Live::Is(Some(ghost.w)))
+    .presses(view::Live::Is(false))
+    .hides(view::Live::Is(true))
+    let shown = motion::NodeWay::new(1.0)
+    let _ = cell.box(fn(pop : view::View) -> Unit {
+      chat_composer_pops(pop, shown)
+      let _ = AttachmentCard(pop, title=fn() { ghost.item.title }, subtitle=fn() { ghost.item.subtitle }, icon=ghost.item.icon, on_remove=fn() { () }, remove_label~)
+    })
+    desktop_tokens::go_way(
+      shown,
+      cell,
+      0.0,
+      desktop_tokens::m_attach_out,
+      reach=(1.0 - desktop_tokens::pop_from_scale) * ghost.w / 2.0,
+      tint=1.0,
+      reduced_fade_ms=motion::reduced_fade,
+    )
+    // (let go of once it is gone and the rest have come to rest too: never a layout on a frame of their way)
+    chat_composer_when_still(cell, fn() {
+      let mut end = shown.end()
+      for sl in slides.v {
+        end = if sl.x.end() > end { sl.x.end() } else { end }
+      }
+      end
+    }, fn() { gone.set(chat_composer_keep(gone.untracked(), fn(o) { o.id != ghost.id })) })
+    let _ = cell.owns(fn() { shown.stop() })
+  })
+  strip
+}
+
+///| The plugins of `items` an `@` in `words` asks for, over what holds it (a box of no height on the composer's card,
+///| its foot `plugin_gap` over the card's top): a menu card at most `plugin_w` wide, a row for each match (its glyph on
+///| a well tile, its name, a grey hint), the `lit` one under the pill that slides from row to row. It grows out of the
+///| card from `menu_from_scale` about its foot fading in, and shrinks back into it fading out. A row pressed is picked.
+#render_thread
+pub fn ComposerPlugins(
+  parent : view::View,
+  items~ : Array[ComposerPlugin],
+  query~ : () -> Option[String],
+  lit~ : () -> Int,
+  on_pick~ : (ComposerPlugin) -> Unit,
+  label~ : String = "Plugins",
+) -> view::View {
+  let shown = fn() {
+    match query() {
+      Some(q) => composer_plugins_matching(items, q)
+      None => []
+    }
+  }
+  let open = fn() { shown().length() > 0 }
+  parent.box(fn(layer : view::View) -> Unit {
+    let _ = layer
+    .over(view::Live::Is(true), edges=(Some(0.0), None, None, Some(desktop_tokens::plugin_gap)))
+    .max_width(view::Live::Is(Some(desktop_tokens::plugin_w)))
+    .fills_across(view::Live::Is(true))
+    let way = desktop_tokens::way_on(layer, open, spec=desktop_tokens::m_plugin_in, back=desktop_tokens::m_plugin_out, reach=(1.0 - desktop_tokens::menu_from_scale) * desktop_tokens::plugin_w, tint=1.0)
+    let _ = layer.owns(fn() { way.stop() })
+    layer.show(fn() { open() || way.goes(layer) }, at_once=true, fn(card : view::View) -> Unit {
+      let _ = surface(card, SurfaceKind::Menu, radius=SurfaceRadius::R(desktop_tokens::r_l), liquid=LiquidLook::sheet(overlay=true))
+      let p = desktop_tokens::plugin_pad
+      let _ = card
+      .fills_across(view::Live::Is(true))
+      .padding(view::Live::Is((p, p, p, p)))
+      .presses(view::Live::By(fn() { open() && way.shown(card) >= desktop_tokens::press_seen_least }))
+      .group_alpha(view::Live::By(fn() { way.shown(card) }))
+      .scale(view::Live::By(fn() {
+        if ui::reduced_motion() {
+          1.0
+        } else {
+          desktop_tokens::menu_from_scale + (1.0 - desktop_tokens::menu_from_scale) * way.shown(card)
+        }
+      }), about=view::Pivot::At(0.5, 1.0), moves_besides=false)
+      .says(view::Live::Is(Some(view::said(view::Role::Menu, label~))))
+      let _ = card.box(fn(rows : view::View) -> Unit {
+        let _ = rows.fills_across(view::Live::Is(true))
+        // (the lit pill under the rows, sliding from row to row)
+        let at = fn() {
+          let n = shown().length()
+          let i = lit()
+          if n == 0 { 0 } else if i >= n { n - 1 } else if i < 0 { 0 } else { i }
+        }
+        let slide = motion::NodeWay::new(signals::untracked(at).to_double())
+        rows.reacts(at, at_start=false, fn(i : Int) {
+          desktop_tokens::go_way(slide, rows, i.to_double(), desktop_tokens::m_plugin_move, reach=desktop_tokens::plugin_row_h, tint=0.0)
+        })
+        let _ = rows.owns(fn() { slide.stop() })
+        let _ = rows.box(fn(band : view::View) -> Unit {
+          let _ = surface(band, SurfaceKind::Pill, radius=SurfaceRadius::Concentric(desktop_tokens::r_l, desktop_tokens::plugin_pad))
+          let _ = band
+          .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
+          .height(view::Live::Is(Some(desktop_tokens::plugin_row_h)))
+          .points(view::Live::Is(false))
+          let _ = desktop_tokens::moved_by_way(band, slide, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+            (0.0, slide.value_at(t) * desktop_tokens::plugin_row_h)
+          })
+        })
+        rows.each(shown, fn(it : ComposerPlugin) -> String { it.id }, at_once=true, fn(row : view::View, it : signals::Signal[ComposerPlugin]) -> Unit {
+          let item = signals::untracked(fn() { it.get() })
+          let _ = Pressable(row, label=fn() { item.label }, on_press=fn() { on_pick(item) }, role=view::Role::MenuItem, feel=PressFeel::None, haptic=Haptic::Select, children=fn(
+            b : view::View,
+          ) -> Unit {
+            let x = desktop_tokens::plugin_row_pad
+            let _ = b
+            .row(view::Live::Is(true))
+            .fills_across(view::Live::Is(true))
+            .height(view::Live::Is(Some(desktop_tokens::plugin_row_h)))
+            .lines_up(view::Live::Is(Some(view::Along::Middle)))
+            .gap(view::Live::Is(desktop_tokens::plugin_glyph_gap))
+            .padding(view::Live::Is((x, 0.0, x, 0.0)))
+            let _ = Glyph(b, name=item.icon, size=desktop_tokens::plugin_glyph, ink=Ink::Secondary)
+            let _ = Label(b, text=fn() { item.label }, lines=Lines::One)
+            if item.hint != "" {
+              let _ = Label(b, text=fn() { item.hint }, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Tertiary, lines=Lines::One)
+            }
+          })
+        })
+      })
+    })
+  })
+}
+
+///| A ringless round control `composer_btn_d` across holding `icon` (the `+`), washed under the pointer.
+fn chat_composer_round(parent : view::View, icon : String, label : String, on_press : () -> Unit, disabled : () -> Bool) -> view::View {
+  IconButton(parent, icon~, label=fn() { label }, on_press~, kind=IconButtonKind::Ghost, size=IconButtonSize::Compact, shape=IconButtonShape::Round, disabled~)
+}
+
+///| The send disc: the ink ground (`cta`), an arrow up turning into a solid stop square with rounded corners while
+///| `running` (followed) and back, by their shapes along one way and never the two at once (the arrow nudged up and
+///| cleared, then the square blooming from a dot at the middle; back, the square closing into the dot and the arrow
+///| coming down), from where they are drawn; faded at `press_off_alpha` while `off`; pressed, `go`.
+fn chat_composer_send(parent : view::View, running : () -> Bool, off : () -> Bool, go : () -> Unit) -> view::View {
+  let d = desktop_tokens::composer_btn_d
+  Pressable(parent, label=fn() { if running() { "Stop" } else { "Send" } }, on_press=go, feel=PressFeel::None, haptic=Haptic::Rigid, disabled=off, capsule=true, children=fn(
+    hit : view::View,
+  ) -> Unit {
+    pressable_extend(hit, visual=d)
+    let _ = hit.box(fn(disc : view::View) -> Unit {
+      control_face(disc, by=hit, rest=fn(th) { th.cta }, pressed=fn(th, base) {
+        desktop_tokens::lerp_color(base, th.canvas, desktop_tokens::press_ink_to_canvas)
+      }, radius=SurfaceRadius::Capsule)
+      pressable_sink_of(disc, by=hit)
+      let _ = disc
+      .fixed(d, d)
+      .center()
+      .points(view::Live::Is(false))
+      .group_alpha(view::Live::By(fn() { if off() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+      // (one way from send (`0`) to stop (`1`): the arrow nudged up and cleared over its first half, the stop square
+      // blooming from a dot at the middle over its second; never the two at once)
+      let on = desktop_tokens::way_on(disc, running, spec=desktop_tokens::m_composer_send_in, back=desktop_tokens::m_composer_send_out, reach=desktop_tokens::composer_stop_d, tint_by=fn() {
+        let th = desktop_tokens::theme(disc)
+        desktop_tokens::fade_tint(th.cta, th.on_cta)
+      })
+      let _ = disc.owns(fn() { on.stop() })
+      let _ = disc.box(fn(gl : view::View) -> Unit {
+        let gone = fn(t : Double) { chat_composer_half(on.value_at(t), false) }
+        let _ = gl
+        .over(view::Live::Is(true))
+        .center()
+        .points(view::Live::Is(false))
+        .group_alpha(view::Live::By(fn() { 1.0 - chat_composer_half(on.shown(gl), false) }))
+        let _ = desktop_tokens::moved_by_way(gl, on, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+          (0.0, -gone(t) * desktop_tokens::composer_send_rise)
+        })
+        let _ = Glyph(gl, name="arrow-up", size=desktop_tokens::composer_btn_glyph, ink_by=fn() { desktop_tokens::theme(gl).on_cta }, weight=.Semibold, optical=true)
+      })
+      let _ = disc.box(fn(room : view::View) -> Unit {
+        let _ = room.over(view::Live::Is(true)).center().points(view::Live::Is(false))
+        let sd = desktop_tokens::composer_stop_d
+        let _ = room.box(fn(sq : view::View) -> Unit {
+          let grown = fn() { chat_composer_half(on.shown(sq), true) }
+          let _ = surface(sq, SurfaceKind::Pill, fill_by=fn() { desktop_tokens::theme(sq).on_cta }, radius_by=fn() {
+            let r = desktop_tokens::theme(sq).corner(desktop_tokens::composer_stop_r)
+            sd / 2.0 + (r - sd / 2.0) * grown()
+          })
+          let _ = sq
+          .fixed(sd, sd)
+          .group_alpha(view::Live::By(fn() { if grown() > 0.0 { 1.0 } else { 0.0 } }))
+          .scale(view::Live::By(grown), moves_besides=false)
+        })
+      })
+    })
+  })
+}
+
+///| How far along its half of the send disc's way `k` (`0 … 1`) is: the arrow's (the first half) or, `second`, the stop
+///| square's, each `0 … 1`.
+fn chat_composer_half(k : Double, second : Bool) -> Double {
+  let u = if second { (k - 0.5) * 2.0 } else { k * 2.0 }
+  if u < 0.0 { 0.0 } else if u > 1.0 { 1.0 } else { u }
+}
+
+///| The mode capsule: the mode `modes[mode()]`'s glyph and name on the pill grey, a press going on to the next.
+fn chat_composer_mode(parent : view::View, modes : Array[ComposerMode], mode : () -> Int, on_mode : (Int) -> Unit, disabled : () -> Bool) -> view::View {
+  let current = fn() {
+    let i = mode()
+    if i >= 0 && i < modes.length() { modes[i] } else { modes[0] }
+  }
+  Pressable(parent, label=fn() { "Mode, \{current().label}" }, on_press=fn() {
+    let i = signals::untracked(mode)
+    on_mode(if i + 1 >= modes.length() { 0 } else { i + 1 })
+  }, feel=PressFeel::None, haptic=Haptic::Select, disabled~, hit=desktop_tokens::composer_btn_d, capsule=true, children=fn(hit : view::View) -> Unit {
+    let _ = hit.box(fn(face : view::View) -> Unit {
+      control_face(face, by=hit, rest=fn(_th) { pressable_fill(face, SurfaceKind::Pill) }, radius=SurfaceRadius::Capsule)
+      pressable_sink_of(face, by=hit)
+      let lead = glyph_clear(signals::untracked(fn() { current().icon }), desktop_tokens::composer_mode_glyph, .Medium).0
+      let _ = face
+      .row(view::Live::Is(true))
+      .height(view::Live::Is(Some(desktop_tokens::composer_btn_d)))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .gap(view::Live::Is(desktop_tokens::composer_mode_glyph_gap))
+      .padding(view::Live::By(fn() {
+        desktop_tokens::capsule_sides(desktop_tokens::theme(face).gap(desktop_tokens::composer_mode_pad), lead_clear=lead)
+      }))
+      .points(view::Live::Is(false))
+      face.pick(fn() { current().icon }, fn(g : view::View, icon : String) -> Unit {
+        let _ = Glyph(g, name=icon, size=desktop_tokens::composer_mode_glyph, ink=Ink::Secondary)
+      }, at_once=true)
+      let _ = Label(face, text=fn() { current().label }, style=desktop_tokens::composer_mode_style, weight=desktop_tokens::w_medium, ink=Ink::Secondary, lines=Lines::Clip)
+    })
+  })
+}
+
+///| A composer writing into `field` (see the file's head). `on_send` is given the words as Return or the send disc
+///| sends them (with nothing but attachments, `""`), and the field emptied; while `running`, the disc stops instead
+///| (`on_stop`). `attachments` (followed) stand across its top, `on_remove` told one taken away by its `×`; `on_attach`
+///| is the `+`. `plugins` are what an `@` lists, `on_plugin` told the one picked. `modes`, where given, the capsule of
+///| `mode` (followed), `on_mode` told the next. `floating`: of liquid glass where its subtree is (the window's composer
+///| over what scrolls). `disabled` (followed): faded, taking nothing.
+#render_thread
+pub fn ChatComposer(
+  parent : view::View,
+  field~ : ui::Field,
+  on_send~ : (String) -> Unit,
+  placeholder~ : String = "Message",
+  label~ : String = "Message",
+  attachments~ : () -> Array[ComposerAttachment] = fn() { [] },
+  on_remove? : (String) -> Unit,
+  on_attach? : () -> Unit,
+  plugins~ : Array[ComposerPlugin] = [],
+  on_plugin? : (ComposerPlugin) -> Unit,
+  modes~ : Array[ComposerMode] = [],
+  mode~ : () -> Int = fn() { 0 },
+  on_mode? : (Int) -> Unit,
+  running~ : () -> Bool = fn() { false },
+  on_stop? : () -> Unit,
+  floating~ : Bool = true,
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  let able = fn() { !disabled() }
+  let morph = CardMorph::new(grow=desktop_tokens::m_composer_grow, shrink=desktop_tokens::m_composer_shrink)
+  // (the plugins: what the words ask, the row lit, and whether Escape put them away till the words change)
+  let asked = fn() { if plugins.length() == 0 { None } else { composer_plugin_query(field.text()) } }
+  let lit = signals::signal(0)
+  let dismissed : signals::Signal[Option[String]] = signals::signal(None)
+  let query = fn() {
+    match asked() {
+      Some(q) if able() && dismissed.get() != Some(q) => Some(q)
+      _ => None
+    }
+  }
+  let matches = fn() {
+    match query() {
+      Some(q) => composer_plugins_matching(plugins, q)
+      None => []
+    }
+  }
+  let empty = fn() { field.text().trim(" \t\n") == "" && attachments().length() == 0 }
+  let send = fn() {
+    if signals::untracked(disabled) {
+      return
+    }
+    if signals::untracked(running) {
+      match on_stop {
+        Some(f) => f()
+        None => ()
+      }
+      return
+    }
+    if signals::untracked(empty) {
+      return
+    }
+    let words = field.text()
+    field.set("")
+    on_send(words)
+  }
+  let pick = fn(it : ComposerPlugin) {
+    field.set(chat_composer_drop_query(field.text()))
+    lit.set(0)
+    match on_plugin {
+      Some(f) => f(it)
+      None => ()
+    }
+  }
+  parent.box(fn(host : view::View) -> Unit {
+    let _ = host.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+    // (the plugins over the card's top)
+    let _ = host.box(fn(anchor : view::View) -> Unit {
+      let _ = anchor.fills_across(view::Live::Is(true)).height(view::Live::Is(Some(0.0)))
+      if plugins.length() > 0 {
+        let _ = ComposerPlugins(anchor, items=plugins, query~, lit=fn() { lit.get() }, on_pick=pick)
+      }
+    })
+    let card = host.box(fn(c : view::View) -> Unit {
+      let _ = surface(
+        c,
+        SurfaceKind::Floating,
+        radius=SurfaceRadius::R(desktop_tokens::composer_r),
+        liquid?=if floating { Some(LiquidLook::sheet()) } else { None },
+        drawn_by=fn() {
+          let more = morph.way().shown(c)
+          if more != 0.0 {
+            view::GroundShape::{ ..view::ground_as_laid, dy: -more, dh: more }
+          } else {
+            view::ground_as_laid
+          }
+        },
+      )
+      let _ = c
+      .fills_across(view::Live::Is(true))
+      .shrink(view::Live::Is(0.0))
+      .clips(view::Live::Is(true))
+      .padding(view::Live::By(fn() {
+        let p = desktop_tokens::theme(c).gap(desktop_tokens::composer_pad)
+        (p, p, p, p)
+      }))
+      .gap(view::Live::By(fn() { desktop_tokens::theme(c).gap(desktop_tokens::composer_gap) }))
+      .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+      said_group(c, label)
+      // (what it was given, across its top; those taken away going out over the card from its foot)
+      c.show(fn() { attachments().length() > 0 }, at_once=true, fn(s : view::View) -> Unit {
+        let _ = s.fills_across(view::Live::Is(true))
+        let _ = AttachmentStrip(s, items=attachments, on_remove?=on_remove, ghosts=c)
+      })
+      // (the words)
+      let _ = c.box(fn(w : view::View) -> Unit {
+        let x = desktop_tokens::composer_words_inset
+        let _ = w.fills_across(view::Live::Is(true)).padding(view::Live::Is((x, 0.0, x, 0.0)))
+        let style = desktop_tokens::composer_style
+        let f = ui::field(
+          w,
+          field,
+          placeholder~,
+          size_by=fn() { desktop_tokens::style_size_of(w, style) },
+          line_by=fn() { desktop_tokens::style_line_of(w, style) },
+          min_lines=desktop_tokens::composer_min_lines,
+          max_lines=desktop_tokens::composer_max_lines,
+          enter_sends=true,
+          submitted=fn(_words : String) { send() },
+          label~,
+          colors_by=fn() { (ink_on(w, Ink::Primary), ink_on(w, Ink::Tertiary), desktop_tokens::theme(w).accent) },
+        )
+        let _ = f
+        .fills_across(view::Live::Is(true))
+        .presses(view::Live::By(able))
+        .focusable(view::Live::By(able), keys=0)
+        .cursor(view::Live::By(fn() { if disabled() { None } else { Some(view::Cursor::IBeam) } }))
+        .on_focused_key_first(fn(k : view::Key) -> Bool {
+          let n = signals::untracked(matches).length()
+          if n == 0 || k.mods != 0 {
+            return false
+          }
+          if k.code == ui::key_code_down {
+            lit.set(if lit.untracked() + 1 >= n { n - 1 } else { lit.untracked() + 1 })
+            true
+          } else if k.code == ui::key_code_up {
+            lit.set(if lit.untracked() <= 0 { 0 } else { lit.untracked() - 1 })
+            true
+          } else if k.code == ui::key_code_enter {
+            let ms = signals::untracked(matches)
+            let i = lit.untracked()
+            pick(ms[if i >= ms.length() { ms.length() - 1 } else { i }])
+            true
+          } else if k.code == ui::key_escape {
+            dismissed.set(signals::untracked(asked))
+            true
+          } else {
+            false
+          }
+        })
+        f.reacts(asked, at_start=false, fn(_q : Option[String]) {
+          lit.set(0)
+          if dismissed.untracked() != signals::untracked(asked) {
+            dismissed.set(None)
+          }
+        })
+        f.reacts(disabled, fn(off : Bool) -> Unit {
+          if off {
+            field.let_go()
+          }
+        }, at_start=true)
+      })
+      // (what to do: give, how, send or stop)
+      let _ = c.box(fn(row : view::View) -> Unit {
+        let _ = row
+        .row(view::Live::Is(true))
+        .fills_across(view::Live::Is(true))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        .gap(view::Live::By(fn() { desktop_tokens::theme(row).gap(desktop_tokens::composer_row_gap) }))
+        match on_attach {
+          Some(f) => { let _ = chat_composer_round(row, "plus", "Attach", f, disabled) }
+          None => ()
+        }
+        if modes.length() > 0 {
+          let _ = chat_composer_mode(row, modes, mode, fn(i) {
+            match on_mode {
+              Some(f) => f(i)
+              None => ()
+            }
+          }, disabled)
+        }
+        let _ = row.box(fn(s : view::View) -> Unit { let _ = gives_way(s) })
+        let _ = chat_composer_send(row, running, fn() { disabled() || (!running() && empty()) }, send)
+      })
+    })
+    // (its height going on: laid out anew at once, its ground drawn from the height it had, told once a layout)
+    let laid = card.on_layout(fn(_x : Double, _y : Double, _w : Double, h : Double) {
+      if h > 0.0 {
+        morph.told(card, h, card.cause_at(), goes=!signals::untracked(ui::reduced_motion))
+      }
+    })
+    let _ = card.owns(laid)
+    let _ = card.owns(fn() { morph.way().stop() })
+    let _ = desktop_tokens::moved_by_way(card, morph.way(), fn(_w : Double, _h : Double, _t : Double) -> (Double, Double) { (0.0, 0.0) })
+  })
+}
+
+///| A composer with its add-ons: `ChatComposer` with the plugins an `@` lists (`plugins`, `on_plugin`) and attachments
+///| across its top (`attachments`, `on_remove`, `on_attach`).
+#render_thread
+pub fn RichComposer(
+  parent : view::View,
+  field~ : ui::Field,
+  on_send~ : (String) -> Unit,
+  plugins~ : Array[ComposerPlugin],
+  on_plugin~ : (ComposerPlugin) -> Unit,
+  attachments~ : () -> Array[ComposerAttachment] = fn() { [] },
+  on_remove? : (String) -> Unit,
+  on_attach? : () -> Unit,
+  placeholder~ : String = "Message, @ for plugins",
+  label~ : String = "Message",
+  floating~ : Bool = true,
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  ChatComposer(parent, field~, on_send~, placeholder~, label~, attachments~, on_remove?=on_remove, on_attach?=on_attach, plugins~, on_plugin~, floating~, disabled~)
+}
+
+///| An agent's composer: `ChatComposer` with the modes it goes about a request in (`modes`, `mode`, `on_mode`), what
+///| it was given (`attachments`), and, while it runs (`running`), the send disc turned into stop (`on_stop`).
+#render_thread
+pub fn AgentComposer(
+  parent : view::View,
+  field~ : ui::Field,
+  on_send~ : (String) -> Unit,
+  modes~ : Array[ComposerMode],
+  mode~ : () -> Int,
+  on_mode~ : (Int) -> Unit,
+  running~ : () -> Bool,
+  on_stop~ : () -> Unit,
+  attachments~ : () -> Array[ComposerAttachment] = fn() { [] },
+  on_remove? : (String) -> Unit,
+  on_attach? : () -> Unit,
+  placeholder~ : String = "Ask anything",
+  label~ : String = "Message the agent",
+  floating~ : Bool = true,
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  ChatComposer(
+    parent,
+    field~,
+    on_send~,
+    placeholder~,
+    label~,
+    attachments~,
+    on_remove?=on_remove,
+    on_attach?=on_attach,
+    modes~,
+    mode~,
+    on_mode~,
+    running~,
+    on_stop~,
+    floating~,
+    disabled~,
+  )
+}

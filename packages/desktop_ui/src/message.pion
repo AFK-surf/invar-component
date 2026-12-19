@@ -1,0 +1,395 @@
+///| A conversation's messages: `Bubble` (one's own words in a pill-grey bubble at the end of the row, an assistant's
+///| open on the canvas, a system's note small and centred), `Message` (a bubble with who said it: an assistant's avatar
+///| at its start, its name and time over it, its quiet actions under it), `MessageGroup` (messages of one author run
+///| together, `msg_group_gap` apart, the avatar and name said once), `MessageActions` (copy, again, a thumb up or down,
+///| the copy mark turning into a tick by its shape) and `MessageScroller` (the conversation, windowed).
+///|
+///| A message sent just now (`enters`) comes in on the compositor: it rises `msg_rise` and fades in, one's own bubble
+///| growing from `msg_from_scale` about its foot's end, on `m_msg_in`; nothing is laid out on a frame of it. With motion
+///| reduced it fades.
+///|
+///| `MessageScroller` holds however many messages there are (10,000) windowed: only those that show and a few round them
+///| are made, rows that leave taken again for those that come in, so a scroll lays nothing out anew and its work never
+///| grows with the conversation. It opens at its newest and follows what comes there while the reader is there; moved
+///| off it, a round button over its foot comes in (`Motion::Small`) and takes it back, gliding.
+
+import "desktop_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| Who said a message.
+#derive(Eq)
+pub enum MessageRole {
+  ///| The person at the window: their bubble, at the row's end.
+  User
+  ///| The assistant or another person: words open on the canvas, at the row's start.
+  Assistant
+  ///| The conversation itself (a person joined, a model switched): a small grey note in the middle.
+  System
+}
+
+///| `v` coming in as a message sent just now does, where `enters`: risen and faded in from `msg_rise` under where it is
+///| laid out, grown about `about` (its foot's end for one's own bubble) from `msg_from_scale`; drawn only.
+fn message_enters(v : view::View, enters : Bool, about : view::Pivot) -> Unit {
+  if !enters {
+    return
+  }
+  let way = motion::NodeWay::new(0.0)
+  let _ = v
+  .group_alpha(view::Live::By(fn() { way.shown(v) }))
+  .scale(view::Live::By(fn() {
+    if ui::reduced_motion() {
+      1.0
+    } else {
+      desktop_tokens::msg_from_scale + (1.0 - desktop_tokens::msg_from_scale) * way.shown(v)
+    }
+  }), about~, moves_besides=false)
+  let _ = desktop_tokens::moved_by_way(v, way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+    if signals::untracked(ui::reduced_motion) {
+      (0.0, 0.0)
+    } else {
+      (0.0, (1.0 - way.value_at(t)) * desktop_tokens::msg_rise)
+    }
+  })
+  desktop_tokens::go_way(way, v, 1.0, desktop_tokens::m_msg_in, reach=desktop_tokens::msg_rise, tint=1.0, reduced_fade_ms=motion::reduced_fade)
+  let _ = v.owns(fn() { way.stop() })
+}
+
+///| A message's words as `role` shows them: one's own in a pill-grey bubble (`msg_bubble_r`, at most `msg_bubble_w`
+///| wide) at the end of the row, an assistant's open on the canvas across it, a system's note small, grey and centred.
+///| `enters`: sent just now, it comes in (see the file's head).
+#render_thread
+pub fn Bubble(parent : view::View, role~ : MessageRole, text~ : () -> String, enters~ : Bool = false) -> view::View {
+  parent.box(fn(row : view::View) -> Unit {
+    let _ = row.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+    match role {
+      User => {
+        let _ = row.box(fn(s : view::View) -> Unit { let _ = gives_way(s) })
+        let _ = row.box(fn(b : view::View) -> Unit {
+          let _ = surface(b, SurfaceKind::Pill, radius=SurfaceRadius::R(desktop_tokens::msg_bubble_r))
+          let _ = b
+          .shrink(view::Live::Is(1.0))
+          .min_width(view::Live::Is(Some(0.0)))
+          .max_width(view::Live::Is(Some(desktop_tokens::msg_bubble_w)))
+          .padding(view::Live::By(fn() {
+            let th = desktop_tokens::theme(b)
+            let x = th.gap(desktop_tokens::msg_bubble_pad_x)
+            let y = th.gap(desktop_tokens::msg_bubble_pad_y)
+            (x, y, x, y)
+          }))
+          message_enters(b, enters, view::Pivot::At(1.0, 1.0))
+          let _ = Label(b, text~, style=desktop_tokens::msg_style, lines=Lines::Wrap)
+        })
+      }
+      Assistant => {
+        let _ = row.box(fn(b : view::View) -> Unit {
+          let _ = gives_way(b)
+          message_enters(b, enters, view::Pivot::At(0.0, 1.0))
+          let _ = Label(b, text~, style=desktop_tokens::msg_style, lines=Lines::Wrap)
+        })
+      }
+      System => {
+        let _ = row.center()
+        let _ = row.box(fn(b : view::View) -> Unit {
+          let _ = b.shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+          message_enters(b, enters, view::Pivot::At(0.5, 1.0))
+          let _ = Label(b, text~, style=desktop_tokens::msg_meta_style, ink=Ink::Tertiary, lines=Lines::Wrap, centered=true)
+        })
+      }
+    }
+  })
+}
+
+///| A quiet square action `msg_action_d` across holding `icon` (or what `glyph` draws there), washed under the pointer,
+///| in the accent while `lit` (followed: a thumb chosen), said `label` and pressed or not where `toggles`.
+fn message_action(
+  parent : view::View,
+  label : String,
+  on_press : () -> Unit,
+  lit : () -> Bool,
+  toggles : Bool,
+  glyph : (view::View, () -> Int64) -> Unit,
+) -> view::View {
+  let d = desktop_tokens::msg_action_d
+  Pressable(parent, label=fn() { label }, on_press~, feel=PressFeel::None, haptic=Haptic::Tap, selected?=if toggles { Some(lit) } else { None }, children=fn(
+    hit : view::View,
+  ) -> Unit {
+    pressable_extend(hit, visual=d)
+    let _ = hit.box(fn(face : view::View) -> Unit {
+      control_face(face, by=hit, rest=fn(th) { desktop_tokens::with_alpha(th.press, 0.0) }, radius=SurfaceRadius::R(desktop_tokens::r_s))
+      pressable_sink_of(face, by=hit)
+      let _ = face.fixed(d, d).center().points(view::Live::Is(false))
+      glyph(face, fn() {
+        let th = desktop_tokens::theme(face)
+        if lit() { th.accent } else { ink_on(face, Ink::Secondary) }
+      })
+    })
+  })
+}
+
+///| The quiet actions under an answer, each where its handler is given: copy (`on_copy`: its mark turning into a tick
+///| by its shape, back after `msg_copied_ms`), again (`on_retry`), a thumb up and down (`on_rate`, told `1`, `-1`, or
+///| `0` pressing the chosen one again; `rating` the one chosen, followed, drawn in the accent). `shown` (followed): drawn
+///| as much (a row of quiet actions coming under the pointer), taking no press under `press_seen_least`.
+#render_thread
+pub fn MessageActions(
+  parent : view::View,
+  on_copy? : () -> Unit,
+  on_retry? : () -> Unit,
+  on_rate? : (Int) -> Unit,
+  rating~ : () -> Int = fn() { 0 },
+  shown~ : () -> Double = fn() { 1.0 },
+  label~ : String = "Message actions",
+) -> view::View {
+  parent.box(fn(row : view::View) -> Unit {
+    let _ = row
+    .row(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::Is(desktop_tokens::msg_action_gap))
+    .group_alpha(view::Live::By(shown))
+    .presses(view::Live::By(fn() { shown() >= desktop_tokens::press_seen_least }))
+    said_group(row, label)
+    match on_copy {
+      Some(f) => {
+        let copied = signals::signal(false)
+        let back : signals::Ref[Option[() -> Unit]] = signals::ref_new(None)
+        let _ = message_action(row, "Copy", fn() {
+          f()
+          copied.set(true)
+          match back.v {
+            Some(stop) => stop()
+            None => ()
+          }
+          back.v = Some(row.at_moment(row.cause_at() + desktop_tokens::msg_copied_ms, fn() { copied.set(false) }))
+        }, fn() { false }, false, fn(face, ink) {
+          let _ = copy_check_glyph(face, copied=fn() { copied.get() }, size=desktop_tokens::msg_action_glyph, ink_by=ink)
+        })
+        let _ = row.owns(fn() {
+          match back.v {
+            Some(stop) => stop()
+            None => ()
+          }
+        })
+      }
+      None => ()
+    }
+    match on_retry {
+      Some(f) => {
+        let _ = message_action(row, "Again", f, fn() { false }, false, fn(face, ink) {
+          let _ = Glyph(face, name="refresh", size=desktop_tokens::msg_action_glyph, ink_by=ink, optical=true)
+        })
+      }
+      None => ()
+    }
+    match on_rate {
+      Some(rate) => {
+        for th in [(1, "thumbs-up", "Good answer"), (-1, "thumbs-down", "Bad answer")] {
+          let (k, icon, said) = th
+          let _ = message_action(row, said, fn() { rate(if signals::untracked(rating) == k { 0 } else { k }) }, fn() { rating() == k }, true, fn(
+            face,
+            ink,
+          ) {
+            let _ = Glyph(face, name=icon, size=desktop_tokens::msg_action_glyph, ink_by=ink, optical=true)
+          })
+        }
+      }
+      None => ()
+    }
+  })
+}
+
+///| Who said a message, over it: an assistant's avatar (`avatar`, else its initials) at the start, its name, its time.
+fn message_head(parent : view::View, role : MessageRole, author : String, time : String) -> Unit {
+  if author == "" && time == "" {
+    return
+  }
+  let _ = parent.box(fn(hd : view::View) -> Unit {
+    let _ = hd
+    .row(view::Live::Is(true))
+    .fills_across(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::Is(desktop_tokens::msg_meta_gap))
+    if role == MessageRole::User {
+      let _ = hd.box(fn(s : view::View) -> Unit { let _ = gives_way(s) })
+    }
+    if author != "" {
+      let _ = Label(hd, text=fn() { author }, style=desktop_tokens::msg_meta_style, weight=desktop_tokens::w_semibold, lines=Lines::One)
+    }
+    if time != "" {
+      let _ = Label(hd, text=fn() { time }, style=desktop_tokens::msg_meta_style, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
+    }
+  })
+}
+
+///| Messages of one author run together (`role`), `msg_group_gap` apart: an assistant's avatar (`avatar`) once at its
+///| start (`msg_side_gap` from what it says), `author` and `time` over the first, what `children` lays out (`Bubble`s,
+///| `MessageActions`) under them. `enters`: the group come just now, as a message does.
+#render_thread
+pub fn MessageGroup(
+  parent : view::View,
+  role~ : MessageRole,
+  author~ : String = "",
+  time~ : String = "",
+  avatar? : AvatarContent,
+  enters~ : Bool = false,
+  children~ : (view::View) -> Unit,
+) -> view::View {
+  parent.box(fn(g : view::View) -> Unit {
+    let _ = g
+    .row(view::Live::Is(true))
+    .fills_across(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .lines_up(view::Live::Is(Some(view::Along::Start)))
+    .gap(view::Live::Is(desktop_tokens::msg_side_gap))
+    match avatar {
+      Some(a) if role == MessageRole::Assistant => { let _ = Avatar(g, content=fn() { a }, size=AvatarSize::S, tint=AvatarTint::Neutral) }
+      _ => ()
+    }
+    let _ = g.box(fn(col : view::View) -> Unit {
+      let _ = gives_way(col).gap(view::Live::Is(desktop_tokens::msg_group_gap))
+      message_enters(col, enters, view::Pivot::At(if role == MessageRole::User { 1.0 } else { 0.0 }, 1.0))
+      message_head(col, role, author, time)
+      children(col)
+    })
+  })
+}
+
+///| A message: its words (`text`) as `role` shows them, who said it over it (`author`, `time`, an assistant's `avatar`
+///| at its start), its actions under an answer (`on_copy`, `on_retry`, `on_rate` with `rating`, see `MessageActions`).
+///| `enters`: sent just now, it comes in.
+#render_thread
+pub fn Message(
+  parent : view::View,
+  role~ : MessageRole,
+  text~ : () -> String,
+  author~ : String = "",
+  time~ : String = "",
+  avatar? : AvatarContent,
+  on_copy? : () -> Unit,
+  on_retry? : () -> Unit,
+  on_rate? : (Int) -> Unit,
+  rating~ : () -> Int = fn() { 0 },
+  enters~ : Bool = false,
+) -> view::View {
+  MessageGroup(parent, role~, author~, time~, avatar?=avatar, enters~, children=fn(col : view::View) -> Unit {
+    let _ = Bubble(col, role~, text~)
+    if on_copy is Some(_) || on_retry is Some(_) || on_rate is Some(_) {
+      let _ = MessageActions(col, on_copy?=on_copy, on_retry?=on_retry, on_rate?=on_rate, rating~)
+    }
+  })
+}
+
+///| What a `MessageScroller` is moved by from outside: taken to its newest or to a message by its key.
+pub struct MessageScrollerHost {
+  scroll : view::Scroll
+  place : view::ListPlace[String]
+}
+
+///|
+pub fn MessageScrollerHost::new() -> MessageScrollerHost {
+  MessageScrollerHost::{ scroll: view::Scroll::new(), place: view::ListPlace::new() }
+}
+
+///| To its newest, gliding where `glide` (and following it from there).
+pub fn MessageScrollerHost::to_end(self : MessageScrollerHost, glide~ : Bool = true) -> Unit {
+  self.place.to_end(glide~)
+}
+
+///| The message `key` brought to the top of what shows, gliding where `glide`.
+pub fn MessageScrollerHost::bring(self : MessageScrollerHost, key : String, glide~ : Bool = true) -> Unit {
+  self.place.bring(key, glide~)
+}
+
+///| Whether it shows its newest now (followed): told only as that comes to be so or stops.
+pub fn MessageScrollerHost::at_end(self : MessageScrollerHost) -> Bool {
+  self.scroll.at_foot_now()
+}
+
+///| A conversation of the messages `keys` (followed, oldest first, each its own key) windowed (see the file's head),
+///| each made by `row` in its own node with its key and whether it comes in just now (a message sent at the newest while
+///| the reader is there: `Bubble`'s `enters`); `msg_gap` between them. It opens at its newest and follows what comes
+///| there while `follows` says so and the reader is there. `host`: what moves it from outside. `back_label`: what the
+///| button back to its newest is called.
+#render_thread
+pub fn MessageScroller(
+  parent : view::View,
+  keys~ : () -> Array[String],
+  row~ : (view::View, String, Bool) -> Unit,
+  host~ : MessageScrollerHost = MessageScrollerHost::new(),
+  follows~ : () -> Bool = fn() { true },
+  label~ : String = "Conversation",
+  back_label~ : String = "Back to the newest",
+) -> view::View {
+  // (the keys seen so far, and those come just now at the newest, each to come in once as it is made)
+  let seen : signals::Ref[Array[String]] = signals::ref_new(signals::untracked(keys).copy())
+  let arriving : signals::Ref[Array[String]] = signals::ref_new([])
+  parent.box(fn(frame : view::View) -> Unit {
+    let _ = frame.fill().clips(view::Live::Is(true))
+    said_group(frame, label)
+    frame.reacts(keys, at_start=false, fn(ks : Array[String]) {
+      let at_end = signals::untracked(fn() { host.scroll.at_foot_now() }) && signals::untracked(follows)
+      let was = seen.v
+      let next : Array[String] = []
+      for k in ks {
+        if !was.contains(k) && at_end && !signals::untracked(ui::reduced_motion) {
+          arriving.v.push(k)
+        }
+        next.push(k)
+      }
+      seen.v = next
+    })
+    let _ = frame.box(fn(list : view::View) -> Unit {
+      let _ = list.fill()
+      host.place.to_end(glide=false)
+      let _ = list.scrolls_window(
+        host.scroll,
+        keys,
+        fn(r : view::View, k : String) -> Unit {
+          let _ = r.fills_across(view::Live::Is(true)).min_width(view::Live::Is(Some(0.0)))
+          let enters = arriving.v.contains(k)
+          if enters {
+            let left : Array[String] = []
+            for a in arriving.v {
+              if a != k {
+                left.push(a)
+              }
+            }
+            arriving.v = left
+          }
+          row(r, k, enters)
+        },
+        est=desktop_tokens::msg_row_est,
+        gap_by=fn() { desktop_tokens::theme(list).gap(desktop_tokens::msg_gap) },
+        place=host.place,
+        follows=fn() { follows() },
+        slop=ui::touch_slop(),
+        bar=ui::tree_scroll_bar(),
+      )
+    })
+    // (the button back to the newest, over its foot, in while the reader is away from it)
+    let _ = frame.box(fn(lane : view::View) -> Unit {
+      let _ = lane
+      .over(view::Live::Is(true), edges=(Some(0.0), None, Some(0.0), Some(desktop_tokens::msg_back_inset)))
+      .row(view::Live::Is(true))
+      .center()
+      .points(view::Live::Is(false))
+      let away = fn() { !host.scroll.at_foot_now() && keys().length() > 0 }
+      let way = desktop_tokens::way_on(lane, away, spec=desktop_tokens::m_msg_back_in, back=desktop_tokens::m_msg_back_out, reach=(1.0 - desktop_tokens::pop_from_scale) * desktop_tokens::msg_back_d, tint=1.0)
+      let _ = lane.owns(fn() { way.stop() })
+      let b = IconButton(lane, icon="arrow-down", label=fn() { back_label }, on_press=fn() { host.place.to_end(glide=true) }, kind=IconButtonKind::Floating, shape=IconButtonShape::Round, liquid=true)
+      let _ = b
+      .group_alpha(view::Live::By(fn() { way.shown(b) }))
+      .presses(view::Live::By(fn() { away() && way.shown(b) >= desktop_tokens::press_seen_least }))
+      .scale(view::Live::By(fn() {
+        if ui::reduced_motion() {
+          1.0
+        } else {
+          desktop_tokens::pop_from_scale + (1.0 - desktop_tokens::pop_from_scale) * way.shown(b)
+        }
+      }), moves_besides=false)
+    })
+  })
+}
