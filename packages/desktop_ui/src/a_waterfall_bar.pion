@@ -38,7 +38,8 @@ pub enum WaterfallMode {
   Schedule
 }
 
-///| A single span / frame / schedule block on the timeline.
+///| A single span / frame / schedule block on the timeline, `label` its name drawn on it (beside it where a waterfall's
+///| bar is too narrow; `""` draws none).
 #derive(Eq)
 pub struct WaterfallSpan {
   pub id : String
@@ -51,6 +52,7 @@ pub struct WaterfallSpan {
   pub color : Int64
   pub accent_color : Int64
   pub critical : Bool
+  pub label : String
 }
 
 ///| Construct a `WaterfallSpan` with clean defaults.
@@ -65,8 +67,9 @@ pub fn waterfall_span(
   color~ : Int64 = 0L,
   accent_color~ : Int64 = 0L,
   critical~ : Bool = false,
+  label~ : String = "",
 ) -> WaterfallSpan {
-  WaterfallSpan::{ id, parent_id, lane, start, end, self_fraction, status, color, accent_color, critical }
+  WaterfallSpan::{ id, parent_id, lane, start, end, self_fraction, status, color, accent_color, critical, label }
 }
 
 ///| A background shaded time window (for RunWindow / SLA budget / billing cycle).
@@ -126,6 +129,9 @@ pub struct WaterfallPalette {
   pub error : Int64
   pub cached : Int64
   pub critical : Int64
+  pub words : Int64
+  pub figures : Int64
+  pub ground : Int64
 }
 
 ///| Derive `WaterfallPalette` directly from a `desktop_tokens::Theme`.
@@ -146,6 +152,9 @@ pub fn waterfall_palette_of(th : desktop_tokens::Theme) -> WaterfallPalette {
     error: th.danger,
     cached: th.chart.c4,
     critical: th.chart.c3,
+    words: th.ink2,
+    figures: th.ink3,
+    ground: th.floating,
   }
 }
 
@@ -175,6 +184,7 @@ pub struct WaterfallSpec {
   pub show_cursor : Bool
   pub min_span_px : Double
   pub min_t_span : Double
+  pub axis_height : Double
 }
 
 ///| Construct a `WaterfallSpec` with token-backed desktop defaults.
@@ -197,6 +207,7 @@ pub fn waterfall_spec(
   show_cursor~ : Bool = true,
   min_span_px~ : Double = desktop_tokens::graph_wf_min_span_px,
   min_t_span~ : Double = desktop_tokens::graph_wf_min_t_span,
+  axis_height~ : Double = 0.0,
 ) -> WaterfallSpec {
   WaterfallSpec::{
     mode,
@@ -217,6 +228,7 @@ pub fn waterfall_spec(
     show_cursor,
     min_span_px,
     min_t_span,
+    axis_height,
   }
 }
 
@@ -263,14 +275,105 @@ pub struct WaterfallIndex {
   pub t_min : Double
   pub t_max : Double
   pub has_data : Bool
+  pub named : Bool
+  pub ticks : Array[Double]
 }
 
-///| Single-node GPU batch emitted by the waterfall builder.
+///| A named span's words as its canvas draws them this frame: standing at `(x, y)` (`y` its lane's top), cut across to
+///| `cut` in their own terms (`None`: whole), in `ink`; `shown` false: out of sight, or with no room.
+#derive(Eq)
+pub struct WaterfallWord {
+  pub x : Double
+  pub y : Double
+  pub cut : Option[(Double, Double)]
+  pub ink : Int64
+  pub shown : Bool
+}
+
+///|
+pub fn waterfall_word_none() -> WaterfallWord {
+  WaterfallWord::{ x: 0.0, y: 0.0, cut: None, ink: 0L, shown: false }
+}
+
+///| One of the time axis' figures this frame: standing at `x` along the axis band, shown or not.
+#derive(Eq)
+pub struct WaterfallTick {
+  pub x : Double
+  pub shown : Bool
+}
+
+///|
+pub fn waterfall_tick_none() -> WaterfallTick {
+  WaterfallTick::{ x: 0.0, shown: false }
+}
+
+///| How wide a waterfall's words are drawn (`waterfall_build_batch`): a grapheme of a span's name measured by `name`,
+///| each name's width kept by span index once measured (`kept`: one index's, a new one made with a new index), each of
+///| the axis' figures' as `figures` holds them (by `WaterfallIndex::ticks`).
+pub struct WaterfallWords {
+  name : (String) -> Double
+  kept : Map[Int, Double]
+  figures : Array[Double]
+}
+
+///| A `WaterfallWords`, no name measured yet.
+pub fn waterfall_words(name~ : (String) -> Double, figures~ : Array[Double] = []) -> WaterfallWords {
+  WaterfallWords::{ name, kept: Map::new(), figures }
+}
+
+///| `ms` milliseconds as the time axis names them: `840 ms` under a second, `1.0 s`, `1.25 s` past it (as many places
+///| as it needs, one at least, three at most); parts of a millisecond where it has them.
+pub fn waterfall_ms_text(ms : Double) -> String {
+  let m = if ms > 0.0 { ms } else { 0.0 }
+  if m < 1000.0 {
+    wf_fixed(m, wf_places(m)) + " ms"
+  } else {
+    let p = wf_places(m / 1000.0)
+    wf_fixed(m / 1000.0, if p < 1 { 1 } else { p }) + " s"
+  }
+}
+
+///| How many places after the point show `x` exactly (at most three).
+fn wf_places(x : Double) -> Int {
+  let mut p = 0
+  let mut k = x
+  while p < 3 && (k - k.round()).abs() > 1.0e-6 * (if k > 1.0 { k } else { 1.0 }) {
+    k = k * 10.0
+    p = p + 1
+  }
+  p
+}
+
+///| `x` to `places` places after the point.
+fn wf_fixed(x : Double, places : Int) -> String {
+  if !wf_finite(x) {
+    return "0"
+  }
+  let mut scale = 1L
+  for _i in 0..<places {
+    scale = scale * 10L
+  }
+  let n = (x * scale.to_double() + 0.5).floor().to_int64()
+  if places == 0 {
+    return n.to_string()
+  }
+  let frac = (n % scale).to_string()
+  let mut pad = ""
+  for _i in frac.length()..<places {
+    pad = pad + "0"
+  }
+  "\{n / scale}.\{pad}\{frac}"
+}
+
+///| Single-node GPU batch emitted by the waterfall builder, and the words over it this frame: the named spans' by span
+///| index (`span_words`) and the time axis' figures by their index in `WaterfallIndex::ticks` (`tick_words`).
 #derive(Eq)
 pub struct WaterfallBatch {
   pub rects : Array[paint::Rect]
   pub shapes : Array[paint::Shape]
   pub lines : Array[paint::Line]
+  pub span_words : Array[(String, WaterfallWord)]
+  pub tick_words : Array[(String, WaterfallTick)]
   pub visible_spans : Int
   pub coalesced_bars : Int
   pub visible_lanes : Int
@@ -419,6 +522,31 @@ fn wf_build_interval_index(idxs : Array[Int], ss : Array[Double], es : Array[Dou
   WaterfallLaneIndex::{ indices: idxs, starts: ss, ends: es, seg_size, seg_max_end }
 }
 
+///| `c` as it is seen laid over the opaque `ground`: a translucent bar (a wait's track) mixed into what is under it,
+///| so the ink chosen for its words reads on the colour drawn, not on the bar's colour alone.
+pub fn wf_over(c : Int64, ground : Int64) -> Int64 {
+  let a = (c & 0xFFL).to_double() / 255.0
+  if a >= 1.0 {
+    return c
+  }
+  let mix = fn(shift : Int) -> Int64 {
+    let x = ((c >> shift) & 0xFFL).to_double()
+    let g = ((ground >> shift) & 0xFFL).to_double()
+    (x * a + g * (1.0 - a) + 0.5).floor().to_int64() & 0xFFL
+  }
+  (mix(24) << 24) | (mix(16) << 16) | (mix(8) << 8) | 0xFFL
+}
+
+///| Whether any of `spans` has a name to draw.
+fn wf_named(spans : Array[WaterfallSpan]) -> Bool {
+  for sp in spans {
+    if sp.label != "" {
+      return true
+    }
+  }
+  false
+}
+
 ///| Build a `WaterfallIndex` once per dataset in O(N log N):
 ///| normalizes reversed intervals `[10, 5] -> [5, 10]`, resolves `parent_idx` via `Map`, and builds per-lane,
 ///| band, and marker binary-search / segment-tree indices for guaranteed O(log N + K) queries.
@@ -532,7 +660,44 @@ pub fn waterfall_build_index(
     t_min,
     t_max,
     has_data,
+    named: wf_named(spans),
+    ticks: waterfall_axis_ticks(t_max - t_min),
   }
+}
+
+///| The times the axis can name over a trace `extent` long (from its first start): every multiple of the power of ten
+///| at or under a tenth of the axis' step at its fit (`graph_wf_ticks` lines across it), from `0` to past its end (at
+///| most `graph_wf_ticks_most`). The lines drawn at any zoom down to a tenth of that step stand on these, so each is
+///| named by words set once.
+pub fn waterfall_axis_ticks(extent : Double) -> Array[Double] {
+  let out : Array[Double] = []
+  if !(extent > 0.0) || !wf_finite(extent) {
+    return out
+  }
+  let fit = headless_core::nice_tick_values(0.0, extent, count=desktop_tokens::graph_wf_ticks, mode=headless_core::NiceTicks::Snap125)
+  let step = if fit.length() > 1 { fit[1] - fit[0] } else { extent }
+  let tenth = step / 10.0
+  if !(tenth > 0.0) || !wf_finite(tenth) {
+    return out
+  }
+  // (a power of ten, so every line of a 1-2-5 step at least as long stands on one of these; ten times longer while
+  // the whole extent would take more than `graph_wf_ticks_most` of them, so they always reach its end)
+  let mut unit = 1.0
+  while unit > tenth {
+    unit = unit / 10.0
+  }
+  while unit * 10.0 <= tenth {
+    unit = unit * 10.0
+  }
+  let most = desktop_tokens::graph_wf_ticks_most
+  while extent / unit > most.to_double() {
+    unit = unit * 10.0
+  }
+  let n = (extent / unit).ceil().to_int()
+  for k in 0..=n {
+    out.push(k.to_double() * unit)
+  }
+  out
 }
 
 ///| Visit all spans in `lane` overlapping `[t0, t1]` in left-to-right start order in guaranteed O(log N_lane + K_overlap)
@@ -694,12 +859,15 @@ pub fn waterfall_build_batch(
   hover_idx : Int,
   cursor_x : Option[Double],
   palette : WaterfallPalette,
+  words? : WaterfallWords,
 ) -> WaterfallBatch {
   let rects : Array[paint::Rect] = []
   let shapes : Array[paint::Shape] = []
   let lines : Array[paint::Line] = []
+  let span_words : Array[(String, WaterfallWord)] = []
+  let tick_words : Array[(String, WaterfallTick)] = []
   if !(w > 1.0) || !(h > 1.0) {
-    return WaterfallBatch::{ rects, shapes, lines, visible_spans: 0, coalesced_bars: 0, visible_lanes: 0, visited_bands: 0, visited_markers: 0 }
+    return WaterfallBatch::{ rects, shapes, lines, span_words, tick_words, visible_spans: 0, coalesced_bars: 0, visible_lanes: 0, visited_bands: 0, visited_markers: 0 }
   }
   let px0 = spec.padding_left
   let py0 = spec.padding_top
@@ -759,13 +927,31 @@ pub fn waterfall_build_batch(
     }
   }
 
-  // 3. Time gridlines (compute in relative coordinates around t0 for full precision even near 1e18)
+  // 3. Time gridlines on nice steps (one, two or five times a power of ten) from the first span's start (`idx.t_min`), so they move with a pan; worked out
+  //    from it, not from the clock's zero, so they stay exact near 1e18. Where there is an axis band they reach up
+  //    through it, each line's time just right of it (none hanging past the plot's end).
   if spec.show_grid {
-    let rel_ticks = headless_core::nice_tick_values(0.0, t_span, count=6)
-    for dt in rel_ticks {
-      if dt >= 0.0 && dt <= t_span {
-        let gx = px0 + (dt / t_span) * pw
-        rects.push(paint::rect(gx, py0, 1.0, ph, color=palette.grid))
+    let rel0 = t0 - idx.t_min
+    let ticks = headless_core::nice_tick_values(rel0, rel0 + t_span, count=desktop_tokens::graph_wf_ticks, mode=headless_core::NiceTicks::Snap125)
+    let top = py0 - spec.axis_height
+    for v in ticks {
+      let gx = px0 + (v - rel0) / t_span * pw
+      if gx >= px0 - 0.5 && gx <= px0 + pw + 0.5 {
+        rects.push(paint::rect(gx, top, 1.0, ph + spec.axis_height, color=palette.grid))
+        // (its figure, where the axis has words for its time: right of the line, none hanging past the plot's end)
+        match words {
+          Some(ws) if spec.axis_height > 0.0 && idx.ticks.length() > 1 => {
+            let unit = idx.ticks[1]
+            let k = (v / unit).round().to_int()
+            if k >= 0 && k < idx.ticks.length() && k < ws.figures.length() && (k.to_double() * unit - v).abs() <= unit * 1.0e-6 {
+              let fx = gx + desktop_tokens::graph_wf_tick_gap
+              if fx + ws.figures[k] <= px0 + pw {
+                tick_words.push(("\{k}", WaterfallTick::{ x: fx, shown: true }))
+              }
+            }
+          }
+          _ => ()
+        }
       }
     }
   }
@@ -781,6 +967,20 @@ pub fn waterfall_build_batch(
   let need_conn = spec.show_connectors && spec.mode == WaterfallMode::Waterfall
   let coalesce_thresh = desktop_tokens::graph_wf_coalesce_px
 
+  // (a span's name: in its bar where it fits; else, in a waterfall, beside it (after it, or before it where nothing
+  // connects into it there), else cut into its bar, else cut after it; elsewhere only in its bar)
+  let pad = desktop_tokens::graph_wf_words_pad
+  let least = desktop_tokens::graph_wf_words_least
+  let width_of = fn(ws : WaterfallWords, si : Int, label : String) -> Double {
+    match ws.kept.get(si) {
+      Some(t) => t
+      None => {
+        let t = canvas_width(label, ws.name)
+        ws.kept.set(si, t)
+        t
+      }
+    }
+  }
   if lane_last >= lane_first {
     for l in lane_first..=lane_last {
       let ly = py0 + l.to_double() * pitch - vp.scroll_y
@@ -850,6 +1050,36 @@ pub fn waterfall_build_batch(
           let sw = rw * wf_clamp(sp.self_fraction, 0.0, 1.0)
           let acc = if sp.accent_color != 0L { sp.accent_color } else { desktop_tokens::with_alpha(palette.selection_ring, 0.22) }
           rects.push(paint::rect(rx0, ly, sw, spec.lane_height, color=acc, corners=(cr, 0.0, 0.0, cr)))
+        }
+
+        match words {
+          Some(ws) if sp.label != "" && ly >= py0 - 0.5 => {
+            let tw = width_of(ws, si, sp.label)
+            let dim = if hover_idx >= 0 && !is_hovered { desktop_tokens::graph_wf_dim_alpha } else { 1.0 }
+            let on_bar = desktop_tokens::with_alpha(desktop_tokens::ink_on_color(wf_over(base_col, palette.ground)), dim)
+            let beside = desktop_tokens::with_alpha(palette.words, dim)
+            let inner = rw - pad * 2.0
+            let after_x = rx0 + rw + pad
+            let end_x = px0 + pw
+            let into = need_conn && idx.parent_idx[si] >= 0
+            let key = "\{si}"
+            let word = fn(x : Double, room : Double, ink : Int64) {
+              let cut = if room < tw { Some((0.0, room)) } else { None }
+              span_words.push((key, WaterfallWord::{ x, y: ly, cut, ink, shown: true }))
+            }
+            if tw <= inner {
+              word(rx0 + pad, tw, on_bar)
+            } else if spec.mode == WaterfallMode::Waterfall && after_x + tw <= end_x {
+              word(after_x, tw, beside)
+            } else if spec.mode == WaterfallMode::Waterfall && !into && rx0 - pad - tw >= px0 {
+              word(rx0 - pad - tw, tw, beside)
+            } else if inner >= least {
+              word(rx0 + pad, inner, on_bar)
+            } else if spec.mode == WaterfallMode::Waterfall && end_x - after_x >= least {
+              word(after_x, end_x - after_x, beside)
+            }
+          }
+          _ => ()
         }
 
         // O(1) parent connector lookup using pre-indexed `parent_idx` (no 256 cap, no O(V^2) scan!)
@@ -935,7 +1165,7 @@ pub fn waterfall_build_batch(
     }
   }
 
-  WaterfallBatch::{ rects, shapes, lines, visible_spans, coalesced_bars, visible_lanes, visited_bands, visited_markers }
+  WaterfallBatch::{ rects, shapes, lines, span_words, tick_words, visible_spans, coalesced_bars, visible_lanes, visited_bands, visited_markers }
 }
 
 // ── Render-thread atom ─────────────────────────────────────────────────────
@@ -978,6 +1208,7 @@ pub fn a_waterfall_bar(
   on_hover~ : (WaterfallHit) -> Unit = fn(_) { () },
   on_select~ : (WaterfallHit) -> Unit = fn(_) { () },
   label~ : () -> String = fn() { "Timeline" },
+  tick_text~ : (Double) -> String = waterfall_ms_text,
 ) -> view::View {
   let init_spec = signals::untracked(spec)
   let init_idx = waterfall_build_index(init_spec.spans, bands=init_spec.bands, markers=init_spec.markers)
@@ -1209,6 +1440,35 @@ pub fn a_waterfall_bar(
       }
     }
 
+    // The words' measures: made again as the suite's faces change, the names' widths kept for one index
+    let name_style = desktop_tokens::graph_words_name
+    let figure_style = desktop_tokens::graph_words_detail
+    let words_faces : signals::Ref[(Int, Int)] = signals::ref_new((-1, -1))
+    let words_spans : signals::Ref[Array[WaterfallSpan]] = signals::ref_new([])
+    let words_kept : signals::Ref[Option[WaterfallWords]] = signals::ref_new(None)
+    let words_for = fn(sp : WaterfallSpec, idx : WaterfallIndex) -> Option[WaterfallWords] {
+      if !idx.named && sp.axis_height <= 0.0 {
+        return None
+      }
+      let th = desktop_tokens::theme(canvas)
+      let faces = (th.face_of(name_style), th.face_of(figure_style))
+      match words_kept.v {
+        Some(ws) if faces == words_faces.v && signals::same_ref(words_spans.v, idx.spans) => Some(ws)
+        _ => {
+          let figure = canvas_measure(figure_style, desktop_tokens::w_regular, faces.1, tabular=true)
+          let figures : Array[Double] = []
+          for t in idx.ticks {
+            figures.push(canvas_width(tick_text(t), figure))
+          }
+          let ws = waterfall_words(name=canvas_measure(name_style, desktop_tokens::w_medium, faces.0), figures~)
+          words_faces.v = faces
+          words_spans.v = idx.spans
+          words_kept.v = Some(ws)
+          Some(ws)
+        }
+      }
+    }
+
     // Base batch memo (NO cursor_x dependency -> moving cursor inside a span NEVER rebuilds or copies base.rects!)
     let base_batch_memo = canvas.memo_by(fn() -> WaterfallBatch {
       let sp = spec()
@@ -1221,13 +1481,14 @@ pub fn a_waterfall_bar(
       let w = room.width()
       let h = room_h()
       let ps = canvas.pixel_scale()
-      waterfall_build_batch(idx, sp, vp, w, h, ps, hi, None, pal)
+      waterfall_build_batch(idx, sp, vp, w, h, ps, hi, None, pal, words?=words_for(sp, idx))
     }, fn(a, b) { signals::same_ref(a, b) })
 
     let _ = canvas
     .rects(view::Live::By(fn() { base_batch_memo().rects }))
     .shapes(view::Live::By(fn() { base_batch_memo().shapes }))
     .lines(view::Live::By(fn() { base_batch_memo().lines }))
+    wf_words(canvas, spec, fn() { get_index(spec()) }, fn() { base_batch_memo() }, fn() { read_pal() }, tick_text)
 
     // Dedicated zero-copy cursor hairline overlay (O(1) single rect, zero copying of base rects!)
     let _ = canvas.box(fn(cursor_ov : view::View) -> Unit {
@@ -1262,6 +1523,97 @@ pub fn a_waterfall_bar(
   }
 }
 
+///| The words of a waterfall over it: each named span's own (made as it is first named, up to `graph_wf_words_most`,
+///| kept and hidden while out of sight) on its lane, and the time axis' figures (one for each time it can name, up to
+///| `graph_wf_ticks_most`) in the axis band. Each frame they are dealt where they stand, their ink and how much of them
+///| is cut away (`batch`, followed): a pan, a zoom, a scroll or a hover moves and fades them and lays nothing out;
+///| what they say is set again only as the data changes.
+fn wf_words(
+  canvas : view::View,
+  spec : () -> WaterfallSpec,
+  index : () -> WaterfallIndex,
+  batch : () -> WaterfallBatch,
+  palette : () -> WaterfallPalette,
+  tick_text : (Double) -> String,
+) -> Unit {
+  let init = signals::untracked(spec)
+  let lane_h = init.lane_height
+  // (what each says, by key, dealt as the data changes; where each stands, dealt as the frame changes: both through
+  // a signal of each one's own)
+  let named = canvas.memo(fn() -> Array[(String, String)] {
+    let idx = index()
+    let out : Array[(String, String)] = []
+    for i in 0..<idx.spans.length() {
+      if idx.spans[i].label != "" {
+        out.push(("\{i}", idx.spans[i].label))
+      }
+    }
+    out
+  })
+  let figured = canvas.memo(fn() -> Array[(String, String)] {
+    let out : Array[(String, String)] = []
+    if spec().axis_height > 0.0 {
+      let ts = index().ticks
+      for k in 0..<ts.length() {
+        out.push(("\{k}", tick_text(ts[k])))
+      }
+    }
+    out
+  })
+  let keys_of = fn(xs : () -> Array[(String, String)]) -> () -> Array[String] {
+    fn() {
+      let out : Array[String] = []
+      for x in xs() {
+        out.push(x.0)
+      }
+      out
+    }
+  }
+  let spans = canvas_deal(canvas, fn() { batch().span_words }, waterfall_word_none())
+  let span_names = canvas_deal(canvas, named, "")
+  let span_keys = canvas_keys(canvas, keys_of(named), desktop_tokens::graph_wf_words_most)
+  let ticks = canvas_deal(canvas, fn() { batch().tick_words }, waterfall_tick_none())
+  let tick_names = canvas_deal(canvas, figured, "")
+  let tick_keys = canvas_keys(canvas, keys_of(figured), desktop_tokens::graph_wf_ticks_most + 1)
+  let _ = canvas_words_layer(canvas, fn(layer : view::View) -> Unit {
+    layer.each(span_keys, fn(k : String) { k }, fn(row : view::View, key : signals::Signal[String]) -> Unit {
+      let k = key.untracked()
+      let st = spans.slot(k)
+      let name = span_names.slot(k)
+      let _ = row
+      .over_at(view::Live::Is((Some(0.0), Some(0.0), None, None)))
+      .height(view::Live::Is(Some(lane_h)))
+      .lies_along(view::Live::Is(view::Lies::Middle))
+      .clips(view::Live::Is(true))
+      .cut_across(view::Live::By(fn() { st.get().cut }))
+      .drawn_off(view::Live::By(fn() {
+        let w = st.get()
+        (w.x, w.y)
+      }))
+      .alpha(view::Live::By(fn() { if st.get().shown { 1.0 } else { 0.0 } }))
+      let _ = canvas_label(row, text=fn() { name.get() }, style=desktop_tokens::graph_words_name, weight=desktop_tokens::w_medium, ink_by=fn() {
+        st.get().ink
+      }, lines=Lines::Clip)
+    }, at_once=true)
+    if init.axis_height > 0.0 {
+      layer.each(tick_keys, fn(k : String) { k }, fn(cell : view::View, key : signals::Signal[String]) -> Unit {
+        let k = key.untracked()
+        let st = ticks.slot(k)
+        let said = tick_names.slot(k)
+        let _ = cell
+        .over_at(view::Live::Is((Some(0.0), Some(init.padding_top - init.axis_height), None, None)))
+        .height(view::Live::Is(Some(init.axis_height)))
+        .lies_along(view::Live::Is(view::Lies::Middle))
+        .drawn_off(view::Live::By(fn() { (st.get().x, 0.0) }))
+        .alpha(view::Live::By(fn() { if st.get().shown { 1.0 } else { 0.0 } }))
+        let _ = canvas_label(cell, text=fn() { said.get() }, style=desktop_tokens::graph_words_detail, weight=desktop_tokens::w_regular, ink_by=fn() {
+          palette().figures
+        }, lines=Lines::Clip, tabular=true)
+      }, at_once=true)
+    }
+  })
+}
+
 ///| Pion-JSX tag facade for `a_waterfall_bar`.
 #render_thread
 pub fn WaterfallBar(
@@ -1277,6 +1629,7 @@ pub fn WaterfallBar(
   on_hover~ : (WaterfallHit) -> Unit = fn(_) { () },
   on_select~ : (WaterfallHit) -> Unit = fn(_) { () },
   label~ : () -> String = fn() { "Timeline" },
+  tick_text~ : (Double) -> String = waterfall_ms_text,
 ) -> view::View {
   a_waterfall_bar(
     parent,
@@ -1291,5 +1644,6 @@ pub fn WaterfallBar(
     on_hover~,
     on_select~,
     label~,
+    tick_text~,
   )
 }

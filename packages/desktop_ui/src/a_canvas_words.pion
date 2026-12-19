@@ -1,0 +1,158 @@
+///| Words drawn in a graph's canvas (`a_dag_canvas`, `a_waterfall_bar`): a node's name, a span's name, the time axis'
+///| figures. A canvas pans, zooms and hovers at 240Hz laying nothing out, and words set again are laid out again, so a
+///| canvas's words never change as its camera moves:
+///| - each thing named (a node, a span) has words of its own (`canvas_label`), set once as the data says them, one line
+///|   trimmed to its capitals and baseline (`words_trim`), cut with an ellipsis to the room it is given;
+///| - what moves is where they stand (`drawn_off`), how big they are (`scale`), how faded (`alpha`), their ink and how
+///|   much of them is cut away across (`cut_across`): all of it paint's, dealt to each as the frame changes through a
+///|   signal of its own (`canvas_deal`), so a frame tells each name alone, never every name through one source;
+///| - how wide words are drawn is summed from their graphemes', each asked of the host once (`canvas_measure`), so
+///|   where a name fits is worked out each frame without asking again.
+
+import "desktop_tokens"
+import "hostapi"
+import "signals"
+import "text"
+import "ui"
+import "view"
+
+///| How wide `words` is drawn, by the sum of its graphemes' widths (`measure`: one grapheme's).
+pub fn canvas_width(words : String, measure : (String) -> Double) -> Double {
+  let n = words.length()
+  let mut at = 0
+  let mut x = 0.0
+  while at < n {
+    let next = text::next_grapheme_utf8(words, at)
+    let stop = if next > at { next } else { n }
+    x = x + measure(words.slice(at, stop))
+    at = stop
+  }
+  x
+}
+
+///| One grapheme's width as the host draws it in `style` at `weight` in face `face` (`tabular` figures where said),
+///| each grapheme asked of the host once and kept.
+pub fn canvas_measure(style : desktop_tokens::TextStyle, weight : Int, face : Int, tabular~ : Bool = false) -> (String) -> Double {
+  let kept : Map[String, Double] = Map::new()
+  let bits = hostapi::style_face(face) | (if tabular { hostapi::style_tabular } else { 0 })
+  let size = style.size()
+  fn(g : String) -> Double {
+    match kept.get(g) {
+      Some(w) => w
+      None => {
+        let w = ui::measure_text_width(g, size, weight~, style_bits=bits)
+        kept.set(g, w)
+        w
+      }
+    }
+  }
+}
+
+///| One line of a canvas's words: `text` (followed: set again only as the data changes) in `style` at `weight` in
+///| `ink_by` (followed), on one line cut with an ellipsis where its holder is narrower (`Lines::One`; `Lines::Clip`
+///| keeps its whole width), trimmed to its capitals and baseline so a node holding it centres what is seen, `centered`
+///| where said. Takes no press: the canvas under it takes them.
+#render_thread
+pub fn canvas_label(
+  parent : view::View,
+  text~ : () -> String,
+  style~ : desktop_tokens::TextStyle,
+  weight~ : Int,
+  ink_by~ : () -> Int64,
+  lines~ : Lines = Lines::One,
+  tabular~ : Bool = false,
+  centered~ : Bool = false,
+) -> view::View {
+  Label(parent, text~, style~, weight=weight, ink_by=ink_by, lines=lines, tabular~, centered~)
+  .words_trim(view::Live::Is(true))
+  .presses(view::Live::Is(false))
+}
+
+///| A layer over the whole of `canvas` holding its words: cut to the canvas, taking no press, laid out once.
+#render_thread
+pub fn canvas_words_layer(canvas : view::View, body : (view::View) -> Unit) -> view::View {
+  canvas.box(fn(layer : view::View) -> Unit {
+    let _ = layer
+    .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+    .presses(view::Live::Is(false))
+    .focusable(view::Live::Is(false))
+    .clips(view::Live::Is(true))
+    body(layer)
+  })
+}
+
+///| What the named things of a canvas are dealt as the frame changes: each key's state as `items` (followed) says it,
+///| `none` for a key it no longer holds. Each key's words read a signal of their own, set only as that key's state
+///| changes: a frame tells each name alone, never every name through one source.
+pub struct CanvasDeal[T] {
+  keys : Array[String]
+  sigs : Array[signals::Signal[T]]
+  at : Map[String, Int]
+  items : () -> Array[(String, T)]
+  none : T
+}
+
+///| A deal of `items` (followed: each key with its state) on `canvas`'s named things, `none` for one it no longer holds.
+pub fn canvas_deal[T : Eq](canvas : view::View, items : () -> Array[(String, T)], none : T) -> CanvasDeal[T] {
+  let deal = CanvasDeal::{ keys: [], sigs: [], at: Map::new(), items, none }
+  canvas.reacts(items, fn(xs : Array[(String, T)]) -> Unit { deal.tell(xs) }, at_start=false)
+  deal
+}
+
+///| Each key's signal set to its state in `xs` (`none` where it holds none), only where it changes.
+fn CanvasDeal::tell[T : Eq](self : CanvasDeal[T], xs : Array[(String, T)]) -> Unit {
+  let now : Map[String, T] = Map::new()
+  for x in xs {
+    now.set(x.0, x.1)
+  }
+  signals::batch(fn() {
+    for i in 0..<self.keys.length() {
+      let x = match now.get(self.keys[i]) {
+        Some(t) => t
+        None => self.none
+      }
+      if self.sigs[i].untracked() != x {
+        self.sigs[i].set(x)
+      }
+    }
+  })
+}
+
+///| Key `k`'s signal of its state, as of now (made as its words are).
+pub fn CanvasDeal::slot[T : Eq](self : CanvasDeal[T], k : String) -> signals::Signal[T] {
+  let mut said = self.none
+  for x in signals::untracked(self.items) {
+    if x.0 == k {
+      said = x.1
+    }
+  }
+  match self.at.get(k) {
+    Some(i) => {
+      self.sigs[i].set(said)
+      self.sigs[i]
+    }
+    None => {
+      let s = signals::signal(said)
+      self.at.set(k, self.keys.length())
+      self.keys.push(k)
+      self.sigs.push(s)
+      s
+    }
+  }
+}
+
+///| The keys of `items` (followed) a canvas has words for: each key as it is first held, up to `most`, never let go (a
+///| name no longer held is hidden, not unmade), so folding, filtering or scrolling makes and lays out nothing.
+pub fn canvas_keys(canvas : view::View, items : () -> Array[String], most : Int) -> () -> Array[String] {
+  let kept : Array[String] = []
+  let seen : Map[String, Bool] = Map::new()
+  canvas.memo(fn() -> Array[String] {
+    for k in items() {
+      if kept.length() < most && seen.get(k) is None {
+        seen.set(k, true)
+        kept.push(k)
+      }
+    }
+    kept.copy()
+  })
+}

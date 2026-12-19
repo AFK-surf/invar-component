@@ -185,6 +185,11 @@ pub fn DataTable(
   let hidden : signals::Signal[Array[String]] = signals::signal([])
   let page = signals::signal(0)
   let columns_open = signals::signal(false)
+  // (whether the columns' toggles were ever opened: they are made then, never on the table's first frame)
+  let columns_made = signals::signal(false)
+  // (whether the table's first frame is drawn: the rows' actions, unseen until a row is lit, are made after it, so the
+  // first frame makes only what it shows)
+  let first_drawn = signals::signal(false)
   // (the rows shown, all pages: worked out again only as the data, the query, the order or the columns change)
   let rows = signals::computed(fn(_was : Option[Array[Int]]) -> Array[Int] {
     data_table_rows(columns, hidden.get(), count(), query.get(), sort_by.get(), sort.get())
@@ -249,8 +254,12 @@ pub fn DataTable(
     on_select(out)
   }
   // (how many of the rows the query keeps are chosen, and whether all or some of those shown are: each worked out
-  // once as the choice or the rows change, one look-up a row)
+  // once as the choice or the rows change, one look-up a row; with nothing chosen, at once, without a look at the
+  // rows: a table of thousands made or filtered with nothing chosen walks none of them for it)
   let chosen_in_rows = signals::computed(fn(_was : Option[Int]) -> Int {
+    if chosen_set.get().is_empty() {
+      return 0
+    }
     let mut n = 0
     for i in rows.get() {
       if chosen(i) {
@@ -260,6 +269,9 @@ pub fn DataTable(
     n
   })
   let shown_state = signals::computed(fn(_was : Option[(Bool, Bool)]) -> (Bool, Bool) {
+    if chosen_set.get().is_empty() {
+      return (false, false)
+    }
     let s = shown.get()
     let mut n = 0
     for i in s {
@@ -295,6 +307,14 @@ pub fn DataTable(
     on_select(out)
   }
   parent.box(fn(v : view::View) -> Unit {
+    // (as the first frame lays the table out, told at that frame's end)
+    let asked = signals::ref_new(false)
+    let _ = v.on_layout(fn(_x, _y, _w, _h) {
+      if !asked.v {
+        asked.v = true
+        ui::after_frame(fn() { first_drawn.set(true) })
+      }
+    })
     let _ = v.owns(fn() {
       shown_state.dispose()
       chosen_in_rows.dispose()
@@ -327,7 +347,12 @@ pub fn DataTable(
       } else {
         let _ = bar.box(fn(gap : view::View) -> Unit { let _ = gap.grow(view::Live::Is(1.0)) })
       }
-      let _ = Pressable(bar, label=fn() { "Columns" }, on_press=fn() { columns_open.set(!columns_open.untracked()) }, feel=PressFeel::None, selected=fn() { columns_open.get() }, children=fn(c : view::View) -> Unit {
+      let _ = Pressable(bar, label=fn() { "Columns" }, on_press=fn() {
+        signals::batch(fn() {
+          columns_made.set(true)
+          columns_open.set(!columns_open.untracked())
+        })
+      }, feel=PressFeel::None, selected=fn() { columns_open.get() }, children=fn(c : view::View) -> Unit {
         // (a pill washed as the pointer is over it and pressed: its own ground, none drawn over it)
         pressable_wash(c, by=c, feel=PressFeel::Wash(SurfaceKind::Pill), radius=SurfaceRadius::Auto)
         let _ = c
@@ -349,27 +374,29 @@ pub fn DataTable(
       .row(view::Live::Is(true))
       .gap(view::Live::By(fn() { desktop_tokens::theme(toggles).gap(desktop_tokens::sp_16) }))
       .laid_nowhere(view::Live::By(fn() { !columns_open.get() }))
-      for c in columns {
-        if c.hideable {
-          let col = c
-          let _ = Checkbox(toggles, label=fn() { col.title }, checked=fn() { !hidden.get().contains(col.id) }, on_change=fn(on) {
-            let now = hidden.untracked()
-            let out : Array[String] = []
-            for x in now {
-              if x != col.id {
-                out.push(x)
+      toggles.show(fn() { columns_made.get() }, contents=true, fn(t : view::View) -> Unit {
+        for c in columns {
+          if c.hideable {
+            let col = c
+            let _ = Checkbox(t, label=fn() { col.title }, checked=fn() { !hidden.get().contains(col.id) }, on_change=fn(on) {
+              let now = hidden.untracked()
+              let out : Array[String] = []
+              for x in now {
+                if x != col.id {
+                  out.push(x)
+                }
               }
-            }
-            if !on {
-              out.push(col.id)
-            }
-            signals::batch(fn() {
-              hidden.set(out)
-              page.set(0)
+              if !on {
+                out.push(col.id)
+              }
+              signals::batch(fn() {
+                hidden.set(out)
+                page.set(0)
+              })
             })
-          })
+          }
         }
-      }
+      })
     })
     let _ = Table(v, label~, children=fn(t : view::View) -> Unit {
       let _ = TableHeader(t, children=fn(h : view::View) -> Unit {
@@ -382,7 +409,7 @@ pub fn DataTable(
             let col = c
             let cell = TableHead(r, align=col.align, width?=col.width, grow=col.grow, children=fn(cell : view::View) -> Unit {
               if col.sortable {
-                data_table_sort_title(cell, col, sort=fn() { if sort_by.get() == col.id { sort.get() } else { DataSort::Unsorted } }, on_press=fn() {
+                data_table_sort_title(cell, col, made=fn() { first_drawn.get() }, sort=fn() { if sort_by.get() == col.id { sort.get() } else { DataSort::Unsorted } }, on_press=fn() {
                   let now = if sort_by.untracked() == col.id { sort.untracked() } else { DataSort::Unsorted }
                   signals::batch(fn() {
                     sort_by.set(col.id)
@@ -445,18 +472,24 @@ pub fn DataTable(
                 let _ = cell.laid_nowhere(view::Live::By(is_hidden(col.id)))
               }
               if actions.length() > 0 {
-                let bar = data_table_actions(r, actions, row_look, index)
+                let bar = data_table_actions(r, actions, row_look, index, made=fn() { first_drawn.get() })
                 bar.reacts(fn() { bar.focus_within() }, at_start=false, fn(on : Bool) -> Unit { keys_in_actions.set(on) })
               }
+            }
+            // (a row past the body's first screenful, made ahead of the scroll on the table's first frame, gets what it
+            // shows only after that frame is drawn: the first frame makes only the rows it shows)
+            let in_sight = (body_h / rh).ceil().to_int()
+            let filled = fn(r : view::View) -> Unit {
+              r.show(fn() { first_drawn.get() || at() < in_sight }, contents=true, fn(_c : view::View) -> Unit { look(r) })
             }
             match tbl {
               Some(table) => {
                 let _ = table.row(row, fn(r : view::View, hr) -> Unit {
                   table_row_ctx.provide_is(r, Some(hr))
-                  look(r)
+                  filled(r)
                 }, label=fn() { if index() >= 0 { row_id(index()) } else { "" } }, in_node=true)
               }
-              None => look(row)
+              None => filled(row)
             }
           })
         })
@@ -519,7 +552,7 @@ fn data_table_check(
 ///| A sortable column's title in `cell`: its words and an up arrow after them, the arrow faded in while the column sorts
 ///| and turned half a turn while it sorts descending, on `Motion::Small` from where it is drawn. A press (the pointer,
 ///| or Space or Return with the keyboard's focus on it) tells `on_press`.
-fn data_table_sort_title(cell : view::View, col : DataColumn, sort~ : () -> DataSort, on_press~ : () -> Unit) -> Unit {
+fn data_table_sort_title(cell : view::View, col : DataColumn, made~ : () -> Bool, sort~ : () -> DataSort, on_press~ : () -> Unit) -> Unit {
   let said = fn() {
     match sort() {
       Ascending => col.title + ", sorted ascending"
@@ -543,7 +576,12 @@ fn data_table_sort_title(cell : view::View, col : DataColumn, sort~ : () -> Data
       let seen = desktop_tokens::way_on(a, fn() { sort() != DataSort::Unsorted }, spec=desktop_tokens::Motion::Small.enter(), back=desktop_tokens::Motion::Small.exit())
       let down = desktop_tokens::way_on(a, fn() { sort() == DataSort::Descending }, spec=desktop_tokens::Motion::Small.enter(), back=desktop_tokens::Motion::Small.exit(), tint=0.0, reach=desktop_tokens::data_table_sort_glyph)
       let _ = a.group_alpha(view::Live::By(fn() { seen.shown(a) }))
-      let _ = Glyph(a, name="arrow-up", size=desktop_tokens::data_table_sort_glyph, ink=Ink::Secondary, turn=fn() { down.shown(a) * desktop_tokens::data_table_sort_turn })
+      // (as wide as its arrow from the first frame; the arrow, unseen until the column sorts, made once that frame is
+      // drawn)
+      let _ = a.fixed(desktop_tokens::data_table_sort_glyph, desktop_tokens::data_table_sort_glyph)
+      a.show(made, contents=true, fn(g : view::View) -> Unit {
+        let _ = Glyph(g, name="arrow-up", size=desktop_tokens::data_table_sort_glyph, ink=Ink::Secondary, turn=fn() { down.shown(a) * desktop_tokens::data_table_sort_turn })
+      })
     })
     if at_end {
       title()
@@ -554,7 +592,7 @@ fn data_table_sort_title(cell : view::View, col : DataColumn, sort~ : () -> Data
 ///| The actions of a row (`r`, drawn as `look`) at its end: over the row's last cells, on a ground of the row's own colour
 ///| made solid, faded in as the row is lit (the pointer over it, the keyboard's focus in it); each a square
 ///| `data_table_action_d` across that takes a press only while it is seen.
-fn data_table_actions(r : view::View, actions : Array[DataTableAction], look : TableRowLook, index : () -> Int) -> view::View {
+fn data_table_actions(r : view::View, actions : Array[DataTableAction], look : TableRowLook, index : () -> Int, made~ : () -> Bool) -> view::View {
   r.box(fn(bar : view::View) -> Unit {
     let shown = fn() { look.lit() }
     let _ = bar
@@ -568,18 +606,21 @@ fn data_table_actions(r : view::View, actions : Array[DataTableAction], look : T
     }))
     .group_alpha(view::Live::By(shown))
     let _ = table_row_cover(bar, look~)
-    for a in actions {
-      let act = a
-      let _ = Pressable(bar, label=fn() { act.label }, on_press=fn() {
-        let i = signals::untracked(index)
-        if i >= 0 {
-          (act.on_press)(i)
-        }
-      }, feel=PressFeel::Wash(SurfaceKind::Pill), hit=desktop_tokens::data_table_action_d, shown~, children=fn(b : view::View) -> Unit {
-        let _ = b.fixed(desktop_tokens::data_table_action_d, desktop_tokens::data_table_action_d).center()
-        let _ = Glyph(b, name=act.glyph, size=desktop_tokens::data_table_action_glyph, ink=Ink::Secondary, optical=true)
-      })
-    }
+    // (its buttons, unseen until the row is lit, made once the table's first frame is drawn)
+    bar.show(made, contents=true, fn(buttons : view::View) -> Unit {
+      for a in actions {
+        let act = a
+        let _ = Pressable(buttons, label=fn() { act.label }, on_press=fn() {
+          let i = signals::untracked(index)
+          if i >= 0 {
+            (act.on_press)(i)
+          }
+        }, feel=PressFeel::Wash(SurfaceKind::Pill), hit=desktop_tokens::data_table_action_d, shown~, children=fn(b : view::View) -> Unit {
+          let _ = b.fixed(desktop_tokens::data_table_action_d, desktop_tokens::data_table_action_d).center()
+          let _ = Glyph(b, name=act.glyph, size=desktop_tokens::data_table_action_glyph, ink=Ink::Secondary, optical=true)
+        })
+      }
+    })
   })
 }
 
