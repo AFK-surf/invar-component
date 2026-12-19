@@ -308,3 +308,148 @@ test "create bento: columns by width, money with its thousands" {
   debug_assert(bento_cols(1200.0) == 3 && bento_cols(940.0) == 3 && bento_cols(939.0) == 2 && bento_cols(600.0) == 2 && bento_cols(599.0) == 1)
   debug_assert(money(2500.0) == "2,500.00" && money(50.0) == "50.00" && money(1234567.5) == "1,234,567.50" && money(0.0) == "0.00")
 }
+
+test "create get-code modal: 844x390 landscape & 390x568 portrait keep Copy in viewport, trap Tab/Shift+Tab, and Esc returns focus" {
+  let forbidden_bg = [
+    "Menu", "Open source", "Get Code", "Open Preset", "Shuffle", "Light", "Dark", "Show sidebar", "Hide sidebar", "Undo", "Redo", "Preview",
+    "Components", "Mobile + Desktop", "Search", "Search components",
+  ]
+  for dims in [(844.0, 390.0), (390.0, 568.0)] {
+    let (vw, vh) = dims
+    let (t, st) = pg_test_open(w=vw, h=vh, initial="route -1 #/create")
+    pg_test_wait(t)
+    let copied : Array[String] = []
+    clip_hook.f = Some(fn(s) { copied.push(s) })
+    // Scroll Get Code button into view on short viewports (phone/landscape stacks dock above canvas)
+    for _s in 0..<24 {
+      let bs = t.all(view::Role::Button, label="Get Code")
+      if bs.length() >= 1 {
+        let (_, by, _, bh) = bs[0].rect
+        if by >= 0.0 && by + bh <= vh {
+          break
+        }
+      }
+      t.wheel(vw / 2.0, vh / 2.0, 120.0)
+      let _ = t.frames(4, ms=16.0)
+    }
+    t.click(view::Role::Button, label="Get Code")
+    pg_test_wait(t)
+    debug_assert(st.create.dialog.get() == CreateDialog::CodeDialog, "\{vw}x\{vh}: Get Code dialog did not open")
+    // (1) Copy button is 100% inside the viewport and clickable
+    let copies = t.all(view::Role::Button, label="Copy")
+    debug_assert(copies.length() == 1, "\{vw}x\{vh}: expected 1 Copy button, got \{copies.length()}")
+    let (cx, cy, cw, ch) = copies[0].rect
+    debug_assert(cx >= -0.5 && cy >= -0.5 && cx + cw <= vw + 0.5 && cy + ch <= vh + 0.5, "\{vw}x\{vh}: Copy button outside viewport: (\{cx}, \{cy}, \{cw}, \{ch})")
+    // (1b) On short 844x390 landscape, the code block actually scrolls vertically while Copy stays pinned
+    if vh <= 400.0 {
+      match t.rect_of("// pion.toml") {
+        Some((_, y0, _, _)) => {
+          t.wheel(vw / 2.0, vh / 2.0, 120.0)
+          let _ = t.frames(8, ms=16.0)
+          match t.rect_of("// pion.toml") {
+            Some((_, y1, _, _)) => debug_assert(y1 < y0 - 10.0, "\{vw}x\{vh}: code block did not scroll vertically (y0=\{y0}, y1=\{y1})")
+            None => ()
+          }
+          let (_, cy_after, _, _) = t.all(view::Role::Button, label="Copy")[0].rect
+          debug_assert((cy_after - cy).abs() < 0.5, "\{vw}x\{vh}: Copy moved while code scrolled (\{cy} -> \{cy_after})")
+        }
+        None => abort("\{vw}x\{vh}: missing // pion.toml in Get Code block")
+      }
+    }
+    t.click(view::Role::Button, label="Copy")
+    pg_test_wait(t)
+    debug_assert(copied.length() == 1 && copied[0].contains("SuitePreset::decode("), "\{vw}x\{vh}: Copy click did not copy snippet")
+    // (2) Modal focus trap: Tab and Shift+Tab never leak to background chrome
+    let mut saw_dialog_focus = false
+    for _i in 0..<6 {
+      t.tab()
+      let _ = t.frames(2, ms=16.0)
+      match t.focused() {
+        Some(f) => {
+          debug_assert(!has_str(forbidden_bg, f.label), "\{vw}x\{vh}: Tab escaped Get Code modal to background: \{f.label}")
+          if f.label == "Close" || f.label == "Copy" {
+            saw_dialog_focus = true
+          }
+        }
+        None => ()
+      }
+    }
+    for _i in 0..<6 {
+      t.tab(back=true)
+      let _ = t.frames(2, ms=16.0)
+      match t.focused() {
+        Some(f) => {
+          debug_assert(!has_str(forbidden_bg, f.label), "\{vw}x\{vh}: Shift+Tab escaped Get Code modal to background: \{f.label}")
+          if f.label == "Close" || f.label == "Copy" {
+            saw_dialog_focus = true
+          }
+        }
+        None => ()
+      }
+    }
+    debug_assert(saw_dialog_focus, "\{vw}x\{vh}: Tab never focused a control inside Get Code modal")
+    // (3) Escape closes modal and returns keyboard focus to the Get Code opener button
+    t.key(ui::key_escape)
+    pg_test_wait(t, n=40)
+    debug_assert(st.create.dialog.get() == CreateDialog::NoDialog, "\{vw}x\{vh}: Escape did not close Get Code modal")
+    match t.focused() {
+      Some(f) => debug_assert(f.label == "Get Code", "\{vw}x\{vh}: Escape did not return focus to Get Code opener (focused=\{f.label})")
+      None => abort("\{vw}x\{vh}: Escape left no focused node instead of returning to Get Code opener")
+    }
+    clip_hook.f = None
+    t.dispose()
+  }
+}
+
+test "create bento callbacks: Close/Restore toggles Payout Threshold and Add appends sample tracks in Distribute Track" {
+  let (t, _) = pg_test_open(w=1280.0, h=900.0, initial="route -1 #/create")
+  pg_test_wait(t)
+  // (1) Payout Threshold Close dismisses the form and Restore brings it back
+  debug_assert(t.all(view::Role::Button, label="Save Threshold").length() == 1, "expected Save Threshold before Close")
+  t.click(view::Role::Button, label="Close")
+  pg_test_wait(t)
+  debug_assert(t.all(view::Role::Button, label="Save Threshold").length() == 0, "Close did not dismiss Payout Threshold form")
+  debug_assert(t.all(view::Role::Button, label="Restore").length() == 1, "Close did not show Restore button")
+  t.click(view::Role::Button, label="Restore")
+  pg_test_wait(t)
+  debug_assert(t.all(view::Role::Button, label="Save Threshold").length() == 1, "Restore did not restore Payout Threshold form")
+  // (2) Distribute Track Add appends sample tracks to the card
+  debug_assert(t.find("Midnight Horizon (Master)") is None, "sample track present before Add")
+  t.click(view::Role::Button, label="Add")
+  pg_test_wait(t)
+  debug_assert(t.find("Midnight Horizon (Master)") is Some(_), "first Add did not append sample track")
+  t.click(view::Role::Button, label="Add")
+  pg_test_wait(t)
+  debug_assert(t.find("Glass Harbor (Edit)") is Some(_), "second Add did not append second sample track")
+  t.dispose()
+}
+
+test "agent-composer: clicking Send morphs to a solid filled stop square (no hollow stroke fallback)" {
+  let (t, st) = pg_test_open(w=1280.0, h=800.0, initial="route -1 #/components/agent-composer")
+  pg_test_wait(t)
+  debug_assert(st.page.get() == Page::Detail && st.detail.get() == "agent-composer", "did not open agent-composer detail")
+  let sends = t.all(view::Role::Button, label="Send")
+  debug_assert(sends.length() >= 1, "missing Send button on agent-composer detail")
+  let (sx, sy, sw, sh) = sends[0].rect
+  t.click(view::Role::Button, label="Send")
+  let _ = t.frames(45, ms=16.0)
+  let stops = t.all(view::Role::Button, label="Stop")
+  debug_assert(stops.length() >= 1, "Send did not switch button to Stop")
+  let mut solid_hits = 0
+  let mut hollow_hits = 0
+  for d in t.drawn() {
+    let cx = d.x + d.w / 2.0
+    let cy = d.y + d.h / 2.0
+    if d.shapes.length() > 0 && cx >= sx && cx <= sx + sw && cy >= sy && cy <= sy + sh {
+      for s in d.shapes {
+        if s.fill != 0L && s.stroke == 0L {
+          solid_hits = solid_hits + 1
+        } else if s.stroke != 0L && s.fill == 0L {
+          hollow_hits = hollow_hits + 1
+        }
+      }
+    }
+  }
+  debug_assert(solid_hits == 1 && hollow_hits == 0, "expected solid stop square (solid=\{solid_hits}, hollow=\{hollow_hits})")
+  t.dispose()
+}
