@@ -1,0 +1,135 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| The rules of a shipping desk: who pays, by what way, how sure, how often hit.
+fn decision_table_test_rules() -> Array[DecisionRule] {
+  [
+    DecisionRule::new("R1", conditions=["US", "> 100"], actions=["Free shipping"], confidence=0.96, hits=1240),
+    DecisionRule::new("R2", conditions=["US", ""], actions=["Ground"], confidence=0.72, hits=310),
+    DecisionRule::new("R3", conditions=["", "> 500"], actions=["Express"], confidence=0.41, hits=7),
+  ]
+}
+
+///| A window holding the table, `chosen` saying the rule chosen, the ids told kept in `told`.
+fn decision_table_test_scene(
+  chosen : signals::Signal[String],
+  told~ : signals::Ref[Array[String]] = signals::ref_new([]),
+  preset~ : signals::Signal[desktop_tokens::SuitePreset] = test_support_preset(),
+) -> ui::Tester {
+  test_support_tester(preset, fn(p) {
+    let _ = DecisionTable(
+      p,
+      label="Shipping rules",
+      conditions=["Country", "Order total"],
+      actions=["Shipping"],
+      rules=fn() { decision_table_test_rules() },
+      selected=fn() { chosen.get() },
+      on_select=fn(id) {
+        told.v.push(id)
+        chosen.set(id)
+      },
+    )
+  })
+}
+
+///| Whether `d` is a row's ground drawn in the tinted chosen fill of `th`.
+fn decision_table_test_chosen(th : desktop_tokens::Theme, d : view::Drawn) -> Bool {
+  d.h == desktop_tokens::table_row_h && d.w > 400.0 && d.ground == selection_fill_of(th, SelectionTone::Tinted, th.canvas)
+}
+
+test "decision_table: percents, short counts and the confidence's ink by its thresholds" {
+  assert_eq(decision_percent(0.956), "96%")
+  assert_eq(decision_percent(1.4), "100%")
+  assert_eq(decision_percent(-0.2), "0%")
+  assert_eq(decision_hits(7), "7")
+  assert_eq(decision_hits(1240), "1.2k")
+  assert_eq(decision_hits(20000), "20k")
+  assert_eq(decision_hits(3450000), "3.5M")
+  assert_eq(decision_conf_ink(desktop_tokens::decision_conf_high), Ink::Positive)
+  assert_eq(decision_conf_ink(0.6), Ink::Accent)
+  assert_eq(decision_conf_ink(desktop_tokens::decision_conf_low - 0.01), Ink::Warning)
+}
+
+test "decision_table: conditions, an upright rule, actions, confidence and hits, a row a rule, light and dark" {
+  for dark in [false, true] {
+    let preset = test_support_preset(dark~)
+    let th = desktop_tokens::Theme::from_preset(preset.get())
+    let t = decision_table_test_scene(signals::signal(""), preset~)
+    assert_eq(t.all(view::Role::Table).length(), 1)
+    assert_eq(t.all(view::Role::Row).length(), 4)
+    let country = test_support_words(t, "Country")
+    let ship = test_support_words(t, "Shipping")
+    let conf = test_support_words(t, "Confidence")
+    assert_true(country.x < ship.x && ship.x < conf.x)
+    // (an upright rule between the last condition and the first action, on every row)
+    // (as tall as the row it stands in: the head's 32pt, never past it, and a rule's 36pt)
+    let uprights = test_support_count(t, fn(d) { d.w == desktop_tokens::decision_split_w && d.h == desktop_tokens::table_row_h && d.ground == th.rule })
+    assert_eq(uprights, 3)
+    let head_split = test_support_count(t, fn(d) {
+      d.w == desktop_tokens::decision_split_w && d.h == desktop_tokens::table_head_h && d.ground == th.rule && test_support_near(d.y + d.h / 2.0, country.y + country.h / 2.0, tol=1.0)
+    })
+    assert_eq(head_split, 1)
+    // (a condition said of no value: a dash, in secondary ink)
+    let dash = test_support_count(t, fn(d) { d.words == "—" && d.ink == th.ink2 })
+    assert_eq(dash, 2)
+    // (the actions a weight up, the hits short)
+    let free = test_support_words(t, "Free shipping")
+    assert_eq(free.words_look.weight, desktop_tokens::w_medium)
+    let _ = test_support_words(t, "1.2k")
+    let _ = test_support_words(t, "96%")
+    t.dispose()
+  }
+}
+
+test "decision_table: the confidence bars fill as sure as each rule, in its ink" {
+  let th = desktop_tokens::Theme::light()
+  let t = decision_table_test_scene(signals::signal(""))
+  let _ = t.frames(60, ms=16.0)
+  // (the fills as drawn: one of each ink, a high rule's positive, a doubtful one's warning)
+  assert_eq(test_support_count(t, fn(d) { d.h == desktop_tokens::progress_bar_h && d.ground == th.positive }), 1)
+  assert_eq(test_support_count(t, fn(d) { d.h == desktop_tokens::progress_bar_h && d.ground == th.accent }), 1)
+  assert_eq(test_support_count(t, fn(d) { d.h == desktop_tokens::progress_bar_h && d.ground == th.warning }), 1)
+  // (each bar on its row's middle, as its percent is)
+  let pct = test_support_words(t, "41%")
+  assert_eq(test_support_count(t, fn(d) {
+    d.h == desktop_tokens::progress_bar_h && d.ground == th.warning && test_support_near(d.y + d.h / 2.0, pct.y + pct.h / 2.0, tol=1.0)
+  }), 1)
+  t.dispose()
+}
+
+test "decision_table: a press chooses a rule, its row tinted on the compositor as the one before turns back; Space chooses too" {
+  let th = desktop_tokens::Theme::light()
+  let chosen = signals::signal("R1")
+  let told : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = decision_table_test_scene(chosen, told~)
+  assert_eq(test_support_count(t, fn(d) { decision_table_test_chosen(th, d) }), 1)
+  let r2 = test_support_words(t, "Ground")
+  test_support_composited(t, fn() { t.press_at(r2.x, r2.y + r2.h / 2.0); t.release(r2.x, r2.y + r2.h / 2.0) }, label="choose R2")
+  assert_eq(told.v, ["R2"])
+  // (the pointer gone off it: the chosen fill alone, no wash over it)
+  test_support_composited(t, fn() { t.move_to(4.0, 790.0) }, label="pointer away")
+  assert_eq(test_support_count(t, fn(d) { decision_table_test_chosen(th, d) }), 1)
+  let chosen_row = test_support_count(t, fn(d) { decision_table_test_chosen(th, d) && d.y <= r2.y && d.y + d.h >= r2.y + r2.h })
+  assert_eq(chosen_row, 1)
+  // (a press on the chosen one tells nothing)
+  t.press_at(r2.x, r2.y + r2.h / 2.0)
+  t.release(r2.x, r2.y + r2.h / 2.0)
+  assert_eq(told.v.length(), 1)
+  // (the keyboard: Tab to the first rule's row, Space)
+  t.key(ui::key_tab)
+  t.key(ui::key_space)
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(told.v, ["R2", "R1"])
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+test "decision_table: the pointer over a row washes it softly, nothing laid out, nothing drawn at rest" {
+  let t = decision_table_test_scene(signals::signal(""))
+  let w = test_support_words(t, "Express")
+  test_support_composited(t, fn() { t.move_to(w.x, w.y + w.h / 2.0) }, label="hover in")
+  test_support_composited(t, fn() { t.move_to(4.0, 790.0) }, label="hover out")
+  t.dispose()
+}
