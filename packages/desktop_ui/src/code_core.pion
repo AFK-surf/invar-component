@@ -1,0 +1,323 @@
+///| Code's words coloured quietly (`CodeBlock`, `InlineDiff`, a Markdown code block): pure data, nothing drawn. A line
+///| is read once, left to right, into runs that cover it end to end, each one kind of word (`desktop_tokens::CodeInk`):
+///| key words, strings, numbers, comments, type names (a capital first), function names (a name before `(`),
+///| punctuation, the rest plain. A block comment (`/* … */`) runs on over lines: what a line leaves open is handed to the
+///| next (`code_line_runs`'s second answer). No patterns and no tables per language: the families below share one
+///| reader, so a language it does not know is read as the C family reads, never refused.
+
+import "desktop_tokens"
+
+///| A run of one line's words: from `from` to `to` (UTF-16 units), coloured as `ink` says.
+#derive(Eq)
+pub struct CodeRun {
+  pub from : Int
+  pub to : Int
+  pub ink : desktop_tokens::CodeInk
+}
+
+///| How a language writes a comment: `//` and `/* */` (the C family), `#` (shells, Python, YAML, TOML), `--` (SQL, Lua),
+///| or none (JSON, plain text).
+#derive(Eq)
+enum CodeCoreComments {
+  CodeCoreSlashes
+  CodeCoreHash
+  CodeCoreDashes
+  CodeCoreNone
+}
+
+///| A language's name as people write it after a fence (`ts`, `TypeScript`), lower-cased.
+fn code_core_lower(s : String) -> String {
+  let sb = StringBuilder::new()
+  for i = 0; i < s.length(); i = i + 1 {
+    let c = s.code_unit_at(i).to_int()
+    if c >= 65 && c <= 90 {
+      sb.write_byte((c + 32).to_byte())
+    } else {
+      sb.write_string(s.slice(i, i + 1).to_string())
+    }
+  }
+  sb.to_string()
+}
+
+///| How `lang` writes its comments.
+fn code_core_comments(lang : String) -> CodeCoreComments {
+  match code_core_lower(lang) {
+    "py" | "python" | "sh" | "bash" | "zsh" | "shell" | "yaml" | "yml" | "toml" | "ruby" | "rb" | "r" | "make" | "makefile" | "dockerfile" => CodeCoreHash
+    "sql" | "lua" | "haskell" | "hs" => CodeCoreDashes
+    "json" | "text" | "plaintext" | "txt" | "" | "diff" | "markdown" | "md" => CodeCoreNone
+    _ => CodeCoreSlashes
+  }
+}
+
+///| The key words every family shares, and those of the families above (a word is key in any language it is key in
+///| one: a quiet reader, never a wrong colour on a name that is plainly a word of the language).
+let code_core_keywords : Array[String] = [
+  "as", "async", "await", "break", "case", "catch", "class", "const", "continue", "def", "default", "defer", "do", "elif",
+  "else", "enum", "export", "extends", "false", "final", "finally", "fn", "for", "from", "func", "function", "go", "if",
+  "impl", "implements", "import", "in", "interface", "is", "let", "loop", "match", "mod", "mut", "new", "nil", "None",
+  "null", "package", "priv", "private", "protected", "pub", "public", "raise", "return", "self", "static", "struct",
+  "super", "switch", "test", "then", "this", "throw", "trait", "True", "False", "true", "try", "type", "typeof", "undefined",
+  "use", "val", "var", "void", "where", "while", "with", "yield", "echo", "fi", "done", "esac", "local", "select",
+  "insert", "update", "delete", "into", "values", "and", "or", "not", "SELECT", "FROM", "WHERE", "INSERT", "UPDATE",
+  "DELETE", "INTO", "VALUES", "AND", "OR", "NOT", "JOIN", "ON", "GROUP", "BY", "ORDER", "LIMIT",
+]
+
+///| Whether code unit `c` may stand in a name.
+fn code_core_word_unit(c : Int) -> Bool {
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36 || c >= 128
+}
+
+///| Whether code unit `c` is punctuation code is read by (brackets, operators, separators).
+fn code_core_punct_unit(c : Int) -> Bool {
+  match c {
+    33 | 37 | 38 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 58 | 59 | 60 | 61 | 62 | 63 | 64 | 91 | 93 | 94 | 123 | 124 | 125 | 126 => true
+    _ => false
+  }
+}
+
+///| Whether `s` holds `pat` at `at`.
+fn code_core_at(s : String, pat : String, at : Int) -> Bool {
+  if at < 0 || at + pat.length() > s.length() {
+    return false
+  }
+  for j = 0; j < pat.length(); j = j + 1 {
+    if s.code_unit_at(at + j) != pat.code_unit_at(j) {
+      return false
+    }
+  }
+  true
+}
+
+///| Where `*/` closes a block comment in `line` from `from` on (the unit after it), or `-1` where it does not.
+fn code_core_comment_end(line : String, from : Int) -> Int {
+  let mut i = from
+  while i + 1 < line.length() {
+    if line.code_unit_at(i).to_int() == 42 && line.code_unit_at(i + 1).to_int() == 47 {
+      return i + 2
+    }
+    i = i + 1
+  }
+  -1
+}
+
+///| `line` (of code in `lang`) read into runs end to end, and whether a block comment is still open after it;
+///| `in_comment`: whether one was open before it.
+pub fn code_line_runs(lang : String, line : String, in_comment~ : Bool = false) -> (Array[CodeRun], Bool) {
+  let comments = code_core_comments(lang)
+  let out : Array[CodeRun] = []
+  let n = line.length()
+  let put = fn(a : Int, b : Int, ink : desktop_tokens::CodeInk) {
+    if b > a {
+      // (runs of one kind side by side are one)
+      if out.length() > 0 && out[out.length() - 1].ink == ink && out[out.length() - 1].to == a {
+        let last = out[out.length() - 1]
+        out[out.length() - 1] = CodeRun::{ ..last, to: b }
+      } else {
+        out.push(CodeRun::{ from: a, to: b, ink })
+      }
+    }
+  }
+  let mut i = 0
+  let mut open = in_comment
+  if open {
+    let end = code_core_comment_end(line, 0)
+    if end < 0 {
+      put(0, n, desktop_tokens::CodeInk::Comment)
+      return (out, true)
+    }
+    put(0, end, desktop_tokens::CodeInk::Comment)
+    i = end
+    open = false
+  }
+  while i < n {
+    let c = line.code_unit_at(i).to_int()
+    // (a comment to the line's end, or a block one)
+    let line_comment = match comments {
+      CodeCoreSlashes => code_core_at(line, "//", i)
+      CodeCoreHash => c == 35
+      CodeCoreDashes => code_core_at(line, "--", i)
+      CodeCoreNone => false
+    }
+    if line_comment {
+      put(i, n, desktop_tokens::CodeInk::Comment)
+      break
+    }
+    if comments == CodeCoreSlashes && code_core_at(line, "/*", i) {
+      let end = code_core_comment_end(line, i + 2)
+      if end < 0 {
+        put(i, n, desktop_tokens::CodeInk::Comment)
+        open = true
+        break
+      }
+      put(i, end, desktop_tokens::CodeInk::Comment)
+      i = end
+      continue
+    }
+    // (a string to its closing quote on the line, a backslash keeping the unit after it)
+    if c == 34 || c == 39 || c == 96 {
+      let mut j = i + 1
+      while j < n && line.code_unit_at(j).to_int() != c {
+        if line.code_unit_at(j).to_int() == 92 {
+          j = j + 1
+        }
+        j = j + 1
+      }
+      let end = if j < n { j + 1 } else { n }
+      put(i, end, desktop_tokens::CodeInk::Str)
+      i = end
+      continue
+    }
+    if code_core_word_unit(c) {
+      let mut j = i
+      while j < n && code_core_word_unit(line.code_unit_at(j).to_int()) {
+        j = j + 1
+      }
+      let word = line.slice(i, j).to_string()
+      let ink = if c >= 48 && c <= 57 {
+        desktop_tokens::CodeInk::Number
+      } else if code_core_keywords.contains(word) {
+        desktop_tokens::CodeInk::Keyword
+      } else {
+        // (a name before `(`, spaces between: a function's; a capital first: a type's)
+        let mut k = j
+        while k < n && line.code_unit_at(k).to_int() == 32 {
+          k = k + 1
+        }
+        if k < n && line.code_unit_at(k).to_int() == 40 {
+          desktop_tokens::CodeInk::Function
+        } else if c >= 65 && c <= 90 {
+          desktop_tokens::CodeInk::Type
+        } else {
+          desktop_tokens::CodeInk::Plain
+        }
+      }
+      put(i, j, ink)
+      i = j
+      continue
+    }
+    if code_core_punct_unit(c) {
+      put(i, i + 1, desktop_tokens::CodeInk::Punct)
+    } else {
+      put(i, i + 1, desktop_tokens::CodeInk::Plain)
+    }
+    i = i + 1
+  }
+  (out, open)
+}
+
+///| `src`'s lines, a carriage return at a line's end dropped (`""`: one empty line).
+pub fn code_lines(src : String) -> Array[String] {
+  let out : Array[String] = []
+  for l in src.split("\n") {
+    let s = l.to_string()
+    let n = s.length()
+    out.push(if n > 0 && s.code_unit_at(n - 1).to_int() == 13 { s.slice(0, n - 1).to_string() } else { s })
+  }
+  out
+}
+
+///| Every line of `src` (in `lang`) read into runs, a block comment carried from line to line.
+pub fn code_runs_of(lang : String, src : String) -> Array[Array[CodeRun]] {
+  let out : Array[Array[CodeRun]] = []
+  let mut open = false
+  for line in code_lines(src) {
+    let (runs, still) = code_line_runs(lang, line, in_comment=open)
+    out.push(runs)
+    open = still
+  }
+  out
+}
+
+///| How many figures the largest of `n` line numbers takes (at least one).
+pub fn code_digits(n : Int) -> Int {
+  let mut d = 1
+  let mut m = n
+  while m >= 10 {
+    m = m / 10
+    d = d + 1
+  }
+  d
+}
+
+///| A piece of a line as it is drawn: its words, their kind, whether they lie on a wash (a diff's changed words).
+#derive(Eq)
+pub struct CodePiece {
+  pub words : String
+  pub ink : desktop_tokens::CodeInk
+  pub washed : Bool
+}
+
+///| `line`'s runs (`code_line_runs`) as pieces to draw, each cut where a span of `wash` (`(from, to)`) starts or ends,
+///| spaces taken into the piece after them (a space shows no ink), so a line is as few pieces as its colours ask. An
+///| empty line is one space, so it keeps its height.
+pub fn code_pieces(line : String, runs : Array[CodeRun], wash~ : Array[(Int, Int)] = []) -> Array[CodePiece] {
+  if line == "" {
+    return [CodePiece::{ words: " ", ink: desktop_tokens::CodeInk::Plain, washed: false }]
+  }
+  let washed = fn(a : Int) -> Bool {
+    for w in wash {
+      if a >= w.0 && a < w.1 {
+        return true
+      }
+    }
+    false
+  }
+  let blank = fn(a : Int, b : Int) -> Bool {
+    for i = a; i < b; i = i + 1 {
+      let c = line.code_unit_at(i).to_int()
+      if c != 32 && c != 9 {
+        return false
+      }
+    }
+    true
+  }
+  // (every cut: a run's ends and a washed span's)
+  let cuts : Array[(Int, Int, desktop_tokens::CodeInk)] = []
+  for r in runs {
+    let mut a = r.from
+    for w in wash {
+      for c in [w.0, w.1] {
+        if c > a && c < r.to {
+          cuts.push((a, c, r.ink))
+          a = c
+        }
+      }
+    }
+    cuts.push((a, r.to, r.ink))
+  }
+  let out : Array[CodePiece] = []
+  let mut held = 0
+  let mut held_from = -1
+  for k, cut in cuts {
+    let (a, b, ink) = cut
+    let w = washed(a)
+    // (spaces not washed wait for what follows them, unless nothing does)
+    if !w && blank(a, b) && k + 1 < cuts.length() && !washed(cuts[k + 1].0) {
+      if held_from < 0 {
+        held_from = a
+      }
+      held = b
+      continue
+    }
+    let from = if held_from >= 0 && !w { held_from } else { a }
+    if held_from >= 0 && w {
+      out.push(CodePiece::{ words: line.slice(held_from, held).to_string(), ink: desktop_tokens::CodeInk::Plain, washed: false })
+    }
+    held_from = -1
+    // (pieces of one kind and wash side by side are one)
+    let words = line.slice(from, b).to_string()
+    if out.length() > 0 && out[out.length() - 1].ink == ink && out[out.length() - 1].washed == w {
+      let last = out[out.length() - 1]
+      out[out.length() - 1] = CodePiece::{ ..last, words: last.words + words }
+    } else {
+      out.push(CodePiece::{ words, ink, washed: w })
+    }
+  }
+  if held_from >= 0 {
+    out.push(CodePiece::{ words: line.slice(held_from, held).to_string(), ink: desktop_tokens::CodeInk::Plain, washed: false })
+  }
+  if out.length() == 0 {
+    out.push(CodePiece::{ words: line, ink: desktop_tokens::CodeInk::Plain, washed: false })
+  }
+  out
+}

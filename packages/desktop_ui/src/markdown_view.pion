@@ -1,0 +1,295 @@
+///| Rich text written in Markdown, read on a desktop (`MarkdownView`): a reply, a note, a pull request's description.
+///| Read by `markdown_core` a block at a time; one block's change makes that block again alone.
+///|
+///| Headings take the title ladder (Title1, Title2, Title3, then Headline, `600`), a step more over what they head; the
+///| rest Body. A list's items stand `md_item_gap` apart; a bullet's dot or an item's number stands in a column of its own
+///| (`md_marker_w`), the item's lines
+///| wrapping under its words, each level of a list a step further in (`md_step`); a task's box stands there instead, its
+///| words in the tertiary ink with a line through them once it is done (pressed, where `on_task` is said, it is told
+///| the task and whether it is done now). A quote is its words in the secondary ink beside the accent's bar. Inline code
+///| lies on the pill grey in the code face; links are in the accent and pressed where their words are (`a_md`). A code
+///| block is a `CodeBlock` (its language in its head, its lines coloured, its copy button whose glyph turns into a tick);
+///| a rule a hairline across; a table sits on the well grey at a control's corners, its head in Footnote `600`, a
+///| hairline under each row, each column lined up as its rule says. Every colour is said from the theme as it is drawn:
+///| a look switched lays nothing out.
+
+import "desktop_tokens"
+import "signals"
+import "text"
+import "ui"
+import "view"
+
+///| `spans` as pieces of words to set: bold `600` (`700` over a heading's `600`), italic, struck, code, links.
+fn markdown_view_runs(spans : Array[MdSpan], heading : Bool) -> Array[text::Run] {
+  let out : Array[text::Run] = []
+  for s in spans {
+    let weight = if s.bold {
+      if heading { desktop_tokens::w_bold } else { desktop_tokens::w_semibold }
+    } else if heading {
+      desktop_tokens::w_semibold
+    } else {
+      desktop_tokens::w_regular
+    }
+    out.push(text::span(s.text, weight~, italic=s.italic, code=s.code, link=s.link, strike=s.strike))
+  }
+  out
+}
+
+///| Whether `b` is an item of a list (a bullet, a numbered item, a task).
+fn markdown_view_item(b : MdBlock) -> Bool {
+  match b {
+    MdBullet(_, _) | MdNumbered(_, _, _) | MdTask(_, _, _) => true
+    _ => false
+  }
+}
+
+///| A block's key: where it stands and what it is, so a block keeps its node while its words change.
+fn markdown_view_key(at : Int, b : MdBlock) -> String {
+  let kind = match b {
+    MdHeading(l, _) => "h\{l}"
+    MdPara(_) => "p"
+    MdBullet(d, _) => "b\{d}"
+    MdNumbered(_, d, _) => "n\{d}"
+    MdTask(_, d, _) => "t\{d}"
+    MdQuote(_) => "q"
+    MdCode(_, _) => "c"
+    MdRule => "r"
+    MdTable(h, _, _) => "T\{h.length()}"
+  }
+  "\{at}:\{kind}"
+}
+
+///| `source` (followed) read as Markdown and shown block under block, as wide as its column (see the file's head).
+///| `on_link`: told where a pressed link leads. `on_task`: told a task pressed (its place among the blocks) and whether
+///| it is done now (none said: its box takes no press). `copy_text`, `on_copied`, `words`: its code blocks' copy
+///| buttons'.
+#render_thread
+pub fn MarkdownView(
+  parent : view::View,
+  source~ : () -> String,
+  on_link? : (String) -> Unit,
+  on_task? : (Int, Bool) -> Unit,
+  copy_text~ : (String, (Bool) -> Unit) -> Unit = ui::clipboard_set_then,
+  on_copied? : (String) -> Unit,
+  words~ : CopyWords = CopyWords::en(),
+) -> view::View {
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.min_width(view::Live::Is(Some(0.0))).gap(view::Live::By(fn() { desktop_tokens::theme(col).gap(desktop_tokens::md_block_gap) }))
+    // (the blocks read once per change of the words, each kept by its place and what it is)
+    let blocks = signals::computed_ref(fn(_) {
+      let out : Array[(Int, MdBlock)] = []
+      for i, b in markdown_blocks(source()) {
+        out.push((i, b))
+      }
+      out
+    })
+    col.each(fn() { blocks.get() }, fn(p : (Int, MdBlock)) -> String { markdown_view_key(p.0, p.1) }, fn(slot : view::View, p : signals::Signal[(Int, MdBlock)]) -> Unit {
+      let first = p.untracked()
+      // (an item right after an item stands closer to it than blocks stand apart: a list reads as one)
+      let all = blocks.untracked()
+      if first.0 > 0 && first.0 - 1 < all.length() && markdown_view_item(all[first.0 - 1].1) && markdown_view_item(first.1) {
+        let _ = slot.margin(view::Live::By(fn() {
+          let th = desktop_tokens::theme(slot)
+          (0.0, th.gap(desktop_tokens::md_item_gap) - th.gap(desktop_tokens::md_block_gap), 0.0, 0.0)
+        }))
+      }
+      markdown_view_block(slot, first.0, first.1, fn() { p.get().1 }, on_link, on_task, copy_text, on_copied, words)
+    }, at_once=true)
+  })
+}
+
+///| One block in `slot` (`now`, followed: its words as they change).
+fn markdown_view_block(
+  slot : view::View,
+  at : Int,
+  first : MdBlock,
+  now : () -> MdBlock,
+  on_link : Option[(String) -> Unit],
+  on_task : Option[(Int, Bool) -> Unit],
+  copy_text : (String, (Bool) -> Unit) -> Unit,
+  on_copied : Option[(String) -> Unit],
+  words : CopyWords,
+) -> Unit {
+  let spans = fn() -> Array[MdSpan] {
+    match now() {
+      MdHeading(_, s) | MdPara(s) | MdBullet(_, s) | MdNumbered(_, _, s) | MdTask(_, _, s) | MdQuote(s) => s
+      _ => []
+    }
+  }
+  let para = fn(v : view::View, style : desktop_tokens::TextStyle, ink : Ink, heading : Bool, struck : () -> Bool) {
+    // (done, a task's words in the tertiary ink)
+    let ink_by = fn() { ink_on(v, if struck() { Ink::Tertiary } else { ink }) }
+    let t = md_text(v, runs=fn() {
+      let runs = markdown_view_runs(spans(), heading)
+      if struck() {
+        let out : Array[text::Run] = []
+        for r in runs {
+          out.push({ ..r, strike: true })
+        }
+        out
+      } else {
+        runs
+      }
+    }, style~, ink_by~, on_link?=on_link)
+    let _ = t.says(view::Live::By(fn() {
+      Some(view::said(if heading { view::Role::Heading } else { view::Role::Text }, label=markdown_plain(spans())))
+    }))
+  }
+  let never = fn() { false }
+  let step = fn(depth : Int) -> Double { desktop_tokens::md_step * depth.to_double() }
+  // (an item: its mark in a column of its own, as tall as its first line, its words beside it)
+  let item = fn(depth : Int, mark : (view::View) -> Unit, struck : () -> Bool) {
+    let _ = slot.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Start))).padding(view::Live::Is((step(depth), 0.0, 0.0, 0.0)))
+    let _ = slot.box(fn(m : view::View) -> Unit {
+      let _ = m
+      .width(view::Live::Is(Some(desktop_tokens::md_marker_w)))
+      .height(view::Live::By(fn() { Some(desktop_tokens::style_line_of(m, desktop_tokens::TextStyle::Body)) }))
+      .shrink(view::Live::Is(0.0))
+      .row(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      mark(m)
+    })
+    let _ = slot.box(fn(v : view::View) -> Unit {
+      let _ = gives_way(v)
+      para(v, desktop_tokens::TextStyle::Body, Ink::Primary, false, struck)
+    })
+  }
+  match first {
+    MdHeading(level, _) => {
+      if at > 0 {
+        let _ = slot.margin(view::Live::By(fn() { (0.0, desktop_tokens::theme(slot).gap(desktop_tokens::md_head_above), 0.0, 0.0) }))
+      }
+      let _ = slot.box(fn(v : view::View) -> Unit { para(v, markdown_heading_style(level), Ink::Primary, true, never) })
+    }
+    MdPara(_) => { let _ = slot.box(fn(v : view::View) -> Unit { para(v, desktop_tokens::TextStyle::Body, Ink::Primary, false, never) }) }
+    MdBullet(depth, _) =>
+    item(depth, fn(m) {
+      let _ = Label(m, text=fn() { if depth > 0 { "\u{25E6}" } else { "\u{2022}" } }, style=desktop_tokens::TextStyle::Body, ink=Ink::Secondary)
+    }, never)
+    MdNumbered(_, depth, _) =>
+    item(depth, fn(m) {
+      let _ = Label(m, text=fn() {
+        match now() {
+          MdNumbered(n, _, _) => "\{n}."
+          _ => ""
+        }
+      }, style=desktop_tokens::TextStyle::Body, ink=Ink::Secondary, tabular=true)
+    }, never)
+    MdTask(_, depth, _) => {
+      let done = fn() {
+        match now() {
+          MdTask(d, _, _) => d
+          _ => false
+        }
+      }
+      item(depth, fn(m) {
+        match on_task {
+          Some(tell) => {
+            let _ = Pressable(m, label=fn() { markdown_plain(spans()) }, on_press=fn() {
+              tell(at, !signals::untracked(done))
+            }, feel=PressFeel::None, role=view::Role::Checkbox, selected=done, haptic=Haptic::Select, children=fn(hit : view::View) -> Unit {
+              let _ = hit.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+              let _ = hit.box(fn(b : view::View) -> Unit { let _ = check_box(b, chosen=done, mixed=never, by=hit) })
+            })
+          }
+          None => { let _ = m.box(fn(b : view::View) -> Unit { let _ = check_box(b, chosen=done, mixed=never, by=b) }) }
+        }
+      }, done)
+    }
+    MdQuote(_) => {
+      let _ = slot.row(view::Live::Is(true)).gap(view::Live::By(fn() { desktop_tokens::theme(slot).gap(desktop_tokens::md_quote_gap) }))
+      let _ = slot.box(fn(bar : view::View) -> Unit { let _ = md_quote_bar(bar) })
+      let _ = slot.box(fn(v : view::View) -> Unit {
+        let _ = gives_way(v)
+        para(v, desktop_tokens::TextStyle::Body, Ink::Secondary, false, never)
+      })
+    }
+    MdCode(_, _) => {
+      let _ = CodeBlock(slot, code=fn() {
+        match now() {
+          MdCode(_, c) => c
+          _ => ""
+        }
+      }, lang=fn() {
+        match now() {
+          MdCode(l, _) => l
+          _ => ""
+        }
+      }, numbers=false, copy_text~, on_copied?=on_copied, words~)
+    }
+    MdRule => { let _ = Separator(slot, tone=SeparatorTone::Rule) }
+    MdTable(_, _, _) => markdown_view_table(slot, now, on_link)
+  }
+}
+
+///| A table in `slot` (see the file's head): its head's cells, then its rows', a hairline under each row but the last.
+fn markdown_view_table(slot : view::View, now : () -> MdBlock, on_link : Option[(String) -> Unit]) -> Unit {
+  let parts = fn() -> (Array[Array[MdSpan]], Array[MdAlign], Array[Array[Array[MdSpan]]]) {
+    match now() {
+      MdTable(h, a, r) => (h, a, r)
+      _ => ([], [], [])
+    }
+  }
+  let _ = Surface(slot, kind=SurfaceKind::Well, radius=SurfaceRadius::R(desktop_tokens::md_table_r), clips=true, children=fn(t : view::View) -> Unit {
+    let _ = t.min_width(view::Live::Is(Some(0.0))).says(view::Live::Is(Some(view::said(view::Role::Table, label=""))))
+    let row = fn(cells : () -> Array[Array[MdSpan]], head : Bool) {
+      let _ = t.box(fn(r : view::View) -> Unit {
+        let _ = r.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Start)))
+        let n = signals::untracked(parts).1.length()
+        for c = 0; c < n; c = c + 1 {
+          let _ = r.box(fn(cell : view::View) -> Unit {
+            let align = signals::untracked(parts).1[c]
+            let _ = cell
+            .grow(view::Live::Is(1.0))
+            .basis(view::Live::Is(Some(0.0)))
+            .min_width(view::Live::Is(Some(0.0)))
+            .row(view::Live::Is(true))
+            .justify(
+              match align {
+                MdLeft => view::Lies::Start
+                MdCenter => view::Lies::Middle
+                MdRight => view::Lies::End
+              },
+            )
+            .padding(view::Live::By(fn() {
+              let th = desktop_tokens::theme(cell)
+              (th.gap(desktop_tokens::md_cell_pad_x), th.gap(desktop_tokens::md_cell_pad_y), th.gap(desktop_tokens::md_cell_pad_x), th.gap(desktop_tokens::md_cell_pad_y))
+            }))
+            let spans = fn() -> Array[MdSpan] {
+              let all = cells()
+              if c < all.length() { all[c] } else { [] }
+            }
+            let _ = cell.box(fn(w : view::View) -> Unit {
+              let _ = md_text(
+                w,
+                runs=fn() {
+                  if head {
+                    let out : Array[text::Run] = []
+                    for s in spans() {
+                      out.push(text::span(s.text, weight=desktop_tokens::w_semibold, italic=s.italic, code=s.code, link=s.link, strike=s.strike))
+                    }
+                    out
+                  } else {
+                    markdown_view_runs(spans(), false)
+                  }
+                },
+                style=if head { desktop_tokens::md_table_head_style } else { desktop_tokens::TextStyle::Body },
+                ink=if head { Ink::Secondary } else { Ink::Primary },
+                on_link?=on_link,
+              )
+            })
+          })
+        }
+      })
+    }
+    row(fn() { parts().0 }, true)
+    let rows = signals::untracked(parts).2
+    for i = 0; i < rows.length(); i = i + 1 {
+      let _ = Separator(t, tone=SeparatorTone::Hair)
+      row(fn() {
+        let all = parts().2
+        if i < all.length() { all[i] } else { [] }
+      }, false)
+    }
+  })
+}

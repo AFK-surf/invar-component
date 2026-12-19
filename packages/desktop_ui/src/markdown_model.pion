@@ -1,0 +1,756 @@
+///| A document written block by block (`MarkdownEditor`'s): pure data and the edits a person makes to it, nothing drawn.
+///|
+///| A document is its blocks in order, each with an id that stays with it through every edit (what keeps a block's
+///| node and its field while the blocks around it change), what it is (`DocKind`) and its words. A paragraph, a
+///| quote and a code block may hold line breaks; a heading's, a bullet's and a task's words are one line (a break put in
+///| them is a space). Every edit gives the document anew (`DocEdit`: the document, the block the caret goes to and where
+///| in its words), never changing the one it was made from, so an edit can be undone by keeping the one before.
+///|
+///| Written out as Markdown (`to_markdown`) and read back (`from_markdown`) it is the same document: `#` headings, `-`
+///| bullets and `- [ ]` / `- [x]` tasks (two spaces in for the second level), `>` quotes, fenced code with its language
+///| after the fence (a longer fence round code that holds one), paragraphs between blank lines, a backslash before
+///| words that would otherwise read as a mark (and alone for an empty line of a paragraph).
+
+///| What a block is: a paragraph, a heading (`1` … `6`), a bullet (`0`: a filled dot, `1`: a ring, one step in), a task
+///| (done, and its step in as a bullet's), a code block (its language, as the picker names it), or a quote.
+#derive(Eq)
+pub enum DocKind {
+  DocPara
+  DocHeading(Int)
+  DocBullet(Int)
+  DocTask(Bool, Int)
+  DocCode(String)
+  DocQuote
+}
+
+///| What a block is turned into from the toolbar or the `/` menu: a kind without what it holds.
+#derive(Eq)
+pub enum DocShape {
+  AsText
+  AsHeading
+  AsList
+  AsTodo
+  AsCode
+  AsQuote
+}
+
+///| One block: its id (kept through every edit), what it is, its words.
+#derive(Eq)
+pub struct DocBlock {
+  pub id : Int
+  pub kind : DocKind
+  pub text : String
+}
+
+///| The document: its blocks in order, and the id the next new block takes.
+#derive(Eq)
+pub struct DocModel {
+  pub blocks : Array[DocBlock]
+  pub next_id : Int
+}
+
+///| What an edit leaves: the document, the block the caret goes to (`-1`: none), and where in its words (UTF-16 units).
+#derive(Eq)
+pub struct DocEdit {
+  pub doc : DocModel
+  pub focus : Int
+  pub caret : Int
+}
+
+///| An `@` being written: where the `@` stands in the block's words and what follows it up to the caret.
+#derive(Eq)
+pub struct DocMention {
+  pub start : Int
+  pub query : String
+}
+
+///| The languages a code block can be said to be in, as the picker lists them.
+pub let doc_code_langs : Array[String] = [
+  "Plaintext", "Bash", "CSS", "Java", "JavaScript", "JSON", "Markdown", "Pion", "Rust", "TypeScript",
+]
+
+///| A code block's language where none is said.
+pub let doc_plain_lang : String = "Plaintext"
+
+///| The shape of `kind`.
+pub fn DocKind::shape(self : DocKind) -> DocShape {
+  match self {
+    DocPara => DocShape::AsText
+    DocHeading(_) => DocShape::AsHeading
+    DocBullet(_) => DocShape::AsList
+    DocTask(_, _) => DocShape::AsTodo
+    DocCode(_) => DocShape::AsCode
+    DocQuote => DocShape::AsQuote
+  }
+}
+
+///| How far in a block stands (`0` or `1`; only bullets and tasks step in).
+pub fn DocKind::indent(self : DocKind) -> Int {
+  match self {
+    DocBullet(i) | DocTask(_, i) => i
+    _ => 0
+  }
+}
+
+///| Whether a block of `kind` keeps line breaks in its words.
+pub fn DocKind::multiline(self : DocKind) -> Bool {
+  match self {
+    DocPara | DocCode(_) | DocQuote => true
+    _ => false
+  }
+}
+
+///| A block of `shape` as it is made fresh, `indent` kept where it steps in.
+pub fn DocShape::kind(self : DocShape, indent~ : Int = 0) -> DocKind {
+  match self {
+    AsText => DocKind::DocPara
+    AsHeading => DocKind::DocHeading(2)
+    AsList => DocKind::DocBullet(indent)
+    AsTodo => DocKind::DocTask(false, indent)
+    AsCode => DocKind::DocCode(doc_plain_lang)
+    AsQuote => DocKind::DocQuote
+  }
+}
+
+///| `text` as a block of `kind` keeps it: one line where it holds one (a break a space).
+fn markdown_model_fit(kind : DocKind, text : String) -> String {
+  if kind.multiline() {
+    return text
+  }
+  let sb = StringBuilder::new()
+  for i = 0; i < text.length(); i = i + 1 {
+    let c = text.code_unit_at(i).to_int()
+    if c == 10 || c == 13 {
+      sb.write_string(" ")
+    } else {
+      sb.write_string(text.slice(i, i + 1).to_string())
+    }
+  }
+  sb.to_string()
+}
+
+///| A document of one empty paragraph.
+pub fn DocModel::new() -> DocModel {
+  DocModel::{ blocks: [DocBlock::{ id: 0, kind: DocKind::DocPara, text: "" }], next_id: 1 }
+}
+
+///| A document of `blocks` (what each is and its words), ids `0` up; none, one empty paragraph.
+pub fn DocModel::of(blocks : Array[(DocKind, String)]) -> DocModel {
+  if blocks.length() == 0 {
+    return DocModel::new()
+  }
+  let out : Array[DocBlock] = []
+  for i, b in blocks {
+    out.push(DocBlock::{ id: i, kind: b.0, text: markdown_model_fit(b.0, b.1) })
+  }
+  DocModel::{ blocks: out, next_id: blocks.length() }
+}
+
+///| Where block `id` stands (`-1`: not in it).
+pub fn DocModel::index_of(self : DocModel, id : Int) -> Int {
+  for i, b in self.blocks {
+    if b.id == id {
+      return i
+    }
+  }
+  -1
+}
+
+///| Block `id`.
+pub fn DocModel::block(self : DocModel, id : Int) -> Option[DocBlock] {
+  let i = self.index_of(id)
+  if i < 0 { None } else { Some(self.blocks[i]) }
+}
+
+///| The ids of its blocks, in order.
+pub fn DocModel::ids(self : DocModel) -> Array[Int] {
+  let out : Array[Int] = []
+  for b in self.blocks {
+    out.push(b.id)
+  }
+  out
+}
+
+///| Its blocks with block `id` put as `f` makes it (none such: as it was).
+fn DocModel::markdown_model_with(self : DocModel, id : Int, f : (DocBlock) -> DocBlock) -> DocModel {
+  let out : Array[DocBlock] = []
+  for b in self.blocks {
+    out.push(if b.id == id { f(b) } else { b })
+  }
+  DocModel::{ ..self, blocks: out }
+}
+
+///| Block `id`'s words now `text` (one line where it keeps one).
+pub fn DocModel::set_text(self : DocModel, id : Int, text : String) -> DocModel {
+  self.markdown_model_with(id, fn(b) { DocBlock::{ ..b, text: markdown_model_fit(b.kind, text) } })
+}
+
+///| Block `id` now of `kind` (its words fitted to it).
+pub fn DocModel::set_kind(self : DocModel, id : Int, kind : DocKind) -> DocModel {
+  self.markdown_model_with(id, fn(b) { DocBlock::{ ..b, kind, text: markdown_model_fit(kind, b.text) } })
+}
+
+///| A new block of `kind` holding `text` put at `at` (clamped), the caret at its end.
+pub fn DocModel::insert_block(self : DocModel, at : Int, kind : DocKind, text : String) -> DocEdit {
+  let at = if at < 0 { 0 } else if at > self.blocks.length() { self.blocks.length() } else { at }
+  let out = self.blocks.copy()
+  let words = markdown_model_fit(kind, text)
+  out.insert(at, DocBlock::{ id: self.next_id, kind, text: words })
+  DocEdit::{ doc: DocModel::{ blocks: out, next_id: self.next_id + 1 }, focus: self.next_id, caret: words.length() }
+}
+
+///| Enter in block `id` with the caret at `caret`. A code block takes a line break (Enter on an empty last line leaves
+///| it, a paragraph after it); an empty bullet or task one step in steps out, at its first step it is a paragraph; an
+///| empty quote is a paragraph; otherwise the block is split at the caret, what follows it a new block after it: the
+///| same kind for a bullet, a task (not done) or a quote, a paragraph after a heading or a paragraph.
+pub fn DocModel::split_on_enter(self : DocModel, id : Int, caret : Int) -> DocEdit {
+  let i = self.index_of(id)
+  if i < 0 {
+    return DocEdit::{ doc: self, focus: -1, caret: 0 }
+  }
+  let b = self.blocks[i]
+  let n = b.text.length()
+  let caret = if caret < 0 { 0 } else if caret > n { n } else { caret }
+  match b.kind {
+    DocCode(_) => {
+      if caret == n && n > 0 && b.text.code_unit_at(n - 1).to_int() == 10 {
+        let kept = self.set_text(id, b.text.slice(0, n - 1).to_string())
+        return kept.insert_block(i + 1, DocKind::DocPara, "")
+      }
+      let words = b.text.slice(0, caret).to_string() + "\n" + b.text.slice(caret, n).to_string()
+      return DocEdit::{ doc: self.set_text(id, words), focus: id, caret: caret + 1 }
+    }
+    DocBullet(1) | DocTask(_, 1) if n == 0 => return self.outdent(id)
+    DocBullet(_) | DocTask(_, _) | DocQuote if n == 0 => return DocEdit::{ doc: self.set_kind(id, DocKind::DocPara), focus: id, caret: 0 }
+    _ => ()
+  }
+  let next = match b.kind {
+    DocBullet(k) => DocKind::DocBullet(k)
+    DocTask(_, k) => DocKind::DocTask(false, k)
+    DocQuote => DocKind::DocQuote
+    _ => DocKind::DocPara
+  }
+  let kept = self.set_text(id, b.text.slice(0, caret).to_string())
+  let e = kept.insert_block(i + 1, next, b.text.slice(caret, n).to_string())
+  DocEdit::{ ..e, caret: 0 }
+}
+
+///| Backspace with the caret at the start of block `id`: a bullet or task one step in steps out; any other kind but a
+///| paragraph is a paragraph; a paragraph joins the block before it (its words after that block's, the caret between);
+///| the first paragraph stays.
+pub fn DocModel::backspace_at_start(self : DocModel, id : Int) -> DocEdit {
+  let i = self.index_of(id)
+  if i < 0 {
+    return DocEdit::{ doc: self, focus: -1, caret: 0 }
+  }
+  let b = self.blocks[i]
+  match b.kind {
+    DocBullet(1) | DocTask(_, 1) => return self.outdent(id)
+    DocPara => ()
+    _ => return DocEdit::{ doc: self.set_kind(id, DocKind::DocPara), focus: id, caret: 0 }
+  }
+  if i == 0 {
+    return DocEdit::{ doc: self, focus: id, caret: 0 }
+  }
+  let prev = self.blocks[i - 1]
+  let out = self.blocks.copy()
+  let _ = out.remove(i)
+  let joined = DocModel::{ ..self, blocks: out }.set_text(prev.id, prev.text + b.text)
+  DocEdit::{ doc: joined, focus: prev.id, caret: prev.text.length() }
+}
+
+///| Block `id` turned into `shape`, or back to a paragraph where it already is one (a bullet's step kept as a task's
+///| and back; a heading turned again a paragraph).
+pub fn DocModel::toggle_block_kind(self : DocModel, id : Int, shape : DocShape) -> DocEdit {
+  match self.block(id) {
+    Some(b) => {
+      let kind = if b.kind.shape() == shape { DocKind::DocPara } else { shape.kind(indent=b.kind.indent()) }
+      let doc = self.set_kind(id, kind)
+      let words = match doc.block(id) {
+        Some(nb) => nb.text.length()
+        None => 0
+      }
+      DocEdit::{ doc, focus: id, caret: words }
+    }
+    None => DocEdit::{ doc: self, focus: -1, caret: 0 }
+  }
+}
+
+///| Blocks `ids` all turned into `shape` (all of them back to paragraphs where every one already is one).
+pub fn DocModel::convert_blocks(self : DocModel, ids : Array[Int], shape : DocShape) -> DocModel {
+  let mut all = ids.length() > 0
+  for id in ids {
+    match self.block(id) {
+      Some(b) => if b.kind.shape() != shape { all = false }
+      None => ()
+    }
+  }
+  let mut doc = self
+  for id in ids {
+    match doc.block(id) {
+      Some(b) => doc = doc.set_kind(id, if all { DocKind::DocPara } else { shape.kind(indent=b.kind.indent()) })
+      None => ()
+    }
+  }
+  doc
+}
+
+///| Whether block `id` can step in (a paragraph becomes a bullet; a bullet or a task at its first step goes one in).
+pub fn DocModel::can_indent(self : DocModel, id : Int) -> Bool {
+  match self.block(id) {
+    Some(b) =>
+    match b.kind {
+      DocPara | DocBullet(0) | DocTask(_, 0) => true
+      _ => false
+    }
+    None => false
+  }
+}
+
+///| Whether block `id` can step out (a bullet or task: one step, or from the first a paragraph).
+pub fn DocModel::can_outdent(self : DocModel, id : Int) -> Bool {
+  match self.block(id) {
+    Some(b) =>
+    match b.kind {
+      DocBullet(_) | DocTask(_, _) => true
+      _ => false
+    }
+    None => false
+  }
+}
+
+///| Block `id` one step in (`can_indent`), the caret where it was kept by the caller.
+pub fn DocModel::indent(self : DocModel, id : Int) -> DocEdit {
+  let kind = match self.block(id) {
+    Some(b) =>
+    match b.kind {
+      DocPara => Some(DocKind::DocBullet(0))
+      DocBullet(0) => Some(DocKind::DocBullet(1))
+      DocTask(c, 0) => Some(DocKind::DocTask(c, 1))
+      _ => None
+    }
+    None => None
+  }
+  match kind {
+    Some(k) => DocEdit::{ doc: self.set_kind(id, k), focus: id, caret: -1 }
+    None => DocEdit::{ doc: self, focus: id, caret: -1 }
+  }
+}
+
+///| Block `id` one step out (`can_outdent`): from the first step a paragraph.
+pub fn DocModel::outdent(self : DocModel, id : Int) -> DocEdit {
+  let kind = match self.block(id) {
+    Some(b) =>
+    match b.kind {
+      DocBullet(1) => Some(DocKind::DocBullet(0))
+      DocTask(c, 1) => Some(DocKind::DocTask(c, 0))
+      DocBullet(_) | DocTask(_, _) => Some(DocKind::DocPara)
+      _ => None
+    }
+    None => None
+  }
+  match kind {
+    Some(k) => DocEdit::{ doc: self.set_kind(id, k), focus: id, caret: -1 }
+    None => DocEdit::{ doc: self, focus: id, caret: -1 }
+  }
+}
+
+///| Task `id` done or not done, the other way.
+pub fn DocModel::toggle_task(self : DocModel, id : Int) -> DocModel {
+  self.markdown_model_with(id, fn(b) {
+    match b.kind {
+      DocTask(c, i) => DocBlock::{ ..b, kind: DocKind::DocTask(!c, i) }
+      _ => b
+    }
+  })
+}
+
+///| Code block `id` said to be in `lang`.
+pub fn DocModel::set_code_lang(self : DocModel, id : Int, lang : String) -> DocModel {
+  self.markdown_model_with(id, fn(b) {
+    match b.kind {
+      DocCode(_) => DocBlock::{ ..b, kind: DocKind::DocCode(lang) }
+      _ => b
+    }
+  })
+}
+
+///| The block at `from` moved to stand at `to` (either out of range: as it was).
+pub fn DocModel::move_block(self : DocModel, from : Int, to : Int) -> DocModel {
+  let n = self.blocks.length()
+  if from < 0 || from >= n || to < 0 || to >= n || from == to {
+    return self
+  }
+  let out = self.blocks.copy()
+  let b = out.remove(from)
+  out.insert(to, b)
+  DocModel::{ ..self, blocks: out }
+}
+
+///| A copy of block `id` right after it, the caret at the copy's end.
+pub fn DocModel::duplicate_block(self : DocModel, id : Int) -> DocEdit {
+  match self.block(id) {
+    Some(b) => self.insert_block(self.index_of(id) + 1, b.kind, b.text)
+    None => DocEdit::{ doc: self, focus: -1, caret: 0 }
+  }
+}
+
+///| Blocks `ids` gone, the caret at the end of the block before the first of them (the document never empty: one empty
+///| paragraph left where all go).
+pub fn DocModel::delete_blocks(self : DocModel, ids : Array[Int]) -> DocEdit {
+  let mut first = -1
+  let out : Array[DocBlock] = []
+  for i, b in self.blocks {
+    if ids.contains(b.id) {
+      if first < 0 {
+        first = i
+      }
+    } else {
+      out.push(b)
+    }
+  }
+  if first < 0 {
+    return DocEdit::{ doc: self, focus: -1, caret: 0 }
+  }
+  if out.length() == 0 {
+    let doc = DocModel::{ blocks: [DocBlock::{ id: self.next_id, kind: DocKind::DocPara, text: "" }], next_id: self.next_id + 1 }
+    return DocEdit::{ doc, focus: self.next_id, caret: 0 }
+  }
+  let at = if first > 0 { first - 1 } else { 0 }
+  let b = out[at]
+  DocEdit::{ doc: DocModel::{ ..self, blocks: out }, focus: b.id, caret: if first > 0 { b.text.length() } else { 0 } }
+}
+
+///| Block `id` gone (`delete_blocks`).
+pub fn DocModel::delete_block(self : DocModel, id : Int) -> DocEdit {
+  self.delete_blocks([id])
+}
+
+///| Whether code unit `c` may stand in a handle after `@` (letters, digits, `.`, `_`, `-`, `+`).
+fn markdown_model_handle_unit(c : Int) -> Bool {
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 46 || c == 95 || c == 45 || c == 43
+}
+
+///| The `@` being written before `caret` in `text`: an `@` at the words' start or after a space or a line break,
+///| nothing but a handle's letters between it and the caret.
+pub fn doc_mention_at(text : String, caret : Int) -> Option[DocMention] {
+  let caret = if caret > text.length() { text.length() } else { caret }
+  let mut i = caret - 1
+  while i >= 0 {
+    let c = text.code_unit_at(i).to_int()
+    if c == 64 {
+      let before_ok = i == 0 || {
+        let p = text.code_unit_at(i - 1).to_int()
+        p == 32 || p == 10 || p == 9
+      }
+      if before_ok {
+        return Some(DocMention::{ start: i, query: text.slice(i + 1, caret).to_string() })
+      }
+      return None
+    }
+    if !markdown_model_handle_unit(c) {
+      return None
+    }
+    i = i - 1
+  }
+  None
+}
+
+///| The `/` command being written in `text` (the caret at `caret`): the words start with `/` and hold no space up to
+///| the caret; what follows the `/`.
+pub fn doc_slash_at(text : String, caret : Int) -> Option[String] {
+  let caret = if caret > text.length() { text.length() } else { caret }
+  if caret < 1 || text.code_unit_at(0).to_int() != 47 {
+    return None
+  }
+  for i = 1; i < caret; i = i + 1 {
+    let c = text.code_unit_at(i).to_int()
+    if c == 32 || c == 10 {
+      return None
+    }
+  }
+  Some(text.slice(1, caret).to_string())
+}
+
+///| Of `handles`, those that start with `query` (case aside), in order.
+pub fn doc_mention_matches(handles : Array[String], query : String) -> Array[String] {
+  let q = markdown_model_lower(query)
+  let out : Array[String] = []
+  for h in handles {
+    if markdown_model_lower(h).starts_with(q) {
+      out.push(h)
+    }
+  }
+  out
+}
+
+///| `s` with ASCII capitals made small.
+fn markdown_model_lower(s : String) -> String {
+  let sb = StringBuilder::new()
+  for i = 0; i < s.length(); i = i + 1 {
+    let c = s.code_unit_at(i).to_int()
+    if c >= 65 && c <= 90 {
+      sb.write_char((c + 32).unsafe_to_char())
+    } else {
+      sb.write_string(s.slice(i, i + 1).to_string())
+    }
+  }
+  sb.to_string()
+}
+
+///| The `@` being written in block `id` (`m`, up to `caret`) made a mention of `handle` and a space, the caret after it.
+pub fn DocModel::insert_mention(self : DocModel, id : Int, m : DocMention, caret : Int, handle : String) -> DocEdit {
+  match self.block(id) {
+    Some(b) => {
+      let n = b.text.length()
+      let start = if m.start < 0 { 0 } else if m.start > n { n } else { m.start }
+      let end = if caret < start { start } else if caret > n { n } else { caret }
+      let put = "@" + handle + " "
+      let words = b.text.slice(0, start).to_string() + put + b.text.slice(end, n).to_string()
+      DocEdit::{ doc: self.set_text(id, words), focus: id, caret: start + put.length() }
+    }
+    None => DocEdit::{ doc: self, focus: -1, caret: 0 }
+  }
+}
+
+///| A paragraph whose words start as Markdown starts a block (`- `, `* `, `[] `, `[ ] `, `> `, `# ` … `### `, ```` ``` ````)
+///| made that block, the mark taken out (`None`: nothing to make).
+pub fn DocModel::apply_shortcut(self : DocModel, id : Int) -> Option[DocEdit] {
+  match self.block(id) {
+    Some(b) if b.kind == DocKind::DocPara => {
+      let t = b.text
+      let marks : Array[(String, DocKind)] = [
+        ("- ", DocKind::DocBullet(0)),
+        ("* ", DocKind::DocBullet(0)),
+        ("[] ", DocKind::DocTask(false, 0)),
+        ("[ ] ", DocKind::DocTask(false, 0)),
+        ("> ", DocKind::DocQuote),
+        ("# ", DocKind::DocHeading(1)),
+        ("## ", DocKind::DocHeading(2)),
+        ("### ", DocKind::DocHeading(3)),
+        ("```", DocKind::DocCode(doc_plain_lang)),
+      ]
+      for m in marks {
+        if t.starts_with(m.0) {
+          let rest = t.slice(m.0.length(), t.length()).to_string()
+          let doc = self.set_kind(id, m.1).set_text(id, rest)
+          return Some(DocEdit::{ doc, focus: id, caret: 0 })
+        }
+      }
+      None
+    }
+    _ => None
+  }
+}
+
+///| Whether a paragraph's line `l` must be written after a backslash: empty, or starting (past spaces) as a mark would.
+fn markdown_model_escape_line(l : String) -> Bool {
+  let t = markdown_model_ltrim(l)
+  t == "" || t != l || markdown_model_starts_mark(t)
+}
+
+///| Whether `t` starts as a block's mark would (`#`, `-`, `*`, `+`, `>`, `` ` ``, `\`, `[`).
+fn markdown_model_starts_mark(t : String) -> Bool {
+  if t.length() == 0 {
+    return false
+  }
+  let c = t.code_unit_at(0).to_int()
+  c == 35 || c == 45 || c == 42 || c == 43 || c == 62 || c == 96 || c == 92 || c == 91
+}
+
+///| `s` without spaces at its start.
+fn markdown_model_ltrim(s : String) -> String {
+  let mut a = 0
+  while a < s.length() && s.code_unit_at(a).to_int() == 32 {
+    a = a + 1
+  }
+  s.slice(a, s.length()).to_string()
+}
+
+///| An item's words as written after its mark: a backslash first where they start as a mark would.
+fn markdown_model_item_words(t : String) -> String {
+  if markdown_model_starts_mark(t) { "\\" + t } else { t }
+}
+
+///| `s` once more (`n` times).
+fn markdown_model_repeat(s : String, n : Int) -> String {
+  let sb = StringBuilder::new()
+  for _i = 0; _i < n; _i = _i + 1 {
+    sb.write_string(s)
+  }
+  sb.to_string()
+}
+
+///| The longest run of backticks a line of `code` starts with.
+fn markdown_model_fence_in(code : String) -> Int {
+  let mut most = 0
+  for l in code.split("\n") {
+    let s = l.to_string()
+    let mut k = 0
+    while k < s.length() && s.code_unit_at(k).to_int() == 96 {
+      k = k + 1
+    }
+    if k > most {
+      most = k
+    }
+  }
+  most
+}
+
+///| Whether a block of `kind` is an item of a list (lists' items stand line under line).
+fn markdown_model_item(kind : DocKind) -> Bool {
+  match kind {
+    DocBullet(_) | DocTask(_, _) => true
+    _ => false
+  }
+}
+
+///| The document written as Markdown (`from_markdown` reads it back as it is).
+pub fn DocModel::to_markdown(self : DocModel) -> String {
+  let parts : Array[String] = []
+  for i, b in self.blocks {
+    if i > 0 {
+      parts.push(if markdown_model_item(self.blocks[i - 1].kind) && markdown_model_item(b.kind) { "\n" } else { "\n\n" })
+    }
+    let lines : Array[String] = []
+    match b.kind {
+      DocPara => {
+        for l in b.text.split("\n") {
+          let s = l.to_string()
+          lines.push(if markdown_model_escape_line(s) { "\\" + s } else { s })
+        }
+      }
+      DocHeading(k) => lines.push(markdown_model_repeat("#", k) + " " + markdown_model_item_words(b.text))
+      DocBullet(k) => lines.push(markdown_model_repeat("  ", k) + "- " + markdown_model_item_words(b.text))
+      DocTask(c, k) => lines.push(markdown_model_repeat("  ", k) + (if c { "- [x] " } else { "- [ ] " }) + markdown_model_item_words(b.text))
+      DocQuote => {
+        for l in b.text.split("\n") {
+          let s = l.to_string()
+          lines.push(if s == "" { ">" } else { "> " + markdown_model_item_words(s) })
+        }
+      }
+      DocCode(lang) => {
+        let most = markdown_model_fence_in(b.text)
+        let fence = markdown_model_repeat("`", if most >= 3 { most + 1 } else { 3 })
+        lines.push(fence + lang)
+        lines.push(b.text)
+        lines.push(fence)
+      }
+    }
+    parts.push(lines.join("\n"))
+  }
+  parts.join("")
+}
+
+///| Whether `line` closes a fence `k` long: backticks alone (past spaces), at least `k` of them.
+fn markdown_model_closes(line : String, k : Int) -> Bool {
+  let t = markdown_model_ltrim(line)
+  if t.length() < k {
+    return false
+  }
+  for j = 0; j < t.length(); j = j + 1 {
+    if t.code_unit_at(j).to_int() != 96 {
+      return false
+    }
+  }
+  true
+}
+
+///| An item's words as read after its mark: one backslash before them taken off.
+fn markdown_model_read_item(t : String) -> String {
+  if t.starts_with("\\") { t.slice(1, t.length()).to_string() } else { t }
+}
+
+///| `text` read as Markdown (as `to_markdown` writes it, and the bullets `*` / `+`, `[X]`, up to six `#`).
+pub fn DocModel::from_markdown(text : String) -> DocModel {
+  let blocks : Array[(DocKind, String)] = []
+  let para : Array[String] = []
+  let quote : Array[String] = []
+  let end_para = fn() {
+    if para.length() > 0 {
+      blocks.push((DocKind::DocPara, para.join("\n")))
+      para.clear()
+    }
+  }
+  let end_quote = fn() {
+    if quote.length() > 0 {
+      blocks.push((DocKind::DocQuote, quote.join("\n")))
+      quote.clear()
+    }
+  }
+  let lines : Array[String] = []
+  for l in text.split("\n") {
+    let s = l.to_string()
+    let n = s.length()
+    lines.push(if n > 0 && s.code_unit_at(n - 1).to_int() == 13 { s.slice(0, n - 1).to_string() } else { s })
+  }
+  let mut i = 0
+  while i < lines.length() {
+    let line = lines[i]
+    i = i + 1
+    let t = markdown_model_ltrim(line)
+    let spaces = line.length() - t.length()
+    // (a fence: its lines up to a fence at least as long)
+    if t.starts_with("```") {
+      end_para()
+      end_quote()
+      let mut k = 0
+      while k < t.length() && t.code_unit_at(k).to_int() == 96 {
+        k = k + 1
+      }
+      let lang = t.slice(k, t.length()).to_string()
+      let body : Array[String] = []
+      while i < lines.length() && !markdown_model_closes(lines[i], k) {
+        body.push(lines[i])
+        i = i + 1
+      }
+      i = i + 1
+      blocks.push((DocKind::DocCode(lang), body.join("\n")))
+      continue
+    }
+    if line == "" {
+      end_para()
+      end_quote()
+      continue
+    }
+    if line.starts_with("\\") {
+      end_quote()
+      para.push(line.slice(1, line.length()).to_string())
+      continue
+    }
+    if t == ">" || t.starts_with("> ") {
+      end_para()
+      quote.push(if t == ">" { "" } else { markdown_model_read_item(t.slice(2, t.length()).to_string()) })
+      continue
+    }
+    end_quote()
+    if t.starts_with("#") {
+      let mut k = 0
+      while k < t.length() && t.code_unit_at(k).to_int() == 35 {
+        k = k + 1
+      }
+      if k <= 6 && k < t.length() && t.code_unit_at(k).to_int() == 32 {
+        end_para()
+        blocks.push((DocKind::DocHeading(k), markdown_model_read_item(t.slice(k + 1, t.length()).to_string())))
+        continue
+      }
+    }
+    if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") {
+      end_para()
+      let step = if spaces >= 2 { 1 } else { 0 }
+      let rest = t.slice(2, t.length()).to_string()
+      if rest.starts_with("[ ] ") || rest.starts_with("[x] ") || rest.starts_with("[X] ") || rest == "[ ]" || rest == "[x]" || rest == "[X]" {
+        let done = rest.code_unit_at(1).to_int() != 32
+        let words = if rest.length() > 4 { rest.slice(4, rest.length()).to_string() } else { "" }
+        blocks.push((DocKind::DocTask(done, step), markdown_model_read_item(words)))
+      } else {
+        blocks.push((DocKind::DocBullet(step), markdown_model_read_item(rest)))
+      }
+      continue
+    }
+    para.push(line)
+  }
+  end_para()
+  end_quote()
+  DocModel::of(blocks)
+}

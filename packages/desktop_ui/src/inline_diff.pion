@@ -1,0 +1,561 @@
+///| Two versions of a text compared on a desktop (`InlineDiff`), and the revisions a text went through (`DiffTimeline`).
+///|
+///| A comparison lies on the well grey at a card's corners (`code_r`), as a code block does: its head says the file's
+///| name and how many lines were added (`+n`, the positive green) and removed (`−n`, the danger red), and may hold the
+///| switch between its two views. Unified, one column: each line its old and its new number in tabular figures, its sign
+///| (`+`, `−`), its words coloured as code is; an added line lies on the green's low wash, a removed one on the red's,
+///| the words that changed inside a line read as changed on a stronger wash of its colour (`diff_core`). Split, two
+///| columns side by side past a hairline, the old text on the left and the new on the right, line for line, a side with
+///| nothing to show there left empty on its wash-less ground. A run of lines as they were longer than its context is
+///| folded into one row (`⋯ 12 unchanged lines`); pressed, it opens out where it stands. Long lines pan across, never
+///| wrapping. Every colour is the theme's as it is drawn: a look switched lays nothing out.
+///|
+///| A timeline lists revisions top down, each a dot on a rail (the chosen one's in the accent, the rest the tertiary
+///| ink), its title, who made it and when, and its counts; the chosen row lies on the quiet selection fill, turned on the
+///| small tempo from where it is drawn, nothing laid out. Rows are pressed as a list's are (`↑` / `↓` choose the one
+///| before or after while it has the keys).
+
+import "desktop_tokens"
+import "hostapi"
+import "signals"
+import "ui"
+import "view"
+
+///| How a comparison is laid: one column, or the two versions side by side.
+#derive(Eq)
+pub enum DiffLayout {
+  Unified
+  Split
+}
+
+///| Words that change with the screen's language.
+pub struct DiffWords {
+  pub unified : String
+  pub split : String
+  pub layout : String
+  pub folded : (Int) -> String
+  pub added : (Int) -> String
+  pub removed : (Int) -> String
+}
+
+///|
+pub fn DiffWords::en() -> DiffWords {
+  DiffWords::{
+    unified: "Unified",
+    split: "Split",
+    layout: "Diff layout",
+    folded: fn(n) { if n == 1 { "1 unchanged line" } else { "\{n} unchanged lines" } },
+    added: fn(n) { "\{n} added" },
+    removed: fn(n) { "\{n} removed" },
+  }
+}
+
+///|
+pub fn DiffWords::zh() -> DiffWords {
+  DiffWords::{
+    unified: "合并",
+    split: "分栏",
+    layout: "对比视图",
+    folded: fn(n) { "\{n} 行未改动" },
+    added: fn(n) { "新增 \{n} 行" },
+    removed: fn(n) { "删除 \{n} 行" },
+  }
+}
+
+///| A comparison of `before` with `after` (both followed) in `lang` (followed: how its words are coloured), laid as
+///| `layout` says (followed), its head saying `file` where said (see the file's head). `on_layout`, where said: the
+///| head holds the switch between the two views and tells it the one chosen. `numbers`: the line numbers' gutters.
+///| `context`: how many lines as they were stay shown next to a change.
+#render_thread
+pub fn InlineDiff(
+  parent : view::View,
+  before~ : () -> String,
+  after~ : () -> String,
+  lang~ : () -> String = fn() { "" },
+  layout~ : () -> DiffLayout = fn() { DiffLayout::Unified },
+  on_layout? : (DiffLayout) -> Unit,
+  file? : () -> String,
+  numbers~ : Bool = true,
+  context~ : Int = desktop_tokens::diff_context,
+  words~ : DiffWords = DiffWords::en(),
+) -> view::View {
+  let rows = signals::computed_ref(fn(_) { diff_rows(before(), after()) })
+  // (each fold's own whether it is open, by where it starts among the rows, so a fold opened tells its own lines alone;
+  // all closed again as the texts change)
+  let folds : Array[(Int, signals::Signal[Bool])] = []
+  let fold_open = fn(at : Int) -> signals::Signal[Bool] {
+    for f in folds {
+      if f.0 == at {
+        return f.1
+      }
+    }
+    let sig = signals::signal(false)
+    folds.push((at, sig))
+    sig
+  }
+  let opens = signals::signal(0)
+  // (how many figures the longest line number takes)
+  let digits = signals::computed_ref(fn(_) {
+    let mut most = 0
+    for r in rows.get() {
+      most = if r.old_no > most { r.old_no } else { most }
+      most = if r.new_no > most { r.new_no } else { most }
+    }
+    code_digits(most)
+  })
+  // (a fold opened or the view switched by a press: laid out once, then drawn to its new height on the compositor)
+  let reshape = reshape_for(parent, fn() { (opens.get(), layout()) })
+  Surface(parent, kind=SurfaceKind::Well, radius=SurfaceRadius::R(desktop_tokens::code_r), clips=true, children=fn(w : view::View) -> Unit {
+    reshape.card(w)
+    w.reacts(fn() { (before(), after()) }, fn(_p : (String, String)) -> Unit {
+      for f in folds {
+        f.1.set(false)
+      }
+    }, at_start=false)
+    let _ = w.min_width(view::Live::Is(Some(0.0))).says(view::Live::By(fn() {
+      let (add, del) = diff_counts(rows.get())
+      let name = match file {
+        Some(f) => f() + ", "
+        None => ""
+      }
+      Some(view::said(view::Role::Group, label=name + (words.added)(add) + ", " + (words.removed)(del)))
+    }))
+    // (switched by a press: the comparison makes its way to its new height)
+    let switched = match on_layout {
+      Some(tell) => Some(fn(l : DiffLayout) { reshape.change(fn() { tell(l) }) })
+      None => None
+    }
+    inline_diff_head(w, rows, file, layout, switched, words)
+    let _ = Separator(w, tone=SeparatorTone::Hair)
+    let items = fn() { diff_folded(rows.get(), context~) }
+    let is_open = fn(at : Int) -> Bool { fold_open(at).get() }
+    // (opened by a press: the comparison makes its way to its new height)
+    let open = fn(at : Int) {
+      reshape.change(fn() {
+        fold_open(at).set(true)
+        opens.set(opens.untracked() + 1)
+      })
+    }
+    let _ = w.box(fn(body : view::View) -> Unit {
+      let _ = body.padding(view::Live::By(fn() {
+        let y = desktop_tokens::theme(body).gap(desktop_tokens::code_pad_y)
+        (0.0, y, 0.0, y)
+      }))
+      // (both views laid out all along, the one not chosen as tall as nothing: switched, nothing is made)
+      let _ = body.box(fn(split : view::View) -> Unit {
+        let _ = reshape_hides(split, fn() { layout() != DiffLayout::Split })
+        inline_diff_split(split, reshape, items, is_open, digits, lang, numbers, open, words)
+      })
+      let _ = body.box(fn(one : view::View) -> Unit {
+        let _ = reshape_hides(one, fn() { layout() == DiffLayout::Split })
+        let _ = one.box(fn(clip : view::View) -> Unit {
+          let _ = pan_across(clip, fn(row : view::View) -> Unit {
+            let _ = row.box(fn(col : view::View) -> Unit {
+              let _ = col.shrink(view::Live::Is(0.0))
+              inline_diff_column(col, reshape, items, is_open, digits, lang, numbers, true, true, open, words)
+            })
+          })
+        })
+      })
+    })
+  })
+}
+
+///| The head of a comparison: the file's name, the counts, the switch between the views where `on_layout` is said.
+fn inline_diff_head(
+  w : view::View,
+  rows : signals::Computed[Array[DiffRow]],
+  file : Option[() -> String],
+  layout : () -> DiffLayout,
+  on_layout : Option[(DiffLayout) -> Unit],
+  words : DiffWords,
+) -> Unit {
+  let _ = w.box(fn(hd : view::View) -> Unit {
+    let _ = hd
+    .row(view::Live::Is(true))
+    .height(view::Live::Is(Some(desktop_tokens::code_head_h)))
+    .shrink(view::Live::Is(0.0))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(hd).gap(desktop_tokens::diff_count_gap) }))
+    .padding(view::Live::By(fn() {
+      let x = desktop_tokens::theme(hd).gap(desktop_tokens::code_pad_x)
+      (x, 0.0, x - (desktop_tokens::code_head_h - desktop_tokens::btn_xs_h) / 2.0, 0.0)
+    }))
+    match file {
+      Some(f) => { let _ = Label(hd, text=f, style=desktop_tokens::code_head_style, weight=desktop_tokens::code_head_weight, ink=Ink::Primary, lines=Lines::One) }
+      None => ()
+    }
+    let count = fn(tone : desktop_tokens::DiffTone) {
+      let _ = Label(hd, text=fn() {
+        let (add, del) = diff_counts(rows.get())
+        if tone == desktop_tokens::DiffTone::Added { "+\{add}" } else { "\u{2212}\{del}" }
+      }, style=desktop_tokens::diff_head_style, weight=desktop_tokens::code_head_weight, ink_by=fn() {
+        desktop_tokens::diff_sign_ink(desktop_tokens::theme(hd), tone)
+      }, tabular=true)
+    }
+    count(desktop_tokens::DiffTone::Added)
+    count(desktop_tokens::DiffTone::Removed)
+    let _ = hd.box(fn(fill : view::View) -> Unit { let _ = gives_way(fill) })
+    match on_layout {
+      Some(tell) => {
+        let _ = ToggleGroup(
+          hd,
+          label=words.layout,
+          items=[toggle_item("unified", label=words.unified, text=words.unified), toggle_item("split", label=words.split, text=words.split)],
+          value=fn() { [if layout() == DiffLayout::Split { "split" } else { "unified" }] },
+          on_change=fn(v : Array[String]) {
+            if v.length() > 0 {
+              tell(if v[0] == "split" { DiffLayout::Split } else { DiffLayout::Unified })
+            }
+          },
+          single=true,
+          size=ButtonSize::Xs,
+        )
+      }
+      None => ()
+    }
+  })
+}
+
+///| A side-by-side comparison in `split`: the old text's column, a hairline, the new's; each pans across alone.
+fn inline_diff_split(
+  split : view::View,
+  reshape : Reshape,
+  items : () -> Array[DiffItem],
+  is_open : (Int) -> Bool,
+  digits : signals::Computed[Int],
+  lang : () -> String,
+  numbers : Bool,
+  open : (Int) -> Unit,
+  words : DiffWords,
+) -> Unit {
+  let _ = split.row(view::Live::Is(true)).fills_across(view::Live::Is(true))
+  for side in [true, false] {
+    if !side {
+      let _ = Separator(split, tone=SeparatorTone::Hair, upright=0.0)
+      .height(view::Live::Is(None))
+    }
+    let _ = split.box(fn(half : view::View) -> Unit {
+      let _ = half.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).min_width(view::Live::Is(Some(0.0))).clips(view::Live::Is(true))
+      let _ = half.box(fn(clip : view::View) -> Unit { let _ = pan_across(clip, fn(row : view::View) -> Unit {
+        let _ = row.box(fn(col : view::View) -> Unit {
+          let _ = col.shrink(view::Live::Is(0.0))
+          // (each side its own rows of the pairs: a side with nothing there an empty line, so both stay line for line)
+          let side_items = fn() -> Array[DiffItem] {
+            let out : Array[DiffItem] = []
+            let changed : Array[DiffRow] = []
+            let flush = fn() {
+              for p in diff_pairs(changed) {
+                let r = if side { p.left } else { p.right }
+                out.push(DiffItem::DiffLine(match r {
+                  Some(x) => x
+                  None => DiffRow::{ tone: desktop_tokens::DiffTone::Same, old_no: 0, new_no: 0, words: "", wash: [] }
+                }))
+              }
+              changed.clear()
+            }
+            for it in items() {
+              match it {
+                DiffLine(r) if r.tone != desktop_tokens::DiffTone::Same => changed.push(r)
+                _ => {
+                  flush()
+                  out.push(it)
+                }
+              }
+            }
+            flush()
+            out
+          }
+          inline_diff_column(col, reshape, side_items, is_open, digits, lang, numbers, side, !side, open, words)
+        })
+      })
+      })
+    })
+  }
+}
+
+///| A column of a comparison's `items` in `col`: each row its numbers (the old where `old`, the new where `new`), its
+///| sign and its words on its wash; each fold a row that opens it as it is pressed.
+fn inline_diff_column(
+  col : view::View,
+  reshape : Reshape,
+  items : () -> Array[DiffItem],
+  is_open : (Int) -> Bool,
+  digits : signals::Computed[Int],
+  lang : () -> String,
+  numbers : Bool,
+  old : Bool,
+  new : Bool,
+  open : (Int) -> Unit,
+  words : DiffWords,
+) -> Unit {
+  col.each(fn() {
+    let out : Array[(Int, DiffItem)] = []
+    for i, it in items() {
+      out.push((i, it))
+    }
+    out
+  }, fn(p : (Int, DiffItem)) -> String {
+    match p.1 {
+      DiffLine(r) => "r\{r.old_no}:\{r.new_no}:\{p.0}"
+      DiffFold(at, _) => "f\{at}"
+    }
+  }, fn(slot : view::View, p : signals::Signal[(Int, DiffItem)]) -> Unit {
+    // (under a fold that opens, a line slides down from where it was drawn)
+    reshape.rides(slot)
+    match p.untracked().1 {
+      DiffFold(at, _) => {
+        let lines = fn() -> Array[DiffRow] {
+          match p.get().1 {
+            DiffFold(_, rows) => rows
+            _ => []
+          }
+        }
+        // (the fold's row while it is closed; its lines, laid out all along, while it is open: one read of whether it is)
+        let _ = slot.box(fn(f : view::View) -> Unit {
+          let _ = reshape_hides(f, fn() { is_open(at) })
+          inline_diff_fold(f, fn() { lines().length() }, at, open, words)
+        })
+        let _ = slot.box(fn(body : view::View) -> Unit {
+          let _ = reshape_hides(body, fn() { !is_open(at) })
+          reshape.also(body)
+          body.each(fn() {
+            let out : Array[(Int, DiffRow)] = []
+            for i, r in lines() {
+              out.push((i, r))
+            }
+            out
+          }, fn(q : (Int, DiffRow)) -> Int { q.0 }, fn(line : view::View, q : signals::Signal[(Int, DiffRow)]) -> Unit {
+            inline_diff_row(line, fn() { q.get().1 }, digits, lang, numbers, old, new)
+          }, at_once=true)
+        })
+      }
+      DiffLine(_) => inline_diff_row(slot, fn() {
+        match p.get().1 {
+          DiffLine(r) => r
+          _ => DiffRow::{ tone: desktop_tokens::DiffTone::Same, old_no: 0, new_no: 0, words: "", wash: [] }
+        }
+      }, digits, lang, numbers, old, new)
+    }
+  }, at_once=true)
+}
+
+///| One line of a comparison in `slot`: its numbers, its sign, its words, on its wash.
+fn inline_diff_row(
+  slot : view::View,
+  row : () -> DiffRow,
+  digits : signals::Computed[Int],
+  lang : () -> String,
+  numbers : Bool,
+  old : Bool,
+  new : Bool,
+) -> Unit {
+  let _ = slot
+  .row(view::Live::Is(true))
+  .fills_across(view::Live::Is(true))
+  .lines_up(view::Live::Is(Some(view::Along::Middle)))
+  .padding(view::Live::By(fn() {
+    let x = desktop_tokens::theme(slot).gap(desktop_tokens::code_pad_x)
+    (x, 0.0, x, 0.0)
+  }))
+  let tone = fn() { row().tone }
+  let _ = code_wash(slot, fill=fn() { desktop_tokens::diff_line_wash(desktop_tokens::theme(slot), surface_fill_here(slot), tone()) })
+  let gutter = fn(no : () -> Int) {
+    let _ = slot.box(fn(g : view::View) -> Unit {
+      let _ = g
+      .row(view::Live::Is(true))
+      .justify(view::Lies::End)
+      .shrink(view::Live::Is(0.0))
+      .min_width(view::Live::By(fn() { Some(desktop_tokens::code_digit_w * digits.get().to_double()) }))
+      .margin(view::Live::By(fn() { (0.0, 0.0, desktop_tokens::theme(g).gap(desktop_tokens::code_gutter_gap), 0.0) }))
+      let _ = Label(g, text=fn() {
+        let n = no()
+        if n > 0 { n.to_string() } else { " " }
+      }, style=desktop_tokens::code_style, ink=Ink::Tertiary, tabular=true, face=hostapi::face_code)
+    })
+  }
+  if numbers && old {
+    gutter(fn() { row().old_no })
+  }
+  if numbers && new {
+    gutter(fn() { row().new_no })
+  }
+  let _ = slot.box(fn(s : view::View) -> Unit {
+    let _ = s.width(view::Live::Is(Some(desktop_tokens::diff_sign_w))).shrink(view::Live::Is(0.0))
+    let _ = Label(s, text=fn() {
+      match tone() {
+        Added => "+"
+        Removed => "\u{2212}"
+        Same => " "
+      }
+    }, style=desktop_tokens::code_style, ink_by=fn() { desktop_tokens::diff_sign_ink(desktop_tokens::theme(s), tone()) }, face=hostapi::face_code)
+  })
+  code_line_pieces(slot, fn() {
+    let r = row()
+    let (runs, _) = code_line_runs(lang(), r.words)
+    code_pieces(r.words, runs, wash=r.wash)
+  }, fn(piece : CodePiece) -> Int64 {
+    if piece.washed {
+      let th = desktop_tokens::theme(slot)
+      desktop_tokens::diff_word_wash(th, desktop_tokens::diff_line_wash(th, surface_fill_here(slot), tone()), tone())
+    } else {
+      0L
+    }
+  })
+}
+
+///| A folded run of `n` (followed) lines as they were in `slot`, starting at `at` among the rows: pressed, it opens.
+fn inline_diff_fold(slot : view::View, n : () -> Int, at : Int, open : (Int) -> Unit, words : DiffWords) -> Unit {
+  let _ = pressable(slot, label=fn() { (words.folded)(n()) }, on_press=fn() { open(at) }, feel=PressFeel::RowWash)
+  let _ = slot
+  .row(view::Live::Is(true))
+  .fills_across(view::Live::Is(true))
+  .lines_up(view::Live::Is(Some(view::Along::Middle)))
+  .gap(view::Live::By(fn() { desktop_tokens::theme(slot).gap(desktop_tokens::diff_count_gap) }))
+  .padding(view::Live::By(fn() {
+    let x = desktop_tokens::theme(slot).gap(desktop_tokens::code_pad_x)
+    (x, 0.0, x, 0.0)
+  }))
+  let _ = Glyph(slot, name="chevrons-up-down", size=desktop_tokens::g_12, ink=Ink::Tertiary)
+  let _ = Label(slot, text=fn() { (words.folded)(n()) }, style=desktop_tokens::diff_head_style, ink=Ink::Secondary, lines=Lines::One)
+}
+
+///| One revision a text went through: its key, its title, who made it, when (as the caller writes it), and how many
+///| lines it added and removed.
+#derive(Eq)
+pub struct DiffRevision {
+  pub key : String
+  pub title : String
+  pub author : String
+  pub when : String
+  pub added : Int
+  pub removed : Int
+}
+
+///|
+pub fn DiffRevision::new(key : String, title~ : String, author~ : String = "", when~ : String = "", added~ : Int = 0, removed~ : Int = 0) -> DiffRevision {
+  DiffRevision::{ key, title, author, when, added, removed }
+}
+
+///| The revisions `revisions` (followed) a text went through, newest first as the caller orders them, the one `chosen`
+///| says (followed) drawn chosen, `on_choose` told the key of one pressed (see the file's head). `label`: what the list
+///| is called.
+#render_thread
+pub fn DiffTimeline(
+  parent : view::View,
+  revisions~ : () -> Array[DiffRevision],
+  chosen~ : () -> String,
+  on_choose~ : (String) -> Unit,
+  label~ : String = "Revisions",
+) -> view::View {
+  parent.box(fn(list : view::View) -> Unit {
+    let _ = list
+    .min_width(view::Live::Is(Some(0.0)))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(list).gap(desktop_tokens::timeline_row_between) }))
+    .says(view::Live::Is(Some(view::said(view::Role::List, label~))))
+    // (`↑` / `↓` choose the one before or after the chosen one while the list holds the keys)
+    let _ = list.on_key(fn(k : view::Key) -> Bool {
+      if k.mods != 0 || (k.code != ui::key_code_up && k.code != ui::key_code_down) {
+        return false
+      }
+      let all = signals::untracked(revisions)
+      let now = signals::untracked(chosen)
+      let mut at = -1
+      for i, r in all {
+        if r.key == now {
+          at = i
+        }
+      }
+      let next = if k.code == ui::key_code_up { at - 1 } else { at + 1 }
+      if next >= 0 && next < all.length() {
+        on_choose(all[next].key)
+        true
+      } else {
+        false
+      }
+    })
+    list.each(fn() {
+      let all = revisions()
+      let out : Array[(Int, Int, DiffRevision)] = []
+      for i, r in all {
+        out.push((i, all.length(), r))
+      }
+      out
+    }, fn(p : (Int, Int, DiffRevision)) -> String { p.2.key }, fn(slot : view::View, p : signals::Signal[(Int, Int, DiffRevision)]) -> Unit {
+      inline_diff_revision(slot, p, chosen, on_choose)
+    }, at_once=true)
+  })
+}
+
+///| One revision's row in `slot` (see the file's head).
+fn inline_diff_revision(
+  slot : view::View,
+  p : signals::Signal[(Int, Int, DiffRevision)],
+  chosen : () -> String,
+  on_choose : (String) -> Unit,
+) -> Unit {
+  let rev = fn() { p.get().2 }
+  let is_chosen = fn() { chosen() == rev().key }
+  let _ = pressable(
+    slot,
+    label=fn() { rev().title },
+    on_press=fn() { on_choose(signals::untracked(rev).key) },
+    feel=PressFeel::None,
+    haptic=Haptic::Select,
+    role=view::Role::Option,
+    selected=is_chosen,
+  )
+  let _ = selection_fill(slot, selected=is_chosen)
+  let _ = slot
+  .row(view::Live::Is(true))
+  .fills_across(view::Live::Is(true))
+  .gap(view::Live::By(fn() { desktop_tokens::theme(slot).gap(desktop_tokens::timeline_gap) }))
+  .padding(view::Live::By(fn() {
+    let x = desktop_tokens::theme(slot).gap(desktop_tokens::timeline_row_pad)
+    (x, 0.0, x, 0.0)
+  }))
+  // (the lane: the rail coming down to the dot from the row above, the dot, the rail going on to the row below)
+  let _ = slot.box(fn(lane : view::View) -> Unit {
+    let _ = lane.width(view::Live::Is(Some(desktop_tokens::timeline_lane_w))).shrink(view::Live::Is(0.0)).center()
+    let rail = fn(shown : () -> Bool) {
+      let _ = lane.box(fn(r : view::View) -> Unit {
+        let _ = timeline_rail(r)
+        let _ = r.alpha(view::Live::By(fn() { if shown() { 1.0 } else { 0.0 } }))
+      })
+    }
+    rail(fn() { p.get().0 > 0 })
+    let _ = lane.box(fn(dot : view::View) -> Unit {
+      let _ = timeline_dot(dot, ink=fn() {
+        let th = desktop_tokens::theme(dot)
+        if is_chosen() { th.accent } else { th.ink3 }
+      })
+      let _ = dot.margin(view::Live::Is((0.0, desktop_tokens::sp_4, 0.0, desktop_tokens::sp_4)))
+    })
+    rail(fn() { p.get().0 + 1 < p.get().1 })
+  })
+  let _ = slot.box(fn(words : view::View) -> Unit {
+    let _ = gives_way(words)
+    let _ = words.padding(view::Live::By(fn() {
+      let y = desktop_tokens::theme(words).gap(desktop_tokens::timeline_row_pad)
+      (0.0, y, 0.0, y)
+    }))
+    let _ = Label(words, text=fn() { rev().title }, style=desktop_tokens::timeline_title_style, weight=desktop_tokens::w_medium, lines=Lines::One)
+    let _ = words.box(fn(meta : view::View) -> Unit {
+      let _ = meta.row(view::Live::Is(true)).gap(view::Live::By(fn() { desktop_tokens::theme(meta).gap(desktop_tokens::diff_count_gap) }))
+      let _ = Label(meta, text=fn() { rev().author }, style=desktop_tokens::timeline_meta_style, ink=Ink::Secondary, lines=Lines::One)
+      let _ = Label(meta, text=fn() { rev().when }, style=desktop_tokens::timeline_meta_style, ink=Ink::Tertiary, lines=Lines::One)
+    })
+  })
+  let _ = slot.box(fn(counts : view::View) -> Unit {
+    let _ = counts.row(view::Live::Is(true)).shrink(view::Live::Is(0.0)).lines_up(view::Live::Is(Some(view::Along::Middle))).gap(view::Live::By(fn() {
+      desktop_tokens::theme(counts).gap(desktop_tokens::sp_4)
+    }))
+    // (a count of none in the tertiary ink: only what changed takes a colour)
+    let _ = Label(counts, text=fn() { "+\{rev().added}" }, style=desktop_tokens::timeline_meta_style, ink_by=fn() {
+      ink_on(counts, if rev().added > 0 { Ink::Positive } else { Ink::Tertiary })
+    }, tabular=true)
+    let _ = Label(counts, text=fn() { "\u{2212}\{rev().removed}" }, style=desktop_tokens::timeline_meta_style, ink_by=fn() {
+      ink_on(counts, if rev().removed > 0 { Ink::Danger } else { Ink::Tertiary })
+    }, tabular=true)
+  })
+}
