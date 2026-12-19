@@ -1,0 +1,245 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+test "amount_field: an edit keeps digits and one point, refuses what is typed past the rules, always takes a delete" {
+  let r = AmountRules::new(whole=4, places=2)
+  debug_assert(amount_edit("", "5", r) == ("5", false), "a digit")
+  debug_assert(amount_edit("", ".", r) == ("0.", false), "a point first is 0.")
+  debug_assert(amount_edit("0", "05", r) == ("5", false), "a lone 0 gives way")
+  debug_assert(amount_edit("12", "12,", r) == ("12.", false), "a comma typed is the point shown")
+  debug_assert(amount_edit("12", "12,", r, separator=",") == ("12,", false), "shown as the place's separator")
+  debug_assert(amount_edit("12.34", "12.345", r) == ("12.34", true), "a place past the rules refused")
+  debug_assert(amount_edit("1234", "12345", r) == ("1234", true), "a digit past the whole refused")
+  debug_assert(amount_edit("12.3", "12.3.", r) == ("12.3", true), "a second point refused")
+  debug_assert(amount_edit("12", "12a", r) == ("12", true), "a letter refused")
+  debug_assert(amount_edit("", "$ 1,5", AmountRules::new(places=0)) == ("", true), "a point where it takes none refused")
+  debug_assert(amount_edit("", "12 USD", r) == ("12", false), "a paste keeps its figures")
+  debug_assert(amount_edit("12.50", "12.50", r) == ("12.50", false), "kept as typed")
+  debug_assert(amount_edit("1.234", "1234", AmountRules::new(whole=3)) == ("1234", false), "a cut is always taken")
+  debug_assert(amount_is_cut("1234", "14") && !amount_is_cut("12", "13"), "cuts")
+}
+
+test "amount_field: amounts are written the shortest way, half up to their places, and converted by a rate" {
+  debug_assert(amount_write(25.4, places=2) == "25.4", amount_write(25.4, places=2))
+  debug_assert(amount_write(10.0, places=2) == "10", amount_write(10.0, places=2))
+  debug_assert(amount_write(1234.5678, places=2) == "1234.57", amount_write(1234.5678, places=2))
+  debug_assert(amount_write(0.05, places=2) == "0.05", amount_write(0.05, places=2))
+  debug_assert(amount_write(2.5, places=0) == "3", amount_write(2.5, places=0))
+  debug_assert(amount_value("12.5") == 12.5 && amount_value("") == 0.0 && amount_value(".") == 0.0, "values")
+  debug_assert(amount_convert("100", rate=0.92, places=2) == "92", amount_convert("100", rate=0.92, places=2))
+  debug_assert(amount_convert("", rate=0.92, places=2) == "", "nothing stays nothing")
+  debug_assert(amount_raw("12,5") == "12.5" && amount_shown("12.5", separator=",") == "12,5", "separators")
+}
+
+///| An amount field in a window: its field, the amounts told.
+fn amount_field_test_tree(
+  field : ui::Field,
+  told : signals::Ref[Array[String]],
+  preset~ : signals::Signal[desktop_tokens::SuitePreset] = test_support_preset(),
+) -> ui::Tester {
+  test_support_tester(preset, fn(p) {
+    let _ = AmountField(p, field~, currency=fn() { "USD" }, title=fn() { "Amount" }, rules=AmountRules::new(whole=6, places=2), note=fn() {
+      "Fees included"
+    }, on_change=fn(raw) { told.v.push(raw) })
+  })
+}
+
+///| The well of the field: what is drawn `amount_field_h` tall with the field's corners.
+fn amount_field_test_wells(t : ui::Tester) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if test_support_near(d.h, desktop_tokens::amount_field_h) && d.radius == desktop_tokens::r_m {
+      out.push(d)
+    }
+  }
+  out
+}
+
+///| Click into the field `well`.
+fn amount_field_test_focus(t : ui::Tester, well : view::Drawn) -> Unit {
+  t.tap(well.x + well.w - desktop_tokens::sp_24, well.y + well.h / 2.0)
+  let _ = t.frames(10, ms=16.0)
+}
+
+test "amount_field: a control's well with its currency, title and note, in both looks" {
+  for dark in [false, true] {
+    let field = ui::Field::new()
+    let t = amount_field_test_tree(field, signals::ref_new([]), preset=test_support_preset(dark~))
+    let th = desktop_tokens::Theme::of(dark)
+    let wells = amount_field_test_wells(t)
+    debug_assert(wells.length() == 1, "one well: \{wells.length()}")
+    debug_assert(wells[0].edge.1 == th.hair, "a hairline at rest")
+    let cur = test_support_words(t, "USD")
+    debug_assert(cur.ink == th.ink2 && cur.words_look.size == desktop_tokens::amount_currency_style.size(), "the currency a quiet tag")
+    debug_assert(test_support_words(t, "Amount").words_look.size == desktop_tokens::TextStyle::Footnote.size(), "its title")
+    debug_assert(test_support_words(t, "Fees included").ink == th.ink2, "its note")
+    debug_assert(test_support_idle(t) == 0, "at rest")
+  }
+}
+
+test "amount_field: typed into, it keeps an amount and tells it; the focus ring comes on the compositor" {
+  let field = ui::Field::new()
+  let told : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = amount_field_test_tree(field, told)
+  let well = amount_field_test_wells(t)[0]
+  debug_assert((well.ring.2 & 0xFFL) == 0L, "no ring at rest")
+  amount_field_test_focus(t, well)
+  debug_assert(field.focused(), "the keyboard's focus is in it")
+  let _ = t.frames(40, ms=16.0)
+  let focused = amount_field_test_wells(t)[0]
+  debug_assert((focused.ring.2 & 0xFFL) > 0L && focused.ring.0 == desktop_tokens::focus_w, "the focus ring")
+  t.type_text("1205.5")
+  let _ = t.frames(10, ms=16.0)
+  debug_assert(field.text() == "1205.5", field.text())
+  debug_assert(told.v.length() > 0 && told.v[told.v.length() - 1] == "1205.5", "told the amount")
+  // (let go: the ring goes on the compositor, then rest)
+  test_support_composited(t, fn() { field.let_go() }, label="ring out")
+  debug_assert((amount_field_test_wells(t)[0].ring.2 & 0xFFL) == 0L, "no ring once let go")
+}
+
+test "amount_field: a key past its places is refused: the words stay, it shakes across on the compositor and lands, the hairline danger" {
+  let field = ui::Field::new()
+  let t = amount_field_test_tree(field, signals::ref_new([]))
+  let well = amount_field_test_wells(t)[0]
+  amount_field_test_focus(t, well)
+  t.type_text("9.99")
+  let _ = t.frames(40, ms=16.0)
+  let rest = amount_field_test_wells(t)[0].x
+  let haptics = t.haptics().length()
+  let xs : Array[Double] = []
+  motion_budget_after(t, fn() { t.type_text("9") }, label="refused", exempt=2, settle=fn() { field.let_go() })
+  debug_assert(field.text() == "9.99", "the words stay: \{field.text()}")
+  debug_assert(t.haptics().length() > haptics, "the refusal haptic")
+  let after = amount_field_test_wells(t)[0]
+  debug_assert(test_support_near(after.x, rest, tol=0.5), "landed where it was")
+  debug_assert(after.edge.1 == desktop_tokens::Theme::light().danger, "its hairline in the danger ink")
+  // (the shake swings across: seen off its place on the way)
+  amount_field_test_focus(t, amount_field_test_wells(t)[0])
+  t.type_text("9")
+  for _i = 0; _i < 20; _i = _i + 1 {
+    let _ = t.frame(ms=1000.0 / 240.0)
+    xs.push(amount_field_test_wells(t)[0].x - rest)
+  }
+  let mut most = 0.0
+  for x in xs {
+    most = if x.abs() > most { x.abs() } else { most }
+  }
+  debug_assert(most > 1.0 && most < desktop_tokens::sp_12, "a small shake: \{most}")
+}
+
+///| An amount pair in a window: USD over EUR at `0.5`; whether EUR is shown first told.
+fn amount_field_test_pair(top : ui::Field, bottom : ui::Field, told : signals::Ref[(String, String)], flipped~ : signals::Ref[Bool] = signals::ref_new(false)) -> ui::Tester {
+  test_support_tester(test_support_preset(), fn(p) {
+    let _ = AmountPair(p, top~, bottom~, from=fn() { "USD" }, to=fn() { "EUR" }, rate=fn() { 0.5 }, on_swap=fn(f) { flipped.v = f }, on_change=fn(a, b) {
+      told.v = (a, b)
+    })
+  })
+}
+
+test "amount_field: a pair converts both ways as either is typed in" {
+  let top = ui::Field::new()
+  let bottom = ui::Field::new()
+  let told = signals::ref_new(("", ""))
+  let t = amount_field_test_pair(top, bottom, told)
+  let wells = amount_field_test_wells(t)
+  debug_assert(wells.length() == 2, "two wells")
+  amount_field_test_focus(t, wells[0])
+  t.type_text("10")
+  let _ = t.frames(10, ms=16.0)
+  debug_assert(bottom.text() == "5", "the other written: \{bottom.text()}")
+  debug_assert(told.v == ("10", "5"), "both told")
+  amount_field_test_focus(t, amount_field_test_wells(t)[1])
+  t.type_text("1")
+  let _ = t.frames(10, ms=16.0)
+  debug_assert(bottom.text() == "51" && top.text() == "102", "back the other way: \{top.text()}")
+}
+
+test "amount_field: the swap trades the wells' places, each keeping its amount, crossing over on the compositor at 120 and 240Hz" {
+  for period in motion_budget_periods {
+    let top = ui::Field::new()
+    let bottom = ui::Field::new()
+    let flipped = signals::ref_new(false)
+    let t = amount_field_test_pair(top, bottom, signals::ref_new(("", "")), flipped~)
+    t.set_frame_period(period)
+    top.set("10")
+    bottom.set("5")
+    let _ = t.frames(10, ms=16.0)
+    let usd = test_support_words(t, "USD").y
+    let eur = test_support_words(t, "EUR").y
+    motion_budget_after(t, fn() { t.click(view::Role::Button, label="Swap currencies") }, label="swap \{period}")
+    debug_assert(flipped.v, "told EUR is first")
+    debug_assert(top.text() == "10" && bottom.text() == "5", "amounts kept")
+    debug_assert(test_support_near(test_support_words(t, "EUR").y, usd, tol=0.5) && test_support_near(test_support_words(t, "USD").y, eur, tol=0.5), "places traded")
+    motion_budget_after(t, fn() { t.click(view::Role::Button, label="Swap currencies") }, label="swap back \{period}")
+    debug_assert(!flipped.v && test_support_near(test_support_words(t, "USD").y, usd, tol=0.5), "back")
+  }
+}
+
+test "amount_field: swapped, each well is drawn from where it stood and crosses over, never a jump; swapped again on the way it turns from there" {
+  let top = ui::Field::new()
+  let bottom = ui::Field::new()
+  let flipped = signals::ref_new(false)
+  let t = amount_field_test_pair(top, bottom, signals::ref_new(("", "")), flipped~)
+  let usd = test_support_words(t, "USD").y
+  let eur = test_support_words(t, "EUR").y
+  t.click(view::Role::Button, label="Swap currencies")
+  let _ = t.frame(ms=1000.0 / 240.0)
+  debug_assert((test_support_words(t, "USD").y - usd).abs() < 6.0, "USD drawn near where it stood: \{test_support_words(t, "USD").y} vs \{usd}")
+  let _ = t.frames(4, ms=16.0)
+  let mid = test_support_words(t, "USD").y
+  debug_assert(mid > usd + 1.0 && mid < eur - 1.0, "on its way down")
+  let b = t.all(view::Role::Button, label="Swap currencies")[0].rect
+  t.touch(0, b.0 + b.2 / 2.0, b.1 + b.3 / 2.0)
+  let _ = t.frame(ms=1000.0 / 240.0)
+  let held = test_support_words(t, "USD").y
+  t.touch(2, b.0 + b.2 / 2.0, b.1 + b.3 / 2.0)
+  let _ = t.frame(ms=1000.0 / 240.0)
+  debug_assert(!flipped.v, "swapped back: top focused \{top.focused()} bottom \{bottom.focused()} rect \{b.1} \{b.3} usd \{held} ")
+  debug_assert((test_support_words(t, "USD").y - held).abs() < 6.0, "turned back from where it was drawn: \{test_support_words(t, "USD").y} vs \{held}")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(test_support_near(test_support_words(t, "USD").y, usd, tol=0.5), "back on top: \{test_support_words(t, "USD").y} vs \{usd} eur \{eur}")
+}
+
+test "amount_field: a pair's note stays under both as they trade places, never moved" {
+  let top = ui::Field::new()
+  let bottom = ui::Field::new()
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = AmountPair(p, top~, bottom~, from=fn() { "USD" }, to=fn() { "EUR" }, rate=fn() { 0.5 }, note=fn() { "Rate as of today" })
+  })
+  let note = test_support_words(t, "Rate as of today").y
+  let eur = test_support_words(t, "EUR").y
+  debug_assert(note > eur, "under both: \{note} vs \{eur}")
+  let usd = test_support_words(t, "USD").y
+  t.click(view::Role::Button, label="Swap currencies")
+  let _ = t.frame(ms=1000.0 / 240.0)
+  debug_assert((test_support_words(t, "USD").y - usd).abs() < 6.0, "USD drawn near where it stood")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(test_support_near(test_support_words(t, "Rate as of today").y, note, tol=0.5), "the note never moved")
+  debug_assert(test_support_near(test_support_words(t, "USD").y, eur, tol=0.5) && test_support_near(test_support_words(t, "EUR").y, usd, tol=0.5), "places traded")
+}
+
+test "amount_field: the host's larger words grow a field's words once, not twice" {
+  let t = amount_field_test_pair(ui::Field::new(), ui::Field::new(), signals::ref_new(("", "")))
+  // (a field's words as drawn, the system's size of words applied: its placeholder's, "0")
+  let size = fn() -> Double {
+    let mut out = 0.0
+    for e in t.drawn_words_found() {
+      if e.3 == "0" {
+        out = e.4
+      }
+    }
+    out
+  }
+  let _ = t.frames(10, ms=16.0)
+  let at_one = size()
+  debug_assert(at_one > 0.0, "its words drawn")
+  t.set_font_scale(1.3)
+  let _ = t.frames(10, ms=16.0)
+  let at_more = size()
+  // (the host grows it, at most by its scale (larger words grown less): never by the scale and then again)
+  debug_assert(at_more > at_one + 0.5 && at_more <= at_one * 1.3 + 0.01, "grown once: \{at_one} → \{at_more}")
+  t.set_font_scale(1.0)
+  let _ = t.frames(10, ms=16.0)
+}
