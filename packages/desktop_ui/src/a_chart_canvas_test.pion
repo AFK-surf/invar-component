@@ -1,0 +1,380 @@
+import "headless_core"
+import "signals"
+import "ui"
+import "view"
+
+///| Helper: count how many frames an on-demand 240Hz host draws over `ms` (`t.frame_as_host()`).
+fn cc_test_host_frames(t : ui::Tester, ms : Double) -> Int {
+  let mut drew = 0
+  let end = t.time() + ms
+  while t.time() < end {
+    if t.frame_as_host() {
+      drew = drew + 1
+    }
+  }
+  drew
+}
+
+test "a_chart_canvas: all 9 chart kinds build valid batches, handle empty palette & NaN/Inf edge cases" {
+  let pal = chart_palette_default()
+  let pal_dark = chart_palette_default(dark=true)
+  // Empty `series=[]` custom ChartPalette must fall back safely on Pie and RadialBar
+  let empty_pal = ChartPalette::{ ..pal, series: [] }
+  let b_pie_empty = chart_build_batch(chart_spec(ChartKind::Pie, series=[chart_series("s", [40.0, 60.0])]), 200.0, 200.0, 2.0, 0, 1.0, empty_pal)
+  debug_assert(b_pie_empty.shapes.length() == 2, "Pie with empty palette.series falls back safely")
+  let b_rb_empty = chart_build_batch(chart_spec(ChartKind::RadialBar, series=[chart_series("s", [50.0, 80.0])]), 200.0, 200.0, 2.0, 0, 1.0, empty_pal)
+  debug_assert(b_rb_empty.shapes.length() == 4, "RadialBar with empty palette.series falls back safely")
+
+  // `.Expand` stacked Area hover overlay matches normalized [0.4, 1.0], not raw [2.0, 5.0]
+  let s_exp = chart_spec(
+    ChartKind::Area,
+    series=[
+      chart_series("s1", [2.0, 2.0], stack_id="g"),
+      chart_series("s2", [3.0, 3.0], stack_id="g"),
+    ],
+    stack_offset=headless_core::StackOffset::Expand,
+    padding=chart_padding(left=0.0, top=0.0, right=0.0, bottom=0.0),
+    show_grid=false,
+  )
+  let base_exp = chart_build_batch(s_exp, 200.0, 100.0, 2.0, -1, 0.0, pal, suppress_active=true)
+  debug_assert(base_exp.stack_hi.length() == 2, "base batch retains stacked hi arrays")
+  debug_assert((base_exp.stack_hi[0][0] - 0.4).abs() < 1.0e-6 && (base_exp.stack_hi[1][0] - 1.0).abs() < 1.0e-6, "Expand stack_hi is [0.4, 1.0]")
+  let (_, ov_shapes, ov_hover) = chart_line_hover_overlay(s_exp, 200.0, 100.0, 2.0, base_exp.domain_lo, base_exp.domain_hi, base_exp.stack_hi, 0, 1.0, pal)
+  debug_assert(ov_shapes.length() == 4, "overlay draws 2 halo+dot pairs")
+  debug_assert((ov_hover.value - 0.4).abs() < 1.0e-6, "Expand hover value is 0.4 (got \{ov_hover.value})")
+  debug_assert((ov_hover.y - 60.0).abs() < 1.0, "Expand hover y matches normalized 0.4 on 100pt height (got \{ov_hover.y})")
+
+  // Controlled `active_index` on base layer with `suppress_active=true` draws 0 active dots in base
+  let s_ctrl = ChartSpec::{ ..s_exp, active_index: Some(1) }
+  let base_ctrl = chart_build_batch(s_ctrl, 200.0, 100.0, 2.0, -1, 0.0, pal, suppress_active=true)
+  debug_assert(base_ctrl.shapes.length() == 2, "suppress_active=true draws only the 2 area fills, zero duplicate active dots (got \{base_ctrl.shapes.length()})")
+
+  // NaN in first series skips cleanly to finite value in second series (never returns NaN)
+  let nan = 0.0 / 0.0
+  let s_nan = chart_spec(ChartKind::Line, series=[chart_series("a", [nan, nan]), chart_series("b", [25.0, 75.0])])
+  let hit_nan = chart_hit_test(s_nan, 200.0, 100.0, 190.0, 50.0, domain_lo=0.0, domain_hi=100.0)
+  debug_assert(hit_nan.value == hit_nan.value && hit_nan.series_index == 1 && (hit_nan.value - 75.0).abs() < 1.0e-6, "NaN first series skips cleanly to series 1 value 75")
+
+  // Standard 9-kind coverage
+  let s_bar = chart_spec(
+    ChartKind::Bar,
+    series=[chart_series("a", [10.0, 24.0, -8.0, 42.0], stack_id="s1"), chart_series("b", [14.0, 12.0, 18.0, 9.0], stack_id="s1")],
+    stack_offset=headless_core::StackOffset::Sign,
+  )
+  debug_assert(chart_build_batch(s_bar, 480.0, 240.0, 2.0, 1, 1.0, pal).rects.length() >= 8, "bar chart draws grid + bars + hover band")
+  debug_assert(chart_build_batch(ChartSpec::{ ..s_bar, horizontal: true }, 480.0, 240.0, 2.0, 2, 1.0, pal_dark).rects.length() >= 8, "horizontal bar chart draws bars")
+
+  let s_wf = chart_spec(ChartKind::Waterfall, series=[chart_series("d", [100.0, 35.0, -22.0, 0.0], is_total=[false, false, false, true])])
+  debug_assert(chart_build_batch(s_wf, 480.0, 240.0, 2.0, 1, 1.0, pal).rects.length() >= 7, "waterfall draws bars + connectors")
+
+  let s_lat = chart_spec(ChartKind::LatencyRange, series=[chart_series("p95", [120.0, 180.0], lows=[18.0, 25.0], mids=[52.0, 76.0])])
+  debug_assert(chart_build_batch(s_lat, 480.0, 240.0, 2.0, 0, 1.0, pal).rects.length() >= 4, "latency range draws intervals + median ticks")
+
+  let s_rad = chart_spec(ChartKind::Radar, series=[chart_series("m", [80.0, 92.0, 65.0, 74.0, 88.0], curve=headless_core::Curve::CatmullRomClosed(0.5))])
+  debug_assert(chart_build_batch(s_rad, 260.0, 260.0, 2.0, 2, 1.0, pal).lines.length() == 5, "radar draws 5 spokes")
+
+  let s_g = chart_spec(ChartKind::Gauge, gauge_value=72.0, gauge_max=100.0, gauge_thresholds=[(0.5, pal.positive), (0.8, pal.negative)])
+  debug_assert(chart_build_batch(s_g, 240.0, 180.0, 2.0, 0, 1.0, pal).lines.length() == 2, "gauge draws 2 threshold ticks")
+}
+
+test "a_chart_canvas: adaptive curve_tol scales precision with pixel_scale (no fixed step count)" {
+  let pal = chart_palette_default()
+  let s_pie = chart_spec(ChartKind::Pie, series=[chart_series("a", [60.0, 40.0])], inner_ratio=0.5)
+  let b_1x = chart_build_batch(s_pie, 300.0, 300.0, 1.0, -1, 0.0, pal)
+  let b_4x = chart_build_batch(s_pie, 300.0, 300.0, 4.0, -1, 0.0, pal)
+  debug_assert(b_4x.shapes[0].outlines[0].0.length() > b_1x.shapes[0].outlines[0].0.length(), "4x pixel_scale refines arc outline more than 1x")
+}
+
+test "a_chart_canvas: 50,000-point series decimates to bounded O(cols) while preserving peak and valley" {
+  let pts : Array[(Double, Double)] = []
+  for i in 0..<50000 {
+    let x = i.to_double() * 0.01
+    let y = if i == 12345 { -999.0 } else if i == 34567 { 999.0 } else { ((i % 200).to_double() - 100.0) * 0.1 }
+    pts.push((x, y))
+  }
+  let dec = chart_downsample(pts, 400)
+  debug_assert(dec.length() <= 804, "downsampled points bounded by ~2*cols (got \{dec.length()})")
+  let mut saw_min = false
+  let mut saw_max = false
+  for p in dec {
+    if p.1 <= -998.0 { saw_min = true }
+    if p.1 >= 998.0 { saw_max = true }
+  }
+  debug_assert(saw_min && saw_max, "min-max decimation preserves exact spike peaks and valleys")
+}
+
+test "a_chart_canvas: frame-exact 240Hz hover, controlled active_index, interruptible morph laid == 0 and idle_2s == 0" {
+  let sp_sig = signals::signal(chart_spec(ChartKind::Area, series=[chart_series("rps", [20.0, 45.0, 32.0, 80.0, 60.0, 95.0])]))
+  let hovered_sig = signals::signal(-1)
+  let selected_sig = signals::signal(-1)
+  let pal_reads = signals::ref_new(0)
+  let pal = chart_palette_default()
+
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      let _ = p.fixed(500.0, 260.0)
+      let _ = ChartCanvas(
+        p,
+        spec=fn() { sp_sig.get() },
+        palette=fn() {
+          pal_reads.v = pal_reads.v + 1
+          pal
+        },
+        on_hover=fn(h) { hovered_sig.set(h.index) },
+        on_select=fn(h) { selected_sig.set(h.index) },
+      )
+    })
+  }, w=500.0, h=260.0)
+
+  t.set_frame_period(1000.0 / 240.0)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  debug_assert(cc_test_host_frames(t, 2000.0) == 0, "idle_2s at rest before interaction must be 0")
+
+  // Frame-exact laid == 0 across EVERY hover move & press via Tester::each_frame
+  let laid_seen = signals::ref_new(0)
+  let frames_seen = signals::ref_new(0)
+  t.each_frame(Some(fn() {
+    laid_seen.v = laid_seen.v + t.frame_perf().laid
+    frames_seen.v = frames_seen.v + 1
+  }))
+
+  for step in 0..<20 {
+    t.move_to(24.0 + step.to_double() * 22.0, 120.0)
+  }
+  t.tap(240.0, 120.0)
+  t.each_frame(None)
+  debug_assert(frames_seen.v >= 20, "each_frame sampled every hover/press frame (got \{frames_seen.v})")
+  debug_assert(laid_seen.v == 0, "EVERY hover/press frame must have laid == 0 (got \{laid_seen.v})")
+  debug_assert(hovered_sig.untracked() >= 0 && selected_sig.untracked() >= 0, "hover & select callbacks fired")
+
+  // Settle hover lift spring first, then verify controlled active_index change does NOT trigger data morph OR base rebuild!
+  let _ = cc_test_host_frames(t, 350.0)
+  let reads_before = pal_reads.v
+  let before_ctrl = sp_sig.untracked()
+  sp_sig.set(ChartSpec::{ ..before_ctrl, active_index: Some(2) })
+  let mut ctrl_frames = 0
+  let end_ctrl = t.time() + 120.0
+  while t.time() < end_ctrl {
+    if t.frame_as_host() {
+      ctrl_frames = ctrl_frames + 1
+      laid_seen.v = laid_seen.v + t.frame_perf().laid
+    }
+  }
+  let reads_after_one = pal_reads.v
+  sp_sig.set(ChartSpec::{ ..before_ctrl, active_index: Some(4) })
+  let _ = cc_test_host_frames(t, 50.0)
+  debug_assert(ctrl_frames <= 2, "controlled active_index change must not run full data morph (got \{ctrl_frames})")
+  // Each active_index update reads palette strictly ONCE (overlay only; base rebuild would add a second read).
+  debug_assert(
+    reads_after_one - reads_before == 1 && pal_reads.v - reads_after_one == 1,
+    "controlled active_index updates only overlay with 0 base rebuilds (d1=\{reads_after_one - reads_before}, d2=\{pal_reads.v - reads_after_one})",
+  )
+  debug_assert(laid_seen.v == 0, "controlled active_index laid == 0")
+
+  // Real data switch -> interruptible spring morph at 240Hz -> laid == 0
+  sp_sig.set(chart_spec(ChartKind::Area, series=[chart_series("rps", [90.0, 30.0, 75.0, 40.0, 110.0, 50.0])]))
+  let mut drawn_morph = 0
+  let mut interrupted = false
+  let end_m = t.time() + 500.0
+  while t.time() < end_m {
+    if !interrupted && drawn_morph == 8 {
+      interrupted = true
+      sp_sig.set(chart_spec(ChartKind::Area, series=[chart_series("rps", [50.0, 65.0, 42.0, 88.0, 72.0, 120.0])]))
+    }
+    if t.frame_as_host() {
+      drawn_morph = drawn_morph + 1
+      laid_seen.v = laid_seen.v + t.frame_perf().laid
+    }
+  }
+  debug_assert(laid_seen.v == 0, "240Hz interruptible morph must have laid == 0 (got \{laid_seen.v})")
+  debug_assert(drawn_morph >= 10, "spring morph drives host frames at 240Hz (got \{drawn_morph})")
+  debug_assert(cc_test_host_frames(t, 2000.0) == 0, "idle_2s after settling must be 0")
+}
+
+test "a_chart_canvas: Area morph preserves exact gradient polygon shape and stacked band alignment" {
+  let pal = chart_palette_default()
+  // 2-point diagonal line [0, 100] -> mid-morph [0, 80] must emit a true slanted polygon with gradient, NOT a flat rect!
+  let s_from = chart_spec(
+    ChartKind::Area,
+    series=[chart_series("tri", [0.0, 100.0], curve=.Linear)],
+    domain_min=0.0,
+    domain_max=100.0,
+    padding=chart_padding(left=0.0, top=0.0, right=0.0, bottom=0.0),
+    show_grid=false,
+  )
+  let s_to = ChartSpec::{ ..s_from, series: [chart_series("tri", [0.0, 60.0], curve=.Linear)] }
+  let mid = chart_lerp_spec(s_from, s_to, 0.5)
+  let b = chart_build_batch(mid, 200.0, 100.0, 2.0, -1, 0.0, pal, suppress_active=true)
+  debug_assert(b.rects.length() == 0, "Area fill emits zero rectangle approximation strips (got \{b.rects.length()})")
+  debug_assert(b.shapes.length() == 1, "Area fill emits 1 exact gradient Shape")
+  debug_assert(b.shapes[0].fill_gradient is Some(_), "Area fill keeps true linear gradient during morph")
+  let poly = b.shapes[0].outlines[0].0
+  // Polygon: (0, 100), (200, 20), (200, 100), (0, 100) -> vertex 0 at y=100, vertex 1 at y=20 (slanted!)
+  debug_assert(poly.length() == 8, "2-point Area emits 4-vertex polygon (got \{poly.length() / 2} vertices)")
+  debug_assert((poly[1] - 100.0).abs() < 1.0e-6 && (poly[3] - 20.0).abs() < 1.0e-6, "slanted Area vertices match y0=100, y1=20")
+
+  // Stacked long Area (1,000 pts): upper & lower band boundaries share identical x count and positions
+  let v1 : Array[Double] = []
+  let v2 : Array[Double] = []
+  for i in 0..<1000 {
+    v1.push(10.0 + (i % 30).to_double())
+    v2.push(20.0 + ((i * 7) % 25).to_double())
+  }
+  let s_stk = chart_spec(
+    ChartKind::Area,
+    series=[chart_series("a", v1, stack_id="g", curve=.Linear), chart_series("b", v2, stack_id="g", curve=.Linear)],
+    padding=chart_padding(left=0.0, top=0.0, right=0.0, bottom=0.0),
+    show_grid=false,
+  )
+  let prep = cc_prepare_morph_spec(s_stk, 64)
+  let b_stk = chart_build_batch(
+    prep.spec,
+    400.0,
+    200.0,
+    2.0,
+    -1,
+    0.0,
+    pal,
+    suppress_active=true,
+    sample_indices=prep.indices,
+    orig_count=prep.orig_count,
+  )
+  debug_assert(b_stk.shapes.length() == 2, "stacked Area emits 2 gradient band shapes")
+  debug_assert(prep.spec.series[0].values.length() == prep.spec.series[1].values.length(), "stacked series share exact sample length")
+
+  // Decimated long series hit-test & controlled active_index resolve ORIGINAL index space [0..999]
+  let hit_mid = chart_hit_test(
+    prep.spec,
+    400.0,
+    200.0,
+    200.0,
+    100.0,
+    domain_lo=b_stk.domain_lo,
+    domain_hi=b_stk.domain_hi,
+    stack_hi=b_stk.stack_hi,
+    sample_indices=prep.indices,
+    orig_count=prep.orig_count,
+  )
+  debug_assert(hit_mid.index >= 498 && hit_mid.index <= 501, "decimated midpoint hit returns original index ~500 (got \{hit_mid.index})")
+  let s_act = ChartSpec::{ ..prep.spec, active_index: Some(750) }
+  let (ov_rects, ov_shapes, ov_h) = chart_line_hover_overlay(
+    s_act,
+    400.0,
+    200.0,
+    2.0,
+    b_stk.domain_lo,
+    b_stk.domain_hi,
+    b_stk.stack_hi,
+    -1,
+    1.0,
+    pal,
+    sample_indices=prep.indices,
+    orig_count=prep.orig_count,
+  )
+  debug_assert(ov_rects.length() == 1 && ov_shapes.length() == 4, "active_index overlay draws crosshair + 2 dot pairs")
+  debug_assert(ov_h.index == 750 && (ov_h.x - 300.3).abs() < 1.0, "controlled active_index=750 maps to original 75% x (got idx=\{ov_h.index}, x=\{ov_h.x})")
+}
+
+test "a_chart_canvas: multi-series extrema union preserves opposing spikes, exact orig_idx hit value, and morph start/end union" {
+  // 1. Opposing spikes where A + B == 100.0 identically everywhere: per-series min/max union MUST keep index 333!
+  let va : Array[Double] = []
+  let vb : Array[Double] = []
+  for i in 0..<1000 {
+    if i == 333 {
+      va.push(95.0)
+      vb.push(5.0)
+    } else {
+      va.push(50.0)
+      vb.push(50.0)
+    }
+  }
+  let s_opp = chart_spec(
+    ChartKind::Line,
+    series=[chart_series("a", va), chart_series("b", vb)],
+    padding=chart_padding(left=0.0, top=0.0, right=0.0, bottom=0.0),
+    show_grid=false,
+  )
+  let opp_idx = cc_spec_sample_indices(s_opp, 64)
+  let mut has_333 = false
+  for idx in opp_idx {
+    if idx == 333 { has_333 = true }
+  }
+  debug_assert(has_333, "per-series extrema union must retain opposing spike at index 333 even when A + B is constant")
+
+  // 2. Decimated hit-test & hover overlay return exact original `values[orig_idx]`, not a nearby sampled extremum.
+  let v_hit : Array[Double] = []
+  for i in 0..<1000 {
+    if i == 496 {
+      v_hit.push(5.0)
+    } else if i == 503 {
+      v_hit.push(95.0)
+    } else if i == 500 {
+      v_hit.push(42.5)
+    } else {
+      v_hit.push(50.0)
+    }
+  }
+  let s_hit_full = chart_spec(
+    ChartKind::Line,
+    series=[chart_series("m", v_hit)],
+    domain_min=0.0,
+    domain_max=100.0,
+    padding=chart_padding(left=0.0, top=0.0, right=0.0, bottom=0.0),
+    show_grid=false,
+  )
+  let prep_hit = cc_prepare_morph_spec(s_hit_full, 64)
+  let pal = chart_palette_default()
+  let x500 = 400.0 * 500.0 / 999.0
+  let hit_exact = chart_hit_test(
+    prep_hit.spec,
+    400.0,
+    100.0,
+    x500,
+    50.0,
+    domain_lo=0.0,
+    domain_hi=100.0,
+    sample_indices=prep_hit.indices,
+    orig_count=prep_hit.orig_count,
+    orig_series=s_hit_full.series,
+  )
+  debug_assert(hit_exact.index == 500, "exact hit resolves original index 500 (got \{hit_exact.index})")
+  debug_assert((hit_exact.value - 42.5).abs() < 1.0e-9, "decimated hit returns exact values[500] == 42.5 (got \{hit_exact.value})")
+  debug_assert((hit_exact.y - 57.5).abs() < 1.0e-6, "decimated hit y matches exact values[500] == 42.5 on 100pt height (got \{hit_exact.y})")
+
+  let (_, _, ov_exact) = chart_line_hover_overlay(
+    ChartSpec::{ ..prep_hit.spec, active_index: Some(500) },
+    400.0,
+    100.0,
+    2.0,
+    0.0,
+    100.0,
+    [],
+    -1,
+    1.0,
+    pal,
+    sample_indices=prep_hit.indices,
+    orig_count=prep_hit.orig_count,
+    orig_series=s_hit_full.series,
+  )
+  debug_assert(ov_exact.index == 500 && (ov_exact.value - 42.5).abs() < 1.0e-9, "decimated overlay returns exact values[500] == 42.5 (got \{ov_exact.value})")
+
+  // 3. Morph start/end snapshots share the sorted UNION of both specs' extrema indices (spike at 211 in from, 777 in to).
+  let vf : Array[Double] = []
+  let vt : Array[Double] = []
+  for i in 0..<1000 {
+    vf.push(if i == 211 { 99.0 } else { 20.0 })
+    vt.push(if i == 777 { 99.0 } else { 20.0 })
+  }
+  let sp_from = chart_spec(ChartKind::Line, series=[chart_series("s", vf)])
+  let sp_to = chart_spec(ChartKind::Line, series=[chart_series("s", vt)])
+  let (pf, pt) = cc_prepare_morph_pair(sp_from, sp_to, 64)
+  debug_assert(pf.indices == pt.indices, "morph start and end share identical union index array")
+  let mut has_211 = false
+  let mut has_777 = false
+  for idx in pf.indices {
+    if idx == 211 { has_211 = true }
+    if idx == 777 { has_777 = true }
+  }
+  debug_assert(has_211 && has_777, "morph union retains BOTH start spike (211) and end spike (777)")
+}
