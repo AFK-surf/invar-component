@@ -1,0 +1,197 @@
+// node packages/mobile_playground/test_deploy.cjs <invar checkout> — four releases published by deploy.py into a
+// temporary root: hashed assets with their .gz / .gzb / .br twins, a boot index.html that parses, `current` swapped
+// atomically, and each release keeping only the two before it's own hashed assets (never what those kept).
+"use strict";
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { execFileSync } = require("child_process");
+const assert = require("assert");
+
+const invar = process.argv[2] || process.env.INVAR_ROOT;
+if (!invar) throw new Error("usage: node test_deploy.cjs <invar checkout>");
+const here = __dirname;
+// (the real path: on macOS the temp dir is a symlink, and the delta tool only runs as its own resolved path)
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pg-deploy-")));
+fs.mkdirSync(path.join(root, "tools", "scripts"), { recursive: true });
+fs.mkdirSync(path.join(root, "tools", "web"), { recursive: true });
+fs.copyFileSync(path.join(invar, "scripts", "wasm-delta.mjs"), path.join(root, "tools", "scripts", "wasm-delta.mjs"));
+fs.copyFileSync(path.join(invar, "web", "wasm-delta.mjs"), path.join(root, "tools", "web", "wasm-delta.mjs"));
+
+// A wasm module whose custom section holds `n` (so each release's wasm differs), and the four JS files.
+function wasmOf(n) {
+  const payload = Buffer.from("release-" + n + "-".repeat(4000) + n);
+  const name = Buffer.from("pg");
+  const body = Buffer.concat([Buffer.from([name.length]), name, payload]);
+  const size = [];
+  let v = body.length;
+  do { let b = v & 0x7f; v >>= 7; if (v) b |= 0x80; size.push(b); } while (v);
+  return Buffer.concat([Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 0]), Buffer.from(size), body]);
+}
+function release(n) {
+  const src = fs.mkdtempSync(path.join(os.tmpdir(), "pg-src-"));
+  fs.writeFileSync(path.join(src, "mobile_playground.wasm"), wasmOf(n));
+  fs.writeFileSync(path.join(src, "index.html"), "<!doctype html><title>x</title>");
+  for (const f of ["host.js", "host_webgpu.js", "pion_host_bridge.mjs", "pion_wasm_rt_web.min.mjs"]) {
+    fs.writeFileSync(path.join(src, f), `// ${f} of release ${n}\nexport const v = ${n};\n`.repeat(n === 1 ? 1 : 2));
+  }
+  const out = execFileSync("python3", [path.join(here, "deploy.py"), "--from-dir", src, "v" + n], { env: { ...process.env, PG_DEPLOY_ROOT: root }, encoding: "utf8" });
+  // (later releases are newer by mtime, as a real deploy is)
+  const t = new Date(Date.now() + n * 1000);
+  fs.utimesSync(path.join(root, "releases", "v" + n), t, t);
+  return out;
+}
+const own = n => {
+  const m = JSON.parse(fs.readFileSync(path.join(root, "releases", "v" + n, "manifest.json"), "utf8"));
+  return [m.wasm.u, m.host.u, m.bridge.u, m.rt.u].map(u => u.slice(2));
+};
+
+let failed = 0;
+const check = (name, fn) => { try { fn(); console.log("PASS", name); } catch (e) { failed++; console.log("FAIL", name, "\n ", e.stack || e); } };
+
+for (const n of [1, 2, 3, 4]) release(n);
+
+check("current points at the last release", () => {
+  assert.strictEqual(fs.readlinkSync(path.join(root, "current")), path.join("releases", "v4"));
+});
+check("hashed assets carry .gz, .gzb and .br", () => {
+  for (const f of own(4)) {
+    for (const suffix of ["", ".gz", ".gzb", ".br"]) assert.ok(fs.existsSync(path.join(root, "releases", "v4", f + suffix)), f + suffix);
+  }
+});
+check("the boot index.html has one inline script that parses", () => {
+  const html = fs.readFileSync(path.join(root, "releases", "v4", "index.html"), "utf8");
+  const scripts = [...html.matchAll(/<script(?:[^>]*)>([\s\S]*?)<\/script>/g)].map(m => m[1]).filter(s => s.trim());
+  assert.strictEqual(scripts.length, 1);
+  new (require("vm").Script)(scripts[0]);
+  assert.ok(!html.includes("inter.woff2"), "no font preload");
+});
+check("the two releases before keep their own assets, hard-linked", () => {
+  for (const n of [2, 3]) {
+    for (const f of own(n)) {
+      const a = fs.statSync(path.join(root, "releases", "v4", f));
+      const b = fs.statSync(path.join(root, "releases", "v" + n, f));
+      assert.strictEqual(a.ino, b.ino, f + " hard-linked from v" + n);
+    }
+  }
+});
+check("never recursive: release 1's own wasm is not carried into release 4", () => {
+  const w1 = own(1)[0];
+  assert.ok(!own(2).includes(w1) && !own(3).includes(w1));
+  assert.ok(fs.existsSync(path.join(root, "releases", "v3", w1)), "v3 still keeps v1's (two back)");
+  assert.ok(!fs.existsSync(path.join(root, "releases", "v4", w1)), "v4 does not (three back)");
+});
+check("the manifest lists deltas (an object, patches where smaller)", () => {
+  const m = JSON.parse(fs.readFileSync(path.join(root, "releases", "v4", "manifest.json"), "utf8"));
+  assert.strictEqual(typeof m.deltas, "object");
+  for (const d of Object.values(m.deltas)) assert.ok(fs.existsSync(path.join(root, "releases", "v4", d.gz.slice(2))));
+});
+
+// The instant shell's palette: affect_theme.pion's pal_of over mobile_tokens' theme.pion, byte for byte.
+const bootHtml = () => fs.readFileSync(path.join(root, "releases", "v4", "index.html"), "utf8");
+check("the shell's palette is AffectUI's (affect_theme.pion + mobile_tokens theme.pion)", () => {
+  const html = bootHtml();
+  const light = html.match(/:root,:root\.l\{([^}]*)\}/)[1];
+  const dark = html.match(/:root\.d\{([^}]*)\}/)[1];
+  const media = html.match(/@media\(prefers-color-scheme:dark\)\{:root:not\(\.l\)\{([^}]*)\}\}/)[1];
+  const vars = s => Object.fromEntries(s.split(";").filter(Boolean).map(kv => kv.split(":")));
+  assert.deepStrictEqual(vars(light), {
+    "--bg": "#F2F2F2", "--pn": "#FFFFFF", "--ed": "#E8E8E8", "--cd": "#FFFFFF", "--ce": "rgba(13,13,13,.055)", "--pv": "#F9F9F9",
+    "--hv": "#E7E7E7", "--mt": "#F2F2F2", "--ik": "#0D0D0D", "--i2": "#6B6B6B", "--i3": "#A3A3A3", "--ac": "#0285FF", "color-scheme": "light",
+  });
+  const want = {
+    "--bg": "#0F0F0F", "--pn": "#1A1A1A", "--ed": "#262626", "--cd": "#212121", "--ce": "rgba(255,255,255,.07)", "--pv": "#2C2C2E",
+    "--hv": "#363638", "--mt": "#262626", "--ik": "#F5F5F5", "--i2": "#9C9C9C", "--i3": "#5E5E5E", "--ac": "#3D9BFF", "color-scheme": "dark",
+  };
+  assert.deepStrictEqual(vars(dark), want);
+  assert.deepStrictEqual(vars(media), want);
+  for (const old of ["#F2F2F7", "#090A0E", "#111217", "#17181E", "#007AFF", "#0A84FF"]) assert.ok(!html.includes(old), "no old " + old);
+  assert.ok(html.includes('<meta name="theme-color" content="#F2F2F2">'));
+  assert.ok(!/pg-ni on/.test(html), "no Library highlight written in: the route says it");
+  assert.ok(html.includes('id="pg-soon"'));
+});
+check("the palette's values are the ones the Pion sources hold", () => {
+  const src = fs.readFileSync(path.join(here, "src", "affect_theme.pion"), "utf8");
+  const tok = fs.readFileSync(path.join(here, "..", "mobile_tokens", "src", "theme.pion"), "utf8");
+  for (const v of ["0x262626FFL", "0xFFFFFF12L", "0xE8E8E8FFL", "0x0D0D0D0EL"]) assert.ok(src.includes(v), v);
+  for (const v of ["0xF2F2F2FFL", "0xF9F9F9FFL", "0xE7E7E7FFL", "0x0D0D0DFFL", "0x6B6B6BFFL", "0xA3A3A3FFL", "0x0285FFFFL",
+    "0x0F0F0FFFL", "0x1A1A1AFFL", "0x212121FFL", "0x2C2C2EFFL", "0x363638FFL", "0xF5F5F5FFL", "0x9C9C9CFFL", "0x5E5E5EFFL", "0x3D9BFFFFL"]) {
+    assert.ok(tok.includes(v), "theme.pion " + v);
+  }
+});
+
+// The boot script run for real in a sandbox, up to its first paint: what it makes of localStorage, the link and the hash.
+function boot({ saved, search = "", hash = "", language = "en-US" }) {
+  const script = [...bootHtml().matchAll(/<script(?:[^>]*)>([\s\S]*?)<\/script>/g)].map(m => m[1]).filter(s => s.trim())[0];
+  const meta = { a: { content: "#F2F2F2" }, setAttribute(k, v) { this.a[k] = String(v); }, getAttribute(k) { return this.a[k]; } };
+  const de = { className: "", style: {}, dataset: {} };
+  const store = new Map(saved === undefined ? [] : [["invar-mobile-playground-v1", typeof saved === "string" ? saved : JSON.stringify(saved)]]);
+  const sandbox = {
+    document: {
+      readyState: "loading", documentElement: de, head: { appendChild() {} },
+      addEventListener() {}, createElement: () => ({ remove() {} }),
+      querySelector: sel => sel === 'meta[name="theme-color"]' ? meta : null, getElementById: () => null,
+    },
+    location: { search, hash, href: "https://example.com/" + search + hash },
+    localStorage: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, v) },
+    navigator: { language },
+    performance: { now: () => 0 }, WebAssembly: {}, URL, URLSearchParams, CustomEvent: class {},
+    fetch: () => new Promise(() => {}), setTimeout: () => 0, clearTimeout() {}, dispatchEvent() {}, addEventListener() {},
+  };
+  sandbox.window = sandbox;
+  new (require("vm").Script)(script, { importModuleDynamically: () => new Promise(() => {}) }).runInNewContext(sandbox);
+  return { de, color: meta.getAttribute("content") };
+}
+check("boot: [key, line] pairs dark, sidebar folded, Chinese", () => {
+  const b = boot({ saved: [["pg dark", "pg dark 1"], ["pg side", "pg side 0"], ["lang -1", "lang -1 zh"]] });
+  assert.strictEqual(b.de.className, "d");
+  assert.strictEqual(b.de.style.colorScheme, "dark");
+  assert.strictEqual(b.color, "#0F0F0F");
+  assert.strictEqual(b.de.dataset.side, "0");
+  assert.strictEqual(b.de.dataset.lang, "zh");
+  assert.strictEqual(b.de.dataset.route, "lib");
+  assert.strictEqual(b.de.dataset.page, "lib");
+});
+check("boot: light, an old pg zh 1 over the browser's, #/desktop", () => {
+  const b = boot({ saved: [["pg dark", "pg dark 0"], ["pg zh", "pg zh 1"]], hash: "#/desktop", language: "de-DE" });
+  assert.strictEqual(b.de.className, "l");
+  assert.strictEqual(b.de.style.colorScheme, "light");
+  assert.strictEqual(b.color, "#F2F2F2");
+  assert.strictEqual(b.de.dataset.route, "desktop");
+  assert.strictEqual(b.de.dataset.page, "other");
+  assert.strictEqual(b.de.dataset.lang, "zh");
+});
+check("boot: pg zh 1 beats lang -1, pg zh - leaves it; lang tags normalised", () => {
+  assert.strictEqual(boot({ saved: [["lang -1", "lang -1 ja-JP"], ["pg zh", "pg zh 1"]] }).de.dataset.lang, "zh");
+  assert.strictEqual(boot({ saved: [["lang -1", "lang -1 ja-JP"], ["pg zh", "pg zh -"]] }).de.dataset.lang, "ja");
+  assert.strictEqual(boot({ saved: [["pg zh", "pg zh 0"]], language: "ko" }).de.dataset.lang, "en");
+  assert.strictEqual(boot({ saved: [], language: "es-MX" }).de.dataset.lang, "es");
+  assert.strictEqual(boot({ saved: [["lang -1", "lang -1 fr"]], language: "de" }).de.dataset.lang, "en");
+});
+check("boot: plain lines and {key: line} still read; glass", () => {
+  const a = boot({ saved: ["dark 1", "side 0", "glass 1", "lang ko"] });
+  assert.deepStrictEqual([a.de.className, a.de.dataset.side, a.de.dataset.glass, a.de.dataset.lang], ["d", "0", "1", "ko"]);
+  const o = boot({ saved: { "pg dark": "pg dark 1", "pg glass": "pg glass 1" } });
+  assert.deepStrictEqual([o.de.className, o.de.dataset.glass], ["d", "1"]);
+  const junk = boot({ saved: "{not json" });
+  assert.deepStrictEqual([junk.de.className, junk.color], ["l", "#F2F2F2"]);
+});
+check("boot: ?pg= and ?dark= over localStorage", () => {
+  const dark = [["pg dark", "pg dark 1"], ["lang -1", "lang -1 zh"]];
+  assert.strictEqual(boot({ saved: dark, search: "?pg=light" }).de.className, "l");
+  assert.strictEqual(boot({ saved: dark, search: "?pg=light" }).color, "#F2F2F2");
+  assert.strictEqual(boot({ saved: dark, search: "?dark=0" }).de.className, "l");
+  assert.strictEqual(boot({ saved: dark, search: "?pg=dark&dark=0" }).de.className, "l", "?dark= last");
+  assert.strictEqual(boot({ saved: [["pg dark", "pg dark 0"]], search: "?pg=dark" }).color, "#0F0F0F");
+  assert.strictEqual(boot({ saved: dark, search: "?pg=es,collapsed" }).de.dataset.lang, "es");
+  assert.strictEqual(boot({ saved: dark, search: "?pg=es,collapsed" }).de.dataset.side, "0");
+});
+check("boot: routes", () => {
+  const r = h => boot({ hash: h }).de.dataset.route;
+  assert.deepStrictEqual(["", "#", "#/", "#/desktop", "#/design-system", "#/saved", "#/device", "#/components/avatar"].map(r),
+    ["lib", "lib", "lib", "desktop", "lib", "saved", "device", "detail"]);
+});
+
+fs.rmSync(root, { recursive: true, force: true });
+console.log(failed ? `${failed} failed` : "all passed");
+process.exit(failed ? 1 : 0);

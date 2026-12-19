@@ -1,0 +1,490 @@
+///| Everything the playground's window holds: the page on screen, the look (light or dark, solid or liquid glass), the
+///| language and the size of words, what is saved, the library's filters, which popover is open, and what the person
+///| chose last time (kept by the host: `save(key, line)` writes one line, the next start reads them all back).
+
+import "signals"
+import "ui"
+import "view"
+
+///| The pages the panel shows.
+#derive(Eq)
+pub enum Page {
+  Library
+  Detail
+  Device
+  ///| Invar Desktop, not out yet: its Coming soon page.
+  Desktop
+}
+
+///| Which pop-up is open (only one at a time).
+#derive(Eq)
+pub enum Menu {
+  NoMenu
+  SectionMenu
+  StyleMenu
+  SideStyleMenu
+  DetailStyleMenu
+  LangMenu
+  SideLangMenu
+}
+
+///| Where each pop-up menu is in `menus_each`'s order (its trigger handed over to it by that index).
+pub fn Menu::index(self : Menu) -> Int {
+  match self {
+    Menu::NoMenu => -1
+    Menu::SectionMenu => 0
+    Menu::StyleMenu => 1
+    Menu::SideStyleMenu => 2
+    Menu::DetailStyleMenu => 3
+    Menu::LangMenu => 4
+    Menu::SideLangMenu => 5
+  }
+}
+
+///| Each pop-up menu's trigger handed over to the menu it turns into (as `mobile_ui`'s `PressableYield`): the opening
+///| that holds it and how opaque it draws the trigger, by `Menu::index`; `said` bumped as one is bound or let go.
+pub struct MenuTriggers {
+  binds : Array[(Int, Option[(view::View) -> Double])]
+  said : signals::Signal[Int]
+}
+
+///| The window's state.
+pub struct St {
+  pub dark : signals::Signal[Bool]
+  ///| The detail stage's own look: `-1` the page's, `0` light, `1` dark.
+  pub stage_look : signals::Signal[Int]
+  pub glass : signals::Signal[Bool]
+  ///| The language the playground speaks (`i18n.pion`).
+  pub lang : signals::Signal[Lang]
+  ///| Dynamic Type step: `0` 1.0, `1` 1.15, `2` 1.3.
+  pub scale : signals::Signal[Int]
+  pub saved : signals::Signal[Array[String]]
+  pub page : signals::Signal[Page]
+  pub detail : signals::Signal[String]
+  pub tab : signals::Signal[Int]
+  ///| The app Mobile Preview runs (`showcase`, `assistant`, `issues`, `settings`, `notes`, `travel`).
+  pub device_app : signals::Signal[String]
+  ///| The library's section filter (`""` all).
+  pub section : signals::Signal[String]
+  pub saved_only : signals::Signal[Bool]
+  pub menu : signals::Signal[Menu]
+  ///| Where the open pop-up hangs from: its trigger's left, top, width and height, in the window.
+  pub menu_at : signals::Signal[(Double, Double, Double, Double)]
+  ///| A pop-up a link asked to open, opened under its trigger once it is laid out (`1` the section menu).
+  pub menu_at_pending : MenuPending
+  ///| Each menu's trigger, handed over to its menu as it turns out of it (`St::menu_trigger_bind`).
+  pub triggers : MenuTriggers
+  pub cmdk : signals::Signal[Bool]
+  pub cmdk_at : signals::Signal[Int]
+  ///| The palette's chip: `""` everything, a section's name, or `"saved"`.
+  pub cmdk_scope : signals::Signal[String]
+  pub side_open : signals::Signal[Bool]
+  pub drawer : signals::Signal[Bool]
+  pub comps_open : signals::Signal[Bool]
+  ///| HIG sections folded in the sidebar (`""` none; empty array = all expanded).
+  pub folded_secs : signals::Signal[Array[String]]
+  ///| Desktop sidebar hover preview: hovered component id (`""` none), row center Y, and monotonic grace-timer generation.
+  pub hover_id : signals::Signal[String]
+  pub hover_cy : signals::Signal[Double]
+  pub hover_gen : signals::Ref[Int]
+  ///| Hover preview instrumentation counters (warm stage pool hits, mounts, and full card mounts).
+  pub hover_perf : HoverPerf
+  ///| Bumped by Reset: the detail's demo built again, its controls back where they started.
+  pub reset_n : signals::Signal[Int]
+  ///| The detail's controls, each its chosen option.
+  pub knobs : signals::Signal[Array[Int]]
+  pub toast : signals::Signal[String]
+  pub toast_n : signals::Signal[Int]
+  ///| The card whose code was copied last (its tick shown).
+  pub copied : signals::Signal[String]
+  ///| What the detail's demo lays over the whole window (a sheet, a menu, a toast), built in the window's own overlay
+  ///| layer rather than in the stage, so nothing of it is cut by the stage and a press anywhere outside closes it.
+  pub portal : Portal
+  pub portal_n : signals::Signal[Int]
+  pub save : (String, String) -> Unit
+  ///| Told the route as a `#/…` hash whenever the page changes (the web host writes it to the address bar).
+  pub routed : (String) -> Unit
+}
+
+///| A fresh state, read from `initial` (the lines saved before, one a line).
+pub fn St::new(initial~ : String = "", save~ : (String, String) -> Unit = fn(_k, _l) { () }, routed~ : (String) -> Unit = fn(_r) { () }) -> St {
+  let st = St::{
+    dark: signals::signal(false),
+    stage_look: signals::signal(-1),
+    glass: signals::signal(false),
+    lang: signals::signal(Lang::En),
+    // (a setting read by every card's thumbnail: a broadcast, low in frequency, read by many by design)
+    scale: signals::broadcast_signal(0),
+    saved: signals::signal([]),
+    page: signals::signal(Page::Library),
+    detail: signals::signal(""),
+    tab: signals::signal(0),
+    device_app: signals::signal("showcase"),
+    section: signals::signal(""),
+    saved_only: signals::signal(false),
+    menu: signals::signal(Menu::NoMenu),
+    menu_at: signals::signal((0.0, 0.0, 0.0, 0.0)),
+    menu_at_pending: MenuPending::{ v: 0 },
+    triggers: MenuTriggers::{ binds: Array::make(6, (0, None)), said: signals::signal(0) },
+    cmdk: signals::signal(false),
+    cmdk_at: signals::signal(0),
+    cmdk_scope: signals::signal(""),
+    side_open: signals::signal(true),
+    drawer: signals::signal(false),
+    comps_open: signals::signal(true),
+    folded_secs: signals::signal([]),
+    hover_id: signals::signal(""),
+    hover_cy: signals::signal(0.0),
+    hover_gen: ui::ref_new(0),
+    hover_perf: HoverPerf::{ pool_hits: 0, pool_mounts: 0, card_mounts: 0 },
+    reset_n: signals::signal(0),
+    knobs: signals::signal([]),
+    toast: signals::signal(""),
+    toast_n: signals::signal(0),
+    copied: signals::signal(""),
+    portal: Portal::{ body: None, id: 0 },
+    portal_n: signals::signal(0),
+    save,
+    routed,
+  }
+  // (read by every card and row: low-frequency broadcasts, not per-row state)
+  st.dark.set_broadcast(true)
+  st.glass.set_broadcast(true)
+  st.lang.set_broadcast(true)
+  st.scale.set_broadcast(true)
+  st.saved.set_broadcast(true)
+  st.page.set_broadcast(true)
+  st.detail.set_broadcast(true)
+  st.copied.set_broadcast(true)
+  st.stage_look.set_broadcast(true)
+  st.knobs.set_broadcast(true)
+  st.cmdk_at.set_broadcast(true)
+  st.cmdk_scope.set_broadcast(true)
+  st.section.set_broadcast(true)
+  st.saved_only.set_broadcast(true)
+  st.menu.set_broadcast(true)
+  st.folded_secs.set_broadcast(true)
+  st.load(initial)
+  st
+}
+
+///| `s` split at `sep` (every piece, empty ones too).
+pub fn split_on(s : String, sep : Char) -> Array[String] {
+  s.split(sep.to_string())
+}
+
+///| The lines saved before, read back: the language chosen (`lang -1 <code>`, or the browser's own tag the host says
+///| there until one is chosen; an old `pg zh 1` / `pg zh 0` still read, over the browser's), the look and what is saved.
+fn St::load(self : St, initial : String) -> Unit {
+  let mut legacy : Option[Lang] = None
+  let mut said : Option[Lang] = None
+  for line in split_on(initial, '\n') {
+    let w = split_on(line, ' ')
+    if w.length() < 3 {
+      continue
+    }
+    let v = w[2]
+    match (w[0], w[1]) {
+      ("pg", "dark") => self.dark.set(v == "1")
+      ("pg", "glass") => self.glass.set(v == "1")
+      ("pg", "zh") => if v == "1" { legacy = Some(Lang::Zh) } else if v == "0" { legacy = Some(Lang::En) }
+      ("pg", "scale") => self.scale.set(if v == "2" { 2 } else if v == "1" { 1 } else { 0 })
+      ("pg", "side") => self.side_open.set(v != "0")
+      ("pg", "saved") => self.saved.set(afilter(split_on(v, ','), fn(s) { s != "" }))
+      ("lang", "-1") => said = Some(lang_of_tag(v))
+      _ => ()
+    }
+  }
+  // (an old `pg zh 1` / `pg zh 0` is a choice made before the six: `set_lang` clears it to `pg zh -` as it keeps its
+  // own `lang -1 <code>`, so one still there was never replaced and wins over the browser's tag the host adds)
+  match (legacy, said) {
+    (Some(l), _) => self.lang.set(l)
+    (None, Some(l)) => self.lang.set(l)
+    _ => ()
+  }
+}
+
+///| `b` as a saved word.
+fn flag(b : Bool) -> String {
+  if b { "1" } else { "0" }
+}
+
+///| Light or dark, kept.
+pub fn St::set_dark(self : St, d : Bool) -> Unit {
+  self.dark.set(d)
+  (self.save)("pg dark", "pg dark \{flag(d)}")
+}
+
+///| Solid or liquid glass, kept.
+pub fn St::set_glass(self : St, g : Bool) -> Unit {
+  self.glass.set(g)
+  self.menu.set(Menu::NoMenu)
+  (self.save)("pg glass", "pg glass \{flag(g)}")
+}
+
+///| The language `l`, kept (as `lang -1 <code>`, the line the host reads back first; an old `pg zh` line cleared).
+pub fn St::set_lang(self : St, l : Lang) -> Unit {
+  signals::batch(fn() {
+    self.lang.set(l)
+    self.menu.set(Menu::NoMenu)
+  })
+  (self.save)("lang -1", "lang -1 " + l.code())
+  (self.save)("pg zh", "pg zh -")
+}
+
+///| The next size of words (1.0 → 1.15 → 1.3 → 1.0), kept.
+pub fn St::next_scale(self : St) -> Unit {
+  let s = (self.scale.get() + 1) % 3
+  self.scale.set(s)
+  (self.save)("pg scale", "pg scale \{s}")
+}
+
+///| The sidebar shown or folded away, kept.
+pub fn St::set_side(self : St, open : Bool) -> Unit {
+  if !open {
+    self.clear_hover()
+  }
+  self.side_open.set(open)
+  (self.save)("pg side", "pg side \{flag(open)}")
+}
+
+///| Whether sidebar HIG section `id` is folded (followed).
+pub fn St::is_sec_folded(self : St, id : String) -> Bool {
+  has_str(self.folded_secs.get(), id)
+}
+
+///| Toggle sidebar HIG section `id` folded/expanded, clearing any active hover preview.
+pub fn St::toggle_sec_folded(self : St, id : String) -> Unit {
+  self.clear_hover()
+  let now = self.folded_secs.get()
+  let next = if has_str(now, id) { afilter(now, fn(s) { s != id }) } else { acat(now, [id]) }
+  self.folded_secs.set(next)
+}
+
+///| Set the desktop sidebar hover preview target (cancels any pending 90ms leave timer).
+pub fn St::set_hover(self : St, id : String, cy : Double) -> Unit {
+  self.hover_gen.v = self.hover_gen.v + 1
+  signals::batch(fn() {
+    self.hover_cy.set(cy)
+    self.hover_id.set(id)
+  })
+}
+
+///| Immediately dismiss the desktop sidebar hover preview (0ms).
+pub fn St::clear_hover(self : St) -> Unit {
+  self.hover_gen.v = self.hover_gen.v + 1
+  if signals::untracked(fn() { self.hover_id.get() }) != "" {
+    self.hover_id.set("")
+  }
+}
+
+///| Schedule hover preview dismissal after a 90ms gap grace period (cancelled if another row is entered within 90ms).
+pub fn St::schedule_clear_hover(self : St, v : view::View) -> Unit {
+  self.hover_gen.v = self.hover_gen.v + 1
+  let g = self.hover_gen.v
+  let _ = v.at_moment(v.cause_at() + 90.0, fn() {
+    if self.hover_gen.v == g {
+      self.hover_id.set("")
+    }
+  })
+}
+
+///| Whether `id` is saved (followed).
+pub fn St::is_saved(self : St, id : String) -> Bool {
+  has_str(self.saved.get(), id)
+}
+
+///| `id` saved or let go, kept.
+pub fn St::toggle_saved(self : St, id : String) -> Unit {
+  let now = self.saved.get()
+  let next = if has_str(now, id) { afilter(now, fn(s) { s != id }) } else { acat(now, [id]) }
+  self.saved.set(next)
+  (self.save)("pg saved", "pg saved " + next.join(","))
+}
+
+///| The size words are drawn at, as a factor.
+pub fn scale_of(step : Int) -> Double {
+  match step {
+    1 => 1.15
+    2 => 1.3
+    _ => 1.0
+  }
+}
+
+///| A short note at the window's foot.
+pub fn St::say(self : St, text : String) -> Unit {
+  self.toast.set(text)
+  self.toast_n.set(self.toast_n.get() + 1)
+}
+
+///| The route as a hash.
+pub fn St::route(self : St) -> String {
+  match self.page.get() {
+    Page::Detail => "#/components/" + self.detail.get()
+    Page::Device => "#/device"
+    Page::Desktop => "#/desktop"
+    Page::Library => if self.saved_only.get() { "#/saved" } else { "#/" }
+  }
+}
+
+///| Go to `page`, every pop-up closed, the route told.
+pub fn St::go(self : St, page : Page) -> Unit {
+  self.clear_hover()
+  signals::batch(fn() {
+    self.menu.set(Menu::NoMenu)
+    self.cmdk.set(false)
+    self.drawer.set(false)
+    self.page.set(page)
+  })
+  (self.routed)(self.route())
+}
+
+///| The detail of `id`: its preview tab, its stage in the page's look, its controls where they start.
+pub fn St::open(self : St, id : String) -> Unit {
+  signals::batch(fn() {
+    self.detail.set(id)
+    self.tab.set(0)
+    self.stage_look.set(-1)
+    self.knobs.set([])
+  })
+  self.go(Page::Detail)
+}
+
+///| The library, every component or only those saved, in `section` (`""` all).
+pub fn St::library(self : St, saved~ : Bool = false, section~ : String = "") -> Unit {
+  signals::batch(fn() {
+    self.saved_only.set(saved)
+    self.section.set(section)
+  })
+  self.go(Page::Library)
+}
+
+///| A route read back (`#/components/x`, `#/device`, `#/desktop`, `#/saved`), as the address bar has it.
+///| Legacy `#/design-system` falls back to Library.
+pub fn St::follow_route(self : St, hash : String, known : (String) -> Bool) -> Unit {
+  let h = if hash.starts_with("#") { from_byte(hash, 1) } else { hash }
+  signals::batch(fn() {
+    self.menu.set(Menu::NoMenu)
+    self.cmdk.set(false)
+    self.drawer.set(false)
+    if h.starts_with("/components/") {
+      let id = from_byte(h, 12)
+      if known(id) {
+        self.detail.set(id)
+        self.tab.set(0)
+        self.stage_look.set(-1)
+        self.knobs.set([])
+        self.page.set(Page::Detail)
+        return
+      }
+    }
+    if h == "/device" {
+      self.page.set(Page::Device)
+    } else if h == "/desktop" {
+      self.page.set(Page::Desktop)
+    } else {
+      self.saved_only.set(h == "/saved")
+      self.page.set(Page::Library)
+    }
+  })
+}
+
+///| `m` opened under `from` (or closed, were it open already).
+pub fn St::toggle_menu(self : St, m : Menu, from : view::View) -> Unit {
+  self.clear_hover()
+  if self.menu.get() == m {
+    self.menu.set(Menu::NoMenu)
+    return
+  }
+  self.menu_at.set(from.placed_window_now())
+  self.menu.set(m)
+}
+
+///| Control `i` of the detail (followed), `0` until chosen.
+pub fn St::knob(self : St, i : Int) -> Int {
+  let k = self.knobs.get()
+  if i < k.length() { k[i] } else { 0 }
+}
+
+///| Control `i` set to option `v`.
+pub fn St::set_knob(self : St, i : Int, v : Int) -> Unit {
+  let k = self.knobs.get().copy()
+  while k.length() <= i {
+    k.push(0)
+  }
+  k[i] = v
+  self.knobs.set(k)
+}
+
+///|
+pub struct MenuPending {
+  mut v : Int
+}
+
+///| Counters for hover preview pool efficiency and continuity checks.
+pub struct HoverPerf {
+  pub mut pool_hits : Int
+  pub mut pool_mounts : Int
+  pub mut card_mounts : Int
+}
+
+///| The detail demo's window-wide overlay: what builds it and which registration it is.
+pub struct Portal {
+  mut body : Option[(view::View) -> Unit]
+  mut id : Int
+}
+
+///| `body` built over the whole window, in its overlay layer, for as long as the demo calling this is built (its
+///| `View` being made owns the registration: dropped, rebuilt by Reset or the language, or left for Code or another
+///| page, the layer is emptied with it).
+pub fn St::portal_open(self : St, body : (view::View) -> Unit) -> Unit {
+  let id = self.portal.id + 1
+  self.portal.id = id
+  self.portal.body = Some(body)
+  self.portal_n.set(id)
+  signals::on_cleanup(fn() {
+    if self.portal.id == id {
+      self.portal.id = id + 1
+      self.portal.body = None
+      self.portal_n.set(id + 1)
+    }
+  })
+}
+
+///| `which`'s trigger handed over to opening `owner` (drawn as `alpha` says), or given back (`None`: only by the opening
+///| that holds it, so an opening let go of late never takes it from a newer one).
+pub fn St::menu_trigger_bind(self : St, which : Menu, owner : Int, alpha : Option[(view::View) -> Double]) -> Unit {
+  let i = which.index()
+  if i < 0 || i >= self.triggers.binds.length() {
+    return
+  }
+  match alpha {
+    Some(_) => self.triggers.binds[i] = (owner, alpha)
+    None => {
+      if self.triggers.binds[i].0 != owner {
+        return
+      }
+      self.triggers.binds[i] = (owner, None)
+    }
+  }
+  self.triggers.said.set(signals::untracked(fn() { self.triggers.said.get() }) + 1)
+}
+
+///| How opaque `which`'s trigger `v` is drawn (followed): melting into its menu as it turns out of it and back as it
+///| shrinks into it; whole at rest.
+pub fn St::menu_trigger_alpha(self : St, which : Menu, v : view::View) -> Double {
+  let _ = self.triggers.said.get()
+  let i = which.index()
+  if i < 0 || i >= self.triggers.binds.length() {
+    return 1.0
+  }
+  match self.triggers.binds[i].1 {
+    Some(f) => f(v)
+    None => 1.0
+  }
+}
+
+///| `v` drawn as `which`'s trigger: handed over to its menu as it opens (`St::menu_trigger_alpha`).
+pub fn St::menu_trigger(self : St, which : Menu, v : view::View) -> Unit {
+  let _ = v.group_alpha(view::Live::By(fn() { self.menu_trigger_alpha(which, v) }))
+}
