@@ -1,0 +1,236 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A window holding one switch, on as `on` says, counting what it is told.
+fn switch_test_scene(
+  on : signals::Signal[Bool],
+  preset~ : signals::Signal[desktop_tokens::SuitePreset] = test_support_preset(),
+  disabled~ : () -> Bool = fn() { false },
+  told~ : signals::Ref[Int] = signals::ref_new(0),
+) -> ui::Tester {
+  test_support_tester(preset, fn(p) {
+    let _ = Switch(p, label=fn() { "Wi-Fi" }, on=fn() { on.get() }, on_change=fn(now) {
+      told.v = told.v + 1
+      on.set(now)
+    }, disabled~)
+  })
+}
+
+///| The switch's target `(x, y, w, h)`.
+fn switch_test_rect(t : ui::Tester) -> (Double, Double, Double, Double) {
+  t.all(view::Role::Switch)[0].rect
+}
+
+///| The track as drawn: `switch_w × switch_h`, a ground of its own.
+fn switch_test_track(t : ui::Tester) -> view::Drawn {
+  for d in t.drawn() {
+    if d.w == desktop_tokens::switch_w && d.h == desktop_tokens::switch_h && d.ground != 0L {
+      return d
+    }
+  }
+  abort("no track drawn")
+}
+
+///| The knob as drawn: white, `switch_knob_d` round.
+fn switch_test_knob(t : ui::Tester) -> view::Drawn {
+  for d in t.drawn() {
+    if d.ground == 0xFFFFFFFFL && d.w == desktop_tokens::switch_knob_d && d.h == desktop_tokens::switch_knob_d {
+      return d
+    }
+  }
+  abort("no knob drawn")
+}
+
+///| How far the knob stands from its off place (`0` off, `switch_travel` on).
+fn switch_test_knob_at(t : ui::Tester) -> Double {
+  switch_test_knob(t).x - switch_test_track(t).x - desktop_tokens::switch_knob_pad
+}
+
+test "switch: a 40×24 capsule track (round ends), a white 20pt knob with the switch's shadow, its target the track" {
+  let on = signals::signal(false)
+  let t = switch_test_scene(on)
+  let (_, _, w, h) = switch_test_rect(t)
+  assert_eq(w, desktop_tokens::switch_w)
+  assert_eq(h, desktop_tokens::switch_h)
+  let tr = switch_test_track(t)
+  assert_eq(tr.radius, desktop_tokens::r_capsule_any)
+  let k = switch_test_knob(t)
+  assert_eq(k.radius, desktop_tokens::r_capsule_any)
+  assert_eq(k.shadow, (desktop_tokens::shadow_switch.blur, desktop_tokens::shadow_switch.dy, desktop_tokens::shadow_switch.ink))
+  assert_true(test_support_near(switch_test_knob_at(t), 0.0))
+  assert_true(test_support_near(k.y - tr.y, desktop_tokens::switch_knob_pad))
+  on.set(true)
+  let _ = t.frames(40, ms=16.0)
+  assert_true(test_support_near(switch_test_knob_at(t), desktop_tokens::switch_travel))
+  t.dispose()
+}
+
+test "switch: off is the off grey, on the suite's accent, light and dark; a new accent turns it with nothing laid out" {
+  for dark in [false, true] {
+    let preset = test_support_preset(dark~)
+    let th = desktop_tokens::Theme::from_preset(preset.get())
+    let on = signals::signal(false)
+    let t = switch_test_scene(on, preset~)
+    assert_eq(switch_test_track(t).ground, th.toggle_off)
+    on.set(true)
+    let _ = t.frames(40, ms=16.0)
+    assert_eq(switch_test_track(t).ground, th.accent)
+    assert_eq(switch_test_knob(t).ground, th.knob)
+    test_support_composited(t, fn() {
+      preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), accent: desktop_tokens::AccentColor::Violet })
+    }, label="accent")
+    let th2 = desktop_tokens::Theme::from_preset(preset.get())
+    assert_eq(switch_test_track(t).ground, th2.accent)
+    t.dispose()
+  }
+}
+
+test "switch: a click turns it, the knob springing with nothing laid out on a frame of its way and nothing drawn at rest" {
+  let on = signals::signal(false)
+  let told = signals::ref_new(0)
+  let t = switch_test_scene(on, told~)
+  test_support_composited(t, fn() { t.click(view::Role::Switch, label="Wi-Fi") }, label="turn on")
+  assert_true(on.get())
+  assert_eq(told.v, 1)
+  assert_true(test_support_near(switch_test_knob_at(t), desktop_tokens::switch_travel))
+  test_support_composited(t, fn() { t.click(view::Role::Switch, label="Wi-Fi") }, label="turn off")
+  assert_true(!on.get())
+  assert_true(test_support_near(switch_test_knob_at(t), 0.0))
+  t.dispose()
+}
+
+test "switch: the keyboard's focus rings it, Space and Return turn it" {
+  let on = signals::signal(false)
+  let t = switch_test_scene(on)
+  t.tab()
+  let _ = t.frames(4, ms=16.0)
+  match t.focused() {
+    Some(n) => assert_eq(n.role, view::Role::Switch)
+    None => abort("no focus")
+  }
+  // (the ring is the track's own capsule, drawn once)
+  assert_eq(test_support_count(t, fn(d) { d.ring.0 > 0.0 }), 1)
+  t.key(ui::key_space)
+  let _ = t.frames(30, ms=16.0)
+  assert_true(on.get())
+  t.key(ui::key_code_enter)
+  let _ = t.frames(30, ms=16.0)
+  assert_true(!on.get())
+  t.dispose()
+}
+
+test "switch: a drag carries the knob one to one and lands it on the side it is let go nearer; disabled, it takes nothing" {
+  let on = signals::signal(false)
+  let told = signals::ref_new(0)
+  let t = switch_test_scene(on, told~)
+  let (x, y, _, h) = switch_test_rect(t)
+  let cy = y + h / 2.0
+  let x0 = x + desktop_tokens::switch_knob_pad + desktop_tokens::switch_knob_d / 2.0
+  t.touch(0, x0, cy)
+  let _ = t.frames(2, ms=16.0)
+  t.touch(1, x0 + 6.0, cy)
+  let _ = t.frames(2, ms=16.0)
+  t.touch(1, x0 + 10.0, cy)
+  let _ = t.frames(2, ms=16.0)
+  // (one to one: the knob is where the pointer took it)
+  assert_true(test_support_near(switch_test_knob_at(t), 10.0, tol=0.5))
+  // (held, the knob widens towards the track's middle)
+  let k = switch_test_knob(t)
+  let g = match ui::view_tree() {
+    Some(tree) => tree.ground_drawn_of(k.id)
+    None => abort("no tree")
+  }
+  assert_true(g.dw > 0.0)
+  // (each frame of the drag lays nothing out)
+  t.touch(1, x0 + 14.0, cy)
+  let mut laid = 0
+  for _i = 0; _i < 3; _i = _i + 1 {
+    if t.frame_as_host() {
+      let p = t.frame_perf()
+      let l = if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+      laid = if l > laid { l } else { laid }
+    }
+  }
+  assert_eq(laid, 0)
+  t.touch(2, x0 + 14.0, cy)
+  let _ = t.frames(40, ms=16.0)
+  assert_true(on.get())
+  assert_eq(told.v, 1)
+  assert_true(test_support_near(switch_test_knob_at(t), desktop_tokens::switch_travel))
+  t.dispose()
+  let off = signals::signal(false)
+  let told2 = signals::ref_new(0)
+  let t2 = switch_test_scene(off, disabled=fn() { true }, told=told2)
+  let (x2, y2, w2, h2) = switch_test_rect(t2)
+  t2.tap(x2 + w2 / 2.0, y2 + h2 / 2.0)
+  let _ = t2.frames(20, ms=16.0)
+  t2.drag(x2 + 4.0, y2 + h2 / 2.0, x2 + w2, y2 + h2 / 2.0)
+  let _ = t2.frames(20, ms=16.0)
+  assert_eq(told2.v, 0)
+  assert_true(!off.get())
+  t2.dispose()
+}
+
+test "switch: square in Lyra, round again in Vega, with nothing laid out" {
+  let preset = test_support_preset()
+  let on = signals::signal(true)
+  let t = switch_test_scene(on, preset~)
+  test_support_composited(t, fn() {
+    preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), style: desktop_tokens::DesktopStyle::Lyra })
+  }, label="square")
+  assert_eq(switch_test_track(t).radius, 0.0)
+  assert_eq(switch_test_knob(t).radius, 0.0)
+  test_support_composited(t, fn() {
+    preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), style: desktop_tokens::DesktopStyle::Vega })
+  }, label="round")
+  assert_eq(switch_test_track(t).radius, desktop_tokens::r_capsule_any)
+  assert_eq(switch_test_knob(t).radius, desktop_tokens::r_capsule_any)
+  t.dispose()
+}
+
+test "switch: of liquid glass, the held knob lifts into a clear lens, gone again at rest; solid, no glass at all" {
+  for glass in [false, true] {
+    let preset = test_support_preset()
+    preset.set(desktop_tokens::SuitePreset::{
+      ..preset.get(),
+      material: if glass { desktop_tokens::SurfaceMaterial::LiquidGlass } else { desktop_tokens::SurfaceMaterial::Solid },
+    })
+    let on = signals::signal(false)
+    let t = switch_test_scene(on, preset~)
+    let (x, y, _, h) = switch_test_rect(t)
+    let x0 = x + desktop_tokens::switch_knob_pad + desktop_tokens::switch_knob_d / 2.0
+    assert_eq(t.drawn_glass().length(), 0)
+    t.touch(0, x0, y + h / 2.0)
+    let _ = t.frames(20, ms=16.0)
+    if glass {
+      assert_true(t.drawn_glass().length() > 0)
+    } else {
+      assert_eq(t.drawn_glass().length(), 0)
+    }
+    t.touch(2, x0, y + h / 2.0)
+    let _ = t.frames(40, ms=16.0)
+    assert_eq(t.drawn_glass().length(), 0)
+    assert_eq(test_support_idle(t), 0)
+    t.dispose()
+  }
+}
+
+test "switch: under Reduce Motion the held knob does not widen" {
+  let on = signals::signal(false)
+  let t = switch_test_scene(on)
+  t.set_reduce_motion(true)
+  let _ = t.frames(4, ms=16.0)
+  let (x, y, _, h) = switch_test_rect(t)
+  let x0 = x + desktop_tokens::switch_knob_pad + desktop_tokens::switch_knob_d / 2.0
+  t.touch(0, x0, y + h / 2.0)
+  let _ = t.frames(20, ms=16.0)
+  let k = switch_test_knob(t)
+  match ui::view_tree() {
+    Some(tree) => assert_eq(tree.ground_drawn_of(k.id).dw, 0.0)
+    None => abort("no tree")
+  }
+  t.touch(3, x0, y + h / 2.0)
+  t.dispose()
+}

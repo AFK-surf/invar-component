@@ -1,0 +1,223 @@
+///| The stepper, as a desktop's: a `28pt` (`ctl_s`) capsule of the pill grey, `−` in its first half and `+` in its
+///| second (each `32pt` across), a cut between them. Each half steps the value by `step` within `min … max`; a half
+///| that would step past its end takes no press and fades there on `m_choose` (at once with motion reduced), back as the
+///| value leaves the end.
+///|
+///| A press sinks the half the moment the pointer comes down and steps once as it lifts. Held still, the half steps on
+///| by itself: first after `stepper_repeat_after`, then ever quicker (each wait `stepper_repeat_quicken` of the one
+///| before, never under `stepper_repeat_least`), a selection tick each step, till the pointer lifts or slides off or
+///| the end is reached; a hold that stepped takes no step more as it lifts.
+///|
+///| The capsule takes the keyboard's focus as one control (ringed round the capsule): ↑ and → step up, ↓ and ← down,
+///| Page Up and Page Down ten steps, Home and End to either end; a screen reader hears it as one adjustable control
+///| and steps it the same. The stepper draws no value: what shows it beside it draws it in tabular figures, so a step
+///| moves nothing.
+
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| The wait after the one of `wait` while held: quicker, never under the least.
+fn stepper_next_wait(wait : Double) -> Double {
+  let w = wait * desktop_tokens::stepper_repeat_quicken
+  if w < desktop_tokens::stepper_repeat_least { desktop_tokens::stepper_repeat_least } else { w }
+}
+
+///| `now + delta` worked out in `Int64` (no 32-bit overflow), then kept within `lo … hi`.
+pub fn stepper_step_clamp(now : Int, delta : Int, lo : Int, hi : Int) -> Int {
+  let sum = now.to_int64() + delta.to_int64()
+  let lo64 = lo.to_int64()
+  let hi64 = hi.to_int64()
+  if sum < lo64 {
+    lo
+  } else if sum > hi64 {
+    hi
+  } else {
+    sum.to_int()
+  }
+}
+
+///| One half of the capsule: `glyph` in a target called `label` saying the value, doing `go`, taking no press while
+///| `at_end` (its glyph faded there on its way) or `disabled` (the whole capsule faded, its glyph not again); held
+///| still, it steps on by itself, ever quicker. The keyboard's focus is the capsule's, never a half's.
+fn stepper_half(
+  pill : view::View,
+  glyph : String,
+  label : String,
+  value : () -> Int,
+  at_end : () -> Bool,
+  disabled : () -> Bool,
+  go : () -> Unit,
+) -> Unit {
+  let off = fn() { disabled() || at_end() }
+  // (a hold that stepped by itself: its lift steps no more)
+  let repeated = signals::ref_new(false)
+  let half = Pressable(
+    pill,
+    label=fn() { label },
+    on_press=fn() {
+      if repeated.v {
+        repeated.v = false
+      } else {
+        desktop_tokens::haptic_select()
+        go()
+      }
+    },
+    disabled=off,
+    feel=PressFeel::None,
+    value=fn() { value().to_string() },
+    children=fn(b : view::View) -> Unit {
+      let _ = b.fixed(desktop_tokens::stepper_half_w, desktop_tokens::stepper_h).center()
+      stepper_repeats(b, off, repeated, go)
+      let g = Glyph(b, name=glyph, size=desktop_tokens::stepper_glyph, weight=.Semibold, optical=true)
+      pressable_sink_of(g, by=b)
+      // (at its end the glyph fades to `press_off_alpha` over the capsule: that share of ink off its fill a unit)
+      let off = desktop_tokens::way_on(g, at_end, tint_by=fn() {
+        (1.0 - desktop_tokens::press_off_alpha) * desktop_tokens::fade_tint(surface_fill_here(g), desktop_tokens::theme(g).ink)
+      })
+      let _ = g.alpha(view::Live::By(fn() { 1.0 - (1.0 - desktop_tokens::press_off_alpha) * off.shown(g) }))
+    },
+  )
+  let _ = half.focusable(view::Live::Is(false))
+}
+
+///| The half `b` stepping by itself while held still on it (`pressable_held`): `go` after `stepper_repeat_after`, then
+///| on quicker waits, a tick each, till it is let go, slid off or at its end (`at_end`); `repeated` says it stepped
+///| so. Each step is a moment of the tree's clock, no frame's.
+fn stepper_repeats(b : view::View, at_end : () -> Bool, repeated : signals::Ref[Bool], go : () -> Unit) -> Unit {
+  let off : signals::Ref[() -> Unit] = signals::ref_new(fn() { })
+  let stop = fn() {
+    (off.v)()
+    off.v = fn() { }
+  }
+  b.reacts(fn() { pressable_held(b) }, fn(now : Bool) -> Unit {
+    stop()
+    // (a hold let go anywhere, a step taken by itself or not: the next press is its own, never swallowed)
+    if !now {
+      repeated.v = false
+    } else if signals::untracked(fn() { b.window_held() }) {
+      repeated.v = false
+      stepper_step(b, b.cause_at() + desktop_tokens::stepper_repeat_after, desktop_tokens::stepper_repeat_first, at_end, repeated, off, go)
+    }
+  }, at_start=false)
+  let _ = b.owns(stop)
+}
+
+///| A step of `b` held still said at `at`, the next `wait` after it, `off` calling it off.
+fn stepper_step(
+  b : view::View,
+  at : Double,
+  wait : Double,
+  at_end : () -> Bool,
+  repeated : signals::Ref[Bool],
+  off : signals::Ref[() -> Unit],
+  go : () -> Unit,
+) -> Unit {
+  off.v = b.at_moment(at, fn() {
+    off.v = fn() { }
+    if signals::untracked(fn() { pressable_held(b) && b.window_held() }) && !signals::untracked(at_end) {
+      repeated.v = true
+      desktop_tokens::haptic_select()
+      go()
+      if !signals::untracked(at_end) {
+        stepper_step(b, at + wait, stepper_next_wait(wait), at_end, repeated, off, go)
+      }
+    }
+  })
+}
+
+///| A stepper of `value` from `min` to `max` by `step`, `on_change` told each new value. `label` is what a screen
+///| reader calls it (said, not drawn: what stands beside it draws its name and value); its halves are called
+///| `decrement_label` and `increment_label`. While `disabled`, it draws at `press_off_alpha` and takes no press, focus
+///| or key.
+#render_thread
+pub fn Stepper(
+  parent : view::View,
+  value~ : () -> Int,
+  on_change~ : (Int) -> Unit,
+  min~ : Int,
+  max~ : Int,
+  step~ : Int = 1,
+  label~ : String,
+  decrement_label~ : String = "Decrement",
+  increment_label~ : String = "Increment",
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  let by = if step > 0 { step } else { 1 }
+  let to = fn(d : Int) {
+    if signals::untracked(disabled) {
+      return
+    }
+    let now = signals::untracked(value)
+    let next = stepper_step_clamp(now, d, min, max)
+    if next != now {
+      on_change(next)
+    }
+  }
+  Surface(parent, kind=SurfaceKind::Pill, radius=SurfaceRadius::Capsule, children=fn(pill : view::View) -> Unit {
+    let _ = pill
+    .row(view::Live::Is(true))
+    .fixed(2.0 * desktop_tokens::stepper_half_w, desktop_tokens::stepper_h)
+    .shrink(view::Live::Is(0.0))
+    .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+    // (one control to the keyboard and a screen reader: stepped by the arrows, the pages and Home / End)
+    let _ = pill
+    .says(view::Live::By(fn() {
+      let off = disabled()
+      let now = value()
+      Some(
+        view::said(
+          view::Role::Slider,
+          label~,
+          value=now.to_string(),
+          range=(min.to_double(), now.to_double(), max.to_double()),
+          role_description="stepper",
+          disabled=off,
+          actions=if off { [] } else { [view::Action::Increment, view::Action::Decrement] },
+        ),
+      )
+    }))
+    .focusable(view::Live::By(fn() { !disabled() }), keys=0)
+    .on_step(fn(d : Int) { to(d * by) })
+    .on_key(fn(k : view::Key) -> Bool {
+      // (a key is the stepper's only while the keyboard's focus is on it)
+      if signals::untracked(disabled) || k.mods != 0 || !signals::untracked(fn() { pill.focused() }) {
+        return false
+      }
+      let page = by * desktop_tokens::stepper_page_steps
+      if k.code == ui::key_code_up || k.code == ui::key_code_right {
+        to(by)
+      } else if k.code == ui::key_code_down || k.code == ui::key_code_left {
+        to(-by)
+      } else if k.code == ui::key_code_page_up {
+        to(page)
+      } else if k.code == ui::key_code_page_down {
+        to(-page)
+      } else if k.code == ui::key_code_home {
+        let now = signals::untracked(value)
+        if now != min {
+          on_change(min)
+        }
+      } else if k.code == ui::key_code_end {
+        let now = signals::untracked(value)
+        if now != max {
+          on_change(max)
+        }
+      } else {
+        return false
+      }
+      true
+    })
+    let _ = focus_ring_on(pill, by=pill)
+    stepper_half(pill, "minus", decrement_label, value, fn() { value() <= min }, disabled, fn() { to(-by) })
+    stepper_half(pill, "plus", increment_label, value, fn() { value() >= max }, disabled, fn() { to(by) })
+    separator_over(
+      pill,
+      inset=SeparatorInset::Leading(desktop_tokens::stepper_rule_inset),
+      tone=SeparatorTone::Cut,
+      end=desktop_tokens::stepper_rule_inset,
+      at_x=desktop_tokens::stepper_half_w,
+    )
+  })
+}

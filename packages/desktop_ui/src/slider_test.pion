@@ -1,0 +1,238 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A window holding one slider `w` wide of `value` from `0` to `100` (by `step` where said).
+fn slider_test_scene(
+  value : signals::Signal[Double],
+  preset~ : signals::Signal[desktop_tokens::SuitePreset] = test_support_preset(),
+  step? : Double,
+  disabled~ : () -> Bool = fn() { false },
+  told~ : signals::Ref[Int] = signals::ref_new(0),
+  w~ : Double = 324.0,
+) -> ui::Tester {
+  test_support_tester(preset, fn(p) {
+    let _ = p.box(fn(col : view::View) -> Unit {
+      let _ = col.width(view::Live::Is(Some(w)))
+      let _ = Slider(col, value=fn() { value.get() }, on_change=fn(v) {
+        told.v = told.v + 1
+        value.set(v)
+      }, min=0.0, max=100.0, step?=step, label="Volume", disabled~)
+    })
+  })
+}
+
+///| The slider's target (its track) `(x, y, w, h)`.
+fn slider_test_rect(t : ui::Tester) -> (Double, Double, Double, Double) {
+  t.all(view::Role::Slider)[0].rect
+}
+
+///| The knob as drawn: `slider_knob_w × slider_knob_h` (white at rest, a lens of glass held).
+fn slider_test_knob(t : ui::Tester) -> view::Drawn {
+  for d in t.drawn() {
+    if d.w == desktop_tokens::slider_knob_w && d.h == desktop_tokens::slider_knob_h {
+      return d
+    }
+  }
+  abort("no knob drawn")
+}
+
+///| Where the knob's middle stands along the track, `0 … 1`.
+fn slider_test_at(t : ui::Tester) -> Double {
+  let (x, _, w, _) = slider_test_rect(t)
+  let k = slider_test_knob(t)
+  (k.x + k.w / 2.0 - x - desktop_tokens::slider_knob_w / 2.0) / (w - desktop_tokens::slider_knob_w)
+}
+
+///| The knob's ground as drawn off its box (held: swelled).
+fn slider_test_knob_shape(t : ui::Tester) -> view::GroundShape {
+  match ui::view_tree() {
+    Some(tree) => tree.ground_drawn_of(slider_test_knob(t).id)
+    None => abort("no tree")
+  }
+}
+
+///| The pointer moved to `(x, y)` (held), then what each display frame lays out as a host draws them, `n` of them.
+fn slider_test_move_laid(t : ui::Tester, x : Double, y : Double, n~ : Int = 2) -> Int {
+  t.touch(1, x, y)
+  let mut most = 0
+  for _i = 0; _i < n; _i = _i + 1 {
+    if t.frame_as_host() {
+      let p = t.frame_perf()
+      let l = if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+      most = if l > most { l } else { most }
+    }
+  }
+  most
+}
+
+test "slider: a 4pt capsule track, a white 24×16 knob with the knob's shadow at the value, the accent up to its middle" {
+  for dark in [false, true] {
+    let preset = test_support_preset(dark~)
+    let th = desktop_tokens::Theme::from_preset(preset.get())
+    let value = signals::signal(25.0)
+    let t = slider_test_scene(value, preset~)
+    let (_, _, _, h) = slider_test_rect(t)
+    assert_eq(h, desktop_tokens::ctl_xs)
+    let k = slider_test_knob(t)
+    assert_eq(k.ground, th.knob)
+    assert_eq(k.shadow, (th.shadow_knob.blur, th.shadow_knob.dy, th.shadow_knob.ink))
+    assert_true(test_support_near(slider_test_at(t), 0.25))
+    assert_eq(test_support_count(t, fn(d) { d.h == desktop_tokens::slider_track_h && d.ground == th.track }), 1)
+    assert_eq(test_support_count(t, fn(d) { d.h == desktop_tokens::slider_track_h && d.ground == th.accent }), 1)
+    assert_eq(t.all(view::Role::Slider)[0].value, "25%")
+    t.dispose()
+  }
+}
+
+test "slider: a press on the track puts the value there, the knob springing with nothing laid out, nothing drawn at rest" {
+  let value = signals::signal(0.0)
+  let told = signals::ref_new(0)
+  let t = slider_test_scene(value, told~)
+  let (x, y, w, h) = slider_test_rect(t)
+  let r = desktop_tokens::slider_knob_w / 2.0
+  test_support_composited(t, fn() { t.tap(x + r + 0.75 * (w - 2.0 * r), y + h / 2.0) }, label="press")
+  assert_true(test_support_near(value.get(), 75.0, tol=0.5))
+  assert_true(test_support_near(slider_test_at(t), 0.75, tol=0.005))
+  t.dispose()
+}
+
+test "slider: a drag carries the knob one to one, swelled, nothing laid out on any frame; let go, it settles on its step" {
+  let value = signals::signal(50.0)
+  let t = slider_test_scene(value, step=10.0)
+  let (x, y, w, h) = slider_test_rect(t)
+  let r = desktop_tokens::slider_knob_w / 2.0
+  let travel = w - 2.0 * r
+  let x0 = x + r + 0.5 * travel
+  let cy = y + h / 2.0
+  t.touch(0, x0, cy)
+  let _ = t.frames(2, ms=16.0)
+  let mut most = 0
+  for i = 1; i <= 8; i = i + 1 {
+    let l = slider_test_move_laid(t, x0 + i.to_double() * 6.0, cy)
+    most = if l > most { l } else { most }
+  }
+  assert_eq(most, 0)
+  // (one to one: the knob is where the pointer took it, though the value keeps to its steps)
+  assert_true(test_support_near(slider_test_at(t), 0.5 + 48.0 / travel, tol=0.01))
+  let _ = t.frames(20, ms=16.0)
+  assert_true(slider_test_knob_shape(t).dw > 0.0)
+  t.touch(2, x0 + 48.0, cy)
+  let _ = t.frames(60, ms=16.0)
+  assert_eq(value.get(), 70.0)
+  assert_true(test_support_near(slider_test_at(t), 0.7, tol=0.005))
+  assert_true(test_support_near(slider_test_knob_shape(t).dw, 0.0))
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+test "slider: the keyboard's focus rings the knob alone; the arrows, the pages and Home / End move it" {
+  let value = signals::signal(50.0)
+  let t = slider_test_scene(value)
+  t.tab()
+  let _ = t.frames(4, ms=16.0)
+  let th = desktop_tokens::Theme::light()
+  assert_eq(slider_test_knob(t).ring, (desktop_tokens::focus_w, desktop_tokens::focus_gap, th.focus))
+  assert_eq(test_support_count(t, fn(d) { d.ring.0 > 0.0 }), 1)
+  t.key(ui::key_code_right)
+  assert_true(test_support_near(value.get(), 51.0))
+  t.key(ui::key_code_down)
+  t.key(ui::key_code_down)
+  assert_true(test_support_near(value.get(), 49.0))
+  t.key(ui::key_code_page_up)
+  assert_true(test_support_near(value.get(), 59.0))
+  t.key(ui::key_code_end)
+  assert_eq(value.get(), 100.0)
+  test_support_composited(t, fn() { t.key(ui::key_code_home) }, label="home")
+  assert_eq(value.get(), 0.0)
+  assert_true(test_support_near(slider_test_at(t), 0.0))
+  // (Space and Return press nothing)
+  t.key(ui::key_space)
+  t.key(ui::key_enter)
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(value.get(), 0.0)
+  t.dispose()
+  let v2 = signals::signal(30.0)
+  let t2 = slider_test_scene(v2, step=10.0)
+  t2.tab()
+  t2.key(ui::key_code_up)
+  assert_eq(v2.get(), 40.0)
+  t2.key(ui::key_code_page_down)
+  assert_eq(v2.get(), 0.0)
+  t2.dispose()
+}
+
+test "slider: of liquid glass the held knob is a clear lens, solid no glass at all; neither draws glass at rest" {
+  for glass in [false, true] {
+    let preset = test_support_preset()
+    preset.set(desktop_tokens::SuitePreset::{
+      ..preset.get(),
+      material: if glass { desktop_tokens::SurfaceMaterial::LiquidGlass } else { desktop_tokens::SurfaceMaterial::Solid },
+    })
+    let value = signals::signal(50.0)
+    let t = slider_test_scene(value, preset~)
+    let (x, y, w, h) = slider_test_rect(t)
+    let x0 = x + w / 2.0
+    assert_eq(t.drawn_glass().length(), 0)
+    t.touch(0, x0, y + h / 2.0)
+    let _ = t.frames(30, ms=16.0)
+    let grown = slider_test_knob_shape(t)
+    let want = if glass { desktop_tokens::slider_lens_grow_w } else { desktop_tokens::slider_solid_grow_w }
+    assert_true(test_support_near(grown.dw, desktop_tokens::slider_knob_w * (want - 1.0), tol=0.2))
+    if glass {
+      assert_true(t.drawn_glass().length() > 0)
+    } else {
+      assert_eq(t.drawn_glass().length(), 0)
+    }
+    t.touch(2, x0, y + h / 2.0)
+    let _ = t.frames(60, ms=16.0)
+    assert_eq(t.drawn_glass().length(), 0)
+    assert_eq(test_support_idle(t), 0)
+    t.dispose()
+  }
+}
+
+test "slider: square in Lyra; disabled, it takes no press, drag or key" {
+  let preset = test_support_preset()
+  let value = signals::signal(50.0)
+  let t = slider_test_scene(value, preset~)
+  test_support_composited(t, fn() {
+    preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), style: desktop_tokens::DesktopStyle::Lyra })
+  }, label="square")
+  match slider_test_knob_shape(t).corners {
+    Some(c) => assert_eq(c, (0.0, 0.0, 0.0, 0.0))
+    None => abort("no corners")
+  }
+  t.dispose()
+  let v2 = signals::signal(50.0)
+  let told = signals::ref_new(0)
+  let t2 = slider_test_scene(v2, disabled=fn() { true }, told~)
+  let (x, y, w, h) = slider_test_rect(t2)
+  t2.tap(x + w * 0.9, y + h / 2.0)
+  t2.drag(x + w / 2.0, y + h / 2.0, x + w * 0.9, y + h / 2.0)
+  t2.tab()
+  t2.key(ui::key_code_right)
+  let _ = t2.frames(20, ms=16.0)
+  assert_eq(told.v, 0)
+  assert_eq(v2.get(), 50.0)
+  t2.dispose()
+}
+
+test "slider: a key moves only the slider the keyboard's focus is on" {
+  let a = signals::signal(50.0)
+  let b = signals::signal(50.0)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Slider(p, value=fn() { a.get() }, on_change=fn(v) { a.set(v) }, min=0.0, max=100.0, label="Bass")
+    let _ = Slider(p, value=fn() { b.get() }, on_change=fn(v) { b.set(v) }, min=0.0, max=100.0, label="Treble")
+  })
+  t.tab()
+  t.key(ui::key_code_right)
+  assert_eq(b.get(), 50.0)
+  assert_true(test_support_near(a.get(), 51.0))
+  t.tab()
+  t.key(ui::key_code_left)
+  assert_true(test_support_near(a.get(), 51.0))
+  assert_true(test_support_near(b.get(), 49.0))
+  t.dispose()
+}

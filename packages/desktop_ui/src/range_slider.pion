@@ -1,0 +1,456 @@
+///| The range slider: two capsule knobs on one slider track choosing the least and the most of a range (a price, a
+///| time of day, a filter's span), drawn as `Slider` is: the `4pt` track grey (`slider_track_h`), two `24 × 16pt`
+///| knobs (`slider_knob_w` × `slider_knob_h`) white in both looks with their own shadow, the accent filling the track
+///| between their middles, the row as tall as the least a pointer presses (`ctl_xs`).
+///|
+///| A drag takes a knob only where it starts on one (within the least a pointer presses of its middle) and once it has
+///| gone past the slop more along the track than across it; it then carries that knob one to one from where it was
+///| drawn as the pointer came down (a spring on its way caught there), its grab kept, however far the pointer strays
+///| up or down. A pointer put down on two knobs standing together takes the one it then goes towards (right: the most,
+///| left: the least), so two knobs at one end always come apart. A knob never passes the other: it stops `min_gap`
+///| short of it, and at either end of the track, where a tick is felt once as it gets there. Let go, it stays where it
+///| was left (on a `step`, it settles on the nearest). A press on the track away from both knobs brings the nearer knob
+///| there on `m_knob` from where it is drawn. The knob a pointer has, and only that one, rises above the other
+///| (`View::drawn_over_in`) and swells (`SliderKnob`: a deeper shadow when solid, a clear lens of liquid glass).
+///|
+///| Each knob takes the keyboard's focus on its own (Tab goes the least, then the most; ringed round the knob): ← and ↓
+///| take it down, → and ↑ up, a `step` (or a hundredth of the range) at a time, Page Down and Page Up ten steps (or a
+///| tenth), Home and End as far as it goes, never past the other; the knob it moves rises above the other. A screen
+///| reader hears two sliders, the least and the most. Knobs and fill are moved by the host alone: the fill is the
+///| accent slid along under a window that slides with the least knob. Nothing laid out, nothing drawn at rest.
+
+import "headless"
+import "desktop_tokens"
+import "motion"
+import "signals"
+import "view"
+
+///| `x` kept within `0 … 1` (anything not a number reads as `0`).
+fn range_slider_unit(x : Double) -> Double {
+  if x > 0.0 {
+    if x < 1.0 { x } else { 1.0 }
+  } else {
+    0.0
+  }
+}
+
+///| `x` kept within `lo … hi` (`lo` where they cross).
+fn range_slider_within(x : Double, lo : Double, hi : Double) -> Double {
+  if x > hi {
+    if hi > lo { hi } else { lo }
+  } else if x < lo {
+    lo
+  } else {
+    x
+  }
+}
+
+///| `x` within `min … max`.
+fn range_slider_clamp(x : Double, min : Double, max : Double) -> Double {
+  if x < min { min } else if x > max { max } else { x }
+}
+
+///| The most the least may be with the most at `high`: `min_gap` short of it, down to a step from `min` where `snap`
+///| says one (`0`: none), never past `min … max`.
+pub fn range_slider_most_low(high : Double, min_gap : Double, min : Double, max : Double, snap : Double) -> Double {
+  let x = high - min_gap
+  range_slider_clamp(if snap > 0.0 { min + ((x - min) / snap).floor() * snap } else { x }, min, max)
+}
+
+///| The least the most may be with the least at `low`: `min_gap` past it, up to a step from `min` where `snap` says
+///| one (`0`: none), never past `min … max`.
+pub fn range_slider_least_high(low : Double, min_gap : Double, min : Double, max : Double, snap : Double) -> Double {
+  let x = low + min_gap
+  range_slider_clamp(if snap > 0.0 { min + ((x - min) / snap).ceil() * snap } else { x }, min, max)
+}
+
+///| Which knob a pointer put down at `x` takes, the knobs' middles at `lo` and `hi` (all in points along the window),
+///| the least a pointer presses `reach` across: `0` the least, `1` the most, `2` both within reach and as near (told by the way
+///| the pointer goes), `-1` none.
+pub fn range_slider_pick(x : Double, lo : Double, hi : Double, reach : Double) -> Int {
+  let dl = (x - lo).abs()
+  let dh = (x - hi).abs()
+  let on_lo = dl <= reach / 2.0
+  let on_hi = dh <= reach / 2.0
+  if on_lo && on_hi {
+    if (dl - dh).abs() > desktop_tokens::range_slider_tie {
+      if dl < dh { 0 } else { 1 }
+    } else {
+      2
+    }
+  } else if on_lo {
+    0
+  } else if on_hi {
+    1
+  } else {
+    -1
+  }
+}
+
+///| A range slider called `label` (said, not drawn) from `low` to `high`, both within `min … max`, `on_change` told
+///| each new pair (each on the nearest `step` from `min` when given), the two never nearer than `min_gap`. `low_label`
+///| and `high_label`: what a screen reader calls each knob. While `disabled`, it draws at `press_off_alpha`, takes no
+///| tap, drag, key or step action, hands gestures back to enclosing scrollers, and still follows external changes.
+#render_thread
+pub fn RangeSlider(
+  parent : view::View,
+  low~ : () -> Double,
+  high~ : () -> Double,
+  on_change~ : (Double, Double) -> Unit,
+  min~ : Double = 0.0,
+  max~ : Double = 1.0,
+  step? : Double,
+  min_gap~ : Double = 0.0,
+  label~ : String,
+  low_label~ : String = "Minimum",
+  high_label~ : String = "Maximum",
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  let snap = step.unwrap_or(0.0)
+  let span = if max > min { max - min } else { 1.0 }
+  let lo_part = fn() { range_slider_unit((low() - min) / span) }
+  let hi_part = fn() {
+    let h = range_slider_unit((high() - min) / span)
+    let l = lo_part()
+    if h < l { l } else { h }
+  }
+  let knob = desktop_tokens::slider_knob_w
+  let r = knob / 2.0
+  let (arrow, page) = slider_key_steps(span, snap)
+  let value_of = fn(p : Double) { headless::slider_snap(min + range_slider_unit(p) * span, min, max, snap) }
+  // (a pair said: kept apart by `min_gap`, the knob that moved giving way to the other)
+  let put = fn(which : Int, p : Double) {
+    if signals::untracked(disabled) {
+      return
+    }
+    let l0 = headless::slider_snap(signals::untracked(low), min, max, snap)
+    let h0 = headless::slider_snap(signals::untracked(high), min, max, snap)
+    // (on a `step`, the stop short of the other knob is on a step too: never a value off the steps, which a
+    // snap read later would round past `min_gap`)
+    let (l, h) = if which == 0 {
+      let v = value_of(p)
+      let most = range_slider_most_low(h0, min_gap, min, max, snap)
+      (if v > most { most } else { v }, h0)
+    } else {
+      let v = value_of(p)
+      let least = range_slider_least_high(l0, min_gap, min, max, snap)
+      (l0, if v < least { least } else { v })
+    }
+    if l != l0 || h != h0 {
+      on_change(l, h)
+    }
+  }
+  let said = fn(v : Double) -> String { slider_said_value(v, min, max, snap) }
+  parent.box(fn(row : view::View) -> Unit {
+    let hit = hit_of(row)
+    let _ = row
+    .row(view::Live::Is(true))
+    .height(view::Live::Is(Some(hit)))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+    // (where each knob stands, `0 … 1`: the fill and the knob follow them)
+    let ways = [motion::NodeWay::new(signals::untracked(lo_part)), motion::NodeWay::new(signals::untracked(hi_part))]
+    // (the knob a pointer has: it alone moves it; `-1` none)
+    let dragging = signals::ref_new(-1)
+    // (the knob a press on the track sent to where it was pressed, `-1` none: its next value goes on a tap's brisk
+    // spring, read as that value is sprung to, after the press's change)
+    let tapped = signals::ref_new(-1)
+    let track_of : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    // (each knob expands under the pointer that has it, the other left as it is; the active knob paints on top)
+    let knobs = [slider_knob_new(), slider_knob_new()]
+    let active_knob = signals::signal(-1)
+    let travel = fn(t : view::View) {
+      let w = t.laid_size().0 - knob
+      if w > 1.0 { w } else { 1.0 }
+    }
+    let spring = fn(i : Int, t : view::View, p : Double) {
+      let spec = if tapped.v == i { desktop_tokens::m_knob } else { desktop_tokens::m_move }
+      if tapped.v == i {
+        tapped.v = -1
+      }
+      desktop_tokens::go_way(ways[i], t, p, spec, reach=signals::untracked(fn() { travel(t) }) + knob, tint=0.0, marks_turn=true)
+    }
+    // (a tap, the pointer let go within the slop: the nearer knob to where it went down, unless that was on a knob)
+    let tap = fn() {
+      if signals::untracked(disabled) {
+        return
+      }
+      guard track_of.v is Some(t) else { return }
+      let (wx, _) = signals::untracked(fn() { t.window_down_point() })
+      let (tx, _, _, _) = t.rect()
+      let w = travel(t)
+      let at = range_slider_unit((wx - tx - r) / w)
+      let lo = ways[0].value_at(t.drawn_at())
+      let hi = ways[1].value_at(t.drawn_at())
+      if (at - lo).abs() * w <= r || (at - hi).abs() * w <= r {
+        return
+      }
+      let which = if at <= lo {
+        0
+      } else if at >= hi {
+        1
+      } else if at - lo <= hi - at {
+        0
+      } else {
+        1
+      }
+      tapped.v = which
+      put(which, at)
+    }
+    let track = Pressable(
+      row,
+      label=fn() { label },
+      on_press=tap,
+      feel=PressFeel::None,
+      disabled=disabled,
+      role=view::Role::Group,
+      children=fn(s : view::View) -> Unit {
+        track_of.v = Some(s)
+        let _ = gives_way(s).height(view::Live::Is(Some(hit))).center()
+        // (a value said while no pointer has its knob: sprung there from where it is drawn)
+        s.reacts(lo_part, fn(p : Double) -> Unit {
+          if dragging.v != 0 && ways[0].target() != p {
+            spring(0, s, p)
+          }
+        }, at_start=false)
+        s.reacts(hi_part, fn(p : Double) -> Unit {
+          if dragging.v != 1 && ways[1].target() != p {
+            spring(1, s, p)
+          }
+        }, at_start=false)
+        slider_track_range(s, ways[0], ways[1], r)
+        for k in 0..<2 {
+          // (each knob's own index, held by what it makes: never the loop's, read after it has gone on)
+          let i = k
+          let way = ways[i]
+          let name = if i == 0 { low_label } else { high_label }
+          let part = if i == 0 { lo_part } else { hi_part }
+          // (a pin as wide as the knob's travel slid by its way: its end is the knob's middle; the active knob paints
+          // on top of the resting one when they approach)
+          let _ = s.box(fn(pin : view::View) -> Unit {
+            let _ = pin
+            .over(view::Live::Is(true), edges=(Some(r), Some(0.0), Some(r), Some(0.0)))
+            .drawn_over_in(s, view::Live::By(fn() { active_knob.get() == i }))
+            let _ = desktop_tokens::moved_by_way(pin, way, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
+              ((way.value_at(t) - 1.0) * w, 0.0)
+            })
+            // (the knob's own reach, a pointer's square on its middle: said as one of the two sliders)
+            let _ = pin.box(fn(reach : view::View) -> Unit {
+              let _ = reach
+              .over(view::Live::Is(true), edges=(None, Some(0.0), Some(-hit / 2.0), None))
+              .fixed(hit, hit)
+              .center()
+              .focusable(view::Live::By(fn() { !disabled() }), keys=0)
+              .on_key(fn(k : view::Key) -> Bool {
+                // (the key is the focused knob's alone)
+                if signals::untracked(disabled) || k.mods != 0 || !signals::untracked(fn() { reach.focused() }) {
+                  return false
+                }
+                let now = headless::slider_snap(signals::untracked(if i == 0 { low } else { high }), min, max, snap)
+                match slider_key_to(k.code, now, min, max, arrow, page) {
+                  Some(to) => {
+                    if active_knob.untracked() != i {
+                      active_knob.set(i)
+                    }
+                    put(i, range_slider_unit((to - min) / span))
+                    true
+                  }
+                  None => false
+                }
+              })
+              .says(view::Live::By(fn() {
+                let now = headless::slider_snap(if i == 0 { low() } else { high() }, min, max, snap)
+                let off = disabled()
+                Some(
+                  view::said(
+                    view::Role::Slider,
+                    label="\{label} \{name}",
+                    value=said(now),
+                    range=(min, now, max),
+                    disabled=off,
+                    actions=if off { [] } else { [view::Action::Increment, view::Action::Decrement] },
+                  ),
+                )
+              }))
+              .on_step(fn(by : Int) {
+                if signals::untracked(disabled) {
+                  return
+                }
+                let unit = if snap > 0.0 { snap / span } else { desktop_tokens::slider_page_share }
+                put(i, signals::untracked(part) + by.to_double() * unit)
+              })
+              let _ = knobs[i].view(reach, focus_by=reach)
+              // (the knob the keyboard's focus comes to rises over the other, its ring never under it)
+              reach.reacts(fn() { reach.focused() }, fn(now : Bool) -> Unit {
+                if now && active_knob.untracked() != i {
+                  active_knob.set(i)
+                }
+              }, at_start=false)
+            })
+          })
+        }
+      },
+    )
+    // (a pointer gone along the track past the slop is a drag, no tap: one that went down on a knob carries it, told
+    // from where it went down, the knob carried from where it was drawn then, the grab offset kept; one that went down
+    // on two together takes the one it goes towards; one that went down elsewhere moves nothing. Up and down is left
+    // to what scrolls the page, and once a knob is taken, to nothing)
+    // (the knob taken, `2` not yet told, where the pointer went down and where each knob was drawn then)
+    let grab : signals::Ref[Option[(Int, Double, Double, Double)]] = signals::ref_new(None)
+    // (at a stop, an end or the other knob, as the last move left it: a tick as it gets to one)
+    let stopped = signals::ref_new(false)
+    // (the knob a drag carries, `-1` none: it swells however far the pointer strays)
+    let carried = signals::signal(-1)
+    let settle = fn(i : Int) {
+      let p = signals::untracked(if i == 0 { lo_part } else { hi_part })
+      let w = ways[i]
+      if (w.target() - p).abs() > 1.0e-9 || (w.value_at(track.drawn_at()) - p).abs() > 1.0e-9 {
+        desktop_tokens::go_way(w, track, p, desktop_tokens::m_move, reach=signals::untracked(fn() { travel(track) }) + knob, tint=0.0, marks_turn=true)
+      }
+    }
+    let cancel_drag = fn() -> Unit {
+      grab.v = None
+      stopped.v = false
+      carried.set(-1)
+      let i = dragging.v
+      if i >= 0 {
+        dragging.v = -1
+        settle(i)
+      }
+    }
+    row.reacts(disabled, fn(off : Bool) -> Unit {
+      if off {
+        cancel_drag()
+      }
+    }, at_start=false)
+    let _ = row.owns(fn() {
+      grab.v = None
+      dragging.v = -1
+      ways[0].stop()
+      ways[1].stop()
+      knobs[0].stop()
+      knobs[1].stop()
+    })
+    let carry = fn(d : view::Drag) -> Unit {
+      if signals::untracked(disabled) {
+        cancel_drag()
+        return
+      }
+      guard grab.v is Some((which, wx, at_lo, at_hi)) else { return }
+      let dx = d.wx - wx
+      let i = if which == 2 {
+        if dx > 0.0 {
+          1
+        } else if dx < 0.0 {
+          0
+        } else {
+          return
+        }
+      } else {
+        which
+      }
+      grab.v = Some((i, wx, at_lo, at_hi))
+      // (carried: it stays swelled however far the pointer strays; two together, the one it goes towards)
+      if carried.untracked() != i {
+        carried.set(i)
+      }
+      let w = travel(track)
+      // (the other knob as it stands: what this one stops short of)
+      // (the other knob's value as it stands: what this one stops short of, on a step where there are steps)
+      let (least, most) = if i == 0 {
+        let h0 = headless::slider_snap(signals::untracked(high), min, max, snap)
+        (0.0, (range_slider_most_low(h0, min_gap, min, max, snap) - min) / span)
+      } else {
+        let l0 = headless::slider_snap(signals::untracked(low), min, max, snap)
+        ((range_slider_least_high(l0, min_gap, min, max, snap) - min) / span, 1.0)
+      }
+      let p = range_slider_within((if i == 0 { at_lo } else { at_hi }) + dx / w, range_slider_unit(least), range_slider_unit(most))
+      let at_stop = (p - least).abs() < 1.0e-9 || (p - most).abs() < 1.0e-9
+      if at_stop && !stopped.v {
+        desktop_tokens::haptic_select()
+      }
+      stopped.v = at_stop
+      dragging.v = i
+      if active_knob.untracked() != i {
+        active_knob.set(i)
+      }
+      ways[i].put(p)
+      knobs[i].drag_speed(d.vx() * 1000.0)
+      put(i, p)
+    }
+    // (each knob held: a pointer come down on it (two together: neither, till told apart), shown pressed as a press is,
+    // or a drag carrying it; the active knob paints on top of the resting one)
+    for i in 0..<2 {
+      let idx = i
+      row.reacts(fn() {
+        if disabled() {
+          return false
+        }
+        let c = carried.get()
+        if c >= 0 {
+          return c == idx
+        }
+        pressable_held(track) &&
+        signals::untracked(fn() {
+          let (px, _) = row.window_down_point()
+          let (tx, _, _, _) = track.rect()
+          let at = row.drawn_at()
+          let w = travel(track)
+          range_slider_pick(px, tx + r + ways[0].value_at(at) * w, tx + r + ways[1].value_at(at) * w, hit) == idx
+        })
+      }, fn(held : Bool) -> Unit {
+        if held && active_knob.untracked() != idx {
+          active_knob.set(idx)
+        }
+        knobs[idx].hold(held)
+      }, at_start=false)
+    }
+    // (the track takes the pointer's press, never the keyboard's focus: each knob takes it on its own)
+    let _ = track.focusable(view::Live::Is(false))
+    let _ = row
+    .claims(
+      fn(dx : Double, dy : Double) -> Bool { !signals::untracked(disabled) && dx.abs() > desktop_tokens::press_slop() && dx.abs() > dy.abs() },
+      from=fn(_x : Double, _y : Double) -> Bool { !signals::untracked(disabled) },
+    )
+    .on_drag(whole=true, captures=true, fn(d : view::Drag) -> Unit {
+      match d.kind {
+        view::DragIs::Down => {
+          stopped.v = false
+          if signals::untracked(disabled) {
+            grab.v = None
+            return
+          }
+          let (tx, _, _, _) = track.rect()
+          // (where each is seen as the pointer comes down: what the pointer aims at)
+          let at = row.drawn_at()
+          let lo = ways[0].value_at(at)
+          let hi = ways[1].value_at(at)
+          let w = travel(track)
+          let which = range_slider_pick(d.wx, tx + r + lo * w, tx + r + hi * w, hit)
+          grab.v = if which >= 0 { Some((which, d.wx, lo, hi)) } else { None }
+        }
+        view::DragIs::Moved => carry(d)
+        view::DragIs::Up => {
+          if signals::untracked(disabled) {
+            cancel_drag()
+            return
+          }
+          // (only a drag carries a knob to where it is let go: a tap on a knob leaves it)
+          let i = dragging.v
+          if i >= 0 {
+            carry(d)
+          }
+          grab.v = None
+          stopped.v = false
+          dragging.v = -1
+          carried.set(-1)
+          // (where the values stand: where the pointer left the knob, or the step nearest it)
+          if i >= 0 {
+            settle(i)
+          }
+        }
+        view::DragIs::Off => cancel_drag()
+      }
+    })
+  })
+}
