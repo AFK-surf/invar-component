@@ -1,0 +1,186 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Four looks, three across.
+fn choice_tiles_test_options() -> Array[ChoiceTile] {
+  [
+    ChoiceTile::new("Light", glyph="sun"),
+    ChoiceTile::new("Dark", glyph="moon"),
+    ChoiceTile::new("Auto", glyph="sparkles", detail="Follows the system"),
+    ChoiceTile::new("Sepia", glyph="file-text"),
+  ]
+}
+
+///| Choice tiles in a window, `chosen` what is chosen.
+fn choice_tiles_test_tree(
+  chosen : signals::Signal[Array[Int]],
+  multiple~ : Bool = false,
+  preset~ : signals::Signal[desktop_tokens::SuitePreset] = test_support_preset(),
+) -> ui::Tester {
+  test_support_tester(preset, fn(p) {
+    let _ = ChoiceTiles(p, options=choice_tiles_test_options(), chosen=fn() { chosen.get() }, on_change=fn(xs) { chosen.set(xs) }, label="Appearance", multiple~)
+  })
+}
+
+///| The accent rings drawn and seen (`choice_tile_ring` wide in the accent).
+fn choice_tiles_test_rings(t : ui::Tester) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  let accent = desktop_tokens::Theme::light().accent
+  for d in t.drawn() {
+    if d.edge.0 == desktop_tokens::choice_tile_ring && d.edge.1 == accent && motion_budget_seen(d) > 0.5 {
+      out.push(d)
+    }
+  }
+  out
+}
+
+///| Where tile `name` is.
+fn choice_tiles_test_rect(t : ui::Tester, role : view::Role, name : String) -> (Double, Double, Double, Double) {
+  t.all(role, label=name)[0].rect
+}
+
+test "choice_tiles: the arrow keys move in a grid, never off it" {
+  debug_assert(choice_tiles_step(0, ui::key_code_right, n=4, cols=3) == 1, "right")
+  debug_assert(choice_tiles_step(1, ui::key_code_down, n=4, cols=3) == 1, "no tile under it: stays")
+  debug_assert(choice_tiles_step(0, ui::key_code_down, n=4, cols=3) == 3, "down")
+  debug_assert(choice_tiles_step(3, ui::key_code_up, n=4, cols=3) == 0, "up")
+  debug_assert(choice_tiles_step(0, ui::key_code_left, n=4, cols=3) == 0, "never off it")
+}
+
+test "choice_tiles: a grid of well tiles, a card's corners, glyph over name; one ring round the chosen, on its edge; both looks" {
+  for dark in [false, true] {
+    let chosen = signals::signal([2])
+    let t = choice_tiles_test_tree(chosen, preset=test_support_preset(dark~))
+    let th = desktop_tokens::Theme::of(dark)
+    debug_assert(t.all(view::Role::Radio).length() == 4, "four radios")
+    debug_assert(t.all(view::Role::Radio, label="Auto", checked=view::Check::On).length() == 1, "auto chosen")
+    let (lx, ly, lw, lh) = choice_tiles_test_rect(t, view::Role::Radio, "Light")
+    let (dx, _, _, _) = choice_tiles_test_rect(t, view::Role::Radio, "Dark")
+    let (_, sy, _, _) = choice_tiles_test_rect(t, view::Role::Radio, "Sepia")
+    debug_assert(lh >= desktop_tokens::choice_tile_h && lw >= desktop_tokens::choice_tile_w, "a tile's size: \{lw}×\{lh}")
+    debug_assert(test_support_near(dx - lx, lw + desktop_tokens::choice_tiles_gap, tol=0.6), "three across")
+    debug_assert(sy > ly + lh, "the fourth under")
+    debug_assert(test_support_words(t, "Follows the system").ink == th.ink2, "its quieter line")
+    let accent = th.accent
+    let mut rings = 0
+    let (ax, ay, aw, ah) = choice_tiles_test_rect(t, view::Role::Radio, "Auto")
+    for d in t.drawn() {
+      if d.edge.0 == desktop_tokens::choice_tile_ring && d.edge.1 == accent && motion_budget_seen(d) > 0.5 {
+        rings = rings + 1
+        debug_assert(test_support_near(d.x, ax, tol=0.6) && test_support_near(d.y, ay, tol=0.6) && test_support_near(d.w, aw, tol=0.6) && test_support_near(d.h, ah, tol=0.6), "on the chosen tile's edge")
+        debug_assert(d.radius == desktop_tokens::choice_tile_r, "concentric: the tile's corners")
+      }
+    }
+    debug_assert(rings == 1, "one ring: \{rings}")
+    debug_assert(test_support_idle(t) == 0, "at rest")
+  }
+}
+
+test "choice_tiles: the ring slides across and down to the one chosen, on the compositor at 120 and 240Hz, never past it" {
+  for period in motion_budget_periods {
+    let chosen = signals::signal([0])
+    let t = choice_tiles_test_tree(chosen)
+    t.set_frame_period(period)
+    let (x0, y0, _, _) = choice_tiles_test_rect(t, view::Role::Radio, "Light")
+    let (x3, y3, _, _) = choice_tiles_test_rect(t, view::Role::Radio, "Sepia")
+    let (x1, _, _, _) = choice_tiles_test_rect(t, view::Role::Radio, "Dark")
+    motion_budget_after(t, fn() { t.click(view::Role::Radio, label="Dark") }, label="across \{period}", exempt=0, frames=150)
+    debug_assert(chosen.get() == [1], "dark chosen")
+    let r = choice_tiles_test_rings(t)[0]
+    debug_assert(test_support_near(r.x, x1, tol=0.6), "on dark")
+    motion_budget_after(t, fn() { t.click(view::Role::Radio, label="Sepia") }, label="down \{period}", exempt=0, frames=150)
+    let r2 = choice_tiles_test_rings(t)[0]
+    debug_assert(test_support_near(r2.x, x3, tol=0.6) && test_support_near(r2.y, y3, tol=0.6), "on sepia")
+    // (frame by frame back to light: between the two, never past)
+    t.click(view::Role::Radio, label="Light")
+    for _i = 0; _i < 40; _i = _i + 1 {
+      let _ = t.frame(ms=period)
+      let d = choice_tiles_test_rings(t)[0]
+      debug_assert(d.y <= y3 + 0.5 && d.y >= y0 - 0.5 && d.x >= x0 - 0.5, "never past: \{d.x},\{d.y}")
+    }
+  }
+}
+
+test "choice_tiles: turned mid-slide, the ring goes on from where it is drawn" {
+  let chosen = signals::signal([0])
+  let t = choice_tiles_test_tree(chosen)
+  t.click(view::Role::Radio, label="Auto")
+  let _ = t.frames(3, ms=16.0)
+  let mid = choice_tiles_test_rings(t)[0].x
+  t.click(view::Role::Radio, label="Light")
+  let _ = t.frame(ms=1000.0 / 240.0)
+  let first = choice_tiles_test_rings(t)[0].x
+  let _ = t.frames(4, ms=1000.0 / 240.0)
+  let later = choice_tiles_test_rings(t)[0].x
+  debug_assert((first - mid).abs() < 40.0, "on from where it was drawn: \{first} vs \{mid}")
+  debug_assert(later < first + 40.0, "turning back: \{later} vs \{first}")
+  let _ = t.frames(60, ms=16.0)
+  let (x0, _, _, _) = choice_tiles_test_rect(t, view::Role::Radio, "Light")
+  debug_assert(test_support_near(choice_tiles_test_rings(t)[0].x, x0, tol=0.6), "back on light")
+}
+
+test "choice_tiles: with the focus in the group the arrow keys move the choice and the focus" {
+  let chosen = signals::signal([0])
+  let t = choice_tiles_test_tree(chosen)
+  t.tab()
+  let _ = t.frames(5, ms=16.0)
+  t.key(ui::key_code_right)
+  let _ = t.frames(5, ms=16.0)
+  debug_assert(chosen.get() == [1], "right: dark")
+  t.key(ui::key_code_left)
+  t.key(ui::key_code_down)
+  let _ = t.frames(5, ms=16.0)
+  debug_assert(chosen.get() == [3], "down: sepia")
+  match t.focused() {
+    Some(n) => debug_assert(n.describe().contains("Sepia"), "the focus with it")
+    None => abort("nothing focused")
+  }
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(test_support_idle(t) == 0, "at rest")
+}
+
+test "choice_tiles: several chosen, each ring and check badge comes and goes on its own on the compositor; Space chooses" {
+  let chosen : signals::Signal[Array[Int]] = signals::signal([])
+  let t = choice_tiles_test_tree(chosen, multiple=true)
+  debug_assert(t.all(view::Role::Checkbox).length() == 4, "four checkboxes")
+  debug_assert(choice_tiles_test_rings(t).length() == 0, "none ringed")
+  test_support_composited(t, fn() { t.click(view::Role::Checkbox, label="Light") }, label="one")
+  test_support_composited(t, fn() { t.click(view::Role::Checkbox, label="Sepia") }, label="two")
+  debug_assert(chosen.get() == [0, 3], "both")
+  debug_assert(choice_tiles_test_rings(t).length() == 2, "two rings")
+  test_support_composited(t, fn() { t.click(view::Role::Checkbox, label="Light") }, label="one let go")
+  debug_assert(chosen.get() == [3] && choice_tiles_test_rings(t).length() == 1, "one left")
+}
+
+test "choice_tiles: a suite switch lays nothing out" {
+  let preset = test_support_preset()
+  let t = choice_tiles_test_tree(signals::signal([1]), preset~)
+  test_support_composited(t, fn() { preset.set(preset.get().with_dark(true)) }, label="look")
+  test_support_composited(t, fn() { preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), accent: desktop_tokens::AccentColor::Violet }) }, label="accent")
+  test_support_composited(t, fn() { preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), style: desktop_tokens::DesktopStyle::Sera }) }, label="corners")
+}
+
+test "choice_tiles: tiles of more words and fewer stand one height, row by row; the ring round one in the second row is its size" {
+  let chosen = signals::signal([3])
+  let t = choice_tiles_test_tree(chosen)
+  let (_, _, _, lh) = choice_tiles_test_rect(t, view::Role::Radio, "Light")
+  let (_, _, _, ah) = choice_tiles_test_rect(t, view::Role::Radio, "Auto")
+  let (sx, sy, sw, sh) = choice_tiles_test_rect(t, view::Role::Radio, "Sepia")
+  debug_assert(test_support_near(lh, ah, tol=0.6) && test_support_near(sh, ah, tol=0.6), "one height: \{lh} \{ah} \{sh}")
+  let at_rest = fn(what : String) {
+    let rings = choice_tiles_test_rings(t)
+    debug_assert(rings.length() == 1, "\{what}: one ring \{rings.length()}")
+    let d = rings[0]
+    debug_assert(test_support_near(d.x, sx, tol=0.6) && test_support_near(d.y, sy, tol=0.6) && test_support_near(d.w, sw, tol=0.6) && test_support_near(d.h, sh, tol=0.6), "\{what}: on its edge: \{d.x},\{d.y} \{d.w}×\{d.h} vs \{sx},\{sy} \{sw}×\{sh}")
+  }
+  at_rest("chosen at first")
+  // (to the first row and back down: on the second row's tile again, its size)
+  t.click(view::Role::Radio, label="Light")
+  let _ = t.frames(60, ms=16.0)
+  t.click(view::Role::Radio, label="Sepia")
+  let _ = t.frames(60, ms=16.0)
+  at_rest("slid back down")
+  debug_assert(test_support_idle(t) == 0, "at rest")
+}
