@@ -1,0 +1,1032 @@
+///| How agents work together and with the person they work for: a plan to look over before it runs and its roadmap, a
+///| ledger of what was spent, findings and the stack they pile into, checkpoints to rewind to, branches a run forks
+///| into, a consensus of answers, a handoff passed along like a relay, a stream of what was said, a self-review loop,
+///| parallel attempts and the bracket a judge picks the best of them in, and the three asks that stop on a person: an
+///| approval, a permission and a decision.
+///|
+///| Every one is composed of the suite's pieces (`m_agent.pion`) and the library's controls; none paints. A state turns
+///| in place (`AgentStateTag`), a choice pops its mark in (`SelectionIndicator`), and an ask turns from its buttons
+///| into what was decided (`DecisionBar`) in the same room, so deciding lays nothing out (`laid == 0`) and the window
+///| rests after it (`idle == 0`). A long ledger or stream is windowed by number (`View::list_uniform`): its work never
+///| grows with how much it holds.
+
+import "desktop_tokens"
+import "headless_core"
+import "icons"
+import "signals"
+import "ui"
+import "view"
+
+// ── Deciding ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+///| What a person said of an ask: nothing yet, yes, or no.
+#derive(Eq)
+pub enum Decision {
+  DecisionOpen
+  DecisionApproved
+  DecisionDenied
+}
+
+///| Its face's place in a `DecisionBar`.
+fn agent_collab_decision_at(d : Decision) -> Int {
+  match d {
+    DecisionOpen => 0
+    DecisionApproved => 1
+    DecisionDenied => 2
+  }
+}
+
+///| How much an ask risks: told by its badge's colour and word.
+#derive(Eq)
+pub enum RiskLevel {
+  RiskLow
+  RiskMedium
+  RiskHigh
+}
+
+///| What a risk's badge says.
+pub fn RiskLevel::word(self : RiskLevel) -> String {
+  match self {
+    RiskLow => "Low risk"
+    RiskMedium => "Medium risk"
+    RiskHigh => "High risk"
+  }
+}
+
+///| The ink a risk's badge is filled with.
+pub fn RiskLevel::tone(self : RiskLevel) -> Ink {
+  match self {
+    RiskLow => Ink::Positive
+    RiskMedium => Ink::Warning
+    RiskHigh => Ink::Danger
+  }
+}
+
+///| An ask's answer (followed): while `decision` is open, Deny (quiet) and the commit (`approve_label`, in ink) side by
+///| side, `on_deny` and `on_approve` told as they are pressed; once decided, in the same room, a tick and
+///| `approved_said` or a cross and `denied_said`, cross-fading in place of the buttons (nothing laid out).
+#render_thread
+pub fn DecisionBar(
+  parent : view::View,
+  decision~ : () -> Decision,
+  on_approve~ : () -> Unit,
+  on_deny~ : () -> Unit,
+  approve_label~ : String = "Approve",
+  deny_label~ : String = "Deny",
+  approved_said~ : String = "Approved",
+  denied_said~ : String = "Denied",
+  size~ : ButtonSize = ButtonSize::S,
+) -> view::View {
+  let m = button_metrics(size)
+  let stamp = fn(icon : String, said : String, ink : Ink) -> (view::View, () -> Bool) -> Unit {
+    fn(face : view::View, _on : () -> Bool) -> Unit {
+      let _ = face.gap(view::Live::By(fn() { desktop_tokens::theme(face).gap(desktop_tokens::agent_tag_gap) }))
+      let _ = Glyph(face, name=icon, size=m.glyph, ink~)
+      let _ = Label(face, text=fn() { said }, style=m.style, weight=desktop_tokens::w_medium, ink~, lines=Lines::Clip)
+    }
+  }
+  AgentSwap(parent, at=fn() { agent_collab_decision_at(decision()) }, line=fn() { m.h }, faces=[
+    fn(face : view::View, _on : () -> Bool) -> Unit {
+      let _ = face.gap(view::Live::By(fn() { desktop_tokens::theme(face).gap(desktop_tokens::agent_card_gap) }))
+      let _ = Button(face, label=fn() { deny_label }, on_press=on_deny, kind=ButtonKind::Secondary, size~)
+      let _ = Button(face, label=fn() { approve_label }, on_press=on_approve, kind=ButtonKind::Ink, size~)
+    },
+    stamp("check-circle", approved_said, Ink::Positive),
+    stamp("x-circle", denied_said, Ink::Danger),
+  ])
+}
+
+///| Whether `k` approves an ask (Return with ⌘ on a Mac, Ctrl elsewhere) on `p`.
+fn agent_collab_approves(k : view::Key, p : desktop_tokens::DesktopPlatform) -> Bool {
+  let want = if p == desktop_tokens::DesktopPlatform::Mac { ui::mod_cmd } else { ui::mod_ctrl }
+  k.code == headless_core::key_enter && k.mods == want
+}
+
+///| `card` answering its keys while they are in it and nothing is decided: ⌘Return approves, Escape denies.
+fn agent_collab_decide_keys(card : view::View, decision : () -> Decision, on_approve : () -> Unit, on_deny : () -> Unit) -> Unit {
+  let _ = card.on_key(fn(k : view::Key) -> Bool {
+    let open = signals::untracked(decision) == DecisionOpen && signals::untracked(fn() { card.focus_within() })
+    if !open {
+      false
+    } else if agent_collab_approves(k, desktop_tokens::platform_now(card)) {
+      on_approve()
+      true
+    } else if k.code == headless_core::key_escape && k.mods == 0 {
+      on_deny()
+      true
+    } else {
+      false
+    }
+  })
+}
+
+///| An approval card: an agent asks before it acts. Its head (a shield, `title`, the `risk` badge), what it will do
+///| (`preview`, followed), how long till it gives up asking (`countdown`, followed, where said), the shortcuts, and its
+///| answer (`DecisionBar`): Approve and Deny, ⌘Return and Escape while the keys are in it, turning in place into what
+///| was decided.
+#render_thread
+pub fn ApprovalCard(
+  parent : view::View,
+  title~ : String,
+  risk~ : RiskLevel = RiskLevel::RiskMedium,
+  preview~ : () -> String,
+  decision~ : () -> Decision,
+  on_approve~ : () -> Unit,
+  on_deny~ : () -> Unit,
+  countdown? : () -> String,
+  width~ : Double = desktop_tokens::agent_island_w,
+) -> view::View {
+  AgentCard(parent, width~, children=fn(card : view::View) -> Unit {
+    said_group(card, title)
+    agent_collab_decide_keys(card, decision, on_approve, on_deny)
+    let _ = AgentRow(card, children=fn(head : view::View) -> Unit {
+      let _ = Glyph(head, name="shield-check", size=desktop_tokens::g_16, ink=Ink::Secondary)
+      let _ = AgentTitle(head, text=fn() { title })
+      let _ = Badge(head, kind=fn() { BadgeKind::Text(risk.word()) }, tone=risk.tone())
+    })
+    let _ = AgentNote(card, text=preview, most=3)
+    let _ = AgentRow(card, children=fn(foot : view::View) -> Unit {
+      let _ = DecisionBar(foot, decision~, on_approve~, on_deny~)
+      let _ = foot.box(fn(gap : view::View) -> Unit { let _ = gap.grow(view::Live::Is(1.0)) })
+      match countdown {
+        Some(f) => { let _ = Caption(foot, text=f, ink=Ink::Tertiary, lines=Lines::Clip, tabular=true) }
+        None => ()
+      }
+      let _ = Shortcut(foot, mods=[desktop_tokens::KeyMod::Command], key="↵")
+    })
+  })
+}
+
+///| A permission an agent asks for: its face and name, what it would do (`action`), the reach it asks (`reach`, said
+///| one after another), and Allow or Deny, turning in place into what was decided.
+#render_thread
+pub fn PermissionRequest(
+  parent : view::View,
+  agent~ : String,
+  action~ : String,
+  reach~ : Array[String] = [],
+  decision~ : () -> Decision,
+  on_allow~ : () -> Unit,
+  on_deny~ : () -> Unit,
+  width~ : Double = desktop_tokens::agent_island_w,
+) -> view::View {
+  AgentCard(parent, width~, children=fn(card : view::View) -> Unit {
+    said_group(card, "\{agent} asks to \{action}")
+    agent_collab_decide_keys(card, decision, on_allow, on_deny)
+    let _ = AgentRow(card, children=fn(head : view::View) -> Unit {
+      let _ = AgentFace(head, name=agent)
+      let _ = AgentTitle(head, text=fn() { agent })
+      let _ = Glyph(head, name="lock", size=desktop_tokens::g_14, ink=Ink::Tertiary)
+    })
+    let _ = AgentNote(card, text=fn() { action }, most=3)
+    if reach.length() > 0 {
+      let _ = AgentRow(card, children=fn(row : view::View) -> Unit {
+        let _ = Glyph(row, name="key", size=desktop_tokens::g_12, ink=Ink::Tertiary)
+        for r in reach {
+          let _ = Caption(row, text=fn() { r }, lines=Lines::One)
+        }
+      })
+    }
+    let _ = DecisionBar(card, decision~, on_approve=on_allow, on_deny~, approve_label="Allow", approved_said="Allowed")
+  })
+}
+
+///| A decision only a person can make: `question`, its `options` (a radio each, `detail` under them), and the commit
+///| (`decide_label`), which tells `on_decide` the option chosen and turns in place into what was decided.
+#render_thread
+pub fn DecisionCard(
+  parent : view::View,
+  question~ : String,
+  options~ : Array[RadioChoice],
+  chosen~ : () -> String,
+  on_choose~ : (String) -> Unit,
+  decision~ : () -> Decision,
+  on_decide~ : () -> Unit,
+  on_dismiss~ : () -> Unit,
+  width~ : Double = desktop_tokens::agent_island_w,
+) -> view::View {
+  AgentCard(parent, width~, children=fn(card : view::View) -> Unit {
+    said_group(card, question)
+    let _ = AgentRow(card, children=fn(head : view::View) -> Unit {
+      let _ = Glyph(head, name="help-circle", size=desktop_tokens::g_16, ink=Ink::Accent)
+      let _ = AgentTitle(head, text=fn() { question })
+    })
+    let _ = RadioGroup(card, label=question, value=chosen, on_change=on_choose, choices=options, disabled=fn() { decision() != DecisionOpen })
+    let _ = DecisionBar(card, decision~, on_approve=on_decide, on_deny=on_dismiss, approve_label="Decide", deny_label="Not now", approved_said="Decided", denied_said="Set aside")
+  })
+}
+
+// ── Plans, roadmaps, checkpoints ─────────────────────────────────────────────────────────────────────────────────
+
+///| A step of a plan: told by `id`, its `title`, its `state`, what is said under it (`note`) and how long it took or
+///| has taken (`took`, as said).
+#derive(Eq)
+pub struct PlanStep {
+  pub id : String
+  pub title : String
+  pub state : AgentState
+  pub note : String
+  pub took : String
+}
+
+///| A `PlanStep`.
+pub fn plan_step(id : String, title : String, state~ : AgentState = AgentState::AgentQueued, note~ : String = "", took~ : String = "") -> PlanStep {
+  PlanStep::{ id, title, state, note, took }
+}
+
+///| How many of `steps` are done.
+pub fn plan_done(steps : Array[PlanStep]) -> Int {
+  let mut n = 0
+  for s in steps {
+    if s.state == AgentState::AgentDone {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///| `steps` with the one told by `id` moved `by` places (kept within them).
+pub fn plan_move(steps : Array[PlanStep], id : String, by : Int) -> Array[PlanStep] {
+  let out = steps.copy()
+  for i, s in steps {
+    if s.id == id {
+      let j = if i + by < 0 { 0 } else if i + by >= steps.length() { steps.length() - 1 } else { i + by }
+      let _ = out.remove(i)
+      out.insert(j, s)
+      return out
+    }
+  }
+  out
+}
+
+///| A plan's row: its number, its title and note, how long it took, its state; at its end, shown as the pointer comes
+///| (always for a failed step), Up, Down, Retry and Remove.
+fn agent_collab_step_row(
+  slot : view::View,
+  sig : signals::Signal[PlanStep],
+  number : () -> Int,
+  on_retry : (String) -> Unit,
+  on_move : (String, Int) -> Unit,
+  on_remove : (String) -> Unit,
+) -> Unit {
+  let id = signals::untracked(fn() { sig.get().id })
+  let _ = AgentRow(slot, children=fn(row : view::View) -> Unit {
+    let _ = row.box(fn(mark : view::View) -> Unit {
+      let _ = mark.width(view::Live::Is(Some(desktop_tokens::agent_mark_w))).shrink(view::Live::Is(0.0))
+      let _ = Caption(mark, text=fn() { "\{number()}" }, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
+    })
+    let _ = row.box(fn(words : view::View) -> Unit {
+      let _ = words.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+      let _ = AgentTitle(words, text=fn() { sig.get().title })
+      words.show(fn() { sig.get().note != "" }, fn(n : view::View) -> Unit { let _ = AgentNote(n, text=fn() { sig.get().note }, most=1) }, at_once=true)
+    })
+    let _ = Caption(row, text=fn() { sig.get().took }, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
+    let _ = AgentStateTag(row, state=fn() { sig.get().state })
+    let _ = AgentReveal(row, near=slot, label=fn() { sig.get().title }, always=fn() { sig.get().state == AgentState::AgentFailed }, children=fn(tray : view::View) -> Unit {
+      let _ = IconButton(tray, icon="arrow-up", label=fn() { "Move up" }, on_press=fn() { on_move(id, -1) }, size=IconButtonSize::Compact)
+      let _ = IconButton(tray, icon="arrow-down", label=fn() { "Move down" }, on_press=fn() { on_move(id, 1) }, size=IconButtonSize::Compact)
+      let _ = IconButton(tray, icon="refresh", label=fn() { "Retry from here" }, on_press=fn() { on_retry(id) }, size=IconButtonSize::Compact)
+      let _ = IconButton(tray, icon="trash", label=fn() { "Remove" }, on_press=fn() { on_remove(id) }, size=IconButtonSize::Compact)
+    })
+  })
+}
+
+///| A plan to look over before it runs, and to follow as it does: `title` and how many steps it has, each step a row
+///| (`agent_collab_step_row`) that turns its state in place, its actions shown as the pointer comes (always on a failed
+///| one: Retry from here). `on_move` (a step's id, `-1` up or `1` down), `on_retry` and `on_remove` told by them;
+///| `on_add`, where said, adds a step (a quiet button at its foot).
+#render_thread
+pub fn AgentPlan(
+  parent : view::View,
+  title~ : String = "Plan",
+  steps~ : () -> Array[PlanStep],
+  on_retry~ : (String) -> Unit = fn(_) { () },
+  on_move~ : (String, Int) -> Unit = fn(_, _) { () },
+  on_remove~ : (String) -> Unit = fn(_) { () },
+  on_add? : () -> Unit,
+) -> view::View {
+  AgentCard(parent, children=fn(card : view::View) -> Unit {
+    said_group(card, title)
+    let _ = AgentHead(card, title~, meta=fn() { "\{steps().length()} steps" })
+    let _ = card.box(fn(list : view::View) -> Unit {
+      list.each(steps, fn(s : PlanStep) { s.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[PlanStep]) -> Unit {
+        let id = signals::untracked(fn() { sig.get().id })
+        let number = fn() {
+          let mut n = 0
+          for i, s in steps() {
+            if s.id == id {
+              n = i + 1
+            }
+          }
+          n
+        }
+        agent_collab_step_row(slot, sig, number, on_retry, on_move, on_remove)
+      })
+    })
+    match on_add {
+      Some(add) => { let _ = Button(card, label=fn() { "Add step" }, on_press=add, kind=ButtonKind::Ghost, size=ButtonSize::S, icon="plus") }
+      None => ()
+    }
+  })
+}
+
+///| A phase of a roadmap: told by `id`, its `title`, how far along it is (`share`, `0 … 1`), its `state` and when it is
+///| due (`due`, as said).
+#derive(Eq)
+pub struct RoadmapPhase {
+  pub id : String
+  pub title : String
+  pub share : Double
+  pub state : AgentState
+  pub due : String
+}
+
+///| A `RoadmapPhase`.
+pub fn roadmap_phase(id : String, title : String, share~ : Double = 0.0, state~ : AgentState = AgentState::AgentQueued, due~ : String = "") -> RoadmapPhase {
+  RoadmapPhase::{ id, title, share, state, due }
+}
+
+///| A roadmap: each phase a row of its title and when it is due, its state, and a bar of how far along it is (sliding,
+///| nothing laid out, as it moves on).
+#render_thread
+pub fn AgentRoadmap(parent : view::View, title~ : String = "Roadmap", phases~ : () -> Array[RoadmapPhase]) -> view::View {
+  AgentCard(parent, children=fn(card : view::View) -> Unit {
+    said_group(card, title)
+    let _ = AgentHead(card, title~)
+    card.each(phases, fn(p : RoadmapPhase) { p.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[RoadmapPhase]) -> Unit {
+      let _ = slot.gap(view::Live::By(fn() { desktop_tokens::theme(slot).gap(desktop_tokens::sp_4) }))
+      let _ = AgentRow(slot, children=fn(row : view::View) -> Unit {
+        let _ = AgentTitle(row, text=fn() { sig.get().title })
+        let _ = Caption(row, text=fn() { sig.get().due }, ink=Ink::Tertiary, lines=Lines::Clip)
+        let _ = AgentStateTag(row, state=fn() { sig.get().state })
+      })
+      let _ = ProgressBar(slot, value=fn() { sig.get().share }, label=signals::untracked(fn() { sig.get().title }))
+    })
+  })
+}
+
+///| A checkpoint of a run: told by `id`, its `title` and when it was made (`at`, as said).
+#derive(Eq)
+pub struct Checkpoint {
+  pub id : String
+  pub title : String
+  pub at : String
+}
+
+///| A `Checkpoint`.
+pub fn checkpoint(id : String, title : String, at~ : String = "") -> Checkpoint {
+  Checkpoint::{ id, title, at }
+}
+
+///| A run's checkpoints, newest last: the one the run stands at (`current`, followed) marked with the chosen tick,
+///| which pops from one to the other in place as it moves; each one's Rewind (doing nothing on the one it stands at)
+///| shown as the pointer comes, telling `on_rewind` its id.
+#render_thread
+pub fn AgentCheckpoints(
+  parent : view::View,
+  title~ : String = "Checkpoints",
+  checkpoints~ : () -> Array[Checkpoint],
+  current~ : () -> String,
+  on_rewind~ : (String) -> Unit,
+) -> view::View {
+  AgentCard(parent, children=fn(card : view::View) -> Unit {
+    said_group(card, title)
+    let _ = AgentHead(card, title~)
+    card.each(checkpoints, fn(c : Checkpoint) { c.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[Checkpoint]) -> Unit {
+      let id = signals::untracked(fn() { sig.get().id })
+      let here = fn() { current() == id }
+      let _ = AgentRow(slot, children=fn(row : view::View) -> Unit {
+        let _ = SelectionIndicator(row, selected=here, style=SelectionStyle::Circle)
+        let _ = AgentTitle(row, text=fn() { sig.get().title })
+        let _ = Caption(row, text=fn() { sig.get().at }, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
+        let _ = AgentReveal(row, near=slot, label=fn() { sig.get().title }, children=fn(tray : view::View) -> Unit {
+          let _ = Button(tray, label=fn() { "Rewind" }, on_press=fn() { if !here() { on_rewind(id) } }, kind=ButtonKind::Ghost, size=ButtonSize::Xs, icon="rotate-ccw")
+        })
+      })
+    })
+  })
+}
+
+// ── Branches ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+///| A branch of a run: told by `id`, its `title`, the branch it forked from (`from`, by id; `""` the run's own trunk),
+///| its `state` and what it says (`note`).
+#derive(Eq)
+pub struct RunBranch {
+  pub id : String
+  pub title : String
+  pub from : String
+  pub state : AgentState
+  pub note : String
+}
+
+///| A `RunBranch`.
+pub fn run_branch(id : String, title : String, from~ : String = "", state~ : AgentState = AgentState::AgentRunning, note~ : String = "") -> RunBranch {
+  RunBranch::{ id, title, from, state, note }
+}
+
+///| How deep `id` stands in `all`: `0` on the trunk, one more for each branch it forked from (a loop cut short).
+pub fn run_branch_depth(all : Array[RunBranch], id : String) -> Int {
+  let mut depth = 0
+  let mut at = id
+  while depth <= all.length() {
+    let mut up = ""
+    for b in all {
+      if b.id == at {
+        up = b.from
+      }
+    }
+    if up == "" {
+      return depth
+    }
+    depth = depth + 1
+    at = up
+  }
+  depth
+}
+
+///| How many of `all` still run (their state live).
+pub fn run_branches_live(all : Array[RunBranch]) -> Int {
+  let mut n = 0
+  for b in all {
+    if b.state.live() {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///| A run forking into branches and joining again: each branch a row stood in by how deep it forked (`agent_tree_step`
+///| a fork), its glyph, title, note and state turning in place; at its foot, the lead waiting at the join while any
+///| branch still runs. `on_rewind`, where said, puts a Rewind on each branch shown as the pointer comes
+///| (`RewindBranches`).
+#render_thread
+pub fn AgentBranches(
+  parent : view::View,
+  title~ : String = "Branches",
+  branches~ : () -> Array[RunBranch],
+  on_rewind? : (String) -> Unit,
+) -> view::View {
+  AgentCard(parent, children=fn(card : view::View) -> Unit {
+    said_group(card, title)
+    let _ = AgentHead(card, title~, meta=fn() { "\{branches().length()}" })
+    card.each(branches, fn(b : RunBranch) { b.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[RunBranch]) -> Unit {
+      let id = signals::untracked(fn() { sig.get().id })
+      let _ = slot.padding(view::Live::By(fn() {
+        let d = run_branch_depth(branches(), id).to_double()
+        (d * desktop_tokens::theme(slot).gap(desktop_tokens::agent_tree_step), 0.0, 0.0, 0.0)
+      }))
+      let _ = AgentRow(slot, children=fn(row : view::View) -> Unit {
+        let _ = Glyph(row, name=if signals::untracked(fn() { sig.get().from }) == "" { "git-pull-request" } else { "git-branch" }, size=desktop_tokens::g_14, ink=Ink::Secondary)
+        let _ = AgentTitle(row, text=fn() { sig.get().title })
+        let _ = AgentStateTag(row, state=fn() { sig.get().state })
+        match on_rewind {
+          Some(go) => {
+            let _ = AgentReveal(row, near=slot, label=fn() { sig.get().title }, children=fn(tray : view::View) -> Unit {
+              let _ = IconButton(tray, icon="rotate-ccw", label=fn() { "Rewind \{sig.get().title}" }, on_press=fn() { go(id) }, size=IconButtonSize::Compact)
+            })
+          }
+          None => ()
+        }
+      })
+      slot.show(fn() { sig.get().note != "" }, fn(n : view::View) -> Unit { let _ = AgentNote(n, text=fn() { sig.get().note }, most=1) }, at_once=true)
+    })
+    let _ = AgentRow(card, children=fn(join : view::View) -> Unit {
+      let _ = Glyph(join, name="workflow", size=desktop_tokens::g_14, ink=Ink::Tertiary)
+      // (turning in place as the last branch joins)
+      let said = fn(words : String) -> (view::View, () -> Bool) -> Unit {
+        fn(face : view::View, _on : () -> Bool) -> Unit { let _ = Footnote(face, text=fn() { words }, lines=Lines::Clip) }
+      }
+      let _ = AgentSwap(join, at=fn() { if run_branches_live(branches()) == 0 { 1 } else { 0 } }, line=fn() {
+        desktop_tokens::style_line_of(join, desktop_tokens::TextStyle::Footnote)
+      }, faces=[said("Lead waits at the join"), said("All branches joined")])
+    })
+  })
+}
+
+///| Branches a person may rewind to (`AgentBranches` with Rewind on each).
+#render_thread
+pub fn RewindBranches(parent : view::View, title~ : String = "Rewind", branches~ : () -> Array[RunBranch], on_rewind~ : (String) -> Unit) -> view::View {
+  AgentBranches(parent, title~, branches~, on_rewind~)
+}
+
+// ── Ledger and stream (windowed) ─────────────────────────────────────────────────────────────────────────────────
+
+///| What a run spent: who (`agent`), on what, how much (`cost`, as said) and when (`at`).
+#derive(Eq)
+pub struct LedgerEntry {
+  pub agent : String
+  pub what : String
+  pub cost : String
+  pub at : String
+}
+
+///| A `LedgerEntry`.
+pub fn ledger_entry(agent : String, what : String, cost~ : String = "", at~ : String = "") -> LedgerEntry {
+  LedgerEntry::{ agent, what, cost, at }
+}
+
+///| A ledger of what a run spent, newest last: each a row of when, who, on what and how much, windowed by number so a
+///| ledger of any length costs as one of a screenful; at its head, `total` (followed).
+#render_thread
+pub fn AgentLedger(
+  parent : view::View,
+  title~ : String = "Ledger",
+  entries~ : () -> Array[LedgerEntry],
+  total~ : () -> String = fn() { "" },
+  height~ : Double = desktop_tokens::agent_monitor_h,
+) -> view::View {
+  AgentCard(parent, children=fn(card : view::View) -> Unit {
+    said_group(card, title)
+    let _ = AgentHead(card, title~, meta=total)
+    agent_window(card, entries, ledger_entry("", ""), height, fn(row : view::View, at : () -> LedgerEntry) -> Unit {
+      let _ = AgentRow(row, children=fn(r : view::View) -> Unit {
+        let _ = r.fills_across(view::Live::Is(true)).height(view::Live::Is(Some(desktop_tokens::agent_row_h)))
+        let _ = Caption(r, text=fn() { at().at }, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
+        let _ = Label(r, text=fn() { at().agent }, style=desktop_tokens::agent_tag_style, weight=desktop_tokens::w_medium, lines=Lines::Clip)
+        let _ = Label(r, text=fn() { at().what }, style=desktop_tokens::agent_tag_style, ink=Ink::Secondary, lines=Lines::One).grow(view::Live::Is(1.0))
+        let _ = Label(r, text=fn() { at().cost }, style=desktop_tokens::agent_tag_style, tabular=true, lines=Lines::Clip)
+      })
+    })
+  })
+}
+
+///| What was said or done in a run, as it streams: who (`agent`), what (`text`), when (`at`), and its glyph (`icon`: a
+///| message, a tool, a handoff).
+#derive(Eq)
+pub struct StreamEvent {
+  pub agent : String
+  pub text : String
+  pub at : String
+  pub icon : String
+}
+
+///| A `StreamEvent`.
+pub fn stream_event(agent : String, text : String, at~ : String = "", icon~ : String = "chat") -> StreamEvent {
+  StreamEvent::{ agent, text, at, icon }
+}
+
+///| A collaboration stream: every event one row of its glyph, who, what and when, windowed by number, so a stream of
+///| any length costs as one of a screenful.
+#render_thread
+pub fn CollaborationStream(
+  parent : view::View,
+  title~ : String = "Collaboration",
+  events~ : () -> Array[StreamEvent],
+  height~ : Double = desktop_tokens::agent_monitor_h,
+) -> view::View {
+  AgentCard(parent, children=fn(card : view::View) -> Unit {
+    said_group(card, title)
+    let _ = AgentHead(card, title~, meta=fn() { "\{events().length()}" })
+    agent_window(card, events, stream_event("", ""), height, fn(row : view::View, at : () -> StreamEvent) -> Unit {
+      let _ = AgentRow(row, children=fn(r : view::View) -> Unit {
+        let _ = r.fills_across(view::Live::Is(true)).height(view::Live::Is(Some(desktop_tokens::agent_row_h)))
+        r.pick(fn() { at().icon }, fn(g : view::View, icon : String) -> Unit {
+          let _ = Glyph(g, name=icon, size=desktop_tokens::g_14, ink=Ink::Secondary)
+        }, at_once=true)
+        let _ = Label(r, text=fn() { at().agent }, style=desktop_tokens::agent_tag_style, weight=desktop_tokens::w_medium, lines=Lines::Clip)
+        let _ = Label(r, text=fn() { at().text }, style=desktop_tokens::agent_tag_style, ink=Ink::Secondary, lines=Lines::One).grow(view::Live::Is(1.0))
+        let _ = Caption(r, text=fn() { at().at }, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
+      })
+    })
+  })
+}
+
+// ── Findings ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+///| A finding: told by `id`, its `title`, how much it matters (`risk`), where it was found (`at`: a file, a page) and
+///| the agent that found it.
+#derive(Eq)
+pub struct Finding {
+  pub id : String
+  pub title : String
+  pub risk : RiskLevel
+  pub at : String
+  pub agent : String
+}
+
+///| A `Finding`.
+pub fn finding(id : String, title : String, risk~ : RiskLevel = RiskLevel::RiskMedium, at~ : String = "", agent~ : String = "") -> Finding {
+  Finding::{ id, title, risk, at, agent }
+}
+
+///| What agents found: each finding a row of its risk's badge, its title, where it was found and who found it; Open
+///| shown as the pointer comes, telling `on_open` its id.
+#render_thread
+pub fn AgentFindings(parent : view::View, title~ : String = "Findings", findings~ : () -> Array[Finding], on_open~ : (String) -> Unit) -> view::View {
+  AgentCard(parent, children=fn(card : view::View) -> Unit {
+    said_group(card, title)
+    let _ = AgentHead(card, title~, meta=fn() { "\{findings().length()}" })
+    card.each(findings, fn(f : Finding) { f.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[Finding]) -> Unit {
+      let id = signals::untracked(fn() { sig.get().id })
+      slot.pick(fn() { sig.get().risk }, fn(face : view::View, risk : RiskLevel) -> Unit {
+        let _ = AgentRow(face, children=fn(row : view::View) -> Unit {
+          let _ = Badge(row, kind=fn() { BadgeKind::Text(risk.word()) }, tone=risk.tone())
+          let _ = AgentTitle(row, text=fn() { sig.get().title })
+          let _ = AgentReveal(row, near=slot, label=fn() { sig.get().title }, children=fn(tray : view::View) -> Unit {
+            let _ = IconButton(tray, icon="external-link", label=fn() { "Open \{sig.get().title}" }, on_press=fn() { on_open(id) }, size=IconButtonSize::Compact)
+          })
+        })
+      }, at_once=true)
+      let _ = AgentMeta(slot, parts=[fn() { sig.get().at }, fn() { sig.get().agent }])
+    })
+  })
+}
+
+///| How many of `all` are of `risk`, and the first of them.
+pub fn findings_of(all : Array[Finding], risk : RiskLevel) -> (Int, Option[Finding]) {
+  let mut n = 0
+  let mut first : Option[Finding] = None
+  for f in all {
+    if f.risk == risk {
+      if n == 0 {
+        first = Some(f)
+      }
+      n = n + 1
+    }
+  }
+  (n, first)
+}
+
+///| Findings piled into a stack by risk, highest first: each pile its risk's badge, how many it holds and the first of
+///| them, pressing it telling `on_open` that one's id.
+#render_thread
+pub fn AgentIssueStack(parent : view::View, title~ : String = "Issues", findings~ : () -> Array[Finding], on_open~ : (String) -> Unit) -> view::View {
+  AgentCard(parent, children=fn(card : view::View) -> Unit {
+    said_group(card, title)
+    let _ = AgentHead(card, title~)
+    for risk in [RiskLevel::RiskHigh, RiskLevel::RiskMedium, RiskLevel::RiskLow] {
+      card.show(fn() { findings_of(findings(), risk).0 > 0 }, at_once=true, fn(pile : view::View) -> Unit {
+        let first = fn() { findings_of(findings(), risk).1 }
+        let _ = Pressable(pile, label=fn() {
+          match first() {
+            Some(f) => "\{risk.word()}: \{f.title}"
+            None => risk.word()
+          }
+        }, on_press=fn() {
+          match signals::untracked(first) {
+            Some(f) => on_open(f.id)
+            None => ()
+          }
+        }, feel=PressFeel::RowWash, children=fn(b : view::View) -> Unit {
+          let _ = AgentRow(b, children=fn(row : view::View) -> Unit {
+            let _ = row.padding(view::Live::By(fn() {
+              let p = desktop_tokens::theme(row).gap(desktop_tokens::sp_4)
+              (p, p, p, p)
+            }))
+            let _ = Badge(row, kind=fn() { BadgeKind::Count("\{findings_of(findings(), risk).0}") }, tone=risk.tone())
+            let _ = AgentTitle(row, text=fn() {
+              match first() {
+                Some(f) => f.title
+                None => ""
+              }
+            })
+            let _ = Glyph(row, name="chevron-right", size=desktop_tokens::g_14, ink=Ink::Tertiary)
+          })
+        })
+      })
+    }
+  })
+}
+
+// ── Consensus, handoffs, review, attempts, judging ───────────────────────────────────────────────────────────────
+
+///| One agent's answer to a question asked of several: who (`agent`), what (`answer`) and why (`reason`).
+#derive(Eq)
+pub struct Vote {
+  pub agent : String
+  pub answer : String
+  pub reason : String
+}
+
+///| A `Vote`.
+pub fn vote(agent : String, answer : String, reason~ : String = "") -> Vote {
+  Vote::{ agent, answer, reason }
+}
+
+///| The answers of `votes`, most held first (ties in the order first given), each with how many hold it.
+pub fn consensus_tally(votes : Array[Vote]) -> Array[(String, Int)] {
+  let out : Array[(String, Int)] = []
+  for v in votes {
+    let mut found = false
+    for i, a in out {
+      if a.0 == v.answer {
+        out[i] = (a.0, a.1 + 1)
+        found = true
+      }
+    }
+    if !found {
+      out.push((v.answer, 1))
+    }
+  }
+  // (stable: most first, the first given first among equals)
+  let sorted : Array[(String, Int)] = []
+  for a in out {
+    let mut at = sorted.length()
+    for j, b in sorted {
+      if a.1 > b.1 && at == sorted.length() {
+        at = j
+      }
+    }
+    sorted.insert(at, a)
+  }
+  sorted
+}
+
+///| Several agents answering one `question`: each answer a row of how many hold it and a bar of their share (sliding,
+///| nothing laid out, as an agent changes its mind); under them, each dissenter (holding no answer most hold) and why.
+#render_thread
+pub fn AgentConsensus(parent : view::View, question~ : String, votes~ : () -> Array[Vote]) -> view::View {
+  AgentCard(parent, children=fn(card : view::View) -> Unit {
+    said_group(card, question)
+    let _ = AgentTitle(card, text=fn() { question })
+    let tally = card.memo_by(fn() { consensus_tally(votes()) }, fn(a, b) { a == b })
+    let answers = fn() -> Array[String] {
+      let out : Array[String] = []
+      for a in tally() {
+        out.push(a.0)
+      }
+      out
+    }
+    card.each(answers, fn(a : String) { a }, at_once=true, fn(slot : view::View, sig : signals::Signal[String]) -> Unit {
+      let answer = signals::untracked(fn() { sig.get() })
+      let held = fn() {
+        let mut n = 0
+        for a in tally() {
+          if a.0 == answer {
+            n = a.1
+          }
+        }
+        n
+      }
+      let _ = slot.gap(view::Live::By(fn() { desktop_tokens::theme(slot).gap(desktop_tokens::sp_4) }))
+      let _ = AgentRow(slot, children=fn(row : view::View) -> Unit {
+        let _ = AgentTitle(row, text=fn() { answer })
+        let _ = Caption(row, text=fn() { "\{held()} of \{votes().length()}" }, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
+      })
+      let _ = ProgressBar(slot, value=fn() {
+        let n = votes().length()
+        if n == 0 { 0.0 } else { held().to_double() / n.to_double() }
+      }, label=answer)
+    })
+    let lead = fn() {
+      let all = tally()
+      if all.length() > 0 { all[0].0 } else { "" }
+    }
+    let dissent = fn() -> Array[Vote] {
+      let out : Array[Vote] = []
+      for v in votes() {
+        if v.answer != lead() {
+          out.push(v)
+        }
+      }
+      out
+    }
+    card.each(dissent, fn(v : Vote) { v.agent }, at_once=true, fn(slot : view::View, sig : signals::Signal[Vote]) -> Unit {
+      let _ = AgentRow(slot, children=fn(row : view::View) -> Unit {
+        let _ = AgentFace(row, name=signals::untracked(fn() { sig.get().agent }))
+        let _ = AgentNote(row, text=fn() {
+          let v = sig.get()
+          "\{v.agent} dissents: \{v.reason}"
+        }, most=2)
+      })
+    })
+  })
+}
+
+///| A leg of a handoff: from one agent (`from`) to another (`to`), what was carried forward and what was lost.
+#derive(Eq)
+pub struct HandoffLeg {
+  pub from : String
+  pub to : String
+  pub carried : String
+  pub lost : String
+}
+
+///| A `HandoffLeg`.
+pub fn handoff_leg(from : String, to : String, carried~ : String = "", lost~ : String = "") -> HandoffLeg {
+  HandoffLeg::{ from, to, carried, lost }
+}
+
+///| A task passed from agent to agent like a relay: each leg a row of the two faces and an arrow between, what was
+///| carried forward and, in red, what was lost on the way.
+#render_thread
+pub fn AgentHandoff(parent : view::View, title~ : String = "Handoff", legs~ : () -> Array[HandoffLeg]) -> view::View {
+  AgentCard(parent, children=fn(card : view::View) -> Unit {
+    said_group(card, title)
+    let _ = AgentHead(card, title~)
+    card.each(legs, fn(l : HandoffLeg) { "\{l.from}→\{l.to}" }, at_once=true, fn(slot : view::View, sig : signals::Signal[HandoffLeg]) -> Unit {
+      let leg = signals::untracked(fn() { sig.get() })
+      let _ = slot.gap(view::Live::By(fn() { desktop_tokens::theme(slot).gap(desktop_tokens::sp_4) }))
+      let _ = AgentRow(slot, children=fn(row : view::View) -> Unit {
+        let _ = AgentFace(row, name=leg.from)
+        let _ = Glyph(row, name="arrow-right", size=desktop_tokens::g_14, ink=Ink::Tertiary)
+        let _ = AgentFace(row, name=leg.to)
+        let _ = AgentTitle(row, text=fn() { "\{sig.get().from} → \{sig.get().to}" })
+      })
+      let _ = Footnote(slot, text=fn() { sig.get().carried }, lines=Lines::Max(2))
+      slot.show(fn() { sig.get().lost != "" }, fn(l : view::View) -> Unit {
+        let _ = Footnote(l, text=fn() { "Lost: \{sig.get().lost}" }, ink=Ink::Danger, lines=Lines::Max(2))
+      }, at_once=true)
+    })
+  })
+}
+
+///| A baton passed between agents: each agent a tile in a row, the one holding it (`holder`, followed, by id) marked
+///| with the chosen tick that pops from tile to tile in place as it is passed; under them, the run's log (its last
+///| `agent_recent_most` lines).
+#render_thread
+pub fn HandoffRelay(parent : view::View, title~ : String = "Relay", agents~ : () -> Array[AgentInfo], holder~ : () -> String, log~ : () -> Array[String]) -> view::View {
+  AgentCard(parent, children=fn(card : view::View) -> Unit {
+    said_group(card, title)
+    let _ = AgentHead(card, title~)
+    let _ = AgentRow(card, children=fn(row : view::View) -> Unit {
+      row.each(agents, fn(a : AgentInfo) { a.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[AgentInfo]) -> Unit {
+        let a = signals::untracked(fn() { sig.get() })
+        let _ = AgentRow(slot, children=fn(tile : view::View) -> Unit {
+          let _ = AgentFace(tile, name=a.name)
+          let _ = Label(tile, text=fn() { sig.get().name }, style=desktop_tokens::agent_tag_style, lines=Lines::Clip)
+          let _ = SelectionIndicator(tile, selected=fn() { holder() == a.id }, style=SelectionStyle::Check)
+        })
+      })
+    })
+    let recent = fn() -> Array[String] {
+      let all = log()
+      let from = if all.length() > desktop_tokens::agent_recent_most { all.length() - desktop_tokens::agent_recent_most } else { 0 }
+      let out : Array[String] = []
+      for i = from; i < all.length(); i = i + 1 {
+        out.push(all[i])
+      }
+      out
+    }
+    let _ = card.box(fn(lines : view::View) -> Unit {
+      lines.each_of(recent, fn(l : view::View, s : String) -> Unit { let _ = Caption(l, text=fn() { s }, lines=Lines::One) }, at_once=true)
+    })
+  })
+}
+
+///| A round of a self-review loop: its number, the verdict (`state`: `AgentDone` passed, `AgentFailed` sent back,
+///| `AgentRunning` under review) and what the review said (`note`).
+#derive(Eq)
+pub struct ReviewRound {
+  pub n : Int
+  pub state : AgentState
+  pub note : String
+}
+
+///| A `ReviewRound`.
+pub fn review_round(n : Int, state~ : AgentState = AgentState::AgentRunning, note~ : String = "") -> ReviewRound {
+  ReviewRound::{ n, state, note }
+}
+
+///| An agent reviewing its own work till it passes: Draft → Review → Revise as a row of stages, how many rounds it
+///| took, and each round a row of its number, its verdict turning in place and what was said.
+#render_thread
+pub fn SelfReviewLoop(parent : view::View, title~ : String = "Self-review", rounds~ : () -> Array[ReviewRound]) -> view::View {
+  AgentCard(parent, children=fn(card : view::View) -> Unit {
+    said_group(card, title)
+    let _ = AgentHead(card, title~, meta=fn() { "\{rounds().length()} rounds" })
+    let _ = AgentRow(card, children=fn(stages : view::View) -> Unit {
+      for i, s in ["Draft", "Review", "Revise"] {
+        if i > 0 {
+          let _ = Glyph(stages, name="arrow-right", size=desktop_tokens::g_12, ink=Ink::Tertiary)
+        }
+        let _ = Label(stages, text=fn() { s }, style=desktop_tokens::agent_tag_style, weight=desktop_tokens::w_medium, ink=Ink::Secondary, lines=Lines::Clip)
+      }
+      let _ = Glyph(stages, name="rotate-ccw", size=desktop_tokens::g_12, ink=Ink::Tertiary)
+    })
+    card.each(rounds, fn(r : ReviewRound) { r.n }, at_once=true, fn(slot : view::View, sig : signals::Signal[ReviewRound]) -> Unit {
+      let _ = AgentRow(slot, children=fn(row : view::View) -> Unit {
+        let _ = Caption(row, text=fn() { "Round \{sig.get().n}" }, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
+        let _ = Label(row, text=fn() { sig.get().note }, style=desktop_tokens::agent_tag_style, lines=Lines::One).grow(view::Live::Is(1.0))
+        let _ = AgentStateTag(row, state=fn() { sig.get().state })
+      })
+    })
+  })
+}
+
+///| One of several attempts at one task: told by `id`, the agent making it, how far it is (`progress`, `0 … 1`), its
+///| score (as said) and its `state`.
+#derive(Eq)
+pub struct Attempt {
+  pub id : String
+  pub agent : String
+  pub progress : Double
+  pub score : String
+  pub state : AgentState
+}
+
+///| An `Attempt`.
+pub fn attempt(id : String, agent : String, progress~ : Double = 0.0, score~ : String = "", state~ : AgentState = AgentState::AgentRunning) -> Attempt {
+  Attempt::{ id, agent, progress, score, state }
+}
+
+///| Attempts racing at one task: each a row of its agent, a bar of how far it is, its score and state; the best
+///| (`best`, followed, by id) marked with the chosen tick that pops in place; pressing a row picks it (`on_pick`).
+#render_thread
+pub fn ParallelAttempts(parent : view::View, title~ : String = "Attempts", attempts~ : () -> Array[Attempt], best~ : () -> String, on_pick~ : (String) -> Unit) -> view::View {
+  AgentCard(parent, children=fn(card : view::View) -> Unit {
+    said_group(card, title)
+    let _ = AgentHead(card, title~)
+    card.each(attempts, fn(a : Attempt) { a.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[Attempt]) -> Unit {
+      let a = signals::untracked(fn() { sig.get() })
+      let _ = Pressable(slot, label=fn() { "\{a.agent}: \{sig.get().score}" }, on_press=fn() { on_pick(a.id) }, feel=PressFeel::RowWash, selected=fn() { best() == a.id }, children=fn(b : view::View) -> Unit {
+        let _ = AgentRow(b, children=fn(row : view::View) -> Unit {
+          let _ = AgentFace(row, name=a.agent)
+          let _ = row.box(fn(bar : view::View) -> Unit {
+            let _ = bar.grow(view::Live::Is(1.0)).gap(view::Live::By(fn() { desktop_tokens::theme(bar).gap(desktop_tokens::sp_4) }))
+            let _ = Label(bar, text=fn() { sig.get().agent }, style=desktop_tokens::agent_tag_style, weight=desktop_tokens::w_medium, lines=Lines::One)
+            let _ = ProgressBar(bar, value=fn() { sig.get().progress }, ink=Ink::Accent)
+          })
+          let _ = Label(row, text=fn() { sig.get().score }, style=desktop_tokens::agent_tag_style, tabular=true, lines=Lines::Clip)
+          let _ = AgentStateTag(row, state=fn() { sig.get().state })
+          let _ = SelectionIndicator(row, selected=fn() { best() == a.id }, style=SelectionStyle::Check)
+        })
+      })
+    })
+  })
+}
+
+///| A match of a judge's knockout: told by `id`, its `round` (`0` first), the two answers (`a`, `b`), the one the judge
+///| chose (`winner`: `a`, `b`, or `""` none yet) and why (`reason`).
+#derive(Eq)
+pub struct JudgeMatch {
+  pub id : String
+  pub round : Int
+  pub a : String
+  pub b : String
+  pub winner : String
+  pub reason : String
+}
+
+///| A `JudgeMatch`.
+pub fn judge_match(id : String, round~ : Int, a~ : String, b~ : String, winner~ : String = "", reason~ : String = "") -> JudgeMatch {
+  JudgeMatch::{ id, round, a, b, winner, reason }
+}
+
+///| How many rounds `matches` run to.
+pub fn judge_rounds(matches : Array[JudgeMatch]) -> Int {
+  let mut most = 0
+  for m in matches {
+    most = if m.round + 1 > most { m.round + 1 } else { most }
+  }
+  most
+}
+
+///| An LLM judge choosing the best of several attempts in a knockout: a column a round, each match a card of its two
+///| sides, the winner marked with the chosen tick that pops in place as it is judged, and why; pressing a match tells
+///| `on_open` its id.
+#render_thread
+pub fn JudgeBracket(parent : view::View, title~ : String = "Judge", matches~ : () -> Array[JudgeMatch], on_open~ : (String) -> Unit) -> view::View {
+  AgentColumn(parent, label=title, children=fn(col : view::View) -> Unit {
+    let _ = AgentHead(col, title~)
+    let _ = AgentRow(col, children=fn(rounds : view::View) -> Unit {
+      let _ = rounds.lines_up(view::Live::Is(Some(view::Along::Start)))
+      let count = fn() -> Array[Int] {
+        let out : Array[Int] = []
+        for r = 0; r < judge_rounds(matches()); r = r + 1 {
+          out.push(r)
+        }
+        out
+      }
+      rounds.each(count, fn(r : Int) { r }, at_once=true, fn(column : view::View, rs : signals::Signal[Int]) -> Unit {
+        let r = signals::untracked(fn() { rs.get() })
+        let _ = column.width(view::Live::Is(Some(desktop_tokens::agent_match_w))).shrink(view::Live::Is(0.0)).gap(view::Live::By(fn() {
+          desktop_tokens::theme(column).gap(desktop_tokens::agent_stack_gap)
+        }))
+        let _ = Caption(column, text=fn() { "Round \{r + 1}" }, ink=Ink::Tertiary, lines=Lines::Clip)
+        let in_round = fn() -> Array[JudgeMatch] {
+          let out : Array[JudgeMatch] = []
+          for m in matches() {
+            if m.round == r {
+              out.push(m)
+            }
+          }
+          out
+        }
+        column.each(in_round, fn(m : JudgeMatch) { m.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[JudgeMatch]) -> Unit {
+          let id = signals::untracked(fn() { sig.get().id })
+          let _ = AgentCard(slot, children=fn(card : view::View) -> Unit {
+            for side in [true, false] {
+              let _ = AgentRow(card, children=fn(row : view::View) -> Unit {
+                let words = fn() {
+                  let m = sig.get()
+                  if side { m.a } else { m.b }
+                }
+                let _ = AgentTitle(row, text=words)
+                let _ = SelectionIndicator(row, selected=fn() {
+                  let m = sig.get()
+                  m.winner != "" && m.winner == words()
+                }, style=SelectionStyle::Check)
+              })
+            }
+            let _ = AgentNote(card, text=fn() { sig.get().reason }, most=2)
+            let _ = AgentRow(card, children=fn(foot : view::View) -> Unit {
+              let _ = Button(foot, label=fn() { "Compare" }, on_press=fn() { on_open(id) }, kind=ButtonKind::Ghost, size=ButtonSize::Xs, icon="columns")
+            })
+          })
+        })
+      })
+    })
+  })
+}

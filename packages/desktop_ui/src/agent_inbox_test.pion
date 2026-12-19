@@ -1,0 +1,140 @@
+import "desktop_tokens"
+import "headless_core"
+import "signals"
+import "ui"
+import "view"
+
+///| How opaque `d` is seen: its own alpha times every group opacity over it.
+fn agent_inbox_test_seen(d : view::Drawn) -> Double {
+  let a = [d.alpha]
+  match ui::view_tree() {
+    Some(tree) => tree.group_alpha_bound_each(fn(at, g) { if at == d.id || tree.holds(at, d.id) { a[0] = a[0] * g } })
+    None => ()
+  }
+  a[0]
+}
+
+///| Three items: one running and unread, one waiting on a person, one failed.
+fn agent_inbox_test_items() -> Array[InboxItem] {
+  [
+    inbox_item("1", "Summarise the support queue", agent="Scout", at="2m", summary="12 tickets read", steps=["Read the queue", "Grouped by product"]),
+    inbox_item("2", "Refund order 1042", agent="Builder", state=AgentState::AgentWaiting, at="5m", summary="Refund $24 to lin@example.com"),
+    inbox_item("3", "Rotate the staging key", agent="Scout", state=AgentState::AgentFailed, unread=false, at="1h"),
+  ]
+}
+
+///| `all` with the item told by `id` changed by `f`.
+fn agent_inbox_test_set(all : Array[InboxItem], id : String, f : (InboxItem) -> InboxItem) -> Array[InboxItem] {
+  let out : Array[InboxItem] = []
+  for x in all {
+    out.push(if x.id == id { f(x) } else { x })
+  }
+  out
+}
+
+///| A suite preset switched: corners, material, look; nothing laid out, then rest.
+fn agent_inbox_test_suite(t : ui::Tester, preset : signals::Signal[desktop_tokens::SuitePreset]) -> Unit {
+  let set = fn(f : (desktop_tokens::SuitePreset) -> desktop_tokens::SuitePreset) -> () -> Unit {
+    fn() { preset.set(f(preset.get())) }
+  }
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, style: desktop_tokens::DesktopStyle::Lyra } }), label="lyra")
+  let laid = test_support_laid(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, material: desktop_tokens::SurfaceMaterial::LiquidGlass } }))
+  assert_eq(test_support_most(laid), 0)
+  assert_eq(test_support_idle(t), 0)
+  test_support_composited(t, set(fn(p) { p.with_dark(true) }), label="dark")
+}
+
+test "agent_inbox: filters, agents, counts and the first open ask" {
+  let all = agent_inbox_test_items()
+  assert_eq(inbox_filter(all, 0).length(), 3)
+  assert_eq(inbox_filter(all, 1).length(), 2)
+  assert_eq(inbox_filter(all, 2).length(), 2)
+  assert_eq(inbox_filter(all, 3).length(), 0)
+  assert_eq(inbox_agents(all), ["Scout", "Builder"])
+  assert_eq(inbox_count(all, AgentState::AgentFailed), 1)
+  match inbox_first_open(all) {
+    Some(x) => assert_eq(x.id, "2")
+    None => abort("an open ask")
+  }
+}
+
+test "agent_inbox: read, state and an answer turn in place with nothing laid out; Retry and Jump back tell their ids" {
+  let items = signals::signal(agent_inbox_test_items())
+  let filter = signals::signal(0)
+  let opened = signals::ref_new("")
+  let retried = signals::ref_new("")
+  let preset = test_support_preset()
+  let t = test_support_tester(preset, fn(p) {
+    let _ = AgentInbox(p, items=fn() { items.get() }, filter=fn() { filter.get() }, on_filter=fn(f) { filter.set(f) }, on_open=fn(id) { opened.v = id }, on_approve=fn(id) {
+      items.set(agent_inbox_test_set(items.get(), id, fn(x) { InboxItem::{ ..x, decision: Decision::DecisionApproved, state: AgentState::AgentRunning } }))
+    }, on_deny=fn(_) { () }, on_retry=fn(id) { retried.v = id })
+  })
+  assert_eq(t.all(view::Role::Group, label="Inbox").length(), 1)
+  test_support_composited(t, fn() { items.set(agent_inbox_test_set(items.get(), "1", fn(x) { InboxItem::{ ..x, unread: false } })) }, label="read")
+  test_support_composited(t, fn() { items.set(agent_inbox_test_set(items.get(), "1", fn(x) { InboxItem::{ ..x, state: AgentState::AgentDone } })) }, label="done")
+  test_support_composited(t, fn() { t.click(view::Role::Button, label="Approve", disabled=false) }, label="approved")
+  assert_true(agent_inbox_test_seen(test_support_words(t, "Approved")) > 0.99)
+  t.click(view::Role::Button, label="Retry", disabled=false)
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(retried.v, "3")
+  let title = test_support_words(t, "Rotate the staging key")
+  t.move_to(title.x + 2.0, title.y + 2.0)
+  let _ = t.frames(20, ms=16.0)
+  t.click(view::Role::Button, label="Jump back to Rotate the staging key", disabled=false)
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(opened.v, "3")
+  // (the last steps open under the chevron; a filter narrows the list)
+  t.click(view::Role::Button, label="Last steps of Summarise the support queue")
+  let _ = t.frames(30, ms=16.0)
+  assert_true(test_support_words(t, "Grouped by product").words.length() > 0)
+  t.click(view::Role::Radio, label="Unread")
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(filter.get(), 1)
+  assert_eq(test_support_count(t, fn(d) { d.words == "Rotate the staging key" }), 0)
+  assert_eq(test_support_idle(t), 0)
+  agent_inbox_test_suite(t, preset)
+}
+
+test "agent_inbox: the decision inbox answers the first open ask by a key; the mailroom groups by agent" {
+  let items = signals::signal(agent_inbox_test_items())
+  let answer = fn(id : String, d : Decision) { items.set(agent_inbox_test_set(items.get(), id, fn(x) { InboxItem::{ ..x, decision: d } })) }
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = AgentRow(p, children=fn(row) {
+      let _ = row.lines_up(view::Live::Is(Some(view::Along::Start)))
+      let _ = DecisionInbox(row, items=fn() { items.get() }, on_approve=fn(id) { answer(id, Decision::DecisionApproved) }, on_deny=fn(id) { answer(id, Decision::DecisionDenied) })
+      let _ = AgentMailroom(row, items=fn() { items.get() }, on_open=fn(_) { () })
+    })
+  })
+  t.tab()
+  let _ = t.frames(10, ms=16.0)
+  test_support_composited(t, fn() { t.key(headless_core::key_char_base + 'd'.to_int()) }, label="denied by a key")
+  assert_eq(items.get()[1].decision, Decision::DecisionDenied)
+  let scout = test_support_words(t, "Scout")
+  let builder = test_support_words(t, "Builder")
+  assert_true(builder.y > scout.y)
+}
+
+test "agent_inbox: blocked on you, the away summary and a recap" {
+  let items = signals::signal(agent_inbox_test_items())
+  let state = signals::signal(AgentState::AgentRunning)
+  let opened = signals::ref_new("")
+  let preset = test_support_preset()
+  let t = test_support_tester(preset, fn(p) {
+    let _ = AgentRow(p, children=fn(row) {
+      let _ = row.lines_up(view::Live::Is(Some(view::Along::Start)))
+      let _ = BlockedOnYou(row, items=fn() { items.get() }, on_open=fn(id) { opened.v = id })
+      let _ = AwaySummary(row, since="2 hours", items=fn() { items.get() }, on_open=fn(_) { () })
+      let _ = AgentRecap(row, agent="Scout", title="Support digest", state=fn() { state.get() }, done=fn() { ["Read 12 tickets", "Grouped them"] }, next=fn() { ["Draft replies"] }, stats=fn() { "4 minutes, $0.12" })
+    })
+  })
+  t.click(view::Role::Button, label="Jump back")
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(opened.v, "2")
+  test_support_composited(t, fn() { state.set(AgentState::AgentDone) }, label="recap done")
+  // (nothing blocked: it says so)
+  let laid = test_support_laid(t, fn() { items.set(agent_inbox_test_set(items.get(), "2", fn(x) { InboxItem::{ ..x, state: AgentState::AgentDone } })) }, frames=30)
+  assert_true(laid.length() > 0)
+  assert_true(test_support_words(t, "Nothing waits on you.").words.length() > 0)
+  assert_eq(test_support_idle(t), 0)
+  agent_inbox_test_suite(t, preset)
+}
