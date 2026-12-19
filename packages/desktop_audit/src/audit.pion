@@ -105,7 +105,7 @@ pub fn desktop_native_faults(t : ui::Tester, allow_glass~ : Bool = false) -> Arr
   for f in alignment_faults(t) {
     out.push("align: " + f)
   }
-  // (8) floating shadows never clipped by a scroller round them
+  // (8) floating shadows never clipped by anything that clips round them (a scroller, a card, a sheet's body)
   for f in shadow_cut_faults(t, drawn) {
     out.push("shadow: " + f)
   }
@@ -119,57 +119,73 @@ pub fn desktop_native_faults(t : ui::Tester, allow_glass~ : Bool = false) -> Arr
 ///| How far past its box a shadow is seen, in its blur's sigmas.
 let audit_shadow_sigmas : Double = 1.0
 
-///| Shadows cut by what scrolls across and clips round them.
-fn shadow_cut_faults(t : ui::Tester, drawn : Array[view::Drawn]) -> Array[String] {
-  let out : Array[String] = []
-  guard ui::view_tree() is Some(tree) else { return out }
-  let (sw, _) = t.size()
-  for s in drawn {
-    if !tree.is_scroller(s.id) || !s.clips || s.w <= 0.0 || s.h <= 0.0 {
-      continue
-    }
-    let across = match tree.view_of(s.id) {
-      Some(v) =>
-      match v.scroll_holding(across=true) {
-        Some(sc) =>
-        match sc.shown_by() {
-          Some(host) => host.id() == s.id
-          None => false
-        }
+///| Whether `s` scrolls across (a row that scrolls sideways), as `tree` has it.
+fn audit_scrolls_across(tree : view::Tree, s : view::NodeId) -> Bool {
+  if !tree.is_scroller(s) {
+    return false
+  }
+  match tree.view_of(s) {
+    Some(v) =>
+    match v.scroll_holding(across=true) {
+      Some(sc) =>
+      match sc.shown_by() {
+        Some(host) => host.id() == s
         None => false
       }
       None => false
     }
+    None => false
+  }
+}
+
+///| Shadows cut (within `audit_shadow_sigmas` of their blur) by anything round them that clips: a scroller on the
+///| sides it scrolls past (a column's top and foot, a row's ends, being what it shows more of), anything else that
+///| clips (a card, a well, a sheet's or a drawer's body, a section folding) on all four. A side on the window's edge
+///| cuts nothing of ours.
+fn shadow_cut_faults(t : ui::Tester, drawn : Array[view::Drawn]) -> Array[String] {
+  let out : Array[String] = []
+  guard ui::view_tree() is Some(tree) else { return out }
+  let (sw, sh) = t.size()
+  for s in drawn {
+    if !s.clips || s.w <= 0.0 || s.h <= 0.0 {
+      continue
+    }
+    let scroller = tree.is_scroller(s.id)
+    let across = audit_scrolls_across(tree, s.id)
+    // (the sides that cut: a scroller's along its scroll are where it shows more of what it holds, not a cut)
+    let cuts_ends = !scroller || !across
+    let cuts_sides = !scroller || across
     for d in drawn {
       let (blur, dy, ink) = d.shadow
       if d.id == s.id || !(blur > 0.0) || (ink & 0xFFL) == 0L || d.alpha <= 0.01 || !tree.holds(s.id, d.id) {
         continue
       }
+      // (only what is drawn inside it at all: what it holds scrolled wholly out of it is not cut, only unseen)
+      if d.x + d.w <= s.x || d.x >= s.x + s.w || d.y + d.h <= s.y || d.y >= s.y + s.h {
+        continue
+      }
       let reach = audit_shadow_sigmas * blur
-      if across {
-        if d.x + d.w <= s.x || d.x >= s.x + s.w {
-          continue
-        }
-        let top = d.y + dy - reach
-        let foot = d.y + d.h + dy + reach
-        if top < s.y - 0.5 || foot > s.y + s.h + 0.5 {
-          out.push(
-            "\{tree.drawn_name(d.id)} at (\{d.x}, \{d.y}) \{d.w}×\{d.h} casts a shadow from \{top} to \{foot}, cut by the row scrolling across at (\{s.x}, \{s.y}) \{s.w}×\{s.h}: leave it room above and below",
-          )
-        }
-      } else {
-        if d.y + d.h <= s.y || d.y >= s.y + s.h {
-          continue
-        }
-        let start = d.x - reach
-        let end = d.x + d.w + reach
-        let cut_start = s.x > 0.5 && start < s.x - 0.5
-        let cut_end = s.x + s.w < sw - 0.5 && end > s.x + s.w + 0.5
-        if cut_start || cut_end {
-          out.push(
-            "\{tree.drawn_name(d.id)} at (\{d.x}, \{d.y}) \{d.w}×\{d.h} casts a shadow from \{start} to \{end} across, cut by the column scrolling at (\{s.x}, \{s.y}) \{s.w}×\{s.h}: leave it room at its sides",
-          )
-        }
+      let top = d.y + dy - reach
+      let foot = d.y + d.h + dy + reach
+      let start = d.x - reach
+      let end = d.x + d.w + reach
+      // (a row scrolling across cuts above and below wherever it stands; anything else not at the window's edge)
+      let cut_top = cuts_sides && (scroller || s.y > 0.5) && top < s.y - 0.5
+      let cut_foot = cuts_sides && (scroller || s.y + s.h < sh - 0.5) && foot > s.y + s.h + 0.5
+      let cut_start = cuts_ends && s.x > 0.5 && start < s.x - 0.5
+      let cut_end = cuts_ends && s.x + s.w < sw - 0.5 && end > s.x + s.w + 0.5
+      if scroller && across && (cut_top || cut_foot) {
+        out.push(
+          "\{tree.drawn_name(d.id)} at (\{d.x}, \{d.y}) \{d.w}×\{d.h} casts a shadow from \{top} to \{foot}, cut by the row scrolling across at (\{s.x}, \{s.y}) \{s.w}×\{s.h}: leave it room above and below",
+        )
+      } else if scroller && (cut_start || cut_end) {
+        out.push(
+          "\{tree.drawn_name(d.id)} at (\{d.x}, \{d.y}) \{d.w}×\{d.h} casts a shadow from \{start} to \{end} across, cut by the column scrolling at (\{s.x}, \{s.y}) \{s.w}×\{s.h}: leave it room at its sides",
+        )
+      } else if !scroller && (cut_top || cut_foot || cut_start || cut_end) {
+        out.push(
+          "\{tree.drawn_name(d.id)} at (\{d.x}, \{d.y}) \{d.w}×\{d.h} casts a shadow over (\{start}, \{top}) to (\{end}, \{foot}), cut by \{tree.drawn_name(s.id)} clipping at (\{s.x}, \{s.y}) \{s.w}×\{s.h}: leave it room, or clip only while it moves",
+        )
       }
     }
   }
