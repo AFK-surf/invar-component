@@ -1,0 +1,321 @@
+///| A number typed in and stepped (`NumberInput`), and a compact keypad of its own (`NumberPad`).
+///|
+///| `NumberInput`: a field's well of a control's height (`a_entry`: `r_m`, a hairline, the focus ring while it has the
+///| keyboard) holding the number in Body tabular figures, its `unit` after it in the secondary ink, and at its end two
+///| stepping keys side by side (`chevron-down` to decrease, `chevron-up` to increase), each the least a pointer presses
+///| (`24pt`) square, washed as they are pressed. With the keyboard in it, ↑ and ↓ step by `step` (Shift: ten steps),
+///| Page Up and Page Down by ten steps. What is typed is read as it is given up
+///| (Enter, or the field let go): a number kept within `min … max` (clamped) and written again with `places` places; what
+///| is no number goes back to the number it was. A step that cannot go further (at `min` or `max`) changes nothing, and
+///| that key is drawn at `press_off_alpha`. Disabled, all of it is drawn so and takes no press.
+///|
+///| `NumberPad`: a tray of the well grey (`r_l`) holding three keys across and four down, raised (the floating fill,
+///| `r_m`), `1` to `9`, then the decimal mark (or an empty place), `0` and delete, each figure in Title 3 tabular; a key
+///| washes the moment it is pressed and types as it is let go, with a key's light tap (`Haptic::Tap`). Delete is drawn at
+///| `press_off_alpha` while there is nothing to delete; the whole pad while `disabled`. `NumberKey::apply` says what a
+///| key does to an amount (`AmountDisplay` above it).
+
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| `v` kept within `lo … hi`.
+pub fn number_clamp(v : Double, lo~ : Double, hi~ : Double) -> Double {
+  if v < lo {
+    lo
+  } else if v > hi {
+    hi
+  } else {
+    v
+  }
+}
+
+///| `v` written with exactly `places` places (half away from zero), a `-` before it where it is under `0`.
+pub fn number_format(v : Double, places~ : Int) -> String {
+  let neg = v < 0.0
+  let mut ten = 1.0
+  for _i = 0; _i < places; _i = _i + 1 {
+    ten = ten * 10.0
+  }
+  let units = (v.abs() * ten + 0.5).floor()
+  let whole = (units / ten).floor()
+  let mut frac = units - whole * ten
+  let sb = StringBuilder::new()
+  if neg && units > 0.0 {
+    sb.write_char('-')
+  }
+  sb.write_string(whole.to_int64().to_string())
+  if places > 0 {
+    sb.write_char('.')
+    for _i = 0; _i < places; _i = _i + 1 {
+      ten = ten / 10.0
+      let d = (frac / ten).floor()
+      sb.write_string(d.to_int().to_string())
+      frac = frac - d * ten
+    }
+  }
+  sb.to_string()
+}
+
+///| The number `text` writes (a `-` first, digits and one point, `,` read as the point, spaces dropped), none where it
+///| writes none.
+pub fn number_parse(text : String) -> Option[Double] {
+  let mut v = 0.0
+  let mut scale = 0.0
+  let mut neg = false
+  let mut digits = 0
+  for i in 0..<text.length() {
+    let u = text.code_unit_at(i).to_int()
+    if u == 32 {
+      continue
+    } else if u == 45 && digits == 0 && !neg && scale == 0.0 {
+      neg = true
+    } else if u >= 48 && u <= 57 {
+      digits = digits + 1
+      let d = (u - 48).to_double()
+      if scale > 0.0 {
+        v = v + d * scale
+        scale = scale / 10.0
+      } else {
+        v = v * 10.0 + d
+      }
+    } else if (u == 46 || u == 44) && scale == 0.0 {
+      scale = 0.1
+    } else {
+      return None
+    }
+  }
+  if digits == 0 {
+    None
+  } else {
+    Some(if neg { -v } else { v })
+  }
+}
+
+///| The number a step of `by` steps from `v` lands on, kept within `lo … hi` and on the grid of `step` from `lo`
+///| (a number typed off it steps onto it).
+pub fn number_step(v : Double, by : Double, step~ : Double, lo~ : Double, hi~ : Double) -> Double {
+  let s = if step > 0.0 { step } else { 1.0 }
+  let k = (v - lo) / s
+  let on = (k - k.round()).abs() < 1.0e-9
+  let n = if on {
+    k.round() + by
+  } else if by > 0.0 {
+    k.ceil() + by - 1.0
+  } else {
+    k.floor() + by + 1.0
+  }
+  number_clamp(lo + n * s, lo~, hi~)
+}
+
+///| One stepping key at the field's end: `glyph`, called `label`, pressed `go`, drawn off while `off`.
+fn number_input_key(row : view::View, glyph : String, label : String, off : () -> Bool, go : () -> Unit) -> Unit {
+  let d = desktop_tokens::number_step_d
+  let _ = Pressable(row, label=fn() { label }, on_press=go, feel=PressFeel::None, haptic=Haptic::Tap, disabled=off, children=fn(b : view::View) -> Unit {
+    let _ = b.fixed(d, d).center().shrink(view::Live::Is(0.0)).group_alpha(view::Live::By(fn() { if off() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+    pressable_wash(b, by=b, feel=PressFeel::RowWash, radius=SurfaceRadius::Concentric(desktop_tokens::r_m, desktop_tokens::number_step_inset))
+    let _ = Glyph(b, name=glyph, size=desktop_tokens::number_step_glyph, ink=Ink::Secondary, optical=true)
+  })
+}
+
+///| A number `value` (followed) typed in and stepped, `on_change` told each new one (kept within `min … max`, on
+///| `places` places). `label`: what a screen reader calls it (and its title where `title` is said); `unit`: written
+///| after the number (`px`, `%`). `step`: a step's size.
+#render_thread
+pub fn NumberInput(
+  parent : view::View,
+  value~ : () -> Double,
+  on_change~ : (Double) -> Unit,
+  label~ : String,
+  min~ : Double = 0.0,
+  max~ : Double = 100.0,
+  step~ : Double = 1.0,
+  places~ : Int = 0,
+  unit~ : String = "",
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  let field = ui::Field::new(text=number_format(number_clamp(signals::untracked(value), lo=min, hi=max), places~))
+  let shown = fn(v : Double) {
+    let w = number_format(v, places~)
+    if field.text() != w {
+      field.set(w, caret=w.length())
+    }
+  }
+  let put = fn(v : Double) {
+    let now = number_clamp(v, lo=min, hi=max)
+    shown(now)
+    if now != signals::untracked(value) {
+      on_change(now)
+    }
+  }
+  // (what is typed read as it is given up: a number kept within its bounds, or the one it was)
+  let give_up = fn() {
+    match number_parse(field.text()) {
+      Some(v) => put(v)
+      None => shown(signals::untracked(value))
+    }
+  }
+  let step_by = fn(by : Double) {
+    let from = match number_parse(field.text()) {
+      Some(v) => v
+      None => signals::untracked(value)
+    }
+    put(number_step(from, by, step~, lo=min, hi=max))
+  }
+  parent.box(fn(well : view::View) -> Unit {
+    let _ = entry_well(well, focused=fn() { field.focused() })
+    let pad = desktop_tokens::number_input_pad
+    let _ = well
+    .row(view::Live::Is(true))
+    .min_height(view::Live::Is(Some(desktop_tokens::number_input_h)))
+    .padding(view::Live::Is((pad, 0.0, desktop_tokens::number_step_inset, 0.0)))
+    .gap(view::Live::Is(desktop_tokens::sp_4))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+    said_group(well, label)
+    let _ = entry_words(well, field, style=desktop_tokens::number_input_style, label_by=fn() { label }, disabled~, submitted=fn(_w) { give_up() }, keys=fn(k : view::Key) -> Bool {
+      let shift = (k.mods & ui::mod_shift_key) != 0
+      let big = desktop_tokens::number_page_steps.to_double()
+      if k.code == ui::key_code_up {
+        step_by(if shift { big } else { 1.0 })
+        true
+      } else if k.code == ui::key_code_down {
+        step_by(if shift { -big } else { -1.0 })
+        true
+      } else if k.code == ui::key_code_page_up {
+        step_by(big)
+        true
+      } else if k.code == ui::key_code_page_down {
+        step_by(-big)
+        true
+      } else {
+        false
+      }
+    })
+    // (let go of: what is typed read)
+    well.reacts(fn() { field.focused() }, fn(on : Bool) -> Unit { if !on { give_up() } }, at_start=false)
+    // (the number told from outside: shown, unless it is being typed)
+    well.reacts(value, fn(v : Double) -> Unit {
+      if !signals::untracked(fn() { field.focused() }) {
+        shown(number_clamp(v, lo=min, hi=max))
+      }
+    }, at_start=false)
+    if unit != "" {
+      let _ = Label(well, text=fn() { unit }, style=desktop_tokens::number_input_style, ink=Ink::Secondary, lines=Lines::Clip)
+    }
+    let at_least = fn() { disabled() || value() <= min }
+    let at_most = fn() { disabled() || value() >= max }
+    number_input_key(well, "chevron-down", "Decrease \{label}", at_least, fn() { step_by(-1.0) })
+    number_input_key(well, "chevron-up", "Increase \{label}", at_most, fn() { step_by(1.0) })
+  })
+}
+
+///| What a key of the pad types.
+#derive(Eq)
+pub enum NumberKey {
+  Digit(Int)
+  Decimal
+  Delete
+}
+
+///| `text` after `self` is typed at its end: a digit put on (a lone `0` taken over by the digit; none past `most` digits
+///| or `places` digits after the mark, `-1` none said), the mark put on once (`0` before it when it comes first; none
+///| where `places` is `0`), the last character taken off by delete. `mark` is one character (`.` or `,`).
+pub fn NumberKey::apply(self : NumberKey, text : String, places~ : Int = -1, most~ : Int = 12, mark~ : String = ".") -> String {
+  let n = text.length()
+  let m = if mark.length() > 0 { mark.code_unit_at(0).to_int() } else { 46 }
+  let mut at = -1
+  let mut digits = 0
+  for i in 0..<n {
+    let u = text.code_unit_at(i).to_int()
+    if u == m && at < 0 {
+      at = i
+    }
+    if u >= 48 && u <= 57 {
+      digits = digits + 1
+    }
+  }
+  match self {
+    Delete => {
+      let sb = StringBuilder::new()
+      for i in 0..<(if n > 0 { n - 1 } else { 0 }) {
+        sb.write_char(text.code_unit_at(i).unsafe_to_char())
+      }
+      sb.to_string()
+    }
+    Decimal => if at >= 0 || places == 0 { text } else if n == 0 { "0" + mark } else { text + mark }
+    Digit(d) =>
+    if d < 0 || d > 9 || digits >= most || (at >= 0 && places >= 0 && n - at - 1 >= places) {
+      text
+    } else if text == "0" {
+      d.to_string()
+    } else {
+      text + d.to_string()
+    }
+  }
+}
+
+///| One key's place in a row of the pad: a third of the row, the key's height.
+fn number_input_pad_key(row : view::View, label : String, key : NumberKey, on_key : (NumberKey) -> Unit, off : () -> Bool, face : (view::View) -> Unit) -> Unit {
+  let _ = row.box(fn(cell : view::View) -> Unit {
+    let _ = gives_way(cell).height(view::Live::Is(Some(desktop_tokens::number_key_h)))
+    let _ = Pressable(cell, label=fn() { label }, on_press=fn() { on_key(key) }, feel=PressFeel::None, haptic=Haptic::Tap, disabled=off, children=fn(b : view::View) -> Unit {
+      let _ = gives_way(b).height(view::Live::Is(Some(desktop_tokens::number_key_h))).center()
+      .group_alpha(view::Live::By(fn() { if off() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+      pressable_wash(b, by=b, feel=PressFeel::Wash(SurfaceKind::Floating), radius=SurfaceRadius::R(desktop_tokens::r_m))
+      face(b)
+    })
+  })
+}
+
+///| A keypad of its own (an amount's, a code's): three keys across and four down, each told `on_key` as it is pressed.
+///| `decimal`: the decimal mark (`mark`) in the foot's first place (else an empty place). `can_delete` (followed): delete
+///| drawn off while there is nothing to delete. `label`: what a screen reader calls the pad.
+#render_thread
+pub fn NumberPad(
+  parent : view::View,
+  on_key~ : (NumberKey) -> Unit,
+  decimal~ : Bool = true,
+  mark~ : String = ".",
+  can_delete~ : () -> Bool = fn() { true },
+  disabled~ : () -> Bool = fn() { false },
+  label~ : String = "Number pad",
+) -> view::View {
+  let digit = fn(row : view::View, d : Int) {
+    number_input_pad_key(row, d.to_string(), NumberKey::Digit(d), on_key, disabled, fn(b : view::View) {
+      let _ = Label(b, text=fn() { d.to_string() }, style=desktop_tokens::number_key_style, tabular=true, lines=Lines::Clip)
+    })
+  }
+  parent.box(fn(tray : view::View) -> Unit {
+    let pad = desktop_tokens::number_pad_pad
+    let _ = surface(tray, SurfaceKind::Well, radius=SurfaceRadius::R(desktop_tokens::r_l))
+    let _ = tray
+    .min_width(view::Live::Is(Some(desktop_tokens::number_pad_least_w)))
+    .padding(view::Live::Is((pad, pad, pad, pad)))
+    .gap(view::Live::Is(desktop_tokens::number_key_gap))
+    said_group(tray, label)
+    for r in 0..<3 {
+      let _ = tray.box(fn(row : view::View) -> Unit {
+        let _ = row.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::number_key_gap))
+        for c in 0..<3 {
+          digit(row, r * 3 + c + 1)
+        }
+      })
+    }
+    let _ = tray.box(fn(row : view::View) -> Unit {
+      let _ = row.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::number_key_gap))
+      if decimal {
+        number_input_pad_key(row, "Decimal point", NumberKey::Decimal, on_key, disabled, fn(b : view::View) {
+          let _ = Label(b, text=fn() { mark }, style=desktop_tokens::number_key_style, lines=Lines::Clip)
+        })
+      } else {
+        let _ = row.box(fn(gap : view::View) -> Unit { let _ = gives_way(gap).height(view::Live::Is(Some(desktop_tokens::number_key_h))) })
+      }
+      digit(row, 0)
+      number_input_pad_key(row, "Delete", NumberKey::Delete, on_key, fn() { disabled() || !can_delete() }, fn(b : view::View) {
+        let _ = Glyph(b, name="delete-left", size=desktop_tokens::number_key_glyph, ink=Ink::Primary, optical=true)
+      })
+    })
+  })
+}
