@@ -1,0 +1,375 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///|
+let markdown_editor_test_md : String =
+#|We want weekly progress shown so people see how steady they are.
+#|
+#|- Show completion per day
+#|  - For one habit and for all
+#|
+#|- [ ] Draw the chart
+#|- [x] Fetch the data
+#|
+#|```JavaScript
+#|let name = "Alex";
+#|```
+#|
+#|> The chart updates at once
+
+///|
+let markdown_editor_test_people : Array[MentionPerson] = [
+  MentionPerson::new("sam.lee", name="Sam Lee"),
+  MentionPerson::new("sarah", name="Sarah Chen"),
+  MentionPerson::new("alex", name="Alex Kim"),
+]
+
+///| A host of `md` under a title, its `@` naming the people above.
+fn markdown_editor_test_host(md~ : String = markdown_editor_test_md) -> MarkdownEditorHost {
+  MarkdownEditorHost::new(markdown=md, title="Weekly progress chart", people=markdown_editor_test_people)
+}
+
+///| A desktop window writing `host`'s document under its toolbar, `640pt` wide.
+fn markdown_editor_test_tree(host : MarkdownEditorHost, preset~ : signals::Signal[desktop_tokens::SuitePreset] = test_support_preset()) -> ui::Tester {
+  test_support_tester(preset, fn(p) {
+    let _ = MarkdownToolbar(p, host~)
+    let e = MarkdownEditor(p, host~)
+    let _ = e.width(view::Live::Is(Some(640.0)))
+  })
+}
+
+///| The kinds of the document's blocks, as `markdown_model`'s tests say them.
+fn markdown_editor_test_kinds(host : MarkdownEditorHost) -> String {
+  let out : Array[String] = []
+  for b in host.doc.untracked().blocks {
+    out.push(
+      match b.kind {
+        DocPara => "p"
+        DocHeading(l) => "h\{l}"
+        DocBullet(i) => "b\{i}"
+        DocTask(c, i) => if c { "x\{i}" } else { "t\{i}" }
+        DocCode(l) => "c(\{l})"
+        DocQuote => "q"
+      },
+    )
+  }
+  out.join(" ")
+}
+
+///| The document's kinds are `want`.
+fn markdown_editor_test_kinds_are(host : MarkdownEditorHost, want : String) -> Unit {
+  let now = markdown_editor_test_kinds(host)
+  debug_assert(now == want, "kinds \{now}, wanted \{want}")
+}
+
+///| Where block `i` (in order) is drawn.
+fn markdown_editor_test_slot(host : MarkdownEditorHost, i : Int) -> (Double, Double, Double, Double) {
+  let id = host.doc.untracked().blocks[i].id
+  match host.rows.get(id) {
+    Some(r) => r.slot.rect()
+    None => abort("block \{i} has no node")
+  }
+}
+
+///|
+fn markdown_editor_test_settle(t : ui::Tester) -> Unit {
+  let _ = t.frames(60, ms=16.0)
+}
+
+///| A press on the middle of `r`.
+fn markdown_editor_test_tap(t : ui::Tester, r : (Double, Double, Double, Double)) -> Unit {
+  t.tap(r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
+}
+
+///| What `during` sets going lays nothing out past its first `exempt` frames (the cause's), then rests.
+fn markdown_editor_test_composited(t : ui::Tester, during : () -> Unit, label~ : String, exempt~ : Int = 1, frames~ : Int = 40, caret~ : Bool = false) -> Unit {
+  let laid = test_support_laid(t, during, frames~)
+  let after : Array[Int] = []
+  for i = exempt; i < laid.length(); i = i + 1 {
+    after.push(laid[i])
+  }
+  debug_assert(laid.length() > exempt, "\{label}: no frame of motion drawn")
+  debug_assert(test_support_most(after) == 0, "\{label}: laid out on a frame of its motion: \{test_support_say(laid)}")
+  // (with the keys in a block the caret blinks: a few frames a second, no more)
+  if caret {
+    a_field_test_caret_rest(t, label~)
+  } else {
+    let idle = test_support_idle(t)
+    debug_assert(idle == 0, "\{label}: \{idle} frame(s) drawn at rest")
+  }
+}
+
+test "markdown_editor: every kind of block drawn as it reads; the title over them; light and dark, at rest" {
+  for dark in [false, true] {
+    let host = markdown_editor_test_host()
+    let t = markdown_editor_test_tree(host, preset=test_support_preset(dark~))
+    markdown_editor_test_settle(t)
+    markdown_editor_test_kinds_are(host, "p b0 b1 t0 x0 c(JavaScript) q")
+    // (every block's handle takes the keys, seen or not: Tab reaches each)
+    assert_eq(t.all(view::Role::Button, label="Move or choose block", disabled=false).length(), 7)
+    assert_true(t.semantics_dump().contains("Weekly progress chart"))
+    assert_eq(t.all(view::Role::Checkbox).length(), 2)
+    // (the code block's language, a quiet button that opens the languages)
+    assert_true(t.all(view::Role::Button, has="JavaScript").length() >= 1)
+    // (a quote's bar in the accent)
+    let th = desktop_tokens::Theme::of(dark)
+    assert_true(test_support_count(t, fn(d) { d.ground == th.accent && d.w == desktop_tokens::md_quote_bar_w }) == 1)
+    assert_eq(test_support_idle(t), 0)
+  }
+}
+
+test "markdown_editor: Enter splits a list item, an empty one steps out then is a paragraph; Backspace joins; Markdown typed makes the block" {
+  let host = markdown_editor_test_host(md="- one")
+  let t = markdown_editor_test_tree(host)
+  markdown_editor_test_settle(t)
+  host.put_caret(host.doc.untracked().blocks[0].id, 3)
+  let _ = t.frames(4, ms=16.0)
+  t.enter()
+  let _ = t.frames(4, ms=16.0)
+  markdown_editor_test_kinds_are(host, "b0 b0")
+  t.type_text("two")
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(host.doc.untracked().blocks[1].text == "two", "typed \{host.doc.untracked().blocks[1].text}")
+  t.enter()
+  let _ = t.frames(4, ms=16.0)
+  t.enter()
+  let _ = t.frames(4, ms=16.0)
+  markdown_editor_test_kinds_are(host, "b0 b0 p")
+  t.backspace()
+  let _ = t.frames(4, ms=16.0)
+  markdown_editor_test_kinds_are(host, "b0 b0")
+  t.enter()
+  let _ = t.frames(4, ms=16.0)
+  t.enter()
+  let _ = t.frames(4, ms=16.0)
+  t.type_text("[] ")
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(markdown_editor_test_kinds(host).ends_with("t0"), "kinds \{markdown_editor_test_kinds(host)}")
+  // (Tab steps it in; the toolbar's Outdent steps it out, the keys kept in it)
+  t.key(ui::key_tab)
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(markdown_editor_test_kinds(host).ends_with("t1"), "kinds \{markdown_editor_test_kinds(host)}")
+  let last = host.doc.untracked().blocks[host.doc.untracked().blocks.length() - 1].id
+  debug_assert(host.field_of(last).focused(), "keys kept in it after Tab")
+  t.tap_by_name("Outdent")
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(markdown_editor_test_kinds(host).ends_with("t0"), "kinds \{markdown_editor_test_kinds(host)}")
+}
+
+test "markdown_editor: an @ opens the people under the @, narrowed as the handle is written; ↓ and Return take one, the card going" {
+  let host = markdown_editor_test_host(md="Ask ")
+  let t = markdown_editor_test_tree(host)
+  markdown_editor_test_settle(t)
+  let id = host.doc.untracked().blocks[0].id
+  host.put_caret(id, 4)
+  let _ = t.frames(4, ms=16.0)
+  // (it comes out on the compositor: laid out with its rows as the @ is typed, never on a frame of its way)
+  markdown_editor_test_composited(t, fn() { t.type_text("@") }, label="people card in", exempt=2, caret=true)
+  let rows = t.all(view::Role::Option, label="sam.lee")
+  assert_eq(rows.length(), 1)
+  assert_eq(t.all(view::Role::Option, label="sarah").length(), 1)
+  // (under the line the @ is on)
+  let words = match host.words_at.get(id) {
+    Some(n) => n.rect()
+    None => abort("no words")
+  }
+  assert_true(rows[0].rect.1 > words.1)
+  t.type_text("sa")
+  markdown_editor_test_settle(t)
+  assert_eq(t.all(view::Role::Option, label="alex").length(), 0)
+  assert_eq(host.doc.untracked().blocks[0].text, "Ask @sa")
+  // (↓ lights the next row, Return takes it)
+  t.key(ui::key_code_down)
+  let _ = t.frames(4, ms=16.0)
+  t.key(ui::key_code_enter)
+  markdown_editor_test_settle(t)
+  assert_eq(host.doc.untracked().blocks[0].text, "Ask @sarah ")
+  assert_true(!host.asking())
+  assert_eq(t.all(view::Role::Option, label="sam.lee").length(), 0)
+}
+
+test "markdown_editor: a / on an empty line opens the kinds of block; one pressed makes the line that kind; Escape lets the card go" {
+  let host = markdown_editor_test_host(md="Intro")
+  let t = markdown_editor_test_tree(host)
+  markdown_editor_test_settle(t)
+  host.put_caret(host.doc.untracked().blocks[0].id, 5)
+  let _ = t.frames(4, ms=16.0)
+  t.enter()
+  let _ = t.frames(4, ms=16.0)
+  t.type_text("/to")
+  markdown_editor_test_settle(t)
+  let rows = t.all(view::Role::Option, label="To-do")
+  assert_eq(rows.length(), 1)
+  assert_eq(t.all(view::Role::Option, label="Quote").length(), 0)
+  t.tap(rows[0].rect.0 + rows[0].rect.2 / 2.0, rows[0].rect.1 + rows[0].rect.3 / 2.0)
+  markdown_editor_test_settle(t)
+  markdown_editor_test_kinds_are(host, "p t0")
+  assert_eq(host.doc.untracked().blocks[1].text, "")
+  t.type_text("@")
+  markdown_editor_test_settle(t)
+  assert_true(host.asking())
+  markdown_editor_test_composited(t, fn() { t.key(ui::key_escape) }, label="card out", caret=true)
+  assert_true(!host.asking())
+}
+
+test "markdown_editor: a task's box ticks on a press; the code block's language opens the languages, another chosen is its language" {
+  let host = markdown_editor_test_host(md="- [ ] Draw the chart\n\n```\nlet a = 1\n```")
+  let t = markdown_editor_test_tree(host)
+  markdown_editor_test_settle(t)
+  let b = t.all(view::Role::Checkbox)[0]
+  t.tap(b.rect.0 + b.rect.2 / 2.0, b.rect.1 + b.rect.3 / 2.0)
+  markdown_editor_test_settle(t)
+  markdown_editor_test_kinds_are(host, "x0 c()")
+  t.tap_by_name("Language, Plaintext")
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(host.asking(), "asking after the language's press: picks=\{host.picks().length()}")
+  markdown_editor_test_settle(t)
+  debug_assert(t.all(view::Role::Option).length() == doc_code_langs.length(), "\{t.all(view::Role::Option).length()} \{t.semantics_dump()}")
+  let rust = t.all(view::Role::Option, label="Rust")
+  t.tap(rust[0].rect.0 + rust[0].rect.2 / 2.0, rust[0].rect.1 + rust[0].rect.3 / 2.0)
+  markdown_editor_test_settle(t)
+  markdown_editor_test_kinds_are(host, "x0 c(Rust)")
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "markdown_editor: a block dragged by its handle follows the pointer on the compositor, the others make way, and lands in its new place" {
+  let host = markdown_editor_test_host(md="One\n\nTwo\n\nThree")
+  let t = markdown_editor_test_tree(host)
+  markdown_editor_test_settle(t)
+  let r0 = markdown_editor_test_slot(host, 0)
+  let r1 = markdown_editor_test_slot(host, 1)
+  // (the handle: in the room at the block's start)
+  let (x, y) = (r0.0 + desktop_tokens::md_handle_room / 2.0, r0.1 + r0.3 / 2.0)
+  t.move_to(x, y)
+  let _ = t.frames(10, ms=16.0)
+  t.touch(0, x, y)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, x, y + 10.0)
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(host.held.untracked() == host.doc.untracked().blocks[0].id, "held \{host.held.untracked()}")
+  let laid = test_support_laid(t, fn() {
+    t.touch(1, x, y + 15.0)
+    let _ = t.frame(ms=16.0)
+    t.touch(1, x, y + 20.0)
+  }, frames=6)
+  debug_assert(test_support_most(laid) == 0, "drag laid out: \{test_support_say(laid)}")
+  debug_assert((markdown_editor_test_slot(host, 0).1 - r0.1 - 20.0).abs() < 0.6, "one to one: \{markdown_editor_test_slot(host, 0).1 - r0.1}")
+  t.touch(1, x, y + r1.3 + 10.0)
+  let _ = t.frames(40, ms=16.0)
+  assert_true(markdown_editor_test_slot(host, 1).1 < r1.1 - 4.0)
+  t.touch(2, x, y + r1.3 + 10.0)
+  markdown_editor_test_settle(t)
+  let texts : Array[String] = []
+  for b in host.doc.untracked().blocks {
+    texts.push(b.text)
+  }
+  assert_eq(texts, ["Two", "One", "Three"])
+  debug_assert((markdown_editor_test_slot(host, 0).1 - r0.1).abs() < 0.6, "landed in place")
+  assert_true(host.held.untracked() < 0)
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "markdown_editor: a handle clicked chooses its block (Shift adds); the toolbar turns, copies and deletes the chosen; Escape lets go" {
+  let host = markdown_editor_test_host(md="One\n\nTwo\n\nThree")
+  let t = markdown_editor_test_tree(host)
+  markdown_editor_test_settle(t)
+  let handle = fn(i : Int) -> (Double, Double) {
+    let r = markdown_editor_test_slot(host, i)
+    (r.0 + desktop_tokens::md_handle_room / 2.0, r.1 + r.3 / 2.0)
+  }
+  // (the keys reach a handle and Space chooses its block)
+  host.title.focus()
+  let _ = t.frames(4, ms=16.0)
+  t.key(ui::key_tab)
+  let _ = t.frames(4, ms=16.0)
+  t.key(ui::key_code_enter)
+  let _ = t.frames(10, ms=16.0)
+  debug_assert(host.chosen.untracked().length() == 1, "chosen by its handle: \{host.chosen.untracked().length()}")
+  t.key(ui::key_escape)
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(host.chosen.untracked().length(), 0)
+  let (x0, y0) = handle(0)
+  t.move_to(x0, y0)
+  let _ = t.frames(10, ms=16.0)
+  markdown_editor_test_composited(t, fn() { t.tap(x0, y0) }, label="choose", exempt=2)
+  assert_eq(host.chosen.untracked(), [host.doc.untracked().blocks[0].id])
+  let (x2, y2) = handle(2)
+  t.move_to(x2, y2)
+  let _ = t.frames(10, ms=16.0)
+  t.hold_mods(ui::mod_shift_key)
+  t.tap(x2, y2)
+  t.hold_mods(0)
+  markdown_editor_test_settle(t)
+  assert_eq(host.chosen.untracked().length(), 2)
+  t.tap_by_name("To-do")
+  markdown_editor_test_settle(t)
+  markdown_editor_test_kinds_are(host, "t0 p t0")
+  t.tap_by_name("Duplicate")
+  markdown_editor_test_settle(t)
+  markdown_editor_test_kinds_are(host, "t0 t0 p t0 t0")
+  t.tap_by_name("Delete")
+  markdown_editor_test_settle(t)
+  markdown_editor_test_kinds_are(host, "t0 p t0")
+  assert_eq(host.chosen.untracked().length(), 0)
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "markdown_editor: a suggestion comes under its block in the assistant's bar; accepted it takes the block's words" {
+  let host = markdown_editor_test_host(md="Ship it friday")
+  let t = markdown_editor_test_tree(host)
+  markdown_editor_test_settle(t)
+  host.suggest(host.doc.untracked().blocks[0].id, "Ship it on Friday.")
+  markdown_editor_test_settle(t)
+  let _ = test_support_words(t, "Ship it on Friday.")
+  let _ = test_support_words(t, "Suggestion")
+  t.tap_by_name("Accept")
+  markdown_editor_test_settle(t)
+  assert_eq(host.doc.untracked().blocks[0].text, "Ship it on Friday.")
+  assert_eq(t.all(view::Role::Button, label="Accept").length(), 0)
+  host.suggest(host.doc.untracked().blocks[0].id, "Ship it.")
+  markdown_editor_test_settle(t)
+  t.tap_by_name("Dismiss")
+  markdown_editor_test_settle(t)
+  assert_eq(host.doc.untracked().blocks[0].text, "Ship it on Friday.")
+  assert_eq(t.all(view::Role::Button, label="Dismiss").length(), 0)
+}
+
+test "markdown_editor: the document reads back as Markdown, its title a heading; the look switches with nothing laid out" {
+  let host = markdown_editor_test_host(md="- [x] Done\n\n> Quoted")
+  let preset = test_support_preset()
+  let t = markdown_editor_test_tree(host, preset~)
+  markdown_editor_test_settle(t)
+  assert_eq(host.markdown(), "# Weekly progress chart\n\n- [x] Done\n\n> Quoted")
+  let set = fn(f : (desktop_tokens::SuitePreset) -> desktop_tokens::SuitePreset) -> () -> Unit {
+    fn() { preset.set(f(preset.get())) }
+  }
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, accent: desktop_tokens::AccentColor::Violet } }), label="accent")
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, style: desktop_tokens::DesktopStyle::Lyra } }), label="Lyra")
+}
+
+test "writing_assistant: busy, it writes beside a spinner and Accept takes no press; its actions told" {
+  let busy = signals::signal(true)
+  let told : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let v = WritingAssistant(p, suggestion=fn() { "A clearer sentence." }, on_accept=fn() { told.v.push("accept") }, on_dismiss=fn() {
+      told.v.push("dismiss")
+    }, on_retry=fn() { told.v.push("retry") }, busy=fn() { busy.get() })
+    let _ = v.width(view::Live::Is(Some(420.0)))
+  })
+  let _ = test_support_words(t, "Writing…")
+  t.tap_by_name("Accept")
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(told.v, [])
+  busy.set(false)
+  let _ = t.frames(10, ms=16.0)
+  let _ = test_support_words(t, "A clearer sentence.")
+  t.tap_by_name("Accept")
+  let _ = t.frames(10, ms=16.0)
+  t.tap_by_name("Try again")
+  let _ = t.frames(10, ms=16.0)
+  t.tap_by_name("Dismiss")
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(told.v, ["accept", "retry", "dismiss"])
+}

@@ -1,0 +1,268 @@
+///| Two versions of a text compared line by line (`InlineDiff`): pure data, nothing drawn. The lines both keep are found
+///| as the longest run they share in order (a table of how many each pair of tails shares, after what both start and end
+///| with is set aside, so a change in a long file costs only its middle); past `diff_core_most` pairs of lines the middle
+///| is taken as removed then added whole, never slow. A removed line followed by an added one is read as that line
+///| changed: the words between what both keep at their start and their end are marked (`DiffRow::wash`), so a word
+///| changed in a long line is seen at once. Lines as they were around a change stay shown `context` deep; a longer run
+///| of them is folded into one (`DiffItem::Fold`).
+
+import "desktop_tokens"
+
+///| One line of a comparison: how it is (as it was, added, removed), its numbers in the old and the new text (`0`:
+///| none), its words, and the spans of them that changed (`(from, to)`).
+#derive(Eq)
+pub struct DiffRow {
+  pub tone : desktop_tokens::DiffTone
+  pub old_no : Int
+  pub new_no : Int
+  pub words : String
+  pub wash : Array[(Int, Int)]
+}
+
+///| A line of the side-by-side view: what stands on its left (the old text's) and on its right (the new's), either none.
+#derive(Eq)
+pub struct DiffPair {
+  pub left : Option[DiffRow]
+  pub right : Option[DiffRow]
+}
+
+///| What a comparison shows in order: a line, or a run of lines as they were folded into one (where it starts among the
+///| rows, and its lines: there all along, so a fold opened only shows what was laid out already).
+#derive(Eq)
+pub enum DiffItem {
+  DiffLine(DiffRow)
+  DiffFold(Int, Array[DiffRow])
+}
+
+///| How many pairs of lines the middle may be compared over before it is taken whole.
+let diff_core_most : Int = 4000000
+
+///| `text`'s lines (`""`: none).
+pub fn diff_lines_of(text : String) -> Array[String] {
+  if text == "" {
+    return []
+  }
+  let out = code_lines(text)
+  // (a last line ended by its break is no empty line more)
+  if out.length() > 1 && out[out.length() - 1] == "" {
+    let _ = out.pop()
+  }
+  out
+}
+
+///| The spans of `a` and of `b` that differ: what lies between what both start and end with.
+pub fn diff_changed(a : String, b : String) -> ((Int, Int), (Int, Int)) {
+  let n = a.length()
+  let m = b.length()
+  let mut p = 0
+  while p < n && p < m && a.code_unit_at(p) == b.code_unit_at(p) {
+    p = p + 1
+  }
+  // (never inside a character of several units: back to its first)
+  while p > 0 && p < n && (a.code_unit_at(p).to_int() & 0xC0) == 0x80 {
+    p = p - 1
+  }
+  let mut s = 0
+  while s < n - p && s < m - p && a.code_unit_at(n - 1 - s) == b.code_unit_at(m - 1 - s) {
+    s = s + 1
+  }
+  while s > 0 && n - s < n && (a.code_unit_at(n - s).to_int() & 0xC0) == 0x80 {
+    s = s - 1
+  }
+  ((p, n - s), (p, m - s))
+}
+
+///| The rows comparing `before` with `after` (see the file's head).
+pub fn diff_rows(before : String, after : String) -> Array[DiffRow] {
+  let a = diff_lines_of(before)
+  let b = diff_lines_of(after)
+  let n = a.length()
+  let m = b.length()
+  // (what both start and end with)
+  let mut head = 0
+  while head < n && head < m && a[head] == b[head] {
+    head = head + 1
+  }
+  let mut tail = 0
+  while tail < n - head && tail < m - head && a[n - 1 - tail] == b[m - 1 - tail] {
+    tail = tail + 1
+  }
+  let an = n - head - tail
+  let bn = m - head - tail
+  // (the middle: `keep[i]` the line of `b` the line `head + i` of `a` is kept as, `-1` none)
+  let keep : Array[Int] = Array::make(an, -1)
+  if an > 0 && bn > 0 && an * bn <= diff_core_most {
+    // (how many lines the tails from `i` and `j` share, a row of the table at a time from the end)
+    let w = bn + 1
+    let table : Array[Int] = Array::make((an + 1) * w, 0)
+    for i = an - 1; i >= 0; i = i - 1 {
+      for j = bn - 1; j >= 0; j = j - 1 {
+        table[i * w + j] = if a[head + i] == b[head + j] {
+          table[(i + 1) * w + j + 1] + 1
+        } else {
+          let down = table[(i + 1) * w + j]
+          let right = table[i * w + j + 1]
+          if down >= right { down } else { right }
+        }
+      }
+    }
+    let mut i = 0
+    let mut j = 0
+    while i < an && j < bn {
+      if a[head + i] == b[head + j] {
+        keep[i] = j
+        i = i + 1
+        j = j + 1
+      } else if table[(i + 1) * w + j] >= table[i * w + j + 1] {
+        i = i + 1
+      } else {
+        j = j + 1
+      }
+    }
+  }
+  let out : Array[DiffRow] = []
+  let same = fn(i : Int, j : Int) {
+    out.push(DiffRow::{ tone: desktop_tokens::DiffTone::Same, old_no: i + 1, new_no: j + 1, words: a[i], wash: [] })
+  }
+  for k = 0; k < head; k = k + 1 {
+    same(k, k)
+  }
+  // (between kept lines: the removed ones, then the added ones, each pair read as a line changed)
+  let removed : Array[Int] = []
+  let added : Array[Int] = []
+  let flush = fn() {
+    let paired = if removed.length() < added.length() { removed.length() } else { added.length() }
+    for k, i in removed {
+      let wash = if k < paired { [diff_changed(a[i], b[added[k]]).0] } else { [] }
+      out.push(DiffRow::{ tone: desktop_tokens::DiffTone::Removed, old_no: i + 1, new_no: 0, words: a[i], wash })
+    }
+    for k, j in added {
+      let wash = if k < paired { [diff_changed(a[removed[k]], b[j]).1] } else { [] }
+      out.push(DiffRow::{ tone: desktop_tokens::DiffTone::Added, old_no: 0, new_no: j + 1, words: b[j], wash })
+    }
+    removed.clear()
+    added.clear()
+  }
+  let mut j = 0
+  for i = 0; i < an; i = i + 1 {
+    if keep[i] < 0 {
+      removed.push(head + i)
+    } else {
+      while j < keep[i] {
+        added.push(head + j)
+        j = j + 1
+      }
+      flush()
+      same(head + i, head + j)
+      j = j + 1
+    }
+  }
+  while j < bn {
+    added.push(head + j)
+    j = j + 1
+  }
+  flush()
+  for k = 0; k < tail; k = k + 1 {
+    same(n - tail + k, m - tail + k)
+  }
+  // (a changed span that is the whole line says nothing more than the line's wash)
+  let out2 : Array[DiffRow] = []
+  for r in out {
+    let whole = r.wash.length() == 1 && ((r.wash[0].0 == 0 && r.wash[0].1 == r.words.length()) || r.wash[0].0 >= r.wash[0].1)
+    out2.push(if whole { DiffRow::{ ..r, wash: [] } } else { r })
+  }
+  out2
+}
+
+///| How many lines `rows` add and remove.
+pub fn diff_counts(rows : Array[DiffRow]) -> (Int, Int) {
+  let mut add = 0
+  let mut del = 0
+  for r in rows {
+    match r.tone {
+      Added => add = add + 1
+      Removed => del = del + 1
+      Same => ()
+    }
+  }
+  (add, del)
+}
+
+///| `rows` side by side: a line as it was on both sides, a run of removed lines on the left beside the run of added
+///| lines after it on the right, line for line, the shorter run's side left empty past its end.
+pub fn diff_pairs(rows : Array[DiffRow]) -> Array[DiffPair] {
+  let out : Array[DiffPair] = []
+  let mut i = 0
+  while i < rows.length() {
+    let r = rows[i]
+    match r.tone {
+      Same => {
+        out.push(DiffPair::{ left: Some(r), right: Some(r) })
+        i = i + 1
+      }
+      _ => {
+        let dels : Array[DiffRow] = []
+        let adds : Array[DiffRow] = []
+        while i < rows.length() && rows[i].tone == desktop_tokens::DiffTone::Removed {
+          dels.push(rows[i])
+          i = i + 1
+        }
+        while i < rows.length() && rows[i].tone == desktop_tokens::DiffTone::Added {
+          adds.push(rows[i])
+          i = i + 1
+        }
+        let most = if dels.length() > adds.length() { dels.length() } else { adds.length() }
+        for k = 0; k < most; k = k + 1 {
+          out.push(DiffPair::{
+            left: if k < dels.length() { Some(dels[k]) } else { None },
+            right: if k < adds.length() { Some(adds[k]) } else { None },
+          })
+        }
+      }
+    }
+  }
+  out
+}
+
+///| `rows` with every run of lines as they were longer than `2 * context + 1` folded into one: `context` lines kept next
+///| to each change (and at the start and the end only next to the change), the rest in the fold. A fold is known by
+///| where it starts among the rows.
+pub fn diff_folded(rows : Array[DiffRow], context~ : Int = desktop_tokens::diff_context) -> Array[DiffItem] {
+  let out : Array[DiffItem] = []
+  let n = rows.length()
+  let mut i = 0
+  while i < n {
+    if rows[i].tone != desktop_tokens::DiffTone::Same {
+      out.push(DiffItem::DiffLine(rows[i]))
+      i = i + 1
+      continue
+    }
+    let mut j = i
+    while j < n && rows[j].tone == desktop_tokens::DiffTone::Same {
+      j = j + 1
+    }
+    // (the run `i … j`: kept next to the changes either side of it)
+    let lead = if i == 0 { 0 } else { context }
+    let trail = if j == n { 0 } else { context }
+    let hidden = j - i - lead - trail
+    if hidden > 1 {
+      for k = i; k < i + lead; k = k + 1 {
+        out.push(DiffItem::DiffLine(rows[k]))
+      }
+      let folded : Array[DiffRow] = []
+      for k = i + lead; k < i + lead + hidden; k = k + 1 {
+        folded.push(rows[k])
+      }
+      out.push(DiffItem::DiffFold(i + lead, folded))
+      for k = j - trail; k < j; k = k + 1 {
+        out.push(DiffItem::DiffLine(rows[k]))
+      }
+    } else {
+      for k = i; k < j; k = k + 1 {
+        out.push(DiffItem::DiffLine(rows[k]))
+      }
+    }
+    i = j
+  }
+  out
+}

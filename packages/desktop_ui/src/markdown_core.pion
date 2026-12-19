@@ -1,0 +1,448 @@
+///| Markdown read into blocks (`MarkdownView`): pure data, nothing drawn. A small reader of its own takes it a line at
+///| a time (no patterns): `#` … `######` headings, paragraphs (lines run together until a blank one), `-` / `*` / `+`
+///| bullets and `1.` numbered items (two spaces or a tab in a step deeper), `- [ ]` / `- [x]` tasks, `>` quotes,
+///| ```` ``` ```` code blocks (a language after the fence), `---` rules and `|`-parted tables (a head row, its rule of
+///| dashes with `:` saying where a column lines up, then its rows); inside a line, `**bold**`, `*italic*` / `_italic_`,
+///| `~~struck~~`, `` `code` `` and `[words](link)`, a backslash keeping the mark after it as it is. What it cannot
+///| read is shown as written.
+
+import "desktop_tokens"
+
+///| A run of words inside a block, as written: bold, italic, struck through, inline code, or a link (where it leads;
+///| `""`: none).
+#derive(Eq)
+pub struct MdSpan {
+  pub text : String
+  pub bold : Bool
+  pub italic : Bool
+  pub strike : Bool
+  pub code : Bool
+  pub link : String
+}
+
+///| Where a table's column lines its cells up.
+#derive(Eq)
+pub enum MdAlign {
+  MdLeft
+  MdCenter
+  MdRight
+}
+
+///| A block: a heading (its level `1 … 6`), a paragraph, a bullet's item (how deep), a numbered item (its number, how
+///| deep), a task (done, how deep), a quote, a code block (its language, `""` where none is said, and its lines), a
+///| rule, or a table (its head's cells, each column's lining up, its rows' cells).
+#derive(Eq)
+pub enum MdBlock {
+  MdHeading(Int, Array[MdSpan])
+  MdPara(Array[MdSpan])
+  MdBullet(Int, Array[MdSpan])
+  MdNumbered(Int, Int, Array[MdSpan])
+  MdTask(Bool, Int, Array[MdSpan])
+  MdQuote(Array[MdSpan])
+  MdCode(String, String)
+  MdRule
+  MdTable(Array[Array[MdSpan]], Array[MdAlign], Array[Array[Array[MdSpan]]])
+}
+
+///| Whether code unit `c` is a space or a tab.
+fn markdown_core_blank(c : Int) -> Bool {
+  c == 32 || c == 9
+}
+
+///| `s` without spaces and tabs (and a carriage return) at either end.
+pub fn markdown_trim(s : String) -> String {
+  let n = s.length()
+  let mut a = 0
+  while a < n && markdown_core_blank(s.code_unit_at(a).to_int()) {
+    a = a + 1
+  }
+  let mut b = n
+  while b > a && (markdown_core_blank(s.code_unit_at(b - 1).to_int()) || s.code_unit_at(b - 1).to_int() == 13) {
+    b = b - 1
+  }
+  s.slice(a, b).to_string()
+}
+
+///| Where `pat` (ASCII) is in `s` at or after `from` (`-1`: nowhere).
+fn markdown_core_find(s : String, pat : String, from : Int) -> Int {
+  let n = s.length()
+  let m = pat.length()
+  let mut i = from
+  while i + m <= n {
+    let mut same = true
+    for j = 0; j < m; j = j + 1 {
+      if s.code_unit_at(i + j) != pat.code_unit_at(j) {
+        same = false
+        break
+      }
+    }
+    if same {
+      return i
+    }
+    i = i + 1
+  }
+  -1
+}
+
+///| Whether `s` holds `pat` at `at`.
+fn markdown_core_at(s : String, pat : String, at : Int) -> Bool {
+  if at < 0 || at + pat.length() > s.length() {
+    return false
+  }
+  for j = 0; j < pat.length(); j = j + 1 {
+    if s.code_unit_at(at + j) != pat.code_unit_at(j) {
+      return false
+    }
+  }
+  true
+}
+
+///| A line's runs of words as written (`**`, `*`, `_`, `~~`, `` ` ``, `[…](…)`, `\`), a mark with no partner shown as it is.
+pub fn markdown_spans(line : String) -> Array[MdSpan] {
+  let out : Array[MdSpan] = []
+  let n = line.length()
+  let buf : Array[String] = []
+  let mut bold = false
+  let mut italic = false
+  let mut strike = false
+  let flush = fn(bold : Bool, italic : Bool, strike : Bool) {
+    let t = buf.join("")
+    if t != "" {
+      out.push(MdSpan::{ text: t, bold, italic, strike, code: false, link: "" })
+    }
+    buf.clear()
+  }
+  let mut i = 0
+  while i < n {
+    let c = line.code_unit_at(i).to_int()
+    // (`\` keeps the mark after it)
+    if c == 92 && i + 1 < n {
+      buf.push(line.slice(i + 1, i + 2).to_string())
+      i = i + 2
+      continue
+    }
+    // (`code`: up to the next backtick, its words as they are)
+    if c == 96 {
+      let end = markdown_core_find(line, "`", i + 1)
+      if end > i {
+        flush(bold, italic, strike)
+        out.push(MdSpan::{ text: line.slice(i + 1, end).to_string(), bold, italic, strike, code: true, link: "" })
+        i = end + 1
+        continue
+      }
+    }
+    // ([words](link))
+    if c == 91 {
+      let close = markdown_core_find(line, "](", i + 1)
+      let end = if close > i { markdown_core_find(line, ")", close + 2) } else { -1 }
+      if close > i && end > close {
+        flush(bold, italic, strike)
+        let href = line.slice(close + 2, end).to_string()
+        for s in markdown_spans(line.slice(i + 1, close).to_string()) {
+          out.push(MdSpan::{ ..s, bold: s.bold || bold, italic: s.italic || italic, strike: s.strike || strike, link: href })
+        }
+        i = end + 1
+        continue
+      }
+    }
+    // (`~~`: struck through, where it is closed later on the line or is the close)
+    if markdown_core_at(line, "~~", i) && (strike || markdown_core_find(line, "~~", i + 2) > i) {
+      flush(bold, italic, strike)
+      strike = !strike
+      i = i + 2
+      continue
+    }
+    // (`**`: bold, likewise)
+    if markdown_core_at(line, "**", i) && (bold || markdown_core_find(line, "**", i + 2) > i) {
+      flush(bold, italic, strike)
+      bold = !bold
+      i = i + 2
+      continue
+    }
+    if markdown_core_at(line, "**", i) {
+      buf.push("**")
+      i = i + 2
+      continue
+    }
+    // (`*` or `_`: italic, likewise; `_` inside a word (snake_case) is a letter)
+    if c == 42 || c == 95 {
+      let mark = line.slice(i, i + 1).to_string()
+      let inside = c == 95 && i > 0 && !markdown_core_blank(line.code_unit_at(i - 1).to_int()) && !italic
+      if !inside && (italic || markdown_core_find(line, mark, i + 1) > i) {
+        flush(bold, italic, strike)
+        italic = !italic
+        i = i + 1
+        continue
+      }
+    }
+    buf.push(line.slice(i, i + 1).to_string())
+    i = i + 1
+  }
+  flush(bold, italic, strike)
+  out
+}
+
+///| `spans`' words alone (what a screen reader reads, what is copied).
+pub fn markdown_plain(spans : Array[MdSpan]) -> String {
+  let sb = StringBuilder::new()
+  for s in spans {
+    sb.write_string(s.text)
+  }
+  sb.to_string()
+}
+
+///| How deep an item's line stands (two spaces or a tab a step), and where its mark starts.
+fn markdown_core_depth(raw : String) -> (Int, Int) {
+  let mut cols = 0
+  let mut i = 0
+  while i < raw.length() {
+    let c = raw.code_unit_at(i).to_int()
+    if c == 32 {
+      cols = cols + 1
+    } else if c == 9 {
+      cols = cols + 2
+    } else {
+      break
+    }
+    i = i + 1
+  }
+  (cols / 2, i)
+}
+
+///| The number a numbered item's line starts with and where its words begin (`None`: not one).
+fn markdown_core_numbered(line : String) -> Option[(Int, Int)] {
+  let n = line.length()
+  let mut i = 0
+  let mut v = 0
+  while i < n && i < 9 {
+    let c = line.code_unit_at(i).to_int()
+    if c >= 48 && c <= 57 {
+      v = v * 10 + (c - 48)
+      i = i + 1
+    } else {
+      break
+    }
+  }
+  if i == 0 || i + 1 >= n {
+    return None
+  }
+  let c = line.code_unit_at(i).to_int()
+  if (c == 46 || c == 41) && markdown_core_blank(line.code_unit_at(i + 1).to_int()) {
+    Some((v, i + 2))
+  } else {
+    None
+  }
+}
+
+///| Whether `line` is a rule: three or more `-`, `*` or `_` alone (spaces between them let be).
+fn markdown_core_rule(line : String) -> Bool {
+  let mut mark = 0
+  let mut count = 0
+  for i = 0; i < line.length(); i = i + 1 {
+    let c = line.code_unit_at(i).to_int()
+    if markdown_core_blank(c) {
+      continue
+    }
+    if c != 45 && c != 42 && c != 95 {
+      return false
+    }
+    if mark != 0 && c != mark {
+      return false
+    }
+    mark = c
+    count = count + 1
+  }
+  count >= 3
+}
+
+///| A table's line's cells (`| a | b |`), each trimmed.
+fn markdown_core_cells(line : String) -> Array[String] {
+  let t = markdown_trim(line)
+  let a = if markdown_core_at(t, "|", 0) { 1 } else { 0 }
+  let b = if t.length() > a && t.code_unit_at(t.length() - 1).to_int() == 124 { t.length() - 1 } else { t.length() }
+  let out : Array[String] = []
+  let mut from = a
+  let mut i = a
+  while i < b {
+    let c = t.code_unit_at(i).to_int()
+    if c == 92 && i + 1 < b {
+      i = i + 2
+      continue
+    }
+    if c == 124 {
+      out.push(markdown_trim(t.slice(from, i).to_string()))
+      from = i + 1
+    }
+    i = i + 1
+  }
+  out.push(markdown_trim(t.slice(from, b).to_string()))
+  out
+}
+
+///| Whether `line` is a table's rule (`|---|:--:|`): its cells' lining up, where it is one.
+fn markdown_core_table_rule(line : String) -> Option[Array[MdAlign]] {
+  if markdown_core_find(line, "-", 0) < 0 || markdown_core_find(line, "|", 0) < 0 {
+    return None
+  }
+  let out : Array[MdAlign] = []
+  for cell in markdown_core_cells(line) {
+    if cell == "" {
+      return None
+    }
+    let mut dashes = 0
+    for i = 0; i < cell.length(); i = i + 1 {
+      let c = cell.code_unit_at(i).to_int()
+      if c == 45 {
+        dashes = dashes + 1
+      } else if c != 58 {
+        return None
+      }
+    }
+    if dashes == 0 {
+      return None
+    }
+    let left = cell.code_unit_at(0).to_int() == 58
+    let right = cell.code_unit_at(cell.length() - 1).to_int() == 58
+    out.push(if left && right { MdCenter } else if right { MdRight } else { MdLeft })
+  }
+  Some(out)
+}
+
+///| `src`'s blocks, in order.
+pub fn markdown_blocks(src : String) -> Array[MdBlock] {
+  let out : Array[MdBlock] = []
+  let para : Array[String] = []
+  let quote : Array[String] = []
+  let end_para = fn() {
+    if para.length() > 0 {
+      out.push(MdBlock::MdPara(markdown_spans(para.join(" "))))
+      para.clear()
+    }
+  }
+  let end_quote = fn() {
+    if quote.length() > 0 {
+      out.push(MdBlock::MdQuote(markdown_spans(quote.join(" "))))
+      quote.clear()
+    }
+  }
+  let lines : Array[String] = []
+  for l in src.split("\n") {
+    lines.push(l.to_string())
+  }
+  let mut i = 0
+  while i < lines.length() {
+    let raw = lines[i]
+    let line = markdown_trim(raw)
+    i = i + 1
+    // (a fence: what follows up to the next fence, its lines kept as they are)
+    if markdown_core_at(line, "```", 0) {
+      end_para()
+      end_quote()
+      let lang = markdown_trim(line.slice(3, line.length()).to_string())
+      let body : Array[String] = []
+      while i < lines.length() && !markdown_core_at(markdown_trim(lines[i]), "```", 0) {
+        let l = lines[i]
+        let n = l.length()
+        body.push(if n > 0 && l.code_unit_at(n - 1).to_int() == 13 { l.slice(0, n - 1).to_string() } else { l })
+        i = i + 1
+      }
+      // (past the closing fence; one never closed runs to the end)
+      i = i + 1
+      out.push(MdBlock::MdCode(lang, body.join("\n")))
+      continue
+    }
+    if line == "" {
+      end_para()
+      end_quote()
+      continue
+    }
+    if markdown_core_at(line, ">", 0) {
+      end_para()
+      quote.push(markdown_trim(line.slice(1, line.length()).to_string()))
+      continue
+    }
+    end_quote()
+    // (a table: a row of cells over its rule of dashes)
+    if markdown_core_at(line, "|", 0) && i < lines.length() {
+      match markdown_core_table_rule(markdown_trim(lines[i])) {
+        Some(aligns) => {
+          end_para()
+          let head : Array[Array[MdSpan]] = []
+          for cell in markdown_core_cells(line) {
+            head.push(markdown_spans(cell))
+          }
+          i = i + 1
+          let rows : Array[Array[Array[MdSpan]]] = []
+          while i < lines.length() && markdown_core_at(markdown_trim(lines[i]), "|", 0) {
+            let row : Array[Array[MdSpan]] = []
+            for cell in markdown_core_cells(lines[i]) {
+              row.push(markdown_spans(cell))
+            }
+            rows.push(row)
+            i = i + 1
+          }
+          out.push(MdBlock::MdTable(head, aligns, rows))
+          continue
+        }
+        None => ()
+      }
+    }
+    if markdown_core_rule(line) {
+      end_para()
+      out.push(MdBlock::MdRule)
+      continue
+    }
+    // (a heading: one to six `#` and a space)
+    if markdown_core_at(line, "#", 0) {
+      let mut k = 0
+      while k < line.length() && line.code_unit_at(k).to_int() == 35 {
+        k = k + 1
+      }
+      if k <= 6 && k < line.length() && markdown_core_blank(line.code_unit_at(k).to_int()) {
+        end_para()
+        out.push(MdBlock::MdHeading(k, markdown_spans(markdown_trim(line.slice(k, line.length()).to_string()))))
+        continue
+      }
+    }
+    let (depth, _) = markdown_core_depth(raw)
+    if line.length() > 1 && (markdown_core_at(line, "- ", 0) || markdown_core_at(line, "* ", 0) || markdown_core_at(line, "+ ", 0)) {
+      end_para()
+      let rest = markdown_trim(line.slice(2, line.length()).to_string())
+      // (a task: `[ ]` or `[x]` and a space)
+      if rest.length() >= 3 && markdown_core_at(rest, "[", 0) && markdown_core_at(rest, "]", 2) {
+        let mark = rest.code_unit_at(1).to_int()
+        if mark == 32 || mark == 120 || mark == 88 {
+          out.push(MdBlock::MdTask(mark != 32, depth, markdown_spans(markdown_trim(rest.slice(3, rest.length()).to_string()))))
+          continue
+        }
+      }
+      out.push(MdBlock::MdBullet(depth, markdown_spans(rest)))
+      continue
+    }
+    match markdown_core_numbered(line) {
+      Some((v, at)) => {
+        end_para()
+        out.push(MdBlock::MdNumbered(v, depth, markdown_spans(markdown_trim(line.slice(at, line.length()).to_string()))))
+        continue
+      }
+      None => ()
+    }
+    para.push(line)
+  }
+  end_para()
+  end_quote()
+  out
+}
+
+///| The style a heading of `level` is set in: Title1 for the first, Title2, Title3, then Headline.
+pub fn markdown_heading_style(level : Int) -> desktop_tokens::TextStyle {
+  if level <= 1 {
+    desktop_tokens::TextStyle::Title1
+  } else if level == 2 {
+    desktop_tokens::TextStyle::Title2
+  } else if level == 3 {
+    desktop_tokens::TextStyle::Title3
+  } else {
+    desktop_tokens::TextStyle::Headline
+  }
+}

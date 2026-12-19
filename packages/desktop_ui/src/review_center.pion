@@ -1,0 +1,763 @@
+///| What a person reviews and remarks on, on a desktop: a thread of comments on a passage (`CommentThread`), a panel of
+///| them (`CommentsPanel`), a queue of things to decide on beside the one being read (`ReviewCenter`), the fields read
+///| out of a document to check (`ExtractionReview`) and an email's draft (`EmailDraft`).
+///|
+///| Each is made of cards on the canvas, apart by the canvas alone (`review_card_gap`), as `ChangeSummary`'s are: a
+///| raised card at a card's corners, its head (what it is, a tag of its state, its actions at its end) over its body.
+///|
+///| A thread quotes its passage beside the accent's bar, then its comments, each an avatar, who and when, and the words;
+///| a reply field and its send button close it. Resolved, it folds to its first comment and a `N replies` line, laid out
+///| once and drawn to its new height on the compositor (`reshape_for`), and its tag says so; reopened it unfolds the same
+///| way. A panel lists its threads under a switch between the open and the resolved ones. The review center's queue
+///| lists what waits, each row its title, what it is and a tag of where it stands, the chosen one on the quiet selection
+///| fill (turned on the small tempo, nothing laid out; `↑` / `↓` choose the one before or after); beside it the chosen
+///| one's head (its title, its tag, `Approve`, `Request changes` and `Reject`) over what the caller draws of it. An
+///| extraction's fields stand in one card, a row each: the field's name, its value (written over in place where said
+///| wrong), how sure the reading is (a bar in the positive green, the warning amber under `extraction_sure`) and its
+///| actions. An email's draft: who it goes to, its subject and its words in fields, `Send`, the copy button and,
+///| where said, `Regenerate`.
+
+import "desktop_tokens"
+import "signals"
+import "text"
+import "ui"
+import "view"
+
+// --- Comments ---------------------------------------------------------------------------------------------------------
+
+///| One comment: its key, who wrote it, when (as the caller writes it), its words.
+#derive(Eq)
+pub struct Comment {
+  pub key : String
+  pub author : String
+  pub when : String
+  pub words : String
+}
+
+///|
+pub fn Comment::new(key : String, author~ : String, when~ : String = "", words~ : String) -> Comment {
+  Comment::{ key, author, when, words }
+}
+
+///| A thread of comments: its key, the passage it is about (`""`: none), its comments in order, whether it is resolved.
+#derive(Eq)
+pub struct ReviewThread {
+  pub key : String
+  pub quote : String
+  pub comments : Array[Comment]
+  pub resolved : Bool
+}
+
+///|
+pub fn ReviewThread::new(key : String, quote~ : String = "", comments~ : Array[Comment], resolved~ : Bool = false) -> ReviewThread {
+  ReviewThread::{ key, quote, comments, resolved }
+}
+
+///| Words that change with the screen's language.
+pub struct CommentWords {
+  pub reply : String
+  pub send : String
+  pub resolve : String
+  pub reopen : String
+  pub resolved : String
+  pub open : String
+  pub comments : String
+  pub none : String
+  pub replies : (Int) -> String
+}
+
+///|
+pub fn CommentWords::en() -> CommentWords {
+  CommentWords::{
+    reply: "Reply",
+    send: "Send",
+    resolve: "Resolve",
+    reopen: "Reopen",
+    resolved: "Resolved",
+    open: "Open",
+    comments: "Comments",
+    none: "Nothing here",
+    replies: fn(n) { if n == 1 { "1 reply" } else { "\{n} replies" } },
+  }
+}
+
+///|
+pub fn CommentWords::zh() -> CommentWords {
+  CommentWords::{
+    reply: "回复",
+    send: "发送",
+    resolve: "解决",
+    reopen: "重新打开",
+    resolved: "已解决",
+    open: "未解决",
+    comments: "评论",
+    none: "暂无内容",
+    replies: fn(n) { "\{n} 条回复" },
+  }
+}
+
+///| One comment in `slot`: its author's avatar, who and when, its words.
+fn review_center_comment(slot : view::View, c : () -> Comment) -> Unit {
+  let _ = slot
+  .row(view::Live::Is(true))
+  .lines_up(view::Live::Is(Some(view::Along::Start)))
+  .gap(view::Live::By(fn() { desktop_tokens::theme(slot).gap(desktop_tokens::comment_gap) }))
+  let first = signals::untracked(c)
+  let _ = Avatar(slot, content=fn() { AvatarContent::Initials(review_center_initials(c().author)) }, size=AvatarSize::S, tint=avatar_tint_of(first.author))
+  let _ = slot.box(fn(col : view::View) -> Unit {
+    let _ = gives_way(col).gap(view::Live::Is(desktop_tokens::sp_2))
+    let _ = col.box(fn(who : view::View) -> Unit {
+      let _ = who
+      .row(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .gap(view::Live::By(fn() { desktop_tokens::theme(who).gap(desktop_tokens::sp_6) }))
+      let _ = Label(who, text=fn() { c().author }, style=desktop_tokens::comment_author_style, weight=desktop_tokens::w_medium, lines=Lines::One)
+      let _ = Label(who, text=fn() { c().when }, style=desktop_tokens::comment_when_style, ink=Ink::Tertiary, lines=Lines::One)
+    })
+    let _ = Label(col, text=fn() { c().words }, style=desktop_tokens::TextStyle::Body, lines=Lines::Wrap)
+  })
+}
+
+///| A name's initials (its first two words' first letters, or its first letter).
+fn review_center_initials(name : String) -> String {
+  let parts : Array[String] = []
+  for p in name.split(" ") {
+    let s = p.to_string()
+    if s != "" {
+      parts.push(s)
+    }
+  }
+  if parts.length() == 0 {
+    return "?"
+  }
+  // (a name's first character whole, however many units it takes: `陈`, `É`)
+  let first = fn(s : String) -> String { s.slice(0, text::next_grapheme_utf8(s, 0)).to_string() }
+  if parts.length() == 1 { first(parts[0]) } else { first(parts[0]) + first(parts[1]) }
+}
+
+///| A thread of comments, `thread` (followed), a card on the canvas (see the file's head): `on_reply` told the words of
+///| a reply sent, `on_resolve` whether it is to be resolved now.
+#render_thread
+pub fn CommentThread(
+  parent : view::View,
+  thread~ : () -> ReviewThread,
+  on_reply~ : (String) -> Unit,
+  on_resolve~ : (Bool) -> Unit,
+  words~ : CommentWords = CommentWords::en(),
+) -> view::View {
+  let resolved = fn() { thread().resolved }
+  let reply = ui::Field::new()
+  // (resolved or reopened by a press: laid out once, then drawn to its new height on the compositor)
+  let reshape = reshape_for(parent, resolved)
+  change_summary_card(parent, fn() { markdown_plain(markdown_spans(thread().quote)) }, fn(c : view::View) {
+    reshape.card(c)
+    change_summary_head(c, fn(hd : view::View) {
+      // (the passage takes the head's room; with none, the room is left empty)
+      let _ = hd.box(fn(q : view::View) -> Unit {
+        let _ = gives_way(q).row(view::Live::Is(true)).gap(view::Live::By(fn() { desktop_tokens::theme(q).gap(desktop_tokens::comment_quote_gap) }))
+        q.show(fn() { thread().quote != "" }, at_once=true, contents=true, fn(holder : view::View) {
+          let _ = holder.box(fn(bar : view::View) -> Unit { let _ = md_quote_bar(bar) })
+          let _ = Label(holder, text=fn() { thread().quote }, style=desktop_tokens::comment_quote_style, ink=Ink::Secondary, lines=Lines::Max(2))
+        })
+      })
+    }, fn(hd : view::View) {
+      hd.show(resolved, at_once=true, contents=true, fn(t : view::View) {
+        let _ = ReviewTag(t, words=fn() { words.resolved }, tone=fn() { desktop_tokens::ReviewTone::Positive })
+      })
+      let _ = Button(hd, label=fn() { if resolved() { words.reopen } else { words.resolve } }, on_press=fn() {
+        let to = !signals::untracked(resolved)
+        reshape.change(fn() { on_resolve(to) })
+      }, kind=ButtonKind::Ghost, size=ButtonSize::Xs, icon="check-circle")
+    }, lead_grows=true)
+    // (the comments: the first always, the rest while it is open; resolved, a line saying how many there are)
+    let _ = c.box(fn(list : view::View) -> Unit {
+      let _ = list.gap(view::Live::By(fn() { desktop_tokens::theme(list).gap(desktop_tokens::comment_between) }))
+      list.each(fn() {
+        let out : Array[(Int, Comment)] = []
+        for i, m in thread().comments {
+          out.push((i, m))
+        }
+        out
+      }, fn(p : (Int, Comment)) -> String { p.1.key }, fn(slot : view::View, p : signals::Signal[(Int, Comment)]) -> Unit {
+        if p.untracked().0 > 0 {
+          let _ = reshape_hides(slot, resolved, gap=fn() { desktop_tokens::theme(slot).gap(desktop_tokens::comment_between) })
+        }
+        review_center_comment(slot, fn() { p.get().1 })
+      }, at_once=true)
+    })
+    let _ = c.box(fn(more : view::View) -> Unit {
+      let _ = reshape_hides(more, fn() { !resolved() || thread().comments.length() <= 1 }, gap=fn() {
+        desktop_tokens::theme(more).gap(desktop_tokens::review_head_gap)
+      })
+      let _ = Label(more, text=fn() { (words.replies)(thread().comments.length() - 1) }, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, lines=Lines::One)
+    })
+    // (the reply: its field and send, while it is open)
+    let _ = c.box(fn(r : view::View) -> Unit {
+      let _ = reshape_hides(r, resolved, gap=fn() { desktop_tokens::theme(r).gap(desktop_tokens::review_head_gap) })
+      let _ = r
+      .row(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .gap(view::Live::By(fn() { desktop_tokens::theme(r).gap(desktop_tokens::comment_gap) }))
+      let send = fn() {
+        let text = markdown_trim(reply.text())
+        if text != "" {
+          on_reply(text)
+          reply.set("")
+        }
+      }
+      let _ = r.box(fn(f : view::View) -> Unit {
+        let _ = gives_way(f)
+        let _ = Input(f, field=reply, placeholder=words.reply, size=desktop_tokens::FieldSize::S, on_submit=fn(_s) { send() })
+      })
+      let _ = IconButton(r, icon="send", label=fn() { words.send }, on_press=send, kind=IconButtonKind::Ghost, size=IconButtonSize::Regular)
+    })
+  })
+}
+
+///| Which threads a panel shows.
+#derive(Eq)
+pub enum CommentsShown {
+  ShownOpen
+  ShownResolved
+}
+
+///| The threads `threads` says (followed) under a switch between the open and the resolved ones, a card each, kept by
+///| their keys (see the file's head); `on_reply` and `on_resolve` told the thread's key with what they say.
+#render_thread
+pub fn CommentsPanel(
+  parent : view::View,
+  threads~ : () -> Array[ReviewThread],
+  on_reply~ : (String, String) -> Unit,
+  on_resolve~ : (String, Bool) -> Unit,
+  words~ : CommentWords = CommentWords::en(),
+) -> view::View {
+  let shown = signals::signal(ShownOpen)
+  parent.box(fn(panel : view::View) -> Unit {
+    let _ = panel
+    .min_width(view::Live::Is(Some(0.0)))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(panel).gap(desktop_tokens::review_card_gap) }))
+    .says(view::Live::Is(Some(view::said(view::Role::Group, label=words.comments))))
+    let _ = panel.box(fn(hd : view::View) -> Unit {
+      let _ = hd.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).gap(view::Live::By(fn() {
+        desktop_tokens::theme(hd).gap(desktop_tokens::review_head_between)
+      }))
+      let _ = Label(hd, text=fn() { words.comments }, style=desktop_tokens::review_title_style, lines=Lines::One)
+      let _ = Label(hd, text=fn() {
+        let mut n = 0
+        for t in threads() {
+          if !t.resolved {
+            n = n + 1
+          }
+        }
+        n.to_string()
+      }, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Tertiary, tabular=true)
+      let _ = hd.box(fn(fill : view::View) -> Unit { let _ = gives_way(fill) })
+      let _ = ToggleGroup(
+        hd,
+        label=words.comments,
+        items=[toggle_item("open", label=words.open, text=words.open), toggle_item("resolved", label=words.resolved, text=words.resolved)],
+        value=fn() { [if shown.get() == ShownResolved { "resolved" } else { "open" }] },
+        on_change=fn(v : Array[String]) {
+          if v.length() > 0 {
+            shown.set(if v[0] == "resolved" { ShownResolved } else { ShownOpen })
+          }
+        },
+        single=true,
+        size=ButtonSize::Xs,
+      )
+    })
+    let these = fn() -> Array[ReviewThread] {
+      let out : Array[ReviewThread] = []
+      for t in threads() {
+        if t.resolved == (shown.get() == ShownResolved) {
+          out.push(t)
+        }
+      }
+      out
+    }
+    panel.each(these, fn(t : ReviewThread) -> String { t.key }, fn(slot : view::View, t : signals::Signal[ReviewThread]) -> Unit {
+      let key = t.untracked().key
+      let _ = CommentThread(slot, thread=fn() { t.get() }, on_reply=fn(w) { on_reply(key, w) }, on_resolve=fn(r) { on_resolve(key, r) }, words~)
+    }, at_once=true)
+    panel.show(fn() { these().length() == 0 }, at_once=true, fn(e : view::View) {
+      let _ = Label(e, text=fn() { words.none }, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Tertiary, lines=Lines::One)
+    })
+  })
+}
+
+// --- The review center -------------------------------------------------------------------------------------------------
+
+///| Where a thing reviewed stands.
+#derive(Eq)
+pub enum ReviewStatus {
+  Waiting
+  Approved
+  ChangesAsked
+  Rejected
+}
+
+///| What is decided of a thing reviewed.
+#derive(Eq)
+pub enum ReviewDecision {
+  Approve
+  AskChanges
+  Reject
+}
+
+///| One thing to review: its key, its title, what it is (a line under the title), its glyph, where it stands.
+#derive(Eq)
+pub struct ReviewItem {
+  pub key : String
+  pub title : String
+  pub detail : String
+  pub icon : String
+  pub status : ReviewStatus
+}
+
+///|
+pub fn ReviewItem::new(key : String, title~ : String, detail~ : String = "", icon~ : String = "file-text", status~ : ReviewStatus = ReviewStatus::Waiting) -> ReviewItem {
+  ReviewItem::{ key, title, detail, icon, status }
+}
+
+///| Words that change with the screen's language.
+pub struct ReviewWords {
+  pub queue : String
+  pub approve : String
+  pub ask_changes : String
+  pub reject : String
+  pub waiting : String
+  pub approved : String
+  pub changes_asked : String
+  pub rejected : String
+  pub done : (Int, Int) -> String
+}
+
+///|
+pub fn ReviewWords::en() -> ReviewWords {
+  ReviewWords::{
+    queue: "Review",
+    approve: "Approve",
+    ask_changes: "Request changes",
+    reject: "Reject",
+    waiting: "Waiting",
+    approved: "Approved",
+    changes_asked: "Changes requested",
+    rejected: "Rejected",
+    done: fn(d, n) { "\{d} of \{n} reviewed" },
+  }
+}
+
+///|
+pub fn ReviewWords::zh() -> ReviewWords {
+  ReviewWords::{
+    queue: "审阅",
+    approve: "通过",
+    ask_changes: "要求修改",
+    reject: "驳回",
+    waiting: "待审阅",
+    approved: "已通过",
+    changes_asked: "待修改",
+    rejected: "已驳回",
+    done: fn(d, n) { "已审阅 \{d} / \{n}" },
+  }
+}
+
+///| What a tag says of `s` in `words`, and its tone.
+pub fn review_status_said(words : ReviewWords, s : ReviewStatus) -> (String, desktop_tokens::ReviewTone) {
+  match s {
+    Waiting => (words.waiting, desktop_tokens::ReviewTone::Neutral)
+    Approved => (words.approved, desktop_tokens::ReviewTone::Positive)
+    ChangesAsked => (words.changes_asked, desktop_tokens::ReviewTone::Warning)
+    Rejected => (words.rejected, desktop_tokens::ReviewTone::Danger)
+  }
+}
+
+///| A queue of `items` (followed) beside the chosen one (`chosen`, followed: its key), `on_choose` told the key of one
+///| pressed, `on_decide` told what is decided of the chosen one; `detail` draws the chosen one's body under its head
+///| (made again as the chosen one changes). See the file's head.
+#render_thread
+pub fn ReviewCenter(
+  parent : view::View,
+  items~ : () -> Array[ReviewItem],
+  chosen~ : () -> String,
+  on_choose~ : (String) -> Unit,
+  on_decide~ : (String, ReviewDecision) -> Unit,
+  detail~ : (view::View, String) -> Unit,
+  words~ : ReviewWords = ReviewWords::en(),
+) -> view::View {
+  let current = fn() -> Option[ReviewItem] {
+    for it in items() {
+      if it.key == chosen() {
+        return Some(it)
+      }
+    }
+    None
+  }
+  parent.box(fn(center : view::View) -> Unit {
+    let _ = center
+    .row(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Start)))
+    .min_width(view::Live::Is(Some(0.0)))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(center).gap(desktop_tokens::review_card_gap) }))
+    // (the queue: its head and how far through it the person is, then its rows)
+    let _ = change_summary_card(center, fn() { words.queue }, fn(q : view::View) {
+      let _ = q.width(view::Live::Is(Some(desktop_tokens::review_queue_w))).shrink(view::Live::Is(0.0))
+      let _ = q.box(fn(hd : view::View) -> Unit {
+        let _ = hd.gap(view::Live::Is(desktop_tokens::sp_6))
+        let _ = Label(hd, text=fn() { words.queue }, style=desktop_tokens::review_title_style, lines=Lines::One)
+        let done = fn() -> (Int, Int) {
+          let all = items()
+          let mut d = 0
+          for it in all {
+            if it.status != ReviewStatus::Waiting {
+              d = d + 1
+            }
+          }
+          (d, all.length())
+        }
+        let _ = Label(hd, text=fn() {
+          let (d, n) = done()
+          (words.done)(d, n)
+        }, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, tabular=true)
+        let _ = ProgressBar(hd, value=fn() {
+          let (d, n) = done()
+          if n == 0 { 0.0 } else { d.to_double() / n.to_double() }
+        }, ink=Ink::Positive)
+      })
+      let _ = q.box(fn(list : view::View) -> Unit {
+        let _ = list
+        .gap(view::Live::By(fn() { desktop_tokens::theme(list).gap(desktop_tokens::review_row_between) }))
+        .says(view::Live::Is(Some(view::said(view::Role::List, label=words.queue))))
+        let _ = list.on_key(fn(k : view::Key) -> Bool {
+          if k.mods != 0 || (k.code != ui::key_code_up && k.code != ui::key_code_down) {
+            return false
+          }
+          let all = signals::untracked(items)
+          let now = signals::untracked(chosen)
+          let mut at = -1
+          for i, it in all {
+            if it.key == now {
+              at = i
+            }
+          }
+          let next = if k.code == ui::key_code_up { at - 1 } else { at + 1 }
+          if next >= 0 && next < all.length() {
+            on_choose(all[next].key)
+            true
+          } else {
+            false
+          }
+        })
+        list.each(items, fn(it : ReviewItem) -> String { it.key }, fn(slot : view::View, it : signals::Signal[ReviewItem]) -> Unit {
+          review_center_queue_row(slot, fn() { it.get() }, chosen, on_choose, words)
+        }, at_once=true)
+      })
+    })
+    // (the chosen one: its head and its actions over what the caller draws of it)
+    let _ = change_summary_card(center, fn() {
+      match current() {
+        Some(it) => it.title
+        None => words.queue
+      }
+    }, fn(d : view::View) {
+      let _ = gives_way(d)
+      change_summary_head(d, fn(hd : view::View) {
+        let _ = Label(hd, text=fn() {
+          match current() {
+            Some(it) => it.title
+            None => ""
+          }
+        }, style=desktop_tokens::review_title_style, lines=Lines::One)
+        let _ = ReviewTag(hd, words=fn() {
+          match current() {
+            Some(it) => review_status_said(words, it.status).0
+            None => ""
+          }
+        }, tone=fn() {
+          match current() {
+            Some(it) => review_status_said(words, it.status).1
+            None => desktop_tokens::ReviewTone::Neutral
+          }
+        })
+      }, fn(hd : view::View) {
+        let decide = fn(what : ReviewDecision) -> () -> Unit {
+          fn() {
+            match signals::untracked(current) {
+              Some(it) => on_decide(it.key, what)
+              None => ()
+            }
+          }
+        }
+        let none = fn() { current() is None }
+        let _ = Button(hd, label=fn() { words.reject }, on_press=decide(ReviewDecision::Reject), kind=ButtonKind::Ghost, size=ButtonSize::S, disabled=none)
+        let _ = Button(hd, label=fn() { words.ask_changes }, on_press=decide(ReviewDecision::AskChanges), kind=ButtonKind::Secondary, size=ButtonSize::S, disabled=none)
+        let _ = Button(hd, label=fn() { words.approve }, on_press=decide(ReviewDecision::Approve), kind=ButtonKind::Ink, size=ButtonSize::S, icon="check", disabled=none)
+      })
+      d.switch_by(chosen, fn(body : view::View, key : String) -> Unit {
+        let _ = body.min_width(view::Live::Is(Some(0.0)))
+        detail(body, key)
+      })
+    })
+  })
+}
+
+///| One row of the queue in `slot`: its glyph, its title over what it is, its tag; chosen, on the quiet selection fill.
+fn review_center_queue_row(slot : view::View, it : () -> ReviewItem, chosen : () -> String, on_choose : (String) -> Unit, words : ReviewWords) -> Unit {
+  let is_chosen = fn() { chosen() == it().key }
+  let _ = pressable(slot, label=fn() { it().title }, on_press=fn() { on_choose(signals::untracked(it).key) }, feel=PressFeel::None, haptic=Haptic::Select, role=view::Role::Option, selected=is_chosen)
+  let _ = selection_fill(slot, selected=is_chosen)
+  let _ = slot
+  .row(view::Live::Is(true))
+  .lines_up(view::Live::Is(Some(view::Along::Middle)))
+  .gap(view::Live::By(fn() { desktop_tokens::theme(slot).gap(desktop_tokens::sp_8) }))
+  .padding(view::Live::By(fn() {
+    let p = desktop_tokens::theme(slot).gap(desktop_tokens::review_row_pad)
+    (p, p, p, p)
+  }))
+  let _ = Glyph(slot, name=signals::untracked(it).icon, size=desktop_tokens::g_16, ink=Ink::Secondary)
+  let _ = slot.box(fn(col : view::View) -> Unit {
+    let _ = gives_way(col).gap(view::Live::Is(desktop_tokens::sp_2))
+    let _ = Label(col, text=fn() { it().title }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, lines=Lines::One)
+    col.show(fn() { it().detail != "" }, at_once=true, contents=true, fn(d : view::View) {
+      let _ = Label(d, text=fn() { it().detail }, style=desktop_tokens::TextStyle::Caption, ink=Ink::Secondary, lines=Lines::One)
+    })
+  })
+  let _ = ReviewTag(slot, words=fn() { review_status_said(words, it().status).0 }, tone=fn() { review_status_said(words, it().status).1 })
+}
+
+// --- An extraction ----------------------------------------------------------------------------------------------------
+
+///| Where an extracted field stands.
+#derive(Eq)
+pub enum ExtractionState {
+  ToCheck
+  Taken
+  Refused
+}
+
+///| A field read out of a document: its key, its name, its value as read, how sure the reading is (`0 … 1`), where it
+///| stands.
+#derive(Eq)
+pub struct ExtractedField {
+  pub key : String
+  pub label : String
+  pub value : String
+  pub sure : Double
+  pub state : ExtractionState
+}
+
+///|
+pub fn ExtractedField::new(key : String, label~ : String, value~ : String, sure~ : Double = 1.0, state~ : ExtractionState = ExtractionState::ToCheck) -> ExtractedField {
+  ExtractedField::{ key, label, value, sure, state }
+}
+
+///| Words that change with the screen's language.
+pub struct ExtractionWords {
+  pub title : String
+  pub take : String
+  pub refuse : String
+  pub take_sure : String
+  pub check : String
+  pub taken : String
+  pub refused : String
+}
+
+///|
+pub fn ExtractionWords::en() -> ExtractionWords {
+  ExtractionWords::{
+    title: "Extracted fields",
+    take: "Accept",
+    refuse: "Reject",
+    take_sure: "Accept all sure",
+    check: "Check",
+    taken: "Accepted",
+    refused: "Rejected",
+  }
+}
+
+///|
+pub fn ExtractionWords::zh() -> ExtractionWords {
+  ExtractionWords::{ title: "提取字段", take: "采纳", refuse: "驳回", take_sure: "采纳全部高置信", check: "需核对", taken: "已采纳", refused: "已驳回" }
+}
+
+///| The fields `fields` says (followed) in one card, a row each (see the file's head): `on_take` told a field accepted,
+///| `on_refuse` one rejected, `on_edit` one's value written over (Return in its field).
+#render_thread
+pub fn ExtractionReview(
+  parent : view::View,
+  fields~ : () -> Array[ExtractedField],
+  on_take~ : (String) -> Unit,
+  on_refuse~ : (String) -> Unit,
+  on_edit~ : (String, String) -> Unit,
+  words~ : ExtractionWords = ExtractionWords::en(),
+) -> view::View {
+  change_summary_card(parent, fn() { words.title }, fn(c : view::View) {
+    change_summary_head(c, fn(hd : view::View) {
+      let _ = Label(hd, text=fn() { words.title }, style=desktop_tokens::review_title_style, lines=Lines::One)
+    }, fn(hd : view::View) {
+      let sure_ones = fn() -> Array[String] {
+        let out : Array[String] = []
+        for f in fields() {
+          if f.state == ExtractionState::ToCheck && f.sure >= desktop_tokens::extraction_sure {
+            out.push(f.key)
+          }
+        }
+        out
+      }
+      let _ = Button(hd, label=fn() { words.take_sure }, on_press=fn() {
+        for k in signals::untracked(sure_ones) {
+          on_take(k)
+        }
+      }, kind=ButtonKind::Secondary, size=ButtonSize::S, icon="check", disabled=fn() { sure_ones().length() == 0 })
+    })
+    let _ = c.box(fn(list : view::View) -> Unit {
+      let _ = list.gap(view::Live::By(fn() { desktop_tokens::theme(list).gap(desktop_tokens::summary_row_between) }))
+      list.each(fields, fn(f : ExtractedField) -> String { f.key }, fn(slot : view::View, f : signals::Signal[ExtractedField]) -> Unit {
+        review_center_field(slot, fn() { f.get() }, on_take, on_refuse, on_edit, words)
+      }, at_once=true)
+    })
+  })
+}
+
+///| One extracted field's row in `slot`.
+fn review_center_field(
+  slot : view::View,
+  f : () -> ExtractedField,
+  on_take : (String) -> Unit,
+  on_refuse : (String) -> Unit,
+  on_edit : (String, String) -> Unit,
+  words : ExtractionWords,
+) -> Unit {
+  let key = signals::untracked(f).key
+  let field = ui::Field::new(text=signals::untracked(f).value)
+  slot.reacts(fn() { f().value }, fn(v : String) -> Unit {
+    if field.text() != v {
+      field.set(v)
+    }
+  }, at_start=false)
+  let _ = slot
+  .row(view::Live::Is(true))
+  .lines_up(view::Live::Is(Some(view::Along::Middle)))
+  .gap(view::Live::By(fn() { desktop_tokens::theme(slot).gap(desktop_tokens::summary_row_gap) }))
+  .says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=f().label)) }))
+  let _ = slot.box(fn(l : view::View) -> Unit {
+    let _ = l.width(view::Live::Is(Some(desktop_tokens::extraction_label_w))).shrink(view::Live::Is(0.0))
+    let _ = Label(l, text=fn() { f().label }, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, lines=Lines::One)
+  })
+  let _ = slot.box(fn(v : view::View) -> Unit {
+    let _ = gives_way(v)
+    let _ = Input(v, field~, label=signals::untracked(f).label, size=desktop_tokens::FieldSize::S, on_submit=fn(s) { on_edit(key, s) }, disabled=fn() {
+      f().state == ExtractionState::Refused
+    })
+  })
+  // (how sure the reading is: a short bar and its share)
+  let _ = slot.box(fn(s : view::View) -> Unit {
+    let _ = s.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).gap(view::Live::Is(desktop_tokens::sp_6)).shrink(view::Live::Is(0.0))
+    let _ = s.box(fn(b : view::View) -> Unit {
+      let _ = b.width(view::Live::Is(Some(desktop_tokens::extraction_bar_w)))
+      let sure = signals::untracked(f).sure >= desktop_tokens::extraction_sure
+      let _ = ProgressBar(b, value=fn() { f().sure }, ink=if sure { Ink::Positive } else { Ink::Warning })
+    })
+    let _ = Label(s, text=fn() { "\{(f().sure * 100.0 + 0.5).to_int()}%" }, style=desktop_tokens::TextStyle::Caption, ink=Ink::Secondary, tabular=true)
+  })
+  // (its state in a column as wide on every row, so the fields stand one under the other)
+  let _ = slot.box(fn(st : view::View) -> Unit {
+    let _ = st.width(view::Live::Is(Some(desktop_tokens::extraction_state_w))).shrink(view::Live::Is(0.0)).row(view::Live::Is(true)).justify(view::Lies::End)
+    let _ = ReviewTag(st, words=fn() {
+      match f().state {
+        ToCheck => if f().sure < desktop_tokens::extraction_sure { words.check } else { "" }
+        Taken => words.taken
+        Refused => words.refused
+      }
+    }, tone=fn() {
+      match f().state {
+        ToCheck => desktop_tokens::ReviewTone::Warning
+        Taken => desktop_tokens::ReviewTone::Positive
+        Refused => desktop_tokens::ReviewTone::Danger
+      }
+    })
+    .alpha(view::Live::By(fn() { if f().state == ExtractionState::ToCheck && f().sure >= desktop_tokens::extraction_sure { 0.0 } else { 1.0 } }))
+  })
+  let _ = IconButton(slot, icon="check", label=fn() { words.take + " " + f().label }, on_press=fn() { on_take(key) }, kind=IconButtonKind::Ghost, size=IconButtonSize::Compact, disabled=fn() {
+    f().state == ExtractionState::Taken
+  })
+  let _ = IconButton(slot, icon="close", label=fn() { words.refuse + " " + f().label }, on_press=fn() { on_refuse(key) }, kind=IconButtonKind::Ghost, size=IconButtonSize::Compact, disabled=fn() {
+    f().state == ExtractionState::Refused
+  })
+}
+
+// --- An email's draft --------------------------------------------------------------------------------------------------
+
+///| Words that change with the screen's language.
+pub struct EmailWords {
+  pub draft : String
+  pub to : String
+  pub subject : String
+  pub body : String
+  pub send : String
+  pub regenerate : String
+  pub copy : CopyWords
+}
+
+///|
+pub fn EmailWords::en() -> EmailWords {
+  EmailWords::{ draft: "Draft", to: "To", subject: "Subject", body: "Write your message", send: "Send", regenerate: "Regenerate", copy: CopyWords::en() }
+}
+
+///|
+pub fn EmailWords::zh() -> EmailWords {
+  EmailWords::{ draft: "草稿", to: "收件人", subject: "主题", body: "撰写邮件", send: "发送", regenerate: "重新生成", copy: CopyWords::zh() }
+}
+
+///| An email's draft, a card on the canvas: who it goes to (`to`), its subject and its words, each in its field (`to`,
+///| `subject`, `body`: the caller's, holding what is written); `on_send` told them as `Send` is pressed (taking no press
+///| while there is no one to send to); `on_regenerate`, where said, a quiet `Regenerate` at the head's end; the copy
+///| button gives the subject and the words.
+#render_thread
+pub fn EmailDraft(
+  parent : view::View,
+  to~ : ui::Field,
+  subject~ : ui::Field,
+  body~ : ui::Field,
+  on_send~ : (String, String, String) -> Unit,
+  on_regenerate? : () -> Unit,
+  copy_text~ : (String, (Bool) -> Unit) -> Unit = ui::clipboard_set_then,
+  words~ : EmailWords = EmailWords::en(),
+) -> view::View {
+  change_summary_card(parent, fn() { words.draft }, fn(c : view::View) {
+    change_summary_head(c, fn(hd : view::View) {
+      let _ = Glyph(hd, name="mail", size=desktop_tokens::g_16, ink=Ink::Secondary)
+      let _ = Label(hd, text=fn() { words.draft }, style=desktop_tokens::review_name_style, weight=desktop_tokens::w_medium, ink=Ink::Secondary, lines=Lines::One)
+    }, fn(hd : view::View) {
+      match on_regenerate {
+        Some(f) => { let _ = Button(hd, label=fn() { words.regenerate }, on_press=f, kind=ButtonKind::Ghost, size=ButtonSize::S, icon="sparkles") }
+        None => ()
+      }
+      let _ = CopyButton(hd, text=fn() { subject.text() + "\n\n" + body.text() }, words=words.copy, labelled=true, copy_text~)
+    })
+    let line = fn(name : String, f : ui::Field) {
+      let _ = c.box(fn(r : view::View) -> Unit {
+        let _ = r.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).gap(view::Live::By(fn() {
+          desktop_tokens::theme(r).gap(desktop_tokens::comment_gap)
+        }))
+        let _ = r.box(fn(l : view::View) -> Unit {
+          let _ = l.width(view::Live::Is(Some(desktop_tokens::email_label_w))).shrink(view::Live::Is(0.0))
+          let _ = Label(l, text=fn() { name }, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, lines=Lines::One)
+        })
+        let _ = r.box(fn(v : view::View) -> Unit {
+          let _ = gives_way(v)
+          let _ = Input(v, field=f, label=name)
+        })
+      })
+    }
+    line(words.to, to)
+    line(words.subject, subject)
+    let _ = Textarea(c, field=body, placeholder=words.body, rows=desktop_tokens::email_body_lines, max_rows=desktop_tokens::email_body_lines * 2)
+    let _ = c.box(fn(foot : view::View) -> Unit {
+      let _ = foot.row(view::Live::Is(true)).justify(view::Lies::End)
+      let _ = Button(foot, label=fn() { words.send }, on_press=fn() { on_send(to.text(), subject.text(), body.text()) }, kind=ButtonKind::Ink, size=ButtonSize::M, icon="send", disabled=fn() {
+        markdown_trim(to.text()) == ""
+      })
+    })
+  })
+}
