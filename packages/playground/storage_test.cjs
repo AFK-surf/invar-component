@@ -186,21 +186,21 @@ test("open url: https only, a new tab with no opener and no referrer; nothing wh
   const s = load({ localStorage: fakeLocalStorage(), indexedDB: undefined, open: (u, target, features) => { opened.push([u, target, features]); return null; } });
   const rt = rtOf();
   s.module.exports.attachPlaygroundStorage(rt);
-  assert.strictEqual(rt.imports.pion_rt.mb_web_open_url("https://lucide.dev/", 19), 1);
-  assert.deepStrictEqual(opened, [["https://lucide.dev/", "_blank", "noopener,noreferrer"]]);
+  assert.strictEqual(rt.imports.pion_rt.mb_web_open_url("https://github.com/AFK-surf/invar", 33), 1);
+  assert.deepStrictEqual(opened, [["https://github.com/AFK-surf/invar", "_blank", "noopener,noreferrer"]]);
   assert.strictEqual(rt.imports.pion_rt.mb_web_open_url("javascript:alert(1)", 19), 0, "only https");
-  assert.strictEqual(rt.imports.pion_rt.mb_web_open_url("http://lucide.dev/", 18), 0, "only https");
+  assert.strictEqual(rt.imports.pion_rt.mb_web_open_url("http://github.com/AFK-surf/invar", 32), 0, "only https");
   assert.strictEqual(opened.length, 1);
   const viaWindow = [];
   const s2 = load({ localStorage: fakeLocalStorage(), indexedDB: undefined, window: { open: (u, target, features) => { viaWindow.push([u, target, features]); } } });
   const rt2 = rtOf();
   s2.module.exports.attachPlaygroundStorage(rt2);
-  assert.strictEqual(rt2.imports.pion_rt.mb_web_open_url("https://lucide.dev/", 19), 1);
-  assert.deepStrictEqual(viaWindow, [["https://lucide.dev/", "_blank", "noopener,noreferrer"]]);
+  assert.strictEqual(rt2.imports.pion_rt.mb_web_open_url("https://github.com/AFK-surf/invar", 33), 1);
+  assert.deepStrictEqual(viaWindow, [["https://github.com/AFK-surf/invar", "_blank", "noopener,noreferrer"]]);
   const s3 = load({ localStorage: fakeLocalStorage(), indexedDB: undefined });
   const rt3 = rtOf();
   s3.module.exports.attachPlaygroundStorage(rt3);
-  assert.strictEqual(rt3.imports.pion_rt.mb_web_open_url("https://lucide.dev/", 19), 0, "no window.open: nothing");
+  assert.strictEqual(rt3.imports.pion_rt.mb_web_open_url("https://github.com/AFK-surf/invar", 33), 0, "no window.open: nothing");
 });
 
 // A document with an <html> and a <meta name="theme-color">, as index.html has them.
