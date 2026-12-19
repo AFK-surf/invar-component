@@ -1,0 +1,134 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| How opaque `d` is seen: its own alpha times every group opacity over it.
+fn agent_workbench_test_seen(d : view::Drawn) -> Double {
+  let a = [d.alpha]
+  match ui::view_tree() {
+    Some(tree) => tree.group_alpha_bound_each(fn(at, g) { if at == d.id || tree.holds(at, d.id) { a[0] = a[0] * g } })
+    None => ()
+  }
+  a[0]
+}
+
+///| Three agents at work.
+fn agent_workbench_test_agents() -> Array[AgentInfo] {
+  [
+    agent_info("a", "Scout", role="Reads the code", state=AgentState::AgentRunning, task="Mapping call sites"),
+    agent_info("b", "Builder", role="Writes the patch", state=AgentState::AgentWaiting, task="Needs an answer"),
+    agent_info("c", "Tester", role="Runs the tests", state=AgentState::AgentIdle),
+  ]
+}
+
+test "agent_workbench: matching agents and the dial's levels" {
+  assert_eq(agents_matching(agent_workbench_test_agents(), "").length(), 3)
+  assert_eq(agents_matching(agent_workbench_test_agents(), "patch").length(), 1)
+  assert_eq(autonomy_level_at(0.0, 4), 0)
+  assert_eq(autonomy_level_at(2.6, 4), 3)
+  assert_eq(autonomy_level_at(9.0, 4), 3)
+  assert_eq(autonomy_level_at(-1.0, 4), 0)
+}
+
+test "agent_workbench: the island opens from its capsule into its panel and closes, solid and of glass, nothing laid out" {
+  let open = signals::signal(false)
+  let step = signals::signal("Reading the router")
+  let state = signals::signal(AgentState::AgentRunning)
+  let preset = test_support_preset()
+  let t = test_support_tester(preset, fn(p) {
+    let _ = AgentIsland(p, agent="Scout", step=fn() { step.get() }, state=fn() { state.get() }, recent=fn() { ["Cloned the repo", "Ran the tests", "Read the router"] }, open=fn() { open.get() }, on_toggle=fn(o) { open.set(o) }, on_pause=fn() {
+      state.set(AgentState::AgentPaused)
+    }, on_resume=fn() { state.set(AgentState::AgentRunning) }, on_stop=fn() { state.set(AgentState::AgentFailed) })
+  })
+  // (a long step is cut in its own room: the capsule no wider)
+  step.set("Reading every route of the router and the middleware that wraps it")
+  let _ = t.frames(20, ms=16.0)
+  let long = test_support_words(t, "Reading every route of the router and the middleware that wraps it")
+  debug_assert(long.w <= desktop_tokens::agent_island_step_w + 0.5, "cut to its room: \{long.w}")
+  // (closed: the panel unseen, taking no press)
+  assert_true(agent_workbench_test_seen(test_support_words(t, "Recent steps")) < 0.01)
+  assert_eq(t.all(view::Role::Button, label="Pause Scout", disabled=false).length(), 0)
+  test_support_composited(t, fn() { t.click(view::Role::Button, label="Details of Scout") }, label="open")
+  assert_true(open.get())
+  assert_true(agent_workbench_test_seen(test_support_words(t, "Recent steps")) > 0.99)
+  test_support_composited(t, fn() { t.click(view::Role::Button, label="Pause Scout", disabled=false) }, label="paused")
+  assert_eq(state.get(), AgentState::AgentPaused)
+  test_support_composited(t, fn() { open.set(false) }, label="close")
+  // (interrupted on its way: on from where it is drawn)
+  open.set(true)
+  let _ = t.frames(3, ms=1000.0 / 240.0)
+  test_support_composited(t, fn() { open.set(false) }, label="turned back")
+  let set = fn(f : (desktop_tokens::SuitePreset) -> desktop_tokens::SuitePreset) -> () -> Unit {
+    fn() { preset.set(f(preset.get())) }
+  }
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, material: desktop_tokens::SurfaceMaterial::LiquidGlass } }), label="glass")
+  assert_true(t.drawn_glass().length() > 0)
+  test_support_composited(t, fn() { open.set(true) }, label="open in glass")
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, style: desktop_tokens::DesktopStyle::Lyra } }), label="lyra")
+  test_support_composited(t, set(fn(p) { p.with_dark(true) }), label="dark")
+  test_support_composited(t, fn() { open.set(false) }, label="close in glass")
+}
+
+test "agent_workbench: the finder narrows as typed and picks; the workbench shows the agent in hand" {
+  let field = ui::Field::new()
+  let current = signals::signal("a")
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = AgentWorkbench(p, field~, agents=fn() { agent_workbench_test_agents() }, current=fn() { current.get() }, on_pick=fn(id) { current.set(id) }, main=fn(w) {
+      let _ = Body(w, text=fn() { "The work in hand" })
+    })
+  })
+  assert_true(test_support_words(t, "Mapping call sites").words.length() > 0)
+  t.click(view::Role::Button, label="Builder")
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(current.get(), "b")
+  assert_true(test_support_words(t, "Needs an answer").words.length() > 0)
+  field.set("tests")
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(t.all(view::Role::Button, label="Scout").length(), 0)
+  assert_eq(t.all(view::Role::Button, label="Tester").length(), 1)
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "agent_workbench: cursors glide and the dial's level turns in place, nothing laid out; steering queues a note" {
+  let at = signals::signal((20.0, 30.0))
+  let value = signals::signal(1.0)
+  let field = ui::Field::new(text="Use the v2 endpoint")
+  let notes = signals::signal([steer_note("n1", "Skip the flaky test", state=AgentState::AgentDone)])
+  let preset = test_support_preset()
+  let t = test_support_tester(preset, fn(p) {
+    let _ = AgentRow(p, children=fn(row) {
+      let _ = row.lines_up(view::Live::Is(Some(view::Along::Start)))
+      let _ = row.box(fn(cu) {
+        let _ = cu.width(view::Live::Is(Some(desktop_tokens::agent_lane_w * 2.0)))
+        let _ = ComputerUse(cu, agent="Scout", title="Booking a flight", state=fn() { AgentState::AgentRunning }, cursor=fn() { at.get() }, action=fn() { "Choosing a seat" }, on_take_over=fn() { () }, on_stop=fn() { () }, children=fn(w) {
+          let _ = Body(w, text=fn() { "example.com/booking" })
+        })
+      })
+      let _ = AgentColumn(row, children=fn(c) {
+        let _ = AutonomyDial(c, value=fn() { value.get() }, on_change=fn(v) { value.set(v) })
+        let _ = AgentSteering(c, field~, notes=fn() { notes.get() }, on_queue=fn(s) {
+          let next = notes.get().copy()
+          next.push(steer_note("n\{next.length() + 1}", s))
+          notes.set(next)
+        }, on_interrupt=fn(_) { () })
+      })
+    })
+  })
+  let tag = test_support_words(t, "Scout")
+  test_support_composited(t, fn() { at.set((180.0, 90.0)) }, label="cursor glides")
+  let moved = test_support_words(t, "Scout")
+  debug_assert(test_support_near(moved.x - tag.x, 160.0, tol=0.5) && test_support_near(moved.y - tag.y, 60.0, tol=0.5), "glided: \{moved.x - tag.x} \{moved.y - tag.y}")
+  assert_true(agent_workbench_test_seen(test_support_words(t, "Suggest")) > 0.99)
+  test_support_composited(t, fn() { value.set(3.0) }, label="dial turned")
+  assert_true(agent_workbench_test_seen(test_support_words(t, "Act alone")) > 0.99)
+  t.click(view::Role::Button, label="Queue")
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(notes.get().length(), 2)
+  assert_eq(notes.get()[1].text, "Use the v2 endpoint")
+  let set = fn(f : (desktop_tokens::SuitePreset) -> desktop_tokens::SuitePreset) -> () -> Unit {
+    fn() { preset.set(f(preset.get())) }
+  }
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, style: desktop_tokens::DesktopStyle::Lyra } }), label="lyra")
+  test_support_composited(t, set(fn(p) { p.with_dark(true) }), label="dark")
+}

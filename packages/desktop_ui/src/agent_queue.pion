@@ -1,0 +1,330 @@
+///| Runs waiting their turn and running: a queue of jobs taken by a few workers, its depth as a bar of how much waits,
+///| runs, is done and failed (`AgentQueue`), the queue as rows of what each job is doing (`AgentTaskQueue`), runs on a
+///| schedule (`ScheduledRuns`), the bar of controls a run is held, let go, tried again and stopped by (`RunControls`),
+///| a run's window of time (`RunWindow`) and a run passing through its stages like a line of stops (`RunTransit`).
+///|
+///| A job's state turns in place (`AgentStateTag`), the control a state calls for takes the place of the one it leaves
+///| in the same room (Pause, Resume, Retry: `AgentSwap`), a stop's mark fades from one state to the next (`StatusIcon`)
+///| and the depth slides from one share to the next (`FlowMeter`): a queue moving on lays nothing out (`laid == 0`) and
+///| rests after (`idle == 0`). Composed of the suite's pieces and the library's controls; none paints.
+
+import "desktop_tokens"
+import "signals"
+import "view"
+
+///| A job of a queue: told by `id`, its `title`, its `state`, the worker it runs on (`worker`, `-1` none) and when it
+///| came or is due (`at`, as said).
+#derive(Eq)
+pub struct QueueJob {
+  pub id : String
+  pub title : String
+  pub state : AgentState
+  pub worker : Int
+  pub at : String
+}
+
+///| A `QueueJob`.
+pub fn queue_job(id : String, title : String, state~ : AgentState = AgentState::AgentQueued, worker~ : Int = -1, at~ : String = "") -> QueueJob {
+  QueueJob::{ id, title, state, worker, at }
+}
+
+///| How many of `jobs` are in `state`.
+pub fn queue_count(jobs : Array[QueueJob], state : AgentState) -> Int {
+  let mut n = 0
+  for j in jobs {
+    if j.state == state {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///| The job of `jobs` running on worker `w`, where one is.
+pub fn queue_on(jobs : Array[QueueJob], w : Int) -> Option[QueueJob] {
+  for j in jobs {
+    if j.worker == w && j.state == AgentState::AgentRunning {
+      return Some(j)
+    }
+  }
+  None
+}
+
+///| Which control a run in `state` calls for: `0` Pause (it runs or waits), `1` Resume (it is held), `2` Retry (it is
+///| done, failed or idle).
+pub fn run_control_at(state : AgentState) -> Int {
+  match state {
+    AgentQueued | AgentRunning | AgentWaiting => 0
+    AgentPaused => 1
+    _ => 2
+  }
+}
+
+///| The bar a run is controlled by (its state followed): its state (unless `tag` is false: where its state is shown
+///| beside it already), then the one control its state calls for (Pause, Resume or Retry, each taking the place of the
+///| one it leaves in the same room) and Stop (taking no press once it has ended). `on_pause`, `on_resume`, `on_retry`
+///| and `on_stop` told as they are pressed.
+#render_thread
+pub fn RunControls(
+  parent : view::View,
+  state~ : () -> AgentState,
+  on_pause~ : () -> Unit,
+  on_resume~ : () -> Unit,
+  on_retry~ : () -> Unit,
+  on_stop~ : () -> Unit,
+  name~ : String = "run",
+  tag~ : Bool = true,
+) -> view::View {
+  let size = ButtonSize::S
+  let m = button_metrics(size)
+  let control = fn(word : String, icon : String, go : () -> Unit) -> (view::View, () -> Bool) -> Unit {
+    fn(face : view::View, _on : () -> Bool) -> Unit {
+      let _ = Button(face, label=fn() { word }, on_press=go, kind=ButtonKind::Secondary, size~, icon~, said_by=fn() { "\{word} \{name}" })
+    }
+  }
+  AgentRow(parent, children=fn(bar : view::View) -> Unit {
+    said_group(bar, "Controls of \{name}")
+    if tag {
+      let _ = AgentStateTag(bar, state~)
+    }
+    let _ = AgentSwap(bar, at=fn() { run_control_at(state()) }, line=fn() { m.h }, faces=[
+      control("Pause", "pause", on_pause),
+      control("Resume", "play", on_resume),
+      control("Retry", "refresh", on_retry),
+    ])
+    // (Stop: a no-op once the run has ended, so its look and room never change with the state)
+    let _ = Button(bar, label=fn() { "Stop" }, on_press=fn() { if signals::untracked(state).live() { on_stop() } }, kind=ButtonKind::Ghost, size~, icon="stop", said_by=fn() {
+      "Stop \{name}"
+    })
+  })
+}
+
+///| A job's row in `slot` (`sig` followed): its title and when, its state turning in place, and the control its state
+///| calls for, shown as the pointer comes (always for a failed one): Retry or Cancel.
+fn agent_queue_row(slot : view::View, sig : signals::Signal[QueueJob], on_retry : (String) -> Unit, on_cancel : (String) -> Unit) -> Unit {
+  let id = signals::untracked(fn() { sig.get().id })
+  let _ = AgentRow(slot, children=fn(row : view::View) -> Unit {
+    let _ = row.box(fn(words : view::View) -> Unit {
+      let _ = words.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+      let _ = AgentTitle(words, text=fn() { sig.get().title })
+      let _ = Caption(words, text=fn() { sig.get().at }, ink=Ink::Tertiary, lines=Lines::One)
+    })
+    let _ = AgentStateTag(row, state=fn() { sig.get().state })
+    let _ = AgentReveal(row, near=slot, label=fn() { sig.get().title }, always=fn() { sig.get().state == AgentState::AgentFailed }, children=fn(tray : view::View) -> Unit {
+      let _ = AgentSwap(tray, at=fn() { if sig.get().state.live() { 0 } else { 1 } }, line=fn() { desktop_tokens::ctl_xs }, faces=[
+        fn(face : view::View, _on : () -> Bool) -> Unit {
+          let _ = IconButton(face, icon="close", label=fn() { "Cancel \{sig.get().title}" }, on_press=fn() { on_cancel(id) }, size=IconButtonSize::Compact)
+        },
+        fn(face : view::View, _on : () -> Bool) -> Unit {
+          let _ = IconButton(face, icon="refresh", label=fn() { "Retry \{sig.get().title}" }, on_press=fn() { on_retry(id) }, size=IconButtonSize::Compact)
+        },
+      ])
+    })
+  })
+}
+
+///| A queue's rows of what each job is doing: its head (how many it holds), then a row a job (`agent_queue_row`).
+#render_thread
+pub fn AgentTaskQueue(
+  parent : view::View,
+  jobs~ : () -> Array[QueueJob],
+  on_retry~ : (String) -> Unit,
+  on_cancel~ : (String) -> Unit,
+  label~ : String = "Task queue",
+) -> view::View {
+  AgentCard(parent, children=fn(card : view::View) -> Unit {
+    said_group(card, label)
+    let _ = AgentHead(card, title=label, meta=fn() { "\{jobs().length()}" })
+    card.each(jobs, fn(j : QueueJob) { j.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[QueueJob]) -> Unit {
+      agent_queue_row(slot, sig, on_retry, on_cancel)
+    })
+  })
+}
+
+///| The depth of `jobs` as a stacked bar: how many wait, run, are done and failed, in the chart's first four inks.
+fn agent_queue_depth(th : desktop_tokens::Theme, jobs : Array[QueueJob]) -> FlowSpec {
+  flow_stacked_bar_spec([
+    flow_segment("Waiting", queue_count(jobs, AgentState::AgentQueued).to_double(), color=th.ink3),
+    flow_segment("Running", queue_count(jobs, AgentState::AgentRunning).to_double(), color=th.accent),
+    flow_segment("Done", queue_count(jobs, AgentState::AgentDone).to_double(), color=th.positive),
+    flow_segment("Failed", queue_count(jobs, AgentState::AgentFailed).to_double(), color=th.danger),
+  ], padding=0.0)
+}
+
+///| A queue of jobs taken by `workers` workers: its depth as a bar of how much waits, runs, is done and failed (sliding
+///| to its new shares as jobs move on, nothing laid out), a slot a worker (the job it runs, or Free, turning in place),
+///| and the jobs still waiting.
+#render_thread
+pub fn AgentQueue(parent : view::View, jobs~ : () -> Array[QueueJob], workers~ : Int, label~ : String = "Queue") -> view::View {
+  AgentCard(parent, children=fn(card : view::View) -> Unit {
+    said_group(card, label)
+    let _ = AgentHead(card, title=label)
+    let _ = FlowMeter(card, spec=fn() { agent_queue_depth(desktop_tokens::theme(card), jobs()) }, height=desktop_tokens::agent_depth_h, interactive=false, label=fn() { "\{label} depth" })
+    let _ = AgentRow(card, children=fn(legend : view::View) -> Unit {
+      for s in [AgentState::AgentQueued, AgentState::AgentRunning, AgentState::AgentDone, AgentState::AgentFailed] {
+        let _ = AgentStateTag(legend, state=fn() { s })
+      }
+    })
+    let _ = AgentRow(card, children=fn(slots : view::View) -> Unit {
+      for w = 0; w < workers; w = w + 1 {
+        let worker = w
+        let _ = slots.box(fn(slot : view::View) -> Unit {
+          let _ = slot.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).gap(view::Live::By(fn() { desktop_tokens::theme(slot).gap(desktop_tokens::sp_2) }))
+          let _ = Caption(slot, text=fn() { "Worker \{worker + 1}" }, ink=Ink::Tertiary, lines=Lines::One)
+          let busy = fn() { queue_on(jobs(), worker) is Some(_) }
+          // (the job it runs, kept as it goes: the words fade out as they were, never set again on their way out)
+          let held = signals::signal("")
+          slot.reacts(fn() { queue_on(jobs(), worker) }, fn(j : Option[QueueJob]) {
+            match j {
+              Some(x) => if signals::untracked(fn() { held.get() }) != x.title { held.set(x.title) }
+              None => ()
+            }
+          })
+          let _ = AgentSwap(slot, at=fn() { if busy() { 1 } else { 0 } }, line=fn() { desktop_tokens::style_line_of(slot, desktop_tokens::agent_tag_style) }, faces=[
+            fn(face : view::View, _on : () -> Bool) -> Unit { let _ = Footnote(face, text=fn() { "Free" }, lines=Lines::Clip) },
+            fn(face : view::View, _on : () -> Bool) -> Unit {
+              let _ = Label(face, text=fn() { held.get() }, style=desktop_tokens::agent_tag_style, weight=desktop_tokens::w_medium, lines=Lines::One)
+            },
+          ])
+        })
+      }
+    })
+    let waiting = fn() -> Array[QueueJob] {
+      let out : Array[QueueJob] = []
+      for j in jobs() {
+        if j.state == AgentState::AgentQueued {
+          out.push(j)
+        }
+      }
+      out
+    }
+    card.each(waiting, fn(j : QueueJob) { j.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[QueueJob]) -> Unit {
+      let _ = AgentRow(slot, children=fn(row : view::View) -> Unit {
+        let _ = Glyph(row, name="clock", size=desktop_tokens::g_12, ink=Ink::Tertiary)
+        let _ = Label(row, text=fn() { sig.get().title }, style=desktop_tokens::agent_tag_style, lines=Lines::One)
+      })
+    })
+  })
+}
+
+///| A run on a schedule: told by `id`, its `title`, when it runs (`when`, as said: "Every weekday 9:00"), when it next
+///| runs (`next`) and whether it is on.
+#derive(Eq)
+pub struct ScheduledRun {
+  pub id : String
+  pub title : String
+  pub when : String
+  pub next : String
+  pub on : Bool
+}
+
+///| A `ScheduledRun`.
+pub fn scheduled_run(id : String, title : String, when~ : String, next~ : String = "", on~ : Bool = true) -> ScheduledRun {
+  ScheduledRun::{ id, title, when, next, on }
+}
+
+///| Runs on a schedule: each a row of its title and when it runs, when it next runs, its switch (`on_toggle` told its
+///| id and what it is to be) and Run now, shown as the pointer comes (`on_run_now`).
+#render_thread
+pub fn ScheduledRuns(
+  parent : view::View,
+  runs~ : () -> Array[ScheduledRun],
+  on_toggle~ : (String, Bool) -> Unit,
+  on_run_now~ : (String) -> Unit,
+  label~ : String = "Scheduled",
+) -> view::View {
+  AgentCard(parent, children=fn(card : view::View) -> Unit {
+    said_group(card, label)
+    let _ = AgentHead(card, title=label, meta=fn() { "\{runs().length()}" })
+    card.each(runs, fn(r : ScheduledRun) { r.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[ScheduledRun]) -> Unit {
+      let id = signals::untracked(fn() { sig.get().id })
+      let _ = AgentRow(slot, children=fn(row : view::View) -> Unit {
+        let _ = Glyph(row, name="calendar", size=desktop_tokens::g_14, ink=Ink::Secondary)
+        let _ = row.box(fn(words : view::View) -> Unit {
+          let _ = words.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+          let _ = AgentTitle(words, text=fn() { sig.get().title })
+          let _ = Caption(words, text=fn() { sig.get().when }, lines=Lines::One)
+        })
+        let _ = Caption(row, text=fn() { sig.get().next }, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
+        let _ = AgentReveal(row, near=slot, label=fn() { sig.get().title }, children=fn(tray : view::View) -> Unit {
+          let _ = IconButton(tray, icon="play", label=fn() { "Run \{sig.get().title} now" }, on_press=fn() { on_run_now(id) }, size=IconButtonSize::Compact)
+        })
+        let _ = Switch(row, label=fn() { sig.get().title }, on=fn() { sig.get().on }, on_change=fn(on) { on_toggle(id, on) })
+      })
+    })
+  })
+}
+
+///| A run's window of time: its `title`, when it opened and closes (`from`, `to`, as said), a bar of how much of it has
+///| gone (`gone`, `0 … 1`, sliding as time goes, nothing laid out), and its controls (`RunControls`).
+#render_thread
+pub fn RunWindow(
+  parent : view::View,
+  title~ : String,
+  from~ : String,
+  to~ : String,
+  gone~ : () -> Double,
+  state~ : () -> AgentState,
+  on_pause~ : () -> Unit,
+  on_resume~ : () -> Unit,
+  on_retry~ : () -> Unit,
+  on_stop~ : () -> Unit,
+  width~ : Double = desktop_tokens::agent_island_w,
+) -> view::View {
+  AgentCard(parent, width~, children=fn(card : view::View) -> Unit {
+    said_group(card, title)
+    let _ = AgentRow(card, children=fn(head : view::View) -> Unit {
+      let _ = Glyph(head, name="timer", size=desktop_tokens::g_16, ink=Ink::Secondary)
+      let _ = AgentTitle(head, text=fn() { title })
+    })
+    let _ = ProgressBar(card, value=gone, label="\{title} window")
+    let _ = AgentRow(card, children=fn(ends : view::View) -> Unit {
+      let _ = Caption(ends, text=fn() { from }, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
+      let _ = ends.box(fn(gap : view::View) -> Unit { let _ = gap.grow(view::Live::Is(1.0)) })
+      let _ = Caption(ends, text=fn() { to }, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
+    })
+    let _ = RunControls(card, state~, on_pause~, on_resume~, on_retry~, on_stop~, name=title)
+  })
+}
+
+///| The mark of stop `i` of a run standing at stop `at` in `state`: passed, the one it stands at (failed or under way),
+///| or ahead.
+pub fn run_stop_status(i : Int, at : Int, state : AgentState) -> Status {
+  if i < at || (i == at && state == AgentState::AgentDone) {
+    Status::Done
+  } else if i == at {
+    if state == AgentState::AgentFailed { Status::Canceled } else { Status::InProgress }
+  } else {
+    Status::Todo
+  }
+}
+
+///| A run passing through its `stages` like a line of stops: a stop a stage, its mark fading from ahead to under way to
+///| passed as the run moves on (`at`, followed, the stage it stands at; `state` how it stands there), an arrow between
+///| stops, and under the line the stage it stands at, turning in place.
+#render_thread
+pub fn RunTransit(parent : view::View, stages~ : Array[String], at~ : () -> Int, state~ : () -> AgentState, label~ : String = "Run") -> view::View {
+  AgentCard(parent, children=fn(card : view::View) -> Unit {
+    said_group(card, label)
+    let _ = AgentRow(card, children=fn(line : view::View) -> Unit {
+      for i, s in stages {
+        if i > 0 {
+          let _ = Glyph(line, name="chevron-right", size=desktop_tokens::g_12, ink=Ink::Tertiary)
+        }
+        let _ = AgentRow(line, children=fn(stop : view::View) -> Unit {
+          let _ = StatusIcon(stop, status=fn() { run_stop_status(i, at(), state()) }, size=desktop_tokens::g_14)
+          let _ = Label(stop, text=fn() { s }, style=desktop_tokens::agent_tag_style, lines=Lines::Clip)
+        })
+      }
+    })
+    let faces : Array[(view::View, () -> Bool) -> Unit] = []
+    for s in stages {
+      faces.push(fn(face : view::View, _on : () -> Bool) -> Unit {
+        let _ = Footnote(face, text=fn() { "At \{s}" }, lines=Lines::Clip)
+      })
+    }
+    let _ = AgentRow(card, children=fn(foot : view::View) -> Unit {
+      let _ = AgentSwap(foot, at=at, line=fn() { desktop_tokens::style_line_of(foot, desktop_tokens::TextStyle::Footnote) }, faces~)
+      let _ = AgentStateTag(foot, state~)
+    })
+  })
+}

@@ -1,0 +1,411 @@
+///| Boards of the work agents do: every task a card in the lane of the stream of work it belongs to (`AgentBoard`), or
+///| in the lane of the agent it is handed to (`DelegateBoard`, with Auto handing the waiting ones to whoever is free
+///| first), each agent a line of the tasks it holds (`AgentLanes`), and the lanes of people, agents and tools a task is
+///| handed along, its approvals acted on in place (`HandoffSwimlanes`).
+///|
+///| A card is a grey group of its title, the agent it is handed to (a face and a name) and its state (`AgentStateTag`,
+///| turning in place, nothing laid out). Its actions keep their room at its title's end, faded in as the pointer comes
+///| into the card or the keyboard's focus into it, taking no press while they are not seen (`AgentReveal`); a card
+///| waiting on a person keeps them shown, its tag in red. Composed of the suite's pieces and the library's controls;
+///| none paints.
+
+import "desktop_tokens"
+import "signals"
+import "view"
+
+///| A lane of a board: told by `id`, its `title`.
+#derive(Eq)
+pub struct BoardLane {
+  pub id : String
+  pub title : String
+}
+
+///| A `BoardLane`.
+pub fn board_lane(id : String, title : String) -> BoardLane {
+  BoardLane::{ id, title }
+}
+
+///| A task on a board: told by `id`, its `title`, the lane it is in (`lane`, by id), the agent it is handed to
+///| (`agent`, by name; `""` none yet), its `state` and what is said under it (`note`).
+#derive(Eq)
+pub struct BoardTask {
+  pub id : String
+  pub title : String
+  pub lane : String
+  pub agent : String
+  pub state : AgentState
+  pub note : String
+}
+
+///| A `BoardTask`.
+pub fn board_task(
+  id : String,
+  title : String,
+  lane~ : String = "",
+  agent~ : String = "",
+  state~ : AgentState = AgentState::AgentQueued,
+  note~ : String = "",
+) -> BoardTask {
+  BoardTask::{ id, title, lane, agent, state, note }
+}
+
+///| The tasks of `all` in the lane told by `lane`, in their order.
+pub fn board_tasks_in(all : Array[BoardTask], lane : String) -> Array[BoardTask] {
+  let out : Array[BoardTask] = []
+  for t in all {
+    if t.lane == lane {
+      out.push(t)
+    }
+  }
+  out
+}
+
+///| `all` with the task told by `id` handed to the agent `agent` (its lane the agent's id `lane`), queued.
+pub fn board_assign(all : Array[BoardTask], id : String, lane : String, agent : String) -> Array[BoardTask] {
+  let out : Array[BoardTask] = []
+  for t in all {
+    out.push(if t.id == id { BoardTask::{ ..t, lane, agent, state: AgentState::AgentQueued } } else { t })
+  }
+  out
+}
+
+///| Of `agents`, the one with the fewest live tasks in `all` (the first of them where several have as few): who is free
+///| first. `None` where there is none.
+pub fn board_free_first(agents : Array[AgentInfo], all : Array[BoardTask]) -> Option[AgentInfo] {
+  let mut best : Option[(AgentInfo, Int)] = None
+  for a in agents {
+    let mut n = 0
+    for t in all {
+      if t.lane == a.id && t.state.live() {
+        n = n + 1
+      }
+    }
+    match best {
+      Some((_, m)) if m <= n => ()
+      _ => best = Some((a, n))
+    }
+  }
+  match best {
+    Some((a, _)) => Some(a)
+    None => None
+  }
+}
+
+///| A task's card in `slot` (its task followed): its title and, at its end, its actions (Open, telling `on_open` its
+///| id; `more`, any more a board puts there) shown as the pointer comes, always while it waits on a person; under them
+///| the agent it is handed to and its state, and its note where it says one.
+fn agent_board_card(slot : view::View, sig : signals::Signal[BoardTask], on_open : (String) -> Unit, more : (view::View, String) -> Unit) -> Unit {
+  let id = signals::untracked(fn() { sig.get().id })
+  let _ = AgentCard(slot, children=fn(card : view::View) -> Unit {
+    said_group(card, signals::untracked(fn() { sig.get().title }))
+    let _ = AgentRow(card, children=fn(head : view::View) -> Unit {
+      let _ = AgentTitle(head, text=fn() { sig.get().title })
+      let _ = AgentReveal(head, near=card, label=fn() { sig.get().title }, always=fn() { sig.get().state == AgentState::AgentWaiting }, children=fn(tray : view::View) -> Unit {
+        more(tray, id)
+        let _ = IconButton(tray, icon="external-link", label=fn() { "Open \{sig.get().title}" }, on_press=fn() { on_open(id) }, size=IconButtonSize::Compact)
+      })
+    })
+    // (made again only as it is handed to another agent: its face is the agent's)
+    card.pick(fn() { sig.get().agent }, fn(row_box : view::View, agent : String) -> Unit {
+      let _ = AgentRow(row_box, children=fn(row : view::View) -> Unit {
+        if agent == "" {
+          let _ = Glyph(row, name="user-plus", size=desktop_tokens::g_14, ink=Ink::Tertiary)
+          let _ = Caption(row, text=fn() { "Unassigned" }, ink=Ink::Tertiary, lines=Lines::One).grow(view::Live::Is(1.0))
+        } else {
+          let _ = AgentFace(row, name=agent)
+          let _ = Caption(row, text=fn() { agent }, lines=Lines::One).grow(view::Live::Is(1.0))
+        }
+        let _ = AgentStateTag(row, state=fn() { sig.get().state })
+      })
+    }, at_once=true)
+    card.show(fn() { sig.get().note != "" }, fn(n : view::View) -> Unit { let _ = AgentNote(n, text=fn() { sig.get().note }) }, at_once=true)
+  })
+}
+
+///| A lane of `width` in `row`: its head (`head`), then the cards of `tasks` in it, `agent_stack_gap` apart.
+fn agent_board_lane(
+  row : view::View,
+  lane : String,
+  tasks : () -> Array[BoardTask],
+  head : (view::View) -> Unit,
+  on_open : (String) -> Unit,
+  more : (view::View, String) -> Unit,
+) -> Unit {
+  let _ = AgentColumn(row, children=fn(col : view::View) -> Unit {
+    let _ = col.width(view::Live::Is(Some(desktop_tokens::agent_lane_w))).shrink(view::Live::Is(0.0))
+    head(col)
+    col.each(fn() { board_tasks_in(tasks(), lane) }, fn(t : BoardTask) { t.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[BoardTask]) -> Unit {
+      agent_board_card(slot, sig, on_open, more)
+    })
+  })
+}
+
+///| The lanes of a board side by side, their tops lined up.
+fn agent_board_lanes(parent : view::View, label : String, children : (view::View) -> Unit) -> view::View {
+  AgentColumn(parent, label~, children=fn(col : view::View) -> Unit {
+    let _ = AgentRow(col, children=fn(row : view::View) -> Unit {
+      let _ = row.lines_up(view::Live::Is(Some(view::Along::Start))).gap(view::Live::By(fn() { desktop_tokens::theme(row).gap(desktop_tokens::agent_stack_gap) }))
+      children(row)
+    })
+  })
+}
+
+///| The count of the tasks of `tasks` in `lane`, said as a lane's head says it.
+fn agent_board_count(tasks : () -> Array[BoardTask], lane : String) -> () -> String {
+  fn() { "\{board_tasks_in(tasks(), lane).length()}" }
+}
+
+///| Every agent's tasks on one board, a lane a stream of work (`lanes`): each lane its title and how many it holds,
+///| then its cards, each showing the agent it is handed to and its state; a card waiting on a person keeps its actions
+///| shown and its tag red. Open tells `on_open` a task's id.
+#render_thread
+pub fn AgentBoard(
+  parent : view::View,
+  lanes~ : () -> Array[BoardLane],
+  tasks~ : () -> Array[BoardTask],
+  on_open~ : (String) -> Unit,
+  label~ : String = "Agent board",
+) -> view::View {
+  agent_board_lanes(parent, label, fn(row : view::View) -> Unit {
+    row.each(lanes, fn(l : BoardLane) { l.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[BoardLane]) -> Unit {
+      let lane = signals::untracked(fn() { sig.get() })
+      agent_board_lane(slot, lane.id, tasks, fn(col : view::View) -> Unit {
+        let _ = AgentHead(col, title=lane.title, meta=agent_board_count(tasks, lane.id))
+      }, on_open, fn(_, _) { () })
+    })
+  })
+}
+
+///| Tasks handed to agents: a lane of those waiting for one (Unassigned), then a lane for each agent of `agents`, its
+///| head the agent's face, name and when it is free (`beat`). A waiting card's Assign hands it to whoever is free first
+///| (`board_free_first`), telling `on_assign` the task's id and the agent's; while `auto` is on (its switch at the
+///| head, `on_auto` told as it is turned), every waiting task is so handed as it comes.
+#render_thread
+pub fn DelegateBoard(
+  parent : view::View,
+  agents~ : () -> Array[AgentInfo],
+  tasks~ : () -> Array[BoardTask],
+  on_assign~ : (String, String) -> Unit,
+  auto~ : () -> Bool,
+  on_auto~ : (Bool) -> Unit,
+  on_open~ : (String) -> Unit = fn(_) { () },
+  label~ : String = "Delegate",
+) -> view::View {
+  let hand = fn(id : String) -> Unit {
+    match board_free_first(signals::untracked(agents), signals::untracked(tasks)) {
+      Some(a) => on_assign(id, a.id)
+      None => ()
+    }
+  }
+  AgentColumn(parent, label~, children=fn(col : view::View) -> Unit {
+    // (Auto: every waiting task handed out as it comes, and those waiting as it is turned on)
+    col.reacts(fn() { (auto(), board_tasks_in(tasks(), "").length()) }, fn(now : (Bool, Int)) -> Unit {
+      if now.0 {
+        for t in signals::untracked(fn() { board_tasks_in(tasks(), "") }) {
+          hand(t.id)
+        }
+      }
+    })
+    let _ = AgentRow(col, children=fn(head : view::View) -> Unit {
+      let _ = AgentTitle(head, text=fn() { label })
+      let _ = Caption(head, text=fn() { "Auto" }, lines=Lines::Clip)
+      let _ = Switch(head, label=fn() { "Hand out automatically" }, on=auto, on_change=on_auto)
+    })
+    let _ = agent_board_lanes(col, "\{label} lanes", fn(row : view::View) -> Unit {
+      agent_board_lane(row, "", tasks, fn(lane : view::View) -> Unit {
+        let _ = AgentHead(lane, title="Unassigned", meta=agent_board_count(tasks, ""))
+      }, on_open, fn(tray : view::View, id : String) -> Unit {
+        let _ = IconButton(tray, icon="user-plus", label=fn() { "Assign to whoever is free first" }, on_press=fn() { hand(id) }, size=IconButtonSize::Compact)
+      })
+      row.each(agents, fn(a : AgentInfo) { a.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[AgentInfo]) -> Unit {
+        let a = signals::untracked(fn() { sig.get() })
+        agent_board_lane(slot, a.id, tasks, fn(lane : view::View) -> Unit {
+          let _ = AgentRow(lane, children=fn(h : view::View) -> Unit {
+            let _ = AgentFace(h, name=a.name)
+            let _ = Label(h, text=fn() { sig.get().name }, style=desktop_tokens::agent_head_style, weight=desktop_tokens::agent_head_weight, lines=Lines::One).grow(view::Live::Is(1.0))
+            let _ = Caption(h, text=fn() { sig.get().beat }, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
+          })
+        }, on_open, fn(_, _) { () })
+      })
+    })
+  })
+}
+
+///| Each agent a line of the work it holds: its face, name and state at the line's head (state turning in place), then
+///| each of its tasks (`tasks` in the lane of the agent's id) as a chip, pressing it telling `on_open` the task's id.
+#render_thread
+pub fn AgentLanes(
+  parent : view::View,
+  agents~ : () -> Array[AgentInfo],
+  tasks~ : () -> Array[BoardTask],
+  on_open~ : (String) -> Unit,
+  label~ : String = "Agent lanes",
+) -> view::View {
+  AgentColumn(parent, label~, children=fn(col : view::View) -> Unit {
+    col.each(agents, fn(a : AgentInfo) { a.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[AgentInfo]) -> Unit {
+      let a = signals::untracked(fn() { sig.get() })
+      let _ = AgentRow(slot, children=fn(line : view::View) -> Unit {
+        let _ = line.box(fn(who : view::View) -> Unit {
+          let _ = who.width(view::Live::Is(Some(desktop_tokens::agent_node_w))).shrink(view::Live::Is(0.0))
+          let _ = AgentRow(who, children=fn(r : view::View) -> Unit {
+            let _ = AgentFace(r, name=a.name)
+            let _ = r.box(fn(words : view::View) -> Unit {
+              let _ = words.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+              let _ = Label(words, text=fn() { sig.get().name }, style=desktop_tokens::agent_title_style, weight=desktop_tokens::agent_title_weight, lines=Lines::One)
+              let _ = AgentStateTag(words, state=fn() { sig.get().state })
+            })
+          })
+        })
+        let _ = ChipRow(line, label="\{a.name}'s tasks", children=fn(chips : view::View) -> Unit {
+          let _ = chips.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+          chips.each(fn() { board_tasks_in(tasks(), a.id) }, fn(t : BoardTask) { t.id }, at_once=true, fn(c : view::View, ts : signals::Signal[BoardTask]) -> Unit {
+            let id = signals::untracked(fn() { ts.get().id })
+            let _ = Chip(c, label=fn() { ts.get().title }, on_press=fn() { on_open(id) }, selected=fn() { ts.get().state == AgentState::AgentRunning })
+          })
+        })
+      })
+    })
+  })
+}
+
+///| What a lane of `HandoffSwimlanes` stands for: a person, an agent, or a tool.
+#derive(Eq)
+pub enum SwimKind {
+  SwimPerson
+  SwimAgent
+  SwimTool
+}
+
+///| A swimlane: told by `id`, its `name`, and what it stands for.
+#derive(Eq)
+pub struct SwimLane {
+  pub id : String
+  pub name : String
+  pub kind : SwimKind
+}
+
+///| A `SwimLane`.
+pub fn swim_lane(id : String, name : String, kind~ : SwimKind = SwimKind::SwimAgent) -> SwimLane {
+  SwimLane::{ id, name, kind }
+}
+
+///| A step along the swimlanes: told by `id`, the lane it is in (`lane`), its place along them (`at`, `0` first), its
+///| `title`, whether it waits on an approval (`approval`) and how that stands (`decision`).
+#derive(Eq)
+pub struct SwimStep {
+  pub id : String
+  pub lane : String
+  pub at : Int
+  pub title : String
+  pub approval : Bool
+  pub decision : Decision
+}
+
+///| A `SwimStep`.
+pub fn swim_step(id : String, lane~ : String, at~ : Int, title~ : String, approval~ : Bool = false, decision~ : Decision = Decision::DecisionOpen) -> SwimStep {
+  SwimStep::{ id, lane, at, title, approval, decision }
+}
+
+///| How many places along `steps` run to.
+pub fn swim_span(steps : Array[SwimStep]) -> Int {
+  let mut most = 0
+  for s in steps {
+    most = if s.at + 1 > most { s.at + 1 } else { most }
+  }
+  most
+}
+
+///| The step of `steps` in lane `lane` at place `at`, where there is one.
+pub fn swim_at(steps : Array[SwimStep], lane : String, at : Int) -> Option[SwimStep] {
+  for s in steps {
+    if s.lane == lane && s.at == at {
+      return Some(s)
+    }
+  }
+  None
+}
+
+///| Whether the step at place `at` (in `lane`) was handed over from another lane: the step at the place before it is in
+///| another.
+pub fn swim_handed(steps : Array[SwimStep], lane : String, at : Int) -> Bool {
+  for s in steps {
+    if s.at == at - 1 && s.lane != lane {
+      return true
+    }
+  }
+  false
+}
+
+///| The glyph a lane's kind is said by.
+fn agent_board_swim_glyph(kind : SwimKind) -> String {
+  match kind {
+    SwimPerson => "user"
+    SwimAgent => "bot"
+    SwimTool => "wrench"
+  }
+}
+
+///| Lanes for people, agents and tools along which a task is handed: a lane a row of its glyph and name, then a cell a
+///| place, each holding its step (an arrow before it where it was handed over from another lane); a step waiting on an
+///| approval holds its answer (`DecisionBar`), acted on in place: `on_approve` and `on_deny` told its id, the answer
+///| turning into what was decided in the same room.
+#render_thread
+pub fn HandoffSwimlanes(
+  parent : view::View,
+  lanes~ : () -> Array[SwimLane],
+  steps~ : () -> Array[SwimStep],
+  on_approve~ : (String) -> Unit,
+  on_deny~ : (String) -> Unit,
+  label~ : String = "Handoff lanes",
+) -> view::View {
+  AgentColumn(parent, label~, children=fn(col : view::View) -> Unit {
+    let places = fn() -> Array[Int] {
+      let out : Array[Int] = []
+      for i = 0; i < swim_span(steps()); i = i + 1 {
+        out.push(i)
+      }
+      out
+    }
+    col.each(lanes, fn(l : SwimLane) { l.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[SwimLane]) -> Unit {
+      let lane = signals::untracked(fn() { sig.get() })
+      let _ = AgentRow(slot, children=fn(row : view::View) -> Unit {
+        let _ = row.lines_up(view::Live::Is(Some(view::Along::Start)))
+        let _ = row.box(fn(name : view::View) -> Unit {
+          let _ = name.width(view::Live::Is(Some(desktop_tokens::agent_swim_name_w))).shrink(view::Live::Is(0.0))
+          let _ = AgentRow(name, children=fn(r : view::View) -> Unit {
+            let _ = Glyph(r, name=agent_board_swim_glyph(lane.kind), size=desktop_tokens::g_14, ink=Ink::Secondary)
+            let _ = Label(r, text=fn() { sig.get().name }, style=desktop_tokens::agent_head_style, weight=desktop_tokens::agent_head_weight, lines=Lines::One)
+          })
+        })
+        row.each(places, fn(i : Int) { i }, at_once=true, fn(cell : view::View, at_sig : signals::Signal[Int]) -> Unit {
+          let at = signals::untracked(fn() { at_sig.get() })
+          let _ = cell.width(view::Live::Is(Some(desktop_tokens::agent_swim_cell_w))).shrink(view::Live::Is(0.0))
+          // (made again only as a step comes to this cell or goes, or turns to or from an approval)
+          cell.pick(fn() {
+            match swim_at(steps(), lane.id, at) {
+              Some(s) => (s.id, s.approval)
+              None => ("", false)
+            }
+          }, fn(c : view::View, key : (String, Bool)) -> Unit {
+            let (id, approval) = key
+            if id == "" {
+              return
+            }
+            let step = fn() { swim_at(steps(), lane.id, at).unwrap_or(swim_step(id, lane=lane.id, at~, title="")) }
+            let _ = AgentCard(c, children=fn(card : view::View) -> Unit {
+              let _ = AgentRow(card, children=fn(r : view::View) -> Unit {
+                if swim_handed(signals::untracked(steps), lane.id, at) {
+                  let _ = Glyph(r, name="corner-down-left", size=desktop_tokens::g_12, ink=Ink::Tertiary)
+                }
+                let _ = Label(r, text=fn() { step().title }, style=desktop_tokens::agent_tag_style, weight=desktop_tokens::w_medium, lines=Lines::Max(2))
+              })
+              if approval {
+                let _ = DecisionBar(card, decision=fn() { step().decision }, on_approve=fn() { on_approve(id) }, on_deny=fn() { on_deny(id) }, size=ButtonSize::Xs)
+              }
+            })
+          }, at_once=true)
+        })
+      })
+    })
+  })
+}

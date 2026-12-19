@@ -1,0 +1,178 @@
+import "desktop_tokens"
+import "headless_core"
+import "signals"
+import "ui"
+import "view"
+
+///| How opaque `d` is seen: its own alpha times every group opacity over it.
+fn agent_collab_test_seen(d : view::Drawn) -> Double {
+  let a = [d.alpha]
+  match ui::view_tree() {
+    Some(tree) => tree.group_alpha_bound_each(fn(at, g) { if at == d.id || tree.holds(at, d.id) { a[0] = a[0] * g } })
+    None => ()
+  }
+  a[0]
+}
+
+///| Taps the words `text` in their middle.
+fn agent_collab_test_tap(t : ui::Tester, text : String) -> Unit {
+  let d = test_support_words(t, text)
+  t.tap(d.x + d.w / 2.0, d.y + d.h / 2.0)
+}
+
+///| A suite preset switched by `f`, as a motion `test_support_composited` judges.
+fn agent_collab_test_suite(t : ui::Tester, preset : signals::Signal[desktop_tokens::SuitePreset]) -> Unit {
+  let set = fn(f : (desktop_tokens::SuitePreset) -> desktop_tokens::SuitePreset) -> () -> Unit {
+    fn() { preset.set(f(preset.get())) }
+  }
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, style: desktop_tokens::DesktopStyle::Lyra } }), label="lyra")
+  // (no glass of its own: the material switched draws nothing new, lays nothing out)
+  let laid = test_support_laid(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, material: desktop_tokens::SurfaceMaterial::LiquidGlass } }))
+  assert_eq(test_support_most(laid), 0)
+  assert_eq(test_support_idle(t), 0)
+  test_support_composited(t, set(fn(p) { p.with_dark(true) }), label="dark")
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, accent: desktop_tokens::AccentColor::Violet } }), label="accent")
+}
+
+test "agent_collab: tallies, moves, depths and rounds" {
+  let t = consensus_tally([vote("a", "Ship"), vote("b", "Hold"), vote("c", "Hold"), vote("d", "Ship"), vote("e", "Hold")])
+  assert_eq(t, [("Hold", 3), ("Ship", 2)])
+  let steps = [plan_step("1", "Read"), plan_step("2", "Write"), plan_step("3", "Test", state=AgentState::AgentDone)]
+  assert_eq(plan_done(steps), 1)
+  let moved = plan_move(steps, "3", -1)
+  assert_eq(moved[1].id, "3")
+  assert_eq(plan_move(steps, "1", -1)[0].id, "1")
+  let bs = [run_branch("trunk", "Lead"), run_branch("a", "Try A", from="trunk"), run_branch("a1", "Try A1", from="a", state=AgentState::AgentDone)]
+  assert_eq(run_branch_depth(bs, "a1"), 2)
+  assert_eq(run_branches_live(bs), 2)
+  assert_eq(judge_rounds([judge_match("m1", round=0, a="A", b="B"), judge_match("m2", round=1, a="A", b="C")]), 2)
+  let (n, first) = findings_of([finding("1", "Leak", risk=RiskLevel::RiskHigh), finding("2", "Typo", risk=RiskLevel::RiskLow)], RiskLevel::RiskHigh)
+  assert_eq(n, 1)
+  assert_true(first is Some(_))
+}
+
+test "agent_collab: an approval turns from its buttons into what was decided in place, with nothing laid out; Escape denies" {
+  let decision = signals::signal(Decision::DecisionOpen)
+  let other = signals::signal(Decision::DecisionOpen)
+  let approved = signals::ref_new(0)
+  let preset = test_support_preset()
+  let t = test_support_tester(preset, fn(p) {
+    let _ = ApprovalCard(p, title="Deploy to staging", risk=RiskLevel::RiskHigh, preview=fn() { "Runs the release job for example.com" }, decision=fn() { decision.get() }, on_approve=fn() {
+      approved.v = approved.v + 1
+      decision.set(Decision::DecisionApproved)
+    }, on_deny=fn() { decision.set(Decision::DecisionDenied) }, countdown=fn() { "0:42" })
+    let _ = PermissionRequest(p, agent="Scout", action="read the billing folder", reach=["billing/", "read only"], decision=fn() { other.get() }, on_allow=fn() { other.set(Decision::DecisionApproved) }, on_deny=fn() { other.set(Decision::DecisionDenied) })
+  })
+  assert_eq(t.all(view::Role::Button, label="Approve").length(), 1)
+  assert_true(agent_collab_test_seen(test_support_words(t, "Approved")) < 0.01)
+  test_support_composited(t, fn() { agent_collab_test_tap(t, "Approve") }, label="approved")
+  assert_eq(approved.v, 1)
+  assert_eq(decision.get(), Decision::DecisionApproved)
+  assert_true(agent_collab_test_seen(test_support_words(t, "Approved")) > 0.99)
+  // (decided: its buttons take no press)
+  agent_collab_test_tap(t, "Approved")
+  let _ = t.frames(20, ms=16.0)
+  assert_eq(approved.v, 1)
+  // (the keys: in the permission, Escape denies)
+  t.tab()
+  let _ = t.frames(10, ms=16.0)
+  for _i = 0; _i < 6 && signals::untracked(fn() { other.get() }) == Decision::DecisionOpen; _i = _i + 1 {
+    t.key(headless_core::key_escape)
+    let _ = t.frames(10, ms=16.0)
+    t.tab()
+    let _ = t.frames(10, ms=16.0)
+  }
+  assert_eq(other.get(), Decision::DecisionDenied)
+  assert_eq(test_support_idle(t), 0)
+  agent_collab_test_suite(t, preset)
+}
+
+test "agent_collab: a plan's steps turn their state in place; a failed one keeps Retry shown; the checkpoint mark pops across" {
+  let steps = signals::signal([
+    plan_step("1", "Read the issue", state=AgentState::AgentDone, took="4s"),
+    plan_step("2", "Write the fix", state=AgentState::AgentRunning, note="Two files"),
+    plan_step("3", "Run the tests"),
+  ])
+  let retried = signals::ref_new("")
+  let current = signals::signal("c1")
+  let preset = test_support_preset()
+  let t = test_support_tester(preset, fn(p) {
+    let _ = AgentPlan(p, steps=fn() { steps.get() }, on_retry=fn(id) { retried.v = id }, on_move=fn(id, by) { steps.set(plan_move(steps.get(), id, by)) })
+    let _ = AgentCheckpoints(p, checkpoints=fn() { [checkpoint("c1", "Before refactor", at="10:02"), checkpoint("c2", "Tests green", at="10:09")] }, current=fn() { current.get() }, on_rewind=fn(id) { current.set(id) })
+  })
+  assert_eq(test_support_words(t, "3 steps").words, "3 steps")
+  let set_state = fn(id : String, s : AgentState) -> () -> Unit {
+    fn() {
+      let out : Array[PlanStep] = []
+      for x in steps.get() {
+        out.push(if x.id == id { PlanStep::{ ..x, state: s } } else { x })
+      }
+      steps.set(out)
+    }
+  }
+  test_support_composited(t, set_state("2", AgentState::AgentFailed), label="failed")
+  // (a failed step's Retry is shown without the pointer: pressed, it tells its id)
+  t.click(view::Role::Button, label="Retry from here", disabled=false)
+  let _ = t.frames(20, ms=16.0)
+  assert_eq(retried.v, "2")
+  test_support_composited(t, set_state("2", AgentState::AgentRunning), label="running again")
+  test_support_composited(t, fn() { current.set("c2") }, label="checkpoint moved")
+  agent_collab_test_suite(t, preset)
+}
+
+test "agent_collab: a ledger and a stream of a hundred thousand rows draw only a screenful" {
+  let entries : Array[LedgerEntry] = []
+  for i = 0; i < 100000; i = i + 1 {
+    entries.push(ledger_entry("Agent \{i % 7}", "Step \{i}", cost="$0.0\{i % 10}", at="10:\{i % 60}"))
+  }
+  let events : Array[StreamEvent] = []
+  for i = 0; i < 100000; i = i + 1 {
+    events.push(stream_event("Agent \{i % 5}", "Message \{i}", at="\{i}s"))
+  }
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = AgentRow(p, children=fn(row) {
+      let _ = AgentLedger(row, entries=fn() { entries }, total=fn() { "$12.40" })
+      let _ = CollaborationStream(row, events=fn() { events })
+    })
+  })
+  let rows = test_support_count(t, fn(d) { d.words.starts_with("Step ") })
+  debug_assert(rows > 0 && rows < 40, "a screenful of ledger rows: \{rows}")
+  let msgs = test_support_count(t, fn(d) { d.words.starts_with("Message ") })
+  debug_assert(msgs > 0 && msgs < 40, "a screenful of stream rows: \{msgs}")
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "agent_collab: consensus, handoff, relay, self-review, attempts and the judge's bracket: marks pop in place, then rest" {
+  let votes = signals::signal([vote("Scout", "Ship"), vote("Builder", "Ship"), vote("Critic", "Hold", reason="Flaky test")])
+  let holder = signals::signal("a")
+  let best = signals::signal("")
+  let winner = signals::signal("")
+  let preset = test_support_preset()
+  let t = test_support_tester(preset, fn(p) {
+    let _ = AgentRow(p, children=fn(row) {
+      let _ = row.lines_up(view::Live::Is(Some(view::Along::Start)))
+      let _ = AgentColumn(row, children=fn(c) {
+        let _ = AgentConsensus(c, question="Ship today?", votes=fn() { votes.get() })
+        let _ = AgentHandoff(c, legs=fn() { [handoff_leg("Scout", "Builder", carried="The repro steps", lost="The log excerpt")] })
+        let _ = HandoffRelay(c, agents=fn() { [agent_info("a", "Scout"), agent_info("b", "Builder")] }, holder=fn() { holder.get() }, log=fn() { ["Scout took the task", "Scout passed to Builder"] })
+      })
+      let _ = AgentColumn(row, children=fn(c) {
+        let _ = SelfReviewLoop(c, rounds=fn() { [review_round(1, state=AgentState::AgentFailed, note="Missing test"), review_round(2, state=AgentState::AgentDone, note="Passed")] })
+        let _ = ParallelAttempts(c, attempts=fn() { [attempt("x", "Alpha", progress=0.4, score="72"), attempt("y", "Beta", progress=0.9, score="88")] }, best=fn() { best.get() }, on_pick=fn(id) { best.set(id) })
+        let _ = JudgeBracket(c, matches=fn() { [judge_match("m1", round=0, a="Attempt A", b="Attempt B", winner=winner.get(), reason="Covers the edge case")] }, on_open=fn(_) { () })
+      })
+    })
+  })
+  assert_true(test_support_words(t, "Critic dissents: Flaky test").words.length() > 0)
+  assert_true(test_support_words(t, "Lost: The log excerpt").words.length() > 0)
+  test_support_composited(t, fn() { holder.set("b") }, label="baton passed")
+  test_support_composited(t, fn() { agent_collab_test_tap(t, "Beta") }, label="attempt picked")
+  assert_eq(best.get(), "y")
+  test_support_composited(t, fn() { winner.set("Attempt B") }, label="judged")
+  // (a mind changed: the answers' order and the dissenters change, laid out once, then rest)
+  let laid = test_support_laid(t, fn() { votes.set([vote("Scout", "Ship"), vote("Builder", "Hold"), vote("Critic", "Hold", reason="Flaky test")]) }, frames=30)
+  assert_true(laid.length() > 0)
+  assert_eq(test_support_idle(t), 0)
+  assert_true(test_support_words(t, "Scout dissents: ").words.length() > 0)
+  agent_collab_test_suite(t, preset)
+}

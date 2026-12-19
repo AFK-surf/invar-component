@@ -1,0 +1,372 @@
+///| What the agent orchestration suite (`agent_*.pion`) is made of, said once: an agent and its state, a state's tag,
+///| faces that cross-fade in place, an agent's face, a card, a section's head and a card's hover actions. A molecule:
+///| it lays atoms out and moves them, never paints.
+///|
+///| A state turns in place: every state's face is laid out once, one over another in the room of the widest, and the
+///| one shown cross-fades over the one it leaves (`m_agent_swap_in` / `m_agent_swap_out`, from wherever each is drawn),
+///| so turning lays nothing out (`laid == 0`) and a face faded under `press_seen_least` takes no press. A card's hover
+///| actions keep their room: they fade in as the pointer comes into the card or the keyboard's focus into it, and take
+///| no press while they are not seen.
+
+import "desktop_tokens"
+import "signals"
+import "text"
+import "view"
+
+///| Where an agent (or a task it runs) stands.
+#derive(Eq)
+pub enum AgentState {
+  ///| Nothing to do.
+  AgentIdle
+  ///| AgentWaiting its turn.
+  AgentQueued
+  ///| At work.
+  AgentRunning
+  ///| Stopped on a person: an approval, an answer.
+  AgentWaiting
+  ///| Held by a person.
+  AgentPaused
+  ///| Finished.
+  AgentDone
+  ///| Stopped by an error.
+  AgentFailed
+}
+
+///| Every state, in their order.
+pub let agent_states : Array[AgentState] = [AgentIdle, AgentQueued, AgentRunning, AgentWaiting, AgentPaused, AgentDone, AgentFailed]
+
+///| Its place in `agent_states`.
+pub fn AgentState::index(self : AgentState) -> Int {
+  match self {
+    AgentIdle => 0
+    AgentQueued => 1
+    AgentRunning => 2
+    AgentWaiting => 3
+    AgentPaused => 4
+    AgentDone => 5
+    AgentFailed => 6
+  }
+}
+
+///| What its tag says.
+pub fn AgentState::word(self : AgentState) -> String {
+  match self {
+    AgentIdle => "Idle"
+    AgentQueued => "Queued"
+    AgentRunning => "Running"
+    AgentWaiting => "Needs you"
+    AgentPaused => "Paused"
+    AgentDone => "Done"
+    AgentFailed => "Failed"
+  }
+}
+
+///| The ink its dot is drawn in: grey at rest, the accent at work, red where a person is waited on or it failed, amber
+///| held, green done.
+pub fn AgentState::tone(self : AgentState) -> Ink {
+  match self {
+    AgentIdle => Ink::Tertiary
+    AgentQueued => Ink::Secondary
+    AgentRunning => Ink::Accent
+    AgentWaiting | AgentFailed => Ink::Danger
+    AgentPaused => Ink::Warning
+    AgentDone => Ink::Positive
+  }
+}
+
+///| Whether it still has work in hand (queued, running, waiting or held).
+pub fn AgentState::live(self : AgentState) -> Bool {
+  match self {
+    AgentQueued | AgentRunning | AgentWaiting | AgentPaused => true
+    _ => false
+  }
+}
+
+///| One agent: told by `id`, called `name`, its `role` (what it is for), the `model` it runs on, its `state`, the
+///| `task` in hand, its `load` (`0 … 1`: its context or its share of its concurrency), its `beat` (when it was last
+///| heard, as said: `"2s ago"`), how many runs it has at once (`runs`) and the agent (or person) it answers to (`lead`,
+///| by id; `""` none).
+#derive(Eq)
+pub struct AgentInfo {
+  pub id : String
+  pub name : String
+  pub role : String
+  pub model : String
+  pub state : AgentState
+  pub task : String
+  pub load : Double
+  pub beat : String
+  pub runs : Int
+  pub lead : String
+}
+
+///| An `AgentInfo`.
+pub fn agent_info(
+  id : String,
+  name : String,
+  role~ : String = "",
+  model~ : String = "",
+  state~ : AgentState = AgentState::AgentIdle,
+  task~ : String = "",
+  load~ : Double = 0.0,
+  beat~ : String = "",
+  runs~ : Int = 0,
+  lead~ : String = "",
+) -> AgentInfo {
+  AgentInfo::{ id, name, role, model, state, task, load, beat, runs, lead }
+}
+
+///| The initials of `name`: the first character of each of its first two words.
+pub fn agent_initials(name : String) -> String {
+  let out : Array[String] = []
+  let mut fresh = true
+  let mut i = 0
+  while i < name.length() && out.length() < 2 {
+    let next = text::next_grapheme_utf8(name, i)
+    let space = name.code_unit_at(i).to_int() == 32
+    if !space && fresh {
+      out.push(name.slice(i, next))
+    }
+    fresh = space
+    i = next
+  }
+  out.join("")
+}
+
+///| The one of `all` told by `id`, where there is one.
+pub fn agent_find(all : Array[AgentInfo], id : String) -> Option[AgentInfo] {
+  for a in all {
+    if a.id == id {
+      return Some(a)
+    }
+  }
+  None
+}
+
+///| Faces made by `faces`, laid one over another, each `line()` tall, in the room of the widest: the one `at` says
+///| (followed) shown, cross-fading over the one it leaves from wherever each is drawn (at once with motion reduced),
+///| each backed by the ground it stands on inside its own opacity while it moves (none at rest) so one dissolves into
+///| the other, never words over words. Turning lays nothing out. Each face is told whether it is the one shown
+///| (followed); one faded under `press_seen_least` takes no press and is kept from what is read out. How wide the
+///| widest is, is told as each is laid out (once, and again only as the type or the density changes).
+#render_thread
+pub fn AgentSwap(
+  parent : view::View,
+  at~ : () -> Int,
+  line~ : () -> Double,
+  faces~ : Array[(view::View, () -> Bool) -> Unit],
+) -> view::View {
+  parent.box(fn(holder : view::View) -> Unit {
+    let widths : Array[Double] = Array::make(faces.length(), 0.0)
+    let widest = signals::signal(0.0)
+    let _ = holder
+    .shrink(view::Live::Is(0.0))
+    .min_width(view::Live::By(fn() { Some(widest.get()) }))
+    .height(view::Live::By(fn() { Some(line()) }))
+    for i, make in faces {
+      let _ = holder.box(fn(face : view::View) -> Unit {
+        let on = fn() { at() == i }
+        let way = desktop_tokens::way_on(face, on, spec=desktop_tokens::m_agent_swap_in, back=desktop_tokens::m_agent_swap_out)
+        let seen = fn() { way.shown(face) }
+        // (laid over the holder from its top left, with room to stand at its own width: `agent_swap_most_w`)
+        let _ = face
+        .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None))
+        .width(view::Live::Is(Some(desktop_tokens::agent_swap_most_w)))
+        .row(view::Live::Is(true))
+        .height(view::Live::By(fn() { Some(line()) }))
+        .group_alpha(view::Live::By(seen))
+        .presses(view::Live::By(fn() { seen() >= desktop_tokens::press_seen_least }))
+        .hides(view::Live::By(fn() { !on() }))
+        let _ = face.box(fn(own : view::View) -> Unit {
+          let _ = own.row(view::Live::Is(true)).shrink(view::Live::Is(0.0)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+          // (backed by the ground it stands on, inside its own opacity, while it comes or goes: at rest none, so a wash
+          // under the row it stands in shows through)
+          let _ = own.box(fn(back : view::View) -> Unit {
+            let _ = surface(back.over(view::Live::Is(true)).presses(view::Live::Is(false)), SurfaceKind::Canvas, fill_by=fn() {
+              surface_fill_here(back)
+            }, shown=fn() {
+              let k = seen()
+              if k > 0.0 && k < 1.0 { 1.0 } else { 0.0 }
+            }, tells=false)
+          })
+          // (its own width, as laid out: the holder as wide as the widest)
+          let told = own.on_layout(fn(_x : Double, _y : Double, w : Double, _h : Double) {
+            widths[i] = w
+            let mut most = 0.0
+            for x in widths {
+              most = if x > most { x } else { most }
+            }
+            if (signals::untracked(fn() { widest.get() }) - most).abs() >= 0.01 {
+              widest.set(most)
+            }
+          })
+          let _ = own.owns(told)
+          make(own, on)
+        })
+      })
+    }
+  })
+}
+
+///| A state's tag (followed): a dot in its tone and its word, turning in place as the state turns.
+#render_thread
+pub fn AgentStateTag(parent : view::View, state~ : () -> AgentState) -> view::View {
+  let faces : Array[(view::View, () -> Bool) -> Unit] = []
+  for s in agent_states {
+    faces.push(fn(face : view::View, _on : () -> Bool) -> Unit {
+      let _ = face.gap(view::Live::By(fn() { desktop_tokens::theme(face).gap(desktop_tokens::agent_tag_gap) }))
+      let _ = Badge(face, kind=fn() { BadgeKind::Dot }, tone=s.tone())
+      let _ = Label(face, text=fn() { s.word() }, style=desktop_tokens::agent_tag_style, ink=Ink::Secondary, lines=Lines::Clip)
+    })
+  }
+  AgentSwap(parent, at=fn() { state().index() }, line=fn() { desktop_tokens::style_line_of(parent, desktop_tokens::agent_tag_style) }, faces~)
+}
+
+///| An agent's face: a disc of `name`'s initials, `size` across, in the hue its name keeps.
+#render_thread
+pub fn AgentFace(parent : view::View, name~ : String, size~ : AvatarSize = AvatarSize::S) -> view::View {
+  Avatar(parent, content=fn() { AvatarContent::Initials(agent_initials(name)) }, size~, tint=avatar_tint_of(name))
+}
+
+///| A card: a grey group (`SurfaceKind::Well`, its corners the style's) holding what `children` puts in it down a
+///| column, `agent_card_pad` in from its sides, `agent_card_gap` between. `width`: how wide (as wide as what holds it
+///| unless said).
+#render_thread
+pub fn AgentCard(parent : view::View, width? : Double, children~ : (view::View) -> Unit) -> view::View {
+  Surface(parent, kind=SurfaceKind::Well, children=fn(card : view::View) -> Unit {
+    let _ = card
+    .padding(view::Live::By(fn() {
+      let p = desktop_tokens::theme(card).gap(desktop_tokens::agent_card_pad)
+      (p, p, p, p)
+    }))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(card).gap(desktop_tokens::agent_card_gap) }))
+    .shrink(view::Live::Is(0.0))
+    match width {
+      Some(w) => { let _ = card.width(view::Live::Is(Some(w))) }
+      None => ()
+    }
+    children(card)
+  })
+}
+
+///| A row: what `children` puts in it side by side, their middles lined up, `agent_card_gap` apart.
+#render_thread
+pub fn AgentRow(parent : view::View, children~ : (view::View) -> Unit) -> view::View {
+  parent.box(fn(row : view::View) -> Unit {
+    let _ = row
+    .row(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(row).gap(desktop_tokens::agent_card_gap) }))
+    children(row)
+  })
+}
+
+///| A column: what `children` puts in it one under another, `agent_stack_gap` apart, as wide as what holds it.
+#render_thread
+pub fn AgentColumn(parent : view::View, label? : String, children~ : (view::View) -> Unit) -> view::View {
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.gap(view::Live::By(fn() { desktop_tokens::theme(col).gap(desktop_tokens::agent_stack_gap) }))
+    match label {
+      Some(l) => said_group(col, l)
+      None => ()
+    }
+    children(col)
+  })
+}
+
+///| A section's head: `title` (grey, Footnote at `w_semibold`) and, where said, `meta` after it (followed: a count).
+#render_thread
+pub fn AgentHead(parent : view::View, title~ : String, meta? : () -> String) -> view::View {
+  AgentRow(parent, children=fn(row : view::View) -> Unit {
+    let _ = Label(row, text=fn() { title }, style=desktop_tokens::agent_head_style, weight=desktop_tokens::agent_head_weight, ink=Ink::Secondary, lines=Lines::One)
+    match meta {
+      Some(f) => { let _ = Label(row, text=f, style=desktop_tokens::agent_head_style, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip) }
+      None => ()
+    }
+  })
+}
+
+///| A card's title (followed) on one line a row may squeeze, Body at `w_medium`.
+#render_thread
+pub fn AgentTitle(parent : view::View, text~ : () -> String) -> view::View {
+  Label(parent, text~, style=desktop_tokens::agent_title_style, weight=desktop_tokens::agent_title_weight, lines=Lines::One).grow(view::Live::Is(1.0))
+}
+
+///| Words said under a title (followed): Footnote, grey, at most `most` lines.
+#render_thread
+pub fn AgentNote(parent : view::View, text~ : () -> String, most~ : Int = 2) -> view::View {
+  Footnote(parent, text~, lines=Lines::Max(most))
+}
+
+///| A card's hover actions, what `children` puts in a row at the end of the row `parent` is: their room kept, faded in
+///| as the pointer comes into `near` or the keyboard's focus into it, out as it leaves; while not seen they take no
+///| press and are kept from what is read out. `near` is a stop of the keyboard's own (called `label`, its ring the
+///| theme's), so Tab reaches a card whose only controls are these: focused, they come in and take presses at once, the
+///| next Tab going on into them. `always` (followed): shown whatever the pointer does (a card waiting on a person).
+#render_thread
+pub fn AgentReveal(
+  parent : view::View,
+  near~ : view::View,
+  label~ : () -> String,
+  always~ : () -> Bool = fn() { false },
+  children~ : (view::View) -> Unit,
+) -> view::View {
+  let _ = near
+  .focusable(view::Live::Is(true))
+  .says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=label())) }))
+  let _ = focus_ring_on(near, by=near)
+  parent.box(fn(tray : view::View) -> Unit {
+    let keys = fn() { near.focused() || near.focus_within() }
+    let way = desktop_tokens::way_on(tray, fn() { always() || near.pointer_within() || near.focused() || near.focus_within() }, spec=desktop_tokens::m_agent_reveal_in, back=desktop_tokens::m_agent_reveal_out)
+    let seen = fn() { way.shown(tray) >= desktop_tokens::press_seen_least }
+    let _ = tray
+    .row(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(tray).gap(desktop_tokens::sp_4) }))
+    .group_alpha(view::Live::By(fn() { way.shown(tray) }))
+    // (the keyboard in the card: taking presses and focus at once, before they are drawn whole)
+    .presses(view::Live::By(fn() { seen() || keys() }))
+    .hides(view::Live::By(fn() { !(seen() || keys()) }))
+    children(tray)
+  })
+}
+
+///| Short words said one after another under a title (`parts`, each followed; one saying nothing is left out): each a
+///| Caption in `ink`, `agent_card_gap` apart.
+#render_thread
+pub fn AgentMeta(parent : view::View, parts~ : Array[() -> String], ink~ : Ink = Ink::Tertiary) -> view::View {
+  AgentRow(parent, children=fn(row : view::View) -> Unit {
+    for part in parts {
+      row.show(fn() { part() != "" }, fn(p : view::View) -> Unit { let _ = Caption(p, text=part, ink~, lines=Lines::One) }, at_once=true)
+    }
+  })
+}
+
+///| A list of `items` (followed) one row each `agent_row_h` tall, `height` tall, windowed by number
+///| (`View::list_uniform`): only the rows that show (and a few more each side) are made, so a list of a hundred
+///| thousand costs as one of a screenful. The list is read once a change by one shared reader (a broadcast, told apart
+///| by identity: nothing copied, nothing compared item by item), each row then reading its own item by its number, so a
+///| change costs the rows that show and never the items that do not. Each row is told what it holds (followed; told
+///| again only where its item differs). `blank`: what a row holds past the end.
+pub fn agent_window[V : Eq](
+  parent : view::View,
+  items : () -> Array[V],
+  blank : V,
+  height : Double,
+  make : (view::View, () -> V) -> Unit,
+) -> Unit {
+  let _ = parent.box(fn(area : view::View) -> Unit {
+    let _ = area.height(view::Live::Is(Some(height))).fills_across(view::Live::Is(true)).clips(view::Live::Is(true))
+    let all = signals::detached(fn() { signals::broadcast_computed(fn(_last) { items() }, same=fn(a, b) { physical_equal(a, b) }) })
+    let _ = area.owns(fn() { all.dispose() })
+    let _ = area.list_uniform(fn() { all.get().length() }, desktop_tokens::agent_row_h, fn(row : view::View, i : () -> Int) -> Unit {
+      let at = row.memo_by(fn() {
+        let xs = all.get()
+        let n = i()
+        if n >= 0 && n < xs.length() { xs[n] } else { blank }
+      }, fn(a, b) { a == b })
+      make(row, at)
+    })
+  })
+}
