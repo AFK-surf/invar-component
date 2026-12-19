@@ -1,0 +1,185 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+test "composer_extras: a poll's draft adds, removes and words its options within their least and most, and says when it is ready" {
+  let d = PollDraft::new()
+  assert_eq(d.options.length(), desktop_tokens::poll_options_least)
+  assert_true(!poll_ready(d))
+  // (never under the least)
+  assert_eq(poll_remove(d, 0).options.length(), desktop_tokens::poll_options_least)
+  let mut more = d
+  for _i = 0; _i < 20; _i = _i + 1 {
+    more = poll_add(more)
+  }
+  assert_eq(more.options.length(), desktop_tokens::poll_options_most)
+  // (an id is never told twice, kept as others go)
+  let fewer = poll_remove(more, 3)
+  assert_eq(fewer.options.length(), desktop_tokens::poll_options_most - 1)
+  assert_eq(poll_add(poll_remove(fewer, 9)).options[fewer.options.length() - 2].id, 8)
+  let worded = poll_set_option(poll_set_option(PollDraft::{ ..d, question: "Lunch?" }, 0, "Soup"), 1, "Salad")
+  assert_true(poll_ready(worded))
+  assert_true(!poll_ready(poll_set_option(worded, 1, "Soup")))
+  assert_true(!poll_ready(PollDraft::{ ..worded, question: "  " }))
+}
+
+test "composer_extras: the poll composer words its question and options, adds and removes them, and turns multiple answers on" {
+  let draft = signals::signal(PollDraft::new())
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = PollComposer(p, draft=fn() { draft.get() }, on_change=fn(d) { draft.set(d) })
+  })
+  t.click(view::Role::TextField, label="Question")
+  let _ = t.frames(4, ms=16.0)
+  t.type_text("Lunch?")
+  let _ = t.frames(4, ms=16.0)
+  assert_eq(draft.get().question, "Lunch?")
+  // (two blank options can't be removed: the least)
+  assert_eq(t.all(view::Role::Button, label="Remove option", disabled=true).length(), 2)
+  t.click(view::Role::Button, label="Add option")
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(draft.get().options.length(), 3)
+  assert_eq(t.all(view::Role::TextField, label="Option").length(), 3)
+  let removes = t.all(view::Role::Button, label="Remove option", disabled=false)
+  assert_eq(removes.length(), 3)
+  t.act_on(removes[2], view::Action::Activate)
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(draft.get().options.length(), 2)
+  t.click(view::Role::Switch, label="Multiple answers")
+  let _ = t.frames(30, ms=16.0)
+  assert_true(draft.get().multiple)
+  // (the keys out of the fields, no caret blinking: at rest nothing is drawn)
+  t.tap(1200.0, 780.0)
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(test_support_idle(t), 0)
+  desktop_audit::assert_desktop_native(t, label="poll")
+  desktop_audit::assert_aligned(t, label="poll")
+}
+
+test "composer_extras: the poll composer's fields follow a draft its caller changes (sent, cleared, filled)" {
+  let draft = signals::signal(PollDraft::new(question="Lunch?", options=["Soup", "Salad", "Tacos"]))
+  let questions : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = PollComposer(p, draft=fn() { draft.get() }, on_change=fn(d) {
+      questions.v.push(d.question)
+      draft.set(d)
+    })
+  })
+  assert_eq(t.get(view::Role::TextField, label="Question").value, "Lunch?")
+  // (cleared by its caller: the question and the options kept empty, the third gone)
+  draft.set(PollDraft::new())
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(t.get(view::Role::TextField, label="Question").value, "")
+  let options = t.all(view::Role::TextField, label="Option")
+  assert_eq(options.length(), 2)
+  for o in options {
+    assert_eq(o.value, "")
+  }
+  // (filled by its caller: each field shows its words, nothing told back as an edit)
+  draft.set(PollDraft::new(question="Dinner?", options=["Pasta", "Rice"]))
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(t.get(view::Role::TextField, label="Question").value, "Dinner?")
+  let filled = t.all(view::Role::TextField, label="Option")
+  assert_eq(filled[0].value, "Pasta")
+  assert_eq(filled[1].value, "Rice")
+  assert_eq(draft.get().question, "Dinner?")
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "composer_extras: a schedule is sent once a time is chosen; one's own shows the time picker under it" {
+  let value = signals::signal("")
+  let custom : signals::Signal[Option[TimeOfDay]] = signals::signal(None)
+  let sent = signals::ref_new(0)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = ScheduleSend(p, presets=[RadioChoice::new("hour", "In 1 hour"), RadioChoice::new("tomorrow", "Tomorrow 9:00")], value=fn() { value.get() }, on_change=fn(v) {
+      value.set(v)
+    }, custom=fn() { custom.get() }, on_custom=fn(c) { custom.set(Some(c)) }, on_schedule=fn() { sent.v = sent.v + 1 })
+  })
+  assert_true(!schedule_ready("", None))
+  assert_true(schedule_ready("hour", None))
+  assert_true(!schedule_ready(schedule_custom, None))
+  assert_true(schedule_ready(schedule_custom, Some(TimeOfDay::new(9, 30))))
+  let _ = t.get(view::Role::Button, label="Schedule", disabled=true)
+  t.click(view::Role::Radio, label="Tomorrow 9:00")
+  let _ = t.frames(20, ms=16.0)
+  assert_eq(value.get(), "tomorrow")
+  t.click(view::Role::Button, label="Schedule")
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(sent.v, 1)
+  assert_true(t.query(view::Role::Combobox, label="Pick a time") is None && t.query(view::Role::TextField, label="Pick a time") is None)
+  t.click(view::Role::Radio, label="Pick a time")
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(value.get(), schedule_custom)
+  assert_true(t.query(view::Role::Combobox, label="Pick a time") is Some(_) || t.query(view::Role::TextField, label="Pick a time") is Some(_))
+  let _ = t.get(view::Role::Button, label="Schedule", disabled=true)
+  custom.set(Some(TimeOfDay::new(17, 0)))
+  let _ = t.frames(10, ms=16.0)
+  t.click(view::Role::Button, label="Schedule")
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(sent.v, 2)
+  desktop_audit::assert_desktop_native(t, label="schedule")
+}
+
+test "composer_extras: a sketch's points thin out, a stroke keeps its most and the pad its most strokes" {
+  let one = sketch_extend([(0.0, 0.0)], (0.5, 0.5))
+  assert_eq(one.length(), 1)
+  assert_eq(sketch_extend(one, (10.0, 0.0)).length(), 2)
+  let mut all : Array[SketchStroke] = []
+  for i = 0; i < desktop_tokens::sketch_strokes_most + 5; i = i + 1 {
+    all = sketch_commit(all, SketchStroke::new([(i.to_double(), 0.0)]))
+  }
+  assert_eq(all.length(), desktop_tokens::sketch_strokes_most)
+  assert_eq(all[0].points[0].0, 5.0)
+}
+
+test "composer_extras: a stroke drawn on the pad moves paint alone; Undo takes it back, Clear all; inks and pens are chosen" {
+  let strokes : signals::Signal[Array[SketchStroke]] = signals::signal([])
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = SketchPad(p, strokes=fn() { strokes.get() }, on_change=fn(s) { strokes.set(s) })
+  })
+  let _ = t.get(view::Role::Button, label="Undo", disabled=true)
+  t.click(view::Role::Button, label="Blue")
+  let _ = t.frames(10, ms=16.0)
+  let (x, y, w, h) = t.get(view::Role::Image, label="Sketch").rect
+  let laid = test_support_laid(t, fn() { t.drag(x + 20.0, y + 20.0, x + w / 2.0, y + h / 2.0, steps=12) }, frames=30)
+  assert_eq(test_support_most(laid), 0)
+  assert_eq(strokes.get().length(), 1)
+  assert_eq(strokes.get()[0].ink, Ink::Accent)
+  assert_true(strokes.get()[0].points.length() > 2)
+  assert_eq(t.get(view::Role::Image, label="Sketch").value, "1 stroke")
+  // (the ink drawn: a line in the accent)
+  let th = desktop_tokens::Theme::from_preset(desktop_tokens::SuitePreset::default())
+  assert_true(test_support_count(t, fn(d) { d.lines.length() > 0 && d.lines[0].color == th.accent }) > 0)
+  t.drag(x + 40.0, y + 60.0, x + 120.0, y + 90.0, steps=6)
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(strokes.get().length(), 2)
+  t.click(view::Role::Button, label="Undo")
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(strokes.get().length(), 1)
+  t.click(view::Role::Button, label="Clear")
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(strokes.get().length(), 0)
+  assert_eq(test_support_idle(t), 0)
+  desktop_audit::assert_desktop_native(t, label="sketch")
+}
+
+test "composer_extras: a chat's markers read out as separators with their words, the unread's in the accent" {
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = ChatMarker(p, text=fn() { "New messages" }, kind=ChatMarkerKind::Unread)
+    let _ = ChatMarker(p, text=fn() { "Today" })
+    let _ = ChatMarker(p, text=fn() { "Session started 09:00" }, kind=ChatMarkerKind::Session)
+  })
+  for name in ["New messages", "Today", "Session started 09:00"] {
+    let _ = t.get(view::Role::Separator, label=name)
+  }
+  let th = desktop_tokens::Theme::from_preset(desktop_tokens::SuitePreset::default())
+  assert_eq(test_support_words(t, "New messages").ink, th.accent)
+  assert_eq(test_support_words(t, "Today").ink, th.ink2)
+  // (the words stand in the middle, a rule either side as long)
+  let (x, _y, w, _h) = t.get(view::Role::Separator, label="Today").rect
+  let words = test_support_words(t, "Today")
+  assert_true(test_support_near(words.x + words.w / 2.0, x + w / 2.0, tol=1.0))
+  desktop_audit::assert_desktop_native(t, label="markers")
+  desktop_audit::assert_aligned(t, label="markers")
+}

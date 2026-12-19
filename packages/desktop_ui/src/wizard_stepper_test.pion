@@ -1,0 +1,123 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A wizard of three steps on the one `at` says: its second asks for a name (`name`), the last told `finished`.
+fn wizard_test_window(at : signals::Signal[Int], name : signals::Signal[String], finished : signals::Ref[Int]) -> ui::Tester {
+  let steps = [WizardStep::new("account", "Account"), WizardStep::new("details", "Details", detail="Your name"), WizardStep::new("review", "Review")]
+  test_support_tester(test_support_preset(), fn(p) {
+    let _ = WizardStepper(p, label="Sign up", steps~, at=fn() { at.get() }, on_change=fn(i) { at.set(i) }, on_finish=fn() {
+      finished.v = finished.v + 1
+    }, validate=fn(i) { if i == 1 && name.untracked() == "" { ["A name is needed"] } else { [] } }, body=fn(v, i) {
+      let _ = Body(v, text=fn() { "Form of step \{i + 1}" })
+    })
+  })
+}
+
+test "wizard_stepper: each step stands done, under way or to come, and is read out with its place" {
+  assert_eq(wizard_status(0, 1), Status::Done)
+  assert_eq(wizard_status(1, 1), Status::InProgress)
+  assert_eq(wizard_status(2, 1), Status::Todo)
+  assert_eq(wizard_said(1, 3, "Details", 1), "Step 2 of 3: Details, current")
+}
+
+test "wizard_stepper: Next asks the step's check: its faults keep it and are said; fixed, it goes on to Finish" {
+  let at = signals::signal(0)
+  let name = signals::signal("")
+  let finished = signals::ref_new(0)
+  let t = wizard_test_window(at, name, finished)
+  let _ = test_support_words(t, "Form of step 1")
+  let _ = t.get(view::Role::Button, label="Back", disabled=true)
+  t.click(view::Role::Button, label="Next")
+  let _ = t.frames(20, ms=16.0)
+  assert_eq(at.get(), 1)
+  let _ = test_support_words(t, "Form of step 2")
+  // (no name: the step stays, its fault said as an alert, its title in the danger ink)
+  t.click(view::Role::Button, label="Next")
+  let _ = t.frames(20, ms=16.0)
+  assert_eq(at.get(), 1)
+  let _ = t.get(view::Role::Alert, label="A name is needed")
+  let th = desktop_tokens::Theme::from_preset(desktop_tokens::SuitePreset::default())
+  assert_eq(test_support_words(t, "Details").ink, th.danger)
+  name.set("Ada")
+  t.click(view::Role::Button, label="Next")
+  let _ = t.frames(20, ms=16.0)
+  assert_eq(at.get(), 2)
+  assert_true(t.query(view::Role::Alert) is None)
+  let _ = test_support_words(t, "Finish")
+  t.click(view::Role::Button, label="Finish")
+  let _ = t.frames(20, ms=16.0)
+  assert_eq(finished.v, 1)
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "wizard_stepper: a step done is gone back to by a press; one to come cannot be jumped to; Back steps back" {
+  let at = signals::signal(2)
+  let name = signals::signal("Ada")
+  let finished = signals::ref_new(0)
+  let t = wizard_test_window(at, name, finished)
+  // (to come: no target)
+  at.set(1)
+  let _ = t.frames(20, ms=16.0)
+  let _ = t.get(view::Role::Button, label="Step 3 of 3: Review, to come", disabled=true)
+  t.click(view::Role::Button, label="Step 1 of 3: Account, done")
+  let _ = t.frames(20, ms=16.0)
+  assert_eq(at.get(), 0)
+  at.set(2)
+  let _ = t.frames(20, ms=16.0)
+  t.click(view::Role::Button, label="Back")
+  let _ = t.frames(20, ms=16.0)
+  assert_eq(at.get(), 1)
+  desktop_audit::assert_desktop_native(t, label="wizard")
+  desktop_audit::assert_aligned(t, label="wizard")
+  desktop_audit::assert_hover_hygiene(t, label="wizard")
+}
+
+test "parallel_grid: the overall progress is the jobs' mean, a done one whole" {
+  assert_eq(parallel_overall([]), 0.0)
+  let jobs = [ParallelJob::new("a", "A", progress=0.5), ParallelJob::new("b", "B", state=AgentState::AgentDone, progress=0.2)]
+  assert_eq(parallel_overall(jobs), 0.75)
+}
+
+test "parallel_grid: a card each job; a job moving on lays nothing out, and the grid rests after" {
+  let jobs = signals::signal([
+    ParallelJob::new("a", "Index", state=AgentState::AgentRunning, progress=0.2, detail="12 of 60 files"),
+    ParallelJob::new("b", "Embed", state=AgentState::AgentRunning, progress=0.5),
+    ParallelJob::new("c", "Sync"),
+    ParallelJob::new("d", "Report"),
+  ])
+  let preset = test_support_preset()
+  let t = test_support_tester(preset, fn(p) { let _ = ParallelGrid(p, jobs=fn() { jobs.get() }) })
+  for name in ["Index", "Embed", "Sync", "Report"] {
+    let _ = t.get(view::Role::Group, label=name)
+  }
+  // (as many in a row as the room takes: four cards across a laptop's window)
+  let a = t.get(view::Role::Group, label="Index").rect
+  let d = t.get(view::Role::Group, label="Report").rect
+  assert_true(test_support_near(a.1, d.1))
+  assert_true(test_support_near(a.2, desktop_tokens::parallel_cell_w))
+  let set = fn(id : String, state : AgentState, progress : Double) {
+    let out : Array[ParallelJob] = []
+    for j in jobs.get() {
+      out.push(if j.id == id { ParallelJob::{ ..j, state, progress } } else { j })
+    }
+    jobs.set(out)
+  }
+  test_support_composited(t, fn() { set("a", AgentState::AgentRunning, 0.6) }, label="progress")
+  // (one more done: the head's count is set again, laid out on the frame it changes alone, then the tag turns and the
+  // bar fills on the compositor)
+  let laid = test_support_laid(t, fn() { set("b", AgentState::AgentDone, 1.0) })
+  assert_true(laid.length() > 1)
+  for i, n in laid {
+    assert_true(i == 0 || n == 0)
+  }
+  assert_eq(test_support_idle(t), 0)
+  test_support_composited(t, fn() { set("c", AgentState::AgentFailed, 0.0) }, label="failed")
+  assert_eq(t.get(view::Role::ProgressBar, label="Parallel jobs overall").value != "", true)
+  desktop_audit::assert_desktop_native(t, label="grid")
+  desktop_audit::assert_aligned(t, label="grid")
+  // (switched to Lyra and dark: nothing laid out)
+  test_support_composited(t, fn() { preset.set(preset.get().with_dark(true)) }, label="dark")
+}

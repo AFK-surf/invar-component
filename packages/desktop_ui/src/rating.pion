@@ -1,0 +1,190 @@
+///| The desktop's rating (`Rating`): a row of stars, each whole or half filled as its value says (`0 … count`, in
+///| halves where `half`), one target to the pointer and the keys alike.
+///|
+///| The pointer over it shows what a press would choose (the stars up to the one under it filled, the half it is over
+///| where halves are taken), let go of as it leaves; a press chooses it. With the keys on it, `→` and `↑` go a step on
+///| (a half, or a whole star), `←` and `↓` a step back (`→` and `←` along the reading order: back and on in a
+///| right-to-left subtree), `Home` to none and `End` to all of them. A screen reader hears one adjustable control,
+///| its value said as `"3.5 of 5"`, and steps it the same.
+///|
+///| A star is three glyphs laid over each other once (its outline, its filled shape, the filled shape cut to its first
+///| half): a value, a hover or a key moves only their opacity, so nothing is laid out (`laid == 0`) and the window rests
+///| after (`idle == 0`). Read only (`read_only`), it is a meter: no press, no focus, no hover. Disabled, it is drawn at
+///| `press_off_alpha` and takes no press and no focus. Its stars are drawn in `ink` (the ink unless said), their outlines
+///| in the tertiary ink.
+
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| `v` kept within `0 … count`, snapped down to a half (`half`) or a whole star.
+pub fn rating_snap(v : Double, count : Int, half~ : Bool) -> Double {
+  let most = count.to_double()
+  let v = if v < 0.0 { 0.0 } else if v > most { most } else { v }
+  if half { (v * 2.0).floor() / 2.0 } else { v.floor() }
+}
+
+///| How much of star `i` (from `0`) a value `v` fills: `0`, `0.5` or `1`.
+pub fn rating_fill(v : Double, i : Int) -> Double {
+  let k = v - i.to_double()
+  if k >= 1.0 { 1.0 } else if k >= 0.5 { 0.5 } else { 0.0 }
+}
+
+///| The value a point `x` in along a row of `count` stars `star` across, `gap` apart, stands for: the star under it (or
+///| the one before the gap it is in) whole, or its half where `half` and `x` is in its first half; `rtl` counting from
+///| the row's right. `0` before the row, `count` past it.
+pub fn rating_at(x : Double, count : Int, star~ : Double, gap~ : Double, half~ : Bool, rtl~ : Bool = false) -> Double {
+  let pitch = star + gap
+  let width = count.to_double() * pitch - gap
+  let x = if rtl { width - x } else { x }
+  if x < 0.0 {
+    return 0.0
+  }
+  let i = (x / pitch).floor().to_int()
+  if i >= count {
+    return count.to_double()
+  }
+  let within = x - i.to_double() * pitch
+  if half && within < star / 2.0 { i.to_double() + 0.5 } else { i.to_double() + 1.0 }
+}
+
+///| What a rating's value is said as: `"3.5 of 5"`.
+pub fn rating_said(v : Double, count : Int) -> String {
+  let whole = v.floor()
+  let words = if v - whole >= 0.5 { "\{whole.to_int()}.5" } else { whole.to_int().to_string() }
+  "\{words} of \{count}"
+}
+
+///| One star of a rating in `row`, `i` from the first, filled as `shown` (followed) says.
+fn rating_star(row : view::View, i : Int, size : Double, shown : () -> Double, ink : Ink) -> Unit {
+  let _ = row.box(fn(s : view::View) -> Unit {
+    let _ = s.fixed(size, size).points(view::Live::Is(false))
+    let _ = Glyph(s, name="star", size~, ink=Ink::Tertiary, optical=true)
+    // (the filled star over it, whole)
+    let _ = s.box(fn(full : view::View) -> Unit {
+      let _ = full
+      .over(view::Live::Is(true))
+      .alpha(view::Live::By(fn() { if rating_fill(shown(), i) >= 1.0 { 1.0 } else { 0.0 } }))
+      let _ = Glyph(full, name="star-filled", size~, ink~, optical=true)
+    })
+    // (its first half alone, along the reading order: the filled star cut at its middle)
+    let _ = s.box(fn(part : view::View) -> Unit {
+      let _ = part
+      .over(view::Live::Is(true))
+      .over_logical(view::Live::Is((Some(0.0), Some(size / 2.0), Some(0.0), Some(0.0))))
+      .clips(view::Live::Is(true))
+      .alpha(view::Live::By(fn() { if rating_fill(shown(), i) == 0.5 { 1.0 } else { 0.0 } }))
+      let _ = part.box(fn(g : view::View) -> Unit {
+        let _ = g.over(view::Live::Is(true)).over_logical(view::Live::Is((Some(0.0), None, Some(0.0), Some(0.0)))).width(view::Live::Is(Some(size)))
+        let _ = Glyph(g, name="star-filled", size~, ink~, optical=true)
+      })
+    })
+  })
+}
+
+///| A rating called `label` of `count` stars, `value` (followed) of them filled; chosen by a press or the keys in halves
+///| (`half`) or whole stars, `on_change` told the value chosen. `read_only`: shown only, a meter. `disabled`: faded,
+///| taking no press and no focus. `ink`: what its filled stars are drawn in.
+#render_thread
+pub fn Rating(
+  parent : view::View,
+  label~ : String,
+  value~ : () -> Double,
+  on_change~ : (Double) -> Unit = fn(_v) { () },
+  count~ : Int = desktop_tokens::rating_count,
+  half~ : Bool = false,
+  read_only~ : Bool = false,
+  disabled~ : () -> Bool = fn() { false },
+  ink~ : Ink = Ink::Primary,
+) -> view::View {
+  let n = if count < 1 { 1 } else { count }
+  let size = desktop_tokens::rating_star
+  let gap = desktop_tokens::rating_gap
+  let step = if half { 0.5 } else { 1.0 }
+  let able = fn() { !read_only && !disabled() }
+  let choose = fn(to : Double) {
+    if read_only || signals::untracked(disabled) {
+      return
+    }
+    let to = rating_snap(to, n, half~)
+    if to != rating_snap(signals::untracked(value), n, half~) {
+      desktop_tokens::haptic_select()
+      on_change(to)
+    }
+  }
+  parent.box(fn(row : view::View) -> Unit {
+    let rtl = fn() { signals::untracked(fn() { direction_of(row) == TextDirection::Rtl }) }
+    let at = fn(x : Double) -> Double { rating_at(x, n, star=size, gap~, half~, rtl=rtl()) }
+    if !read_only {
+      let _ = pressable(row, label=fn() { label }, on_press=fn() {
+        match row.pointer_here() {
+          Some((x, _)) => choose(at(x))
+          None => ()
+        }
+      }, feel=PressFeel::None, role=view::Role::Slider, disabled=fn() { !able() })
+    }
+    // (the half-steps the pointer is over, `0` where it is over none of it or it takes no press)
+    let pointed = if read_only {
+      fn() { 0 }
+    } else {
+      fn() { row.pointer_piece(fn(x : Double, _y : Double) -> Int { (at(x) * 2.0).to_int() }) }
+    }
+    let shown = row.memo(fn() {
+      let p = pointed()
+      if p > 0 && able() { p.to_double() / 2.0 } else { rating_snap(value(), n, half~) }
+    })
+    let _ = row
+    .row(view::Live::Is(true))
+    .gap(view::Live::Is(gap))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    // (as wide as its stars and no wider: a point along it is a point along them)
+    .width(view::Live::Is(Some(n.to_double() * (size + gap) - gap)))
+    .shrink(view::Live::Is(0.0))
+    .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+    .says(view::Live::By(fn() {
+      let v = rating_snap(value(), n, half~)
+      let off = disabled()
+      Some(
+        view::said(
+          if read_only { view::Role::Meter } else { view::Role::Slider },
+          label~,
+          value=rating_said(v, n),
+          range=(0.0, v, n.to_double()),
+          role_description="rating",
+          disabled=off,
+          actions=if read_only || off { [] } else { [view::Action::Increment, view::Action::Decrement] },
+        ),
+      )
+    }))
+    if !read_only {
+      let _ = row
+      .focusable(view::Live::By(able), keys=0)
+      .on_step(fn(d : Int) { choose(signals::untracked(value) + d.to_double() * step) })
+      .on_key(fn(k : view::Key) -> Bool {
+        if !signals::untracked(able) || k.mods != 0 || !signals::untracked(fn() { row.focused() }) {
+          return false
+        }
+        let now = rating_snap(signals::untracked(value), n, half~)
+        let along = direction_step(signals::untracked(fn() { direction_of(row) }), k.code)
+        if along != 0 {
+          choose(now + along.to_double() * step)
+        } else if k.code == ui::key_code_up {
+          choose(now + step)
+        } else if k.code == ui::key_code_down {
+          choose(now - step)
+        } else if k.code == ui::key_code_home {
+          choose(0.0)
+        } else if k.code == ui::key_code_end {
+          choose(n.to_double())
+        } else {
+          return false
+        }
+        true
+      })
+    }
+    for i = 0; i < n; i = i + 1 {
+      rating_star(row, i, size, shown, ink)
+    }
+  })
+}
