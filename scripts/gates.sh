@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# The one list of gates, run before every commit and by CI.
+# The one list of gates for invar-component, run before every commit and by CI.
 #
-# usage: bash scripts/gates.sh [--commits BASE]
+# usage: bash scripts/gates.sh [--commits BASE] [--native-only]
 #   --commits BASE  also look over the commits since BASE (scripts/check_hygiene.py --commits).
-#
-# This is the minimal set the desktop foundation lands with: format, check (native and wasm32), every test, glass in
-# one place, hygiene. The layer and architecture gates (check_layers / check_arch and their self-test) join this list
-# as they land; keep it the only list CI runs.
+#   --native-only   only what depends on the machine: the native checks and the tests. A second CI platform runs this,
+#                   the format, wasm32 and script gates being the same on every machine and run in full on the first.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+native_only=0
 hygiene=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --native-only) native_only=1; shift ;;
     --commits)
       [ "$#" -ge 2 ] || { echo "gates.sh: --commits needs a base" >&2; exit 2; }
       hygiene+=(--commits "$2"); shift 2 ;;
@@ -19,6 +19,10 @@ while [ "$#" -gt 0 ]; do
     *) echo "gates.sh: unknown argument $1" >&2; exit 2 ;;
   esac
 done
+if [ "$native_only" = 1 ] && [ "${#hygiene[@]}" -gt 0 ]; then
+  echo "gates.sh: --commits is a script gate, not run with --native-only" >&2
+  exit 2
+fi
 compiler="${PIONC:-pionc}"
 result="$(mktemp)"
 trap 'rm -f "$result"' EXIT
@@ -49,67 +53,75 @@ with open("pion.toml") as manifest:
     invar_revs = set(re.findall(r'AFK-surf/invar\.git",\s*rev\s*=\s*"([0-9a-f]{40})"', manifest.read()))
 if len(invar_revs) != 1:
     sys.exit(f"Expected one pinned AFK-surf/invar rev in pion.toml, found {sorted(invar_revs)}")
+invar_rev12 = next(iter(invar_revs))[:12]
+# The pinned Invar facades import their namesakes from pion-packages.
+facade_revisions = {"dmath": "1810d97be2f8", "utf16": "e8fb46d3bda3"}
+for warning in result.get("warnings", []):
+    if warning.get("code") != "W_DUPLICATE_PACKAGE":
+        continue
+    package = warning.get("package")
+    if package not in facade_revisions:
+        sys.exit(f"Unexpected duplicate package {package}")
+    expected = [
+        f"git https://github.com/AFK-surf/invar.git@{invar_rev12} (subdir packages/{package})",
+        f"git https://github.com/AFK-surf/pion-packages.git@{facade_revisions[package]} (subdir packages/{package})",
+    ]
+    if sorted(warning.get("sources", [])) != sorted(expected):
+        sys.exit(f"Unexpected duplicate sources for {package}")
 if sys.argv[1] == "test" and (result.get("failed") != 0 or result.get("deps_skipped") != 0 or result.get("passed") != result.get("total")):
     sys.exit("Workspace has failing or skipped tests")
 PY
 }
 
+if [ "$native_only" = 1 ]; then
+  gate check --json
+  gate check --json packages/desktop_shots
+  gate check --json packages/desktop_bench
+  if [ -d packages/desktop_films ]; then
+    gate check --json packages/desktop_films
+  fi
+  gate test --json
+  if [ -d packages/desktop_playground ]; then
+    gate check --json packages/desktop_playground
+    gate test --deps --json packages/desktop_playground
+  fi
+  exit 0
+fi
+
 gate fmt --check --json
 gate check --json
-for package in desktop_tokens desktop_icon_pack desktop_ui; do
+for package in desktop_tokens desktop_icon_pack desktop_ui desktop_audit; do
   gate check --target wasm32 --json "packages/$package"
 done
+if [ -d packages/desktop_pages ]; then
+  gate check --target wasm32 --json packages/desktop_pages
+fi
+# The picture and benchmark programs link the native renderer: type-checked here, run by hand.
+gate check --json packages/desktop_shots
+gate check --json packages/desktop_bench
+if [ -d packages/desktop_films ]; then
+  gate check --json packages/desktop_films
+  gate check --target wasm32 --json packages/desktop_films
+fi
+# Every manifest and lock (including tool packages outside the workspace) pins the root pion.toml's Invar rev.
+python3 scripts/check_invar_rev.py
 gate test --json
-# Run a grep gate: exit 0/1 are normal (matches / no matches); exit >=2 is a tool error and must fail the gate.
-no_match() {
-  local msg="$1"; shift
-  local out rc=0
-  out="$("$@")" || rc=$?
-  if [ "$rc" -ge 2 ]; then
-    echo "gate command error (exit=$rc): $msg" >&2
-    exit 1
-  fi
-  if [ -n "$out" ]; then
-    printf '%s\n' "$out" >&2
-    echo "$msg" >&2
-    exit 1
-  fi
-}
 
-no_match_except() {
-  local msg="$1" allow="$2"; shift 2
-  local raw filtered rc=0
-  raw="$("$@")" || rc=$?
-  if [ "$rc" -ge 2 ]; then
-    echo "gate command error (exit=$rc): $msg" >&2
-    exit 1
-  fi
-  if [ -n "$raw" ]; then
-    filtered="$(printf '%s\n' "$raw" | grep -v -E "$allow" || true)"
-    if [ -n "$filtered" ]; then
-      printf '%s\n' "$filtered" >&2
-      echo "$msg" >&2
-      exit 1
-    fi
-  fi
-}
-
-# Glass is drawn in one place, the liquid glass atom (`desktop_ui/src/a_liquid_glass.pion`), behind the material switch;
-# nothing imports Invar's `lg` or `glass` packages.
-no_match "lg or glass package imported by the library" \
-  grep -rn --include='*.pion' -E 'import "lg"|import "glass"' packages/
-no_match_except "glass drawn outside packages/desktop_ui/src/a_liquid_glass.pion" \
-  '^packages/desktop_ui/src/a_liquid_glass\.pion:' \
-  grep -rn --include='*.pion' -E 'Glass::|\.glass\(' packages/
-# Only atoms paint: no molecule or organism file of desktop_ui sets a ground, an ink, a radius, an edge or a shadow.
-no_match_except "painting outside the atoms (a_*.pion, text.pion, base.pion) of desktop_ui" \
-  '/(a_[a-z_]+|text|base)(_test)?\.pion$|/test_support_test\.pion$' \
-  grep -rln --include='*.pion' -E '(\.|::)(ground|ink|radius|edge|shadow|corners|tint|ring|focus_ring)\(' packages/desktop_ui/src/
-# The layer below never reaches up: tokens import no desktop_ui.
-no_match "a lower layer imports desktop_ui" \
-  grep -rn --include='*.pion' 'import "desktop_ui"' packages/desktop_tokens packages/desktop_icon_pack
-# Tokens hold values and never paint: no ground, ink, radius, edge, shadow, corners, tint or glass said on a node there
-# (whatever the receiver or a qualified call: `v.shadow(`, `view::View::shadow(`).
-no_match "painting in desktop_tokens: move it into an atom of desktop_ui" \
-  grep -rn --include='*.pion' -E '(\.|::)(ground|ink|radius|edge|shadow|corners|tint|glass|ring|focus_ring)\(' packages/desktop_tokens/src
+# Comment-stripped, JSX-aware static gates: public hygiene, strict layer direction & atom-only painting
+# (including zero painting/upward imports in desktop_tokens and desktop_icon_pack), and design-language architecture
+# (single glass atom, zero bare colors/radius/spacing/weight, motion, hover/cursor, optical alignment).
 python3 scripts/check_hygiene.py ${hygiene[@]+"${hygiene[@]}"}
+python3 scripts/check_layers.py
+python3 scripts/check_arch.py
+# Red/green counterexample selftest for layering, architecture, hygiene, Invar rev, and gates.sh CLI.
+python3 scripts/selftest_gates.py
+# Strict Playground gate when packages/desktop_playground is present.
+if [ -d packages/desktop_playground ]; then
+  if [ -f packages/desktop_playground/registry.py ]; then
+    echo "+ python3 packages/desktop_playground/registry.py"
+    python3 packages/desktop_playground/registry.py
+  fi
+  gate check --json packages/desktop_playground
+  gate check --target wasm32 --json packages/desktop_playground
+  gate test --deps --json packages/desktop_playground
+fi

@@ -1,0 +1,263 @@
+///| Budgets a desktop screen of ours keeps, read off the frames a test draws: how many nodes its tree holds, how many
+///| instances its last frame drew, and that what moves on its own after a change moves by the compositor alone at 240Hz
+///| (`4.167ms` frame period, `laid == 0` on motion frames).
+
+import "desktop_tokens"
+import "halt"
+import "ui"
+import "view"
+
+///| How many nodes the window's tree holds now (`0` without one).
+pub fn tree_nodes() -> Int {
+  match ui::view_tree() {
+    Some(tree) => tree.alive()
+    None => 0
+  }
+}
+
+///| What is wrong with the screen's node count against `most`, said; `None` within it.
+pub fn node_budget_fault(most : Int) -> Option[String] {
+  let n = tree_nodes()
+  if n > most { Some("\{n} nodes in the tree, at most \{most}") } else { None }
+}
+
+///| The screen's tree holds at most `most` nodes.
+pub fn assert_node_budget(t : ui::Tester, most~ : Int, label~ : String = "") -> Unit {
+  ignore(t)
+  match node_budget_fault(most) {
+    Some(f) => halt::saying("node budget \{label}: \{f}", loc="desktop_audit/perf.pion")
+    None => ()
+  }
+}
+
+///| How many instances the frame drawn last handed the GPU.
+pub fn insts_drawn(t : ui::Tester) -> Int {
+  t.scene().ninst
+}
+
+///| What is wrong with the last frame's instance count against `most`, said; `None` within it.
+pub fn inst_budget_fault(t : ui::Tester, most : Int) -> Option[String] {
+  let n = insts_drawn(t)
+  if n > most { Some("\{n} instances drawn, at most \{most}") } else { None }
+}
+
+///| The frame drawn last handed the GPU at most `most` instances.
+pub fn assert_inst_budget(t : ui::Tester, most~ : Int, label~ : String = "") -> Unit {
+  match inst_budget_fault(t, most) {
+    Some(f) => halt::saying("instance budget \{label}: \{f}", loc="desktop_audit/perf.pion")
+    None => ()
+  }
+}
+
+///| How many nodes the window's tree has made and let go so far (`0` without one).
+fn perf_structure() -> Int {
+  match ui::view_tree() {
+    Some(tree) => tree.work_count(view::TreeCount::Made) + tree.work_count(view::TreeCount::LetGo)
+    None => 0
+  }
+}
+
+///| The frames `during` sets going, as a host that draws only the frames asked for draws them over `frames` display
+///| frames: for each drawn, how many nodes it laid out anew.
+pub fn motion_laid(t : ui::Tester, during : () -> Unit, frames~ : Int = 60, changed? : Array[Bool]) -> Array[Int] {
+  during()
+  let laid : Array[Int] = []
+  for _i = 0; _i < frames; _i = _i + 1 {
+    let was = perf_structure()
+    if t.frame_as_host() {
+      let p = t.frame_perf()
+      laid.push(if p.tree_laid > p.laid { p.tree_laid } else { p.laid })
+      match changed {
+        Some(c) => c.push(perf_structure() != was)
+        None => ()
+      }
+    }
+  }
+  laid
+}
+
+///| What is wrong with the motion `laid` says (`motion_laid`'s), the first `exempt` frames left out, said; `None`
+///| where at least `min_samples` non-exempt frames were drawn and none laid anything out.
+pub fn motion_fault(
+  laid : Array[Int],
+  exempt~ : Int = 1,
+  changed? : Array[Bool],
+  opens~ : Int = 2,
+  min_samples~ : Int = 1,
+) -> Option[String] {
+  let non_exempt = laid.length() - exempt
+  if non_exempt < min_samples {
+    let seen = if non_exempt < 0 { 0 } else { non_exempt }
+    return Some("only \{laid.length()} frame(s) drawn (\{seen} non-exempt), need at least \{min_samples} non-exempt motion frame(s) after exempt=\{exempt}")
+  }
+  let bad : Array[String] = []
+  let mut opened = 0
+  for i = exempt; i < laid.length(); i = i + 1 {
+    if laid[i] > 0 {
+      let made = match changed {
+        Some(c) => i < c.length() && c[i]
+        None => false
+      }
+      if made && opened < opens {
+        opened = opened + 1
+      } else {
+        bad.push(if made { "frame \{i} laid out \{laid[i]} as it made or let go of nodes, past \{opens} such" } else { "frame \{i} laid out \{laid[i]}" })
+      }
+    }
+  }
+  if bad.length() == 0 {
+    None
+  } else {
+    let shown : Array[String] = []
+    for i, s in bad {
+      if i < 5 {
+        shown.push(s)
+      }
+    }
+    Some("\{bad.length()} of \{laid.length() - exempt} motion frame(s) laid nodes out again (\{shown.join(", ")})")
+  }
+}
+
+///| What `during` sets going moves by the compositor alone: over `frames` display frames as a host draws them, every
+///| frame after the change's own first `exempt` lays out nothing (`laid == 0`), except up to `opens` structural frames,
+///| and at least `min_samples` non-exempt frames are observed.
+pub fn assert_motion_composited(
+  t : ui::Tester,
+  during~ : () -> Unit,
+  frames~ : Int = 60,
+  exempt~ : Int = 1,
+  opens~ : Int = 2,
+  min_samples~ : Int = 1,
+  label~ : String = "",
+) -> Array[Int] {
+  let changed : Array[Bool] = []
+  let laid = motion_laid(t, during, frames~, changed~)
+  match motion_fault(laid, exempt~, changed~, opens~, min_samples~) {
+    Some(f) => halt::saying("motion not composited \{label}: \{f}", loc="desktop_audit/perf.pion")
+    None => ()
+  }
+  laid
+}
+
+///| 240Hz frame-budget gate (`4.167ms` per display frame): walks `frames` display frames (default 120 = 500ms at 240Hz)
+///| after `during()`, asserting at least `min_samples` non-exempt frames were drawn and `laid == 0` on every composited
+///| motion frame (after `exempt` initial state frame and up to `opens` structural frames), plus optional `max_nodes` and
+///| `max_insts` caps. Returns the per-frame `laid` counts.
+pub fn assert_240hz_budget(
+  t : ui::Tester,
+  during~ : () -> Unit,
+  frames~ : Int = 120,
+  exempt~ : Int = 1,
+  opens~ : Int = 2,
+  min_samples~ : Int = 1,
+  max_nodes? : Int,
+  max_insts? : Int,
+  label~ : String = "",
+) -> Array[Int] {
+  t.set_frame_period(desktop_tokens::frame_budget_ms)
+  let changed : Array[Bool] = []
+  let laid : Array[Int] = []
+  let mut insts_peak = 0
+  during()
+  for _i = 0; _i < frames; _i = _i + 1 {
+    let was = perf_structure()
+    if t.frame_as_host() {
+      let p = t.frame_perf()
+      laid.push(if p.tree_laid > p.laid { p.tree_laid } else { p.laid })
+      changed.push(perf_structure() != was)
+      let ninst = t.scene().ninst
+      if ninst > insts_peak {
+        insts_peak = ninst
+      }
+    }
+  }
+  match motion_fault(laid, exempt~, changed~, opens~, min_samples~) {
+    Some(f) => halt::saying("240hz budget \{label}: \{f}", loc="desktop_audit/perf.pion")
+    None => ()
+  }
+  match max_nodes {
+    Some(most) =>
+    match node_budget_fault(most) {
+      Some(f) => halt::saying("240hz budget \{label}: \{f}", loc="desktop_audit/perf.pion")
+      None => ()
+    }
+    None => ()
+  }
+  match max_insts {
+    Some(most) =>
+    if insts_peak > most {
+      halt::saying("240hz budget \{label}: peak \{insts_peak} instances drawn, at most \{most}", loc="desktop_audit/perf.pion")
+    }
+    None => ()
+  }
+  laid
+}
+
+///| How much of the window each display frame `during` sets going redraws (`FrameStats.dirty_share`), oldest first.
+pub fn motion_dirty(t : ui::Tester, during : () -> Unit, frames~ : Int = 60) -> Array[Double] {
+  let shares : Array[Double] = []
+  let seen : Array[Double] = []
+  let id = ui::on_frame_stats(fn(s : ui::FrameStats) { seen.push(s.dirty_share) })
+  during()
+  for _i = 0; _i < frames; _i = _i + 1 {
+    let n = seen.length()
+    if t.frame_as_host() && seen.length() > n {
+      shares.push(seen[seen.length() - 1])
+    }
+  }
+  ui::remove_frame_stats(id)
+  shares
+}
+
+///| How opaque `d` is seen: its own alpha times every group opacity over it.
+pub fn seen_alpha(d : view::Drawn) -> Double {
+  let a = [d.alpha]
+  match ui::view_tree() {
+    Some(tree) => tree.group_alpha_bound_each(fn(at, g) { if at == d.id || tree.holds(at, d.id) { a[0] = a[0] * g } })
+    None => ()
+  }
+  a[0]
+}
+
+///| `motion_laid` with where `at` says something is drawn on each frame the host draws.
+pub fn motion_track(t : ui::Tester, during : () -> Unit, at : (ui::Tester) -> Double, frames~ : Int = 60, changed? : Array[Bool]) -> (Array[Double], Array[Int]) {
+  during()
+  let seen : Array[Double] = []
+  let laid : Array[Int] = []
+  for _i = 0; _i < frames; _i = _i + 1 {
+    let was = perf_structure()
+    if t.frame_as_host() {
+      let p = t.frame_perf()
+      laid.push(if p.tree_laid > p.laid { p.tree_laid } else { p.laid })
+      match changed {
+        Some(c) => c.push(perf_structure() != was)
+        None => ()
+      }
+      seen.push(at(t))
+    }
+  }
+  (seen, laid)
+}
+
+///| What is wrong with a way `seen` (`motion_track`'s) going from `from` to `to`, said.
+pub fn way_fault(seen : Array[Double], from~ : Double, to~ : Double, most~ : Double) -> Option[String] {
+  if seen.length() == 0 {
+    return Some("no frame drawn")
+  }
+  let down = to < from
+  let mut last = from
+  for i, a in seen {
+    let step = (a - last).abs()
+    if step > most {
+      return Some("frame \{i} went \{step} (\{last} to \{a}), more than \{most}")
+    }
+    if (if down { a > last + 0.01 } else { a < last - 0.01 }) {
+      return Some("frame \{i} went back (\{last} to \{a})")
+    }
+    last = a
+  }
+  if (last - to).abs() > 0.05 {
+    return Some("ends at \{last}, not \{to}")
+  }
+  None
+}

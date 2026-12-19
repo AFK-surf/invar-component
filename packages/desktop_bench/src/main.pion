@@ -1,0 +1,127 @@
+///| Desktop 240Hz (`4.167ms`) performance benchmark runner, emitting `desktop_bench/1` JSON.
+///|
+///|   DESKTOP_BENCH_OUT=<file>      output JSON path (default `desktop_bench.json`)
+///|   DESKTOP_BENCH_ONLY=<a,b,...>  run only scenarios matching any comma-separated part
+///|   DESKTOP_BENCH_DARK=1          dark theme
+///|   DESKTOP_BENCH_RUNS=<n>        runs per scenario (default 5)
+///|   DESKTOP_BENCH_HZ=<n>          display refresh rate in Hz (default 240 -> 4.167ms budget)
+///|   DESKTOP_BENCH_CLOCK=wall      wall clock instead of render-thread CPU clock
+///|   DESKTOP_BENCH_TEXT=fake       Tester fake text metrics instead of native CoreText
+///|   DESKTOP_BENCH_GPU=0           disable offscreen Metal GPU timing
+///|   DESKTOP_BENCH_LIST=1          list scenario names and exit
+///|   DESKTOP_BENCH_EXACT=1         exact name matching for DESKTOP_BENCH_ONLY
+///|   DESKTOP_BENCH_AHEAD=0         disable off-thread glyph pre-rasterization
+///|   DESKTOP_BENCH_FRAMES=all      include every run's compact frame rows and events
+///|   DESKTOP_BENCH_WORDS=1         log semantic nodes on scenario open
+
+import "film"
+import "host"
+import "ui"
+
+fn main_wanted(only : String, name : String, exact~ : Bool = false) -> Bool {
+  if only == "" {
+    return true
+  }
+  for part in only.split(",") {
+    let p = part.to_string().trim(" ").to_string()
+    if p != "" && (if exact { name == p } else { name.contains(p) }) {
+      return true
+    }
+  }
+  false
+}
+
+fn main_count(s : String, or : Int) -> Int {
+  let mut n = 0
+  for i = 0; i < s.length(); i = i + 1 {
+    let c = s.code_unit_at(i)
+    if c < 48 || c > 57 {
+      return or
+    }
+    n = n * 10 + (c - 48)
+  }
+  if s.length() == 0 || n <= 0 { or } else { n }
+}
+
+pub fn main(world : World) -> Int {
+  host::install()
+  let wall = ui::env("DESKTOP_BENCH_CLOCK") == "wall"
+  let cpu = host::native_host().thread_cpu_ms
+  if !wall {
+    let probe = cpu()
+    if probe < 0.0 {
+      film::say("bench: native thread_cpu clock unsupported on this host (returned \{probe}); pass DESKTOP_BENCH_CLOCK=wall")
+      return 2
+    }
+  }
+  ui::set_work_clock(Some(if wall { fn() { film::now_ms() } } else { fn() { cpu() } }))
+  bench_config.hz = main_count(ui::env("DESKTOP_BENCH_HZ"), bench_default_hz)
+  bench_config.dark = ui::env("DESKTOP_BENCH_DARK") == "1"
+  bench_config.native_text = ui::env("DESKTOP_BENCH_TEXT") != "fake"
+  bench_config.ahead = ui::env("DESKTOP_BENCH_AHEAD") != "0"
+  bench_config.all_frames = ui::env("DESKTOP_BENCH_FRAMES") == "all"
+  bench_config.words = ui::env("DESKTOP_BENCH_WORDS") == "1"
+  bench_config.gpu = ui::env("DESKTOP_BENCH_GPU") != "0" && bench_gpu_init()
+  let out = if ui::env("DESKTOP_BENCH_OUT") != "" { ui::env("DESKTOP_BENCH_OUT") } else { "desktop_bench.json" }
+  let only = ui::env("DESKTOP_BENCH_ONLY")
+  let runs_n = main_count(ui::env("DESKTOP_BENCH_RUNS"), 5)
+  let all = scenarios()
+  if ui::env("DESKTOP_BENCH_LIST") == "1" {
+    for s in all {
+      if !(s.0.length() > 9 && s.0.slice(0, 9).to_string() == "selftest_") {
+        film::say(s.0)
+      }
+    }
+    return 0
+  }
+  let selected : Array[(String, () -> Bench)] = []
+  for s in all {
+    if s.0.length() > 9 && s.0.slice(0, 9).to_string() == "selftest_" && (only == "" || !main_wanted(only, s.0, exact=true)) {
+      continue
+    }
+    if !main_wanted(only, s.0, exact=ui::env("DESKTOP_BENCH_EXACT") == "1") {
+      continue
+    }
+    selected.push(s)
+  }
+  if selected.length() == 0 {
+    film::say("bench: DESKTOP_BENCH_ONLY=\"\{only}\" matched 0 scenario(s)")
+    return 2
+  }
+  let warm = scenario_warmup()
+  warm.close()
+  let ahead_seen = bench_config.ahead_seen
+  let parts : Array[String] = []
+  let mut failed = 0
+  let started = film::now_ms()
+  for s in selected {
+    let at = film::now_ms()
+    let runs : Array[Bench] = []
+    for _i = 0; _i < runs_n; _i = _i + 1 {
+      let b = (s.1)()
+      b.close()
+      for c in b.checks {
+        if !c.ok {
+          failed = failed + 1
+        }
+      }
+      runs.push(b)
+    }
+    parts.push(bench_json(runs))
+    film::say("bench: \{s.0} (\{((film::now_ms() - at) / 100.0).round() / 10.0}s)")
+  }
+  let json = "{\"schema\":\"desktop_bench/1\",\"display_hz\":\{bench_config.hz},\"budget_ms\":\{json_num(bench_frame_period())},\"w\":\{json_num(bench_w)},\"h_default\":\{json_num(bench_h)},\"gpu_target\":{\"w\":\{json_num(bench_w)},\"h\":\{json_num(bench_h)}},\"scale\":\{json_num(bench_scale)},\"system\":\"desktop\",\"dark\":\{bench_config.dark},\"gpu\":\{bench_config.gpu},\"runs\":\{runs_n},\"clock\":\{json_str(if wall { "wall" } else { "thread_cpu" })},\"text\":\{json_str(if bench_config.native_text { "native" } else { "fake" })},\"glyphs_ahead\":\{ahead_seen},\"glyphs_ahead_asked\":\{bench_config.ahead},\"all_frames\":\{bench_config.all_frames},\"frame_cols\":\{json_frame_cols},\"scenarios\":[\n  \{json_list(parts, sep="\n  ")}\n]}\n"
+  match fs_write(world, out, json) {
+    Ok(_) => ()
+    Err(e) => {
+      film::say("bench: could not write \{out}: \{e}")
+      return 1
+    }
+  }
+  if failed > 0 {
+    film::say("bench: \{failed} check(s) failed; result is invalid")
+    return 3
+  }
+  film::say("bench: \{parts.length()} scenario(s) in \{((film::now_ms() - started) / 100.0).round() / 10.0}s, written to \{out}")
+  0
+}

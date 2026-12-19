@@ -1,0 +1,647 @@
+///| Desktop 240Hz (`4.167ms` frame budget) offscreen CPU + Metal GPU benchmark harness.
+///|
+///| Measures each scenario in a `ui::Tester` backed by the machine's native text & glyph atlas (CoreText on macOS),
+///| render-thread CPU clock (`ui::set_work_clock`), on-demand host frame pacing (`Tester::frame_as_host` at 240Hz by
+///| default), per-frame `ui::on_frame_stats`, and offscreen Metal GPU draw timing (`mb_render_draw_timed`).
+
+import "desktop_tokens"
+import "film"
+import "host"
+import "hostapi"
+import "signals"
+import "ui"
+import "view"
+
+extern "C" fn bench_c_draw_timed(inst : Ptr, count : Int, r : Double, g : Double, b : Double, out : Ptr) -> Unit = "mb_render_draw_timed"
+
+///| The desktop window measured: `1280 × 800pt` at `2×` Retina (2560 × 1600px).
+pub let bench_w : Double = 1280.0
+
+///|
+pub let bench_h : Double = 800.0
+
+///|
+pub let bench_scale : Double = 2.0
+
+///| The default display refresh rate: 240 Hz (`4.167ms` per frame).
+pub let bench_default_hz : Int = 240
+
+///| How long a screen is watched at rest after its last interaction (`idle_2s == 0`).
+pub let bench_idle_ms : Double = 2000.0
+
+///| The run's settings, configured once by `main`.
+pub struct BenchConfig {
+  mut hz : Int
+  mut dark : Bool
+  mut gpu : Bool
+  mut native_text : Bool
+  mut ahead : Bool
+  mut ahead_seen : Bool
+  mut all_frames : Bool
+  mut words : Bool
+}
+
+///|
+pub let bench_config : BenchConfig = BenchConfig::{
+  hz: bench_default_hz,
+  dark: false,
+  gpu: false,
+  native_text: true,
+  ahead: true,
+  ahead_seen: false,
+  all_frames: false,
+  words: false,
+}
+
+///| The active display frame period (ms) for this run (`1000 / bench_config.hz`, default `4.167ms`).
+pub fn bench_frame_period() -> Double {
+  let hz = if bench_config.hz > 0 { bench_config.hz } else { bench_default_hz }
+  1000.0 / hz.to_double()
+}
+
+///| Native text shaping & glyph upload counters.
+struct BenchTextCalls {
+  mut shapes : Int
+  mut glyphs : Int
+  mut glyph_puts : Int
+}
+
+///|
+let bench_text_calls : BenchTextCalls = BenchTextCalls::{ shapes: 0, glyphs: 0, glyph_puts: 0 }
+
+///| One frame drawn, as `ui::on_frame_stats` reported it.
+pub struct BenchFrame {
+  phase : String
+  at : Double
+  nodes : Int
+  alive : Int
+  made : Int
+  tree_laid : Int
+  measured : Int
+  laid : Int
+  placed : Int
+  same : Int
+  insts : Int
+  looks : Bool
+  painted : Bool
+  passes : Int
+  build_ms : Double
+  layout_ms : Double
+  paint_ms : Double
+  tree_ms : Double
+  present_ms : Double
+  total_ms : Double
+  dirty_share : Double
+  mut gpu_ms : Double
+}
+
+///| A pointer or keyboard event handed to the Tester: `kind` 0 down, 1 move, 2 up, 9 text char.
+pub struct BenchEvent {
+  phase : String
+  at : Double
+  kind : Int
+  x : Double
+  y : Double
+}
+
+///| Cache counters at one moment.
+pub struct BenchCounts {
+  shape_rasterized : Int
+  shape_lru_hits : Int
+  shape_atlas_puts : Int
+  shape_gpu_emits : Int
+  halos_blurred : Int
+  halos_put : Int
+  text_shapes : Int
+  text_glyphs : Int
+  text_glyph_puts : Int
+  meter_shape_runs : Int
+  meter_glyph_hits : Int
+  meter_glyph_raster : Int
+  meter_glyph_uploads : Int
+}
+
+///| One phase of a scenario.
+pub struct BenchPhase {
+  name : String
+  ms : Double
+  frames : Array[BenchFrame]
+  counts : BenchCounts
+}
+
+///| A scenario being measured.
+pub struct Bench {
+  name : String
+  group : String
+  t : ui::Tester
+  phases : Array[BenchPhase]
+  mut hook : Int
+  mut idle_frames : Int
+  mut idle_why : String
+  mut atlas_pages : Int
+  mut atlas_pages_colour : Int
+  h : Double
+  mut ahead_able : Bool
+  events : Array[BenchEvent]
+  checks : Array[BenchCheck]
+}
+
+///| A correctness check recorded during a scenario; any failure causes exit code 3.
+pub struct BenchCheck {
+  phase : String
+  what : String
+  ok : Bool
+  said : String
+}
+
+///| Active recorder state for the running scenario.
+struct BenchRecorder {
+  frames : Array[BenchFrame]
+  mut phase : String
+  mut phase_at : Double
+  mut tester : Option[ui::Tester]
+  mut made_was : Int
+  mut measured_was : Int
+}
+
+///|
+let bench_rec : BenchRecorder = BenchRecorder::{
+  frames: [],
+  phase: "static",
+  phase_at: 0.0,
+  tester: None,
+  made_was: 0,
+  measured_was: 0,
+}
+
+fn bench_tree_count(c : view::TreeCount) -> Int {
+  match ui::view_tree() {
+    Some(tr) => tr.work_count(c)
+    None => 0
+  }
+}
+
+fn bench_meter(c : view::WorkCount) -> Int {
+  match ui::view_tree() {
+    Some(tr) => tr.meter().count(c)
+    None => 0
+  }
+}
+
+fn bench_frame_told(s : ui::FrameStats) -> Unit {
+  let p = s.perf
+  let alive = match ui::view_tree() {
+    Some(tr) => tr.alive()
+    None => 0
+  }
+  let made = bench_tree_count(view::TreeCount::Made)
+  let measured = bench_tree_count(view::TreeCount::Measured)
+  bench_rec.frames.push(BenchFrame::{
+    phase: bench_rec.phase,
+    at: s.frame_at_ms - bench_rec.phase_at,
+    nodes: p.nodes,
+    alive,
+    made: made - bench_rec.made_was,
+    tree_laid: p.tree_laid,
+    measured: measured - bench_rec.measured_was,
+    laid: p.laid,
+    placed: p.placed,
+    same: p.same,
+    insts: p.insts,
+    looks: p.looks,
+    painted: p.painted,
+    passes: p.passes,
+    build_ms: p.build_ms,
+    layout_ms: p.layout_ms,
+    paint_ms: p.paint_ms,
+    tree_ms: p.tree_ms,
+    present_ms: s.present_ms,
+    total_ms: s.total_ms,
+    dirty_share: s.dirty_share,
+    gpu_ms: match bench_rec.tester {
+      Some(t) => bench_gpu_time(t)
+      None => -1.0
+    },
+  })
+  bench_rec.made_was = made
+  bench_rec.measured_was = measured
+}
+
+fn bench_counts_zero() -> BenchCounts {
+  BenchCounts::{
+    shape_rasterized: 0,
+    shape_lru_hits: 0,
+    shape_atlas_puts: 0,
+    shape_gpu_emits: 0,
+    halos_blurred: 0,
+    halos_put: 0,
+    text_shapes: bench_text_calls.shapes,
+    text_glyphs: bench_text_calls.glyphs,
+    text_glyph_puts: bench_text_calls.glyph_puts,
+    meter_shape_runs: 0,
+    meter_glyph_hits: 0,
+    meter_glyph_raster: 0,
+    meter_glyph_uploads: 0,
+  }
+}
+
+fn bench_counts_now(t : ui::Tester) -> BenchCounts {
+  let (r, l, p, e) = t.shape_stats()
+  let (hb, hp) = t.halos_made()
+  BenchCounts::{
+    shape_rasterized: r,
+    shape_lru_hits: l,
+    shape_atlas_puts: p,
+    shape_gpu_emits: e,
+    halos_blurred: hb,
+    halos_put: hp,
+    text_shapes: bench_text_calls.shapes,
+    text_glyphs: bench_text_calls.glyphs,
+    text_glyph_puts: bench_text_calls.glyph_puts,
+    meter_shape_runs: bench_meter(view::WorkCount::ShapeRuns),
+    meter_glyph_hits: bench_meter(view::WorkCount::GlyphReadyHit),
+    meter_glyph_raster: bench_meter(view::WorkCount::GlyphSyncRaster),
+    meter_glyph_uploads: bench_meter(view::WorkCount::GlyphUploads),
+  }
+}
+
+fn bench_counts_since(a : BenchCounts, b : BenchCounts) -> BenchCounts {
+  BenchCounts::{
+    shape_rasterized: b.shape_rasterized - a.shape_rasterized,
+    shape_lru_hits: b.shape_lru_hits - a.shape_lru_hits,
+    shape_atlas_puts: b.shape_atlas_puts - a.shape_atlas_puts,
+    shape_gpu_emits: b.shape_gpu_emits - a.shape_gpu_emits,
+    halos_blurred: b.halos_blurred - a.halos_blurred,
+    halos_put: b.halos_put - a.halos_put,
+    text_shapes: b.text_shapes - a.text_shapes,
+    text_glyphs: b.text_glyphs - a.text_glyphs,
+    text_glyph_puts: b.text_glyph_puts - a.text_glyph_puts,
+    meter_shape_runs: b.meter_shape_runs - a.meter_shape_runs,
+    meter_glyph_hits: b.meter_glyph_hits - a.meter_glyph_hits,
+    meter_glyph_raster: b.meter_glyph_raster - a.meter_glyph_raster,
+    meter_glyph_uploads: b.meter_glyph_uploads - a.meter_glyph_uploads,
+  }
+}
+
+fn bench_native_text() -> Unit {
+  if !bench_config.native_text {
+    return
+  }
+  let cur = hostapi::host()
+  let native = host::native_host()
+  cur.font_metrics = native.font_metrics
+  cur.font_metrics_base = native.font_metrics_base
+  cur.font_cap_height = native.font_cap_height
+  cur.words_spaced = Some(fn() -> Int { native.words_spaced() })
+  cur.rows_on_pixels = native.rows_on_pixels
+  cur.lines_on_pixels = native.lines_on_pixels
+  let shape = native.shape
+  cur.shape = fn(s : String, size : Double, weight : Int, flags : Int, out : FixedArray[Double]) -> Int {
+    bench_text_calls.shapes = bench_text_calls.shapes + 1
+    shape(s, size, weight, flags, out)
+  }
+  cur.text_key = native.text_key
+  let glyph = native.glyph
+  cur.glyph = fn(id : Int, out : FixedArray[Double]) -> Unit {
+    bench_text_calls.glyphs = bench_text_calls.glyphs + 1
+    glyph(id, out)
+  }
+  let glyph_put = native.glyph_put
+  cur.glyph_put = fn(a : Int, b : Int, c : Int) -> Unit {
+    bench_text_calls.glyph_puts = bench_text_calls.glyph_puts + 1
+    glyph_put(a, b, c)
+  }
+  cur.glyph_picture = native.glyph_picture
+  cur.atlas_put_cover = native.atlas_put_cover
+  cur.atlas_size = native.atlas_size
+  cur.atlas_generation = native.atlas_generation
+  cur.glyphs_ahead = native.glyphs_ahead
+  if bench_config.ahead {
+    cur.glyphs_ahead_able = native.glyphs_ahead_able
+  }
+  let ext = hostapi::host_ext()
+  let native_ext = host::native_host_ext()
+  ext.atlas_pages_most = native_ext.atlas_pages_most
+  ext.atlas_pages_now = native_ext.atlas_pages_now
+  ext.atlas_pages = native_ext.atlas_pages
+  ext.atlas_initial_size = native_ext.atlas_initial_size
+  cur.face_add = native.face_add
+  cur.face_add_bytes = native.face_add_bytes
+  cur.face_clear = native.face_clear
+  cur.face_add_family = native.face_add_family
+  cur.face_set_ligatures = native.face_set_ligatures
+  cur.set_host_autospace = native.set_host_autospace
+  cur.word_at = native.word_at
+  hostapi::set_host(cur)
+  match ui::view_tree() {
+    Some(tr) => tr.meter().set_on(true)
+    None => ()
+  }
+}
+
+///| Initialize the offscreen Metal renderer for per-frame GPU timing; returns whether GPU timing is available.
+pub fn bench_gpu_init() -> Bool {
+  if !film::is_supported() {
+    return false
+  }
+  let prev = hostapi::host()
+  hostapi::set_host(host::native_host())
+  let ok = film::init_offscreen(bench_w, bench_h, bench_scale)
+  hostapi::set_host(prev)
+  ok
+}
+
+let bench_gpu_out : Array[Double] = [0.0, 0.0]
+
+fn bench_gpu_time(t : ui::Tester) -> Double {
+  if !bench_config.gpu {
+    return -1.0
+  }
+  let (inst, n) = film::prepare_metal_instances(t.scene())
+  if n <= 0 {
+    return -1.0
+  }
+  bench_c_draw_timed(array_data_ptr(inst), n, 0.96, 0.96, 0.97, array_data_ptr(bench_gpu_out))
+  bench_gpu_out[1]
+}
+
+///| `body` wrapped in a desktop window root with theme and canvas ground.
+pub fn bench_window(body : (view::View) -> Unit) -> (view::View) -> Unit {
+  let dark = bench_config.dark
+  fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      desktop_tokens::provide_theme(p, fn() { dark })
+      let _ = p.fill().ground(view::Live::By(fn() { desktop_tokens::theme(p).canvas }))
+      body(p)
+    })
+  }
+}
+
+///| Open scenario `name` of `group` on `tree`, recording the initial `static` phase until settled.
+pub fn Bench::open(name : String, group : String, tree : (view::View) -> Unit, h~ : Double = bench_h) -> Bench {
+  bench_rec.frames.clear()
+  bench_rec.phase = "static"
+  bench_rec.phase_at = 0.0
+  bench_rec.tester = None
+  bench_rec.made_was = 0
+  bench_rec.measured_was = 0
+  let hook = ui::on_frame_stats(bench_frame_told)
+  let before = bench_counts_zero()
+  let t = ui::Tester::tree(
+    tree,
+    w=bench_w,
+    h=h,
+    scale=bench_scale,
+    platform=0,
+    dark=bench_config.dark,
+    corners_held=false,
+    presses_held=false,
+    words_over_held=false,
+    unseen_press_held=false,
+    untracked_read_held=false,
+    unnamed_press_held=false,
+    effect_in_view_held=false,
+    words_beside_held=false,
+    fanout_limit=0,
+    begun=bench_native_text,
+  )
+  match ui::view_tree() {
+    Some(tr) => tr.meter().set_on(true)
+    None => ()
+  }
+  bench_config.ahead_seen = hostapi::glyphs_ahead_able()
+  t.check_looks(false)
+  t.corners_look(false)
+  t.set_frame_period(bench_frame_period())
+  bench_rec.tester = Some(t)
+  if bench_rec.frames.length() > 0 && bench_rec.frames[0].gpu_ms < 0.0 {
+    bench_rec.frames[0].gpu_ms = bench_gpu_time(t)
+  }
+  let b = Bench::{
+    name,
+    group,
+    t,
+    phases: [],
+    hook,
+    idle_frames: 0,
+    idle_why: "",
+    atlas_pages: 0,
+    atlas_pages_colour: 0,
+    h,
+    ahead_able: false,
+    events: [],
+    checks: [],
+  }
+  b.ahead_able = hostapi::glyphs_ahead_able()
+  b.settle(600.0)
+  b.phases.push(BenchPhase::{
+    name: "static",
+    ms: t.time(),
+    frames: bench_rec.frames.copy(),
+    counts: bench_counts_since(before, bench_counts_now(t)),
+  })
+  bench_rec.phase = "between"
+  if bench_config.words {
+    b.say_words()
+  }
+  b
+}
+
+///| Run `act` as phase `name`.
+pub fn Bench::run(self : Bench, name : String, act : () -> Unit) -> Unit {
+  bench_rec.phase = name
+  bench_rec.phase_at = self.t.time()
+  let from = bench_rec.frames.length()
+  let before = bench_counts_now(self.t)
+  act()
+  let frames : Array[BenchFrame] = []
+  for i = from; i < bench_rec.frames.length(); i = i + 1 {
+    frames.push(bench_rec.frames[i])
+  }
+  self.phases.push(BenchPhase::{
+    name,
+    ms: self.t.time() - bench_rec.phase_at,
+    frames,
+    counts: bench_counts_since(before, bench_counts_now(self.t)),
+  })
+  bench_rec.phase = "between"
+}
+
+///| Walk `ms` of display frames as an on-demand host.
+pub fn Bench::walk(self : Bench, ms : Double) -> Int {
+  let end = self.t.time() + ms
+  let mut drew = 0
+  while self.t.time() < end - 0.001 {
+    if self.t.frame_as_host() {
+      drew = drew + 1
+    }
+  }
+  drew
+}
+
+///| Walk display frames until 3 consecutive idle frames (or `most` ms).
+pub fn Bench::settle(self : Bench, most : Double) -> Unit {
+  let end = self.t.time() + most
+  let mut quiet = 0
+  while self.t.time() < end - 0.001 && quiet < 3 {
+    if self.t.frame_as_host() {
+      quiet = 0
+    } else {
+      quiet = quiet + 1
+    }
+  }
+}
+
+///| Center of the first semantic node matching `role` and `label`.
+pub fn Bench::middle(self : Bench, role : view::Role, label : String) -> (Double, Double) {
+  let found = self.t.all(role, label~)
+  if found.length() == 0 {
+    abort("bench \{self.name}: no \{role.to_string()} \"\{label}\"")
+  }
+  let (x, y, w, h) = found[0].rect
+  (x + w / 2.0, y + h / 2.0)
+}
+
+///| Deliver a pointer event (`0` down, `1` move, `2` up) at `(x, y)`.
+pub fn Bench::pointer(self : Bench, kind : Int, x : Double, y : Double) -> Unit {
+  self.events.push(BenchEvent::{ phase: bench_rec.phase, at: self.t.time() - bench_rec.phase_at, kind, x, y })
+  if kind == 1 {
+    self.t.move_to(x, y)
+  } else {
+    self.t.touch(kind, x, y)
+  }
+}
+
+///| Move the desktop pointer to `(x, y)` and walk `after` ms of frames.
+pub fn Bench::hover(self : Bench, x : Double, y : Double, after~ : Double = 200.0) -> Unit {
+  self.pointer(1, x, y)
+  let _ = self.walk(after)
+}
+
+///| Move the desktop pointer over the center of `(role, label)` and walk `after` ms.
+pub fn Bench::hover_on(self : Bench, role : view::Role, label : String, after~ : Double = 200.0) -> Unit {
+  let (x, y) = self.middle(role, label)
+  self.hover(x, y, after~)
+}
+
+///| Click at `(x, y)`, hold `hold` ms, release, and walk `after` ms.
+pub fn Bench::click(self : Bench, x : Double, y : Double, hold~ : Double = 60.0, after~ : Double = 400.0) -> Unit {
+  self.pointer(0, x, y)
+  let _ = self.walk(hold)
+  self.pointer(2, x, y)
+  let _ = self.walk(after)
+}
+
+///| Click the center of `(role, label)`.
+pub fn Bench::click_on(self : Bench, role : view::Role, label : String, hold~ : Double = 60.0, after~ : Double = 400.0) -> Unit {
+  let (x, y) = self.middle(role, label)
+  self.click(x, y, hold~, after~)
+}
+
+///| Drag from `(x0, y0)` to `(x1, y1)` over `ms` (one pointer move per display frame).
+pub fn Bench::drag(
+  self : Bench,
+  x0 : Double,
+  y0 : Double,
+  x1 : Double,
+  y1 : Double,
+  ms~ : Double = 300.0,
+  hold~ : Double = 0.0,
+  after~ : Double = 500.0,
+) -> Unit {
+  self.pointer(0, x0, y0)
+  let _ = self.t.frame_as_host()
+  let steps = (ms / bench_frame_period()).ceil().to_int()
+  let n = if steps < 1 { 1 } else { steps }
+  for k = 1; k <= n; k = k + 1 {
+    let f = k.to_double() / n.to_double()
+    self.events.push(BenchEvent::{ phase: bench_rec.phase, at: self.t.time() - bench_rec.phase_at, kind: 1, x: x0 + (x1 - x0) * f, y: y0 + (y1 - y0) * f })
+    self.t.touch(1, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f)
+    let _ = self.t.frame_as_host()
+  }
+  if hold > 0.0 {
+    let _ = self.walk(hold)
+  }
+  self.pointer(2, x1, y1)
+  let _ = self.walk(after)
+}
+
+///| Drive `step(f)` for `0 < f <= 1` once per display frame over `ms`, then settle `300ms`.
+pub fn Bench::drive(self : Bench, ms : Double, step : (Double) -> Unit) -> Unit {
+  let n = (ms / bench_frame_period()).ceil().to_int()
+  for k = 1; k <= n; k = k + 1 {
+    step(k.to_double() / n.to_double())
+    let _ = self.t.frame_as_host()
+  }
+  let _ = self.walk(300.0)
+}
+
+///| Type `text` into the focused field at desktop typing cadence (`50ms`/key), then settle `300ms`.
+pub fn Bench::type_slowly(self : Bench, text : String) -> Unit {
+  for i = 0; i < text.length(); i = i + 1 {
+    self.events.push(BenchEvent::{ phase: bench_rec.phase, at: self.t.time() - bench_rec.phase_at, kind: 9, x: text.code_unit_at(i).to_double(), y: 0.0 })
+    self.t.type_text(text.slice(i, i + 1).to_string())
+    let _ = self.walk(50.0)
+  }
+  let _ = self.walk(300.0)
+}
+
+///| Watch the screen at rest for `bench_idle_ms` (2000ms) verifying `idle_2s == 0`.
+pub fn Bench::idle(self : Bench) -> Unit {
+  self.run("idle", fn() {
+    self.idle_frames = self.walk(bench_idle_ms)
+    self.idle_why = self.t.wanted_why()
+  })
+}
+
+///| Finish scenario and release Tester resources.
+pub fn Bench::close(self : Bench) -> Unit {
+  self.atlas_pages = hostapi::atlas_pages_now(false)
+  self.atlas_pages_colour = hostapi::atlas_pages_now(true)
+  ui::remove_frame_stats(self.hook)
+  bench_rec.tester = None
+  self.t.dispose(keep_glyph_atlas=true)
+}
+
+///| Top `y` (pt) of the first semantic node labeled `words`.
+pub fn Bench::words_y(self : Bench, words : String) -> Option[Double] {
+  for n in self.t.semantics() {
+    if n.label == words {
+      return Some(n.rect.1)
+    }
+  }
+  None
+}
+
+///| Record a scenario check.
+pub fn Bench::check(self : Bench, what : String, ok : Bool, said : String) -> Unit {
+  self.checks.push(BenchCheck::{ phase: bench_rec.phase, what, ok, said })
+  if !ok {
+    film::say("bench \{self.name} CHECK FAILED [\{bench_rec.phase}] \{what}: \{said}")
+  }
+}
+
+///| Read marker `words` y coordinate, failing a check if absent.
+pub fn Bench::marker(self : Bench, words : String, at : String) -> Option[Double] {
+  match self.words_y(words) {
+    Some(y) => Some(y)
+    None => {
+      self.check("marker found (\{at})", false, "no node told \"\{words}\" on screen at \{at}")
+      None
+    }
+  }
+}
+
+///| Log semantic labels and y coordinates (when `DESKTOP_BENCH_WORDS=1`).
+pub fn Bench::say_words(self : Bench) -> Unit {
+  for n in self.t.semantics() {
+    if n.label != "" {
+      film::say("words \{self.name} y=\{n.rect.1} h=\{n.rect.3} \{n.role.to_string()} \"\{n.label}\"")
+    }
+  }
+}
+
+///| Untracked signal read helper for scenarios.
+pub fn bench_untracked[T](f : () -> T) -> T {
+  signals::untracked(f)
+}

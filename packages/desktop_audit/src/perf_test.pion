@@ -1,0 +1,95 @@
+import "desktop_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+fn perf_test_boxes(n : Int) -> (view::View) -> Unit {
+  fn(root : view::View) {
+    let _ = root.box(fn(col : view::View) -> Unit {
+      let _ = col.fill().padding(view::Live::Is((24.0, 24.0, 24.0, 0.0))).gap(view::Live::Is(8.0))
+      for _i = 0; _i < n; _i = _i + 1 {
+        let _ = col.box(fn(b : view::View) -> Unit {
+          let _ = b.width(view::Live::Is(Some(40.0))).height(view::Live::Is(Some(20.0))).ground(view::Live::Is(0x3366CCFFL))
+        })
+      }
+    })
+  }
+}
+
+fn perf_test_mover(on : signals::Signal[Bool], composited : Bool) -> (view::View) -> Unit {
+  fn(root : view::View) {
+    let _ = root.box(fn(col : view::View) -> Unit {
+      let _ = col.fill().padding(view::Live::Is((24.0, 24.0, 24.0, 0.0)))
+      let _ = col.box(fn(b : view::View) -> Unit {
+        let way : motion::NodeWay = desktop_tokens::way_on(b, fn() { on.get() })
+        let _ = b.height(view::Live::Is(Some(32.0))).ground(view::Live::Is(0x3366CCFFL))
+        if composited {
+          let _ = b.width(view::Live::Is(Some(40.0)))
+          let _ = desktop_tokens::moved_by_way(b, way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (way.value_at(t) * 200.0, 0.0) })
+        } else {
+          let _ = b.width(view::Live::By(fn() { Some(40.0 + 200.0 * way.shown(b)) }))
+        }
+      })
+    })
+  }
+}
+
+test "perf: node and instance budgets enforce limits" {
+  let t = ui::Tester::tree(perf_test_boxes(8), w=960.0, h=640.0)
+  let _ = t.frames(2, ms=16.0)
+  let nodes = tree_nodes()
+  let insts = insts_drawn(t)
+  debug_assert(nodes >= 9, "nodes: \{nodes}")
+  debug_assert(insts >= 8, "insts: \{insts}")
+  assert_node_budget(t, most=nodes, label="eight boxes")
+  assert_inst_budget(t, most=insts, label="eight boxes")
+  debug_assert(node_budget_fault(nodes - 1) is Some(_), "one node over")
+  debug_assert(inst_budget_fault(t, insts - 1) is Some(_), "one inst over")
+  t.dispose()
+}
+
+test "perf: assert_240hz_budget passes for composited motion and catches layout-thrashing motion" {
+  let on_ok = signals::signal(false)
+  let t_ok = ui::Tester::tree(perf_test_mover(on_ok, true), w=960.0, h=640.0)
+  let _ = t_ok.frames(2, ms=16.0)
+  let laid_ok = assert_240hz_budget(t_ok, during=fn() { on_ok.set(true) }, frames=120, max_nodes=32, max_insts=32, label="composited 240hz")
+  debug_assert(laid_ok.length() > 10, "240Hz motion drew multiple frames: \{laid_ok.length()}")
+  t_ok.dispose()
+
+  let on_bad = signals::signal(false)
+  let t_bad = ui::Tester::tree(perf_test_mover(on_bad, false), w=960.0, h=640.0)
+  let _ = t_bad.frames(2, ms=16.0)
+  t_bad.set_frame_period(desktop_tokens::frame_budget_ms)
+  let laid_bad = motion_laid(t_bad, fn() { on_bad.set(true) }, frames=120)
+  debug_assert(laid_bad.length() > 10, "bad motion drew frames: \{laid_bad.length()}")
+  match motion_fault(laid_bad) {
+    Some(f) => debug_assert(f.contains("laid nodes out again"), f)
+    None => abort("layout-thrashing motion passed 240Hz budget")
+  }
+  t_bad.dispose()
+}
+
+test "perf: motion_fault exempts initial change, bounds opens, and rejects zero non-exempt frames" {
+  debug_assert(motion_fault([12, 0, 0, 0]) is None, "initial frame exempt")
+  debug_assert(motion_fault([12, 0, 5, 0]) is Some(_), "unannounced layout frame")
+  debug_assert(motion_fault([12, 4, 0, 5], changed=[true, true, false, true]) is None, "two structural frames allowed")
+  debug_assert(motion_fault([12, 4, 0, 5], changed=[true, true, false, true], opens=1) is Some(_), "exceeded opens")
+  match motion_fault([]) {
+    Some(f) => debug_assert(f.contains("non-exempt"), f)
+    None => abort("zero-frame motion must fail")
+  }
+  match motion_fault([0], exempt=1) {
+    Some(f) => debug_assert(f.contains("non-exempt"), f)
+    None => abort("exempt-only single frame must fail")
+  }
+  // Real Tester with a no-op during() draws 0 motion frames -> must fail motion_fault
+  let on_idle = signals::signal(false)
+  let t_idle = ui::Tester::tree(perf_test_mover(on_idle, true), w=960.0, h=640.0)
+  let _ = t_idle.frames(2, ms=16.0)
+  t_idle.set_frame_period(desktop_tokens::frame_budget_ms)
+  let laid_idle = motion_laid(t_idle, fn() { () }, frames=60)
+  debug_assert(laid_idle.length() == 0, "idle during drew \{laid_idle.length()} frames")
+  debug_assert(motion_fault(laid_idle) is Some(_), "no-op 240Hz motion must fail")
+  t_idle.dispose()
+}

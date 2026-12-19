@@ -1,0 +1,356 @@
+///| Desktop pointer hover hygiene and keyboard focus ring gates:
+///| - `assert_hover_hygiene`: zero transparent click-through controls (faded out yet still catching clicks) and zero
+///|   cursor flicker (`Cursor::Hand` on static non-interactive regions, or pointer hover over static regions triggering
+///|   layout).
+///| - `assert_focus_ring`: when keyboard focus is active, the focused control draws a visible concentric focus ring
+///|   (`width >= 1pt`, opaque/visible ink); when focus is not keyboard-visible (e.g. pointer press), no stray focus ring
+///|   is drawn.
+
+import "desktop_tokens"
+import "halt"
+import "ui"
+import "view"
+
+///| Whether a semantic role is interactive with a pointer (controls where `Cursor::Hand` or text cursor is legitimate).
+fn hover_role_interactive(role : view::Role) -> Bool {
+  match role {
+    Button | Switch | Tab | Radio | Checkbox | MenuItem | Link | Slider | TextField => true
+    _ => false
+  }
+}
+
+///| Whether point `(x, y)` falls inside `r` `(rx, ry, rw, rh)`.
+fn hover_in_rect(x : Double, y : Double, r : (Double, Double, Double, Double)) -> Bool {
+  x >= r.0 && x <= r.0 + r.2 && y >= r.1 && y <= r.1 + r.3
+}
+
+///| Hover hygiene faults in the current frame:
+///| 1. Transparent click-through controls (`Tester::unseen_press_faults`).
+///| 2. Static (non-pressable, non-interactive) drawn nodes claiming `Cursor::Hand`.
+///| 3. Sweeping the pointer over uncovered static regions must keep `Cursor::Arrow` (no hand-cursor flicker on static
+///|    areas) and lay out zero nodes (`laid == 0`).
+pub fn hover_hygiene_faults(t : ui::Tester, probe_static~ : Bool = true) -> Array[String] {
+  let out : Array[String] = []
+  // (1) Zero transparent click-through controls verified by real hit testing (`Tree::target_at`):
+  //     pinned Invar skips stationary 0-alpha nodes by default unless `takes_unseen(true)` is set (or alpha is
+  //     above the unseen threshold); only flag nodes that actually intercept pointer hits at their center.
+  guard ui::view_tree() is Some(tree) else {
+    for f in t.unseen_press_faults() {
+      out.push("click-through: " + f)
+    }
+    return out
+  }
+  let drawn = t.drawn()
+  let (sw, sh) = t.size()
+  let window_area = sw * sh
+  let mut hit_flagged = false
+  for d in drawn {
+    if d.w < 2.0 || d.h < 2.0 || d.w * d.h * 2.0 >= window_area {
+      continue
+    }
+    let a = seen_alpha(d)
+    if a <= 0.02 && tree.presses_do(d.id) && tree.takes_presses(d.id) {
+      let cx = d.x + d.w / 2.0
+      let cy = d.y + d.h / 2.0
+      let hit_id : Option[view::NodeId] = match tree.target_at(cx, cy) {
+        view::Target::Pressed(id) => Some(id)
+        view::Target::Dragged(id) => Some(id)
+        _ => None
+      }
+      match hit_id {
+        Some(hid) =>
+        if hid == d.id || tree.holds(d.id, hid) {
+          hit_flagged = true
+          out.push(
+            "click-through: \{tree.drawn_name(d.id)} at (\{align_tenth(d.x)}, \{align_tenth(d.y)}) \{align_tenth(d.w)}×\{align_tenth(d.h)} has alpha \{align_tenth(a)} yet intercepts pointer hits at (\{align_tenth(cx)}, \{align_tenth(cy)}); gate `.presses(...)` or drop `.takes_unseen(true)` while hidden",
+          )
+        }
+        None => ()
+      }
+    }
+  }
+  if !hit_flagged {
+    for f in t.unseen_press_faults() {
+      out.push("click-through: " + f)
+    }
+  }
+  let sems = t.semantics()
+  let interactive_rects : Array[(Double, Double, Double, Double)] = []
+  for s in sems {
+    if !s.hidden && !s.disabled && hover_role_interactive(s.role) && s.rect.2 > 0.0 && s.rect.3 > 0.0 {
+      interactive_rects.push(s.rect)
+    }
+  }
+  // (2) Static drawn nodes must never declare `Cursor::Hand`
+  let static_probes : Array[(Double, Double, String)] = []
+  for d in drawn {
+    if d.w < 2.0 || d.h < 2.0 || seen_alpha(d) <= 0.01 {
+      continue
+    }
+    let presses = tree.presses_do(d.id) && tree.takes_presses(d.id)
+    let cx = d.x + d.w / 2.0
+    let cy = d.y + d.h / 2.0
+    let mut in_interactive = false
+    for r in interactive_rects {
+      if hover_in_rect(cx, cy, r) {
+        in_interactive = true
+        break
+      }
+    }
+    if !presses && !in_interactive && tree.cursor_of(d.id) == view::Cursor::Hand {
+      out.push(
+        "static cursor: \{tree.drawn_name(d.id)} at (\{align_tenth(d.x)}, \{align_tenth(d.y)}) \{align_tenth(d.w)}×\{align_tenth(d.h)} shows Cursor::Hand without taking presses",
+      )
+    }
+    if probe_static && !presses && !in_interactive && static_probes.length() < 8 && cx > 1.0 && cy > 1.0 && cx < sw - 1.0 && cy < sh - 1.0 {
+      // (skip full-canvas backgrounds that sit behind everything; sample static text/surfaces not under an interactive box)
+      if d.words.length() > 0 || (d.w < sw * 0.9 && d.h < sh * 0.9) {
+        static_probes.push((cx, cy, tree.drawn_name(d.id)))
+      }
+    }
+  }
+  // (3) Sweep uncovered static points: cursor must not flicker to Hand, and hovering static space must lay out 0 nodes
+  if probe_static && static_probes.length() > 0 {
+    for p in static_probes {
+      let (px, py, name) = p
+      t.move_to(px, py)
+      let cur = t.cursor()
+      if cur == view::Cursor::Hand {
+        out.push("cursor flicker: pointer over static \{name} at (\{align_tenth(px)}, \{align_tenth(py)}) flipped to Cursor::Hand")
+      }
+      let fp = t.frame_perf()
+      let laid = if fp.tree_laid > fp.laid { fp.tree_laid } else { fp.laid }
+      if laid > 0 {
+        out.push("hover layout: moving pointer over static \{name} at (\{align_tenth(px)}, \{align_tenth(py)}) laid out \{laid} node(s)")
+      }
+    }
+    t.move_to(-1.0, -1.0)
+  }
+  out
+}
+
+///| Fails the test with every fault `hover_hygiene_faults` finds, under `label`.
+pub fn assert_hover_hygiene(t : ui::Tester, probe_static~ : Bool = true, label~ : String = "") -> Unit {
+  let faults = hover_hygiene_faults(t, probe_static=probe_static)
+  if faults.length() > 0 {
+    let mut s = "hover_hygiene \{label}: \{faults.length()} fault(s)"
+    for f in faults {
+      s = s + "\n  " + f
+    }
+    halt::saying(s, loc="desktop_audit/hover_focus.pion")
+  }
+}
+
+///| Whether `d` draws a visible focus ring (`width >= min_width`, gap >= 0, non-zero alpha ink).
+fn focus_has_ring(d : view::Drawn, min_width : Double) -> Bool {
+  let (w, gap, ink) = d.ring
+  w >= min_width - 0.01 && gap >= -0.01 && (ink & 0xFFL) > 0L && seen_alpha(d) > 0.01
+}
+
+///| Whether two drawn boxes cover the same control bounds within `slack` pt on every edge.
+fn focus_same_bounds(a : view::Drawn, b : view::Drawn, slack~ : Double = 4.0) -> Bool {
+  (a.x - b.x).abs() <= slack &&
+  (a.y - b.y).abs() <= slack &&
+  (a.w - b.w).abs() <= slack &&
+  (a.h - b.h).abs() <= slack
+}
+
+///| Whether `id` appears in `ids`.
+fn focus_has_id(ids : Array[view::NodeId], id : view::NodeId) -> Bool {
+  for x in ids {
+    if x == id {
+      return true
+    }
+  }
+  false
+}
+
+///| Node IDs currently drawing a visible ring (`width >= min_width`, opaque/visible ink).
+pub fn focus_ring_nodes(t : ui::Tester, min_width~ : Double = desktop_tokens::focus_w) -> Array[view::NodeId] {
+  let ids : Array[view::NodeId] = []
+  for d in t.drawn() {
+    if focus_has_ring(d, min_width) {
+      ids.push(d.id)
+    }
+  }
+  ids
+}
+
+///| Locate the drawn node that provides the focus ring specifically for `fid`: either `fid` itself, or an immediate
+///| wrapper/inner frame matching `fid`'s own drawn bounds within 4pt (rejects unrelated decorative `.ring(...)` on
+///| larger ancestors or smaller inner badges).
+fn focus_target_ring_id(
+  tree : view::Tree,
+  drawn : Array[view::Drawn],
+  fid : view::NodeId,
+  min_width : Double,
+) -> (Bool, Option[view::NodeId]) {
+  let mut target : Option[view::Drawn] = None
+  for d in drawn {
+    if d.id == fid {
+      target = Some(d)
+      break
+    }
+  }
+  guard target is Some(td) else { return (false, None) }
+  for d in drawn {
+    if d.id == fid && focus_has_ring(d, min_width) {
+      return (true, Some(d.id))
+    }
+  }
+  for d in drawn {
+    if (tree.holds(fid, d.id) || tree.holds(d.id, fid)) && focus_same_bounds(d, td) && focus_has_ring(d, min_width) {
+      return (true, Some(d.id))
+    }
+  }
+  (true, None)
+}
+
+///| Keyboard focus ring faults in the current frame:
+///| - When `expect_visible` is `true` (default): a drawn node `fid` must have keyboard-visible focus
+///|   (`Tree::focused_now()` returns `(Some(fid), true)`), and either `fid` itself or a same-bounds wrapper/frame
+///|   (`<= 4pt` edge delta) must draw a visible concentric focus ring (`Drawn.ring` width >= `min_width`, default
+///|   `desktop_tokens::focus_w`, non-transparent ink). When `before_rings` is supplied (snapshot from before Tab),
+///|   the matched ring must be newly added on focus rather than a pre-existing static `.ring(...)`.
+///| - When `expect_visible` is `false` (e.g. at rest or after a pointer click): no node may draw a keyboard focus ring
+///|   (or, if `before_rings` is supplied, no ring may be added beyond `before_rings`).
+pub fn focus_ring_faults(
+  t : ui::Tester,
+  expect_visible~ : Bool = true,
+  min_width~ : Double = desktop_tokens::focus_w,
+  before_rings? : Array[view::NodeId],
+) -> Array[String] {
+  let out : Array[String] = []
+  guard ui::view_tree() is Some(tree) else {
+    if expect_visible {
+      out.push("focus ring: no view tree")
+    }
+    return out
+  }
+  let (focused, visible) = tree.focused_now()
+  let drawn = t.drawn()
+  if !expect_visible {
+    for d in drawn {
+      if focus_has_ring(d, 0.5) {
+        let already = match before_rings {
+          Some(prev) => focus_has_id(prev, d.id)
+          None => false
+        }
+        if !already {
+          out.push(
+            "stray focus ring: \{tree.drawn_name(d.id)} at (\{align_tenth(d.x)}, \{align_tenth(d.y)}) drew a focus ring (w=\{align_tenth(d.ring.0)}, gap=\{align_tenth(d.ring.1)}) when keyboard focus was not expected",
+          )
+        }
+      }
+    }
+    return out
+  }
+  match focused {
+    None => out.push("focus ring: no node is focused")
+    Some(fid) => {
+      if !visible {
+        out.push("focus ring: \{tree.drawn_name(fid)} is focused, but keyboard focus is not visible (`focus_shown` is false)")
+      }
+      let (target_drawn, ring_id) = focus_target_ring_id(tree, drawn, fid, min_width)
+      if !target_drawn {
+        out.push("focus ring: focused node \{tree.drawn_name(fid)} is not drawn in the current frame")
+      } else {
+        match ring_id {
+          None =>
+          out.push(
+            "focus ring: focused node \{tree.drawn_name(fid)} drew no visible concentric focus ring matching its bounds (want width >= \{min_width}pt with visible ink via `View::focus_ring` or `View::ring`)",
+          )
+          Some(rid) =>
+          match before_rings {
+            Some(prev) =>
+            if focus_has_id(prev, rid) {
+              out.push(
+                "focus ring: ring on \{tree.drawn_name(rid)} was already drawn before keyboard focus (static `.ring`, did not appear on Tab)",
+              )
+            }
+            None => ()
+          }
+        }
+      }
+    }
+  }
+  out
+}
+
+///| Fails the test with every fault `focus_ring_faults` finds, under `label`.
+pub fn assert_focus_ring(
+  t : ui::Tester,
+  expect_visible~ : Bool = true,
+  min_width~ : Double = desktop_tokens::focus_w,
+  before_rings? : Array[view::NodeId],
+  label~ : String = "",
+) -> Unit {
+  let faults = focus_ring_faults(t, expect_visible=expect_visible, min_width=min_width, before_rings?=before_rings)
+  if faults.length() > 0 {
+    let mut s = "focus_ring \{label}: \{faults.length()} fault(s)"
+    for f in faults {
+      s = s + "\n  " + f
+    }
+    halt::saying(s, loc="desktop_audit/hover_focus.pion")
+  }
+}
+
+///| End-to-end Tab focus ring lifecycle faults:
+///| 1. Snapshots ringed nodes before Tab.
+///| 2. Sends `"tab"`, steps frames, and checks that a newly added focus ring appears matching the focused target's bounds.
+///| 3. Clears focus (`tree.focus_to(None)`), steps frames, and checks that the newly added focus ring disappears.
+pub fn tab_focus_ring_faults(
+  t : ui::Tester,
+  min_width~ : Double = desktop_tokens::focus_w,
+) -> Array[String] {
+  let out : Array[String] = []
+  guard ui::view_tree() is Some(tree) else {
+    out.push("focus ring: no view tree")
+    return out
+  }
+  let before = focus_ring_nodes(t, min_width=0.5)
+  if !t.key_named("tab") {
+    out.push("focus ring: tab key was not recognized")
+    return out
+  }
+  let _ = t.frames(2, ms=16.0)
+  for f in focus_ring_faults(t, expect_visible=true, min_width=min_width, before_rings=before) {
+    out.push(f)
+  }
+  if out.length() > 0 {
+    return out
+  }
+  let (focused, _) = tree.focused_now()
+  let ring_id = match focused {
+    Some(fid) => focus_target_ring_id(tree, t.drawn(), fid, min_width).1
+    None => None
+  }
+  let _ = tree.focus_to(None)
+  let _ = t.frames(2, ms=16.0)
+  match ring_id {
+    Some(rid) => {
+      let after = focus_ring_nodes(t, min_width=0.5)
+      if focus_has_id(after, rid) {
+        out.push("focus ring: ring on \{tree.drawn_name(rid)} stayed visible after keyboard focus was cleared")
+      }
+    }
+    None => ()
+  }
+  out
+}
+
+///| Fails the test if Tab focus does not add a target-bound ring and remove it when focus clears.
+pub fn assert_tab_focus_ring(
+  t : ui::Tester,
+  min_width~ : Double = desktop_tokens::focus_w,
+  label~ : String = "",
+) -> Unit {
+  let faults = tab_focus_ring_faults(t, min_width=min_width)
+  if faults.length() > 0 {
+    let mut s = "tab_focus_ring \{label}: \{faults.length()} fault(s)"
+    for f in faults {
+      s = s + "\n  " + f
+    }
+    halt::saying(s, loc="desktop_audit/hover_focus.pion")
+  }
+}

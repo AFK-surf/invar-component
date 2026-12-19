@@ -1,0 +1,773 @@
+///| How what a desktop screen draws lines up, read off the frame drawn last: the rules every component of ours keeps on
+///| a panel, in a group, in a dialog and in a control, so a new one that breaks them fails its own tests.
+///|
+///| - Edges (zero double indent): a block spanning most of what it lies on stands as far in from both its sides, on one
+///|   of the desktop lines (`0`, `sp_8`, `sp_12`, `group_x`, `page_x`), never two of them added.
+///| - Concentric corners: a rounded box tightly inset inside a rounded parent keeps `concentric(outer, inset)`.
+///| - Middles & optical centering: a control's content stands on its vertical middle, a capsule's ink balances its
+///|   glyph and words, and directional/asymmetric glyphs in round discs or square icon buttons sit optically centred.
+///| - Cuts: a rounded ground is never sliced flat by a less-round clip round it, except along a scroll.
+///| - Rules: a separator line stays inside its ground and aligns with the row's words or the ground's edge.
+
+import "desktop_tokens"
+import "halt"
+import "ui"
+import "view"
+
+///| How far a number may be off and still be on its line: half a point.
+let align_slack : Double = 0.5
+
+///| How far a block's two sides may differ and still read alike: two device pixels at `3×`.
+let align_side_slack : Double = 0.67
+
+///| A ground's corner as it is drawn: never rounder than half its shorter side.
+fn align_round(d : view::Drawn) -> Double {
+  let half = (if d.w < d.h { d.w } else { d.h }) / 2.0
+  if d.radius < half { d.radius } else { half }
+}
+
+///| How far a control's content may stand off its middle: one point.
+let align_mid_slack : Double = 1.0
+
+///| How far a glyph's ink and the words at a capsule's other end may stand in unlike.
+let align_ink_slack : Double = 1.5
+
+///| How much clear room `d`'s box keeps before and after the ink of the shapes it draws across.
+fn align_shapes_clear(d : view::Drawn) -> (Double, Double) {
+  let mut lo = 1.0e9
+  let mut hi = -1.0e9
+  for sh in d.shapes {
+    let half = if sh.stroke != 0L { sh.width / 2.0 } else { 0.0 }
+    for o in sh.outlines {
+      let (pts, _) = o
+      let mut i = 0
+      while i + 1 < pts.length() {
+        if pts[i] - half < lo {
+          lo = pts[i] - half
+        }
+        if pts[i] + half > hi {
+          hi = pts[i] + half
+        }
+        i = i + 2
+      }
+    }
+  }
+  if hi < lo {
+    return (0.0, 0.0)
+  }
+  (if lo > 0.0 { lo } else { 0.0 }, if d.w - hi > 0.0 { d.w - hi } else { 0.0 })
+}
+
+///| Whether `d` is a glyph drawn by its outlines (shapes), not words, a dot, a line or an image.
+fn align_drawn_glyph(d : view::Drawn) -> Bool {
+  d.words.length() == 0 && d.image is None && d.shapes.length() > 0
+}
+
+///| A ground's own alpha as it is seen (its ink's alpha by the node's).
+fn align_ground_alpha(d : view::Drawn) -> Double {
+  (d.ground & 0xFFL).to_int().to_double() / 255.0 * d.alpha
+}
+
+///| Whether `d` draws a ground of its own (a box with a fill, or a glass of its own over a clear fill).
+fn align_is_ground(d : view::Drawn) -> Bool {
+  d.w > 0.5 && d.h > 0.5 && d.words.length() == 0 && d.image is None && (align_ground_alpha(d) > 0.01 || (d.glass is Some(_) && d.alpha > 0.01))
+}
+
+///| Whether `d` is a line drawn between things: a ground of a seen fill (not a glass) a pixel or so thin.
+fn align_is_rule(d : view::Drawn) -> Bool {
+  align_is_ground(d) && align_ground_alpha(d) > 0.01 && ((d.h <= 1.01 && d.w >= 8.0) || (d.w <= 1.01 && d.h >= 8.0))
+}
+
+///| Whether `d` is something a control shows: words, or a glyph or mark no bigger than `36pt`.
+fn align_is_content(d : view::Drawn) -> Bool {
+  if d.w <= 0.5 || d.h <= 0.5 || d.alpha <= 0.01 {
+    return false
+  }
+  if d.words.length() > 0 {
+    return true
+  }
+  let marks = d.picture is Some(_) || d.shapes.length() > 0 || d.lines.length() > 0 || d.image is Some(_)
+  marks && d.w <= 36.0 && d.h <= 36.0
+}
+
+///| Whether `d`'s words stand on one line.
+fn align_one_line(d : view::Drawn) -> Bool {
+  d.words.length() == 0 || d.h <= d.words_look.size * 1.75
+}
+
+///| A number to a tenth, to say it.
+fn align_tenth(v : Double) -> Double {
+  (v * 10.0).round() / 10.0
+}
+
+///| Whether `inner` lies within `outer`, `slack` round.
+fn align_within(inner : view::Drawn, outer : view::Drawn, slack : Double) -> Bool {
+  inner.x >= outer.x - slack &&
+  inner.y >= outer.y - slack &&
+  inner.x + inner.w <= outer.x + outer.w + slack &&
+  inner.y + inner.h <= outer.y + outer.h + slack
+}
+
+///| Whether `v` is one of the desktop inset lines a full-width block stands on (`0`, `sp_8`, `sp_12`, `sp_16`, `page_x`).
+fn align_on_a_line(v : Double) -> Bool {
+  let lines = [0.0, desktop_tokens::sp_8, desktop_tokens::sp_12, desktop_tokens::sp_16, desktop_tokens::page_x]
+  for l in lines {
+    if (v - l).abs() <= align_slack {
+      return true
+    }
+  }
+  false
+}
+
+///| Whether the node `id` is held by a scroll that scrolls across (`across`) or up and down (`!across`).
+fn align_scrolls(tree : view::Tree, id : view::NodeId, across : Bool) -> Bool {
+  if !tree.is_scroller(id) {
+    return false
+  }
+  match tree.view_of(id) {
+    Some(v) =>
+    match v.scroll_holding(across=true) {
+      Some(sc) =>
+      match sc.shown_by() {
+        Some(host) => if host.id() == id { across } else { !across }
+        None => !across
+      }
+      None => !across
+    }
+    None => !across
+  }
+}
+
+///| The scrolls drawn in the frame drawn last: each node that scrolls, and whether it scrolls across.
+fn align_scrollers(tree : view::Tree, drawn : Array[view::Drawn]) -> Array[(view::NodeId, Bool)] {
+  let out : Array[(view::NodeId, Bool)] = []
+  for d in drawn {
+    if tree.is_scroller(d.id) {
+      out.push((d.id, align_scrolls(tree, d.id, true)))
+    }
+  }
+  out
+}
+
+///| Whether what holds `inner` scrolls `across` (or up and down) between `outer` and it.
+fn align_scrolled(
+  tree : view::Tree,
+  scrollers : Array[(view::NodeId, Bool)],
+  outer : Option[view::NodeId],
+  inner : view::NodeId,
+  across : Bool,
+) -> Bool {
+  for s in scrollers {
+    if s.1 != across || s.0 == inner || !tree.holds(s.0, inner) {
+      continue
+    }
+    match outer {
+      Some(o) => if s.0 == o || tree.holds(o, s.0) { return true }
+      None => return true
+    }
+  }
+  false
+}
+
+///| Everything out of line in the frame drawn last, each said.
+pub fn alignment_faults(t : ui::Tester) -> Array[String] {
+  let out : Array[String] = []
+  let tree = match ui::view_tree() {
+    Some(tr) => tr
+    None => return out
+  }
+  let (sw, sh) = t.size()
+  let drawn = t.drawn()
+  let scrollers = align_scrollers(tree, drawn)
+  let grounds : Array[view::Drawn] = []
+  for d in drawn {
+    if align_is_ground(d) && seen_alpha(d) > 0.01 && d.x < sw && d.y < sh && d.x + d.w > 0.0 && d.y + d.h > 0.0 {
+      grounds.push(d)
+    }
+  }
+  // (what each ground lies on: the least ground holding it, larger than it; none: the window)
+  let frame_of = fn(d : view::Drawn) -> Option[view::Drawn] {
+    let mut best : Option[view::Drawn] = None
+    for f in grounds {
+      if f.id == d.id || f.w * f.h <= d.w * d.h || !tree.holds(f.id, d.id) {
+        continue
+      }
+      match best {
+        Some(b) => if f.w * f.h < b.w * b.h { best = Some(f) }
+        None => best = Some(f)
+      }
+    }
+    best
+  }
+  for f in edge_faults(tree, drawn, grounds, scrollers, frame_of, sw, sh) {
+    out.push(f)
+  }
+  for f in concentric_faults(tree, grounds, frame_of) {
+    out.push(f)
+  }
+  for f in middle_faults(tree, drawn, grounds, sw) {
+    out.push(f)
+  }
+  for f in optical_faults(tree, drawn, grounds, sw) {
+    out.push(f)
+  }
+  for f in cut_faults(tree, drawn, scrollers) {
+    out.push(f)
+  }
+  for f in float_faults(tree, grounds, scrollers, sw) {
+    out.push(f)
+  }
+  for f in rule_faults(drawn, grounds, frame_of, sw) {
+    out.push(f)
+  }
+  out
+}
+
+///| Whether `d` floats (a shadow under it: a menu, a popover, a toast, a dialog).
+fn align_floats(d : view::Drawn) -> Bool {
+  d.shadow.0 > 0.0 && (d.shadow.2 & 0xFFL) != 0L
+}
+
+///| Blocks standing lopsided in what they lie on, or in from a panel's sides by no desktop inset line (double indent).
+fn edge_faults(
+  tree : view::Tree,
+  drawn : Array[view::Drawn],
+  grounds : Array[view::Drawn],
+  scrollers : Array[(view::NodeId, Bool)],
+  frame_of : (view::Drawn) -> Option[view::Drawn],
+  sw : Double,
+  sh : Double,
+) -> Array[String] {
+  let out : Array[String] = []
+  for d in grounds {
+    if align_is_rule(d) || d.h < 20.0 || align_floats(d) || d.radius >= d.h * 0.5 - align_slack || d.radius >= desktop_tokens::r_dialog - align_slack {
+      continue
+    }
+    let (fx, fw, panel, fid) = match frame_of(d) {
+      Some(f) => (f.x, f.w, f.w >= sw - 2.0 * desktop_tokens::page_x - align_slack, Some(f.id))
+      None => (0.0, sw, true, None)
+    }
+    if d.w < fw * 0.6 || d.x < fx - align_slack || d.x + d.w > fx + fw + align_slack || d.y + d.h > sh + 0.5 || d.y < 0.0 {
+      continue
+    }
+    if align_scrolled(tree, scrollers, fid, d.id, true) {
+      continue
+    }
+    let mut beside = false
+    for o in drawn {
+      if o.id == d.id || o.w <= 0.5 || o.h <= 0.5 || o.alpha <= 0.01 || tree.holds(d.id, o.id) || tree.holds(o.id, d.id) {
+        continue
+      }
+      let level = o.y < d.y + d.h - 1.0 && o.y + o.h > d.y + 1.0
+      let out_of_it = o.x + o.w <= d.x + 0.5 || o.x >= d.x + d.w - 0.5
+      let on_it = o.x >= fx - align_slack && o.x + o.w <= fx + fw + align_slack
+      if level && out_of_it && on_it {
+        beside = true
+        break
+      }
+    }
+    if beside {
+      continue
+    }
+    let left = d.x - fx
+    let right = fx + fw - (d.x + d.w)
+    if (left - right).abs() > align_side_slack && d.w >= fw * 0.85 {
+      out.push(
+        "edges: \{tree.drawn_name(d.id)} at (\{align_tenth(d.x)}, \{align_tenth(d.y)}) \{align_tenth(d.w)}×\{align_tenth(d.h)} stands \{align_tenth(left)} in on the left and \{align_tenth(right)} on the right of what it lies on",
+      )
+    } else if (left - right).abs() <= align_side_slack && panel && !align_on_a_line(left) {
+      out.push(
+        "edges: \{tree.drawn_name(d.id)} at (\{align_tenth(d.x)}, \{align_tenth(d.y)}) \{align_tenth(d.w)}×\{align_tenth(d.h)} stands \{align_tenth(left)} in from the sides of the panel it lies on, on no line (0, \{desktop_tokens::sp_8}, \{desktop_tokens::sp_12}, \{desktop_tokens::sp_16} or \{desktop_tokens::page_x}): an inset added twice",
+      )
+    }
+  }
+  out
+}
+
+///| Concentric corners: a rounded surface tightly inset inside a rounded parent (such as a menu item inside a menu or
+///| an inner card inside a container where the corner inset is smaller than the outer corner radius) must keep
+///| `inner_radius == concentric(outer_radius, inset)` so nested corners never pinch or flatten against each other.
+fn concentric_faults(
+  tree : view::Tree,
+  grounds : Array[view::Drawn],
+  frame_of : (view::Drawn) -> Option[view::Drawn],
+) -> Array[String] {
+  let out : Array[String] = []
+  for d in grounds {
+    if align_is_rule(d) || align_floats(d) || d.h < 16.0 || d.w < 16.0 {
+      continue
+    }
+    let ir = align_round(d)
+    // (skip square elements and full pills/discs: pills intentionally keep h/2)
+    if ir <= 0.5 || ir >= d.h * 0.5 - align_slack {
+      continue
+    }
+    let f = match frame_of(d) {
+      Some(parent) => parent
+      None => continue
+    }
+    let or = align_round(f)
+    if or < desktop_tokens::r_m - align_slack || or >= f.h * 0.5 - align_slack {
+      continue
+    }
+    if !align_within(d, f, align_slack) {
+      continue
+    }
+    let left = d.x - f.x
+    let right = f.x + f.w - (d.x + d.w)
+    let top = d.y - f.y
+    let bottom = f.y + f.h - (d.y + d.h)
+    let dx = if left < right { left } else { right }
+    let dy = if top < bottom { top } else { bottom }
+    // (only check corners where the child sits tightly in an outer corner, with inset > 0.5 and strictly less than outer radius)
+    if dx <= 0.5 || dy <= 0.5 || dx >= or - 0.5 || dy >= or - 0.5 {
+      continue
+    }
+    if (dx - dy).abs() > 1.5 {
+      continue
+    }
+    let inset = (dx + dy) / 2.0
+    let expected = desktop_tokens::concentric(or, inset)
+    let spans_width = (left - right).abs() <= 1.5 && d.w >= f.w - 2.0 * inset - 2.0
+    if ir > expected + 1.5 || (spans_width && (ir - expected).abs() > 2.0) {
+      out.push(
+        "concentric: \{tree.drawn_name(d.id)} at (\{align_tenth(d.x)}, \{align_tenth(d.y)}) has radius \{align_tenth(ir)} inside \{tree.drawn_name(f.id)} (radius \{align_tenth(or)}, inset \{align_tenth(inset)}); expected concentric(\{align_tenth(or)}, \{align_tenth(inset)}) = \{align_tenth(expected)}",
+      )
+    }
+  }
+  out
+}
+
+///| Controls whose content stands off their middle: a capsule or a disc up and down, and across where it holds words.
+fn middle_faults(tree : view::Tree, drawn : Array[view::Drawn], grounds : Array[view::Drawn], sw : Double) -> Array[String] {
+  let out : Array[String] = []
+  let owner = fn(d : view::Drawn) -> Option[view::Drawn] {
+    let mut best : Option[view::Drawn] = None
+    for g in grounds {
+      if g.id == d.id || !tree.holds(g.id, d.id) {
+        continue
+      }
+      match best {
+        Some(b) => if g.w * g.h < b.w * b.h { best = Some(g) }
+        None => best = Some(g)
+      }
+    }
+    best
+  }
+  let marks : Array[(view::Drawn, view::NodeId)] = []
+  let capsules : Array[view::Drawn] = []
+  for g in grounds {
+    if g.h <= 48.0 && g.h >= 16.0 && !align_is_rule(g) && g.radius >= g.h * 0.5 - align_slack && g.x >= 0.0 && g.x + g.w <= sw {
+      capsules.push(g)
+    }
+  }
+  if capsules.length() == 0 {
+    return out
+  }
+  let owner_id = fn(d : view::Drawn) -> Option[view::NodeId] {
+    match owner(d) {
+      Some(g) => Some(g.id)
+      None => None
+    }
+  }
+  let contents : Array[(view::Drawn, Option[view::NodeId])] = []
+  for d in drawn {
+    if align_is_content(d) && seen_alpha(d) > 0.01 {
+      contents.push((d, owner_id(d)))
+    }
+  }
+  for d in drawn {
+    let small_mark = align_is_ground(d) && d.w <= 16.0 && d.h <= 16.0 && seen_alpha(d) > 0.01
+    if !(align_is_content(d) || small_mark) || seen_alpha(d) <= 0.01 {
+      continue
+    }
+    let mine = owner(d)
+    let mine_id = match mine {
+      Some(g) => Some(g.id)
+      None => None
+    }
+    let mut over = false
+    for c in contents {
+      let (o, o_owner) = c
+      if o.id != d.id && o_owner == mine_id && !(d.words.length() > 0) && o.x < d.x + d.w && o.x + o.w > d.x && o.y < d.y + d.h && o.y + o.h > d.y && !(o.x <= d.x && o.y <= d.y && o.x + o.w >= d.x + d.w && o.y + o.h >= d.y + d.h) {
+        over = true
+        break
+      }
+    }
+    if over {
+      continue
+    }
+    match mine {
+      Some(o) => marks.push((d, o.id))
+      None => ()
+    }
+  }
+  for g in capsules {
+    let mut x0 = 1.0e9
+    let mut y0 = 1.0e9
+    let mut x1 = -1.0e9
+    let mut y1 = -1.0e9
+    let mut n = 0
+    let mut words = false
+    let mut many_lines = false
+    let mut cut = false
+    let mut first_glyph = false
+    let mut last_glyph = false
+    let mut first_drawn = false
+    let mut last_drawn = false
+    let mut first_clear = 0.0
+    let mut last_clear = 0.0
+    for m in marks {
+      let d = m.0
+      if m.1 != g.id {
+        continue
+      }
+      if !align_within(d, g, align_slack) {
+        cut = true
+        continue
+      }
+      n = n + 1
+      if d.words.length() > 0 {
+        words = true
+        if !align_one_line(d) {
+          many_lines = true
+        }
+        if d.ellipsis_past {
+          cut = true
+        }
+      }
+      if d.x < x0 {
+        x0 = d.x
+        first_glyph = d.words.length() == 0
+        first_drawn = first_glyph && align_drawn_glyph(d)
+        first_clear = if first_drawn { align_shapes_clear(d).0 } else { 0.0 }
+      }
+      if d.y < y0 {
+        y0 = d.y
+      }
+      if d.x + d.w > x1 {
+        x1 = d.x + d.w
+        last_glyph = d.words.length() == 0
+        last_drawn = last_glyph && align_drawn_glyph(d)
+        last_clear = if last_drawn { align_shapes_clear(d).1 } else { 0.0 }
+      }
+      if d.y + d.h > y1 {
+        y1 = d.y + d.h
+      }
+    }
+    if n == 0 || many_lines || cut {
+      continue
+    }
+    let up = y0 - g.y
+    let down = g.y + g.h - y1
+    if (up - down).abs() > align_mid_slack * 2.0 {
+      out.push(
+        "middle: what \{tree.drawn_name(g.id)}, a capsule at (\{align_tenth(g.x)}, \{align_tenth(g.y)}) \{align_tenth(g.w)}×\{align_tenth(g.h)}, shows stands \{align_tenth(up)} under its top and \{align_tenth(down)} over its foot",
+      )
+    }
+    if words && g.w <= sw * 0.5 {
+      let l = x0 - g.x
+      let r = g.x + g.w - x1
+      let glyph_end = (r < l && last_glyph) || (l < r && first_glyph)
+      if first_glyph != last_glyph && (if first_glyph { first_drawn } else { last_drawn }) {
+        let (gl, gr) = if first_glyph { (l + first_clear, r) } else { (l, r + last_clear) }
+        if (gl - gr).abs() > align_ink_slack {
+          out.push(
+            "middle: what \{tree.drawn_name(g.id)}, a capsule at (\{align_tenth(g.x)}, \{align_tenth(g.y)}) \{align_tenth(g.w)}×\{align_tenth(g.h)} ending in a glyph at its \{if first_glyph { "start" } else { "end" }}, shows its ink stands \{align_tenth(gl)} from its start and \{align_tenth(gr)} from its end: use `desktop_tokens::capsule_sides`",
+          )
+        }
+      } else if (l - r).abs() > align_mid_slack * 2.0 && !(glyph_end && (l - r).abs() <= desktop_tokens::sp_4 + align_slack) {
+        out.push(
+          "middle: what \{tree.drawn_name(g.id)}, a capsule at (\{align_tenth(g.x)}, \{align_tenth(g.y)}) \{align_tenth(g.w)}×\{align_tenth(g.h)}, shows stands \{align_tenth(l)} from its start and \{align_tenth(r)} from its end",
+        )
+      }
+    }
+  }
+  out
+}
+
+///| Rounded grounds cut by what clips round them, across what does not scroll that way, where what clips has corners
+///| less round than theirs.
+fn cut_faults(tree : view::Tree, drawn : Array[view::Drawn], scrollers : Array[(view::NodeId, Bool)]) -> Array[String] {
+  let out : Array[String] = []
+  let clips : Array[view::Drawn] = []
+  for d in drawn {
+    if (d.clips || d.clips_self) && d.w > 0.5 && d.h > 0.5 {
+      clips.push(d)
+    }
+  }
+  for d in drawn {
+    if !align_is_ground(d) || align_round(d) < 1.0 || seen_alpha(d) <= 0.01 {
+      continue
+    }
+    let mut near : Option[view::Drawn] = None
+    for c in clips {
+      if c.id == d.id || !tree.holds(c.id, d.id) {
+        continue
+      }
+      match near {
+        Some(n) => if tree.holds(n.id, c.id) { near = Some(c) }
+        None => near = Some(c)
+      }
+    }
+    let nearest : Array[view::Drawn] = []
+    match near {
+      Some(n) => nearest.push(n)
+      None => ()
+    }
+    for c in nearest {
+      if align_round(c) >= align_round(d) - align_slack {
+        continue
+      }
+      let across = align_scrolled(tree, scrollers, Some(c.id), d.id, true)
+      let down = align_scrolled(tree, scrollers, Some(c.id), d.id, false)
+      let hidden = fn(x : Double, y : Double, w : Double, h : Double) -> Bool {
+        let mut after = false
+        for k in drawn {
+          if k.id == d.id {
+            after = true
+            continue
+          }
+          if after && align_is_ground(k) && align_ground_alpha(k) > 0.99 && seen_alpha(k) > 0.99 && k.x <= x + align_slack && k.y <= y + align_slack && k.x + k.w >= x + w - align_slack && k.y + k.h >= y + h - align_slack {
+            return true
+          }
+        }
+        false
+      }
+      let cut_left = d.x < c.x - align_slack && !hidden(c.x, d.y, 0.0, d.h)
+      let cut_right = d.x + d.w > c.x + c.w + align_slack && !hidden(c.x + c.w, d.y, 0.0, d.h)
+      let cut_top = d.y < c.y - align_slack && !hidden(d.x, c.y, d.w, 0.0)
+      let cut_foot = d.y + d.h > c.y + c.h + align_slack && !hidden(d.x, c.y + c.h, d.w, 0.0)
+      let x_cut = !across && c.clips_way != 1 && (cut_left || cut_right)
+      let y_cut = !down && c.clips_way != 2 && (cut_top || cut_foot)
+      let meets = d.x < c.x + c.w && d.x + d.w > c.x && d.y < c.y + c.h && d.y + d.h > c.y
+      if meets && (x_cut || y_cut) {
+        out.push(
+          "cut: \{tree.drawn_name(d.id)} at (\{align_tenth(d.x)}, \{align_tenth(d.y)}) \{align_tenth(d.w)}×\{align_tenth(d.h)}, round \{d.radius}, is cut by \{tree.drawn_name(c.id)} at (\{align_tenth(c.x)}, \{align_tenth(c.y)}) \{align_tenth(c.w)}×\{align_tenth(c.h)}: its corners drawn flat",
+        )
+      }
+    }
+  }
+  out
+}
+
+///| What floats over a desktop window (a menu, a popover, a toast) stays clear of the window's sides by `sp_8` at least.
+fn float_faults(tree : view::Tree, grounds : Array[view::Drawn], scrollers : Array[(view::NodeId, Bool)], sw : Double) -> Array[String] {
+  let out : Array[String] = []
+  for d in grounds {
+    if !align_floats(d) || d.w >= sw - 1.0 || align_scrolled(tree, scrollers, None, d.id, true) {
+      continue
+    }
+    let least = desktop_tokens::sp_8 - align_slack
+    if d.x < least || sw - (d.x + d.w) < least {
+      out.push(
+        "float: \{tree.drawn_name(d.id)} at (\{align_tenth(d.x)}, \{align_tenth(d.y)}) \{align_tenth(d.w)}×\{align_tenth(d.h)} stands \{align_tenth(d.x)} from the window's start and \{align_tenth(sw - d.x - d.w)} from its end, under \{desktop_tokens::sp_8}",
+      )
+    }
+  }
+  out
+}
+
+///| Lines between rows that stand out of the ground they are drawn on, or start neither under the row's words nor at
+///| the ground's edge.
+fn rule_faults(
+  drawn : Array[view::Drawn],
+  grounds : Array[view::Drawn],
+  frame_of : (view::Drawn) -> Option[view::Drawn],
+  sw : Double,
+) -> Array[String] {
+  let out : Array[String] = []
+  for d in grounds {
+    if !align_is_rule(d) || d.h > 1.01 {
+      continue
+    }
+    match frame_of(d) {
+      Some(f) => {
+        if d.x < f.x - align_slack || d.x + d.w > f.x + f.w + align_slack {
+          out.push(
+            "rule: the line at (\{align_tenth(d.x)}, \{align_tenth(d.y)}) \{align_tenth(d.w)} long stands out of the ground at (\{align_tenth(f.x)}, \{align_tenth(f.y)}) \{align_tenth(f.w)}×\{align_tenth(f.h)} it is drawn on",
+          )
+        } else if !align_floats(f) && f.radius >= desktop_tokens::r_m - align_slack && f.w < sw * 0.95 && (f.x + f.w - (d.x + d.w)).abs() > align_slack {
+          out.push(
+            "rule: the line at (\{align_tenth(d.x)}, \{align_tenth(d.y)}) \{align_tenth(d.w)} long stops \{align_tenth(f.x + f.w - (d.x + d.w))} short of the end of the group at (\{align_tenth(f.x)}, \{align_tenth(f.y)}) \{align_tenth(f.w)} wide it is drawn in",
+          )
+        } else if !align_floats(f) && d.x > f.x + align_slack {
+          let mut top = d.y - 2.0 * (desktop_tokens::ctl_xl + desktop_tokens::sp_8)
+          for o in grounds {
+            if o.id != d.id && align_is_rule(o) && o.h <= 1.01 && o.y < d.y - align_slack && o.y > top && o.x < d.x + d.w && o.x + o.w > d.x {
+              top = o.y
+            }
+          }
+          let mut seen = false
+          let mut under = false
+          let mut first = 1.0e9
+          for w in drawn {
+            if w.words.length() == 0 || w.alpha <= 0.01 || w.x < f.x - align_slack || w.x >= f.x + f.w / 2.0 {
+              continue
+            }
+            if w.y >= top && w.y + w.h <= d.y + align_slack {
+              seen = true
+              if (w.x - d.x).abs() <= align_slack {
+                under = true
+              }
+              if w.x < first {
+                first = w.x
+              }
+            }
+          }
+          if seen && !under {
+            out.push(
+              "rule: the line at (\{align_tenth(d.x)}, \{align_tenth(d.y)}) starts under none of the words of the row over it (the first at \{align_tenth(first)}): under them, or from the side of what it lies on",
+            )
+          }
+        }
+      }
+      None => ()
+    }
+  }
+  out
+}
+
+///| Single-glyph round discs and compact square icon buttons whose directional or asymmetric glyph is geometrically
+///| centred without optical compensation (`Glyph(..., optical=true)`).
+fn optical_faults(tree : view::Tree, drawn : Array[view::Drawn], grounds : Array[view::Drawn], sw : Double) -> Array[String] {
+  let out : Array[String] = []
+  let owner = fn(d : view::Drawn) -> Option[view::Drawn] {
+    let mut best : Option[view::Drawn] = None
+    for g in grounds {
+      if g.id == d.id || !tree.holds(g.id, d.id) {
+        continue
+      }
+      match best {
+        Some(b) => if g.w * g.h < b.w * b.h { best = Some(g) }
+        None => best = Some(g)
+      }
+    }
+    best
+  }
+  // (round discs AND compact square desktop icon buttons that hold a single drawn glyph)
+  let buttons : Array[view::Drawn] = []
+  for g in grounds {
+    if g.h >= 20.0 && g.h <= 48.0 && (g.w - g.h).abs() <= 4.0 && !align_is_rule(g) && g.x >= 0.0 && g.x + g.w <= sw {
+      buttons.push(g)
+    }
+  }
+  if buttons.length() == 0 {
+    return out
+  }
+  for g in buttons {
+    let items : Array[view::Drawn] = []
+    for d in drawn {
+      if !align_is_content(d) || seen_alpha(d) <= 0.01 {
+        continue
+      }
+      match owner(d) {
+        Some(o) if o.id == g.id => items.push(d)
+        _ => ()
+      }
+    }
+    if items.length() != 1 {
+      continue
+    }
+    let d = items[0]
+    if !align_drawn_glyph(d) || !align_within(d, g, align_slack) {
+      continue
+    }
+    let gx = g.x + g.w / 2.0
+    let gy = g.y + g.h / 2.0
+    let ix = d.x + d.w / 2.0
+    let iy = d.y + d.h / 2.0
+    // (1) Open 3-point chevron
+    if d.shapes.length() == 1 && d.shapes[0].stroke != 0L && d.shapes[0].fill == 0L && d.shapes[0].outlines.length() == 1 {
+      let (pts, closed) = d.shapes[0].outlines[0]
+      if !closed && pts.length() == 6 {
+        let (x0, y0, x1, y1, x2, y2) = (pts[0], pts[1], pts[2], pts[3], pts[4], pts[5])
+        let l1 = ((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)).sqrt()
+        let l2 = ((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1)).sqrt()
+        let sym_arms = l1 > 0.5 && (l1 - l2).abs() <= l1 * 0.1
+        let axis_aligned = (x0 - x2).abs() <= 0.5 || (y0 - y2).abs() <= 0.5
+        let min_x = if x0 < x1 { if x0 < x2 { x0 } else { x2 } } else if x1 < x2 { x1 } else { x2 }
+        let max_x = if x0 > x1 { if x0 > x2 { x0 } else { x2 } } else if x1 > x2 { x1 } else { x2 }
+        let min_y = if y0 < y1 { if y0 < y2 { y0 } else { y2 } } else if y1 < y2 { y1 } else { y2 }
+        let max_y = if y0 > y1 { if y0 > y2 { y0 } else { y2 } } else if y1 > y2 { y1 } else { y2 }
+        let span_x = max_x - min_x
+        let span_y = max_y - min_y
+        if sym_arms && axis_aligned && span_x > d.w * 0.15 && span_y > d.h * 0.15 {
+          let hdx = (x0 + x1 + x2) / 3.0 - (min_x + max_x) / 2.0
+          let hdy = (y0 + y1 + y2) / 3.0 - (min_y + max_y) / 2.0
+          let min_nudge_x = d.w * 0.015
+          let min_nudge_y = d.h * 0.015
+          if hdx.abs() >= d.w * 0.03 {
+            let off_x = ix - gx
+            let toward_tip = if hdx > 0.0 { -off_x } else { off_x }
+            if toward_tip < min_nudge_x {
+              out.push(
+                "optical: \{tree.drawn_name(g.id)} at (\{align_tenth(g.x)}, \{align_tenth(g.y)}) \{align_tenth(g.w)}×\{align_tenth(g.h)} holds a chevron centred geometrically (dx=\{align_tenth(off_x)}) instead of optically toward its tip (`Glyph(..., optical=true)`)",
+              )
+            }
+          }
+          if hdy.abs() >= d.h * 0.03 {
+            let off_y = iy - gy
+            let toward_tip = if hdy > 0.0 { -off_y } else { off_y }
+            if toward_tip < min_nudge_y {
+              out.push(
+                "optical: \{tree.drawn_name(g.id)} at (\{align_tenth(g.x)}, \{align_tenth(g.y)}) \{align_tenth(g.w)}×\{align_tenth(g.h)} holds a chevron centred geometrically (dy=\{align_tenth(off_y)}) instead of optically toward its tip (`Glyph(..., optical=true)`)",
+              )
+            }
+          }
+        }
+      }
+    }
+    // (2) Purely solid filled asymmetric glyph
+    let mut pure_fill = true
+    let mut area = 0.0
+    let mut mx = 0.0
+    let mut my = 0.0
+    for sh in d.shapes {
+      if sh.stroke != 0L {
+        pure_fill = false
+        break
+      }
+      if sh.fill == 0L {
+        continue
+      }
+      for o in sh.outlines {
+        let (pts, _) = o
+        let n = pts.length() / 2
+        if n < 3 {
+          continue
+        }
+        for i in 0..<n {
+          let j = (i + 1) % n
+          let (x0, y0, x1, y1) = (pts[i * 2], pts[i * 2 + 1], pts[j * 2], pts[j * 2 + 1])
+          let cr = x0 * y1 - x1 * y0
+          area = area + cr / 2.0
+          mx = mx + (x0 + x1) * cr / 6.0
+          my = my + (y0 + y1) * cr / 6.0
+        }
+      }
+    }
+    if pure_fill && area.abs() > 1.0e-6 {
+      let cx = d.x + mx / area
+      let cy = d.y + my / area
+      if (cx - gx).abs() > align_mid_slack || (cy - gy).abs() > align_mid_slack {
+        out.push(
+          "optical: \{tree.drawn_name(g.id)} at (\{align_tenth(g.x)}, \{align_tenth(g.y)}) \{align_tenth(g.w)}×\{align_tenth(g.h)} holds a solid glyph whose ink centroid stands off its middle by (\{align_tenth(cx - gx)}, \{align_tenth(cy - gy)}) (`Glyph(..., optical=true)`)",
+        )
+      }
+    }
+  }
+  out
+}
+
+///| Fails the test with every fault `alignment_faults` finds, under `label`.
+pub fn assert_aligned(t : ui::Tester, label~ : String = "") -> Unit {
+  let faults = alignment_faults(t)
+  if faults.length() > 0 {
+    let mut s = "aligned \{label}: \{faults.length()} fault(s)"
+    for f in faults {
+      s = s + "\n  " + f
+    }
+    halt::saying(s, loc="desktop_audit/align.pion")
+  }
+}
