@@ -22,7 +22,8 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
      look shows under a finger too (`HOVER_WITHOUT_PRESS`), what a hover fades in takes presses only while it is seen
      (`HOVER_CLICK_THROUGH`: no transparent control that still catches the click), a hand pointer only on what presses
      (`CURSOR_ON_STATIC`).
-  8. Optical alignment said once (`OPTICAL_LOCAL_FN`, `OPTICAL_LITERAL_DX`, `OPTICAL_DISC_MISSING`).
+  8. Optical & multi-line alignment said once (`OPTICAL_LOCAL_FN`, `OPTICAL_LITERAL_DX`, `OPTICAL_DISC_MISSING`,
+     `MULTILINE_MIDDLE_ALIGN`).
 
 usage: python3 scripts/check_arch.py [--root DIR]
 """
@@ -645,11 +646,17 @@ def check_curves_and_presses(root):
     return faults
 
 
-# --- 8. Optical alignment ---------------------------------------------------------------------------------------------
+# --- 8. Optical & multi-line alignment --------------------------------------------------------------------------------
 OPTICAL_LOCAL_FN_RE = re.compile(r"^\s*(?:pub\s+)?fn\s+optical_(?:dx|dy|offset)\b", re.M)
 GLYPH_CALL_RE = re.compile(r"\bGlyph\s*\(")
 GLYPH_LITERAL_DXY_RE = re.compile(r"\b(?:dx|dy)\s*=\s*-?[0-9]+(?:\.[0-9]+)?\b")
 DISC_HELPER_RE = re.compile(r"\b(?:dark_disc|ink_disc|round_disc)\s*\(")
+SQUARE_DISC_BLOCK_RE = re.compile(r"\bfn\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*view::View)?\s*\)\s*(?:->\s*Unit\s*)?\{")
+FIXED_SQUARE_RE = re.compile(r"\.fixed\s*\(\s*([A-Za-z0-9_:.()]+)\s*,\s*\1\s*\)")
+ROW_MIDDLE_RE = re.compile(r"\.row\s*\(\s*view::Live::Is\s*\(\s*true\s*\)\s*\)")
+ALONG_MIDDLE_RE = re.compile(r"\.lines_up\s*\(\s*view::Live::Is\s*\(\s*Some\s*\(\s*view::Along::Middle\s*\)\s*\)\s*\)")
+LEAD_MARK_RE = re.compile(r"\b(?:Glyph|Spinner|check_box|radio_mark)\s*\(")
+MULTILINE_TEXT_RE = re.compile(r"\b(?:lines\s*=\s*Lines::(?:Wrap|Max\s*\()|wrap\s*=\s*true)\b")
 
 
 def check_optical_governance(root):
@@ -669,17 +676,63 @@ def check_optical_governance(root):
             if GLYPH_LITERAL_DXY_RE.search(call):
                 faults.append(f"[OPTICAL_LITERAL_DX] {rel}:{_line_at(stripped, m.start())}: literal `dx`/`dy` in `Glyph(...)`; use `optical=true` or a `desktop_tokens::optical_*` token")
         raw_lines = raw.splitlines()
+        seen_disc = set()
         for start_line, stmt in top_level_statements(stripped, include_bodies=True):
-            if not DISC_HELPER_RE.search(stmt):
-                continue
-            for m in GLYPH_CALL_RE.finditer(stmt):
-                call = _balanced_call(stmt, m.end() - 1)
-                if "optical=true" in call or re.search(r"\bturn\s*=", call):
-                    continue
-                lineno = start_line + stmt[: m.start()].count("\n")
-                if 0 < lineno <= len(raw_lines) and "optical-exempt" in raw_lines[lineno - 1]:
-                    continue
-                faults.append(f"[OPTICAL_DISC_MISSING] {rel}:{lineno}: `Glyph(...)` inside a round disc without `optical=true`")
+            if DISC_HELPER_RE.search(stmt):
+                for m in GLYPH_CALL_RE.finditer(stmt):
+                    call = _balanced_call(stmt, m.end() - 1)
+                    if "optical=true" in call or re.search(r"\bturn\s*=", call):
+                        continue
+                    lineno = start_line + stmt[: m.start()].count("\n")
+                    if 0 < lineno <= len(raw_lines) and "optical-exempt" in raw_lines[lineno - 1]:
+                        continue
+                    seen_disc.add(lineno)
+                    faults.append(f"[OPTICAL_DISC_MISSING] {rel}:{lineno}: `Glyph(...)` inside a round disc without `optical=true`")
+        # Also catch desktop fixed-square centred containers (`.fixed(d, d)` + `.center()`) holding a `Glyph(...)`
+        for bm in SQUARE_DISC_BLOCK_RE.finditer(stripped):
+            vname = bm.group(1)
+            body = _balanced_block(stripped, bm.end() - 1)
+            if FIXED_SQUARE_RE.search(body) and ".center()" in body:
+                direct_glyph = re.compile(rf"\bGlyph\s*\(\s*{re.escape(vname)}\b")
+                for gm in direct_glyph.finditer(body):
+                    call = _balanced_call(body, gm.end() - len(vname) - 1)
+                    # re-slice from the actual '(' of Glyph(
+                    open_p = body.find("(", gm.start())
+                    call = _balanced_call(body, open_p)
+                    if "optical=true" in call or re.search(r"\bturn\s*=", call):
+                        continue
+                    lineno = _line_at(stripped, bm.end() - 1 + gm.start())
+                    if lineno in seen_disc:
+                        continue
+                    if 0 < lineno <= len(raw_lines) and "optical-exempt" in raw_lines[lineno - 1]:
+                        continue
+                    seen_disc.add(lineno)
+                    faults.append(
+                        f"[OPTICAL_DISC_MISSING] {rel}:{lineno}: `Glyph({vname}, ...)` inside a centred square/round icon container without `optical=true`"
+                    )
+            # Multi-line prose row check: a single row block using `Along::Middle` directly pairing a leading mark with
+            # a wrapping / multi-line `Label` must use `lines_up_first_line(view::Live::Is(true))` instead.
+            if ROW_MIDDLE_RE.search(body) and ALONG_MIDDLE_RE.search(body) and "lines_up_first_line" not in body:
+                # Inspect only statements owned directly by this row closure (shallow brace depth <= 2)
+                if LEAD_MARK_RE.search(body) and MULTILINE_TEXT_RE.search(body):
+                    # Verify the multiline Label is directly inside this row (no nested `.row(` separator between them)
+                    ml = MULTILINE_TEXT_RE.search(body)
+                    lm = LEAD_MARK_RE.search(body)
+                    # Check that the row's own `vname` is passed to the `lines_up(Middle)` call
+                    if re.search(rf"\b{re.escape(vname)}\b[^;{{}}]*\.lines_up\s*\(\s*view::Live::Is\s*\(\s*Some\s*\(\s*view::Along::Middle\s*\)\s*\)\s*\)", body):
+                        lineno = _line_at(stripped, bm.end() - 1 + ml.start())
+                        mid_line = _line_at(stripped, bm.end() - 1 + ALONG_MIDDLE_RE.search(body).start())
+                        if not (
+                            (0 < mid_line <= len(raw_lines) and "multiline-middle-exempt" in raw_lines[mid_line - 1])
+                            or (0 < lineno <= len(raw_lines) and "multiline-middle-exempt" in raw_lines[lineno - 1])
+                        ):
+                            # Only flag when the leading mark and multiline label share this row (not a nested column with sibling rows)
+                            if re.search(rf"\b(?:Glyph|Spinner|check_box|radio_mark)\s*\(\s*{re.escape(vname)}\b", body) or re.search(
+                                rf"\b{re.escape(vname)}\.show\([^)]*,\s*fn\s*\([^)]*\)[^{{]*\{{[^}}]*\b(?:Glyph|Spinner)\s*\(", body
+                            ):
+                                faults.append(
+                                    f"[MULTILINE_MIDDLE_ALIGN] {rel}:{mid_line}: row `{vname}` pairs a leading mark with multi-line text using `Along::Middle`; use `lines_up_first_line(view::Live::Is(true))`"
+                                )
     return faults
 
 

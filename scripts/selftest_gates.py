@@ -481,6 +481,16 @@ def test_optical_governance():
         ("OPTICAL_LOCAL_FN", "packages/desktop_ui/src/a_opt.pion", "fn optical_dx(s : Double) -> Double { s }\n"),
         ("OPTICAL_LITERAL_DX", "packages/desktop_ui/src/m_opt.pion", 'pub fn O(p : Int) -> Int { Glyph(p, "chevron-right", dx=1.0) }\n'),
         ("OPTICAL_DISC_MISSING", "packages/desktop_ui/src/m_disc.pion", 'pub fn D(p : Int) -> Int { let _ = round_disc(p)\n Glyph(p, "chevron-right") }\n'),
+        (
+            "OPTICAL_DISC_MISSING",
+            "packages/desktop_ui/src/m_sq_disc.pion",
+            'pub fn Sq(p : view::View) -> Unit {\n  let _ = p.box(fn(b : view::View) -> Unit {\n    let _ = b.fixed(d, d).center()\n    let _ = Glyph(b, name="arrow-up")\n  })\n}\n',
+        ),
+        (
+            "MULTILINE_MIDDLE_ALIGN",
+            "packages/desktop_ui/src/m_ml_bad.pion",
+            'pub fn Ml(p : view::View) -> Unit {\n  let _ = p.box(fn(line : view::View) -> Unit {\n    let _ = line.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))\n    let _ = Glyph(line, name="info")\n    let _ = Label(line, text=fn() { "x" }, lines=Lines::Max(2))\n  })\n}\n',
+        ),
     ]
     for code, fname, body in cases_fail:
         with tempfile.TemporaryDirectory() as td:
@@ -500,10 +510,23 @@ def test_optical_governance():
             '  let _ = Glyph(p, "chevron-right", optical=true)\n'
             '  Glyph(p, "x") // optical-exempt\n'
             '}\n'
+            'pub fn Sq(p : view::View) -> Unit {\n'
+            '  let _ = p.box(fn(b : view::View) -> Unit {\n'
+            '    let _ = b.fixed(d, d).center()\n'
+            '    let _ = Glyph(b, name="arrow-up", optical=true)\n'
+            '  })\n'
+            '}\n'
+            'pub fn Ml(p : view::View) -> Unit {\n'
+            '  let _ = p.box(fn(line : view::View) -> Unit {\n'
+            '    let _ = line.row(view::Live::Is(true)).lines_up_first_line(view::Live::Is(true))\n'
+            '    let _ = Glyph(line, name="info")\n'
+            '    let _ = Label(line, text=fn() { "x" }, lines=Lines::Max(2))\n'
+            '  })\n'
+            '}\n'
         )
         write_tree(root, files)
         rc, out = run_arch(root)
-        assert rc == 0, f"expected optical=true / optical-exempt to pass:\n{out}"
+        assert rc == 0, f"expected optical=true / optical-exempt / lines_up_first_line to pass:\n{out}"
 
 
 # --- check_invar_rev -------------------------------------------------------------------------------------------------
