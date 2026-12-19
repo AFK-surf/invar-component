@@ -1,0 +1,214 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| `during` lays nothing out on any frame a host draws of it (a second of them: an atom may spring its corners or
+///| its segments to where the new look puts them), at least one frame drawn where `drawn` says it must be, and then
+///| the window rests. A change that leaves a component as it was (the material, for a card that does not float) draws
+///| nothing and passes where `drawn` is `false`.
+fn tw_test_quiet(t : ui::Tester, during : () -> Unit, label~ : String, drawn~ : Bool = false) -> Unit {
+  let laid = test_support_laid(t, during, frames=240)
+  if drawn && laid.length() == 0 {
+    abort("\{label}: no frame drawn")
+  }
+  if test_support_most(laid) != 0 {
+    abort("\{label}: laid out on a frame of its motion: \{test_support_say(laid)}")
+  }
+  let idle = test_support_idle(t)
+  if idle != 0 {
+    abort("\{label}: \{idle} frame(s) drawn at rest")
+  }
+}
+
+///| What every C6 component is held to, in a laptop window in the default look: something drawn; a hover swept across
+///| its canvas, a wheel, a drag and a press laying nothing out on any frame and the window then at rest; the suite turned
+///| square (`Lyra`), dark, to liquid glass, to another accent and chart ink, each drawn again with nothing laid out, then
+///| at rest.
+fn tw_test_exercise(name : String, body : (view::View) -> Unit) -> Unit {
+  let preset = test_support_preset()
+  let t = test_support_tester(preset, body)
+  t.set_frame_period(1000.0 / 240.0)
+  debug_assert(t.drawn().length() > 0, "\{name}: nothing drawn")
+  let laid_seen = signals::ref_new(0)
+  let frames_seen = signals::ref_new(0)
+  t.each_frame(Some(fn() {
+    let p = t.frame_perf()
+    laid_seen.v = laid_seen.v + (if p.tree_laid > p.laid { p.tree_laid } else { p.laid })
+    frames_seen.v = frames_seen.v + 1
+  }))
+  for step in 0..<14 {
+    t.move_to(80.0 + step.to_double() * 70.0, 110.0 + (step % 5).to_double() * 22.0)
+  }
+  t.wheel(560.0, 150.0, -120.0)
+  t.drag(640.0, 150.0, 460.0, 140.0, steps=6)
+  t.press_at(300.0, 140.0)
+  t.release(300.0, 140.0)
+  t.each_frame(None)
+  if laid_seen.v != 0 {
+    abort("\{name}: hover, wheel, drag and press laid out \{laid_seen.v} node(s) over \{frames_seen.v} frame(s)")
+  }
+  // (a second of the frames a host draws for what the press set going: a button's pulse, a meter's morph)
+  let settling = test_support_laid(t, fn() { () }, frames=240)
+  if test_support_most(settling) != 0 {
+    abort("\{name}: what the press set going laid out: \{test_support_say(settling)}")
+  }
+  let idle = test_support_idle(t)
+  if idle != 0 {
+    abort("\{name}: \{idle} frame(s) drawn at rest after its interaction")
+  }
+  let set = fn(f : (desktop_tokens::SuitePreset) -> desktop_tokens::SuitePreset) -> () -> Unit {
+    fn() { preset.set(f(preset.get())) }
+  }
+  tw_test_quiet(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, style: desktop_tokens::DesktopStyle::Lyra } }), label="\{name}: Lyra", drawn=true)
+  tw_test_quiet(t, set(fn(p) { p.with_dark(true) }), label="\{name}: dark", drawn=true)
+  tw_test_quiet(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, material: desktop_tokens::SurfaceMaterial::LiquidGlass } }), label="\{name}: liquid glass")
+  tw_test_quiet(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, accent: desktop_tokens::AccentColor::Violet } }), label="\{name}: accent")
+  tw_test_quiet(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, chart: desktop_tokens::AccentColor::Amber } }), label="\{name}: chart")
+  t.dispose()
+}
+
+///| A run of an orchestrator, two sub-agents and their model and tool calls (`n` extra tool calls under the first
+///| sub-agent).
+fn tw_test_trace(n~ : Int = 0) -> Array[TraceSpan] {
+  let out = [
+    trace_span("root", 0.0, 4200.0, name="orchestrate", kind=TraceKind::Agent, cost=0.004),
+    trace_span("plan", 20.0, 900.0, parent_id="root", name="plan", kind=TraceKind::Llm, cost=0.012),
+    trace_span("a", 950.0, 3100.0, parent_id="root", name="research", kind=TraceKind::Agent),
+    trace_span("a1", 1000.0, 2600.0, parent_id="a", name="search", kind=TraceKind::Tool, cost=0.002),
+    trace_span("a2", 2650.0, 3050.0, parent_id="a", name="read", kind=TraceKind::Tool, status=SpanStatus::Warning),
+    trace_span("b", 3150.0, 4150.0, parent_id="root", name="write", kind=TraceKind::Llm, cost=0.021),
+  ]
+  for i in 0..<n {
+    let s = 1000.0 + i.to_double() * 1.5
+    out.push(trace_span("x\{i}", s, s + 1.0, parent_id="a", kind=TraceKind::Tool))
+  }
+  out
+}
+
+test "trace: rows go parent then children by start; depths, the slowest call and words" {
+  // (given out of order, a child before its parent)
+  let spans = [
+    trace_span("c", 30.0, 40.0, parent_id="p"),
+    trace_span("p", 0.0, 100.0),
+    trace_span("b", 10.0, 20.0, parent_id="p"),
+    trace_span("q", 50.0, 60.0),
+    trace_span("loop1", 70.0, 80.0, parent_id="loop2"),
+    trace_span("loop2", 70.0, 90.0, parent_id="loop1"),
+  ]
+  let (rows, depths) = trace_rows(spans)
+  assert_eq(rows[1], 0)
+  assert_eq(rows[2], 1)
+  assert_eq(rows[0], 2)
+  assert_eq(rows[3], 3)
+  assert_eq(depths[0], 1)
+  assert_eq(depths[1], 0)
+  // (a cycle with no root still gets a row each)
+  assert_true(rows[4] >= 4 && rows[5] >= 4 && rows[4] != rows[5])
+  let th = desktop_tokens::Theme::light()
+  let drawn = trace_waterfall_spans(tw_test_trace(), th)
+  let mut critical = ""
+  for s in drawn {
+    if s.critical {
+      critical = s.id
+    }
+  }
+  // (search, 1.6 s, is the slowest model or tool call)
+  assert_eq(critical, "a1")
+  assert_eq(drawn[1].color, th.chart.c1)
+  assert_eq(drawn[4].color, 0L)
+  // (root's own time: 4.2 s less its three children's 0.88 + 2.15 + 1.0)
+  assert_true(test_support_near(drawn[0].self_fraction, (4200.0 - 880.0 - 2150.0 - 1000.0) / 4200.0))
+  let flame = trace_waterfall_spans(tw_test_trace(), th, by_depth=true)
+  assert_eq(flame[3].lane, 2)
+  assert_eq(trace_summary(tw_test_trace()), "6 spans · 4.2 s · $0.039")
+  assert_eq(trace_summary([]), "No spans")
+  assert_eq(trace_ms_text(842.4), "842 ms")
+  assert_eq(trace_ms_text(1249.0), "1.2 s")
+  assert_eq(trace_cost_text(0.0425), "$0.043")
+  assert_eq(trace_share_text(0.536), "54%")
+  assert_eq(inference_summary(312.0, 2312.0, 96), "TTFT 312 ms · 48 tok/s")
+}
+
+test "trace: time split shares, tracks, workflow runs and the newest events" {
+  let slices = [
+    time_slice(AgentState::Working, 0.0, 540.0),
+    time_slice(AgentState::Tools, 540.0, 740.0),
+    time_slice(AgentState::WaitingOnYou, 740.0, 860.0),
+    time_slice(AgentState::Idle, 860.0, 1000.0),
+  ]
+  assert_eq(time_split_summary(slices), "Working 54% · Tools 20% · Waiting on you 12% · Idle 14%")
+  let th = desktop_tokens::Theme::dark()
+  assert_eq(time_split_spans(slices, th)[2].color, th.warning)
+  let items = [track_item("1", "planner", 0.0, 10.0), track_item("2", "coder", 5.0, 20.0), track_item("3", "planner", 30.0, 40.0, status=SpanStatus::Error)]
+  assert_eq(track_names(items).length(), 2)
+  let lanes = track_spans(items, th)
+  assert_eq(lanes[2].lane, 0)
+  assert_eq(lanes[1].lane, 1)
+  assert_eq(lanes[2].color, 0L)
+  let runs = [workflow_run("r1", [track_item("fetch", "", 0.0, 5.0), track_item("send", "", 5.0, 9.0)], approval=9.0), workflow_run("r2", [track_item("fetch", "", 2.0, 6.0)])]
+  assert_eq(workflow_summary(runs), "2 runs · 1 waiting on approval")
+  assert_eq(workflow_spans(runs, th).length(), 3)
+  assert_eq(workflow_markers(runs, th)[0].lane, 0)
+  let events = [activity_event("e1", "planner", "Planned", 0.0, 10.0), activity_event("e2", "coder", "Wrote", 10.0, 30.0), activity_event("e3", "coder", "Tested", 30.0, 35.0)]
+  let newest = activity_latest(events, 2)
+  assert_eq(newest.length(), 2)
+  assert_eq(newest[0].id, "e3")
+  assert_eq(activity_items(events)[1].track, "coder")
+}
+
+test "trace: every trace component draws, hovers, zooms, pans and switches the suite laying nothing out, then rests" {
+  let spans = tw_test_trace(n=1200)
+  tw_test_exercise("TraceWaterfall", fn(p) { let _ = TraceWaterfall(p, spans=fn() { spans }) })
+  tw_test_exercise("Trace", fn(p) { let _ = Trace(p, spans=fn() { spans }) })
+  tw_test_exercise("AgentFlameGraph", fn(p) { let _ = AgentFlameGraph(p, spans=fn() { spans }) })
+  let phases = [inference_phase("queue", 0.0, 40.0), inference_phase("prefill", 40.0, 312.0), inference_phase("decode", 312.0, 2312.0)]
+  tw_test_exercise("InferenceTrace", fn(p) { let _ = InferenceTrace(p, phases=fn() { phases }, first_token=fn() { 312.0 }, tokens=fn() { 96 }) })
+  let slices = [time_slice(AgentState::Working, 0.0, 540.0), time_slice(AgentState::Tools, 540.0, 740.0), time_slice(AgentState::Idle, 740.0, 1000.0)]
+  tw_test_exercise("AgentTimeSplit", fn(p) { let _ = AgentTimeSplit(p, slices=fn() { slices }) })
+  let items : Array[TrackItem] = []
+  for i in 0..<600 {
+    let s = i.to_double() * 4.0
+    items.push(track_item("i\{i}", "agent \{i % 4}", s, s + 3.0, kind=if i % 2 == 0 { TraceKind::Llm } else { TraceKind::Tool }))
+  }
+  tw_test_exercise("AgentTiming", fn(p) { let _ = AgentTiming(p, items=fn() { items }, handoffs=fn() { [400.0, 1200.0] }) })
+  tw_test_exercise("Timeline", fn(p) { let _ = Timeline(p, items=fn() { items }, now=fn() { Some(900.0) }) })
+  let runs = [
+    workflow_run("r1", [track_item("fetch", "", 0.0, 5.0), track_item("send", "", 5.0, 9.0)], approval=9.0),
+    workflow_run("r2", [track_item("fetch", "", 2.0, 6.0, status=SpanStatus::Running)]),
+  ]
+  tw_test_exercise("WorkflowRunTimeline", fn(p) { let _ = WorkflowRunTimeline(p, runs=fn() { runs }, now=fn() { Some(7.0) }) })
+  let events : Array[ActivityEvent] = []
+  for i in 0..<400 {
+    let s = i.to_double() * 10.0
+    events.push(activity_event("e\{i}", "agent \{i % 3}", "Step \{i}", s, s + 8.0))
+  }
+  tw_test_exercise("AgentActivityLog", fn(p) { let _ = AgentActivityLog(p, events=fn() { events }) })
+  tw_test_exercise("ActivityItem", fn(p) { let _ = ActivityItem(p, event=fn() { events[3] }) })
+}
+
+test "trace: a pressed span is chosen and handed on; the log shows only its newest events" {
+  let chosen = signals::signal("")
+  let events_sig = signals::signal([activity_event("e1", "planner", "Planned the work", 0.0, 10.0)])
+  let preset = test_support_preset()
+  let t = test_support_tester(preset, fn(p) {
+    let _ = TraceWaterfall(p, spans=fn() { tw_test_trace() }, on_select=fn(id) { chosen.set(id) })
+    let _ = AgentActivityLog(p, events=fn() { events_sig.get() }, latest=2)
+  })
+  // (the root's bar fills the first row, across the whole axis)
+  t.press_at(640.0, 84.0)
+  t.release(640.0, 84.0)
+  let _ = t.frames(4, ms=16.0)
+  assert_eq(chosen.get(), "root")
+  let _ = test_support_words(t, "Planned the work")
+  events_sig.set([
+    activity_event("e1", "planner", "Planned the work", 0.0, 10.0),
+    activity_event("e2", "coder", "Wrote the patch", 10.0, 30.0),
+    activity_event("e3", "coder", "Ran the tests", 30.0, 35.0),
+  ])
+  let _ = t.frames(30, ms=16.0)
+  let _ = test_support_words(t, "Ran the tests")
+  let _ = test_support_words(t, "Wrote the patch")
+  assert_eq(test_support_count(t, fn(d) { d.words == "Planned the work" }), 0)
+  t.dispose()
+}

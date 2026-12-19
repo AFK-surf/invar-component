@@ -1,0 +1,168 @@
+import "desktop_tokens"
+import "signals"
+import "view"
+
+///| Three approval requests: one approved, two pending.
+fn gv_test_requests() -> Array[ApprovalRequest] {
+  [
+    approval_request("r1", "Send the weekly report", state=Approval::Approved),
+    approval_request("r2", "Delete 12 stale branches", detail="git push origin --delete …"),
+    approval_request("r3", "Pay invoice 2041", detail="$1,200 to Example Ltd"),
+  ]
+}
+
+test "governance: approvals, confidence, conflicts, guardrails and fallbacks" {
+  let segs = approval_segments(gv_test_requests())
+  assert_true(test_support_near(segs[0].value, 1.0) && test_support_near(segs[1].value, 2.0) && test_support_near(segs[2].value, 0.0))
+  match approval_current(gv_test_requests()) {
+    Some(q) => assert_eq(q.id, "r2")
+    None => abort("a request is pending")
+  }
+  assert_true(approval_current([approval_request("x", "x", state=Approval::Rejected)]) is None)
+  let th = desktop_tokens::Theme::light()
+  let cs = confidence_series([92.0, 40.0, 70.0], th, 70.0)
+  assert_eq(cs[0].values, [92.0, 0.0, 70.0])
+  assert_eq(cs[1].values, [0.0, 40.0, 0.0])
+  assert_eq(confidence_auto([92.0, 40.0, 70.0], 70.0), 2)
+  let touches = [touch("api.pion", "a"), touch("api.pion", "a"), touch("ui.pion", "b"), touch("api.pion", "b"), touch("db.pion", "c")]
+  assert_eq(conflict_files(touches), ["api.pion"])
+  let grid = conflict_grid(["a", "b", "c"], touches)
+  // (3 heads, 4 distinct touches)
+  assert_eq(grid.length(), 7)
+  assert_true(grid[3].status == DagNodeStatus::Error && grid[4].status == DagNodeStatus::Success)
+  let stages = [stage("input", 980.0), stage("pii", 960.0), stage("tools", 900.0), stage("output", 896.0)]
+  let fs = guardrail_segments(stages, 1000.0)
+  assert_true(fs[2].warned && !fs[0].warned)
+  assert_eq(guardrail_summary(stages, 1000.0), "1000 in · 896 out · 104 stopped")
+  let (fn_, fe) = fallback_parts([("large", false), ("medium", true), ("small", true)], th)
+  // (small, never tried, left out)
+  assert_eq(fn_.length(), 4)
+  assert_true(fn_[1].status == DagNodeStatus::Error && fn_[2].status == DagNodeStatus::Success && fn_[3].id == "response")
+  assert_eq(fe.length(), 3)
+  assert_eq(fe[0].color, th.danger)
+  assert_true(fe[1].active && fe[2].to_id == "response")
+  let (_, none_e) = fallback_parts([("large", false)], th)
+  assert_eq(none_e.length(), 1)
+}
+
+test "governance: taint, threats, cases, sources, experiments, integrations and the repo map" {
+  let th = desktop_tokens::Theme::dark()
+  let steps = [taint_step("read mail"), taint_step("summarise", tainted=true), taint_step("plan"), taint_step("filter", guarded=true), taint_step("send")]
+  let (tn, te) = taint_parts(steps, th)
+  assert_true(tn[0].status == DagNodeStatus::Idle && tn[1].status == DagNodeStatus::Error && tn[2].status == DagNodeStatus::Error)
+  assert_true(tn[3].status == DagNodeStatus::Success && tn[3].shape == DagNodeShape::Diamond && tn[4].status == DagNodeStatus::Idle)
+  // (red from the edge the taint comes in by to the guard; clean past it)
+  assert_eq(te[0].color, th.danger)
+  assert_eq(te[2].color, th.danger)
+  assert_eq(te[3].color, 0L)
+  assert_eq(taint_reach(steps), 2)
+  // (tainted again past the guard: counted as drawn)
+  let again = [taint_step("a", tainted=true), taint_step("g", guarded=true), taint_step("b", tainted=true), taint_step("c")]
+  let (an, _) = taint_parts(again, th)
+  let mut red = 0
+  for n in an {
+    if n.status == DagNodeStatus::Error {
+      red = red + 1
+    }
+  }
+  assert_eq(taint_reach(again), red)
+  assert_eq(red, 3)
+  let (hn, he) = threat_parts([threat_node("web", zone=1), threat_node("db", part=ThreatPart::Store), threat_node("user", part=ThreatPart::External, zone=2)], [data_flow("user", "web"), data_flow("web", "db", pii=true)], th)
+  assert_true(hn[1].status == DagNodeStatus::Warning && hn[1].shape == DagNodeShape::Circle)
+  assert_eq(hn[0].color, th.chart.c2)
+  assert_true(he[1].active && he[1].color == th.danger)
+  let (cn, ce) = case_parts([case_node("intake", item=CaseItem::CaseStage), case_node("verify", stage="intake", active=true), case_node("extra", item=CaseItem::OptionalTask, stage="intake"), case_node("closed", item=CaseItem::Milestone, stage="intake", done=true)])
+  assert_true(cn[1].status == DagNodeStatus::Running && cn[2].status == DagNodeStatus::Muted && cn[3].shape == DagNodeShape::Diamond)
+  assert_eq(ce.length(), 3)
+  assert_eq(ce[1].dashed.length(), 2)
+  let (sn, se) = source_map_parts([extracted("name", "Lin", source="Lin Park"), extracted("city", "Lisbon", source="in Lisbon"), extracted("age", "?")])
+  assert_eq(sn.length(), 5)
+  assert_eq(se.length(), 2)
+  assert_true(sn[4].status == DagNodeStatus::Warning)
+  let (lead, up) = experiment_leader([variant("A", 0.10), variant("B", 0.112), variant("C", 0.09)])
+  assert_eq(lead, 1)
+  assert_eq(trace_share_text(up), "12%")
+  assert_eq(experiment_leader([]).0, -1)
+  let tiles = integration_tiles([integration("github", connected=true), integration("gitlab"), integration("slack", connected=false), integration("linear")], "git", 2)
+  assert_eq(tiles.length(), 2)
+  assert_true(tiles[0].status == DagNodeStatus::Success && tiles[1].status == DagNodeStatus::Idle)
+  match tiles[1].fixed_pos {
+    Some((x, y)) => assert_true(x > 0.0 && y == 0.0)
+    None => abort("a tile stands where it is put")
+  }
+  let files = [repo_file("src/view.pion", 1200), repo_file("src/paint.pion", 600, agent="coder"), repo_file("docs/readme.md", 200), repo_file("build.sh", 40)]
+  let rm = repo_map_nodes(files, 600.0, 400.0, th)
+  assert_eq(rm.length(), 4)
+  assert_true(rm[1].status == DagNodeStatus::Running && rm[1].color == 0L)
+  assert_eq(rm[0].color, th.chart.c1)
+  assert_eq(rm[2].color, th.chart.c2)
+  assert_eq(rm[3].color, th.chart.c3)
+}
+
+test "governance: every oversight component draws, hovers, zooms, pans and switches the suite laying nothing out, then rests" {
+  tw_test_exercise("ApprovalGates", fn(p) { let _ = ApprovalGates(p, requests=fn() { gv_test_requests() }, on_decide=fn(_, _) { () }) })
+  let scores : Array[Double] = []
+  for i in 0..<40 {
+    scores.push(((i * 37) % 100).to_double())
+  }
+  tw_test_exercise("ConfidenceGate", fn(p) { let _ = ConfidenceGate(p, scores=fn() { scores }, threshold=fn() { 70.0 }, on_threshold=fn(_) { () }) })
+  let touches = [touch("api.pion", "a"), touch("ui.pion", "b"), touch("api.pion", "b"), touch("db.pion", "c")]
+  tw_test_exercise("ConflictRadar", fn(p) { let _ = ConflictRadar(p, agents=fn() { ["a", "b", "c"] }, touches=fn() { touches }) })
+  let stages = [stage("input", 980.0), stage("pii", 960.0), stage("tools", 900.0), stage("output", 896.0)]
+  tw_test_exercise("GuardrailFunnel", fn(p) { let _ = GuardrailFunnel(p, stages=fn() { stages }, entered=fn() { 1000.0 }) })
+  tw_test_exercise("FallbackChain", fn(p) { let _ = FallbackChain(p, models=fn() { [("large", false), ("medium", true), ("small", true)] }) })
+  let steps = [taint_step("read mail"), taint_step("summarise", tainted=true), taint_step("filter", guarded=true), taint_step("send")]
+  tw_test_exercise("TaintFlow", fn(p) { let _ = TaintFlow(p, steps=fn() { steps }) })
+  tw_test_exercise("ThreatModel", fn(p) {
+    let _ = ThreatModel(p, nodes=fn() { [threat_node("web"), threat_node("db", part=ThreatPart::Store), threat_node("user", part=ThreatPart::External, zone=1)] }, flows=fn() {
+      [data_flow("user", "web"), data_flow("web", "db", pii=true)]
+    })
+  })
+  tw_test_exercise("CaseModel", fn(p) {
+    let _ = CaseModel(p, nodes=fn() { [case_node("intake", item=CaseItem::CaseStage), case_node("verify", stage="intake", active=true), case_node("closed", item=CaseItem::Milestone, stage="intake")] })
+  })
+  tw_test_exercise("SourceMap", fn(p) { let _ = SourceMap(p, fields=fn() { [extracted("name", "Lin", source="Lin Park"), extracted("age", "?")] }) })
+  tw_test_exercise("ExperimentCard", fn(p) { let _ = ExperimentCard(p, variants=fn() { [variant("A", 0.10), variant("B", 0.112), variant("C", 0.09)] }) })
+  let services : Array[Integration] = []
+  for i in 0..<24 {
+    services.push(if i % 5 == 0 { integration("service \{i}", connected=true) } else { integration("service \{i}") })
+  }
+  tw_test_exercise("IntegrationPicker", fn(p) { let _ = IntegrationPicker(p, services=fn() { services }) })
+  tw_test_exercise("IntegrationSettings", fn(p) {
+    let _ = IntegrationSettings(p, service="Example CRM", on=fn() { true }, on_toggle=fn(_) { () }, used=fn() { 8200.0 }, quota=fn() { 10000.0 }, calls=fn() {
+      [120.0, 180.0, 160.0, 240.0, 210.0, 300.0, 280.0]
+    })
+  })
+  let files : Array[RepoFile] = []
+  for i in 0..<300 {
+    files.push(repo_file("dir\{i % 6}/file\{i}.pion", 20 + (i * 53) % 900, agent=if i % 47 == 0 { "coder" } else { "" }))
+  }
+  tw_test_exercise("RepoMap", fn(p) { let _ = RepoMap(p, files=fn() { files }) })
+}
+
+test "governance: approving the request on top hands it on and the next one takes its place" {
+  let reqs = signals::signal(gv_test_requests())
+  let decided : signals::Signal[Array[String]] = signals::signal([])
+  let preset = test_support_preset()
+  let t = test_support_tester(preset, fn(p) {
+    let _ = ApprovalGates(p, requests=fn() { reqs.get() }, on_decide=fn(id, yes) {
+      let d = decided.get().copy()
+      d.push("\{id}:\{yes}")
+      decided.set(d)
+      let next : Array[ApprovalRequest] = []
+      for q in reqs.get() {
+        next.push(if q.id == id { ApprovalRequest::{ ..q, state: if yes { Approval::Approved } else { Approval::Rejected } } } else { q })
+      }
+      reqs.set(next)
+    })
+  })
+  let _ = test_support_words(t, "Delete 12 stale branches")
+  t.click(view::Role::Button, label="Approve")
+  let _ = t.frames(30, ms=16.0)
+  let _ = test_support_words(t, "Pay invoice 2041")
+  t.click(view::Role::Button, label="Reject")
+  let _ = t.frames(30, ms=16.0)
+  let _ = test_support_words(t, "Nothing waits on you")
+  assert_eq(decided.get(), ["r2:true", "r3:false"])
+  t.dispose()
+}

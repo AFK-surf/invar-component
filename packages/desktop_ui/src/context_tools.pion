@@ -1,0 +1,1305 @@
+///| What an agent holds in mind and the tools it reaches for, on the shared flow and DAG atoms (`a_flow_meter`,
+///| `a_dag_canvas`, and `a_waterfall_bar` for a network tab): `ContextWindow`, `ContextCompaction`, `ContextMap`,
+///| `ContextRelay`, `CacheFlow`, `TokenFlow`, `ToolCallCard`, `ToolActivity`, `ToolCallsNetwork`, `ToolAccessMap`,
+///| `MemoryGraph`, `MemoryPanel`, `FeedbackMemory`, `BeliefTrail`, `CommitTrail`, `DeepResearchProgress`,
+///| `ProgressTracker` and `PlanVsActual`.
+///|
+///| Each is a card (`Surface` raised, its title and a one-line summary above) round one or two of the atoms. What it
+///| knows of its data (segments, Sankey columns, treemap tiles, a dot field, who feeds what) is worked out by the pure
+///| functions here once per change of the data or the look (`View::memo`); the spec it hands an atom each frame only
+///| picks the corner the suite's style says (`Theme::corner`: square under `Lyra`) and what is chosen. Hover, choosing,
+///| a meter's morph and a graph's pan and zoom are the atoms': nothing laid out (`laid == 0`), nothing drawn at rest
+///| (`idle == 0`).
+
+import "desktop_tokens"
+import "signals"
+import "view"
+
+// ── Shared data ──────────────────────────────────────────────────────────────
+
+///| A share of something counted (tokens, calls, memories): told by `id`, `value` of it, `warned` drawn in the warning
+///| colour.
+#derive(Eq)
+pub struct Share {
+  pub id : String
+  pub value : Double
+  pub warned : Bool
+}
+
+///| A `Share`.
+pub fn share(id : String, value : Double, warned~ : Bool = false) -> Share {
+  Share::{ id, value, warned }
+}
+
+///| The total of `shares`.
+pub fn share_total(shares : Array[Share]) -> Double {
+  let mut t = 0.0
+  for s in shares {
+    t = t + (if s.value > 0.0 { s.value } else { 0.0 })
+  }
+  t
+}
+
+///| `n` tokens as a person reads them: `840`, `12k`, `1.2M`.
+pub fn token_text(n : Double) -> String {
+  let v = if n > 0.0 { n } else { 0.0 }
+  if v < 1000.0 {
+    "\{(v + 0.5).floor().to_int()}"
+  } else if v < 1000000.0 {
+    "\{(v / 1000.0 + 0.5).floor().to_int()}k"
+  } else {
+    let tenths = (v / 100000.0 + 0.5).floor().to_int()
+    "\{tenths / 10}.\{tenths % 10}M"
+  }
+}
+
+///| The meter's segments of `shares`, each in the palette's ink of its place.
+pub fn share_segments(shares : Array[Share]) -> Array[FlowSegment] {
+  let out : Array[FlowSegment] = []
+  for s in shares {
+    out.push(flow_segment(s.id, s.value, warned=s.warned))
+  }
+  out
+}
+
+// ── Squarified treemap (pure) ────────────────────────────────────────────────
+
+///| Whether `x` is a number and not infinite.
+fn ct_finite(x : Double) -> Bool {
+  x - x == 0.0
+}
+
+///| The worst aspect of a row of `areas` (summing `sum`, its largest `most`, smallest `least`) laid along `side`.
+fn ct_worst(sum : Double, most : Double, least : Double, side : Double) -> Double {
+  if sum <= 0.0 || least <= 0.0 {
+    return 1.0e18
+  }
+  let s2 = sum * sum
+  let w2 = side * side
+  let a = w2 * most / s2
+  let b = s2 / (w2 * least)
+  if a > b { a } else { b }
+}
+
+///| Tiles `(x, y, w, h)` of a `w` by `h` box, one per value of `values` in its order, each as large as its share
+///| (squarified: rows grown while their worst aspect improves, laid along the box's shorter side). A value of `0` or
+///| less, or not finite, gets an empty tile; so does one too small beside the rest to be given any room (the box used up
+///| first): no tile is ever infinite or not a number.
+pub fn treemap_tiles(values : Array[Double], w : Double, h : Double) -> Array[(Double, Double, Double, Double)] {
+  let n = values.length()
+  let out : Array[(Double, Double, Double, Double)] = []
+  let order : Array[Int] = []
+  let mut total = 0.0
+  for i in 0..<n {
+    out.push((0.0, 0.0, 0.0, 0.0))
+    if ct_finite(values[i]) && values[i] > 0.0 {
+      order.push(i)
+      total = total + values[i]
+    }
+  }
+  if !ct_finite(total) || !ct_finite(w) || !ct_finite(h) || total <= 0.0 || w <= 0.0 || h <= 0.0 {
+    return out
+  }
+  // (largest first: insertion, a context holds a handful of kinds)
+  for i in 1..<order.length() {
+    let x = order[i]
+    let mut j = i - 1
+    while j >= 0 && values[order[j]] < values[x] {
+      order[j + 1] = order[j]
+      j = j - 1
+    }
+    order[j + 1] = x
+  }
+  let scale = w * h / total
+  let mut bx = 0.0
+  let mut by = 0.0
+  let mut bw = w
+  let mut bh = h
+  let mut k = 0
+  while k < order.length() {
+    let side = if bw < bh { bw } else { bh }
+    if !(side > 0.0) {
+      break
+    }
+    let mut sum = values[order[k]] * scale
+    let mut most = sum
+    let mut least = sum
+    let mut end = k + 1
+    while end < order.length() {
+      let a = values[order[end]] * scale
+      let next_most = if a > most { a } else { most }
+      let next_least = if a < least { a } else { least }
+      if ct_worst(sum + a, next_most, next_least, side) > ct_worst(sum, most, least, side) {
+        break
+      }
+      sum = sum + a
+      most = next_most
+      least = next_least
+      end = end + 1
+    }
+    // (the row along the shorter side, as deep as its area asks)
+    let depth = sum / side
+    if !(depth > 0.0) || !ct_finite(depth) {
+      break
+    }
+    let mut along = 0.0
+    for r in k..<end {
+      let i = order[r]
+      let len = values[i] * scale / depth
+      if bw >= bh {
+        out[i] = (bx, by + along, depth, len)
+      } else {
+        out[i] = (bx + along, by, len, depth)
+      }
+      along = along + len
+    }
+    if bw >= bh {
+      bx = bx + depth
+      bw = bw - depth
+    } else {
+      by = by + depth
+      bh = bh - depth
+    }
+    k = end
+  }
+  out
+}
+
+///| `shares` as treemap tiles of a `w` by `h` box for the DAG atom: each a card standing where its tile is, inset by
+///| `gap`, in the chart's ink of its place (the warning colour where warned); no edges.
+pub fn treemap_nodes(shares : Array[Share], w : Double, h : Double, gap : Double, th : desktop_tokens::Theme) -> Array[DagNode] {
+  let values : Array[Double] = []
+  for s in shares {
+    values.push(s.value)
+  }
+  let tiles = treemap_tiles(values, w, h)
+  let out : Array[DagNode] = []
+  for i in 0..<shares.length() {
+    let (x, y, tw, th_) = tiles[i]
+    if tw <= gap || th_ <= gap {
+      continue
+    }
+    out.push(
+      dag_node(
+        shares[i].id,
+        width=tw - gap,
+        height=th_ - gap,
+        color=if shares[i].warned { th.warning } else { th.chart.at(i) },
+        fixed_pos=(x + gap * 0.5, y + gap * 0.5),
+      ),
+    )
+  }
+  out
+}
+
+// ── The card and the canvases ────────────────────────────────────────────────
+
+///| The card a context or tool view stands in: a raised surface holding `title` and, at its end, `summary` (tabular,
+///| grey), then what `body` puts under them; said as a group called `title`. Its insets and gaps move with the
+///| suite's density.
+fn ct_card(parent : view::View, title : String, summary : () -> String, body : (view::View) -> Unit) -> view::View {
+  Surface(parent, kind=SurfaceKind::Raised, radius=SurfaceRadius::R(desktop_tokens::r_l), children=fn(card : view::View) -> Unit {
+    let _ = card
+    .fills_across(view::Live::Is(true))
+    .padding(
+      view::Live::By(fn() {
+        let g = desktop_tokens::theme(card).gap(desktop_tokens::sp_12)
+        (g, g, g, g)
+      }),
+    )
+    .gap(view::Live::By(fn() { desktop_tokens::theme(card).gap(desktop_tokens::sp_8) }))
+    said_group(card, title)
+    let _ = card.box(fn(head : view::View) -> Unit {
+      let _ = head
+      .row(view::Live::Is(true))
+      .fills_across(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .gap(view::Live::Is(desktop_tokens::sp_8))
+      let _ = Label(head, text=fn() { title }, style=desktop_tokens::TextStyle::Headline, lines=Lines::One)
+      let _ = head.box(fn(room : view::View) -> Unit { let _ = room.grow(view::Live::Is(1.0)) })
+      let _ = Caption(head, text=summary, lines=Lines::One, tabular=true)
+    })
+    body(card)
+  })
+}
+
+///| A row of what `body` puts in it, a step of the spacing ladder apart, its contents in the middle, as wide as they
+///| are (a button keeps its own width).
+fn ct_row(card : view::View, body : (view::View) -> Unit) -> Unit {
+  let _ = card.box(fn(row : view::View) -> Unit {
+    let _ = row
+    .row(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::Is(desktop_tokens::sp_8))
+    body(row)
+  })
+}
+
+///| A flow meter in a card: `spec` (its corners left to this, the suite's) with what is pressed chosen and told
+///| `on_select`.
+fn ct_meter(
+  card : view::View,
+  spec : () -> FlowSpec,
+  height : Double,
+  label : String,
+  on_select : (String) -> Unit,
+  interactive~ : Bool = true,
+) -> view::View {
+  let chosen = signals::signal("")
+  FlowMeter(
+    card,
+    spec=fn() {
+      let th = desktop_tokens::theme(card)
+      FlowSpec::{ ..spec(), corner_radius: th.corner(desktop_tokens::graph_flow_radius), selected_id: chosen.get() }
+    },
+    height~,
+    interactive~,
+    on_select=fn(h) {
+      chosen.set(h.id)
+      on_select(h.id)
+    },
+    label=fn() { label },
+  )
+}
+
+///| A graph in a card: `data` (a memo of the atom's nodes and edges) laid out `direction`, edges `style`, its corners
+///| the suite's, the node pressed chosen and told `on_select`.
+fn ct_graph(
+  card : view::View,
+  data : () -> (Array[DagNode], Array[DagEdge]),
+  direction : DagDirection,
+  style : DagEdgeStyle,
+  height : Double,
+  label : String,
+  on_select : (String) -> Unit,
+  lineage~ : Bool = true,
+) -> view::View {
+  let chosen = signals::signal("")
+  DagCanvas(
+    card,
+    spec=fn() {
+      let th = desktop_tokens::theme(card)
+      let (nodes, edges) = data()
+      dag_spec(
+        nodes,
+        edges,
+        direction~,
+        edge_style=style,
+        node_radius=th.corner(desktop_tokens::graph_dag_node_radius),
+        selected_id=chosen.get(),
+        highlight_lineage=lineage,
+      )
+    },
+    height~,
+    on_select=fn(h) {
+      chosen.set(h.id)
+      on_select(h.id)
+    },
+    label=fn() { label },
+  )
+}
+
+// ── ContextWindow, ContextCompaction, ContextMap ─────────────────────────────
+
+///| `62k of 200k · 31%`.
+pub fn context_summary(shares : Array[Share], capacity : Double) -> String {
+  let used = share_total(shares)
+  let pct = if capacity > 0.0 { (used / capacity * 100.0 + 0.5).floor().to_int() } else { 0 }
+  "\{token_text(used)} of \{token_text(capacity)} · \{pct}%"
+}
+
+///| What fills a model's context (system prompt, tools, memory, files, chat) as one bar against its `capacity`, the
+///| share past which it compacts (`compact_at`, `0 … 1`) ticked; pressing a share chooses it (`on_select`).
+#render_thread
+pub fn ContextWindow(
+  parent : view::View,
+  shares~ : () -> Array[Share],
+  capacity~ : () -> Double,
+  compact_at~ : Double = 0.8,
+  title~ : String = "Context window",
+  height~ : Double = desktop_tokens::ctl_xl,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ct_card(parent, title, fn() { context_summary(shares(), capacity()) }, fn(card) {
+    let segs = card.memo(fn() { share_segments(shares()) })
+    let ticks = [flow_threshold(compact_at)]
+    let _ = ct_meter(card, fn() { flow_stacked_bar_spec(segs(), capacity=capacity(), thresholds=ticks) }, height, title, on_select)
+  })
+}
+
+///| A context before and after it is compacted: `compacted` false, its shares as they are; true, the shares
+///| `kept` says stay and the rest fold into one `summary` share (`summary_tokens` long). The meter morphs between them
+///| on its spring, from wherever it is drawn.
+pub fn compaction_shares(shares : Array[Share], kept : Array[String], summary_tokens : Double, compacted : Bool) -> Array[Share] {
+  if !compacted {
+    return shares
+  }
+  let keep : Map[String, Bool] = Map::new()
+  for k in kept {
+    keep[k] = true
+  }
+  let out = [share("summary", summary_tokens)]
+  for s in shares {
+    if keep.contains(s.id) {
+      out.push(s)
+    }
+  }
+  out
+}
+
+///| A context bar whose older shares fold into a summary share as it is compacted (`compacted`), morphing on the
+///| meter's spring; `Compact now` asks for it (`on_compact`).
+#render_thread
+pub fn ContextCompaction(
+  parent : view::View,
+  shares~ : () -> Array[Share],
+  kept~ : () -> Array[String],
+  summary_tokens~ : () -> Double,
+  capacity~ : () -> Double,
+  compacted~ : () -> Bool,
+  on_compact~ : () -> Unit,
+  title~ : String = "Compaction",
+  height~ : Double = desktop_tokens::ctl_xl,
+) -> view::View {
+  let now = fn() { compaction_shares(shares(), kept(), summary_tokens(), compacted()) }
+  ct_card(parent, title, fn() {
+    let before = share_total(shares())
+    let after = share_total(compaction_shares(shares(), kept(), summary_tokens(), true))
+    "\{token_text(before)} → \{token_text(after)}"
+  }, fn(card) {
+    let segs = card.memo(fn() { share_segments(now()) })
+    let _ = ct_meter(card, fn() { flow_stacked_bar_spec(segs(), capacity=capacity()) }, height, title, fn(_) { () })
+    ct_row(card, fn(row) {
+      let _ = Button(row, label=fn() { "Compact now" }, on_press=on_compact, kind=ButtonKind::Secondary, size=ButtonSize::S, disabled=compacted)
+    })
+  })
+}
+
+///| What a context holds as a treemap: a tile per share as large as it is, in the chart's inks, tiles a hair apart;
+///| tiles resize (the layout worked out again) as the context grows or compacts.
+#render_thread
+pub fn ContextMap(
+  parent : view::View,
+  shares~ : () -> Array[Share],
+  capacity~ : () -> Double,
+  title~ : String = "Context map",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ct_card(parent, title, fn() { context_summary(shares(), capacity()) }, fn(card) {
+    let data = card.memo(fn() {
+      let th = desktop_tokens::theme(card)
+      let side = desktop_tokens::graph_dag_h * 2.0
+      let no_edges : Array[DagEdge] = []
+      (treemap_nodes(shares(), side * 1.6, side, desktop_tokens::sp_4, th), no_edges)
+    })
+    let _ = ct_graph(card, data, DagDirection::LeftToRight, DagEdgeStyle::Straight, height, title, on_select, lineage=false)
+  })
+}
+
+// ── ContextRelay ─────────────────────────────────────────────────────────────
+
+///| A fresh instance of an agent taking over its queue: told by `id`, the tasks it worked, whether it is the one
+///| working now (`current`), how full its context got (`fill`, `0 … 1`).
+#derive(Eq)
+pub struct RelayLeg {
+  pub id : String
+  pub tasks : Array[String]
+  pub current : Bool
+  pub fill : Double
+}
+
+///| A `RelayLeg`.
+pub fn relay_leg(id : String, tasks : Array[String], current~ : Bool = false, fill~ : Double = 0.0) -> RelayLeg {
+  RelayLeg::{ id, tasks, current, fill }
+}
+
+///| The instances left to right, each handing on to the next by a dashed hand-off note, their tasks under them (done,
+///| or running on the current instance), an instance full past `0.8` in the warning colour.
+pub fn relay_parts(legs : Array[RelayLeg]) -> (Array[DagNode], Array[DagEdge]) {
+  let ns : Array[DagNode] = []
+  let es : Array[DagEdge] = []
+  for i in 0..<legs.length() {
+    let l = legs[i]
+    let status = if l.current {
+      DagNodeStatus::Running
+    } else if l.fill > 0.8 {
+      DagNodeStatus::Warning
+    } else {
+      DagNodeStatus::Success
+    }
+    ns.push(dag_node(l.id, status~))
+    if i > 0 {
+      let note = "handoff:\{i}"
+      ns.push(dag_node(note, shape=DagNodeShape::Diamond, status=DagNodeStatus::Muted, width=desktop_tokens::graph_dag_node_h))
+      es.push(dag_edge("\{note}<", legs[i - 1].id, note, dashed=[desktop_tokens::sp_4, desktop_tokens::sp_4], arrow=false))
+      es.push(dag_edge("\{note}>", note, l.id, dashed=[desktop_tokens::sp_4, desktop_tokens::sp_4]))
+    }
+    for t in l.tasks {
+      ns.push(dag_node("\{l.id}/\{t}", shape=DagNodeShape::Circle, status=status, width=desktop_tokens::graph_dag_node_h))
+      es.push(dag_edge("\{l.id}>\{t}", l.id, "\{l.id}/\{t}", active=l.current, arrow=false))
+    }
+  }
+  (ns, es)
+}
+
+///| An agent working through its queue until its context fills, then handing what is left to a fresh instance with a
+///| hand-off note; the current instance's context as a bar under it.
+#render_thread
+pub fn ContextRelay(
+  parent : view::View,
+  legs~ : () -> Array[RelayLeg],
+  title~ : String = "Context relay",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ct_card(parent, title, fn() {
+    let ls = legs()
+    let mut tasks = 0
+    for l in ls {
+      tasks = tasks + l.tasks.length()
+    }
+    "\{ls.length()} instance\{if ls.length() == 1 { "" } else { "s" }} · \{tasks} tasks"
+  }, fn(card) {
+    let data = card.memo(fn() { relay_parts(legs()) })
+    let _ = ct_graph(card, data, DagDirection::LeftToRight, DagEdgeStyle::Bezier, height, title, on_select)
+    let fill = card.memo(fn() {
+      let mut f = 0.0
+      for l in legs() {
+        if l.current {
+          f = l.fill
+        }
+      }
+      [flow_segment("used", f, warned=f > 0.8)]
+    })
+    let _ = ct_meter(card, fn() { flow_stacked_bar_spec(fill(), capacity=1.0, thresholds=[flow_threshold(0.8)]) }, desktop_tokens::ctl_xl, title, fn(_) { () }, interactive=false)
+  })
+}
+
+// ── CacheFlow, TokenFlow ─────────────────────────────────────────────────────
+
+///| A flow of something counted from one place to another: `from` and `to` its ends, `value` how much.
+#derive(Eq)
+pub struct Flow {
+  pub from : String
+  pub to : String
+  pub value : Double
+}
+
+///| A `Flow`.
+pub fn flow(from : String, to : String, value : Double) -> Flow {
+  Flow::{ from, to, value }
+}
+
+///| The Sankey nodes and links of `flows`: each node in the column of its longest way in from a node nothing flows
+///| into (`0` for those), in the order it is first named; links into `lit` highlighted.
+pub fn flow_sankey(flows : Array[Flow], lit~ : String = "") -> (Array[SankeyNode], Array[SankeyLink]) {
+  let col : Map[String, Int] = Map::new()
+  let order : Array[String] = []
+  for f in flows {
+    for id in [f.from, f.to] {
+      if !col.contains(id) {
+        col[id] = 0
+        order.push(id)
+      }
+    }
+  }
+  // (longest way in, relaxed as many times as there are nodes: a cycle stops growing there)
+  for _r in 0..<order.length() {
+    let mut moved = false
+    for f in flows {
+      let c = col.get(f.from).unwrap_or(0) + 1
+      if f.from != f.to && c > col.get(f.to).unwrap_or(0) && c < order.length() {
+        col[f.to] = c
+        moved = true
+      }
+    }
+    if !moved {
+      break
+    }
+  }
+  let ns : Array[SankeyNode] = []
+  for id in order {
+    ns.push(sankey_node(id, col.get(id).unwrap_or(0)))
+  }
+  let ls : Array[SankeyLink] = []
+  for f in flows {
+    ls.push(sankey_link(f.from, f.to, f.value, highlighted=lit != "" && f.to == lit))
+  }
+  (ns, ls)
+}
+
+///| The share of what reaches `hit` of what reaches `hit` or `miss`: `Hit rate 68%`.
+pub fn cache_hit_summary(flows : Array[Flow], hit : String, miss : String) -> String {
+  let mut h = 0.0
+  let mut m = 0.0
+  for f in flows {
+    if f.to == hit {
+      h = h + f.value
+    } else if f.to == miss {
+      m = m + f.value
+    }
+  }
+  "Hit rate \{trace_share_text(if h + m > 0.0 { h / (h + m) } else { 0.0 })}"
+}
+
+///| Requests flowing from their sources through a semantic cache, either answered from it (`hit`) or passed to a
+///| model (`miss`); the hit rate above, the hits lit.
+#render_thread
+pub fn CacheFlow(
+  parent : view::View,
+  flows~ : () -> Array[Flow],
+  hit~ : String = "cache hit",
+  miss~ : String = "model",
+  title~ : String = "Cache flow",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ct_card(parent, title, fn() { cache_hit_summary(flows(), hit, miss) }, fn(card) {
+    let parts = card.memo(fn() { flow_sankey(flows(), lit=hit) })
+    let _ = ct_meter(card, fn() {
+      let (ns, ls) = parts()
+      flow_sankey_spec(ns, ls)
+    }, height, title, on_select)
+  })
+}
+
+///| How tokens (and their cost) flow from what goes in (prompts, tool results, memory) to what comes of them, as a
+///| Sankey; the total above.
+#render_thread
+pub fn TokenFlow(
+  parent : view::View,
+  flows~ : () -> Array[Flow],
+  title~ : String = "Token flow",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ct_card(parent, title, fn() {
+    let (ns, _) = flow_sankey(flows())
+    let into : Map[String, Bool] = Map::new()
+    for f in flows() {
+      into[f.to] = true
+    }
+    let mut total = 0.0
+    for f in flows() {
+      if !into.contains(f.from) {
+        total = total + f.value
+      }
+    }
+    "\{token_text(total)} tokens · \{ns.length()} nodes"
+  }, fn(card) {
+    let parts = card.memo(fn() { flow_sankey(flows()) })
+    let _ = ct_meter(card, fn() {
+      let (ns, ls) = parts()
+      flow_sankey_spec(ns, ls)
+    }, height, title, on_select)
+  })
+}
+
+// ── ToolCallCard, ToolCallsNetwork ───────────────────────────────────────────
+
+///| One tool call: told by `id`, of `tool`, its `args` and `result` (one line each), from `start` to `end`
+///| (milliseconds; `end` under `start` while it runs), ending as `status` says, its time cut into `phases`.
+#derive(Eq)
+pub struct ToolCall {
+  pub id : String
+  pub tool : String
+  pub args : String
+  pub result : String
+  pub start : Double
+  pub end : Double
+  pub status : SpanStatus
+  pub phases : Array[Share]
+}
+
+///| A `ToolCall`.
+pub fn tool_call(
+  id : String,
+  tool : String,
+  start : Double,
+  end : Double,
+  args~ : String = "",
+  result~ : String = "",
+  status~ : SpanStatus = SpanStatus::Ok,
+  phases~ : Array[Share] = [],
+) -> ToolCall {
+  ToolCall::{ id, tool, args, result, start, end, status, phases }
+}
+
+///| The words of a call's status: `Running`, `Done in 1.2 s`, `Failed after 842 ms`.
+pub fn tool_call_status(c : ToolCall) -> String {
+  let d = trace_ms_text(c.end - c.start)
+  match c.status {
+    Running => "Running"
+    Error => "Failed after \{d}"
+    Warning => "Done with warnings in \{d}"
+    Cached => "Cached"
+    _ => "Done in \{d}"
+  }
+}
+
+///| One tool call as a compact card: its tool and how it went above, its arguments and result in grey, its time cut
+///| into phases as a bar; a failed call offers `Retry` (`on_retry`).
+#render_thread
+pub fn ToolCallCard(
+  parent : view::View,
+  call~ : () -> ToolCall,
+  on_retry~ : () -> Unit = fn() { () },
+  height~ : Double = desktop_tokens::ctl_xl,
+) -> view::View {
+  let title = signals::untracked(fn() { call().tool })
+  ct_card(parent, title, fn() { tool_call_status(call()) }, fn(card) {
+    let _ = Caption(card, text=fn() { call().args }, lines=Lines::One)
+    let _ = Caption(card, text=fn() { call().result }, lines=Lines::One)
+    let segs = card.memo(fn() { share_segments(call().phases) })
+    let _ = ct_meter(card, fn() { flow_stacked_bar_spec(segs()) }, height, title, fn(_) { () })
+    let went_well = fn() { call().status != SpanStatus::Error }
+    ct_row(card, fn(row) {
+      let _ = Button(row, label=fn() { "Retry" }, on_press=on_retry, kind=ButtonKind::Secondary, size=ButtonSize::S, disabled=went_well)
+    })
+  })
+}
+
+///| Every model and tool call as a row with its own bar on one time axis, like a browser's network tab: a row per
+///| call in the order given, failed calls in the error colour.
+#render_thread
+pub fn ToolCallsNetwork(
+  parent : view::View,
+  calls~ : () -> Array[ToolCall],
+  title~ : String = "Network",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ct_card(parent, title, fn() {
+    let cs = calls()
+    let mut failed = 0
+    for c in cs {
+      if c.status == SpanStatus::Error {
+        failed = failed + 1
+      }
+    }
+    "\{cs.length()} calls · \{failed} failed"
+  }, fn(card) {
+    let data = card.memo(fn() {
+      let th = desktop_tokens::theme(card)
+      let out : Array[WaterfallSpan] = []
+      let cs = calls()
+      for i in 0..<cs.length() {
+        let c = cs[i]
+        let plain = c.status == SpanStatus::Ok || c.status == SpanStatus::Cached
+        out.push(waterfall_span(c.id, i, c.start, c.end, status=c.status, color=if plain { th.chart.c2 } else { 0L }))
+      }
+      out
+    })
+    let _ = tw_canvas(card, data, WaterfallMode::Waterfall, height, title, on_select, connectors=false)
+  })
+}
+
+// ── ToolActivity ─────────────────────────────────────────────────────────────
+
+///| How many times `tool` was called on day `day` (`0` the first).
+#derive(Eq)
+pub struct ToolDay {
+  pub tool : Int
+  pub day : Int
+  pub calls : Int
+}
+
+///| A `ToolDay`.
+pub fn tool_day(tool : Int, day : Int, calls : Int) -> ToolDay {
+  ToolDay::{ tool, day, calls }
+}
+
+///| A dot field of tool use: a dot per tool and day (a column a day, a row a tool), each in its tool's chart ink, a
+///| busy day (past `busy` calls) full, a quiet one muted, none no dot.
+pub fn tool_activity_nodes(days : Array[ToolDay], busy : Int, th : desktop_tokens::Theme) -> Array[DagNode] {
+  let d = desktop_tokens::sp_12
+  let step = d + desktop_tokens::sp_4
+  let out : Array[DagNode] = []
+  for x in days {
+    if x.calls <= 0 {
+      continue
+    }
+    let ink = th.chart.at(x.tool)
+    out.push(
+      dag_node(
+        "\{x.tool}:\{x.day}",
+        shape=DagNodeShape::Circle,
+        width=d,
+        height=d,
+        color=if x.calls > busy { ink } else { desktop_tokens::with_alpha(ink, desktop_tokens::graph_dag_dim_alpha) },
+        fixed_pos=(x.day.to_double() * step, x.tool.to_double() * step),
+      ),
+    )
+  }
+  out
+}
+
+///| Tool use by day as a field of dots, each in its tool's colour, brighter on a busier day; today's calls (the
+///| last day's) and all of them above.
+#render_thread
+pub fn ToolActivity(
+  parent : view::View,
+  days~ : () -> Array[ToolDay],
+  busy~ : Int = 4,
+  title~ : String = "Tool activity",
+  height~ : Double = desktop_tokens::graph_flow_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ct_card(parent, title, fn() {
+    let mut last = 0
+    let mut total = 0
+    let mut today = 0
+    for x in days() {
+      last = if x.day > last { x.day } else { last }
+    }
+    for x in days() {
+      total = total + x.calls
+      if x.day == last {
+        today = today + x.calls
+      }
+    }
+    "\{today} today · \{total} in all"
+  }, fn(card) {
+    let no_edges : Array[DagEdge] = []
+    let data = card.memo(fn() { (tool_activity_nodes(days(), busy, desktop_tokens::theme(card)), no_edges) })
+    let _ = ct_graph(card, data, DagDirection::LeftToRight, DagEdgeStyle::Straight, height, title, on_select, lineage=false)
+  })
+}
+
+// ── ToolAccessMap, MemoryGraph, FeedbackMemory ───────────────────────────────
+
+///| A tool an agent can reach: used, failed, in use now, or not touched yet.
+#derive(Eq)
+pub enum ToolUse {
+  Unused
+  Used
+  Failed
+  Active
+}
+
+///| The agent and the tools it can reach, left to right: each tool a card in the status its use says, its edge lit
+///| while it is in use.
+pub fn tool_access_parts(agent : String, tools : Array[(String, ToolUse)]) -> (Array[DagNode], Array[DagEdge]) {
+  let ns = [dag_node(agent, status=DagNodeStatus::Running)]
+  let es : Array[DagEdge] = []
+  for t in tools {
+    let (id, use_) = t
+    let status = match use_ {
+      Unused => DagNodeStatus::Muted
+      Used => DagNodeStatus::Success
+      Failed => DagNodeStatus::Error
+      Active => DagNodeStatus::Running
+    }
+    ns.push(dag_node(id, status~))
+    es.push(dag_edge("\{agent}>\{id}", agent, id, active=use_ == ToolUse::Active, dashed=if use_ == ToolUse::Unused { [desktop_tokens::sp_4, desktop_tokens::sp_4] } else { [] }))
+  }
+  (ns, es)
+}
+
+///| An agent and the tools it can reach: used, failed, in use now (its edge lit) or not touched (dashed); pressing a
+///| tool chooses it (`on_select`).
+#render_thread
+pub fn ToolAccessMap(
+  parent : view::View,
+  agent~ : () -> String,
+  tools~ : () -> Array[(String, ToolUse)],
+  title~ : String = "Tool access",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ct_card(parent, title, fn() {
+    let mut used = 0
+    for t in tools() {
+      if t.1 != ToolUse::Unused {
+        used = used + 1
+      }
+    }
+    "\{used} of \{tools().length()} used"
+  }, fn(card) {
+    let data = card.memo(fn() { tool_access_parts(agent(), tools()) })
+    let _ = ct_graph(card, data, DagDirection::LeftToRight, DagEdgeStyle::Bezier, height, title, on_select)
+  })
+}
+
+///| Memories feeding an agent and the tools it uses, left to right: each memory a card (a stale one muted), the agent
+///| running, the tool it is using now lit.
+pub fn memory_graph_parts(memories : Array[(String, Bool)], agent : String, tools : Array[String], active : String) -> (Array[DagNode], Array[DagEdge]) {
+  let ns : Array[DagNode] = []
+  let es : Array[DagEdge] = []
+  for m in memories {
+    let (id, fresh) = m
+    ns.push(dag_node(id, status=if fresh { DagNodeStatus::Success } else { DagNodeStatus::Muted }))
+    es.push(dag_edge("\{id}>\{agent}", id, agent, arrow=false))
+  }
+  ns.push(dag_node(agent, status=DagNodeStatus::Running))
+  for t in tools {
+    ns.push(dag_node(t, shape=DagNodeShape::Circle, width=desktop_tokens::graph_dag_node_h, status=if t == active { DagNodeStatus::Running } else { DagNodeStatus::Idle }))
+    es.push(dag_edge("\{agent}>\{t}", agent, t, active=t == active))
+  }
+  (ns, es)
+}
+
+///| An agent with its memories feeding it on one side (each `(id, fresh)`) and the tools it uses on the other, the one
+///| in use (`active`) lit.
+#render_thread
+pub fn MemoryGraph(
+  parent : view::View,
+  memories~ : () -> Array[(String, Bool)],
+  agent~ : () -> String,
+  tools~ : () -> Array[String],
+  active~ : () -> String = fn() { "" },
+  title~ : String = "Memory",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ct_card(parent, title, fn() { "\{memories().length()} memories · \{tools().length()} tools" }, fn(card) {
+    let data = card.memo(fn() { memory_graph_parts(memories(), agent(), tools(), active()) })
+    let _ = ct_graph(card, data, DagDirection::LeftToRight, DagEdgeStyle::Bezier, height, title, on_select)
+  })
+}
+
+///| A correction and the rule it became: `kept` false while it waits for you to keep or forget it.
+#derive(Eq)
+pub struct Learned {
+  pub correction : String
+  pub rule : String
+  pub kept : Bool
+}
+
+///| A `Learned`.
+pub fn learned(correction : String, rule : String, kept~ : Bool = false) -> Learned {
+  Learned::{ correction, rule, kept }
+}
+
+///| Corrections (muted) on the left, each linked to the rule it became on the right: kept rules succeeded, new ones
+///| waiting, the link into a waiting rule lit.
+pub fn feedback_parts(items : Array[Learned]) -> (Array[DagNode], Array[DagEdge]) {
+  let ns : Array[DagNode] = []
+  let es : Array[DagEdge] = []
+  let rules : Map[String, Bool] = Map::new()
+  for it in items {
+    ns.push(dag_node(it.correction, status=DagNodeStatus::Muted))
+  }
+  for it in items {
+    if !rules.contains(it.rule) {
+      rules[it.rule] = true
+      ns.push(dag_node(it.rule, status=if it.kept { DagNodeStatus::Success } else { DagNodeStatus::Warning }))
+    }
+    es.push(dag_edge("\{it.correction}>\{it.rule}", it.correction, it.rule, active=!it.kept))
+  }
+  (ns, es)
+}
+
+///| Corrections linked to the rules they became, new rules waiting for you to keep or forget them.
+#render_thread
+pub fn FeedbackMemory(
+  parent : view::View,
+  items~ : () -> Array[Learned],
+  title~ : String = "Feedback memory",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ct_card(parent, title, fn() {
+    let mut waiting = 0
+    for it in items() {
+      if !it.kept {
+        waiting = waiting + 1
+      }
+    }
+    "\{items().length()} corrections · \{waiting} rules to review"
+  }, fn(card) {
+    let data = card.memo(fn() { feedback_parts(items()) })
+    let _ = ct_graph(card, data, DagDirection::LeftToRight, DagEdgeStyle::Bezier, height, title, on_select)
+  })
+}
+
+// ── MemoryPanel ──────────────────────────────────────────────────────────────
+
+///| A memory: told by `id`, what it says, its `category`.
+#derive(Eq)
+pub struct Memory {
+  pub id : String
+  pub text : String
+  pub category : String
+}
+
+///| A `Memory`.
+pub fn memory(id : String, text : String, category : String) -> Memory {
+  Memory::{ id, text, category }
+}
+
+///| How many memories each category holds, in the order categories first come.
+pub fn memory_categories(items : Array[Memory]) -> Array[Share] {
+  let at : Map[String, Int] = Map::new()
+  let out : Array[Share] = []
+  for m in items {
+    match at.get(m.category) {
+      Some(i) => out[i] = share(m.category, out[i].value + 1.0)
+      None => {
+        at[m.category] = out.length()
+        out.push(share(m.category, 1.0))
+      }
+    }
+  }
+  out
+}
+
+///| What the assistant remembers: a master switch (`on`, `on_toggle`), a bar of its categories (pressing one tells
+///| `on_select`), and its newest `limit` memories as lines (a fixed count: the list never grows with what it holds),
+///| all faded while it is off.
+#render_thread
+pub fn MemoryPanel(
+  parent : view::View,
+  items~ : () -> Array[Memory],
+  on~ : () -> Bool,
+  on_toggle~ : (Bool) -> Unit,
+  limit~ : Int = 4,
+  title~ : String = "Memory",
+  height~ : Double = desktop_tokens::ctl_xl,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ct_card(parent, title, fn() { "\{items().length()} memories" }, fn(card) {
+    let _ = Switch(card, label=fn() { "Remember things" }, on~, on_change=on_toggle)
+    let _ = card.box(fn(rest : view::View) -> Unit {
+      let _ = rest
+      .fills_across(view::Live::Is(true))
+      .gap(view::Live::Is(desktop_tokens::sp_4))
+      .group_alpha(view::Live::By(fn() { if on() { 1.0 } else { desktop_tokens::press_off_alpha } }))
+      // (off, it takes no press and no focus: the bar's hover, press and keys all pass it by)
+      .presses(view::Live::By(on))
+      let segs = rest.memo(fn() { share_segments(memory_categories(items())) })
+      let _ = ct_meter(rest, fn() { flow_stacked_bar_spec(segs()) }, height, title, fn(id) {
+        if signals::untracked(on) {
+          on_select(id)
+        }
+      })
+      let newest = rest.memo(fn() {
+        let all = items()
+        let out : Array[Memory] = []
+        let mut i = all.length() - 1
+        while i >= 0 && out.length() < limit {
+          out.push(all[i])
+          i = i - 1
+        }
+        out
+      })
+      rest.each(newest, fn(m : Memory) { m.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[Memory]) -> Unit {
+        let _ = slot
+        .row(view::Live::Is(true))
+        .fills_across(view::Live::Is(true))
+        .gap(view::Live::Is(desktop_tokens::sp_8))
+        let _ = Label(slot, text=fn() { sig.get().text }, lines=Lines::One)
+        let _ = slot.box(fn(room : view::View) -> Unit { let _ = room.grow(view::Live::Is(1.0)) })
+        let _ = Caption(slot, text=fn() { sig.get().category }, lines=Lines::One)
+      })
+    })
+  })
+}
+
+// ── BeliefTrail ──────────────────────────────────────────────────────────────
+
+///| A source the agent read and how hard it pulls toward yes (`pull` above `0`) or no (below).
+#derive(Eq)
+pub struct Evidence {
+  pub source : String
+  pub pull : Double
+}
+
+///| An `Evidence`.
+pub fn evidence(source : String, pull : Double) -> Evidence {
+  Evidence::{ source, pull }
+}
+
+///| Where the evidence leaves the belief, `0` (surely no) to `100` (surely yes), `50` before any: each pull moves it
+///| that far toward its end, by what is left to go.
+pub fn belief_score(items : Array[Evidence]) -> Double {
+  let mut b = 0.5
+  for e in items {
+    let p = if e.pull > 1.0 { 1.0 } else if e.pull < -1.0 { -1.0 } else { e.pull }
+    b = if p >= 0.0 { b + (1.0 - b) * p } else { b + b * p }
+  }
+  b * 100.0
+}
+
+///| `Yes · 82% sure`, `No · 74% sure` or `Undecided`.
+pub fn belief_verdict(score : Double) -> String {
+  if score >= 60.0 {
+    "Yes · \{(score + 0.5).floor().to_int()}% sure"
+  } else if score <= 40.0 {
+    "No · \{(100.0 - score + 0.5).floor().to_int()}% sure"
+  } else {
+    "Undecided"
+  }
+}
+
+///| The sources in the order read, each joined to the verdict: a pull toward yes lit, toward no dashed.
+pub fn belief_parts(items : Array[Evidence], verdict : String) -> (Array[DagNode], Array[DagEdge]) {
+  let ns : Array[DagNode] = []
+  let es : Array[DagEdge] = []
+  for i in 0..<items.length() {
+    let e = items[i]
+    let id = "\{i}:\{e.source}"
+    ns.push(dag_node(id, status=if e.pull > 0.0 { DagNodeStatus::Success } else if e.pull < 0.0 { DagNodeStatus::Error } else { DagNodeStatus::Muted }))
+    es.push(dag_edge("\{id}>", id, verdict, active=e.pull > 0.0, dashed=if e.pull < 0.0 { [desktop_tokens::sp_4, desktop_tokens::sp_4] } else { [] }))
+  }
+  ns.push(dag_node(verdict, shape=DagNodeShape::Diamond, status=DagNodeStatus::Running, width=desktop_tokens::graph_dag_node_w))
+  (ns, es)
+}
+
+///| Each source the agent reads pulls toward yes or no: the sources joined to a verdict, and a dial (no, undecided,
+///| yes) showing where they leave it; the verdict and how sure above.
+#render_thread
+pub fn BeliefTrail(
+  parent : view::View,
+  evidence~ : () -> Array[Evidence],
+  title~ : String = "Belief",
+  height~ : Double = desktop_tokens::graph_flow_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ct_card(parent, title, fn() { belief_verdict(belief_score(evidence())) }, fn(card) {
+    let data = card.memo(fn() { belief_parts(evidence(), "verdict") })
+    let _ = ct_graph(card, data, DagDirection::LeftToRight, DagEdgeStyle::Bezier, height, title, on_select)
+    let zones = [flow_segment("no", 40.0), flow_segment("undecided", 20.0, warned=true), flow_segment("yes", 40.0)]
+    let _ = ct_meter(card, fn() { flow_dial_spec(belief_score(evidence()), zones~) }, height, title, fn(_) { () }, interactive=false)
+  })
+}
+
+// ── CommitTrail ──────────────────────────────────────────────────────────────
+
+///| A commit: told by `id`, its parents, `merge` a merge that folds the commits under it.
+#derive(Eq)
+pub struct Commit {
+  pub id : String
+  pub parents : Array[String]
+  pub merge : Bool
+}
+
+///| A `Commit`.
+pub fn commit(id : String, parents~ : Array[String] = [], merge~ : Bool = false) -> Commit {
+  Commit::{ id, parents, merge }
+}
+
+///| The commits top down, newest first as given: a dot each (a merge a card), each to its parents, the first-parent
+///| line lit.
+pub fn commit_parts(commits : Array[Commit]) -> (Array[DagNode], Array[DagEdge]) {
+  let ns : Array[DagNode] = []
+  let es : Array[DagEdge] = []
+  for c in commits {
+    if c.merge {
+      ns.push(dag_node(c.id, status=DagNodeStatus::Running))
+    } else {
+      ns.push(dag_node(c.id, shape=DagNodeShape::Circle, width=desktop_tokens::sp_16, height=desktop_tokens::sp_16, status=DagNodeStatus::Running))
+    }
+    for k in 0..<c.parents.length() {
+      es.push(dag_edge("\{c.id}>\{c.parents[k]}", c.id, c.parents[k], active=k == 0, arrow=false))
+    }
+  }
+  (ns, es)
+}
+
+///| One line per commit on a trail, newest at the top, merges as cards folding their commits in.
+#render_thread
+pub fn CommitTrail(
+  parent : view::View,
+  commits~ : () -> Array[Commit],
+  title~ : String = "Commits",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ct_card(parent, title, fn() {
+    let mut merges = 0
+    for c in commits() {
+      if c.merge {
+        merges = merges + 1
+      }
+    }
+    "\{commits().length()} commits · \{merges} merges"
+  }, fn(card) {
+    let data = card.memo(fn() { commit_parts(commits()) })
+    let _ = ct_graph(card, data, DagDirection::TopToBottom, DagEdgeStyle::Metro, height, title, on_select)
+  })
+}
+
+// ── DeepResearchProgress, ProgressTracker, PlanVsActual ──────────────────────
+
+///| A report section and the sources that feed it, `done` once written.
+#derive(Eq)
+pub struct Section {
+  pub id : String
+  pub sources : Array[String]
+  pub done : Bool
+}
+
+///| A `Section`.
+pub fn section(id : String, sources : Array[String], done~ : Bool = false) -> Section {
+  Section::{ id, sources, done }
+}
+
+///| Sources on the left, the sections they feed on the right: written sections succeeded, the rest running, the links
+///| into a section being written lit.
+pub fn research_parts(sections : Array[Section]) -> (Array[DagNode], Array[DagEdge]) {
+  let seen : Map[String, Bool] = Map::new()
+  let ns : Array[DagNode] = []
+  let es : Array[DagEdge] = []
+  for s in sections {
+    for src in s.sources {
+      if !seen.contains(src) {
+        seen[src] = true
+        ns.push(dag_node(src, shape=DagNodeShape::Circle, width=desktop_tokens::graph_dag_node_h, status=DagNodeStatus::Success))
+      }
+    }
+  }
+  for s in sections {
+    ns.push(dag_node(s.id, status=if s.done { DagNodeStatus::Success } else { DagNodeStatus::Running }))
+    for src in s.sources {
+      es.push(dag_edge("\{src}>\{s.id}", src, s.id, active=!s.done))
+    }
+  }
+  (ns, es)
+}
+
+///| Sources found on the left, report sections forming on the right, each source joined to the sections it feeds.
+#render_thread
+pub fn DeepResearchProgress(
+  parent : view::View,
+  sections~ : () -> Array[Section],
+  title~ : String = "Research",
+  height~ : Double = desktop_tokens::graph_dag_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ct_card(parent, title, fn() {
+    let seen : Map[String, Bool] = Map::new()
+    let mut sources = 0
+    let mut done = 0
+    for s in sections() {
+      if s.done {
+        done = done + 1
+      }
+      for src in s.sources {
+        if !seen.contains(src) {
+          seen[src] = true
+          sources = sources + 1
+        }
+      }
+    }
+    "\{sources} sources · \{done} of \{sections().length()} sections"
+  }, fn(card) {
+    let data = card.memo(fn() { research_parts(sections()) })
+    let _ = ct_graph(card, data, DagDirection::LeftToRight, DagEdgeStyle::Bezier, height, title, on_select)
+  })
+}
+
+///| The lines a checklist shows: at most `limit` items, from the last one done before the first still to do (so the
+///| one just finished stays in sight above what comes next), each told by its place in the list (two items of the same
+///| words are two lines).
+pub fn progress_window(items : Array[(String, Bool)], limit : Int) -> Array[(Int, String, Bool)] {
+  let mut first = items.length()
+  for i in 0..<items.length() {
+    if !items[i].1 {
+      first = i
+      break
+    }
+  }
+  let k = if limit < 1 { 1 } else { limit }
+  let mut start = if first > 0 { first - 1 } else { 0 }
+  if start + k > items.length() {
+    start = if items.length() > k { items.length() - k } else { 0 }
+  }
+  let out : Array[(Int, String, Bool)] = []
+  let mut i = start
+  while i < items.length() && out.length() < k {
+    out.push((i, items[i].0, items[i].1))
+    i = i + 1
+  }
+  out
+}
+
+///| A checklist with its progress: a bar of what is done against all of it, and at most `limit` items as lines with
+///| their status (done or to do), the window following progress (`progress_window`: a fixed count, the lines never
+///| grow with the list).
+#render_thread
+pub fn ProgressTracker(
+  parent : view::View,
+  items~ : () -> Array[(String, Bool)],
+  limit~ : Int = 5,
+  title~ : String = "Progress",
+  height~ : Double = desktop_tokens::ctl_xl,
+) -> view::View {
+  let done = fn() {
+    let mut n = 0
+    for it in items() {
+      if it.1 {
+        n = n + 1
+      }
+    }
+    n
+  }
+  ct_card(parent, title, fn() { "\{done()} of \{items().length()} done" }, fn(card) {
+    let segs = card.memo(fn() { [flow_segment("done", done().to_double())] })
+    let _ = ct_meter(card, fn() { flow_stacked_bar_spec(segs(), capacity=items().length().to_double()) }, height, title, fn(_) { () }, interactive=false)
+    let shown = card.memo(fn() { progress_window(items(), limit) })
+    card.each(shown, fn(it : (Int, String, Bool)) { it.0 }, at_once=true, fn(slot : view::View, sig : signals::Signal[(Int, String, Bool)]) -> Unit {
+      let _ = slot
+      .row(view::Live::Is(true))
+      .gap(view::Live::Is(desktop_tokens::sp_8))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      let _ = StatusIcon(slot, status=fn() { if sig.get().2 { Status::Done } else { Status::Todo } })
+      let _ = Label(slot, text=fn() { sig.get().1 }, ink=Ink::Primary, lines=Lines::One)
+    })
+  })
+}
+
+///| A step of a plan: told by `id`, its planned time and the time it has taken (milliseconds from the plan's start).
+#derive(Eq)
+pub struct PlanStep {
+  pub id : String
+  pub plan_start : Double
+  pub plan_end : Double
+  pub start : Double
+  pub end : Double
+}
+
+///| A `PlanStep`.
+pub fn plan_step(id : String, plan_start : Double, plan_end : Double, start : Double, end : Double) -> PlanStep {
+  PlanStep::{ id, plan_start, plan_end, start, end }
+}
+
+///| Each step's planned outline (the track's grey) and its actual bar (the warning colour past its plan) on one row.
+pub fn plan_spans(steps : Array[PlanStep], th : desktop_tokens::Theme) -> Array[WaterfallSpan] {
+  let out : Array[WaterfallSpan] = []
+  for i in 0..<steps.length() {
+    let s = steps[i]
+    out.push(waterfall_span("\{s.id}:plan", i * 2, s.plan_start, s.plan_end, status=SpanStatus::Neutral, color=th.track))
+    let over = s.end > s.plan_end
+    out.push(waterfall_span(s.id, i * 2 + 1, s.start, s.end, status=if over { SpanStatus::Warning } else { SpanStatus::Ok }, color=if over { 0L } else { th.chart.c1 }))
+  }
+  out
+}
+
+///| `On plan`, or how far past it the last step ends: `+1.2 s`.
+pub fn plan_summary(steps : Array[PlanStep]) -> String {
+  let mut plan = 0.0
+  let mut actual = 0.0
+  for s in steps {
+    plan = if s.plan_end > plan { s.plan_end } else { plan }
+    actual = if s.end > actual { s.end } else { actual }
+  }
+  if actual <= plan { "On plan" } else { "+\{trace_ms_text(actual - plan)}" }
+}
+
+///| Each step of a plan as its planned outline and, under it, the bar of what it has taken, overruns in the warning
+///| colour; how far past the plan the work will end above.
+#render_thread
+pub fn PlanVsActual(
+  parent : view::View,
+  steps~ : () -> Array[PlanStep],
+  title~ : String = "Plan vs actual",
+  height~ : Double = desktop_tokens::graph_waterfall_h,
+  on_select~ : (String) -> Unit = fn(_) { () },
+) -> view::View {
+  ct_card(parent, title, fn() { plan_summary(steps()) }, fn(card) {
+    let data = card.memo(fn() { plan_spans(steps(), desktop_tokens::theme(card)) })
+    let _ = tw_canvas(card, data, WaterfallMode::Waterfall, height, title, on_select, connectors=false)
+  })
+}
