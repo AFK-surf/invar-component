@@ -235,22 +235,83 @@ pub fn AgentOrgChart(parent : view::View, people~ : () -> Array[AgentInfo], esca
   })
 }
 
-///| A cell of the monitor's row `width` wide holding what `make` puts in it.
-fn agent_fleet_cell(row : view::View, width : Double, make : (view::View) -> Unit) -> Unit {
+///| How wide each of the monitor's columns stands in a row `room` wide (the agent, state, model, heartbeat and load;
+///| `0` for one left out), each after the one before `gap` further on: as wide as it asks where there is room (the
+///| agent taking what is left), else each narrowed alike towards its least; where even that is too wide, the model and
+///| then the heartbeat left out. Where every column left at its least is still too wide, the row is cut at its end.
+pub fn agent_monitor_columns(room : Double, gap : Double) -> Array[Double] {
+  let asks = [
+    desktop_tokens::agent_col_name_w,
+    desktop_tokens::agent_col_state_w,
+    desktop_tokens::agent_col_model_w,
+    desktop_tokens::agent_col_beat_w,
+    desktop_tokens::agent_col_load_w,
+  ]
+  let least = [
+    desktop_tokens::agent_col_name_least,
+    desktop_tokens::agent_col_state_least,
+    desktop_tokens::agent_col_model_least,
+    desktop_tokens::agent_col_beat_least,
+    desktop_tokens::agent_col_load_least,
+  ]
+  let shown = [true, true, true, true, true]
+  let sum = fn(xs : Array[Double]) -> (Double, Int) {
+    let mut t = 0.0
+    let mut n = 0
+    for k in 0..<5 {
+      if shown[k] {
+        t = t + xs[k]
+        n = n + 1
+      }
+    }
+    (t + gap * (n - 1).to_double(), n)
+  }
+  // (left out first: the model, then the heartbeat)
+  for k in [2, 3] {
+    if sum(least).0 > room {
+      shown[k] = false
+    }
+  }
+  let (ask, _) = sum(asks)
+  let (low, _) = sum(least)
+  let out : Array[Double] = []
+  for k in 0..<5 {
+    let w = if !shown[k] {
+      0.0
+    } else if ask <= room {
+      asks[k] + (if k == 0 { room - ask } else { 0.0 })
+    } else if low >= room {
+      least[k]
+    } else {
+      least[k] + (asks[k] - least[k]) * (room - low) / (ask - low)
+    }
+    out.push(w)
+  }
+  out
+}
+
+///| Cell `k` of the monitor's row, as wide as `cols` (followed) says, a gap before it where it is not the first and
+///| not left out, holding what `make` puts in it cut to its room.
+fn agent_fleet_cell(row : view::View, k : Int, cols : () -> Array[Double], make : (view::View) -> Unit) -> Unit {
   let _ = row.box(fn(cell : view::View) -> Unit {
+    let gap = fn() { desktop_tokens::theme(cell).gap(desktop_tokens::agent_card_gap) }
+    let lead = fn() { if k > 0 && cols()[k] > 0.0 { gap() } else { 0.0 } }
     let _ = cell
-    .width(view::Live::Is(Some(width)))
+    .width(view::Live::By(fn() { Some(cols()[k] + lead()) }))
+    .padding(view::Live::By(fn() { (lead(), 0.0, 0.0, 0.0) }))
     .shrink(view::Live::Is(0.0))
+    .clips(view::Live::Is(true))
     .row(view::Live::Is(true))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
-    .gap(view::Live::By(fn() { desktop_tokens::theme(cell).gap(desktop_tokens::agent_card_gap) }))
+    .gap(view::Live::By(gap))
     make(cell)
   })
 }
 
 ///| A live matrix of every agent: a head of the columns' names, then a row an agent of its name, state (turning in
 ///| place), model, heartbeat and load (sliding along its bar), windowed by number so a fleet of any size costs as one
-///| of a screenful; `height` tall. Pressing a row tells `on_open` its agent's id.
+///| of a screenful; `height` tall. Its columns narrow to the card's room (`agent_monitor_columns`), the model and the
+///| heartbeat left out where it is too narrow for them. Pressing a row tells `on_open` its agent's id.
 #render_thread
 pub fn AgentMonitor(
   parent : view::View,
@@ -261,31 +322,37 @@ pub fn AgentMonitor(
 ) -> view::View {
   AgentCard(parent, children=fn(card : view::View) -> Unit {
     said_group(card, label)
-    let _ = AgentRow(card, children=fn(head : view::View) -> Unit {
-      for col in [
-        ("Agent", desktop_tokens::agent_col_name_w),
-        ("State", desktop_tokens::agent_col_state_w),
-        ("Model", desktop_tokens::agent_col_model_w),
-        ("Heartbeat", desktop_tokens::agent_col_beat_w),
-        ("Load", desktop_tokens::agent_col_load_w),
-      ] {
-        let (name, w) = col
-        agent_fleet_cell(head, w, fn(c) { let _ = Label(c, text=fn() { name }, style=desktop_tokens::agent_head_style, weight=desktop_tokens::agent_head_weight, ink=Ink::Secondary, lines=Lines::One) })
-      }
-    })
-    let _ = Separator(card)
-    agent_window(card, agents, agent_info("", ""), height, fn(row : view::View, at : () -> AgentInfo) -> Unit {
-      let _ = Pressable(row, label=fn() { at().name }, on_press=fn() { on_open(signals::untracked(at).id) }, feel=PressFeel::RowWash, children=fn(b : view::View) -> Unit {
-        let _ = AgentRow(b, children=fn(r : view::View) -> Unit {
-          let _ = r.height(view::Live::Is(Some(desktop_tokens::agent_row_h)))
-          agent_fleet_cell(r, desktop_tokens::agent_col_name_w, fn(c) {
-            let _ = Glyph(c, name="bot", size=desktop_tokens::g_14, ink=Ink::Secondary)
-            let _ = Label(c, text=fn() { at().name }, style=desktop_tokens::agent_tag_style, weight=desktop_tokens::w_medium, lines=Lines::One)
+    let _ = card.by_room(fn(table : view::View, room : view::Room) -> Unit {
+      let _ = table.fills_across(view::Live::Is(true)).gap(view::Live::By(fn() { desktop_tokens::theme(table).gap(desktop_tokens::agent_card_gap) }))
+      // (read by every cell, set again only as the room or the density changes: told to them all at once)
+      let cols_c = signals::detached(fn() {
+        signals::broadcast_computed(fn(_) { agent_monitor_columns(room.width(), desktop_tokens::theme(table).gap(desktop_tokens::agent_card_gap)) })
+      })
+      let _ = table.owns(fn() { cols_c.dispose() })
+      let cols = fn() { cols_c.get() }
+      let line = fn(r : view::View) -> view::View { r.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).clips(view::Live::Is(true)) }
+      let _ = table.box(fn(head : view::View) -> Unit {
+        let _ = line(head)
+        let names = ["Agent", "State", "Model", "Heartbeat", "Load"]
+        for k in 0..<names.length() {
+          let name = names[k]
+          agent_fleet_cell(head, k, cols, fn(c) { let _ = Label(c, text=fn() { name }, style=desktop_tokens::agent_head_style, weight=desktop_tokens::agent_head_weight, ink=Ink::Secondary, lines=Lines::One) })
+        }
+      })
+      let _ = Separator(table)
+      agent_window(table, agents, agent_info("", ""), height, fn(row : view::View, at : () -> AgentInfo) -> Unit {
+        let _ = Pressable(row, label=fn() { at().name }, on_press=fn() { on_open(signals::untracked(at).id) }, feel=PressFeel::RowWash, children=fn(b : view::View) -> Unit {
+          let _ = b.box(fn(r : view::View) -> Unit {
+            let _ = line(r).height(view::Live::Is(Some(desktop_tokens::agent_row_h)))
+            agent_fleet_cell(r, 0, cols, fn(c) {
+              let _ = Glyph(c, name="bot", size=desktop_tokens::g_14, ink=Ink::Secondary)
+              let _ = Label(c, text=fn() { at().name }, style=desktop_tokens::agent_tag_style, weight=desktop_tokens::w_medium, lines=Lines::One)
+            })
+            agent_fleet_cell(r, 1, cols, fn(c) { let _ = AgentStateTag(c, state=fn() { at().state }) })
+            agent_fleet_cell(r, 2, cols, fn(c) { let _ = Label(c, text=fn() { at().model }, style=desktop_tokens::agent_tag_style, ink=Ink::Secondary, lines=Lines::One) })
+            agent_fleet_cell(r, 3, cols, fn(c) { let _ = Label(c, text=fn() { at().beat }, style=desktop_tokens::agent_tag_style, ink=Ink::Tertiary, tabular=true, lines=Lines::One) })
+            agent_fleet_cell(r, 4, cols, fn(c) { let _ = c.box(fn(bar) { let _ = bar.grow(view::Live::Is(1.0)); let _ = progress_bar(bar, value=fn() { at().load }) }) })
           })
-          agent_fleet_cell(r, desktop_tokens::agent_col_state_w, fn(c) { let _ = AgentStateTag(c, state=fn() { at().state }) })
-          agent_fleet_cell(r, desktop_tokens::agent_col_model_w, fn(c) { let _ = Label(c, text=fn() { at().model }, style=desktop_tokens::agent_tag_style, ink=Ink::Secondary, lines=Lines::One) })
-          agent_fleet_cell(r, desktop_tokens::agent_col_beat_w, fn(c) { let _ = Label(c, text=fn() { at().beat }, style=desktop_tokens::agent_tag_style, ink=Ink::Tertiary, tabular=true, lines=Lines::One) })
-          agent_fleet_cell(r, desktop_tokens::agent_col_load_w, fn(c) { let _ = c.box(fn(bar) { let _ = bar.grow(view::Live::Is(1.0)); let _ = progress_bar(bar, value=fn() { at().load }) }) })
         })
       })
     })

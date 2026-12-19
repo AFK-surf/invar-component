@@ -8,6 +8,10 @@
 ///| - Sankey: O(V + E) memoized column layout with non-inverting proportional port allocation (`y_top <= y_bot <= node.bottom`),
 ///|   exact Newton-inverted cubic Bézier ribbon hit-testing (`Bx(t) = px`), and hover keyed by `(FlowHitKind, Int)`.
 ///| - Dial: multi-zone `headless_core::ring_piece` arcs + detent ticks + spring thumb/needle + drag & keyboard Slider semantics.
+///| - Words (`flow_words`, drawn by `canvas_words_layer`): each Sankey node's name beside it, each funnel stage's name
+///|   and value on it, each named dial zone's name outside its arc (the zone the value is in in the stronger ink), a
+///|   stacked bar's legend where asked; each words of their own set once as the data says them, moved and faded as the
+///|   frame changes, so a hover, a drag or a morph lays nothing out.
 ///| - Single-node `View::rects` + `View::shapes` + `View::lines`, `laid == 0` on hover/drag/morph, `idle_2s == 0` at rest.
 
 import "desktop_tokens"
@@ -46,11 +50,18 @@ pub struct FlowSegment {
   pub value : Double
   pub color : Int64
   pub warned : Bool
+  pub label : String
 }
 
-///|
-pub fn flow_segment(id : String, value : Double, color~ : Int64 = 0L, warned~ : Bool = false) -> FlowSegment {
-  FlowSegment::{ id, value, color, warned }
+///| A segment called `label` where said (a funnel's stage and a legend's entry fall back to `id`; a dial's zone is
+///| named only where it says a `label`).
+pub fn flow_segment(id : String, value : Double, color~ : Int64 = 0L, warned~ : Bool = false, label~ : String = "") -> FlowSegment {
+  FlowSegment::{ id, value, color, warned, label }
+}
+
+///| What a segment is called: its `label`, else its `id`.
+pub fn flow_segment_name(s : FlowSegment) -> String {
+  if s.label != "" { s.label } else { s.id }
 }
 
 ///| A threshold / quota tick marker along `[0.0 .. 1.0]`.
@@ -71,11 +82,12 @@ pub struct SankeyNode {
   pub id : String
   pub column : Int
   pub color : Int64
+  pub label : String
 }
 
-///|
-pub fn sankey_node(id : String, column : Int, color~ : Int64 = 0L) -> SankeyNode {
-  SankeyNode::{ id, column, color }
+///| A Sankey node called `label` (else by its `id`).
+pub fn sankey_node(id : String, column : Int, color~ : Int64 = 0L, label~ : String = "") -> SankeyNode {
+  SankeyNode::{ id, column, color, label }
 }
 
 ///| A directed weighted ribbon in `FlowMeterKind::Sankey`.
@@ -110,6 +122,8 @@ pub struct FlowPalette {
   pub needle : Int64
   pub tick_radius : Double
   pub series : Array[Int64]
+  pub words : Int64
+  pub figures : Int64
 }
 
 ///| Derive `FlowPalette` directly from a `desktop_tokens::Theme`.
@@ -123,6 +137,8 @@ pub fn flow_palette_of(th : desktop_tokens::Theme) -> FlowPalette {
     needle: th.ink,
     tick_radius: th.corner(desktop_tokens::r_xs),
     series: [th.chart.c1, th.chart.c2, th.chart.c3, th.chart.c4, th.chart.c5, th.accent, th.positive, th.ink3],
+    words: th.ink,
+    figures: th.ink2,
   }
 }
 
@@ -150,6 +166,7 @@ pub struct FlowSpec {
   pub node_width : Double
   pub padding : Double
   pub selected_id : String
+  pub legend : Bool
 }
 
 ///| Construct a `FlowSpec` with desktop token defaults.
@@ -170,6 +187,7 @@ pub fn flow_spec(
   node_width~ : Double = desktop_tokens::graph_flow_node_w,
   padding~ : Double = desktop_tokens::graph_flow_pad,
   selected_id~ : String = "",
+  legend~ : Bool = false,
 ) -> FlowSpec {
   FlowSpec::{
     kind,
@@ -188,10 +206,12 @@ pub fn flow_spec(
     node_width,
     padding,
     selected_id,
+    legend,
   }
 }
 
-///| Narrow mode-specific constructor for `StackedBar` (`TokenBudget`, `ContextWindow`, `UsageMeter`).
+///| Narrow mode-specific constructor for `StackedBar` (`TokenBudget`, `ContextWindow`, `UsageMeter`): a legend row
+///| of its segments' names under the bar where `legend` says.
 pub fn flow_stacked_bar_spec(
   segments : Array[FlowSegment],
   capacity? : Double,
@@ -201,6 +221,7 @@ pub fn flow_stacked_bar_spec(
   corner_radius~ : Double = desktop_tokens::graph_flow_radius,
   padding~ : Double = desktop_tokens::graph_flow_pad,
   selected_id~ : String = "",
+  legend~ : Bool = false,
 ) -> FlowSpec {
   flow_spec(
     FlowMeterKind::StackedBar,
@@ -212,6 +233,7 @@ pub fn flow_stacked_bar_spec(
     corner_radius~,
     padding~,
     selected_id~,
+    legend~,
   )
 }
 
@@ -453,6 +475,39 @@ pub fn flow_lerp_spec(from : FlowSpec, to : FlowSpec, t : Double) -> FlowSpec {
     segments: segs,
     sankey_links: links,
     dial_value: fm_lerp(from.dial_value, to.dial_value, k),
+  }
+}
+
+///| How tall a stacked bar's bar stands in a meter `h` tall: all of it inside its padding, less a legend row's
+///| (`graph_flow_legend_h`) where it shows one.
+fn fm_bar_h(spec : FlowSpec, h : Double) -> Double {
+  let ph = fm_max(1.0, h - spec.padding * 2.0)
+  if spec.legend { fm_max(1.0, ph - desktop_tokens::graph_flow_legend_h) } else { ph }
+}
+
+///| Whether a dial names any of its zones (a zone said with a `label`).
+fn fm_dial_named(spec : FlowSpec) -> Bool {
+  for s in spec.segments {
+    if s.label != "" {
+      return true
+    }
+  }
+  false
+}
+
+///| A dial's centre and outer radius in a meter `w` by `h`: room left around the arc for its zones' names where it names
+///| them (`graph_flow_dial_words_w` beside it, a line and `graph_flow_words_gap` above it).
+fn fm_dial_geom(spec : FlowSpec, w : Double, h : Double) -> (Double, Double, Double) {
+  let pad = spec.padding
+  let pw = fm_max(4.0, w - pad * 2.0)
+  let ph = fm_max(4.0, h - pad * 2.0)
+  let cx = pad + pw * 0.5
+  if fm_dial_named(spec) {
+    let top = desktop_tokens::graph_words_detail.line() + desktop_tokens::graph_flow_words_gap
+    let cy = pad + top + (ph - top) * 0.62
+    (cx, cy, fm_max(12.0, fm_min(pw * 0.5 - desktop_tokens::graph_flow_dial_words_w, (ph - top) * 0.62) - 4.0))
+  } else {
+    (cx, pad + ph * 0.62, fm_max(12.0, fm_min(pw * 0.5, ph * 0.62) - 4.0))
   }
 }
 
@@ -787,11 +842,7 @@ pub fn flow_hit_test_sankey(lay : FmSankeyLayout, spec : FlowSpec, px : Double, 
 
 ///| Convert pointer coordinates `(px, py)` on a `Dial` into a clamped (and optionally detent-snapped) value.
 pub fn flow_dial_value_at(spec : FlowSpec, w : Double, h : Double, px : Double, py : Double) -> Double {
-  let pad = spec.padding
-  let pw = fm_max(4.0, w - pad * 2.0)
-  let ph = fm_max(4.0, h - pad * 2.0)
-  let cx = pad + pw * 0.5
-  let cy = pad + ph * 0.62
+  let (cx, cy, _) = fm_dial_geom(spec, w, h)
   let frame = headless_core::PolarFrame::new(cx, cy)
   let a0 = -fm_pi * 0.75
   let a1 = fm_pi * 0.75
@@ -831,6 +882,7 @@ pub fn flow_hit_test(
 
   match spec.kind {
     StackedBar => {
+      let ph = fm_bar_h(spec, h)
       if py < pad || py > pad + ph {
         return flow_hit_none()
       }
@@ -878,9 +930,7 @@ pub fn flow_hit_test(
     }
 
     Dial => {
-      let cx = pad + pw * 0.5
-      let cy = pad + ph * 0.62
-      let r_out = fm_max(12.0, fm_min(pw * 0.5, ph * 0.62) - 4.0)
+      let (cx, cy, r_out) = fm_dial_geom(spec, w, h)
       let r_in = r_out * 0.66
       let frame = headless_core::PolarFrame::new(cx, cy)
       let (_, dist) = frame.polar_of(px, py)
@@ -903,6 +953,7 @@ pub fn flow_build_batch(
   hover : FlowHit,
   palette : FlowPalette,
   sankey_layout? : FmSankeyLayout,
+  legend? : Array[FlowLegendEntry],
 ) -> FlowBatch {
   let rects : Array[paint::Rect] = []
   let shapes : Array[paint::Shape] = []
@@ -917,6 +968,7 @@ pub fn flow_build_batch(
 
   match spec.kind {
     StackedBar => {
+      let ph = fm_bar_h(spec, h)
       let r_track = fm_min(spec.corner_radius, ph * 0.5)
       rects.push(paint::rect(pad, pad, pw, ph, color=palette.track, corners=(r_track, r_track, r_track, r_track)))
 
@@ -957,6 +1009,23 @@ pub fn flow_build_batch(
         let tx = pad + pw * f
         let tc = if th.color != 0L { th.color } else { palette.threshold }
         rects.push(paint::rect(tx - 1.0, pad - 2.0, 2.0, ph + 4.0, color=tc, corners=(tr, tr, tr, tr)))
+      }
+      // Legend dots (each in its segment's colour, dimmed as its segment is)
+      match legend {
+        Some(entries) => {
+          let d = desktop_tokens::graph_flow_legend_dot
+          for e in entries {
+            let seg = spec.segments[e.index]
+            let base_col = if seg.warned && seg.color == 0L { palette.warning } else { fm_color(palette, seg.color, e.index) }
+            let col = if hover.target_kind == FlowHitKind::Segment && hover.index >= 0 && hover.index != e.index {
+              fm_with_alpha(base_col, desktop_tokens::graph_flow_dim_alpha)
+            } else {
+              base_col
+            }
+            rects.push(paint::rect(e.dot_x, e.y - d * 0.5, d, d, color=col, corners=(d * 0.5, d * 0.5, d * 0.5, d * 0.5)))
+          }
+        }
+        None => ()
       }
       FlowBatch::{ rects, shapes, lines }
     }
@@ -1066,9 +1135,7 @@ pub fn flow_build_batch(
     }
 
     Dial => {
-      let cx = pad + pw * 0.5
-      let cy = pad + ph * 0.62
-      let r_out = fm_max(12.0, fm_min(pw * 0.5, ph * 0.62) - 4.0)
+      let (cx, cy, r_out) = fm_dial_geom(spec, w, h)
       let r_in = r_out * 0.68
       let r_mid = (r_in + r_out) * 0.5
       let frame = headless_core::PolarFrame::new(cx, cy)
@@ -1132,6 +1199,304 @@ pub fn flow_build_batch(
       FlowBatch::{ rects, shapes, lines }
     }
   }
+}
+
+// ── Words ──────────────────────────────────────────────────────────────────
+
+///| One of a meter's words this frame: where its line starts (`x`, `y`: its top), how much of it is cut away across
+///| (`None`: none), its ink, shown or not.
+#derive(Eq)
+pub struct FlowWord {
+  pub x : Double
+  pub y : Double
+  pub cut : Option[(Double, Double)]
+  pub ink : Int64
+  pub shown : Bool
+}
+
+///|
+pub fn flow_word_none() -> FlowWord {
+  FlowWord::{ x: 0.0, y: 0.0, cut: None, ink: 0L, shown: false }
+}
+
+///| An entry of a stacked bar's legend: segment `index`'s dot from `dot_x`, its name from `x`, both about the row's
+///| middle `y`.
+#derive(Eq)
+pub struct FlowLegendEntry {
+  pub index : Int
+  pub dot_x : Double
+  pub x : Double
+  pub y : Double
+}
+
+///| `v` rounded, its thousands set apart by commas: `1,000`.
+pub fn flow_value_text(v : Double) -> String {
+  let n = if fm_finite(v) { (fm_max(0.0, v) + 0.5).floor().to_int64() } else { 0L }
+  let digits = n.to_string()
+  let mut out = ""
+  let len = digits.length()
+  for i in 0..<len {
+    if i > 0 && (len - i) % 3 == 0 {
+      out = out + ","
+    }
+    out = out + digits.slice(i, i + 1)
+  }
+  out
+}
+
+///| What each of a meter's words says, by key, as `spec` (the data, not a frame of its morph) says it: a Sankey node's
+///| name (`n<i>`), a funnel stage's name and value (`s<i>`, `v<i>`), a named dial zone's name (`z<i>`), a stacked
+///| bar's legend entry (`g<i>`, where it shows one).
+pub fn flow_word_names(spec : FlowSpec) -> Array[(String, String)] {
+  let out : Array[(String, String)] = []
+  match spec.kind {
+    Sankey => {
+      for i in 0..<spec.sankey_nodes.length() {
+        let n = spec.sankey_nodes[i]
+        out.push(("n\{i}", if n.label != "" { n.label } else { n.id }))
+      }
+    }
+    Funnel => {
+      for i in 0..<spec.segments.length() {
+        out.push(("s\{i}", flow_segment_name(spec.segments[i])))
+        out.push(("v\{i}", flow_value_text(spec.segments[i].value)))
+      }
+    }
+    Dial => {
+      for i in 0..<spec.segments.length() {
+        if spec.segments[i].label != "" {
+          out.push(("z\{i}", spec.segments[i].label))
+        }
+      }
+    }
+    StackedBar => {
+      if spec.legend {
+        for i in 0..<spec.segments.length() {
+          out.push(("g\{i}", flow_segment_name(spec.segments[i])))
+        }
+      }
+    }
+  }
+  out
+}
+
+///| A stacked bar's legend (where `spec` shows one) in a meter `w` by `h`: an entry a segment with a value, in order on
+///| one row under the bar, each name `measure` wide; those past the row's end left out.
+pub fn flow_legend(spec : FlowSpec, w : Double, h : Double, measure : (String) -> Double) -> Array[FlowLegendEntry] {
+  let out : Array[FlowLegendEntry] = []
+  if spec.kind != FlowMeterKind::StackedBar || !spec.legend {
+    return out
+  }
+  let pad = spec.padding
+  let y = pad + fm_bar_h(spec, h) + desktop_tokens::graph_flow_legend_h * 0.5
+  let end = w - pad
+  let mut x = pad
+  for i in 0..<spec.segments.length() {
+    let seg = spec.segments[i]
+    if !(fm_finite(seg.value) && seg.value > 0.0) {
+      continue
+    }
+    let tx = x + desktop_tokens::graph_flow_legend_dot + desktop_tokens::graph_flow_legend_dot_gap
+    let tw = measure(flow_segment_name(seg))
+    if tx + tw > end {
+      break
+    }
+    out.push(FlowLegendEntry::{ index: i, dot_x: x, x: tx, y })
+    x = tx + tw + desktop_tokens::graph_flow_legend_gap
+  }
+  out
+}
+
+///| Where each of a meter's words stands this frame (`spec` as drawn, `names` as `flow_word_names` says them, a name
+///| `name_w` wide, a figure `figure_w`): a Sankey node's name beside it (the first column's on its right, the last's on
+///| its left, a middle one's where there is more room), cut to the room before the next column (half of it where names
+///| come into it from both sides, never one over another); a funnel stage's name
+///| at its start and its value at its end, inked to read on the stage; a named dial zone's name outside its arc at its
+///| middle, the zone the value is in in the stronger ink; a legend entry's name after its dot. Each is shown only where
+///| at least `graph_flow_words_least` of it has room.
+pub fn flow_words(
+  spec : FlowSpec,
+  w : Double,
+  h : Double,
+  palette : FlowPalette,
+  hover : FlowHit,
+  names : Array[(String, String)],
+  name_w : (String) -> Double,
+  figure_w : (String) -> Double,
+  sankey_layout? : FmSankeyLayout,
+  legend? : Array[FlowLegendEntry],
+) -> Array[(String, FlowWord)] {
+  let out : Array[(String, FlowWord)] = []
+  if !(w > 2.0) || !(h > 2.0) {
+    return out
+  }
+  let said : Map[String, String] = Map::new()
+  for n in names {
+    said.set(n.0, n.1)
+  }
+  let gap = desktop_tokens::graph_flow_words_gap
+  let least = desktop_tokens::graph_flow_words_least
+  let name_line = desktop_tokens::graph_words_name.line()
+  let figure_line = desktop_tokens::graph_words_detail.line()
+  let pad = spec.padding
+  let pw = fm_max(1.0, w - pad * 2.0)
+  // (a word from `x` with `room` for it: cut where it is wider)
+  let place = fn(key : String, x : Double, y : Double, tw : Double, room : Double, ink : Int64) {
+    if room >= fm_min(tw, least) {
+      out.push((key, FlowWord::{ x, y, cut: if tw > room { Some((0.0, room)) } else { None }, ink, shown: true }))
+    }
+  }
+  match spec.kind {
+    Sankey => {
+      let lay = match sankey_layout {
+        Some(l) => l
+        None => flow_layout_sankey(spec, w, h, palette)
+      }
+      let mut cols = 1
+      for nd in lay.nodes {
+        if nd.col + 1 > cols {
+          cols = nd.col + 1
+        }
+      }
+      let nw = if lay.nodes.length() > 0 { lay.nodes[0].w } else { 0.0 }
+      let col_x = fn(c : Int) -> Double { if cols <= 1 { pad } else { pad + (pw - nw) * c.to_double() / (cols - 1).to_double() } }
+      // (each node's side: the first column's names on its right, the last's on its left, a middle one's on the side
+      // with more room; then each corridor between two columns shared out: where names come into it from both sides,
+      // each side has half of it, a gap between them)
+      let side_right : Array[Bool] = []
+      for nd in lay.nodes {
+        let c = if nd.col < 0 { 0 } else { nd.col }
+        let right_room = (if c + 1 < cols { col_x(c + 1) } else { w - pad }) - (nd.x + nd.w) - gap * 2.0
+        let left_room = nd.x - (if c > 0 { col_x(c - 1) + nw } else { pad }) - gap * 2.0
+        side_right.push(if cols <= 1 || c == 0 {
+          true
+        } else if c == cols - 1 {
+          false
+        } else {
+          right_room >= left_room
+        })
+      }
+      // (corridor k lies between columns k and k + 1: named into from its left, from its right)
+      let from_left = Array::make(cols, false)
+      let from_right = Array::make(cols, false)
+      for k in 0..<lay.nodes.length() {
+        let nd = lay.nodes[k]
+        let c = if nd.col < 0 { 0 } else { nd.col }
+        if said.get("n\{nd.index}").unwrap_or("") != "" {
+          if side_right[k] && c + 1 < cols {
+            from_left[c] = true
+          } else if !side_right[k] && c > 0 {
+            from_right[c - 1] = true
+          }
+        }
+      }
+      let share = fn(room : Double, k : Int) -> Double {
+        if k >= 0 && k < cols && from_left[k] && from_right[k] { (room - gap) * 0.5 } else { room }
+      }
+      for k in 0..<lay.nodes.length() {
+        let nd = lay.nodes[k]
+        let key = "n\{nd.index}"
+        let text = said.get(key).unwrap_or("")
+        if text == "" {
+          continue
+        }
+        let tw = name_w(text)
+        let y = nd.y + nd.h * 0.5 - name_line * 0.5
+        let c = if nd.col < 0 { 0 } else { nd.col }
+        if side_right[k] {
+          let room = share((if c + 1 < cols { col_x(c + 1) } else { w - pad }) - (nd.x + nd.w) - gap * 2.0, c)
+          place(key, nd.x + nd.w + gap, y, tw, room, palette.words)
+        } else {
+          let room = fm_max(0.0, share(nd.x - (if c > 0 { col_x(c - 1) + nw } else { pad }) - gap * 2.0, c - 1))
+          place(key, nd.x - gap - fm_min(tw, room), y, tw, room, palette.words)
+        }
+      }
+    }
+    Funnel => {
+      let inset = desktop_tokens::graph_flow_words_in
+      for b in fm_funnel_layout(spec, w, h) {
+        let (i, sx, sy, sw, stage_h) = b
+        if stage_h < name_line {
+          continue
+        }
+        let seg = spec.segments[i]
+        let base = if seg.warned && seg.color == 0L { palette.warning } else { fm_color(palette, seg.color, i) }
+        let dim = hover.target_kind == FlowHitKind::Segment && hover.index >= 0 && hover.index != i
+        let (ink0, _) = waterfall_name_ink(wf_over(base, palette.halo))
+        let ink = if dim { desktop_tokens::with_alpha(ink0, desktop_tokens::graph_flow_dim_alpha) } else { ink0 }
+        let mid = sy + stage_h * 0.5
+        let value = said.get("v\{i}").unwrap_or("")
+        let vw = if value != "" { figure_w(value) } else { 0.0 }
+        let value_shown = value != "" && sw >= vw + inset * 2.0
+        if value_shown {
+          place("v\{i}", sx + sw - inset - vw, mid - figure_line * 0.5, vw, vw, ink)
+        }
+        let name = said.get("s\{i}").unwrap_or("")
+        if name != "" {
+          let room = sw - inset * 2.0 - (if value_shown { vw + gap } else { 0.0 })
+          place("s\{i}", sx + inset, mid - name_line * 0.5, name_w(name), room, ink)
+        }
+      }
+    }
+    Dial => {
+      let (cx, cy, r_out) = fm_dial_geom(spec, w, h)
+      let frame = headless_core::PolarFrame::new(cx, cy)
+      let unit = headless_core::PolarFrame::new(0.0, 0.0)
+      let a0 = -fm_pi * 0.75
+      let sweep = fm_pi * 1.5
+      let mut z_sum = 0.0
+      for s in spec.segments {
+        if fm_finite(s.value) && s.value > 0.0 {
+          z_sum = z_sum + s.value
+        }
+      }
+      let z_sum = fm_max(1.0e-9, z_sum)
+      let lo = if fm_finite(spec.dial_min) { spec.dial_min } else { 0.0 }
+      let hi = if fm_finite(spec.dial_max) && spec.dial_max > lo { spec.dial_max } else { lo + 100.0 }
+      let at = fm_clamp((spec.dial_value - lo) / (hi - lo), 0.0, 1.0)
+      let mut from = 0.0
+      for i in 0..<spec.segments.length() {
+        let s = spec.segments[i]
+        if !(fm_finite(s.value) && s.value > 0.0) {
+          continue
+        }
+        let share = s.value / z_sum
+        let here = at >= from && (at < from + share || from + share >= 0.9999)
+        let mid_a = a0 + sweep * (from + share * 0.5)
+        from = from + share
+        let key = "z\{i}"
+        let text = said.get(key).unwrap_or("")
+        if text == "" {
+          continue
+        }
+        let tw = figure_w(text)
+        let (px, py) = frame.point(r_out + gap, mid_a)
+        let side = desktop_tokens::graph_flow_dial_words_w - gap
+        let room = if (px - cx).abs() > figure_line { side } else { fm_min(pw, side * 2.0) }
+        let shown_w = fm_min(tw, room)
+        let x = if px - cx < -figure_line { px - shown_w } else if px - cx > figure_line { px } else { px - shown_w * 0.5 }
+        // (above the arc's top, beside its sides, a little under its ends: by how far up its middle points)
+        let (_, down) = unit.point(1.0, mid_a)
+        let y = py - figure_line * (0.5 - 0.5 * down)
+        place(key, x, y, tw, room, if here { palette.words } else { palette.figures })
+      }
+    }
+    StackedBar =>
+    match legend {
+      Some(entries) => {
+        for e in entries {
+          let key = "g\{e.index}"
+          let text = said.get(key).unwrap_or("")
+          if text != "" {
+            let tw = figure_w(text)
+            place(key, e.x, e.y - figure_line * 0.5, tw, w - pad - e.x, palette.figures)
+          }
+        }
+      }
+      None => ()
+    }
+  }
+  out
 }
 
 // ── Render-thread atom ─────────────────────────────────────────────────────
@@ -1307,6 +1672,18 @@ pub fn a_flow_meter(
       }, at_start=false)
     }
 
+    // The words' measures: made again as the suite's faces change (each grapheme asked of the host once)
+    let measures = canvas.memo_by(fn() -> ((String) -> Double, (String) -> Double) {
+      let th = desktop_tokens::theme(canvas)
+      let name = canvas_measure(desktop_tokens::graph_words_name, desktop_tokens::w_medium, th.face_of(desktop_tokens::graph_words_name))
+      let figure = canvas_measure(desktop_tokens::graph_words_detail, desktop_tokens::w_regular, th.face_of(desktop_tokens::graph_words_detail), tabular=true)
+      (fn(t) { canvas_width(t, name) }, fn(t) { canvas_width(t, figure) })
+    }, fn(a, b) { physical_equal(a, b) })
+    let names = canvas.memo(fn() { flow_word_names(spec()) })
+    let legend_memo = canvas.memo(fn() -> Array[FlowLegendEntry] {
+      flow_legend(shown_spec_memo(), room.width(), room_h(), measures().1)
+    })
+
     let batch_memo = canvas.memo_by(fn() -> FlowBatch {
       let shown_sp = shown_spec_memo()
       let (hk, hi) = hover_key_sig.get()
@@ -1316,18 +1693,68 @@ pub fn a_flow_meter(
       let h = room_h()
       let ps = canvas.pixel_scale()
       let sk = if shown_sp.kind == FlowMeterKind::Sankey { Some(sankey_memo()) } else { None }
-      flow_build_batch(shown_sp, w, h, ps, hv, pal, sankey_layout?=sk)
+      flow_build_batch(shown_sp, w, h, ps, hv, pal, sankey_layout?=sk, legend=legend_memo())
     }, fn(a, b) { a == b })
+
+    let words_memo = canvas.memo(fn() -> Array[(String, FlowWord)] {
+      let shown_sp = shown_spec_memo()
+      let (hk, hi) = hover_key_sig.get()
+      let hv = FlowHit::{ target_kind: hk, index: hi, id: "", x: 0.0, y: 0.0, value: 0.0 }
+      let sk = if shown_sp.kind == FlowMeterKind::Sankey { Some(sankey_memo()) } else { None }
+      let (name_w, figure_w) = measures()
+      flow_words(shown_sp, room.width(), room_h(), read_pal(), hv, names(), name_w, figure_w, sankey_layout?=sk, legend=legend_memo())
+    })
 
     let _ = canvas
     .rects(view::Live::By(fn() { batch_memo().rects }))
     .shapes(view::Live::By(fn() { batch_memo().shapes }))
     .lines(view::Live::By(fn() { batch_memo().lines }))
+    fm_words(canvas, names, words_memo)
   })
   match height {
     Some(fh) if fh > 0.0 => outer.height(fh)
     _ => outer.fill()
   }
+}
+
+///| The words of a meter over it (`flow_words`): each key's words made as it is first named (up to
+///| `graph_flow_words_most`, kept and hidden while it is not), what they say set again only as the data changes; each
+///| frame they are dealt where they stand, their ink and how much of them is cut away, so a hover, a drag or a morph
+///| moves and fades them and lays nothing out. A name in the name style; a figure, a dial zone's or a legend entry's
+///| name in the detail style.
+fn fm_words(canvas : view::View, names : () -> Array[(String, String)], words : () -> Array[(String, FlowWord)]) -> Unit {
+  let dealt = canvas_deal(canvas, words, flow_word_none())
+  let said = canvas_deal(canvas, names, "")
+  let keys = canvas_keys(canvas, fn() {
+    let out : Array[String] = []
+    for n in names() {
+      out.push(n.0)
+    }
+    out
+  }, desktop_tokens::graph_flow_words_most)
+  let _ = canvas_words_layer(canvas, fn(layer : view::View) -> Unit {
+    layer.each(keys, fn(k : String) { k }, fn(row : view::View, key : signals::Signal[String]) -> Unit {
+      let k = key.untracked()
+      let st = dealt.slot(k)
+      let text = said.slot(k)
+      let named = k.starts_with("n") || k.starts_with("s")
+      let style = if named { desktop_tokens::graph_words_name } else { desktop_tokens::graph_words_detail }
+      let _ = row
+      .over_at(view::Live::Is((Some(0.0), Some(0.0), None, None)))
+      .height(view::Live::Is(Some(style.line())))
+      .lies_along(view::Live::Is(view::Lies::Middle))
+      .clips(view::Live::Is(true))
+      .cut_across(view::Live::By(fn() { st.get().cut }))
+      .drawn_off(view::Live::By(fn() {
+        let w = st.get()
+        (w.x, w.y)
+      }))
+      .alpha(view::Live::By(fn() { if st.get().shown { 1.0 } else { 0.0 } }))
+      let _ = canvas_label(row, text=fn() { text.get() }, style~, weight=if named { desktop_tokens::w_medium } else { desktop_tokens::w_regular }, ink_by=fn() {
+        st.get().ink
+      }, lines=Lines::Clip, tabular=!named)
+    }, at_once=true)
+  })
 }
 
 ///| Pion-JSX tag facade for `a_flow_meter`.

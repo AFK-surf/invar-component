@@ -14,6 +14,7 @@ import "headless_core"
 import "motion"
 import "paint"
 import "signals"
+import "text"
 import "ui"
 import "view"
 
@@ -307,6 +308,14 @@ pub fn waterfall_tick_none() -> WaterfallTick {
   WaterfallTick::{ x: 0.0, shown: false }
 }
 
+///| The slot of the axis' words figure `k` (its index in `WaterfallIndex::ticks`) is drawn in: one of
+///| `graph_wf_tick_slots`, a prime count, so the figures of the lines drawn at any zoom (a run of times each a whole
+///| step of one, two or five times a power of ten apart, never more than the slots) each stand in a slot of their own.
+pub fn waterfall_tick_slot(k : Int) -> Int {
+  let n = desktop_tokens::graph_wf_tick_slots
+  ((k % n) + n) % n
+}
+
 ///| How wide a waterfall's words are drawn (`waterfall_build_batch`): a grapheme of a span's name measured by `name`,
 ///| each name's width kept by span index once measured (`kept`: one index's, a new one made with a new index), each of
 ///| the axis' figures' as `figures` holds them (by `WaterfallIndex::ticks`).
@@ -366,7 +375,8 @@ fn wf_fixed(x : Double, places : Int) -> String {
 }
 
 ///| Single-node GPU batch emitted by the waterfall builder, and the words over it this frame: the named spans' by span
-///| index (`span_words`) and the time axis' figures by their index in `WaterfallIndex::ticks` (`tick_words`).
+///| index (`span_words`) and the time axis' figures by their slot (`waterfall_tick_slot`): where each stands
+///| (`tick_words`) and which of `WaterfallIndex::ticks` it says (`tick_figures`).
 #derive(Eq)
 pub struct WaterfallBatch {
   pub rects : Array[paint::Rect]
@@ -374,6 +384,7 @@ pub struct WaterfallBatch {
   pub lines : Array[paint::Line]
   pub span_words : Array[(String, WaterfallWord)]
   pub tick_words : Array[(String, WaterfallTick)]
+  pub tick_figures : Array[(String, Int)]
   pub visible_spans : Int
   pub coalesced_bars : Int
   pub visible_lanes : Int
@@ -520,6 +531,12 @@ fn wf_build_interval_index(idxs : Array[Int], ss : Array[Double], es : Array[Dou
     node = node - 1
   }
   WaterfallLaneIndex::{ indices: idxs, starts: ss, ends: es, seg_size, seg_max_end }
+}
+
+///| The ink a span's name takes on a bar seen as `seen` (opaque) and the contrast it keeps there
+///| (`desktop_tokens::graph_words_ink_on`): the bars of one colour's lighter and darker steps keep one ink.
+pub fn waterfall_name_ink(seen : Int64) -> (Int64, Double) {
+  desktop_tokens::graph_words_ink_on(seen)
 }
 
 ///| `c` as it is seen laid over the opaque `ground`: a translucent bar (a wait's track) mixed into what is under it,
@@ -866,8 +883,9 @@ pub fn waterfall_build_batch(
   let lines : Array[paint::Line] = []
   let span_words : Array[(String, WaterfallWord)] = []
   let tick_words : Array[(String, WaterfallTick)] = []
+  let tick_figures : Array[(String, Int)] = []
   if !(w > 1.0) || !(h > 1.0) {
-    return WaterfallBatch::{ rects, shapes, lines, span_words, tick_words, visible_spans: 0, coalesced_bars: 0, visible_lanes: 0, visited_bands: 0, visited_markers: 0 }
+    return WaterfallBatch::{ rects, shapes, lines, span_words, tick_words, tick_figures, visible_spans: 0, coalesced_bars: 0, visible_lanes: 0, visited_bands: 0, visited_markers: 0 }
   }
   let px0 = spec.padding_left
   let py0 = spec.padding_top
@@ -945,8 +963,9 @@ pub fn waterfall_build_batch(
             let k = (v / unit).round().to_int()
             if k >= 0 && k < idx.ticks.length() && k < ws.figures.length() && (k.to_double() * unit - v).abs() <= unit * 1.0e-6 {
               let fx = gx + desktop_tokens::graph_wf_tick_gap
-              if fx + ws.figures[k] <= px0 + pw {
-                tick_words.push(("\{k}", WaterfallTick::{ x: fx, shown: true }))
+              if fx + ws.figures[k] <= px0 + pw && tick_words.length() < desktop_tokens::graph_wf_tick_slots {
+                tick_words.push(("\{waterfall_tick_slot(k)}", WaterfallTick::{ x: fx, shown: true }))
+                tick_figures.push(("\{waterfall_tick_slot(k)}", k))
               }
             }
           }
@@ -1056,9 +1075,11 @@ pub fn waterfall_build_batch(
           Some(ws) if sp.label != "" && ly >= py0 - 0.5 => {
             let tw = width_of(ws, si, sp.label)
             let dim = if hover_idx >= 0 && !is_hovered { desktop_tokens::graph_wf_dim_alpha } else { 1.0 }
-            let on_bar = desktop_tokens::with_alpha(desktop_tokens::ink_on_color(wf_over(base_col, palette.ground)), dim)
+            let (bar_ink, reads) = waterfall_name_ink(wf_over(base_col, palette.ground))
+            let on_bar = desktop_tokens::with_alpha(bar_ink, dim)
             let beside = desktop_tokens::with_alpha(palette.words, dim)
-            let inner = rw - pad * 2.0
+            // (a bar its name would not read on at `graph_wf_words_contrast` holds none: the name stands beside it)
+            let inner = if reads >= desktop_tokens::graph_wf_words_contrast { rw - pad * 2.0 } else { 0.0 }
             let after_x = rx0 + rw + pad
             let end_x = px0 + pw
             let into = need_conn && idx.parent_idx[si] >= 0
@@ -1165,7 +1186,7 @@ pub fn waterfall_build_batch(
     }
   }
 
-  WaterfallBatch::{ rects, shapes, lines, span_words, tick_words, visible_spans, coalesced_bars, visible_lanes, visited_bands, visited_markers }
+  WaterfallBatch::{ rects, shapes, lines, span_words, tick_words, tick_figures, visible_spans, coalesced_bars, visible_lanes, visited_bands, visited_markers }
 }
 
 // ── Render-thread atom ─────────────────────────────────────────────────────
@@ -1524,10 +1545,10 @@ pub fn a_waterfall_bar(
 }
 
 ///| The words of a waterfall over it: each named span's own (made as it is first named, up to `graph_wf_words_most`,
-///| kept and hidden while out of sight) on its lane, and the time axis' figures (one for each time it can name, up to
-///| `graph_wf_ticks_most`) in the axis band. Each frame they are dealt where they stand, their ink and how much of them
-///| is cut away (`batch`, followed): a pan, a zoom, a scroll or a hover moves and fades them and lays nothing out;
-///| what they say is set again only as the data changes.
+///| kept and hidden while out of sight) on its lane, and the time axis' figures in the axis band, drawn in a fixed pool
+///| of `graph_wf_tick_slots` slots (`waterfall_tick_slot`) however long the trace: a slot says another time only as
+///| another figure comes to stand in it. Each frame they are dealt where they stand, their ink and how much of them is
+///| cut away (`batch`, followed): a pan, a zoom, a scroll or a hover moves and fades them and lays nothing out.
 fn wf_words(
   canvas : view::View,
   spec : () -> WaterfallSpec,
@@ -1550,16 +1571,6 @@ fn wf_words(
     }
     out
   })
-  let figured = canvas.memo(fn() -> Array[(String, String)] {
-    let out : Array[(String, String)] = []
-    if spec().axis_height > 0.0 {
-      let ts = index().ticks
-      for k in 0..<ts.length() {
-        out.push(("\{k}", tick_text(ts[k])))
-      }
-    }
-    out
-  })
   let keys_of = fn(xs : () -> Array[(String, String)]) -> () -> Array[String] {
     fn() {
       let out : Array[String] = []
@@ -1573,8 +1584,34 @@ fn wf_words(
   let span_names = canvas_deal(canvas, named, "")
   let span_keys = canvas_keys(canvas, keys_of(named), desktop_tokens::graph_wf_words_most)
   let ticks = canvas_deal(canvas, fn() { batch().tick_words }, waterfall_tick_none())
-  let tick_names = canvas_deal(canvas, figured, "")
-  let tick_keys = canvas_keys(canvas, keys_of(figured), desktop_tokens::graph_wf_ticks_most + 1)
+  // (which figure each slot says: kept as the slot is hidden, so a figure that comes back to its slot says nothing anew)
+  let tick_figures = canvas_deal(canvas, fn() { batch().tick_figures }, -1)
+  let tick_keys : Array[String] = []
+  for k in 0..<desktop_tokens::graph_wf_tick_slots {
+    tick_keys.push("\{k}")
+  }
+  // (the strip every slot holds and where each figure sets its glyphs: made again as the data or the faces change,
+  // numbered as it is, so a slot's glyphs are drawn again only as its figure or the strip changes)
+  let made = signals::ref_new(0)
+  // (read by every slot, made again only as the data or the faces change: told to them all at once, a broadcast)
+  let figures_c = signals::detached(fn() {
+    signals::computed_by(fn(_) -> (Int, WaterfallFigures) {
+      let face = desktop_tokens::theme(canvas).face_of(desktop_tokens::graph_words_detail)
+      let measure = canvas_measure(desktop_tokens::graph_words_detail, desktop_tokens::w_regular, face, tabular=true)
+      let said : Array[String] = []
+      if spec().axis_height > 0.0 {
+        for t in index().ticks {
+          said.push(tick_text(t))
+        }
+      }
+      made.v = made.v + 1
+      (made.v, waterfall_figures(said, measure))
+    }, same=fn(a, b) { a.0 == b.0 })
+  })
+  figures_c.set_broadcast(true)
+  canvas.owns(fn() { figures_c.dispose() })
+  let figures = fn() { figures_c.get() }
+  let strip = canvas.memo(fn() { figures().1.strip })
   let _ = canvas_words_layer(canvas, fn(layer : view::View) -> Unit {
     layer.each(span_keys, fn(k : String) { k }, fn(row : view::View, key : signals::Signal[String]) -> Unit {
       let k = key.untracked()
@@ -1596,22 +1633,129 @@ fn wf_words(
       }, lines=Lines::Clip)
     }, at_once=true)
     if init.axis_height > 0.0 {
-      layer.each(tick_keys, fn(k : String) { k }, fn(cell : view::View, key : signals::Signal[String]) -> Unit {
-        let k = key.untracked()
+      for k in tick_keys {
         let st = ticks.slot(k)
-        let said = tick_names.slot(k)
-        let _ = cell
-        .over_at(view::Live::Is((Some(0.0), Some(init.padding_top - init.axis_height), None, None)))
-        .height(view::Live::Is(Some(init.axis_height)))
-        .lies_along(view::Live::Is(view::Lies::Middle))
-        .drawn_off(view::Live::By(fn() { (st.get().x, 0.0) }))
-        .alpha(view::Live::By(fn() { if st.get().shown { 1.0 } else { 0.0 } }))
-        let _ = canvas_label(cell, text=fn() { said.get() }, style=desktop_tokens::graph_words_detail, weight=desktop_tokens::w_regular, ink_by=fn() {
-          palette().figures
-        }, lines=Lines::Clip, tabular=true)
-      }, at_once=true)
+        let fig = tick_figures.slot(k)
+        let _ = layer.box(fn(cell : view::View) -> Unit {
+          let _ = cell
+          .over_at(view::Live::Is((Some(0.0), Some(init.padding_top - init.axis_height), None, None)))
+          .height(view::Live::Is(Some(init.axis_height)))
+          .lies_along(view::Live::Is(view::Lies::Middle))
+          .drawn_off(view::Live::By(fn() { (st.get().x, 0.0) }))
+          .alpha(view::Live::By(fn() { if st.get().shown { 1.0 } else { 0.0 } }))
+          let words = canvas_label(cell, text=strip, style=desktop_tokens::graph_words_detail, weight=desktop_tokens::w_regular, ink_by=fn() {
+            palette().figures
+          }, lines=Lines::Clip, tabular=true)
+          // (the figure it shows read out, not the strip it is drawn from)
+          let _ = words
+          .glyphs_by(view::Live::By(fn() { (fig.get(), figures().0) }), fn(s, at) {
+            waterfall_figure_glyph(signals::untracked(figures).1, s.0, at)
+          })
+          .says(view::Live::By(fn() {
+            let f = fig.get()
+            let figs = figures().1
+            if st.get().shown && f >= 0 && f < figs.said.length() {
+              Some(view::said(view::Role::Text, label=figs.said[f]))
+            } else {
+              None
+            }
+          }))
+        })
+      }
     }
   })
+}
+
+///| How the time axis' figures are drawn from a fixed pool of words that never change while the camera moves: each
+///| slot holds the same line of glyphs (`strip`: every grapheme any figure says, as many times as one says it most,
+///| spaces left out), laid out once as the data changes; a figure is shown by moving the glyphs it needs to where it
+///| sets them and fading the rest (`View::glyphs_by`, paint's). `lefts[k][g]`: where glyph `g` of the strip starts in
+///| figure `k` (from the figure's start), `-1` where figure `k` does not use it; `said[k]`: figure `k`'s words.
+pub struct WaterfallFigures {
+  pub strip : String
+  pub lefts : Array[Array[Double]]
+  pub said : Array[String]
+}
+
+///| A `WaterfallFigures` of `said` (each figure's words, by its index in `WaterfallIndex::ticks`), each grapheme
+///| `measure` wide (a figure's words set one after another, as tabular figures are).
+pub fn waterfall_figures(said : Array[String], measure : (String) -> Double) -> WaterfallFigures {
+  let order : Array[String] = []
+  let most : Map[String, Int] = Map::new()
+  let split = fn(words : String) -> Array[String] {
+    let out : Array[String] = []
+    let n = words.length()
+    let mut at = 0
+    while at < n {
+      let next = text::next_grapheme_utf8(words, at)
+      let stop = if next > at { next } else { n }
+      out.push(words.slice(at, stop))
+      at = stop
+    }
+    out
+  }
+  let blank = fn(g : String) -> Bool { g == " " || g == "\u{00A0}" || g == "\u{2009}" || g == "\u{202F}" }
+  let parts : Array[Array[String]] = []
+  for words in said {
+    let gs = split(words)
+    parts.push(gs)
+    let here : Map[String, Int] = Map::new()
+    for g in gs {
+      if blank(g) {
+        continue
+      }
+      let c = here.get(g).unwrap_or(0) + 1
+      here.set(g, c)
+      match most.get(g) {
+        None => {
+          order.push(g)
+          most.set(g, c)
+        }
+        Some(m) => if c > m { most.set(g, c) }
+      }
+    }
+  }
+  let start : Map[String, Int] = Map::new()
+  let mut strip = ""
+  let mut n = 0
+  for g in order {
+    start.set(g, n)
+    let m = most.get(g).unwrap_or(0)
+    for _i in 0..<m {
+      strip = strip + g
+    }
+    n = n + m
+  }
+  let lefts : Array[Array[Double]] = []
+  for gs in parts {
+    let at = Array::make(n, -1.0)
+    let used : Map[String, Int] = Map::new()
+    let mut x = 0.0
+    for g in gs {
+      if !blank(g) {
+        let j = used.get(g).unwrap_or(0)
+        used.set(g, j + 1)
+        at[start.get(g).unwrap_or(0) + j] = x
+      }
+      x = x + measure(g)
+    }
+    lefts.push(at)
+  }
+  WaterfallFigures::{ strip, lefts, said }
+}
+
+///| How glyph `at` of a slot's strip is drawn while the slot shows figure `k` of `figs`: moved to where the figure
+///| sets it, or faded out where the figure does not use it (or the slot shows none, `k < 0`).
+pub fn waterfall_figure_glyph(figs : WaterfallFigures, k : Int, at : view::GlyphAt) -> view::GlyphLook {
+  let hidden = view::GlyphLook::of(alpha=0.0)
+  if k < 0 || k >= figs.lefts.length() || at.index < 0 || at.index >= figs.lefts[k].length() {
+    return hidden
+  }
+  let left = figs.lefts[k][at.index]
+  if left < 0.0 {
+    return hidden
+  }
+  view::GlyphLook::of(dx=left - (at.cx - at.w * 0.5))
 }
 
 ///| Pion-JSX tag facade for `a_waterfall_bar`.

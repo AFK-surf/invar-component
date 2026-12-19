@@ -68,6 +68,31 @@ fn tw_test_exercise(name : String, body : (view::View) -> Unit) -> Unit {
   t.dispose()
 }
 
+///| What a screen reader is told of the time axis' figures `t` shows now (each `Text "<figure>"`), read out from the
+///| next frames on.
+fn tw_test_said(t : ui::Tester) -> String {
+  t.set_a11y(true)
+  let _ = t.frame_as_host()
+  let _ = t.frame_as_host()
+  t.a11y_dump()
+}
+
+///| The slots of the time axis of a trace `extent` long, as drawn: each the same strip of the figures' glyphs.
+fn tw_test_slots(t : ui::Tester, extent : Double) -> Array[view::Drawn] {
+  let said : Array[String] = []
+  for x in waterfall_axis_ticks(extent) {
+    said.push(waterfall_ms_text(x))
+  }
+  let strip = waterfall_figures(said, fn(_) { 1.0 }).strip
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.words == strip {
+      out.push(d)
+    }
+  }
+  out
+}
+
 ///| A run of an orchestrator, two sub-agents and their model and tool calls (`n` extra tool calls under the first
 ///| sub-agent).
 fn tw_test_trace(n~ : Int = 0) -> Array[TraceSpan] {
@@ -236,10 +261,12 @@ test "trace: each span named on its bar or beside it, the time axis' figures ove
   let root = shown("orchestrate")
   let _ = shown("plan")
   let _ = shown("read")
-  let zero = shown("0 ms")
-  let _ = shown("1.0 s")
+  let said = tw_test_said(t)
+  debug_assert(said.contains("Text \"0 ms\"") && said.contains("Text \"1.0 s\""), "the axis names 0 ms and 1.0 s: \{said}")
+  let slots = tw_test_slots(t, 4200.0)
+  debug_assert(slots.length() == desktop_tokens::graph_wf_tick_slots, "\{slots.length()} slots")
   // (the axis' figures over the first lane, each name on its own lane)
-  debug_assert(zero.y < root.y, "the axis stands over the lanes")
+  debug_assert(slots[0].y < root.y, "the axis stands over the lanes")
   debug_assert(shown("plan").y > root.y, "a child's name on its own lane, under its parent's")
   let laid = test_support_laid(t, fn() {
     t.wheel(500.0, 200.0, -240.0)
@@ -271,6 +298,83 @@ test "trace: the axis names its lines to the end of any trace; a translucent bar
   let spans = [trace_span("root", 0.0, 1000.0, name="orchestrate", kind=TraceKind::Agent), trace_span("w", 0.0, 900.0, parent_id="root", name="waiting", kind=TraceKind::Wait)]
   let t = test_support_tester(preset, fn(p) { let _ = TraceWaterfall(p, spans=fn() { spans }) })
   let d = test_support_words(t, "waiting")
-  debug_assert(d.ink == 0x0D0D0DFFL, "the wait's name in dark ink, not white (ink \{d.ink})")
+  debug_assert(d.ink == 0x000000FFL, "the wait's name in black, not white (ink \{d.ink})")
+  t.dispose()
+}
+
+test "trace: a long trace's axis draws its figures in a fixed pool of slots; a deep zoom and a long pan say the right times and lay nothing out" {
+  // (the lines drawn at any zoom stand a whole step of one, two or five times a power of ten apart: as many as a pool
+  // holds each fall in a slot of their own)
+  for step in [1, 2, 5, 10, 20, 50, 100, 200, 500] {
+    for first in [0, 7, 40] {
+      let seen : Map[Int, Bool] = Map::new()
+      for j in 0..<desktop_tokens::graph_wf_tick_slots {
+        let s = waterfall_tick_slot(first + j * step)
+        debug_assert(seen.get(s) is None, "step \{step} from \{first}: two figures in slot \{s}")
+        seen.set(s, true)
+      }
+    }
+  }
+  assert_true(desktop_tokens::graph_wf_tick_slots <= 24)
+  // (one strip holds every glyph any figure needs, as often as one needs it; each figure sets the ones it uses)
+  let figs = waterfall_figures(["10.0 s", "0 ms"], fn(g) { if g == " " { 0.5 } else { 1.0 } })
+  assert_eq(figs.strip, "100.sm")
+  assert_eq(figs.lefts[0], [0.0, 1.0, 3.0, 2.0, 4.5, -1.0])
+  assert_eq(figs.lefts[1], [-1.0, 0.0, -1.0, -1.0, 2.5, 1.5])
+  // (12.5 s steps two and a half seconds at its fit: the axis can name 126 times, a tenth of a second apart)
+  assert_true(waterfall_axis_ticks(12500.0).length() > 100)
+  let spans = [
+    trace_span("root", 0.0, 12500.0, name="orchestrate", kind=TraceKind::Agent),
+    trace_span("a", 100.0, 6000.0, parent_id="root", name="research", kind=TraceKind::Tool),
+    trace_span("b", 6100.0, 12400.0, parent_id="root", name="write", kind=TraceKind::Llm),
+  ]
+  let preset = test_support_preset()
+  let t = test_support_tester(preset, fn(p) { let _ = TraceWaterfall(p, spans=fn() { spans }) })
+  t.set_frame_period(1000.0 / 240.0)
+  let figures = fn() -> Int { tw_test_slots(t, 12500.0).length() }
+  debug_assert(figures() == desktop_tokens::graph_wf_tick_slots, "\{figures()} figure slots drawn, not the pool's")
+  debug_assert(tw_test_said(t).contains("Text \"2.5 s\""), "2.5 s named")
+  let lane = test_support_words(t, "research")
+  let y = lane.y + lane.h * 0.5
+  // (every frame drawn while the wheel and the drags go on, and a second after)
+  let laid_seen = signals::ref_new(0)
+  let laid_log = signals::ref_new("")
+  t.each_frame(Some(fn() {
+    let p = t.frame_perf()
+    let n = if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+    laid_seen.v = laid_seen.v + n
+    if n > 0 {
+      laid_log.v = laid_log.v + " \{n}"
+    }
+  }))
+  for _i in 0..<4 {
+    t.wheel(300.0, y, -240.0)
+  }
+  t.drag(700.0, y, 100.0, y, steps=12)
+  t.drag(700.0, y, 100.0, y, steps=12)
+  let after = test_support_laid(t, fn() { () }, frames=240)
+  t.each_frame(None)
+  debug_assert(laid_seen.v == 0 && test_support_most(after) == 0, "a deep zoom and a long pan laid out \{laid_seen.v} node(s):\{laid_log.v}")
+  debug_assert(figures() == desktop_tokens::graph_wf_tick_slots, "\{figures()} figure slots drawn after, not the pool's")
+  // (a time first named by a slot another time stood in before: said anew, nothing laid out for it)
+  let said = tw_test_said(t)
+  debug_assert(said.contains("Text \"5.0 s\"") && said.contains("Text \"6.0 s\"") && !said.contains("Text \"2.5 s\""), "after a zoom and a pan: \{said}")
+  debug_assert(test_support_idle(t) == 0, "at rest after")
+  t.dispose()
+}
+
+test "trace: a failed span keeps its name on a light flame graph; a bar's ink always holds 4.5 to one" {
+  for c in [0x248A3DFFL, 0xDC3B3BFFL, 0x0285FFFFL, 0x777777FFL, 0x00FF00FFL] {
+    let (_, contrast) = desktop_tokens::graph_words_ink_on(c)
+    debug_assert(contrast >= desktop_tokens::graph_wf_words_contrast, "\{c}: \{contrast}")
+  }
+  let spans = [
+    trace_span("root", 0.0, 1000.0, name="orchestrate", kind=TraceKind::Agent),
+    trace_span("f", 100.0, 900.0, parent_id="root", name="failed call", kind=TraceKind::Tool, status=SpanStatus::Error),
+  ]
+  let preset = test_support_preset()
+  let t = test_support_tester(preset, fn(p) { let _ = AgentFlameGraph(p, spans=fn() { spans }) })
+  let d = test_support_words(t, "failed call")
+  debug_assert(d.alpha > 0.0, "the failed span named")
   t.dispose()
 }
