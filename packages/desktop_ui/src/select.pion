@@ -1,0 +1,599 @@
+///| The desktop's select (`Select`) and its compact form (`NativeSelect`): a field-like trigger showing the value chosen
+///| (or its placeholder in `ink3`), a glyph before it where said, a chevron after it; pressed (or `Enter`, `Space`, `↓`,
+///| `↑` with the focus on it) it opens its options in a dropdown card beside it (`m_dropdown.pion`): made with the
+///| trigger, so opening and closing it lays nothing out and moves only on the compositor.
+///|
+///| The options stand in groups (`SelectOption`'s `group`): a group's head over its first option in Caption `ink2`, a
+///| rule between two groups; each option a row a small control tall (`dropdown_row_h`), a glyph before its words where it
+///| has one, a tick before the one chosen. The list is windowed (`View::scrolls_reused`): however many options it holds,
+///| only the rows in sight are made, and past `dropdown_rows_shown` of them it scrolls.
+///|
+///| The row the pointer is over and the one the keys are on are one (`active`), drawn in the quiet selection grey;
+///| `↑` / `↓` move it over the options that can be chosen (past heads, rules and disabled ones), `Home` / `End` to the
+///| first and last, `Page Up` / `Page Down` a card's worth; the list scrolls to keep it in sight. `Enter` chooses it, a
+///| press chooses the row pressed; either closes the card and hands the option's value to `on_change`. `Escape` or a
+///| press outside closes it with nothing chosen. Opened, the chosen option is the active one, scrolled into sight.
+///|
+///| Its corners, gaps and fills follow the suite (`Lyra` squares them, `LiquidGlass` draws the card of glass), switched
+///| with nothing laid out. Disabled, it is drawn at `press_off_alpha` and takes no press and no focus.
+
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| One option: its `value` (what `on_change` is handed), its `label` (what is shown), a `icon` glyph before it, the
+///| `group` it stands in (a head over the first of a group, a rule between groups; `""`: none), whether it is
+///| `disabled`.
+#derive(Eq)
+pub struct SelectOption {
+  pub value : String
+  pub label : String
+  pub icon : String
+  pub group : String
+  pub disabled : Bool
+}
+
+///|
+pub fn SelectOption::new(value : String, label : String, icon~ : String = "", group~ : String = "", disabled~ : Bool = false) -> SelectOption {
+  SelectOption::{ value, label, icon, group, disabled }
+}
+
+///| What a row of the list is: a group's head, a rule between groups, or option `i` (of the options it is made of).
+#derive(Eq)
+pub enum SelectRowKind {
+  SelectHead(String)
+  SelectRule
+  SelectOpt(Int)
+}
+
+///| A row of the list: what it is, the key the windowed list knows it by (kept as the options are filtered), where its
+///| top stands in the list and how tall it is, and the option it shows (an empty one for a head or a rule), so a row
+///| reads its own row alone.
+#derive(Eq)
+pub struct SelectRow {
+  pub kind : SelectRowKind
+  pub key : Int
+  pub top : Double
+  pub h : Double
+  pub opt : SelectOption
+}
+
+///| What a head's or a rule's row holds of an option: nothing.
+let select_no_opt : SelectOption = SelectOption::{ value: "", label: "", icon: "", group: "", disabled: true }
+
+///| The rows `options` make, in order, of the options `shown` keeps (all where none is said): a rule where a group
+///| changes (never first), the group's head where it has a name, each option. A row's key is the option's (`4i`), a
+///| head's or rule's the option's it stands over (`4i + 1`, `4i + 2`), so a row keeps its key as others are filtered out.
+pub fn select_rows(options : Array[SelectOption], shown? : Array[Int]) -> Array[SelectRow] {
+  let rows : Array[SelectRow] = []
+  let rule_h = desktop_tokens::rule_w + 2.0 * desktop_tokens::dropdown_rule_room
+  let mut top = 0.0
+  let mut last_group : Option[String] = None
+  let each = match shown {
+    Some(s) => s
+    None => {
+      let all : Array[Int] = []
+      for i in 0..<options.length() {
+        all.push(i)
+      }
+      all
+    }
+  }
+  for i in each {
+    let o = options[i]
+    if last_group != Some(o.group) {
+      if last_group is Some(_) {
+        rows.push(SelectRow::{ kind: SelectRowKind::SelectRule, key: 4 * i + 2, top, h: rule_h, opt: select_no_opt })
+        top = top + rule_h
+      }
+      if o.group != "" {
+        rows.push(SelectRow::{ kind: SelectRowKind::SelectHead(o.group), key: 4 * i + 1, top, h: desktop_tokens::dropdown_head_h, opt: select_no_opt })
+        top = top + desktop_tokens::dropdown_head_h
+      }
+      last_group = Some(o.group)
+    }
+    rows.push(SelectRow::{ kind: SelectRowKind::SelectOpt(i), key: 4 * i, top, h: desktop_tokens::dropdown_row_h, opt: o })
+    top = top + desktop_tokens::dropdown_row_h
+  }
+  rows
+}
+
+///| How tall all of `rows` stand.
+pub fn select_rows_h(rows : Array[SelectRow]) -> Double {
+  if rows.length() == 0 {
+    0.0
+  } else {
+    let r = rows[rows.length() - 1]
+    r.top + r.h
+  }
+}
+
+///| How tall the list's window is for `rows`: all of them, up to `dropdown_rows_shown` options' worth.
+pub fn select_view_h(rows : Array[SelectRow]) -> Double {
+  let all = select_rows_h(rows)
+  let most = desktop_tokens::dropdown_rows_shown.to_double() * desktop_tokens::dropdown_row_h
+  if all < most { all } else { most }
+}
+
+///| Whether row `r` of `options` can be chosen.
+fn select_can(options : Array[SelectOption], r : SelectRow) -> Bool {
+  match r.kind {
+    SelectOpt(i) => !options[i].disabled
+    _ => false
+  }
+}
+
+///| The row the keys go to from row `from` (`-1`, or one past the rows: none) by `by` rows that can be chosen (`by` past
+///| the ends: the first or last of them), or `from` where none can be chosen (`-1` where it held none). Always a row of
+///| `rows` or `-1`.
+pub fn select_step(options : Array[SelectOption], rows : Array[SelectRow], from : Int, by : Int) -> Int {
+  let n = rows.length()
+  if n == 0 {
+    return -1
+  }
+  let dir = if by < 0 { -1 } else { 1 }
+  let mut left = if by < 0 { -by } else { by }
+  // (a row the list no longer holds (its options shrunk under it) is none: stepped from the end it comes in from)
+  let from = if from >= n { -1 } else { from }
+  let mut i = if from < 0 { if dir > 0 { -1 } else { n } } else { from }
+  let mut found = from
+  while left > 0 {
+    i = i + dir
+    if i < 0 || i >= n {
+      break
+    }
+    if select_can(options, rows[i]) {
+      found = i
+      left = left - 1
+    }
+  }
+  found
+}
+
+///| The active row kept to `rows`: where its options changed under it (shrunk, refreshed) and it no longer stands on an
+///| option that can be chosen, the first that can (`-1` of none).
+pub fn select_keep_active(options : Array[SelectOption], rows : Array[SelectRow], at : Int) -> Int {
+  if at >= 0 && at < rows.length() && select_can(options, rows[at]) {
+    at
+  } else {
+    select_edge(options, rows)
+  }
+}
+
+///| The first (or, `last`, the last) row that can be chosen, `-1` where none can.
+pub fn select_edge(options : Array[SelectOption], rows : Array[SelectRow], last~ : Bool = false) -> Int {
+  let n = rows.length()
+  for k in 0..<n {
+    let i = if last { n - 1 - k } else { k }
+    if select_can(options, rows[i]) {
+      return i
+    }
+  }
+  -1
+}
+
+///| The row of option `value` in `rows`, `-1` where it is not there.
+pub fn select_row_of(options : Array[SelectOption], rows : Array[SelectRow], value : String) -> Int {
+  for i, r in rows {
+    match r.kind {
+      SelectOpt(o) => if options[o].value == value { return i }
+      _ => ()
+    }
+  }
+  -1
+}
+
+///| Where a list `view_h` tall scrolled to `at` goes to keep row `r` in sight: as it is where the row is, else just far
+///| enough to show it whole (`total`: all the rows' height).
+pub fn select_scroll_for(r : SelectRow, at : Double, view_h : Double, total : Double) -> Double {
+  let most = if total > view_h { total - view_h } else { 0.0 }
+  let to = if r.top < at {
+    r.top
+  } else if r.top + r.h > at + view_h {
+    r.top + r.h - view_h
+  } else {
+    at
+  }
+  if to < 0.0 { 0.0 } else if to > most { most } else { to }
+}
+
+///| The label of the option chosen (`value`), none where none is.
+pub fn select_label_of(options : Array[SelectOption], value : Option[String]) -> Option[String] {
+  match value {
+    Some(v) => {
+      for o in options {
+        if o.value == v {
+          return Some(o.label)
+        }
+      }
+      None
+    }
+    None => None
+  }
+}
+
+///| The list of a dropdown card: `rows` (followed), windowed in `sc`'s scroll, at most `dropdown_rows_shown` options
+///| tall; the row `active` says drawn active (and made so as the pointer comes over it); a tick before each option
+///| whose value `chosen` holds (with a tick column on every row where `ticks`); `choose` told the row pressed. Each row
+///| reads its own row alone (`View::keyed_by`) and whether it is active or chosen by member (`View::selected`,
+///| `signals::Keyed`): a key typed or an active row moved tells the rows it concerns, never all of them. Shared by
+///| `Select` and `Combobox`.
+pub fn select_list(
+  parent : view::View,
+  rows~ : () -> Array[SelectRow],
+  active~ : signals::Signal[Int],
+  chosen~ : () -> Array[String],
+  choose~ : (Int) -> Unit,
+  sc~ : view::Scroll,
+  ticks~ : Bool = true,
+) -> view::View {
+  parent.box(fn(holder : view::View) -> Unit {
+    let items = holder.keyed_by(rows, fn(r : SelectRow) -> Int { r.key })
+    let keys = fn() { items.keys() }
+    // (where each row stands now, by key: told as rows come, go or move)
+    let place = holder.memo_by(fn() {
+      let m : Map[Int, Int] = Map::new()
+      for i, k in items.keys() {
+        m.set(k, i)
+      }
+      m
+    }, fn(_a : Map[Int, Int], _b : Map[Int, Int]) -> Bool { false })
+    let is_active = holder.selected(fn() -> Option[Int] {
+      let a = active.get()
+      let ks = items.keys()
+      if a >= 0 && a < ks.length() { Some(ks[a]) } else { None }
+    })
+    // (where any option has a glyph, every option keeps its column, so their words line up)
+    let glyphs = holder.memo(fn() {
+      let mut any = false
+      for r in rows() {
+        any = any || r.opt.icon != ""
+      }
+      any
+    })
+    let picked : signals::Keyed[String] = signals::keyed()
+    holder.reacts(chosen, fn(vs : Array[String]) -> Unit { picked.set(vs) })
+    let view_h = holder.memo(fn() { select_view_h(rows()) })
+    let _ = holder
+    .height(view::Live::By(fn() { Some(view_h()) }))
+    .fills_across(view::Live::Is(true))
+    let _ = holder.scrolls_reused(
+      sc,
+      keys,
+      fn(row : view::View, key : () -> Int) -> Unit {
+        let item = row.memo(fn() { items.get(key()) })
+        let at = fn() -> Int { signals::untracked(fn() { place().get(key()).unwrap_or(-1) }) }
+        match row.reused_kind().unwrap_or(0) {
+          1 => select_list_head(row, fn() {
+            match item() {
+              Some(r) =>
+              match r.kind {
+                SelectHead(s) => s
+                _ => ""
+              }
+              None => ""
+            }
+          })
+          2 => {
+            let _ = Separator(row, above=desktop_tokens::dropdown_rule_room, below=desktop_tokens::dropdown_rule_room)
+          }
+          _ => {
+            let opt = row.memo(fn() -> SelectOption {
+              match item() {
+                Some(r) => r.opt
+                None => select_no_opt
+              }
+            })
+            select_list_option(row, opt, fn() { is_active(key()) }, fn() { picked.has(opt().value) }, ticks, glyphs, fn() {
+              let i = at()
+              if i >= 0 && active.untracked() != i {
+                active.set(i)
+              }
+            }, fn() {
+              let i = at()
+              if i >= 0 {
+                choose(i)
+              }
+            })
+          }
+        }
+      },
+      shape=fn(k : Int) -> Int { k % 4 },
+      est_of=fn(k : Int) -> Option[Double] {
+        match k % 4 {
+          1 => Some(desktop_tokens::dropdown_head_h)
+          2 => Some(desktop_tokens::rule_w + 2.0 * desktop_tokens::dropdown_rule_room)
+          _ => Some(desktop_tokens::dropdown_row_h)
+        }
+      },
+      est=desktop_tokens::dropdown_row_h,
+    )
+  })
+}
+
+///| A group's head: its name in Caption `ink2`, lined up with the options' words.
+fn select_list_head(row : view::View, name : () -> String) -> Unit {
+  let _ = row
+  .row(view::Live::Is(true))
+  .height(view::Live::Is(Some(desktop_tokens::dropdown_head_h)))
+  .padding(view::Live::Is((desktop_tokens::dropdown_row_pad, 0.0, desktop_tokens::dropdown_row_pad, 0.0)))
+  .lines_up(view::Live::Is(Some(view::Along::Middle)))
+  .points(view::Live::Is(false))
+  .says(view::Live::By(fn() { Some(view::said(view::Role::Heading, label=name())) }))
+  let _ = Label(row, text=name, style=desktop_tokens::TextStyle::Caption, weight=desktop_tokens::w_medium, ink=Ink::Secondary, lines=Lines::One)
+}
+
+///| An option's row: drawn active as `active` says, a tick before it where `chosen` says (a tick column where `ticks`),
+///| its glyph (its room kept where another option has one: `glyphs`), its words cut at its end; the pointer coming over it makes it the active one (`hover`), a press chooses
+///| it (`press`). Disabled, at `press_off_alpha`, taking no press.
+fn select_list_option(
+  row : view::View,
+  opt : () -> SelectOption,
+  active : () -> Bool,
+  chosen : () -> Bool,
+  ticks : Bool,
+  glyphs : () -> Bool,
+  hover : () -> Unit,
+  press : () -> Unit,
+) -> Unit {
+  let off = fn() { opt().disabled }
+  let _ = pressable(row, label=fn() { opt().label }, on_press=press, feel=PressFeel::None, role=view::Role::Option, selected=chosen, disabled=off)
+  let _ = row
+  .row(view::Live::Is(true))
+  .height(view::Live::Is(Some(desktop_tokens::dropdown_row_h)))
+  .fills_across(view::Live::Is(true))
+  .group_alpha(view::Live::By(fn() { if off() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+  row.reacts(fn() { pressable_hovered(row) }, fn(on : Bool) -> Unit {
+    if on {
+      hover()
+    }
+  }, at_start=false)
+  let _ = row.box(fn(face : view::View) -> Unit {
+    let _ = gives_way(face)
+    .row(view::Live::Is(true))
+    .fill()
+    .padding(view::Live::Is((desktop_tokens::dropdown_row_pad, 0.0, desktop_tokens::dropdown_row_pad, 0.0)))
+    .gap(view::Live::Is(desktop_tokens::dropdown_tick_gap))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .points(view::Live::Is(false))
+    let _ = selection_fill(face, selected=active)
+    pressable_sink_of(face, by=row, scale=desktop_tokens::press_scale_menu)
+    if ticks {
+      let _ = face.box(fn(t : view::View) -> Unit {
+        let _ = t.fixed(desktop_tokens::dropdown_tick, desktop_tokens::dropdown_tick).alpha(view::Live::By(fn() { if chosen() { 1.0 } else { 0.0 } }))
+        let _ = Glyph(t, name="check", size=desktop_tokens::dropdown_tick, ink=Ink::Primary)
+      })
+    }
+    face.pick(fn() { (opt().icon, glyphs()) }, fn(slot : view::View, said : (String, Bool)) -> Unit {
+      let (icon, column) = said
+      if icon != "" {
+        let _ = Glyph(slot, name=icon, size=desktop_tokens::picker_glyph, ink=Ink::Secondary)
+      } else if column {
+        let _ = slot.box(fn(room : view::View) -> Unit { let _ = room.fixed(desktop_tokens::picker_glyph, desktop_tokens::picker_glyph) })
+      }
+    }, at_once=true, contents=true)
+    let _ = face.box(fn(w : view::View) -> Unit {
+      let _ = gives_way(w).row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+      let _ = Label(w, text=fn() { opt().label }, ink=Ink::Primary, lines=Lines::One)
+    })
+  })
+}
+
+///| A picker's trigger: `face` drawn as one (`picker_face`), a glyph before its words where said (`icon`), its words
+///| (`text`, in `ink3` while `empty` says nothing is chosen), the chevron `chevron` after them; `compact` the smaller one.
+pub fn picker_trigger_face(
+  b : view::View,
+  text~ : () -> String,
+  empty~ : () -> Bool,
+  icon~ : String = "",
+  chevron~ : String = "chevron-down",
+  compact~ : Bool = false,
+) -> Unit {
+  let h = if compact { desktop_tokens::picker_h_compact } else { desktop_tokens::picker_h }
+  let pad = if compact { desktop_tokens::picker_pad_x_compact } else { desktop_tokens::picker_pad_x }
+  let _ = b.box(fn(f : view::View) -> Unit {
+    let _ = f
+    .row(view::Live::Is(true))
+    .height(view::Live::Is(Some(h)))
+    .fills_across(view::Live::Is(true))
+    .padding(view::Live::By(fn() {
+      let th = desktop_tokens::theme(f)
+      (th.gap(pad), 0.0, th.gap(desktop_tokens::picker_pad_x_compact), 0.0)
+    }))
+    .gap(view::Live::Is(desktop_tokens::picker_gap))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .points(view::Live::Is(false))
+    picker_face(f, by=b)
+    if icon != "" {
+      let _ = Glyph(f, name=icon, size=desktop_tokens::picker_glyph, ink=Ink::Secondary)
+    }
+    let _ = f.box(fn(w : view::View) -> Unit {
+      let _ = gives_way(w).row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+      w.pick(empty, fn(s : view::View, none : Bool) -> Unit {
+        let _ = Label(s, text~, ink=if none { Ink::Tertiary } else { Ink::Primary }, lines=Lines::One)
+      }, at_once=true, contents=true)
+    })
+    let _ = Glyph(f, name=chevron, size=desktop_tokens::picker_chevron, ink=Ink::Secondary)
+  })
+}
+
+///| The select both `Select` and `NativeSelect` are.
+fn select_in(
+  parent : view::View,
+  options : () -> Array[SelectOption],
+  value : () -> Option[String],
+  on_change : (String) -> Unit,
+  label : String,
+  placeholder : String,
+  icon : String,
+  disabled : () -> Bool,
+  compact : Bool,
+  open? : signals::Signal[Bool],
+) -> view::View {
+  let open = open.unwrap_or(signals::signal(false))
+  let active : signals::Signal[Int] = signals::signal(-1)
+  let sc = view::Scroll::list()
+  let shown_text = fn() { select_label_of(options(), value()).unwrap_or(placeholder) }
+  let empty = fn() { select_label_of(options(), value()) is None }
+  parent.box(fn(root : view::View) -> Unit {
+    let _ = root.min_width(view::Live::Is(Some(desktop_tokens::picker_min_w)))
+    let rows = root.memo(fn() { select_rows(options()) })
+    // (its options changed under it: the keys kept on a row it holds)
+    root.reacts(rows, fn(rs : Array[SelectRow]) -> Unit {
+      let at = select_keep_active(signals::untracked(options), rs, active.untracked())
+      if at != active.untracked() {
+        active.set(at)
+      }
+    }, at_start=false)
+    let close = fn() { open.set(false) }
+    // (opened, by its trigger or by its caller's `open`: the keys on the chosen option, scrolled into sight)
+    let prepare = fn() {
+      let rs = signals::untracked(rows)
+      let os = signals::untracked(options)
+      let at = match signals::untracked(value) {
+        Some(v) => select_row_of(os, rs, v)
+        None => -1
+      }
+      let at = if at < 0 { select_edge(os, rs) } else { at }
+      active.set(at)
+      if at >= 0 {
+        let view_h = select_view_h(rs)
+        sc.put(select_scroll_for(rs[at], 0.0, view_h, select_rows_h(rs)))
+      }
+    }
+    root.reacts(fn() { open.get() }, fn(on : Bool) -> Unit { if on { prepare() } }, at_start=false)
+    let show = fn() {
+      if !signals::untracked(disabled) {
+        view::transition(fn() { open.set(true) })
+      }
+    }
+    let trigger = Pressable(
+      root,
+      label=fn() { label },
+      value=shown_text,
+      on_press=fn() { if open.untracked() { close() } else { show() } },
+      feel=PressFeel::None,
+      disabled~,
+      children=fn(b : view::View) -> Unit {
+        let _ = b.fills_across(view::Live::Is(true)).group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+        picker_trigger_face(b, text=shown_text, empty~, icon~, chevron=if compact { "chevrons-up-down" } else { "chevron-down" }, compact~)
+      },
+    )
+    let _ = trigger.says_over(fn(s : view::Said) -> view::Said {
+      view::Said::{ ..s, haspopup: Some(view::SaidPopup::Listbox), expanded: Some(open.get()) }
+    })
+    let _ = trigger.on_focused_key(fn(k : view::Key) -> Bool {
+      if k.mods == 0 && (k.code == ui::key_code_down || k.code == ui::key_code_up) && !open.untracked() {
+        show()
+        true
+      } else {
+        false
+      }
+    })
+    let pick = fn(i : Int) {
+      let rs = signals::untracked(rows)
+      if i >= 0 && i < rs.length() {
+        match rs[i].kind {
+          SelectOpt(o) => {
+            let opt = signals::untracked(options)[o]
+            if !opt.disabled {
+              close()
+              on_change(opt.value)
+            }
+          }
+          _ => ()
+        }
+      }
+    }
+    let go = fn(to : Int) {
+      let rs = signals::untracked(rows)
+      if to >= 0 && to < rs.length() {
+        active.set(to)
+        let view_h = select_view_h(rs)
+        let at = signals::untracked(fn() { sc.drawn_now() })
+        let want = select_scroll_for(rs[to], at, view_h, select_rows_h(rs))
+        if (want - at).abs() > 0.25 {
+          sc.put(want)
+        }
+      }
+    }
+    let _ = dropdown(
+      trigger,
+      open=fn() { open.get() },
+      dismiss=close,
+      label~,
+      fit_anchor=true,
+      on_key=fn(k : view::Key) -> Bool {
+        let os = signals::untracked(options)
+        let rs = signals::untracked(rows)
+        let cur = active.untracked()
+        let page = desktop_tokens::dropdown_rows_shown - 1
+        if k.mods != 0 {
+          false
+        } else if k.code == ui::key_code_down {
+          go(select_step(os, rs, cur, 1))
+          true
+        } else if k.code == ui::key_code_up {
+          go(select_step(os, rs, cur, -1))
+          true
+        } else if k.code == ui::key_code_home {
+          go(select_edge(os, rs))
+          true
+        } else if k.code == ui::key_code_end {
+          go(select_edge(os, rs, last=true))
+          true
+        } else if k.code == ui::key_code_page_down {
+          go(select_step(os, rs, cur, page))
+          true
+        } else if k.code == ui::key_code_page_up {
+          go(select_step(os, rs, cur, -page))
+          true
+        } else if k.code == ui::key_code_enter {
+          pick(cur)
+          true
+        } else {
+          false
+        }
+      },
+      body=fn(card : view::View) -> Unit {
+        let _ = select_list(card, rows~, active~, chosen=fn() { match value() { Some(v) => [v]; None => [] } }, choose=pick, sc~)
+      },
+    )
+  })
+}
+
+///| A select called `label` of `options` (followed), showing the one `value` says (followed; `placeholder` in `ink3`
+///| where none), `on_change` handed the value of the one chosen; `icon` a glyph before its words; `disabled` (followed).
+///| `open`, where given, says whether its card is open (and opens or closes it).
+#render_thread
+pub fn Select(
+  parent : view::View,
+  label~ : String,
+  options~ : () -> Array[SelectOption],
+  value~ : () -> Option[String],
+  on_change~ : (String) -> Unit,
+  placeholder~ : String = "Select…",
+  icon~ : String = "",
+  disabled~ : () -> Bool = fn() { false },
+  open? : signals::Signal[Bool],
+) -> view::View {
+  select_in(parent, options, value, on_change, label, placeholder, icon, disabled, false, open?=open)
+}
+
+///| The compact select a toolbar or a form's dense row holds (a small control tall, `chevrons-up-down` at its end, its
+///| words `sp_8` in), otherwise as `Select`.
+#render_thread
+pub fn NativeSelect(
+  parent : view::View,
+  label~ : String,
+  options~ : () -> Array[SelectOption],
+  value~ : () -> Option[String],
+  on_change~ : (String) -> Unit,
+  placeholder~ : String = "Select…",
+  icon~ : String = "",
+  disabled~ : () -> Bool = fn() { false },
+  open? : signals::Signal[Bool],
+) -> view::View {
+  select_in(parent, options, value, on_change, label, placeholder, icon, disabled, true, open?=open)
+}

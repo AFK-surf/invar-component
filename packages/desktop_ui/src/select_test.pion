@@ -1,0 +1,301 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Fruit in two groups, the third disabled.
+fn select_test_options() -> Array[SelectOption] {
+  [
+    SelectOption::new("apple", "Apple", group="Fruit"),
+    SelectOption::new("banana", "Banana", group="Fruit"),
+    SelectOption::new("cherry", "Cherry", group="Fruit", disabled=true),
+    SelectOption::new("kale", "Kale", icon="leaf", group="Greens"),
+    SelectOption::new("leek", "Leek", group="Greens"),
+  ]
+}
+
+///| A window holding a select of `options` (its value in `value`, its card open as `open` says) and a button under it
+///| whose presses `under` counts.
+fn select_test_window(
+  preset : signals::Signal[desktop_tokens::SuitePreset],
+  options : Array[SelectOption],
+  value : signals::Signal[Option[String]],
+  open : signals::Signal[Bool],
+  under : signals::Ref[Int],
+  native~ : Bool = false,
+) -> ui::Tester {
+  test_support_tester(preset, fn(p) {
+    let _ = p.box(fn(row : view::View) -> Unit {
+      let _ = row.width(view::Live::Is(Some(240.0)))
+      if native {
+        let _ = NativeSelect(row, label="Produce", options=fn() { options }, value=fn() { value.get() }, on_change=fn(v) { value.set(Some(v)) }, open~)
+      } else {
+        let _ = Select(row, label="Produce", options=fn() { options }, value=fn() { value.get() }, on_change=fn(v) { value.set(Some(v)) }, open~)
+      }
+    })
+    let _ = Pressable(p, label=fn() { "Under" }, on_press=fn() { under.v = under.v + 1 }, children=fn(b) { let _ = b.fixed(240.0, 200.0) })
+  })
+}
+
+///| How many frames a host draws after `during` before it rests.
+fn select_test_frames(t : ui::Tester, during : () -> Unit) -> Int {
+  test_support_laid(t, during, frames=120).length()
+}
+
+test "select: rows make groups (a head, a rule between them) and keep each option's key as others are filtered out" {
+  let os = select_test_options()
+  let rows = select_rows(os)
+  assert_eq(rows.length(), 8)
+  assert_eq(rows[0].kind, SelectRowKind::SelectHead("Fruit"))
+  assert_eq(rows[4].kind, SelectRowKind::SelectRule)
+  assert_eq(rows[5].kind, SelectRowKind::SelectHead("Greens"))
+  assert_eq(rows[6].kind, SelectRowKind::SelectOpt(3))
+  assert_true(test_support_near(rows[7].top, select_rows_h(rows) - desktop_tokens::dropdown_row_h))
+  let some = select_rows(os, shown=[1, 4])
+  assert_eq(some[1].key, rows[2].key)
+  assert_eq(some[some.length() - 1].key, rows[7].key)
+}
+
+test "select: the keys step over heads, rules and disabled options and stop at the ends" {
+  let os = select_test_options()
+  let rows = select_rows(os)
+  let first = select_edge(os, rows)
+  assert_eq(first, 1)
+  assert_eq(select_step(os, rows, first, 1), 2)
+  // (Cherry is disabled, the rule and Greens' head are no options: Banana steps to Kale)
+  assert_eq(select_step(os, rows, 2, 1), 6)
+  assert_eq(select_step(os, rows, 7, 1), 7)
+  assert_eq(select_step(os, rows, 1, -1), 1)
+  assert_eq(select_edge(os, rows, last=true), 7)
+  assert_eq(select_step(os, rows, -1, 1), 1)
+  assert_eq(select_row_of(os, rows, "leek"), 7)
+}
+
+test "select: a row out of sight is scrolled to just far enough, never past the list's ends" {
+  let r = SelectRow::{ kind: SelectRowKind::SelectOpt(20), key: 80, top: 560.0, h: 28.0, opt: SelectOption::new("x", "X") }
+  assert_eq(select_scroll_for(r, 0.0, 224.0, 2800.0), 560.0 + 28.0 - 224.0)
+  assert_eq(select_scroll_for(r, 600.0, 224.0, 2800.0), 560.0)
+  assert_eq(select_scroll_for(r, 400.0, 224.0, 2800.0), 400.0)
+  assert_eq(select_scroll_for(r, 0.0, 224.0, 300.0), 300.0 - 224.0)
+}
+
+test "select: opening and closing lay nothing out, the exit is quicker than the entry, and at rest nothing is drawn" {
+  let value : signals::Signal[Option[String]] = signals::signal(None)
+  let open = signals::signal(false)
+  let under = signals::ref_new(0)
+  let t = select_test_window(test_support_preset(), select_test_options(), value, open, under)
+  assert_true(t.query(view::Role::Option, label="Apple") is None)
+  test_support_composited(t, fn() { view::transition(fn() { open.set(true) }) }, label="open")
+  let _ = t.get(view::Role::Option, label="Apple")
+  let _ = t.get(view::Role::Heading, label="Greens")
+  test_support_composited(t, fn() { open.set(false) }, label="close")
+  assert_true(t.query(view::Role::Option, label="Apple") is None)
+  let entry = select_test_frames(t, fn() { open.set(true) })
+  let exit = select_test_frames(t, fn() { open.set(false) })
+  assert_true(exit < entry)
+  // (opened again on its way out, it goes on from where it is drawn: still nothing laid out)
+  open.set(true)
+  let _ = t.frames(4, ms=4.0)
+  test_support_composited(t, fn() { open.set(false) }, label="turned on its way in")
+  test_support_composited(t, fn() { open.set(true) }, label="reopened")
+  test_support_composited(t, fn() { open.set(false) }, label="closed again")
+}
+
+test "select: a press on the trigger opens it, a press on an option chooses it and closes the card" {
+  let value : signals::Signal[Option[String]] = signals::signal(None)
+  let open = signals::signal(false)
+  let under = signals::ref_new(0)
+  let t = select_test_window(test_support_preset(), select_test_options(), value, open, under)
+  let _ = test_support_words(t, "Select…")
+  t.click(view::Role::Button, label="Produce")
+  let _ = t.frames(30, ms=16.0)
+  assert_true(open.get())
+  let _ = t.get(view::Role::Listbox, label="Produce")
+  t.click(view::Role::Option, label="Kale")
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(value.get(), Some("kale"))
+  assert_true(!open.get())
+  let _ = test_support_words(t, "Kale")
+  // (a disabled option takes no press)
+  t.click(view::Role::Button, label="Produce")
+  let _ = t.frames(30, ms=16.0)
+  t.click(view::Role::Option, label="Cherry")
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(value.get(), Some("kale"))
+  assert_true(open.get())
+  // (a press outside closes it, choosing nothing and reaching nothing under it)
+  t.tap(1200.0, 700.0)
+  let _ = t.frames(30, ms=16.0)
+  assert_true(!open.get())
+  assert_eq(value.get(), Some("kale"))
+  assert_eq(under.v, 0)
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "select: from its first frame of closing the card takes no press: what is under it is pressed through it" {
+  let value : signals::Signal[Option[String]] = signals::signal(None)
+  let open = signals::signal(true)
+  let under = signals::ref_new(0)
+  let t = select_test_window(test_support_preset(), select_test_options(), value, open, under)
+  let _ = t.frames(30, ms=16.0)
+  let apple = t.get(view::Role::Option, label="Apple")
+  let (ax, ay, aw, ah) = apple.rect
+  let (x, y) = (ax + aw / 2.0, ay + ah / 2.0)
+  open.set(false)
+  let _ = t.frame(ms=4.0)
+  t.tap(x, y)
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(value.get(), None)
+  assert_eq(under.v, 1)
+}
+
+test "select: the keys open it, move over the options that can be chosen, choose with Enter and close with Escape" {
+  let value : signals::Signal[Option[String]] = signals::signal(Some("banana"))
+  let open = signals::signal(false)
+  let under = signals::ref_new(0)
+  let t = select_test_window(test_support_preset(), select_test_options(), value, open, under)
+  t.tab()
+  let _ = t.frames(5, ms=16.0)
+  t.key(ui::key_code_down)
+  let _ = t.frames(30, ms=16.0)
+  assert_true(open.get())
+  // (opened on Banana; Cherry is disabled, so ↓ goes on to Kale)
+  t.key(ui::key_code_down)
+  t.key(ui::key_code_enter)
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(value.get(), Some("kale"))
+  assert_true(!open.get())
+  t.key(ui::key_code_up)
+  let _ = t.frames(30, ms=16.0)
+  assert_true(open.get())
+  t.key(ui::key_code_end)
+  t.key(ui::key_escape)
+  let _ = t.frames(30, ms=16.0)
+  assert_true(!open.get())
+  assert_eq(value.get(), Some("kale"))
+  // (the keys back on the trigger once it closes)
+  match t.focused() {
+    Some(n) => assert_true(n.describe().contains("Produce"))
+    None => abort("the focus was not given back")
+  }
+}
+
+test "select: a thousand options are windowed: only the rows in sight are made, and End scrolls to the last" {
+  let many : Array[SelectOption] = []
+  for i in 0..<1000 {
+    many.push(SelectOption::new("v\{i}", "Option \{i}"))
+  }
+  let value : signals::Signal[Option[String]] = signals::signal(Some("v500"))
+  let open = signals::signal(false)
+  let under = signals::ref_new(0)
+  let t = select_test_window(test_support_preset(), many, value, open, under)
+  t.click(view::Role::Button, label="Produce")
+  let _ = t.frames(30, ms=16.0)
+  let made = t.all(view::Role::Option).length()
+  assert_true(made >= desktop_tokens::dropdown_rows_shown && made < 3 * desktop_tokens::dropdown_rows_shown)
+  let _ = t.get(view::Role::Option, label="Option 500", selected=true)
+  t.key(ui::key_code_end)
+  let _ = t.frames(30, ms=16.0)
+  let _ = t.get(view::Role::Option, label="Option 999")
+  t.key(ui::key_code_enter)
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(value.get(), Some("v999"))
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "select: the suite's corners, look and material switch while it is open with nothing laid out" {
+  let preset = test_support_preset()
+  let value : signals::Signal[Option[String]] = signals::signal(Some("apple"))
+  let open = signals::signal(false)
+  let under = signals::ref_new(0)
+  let t = select_test_window(preset, select_test_options(), value, open, under)
+  let trig = t.get(view::Role::Button, label="Produce")
+  assert_eq(trig.expanded, Some(false))
+  open.set(true)
+  let _ = t.frames(30, ms=16.0)
+  let set = fn(f : (desktop_tokens::SuitePreset) -> desktop_tokens::SuitePreset) -> () -> Unit {
+    fn() { preset.set(f(preset.get())) }
+  }
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, style: desktop_tokens::DesktopStyle::Lyra } }), label="lyra")
+  test_support_composited(t, set(fn(p) { p.with_dark(true) }), label="dark")
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, material: desktop_tokens::SurfaceMaterial::LiquidGlass } }), label="glass")
+  test_support_composited(t, fn() { open.set(false) }, label="close in glass")
+  test_support_composited(t, fn() { open.set(true) }, label="open in glass")
+}
+
+test "select: the compact NativeSelect stands a small control tall; with motion reduced the card only fades" {
+  let value : signals::Signal[Option[String]] = signals::signal(None)
+  let open = signals::signal(false)
+  let under = signals::ref_new(0)
+  ui::set_motion_chosen(Some(true))
+  let t = select_test_window(test_support_preset(), select_test_options(), value, open, under, native=true)
+  let trig = t.get(view::Role::Button, label="Produce")
+  assert_true(trig.rect.3 >= desktop_tokens::picker_h_compact - 0.5)
+  test_support_composited(t, fn() { open.set(true) }, label="fade in")
+  assert_eq(dropdown_scale_at(0.0, true), 1.0)
+  test_support_composited(t, fn() { open.set(false) }, label="fade out")
+  ui::set_motion_chosen(None)
+}
+
+test "select: a native desktop control closed and open: targets, type, alignment, hover and cursor" {
+  let value : signals::Signal[Option[String]] = signals::signal(Some("kale"))
+  let open = signals::signal(false)
+  let under = signals::ref_new(0)
+  let t = select_test_window(test_support_preset(), select_test_options(), value, open, under)
+  desktop_audit::assert_desktop_native(t, label="closed")
+  desktop_audit::assert_aligned(t, label="closed")
+  desktop_audit::assert_hover_hygiene(t, label="closed")
+  open.set(true)
+  let _ = t.frames(30, ms=16.0)
+  desktop_audit::assert_desktop_native(t, label="open")
+  desktop_audit::assert_aligned(t, label="open")
+}
+
+test "select: a row past the rows held (options shrunk under it) steps as none, never out of them" {
+  let os = select_test_options()
+  let rows = select_rows(os)
+  assert_eq(select_step(os, rows, 20, 1), 1)
+  assert_eq(select_step(os, rows, 20, -1), 7)
+  assert_eq(select_step(os, rows, rows.length(), 3), 6)
+  assert_eq(select_step(os, [], 4, 1), -1)
+  assert_eq(select_keep_active(os, rows, 20), 1)
+  assert_eq(select_keep_active(os, rows, 6), 6)
+  // (a head is no option: the keys go to the first that is)
+  assert_eq(select_keep_active(os, rows, 0), 1)
+}
+
+test "select: its options shrinking while it is open keep the keys on an option it holds; the arrows go on" {
+  let many : Array[SelectOption] = []
+  for i in 0..<12 {
+    many.push(SelectOption::new("v\{i}", "Option \{i}"))
+  }
+  let opts = signals::signal(many)
+  let value : signals::Signal[Option[String]] = signals::signal(Some("v11"))
+  let open = signals::signal(false)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(row : view::View) -> Unit {
+      let _ = row.width(view::Live::Is(Some(240.0)))
+      let _ = Select(row, label="Produce", options=fn() { opts.get() }, value=fn() { value.get() }, on_change=fn(v) { value.set(Some(v)) }, open~)
+    })
+  })
+  t.click(view::Role::Button, label="Produce")
+  let _ = t.frames(30, ms=16.0)
+  opts.set([SelectOption::new("a", "Ant"), SelectOption::new("b", "Bee")])
+  let _ = t.frames(10, ms=16.0)
+  t.key(ui::key_code_down)
+  t.key(ui::key_code_page_down)
+  t.key(ui::key_code_up)
+  t.key(ui::key_code_enter)
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(value.get(), Some("a"))
+}
+
+test "select: hover and cursor hold with its card open too" {
+  let value : signals::Signal[Option[String]] = signals::signal(Some("kale"))
+  let open = signals::signal(true)
+  let under = signals::ref_new(0)
+  let t = select_test_window(test_support_preset(), select_test_options(), value, open, under)
+  let _ = t.frames(30, ms=16.0)
+  desktop_audit::assert_hover_hygiene(t, label="open")
+}

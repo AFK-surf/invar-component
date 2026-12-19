@@ -1,0 +1,275 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A window holding a time picker on `value` (its card open as `open` says, its words in `field`).
+fn time_picker_test_window(
+  preset : signals::Signal[desktop_tokens::SuitePreset],
+  value : signals::Signal[Option[TimeOfDay]],
+  open : signals::Signal[Bool],
+  field : ui::Field,
+  hour12~ : Bool = false,
+  step~ : Int = 1,
+) -> ui::Tester {
+  test_support_tester(preset, fn(p) {
+    let _ = p.box(fn(row : view::View) -> Unit {
+      let _ = row.width(view::Live::Is(Some(200.0)))
+      let _ = TimePicker(row, label="Start", value=fn() { value.get() }, on_change=fn(t) { value.set(Some(t)) }, hour12~, step~, open~, field~)
+    })
+  })
+}
+
+///| Past a caret's blinks (a field with the keys blinks a while, as a system's does), nothing is drawn.
+fn time_picker_test_rest(t : ui::Tester) -> Unit {
+  t.run_for(ui::caret_blinks_for_ms + 1000.0)
+  let idle = test_support_idle(t)
+  if idle != 0 {
+    abort("\{idle} frame(s) drawn at rest")
+  }
+}
+
+test "time_picker: typed times are read as a clock reads them, anything else as none" {
+  assert_eq(time_parse("9:30"), Some(TimeOfDay::new(9, 30)))
+  assert_eq(time_parse("930"), Some(TimeOfDay::new(9, 30)))
+  assert_eq(time_parse(" 0930 "), Some(TimeOfDay::new(9, 30)))
+  assert_eq(time_parse("21.05"), Some(TimeOfDay::new(21, 5)))
+  assert_eq(time_parse("9"), Some(TimeOfDay::new(9, 0)))
+  assert_eq(time_parse("9:30 pm"), Some(TimeOfDay::new(21, 30)))
+  assert_eq(time_parse("12am"), Some(TimeOfDay::new(0, 0)))
+  assert_eq(time_parse("12 PM"), Some(TimeOfDay::new(12, 0)))
+  assert_eq(time_parse("7p"), Some(TimeOfDay::new(19, 0)))
+  assert_eq(time_parse("25:00"), None)
+  assert_eq(time_parse("9:61"), None)
+  assert_eq(time_parse("13 pm"), None)
+  assert_eq(time_parse("noon"), None)
+  assert_eq(time_parse(""), None)
+  assert_eq(time_format(TimeOfDay::new(9, 5)), "09:05")
+  assert_eq(time_format(TimeOfDay::new(0, 0), hour12=true), "12:00 AM")
+  assert_eq(time_format(TimeOfDay::new(13, 45), hour12=true), "1:45 PM")
+  assert_eq(TimeOfDay::new(23, 50).add_minutes(15), TimeOfDay::new(0, 5))
+  assert_eq(TimeOfDay::new(0, 5).add_minutes(-10), TimeOfDay::new(23, 55))
+}
+
+test "time_picker: a wheel's rows stand on a cylinder, flat and whole on the middle, culled past it, flat when motion is reduced" {
+  let row = desktop_tokens::wheel_row
+  let mid = time_picker_pose(0.0, row)
+  assert_true(mid.flat && mid.alpha == 1.0)
+  let below = time_picker_pose(1.0, row)
+  let above = time_picker_pose(-1.0, row)
+  assert_true(!below.flat && below.rotate_x < 0.0 && above.rotate_x > 0.0)
+  assert_true(below.translate_z < 0.0 && below.alpha < 1.0)
+  assert_true(test_support_near(below.dy, -above.dy))
+  let far = time_picker_pose(desktop_tokens::wheel_cull_rows + 0.5, row)
+  let farther = time_picker_pose(desktop_tokens::wheel_cull_rows + 3.0, row)
+  assert_true(far.flat && far.alpha == 0.0)
+  // (past the edge, glued to it: drawn where the row before it is)
+  assert_true(test_support_near(far.dy + (desktop_tokens::wheel_cull_rows + 0.5) * row, farther.dy + (desktop_tokens::wheel_cull_rows + 3.0) * row))
+  let flat = time_picker_pose(1.0, row, reduced_motion=true)
+  assert_true(flat.dy == 0.0 && flat.rotate_x == 0.0 && flat.alpha < 1.0)
+  assert_eq(time_wheel_row_at(3.4 * row, row, 60), 3)
+  assert_eq(time_wheel_row_at(-40.0, row, 60), 0)
+  assert_eq(time_wheel_row_at(1000.0 * row, row, 60), 59)
+}
+
+test "time_picker: words typed and given up with Enter are read; ones that say no time are put back; arrows step it" {
+  let value : signals::Signal[Option[TimeOfDay]] = signals::signal(Some(TimeOfDay::new(9, 30)))
+  let open = signals::signal(false)
+  let field = ui::Field::new()
+  let t = time_picker_time_window_or(value, open, field, step=15)
+  assert_eq(field.text(), "09:30")
+  field.focus()
+  let _ = t.frames(5, ms=16.0)
+  field.set("")
+  t.type_text("2145")
+  t.key(ui::key_code_enter)
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(value.get(), Some(TimeOfDay::new(21, 45)))
+  assert_eq(field.text(), "21:45")
+  field.set("")
+  t.type_text("lunch")
+  t.key(ui::key_code_enter)
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(value.get(), Some(TimeOfDay::new(21, 45)))
+  assert_eq(field.text(), "21:45")
+  t.key(ui::key_code_up)
+  let _ = t.frames(5, ms=16.0)
+  assert_eq(value.get(), Some(TimeOfDay::new(22, 0)))
+  t.key(ui::key_code_down, mods=ui::mod_shift_key)
+  let _ = t.frames(5, ms=16.0)
+  assert_eq(value.get(), Some(TimeOfDay::new(21, 0)))
+  assert_eq(field.text(), "21:00")
+  time_picker_test_rest(t)
+}
+
+///| The default window, `step` minutes a step.
+fn time_picker_time_window_or(value : signals::Signal[Option[TimeOfDay]], open : signals::Signal[Bool], field : ui::Field, step~ : Int = 1) -> ui::Tester {
+  time_picker_test_window(test_support_preset(), value, open, field, step~)
+}
+
+test "time_picker: the wheels' card opens and closes laying nothing out; a wheel turned by its keys hands its row on" {
+  let value : signals::Signal[Option[TimeOfDay]] = signals::signal(Some(TimeOfDay::new(9, 30)))
+  let open = signals::signal(false)
+  let field = ui::Field::new()
+  let t = time_picker_time_window_or(value, open, field)
+  test_support_composited(t, fn() { view::transition(fn() { open.set(true) }) }, label="open")
+  let hour = t.get(view::Role::Slider, label="Hour")
+  assert_eq(hour.value, "09")
+  assert_eq(t.get(view::Role::Slider, label="Minute").value, "30")
+  test_support_composited(t, fn() { open.set(false) }, label="close")
+  let entry = test_support_laid(t, fn() { open.set(true) }, frames=120).length()
+  let exit = test_support_laid(t, fn() { open.set(false) }, frames=120).length()
+  assert_true(exit < entry)
+  t.click(view::Role::Button, label="Choose Start")
+  let _ = t.frames(30, ms=16.0)
+  assert_true(open.get())
+  match t.focused() {
+    Some(n) => if !n.describe().contains("Hour") { abort("focused: \{n.describe()}") }
+    None => abort("nothing focused")
+  }
+  // (the wheel's turn is drawn only: its frames lay nothing out but the one its row comes onto the middle on, where the
+  // trigger's words are set to the time handed on, those words alone)
+  let laid = test_support_laid(t, fn() { t.key(ui::key_code_down) })
+  let mut set_on = 0
+  for n in laid {
+    if n > 0 {
+      set_on = set_on + 1
+      if n > 8 {
+        abort("turned: laid out more than the trigger's words: \{test_support_say(laid)}")
+      }
+    }
+  }
+  if set_on > 1 || laid.length() <= 2 { abort("turned: \{test_support_say(laid)}") }
+  time_picker_test_rest(t)
+  if value.get() != Some(TimeOfDay::new(10, 30)) {
+    abort("turned to \{field.text()}")
+  }
+  assert_eq(field.text(), "10:30")
+  assert_eq(t.get(view::Role::Slider, label="Hour").value, "10")
+  t.key(ui::key_escape)
+  let _ = t.frames(30, ms=16.0)
+  assert_true(!open.get())
+}
+
+test "time_picker: a wheel turned by a trackpad comes to rest on a row and hands it on" {
+  let value : signals::Signal[Option[TimeOfDay]] = signals::signal(Some(TimeOfDay::new(9, 30)))
+  let open = signals::signal(false)
+  let field = ui::Field::new()
+  let t = time_picker_time_window_or(value, open, field)
+  open.set(true)
+  let _ = t.frames(30, ms=16.0)
+  let (x, y, w, h) = t.get(view::Role::Slider, label="Minute").rect
+  t.wheel(x + w / 2.0, y + h / 2.0, 3.0 * desktop_tokens::wheel_row)
+  let _ = t.frames(90, ms=16.0)
+  match value.get() {
+    Some(v) => assert_true(v.hour == 9 && v.minute != 30)
+    None => abort("no time")
+  }
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "time_picker: on a 12-hour clock the hours read 1 … 12 and the half of the day turns with its wheel" {
+  let value : signals::Signal[Option[TimeOfDay]] = signals::signal(Some(TimeOfDay::new(21, 15)))
+  let open = signals::signal(false)
+  let field = ui::Field::new()
+  let t = time_picker_test_window(test_support_preset(), value, open, field, hour12=true, step=5)
+  assert_eq(field.text(), "9:15 PM")
+  open.set(true)
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(t.get(view::Role::Slider, label="Hour").value, "9")
+  assert_eq(t.get(view::Role::Slider, label="AM/PM").value, "PM")
+  t.click(view::Role::Slider, label="AM/PM")
+  let _ = t.frames(10, ms=16.0)
+  t.key(ui::key_code_up)
+  let _ = t.frames(60, ms=16.0)
+  assert_eq(value.get(), Some(TimeOfDay::new(9, 15)))
+  assert_eq(field.text(), "9:15 AM")
+}
+
+test "time_picker: Lyra, dark and liquid glass switch with the wheels open, nothing laid out" {
+  let preset = test_support_preset()
+  let value : signals::Signal[Option[TimeOfDay]] = signals::signal(Some(TimeOfDay::new(9, 30)))
+  let open = signals::signal(false)
+  let field = ui::Field::new()
+  let t = time_picker_test_window(preset, value, open, field)
+  open.set(true)
+  let _ = t.frames(30, ms=16.0)
+  let set = fn(f : (desktop_tokens::SuitePreset) -> desktop_tokens::SuitePreset) -> () -> Unit {
+    fn() { preset.set(f(preset.get())) }
+  }
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, style: desktop_tokens::DesktopStyle::Lyra } }), label="lyra")
+  test_support_composited(t, set(fn(p) { p.with_dark(true) }), label="dark")
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, material: desktop_tokens::SurfaceMaterial::LiquidGlass } }), label="glass")
+  test_support_composited(t, fn() { open.set(false) }, label="close in glass")
+}
+
+test "time_picker: a native desktop control closed and open" {
+  let value : signals::Signal[Option[TimeOfDay]] = signals::signal(Some(TimeOfDay::new(9, 30)))
+  let open = signals::signal(false)
+  let field = ui::Field::new()
+  let t = time_picker_test_window(test_support_preset(), value, open, field, hour12=true)
+  desktop_audit::assert_desktop_native(t, label="closed")
+  desktop_audit::assert_aligned(t, label="closed")
+  open.set(true)
+  let _ = t.frames(30, ms=16.0)
+  desktop_audit::assert_desktop_native(t, label="open")
+  desktop_audit::assert_aligned(t, label="open")
+}
+
+test "time_picker: closing the wheels gives the keys back to the clock that opened them" {
+  let value : signals::Signal[Option[TimeOfDay]] = signals::signal(Some(TimeOfDay::new(9, 30)))
+  let open = signals::signal(false)
+  let field = ui::Field::new()
+  let t = time_picker_time_window_or(value, open, field)
+  t.click(view::Role::Button, label="Choose Start")
+  let _ = t.frames(30, ms=16.0)
+  t.key(ui::key_escape)
+  let _ = t.frames(30, ms=16.0)
+  match t.focused() {
+    Some(n) => assert_true(n.label == "Choose Start")
+    None => abort("the keys were not given back (Escape)")
+  }
+  t.click(view::Role::Button, label="Choose Start")
+  let _ = t.frames(30, ms=16.0)
+  t.key(ui::key_code_enter)
+  let _ = t.frames(30, ms=16.0)
+  assert_true(!open.get())
+  match t.focused() {
+    Some(n) => assert_true(n.label == "Choose Start")
+    None => abort("the keys were not given back (Enter)")
+  }
+  desktop_audit::assert_hover_hygiene(t, label="closed")
+}
+
+test "time_picker: the wheels hold layers only while seen, never a row out of sight, none with motion reduced" {
+  let flat = time_picker_pose(1.0, desktop_tokens::wheel_row, reduced_motion=true)
+  assert_true(flat.flat)
+  assert_true(time_picker_rested(time_picker_pose(1.0, desktop_tokens::wheel_row)).flat)
+  let base = ui::perspective_live_count()
+  let value : signals::Signal[Option[TimeOfDay]] = signals::signal(Some(TimeOfDay::new(9, 30)))
+  let open = signals::signal(false)
+  let field = ui::Field::new()
+  let t = time_picker_time_window_or(value, open, field)
+  // (closed: none)
+  assert_eq(ui::perspective_live_count() - base, 0)
+  open.set(true)
+  let _ = t.frames(30, ms=16.0)
+  let seen = ui::perspective_live_count() - base
+  // (open: the rows near the middle of two wheels alone, whatever their length)
+  let bound = 2 * (2 * desktop_tokens::wheel_cull_rows.ceil().to_int() + 1)
+  assert_true(seen > 0 && seen <= bound)
+  let (x, y, w, h) = t.get(view::Role::Slider, label="Minute").rect
+  t.wheel(x + w / 2.0, y + h / 2.0, 20.0 * desktop_tokens::wheel_row)
+  let _ = t.frames(120, ms=16.0)
+  assert_true(ui::perspective_live_count() - base <= bound)
+  open.set(false)
+  let _ = t.frames(60, ms=16.0)
+  assert_eq(ui::perspective_live_count() - base, 0)
+  // (motion reduced: the rows stand flat, no layer at all)
+  ui::set_motion_chosen(Some(true))
+  let t2 = time_picker_time_window_or(value, signals::signal(true), ui::Field::new())
+  let _ = t2.frames(30, ms=16.0)
+  assert_eq(ui::perspective_live_count() - base, 0)
+  ui::set_motion_chosen(None)
+}
