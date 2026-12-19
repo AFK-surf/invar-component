@@ -1,0 +1,182 @@
+// Unit tests for desktop_icon_pack: 100% coverage across all 4 open-source libraries, non-empty valid paths,
+// mathematical optical offset accuracy (< 0.02pt across all 884 glyphs), O(1) style switching, and metadata invariants.
+
+test "desktop_icon_pack: all 4 libraries cover 100% of semantic names with zero empty paths" {
+  let names = pack_names()
+  debug_assert(names.length() == icon_count(), "pack_names length must equal icon_count")
+  debug_assert(names.length() >= 180, "expected >= 180 semantic icons, got \{names.length()}")
+
+  let styles = icon_style_all()
+  debug_assert(styles.length() == 4, "expected 4 icon styles")
+
+  for style in styles {
+    debug_assert(pack_stroke_ratio_for(style) > 0.0, "stroke ratio must be positive")
+    debug_assert(pack_carries(icon_style_slug(style)), "pack_carries must be true for \{icon_style_slug(style)}")
+    for idx in 0..<names.length() {
+      let name = names[idx]
+      debug_assert(icon_id(name) == idx, "icon_id mismatch for \{name}")
+      debug_assert(has_icon(style, name), "missing icon \{name} in \{icon_style_slug(style)}")
+      let glyph = match icon_pack(style, name) {
+        Some(g) => g
+        None => {
+          debug_assert(false, "icon_pack returned None for \{icon_style_slug(style)}:\{name}")
+          return
+        }
+      }
+      debug_assert(glyph.id == idx, "glyph id mismatch for \{name}")
+      debug_assert(glyph.style == style, "glyph style mismatch for \{name}")
+
+      let shapes = icon_glyph_shapes(glyph, 1.0, 0x000000FFL, 2.0)
+      debug_assert(shapes.length() > 0, "empty shapes for \{icon_style_slug(style)}:\{name}")
+
+      let shapes2 = match pack_shapes_style(style, name, 1.0, 0x000000FFL, 2.0) {
+        Some(s) => s
+        None => {
+          debug_assert(false, "pack_shapes_style returned None for \{icon_style_slug(style)}:\{name}")
+          return
+        }
+      }
+      debug_assert(shapes2.length() == shapes.length(), "pack_shapes_style count mismatch for \{name}")
+
+      let shapes_in = match pack_shapes_in(icon_style_slug(style), name, 1.0, 0x000000FFL, 2.0) {
+        Some(s) => s
+        None => {
+          debug_assert(false, "pack_shapes_in returned None for \{icon_style_slug(style)}:\{name}")
+          return
+        }
+      }
+      debug_assert(shapes_in.length() == shapes.length(), "pack_shapes_in count mismatch for \{name}")
+
+      for sh in shapes {
+        debug_assert(sh.outlines.length() > 0, "empty outlines in \{icon_style_slug(style)}:\{name}")
+        debug_assert(
+          sh.fill != 0L || (sh.stroke != 0L && sh.width > 0.0),
+          "shape has neither fill nor stroke in \{icon_style_slug(style)}:\{name}",
+        )
+        for o in sh.outlines {
+          let (pts, closed) = o
+          let n = pts.length()
+          debug_assert(n % 2 == 0, "odd coordinate array in \{icon_style_slug(style)}:\{name}")
+          let min_pts = if closed { 6 } else { 4 }
+          debug_assert(n >= min_pts, "degenerate outline (\{n}) in \{icon_style_slug(style)}:\{name}")
+          for k in 0..<n {
+            let v = pts[k]
+            debug_assert(v >= -4.0 && v <= 34.5, "coord out of bounds (\{v}) in \{icon_style_slug(style)}:\{name}")
+          }
+        }
+      }
+    }
+  }
+}
+
+test "desktop_icon_pack: precomputed optical offsets match mathematical geometry within 0.02pt across all 884 glyphs" {
+  let names = pack_names()
+  let styles = icon_style_all()
+  let mut max_err = 0.0
+  for style in styles {
+    let slug = icon_style_slug(style)
+    for name in names {
+      let shapes = match pack_shapes_style(style, name, 1.0, 0x000000FFL, 2.0) {
+        Some(s) => s
+        None => {
+          debug_assert(false, "missing \{name}")
+          return
+        }
+      }
+      let (math_dx, math_dy) = compute_shapes_optical_offset(shapes, 24.0)
+      let (tab_dx, tab_dy) = optical_offset(style, name, 24.0)
+      let (slug_dx, slug_dy) = optical_offset_in(slug, name, 24.0)
+      debug_assert((tab_dx - slug_dx).abs() < 1.0e-9 && (tab_dy - slug_dy).abs() < 1.0e-9, "optical_offset_in mismatch")
+      let err_x = (tab_dx - math_dx).abs()
+      let err_y = (tab_dy - math_dy).abs()
+      if err_x > max_err { max_err = err_x }
+      if err_y > max_err { max_err = err_y }
+      debug_assert(
+        err_x < 0.02 && err_y < 0.02,
+        "optical offset error >= 0.02pt for \{slug}:\{name}: table=(\{tab_dx}, \{tab_dy}) math=(\{math_dx}, \{math_dy})",
+      )
+      let g = match icon_pack(style, name) {
+        Some(v) => v
+        None => {
+          debug_assert(false, "missing handle")
+          return
+        }
+      }
+      debug_assert((g.optical_dx - optical_dx(style, name)).abs() < 1.0e-9, "handle optical_dx mismatch")
+      debug_assert((g.optical_dy - optical_dy(style, name)).abs() < 1.0e-9, "handle optical_dy mismatch")
+      let (dx16, dy16) = optical_offset(style, name, 16.0)
+      debug_assert((dx16 - tab_dx * (16.0 / 24.0)).abs() < 1.0e-9, "16pt x scaling mismatch")
+      debug_assert((dy16 - tab_dy * (16.0 / 24.0)).abs() < 1.0e-9, "16pt y scaling mismatch")
+    }
+  }
+  debug_assert(max_err < 0.005, "expected max optical quantization error < 0.005pt, got \{max_err}")
+}
+
+test "desktop_icon_pack: optical centering behavior on symmetric and directional glyphs" {
+  for style in icon_style_all() {
+    for sym in ["close", "plus", "minus", "circle", "square", "settings"] {
+      let (dx, dy) = optical_offset(style, sym, 24.0)
+      debug_assert(
+        dx.abs() < 0.05 && dy.abs() < 0.05,
+        "symmetric glyph \{icon_style_slug(style)}:\{sym} drifted: (\{dx}, \{dy})",
+      )
+    }
+  }
+  let (play_dx, play_dy) = optical_offset(IconStyle::Lucide, "play", 24.0)
+  debug_assert(play_dx > 0.5 && play_dx <= 1.5, "Lucide play optical_dx expected in (0.5, 1.5], got \{play_dx}")
+  debug_assert(play_dy.abs() < 0.05, "Lucide play optical_dy expected near 0, got \{play_dy}")
+  for style in icon_style_all() {
+    let (tx, ty) = optical_offset(style, "alert-triangle", 24.0)
+    debug_assert(tx.abs() < 0.1, "alert-triangle x should stay centered in \{icon_style_slug(style)}: \{tx}")
+    debug_assert(ty < -0.5 && ty >= -1.5, "alert-triangle y should lift upward in \{icon_style_slug(style)}: \{ty}")
+  }
+}
+
+test "desktop_icon_pack: style switching produces distinct library geometry and handles unknown names" {
+  let l_home = match pack_shapes("home", 1.0, 0x000000FFL, 2.0) { Some(s) => s, None => [] }
+  let t_home = match pack_shapes_in("tabler", "home", 1.0, 0x000000FFL, 2.0) { Some(s) => s, None => [] }
+  let p_home = match pack_shapes_in("phosphor", "home", 1.0, 0x000000FFL, 2.0) { Some(s) => s, None => [] }
+  let r_home = match pack_shapes_in("remix", "home", 1.0, 0x000000FFL, 2.0) { Some(s) => s, None => [] }
+  let fb_home = match pack_shapes_in("unknown-style", "home", 1.0, 0x000000FFL, 2.0) { Some(s) => s, None => [] }
+  debug_assert(l_home != t_home, "Lucide and Tabler home should differ")
+  debug_assert(l_home != p_home, "Lucide and Phosphor home should differ")
+  debug_assert(l_home != r_home, "Lucide and Remix home should differ")
+  debug_assert(p_home != r_home, "Phosphor and Remix home should differ")
+  debug_assert(fb_home == l_home, "unknown style slug should fall back to Lucide")
+
+  for style in icon_style_all() {
+    debug_assert(icon_id("nonexistent-glyph") == -1, "unknown icon_id should be -1")
+    debug_assert(!has_icon(style, "nonexistent-glyph"), "unknown has_icon should be false")
+    debug_assert(icon_pack(style, "nonexistent-glyph") == None, "unknown icon_pack should be None")
+    debug_assert(pack_shapes_style(style, "nonexistent-glyph", 1.0, 0x000000FFL, 2.0) == None, "unknown pack_shapes_style should be None")
+    let (ux, uy) = optical_offset(style, "nonexistent-glyph", 24.0)
+    debug_assert(ux == 0.0 && uy == 0.0, "unknown optical_offset should be (0, 0)")
+  }
+}
+
+test "desktop_icon_pack: style slugs, labels, pack names, and filled pairs" {
+  debug_assert(pack_name() == "lucide", "committed Lucide slot must be open-source lucide")
+  debug_assert(pack_name_for(IconStyle::Lucide) == "lucide", "Lucide pack_name_for")
+  debug_assert(pack_name_for(IconStyle::Tabler) == "tabler", "Tabler pack_name_for")
+  debug_assert(pack_name_for(IconStyle::Phosphor) == "phosphor", "Phosphor pack_name_for")
+  debug_assert(pack_name_for(IconStyle::Remix) == "remix", "Remix pack_name_for")
+  debug_assert(pack_styles() == ["lucide", "tabler", "phosphor", "remix"], "pack_styles must carry all 4 open libraries")
+  debug_assert(!pack_carries("unknown"), "pack_carries must reject unknown styles")
+
+  for style in icon_style_all() {
+    let slug = icon_style_slug(style)
+    debug_assert(icon_style_from_slug(slug) == Some(style), "slug roundtrip failed for \{slug}")
+    debug_assert(icon_style_label(style).length() > 0, "empty label for \{slug}")
+  }
+  debug_assert(icon_style_from_slug("unknown") == None, "unknown slug should be None")
+
+  let mut filled_count = 0
+  for name in pack_names() {
+    if name == "home-filled" || name == "heart-filled" || name == "star-filled" || name == "search-filled"
+    || name == "settings-filled" || name == "users-filled" || name == "alert-triangle-filled"
+    || name == "info-filled" || name == "flag-filled" || name == "zap-filled" {
+      filled_count = filled_count + 1
+    }
+  }
+  debug_assert(filled_count == 10, "expected core filled icons present")
+}

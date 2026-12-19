@@ -215,12 +215,11 @@ pub fn Footnote(
 }
 
 ///| A glyph of the icon set `size` points square that takes no press, drawn in one colour (a tint: a colour change
-///| draws it again without new outlines), turned by `turn` radians about its middle; `dx` and `dy` nudge it for optical
-///| centring, and `optical` centres it automatically via `glyph_optical_offset(name, size, weight)` (both solid-ink
-///| centroids such as `play-filled` / `delete-left-filled` and directional stroked glyphs such as `chevron-*`,
-///| `arrow-*`, `play`, `alert-triangle`, `delete-left`, `send`, `log-out`). When `filled` is given, both outline and
-///| filled shapes are prepared once at build time and swapped on the same node only when the boolean flips. Drawn in the
-///| suite's icon style (`desktop_tokens::icon_style`), or `style` where said.
+///| draws it again without new outlines), turned by `turn` radians about its middle; `dx` and `dy` nudge it statically,
+///| and `optical` centres its drawn shapes automatically via `glyph_optical_offset_in` for the active `IconStyle` and
+///| `filled` state (updating live on style/fill switches with zero layout, `laid == 0`). When `filled` is given, both
+///| outline and filled shapes are prepared once per `IconStyle` and swapped on the same node only when the boolean flips.
+///| Drawn in the suite's icon style (`desktop_tokens::icon_style`), or `style` where said.
 #render_thread
 pub fn Glyph(
   parent : view::View,
@@ -237,9 +236,6 @@ pub fn Glyph(
   loc~ : String = "",
   style? : desktop_tokens::IconStyle,
 ) -> view::View {
-  let (odx, ody) = if optical { glyph_optical_offset(name, size, weight) } else { (0.0, 0.0) }
-  let dx = dx + odx
-  let dy = dy + ody
   parent.box(loc=loc, fn(g : view::View) -> Unit {
     let _ = g
     .width(view::Live::Is(Some(size)))
@@ -251,8 +247,8 @@ pub fn Glyph(
     }
     match filled {
       Some(is_filled) => {
-        // (both made once per icon style, the suite's or `style`; the pair swapped as the boolean flips, made again
-        // only as the style switches)
+        // (both made once per icon style, the suite's or `style`, with each variant's own optical offset; swapped as
+        // the boolean flips, made again only as the style switches, zero layout)
         let made : signals::Ref[Option[(desktop_tokens::IconStyle, (Array[paint::Shape], Array[paint::Shape]))]] = signals::ref_new(
           None,
         )
@@ -264,7 +260,7 @@ pub fn Glyph(
           match made.v {
             Some((was, p)) if was == st => p
             _ => {
-              let p = glyph_pair_shapes(name, size, weight, style=st)
+              let p = text_pair_shapes_opt(st, name, size, weight, optical)
               made.v = Some((st, p))
               p
             }
@@ -276,10 +272,11 @@ pub fn Glyph(
         }))
       }
       None =>
-      // (drawn in the suite's icon style, or `style` where said: a style switched draws it again, nothing laid out)
+      // (drawn in the suite's icon style, or `style` where said, with its style-specific optical offset applied to the
+      // shapes so switching styles never touches layout)
       match style {
-        Some(st) => { let _ = g.shapes(view::Live::Is(glyph_shapes_in(st, name, size, weight))) }
-        None => { let _ = g.shapes(view::Live::By(fn() { glyph_shapes_in(desktop_tokens::icon_style(g), name, size, weight) })) }
+        Some(st) => { let _ = g.shapes(view::Live::Is(text_glyph_shapes_opt(st, name, size, weight, optical))) }
+        None => { let _ = g.shapes(view::Live::By(fn() { text_glyph_shapes_opt(desktop_tokens::icon_style(g), name, size, weight, optical) })) }
       }
     }
     let _ = match ink_by {
@@ -315,8 +312,9 @@ fn text_pack_shapes(name : String, size : Double, weight : icons::IconWeight, st
     return None
   }
   let s = size / 24.0
-  let w = text_grid_w(weight) * desktop_icon_pack::pack_stroke_ratio() * s
-  desktop_icon_pack::pack_shapes_in(style.pack(), name, s, 0x000000FFL, if w > 1.0 { w } else { 1.0 })
+  let slug = style.pack()
+  let w = text_grid_w(weight) * desktop_icon_pack::pack_stroke_ratio_in(slug) * s
+  desktop_icon_pack::pack_shapes_in(slug, name, s, 0x000000FFL, if w > 1.0 { w } else { 1.0 })
 }
 
 ///| `glyph_shapes` drawn in the icon style `style` (`desktop_tokens::IconStyle`): the pack's glyph of that style where
@@ -343,6 +341,98 @@ fn text_filled_name(base : String) -> Option[String] {
   }
 }
 
+///| Shift every outline coordinate in `shapes` by `(odx, ody)`.
+fn text_translate_shapes(shapes : Array[paint::Shape], odx : Double, ody : Double) -> Array[paint::Shape] {
+  if odx == 0.0 && ody == 0.0 {
+    return shapes
+  }
+  let out : Array[paint::Shape] = []
+  for sh in shapes {
+    let outlines : Array[(Array[Double], Bool)] = []
+    for o in sh.outlines {
+      let (pts, closed) = o
+      let moved : Array[Double] = []
+      let mut i = 0
+      while i + 1 < pts.length() {
+        moved.push(pts[i] + odx)
+        moved.push(pts[i + 1] + ody)
+        i = i + 2
+      }
+      outlines.push((moved, closed))
+    }
+    out.push(paint::Shape::{ ..sh, outlines: outlines })
+  }
+  out
+}
+
+///| Strip a trailing `"-filled"` suffix when its outline base exists.
+fn text_base_name(name : String, size : Double, weight : icons::IconWeight) -> String {
+  if name.length() > 7 && name.slice(name.length() - 7, name.length()).to_string() == "-filled" {
+    let candidate = name.slice(0, name.length() - 7).to_string()
+    if glyph_shapes(candidate, size, weight).length() > 0 { candidate } else { name }
+  } else {
+    name
+  }
+}
+
+///| Prepare one glyph's shapes in `style`, applying `glyph_optical_offset_in` when `optical` is true.
+fn text_glyph_shapes_opt(
+  style : desktop_tokens::IconStyle,
+  name : String,
+  size : Double,
+  weight : icons::IconWeight,
+  optical : Bool,
+) -> Array[paint::Shape] {
+  let shapes = glyph_shapes_in(style, name, size, weight)
+  if !optical {
+    return shapes
+  }
+  let (odx, ody) = glyph_optical_offset_in(style, name, size, weight)
+  text_translate_shapes(shapes, odx, ody)
+}
+
+///| Prepare `(outline, filled)` shapes in `style`, applying each variant's own `glyph_optical_offset_in` when `optical` is true.
+fn text_pair_shapes_opt(
+  style : desktop_tokens::IconStyle,
+  name : String,
+  size : Double,
+  weight : icons::IconWeight,
+  optical : Bool,
+) -> (Array[paint::Shape], Array[paint::Shape]) {
+  let base = text_base_name(name, size, weight)
+  let outline_raw = glyph_shapes_in(style, base, size, weight)
+  let outline = if optical {
+    let (ox, oy) = glyph_optical_offset_in(style, base, size, weight)
+    text_translate_shapes(outline_raw, ox, oy)
+  } else {
+    outline_raw
+  }
+  let f_candidate = base + "-filled"
+  let filled = match text_pack_shapes(f_candidate, size, weight, style~) {
+    Some(s) =>
+    if optical {
+      let (fx, fy) = glyph_optical_offset_in(style, f_candidate, size, weight)
+      text_translate_shapes(s, fx, fy)
+    } else {
+      s
+    }
+    None => {
+      let fallback = text_pair_filled(base, outline_raw, size, weight)
+      if optical {
+        let f_name = match text_filled_name(base) {
+          Some(n) => n
+          None => base
+        }
+        let (fx, fy) = glyph_optical_offset_in(style, f_name, size, weight)
+        text_translate_shapes(fallback, fx, fy)
+      } else {
+        fallback
+      }
+    }
+  }
+  (outline, filled)
+}
+
 ///| Normalize `name` (accepting either `"star"` or `"star-filled"`) and return `(outline, filled)` shapes prepared
 ///| once for `size` and `weight`. Icons with an explicit filled counterpart use it; open-stroke icons (`hash`)
 ///| emphasize with a heavier stroke without blobbing; unpaired icons fall back to their outline.
@@ -352,12 +442,7 @@ pub fn glyph_pair_shapes(
   weight : icons::IconWeight,
   style~ : desktop_tokens::IconStyle = desktop_tokens::IconStyle::Lucide,
 ) -> (Array[paint::Shape], Array[paint::Shape]) {
-  let base = if name.length() > 7 && name.slice(name.length() - 7, name.length()).to_string() == "-filled" {
-    let candidate = name.slice(0, name.length() - 7).to_string()
-    if glyph_shapes(candidate, size, weight).length() > 0 { candidate } else { name }
-  } else {
-    name
-  }
+  let base = text_base_name(name, size, weight)
   let outline = glyph_shapes_in(style, base, size, weight)
   let filled = match text_pack_shapes(base + "-filled", size, weight, style~) {
     Some(s) => s
@@ -1060,6 +1145,35 @@ fn text_solid_optical_offset(shapes : Array[paint::Shape], size : Double) -> (Do
 ///| a glyph of no solid ink, a mixed fill+stroke glyph, or one as heavy on both sides of its box's middle.
 pub fn glyph_optical_dx(shapes : Array[paint::Shape], size : Double) -> Double {
   text_solid_optical_offset(shapes, size).0
+}
+
+///| Per-style mathematical optical centering `(dx, dy)` for `name` drawn `size` square in `style` (O(1), zero
+///| allocation from `desktop_icon_pack::optical_offset_in`, preserving open-chevron envelope nudge on stroke-only sets
+///| and falling back to `glyph_optical_offset` for built-in icons outside `desktop_icon_pack`).
+pub fn glyph_optical_offset_in(
+  style : desktop_tokens::IconStyle,
+  name : String,
+  size : Double,
+  weight : icons::IconWeight,
+) -> (Double, Double) {
+  let is_stroke_set = match style {
+    desktop_tokens::IconStyle::Lucide | desktop_tokens::IconStyle::Tabler => true
+    _ => false
+  }
+  if is_stroke_set {
+    match name {
+      "chevron-left" => return (-size * desktop_tokens::optical_chevron_shift, 0.0)
+      "chevron-right" => return (size * desktop_tokens::optical_chevron_shift, 0.0)
+      "chevron-up" => return (0.0, -size * desktop_tokens::optical_chevron_shift)
+      "chevron-down" => return (0.0, size * desktop_tokens::optical_chevron_shift)
+      _ => ()
+    }
+  }
+  if desktop_icon_pack::icon_id(name) >= 0 {
+    desktop_icon_pack::optical_offset_in(style.pack(), name, size)
+  } else {
+    glyph_optical_offset(name, size, weight)
+  }
 }
 
 ///| The single source of truth for optical centering `(dx, dy)` of a glyph `name` drawn `size` square at `weight` inside

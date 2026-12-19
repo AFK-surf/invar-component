@@ -21,7 +21,9 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 | Organisms and pages | `packages/desktop_ui/src/*.pion` past the above, `packages/desktop_pages` | Compose molecules; pages use public components only. |
 
 - Dependencies only point down: tokens import no `desktop_ui`; atoms read tokens; nothing imports Invar's `lg` or `glass`.
-- `packages/desktop_icon_pack` holds the glyphs (Lucide, ISC) and the icon styles it carries (`pack_shapes_in`).
+- `packages/desktop_icon_pack` holds the four open-source glyph packs (Lucide ISC, Tabler MIT, Phosphor MIT, Remix
+  Icon 4.8.0 Apache-2.0) and precomputed mathematical optical offsets (`icon_pack`, `pack_shapes_in`,
+  `optical_offset_in`). See `THIRD_PARTY_NOTICES.md`.
 
 ## Tokens: zero hard-coded values
 
