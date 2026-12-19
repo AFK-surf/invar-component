@@ -1,0 +1,371 @@
+///| Regression tests for Desktop thumbnails (inertness, 0 content clip, 0 shadow cut across all 155 components),
+///| 390px Desktop section dropdown, deep-link sidebar highlight, cross-platform ⌘K routing + modal focus trap/return,
+///| `#/create` visual/UX invariants, 6-language i18n coverage, zero middots, and interactive detail demos.
+
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Mount all 155 Desktop cards at viewport `(w, h)` and verify every stage has 0 content clip and 0 shadow cut.
+fn w4_audit_desktop_cards(win : String, cw : Double, check_inert~ : Bool = false) -> (Array[String], Array[String]) {
+  let all = desktop_catalog()
+  let gap = 16.0
+  let h = all.length().to_double() * (card_h + gap) + gap
+  let st_holder : Array[St] = []
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let st = St::new()
+    st_holder.push(st)
+    ui::set_font_scale(Some(1.0))
+    face_ready()
+    provide_desktop_env(root, st, fn() { st.dark.get() })
+    let _ = root.padding(view::Live::Is((20.0, gap, 20.0, gap))).gap(view::Live::Is(gap))
+    for e in all {
+      let _ = root.box(fn(cell : view::View) {
+        let _ = cell.size(cw, card_h)
+        desktop_card(cell, st, e)
+      })
+    }
+  }, w=cw + 40.0, h~, platform=0, fanout_limit=0)
+  let _ = t.frames(20, ms=16.0)
+  let st = st_holder[0]
+  let tree = a72_tree()
+  let groups = a72_groups(tree)
+  let hs = tree.drawn_held()
+  let n = hs.length()
+  let stages : Array[Int] = []
+  for i in 0..<n {
+    let d = hs[i].0
+    if d.clips && (d.h - desktop_stage_h).abs() < 0.6 && (d.radius - 10.0).abs() < 0.01 && (d.w - (cw - 12.0)).abs() < 1.5 {
+      stages.push(i)
+    }
+  }
+  debug_assert(stages.length() == all.length(), "\{win}: expected \{all.length()} Desktop stages, got \{stages.length()}")
+  let stage_of : Array[Int] = Array::make(n, -1)
+  for k, si in stages {
+    stage_of[si] = k
+  }
+  let owner : Array[Int] = Array::make(n, -1)
+  for i in 0..<n {
+    let mut p = hs[i].1
+    while p >= 0 && stage_of[p] < 0 {
+      p = hs[p].1
+    }
+    owner[i] = if p >= 0 { stage_of[p] } else { -1 }
+  }
+  let cuts : Array[String] = []
+  let shadows : Array[String] = []
+  for k, si in stages {
+    let e = all[k]
+    let s = hs[si].0
+    let sr = (s.x, s.y, s.w, s.h)
+    let mut cut_seen = false
+    let mut sh_seen = false
+    for i in 0..<n {
+      if owner[i] != k || i == si {
+        continue
+      }
+      let d = hs[i].0
+      if !a72_draws(d) || a72_alpha(tree, groups, d) <= 0.01 {
+        continue
+      }
+      let v = a72_cut_to(hs, i, si)
+      if v.2 <= 0.5 || v.3 <= 0.5 {
+        continue
+      }
+      if !cut_seen {
+        let past = a72_past(v, sr)
+        if past != "" {
+          cuts.push("\{win} \{e.id}: \{a72_name(tree, d)} cut past \{past}")
+          cut_seen = true
+        }
+      }
+      if !sh_seen {
+        let sh = a72_shadow_cut(tree, hs, i, None)
+        if sh != "" {
+          shadows.push("\{win} \{e.id}: \{a72_name(tree, d)} shadow \{sh}")
+          sh_seen = true
+        }
+      }
+    }
+  }
+  if check_inert {
+    // 1. Semantics: ONLY the 155 outer card buttons exist (0 inner preview controls exposed)
+    let btns = t.all(view::Role::Button)
+    debug_assert(btns.length() == all.length(), "\{win}: expected \{all.length()} outer card buttons, got \{btns.length()} (inner preview leaked)")
+    // 2. Tab traversal: lands exclusively on outer cards, never inside any preview stage
+    for i in 0..<10 {
+      t.tab()
+      let _ = t.frames(2, ms=16.0)
+      match t.focused() {
+        Some(f) => debug_assert(f.label == all[i].name, "\{win}: Tab #\{i} landed on \{f.label}, expected \{all[i].name}")
+        None => abort("\{win}: Tab #\{i} lost focus")
+      }
+    }
+    // 3. Click stealing: tapping the center of interactive preview stages opens `#/desktop/<id>`
+    let probe_ids = ["button", "switch", "date-picker", "command-palette", "data-table", "email-draft"]
+    for pid in probe_ids {
+      let mut idx = -1
+      for k, e in all {
+        if e.id == pid {
+          idx = k
+        }
+      }
+      debug_assert(idx >= 0, "missing probe \{pid}")
+      let s = hs[stages[idx]].0
+      st.desktop_detail.set("")
+      t.tap(s.x + s.w / 2.0, s.y + s.h / 2.0)
+      let _ = t.frames(4, ms=16.0)
+      debug_assert(st.desktop_detail.get() == pid, "\{win}: tapping center of \{pid} thumbnail was stolen (desktop_detail=\{st.desktop_detail.get()})")
+    }
+  }
+  t.dispose()
+  ui::set_font_scale(None)
+  (cuts, shadows)
+}
+
+test "w4 desktop thumbnails: all 155 inert (0 click steal, 0 Tab leak), 0 content clip & 0 shadow cut at 1280/768/390" {
+  let all_cuts : Array[String] = []
+  let all_shadows : Array[String] = []
+  for cfg in [("1280", 1280.0, 800.0, true), ("768", 768.0, 1024.0, false), ("390", 390.0, 844.0, false)] {
+    let cw = a72_card_w(cfg.1, cfg.2)
+    let (cuts, shadows) = w4_audit_desktop_cards(cfg.0, cw, check_inert=cfg.3)
+    for c in cuts {
+      all_cuts.push(c)
+    }
+    for s in shadows {
+      all_shadows.push(s)
+    }
+  }
+  debug_assert(all_cuts.length() == 0, "Desktop thumbnail content cuts (\{all_cuts.length()}):\n" + all_cuts.join("\n"))
+  debug_assert(all_shadows.length() == 0, "Desktop thumbnail shadow cuts (\{all_shadows.length()}):\n" + all_shadows.join("\n"))
+}
+
+test "w4 desktop 390px section dropdown & deep-link sidebar highlight" {
+  // 1. Narrow 390px viewport collapses the 17 section chips into a single Section dropdown
+  let (p, pst) = pg_test_open(w=390.0, h=844.0, initial="route -1 #/desktop")
+  pg_test_wait(p)
+  debug_assert(p.all(view::Role::Button, label="Section All").length() == 1, "390px #/desktop missing Section dropdown")
+  debug_assert(p.find("Trace & Governance") is None, "390px #/desktop should collapse wide section chips into Section dropdown")
+  p.click(view::Role::Button, label="Section All")
+  pg_test_wait(p)
+  debug_assert(pst.menu.get() == Menu::DesktopSectionMenu, "Section dropdown did not open DesktopSectionMenu")
+  p.click(view::Role::Button, label="Data and tables")
+  pg_test_wait(p)
+  debug_assert(pst.desktop_section.get() == "data" && pst.menu.get() == Menu::NoMenu, "DesktopSectionMenu did not filter to data")
+  p.dispose()
+  // 2. Deep-link `#/desktop/approval-gates` expands its section and highlights it in the sidebar
+  let (t, st) = pg_test_open(w=1280.0, h=800.0, initial="route -1 #/desktop/approval-gates")
+  pg_test_wait(t)
+  debug_assert(st.page.get() == Page::Desktop && st.desktop_detail.get() == "approval-gates" && st.desktop_open.get(), "deep-link did not open Desktop sidebar")
+  debug_assert(t.all(view::Role::Button, label="Approval, Confidence & Conflict Gates").length() >= 1, "deep-link approval-gates row not visible in sidebar")
+  // Folding its section and following the deep-link again unfolds the section
+  st.toggle_desktop_sec_folded("traces")
+  pg_test_wait(t, n=6)
+  debug_assert(st.is_desktop_sec_folded("traces"), "traces section did not fold")
+  st.follow_route("#/desktop/approval-gates", fn(_) { false })
+  pg_test_wait(t)
+  debug_assert(!st.is_desktop_sec_folded("traces"), "deep-link did not unfold traces section")
+  debug_assert(t.all(view::Role::Button, label="Approval, Confidence & Conflict Gates").length() >= 1, "unfolded approval-gates row not visible in sidebar")
+  t.dispose()
+}
+
+test "w4 cmdk: cross-platform 286 results, platform priority, Desktop routing, modal focus trap & focus return" {
+  let mob_n = catalog().length()
+  let desk_n = desktop_catalog().length()
+  let mob_first = cmdk_search("", "", [], desktop_first=false)
+  let desk_first = cmdk_search("", "", [], desktop_first=true)
+  debug_assert(mob_first.length() == mob_n + desk_n, "expected \{mob_n + desk_n} cross-platform hits, got \{mob_first.length()}")
+  debug_assert(mob_first[0].kind == CmdkKind::Mobile && desk_first[0].kind == CmdkKind::Desktop, "platform priority order wrong")
+  let (t, st) = pg_test_open(w=1280.0, h=800.0)
+  pg_test_wait(t)
+  // Open via sidebar Search trigger so opener focus return is exercised
+  t.click(view::Role::Button, label="Search components")
+  pg_test_wait(t)
+  debug_assert(st.cmdk.get(), "Search trigger did not open ⌘K")
+  // Modal focus trap: Tab and Shift+Tab must NEVER escape to background sidebar/topbar buttons
+  let forbidden_bg = ["Show sidebar", "Hide sidebar", "Light", "Dark", "Desktop", "Create", "Customize Suite"]
+  for _i in 0..<5 {
+    t.tab(back=true)
+    let _ = t.frames(2, ms=16.0)
+    match t.focused() {
+      Some(f) => debug_assert(!has_str(forbidden_bg, f.label), "Shift+Tab escaped ⌘K modal to background: \{f.label}")
+      None => ()
+    }
+  }
+  for _i in 0..<5 {
+    t.tab()
+    let _ = t.frames(2, ms=16.0)
+    match t.focused() {
+      Some(f) => debug_assert(!has_str(forbidden_bg, f.label), "Tab escaped ⌘K modal to background: \{f.label}")
+      None => ()
+    }
+  }
+  // Escape closes ⌘K and returns focus to the Search trigger button
+  t.key(ui::key_escape)
+  pg_test_wait(t, n=40)
+  debug_assert(!st.cmdk.get(), "Escape did not close ⌘K")
+  match t.focused() {
+    Some(f) => debug_assert(f.label == "Search components", "Escape did not return focus to Search opener (focused=\{f.label})")
+    None => abort("Escape left no focused node instead of returning to Search opener")
+  }
+  // Re-open ⌘K, search a Desktop-only component, and press Enter -> navigates to `#/desktop/<id>`
+  t.click(view::Role::Button, label="Search components")
+  pg_test_wait(t)
+  t.type_text("approval gates")
+  pg_test_wait(t)
+  t.key(ui::key_code_enter)
+  pg_test_wait(t)
+  debug_assert(st.page.get() == Page::Desktop && st.desktop_detail.get() == "approval-gates", "⌘K did not route to #/desktop/approval-gates (page=\{st.route()})")
+  t.dispose()
+}
+
+test "w4 create: material sync, control_corner, dark edged, dock shadow, lock click-through, danger token & glass sub-blocks" {
+  // 1. Material sync between topbar `st.glass` and `SuitePreset.material`
+  let st = St::new()
+  debug_assert(!st.glass.get() && st.create.suite().material == desktop_tokens::SurfaceMaterial::Solid)
+  st.set_glass(true)
+  debug_assert(st.glass.get() && st.create.suite().material == desktop_tokens::SurfaceMaterial::LiquidGlass, "set_glass(true) did not sync SuitePreset.material")
+  st.create_pick(ax_material, 0)
+  debug_assert(!st.glass.get() && st.create.suite().material == desktop_tokens::SurfaceMaterial::Solid, "create_pick(Solid) did not sync st.glass")
+  let glass_suite = suite_with(suite_default(), ax_material, 1)
+  st.follow_route("#/create/" + glass_suite.encode(), fn(_) { false })
+  debug_assert(st.glass.get(), "follow_route(#/create/<glass>) did not sync st.glass")
+  // 2. `suite_look`: `control_corner`, dark `edged = true` across all 5 styles, `danger == th.danger`, translucent LiquidGlass sub-blocks
+  for si in 0..<5 {
+    let s = suite_with(suite_default(), ax_style, si)
+    let th_light = desktop_tokens::Theme::from_preset(desktop_tokens::SuitePreset::{ ..s, dark: false })
+    let ll = suite_look(s, false)
+    let ld = suite_look(s, true)
+    debug_assert(ll.ctrl_r == th_light.control_corner(desktop_tokens::r_s), "style \{si}: ctrl_r != th.control_corner")
+    debug_assert(ld.edged, "style \{si}: dark mode must have edged=true")
+    debug_assert(ll.danger == th_light.danger, "style \{si}: danger != th.danger")
+    let sg = suite_with(s, ax_material, 1)
+    let lg_light = suite_look(sg, false)
+    debug_assert((bsub_fill(lg_light) & 0xFFL) < 0xFFL, "style \{si}: LiquidGlass sub-block fill must be translucent")
+  }
+  // 3. Live `#/create` dock shadow (0 cut at 1440x900 & 390x844) and lock button click-through guard
+  for dims in [(1440.0, 900.0), (390.0, 844.0)] {
+    let (t, pst) = pg_test_open(w=dims.0, h=dims.1, initial="route -1 #/create")
+    pg_test_wait(t)
+    let tree = a72_tree()
+    let hs = tree.drawn_held()
+    let sh_faults : Array[String] = []
+    for i in 0..<hs.length() {
+      let d = hs[i].0
+      if d.shadow.0 > 0.0 && (d.shadow.2 & 0xFFL) > 0L {
+        let cut = a72_shadow_cut(tree, hs, i, Some(dims))
+        if cut != "" {
+          sh_faults.push("\{dims.0.to_int()}x\{dims.1.to_int()} \{a72_name(tree, d)} shadow \{cut}")
+        }
+      }
+    }
+    debug_assert(sh_faults.length() == 0, "Create dock shadow cuts:\n" + sh_faults.join("\n"))
+    if dims.0 > 1000.0 {
+      t.dispose()
+      // On desktop pointer, hidden Lock button (alpha=0, not hovered) has presses=false -> tapping its rect cannot lock axis 0
+      let ptr_holder : Array[St] = []
+      let tp = ui::Tester::tree(fn(root : view::View) {
+        ptr_holder.push(Playground(root, initial="route -1 #/create"))
+      }, w=1440.0, h=900.0, platform=0, pointing=ui::Pointing::Mouse)
+      pg_test_wait(tp)
+      let p_st = ptr_holder[0]
+      let locks = tp.all(view::Role::Button, label="Lock")
+      debug_assert(locks.length() == suite_axes.length())
+      let (lx, ly, lw, lh) = locks[0].rect
+      tp.tap(lx + lw / 2.0, ly + lh / 2.0)
+      pg_test_wait(tp, n=6)
+      debug_assert(!p_st.create.locked(0), "hidden Lock button clicked through and locked axis 0")
+      // Close the axis menu opened by the card underneath so we test pure keyboard Tab -> Lock -> Space from rest
+      tp.key(ui::key_escape)
+      pg_test_wait(tp, n=10)
+      // Pure keyboard accessibility: Tab to axis card reveals & enables Lock; next Tab lands on Lock; Space toggles lock/unlock
+      let mut reached_card = false
+      for _i in 0..<240 {
+        tp.tab()
+        let _ = tp.frame(ms=16.0)
+        match tp.focused() {
+          Some(f) if f.label == "Style Vega" => {
+            reached_card = true
+            break
+          }
+          _ => ()
+        }
+      }
+      debug_assert(reached_card, "pure keyboard Tab did not reach Style Vega axis card")
+      tp.tab()
+      let _ = tp.frames(2, ms=16.0)
+      match tp.focused() {
+        Some(f) => debug_assert(f.label == "Lock", "Tab from Style Vega card did not land on Lock button (got \{f.label})")
+        None => abort("Tab from Style Vega card lost focus")
+      }
+      tp.key(ui::key_space)
+      pg_test_wait(tp, n=6)
+      debug_assert(p_st.create.locked(0), "Space on keyboard-focused Lock did not lock axis 0")
+      tp.key(ui::key_space)
+      pg_test_wait(tp, n=6)
+      debug_assert(!p_st.create.locked(0), "Space on keyboard-focused Unlock did not unlock axis 0")
+      tp.dispose()
+    } else {
+      t.dispose()
+    }
+  }
+  // 4. URL initialization (`?pg=glass` + `#/create/<solid>`) applies LiquidGlass in-memory without persisting or pushState
+  let solid_b = suite_with(suite_default(), ax_theme, 4)
+  let init_saved : Array[(String, String)] = []
+  let init_routed : Array[String] = []
+  let init_holder : Array[St] = []
+  let ti = ui::Tester::tree(fn(root : view::View) {
+    init_holder.push(Playground(
+      root,
+      initial="pg create " + solid_b.encode() + "\nroute -1 #/create/" + solid_b.encode() + "\nflags -1 glass",
+      save=fn(k, l) { init_saved.push((k, l)) },
+      routed=fn(r) { init_routed.push(r) },
+    ))
+  }, w=1280.0, h=800.0, platform=0)
+  pg_test_wait(ti, n=6)
+  let ist = init_holder[0]
+  debug_assert(ist.glass.get() && ist.create.suite().material == desktop_tokens::SurfaceMaterial::LiquidGlass, "URL ?pg=glass init did not apply LiquidGlass")
+  debug_assert(init_saved.length() == 0, "URL ?pg=glass init must not overwrite persisted local preset (saved=\{init_saved.length()})")
+  debug_assert(init_routed.length() == 0, "URL ?pg=glass init must not pushState (routed=\{init_routed.length()})")
+  ti.dispose()
+}
+
+test "w4 i18n, zero middots & interactive detail demos" {
+  // 1. Zero ` · ` middots in `i18n_words` and all 155 Desktop titles/summaries translated across all 6 languages
+  for row in i18n_words {
+    for s in [row.0, row.1, row.2, row.3, row.4, row.5] {
+      debug_assert(!s.contains(" · "), "i18n_words contains middot: \{s}")
+    }
+  }
+  for e in desktop_catalog() {
+    debug_assert(!e.name.contains(" · ") && !e.summary.contains(" · "), "\{e.id} contains middot")
+    debug_assert(i18n_row(e.name) is Some(_), "\{e.id} title missing from i18n_words: \{e.name}")
+    debug_assert(i18n_row(e.summary) is Some(_), "\{e.id} summary missing from i18n_words: \{e.summary}")
+    for l in langs {
+      let tl = e.title(l)
+      let wl = e.words(l)
+      debug_assert(tl != "" && wl != "", "\{e.id} empty translation for \{l.code()}")
+      if l == Lang::Zh || l == Lang::Ko || l == Lang::Ja {
+        debug_assert(wl != e.summary, "\{e.id} summary untranslated in \{l.code()}")
+      }
+    }
+  }
+  // 2. Button detail demo: external Loading state Switch toggles loading without self-locking
+  let (t, st) = pg_test_open(w=1280.0, h=800.0, initial="route -1 #/desktop/button")
+  pg_test_wait(t)
+  debug_assert(t.find("Save changes") is Some(_), "Button detail missing Save changes")
+  t.click(view::Role::Switch, label="Toggle loading")
+  pg_test_wait(t, n=10)
+  debug_assert(t.find("Saving") is Some(_), "Toggle loading switch did not enter Saving state")
+  t.click(view::Role::Switch, label="Toggle loading")
+  pg_test_wait(t, n=10)
+  debug_assert(t.find("Save changes") is Some(_), "Toggle loading switch self-locked instead of toggling off")
+  // 3. SplitView detail demo: clicking Lin Wu updates selection note
+  st.open_desktop("split-view")
+  pg_test_wait(t)
+  t.click(view::Role::Button, label="Lin Wu")
+  pg_test_wait(t, n=6)
+  debug_assert(t.find("SplitView · ") is None && t.find("Lin Wu") is Some(_), "SplitView Lin Wu selection failed")
+  t.dispose()
+}

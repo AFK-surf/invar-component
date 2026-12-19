@@ -2,6 +2,7 @@
 ///| language and the size of words, what is saved, the library's filters, which popover is open, and what the person
 ///| chose last time (kept by the host: `save(key, line)` writes one line, the next start reads them all back).
 
+import "desktop_tokens"
 import "signals"
 import "ui"
 import "view"
@@ -33,6 +34,8 @@ pub enum Menu {
   CreateAxisMenu
   ///| The open-source repositories (`oss_links.pion`), where the top bar has not the room for them side by side.
   RepoMenu
+  ///| The Desktop library's section filter dropdown on narrow (< 860px) viewports.
+  DesktopSectionMenu
 }
 
 ///| Where each pop-up menu is in `menus_each`'s order (its trigger handed over to it by that index).
@@ -48,6 +51,7 @@ pub fn Menu::index(self : Menu) -> Int {
     Menu::CreateMenu => 6
     Menu::CreateAxisMenu => 7
     Menu::RepoMenu => 8
+    Menu::DesktopSectionMenu => 9
   }
 }
 
@@ -88,8 +92,10 @@ pub struct St {
   pub triggers : MenuTriggers
   pub cmdk : signals::Signal[Bool]
   pub cmdk_at : signals::Signal[Int]
-  ///| The palette's chip: `""` everything, a section's name, or `"saved"`.
+  ///| The palette's chip: `""` everything, `"mobile"`, `"desktop"`, a section's name, or `"saved"`.
   pub cmdk_scope : signals::Signal[String]
+  ///| The trigger node that opened ⌘K (`None` when opened by keyboard shortcut, so focus returns to the previously focused node).
+  pub cmdk_opener : signals::Ref[Option[view::NodeId]]
   pub side_open : signals::Signal[Bool]
   pub drawer : signals::Signal[Bool]
   pub comps_open : signals::Signal[Bool]
@@ -146,10 +152,11 @@ pub fn St::new(initial~ : String = "", save~ : (String, String) -> Unit = fn(_k,
     menu: signals::signal(Menu::NoMenu),
     menu_at: signals::signal((0.0, 0.0, 0.0, 0.0)),
     menu_at_pending: MenuPending::{ v: 0 },
-    triggers: MenuTriggers::{ binds: Array::make(9, (0, None)), said: signals::signal(0) },
+    triggers: MenuTriggers::{ binds: Array::make(10, (0, None)), said: signals::signal(0) },
     cmdk: signals::signal(false),
     cmdk_at: signals::signal(0),
     cmdk_scope: signals::signal(""),
+    cmdk_opener: ui::ref_new(None),
     side_open: signals::signal(true),
     drawer: signals::signal(false),
     comps_open: signals::signal(true),
@@ -206,6 +213,8 @@ pub fn split_on(s : String, sep : Char) -> Array[String] {
 fn St::load(self : St, initial : String) -> Unit {
   let mut legacy : Option[Lang] = None
   let mut said : Option[Lang] = None
+  let mut loaded_glass : Option[Bool] = None
+  let mut loaded_create : Bool = false
   for line in split_on(initial, '\n') {
     let w = split_on(line, ' ')
     if w.length() < 3 {
@@ -214,14 +223,34 @@ fn St::load(self : St, initial : String) -> Unit {
     let v = w[2]
     match (w[0], w[1]) {
       ("pg", "dark") => self.dark.set(v == "1")
-      ("pg", "glass") => self.glass.set(v == "1")
+      ("pg", "glass") => {
+        let g = v == "1"
+        self.glass.set(g)
+        loaded_glass = Some(g)
+      }
       ("pg", "zh") => if v == "1" { legacy = Some(Lang::Zh) } else if v == "0" { legacy = Some(Lang::En) }
       ("pg", "scale") => self.scale.set(if v == "2" { 2 } else if v == "1" { 1 } else { 0 })
       ("pg", "side") => self.side_open.set(v != "0")
       ("pg", "saved") => self.saved.set(afilter(split_on(v, ','), fn(s) { s != "" }))
       ("lang", "-1") => said = Some(lang_of_tag(v))
-      ("pg", "create") => self.create.load(v)
+      ("pg", "create") => {
+        self.create.load(v)
+        loaded_create = true
+      }
       _ => ()
+    }
+  }
+  // Keep `st.glass` and `SuitePreset.material` unified from initial load.
+  if loaded_create {
+    let mat_glass = self.create.suite_now().material == desktop_tokens::SurfaceMaterial::LiquidGlass
+    self.glass.set(mat_glass)
+  } else {
+    match loaded_glass {
+      Some(g) => {
+        let s = suite_with(self.create.suite_now(), ax_material, if g { 1 } else { 0 })
+        self.create.hist.set(History::at(s))
+      }
+      None => ()
     }
   }
   // (an old `pg zh 1` / `pg zh 0` is a choice made before the six: `set_lang` clears it to `pg zh -` as it keeps its
@@ -244,11 +273,50 @@ pub fn St::set_dark(self : St, d : Bool) -> Unit {
   (self.save)("pg dark", "pg dark \{flag(d)}")
 }
 
-///| Solid or liquid glass, kept.
+///| Apply a URL/init glass flag without persisting to storage, mutating undo history, or pushing a browser route.
+pub fn St::apply_glass_init(self : St, g : Bool) -> Unit {
+  let target = if g { 1 } else { 0 }
+  let cur = self.create.suite_now()
+  let next_preset = suite_with(cur, ax_material, target)
+  signals::batch(fn() {
+    self.glass.set(g)
+    if !suite_same(cur, next_preset) {
+      self.create.hist.set(History::at(next_preset))
+    }
+  })
+}
+
+///| Solid or liquid glass, kept (unified with `SuitePreset.material`).
 pub fn St::set_glass(self : St, g : Bool) -> Unit {
-  self.glass.set(g)
-  self.menu.set(Menu::NoMenu)
+  let target = if g { 1 } else { 0 }
+  let h = signals::untracked(fn() { self.create.hist.get() })
+  let cur = h.now()
+  let next_preset = suite_with(cur, ax_material, target)
+  signals::batch(fn() {
+    self.glass.set(g)
+    self.menu.set(Menu::NoMenu)
+    if !suite_same(cur, next_preset) {
+      self.create.hist.set(h.push(next_preset))
+    }
+  })
+  if !suite_same(cur, next_preset) {
+    (self.save)("pg create", "pg create " + next_preset.encode())
+    if signals::untracked(fn() { self.page.get() }) == Page::Create {
+      (self.routed)(self.route())
+    }
+  }
   (self.save)("pg glass", "pg glass \{flag(g)}")
+}
+
+///| Open the command palette (`⌘K`), remembering `opener` (when triggered by a button) so focus returns to it on close.
+pub fn St::open_cmdk(self : St, opener~ : Option[view::NodeId] = None) -> Unit {
+  self.cmdk_opener.v = opener
+  signals::batch(fn() {
+    self.cmdk_at.set(0)
+    self.menu.set(Menu::NoMenu)
+    self.create.dialog.set(CreateDialog::NoDialog)
+    self.cmdk.set(true)
+  })
 }
 
 ///| The language `l`, kept (as `lang -1 <code>`, the line the host reads back first; an old `pg zh` line cleared).
@@ -303,7 +371,15 @@ pub fn St::toggle_desktop_sec_folded(self : St, id : String) -> Unit {
   self.folded_desktop_secs.set(next)
 }
 
-///| Open Desktop component `id` on its interactive detail stage (and unfold the Desktop tree in the sidebar).
+///| Ensure Desktop section `sec` is expanded in the sidebar.
+pub fn St::unfold_desktop_sec(self : St, sec : String) -> Unit {
+  let now = signals::untracked(fn() { self.folded_desktop_secs.get() })
+  if has_str(now, sec) {
+    self.folded_desktop_secs.set(afilter(now, fn(s) { s != sec }))
+  }
+}
+
+///| Open Desktop component `id` on its interactive detail stage (and unfold the Desktop tree & its section in the sidebar).
 pub fn St::open_desktop(self : St, id : String) -> Unit {
   signals::batch(fn() {
     self.desktop_detail.set(id)
@@ -311,6 +387,10 @@ pub fn St::open_desktop(self : St, id : String) -> Unit {
     self.stage_look.set(-1)
     self.desktop_open.set(true)
     self.comps_open.set(false)
+    match desktop_entry_of(id) {
+      Some(e) => self.unfold_desktop_sec(e.section)
+      None => ()
+    }
   })
   self.go(Page::Desktop)
 }
@@ -442,10 +522,15 @@ pub fn St::follow_route(self : St, hash : String, known : (String) -> Bool) -> U
       if desktop_ready() {
         self.desktop_open.set(true)
         self.comps_open.set(false)
+        match desktop_entry_of(id) {
+          Some(e) => self.unfold_desktop_sec(e.section)
+          None => ()
+        }
       }
       self.page.set(Page::Desktop)
     } else if create_route_read(h) is Some(code) {
       self.create.open_code(code)
+      self.glass.set(self.create.suite_now().material == desktop_tokens::SurfaceMaterial::LiquidGlass)
       self.page.set(Page::Create)
     } else {
       self.saved_only.set(h == "/saved")

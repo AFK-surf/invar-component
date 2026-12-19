@@ -5,20 +5,91 @@ import "signals"
 import "ui"
 import "view"
 
-///| The entries the palette shows for `q` within `scope`.
+///| The platform a command-palette result belongs to.
+#derive(Eq)
+pub enum CmdkKind {
+  Mobile
+  Desktop
+}
+
+///| One result row in the unified command palette (Mobile 131 + Desktop 155).
+pub struct CmdkHit {
+  pub kind : CmdkKind
+  pub id : String
+  pub key : String
+}
+
+///| Whether Desktop component `self` answers query `q` (already lower-cased) in `lang`.
+pub fn DesktopEntry::answers(self : DesktopEntry, q : String, lang~ : Lang = Lang::En) -> Bool {
+  if q == "" {
+    return true
+  }
+  let hay = lower(self.id + " " + self.name + " " + self.zh + " " + self.symbol + " " + self.section + " " + desktop_section_name(self.section, lang) + " " + self.summary + " " + self.title(lang) + " " + self.words(lang))
+  hay.contains(q)
+}
+
+///| The Mobile entries the palette shows for `q` within `scope`.
 pub fn cmdk_results(q : String, within : String, saved : Array[String], lang~ : Lang = Lang::En) -> Array[Entry] {
   let ql = lower(q.trim())
   afilter(catalog(), fn(e) {
-    let in_scope = if within == "" { true } else if within == "saved" { has_str(saved, e.id) } else { e.section == within }
+    let in_scope = if within == "" || within == "mobile" { true } else if within == "saved" { has_str(saved, e.id) } else if within == "desktop" { false } else { e.section == within }
     in_scope && e.answers(ql, lang~)
   })
 }
 
-///| The palette, over `layer`.
+///| Unified Mobile (131) + Desktop (155) search results for `q` within `within`, prioritizing the active platform
+///| (`desktop_first` puts Desktop components first when browsing `#/desktop` or `#/create`).
+pub fn cmdk_search(q : String, within : String, saved : Array[String], desktop_first~ : Bool = false, lang~ : Lang = Lang::En) -> Array[CmdkHit] {
+  let ql = lower(q.trim())
+  let mob : Array[CmdkHit] = []
+  let desk : Array[CmdkHit] = []
+  if within != "desktop" {
+    for e in catalog() {
+      let in_scope = if within == "" || within == "mobile" { true } else if within == "saved" { has_str(saved, e.id) } else { e.section == within }
+      if in_scope && e.answers(ql, lang~) {
+        mob.push(CmdkHit::{ kind: CmdkKind::Mobile, id: e.id, key: "m:" + e.id })
+      }
+    }
+  }
+  if desktop_ready() && (within == "" || within == "desktop") {
+    for e in desktop_catalog() {
+      if e.answers(ql, lang~) {
+        desk.push(CmdkHit::{ kind: CmdkKind::Desktop, id: e.id, key: "d:" + e.id })
+      }
+    }
+  }
+  let out : Array[CmdkHit] = []
+  if desktop_first {
+    for h in desk {
+      out.push(h)
+    }
+    for h in mob {
+      out.push(h)
+    }
+  } else {
+    for h in mob {
+      out.push(h)
+    }
+    for h in desk {
+      out.push(h)
+    }
+  }
+  out
+}
+
+///| The palette, over `layer`: searches Mobile 131 + Desktop 155, traps modal focus (Tab/Shift+Tab stay inside), and
+///| returns keyboard focus to the opener button (or previously focused node) when closed.
 pub fn cmdk_layer(layer : view::View, st : St, p : Presence) -> Unit {
   let field = ui::Field::new()
+  let field_view : signals::Ref[Option[view::View]] = ui::ref_new(None)
   let query = signals::signal("")
-  let results = signals::computed(fn(_p) { amap(cmdk_results(query.get(), st.cmdk_scope.get(), st.saved.get(), lang=st.lang.get()), fn(e) { e.id }) })
+  let desktop_first = signals::computed(fn(_p) {
+    let pg = st.page.get()
+    pg == Page::Desktop || pg == Page::Create
+  })
+  let results = signals::computed(fn(_p) {
+    amap(cmdk_search(query.get(), st.cmdk_scope.get(), st.saved.get(), desktop_first=desktop_first.get(), lang=st.lang.get()), fn(h) { h.key })
+  })
   let shown = signals::computed(fn(_p) { results.get() })
   let results_sc = view::Scroll::list()
   let list_h = signals::signal(300.0)
@@ -35,17 +106,34 @@ pub fn cmdk_layer(layer : view::View, st : St, p : Presence) -> Unit {
       results_sc.put(top + row_h - h)
     }
   }
+  let open_key = fn(k : String) {
+    if k.starts_with("d:") {
+      st.open_desktop(from_byte(k, 2))
+    } else if k.starts_with("m:") {
+      st.open(from_byte(k, 2))
+    } else {
+      st.open(k)
+    }
+  }
   let open_at = fn(i : Int) {
     let r = shown.get()
     if i >= 0 && i < r.length() {
-      st.open(r[i])
+      open_key(r[i])
     }
   }
-  // (its scrim fades in, its card fades in growing from 0.97 and settling 8 down; out quicker; both on the compositor)
+  // (modal focus isolation: Tab/Shift+Tab cannot leak to background; focus returns to opener on close/Esc)
   let _ = layer
   .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
   .lines_up(view::Live::Is(Some(view::Along::Middle)))
+  .modal(view::Live::By(fn() { p.up() }))
   .presses(view::Live::By(fn() { p.up() }))
+  .hides(view::Live::By(fn() { !p.up() }))
+  match st.cmdk_opener.v {
+    Some(oid) => {
+      let _ = layer.opened_by(view::Opener::ByNode(oid))
+    }
+    None => ()
+  }
   let _ = layer.box(fn(scrim : view::View) {
     let _ = scrim
     .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
@@ -66,6 +154,7 @@ pub fn cmdk_layer(layer : view::View, st : St, p : Presence) -> Unit {
     .ground(view::Live::By(fn() { st.p().card }))
     .edge(view::Live::By(fn() { (1.0, st.p().card_edge) }))
     .shadow(view::Live::By(fn() { (40.0, 16.0, with_alpha(0x000000FFL, if st.dark.get() { 0x80 } else { 0x2E })) }))
+    .says(view::Live::Is(Some(view::said(view::Role::Dialog, label="Search components"))))
     let _ = p.fades(card)
     let _ = p.grows(card, 0.97)
     let _ = p.moves(card, 0.0, -8.0)
@@ -101,13 +190,14 @@ pub fn cmdk_layer(layer : view::View, st : St, p : Presence) -> Unit {
       let _ = ico(top, st, "search", 18.0, ink=fn(p) { p.ink3 })
       let _ = top.box(fn(f : view::View) {
         let _ = f.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
-        let _ = ui::field(f, field, placeholder_by=fn() { st.tr("Search components…", "搜索组件…") }, font_size=16.0, line=22.0, max_lines=1, enter_sends=true, colors_by=fn() {
+        let fv = ui::field(f, field, placeholder_by=fn() { st.tr("Search components…", "搜索组件…") }, font_size=16.0, line=22.0, max_lines=1, enter_sends=true, colors_by=fn() {
           let p = st.p()
           (p.ink, p.ink3, p.accent)
         }, edited=fn(s) {
           query.set(s)
           st.cmdk_at.set(0)
         }, submitted=fn(_s) { open_at(st.cmdk_at.get()) }, label="Search components")
+        field_view.v = Some(fv)
       })
       let _ = hrow(top, 4.0, fn(k) { kbd(k, st, "esc") })
     })
@@ -121,13 +211,23 @@ pub fn cmdk_layer(layer : view::View, st : St, p : Presence) -> Unit {
       .wraps(view::Live::Is(Some(6.0)))
       .gap(view::Live::Is(6.0))
       .padding(view::Live::Is((12.0, 10.0, 12.0, 4.0)))
-      let scopes : Array[String] = ["", "saved"]
+      let scopes : Array[String] = ["", "desktop", "mobile", "saved"]
       for s in sections {
         scopes.push(s.0)
       }
       for id in scopes {
         let words = fn() -> String {
-          if id == "" { st.tr("All", "全部") } else if id == "saved" { st.tr("Saved", "已收藏") } else { section_short(id, st.lang.get()) }
+          if id == "" {
+            st.tr("All", "全部")
+          } else if id == "desktop" {
+            st.t("Desktop")
+          } else if id == "mobile" {
+            st.t("Mobile")
+          } else if id == "saved" {
+            st.tr("Saved", "已收藏")
+          } else {
+            section_short(id, st.lang.get())
+          }
         }
         let _ = press(chips, words, fn() {
           st.cmdk_scope.set(id)
@@ -166,33 +266,83 @@ pub fn cmdk_layer(layer : view::View, st : St, p : Presence) -> Unit {
             }
             found
           }
-          row.pick(key, fn(r, id) {
-            match entry_of(id) {
-              Some(e) => {
-                let _ = press(r, fn() { e.name }, fn() { st.open(e.id) }, fn(b, hb) {
-                  let on = fn() { st.cmdk_at.get() == at() }
-                  let _ = b
-                  .row(view::Live::Is(true))
-                  .lines_up(view::Live::Is(Some(view::Along::Middle)))
-                  .gap(view::Live::Is(12.0))
-                  .height(view::Live::Is(Some(row_h)))
-                  .padding(view::Live::Is((10.0, 0.0, 12.0, 0.0)))
-                  .radius(view::Live::Is(10.0))
-                  .ground(view::Live::By(fn() { if on() { st.p().hover } else if hb.hovered() || hb.pressed() { with_alpha(st.p().hover, 0x99) } else { 0L } }))
-                  let _ = b.box(fn(g : view::View) {
-                    let _ = g.size(28.0, 28.0).center().radius(view::Live::Is(8.0)).ground(view::Live::By(fn() { st.p().muted }))
-                    let _ = ico(g, st, section_icon(e.section), 15.0)
+          row.pick(key, fn(r, k) {
+            if k.starts_with("d:") {
+              match desktop_entry_of(from_byte(k, 2)) {
+                Some(de) => {
+                  let _ = press(r, fn() { de.name }, fn() { st.open_desktop(de.id) }, fn(b, hb) {
+                    let on = fn() { st.cmdk_at.get() == at() }
+                    let _ = b
+                    .row(view::Live::Is(true))
+                    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+                    .gap(view::Live::Is(12.0))
+                    .height(view::Live::Is(Some(row_h)))
+                    .padding(view::Live::Is((10.0, 0.0, 12.0, 0.0)))
+                    .radius(view::Live::Is(10.0))
+                    .ground(view::Live::By(fn() { if on() { st.p().hover } else if hb.hovered() || hb.pressed() { with_alpha(st.p().hover, 0x99) } else { 0L } }))
+                    let _ = b.box(fn(g : view::View) {
+                      let _ = g.size(28.0, 28.0).center().radius(view::Live::Is(8.0)).ground(view::Live::By(fn() { st.p().muted }))
+                      let _ = ico(g, st, "monitor", 15.0)
+                    })
+                    let _ = b.box(fn(w : view::View) {
+                      let _ = w.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0))).gap(view::Live::Is(1.0))
+                      let _ = txt(w, st, fn() { de.title(st.lang.get()) }, 14.0, weight=500)
+                      let _ = txt(w, st, fn() { desktop_section_name(de.section, st.lang.get()) }, 12.0, ink=fn(p) { p.ink3 })
+                    })
+                    let _ = b.box(fn(tag : view::View) {
+                      let _ = tag
+                      .height(view::Live::Is(Some(20.0)))
+                      .padding(view::Live::Is((7.0, 0.0, 7.0, 0.0)))
+                      .radius(view::Live::Is(10.0))
+                      .center()
+                      .shrink(view::Live::Is(0.0))
+                      .ground(view::Live::By(fn() { st.p().muted }))
+                      let _ = txt(tag, st, fn() { st.t("Desktop") }, 11.0, weight=500, ink=fn(p) { p.ink3 }).shrink(view::Live::Is(0.0))
+                    })
+                    b.show(on, fn(s) { let _ = ico(s, st, "arrow-right", 14.0, ink=fn(p) { p.ink3 }) }, at_once=true)
                   })
-                  let _ = b.box(fn(w : view::View) {
-                    let _ = w.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0))).gap(view::Live::Is(1.0))
-                    let _ = txt(w, st, fn() { e.title(st.lang.get()) }, 14.0, weight=500)
-                    let _ = txt(w, st, fn() { section_name(e.section, st.lang.get()) }, 12.0, ink=fn(p) { p.ink3 })
-                  })
-                  b.show(fn() { st.is_saved(e.id) }, fn(s) { let _ = ico(s, st, "bookmark-filled", 13.0, ink=fn(p) { p.accent }) }, at_once=true)
-                  b.show(on, fn(s) { let _ = ico(s, st, "arrow-right", 14.0, ink=fn(p) { p.ink3 }) }, at_once=true)
-                })
+                }
+                None => ()
               }
-              None => ()
+            } else {
+              let mid = if k.starts_with("m:") { from_byte(k, 2) } else { k }
+              match entry_of(mid) {
+                Some(e) => {
+                  let _ = press(r, fn() { e.name }, fn() { st.open(e.id) }, fn(b, hb) {
+                    let on = fn() { st.cmdk_at.get() == at() }
+                    let _ = b
+                    .row(view::Live::Is(true))
+                    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+                    .gap(view::Live::Is(12.0))
+                    .height(view::Live::Is(Some(row_h)))
+                    .padding(view::Live::Is((10.0, 0.0, 12.0, 0.0)))
+                    .radius(view::Live::Is(10.0))
+                    .ground(view::Live::By(fn() { if on() { st.p().hover } else if hb.hovered() || hb.pressed() { with_alpha(st.p().hover, 0x99) } else { 0L } }))
+                    let _ = b.box(fn(g : view::View) {
+                      let _ = g.size(28.0, 28.0).center().radius(view::Live::Is(8.0)).ground(view::Live::By(fn() { st.p().muted }))
+                      let _ = ico(g, st, section_icon(e.section), 15.0)
+                    })
+                    let _ = b.box(fn(w : view::View) {
+                      let _ = w.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0))).gap(view::Live::Is(1.0))
+                      let _ = txt(w, st, fn() { e.title(st.lang.get()) }, 14.0, weight=500)
+                      let _ = txt(w, st, fn() { section_name(e.section, st.lang.get()) }, 12.0, ink=fn(p) { p.ink3 })
+                    })
+                    b.show(fn() { st.is_saved(e.id) }, fn(s) { let _ = ico(s, st, "bookmark-filled", 13.0, ink=fn(p) { p.accent }) }, at_once=true)
+                    let _ = b.box(fn(tag : view::View) {
+                      let _ = tag
+                      .height(view::Live::Is(Some(20.0)))
+                      .padding(view::Live::Is((7.0, 0.0, 7.0, 0.0)))
+                      .radius(view::Live::Is(10.0))
+                      .center()
+                      .shrink(view::Live::Is(0.0))
+                      .ground(view::Live::By(fn() { st.p().muted }))
+                      let _ = txt(tag, st, fn() { st.t("Mobile") }, 11.0, weight=500, ink=fn(p) { p.ink3 }).shrink(view::Live::Is(0.0))
+                    })
+                    b.show(on, fn(s) { let _ = ico(s, st, "arrow-right", 14.0, ink=fn(p) { p.ink3 }) }, at_once=true)
+                  })
+                }
+                None => ()
+              }
             }
           }, at_once=true, contents=true)
         }, scroll=results_sc, est=row_h)
@@ -228,6 +378,14 @@ pub fn cmdk_layer(layer : view::View, st : St, p : Presence) -> Unit {
       let _ = txt(foot, st, fn() { fill(st.tr("{} results", "{} 个结果"), results.get().length().to_string()) }, 12.0, ink=fn(p) { p.ink3 }, tabular=true).shrink(view::Live::Is(0.0))
     })
   })
+  match field_view.v {
+    Some(fv) => {
+      let _ = layer.focus_opens(fv)
+    }
+    None => {
+      let _ = layer.focus_opens_first()
+    }
+  }
   field.focus()
 }
 
