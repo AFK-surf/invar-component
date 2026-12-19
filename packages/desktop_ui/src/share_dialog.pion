@@ -1,0 +1,245 @@
+///| The desktop's share / invite dialog: the dialog's floating card (`dialog_present`, `share_most_w` wide at most) with
+///| its head (a short title, the ×), a line of words under it where given, the link in a well (its corners concentric
+///| with the card's) cut on one line with a compact copy control at its end, and a row of quick actions under it (a
+///| round disc holding a glyph optically centred, its words under it: send by mail, post, invite).
+///|
+///| Copying puts the link on the clipboard and turns the copy glyph into a check by its shape (`copy_check_glyph`: one
+///| figure drawn throughout, nothing laid out), said `Copied`; after `share_copied_ms` it turns back, from where it is
+///| drawn, copied again on its way. A quick action runs and closes the dialog. It comes, goes and takes the keyboard's
+///| focus as a dialog does.
+
+import "desktop_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| A quick action of the share dialog: its words, its glyph, what it does (the dialog closes as it runs).
+pub struct ShareAction {
+  label : String
+  icon : String
+  on_press : () -> Unit
+}
+
+///|
+pub fn ShareAction::new(label : String, icon~ : String, on_press~ : () -> Unit) -> ShareAction {
+  ShareAction::{ label, icon, on_press }
+}
+
+///| A window's share dialog: what it shares, and whether it is up.
+pub struct ShareDialogHost {
+  open : signals::Signal[Bool]
+  title : signals::Ref[String]
+  message : signals::Ref[String]
+  link : signals::Ref[String]
+  actions : signals::Ref[Array[ShareAction]]
+  copy_label : signals::Ref[String]
+  // (whether the link was just copied: the check shown; and what turns it back, where it is on its way to)
+  copied : signals::Signal[Bool]
+  copied_stop : signals::Ref[Option[() -> Unit]]
+  closing : signals::Ref[Option[() -> Unit]]
+  asked : signals::Signal[Int]
+  going : signals::Ref[Option[motion::NodeWay]]
+}
+
+///|
+pub fn ShareDialogHost::new() -> ShareDialogHost {
+  ShareDialogHost::{
+    open: signals::signal(false),
+    title: ui::ref_new(""),
+    message: ui::ref_new(""),
+    link: ui::ref_new(""),
+    actions: ui::ref_new([]),
+    copy_label: ui::ref_new("Copy link"),
+    copied: signals::signal(false),
+    copied_stop: ui::ref_new(None),
+    closing: ui::ref_new(None),
+    asked: signals::signal(0),
+    going: ui::ref_new(None),
+  }
+}
+
+///| Share `link` under `title` (and `message` where given), `actions` the quick actions under it, the copy control
+///| said `copy_label`. Asked while one is up, that one stays; asked on its way out, it takes its place.
+pub fn ShareDialogHost::show(
+  self : ShareDialogHost,
+  title~ : String = "Share",
+  message~ : String = "",
+  link~ : String,
+  actions~ : Array[ShareAction] = [],
+  copy_label~ : String = "Copy link",
+) -> Unit {
+  if self.open.untracked() && self.going.v is None {
+    return
+  }
+  self.title.v = title
+  self.message.v = message
+  self.link.v = link
+  self.actions.v = actions
+  self.copy_label.v = copy_label
+  self.copied.set(false)
+  view::transition(fn() {
+    self.open.set(true)
+    self.asked.set(self.asked.untracked() + 1)
+  })
+}
+
+///| Send it out as a cancel would; it is closed once out of sight.
+pub fn ShareDialogHost::close(self : ShareDialogHost) -> Unit {
+  match self.closing.v {
+    Some(f) => f()
+    None => self.open.set(false)
+  }
+}
+
+///| Whether it is up (followed).
+pub fn ShareDialogHost::is_open(self : ShareDialogHost) -> Bool {
+  self.open.get()
+}
+
+///| Whether the link was just copied (followed): the check shown till it turns back.
+pub fn ShareDialogHost::copied(self : ShareDialogHost) -> Bool {
+  self.copied.get()
+}
+
+///| The layer the share dialog of `host` is drawn in, over all of `parent`.
+#render_thread
+pub fn ShareDialog(parent : view::View, host~ : ShareDialogHost) -> view::View {
+  parent.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    layer.show(fn() { host.open.get() }, fn(o : view::View) -> Unit {
+      let _ = o.over(view::Live::Is(true))
+      o.switch_by(fn() { host.asked.get() }, fn(s : view::View, mine : Int) -> Unit { share_dialog_up(s, host, mine) })
+    })
+  })
+}
+
+///| The share dialog `host` asks, the `mine`th time, built in `s`.
+fn share_dialog_up(s : view::View, host : ShareDialogHost, mine : Int) -> Unit {
+  let title = host.title.v
+  let message = host.message.v
+  let close = dialog_present(
+    s,
+    host.going,
+    fn() {
+      if host.asked.untracked() == mine {
+        host.closing.v = None
+        match host.copied_stop.v {
+          Some(stop) => stop()
+          None => ()
+        }
+        host.copied_stop.v = None
+        host.open.set(false)
+      }
+    },
+    view::Role::Dialog,
+    title,
+    true,
+    fn() { () },
+    None,
+    fn() { desktop_tokens::share_most_w },
+    fn(card, answer, cancel, _focus) {
+      let _ = card.padding(view::Live::By(fn() {
+        let p = desktop_tokens::theme(card).gap(desktop_tokens::dialog_pad)
+        (p, p, p, p)
+      }))
+      dialog_head(card, None, fn() { title }, fn() { message }, Some(("Close", cancel)))
+      share_dialog_link(card, host)
+      share_dialog_actions(card, host.actions.v, answer)
+    },
+  )
+  host.closing.v = Some(close)
+}
+
+///| The link's well in `card`: the link cut on one line at its start, the copy control at its end (its square's corners
+///| concentric with the well's, as far in from its end as from its top and foot).
+fn share_dialog_link(card : view::View, host : ShareDialogHost) -> Unit {
+  let link = host.link.v
+  // (how far the copy control stands in from the well's end, top and foot)
+  let inset = (desktop_tokens::share_link_h - desktop_tokens::share_copy_d) / 2.0
+  let well_r = dialog_well_r
+  let _ = card.box(fn(holder : view::View) -> Unit {
+    let _ = holder.fills_across(view::Live::Is(true)).margin(view::Live::By(fn() {
+      (0.0, desktop_tokens::theme(holder).gap(desktop_tokens::dialog_block_gap), 0.0, 0.0)
+    }))
+    let _ = Surface(holder, kind=SurfaceKind::Well, radius_by=fn() { well_r(holder) }, children=fn(well : view::View) -> Unit {
+      let _ = well
+      .row(view::Live::Is(true))
+      .fills_across(view::Live::Is(true))
+      .height(view::Live::Is(Some(desktop_tokens::share_link_h)))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .padding(view::Live::By(fn() { (desktop_tokens::theme(well).gap(desktop_tokens::share_link_pad), 0.0, inset, 0.0) }))
+      .gap(view::Live::By(fn() { desktop_tokens::theme(well).gap(desktop_tokens::dialog_answer_gap) }))
+      let _ = well.box(fn(words : view::View) -> Unit {
+        let _ = gives_way(words)
+        let _ = Label(words, text=fn() { link }, style=desktop_tokens::TextStyle::Body, ink=Ink::Secondary, lines=Lines::One)
+      })
+      let _ = Pressable(
+        well,
+        label=fn() { host.copy_label.v },
+        value=fn() { if host.copied.get() { "Copied" } else { "" } },
+        on_press=fn() { share_dialog_copy(host, well, link) },
+        feel=PressFeel::None,
+        haptic=Haptic::Tap,
+        children=fn(b : view::View) -> Unit {
+          let d = desktop_tokens::share_copy_d
+          let _ = b.fixed(d, d).center()
+          pressable_wash(b, by=b, feel=PressFeel::RowWash, radius_by=fn() { desktop_tokens::concentric(well_r(b), inset) })
+          let _ = copy_check_glyph(b, copied=fn() { host.copied.get() }, size=desktop_tokens::share_copy_glyph, ink=Ink::Primary)
+        },
+      )
+    })
+  })
+}
+
+///| The link put on the clipboard from `v`: the check shown, and turned back `share_copied_ms` after the last copy.
+fn share_dialog_copy(host : ShareDialogHost, v : view::View, link : String) -> Unit {
+  ui::clipboard_set(link)
+  match host.copied_stop.v {
+    Some(stop) => stop()
+    None => ()
+  }
+  host.copied.set(true)
+  host.copied_stop.v = Some(v.at_moment(v.cause_at() + desktop_tokens::share_copied_ms, fn() {
+    host.copied_stop.v = None
+    host.copied.set(false)
+  }))
+}
+
+///| The quick actions in `card`, in a row under the link: each a round disc holding its glyph (optically centred) with
+///| its words under it, washed under the pointer and the press; pressed, it runs and the dialog closes.
+fn share_dialog_actions(card : view::View, actions : Array[ShareAction], answer : (() -> Unit) -> Unit) -> Unit {
+  if actions.length() == 0 {
+    return
+  }
+  let _ = card.box(fn(row : view::View) -> Unit {
+    let _ = row
+    .row(view::Live::Is(true))
+    .fills_across(view::Live::Is(true))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(row).gap(desktop_tokens::share_tiles_gap) }))
+    .margin(view::Live::By(fn() {
+      let th = desktop_tokens::theme(row)
+      // (the tiles' washes reach out to the card's side line: their discs on the words' side line plus their own pad)
+      (-th.gap(desktop_tokens::share_tile_pad), th.gap(desktop_tokens::sp_16), 0.0, 0.0)
+    }))
+    for a in actions {
+      let _ = Pressable(row, label=fn() { a.label }, on_press=fn() { answer(a.on_press) }, feel=PressFeel::None, haptic=Haptic::Tap, children=fn(b : view::View) -> Unit {
+        pressable_wash(b, by=b, feel=PressFeel::RowWash, radius=SurfaceRadius::R(desktop_tokens::r_l))
+        let _ = b
+        .width(view::Live::Is(Some(desktop_tokens::share_tile_w)))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        .gap(view::Live::Is(desktop_tokens::share_tile_gap))
+        .padding(view::Live::By(fn() {
+          let p = desktop_tokens::theme(b).gap(desktop_tokens::share_tile_pad)
+          (0.0, p, 0.0, p)
+        }))
+        let _ = Surface(b, kind=SurfaceKind::Pill, radius=SurfaceRadius::Capsule, children=fn(disc : view::View) -> Unit {
+          let d = desktop_tokens::share_tile_d
+          let _ = disc.fixed(d, d).center()
+          let _ = Glyph(disc, name=a.icon, size=desktop_tokens::share_tile_glyph, optical=true)
+        })
+        let _ = Label(b, text=fn() { a.label }, style=desktop_tokens::TextStyle::Footnote, centered=true, lines=Lines::One)
+      })
+    }
+  })
+}

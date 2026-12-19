@@ -1,0 +1,615 @@
+///| The desktop's modal dialog, and the floating card the rest of its family stands on (`AlertDialog`, `ShareDialog`,
+///| `MorphTray`): one solid card (`SurfaceKind::Dialog`, `r_dialog`, a hairline and the overlay's shadow) in the middle
+///| of the window over a scrim, `dialog_most_w` wide at most and `dialog_room_side` off the window's edges at least,
+///| `dialog_pad` in all round (moved along the spacing ladder by the suite's style, its corners along the corner ladder:
+///| square under `Lyra`). Its head is a short title on one line at its start (Headline, semibold; cut, never wrapped)
+///| and a quiet round × at its top end, the glyph optically centred in its disc; its message under it (Body, grey); a
+///| review card under the words where asked (a well, its corners concentric with the card's); its answers under all of
+///| it at its end, the commit last, and where they do not fit across one over another, the commit on top (the footer
+///| wraps the other way round, as shadcn's `flex-col-reverse`).
+///|
+///| It comes in over the scrim fading in: from `dialog_rise` under its place and transparent, to its place on
+///| `m_dialog`, moved and faded on the compositor alone (never scaled: a scale is laid out on every frame it changes). It
+///| is made and laid out on the frame it is asked on and drawn from the next, so no frame of its motion lays anything out.
+///| `Escape`, the × or a press on the scrim cancel it; an answer runs as it goes. Going, it sinks back on the quicker
+///| `m_dialog_close` and lets go of the window from its first frame: presses, the keyboard and the screen reader go to
+///| what is under it while it is still drawn on its way out; closed once out of sight. Asked again on its way out, it
+///| turns back from where it is drawn. What it holds changing at rest (a longer message, another review) lays it out at
+///| its new height at once and draws it going there from the height it had (`CardMorph`), its middle kept where it is,
+///| its answers kept to its foot. With motion reduced it only fades, in place. The keyboard's focus goes into it as it
+///| opens (its first control) and back to what had it as it goes; while it is up nothing under it takes the focus.
+
+import "desktop_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| How an answer of a dialog looks (the shared `Button`'s kinds): `Primary` the ink commit (`Ink`), `Secondary` a key
+///| cap (`Outline`), `Destructive` the danger ground with white words, for an act that cannot be undone.
+#derive(Eq)
+pub enum DialogActionKind {
+  Primary
+  Secondary
+  Destructive
+}
+
+///| One answer of a dialog: its words, what it does, how it looks.
+pub struct DialogAction {
+  label : String
+  on_press : () -> Unit
+  kind : DialogActionKind
+}
+
+///|
+pub fn DialogAction::new(label : String, on_press~ : () -> Unit, kind~ : DialogActionKind = DialogActionKind::Secondary) -> DialogAction {
+  DialogAction::{ label, on_press, kind }
+}
+
+///| A window's dialog: what it asks, and whether it is up.
+pub struct DialogHost {
+  open : signals::Signal[Bool]
+  title : signals::Signal[String]
+  message : signals::Signal[String]
+  detail : signals::Signal[Array[(String, String)]]
+  body : signals::Ref[Option[(view::View) -> Unit]]
+  actions : signals::Ref[Array[DialogAction]]
+  close_label : signals::Ref[String]
+  closing : signals::Ref[Option[() -> Unit]]
+  // (how many times it was asked: asked on its way out, it is made anew)
+  asked : signals::Signal[Int]
+  // (the way of the one on its way out, for the one asked then to go on from)
+  going : signals::Ref[Option[motion::NodeWay]]
+}
+
+///|
+pub fn DialogHost::new() -> DialogHost {
+  DialogHost::{
+    open: signals::signal(false),
+    title: signals::signal(""),
+    message: signals::signal(""),
+    detail: signals::signal([]),
+    body: ui::ref_new(None),
+    actions: ui::ref_new([]),
+    close_label: ui::ref_new("Close"),
+    closing: ui::ref_new(None),
+    asked: signals::signal(0),
+    going: ui::ref_new(None),
+  }
+}
+
+///| Ask `actions` under `title` and `message` (where given), `detail` (label and value rows) in a review card under
+///| them where given, and what `body` puts under all of that where given; the × at its top end said `close_label`.
+///| Asked while one is up, that one stays as it is; asked while one is on its way out, it takes that one's place,
+///| turning back from where that one is drawn.
+pub fn DialogHost::show(
+  self : DialogHost,
+  title~ : String,
+  message~ : String = "",
+  detail~ : Array[(String, String)] = [],
+  actions~ : Array[DialogAction],
+  close_label~ : String = "Close",
+  body? : (view::View) -> Unit,
+) -> Unit {
+  if self.open.untracked() && self.going.v is None {
+    return
+  }
+  self.title.set(title)
+  self.message.set(message)
+  self.detail.set(detail)
+  self.body.v = body
+  self.actions.v = actions
+  self.close_label.v = close_label
+  view::transition(fn() {
+    self.open.set(true)
+    self.asked.set(self.asked.untracked() + 1)
+  })
+}
+
+///| Its message now `message`, while it is up: laid out at its new height at once and drawn going there (`CardMorph`).
+pub fn DialogHost::set_message(self : DialogHost, message : String) -> Unit {
+  self.message.set(message)
+}
+
+///| Its review card's rows now `detail`, while it is up (none: the card gone): drawn going to its new height.
+pub fn DialogHost::set_detail(self : DialogHost, detail : Array[(String, String)]) -> Unit {
+  self.detail.set(detail)
+}
+
+///| Send it out as a cancel would; it is closed once out of sight.
+pub fn DialogHost::close(self : DialogHost) -> Unit {
+  match self.closing.v {
+    Some(f) => f()
+    None => self.open.set(false)
+  }
+}
+
+///| Whether it is up (followed): from its showing till it is out of sight (on its way out too, though presses and keys
+///| are no longer its own then).
+pub fn DialogHost::is_open(self : DialogHost) -> Bool {
+  self.open.get()
+}
+
+///| The layer the dialog of `host` is drawn in, over all of `parent`: put it over everything it may open over.
+#render_thread
+pub fn Dialog(parent : view::View, host~ : DialogHost) -> view::View {
+  parent.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    layer.show(fn() { host.open.get() }, fn(o : view::View) -> Unit {
+      // (made anew as it is asked on its way out: the one before let go at once, its way carried over)
+      let _ = o.over(view::Live::Is(true))
+      o.switch_by(fn() { host.asked.get() }, fn(s : view::View, mine : Int) -> Unit { dialog_up(s, host, mine, layer) })
+    })
+  })
+}
+
+///| The dialog `host` asks, the `mine`th time it is asked, built in `s`.
+fn dialog_up(s : view::View, host : DialogHost, mine : Int, layer : view::View) -> Unit {
+  let actions = host.actions.v
+  let body = host.body.v
+  let close_label = host.close_label.v
+  let said = signals::untracked(fn() { host.title.get() })
+  let close = dialog_present(
+    s,
+    host.going,
+    fn() {
+      if host.asked.untracked() == mine {
+        host.closing.v = None
+        host.open.set(false)
+      }
+    },
+    view::Role::Dialog,
+    said,
+    true,
+    fn() { () },
+    None,
+    fn() { desktop_tokens::dialog_most_w },
+    fn(card, answer, cancel, _focus) {
+      dialog_card(
+        card,
+        layer,
+        desktop_tokens::dialog_most_w,
+        None,
+        fn() { host.title.get() },
+        fn() { host.message.get() },
+        fn() { host.detail.get() },
+        body,
+        Some((close_label, cancel)),
+        actions,
+        answer,
+        None,
+      )
+    },
+  )
+  host.closing.v = Some(close)
+}
+
+///| The floating card coming in in `s` over a scrim, modal from then till it starts out, said as `role` `said`;
+///| `card(card, answer, cancel, focus)` builds what it holds in the card's node, `answer(run)` sending it out and
+///| running `run`, `cancel` sending it out and running `cancel_run`; where it puts a node in `focus`, the keyboard's
+///| focus goes there as it opens (else to the first control in it). `Escape` cancels it, and a press on the scrim where
+///| `scrim_cancels` (else the scrim takes the press and does nothing); `escape`, where given, is what `Escape` does
+///| instead (a tray's step back). `most_w` (followed): how wide its card is at most; its width changed at rest (a tray
+///| opening out into its wide step), it is laid out at the new width at once and drawn going there from the width it
+///| had, about its middle, on the compositor (`dialog_wide_told`). `going` carries the way of one on its way out to the one asked then; `closed` is told once it is out of
+///| sight. Gives what cancels it.
+fn dialog_present(
+  s : view::View,
+  going : signals::Ref[Option[motion::NodeWay]],
+  closed : () -> Unit,
+  role : view::Role,
+  said : String,
+  scrim_cancels : Bool,
+  cancel_run : () -> Unit,
+  escape : Option[() -> Unit],
+  most_w : () -> Double,
+  card : (view::View, (() -> Unit) -> Unit, () -> Unit, signals::Ref[Option[view::View]]) -> Unit,
+) -> () -> Unit {
+  // (`shown`: `0` out (under its place, transparent), `1` in. With motion reduced it says how opaque it is alone, a
+  // fade in place. Asked on the way out of the one before, it goes on from that one's way: where it is drawn, as fast)
+  let faded = signals::untracked(ui::reduced_motion)
+  let carried = going.v
+  going.v = None
+  let shown = match carried {
+    Some(w) => w
+    None => motion::NodeWay::new(0.0)
+  }
+  let go = fn(to : Double) {
+    let spec = if to == 0.0 { desktop_tokens::m_dialog_close } else { desktop_tokens::m_dialog }
+    desktop_tokens::go_way(shown, s, to, spec, reach=desktop_tokens::dialog_rise, marks_turn=true, reduced_fade_ms=desktop_tokens::fade_out_ms)
+  }
+  go(1.0)
+  // (its card drawn from the frame after the one that makes and lays it out; at once where it carries one drawn)
+  let drawn = signals::signal(carried is Some(_))
+  let hook : signals::Ref[Int] = ui::ref_new(0)
+  if carried is None {
+    hook.v = ui::on_before_frame(fn() {
+      ui::remove_before_frame(hook.v)
+      hook.v = 0
+      ui::after_frame(fn() { drawn.set(true) })
+    })
+  }
+  let _ = s.owns(fn() { if hook.v != 0 { ui::remove_before_frame(hook.v) } })
+  // (on its way out from the moment it starts: what is under it takes presses and keys from then)
+  let closing = signals::signal(false)
+  let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  let down = fn() {
+    closing.set(true)
+    going.v = Some(shown)
+    go(0.0)
+    pending.v = Some(s.at_moment(shown.end(), fn() {
+      pending.v = None
+      going.v = None
+      closed()
+    }))
+  }
+  let _ = s.owns(fn() {
+    match pending.v {
+      Some(stop) => stop()
+      None => ()
+    }
+  })
+  let answer = fn(run : () -> Unit) {
+    if signals::untracked(fn() { closing.get() }) {
+      return
+    }
+    down()
+    run()
+  }
+  let cancel = fn() { answer(cancel_run) }
+  let room_size = base_overlay_size(s)
+  let _ = base_overlay_modal(s.over(view::Live::Is(true)), fn() { !closing.get() }, on_dismiss=match escape {
+    Some(f) => f
+    None => cancel
+  })
+  dialog_scrim(s, fn(t) { shown.value_at(t) }, fn(t) { shown.goes_at(t) }, if scrim_cancels { Some(cancel) } else { None })
+  // (its height changed at rest (what it holds changed): drawn from the height it had to the new, nothing in it
+  // jumping: `CardMorph`, its middle kept where it was by moving it half as far as its top goes)
+  let morph = CardMorph::new()
+  // (and its width, as `CardMorph` its height: how much wider (over `0`) it is drawn than laid out, about its middle)
+  let wide = motion::NodeWay::new(0.0)
+  let wide_was : signals::Ref[Double] = ui::ref_new(-1.0)
+  let wide_n = signals::signal(0)
+  let focus : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let _ = s.box(fn(col : view::View) -> Unit {
+    let _ = col
+    .over(view::Live::Is(true))
+    .points(view::Live::Is(false))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .lies_along(view::Live::Is(view::Lies::Middle))
+    .padding(view::Live::By(fn() {
+      let side = desktop_tokens::dialog_room_side
+      (0.0, side, 0.0, side)
+    }))
+    let _ = col.box(fn(c : view::View) -> Unit {
+      // (solid, or the suite's liquid glass where its material says so: switched while it is up, nothing laid out)
+      let _ = surface(c, SurfaceKind::Dialog, lift=SurfaceLift::Overlay, liquid=LiquidLook::sheet(overlay=true), drawn_by=fn() {
+        let tall = morph.drawn(c, desktop_tokens::theme(c).corner(desktop_tokens::r_dialog))
+        let more = wide.shown(c)
+        if more == 0.0 {
+          tall
+        } else {
+          view::GroundShape::{ ..tall, dx: tall.dx - more / 2.0, dw: tall.dw + more }
+        }
+      })
+      let _ = c
+      .clips(view::Live::Is(true))
+      .shrink(view::Live::Is(0.0))
+      .width(view::Live::By(fn() { Some(desktop_tokens::dialog_card_w(room_size().0, most_w())) }))
+      .says(view::Live::Is(Some(view::said(role, label=said))))
+      .group_alpha(view::Live::By(fn() {
+        if !drawn.get() {
+          0.0
+        } else {
+          let a = shown.shown(c)
+          if a < 0.0 { 0.0 } else if a > 1.0 { 1.0 } else { a }
+        }
+      }))
+      // (its height as laid out, against the one before: told as it is laid out, before that frame is drawn, so the
+      // frame laid out anew is drawn from the old height)
+      let told = c.on_layout(fn(_x : Double, _y : Double, w : Double, h : Double) {
+        if h > 0.0 {
+          // (the moment the frame laid out anew is drawn at: the card goes on from where that frame would draw it)
+          let t = s.logic_at()
+          let goes = !faded && !shown.goes_at(t) && signals::untracked(fn() { drawn.get() })
+          morph.told(c, h, t, goes~)
+          if dialog_wide_told(wide, wide_was, c, w, t, goes) {
+            wide_n.set(wide_n.untracked() + 1)
+          }
+        }
+      })
+      let _ = c.owns(told)
+      let _ = desktop_tokens::moved_by_way(c, shown, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+        if faded {
+          (0.0, 0.0)
+        } else {
+          (0.0, (1.0 - shown.value_at(t)) * desktop_tokens::dialog_rise + morph.off_at(t) / 2.0)
+        }
+      }, also=[morph.way(), wide], until=fn() {
+        // (placed anew in the very frame its height or width is laid out anew, by the ways put then)
+        let _ = wide_n.get()
+        morph.follow()
+      })
+      card_morph_ctx.provide_is(c, Some(morph))
+      card(c, answer, cancel, focus)
+    })
+  })
+  // (the keyboard's focus into it as it opens: where the card says, else its first control; back as it goes)
+  let _ = match focus.v {
+    Some(v) => s.focus_opens(v)
+    None => s.focus_opens_first()
+  }
+  cancel
+}
+
+///| `wide` (how much wider a card is drawn than laid out, `wide_was` the width it was laid out at) told it is laid out
+///| `w` wide at `t`: from the width it was drawn at, on to `w` as fast as it went, on `m_dialog`, where `goes`; else
+///| `w` at once. Whether it was put anew.
+fn dialog_wide_told(wide : motion::NodeWay, wide_was : signals::Ref[Double], s : view::View, w : Double, t : Double, goes : Bool) -> Bool {
+  let was = wide_was.v
+  wide_was.v = w
+  if was < 0.0 || (w - was).abs() < 0.01 {
+    return false
+  }
+  if !goes {
+    wide.put(0.0)
+    return true
+  }
+  let speed = wide.speed_at(t)
+  let from = wide.value_at(t) + was - w
+  desktop_tokens::put_way_at(wide, s, from, 0.0, desktop_tokens::m_dialog, t, reach=1.0, tint=0.0)
+  // (turned back on its way, or past its end and back: said so, as `CardMorph::told` says it)
+  card_morph_turns(s, desktop_tokens::m_dialog, from, speed, t)
+  true
+}
+
+///| The scrim under a modal surface in `s`: the theme's dimming over all of it, as opaque at a moment `t` as
+///| `shown_at(t)` (kept within `0 … 1`; on the compositor: a fade, nothing laid out, a frame asked for at each moment
+///| `moving_at` says it moves and none at rest), a press on it running `dismiss` where given (said `Dismiss`); where
+///| not, it takes no press (the modal layer over it keeps it from what is under it).
+fn dialog_scrim(s : view::View, shown_at : (Double) -> Double, moving_at : (Double) -> Bool, dismiss : Option[() -> Unit]) -> Unit {
+  let _ = s.box(fn(dim : view::View) -> Unit {
+    let _ = surface(dim, SurfaceKind::Canvas, fill_by=fn() { desktop_tokens::theme(dim).scrim }, tells=false)
+    let _ = dim.over(view::Live::Is(true))
+    match dismiss {
+      Some(f) => {
+        let _ = dim.scrim_under().says(view::Live::Is(Some(view::said(view::Role::Button, label="Dismiss")))).on_press(f)
+      }
+      None => { let _ = dim.points(view::Live::Is(false)) }
+    }
+    let _ = dim.visual_look(alpha_only=true, fn(t : Double) -> (Double, Double, Double, Double) {
+      let a = shown_at(t)
+      (if a < 0.0 { 0.0 } else if a > 1.0 { 1.0 } else { a }, 0.0, 0.0, if moving_at(t) { -1.0 } else { 1.0e300 })
+    })
+  })
+}
+
+///| The quiet round × of a floating card's head said `label`, a press running `on_press`: a `dialog_close_d` disc, clear
+///| at rest, washed under the pointer and the press, its glyph optically centred.
+fn dialog_close_button(parent : view::View, label : String, on_press : () -> Unit) -> view::View {
+  dialog_round_button(parent, "close", label, on_press)
+}
+
+///| A quiet round control of a floating card's head (its ×, a tray's step back) drawing the glyph `glyph`, said `label`,
+///| a press running `on_press`: a `dialog_close_d` disc, clear at rest, washed under the pointer and the press, its
+///| glyph optically centred.
+fn dialog_round_button(parent : view::View, glyph : String, label : String, on_press : () -> Unit) -> view::View {
+  Pressable(parent, label=fn() { label }, on_press~, feel=PressFeel::None, haptic=Haptic::Tap, children=fn(b : view::View) -> Unit {
+    let d = desktop_tokens::dialog_close_d
+    let _ = b.fixed(d, d).center()
+    pressable_wash(b, by=b, feel=PressFeel::RowWash, radius=SurfaceRadius::Capsule)
+    let _ = Glyph(b, name=glyph, size=desktop_tokens::dialog_close_glyph, ink=Ink::Secondary, optical=true)
+  })
+}
+
+///| An answer of a floating card: the shared `Button` of `a`'s kind at the control ladder's `M` (`dialog_answer_h`), the
+///| main one on the ink ground, an everyday one a key cap, a destructive one on the danger ground; a press running
+///| `run`; across the card where `fill`, else as wide as its words. Gives its target.
+fn dialog_answer(parent : view::View, a : DialogAction, run : () -> Unit, fill : Bool) -> view::View {
+  let (kind, haptic) = match a.kind {
+    Primary => (ButtonKind::Ink, Haptic::Rigid)
+    Secondary => (ButtonKind::Outline, Haptic::Tap)
+    Destructive => (ButtonKind::Destructive, Haptic::Impact)
+  }
+  Button(parent, label=fn() { a.label }, on_press=run, kind~, size=ButtonSize::M, fill~, haptic~)
+}
+
+///| Whether `answers` go across a card whose inside is `inside` wide in `th`: each as wide as its words
+///| (`dialog_answer_pad` at each end), with `dialog_answer_gap` between, all on one line (both gaps as `th`'s style
+///| moves them, as the buttons lay them out).
+fn dialog_answers_across(th : desktop_tokens::Theme, answers : Array[DialogAction], inside : Double) -> Bool {
+  let size = desktop_tokens::TextStyle::Body.size() * desktop_tokens::type_scale()
+  let mut total = 0.0
+  for i, a in answers {
+    total = total + ui::measure_text_width(a.label, size, weight=desktop_tokens::btn_weight).ceil() + 2.0 * th.gap(desktop_tokens::dialog_answer_pad)
+    if i > 0 {
+      total = total + th.gap(desktop_tokens::dialog_answer_gap)
+    }
+  }
+  total <= inside
+}
+
+///| The floating card's head in `card`: `icon` over its words where given, `title` (one line, cut) and `message` at its
+///| start, the × said `close.0` at its top end where given.
+fn dialog_head(
+  card : view::View,
+  icon : Option[(String, Ink)],
+  title : () -> String,
+  message : () -> String,
+  close : Option[(String, () -> Unit)],
+) -> Unit {
+  let _ = card.box(fn(head : view::View) -> Unit {
+    let _ = head.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Start)))
+    let _ = head.box(fn(words : view::View) -> Unit {
+      let _ = gives_way(words)
+      match icon {
+        Some((name, ink)) => {
+          let _ = Glyph(words, name~, size=desktop_tokens::dialog_icon, ink~).margin(view::Live::By(fn() {
+            (0.0, 0.0, 0.0, desktop_tokens::theme(words).gap(desktop_tokens::dialog_icon_gap))
+          }))
+        }
+        None => ()
+      }
+      let _ = Label(words, text=title, style=desktop_tokens::TextStyle::Headline, weight=desktop_tokens::w_semibold, lines=Lines::One)
+      words.show(fn() { message() != "" }, at_once=true, fn(m : view::View) -> Unit {
+        let _ = m.fills_across(view::Live::Is(true)).margin(view::Live::By(fn() {
+          (0.0, desktop_tokens::theme(m).gap(desktop_tokens::dialog_title_gap), 0.0, 0.0)
+        }))
+        let _ = Label(m, text=message, style=desktop_tokens::TextStyle::Body, ink=Ink::Secondary, lines=Lines::Wrap)
+      })
+    })
+    match close {
+      Some((label, cancel)) => {
+        let _ = head.box(fn(x : view::View) -> Unit {
+          let _ = x.shrink(view::Live::Is(0.0)).margin(view::Live::By(fn() {
+            (desktop_tokens::theme(x).gap(desktop_tokens::dialog_close_gap), 0.0, 0.0, 0.0)
+          }))
+          let _ = dialog_close_button(x, label, cancel)
+        })
+      }
+      None => ()
+    }
+  })
+}
+
+///| The corners of a well standing `dialog_pad` in from a floating card's edges (its review card, a link's well):
+///| concentric with the card's (`r_dialog` less the padding, as the suite's style moves both), never rounder than the
+///| card allows nor squarer than the answers beside it (`dialog_answer_r`), so the well and the controls by it read as
+///| one family; square where the style squares every corner (`Lyra`).
+fn dialog_well_r(v : view::View) -> Double {
+  let th = desktop_tokens::theme(v)
+  let inner = desktop_tokens::concentric(th.corner(desktop_tokens::r_dialog), th.gap(desktop_tokens::dialog_pad))
+  let least = th.corner(desktop_tokens::dialog_answer_r)
+  if inner > least { inner } else { least }
+}
+
+///| The review card under a card's words in `card`: `rows` (a label at the start, its value at the end) in a well whose
+///| corners are concentric with the card's (`dialog_well_r`); none
+///| while there are no rows.
+fn dialog_well(card : view::View, rows : () -> Array[(String, String)]) -> Unit {
+  card.show(fn() { rows().length() > 0 }, at_once=true, fn(holder : view::View) -> Unit {
+    let _ = holder.fills_across(view::Live::Is(true)).margin(view::Live::By(fn() {
+      (0.0, desktop_tokens::theme(holder).gap(desktop_tokens::dialog_block_gap), 0.0, 0.0)
+    }))
+    let _ = Surface(holder, kind=SurfaceKind::Well, radius_by=fn() { dialog_well_r(holder) }, children=fn(well : view::View) -> Unit {
+      let _ = well
+      .fills_across(view::Live::Is(true))
+      .gap(view::Live::By(fn() { desktop_tokens::theme(well).gap(desktop_tokens::dialog_well_gap) }))
+      .padding(view::Live::By(fn() {
+        let p = desktop_tokens::theme(well).gap(desktop_tokens::dialog_well_pad)
+        (p, p, p, p)
+      }))
+      well.each(rows, fn(r : (String, String)) -> String { r.0 }, fn(row : view::View, st : signals::Signal[(String, String)]) -> Unit {
+        let _ = row
+        .row(view::Live::Is(true))
+        .fills_across(view::Live::Is(true))
+        .gap(view::Live::By(fn() { desktop_tokens::theme(row).gap(desktop_tokens::dialog_close_gap) }))
+        let _ = row.box(fn(k : view::View) -> Unit {
+          let _ = gives_way(k)
+          let _ = Label(k, text=fn() { st.get().0 }, style=desktop_tokens::TextStyle::Body, ink=Ink::Secondary, lines=Lines::One)
+        })
+        let _ = Label(row, text=fn() { st.get().1 }, style=desktop_tokens::TextStyle::Body, weight=desktop_tokens::w_medium, lines=Lines::One)
+      })
+    })
+  })
+}
+
+///| The answers of a card in `card` under all it holds, kept to the card's foot as its height goes on
+///| (`CardMorph::keeps_foot`): across at its end where they fit, the commit last; else one over another across it, the
+///| commit on top. `most_w`: the card's width at most, what the room for them is worked out from; `keeps_foot`: kept to
+///| the card's foot as its height goes on (else riding with what holds them: a tray's step); `above`: `dialog_block_gap`
+///| over them (else what holds them spaces them). Gives each answer's target,
+///| in the order given.
+fn dialog_foot(
+  card : view::View,
+  layer : view::View,
+  most_w : Double,
+  answers : Array[DialogAction],
+  answer : (() -> Unit) -> Unit,
+  keeps_foot~ : Bool = true,
+  above~ : Bool = true,
+) -> Array[view::View] {
+  let made : Array[view::View] = []
+  if answers.length() == 0 {
+    return made
+  }
+  // (across or one over another as the window now lets them: laid out anew, the other way round, only as that turns)
+  let room = base_overlay_size(layer)
+  let across_now = fn() {
+    let th = desktop_tokens::theme(card)
+    let inside = desktop_tokens::dialog_card_w(room().0, most_w) - 2.0 * th.gap(desktop_tokens::dialog_pad)
+    dialog_answers_across(th, answers, inside)
+  }
+  let _ = card.box(fn(holder : view::View) -> Unit {
+    let _ = holder.fills_across(view::Live::Is(true)).margin(view::Live::By(fn() {
+      (0.0, if above { desktop_tokens::theme(holder).gap(desktop_tokens::dialog_block_gap) } else { 0.0 }, 0.0, 0.0)
+    }))
+    if keeps_foot {
+      let _ = CardMorph::keeps_foot(holder)
+    }
+    holder.switch_by(fn() { if across_now() { 1 } else { 0 } }, fn(foot : view::View, way : Int) -> Unit {
+      let across = way == 1
+      let _ = foot
+      .row(view::Live::Is(across))
+      .fills_across(view::Live::Is(true))
+      .lies_along(view::Live::Is(if across { view::Lies::End } else { view::Lies::Start }))
+      .gap(view::Live::By(fn() { desktop_tokens::theme(foot).gap(desktop_tokens::dialog_answer_gap) }))
+      let targets : Array[Option[view::View]] = Array::make(answers.length(), None)
+      for k = 0; k < answers.length(); k = k + 1 {
+        let i = if across { k } else { answers.length() - 1 - k }
+        let a = answers[i]
+        targets[i] = Some(dialog_answer(foot, a, fn() { answer(a.on_press) }, !across))
+      }
+      // (the targets of the first way they are laid out: what the focus is given to as the card opens)
+      if made.length() == 0 {
+        for t in targets {
+          match t {
+            Some(v) => made.push(v)
+            None => ()
+          }
+        }
+      }
+    })
+  })
+  made
+}
+
+///| The floating card in `card` (its padding, its head, its review card, what `body` adds, its answers), `most_w` wide
+///| at most. Where `focus_on` names an answer (by its index), the keyboard's focus goes there as it opens (`focus`).
+fn dialog_card(
+  card : view::View,
+  layer : view::View,
+  most_w : Double,
+  icon : Option[(String, Ink)],
+  title : () -> String,
+  message : () -> String,
+  detail : () -> Array[(String, String)],
+  body : Option[(view::View) -> Unit],
+  close : Option[(String, () -> Unit)],
+  answers : Array[DialogAction],
+  answer : (() -> Unit) -> Unit,
+  focus_on : Option[(Int, signals::Ref[Option[view::View]])],
+) -> Unit {
+  let _ = card.padding(view::Live::By(fn() {
+    let p = desktop_tokens::theme(card).gap(desktop_tokens::dialog_pad)
+    (p, p, p, p)
+  }))
+  dialog_head(card, icon, title, message, close)
+  dialog_well(card, detail)
+  match body {
+    Some(f) => {
+      let _ = card.box(fn(b : view::View) -> Unit {
+        let _ = b.fills_across(view::Live::Is(true)).margin(view::Live::By(fn() {
+          (0.0, desktop_tokens::theme(b).gap(desktop_tokens::dialog_block_gap), 0.0, 0.0)
+        }))
+        f(b)
+      })
+    }
+    None => ()
+  }
+  let targets = dialog_foot(card, layer, most_w, answers, answer)
+  match focus_on {
+    Some((i, slot)) if i >= 0 && i < targets.length() => slot.v = Some(targets[i])
+    _ => ()
+  }
+}
