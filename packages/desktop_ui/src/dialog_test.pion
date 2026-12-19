@@ -1,0 +1,306 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A desktop window `w` by `h` in `preset`'s look: a page under it that tells `log` of a press it takes (said `Page`),
+///| and over all of it what `layer` puts there (an overlay's layer).
+fn dialog_test_window(
+  preset : signals::Signal[desktop_tokens::SuitePreset],
+  log : Array[String],
+  layer : (view::View) -> Unit,
+  w~ : Double = 1280.0,
+  h~ : Double = 800.0,
+) -> ui::Tester {
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      desktop_tokens::provide_suite(p, fn() { preset.get() })
+      desktop_tokens::provide_platform(p, desktop_tokens::DesktopPlatform::Mac)
+      let _ = surface(p.fill(), SurfaceKind::Canvas, tells=false)
+      let _ = Pressable(p, label=fn() { "Page" }, on_press=fn() { log.push("page") }, feel=PressFeel::RowWash, children=fn(b : view::View) -> Unit {
+        let _ = b.fixed(w, h)
+      })
+      layer(p)
+    })
+  }, w~, h~, dark=signals::untracked(fn() { preset.get().dark }), platform=0)
+  let _ = t.frames(4, ms=16.0)
+  t
+}
+
+///| A dialog asking to rename a file (`log` told what was chosen), its answers `labels`, the last the commit.
+fn dialog_test_ask(host : DialogHost, log : Array[String], labels~ : Array[String] = ["Cancel", "Rename"], detail~ : Array[(String, String)] = []) -> Unit {
+  let actions : Array[DialogAction] = []
+  for i, l in labels {
+    let kind = if i == labels.length() - 1 { DialogActionKind::Primary } else { DialogActionKind::Secondary }
+    actions.push(DialogAction::new(l, on_press=fn() { log.push(l) }, kind~))
+  }
+  host.show(title="Rename file", message="Pick a name people will find it by.", detail~, actions~)
+}
+
+///| The floating card as drawn now: the widest drawn node with the dialog's fill and a hairline, if one is up.
+fn dialog_test_card(t : ui::Tester, dark~ : Bool = false) -> Option[view::Drawn] {
+  let th = desktop_tokens::Theme::from_preset(desktop_tokens::SuitePreset::default().with_dark(dark))
+  let fill = surface_fill(th, SurfaceKind::Dialog)
+  let mut best : Option[view::Drawn] = None
+  for d in t.drawn() {
+    if d.ground == fill && d.edge.0 > 0.0 && d.w >= desktop_tokens::dialog_least_w - 1.0 {
+      best = match best {
+        Some(b) if b.w * b.h >= d.w * d.h => Some(b)
+        _ => Some(d)
+      }
+    }
+  }
+  best
+}
+
+///| The rect of the one control said `label`.
+fn dialog_test_rect(t : ui::Tester, label : String) -> (Double, Double, Double, Double) {
+  let all = t.all(view::Role::Button, label~)
+  if all.length() == 0 {
+    abort("no \"\{label}\"")
+  }
+  all[0].rect
+}
+
+///| Whether `host`'s dialog is up.
+fn dialog_test_open(host : DialogHost) -> Bool {
+  signals::untracked(fn() { host.is_open() })
+}
+
+test "dialog: one card in the middle of the window, 448 wide at most, 24 in; a short title at its start, the × at its top end, the answers across at its end with the commit last; light and dark" {
+  for dark in [false, true] {
+    let log : Array[String] = []
+    let host = DialogHost::new()
+    let t = dialog_test_window(test_support_preset(dark~), log, fn(p) { let _ = Dialog(p, host~) })
+    dialog_test_ask(host, log)
+    let _ = t.frames(40, ms=16.0)
+    let card = match dialog_test_card(t, dark~) { Some(c) => c; None => abort("no card") }
+    debug_assert(test_support_near(card.w, desktop_tokens::dialog_most_w, tol=0.5), "check 1")
+    debug_assert(test_support_near(card.x + card.w / 2.0, 640.0, tol=0.5), "check 2 x=\{card.x} w=\{card.w} y=\{card.y} h=\{card.h}")
+    debug_assert(test_support_near(card.y + card.h / 2.0, 400.0, tol=1.0), "check 3")
+    let pad = desktop_tokens::dialog_pad
+    let title = test_support_words(t, "Rename file")
+    debug_assert(test_support_near(title.x, card.x + pad, tol=0.5), "check 4")
+    assert_eq(title.words_look.weight, desktop_tokens::w_semibold)
+    let x = dialog_test_rect(t, "Close")
+    debug_assert(x.0 + x.2 <= card.x + card.w - pad + 0.5 && x.0 + x.2 > card.x + card.w - pad - 1.0, "check 5")
+    debug_assert(x.1 < title.y + title.h, "check 6")
+    let cancel = dialog_test_rect(t, "Cancel")
+    let rename = dialog_test_rect(t, "Rename")
+    debug_assert(test_support_near(cancel.1, rename.1) && cancel.0 < rename.0, "check 7")
+    debug_assert(test_support_near(rename.0 + rename.2, card.x + card.w - pad, tol=0.5), "check 8")
+    debug_assert(test_support_near(rename.3, desktop_tokens::dialog_answer_h, tol=0.5), "check 9")
+    debug_assert(rename.1 + rename.3 <= card.y + card.h - pad + 0.5, "check 10")
+    // (the commit in ink, the other on the pill grey)
+    let th = desktop_tokens::Theme::from_preset(desktop_tokens::SuitePreset::default().with_dark(dark))
+    let mut ink = false
+    for d in t.drawn() {
+      if d.ground == th.ink && test_support_near(d.h, desktop_tokens::dialog_answer_h, tol=0.5) {
+        ink = true
+      }
+    }
+    debug_assert(ink, "check 11")
+    assert_eq(test_support_idle(t), 0)
+    t.dispose()
+  }
+}
+
+test "dialog: in a narrow window its answers go one over another across the card, the commit on top (the footer wraps the other way round)" {
+  let log : Array[String] = []
+  let host = DialogHost::new()
+  let t = dialog_test_window(test_support_preset(), log, fn(p) { let _ = Dialog(p, host~) }, w=360.0, h=640.0)
+  dialog_test_ask(host, log, labels=["Keep the old name", "Rename it everywhere"])
+  let _ = t.frames(40, ms=16.0)
+  let card = match dialog_test_card(t) { Some(c) => c; None => abort("no card") }
+  debug_assert(card.x >= desktop_tokens::dialog_room_side - 0.5 || card.w <= desktop_tokens::dialog_least_w + 0.5, "check 12 x=\{card.x} w=\{card.w}")
+  let keep = dialog_test_rect(t, "Keep the old name")
+  let go = dialog_test_rect(t, "Rename it everywhere")
+  debug_assert(go.1 < keep.1, "check 13")
+  debug_assert(test_support_near(go.0, keep.0) && test_support_near(go.2, keep.2), "check 14")
+  debug_assert(test_support_near(go.2, card.w - 2.0 * desktop_tokens::dialog_pad, tol=0.5), "check 15")
+  t.dispose()
+}
+
+test "dialog: an answer runs and closes it; the ×, Escape and the scrim cancel it; asked again it comes back" {
+  for way in ["answer", "x", "escape", "scrim"] {
+    let log : Array[String] = []
+    let host = DialogHost::new()
+    let t = dialog_test_window(test_support_preset(), log, fn(p) { let _ = Dialog(p, host~) })
+    dialog_test_ask(host, log)
+    let _ = t.frames(40, ms=16.0)
+    match way {
+      "answer" => t.click(view::Role::Button, label="Rename")
+      "x" => t.click(view::Role::Button, label="Close")
+      "escape" => t.key(ui::key_escape)
+      _ => t.tap(40.0, 40.0)
+    }
+    let _ = t.frames(40, ms=16.0)
+    debug_assert(!dialog_test_open(host), "check 16")
+    assert_eq(log.join(","), if way == "answer" { "Rename" } else { "" })
+    dialog_test_ask(host, log)
+    let _ = t.frames(40, ms=16.0)
+    debug_assert(dialog_test_open(host), "check 17")
+    debug_assert(dialog_test_card(t) is Some(_), "check 18")
+    t.dispose()
+  }
+}
+
+test "dialog: it comes in and goes out on the compositor alone (laid 0 on every frame after the one that makes it), then draws nothing; going, it gives the window back from its first frame" {
+  let log : Array[String] = []
+  let host = DialogHost::new()
+  let t = dialog_test_window(test_support_preset(), log, fn(p) { let _ = Dialog(p, host~) })
+  dialog_test_ask(host, log)
+  // (the frame that makes and lays it out, nothing of it drawn yet)
+  let _ = t.frame(ms=16.0)
+  let laid = test_support_laid(t, fn() { () }, frames=60)
+  debug_assert(laid.length() > 2, "check 19")
+  assert_eq(test_support_most(laid), 0)
+  assert_eq(test_support_idle(t), 0)
+  // (going: the window's again from the first frame, a press on the page reaching it while the card is still drawn)
+  t.key(ui::key_escape)
+  let _ = t.frame(ms=16.0)
+  debug_assert(dialog_test_card(t) is Some(_), "check 20")
+  t.tap(40.0, 40.0)
+  assert_eq(log.join(","), "page")
+  test_support_composited(t, fn() { () }, label="dialog out")
+  debug_assert(!dialog_test_open(host), "check 21")
+  t.dispose()
+}
+
+test "dialog: closed part way in, it turns back from where it is drawn, never a jump; asked again on its way out, it turns back in from there" {
+  let log : Array[String] = []
+  let host = DialogHost::new()
+  let t = dialog_test_window(test_support_preset(), log, fn(p) { let _ = Dialog(p, host~) })
+  dialog_test_ask(host, log)
+  let _ = t.frames(4, ms=8.0)
+  let mid = match dialog_test_card(t) { Some(c) => c; None => abort("no card") }
+  t.key(ui::key_escape)
+  let _ = t.frame(ms=8.0)
+  let next = match dialog_test_card(t) { Some(c) => c; None => abort("no card") }
+  debug_assert((next.y - mid.y).abs() < desktop_tokens::dialog_rise, "check 22")
+  debug_assert(next.alpha <= mid.alpha + 0.2, "check 23")
+  dialog_test_ask(host, log)
+  let _ = t.frame(ms=8.0)
+  let back = match dialog_test_card(t) { Some(c) => c; None => abort("no card") }
+  debug_assert((back.y - next.y).abs() < desktop_tokens::dialog_rise, "check 24")
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(dialog_test_open(host), "check 25")
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+test "dialog: what it holds changing at rest draws it from the height it had to the new (CardMorph): its title rising and its answers sinking by halves, never a jump, laid out once, at 120 and 240 Hz" {
+  for hz in [120.0, 240.0] {
+    let log : Array[String] = []
+    let host = DialogHost::new()
+    let t = dialog_test_window(test_support_preset(), log, fn(p) { let _ = Dialog(p, host~) })
+    t.set_frame_period(1000.0 / hz)
+    dialog_test_ask(host, log)
+    let _ = t.frames(60, ms=16.0)
+    let title0 = test_support_words(t, "Rename file").y
+    let foot0 = dialog_test_rect(t, "Rename").1
+    host.set_detail([("Name", "Quarterly plan.md"), ("Folder", "Shared / Planning"), ("Shared with", "4 people")])
+    // (the frame that lays it out anew)
+    let _ = t.frame(ms=1000.0 / hz)
+    let tops : Array[Double] = []
+    let laid = test_support_laid(t, fn() { () }, frames=(hz * 0.6).to_int())
+    tops.push(test_support_words(t, "Rename file").y)
+    assert_eq(test_support_most(laid), 0)
+    let title1 = test_support_words(t, "Rename file").y
+    let foot1 = dialog_test_rect(t, "Rename").1
+    let grew = foot1 - foot0 + (title0 - title1)
+    debug_assert(grew > 40.0, "check 26")
+    debug_assert(test_support_near(title0 - title1, foot1 - foot0, tol=1.0), "check 27")
+    assert_eq(test_support_idle(t), 0)
+    t.dispose()
+  }
+}
+
+test "dialog: the title's way is continuous as its height goes on" {
+  let log : Array[String] = []
+  let host = DialogHost::new()
+  let t = dialog_test_window(test_support_preset(), log, fn(p) { let _ = Dialog(p, host~) })
+  t.set_frame_period(1000.0 / 240.0)
+  dialog_test_ask(host, log)
+  let _ = t.frames(60, ms=16.0)
+  let ys : Array[Double] = [test_support_words(t, "Rename file").y]
+  host.set_message("Pick a name people will find it by. It is changed for everyone the file is shared with, and links to it keep working.")
+  for _i = 0; _i < 120; _i = _i + 1 {
+    let _ = t.frame(ms=1000.0 / 240.0)
+    ys.push(test_support_words(t, "Rename file").y)
+  }
+  let total = (ys[ys.length() - 1] - ys[0]).abs()
+  debug_assert(total > 4.0, "check 28")
+  let mut most = 0.0
+  for i = 1; i < ys.length(); i = i + 1 {
+    let d = (ys[i] - ys[i - 1]).abs()
+    most = if d > most { d } else { most }
+  }
+  debug_assert(most < total * 0.5, "check 29")
+  t.dispose()
+}
+
+test "dialog: its review card's corners are concentric with the card's, and every corner follows the suite's style (square under Lyra) and its material (liquid glass) with nothing laid out" {
+  let log : Array[String] = []
+  let preset = test_support_preset()
+  let host = DialogHost::new()
+  let t = dialog_test_window(preset, log, fn(p) { let _ = Dialog(p, host~) })
+  dialog_test_ask(host, log, detail=[("Name", "Plan.md")])
+  let _ = t.frames(40, ms=16.0)
+  let th = desktop_tokens::Theme::from_preset(preset.get())
+  let card = match dialog_test_card(t) { Some(c) => c; None => abort("no card") }
+  debug_assert(test_support_near(card.radius, th.corner(desktop_tokens::r_dialog)), "check 30")
+  let mut well = false
+  for d in t.drawn() {
+    if test_support_near(d.radius, desktop_tokens::concentric(th.corner(desktop_tokens::r_dialog), th.gap(desktop_tokens::dialog_pad))) && d.w > 200.0 && d.w < card.w {
+      well = true
+    }
+  }
+  debug_assert(well, "check 31")
+  let set = fn(f : (desktop_tokens::SuitePreset) -> desktop_tokens::SuitePreset) -> () -> Unit {
+    fn() { preset.set(f(preset.get())) }
+  }
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, style: desktop_tokens::DesktopStyle::Lyra } }), label="Lyra")
+  let square = match dialog_test_card(t) { Some(c) => c; None => abort("no card") }
+  assert_eq(square.radius, 0.0)
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, material: desktop_tokens::SurfaceMaterial::LiquidGlass } }), label="glass")
+  let mut glass = false
+  for d in t.drawn() {
+    if d.glass is Some(_) && d.w >= desktop_tokens::dialog_least_w {
+      glass = true
+    }
+  }
+  debug_assert(glass, "check 32")
+  test_support_composited(t, set(fn(p) { p.with_dark(true) }), label="dark")
+  t.dispose()
+}
+
+test "dialog: the keyboard's focus goes into it as it opens and nothing under it takes a press while it is up; reduced motion fades it in place" {
+  let log : Array[String] = []
+  let host = DialogHost::new()
+  let t = dialog_test_window(test_support_preset(), log, fn(p) { let _ = Dialog(p, host~) })
+  t.set_reduce_motion(true)
+  dialog_test_ask(host, log)
+  let _ = t.frame(ms=16.0)
+  let _ = t.frame(ms=16.0)
+  let ys : Array[Double] = []
+  for _i = 0; _i < 20; _i = _i + 1 {
+    let _ = t.frame(ms=16.0)
+    match dialog_test_card(t) {
+      Some(c) => ys.push(c.y)
+      None => ()
+    }
+  }
+  debug_assert(ys.length() > 0, "check 33")
+  for y in ys {
+    debug_assert(test_support_near(y, ys[0]), "check 34")
+  }
+  match t.focused() {
+    Some(f) => debug_assert(f.label != "Page", "check 35")
+    None => abort("no focus")
+  }
+  // (the page under the card's middle takes no press)
+  t.tap(640.0, 400.0)
+  assert_eq(log.length(), 0)
+  t.dispose()
+}

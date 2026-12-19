@@ -1,0 +1,164 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A step of a tray holding `lines` lines of words (each its own run, `key`-named), `wide` where said.
+fn morph_tray_test_step(key : String, title : String, lines : Int, wide~ : Bool = false) -> TrayStep {
+  TrayStep::new(key, title~, wide~, answers=[DialogAction::new("Done \{key}", on_press=fn() { () }, kind=DialogActionKind::Primary)], build=fn(
+    body : view::View,
+    _host : TrayHost,
+  ) {
+    let _ = body.gap(view::Live::Is(desktop_tokens::sp_8))
+    for i = 0; i < lines; i = i + 1 {
+      let _ = Body(body, text=fn() { "\{key} line \{i}" }, lines=Lines::One)
+    }
+  })
+}
+
+///|
+fn morph_tray_test_window(host : TrayHost, log : Array[String]) -> ui::Tester {
+  dialog_test_window(test_support_preset(), log, fn(p) { let _ = MorphTray(p, host~) })
+}
+
+///| How opaque the words `s` are seen now (`0` where not drawn).
+fn morph_tray_test_seen(t : ui::Tester, s : String) -> Double {
+  for d in t.drawn() {
+    if d.words == s {
+      return d.alpha
+    }
+  }
+  0.0
+}
+
+///| How many of `laid` lay anything out.
+fn morph_tray_test_laying(laid : Array[Int]) -> Int {
+  let mut n = 0
+  for x in laid {
+    if x > 0 {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///| Whether the tray of `host` is up.
+fn morph_tray_test_open(host : TrayHost) -> Bool {
+  signals::untracked(fn() { host.is_open() })
+}
+
+test "morph tray: a step goes to the next on the same card, never empty: the next laid out once and coming in over the one it leaves while that fades, every frame after on the compositor alone but the one letting go of the step left; then rest" {
+  for hz in [120.0, 240.0] {
+    let log : Array[String] = []
+    let host = TrayHost::new()
+    let t = morph_tray_test_window(host, log)
+    t.set_frame_period(1000.0 / hz)
+    host.open(morph_tray_test_step("a", "Pick a plan", 2))
+    let _ = t.frames(60, ms=16.0)
+    let card0 = match dialog_test_card(t) { Some(c) => c; None => abort("no card") }
+    debug_assert(test_support_near(card0.w, desktop_tokens::tray_most_w, tol=0.5), "a card tray_most_w wide: \{card0.w}")
+    host.push(morph_tray_test_step("b", "Pay by card", 6))
+    // (the frame that makes the next step and lays the card out at its new height)
+    let _ = t.frame(ms=1000.0 / hz)
+    let mut least = 2.0
+    let laid : Array[Int] = []
+    for _i = 0; _i < (hz * 0.5).to_int(); _i = _i + 1 {
+      if t.frame_as_host() {
+        let p = t.frame_perf()
+        laid.push(if p.tree_laid > p.laid { p.tree_laid } else { p.laid })
+      }
+      let both = morph_tray_test_seen(t, "a line 0") + morph_tray_test_seen(t, "b line 0")
+      least = if both < least { both } else { least }
+    }
+    // (on its way nothing is laid out but the one frame that lets go of the step left, once it is out of sight)
+    debug_assert(morph_tray_test_laying(laid) <= 1, "\{hz}: laid on its way: \{test_support_say(laid)}")
+    debug_assert(least > 0.5, "\{hz}: never an empty card: \{least}")
+    debug_assert(morph_tray_test_seen(t, "a line 0") == 0.0 && morph_tray_test_seen(t, "b line 0") > 0.99, "\{hz}: the next alone")
+    let card1 = match dialog_test_card(t) { Some(c) => c; None => abort("no card") }
+    debug_assert(card1.h > card0.h + 40.0, "\{hz}: taller: \{card0.h} to \{card1.h}")
+    assert_eq(test_support_idle(t), 0)
+    t.dispose()
+  }
+}
+
+test "morph tray: opened out into a wide step and back, the card goes from its width to the new about its middle, its title never jumping; laid out once each way" {
+  let log : Array[String] = []
+  let host = TrayHost::new()
+  let t = morph_tray_test_window(host, log)
+  t.set_frame_period(1000.0 / 240.0)
+  host.open(morph_tray_test_step("a", "Share", 2))
+  let _ = t.frames(60, ms=16.0)
+  host.push(morph_tray_test_step("w", "Everyone with access", 4, wide=true))
+  let _ = t.frame(ms=1000.0 / 240.0)
+  let laid = test_support_laid(t, fn() { () }, frames=120)
+  debug_assert(morph_tray_test_laying(laid) <= 1, "opening out: laid \{test_support_say(laid)}")
+  let card = match dialog_test_card(t) { Some(c) => c; None => abort("no card") }
+  debug_assert(test_support_near(card.w, desktop_tokens::tray_wide_w, tol=0.5), "tray_wide_w wide: \{card.w}")
+  debug_assert(test_support_near(card.x + card.w / 2.0, 640.0, tol=0.5), "about the middle")
+  // (back: the narrower card again, by Escape)
+  t.key(ui::key_escape)
+  let _ = t.frame(ms=1000.0 / 240.0)
+  let back = test_support_laid(t, fn() { () }, frames=120)
+  debug_assert(morph_tray_test_laying(back) <= 1, "back: laid \{test_support_say(back)}")
+  let narrow = match dialog_test_card(t) { Some(c) => c; None => abort("no card") }
+  debug_assert(test_support_near(narrow.w, desktop_tokens::tray_most_w, tol=0.5), "back to tray_most_w: \{narrow.w}")
+  debug_assert(signals::untracked(fn() { host.step() }) == Some("a"), "on the first step")
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+test "morph tray: back by its < and by Escape, replace a step, and from the first step Escape closes it; turned back and forth on its way (its height still going) it rests on the last" {
+  let log : Array[String] = []
+  let host = TrayHost::new()
+  let t = morph_tray_test_window(host, log)
+  host.open(morph_tray_test_step("a", "One", 1))
+  let _ = t.frames(40, ms=16.0)
+  host.push(morph_tray_test_step("b", "Two", 3))
+  let _ = t.frames(40, ms=16.0)
+  t.click(view::Role::Button, label="Back")
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(signals::untracked(fn() { host.step() }) == Some("a"), "back by <")
+  host.push(morph_tray_test_step("b", "Two", 3))
+  let _ = t.frames(40, ms=16.0)
+  host.replace(morph_tray_test_step("c", "Three", 2))
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(signals::untracked(fn() { host.step() }) == Some("c"), "replaced")
+  t.key(ui::key_escape)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(signals::untracked(fn() { host.step() }) == Some("a"), "Escape goes back")
+  // (back and forth, fast)
+  for i = 0; i < 6; i = i + 1 {
+    if i % 2 == 0 {
+      host.push(morph_tray_test_step("b", "Two", 5))
+    } else {
+      host.back()
+    }
+    let _ = t.frames(16, ms=16.0)
+  }
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(morph_tray_test_seen(t, "a line 0") > 0.99 && morph_tray_test_seen(t, "b line 0") == 0.0, "rests on the last")
+  assert_eq(test_support_idle(t), 0)
+  t.key(ui::key_escape)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(!morph_tray_test_open(host), "Escape on the first closes it")
+  t.dispose()
+}
+
+test "morph tray: a press on the scrim or the × closes it on the compositor alone" {
+  for way in ["scrim", "x"] {
+    let log : Array[String] = []
+    let host = TrayHost::new()
+    let t = morph_tray_test_window(host, log)
+    host.open(morph_tray_test_step("a", "One", 2))
+    let _ = t.frames(40, ms=16.0)
+    test_support_composited(t, fn() {
+      if way == "scrim" {
+        t.tap(40.0, 40.0)
+      } else {
+        t.click(view::Role::Button, label="Close")
+      }
+    }, label="tray out \{way}")
+    debug_assert(!morph_tray_test_open(host), "\{way}: closed")
+    t.dispose()
+  }
+}
