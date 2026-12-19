@@ -1,0 +1,687 @@
+///| What stands over the frame: the pop-up menus (section, material), the command palette, the phone's drawer and the
+///| note at the foot. Each closes on a press outside it or on Escape.
+
+import "mobile_tokens"
+import "mobile_ui"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| Every overlay, over `root`: the detail demo's own (under the playground's), the phone's drawer, the pop-up menus
+///| (over the drawer, which opens some of them), the command palette and the note at the foot. Each of the playground's
+///| own comes and goes on the compositor (`presence`): built as it is asked for, gone once its way out lands.
+pub fn overlays(root : view::View, st : St) -> Unit {
+  hover_preview_layer(root, st)
+  portal_layer(root, st)
+  let _ = presence(root, fn() { st.drawer.get() && !wide(root) }, comes_drawer, fn(layer, p) { drawer_layer(layer, st, p) })
+  // (each menu its own slot: one opened while another is open turns out of its own trigger as the other shrinks back
+  // into its own, never the one card cut across to the other's place)
+  for m in menus_each {
+    menu_slot(root, st, m)
+  }
+  let _ = presence(root, fn() { st.create.dialog.get() != CreateDialog::NoDialog }, comes_dialog, fn(layer, p) { create_dialog_layer(layer, st, p) })
+  let _ = presence(root, fn() { st.cmdk.get() }, comes_dialog, fn(layer, p) { cmdk_layer(layer, st, p) })
+  toast_layer(root, st)
+}
+
+///| Hover preview card dimensions (points).
+let preview_w : Double = 288.0
+
+///|
+let preview_h : Double = 236.0
+
+///|
+let preview_stage_h : Double = 174.0
+
+///|
+let preview_info_h : Double = 48.0
+
+///|
+let preview_margin : Double = 12.0
+
+///|
+let preview_pool_cap : Int = 8
+
+///| Clamped top Y of the desktop hover preview card aligned to `cy` inside a window `wh` tall.
+pub fn preview_target_y(cy : Double, wh : Double) -> Double {
+  let raw = cy - preview_h / 2.0
+  let hi = if wh > preview_h + 2.0 * preview_margin { wh - preview_margin - preview_h } else { preview_margin }
+  if raw < preview_margin { preview_margin } else if raw > hi { hi } else { raw }
+}
+
+///| Desktop sidebar continuous hover preview: mounted before menus/cmdk/toast, non-interactive (`.points(false)`),
+///| single persistent `Presence` with compositor-only spring Y travel (`laid == 0`), LRU-8 warm stage pool and 20ms
+///| fast-sweep coalescing; completely unmounted once its exit lands (`idle_2s == 0`, 0 resident memory).
+fn hover_preview_layer(root : view::View, st : St) -> Unit {
+  let active = fn() -> Bool {
+    wide(root) && st.side_open.get() && !st.drawer.get() && st.menu.get() == Menu::NoMenu && !st.cmdk.get() && st.hover_id.get() != ""
+  }
+  let y_way = motion::NodeWay::new(preview_margin)
+  let was_active = ui::ref_new(false)
+  let card_holder : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let last_id = signals::signal("")
+  root.reacts(fn() { (active(), st.hover_id.get(), st.hover_cy.get(), root.window_h()) }, fn(cur) {
+    let (on, hid, cy, wh) = cur
+    if on && hid != "" {
+      last_id.set(hid)
+      let ty = preview_target_y(cy, wh)
+      if !was_active.v || ui::reduced_motion() {
+        // (first appearance or reduced motion: snap Y immediately, never fly down from y=0)
+        y_way.put(ty)
+      } else {
+        let target = card_holder.v.unwrap_or(root)
+        mobile_tokens::go_way(y_way, target, ty, preview_slide_spec, reach=240.0, tint=0.0, marks_turn=true)
+      }
+    }
+    was_active.v = on
+  }, at_start=false)
+  let _ = root.owns(fn() { y_way.stop() })
+  let _ = presence(root, active, comes_preview, fn(layer, p) {
+    st.hover_perf.card_mounts = st.hover_perf.card_mounts + 1
+    let _ = layer.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).points(view::Live::Is(false))
+    provide_card_env(layer, st)
+    let first_id = signals::untracked(fn() { last_id.get() })
+    let init_pool : Array[String] = if first_id != "" { [first_id] } else { [] }
+    if first_id != "" {
+      st.hover_perf.pool_mounts = st.hover_perf.pool_mounts + 1
+    }
+    let pool_ids : signals::Signal[Array[String]] = signals::signal(init_pool)
+    let pool_lru : signals::Ref[Array[String]] = ui::ref_new(init_pool.copy())
+    let shown_stage : signals::Signal[String] = signals::signal(first_id)
+    let sweep_gen : signals::Ref[Int] = ui::ref_new(0)
+    let touch_lru = fn(id : String) {
+      let next = afilter(pool_lru.v, fn(s) { s != id })
+      next.push(id)
+      pool_lru.v = next
+    }
+    layer.reacts(fn() { last_id.get() }, fn(id) {
+      if id == "" {
+        return
+      }
+      sweep_gen.v = sweep_gen.v + 1
+      let g = sweep_gen.v
+      if has_str(pool_lru.v, id) {
+        // (warm pool hit: 0ms instant compositor swap, 0 mounts, 0 layout)
+        touch_lru(id)
+        st.hover_perf.pool_hits = st.hover_perf.pool_hits + 1
+        shown_stage.set(id)
+      } else {
+        // (cache miss: 20ms fast-sweep coalescing avoids mounting intermediate rows during rapid sweeps)
+        let _ = layer.at_moment(layer.cause_at() + 20.0, fn() {
+          if sweep_gen.v != g {
+            return
+          }
+          if has_str(pool_lru.v, id) {
+            touch_lru(id)
+            st.hover_perf.pool_hits = st.hover_perf.pool_hits + 1
+            shown_stage.set(id)
+            return
+          }
+          let cur = signals::untracked(fn() { pool_ids.get() }).copy()
+          if cur.length() < preview_pool_cap {
+            cur.push(id)
+            pool_lru.v.push(id)
+          } else {
+            let victim = pool_lru.v[0]
+            let next_lru = afilter(pool_lru.v, fn(s) { s != victim })
+            next_lru.push(id)
+            pool_lru.v = next_lru
+            for i in 0..<cur.length() {
+              if cur[i] == victim {
+                cur[i] = id
+                break
+              }
+            }
+          }
+          st.hover_perf.pool_mounts = st.hover_perf.pool_mounts + 1
+          signals::batch(fn() {
+            pool_ids.set(cur)
+            shown_stage.set(id)
+          })
+        })
+      }
+    }, at_start=false)
+    let _ = layer.box(fn(card : view::View) {
+      card_holder.v = Some(card)
+      let _ = card.owns(fn() { card_holder.v = None })
+      let _ = card
+      .over(view::Live::Is(true), edges=(Some(side_w + 6.0), Some(0.0), None, None))
+      .size(preview_w, preview_h)
+      .padding(view::Live::Is((6.0, 6.0, 6.0, 6.0)))
+      .radius(view::Live::Is(16.0))
+      .points(view::Live::Is(false))
+      .ground(view::Live::By(fn() { st.p().card }))
+      .edge(view::Live::By(fn() { (1.0, st.p().card_edge) }))
+      .shadow(view::Live::By(fn() { (24.0, 8.0, st.p().shadow) }))
+      let _ = p.fades(card)
+      let _ = p.grows(card, 0.96)
+      let _ = mobile_tokens::moved_by_way(card, y_way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+        let dx = if ui::reduced_motion() { 0.0 } else { -6.0 * (1.0 - p.way.value_at(t)) }
+        (dx, y_way.value_at(t))
+      }, also=[p.way])
+      // (top live GPU stage: concentric radius 16 - 6 = 10, LRU-8 warm slots)
+      let _ = card.box(fn(stage : view::View) {
+        let _ = stage
+        .height(view::Live::Is(Some(preview_stage_h)))
+        .shrink(view::Live::Is(0.0))
+        .radius(view::Live::Is(10.0))
+        .clips(view::Live::Is(true))
+        .center()
+        .points(view::Live::Is(false))
+        .ground(view::Live::By(fn() { st.p().preview }))
+        .edge(view::Live::By(fn() { (1.0, st.p().preview_edge) }))
+        for i in 0..<preview_pool_cap {
+          let _ = stage.box(fn(slot : view::View) {
+            let slot_id = fn() -> String {
+              let xs = pool_ids.get()
+              if i < xs.length() { xs[i] } else { "" }
+            }
+            let _ = slot
+            .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+            .center()
+            .points(view::Live::Is(false))
+            .group_alpha(view::Live::By(fn() {
+              let id = slot_id()
+              if id != "" && id == shown_stage.get() { 1.0 } else { 0.0 }
+            }))
+            slot.pick(slot_id, fn(inner, id) {
+              if id != "" {
+                if id.starts_with("desktop:") {
+                  match desktop_entry_of(from_byte(id, 8)) {
+                    Some(de) => {
+                      let _ = inner.box(fn(scaled : view::View) {
+                        let _ = scaled.center().points(view::Live::Is(false)).scale(view::Live::Is(0.86))
+                        provide_desktop_env(scaled, st, fn() { st.dark.get() })
+                        (de.build)(scaled, st, true)
+                      })
+                    }
+                    None => ()
+                  }
+                } else {
+                  match entry_of(id) {
+                    Some(e) => {
+                      let _ = inner.box(fn(scaled : view::View) {
+                        let _ = scaled.center().points(view::Live::Is(false)).scale(view::Live::Is(0.86))
+                        live_demo(scaled, st, e, true, fn() { st.dark.get() }, provided=true)
+                      })
+                    }
+                    None => ()
+                  }
+                }
+              }
+            }, at_once=true, contents=true)
+          })
+        }
+      })
+      // (bottom compact 2-line info: 0ms instant update on hover)
+      let _ = card.box(fn(info : view::View) {
+        let _ = info
+        .height(view::Live::Is(Some(preview_info_h)))
+        .shrink(view::Live::Is(0.0))
+        .padding(view::Live::Is((6.0, 6.0, 6.0, 2.0)))
+        .gap(view::Live::Is(2.0))
+        .lies_along(view::Live::Is(view::Lies::Middle))
+        let _ = hrow(info, 8.0, fn(top) {
+          let _ = txt(top, st, fn() {
+            let hid = last_id.get()
+            if hid.starts_with("desktop:") {
+              match desktop_entry_of(from_byte(hid, 8)) {
+                Some(de) => de.title(st.lang.get())
+                None => ""
+              }
+            } else {
+              match entry_of(hid) {
+                Some(e) => e.title(st.lang.get())
+                None => ""
+              }
+            }
+          }, 13.0, weight=600)
+          spring(top)
+          let _ = txt(top, st, fn() {
+            let hid = last_id.get()
+            if hid.starts_with("desktop:") {
+              match desktop_entry_of(from_byte(hid, 8)) {
+                Some(de) => desktop_section_name(de.section, st.lang.get())
+                None => ""
+              }
+            } else {
+              match entry_of(hid) {
+                Some(e) => section_name(e.section, st.lang.get())
+                None => ""
+              }
+            }
+          }, 11.0, ink=fn(p) { p.ink3 })
+        })
+        let _ = txt(info, st, fn() {
+          let hid = last_id.get()
+          if hid.starts_with("desktop:") {
+            match desktop_entry_of(from_byte(hid, 8)) {
+              Some(de) => de.words(st.lang.get())
+              None => ""
+            }
+          } else {
+            match entry_of(hid) {
+              Some(e) => e.words(st.lang.get())
+              None => ""
+            }
+          }
+        }, 12.0, ink=fn(p) { p.ink2 })
+      })
+    })
+  })
+}
+
+///| What the detail's demo lays over the window (`St::portal_open`): the whole window its room, so a sheet rises from
+///| the window's foot, a toast drops from its top, and a press anywhere outside a menu, a popover or a dialog closes it;
+///| in the stage's own look and material, as a phone's (iOS; a 16pt top and 12pt foot of safe area, so a toast drops
+///| in clear of the window's edge). Emptied whenever the demo is dropped.
+fn portal_layer(root : view::View, st : St) -> Unit {
+  root.pick(fn() { st.portal_n.get() }, fn(layer, _n) {
+    let _ = layer.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).points(view::Live::Is(false))
+    match st.portal.body {
+      Some(body) => {
+        mobile_tokens::provide_theme(layer, fn() { stage_dark(st) })
+        mobile_tokens::provide_material(layer, fn() { if st.glass.get() { mobile_tokens::SurfaceMaterial::LiquidGlass } else { mobile_tokens::SurfaceMaterial::Solid } })
+        mobile_tokens::provide_platform(layer, mobile_tokens::MobilePlatform::Ios)
+        mobile_tokens::provide_safe_area(layer, 16.0, 12.0)
+        body(layer)
+      }
+      None => ()
+    }
+  }, at_once=true)
+}
+
+///| A layer over the whole window, a press on its empty part running `away`; it and what it holds take presses only
+///| while it is up (`p`), never on its way out.
+fn full_layer(layer : view::View, p : Presence, away : () -> Unit) -> view::View {
+  let _ = layer.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).presses(view::Live::By(fn() { p.up() }))
+  layer.box(fn(catcher : view::View) {
+    let _ = catcher.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).on_press(away)
+    let _ = catcher.says(view::Live::Is(Some(view::said(view::Role::Button, label="Close"))))
+  })
+}
+
+///| Where a menu `mh` tall stands over its trigger (`trigger_top`, `trigger_h`) in a window `wh` tall, as iOS 27's and
+///| `ContextMenu`'s: its top on the trigger's top, opening down, where it fits there; else its foot on the trigger's
+///| foot, opening up; held `menu_edge` clear of the window either way.
+pub fn menu_top(trigger_top : Double, trigger_h : Double, mh : Double, wh : Double) -> Double {
+  if mh <= 0.0 || wh <= 0.0 || trigger_top + mh <= wh - menu_edge {
+    return trigger_top
+  }
+  let up = trigger_top + trigger_h - mh
+  let lowest = wh - menu_edge - mh
+  let t = if up < lowest { up } else { lowest }
+  if t < menu_edge { menu_edge } else { t }
+}
+
+///| How far a menu keeps from the window's edges.
+let menu_edge : Double = 8.0
+
+///| Every pop-up menu, each over the one before it.
+let menus_each : Array[Menu] = [
+  Menu::SectionMenu,
+  Menu::StyleMenu,
+  Menu::SideStyleMenu,
+  Menu::DetailStyleMenu,
+  Menu::LangMenu,
+  Menu::SideLangMenu,
+  Menu::CreateMenu,
+  Menu::CreateAxisMenu,
+]
+
+///| Where a menu hung from a trigger at `x` is laid across a window `ww` wide: at the trigger's left, else as far right
+///| as it fits, never past `menu_edge` of either side.
+pub fn menu_left(x : Double, ww : Double) -> Double {
+  let left = if x + menu_room_w > ww - menu_edge { ww - menu_edge - menu_room_w } else { x }
+  if left < menu_edge { menu_edge } else { left }
+}
+
+///| How wide a menu is kept room for across the window: the widest of them, the language menu's card (its rows' 236
+///| and `menu_pad_x` each side, 252), so it is placed whole and never pushed back by its window's edge.
+let menu_room_w : Double = 236.0 + 2.0 * mobile_tokens::menu_pad_x
+
+///| One pop-up menu's slot over `root`: built as it is opened and on until its way back has handed over to its trigger;
+///| opened again on that way, made anew (`View::switch_by`), going on from where it is drawn (`MenuMorphKeep`).
+fn menu_slot(root : view::View, st : St, which : Menu) -> Unit {
+  let keep = mobile_ui::MenuMorphKeep::new()
+  let built = signals::signal(false)
+  let opened = signals::signal(0)
+  let closer : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  root.reacts(fn() { st.menu.get() == which }, fn(on) {
+    if on {
+      // (opened, or opened again on its way back: a new opening, the one before let go at once)
+      closer.v = None
+      built.set(true)
+      opened.set(signals::untracked(fn() { opened.get() }) + 1)
+    } else {
+      match closer.v {
+        Some(close) => close()
+        None => ()
+      }
+    }
+  }, at_start=false)
+  root.show(fn() { built.get() }, fn(o : view::View) {
+    let _ = o.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).points(view::Live::Is(false))
+    o.switch_by(fn() { opened.get() }, fn(m : view::View, mine : Int) {
+      menu_up(m, st, which, keep, closer, fn() {
+        // (handed back to its trigger: let go of, unless opened again meanwhile)
+        if signals::untracked(fn() { opened.get() }) == mine && signals::untracked(fn() { st.menu.get() }) != which {
+          keep.clear()
+          built.set(false)
+        }
+      })
+    })
+  }, at_once=true)
+}
+
+///| Menu `which` the time it is opened, built in `m`: positioned over its trigger in a single layout pass (`View::beside_by`),
+///| its card drawn through `mobile_ui::surface(SurfaceKind::Menu)` (honoring Solid and Liquid Glass) and turning out
+///| of the trigger and back into it (`mobile_ui::MenuMorph`: its drawn bounds and corners on the compositor alone, its
+///| rows carried and scaled with it, the trigger handed over to it); with motion reduced only faded in and out, where
+///| it stands. Where it hangs is taken from its trigger as it opens, so another menu opened meanwhile never moves it.
+///| From the moment it closes it takes no press.
+fn menu_up(m : view::View, st : St, which : Menu, keep : mobile_ui::MenuMorphKeep, closer : signals::Ref[Option[() -> Unit]], gone : () -> Unit) -> Unit {
+  // (`#/create`'s menus hang from its dock, dark in either look, and open beside it)
+  let beside_dock = which == Menu::CreateMenu || which == Menu::CreateAxisMenu
+  mobile_tokens::provide_theme(m, fn() { beside_dock || st.dark.get() })
+  mobile_tokens::provide_material(m, fn() { if st.glass.get() { mobile_tokens::SurfaceMaterial::LiquidGlass } else { mobile_tokens::SurfaceMaterial::Solid } })
+  let anchor = signals::untracked(fn() { st.menu_at.get() })
+  let mm = mobile_ui::MenuMorph::new(m, None, radius=mobile_tokens::r_l, fallback_start=fn() { anchor }, keep~)
+  // (with motion reduced: faded in where it stands and out there)
+  let shown = motion::NodeWay::new(if mm.active { 1.0 } else { 0.0 })
+  let closing = signals::signal(false)
+  let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  let owner = m.id().at
+  if mm.active {
+    st.menu_trigger_bind(which, owner, Some(fn(v) { mm.trigger_alpha(v) }))
+    mm.open(m)
+  } else {
+    mobile_tokens::go_way(shown, m, 1.0, mobile_tokens::m_menu_fade_in, tint=1.0, reduced_fade_ms=mobile_tokens::menu_fade_in_ms)
+  }
+  let close = fn() {
+    if closing.get() {
+      return
+    }
+    closing.set(true)
+    let done = fn() {
+      pending.v = None
+      st.menu_trigger_bind(which, owner, None)
+      gone()
+    }
+    if mm.active {
+      pending.v = Some(mm.close(m, done, keep~))
+    } else {
+      mobile_tokens::go_way(shown, m, 0.0, mobile_tokens::m_fade_out, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+      pending.v = Some(m.at_moment(shown.end(), done))
+    }
+  }
+  closer.v = Some(close)
+  let _ = m.owns(fn() {
+    match pending.v {
+      Some(cancel) => {
+        pending.v = None
+        cancel()
+      }
+      None => ()
+    }
+    shown.stop()
+    mm.stop()
+    st.menu_trigger_bind(which, owner, None)
+  })
+  // (a press outside it closes it; it and what it holds take presses only while it is not closing)
+  let _ = m.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).presses(view::Live::By(fn() { !closing.get() }))
+  let _ = m.box(fn(catcher : view::View) {
+    let _ = catcher.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).on_press(fn() {
+      if signals::untracked(fn() { st.menu.get() }) == which {
+        st.menu.set(Menu::NoMenu)
+      }
+    })
+    let _ = catcher.says(view::Live::Is(Some(view::said(view::Role::Button, label="Close"))))
+  })
+  let (ax, ay, aw, ah) = anchor
+  let ww = signals::untracked(fn() { m.window_w() })
+  let along = if ww > 0.0 {
+    let rel = (ax + aw / 2.0) / ww
+    if rel < 1.0 / 3.0 {
+      view::Along::Start
+    } else if rel > 2.0 / 3.0 {
+      view::Along::End
+    } else {
+      view::Along::Middle
+    }
+  } else {
+    view::Along::Start
+  }
+  let anchor_box = m.box(fn(ab : view::View) {
+    let _ = ab
+    .over(view::Live::Is(true), edges=(Some(ax), Some(ay), None, None))
+    .size(if aw > 0.0 { aw } else { 1.0 }, if ah > 0.0 { ah } else { 1.0 })
+    .points(view::Live::Is(false))
+  })
+  let body = fn(col : view::View) {
+    match which {
+      Menu::SectionMenu => section_menu(col, st)
+      Menu::StyleMenu | Menu::SideStyleMenu | Menu::DetailStyleMenu => style_menu(col, st)
+      Menu::LangMenu | Menu::SideLangMenu => lang_menu(col, st)
+      Menu::CreateMenu => create_menu_body(col, st)
+      Menu::CreateAxisMenu => create_axis_menu_body(col, st)
+      Menu::NoMenu => ()
+    }
+  }
+  let _ = m.box(fn(c : view::View) {
+    let _ = c
+    .over(view::Live::Is(true))
+    .beside_by(
+      view::Live::Is(anchor_box.id()),
+      side=if beside_dock { view::Side::Right } else { view::Side::Bottom },
+      along=if beside_dock { view::Along::Start } else { along },
+      offset=if beside_dock { dock_menu_gap } else if ah > 0.0 { -ah } else { 0.0 },
+      padding=menu_edge,
+    )
+    .padding(view::Live::Is((mobile_tokens::menu_pad_x, mobile_tokens::menu_pad_y, mobile_tokens::menu_pad_x, mobile_tokens::menu_pad_y)))
+    .clip()
+    .says(view::Live::Is(Some(view::said(view::Role::Menu, label="Menu"))))
+    if mm.active {
+      let _ = mobile_ui::surface(c, mobile_ui::SurfaceKind::Menu, liquid=mm.liquid_look(), drawn_by=fn() { mm.drawn(c) }, lift_shown=fn() { mm.shadow_shown(c) })
+      let _ = c.group_alpha(view::Live::By(fn() { mm.card_alpha(c) }))
+    } else {
+      let _ = mobile_ui::surface(c, mobile_ui::SurfaceKind::Menu, liquid=mobile_ui::LiquidLook::sheet(overlay=true))
+      let _ = c.group_alpha(view::Live::By(fn() {
+        let a = shown.shown(c)
+        if a < 0.0 { 0.0 } else if a > 1.0 { 1.0 } else { a }
+      }))
+      let _ = mobile_tokens::moved_by_way(c, shown, fn(_w : Double, _h : Double, _t : Double) -> (Double, Double) { (0.0, 0.0) })
+    }
+    let _ = c.box(fn(col : view::View) {
+      if mm.active {
+        // (carried with the turning card, scaled to it: never cut by an edge standing still)
+        mm.bind_rows(col, c)
+      }
+      body(col)
+    })
+  })
+}
+
+///| All and the seven sections, each with its glyph, its count and a tick on the one chosen.
+fn section_menu(c : view::View, st : St) -> Unit {
+  {
+    let _ = c.min_width(view::Live::Is(Some(230.0)))
+    let _ = c.box(fn(h : view::View) {
+      let _ = h.padding(view::Live::Is((10.0, 6.0, 10.0, 4.0)))
+      let _ = txt(h, st, fn() { st.tr("Section", "分类") }, 12.0, weight=500, ink=fn(p) { p.ink3 })
+    })
+    let _ = menu_row(c, st, "layout-grid", fn() { st.tr("All", "全部") }, fn() { st.library(saved=st.saved_only.get()) }, count=fn() {
+      count_in("").to_string()
+    }, chosen=fn() { st.section.get() == "" })
+    let _ = c.box(fn(rule : view::View) {
+      let _ = rule.height(view::Live::Is(Some(1.0))).margin(view::Live::Is((8.0, 4.0, 8.0, 4.0))).ground(view::Live::By(fn() { st.p().card_edge }))
+    })
+    for s in sections {
+      let id = s.0
+      let _ = menu_row(c, st, section_icon(id), fn() { section_name(id, st.lang.get()) }, fn() { st.library(saved=st.saved_only.get(), section=id) }, count=fn() {
+        count_in(id).to_string()
+      }, chosen=fn() { st.section.get() == id })
+    }
+  }
+}
+
+///| Solid or Liquid Glass.
+fn style_menu(c : view::View, st : St) -> Unit {
+  {
+    let _ = c.min_width(view::Live::Is(Some(230.0)))
+    let _ = menu_row(c, st, "square", fn() { st.tr("Solid", "实色") }, fn() { st.set_glass(false) }, chosen=fn() { !st.glass.get() })
+    let _ = menu_row(c, st, "sparkles", fn() { st.tr("Liquid Glass", "液态玻璃") }, fn() { st.set_glass(true) }, chosen=fn() { st.glass.get() })
+  }
+}
+
+///| The six languages: each its round flag, its own name, its name in English in grey (but English's), a tick on the
+///| one spoken.
+fn lang_menu(c : view::View, st : St) -> Unit {
+  {
+    let _ = c.min_width(view::Live::Is(Some(236.0)))
+    for l in langs {
+      let _ = lang_row(c, st, l)
+    }
+  }
+}
+
+///| One language in the menu (`lang_menu`).
+fn lang_row(parent : view::View, st : St, l : Lang) -> view::View {
+  press(parent, fn() { l.native() }, fn() { st.set_lang(l) }, fn(b, hb) {
+    let _ = b
+    .row(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::Is(10.0))
+    .height(view::Live::Is(Some(36.0)))
+    .padding(view::Live::Is((10.0, 0.0, 10.0, 0.0)))
+    .radius(view::Live::Is(mobile_tokens::menu_row_r))
+    .ground(view::Live::By(fn() { if hb.hovered() || hb.pressed() { st.p().hover } else { 0L } }))
+    let _ = circle_flag(b, st, l.flag(), 18.0)
+    let _ = txt(b, st, fn() { l.native() }, 13.5, weight=500)
+    if l.english() != "" {
+      let _ = txt(b, st, fn() { l.english() }, 12.5, ink=fn(p) { p.ink3 })
+    }
+    spring(b)
+    let _ = b.box(fn(tick : view::View) {
+      let _ = tick.size(16.0, 16.0).center().shrink(view::Live::Is(0.0))
+      tick.show(fn() { st.lang.get() == l }, fn(t) { let _ = ico(t, st, "check", 14.0, ink=fn(p) { p.ink }) }, at_once=true, contents=true)
+    })
+  })
+}
+
+///| The phone's drawer: the sidebar sliding in from the left over a scrim fading in, out quicker than it came; a finger
+///| dragging it left takes it one to one (the scrim fading with it) and, let go past `drawer_close_share` of it or
+///| flicked, it goes on out at the finger's speed, else back. A press on the scrim, Back or `Escape` close it too.
+fn drawer_layer(layer : view::View, st : St, p : Presence) -> Unit {
+  let _ = layer.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).presses(view::Live::By(fn() { p.up() }))
+  let _ = layer.box(fn(scrim : view::View) {
+    let _ = scrim
+    .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+    .ground(view::Live::By(fn() { st.p().scrim }))
+    .on_press(fn() { st.drawer.set(false) })
+    .says(view::Live::Is(Some(view::said(view::Role::Button, label="Close menu"))))
+    let _ = p.fades(scrim)
+  })
+  let _ = layer.box(fn(side : view::View) {
+    let _ = side
+    .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, Some(0.0)))
+    .width(view::Live::Is(Some(side_w)))
+    .ground(view::Live::By(fn() { st.p().bg }))
+    .shadow(view::Live::By(fn() { (drawer_shadow, 0.0, st.p().shadow) }))
+    // (gone: its shadow out of sight too)
+    let _ = p.moves(side, -(side_w + 2.0 * drawer_shadow), 0.0, pixels=true)
+    drawer_swipe(side, st, p)
+    sidebar(side, st)
+  })
+}
+
+///| The drawer's shadow (its sigma).
+let drawer_shadow : Double = 24.0
+
+///| How much of its width a drawer dragged left and let go must have gone to go on out (else it goes back).
+let drawer_close_share : Double = 0.4
+
+///| `side` (the drawer) taken by a finger dragged more left than up or down (`View::claims`): one to one, the scrim
+///| with it; let go, out where it went far enough or was flicked left, else back, at the finger's speed.
+fn drawer_swipe(side : view::View, st : St, p : Presence) -> Unit {
+  let from = ui::ref_new(0.0)
+  let last = ui::ref_new((0.0, 0.0))
+  let speed = ui::ref_new(0.0)
+  let _ = side.claims(fn(dx, dy) { dx < 0.0 && dx.abs() > dy.abs() })
+  let _ = side.on_drag(fn(d : view::Drag) {
+    match d.kind {
+      view::DragIs::Down => {
+        from.v = d.wx
+        last.v = (d.wx, d.at)
+        speed.v = 0.0
+      }
+      view::DragIs::Moved => {
+        let dx = d.wx - from.v
+        let k = 1.0 + (if dx < 0.0 { dx } else { 0.0 }) / side_w
+        p.way.put(if k < 0.0 { 0.0 } else { k })
+        let (lx, lt) = last.v
+        if d.at > lt {
+          speed.v = (d.wx - lx) / (d.at - lt)
+        }
+        last.v = (d.wx, d.at)
+      }
+      view::DragIs::Up | view::DragIs::Off => {
+        let gone = 1.0 - p.way.value_at(d.at)
+        let up = match d.kind {
+          view::DragIs::Up => true
+          _ => false
+        }
+        let out = up && (gone > drawer_close_share || speed.v < -mobile_tokens::swipe_velocity_threshold)
+        // (the finger's pt/ms in its way's units a second)
+        p.let_go(side, out, speed.v * 1000.0 / side_w)
+        if out {
+          st.drawer.set(false)
+        }
+      }
+    }
+  })
+}
+
+///| The note at the window's foot: shown for two seconds after each `say`, rising `10` into place as it fades in and
+///| sinking back as it fades out.
+fn toast_layer(root : view::View, st : St) -> Unit {
+  let shown = signals::signal(false)
+  root.reacts(fn() { st.toast_n.get() }, fn(n) {
+    if n > 0 {
+      shown.set(true)
+      let _ = root.at_moment(root.cause_at() + 1800.0, fn() {
+        if st.toast_n.get() == n {
+          shown.set(false)
+          st.copied.set("")
+        }
+      })
+    }
+  }, at_start=false)
+  let _ = presence(root, fn() { shown.get() }, comes_toast, fn(layer, p) {
+    let _ = layer
+    .over(view::Live::Is(true), edges=(Some(0.0), None, Some(0.0), Some(24.0)))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .points(view::Live::Is(false))
+    let _ = layer.box(fn(t : view::View) {
+      let _ = t
+      .row(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .gap(view::Live::Is(8.0))
+      .height(view::Live::Is(Some(38.0)))
+      .padding(view::Live::Is((14.0, 0.0, 16.0, 0.0)))
+      .radius(view::Live::Is(19.0))
+      .ground(view::Live::By(fn() { st.p().ink }))
+      .shadow(view::Live::By(fn() { (16.0, 4.0, st.p().shadow) }))
+      let _ = p.fades(t)
+      let _ = p.moves(t, 0.0, 10.0)
+      let _ = ico(t, st, "check-circle", 16.0, ink=fn(p) { p.positive })
+      let _ = txt(t, st, fn() { st.toast.get() }, 13.0, weight=500, ink=fn(p) { p.panel })
+    })
+  })
+}
+
+///| Unused import keeper for hosts that drop `ui`.
+fn overlays_ui() -> Int {
+  ui::key_escape
+}

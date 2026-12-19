@@ -1,0 +1,354 @@
+///| The playground's frame, AffectUI's: a `256` sidebar on the window's grey beside a rounded panel `8` in from the
+///| window, the panel's top bar over the page it shows. At or under `860` wide it is a phone's: one column, a top bar
+///| of its own and the sidebar as a drawer. Pop-ups, the command palette and the note at the foot stand over it all.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| The playground in `root`: `initial` the lines saved before, `save` keeps one, `routed` is told each new route.
+pub fn Playground(root : view::View, initial~ : String = "", save~ : (String, String) -> Unit = fn(_k, _l) { () }, routed~ : (String) -> Unit = fn(_r) { () }) -> St {
+  let st = St::new(initial~, save~, routed~)
+  // (the address bar's route, as the page was opened)
+  for line in split_on(initial, '\n') {
+    if line.starts_with("route -1 ") {
+      st.follow_route(from_byte(line, 9), fn(id) { entry_of(id) is Some(_) })
+    }
+    // (a link's `?pg=` flags, comma-separated: a look or a pop-up to open with, for links into a state)
+    if line.starts_with("flags -1 ") {
+      for f in from_byte(line, 9).split(",") {
+        match f {
+          "dark" => st.dark.set(true)
+          "light" => st.dark.set(false)
+          "glass" => st.glass.set(true)
+          "en" | "zh" | "ko" | "ja" | "de" | "es" => st.lang.set(lang_of_tag(f))
+          "lang-menu" => st.menu_at_pending.v = 2
+          "collapsed" => st.side_open.set(false)
+          "drawer" => st.drawer.set(true)
+          "cmdk" => st.cmdk.set(true)
+          "code" => st.tab.set(1)
+          "stage-dark" => st.stage_look.set(1)
+          "stage-light" => st.stage_look.set(0)
+          "section-menu" => st.menu_at_pending.v = 1
+          _ => if f.starts_with("section-") { st.section.set(from_byte(f, 8)) }
+        }
+      }
+    }
+  }
+  build(root, st)
+  st
+}
+
+///| Whether the window is wide enough for the sidebar beside the panel (followed).
+pub fn wide(v : view::View) -> Bool {
+  let w = v.window_w()
+  w <= 0.0 || w > narrow_at
+}
+
+///| Everything, in `root`.
+pub fn build(root : view::View, st : St) -> Unit {
+  face_ready()
+  let _ = root
+  .fill()
+  .ground(view::Live::By(fn() { st.p().bg }))
+  .on_key(fn(k) { shell_key(st, k) })
+  // (the size of words of the components: the host's Dynamic Type, as the Aa pill says)
+  root.reacts(fn() { st.scale.get() }, fn(s) { ui::set_font_scale(Some(scale_of(s))) })
+  root.pick(fn() { wide(root) }, fn(f, is_wide) {
+    if is_wide {
+      desktop_frame(f, st)
+    } else {
+      phone_frame(f, st)
+    }
+  }, at_once=true, contents=true)
+  overlays(root, st)
+  window_resized(root, st)
+}
+
+///| The window resized: an open pop-up hangs from where its trigger was when it opened, moved or gone now (the frame
+///| built anew past `narrow_at`), so it closes; wide enough for the sidebar beside the panel, the phone's drawer closes
+///| too, never coming back of itself where the window narrows again. What stands in the window's middle (⌘K, a
+///| component's sheet or dialog) stays.
+fn window_resized(root : view::View, st : St) -> Unit {
+  let was = ui::ref_new(0.0)
+  root.reacts(fn() { root.window_w() }, fn(w : Double) {
+    let before = was.v
+    was.v = w
+    if before > 0.0 && w != before && st.menu.get() != Menu::NoMenu {
+      st.menu.set(Menu::NoMenu)
+    }
+    if w > narrow_at && st.drawer.get() {
+      st.drawer.set(false)
+    }
+  })
+}
+
+///| ⌘K / Ctrl+K opens the palette; Escape closes what is open.
+fn shell_key(st : St, k : view::Key) -> Bool {
+  let cmd = (k.mods & (ui::mod_cmd | ui::mod_ctrl)) != 0
+  if cmd && k.code == 1107 {
+    st.cmdk.set(!st.cmdk.get())
+    st.cmdk_at.set(0)
+    st.menu.set(Menu::NoMenu)
+    // (one modal at a time: the palette over the workbench's dialog closes it)
+    st.create.dialog.set(CreateDialog::NoDialog)
+    return true
+  }
+  if k.code == ui::key_escape {
+    if st.create.dialog.get() != CreateDialog::NoDialog {
+      st.create.dialog.set(CreateDialog::NoDialog)
+      return true
+    }
+    if st.cmdk.get() {
+      st.cmdk.set(false)
+      return true
+    }
+    if st.menu.get() != Menu::NoMenu {
+      st.menu.set(Menu::NoMenu)
+      return true
+    }
+    if st.drawer.get() {
+      st.drawer.set(false)
+      return true
+    }
+  }
+  // (`#/create`'s own keys: R, ⇧R, O, D, ⌘Z, ⇧⌘Z, ⌘P)
+  st.create_key(k)
+}
+
+///| The desktop's frame: the sidebar sliding in and out beside the panel, on the compositor alone. The sidebar is
+///| drawn `side_w` wide always, moved across; the panel's left edge (its ground, its edge and what it cuts) is drawn
+///| going with the sidebar's right one (`View::ground_drawn`), what it holds riding it. What the panel holds is laid out
+///| once a fold or an unfold: at the start of a fold (to the wider room it comes to, its right part under the panel's
+///| right edge until it is there), at the end of an unfold (kept wide while the sidebar comes in over its way): no frame
+///| between lays anything out (a spring each way, folding quicker than unfolding: `side_come`, `side_go`; turned back
+///| from where it is drawn and as fast as it goes when told again on its way).
+fn desktop_frame(f : view::View, st : St) -> Unit {
+  let _ = f.box(fn(frame : view::View) {
+    let _ = frame.fill()
+    let open0 = signals::untracked(fn() { st.side_open.get() })
+    // (the sidebar's share shown: 1 there, 0 folded away)
+    let room = motion::NodeWay::new(if open0 { 1.0 } else { 0.0 })
+    // (whether the panel is laid out the window's width, the sidebar folded or on its way in)
+    let laid_wide = signals::signal(!open0)
+    let landing : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+    let unland = fn() {
+      match landing.v {
+        Some(stop) => {
+          landing.v = None
+          stop()
+        }
+        None => ()
+      }
+    }
+    frame.reacts(fn() { st.side_open.get() }, fn(open) {
+      unland()
+      if !open {
+        laid_wide.set(true)
+      }
+      if ui::reduced_motion() {
+        room.put(if open { 1.0 } else { 0.0 })
+      } else {
+        // (a spring from where it is drawn, as fast as it goes: in on a sheet's, away on its quicker close)
+        mobile_tokens::go_way(room, frame, if open { 1.0 } else { 0.0 }, if open { side_come } else { side_go }, reach=side_w, tint=0.0, marks_turn=true)
+      }
+      if open {
+        landing.v = Some(frame.at_moment(room.end(), fn() {
+          landing.v = None
+          if signals::untracked(fn() { st.side_open.get() }) {
+            laid_wide.set(false)
+          }
+        }))
+      }
+    }, at_start=false)
+    let _ = frame.owns(fn() {
+      unland()
+      room.stop()
+    })
+    // (where the panel's left edge is drawn at `t`, and where it is laid out)
+    let edge_at = fn(t : Double) -> Double { frame_gap + (side_w - frame_gap) * room.value_at(t) }
+    let laid_at = fn() -> Double { if laid_wide.get() { frame_gap } else { side_w } }
+    let _ = frame.box(fn(side : view::View) {
+      let _ = side.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, Some(0.0))).width(view::Live::Is(Some(side_w)))
+      let _ = mobile_tokens::moved_by_way_on_pixels(side, room, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+        ((room.value_at(t) - 1.0) * side_w, 0.0)
+      })
+      sidebar(side, st)
+    })
+    let _ = frame.box(fn(panel : view::View) {
+      let _ = panel
+      .fill()
+      .margin(view::Live::By(fn() { (laid_at(), frame_gap, frame_gap, frame_gap) }))
+      .radius(view::Live::Is(panel_r))
+      .clips(view::Live::Is(true))
+      .ground(view::Live::By(fn() { st.p().panel }))
+      .edge(view::Live::By(fn() { (1.0, st.p().panel_edge) }))
+      .ground_drawn(view::Live::By(fn() {
+        let dx = frame_gap + (side_w - frame_gap) * room.shown(panel) - laid_at()
+        view::GroundShape::{ dx, dy: 0.0, dw: -dx, dh: 0.0, corners: None }
+      }))
+      // (laid out anew all at once at the width it comes to, in the frame of its cause, what it holds with it:
+      // View::lays_anew)
+      let _ = panel.lays_anew(view::Live::By(fn() { panel.window_w() - laid_at() - frame_gap }))
+      // (its top bar laid out at once where it comes to: what stands at its end stays put, as the panel's right edge does)
+      topbar(panel, st)
+      let _ = panel.box(fn(inner : view::View) {
+        let _ = inner.fill()
+        // (drawn going with the panel's left edge as what it shows is held in it: all the way where it starts at the
+        // panel's start, half of it where it is centred in it, at its widest)
+        let _ = mobile_tokens::moved_by_way_on_pixels(inner, room, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+          let laid = signals::untracked(laid_at)
+          let room_w = signals::untracked(fn() { inner.window_w() }) - laid - frame_gap - 2.0 * gutter
+          ((1.0 - page_anchor(signals::untracked(fn() { st.page.get() }), room_w)) * (edge_at(t) - laid), 0.0)
+        })
+        pages(inner, st, gutter)
+      })
+    })
+  })
+}
+
+///| Where what `page` shows stands across a panel `w` wide inside its sides: `0` at its start (spread to the panel's
+///| width), `0.5` centred (at its widest, or as the phone is). How far it goes with the panel's left edge (all of it at
+///| its start, half of it centred) as the sidebar folds or unfolds.
+fn page_anchor(page : Page, w : Double) -> Double {
+  match page {
+    Page::Device => 0.5
+    Page::Library => if w > library_max { 0.5 } else { 0.0 }
+    Page::Detail => if w > doc_max { 0.5 } else { 0.0 }
+    Page::Desktop => 0.5
+    Page::Create => 0.0
+  }
+}
+
+///| The sidebar unfolding: on a sheet's spring (`m_present`, `240ms` response, no give): nine tenths of its way in about
+///| `150ms`, the rest under a point.
+let side_come : motion::Spec = mobile_tokens::m_present
+
+///| The sidebar folding away: quicker than it came (`m_present_close`, `180ms` response): nine tenths in about `110ms`.
+let side_go : motion::Spec = mobile_tokens::m_present_close
+
+///| The phone's frame: its own top bar over the page, the panel the window.
+fn phone_frame(f : view::View, st : St) -> Unit {
+  let _ = f.box(fn(panel : view::View) {
+    let _ = panel.fill().ground(view::Live::By(fn() { st.p().panel }))
+    let _ = panel.box(fn(bar : view::View) {
+      let _ = bar
+      .row(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .height(view::Live::Is(Some(phone_bar_h)))
+      .shrink(view::Live::Is(0.0))
+      .padding(view::Live::Is((8.0, 0.0, 8.0, 0.0)))
+      .gap(view::Live::Is(4.0))
+      let _ = round_btn(bar, st, "menu", fn() { st.tr("Menu", "菜单") }, fn() { st.drawer.set(true) }, d=36.0, glyph=18.0, ink=fn(p) { p.ink }, finger=true)
+      brand(bar, st)
+      spring(bar)
+      // (side by side, their finger's targets meeting and not overlapping: `finger_gap` apart)
+      let _ = hrow(bar, finger_gap(bar, 36.0), fn(pair) {
+        let _ = lucide_btn(pair, st, d=36.0, glyph=18.0)
+        let _ = round_btn(pair, st, "sun", fn() { st.tr("Light or dark", "浅色或深色") }, fn() { st.set_dark(!st.dark.get()) }, d=36.0, glyph=18.0, ink=fn(p) { p.ink }, finger=true)
+        let _ = round_btn(pair, st, "search", fn() { st.tr("Search", "搜索") }, fn() { st.cmdk.set(true) }, d=36.0, glyph=18.0, ink=fn(p) { p.ink }, finger=true)
+      })
+      // (its foot a hairline)
+      let _ = bar.box(fn(rule : view::View) {
+        let _ = rule
+        .over(view::Live::Is(true), edges=(Some(0.0), None, Some(0.0), Some(0.0)))
+        .height(view::Live::Is(Some(1.0)))
+        .points(view::Live::Is(false))
+        .ground(view::Live::By(fn() { st.p().panel_edge }))
+      })
+    })
+    pages(panel, st, gutter_narrow)
+  })
+}
+
+///| The name the playground goes by, at the sidebar's top and the phone's top bar.
+pub let brand_name : String = "Invar"
+
+///| The name and the mark.
+fn brand(parent : view::View, st : St) -> Unit {
+  let _ = hrow(parent, 8.0, fn(r) {
+    let _ = r.box(fn(mark : view::View) {
+      let _ = mark.size(18.0, 18.0).center().radius(view::Live::Is(5.0)).ground(view::Live::By(fn() { st.p().accent }))
+      let _ = mark.box(fn(dot : view::View) {
+        let _ = dot.size(6.0, 6.0).radius(view::Live::Is(3.0)).ground(view::Live::Is(0xFFFFFFFFL))
+      })
+    })
+    let _ = txt(r, st, fn() { brand_name }, 14.0, weight=600, tracking=-0.2)
+  })
+}
+
+///| The top bar of the panel: the sidebar's button while it is folded, the thanks to Lucide, the look, the language, the size of words and
+///| the material at its end.
+fn topbar(panel : view::View, st : St) -> Unit {
+  let _ = panel.box(fn(bar : view::View) {
+    let _ = bar
+    .row(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .height(view::Live::Is(Some(topbar_h)))
+    .shrink(view::Live::Is(0.0))
+    .padding(view::Live::Is((gutter, 16.0, gutter, 10.0)))
+    .gap(view::Live::Is(6.0))
+    bar.show(fn() { !st.side_open.get() }, fn(b) {
+      let _ = round_btn(b, st, "panel-left", fn() { st.tr("Show sidebar", "显示侧栏") }, fn() { st.set_side(true) })
+    }, at_once=true)
+    // (the thanks to Lucide, whose icons draw every glyph here)
+    let _ = lucide_link(bar, st)
+    spring(bar)
+    theme_switch(bar, st)
+    let lang = pill(bar, st, fn() { st.lang.get().short() }, fn() { () }, trailing="chevron-down", on_at=fn(b) { st.toggle_menu(Menu::LangMenu, b) }, menu=Menu::LangMenu, lead=fn(b) {
+      circle_flag_by(b, st, fn() { st.lang.get().flag() }, 16.0)
+    })
+    // (a link that asked for the language menu: opened under this trigger once it is laid out)
+    if st.menu_at_pending.v == 2 {
+      st.menu_at_pending.v = 0
+      let _ = lang.at_moment(lang.cause_at() + 250.0, fn() { st.toggle_menu(Menu::LangMenu, lang) })
+    }
+    let _ = pill(bar, st, fn() { "Aa " + ["1.0×", "1.15×", "1.3×"][st.scale.get()] }, fn() { st.next_scale() })
+    let _ = pill(bar, st, fn() { material_words(st) }, fn() { st.set_glass(!st.glass.get()) }, icon="sparkles", accent=fn() { true }, filled=fn() { st.glass.get() }, edge=true)
+  })
+}
+
+///| The sun and the moon in one capsule, the chosen one raised, the raised round sliding across (`chosen_capsule`).
+fn theme_switch(parent : view::View, st : St) -> Unit {
+  let _ = parent.box(fn(track : view::View) {
+    let _ = track
+    .row(view::Live::Is(true))
+    .padding(view::Live::Is((3.0, 3.0, 3.0, 3.0)))
+    .gap(view::Live::Is(2.0))
+    .radius(view::Live::Is(16.0))
+    .shrink(view::Live::Is(0.0))
+    .ground(view::Live::By(fn() { st.p().muted }))
+    let cap = chosen_capsule(track, 2, fn() { if st.dark.get() { 1 } else { 0 } }, 3.0, 13.0, fn() { st.p().card }, shadow=fn() { (3.0, 1.0, st.p().shadow) })
+    for i in 0..<2 {
+      let dark = i == 1
+      let _ = press(track, fn() { if dark { "Dark" } else { "Light" } }, fn() { st.set_dark(dark) }, fn(b, hb) {
+        let on = fn() { st.dark.get() == dark }
+        cap.slot(i, b)
+        let _ = b
+        .size(26.0, 26.0)
+        .center()
+        .radius(view::Live::Is(13.0))
+        .ground(view::Live::By(fn() { if !on() && (hb.hovered() || hb.pressed()) { st.p().hover } else { 0L } }))
+        let _ = ico(b, st, if dark { "moon" } else { "sun" }, 15.0, ink=fn(p) { if on() { p.ink } else { p.ink3 } })
+      })
+    }
+  })
+}
+
+///| The page the panel shows.
+fn pages(panel : view::View, st : St, g : Double) -> Unit {
+  let _ = panel.box(fn(body : view::View) {
+    let _ = body.fill()
+    body.pick(fn() { st.page.get() }, fn(b, page) {
+      match page {
+        Page::Library => library_page(b, st, g)
+        Page::Detail => detail_page(b, st, g)
+        Page::Device => device_page(b, st, g)
+        Page::Desktop => desktop_page(b, st, g)
+        Page::Create => create_page(b, st, g)
+      }
+    }, at_once=true, contents=true)
+  })
+}
