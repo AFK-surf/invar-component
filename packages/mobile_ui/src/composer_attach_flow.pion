@@ -55,6 +55,8 @@ pub struct AttachHost {
   strip : signals::Ref[Option[(Double, Double, Double, Double)]]
   flights : signals::Ref[Array[AttachFlight]]
   flight_keys : signals::Signal[Array[String]]
+  // (the photographs on their way, each told to the one tile and the one thumbnail that ask after it alone)
+  flying_ids : signals::Keyed[String]
   serial : signals::Ref[Int]
 }
 
@@ -90,6 +92,7 @@ pub fn AttachHost::new() -> AttachHost {
     strip: ui::ref_new(None),
     flights: ui::ref_new([]),
     flight_keys: signals::signal([]),
+    flying_ids: signals::keyed(),
     serial: ui::ref_new(0),
   }
 }
@@ -100,14 +103,21 @@ fn AttachHost::flights_now(self : AttachHost) -> Array[AttachFlight] {
   self.flights.v
 }
 
-///| Whether the photograph `id` is on its way into the composer's head (followed): its thumbnail not seen yet.
+///| Whether the photograph `id` is on its way into the composer's head (followed): its thumbnail not seen yet. Told
+///| only when `id` itself starts or stops flying, never when another photograph does.
 pub fn AttachHost::flying(self : AttachHost, id : String) -> Bool {
-  for f in self.flights_now() {
-    if f.photo.id == id && !f.seated && !f.landed.get() {
-      return true
+  self.flying_ids.has(id)
+}
+
+///| The photographs on their way now, told to `flying_ids` (each member told alone).
+fn AttachHost::sync_flying(self : AttachHost) -> Unit {
+  let ids : Array[String] = []
+  for f in self.flights.v {
+    if !f.seated && !f.landed.untracked() {
+      ids.push(f.photo.id)
     }
   }
-  false
+  self.flying_ids.set(ids)
 }
 
 ///| How many photographs are on their way (followed).
@@ -153,20 +163,26 @@ pub fn AttachHost::place_strip(self : AttachHost, r : Option[(Double, Double, Do
 
 ///| Cancel any active flight for photograph `id` so `flying(id)` never remains stuck when removed mid-flight.
 pub fn AttachHost::cancel(self : AttachHost, id : String) -> Unit {
-  for f in self.flights.v {
-    if f.photo.id == id && !f.landed.untracked() {
-      f.landed.set(true)
+  signals::batch(fn() {
+    for f in self.flights.v {
+      if f.photo.id == id && !f.landed.untracked() {
+        f.landed.set(true)
+      }
     }
-  }
+    self.sync_flying()
+  })
 }
 
 ///| Cancel all active flights (e.g. when the composer sends or clears mid-flight).
 pub fn AttachHost::cancel_all(self : AttachHost) -> Unit {
-  for f in self.flights.v {
-    if !f.landed.untracked() {
-      f.landed.set(true)
+  signals::batch(fn() {
+    for f in self.flights.v {
+      if !f.landed.untracked() {
+        f.landed.set(true)
+      }
     }
-  }
+    self.sync_flying()
+  })
 }
 
 ///| Where the thumbnail of `id` is laid out in the window.
@@ -343,17 +359,24 @@ pub fn ComposerAttachFlow(
         }
       })
     })
-    let _ = layer.owns(fn() {
-      for f in host.flights.v {
-        f.landed.set(true)
-      }
-    })
+    let _ = layer.owns(fn() { host.cancel_all() })
   })
 }
 
 ///| The photographs `got` set flying from their tiles (or from the card's top/bottom inner edge when scrolled out of
 ///| viewport), those landed before let go of; none where motion is reduced.
 fn composer_attach_flow_fly(
+  layer : view::View,
+  host : AttachHost,
+  anchors : ComposerAnchors,
+  laid : signals::Signal[(Double, Double, Double, Double)],
+  got : Array[AttachPhoto],
+) -> Unit {
+  signals::batch(fn() { composer_attach_flow_fly_in(layer, host, anchors, laid, got) })
+}
+
+///| `composer_attach_flow_fly`'s body, its writes told as one.
+fn composer_attach_flow_fly_in(
   layer : view::View,
   host : AttachHost,
   anchors : ComposerAnchors,
@@ -472,6 +495,7 @@ fn composer_attach_flow_fly(
     keys.push(k)
   }
   host.flight_keys.set(keys)
+  host.sync_flying()
 }
 
 ///| Horizontal visible bounds `(left, right)` of the composer's thumbnail strip in the window.
@@ -654,19 +678,22 @@ fn composer_attach_flow_flyer(
     (x - lx, y - ly)
   }, also=anchors.head_ways.v)
   attached_thumbs_face(n, f.photo, SurfaceRadius::R(0.0))
-  composer_attach_flow_land(n, f, anchors, f.way.end())
+  composer_attach_flow_land(n, host, f, anchors, f.way.end())
 }
 
 ///| `f` let go of for its thumbnail at `at`, or later, as long as the head is still drawn off its place then.
-fn composer_attach_flow_land(n : view::View, f : AttachFlight, anchors : ComposerAnchors, at : Double) -> Unit {
+fn composer_attach_flow_land(n : view::View, host : AttachHost, f : AttachFlight, anchors : ComposerAnchors, at : Double) -> Unit {
   let _ = n.at_moment(at, fn() {
     let mut e = f.way.end()
     let h = anchors.head_end()
     e = if h > e { h } else { e }
     if e > at + 0.0001 {
-      composer_attach_flow_land(n, f, anchors, e)
+      composer_attach_flow_land(n, host, f, anchors, e)
     } else {
-      f.landed.set(true)
+      signals::batch(fn() {
+        f.landed.set(true)
+        host.sync_flying()
+      })
     }
   })
 }
