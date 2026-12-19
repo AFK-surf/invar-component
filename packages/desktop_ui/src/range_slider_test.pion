@@ -1,0 +1,235 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A window holding one range slider `w` wide from `low` to `high` within `0 … 100`, kept `10` apart.
+fn range_slider_test_scene(
+  low : signals::Signal[Double],
+  high : signals::Signal[Double],
+  preset~ : signals::Signal[desktop_tokens::SuitePreset] = test_support_preset(),
+  disabled~ : () -> Bool = fn() { false },
+  told~ : signals::Ref[Int] = signals::ref_new(0),
+  w~ : Double = 324.0,
+  step? : Double,
+  min_gap~ : Double = 10.0,
+) -> ui::Tester {
+  test_support_tester(preset, fn(p) {
+    let _ = p.box(fn(col : view::View) -> Unit {
+      let _ = col.width(view::Live::Is(Some(w)))
+      let _ = RangeSlider(col, low=fn() { low.get() }, high=fn() { high.get() }, on_change=fn(l, h) {
+        told.v = told.v + 1
+        low.set(l)
+        high.set(h)
+      }, min=0.0, max=100.0, step?=step, min_gap~, label="Price", disabled~)
+    })
+  })
+}
+
+///| `c` holds, else the test stops saying `what`.
+fn range_slider_test_holds(c : Bool, what : String) -> Unit {
+  if !c {
+    abort(what)
+  }
+}
+
+///| The track's target `(x, y, w, h)`.
+fn range_slider_test_rect(t : ui::Tester) -> (Double, Double, Double, Double) {
+  t.all(view::Role::Group, label="Price")[0].rect
+}
+
+///| The two knobs as drawn, the least first (by where they stand), and where each is in the drawing order.
+fn range_slider_test_knobs(t : ui::Tester) -> Array[(view::Drawn, Int)] {
+  let out : Array[(view::Drawn, Int)] = []
+  let ds = t.drawn()
+  for i = 0; i < ds.length(); i = i + 1 {
+    let d = ds[i]
+    if d.w == desktop_tokens::slider_knob_w && d.h == desktop_tokens::slider_knob_h {
+      out.push((d, i))
+    }
+  }
+  if out.length() != 2 {
+    abort("expected two knobs, drew \{out.length()}")
+  }
+  if out[0].0.x > out[1].0.x {
+    [out[1], out[0]]
+  } else {
+    out
+  }
+}
+
+///| Where the `i`th knob's middle stands along the track, `0 … 1`.
+fn range_slider_test_at(t : ui::Tester, i : Int) -> Double {
+  let (x, _, w, _) = range_slider_test_rect(t)
+  let k = range_slider_test_knobs(t)[i].0
+  (k.x + k.w / 2.0 - x - desktop_tokens::slider_knob_w / 2.0) / (w - desktop_tokens::slider_knob_w)
+}
+
+///| Whether the knob `k` is drawn over the rest of its track (`View::drawn_over_in`).
+fn range_slider_test_raised(k : view::Drawn) -> Bool {
+  match ui::view_tree() {
+    Some(tree) => {
+      for r in tree.raised_blocks() {
+        if tree.holds(r.1, k.id) {
+          return true
+        }
+      }
+      false
+    }
+    None => false
+  }
+}
+
+///| How much wider the `i`th knob is drawn than at rest.
+fn range_slider_test_swell(t : ui::Tester, i : Int) -> Double {
+  match ui::view_tree() {
+    Some(tree) => tree.ground_drawn_of(range_slider_test_knobs(t)[i].0.id).dw
+    None => abort("no tree")
+  }
+}
+
+test "range_slider: two knobs at the least and the most, the accent between them, read out as two sliders" {
+  let low = signals::signal(20.0)
+  let high = signals::signal(80.0)
+  let t = range_slider_test_scene(low, high)
+  assert_true(test_support_near(range_slider_test_at(t, 0), 0.2))
+  assert_true(test_support_near(range_slider_test_at(t, 1), 0.8))
+  let th = desktop_tokens::Theme::light()
+  assert_eq(test_support_count(t, fn(d) { d.h == desktop_tokens::slider_track_h && d.ground == th.accent }), 1)
+  let sliders = t.all(view::Role::Slider)
+  assert_eq(sliders.length(), 2)
+  assert_eq(sliders[0].label, "Price Minimum")
+  assert_eq(sliders[1].label, "Price Maximum")
+  t.dispose()
+}
+
+test "range_slider: a drag carries one knob, swelled and over the other, nothing laid out; it stops short of the other" {
+  let low = signals::signal(20.0)
+  let high = signals::signal(80.0)
+  let t = range_slider_test_scene(low, high)
+  let (x, y, w, h) = range_slider_test_rect(t)
+  let r = desktop_tokens::slider_knob_w / 2.0
+  let travel = w - 2.0 * r
+  let x0 = x + r + 0.2 * travel
+  let cy = y + h / 2.0
+  t.touch(0, x0, cy)
+  let _ = t.frames(2, ms=16.0)
+  let mut most = 0
+  for i = 1; i <= 30; i = i + 1 {
+    t.touch(1, x0 + i.to_double() * 8.0, cy)
+    for _j = 0; _j < 2; _j = _j + 1 {
+      if t.frame_as_host() {
+        let p = t.frame_perf()
+        let l = if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+        most = if l > most { l } else { most }
+      }
+    }
+  }
+  assert_eq(most, 0)
+  // (stopped `min_gap` short of the most)
+  range_slider_test_holds(test_support_near(low.get(), 70.0, tol=0.5), "line 113: low \{low.get()} high \{high.get()}")
+  let _ = t.frames(20, ms=16.0)
+  let ks = range_slider_test_knobs(t)
+  // (the knob carried is drawn over the other: raised in the track, the other not)
+  range_slider_test_holds(range_slider_test_raised(ks[0].0) && !range_slider_test_raised(ks[1].0), "raised")
+  range_slider_test_holds(range_slider_test_swell(t, 0) > 0.0, "line 117: low \{low.get()} high \{high.get()}")
+  range_slider_test_holds(test_support_near(range_slider_test_swell(t, 1), 0.0), "line 118: low \{low.get()} high \{high.get()}")
+  t.touch(2, x0 + 240.0, cy)
+  let _ = t.frames(60, ms=16.0)
+  range_slider_test_holds(test_support_near(range_slider_test_swell(t, 0), 0.0), "line 121: low \{low.get()} high \{high.get()}")
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+test "range_slider: each knob takes the keyboard's focus on its own, ringed; the keys move it, never past the other" {
+  let low = signals::signal(20.0)
+  let high = signals::signal(80.0)
+  let t = range_slider_test_scene(low, high)
+  t.tab()
+  let _ = t.frames(4, ms=16.0)
+  match t.focused() {
+    Some(n) => assert_eq(n.label, "Price Minimum")
+    None => abort("no focus")
+  }
+  assert_eq(test_support_count(t, fn(d) { d.ring.0 > 0.0 }), 1)
+  assert_eq(range_slider_test_knobs(t)[0].0.ring.0, desktop_tokens::focus_w)
+  t.key(ui::key_code_right)
+  range_slider_test_holds(test_support_near(low.get(), 21.0), "line 139: low \{low.get()} high \{high.get()}")
+  t.key(ui::key_code_end)
+  range_slider_test_holds(test_support_near(low.get(), 70.0), "line 141: low \{low.get()} high \{high.get()}")
+  t.tab()
+  let _ = t.frames(4, ms=16.0)
+  match t.focused() {
+    Some(n) => assert_eq(n.label, "Price Maximum")
+    None => abort("no focus")
+  }
+  t.key(ui::key_code_end)
+  assert_eq(high.get(), 100.0)
+  range_slider_test_holds(range_slider_test_raised(range_slider_test_knobs(t)[1].0), "keyed knob raised")
+  test_support_composited(t, fn() { t.key(ui::key_code_page_down) }, label="page")
+  range_slider_test_holds(test_support_near(high.get(), 90.0), "line 151: low \{low.get()} high \{high.get()}")
+  t.key(ui::key_code_home)
+  range_slider_test_holds(test_support_near(high.get(), 80.0), "line 153: low \{low.get()} high \{high.get()}")
+  t.dispose()
+}
+
+test "range_slider: a press on the track brings the nearer knob there; disabled, nothing moves it" {
+  let low = signals::signal(20.0)
+  let high = signals::signal(80.0)
+  let t = range_slider_test_scene(low, high)
+  let (x, y, w, h) = range_slider_test_rect(t)
+  let r = desktop_tokens::slider_knob_w / 2.0
+  test_support_composited(t, fn() { t.tap(x + r + 0.6 * (w - 2.0 * r), y + h / 2.0) }, label="press")
+  range_slider_test_holds(test_support_near(high.get(), 60.0, tol=0.5), "line 164: low \{low.get()} high \{high.get()}")
+  assert_eq(low.get(), 20.0)
+  t.dispose()
+  let l2 = signals::signal(20.0)
+  let h2 = signals::signal(80.0)
+  let told = signals::ref_new(0)
+  let t2 = range_slider_test_scene(l2, h2, disabled=fn() { true }, told~)
+  let (x2, y2, w2, hh) = range_slider_test_rect(t2)
+  t2.tap(x2 + w2 * 0.5, y2 + hh / 2.0)
+  t2.drag(x2 + r + 0.2 * (w2 - 2.0 * r), y2 + hh / 2.0, x2 + w2 * 0.5, y2 + hh / 2.0)
+  t2.tab()
+  t2.key(ui::key_code_right)
+  let _ = t2.frames(20, ms=16.0)
+  assert_eq(told.v, 0)
+  t2.dispose()
+}
+
+test "range_slider: on a step, a knob stops short of the other on a step, never a value off them" {
+  assert_eq(range_slider_most_low(80.0, 15.0, 0.0, 100.0, 10.0), 60.0)
+  assert_eq(range_slider_least_high(20.0, 15.0, 0.0, 100.0, 10.0), 40.0)
+  assert_eq(range_slider_most_low(80.0, 15.0, 0.0, 100.0, 0.0), 65.0)
+  assert_eq(range_slider_most_low(10.0, 15.0, 0.0, 100.0, 10.0), 0.0)
+  let low = signals::signal(20.0)
+  let high = signals::signal(80.0)
+  let t = range_slider_test_scene(low, high, step=10.0, min_gap=15.0)
+  t.tab()
+  t.key(ui::key_code_end)
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(low.get(), 60.0)
+  assert_eq(t.all(view::Role::Slider)[0].value, "60")
+  // (the knob stands on the value it says)
+  assert_true(test_support_near(range_slider_test_at(t, 0), 0.6))
+  t.tab()
+  t.key(ui::key_code_home)
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(high.get(), 80.0)
+  assert_true(high.get() - low.get() >= 15.0)
+  t.dispose()
+}
+
+test "range_slider: the knob the keyboard's focus comes to rises over the other" {
+  let low = signals::signal(50.0)
+  let high = signals::signal(60.0)
+  let t = range_slider_test_scene(low, high)
+  t.tab()
+  let _ = t.frames(4, ms=16.0)
+  range_slider_test_holds(range_slider_test_raised(range_slider_test_knobs(t)[0].0), "least raised")
+  t.tab()
+  let _ = t.frames(4, ms=16.0)
+  let ks = range_slider_test_knobs(t)
+  range_slider_test_holds(range_slider_test_raised(ks[1].0) && !range_slider_test_raised(ks[0].0), "most raised")
+  t.dispose()
+}
