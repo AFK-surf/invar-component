@@ -1,0 +1,160 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A six-cell code field of `field` in two groups, its row held in `held`, the codes it completes told into `done`.
+fn input_otp_test_one(
+  p : view::View,
+  held : signals::Ref[Option[view::View]],
+  field : ui::Field,
+  done : signals::Ref[Array[String]],
+  secure~ : Bool = false,
+  numeric~ : Bool = true,
+  invalid~ : () -> Bool = fn() { false },
+  disabled~ : () -> Bool = fn() { false },
+) -> Unit {
+  let v = InputOTP(p, field~, secure~, numeric~, invalid~, disabled~, on_complete=fn(c) { done.v.push(c) })
+  held.v = Some(v)
+}
+
+///| The cells drawn now, left to right: every node `otp_cell_w × otp_cell_h` with a ground.
+fn input_otp_test_cells(t : ui::Tester) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.w == desktop_tokens::otp_cell_w && d.h == desktop_tokens::otp_cell_h && d.ground != 0L {
+      out.push(d)
+    }
+  }
+  out
+}
+
+///| Which cell shows the keys' ring now (`-1`: none).
+fn input_otp_test_lit(t : ui::Tester) -> Int {
+  let cells = input_otp_test_cells(t)
+  let mut lit = -1
+  for i = 0; i < cells.length(); i = i + 1 {
+    if cells[i].ring.0 > 0.0 {
+      lit = if lit < 0 { i } else { 100 }
+    }
+  }
+  lit
+}
+
+test "input_otp: the code is figures only, cut to its length; a key with nothing for it is refused" {
+  assert_eq(otp_code_of("12-34 56", 6), "123456")
+  assert_eq(otp_code_of("Code: 987654321", 6), "987654")
+  assert_eq(otp_code_of("ab12cd", 6, numeric=false), "ab12cd")
+  assert_true(otp_refused("12", "12a", 6))
+  assert_true(otp_refused("123456", "1234567", 6))
+  assert_true(!otp_refused("12", "123", 6))
+  assert_true(!otp_refused("123", "12", 6))
+}
+
+test "input_otp: six cells in two groups parted by a dash, each a field's box on the ladder" {
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let done : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = test_support_tester(test_support_preset(), fn(p) { input_otp_test_one(p, held, ui::Field::new(), done) })
+  let cells = input_otp_test_cells(t)
+  assert_eq(cells.length(), 6)
+  let th = desktop_tokens::Theme::light()
+  for c in cells {
+    a_field_test_is(c.ground, th.well, what="cell fill")
+    assert_eq(c.radius, desktop_tokens::field_r)
+    assert_eq(c.edge, (desktop_tokens::field_edge_w, th.hair))
+  }
+  let row = test_support_drawn(t, test_support_node(held))
+  let w = 6.0 * desktop_tokens::otp_cell_w + desktop_tokens::otp_dash + 6.0 * desktop_tokens::otp_gap
+  assert_eq(row.w, w)
+  assert_eq(row.h, desktop_tokens::otp_cell_h)
+  // (the two groups: a dash's room and two gaps between the third and the fourth cell)
+  assert_eq(cells[3].x - (cells[2].x + cells[2].w), desktop_tokens::otp_dash + 2.0 * desktop_tokens::otp_gap)
+}
+
+test "input_otp: a click gives it the keys; each figure goes in the next cell, the ring passes on without a layout; Backspace takes one back" {
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let done : signals::Ref[Array[String]] = signals::ref_new([])
+  let field = ui::Field::new()
+  let t = test_support_tester(test_support_preset(), fn(p) { input_otp_test_one(p, held, field, done) })
+  let cells = input_otp_test_cells(t)
+  t.tap(cells[4].x + cells[4].w / 2.0, cells[4].y + cells[4].h / 2.0)
+  let _ = t.frames(30, ms=16.0)
+  assert_true(field.focused())
+  // (the caret is after the last figure whatever cell was clicked: the first cell's ring)
+  assert_eq(input_otp_test_lit(t), 0)
+  a_field_test_edited(t, fn() { t.type_text("4") }, label="first figure", caret=true)
+  assert_eq(input_otp_test_lit(t), 1)
+  let _ = test_support_words(t, "4")
+  a_field_test_edited(t, fn() { t.type_text("2") }, label="second figure", caret=true)
+  assert_eq(input_otp_test_lit(t), 2)
+  a_field_test_edited(t, fn() { t.backspace() }, label="taken back", caret=true)
+  assert_eq(field.text(), "4")
+  assert_eq(input_otp_test_lit(t), 1)
+  t.type_text("21337")
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(field.text(), "421337")
+  assert_eq(done.v, ["421337"])
+  // (full: the last cell keeps the ring)
+  assert_eq(input_otp_test_lit(t), 5)
+}
+
+test "input_otp: a letter is refused with a small shake on the compositor; a code pasted whole is spread across the cells" {
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let done : signals::Ref[Array[String]] = signals::ref_new([])
+  let field = ui::Field::new()
+  let t = test_support_tester(test_support_preset(), fn(p) { input_otp_test_one(p, held, field, done) })
+  let row = test_support_node(held)
+  let rest = test_support_drawn(t, row).x
+  field.focus()
+  let _ = t.frames(30, ms=16.0)
+  t.type_text("1")
+  let _ = t.frames(30, ms=16.0)
+  // (refused: the code as it was, the row shaken across and back to its place)
+  t.type_text("x")
+  let mut moved = 0.0
+  for _i = 0; _i < 12; _i = _i + 1 {
+    t.frame(ms=8.0)
+    let dx = (test_support_drawn(t, row).x - rest).abs()
+    moved = if dx > moved { dx } else { moved }
+  }
+  assert_eq(field.text(), "1")
+  debug_assert(moved > 1.0, "the row shook \{moved}pt")
+  a_field_test_keyed(t, fn() { () }, label="shake settles")
+  assert_eq(test_support_drawn(t, row).x, rest)
+  // (pasted whole, words round it dropped)
+  field.set("")
+  let _ = t.frames(10, ms=16.0)
+  t.paste("Your code: 123-456")
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(field.text(), "123456")
+  assert_eq(done.v, ["123456"])
+}
+
+test "input_otp: said wrong every cell turns red and the row shakes; secure draws dots; disabled takes nothing" {
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let done : signals::Ref[Array[String]] = signals::ref_new([])
+  let wrong = signals::signal(false)
+  let off = signals::signal(false)
+  let field = ui::Field::new(text="123456")
+  let preset = test_support_preset()
+  let t = test_support_tester(preset, fn(p) { input_otp_test_one(p, held, field, done, secure=true, invalid=fn() { wrong.get() }, disabled=fn() { off.get() }) })
+  let th = desktop_tokens::Theme::light()
+  // (six dots, no figure drawn)
+  assert_eq(test_support_count(t, fn(d) { d.w == desktop_tokens::otp_dot && d.h == desktop_tokens::otp_dot && d.ground == th.ink }), 6)
+  test_support_composited(t, fn() { wrong.set(true) }, label="wrong")
+  for c in input_otp_test_cells(t) {
+    a_field_test_is(c.edge.1, th.danger, what="wrong cell")
+  }
+  off.set(true)
+  let _ = t.frames(30, ms=16.0)
+  let cells = input_otp_test_cells(t)
+  t.tap(cells[0].x + 4.0, cells[0].y + 4.0)
+  let _ = t.frames(30, ms=16.0)
+  assert_true(!field.focused())
+  assert_eq(test_support_idle(t), 0)
+  test_support_composited(t, fn() { preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), style: desktop_tokens::DesktopStyle::Lyra }) }, label="Lyra")
+  for c in input_otp_test_cells(t) {
+    assert_eq(c.radius, 0.0)
+  }
+  test_support_composited(t, fn() { preset.set(preset.get().with_dark(true)) }, label="dark")
+}
