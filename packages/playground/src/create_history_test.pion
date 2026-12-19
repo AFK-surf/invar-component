@@ -1,0 +1,255 @@
+///| `#/create`'s pure parts: the suite's axes and code, shuffle with locks, undo and redo, the keys, the look.
+
+test "create suite: eight axes as ui.shadcn.com/create has them, every option named once" {
+  debug_assert(suite_axes.length() == 8)
+  let sizes = amap(suite_axes, fn(a) { a.options.length() })
+  debug_assert(sizes == [8, 7, 18, 18, 3, 3, 4, 2], amap(sizes, fn(n) { n.to_string() }).join(","))
+  for a in suite_axes {
+    let seen : Array[String] = []
+    for o in a.options {
+      debug_assert(!has_str(seen, o), "\{a.key}: \{o} twice")
+      seen.push(o)
+    }
+    debug_assert(a.en != "" && a.zh != "" && a.key != "")
+  }
+  debug_assert(suite_axes[ax_style].options[3] == "Lyra" && suite_axes[ax_base].options[3] == "Mauve")
+  debug_assert(suite_axes[ax_theme].options[0] == "Base" && suite_axes[ax_theme].options[1] == "Blue" && suite_axes[ax_theme].options[2] == "Amber")
+  debug_assert(suite_axes[ax_material].options == ["Solid", "LiquidGlass"])
+}
+
+test "create suite: picks held to their axes" {
+  let s = Suite::of([99, -1, 3])
+  debug_assert(s.pick(ax_style) == 0 && s.pick(ax_base) == 0 && s.pick(ax_theme) == 3 && s.pick(ax_material) == 0)
+  let t = s.with(ax_style, 3).with(ax_material, 1).with(ax_font, 40)
+  debug_assert(t.name(ax_style) == "Lyra" && t.name(ax_material) == "LiquidGlass" && t.pick(ax_font) == 0)
+  debug_assert(!t.same(s) && t.same(Suite::of(t.picks)))
+  // (the suite it came from untouched)
+  debug_assert(s.pick(ax_style) == 0)
+}
+
+test "create code: seven characters, every suite of every axis read back the same" {
+  let d = suite_default()
+  debug_assert(d.code().length() == 7 && d.code().starts_with("d"), d.code())
+  match suite_of_code(d.code()) {
+    Some(x) => debug_assert(x.same(d))
+    None => debug_assert(false, "default not read back")
+  }
+  // (each option of each axis alone, and a suite with every axis at its last option)
+  let last = Suite::of(amap(suite_axes, fn(a) { a.options.length() - 1 }))
+  let cases = [last]
+  for a in 0..<suite_axes.length() {
+    for v in 0..<suite_axes[a].options.length() {
+      cases.push(d.with(a, v))
+    }
+  }
+  let codes : Array[String] = []
+  for s in cases {
+    let c = s.code()
+    match suite_of_code(c) {
+      Some(x) => debug_assert(x.same(s), "\{c} read back as another suite")
+      None => debug_assert(false, "\{c} refused")
+    }
+    codes.push(c)
+  }
+  // (two suites never one code)
+  for i in 0..<cases.length() {
+    for j in (i + 1)..<cases.length() {
+      debug_assert(cases[i].same(cases[j]) || codes[i] != codes[j], "\{codes[i]} twice")
+    }
+  }
+}
+
+test "create code: pasted with --preset or spaces read; typos, other versions and numbers past the axes refused" {
+  let s = suite_default().with(ax_style, 5).with(ax_theme, 2).with(ax_font, 1)
+  let c = s.code()
+  debug_assert(suite_of_code("  --preset " + c + "\n") is Some(_))
+  debug_assert(suite_of_code("--preset=" + c) is Some(_))
+  debug_assert(suite_of_code(upper_ascii("--preset " + c)) is Some(_))
+  // (either case)
+  match suite_of_code(upper_ascii(c)) {
+    Some(x) => debug_assert(x.same(s), "upper case read as another suite")
+    None => debug_assert(false, "upper case refused")
+  }
+  debug_assert(suite_of_code("") is None && suite_of_code("--preset") is None && suite_of_code(c + "x") is None)
+  debug_assert(suite_of_code("b" + from_byte(c, 1)) is None, "another version read")
+  // (each digit changed once, and each pair of neighbours swapped: none read)
+  let digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+  for i in 1..<c.length() {
+    let was = c.slice(i, i + 1).to_string()
+    let other = if was == "7" { "8" } else { "7" }
+    debug_assert(other != was)
+    let typo = c.slice(0, i).to_string() + other + from_byte(c, i + 1)
+    debug_assert(suite_of_code(typo) is None, "typo \{typo} read")
+  }
+  for i in 1..<(c.length() - 2) {
+    let a = c.slice(i, i + 1).to_string()
+    let b = c.slice(i + 1, i + 2).to_string()
+    if a != b {
+      let swapped = c.slice(0, i).to_string() + b + a + from_byte(c, i + 2)
+      debug_assert(suite_of_code(swapped) is None, "swap \{swapped} read")
+    }
+  }
+  // (a number past every suite the axes hold: the highest body, its check digit right)
+  let body = "zzzzz"
+  let past = "d" + body + digits.slice(code_check(body), code_check(body) + 1).to_string()
+  debug_assert(suite_of_code(past) is None, "\{past} read")
+  // (a character that is no digit)
+  debug_assert(suite_of_code("d-0000" + "0") is None)
+}
+
+test "create shuffle: locked axes kept, never the same suite while one is free, the same seed the same draw" {
+  let s = suite_default().with(ax_style, 3).with(ax_base, 3).with(ax_theme, 2)
+  let locked = Array::make(suite_axes.length(), false)
+  locked[ax_style] = true
+  locked[ax_theme] = true
+  let mut moved = 0
+  for seed in 1..<200 {
+    let t = suite_shuffle(s, locked, seed.to_int64())
+    debug_assert(t.pick(ax_style) == 3 && t.pick(ax_theme) == 2, "a locked axis moved")
+    debug_assert(!t.same(s), "seed \{seed}: the same suite")
+    debug_assert(t.same(suite_shuffle(s, locked, seed.to_int64())), "seed \{seed} drew two suites")
+    if t.pick(ax_base) != s.pick(ax_base) {
+      moved = moved + 1
+    }
+  }
+  // (every free axis drawn: the base moved on most seeds)
+  debug_assert(moved > 150, "base moved \{moved} of 199")
+  // (all locked: the same suite back)
+  let all = Array::make(suite_axes.length(), true)
+  debug_assert(suite_shuffle(s, all, 7L).same(s))
+  // (one axis free: always another option of it)
+  let one = Array::make(suite_axes.length(), true)
+  one[ax_material] = false
+  for seed in 0..<20 {
+    let t = suite_shuffle(s, one, seed.to_int64())
+    debug_assert(t.pick(ax_material) == 1 && t.with(ax_material, 0).same(s))
+  }
+  // (a lock list shorter than the axes: the rest free)
+  debug_assert(!suite_shuffle(s, [], 3L).same(s))
+}
+
+test "create history: push, undo, redo, reset; a branch drops what was undone; capped" {
+  let d = suite_default()
+  let a = d.with(ax_style, 1)
+  let b = a.with(ax_base, 2)
+  let c = b.with(ax_theme, 5)
+  let h0 = History::at(d)
+  debug_assert(!h0.can_undo() && !h0.can_redo())
+  debug_assert(h0.undo().now().same(d) && h0.redo().now().same(d))
+  // (the same suite again is no step)
+  debug_assert(!h0.push(d).can_undo())
+  let h = h0.push(a).push(b).push(c)
+  debug_assert(h.now().same(c) && h.can_undo() && !h.can_redo())
+  let u = h.undo().undo()
+  debug_assert(u.now().same(a) && u.can_redo())
+  let r = u.redo()
+  debug_assert(r.now().same(b) && r.can_redo() && r.redo().now().same(c) && !r.redo().can_redo())
+  // (the history it came from untouched)
+  debug_assert(h.now().same(c) && u.now().same(a))
+  // (a new pick after undo drops the steps undone)
+  let x = a.with(ax_font, 2)
+  let br = u.push(x)
+  debug_assert(br.now().same(x) && !br.can_redo() && br.undo().now().same(a))
+  // (reset: a step to the default, undone back)
+  let rs = h.reset()
+  debug_assert(rs.now().same(d) && rs.undo().now().same(c))
+  debug_assert(!h0.reset().can_undo(), "reset at the default is no step")
+  // (capped: the oldest let go)
+  let mut long = History::at(d)
+  for i in 0..<(history_cap + 50) {
+    long = long.push(d.with(ax_theme, i % 2 + 1).with(ax_chart, i % 18))
+  }
+  let mut back = 0
+  while long.can_undo() {
+    long = long.undo()
+    back = back + 1
+  }
+  debug_assert(back == history_cap, "\{back} steps back")
+}
+
+test "create keys: R shuffle, ⇧R reset, O open, D light/dark, ⌘Z undo, ⇧⌘Z redo, ⌘P navigate; none at all while typing" {
+  let k = letter_key
+  debug_assert(create_key_act(k("r"), 0, false) == CreateAct::Shuffle)
+  debug_assert(create_key_act(k("r"), ui::mod_shift_key, false) == CreateAct::Reset)
+  // (a host giving the capital's code)
+  debug_assert(create_key_act(1082, ui::mod_shift_key, false) == CreateAct::Reset)
+  debug_assert(create_key_act(k("o"), 0, false) == CreateAct::OpenPreset)
+  debug_assert(create_key_act(k("d"), 0, false) == CreateAct::LightDark)
+  debug_assert(create_key_act(k("z"), ui::mod_cmd, false) == CreateAct::Undo)
+  debug_assert(create_key_act(k("z"), ui::mod_ctrl, false) == CreateAct::Undo)
+  debug_assert(create_key_act(k("z"), ui::mod_cmd | ui::mod_shift_key, false) == CreateAct::Redo)
+  debug_assert(create_key_act(k("p"), ui::mod_cmd, false) == CreateAct::Navigate)
+  // (typing: nothing acts — neither bare letters nor ⌘ chords)
+  debug_assert(create_key_act(k("r"), 0, true) == CreateAct::NoAct && create_key_act(k("d"), 0, true) == CreateAct::NoAct)
+  debug_assert(create_key_act(k("z"), ui::mod_cmd, true) == CreateAct::NoAct, "⌘Z taken from a field's own undo")
+  debug_assert(create_key_act(k("p"), ui::mod_cmd, true) == CreateAct::NoAct)
+  // (never the browser's: ⌘R, ⌘O, ⌘D; ⌥ anything; other letters)
+  debug_assert(create_key_act(k("r"), ui::mod_cmd, false) == CreateAct::NoAct)
+  debug_assert(create_key_act(k("o"), ui::mod_cmd, false) == CreateAct::NoAct)
+  debug_assert(create_key_act(k("d"), ui::mod_cmd, false) == CreateAct::NoAct)
+  debug_assert(create_key_act(k("r"), ui::mod_alt, false) == CreateAct::NoAct)
+  debug_assert(create_key_act(k("x"), 0, false) == CreateAct::NoAct && create_key_act(k("o"), ui::mod_shift_key, false) == CreateAct::NoAct)
+}
+
+test "create look: every suite drawn, words readable on the primary, each axis changes what it says it does" {
+  let d = suite_default()
+  for dark in [false, true] {
+    let base = suite_look(d, dark)
+    // (the default is Vega on Neutral with Blue accent/chart: ink on paper)
+    debug_assert(base.edged && !base.caps && base.card_r == 12.0 && !base.glass)
+    for a in 0..<suite_axes.length() {
+      for v in 0..<suite_axes[a].options.length() {
+        let l = suite_look(d.with(a, v), dark)
+        // (words on the primary at least as far apart in lightness as a button needs)
+        let gap = lightness(l.primary) - lightness(l.on_primary)
+        let apart = if gap < 0.0 { -gap } else { gap }
+        debug_assert(apart > 0.3, "\{suite_axes[a].key}=\{v} dark=\{dark}: primary and its words \{apart} apart")
+        debug_assert(lightness(l.ink) - lightness(l.card) > 0.5 || lightness(l.card) - lightness(l.ink) > 0.5)
+        if v != d.pick(a) {
+          match a {
+            0 => debug_assert(l.card_r != base.card_r || l.ctrl_h != base.ctrl_h || l.caps != base.caps)
+            1 => debug_assert(l.bg != base.bg || l.ink2 != base.ink2, "base \{v} looks as Neutral")
+            2 => debug_assert(l.primary != base.primary && l.chart == base.chart)
+            3 => debug_assert(l.chart != base.chart && l.primary == base.primary)
+            4 => debug_assert(l.heading_face != base.heading_face && l.body_face == base.body_face)
+            5 => debug_assert(l.body_face != base.body_face && l.heading_face == base.heading_face)
+            6 => debug_assert(l.icons == v)
+            _ => debug_assert(l.glass)
+          }
+        }
+      }
+    }
+  }
+  // (light and dark of one suite apart)
+  debug_assert(suite_look(d, false).bg != suite_look(d, true).bg)
+  // (the badges: a colour for the colour axes only)
+  debug_assert(swatch_of(d, ax_base, 3) != swatch_of(d, ax_base, 0) && swatch_of(d, ax_style, 1) == 0L)
+  debug_assert(swatch_of(d, ax_theme, 2) == swatch_of(d, ax_chart, 2))
+}
+
+test "create code export: the preset decoded from the suite's code, its dependency in pion.toml" {
+  let s = suite_default().with(ax_style, 3).with(ax_theme, 1)
+  let code = suite_code_snippet(s)
+  debug_assert(code.contains("SuitePreset::decode(\"" + s.code() + "\")"))
+  debug_assert(code.contains("desktop_tokens::provide_suite(root, fn() { preset })"))
+  debug_assert(code.contains("import \"view\""))
+  // (every line whole in the dialog: none past its columns once broken after its commas, for the longest suite too)
+  for x in [s, Suite::of(amap(suite_axes, fn(a) { a.options.length() - 1 }))] {
+    for l in code_lines(suite_code_snippet(x), most=code_dialog_cols) {
+      debug_assert(l.length() <= code_dialog_cols, "\{l.length()}: \{l}")
+    }
+  }
+  debug_assert(code.contains("[dependencies]") && code.contains("subdir = \"packages/desktop_tokens\""))
+  debug_assert(code.contains("Lyra on Neutral"), code)
+  debug_assert(suite_summary(s).starts_with("Lyra, Neutral, Blue"))
+}
+
+///| `s` with its ASCII small letters made capitals.
+fn upper_ascii(s : String) -> String {
+  let mut out = ""
+  for i in 0..<s.length() {
+    let b = byte_at(s, i)
+    out = out + (if b >= 97 && b <= 122 { b - 32 } else { b }).unsafe_to_char().to_string()
+  }
+  out
+}
