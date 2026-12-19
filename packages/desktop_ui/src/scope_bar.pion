@@ -20,19 +20,6 @@ import "signals"
 import "ui"
 import "view"
 
-///| How wide each scope is: its words as they are set now and `scope_bar_pad` either side, a pointer's least at the
-///| least.
-fn scope_bar_widths(scopes : Array[String], reach : Double, pad : Double) -> Array[Double] {
-  let s = desktop_tokens::scope_bar_style
-  let px = s.size() * desktop_tokens::type_scale()
-  let out : Array[Double] = []
-  for name in scopes {
-    let w = ui::measure_text_width(name, px, weight=desktop_tokens::scope_bar_weight).ceil() + 2.0 * pad
-    out.push(if w > reach { w } else { reach })
-  }
-  out
-}
-
 ///| Where the pill is drawn with it at `pos` (counted in scopes): between the place and width of the two scopes it
 ///| stands between, as far as it has come.
 fn scope_bar_pill_at(starts : Array[Double], widths : Array[Double], pos : Double) -> (Double, Double) {
@@ -57,22 +44,15 @@ fn scope_bar_lit(pos : Double, i : Int) -> Double {
 }
 
 ///| The scopes in `row`: the pill under the chosen one, sliding as another is chosen, and each scope a radio washed
-///| under the pointer, its words lit as the pill comes.
+///| under the pointer, its words lit as the pill comes. Where each scope stands and how wide it is is read from where it
+///| is laid out (its words set in the suite's face, at the size and density drawn), never measured apart, and only
+///| once a layout changes it: the pill's way reads it, never lays anything out. One stop of Tab, on the chosen scope;
+///| the arrow keys, Home and End choose another (`RovingRadios`).
 fn scope_bar_scopes(row : view::View, scopes : Array[String], selected : () -> Int, on_select : (Int) -> Unit, disabled : () -> Bool) -> Unit {
-  let reach = hit_of(row)
+  let n = scopes.length()
   let gap = fn() { desktop_tokens::theme(row).gap(desktop_tokens::scope_bar_scope_gap) }
-  let pad = fn() { desktop_tokens::theme(row).gap(desktop_tokens::scope_bar_pad) }
-  // (each scope's width at the size words are set now, measured once a size and density, never as the pill goes)
-  let geometry = row.memo(fn() {
-    let ws = scope_bar_widths(scopes, reach, pad())
-    let starts : Array[Double] = []
-    let mut x = 0.0
-    for w in ws {
-      starts.push(x)
-      x = x + w + gap()
-    }
-    (starts, ws)
-  })
+  // (each scope's start in the row and its width, as laid out)
+  let geometry : signals::Signal[(Array[Double], Array[Double])] = signals::signal((Array::make(n, 0.0), Array::make(n, 0.0)))
   let _ = row
   .row(view::Live::Is(true))
   .shrink(view::Live::Is(0.0))
@@ -83,7 +63,7 @@ fn scope_bar_scopes(row : view::View, scopes : Array[String], selected : () -> I
   let at = motion::NodeWay::new(signals::untracked(selected).to_double())
   let _ = row.owns(fn() { at.stop() })
   row.reacts(selected, at_start=false, fn(i : Int) {
-    let (_, ws) = signals::untracked(geometry)
+    let (_, ws) = signals::untracked(fn() { geometry.get() })
     let mut wide = 0.0
     for w in ws {
       wide = if w > wide { w } else { wide }
@@ -99,35 +79,66 @@ fn scope_bar_scopes(row : view::View, scopes : Array[String], selected : () -> I
   let _ = row.box(fn(layer : view::View) -> Unit {
     let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false)).row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
     let _ = desktop_tokens::moved_by_way(layer, at, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
-      let (starts, ws) = signals::untracked(geometry)
+      let (starts, ws) = signals::untracked(fn() { geometry.get() })
       (scope_bar_pill_at(starts, ws, at.value_at(t)).0, 0.0)
     })
     let _ = layer.box(fn(pill : view::View) -> Unit {
       let first = fn() {
-        let ws = geometry().1
+        let ws = geometry.get().1
         if ws.length() > 0 { ws[0] } else { 0.0 }
       }
       let _ = surface(pill, SurfaceKind::Pill, radius=SurfaceRadius::Capsule, drawn_by=fn() {
-        let (starts, ws) = geometry()
+        let (starts, ws) = geometry.get()
         let w = scope_bar_pill_at(starts, ws, at.shown(pill)).1
         view::GroundShape::{ ..view::ground_as_laid, dw: w - first() }
       })
       let _ = pill.height(view::Live::Is(Some(desktop_tokens::scope_bar_h))).width(view::Live::By(fn() { Some(first()) }))
     })
   })
+  let roving = RovingRadios::new(selected~, choose=fn(i) { if i != selected() { on_select(i) } }, able=fn() { !disabled() })
   for i, name in scopes {
     let idx = i
-    let _ = Pressable(row, label=fn() { name }, on_press=fn() {
-      if selected() != idx {
-        on_select(idx)
+    let b = Pressable(
+      row,
+      label=fn() { name },
+      on_press=fn() {
+        if selected() != idx {
+          on_select(idx)
+        }
+      },
+      feel=PressFeel::None,
+      haptic=Haptic::Select,
+      role=view::Role::Radio,
+      selected=fn() { selected() == idx },
+      disabled~,
+      hit=desktop_tokens::scope_bar_h,
+      capsule=true,
+      children=fn(b : view::View) -> Unit {
+        let _ = b
+        .shrink(view::Live::Is(0.0))
+        .height(view::Live::Is(Some(desktop_tokens::scope_bar_h)))
+        .padding(view::Live::By(fn() { desktop_tokens::capsule_sides(desktop_tokens::theme(b).gap(desktop_tokens::scope_bar_pad)) }))
+        .center()
+        pressable_wash(b, by=b, feel=PressFeel::RowWash, radius=SurfaceRadius::Capsule)
+        let _ = Label(b, text=fn() { name }, style=desktop_tokens::scope_bar_style, weight=desktop_tokens::scope_bar_weight, lines=Lines::One, ink_by=fn() {
+          let th = desktop_tokens::theme(b)
+          desktop_tokens::lerp_color(ink_on(b, Ink::Secondary), th.ink, scope_bar_lit(at.shown(b), idx))
+        }).words_trim(view::Live::Is(true))
+      },
+    )
+    roving.add(b, idx)
+    // (where it is laid out, told the pill only as a layout changes it)
+    let _ = b.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) {
+      let (bx, _, bw, _) = b.laid_window_now()
+      let (rx, _, _, _) = row.laid_window_now()
+      let (starts, ws) = geometry.get()
+      if starts[idx] != bx - rx || ws[idx] != bw {
+        let ns = starts.copy()
+        let nw = ws.copy()
+        ns[idx] = bx - rx
+        nw[idx] = bw
+        geometry.set((ns, nw))
       }
-    }, feel=PressFeel::None, haptic=Haptic::Select, role=view::Role::Radio, selected=fn() { selected() == idx }, disabled~, children=fn(b : view::View) -> Unit {
-      let _ = b.shrink(view::Live::Is(0.0)).width(view::Live::By(fn() { Some(geometry().1[idx]) })).height(view::Live::Is(Some(desktop_tokens::scope_bar_h))).center()
-      pressable_wash(b, by=b, feel=PressFeel::RowWash, radius=SurfaceRadius::Capsule)
-      let _ = Label(b, text=fn() { name }, style=desktop_tokens::scope_bar_style, weight=desktop_tokens::scope_bar_weight, lines=Lines::One, ink_by=fn() {
-        let th = desktop_tokens::theme(b)
-        desktop_tokens::lerp_color(ink_on(b, Ink::Secondary), th.ink, scope_bar_lit(at.shown(b), idx))
-      }).words_trim(view::Live::Is(true))
     })
   }
 }
