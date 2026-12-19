@@ -1,0 +1,165 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A window with a menubar of File, Edit (its rows logged), a disabled Window, and View.
+fn menubar_test_window(log : DropdownTestLog, held : signals::Ref[Option[view::View]]) -> ui::Tester {
+  let pick = fn(s : String) -> () -> Unit { fn() { log.chosen.v.push(s) } }
+  test_support_tester(test_support_preset(), fn(p) {
+    held.v = Some(Menubar(p, menus=[
+      MenubarMenu::new("File", entries=fn() { [MenuEntry::item("New", on_press=pick("new")), MenuEntry::item("Open", on_press=pick("open"))] }),
+      MenubarMenu::new("Edit", entries=fn() { [MenuEntry::item("Undo", on_press=pick("undo")), MenuEntry::item("Cut", on_press=pick("cut"))] }),
+      MenubarMenu::new("Window", entries=fn() { [MenuEntry::item("Zoom", on_press=pick("zoom"))] }, disabled=fn() { true }),
+      MenubarMenu::new("View", entries=fn() { [MenuEntry::check("Sidebar", checked=fn() { log.wrap.get() }, on_toggle=fn(on) { log.wrap.set(on) })] }),
+    ]))
+  })
+}
+
+///| The middle of the title `name`.
+fn menubar_test_title(t : ui::Tester, name : String) -> (Double, Double) {
+  let (x, y, w, h) = t.get(view::Role::MenuItem, label=name).rect
+  (x + w / 2.0, y + h / 2.0)
+}
+
+///| How many menus are read out now.
+fn menubar_test_menus(t : ui::Tester) -> Int {
+  let mut n = 0
+  for s in t.semantics() {
+    if s.role == view::Role::Menu && !s.hidden {
+      n = n + 1
+    }
+  }
+  n
+}
+
+test "menubar: its titles in a row, menubar_item_h tall; a click opens a title's menu under it at its start" {
+  let log = dropdown_test_log()
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = menubar_test_window(log, held)
+  let (fx, fy, _, fh) = t.get(view::Role::MenuItem, label="File").rect
+  let (ex, ey, _, _) = t.get(view::Role::MenuItem, label="Edit").rect
+  assert_true(test_support_near(fh, desktop_tokens::menubar_item_h, tol=0.5))
+  assert_true(test_support_near(ey, fy) && ex > fx)
+  let (x, y) = menubar_test_title(t, "Edit")
+  t.tap(x, y)
+  let _ = t.frames(40, ms=16.0)
+  let (cx, cy, _, _) = dropdown_test_card(t, "Edit")
+  assert_true(test_support_near(cx, ex, tol=0.5))
+  assert_true(test_support_near(cy, ey + fh + desktop_tokens::menu_gap, tol=0.5))
+  let _ = t.get(view::Role::MenuItem, label="Edit", expanded=true)
+  assert_eq(test_support_idle(t), 0)
+  // (pressed again: closed)
+  t.tap(x, y)
+  let _ = t.frames(40, ms=16.0)
+  assert_eq(menubar_test_menus(t), 0)
+}
+
+test "menubar: with one open, the pointer onto another title swaps it at once: one card on every frame, never a ghost" {
+  let log = dropdown_test_log()
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = menubar_test_window(log, held)
+  let th = desktop_tokens::Theme::light()
+  let (x, y) = menubar_test_title(t, "File")
+  t.tap(x, y)
+  let _ = t.frames(40, ms=16.0)
+  for name in ["Edit", "View", "File", "Edit"] {
+    let (nx, ny) = menubar_test_title(t, name)
+    t.move_to(nx, ny)
+    for _i = 0; _i < 6; _i = _i + 1 {
+      let _ = t.frame(ms=16.0)
+      assert_eq(menu_card_test_cards(t, th), 1)
+      assert_eq(menubar_test_menus(t), 1)
+    }
+    assert_true(dropdown_test_has_menu(t, name))
+    // (there whole at once)
+    match menu_card_test_card(t, th) {
+      Some(d) => assert_true(menu_card_test_seen(d) > 0.99)
+      None => abort("no card")
+    }
+  }
+  // (a disabled title is passed over: the one open stays)
+  let (wx, wy) = menubar_test_title(t, "Window")
+  t.move_to(wx, wy)
+  let _ = t.frames(10, ms=16.0)
+  assert_true(dropdown_test_has_menu(t, "Edit"))
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "menubar: Escape closes the last one open the way it came, under its own title, the keys back on it" {
+  let log = dropdown_test_log()
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = menubar_test_window(log, held)
+  let th = desktop_tokens::Theme::light()
+  let (x, y) = menubar_test_title(t, "File")
+  t.tap(x, y)
+  let _ = t.frames(40, ms=16.0)
+  let (vx, vy) = menubar_test_title(t, "View")
+  t.move_to(vx, vy)
+  let _ = t.frames(10, ms=16.0)
+  let (ex, _, _, _) = t.get(view::Role::MenuItem, label="View").rect
+  let (seen, laid) = menu_card_test_track(t, th, fn() { t.key(ui::key_escape) })
+  assert_true(menu_card_test_between(seen) >= 2)
+  for i, a in seen {
+    if a > 0.001 {
+      assert_eq(laid[i], 0)
+    }
+  }
+  assert_eq(menubar_test_menus(t), 0)
+  let _ = ex
+  assert_eq(menu_panel_test_focus(t), "View")
+  let _ = t.get(view::Role::MenuItem, label="View", expanded=false)
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "menubar: ← and → in an open menu go to the menu beside it, its first row given the keys, past a disabled one" {
+  let log = dropdown_test_log()
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = menubar_test_window(log, held)
+  t.key(ui::key_tab)
+  let _ = t.frames(5, ms=16.0)
+  assert_eq(menu_panel_test_focus(t), "File")
+  t.key(ui::key_code_down)
+  let _ = t.frames(40, ms=16.0)
+  assert_true(dropdown_test_has_menu(t, "File"))
+  assert_eq(menu_panel_test_focus(t), "New")
+  t.key(ui::key_code_right)
+  let _ = t.frames(5, ms=16.0)
+  assert_true(dropdown_test_has_menu(t, "Edit"))
+  assert_eq(menu_panel_test_focus(t), "Undo")
+  t.key(ui::key_code_right)
+  let _ = t.frames(5, ms=16.0)
+  assert_true(dropdown_test_has_menu(t, "View"))
+  t.key(ui::key_code_right)
+  let _ = t.frames(5, ms=16.0)
+  assert_true(dropdown_test_has_menu(t, "File"))
+  t.key(ui::key_code_left)
+  let _ = t.frames(5, ms=16.0)
+  assert_true(dropdown_test_has_menu(t, "View"))
+  t.key(ui::key_code_enter)
+  let _ = t.frames(60, ms=16.0)
+  assert_true(log.wrap.untracked())
+  assert_eq(menubar_test_menus(t), 0)
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "menubar: a press outside the bar and its menu closes it; a choice runs once" {
+  let log = dropdown_test_log()
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = menubar_test_window(log, held)
+  let (x, y) = menubar_test_title(t, "File")
+  t.tap(x, y)
+  let _ = t.frames(40, ms=16.0)
+  t.tap(900.0, 600.0)
+  let _ = t.frames(40, ms=16.0)
+  assert_eq(menubar_test_menus(t), 0)
+  t.tap(x, y)
+  let _ = t.frames(40, ms=16.0)
+  let (ox, oy, ow, oh) = t.get(view::Role::MenuItem, label="Open").rect
+  t.tap(ox + ow / 2.0, oy + oh / 2.0)
+  let _ = t.frames(40, ms=16.0)
+  assert_eq(log.chosen.v.join(","), "open")
+  assert_eq(menubar_test_menus(t), 0)
+  t.assert_ui_craft(label="menubar")
+  assert_eq(test_support_idle(t), 0)
+}

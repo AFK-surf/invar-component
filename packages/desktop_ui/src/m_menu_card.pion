@@ -1,0 +1,426 @@
+///| The floating card every desktop menu is drawn on (`MenuCard`), and the layer it floats in (`menu_layer`).
+///|
+///| The layer is held by the window's root, over all the page holds, so nothing the opener stands in cuts it or draws
+///| over it; it reads the look, the material, the icon style, the type scale and the system of what made it (each
+///| mirrored from that node, followed), and goes with it.
+///|
+///| The card stands beside what opened it (`MenuPlace`): under a control lined up at its start, beside a submenu's row,
+///| or at the point a right click asked for it, flipped to the other side where it has not the room and kept
+///| `menu_edge` inside the window on every side. It is laid out once at its whole size: its way in and out moves
+///| nothing but its scale and its opacity on the compositor (`laid == 0` on every frame of it), and it draws nothing at
+///| rest. Solid, it grows from `menu_come_scale` about the corner beside its opener as its whole group (ground, rim,
+///| shadow, words, glyphs and rules together) fades in on `menu_motion`'s spring, and goes back the same way on its
+///| quicker one; where liquid glass is drawn and it opens out of a control, that control turns into it and back
+///| (`MenuMorph`, glass only: the droplet `a_glass_morph.pion` speaks of). With motion reduced it only fades.
+///|
+///| From the moment it starts closing it is let go of: it takes no press and no key, the press that stood between it
+///| and the page goes to the page on that very frame, and it is read out as nothing, while its way out is still drawn.
+///| Opened again on that way, it is made anew and grows on from where it is drawn. Closed by a hand off to a sibling
+///| (`MenuCard::show(at_once=true)`: a menubar's menus swapped as the pointer slides along it), the one before goes at
+///| once and the next is there at once: never two cards seen together.
+
+import "desktop_tokens"
+import "headless"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| Where a card stands: beside `anchor` on `side`, lined up `along` it, `offset` off it and `along_offset` further along
+///| its side; or, where `point` says, at that point of the window (a right click's), beside it on `side`.
+pub struct MenuPlace {
+  anchor : view::View
+  side : view::Side
+  along : view::Along
+  offset : Double
+  along_offset : Double
+  point : Option[(Double, Double)]
+}
+
+///| Under `anchor` (a control), `menu_gap` off it, lined up `along` it (its start).
+pub fn MenuPlace::under(anchor : view::View, along~ : view::Along = view::Along::Start) -> MenuPlace {
+  MenuPlace::{ anchor, side: view::Side::Bottom, along, offset: desktop_tokens::menu_gap, along_offset: 0.0, point: None }
+}
+
+///| On `side` of `anchor`, `offset` off it, `along_offset` further along that side.
+pub fn MenuPlace::beside(
+  anchor : view::View,
+  side~ : view::Side,
+  along~ : view::Along = view::Along::Start,
+  offset~ : Double = desktop_tokens::menu_gap,
+  along_offset~ : Double = 0.0,
+) -> MenuPlace {
+  MenuPlace::{ anchor, side, along, offset, along_offset, point: None }
+}
+
+///| At the window's point `(x, y)` over `anchor` (the area it was asked for on): its top left there, flipped to stand
+///| to its left where the window has not the room on its right, moved up where it has not the room below.
+pub fn MenuPlace::at(anchor : view::View, x : Double, y : Double) -> MenuPlace {
+  MenuPlace::{ anchor, side: view::Side::Right, along: view::Along::Start, offset: 0.0, along_offset: 0.0, point: Some((x, y)) }
+}
+
+///| The anchor a card stands by.
+pub fn MenuPlace::anchor(self : MenuPlace) -> view::View {
+  self.anchor
+}
+
+///| What an open card tells what it holds: how to close it (`close`, the whole menu), whether the keys opened it
+///| (`by_keys`: its first row takes them), whether it is on its way out (`closing`, followed), and the card's node.
+pub struct MenuOpen {
+  pub close : () -> Unit
+  pub by_keys : Bool
+  pub closing : () -> Bool
+  pub card : view::View
+  pub morph : Option[MenuMorph]
+}
+
+///| A card's state: whether it is up, how many times it was opened (opened again on its way out, it is made anew), how
+///| to close the one up now, and what is carried to the next (its ways, its glass droplet).
+pub struct MenuCard {
+  open : signals::Signal[Bool]
+  up : signals::Signal[Bool]
+  opened : signals::Signal[Int]
+  closing : signals::Ref[Option[() -> Unit]]
+  ways : signals::Ref[Option[(motion::NodeWay, motion::NodeWay)]]
+  morph : MenuMorphKeep
+  by_keys : signals::Ref[Bool]
+  at_once : signals::Ref[Bool]
+}
+
+///|
+pub fn MenuCard::new() -> MenuCard {
+  MenuCard::{
+    open: signals::signal(false),
+    up: signals::signal(false),
+    opened: signals::signal(0),
+    closing: ui::ref_new(None),
+    ways: ui::ref_new(None),
+    morph: MenuMorphKeep::new(),
+    by_keys: ui::ref_new(false),
+    at_once: ui::ref_new(false),
+  }
+}
+
+///| Up: made where it is not, grown on from where it is drawn where it is on its way out. `by_keys`: its first row
+///| takes the keys. `at_once`: in the place of the one up now, which goes at once, this one there whole at once (a
+///| menubar's menus swapped as the pointer slides along it). `anew`: in the place of the one up now, which goes at
+///| once, this one growing from nothing (a context menu asked for again elsewhere). A no-op otherwise while it is up.
+pub fn MenuCard::show(self : MenuCard, by_keys~ : Bool = false, at_once~ : Bool = false, anew~ : Bool = false) -> Unit {
+  let up = self.up.untracked()
+  if up && !at_once && !anew {
+    return
+  }
+  self.by_keys.v = by_keys
+  self.at_once.v = at_once && up
+  if up && (at_once || anew) {
+    match self.ways.v {
+      Some((k, s)) => {
+        k.stop()
+        s.stop()
+      }
+      None => ()
+    }
+    self.ways.v = None
+    self.morph.clear()
+  }
+  let again = self.open.untracked()
+  view::transition(fn() {
+    self.open.set(true)
+    self.up.set(true)
+    if again {
+      self.opened.set(self.opened.untracked() + 1)
+    }
+  })
+}
+
+///| Closed: back into where it came from, then gone.
+pub fn MenuCard::close(self : MenuCard) -> Unit {
+  self.up.set(false)
+  match self.closing.v {
+    Some(f) => f()
+    None => self.open.set(false)
+  }
+}
+
+///| Gone at once, on its way out or not, nothing of it drawn on the next frame (a sibling submenu taking its place:
+///| never two seen together).
+pub fn MenuCard::drop_now(self : MenuCard) -> Unit {
+  self.up.set(false)
+  self.closing.v = None
+  match self.ways.v {
+    Some((k, s)) => {
+      k.stop()
+      s.stop()
+    }
+    None => ()
+  }
+  self.ways.v = None
+  self.morph.clear()
+  self.open.set(false)
+}
+
+///| Whether it is drawn now, read once (in a handler): up or on its way out.
+pub fn MenuCard::drawn_now(self : MenuCard) -> Bool {
+  self.open.untracked()
+}
+
+///| Whether it is up (followed): open and not on its way out.
+pub fn MenuCard::is_up(self : MenuCard) -> Bool {
+  self.up.get()
+}
+
+///| Whether it is up, read once (in a handler).
+pub fn MenuCard::up_now(self : MenuCard) -> Bool {
+  self.up.untracked()
+}
+
+///| Whether it is drawn at all (followed): up or on its way out.
+pub fn MenuCard::is_drawn(self : MenuCard) -> Bool {
+  self.open.get()
+}
+
+///| The layer a menu of `owner` floats in, made by `make`: held by the window's root over all else, reading `owner`'s
+///| look, material, icon style, type scale and system, let go with `owner`.
+pub fn menu_layer(owner : view::View, make : (view::View) -> Unit) -> Unit {
+  let _ = owner.tree.root().box(fn(layer : view::View) -> Unit {
+    desktop_tokens::theme_ctx.provide_by(layer, fn() { desktop_tokens::theme(owner) })
+    desktop_tokens::icon_style_ctx.provide_by(layer, fn() { desktop_tokens::icon_style(owner) })
+    desktop_tokens::material_ctx.provide_by(layer, fn() { desktop_tokens::material(owner) })
+    desktop_tokens::glass_drawn_ctx.provide_by(layer, fn() { desktop_tokens::glass_drawn(owner) })
+    desktop_tokens::type_scale_ctx.provide_by(layer, fn() { desktop_tokens::type_scale_ctx.get(owner) })
+    desktop_tokens::platform_ctx.provide_by(layer, fn() { desktop_tokens::platform_ctx.get(owner) })
+    let _ = layer.over(view::Live::Is(true)).stacked(view::Live::Is(1)).points(view::Live::Is(false))
+    let _ = layer.lives_with(owner)
+    make(layer)
+  })
+}
+
+///| How far the farthest corner of a card at most `w` wide and `h` tall moves a unit of its scale's way about the
+///| corner it grows from: what its way lands by (`go_way`'s `reach`).
+fn menu_card_reach(w : Double, h : Double) -> Double {
+  (1.0 - desktop_tokens::menu_come_scale) * (w * w + h * h).sqrt()
+}
+
+///| The card of `host`, drawn in `layer` while it is up and on its way out, standing where `place` says (read as each
+///| opening is made); `rows` puts what it holds in it. `motion`: its tempo in and out.
+///| `morph`: where liquid glass is drawn, its opener (a control) turns into it and back. `catches`: a press anywhere
+///| outside it closes it and reaches nothing under it (from the moment it starts closing, the page's again).
+///| `overlay`: it joins the window's stack of overlays (Escape and a press outside close it; the keys go back to its
+///| opener as it goes); a submenu's does not (its menu's does for it). `keeps`: what a press on is not outside it.
+///| `again`: told where a menu is asked for again outside it (a right click elsewhere), where it catches presses.
+///| `min_w` and `max_w`: its least and most width (within the window either way); `pad`: how far in from its sides what it holds stands (an edit menu's bar is compact).
+pub fn menu_card(
+  layer : view::View,
+  host : MenuCard,
+  place~ : () -> MenuPlace,
+  motion~ : desktop_tokens::Motion = desktop_tokens::menu_motion,
+  morph~ : Bool = false,
+  catches~ : Bool = true,
+  overlay~ : Bool = true,
+  keeps~ : () -> Array[view::View] = fn() { [] },
+  again? : (view::Menu) -> Unit,
+  min_w~ : Double = desktop_tokens::menu_min_w,
+  max_w~ : Double = desktop_tokens::menu_max_w,
+  pad~ : Double = desktop_tokens::menu_pad,
+  rows~ : (view::View, MenuOpen) -> Unit,
+) -> Unit {
+  let _ = layer.owns(fn() {
+    match host.ways.v {
+      Some((k, s)) => {
+        k.stop()
+        s.stop()
+      }
+      None => ()
+    }
+    host.ways.v = None
+  })
+  layer.show(fn() { host.open.get() }, fn(o : view::View) -> Unit {
+    let _ = o.over(view::Live::Is(true)).points(view::Live::Is(false))
+    o.switch_by(fn() { host.opened.get() }, fn(m : view::View, mine : Int) -> Unit {
+      menu_card_up(m, host, mine, layer, place(), motion, morph, catches, overlay, keeps, again, min_w, max_w, pad, rows)
+    })
+  })
+}
+
+///| The `mine`th opening of `host`'s card, built in `m`.
+fn menu_card_up(
+  m : view::View,
+  host : MenuCard,
+  mine : Int,
+  layer : view::View,
+  p : MenuPlace,
+  tempo : desktop_tokens::Motion,
+  morph : Bool,
+  catches : Bool,
+  overlay : Bool,
+  keeps : () -> Array[view::View],
+  again : Option[(view::Menu) -> Unit],
+  min_w : Double,
+  max_w : Double,
+  pad : Double,
+  rows : (view::View, MenuOpen) -> Unit,
+) -> Unit {
+  let _ = m.over(view::Live::Is(true)).points(view::Live::Is(false))
+  let (_, _, room_w, room_h) = base_overlay_room(layer)
+  let most = room_w - 2.0 * desktop_tokens::menu_edge
+  let reach = menu_card_reach(desktop_tokens::menu_max_w, room_h)
+  // (`k`: `0` at its corner, `1` whole, the solid card scaled by it; `shown`: how opaque its group is. Opened again on
+  // its way out, both go on from where they are drawn)
+  let faded = signals::untracked(ui::reduced_motion)
+  let (k, shown) = host.ways.v.unwrap_or((motion::NodeWay::new(0.0), motion::NodeWay::new(0.0)))
+  host.ways.v = None
+  let at_once = host.at_once.v
+  host.at_once.v = false
+  let by_keys = host.by_keys.v
+  // (of glass, out of a control: the control turns into the card and back; solid, or out of a point, it grows beside)
+  let gm = MenuMorph::new(m, if morph && !at_once && p.point is None { Some(p.anchor) } else { None }, radius=desktop_tokens::r_l, keep=host.morph, glass_only=true)
+  if at_once {
+    k.put(1.0)
+    shown.put(1.0)
+  } else if gm.active {
+    gm.open(m)
+  } else {
+    // (each set off at its spring's own pace of what is left, or as fast as it already goes, whichever is more:
+    // front-loaded, and opened again on its way out never dipping first)
+    let now = m.cause_at()
+    let launch = fn(way : motion::NodeWay) -> Double {
+      let cur = way.value_at(now)
+      let v = way.speed_at(now)
+      let l = desktop_tokens::menu_launch(tempo, true, if cur < 1.0 { 1.0 - cur } else { 0.0 })
+      if v > l { v } else { l }
+    }
+    if !faded {
+      desktop_tokens::go_way(k, m, 1.0, tempo.enter(), reach~, tint=0.0, velocity=launch(k))
+      desktop_tokens::go_way(shown, m, 1.0, tempo.enter(), tint=1.0, velocity=launch(shown))
+    } else {
+      desktop_tokens::go_way(shown, m, 1.0, tempo.enter(), tint=1.0, reduced_fade_ms=desktop_tokens::menu_fade_in_ms)
+    }
+  }
+  let closing = signals::signal(false)
+  let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  let gone = fn() {
+    pending.v = None
+    if host.opened.untracked() == mine {
+      host.ways.v = None
+      host.morph.clear()
+      host.open.set(false)
+    }
+  }
+  let close = fn() {
+    if closing.untracked() {
+      return
+    }
+    host.up.set(false)
+    closing.set(true)
+    if gm.active {
+      pending.v = Some(gm.close(m, gone, keep=host.morph))
+    } else {
+      host.ways.v = Some((k, shown))
+      let now = m.cause_at()
+      // (set off back at its spring's own pace of how far it has to go, or as fast as it already goes back, whichever
+      // is more: never outward first)
+      let launch = fn(way : motion::NodeWay) -> Double {
+        let cur = way.value_at(now)
+        let v = way.speed_at(now)
+        let l = -desktop_tokens::menu_launch(tempo, false, if cur > 0.0 { cur } else { 0.0 })
+        if v < l { v } else { l }
+      }
+      if !faded {
+        desktop_tokens::go_way(k, m, 0.0, tempo.exit(), reach~, tint=0.0, velocity=launch(k))
+        desktop_tokens::go_way(shown, m, 0.0, tempo.exit(), tint=1.0, velocity=launch(shown))
+      } else {
+        desktop_tokens::go_way(shown, m, 0.0, tempo.exit(), tint=1.0, reduced_fade_ms=desktop_tokens::fade_out_ms)
+      }
+      let ke = k.end()
+      let se = shown.end()
+      pending.v = Some(m.at_moment(if ke > se { ke } else { se }, gone))
+    }
+  }
+  host.closing.v = Some(close)
+  // (let go of: its waits called off and its ways stopped unless a newer opening carries them on)
+  let _ = m.owns(fn() {
+    match pending.v {
+      Some(cancel) => {
+        pending.v = None
+        cancel()
+      }
+      None => ()
+    }
+    gm.stop()
+    if host.opened.untracked() == mine {
+      k.stop()
+      shown.stop()
+      host.closing.v = None
+      host.ways.v = None
+      host.morph.clear()
+    }
+  })
+  // (a press anywhere outside the card closes it and reaches nothing under it, till it starts closing)
+  if catches {
+    let _ = m.box(fn(catch : view::View) -> Unit {
+      let _ = catch
+      .over(view::Live::Is(true))
+      .presses(view::Live::By(fn() { !closing.get() }))
+      .hides(view::Live::By(fn() { closing.get() }))
+      .says(view::Live::Is(Some(view::said(view::Role::Button, label="Dismiss Menu"))))
+      .on_press(close)
+      // (a menu asked for again outside it: its asker's, `again`; else it closes)
+      let _ = catch.on_menu(fn(asked : view::Menu) {
+        match again {
+          Some(f) => f(asked)
+          None => close()
+        }
+      })
+    })
+  }
+  let _ = m.box(fn(card : view::View) -> Unit {
+    let _ = card
+    .over(view::Live::Is(true))
+    .beside(
+      p.anchor.id(),
+      side=p.side,
+      along=p.along,
+      offset=p.offset,
+      padding=desktop_tokens::menu_edge,
+      along_offset=p.along_offset,
+      piece?=match p.point {
+        Some((x, y)) => {
+          let (ax, ay, _, _) = signals::untracked(fn() { p.anchor.placed_window_now() })
+          Some(fn(_w : Double, _h : Double) { Some((x - ax, y - ay, 0.0, 0.0)) })
+        }
+        None => None
+      },
+    )
+    let _ = card
+    .min_width(view::Live::Is(Some(if min_w < most { min_w } else { most })))
+    .max_width(view::Live::Is(Some(if max_w < most { max_w } else { most })))
+    .padding(view::Live::Is((pad, pad, pad, pad)))
+    .clip()
+    if gm.active {
+      let _ = surface(card, SurfaceKind::Menu, liquid=gm.liquid_look(), drawn_by=fn() { gm.drawn(card) }, lift_shown=fn() { gm.shadow_shown(card) })
+      let _ = card.group_alpha(view::Live::By(fn() { gm.card_alpha(card) }))
+    } else {
+      let _ = surface(card, SurfaceKind::Menu, liquid=LiquidLook::sheet(overlay=true))
+      let _ = card
+      .scale(view::Live::By(fn() { if faded { 1.0 } else { desktop_tokens::menu_come_scale + (1.0 - desktop_tokens::menu_come_scale) * k.shown(card) } }), about=view::Pivot::FromBeside)
+      // (ground, rim, shadow, glyphs, rules and words fade as one group: never words over an empty shell)
+      .group_alpha(view::Live::By(fn() { shown.shown(card) }))
+    }
+    let opened = MenuOpen::{ close, by_keys, closing: fn() { closing.get() }, card, morph: if gm.active { Some(gm) } else { None } }
+    if overlay {
+      let _ = headless::overlay(
+        card,
+        fn(_how : headless::OverlayDismiss) { close() },
+        fn(_c : view::View, _o : headless::Overlay) { rows(card, opened) },
+        inert=fn() { closing.get() },
+        anchor=p.anchor,
+        keeps~,
+        auto_focus=true,
+        in_node=true,
+      )
+    } else {
+      let _ = card.presses(view::Live::By(fn() { !closing.get() })).hides(view::Live::By(fn() { closing.get() }))
+      rows(card, opened)
+    }
+  })
+}

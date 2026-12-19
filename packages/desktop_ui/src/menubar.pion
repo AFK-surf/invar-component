@@ -1,0 +1,119 @@
+///| The desktop menubar: a row of titles (File, Edit, View…), each opening its menu under it (`MenubarMenu`).
+///|
+///| A press on a title opens its menu (a press on it again closes it); with one open, the pointer sliding onto another
+///| title opens that one's in its place at once: the one before goes at once and the next is there whole at once, never
+///| two cards seen together, never a card on its way out under the next. The titles are one Tab stop (← and → among
+///| them, ↓, Enter or Space open the menu with the keys on its first row); in an open menu, ← and → go to the menu
+///| beside it, its first row taking the keys. Escape, a press outside the bar and its menu, and a choice close it, the
+///| last one open going back the way it came (`menu_motion`) and the keys back on its title. A title is lit while its
+///| menu is open, while the pointer rests on it and while the keys are on it.
+
+import "desktop_tokens"
+import "headless"
+import "signals"
+import "ui"
+import "view"
+
+///| One menu of a menubar: its title and its entries (read as it opens).
+pub struct MenubarMenu {
+  title : String
+  entries : () -> Array[MenuEntry]
+  disabled : () -> Bool
+}
+
+///|
+pub fn MenubarMenu::new(title : String, entries~ : () -> Array[MenuEntry], disabled~ : () -> Bool = fn() { false }) -> MenubarMenu {
+  MenubarMenu::{ title, entries, disabled }
+}
+
+///| A menubar in `parent` holding `menus`, read out as `label`. `host`: its card's state where its caller keeps it.
+///| The bar's node.
+#render_thread
+pub fn Menubar(parent : view::View, menus~ : Array[MenubarMenu], label~ : () -> String = fn() { "Menu Bar" }, host? : MenuCard) -> view::View {
+  let card = host.unwrap_or(MenuCard::new())
+  // (the menu open now, and the last one opened: the one whose card is drawn, on its way out too)
+  let active : signals::Signal[Option[Int]] = signals::signal(None)
+  let last : signals::Ref[Int] = ui::ref_new(0)
+  let titles : Array[view::View] = []
+  let n = menus.length()
+  let set_active = fn(to : Option[Int], by_keys : Bool) {
+    match to {
+      Some(i) if i >= 0 && i < n && !(menus[i].disabled)() => {
+        let swap = card.up_now()
+        last.v = i
+        active.set(Some(i))
+        card.show(by_keys~, at_once=swap)
+      }
+      Some(_) => ()
+      None => {
+        active.set(None)
+        card.close()
+      }
+    }
+  }
+  let keys_on = fn(i : Int) -> Bool { i < titles.length() && signals::untracked(fn() { titles[i].focus_shown() }) }
+  let panel = MenuPanel::new(fn() { set_active(None, false) })
+  let bar = headless::menubar(parent, label, fn() { active.get() }, fn(to : Option[Int]) {
+    set_active(to, match to { Some(i) => keys_on(i); None => false })
+  }, fn(row : view::View, mb : headless::Menubar[Int]) -> Unit {
+    let _ = row.row(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::menubar_between)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+    for i, menu in menus {
+      let title = menu.title
+      titles.push(mb.trigger(row, i, fn() { title }, fn(v : view::View, it : headless::MenubarTrigger) -> Unit {
+        let _ = v
+        .row(view::Live::Is(true))
+        .height(view::Live::Is(Some(desktop_tokens::menubar_item_h)))
+        .shrink(view::Live::Is(0.0))
+        .padding(view::Live::Is((desktop_tokens::menubar_item_x, 0.0, desktop_tokens::menubar_item_x, 0.0)))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        .cursor(view::Live::Is(Some(view::Cursor::Arrow)))
+        .group_alpha(view::Live::By(fn() { if it.disabled() { desktop_tokens::menu_off_alpha } else { 1.0 } }))
+        menu_lit(v, by=v, lit=fn() { it.open() || it.focus_shown() || it.pressed() || it.hovered() }, off=fn() { it.disabled() })
+        let _ = Label(v, text=fn() { title }, weight=desktop_tokens::w_medium)
+      }, disabled=menu.disabled))
+    }
+  })
+  // (its card let go of by Escape, a press outside or a choice: no menu open)
+  bar.reacts(fn() { card.is_up() }, fn(up : Bool) -> Unit {
+    if !up && active.untracked() is Some(_) {
+      active.set(None)
+    }
+  }, at_start=false)
+  // (← and → in an open menu: the menu beside it, its first row taking the keys)
+  let beside = fn(k : view::Key) -> Bool {
+    if k.mods != 0 || n == 0 {
+      return false
+    }
+    let step = if k.code == ui::key_code_right { 1 } else if k.code == ui::key_code_left { -1 } else { 0 }
+    if step == 0 {
+      return false
+    }
+    let mut j = last.v
+    for _t = 0; _t < n; _t = _t + 1 {
+      j = (j + step + n) % n
+      if !(menus[j].disabled)() {
+        break
+      }
+    }
+    set_active(Some(j), true)
+    true
+  }
+  menu_layer(bar, fn(layer : view::View) -> Unit {
+    menu_card(
+      layer,
+      card,
+      place=fn() { MenuPlace::under(titles[last.v]) },
+      catches=false,
+      keeps=fn() {
+        let k = panel.kept()
+        k.push(bar)
+        k
+      },
+      rows=fn(_c, o) {
+        let menu = menus[last.v]
+        menu_rows(o, signals::untracked(menu.entries), panel, label=fn() { menu.title }, on_key=beside)
+      },
+    )
+  })
+  bar
+}

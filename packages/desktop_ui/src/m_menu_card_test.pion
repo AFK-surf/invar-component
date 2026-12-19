@@ -1,0 +1,286 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| How opaque `d` is seen: its own alpha times every group's over it.
+fn menu_card_test_seen(d : view::Drawn) -> Double {
+  let a = [d.alpha]
+  match ui::view_tree() {
+    Some(tree) => tree.group_alpha_bound_each(fn(at, g) { if at == d.id || tree.holds(at, d.id) { a[0] = a[0] * g } })
+    None => ()
+  }
+  a[0]
+}
+
+///| The menu card drawn now, in theme `th` (its ground the menu's, at least `menu_min_w` wide): none where none is.
+fn menu_card_test_card(t : ui::Tester, th : desktop_tokens::Theme, least~ : Double = desktop_tokens::menu_min_w * desktop_tokens::menu_come_scale) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.ground == th.menu && d.w >= least - 0.5 && d.shadow.2 != 0L {
+      return Some(d)
+    }
+  }
+  None
+}
+
+///| How many menu cards are drawn now.
+fn menu_card_test_cards(t : ui::Tester, th : desktop_tokens::Theme, least~ : Double = desktop_tokens::menu_min_w * desktop_tokens::menu_come_scale) -> Int {
+  let mut n = 0
+  for d in t.drawn() {
+    if d.ground == th.menu && d.w >= least - 0.5 && d.shadow.2 != 0L && menu_card_test_seen(d) > 0.001 {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///| How opaque the card is seen on each frame a host draws, `frames` of them after `during`, and what each lays out.
+fn menu_card_test_track(t : ui::Tester, th : desktop_tokens::Theme, during : () -> Unit, frames~ : Int = 60) -> (Array[Double], Array[Int]) {
+  during()
+  let seen : Array[Double] = []
+  let laid : Array[Int] = []
+  for _i = 0; _i < frames; _i = _i + 1 {
+    if t.frame_as_host() {
+      let p = t.frame_perf()
+      laid.push(if p.tree_laid > p.laid { p.tree_laid } else { p.laid })
+      seen.push(match menu_card_test_card(t, th) { Some(d) => menu_card_test_seen(d); None => 0.0 })
+    }
+  }
+  (seen, laid)
+}
+
+///| How many of `seen` (but the last) are part of the way between `0` and `1`.
+fn menu_card_test_between(seen : Array[Double]) -> Int {
+  let mut n = 0
+  for a in seen {
+    if a > 0.01 && a < 0.99 {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///| A window with a dropdown menu and, far from it, a button whose presses are counted.
+fn menu_card_test_window(
+  preset : signals::Signal[desktop_tokens::SuitePreset],
+  held : signals::Ref[Option[view::View]],
+  page : signals::Ref[Option[view::View]],
+  presses : signals::Ref[Int],
+) -> ui::Tester {
+  let log = dropdown_test_log()
+  test_support_tester(preset, fn(p) {
+    let _ = p.box(fn(bar : view::View) -> Unit {
+      let _ = bar.row(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::sp_24))
+      held.v = Some(DropdownMenu(bar, label=fn() { "Options" }, entries=fn() { dropdown_test_entries(log) }, trigger=fn(t) {
+        let _ = Label(t, text=fn() { "Options" })
+      }))
+    })
+    let _ = p.box(fn(gap : view::View) -> Unit { let _ = gap.height(view::Live::Is(Some(desktop_tokens::sp_40 * 10.0))) })
+    let _ = p.box(fn(row : view::View) -> Unit {
+      let _ = row.row(view::Live::Is(true))
+      page.v = Some(Pressable(row, label=fn() { "Page Button" }, on_press=fn() { presses.v = presses.v + 1 }, children=fn(b) {
+        let _ = Label(b, text=fn() { "Page Button" })
+      }))
+    })
+  })
+}
+
+test "menu_card: it comes over frames and goes quicker than it came, nothing laid out on either way, nothing drawn at rest; 60, 120 and 240Hz" {
+  for ms in [16.0, 8.0, 4.0] {
+    let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let page : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let presses = signals::ref_new(0)
+    let t = menu_card_test_window(test_support_preset(), held, page, presses)
+    t.set_frame_period(ms)
+    let th = desktop_tokens::Theme::light()
+    let (x, y) = dropdown_test_mid(t, test_support_node(held))
+    let (inn, laid_in) = menu_card_test_track(t, th, fn() { t.tap(x, y) }, frames=120)
+    assert_eq(test_support_most(laid_in), 0)
+    assert_true(menu_card_test_between(inn) >= 2)
+    assert_eq(test_support_idle(t), 0)
+    let (out, laid_out) = menu_card_test_track(t, th, fn() { t.key(ui::key_escape) }, frames=120)
+    // (the frame it is let go of lays out what held it; none of its way out does)
+    let mut drawn_out = 0
+    for i, a in out {
+      if a > 0.001 {
+        drawn_out = drawn_out + 1
+        assert_eq(laid_out[i], 0)
+      }
+    }
+    let mut drawn_in = 0
+    for a in inn {
+      if a > 0.001 && a < 0.999 {
+        drawn_in = drawn_in + 1
+      }
+    }
+    assert_true(drawn_out >= 2)
+    assert_true(drawn_out < drawn_in)
+    assert_eq(menu_card_test_cards(t, th), 0)
+    assert_eq(test_support_idle(t), 0)
+  }
+}
+
+test "menu_card: its opacity only rises on its way in and only falls on its way out, never a jump past a frame's share" {
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let page : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let presses = signals::ref_new(0)
+  let t = menu_card_test_window(test_support_preset(), held, page, presses)
+  let th = desktop_tokens::Theme::light()
+  let (x, y) = dropdown_test_mid(t, test_support_node(held))
+  let (inn, _) = menu_card_test_track(t, th, fn() { t.tap(x, y) })
+  let mut last = 0.0
+  for a in inn {
+    assert_true(a >= last - 0.001)
+    last = a
+  }
+  assert_true(test_support_near(last, 1.0, tol=0.01))
+  let (out, _) = menu_card_test_track(t, th, fn() { t.key(ui::key_escape) })
+  for a in out {
+    assert_true(a <= last + 0.001)
+    last = a
+  }
+  assert_true(last < 0.001)
+}
+
+test "menu_card: from the first frame of its way out the page takes the press it held back" {
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let page : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let presses = signals::ref_new(0)
+  let t = menu_card_test_window(test_support_preset(), held, page, presses)
+  let (x, y) = dropdown_test_mid(t, test_support_node(held))
+  let (px, py) = dropdown_test_mid(t, test_support_node(page))
+  t.tap(x, y)
+  let _ = t.frames(40, ms=16.0)
+  // (open: a press on the page closes the menu and reaches nothing under it)
+  t.tap(px, py)
+  assert_eq(presses.v, 0)
+  let _ = t.frame(ms=16.0)
+  assert_true(!dropdown_test_has_menu(t, "Options"))
+  // (closed and on its way out: the very next press is the page's)
+  t.tap(px, py)
+  assert_eq(presses.v, 1)
+  let _ = t.frames(40, ms=16.0)
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "menu_card: opened again on its way out it goes on from where it is drawn, never back to nothing" {
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let page : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let presses = signals::ref_new(0)
+  let t = menu_card_test_window(test_support_preset(), held, page, presses)
+  let th = desktop_tokens::Theme::light()
+  let b = test_support_node(held)
+  let (x, y) = dropdown_test_mid(t, b)
+  t.tap(x, y)
+  let _ = t.frames(40, ms=16.0)
+  t.key(ui::key_escape)
+  let _ = t.frames(3, ms=16.0)
+  let mid = match menu_card_test_card(t, th) { Some(d) => menu_card_test_seen(d); None => 0.0 }
+  assert_true(mid > 0.05 && mid < 0.99)
+  // (its control pressed through it on its way out: opened again)
+  t.tap(x, y)
+  let _ = t.frame(ms=16.0)
+  let again = match menu_card_test_card(t, th) { Some(d) => menu_card_test_seen(d); None => 0.0 }
+  assert_true(again >= mid - 0.05)
+  assert_eq(menu_card_test_cards(t, th), 1)
+  let _ = t.frames(40, ms=16.0)
+  assert_true(dropdown_test_has_menu(t, "Options"))
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "menu_card: with motion reduced it only fades, never scaled" {
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let page : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let presses = signals::ref_new(0)
+  let t = menu_card_test_window(test_support_preset(), held, page, presses)
+  t.set_reduce_motion(true)
+  let th = desktop_tokens::Theme::light()
+  let (x, y) = dropdown_test_mid(t, test_support_node(held))
+  t.tap(x, y)
+  let _ = t.frame(ms=16.0)
+  let d = match menu_card_test_card(t, th) { Some(d) => d; None => abort("no card") }
+  let s = match ui::view_tree() { Some(tree) => tree.drawn_scale(d.id); None => 0.0 }
+  assert_true(test_support_near(s, 1.0, tol=0.0001))
+  let _ = t.frames(40, ms=16.0)
+  assert_true(dropdown_test_has_menu(t, "Options"))
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "menu_card: its words are seen exactly as its card on every frame of its way in and out: never an empty shell" {
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let page : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let presses = signals::ref_new(0)
+  let t = menu_card_test_window(test_support_preset(), held, page, presses)
+  let th = desktop_tokens::Theme::light()
+  let (x, y) = dropdown_test_mid(t, test_support_node(held))
+  let check = fn() {
+    match menu_card_test_card(t, th) {
+      Some(card) => {
+        let words = menu_card_test_seen(test_support_words(t, "Copy Link"))
+        assert_true(test_support_near(words, menu_card_test_seen(card), tol=0.001))
+      }
+      None => ()
+    }
+  }
+  t.tap(x, y)
+  for _i = 0; _i < 30; _i = _i + 1 {
+    let _ = t.frame(ms=16.0)
+    check()
+  }
+  t.key(ui::key_escape)
+  for _i = 0; _i < 30; _i = _i + 1 {
+    let _ = t.frame(ms=16.0)
+    check()
+  }
+}
+
+test "menu_card: open, its suite switched (dark, Lyra's corners, liquid glass) turns it at once, nothing laid out" {
+  let preset = test_support_preset()
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let page : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let presses = signals::ref_new(0)
+  let t = menu_card_test_window(preset, held, page, presses)
+  let (x, y) = dropdown_test_mid(t, test_support_node(held))
+  t.tap(x, y)
+  let _ = t.frames(40, ms=16.0)
+  let base = desktop_tokens::SuitePreset::default()
+  for p in [
+    base.with_dark(true),
+    { ..base, style: desktop_tokens::DesktopStyle::Lyra },
+    { ..base, material: desktop_tokens::SurfaceMaterial::LiquidGlass },
+    base,
+  ] {
+    let laid = test_support_laid(t, fn() { preset.set(p) }, frames=20)
+    assert_eq(test_support_most(laid), 0)
+    let th = desktop_tokens::Theme::from_preset(p)
+    match menu_card_test_card(t, th) {
+      Some(d) => assert_true(test_support_near(d.radius, th.corner(desktop_tokens::r_l)))
+      None => if p.material == desktop_tokens::SurfaceMaterial::Solid { abort("no card") }
+    }
+    assert_eq(test_support_idle(t), 0)
+  }
+  assert_true(dropdown_test_has_menu(t, "Options"))
+}
+
+test "menu_card: shown at once in the place of the one up, of liquid glass too, it is there whole on the next frame" {
+  for glass in [false, true] {
+    let preset = signals::signal({
+      ..desktop_tokens::SuitePreset::default(),
+      material: if glass { desktop_tokens::SurfaceMaterial::LiquidGlass } else { desktop_tokens::SurfaceMaterial::Solid },
+    })
+    let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let host = MenuCard::new()
+    let log = dropdown_test_log()
+    let t = dropdown_test_window(preset, held, log, host~)
+    let (x, y) = dropdown_test_mid(t, test_support_node(held))
+    t.tap(x, y)
+    let _ = t.frames(40, ms=16.0)
+    host.show(at_once=true)
+    let _ = t.frame(ms=16.0)
+    assert_true(dropdown_test_has_menu(t, "Options"))
+    let words = menu_card_test_seen(test_support_words(t, "Copy Link"))
+    assert_true(words > 0.99)
+    let _ = t.frames(5, ms=16.0)
+    assert_eq(test_support_idle(t), 0)
+  }
+}
