@@ -1,0 +1,307 @@
+///| A hero amount (a payment's total, what is typed on a `NumberPad`): its figures in the numeral face (Barlow, bold,
+///| tabular, `desktop_tokens::amount_hero_size`, set tight by `amount_tracking_em`), its `prefix` before them,
+///| `placeholder` (a grey `0`) while nothing is typed, centred across and down in the room it is given, one line ever:
+///| past `shrink_after` figures it is drawn smaller (`shrink_after / n`, never under `amount_shrink_least`), and smaller
+///| still to fit its room, continuously on one spring from the size it is drawn at, never cut, never wrapped.
+///|
+///| It moves as it is typed, every frame of it on the compositor (laid out once, as the figures change; `laid == 0`
+///| after), as a system's numeric text turns over (SwiftUI's `.numericText()`): a figure put on comes up into its place
+///| from close under it (`amount_pop_rise_em`), barely smaller (`amount_pop_from`), in ink at once and blurred only on
+///| the first part of its way (`m_amount_in`; the blur on that figure alone, none from `amount_blur_done` of its way
+///| on); a figure that changes in its place turns over there, the new one in and the old one out the other way (up for
+///| a larger figure, down for a smaller); one taken back sinks a little and fades where it stood, quicker than one comes
+///| (`m_amount_out`); and those already there close in to where the figure centres them while the whole is drawn
+///| smaller or larger, both on one spring (`m_amount_move`, from where they are drawn). A key that changes nothing
+///| (`refused` counting up) shakes it across (`m_amount_shake`) with the system's refusal haptic. Pressed again on the
+///| way, each goes on from where it is drawn. With motion reduced nothing travels: figures come and go by fading, and
+///| nothing shakes. At rest it draws nothing. Said as one line: `label`, then the amount.
+
+import "desktop_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| The characters of `s`, one string each.
+fn amount_display_chars(s : String) -> Array[String] {
+  let out : Array[String] = []
+  for i in 0..<s.length() {
+    out.push(s.code_unit_at(i).unsafe_to_char().to_string())
+  }
+  out
+}
+
+///| How many figures (`0` … `9`) `s` has.
+fn amount_display_figures(s : String) -> Int {
+  let mut n = 0
+  for i in 0..<s.length() {
+    let u = s.code_unit_at(i).to_int()
+    if u >= 48 && u <= 57 {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///| Whether `s` begins with `head`.
+fn amount_display_starts(s : String, head : String) -> Bool {
+  if head.length() > s.length() {
+    return false
+  }
+  for i in 0..<head.length() {
+    if s.code_unit_at(i) != head.code_unit_at(i) {
+      return false
+    }
+  }
+  true
+}
+
+///| `s` from its `k`th character on.
+fn amount_display_from(s : String, k : Int) -> String {
+  let sb = StringBuilder::new()
+  for i in k..<s.length() {
+    sb.write_char(s.code_unit_at(i).unsafe_to_char())
+  }
+  sb.to_string()
+}
+
+///| How much smaller an amount of `n` figures is drawn past `after` of them (`1` up to them; never under
+///| `amount_shrink_least`).
+pub fn amount_display_shrink(n : Int, after~ : Int = desktop_tokens::amount_shrink_after) -> Double {
+  if n > after && n > 0 {
+    let k = after.to_double() / n.to_double()
+    if k < desktop_tokens::amount_shrink_least { desktop_tokens::amount_shrink_least } else { k }
+  } else {
+    1.0
+  }
+}
+
+///| Which way a figure turning over in its place goes: `1.0` up (the new one from under, the old one out over: a
+///| larger figure), `-1.0` down (a smaller one, or a figure taken back to the grey `0`).
+fn amount_display_way(was : String, now : String, now_grey : Bool) -> Double {
+  if now_grey {
+    return -1.0
+  }
+  let a = if was.length() == 1 { was.code_unit_at(0).to_int() } else { -1 }
+  let b = if now.length() == 1 { now.code_unit_at(0).to_int() } else { -1 }
+  if a >= 48 && a <= 57 && b >= 48 && b <= 57 && b < a { -1.0 } else { 1.0 }
+}
+
+///| `v` drawn as a figure on its way in (`of` the way's value: `0` gone, `1` in its place) or out (`leaving`): `drop`
+///| lower (above, if less than none) and smaller (`from` at its start, about its middle) by what is left of its way,
+///| all on the compositor. Coming in, it is whole in ink by `amount_ink_by` of its way; leaving, it fades quicker than
+///| it moves. With motion reduced it only fades. How far along its way it is drawn.
+fn amount_display_turning(
+  v : view::View,
+  way : motion::NodeWay,
+  of : (Double) -> Double,
+  drop : () -> Double,
+  from~ : Double = desktop_tokens::amount_pop_from,
+  leaving~ : Bool = false,
+) -> () -> Double {
+  let k = fn() { of(way.shown(v)) }
+  let _ = desktop_tokens::moved_by_way(v, way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+    if ui::reduced_motion() { (0.0, 0.0) } else { (0.0, (1.0 - of(way.value_at(t))) * signals::untracked(drop)) }
+  })
+  let _ = v.scale(view::Live::By(fn() { if ui::reduced_motion() { 1.0 } else { from + (1.0 - from) * k() } }), about=view::Pivot::At(0.5, 0.5), moves_besides=false)
+  let _ = v.group_alpha(view::Live::By(fn() {
+    let now = k()
+    if ui::reduced_motion() {
+      now
+    } else if leaving {
+      now * now
+    } else if now >= desktop_tokens::amount_ink_by {
+      1.0
+    } else if now <= 0.0 {
+      0.0
+    } else {
+      now / desktop_tokens::amount_ink_by
+    }
+  }))
+  k
+}
+
+///| A figure's blur `k` of its way along: none from `amount_blur_done` of it on, nor with motion reduced.
+fn amount_display_blur(k : Double) -> Double {
+  let done = desktop_tokens::amount_blur_done
+  if ui::reduced_motion() || k >= done || k <= 0.0 { 0.0 } else { (done - k) / done * desktop_tokens::amount_pop_blur }
+}
+
+///| The more of two ways' blur.
+fn amount_display_blur_of(k : () -> Double, m : () -> Double) -> Double {
+  let a = amount_display_blur(k())
+  let b = amount_display_blur(m())
+  if a > b { a } else { b }
+}
+
+///| The amount `text` (followed) with `prefix` before it, `placeholder` while it is empty, `refused` (followed)
+///| counting the keys that changed nothing. `fill`: it takes what is left of its column's height, the figure in its
+///| middle.
+#render_thread
+pub fn AmountDisplay(
+  parent : view::View,
+  text~ : () -> String,
+  prefix~ : String = "",
+  placeholder~ : String = "0",
+  refused~ : () -> Int = fn() { 0 },
+  label~ : String = "Amount",
+  fill~ : Bool = false,
+  shrink_after~ : Int = desktop_tokens::amount_shrink_after,
+) -> view::View {
+  let tight = fn() { figure_size() * desktop_tokens::amount_tracking_em }
+  let rise = fn() { figure_size() * desktop_tokens::amount_pop_rise_em }
+  let width_of = fn(s : String) { figure_width(s, size=figure_size(), tight=tight()) }
+  let shown = fn() { prefix + (if text() == "" { placeholder } else { text() }) }
+  let room = parent.by_room(fn(inner : view::View, room : view::Room) -> Unit {
+    let _ = inner
+    .fills_across(view::Live::Is(true))
+    .grow(view::Live::Is(if fill { 1.0 } else { 0.0 }))
+    .min_height(view::Live::By(fn() { Some(desktop_tokens::amount_hero_line * desktop_tokens::type_scale()) }))
+    .center()
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Text, label="\{label}, \{shown()}")) }))
+    // (what fits: past `shrink_after` figures smaller by how many, and smaller still past its room)
+    let fit_of = fn(s : String) -> Double {
+      let by_count = amount_display_shrink(amount_display_figures(s), after=shrink_after)
+      let w = width_of(s)
+      let r = room.width()
+      let by_room = if w > r && w > 0.0 && r > 0.0 { r / w } else { 1.0 }
+      if by_room < by_count { by_room } else { by_count }
+    }
+    let fit = motion::NodeWay::new(signals::untracked(fn() { fit_of(shown()) }))
+    let shift = motion::NodeWay::new(0.0)
+    let shake = motion::NodeWay::new(0.0)
+    let ready = signals::ref_new(false)
+    let ghost = signals::signal("")
+    let ghost_way = motion::NodeWay::new(0.0)
+    let chars = signals::signal(signals::untracked(fn() { amount_display_chars(shown()) }))
+    let row = inner.box(fn(row : view::View) -> Unit {
+      // (laid out as wide as its figures are, whatever room it has: drawn smaller to fit, never squeezed)
+      let _ = row
+      .row(view::Live::Is(true))
+      .shrink(view::Live::Is(0.0))
+      .lines_up(view::Live::Is(Some(view::Along::End)))
+      .lies_along(view::Live::Is(view::Lies::Middle))
+      .min_width(view::Live::By(fn() { Some(width_of(shown())) }))
+      // (wider than its room: standing out of it on both sides alike, so it is drawn smaller about the room's middle)
+      .margin(view::Live::By(fn() {
+        let over = width_of(shown()) - room.width()
+        let m = if over > 0.0 { -over / 2.0 } else { 0.0 }
+        (m, 0.0, m, 0.0)
+      }))
+      row.each(fn() {
+        let out : Array[(Int, String)] = []
+        for i, c in chars.get() {
+          out.push((i, c))
+        }
+        out
+      }, fn(e : (Int, String)) -> Int { e.0 }, at_once=true, fn(slot : view::View, e : signals::Signal[(Int, String)]) -> Unit {
+        // (nearer the next by `tight`: the last none, so the figure's ends are its own)
+        let _ = slot.shrink(view::Live::Is(0.0)).margin(view::Live::By(fn() { (0.0, 0.0, if e.get().0 < chars.get().length() - 1 { tight() } else { 0.0 }, 0.0) }))
+        let placeholder_now = fn() { text() == "" && e.get().0 >= prefix.length() }
+        let ink_of_grey = fn(grey : Bool) {
+          let th = desktop_tokens::theme(slot)
+          if grey { th.ink3 } else { th.ink }
+        }
+        // (one figure turning over in its place: the new one in, the old one out the other way)
+        let rolled = motion::NodeWay::new(1.0)
+        let went = signals::ref_new(1.0)
+        let old = signals::signal("")
+        let old_grey = signals::signal(false)
+        // (a figure put on after the first frame turns over into its place)
+        let pop = motion::NodeWay::new(if ready.v { 0.0 } else { 1.0 })
+        let popped = amount_display_turning(slot, pop, fn(r : Double) { r }, rise)
+        let _ = slot.box(fn(glyph : view::View) -> Unit {
+          let _ = glyph.shrink(view::Live::Is(0.0))
+          let turned = amount_display_turning(glyph, rolled, fn(r : Double) { r }, fn() { went.v * rise() })
+          let _ = FigureInk(glyph, text=fn() { e.get().1 }, ink_by=fn() { ink_of_grey(placeholder_now()) }, blur=fn() {
+            amount_display_blur_of(popped, turned)
+          })
+        })
+        let _ = slot.box(fn(g : view::View) -> Unit {
+          let wide = signals::untracked(fn() { width_of("0") })
+          let _ = g
+          .over(view::Live::Is(true), edges=(Some(-wide), Some(0.0), Some(-wide), Some(0.0)))
+          .points(view::Live::Is(false))
+          .center()
+          let _ = g.box(fn(fig : view::View) -> Unit {
+            let _ = fig.shrink(view::Live::Is(0.0))
+            let out = amount_display_turning(fig, rolled, fn(r : Double) { 1.0 - r }, fn() { -went.v * rise() }, from=desktop_tokens::amount_drop_to, leaving=true)
+            let _ = FigureInk(fig, text=fn() { old.get() }, ink_by=fn() { ink_of_grey(old_grey.get()) }, blur=fn() { amount_display_blur(out()) })
+          })
+        })
+        let was_shown = signals::ref_new(signals::untracked(fn() { (e.get().1, placeholder_now()) }))
+        slot.reacts(fn() { (e.get().1, placeholder_now()) }, fn(now : (String, Bool)) -> Unit {
+          let (was, was_grey) = was_shown.v
+          was_shown.v = now
+          if now.0 != was {
+            old.set(was)
+            old_grey.set(was_grey)
+            went.v = amount_display_way(was, now.0, now.1)
+            rolled.go_from(slot, 0.0, 1.0, desktop_tokens::m_amount_in)
+          }
+        }, at_start=false)
+        if ready.v {
+          desktop_tokens::go_way(pop, slot, 1.0, desktop_tokens::m_amount_in, reach=signals::untracked(rise))
+        }
+        let _ = slot.owns(fn() {
+          pop.stop()
+          rolled.stop()
+        })
+      })
+      // (the figure taken back: drawn from the end where it stood, shrinking as it fades)
+      let _ = row.box(fn(g : view::View) -> Unit {
+        let _ = g
+        .over(view::Live::Is(true), edges=(None, Some(0.0), Some(-signals::untracked(fn() { width_of("0") })), Some(0.0)))
+        .points(view::Live::Is(false))
+        .width(view::Live::By(fn() { Some(width_of("0")) }))
+        .lines_up(view::Live::Is(Some(view::Along::Start)))
+        let _ = g.box(fn(fig : view::View) -> Unit {
+          let _ = fig.shrink(view::Live::Is(0.0)).margin(view::Live::By(fn() { (tight(), 0.0, 0.0, 0.0) }))
+          let out = amount_display_turning(fig, ghost_way, fn(r : Double) { r }, fn() { figure_size() * desktop_tokens::amount_sink_em }, from=desktop_tokens::amount_drop_to, leaving=true)
+          let _ = FigureInk(fig, text=fn() { ghost.get() }, ink_by=fn() { desktop_tokens::theme(fig).ink }, blur=fn() { amount_display_blur(out()) })
+        })
+      })
+    })
+    let _ = desktop_tokens::moved_by_way(row, shift, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+      (shift.value_at(t) + shake.value_at(t), 0.0)
+    }, also=[shake])
+    let _ = row.scale(view::Live::By(fn() { fit.shown(row) }), moves_besides=false)
+    // (typed: laid out once, then drawn where it stood, gliding to where it centres)
+    let last = signals::ref_new(signals::untracked(shown))
+    inner.reacts(shown, fn(now : String) -> Unit {
+      let was = last.v
+      last.v = now
+      let at = row.cause_at()
+      let k = fit_of(now)
+      if !signals::untracked(ui::reduced_motion) {
+        // (half what the row grew, at the size it is drawn now (not the size it goes to), so nothing jumps as it is
+        // drawn smaller or larger on its way)
+        let from = shift.value_at(at) + (width_of(now) - width_of(was)) / 2.0 * fit.value_at(at)
+        shift.go_from(row, from, 0.0, desktop_tokens::m_amount_move)
+      }
+      desktop_tokens::go_way(fit, row, k, desktop_tokens::m_amount_move, reach=signals::untracked(fn() { width_of(now) }))
+      // (one taken back off the end: its ghost)
+      if now.length() < was.length() && amount_display_starts(was, now) {
+        ghost.set(amount_display_from(was, now.length()))
+        ghost_way.go_from(row, 1.0, 0.0, desktop_tokens::m_amount_out)
+      }
+      chars.set(amount_display_chars(now))
+    }, at_start=false)
+    inner.reacts(refused, fn(_n : Int) -> Unit {
+      desktop_tokens::haptic_reject()
+      if !signals::untracked(ui::reduced_motion) {
+        let at = row.cause_at()
+        desktop_tokens::go_way(shake, row, 0.0, desktop_tokens::m_amount_shake, reach=1.0, tint=0.0, velocity=shake.speed_at(at) + desktop_tokens::amount_shake_speed)
+      }
+    }, at_start=false)
+    let _ = row.owns(fn() {
+      shift.stop()
+      shake.stop()
+      ghost_way.stop()
+      fit.stop()
+    })
+    signals::after_flush(fn() { ready.v = true })
+  })
+  let _ = room.fills_across(view::Live::Is(true)).grow(view::Live::Is(if fill { 1.0 } else { 0.0 }))
+  room
+}
