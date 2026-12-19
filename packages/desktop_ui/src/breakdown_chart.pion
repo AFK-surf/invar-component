@@ -1,0 +1,381 @@
+///| Breakdowns of a whole for a desktop: a bar of shares (`ShareBar`), the bar with its legend and each share's figure
+///| (`CompactBreakdown`), the bar over a row a part with its amount and share (`BreakdownChart`), how a cost is built up
+///| step by step (`CostWaterfall`) and how metered usage piles up day by day against its quota (`MeteringChart`).
+///|
+///| The bars are the shared flow-meter atom (`a_flow_meter`), the waterfall and the piles the shared chart atom
+///| (`a_chart_canvas`): nothing here draws. Each part says its tone (`ChartTone`), never a colour, so a suite preset
+///| turning its chart colours draws them again and lays nothing out; a new set of amounts turns the bars into it on the
+///| move tempo and swaps every figure in place (`FigureLabel`), laying nothing out either.
+
+import "desktop_tokens"
+import "signals"
+import "view"
+
+///| One part of a whole: its stable `key`, the name it is shown by, its amount and its tone (the next of the five
+///| where none).
+#derive(Eq)
+pub struct BreakdownItem {
+  pub key : String
+  pub label : String
+  pub value : Double
+  pub tone : Option[ChartTone]
+}
+
+///| A `BreakdownItem`.
+pub fn breakdown_item(key : String, value : Double, label~ : String = "", tone? : ChartTone) -> BreakdownItem {
+  BreakdownItem::{ key, label: if label == "" { key } else { label }, value, tone }
+}
+
+///| The tone of the `i`th of `items`.
+pub fn breakdown_tone(items : Array[BreakdownItem], i : Int) -> ChartTone {
+  if i >= 0 && i < items.length() {
+    match items[i].tone {
+      Some(t) => t
+      None => chart_tone_at(i)
+    }
+  } else {
+    chart_tone_at(i)
+  }
+}
+
+///| The flow-meter atom's palette in `th`, its series colours those of `tones` in order.
+pub fn flow_palette_tones(th : desktop_tokens::Theme, tones : Array[ChartTone]) -> FlowPalette {
+  let base = flow_palette_of(th)
+  if tones.length() == 0 {
+    return base
+  }
+  let out : Array[Int64] = []
+  for t in tones {
+    out.push(chart_tone_color(th, t))
+  }
+  FlowPalette::{ ..base, series: out }
+}
+
+///| The sum of the amounts of `items` (those not a number counted as none).
+pub fn breakdown_total(items : Array[BreakdownItem]) -> Double {
+  let mut sum = 0.0
+  for it in items {
+    if it.value == it.value && it.value.abs() < 1.0e300 {
+      sum = sum + it.value
+    }
+  }
+  sum
+}
+
+///| The share of the whole the `i`th of `items` is (`0 … 1`; none of none).
+pub fn breakdown_share(items : Array[BreakdownItem], i : Int) -> Double {
+  let total = breakdown_total(items)
+  if i < 0 || i >= items.length() || !(total > 0.0) {
+    0.0
+  } else {
+    let v = items[i].value
+    if v == v && v > 0.0 { v / total } else { 0.0 }
+  }
+}
+
+///| The tones of every part of `items`.
+fn breakdown_tones(items : Array[BreakdownItem]) -> Array[ChartTone] {
+  let out : Array[ChartTone] = []
+  for i in 0..<items.length() {
+    out.push(breakdown_tone(items, i))
+  }
+  out
+}
+
+///| A bar of the shares of `items` (a segment a part, in its tone, `graph_flow_gap` apart), as full as `capacity` says
+///| where said (the rest the track's grey), `height` tall. Its segments turn into a new set of amounts on the move
+///| tempo; `on_select` told of the segment pressed. Read out as `label`.
+#render_thread
+pub fn ShareBar(
+  parent : view::View,
+  items~ : () -> Array[BreakdownItem],
+  capacity? : () -> Double,
+  height~ : Double = desktop_tokens::share_bar_h,
+  label~ : String = "Share",
+  on_select~ : (FlowHit) -> Unit = fn(_) { () },
+) -> view::View {
+  let tones = breakdown_tones(signals::untracked(items))
+  parent.box(fn(holder : view::View) -> Unit {
+    let _ = holder.shrink(view::Live::Is(0.0))
+    let _ = FlowMeter(
+      holder,
+      spec=fn() {
+        let segs : Array[FlowSegment] = []
+        for it in items() {
+          segs.push(flow_segment(it.key, if it.value > 0.0 { it.value } else { 0.0 }))
+        }
+        match capacity {
+          Some(c) => flow_stacked_bar_spec(segs, capacity=c(), padding=0.0)
+          None => flow_stacked_bar_spec(segs, padding=0.0)
+        }
+      },
+      palette=fn() { flow_palette_tones(desktop_tokens::theme(holder), tones) },
+      height~,
+      on_select~,
+      label=fn() { label },
+    )
+  })
+}
+
+///| A part's row: its disc, its name (growing), what `figures` puts at its end.
+fn breakdown_row(parent : view::View, name : String, color : () -> Int64, figures : (view::View) -> Unit) -> Unit {
+  let _ = parent.box(fn(row : view::View) -> Unit {
+    let _ = row
+    .row(view::Live::Is(true))
+    .gap(view::Live::Is(desktop_tokens::breakdown_cell_gap))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    let _ = chart_swatch(row, color)
+    let _ = row.box(fn(n : view::View) -> Unit {
+      let _ = n.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+      let _ = Footnote(n, text=fn() { name }, ink=Ink::Primary, lines=Lines::One)
+    })
+    figures(row)
+  })
+}
+
+///| The figures of the shares (whole per cents) a part's row ends in.
+fn breakdown_share_format() -> FigureFormat {
+  figure_format(whole=3, suffix="%")
+}
+
+///| A `ShareBar` of `items` with a legend under it: each part's disc, its name and its share in whole per cents, in a
+///| row that wraps. A new set of amounts swaps the shares in place.
+#render_thread
+pub fn CompactBreakdown(
+  parent : view::View,
+  items~ : () -> Array[BreakdownItem],
+  label~ : String = "Breakdown",
+) -> view::View {
+  let init = signals::untracked(items)
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.gap(view::Live::Is(desktop_tokens::breakdown_row_gap))
+    let _ = ShareBar(col, items~, label~)
+    let _ = col.box(fn(legend : view::View) -> Unit {
+      let _ = legend
+      .row(view::Live::Is(true))
+      .wraps(view::Live::Is(Some(desktop_tokens::chart_legend_row_gap)))
+      .gap(view::Live::Is(desktop_tokens::chart_legend_item_gap))
+      for i in 0..<init.length() {
+        let name = init[i].label
+        let tone = breakdown_tone(init, i)
+        let _ = legend.box(fn(item : view::View) -> Unit {
+          let _ = item
+          .row(view::Live::Is(true))
+          .gap(view::Live::Is(desktop_tokens::chart_legend_gap))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          let _ = chart_swatch(item, fn() { chart_tone_color(desktop_tokens::theme(item), tone) })
+          let _ = Footnote(item, text=fn() { name }, lines=Lines::One)
+          let _ = FigureLabel(item, value=fn() { breakdown_share(items(), i) * 100.0 }, format=breakdown_share_format(), style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, label=name)
+        })
+      }
+    })
+  })
+}
+
+///| A breakdown of a whole: its total (`format`, Barlow) over a `ShareBar` of `items`, then a row a part (its disc,
+///| its name, its amount and its share at the row's end, lined up in columns). A new set of amounts turns the bar and
+///| swaps every figure in place: nothing laid out.
+#render_thread
+pub fn BreakdownChart(
+  parent : view::View,
+  items~ : () -> Array[BreakdownItem],
+  format~ : FigureFormat = figure_format(),
+  total_label~ : String = "Total",
+  label~ : String = "Breakdown",
+) -> view::View {
+  let init = signals::untracked(items)
+  let amounts : Array[Double] = []
+  for it in init {
+    amounts.push(it.value)
+  }
+  let row_format = figure_room(amounts, format)
+  let total_format = figure_room([breakdown_total(init)], format)
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.gap(view::Live::Is(desktop_tokens::breakdown_row_gap))
+    let _ = col.box(fn(head : view::View) -> Unit {
+      let _ = head.gap(view::Live::Is(desktop_tokens::chart_head_gap))
+      let _ = Footnote(head, text=fn() { total_label }, lines=Lines::One)
+      let _ = FigureLabel(head, value=fn() { breakdown_total(items()) }, format=total_format, style=desktop_tokens::TextStyle::Title2, weight=desktop_tokens::w_bold, numeral=true, label=total_label)
+    })
+    let _ = ShareBar(col, items~, label~)
+    for i in 0..<init.length() {
+      let tone = breakdown_tone(init, i)
+      breakdown_row(col, init[i].label, fn() { chart_tone_color(desktop_tokens::theme(col), tone) }, fn(row) {
+        let _ = FigureLabel(row, value=fn() {
+          let now = items()
+          if i < now.length() { now[i].value } else { 0.0 }
+        }, format=row_format, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, end=true, label=init[i].label)
+        let _ = FigureLabel(row, value=fn() { breakdown_share(items(), i) * 100.0 }, format=breakdown_share_format(), style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, end=true, label="share")
+      })
+    }
+  })
+}
+
+///| One step of a `CostWaterfall`: its name, its amount (what it adds, or takes away where under zero) or, where
+///| `total`, a sum drawn whole from the ground: its amount where it says one (where the cost starts), the running sum
+///| where it says none (`0`).
+#derive(Eq)
+pub struct CostStep {
+  pub label : String
+  pub amount : Double
+  pub total : Bool
+}
+
+///| A `CostStep`.
+pub fn cost_step(label : String, amount : Double, total~ : Bool = false) -> CostStep {
+  CostStep::{ label, amount, total }
+}
+
+///| How a cost is built up: a bar a step of `steps`, each standing on the sum before it (a total from the ground),
+///| linked to the next; an increase in the danger's ink and a saving in the good change's where `up_is_good` is false
+///| (a cost's), the other way round where it is true, a total in the secondary ink. `height` tall, the steps' names
+///| under their bars, a tooltip telling of the step under the pointer in figures `format` writes. A new set of steps
+///| turns into it on the move tempo, laying nothing out.
+#render_thread
+pub fn CostWaterfall(
+  parent : view::View,
+  steps~ : () -> Array[CostStep],
+  format~ : FigureFormat = figure_format(),
+  up_is_good~ : Bool = false,
+  height~ : Double = desktop_tokens::cost_waterfall_h,
+  label~ : String = "Cost waterfall",
+  on_select~ : (ChartHover) -> Unit = fn(_) { () },
+) -> view::View {
+  let init = signals::untracked(steps)
+  let names : Array[String] = []
+  for st in init {
+    names.push(st.label)
+  }
+  // (what each bar tells of: a step its amount, a total the sum it stands at, its own amount where it says one)
+  let data = fn() {
+    let vs : Array[Double] = []
+    let mut sum = 0.0
+    for st in steps() {
+      // (an amount that is not a number counted as none, as the plot draws it: it never spoils the sums after it)
+      let a = if st.amount == st.amount && st.amount.abs() < 1.0e300 { st.amount } else { 0.0 }
+      if st.total {
+        sum = if a != 0.0 { a } else { sum }
+        vs.push(sum)
+      } else {
+        sum = sum + a
+        vs.push(a)
+      }
+    }
+    [chart_data("amount", vs, label="Amount")]
+  }
+  let spec = fn() {
+    let vs : Array[Double] = []
+    let totals : Array[Bool] = []
+    for st in steps() {
+      vs.push(st.amount)
+      totals.push(st.total)
+    }
+    chart_spec(ChartKind::Waterfall, series=[chart_series("amount", vs, is_total=totals)])
+  }
+  parent.box(fn(holder : view::View) -> Unit {
+    let _ = holder.shrink(view::Live::Is(0.0))
+    let hover = signals::signal(chart_hover_none())
+    let _ = holder.box(fn(plot : view::View) -> Unit {
+      let _ = ChartCanvas(
+        plot,
+        spec~,
+        palette=fn() {
+          let th = desktop_tokens::theme(plot)
+          let p = chart_palette_of(th)
+          if up_is_good { p } else { ChartPalette::{ ..p, positive: th.danger, negative: th.positive } }
+        },
+        height~,
+        on_hover=fn(h) { hover.set(h) },
+        on_select~,
+        label=fn() { label },
+      )
+      let _ = ChartTooltip(plot, hover=fn() { hover.get() }, data~, categories=names, format~)
+    })
+    chart_band_names(holder, names, false)
+  })
+}
+
+///| Metered usage against its quota: the meters of `data` piled a bar a day (`categories`), `height` tall, a tooltip
+///| telling of the day under the pointer; over them the period's use so far against `quota` as a bar a meter (its
+///| share of the quota, the rest the track's grey; ticked where use turns to the warning's ink, `meter_warn_at`, and at
+///| the quota), with the used and the quota in figures `format` writes. New usage turns the piles and the bar on the
+///| move tempo and swaps the figures in place: nothing laid out.
+#render_thread
+pub fn MeteringChart(
+  parent : view::View,
+  data~ : () -> Array[ChartSeries],
+  quota~ : () -> Double,
+  categories~ : Array[String] = [],
+  format~ : FigureFormat = figure_format(),
+  height~ : Double = desktop_tokens::metering_h,
+  label~ : String = "Metered usage",
+) -> view::View {
+  let init = signals::untracked(data)
+  let tones = chart_series_tones(init)
+  let used = fn() {
+    let mut sum = 0.0
+    for s in data() {
+      for v in s.values {
+        if v == v && v > 0.0 {
+          sum = sum + v
+        }
+      }
+    }
+    sum
+  }
+  let room = figure_room([signals::untracked(quota), signals::untracked(used)], format)
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.gap(view::Live::Is(desktop_tokens::breakdown_row_gap))
+    let _ = col.box(fn(head : view::View) -> Unit {
+      let _ = head
+      .row(view::Live::Is(true))
+      .gap(view::Live::Is(desktop_tokens::chart_legend_gap))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      let _ = FigureLabel(head, value=used, format=room, style=desktop_tokens::TextStyle::Headline, weight=desktop_tokens::w_semibold, numeral=true, label="Used", after=fn(art) {
+        let _ = art.box(fn(of : view::View) -> Unit {
+          let _ = of
+          .row(view::Live::Is(true))
+          .shrink(view::Live::Is(0.0))
+          .margin(view::Live::Is((desktop_tokens::chart_legend_gap, 0.0, 0.0, 0.0)))
+          .gap(view::Live::Is(desktop_tokens::chart_legend_gap))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          let _ = Footnote(of, text=fn() { "of" }, lines=Lines::Clip)
+          let _ = FigureLabel(of, value=quota, format=room, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, label="Quota")
+        })
+      })
+    })
+    let _ = col.box(fn(bar : view::View) -> Unit {
+      let _ = FlowMeter(
+        bar,
+        spec=fn() {
+          let segs : Array[FlowSegment] = []
+          let q = quota()
+          let all = used()
+          for s in data() {
+            let mut sum = 0.0
+            for v in s.values {
+              if v == v && v > 0.0 {
+                sum = sum + v
+              }
+            }
+            segs.push(flow_segment(s.key, sum, warned=q > 0.0 && all >= q * desktop_tokens::meter_warn_at))
+          }
+          // (the bar as long as the quota, or as the use where it went past it: the ticks where the quota's shares fall)
+          let cap = if q > all { q } else { all }
+          let at = fn(share : Double) { if cap > 0.0 { q * share / cap } else { share } }
+          flow_stacked_bar_spec(
+            segs,
+            capacity=cap,
+            thresholds=[flow_threshold(at(desktop_tokens::meter_warn_at)), flow_threshold(at(desktop_tokens::meter_full_at))],
+            padding=0.0,
+          )
+        },
+        palette=fn() { flow_palette_tones(desktop_tokens::theme(bar), tones) },
+        height=desktop_tokens::meter_bar_h,
+        label=fn() { label + " against its quota" },
+      )
+    })
+    let _ = BarChart(col, data~, categories~, stacked=true, height~, format=room, label~)
+    let _ = ChartLegend(col, items=chart_legend_items(init))
+  })
+}

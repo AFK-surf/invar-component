@@ -1,0 +1,1082 @@
+///| Charts for a desktop: a card to hold one (`ChartContainer`), its legend (`ChartLegend`), the card that tells of the
+///| point under the pointer (`ChartTooltip`), the plots a page says by name (`BarChart`, `LineChart`, `AreaChart`,
+///| `PieChart`, `RadarChart`, `RadialBarChart`) and a trend line set inline beside a figure (`TrendLine`).
+///|
+///| Nothing here draws: every plot is the shared chart atom (`a_chart_canvas`), every mark a surface or a label. A
+///| series says which of the suite's chart colours it takes (`ChartTone`), never a colour: its colour is read from the
+///| theme as it is drawn, so a suite preset turning its chart colours (`SuitePreset`'s `chart`), its accent or its look
+///| draws the plot again and lays nothing out. Figures that change as the pointer moves or a period turns are set in
+///| cells that hold every mark they may show, set once (`FigureLabel`, `NameLabel`): a new value swaps what each cell
+///| draws, so a hover, a new value or a new period lays nothing out either (`laid == 0`), and nothing is drawn at rest
+///| (`idle == 0`).
+
+import "desktop_tokens"
+import "headless_core"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+// ── Colours by name ──────────────────────────────────────────────────────────
+
+///| Which of the theme's colours a series, a slice or a mark is drawn in: the suite's five chart colours, its accent,
+///| its state colours, or the secondary grey.
+#derive(Eq)
+pub enum ChartTone {
+  C1
+  C2
+  C3
+  C4
+  C5
+  Accent
+  Positive
+  Warning
+  Danger
+  Neutral
+}
+
+///| The colour `tone` is drawn in, in `th`.
+pub fn chart_tone_color(th : desktop_tokens::Theme, tone : ChartTone) -> Int64 {
+  match tone {
+    C1 => th.chart.c1
+    C2 => th.chart.c2
+    C3 => th.chart.c3
+    C4 => th.chart.c4
+    C5 => th.chart.c5
+    Accent => th.accent
+    Positive => th.positive
+    Warning => th.warning
+    Danger => th.danger
+    Neutral => th.ink3
+  }
+}
+
+///| The chart colour the `i`th series or slice takes where none is said: the five in turn.
+pub fn chart_tone_at(i : Int) -> ChartTone {
+  let k = if i < 0 { 0 } else { i % 5 }
+  match k {
+    0 => C1
+    1 => C2
+    2 => C3
+    3 => C4
+    _ => C5
+  }
+}
+
+///| The chart atom's palette in `th` with its series colours those of `tones`, in order (the atom's own where none).
+pub fn chart_palette_tones(th : desktop_tokens::Theme, tones : Array[ChartTone]) -> ChartPalette {
+  let base = chart_palette_of(th)
+  if tones.length() == 0 {
+    return base
+  }
+  let out : Array[Int64] = []
+  for t in tones {
+    out.push(chart_tone_color(th, t))
+  }
+  ChartPalette::{ ..base, series: out }
+}
+
+// ── Data ─────────────────────────────────────────────────────────────────────
+
+///| One series of a chart: its stable `key` (what a new set of values is matched to as the plot turns into it), the
+///| name a legend and a tooltip say (`label`, the key where none), its colour (`tone`, the next of the five where none),
+///| its `values` (one a category), the stack it is piled on (`stack`: series of one stack pile up) and whether its line
+///| is dashed (a forecast's).
+#derive(Eq)
+pub struct ChartSeries {
+  pub key : String
+  pub label : String
+  pub tone : Option[ChartTone]
+  pub values : Array[Double]
+  pub stack : String
+  pub dashed : Bool
+}
+
+///| A series of `values` called `key`.
+pub fn chart_data(
+  key : String,
+  values : Array[Double],
+  label~ : String = "",
+  tone? : ChartTone,
+  stack~ : String = "",
+  dashed~ : Bool = false,
+) -> ChartSeries {
+  ChartSeries::{ key, label: if label == "" { key } else { label }, tone, values, stack, dashed }
+}
+
+///| The tone of the `i`th of `data`.
+pub fn chart_series_tone(data : Array[ChartSeries], i : Int) -> ChartTone {
+  if i >= 0 && i < data.length() {
+    match data[i].tone {
+      Some(t) => t
+      None => chart_tone_at(i)
+    }
+  } else {
+    chart_tone_at(i)
+  }
+}
+
+///| The tones of every series of `data`, in order.
+pub fn chart_series_tones(data : Array[ChartSeries]) -> Array[ChartTone] {
+  let out : Array[ChartTone] = []
+  for i in 0..<data.length() {
+    out.push(chart_series_tone(data, i))
+  }
+  out
+}
+
+///| The `i`th value of a series, `0` where it has none or it is not a number.
+pub fn chart_value_at(s : ChartSeries, i : Int) -> Double {
+  if i >= 0 && i < s.values.length() {
+    let v = s.values[i]
+    if v == v && v.abs() < 1.0e300 { v } else { 0.0 }
+  } else {
+    0.0
+  }
+}
+
+///| The chart atom's series of `data`: matched by key, piled by stack (all on one where `stacked`), drawn on `curve`.
+pub fn chart_atom_series(data : Array[ChartSeries], stacked~ : Bool = false, curve~ : headless_core::Curve = headless_core::Curve::MonotoneX) -> Array[ChartSeriesData] {
+  let out : Array[ChartSeriesData] = []
+  for s in data {
+    let stack_id = if stacked { "stack" } else { s.stack }
+    let dashed = if s.dashed { [desktop_tokens::sp_4, desktop_tokens::sp_4] } else { [] }
+    out.push(chart_series(s.key, s.values, stack_id~, curve~, dashed~))
+  }
+  out
+}
+
+// ── Figures ──────────────────────────────────────────────────────────────────
+
+///| How a figure is written: `decimals` after its point (at most `figure_decimals_most`), its whole digits grouped by
+///| three (`group`), room kept for at most `whole` of them (a larger figure is shown at the most that room holds; whole
+///| and decimal digits together never past `figure_whole_cap`, all a double holds exactly), `prefix` before it (`"$"`),
+///| `suffix` after it (`"%"`, `" ms"`), and `+` before a figure over zero where `signed` (`−` before one under zero
+///| always). `fit`: its room unsaid, so a component may fit it to the figures it will show (`figure_room`).
+#derive(Eq)
+pub struct FigureFormat {
+  pub decimals : Int
+  pub group : Bool
+  pub whole : Int
+  pub prefix : String
+  pub suffix : String
+  pub signed : Bool
+  pub fit : Bool
+}
+
+///| A `FigureFormat`: room for `whole` whole digits where said (kept as said), else for `figure_whole_most`, fitted to
+///| the figures a component shows.
+pub fn figure_format(
+  decimals~ : Int = 0,
+  group~ : Bool = true,
+  whole? : Int,
+  prefix~ : String = "",
+  suffix~ : String = "",
+  signed~ : Bool = false,
+) -> FigureFormat {
+  let f = FigureFormat::{
+    decimals,
+    group,
+    whole: whole.unwrap_or(desktop_tokens::figure_whole_most),
+    prefix,
+    suffix,
+    signed,
+    fit: whole is None,
+  }
+  let (w, d) = figure_digits(f)
+  FigureFormat::{ ..f, whole: w, decimals: d }
+}
+
+///| How many whole and decimal digits `f` keeps room for, each kept within what a double holds exactly: decimals
+///| `0 … figure_decimals_most`, whole digits `1 …` what is left of `figure_whole_cap`.
+pub fn figure_digits(f : FigureFormat) -> (Int, Int) {
+  let d = if f.decimals < 0 { 0 } else if f.decimals > desktop_tokens::figure_decimals_most { desktop_tokens::figure_decimals_most } else { f.decimals }
+  let most = desktop_tokens::figure_whole_cap - d
+  let w = if f.whole < 1 { 1 } else if f.whole > most { most } else { f.whole }
+  (w, d)
+}
+
+///| `f` keeping room for as many whole digits as the largest of `values` takes and `headroom` more, never more than `f`
+///| keeps: a figure's room fitted to what it will show, so it stands no wider than it must. Only where `f` leaves its
+///| room unsaid (`fit`), and only by figures there are: none, or none but zeros (a page still loading), keeps `f`'s.
+///| What it gives back says its room (`fit` false), so a part it is handed on to keeps it.
+pub fn figure_room(values : Array[Double], f : FigureFormat, headroom~ : Int = 1) -> FigureFormat {
+  if !f.fit {
+    return f
+  }
+  let (_, d) = figure_digits(f)
+  let wide = FigureFormat::{ ..f, whole: desktop_tokens::figure_whole_cap - d }
+  let mut most = 0
+  for v in values {
+    if v == v && v.abs() < 1.0e300 && v != 0.0 {
+      let n = figure_parts(v, wide).1.length()
+      if n > most {
+        most = n
+      }
+    }
+  }
+  if most == 0 {
+    return f
+  }
+  let room = most + (if headroom > 0 { headroom } else { 0 })
+  // (fitted once: what it is handed on to keeps it, never fitted narrower again by fewer figures)
+  FigureFormat::{ ..f, whole: if room < f.whole { room } else { f.whole }, fit: false }
+}
+
+///| `10` to the `n`, exactly (`n` within `figure_whole_cap`).
+fn chart_pow10_exact(n : Int) -> Int64 {
+  let mut p = 1L
+  for _i in 0..<n {
+    p = p * 10L
+  }
+  p
+}
+
+///| `10` to the `n`.
+fn chart_pow10(n : Int) -> Double {
+  let mut p = 1.0
+  for _i in 0..<n {
+    p = p * 10.0
+  }
+  p
+}
+
+///| `xs` the other way round.
+fn chart_reversed(xs : Array[Int]) -> Array[Int] {
+  let out : Array[Int] = []
+  let mut i = xs.length() - 1
+  while i >= 0 {
+    out.push(xs[i])
+    i = i - 1
+  }
+  out
+}
+
+///| What a figure of `value` shows as `f` writes it: whether a sign stands before it (`0` none, `1` plus, `2` minus),
+///| its whole digits (most significant first, no leading zeros, at least one, at most `f.whole`) and its decimal ones.
+pub fn figure_parts(value : Double, f : FigureFormat) -> (Int, Array[Int], Array[Int]) {
+  let v = if value == value && value.abs() < 1.0e300 { value } else { 0.0 }
+  let (w, d) = figure_digits(f)
+  // (in whole units of its last decimal, worked out in Int64 alone and held to the most its room shows: compared
+  // before it is cut to an integer, so nothing past the room ever reaches one)
+  let most = chart_pow10_exact(w + d) - 1L
+  let scaled = v.abs() * chart_pow10(d)
+  let held = if scaled < most.to_double() {
+    let r = scaled.round().to_int64()
+    if r > most { most } else { r }
+  } else {
+    most
+  }
+  let mut n = held
+  let decs : Array[Int] = []
+  for _i in 0..<d {
+    decs.push((n % 10L).to_int())
+    n = n / 10L
+  }
+  let decs = chart_reversed(decs)
+  let whole : Array[Int] = []
+  if n == 0L {
+    whole.push(0)
+  }
+  while n > 0L {
+    whole.push((n % 10L).to_int())
+    n = n / 10L
+  }
+  let whole = chart_reversed(whole)
+  let zero = held == 0L
+  let sign = if v < 0.0 && !zero { 2 } else if f.signed && v > 0.0 && !zero { 1 } else { 0 }
+  (sign, whole, decs)
+}
+
+///| The figure of `value` written out as `f` says (what a screen reader hears of a `FigureLabel`).
+pub fn figure_text(value : Double, f : FigureFormat) -> String {
+  figure_text_of(figure_parts(value, f), f)
+}
+
+///| A figure's parts (`figure_parts`) written out as `f` says.
+pub fn figure_text_of(parts : (Int, Array[Int], Array[Int]), f : FigureFormat) -> String {
+  let (sign, whole, decs) = parts
+  let mut out = if sign == 2 { "−" } else if sign == 1 { "+" } else { "" }
+  out = out + f.prefix
+  let n = whole.length()
+  for i in 0..<n {
+    out = out + whole[i].to_string()
+    let p = n - 1 - i
+    if f.group && p > 0 && p % 3 == 0 {
+      out = out + ","
+    }
+  }
+  if decs.length() > 0 {
+    out = out + "."
+    for d in decs {
+      out = out + d.to_string()
+    }
+  }
+  out + f.suffix
+}
+
+///| Whether every character of `s` is one the numeral face draws (figures, `$ € £ ¥ % + - − . , : / ( )`, a space).
+fn chart_numeral_only(s : String) -> Bool {
+  let set = "0123456789$€£¥%+-−.,:/() ".split("")
+  for c in s.split("") {
+    if !set.contains(c) {
+      return false
+    }
+  }
+  true
+}
+
+///| A cell of `entries` laid one over another where `row` puts it, as wide as the widest (a column of them all, kept
+///| unseen, gives it its width, cut to one line of `style`), each drawn only while `shown` says its index (`-1`:
+///| none), lined up in the cell as `align` says: one swapped for another at once, nothing moved, nothing laid out.
+///| Kept from what is read out.
+fn chart_swap_cell(
+  row : view::View,
+  entries : Array[String],
+  shown : () -> Int,
+  style : desktop_tokens::TextStyle,
+  weight : Option[Int],
+  ink : Ink,
+  ink_by : Option[() -> Int64],
+  face : Option[Int],
+  align : view::Lies,
+) -> view::View {
+  // (where each mark stands in the cell: at its start, its middle (each as wide as the cell), or its end)
+  let edges = match align {
+    Start => (Some(0.0), Some(0.0), None, None)
+    End => (None, Some(0.0), Some(0.0), None)
+    _ => (Some(0.0), Some(0.0), Some(0.0), None)
+  }
+  let centered = align == view::Lies::Middle
+  row.box(fn(cell : view::View) -> Unit {
+    let _ = cell
+    .clips(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .hides(view::Live::Is(true))
+    .height(view::Live::By(fn() {
+      Some(desktop_tokens::scaled_line_height(style, desktop_tokens::type_scale_here(cell)) * desktop_tokens::type_scale())
+    }))
+    // (told only to the two marks that turn, never to every one of them: View::selected)
+    let showing = cell.selected(fn() -> Option[Int] {
+      let i = shown()
+      if i < 0 { None } else { Some(i) }
+    })
+    let sizer = Label(cell, text=fn() { entries.join("\n") }, style~, weight?=weight, ink~, tabular=true, lines=Lines::Wrap, face?=face)
+    let _ = sizer.shrink(view::Live::Is(0.0)).alpha(view::Live::Is(0.0))
+    for i in 0..<entries.length() {
+      let e = entries[i]
+      let _ = cell.box(fn(slot : view::View) -> Unit {
+        let _ = slot
+        .over(view::Live::Is(true), edges~)
+        .alpha(view::Live::By(fn() { if showing(i) { 1.0 } else { 0.0 } }))
+        let _ = Label(slot, text=fn() { e }, style~, weight?=weight, ink~, ink_by?=ink_by, tabular=true, centered~, lines=Lines::Clip, face?=face)
+      })
+    }
+  })
+}
+
+///| A figure of `value` as `format` writes it, in `style` (its `weight`, `ink` or `ink_by`; set in the numeral face,
+///| Barlow, where `numeral`), its figures one width, that changes without laying anything out: laid out once, as wide as
+///| the most `format` keeps room for (its whole digits, a cell for a sign and one for the `prefix` before them), each
+///| cell holding every mark it may show (the ten figures, `−`, `+`, the prefix) one over another, the one it shows now
+///| drawn, the rest not: a new value swaps them at once, nothing moved. Lined up at its start, what is shown is slid up
+///| to the start over the cells left empty on the move tempo (from where it is drawn, at once with motion reduced);
+///| lined up at its `end`, nothing moves at all. A `prefix` is one mark (`$`, `€`); a `suffix` any words. What `after`
+///| puts in it stands just after the figure and slides with it (a change beside a metric). Read out as `label` then the
+///| figure written out (`figure_text`).
+#render_thread
+pub fn FigureLabel(
+  parent : view::View,
+  value~ : () -> Double,
+  format~ : FigureFormat = figure_format(),
+  style~ : desktop_tokens::TextStyle = desktop_tokens::TextStyle::Body,
+  weight? : Int,
+  ink~ : Ink = Ink::Primary,
+  ink_by? : () -> Int64,
+  numeral~ : Bool = false,
+  end~ : Bool = false,
+  label~ : String = "",
+  after? : (view::View) -> Unit,
+) -> view::View {
+  if numeral {
+    numeral_face_ready()
+  }
+  let figure_face = if numeral { Some(desktop_tokens::numeral_face) } else { None }
+  let suffix_face = if numeral && chart_numeral_only(format.suffix) { figure_face } else { None }
+  let lead_face = if numeral && chart_numeral_only(format.prefix) { figure_face } else { None }
+  let (w, decimals) = figure_digits(format)
+  let has_prefix = format.prefix != ""
+  // (the cells before the whole digits: one for a sign, one for the prefix)
+  let leads = if has_prefix { 2 } else { 1 }
+  let whole_entries = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "−", "+"]
+  if has_prefix {
+    whole_entries.push(format.prefix)
+  }
+  let decimal_entries = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+  parent.box(fn(holder : view::View) -> Unit {
+    // (its colour, where it moves, told to its own marks as one: every mark reads it, never what it is worked out from)
+    let ink_by = match ink_by {
+      Some(f) => {
+        let now = signals::broadcast_signal(signals::untracked(f))
+        holder.reacts(f, fn(c) { now.set(c) }, at_start=false)
+        Some(fn() { now.get() })
+      }
+      None => None
+    }
+    // (the figure's parts, told to its own cells as one: however many cells read them, a new value is one change of
+    // this figure's, never a fan-out of whatever it is worked out from)
+    let parts_now = signals::broadcast_signal(figure_parts(signals::untracked(value), format))
+    holder.reacts(fn() { figure_parts(value(), format) }, fn(p) { parts_now.set(p) }, at_start=false)
+    let parts = fn() { parts_now.get() }
+    // (lined up at its start, it gives up the room its empty cells would take past the end where its row is short of
+    // it, what it shows slid up to its start and cut there; lined up at its end, never)
+    let _ = holder
+    .row(view::Live::Is(true))
+    .shrink(view::Live::Is(if end { 0.0 } else { 1.0 }))
+    .min_width(view::Live::Is(if end { None } else { Some(0.0) }))
+    .clips(view::Live::Is(!end))
+    .says(view::Live::By(fn() {
+      let words = figure_text_of(parts(), format)
+      Some(view::said(view::Role::Text, label=if label == "" { words } else { label + " " + words }))
+    }))
+    // (what cell `p` (`0` the units, up to `w - 1 + leads`) shows: a figure, the sign, the prefix, or nothing)
+    let entry_at = fn(p : Int) -> Int {
+      let (sign, ws, _) = parts()
+      let n = ws.length()
+      if p < n {
+        ws[n - 1 - p]
+      } else {
+        // (the prefix just before the figures, the sign before it: `−$5`)
+        let lead = p - n - (if has_prefix { 1 } else { 0 })
+        if has_prefix && lead == -1 {
+          12
+        } else if lead == 0 && sign != 0 {
+          if sign == 2 { 10 } else { 11 }
+        } else {
+          -1
+        }
+      }
+    }
+    // (how many cells and group marks stand empty before what is shown)
+    let empty_cells = fn() -> Double {
+      let (sign, ws, _) = parts()
+      let used = ws.length() + (if sign != 0 { 1 } else { 0 }) + (if has_prefix { 1 } else { 0 })
+      let all = w + leads
+      (if all > used { all - used } else { 0 }).to_double()
+    }
+    // (the cells, left to right, as laid out: how far the empty ones before the figure reach, `k` of them, a share
+    // of the next where it is between)
+    let cells : Array[view::View] = []
+    let empty_w = fn(k : Double) -> Double {
+      let mut x = 0.0
+      let whole = k.floor().to_int()
+      for i in 0..<cells.length() {
+        if i < whole {
+          x = x + cells[i].laid_size().0
+        } else if i == whole {
+          x = x + (k - whole.to_double()) * cells[i].laid_size().0
+        }
+      }
+      x
+    }
+    let _ = holder.box(fn(art : view::View) -> Unit {
+      // (its marks are kept from what is read out, the figure being said whole by its holder; what `after` puts in
+      // it is read out as itself)
+      let _ = art.row(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+      if !end {
+        let cells_way = motion::NodeWay::new(signals::untracked(empty_cells))
+        art.reacts(empty_cells, fn(to : Double) -> Unit {
+          desktop_tokens::go_way(cells_way, art, to, desktop_tokens::figure_spring(), reach=style.size(), tint=0.0)
+        }, at_start=false)
+        let _ = desktop_tokens::moved_by_way(art, cells_way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+          (-empty_w(cells_way.value_at(t)), 0.0)
+        })
+      }
+      // (a digit a group of three closes carries its group mark in its own cell, `9,`: a cell a figure leaves empty
+      // takes its mark with it, never leaving a gap between the figure and what stands before it)
+      let marked_entries : Array[String] = []
+      for i in 0..<whole_entries.length() {
+        marked_entries.push(if i < 10 { whole_entries[i] + "," } else { whole_entries[i] })
+      }
+      let top = w + leads - 1
+      for j in 0..=top {
+        let p = top - j
+        let marked = format.group && p > 0 && p < w && p % 3 == 0
+        let c = chart_swap_cell(art, if marked { marked_entries } else { whole_entries }, fn() { entry_at(p) }, style, weight, ink, ink_by, if p >= w { lead_face } else { figure_face }, view::Lies::Middle)
+        cells.push(c)
+      }
+      if decimals > 0 {
+        let _ = Label(art, text=fn() { "." }, style~, weight?=weight, ink~, ink_by?=ink_by, tabular=true, lines=Lines::Clip, face?=figure_face)
+        .shrink(view::Live::Is(0.0))
+        .hides(view::Live::Is(true))
+        for k in 0..<decimals {
+          let _ = chart_swap_cell(art, decimal_entries, fn() {
+            let ds = parts().2
+            if k < ds.length() { ds[k] } else { 0 }
+          }, style, weight, ink, ink_by, figure_face, view::Lies::Middle)
+        }
+      }
+      if format.suffix != "" {
+        let _ = Label(art, text=fn() { format.suffix }, style~, weight?=weight, ink~, ink_by?=ink_by, lines=Lines::Clip, face?=suffix_face)
+        .shrink(view::Live::Is(0.0))
+        .hides(view::Live::Is(true))
+      }
+      match after {
+        Some(f) => {
+          let _ = art.lines_up(view::Live::Is(Some(view::Along::Middle)))
+          f(art)
+        }
+        None => ()
+      }
+    })
+  })
+}
+
+///| Words that change among `names` without laying anything out: every name set once, one over another, the
+///| `index`th drawn and the rest not, swapped at once. As wide as the widest name, each lined up at its start (at its
+///| `end` where said). Read out as the name shown.
+#render_thread
+pub fn NameLabel(
+  parent : view::View,
+  names~ : Array[String],
+  index~ : () -> Int,
+  style~ : desktop_tokens::TextStyle = desktop_tokens::TextStyle::Footnote,
+  weight? : Int,
+  ink~ : Ink = Ink::Secondary,
+  end~ : Bool = false,
+) -> view::View {
+  let n = names.length()
+  let pick = fn() -> Int {
+    let i = index()
+    if n == 0 || i < 0 { -1 } else if i >= n { n - 1 } else { i }
+  }
+  parent.box(fn(holder : view::View) -> Unit {
+    let _ = holder
+    .shrink(view::Live::Is(0.0))
+    .says(view::Live::By(fn() {
+      let i = pick()
+      Some(view::said(view::Role::Text, label=if i < 0 { "" } else { names[i] }))
+    }))
+    let _ = chart_swap_cell(holder, names, pick, style, weight, ink, None, None, if end { view::Lies::End } else { view::Lies::Start })
+  })
+}
+
+// ── Card, legend, tooltip ────────────────────────────────────────────────────
+
+///| A chart's card: a raised surface (`r_l`, moved by the suite's style) holding its `title` (Headline) and
+///| `description` (Footnote, secondary) at its head, `end` at the head's end (a period switch, an action), what
+///| `children` puts under them (a plot, a legend) and `foot` at its foot, `chart_card_gap` apart.
+#render_thread
+pub fn ChartContainer(
+  parent : view::View,
+  title~ : String = "",
+  description~ : String = "",
+  end? : (view::View) -> Unit,
+  foot? : (view::View) -> Unit,
+  children~ : (view::View) -> Unit,
+) -> view::View {
+  Surface(parent, kind=SurfaceKind::Raised, radius=SurfaceRadius::R(desktop_tokens::chart_card_radius), children=fn(card : view::View) -> Unit {
+    let pad = fn() {
+      let p = desktop_tokens::theme(card).gap(desktop_tokens::chart_card_pad)
+      (p, p, p, p)
+    }
+    let _ = card
+    .padding(view::Live::By(pad))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(card).gap(desktop_tokens::chart_card_gap) }))
+    if title != "" || description != "" || end is Some(_) {
+      let _ = card.box(fn(head : view::View) -> Unit {
+        let _ = head
+        .row(view::Live::Is(true))
+        .gap(view::Live::Is(desktop_tokens::chart_head_end_gap))
+        .lines_up(view::Live::Is(Some(view::Along::Start)))
+        let _ = head.box(fn(words : view::View) -> Unit {
+          let _ = words.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+          let _ = words.gap(view::Live::Is(desktop_tokens::chart_head_gap))
+          if title != "" {
+            let _ = Title(words, text=fn() { title }, level=4)
+          }
+          if description != "" {
+            let _ = Footnote(words, text=fn() { description }, lines=Lines::Max(2))
+          }
+        })
+        match end {
+          Some(f) => f(head)
+          None => ()
+        }
+      })
+    }
+    children(card)
+    match foot {
+      Some(f) => f(card)
+      None => ()
+    }
+  })
+}
+
+///| A legend's colour mark: a disc of `color`, turned with the theme.
+fn chart_swatch(parent : view::View, color : () -> Int64) -> view::View {
+  Surface(parent, kind=SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=color, children=fn(s : view::View) -> Unit {
+    let _ = s.fixed(desktop_tokens::chart_swatch_d, desktop_tokens::chart_swatch_d).shrink(view::Live::Is(0.0))
+  })
+}
+
+///| A chart's legend: each of `items` (a name and its tone) as a colour disc and its name, in a row that wraps.
+#render_thread
+pub fn ChartLegend(parent : view::View, items~ : Array[(String, ChartTone)], centered~ : Bool = false) -> view::View {
+  parent.box(fn(row : view::View) -> Unit {
+    let _ = row
+    .row(view::Live::Is(true))
+    .wraps(view::Live::Is(Some(desktop_tokens::chart_legend_row_gap)))
+    .gap(view::Live::Is(desktop_tokens::chart_legend_item_gap))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    if centered {
+      let _ = row.lies_along(view::Live::Is(view::Lies::Middle))
+    }
+    for it in items {
+      let (name, tone) = it
+      let _ = row.box(fn(item : view::View) -> Unit {
+        let _ = item
+        .row(view::Live::Is(true))
+        .gap(view::Live::Is(desktop_tokens::chart_legend_gap))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        let _ = chart_swatch(item, fn() { chart_tone_color(desktop_tokens::theme(item), tone) })
+        let _ = Footnote(item, text=fn() { name }, lines=Lines::One)
+      })
+    }
+  })
+}
+
+///| The legend items of `data`: each series' name and tone.
+pub fn chart_legend_items(data : Array[ChartSeries]) -> Array[(String, ChartTone)] {
+  let out : Array[(String, ChartTone)] = []
+  for i in 0..<data.length() {
+    out.push((data[i].label, chart_series_tone(data, i)))
+  }
+  out
+}
+
+///| The card that tells of the point under the pointer (or the keys' scrub) of a plot it is laid over: the category's
+///| name (among `categories`, where there are at most `chart_tip_names_most`) over a row a series of `data` (its disc,
+///| its name, its value at the point in figures as `format` writes them, lined up at their end). Where `slices` is said
+///| (a pie, a radial bar: one series, a slice a category) it is one row, its disc the slice's tone. It stands in the
+///| plot's top corner away from the pointer (`chart_tip_inset` in), gliding to the other corner on the move tempo as
+///| the pointer crosses the plot's middle, and fades in and out on the hover tempo as the pointer comes and goes; it
+///| takes no press. Its names and figures change in place at once: nothing on its way lays out.
+#render_thread
+pub fn ChartTooltip(
+  parent : view::View,
+  hover~ : () -> ChartHover,
+  data~ : () -> Array[ChartSeries],
+  categories~ : Array[String] = [],
+  format~ : FigureFormat = figure_format(),
+  slices? : Array[ChartTone],
+) -> view::View {
+  let init = signals::untracked(data)
+  // (room kept for the figures it will show: a digit more than the largest it holds now)
+  let all : Array[Double] = []
+  for s in init {
+    for v in s.values {
+      all.push(v)
+    }
+  }
+  let format = figure_room(all, format)
+  parent.box(fn(tip : view::View) -> Unit {
+    let index = fn() { hover().index }
+    let seen = desktop_tokens::way_on(tip, fn() { hover().index >= 0 }, spec=desktop_tokens::m_hover_in, back=desktop_tokens::m_hover_out)
+    let room_w = fn() {
+      match tip.parent() {
+        Some(p) => p.laid_size().0
+        None => 0.0
+      }
+    }
+    // (which corner: `1` the end's, `0` the start's; turned only past a band round the middle, so a pointer resting
+    // on it never sends the card to and fro)
+    let side = signals::signal(1.0)
+    tip.reacts(hover, fn(h : ChartHover) -> Unit {
+      if h.index < 0 {
+        return
+      }
+      let mid = room_w() * 0.5
+      let band = room_w() * desktop_tokens::chart_tip_turn_band
+      if h.x > mid + band && side.untracked() != 0.0 {
+        side.set(0.0)
+      } else if h.x < mid - band && side.untracked() != 1.0 {
+        side.set(1.0)
+      }
+    }, at_start=false)
+    let side_way = motion::NodeWay::new(1.0)
+    tip.reacts(fn() { side.get() }, fn(to : Double) -> Unit {
+      if signals::untracked(fn() { seen.shown(tip) }) < desktop_tokens::press_seen_least {
+        side_way.put(to)
+      } else {
+        desktop_tokens::go_way(side_way, tip, to, desktop_tokens::m_move, reach=signals::untracked(room_w), tint=0.0, marks_turn=true)
+      }
+    }, at_start=false)
+    let inset = desktop_tokens::chart_tip_inset
+    let _ = tip
+    .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None))
+    .presses(view::Live::Is(false))
+    .focusable(view::Live::Is(false))
+    .alpha(view::Live::By(fn() { seen.shown(tip) }))
+    let _ = desktop_tokens::moved_by_way_on_pixels(tip, side_way, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
+      let span = room_w() - w - 2.0 * inset
+      (inset + side_way.value_at(t) * (if span > 0.0 { span } else { 0.0 }), inset)
+    })
+    let _ = Surface(tip, kind=SurfaceKind::Menu, radius=SurfaceRadius::R(desktop_tokens::chart_tip_radius), children=fn(card : view::View) -> Unit {
+      let _ = card
+      .padding(view::Live::Is((desktop_tokens::chart_tip_pad_x, desktop_tokens::chart_tip_pad_y, desktop_tokens::chart_tip_pad_x, desktop_tokens::chart_tip_pad_y)))
+      .gap(view::Live::Is(desktop_tokens::chart_tip_row_gap))
+      if categories.length() > 0 && categories.length() <= desktop_tokens::chart_tip_names_most {
+        let _ = NameLabel(card, names=categories, index~, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary)
+      }
+      let row_of = fn(name : String, color : () -> Int64, value : () -> Double) -> Unit {
+        let _ = card.box(fn(row : view::View) -> Unit {
+          let _ = row
+          .row(view::Live::Is(true))
+          .gap(view::Live::Is(desktop_tokens::chart_legend_gap))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          let _ = chart_swatch(row, color)
+          let _ = row.box(fn(name_box : view::View) -> Unit {
+            let _ = name_box.grow(view::Live::Is(1.0)).margin(view::Live::Is((0.0, 0.0, desktop_tokens::chart_tip_value_gap, 0.0)))
+            let _ = Footnote(name_box, text=fn() { name }, ink=Ink::Primary, lines=Lines::One)
+          })
+          let _ = FigureLabel(row, value~, format~, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, end=true)
+        })
+      }
+      match slices {
+        Some(tones) => {
+          let name = if init.length() > 0 { init[0].label } else { "" }
+          row_of(name, fn() {
+            let i = index()
+            let tone = if i >= 0 && i < tones.length() { tones[i] } else { chart_tone_at(i) }
+            chart_tone_color(desktop_tokens::theme(card), tone)
+          }, fn() {
+            let d = data()
+            if d.length() > 0 { chart_value_at(d[0], index()) } else { 0.0 }
+          })
+        }
+        None => {
+          for si in 0..<init.length() {
+            let tone = chart_series_tone(init, si)
+            row_of(init[si].label, fn() { chart_tone_color(desktop_tokens::theme(card), tone) }, fn() {
+              let d = data()
+              if si < d.length() { chart_value_at(d[si], index()) } else { 0.0 }
+            })
+          }
+        }
+      }
+    })
+  })
+}
+
+// ── Plots ────────────────────────────────────────────────────────────────────
+
+///| The names of `categories` under a plot of bands (a bar chart's), each in the middle of its band; beside it, each
+///| level with its band, where `across` (a horizontal bar chart's).
+fn chart_band_names(parent : view::View, categories : Array[String], across : Bool) -> Unit {
+  let _ = parent.box(fn(names : view::View) -> Unit {
+    let pad = desktop_tokens::graph_chart_pad
+    let _ = names.shrink(view::Live::Is(0.0))
+    if across {
+      let _ = names.padding(view::Live::Is((0.0, pad, desktop_tokens::chart_axis_gap, pad)))
+    } else {
+      let _ = names.row(view::Live::Is(true)).padding(view::Live::Is((pad, desktop_tokens::chart_axis_gap, pad, 0.0)))
+    }
+    for c in categories {
+      let _ = names.box(fn(cell : view::View) -> Unit {
+        let _ = cell.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).min_width(view::Live::Is(Some(0.0)))
+        if across {
+          let _ = cell.lies_along(view::Live::Is(view::Lies::Middle)).lines_up(view::Live::Is(Some(view::Along::End)))
+        } else {
+          let _ = cell.lines_up(view::Live::Is(Some(view::Along::Middle)))
+        }
+        let _ = Caption(cell, text=fn() { c }, lines=Lines::One, centered=!across)
+      })
+    }
+  })
+}
+
+///| The first and last of `categories` under a plot of points (a line's, an area's), at its ends.
+fn chart_end_names(parent : view::View, categories : Array[String]) -> Unit {
+  if categories.length() == 0 {
+    return
+  }
+  let _ = parent.box(fn(names : view::View) -> Unit {
+    let pad = desktop_tokens::graph_chart_pad
+    let _ = names.row(view::Live::Is(true)).padding(view::Live::Is((pad, desktop_tokens::chart_axis_gap, pad, 0.0)))
+    let _ = Caption(names, text=fn() { categories[0] }, lines=Lines::One)
+    let _ = names.box(fn(gap : view::View) -> Unit { let _ = gap.grow(view::Live::Is(1.0)) })
+    if categories.length() > 1 {
+      let _ = Caption(names, text=fn() { categories[categories.length() - 1] }, lines=Lines::One)
+    }
+  })
+}
+
+///| What every plot of this file shares: the chart atom `height` tall drawing `spec` in the colours `tones` say (read
+///| from the theme as it is drawn), told of the point under the pointer; a tooltip over it where `tooltip`; `names`
+///| beside it as `axis` says (`0` none, `1` under its bands, `2` beside its bands, `3` at its ends).
+fn chart_plot(
+  parent : view::View,
+  spec : () -> ChartSpec,
+  data : () -> Array[ChartSeries],
+  tones : Array[ChartTone],
+  height : Double,
+  tooltip : Bool,
+  categories : Array[String],
+  axis : Int,
+  format : FigureFormat,
+  slices : Option[Array[ChartTone]],
+  label : String,
+  interactive : Bool,
+  on_select : (ChartHover) -> Unit,
+) -> view::View {
+  parent.box(fn(holder : view::View) -> Unit {
+    let _ = holder.shrink(view::Live::Is(0.0))
+    if axis == 2 {
+      let _ = holder.row(view::Live::Is(true))
+      chart_band_names(holder, categories, true)
+    }
+    let hover = signals::signal(chart_hover_none())
+    let _ = holder.box(fn(plot : view::View) -> Unit {
+      let _ = plot.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+      let _ = ChartCanvas(
+        plot,
+        spec~,
+        palette=fn() { chart_palette_tones(desktop_tokens::theme(plot), tones) },
+        height~,
+        interactive~,
+        on_hover=fn(h) { hover.set(h) },
+        on_select~,
+        label=fn() { label },
+      )
+      if tooltip && interactive {
+        let _ = ChartTooltip(plot, hover=fn() { hover.get() }, data~, categories~, format~, slices?=slices)
+      }
+    })
+    if axis == 1 {
+      chart_band_names(holder, categories, false)
+    } else if axis == 3 {
+      chart_end_names(holder, categories)
+    }
+  })
+}
+
+///| A bar chart of `data` (a bar a series a category; piled where `stacked` or where series share a `stack`), across
+///| where `horizontal`, `height` tall, the names of `categories` under (or beside) its bands, a tooltip telling of the
+///| bar under the pointer in figures `format` writes. The bars turn into a new set of values on the move tempo, from
+///| where they are drawn; `on_select` told of a bar pressed (or Enter on the one the arrows reached).
+#render_thread
+pub fn BarChart(
+  parent : view::View,
+  data~ : () -> Array[ChartSeries],
+  categories~ : Array[String] = [],
+  stacked~ : Bool = false,
+  horizontal~ : Bool = false,
+  height~ : Double = desktop_tokens::graph_chart_h,
+  tooltip~ : Bool = true,
+  axis~ : Bool = true,
+  format~ : FigureFormat = figure_format(),
+  label~ : String = "Bar chart",
+  on_select~ : (ChartHover) -> Unit = fn(_) { () },
+) -> view::View {
+  let tones = chart_series_tones(signals::untracked(data))
+  let spec = fn() {
+    chart_spec(
+      ChartKind::Bar,
+      series=chart_atom_series(data(), stacked~),
+      horizontal~,
+      stack_offset=if stacked { headless_core::StackOffset::Sign } else { headless_core::StackOffset::None },
+      domain_min=0.0,
+    )
+  }
+  let side = if !axis || categories.length() == 0 { 0 } else if horizontal { 2 } else { 1 }
+  chart_plot(parent, spec, data, tones, height, tooltip, categories, side, format, None, label, true, on_select)
+}
+
+///| A line chart of `data` (a line a series, a point a category; a series said `dashed` drawn so), on `curve`, `height`
+///| tall, the first and last of `categories` under its ends, a tooltip telling of the points under the pointer.
+#render_thread
+pub fn LineChart(
+  parent : view::View,
+  data~ : () -> Array[ChartSeries],
+  categories~ : Array[String] = [],
+  curve~ : headless_core::Curve = headless_core::Curve::MonotoneX,
+  height~ : Double = desktop_tokens::graph_chart_h,
+  tooltip~ : Bool = true,
+  axis~ : Bool = true,
+  format~ : FigureFormat = figure_format(),
+  label~ : String = "Line chart",
+  on_select~ : (ChartHover) -> Unit = fn(_) { () },
+) -> view::View {
+  let tones = chart_series_tones(signals::untracked(data))
+  let spec = fn() { chart_spec(ChartKind::Line, series=chart_atom_series(data(), curve~)) }
+  chart_plot(parent, spec, data, tones, height, tooltip, categories, if axis { 3 } else { 0 }, format, None, label, true, on_select)
+}
+
+///| An area chart of `data` (an area a series; piled where `stacked`, each a share of the whole where `expand`), on
+///| `curve`, `height` tall, the first and last of `categories` under its ends, a tooltip telling of the points under the
+///| pointer.
+#render_thread
+pub fn AreaChart(
+  parent : view::View,
+  data~ : () -> Array[ChartSeries],
+  categories~ : Array[String] = [],
+  stacked~ : Bool = false,
+  expand~ : Bool = false,
+  curve~ : headless_core::Curve = headless_core::Curve::MonotoneX,
+  height~ : Double = desktop_tokens::graph_chart_h,
+  tooltip~ : Bool = true,
+  axis~ : Bool = true,
+  format~ : FigureFormat = figure_format(),
+  label~ : String = "Area chart",
+  on_select~ : (ChartHover) -> Unit = fn(_) { () },
+) -> view::View {
+  let tones = chart_series_tones(signals::untracked(data))
+  let spec = fn() {
+    chart_spec(
+      ChartKind::Area,
+      series=chart_atom_series(data(), stacked=stacked || expand, curve~),
+      stack_offset=if expand { headless_core::StackOffset::Expand } else { headless_core::StackOffset::None },
+    )
+  }
+  chart_plot(parent, spec, data, tones, height, tooltip, categories, if axis { 3 } else { 0 }, format, None, label, true, on_select)
+}
+
+///| The tones of `n` slices: `tones` where said, the five in turn past them.
+fn chart_slice_tones(tones : Array[ChartTone], n : Int) -> Array[ChartTone] {
+  let out : Array[ChartTone] = []
+  for i in 0..<n {
+    out.push(if i < tones.length() { tones[i] } else { chart_tone_at(i) })
+  }
+  out
+}
+
+///| A pie of `values` (a slice a category, in `tones` or the five in turn), a ring where `donut`, `height` square, its
+///| legend under it where `legend`, a tooltip telling of the slice under the pointer (lifted from the others).
+#render_thread
+pub fn PieChart(
+  parent : view::View,
+  values~ : () -> Array[Double],
+  categories~ : Array[String] = [],
+  tones~ : Array[ChartTone] = [],
+  donut~ : Bool = false,
+  height~ : Double = desktop_tokens::chart_polar_h,
+  tooltip~ : Bool = true,
+  legend~ : Bool = true,
+  name~ : String = "Share",
+  format~ : FigureFormat = figure_format(),
+  label~ : String = "Pie chart",
+  on_select~ : (ChartHover) -> Unit = fn(_) { () },
+) -> view::View {
+  let n = signals::untracked(values).length()
+  let slice_tones = chart_slice_tones(tones, if categories.length() > n { categories.length() } else { n })
+  let data = fn() { [chart_data("value", values(), label=name)] }
+  let spec = fn() {
+    chart_spec(ChartKind::Pie, series=chart_atom_series(data()), inner_ratio=if donut { desktop_tokens::graph_chart_inner_ratio } else { 0.0 })
+  }
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.gap(view::Live::Is(desktop_tokens::chart_card_gap))
+    let _ = chart_plot(col, spec, data, slice_tones, height, tooltip, categories, 0, format, Some(slice_tones), label, true, on_select)
+    if legend && categories.length() > 0 {
+      let items : Array[(String, ChartTone)] = []
+      for i in 0..<categories.length() {
+        items.push((categories[i], slice_tones[i]))
+      }
+      let _ = ChartLegend(col, items~, centered=true)
+    }
+  })
+}
+
+///| A radar of `data` (a closed shape a series over its `categories`' spokes), `height` square, a tooltip telling of
+///| the spoke under the pointer.
+#render_thread
+pub fn RadarChart(
+  parent : view::View,
+  data~ : () -> Array[ChartSeries],
+  categories~ : Array[String] = [],
+  height~ : Double = desktop_tokens::chart_polar_h,
+  tooltip~ : Bool = true,
+  format~ : FigureFormat = figure_format(),
+  label~ : String = "Radar chart",
+  on_select~ : (ChartHover) -> Unit = fn(_) { () },
+) -> view::View {
+  let tones = chart_series_tones(signals::untracked(data))
+  let spec = fn() {
+    chart_spec(ChartKind::Radar, series=chart_atom_series(data(), curve=headless_core::Curve::Linear))
+  }
+  chart_plot(parent, spec, data, tones, height, tooltip, categories, 0, format, None, label, true, on_select)
+}
+
+///| A radial bar chart of `values` (a ring a category, in `tones` or the five in turn, swept as far as its value is of
+///| the most), `height` square, its legend under it where `legend`, a tooltip telling of the ring under the pointer.
+#render_thread
+pub fn RadialBarChart(
+  parent : view::View,
+  values~ : () -> Array[Double],
+  categories~ : Array[String] = [],
+  tones~ : Array[ChartTone] = [],
+  most? : Double,
+  height~ : Double = desktop_tokens::chart_polar_h,
+  tooltip~ : Bool = true,
+  legend~ : Bool = true,
+  name~ : String = "Value",
+  format~ : FigureFormat = figure_format(),
+  label~ : String = "Radial bar chart",
+  on_select~ : (ChartHover) -> Unit = fn(_) { () },
+) -> view::View {
+  let n = signals::untracked(values).length()
+  let slice_tones = chart_slice_tones(tones, if categories.length() > n { categories.length() } else { n })
+  let data = fn() { [chart_data("value", values(), label=name)] }
+  let spec = fn() { chart_spec(ChartKind::RadialBar, series=chart_atom_series(data()), domain_max?=most) }
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.gap(view::Live::Is(desktop_tokens::chart_card_gap))
+    let _ = chart_plot(col, spec, data, slice_tones, height, tooltip, categories, 0, format, Some(slice_tones), label, true, on_select)
+    if legend && categories.length() > 0 {
+      let items : Array[(String, ChartTone)] = []
+      for i in 0..<categories.length() {
+        items.push((categories[i], slice_tones[i]))
+      }
+      let _ = ChartLegend(col, items~, centered=true)
+    }
+  })
+}
+
+///| A trend line (a sparkline): `values` as one line in `tone` (filled under where `area`), no grid, no crosshair,
+///| taking no press, `height` tall and `width` wide (as wide as its holder gives it where unsaid; inline beside a figure
+///| `chart_trend_w`), its line `chart_trend_pad` in from its box. Read out as `label`. A new set of values turns into
+///| it on the move tempo, laying nothing out.
+#render_thread
+pub fn TrendLine(
+  parent : view::View,
+  values~ : () -> Array[Double],
+  tone~ : ChartTone = ChartTone::C1,
+  area~ : Bool = false,
+  width? : Double,
+  height~ : Double = desktop_tokens::chart_trend_h,
+  label~ : String = "Trend",
+) -> view::View {
+  let pad = desktop_tokens::chart_trend_pad
+  let spec = fn() {
+    chart_spec(
+      if area { ChartKind::Area } else { ChartKind::Line },
+      series=[chart_series("trend", values())],
+      padding=chart_padding(left=pad, top=pad, right=pad, bottom=pad),
+      show_grid=false,
+      show_crosshair=false,
+    )
+  }
+  parent.box(fn(box : view::View) -> Unit {
+    match width {
+      Some(w) => { let _ = box.width(view::Live::Is(Some(w))).shrink(view::Live::Is(0.0)) }
+      None => { let _ = box.min_width(view::Live::Is(Some(0.0))) }
+    }
+    let _ = ChartCanvas(
+      box,
+      spec~,
+      palette=fn() { chart_palette_tones(desktop_tokens::theme(box), [tone]) },
+      height~,
+      interactive=false,
+      label=fn() { label },
+    )
+  })
+}

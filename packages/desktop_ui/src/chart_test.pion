@@ -1,0 +1,226 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| What is seen drawn of the words of one line inside `box` (a node's place) now, left to right: each mark at least half
+///| seen, its cell's alpha with it.
+fn chart_test_seen(t : ui::Tester, box : view::Drawn) -> String {
+  let marks : Array[(Double, String)] = []
+  for d in t.drawn() {
+    if d.words != "" && !d.words.contains("\n") && d.alpha >= 0.5 && d.x >= box.x - 0.5 && d.x + d.w <= box.x + box.w + 0.5 && d.y >= box.y - 0.5 && d.y < box.y + box.h {
+      marks.push((d.x, d.words))
+    }
+  }
+  // (in their order along the line)
+  let n = marks.length()
+  for i in 0..<n {
+    for j in 0..<(n - 1 - i) {
+      if marks[j].0 > marks[j + 1].0 {
+        let k = marks[j]
+        marks[j] = marks[j + 1]
+        marks[j + 1] = k
+      }
+    }
+  }
+  let mut out = ""
+  for m in marks {
+    out = out + m.1
+  }
+  out
+}
+
+///| A pointer moved across `xs` at height `y`, one frame each, then rest: nothing laid out on any frame of it.
+fn chart_test_hover_still(t : ui::Tester, xs : Array[Double], y : Double, label~ : String) -> Unit {
+  let laid = test_support_laid(t, fn() {
+    for x in xs {
+      t.move_to(x, y)
+      let _ = t.frame_as_host()
+    }
+  }, frames=90)
+  if test_support_most(laid) != 0 {
+    abort("\{label}: hover laid out: \{test_support_say(laid)}")
+  }
+  let idle = test_support_idle(t)
+  if idle != 0 {
+    abort("\{label}: \{idle} frame(s) drawn at rest after hover")
+  }
+}
+
+test "figure_parts: sign, whole and decimal digits as a format writes them" {
+  let f = figure_format(decimals=1, whole=5)
+  assert_eq(figure_parts(1234.56, f), (0, [1, 2, 3, 4], [6]))
+  assert_eq(figure_parts(-0.04, f), (0, [0], [0]))
+  assert_eq(figure_parts(-3.25, f), (2, [3], [3]))
+  assert_eq(figure_parts(7.0, figure_format(signed=true)), (1, [7], []))
+  assert_eq(figure_parts(0.0, figure_format(signed=true)), (0, [0], []))
+  // (past the room it keeps: the most it holds)
+  assert_eq(figure_parts(1234567.0, figure_format(whole=4)), (0, [9, 9, 9, 9], []))
+  // (not a number: zero)
+  assert_eq(figure_parts(0.0 / 0.0, f), (0, [0], [0]))
+  assert_eq(figure_text(1234567.891, figure_format(decimals=2, prefix="$")), "$1,234,567.89")
+  assert_eq(figure_text(-42.0, figure_format(suffix="%")), "−42%")
+  assert_eq(figure_text(12.5, figure_format(decimals=1, signed=true, suffix=" ms")), "+12.5 ms")
+  assert_eq(figure_text(1234.0, figure_format(group=false)), "1234")
+}
+
+test "figure_parts: extreme figures stay within the room, never past what a double or an Int64 holds" {
+  // (a room past what a double holds exactly is cut back to it: 15 digits in all)
+  let wide = figure_format(whole=20, decimals=4)
+  assert_eq(figure_digits(wide), (11, 4))
+  assert_eq(figure_digits(figure_format(decimals=9)), (7, 6))
+  let (s1, w1, d1) = figure_parts(1.0e16, wide)
+  assert_eq(s1, 0)
+  assert_eq(w1.length(), 11)
+  for x in w1 {
+    assert_eq(x, 9)
+  }
+  assert_eq(d1, [9, 9, 9, 9])
+  // (at the most a double reaches: the most the room holds, every digit a figure)
+  let (_, w2, d2) = figure_parts(-1.0e299, figure_format(whole=7, decimals=10))
+  assert_eq(w2.length(), 7)
+  assert_eq(d2.length(), 6)
+  for x in d2 {
+    assert_true(x >= 0 && x <= 9)
+  }
+  assert_eq(figure_text(1.0e16, figure_format(decimals=2)), "9,999,999.99")
+  assert_eq(figure_text(123456789.125, figure_format(whole=13, decimals=2)), "123,456,789.13")
+}
+
+test "figure_room: fitted only where the room is unsaid, never by figures that are not there, and fitted once" {
+  let auto = figure_format()
+  assert_true(auto.fit)
+  // (nothing yet, or nothing but zeros: the room kept)
+  assert_eq(figure_room([], auto).whole, desktop_tokens::figure_whole_most)
+  assert_eq(figure_room([0.0, 0.0 / 0.0], auto).whole, desktop_tokens::figure_whole_most)
+  // (fitted: a digit past the largest, and said so)
+  let fitted = figure_room([42.0, 1250.0], auto)
+  assert_eq(fitted.whole, 5)
+  assert_true(!fitted.fit)
+  assert_eq(figure_room([3.0], fitted).whole, 5)
+  // (a room said by the caller is kept)
+  assert_eq(figure_room([3.0], figure_format(whole=6)).whole, 6)
+}
+
+test "FigureLabel: a new figure swaps its marks in place, the short figure slid up to its start, nothing laid out, then rest" {
+  let preset = test_support_preset()
+  let value = signals::signal(1234.5)
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = test_support_tester(preset, fn(p) {
+    held.v = Some(FigureLabel(p, value=fn() { value.get() }, format=figure_format(decimals=1, whole=5, prefix="$"), label="Spend"))
+  })
+  let _ = t.frames(60, ms=16.0)
+  let box = test_support_drawn(t, test_support_node(held))
+  debug_assert(chart_test_seen(t, box) == "$1,234.5", "seen \{chart_test_seen(t, box)}")
+  let first = test_support_words(t, "$")
+  // (a shorter figure, a group mark gone with its digits: swapped and slid on the compositor alone)
+  let laid = test_support_laid(t, fn() { value.set(98.7) }, frames=90)
+  debug_assert(laid.length() > 0, "the slide drew frames")
+  debug_assert(test_support_most(laid) == 0, "a new figure lays nothing out: \{test_support_say(laid)}")
+  assert_eq(test_support_idle(t), 0)
+  debug_assert(chart_test_seen(t, box) == "$98.7", "seen \{chart_test_seen(t, box)}")
+  // (a sign coming: in the cell before the prefix)
+  let laid2 = test_support_laid(t, fn() { value.set(-5.0) }, frames=90)
+  debug_assert(test_support_most(laid2) == 0, "a sign coming lays nothing out: \{test_support_say(laid2)}")
+  assert_eq(test_support_idle(t), 0)
+  debug_assert(chart_test_seen(t, box) == "−$5.0", "seen \{chart_test_seen(t, box)}")
+  let _ = first
+}
+
+test "FigureLabel: lined up at its end, nothing moves as the figure changes" {
+  let preset = test_support_preset()
+  let value = signals::signal(12.0)
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = test_support_tester(preset, fn(p) {
+    held.v = Some(FigureLabel(p, value=fn() { value.get() }, format=figure_format(whole=4, suffix=" ms"), end=true))
+  })
+  let _ = t.frames(60, ms=16.0)
+  let box = test_support_drawn(t, test_support_node(held))
+  debug_assert(chart_test_seen(t, box) == "12 ms", "seen \{chart_test_seen(t, box)}")
+  let unit = test_support_words(t, " ms")
+  let laid = test_support_laid(t, fn() { value.set(-3456.0) }, frames=30)
+  debug_assert(test_support_most(laid) == 0, "a longer figure lays nothing out: \{test_support_say(laid)}")
+  debug_assert(chart_test_seen(t, box) == "−3,456 ms", "seen \{chart_test_seen(t, box)}")
+  debug_assert(test_support_words(t, " ms").x == unit.x, "its unit kept its place")
+}
+
+test "BarChart: a hover, a new set of values and a new chart colour lay nothing out; at rest nothing is drawn" {
+  let preset = test_support_preset()
+  let data = signals::signal([
+    chart_data("cpu", [12.0, 30.0, 18.0, 42.0, 25.0], label="CPU"),
+    chart_data("mem", [8.0, 14.0, 22.0, 16.0, 19.0], label="Memory", tone=ChartTone::C3),
+  ])
+  let picked = signals::ref_new(-1)
+  let t = test_support_tester(preset, fn(p) {
+    let _ = ChartContainer(p, title="Usage", description="Last five days", children=fn(c) {
+      let _ = BarChart(c, data=fn() { data.get() }, categories=["Mon", "Tue", "Wed", "Thu", "Fri"], on_select=fn(h) { picked.v = h.index })
+      let _ = ChartLegend(c, items=chart_legend_items(signals::untracked(fn() { data.get() })))
+    })
+  })
+  let _ = t.frames(60, ms=16.0)
+  chart_test_hover_still(t, [120.0, 300.0, 520.0, 760.0, 1000.0], 200.0, label="bar hover")
+  // (the tooltip is shown over the plot, the names of the hovered day rolled in)
+  let rows = test_support_count(t, fn(d) { d.words == "CPU" && d.alpha > 0.0 })
+  debug_assert(rows >= 2, "the tooltip names its series beside the legend (\{rows})")
+  t.tap(1000.0, 200.0)
+  debug_assert(picked.v >= 0, "a press picks the bar under it")
+  test_support_composited(t, fn() {
+    data.set([chart_data("cpu", [22.0, 10.0, 28.0, 32.0, 45.0], label="CPU"), chart_data("mem", [18.0, 24.0, 12.0, 26.0, 9.0], label="Memory", tone=ChartTone::C3)])
+  }, label="new values")
+  test_support_composited(t, fn() { preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), chart: desktop_tokens::AccentColor::Amber }) }, label="chart colour")
+  test_support_composited(t, fn() { preset.set(preset.get().with_dark(true)) }, label="dark")
+  // (the pointer gone: the tooltip fades out where it stands)
+  test_support_composited(t, fn() { t.leave() }, label="leave")
+}
+
+test "every plot: built light and dark, hovered with nothing laid out, then at rest" {
+  for dark in [false, true] {
+    let preset = test_support_preset(dark~)
+    let series = signals::signal([
+      chart_data("in", [4.0, 9.0, 6.0, 12.0, 10.0, 15.0], label="Input"),
+      chart_data("out", [2.0, 5.0, 3.0, 7.0, 6.0, 8.0], label="Output", dashed=true),
+    ])
+    let shares = signals::signal([42.0, 28.0, 18.0, 12.0])
+    let names = ["Search", "Direct", "Social", "Email"]
+    let days = ["Jan", "Feb", "Mar", "Apr", "May", "Jun"]
+    let t = test_support_tester(preset, fn(p) {
+      let _ = p.box(fn(grid : view::View) -> Unit {
+        let _ = grid.row(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::sp_12))
+        let col = fn(f : (view::View) -> Unit) {
+          let _ = grid.box(fn(c : view::View) -> Unit {
+            let _ = c.width(view::Live::Is(Some(240.0))).gap(view::Live::Is(desktop_tokens::sp_12))
+            f(c)
+          })
+        }
+        col(fn(c) {
+          let _ = LineChart(c, data=fn() { series.get() }, categories=days, height=160.0)
+          let _ = AreaChart(c, data=fn() { series.get() }, categories=days, stacked=true, height=160.0)
+        })
+        col(fn(c) {
+          let _ = BarChart(c, data=fn() { series.get() }, categories=days, horizontal=true, height=200.0)
+          let _ = TrendLine(c, values=fn() { series.get()[0].values }, area=true)
+        })
+        col(fn(c) {
+          let _ = PieChart(c, values=fn() { shares.get() }, categories=names, donut=true, height=180.0)
+        })
+        col(fn(c) {
+          let _ = RadarChart(c, data=fn() { series.get() }, categories=days, height=180.0)
+          let _ = RadialBarChart(c, values=fn() { shares.get() }, categories=names, height=180.0)
+        })
+      })
+    })
+    let _ = t.frames(60, ms=16.0)
+    chart_test_hover_still(t, [60.0, 120.0, 200.0], 100.0, label="line dark=\{dark}")
+    chart_test_hover_still(t, [60.0, 140.0, 220.0], 280.0, label="area dark=\{dark}")
+    chart_test_hover_still(t, [340.0, 420.0], 60.0, label="horizontal bar dark=\{dark}")
+    chart_test_hover_still(t, [560.0, 640.0, 700.0], 100.0, label="pie dark=\{dark}")
+    chart_test_hover_still(t, [860.0, 900.0, 940.0], 100.0, label="radar dark=\{dark}")
+    chart_test_hover_still(t, [860.0, 900.0, 940.0], 300.0, label="radial dark=\{dark}")
+    t.leave()
+    test_support_composited(t, fn() {
+      series.set([chart_data("in", [7.0, 3.0, 9.0, 5.0, 14.0, 11.0], label="Input"), chart_data("out", [3.0, 2.0, 6.0, 4.0, 9.0, 7.0], label="Output", dashed=true)])
+      shares.set([20.0, 35.0, 25.0, 20.0])
+    }, label="new values dark=\{dark}")
+    test_support_composited(t, fn() { preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), chart: desktop_tokens::AccentColor::Violet }) }, label="chart colour dark=\{dark}")
+  }
+}
