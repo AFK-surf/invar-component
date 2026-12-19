@@ -41,13 +41,23 @@ try:
     result = json.loads(raw)
 except ValueError:
     sys.exit("Compiler gate printed no JSON:\n" + raw[-4000:])
+printed = False
 for d in result.get("diagnostics", []):
+    printed = True
     print(f"  {d.get('file', '')}:{d.get('line')}: {d.get('code')} {d.get('message', '')[:400]}")
 for t in result.get("tests", []):
     if not t.get("ok"):
+        printed = True
         print(f"  FAIL {t.get('name')}\n{t.get('output', '')[:3000]}")
+for key in ("error", "message", "stderr"):
+    val = result.get(key)
+    if val:
+        printed = True
+        print(f"  {key}: {str(val)[:3000]}")
 rc = int(sys.argv[3])
 if result.get("ok") is not True or rc != 0:
+    if not printed:
+        print(raw[-4000:])
     sys.exit(f"Compiler gate failed (exit={rc}, ok={result.get('ok')})")
 with open("pion.toml") as manifest:
     invar_revs = set(re.findall(r'AFK-surf/invar\.git",\s*rev\s*=\s*"([0-9a-f]{40})"', manifest.read()))
@@ -81,9 +91,13 @@ if [ "$native_only" = 1 ]; then
     gate check --json packages/desktop_films
   fi
   gate test --json
-  if [ -d packages/desktop_playground ]; then
-    gate check --json packages/desktop_playground
-    gate test --deps --json packages/desktop_playground
+  if [ -d packages/playground ]; then
+    gate check --json packages/playground
+    if [ "$(uname -s)" = Darwin ] || [ -f /usr/include/gtk-4.0/gtk/gtk.h ]; then
+      gate test --deps --json packages/playground
+    else
+      echo "note: skipping packages/playground native test link (missing GTK4 headers for invar host)"
+    fi
   fi
   exit 0
 fi
@@ -115,13 +129,18 @@ python3 scripts/check_layers.py
 python3 scripts/check_arch.py
 # Red/green counterexample selftest for layering, architecture, hygiene, Invar rev, and gates.sh CLI.
 python3 scripts/selftest_gates.py
-# Strict Playground gate when packages/desktop_playground is present.
-if [ -d packages/desktop_playground ]; then
-  if [ -f packages/desktop_playground/registry.py ]; then
-    echo "+ python3 packages/desktop_playground/registry.py"
-    python3 packages/desktop_playground/registry.py
+# Strict Playground gate when packages/playground is present.
+if [ -d packages/playground ]; then
+  if [ -f packages/playground/registry.py ]; then
+    echo "+ python3 packages/playground/registry.py"
+    python3 packages/playground/registry.py
   fi
-  gate check --json packages/desktop_playground
-  gate check --target wasm32 --json packages/desktop_playground
-  gate test --deps --json packages/desktop_playground
+  gate fmt --check --json packages/playground/src/*.pion
+  gate check --json packages/playground
+  gate check --target wasm32 --json packages/playground
+  if [ "$(uname -s)" = Darwin ] || [ -f /usr/include/gtk-4.0/gtk/gtk.h ]; then
+    gate test --deps --json packages/playground
+  else
+    echo "note: skipping packages/playground native test link (missing GTK4 headers for invar host)"
+  fi
 fi
