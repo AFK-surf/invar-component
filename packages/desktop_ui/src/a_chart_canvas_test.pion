@@ -1,0 +1,228 @@
+import "headless_core"
+import "signals"
+import "ui"
+import "view"
+
+///| Helper: count how many frames an on-demand 240Hz host draws over `ms` (`t.frame_as_host()`).
+fn cc_test_host_frames(t : ui::Tester, ms : Double) -> Int {
+  let mut drew = 0
+  let end = t.time() + ms
+  while t.time() < end {
+    if t.frame_as_host() {
+      drew = drew + 1
+    }
+  }
+  drew
+}
+
+test "a_chart_canvas: all 9 chart kinds build valid batches and handle empty/NaN/Inf edge cases" {
+  let pal = chart_palette_default()
+  let pal_dark = chart_palette_default(dark=true)
+
+  // 1. Grouped & stacked Bar + horizontal
+  let s_bar = chart_spec(
+    ChartKind::Bar,
+    series=[
+      chart_series("a", [10.0, 24.0, -8.0, 42.0], stack_id="s1"),
+      chart_series("b", [14.0, 12.0, 18.0, 9.0], stack_id="s1"),
+    ],
+    stack_offset=headless_core::StackOffset::Sign,
+  )
+  let b_bar = chart_build_batch(s_bar, 480.0, 240.0, 2.0, 1, 1.0, pal)
+  debug_assert(b_bar.rects.length() >= 8, "bar chart draws grid + bars + hover band")
+  debug_assert(b_bar.hover.index == 1, "bar hover tracks index 1")
+
+  let b_hbar = chart_build_batch(ChartSpec::{ ..s_bar, horizontal: true }, 480.0, 240.0, 2.0, 2, 1.0, pal_dark)
+  debug_assert(b_hbar.rects.length() >= 8, "horizontal bar chart draws bars")
+
+  // 2. Line + dashed + Area stacked
+  let s_line = chart_spec(
+    ChartKind::Line,
+    series=[
+      chart_series("cpu", [12.0, 44.0, 31.0, 68.0, 52.0], curve=headless_core::Curve::MonotoneX),
+      chart_series("ref", [20.0, 25.0, 30.0, 35.0, 40.0], dashed=[4.0, 3.0]),
+    ],
+    show_dots=true,
+  )
+  let b_line = chart_build_batch(s_line, 480.0, 240.0, 2.0, 3, 1.0, pal)
+  debug_assert(b_line.lines.length() >= 2, "line chart draws solid + dashed lines")
+  debug_assert(b_line.shapes.length() >= 5, "line chart draws dots + active halo/dot")
+  debug_assert(b_line.hover.index == 3, "line hover tracks index 3")
+
+  let s_area = chart_spec(
+    ChartKind::Area,
+    series=[
+      chart_series("in", [10.0, 20.0, 15.0, 30.0], stack_id="io"),
+      chart_series("out", [5.0, 12.0, 18.0, 14.0], stack_id="io"),
+    ],
+  )
+  let b_area = chart_build_batch(s_area, 480.0, 240.0, 2.0, 2, 1.0, pal)
+  debug_assert(b_area.shapes.length() >= 2, "stacked area draws gradient band fills")
+  debug_assert(b_area.lines.length() >= 2, "stacked area draws strokes")
+
+  // 3. Waterfall
+  let s_wf = chart_spec(
+    ChartKind::Waterfall,
+    series=[chart_series("delta", [100.0, 35.0, -22.0, 18.0, 0.0], is_total=[false, false, false, false, true])],
+  )
+  let b_wf = chart_build_batch(s_wf, 480.0, 240.0, 2.0, 1, 1.0, pal)
+  debug_assert(b_wf.rects.length() >= 9, "waterfall draws bars + connector hairlines")
+
+  // 4. LatencyRange (p5 / p50 / p95)
+  let s_lat = chart_spec(
+    ChartKind::LatencyRange,
+    series=[chart_series("p95", [120.0, 180.0, 95.0, 240.0], lows=[18.0, 25.0, 14.0, 40.0], mids=[52.0, 76.0, 41.0, 110.0])],
+  )
+  let b_lat = chart_build_batch(s_lat, 480.0, 240.0, 2.0, 0, 1.0, pal)
+  debug_assert(b_lat.rects.length() >= 8, "latency range draws interval bars + median ticks")
+
+  // 5. Pie / Donut
+  let s_pie = chart_spec(ChartKind::Pie, series=[chart_series("share", [40.0, 30.0, 20.0, 10.0])], inner_ratio=0.6)
+  let b_pie = chart_build_batch(s_pie, 240.0, 240.0, 2.0, 1, 1.0, pal)
+  debug_assert(b_pie.shapes.length() == 4, "pie draws 4 ring slices")
+  debug_assert(b_pie.hover.index == 1, "pie active hover matches slice 1")
+
+  // 6. Radar
+  let s_rad = chart_spec(
+    ChartKind::Radar,
+    series=[chart_series("model", [80.0, 92.0, 65.0, 74.0, 88.0], curve=headless_core::Curve::CatmullRomClosed(0.5))],
+  )
+  let b_rad = chart_build_batch(s_rad, 260.0, 260.0, 2.0, 2, 1.0, pal)
+  debug_assert(b_rad.shapes.length() >= 5, "radar draws web rings + closed spline + active dot")
+  debug_assert(b_rad.lines.length() == 5, "radar draws 5 spoke axes")
+
+  // 7. RadialBar
+  let s_rb = chart_spec(ChartKind::RadialBar, series=[chart_series("rings", [82.0, 64.0, 45.0])], domain_max=100.0)
+  let b_rb = chart_build_batch(s_rb, 240.0, 240.0, 2.0, 0, 1.0, pal)
+  debug_assert(b_rb.shapes.length() == 6, "radial bar draws 3 tracks + 3 arcs")
+
+  // 8. Gauge
+  let s_g = chart_spec(
+    ChartKind::Gauge,
+    gauge_value=72.0,
+    gauge_max=100.0,
+    gauge_thresholds=[(0.5, 0xF59E0BFFL), (0.8, 0xEF4444FFL)],
+  )
+  let b_g = chart_build_batch(s_g, 240.0, 180.0, 2.0, 0, 1.0, pal)
+  debug_assert(b_g.shapes.length() >= 4, "gauge draws track + fill + halo + indicator dot")
+  debug_assert(b_g.lines.length() == 2, "gauge draws 2 threshold ticks")
+
+  // Edge cases: empty, NaN, Inf, zero-width
+  let nan = 0.0 / 0.0
+  let inf = 1.0 / 0.0
+  let s_edge = chart_spec(ChartKind::Line, series=[chart_series("bad", [nan, inf, -inf, 5.0])])
+  let b_edge = chart_build_batch(s_edge, 300.0, 180.0, 2.0, -1, 0.0, pal)
+  debug_assert(b_edge.domain_hi > b_edge.domain_lo, "NaN/Inf filtered without collapsing domain")
+  let b_zero = chart_build_batch(s_bar, 0.0, 0.0, 2.0, -1, 0.0, pal)
+  debug_assert(b_zero.rects.length() == 0 && b_zero.shapes.length() == 0, "zero viewport emits empty batch")
+}
+
+test "a_chart_canvas: adaptive curve_tol scales precision with pixel_scale (no fixed step count)" {
+  let pal = chart_palette_default()
+  let s_pie = chart_spec(ChartKind::Pie, series=[chart_series("a", [60.0, 40.0])], inner_ratio=0.5)
+  let b_1x = chart_build_batch(s_pie, 300.0, 300.0, 1.0, -1, 0.0, pal)
+  let b_4x = chart_build_batch(s_pie, 300.0, 300.0, 4.0, -1, 0.0, pal)
+  let pts_1x = b_1x.shapes[0].outlines[0].0.length()
+  let pts_4x = b_4x.shapes[0].outlines[0].0.length()
+  debug_assert(pts_4x > pts_1x, "4x pixel_scale refines arc outline more than 1x (1x=\{pts_1x}, 4x=\{pts_4x})")
+}
+
+test "a_chart_canvas: 50,000-point series decimates to bounded O(cols) while preserving peak and valley" {
+  let pts : Array[(Double, Double)] = []
+  for i in 0..<50000 {
+    let x = i.to_double() * 0.01
+    let y = if i == 12345 {
+      -999.0
+    } else if i == 34567 {
+      999.0
+    } else {
+      ((i % 200).to_double() - 100.0) * 0.1
+    }
+    pts.push((x, y))
+  }
+  let dec = chart_downsample(pts, 400)
+  debug_assert(dec.length() <= 804, "downsampled points bounded by ~2*cols (got \{dec.length()})")
+  let mut saw_min = false
+  let mut saw_max = false
+  for p in dec {
+    if p.1 <= -998.0 { saw_min = true }
+    if p.1 >= 998.0 { saw_max = true }
+  }
+  debug_assert(saw_min && saw_max, "min-max decimation preserves exact spike peaks and valleys")
+}
+
+test "a_chart_canvas: 240Hz hover crosshair, interruptible morph laid == 0 and idle_2s == 0" {
+  let sp_sig = signals::signal(
+    chart_spec(
+      ChartKind::Area,
+      series=[chart_series("rps", [20.0, 45.0, 32.0, 80.0, 60.0, 95.0])],
+    ),
+  )
+  let hovered_sig = signals::signal(-1)
+  let selected_sig = signals::signal(-1)
+
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      let _ = p.fixed(500.0, 260.0)
+      let _ = ChartCanvas(
+        p,
+        spec=fn() { sp_sig.get() },
+        on_hover=fn(h) { hovered_sig.set(h.index) },
+        on_select=fn(h) { selected_sig.set(h.index) },
+      )
+    })
+  }, w=500.0, h=260.0)
+
+  t.set_frame_period(1000.0 / 240.0)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+
+  // Verify idle_2s == 0 at rest
+  let idle_before = cc_test_host_frames(t, 2000.0)
+  debug_assert(idle_before == 0, "idle_2s at rest before interaction must be 0 (got \{idle_before})")
+
+  // Hover scrub across plot at 240Hz -> laid == 0
+  let dt = 1000.0 / 240.0
+  let mut laid_hover = 0
+  for step in 0..<24 {
+    let x = 24.0 + step.to_double() * 18.0
+    t.move_to(x, 120.0)
+    t.frame(ms=dt)
+    laid_hover = laid_hover + t.frame_perf().laid
+  }
+  debug_assert(laid_hover == 0, "240Hz hover scrub must have laid == 0 (got \{laid_hover})")
+  debug_assert(hovered_sig.untracked() >= 0, "hover callback fired with valid category index")
+
+  // Range switch -> interruptible spring morph driven by on-demand 240Hz host -> laid == 0
+  sp_sig.set(
+    chart_spec(
+      ChartKind::Area,
+      series=[chart_series("rps", [90.0, 30.0, 75.0, 40.0, 110.0, 50.0])],
+    ),
+  )
+  let mut laid_morph = 0
+  let mut drawn_morph = 0
+  let mut interrupted = false
+  let end_m = t.time() + 450.0
+  while t.time() < end_m {
+    if !interrupted && drawn_morph == 8 {
+      interrupted = true
+      sp_sig.set(
+        chart_spec(
+          ChartKind::Area,
+          series=[chart_series("rps", [50.0, 65.0, 42.0, 88.0, 72.0, 120.0])],
+        ),
+      )
+    }
+    if t.frame_as_host() {
+      drawn_morph = drawn_morph + 1
+      laid_morph = laid_morph + t.frame_perf().laid
+    }
+  }
+  debug_assert(laid_morph == 0, "240Hz interruptible morph must have laid == 0 (got \{laid_morph})")
+  debug_assert(drawn_morph >= 10, "spring morph drives host frames at 240Hz (got \{drawn_morph})")
+
+  // After settling, idle_2s == 0
+  let idle_after = cc_test_host_frames(t, 2000.0)
+  debug_assert(idle_after == 0, "idle_2s after settling must be 0 (got \{idle_after})")
+}

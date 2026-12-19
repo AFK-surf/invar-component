@@ -1,0 +1,1039 @@
+///| Shared 240Hz segmented stacked bar / funnel / Sankey flow / autonomy dial atom (`a_flow_meter`).
+///| Covers TokenBudget, ContextWindow, UsageMeter, GuardrailFunnel, TaintFlow, CacheFlow, and AutonomyDial.
+///| Architecture:
+///| - StackedBar: `headless_core::stack` + water-fill minimum segment width + capacity headroom track + threshold ticks.
+///| - Funnel: centered stage bars + smooth cubic Bézier transition trapezoids flattened by `paint::curve_tol(pixel_scale)`.
+///| - Sankey: multi-column flow layout + proportional cubic Bézier ribbons + node/link hover flow highlighting.
+///| - Dial: multi-zone `headless_core::ring_piece` arcs + detent ticks + spring thumb/needle + pointer drag scrubbing.
+///| - Single-node `View::rects` + `View::shapes` + `View::lines`, `laid == 0` on hover/drag/morph, `idle_2s == 0` at rest.
+
+import "desktop_tokens"
+import "headless_core"
+import "motion"
+import "paint"
+import "signals"
+import "ui"
+import "view"
+
+///|
+let fm_pi : Double = 3.14159265358979323846
+
+///| Visualization mode of `a_flow_meter`.
+#derive(Eq)
+pub enum FlowMeterKind {
+  StackedBar
+  Funnel
+  Sankey
+  Dial
+}
+
+///| A segment / stage / zone item for `StackedBar`, `Funnel`, or `Dial`.
+#derive(Eq)
+pub struct FlowSegment {
+  pub id : String
+  pub value : Double
+  pub color : Int64
+  pub warned : Bool
+}
+
+///|
+pub fn flow_segment(id : String, value : Double, color~ : Int64 = 0L, warned~ : Bool = false) -> FlowSegment {
+  FlowSegment::{ id, value, color, warned }
+}
+
+///| A threshold / quota tick marker along `[0.0 .. 1.0]`.
+#derive(Eq)
+pub struct FlowThreshold {
+  pub fraction : Double
+  pub color : Int64
+}
+
+///|
+pub fn flow_threshold(fraction : Double, color~ : Int64 = 0L) -> FlowThreshold {
+  FlowThreshold::{ fraction, color }
+}
+
+///| A column node in `FlowMeterKind::Sankey`.
+#derive(Eq)
+pub struct SankeyNode {
+  pub id : String
+  pub column : Int
+  pub color : Int64
+}
+
+///|
+pub fn sankey_node(id : String, column : Int, color~ : Int64 = 0L) -> SankeyNode {
+  SankeyNode::{ id, column, color }
+}
+
+///| A directed weighted ribbon in `FlowMeterKind::Sankey`.
+#derive(Eq)
+pub struct SankeyLink {
+  pub source_id : String
+  pub target_id : String
+  pub value : Double
+  pub color : Int64
+  pub highlighted : Bool
+}
+
+///|
+pub fn sankey_link(
+  source_id : String,
+  target_id : String,
+  value : Double,
+  color~ : Int64 = 0L,
+  highlighted~ : Bool = false,
+) -> SankeyLink {
+  SankeyLink::{ source_id, target_id, value, color, highlighted }
+}
+
+///| Neutral desktop palette for `a_flow_meter` (overridden by `desktop_tokens`).
+#derive(Eq)
+pub struct FlowPalette {
+  pub track : Int64
+  pub threshold : Int64
+  pub warning : Int64
+  pub halo : Int64
+  pub selection_ring : Int64
+  pub needle : Int64
+  pub series : Array[Int64]
+}
+
+///| Derive `FlowPalette` directly from a `desktop_tokens::Theme`.
+pub fn flow_palette_of(th : desktop_tokens::Theme) -> FlowPalette {
+  FlowPalette::{
+    track: th.track,
+    threshold: desktop_tokens::with_alpha(th.ink2, 0.55),
+    warning: th.warning,
+    halo: th.canvas,
+    selection_ring: th.ink,
+    needle: th.ink,
+    series: [th.chart.c1, th.chart.c2, th.chart.c3, th.chart.c4, th.chart.c5, th.accent, th.positive, th.ink3],
+  }
+}
+
+///| Default desktop flow palette derived from `desktop_tokens::Theme::of(dark)`.
+pub fn flow_palette_default(dark~ : Bool = false) -> FlowPalette {
+  flow_palette_of(desktop_tokens::Theme::of(dark))
+}
+
+///| Complete pure-data specification for `a_flow_meter`.
+#derive(Eq)
+pub struct FlowSpec {
+  pub kind : FlowMeterKind
+  pub segments : Array[FlowSegment]
+  pub capacity : Option[Double]
+  pub thresholds : Array[FlowThreshold]
+  pub sankey_nodes : Array[SankeyNode]
+  pub sankey_links : Array[SankeyLink]
+  pub dial_value : Double
+  pub dial_min : Double
+  pub dial_max : Double
+  pub dial_detents : Int
+  pub gap : Double
+  pub min_segment_px : Double
+  pub corner_radius : Double
+  pub node_width : Double
+  pub padding : Double
+  pub selected_id : String
+}
+
+///| Construct a `FlowSpec` with clean desktop defaults.
+pub fn flow_spec(
+  kind : FlowMeterKind,
+  segments~ : Array[FlowSegment] = [],
+  capacity? : Double,
+  thresholds~ : Array[FlowThreshold] = [],
+  sankey_nodes~ : Array[SankeyNode] = [],
+  sankey_links~ : Array[SankeyLink] = [],
+  dial_value~ : Double = 0.0,
+  dial_min~ : Double = 0.0,
+  dial_max~ : Double = 100.0,
+  dial_detents~ : Int = 0,
+  gap~ : Double = 3.0,
+  min_segment_px~ : Double = 4.0,
+  corner_radius~ : Double = 5.0,
+  node_width~ : Double = 14.0,
+  padding~ : Double = 8.0,
+  selected_id~ : String = "",
+) -> FlowSpec {
+  FlowSpec::{
+    kind,
+    segments,
+    capacity,
+    thresholds,
+    sankey_nodes,
+    sankey_links,
+    dial_value,
+    dial_min,
+    dial_max,
+    dial_detents,
+    gap,
+    min_segment_px,
+    corner_radius,
+    node_width,
+    padding,
+    selected_id,
+  }
+}
+
+///| Hover / selection hit result.
+#derive(Eq)
+pub struct FlowHit {
+  pub target_kind : Int // -1=none, 0=segment/stage/zone, 1=sankey_node, 2=sankey_link
+  pub index : Int
+  pub id : String
+  pub x : Double
+  pub y : Double
+  pub value : Double
+}
+
+///|
+pub fn flow_hit_none() -> FlowHit {
+  FlowHit::{ target_kind: -1, index: -1, id: "", x: 0.0, y: 0.0, value: 0.0 }
+}
+
+///| Single-node GPU batch emitted by `flow_build_batch`.
+#derive(Eq)
+pub struct FlowBatch {
+  pub rects : Array[paint::Rect]
+  pub shapes : Array[paint::Shape]
+  pub lines : Array[paint::Line]
+}
+
+// ── Pure helpers ───────────────────────────────────────────────────────────
+
+///|
+fn fm_min(a : Double, b : Double) -> Double {
+  if a < b { a } else { b }
+}
+
+///|
+fn fm_max(a : Double, b : Double) -> Double {
+  if a > b { a } else { b }
+}
+
+///|
+fn fm_finite(x : Double) -> Bool {
+  x == x && x < 1.0e300 && x > -1.0e300
+}
+
+///|
+fn fm_clamp(x : Double, lo : Double, hi : Double) -> Double {
+  if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+///|
+fn fm_lerp(a : Double, b : Double, t : Double) -> Double {
+  a + (b - a) * t
+}
+
+///|
+fn fm_with_alpha(rgba : Int64, factor : Double) -> Int64 {
+  let k = fm_clamp(factor, 0.0, 1.0)
+  let a = (rgba & 0xFFL).to_double() * k
+  let ai = fm_clamp(a.round(), 0.0, 255.0).to_int64()
+  (rgba & 0xFFFFFF00L) | (ai & 0xFFL)
+}
+
+///|
+fn fm_color(pal : FlowPalette, explicit : Int64, idx : Int) -> Int64 {
+  if explicit != 0L {
+    return explicit
+  }
+  let n = pal.series.length()
+  if n == 0 {
+    return 0x2563EBFFL
+  }
+  pal.series[if idx >= 0 { idx % n } else { 0 }]
+}
+
+///| Adaptive cubic Bézier sampler via Wang's second-derivative flatness bound (`paint::curve_tol`).
+fn fm_cubic_pts(
+  x0 : Double,
+  y0 : Double,
+  x1 : Double,
+  y1 : Double,
+  x2 : Double,
+  y2 : Double,
+  x3 : Double,
+  y3 : Double,
+  tol : Double,
+) -> Array[(Double, Double)] {
+  let t = if tol > 1.0e-6 { tol } else { 1.0e-6 }
+  let ax = x0 - 2.0 * x1 + x2
+  let ay = y0 - 2.0 * y1 + y2
+  let bx = x1 - 2.0 * x2 + x3
+  let by = y1 - 2.0 * y2 + y3
+  let d = fm_max((ax * ax + ay * ay).sqrt(), (bx * bx + by * by).sqrt())
+  let k = ((0.75 * d / t).ceil().sqrt())
+  let n = if !(k >= 1.0) { 1 } else if k > 512.0 { 512 } else { k.to_int() }
+  let out : Array[(Double, Double)] = []
+  for i in 0..=n {
+    let s = i.to_double() / n.to_double()
+    let u = 1.0 - s
+    let u2 = u * u
+    let s2 = s * s
+    out.push((
+      u2 * u * x0 + 3.0 * u2 * s * x1 + 3.0 * u * s2 * x2 + s2 * s * x3,
+      u2 * u * y0 + 3.0 * u2 * s * y1 + 3.0 * u * s2 * y2 + s2 * s * y3,
+    ))
+  }
+  out
+}
+
+///| Water-fill positive weights across `avail` guaranteeing every positive item receives at least `min_each`.
+fn fm_distribute(weights : Array[Double], avail : Double, min_each : Double) -> Array[Double] {
+  let k = weights.length()
+  let out : Array[Double] = []
+  if k == 0 || !(avail > 0.0) {
+    return out
+  }
+  let floor_w = if min_each * k.to_double() <= avail { min_each } else { avail / k.to_double() }
+  let locked = Array::make(k, false)
+  let mut w_sum = 0.0
+  for w in weights {
+    w_sum = w_sum + w
+  }
+  for w in weights {
+    out.push(if w_sum > 0.0 { w / w_sum * avail } else { avail / k.to_double() })
+  }
+  for _iter in 0..<k {
+    let mut changed = false
+    for i in 0..<k {
+      if !locked[i] && out[i] < floor_w {
+        locked[i] = true
+        out[i] = floor_w
+        changed = true
+      }
+    }
+    if !changed {
+      break
+    }
+    let mut locked_sum = 0.0
+    let mut free_w = 0.0
+    for i in 0..<k {
+      if locked[i] {
+        locked_sum = locked_sum + out[i]
+      } else {
+        free_w = free_w + weights[i]
+      }
+    }
+    let rem = fm_max(0.0, avail - locked_sum)
+    if free_w > 0.0 {
+      for i in 0..<k {
+        if !locked[i] {
+          out[i] = weights[i] / free_w * rem
+        }
+      }
+    }
+  }
+  out
+}
+
+///| Interpolate two `FlowSpec` snapshots at progress `t` for interruptible spring morphing.
+pub fn flow_lerp_spec(from : FlowSpec, to : FlowSpec, t : Double) -> FlowSpec {
+  if t >= 0.9999 || from.kind != to.kind {
+    return to
+  }
+  if t <= 0.0001 {
+    return from
+  }
+  let k = fm_clamp(t, 0.0, 1.0)
+  let segs : Array[FlowSegment] = []
+  for i in 0..<to.segments.length() {
+    let dst = to.segments[i]
+    let a = if i < from.segments.length() && fm_finite(from.segments[i].value) { from.segments[i].value } else { 0.0 }
+    let b = if fm_finite(dst.value) { dst.value } else { 0.0 }
+    segs.push(FlowSegment::{ ..dst, value: fm_lerp(a, b, k) })
+  }
+  let links : Array[SankeyLink] = []
+  for i in 0..<to.sankey_links.length() {
+    let dst = to.sankey_links[i]
+    let a = if i < from.sankey_links.length() && fm_finite(from.sankey_links[i].value) { from.sankey_links[i].value } else { 0.0 }
+    let b = if fm_finite(dst.value) { dst.value } else { 0.0 }
+    links.push(SankeyLink::{ ..dst, value: fm_lerp(a, b, k) })
+  }
+  FlowSpec::{
+    ..to,
+    segments: segs,
+    sankey_links: links,
+    dial_value: fm_lerp(from.dial_value, to.dial_value, k),
+  }
+}
+
+///| Resolved Sankey node geometry in canvas coordinates.
+struct FmSankeyNodeRect {
+  index : Int
+  id : String
+  col : Int
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+  value : Double
+  color : Int64
+}
+
+///| Resolved Sankey ribbon geometry.
+struct FmSankeyRibbon {
+  link_idx : Int
+  src_idx : Int
+  dst_idx : Int
+  x0 : Double
+  y0_top : Double
+  y0_bot : Double
+  x1 : Double
+  y1_top : Double
+  y1_bot : Double
+  value : Double
+  color : Int64
+  highlighted : Bool
+}
+
+///| Compute Sankey column node rects & ribbon vertical port offsets.
+fn fm_layout_sankey(spec : FlowSpec, w : Double, h : Double, pal : FlowPalette) -> (Array[FmSankeyNodeRect], Array[FmSankeyRibbon]) {
+  let nodes = spec.sankey_nodes
+  let links = spec.sankey_links
+  let n = nodes.length()
+  if n == 0 || !(w > 2.0) || !(h > 2.0) {
+    return ([], [])
+  }
+  let find_n = fn(id : String) -> Int {
+    for i in 0..<n {
+      if nodes[i].id == id { return i }
+    }
+    -1
+  }
+  let in_sum = Array::make(n, 0.0)
+  let out_sum = Array::make(n, 0.0)
+  let resolved : Array[(Int, Int, Int, Double)] = []
+  for li in 0..<links.length() {
+    let l = links[li]
+    let u = find_n(l.source_id)
+    let v = find_n(l.target_id)
+    if u >= 0 && v >= 0 && u != v && fm_finite(l.value) && l.value > 0.0 {
+      out_sum[u] = out_sum[u] + l.value
+      in_sum[v] = in_sum[v] + l.value
+      resolved.push((li, u, v, l.value))
+    }
+  }
+  let node_val = Array::make(n, 0.0)
+  let mut max_col = 0
+  for i in 0..<n {
+    node_val[i] = fm_max(in_sum[i], out_sum[i])
+    if nodes[i].column > max_col { max_col = nodes[i].column }
+  }
+  let col_count = max_col + 1
+  let cols : Array[Array[Int]] = []
+  for _c in 0..<col_count {
+    cols.push([])
+  }
+  for i in 0..<n {
+    let c = if nodes[i].column < 0 { 0 } else { nodes[i].column }
+    cols[c].push(i)
+  }
+
+  let pad = spec.padding
+  let pw = fm_max(4.0, w - pad * 2.0)
+  let ph = fm_max(4.0, h - pad * 2.0)
+  let nw = fm_min(spec.node_width, pw * 0.2)
+  let v_gap = fm_max(4.0, spec.gap * 2.5)
+
+  // Uniform scale (pt per unit of flow) across all columns so ribbons keep exact thickness
+  let mut unit_scale = 1.0e9
+  let mut found_col = false
+  for c in 0..<col_count {
+    let arr = cols[c]
+    if arr.length() == 0 { continue }
+    let mut c_sum = 0.0
+    for ni in arr {
+      c_sum = c_sum + fm_max(1.0e-6, node_val[ni])
+    }
+    let avail_h = fm_max(4.0, ph - v_gap * (arr.length() - 1).to_double())
+    let s = avail_h / c_sum
+    if !found_col || s < unit_scale {
+      unit_scale = s
+      found_col = true
+    }
+  }
+  if !found_col { unit_scale = 1.0 }
+
+  let node_rects : Array[FmSankeyNodeRect] = []
+  for i in 0..<n {
+    node_rects.push(FmSankeyNodeRect::{
+      index: i,
+      id: nodes[i].id,
+      col: nodes[i].column,
+      x: 0.0,
+      y: 0.0,
+      w: nw,
+      h: 0.0,
+      value: node_val[i],
+      color: fm_color(pal, nodes[i].color, i),
+    })
+  }
+  for c in 0..<col_count {
+    let arr = cols[c]
+    if arr.length() == 0 { continue }
+    let cx = if col_count <= 1 {
+      pad
+    } else {
+      pad + (pw - nw) * c.to_double() / (col_count - 1).to_double()
+    }
+    let mut total_h = v_gap * (arr.length() - 1).to_double()
+    for ni in arr {
+      total_h = total_h + fm_max(4.0, node_val[ni] * unit_scale)
+    }
+    let mut cy = pad + fm_max(0.0, (ph - total_h) * 0.5)
+    for ni in arr {
+      let nh = fm_max(4.0, node_val[ni] * unit_scale)
+      let prev = node_rects[ni]
+      node_rects[ni] = FmSankeyNodeRect::{ ..prev, x: cx, y: cy, w: nw, h: nh }
+      cy = cy + nh + v_gap
+    }
+  }
+
+  let out_cursor = Array::make(n, 0.0)
+  let in_cursor = Array::make(n, 0.0)
+  let ribbons : Array[FmSankeyRibbon] = []
+  for r in resolved {
+    let (li, u, v, flow_v) = r
+    let l = links[li]
+    let nu = node_rects[u]
+    let nv = node_rects[v]
+    let thick = fm_max(1.5, flow_v * unit_scale)
+    let y0_top = nu.y + out_cursor[u]
+    let y0_bot = fm_min(nu.y + nu.h, y0_top + thick)
+    out_cursor[u] = out_cursor[u] + thick
+    let y1_top = nv.y + in_cursor[v]
+    let y1_bot = fm_min(nv.y + nv.h, y1_top + thick)
+    in_cursor[v] = in_cursor[v] + thick
+    let col = if l.color != 0L { l.color } else { nu.color }
+    ribbons.push(FmSankeyRibbon::{
+      link_idx: li,
+      src_idx: u,
+      dst_idx: v,
+      x0: nu.x + nu.w,
+      y0_top,
+      y0_bot,
+      x1: nv.x,
+      y1_top,
+      y1_bot,
+      value: flow_v,
+      color: col,
+      highlighted: l.highlighted,
+    })
+  }
+  (node_rects, ribbons)
+}
+
+///| Convert pointer coordinates `(px, py)` on a `Dial` into a clamped (and optionally detent-snapped) value.
+pub fn flow_dial_value_at(spec : FlowSpec, w : Double, h : Double, px : Double, py : Double) -> Double {
+  let pad = spec.padding
+  let pw = fm_max(4.0, w - pad * 2.0)
+  let ph = fm_max(4.0, h - pad * 2.0)
+  let cx = pad + pw * 0.5
+  let cy = pad + ph * 0.62
+  let frame = headless_core::PolarFrame::new(cx, cy)
+  let a0 = -fm_pi * 0.75
+  let a1 = fm_pi * 0.75
+  let (ang_raw, _) = frame.polar_of(px, py)
+  // Normalize `ang_raw` in [0, 2pi) to signed [-pi, pi)
+  let ang = if ang_raw > fm_pi { ang_raw - 2.0 * fm_pi } else { ang_raw }
+  let share0 = fm_clamp((ang - a0) / (a1 - a0), 0.0, 1.0)
+  let share = if spec.dial_detents >= 2 {
+    let steps = (spec.dial_detents - 1).to_double()
+    (share0 * steps).round() / steps
+  } else {
+    share0
+  }
+  let lo = if fm_finite(spec.dial_min) { spec.dial_min } else { 0.0 }
+  let hi = if fm_finite(spec.dial_max) && spec.dial_max > lo { spec.dial_max } else { lo + 100.0 }
+  lo + (hi - lo) * share
+}
+
+///| Pure-core hit-testing for all 4 `a_flow_meter` modes.
+pub fn flow_hit_test(spec : FlowSpec, w : Double, h : Double, px : Double, py : Double, pal : FlowPalette) -> FlowHit {
+  if !(w > 2.0) || !(h > 2.0) || !fm_finite(px) || !fm_finite(py) {
+    return flow_hit_none()
+  }
+  if px < 0.0 || px > w || py < 0.0 || py > h {
+    return flow_hit_none()
+  }
+  let pad = spec.padding
+  let pw = fm_max(1.0, w - pad * 2.0)
+  let ph = fm_max(1.0, h - pad * 2.0)
+
+  match spec.kind {
+    StackedBar => {
+      let pos_idx : Array[Int] = []
+      let pos_v : Array[Double] = []
+      let mut sum = 0.0
+      for i in 0..<spec.segments.length() {
+        let v = spec.segments[i].value
+        if fm_finite(v) && v > 0.0 {
+          pos_idx.push(i)
+          pos_v.push(v)
+          sum = sum + v
+        }
+      }
+      let k = pos_idx.length()
+      if k == 0 { return flow_hit_none() }
+      let cap = match spec.capacity {
+        Some(c) if fm_finite(c) && c > sum => c
+        _ => sum
+      }
+      let fill_w = pw * fm_clamp(sum / fm_max(1.0e-9, cap), 0.0, 1.0)
+      let gaps = if k > 1 { spec.gap * (k - 1).to_double() } else { 0.0 }
+      let avail = fm_max(1.0, fill_w - gaps)
+      let widths = fm_distribute(pos_v, avail, spec.min_segment_px)
+      let mut x = pad
+      for j in 0..<k {
+        let sw = widths[j]
+        if px >= x && px <= x + sw + spec.gap * 0.5 {
+          let idx = pos_idx[j]
+          return FlowHit::{ target_kind: 0, index: idx, id: spec.segments[idx].id, x: x + sw * 0.5, y: pad + ph * 0.5, value: pos_v[j] }
+        }
+        x = x + sw + spec.gap
+      }
+      flow_hit_none()
+    }
+
+    Funnel => {
+      let n = spec.segments.length()
+      if n == 0 { return flow_hit_none() }
+      let stage_gap = fm_max(6.0, spec.gap * 2.5)
+      let stage_h = fm_max(4.0, (ph - stage_gap * (n - 1).to_double()) / n.to_double())
+      for i in 0..<n {
+        let sy = pad + i.to_double() * (stage_h + stage_gap)
+        if py >= sy && py <= sy + stage_h {
+          return FlowHit::{ target_kind: 0, index: i, id: spec.segments[i].id, x: pad + pw * 0.5, y: sy + stage_h * 0.5, value: spec.segments[i].value }
+        }
+      }
+      flow_hit_none()
+    }
+
+    Sankey => {
+      let (nodes, ribbons) = fm_layout_sankey(spec, w, h, pal)
+      for nd in nodes {
+        if px >= nd.x - 2.0 && px <= nd.x + nd.w + 2.0 && py >= nd.y && py <= nd.y + nd.h {
+          return FlowHit::{ target_kind: 1, index: nd.index, id: nd.id, x: nd.x + nd.w * 0.5, y: nd.y + nd.h * 0.5, value: nd.value }
+        }
+      }
+      for rb in ribbons {
+        if px >= rb.x0 && px <= rb.x1 && rb.x1 > rb.x0 {
+          let t = (px - rb.x0) / (rb.x1 - rb.x0)
+          let u = 1.0 - t
+          let s_top = u * u * (u + 3.0 * t) * rb.y0_top + t * t * (t + 3.0 * u) * rb.y1_top
+          let s_bot = u * u * (u + 3.0 * t) * rb.y0_bot + t * t * (t + 3.0 * u) * rb.y1_bot
+          if py >= s_top - 2.0 && py <= s_bot + 2.0 {
+            return FlowHit::{
+              target_kind: 2,
+              index: rb.link_idx,
+              id: "\{spec.sankey_links[rb.link_idx].source_id}->\{spec.sankey_links[rb.link_idx].target_id}",
+              x: px,
+              y: (s_top + s_bot) * 0.5,
+              value: rb.value,
+            }
+          }
+        }
+      }
+      flow_hit_none()
+    }
+
+    Dial => {
+      let cx = pad + pw * 0.5
+      let cy = pad + ph * 0.62
+      let r_out = fm_max(12.0, fm_min(pw * 0.5, ph * 0.62) - 4.0)
+      let r_in = r_out * 0.66
+      let frame = headless_core::PolarFrame::new(cx, cy)
+      let (_, dist) = frame.polar_of(px, py)
+      if dist >= r_in - 8.0 && dist <= r_out + 8.0 {
+        let v = flow_dial_value_at(spec, w, h, px, py)
+        return FlowHit::{ target_kind: 0, index: 0, id: "dial", x: cx, y: cy - r_out * 0.5, value: v }
+      }
+      flow_hit_none()
+    }
+  }
+}
+
+///| Pure-core single-node GPU batch builder for `a_flow_meter` using strictly adaptive `paint::curve_tol(pixel_scale)`.
+pub fn flow_build_batch(
+  spec : FlowSpec,
+  w : Double,
+  h : Double,
+  pixel_scale : Double,
+  hover : FlowHit,
+  palette : FlowPalette,
+) -> FlowBatch {
+  let rects : Array[paint::Rect] = []
+  let shapes : Array[paint::Shape] = []
+  let lines : Array[paint::Line] = []
+  if !(w > 2.0) || !(h > 2.0) {
+    return FlowBatch::{ rects, shapes, lines }
+  }
+  let tol = paint::curve_tol(pixel_scale)
+  let pad = spec.padding
+  let pw = fm_max(1.0, w - pad * 2.0)
+  let ph = fm_max(1.0, h - pad * 2.0)
+
+  match spec.kind {
+    StackedBar => {
+      let r_track = fm_min(spec.corner_radius, ph * 0.5)
+      rects.push(paint::rect(pad, pad, pw, ph, color=palette.track, corners=(r_track, r_track, r_track, r_track)))
+
+      let pos_idx : Array[Int] = []
+      let series : Array[Array[Double]] = []
+      let mut sum = 0.0
+      for i in 0..<spec.segments.length() {
+        let v = spec.segments[i].value
+        if fm_finite(v) && v > 0.0 {
+          pos_idx.push(i)
+          series.push([v])
+          sum = sum + v
+        }
+      }
+      let k = pos_idx.length()
+      if k > 0 {
+        let stacked = headless_core::stack(series, offset=headless_core::StackOffset::Expand, order=headless_core::StackOrder::None)
+        let norm : Array[Double] = []
+        for j in 0..<k {
+          norm.push(fm_max(0.0, stacked.hi[j][0] - stacked.lo[j][0]))
+        }
+        let cap = match spec.capacity {
+          Some(c) if fm_finite(c) && c > sum => c
+          _ => sum
+        }
+        let fill_w = pw * fm_clamp(sum / fm_max(1.0e-9, cap), 0.0, 1.0)
+        let gaps = if k > 1 { fm_min(spec.gap, fill_w / (k.to_double() * 2.0)) * (k - 1).to_double() } else { 0.0 }
+        let step_gap = if k > 1 { gaps / (k - 1).to_double() } else { 0.0 }
+        let widths = fm_distribute(norm, fm_max(1.0, fill_w - gaps), spec.min_segment_px)
+        let mut x = pad
+        for j in 0..<k {
+          let idx = pos_idx[j]
+          let seg = spec.segments[idx]
+          let sw = widths[j]
+          let is_act = (hover.target_kind == 0 && hover.index == idx) || (spec.selected_id != "" && seg.id == spec.selected_id)
+          let base_col = if seg.warned && seg.color == 0L { palette.warning } else { fm_color(palette, seg.color, idx) }
+          let col = if hover.target_kind == 0 && hover.index >= 0 && !is_act { fm_with_alpha(base_col, 0.55) } else { base_col }
+          let rl = if j == 0 { fm_min(r_track, sw * 0.5) } else { fm_min(2.0, sw * 0.5) }
+          let rr = if j == k - 1 && fill_w >= pw - 1.0 { fm_min(r_track, sw * 0.5) } else { fm_min(2.0, sw * 0.5) }
+          if is_act {
+            rects.push(paint::rect(x - 1.0, pad - 1.0, sw + 2.0, ph + 2.0, color=palette.selection_ring, corners=(rl + 1.0, rr + 1.0, rr + 1.0, rl + 1.0)))
+          }
+          rects.push(paint::rect(x, pad, sw, ph, color=col, corners=(rl, rr, rr, rl)))
+          x = x + sw + step_gap
+        }
+      }
+      // Threshold ticks (ContextWindow warning / hard cap)
+      for th in spec.thresholds {
+        let f = fm_clamp(th.fraction, 0.0, 1.0)
+        let tx = pad + pw * f
+        let tc = if th.color != 0L { th.color } else { palette.threshold }
+        rects.push(paint::rect(tx - 1.0, pad - 2.0, 2.0, ph + 4.0, color=tc, corners=(1.0, 1.0, 1.0, 1.0)))
+      }
+      FlowBatch::{ rects, shapes, lines }
+    }
+
+    Funnel => {
+      let n = spec.segments.length()
+      if n == 0 {
+        return FlowBatch::{ rects, shapes, lines }
+      }
+      let mut max_v = 0.0
+      for seg in spec.segments {
+        if fm_finite(seg.value) && seg.value > max_v { max_v = seg.value }
+      }
+      if !(max_v > 0.0) { max_v = 1.0 }
+      let stage_gap = fm_max(6.0, spec.gap * 2.5)
+      let stage_h = fm_max(4.0, (ph - stage_gap * (n - 1).to_double()) / n.to_double())
+      let stage_boxes : Array[(Double, Double, Double, Double, Int64)] = []
+      for i in 0..<n {
+        let seg = spec.segments[i]
+        let v = if fm_finite(seg.value) { fm_max(0.0, seg.value) } else { 0.0 }
+        let sw = fm_max(spec.min_segment_px * 2.0, pw * fm_clamp(v / max_v, 0.0, 1.0))
+        let sx = pad + (pw - sw) * 0.5
+        let sy = pad + i.to_double() * (stage_h + stage_gap)
+        let base_col = if seg.warned && seg.color == 0L { palette.warning } else { fm_color(palette, seg.color, i) }
+        let is_act = (hover.target_kind == 0 && hover.index == i) || (spec.selected_id != "" && seg.id == spec.selected_id)
+        let col = if hover.target_kind == 0 && hover.index >= 0 && !is_act { fm_with_alpha(base_col, 0.55) } else { base_col }
+        let cr = fm_min(spec.corner_radius, fm_min(sw, stage_h) * 0.5)
+        if is_act {
+          rects.push(paint::rect(sx - 1.0, sy - 1.0, sw + 2.0, stage_h + 2.0, color=palette.selection_ring, corners=(cr + 1.0, cr + 1.0, cr + 1.0, cr + 1.0)))
+        }
+        rects.push(paint::rect(sx, sy, sw, stage_h, color=col, corners=(cr, cr, cr, cr)))
+        stage_boxes.push((sx, sy, sw, stage_h, col))
+      }
+      // Smooth cubic Bézier connectors between adjacent funnel stages
+      for i in 0..<(n - 1) {
+        let (x0, y0, w0, h0, c0) = stage_boxes[i]
+        let (x1, y1, w1, _, _) = stage_boxes[i + 1]
+        let top_y = y0 + h0
+        let bot_y = y1
+        let mid_y = (top_y + bot_y) * 0.5
+        let left_curve = fm_cubic_pts(x0, top_y, x0, mid_y, x1, mid_y, x1, bot_y, tol)
+        let right_curve = fm_cubic_pts(x0 + w0, top_y, x0 + w0, mid_y, x1 + w1, mid_y, x1 + w1, bot_y, tol)
+        let poly : Array[Double] = []
+        for p in right_curve {
+          poly.push(p.0)
+          poly.push(p.1)
+        }
+        let mut k = left_curve.length() - 1
+        while k >= 0 {
+          poly.push(left_curve[k].0)
+          poly.push(left_curve[k].1)
+          k = k - 1
+        }
+        shapes.push(paint::shape_of([(poly, true)], fill=fm_with_alpha(c0, 0.24)))
+      }
+      FlowBatch::{ rects, shapes, lines }
+    }
+
+    Sankey => {
+      let (nodes, ribbons) = fm_layout_sankey(spec, w, h, palette)
+      let has_hover = hover.target_kind == 1 || hover.target_kind == 2
+      // Ribbons first (adaptive cubic Bézier filled bands)
+      for rb in ribbons {
+        let active = rb.highlighted ||
+        (hover.target_kind == 2 && hover.index == rb.link_idx) ||
+        (hover.target_kind == 1 && (hover.index == rb.src_idx || hover.index == rb.dst_idx))
+        let alpha = if active { 0.62 } else if has_hover { 0.14 } else { 0.34 }
+        let mid_x = (rb.x0 + rb.x1) * 0.5
+        let top_pts = fm_cubic_pts(rb.x0, rb.y0_top, mid_x, rb.y0_top, mid_x, rb.y1_top, rb.x1, rb.y1_top, tol)
+        let bot_pts = fm_cubic_pts(rb.x0, rb.y0_bot, mid_x, rb.y0_bot, mid_x, rb.y1_bot, rb.x1, rb.y1_bot, tol)
+        shapes.push(paint::shape_of([headless_core::band_between(top_pts, bot_pts)], fill=fm_with_alpha(rb.color, alpha)))
+      }
+      // Column nodes on top
+      for nd in nodes {
+        let is_act = (hover.target_kind == 1 && hover.index == nd.index) || (spec.selected_id != "" && nd.id == spec.selected_id)
+        let cr = fm_min(spec.corner_radius, fm_min(nd.w, nd.h) * 0.5)
+        if is_act {
+          rects.push(paint::rect(nd.x - 1.0, nd.y - 1.0, nd.w + 2.0, nd.h + 2.0, color=palette.selection_ring, corners=(cr + 1.0, cr + 1.0, cr + 1.0, cr + 1.0)))
+        }
+        rects.push(paint::rect(nd.x, nd.y, nd.w, nd.h, color=nd.color, corners=(cr, cr, cr, cr)))
+      }
+      FlowBatch::{ rects, shapes, lines }
+    }
+
+    Dial => {
+      let cx = pad + pw * 0.5
+      let cy = pad + ph * 0.62
+      let r_out = fm_max(12.0, fm_min(pw * 0.5, ph * 0.62) - 4.0)
+      let r_in = r_out * 0.68
+      let r_mid = (r_in + r_out) * 0.5
+      let frame = headless_core::PolarFrame::new(cx, cy)
+      let a0 = -fm_pi * 0.75
+      let a1 = fm_pi * 0.75
+      let total_sweep = a1 - a0
+      let corner = (r_out - r_in) * 0.45
+
+      // Multi-zone background arcs (if segments supplied) or uniform track
+      if spec.segments.length() > 0 {
+        let mut z_sum = 0.0
+        for s in spec.segments {
+          if fm_finite(s.value) && s.value > 0.0 { z_sum = z_sum + s.value }
+        }
+        let z_sum = fm_max(1.0e-9, z_sum)
+        let mut cur_a = a0
+        let gap_a = 0.03
+        for i in 0..<spec.segments.length() {
+          let s = spec.segments[i]
+          if fm_finite(s.value) && s.value > 0.0 {
+            let sweep = total_sweep * (s.value / z_sum)
+            let za0 = cur_a + (if i > 0 { gap_a * 0.5 } else { 0.0 })
+            let za1 = cur_a + sweep - (if i + 1 < spec.segments.length() { gap_a * 0.5 } else { 0.0 })
+            if za1 > za0 {
+              let zcol = fm_with_alpha(fm_color(palette, s.color, i), 0.28)
+              shapes.push(paint::shape_of([headless_core::ring_piece(frame, r_in, r_out, za0, za1, corner=corner, tol=tol)], fill=zcol))
+            }
+            cur_a = cur_a + sweep
+          }
+        }
+      } else {
+        shapes.push(paint::shape_of([headless_core::ring_piece(frame, r_in, r_out, a0, a1, corner=corner, tol=tol)], fill=palette.track))
+      }
+
+      // Active value arc
+      let lo = if fm_finite(spec.dial_min) { spec.dial_min } else { 0.0 }
+      let hi = if fm_finite(spec.dial_max) && spec.dial_max > lo { spec.dial_max } else { lo + 100.0 }
+      let share = fm_clamp((spec.dial_value - lo) / (hi - lo), 0.0, 1.0)
+      let a_val = a0 + total_sweep * share
+      let act_col = fm_color(palette, 0L, 0)
+      if a_val > a0 + 0.004 {
+        shapes.push(paint::shape_of([headless_core::ring_piece(frame, r_in, r_out, a0, a_val, corner=corner, tol=tol)], fill=act_col))
+      }
+
+      // Detent dots along arc
+      if spec.dial_detents >= 2 {
+        for d in 0..<spec.dial_detents {
+          let da = a0 + total_sweep * d.to_double() / (spec.dial_detents - 1).to_double()
+          let (dx, dy) = frame.point(r_mid, da)
+          shapes.push(paint::shape_of([(paint::circle(dx, dy, 2.0, tol=tol), true)], fill=palette.halo))
+        }
+      }
+
+      // Thumb & pointer needle
+      let (tx, ty) = frame.point(r_mid, a_val)
+      let thumb_r = (r_out - r_in) * 0.48 + (if hover.target_kind == 0 { 1.5 } else { 0.0 })
+      lines.push(paint::line([(cx, cy), (tx, ty)], width=2.0, color=palette.needle))
+      shapes.push(paint::shape_of([(paint::circle(cx, cy, 4.0, tol=tol), true)], fill=palette.needle))
+      shapes.push(paint::shape_of([(paint::circle(tx, ty, thumb_r + 1.5, tol=tol), true)], fill=palette.halo))
+      shapes.push(paint::shape_of([(paint::circle(tx, ty, thumb_r, tol=tol), true)], fill=act_col))
+
+      FlowBatch::{ rects, shapes, lines }
+    }
+  }
+}
+
+// ── Render-thread atom ─────────────────────────────────────────────────────
+
+///| Default crisp 240Hz desktop spring for flow value / dial morphing (from `desktop_tokens::m_move`).
+pub fn flow_morph_spring() -> motion::Spec {
+  desktop_tokens::m_move
+}
+
+///| Single-node 240Hz flow meter atom (`a_flow_meter`).
+///| Supports StackedBar, Funnel, Sankey, and interactive Dial with `laid == 0` and `idle_2s == 0`.
+#render_thread
+pub fn a_flow_meter(
+  parent : view::View,
+  spec~ : () -> FlowSpec,
+  palette? : () -> FlowPalette,
+  height? : Double,
+  morph_spring~ : motion::Spec = flow_morph_spring(),
+  on_hover~ : (FlowHit) -> Unit = fn(_) { () },
+  on_select~ : (FlowHit) -> Unit = fn(_) { () },
+  on_dial_change~ : (Double) -> Unit = fn(_) { () },
+  label~ : () -> String = fn() { "Flow meter" },
+) -> view::View {
+  let init_spec = signals::untracked(spec)
+  let from_spec : signals::Ref[FlowSpec] = signals::ref_new(init_spec)
+  let curr_spec : signals::Ref[FlowSpec] = signals::ref_new(init_spec)
+  let morph_way = motion::NodeWay::new(1.0)
+  let hover_sig : signals::Signal[FlowHit] = signals::signal(flow_hit_none())
+  let fallback_h = match height {
+    Some(fh) if fh > 0.0 => fh
+    _ => 180.0
+  }
+
+  let outer = parent.by_room(fn(canvas : view::View, room : view::Room) -> Unit {
+    let room_h = fn() -> Double {
+      match room.height() {
+        Some(rh) if rh > 0.0 => rh
+        _ => fallback_h
+      }
+    }
+    let _ = canvas
+    .fill()
+    .presses(true)
+    .focusable(false)
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Text, label=label())) }))
+
+    canvas.reacts(spec, fn(next : FlowSpec) -> Unit {
+      if next != curr_spec.v {
+        let cur_t = morph_way.value_at(canvas.cause_at())
+        from_spec.v = flow_lerp_spec(from_spec.v, curr_spec.v, cur_t)
+        curr_spec.v = next
+        if signals::untracked(ui::reduced_motion) {
+          morph_way.put(1.0)
+        } else {
+          morph_way.go_from(canvas, 0.0, 1.0, morph_spring)
+        }
+      }
+    }, at_start=false)
+
+    let read_pal = fn() -> FlowPalette {
+      match palette {
+        Some(p_fn) => p_fn()
+        None => flow_palette_of(desktop_tokens::theme(canvas))
+      }
+    }
+
+    let update_hover = fn(pt : Option[(Double, Double)]) -> Unit {
+      let sp = signals::untracked(spec)
+      let pal = signals::untracked(read_pal)
+      let hit = match pt {
+        Some((px, py)) => flow_hit_test(sp, room.width(), room_h(), px, py, pal)
+        None => flow_hit_none()
+      }
+      if hit != hover_sig.untracked() {
+        hover_sig.set(hit)
+        on_hover(hit)
+      }
+    }
+
+    let _ = canvas
+    .on_pointer_moved(fn() { update_hover(canvas.pointer_here()) })
+    .on_press(fn() {
+      let sp = signals::untracked(spec)
+      let pal = signals::untracked(read_pal)
+      let hit = match canvas.pointer_here() {
+        Some((px, py)) => flow_hit_test(sp, room.width(), room_h(), px, py, pal)
+        None => hover_sig.untracked()
+      }
+      if hit.target_kind >= 0 {
+        on_select(hit)
+        if sp.kind == FlowMeterKind::Dial {
+          on_dial_change(hit.value)
+        }
+      }
+    })
+    .on_drag(fn(d : view::Drag) -> Unit {
+      let sp = signals::untracked(spec)
+      if sp.kind != FlowMeterKind::Dial {
+        return
+      }
+      match d.kind {
+        Down | Moved => {
+          let v = flow_dial_value_at(sp, room.width(), room_h(), d.x, d.y)
+          on_dial_change(v)
+        }
+        Up | Off => ()
+      }
+    }, whole=true)
+
+    canvas.reacts(fn() { canvas.pointed() }, fn(over : Bool) -> Unit {
+      if !over {
+        update_hover(None)
+      }
+    }, at_start=false)
+
+    let batch_memo = canvas.memo_by(fn() -> FlowBatch {
+      let sp = spec()
+      let t = morph_way.shown(canvas)
+      let shown_sp = if t >= 0.9999 { sp } else { flow_lerp_spec(from_spec.v, sp, t) }
+      let hv = hover_sig.get()
+      let pal = read_pal()
+      let w = room.width()
+      let h = room_h()
+      let ps = canvas.pixel_scale()
+      flow_build_batch(shown_sp, w, h, ps, hv, pal)
+    }, fn(a, b) { a == b })
+
+    let _ = canvas
+    .rects(view::Live::By(fn() { batch_memo().rects }))
+    .shapes(view::Live::By(fn() { batch_memo().shapes }))
+    .lines(view::Live::By(fn() { batch_memo().lines }))
+  })
+  match height {
+    Some(fh) if fh > 0.0 => outer.height(fh)
+    _ => outer.fill()
+  }
+}
+
+///| Pion-JSX tag facade for `a_flow_meter`.
+#render_thread
+pub fn FlowMeter(
+  parent : view::View,
+  spec~ : () -> FlowSpec,
+  palette? : () -> FlowPalette,
+  height? : Double,
+  morph_spring~ : motion::Spec = flow_morph_spring(),
+  on_hover~ : (FlowHit) -> Unit = fn(_) { () },
+  on_select~ : (FlowHit) -> Unit = fn(_) { () },
+  on_dial_change~ : (Double) -> Unit = fn(_) { () },
+  label~ : () -> String = fn() { "Flow meter" },
+) -> view::View {
+  a_flow_meter(parent, spec~, palette?=palette, height?=height, morph_spring~, on_hover~, on_select~, on_dial_change~, label~)
+}

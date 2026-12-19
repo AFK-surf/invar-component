@@ -1,0 +1,1047 @@
+///| Shared 240Hz O(1)-virtualized timeline swimlane & span bar atom (`a_waterfall_bar`).
+///| Covers TraceWaterfall, AgentFlameGraph, WorkflowRunTimeline, AgentTimeSplit, RunWindow, and BillingSchedule.
+///| Architecture:
+///| - Pre-indexed per-lane time-sorted spans with `prefix_max_end` arrays -> O(L_vis * log N_lane + K_vis) culling.
+///| - Sub-pixel column coalescing when zoomed out over 1000+ spans -> bounded GPU rect budget even at full zoom-out.
+///| - Single-node `View::rects` + `View::shapes` + `View::lines` batch rendering: `laid == 0` during hover, drag pan,
+///|   pointer-anchored wheel zoom, selection, and spring viewport transitions; `idle_2s == 0` at rest.
+
+import "desktop_tokens"
+import "headless_core"
+import "motion"
+import "paint"
+import "signals"
+import "ui"
+import "view"
+
+///| Execution / semantic status of a timeline span.
+#derive(Eq)
+pub enum SpanStatus {
+  Neutral
+  Running
+  Ok
+  Warning
+  Error
+  Cached
+}
+
+///| Visual layout mode of `a_waterfall_bar`.
+#derive(Eq)
+pub enum WaterfallMode {
+  Waterfall
+  FlameGraph
+  Timeline
+  TimeSplit
+  Schedule
+}
+
+///| A single span / frame / schedule block on the timeline.
+#derive(Eq)
+pub struct WaterfallSpan {
+  pub id : String
+  pub parent_id : String
+  pub lane : Int
+  pub start : Double
+  pub end : Double
+  pub self_fraction : Double
+  pub status : SpanStatus
+  pub color : Int64
+  pub accent_color : Int64
+  pub critical : Bool
+}
+
+///| Construct a `WaterfallSpan` with clean defaults.
+pub fn waterfall_span(
+  id : String,
+  lane : Int,
+  start : Double,
+  end : Double,
+  parent_id~ : String = "",
+  self_fraction~ : Double = 0.0,
+  status~ : SpanStatus = SpanStatus::Neutral,
+  color~ : Int64 = 0L,
+  accent_color~ : Int64 = 0L,
+  critical~ : Bool = false,
+) -> WaterfallSpan {
+  WaterfallSpan::{ id, parent_id, lane, start, end, self_fraction, status, color, accent_color, critical }
+}
+
+///| A background shaded time window (for RunWindow / SLA budget / billing cycle).
+#derive(Eq)
+pub struct WaterfallBand {
+  pub start : Double
+  pub end : Double
+  pub color : Int64
+}
+
+///|
+pub fn waterfall_band(start : Double, end : Double, color : Int64) -> WaterfallBand {
+  WaterfallBand::{ start, end, color }
+}
+
+///| A point-in-time milestone marker (diamond or vertical marker on a lane or full height).
+#derive(Eq)
+pub struct WaterfallMarker {
+  pub time : Double
+  pub lane : Int
+  pub color : Int64
+}
+
+///|
+pub fn waterfall_marker(time : Double, lane~ : Int = -1, color~ : Int64 = 0L) -> WaterfallMarker {
+  WaterfallMarker::{ time, lane, color }
+}
+
+///| Viewport over the timeline in domain units (`t_start`, `t_span`) and vertical scroll (`scroll_y` in pt).
+#derive(Eq)
+pub struct WaterfallViewport {
+  pub t_start : Double
+  pub t_span : Double
+  pub scroll_y : Double
+}
+
+///|
+pub fn waterfall_viewport(t_start : Double, t_span : Double, scroll_y~ : Double = 0.0) -> WaterfallViewport {
+  WaterfallViewport::{ t_start, t_span, scroll_y }
+}
+
+///| Neutral desktop palette for `a_waterfall_bar` (overridden by `desktop_tokens`).
+#derive(Eq)
+pub struct WaterfallPalette {
+  pub lane_even : Int64
+  pub lane_odd : Int64
+  pub lane_divider : Int64
+  pub grid : Int64
+  pub cursor : Int64
+  pub playhead : Int64
+  pub connector : Int64
+  pub selection_ring : Int64
+  pub neutral : Int64
+  pub running : Int64
+  pub ok : Int64
+  pub warning : Int64
+  pub error : Int64
+  pub cached : Int64
+  pub critical : Int64
+}
+
+///| Derive `WaterfallPalette` directly from a `desktop_tokens::Theme`.
+pub fn waterfall_palette_of(th : desktop_tokens::Theme) -> WaterfallPalette {
+  WaterfallPalette::{
+    lane_even: 0x00000000L,
+    lane_odd: desktop_tokens::with_alpha(th.ink, 0.03),
+    lane_divider: th.rule,
+    grid: th.rule,
+    cursor: desktop_tokens::with_alpha(th.ink2, 0.45),
+    playhead: th.accent,
+    connector: desktop_tokens::with_alpha(th.ink3, 0.55),
+    selection_ring: th.ink,
+    neutral: th.ink3,
+    running: th.accent,
+    ok: th.positive,
+    warning: th.warning,
+    error: th.danger,
+    cached: th.chart.c4,
+    critical: th.chart.c3,
+  }
+}
+
+///| Default desktop waterfall palette derived from `desktop_tokens::Theme::of(dark)`.
+pub fn waterfall_palette_default(dark~ : Bool = false) -> WaterfallPalette {
+  waterfall_palette_of(desktop_tokens::Theme::of(dark))
+}
+
+///| Pure-data specification for `a_waterfall_bar`.
+#derive(Eq)
+pub struct WaterfallSpec {
+  pub mode : WaterfallMode
+  pub spans : Array[WaterfallSpan]
+  pub bands : Array[WaterfallBand]
+  pub markers : Array[WaterfallMarker]
+  pub lane_height : Double
+  pub lane_gap : Double
+  pub bar_radius : Double
+  pub padding_left : Double
+  pub padding_right : Double
+  pub padding_top : Double
+  pub padding_bottom : Double
+  pub playhead : Option[Double]
+  pub selected_id : String
+  pub show_grid : Bool
+  pub show_connectors : Bool
+  pub show_cursor : Bool
+  pub min_span_px : Double
+  pub min_t_span : Double
+}
+
+///| Construct a `WaterfallSpec` with clean desktop defaults.
+pub fn waterfall_spec(
+  spans : Array[WaterfallSpan],
+  mode~ : WaterfallMode = WaterfallMode::Waterfall,
+  bands~ : Array[WaterfallBand] = [],
+  markers~ : Array[WaterfallMarker] = [],
+  lane_height~ : Double = 22.0,
+  lane_gap~ : Double = 4.0,
+  bar_radius~ : Double = 4.0,
+  padding_left~ : Double = 8.0,
+  padding_right~ : Double = 8.0,
+  padding_top~ : Double = 8.0,
+  padding_bottom~ : Double = 8.0,
+  playhead? : Double,
+  selected_id~ : String = "",
+  show_grid~ : Bool = true,
+  show_connectors~ : Bool = true,
+  show_cursor~ : Bool = true,
+  min_span_px~ : Double = 2.0,
+  min_t_span~ : Double = 1.0e-3,
+) -> WaterfallSpec {
+  WaterfallSpec::{
+    mode,
+    spans,
+    bands,
+    markers,
+    lane_height,
+    lane_gap,
+    bar_radius,
+    padding_left,
+    padding_right,
+    padding_top,
+    padding_bottom,
+    playhead,
+    selected_id,
+    show_grid,
+    show_connectors,
+    show_cursor,
+    min_span_px,
+    min_t_span,
+  }
+}
+
+///| Hover / selection hit result.
+#derive(Eq)
+pub struct WaterfallHit {
+  pub span_index : Int
+  pub id : String
+  pub lane : Int
+  pub time : Double
+  pub x : Double
+  pub y : Double
+  pub w : Double
+  pub h : Double
+}
+
+///|
+pub fn waterfall_hit_none(time~ : Double = 0.0) -> WaterfallHit {
+  WaterfallHit::{ span_index: -1, id: "", lane: -1, time, x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+///| One pre-indexed lane: original span indices sorted by `start` ascending, plus `prefix_max_end`.
+pub struct WaterfallLaneIndex {
+  pub indices : Array[Int]
+  pub starts : Array[Double]
+  pub ends : Array[Double]
+  pub prefix_max_end : Array[Double]
+}
+
+///| Pre-built O(log N_lane + K_vis) spatial & temporal index over a span array.
+pub struct WaterfallIndex {
+  pub spans : Array[WaterfallSpan]
+  pub lanes : Array[WaterfallLaneIndex]
+  pub lane_count : Int
+  pub t_min : Double
+  pub t_max : Double
+}
+
+///| Single-node GPU batch emitted by the waterfall builder.
+#derive(Eq)
+pub struct WaterfallBatch {
+  pub rects : Array[paint::Rect]
+  pub shapes : Array[paint::Shape]
+  pub lines : Array[paint::Line]
+  pub visible_spans : Int
+  pub coalesced_bars : Int
+  pub visible_lanes : Int
+}
+
+// ── Pure helpers ───────────────────────────────────────────────────────────
+
+///|
+fn wf_min(a : Double, b : Double) -> Double {
+  if a < b { a } else { b }
+}
+
+///|
+fn wf_max(a : Double, b : Double) -> Double {
+  if a > b { a } else { b }
+}
+
+///| Smooth monotonic wheel zoom factor (`~1.0018^delta`, clamped to `[0.5, 2.0]` per wheel tick).
+fn wf_zoom_factor(delta : Double) -> Double {
+  let d = wf_clamp(delta, -400.0, 400.0) * 0.0018
+  // Padé (2,2) approximant to exp(d): accurate to < 1e-4 on [-0.72, 0.72], strictly positive & monotonic
+  let d2 = d * d
+  (12.0 + 6.0 * d + d2) / (12.0 - 6.0 * d + d2)
+}
+
+///|
+fn wf_finite(x : Double) -> Bool {
+  x == x && x < 1.0e300 && x > -1.0e300
+}
+
+///|
+fn wf_clamp(x : Double, lo : Double, hi : Double) -> Double {
+  if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+///|
+fn wf_with_alpha(rgba : Int64, factor : Double) -> Int64 {
+  let k = wf_clamp(factor, 0.0, 1.0)
+  let a = (rgba & 0xFFL).to_double() * k
+  let ai = wf_clamp(a.round(), 0.0, 255.0).to_int64()
+  (rgba & 0xFFFFFF00L) | (ai & 0xFFL)
+}
+
+///|
+fn wf_span_color(pal : WaterfallPalette, sp : WaterfallSpan) -> Int64 {
+  if sp.color != 0L {
+    return sp.color
+  }
+  if sp.critical {
+    return pal.critical
+  }
+  match sp.status {
+    Neutral => pal.neutral
+    Running => pal.running
+    Ok => pal.ok
+    Warning => pal.warning
+    Error => pal.error
+    Cached => pal.cached
+  }
+}
+
+///| In-place quicksort of parallel `(indices, starts, ends)` by `starts` ascending (iterative stack -> zero recursion overflow).
+fn wf_sort_lane(indices : Array[Int], starts : Array[Double], ends : Array[Double]) -> Unit {
+  let n = indices.length()
+  if n <= 1 {
+    return
+  }
+  let lo_stack : Array[Int] = [0]
+  let hi_stack : Array[Int] = [n - 1]
+  while lo_stack.length() > 0 {
+    let lo = lo_stack.pop().unwrap_or(0)
+    let hi = hi_stack.pop().unwrap_or(0)
+    if lo >= hi {
+      continue
+    }
+    // Small subarray -> insertion sort
+    if hi - lo <= 16 {
+      for i in (lo + 1)..=hi {
+        let ki = indices[i]
+        let ks = starts[i]
+        let ke = ends[i]
+        let mut j = i - 1
+        while j >= lo && starts[j] > ks {
+          indices[j + 1] = indices[j]
+          starts[j + 1] = starts[j]
+          ends[j + 1] = ends[j]
+          j = j - 1
+        }
+        indices[j + 1] = ki
+        starts[j + 1] = ks
+        ends[j + 1] = ke
+      }
+      continue
+    }
+    let mid = lo + (hi - lo) / 2
+    let pivot = starts[mid]
+    let mut i = lo
+    let mut j = hi
+    while i <= j {
+      while starts[i] < pivot { i = i + 1 }
+      while starts[j] > pivot { j = j - 1 }
+      if i <= j {
+        let ti = indices[i]
+        let ts = starts[i]
+        let te = ends[i]
+        indices[i] = indices[j]
+        starts[i] = starts[j]
+        ends[i] = ends[j]
+        indices[j] = ti
+        starts[j] = ts
+        ends[j] = te
+        i = i + 1
+        j = j - 1
+      }
+    }
+    if lo < j {
+      lo_stack.push(lo)
+      hi_stack.push(j)
+    }
+    if i < hi {
+      lo_stack.push(i)
+      hi_stack.push(hi)
+    }
+  }
+}
+
+///| Build a `WaterfallIndex` once per span dataset in O(N log(N/L)).
+pub fn waterfall_build_index(spans : Array[WaterfallSpan]) -> WaterfallIndex {
+  let mut max_lane = -1
+  let mut t_min = 0.0
+  let mut t_max = 1.0
+  let mut has_t = false
+  for sp in spans {
+    if sp.lane >= 0 && sp.lane > max_lane {
+      max_lane = sp.lane
+    }
+    if wf_finite(sp.start) && wf_finite(sp.end) {
+      let s0 = wf_min(sp.start, sp.end)
+      let e0 = wf_max(sp.start, sp.end)
+      if !has_t || s0 < t_min { t_min = s0 }
+      if !has_t || e0 > t_max { t_max = e0 }
+      has_t = true
+    }
+  }
+  if !has_t || !(t_max > t_min) {
+    t_max = t_min + 1.0
+  }
+  let lane_count = if max_lane >= 0 { max_lane + 1 } else { 0 }
+  let raw_idx : Array[Array[Int]] = []
+  let raw_s : Array[Array[Double]] = []
+  let raw_e : Array[Array[Double]] = []
+  for _l in 0..<lane_count {
+    raw_idx.push([])
+    raw_s.push([])
+    raw_e.push([])
+  }
+  for i in 0..<spans.length() {
+    let sp = spans[i]
+    if sp.lane >= 0 && sp.lane < lane_count && wf_finite(sp.start) && wf_finite(sp.end) {
+      let s0 = wf_min(sp.start, sp.end)
+      let e0 = wf_max(sp.start, sp.end)
+      raw_idx[sp.lane].push(i)
+      raw_s[sp.lane].push(s0)
+      raw_e[sp.lane].push(e0)
+    }
+  }
+  let lanes : Array[WaterfallLaneIndex] = []
+  for l in 0..<lane_count {
+    let idxs = raw_idx[l]
+    let ss = raw_s[l]
+    let es = raw_e[l]
+    wf_sort_lane(idxs, ss, es)
+    let pmax : Array[Double] = []
+    let mut best = -1.0e300
+    for k in 0..<es.length() {
+      if es[k] > best {
+        best = es[k]
+      }
+      pmax.push(best)
+    }
+    lanes.push(WaterfallLaneIndex::{ indices: idxs, starts: ss, ends: es, prefix_max_end: pmax })
+  }
+  WaterfallIndex::{ spans, lanes, lane_count, t_min, t_max }
+}
+
+///| Upper bound in `starts`: largest index `k` with `starts[k] <= target`, or `-1` if all `starts[k] > target`.
+fn wf_upper_bound(starts : Array[Double], target : Double) -> Int {
+  let n = starts.length()
+  if n == 0 {
+    return -1
+  }
+  let mut lo = 0
+  let mut hi = n - 1
+  let mut ans = -1
+  while lo <= hi {
+    let mid = lo + (hi - lo) / 2
+    if starts[mid] <= target {
+      ans = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  ans
+}
+
+///| Query all span indices in `lane` overlapping `[t0, t1]` in O(log N_lane + K_overlap).
+pub fn waterfall_query_lane(lane : WaterfallLaneIndex, t0 : Double, t1 : Double) -> Array[Int] {
+  let out : Array[Int] = []
+  let hi = wf_upper_bound(lane.starts, t1)
+  if hi < 0 {
+    return out
+  }
+  let mut k = hi
+  while k >= 0 {
+    if lane.prefix_max_end[k] < t0 {
+      break
+    }
+    if lane.ends[k] >= t0 {
+      out.push(lane.indices[k])
+    }
+    k = k - 1
+  }
+  out.reverse()
+  out
+}
+
+///| Zoom viewport around pointer X coordinate `px` by `scale_factor` (`< 1.0` zooms in, `> 1.0` zooms out),
+///| keeping the time under `px` stationary and clamped to `[idx.t_min, idx.t_max]`.
+pub fn waterfall_zoom_at(
+  vp : WaterfallViewport,
+  idx : WaterfallIndex,
+  spec : WaterfallSpec,
+  w : Double,
+  px : Double,
+  scale_factor : Double,
+) -> WaterfallViewport {
+  let pw = wf_max(1.0, w - spec.padding_left - spec.padding_right)
+  let total_span = wf_max(spec.min_t_span, idx.t_max - idx.t_min)
+  let cur_span = wf_max(spec.min_t_span, vp.t_span)
+  let rel = wf_clamp((px - spec.padding_left) / pw, 0.0, 1.0)
+  let anchor_t = vp.t_start + rel * cur_span
+  let next_span = wf_clamp(cur_span * scale_factor, spec.min_t_span, total_span)
+  let mut next_start = anchor_t - rel * next_span
+  let max_start = idx.t_max - next_span
+  if next_start < idx.t_min { next_start = idx.t_min }
+  if next_start > max_start { next_start = max_start }
+  WaterfallViewport::{ t_start: next_start, t_span: next_span, scroll_y: vp.scroll_y }
+}
+
+///| Pan viewport by pixel deltas `(dx_px, dy_px)` cleanly clamped to data & lane bounds.
+pub fn waterfall_pan_by(
+  vp : WaterfallViewport,
+  idx : WaterfallIndex,
+  spec : WaterfallSpec,
+  w : Double,
+  h : Double,
+  dx_px : Double,
+  dy_px : Double,
+) -> WaterfallViewport {
+  let pw = wf_max(1.0, w - spec.padding_left - spec.padding_right)
+  let ph = wf_max(1.0, h - spec.padding_top - spec.padding_bottom)
+  let cur_span = wf_max(spec.min_t_span, vp.t_span)
+  let dt = -dx_px / pw * cur_span
+  let max_start = wf_max(idx.t_min, idx.t_max - cur_span)
+  let next_start = wf_clamp(vp.t_start + dt, idx.t_min, max_start)
+  let pitch = spec.lane_height + spec.lane_gap
+  let content_h = idx.lane_count.to_double() * pitch
+  let max_scroll = wf_max(0.0, content_h - ph)
+  let next_scroll = wf_clamp(vp.scroll_y - dy_px, 0.0, max_scroll)
+  WaterfallViewport::{ t_start: next_start, t_span: cur_span, scroll_y: next_scroll }
+}
+
+///| O(log N_lane) hit-test for local canvas coordinates `(px, py)`.
+pub fn waterfall_hit_test(
+  idx : WaterfallIndex,
+  spec : WaterfallSpec,
+  vp : WaterfallViewport,
+  w : Double,
+  h : Double,
+  px : Double,
+  py : Double,
+) -> WaterfallHit {
+  if !(w > 1.0) || !(h > 1.0) || !wf_finite(px) || !wf_finite(py) {
+    return waterfall_hit_none()
+  }
+  let pw = wf_max(1.0, w - spec.padding_left - spec.padding_right)
+  let cur_span = wf_max(spec.min_t_span, vp.t_span)
+  let t = vp.t_start + (px - spec.padding_left) / pw * cur_span
+  if px < spec.padding_left || px > w - spec.padding_right || py < spec.padding_top || py > h - spec.padding_bottom {
+    return waterfall_hit_none(time=t)
+  }
+  let pitch = wf_max(1.0, spec.lane_height + spec.lane_gap)
+  let lane_f = (py - spec.padding_top + vp.scroll_y) / pitch
+  let lane = lane_f.floor().to_int()
+  if lane < 0 || lane >= idx.lane_count {
+    return waterfall_hit_none(time=t)
+  }
+  let lane_y = spec.padding_top + lane.to_double() * pitch - vp.scroll_y
+  if py < lane_y || py > lane_y + spec.lane_height {
+    return waterfall_hit_none(time=t)
+  }
+  // Account for minimum visible pixel width so thin spans remain easy to hover/click!
+  let half_tol_t = (spec.min_span_px * 0.5) / pw * cur_span
+  let lidx = idx.lanes[lane]
+  let hi = wf_upper_bound(lidx.starts, t + half_tol_t)
+  let mut k = hi
+  while k >= 0 {
+    if lidx.prefix_max_end[k] < t - half_tol_t {
+      break
+    }
+    if lidx.ends[k] >= t - half_tol_t {
+      let si = lidx.indices[k]
+      let sp = idx.spans[si]
+      let sx = spec.padding_left + (sp.start - vp.t_start) / cur_span * pw
+      let sw = wf_max(spec.min_span_px, (sp.end - sp.start) / cur_span * pw)
+      return WaterfallHit::{ span_index: si, id: sp.id, lane, time: t, x: sx, y: lane_y, w: sw, h: spec.lane_height }
+    }
+    k = k - 1
+  }
+  waterfall_hit_none(time=t)
+}
+
+///| Pure-core O(L_vis * log N_lane + K_vis) batch builder with automatic sub-pixel coalescing.
+pub fn waterfall_build_batch(
+  idx : WaterfallIndex,
+  spec : WaterfallSpec,
+  vp : WaterfallViewport,
+  w : Double,
+  h : Double,
+  pixel_scale : Double,
+  hover_idx : Int,
+  cursor_x : Option[Double],
+  palette : WaterfallPalette,
+) -> WaterfallBatch {
+  let rects : Array[paint::Rect] = []
+  let shapes : Array[paint::Shape] = []
+  let lines : Array[paint::Line] = []
+  if !(w > 1.0) || !(h > 1.0) {
+    return WaterfallBatch::{ rects, shapes, lines, visible_spans: 0, coalesced_bars: 0, visible_lanes: 0 }
+  }
+  let px0 = spec.padding_left
+  let py0 = spec.padding_top
+  let pw = wf_max(1.0, w - spec.padding_left - spec.padding_right)
+  let ph = wf_max(1.0, h - spec.padding_top - spec.padding_bottom)
+  let t0 = vp.t_start
+  let t_span = wf_max(spec.min_t_span, vp.t_span)
+  let t1 = t0 + t_span
+  let x_of = fn(t : Double) -> Double { px0 + (t - t0) / t_span * pw }
+  let pitch = wf_max(1.0, spec.lane_height + spec.lane_gap)
+
+  // 1. Background RunWindow / Schedule bands
+  for b in spec.bands {
+    if b.end < t0 || b.start > t1 {
+      continue
+    }
+    let bx0 = wf_max(px0, x_of(b.start))
+    let bx1 = wf_min(px0 + pw, x_of(b.end))
+    if bx1 > bx0 {
+      rects.push(paint::rect(bx0, py0, bx1 - bx0, ph, color=b.color))
+    }
+  }
+
+  // 2. Visible lane range [lane_first .. lane_last]
+  let lane_first = wf_max(0.0, (vp.scroll_y / pitch).floor()).to_int()
+  let lane_last_raw = ((vp.scroll_y + ph) / pitch).ceil().to_int()
+  let lane_last = if lane_last_raw >= idx.lane_count { idx.lane_count - 1 } else { lane_last_raw }
+  let visible_lanes = if lane_last >= lane_first { lane_last - lane_first + 1 } else { 0 }
+
+  // Alternating lane stripes + dividers
+  if lane_last >= lane_first {
+    for l in lane_first..=lane_last {
+      let ly = py0 + l.to_double() * pitch - vp.scroll_y
+      if ly + spec.lane_height < py0 || ly > py0 + ph {
+        continue
+      }
+      let bg = if l % 2 == 1 { palette.lane_odd } else { palette.lane_even }
+      if (bg & 0xFFL) != 0L {
+        rects.push(paint::rect(px0, ly, pw, spec.lane_height, color=bg))
+      }
+      if spec.mode != WaterfallMode::FlameGraph {
+        rects.push(paint::rect(px0, ly + spec.lane_height + spec.lane_gap * 0.5, pw, 1.0, color=palette.lane_divider))
+      }
+    }
+  }
+
+  // 3. Time gridlines
+  if spec.show_grid {
+    let ticks = headless_core::nice_tick_values(t0, t1, count=6)
+    for tk in ticks {
+      if tk >= t0 && tk <= t1 {
+        let gx = x_of(tk)
+        rects.push(paint::rect(gx, py0, 1.0, ph, color=palette.grid))
+      }
+    }
+  }
+
+  // 4. Virtualized spans per visible lane with sub-pixel column coalescing
+  let mut visible_spans = 0
+  let mut coalesced_bars = 0
+  let radius = if spec.mode == WaterfallMode::FlameGraph {
+    wf_min(2.0, spec.bar_radius)
+  } else {
+    wf_min(spec.bar_radius, spec.lane_height * 0.5)
+  }
+  let visible_pos : Array[(String, Double, Double, String)] = []
+  let need_conn = spec.show_connectors && spec.mode == WaterfallMode::Waterfall
+
+  if lane_last >= lane_first {
+    for l in lane_first..=lane_last {
+      let ly = py0 + l.to_double() * pitch - vp.scroll_y
+      if ly + spec.lane_height < py0 || ly > py0 + ph {
+        continue
+      }
+      let hits = waterfall_query_lane(idx.lanes[l], t0, t1)
+      visible_spans = visible_spans + hits.length()
+      // Track last coalesced sub-pixel bucket in this lane to cap GPU rect output at O(W)
+      let mut last_bucket_x = -1.0e9
+      let mut last_bucket_end = -1.0e9
+      for si in hits {
+        let sp = idx.spans[si]
+        let rx0 = wf_max(px0, x_of(sp.start))
+        let rx1 = wf_min(px0 + pw, x_of(sp.end))
+        let raw_w = rx1 - rx0
+        let rw = wf_max(spec.min_span_px, raw_w)
+        let is_selected = spec.selected_id != "" && sp.id == spec.selected_id
+        let is_hovered = hover_idx == si
+
+        // Coalesce ultra-dense sub-pixel spans (< 1.5pt) unless hovered/selected/critical
+        if raw_w < 1.5 && !is_selected && !is_hovered && !sp.critical {
+          if rx0 < last_bucket_end + 1.0 && rx0 >= last_bucket_x {
+            coalesced_bars = coalesced_bars + 1
+            if rx0 + rw > last_bucket_end {
+              last_bucket_end = rx0 + rw
+            }
+            continue
+          }
+          last_bucket_x = rx0
+          last_bucket_end = rx0 + rw
+        }
+
+        let base_col = wf_span_color(palette, sp)
+        let col = if is_hovered {
+          base_col
+        } else if hover_idx >= 0 {
+          wf_with_alpha(base_col, 0.78)
+        } else {
+          base_col
+        }
+        let cr = wf_min(radius, rw * 0.5)
+        if is_selected || is_hovered {
+          let ring_c = if is_selected { palette.selection_ring } else { wf_with_alpha(palette.selection_ring, 0.55) }
+          let rc = cr + 1.0
+          rects.push(paint::rect(rx0 - 1.0, ly - 1.0, rw + 2.0, spec.lane_height + 2.0, color=ring_c, corners=(rc, rc, rc, rc)))
+        }
+        rects.push(paint::rect(rx0, ly, rw, spec.lane_height, color=col, corners=(cr, cr, cr, cr)))
+
+        // Optional self-time / split inner bar (AgentTimeSplit / Trace self-time)
+        if sp.self_fraction > 0.01 && sp.self_fraction < 0.999 && rw > 4.0 {
+          let sw = rw * wf_clamp(sp.self_fraction, 0.0, 1.0)
+          let acc = if sp.accent_color != 0L { sp.accent_color } else { wf_with_alpha(0xFFFFFFFFL, 0.28) }
+          rects.push(paint::rect(rx0, ly, sw, spec.lane_height, color=acc, corners=(cr, 0.0, 0.0, cr)))
+        }
+
+        if need_conn && visible_pos.length() < 256 {
+          visible_pos.push((sp.id, rx0, ly + spec.lane_height * 0.5, sp.parent_id))
+        }
+      }
+    }
+  }
+
+  // 5. Parent-child elbow connectors for visible waterfall spans
+  if need_conn && visible_pos.length() > 1 {
+    for child in visible_pos {
+      if child.3 == "" {
+        continue
+      }
+      for par in visible_pos {
+        if par.0 == child.3 {
+          let x_p = par.1 + 4.0
+          let y_p = par.2
+          let x_c = child.1
+          let y_c = child.2
+          if (y_c - y_p).abs() > 1.0 {
+            lines.push(paint::line([(x_p, y_p), (x_p, y_c), (x_c, y_c)], width=1.0, color=palette.connector))
+          }
+          break
+        }
+      }
+    }
+  }
+
+  // 6. Milestones (adaptive diamonds / dots)
+  let tol = paint::curve_tol(pixel_scale)
+  for mk in spec.markers {
+    if mk.time < t0 || mk.time > t1 {
+      continue
+    }
+    let mx = x_of(mk.time)
+    let mcol = if mk.color != 0L { mk.color } else { palette.playhead }
+    if mk.lane >= 0 {
+      let my = py0 + mk.lane.to_double() * pitch + spec.lane_height * 0.5 - vp.scroll_y
+      if my >= py0 && my <= py0 + ph {
+        let r = 4.0
+        let diamond : Array[Double] = [mx, my - r, mx + r, my, mx, my + r, mx - r, my]
+        shapes.push(paint::shape_of([(diamond, true)], fill=mcol))
+      }
+    } else {
+      rects.push(paint::rect(mx - 0.5, py0, 1.0, ph, color=mcol))
+      shapes.push(paint::shape_of([(paint::circle(mx, py0 + 4.0, 3.0, tol=tol), true)], fill=mcol))
+    }
+  }
+
+  // 7. Playhead & hover cursor hairline
+  match spec.playhead {
+    Some(pt) if pt >= t0 && pt <= t1 => {
+      let px = x_of(pt)
+      rects.push(paint::rect(px - 0.75, py0, 1.5, ph, color=palette.playhead))
+    }
+    _ => ()
+  }
+  if spec.show_cursor {
+    match cursor_x {
+      Some(cx) if cx >= px0 && cx <= px0 + pw => {
+        rects.push(paint::rect(cx - 0.5, py0, 1.0, ph, color=palette.cursor))
+      }
+      _ => ()
+    }
+  }
+
+  WaterfallBatch::{ rects, shapes, lines, visible_spans, coalesced_bars, visible_lanes }
+}
+
+// ── Render-thread atom ─────────────────────────────────────────────────────
+
+///| Default crisp 240Hz spring for programmatic viewport zoom/pan transitions (from `desktop_tokens::m_move`).
+pub fn waterfall_viewport_spring() -> motion::Spec {
+  desktop_tokens::m_move
+}
+
+///| Interpolate two viewports at progress `t` in `[0..1]`.
+pub fn waterfall_lerp_viewport(a : WaterfallViewport, b : WaterfallViewport, t : Double) -> WaterfallViewport {
+  if t >= 0.9999 {
+    return b
+  }
+  if t <= 0.0001 {
+    return a
+  }
+  let k = wf_clamp(t, 0.0, 1.0)
+  WaterfallViewport::{
+    t_start: a.t_start + (b.t_start - a.t_start) * k,
+    t_span: a.t_span + (b.t_span - a.t_span) * k,
+    scroll_y: a.scroll_y + (b.scroll_y - a.scroll_y) * k,
+  }
+}
+
+///| Single-node 240Hz O(1)-virtualized waterfall / flamegraph / timeline atom (`a_waterfall_bar`).
+///| Supports 1000+ spans with `laid == 0` during hover, drag pan, wheel zoom, selection, and `idle_2s == 0` at rest.
+#render_thread
+pub fn a_waterfall_bar(
+  parent : view::View,
+  spec~ : () -> WaterfallSpec,
+  palette? : () -> WaterfallPalette,
+  viewport? : () -> WaterfallViewport,
+  height? : Double,
+  zoom_wheel~ : Bool = true,
+  vp_spring~ : motion::Spec = waterfall_viewport_spring(),
+  on_viewport_change~ : (WaterfallViewport) -> Unit = fn(_) { () },
+  on_hover~ : (WaterfallHit) -> Unit = fn(_) { () },
+  on_select~ : (WaterfallHit) -> Unit = fn(_) { () },
+  label~ : () -> String = fn() { "Timeline" },
+) -> view::View {
+  let init_spec = signals::untracked(spec)
+  let init_idx = waterfall_build_index(init_spec.spans)
+  let init_vp = match viewport {
+    Some(vp_fn) => signals::untracked(vp_fn)
+    None => WaterfallViewport::{ t_start: init_idx.t_min, t_span: wf_max(init_spec.min_t_span, init_idx.t_max - init_idx.t_min), scroll_y: 0.0 }
+  }
+  let from_vp : signals::Ref[WaterfallViewport] = signals::ref_new(init_vp)
+  let to_vp : signals::Signal[WaterfallViewport] = signals::signal(init_vp)
+  let vp_way = motion::NodeWay::new(1.0)
+  let hover_idx_sig : signals::Signal[Int] = signals::signal(-1)
+  let cursor_x_sig : signals::Signal[Option[Double]] = signals::signal(None)
+  let last_hit : signals::Ref[WaterfallHit] = signals::ref_new(waterfall_hit_none())
+  let drag_prev : signals::Ref[Option[(Double, Double)]] = signals::ref_new(None)
+  let fallback_h = match height {
+    Some(fh) if fh > 0.0 => fh
+    _ => 240.0
+  }
+
+  let outer = parent.by_room(fn(canvas : view::View, room : view::Room) -> Unit {
+    let room_h = fn() -> Double {
+      match room.height() {
+        Some(rh) if rh > 0.0 => rh
+        _ => fallback_h
+      }
+    }
+    let _ = canvas
+    .fill()
+    .presses(true)
+    .focusable(false)
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Text, label=label())) }))
+
+    // Memoize spatial index only when span array changes (never per hover/zoom/pan frame!)
+    let idx_memo = canvas.memo_by(fn() -> WaterfallIndex {
+      waterfall_build_index(spec().spans)
+    }, fn(a, b) { signals::same_ref(a.spans, b.spans) })
+
+    let current_vp_untracked = fn() -> WaterfallViewport {
+      let cur_t = vp_way.value_at(canvas.cause_at())
+      waterfall_lerp_viewport(from_vp.v, to_vp.untracked(), cur_t)
+    }
+
+    // Optional externally controlled viewport transitions -> single scale-invariant interruptible spring
+    match viewport {
+      Some(vp_fn) => {
+        canvas.reacts(vp_fn, fn(next : WaterfallViewport) -> Unit {
+          if next != to_vp.untracked() {
+            from_vp.v = current_vp_untracked()
+            to_vp.set(next)
+            if signals::untracked(ui::reduced_motion) {
+              vp_way.put(1.0)
+            } else {
+              vp_way.go_from(canvas, 0.0, 1.0, vp_spring)
+            }
+          }
+        }, at_start=false)
+      }
+      None => ()
+    }
+
+    let set_vp_direct = fn(next : WaterfallViewport) -> Unit {
+      from_vp.v = next
+      to_vp.set(next)
+      vp_way.put(1.0)
+      on_viewport_change(next)
+    }
+
+    let update_hover = fn(pt : Option[(Double, Double)]) -> Unit {
+      let sp = signals::untracked(spec)
+      let idx = signals::untracked(idx_memo)
+      let vp = current_vp_untracked()
+      let w = room.width()
+      let h = room_h()
+      match pt {
+        Some((px, py)) => {
+          cursor_x_sig.set(Some(px))
+          let hit = waterfall_hit_test(idx, sp, vp, w, h, px, py)
+          if hit.span_index != hover_idx_sig.untracked() {
+            hover_idx_sig.set(hit.span_index)
+          }
+          if hit != last_hit.v {
+            last_hit.v = hit
+            on_hover(hit)
+          }
+        }
+        None => {
+          cursor_x_sig.set(None)
+          if hover_idx_sig.untracked() != -1 {
+            hover_idx_sig.set(-1)
+          }
+          let empty = waterfall_hit_none()
+          if last_hit.v != empty {
+            last_hit.v = empty
+            on_hover(empty)
+          }
+        }
+      }
+    }
+
+    let _ = canvas
+    .on_pointer_moved(fn() { update_hover(canvas.pointer_here()) })
+    .on_press(fn() {
+      let sp = signals::untracked(spec)
+      let idx = signals::untracked(idx_memo)
+      let vp = current_vp_untracked()
+      let w = room.width()
+      let h = room_h()
+      let hit = match canvas.pointer_here() {
+        Some((px, py)) => waterfall_hit_test(idx, sp, vp, w, h, px, py)
+        None => last_hit.v
+      }
+      if hit.span_index >= 0 {
+        on_select(hit)
+      }
+    })
+    .on_drag(fn(d : view::Drag) -> Unit {
+      match d.kind {
+        Down => drag_prev.v = Some((d.x, d.y))
+        Moved => {
+          match drag_prev.v {
+            Some((px0, py0)) => {
+              let dx = d.x - px0
+              let dy = d.y - py0
+              drag_prev.v = Some((d.x, d.y))
+              let sp = signals::untracked(spec)
+              let idx = signals::untracked(idx_memo)
+              let vp = current_vp_untracked()
+              let next = waterfall_pan_by(vp, idx, sp, room.width(), room_h(), dx, dy)
+              set_vp_direct(next)
+            }
+            None => drag_prev.v = Some((d.x, d.y))
+          }
+        }
+        Up | Off => drag_prev.v = None
+      }
+    }, whole=true)
+    .on_wheel(fn(wh : view::Wheel) -> Unit {
+      let sp = signals::untracked(spec)
+      let idx = signals::untracked(idx_memo)
+      let vp = current_vp_untracked()
+      let w = room.width()
+      let h = room_h()
+      if zoom_wheel && wh.dy != 0.0 && (wh.mods != 0 || wh.dx == 0.0) {
+        let factor = wf_zoom_factor(wh.dy)
+        let next = waterfall_zoom_at(vp, idx, sp, w, wh.x, factor)
+        set_vp_direct(next)
+      } else {
+        let next = waterfall_pan_by(vp, idx, sp, w, h, -wh.dx, -wh.dy)
+        set_vp_direct(next)
+      }
+    })
+
+    canvas.reacts(fn() { canvas.pointed() }, fn(over : Bool) -> Unit {
+      if !over {
+        update_hover(None)
+      }
+    }, at_start=false)
+
+    let batch_memo = canvas.memo_by(fn() -> WaterfallBatch {
+      let sp = spec()
+      let idx = idx_memo()
+      let target_vp = to_vp.get()
+      let t = vp_way.shown(canvas)
+      let vp = if t >= 0.9999 { target_vp } else { waterfall_lerp_viewport(from_vp.v, target_vp, t) }
+      let hi = hover_idx_sig.get()
+      let cx = cursor_x_sig.get()
+      let pal = match palette {
+        Some(p_fn) => p_fn()
+        None => waterfall_palette_of(desktop_tokens::theme(canvas))
+      }
+      let w = room.width()
+      let h = room_h()
+      let ps = canvas.pixel_scale()
+      waterfall_build_batch(idx, sp, vp, w, h, ps, hi, cx, pal)
+    }, fn(a, b) { a == b })
+
+    let _ = canvas
+    .rects(view::Live::By(fn() { batch_memo().rects }))
+    .shapes(view::Live::By(fn() { batch_memo().shapes }))
+    .lines(view::Live::By(fn() { batch_memo().lines }))
+  })
+  match height {
+    Some(fh) if fh > 0.0 => outer.height(fh)
+    _ => outer.fill()
+  }
+}
+
+///| Pion-JSX tag facade for `a_waterfall_bar`.
+#render_thread
+pub fn WaterfallBar(
+  parent : view::View,
+  spec~ : () -> WaterfallSpec,
+  palette? : () -> WaterfallPalette,
+  viewport? : () -> WaterfallViewport,
+  height? : Double,
+  zoom_wheel~ : Bool = true,
+  vp_spring~ : motion::Spec = waterfall_viewport_spring(),
+  on_viewport_change~ : (WaterfallViewport) -> Unit = fn(_) { () },
+  on_hover~ : (WaterfallHit) -> Unit = fn(_) { () },
+  on_select~ : (WaterfallHit) -> Unit = fn(_) { () },
+  label~ : () -> String = fn() { "Timeline" },
+) -> view::View {
+  a_waterfall_bar(
+    parent,
+    spec~,
+    palette?=palette,
+    viewport?=viewport,
+    height?=height,
+    zoom_wheel~,
+    vp_spring~,
+    on_viewport_change~,
+    on_hover~,
+    on_select~,
+    label~,
+  )
+}

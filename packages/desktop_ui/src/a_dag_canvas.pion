@@ -1,0 +1,1125 @@
+///| Shared 240Hz pure-core layered DAG / graph / tree / metro-map / Petri-net canvas atom (`a_dag_canvas`).
+///| Covers AgentGraph, AgentMetroMap, FlowBuilder, PetriNet, DecisionTree, RootCauseTree, MemoryGraph,
+///| ToolCallsNetwork, and ContextMap.
+///| Architecture:
+///| - Pure-core Sugiyama layered layout: iterative DFS cycle-breaking (safe on cyclic PetriNets/MemoryGraphs),
+///|   topological longest-path layer assignment, 4-pass barycenter crossing minimization, centered coordinates.
+///| - Smooth cubic Bézier edges flattened strictly by Wang's error bound with `paint::curve_tol(pixel_scale)`
+///|   (zero hardcoded segment counts), plus Metro 45° chamfered routing & Straight edges + directional arrowheads.
+///| - Upstream/downstream lineage highlighting on hover/selection, viewport culling, 1:1 drag pan, pointer-anchored
+///|   wheel zoom, and spring-animated programmatic camera fit (`laid == 0`, `idle_2s == 0`).
+
+import "desktop_tokens"
+import "headless_core"
+import "motion"
+import "paint"
+import "signals"
+import "ui"
+import "view"
+
+///| Graph flow orientation.
+#derive(Eq)
+pub enum DagDirection {
+  LeftToRight
+  TopToBottom
+}
+
+///| Edge routing geometry style.
+#derive(Eq)
+pub enum DagEdgeStyle {
+  Bezier
+  Metro
+  Straight
+}
+
+///| Visual geometry shape of a graph node.
+#derive(Eq)
+pub enum DagNodeShape {
+  Card
+  Pill
+  Circle
+  Diamond
+}
+
+///| Execution / health status of a graph node.
+#derive(Eq)
+pub enum DagNodeStatus {
+  Idle
+  Running
+  Success
+  Warning
+  Error
+  Muted
+}
+
+///| A node in the DAG / graph specification.
+#derive(Eq)
+pub struct DagNode {
+  pub id : String
+  pub shape : DagNodeShape
+  pub status : DagNodeStatus
+  pub width : Double
+  pub height : Double
+  pub color : Int64
+  pub tokens : Int
+  pub fixed_pos : Option[(Double, Double)]
+}
+
+///| Construct a `DagNode` with clean desktop defaults.
+pub fn dag_node(
+  id : String,
+  shape~ : DagNodeShape = DagNodeShape::Card,
+  status~ : DagNodeStatus = DagNodeStatus::Idle,
+  width~ : Double = 112.0,
+  height~ : Double = 40.0,
+  color~ : Int64 = 0L,
+  tokens~ : Int = 0,
+  fixed_pos? : (Double, Double),
+) -> DagNode {
+  DagNode::{ id, shape, status, width, height, color, tokens, fixed_pos }
+}
+
+///| A directed edge between two node IDs.
+#derive(Eq)
+pub struct DagEdge {
+  pub id : String
+  pub from_id : String
+  pub to_id : String
+  pub weight : Double
+  pub active : Bool
+  pub dashed : Array[Double]
+  pub color : Int64
+  pub arrow : Bool
+}
+
+///| Construct a `DagEdge` with clean desktop defaults.
+pub fn dag_edge(
+  id : String,
+  from_id : String,
+  to_id : String,
+  weight~ : Double = 1.5,
+  active~ : Bool = false,
+  dashed~ : Array[Double] = [],
+  color~ : Int64 = 0L,
+  arrow~ : Bool = true,
+) -> DagEdge {
+  DagEdge::{ id, from_id, to_id, weight, active, dashed, color, arrow }
+}
+
+///| Camera transform (`screen = (tx + world.x * zoom, ty + world.y * zoom)`).
+#derive(Eq)
+pub struct DagCamera {
+  pub tx : Double
+  pub ty : Double
+  pub zoom : Double
+}
+
+///|
+pub fn dag_camera(tx~ : Double = 0.0, ty~ : Double = 0.0, zoom~ : Double = 1.0) -> DagCamera {
+  DagCamera::{ tx, ty, zoom }
+}
+
+///| Neutral desktop palette for `a_dag_canvas` (overridden by `desktop_tokens`).
+#derive(Eq)
+pub struct DagPalette {
+  pub node_bg : Int64
+  pub node_border : Int64
+  pub edge : Int64
+  pub edge_active : Int64
+  pub selection_ring : Int64
+  pub grid_dot : Int64
+  pub token_dot : Int64
+  pub idle : Int64
+  pub running : Int64
+  pub success : Int64
+  pub warning : Int64
+  pub error : Int64
+  pub muted : Int64
+}
+
+///| Derive `DagPalette` directly from a `desktop_tokens::Theme`.
+pub fn dag_palette_of(th : desktop_tokens::Theme) -> DagPalette {
+  DagPalette::{
+    node_bg: th.floating,
+    node_border: th.hair,
+    edge: desktop_tokens::with_alpha(th.ink3, 0.55),
+    edge_active: th.accent,
+    selection_ring: th.ink,
+    grid_dot: th.rule,
+    token_dot: th.ink,
+    idle: th.ink3,
+    running: th.accent,
+    success: th.positive,
+    warning: th.warning,
+    error: th.danger,
+    muted: desktop_tokens::with_alpha(th.ink3, 0.65),
+  }
+}
+
+///| Default desktop DAG palette derived from `desktop_tokens::Theme::of(dark)`.
+pub fn dag_palette_default(dark~ : Bool = false) -> DagPalette {
+  dag_palette_of(desktop_tokens::Theme::of(dark))
+}
+
+///| Complete pure-data specification for `a_dag_canvas`.
+#derive(Eq)
+pub struct DagSpec {
+  pub nodes : Array[DagNode]
+  pub edges : Array[DagEdge]
+  pub direction : DagDirection
+  pub edge_style : DagEdgeStyle
+  pub layer_gap : Double
+  pub node_gap : Double
+  pub node_radius : Double
+  pub selected_id : String
+  pub highlight_lineage : Bool
+  pub min_zoom : Double
+  pub max_zoom : Double
+}
+
+///| Construct a `DagSpec` with clean desktop defaults.
+pub fn dag_spec(
+  nodes : Array[DagNode],
+  edges : Array[DagEdge],
+  direction~ : DagDirection = DagDirection::LeftToRight,
+  edge_style~ : DagEdgeStyle = DagEdgeStyle::Bezier,
+  layer_gap~ : Double = 72.0,
+  node_gap~ : Double = 24.0,
+  node_radius~ : Double = 8.0,
+  selected_id~ : String = "",
+  highlight_lineage~ : Bool = true,
+  min_zoom~ : Double = 0.25,
+  max_zoom~ : Double = 3.0,
+) -> DagSpec {
+  DagSpec::{ nodes, edges, direction, edge_style, layer_gap, node_gap, node_radius, selected_id, highlight_lineage, min_zoom, max_zoom }
+}
+
+///| Positioned node in world coordinates.
+#derive(Eq)
+pub struct DagNodePos {
+  pub index : Int
+  pub id : String
+  pub layer : Int
+  pub order : Int
+  pub x : Double
+  pub y : Double
+  pub w : Double
+  pub h : Double
+}
+
+///| Pre-computed pure-core layered layout result.
+pub struct DagLayout {
+  pub nodes : Array[DagNode]
+  pub edges : Array[DagEdge]
+  pub positions : Array[DagNodePos]
+  pub resolved_edges : Array[(Int, Int, Int)] // (edge_idx, from_node_idx, to_node_idx)
+  pub out_adj : Array[Array[Int]]
+  pub in_adj : Array[Array[Int]]
+  pub layer_count : Int
+  pub min_x : Double
+  pub min_y : Double
+  pub max_x : Double
+  pub max_y : Double
+}
+
+///| Hover / selection hit result.
+#derive(Eq)
+pub struct DagHit {
+  pub node_index : Int
+  pub id : String
+  pub sx : Double
+  pub sy : Double
+  pub sw : Double
+  pub sh : Double
+}
+
+///|
+pub fn dag_hit_none() -> DagHit {
+  DagHit::{ node_index: -1, id: "", sx: 0.0, sy: 0.0, sw: 0.0, sh: 0.0 }
+}
+
+///| Single-node GPU batch emitted by `dag_build_batch`.
+#derive(Eq)
+pub struct DagBatch {
+  pub rects : Array[paint::Rect]
+  pub shapes : Array[paint::Shape]
+  pub lines : Array[paint::Line]
+  pub visible_nodes : Int
+  pub visible_edges : Int
+}
+
+// ── Pure helpers ───────────────────────────────────────────────────────────
+
+///|
+fn dag_min(a : Double, b : Double) -> Double {
+  if a < b { a } else { b }
+}
+
+///|
+fn dag_max(a : Double, b : Double) -> Double {
+  if a > b { a } else { b }
+}
+
+///| Smooth monotonic wheel zoom factor (`~1.0018^delta`, clamped to `[0.5, 2.0]` per wheel tick).
+fn dag_zoom_factor(delta : Double) -> Double {
+  let d = dag_clamp(delta, -400.0, 400.0) * 0.0018
+  // Padé (2,2) approximant to exp(d): accurate to < 1e-4 on [-0.72, 0.72], strictly positive & monotonic
+  let d2 = d * d
+  (12.0 + 6.0 * d + d2) / (12.0 - 6.0 * d + d2)
+}
+
+///|
+fn dag_finite(x : Double) -> Bool {
+  x == x && x < 1.0e300 && x > -1.0e300
+}
+
+///|
+fn dag_clamp(x : Double, lo : Double, hi : Double) -> Double {
+  if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+///|
+fn dag_with_alpha(rgba : Int64, factor : Double) -> Int64 {
+  let k = dag_clamp(factor, 0.0, 1.0)
+  let a = (rgba & 0xFFL).to_double() * k
+  let ai = dag_clamp(a.round(), 0.0, 255.0).to_int64()
+  (rgba & 0xFFFFFF00L) | (ai & 0xFFL)
+}
+
+///|
+fn dag_status_color(pal : DagPalette, n : DagNode) -> Int64 {
+  if n.color != 0L {
+    return n.color
+  }
+  match n.status {
+    Idle => pal.idle
+    Running => pal.running
+    Success => pal.success
+    Warning => pal.warning
+    Error => pal.error
+    Muted => pal.muted
+  }
+}
+
+///| Adaptive cubic Bézier flattening using Wang's exact second-derivative flatness bound:
+///| guarantees chordal deviation <= `tol` (`paint::curve_tol(pixel_scale)`), zero hardcoded step count.
+pub fn dag_cubic_flatten(
+  x0 : Double,
+  y0 : Double,
+  x1 : Double,
+  y1 : Double,
+  x2 : Double,
+  y2 : Double,
+  x3 : Double,
+  y3 : Double,
+  tol : Double,
+) -> Array[(Double, Double)] {
+  let t = if tol > 1.0e-6 { tol } else { 1.0e-6 }
+  let ax = x0 - 2.0 * x1 + x2
+  let ay = y0 - 2.0 * y1 + y2
+  let bx = x1 - 2.0 * x2 + x3
+  let by = y1 - 2.0 * y2 + y3
+  let da = (ax * ax + ay * ay).sqrt()
+  let db = (bx * bx + by * by).sqrt()
+  let d = dag_max(da, db)
+  let k = ((0.75 * d / t).ceil().sqrt())
+  let n = if !(k >= 1.0) { 1 } else if k > 512.0 { 512 } else { k.to_int() }
+  let out : Array[(Double, Double)] = []
+  for i in 0..=n {
+    let s = i.to_double() / n.to_double()
+    let u = 1.0 - s
+    let u2 = u * u
+    let s2 = s * s
+    let x = u2 * u * x0 + 3.0 * u2 * s * x1 + 3.0 * u * s2 * x2 + s2 * s * x3
+    let y = u2 * u * y0 + 3.0 * u2 * s * y1 + 3.0 * u * s2 * y2 + s2 * s * y3
+    out.push((x, y))
+  }
+  out
+}
+
+///| Resolve node ID to index (`-1` if missing).
+fn dag_find_node(nodes : Array[DagNode], id : String) -> Int {
+  for i in 0..<nodes.length() {
+    if nodes[i].id == id {
+      return i
+    }
+  }
+  -1
+}
+
+///| Pure-core Sugiyama layered DAG layout:
+///| 1. Cycle breaking via iterative DFS (back-edges reversed for layering, original direction preserved for arrows).
+///| 2. Longest-path topological layer assignment.
+///| 3. 4-pass forward/backward barycenter crossing minimization.
+///| 4. Centered coordinate assignment (respecting `fixed_pos` overrides).
+pub fn dag_compute_layout(spec : DagSpec) -> DagLayout {
+  let n = spec.nodes.length()
+  let out_adj : Array[Array[Int]] = []
+  let in_adj : Array[Array[Int]] = []
+  let resolved_edges : Array[(Int, Int, Int)] = []
+  for _i in 0..<n {
+    out_adj.push([])
+    in_adj.push([])
+  }
+  for ei in 0..<spec.edges.length() {
+    let e = spec.edges[ei]
+    let u = dag_find_node(spec.nodes, e.from_id)
+    let v = dag_find_node(spec.nodes, e.to_id)
+    if u >= 0 && v >= 0 && u != v {
+      resolved_edges.push((ei, u, v))
+      out_adj[u].push(v)
+      in_adj[v].push(u)
+    }
+  }
+  if n == 0 {
+    return DagLayout::{
+      nodes: spec.nodes,
+      edges: spec.edges,
+      positions: [],
+      resolved_edges,
+      out_adj,
+      in_adj,
+      layer_count: 0,
+      min_x: 0.0,
+      min_y: 0.0,
+      max_x: 0.0,
+      max_y: 0.0,
+    }
+  }
+
+  // Step 1: Iterative DFS cycle-breaking -> build acyclic adjacency `acyc_out` and `acyc_in`
+  let color = Array::make(n, 0) // 0=white, 1=gray, 2=black
+  let acyc_out : Array[Array[Int]] = []
+  let acyc_in : Array[Array[Int]] = []
+  let indeg = Array::make(n, 0)
+  for _i in 0..<n {
+    acyc_out.push([])
+    acyc_in.push([])
+  }
+  for start in 0..<n {
+    if color[start] != 0 {
+      continue
+    }
+    let stack_u : Array[Int] = [start]
+    let stack_idx : Array[Int] = [0]
+    color[start] = 1
+    while stack_u.length() > 0 {
+      let top = stack_u.length() - 1
+      let u = stack_u[top]
+      let ei = stack_idx[top]
+      if ei < out_adj[u].length() {
+        stack_idx[top] = ei + 1
+        let v = out_adj[u][ei]
+        if color[v] == 1 {
+          // Back-edge creates cycle -> reverse for layering
+          acyc_out[v].push(u)
+          acyc_in[u].push(v)
+          indeg[u] = indeg[u] + 1
+        } else {
+          acyc_out[u].push(v)
+          acyc_in[v].push(u)
+          indeg[v] = indeg[v] + 1
+          if color[v] == 0 {
+            color[v] = 1
+            stack_u.push(v)
+            stack_idx.push(0)
+          }
+        }
+      } else {
+        color[u] = 2
+        let _ = stack_u.pop()
+        let _ = stack_idx.pop()
+      }
+    }
+  }
+
+  // Step 2: Longest-path topological layer assignment (Kahn's BFS)
+  let layer = Array::make(n, 0)
+  let queue : Array[Int] = []
+  for i in 0..<n {
+    if indeg[i] == 0 {
+      queue.push(i)
+    }
+  }
+  let mut q_head = 0
+  let mut max_layer = 0
+  while q_head < queue.length() {
+    let u = queue[q_head]
+    q_head = q_head + 1
+    let lu = layer[u]
+    for v in acyc_out[u] {
+      if lu + 1 > layer[v] {
+        layer[v] = lu + 1
+        if layer[v] > max_layer {
+          max_layer = layer[v]
+        }
+      }
+      indeg[v] = indeg[v] - 1
+      if indeg[v] == 0 {
+        queue.push(v)
+      }
+    }
+  }
+  let layer_count = max_layer + 1
+  let layers : Array[Array[Int]] = []
+  for _l in 0..<layer_count {
+    layers.push([])
+  }
+  for i in 0..<n {
+    layers[layer[i]].push(i)
+  }
+
+  // Step 3: 4-pass alternating barycenter crossing minimization
+  let pos_in_layer = Array::make(n, 0)
+  let sync_order = fn(l : Int) {
+    for k in 0..<layers[l].length() {
+      pos_in_layer[layers[l][k]] = k
+    }
+  }
+  for l in 0..<layer_count {
+    sync_order(l)
+  }
+  let sort_layer_by_score = fn(l : Int, scores : Array[Double]) {
+    let arr = layers[l]
+    for i in 1..<arr.length() {
+      let key_node = arr[i]
+      let key_s = scores[i]
+      let mut j = i - 1
+      while j >= 0 && scores[j] > key_s {
+        arr[j + 1] = arr[j]
+        scores[j + 1] = scores[j]
+        j = j - 1
+      }
+      arr[j + 1] = key_node
+      scores[j + 1] = key_s
+    }
+    sync_order(l)
+  }
+  for pass in 0..<4 {
+    if pass % 2 == 0 {
+      for l in 1..<layer_count {
+        let arr = layers[l]
+        let scores : Array[Double] = []
+        for idx_k in 0..<arr.length() {
+          let u = arr[idx_k]
+          let mut sum = 0.0
+          let mut cnt = 0
+          for p in acyc_in[u] {
+            if layer[p] == l - 1 {
+              sum = sum + pos_in_layer[p].to_double()
+              cnt = cnt + 1
+            }
+          }
+          scores.push(if cnt > 0 { sum / cnt.to_double() } else { idx_k.to_double() })
+        }
+        sort_layer_by_score(l, scores)
+      }
+    } else if layer_count >= 2 {
+      let mut l = layer_count - 2
+      while l >= 0 {
+        let arr = layers[l]
+        let scores : Array[Double] = []
+        for idx_k in 0..<arr.length() {
+          let u = arr[idx_k]
+          let mut sum = 0.0
+          let mut cnt = 0
+          for c in acyc_out[u] {
+            if layer[c] == l + 1 {
+              sum = sum + pos_in_layer[c].to_double()
+              cnt = cnt + 1
+            }
+          }
+          scores.push(if cnt > 0 { sum / cnt.to_double() } else { idx_k.to_double() })
+        }
+        sort_layer_by_score(l, scores)
+        l = l - 1
+      }
+    }
+  }
+
+  // Step 4: Centered coordinate assignment along primary and cross axes
+  let positions : Array[DagNodePos] = []
+  for i in 0..<n {
+    let nd = spec.nodes[i]
+    positions.push(DagNodePos::{ index: i, id: nd.id, layer: layer[i], order: pos_in_layer[i], x: 0.0, y: 0.0, w: nd.width, h: nd.height })
+  }
+  let mut primary_cursor = 0.0
+  for l in 0..<layer_count {
+    let arr = layers[l]
+    if arr.length() == 0 {
+      continue
+    }
+    let mut layer_primary_size = 0.0
+    let mut cross_total = 0.0
+    for k in 0..<arr.length() {
+      let nd = spec.nodes[arr[k]]
+      let ps = match spec.direction {
+        LeftToRight => nd.width
+        TopToBottom => nd.height
+      }
+      let cs = match spec.direction {
+        LeftToRight => nd.height
+        TopToBottom => nd.width
+      }
+      if ps > layer_primary_size { layer_primary_size = ps }
+      cross_total = cross_total + cs
+      if k > 0 { cross_total = cross_total + spec.node_gap }
+    }
+    let mut cross_cursor = -cross_total * 0.5
+    for k in 0..<arr.length() {
+      let ni = arr[k]
+      let nd = spec.nodes[ni]
+      let (nx, ny) = match nd.fixed_pos {
+        Some((fx, fy)) if dag_finite(fx) && dag_finite(fy) => (fx, fy)
+        _ => match spec.direction {
+          LeftToRight => (primary_cursor + (layer_primary_size - nd.width) * 0.5, cross_cursor)
+          TopToBottom => (cross_cursor, primary_cursor + (layer_primary_size - nd.height) * 0.5)
+        }
+      }
+      positions[ni] = DagNodePos::{ ..positions[ni], x: nx, y: ny }
+      let cs = match spec.direction {
+        LeftToRight => nd.height
+        TopToBottom => nd.width
+      }
+      cross_cursor = cross_cursor + cs + spec.node_gap
+    }
+    primary_cursor = primary_cursor + layer_primary_size + spec.layer_gap
+  }
+
+  let mut min_x = positions[0].x
+  let mut min_y = positions[0].y
+  let mut max_x = positions[0].x + positions[0].w
+  let mut max_y = positions[0].y + positions[0].h
+  for p in positions {
+    if p.x < min_x { min_x = p.x }
+    if p.y < min_y { min_y = p.y }
+    if p.x + p.w > max_x { max_x = p.x + p.w }
+    if p.y + p.h > max_y { max_y = p.y + p.h }
+  }
+  DagLayout::{ nodes: spec.nodes, edges: spec.edges, positions, resolved_edges, out_adj, in_adj, layer_count, min_x, min_y, max_x, max_y }
+}
+
+///| Compute camera that cleanly centers and fits the entire DAG inside `(w, h)` with `padding`.
+pub fn dag_fit_camera(layout : DagLayout, w : Double, h : Double, padding~ : Double = 24.0, min_zoom~ : Double = 0.25, max_zoom~ : Double = 2.0) -> DagCamera {
+  if layout.positions.length() == 0 || !(w > 1.0) || !(h > 1.0) {
+    return dag_camera()
+  }
+  let bw = dag_max(1.0, layout.max_x - layout.min_x)
+  let bh = dag_max(1.0, layout.max_y - layout.min_y)
+  let avail_w = dag_max(1.0, w - padding * 2.0)
+  let avail_h = dag_max(1.0, h - padding * 2.0)
+  let z = dag_clamp(dag_min(avail_w / bw, avail_h / bh), min_zoom, max_zoom)
+  let cx = (layout.min_x + layout.max_x) * 0.5
+  let cy = (layout.min_y + layout.max_y) * 0.5
+  DagCamera::{ tx: w * 0.5 - cx * z, ty: h * 0.5 - cy * z, zoom: z }
+}
+
+///| Zoom camera around screen point `(px, py)` preserving the world point beneath the pointer.
+pub fn dag_zoom_at(cam : DagCamera, px : Double, py : Double, factor : Double, min_zoom~ : Double = 0.25, max_zoom~ : Double = 3.0) -> DagCamera {
+  let old_z = dag_max(0.01, cam.zoom)
+  let new_z = dag_clamp(old_z * factor, min_zoom, max_zoom)
+  let wx = (px - cam.tx) / old_z
+  let wy = (py - cam.ty) / old_z
+  DagCamera::{ tx: px - wx * new_z, ty: py - wy * new_z, zoom: new_z }
+}
+
+///| Compute boolean mask of nodes in the upstream + downstream lineage of `focus_idx`.
+pub fn dag_lineage_mask(layout : DagLayout, focus_idx : Int) -> Array[Bool] {
+  let n = layout.positions.length()
+  let mask = Array::make(n, false)
+  if focus_idx < 0 || focus_idx >= n {
+    return mask
+  }
+  // Separate visited sets so cycles never short-circuit downstream traversal.
+  let vis_up = Array::make(n, false)
+  vis_up[focus_idx] = true
+  let q_up : Array[Int] = [focus_idx]
+  let mut h_up = 0
+  while h_up < q_up.length() {
+    let u = q_up[h_up]
+    h_up = h_up + 1
+    for p in layout.in_adj[u] {
+      if !vis_up[p] {
+        vis_up[p] = true
+        q_up.push(p)
+      }
+    }
+  }
+  let vis_dn = Array::make(n, false)
+  vis_dn[focus_idx] = true
+  let q_dn : Array[Int] = [focus_idx]
+  let mut h_dn = 0
+  while h_dn < q_dn.length() {
+    let u = q_dn[h_dn]
+    h_dn = h_dn + 1
+    for c in layout.out_adj[u] {
+      if !vis_dn[c] {
+        vis_dn[c] = true
+        q_dn.push(c)
+      }
+    }
+  }
+  for i in 0..<n {
+    mask[i] = vis_up[i] || vis_dn[i]
+  }
+  mask
+}
+
+///| Hit-test screen coordinates `(px, py)` against laid-out nodes.
+pub fn dag_hit_test(layout : DagLayout, cam : DagCamera, px : Double, py : Double) -> DagHit {
+  if !dag_finite(px) || !dag_finite(py) || !(cam.zoom > 0.0) {
+    return dag_hit_none()
+  }
+  let wx = (px - cam.tx) / cam.zoom
+  let wy = (py - cam.ty) / cam.zoom
+  let mut i = layout.positions.length() - 1
+  while i >= 0 {
+    let p = layout.positions[i]
+    if wx >= p.x && wx <= p.x + p.w && wy >= p.y && wy <= p.y + p.h {
+      let sx = cam.tx + p.x * cam.zoom
+      let sy = cam.ty + p.y * cam.zoom
+      return DagHit::{ node_index: i, id: p.id, sx, sy, sw: p.w * cam.zoom, sh: p.h * cam.zoom }
+    }
+    i = i - 1
+  }
+  dag_hit_none()
+}
+
+///| Build arrow head triangle outline at `(tip_x, tip_y)` pointing along direction `(dx, dy)`.
+fn dag_arrow_outline(tip_x : Double, tip_y : Double, dx : Double, dy : Double, size : Double) -> Array[Double] {
+  let len = (dx * dx + dy * dy).sqrt()
+  if !(len > 1.0e-6) {
+    return []
+  }
+  let ux = dx / len
+  let uy = dy / len
+  let px = -uy
+  let py = ux
+  let bx = tip_x - ux * size
+  let by = tip_y - uy * size
+  let half = size * 0.45
+  [tip_x, tip_y, bx + px * half, by + py * half, bx - px * half, by - py * half]
+}
+
+///| Pure-core single-node GPU batch builder for `a_dag_canvas`.
+///| Viewport-culls offscreen nodes/edges and uses strictly adaptive `paint::curve_tol(pixel_scale)`.
+pub fn dag_build_batch(
+  layout : DagLayout,
+  spec : DagSpec,
+  cam : DagCamera,
+  w : Double,
+  h : Double,
+  pixel_scale : Double,
+  hover_idx : Int,
+  palette : DagPalette,
+) -> DagBatch {
+  let rects : Array[paint::Rect] = []
+  let shapes : Array[paint::Shape] = []
+  let lines : Array[paint::Line] = []
+  if !(w > 1.0) || !(h > 1.0) || layout.positions.length() == 0 {
+    return DagBatch::{ rects, shapes, lines, visible_nodes: 0, visible_edges: 0 }
+  }
+  let tol = paint::curve_tol(pixel_scale)
+  let z = dag_max(0.05, cam.zoom)
+  let sx_of = fn(wx : Double) -> Double { cam.tx + wx * z }
+  let sy_of = fn(wy : Double) -> Double { cam.ty + wy * z }
+
+  // Focus node for lineage highlighting (hover takes precedence over selected_id)
+  let selected_idx = if spec.selected_id != "" { dag_find_node(layout.nodes, spec.selected_id) } else { -1 }
+  let focus_idx = if hover_idx >= 0 { hover_idx } else { selected_idx }
+  let has_lineage = spec.highlight_lineage && focus_idx >= 0
+  let lineage = if has_lineage { dag_lineage_mask(layout, focus_idx) } else { [] }
+
+  // 1. Edges (adaptive cubic Bézier, Metro chamfered, or Straight)
+  let mut visible_edges = 0
+  for re in layout.resolved_edges {
+    let (ei, u, v) = re
+    let e = layout.edges[ei]
+    let pu = layout.positions[u]
+    let pv = layout.positions[v]
+    let (x0, y0, x3, y3) = match spec.direction {
+      LeftToRight => (sx_of(pu.x + pu.w), sy_of(pu.y + pu.h * 0.5), sx_of(pv.x), sy_of(pv.y + pv.h * 0.5))
+      TopToBottom => (sx_of(pu.x + pu.w * 0.5), sy_of(pu.y + pu.h), sx_of(pv.x + pv.w * 0.5), sy_of(pv.y))
+    }
+    // Viewport cull
+    let margin = 24.0
+    if (x0 < -margin && x3 < -margin) || (x0 > w + margin && x3 > w + margin) || (y0 < -margin && y3 < -margin) || (y0 > h + margin && y3 > h + margin) {
+      continue
+    }
+    visible_edges = visible_edges + 1
+
+    let in_lin = has_lineage && lineage[u] && lineage[v]
+    let base_col = if e.color != 0L {
+      e.color
+    } else if e.active || in_lin {
+      palette.edge_active
+    } else {
+      palette.edge
+    }
+    let col = if has_lineage && !in_lin && !e.active { dag_with_alpha(base_col, 0.35) } else { base_col }
+    let sw = dag_max(1.0, e.weight * dag_min(1.5, z) * (if e.active || in_lin { 1.35 } else { 1.0 }))
+
+    let pts : Array[(Double, Double)] = match spec.edge_style {
+      Straight => [(x0, y0), (x3, y3)]
+      Metro => {
+        match spec.direction {
+          LeftToRight => {
+            let mid_x = (x0 + x3) * 0.5
+            let dy = y3 - y0
+            let chamfer = dag_min((x3 - x0).abs() * 0.25, dy.abs() * 0.5)
+            if dy.abs() < 1.0 {
+              [(x0, y0), (x3, y3)]
+            } else {
+              [(x0, y0), (mid_x - chamfer, y0), (mid_x + chamfer, y3), (x3, y3)]
+            }
+          }
+          TopToBottom => {
+            let mid_y = (y0 + y3) * 0.5
+            let dx = x3 - x0
+            let chamfer = dag_min((y3 - y0).abs() * 0.25, dx.abs() * 0.5)
+            if dx.abs() < 1.0 {
+              [(x0, y0), (x3, y3)]
+            } else {
+              [(x0, y0), (x0, mid_y - chamfer), (x3, mid_y + chamfer), (x3, y3)]
+            }
+          }
+        }
+      }
+      Bezier => {
+        match spec.direction {
+          LeftToRight => {
+            let pull = dag_max(24.0 * z, (x3 - x0).abs() * 0.45)
+            dag_cubic_flatten(x0, y0, x0 + pull, y0, x3 - pull, y3, x3, y3, tol)
+          }
+          TopToBottom => {
+            let pull = dag_max(24.0 * z, (y3 - y0).abs() * 0.45)
+            dag_cubic_flatten(x0, y0, x0, y0 + pull, x3, y3 - pull, x3, y3, tol)
+          }
+        }
+      }
+    }
+    if pts.length() >= 2 {
+      if e.dashed.length() > 0 {
+        for seg in headless_core::dashes(pts, e.dashed) {
+          if seg.length() >= 2 {
+            lines.push(paint::line(seg, width=sw, color=col))
+          }
+        }
+      } else {
+        lines.push(paint::line(pts, width=sw, color=col))
+      }
+      if e.arrow {
+        let last = pts[pts.length() - 1]
+        let prev = pts[pts.length() - 2]
+        let tri = dag_arrow_outline(last.0, last.1, last.0 - prev.0, last.1 - prev.1, dag_max(5.0, 7.0 * dag_min(1.3, z)))
+        if tri.length() == 6 {
+          shapes.push(paint::shape_of([(tri, true)], fill=col))
+        }
+      }
+    }
+  }
+
+  // 2. Nodes (viewport-culled, shape-aware, status indicator + PetriNet token dots)
+  let mut visible_nodes = 0
+  for i in 0..<layout.positions.length() {
+    let p = layout.positions[i]
+    let nd = layout.nodes[i]
+    let sx = sx_of(p.x)
+    let sy = sy_of(p.y)
+    let sw = p.w * z
+    let sh = p.h * z
+    if sx + sw < -16.0 || sx > w + 16.0 || sy + sh < -16.0 || sy > h + 16.0 {
+      continue
+    }
+    visible_nodes = visible_nodes + 1
+    let is_focus = i == hover_idx || i == selected_idx
+    let dim = if has_lineage && !lineage[i] { 0.42 } else { 1.0 }
+    let st_col = dag_with_alpha(dag_status_color(palette, nd), dim)
+    let bg_col = dag_with_alpha(palette.node_bg, dim)
+    let border_col = if is_focus { palette.selection_ring } else { dag_with_alpha(palette.node_border, dim) }
+
+    match nd.shape {
+      Card | Pill => {
+        let cr = if nd.shape == DagNodeShape::Pill {
+          sh * 0.5
+        } else {
+          dag_min(spec.node_radius * z, dag_min(sw, sh) * 0.5)
+        }
+        let bw = if is_focus { 2.0 } else { 1.0 }
+        let bcr = cr + bw
+        rects.push(paint::rect(sx - bw, sy - bw, sw + bw * 2.0, sh + bw * 2.0, color=border_col, corners=(bcr, bcr, bcr, bcr)))
+        rects.push(paint::rect(sx, sy, sw, sh, color=bg_col, corners=(cr, cr, cr, cr)))
+        // Status accent bar on left edge (Card) or status dot (Pill)
+        if nd.shape == DagNodeShape::Card {
+          let bar_w = dag_max(2.5, 3.5 * z)
+          rects.push(paint::rect(sx, sy, bar_w, sh, color=st_col, corners=(cr, 0.0, 0.0, cr)))
+        } else {
+          let dot_r = dag_max(2.5, 4.0 * z)
+          shapes.push(paint::shape_of([(paint::circle(sx + dot_r * 2.4, sy + sh * 0.5, dot_r, tol=tol), true)], fill=st_col))
+        }
+      }
+      Circle => {
+        let cx = sx + sw * 0.5
+        let cy = sy + sh * 0.5
+        let r = dag_min(sw, sh) * 0.5
+        let bw = if is_focus { 2.5 } else { 1.5 }
+        shapes.push(paint::shape_of([(paint::circle(cx, cy, r, tol=tol), true)], fill=bg_col, stroke=st_col, width=bw))
+        // PetriNet token dots inside place circle
+        let toks = if nd.tokens > 4 { 4 } else { nd.tokens }
+        if toks == 1 {
+          shapes.push(paint::shape_of([(paint::circle(cx, cy, r * 0.22, tol=tol), true)], fill=palette.token_dot))
+        } else if toks > 1 {
+          let tr = r * 0.16
+          let orbit = r * 0.42
+          let tau = 6.28318530717958647692
+          for k in 0..<toks {
+            let a = tau * k.to_double() / toks.to_double()
+            let (tx, ty) = headless_core::PolarFrame::new(cx, cy).point(orbit, a)
+            shapes.push(paint::shape_of([(paint::circle(tx, ty, tr, tol=tol), true)], fill=palette.token_dot))
+          }
+        }
+      }
+      Diamond => {
+        let cx = sx + sw * 0.5
+        let cy = sy + sh * 0.5
+        let poly : Array[Double] = [cx, sy, sx + sw, cy, cx, sy + sh, sx, cy]
+        let bw = if is_focus { 2.5 } else { 1.5 }
+        shapes.push(paint::shape_of([(poly, true)], fill=bg_col, stroke=st_col, width=bw))
+      }
+    }
+  }
+
+  DagBatch::{ rects, shapes, lines, visible_nodes, visible_edges }
+}
+
+// ── Render-thread atom ─────────────────────────────────────────────────────
+
+///| Default 240Hz spring for camera fit / programmatic pan-zoom transitions (from `desktop_tokens::m_move`).
+pub fn dag_camera_spring() -> motion::Spec {
+  desktop_tokens::m_move
+}
+
+///| Interpolate two cameras at progress `t` in `[0..1]`.
+pub fn dag_lerp_camera(a : DagCamera, b : DagCamera, t : Double) -> DagCamera {
+  if t >= 0.9999 {
+    return b
+  }
+  if t <= 0.0001 {
+    return a
+  }
+  let k = dag_clamp(t, 0.0, 1.0)
+  DagCamera::{
+    tx: a.tx + (b.tx - a.tx) * k,
+    ty: a.ty + (b.ty - a.ty) * k,
+    zoom: a.zoom + (b.zoom - a.zoom) * k,
+  }
+}
+
+///| Single-node 240Hz layered DAG / graph canvas atom (`a_dag_canvas`).
+///| Supports drag pan, pointer-anchored wheel zoom, hover lineage highlight, selection,
+///| and spring-smoothed programmatic camera transitions (`laid == 0`, `idle_2s == 0`).
+#render_thread
+pub fn a_dag_canvas(
+  parent : view::View,
+  spec~ : () -> DagSpec,
+  palette? : () -> DagPalette,
+  camera? : () -> DagCamera,
+  height? : Double,
+  cam_spring~ : motion::Spec = dag_camera_spring(),
+  on_camera_change~ : (DagCamera) -> Unit = fn(_) { () },
+  on_hover~ : (DagHit) -> Unit = fn(_) { () },
+  on_select~ : (DagHit) -> Unit = fn(_) { () },
+  label~ : () -> String = fn() { "Graph" },
+) -> view::View {
+  let init_cam = match camera {
+    Some(c_fn) => signals::untracked(c_fn)
+    None => dag_camera()
+  }
+  let from_cam : signals::Ref[DagCamera] = signals::ref_new(init_cam)
+  let to_cam : signals::Signal[DagCamera] = signals::signal(init_cam)
+  let cam_way = motion::NodeWay::new(1.0)
+  let auto_fitted : signals::Ref[Bool] = signals::ref_new(camera is Some(_))
+  let hover_idx_sig : signals::Signal[Int] = signals::signal(-1)
+  let last_hit : signals::Ref[DagHit] = signals::ref_new(dag_hit_none())
+  let drag_prev : signals::Ref[Option[(Double, Double)]] = signals::ref_new(None)
+  let fallback_h = match height {
+    Some(fh) if fh > 0.0 => fh
+    _ => 320.0
+  }
+
+  let outer = parent.by_room(fn(canvas : view::View, room : view::Room) -> Unit {
+    let room_h = fn() -> Double {
+      match room.height() {
+        Some(rh) if rh > 0.0 => rh
+        _ => fallback_h
+      }
+    }
+    let _ = canvas
+    .fill()
+    .presses(true)
+    .focusable(false)
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Text, label=label())) }))
+
+    // Memoize Sugiyama layout ONLY when nodes/edges/direction/spacing change (never per pan/zoom/hover!)
+    let layout_memo = canvas.memo_by(fn() -> DagLayout {
+      dag_compute_layout(spec())
+    }, fn(a, b) {
+      signals::same_ref(a.nodes, b.nodes) && signals::same_ref(a.edges, b.edges) && a.layer_count == b.layer_count
+    })
+
+    let current_cam_untracked = fn() -> DagCamera {
+      let cur_t = cam_way.value_at(canvas.cause_at())
+      dag_lerp_camera(from_cam.v, to_cam.untracked(), cur_t)
+    }
+
+    // External camera prop -> single scale-invariant interruptible spring
+    match camera {
+      Some(c_fn) => {
+        canvas.reacts(c_fn, fn(next : DagCamera) -> Unit {
+          if next != to_cam.untracked() {
+            from_cam.v = current_cam_untracked()
+            to_cam.set(next)
+            if signals::untracked(ui::reduced_motion) {
+              cam_way.put(1.0)
+            } else {
+              cam_way.go_from(canvas, 0.0, 1.0, cam_spring)
+            }
+          }
+        }, at_start=false)
+      }
+      None => ()
+    }
+
+    let set_cam_direct = fn(next : DagCamera) -> Unit {
+      auto_fitted.v = true
+      from_cam.v = next
+      to_cam.set(next)
+      cam_way.put(1.0)
+      on_camera_change(next)
+    }
+
+    let update_hover = fn(pt : Option[(Double, Double)]) -> Unit {
+      let lay = signals::untracked(layout_memo)
+      let cam = current_cam_untracked()
+      let hit = match pt {
+        Some((px, py)) => dag_hit_test(lay, cam, px, py)
+        None => dag_hit_none()
+      }
+      if hit.node_index != hover_idx_sig.untracked() {
+        hover_idx_sig.set(hit.node_index)
+      }
+      if hit != last_hit.v {
+        last_hit.v = hit
+        on_hover(hit)
+      }
+    }
+
+    let _ = canvas
+    .on_pointer_moved(fn() { update_hover(canvas.pointer_here()) })
+    .on_press(fn() {
+      let lay = signals::untracked(layout_memo)
+      let cam = current_cam_untracked()
+      let hit = match canvas.pointer_here() {
+        Some((px, py)) => dag_hit_test(lay, cam, px, py)
+        None => last_hit.v
+      }
+      if hit.node_index >= 0 {
+        on_select(hit)
+      }
+    })
+    .on_drag(fn(d : view::Drag) -> Unit {
+      match d.kind {
+        Down => drag_prev.v = Some((d.x, d.y))
+        Moved => {
+          match drag_prev.v {
+            Some((px0, py0)) => {
+              let dx = d.x - px0
+              let dy = d.y - py0
+              drag_prev.v = Some((d.x, d.y))
+              let cam = current_cam_untracked()
+              set_cam_direct(DagCamera::{ tx: cam.tx + dx, ty: cam.ty + dy, zoom: cam.zoom })
+            }
+            None => drag_prev.v = Some((d.x, d.y))
+          }
+        }
+        Up | Off => drag_prev.v = None
+      }
+    }, whole=true)
+    .on_wheel(fn(wh : view::Wheel) -> Unit {
+      if wh.dy != 0.0 {
+        let sp = signals::untracked(spec)
+        let cam = current_cam_untracked()
+        let factor = dag_zoom_factor(-wh.dy)
+        let next = dag_zoom_at(cam, wh.x, wh.y, factor, min_zoom=sp.min_zoom, max_zoom=sp.max_zoom)
+        set_cam_direct(next)
+      }
+    })
+
+    canvas.reacts(fn() { canvas.pointed() }, fn(over : Bool) -> Unit {
+      if !over {
+        update_hover(None)
+      }
+    }, at_start=false)
+
+    let batch_memo = canvas.memo_by(fn() -> DagBatch {
+      let sp = spec()
+      let lay = layout_memo()
+      let w = room.width()
+      let h = room_h()
+      if !auto_fitted.v && w > 1.0 && h > 1.0 && lay.positions.length() > 0 {
+        auto_fitted.v = true
+        let fitted = dag_fit_camera(lay, w, h, min_zoom=sp.min_zoom, max_zoom=sp.max_zoom)
+        from_cam.v = fitted
+        to_cam.set(fitted)
+        cam_way.put(1.0)
+      }
+      let target_cam = to_cam.get()
+      let t = cam_way.shown(canvas)
+      let cam = if t >= 0.9999 { target_cam } else { dag_lerp_camera(from_cam.v, target_cam, t) }
+      let hi = hover_idx_sig.get()
+      let pal = match palette {
+        Some(p_fn) => p_fn()
+        None => dag_palette_of(desktop_tokens::theme(canvas))
+      }
+      let ps = canvas.pixel_scale()
+      dag_build_batch(lay, sp, cam, w, h, ps, hi, pal)
+    }, fn(a, b) { a == b })
+
+    let _ = canvas
+    .rects(view::Live::By(fn() { batch_memo().rects }))
+    .shapes(view::Live::By(fn() { batch_memo().shapes }))
+    .lines(view::Live::By(fn() { batch_memo().lines }))
+  })
+  match height {
+    Some(fh) if fh > 0.0 => outer.height(fh)
+    _ => outer.fill()
+  }
+}
+
+///| Pion-JSX tag facade for `a_dag_canvas`.
+#render_thread
+pub fn DagCanvas(
+  parent : view::View,
+  spec~ : () -> DagSpec,
+  palette? : () -> DagPalette,
+  camera? : () -> DagCamera,
+  height? : Double,
+  cam_spring~ : motion::Spec = dag_camera_spring(),
+  on_camera_change~ : (DagCamera) -> Unit = fn(_) { () },
+  on_hover~ : (DagHit) -> Unit = fn(_) { () },
+  on_select~ : (DagHit) -> Unit = fn(_) { () },
+  label~ : () -> String = fn() { "Graph" },
+) -> view::View {
+  a_dag_canvas(
+    parent,
+    spec~,
+    palette?=palette,
+    camera?=camera,
+    height?=height,
+    cam_spring~,
+    on_camera_change~,
+    on_hover~,
+    on_select~,
+    label~,
+  )
+}

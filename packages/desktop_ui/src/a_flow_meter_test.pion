@@ -1,0 +1,154 @@
+import "signals"
+import "ui"
+import "view"
+
+test "a_flow_meter: StackedBar, Funnel, Sankey, and Dial build valid batches and hit-test cleanly" {
+  let pal = flow_palette_default()
+
+  // 1. TokenBudget / ContextWindow stacked bar with capacity headroom and threshold ticks
+  let s_bar = flow_spec(
+    FlowMeterKind::StackedBar,
+    segments=[
+      flow_segment("sys", 12000.0),
+      flow_segment("tools", 18000.0),
+      flow_segment("history", 42000.0),
+      flow_segment("draft", 200.0, warned=true),
+    ],
+    capacity=128000.0,
+    thresholds=[flow_threshold(0.8), flow_threshold(0.95, color=0xEF4444FFL)],
+  )
+  let b_bar = flow_build_batch(s_bar, 480.0, 28.0, 2.0, flow_hit_none(), pal)
+  debug_assert(b_bar.rects.length() == 7, "track + 4 segments + 2 thresholds = 7 rects (got \{b_bar.rects.length()})")
+  let h_bar = flow_hit_test(s_bar, 480.0, 28.0, 30.0, 14.0, pal)
+  debug_assert(h_bar.target_kind == 0 && h_bar.id == "sys", "stacked bar hit resolves first segment")
+
+  // 2. GuardrailFunnel with smooth cubic Bézier transitions
+  let s_fun = flow_spec(
+    FlowMeterKind::Funnel,
+    segments=[
+      flow_segment("requests", 1000.0),
+      flow_segment("pii_pass", 820.0),
+      flow_segment("policy_pass", 640.0),
+      flow_segment("delivered", 610.0),
+    ],
+  )
+  let b_fun = flow_build_batch(s_fun, 420.0, 200.0, 2.0, flow_hit_none(), pal)
+  debug_assert(b_fun.rects.length() == 4, "funnel emits 4 stage bars")
+  debug_assert(b_fun.shapes.length() == 3, "funnel emits 3 smooth cubic transition bands")
+  let b_fun_4x = flow_build_batch(s_fun, 420.0, 200.0, 4.0, flow_hit_none(), pal)
+  debug_assert(
+    b_fun_4x.shapes[0].outlines[0].0.length() > b_fun.shapes[0].outlines[0].0.length(),
+    "funnel cubic connectors refine strictly with pixel_scale",
+  )
+
+  // 3. TaintFlow / CacheFlow Sankey diagram
+  let s_sk = flow_spec(
+    FlowMeterKind::Sankey,
+    sankey_nodes=[
+      sankey_node("user_prompt", 0),
+      sankey_node("tool_out", 0),
+      sankey_node("context", 1),
+      sankey_node("cache_hit", 2),
+      sankey_node("llm_gen", 2),
+    ],
+    sankey_links=[
+      sankey_link("user_prompt", "context", 60.0),
+      sankey_link("tool_out", "context", 40.0),
+      sankey_link("context", "cache_hit", 70.0, highlighted=true),
+      sankey_link("context", "llm_gen", 30.0),
+    ],
+  )
+  let b_sk = flow_build_batch(s_sk, 520.0, 240.0, 2.0, flow_hit_none(), pal)
+  debug_assert(b_sk.rects.length() == 5, "sankey draws 5 column nodes")
+  debug_assert(b_sk.shapes.length() == 4, "sankey draws 4 proportional cubic flow ribbons")
+
+  // 4. AutonomyDial with multi-zone arcs and detents
+  let s_dial = flow_spec(
+    FlowMeterKind::Dial,
+    segments=[
+      flow_segment("manual", 25.0),
+      flow_segment("assisted", 25.0),
+      flow_segment("auto", 25.0),
+      flow_segment("full", 25.0),
+    ],
+    dial_value=66.0,
+    dial_min=0.0,
+    dial_max=100.0,
+    dial_detents=5,
+  )
+  let b_dial = flow_build_batch(s_dial, 220.0, 180.0, 2.0, flow_hit_none(), pal)
+  debug_assert(b_dial.shapes.length() >= 11, "dial draws 4 zones + active arc + 5 detents + pivot + halo + thumb")
+  debug_assert(b_dial.lines.length() == 1, "dial draws needle line")
+}
+
+test "a_flow_meter: 240Hz hover, dial scrub, interruptible morph laid == 0 and idle_2s == 0" {
+  let dial_val = signals::signal(25.0)
+  let sp_sig = signals::signal(
+    flow_spec(
+      FlowMeterKind::Dial,
+      segments=[flow_segment("safe", 50.0), flow_segment("auto", 50.0)],
+      dial_value=25.0,
+      dial_detents=5,
+    ),
+  )
+
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      let _ = p.fixed(260.0, 200.0)
+      let _ = FlowMeter(
+        p,
+        spec=fn() { sp_sig.get() },
+        on_dial_change=fn(v) { dial_val.set(v) },
+      )
+    })
+  }, w=260.0, h=200.0)
+
+  t.set_frame_period(1000.0 / 240.0)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+
+  let dt = 1000.0 / 240.0
+  let mut idle0 = 0
+  let end0 = t.time() + 2000.0
+  while t.time() < end0 {
+    if t.frame_as_host() { idle0 = idle0 + 1 }
+  }
+  debug_assert(idle0 == 0, "flow meter idle_2s at rest must be 0 (got \{idle0})")
+
+  // Hover & drag scrub dial at 240Hz -> laid == 0
+  let mut laid = 0
+  t.move_to(130.0, 60.0)
+  t.frame(ms=dt)
+  laid = laid + t.frame_perf().laid
+  t.drag(90.0, 90.0, 180.0, 90.0, steps=8)
+  t.frame(ms=dt)
+  laid = laid + t.frame_perf().laid
+  debug_assert(laid == 0, "flow meter dial hover + drag scrub must have laid == 0 (got \{laid})")
+
+  // Morph transition -> host-driven frames, laid == 0, settles to idle_2s == 0
+  sp_sig.set(
+    flow_spec(
+      FlowMeterKind::Dial,
+      segments=[flow_segment("safe", 50.0), flow_segment("auto", 50.0)],
+      dial_value=75.0,
+      dial_detents=5,
+    ),
+  )
+  let mut drawn_spring = 0
+  let end_m = t.time() + 450.0
+  while t.time() < end_m {
+    if t.frame_as_host() {
+      drawn_spring = drawn_spring + 1
+      laid = laid + t.frame_perf().laid
+    }
+  }
+  debug_assert(laid == 0, "flow meter spring morph must have laid == 0 (got \{laid})")
+  debug_assert(drawn_spring >= 10, "flow meter spring drives host frames at 240Hz (got \{drawn_spring})")
+
+  let mut idle1 = 0
+  let end1 = t.time() + 2000.0
+  while t.time() < end1 {
+    if t.frame_as_host() { idle1 = idle1 + 1 }
+  }
+  debug_assert(idle1 == 0, "flow meter idle_2s after settle must be 0 (got \{idle1})")
+}

@@ -1,0 +1,135 @@
+import "signals"
+import "ui"
+import "view"
+
+///| Build a synthetic 2,400-span trace dataset across 40 swimlanes.
+fn wf_test_make_spans(lanes : Int, per_lane : Int) -> Array[WaterfallSpan] {
+  let out : Array[WaterfallSpan] = []
+  let mut id = 0
+  for l in 0..<lanes {
+    for k in 0..<per_lane {
+      let s = k.to_double() * 12.0 + (l % 3).to_double() * 2.0
+      let e = s + 8.5 + (k % 5).to_double() * 0.7
+      let st : SpanStatus = match k % 5 {
+        0 => .Ok
+        1 => .Running
+        2 => .Cached
+        3 => .Warning
+        _ => .Error
+      }
+      let parent = if l > 0 && k % 4 == 0 { "s_\{(l - 1) * per_lane + k}" } else { "" }
+      out.push(waterfall_span("s_\{id}", l, s, e, parent_id=parent, self_fraction=0.35, status=st, critical=l == 0 && k % 10 == 0))
+      id = id + 1
+    }
+  }
+  out
+}
+
+test "a_waterfall_bar: O(1) virtualized culling and sub-pixel coalescing on 2,400 spans" {
+  let spans = wf_test_make_spans(40, 60)
+  debug_assert(spans.length() == 2400, "2400 spans built")
+  let idx = waterfall_build_index(spans)
+  debug_assert(idx.lane_count == 40, "40 lanes indexed")
+
+  let spec = waterfall_spec(spans, bands=[waterfall_band(100.0, 220.0, 0x3B82F614L)], markers=[waterfall_marker(160.0, lane=2)], playhead=150.0)
+  let pal = waterfall_palette_default()
+
+  // Zoomed-in viewport: only ~10 lanes visible and ~10% of time window visible
+  let vp_zoom = waterfall_viewport(120.0, 80.0, scroll_y=130.0)
+  let b_zoom = waterfall_build_batch(idx, spec, vp_zoom, 640.0, 260.0, 2.0, -1, Some(300.0), pal)
+  debug_assert(b_zoom.visible_lanes <= 12, "only visible lanes scanned (got \{b_zoom.visible_lanes})")
+  debug_assert(b_zoom.visible_spans > 0 && b_zoom.visible_spans < 150, "zoomed window culls >93% of 2400 spans (visible=\{b_zoom.visible_spans})")
+
+  // Full zoomed-out viewport: sub-pixel coalescing caps GPU rect emission cleanly
+  let vp_full = waterfall_viewport(idx.t_min, idx.t_max - idx.t_min, scroll_y=0.0)
+  let b_full = waterfall_build_batch(idx, spec, vp_full, 240.0, 240.0, 2.0, -1, None, pal)
+  debug_assert(b_full.visible_lanes <= 11, "vertical virtualization still caps lanes at full zoom-out")
+  debug_assert(b_full.rects.length() < 900, "sub-pixel coalescing bounds GPU rects (got \{b_full.rects.length()})")
+
+  // Exact hit test on a known span in lane 0
+  let hit = waterfall_hit_test(idx, spec, vp_full, 720.0, 260.0, 12.0, 16.0)
+  debug_assert(hit.span_index >= 0 && hit.lane == 0, "hit test resolves lane 0 span (got idx=\{hit.span_index}, lane=\{hit.lane})")
+}
+
+test "a_waterfall_bar: wheel zoom preserves pointer anchor time" {
+  let spans = wf_test_make_spans(4, 20)
+  let idx = waterfall_build_index(spans)
+  let spec = waterfall_spec(spans)
+  let vp0 = waterfall_viewport(0.0, 240.0, scroll_y=0.0)
+  let w = 616.0
+  let px = 308.0 // midpoint -> anchor_t = 120.0
+  let vp1 = waterfall_zoom_at(vp0, idx, spec, w, px, 0.5)
+  debug_assert((vp1.t_span - 120.0).abs() < 1.0e-6, "zoom factor 0.5 halves visible span")
+  let anchor_after = vp1.t_start + ((px - spec.padding_left) / (w - spec.padding_left - spec.padding_right)) * vp1.t_span
+  debug_assert((anchor_after - 120.0).abs() < 1.0e-6, "time under cursor stays anchored (got \{anchor_after})")
+}
+
+test "a_waterfall_bar: 1,200 spans at 240Hz hover/drag/wheel/programmatic zoom laid == 0 and idle_2s == 0" {
+  let spans = wf_test_make_spans(30, 40) // 1,200 spans
+  let spec_sig = signals::signal(waterfall_spec(spans, playhead=120.0))
+  let vp_sig = signals::signal(waterfall_viewport(0.0, 500.0, scroll_y=0.0))
+  let last_hover = signals::signal(-1)
+
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      let _ = p.fixed(640.0, 280.0)
+      let _ = WaterfallBar(
+        p,
+        spec=fn() { spec_sig.get() },
+        viewport=fn() { vp_sig.get() },
+        on_hover=fn(h) { last_hover.set(h.span_index) },
+      )
+    })
+  }, w=640.0, h=280.0)
+
+  t.set_frame_period(1000.0 / 240.0)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+
+  // Idle check at rest
+  let dt = 1000.0 / 240.0
+  let mut idle_frames = 0
+  let end0 = t.time() + 2000.0
+  while t.time() < end0 {
+    if t.frame_as_host() { idle_frames = idle_frames + 1 }
+  }
+  debug_assert(idle_frames == 0, "waterfall idle_2s at rest must be 0 (got \{idle_frames})")
+
+  // 240Hz hover scrub across lanes
+  let mut laid_total = 0
+  for step in 0..<24 {
+    t.move_to(30.0 + step.to_double() * 20.0, 20.0 + (step % 8).to_double() * 26.0)
+    t.frame(ms=dt)
+    laid_total = laid_total + t.frame_perf().laid
+  }
+  debug_assert(laid_total == 0, "waterfall hover scrub must have laid == 0 (got \{laid_total})")
+
+  // Wheel zoom + drag pan at 240Hz -> laid == 0
+  t.wheel(320.0, 120.0, -120.0)
+  t.frame(ms=dt)
+  laid_total = laid_total + t.frame_perf().laid
+  t.drag(360.0, 120.0, 240.0, 60.0, steps=6)
+  t.frame(ms=dt)
+  laid_total = laid_total + t.frame_perf().laid
+  debug_assert(laid_total == 0, "waterfall wheel zoom + drag pan must have laid == 0 (got \{laid_total})")
+
+  // Programmatic viewport spring transition -> host-driven frames, laid == 0, settles to idle_2s == 0
+  vp_sig.set(waterfall_viewport(80.0, 140.0, scroll_y=120.0))
+  let mut drawn_spring = 0
+  let end_m = t.time() + 450.0
+  while t.time() < end_m {
+    if t.frame_as_host() {
+      drawn_spring = drawn_spring + 1
+      laid_total = laid_total + t.frame_perf().laid
+    }
+  }
+  debug_assert(laid_total == 0, "waterfall spring viewport transition must have laid == 0 (got \{laid_total})")
+  debug_assert(drawn_spring >= 10, "programmatic viewport transition drives host frames at 240Hz (got \{drawn_spring})")
+
+  let mut idle_after = 0
+  let end1 = t.time() + 2000.0
+  while t.time() < end1 {
+    if t.frame_as_host() { idle_after = idle_after + 1 }
+  }
+  debug_assert(idle_after == 0, "waterfall idle_2s after spring settle must be 0 (got \{idle_after})")
+}
