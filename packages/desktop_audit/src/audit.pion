@@ -1,0 +1,330 @@
+///| Gates every desktop screen of ours passes in its tests: what a native desktop surface never is (a scroll in a
+///| scroll, unrequested glass, a pointer target under 24pt, words under 11pt, words crowding a corner, transparent
+///| click-through targets), a screen at rest that still draws (`idle_2s == 0`), and motion said on a host that draws
+///| only the frames asked for that never moves.
+
+import "desktop_tokens"
+import "halt"
+import "ui"
+import "view"
+
+///| The least a pointer presses on desktop: `24pt` square (WCAG 2.2 target size, `desktop_tokens::hit`).
+pub fn min_target() -> Double {
+  desktop_tokens::hit(desktop_tokens::DesktopPlatform::Mac)
+}
+
+///| The roles a pointer presses.
+let pressed_roles : Array[view::Role] = [
+  view::Role::Button,
+  view::Role::Switch,
+  view::Role::Tab,
+  view::Role::Radio,
+  view::Role::Checkbox,
+  view::Role::MenuItem,
+  view::Role::Link,
+]
+
+///| What breaks a native desktop screen in the frame drawn last, each said.
+pub fn desktop_native_faults(t : ui::Tester, allow_glass~ : Bool = false) -> Array[String] {
+  let out : Array[String] = []
+  let drawn = t.drawn()
+  // (1) no scroll that scrolls up and down inside another that does (side-by-side panes are siblings, never nested)
+  match ui::view_tree() {
+    Some(tree) => {
+      let scrollers : Array[(view::NodeId, Double, Double, Double, Double)] = []
+      for d in drawn {
+        if tree.is_scroller(d.id) && d.w > 0.0 && d.h > 0.0 {
+          scrollers.push((d.id, d.x, d.y, d.w, d.h))
+        }
+      }
+      let vertical = fn(s : (view::NodeId, Double, Double, Double, Double)) -> Bool {
+        match tree.view_of(s.0) {
+          Some(v) =>
+          match v.scroll_holding(across=true) {
+            Some(sc) =>
+            match sc.shown_by() {
+              Some(host) => host.id() != s.0
+              None => true
+            }
+            None => true
+          }
+          None => true
+        }
+      }
+      for outer in scrollers {
+        for inner in scrollers {
+          if outer.0 != inner.0 && tree.holds(outer.0, inner.0) && vertical(outer) && vertical(inner) {
+            out.push("nested vertical scroll: a scroller at (\{inner.1}, \{inner.2}) \{inner.3}×\{inner.4} scrolls inside another at (\{outer.1}, \{outer.2})")
+          }
+        }
+      }
+    }
+    None => ()
+  }
+  // (2) no glass unless the subtree opted into `SurfaceMaterial::LiquidGlass`
+  if !allow_glass {
+    let glass = t.drawn_glass()
+    if glass.length() > 0 {
+      out.push("glass drawn: \{glass.length()} glass surface(s); a desktop screen of ours is solid paper unless opted in")
+    }
+  }
+  // (3) every interactive target reaches `desktop_tokens::hit_min` (24pt)
+  let least = min_target()
+  for role in pressed_roles {
+    for n in t.all(role) {
+      if n.hidden || n.disabled {
+        continue
+      }
+      let (x, y, w, h) = n.rect
+      if w <= 0.0 || h <= 0.0 {
+        continue
+      }
+      if w < least - 0.01 || h < least - 0.01 {
+        out.push("small target: \{role.to_string()} \"\{n.label}\" at (\{x}, \{y}) is \{w}×\{h}, under \{least}pt")
+      }
+    }
+  }
+  // (4) nothing read under `desktop_tokens::t_min` (11pt)
+  for d in drawn {
+    if d.words.length() > 0 && d.alpha > 0.01 && d.words_look.size < desktop_tokens::t_min - 0.01 {
+      out.push("small words: \"\{d.words}\" at \{d.words_look.size}pt, under \{desktop_tokens::t_min}pt")
+    }
+  }
+  // (5) words and square pieces clear of a rounded container's corners, and every scroller bounded
+  for f in t.corner_clearance_faults() {
+    out.push("corner: " + f)
+  }
+  for f in t.scroll_faults() {
+    out.push("scroll: " + f)
+  }
+  // (6) an icon, mark or switch beside a block of several lines sits on the middle of its first line
+  for f in t.first_line_faults() {
+    out.push("first line: " + f)
+  }
+  // (7) blocks on a panel's lines (zero double indent), concentric corners, optical centering, cuts and rules
+  for f in alignment_faults(t) {
+    out.push("align: " + f)
+  }
+  // (8) floating shadows never clipped by a scroller round them
+  for f in shadow_cut_faults(t, drawn) {
+    out.push("shadow: " + f)
+  }
+  // (9) zero transparent click-through controls
+  for f in t.unseen_press_faults() {
+    out.push("hover: " + f)
+  }
+  out
+}
+
+///| How far past its box a shadow is seen, in its blur's sigmas.
+let audit_shadow_sigmas : Double = 1.0
+
+///| Shadows cut by what scrolls across and clips round them.
+fn shadow_cut_faults(t : ui::Tester, drawn : Array[view::Drawn]) -> Array[String] {
+  let out : Array[String] = []
+  guard ui::view_tree() is Some(tree) else { return out }
+  let (sw, _) = t.size()
+  for s in drawn {
+    if !tree.is_scroller(s.id) || !s.clips || s.w <= 0.0 || s.h <= 0.0 {
+      continue
+    }
+    let across = match tree.view_of(s.id) {
+      Some(v) =>
+      match v.scroll_holding(across=true) {
+        Some(sc) =>
+        match sc.shown_by() {
+          Some(host) => host.id() == s.id
+          None => false
+        }
+        None => false
+      }
+      None => false
+    }
+    for d in drawn {
+      let (blur, dy, ink) = d.shadow
+      if d.id == s.id || !(blur > 0.0) || (ink & 0xFFL) == 0L || d.alpha <= 0.01 || !tree.holds(s.id, d.id) {
+        continue
+      }
+      let reach = audit_shadow_sigmas * blur
+      if across {
+        if d.x + d.w <= s.x || d.x >= s.x + s.w {
+          continue
+        }
+        let top = d.y + dy - reach
+        let foot = d.y + d.h + dy + reach
+        if top < s.y - 0.5 || foot > s.y + s.h + 0.5 {
+          out.push(
+            "\{tree.drawn_name(d.id)} at (\{d.x}, \{d.y}) \{d.w}×\{d.h} casts a shadow from \{top} to \{foot}, cut by the row scrolling across at (\{s.x}, \{s.y}) \{s.w}×\{s.h}: leave it room above and below",
+          )
+        }
+      } else {
+        if d.y + d.h <= s.y || d.y >= s.y + s.h {
+          continue
+        }
+        let start = d.x - reach
+        let end = d.x + d.w + reach
+        let cut_start = s.x > 0.5 && start < s.x - 0.5
+        let cut_end = s.x + s.w < sw - 0.5 && end > s.x + s.w + 0.5
+        if cut_start || cut_end {
+          out.push(
+            "\{tree.drawn_name(d.id)} at (\{d.x}, \{d.y}) \{d.w}×\{d.h} casts a shadow from \{start} to \{end} across, cut by the column scrolling at (\{s.x}, \{s.y}) \{s.w}×\{s.h}: leave it room at its sides",
+          )
+        }
+      }
+    }
+  }
+  out
+}
+
+///| Fails the test with every fault `desktop_native_faults` finds, under `label`.
+pub fn assert_desktop_native(t : ui::Tester, label~ : String = "", allow_glass~ : Bool = false) -> Unit {
+  let faults = desktop_native_faults(t, allow_glass=allow_glass)
+  if faults.length() > 0 {
+    let mut s = "desktop_native \{label}: \{faults.length()} fault(s)"
+    for f in faults {
+      s = s + "\n  " + f
+    }
+    halt::saying(s, loc="desktop_audit/audit.pion")
+  }
+}
+
+///| How many frames a host that draws only those asked for draws over the next `ms` (each display frame walked by
+///| `Tester::frame_as_host`), recording them as the host gets them.
+pub fn host_frames_over(t : ui::Tester, ms : Double) -> Int {
+  t.record_host()
+  let mut drew = 0
+  let end = t.time() + ms
+  while t.time() < end {
+    if t.frame_as_host() {
+      drew = drew + 1
+    }
+  }
+  let _ = t.host_frames()
+  drew
+}
+
+///| A screen at rest draws nothing (`idle_2s == 0`): over `ms` (default 2000ms) of display frames as a host walks them,
+///| at most `most` drawn (`0`: none), and nothing asks for a frame at the end.
+pub fn assert_idle_quiet(t : ui::Tester, ms~ : Double = 2000.0, most~ : Int = 0, label~ : String = "") -> Unit {
+  let drew = host_frames_over(t, ms)
+  if drew > most {
+    let why = t.wanted_why()
+    halt::saying("idle \{label}: \{drew} frame(s) drawn over \{ms}ms at rest, at most \{most} (wanted_why: \{why})", loc="desktop_audit/audit.pion")
+  }
+}
+
+///| What a state change moves, seen as a host that draws only the frames asked for sees it: `act` (a press, a signal
+///| set), then the display's frames walked for `ms`, `probe` read after each frame drawn. Holds that at least
+///| `min_frames` were drawn, that `probe` took at least three values on its way (it moved, not jumped) and that it ended
+///| at least `min_travel` from where it began. The values seen, oldest first.
+pub fn assert_host_driven_motion(
+  t : ui::Tester,
+  act~ : () -> Unit,
+  probe~ : () -> Double,
+  ms~ : Double = 500.0,
+  min_frames~ : Int = 5,
+  min_travel~ : Double = 1.0,
+  label~ : String = "",
+) -> Array[Double] {
+  t.record_host()
+  let before = probe()
+  act()
+  let seen : Array[Double] = [before]
+  let mut drew = 0
+  let end = t.time() + ms
+  while t.time() < end {
+    if t.frame_as_host() {
+      drew = drew + 1
+      seen.push(probe())
+    }
+  }
+  let _ = t.host_frames()
+  let mut distinct = 1
+  for i = 1; i < seen.length(); i = i + 1 {
+    if (seen[i] - seen[i - 1]).abs() > 0.01 {
+      distinct = distinct + 1
+    }
+  }
+  let after = seen[seen.length() - 1]
+  if drew < min_frames || distinct < 3 || (after - before).abs() < min_travel {
+    halt::saying(
+      "motion \{label}: \{drew} frame(s) drawn as a host draws them, \{distinct} distinct value(s), from \{before} to \{after} (at least \{min_frames} frames, 3 values and \{min_travel} of travel wanted)",
+      loc="desktop_audit/audit.pion",
+    )
+  }
+  seen
+}
+
+///| How a spring said by `act` lands, seen frame by frame as a host that draws only the frames asked for draws them for
+///| `ms`: `probe` read after each frame drawn, each of its numbers in least steps (`desktop_tokens::land_px`,
+///| `land_level`). Gives the moment it was first drawn at its end (ms after `act`) and the frames drawn up to it.
+pub fn assert_lands_near(
+  t : ui::Tester,
+  act~ : () -> Unit,
+  probe~ : () -> Array[Double],
+  ms~ : Double = 800.0,
+  snapped~ : Bool = false,
+  label~ : String = "",
+) -> (Double, Int) {
+  t.record_host()
+  let start = t.time()
+  let seen : Array[Array[Double]] = [probe()]
+  let at : Array[Double] = [0.0]
+  act()
+  let end = start + ms
+  while t.time() < end {
+    if t.frame_as_host() {
+      seen.push(probe())
+      at.push(t.time() - start)
+    }
+  }
+  let _ = t.host_frames()
+  let n = seen.length()
+  let last = seen[n - 1]
+  let same = fn(a : Array[Double], b : Array[Double]) -> Bool {
+    if a.length() != b.length() {
+      return false
+    }
+    for i in 0..<a.length() {
+      if (a[i] - b[i]).abs() > 1.0e-6 {
+        return false
+      }
+    }
+    true
+  }
+  let mut k = n - 1
+  while k > 0 && same(seen[k - 1], last) {
+    k = k - 1
+  }
+  let say = fn() -> String {
+    let mut s = ""
+    for i in 0..<n {
+      s = s + "\n  \{at[i]}ms"
+      for x in seen[i] {
+        s = s + " \{x}"
+      }
+    }
+    s
+  }
+  if k < 2 || !same(seen[n - 1], probe()) {
+    halt::saying("lands \{label}: no way seen landing (\{k} frame(s) before its end)\{say()}", loc="desktop_audit/audit.pion")
+  }
+  if snapped && k > n - 2 {
+    halt::saying("lands \{label}: its last pixel step drawn as it landed, no frame of its spring after it\{say()}", loc="desktop_audit/audit.pion")
+  }
+  let most = if snapped { 2.0 + 1.0e-6 } else { 1.0 }
+  for i in 0..<last.length() {
+    let off = (seen[k - 1][i] - last[i]).abs()
+    let step = (seen[k - 1][i] - seen[k - 2][i]).abs()
+    if (snapped && (off > most || step > most)) || (!snapped && (off >= most || step >= most)) {
+      halt::saying(
+        "lands \{label}: number \{i} a frame before it lands is \{off} least steps off its end, moved \{step} in the frame before (under 1 each wanted)\{say()}",
+        loc="desktop_audit/audit.pion",
+      )
+    }
+  }
+  if host_frames_over(t, 100.0) > 0 {
+    halt::saying("lands \{label}: frames asked for after it landed", loc="desktop_audit/audit.pion")
+  }
+  (at[k], k)
+}
