@@ -1,0 +1,163 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| The chips drawn now, `chip_h` tall: their wells (the well grey) and their floats (the floating fill, however faded).
+fn chips_test_wells(t : ui::Tester, th : desktop_tokens::Theme) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.ground == th.well && test_support_near(d.h, desktop_tokens::chip_h) {
+      out.push(d)
+    }
+  }
+  out
+}
+
+///| How opaque the float over a chip at `x` is drawn (its ground's alpha, `0 … 255`), and its shadow's ink's.
+fn chips_test_float(t : ui::Tester, th : desktop_tokens::Theme, x : Double) -> (Int64, Int64) {
+  for d in t.drawn() {
+    if test_support_near(d.h, desktop_tokens::chip_h) && test_support_near(d.x, x) && (d.ground & 0xFFFFFF00L) == (th.floating & 0xFFFFFF00L) && d.ground != th.well {
+      return (d.ground & 0xFFL, d.shadow.2 & 0xFFL)
+    }
+  }
+  (0L, 0L)
+}
+
+test "chips: a ctl_s capsule of the well with secondary words; chosen it floats (its fill, hairline and shadow) with words in ink; glyph and × stand their ink as far in as the words" {
+  for dark in [false, true] {
+    let th = desktop_tokens::Theme::of(dark)
+    let on = signals::signal(false)
+    let t = test_support_tester(test_support_preset(dark~), fn(p) {
+      let _ = ChipRow(p, label="Kinds", children=fn(row) {
+        let _ = Chip(row, label=fn() { "Design" }, selected=fn() { on.get() }, on_press=fn() { on.set(!on.get()) })
+        let _ = Chip(row, label=fn() { "Images" }, icon="image", on_press=fn() { })
+        let _ = Chip(row, label=fn() { "Lin Park" }, on_close=fn() { })
+      })
+    })
+    let wells = chips_test_wells(t, th)
+    debug_assert(wells.length() == 3, "three wells: \{wells.length()}")
+    for w in wells {
+      debug_assert(w.radius >= w.h / 2.0, "a capsule: \{w.radius}")
+    }
+    let words = test_support_words(t, "Design")
+    assert_eq(words.ink, th.ink2)
+    assert_eq(chips_test_float(t, th, wells[0].x).0, 0L)
+    // (the words `chip_pad` in from a chip of words alone)
+    assert_true(test_support_near(words.x - wells[0].x, desktop_tokens::chip_pad, tol=0.5))
+    // (a glyph's ink and the ×'s stand as far in as words would, never further than the pad)
+    let img = test_support_words(t, "Images")
+    assert_true(img.x - wells[1].x > desktop_tokens::chip_pad)
+    let lin = test_support_words(t, "Lin Park")
+    assert_true(wells[2].x + wells[2].w - (lin.x + lin.w) > desktop_tokens::chip_pad)
+    on.set(true)
+    let _ = t.frames(40, ms=16.0)
+    assert_eq(test_support_words(t, "Design").ink, th.ink)
+    let (fill, shade) = chips_test_float(t, th, wells[0].x)
+    debug_assert(fill == 0xFFL && shade > 0L, "the float, whole: \{fill} \{shade}")
+    assert_eq(t.all(view::Role::Group, label="Kinds").length(), 1)
+  }
+}
+
+test "chips: chosen and back on the compositor (nothing laid out, then rest); turned on its way it goes on from where it is drawn" {
+  let th = desktop_tokens::Theme::light()
+  let on = signals::signal(false)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Chip(p, label=fn() { "Design" }, selected=fn() { on.get() }, on_press=fn() { on.set(!on.get()) })
+  })
+  let x = chips_test_wells(t, th)[0].x
+  test_support_composited(t, fn() { on.set(true) }, label="chosen")
+  test_support_composited(t, fn() { on.set(false) }, label="back")
+  // (turned back three frames in: the float goes back from where it is drawn, never a jump)
+  on.set(true)
+  let seen : Array[Int64] = []
+  for i = 0; i < 40; i = i + 1 {
+    if i == 3 {
+      on.set(false)
+    }
+    t.frame(ms=1000.0 / 240.0)
+    seen.push(chips_test_float(t, th, x).0)
+  }
+  for i = 1; i < seen.length(); i = i + 1 {
+    debug_assert((seen[i] - seen[i - 1]).abs() < 96L, "no jump at \{i}: \{seen[i - 1]} → \{seen[i]}")
+  }
+  let mut most = 0L
+  for s in seen {
+    most = if s > most { s } else { most }
+  }
+  debug_assert(most > 0L && most < 255L, "turned part-way: \{most}")
+  assert_eq(seen[seen.length() - 1], 0L)
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "chips: the × takes the chip away and never chooses it; Backspace on the focused chip does as much" {
+  let pressed = signals::ref_new(0)
+  let closed = signals::ref_new(0)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Chip(p, label=fn() { "Lin Park" }, on_press=fn() { pressed.v = pressed.v + 1 }, on_close=fn() { closed.v = closed.v + 1 })
+  })
+  let xs = t.all(view::Role::Button, label="Remove Lin Park")
+  assert_eq(xs.length(), 1)
+  let (x, y, w, h) = xs[0].rect
+  debug_assert(w >= 24.0 && h >= 24.0, "the ×'s target reaches a pointer's least: \{w} \{h}")
+  t.tap(x + w / 2.0, y + h / 2.0)
+  let _ = t.frames(20, ms=16.0)
+  debug_assert(closed.v == 1 && pressed.v == 0, "× pressed: closed \{closed.v}, chosen \{pressed.v}")
+  let words = test_support_words(t, "Lin Park")
+  t.tap(words.x + words.w / 2.0, words.y + words.h / 2.0)
+  let _ = t.frames(20, ms=16.0)
+  debug_assert(closed.v == 1 && pressed.v == 1, "the chip pressed: closed \{closed.v}, chosen \{pressed.v}")
+  t.tab()
+  let _ = t.frames(5, ms=16.0)
+  t.key(ui::key_code_backspace)
+  let _ = t.frames(5, ms=16.0)
+  assert_eq(closed.v, 2)
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "chips: one of a few, said as radios in a group; a press on another chooses it, the chosen one's does nothing; disabled takes none" {
+  let chosen = signals::signal(0)
+  let told = signals::ref_new(0)
+  let off = signals::signal(false)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = ChoiceChips(p, labels=["Day", "Week", "Month"], selected=fn() { chosen.get() }, on_select=fn(i) {
+      told.v = told.v + 1
+      chosen.set(i)
+    }, label="Range", disabled=fn() { off.get() })
+  })
+  assert_eq(t.all(view::Role::RadioGroup, label="Range").length(), 1)
+  assert_eq(t.all(view::Role::Radio).length(), 3)
+  let week = test_support_words(t, "Week")
+  t.tap(week.x + week.w / 2.0, week.y + week.h / 2.0)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(chosen.get() == 1 && told.v == 1, "week chosen: \{chosen.get()} \{told.v}")
+  t.tap(week.x + week.w / 2.0, week.y + week.h / 2.0)
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(told.v, 1)
+  off.set(true)
+  let _ = t.frames(10, ms=16.0)
+  let day = test_support_words(t, "Day")
+  t.tap(day.x + day.w / 2.0, day.y + day.h / 2.0)
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(chosen.get(), 1)
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "chips: the suite's corners (Lyra squares them), look and material switch with nothing laid out; a chip stays solid in glass" {
+  let preset = test_support_preset()
+  let t = test_support_tester(preset, fn(p) {
+    let _ = Chip(p, label=fn() { "Design" }, selected=fn() { true }, on_press=fn() { })
+  })
+  let set = fn(f : (desktop_tokens::SuitePreset) -> desktop_tokens::SuitePreset) -> () -> Unit {
+    fn() { preset.set(f(preset.get())) }
+  }
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, style: desktop_tokens::DesktopStyle::Lyra } }), label="lyra")
+  let wells = chips_test_wells(t, desktop_tokens::Theme::light())
+  assert_eq(wells.length(), 1)
+  assert_eq(wells[0].radius, 0.0)
+  test_support_composited(t, set(fn(p) { p.with_dark(true) }), label="dark")
+  // (glass: nothing of a chip turns, nothing drawn)
+  set(fn(p) { desktop_tokens::SuitePreset::{ ..p, material: desktop_tokens::SurfaceMaterial::LiquidGlass } })()
+  assert_eq(test_support_idle(t), 0)
+  assert_eq(t.drawn_glass().length(), 0)
+}

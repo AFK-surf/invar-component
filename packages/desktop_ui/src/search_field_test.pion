@@ -1,0 +1,161 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A search field (and a floating one where said) in the preset `preset` says, the field's node kept in `held`.
+fn search_field_test_tester(
+  preset : signals::Signal[desktop_tokens::SuitePreset],
+  field : ui::Field,
+  held : signals::Ref[Option[view::View]],
+  floating~ : Bool = false,
+  disabled~ : signals::Signal[Bool] = signals::signal(false),
+  submitted~ : signals::Ref[String] = signals::ref_new(""),
+) -> ui::Tester {
+  test_support_tester(preset, fn(p) {
+    let s = SearchField(p, field~, placeholder="Search files", floating~, disabled=fn() { disabled.get() }, on_submit=fn(w) { submitted.v = w })
+    let _ = s.width(view::Live::Is(Some(320.0)))
+    held.v = Some(s)
+  })
+}
+
+///| `during` sets a change going that lays out at most its first frame (words typed, a node made), every frame of its
+///| motion after that composited (`laid == 0`), then rest (`idle == 0`).
+fn search_field_test_settles(t : ui::Tester, during : () -> Unit, label~ : String) -> Unit {
+  let laid = test_support_laid(t, during)
+  if laid.length() < 2 {
+    abort("\{label}: no motion drawn")
+  }
+  for i = 1; i < laid.length(); i = i + 1 {
+    if laid[i] != 0 {
+      abort("\{label}: laid out on a frame of its motion: \{test_support_say(laid)}")
+    }
+  }
+  let idle = test_support_idle(t)
+  if idle != 0 {
+    abort("\{label}: \{idle} frame(s) drawn at rest")
+  }
+}
+
+///| The clear disc as drawn (the tertiary ink, `search_field_clear_d` across): how opaque, how wide it is seen.
+fn search_field_test_disc(t : ui::Tester, th : desktop_tokens::Theme) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.ground == th.ink3 && test_support_near(d.h, desktop_tokens::search_field_clear_d) {
+      return Some(d)
+    }
+  }
+  None
+}
+
+test "search_field: a control's height of the well with a field's corners, its magnifier at its start, the ⌘K caps at its end; floating, the floating capsule a step taller" {
+  for dark in [false, true] {
+    let th = desktop_tokens::Theme::of(dark)
+    let field = ui::Field::new()
+    let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let t = search_field_test_tester(test_support_preset(dark~), field, held)
+    let d = test_support_drawn(t, test_support_node(held))
+    debug_assert(d.h == desktop_tokens::search_field_h && d.ground == th.well && d.radius == desktop_tokens::search_field_r, "the field: \{d.h} \{d.ground} \{d.radius}")
+    let k = test_support_words(t, "K")
+    let cmd = test_support_words(t, "⌘")
+    assert_true(cmd.x < k.x && k.x + k.w <= d.x + d.w)
+    // (the caps stand on the field's middle, the words' room before them)
+    assert_true(test_support_near(k.y + k.h / 2.0, d.y + d.h / 2.0, tol=1.0))
+    assert_true(search_field_test_disc(t, th) is None)
+    assert_true(t.all(view::Role::Group, label="Search").length() == 1)
+    let fheld : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let t2 = search_field_test_tester(test_support_preset(dark~), ui::Field::new(), fheld, floating=true)
+    let f = test_support_drawn(t2, test_support_node(fheld))
+    debug_assert(f.h == desktop_tokens::search_field_float_h && f.ground == th.floating && f.radius >= f.h / 2.0, "floating: \{f.h} \{f.ground} \{f.radius}")
+    assert_true(f.shadow.2 != 0L)
+  }
+}
+
+test "search_field: words typed pop the clear disc in and fade the caps out on the compositor; the disc empties it; then rest" {
+  let th = desktop_tokens::Theme::light()
+  let field = ui::Field::new()
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = search_field_test_tester(test_support_preset(), field, held)
+  let box = test_support_drawn(t, test_support_node(held))
+  search_field_test_settles(t, fn() { field.set("invoice") }, label="words in")
+  let disc = match search_field_test_disc(t, th) {
+    Some(x) => x
+    None => abort("no clear disc")
+  }
+  assert_true(test_support_near(disc.w, desktop_tokens::search_field_clear_d))
+  // (its end on the field's end, `search_field_pad` in; on its middle)
+  assert_true(test_support_near(box.x + box.w - (disc.x + disc.w), desktop_tokens::search_field_pad, tol=0.5))
+  assert_true(test_support_near(disc.y + disc.h / 2.0, box.y + box.h / 2.0, tol=0.5))
+  // (the caps faded out, keeping their room: the words' room never moves)
+  assert_true(test_support_words(t, "K").alpha <= 1.0)
+  assert_eq(t.all(view::Role::Button, label="Clear").length(), 1)
+  t.tap(disc.x + disc.w / 2.0, disc.y + disc.h / 2.0)
+  let _ = t.frames(40, ms=16.0)
+  assert_eq(field.text(), "")
+  assert_true(search_field_test_disc(t, th) is None)
+}
+
+test "search_field: ⌘K takes it from anywhere and rings it in the accent; Escape empties it, then lets it go; Return gives its words" {
+  let field = ui::Field::new()
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let said = signals::ref_new("")
+  let t = search_field_test_tester(test_support_preset(), field, held, submitted=said)
+  assert_true(!field.focused())
+  t.key(ui::key_of_char('k'), mods=ui::mod_cmd)
+  let _ = t.frames(30, ms=16.0)
+  assert_true(field.focused())
+  t.type_text("q3 report")
+  let _ = t.frames(5, ms=16.0)
+  assert_eq(field.text(), "q3 report")
+  t.enter()
+  let _ = t.frames(5, ms=16.0)
+  assert_eq(said.v, "q3 report")
+  t.key(ui::key_escape)
+  let _ = t.frames(5, ms=16.0)
+  assert_eq(field.text(), "")
+  assert_true(field.focused())
+  t.key(ui::key_escape)
+  let _ = t.frames(30, ms=16.0)
+  assert_true(!field.focused())
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "search_field: disabled it dims, takes no shortcut, no typing and no clear; let go of at once" {
+  let field = ui::Field::new()
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let off = signals::signal(false)
+  let t = search_field_test_tester(test_support_preset(), field, held, disabled=off)
+  t.key(ui::key_of_char('k'), mods=ui::mod_cmd)
+  let _ = t.frames(5, ms=16.0)
+  assert_true(field.focused())
+  off.set(true)
+  let _ = t.frames(30, ms=16.0)
+  assert_true(!field.focused())
+  t.key(ui::key_of_char('k'), mods=ui::mod_cmd)
+  let _ = t.frames(5, ms=16.0)
+  assert_true(!field.focused())
+  assert_eq(t.all(view::Role::Button, label="Clear").length(), 0)
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "search_field: the suite's corners (Lyra squares it), colours and glass switch with nothing laid out" {
+  let preset = test_support_preset()
+  let field = ui::Field::new()
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let fheld : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = test_support_tester(preset, fn(p) {
+    let s = SearchField(p, field~)
+    held.v = Some(s)
+    let f = SearchField(p, field=ui::Field::new(), floating=true)
+    fheld.v = Some(f)
+  })
+  let set = fn(f : (desktop_tokens::SuitePreset) -> desktop_tokens::SuitePreset) -> () -> Unit {
+    fn() { preset.set(f(preset.get())) }
+  }
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, style: desktop_tokens::DesktopStyle::Lyra } }), label="lyra")
+  assert_eq(test_support_drawn(t, test_support_node(held)).radius, 0.0)
+  assert_eq(test_support_drawn(t, test_support_node(fheld)).radius, 0.0)
+  test_support_composited(t, set(fn(p) { p.with_dark(true) }), label="dark")
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, material: desktop_tokens::SurfaceMaterial::LiquidGlass } }), label="glass")
+  assert_true(test_support_drawn(t, test_support_node(fheld)).glass is Some(_))
+  assert_true(test_support_drawn(t, test_support_node(held)).glass is None)
+}

@@ -1,0 +1,139 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Three filters (one with a value, one with a glyph), the chosen ones in `active`, cleared by Clear.
+fn filter_bar_test_tester(
+  preset : signals::Signal[desktop_tokens::SuitePreset],
+  active : signals::Signal[Array[String]],
+  cleared~ : signals::Ref[Int] = signals::ref_new(0),
+  disabled~ : signals::Signal[Bool] = signals::signal(false),
+) -> ui::Tester {
+  test_support_tester(preset, fn(p) {
+    let _ = FilterBar(
+      p,
+      items=fn() { [filter_item("status", "Status", value="Open"), filter_item("mine", "Assigned to me", icon="user"), filter_item("label", "Label", value="Bug")] },
+      active=fn() { active.get() },
+      on_toggle=fn(id) { active.set(filter_bar_toggle(active.get(), id)) },
+      on_clear_all=fn() {
+        cleared.v = cleared.v + 1
+        active.set([])
+      },
+      disabled=fn() { disabled.get() },
+    )
+  })
+}
+
+///| How opaque `d` is seen: its own alpha times every group opacity over it.
+fn filter_bar_test_seen(d : view::Drawn) -> Double {
+  let a = [d.alpha]
+  match ui::view_tree() {
+    Some(tree) => tree.group_alpha_bound_each(fn(at, g) { if at == d.id || tree.holds(at, d.id) { a[0] = a[0] * g } })
+    None => ()
+  }
+  a[0]
+}
+
+test "filter_bar: each filter a chip of its name and its value behind an upright hairline; Clear and its rule at the end, faded out while none is chosen" {
+  for dark in [false, true] {
+    let th = desktop_tokens::Theme::of(dark)
+    let active = signals::signal([])
+    let cleared = signals::ref_new(0)
+    let t = filter_bar_test_tester(test_support_preset(dark~), active, cleared~)
+    assert_eq(t.all(view::Role::Group, label="Filters").length(), 1)
+    let status = test_support_words(t, "Status")
+    let open = test_support_words(t, "Open")
+    assert_true(open.x > status.x + status.w + 2.0 * desktop_tokens::chip_value_gap - 0.5)
+    // (the hairline between them: upright, a Hair separator's width, between the words)
+    let mut hair = false
+    for d in t.drawn() {
+      if test_support_near(d.h, desktop_tokens::chip_rule_h) && d.w < 1.0 && d.x > status.x + status.w && d.x < open.x {
+        hair = true
+      }
+    }
+    assert_true(hair)
+    assert_eq(open.ink, th.ink2)
+    // (Clear: there, its room kept, but taking no press while none is chosen)
+    let clear = t.all(view::Role::Button, label="Clear")
+    assert_eq(clear.length(), 1)
+    let c = test_support_words(t, "Clear")
+    t.tap(c.x + c.w / 2.0, c.y + c.h / 2.0)
+    let _ = t.frames(20, ms=16.0)
+    assert_eq(cleared.v, 0)
+    assert_eq(test_support_idle(t), 0)
+  }
+}
+
+test "filter_bar: choosing a filter floats it and brings Clear in; letting go and Clear take them back: every frame composited, then rest" {
+  let th = desktop_tokens::Theme::light()
+  let active = signals::signal([])
+  let cleared = signals::ref_new(0)
+  let t = filter_bar_test_tester(test_support_preset(), active, cleared~)
+  let status = test_support_words(t, "Status")
+  test_support_composited(t, fn() { t.tap(status.x + status.w / 2.0, status.y + status.h / 2.0) }, label="chosen")
+  assert_eq(active.get(), ["status"])
+  assert_eq(test_support_words(t, "Status").ink, th.ink)
+  assert_eq(test_support_words(t, "Open").ink, th.ink)
+  // (the chip floats: its shadow drawn)
+  let mut lifted = false
+  for d in t.drawn() {
+    if test_support_near(d.h, desktop_tokens::chip_h) && d.shadow.2 != 0L && d.x <= status.x {
+      lifted = true
+    }
+  }
+  assert_true(lifted)
+  let label = test_support_words(t, "Label")
+  test_support_composited(t, fn() { t.tap(label.x + label.w / 2.0, label.y + label.h / 2.0) }, label="another")
+  assert_eq(active.get(), ["status", "label"])
+  let c = test_support_words(t, "Clear")
+  test_support_composited(t, fn() { t.tap(c.x + c.w / 2.0, c.y + c.h / 2.0) }, label="cleared")
+  assert_eq(cleared.v, 1)
+  assert_eq(active.get().length(), 0)
+  assert_eq(test_support_words(t, "Status").ink, th.ink2)
+}
+
+test "filter_bar: Clear fades in from where it is drawn as a filter comes and goes on its way; disabled takes no press" {
+  let active = signals::signal([])
+  let off = signals::signal(false)
+  let t = filter_bar_test_tester(test_support_preset(), active, disabled=off)
+  let status = test_support_words(t, "Status")
+  active.set(["status"])
+  let seen : Array[Double] = []
+  for i = 0; i < 40; i = i + 1 {
+    if i == 4 {
+      active.set([])
+    }
+    t.frame(ms=1000.0 / 240.0)
+    seen.push(filter_bar_test_seen(test_support_words(t, "Clear")))
+  }
+  let mut most = 0.0
+  for i = 1; i < seen.length(); i = i + 1 {
+    debug_assert((seen[i] - seen[i - 1]).abs() < 0.35, "no jump at \{i}: \{seen[i - 1]} → \{seen[i]}")
+    most = if seen[i] > most { seen[i] } else { most }
+  }
+  debug_assert(most > 0.05 && most < 0.95, "turned part-way: \{most}")
+  debug_assert(seen[seen.length() - 1] < 0.01, "gone: \{seen[seen.length() - 1]}")
+  assert_eq(test_support_idle(t), 0)
+  off.set(true)
+  let _ = t.frames(10, ms=16.0)
+  t.tap(status.x + status.w / 2.0, status.y + status.h / 2.0)
+  let _ = t.frames(20, ms=16.0)
+  assert_eq(active.get().length(), 0)
+}
+
+test "filter_bar: the suite's corners and look switch with nothing laid out" {
+  let preset = test_support_preset()
+  let active = signals::signal(["status"])
+  let t = filter_bar_test_tester(preset, active)
+  let set = fn(f : (desktop_tokens::SuitePreset) -> desktop_tokens::SuitePreset) -> () -> Unit {
+    fn() { preset.set(f(preset.get())) }
+  }
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, style: desktop_tokens::DesktopStyle::Lyra } }), label="lyra")
+  for d in t.drawn() {
+    if test_support_near(d.h, desktop_tokens::chip_h) && d.ground != 0L {
+      debug_assert(d.radius == 0.0, "square in Lyra: \{d.radius}")
+    }
+  }
+  test_support_composited(t, set(fn(p) { p.with_dark(true) }), label="dark")
+}
