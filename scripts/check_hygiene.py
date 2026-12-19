@@ -32,7 +32,10 @@ def private_reference(line):
     return any(token.lower() in line.lower() for token in os.getenv("HYGIENE_PRIVATE_TERMS", "").split())
 
 
-ICON_PACK = "packages/desktop_icon_pack/src/pack.pion"
+ICON_PACK_FILES = (
+    "packages/desktop_icon_pack/src/data_lucide.pion",
+    "packages/desktop_icon_pack/src/pack.pion",
+)
 # (the name the pack's one `pack_name()` declaration returns, read with comments taken out so a comment naming a pack
 # or holding a declaration never counts)
 PACK_NAME = re.compile(rb'^pub\s+fn\s+pack_name\s*\(\s*\)\s*->\s*String\s*\{\s*"([^"]+)"\s*\}', re.M)
@@ -74,18 +77,33 @@ def main():
             if private_reference(message) or trailer.search(message):
                 print(f"{sha}: private reference or disallowed trailer")
                 failed = True
-    # (licensed icon sets are never handed on: the icon pack as staged, at HEAD and in every commit a change brings
-    # (`--commits BASE`) is the open-source Lucide one)
-    current = set(commits if args.commits else commits[:1])
+    # (licensed icon sets are never handed on: the default Lucide slot as staged, at HEAD and in every commit a change
+    # brings (`--commits BASE`) is the open-source Lucide one, and no committed icon pack file mentions licensed sources)
     for where in [""] + commits:
-        blob = subprocess.run(["git", "show", f"{where}:{ICON_PACK}"], capture_output=True)
-        if blob.returncode != 0:
+        found = None
+        for icon_pack in ICON_PACK_FILES:
+            blob = subprocess.run(["git", "show", f"{where}:{icon_pack}"], capture_output=True)
+            if blob.returncode == 0:
+                found = (icon_pack, blob.stdout)
+                break
+        if found is None:
             continue
-        name = pack_name(blob.stdout)
+        icon_pack, stdout = found
+        name = pack_name(stdout)
         allowed = (b"lucide",)
-        if name not in allowed or b"iconists" in blob.stdout.lower():
-            print(f"{ICON_PACK} ({where or 'index'}): not the committed Lucide icon pack")
+        if name not in allowed or b"iconists" in stdout.lower():
+            print(f"{icon_pack} ({where or 'index'}): not the committed Lucide icon pack")
             failed = True
+        for extra in (
+            "packages/desktop_icon_pack/src/pack.pion",
+            "packages/desktop_icon_pack/src/data_tabler.pion",
+            "packages/desktop_icon_pack/src/data_phosphor.pion",
+            "packages/desktop_icon_pack/src/data_remix.pion",
+        ):
+            blob = subprocess.run(["git", "show", f"{where}:{extra}"], capture_output=True)
+            if blob.returncode == 0 and b"iconists" in blob.stdout.lower():
+                print(f"{extra} ({where or 'index'}): licensed icon reference not allowed in committed pack")
+                failed = True
     if not failed:
         print("Repository hygiene passed.")
     return int(failed)
