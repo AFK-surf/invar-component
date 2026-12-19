@@ -67,6 +67,7 @@ pub struct AttachFlight {
   from : (Double, Double, Double, Double)
   from_edge : Bool
   est : (Double, Double)
+  seated : Bool
   way : motion::NodeWay
   landed : signals::Signal[Bool]
   drawn : signals::Ref[(Double, Double, Double, Double)]
@@ -102,7 +103,7 @@ fn AttachHost::flights_now(self : AttachHost) -> Array[AttachFlight] {
 ///| Whether the photograph `id` is on its way into the composer's head (followed): its thumbnail not seen yet.
 pub fn AttachHost::flying(self : AttachHost, id : String) -> Bool {
   for f in self.flights_now() {
-    if f.photo.id == id && !f.landed.get() {
+    if f.photo.id == id && !f.seated && !f.landed.get() {
       return true
     }
   }
@@ -200,9 +201,9 @@ fn AttachHost::tile_of(self : AttachHost, id : String) -> Option[view::View] {
   None
 }
 
-///| Open it on its menu (from the `+`); nothing while it is up.
+///| Open it on its menu (from the `+`); nothing while it is open (can interrupt a close).
 pub fn AttachHost::open(self : AttachHost) -> Unit {
-  if self.up.untracked() {
+  if self.on.untracked() is Some(_) {
     return
   }
   self.landing.v = false
@@ -386,10 +387,18 @@ fn composer_attach_flow_fly(
     let max_x = if cx + cw - inset - edge_s > min_x { cx + cw - inset - edge_s } else { min_x }
     let clamp_x = fn(v : Double) { if v < min_x { min_x } else if v > max_x { max_x } else { v } }
     let prev = host.slots.v.length()
-    let total_n = prev + got.length()
+    let mut new_count = 0
+    for p in got {
+      if host.slot_of(p.id) is None {
+        new_count = new_count + 1
+      }
+    }
+    let total_n = prev + new_count
     let total_w = total_n.to_double() * d + (if total_n > 1 { (total_n - 1).to_double() * gap } else { 0.0 })
     let (card_x, card_y, card_w, _) = signals::untracked(fn() { anchors.card_at.get() })
+    let mut new_idx = 0
     for idx, p in got {
+      let seated = host.slot_of(p.id) is Some(_)
       let (from, from_edge) = match host.tile_of(p.id) {
         Some(tile) => {
           let (fx, fy, tw, th) = tile.placed_window_now()
@@ -410,14 +419,17 @@ fn composer_attach_flow_fly(
       let est = match host.strip.v {
         Some((sx, sy, sw, _)) if sw > 0.0 => {
           let scroll_x = if prev > 0 && total_w > sw { total_w - sw } else { 0.0 }
-          (sx + (prev + idx).to_double() * (d + gap) - scroll_x, sy)
+          (sx + (prev + new_idx).to_double() * (d + gap) - scroll_x, sy)
         }
         _ =>
         if card_w > 0.0 {
-          (card_x + inset + idx.to_double() * (d + gap), card_y - d)
+          (card_x + inset + new_idx.to_double() * (d + gap), card_y - d)
         } else {
           (from.0, from.1)
         }
+      }
+      if !seated {
+        new_idx = new_idx + 1
       }
       host.serial.v = host.serial.v + 1
       let way = motion::NodeWay::new(0.0)
@@ -427,6 +439,7 @@ fn composer_attach_flow_fly(
         from,
         from_edge,
         est,
+        seated,
         way,
         landed: signals::signal(false),
         drawn: ui::ref_new(from),
@@ -437,9 +450,26 @@ fn composer_attach_flow_fly(
     }
   }
   host.flights.v = kept
-  let keys : Array[String] = []
+  let back_keys : Array[String] = []
+  let front_keys : Array[String] = []
+  let strip_bounds = composer_attach_flow_strip_bounds(host, anchors)
   for f in kept {
-    keys.push(f.key)
+    let out_of_strip = match strip_bounds {
+      Some((left, right)) => f.est.0 + mobile_tokens::attached_thumb <= left + 0.5 || f.est.0 >= right - 0.5
+      None => false
+    }
+    if f.seated || out_of_strip {
+      back_keys.push(f.key)
+    } else {
+      front_keys.push(f.key)
+    }
+  }
+  let keys : Array[String] = []
+  for k in back_keys {
+    keys.push(k)
+  }
+  for k in front_keys {
+    keys.push(k)
   }
   host.flight_keys.set(keys)
 }
@@ -459,34 +489,57 @@ fn composer_attach_flow_strip_bounds(host : AttachHost, anchors : ComposerAnchor
   }
 }
 
-///| Where `f` lands at `t` (`tx, ty, to_edge`): its thumbnail where laid out (or frame-0 estimate `f.est`), drawn off
-///| as the head is. If the target falls completely outside the visible thumbnail strip, `tx` is clamped to the strip's
-///| matching inner edge and `to_edge` is `true` so the photograph fades smoothly into the edge instead of protruding
-///| outside the composer card.
-fn composer_attach_flow_dest(host : AttachHost, anchors : ComposerAnchors, f : AttachFlight, t : Double) -> (Double, Double, Bool) {
-  let (rx, ry) = match host.slot_of(f.photo.id) {
+///| Where `f` lands (`tx, ty_base, to_edge`), without `anchors.head_off_at(t)` (which `moved_by_way` blends in via
+///| `kc^3` so bottom-row photos never dip past the slot while the head opens). If the target falls completely outside
+///| the visible thumbnail strip, `tx` is clamped to the strip's matching inner edge and `to_edge` is `true` so the
+///| photograph fades smoothly instead of protruding outside the composer card.
+fn composer_attach_flow_dest(host : AttachHost, anchors : ComposerAnchors, f : AttachFlight) -> (Double, Double, Bool) {
+  let d = mobile_tokens::attached_thumb
+  let clamp_strip = fn(rx : Double, ry : Double) -> (Double, Double, Bool) {
+    match composer_attach_flow_strip_bounds(host, anchors) {
+      Some((left, right)) =>
+      if rx + d <= left + 0.5 {
+        (left, ry, true)
+      } else if rx >= right - 0.5 {
+        let edge_x = if right - d > left { right - d } else { left }
+        (edge_x, ry, true)
+      } else {
+        (rx, ry, false)
+      }
+      None => (rx, ry, false)
+    }
+  }
+  match host.slot_of(f.photo.id) {
     Some((x, y, _, _)) => {
       f.last.v = Some((x, y))
-      (x, y + anchors.head_off_at(t))
+      clamp_strip(x, y)
     }
     None =>
     match f.last.v {
-      Some((x, y)) => (x, y + anchors.head_off_at(t))
-      None => (f.est.0, f.est.1 + anchors.head_off_at(t))
+      Some((x, y)) => clamp_strip(x, y)
+      None => {
+        let inset = mobile_tokens::addon_inset
+        match host.strip.v {
+          Some((sx, _sy, sw, _sh)) if sw > 0.0 => {
+            let max_x = if sx + sw - d > sx { sx + sw - d } else { sx }
+            let tx = if f.est.0 < sx { sx } else if f.est.0 > max_x { max_x } else { f.est.0 }
+            (tx, f.est.1, true)
+          }
+          _ => {
+            let (cx, cy, cw, ch) = anchors.card_at.untracked()
+            if cw > 0.0 && ch > 0.0 {
+              let min_x = cx + inset
+              let max_x = if cx + cw - inset - d > min_x { cx + cw - inset - d } else { min_x }
+              let tx = if f.est.0 < min_x { min_x } else if f.est.0 > max_x { max_x } else { f.est.0 }
+              let ty = cy + (ch - d) / 2.0
+              (tx, ty, true)
+            } else {
+              (f.est.0, f.est.1, true)
+            }
+          }
+        }
+      }
     }
-  }
-  let d = mobile_tokens::attached_thumb
-  match composer_attach_flow_strip_bounds(host, anchors) {
-    Some((left, right)) =>
-    if rx + d <= left + 0.5 {
-      (left, ry, true)
-    } else if rx >= right - 0.5 {
-      let edge_x = if right - d > left { right - d } else { left }
-      (edge_x, ry, true)
-    } else {
-      (rx, ry, false)
-    }
-    None => (rx, ry, false)
   }
 }
 
@@ -508,6 +561,29 @@ fn composer_attach_flow_flyer(
   let scale_of = fn(k : Double) { s0 + (1.0 - s0) * k }
   let clamp01 = fn(v : Double) { if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v } }
   let fade = mobile_tokens::attach_fly_fade_share
+  let alpha_now = fn(kc : Double, to_edge : Bool) -> Double {
+    if to_edge && host.strip.v is Some(_) {
+      if f.from_edge {
+        return 0.0
+      }
+      let u = clamp01(kc / mobile_tokens::attach_fly_overflow_fade)
+      return 1.0 - u * u * (3.0 - 2.0 * u)
+    }
+    let mut a = 1.0
+    if f.from_edge {
+      let fi = clamp01(kc / fade)
+      if fi < a {
+        a = fi
+      }
+    }
+    if to_edge {
+      let fo = clamp01((1.0 - kc) / fade)
+      if fo < a {
+        a = fo
+      }
+    }
+    a
+  }
   let _ = n
   .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None))
   .fixed(d, d)
@@ -518,21 +594,8 @@ fn composer_attach_flow_flyer(
       0.0
     } else {
       let kc = clamp01(f.way.shown(n))
-      let mut a = 1.0
-      if f.from_edge {
-        let fi = clamp01(kc / fade)
-        if fi < a {
-          a = fi
-        }
-      }
-      let (_, _, to_edge) = composer_attach_flow_dest(host, anchors, f, n.cause_at())
-      if to_edge {
-        let fo = clamp01((1.0 - kc) / fade)
-        if fo < a {
-          a = fo
-        }
-      }
-      a
+      let (_, _, to_edge) = composer_attach_flow_dest(host, anchors, f)
+      alpha_now(kc, to_edge)
     }
   }))
   .scale(view::Live::By(fn() { scale_of(f.way.shown(n)) }), about=view::Pivot::At(0.0, 0.0))
@@ -547,34 +610,33 @@ fn composer_attach_flow_flyer(
         0.0
       } else {
         let kc = clamp01(f.way.shown(n))
-        4.0 * kc * (1.0 - kc)
+        let (_, _, to_edge) = composer_attach_flow_dest(host, anchors, f)
+        4.0 * kc * (1.0 - kc) * alpha_now(kc, to_edge)
       }
     },
     drawn_by=fn() {
-      let kc = clamp01(f.way.shown(n))
-      let sc = scale_of(kc)
-      let c = r_to * kc / sc
+      let k = f.way.shown(n)
+      let kc = clamp01(k)
+      let sc = scale_of(k)
+      let sc_clip = if sc > 0.001 { sc } else { 0.001 }
+      let c = r_to * kc / sc_clip
       let mut dx = 0.0
       let mut dw = 0.0
-      if kc > 0.65 {
-        match composer_attach_flow_strip_bounds(host, anchors) {
-          Some((left, right)) => {
-            let (tx, _, to_edge) = composer_attach_flow_dest(host, anchors, f, n.cause_at())
-            if !to_edge {
-              let x = sx + (tx - sx) * kc
-              let w = d * sc
-              let blend = clamp01((kc - 0.65) / 0.35)
-              if x + w > right {
-                dw = -(x + w - right) * blend / sc
-              } else if x < left {
-                let over = (left - x) * blend / sc
-                dx = over
-                dw = -over
-              }
+      match composer_attach_flow_strip_bounds(host, anchors) {
+        Some((left, right)) => {
+          let (tx, _, to_edge) = composer_attach_flow_dest(host, anchors, f)
+          if !to_edge {
+            let over_l = if tx < left { left - tx } else { 0.0 }
+            let over_r = if tx + d > right { tx + d - right } else { 0.0 }
+            let clip_total = over_l + over_r
+            if clip_total > 0.0 {
+              let cap = if clip_total > d { d / clip_total } else { 1.0 }
+              dx = over_l * cap * kc / sc_clip
+              dw = -clip_total * cap * kc / sc_clip
             }
           }
-          None => ()
         }
+        None => ()
       }
       view::GroundShape::{ ..view::ground_as_laid, dx, dw, corners: Some((c, c, c, c)) }
     },
@@ -582,10 +644,11 @@ fn composer_attach_flow_flyer(
   )
   let _ = mobile_tokens::moved_by_way(n, f.way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
     let k = f.way.value_at(t)
-    let (tx, ty, _) = composer_attach_flow_dest(host, anchors, f, t)
+    let kc = clamp01(k)
+    let (tx, ty_base, _) = composer_attach_flow_dest(host, anchors, f)
     let (lx, ly, _, _) = signals::untracked(fn() { laid.get() })
     let x = sx + (tx - sx) * k
-    let y = sy + (ty - sy) * k
+    let y = sy + (ty_base - sy) * k + anchors.head_off_at(t) * kc * kc * kc
     let sc = scale_of(k)
     f.drawn.v = (x, y, d * sc, d * sc)
     (x - lx, y - ly)
@@ -748,18 +811,16 @@ fn composer_attach_flow_up(
     for pair in [(el, l), (et, t), (er, r), (eb, b), (ec, c)] {
       if faded {
         pair.0.put(pair.1)
-      } else if morph != 0 {
+      } else if morph > 0 {
+        mobile_tokens::go_way(pair.0, s, pair.1, mobile_tokens::m_menu_morph_open_tall, reach=1.0, tint=0.0, marks_turn=true)
+      } else if morph < 0 {
         let cur = pair.0.value_at(now)
         let v = pair.0.speed_at(now)
         let d = pair.1 - cur
-        let (spec, launch) = if morph > 0 {
-          (mobile_tokens::m_menu_morph_open_tall, 0.0)
-        } else {
-          (mobile_tokens::m_menu_morph_close_wide, mobile_tokens::move_handoff(d * mobile_tokens::menu_morph_close_velocity, d, response=mobile_tokens::menu_morph_close_response))
-        }
+        let launch = mobile_tokens::move_handoff(d * mobile_tokens::menu_morph_close_velocity, d, response=mobile_tokens::menu_morph_close_response)
         // (as fast as it already goes that way, or its launch, whichever is more)
         let vel = if d > 0.0 { if v > launch { v } else { launch } } else if v < launch { v } else { launch }
-        mobile_tokens::go_way(pair.0, s, pair.1, spec, reach=1.0, tint=0.0, velocity=vel)
+        mobile_tokens::go_way(pair.0, s, pair.1, mobile_tokens::m_menu_morph_close_wide, reach=1.0, tint=0.0, velocity=vel, marks_turn=true)
       } else {
         mobile_tokens::go_way(pair.0, s, pair.1, mobile_tokens::m_present_pt, reach=1.0, tint=0.0, marks_turn=true)
       }
