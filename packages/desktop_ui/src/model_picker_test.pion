@@ -1,0 +1,228 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Three models.
+fn model_picker_test_models() -> Array[ModelInfo] {
+  [
+    ModelInfo::new("swift", "Swift 2", provider="Example Labs", context="128K", icon="zap"),
+    ModelInfo::new("deep", "Deep 4", provider="Example Labs", context="1M", icon="brain"),
+    ModelInfo::new("local", "Local 8B", provider="On device", context="32K", icon="cpu"),
+  ]
+}
+
+test "model_count: tokens said short" {
+  assert_eq(model_count(950), "950")
+  assert_eq(model_count(12500), "12.5K")
+  assert_eq(model_count(1000000), "1M")
+  assert_eq(model_count(1250000), "1.3M")
+}
+
+test "model_picker: a pill-grey capsule of the chosen model; pressed, its menu pops under it on the compositor (nothing laid out on its way), the chosen one ticked; a model picked is told and closes it; Escape closes it; then rest" {
+  let th = desktop_tokens::Theme::light()
+  let chosen = signals::signal("swift")
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = ModelPicker(p, models=model_picker_test_models(), selected=fn() { chosen.get() }, on_select=fn(id) { chosen.set(id) })
+  })
+  t.set_frame_period(1000.0 / 240.0)
+  let trig = t.all(view::Role::Button, label="Model, Swift 2")
+  assert_eq(trig.length(), 1)
+  let (x, y, w, h) = trig[0].rect
+  debug_assert(test_support_near(h, desktop_tokens::model_trigger_h, tol=0.5) || h >= desktop_tokens::model_trigger_h, "a small control: \{h}")
+  let fill = surface_fill_on(th, SurfaceKind::Pill, SurfaceKind::Canvas)
+  assert_true(test_support_count(t, fn(d) { d.ground == fill && test_support_near(d.h, desktop_tokens::model_trigger_h) }) >= 1)
+  // (opened: made once, then its pop on the compositor)
+  let laid = test_support_laid(t, fn() { t.tap(x + w / 2.0, y + h / 2.0) }, frames=90)
+  for i = 2; i < laid.length(); i = i + 1 {
+    debug_assert(laid[i] == 0, "popped on the compositor: \{test_support_say(laid)}")
+  }
+  assert_eq(t.all(view::Role::Menu, label="Model").length(), 1)
+  let items = t.all(view::Role::MenuItem)
+  assert_eq(items.length(), 3)
+  let (_, iy, _, _) = items[0].rect
+  debug_assert(iy > y + h, "under the trigger: \{iy} \{y + h}")
+  let deep = t.all(view::Role::MenuItem, label="Deep 4")[0]
+  let (dx, dy, dw, dh) = deep.rect
+  t.tap(dx + dw / 2.0, dy + dh / 2.0)
+  let _ = t.frames(60, ms=16.0)
+  assert_eq(chosen.get(), "deep")
+  assert_eq(t.all(view::Role::Menu, label="Model").length(), 0)
+  assert_eq(t.all(view::Role::Button, label="Model, Deep 4").length(), 1)
+  assert_eq(test_support_idle(t), 0)
+  let trig2 = t.all(view::Role::Button, label="Model, Deep 4")[0]
+  let (x2, y2, w2, h2) = trig2.rect
+  t.tap(x2 + w2 / 2.0, y2 + h2 / 2.0)
+  let _ = t.frames(60, ms=16.0)
+  assert_eq(t.all(view::Role::Menu, label="Model").length(), 1)
+  t.key(ui::key_escape)
+  let _ = t.frames(60, ms=16.0)
+  assert_eq(t.all(view::Role::Menu, label="Model").length(), 0)
+  assert_eq(chosen.get(), "deep")
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "model_router and model_usage: each route's share a bar that slides on the compositor as it changes; usage said short, a row a model" {
+  let routes = signals::signal([ModelRoute::new("Code", "Deep 4", share=0.6), ModelRoute::new("Chat", "Swift 2", share=0.4)])
+  let used = signals::signal(128000)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = ModelRouter(p, routes=fn() { routes.get() })
+    let _ = ModelUsage(p, used=fn() { used.get() }, limit=1000000, by=fn() { [("Deep 4", 96000), ("Swift 2", 32000)] })
+  })
+  t.set_frame_period(1000.0 / 240.0)
+  let _ = test_support_words(t, "60%")
+  let _ = test_support_words(t, "Deep 4")
+  let _ = test_support_words(t, "128K of 1M tokens")
+  let _ = test_support_words(t, "96K")
+  assert_eq(t.all(view::Role::Group, label="Routing").length(), 1)
+  // (a share changed: its bar slides; its figure set again once)
+  let laid = test_support_laid(t, fn() { routes.set([ModelRoute::new("Code", "Deep 4", share=0.3), ModelRoute::new("Chat", "Swift 2", share=0.7)]) }, frames=90)
+  let mut later = 0
+  for i = 1; i < laid.length(); i = i + 1 {
+    later = if laid[i] > later { laid[i] } else { later }
+  }
+  debug_assert(later == 0 && laid.length() >= 4, "slid on the compositor: \{test_support_say(laid)}")
+  let _ = test_support_words(t, "30%")
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "model_cascade: each step's mark turns as the request falls back along them; a skipped one's name in the third ink" {
+  let th = desktop_tokens::Theme::light()
+  let at = signals::signal(0)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = ModelCascade(p, models=["Swift 2", "Deep 4", "Local 8B"], state=fn(i) {
+      let a = at.get()
+      if i < a {
+        CascadeState::Skipped
+      } else if i == a {
+        CascadeState::Trying
+      } else {
+        CascadeState::Waiting
+      }
+    }, notes=fn(i) { if i == 0 { "Timed out" } else { "" } })
+  })
+  assert_eq(test_support_words(t, "1. Swift 2").ink, th.ink)
+  at.set(1)
+  let _ = t.frames(60, ms=16.0)
+  assert_eq(test_support_words(t, "1. Swift 2").ink, th.ink3)
+  let _ = test_support_words(t, "Timed out")
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "model_fit and model_pull: a model's share of memory said fits, tight or too big; a model fetched slides its bar on the compositor, a tick once fetched, cancel while it goes" {
+  assert_eq(model_fit(4.0, 16.0), ModelFitKind::Fits)
+  assert_eq(model_fit(14.0, 16.0), ModelFitKind::Tight)
+  assert_eq(model_fit(20.0, 16.0), ModelFitKind::TooBig)
+  let need = signals::signal(4.0)
+  let progress = signals::signal(0.25)
+  let state = signals::signal(PullState::Fetching)
+  let cancelled = signals::ref_new(0)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = ModelFit(p, name="Local 8B", need_gb=fn() { need.get() }, have_gb=fn() { 16.0 })
+    let _ = ModelPull(p, name="Local 8B", size_gb=4.8, progress=fn() { progress.get() }, state=fn() { state.get() }, on_cancel=fn() { cancelled.v = cancelled.v + 1 })
+  })
+  t.set_frame_period(1000.0 / 240.0)
+  let _ = test_support_words(t, "Fits")
+  let _ = test_support_words(t, "4.0 GB of 16.0 GB")
+  need.set(20.0)
+  let _ = t.frames(30, ms=16.0)
+  let _ = test_support_words(t, "Too big")
+  let _ = test_support_words(t, "1.2 of 4.8 GB, 25%")
+  let laid = test_support_laid(t, fn() { progress.set(0.5) }, frames=90)
+  let mut later = 0
+  for i = 1; i < laid.length(); i = i + 1 {
+    later = if laid[i] > later { laid[i] } else { later }
+  }
+  debug_assert(later == 0 && laid.length() >= 4, "slid on the compositor: \{test_support_say(laid)}")
+  let c = t.all(view::Role::Button, label="Cancel")[0]
+  let (cx, cy, cw, ch) = c.rect
+  t.tap(cx + cw / 2.0, cy + ch / 2.0)
+  let _ = t.frames(20, ms=16.0)
+  assert_eq(cancelled.v, 1)
+  state.set(PullState::Fetched)
+  let _ = t.frames(60, ms=16.0)
+  assert_eq(t.all(view::Role::Button, label="Cancel").length(), 0)
+  let _ = test_support_words(t, "4.8 of 4.8 GB, 100%")
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "prompt_library and prompt_history: prompts as cards narrowed by the search, a card pressed picked; the history a row each, picked, cleared" {
+  let field = ui::Field::new()
+  let picked : signals::Ref[Array[String]] = signals::ref_new([])
+  let cleared = signals::ref_new(0)
+  let prompts = [
+    PromptItem::new("a", "Summarise", body="Sum up the thread in three lines", tag="Writing"),
+    PromptItem::new("b", "Review code", body="Find the bugs in this change", tag="Code"),
+    PromptItem::new("c", "Plan a trip", body="Three days in the hills", tag="Travel"),
+  ]
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = PromptLibrary(p, prompts~, field~, on_pick=fn(it) { picked.v.push(it.id) })
+    let _ = PromptHistory(p, entries=fn() { [PromptEntry::new("h1", "Draft a reply to Lin", when="2 min ago")] }, on_pick=fn(e) { picked.v.push(e.id) }, on_clear=fn() {
+      cleared.v = cleared.v + 1
+    })
+  })
+  assert_eq(test_support_count(t, fn(d) { d.words == "Summarise" || d.words == "Review code" || d.words == "Plan a trip" }), 3)
+  field.set("code")
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(test_support_count(t, fn(d) { d.words == "Summarise" || d.words == "Review code" || d.words == "Plan a trip" }), 1)
+  let card = t.all(view::Role::Button, label="Review code")[0]
+  let (x, y, w, h) = card.rect
+  t.tap(x + w / 2.0, y + h / 2.0)
+  let _ = t.frames(20, ms=16.0)
+  let row = t.all(view::Role::Button, label="Draft a reply to Lin")[0]
+  let (rx, ry, rw, rh) = row.rect
+  t.tap(rx + rw / 2.0, ry + rh / 2.0)
+  let _ = t.frames(20, ms=16.0)
+  assert_eq(picked.v, ["b", "h1"])
+  let _ = test_support_words(t, "2 min ago")
+  let clear = t.all(view::Role::Button, label="Clear")
+  let (kx, ky, kw, kh) = clear[clear.length() - 1].rect
+  t.tap(kx + kw / 2.0, ky + kh / 2.0)
+  let _ = t.frames(20, ms=16.0)
+  assert_eq(cleared.v, 1)
+  assert_eq(prompts_matching(prompts, "HILLS").length(), 1)
+}
+
+test "smart_recommendation: a floating card suggesting a model comes in and goes out where it stands on the compositor; Use and Not now told" {
+  let shown = signals::signal(false)
+  let used = signals::ref_new(0)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = SmartRecommendation(p, model=ModelInfo::new("deep", "Deep 4"), reason="Long documents read better with a larger context", on_accept=fn() { used.v = used.v + 1 }, on_dismiss=fn() {
+      shown.set(false)
+    }, shown=fn() { shown.get() })
+  })
+  t.set_frame_period(1000.0 / 240.0)
+  assert_eq(test_support_count(t, fn(d) { d.words == "Try Deep 4" }), 0)
+  let laid = test_support_laid(t, fn() { shown.set(true) }, frames=90)
+  for i = 2; i < laid.length(); i = i + 1 {
+    debug_assert(laid[i] == 0, "came in on the compositor: \{test_support_say(laid)}")
+  }
+  let _ = test_support_words(t, "Try Deep 4")
+  let u = t.all(view::Role::Button, label="Use")[0]
+  let (ux, uy, uw, uh) = u.rect
+  t.tap(ux + uw / 2.0, uy + uh / 2.0)
+  let _ = t.frames(20, ms=16.0)
+  assert_eq(used.v, 1)
+  let n = t.all(view::Role::Button, label="Not now")[0]
+  let (nx, ny, nw, nh) = n.rect
+  t.tap(nx + nw / 2.0, ny + nh / 2.0)
+  let _ = t.frames(90, ms=16.0)
+  assert_eq(test_support_count(t, fn(d) { d.words == "Try Deep 4" }), 0)
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "model_picker: the suite's corners (Lyra squares the capsule and the panels) and look switch with nothing laid out; closed, nothing of it is glass" {
+  let preset = test_support_preset()
+  let t = test_support_tester(preset, fn(p) {
+    let _ = ModelPicker(p, models=model_picker_test_models(), selected=fn() { "swift" }, on_select=fn(_id) { () })
+    let _ = ModelUsage(p, used=fn() { 10 }, limit=100)
+  })
+  test_support_composited(t, fn() { preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), style: desktop_tokens::DesktopStyle::Lyra }) }, label="lyra")
+  let th = desktop_tokens::Theme::light()
+  assert_true(test_support_count(t, fn(d) { d.ground == th.well && d.radius == 0.0 && d.w > 100.0 }) >= 1)
+  test_support_composited(t, fn() { preset.set(preset.get().with_dark(true)) }, label="dark")
+  // (glass: nothing of them floats while the menu is closed, nothing drawn)
+  preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), material: desktop_tokens::SurfaceMaterial::LiquidGlass })
+  assert_eq(test_support_idle(t), 0)
+  assert_eq(t.drawn_glass().length(), 0)
+}
