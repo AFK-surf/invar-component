@@ -1,0 +1,242 @@
+///| A camera standing in a card over a composer (`InlineCameraCard`), as a desktop shows one: its viewfinder as wide as
+///| the card (`camera_view_h` tall, `camera_r` round) and its toolbar under it: the camera's switch, the turn to the
+///| other camera, `Clear photo` and `Take photo`.
+///|
+///| - The viewfinder holds Invar's own preview of the device's camera (`ui::NativeView::camera`, drawn by the atom
+///|   `a_camera_view.pion`: the host's own capture, a browser's `getUserMedia`, nothing fetched), the same camera the
+///|   mobile card's caller hands it. It opens while the switch is on (`on`) and lets the camera go as it is turned off,
+///|   as the card is let go of, or as a camera is asked for again. `front` turns it to the front camera or the back one
+///|   (the host told once, `Requesting` until it shows). `opens` off, it never asks for a camera: a preview of the card.
+///| - Till the picture shows, a placeholder says how the camera stands (`camera_note`): off, asking for access, refused
+///|   (`Try again` asks once more), none to be had.
+///| - `Take photo` grabs the frame shown (`NativeView::grab_frame`) once the picture shows, one grab at a time (the button
+///|   working till it is answered); the PNG grabbed is told back (`on_photo`), and the photo its caller then says
+///|   (`photo`, an image key; `""` none) comes in over the live picture on `m_camera_photo`, the compositor alone moving
+///|   it (`laid == 0`), from where it is drawn when interrupted. `Clear photo` tells `on_clear`; the photo goes on
+///|   `m_camera_photo_out` and the live picture is there again under it.
+///|
+///| Every control is the library's (a switch, icon buttons, a button), reached by `Tab` and pressed by `Space` or
+///| `Enter`; at rest nothing is drawn (`idle == 0`).
+
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| How a camera's viewfinder stands, as its placeholder says it.
+#derive(Eq)
+pub enum CameraShown {
+  ///| Switched off (or a card that opens no camera, switched off).
+  CameraOff
+  ///| Asking for the camera: the person's permission, the system opening it, a turn to the other one.
+  CameraAsking
+  ///| Its live picture shows.
+  CameraLive
+  ///| Refused: by the person or the system.
+  CameraRefused
+  ///| None to be had: no camera, one held by another app, a host with no camera view.
+  CameraMissing
+}
+
+///| How a camera standing as `state` is shown.
+pub fn camera_shown(state : ui::CameraState) -> CameraShown {
+  match state {
+    ui::CameraState::Requesting => CameraShown::CameraAsking
+    ui::CameraState::Ready => CameraShown::CameraLive
+    ui::CameraState::Denied => CameraShown::CameraRefused
+    ui::CameraState::Unavailable | ui::CameraState::Unsupported => CameraShown::CameraMissing
+  }
+}
+
+///| What the placeholder says of a camera shown as `shown` (`""` while its picture shows).
+pub fn camera_note(shown : CameraShown) -> String {
+  match shown {
+    CameraOff => "Camera is off"
+    CameraAsking => "Allow camera access"
+    CameraLive => ""
+    CameraRefused => "Camera access denied"
+    CameraMissing => "No camera available"
+  }
+}
+
+///| Whether a photo can be taken: the live picture shows, none is taken already and none is on its way.
+pub fn camera_can_take(shown : CameraShown, photo : String, taking : Bool) -> Bool {
+  shown == CameraShown::CameraLive && photo == "" && !taking
+}
+
+///| `v` drawn as the photo of `source` (the atom's picture, as round as the viewfinder).
+fn inline_camera_shot(v : view::View, source : () -> String) -> Unit {
+  let _ = photo(v, source~, label=fn() { "Photo taken" }, radius=SurfaceRadius::R(desktop_tokens::camera_r))
+}
+
+///| A camera in a card called `label`: on while `on` says (its switch sets it), facing as `front` says (its turn sets
+///| it); `Take photo` grabs the frame shown and tells `on_photo` the PNG; `photo` (followed, an image key, `""` none)
+///| the photo its caller holds, shown over the live picture till `Clear photo` tells `on_clear`. `opens` off: no camera
+///| asked for, ever (a preview).
+#render_thread
+pub fn InlineCameraCard(
+  parent : view::View,
+  on~ : signals::Signal[Bool],
+  front~ : signals::Signal[Bool],
+  photo~ : () -> String,
+  on_photo~ : (Bytes) -> Unit,
+  on_clear~ : () -> Unit,
+  label~ : String = "Camera",
+  opens~ : Bool = true,
+) -> view::View {
+  // (the camera open now, none while off; asked for again by `Try again`)
+  let cam : signals::Ref[Option[ui::NativeView]] = signals::ref_new(None)
+  // (which camera is open, followed: its id, `-1` none)
+  let cam_at = signals::signal(-1)
+  let again = signals::signal(0)
+  // (a grab on its way: one at a time, the shutter working till it is answered)
+  let taking = signals::signal(false)
+  let let_go = fn() {
+    match cam.v {
+      Some(c) => {
+        if c.grabbing() {
+          c.give_up_grab()
+        }
+        c.close()
+        cam.v = None
+        cam_at.set(-1)
+      }
+      None => ()
+    }
+    taking.set(false)
+  }
+  let shown = fn() -> CameraShown {
+    if !on.get() {
+      CameraShown::CameraOff
+    } else if !opens {
+      CameraShown::CameraMissing
+    } else {
+      let _ = cam_at.get()
+      match cam.v {
+        Some(c) => camera_shown(c.camera_state())
+        None => CameraShown::CameraAsking
+      }
+    }
+  }
+  parent.box(fn(v : view::View) -> Unit {
+    said_group(v, label)
+    let _ = v.fills_across(view::Live::Is(true)).gap(view::Live::By(fn() { desktop_tokens::theme(v).gap(desktop_tokens::camera_gap) }))
+    // (on: a camera asked for, facing as `front` says; off, asked again or let go of: the one open let go)
+    v.reacts(fn() { (on.get() && opens, again.get()) }, fn(want : (Bool, Int)) -> Unit {
+      let_go()
+      if want.0 {
+        let c = ui::NativeView::camera(front=front.untracked())
+        cam.v = Some(c)
+        cam_at.set(c.id())
+      }
+    })
+    let _ = v.owns(let_go)
+    v.reacts(fn() { front.get() }, fn(f : Bool) -> Unit {
+      match cam.v {
+        Some(c) => c.set_camera_front(f)
+        None => ()
+      }
+    }, at_start=false)
+    // (a grab answered: its PNG told back, nothing where it could not be made)
+    v.reacts(fn() {
+      let _ = cam_at.get()
+      match cam.v {
+        Some(c) => c.grabs_told()
+        None => -1
+      }
+    }, fn(_n : Int) -> Unit {
+      match cam.v {
+        Some(c) =>
+        match c.grabbed() {
+          Some(png) => {
+            taking.set(false)
+            if png.length() > 0 {
+              on_photo(png)
+            }
+          }
+          None => ()
+        }
+        None => ()
+      }
+    }, at_start=false)
+    // (the photo shown: the last one said, kept while it goes so it fades out whole)
+    let kept = signals::signal(signals::untracked(photo))
+    v.reacts(photo, fn(p : String) -> Unit {
+      if p != "" {
+        kept.set(p)
+      }
+    }, at_start=false)
+    let _ = Surface(v, kind=SurfaceKind::Well, radius=SurfaceRadius::R(desktop_tokens::camera_r), clips=true, children=fn(stage : view::View) -> Unit {
+      let _ = stage
+      .fills_across(view::Live::Is(true))
+      .height(view::Live::Is(Some(desktop_tokens::camera_view_h)))
+      .says(view::Live::By(fn() {
+        let note = if photo() != "" { "Photo taken" } else if shown() == CameraShown::CameraLive { "Live" } else { camera_note(shown()) }
+        Some(view::said(view::Role::Image, label="\{label} preview", value=note))
+      }))
+      // (the live picture, as big as the viewfinder)
+      let _ = stage.box(fn(live : view::View) -> Unit {
+        let _ = live.over(view::Live::Is(true))
+        live.pick(fn() { cam_at.get() }, at_once=true, fn(slot : view::View, _id : Int) -> Unit {
+          match cam.v {
+            Some(c) => {
+              let _ = slot.fill()
+              let _ = camera_view(slot, c, radius=desktop_tokens::camera_r)
+            }
+            None => ()
+          }
+        })
+      })
+      // (till the picture shows: what stands in its place, and `Try again` once refused)
+      stage.show(fn() { shown() != CameraShown::CameraLive }, at_once=true, fn(note : view::View) -> Unit {
+        let side = desktop_tokens::camera_note_side
+        let _ = note
+        .over(view::Live::Is(true))
+        .center()
+        .padding(view::Live::Is((side, side, side, side)))
+        .gap(view::Live::By(fn() { desktop_tokens::theme(note).gap(desktop_tokens::camera_note_gap) }))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        let _ = Glyph(note, name="camera", size=desktop_tokens::camera_glyph, ink=Ink::Secondary)
+        let _ = Footnote(note, text=fn() { camera_note(shown()) }, ink=Ink::Secondary, centered=true)
+        note.show(fn() { shown() == CameraShown::CameraRefused }, at_once=true, fn(slot : view::View) -> Unit {
+          let _ = Button(slot, label=fn() { "Try again" }, on_press=fn() { again.set(again.untracked() + 1) }, kind=ButtonKind::Outline, size=ButtonSize::S)
+        })
+      })
+      // (the photo taken, over the live picture: coming and going on its spring, the compositor alone moving it)
+      let way = desktop_tokens::way_on(stage, fn() { photo() != "" }, spec=desktop_tokens::m_camera_photo, back=desktop_tokens::m_camera_photo_out, tint=1.0, reduced_fade_ms=desktop_tokens::fade_out_ms)
+      let _ = stage.owns(fn() { way.stop() })
+      let _ = stage.box(fn(shot : view::View) -> Unit {
+        let _ = shot.over(view::Live::Is(true)).points(view::Live::Is(false)).group_alpha(view::Live::By(fn() { way.shown(shot) }))
+        let _ = shot.box(fn(p : view::View) -> Unit {
+          let _ = p.fill()
+          inline_camera_shot(p, fn() { kept.get() })
+        })
+      })
+    })
+    let _ = AgentRow(v, children=fn(bar : view::View) -> Unit {
+      let _ = bar.fills_across(view::Live::Is(true)).says(view::Live::Is(Some(view::said(view::Role::Toolbar, label="\{label} controls"))))
+      let _ = Switch(bar, label=fn() { label }, on=fn() { on.get() }, on_change=fn(b) { on.set(b) })
+      let _ = Footnote(bar, text=fn() { label }, ink=Ink::Secondary, lines=Lines::One)
+      let _ = bar.box(fn(rest : view::View) -> Unit { let _ = gives_way(rest) })
+      let _ = IconButton(bar, icon="refresh", label=fn() { if front.get() { "Use back camera" } else { "Use front camera" } }, on_press=fn() {
+        front.set(!front.untracked())
+      }, disabled=fn() { !on.get() || photo() != "" })
+      let _ = IconButton(bar, icon="trash", label=fn() { "Clear photo" }, on_press=fn() {
+        if signals::untracked(photo) != "" {
+          on_clear()
+        }
+      }, disabled=fn() { photo() == "" })
+      let _ = Button(bar, label=fn() { "Take photo" }, icon="camera", size=ButtonSize::S, on_press=fn() {
+        if camera_can_take(signals::untracked(shown), signals::untracked(photo), taking.untracked()) {
+          match cam.v {
+            Some(c) => {
+              taking.set(true)
+              c.grab_frame(0.0)
+            }
+            None => ()
+          }
+        }
+      }, disabled=fn() { !camera_can_take(shown(), photo(), false) }, loading=fn() { taking.get() })
+    })
+  })
+}
