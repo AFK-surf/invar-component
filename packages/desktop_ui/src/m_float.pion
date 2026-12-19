@@ -1,0 +1,200 @@
+///| What floats beside a control and comes and goes over it (a popover's card, a hover card, a tooltip, a reaction
+///| picker): two ways on the compositor, how far it has grown (`grow`: from `float_from_scale` about the side it stands
+///| off its control, to whole) and how opaque it is (`seen`), each on its tempo's spring in and the quicker one out
+///| (`desktop_tokens::Motion`), from wherever it is drawn when it is turned back. It is placed beside its control by
+///| `View::beside` (turned to the other side where it has not the room there, moved along to keep `float_edge` clear
+///| of the window's sides) and laid out once, as it is made: coming, going and coming back lay nothing out
+///| (`laid == 0`), and at rest nothing is drawn (`idle == 0`). With motion reduced it only fades, in place.
+///|
+///| A floating card is drawn in the tree's order. Where a card must stand under another kind of floating thing (a hover
+///| card under a menu), a page puts a `FloatLayer` for each kind over its content, the lower first (`FloatLayerHost`),
+///| and the components that float hand their cards to it (`layer`): each card is made there, beside its control
+///| wherever that is, and let go with it.
+
+import "desktop_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| How a floating card comes and goes: `grow` (`0` at `from`, `1` whole) and `seen` (how opaque), on `tempo`.
+pub struct FloatWays {
+  grow : motion::NodeWay
+  seen : motion::NodeWay
+  tempo : desktop_tokens::Motion
+  from : Double
+}
+
+///| A card's ways, out of sight: growing from `from` on `tempo` as it comes.
+pub fn FloatWays::new(tempo~ : desktop_tokens::Motion = desktop_tokens::float_tempo, from~ : Double = desktop_tokens::float_from_scale) -> FloatWays {
+  FloatWays::{ grow: motion::NodeWay::new(0.0), seen: motion::NodeWay::new(0.0), tempo, from }
+}
+
+///| Brought in on `v`, from wherever it is drawn: whole and opaque on the tempo's spring in. `reach`: how far its
+///| farthest edge moves as it grows whole (its width's share of the way), so it lands within half a device pixel.
+pub fn FloatWays::come(self : FloatWays, v : view::View, reach~ : Double) -> Unit {
+  if signals::untracked(ui::reduced_motion) {
+    self.grow.put(1.0)
+  } else {
+    desktop_tokens::go_way(self.grow, v, 1.0, self.tempo.enter(), reach~, tint=0.0)
+  }
+  desktop_tokens::go_way(self.seen, v, 1.0, self.tempo.enter(), reduced_fade_ms=motion::reduced_fade)
+}
+
+///| Sent out on `v`, from wherever it is drawn: back to `from` and clear on the tempo's quicker spring out.
+pub fn FloatWays::go(self : FloatWays, v : view::View, reach~ : Double) -> Unit {
+  if !signals::untracked(ui::reduced_motion) {
+    desktop_tokens::go_way(self.grow, v, 0.0, self.tempo.exit(), reach~, tint=0.0)
+  }
+  desktop_tokens::go_way(self.seen, v, 0.0, self.tempo.exit(), reduced_fade_ms=motion::reduced_fade)
+}
+
+///| Whole and opaque at once (a tooltip taken over from its neighbour: drawn whole from its first frame).
+pub fn FloatWays::whole(self : FloatWays) -> Unit {
+  self.grow.stop()
+  self.seen.stop()
+  self.grow.put(1.0)
+  self.seen.put(1.0)
+}
+
+///| Gone at once (handed over to a neighbour that takes its place).
+pub fn FloatWays::gone(self : FloatWays) -> Unit {
+  self.grow.stop()
+  self.seen.stop()
+  self.grow.put(0.0)
+  self.seen.put(0.0)
+}
+
+///| How big it is drawn on `v` now (followed): `from` to `1`; `1` with motion reduced.
+pub fn FloatWays::scale(self : FloatWays, v : view::View) -> Double {
+  if ui::reduced_motion() {
+    1.0
+  } else {
+    self.from + (1.0 - self.from) * self.grow.shown(v)
+  }
+}
+
+///| How opaque it is drawn on `v` now (followed).
+pub fn FloatWays::shown(self : FloatWays, v : view::View) -> Double {
+  self.seen.shown(v)
+}
+
+///| Whether it is on its way on `v` (followed).
+pub fn FloatWays::goes(self : FloatWays, v : view::View) -> Bool {
+  self.seen.goes(v) || self.grow.goes(v)
+}
+
+///| Its ways stopped (it is let go).
+pub fn FloatWays::stop(self : FloatWays) -> Unit {
+  self.grow.stop()
+  self.seen.stop()
+}
+
+///| `ways` following `open` on `v`: coming as it turns on, going as it turns off, from wherever it is drawn; whole at
+///| once where it is open as it is made. `reach` read each time it sets out.
+pub fn FloatWays::follow(self : FloatWays, v : view::View, open : () -> Bool, reach~ : () -> Double) -> Unit {
+  if signals::untracked(open) {
+    self.whole()
+  }
+  v.reacts(open, fn(on : Bool) -> Unit {
+    let r = signals::untracked(reach)
+    if on {
+      self.come(v, reach=r)
+    } else {
+      self.go(v, reach=r)
+    }
+  }, at_start=false)
+}
+
+///| `v` made a floating card drawn as `ways` say: beside the node `anchor` says on `side`, lined up `along` it, `gap`
+///| off it, kept `float_edge` inside the window (turned to the other side where it has not the room); grown about the
+///| side it stands off its control and faded, all of it as one picture.
+pub fn float_beside(
+  v : view::View,
+  anchor~ : () -> view::NodeId,
+  ways~ : FloatWays,
+  side~ : view::Side,
+  along~ : view::Along = view::Along::Middle,
+  gap~ : Double,
+) -> view::View {
+  v
+  .over(view::Live::Is(true))
+  .beside_by(view::Live::By(anchor), side~, along~, offset=gap, padding=desktop_tokens::float_edge)
+  .scale(view::Live::By(fn() { ways.scale(v) }), about=view::Pivot::FromBeside)
+  .group_alpha(view::Live::By(fn() { ways.shown(v) }))
+}
+
+///| How far a card `w` wide grows at most: what its farthest edge moves as it grows whole.
+pub fn float_reach(ways : FloatWays, w : Double) -> Double {
+  (1.0 - ways.from) * w
+}
+
+///| A layer the cards of one kind of floating thing are made in (a page's hover cards, its menus): put over a page's
+///| content by `FloatLayerHost`, a kind that must stand under another put first. A component handed it makes its card
+///| there (`FloatLayer::holds`), let go as the component is.
+pub struct FloatLayer {
+  keys : signals::Signal[Array[Int]]
+  made : signals::Ref[Array[(Int, (view::View) -> Unit)]]
+}
+
+///| A layer holding no card yet.
+pub fn FloatLayer::new() -> FloatLayer {
+  FloatLayer::{ keys: signals::signal([]), made: signals::ref_new([]) }
+}
+
+///| `make` making a card in the layer for as long as `owner` lives.
+pub fn FloatLayer::holds(self : FloatLayer, owner : view::View, make : (view::View) -> Unit) -> Unit {
+  let key = view::next_phys_id()
+  self.made.v.push((key, make))
+  let now = signals::untracked(fn() { self.keys.get() })
+  let next = now.copy()
+  next.push(key)
+  self.keys.set(next)
+  let _ = owner.owns(fn() {
+    let left : Array[(Int, (view::View) -> Unit)] = []
+    for e in self.made.v {
+      if e.0 != key {
+        left.push(e)
+      }
+    }
+    self.made.v = left
+    let kept : Array[Int] = []
+    for k in signals::untracked(fn() { self.keys.get() }) {
+      if k != key {
+        kept.push(k)
+      }
+    }
+    self.keys.set(kept)
+  })
+}
+
+///| `layer` put over what `parent` holds: taking no press itself (what is under it is pressed through it), each card
+///| handed to it made in it, in the order handed.
+#render_thread
+pub fn FloatLayerHost(parent : view::View, layer~ : FloatLayer) -> view::View {
+  parent.box(fn(l : view::View) -> Unit {
+    let _ = l.over(view::Live::Is(true)).points(view::Live::Is(false))
+    l.each(fn() { layer.keys.get() }, fn(k : Int) { k }, fn(slot : view::View, k : signals::Signal[Int]) -> Unit {
+      let _ = slot.over(view::Live::Is(true)).points(view::Live::Is(false))
+      let key = signals::untracked(fn() { k.get() })
+      for e in layer.made.v {
+        if e.0 == key {
+          (e.1)(slot)
+        }
+      }
+    }, at_once=true)
+  })
+}
+
+///| Where a floating card of `owner` is made: in `layer` where one is handed, else in `owner` itself (drawn in the
+///| tree's order there).
+pub fn float_host(owner : view::View, layer : Option[FloatLayer], make : (view::View) -> Unit) -> Unit {
+  match layer {
+    Some(l) => l.holds(owner, make)
+    None =>
+    owner.box(fn(slot : view::View) -> Unit {
+      let _ = slot.over(view::Live::Is(true)).points(view::Live::Is(false))
+      make(slot)
+    })
+  }
+}

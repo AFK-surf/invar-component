@@ -1,0 +1,564 @@
+///| The command palette (`Command`) and the palette in a dialog that `⌘K` brings (`CommandDialog`): a search line
+///| over a list of choices in groups under quiet headings. What is typed filters and orders the choices as cmdk does
+///| (`headless::cmdk_filter`: fuzzy, the best match first, each group by its best, the groups' rules gone while a word
+///| is typed); nothing matching, it says so (`empty`). The keys stay in the search line: `↓` `↑` move the highlighted
+///| choice (passing the disabled ones), `Return` chooses it, the pointer coming onto one highlights it, a press chooses
+///| it. A choice may lead with a glyph and end with its shortcut's key caps (`Shortcut`).
+///|
+///| Its rows are all one height (`command_row_h`), so its list is windowed (`View::list_uniform`): only the rows that
+///| show are made, whatever it holds, a row leaving sight given to the one coming in. Typing lays out the rows that
+///| show and no more (as many for ten thousand choices as for ten); the list keeps its height
+///| (`command_rows` rows), so the palette never jumps as it filters. The highlight is a quiet fill turning on
+///| `Motion::Small` (`selection_fill`, a colour: nothing laid out). A group's heading carries the one rule between it and
+///| the group before (`separator_over`, its ink alone shown or not), the search line one rule under it: never two rules
+///| together, none first or last.
+///|
+///| `CommandDialog` holds a palette `command_w` wide a share of the way down its window (`command_top_share`) over a
+///| scrim, modal while it is up: made once and laid out once, it comes and goes on `command_tempo` (grown from
+///| `command_from_scale`, faded with its scrim) on the compositor. `⌘K` (`Ctrl` `K` elsewhere) opens and closes it from
+///| anywhere in its window; Escape empties its search line, empty closes it; a press on the scrim closes it; choosing
+///| closes it. Its search line is emptied once it has gone, so it opens fresh.
+
+import "desktop_tokens"
+import "headless"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| A choice of a palette: `key` what choosing it tells (the same as long as it is the same choice), `label` what is
+///| shown and searched, `group` the heading it stands under (`""` none: before the groups), `glyph` the icon it leads
+///| with (`""` none), `keywords` searched but not shown, `mods` and `shortcut` its shortcut's caps (`""` none), and
+///| whether it is `disabled` (shown, passed over by the keys, never chosen).
+#derive(Eq)
+pub struct CommandItem {
+  key : String
+  label : String
+  group : String
+  glyph : String
+  keywords : Array[String]
+  mods : Array[desktop_tokens::KeyMod]
+  shortcut : String
+  disabled : Bool
+}
+
+///| A choice keyed `key`, called `label` (the rest as `CommandItem` says).
+pub fn CommandItem::new(
+  key : String,
+  label : String,
+  group~ : String = "",
+  glyph~ : String = "",
+  keywords~ : Array[String] = [],
+  mods~ : Array[desktop_tokens::KeyMod] = [],
+  shortcut~ : String = "",
+  disabled~ : Bool = false,
+) -> CommandItem {
+  CommandItem::{ key, label, group, glyph, keywords, mods, shortcut, disabled }
+}
+
+///| A row of the list: a group's heading (its name, and whether it carries the rule between it and the group before),
+///| or a choice (where it is among the palette's choices).
+#derive(Eq)
+enum CommandRow {
+  CommandHead(String, Bool)
+  CommandChoice(Int)
+}
+
+///| The rows the list shows of `entries` (cmdk's), the rules folded into the headings they stand over; none while a
+///| word is typed (`searching`: the groups ordered by their best match, a heading alone tells them apart).
+fn command_rows_of(entries : Array[headless::CmdkEntry[Int]], searching : Bool) -> Array[CommandRow] {
+  let out : Array[CommandRow] = Array::with_capacity(entries.length())
+  let mut rule = false
+  for e in entries {
+    match e {
+      headless::CmdkEntry::Separator(_) => rule = !searching
+      headless::CmdkEntry::Heading(name) => {
+        out.push(CommandHead(name, rule))
+        rule = false
+      }
+      headless::CmdkEntry::Item(it, _) => out.push(CommandChoice(it.key))
+    }
+  }
+  out
+}
+
+///| `items` as cmdk scores them, each keyed by where it is.
+fn command_cmdk(items : Array[CommandItem]) -> Array[headless::CmdkItem[Int]] {
+  let out : Array[headless::CmdkItem[Int]] = Array::with_capacity(items.length())
+  for i, it in items {
+    out.push(headless::cmdk_item(i, it.label, keywords=it.keywords, group=it.group, disabled=it.disabled))
+  }
+  out
+}
+
+///| What a palette's parts share: its choices, what is typed, cmdk's rows and the list's, the highlighted choice.
+struct CommandState {
+  items : () -> Array[CommandItem]
+  field : ui::Field
+  entries : signals::Computed[Array[headless::CmdkEntry[Int]]]
+  rows : signals::Computed[Array[CommandRow]]
+  selected : signals::Signal[Option[Int]]
+  scroll : view::Scroll
+  wraps : Bool
+}
+
+///| The highlight moved `by` (cmdk's way: the disabled passed over).
+fn CommandState::move_by(self : CommandState, by : headless::CmdkMove) -> Unit {
+  let entries = self.entries.get()
+  self.selected.set(headless::cmdk_move(entries, self.selected.untracked(), by, wraps=self.wraps))
+}
+
+///| The choice highlighted now, where there is one and it can be chosen.
+fn CommandState::chosen(self : CommandState) -> Option[CommandItem] {
+  match self.selected.untracked() {
+    Some(i) => {
+      let items = signals::untracked(self.items)
+      if i >= 0 && i < items.length() && !items[i].disabled { Some(items[i]) } else { None }
+    }
+    None => None
+  }
+}
+
+///| The list scrolled so the highlighted choice shows (`vh` how tall what shows of it is, `list` its node).
+fn CommandState::keep_in_sight(self : CommandState, list : view::View, vh : Double) -> Unit {
+  guard self.selected.untracked() is Some(k) else { return }
+  let rows = self.rows.get()
+  let h = desktop_tokens::command_row_h
+  for i, r in rows {
+    if r == CommandChoice(k) {
+      let top = i.to_double() * h
+      let at = self.scroll.at(list.tree)
+      if top < at {
+        self.scroll.put(top)
+      } else if top + h > at + vh {
+        self.scroll.put(top + h - vh)
+      }
+      return
+    }
+  }
+}
+
+///| A palette of `items` (followed) in `parent`, `on_select` told the key of what is chosen. `label`: what a screen
+///| reader calls it; `placeholder`: what its search line says while empty; `empty`: what it says where nothing
+///| matches. `field` (where given): its search line's words, a caller's to read or set. `rows`: how many rows its list
+///| shows before it scrolls. `wraps`: `↓` past the last comes to the first. The node.
+#render_thread
+pub fn Command(
+  parent : view::View,
+  items~ : () -> Array[CommandItem],
+  on_select~ : (String) -> Unit,
+  label~ : String = "Command palette",
+  placeholder~ : String = "Type a command or search…",
+  empty~ : String = "No results found.",
+  field? : ui::Field,
+  rows~ : Int = desktop_tokens::command_rows,
+  wraps~ : Bool = false,
+) -> view::View {
+  let field = match field {
+    Some(f) => f
+    None => ui::Field::new()
+  }
+  parent.box(fn(root : view::View) -> Unit {
+    let _ = surface(root, SurfaceKind::Menu, radius=SurfaceRadius::R(desktop_tokens::command_r), liquid=LiquidLook::sheet(overlay=true))
+    let _ = root.clips(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+    said_group(root, label)
+    let entries = signals::computed_ref(fn(_last) { headless::cmdk_filter(command_cmdk(items()), field.text()) }, loc="command entries")
+    let list_rows = signals::computed_ref(fn(_last) { command_rows_of(entries.get(), field.text().trim() != "") }, loc="command rows")
+    // (what typing changes reaches each row that shows, and no more: as many for ten thousand choices as for ten,
+    // the list windowed; told to them as one broadcast)
+    list_rows.set_broadcast(true)
+    let _ = root.owns(fn() {
+      list_rows.dispose()
+      entries.dispose()
+    })
+    let st = CommandState::{
+      items,
+      field,
+      entries,
+      rows: list_rows,
+      selected: signals::signal(signals::untracked(fn() { headless::cmdk_first(entries.get()) })),
+      scroll: view::Scroll::list(),
+      wraps,
+    }
+    // (what is typed changed: the highlight on the first that can be chosen, the list at its top; the choices changed
+    // else: the highlight kept where it still shows)
+    let typed = signals::ref_new(signals::untracked(fn() { field.text() }))
+    root.reacts(fn() { entries.get() }, at_start=false, fn(e : Array[headless::CmdkEntry[Int]]) {
+      let now = signals::untracked(fn() { field.text() })
+      if now != typed.v {
+        typed.v = now
+        st.selected.set(headless::cmdk_first(e))
+        if st.scroll.at(root.tree) > 0.0 {
+          st.scroll.put(0.0)
+        }
+      } else {
+        st.selected.set(headless::cmdk_keep(e, st.selected.untracked()))
+      }
+    })
+    let choose = fn() {
+      match st.chosen() {
+        Some(it) => on_select(it.key)
+        None => ()
+      }
+    }
+    command_search(root, st, label, placeholder, choose)
+    let _ = Separator(root)
+    command_list(root, st, rows, empty, choose)
+  })
+}
+
+///| The search line of palette `st`: a magnifier, then its words, the keys moving the highlight.
+fn command_search(root : view::View, st : CommandState, label : String, placeholder : String, choose : () -> Unit) -> Unit {
+  let style = desktop_tokens::command_input_style
+  let _ = root.box(fn(line : view::View) -> Unit {
+    let x = desktop_tokens::command_input_pad
+    let _ = line
+    .row(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .height(view::Live::Is(Some(desktop_tokens::command_input_h)))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .padding(view::Live::By(fn() {
+      let p = desktop_tokens::theme(line).gap(x)
+      (p, 0.0, p, 0.0)
+    }))
+    let _ = Glyph(line, name="search", size=desktop_tokens::command_icon, ink=Ink::Secondary)
+    let _ = line.box(fn(slot : view::View) -> Unit {
+      let _ = gives_way(slot)
+      .height(view::Live::Is(Some(desktop_tokens::command_input_h)))
+      .margin(view::Live::By(fn() { (desktop_tokens::theme(slot).gap(desktop_tokens::command_icon_gap), 0.0, 0.0, 0.0) }))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .center()
+      let k = fn() { desktop_tokens::type_scale() }
+      let f = ui::field(
+        slot,
+        st.field,
+        placeholder~,
+        size_by=fn() { ui::sp_from(k(), style.size() * k()) },
+        line_by=fn() { ui::sp_from(k(), style.line() * k()) },
+        max_lines=1,
+        enter_sends=true,
+        submitted=fn(_text : String) { choose() },
+        label~,
+        colors_by=fn() { (ink_on(slot, Ink::Primary), ink_on(slot, Ink::Tertiary), desktop_tokens::theme(slot).accent) },
+      )
+      let _ = f
+      .fills_across(view::Live::Is(true))
+      .cursor(view::Live::Is(Some(view::Cursor::IBeam)))
+      .on_focused_key_first(fn(k : view::Key) -> Bool {
+        if k.mods != 0 {
+          return false
+        }
+        if k.code == ui::key_code_down {
+          st.move_by(headless::CmdkMove::NextItem)
+          true
+        } else if k.code == ui::key_code_up {
+          st.move_by(headless::CmdkMove::PrevItem)
+          true
+        } else if k.code == ui::key_escape && st.field.text() != "" {
+          st.field.set("")
+          true
+        } else {
+          false
+        }
+      })
+    })
+  })
+}
+
+///| The list of palette `st`, `rows` rows tall, `empty` said where nothing matches; a row pressed chooses.
+fn command_list(root : view::View, st : CommandState, rows : Int, empty : String, choose : () -> Unit) -> Unit {
+  let h = desktop_tokens::command_row_h
+  let pad = desktop_tokens::command_pad
+  let vh = rows.to_double() * h
+  let _ = root.box(fn(area : view::View) -> Unit {
+    let _ = area.shrink(view::Live::Is(0.0)).height(view::Live::Is(Some(vh + 2.0 * pad))).padding(view::Live::Is((pad, pad, pad, pad)))
+    let _ = area.box(fn(list : view::View) -> Unit {
+      let _ = list.says(view::Live::Is(Some(view::said(view::Role::Listbox, label="Results"))))
+      let lit = list.selected(fn() { st.selected.get() })
+      // (how many rows: read by the list for each row it places, told once as typing changes it)
+      let count = signals::computed(fn(_last) { st.rows.get().length() }, loc="command count")
+      count.set_broadcast(true)
+      let _ = list.owns(fn() { count.dispose() })
+      let _ = list.list_uniform(fn() { count.get() }, h, fn(row : view::View, i : () -> Int) -> Unit {
+        command_row(row, st, i, lit, choose)
+      }, scroll=st.scroll)
+      // (the highlight kept in sight as the keys move it)
+      list.reacts(fn() { st.selected.get() }, at_start=false, fn(_s : Option[Int]) { st.keep_in_sight(list, vh) })
+    })
+    // (nothing matches: said in the middle of the list's room)
+    let _ = area.box(fn(none : view::View) -> Unit {
+      let _ = none
+      .over(view::Live::Is(true))
+      .center()
+      .points(view::Live::Is(false))
+      .group_alpha(view::Live::By(fn() { if st.rows.get().length() == 0 { 1.0 } else { 0.0 } }))
+      let _ = Label(none, text=fn() { empty }, ink=Ink::Secondary, centered=true)
+    })
+  })
+}
+
+///| What a row of the list shows: a group's heading (its name, whether it carries the rule over it), a choice (where
+///| it is among the palette's choices, and what it is), or nothing (a row past the end, on its way out).
+#derive(Eq)
+enum CommandShown {
+  CommandShowsHead(String, Bool)
+  CommandShowsChoice(Int, CommandItem)
+  CommandShowsNone
+}
+
+///| Row `n` of palette `st` as it shows now.
+fn command_shown(st : CommandState, n : Int) -> CommandShown {
+  let rows = st.rows.get()
+  if n < 0 || n >= rows.length() {
+    return CommandShowsNone
+  }
+  match rows[n] {
+    CommandHead(name, rule) => CommandShowsHead(name, rule)
+    CommandChoice(k) => {
+      let items = (st.items)()
+      if k >= 0 && k < items.length() { CommandShowsChoice(k, items[k]) } else { CommandShowsNone }
+    }
+  }
+}
+
+///| What one row reads of what it shows, each its own (a binding told only as what it reads of the row changes):
+///| whether it is a heading, a heading's name and its rule, a choice's key, words, glyph, caps and whether it is off.
+struct CommandRowReads {
+  head : () -> Bool
+  name : () -> String
+  rule : () -> Bool
+  key : () -> Int
+  words : () -> String
+  glyph : () -> String
+  caps : () -> Option[(Array[desktop_tokens::KeyMod], String)]
+  off : () -> Bool
+  choice : () -> Bool
+}
+
+///| What `f` reads of what `shown` says, a computed of its own (told only as that changes), its letting go kept in
+///| `made`.
+fn command_part[T : Eq](made : Array[() -> Unit], shown : () -> CommandShown, f : (CommandShown) -> T) -> () -> T {
+  let c = signals::computed(fn(_last) { f(shown()) })
+  made.push(fn() { c.dispose() })
+  fn() { c.get() }
+}
+
+///| The reads of a row showing what `shown` says, each a computed of its own let go with `row`.
+fn command_row_reads(row : view::View, shown : () -> CommandShown) -> CommandRowReads {
+  let made : Array[() -> Unit] = []
+  let reads = CommandRowReads::{
+    head: command_part(made, shown, fn(s : CommandShown) { s is CommandShowsHead(_, _) }),
+    name: command_part(made, shown, fn(s : CommandShown) { match s { CommandShowsHead(n, _) => n; _ => "" } }),
+    rule: command_part(made, shown, fn(s : CommandShown) { s is CommandShowsHead(_, true) }),
+    key: command_part(made, shown, fn(s : CommandShown) { match s { CommandShowsChoice(k, _) => k; _ => -1 } }),
+    words: command_part(made, shown, fn(s : CommandShown) { match s { CommandShowsChoice(_, it) => it.label; _ => "" } }),
+    glyph: command_part(made, shown, fn(s : CommandShown) { match s { CommandShowsChoice(_, it) => it.glyph; _ => "" } }),
+    caps: command_part(made, shown, fn(s : CommandShown) {
+      match s {
+        CommandShowsChoice(_, it) if it.shortcut != "" => Some((it.mods, it.shortcut))
+        _ => None
+      }
+    }),
+    off: command_part(made, shown, fn(s : CommandShown) { match s { CommandShowsChoice(_, it) => it.disabled; _ => true } }),
+    choice: command_part(made, shown, fn(s : CommandShown) { s is CommandShowsChoice(_, _) }),
+  }
+  let _ = row.owns(fn() {
+    for f in made {
+      f()
+    }
+  })
+  reads
+}
+
+///| Row `i` of palette `st`'s list (the node given to another row as it scrolls): a heading or a choice, read once
+///| for the row (`shown`) and in its parts (`CommandRowReads`), so typing wakes only what changes. `lit`: whether a
+///| choice is the highlighted one, told only to the two rows the highlight leaves and comes to.
+fn command_row(row : view::View, st : CommandState, i : () -> Int, lit : (Int) -> Bool, choose : () -> Unit) -> Unit {
+  let shown = signals::computed(fn(_last) { command_shown(st, i()) }, loc="command shown")
+  let _ = row.owns(fn() { shown.dispose() })
+  let rd = command_row_reads(row, fn() { shown.get() })
+  // (both made once, the one it is shown: a row turned from a heading to a choice as it is typed makes nothing)
+  let _ = row.box(fn(r : view::View) -> Unit {
+    let _ = r.over(view::Live::Is(true)).hides(view::Live::By(fn() { !(rd.head)() })).group_alpha(view::Live::By(fn() { if (rd.head)() { 1.0 } else { 0.0 } }))
+    command_head(r, rd)
+  })
+  let _ = row.box(fn(r : view::View) -> Unit {
+    let _ = r.over(view::Live::Is(true)).hides(view::Live::By(fn() { !(rd.choice)() }))
+    command_choice(r, st, rd, lit, choose)
+  })
+}
+
+///| A group's heading: its name, Caption medium in the secondary ink at the foot of its row, the rule between it and
+///| the group before over its top where it carries it.
+fn command_head(r : view::View, rd : CommandRowReads) -> Unit {
+  let x = desktop_tokens::command_row_pad
+  let _ = r
+  .row(view::Live::Is(true))
+  .lines_up(view::Live::Is(Some(view::Along::End)))
+  .padding(view::Live::By(fn() {
+    let p = desktop_tokens::theme(r).gap(x)
+    (p, 0.0, p, desktop_tokens::sp_4)
+  }))
+  .says(view::Live::By(fn() { Some(view::said(view::Role::Heading, label=(rd.name)())) }))
+  separator_over(r, ink_shown=fn() { if (rd.rule)() { 1.0 } else { 0.0 } })
+  let _ = Label(r, text=rd.name, style=desktop_tokens::command_heading_style, weight=desktop_tokens::command_heading_weight, ink=Ink::Secondary, lines=Lines::One)
+}
+
+///| A choice: its glyph, its words, its shortcut's caps at its end; highlighted as the palette says, the pointer coming
+///| onto it highlighting it, a press choosing it; faded and passed over where it is disabled.
+fn command_choice(r : view::View, st : CommandState, rd : CommandRowReads, lit : (Int) -> Bool, choose : () -> Unit) -> Unit {
+  let on = fn() { !(rd.off)() && lit((rd.key)()) }
+  let _ = pressable(r, label=rd.words, on_press=fn() {
+    st.selected.set(Some(signals::untracked(rd.key)))
+    choose()
+  }, feel=PressFeel::None, role=view::Role::Option, selected=on, disabled=rd.off)
+  let _ = r.focusable(view::Live::Is(false))
+  let _ = selection_fill(r, selected=on)
+  let x = desktop_tokens::command_row_pad
+  let _ = r
+  .row(view::Live::Is(true))
+  .lines_up(view::Live::Is(Some(view::Along::Middle)))
+  .padding(view::Live::By(fn() {
+    let p = desktop_tokens::theme(r).gap(x)
+    (p, 0.0, p, 0.0)
+  }))
+  .gap(view::Live::By(fn() { desktop_tokens::theme(r).gap(desktop_tokens::command_row_gap) }))
+  .group_alpha(view::Live::By(fn() {
+    if !(rd.choice)() {
+      0.0
+    } else if (rd.off)() {
+      desktop_tokens::press_off_alpha
+    } else {
+      1.0
+    }
+  }))
+  // (the pointer coming onto it highlights it)
+  r.reacts(fn() { r.pointed() }, at_start=false, fn(now : Bool) {
+    if now && !signals::untracked(rd.off) {
+      st.selected.set(Some(signals::untracked(rd.key)))
+    }
+  })
+  r.switch_by(rd.glyph, fn(g : view::View, name : String) -> Unit {
+    if name != "" {
+      let _ = Glyph(g, name~, size=desktop_tokens::command_icon, ink=Ink::Secondary)
+    }
+  })
+  let _ = r.box(fn(w : view::View) -> Unit {
+    let _ = gives_way(w).lines_up(view::Live::Is(Some(view::Along::Middle))).row(view::Live::Is(true))
+    let _ = Label(w, text=rd.words, style=desktop_tokens::command_row_style, lines=Lines::One)
+  })
+  r.switch_by(rd.caps, fn(k : view::View, caps : Option[(Array[desktop_tokens::KeyMod], String)]) -> Unit {
+    match caps {
+      Some((mods, key)) => { let _ = Shortcut(k, mods~, key~) }
+      None => ()
+    }
+  })
+}
+
+///| A palette of `items` in a dialog over `parent` (put it over a page's content, last), up while `open` says (`⌘K`
+///| toggling it from anywhere in its window where `shortcut`), `on_select` told the key of what is chosen as it closes.
+///| `label`, `placeholder`, `empty`, `rows` and `wraps` as `Command` says. The node of its layer.
+#render_thread
+pub fn CommandDialog(
+  parent : view::View,
+  open~ : signals::Signal[Bool],
+  items~ : () -> Array[CommandItem],
+  on_select~ : (String) -> Unit,
+  label~ : String = "Command palette",
+  placeholder~ : String = "Type a command or search…",
+  empty~ : String = "No results found.",
+  shortcut~ : Bool = true,
+  rows~ : Int = desktop_tokens::command_rows,
+  wraps~ : Bool = false,
+) -> view::View {
+  let field = ui::Field::new()
+  let ways = FloatWays::new(tempo=desktop_tokens::command_tempo, from=desktop_tokens::command_from_scale)
+  parent.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    let card_w = fn() {
+      let room = layer.window_w() - 2.0 * desktop_tokens::float_edge
+      if room < desktop_tokens::command_w { room } else { desktop_tokens::command_w }
+    }
+    let close = fn() { view::transition(fn() { open.set(false) }) }
+    // (the key opens and closes it from anywhere in its window)
+    if shortcut {
+      let _ = layer.on_key(fn(k : view::Key) -> Bool {
+        let p = desktop_tokens::platform_now(layer)
+        if k.code != ui::key_of_char(desktop_tokens::command_key) || k.mods != command_mods(p) {
+          return false
+        }
+        view::transition(fn() { open.set(!open.get()) })
+        true
+      })
+    }
+    let _ = headless::overlay(
+      layer,
+      fn(_how : headless::OverlayDismiss) { close() },
+      fn(v : view::View, _o : headless::Overlay) {
+        let _ = v.over(view::Live::Is(true)).owns(fn() { ways.stop() })
+        ways.follow(v, fn() { open.get() }, reach=fn() { float_reach(ways, card_w()) })
+        // (the search line taken as it opens (once the change that opens it is done, the layer live), emptied once
+        // it has gone)
+        // (the emptying of a palette on its way out called off as it opens again before it is gone)
+        let emptying : signals::Ref[() -> Unit] = signals::ref_new(fn() { () })
+        let take = fn() {
+          (emptying.v)()
+          emptying.v = fn() { () }
+          let _ = v.at_moment(v.cause_at() + desktop_tokens::frame_budget_ms, fn() {
+            if open.untracked() {
+              field.focus()
+            }
+          })
+        }
+        if open.untracked() {
+          take()
+        }
+        v.reacts(fn() { open.get() }, at_start=false, fn(on : Bool) {
+          if on {
+            take()
+          } else {
+            (emptying.v)()
+            emptying.v = v.at_moment(ways.seen.end(), fn() {
+              if !open.untracked() {
+                field.set("")
+              }
+            })
+          }
+        })
+        // (the scrim: a press on it closes the palette)
+        let _ = v.box(fn(s : view::View) -> Unit {
+          let _ = s.over(view::Live::Is(true)).on_press(close).says(view::Live::Is(Some(view::said(view::Role::Button, label="Close"))))
+          let _ = surface(s, SurfaceKind::Canvas, tells=false, fill_by=fn() {
+            desktop_tokens::with_alpha(desktop_tokens::theme(s).scrim, ways.shown(s))
+          })
+        })
+        let _ = v.box(fn(col : view::View) -> Unit {
+          let _ = col
+          .over(view::Live::Is(true))
+          .points(view::Live::Is(false))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          .padding(view::Live::By(fn() { (0.0, col.window_h() * desktop_tokens::command_top_share, 0.0, 0.0) }))
+          let _ = col.box(fn(card : view::View) -> Unit {
+            let _ = card
+            .width(view::Live::By(fn() { Some(card_w()) }))
+            .scale(view::Live::By(fn() { ways.scale(card) }), about=view::Pivot::At(0.5, 0.0))
+            .group_alpha(view::Live::By(fn() { ways.shown(card) }))
+            let _ = Command(card, items~, on_select=fn(key : String) {
+              close()
+              on_select(key)
+            }, label~, placeholder~, empty~, field~, rows~, wraps~)
+          })
+        })
+      },
+      modal=true,
+      auto_focus=false,
+      inert=fn() { !open.get() },
+      label=fn() { label },
+    )
+  })
+}
+
+///| The modifiers a key of `p` is held with to open a palette: the command key on a Mac, `Ctrl` elsewhere.
+fn command_mods(p : desktop_tokens::DesktopPlatform) -> Int {
+  if p == desktop_tokens::DesktopPlatform::Mac { ui::mod_cmd } else { ui::mod_ctrl }
+}
