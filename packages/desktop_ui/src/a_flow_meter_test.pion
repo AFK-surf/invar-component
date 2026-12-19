@@ -1,0 +1,213 @@
+import "signals"
+import "ui"
+import "view"
+
+test "a_flow_meter: StackedBar, Funnel, Sankey, and Dial build valid batches and hit-test cleanly" {
+  let pal = flow_palette_default()
+
+  // 1. TokenBudget / ContextWindow stacked bar with capacity headroom and threshold ticks
+  let s_bar = flow_stacked_bar_spec(
+    [
+      flow_segment("sys", 12000.0),
+      flow_segment("tools", 18000.0),
+      flow_segment("history", 42000.0),
+      flow_segment("draft", 200.0, warned=true),
+    ],
+    capacity=128000.0,
+    thresholds=[flow_threshold(0.8), flow_threshold(0.95, color=0xEF4444FFL)],
+  )
+  let b_bar = flow_build_batch(s_bar, 480.0, 28.0, 2.0, flow_hit_none(), pal)
+  debug_assert(b_bar.rects.length() == 7, "track + 4 segments + 2 thresholds = 7 rects (got \{b_bar.rects.length()})")
+  let h_bar = flow_hit_test(s_bar, 480.0, 28.0, 30.0, 14.0, pal)
+  debug_assert(h_bar.target_kind == FlowHitKind::Segment && h_bar.id == "sys", "stacked bar hit resolves first segment")
+
+  // 2. Narrow StackedBar gap compression: hit-test matches drawn rects identically
+  let s_narrow = flow_stacked_bar_spec(
+    [flow_segment("a", 10.0), flow_segment("b", 10.0), flow_segment("c", 10.0), flow_segment("d", 10.0)],
+    gap=12.0,
+    min_segment_px=4.0,
+    padding=4.0,
+  )
+  let b_narrow = flow_build_batch(s_narrow, 36.0, 20.0, 2.0, flow_hit_none(), pal)
+  // b_narrow.rects[1..=4] are the 4 drawn segment rects (rects[0] is track)
+  for j in 0..<4 {
+    let r = b_narrow.rects[1 + j]
+    let h = flow_hit_test(s_narrow, 36.0, 20.0, r.x + r.w * 0.5, r.y + r.h * 0.5, pal)
+    debug_assert(h.target_kind == FlowHitKind::Segment && h.index == j, "narrow bar hit matches drawn rect \{j} (got \{h.index})")
+  }
+
+  // 3. GuardrailFunnel: exact horizontal box hit-testing (whitespace outside narrow stage misses!)
+  let s_fun = flow_funnel_spec([
+    flow_segment("requests", 1000.0),
+    flow_segment("pii_pass", 820.0),
+    flow_segment("policy_pass", 640.0),
+    flow_segment("delivered", 100.0),
+  ])
+  let b_fun = flow_build_batch(s_fun, 420.0, 200.0, 2.0, flow_hit_none(), pal)
+  debug_assert(b_fun.rects.length() == 4, "funnel emits 4 stage bars")
+  debug_assert(b_fun.shapes.length() == 3, "funnel emits 3 smooth cubic transition bands")
+  let last_r = b_fun.rects[3]
+  let h_fun_in = flow_hit_test(s_fun, 420.0, 200.0, last_r.x + last_r.w * 0.5, last_r.y + last_r.h * 0.5, pal)
+  debug_assert(h_fun_in.target_kind == FlowHitKind::Segment && h_fun_in.id == "delivered", "funnel hits narrow stage center")
+  let h_fun_out = flow_hit_test(s_fun, 420.0, 200.0, 12.0, last_r.y + last_r.h * 0.5, pal)
+  debug_assert(h_fun_out.target_kind == FlowHitKind::None, "funnel whitespace outside narrow stage must NOT hit")
+  let b_fun_4x = flow_build_batch(s_fun, 420.0, 200.0, 4.0, flow_hit_none(), pal)
+  debug_assert(
+    b_fun_4x.shapes[0].outlines[0].0.length() > b_fun.shapes[0].outlines[0].0.length(),
+    "funnel cubic connectors refine strictly with pixel_scale",
+  )
+
+  // 4. AutonomyDial with multi-zone arcs and detents
+  let s_dial = flow_dial_spec(
+    66.0,
+    zones=[
+      flow_segment("manual", 25.0),
+      flow_segment("assisted", 25.0),
+      flow_segment("auto", 25.0),
+      flow_segment("full", 25.0),
+    ],
+    min=0.0,
+    max=100.0,
+    detents=5,
+  )
+  let b_dial = flow_build_batch(s_dial, 220.0, 180.0, 2.0, flow_hit_none(), pal)
+  debug_assert(b_dial.shapes.length() >= 11, "dial draws 4 zones + active arc + 5 detents + pivot + halo + thumb")
+  debug_assert(b_dial.lines.length() == 1, "dial draws needle line")
+}
+
+test "a_flow_meter: Sankey tiny-flow fan-out never inverts ribbons and cubic hit-test matches exact curve at t=0.25" {
+  let pal = flow_palette_default()
+  // Counterexample: constrained height with 1 giant node + 1 tiny node fanning out into 4 tiny links
+  let s_tiny = flow_sankey_spec(
+    [
+      sankey_node("giant", 0),
+      sankey_node("tiny_src", 0),
+      sankey_node("t0", 1),
+      sankey_node("t1", 1),
+      sankey_node("t2", 1),
+      sankey_node("t3", 1),
+      sankey_node("sink", 1),
+    ],
+    [
+      sankey_link("giant", "sink", 10000.0),
+      sankey_link("tiny_src", "t0", 1.0),
+      sankey_link("tiny_src", "t1", 1.0),
+      sankey_link("tiny_src", "t2", 1.0),
+      sankey_link("tiny_src", "t3", 1.0),
+    ],
+  )
+  let lay = flow_layout_sankey(s_tiny, 320.0, 80.0, pal)
+  debug_assert(lay.ribbons.length() == 5, "all 5 links laid out")
+  for rb in lay.ribbons {
+    let nu = lay.nodes[rb.src_idx]
+    let nv = lay.nodes[rb.dst_idx]
+    debug_assert(
+      rb.y0_top >= nu.y - 1.0e-6 && rb.y0_top <= rb.y0_bot + 1.0e-6 && rb.y0_bot <= nu.y + nu.h + 1.0e-6,
+      "source ribbon port must never invert or overflow node (top=\{rb.y0_top}, bot=\{rb.y0_bot}, node=[\{nu.y}, \{nu.y + nu.h}])",
+    )
+    debug_assert(
+      rb.y1_top >= nv.y - 1.0e-6 && rb.y1_top <= rb.y1_bot + 1.0e-6 && rb.y1_bot <= nv.y + nv.h + 1.0e-6,
+      "target ribbon port must never invert or overflow node (top=\{rb.y1_top}, bot=\{rb.y1_bot}, node=[\{nv.y}, \{nv.y + nv.h}])",
+    )
+  }
+
+  // Exact cubic Bézier inversion check at t = 0.25 -> u_x = 0.296875
+  let t_solved = fm_solve_sankey_t(0.296875)
+  debug_assert((t_solved - 0.25).abs() < 1.0e-6, "fm_solve_sankey_t(0.296875) must equal 0.25 (got \{t_solved})")
+
+  // Steep diagonal ribbon hit-test at exact cubic point t = 0.25
+  let s_steep = flow_sankey_spec(
+    [sankey_node("top_l", 0), sankey_node("bot_l", 0), sankey_node("top_r", 1), sankey_node("bot_r", 1)],
+    [sankey_link("top_l", "bot_r", 10.0), sankey_link("bot_l", "top_r", 90.0)],
+  )
+  let lay_s = flow_layout_sankey(s_steep, 400.0, 260.0, pal)
+  let rb0 = lay_s.ribbons[0] // steep link top_l -> bot_r
+  let t = 0.25
+  let u = 1.0 - t
+  let px_curve = rb0.x0 + (rb0.x1 - rb0.x0) * 0.296875
+  let py_mid = u * u * (1.0 + 2.0 * t) * ((rb0.y0_top + rb0.y0_bot) * 0.5) +
+  t * t * (3.0 - 2.0 * t) * ((rb0.y1_top + rb0.y1_bot) * 0.5)
+  let hit = flow_hit_test_sankey(lay_s, s_steep, px_curve, py_mid)
+  debug_assert(hit.target_kind == FlowHitKind::SankeyLink && hit.index == 0, "exact cubic point at t=0.25 hits ribbon 0")
+
+  // Parallel Sankey links sharing identical (source_id, target_id) interpolate independently by occurrence index
+  let par_from = flow_sankey_spec(
+    [sankey_node("a", 0), sankey_node("b", 1)],
+    [sankey_link("a", "b", 10.0), sankey_link("a", "b", 90.0)],
+  )
+  let par_to = flow_sankey_spec(
+    [sankey_node("a", 0), sankey_node("b", 1)],
+    [sankey_link("a", "b", 30.0), sankey_link("a", "b", 50.0)],
+  )
+  let par_mid = flow_lerp_spec(par_from, par_to, 0.5)
+  debug_assert(
+    (par_mid.sankey_links[0].value - 20.0).abs() < 1.0e-6 && (par_mid.sankey_links[1].value - 70.0).abs() < 1.0e-6,
+    "parallel links morph independently to [20, 70] (got [\{par_mid.sankey_links[0].value}, \{par_mid.sankey_links[1].value}])",
+  )
+}
+
+test "a_flow_meter: 240Hz dial scrub feeds back into spec, laid == 0 on every frame and idle_2s == 0" {
+  let dial_val = signals::signal(25.0)
+  let dial_changes : signals::Ref[Int] = signals::ref_new(0)
+  let zones = [flow_segment("safe", 50.0), flow_segment("auto", 50.0)]
+
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      let _ = p.fixed(260.0, 200.0)
+      let _ = FlowMeter(
+        p,
+        spec=fn() { flow_dial_spec(dial_val.get(), zones=zones, detents=5) },
+        on_dial_change=fn(v) {
+          dial_changes.v = dial_changes.v + 1
+          dial_val.set(v)
+        },
+      )
+    })
+  }, w=260.0, h=200.0)
+
+  t.set_frame_period(1000.0 / 240.0)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+
+  let mut idle0 = 0
+  let end0 = t.time() + 2000.0
+  while t.time() < end0 {
+    if t.frame_as_host() { idle0 = idle0 + 1 }
+  }
+  debug_assert(idle0 == 0, "flow meter idle_2s at rest must be 0 (got \{idle0})")
+
+  let laid_seen : signals::Ref[Int] = signals::ref_new(0)
+  t.each_frame(Some(fn() {
+    let p = t.frame_perf()
+    laid_seen.v = laid_seen.v + (if p.tree_laid > p.laid { p.tree_laid } else { p.laid })
+  }))
+
+  // Hover & drag scrub dial at 240Hz -> feeds back into dial_val & spec -> laid == 0 on every frame
+  t.move_to(130.0, 60.0)
+  t.drag(90.0, 90.0, 180.0, 90.0, steps=8)
+  t.each_frame(None)
+  debug_assert(dial_changes.v > 0, "dial drag scrub actually fires on_dial_change (got \{dial_changes.v})")
+  debug_assert((dial_val.get() - 25.0).abs() > 1.0, "dial_val actually moved from 25.0 (got \{dial_val.get()})")
+  debug_assert(laid_seen.v == 0, "flow meter dial hover + drag scrub must have laid == 0 on every frame (got \{laid_seen.v})")
+
+  // Programmatic morph transition -> host-driven frames (without each_frame), laid == 0, settles to idle_2s == 0
+  dial_val.set(100.0)
+  let mut drawn_spring = 0
+  let end_m = t.time() + 450.0
+  while t.time() < end_m {
+    if t.frame_as_host() {
+      drawn_spring = drawn_spring + 1
+      let p = t.frame_perf()
+      laid_seen.v = laid_seen.v + (if p.tree_laid > p.laid { p.tree_laid } else { p.laid })
+    }
+  }
+  debug_assert(laid_seen.v == 0, "flow meter spring morph must have laid == 0 (got \{laid_seen.v})")
+  debug_assert(drawn_spring >= 10, "flow meter spring drives host frames at 240Hz (got \{drawn_spring})")
+
+  let mut idle1 = 0
+  let end1 = t.time() + 2000.0
+  while t.time() < end1 {
+    if t.frame_as_host() { idle1 = idle1 + 1 }
+  }
+  debug_assert(idle1 == 0, "flow meter idle_2s after settle must be 0 (got \{idle1})")
+}

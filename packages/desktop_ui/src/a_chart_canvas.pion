@@ -1,0 +1,2119 @@
+///| Shared 240Hz Cartesian + Polar chart canvas atom (`a_chart_canvas`).
+///| Single-node batch rendering (`View::rects` + `View::shapes` + `View::lines`) with:
+///| - Cartesian: Bar (grouped / stacked / horizontal / diverging), Line (unstacked fast-path, smooth/step curves),
+///|   Area (stacked with `.None`/`.Expand`/`.Sign`/`.Silhouette`/`.Wiggle` + gradient), Waterfall, LatencyRange.
+///| - Polar: Pie / Donut, Radar, RadialBar, Gauge — all empty-palette safe.
+///| - Visible-resolution O(N) min-max decimation prepared on data change so 240Hz spring morphing interpolates only
+///|   O(cols) visible points (paired by stable `series.id`), and controlled `active_index` changes never restart morph.
+///| - Exact O(S) hover overlay reusing the frame's stacked values & scale (no duplicate active dots, no NaN callbacks),
+///|   keyboard scrubbing (`Left`/`Right`/`Enter`), `laid == 0`, `idle_2s == 0`, adaptive `paint::curve_tol(pixel_scale)`.
+
+import "desktop_tokens"
+import "headless_core"
+import "motion"
+import "paint"
+import "signals"
+import "ui"
+import "view"
+
+///|
+let cc_pi : Double = 3.14159265358979323846
+
+///|
+let cc_tau : Double = 6.28318530717958647692
+
+///| Chart visualization kind supported by `a_chart_canvas`.
+#derive(Eq)
+pub enum ChartKind {
+  Bar
+  Line
+  Area
+  Waterfall
+  LatencyRange
+  Pie
+  Radar
+  RadialBar
+  Gauge
+}
+
+///| Padding around the inner plot area inside the canvas node.
+#derive(Eq)
+pub struct ChartPadding {
+  pub left : Double
+  pub top : Double
+  pub right : Double
+  pub bottom : Double
+}
+
+///|
+pub fn chart_padding(
+  left~ : Double = desktop_tokens::graph_chart_pad,
+  top~ : Double = desktop_tokens::graph_chart_pad,
+  right~ : Double = desktop_tokens::graph_chart_pad,
+  bottom~ : Double = desktop_tokens::graph_chart_pad,
+) -> ChartPadding {
+  ChartPadding::{ left, top, right, bottom }
+}
+
+///| Pure-data color palette for `a_chart_canvas` (derived from `desktop_tokens::Theme`).
+#derive(Eq)
+pub struct ChartPalette {
+  pub grid : Int64
+  pub axis : Int64
+  pub track : Int64
+  pub crosshair : Int64
+  pub cursor_band : Int64
+  pub halo : Int64
+  pub positive : Int64
+  pub negative : Int64
+  pub total : Int64
+  pub tick_radius : Double
+  pub series : Array[Int64]
+}
+
+///| Derive `ChartPalette` directly from a `desktop_tokens::Theme` (SuitePreset ChartColor + neutral hairlines).
+pub fn chart_palette_of(th : desktop_tokens::Theme) -> ChartPalette {
+  ChartPalette::{
+    grid: th.rule,
+    axis: th.hair,
+    track: th.track,
+    crosshair: desktop_tokens::with_alpha(th.ink2, 0.45),
+    cursor_band: th.hover,
+    halo: th.canvas,
+    positive: th.positive,
+    negative: th.danger,
+    total: th.ink2,
+    tick_radius: th.corner(desktop_tokens::r_xs),
+    series: [th.chart.c1, th.chart.c2, th.chart.c3, th.chart.c4, th.chart.c5, th.accent, th.positive, th.warning],
+  }
+}
+
+///| Default desktop chart palette for `dark`, derived from `desktop_tokens::Theme::of(dark)`.
+pub fn chart_palette_default(dark~ : Bool = false) -> ChartPalette {
+  chart_palette_of(desktop_tokens::Theme::of(dark))
+}
+
+///| One data series inside `ChartSpec`.
+#derive(Eq)
+pub struct ChartSeriesData {
+  pub id : String
+  pub values : Array[Double]
+  pub lows : Array[Double]
+  pub mids : Array[Double]
+  pub is_total : Array[Bool]
+  pub color : Int64
+  pub stack_id : String
+  pub curve : headless_core::Curve
+  pub stroke_width : Double
+  pub bar_radius : Double
+  pub dashed : Array[Double]
+  pub fill_alpha : Double
+}
+
+///| Construct a `ChartSeriesData` with token-backed desktop defaults.
+pub fn chart_series(
+  id : String,
+  values : Array[Double],
+  lows~ : Array[Double] = [],
+  mids~ : Array[Double] = [],
+  is_total~ : Array[Bool] = [],
+  color~ : Int64 = 0L,
+  stack_id~ : String = "",
+  curve~ : headless_core::Curve = headless_core::Curve::MonotoneX,
+  stroke_width~ : Double = desktop_tokens::graph_chart_stroke_w,
+  bar_radius~ : Double = desktop_tokens::graph_chart_bar_radius,
+  dashed~ : Array[Double] = [],
+  fill_alpha~ : Double = desktop_tokens::graph_chart_fill_alpha,
+) -> ChartSeriesData {
+  ChartSeriesData::{ id, values, lows, mids, is_total, color, stack_id, curve, stroke_width, bar_radius, dashed, fill_alpha }
+}
+
+///| Complete pure-data specification for a chart frame.
+#derive(Eq)
+pub struct ChartSpec {
+  pub kind : ChartKind
+  pub series : Array[ChartSeriesData]
+  pub horizontal : Bool
+  pub stack_offset : headless_core::StackOffset
+  pub domain_min : Option[Double]
+  pub domain_max : Option[Double]
+  pub padding : ChartPadding
+  pub inner_ratio : Double
+  pub start_angle : Double
+  pub end_angle : Double
+  pub pad_angle : Double
+  pub corner_radius : Double
+  pub bar_gap : Double
+  pub category_gap : Double
+  pub show_grid : Bool
+  pub grid_lines : Int
+  pub show_crosshair : Bool
+  pub show_dots : Bool
+  pub active_index : Option[Int]
+  pub gauge_value : Double
+  pub gauge_max : Double
+  pub gauge_thresholds : Array[(Double, Int64)]
+}
+
+///| Construct a `ChartSpec` with token-backed desktop defaults.
+pub fn chart_spec(
+  kind : ChartKind,
+  series~ : Array[ChartSeriesData] = [],
+  horizontal~ : Bool = false,
+  stack_offset~ : headless_core::StackOffset = headless_core::StackOffset::None,
+  domain_min? : Double,
+  domain_max? : Double,
+  padding~ : ChartPadding = chart_padding(),
+  inner_ratio~ : Double = desktop_tokens::graph_chart_inner_ratio,
+  start_angle~ : Double = 0.0,
+  end_angle~ : Double = cc_tau,
+  pad_angle~ : Double = desktop_tokens::graph_chart_pad_angle,
+  corner_radius~ : Double = desktop_tokens::graph_chart_bar_radius,
+  bar_gap~ : Double = desktop_tokens::graph_chart_bar_gap,
+  category_gap~ : Double = desktop_tokens::graph_chart_category_gap,
+  show_grid~ : Bool = true,
+  grid_lines~ : Int = 4,
+  show_crosshair~ : Bool = true,
+  show_dots~ : Bool = false,
+  active_index? : Int,
+  gauge_value~ : Double = 0.0,
+  gauge_max~ : Double = 100.0,
+  gauge_thresholds~ : Array[(Double, Int64)] = [],
+) -> ChartSpec {
+  ChartSpec::{
+    kind,
+    series,
+    horizontal,
+    stack_offset,
+    domain_min,
+    domain_max,
+    padding,
+    inner_ratio,
+    start_angle,
+    end_angle,
+    pad_angle,
+    corner_radius,
+    bar_gap,
+    category_gap,
+    show_grid,
+    grid_lines,
+    show_crosshair,
+    show_dots,
+    active_index,
+    gauge_value,
+    gauge_max,
+    gauge_thresholds,
+  }
+}
+
+///| Hover / selection result in canvas coordinates (used for crosshair, active dot, and external tooltips).
+#derive(Eq)
+pub struct ChartHover {
+  pub index : Int
+  pub series_index : Int
+  pub x : Double
+  pub y : Double
+  pub value : Double
+}
+
+///| Empty hover state.
+pub fn chart_hover_none() -> ChartHover {
+  ChartHover::{ index: -1, series_index: -1, x: 0.0, y: 0.0, value: 0.0 }
+}
+
+///| Single-node GPU batch emitted by the pure-core chart builder (retains stacked values & domain for O(S) hover sync).
+#derive(Eq)
+pub struct ChartBatch {
+  pub rects : Array[paint::Rect]
+  pub shapes : Array[paint::Shape]
+  pub lines : Array[paint::Line]
+  pub hover : ChartHover
+  pub domain_lo : Double
+  pub domain_hi : Double
+  pub ticks : Array[Double]
+  pub stack_hi : Array[Array[Double]]
+}
+
+// ── Pure helpers ───────────────────────────────────────────────────────────
+
+///|
+fn cc_min(a : Double, b : Double) -> Double {
+  if a < b { a } else { b }
+}
+
+///|
+fn cc_max(a : Double, b : Double) -> Double {
+  if a > b { a } else { b }
+}
+
+///|
+fn cc_finite(x : Double) -> Bool {
+  x == x && x < 1.0e300 && x > -1.0e300
+}
+
+///|
+fn cc_clamp(x : Double, lo : Double, hi : Double) -> Double {
+  if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+///|
+fn cc_lerp(a : Double, b : Double, t : Double) -> Double {
+  a + (b - a) * t
+}
+
+///| Safe color slot lookup: never panics even when a caller supplies `ChartPalette.series = []`.
+fn cc_palette_slot(pal : ChartPalette, idx : Int) -> Int64 {
+  let n = pal.series.length()
+  if n == 0 {
+    return desktop_tokens::Theme::light().chart.c1
+  }
+  pal.series[if idx >= 0 { idx % n } else { 0 }]
+}
+
+///|
+fn cc_series_color(pal : ChartPalette, s : ChartSeriesData, idx : Int) -> Int64 {
+  if s.color != 0L { s.color } else { cc_palette_slot(pal, idx) }
+}
+
+///|
+fn cc_category_count(series : Array[ChartSeriesData]) -> Int {
+  let mut m = 0
+  for s in series {
+    if s.values.length() > m { m = s.values.length() }
+    if s.lows.length() > m { m = s.lows.length() }
+  }
+  m
+}
+
+///| First finite `(series_index, value)` across all series at category `idx` (never returns NaN).
+fn cc_first_finite_at(series : Array[ChartSeriesData], stack_hi : Array[Array[Double]], use_stack : Bool, idx : Int) -> (Int, Double) {
+  for si in 0..<series.length() {
+    let v = if use_stack && si < stack_hi.length() && idx < stack_hi[si].length() {
+      stack_hi[si][idx]
+    } else if idx < series[si].values.length() {
+      series[si].values[idx]
+    } else {
+      0.0 / 0.0
+    }
+    if cc_finite(v) {
+      return (si, v)
+    }
+  }
+  (-1, 0.0)
+}
+
+///| O(N) pixel-column min-max decimation: when `pts.length() > cols * 2`, keeps first, last, and each column's
+///| min & max points in chronological order so 50,000+ samples render in bounded O(cols) GPU segments without losing peaks.
+pub fn chart_downsample(pts : Array[(Double, Double)], cols : Int) -> Array[(Double, Double)] {
+  let n = pts.length()
+  let cols = if cols < 2 { 2 } else { cols }
+  if n <= cols * 2 {
+    return pts
+  }
+  let out : Array[(Double, Double)] = []
+  let x0 = pts[0].0
+  let x1 = pts[n - 1].0
+  let span = x1 - x0
+  if !(span.abs() > 1.0e-9) {
+    let mut lo_i = 0
+    let mut hi_i = 0
+    for i in 1..<n {
+      if pts[i].1 < pts[lo_i].1 { lo_i = i }
+      if pts[i].1 > pts[hi_i].1 { hi_i = i }
+    }
+    out.push(pts[0])
+    if lo_i != 0 && lo_i != n - 1 { out.push(pts[lo_i]) }
+    if hi_i != 0 && hi_i != n - 1 && hi_i != lo_i { out.push(pts[hi_i]) }
+    out.push(pts[n - 1])
+    return out
+  }
+  out.push(pts[0])
+  let mut bucket = -1
+  let mut lo_i = 0
+  let mut hi_i = 0
+  let mut has_bucket = false
+  let flush = fn() {
+    if !has_bucket { return }
+    if lo_i == hi_i {
+      if lo_i != 0 && lo_i != n - 1 { out.push(pts[lo_i]) }
+    } else if lo_i < hi_i {
+      if lo_i != 0 && lo_i != n - 1 { out.push(pts[lo_i]) }
+      if hi_i != 0 && hi_i != n - 1 { out.push(pts[hi_i]) }
+    } else {
+      if hi_i != 0 && hi_i != n - 1 { out.push(pts[hi_i]) }
+      if lo_i != 0 && lo_i != n - 1 { out.push(pts[lo_i]) }
+    }
+  }
+  for i in 1..<(n - 1) {
+    let b = ((pts[i].0 - x0) / span * cols.to_double()).floor().to_int()
+    if !has_bucket || b != bucket {
+      flush()
+      bucket = b
+      lo_i = i
+      hi_i = i
+      has_bucket = true
+    } else {
+      if pts[i].1 < pts[lo_i].1 { lo_i = i }
+      if pts[i].1 > pts[hi_i].1 { hi_i = i }
+    }
+  }
+  flush()
+  out.push(pts[n - 1])
+  out
+}
+
+///| Collect stacked `hi` and `lo` tracks so decimation preserves every stacked boundary extremum.
+fn cc_stack_extra_tracks(st : CcStacked) -> Array[Array[Double]] {
+  let out : Array[Array[Double]] = []
+  for row in st.hi {
+    out.push(row)
+  }
+  for row in st.lo {
+    out.push(row)
+  }
+  out
+}
+
+///| Compute one shared, strictly sorted array of original point indices across all series (and optional stacked boundary tracks)
+///| for `cols` buckets by taking the per-bucket union of EVERY track's min/max indices so opposing spikes (`A + B = const`)
+///| and stacked boundaries never cancel out.
+fn cc_shared_sample_indices(
+  series : Array[ChartSeriesData],
+  m : Int,
+  cols : Int,
+  extra~ : Array[Array[Double]] = [],
+) -> Array[Int] {
+  if m <= 2 || cols <= 0 || m <= cols * 2 {
+    return []
+  }
+  let tracks : Array[Array[Double]] = []
+  for s in series {
+    tracks.push(s.values)
+  }
+  for tr in extra {
+    tracks.push(tr)
+  }
+  let nt = tracks.length()
+  if nt == 0 {
+    return []
+  }
+  let out : Array[Int] = [0]
+  let push_uniq = fn(idx : Int) {
+    if idx > out[out.length() - 1] && idx < m - 1 {
+      out.push(idx)
+    }
+  }
+  let lo_i : Array[Int] = Array::make(nt, 0)
+  let hi_i : Array[Int] = Array::make(nt, 0)
+  let lo_v : Array[Double] = Array::make(nt, 0.0)
+  let hi_v : Array[Double] = Array::make(nt, 0.0)
+  let has : Array[Bool] = Array::make(nt, false)
+  let mut bucket = -1
+  let mut has_b = false
+  let flush = fn() {
+    if !has_b { return }
+    let cand : Array[Int] = []
+    for k in 0..<nt {
+      if has[k] {
+        cand.push(lo_i[k])
+        if hi_i[k] != lo_i[k] {
+          cand.push(hi_i[k])
+        }
+        has[k] = false
+      }
+    }
+    for a in 1..<cand.length() {
+      let key = cand[a]
+      let mut b = a - 1
+      while b >= 0 && cand[b] > key {
+        cand[b + 1] = cand[b]
+        b = b - 1
+      }
+      cand[b + 1] = key
+    }
+    for idx in cand {
+      push_uniq(idx)
+    }
+    has_b = false
+  }
+  for i in 1..<(m - 1) {
+    let b = (i.to_double() / (m - 1).to_double() * cols.to_double()).floor().to_int()
+    if has_b && b != bucket {
+      flush()
+    }
+    bucket = b
+    for k in 0..<nt {
+      let tr = tracks[k]
+      if i < tr.length() {
+        let v = tr[i]
+        if cc_finite(v) {
+          if !has[k] {
+            lo_i[k] = i
+            hi_i[k] = i
+            lo_v[k] = v
+            hi_v[k] = v
+            has[k] = true
+            has_b = true
+          } else {
+            if v < lo_v[k] {
+              lo_v[k] = v
+              lo_i[k] = i
+            }
+            if v > hi_v[k] {
+              hi_v[k] = v
+              hi_i[k] = i
+            }
+          }
+        }
+      }
+    }
+  }
+  flush()
+  out.push(m - 1)
+  out
+}
+
+///| Merge two strictly sorted index arrays into their strictly sorted union.
+fn cc_merge_sorted_indices(a : Array[Int], b : Array[Int]) -> Array[Int] {
+  let out : Array[Int] = []
+  let mut ia = 0
+  let mut ib = 0
+  while ia < a.length() && ib < b.length() {
+    let va = a[ia]
+    let vb = b[ib]
+    let v = if va < vb {
+      ia = ia + 1
+      va
+    } else if vb < va {
+      ib = ib + 1
+      vb
+    } else {
+      ia = ia + 1
+      ib = ib + 1
+      va
+    }
+    if out.length() == 0 || v > out[out.length() - 1] {
+      out.push(v)
+    }
+  }
+  while ia < a.length() {
+    let v = a[ia]
+    ia = ia + 1
+    if out.length() == 0 || v > out[out.length() - 1] {
+      out.push(v)
+    }
+  }
+  while ib < b.length() {
+    let v = b[ib]
+    ib = ib + 1
+    if out.length() == 0 || v > out[out.length() - 1] {
+      out.push(v)
+    }
+  }
+  out
+}
+
+///| Compute shared sample indices for a `ChartSpec` (including stacked Area `hi`/`lo` boundaries).
+fn cc_spec_sample_indices(sp : ChartSpec, cols : Int) -> Array[Int] {
+  if sp.kind != ChartKind::Line && sp.kind != ChartKind::Area {
+    return []
+  }
+  let m = cc_category_count(sp.series)
+  if m <= 2 || cols <= 0 || m <= cols * 2 {
+    return []
+  }
+  if sp.kind == ChartKind::Area && cc_has_stack(sp.series) {
+    let st = cc_stack_series(sp.series, m, sp.stack_offset)
+    cc_shared_sample_indices(sp.series, m, cols, extra=cc_stack_extra_tracks(st))
+  } else {
+    cc_shared_sample_indices(sp.series, m, cols)
+  }
+}
+
+///| Visible-resolution prepared morph snapshot retaining original category count, shared sample indices, and morph progress.
+struct CcPreparedMorph {
+  spec : ChartSpec
+  orig_count : Int
+  indices : Array[Int]
+  morph_t : Double
+}
+
+///| Sample a `ChartSpec` onto a shared sorted index table `indices` (identity when `indices.length() == 0`).
+fn cc_sample_spec_at(sp : ChartSpec, indices : Array[Int]) -> ChartSpec {
+  if indices.length() == 0 {
+    return sp
+  }
+  let out_s : Array[ChartSeriesData] = []
+  for s in sp.series {
+    let vals : Array[Double] = []
+    for orig_i in indices {
+      if orig_i < s.values.length() {
+        vals.push(s.values[orig_i])
+      } else {
+        vals.push(0.0 / 0.0)
+      }
+    }
+    out_s.push(ChartSeriesData::{ ..s, values: vals })
+  }
+  ChartSpec::{ ..sp, series: out_s }
+}
+
+///| Prepare visible-resolution `CcPreparedMorph` with shared x indices across all series so stacked areas never misalign.
+fn cc_prepare_morph_spec(sp : ChartSpec, cols : Int) -> CcPreparedMorph {
+  let m = cc_category_count(sp.series)
+  let indices = cc_spec_sample_indices(sp, cols)
+  CcPreparedMorph::{ spec: cc_sample_spec_at(sp, indices), orig_count: m, indices, morph_t: 1.0 }
+}
+
+///| Prepare start and end morph snapshots on the sorted UNION of both specs' original extrema indices
+///| so peaks from both start and end series remain aligned on identical x coordinates throughout morphing.
+fn cc_prepare_morph_pair(from_spec : ChartSpec, to_spec : ChartSpec, cols : Int) -> (CcPreparedMorph, CcPreparedMorph) {
+  let from_m = cc_category_count(from_spec.series)
+  let to_m = cc_category_count(to_spec.series)
+  if (to_spec.kind == ChartKind::Line || to_spec.kind == ChartKind::Area) && from_m == to_m && to_m > cols * 2 && cols > 0 {
+    let idx_from = cc_spec_sample_indices(from_spec, cols)
+    let idx_to = cc_spec_sample_indices(to_spec, cols)
+    let union_idx = cc_merge_sorted_indices(idx_from, idx_to)
+    let pf = CcPreparedMorph::{ spec: cc_sample_spec_at(from_spec, union_idx), orig_count: to_m, indices: union_idx, morph_t: 0.0 }
+    let pt = CcPreparedMorph::{ spec: cc_sample_spec_at(to_spec, union_idx), orig_count: to_m, indices: union_idx, morph_t: 1.0 }
+    (pf, pt)
+  } else {
+    (cc_prepare_morph_spec(from_spec, cols), cc_prepare_morph_spec(to_spec, cols))
+  }
+}
+
+///| Binary-search the nearest sample slot in sorted `indices` for original index `orig_idx`.
+fn cc_sample_slot_for(indices : Array[Int], orig_idx : Int) -> Int {
+  let n = indices.length()
+  if n == 0 {
+    return orig_idx
+  }
+  let mut lo = 0
+  let mut hi = n - 1
+  while lo < hi {
+    let mid = (lo + hi) / 2
+    if indices[mid] < orig_idx {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  if lo > 0 && (orig_idx - indices[lo - 1]) < (indices[lo] - orig_idx) {
+    lo - 1
+  } else {
+    lo
+  }
+}
+
+///| Compare two `ChartSpec` values ignoring interaction-only `active_index` so controlled selection never triggers data morph.
+fn cc_data_same(a : ChartSpec, b : ChartSpec) -> Bool {
+  ChartSpec::{ ..a, active_index: None } == ChartSpec::{ ..b, active_index: None }
+}
+
+///| Interpolate two `ChartSpec` snapshots at progress `t`, pairing series by stable `id` (fallback to index when `id == ""`).
+pub fn chart_lerp_spec(from : ChartSpec, to : ChartSpec, t : Double) -> ChartSpec {
+  if t >= 0.9999 || from.kind != to.kind {
+    return to
+  }
+  if t <= 0.0001 {
+    return ChartSpec::{ ..from, active_index: to.active_index }
+  }
+  let k = cc_clamp(t, 0.0, 1.0)
+  let out_series : Array[ChartSeriesData] = []
+  for si in 0..<to.series.length() {
+    let dst = to.series[si]
+    let mut src_opt : Option[ChartSeriesData] = None
+    if dst.id != "" {
+      for cand in from.series {
+        if cand.id == dst.id {
+          src_opt = Some(cand)
+          break
+        }
+      }
+    } else if si < from.series.length() {
+      src_opt = Some(from.series[si])
+    }
+    let vals : Array[Double] = []
+    let lows : Array[Double] = []
+    let mids : Array[Double] = []
+    let dst_n = dst.values.length()
+    for i in 0..<dst_n {
+      let b = dst.values[i]
+      let a = match src_opt {
+        Some(src) => {
+          let sn = src.values.length()
+          if sn == 0 {
+            0.0
+          } else if i < sn && sn == dst_n {
+            if cc_finite(src.values[i]) { src.values[i] } else { 0.0 }
+          } else {
+            // Resample mismatched lengths smoothly along [0..1]
+            let pos = if dst_n <= 1 { 0.0 } else { i.to_double() / (dst_n - 1).to_double() * (sn - 1).to_double() }
+            let j0 = cc_clamp(pos.floor(), 0.0, (sn - 1).to_double()).to_int()
+            let v0 = src.values[j0]
+            if cc_finite(v0) { v0 } else { 0.0 }
+          }
+        }
+        None => 0.0
+      }
+      vals.push(if cc_finite(b) { cc_lerp(a, b, k) } else { b })
+    }
+    for i in 0..<dst.lows.length() {
+      let b = dst.lows[i]
+      let a = match src_opt {
+        Some(src) => if i < src.lows.length() && cc_finite(src.lows[i]) { src.lows[i] } else { 0.0 }
+        None => 0.0
+      }
+      lows.push(if cc_finite(b) { cc_lerp(a, b, k) } else { b })
+    }
+    for i in 0..<dst.mids.length() {
+      let b = dst.mids[i]
+      let a = match src_opt {
+        Some(src) => if i < src.mids.length() && cc_finite(src.mids[i]) { src.mids[i] } else { 0.0 }
+        None => 0.0
+      }
+      mids.push(if cc_finite(b) { cc_lerp(a, b, k) } else { b })
+    }
+    out_series.push(ChartSeriesData::{ ..dst, values: vals, lows, mids })
+  }
+  ChartSpec::{
+    ..to,
+    series: out_series,
+    gauge_value: cc_lerp(from.gauge_value, to.gauge_value, k),
+    gauge_max: cc_lerp(from.gauge_max, to.gauge_max, k),
+  }
+}
+
+///| Group series by `stack_id` and compute stacked `[lo, hi]` arrays via `headless_core::stack`.
+struct CcStacked {
+  groups : Array[Array[Int]]
+  slot : Array[Int]
+  lo : Array[Array[Double]]
+  hi : Array[Array[Double]]
+  min_v : Double
+  max_v : Double
+}
+
+///|
+fn cc_stack_series(series : Array[ChartSeriesData], m : Int, offset : headless_core::StackOffset) -> CcStacked {
+  let groups : Array[Array[Int]] = []
+  let slot : Array[Int] = []
+  let lo : Array[Array[Double]] = []
+  let hi : Array[Array[Double]] = []
+  for i in 0..<series.length() {
+    lo.push([])
+    hi.push([])
+    let sid = series[i].stack_id
+    let mut gidx = groups.length()
+    if sid != "" {
+      for j in 0..<i {
+        if series[j].stack_id == sid {
+          gidx = slot[j]
+          break
+        }
+      }
+    }
+    if gidx == groups.length() {
+      groups.push([])
+    }
+    groups[gidx].push(i)
+    slot.push(gidx)
+  }
+  let mut min_v = 0.0
+  let mut max_v = 0.0
+  let mut has_v = false
+  for grp in groups {
+    let vals : Array[Array[Double]] = []
+    for si in grp {
+      let row : Array[Double] = []
+      let src = series[si].values
+      for j in 0..<m {
+        let v = if j < src.length() && cc_finite(src[j]) { src[j] } else { 0.0 }
+        row.push(v)
+      }
+      vals.push(row)
+    }
+    let st = headless_core::stack(vals, offset=offset, order=headless_core::StackOrder::None)
+    for gi in 0..<grp.length() {
+      let si = grp[gi]
+      lo[si] = st.lo[gi]
+      hi[si] = st.hi[gi]
+      for v in st.lo[gi] {
+        if !has_v || v < min_v { min_v = v }
+        if !has_v || v > max_v { max_v = v }
+        has_v = true
+      }
+      for v in st.hi[gi] {
+        if !has_v || v < min_v { min_v = v }
+        if !has_v || v > max_v { max_v = v }
+        has_v = true
+      }
+    }
+  }
+  CcStacked::{ groups, slot, lo, hi, min_v, max_v }
+}
+
+///| Whether any series in `series` uses stacking (`stack_id != ""`).
+fn cc_has_stack(series : Array[ChartSeriesData]) -> Bool {
+  for s in series {
+    if s.stack_id != "" { return true }
+  }
+  false
+}
+
+///| Compute nice domain & tick values for Cartesian charts.
+fn cc_domain_ticks(raw_min : Double, raw_max : Double, spec : ChartSpec) -> (Double, Double, Array[Double]) {
+  let count = if spec.grid_lines < 2 { 2 } else { spec.grid_lines }
+  if spec.stack_offset == headless_core::StackOffset::Expand &&
+  spec.domain_min is None &&
+  spec.domain_max is None &&
+  raw_min >= -1.0e-9 &&
+  raw_max <= 1.0 + 1.0e-9 {
+    let ticks = headless_core::tick_values_fixed_domain(0.0, 1.0, count=count)
+    return (0.0, 1.0, ticks)
+  }
+  match (spec.domain_min, spec.domain_max) {
+    (Some(a), Some(b)) if cc_finite(a) && cc_finite(b) && b > a => {
+      let ticks = headless_core::tick_values_fixed_domain(a, b, count=count)
+      return (a, b, ticks)
+    }
+    _ => ()
+  }
+  let lo0 = match spec.domain_min {
+    Some(a) if cc_finite(a) => a
+    _ => raw_min
+  }
+  let hi0 = match spec.domain_max {
+    Some(b) if cc_finite(b) => b
+    _ => raw_max
+  }
+  if !(hi0 > lo0) {
+    let base = if cc_finite(lo0) { lo0 } else { 0.0 }
+    let pad = if base.abs() > 0.0 { base.abs() * 0.2 } else { 1.0 }
+    let ticks = [base - pad, base, base + pad]
+    return (base - pad, base + pad, ticks)
+  }
+  let ticks = headless_core::nice_tick_values(lo0, hi0, count=count)
+  if ticks.length() >= 2 {
+    let t_lo = ticks[0]
+    let t_hi = ticks[ticks.length() - 1]
+    let final_lo = if t_lo < lo0 { t_lo } else { lo0 }
+    let final_hi = if t_hi > hi0 { t_hi } else { hi0 }
+    (final_lo, final_hi, ticks)
+  } else {
+    (lo0, hi0, [lo0, hi0])
+  }
+}
+
+///| Waterfall running cumulative ranges: each entry `(start, end, is_total, delta)`.
+fn cc_waterfall_spans(s : ChartSeriesData) -> Array[(Double, Double, Bool, Double)] {
+  let out : Array[(Double, Double, Bool, Double)] = []
+  let mut acc = 0.0
+  for i in 0..<s.values.length() {
+    let v = if cc_finite(s.values[i]) { s.values[i] } else { 0.0 }
+    let tot = i < s.is_total.length() && s.is_total[i]
+    if tot {
+      let top = if v != 0.0 { v } else { acc }
+      out.push((0.0, top, true, top))
+      acc = top
+    } else {
+      let next = acc + v
+      out.push((acc, next, false, v))
+      acc = next
+    }
+  }
+  out
+}
+
+///| Evaluate exact (optionally morphed) raw value of series `si` at original index `orig_idx` in O(1)/O(S).
+fn cc_eval_orig_series_at(
+  orig_series : Array[ChartSeriesData],
+  orig_from_series : Array[ChartSeriesData],
+  morph_t : Double,
+  si : Int,
+  orig_idx : Int,
+) -> Double {
+  if si < 0 || si >= orig_series.length() {
+    return 0.0 / 0.0
+  }
+  let dst = orig_series[si]
+  let dst_n = dst.values.length()
+  let b = if orig_idx >= 0 && orig_idx < dst_n { dst.values[orig_idx] } else { 0.0 / 0.0 }
+  if morph_t >= 0.9999 || orig_from_series.length() == 0 {
+    return b
+  }
+  let mut src_opt : Option[ChartSeriesData] = None
+  if dst.id != "" {
+    if si < orig_from_series.length() && orig_from_series[si].id == dst.id {
+      src_opt = Some(orig_from_series[si])
+    } else {
+      for cand in orig_from_series {
+        if cand.id == dst.id {
+          src_opt = Some(cand)
+          break
+        }
+      }
+    }
+  } else if si < orig_from_series.length() {
+    src_opt = Some(orig_from_series[si])
+  }
+  let a = match src_opt {
+    Some(src) => {
+      let sn = src.values.length()
+      if sn == 0 {
+        0.0
+      } else if orig_idx >= 0 && orig_idx < sn && sn == dst_n {
+        if cc_finite(src.values[orig_idx]) { src.values[orig_idx] } else { 0.0 }
+      } else {
+        let pos = if dst_n <= 1 { 0.0 } else { orig_idx.to_double() / (dst_n - 1).to_double() * (sn - 1).to_double() }
+        let j0 = cc_clamp(pos.floor(), 0.0, (sn - 1).to_double()).to_int()
+        let v0 = src.values[j0]
+        if cc_finite(v0) { v0 } else { 0.0 }
+      }
+    }
+    None => 0.0
+  }
+  if cc_finite(b) { cc_lerp(a, b, cc_clamp(morph_t, 0.0, 1.0)) } else { b }
+}
+
+///| Evaluate exact per-series display values at a single original index `orig_idx` in O(S)
+///| (applying `headless_core::stack` on a 1-column slice for stacked Area series so `.Expand`/`.Sign`/`.Silhouette`/`.Wiggle` match bit-for-bit).
+fn cc_exact_column_values(
+  orig_series : Array[ChartSeriesData],
+  orig_from_series : Array[ChartSeriesData],
+  morph_t : Double,
+  offset : headless_core::StackOffset,
+  is_area_stack : Bool,
+  orig_idx : Int,
+) -> Array[Double] {
+  let ns = orig_series.length()
+  let raw : Array[Double] = []
+  for si in 0..<ns {
+    raw.push(cc_eval_orig_series_at(orig_series, orig_from_series, morph_t, si, orig_idx))
+  }
+  if !is_area_stack {
+    return raw
+  }
+  let one_col : Array[ChartSeriesData] = []
+  for si in 0..<ns {
+    let s = orig_series[si]
+    one_col.push(ChartSeriesData::{ ..s, values: [raw[si]] })
+  }
+  let st = cc_stack_series(one_col, 1, offset)
+  let out : Array[Double] = []
+  for si in 0..<ns {
+    if orig_series[si].stack_id != "" && si < st.hi.length() && st.hi[si].length() > 0 {
+      out.push(st.hi[si][0])
+    } else {
+      out.push(raw[si])
+    }
+  }
+  out
+}
+
+///| Pure-core hit-testing for `a_chart_canvas`: maps local canvas coordinates `(px, py)` to `ChartHover`.
+///| Optionally uses `domain_lo`/`domain_hi`/`stack_hi` from the active rendered frame and `orig_series`
+///| (plus `orig_from_series`/`morph_t`) when `spec` is decimated so hovering/clicking at `orig_idx` returns exact `values[orig_idx]`.
+pub fn chart_hit_test(
+  spec : ChartSpec,
+  w : Double,
+  h : Double,
+  px : Double,
+  py : Double,
+  domain_lo? : Double,
+  domain_hi? : Double,
+  stack_hi~ : Array[Array[Double]] = [],
+  sample_indices~ : Array[Int] = [],
+  orig_count~ : Int = 0,
+  orig_series~ : Array[ChartSeriesData] = [],
+  orig_from_series~ : Array[ChartSeriesData] = [],
+  morph_t~ : Double = 1.0,
+) -> ChartHover {
+  if !(w > 0.0) || !(h > 0.0) || !cc_finite(px) || !cc_finite(py) {
+    return chart_hover_none()
+  }
+  if px < 0.0 || px > w || py < 0.0 || py > h {
+    return chart_hover_none()
+  }
+  let pad = spec.padding
+  let pw = w - pad.left - pad.right
+  let ph = h - pad.top - pad.bottom
+  if !(pw > 1.0) || !(ph > 1.0) {
+    return chart_hover_none()
+  }
+  let m = cc_category_count(spec.series)
+  match spec.kind {
+    Pie => {
+      if spec.series.length() == 0 {
+        return chart_hover_none()
+      }
+      let vals = spec.series[0].values
+      let pos_idx : Array[Int] = []
+      let pos_v : Array[Double] = []
+      for i in 0..<vals.length() {
+        let v = vals[i]
+        if cc_finite(v) && v > 0.0 {
+          pos_idx.push(i)
+          pos_v.push(v)
+        }
+      }
+      if pos_v.length() == 0 {
+        return chart_hover_none()
+      }
+      let cx = pad.left + pw * 0.5
+      let cy = pad.top + ph * 0.5
+      let r1 = cc_min(pw, ph) * 0.5 - desktop_tokens::sp_6
+      let r0 = r1 * cc_clamp(spec.inner_ratio, 0.0, 0.92)
+      let slices = headless_core::pie(pos_v, start=spec.start_angle, end=spec.end_angle, pad=if pos_v.length() > 1 { spec.pad_angle } else { 0.0 })
+      let starts : Array[Double] = []
+      let ends : Array[Double] = []
+      for sl in slices {
+        starts.push(sl.start)
+        ends.push(sl.end)
+      }
+      let frame = headless_core::PolarFrame::new(cx, cy)
+      match headless_core::hit_polar_slice_in(frame, cc_max(0.0, r0 - desktop_tokens::sp_4), r1 + desktop_tokens::sp_6, starts, ends, px, py) {
+        Some(hit_i) => {
+          if hit_i >= 0 && hit_i < pos_idx.length() {
+            let idx = pos_idx[hit_i]
+            let mid_a = (slices[hit_i].start + slices[hit_i].end) * 0.5
+            let (ax, ay) = frame.point((r0 + r1) * 0.5, mid_a)
+            return ChartHover::{ index: idx, series_index: 0, x: ax, y: ay, value: vals[idx] }
+          }
+          chart_hover_none()
+        }
+        None => chart_hover_none()
+      }
+    }
+    RadialBar => {
+      if spec.series.length() == 0 {
+        return chart_hover_none()
+      }
+      let vals = spec.series[0].values
+      let n = vals.length()
+      if n == 0 {
+        return chart_hover_none()
+      }
+      let cx = pad.left + pw * 0.5
+      let cy = pad.top + ph * 0.5
+      let r_out = cc_min(pw, ph) * 0.5 - desktop_tokens::sp_4
+      let r_in = r_out * cc_clamp(spec.inner_ratio, 0.15, 0.8)
+      let bands = headless_core::radial_bands(n, r_in, r_out, gap=desktop_tokens::sp_4)
+      let frame = headless_core::PolarFrame::new(cx, cy)
+      let (_, dist) = frame.polar_of(px, py)
+      for i in 0..<bands.length() {
+        let (b0, b1) = bands[i]
+        if dist >= b0 - desktop_tokens::sp_2 && dist <= b1 + desktop_tokens::sp_2 {
+          let (ax, ay) = frame.point((b0 + b1) * 0.5, spec.start_angle)
+          let v = if cc_finite(vals[i]) { vals[i] } else { 0.0 }
+          return ChartHover::{ index: i, series_index: 0, x: ax, y: ay, value: v }
+        }
+      }
+      chart_hover_none()
+    }
+    Gauge => {
+      let cx = pad.left + pw * 0.5
+      let cy = pad.top + ph * 0.58
+      let r_out = cc_min(pw * 0.5, ph * 0.58) - desktop_tokens::sp_4
+      let r_in = r_out * cc_clamp(spec.inner_ratio, 0.4, 0.88)
+      let frame = headless_core::PolarFrame::new(cx, cy)
+      let (_, dist) = frame.polar_of(px, py)
+      if dist >= r_in - desktop_tokens::sp_6 && dist <= r_out + desktop_tokens::sp_6 {
+        let g_v = if cc_finite(spec.gauge_value) { spec.gauge_value } else { 0.0 }
+        return ChartHover::{ index: 0, series_index: 0, x: cx, y: cy - r_out * 0.5, value: g_v }
+      }
+      chart_hover_none()
+    }
+    Radar => {
+      if m == 0 || spec.series.length() == 0 {
+        return chart_hover_none()
+      }
+      let cx = pad.left + pw * 0.5
+      let cy = pad.top + ph * 0.5
+      let r = cc_min(pw, ph) * 0.5 - desktop_tokens::sp_8
+      let frame = headless_core::PolarFrame::new(cx, cy)
+      let (ang, dist) = frame.polar_of(px, py)
+      if dist > r + desktop_tokens::sp_12 {
+        return chart_hover_none()
+      }
+      let step = cc_tau / m.to_double()
+      let idx = ((ang + step * 0.5) / step).floor().to_int() % m
+      let (si, v) = cc_first_finite_at(spec.series, [], false, idx)
+      let (ax, ay) = frame.point(r * 0.75, step * idx.to_double())
+      ChartHover::{ index: idx, series_index: if si >= 0 { si } else { 0 }, x: ax, y: ay, value: v }
+    }
+    Bar | Line | Area | Waterfall | LatencyRange => {
+      if m == 0 {
+        return chart_hover_none()
+      }
+      let is_horiz = spec.horizontal && (spec.kind == Bar || spec.kind == LatencyRange)
+      let use_orig = (spec.kind == Line || spec.kind == Area) && sample_indices.length() == m && orig_count > 1
+      let total_m = if use_orig { orig_count } else { m }
+      let idx = if is_horiz {
+        let rel = cc_clamp((py - pad.top) / ph, 0.0, 0.999999)
+        (rel * m.to_double()).floor().to_int()
+      } else if spec.kind == Line || spec.kind == Area {
+        if total_m == 1 {
+          0
+        } else {
+          let rel = cc_clamp((px - pad.left) / pw, 0.0, 1.0)
+          (rel * (total_m - 1).to_double()).round().to_int()
+        }
+      } else {
+        let rel = cc_clamp((px - pad.left) / pw, 0.0, 0.999999)
+        (rel * m.to_double()).floor().to_int()
+      }
+      let idx = if idx < 0 { 0 } else if idx >= total_m { total_m - 1 } else { idx }
+      let use_stack = stack_hi.length() == spec.series.length() && (spec.kind == Bar || (spec.kind == Area && cc_has_stack(spec.series)))
+      let (si, v_val) = if use_orig && orig_series.length() == spec.series.length() {
+        let col_vals = cc_exact_column_values(
+          orig_series,
+          orig_from_series,
+          morph_t,
+          spec.stack_offset,
+          spec.kind == Area && cc_has_stack(orig_series),
+          idx,
+        )
+        let mut fsi = -1
+        let mut fv = 0.0
+        for s_i in 0..<col_vals.length() {
+          if cc_finite(col_vals[s_i]) {
+            fsi = s_i
+            fv = col_vals[s_i]
+            break
+          }
+        }
+        (fsi, fv)
+      } else {
+        let sample_i = if use_orig { cc_sample_slot_for(sample_indices, idx) } else { idx }
+        cc_first_finite_at(spec.series, stack_hi, use_stack, sample_i)
+      }
+      let cx = if is_horiz {
+        match (domain_lo, domain_hi) {
+          (Some(lo), Some(hi)) if hi > lo => headless_core::LinearScale::new(lo, hi, pad.left, pad.left + pw).map(v_val)
+          _ => pad.left + pw * 0.5
+        }
+      } else if spec.kind == Line || spec.kind == Area {
+        if total_m == 1 { pad.left + pw } else { pad.left + pw * idx.to_double() / (total_m - 1).to_double() }
+      } else {
+        pad.left + pw * (idx.to_double() + 0.5) / m.to_double()
+      }
+      let cy = if is_horiz {
+        pad.top + ph * (idx.to_double() + 0.5) / m.to_double()
+      } else {
+        match (domain_lo, domain_hi) {
+          (Some(lo), Some(hi)) if hi > lo && si >= 0 => headless_core::LinearScale::new(lo, hi, pad.top + ph, pad.top).map(v_val)
+          _ => pad.top + ph * 0.5
+        }
+      }
+      ChartHover::{ index: idx, series_index: if si >= 0 { si } else { 0 }, x: cx, y: cy, value: v_val }
+    }
+  }
+}
+
+///| O(S) hover crosshair + active-dot overlay for `Line` / `Area` charts:
+///| reads exact stacked heights from `base_stack_hi` (matching `.Expand`/`.Sign`/`.Silhouette`/`.Wiggle` bit-for-bit!)
+///| and never emits NaN or duplicate dots.
+pub fn chart_line_hover_overlay(
+  spec : ChartSpec,
+  w : Double,
+  h : Double,
+  pixel_scale : Double,
+  d_lo : Double,
+  d_hi : Double,
+  base_stack_hi : Array[Array[Double]],
+  hover_idx : Int,
+  hover_lift : Double,
+  palette : ChartPalette,
+  sample_indices~ : Array[Int] = [],
+  orig_count~ : Int = 0,
+  orig_series~ : Array[ChartSeriesData] = [],
+  orig_from_series~ : Array[ChartSeriesData] = [],
+  morph_t~ : Double = 1.0,
+) -> (Array[paint::Rect], Array[paint::Shape], ChartHover) {
+  let rects : Array[paint::Rect] = []
+  let shapes : Array[paint::Shape] = []
+  let m = cc_category_count(spec.series)
+  let use_orig = sample_indices.length() == m && orig_count > 1
+  let total_m = if use_orig { orig_count } else { m }
+  let active_i = match spec.active_index {
+    Some(i) => i
+    None => hover_idx
+  }
+  if !(w > 1.0) || !(h > 1.0) || total_m == 0 || active_i < 0 || active_i >= total_m {
+    return (rects, shapes, chart_hover_none())
+  }
+  let use_exact_orig = use_orig && orig_series.length() == spec.series.length()
+  let sample_i = if use_orig && !use_exact_orig { cc_sample_slot_for(sample_indices, active_i) } else { active_i }
+  let tol = paint::curve_tol(pixel_scale)
+  let pad = spec.padding
+  let px0 = pad.left
+  let py0 = pad.top
+  let pw = cc_max(1.0, w - pad.left - pad.right)
+  let ph = cc_max(1.0, h - pad.top - pad.bottom)
+  let y_scale = headless_core::LinearScale::new(d_lo, d_hi, py0 + ph, py0)
+  let hx = if total_m <= 1 { px0 + pw } else { px0 + pw * active_i.to_double() / (total_m - 1).to_double() }
+  if spec.show_crosshair {
+    rects.push(paint::rect(hx - 0.5, py0, 1.0, ph, color=palette.crosshair))
+  }
+  let lift = cc_clamp(hover_lift, 0.0, 1.0)
+  let is_area = spec.kind == Area
+  let exact_vals = if use_exact_orig {
+    cc_exact_column_values(orig_series, orig_from_series, morph_t, spec.stack_offset, is_area && cc_has_stack(orig_series), active_i)
+  } else {
+    []
+  }
+  let mut first_si = -1
+  let mut first_y = py0 + ph * 0.5
+  let mut first_v = 0.0
+  for si in 0..<spec.series.length() {
+    let s = spec.series[si]
+    let v = if use_exact_orig {
+      exact_vals[si]
+    } else if is_area && s.stack_id != "" && si < base_stack_hi.length() && sample_i < base_stack_hi[si].length() {
+      base_stack_hi[si][sample_i]
+    } else if sample_i < s.values.length() {
+      s.values[sample_i]
+    } else {
+      0.0 / 0.0
+    }
+    if cc_finite(v) {
+      let hy = y_scale.map(v)
+      if first_si < 0 {
+        first_si = si
+        first_y = hy
+        first_v = v
+      }
+      let col = cc_series_color(palette, s, si)
+      let r_outer = desktop_tokens::graph_chart_active_halo_r + 1.5 * lift
+      let r_inner = desktop_tokens::graph_chart_active_dot_r + 1.0 * lift
+      shapes.push(paint::shape_of([(paint::circle(hx, hy, r_outer, tol~), true)], fill=palette.halo))
+      shapes.push(paint::shape_of([(paint::circle(hx, hy, r_inner, tol~), true)], fill=col))
+    }
+  }
+  (rects, shapes, ChartHover::{ index: active_i, series_index: if first_si >= 0 { first_si } else { 0 }, x: hx, y: first_y, value: first_v })
+}
+
+///| Pure-core batch builder: transforms `ChartSpec` + viewport + pixel_scale + hover state into
+///| single-node GPU `rects`, `shapes`, `lines` using strictly adaptive `paint::curve_tol(pixel_scale)`.
+///| Pass `suppress_active=true` when building the decoupled Line/Area base layer so controlled `active_index` is never drawn twice.
+pub fn chart_build_batch(
+  spec : ChartSpec,
+  w : Double,
+  h : Double,
+  pixel_scale : Double,
+  hover_idx : Int,
+  hover_lift : Double,
+  palette : ChartPalette,
+  suppress_active~ : Bool = false,
+  sample_indices~ : Array[Int] = [],
+  orig_count~ : Int = 0,
+) -> ChartBatch {
+  let rects : Array[paint::Rect] = []
+  let shapes : Array[paint::Shape] = []
+  let lines : Array[paint::Line] = []
+  let empty_stack : Array[Array[Double]] = []
+  if !(w > 1.0) || !(h > 1.0) {
+    return ChartBatch::{ rects, shapes, lines, hover: chart_hover_none(), domain_lo: 0.0, domain_hi: 1.0, ticks: [], stack_hi: empty_stack }
+  }
+  let tol = paint::curve_tol(pixel_scale)
+  let pad = spec.padding
+  let px0 = pad.left
+  let py0 = pad.top
+  let pw = cc_max(1.0, w - pad.left - pad.right)
+  let ph = cc_max(1.0, h - pad.top - pad.bottom)
+  let m = cc_category_count(spec.series)
+  let active_i = if suppress_active {
+    -1
+  } else {
+    match spec.active_index {
+      Some(i) => i
+      None => hover_idx
+    }
+  }
+  let lift = cc_clamp(hover_lift, 0.0, 1.0)
+  let dim_share = desktop_tokens::graph_chart_dim_share
+
+  match spec.kind {
+    Bar => {
+      if m == 0 || spec.series.length() == 0 {
+        return ChartBatch::{ rects, shapes, lines, hover: chart_hover_none(), domain_lo: 0.0, domain_hi: 1.0, ticks: [], stack_hi: empty_stack }
+      }
+      let st = cc_stack_series(spec.series, m, spec.stack_offset)
+      let (d_lo, d_hi, ticks) = cc_domain_ticks(cc_min(0.0, st.min_v), cc_max(0.0, st.max_v), spec)
+      let scale = if spec.horizontal {
+        headless_core::LinearScale::new(d_lo, d_hi, px0, px0 + pw)
+      } else {
+        headless_core::LinearScale::new(d_lo, d_hi, py0 + ph, py0)
+      }
+      if spec.show_grid {
+        for tk in ticks {
+          if spec.horizontal {
+            rects.push(paint::rect(scale.map(tk), py0, 1.0, ph, color=palette.grid))
+          } else {
+            rects.push(paint::rect(px0, scale.map(tk), pw, 1.0, color=palette.grid))
+          }
+        }
+      }
+      let band = (if spec.horizontal { ph } else { pw }) / m.to_double()
+      let cat_pad = band * cc_clamp(spec.category_gap, 0.0, 0.7) * 0.5
+      let inner_band = cc_max(1.0, band - cat_pad * 2.0)
+      let ng = st.groups.length()
+      let gap = if ng > 1 { cc_min(spec.bar_gap, inner_band / (ng.to_double() * 2.0)) } else { 0.0 }
+      let bar_w = cc_max(1.0, (inner_band - gap * (ng - 1).to_double()) / ng.to_double())
+
+      let mut hover_out = chart_hover_none()
+      if spec.show_crosshair && active_i >= 0 && active_i < m {
+        let (fsi, fv) = cc_first_finite_at(spec.series, st.hi, true, active_i)
+        let rc = desktop_tokens::r_xs
+        if spec.horizontal {
+          let by = py0 + band * active_i.to_double()
+          rects.push(paint::rect(px0, by, pw, band, color=palette.cursor_band, corners=(rc, rc, rc, rc)))
+          hover_out = ChartHover::{ index: active_i, series_index: if fsi >= 0 { fsi } else { 0 }, x: scale.map(fv), y: by + band * 0.5, value: fv }
+        } else {
+          let bx = px0 + band * active_i.to_double()
+          rects.push(paint::rect(bx, py0, band, ph, color=palette.cursor_band, corners=(rc, rc, rc, rc)))
+          hover_out = ChartHover::{ index: active_i, series_index: if fsi >= 0 { fsi } else { 0 }, x: bx + band * 0.5, y: scale.map(fv), value: fv }
+        }
+      }
+
+      for si in 0..<spec.series.length() {
+        let s = spec.series[si]
+        let base_col = cc_series_color(palette, s, si)
+        let g = st.slot[si]
+        let grp = st.groups[g]
+        let is_top_in_grp = grp.length() > 0 && grp[grp.length() - 1] == si
+        let r = if is_top_in_grp { cc_min(s.bar_radius, bar_w * 0.5) } else { 0.0 }
+        for i in 0..<m {
+          let v0 = st.lo[si][i]
+          let v1 = st.hi[si][i]
+          if !(v1 != v0) { continue }
+          let dim = if active_i >= 0 && active_i != i { 1.0 - dim_share * lift } else { 1.0 }
+          let col = if dim < 0.999 { desktop_tokens::with_alpha(base_col, dim) } else { base_col }
+          if spec.horizontal {
+            let x0 = scale.map(v0)
+            let x1 = scale.map(v1)
+            let rx = cc_min(x0, x1)
+            let rw = cc_max(1.0, (x1 - x0).abs())
+            let ry = py0 + band * i.to_double() + cat_pad + g.to_double() * (bar_w + gap)
+            let cr = cc_min(r, rw * 0.5)
+            let corners = if v1 >= v0 { (0.0, cr, cr, 0.0) } else { (cr, 0.0, 0.0, cr) }
+            rects.push(paint::rect(rx, ry, rw, bar_w, color=col, corners=corners))
+          } else {
+            let y0 = scale.map(v0)
+            let y1 = scale.map(v1)
+            let ry = cc_min(y0, y1)
+            let rh = cc_max(1.0, (y1 - y0).abs())
+            let rx = px0 + band * i.to_double() + cat_pad + g.to_double() * (bar_w + gap)
+            let cr = cc_min(r, rh * 0.5)
+            let corners = if v1 >= v0 { (cr, cr, 0.0, 0.0) } else { (0.0, 0.0, cr, cr) }
+            rects.push(paint::rect(rx, ry, bar_w, rh, color=col, corners=corners))
+          }
+        }
+      }
+      if d_lo <= 0.0 && d_hi >= 0.0 {
+        if spec.horizontal {
+          rects.push(paint::rect(scale.map(0.0), py0, 1.0, ph, color=palette.axis))
+        } else {
+          rects.push(paint::rect(px0, scale.map(0.0), pw, 1.0, color=palette.axis))
+        }
+      }
+      ChartBatch::{ rects, shapes, lines, hover: hover_out, domain_lo: d_lo, domain_hi: d_hi, ticks, stack_hi: st.hi }
+    }
+
+    Line | Area => {
+      if m == 0 || spec.series.length() == 0 {
+        return ChartBatch::{ rects, shapes, lines, hover: chart_hover_none(), domain_lo: 0.0, domain_hi: 1.0, ticks: [], stack_hi: empty_stack }
+      }
+      let is_area = spec.kind == Area
+      let stacked_needed = is_area && cc_has_stack(spec.series)
+      let st_opt : Option[CcStacked] = if stacked_needed {
+        Some(cc_stack_series(spec.series, m, spec.stack_offset))
+      } else {
+        None
+      }
+      let mut raw_lo = 0.0
+      let mut raw_hi = 0.0
+      let mut init = false
+      match st_opt {
+        Some(st) => {
+          raw_lo = cc_min(0.0, st.min_v)
+          raw_hi = st.max_v
+          init = true
+        }
+        None => {
+          for s in spec.series {
+            for v in s.values {
+              if cc_finite(v) {
+                if !init || v < raw_lo { raw_lo = v }
+                if !init || v > raw_hi { raw_hi = v }
+                init = true
+              }
+            }
+          }
+          if is_area && init { raw_lo = cc_min(0.0, raw_lo) }
+        }
+      }
+      let (d_lo, d_hi, ticks) = cc_domain_ticks(raw_lo, raw_hi, spec)
+      let y_scale = headless_core::LinearScale::new(d_lo, d_hi, py0 + ph, py0)
+      if spec.show_grid {
+        for tk in ticks {
+          rects.push(paint::rect(px0, y_scale.map(tk), pw, 1.0, color=palette.grid))
+        }
+      }
+      let use_orig = sample_indices.length() == m && orig_count > 1
+      let x_of = fn(i : Int) -> Double {
+        if use_orig {
+          px0 + pw * sample_indices[i].to_double() / (orig_count - 1).to_double()
+        } else if m <= 1 {
+          px0 + pw
+        } else {
+          px0 + pw * i.to_double() / (m - 1).to_double()
+        }
+      }
+      // Compute ONE shared index table across all series & stacked boundaries so upper/lower bands align and opposing spikes never cancel.
+      let cols = cc_clamp(pw * 0.5, 32.0, 360.0).to_int()
+      let shared_extra = match st_opt {
+        Some(st) => cc_stack_extra_tracks(st)
+        None => []
+      }
+      let shared_dec = if use_orig || m <= cols * 2 { [] } else { cc_shared_sample_indices(spec.series, m, cols, extra=shared_extra) }
+      for si in 0..<spec.series.length() {
+        let s = spec.series[si]
+        let col = cc_series_color(palette, s, si)
+        let use_stack = is_area && s.stack_id != ""
+        let top_vals = match (use_stack, st_opt) {
+          (true, Some(st)) => st.hi[si]
+          _ => s.values
+        }
+        let bot_vals = match (use_stack, st_opt) {
+          (true, Some(st)) => st.lo[si]
+          _ => []
+        }
+        let top_dec : Array[(Double, Double)] = []
+        let bot_dec : Array[(Double, Double)] = []
+        if shared_dec.length() == 0 {
+          for i in 0..<top_vals.length() {
+            let v = top_vals[i]
+            if cc_finite(v) {
+              let x = x_of(i)
+              top_dec.push((x, y_scale.map(v)))
+              if use_stack && i < bot_vals.length() && cc_finite(bot_vals[i]) {
+                bot_dec.push((x, y_scale.map(bot_vals[i])))
+              }
+            }
+          }
+        } else {
+          for i in shared_dec {
+            if i < top_vals.length() {
+              let v = top_vals[i]
+              if cc_finite(v) {
+                let x = x_of(i)
+                top_dec.push((x, y_scale.map(v)))
+                if use_stack && i < bot_vals.length() && cc_finite(bot_vals[i]) {
+                  bot_dec.push((x, y_scale.map(bot_vals[i])))
+                }
+              }
+            }
+          }
+        }
+        let top_pts = headless_core::curve_points(top_dec, s.curve, tolerance=tol)
+        if is_area && top_pts.length() >= 2 {
+          let grad = paint::linear_gradient(from=desktop_tokens::with_alpha(col, s.fill_alpha), to=desktop_tokens::with_alpha(col, 0.02), angle=180.0)
+          if use_stack && bot_dec.length() >= 2 {
+            let bot_pts = headless_core::curve_points(bot_dec, s.curve, tolerance=tol)
+            shapes.push(paint::shape_of([headless_core::band_between(top_pts, bot_pts)], fill_gradient=Some(grad)))
+          } else {
+            let base_y = y_scale.map(cc_max(d_lo, cc_min(d_hi, 0.0)))
+            shapes.push(paint::shape_of([headless_core::area_under(top_pts, base_y)], fill_gradient=Some(grad)))
+          }
+        }
+        if top_pts.length() >= 2 {
+          if s.dashed.length() > 0 {
+            for seg in headless_core::dashes(top_pts, s.dashed) {
+              if seg.length() >= 2 { lines.push(paint::line(seg, width=s.stroke_width, color=col)) }
+            }
+          } else {
+            lines.push(paint::line(top_pts, width=s.stroke_width, color=col))
+          }
+        }
+        if spec.show_dots && top_dec.length() <= 64 {
+          for p in top_dec {
+            shapes.push(paint::shape_of([(paint::circle(p.0, p.1, desktop_tokens::graph_chart_dot_r, tol~), true)], fill=col))
+          }
+        }
+      }
+      let out_stack_hi = match st_opt {
+        Some(st) => st.hi
+        None => empty_stack
+      }
+      let mut hover_out = chart_hover_none()
+      let total_m = if use_orig { orig_count } else { m }
+      if !suppress_active && active_i >= 0 && active_i < total_m {
+        let (h_rects, h_shapes, h_info) = chart_line_hover_overlay(
+          spec,
+          w,
+          h,
+          pixel_scale,
+          d_lo,
+          d_hi,
+          out_stack_hi,
+          active_i,
+          lift,
+          palette,
+          sample_indices~,
+          orig_count~,
+        )
+        for r in h_rects { rects.push(r) }
+        for sh in h_shapes { shapes.push(sh) }
+        hover_out = h_info
+      }
+      ChartBatch::{ rects, shapes, lines, hover: hover_out, domain_lo: d_lo, domain_hi: d_hi, ticks, stack_hi: out_stack_hi }
+    }
+
+    Waterfall => {
+      if spec.series.length() == 0 || spec.series[0].values.length() == 0 {
+        return ChartBatch::{ rects, shapes, lines, hover: chart_hover_none(), domain_lo: 0.0, domain_hi: 1.0, ticks: [], stack_hi: empty_stack }
+      }
+      let s = spec.series[0]
+      let spans = cc_waterfall_spans(s)
+      let n = spans.length()
+      let mut lo = 0.0
+      let mut hi = 0.0
+      for sp in spans {
+        lo = cc_min(lo, cc_min(sp.0, sp.1))
+        hi = cc_max(hi, cc_max(sp.0, sp.1))
+      }
+      let (d_lo, d_hi, ticks) = cc_domain_ticks(lo, hi, spec)
+      let y_scale = headless_core::LinearScale::new(d_lo, d_hi, py0 + ph, py0)
+      if spec.show_grid {
+        for tk in ticks {
+          rects.push(paint::rect(px0, y_scale.map(tk), pw, 1.0, color=palette.grid))
+        }
+      }
+      let band = pw / n.to_double()
+      let cat_pad = band * cc_clamp(spec.category_gap, 0.0, 0.65) * 0.5
+      let bar_w = cc_max(2.0, band - cat_pad * 2.0)
+      let mut hover_out = chart_hover_none()
+      for i in 0..<n {
+        let (a, b, is_tot, delta) = spans[i]
+        let y0 = y_scale.map(a)
+        let y1 = y_scale.map(b)
+        let ry = cc_min(y0, y1)
+        let rh = cc_max(1.5, (y1 - y0).abs())
+        let rx = px0 + band * i.to_double() + cat_pad
+        let base_col = if is_tot { palette.total } else if delta >= 0.0 { palette.positive } else { palette.negative }
+        let dim = if active_i >= 0 && active_i != i { 1.0 - dim_share * lift } else { 1.0 }
+        let col = if dim < 0.999 { desktop_tokens::with_alpha(base_col, dim) } else { base_col }
+        if active_i == i && spec.show_crosshair {
+          let rc = desktop_tokens::r_xs
+          rects.push(paint::rect(px0 + band * i.to_double(), py0, band, ph, color=palette.cursor_band, corners=(rc, rc, rc, rc)))
+          hover_out = ChartHover::{ index: i, series_index: 0, x: rx + bar_w * 0.5, y: y1, value: delta }
+        }
+        let cr = cc_min(s.bar_radius, cc_min(bar_w, rh) * 0.5)
+        rects.push(paint::rect(rx, ry, bar_w, rh, color=col, corners=(cr, cr, cr, cr)))
+        if i + 1 < n {
+          let next_x = px0 + band * (i + 1).to_double() + cat_pad
+          let conn_w = cc_max(0.0, next_x - (rx + bar_w))
+          if conn_w > 0.5 {
+            rects.push(paint::rect(rx + bar_w, y1 - 0.5, conn_w, 1.0, color=palette.axis))
+          }
+        }
+      }
+      ChartBatch::{ rects, shapes, lines, hover: hover_out, domain_lo: d_lo, domain_hi: d_hi, ticks, stack_hi: empty_stack }
+    }
+
+    LatencyRange => {
+      if spec.series.length() == 0 || m == 0 {
+        return ChartBatch::{ rects, shapes, lines, hover: chart_hover_none(), domain_lo: 0.0, domain_hi: 1.0, ticks: [], stack_hi: empty_stack }
+      }
+      let s = spec.series[0]
+      let mut lo = 0.0
+      let mut hi = 0.0
+      let mut has_v = false
+      for i in 0..<m {
+        let v_hi = if i < s.values.length() && cc_finite(s.values[i]) { s.values[i] } else { 0.0 }
+        let v_lo = if i < s.lows.length() && cc_finite(s.lows[i]) { s.lows[i] } else { 0.0 }
+        let a = cc_min(v_lo, v_hi)
+        let b = cc_max(v_lo, v_hi)
+        if !has_v || a < lo { lo = a }
+        if !has_v || b > hi { hi = b }
+        has_v = true
+      }
+      let (d_lo, d_hi, ticks) = cc_domain_ticks(lo, hi, spec)
+      let scale = if spec.horizontal {
+        headless_core::LinearScale::new(d_lo, d_hi, px0, px0 + pw)
+      } else {
+        headless_core::LinearScale::new(d_lo, d_hi, py0 + ph, py0)
+      }
+      if spec.show_grid {
+        for tk in ticks {
+          if spec.horizontal {
+            rects.push(paint::rect(scale.map(tk), py0, 1.0, ph, color=palette.grid))
+          } else {
+            rects.push(paint::rect(px0, scale.map(tk), pw, 1.0, color=palette.grid))
+          }
+        }
+      }
+      let band = (if spec.horizontal { ph } else { pw }) / m.to_double()
+      let cat_pad = band * cc_clamp(spec.category_gap, 0.0, 0.7) * 0.5
+      let bar_w = cc_max(3.0, band - cat_pad * 2.0)
+      let base_col = cc_series_color(palette, s, 0)
+      let mut hover_out = chart_hover_none()
+      let rc = desktop_tokens::r_xs
+      for i in 0..<m {
+        let v_hi = if i < s.values.length() && cc_finite(s.values[i]) { s.values[i] } else { 0.0 }
+        let v_lo = if i < s.lows.length() && cc_finite(s.lows[i]) { s.lows[i] } else { 0.0 }
+        let dim = if active_i >= 0 && active_i != i { 1.0 - dim_share * lift } else { 1.0 }
+        let fill_col = desktop_tokens::with_alpha(base_col, 0.38 * dim)
+        let mid_col = desktop_tokens::with_alpha(base_col, dim)
+        let cr = cc_min(s.bar_radius, bar_w * 0.5)
+        if spec.horizontal {
+          let x0 = scale.map(cc_min(v_lo, v_hi))
+          let x1 = scale.map(cc_max(v_lo, v_hi))
+          let ry = py0 + band * i.to_double() + cat_pad
+          if active_i == i && spec.show_crosshair {
+            rects.push(paint::rect(px0, py0 + band * i.to_double(), pw, band, color=palette.cursor_band, corners=(rc, rc, rc, rc)))
+            hover_out = ChartHover::{ index: i, series_index: 0, x: (x0 + x1) * 0.5, y: ry + bar_w * 0.5, value: v_hi }
+          }
+          rects.push(paint::rect(x0, ry, cc_max(2.0, x1 - x0), bar_w, color=fill_col, corners=(cr, cr, cr, cr)))
+          if i < s.mids.length() && cc_finite(s.mids[i]) {
+            let xm = scale.map(s.mids[i])
+            let tr = cc_min(palette.tick_radius, 1.5)
+            rects.push(paint::rect(xm - 1.5, ry - 1.0, 3.0, bar_w + 2.0, color=mid_col, corners=(tr, tr, tr, tr)))
+          }
+        } else {
+          let y0 = scale.map(cc_max(v_lo, v_hi))
+          let y1 = scale.map(cc_min(v_lo, v_hi))
+          let rx = px0 + band * i.to_double() + cat_pad
+          if active_i == i && spec.show_crosshair {
+            rects.push(paint::rect(px0 + band * i.to_double(), py0, band, ph, color=palette.cursor_band, corners=(rc, rc, rc, rc)))
+            hover_out = ChartHover::{ index: i, series_index: 0, x: rx + bar_w * 0.5, y: y0, value: v_hi }
+          }
+          rects.push(paint::rect(rx, y0, bar_w, cc_max(2.0, y1 - y0), color=fill_col, corners=(cr, cr, cr, cr)))
+          if i < s.mids.length() && cc_finite(s.mids[i]) {
+            let ym = scale.map(s.mids[i])
+            let tr = cc_min(palette.tick_radius, 1.5)
+            rects.push(paint::rect(rx - 1.0, ym - 1.5, bar_w + 2.0, 3.0, color=mid_col, corners=(tr, tr, tr, tr)))
+          }
+        }
+      }
+      ChartBatch::{ rects, shapes, lines, hover: hover_out, domain_lo: d_lo, domain_hi: d_hi, ticks, stack_hi: empty_stack }
+    }
+
+    Pie => {
+      let cx = px0 + pw * 0.5
+      let cy = py0 + ph * 0.5
+      let r1 = cc_max(desktop_tokens::sp_4, cc_min(pw, ph) * 0.5 - desktop_tokens::sp_6)
+      let r0 = r1 * cc_clamp(spec.inner_ratio, 0.0, 0.92)
+      let frame = headless_core::PolarFrame::new(cx, cy)
+      let pos_idx : Array[Int] = []
+      let pos_v : Array[Double] = []
+      if spec.series.length() > 0 {
+        let vals = spec.series[0].values
+        for i in 0..<vals.length() {
+          if cc_finite(vals[i]) && vals[i] > 0.0 {
+            pos_idx.push(i)
+            pos_v.push(vals[i])
+          }
+        }
+      }
+      if pos_v.length() == 0 {
+        let track = headless_core::ring_piece(frame, r0, r1, 0.0, cc_tau, tol~)
+        shapes.push(paint::shape_of([track], fill=palette.track))
+        return ChartBatch::{ rects, shapes, lines, hover: chart_hover_none(), domain_lo: 0.0, domain_hi: 1.0, ticks: [], stack_hi: empty_stack }
+      }
+      let pad_a = if pos_v.length() > 1 { spec.pad_angle } else { 0.0 }
+      let slices = headless_core::pie(pos_v, start=spec.start_angle, end=spec.end_angle, pad=pad_a)
+      let corner = if pos_v.length() > 1 { spec.corner_radius } else { 0.0 }
+      let mut hover_out = chart_hover_none()
+      for j in 0..<slices.length() {
+        let sl = slices[j]
+        let idx = pos_idx[j]
+        let is_act = active_i == idx
+        let dr = if is_act { desktop_tokens::graph_chart_slice_lift * lift } else { 0.0 }
+        let half_p = sl.pad * 0.5
+        let a0 = sl.start + half_p
+        let a1 = sl.end - half_p
+        if a1 > a0 {
+          let piece = headless_core::ring_piece(frame, r0 + dr * 0.3, r1 + dr, a0, a1, corner=corner, tol~)
+          let base_col = cc_palette_slot(palette, idx)
+          let dim = if active_i >= 0 && !is_act { 1.0 - dim_share * lift } else { 1.0 }
+          let col = if dim < 0.999 { desktop_tokens::with_alpha(base_col, dim) } else { base_col }
+          shapes.push(paint::shape_of([piece], fill=col))
+          if is_act {
+            let (ax, ay) = frame.point((r0 + r1) * 0.5 + dr, (a0 + a1) * 0.5)
+            hover_out = ChartHover::{ index: idx, series_index: 0, x: ax, y: ay, value: pos_v[j] }
+          }
+        }
+      }
+      ChartBatch::{ rects, shapes, lines, hover: hover_out, domain_lo: 0.0, domain_hi: 1.0, ticks: [], stack_hi: empty_stack }
+    }
+
+    Radar => {
+      if m < 3 || spec.series.length() == 0 {
+        return ChartBatch::{ rects, shapes, lines, hover: chart_hover_none(), domain_lo: 0.0, domain_hi: 1.0, ticks: [], stack_hi: empty_stack }
+      }
+      let cx = px0 + pw * 0.5
+      let cy = py0 + ph * 0.5
+      let r = cc_max(desktop_tokens::sp_8, cc_min(pw, ph) * 0.5 - desktop_tokens::sp_8)
+      let frame = headless_core::PolarFrame::new(cx, cy)
+      let mut raw_hi = 0.0
+      for s in spec.series {
+        for v in s.values {
+          if cc_finite(v) && v > raw_hi { raw_hi = v }
+        }
+      }
+      let max_v = match spec.domain_max {
+        Some(b) if cc_finite(b) && b > 0.0 => b
+        _ => if raw_hi > 0.0 { raw_hi } else { 1.0 }
+      }
+      let rings = if spec.grid_lines < 2 { 4 } else { spec.grid_lines }
+      if spec.show_grid {
+        for k in 1..=rings {
+          let rk = r * k.to_double() / rings.to_double()
+          let web : Array[(Double, Double)] = []
+          for i in 0..<m {
+            web.push(frame.point(rk, cc_tau * i.to_double() / m.to_double()))
+          }
+          shapes.push(paint::shape_of([headless_core::polygon(web)], stroke=palette.grid, width=1.0))
+        }
+        for i in 0..<m {
+          let (ex, ey) = frame.point(r, cc_tau * i.to_double() / m.to_double())
+          lines.push(paint::line([(cx, cy), (ex, ey)], width=1.0, color=palette.grid))
+        }
+      }
+      let mut hover_out = chart_hover_none()
+      for si in 0..<spec.series.length() {
+        let s = spec.series[si]
+        let col = cc_series_color(palette, s, si)
+        let padded : Array[Double] = []
+        for i in 0..<m {
+          padded.push(if i < s.values.length() && cc_finite(s.values[i]) { s.values[i] } else { 0.0 })
+        }
+        let pts = headless_core::radar_points(padded, max_v, r, frame)
+        let smooth_pts = match s.curve {
+          headless_core::Curve::CatmullRomClosed(_) => headless_core::curve_points(pts, s.curve, tolerance=tol)
+          _ => pts
+        }
+        shapes.push(paint::shape_of([headless_core::polygon(smooth_pts)], fill=desktop_tokens::with_alpha(col, s.fill_alpha), stroke=col, width=s.stroke_width))
+        if active_i >= 0 && active_i < pts.length() {
+          let (hx, hy) = pts[active_i]
+          shapes.push(paint::shape_of([(paint::circle(hx, hy, desktop_tokens::graph_chart_active_halo_r, tol~), true)], fill=palette.halo))
+          shapes.push(paint::shape_of([(paint::circle(hx, hy, desktop_tokens::graph_chart_active_dot_r, tol~), true)], fill=col))
+          if si == 0 {
+            hover_out = ChartHover::{ index: active_i, series_index: 0, x: hx, y: hy, value: padded[active_i] }
+          }
+        }
+      }
+      ChartBatch::{ rects, shapes, lines, hover: hover_out, domain_lo: 0.0, domain_hi: max_v, ticks: [0.0, max_v], stack_hi: empty_stack }
+    }
+
+    RadialBar => {
+      if spec.series.length() == 0 || spec.series[0].values.length() == 0 {
+        return ChartBatch::{ rects, shapes, lines, hover: chart_hover_none(), domain_lo: 0.0, domain_hi: 1.0, ticks: [], stack_hi: empty_stack }
+      }
+      let vals = spec.series[0].values
+      let n = vals.length()
+      let cx = px0 + pw * 0.5
+      let cy = py0 + ph * 0.5
+      let r_out = cc_max(desktop_tokens::sp_8, cc_min(pw, ph) * 0.5 - desktop_tokens::sp_4)
+      let r_in = r_out * cc_clamp(spec.inner_ratio, 0.15, 0.8)
+      let bands = headless_core::radial_bands(n, r_in, r_out, gap=desktop_tokens::sp_4)
+      let frame = headless_core::PolarFrame::new(cx, cy)
+      let mut raw_hi = 0.0
+      for v in vals {
+        if cc_finite(v) && v > raw_hi { raw_hi = v }
+      }
+      let max_v = match spec.domain_max {
+        Some(b) if cc_finite(b) && b > 0.0 => b
+        _ => if raw_hi > 0.0 { raw_hi } else { 100.0 }
+      }
+      let sweep_total = spec.end_angle - spec.start_angle
+      let mut hover_out = chart_hover_none()
+      for i in 0..<bands.length() {
+        let (b0, b1) = bands[i]
+        let track = headless_core::ring_piece(frame, b0, b1, spec.start_angle, spec.end_angle, corner=spec.corner_radius, tol~)
+        shapes.push(paint::shape_of([track], fill=palette.track))
+        let v = if cc_finite(vals[i]) { cc_max(0.0, vals[i]) } else { 0.0 }
+        let share = cc_clamp(v / max_v, 0.0, 1.0)
+        if share > 0.001 {
+          let a1 = spec.start_angle + sweep_total * share
+          let piece = headless_core::ring_piece(frame, b0, b1, spec.start_angle, a1, corner=spec.corner_radius, tol~)
+          let base_col = cc_palette_slot(palette, i)
+          let dim = if active_i >= 0 && active_i != i { 1.0 - dim_share * lift } else { 1.0 }
+          shapes.push(paint::shape_of([piece], fill=desktop_tokens::with_alpha(base_col, dim)))
+          if active_i == i {
+            let (ax, ay) = frame.point((b0 + b1) * 0.5, a1)
+            hover_out = ChartHover::{ index: i, series_index: 0, x: ax, y: ay, value: v }
+          }
+        }
+      }
+      ChartBatch::{ rects, shapes, lines, hover: hover_out, domain_lo: 0.0, domain_hi: max_v, ticks: [0.0, max_v], stack_hi: empty_stack }
+    }
+
+    Gauge => {
+      let cx = px0 + pw * 0.5
+      let cy = py0 + ph * 0.58
+      let r_out = cc_max(desktop_tokens::sp_12, cc_min(pw * 0.5, ph * 0.58) - desktop_tokens::sp_4)
+      let r_in = r_out * cc_clamp(spec.inner_ratio, 0.4, 0.88)
+      let r_mid = (r_in + r_out) * 0.5
+      let frame = headless_core::PolarFrame::new(cx, cy)
+      let a0 = if spec.start_angle == 0.0 && spec.end_angle == cc_tau { -cc_pi * 0.75 } else { spec.start_angle }
+      let a1 = if spec.start_angle == 0.0 && spec.end_angle == cc_tau { cc_pi * 0.75 } else { spec.end_angle }
+      let max_v = if cc_finite(spec.gauge_max) && spec.gauge_max > 0.0 { spec.gauge_max } else { 100.0 }
+      let g_val = if cc_finite(spec.gauge_value) { cc_clamp(spec.gauge_value, 0.0, max_v) } else { 0.0 }
+      let share = g_val / max_v
+      let corner = (r_out - r_in) * 0.5
+      shapes.push(paint::shape_of([headless_core::ring_piece(frame, r_in, r_out, a0, a1, corner=corner, tol~)], fill=palette.track))
+      let mut fill_col = cc_palette_slot(palette, 0)
+      for th in spec.gauge_thresholds {
+        if share >= th.0 { fill_col = th.1 }
+      }
+      let a_val = a0 + (a1 - a0) * share
+      if a_val > a0 + 0.002 {
+        shapes.push(paint::shape_of([headless_core::ring_piece(frame, r_in, r_out, a0, a_val, corner=corner, tol~)], fill=fill_col))
+      }
+      for th in spec.gauge_thresholds {
+        let ta = a0 + (a1 - a0) * cc_clamp(th.0, 0.0, 1.0)
+        let (p0x, p0y) = frame.point(r_in - 3.0, ta)
+        let (p1x, p1y) = frame.point(r_out + 2.0, ta)
+        lines.push(paint::line([(p0x, p0y), (p1x, p1y)], width=1.5, color=palette.axis))
+      }
+      let (nx, ny) = frame.point(r_mid, a_val)
+      let dot_r = (r_out - r_in) * 0.42 + 1.5 * lift
+      shapes.push(paint::shape_of([(paint::circle(nx, ny, dot_r + 1.5, tol~), true)], fill=palette.halo))
+      shapes.push(paint::shape_of([(paint::circle(nx, ny, dot_r, tol~), true)], fill=fill_col))
+      let hover_out = if active_i == 0 {
+        ChartHover::{ index: 0, series_index: 0, x: nx, y: ny, value: g_val }
+      } else {
+        chart_hover_none()
+      }
+      ChartBatch::{ rects, shapes, lines, hover: hover_out, domain_lo: 0.0, domain_hi: max_v, ticks: [0.0, max_v], stack_hi: empty_stack }
+    }
+  }
+}
+
+// ── Render-thread atom ─────────────────────────────────────────────────────
+
+///| Default crisp 240Hz desktop spring for chart morphing (from `desktop_tokens::m_move`).
+pub fn chart_morph_spring() -> motion::Spec {
+  desktop_tokens::m_move
+}
+
+///| Default snappy hover-lift spring (from `desktop_tokens::m_choose`).
+pub fn chart_hover_spring() -> motion::Spec {
+  desktop_tokens::m_choose
+}
+
+///| Single-node + zero-copy hover-overlay 240Hz chart canvas atom (`a_chart_canvas`):
+///| - Zero layout during hover, scrub, keyboard nav, range switch, SuitePreset switch, or spring morph (`laid == 0`).
+///| - Zero idle frames at rest (`idle_2s == 0`).
+///| - Interruptible O(cols) spring morphing preserving original indices & shared x coordinates; `active_index` never rebuilds base.
+#render_thread
+pub fn a_chart_canvas(
+  parent : view::View,
+  spec~ : () -> ChartSpec,
+  palette? : () -> ChartPalette,
+  height? : Double,
+  interactive~ : Bool = true,
+  morph_spring~ : motion::Spec = chart_morph_spring(),
+  hover_spring~ : motion::Spec = chart_hover_spring(),
+  on_hover~ : (ChartHover) -> Unit = fn(_) { () },
+  on_select~ : (ChartHover) -> Unit = fn(_) { () },
+  label~ : () -> String = fn() { "Chart" },
+) -> view::View {
+  let init_spec = signals::untracked(spec)
+  let init_prep = cc_prepare_morph_spec(init_spec, 128)
+  let from_data : signals::Ref[ChartSpec] = signals::ref_new(init_spec)
+  let from_prep : signals::Ref[CcPreparedMorph] = signals::ref_new(init_prep)
+  let curr_data : signals::Ref[ChartSpec] = signals::ref_new(init_spec)
+  let curr_prep : signals::Ref[CcPreparedMorph] = signals::ref_new(init_prep)
+  let data_ver_sig : signals::Signal[Int] = signals::signal(0)
+  let morph_way = motion::NodeWay::new(1.0)
+  let hover_way = motion::NodeWay::new(0.0)
+  let hover_idx_sig : signals::Signal[Int] = signals::signal(-1)
+  let last_hover_out : signals::Ref[ChartHover] = signals::ref_new(chart_hover_none())
+  let fallback_h = match height {
+    Some(fh) if fh > 0.0 => fh
+    _ => desktop_tokens::graph_chart_h
+  }
+
+  let outer = parent.by_room(fn(canvas : view::View, room : view::Room) -> Unit {
+    let room_h = fn() -> Double {
+      match room.height() {
+        Some(rh) if rh > 0.0 => rh
+        _ => fallback_h
+      }
+    }
+    if !interactive {
+      let _ = canvas
+      .fill()
+      .presses(false)
+      .focusable(false)
+      .says(view::Live::By(fn() { Some(view::said(view::Role::Text, label=label())) }))
+    }
+
+    // Only genuine data changes bump `data_ver_sig` & trigger spring morph (`active_index` changes NEVER rebuild base!).
+    canvas.reacts(spec, fn(next : ChartSpec) -> Unit {
+      if !cc_data_same(next, curr_data.v) {
+        let cols = cc_clamp(cc_max(64.0, room.width()) * 0.2, 64.0, 128.0).to_int()
+        let cur_t = morph_way.value_at(canvas.cause_at())
+        let base_from = if cur_t >= 0.9999 {
+          curr_data.v
+        } else {
+          chart_lerp_spec(from_data.v, curr_data.v, cur_t)
+        }
+        let (aligned_from, aligned_to) = cc_prepare_morph_pair(base_from, next, cols)
+        from_data.v = base_from
+        from_prep.v = aligned_from
+        curr_data.v = next
+        curr_prep.v = aligned_to
+        data_ver_sig.set(data_ver_sig.untracked() + 1)
+        if signals::untracked(ui::reduced_motion) {
+          morph_way.put(1.0)
+        } else {
+          morph_way.go_from(canvas, 0.0, 1.0, morph_spring)
+        }
+      }
+    }, at_start=false)
+
+    // Data-only shown snapshot (tracks ONLY `data_ver_sig` + `morph_way`, NEVER `spec().active_index`!)
+    let shown_data_memo = canvas.memo_by(fn() -> CcPreparedMorph {
+      let _ = data_ver_sig.get()
+      let t = morph_way.shown(canvas)
+      if t >= 0.9999 {
+        let d = curr_data.v
+        CcPreparedMorph::{ spec: ChartSpec::{ ..d, active_index: None }, orig_count: cc_category_count(d.series), indices: [], morph_t: 1.0 }
+      } else {
+        let cp = curr_prep.v
+        CcPreparedMorph::{
+          spec: ChartSpec::{ ..chart_lerp_spec(from_prep.v.spec, cp.spec, t), active_index: None },
+          orig_count: cp.orig_count,
+          indices: cp.indices,
+          morph_t: t,
+        }
+      }
+    }, fn(a, b) { signals::same_ref(a, b) })
+
+    let read_pal = fn() -> ChartPalette {
+      match palette {
+        Some(p_fn) => p_fn()
+        None => chart_palette_of(desktop_tokens::theme(canvas))
+      }
+    }
+
+    // Line/Area base batch: NEVER depends on `spec().active_index` or `hover_idx_sig`!
+    let line_base_memo = canvas.memo_by(fn() -> ChartBatch {
+      let shown = shown_data_memo()
+      let sp = shown.spec
+      if sp.kind != ChartKind::Line && sp.kind != ChartKind::Area {
+        return ChartBatch::{ rects: [], shapes: [], lines: [], hover: chart_hover_none(), domain_lo: 0.0, domain_hi: 1.0, ticks: [], stack_hi: [] }
+      }
+      chart_build_batch(
+        sp,
+        room.width(),
+        room_h(),
+        canvas.pixel_scale(),
+        -1,
+        0.0,
+        read_pal(),
+        suppress_active=true,
+        sample_indices=shown.indices,
+        orig_count=shown.orig_count,
+      )
+    }, fn(a, b) { signals::same_ref(a, b) })
+
+    // Non-Line/Area unified batch (Bar / Waterfall / LatencyRange / Pie / Radar / RadialBar / Gauge)
+    let other_batch_memo = canvas.memo_by(fn() -> ChartBatch {
+      let shown = shown_data_memo()
+      let sp0 = shown.spec
+      if sp0.kind == ChartKind::Line || sp0.kind == ChartKind::Area {
+        return line_base_memo()
+      }
+      let sp = ChartSpec::{ ..sp0, active_index: spec().active_index }
+      chart_build_batch(sp, room.width(), room_h(), canvas.pixel_scale(), hover_idx_sig.get(), hover_way.shown(canvas), read_pal())
+    }, fn(a, b) { signals::same_ref(a, b) })
+
+    // Zero-copy Line/Area hover/active overlay (never copies `base.rects` or `base.shapes`!)
+    let line_overlay_memo = canvas.memo_by(fn() -> (Array[paint::Rect], Array[paint::Shape], ChartHover) {
+      let shown = shown_data_memo()
+      let sp0 = shown.spec
+      if sp0.kind != ChartKind::Line && sp0.kind != ChartKind::Area {
+        return ([], [], chart_hover_none())
+      }
+      let act = spec().active_index
+      let hi = hover_idx_sig.get()
+      if hi < 0 && act is None {
+        return ([], [], chart_hover_none())
+      }
+      let base = line_base_memo()
+      let sp = ChartSpec::{ ..sp0, active_index: act }
+      chart_line_hover_overlay(
+        sp,
+        room.width(),
+        room_h(),
+        canvas.pixel_scale(),
+        base.domain_lo,
+        base.domain_hi,
+        base.stack_hi,
+        hi,
+        hover_way.shown(canvas),
+        read_pal(),
+        sample_indices=shown.indices,
+        orig_count=shown.orig_count,
+        orig_series=curr_data.v.series,
+        orig_from_series=from_data.v.series,
+        morph_t=shown.morph_t,
+      )
+    }, fn(a, b) { a == b })
+
+    let emit_hover = fn(hit : ChartHover) -> Unit {
+      let prev_i = hover_idx_sig.untracked()
+      if hit.index != prev_i {
+        hover_idx_sig.set(hit.index)
+        let target_lift = if hit.index >= 0 { 1.0 } else { 0.0 }
+        if signals::untracked(ui::reduced_motion) {
+          hover_way.put(target_lift)
+        } else {
+          hover_way.go(canvas, target_lift, hover_spring)
+        }
+      }
+      if hit != last_hover_out.v {
+        last_hover_out.v = hit
+        on_hover(hit)
+      }
+    }
+
+    let hit_shown = fn(px : Double, py : Double) -> ChartHover {
+      let shown = signals::untracked(shown_data_memo)
+      let sp = shown.spec
+      let w = room.width()
+      let h = room_h()
+      if sp.kind == ChartKind::Line || sp.kind == ChartKind::Area {
+        let base = signals::untracked(line_base_memo)
+        chart_hit_test(
+          sp,
+          w,
+          h,
+          px,
+          py,
+          domain_lo=base.domain_lo,
+          domain_hi=base.domain_hi,
+          stack_hi=base.stack_hi,
+          sample_indices=shown.indices,
+          orig_count=shown.orig_count,
+          orig_series=curr_data.v.series,
+          orig_from_series=from_data.v.series,
+          morph_t=shown.morph_t,
+        )
+      } else {
+        let b = signals::untracked(other_batch_memo)
+        chart_hit_test(sp, w, h, px, py, domain_lo=b.domain_lo, domain_hi=b.domain_hi, stack_hi=b.stack_hi)
+      }
+    }
+
+    if interactive {
+      let _ = pressable(
+        canvas.fill(),
+        label~,
+        on_press=fn() {
+          let hit = match canvas.pointer_here() {
+            Some((px, py)) => hit_shown(px, py)
+            None => last_hover_out.v
+          }
+          if hit.index >= 0 {
+            on_select(hit)
+          }
+        },
+        feel=PressFeel::None,
+        role=view::Role::Group,
+      )
+      .on_pointer_moved(fn() {
+        match canvas.pointer_here() {
+          Some((px, py)) => emit_hover(hit_shown(px, py))
+          None => emit_hover(chart_hover_none())
+        }
+      })
+      .on_focused_key(fn(k : view::Key) -> Bool {
+        let shown = signals::untracked(shown_data_memo)
+        let m = shown.orig_count
+        if m == 0 { return false }
+        let cur = hover_idx_sig.untracked()
+        if k.code == headless_core::key_right {
+          let next_i = if cur < 0 { 0 } else if cur + 1 < m { cur + 1 } else { m - 1 }
+          hover_idx_sig.set(next_i)
+          let h = if shown.spec.kind == ChartKind::Line || shown.spec.kind == ChartKind::Area {
+            signals::untracked(line_overlay_memo).2
+          } else {
+            signals::untracked(other_batch_memo).hover
+          }
+          emit_hover(h)
+          true
+        } else if k.code == headless_core::key_left {
+          let next_i = if cur <= 0 { 0 } else { cur - 1 }
+          hover_idx_sig.set(next_i)
+          let h = if shown.spec.kind == ChartKind::Line || shown.spec.kind == ChartKind::Area {
+            signals::untracked(line_overlay_memo).2
+          } else {
+            signals::untracked(other_batch_memo).hover
+          }
+          emit_hover(h)
+          true
+        } else if k.code == headless_core::key_enter && cur >= 0 {
+          let h = if shown.spec.kind == ChartKind::Line || shown.spec.kind == ChartKind::Area {
+            signals::untracked(line_overlay_memo).2
+          } else {
+            signals::untracked(other_batch_memo).hover
+          }
+          if h.index >= 0 { on_select(h) }
+          true
+        } else {
+          false
+        }
+      })
+
+      canvas.reacts(fn() { canvas.pointed() }, fn(over : Bool) -> Unit {
+        if !over {
+          emit_hover(chart_hover_none())
+        }
+      }, at_start=false)
+    }
+
+    let _ = canvas
+    .rects(view::Live::By(fn() { other_batch_memo().rects }))
+    .shapes(view::Live::By(fn() { other_batch_memo().shapes }))
+    .lines(view::Live::By(fn() { other_batch_memo().lines }))
+
+    // Dedicated zero-copy overlay node for Line/Area hover crosshair & active dots
+    let _ = canvas.box(fn(ov : view::View) -> Unit {
+      let _ = ov
+      .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+      .presses(false)
+      .focusable(false)
+      .rects(view::Live::By(fn() { line_overlay_memo().0 }))
+      .shapes(view::Live::By(fn() { line_overlay_memo().1 }))
+    })
+  })
+  match height {
+    Some(fh) if fh > 0.0 => outer.height(fh)
+    _ => outer.fill()
+  }
+}
+
+///| Pion-JSX tag facade for `a_chart_canvas`.
+#render_thread
+pub fn ChartCanvas(
+  parent : view::View,
+  spec~ : () -> ChartSpec,
+  palette? : () -> ChartPalette,
+  height? : Double,
+  interactive~ : Bool = true,
+  morph_spring~ : motion::Spec = chart_morph_spring(),
+  hover_spring~ : motion::Spec = chart_hover_spring(),
+  on_hover~ : (ChartHover) -> Unit = fn(_) { () },
+  on_select~ : (ChartHover) -> Unit = fn(_) { () },
+  label~ : () -> String = fn() { "Chart" },
+) -> view::View {
+  a_chart_canvas(parent, spec~, palette?=palette, height?=height, interactive~, morph_spring~, hover_spring~, on_hover~, on_select~, label~)
+}

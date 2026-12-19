@@ -1,0 +1,204 @@
+import "signals"
+import "ui"
+import "view"
+
+///| Build a synthetic 2,400-span trace dataset across 40 swimlanes.
+fn wf_test_make_spans(lanes : Int, per_lane : Int) -> Array[WaterfallSpan] {
+  let out : Array[WaterfallSpan] = []
+  let mut id = 0
+  for l in 0..<lanes {
+    for k in 0..<per_lane {
+      let s = k.to_double() * 12.0 + (l % 3).to_double() * 2.0
+      let e = s + 8.5 + (k % 5).to_double() * 0.7
+      let st : SpanStatus = match k % 5 {
+        0 => .Ok
+        1 => .Running
+        2 => .Cached
+        3 => .Warning
+        _ => .Error
+      }
+      let parent = if l > 0 && k % 4 == 0 { "s_\{(l - 1) * per_lane + k}" } else { "" }
+      out.push(waterfall_span("s_\{id}", l, s, e, parent_id=parent, self_fraction=0.35, status=st, critical=l == 0 && k % 10 == 0))
+      id = id + 1
+    }
+  }
+  out
+}
+
+test "a_waterfall_bar: coalescing emits full union span (100 dense 1pt bars cover 100pt) & reverse intervals normalize" {
+  // Dense sub-pixel spans: 100 consecutive [i, i+1] spans in 100pt plot width
+  let dense : Array[WaterfallSpan] = []
+  for i in 0..<100 {
+    dense.push(waterfall_span("d_\{i}", 0, i.to_double(), (i + 1).to_double(), status=.Ok))
+  }
+  let idx = waterfall_build_index(dense)
+  let spec = waterfall_spec(dense, padding_left=0.0, padding_right=0.0, padding_top=0.0, padding_bottom=0.0, show_grid=false, show_connectors=false)
+  let vp = waterfall_viewport(0.0, 100.0)
+  let b = waterfall_build_batch(idx, spec, vp, 100.0, 40.0, 2.0, -1, None, waterfall_palette_default())
+  debug_assert(b.coalesced_bars > 0, "dense sub-pixel spans coalesced")
+  // Measure total horizontal coverage of emitted lane-0 bar rects (must cover the full 100pt, not just 2pt!)
+  let mut min_x = 1.0e9
+  let mut max_x = -1.0e9
+  for r in b.rects {
+    if r.h >= 20.0 {
+      if r.x < min_x { min_x = r.x }
+      if r.x + r.w > max_x { max_x = r.x + r.w }
+    }
+  }
+  debug_assert(min_x <= 0.5 && max_x >= 99.5, "coalesced union covers full [0..100] (got [\{min_x}..\{max_x}])")
+
+  // Reverse interval [10, 5] draws and hits cleanly as [5, 10]
+  let rev_spans = [waterfall_span("rev", 0, 10.0, 5.0, status=.Running)]
+  let rev_idx = waterfall_build_index(rev_spans)
+  let rev_spec = waterfall_spec(rev_spans, padding_left=0.0, padding_right=0.0, padding_top=0.0, padding_bottom=0.0, show_grid=false)
+  let rev_vp = waterfall_viewport(0.0, 20.0)
+  let rev_hit = waterfall_hit_test(rev_idx, rev_spec, rev_vp, 200.0, 40.0, 75.0, 10.0)
+  debug_assert(rev_hit.span_index == 0 && (rev_hit.x - 50.0).abs() < 0.1 && (rev_hit.w - 50.0).abs() < 0.1, "reverse [10,5] normalized to [5,10] in hit test")
+}
+
+test "a_waterfall_bar: segment-tree index stays O(log N) with full-length root span, handles 1e18 timestamps & >256 connectors" {
+  // Adversarial interval distribution: span 0 spans [0, 10000], followed by 2000 expired short spans [1..2001]
+  let adv : Array[WaterfallSpan] = [waterfall_span("root", 0, 0.0, 10000.0, status=.Ok)]
+  for i in 0..<2000 {
+    adv.push(waterfall_span("old_\{i}", 0, i.to_double() + 1.0, i.to_double() + 1.5, status=.Cached))
+  }
+  let adv_idx = waterfall_build_index(adv)
+  let mut hits = 0
+  let visited = waterfall_visit_lane(adv_idx.lanes[0], 9500.0, 10000.0, fn(_) { hits = hits + 1 })
+  debug_assert(hits == 1, "only root span overlaps tail [9500..10000]")
+  debug_assert(visited < 80, "segment tree prunes 2000 expired spans in O(log N) (visited=\{visited})")
+
+  // >256 parent-child connectors (verify span #270 still gets its connector)
+  let deep : Array[WaterfallSpan] = []
+  for i in 0..<280 {
+    let pid = if i > 0 { "n_\{i - 1}" } else { "" }
+    deep.push(waterfall_span("n_\{i}", i, i.to_double() * 2.0, i.to_double() * 2.0 + 10.0, parent_id=pid, status=.Ok))
+  }
+  let deep_idx = waterfall_build_index(deep)
+  let deep_spec = waterfall_spec(deep, lane_height=10.0, lane_gap=2.0, show_connectors=true)
+  // Scroll directly to lanes 260..279 (past old 256 cap!)
+  let deep_vp = waterfall_viewport(500.0, 100.0, scroll_y=260.0 * 12.0)
+  let deep_b = waterfall_build_batch(deep_idx, deep_spec, deep_vp, 600.0, 240.0, 2.0, -1, None, waterfall_palette_default())
+  debug_assert(deep_b.lines.length() >= 10, "connectors render past span #256 via O(1) parent_idx (got \{deep_b.lines.length()})")
+
+  // Extreme 1e18 timestamp + min_t_span=0 never divides by zero or collapses
+  let ts_base = 1.0e18
+  let hi_ts = [waterfall_span("ns", 0, ts_base, ts_base, status=.Ok)]
+  let hi_idx = waterfall_build_index(hi_ts)
+  let hi_spec = waterfall_spec(hi_ts, min_t_span=0.0)
+  debug_assert(hi_idx.t_max > hi_idx.t_min, "1e18 zero-duration span expands by ULP-safe minimum")
+  let hi_vp = waterfall_viewport(hi_idx.t_min, 0.0)
+  let hi_z = waterfall_zoom_at(hi_vp, hi_idx, hi_spec, 400.0, 200.0, 0.5)
+  debug_assert(hi_z.t_span > 0.0 && hi_z.t_span == hi_z.t_span, "zoom with min_t_span=0 and 1e18 stays finite & positive")
+  // Binary-search / segment-tree indexed bands and markers stay O(log N + K) with 1,000 offscreen items
+  let many_bands : Array[WaterfallBand] = []
+  let many_markers : Array[WaterfallMarker] = []
+  for i in 0..<1000 {
+    let t = i.to_double() * 10.0
+    many_bands.push(waterfall_band(t, t + 4.0, 0x2563EB22L))
+    many_markers.push(waterfall_marker(t + 2.0))
+  }
+  let bm_idx = waterfall_build_index([waterfall_span("s", 0, 0.0, 10000.0)], bands=many_bands, markers=many_markers)
+  let bm_spec = waterfall_spec([waterfall_span("s", 0, 0.0, 10000.0)], bands=many_bands, markers=many_markers)
+  let bm_b = waterfall_build_batch(bm_idx, bm_spec, waterfall_viewport(5000.0, 30.0), 400.0, 80.0, 2.0, -1, None, waterfall_palette_default())
+  debug_assert(bm_b.visited_bands < 80, "indexed bands prune 1,000 offscreen bands in O(log B + K) (visited=\{bm_b.visited_bands})")
+  debug_assert(bm_b.visited_markers <= 4, "binary-searched markers visit only visible range (visited=\{bm_b.visited_markers})")
+}
+
+test "a_waterfall_bar: async empty->loaded auto-fit, wheel anchor, frame-exact laid == 0 & idle_2s == 0" {
+  // Async empty -> loaded auto-fit
+  let spans_sig : signals::Signal[Array[WaterfallSpan]] = signals::signal([])
+  let vp_reported = signals::signal(waterfall_viewport(0.0, 1.0))
+  let last_hover = signals::signal(-1)
+
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      let _ = p.fixed(640.0, 280.0)
+      let _ = WaterfallBar(
+        p,
+        spec=fn() { waterfall_spec(spans_sig.get(), playhead=105.0) },
+        on_viewport_change=fn(vp) { vp_reported.set(vp) },
+        on_hover=fn(h) { last_hover.set(h.span_index) },
+      )
+    })
+  }, w=640.0, h=280.0)
+  t.set_frame_period(1000.0 / 240.0)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+
+  // Load [100, 110] asynchronously -> must auto-fit [100, 110] and hover cleanly!
+  spans_sig.set([waterfall_span("loaded", 0, 100.0, 110.0, status=.Ok)])
+  t.frame(ms=16.0)
+  t.move_to(320.0, 18.0)
+  debug_assert(last_hover.untracked() == 0, "async empty->loaded auto-fits [100..110] so midpoint hits span 0 (got \{last_hover.untracked()})")
+
+  // Frame-exact laid == 0 tracking via Tester::each_frame across every move, wheel, and drag step!
+  let laid_seen = signals::ref_new(0)
+  let frames_seen = signals::ref_new(0)
+  t.each_frame(Some(fn() {
+    laid_seen.v = laid_seen.v + t.frame_perf().laid
+    frames_seen.v = frames_seen.v + 1
+  }))
+
+  let spans = wf_test_make_spans(30, 40)
+  spans_sig.set(spans)
+  t.frame(ms=16.0)
+  laid_seen.v = 0
+  frames_seen.v = 0
+
+  for step in 0..<16 {
+    t.move_to(30.0 + step.to_double() * 24.0, 20.0 + (step % 8).to_double() * 26.0)
+  }
+  t.wheel(320.0, 120.0, -120.0)
+  let vp_after_zoom = vp_reported.untracked()
+  debug_assert(vp_after_zoom.t_span < 400.0, "wheel zoom actually shrank viewport t_span (got \{vp_after_zoom.t_span})")
+  t.drag(360.0, 120.0, 240.0, 60.0, steps=6)
+  let vp_after_drag = vp_reported.untracked()
+  debug_assert(vp_after_drag != vp_after_zoom, "drag pan actually mutated viewport")
+  debug_assert(frames_seen.v >= 20, "each_frame sampled all interactive frames (got \{frames_seen.v})")
+  debug_assert(laid_seen.v == 0, "EVERY hover/wheel/drag frame must have laid == 0 (got \{laid_seen.v})")
+  t.each_frame(None)
+
+  // Idle check at rest
+  let mut idle_after = 0
+  let end1 = t.time() + 2000.0
+  while t.time() < end1 {
+    if t.frame_as_host() { idle_after = idle_after + 1 }
+  }
+  debug_assert(idle_after == 0, "waterfall idle_2s at rest must be 0 (got \{idle_after})")
+}
+
+test "a_waterfall_bar: controlled viewport spring drives 240Hz host frames, laid == 0, settles to idle_2s == 0" {
+  let spans = wf_test_make_spans(12, 20)
+  let vp_sig = signals::signal(waterfall_viewport(0.0, 240.0, scroll_y=0.0))
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      let _ = p.fixed(600.0, 240.0)
+      let _ = WaterfallBar(p, spec=fn() { waterfall_spec(spans) }, viewport=fn() { vp_sig.get() })
+    })
+  }, w=600.0, h=240.0)
+  t.set_frame_period(1000.0 / 240.0)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+
+  let laid_seen = signals::ref_new(0)
+  vp_sig.set(waterfall_viewport(40.0, 100.0, scroll_y=60.0))
+  let mut drawn = 0
+  let end_m = t.time() + 500.0
+  while t.time() < end_m {
+    if t.frame_as_host() {
+      drawn = drawn + 1
+      let p = t.frame_perf()
+      laid_seen.v = laid_seen.v + (if p.tree_laid > p.laid { p.tree_laid } else { p.laid })
+    }
+  }
+  debug_assert(laid_seen.v == 0, "controlled viewport spring laid == 0 (got \{laid_seen.v})")
+  debug_assert(drawn >= 10, "controlled viewport spring drives host frames at 240Hz (got \{drawn})")
+
+  let mut idle = 0
+  let end_i = t.time() + 2000.0
+  while t.time() < end_i {
+    if t.frame_as_host() { idle = idle + 1 }
+  }
+  debug_assert(idle == 0, "idle_2s after spring settle == 0 (got \{idle})")
+}

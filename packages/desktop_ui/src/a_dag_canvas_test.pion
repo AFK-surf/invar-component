@@ -1,0 +1,232 @@
+import "paint"
+import "signals"
+import "ui"
+import "view"
+
+test "a_dag_canvas: Sugiyama layered layout, cycle safety (PetriNet), self-loops & lineage" {
+  let nodes = [
+    dag_node("plan", shape=.Card, status=.Success),
+    dag_node("tool_a", shape=.Pill, status=.Running),
+    dag_node("tool_b", shape=.Circle, status=.Idle, tokens=3),
+    dag_node("gate", shape=.Diamond, status=.Warning),
+    dag_node("final", shape=.Card, status=.Idle),
+  ]
+  // Includes both a feedback cycle gate -> plan AND a self-loop tool_a -> tool_a
+  let edges = [
+    dag_edge("e1", "plan", "tool_a", active=true),
+    dag_edge("e2", "plan", "tool_b"),
+    dag_edge("e3", "tool_a", "gate", active=true),
+    dag_edge("e4", "tool_b", "gate"),
+    dag_edge("e5", "gate", "final"),
+    dag_edge("e_back", "gate", "plan", dashed=[4.0, 3.0]),
+    dag_edge("e_self", "tool_a", "tool_a"),
+  ]
+  let spec = dag_spec(nodes, edges, direction=.LeftToRight, edge_style=.Bezier)
+  let lay = dag_compute_layout(spec)
+  debug_assert(lay.positions.length() == 5, "all 5 nodes laid out")
+  debug_assert(lay.resolved_edges.length() == 7, "all 7 edges including self-loop preserved")
+  debug_assert(lay.layer_count >= 3, "layered depth >= 3 (got \{lay.layer_count})")
+  debug_assert(lay.positions[0].x < lay.positions[1].x, "plan stands left of tool_a")
+  debug_assert(lay.positions[1].x < lay.positions[3].x, "tool_a stands left of gate")
+  debug_assert(lay.positions[3].x < lay.positions[4].x, "gate stands left of final")
+
+  // Cyclic lineage: separate upstream/downstream BFS reaches `final` even with `gate -> plan` cycle
+  let lin_cyc = dag_lineage_mask(lay, 1)
+  debug_assert(lin_cyc[0] && lin_cyc[1] && lin_cyc[3] && lin_cyc[4], "cyclic lineage reaches plan, tool_a, gate, and final")
+
+  // Acyclic DAG lineage: tool_a covers plan -> tool_a -> gate -> final and excludes sibling tool_b
+  let acyclic_spec = dag_spec(nodes, [edges[0], edges[1], edges[2], edges[3], edges[4]], direction=.LeftToRight, edge_style=.Bezier)
+  let lay_acyc = dag_compute_layout(acyclic_spec)
+  let lin = dag_lineage_mask(lay_acyc, 1)
+  debug_assert(lin[0] && lin[1] && lin[3] && lin[4], "acyclic lineage covers upstream + downstream path")
+  debug_assert(!lin[2], "sibling branch tool_b excluded from tool_a lineage")
+
+  // Fit camera & hit-test node 0
+  let cam = dag_fit_camera(lay, 640.0, 360.0)
+  let p0 = lay.positions[0]
+  let hit = dag_hit_test(lay, cam, cam.tx + (p0.x + p0.w * 0.5) * cam.zoom, cam.ty + (p0.y + p0.h * 0.5) * cam.zoom)
+  debug_assert(hit.node_index == 0 && hit.id == "plan", "hit test resolves centered plan node")
+
+  // Batch includes all 7 edges (including self-loop) + nodes
+  let pal = dag_palette_default()
+  let b_bez = dag_build_batch(lay, spec, cam, 640.0, 360.0, 2.0, 1, pal)
+  debug_assert(b_bez.visible_nodes == 5 && b_bez.visible_edges == 7, "all 5 nodes and 7 edges (with self-loop) rendered")
+  debug_assert(b_bez.lines.length() >= 7 && b_bez.shapes.length() >= 7, "edges, arrows, circle & diamond shapes emitted")
+}
+
+test "a_dag_canvas: Circle and Diamond exact shape hit-testing & contour edge ports" {
+  // Default 112x40 Circle has radius 20 centered at (56, 20), so corner (10, 20) is OUTSIDE circle
+  // Default 112x40 Diamond has corner (4, 4) OUTSIDE diamond
+  let nodes = [
+    dag_node("c", shape=.Circle, width=112.0, height=40.0, fixed_pos=(0.0, 0.0)),
+    dag_node("d", shape=.Diamond, width=112.0, height=40.0, fixed_pos=(200.0, 0.0)),
+  ]
+  let edges = [dag_edge("e", "c", "d")]
+  let sp = dag_spec(nodes, edges, direction=.LeftToRight, edge_style=.Straight)
+  let lay = dag_compute_layout(sp)
+  let cam = dag_camera(tx=0.0, ty=0.0, zoom=1.0)
+
+  // Circle center hits; bounding-box left wing (10, 20) misses
+  debug_assert(dag_hit_test(lay, cam, 56.0, 20.0).node_index == 0, "circle center hits")
+  debug_assert(dag_hit_test(lay, cam, 10.0, 20.0).node_index == -1, "circle bounding-box wing must NOT hit")
+  // Diamond center hits; bounding-box corner (204, 4) misses
+  debug_assert(dag_hit_test(lay, cam, 256.0, 20.0).node_index == 1, "diamond center hits")
+  debug_assert(dag_hit_test(lay, cam, 204.0, 4.0).node_index == -1, "diamond bounding-box corner must NOT hit")
+
+  // Edge anchor from Circle exits at cx + r = 56 + 20 = 76 (NOT bounding box right edge 112!)
+  let (ox, oy) = dag_port_point(lay.positions[0], .Circle, .LeftToRight, true)
+  debug_assert((ox - 76.0).abs() < 1.0e-6 && (oy - 20.0).abs() < 1.0e-6, "circle exit port anchors on contour at x=76 (got \{ox})")
+}
+
+test "a_dag_canvas: Metro routing enforces strict 45-degree diagonals with orthogonal span" {
+  // Counterexample: horizontal distance 72, vertical step 100 -> every segment must be H, V, or exact 45°
+  let nodes = [
+    dag_node("a", width=40.0, height=20.0, fixed_pos=(0.0, 0.0)),
+    dag_node("b", width=40.0, height=20.0, fixed_pos=(112.0, 100.0)),
+  ]
+  let edges = [dag_edge("e", "a", "b", arrow=false)]
+  let sp = dag_spec(nodes, edges, direction=.LeftToRight, edge_style=.Metro)
+  let lay = dag_compute_layout(sp)
+  let cam = dag_camera(tx=0.0, ty=0.0, zoom=1.0)
+  let batch = dag_build_batch(lay, sp, cam, 400.0, 300.0, 2.0, -1, dag_palette_default())
+  debug_assert(batch.lines.length() == 1, "metro emits 1 polyline")
+  let pts = batch.lines[0].points
+  debug_assert(pts.length() == 6, "tall metro edge emits H -> 45° -> V -> 45° -> H (6 pts, got \{pts.length()})")
+  for i in 0..<(pts.length() - 1) {
+    let dx = (pts[i + 1].0 - pts[i].0).abs()
+    let dy = (pts[i + 1].1 - pts[i].1).abs()
+    let ok = dx < 1.0e-6 || dy < 1.0e-6 || (dx - dy).abs() < 1.0e-6
+    debug_assert(ok, "metro segment \{i} must be H, V, or 45° (dx=\{dx}, dy=\{dy})")
+  }
+}
+
+test "a_dag_canvas: spatial grid keeps visited nodes/edges invariant when adding 500 offscreen nodes" {
+  let make_graph = fn(offscreen : Int) -> (DagSpec, DagLayout) {
+    let nodes : Array[DagNode] = []
+    let edges : Array[DagEdge] = []
+    for i in 0..<8 {
+      nodes.push(dag_node("vis_\{i}", fixed_pos=((i % 4).to_double() * 140.0, (i / 4).to_double() * 80.0)))
+      if i > 0 {
+        edges.push(dag_edge("ve_\{i}", "vis_\{i - 1}", "vis_\{i}"))
+      }
+    }
+    for j in 0..<offscreen {
+      nodes.push(dag_node("off_\{j}", fixed_pos=(12000.0 + (j % 20).to_double() * 150.0, 12000.0 + (j / 20).to_double() * 80.0)))
+      if j > 0 {
+        edges.push(dag_edge("oe_\{j}", "off_\{j - 1}", "off_\{j}"))
+      }
+    }
+    let sp = dag_spec(nodes, edges)
+    (sp, dag_compute_layout(sp))
+  }
+  let (sp0, lay0) = make_graph(0)
+  let (sp500, lay500) = make_graph(500)
+  let cam = dag_camera(tx=0.0, ty=0.0, zoom=1.0)
+  let pal = dag_palette_default()
+  let b0 = dag_build_batch(lay0, sp0, cam, 640.0, 320.0, 2.0, -1, pal)
+  let b500 = dag_build_batch(lay500, sp500, cam, 640.0, 320.0, 2.0, -1, pal)
+  debug_assert(b0.visible_nodes == 8 && b500.visible_nodes == 8, "both render exactly 8 visible nodes")
+  debug_assert(
+    b500.visited_nodes == b0.visited_nodes && b500.visited_edges == b0.visited_edges,
+    "spatial grid visited counts stay constant at 1x despite +500 offscreen nodes (small=(\{b0.visited_nodes},\{b0.visited_edges}) large=(\{b500.visited_nodes},\{b500.visited_edges}))",
+  )
+
+  // Wide zoomed-out desktop viewport (1440x900 @ zoom=0.25 -> 5760x3600 world) uses coarse grid, NEVER full scan!
+  let cam_wide = dag_camera(tx=0.0, ty=0.0, zoom=0.25)
+  let bw0 = dag_build_batch(lay0, sp0, cam_wide, 1440.0, 900.0, 2.0, -1, pal)
+  let bw500 = dag_build_batch(lay500, sp500, cam_wide, 1440.0, 900.0, 2.0, -1, pal)
+  debug_assert(bw0.visible_nodes == 8 && bw500.visible_nodes == 8, "wide 0.25x viewport renders 8 visible nodes")
+  debug_assert(
+    bw500.visited_nodes == bw0.visited_nodes && bw500.visited_edges == bw0.visited_edges,
+    "1440x900 @ zoom=0.25 must stay invariant under +500 offscreen nodes (small=(\{bw0.visited_nodes},\{bw0.visited_edges}) large=(\{bw500.visited_nodes},\{bw500.visited_edges}))",
+  )
+}
+
+test "a_dag_canvas: adaptive cubic Bézier flattening satisfies Wang chordal error bound <= tol" {
+  let tol = paint::curve_tol(1.0)
+  let pts = dag_cubic_flatten(0.0, 0.0, 1.0, 0.2, 2.0, 0.2, 3.0, 0.0, tol)
+  debug_assert(pts.length() >= 3, "counterexample curve must split into >= 2 segments (got \{pts.length() - 1})")
+  let pts_4x = dag_cubic_flatten(0.0, 0.0, 120.0, 0.0, 120.0, 200.0, 240.0, 200.0, paint::curve_tol(4.0))
+  let pts_1x = dag_cubic_flatten(0.0, 0.0, 120.0, 0.0, 120.0, 200.0, 240.0, 200.0, tol)
+  debug_assert(pts_4x.length() > pts_1x.length(), "4x pixel_scale refines cubic Bezier more than 1x")
+}
+
+test "a_dag_canvas: 240Hz pan, pointer-anchored zoom, hover lineage & camera spring laid == 0 on every frame" {
+  let nodes : Array[DagNode] = []
+  let edges : Array[DagEdge] = []
+  for i in 0..<24 {
+    nodes.push(dag_node("n_\{i}", status=if i % 3 == 0 { .Running } else { .Success }))
+    if i > 0 {
+      edges.push(dag_edge("e_\{i}", "n_\{(i - 1) / 2}", "n_\{i}"))
+    }
+  }
+  let sp_sig = signals::signal(dag_spec(nodes, edges))
+  let cam_sig = signals::signal(dag_camera(tx=40.0, ty=160.0, zoom=0.8))
+  let hovered_hits : signals::Ref[Int] = signals::ref_new(0)
+  let cam_updates : signals::Ref[Int] = signals::ref_new(0)
+
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      let _ = p.fixed(640.0, 340.0)
+      let _ = DagCanvas(
+        p,
+        spec=fn() { sp_sig.get() },
+        camera=fn() { cam_sig.get() },
+        on_camera_change=fn(_) { cam_updates.v = cam_updates.v + 1 },
+        on_hover=fn(h) { if h.node_index >= 0 { hovered_hits.v = hovered_hits.v + 1 } },
+      )
+    })
+  }, w=640.0, h=340.0)
+
+  t.set_frame_period(1000.0 / 240.0)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+
+  let mut idle0 = 0
+  let end0 = t.time() + 2000.0
+  while t.time() < end0 {
+    if t.frame_as_host() { idle0 = idle0 + 1 }
+  }
+  debug_assert(idle0 == 0, "dag idle_2s at rest must be 0 (got \{idle0})")
+
+  // Sample laid on EVERY frame drawn during inputs, drags, and springs (including immediate input frames!)
+  let laid_seen : signals::Ref[Int] = signals::ref_new(0)
+  let frames_seen : signals::Ref[Int] = signals::ref_new(0)
+  t.each_frame(Some(fn() {
+    let p = t.frame_perf()
+    laid_seen.v = laid_seen.v + (if p.tree_laid > p.laid { p.tree_laid } else { p.laid })
+    frames_seen.v = frames_seen.v + 1
+  }))
+
+  for s in 0..<20 {
+    t.move_to(60.0 + s.to_double() * 24.0, 140.0 + (s % 4).to_double() * 18.0)
+  }
+  t.drag(300.0, 180.0, 220.0, 140.0, steps=6)
+  t.wheel(320.0, 170.0, -100.0)
+  t.each_frame(None)
+  debug_assert(frames_seen.v > 0, "input frames actually drew")
+  debug_assert(cam_updates.v >= 2, "drag pan + wheel zoom actually updated camera (got \{cam_updates.v})")
+  debug_assert(hovered_hits.v > 0, "hover actually hit graph nodes")
+  debug_assert(laid_seen.v == 0, "dag hover/pan/zoom must have laid == 0 on every frame (got \{laid_seen.v})")
+
+  // Programmatic spring camera transition -> host-driven frames (without each_frame), laid == 0, settles to idle_2s == 0
+  cam_sig.set(dag_camera(tx=120.0, ty=180.0, zoom=1.15))
+  let mut drawn_spring = 0
+  let end_m = t.time() + 450.0
+  while t.time() < end_m {
+    if t.frame_as_host() {
+      drawn_spring = drawn_spring + 1
+      let p = t.frame_perf()
+      laid_seen.v = laid_seen.v + (if p.tree_laid > p.laid { p.tree_laid } else { p.laid })
+    }
+  }
+  debug_assert(laid_seen.v == 0, "dag spring camera fit must have laid == 0 (got \{laid_seen.v})")
+  debug_assert(drawn_spring >= 10, "dag camera spring drives host frames at 240Hz (got \{drawn_spring})")
+
+  let mut idle1 = 0
+  let end1 = t.time() + 2000.0
+  while t.time() < end1 {
+    if t.frame_as_host() { idle1 = idle1 + 1 }
+  }
+  debug_assert(idle1 == 0, "dag idle_2s after camera settle must be 0 (got \{idle1})")
+}
