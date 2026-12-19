@@ -1,0 +1,205 @@
+///| Reactions: a row of chips under a message (`ReactionBar`), each an emoji and how many chose it, those chosen here
+///| tinted in the accent, and at its end the button that opens the picker (`ReactionPicker`): a grid of emoji on a
+///| popover's card. A press on a chip turns it (chosen here: its count one less, gone at none; not: one more, tinted);
+///| an emoji picked from the picker is added (or turned, where its chip is there) and the picker closes.
+///|
+///| Under the pointer a chip swells a little (`reaction_hover_scale`) and an emoji of the picker more
+///| (`reaction_cell_hover_scale`), each a touch past and back on the way in (`m_reaction_hover_in`) and on the quicker
+///| `Motion::Micro` out, from wherever it is drawn: a scale, on the compositor (`laid == 0`). Chosen and not, its fill
+///| turns on `Motion::Small` (a colour). With motion reduced nothing swells.
+
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A reaction: its emoji, how many chose it, and whether one of them is the one here.
+#derive(Eq)
+pub struct Reaction {
+  emoji : String
+  count : Int
+  mine : Bool
+}
+
+///| A reaction of `emoji`, `count` strong, `mine` where it is chosen here.
+pub fn Reaction::new(emoji : String, count~ : Int = 1, mine~ : Bool = false) -> Reaction {
+  Reaction::{ emoji, count, mine }
+}
+
+///| `reactions` with `emoji` turned here: chosen, one less (gone at none); not, one more (added at the end where it is
+///| not there).
+pub fn reaction_turned(reactions : Array[Reaction], emoji : String) -> Array[Reaction] {
+  let out : Array[Reaction] = []
+  let mut found = false
+  for r in reactions {
+    if r.emoji == emoji {
+      found = true
+      if r.mine {
+        if r.count > 1 {
+          out.push({ ..r, count: r.count - 1, mine: false })
+        }
+      } else {
+        out.push({ ..r, count: r.count + 1, mine: true })
+      }
+    } else {
+      out.push(r)
+    }
+  }
+  if !found {
+    out.push(Reaction::new(emoji, mine=true))
+  }
+  out
+}
+
+///| `reactions` with `emoji` picked here: chosen already, as it is; else turned (`reaction_turned`).
+fn reaction_picked(reactions : Array[Reaction], emoji : String) -> Array[Reaction] {
+  for r in reactions {
+    if r.emoji == emoji && r.mine {
+      return reactions
+    }
+  }
+  reaction_turned(reactions, emoji)
+}
+
+///| A way swelling `v` while `on` holds: a touch past and back on the way in, the quicker `Motion::Micro` out; the
+///| scale it draws, `1` to `most` (`1` with motion reduced).
+fn reaction_swell(v : view::View, on : () -> Bool, most : Double) -> () -> Double {
+  let way = desktop_tokens::way_on(v, on, spec=desktop_tokens::m_reaction_hover_in, back=desktop_tokens::m_reaction_hover_out, reach=(most - 1.0) * desktop_tokens::reaction_cell, tint=0.0)
+  fn() { if ui::reduced_motion() { 1.0 } else { 1.0 + (most - 1.0) * way.shown(v) } }
+}
+
+///| The chips of `reactions` (followed, a caller's to keep), a press on one turning it; the picker's button at their end
+///| (`picker`: shown unless said), offering `choices`, called `add_label`. `layer`: the `FloatLayer` the picker's card
+///| is made in (else beside its button). The node of the row.
+#render_thread
+pub fn ReactionBar(
+  parent : view::View,
+  reactions~ : signals::Signal[Array[Reaction]],
+  choices~ : Array[String] = desktop_tokens::reaction_defaults,
+  picker~ : Bool = true,
+  add_label~ : String = "Add reaction",
+  layer? : FloatLayer,
+) -> view::View {
+  parent.box(fn(row : view::View) -> Unit {
+    let _ = row
+    .row(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(row).gap(desktop_tokens::reaction_bar_gap) }))
+    said_group(row, "Reactions")
+    row.each(fn() { reactions.get() }, fn(r : Reaction) { r.emoji }, fn(slot : view::View, r : signals::Signal[Reaction]) -> Unit {
+      reaction_chip(slot, r, fn() {
+        let e = r.untracked().emoji
+        reactions.set(reaction_turned(reactions.untracked(), e))
+      })
+    }, at_once=true)
+    if picker {
+      let open = signals::signal(false)
+      let _ = ReactionPicker(row, open~, choices~, label=add_label, layer?=layer, on_pick=fn(e : String) {
+        reactions.set(reaction_picked(reactions.untracked(), e))
+      }, trigger=fn(w : view::View) {
+        let _ = Pressable(w, label=fn() { add_label }, on_press=fn() { open.set(!open.get()) }, feel=PressFeel::None, children=fn(b : view::View) {
+          // (the pill first, its wash said over it: the last said of a ground kept)
+          let _ = surface(b, SurfaceKind::Pill, radius=SurfaceRadius::Capsule)
+          pressable_wash(b, by=b, feel=PressFeel::Wash(SurfaceKind::Pill))
+          let h = desktop_tokens::reaction_chip_h
+          let _ = b.fixed(h, h).center()
+          let _ = Glyph(b, name="plus", size=desktop_tokens::reaction_add_glyph, ink=Ink::Secondary, optical=true)
+        })
+      })
+    }
+  })
+}
+
+///| A chip of reaction `r` (followed): a capsule `reaction_chip_h` tall, the pill's grey (tinted in the accent where it is
+///| chosen here), its emoji and its count; swelling a little under the pointer; `turn` told as it is pressed.
+fn reaction_chip(slot : view::View, r : signals::Signal[Reaction], turn : () -> Unit) -> Unit {
+  let mine = fn() { r.get().mine }
+  let said = fn() {
+    let x = r.get()
+    "\{x.emoji} \{x.count}"
+  }
+  let _ = Pressable(slot, label=said, on_press=turn, feel=PressFeel::None, selected=mine, children=fn(b : view::View) {
+    // (what the chip stands on and what stands round that, read before it says it is a pill itself: a pill on a
+    // well takes its step darker, a pill of its holder's colour a step up the ladder)
+    let host_on = signals::untracked(fn() { surface_on(b) })
+    let host_under = signals::untracked(fn() { surface_under(b) })
+    let swell = reaction_swell(b, fn() { pressable_hovered(b) }, desktop_tokens::reaction_hover_scale)
+    let chosen = desktop_tokens::way_on(b, mine, spec=desktop_tokens::Motion::Small.enter(), back=desktop_tokens::Motion::Small.exit(), tint_by=fn() {
+      let th = desktop_tokens::theme(b)
+      let pill = surface_fill_here(b)
+      desktop_tokens::turn_tint(pill, pill, desktop_tokens::tinted(th, pill, th.accent))
+    })
+    let _ = surface(b, SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=fn() {
+      let th = desktop_tokens::theme(b)
+      let pill = surface_fill_in(th, SurfaceKind::Pill, host_on, host_under)
+      desktop_tokens::lerp_color(pill, desktop_tokens::tinted(th, pill, th.accent), chosen.shown(b))
+    })
+    let p = desktop_tokens::reaction_chip_pad
+    let _ = b
+    .row(view::Live::Is(true))
+    .height(view::Live::Is(Some(desktop_tokens::reaction_chip_h)))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .padding(view::Live::By(fn() {
+      let x = desktop_tokens::theme(b).gap(p)
+      (x, 0.0, x, 0.0)
+    }))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(b).gap(desktop_tokens::reaction_chip_gap) }))
+    .scale(view::Live::By(swell), about=view::Pivot::At(0.5, 0.5))
+    let _ = Label(b, text=fn() { r.get().emoji }, style=desktop_tokens::reaction_emoji_style)
+    let _ = Label(b, text=fn() { r.get().count.to_string() }, style=desktop_tokens::reaction_count_style, weight=desktop_tokens::reaction_count_weight, tabular=true, ink_by=fn() {
+      let th = desktop_tokens::theme(b)
+      desktop_tokens::lerp_color(th.ink2, th.accent, chosen.shown(b))
+    })
+  })
+}
+
+///| What `trigger` makes (the button that opens it) with a picker of `choices` on a popover's card: `reaction_cols`
+///| to a row, each emoji swelling under the pointer; picked, `on_pick` is told it and the picker closes. `open` is
+///| whether it is up (the trigger toggles it; Escape and a press outside close it); `label` what a screen reader
+///| calls it; `layer` the `FloatLayer` its card is made in. The node holding the trigger.
+#render_thread
+pub fn ReactionPicker(
+  parent : view::View,
+  open~ : signals::Signal[Bool],
+  choices~ : Array[String] = desktop_tokens::reaction_defaults,
+  on_pick~ : (String) -> Unit,
+  label~ : String = "Add reaction",
+  layer? : FloatLayer,
+  trigger~ : (view::View) -> Unit,
+) -> view::View {
+  let cols = desktop_tokens::reaction_cols
+  let pad = desktop_tokens::reaction_picker_pad
+  let cell = desktop_tokens::reaction_cell
+  Popover(parent, open~, label~, width=cols.to_double() * cell + 2.0 * pad, pad~, layer?=layer, trigger~, content=fn(c : view::View) {
+    let mut i = 0
+    while i < choices.length() {
+      let start = i
+      let _ = c.box(fn(line : view::View) -> Unit {
+        let _ = line.row(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+        for j = start; j < start + cols && j < choices.length(); j = j + 1 {
+          let e = choices[j]
+          reaction_cell(line, e, fn() {
+            view::transition(fn() { open.set(false) })
+            on_pick(e)
+          })
+        }
+      })
+      i = i + cols
+    }
+  })
+}
+
+///| A cell of the picker: `emoji` in a `reaction_cell` square, washed and swelling under the pointer, `pick` told as
+///| it is pressed.
+fn reaction_cell(line : view::View, emoji : String, pick : () -> Unit) -> Unit {
+  let _ = Pressable(line, label=fn() { emoji }, on_press=pick, feel=PressFeel::RowWash, children=fn(b : view::View) {
+    let cell = desktop_tokens::reaction_cell
+    let _ = b.fixed(cell, cell).center()
+    let _ = b.box(fn(face : view::View) -> Unit {
+      let swell = reaction_swell(face, fn() { pressable_hovered(b) }, desktop_tokens::reaction_cell_hover_scale)
+      let _ = face.points(view::Live::Is(false)).scale(view::Live::By(swell), about=view::Pivot::At(0.5, 0.5))
+      let _ = Label(face, text=fn() { emoji }, style=desktop_tokens::reaction_cell_style)
+    })
+  })
+}

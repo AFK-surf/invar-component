@@ -1,0 +1,219 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A tooltip's card as drawn now, holding `words` (its floating fill, or glass).
+fn tooltip_test_card(t : ui::Tester, words : String) -> view::Drawn {
+  let w = test_support_words(t, words)
+  // (the least drawn ground or glass round its words: not a control it stands over)
+  let mut best : Option[view::Drawn] = None
+  for d in t.drawn() {
+    if ((d.ground & 0xFFL) != 0L || d.glass is Some(_)) && d.x <= w.x && d.x + d.w >= w.x + w.w && d.y <= w.y && d.y + d.h >= w.y + w.h {
+      match best {
+        Some(b) if b.w * b.h <= d.w * d.h => ()
+        _ => best = Some(d)
+      }
+    }
+  }
+  match best {
+    Some(d) => d
+    None => abort("no tooltip card drawn for \"\{words}\"")
+  }
+}
+
+///| A toolbar of three controls (`One`, `Two`, `Three`) each with a tip (`Tip one`, …) at `at` in the window, and a
+///| control `Over` standing where the first one's tip comes (pressed: `pressed`).
+fn tooltip_test_page(
+  at~ : (Double, Double) = (200.0, 200.0),
+  side~ : TooltipSide = TooltipSide::Above,
+  pressed? : signals::Ref[Int],
+  preset~ : signals::Signal[desktop_tokens::SuitePreset] = test_support_preset(),
+) -> (ui::Tester, view::View) {
+  float_test_page(preset, fn(p) {
+    let _ = p.box(fn(stage : view::View) -> Unit {
+      let _ = stage.over(view::Live::Is(true))
+      let _ = stage.box(fn(o : view::View) -> Unit {
+        let _ = o.over(view::Live::Is(true), edges=(Some(at.0), Some(at.1 - desktop_tokens::ctl_m - desktop_tokens::sp_4), None, None))
+        let _ = float_test_button(o, "Over", fn() {
+          match pressed {
+            Some(r) => r.v = r.v + 1
+            None => ()
+          }
+        })
+      })
+      let _ = stage.box(fn(bar : view::View) -> Unit {
+        let _ = bar.over(view::Live::Is(true), edges=(Some(at.0), Some(at.1), None, None)).row(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::sp_4))
+        for name in ["One", "Two", "Three"] {
+          let _ = Tooltip(bar, text="Tip " + name, side~, children=fn(w) { let _ = float_test_button(w, name, fn() { () }) })
+        }
+      })
+    })
+  })
+}
+
+///| The middle of the control showing `words`.
+fn tooltip_test_mid(t : ui::Tester, words : String) -> (Double, Double) {
+  let d = test_support_words(t, words)
+  (d.x + d.w / 2.0, d.y + d.h / 2.0)
+}
+
+test "tooltip: shows at once as the pointer comes onto its control, on the compositor, and rests" {
+  let (t, page) = tooltip_test_page()
+  assert_eq(float_test_alpha(t, page, "Tip One"), 0.0)
+  let (x, y) = tooltip_test_mid(t, "One")
+  test_support_composited(t, fn() { t.move_to(x, y) }, label="tip in")
+  float_test_is(float_test_alpha(t, page, "Tip One") > 0.99, "tip not shown: \{float_test_alpha(t, page, "Tip One")}")
+  float_test_is(test_support_near(float_test_scale(t, page, "Tip One"), 1.0), "tip not whole")
+  // (above its control, `tooltip_gap` off it, on its middle, a compact card a line tall)
+  let card = tooltip_test_card(t, "Tip One")
+  let one = test_support_words(t, "One")
+  float_test_is(card.y + card.h <= one.y, "tip not above its control: \{card.y} \{card.h} \{one.y}")
+  float_test_is(test_support_near(card.h, desktop_tokens::tooltip_h, tol=0.6), "tip \{card.h} tall")
+  assert_eq(card.radius, desktop_tokens::tooltip_r)
+  float_test_is((card.x + card.w / 2.0 - x).abs() < 1.0, "tip off its control's middle: \{card.x} \{card.w} \{x}")
+  test_support_composited(t, fn() { t.move_to(4.0, 790.0) }, label="tip out")
+  assert_eq(float_test_alpha(t, page, "Tip One"), 0.0)
+}
+
+test "tooltip: going on to a neighbour, the tip glides across to it whole, never two, nothing laid out" {
+  let (t, page) = tooltip_test_page()
+  let (x1, y1) = tooltip_test_mid(t, "One")
+  let (x2, y2) = tooltip_test_mid(t, "Two")
+  t.move_to(x1, y1)
+  let _ = t.frames(40, ms=16.0)
+  let from = tooltip_test_card(t, "Tip One")
+  let laid = test_support_laid(t, fn() { t.move_to(x2, y2) }, frames=3)
+  float_test_is(test_support_most(laid) == 0, "laid out as it glides: \{test_support_say(laid)}")
+  // (the one before gone at once, this one whole from its first frame, drawn still near where that one stood)
+  assert_eq(float_test_alpha(t, page, "Tip One"), 0.0)
+  assert_true(float_test_alpha(t, page, "Tip Two") > 0.99)
+  let early = tooltip_test_card(t, "Tip Two")
+  float_test_is((early.x + early.w / 2.0) < x2 - 1.0, "not gliding from its neighbour: \{early.x} \{early.w} \{x2}")
+  float_test_is(early.x + early.w / 2.0 > from.x + from.w / 2.0 - 1.0, "glided past where it came from")
+  test_support_composited(t, fn() { () }, label="glide on")
+  let landed = tooltip_test_card(t, "Tip Two")
+  assert_true((landed.x + landed.w / 2.0 - x2).abs() < 1.0)
+}
+
+test "tooltip: it takes no pointer and no press: what is under it is pointed at and pressed through it" {
+  let pressed = signals::ref_new(0)
+  let (t, page) = tooltip_test_page(pressed~)
+  let (x, y) = tooltip_test_mid(t, "One")
+  t.move_to(x, y)
+  let _ = t.frames(40, ms=16.0)
+  let card = tooltip_test_card(t, "Tip One")
+  let over = test_support_words(t, "Over")
+  // (the tip stands over the control `Over`)
+  float_test_is(card.y < over.y + over.h && card.y + card.h > over.y, "tip not over `Over`")
+  t.tap(over.x + 2.0, over.y + over.h / 2.0)
+  let _ = t.frames(40, ms=16.0)
+  float_test_is(pressed.v == 1, "press did not go through the tip: \{pressed.v}")
+  // (the press closed it, as a press anywhere does)
+  assert_eq(float_test_alpha(t, page, "Tip One"), 0.0)
+}
+
+test "tooltip: at the window's top it stands under its control, at its right side it keeps off the edge" {
+  let (t, _page) = tooltip_test_page(at=(1240.0, 4.0))
+  let (x, y) = tooltip_test_mid(t, "Three")
+  t.move_to(x, y)
+  let _ = t.frames(40, ms=16.0)
+  let card = tooltip_test_card(t, "Tip Three")
+  let three = test_support_words(t, "Three")
+  float_test_is(card.y >= three.y + three.h, "not turned under its control")
+  float_test_is(card.x + card.w <= 1280.0 - desktop_tokens::float_edge + 0.01, "past the window's edge: \{card.x + card.w}")
+}
+
+test "tooltip: Escape closes it" {
+  let (t, page) = tooltip_test_page()
+  let (x, y) = tooltip_test_mid(t, "One")
+  t.move_to(x, y)
+  let _ = t.frames(40, ms=16.0)
+  t.key(ui::key_escape)
+  let _ = t.frames(40, ms=16.0)
+  assert_eq(float_test_alpha(t, page, "Tip One"), 0.0)
+}
+
+test "tooltip: liquid glass and a square style turn it in place, nothing laid out" {
+  let preset = test_support_preset()
+  let (t, _page) = tooltip_test_page(preset~)
+  let (x, y) = tooltip_test_mid(t, "One")
+  t.move_to(x, y)
+  let _ = t.frames(40, ms=16.0)
+  float_test_is(tooltip_test_card(t, "Tip One").glass is None, "glass drawn solid")
+  test_support_composited(t, fn() {
+    preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), material: desktop_tokens::SurfaceMaterial::LiquidGlass })
+  }, label="to glass")
+  float_test_is(tooltip_test_card(t, "Tip One").glass is Some(_), "no glass drawn")
+  test_support_composited(t, fn() {
+    preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), material: desktop_tokens::SurfaceMaterial::Solid, style: desktop_tokens::DesktopStyle::Lyra })
+  }, label="square")
+  assert_eq(tooltip_test_card(t, "Tip One").radius, 0.0)
+}
+
+test "tooltip: with motion reduced it only fades, in place" {
+  let (t, page) = tooltip_test_page()
+  t.set_reduce_motion(true)
+  let (x, y) = tooltip_test_mid(t, "One")
+  t.move_to(x, y)
+  let _ = t.frame(ms=16.0)
+  assert_eq(float_test_scale(t, page, "Tip One"), 1.0)
+  let _ = t.frames(40, ms=16.0)
+  assert_true(float_test_alpha(t, page, "Tip One") > 0.99)
+}
+
+test "tooltip: a group's own delay holds for its tips where a tip says none" {
+  let g = TipGroup::new(delay_ms=300.0)
+  let (t, page) = float_test_page(test_support_preset(), fn(p) {
+    let _ = p.box(fn(bar : view::View) -> Unit {
+      let _ = bar.over(view::Live::Is(true), edges=(Some(200.0), Some(200.0), None, None))
+      let _ = Tooltip(bar, text="Tip late", group=g, children=fn(w) { let _ = float_test_button(w, "Late", fn() { () }) })
+    })
+  })
+  let (x, y) = tooltip_test_mid(t, "Late")
+  t.move_to(x, y)
+  let _ = t.frames(10, ms=16.0)
+  float_test_is(float_test_alpha(t, page, "Tip late") == 0.0, "shown before its group's delay")
+  let _ = t.frames(40, ms=16.0)
+  float_test_is(float_test_alpha(t, page, "Tip late") > 0.99, "not shown after its group's delay")
+}
+
+test "tooltip: in a layer it stands over what clips its control and what comes after it" {
+  let tips = FloatLayer::new()
+  let (t, page) = float_test_page(test_support_preset(), fn(p) {
+    let _ = p.box(fn(stage : view::View) -> Unit {
+      let _ = stage.over(view::Live::Is(true))
+      // (a control in a box that clips it, as tall as the control alone)
+      let _ = stage.box(fn(clip : view::View) -> Unit {
+        let _ = clip.over(view::Live::Is(true), edges=(Some(200.0), Some(200.0), None, None)).clips(view::Live::Is(true))
+        let _ = Tooltip(clip, text="Tip clipped", layer=tips, children=fn(w) { let _ = float_test_button(w, "Clipped", fn() { () }) })
+      })
+      // (a card after it, where its tip comes)
+      let _ = stage.box(fn(after : view::View) -> Unit {
+        let _ = after.over(view::Live::Is(true), edges=(Some(180.0), Some(150.0), None, None))
+        let _ = Label(after, text=fn() { "After" })
+      })
+    })
+    let _ = FloatLayerHost(p, layer=tips)
+  })
+  let (x, y) = tooltip_test_mid(t, "Clipped")
+  t.move_to(x, y)
+  let _ = t.frames(40, ms=16.0)
+  float_test_is(float_test_alpha(t, page, "Tip clipped") > 0.99, "not shown")
+  // (not cut by the box round its control)
+  match t.shown_of("Tip clipped") {
+    Some((_, _, w, h)) => float_test_is(w > 0.0 && h > 0.0, "cut by what clips its control")
+    None => abort("tip not drawn")
+  }
+  let mut tip_at = -1
+  let mut after_at = -1
+  for i, d in t.drawn() {
+    if d.words == "Tip clipped" {
+      tip_at = i
+    }
+    if d.words == "After" {
+      after_at = i
+    }
+  }
+  float_test_is(after_at >= 0 && tip_at > after_at, "tip drawn under what comes after its control: \{tip_at} \{after_at}")
+}

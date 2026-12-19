@@ -1,0 +1,229 @@
+///| The tooltip: a few words about a control, shown while the pointer is on it, at once by default
+///| (`tooltip_delay_ms`), built on `headless::TooltipGroup`: of a group of controls (the window's unless one is
+///| handed, `tooltip_window_group`) one tip shows at a time, and as the pointer goes on from one control to its
+///| neighbour the tip glides across to it whole (`tooltip_glide`), never two of them, never a gap between. The pointer
+///| leaving, a press anywhere, Escape, its control disabled or let go: it closes at once.
+///|
+///| It stands `tooltip_gap` off its control on `side` (above unless said), on its middle, kept `float_edge` inside the
+///| window: where that side has not the room (a control at the window's top) it stands on the other (`View::beside`).
+///| A compact card on the floating surface (`tooltip_r`, a line as tall as `tooltip_h`, `tooltip_max_w` wide at most,
+///| longer words wrapping), of liquid glass where its subtree is drawn of it, solid everywhere else. It takes no press
+///| and no pointer (`points(false)`): what is under it is pointed at and pressed through it.
+///|
+///| It is made with its control and laid out once: it grows out of the side it stands off its control and fades in, a
+///| little nearer it at first (`tooltip_rise`), and goes back the same way (`FloatWays`), gliding over from its
+///| neighbour's place on `tooltip_glide`; all of it scaled, moved and faded on the compositor (`laid == 0`), nothing
+///| drawn at rest (`idle == 0`). Shown again on its way out it goes on from where it is drawn. With motion reduced it
+///| only fades, in place.
+
+import "desktop_tokens"
+import "headless"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| The side of its control a tooltip stands on where it has the room there (the other where it has not).
+#derive(Eq)
+pub enum TooltipSide {
+  Above
+  Below
+}
+
+///| The root of the window's tree `v` is in.
+fn tooltip_root(v : view::View) -> view::View {
+  match v.parent() {
+    Some(p) => tooltip_root(p)
+    None => v
+  }
+}
+
+///| Tooltips that show one at a time (`headless::TooltipGroup`; the tip shown kept here): the window's
+///| (`tooltip_window_group`) unless a caller makes one of its own. One showing, the pointer gone on to another of the
+///| group opens that one at once, gliding over from where this one stood (`at`: its control's middle in the window).
+pub struct TipGroup {
+  shown : signals::Signal[Option[Int]]
+  tips : headless::TooltipGroup[Int]
+  at : signals::Ref[Option[(Double, Double)]]
+}
+
+///| A group of tooltips of its own, each opening `delay_ms` after the pointer comes onto its control (at once unless
+///| said), at once while the group is warm.
+pub fn TipGroup::new(delay_ms~ : Double = desktop_tokens::tooltip_delay_ms) -> TipGroup {
+  let shown : signals::Signal[Option[Int]] = signals::signal(None)
+  TipGroup::{
+    shown,
+    tips: headless::TooltipGroup::new(fn() { shown.get() }, fn(k) { shown.set(k) }, open_delay_ms=delay_ms),
+    at: signals::ref_new(None),
+  }
+}
+
+///| Whether the tip of `key` shows now (followed).
+fn TipGroup::is_open(self : TipGroup, key : Int) -> Bool {
+  self.shown.get() == Some(key)
+}
+
+///|
+let tooltip_window_key : view::Lent[TipGroup] = view::Lent::new()
+
+///| The tooltips of `v`'s window: one tip of them shows at a time.
+pub fn tooltip_window_group(v : view::View) -> TipGroup {
+  let root = tooltip_root(v)
+  match root.lent(tooltip_window_key) {
+    Some(g) => g
+    None => {
+      let g = TipGroup::new()
+      let _ = root.lends(tooltip_window_key, g)
+      g
+    }
+  }
+}
+
+///| `children` (a control: an icon button, a button, anything) with a tooltip saying `text` (`text_by`, followed, where
+///| it changes) while the pointer is on it. `side`: where it stands where it has the room. `delay_ms`: how long the
+///| pointer rests on it first where its group is not warm (unsaid: its group's, `TipGroup::new`'s `delay_ms`; the
+///| window's group at once). `disabled` (followed): no tip while it holds, one showing closed. `group`: the tips that
+///| show one at a time with it, gliding from one to the next (the window's unless said). `layer`: the `FloatLayer` its
+///| tip is made in (over what clips its control or stands after it; else beside its control, in the tree's order).
+///| The node holding `children`.
+#render_thread
+pub fn Tooltip(
+  parent : view::View,
+  text~ : String,
+  side~ : TooltipSide = TooltipSide::Above,
+  delay_ms? : Double,
+  disabled~ : () -> Bool = fn() { false },
+  text_by? : () -> String,
+  group? : TipGroup,
+  layer? : FloatLayer,
+  children~ : (view::View) -> Unit,
+) -> view::View {
+  let words = match text_by {
+    Some(f) => f
+    None => fn() { text }
+  }
+  let key = view::next_phys_id()
+  parent.box(fn(wrap : view::View) -> Unit {
+    let g = match group {
+      Some(g) => g
+      None => tooltip_window_group(wrap)
+    }
+    let off = fn() { disabled() || words() == "" }
+    let _ = wrap.keymap(view::Live::Is(view::Keymap::new(headless::tooltip_keys)))
+    children(wrap)
+    g.tips.trigger(wrap, key, within=true, disabled=off, open_delay_ms?=delay_ms)
+    let ways = FloatWays::new()
+    // (`glide`: `1` at `glide_from` off its place, `0` on it: coming over from the tip shown before it)
+    let glide = motion::NodeWay::new(0.0)
+    let glide_from : signals::Ref[(Double, Double)] = signals::ref_new((0.0, 0.0))
+    // (told each time its ways set out: a glide put back where it starts says no new end by its target alone)
+    let set_out = signals::signal(0)
+    let reach = float_reach(ways, desktop_tokens::tooltip_max_w)
+    let open = fn() { g.is_open(key) }
+    wrap.reacts(open, at_start=false, fn(on : Bool) {
+      if on {
+        let (tx, ty, tw, th) = wrap.placed_window_now()
+        let mid = (tx + tw / 2.0, ty + th / 2.0)
+        let from = match (g.tips.glided_from(), g.at.v) {
+          (Some(_), Some(p)) => Some(p)
+          _ => None
+        }
+        g.at.v = Some(mid)
+        match from {
+          // (the pointer gone on from a neighbour's tip: this one whole from its first frame, gliding from there)
+          Some((fx, fy)) if !signals::untracked(ui::reduced_motion) => {
+            ways.whole()
+            let (dx, dy) = (fx - mid.0, fy - mid.1)
+            glide_from.v = (dx, dy)
+            glide.put(1.0)
+            let far = if dx.abs() > dy.abs() { dx.abs() } else { dy.abs() }
+            desktop_tokens::go_way(glide, wrap, 0.0, desktop_tokens::tooltip_glide.enter(), reach=far, tint=0.0)
+          }
+          _ => {
+            glide.stop()
+            glide.put(0.0)
+            ways.come(wrap, reach~)
+          }
+        }
+      } else if signals::untracked(fn() { g.shown.get() }) is Some(_) {
+        // (handed over to a neighbour, which glides over from here: gone at once, never two)
+        glide.stop()
+        ways.gone()
+      } else {
+        ways.go(wrap, reach~)
+      }
+      set_out.set(set_out.untracked() + 1)
+    })
+    // (a press anywhere while it shows closes it, as the pointer pressing its own control does)
+    wrap.reacts(fn() { wrap.window_downs() }, at_start=false, fn(_n : Int) {
+      if signals::untracked(open) {
+        g.tips.dismiss()
+      }
+    })
+    let _ = wrap.owns(fn() {
+      if g.shown.untracked() == Some(key) {
+        g.shown.set(None)
+      }
+      ways.stop()
+      glide.stop()
+    })
+    // (made with its control and laid out once: coming and going lay nothing out)
+    float_host(wrap, layer, fn(slot : view::View) -> Unit {
+      let _ = headless::tooltip_bubble(slot, words, fn(b : view::View) {
+        tooltip_card(b, wrap, words, side, open, ways, glide, glide_from, set_out)
+      })
+    })
+  })
+}
+
+///| The card of a tip of `trigger` saying `words`, beside it on `side` where it has the room, drawn as `ways` and
+///| `glide` say (`glide_from` off its place at `1`), asked again as `set_out` tells.
+fn tooltip_card(
+  b : view::View,
+  trigger : view::View,
+  words : () -> String,
+  side : TooltipSide,
+  open : () -> Bool,
+  ways : FloatWays,
+  glide : motion::NodeWay,
+  glide_from : signals::Ref[(Double, Double)],
+  set_out : signals::Signal[Int],
+) -> Unit {
+  let _ = float_beside(b, anchor=fn() { trigger.id() }, ways~, side=if side == TooltipSide::Above { view::Side::Top } else { view::Side::Bottom }, gap=desktop_tokens::tooltip_gap)
+  let _ = b.points(view::Live::Is(false)).hides(view::Live::By(fn() { !open() }))
+  // (whether it went under its control, as it is laid out: which way it rises toward it from)
+  let under : signals::Ref[Bool] = signals::ref_new(side == TooltipSide::Below)
+  let stop = b.on_layout(fn(_x : Double, y : Double, _w : Double, h : Double) {
+    let (_, ay, _, ah) = trigger.rect()
+    under.v = y + h / 2.0 > ay + ah / 2.0
+  })
+  let _ = b.owns(stop)
+  // (as wide as its words on a line, at most `tooltip_max_w` and the window less its edges: longer words wrap)
+  let wide = fn() {
+    let most = trigger.window_w() - 2.0 * desktop_tokens::float_edge
+    let most = if most < desktop_tokens::tooltip_max_w { most } else { desktop_tokens::tooltip_max_w }
+    let size = desktop_tokens::tooltip_style.size() * desktop_tokens::type_scale()
+    let w = ui::measure_text_width(words(), size, weight=desktop_tokens::tooltip_weight).ceil() + 2.0 * desktop_tokens::tooltip_pad_x
+    Some(if w < most { w } else { most })
+  }
+  let _ = b.width(view::Live::By(wide))
+  let _ = b.box(fn(card : view::View) -> Unit {
+    let _ = surface(card, SurfaceKind::Floating, radius=SurfaceRadius::R(desktop_tokens::tooltip_r), lift=SurfaceLift::Overlay, liquid=LiquidLook::sheet(overlay=true))
+    let x = desktop_tokens::tooltip_pad_x
+    let y = desktop_tokens::tooltip_pad_y
+    let _ = card
+    .points(view::Live::Is(false))
+    .padding(view::Live::Is((x, y, x, y)))
+    .center()
+    // (moved off its place as it rises toward its control and glides over from its neighbour's)
+    let _ = desktop_tokens::moved_by_way(card, ways.grow, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+      let rise = if ui::reduced_motion() { 0.0 } else { (1.0 - ways.grow.value_at(t)) * desktop_tokens::tooltip_rise }
+      let k = glide.value_at(t)
+      (glide_from.v.0 * k, glide_from.v.1 * k + if under.v { -rise } else { rise })
+    }, until=fn() {
+      let _ = set_out.get()
+      None
+    }, also=[glide])
+    let _ = Label(card, text=words, style=desktop_tokens::tooltip_style, weight=desktop_tokens::tooltip_weight, wrap=true, centered=true)
+  })
+}
