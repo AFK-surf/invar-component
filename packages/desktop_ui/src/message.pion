@@ -607,25 +607,55 @@ pub fn MessageScroller(
   // walking all of them, so a message more costs as much in ten thousand as in ten)
   let tail = fn(ks : Array[String]) -> (Int, String) { (ks.length(), if ks.length() > 0 { ks[ks.length() - 1] } else { "" }) }
   let seen : signals::Ref[(Int, String)] = signals::ref_new(tail(signals::untracked(keys)))
-  let arriving : signals::Ref[Array[String]] = signals::ref_new([])
+  // (those put after the newest just now, by key: each found and taken at once as its row is made; only the rows the
+  // first layout after they came makes come in, the rest let go as that layout is done (`closing`), so a thousand put
+  // at once come in as many as show, never one later as it is scrolled to; and, whatever is laid out (a scroller of no
+  // height makes none), let go once their way in would have ended (`lapse`): come in by then, or never)
+  let arriving : Map[String, Bool] = Map::new()
+  let closing : signals::Ref[() -> Unit] = signals::ref_new(fn() { () })
+  let lapse : signals::Ref[() -> Unit] = signals::ref_new(fn() { () })
+  // (whether a layout has made any of those come: what is left of them then is past its first layout)
+  let laid = signals::ref_new(false)
+  let close_arrivals = fn() {
+    (closing.v)()
+    closing.v = fn() { () }
+    (lapse.v)()
+    lapse.v = fn() { () }
+    laid.v = false
+    arriving.clear()
+  }
   parent.box(fn(frame : view::View) -> Unit {
     let _ = frame.fill().clips(view::Live::Is(true))
     said_group(frame, label)
+    let _ = frame.owns(close_arrivals)
     frame.reacts(fn() { tail(keys()) }, at_start=false, fn(now : (Int, String)) {
       let (was_n, was_last) = seen.v
       seen.v = now
       let at_end = signals::untracked(fn() { host.scroll.at_foot_now() }) && signals::untracked(follows)
+      // (gone back, shortened, switched to another conversation, or read away from the newest: nothing comes in)
       if !at_end || signals::untracked(ui::reduced_motion) || now.0 <= was_n {
+        close_arrivals()
         return
       }
       let ks = signals::untracked(keys)
       // (only what was put after the newest: one put in over it, or the keys changed through, comes in at once)
       if was_n > 0 && ks[was_n - 1] != was_last {
+        close_arrivals()
         return
       }
-      for i = was_n; i < ks.length(); i = i + 1 {
-        arriving.v.push(ks[i])
+      // (what is left of a batch a layout made already let go before this one comes, its timer with it, so it never
+      // takes this one's way in; one not laid out yet comes along with this)
+      if laid.v {
+        close_arrivals()
       }
+      for i = was_n; i < ks.length(); i = i + 1 {
+        arriving.set(ks[i], true)
+      }
+      (lapse.v)()
+      lapse.v = frame.at_moment(frame.cause_at() + desktop_tokens::m_msg_in.duration(0.0, 1.0, 0.0), fn() {
+        lapse.v = fn() { () }
+        close_arrivals()
+      })
     })
     let _ = frame.box(fn(list : view::View) -> Unit {
       let _ = list.fill()
@@ -635,15 +665,21 @@ pub fn MessageScroller(
         keys,
         fn(r : view::View, k : String) -> Unit {
           let _ = r.fills_across(view::Live::Is(true)).min_width(view::Live::Is(Some(0.0)))
-          let enters = arriving.v.contains(k)
+          let enters = arriving.contains(k)
           if enters {
-            let left : Array[String] = []
-            for a in arriving.v {
-              if a != k {
-                left.push(a)
-              }
+            arriving.remove(k)
+            laid.v = true
+            // (the rest of those come let go once the layout making this one is done: at the next moment the window
+            // is brought to, before it lays out again)
+            if arriving.is_empty() {
+              close_arrivals()
+            } else {
+              (closing.v)()
+              closing.v = list.at_moment(list.cause_at(), fn() {
+                closing.v = fn() { () }
+                close_arrivals()
+              })
             }
-            arriving.v = left
           }
           row(r, k, enters)
         },

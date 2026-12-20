@@ -132,29 +132,43 @@ pub fn Dropzone(
   })
 }
 
-///| The way a thumbnail (or the add tile) slides by, by key, made at `0` where it is first asked.
-fn dropzone_way(ways : signals::Ref[Array[(String, motion::NodeWay)]], key : String, start : Double) -> motion::NodeWay {
-  for kv in ways.v {
-    if kv.0 == key {
-      return kv.1
+///| The way a thumbnail slides or grows in by, by key, made at `start` where it is first asked: found at once.
+fn dropzone_way(ways : Map[String, motion::NodeWay], key : String, start : Double) -> motion::NodeWay {
+  match ways.get(key) {
+    Some(w) => w
+    None => {
+      let w = motion::NodeWay::new(start)
+      ways.set(key, w)
+      w
     }
   }
-  let w = motion::NodeWay::new(start)
-  ways.v.push((key, w))
-  w
 }
 
-///| The ways kept but those of `keep`.
-fn dropzone_keep(ways : signals::Ref[Array[(String, motion::NodeWay)]], keep : Array[String]) -> Unit {
-  let left : Array[(String, motion::NodeWay)] = []
-  for kv in ways.v {
-    if keep.contains(kv.0) {
-      left.push(kv)
-    } else {
-      kv.1.stop()
+///| The ways kept but those of `keep` (by key), the rest stopped and let go.
+fn dropzone_keep(ways : Map[String, motion::NodeWay], keep : Map[String, Int]) -> Unit {
+  for k in ways.keys() {
+    if !keep.contains(k) {
+      match ways.get(k) {
+        Some(w) => w.stop()
+        None => ()
+      }
+      ways.remove(k)
     }
   }
-  ways.v = left
+}
+
+///| One removed, drawn going where it stood: the item, its place then, and which going of its key it is (`gen`: a key
+///| removed, put back and removed again goes as a new one, the one before called off).
+#derive(Eq)
+struct DropzoneGhost {
+  item : MediaItem
+  at : Int
+  gen : Int
+}
+
+///| The key a ghost is drawn by: its item's and which going it is.
+fn dropzone_ghost_key(g : DropzoneGhost) -> String {
+  "\{g.gen}:\{g.item.id}"
 }
 
 ///| The initial a thumbnail without a picture shows for `name`: its first character whole (a grapheme cluster, so a
@@ -225,17 +239,19 @@ pub fn MediaPickerField(
 ) -> view::View {
   let pitch = desktop_tokens::media_tile + desktop_tokens::media_gap
   // (each one's slide by key (in pitches, `0` at rest), its way in, and the add tile's slide)
-  let slides : signals::Ref[Array[(String, motion::NodeWay)]] = signals::ref_new([])
-  let pops : signals::Ref[Array[(String, motion::NodeWay)]] = signals::ref_new([])
+  let slides : Map[String, motion::NodeWay] = Map::new()
+  let pops : Map[String, motion::NodeWay] = Map::new()
   let add_slide = motion::NodeWay::new(0.0)
-  // (those removed, drawn going where they stood: the item, where it stood)
-  let ghosts : signals::Signal[Array[(MediaItem, Int)]] = signals::signal([])
-  let ghost_ways : signals::Ref[Array[(String, motion::NodeWay)]] = signals::ref_new([])
+  // (those removed, drawn going where they stood, each by its key and which going of it it is)
+  let ghosts : signals::Signal[Array[DropzoneGhost]] = signals::signal([])
+  let gens = signals::ref_new(0)
   let ready = signals::ref_new(false)
   let keys_of = fn(xs : Array[MediaItem]) {
-    let out : Array[String] = []
-    for x in xs {
-      out.push(x.id)
+    let out : Map[String, Int] = Map::new()
+    for i, x in xs {
+      if !out.contains(x.id) {
+        out.set(x.id, i)
+      }
     }
     out
   }
@@ -252,16 +268,10 @@ pub fn MediaPickerField(
       let moves = !signals::untracked(ui::reduced_motion)
       let old = keys_of(was)
       let fresh = keys_of(now)
-      for i, k in fresh {
-        let mut j = -1
-        for o, ok in old {
-          if ok == k {
-            j = o
-          }
-        }
-        match j {
-          j if j >= 0 && j != i && moves => {
-            let w = dropzone_way(slides, k, 0.0)
+      for i, x in now {
+        match old.get(x.id) {
+          Some(j) if j != i && moves => {
+            let w = dropzone_way(slides, x.id, 0.0)
             desktop_tokens::put_way_at(w, row, w.value_at(at) + (j - i).to_double(), 0.0, desktop_tokens::m_media_slide, at, reach=pitch, tint=0.0)
           }
           _ => ()
@@ -270,17 +280,22 @@ pub fn MediaPickerField(
       if was.length() != now.length() && moves {
         desktop_tokens::put_way_at(add_slide, row, add_slide.value_at(at) + (was.length() - now.length()).to_double(), 0.0, desktop_tokens::m_media_slide, at, reach=pitch, tint=0.0)
       }
-      // (those gone: drawn where they stood, going)
-      let gone : Array[(MediaItem, Int)] = []
-      for g in ghosts.untracked() {
-        gone.push(g)
+      // (those gone: drawn where they stood, going, each a new going of its key; one come back calls its going off
+      // there and then, its timer with it, so a key removed, put back and removed again goes once, from the last)
+      let before = ghosts.untracked()
+      let gone : Array[DropzoneGhost] = []
+      for g in before {
+        if !fresh.contains(g.item.id) {
+          gone.push(g)
+        }
       }
       for j, x in was {
         if !fresh.contains(x.id) && moves {
-          gone.push((x, j))
+          gens.v = gens.v + 1
+          gone.push(DropzoneGhost::{ item: x, at: j, gen: gens.v })
         }
       }
-      if gone.length() != ghosts.untracked().length() {
+      if gone.length() != before.length() || gone != before {
         ghosts.set(gone)
       }
       dropzone_keep(slides, fresh)
@@ -322,10 +337,13 @@ pub fn MediaPickerField(
     // (those removed, over the row where they stood, shrinking and fading; let go of once gone)
     let _ = row.box(fn(layer : view::View) -> Unit {
       let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
-      layer.each(fn() { ghosts.get() }, fn(g : (MediaItem, Int)) -> String { g.0.id }, at_once=true, fn(gv : view::View, g : signals::Signal[(MediaItem, Int)]) -> Unit {
-        let (item, at_i) = signals::untracked(fn() { g.get() })
-        let w = dropzone_way(ghost_ways, item.id, 1.0)
-        let _ = gv.over(view::Live::Is(true), edges=(Some(at_i.to_double() * pitch), Some(0.0), None, None)).fixed(desktop_tokens::media_tile, desktop_tokens::media_tile)
+      layer.each(fn() { ghosts.get() }, dropzone_ghost_key, at_once=true, fn(gv : view::View, g : signals::Signal[DropzoneGhost]) -> Unit {
+        let ghost = signals::untracked(fn() { g.get() })
+        let item = ghost.item
+        // (its own way, let go with it: a going called off takes its way and its timer with it)
+        let w = motion::NodeWay::new(1.0)
+        let _ = gv.owns(fn() { w.stop() })
+        let _ = gv.over(view::Live::Is(true), edges=(Some(ghost.at.to_double() * pitch), Some(0.0), None, None)).fixed(desktop_tokens::media_tile, desktop_tokens::media_tile)
         let _ = gv
         .scale(view::Live::By(fn() {
           if ui::reduced_motion() { 1.0 } else { desktop_tokens::media_from_scale + (1.0 - desktop_tokens::media_from_scale) * w.shown(gv) }
@@ -334,27 +352,24 @@ pub fn MediaPickerField(
         dropzone_thumb(gv, fn() { item }, fn(_k) { () }, fn() { true })
         desktop_tokens::go_way(w, gv, 0.0, desktop_tokens::m_media_out, reach=desktop_tokens::media_tile * (1.0 - desktop_tokens::media_from_scale))
         let end = w.end()
+        // (gone: this going alone let go, checked by its key and which going it is)
         let _ = gv.at_moment(end, fn() {
-          let left : Array[(MediaItem, Int)] = []
+          let left : Array[DropzoneGhost] = []
           for o in ghosts.untracked() {
-            if o.0.id != item.id {
+            if o.gen != ghost.gen || o.item.id != item.id {
               left.push(o)
             }
           }
-          ghosts.set(left)
-          let still : Array[String] = []
-          for o in left {
-            still.push(o.0.id)
+          if left.length() != ghosts.untracked().length() {
+            ghosts.set(left)
           }
-          dropzone_keep(ghost_ways, still)
         })
       })
     })
     let _ = row.owns(fn() {
       add_slide.stop()
-      dropzone_keep(slides, [])
-      dropzone_keep(pops, [])
-      dropzone_keep(ghost_ways, [])
+      dropzone_keep(slides, Map::new())
+      dropzone_keep(pops, Map::new())
     })
     signals::after_flush(fn() { ready.v = true })
   })

@@ -32,22 +32,25 @@ pub enum PanelsDirection {
   PanelsDown
 }
 
-///| A panel as the group keeps it: the share it said at first (`-1`: none), its least and most share.
+///| A panel as the group keeps it: which it is (`id`, given as it is made, never another's), the share it said at
+///| first (`-1`: none), its least and most share.
 struct ResizablePanelSaid {
+  id : Int
   said : Double
   least : Double
   most : Double
 }
 
-///| A group as its parts read it: which way it lies, its panels in the order made (`made` how many, followed: a
-///| panel's share is read again as the next is made), the shares a handle moved them to
-///| (empty: as said), how many handles it holds, and its node.
+///| A group as its parts read it: which way it lies, its panels in the order made (those let go of taken out; `made`
+///| counts each change of them, followed: a panel's share is read again as one comes or goes), the shares a handle
+///| moved them to (empty: as said), how many handles it holds, the next panel's id, and its node.
 struct ResizableGroupInfo {
   across : Bool
   panels : Array[ResizablePanelSaid]
   made : signals::Signal[Int]
   moved : signals::Signal[Array[Double]]
   handles : signals::Ref[Int]
+  next : signals::Ref[Int]
   node : view::View
 }
 
@@ -63,20 +66,30 @@ let resizable_group_ctx : ui_context::Context[Option[ResizableGroupInfo]] = ui_c
   }
 })
 
-///| The shares `panels` say at first, in percent adding up to `100`: each as said, those that say none an equal part
-///| of what the others leave (at least an equal part of the whole), all then made to add up to the whole.
+///| Whether `x` is a number (neither NaN nor infinite).
+fn resizable_finite(x : Double) -> Bool {
+  x == x && x - x == 0.0
+}
+
+///| The shares `panels` say at first, in percent adding up to `100`: each as said, those that say none (or what is no
+///| number: NaN, infinite, below `0`) an equal part of what the others leave (at least an equal part of the whole),
+///| all then made to add up to the whole; where all said come to nothing, an equal part each. Never one below `0`.
 pub fn resizable_said_shares(said : Array[Double]) -> Array[Double] {
+  let n = said.length()
+  if n == 0 {
+    return []
+  }
+  let given = fn(s : Double) { resizable_finite(s) && s >= 0.0 }
   let mut total_said = 0.0
   let mut unsaid = 0
   for s in said {
-    if s < 0.0 {
-      unsaid = unsaid + 1
-    } else {
+    if given(s) {
       total_said = total_said + s
+    } else {
+      unsaid = unsaid + 1
     }
   }
-  let n = said.length()
-  let fair = if n > 0 { 100.0 / n.to_double() } else { 0.0 }
+  let fair = 100.0 / n.to_double()
   let left = if total_said < 100.0 { 100.0 - total_said } else { 0.0 }
   let each = if unsaid > 0 {
     let e = left / unsaid.to_double()
@@ -86,27 +99,81 @@ pub fn resizable_said_shares(said : Array[Double]) -> Array[Double] {
   }
   let mut total = 0.0
   for s in said {
-    total = total + (if s < 0.0 { each } else { s })
+    total = total + (if given(s) { s } else { each })
   }
   let out : Array[Double] = []
   for s in said {
-    let v = if s < 0.0 { each } else { s }
-    out.push(if total > 0.0 { v * 100.0 / total } else { 0.0 })
+    let v = if given(s) { s } else { each }
+    out.push(if total > 0.0 && resizable_finite(total) { v * 100.0 / total } else { fair })
+  }
+  out
+}
+
+///| A panel's least and most as kept: each a number in `0 … 100` (what is no number: `0` and `100`), the most never
+///| under the least.
+pub fn resizable_bounds(least : Double, most : Double) -> (Double, Double) {
+  let clamp = fn(x : Double, none : Double) {
+    if !resizable_finite(x) { none } else if x < 0.0 { 0.0 } else if x > 100.0 { 100.0 } else { x }
+  }
+  let lo = clamp(least, 0.0)
+  let hi = clamp(most, 100.0)
+  (lo, if hi < lo { lo } else { hi })
+}
+
+///| `shares` (percent, adding up to `100`) put inside each panel's `bounds` (least, most), still adding up to `100`
+///| where the bounds leave room for it: what one is held off past its bounds given to (or taken from) those still free,
+///| in proportion to each one's room, till none is left over. Bounds that cannot add up to `100` (all the leasts past
+///| it, or all the mosts under it) keep each at its bound. Never one below `0`.
+pub fn resizable_fit_shares(shares : Array[Double], bounds : Array[(Double, Double)]) -> Array[Double] {
+  let n = shares.length()
+  let out : Array[Double] = Array::with_capacity(n)
+  for i, s in shares {
+    let (lo, hi) = if i < bounds.length() { bounds[i] } else { (0.0, 100.0) }
+    let v = if !resizable_finite(s) { lo } else { s }
+    out.push(if v < lo { lo } else if v > hi { hi } else { v })
+  }
+  // (what is left over, given out among those with room toward it, each pass at least one more coming to its bound)
+  for _pass = 0; _pass < n; _pass = _pass + 1 {
+    let mut sum = 0.0
+    for v in out {
+      sum = sum + v
+    }
+    let over = 100.0 - sum
+    if over.abs() < 1.0e-9 {
+      break
+    }
+    let mut room = 0.0
+    for i, v in out {
+      let (lo, hi) = if i < bounds.length() { bounds[i] } else { (0.0, 100.0) }
+      room = room + (if over > 0.0 { hi - v } else { v - lo })
+    }
+    if room <= 1.0e-12 {
+      break
+    }
+    let k = if over.abs() < room { over.abs() / room } else { 1.0 }
+    for i, v in out {
+      let (lo, hi) = if i < bounds.length() { bounds[i] } else { (0.0, 100.0) }
+      out[i] = if over > 0.0 { v + (hi - v) * k } else { v - (v - lo) * k }
+    }
   }
   out
 }
 
 ///| `a` and `b` (shares of two panels beside each other, `(share, least, most)`) with the line between them put at
-///| `x` (the share of the first): kept inside both panels' least and most, their sum kept.
+///| `x` (the share of the first): kept inside both panels' least and most, their sum kept; `x` no number leaves them.
 pub fn resizable_traded(a : (Double, Double, Double), b : (Double, Double, Double), x : Double) -> (Double, Double) {
   let total = a.0 + b.0
+  if !resizable_finite(x) {
+    return (a.0, b.0)
+  }
   let lo = if a.1 > total - b.2 { a.1 } else { total - b.2 }
   let hi = if a.2 < total - b.1 { a.2 } else { total - b.1 }
   let v = if x < lo { lo } else if x > hi { hi } else { x }
   (v, total - v)
 }
 
-///| The shares of `g`'s panels now (followed).
+///| The shares of `g`'s panels now (followed): as a handle moved them, else as they said at first, inside each one's
+///| least and most.
 fn ResizableGroupInfo::shares(self : ResizableGroupInfo) -> Array[Double] {
   let _ = self.made.get()
   let moved = self.moved.get()
@@ -114,16 +181,80 @@ fn ResizableGroupInfo::shares(self : ResizableGroupInfo) -> Array[Double] {
     return moved
   }
   let said : Array[Double] = []
+  let bounds : Array[(Double, Double)] = []
   for p in self.panels {
     said.push(p.said)
+    bounds.push((p.least, p.most))
   }
-  resizable_said_shares(said)
+  resizable_fit_shares(resizable_said_shares(said), bounds)
+}
+
+///| Where the panel `id` stands among the group's panels now, `-1` where it is gone.
+fn ResizableGroupInfo::place(self : ResizableGroupInfo, id : Int) -> Int {
+  for i, p in self.panels {
+    if p.id == id {
+      return i
+    }
+  }
+  -1
 }
 
 ///| The share of the `i`th panel now (followed).
 fn ResizableGroupInfo::share(self : ResizableGroupInfo, i : Int) -> Double {
   let s = self.shares()
   if i >= 0 && i < s.length() { s[i] } else { 0.0 }
+}
+
+///| The panel `id` let go of: taken out of the group, the shares a handle moved them to kept for the rest (made up to
+///| the whole again, inside their bounds).
+fn ResizableGroupInfo::drop_panel(self : ResizableGroupInfo, id : Int) -> Unit {
+  let i = self.place(id)
+  // (the whole group let go: nothing left to share)
+  if i < 0 || !self.node.alive() {
+    return
+  }
+  let moved = self.moved.untracked()
+  let _ = self.panels.remove(i)
+  if moved.length() == self.panels.length() + 1 {
+    let rest : Array[Double] = []
+    let bounds : Array[(Double, Double)] = []
+    let mut sum = 0.0
+    for j, v in moved {
+      if j != i {
+        rest.push(v)
+        sum = sum + v
+      }
+    }
+    for p in self.panels {
+      bounds.push((p.least, p.most))
+    }
+    for j, v in rest {
+      rest[j] = if sum > 0.0 { v * 100.0 / sum } else { 0.0 }
+    }
+    self.moved.set(if self.panels.length() > 0 { resizable_fit_shares(rest, bounds) } else { [] })
+  } else if moved.length() > 0 {
+    self.moved.set([])
+  }
+  self.made.set(self.made.untracked() + 1)
+}
+
+///| The shares of `g`'s panels, its last just come: the others' as a handle moved them (`had`), made room for the last
+///| as it says (or an equal part), all inside their bounds.
+fn resizable_with_panel(g : ResizableGroupInfo, had : Array[Double]) -> Array[Double] {
+  let said : Array[Double] = []
+  let bounds : Array[(Double, Double)] = []
+  for p in g.panels {
+    said.push(p.said)
+    bounds.push((p.least, p.most))
+  }
+  let first = resizable_said_shares(said)
+  let mine = first[first.length() - 1]
+  let out : Array[Double] = []
+  for v in had {
+    out.push(v * (100.0 - mine) / 100.0)
+  }
+  out.push(mine)
+  resizable_fit_shares(out, bounds)
 }
 
 ///| The group's length its panels share, in points: its own less its handles' rules (`0` till it is laid out).
@@ -151,6 +282,7 @@ pub fn ResizablePanelGroup(
       made: signals::signal(0),
       moved: signals::signal_by([], same=fn(a : Array[Double], b : Array[Double]) -> Bool { a == b }),
       handles: signals::ref_new(0),
+      next: signals::ref_new(0),
       node: g,
     }
     resizable_group_ctx.provide_is(g, Some(info))
@@ -182,10 +314,23 @@ pub fn ResizablePanel(
     let _ = p.basis(view::Live::Is(Some(0.0))).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0))).min_height(view::Live::Is(Some(0.0))).clips(view::Live::Is(true))
     match resizable_group_ctx.untracked(parent) {
       Some(g) => {
-        let i = g.panels.length()
-        g.panels.push(ResizablePanelSaid::{ said: default_size.unwrap_or(-1.0), least: min_size, most: max_size })
-        g.made.set(g.panels.length())
-        let _ = p.grow(view::Live::By(fn() { g.share(i) }))
+        let id = g.next.v
+        g.next.v = id + 1
+        let (least, most) = resizable_bounds(min_size, max_size)
+        let had = g.moved.untracked()
+        let moved_all = had.length() > 0 && had.length() == g.panels.length()
+        g.panels.push(ResizablePanelSaid::{ id, said: default_size.unwrap_or(-1.0), least, most })
+        // (a panel come after a handle moved the rest: it takes the share it says, the rest keeping theirs to each
+        // other in what it leaves)
+        if moved_all {
+          g.moved.set(resizable_with_panel(g, had))
+        } else if had.length() > 0 {
+          g.moved.set([])
+        }
+        g.made.set(g.made.untracked() + 1)
+        // (let go of: out of the group, the others sharing its length)
+        let _ = p.owns(fn() { g.drop_panel(id) })
+        let _ = p.grow(view::Live::By(fn() { g.share(g.place(id)) }))
       }
       None => { let _ = p.grow(view::Live::Is(1.0)) }
     }
@@ -255,12 +400,16 @@ pub fn ResizableHandle(
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
   guard resizable_group_ctx.untracked(parent) is Some(g) else { abort("ResizableHandle made outside a ResizablePanelGroup") }
-  // (between the panel made last and the next one)
-  let a = g.panels.length() - 1
+  // (between the panel made last and the next one, by which it is: never another's place once one before it goes)
   // (a handle with no panel before it has nothing to size)
-  guard a >= 0 else { abort("ResizableHandle made before any ResizablePanel of its group") }
-  let b = a + 1
+  guard g.panels.length() > 0 else { abort("ResizableHandle made before any ResizablePanel of its group") }
+  let before_id = g.panels[g.panels.length() - 1].id
   g.handles.v = g.handles.v + 1
+  // (its place now: the panel before it, the one after it next; `-1` once that panel is gone, or none follows)
+  let place = fn() {
+    let a = g.place(before_id)
+    if a >= 0 && a + 1 < g.panels.length() { a } else { -1 }
+  }
   let bounds = fn(i : Int) -> (Double, Double, Double) {
     if i >= 0 && i < g.panels.length() {
       (g.share(i), g.panels[i].least, g.panels[i].most)
@@ -270,15 +419,23 @@ pub fn ResizableHandle(
   }
   // (the line's place along the group: every share before it, the first panel's own included)
   let before = fn() {
+    let a = g.place(before_id)
     let s = g.shares()
     let mut sum = 0.0
-    for i = 0; i < a; i = i + 1 {
+    for i = 0; i < a && i < s.length(); i = i + 1 {
       sum = sum + s[i]
     }
     sum
   }
-  let value = fn() { before() + g.share(a) }
+  let value = fn() { before() + g.share(g.place(before_id)) }
+  // (let go of while held: what it is dragged by told nothing more)
+  let gone = ui::ref_new(false)
   let change = fn(x : Double) {
+    let a = signals::untracked(place)
+    if gone.v || a < 0 {
+      return
+    }
+    let b = a + 1
     let s = signals::untracked(fn() { g.shares() })
     if b >= s.length() {
       return
@@ -306,6 +463,11 @@ pub fn ResizableHandle(
     disabled~,
   )
   resizable_keys(h, g.across, value, 0.0, 100.0, change, disabled)
+  // (let go of: out of the group's count of rules, its drag told nothing more)
+  let _ = h.owns(fn() {
+    gone.v = true
+    g.handles.v = g.handles.v - 1
+  })
   h
 }
 

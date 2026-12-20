@@ -8,7 +8,8 @@
 ///| Each kind of its rows has one height known before it shows (a choice `command_row_h`, the first heading
 ///| `command_head_h`, one after another group `command_head_ruled_h`), so its list is windowed (`View::scrolls_reused`, each
 ///| row counted at its height and never measured again): only the rows that show are made, whatever it holds, a row
-///| leaving sight given to one of its kind coming in. Typing lays out the rows that show and no more (as many for ten thousand choices as for ten); the list keeps its height
+///| leaving sight given to one of its kind coming in. Typing lays out the rows that show and no more (as many for ten thousand choices as for ten); what it filters to is
+///| indexed once (`CommandIndex`), so `↓` `↑` and keeping the highlight in sight are a look-up each; the list keeps its height
 ///| (`command_rows` rows), so the palette never jumps as it filters. The highlight is a quiet fill drawn on
 ///| the very frame it moves (`selection_fill`'s `instant`: keys stepping it a hundred times a day never trail it; a
 ///| colour, nothing laid out), its corners concentric with the palette's
@@ -20,10 +21,12 @@
 ///| its words stand on the one left edge of the headings and the rows' glyphs.
 ///|
 ///| `CommandDialog` holds a palette `command_w` wide a share of the way down its window (`command_top_share`) over a
-///| light scrim (`command_scrim_share`), in a layer of the window's root over all else (`menu_layer`), so nothing that
+///| light scrim (`command_scrim_share`), in a layer of the window's root over all else (`menu_layer`, raised over
+///| every other layer as it comes up: over a dialog opened before it, which its first `Escape` leaves up), so nothing that
 ///| clips what holds it cuts it. A window too short for it brings it up, never nearer the window's foot than
-///| `float_edge`, its list showing fewer rows where even that has not the room. Modal while it is up, made once and
-///| laid out once, it comes and goes at once with its scrim (`command_at_once`: a palette the keyboard calls up a hundred
+///| `float_edge`, its list showing fewer rows where even that has not the room. Closed till it first opens it holds
+///| nothing of its choices (neither read, scored nor shown: ten thousand cost what ten do, nothing); made and laid out
+///| as it first opens and kept from then, modal while it is up, it comes and goes at once with its scrim (`command_at_once`: a palette the keyboard calls up a hundred
 ///| times a day is never waited on), nothing laid out. `⌘K` (`Ctrl` `K` elsewhere) opens it from anywhere in its window (not while a modal layer of the page is
 ///| over where it is put, nor once that is gone) and closes it while it is up; Escape empties its search line, empty closes it; a press on the scrim closes it; choosing
 ///| closes it. Its search line is emptied once it has gone, so it opens fresh. Closed, the keys go back to what had them
@@ -74,24 +77,6 @@ enum CommandRow {
   CommandChoice(Int)
 }
 
-///| The rows the list shows of `entries` (cmdk's), cmdk's separators folded into the headings after them (the taller
-///| room parting the groups); none while a word is typed (`searching`: the groups ordered by their best match, a heading alone tells them apart).
-fn command_rows_of(entries : Array[headless::CmdkEntry[Int]], searching : Bool) -> Array[CommandRow] {
-  let out : Array[CommandRow] = Array::with_capacity(entries.length())
-  let mut rule = false
-  for e in entries {
-    match e {
-      headless::CmdkEntry::Separator(_) => rule = !searching
-      headless::CmdkEntry::Heading(name) => {
-        out.push(CommandHead(name, rule))
-        rule = false
-      }
-      headless::CmdkEntry::Item(it, _) => out.push(CommandChoice(it.key))
-    }
-  }
-  out
-}
-
 ///| The key of row `i` of the list (`row`): a choice's where it is among the palette's choices (`0` on), a heading's
 ///| below `0`, saying where it is among the rows and whether it comes after another group (so a key's kind, its height, never
 ///| changes).
@@ -133,15 +118,6 @@ fn command_kind_h(kind : Int) -> Double {
   }
 }
 
-///| The keys of `rows`.
-fn command_keys_of(rows : Array[CommandRow]) -> Array[Int] {
-  let out : Array[Int] = Array::with_capacity(rows.length())
-  for i, r in rows {
-    out.push(command_key_of(i, r))
-  }
-  out
-}
-
 ///| `items` as cmdk scores them, each keyed by where it is.
 fn command_cmdk(items : Array[CommandItem]) -> Array[headless::CmdkItem[Int]] {
   let out : Array[headless::CmdkItem[Int]] = Array::with_capacity(items.length())
@@ -151,58 +127,151 @@ fn command_cmdk(items : Array[CommandItem]) -> Array[headless::CmdkItem[Int]] {
   out
 }
 
-///| What a palette's parts share: its choices, what is typed, cmdk's rows and the list's, the highlighted choice.
+///| One filtering of a palette, worked out once as what is typed or its choices change, and read alone by all else:
+///| the rows the list shows (cmdk's separators folded into the headings after them, the taller room parting the groups;
+///| none while a word is typed, the groups ordered by their best match, a heading alone telling them apart), their keys,
+///| how far down each stands (`tops`, one more than the rows: the list's whole height last), the choices that can be
+///| chosen in order (`valid`) and where each choice is among those (`valid_at`) and among the rows (`row_at`); `seq`
+///| which working out it is (each a new one). So a step
+///| of the keys and keeping the highlight in sight are a look-up each, as quick in ten thousand choices as in ten.
+struct CommandIndex {
+  seq : Int
+  rows : Array[CommandRow]
+  keys : Array[Int]
+  tops : Array[Double]
+  valid : Array[Int]
+  valid_at : Map[Int, Int]
+  row_at : Map[Int, Int]
+}
+
+///| Working out `seq` of the index of `entries` (cmdk's), `searching` while a word is typed (see `CommandIndex`): one
+///| walk.
+fn command_index_of(seq : Int, entries : Array[headless::CmdkEntry[Int]], searching : Bool) -> CommandIndex {
+  let rows : Array[CommandRow] = Array::with_capacity(entries.length())
+  let keys : Array[Int] = Array::with_capacity(entries.length())
+  let tops : Array[Double] = Array::with_capacity(entries.length() + 1)
+  let valid : Array[Int] = []
+  let valid_at : Map[Int, Int] = Map::new()
+  let row_at : Map[Int, Int] = Map::new()
+  let mut y = 0.0
+  let mut rule = false
+  for e in entries {
+    let row = match e {
+      headless::CmdkEntry::Separator(_) => {
+        rule = !searching
+        None
+      }
+      headless::CmdkEntry::Heading(name) => {
+        let r = CommandHead(name, rule)
+        rule = false
+        Some(r)
+      }
+      headless::CmdkEntry::Item(it, _) => {
+        row_at.set(it.key, rows.length())
+        if !it.disabled {
+          valid_at.set(it.key, valid.length())
+          valid.push(it.key)
+        }
+        Some(CommandChoice(it.key))
+      }
+    }
+    match row {
+      Some(r) => {
+        let k = command_key_of(rows.length(), r)
+        rows.push(r)
+        keys.push(k)
+        tops.push(y)
+        y = y + command_kind_h(command_kind(k))
+      }
+      None => ()
+    }
+  }
+  tops.push(y)
+  CommandIndex::{ seq, rows, keys, tops, valid, valid_at, row_at }
+}
+
+///| The first choice that can be chosen (none: none can): where the highlight goes as what is typed changes.
+fn CommandIndex::first(self : CommandIndex) -> Option[Int] {
+  if self.valid.length() > 0 { Some(self.valid[0]) } else { None }
+}
+
+///| Where the highlight is once the choices changed: `selected` while it still shows and can be chosen, else the first
+///| that can be (cmdk's `keep`).
+fn CommandIndex::keep(self : CommandIndex, selected : Option[Int]) -> Option[Int] {
+  match selected {
+    Some(k) if self.valid_at.contains(k) => selected
+    _ => self.first()
+  }
+}
+
+///| Where `↓` (`forward`) or `↑` takes the highlight from `selected`, those that cannot be chosen passed over (cmdk's
+///| `NextItem` and `PrevItem`): the next or the one before; none highlighted or not showing, the first or the last;
+///| at an end it stays, or comes round where `wraps`. A look-up, whatever the palette holds.
+fn CommandIndex::step(self : CommandIndex, selected : Option[Int], forward : Bool, wraps : Bool) -> Option[Int] {
+  let n = self.valid.length()
+  if n == 0 {
+    return selected
+  }
+  let edge = if forward { Some(self.valid[0]) } else { Some(self.valid[n - 1]) }
+  guard selected is Some(k) else { return edge }
+  guard self.valid_at.get(k) is Some(i) else { return edge }
+  if forward && i + 1 < n {
+    Some(self.valid[i + 1])
+  } else if !forward && i > 0 {
+    Some(self.valid[i - 1])
+  } else if wraps {
+    edge
+  } else {
+    selected
+  }
+}
+
+///| What a palette's parts share: its choices (worked out once as they change), what is typed, the index of what it
+///| shows, the highlighted choice.
 struct CommandState {
-  items : () -> Array[CommandItem]
+  choices : signals::Computed[Array[CommandItem]]
   field : ui::Field
-  entries : signals::Computed[Array[headless::CmdkEntry[Int]]]
-  rows : signals::Computed[Array[CommandRow]]
+  index : signals::Computed[CommandIndex]
   selected : signals::Signal[Option[Int]]
   scroll : view::Scroll
   wraps : Bool
 }
 
-///| The highlight moved `by` (cmdk's way: the disabled passed over).
-fn CommandState::move_by(self : CommandState, by : headless::CmdkMove) -> Unit {
-  let entries = self.entries.get()
-  self.selected.set(headless::cmdk_move(entries, self.selected.untracked(), by, wraps=self.wraps))
+///| The highlight moved by `↓` (`forward`) or `↑`: a look-up in the index (see `CommandIndex::step`).
+fn CommandState::move_by(self : CommandState, forward : Bool) -> Unit {
+  let ix = signals::untracked(fn() { self.index.get() })
+  self.selected.set(ix.step(self.selected.untracked(), forward, self.wraps))
 }
 
 ///| The choice highlighted now, where there is one and it can be chosen.
 fn CommandState::chosen(self : CommandState) -> Option[CommandItem] {
   match self.selected.untracked() {
     Some(i) => {
-      let items = signals::untracked(self.items)
+      let items = signals::untracked(fn() { self.choices.get() })
       if i >= 0 && i < items.length() && !items[i].disabled { Some(items[i]) } else { None }
     }
     None => None
   }
 }
 
-///| The list scrolled so the highlighted choice shows (`vh` how tall what shows of it is, `list` its node).
+///| The list scrolled so the highlighted choice shows (`vh` how tall what shows of it is, `list` its node): where it
+///| and the row before it stand read from the index, never walked to.
 fn CommandState::keep_in_sight(self : CommandState, list : view::View, vh : Double) -> Unit {
   guard self.selected.untracked() is Some(k) else { return }
-  let rows = self.rows.get()
+  let ix = signals::untracked(fn() { self.index.get() })
+  guard ix.row_at.get(k) is Some(i) else { return }
   let h = desktop_tokens::command_row_h
-  // (how far down each row stands, and the one before it: one walk)
-  let mut y = 0.0
-  let mut prev_y = 0.0
-  for i, r in rows {
-    if r == CommandChoice(k) {
-      // (a group's heading kept in sight with its first row where both fit: the choice itself whole first)
-      let head = i > 0 && rows[i - 1] is CommandHead(_, _)
-      let top = if head && y + h - prev_y <= vh { prev_y } else { y }
-      let foot = y + h
-      let at = self.scroll.at(list.tree)
-      if top < at {
-        self.scroll.put(top)
-      } else if foot > at + vh {
-        self.scroll.put(foot - vh)
-      }
-      return
-    }
-    prev_y = y
-    y = y + command_kind_h(command_kind(command_key_of(i, r)))
+  let y = ix.tops[i]
+  // (a group's heading kept in sight with its first row where both fit: the choice itself whole first)
+  let head = i > 0 && ix.rows[i - 1] is CommandHead(_, _)
+  let prev_y = if i > 0 { ix.tops[i - 1] } else { 0.0 }
+  let top = if head && y + h - prev_y <= vh { prev_y } else { y }
+  let foot = y + h
+  let at = self.scroll.at(list.tree)
+  if top < at {
+    self.scroll.put(top)
+  } else if foot > at + vh {
+    self.scroll.put(foot - vh)
   }
 }
 
@@ -247,37 +316,47 @@ fn command_palette(
     let _ = surface(root, SurfaceKind::Menu, radius=SurfaceRadius::R(desktop_tokens::command_r), liquid=LiquidLook::sheet(overlay=true))
     let _ = root.clips(view::Live::Is(true)).shrink(view::Live::Is(0.0))
     said_group(root, label)
-    let entries = signals::computed_ref(fn(_last) { headless::cmdk_filter(command_cmdk(items()), field.text()) }, loc="command entries")
-    let list_rows = signals::computed_ref(fn(_last) { command_rows_of(entries.get(), field.text().trim() != "") }, loc="command rows")
+    // (the choices, and cmdk's reading of them, worked out once as they change: typing filters what is read already)
+    let choices = signals::computed_ref(fn(_last) { items() }, loc="command choices")
+    let scored = signals::computed_ref(fn(_last) { command_cmdk(choices.get()) }, loc="command cmdk")
+    let index = signals::computed_ref(fn(last : Option[CommandIndex]) {
+      let typed = field.text()
+      let seq = match last {
+        Some(ix) => ix.seq + 1
+        None => 0
+      }
+      command_index_of(seq, headless::cmdk_filter(scored.get(), typed), typed.trim() != "")
+    }, loc="command index")
     // (what typing changes reaches each row that shows, and no more: as many for ten thousand choices as for ten,
     // the list windowed; told to them as one broadcast)
-    list_rows.set_broadcast(true)
+    index.set_broadcast(true)
     let _ = root.owns(fn() {
-      list_rows.dispose()
-      entries.dispose()
+      index.dispose()
+      scored.dispose()
+      choices.dispose()
     })
     let st = CommandState::{
-      items,
+      choices,
       field,
-      entries,
-      rows: list_rows,
-      selected: signals::signal(signals::untracked(fn() { headless::cmdk_first(entries.get()) })),
+      index,
+      selected: signals::signal(signals::untracked(fn() { index.get().first() })),
       scroll: view::Scroll::list(),
       wraps,
     }
     // (what is typed changed: the highlight on the first that can be chosen, the list at its top; the choices changed
     // else: the highlight kept where it still shows)
     let typed = signals::ref_new(signals::untracked(fn() { field.text() }))
-    root.reacts(fn() { entries.get() }, at_start=false, fn(e : Array[headless::CmdkEntry[Int]]) {
+    root.reacts(fn() { index.get().seq }, at_start=false, fn(_seq : Int) {
+      let ix = signals::untracked(fn() { index.get() })
       let now = signals::untracked(fn() { field.text() })
       if now != typed.v {
         typed.v = now
-        st.selected.set(headless::cmdk_first(e))
+        st.selected.set(ix.first())
         if st.scroll.at(root.tree) > 0.0 {
           st.scroll.put(0.0)
         }
       } else {
-        st.selected.set(headless::cmdk_keep(e, st.selected.untracked()))
+        st.selected.set(ix.keep(st.selected.untracked()))
       }
     })
     let choose = fn() {
@@ -343,10 +422,10 @@ fn command_search(
           return false
         }
         if k.code == ui::key_code_down {
-          st.move_by(headless::CmdkMove::NextItem)
+          st.move_by(true)
           true
         } else if k.code == ui::key_code_up {
-          st.move_by(headless::CmdkMove::PrevItem)
+          st.move_by(false)
           true
         } else if k.code == ui::key_escape && st.field.text() != "" {
           st.field.set("")
@@ -371,7 +450,7 @@ fn command_list(root : view::View, st : CommandState, rows : () -> Int, empty : 
       let _ = list.says(view::Live::Is(Some(view::said(view::Role::Listbox, label="Results"))))
       let lit = list.selected(fn() { st.selected.get() })
       // (the rows' keys, told once as typing changes them)
-      let keys = signals::computed(fn(_last) { command_keys_of(st.rows.get()) }, loc="command keys")
+      let keys = signals::computed(fn(_last) { st.index.get().keys }, loc="command keys")
       let _ = list.owns(fn() { keys.dispose() })
       let _ = list.fill()
       let _ = list.scrolls_reused(
@@ -392,7 +471,7 @@ fn command_list(root : view::View, st : CommandState, rows : () -> Int, empty : 
       .over(view::Live::Is(true))
       .center()
       .points(view::Live::Is(false))
-      .group_alpha(view::Live::By(fn() { if st.rows.get().length() == 0 { 1.0 } else { 0.0 } }))
+      .group_alpha(view::Live::By(fn() { if st.index.get().rows.length() == 0 { 1.0 } else { 0.0 } }))
       let _ = Label(none, text=fn() { empty }, ink=Ink::Secondary, centered=true)
     })
   })
@@ -410,10 +489,10 @@ enum CommandShown {
 ///| The row keyed `key` of palette `st` as it shows now.
 fn command_shown(st : CommandState, key : Int) -> CommandShown {
   if key >= 0 {
-    let items = (st.items)()
+    let items = st.choices.get()
     return if key < items.length() { CommandShowsChoice(key, items[key]) } else { CommandShowsNone }
   }
-  let rows = st.rows.get()
+  let rows = st.index.get().rows
   let n = (-key - 1) / 2
   if n < rows.length() && rows[n] is CommandHead(name, rule) {
     CommandShowsHead(name, rule)
@@ -672,11 +751,15 @@ fn command_dialog_layer(
           }
         })
       }
+      // (coming up, its layer (made ahead with the page) raised over every layer of the window, a dialog opened since
+      // included: drawn over what it takes `Escape` from)
       if open.untracked() {
+        base_layer_raise(v)
         take()
       }
       v.reacts(fn() { open.get() }, at_start=false, fn(on : Bool) {
         if on {
+          base_layer_raise(v)
           take()
         } else {
           (emptying.v)()
@@ -705,10 +788,18 @@ fn command_dialog_layer(
           .width(view::Live::By(fn() { Some(card_w()) }))
           .scale(view::Live::By(fn() { ways.scale(card) }), about=view::Pivot::At(0.5, 0.0))
           .group_alpha(view::Live::By(fn() { ways.shown(card) }))
-          let _ = command_palette(card, items, fn(key : String) {
-            close()
-            on_select(key)
-          }, label, placeholder, empty, field, shown_rows, wraps, close_key)
+          // (its palette made as it first opens, and kept from then: closed till then, it holds nothing of its choices,
+          // neither read nor scored nor shown, however many there are)
+          let ever = signals::computed(fn(last : Option[Bool]) { last == Some(true) || open.get() }, loc="command dialog made")
+          let _ = card.owns(fn() { ever.dispose() })
+          card.switch_by(fn() { ever.get() }, contents=true, fn(slot : view::View, made : Bool) -> Unit {
+            if made {
+              let _ = command_palette(slot, items, fn(key : String) {
+                close()
+                on_select(key)
+              }, label, placeholder, empty, field, shown_rows, wraps, close_key)
+            }
+          })
         })
       })
     },
