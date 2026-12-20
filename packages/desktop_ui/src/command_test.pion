@@ -1,4 +1,5 @@
 import "desktop_tokens"
+import "headless"
 import "signals"
 import "ui"
 import "view"
@@ -643,4 +644,103 @@ test "command: ↓ ↑ move the highlight at once: on the next 240 Hz frame the 
     float_test_is(washed() == 1, "\{washed()} rows washed: the one left still fading")
     float_test_is(test_support_count(t, fn(d) { d.ground == lit && test_support_near(d.h, desktop_tokens::command_row_h) }) == 1, "no whole highlight")
   }
+}
+
+test "command dialog: closed, ten thousand choices cost nothing: never read, scored nor made till it first opens; then ↓ steps them without reading them again" {
+  let open = signals::signal(false)
+  let chosen = signals::ref_new("")
+  let many = command_test_many(10_000)
+  let reads = signals::ref_new(0)
+  let (t, page) = float_test_page(test_support_preset(), fn(p) {
+    let _ = Label(p, text=fn() { "Page" })
+    let _ = CommandDialog(p, open~, items=fn() {
+      reads.v = reads.v + 1
+      many
+    }, on_select=fn(k) { chosen.v = k })
+  })
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(reads.v, 0)
+  assert_eq(test_support_count(t, fn(d) { d.words.starts_with("Item ") }), 0)
+  assert_eq(test_support_idle(t), 0)
+  t.key(ui::key_of_char('K'), mods=ui::mod_cmd)
+  let _ = t.frames(40, ms=16.0)
+  float_test_is(open.get() && reads.v == 1, "opened: read \{reads.v} times")
+  float_test_is(command_test_lit(t, page) == "Item 0", "highlighted: \"\{command_test_lit(t, page)}\"")
+  // (twenty-two steps down: a look-up each, the choices never read again, the highlight in sight)
+  for _i = 0; _i < 22; _i = _i + 1 {
+    t.key(ui::key_code_down)
+    let _ = t.frames(2, ms=16.0)
+  }
+  let _ = t.frames(30, ms=16.0)
+  float_test_is(command_test_lit(t, page) == "Item 22", "highlighted: \"\{command_test_lit(t, page)}\"")
+  assert_eq(reads.v, 1)
+  // (closed and opened again: kept, nothing read anew)
+  t.key(ui::key_escape)
+  let _ = t.frames(40, ms=16.0)
+  command_test_still(t, fn() { t.key(ui::key_of_char('K'), mods=ui::mod_cmd) }, label="open again")
+  float_test_is(open.get() && reads.v == 1, "opened again: read \{reads.v} times")
+}
+
+test "command: the index's steps and look-ups are cmdk's, over ten thousand choices with some off, at the ends and wrapping" {
+  let items : Array[CommandItem] = []
+  for i = 0; i < 10_000; i = i + 1 {
+    items.push(CommandItem::new("k\{i}", "Item \{i}", group=if i < 5000 { "One" } else { "Two" }, disabled=i % 7 == 3 || i == 0 || i == 9999))
+  }
+  let entries = headless::cmdk_filter(command_cmdk(items), "")
+  let ix = command_index_of(0, entries, false)
+  // (two headings, the second after another group)
+  assert_eq(ix.rows.length(), 10_002)
+  assert_eq(ix.tops.length(), 10_003)
+  float_test_is(test_support_near(ix.tops[10_002], desktop_tokens::command_head_h + desktop_tokens::command_head_ruled_h + 10_000.0 * desktop_tokens::command_row_h), "the list's height: \{ix.tops[10_002]}")
+  assert_eq(ix.first(), headless::cmdk_first(entries))
+  for at in [None, Some(0), Some(1), Some(2), Some(4), Some(4999), Some(5000), Some(9997), Some(9998), Some(9999), Some(20_000)] {
+    for wraps in [false, true] {
+      assert_eq(ix.step(at, true, wraps), headless::cmdk_move(entries, at, headless::CmdkMove::NextItem, wraps~))
+      assert_eq(ix.step(at, false, wraps), headless::cmdk_move(entries, at, headless::CmdkMove::PrevItem, wraps~))
+    }
+    assert_eq(ix.keep(at), headless::cmdk_keep(entries, at))
+  }
+  // (a row's place and how far down it stands, looked up)
+  match ix.row_at.get(5000) {
+    Some(i) => {
+      assert_true(ix.rows[i - 1] is CommandHead(_, true))
+      assert_eq(ix.rows[i], CommandChoice(5000))
+    }
+    None => abort("no row for 5000")
+  }
+}
+
+test "command dialog: opened over a page's open dialog, it is drawn over it and the first Escape closes it alone, the next the dialog" {
+  let open = signals::signal(false)
+  let chosen = signals::ref_new("")
+  let host = DialogHost::new()
+  let (t, _page) = float_test_page(test_support_preset(), fn(p) {
+    let _ = Label(p, text=fn() { "Page" })
+    let _ = CommandDialog(p, open~, items=command_test_items, on_select=fn(k) { chosen.v = k })
+    let _ = Dialog(p, host~)
+  })
+  host.show(title="Rename file", actions=[DialogAction::new("Done", on_press=fn() { host.close() })])
+  let _ = t.frames(60, ms=16.0)
+  float_test_is(host.is_open(), "the dialog not up")
+  view::transition(fn() { open.set(true) })
+  let _ = t.frames(40, ms=16.0)
+  // (drawn after the dialog's: over it)
+  let order = fn(words : String) {
+    let mut at = -1
+    for i, d in t.drawn() {
+      if d.words == words {
+        at = i
+      }
+    }
+    at
+  }
+  let dialog_at = order("Rename file")
+  let palette_at = order("Calendar")
+  float_test_is(dialog_at >= 0 && palette_at > dialog_at, "the palette under the dialog: drawn at \{palette_at}, the dialog at \{dialog_at}")
+  t.key(ui::key_escape)
+  let _ = t.frames(40, ms=16.0)
+  float_test_is(!open.get() && host.is_open(), "the first Escape: palette open \{open.get()}, dialog open \{host.is_open()}")
+  t.key(ui::key_escape)
+  let _ = t.frames(60, ms=16.0)
+  float_test_is(!host.is_open(), "the next Escape left the dialog up")
 }

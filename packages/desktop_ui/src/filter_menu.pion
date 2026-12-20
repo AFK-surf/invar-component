@@ -136,15 +136,77 @@ pub fn filter_menu_step(rows : Array[Int], at : Option[Int], by : Int) -> Option
   Some(rows[if to < 0 { 0 } else if to >= n { n - 1 } else { to }])
 }
 
-///| What a menu's parts share: its groups, what is chosen, which groups are open, the highlighted row.
+///| The row the keyboard goes to from `at` among `groups`' rows while `is_open` says which groups are open (as
+///| `filter_menu_step` by one: held at either end; the first (`forward`) or the last where `at` is none or not among
+///| them), found from where it is alone, never by walking the rows.
+pub fn filter_menu_next(groups : Array[FilterGroup], is_open : (String) -> Bool, at : Option[Int], forward : Bool) -> Option[Int] {
+  let n = groups.length()
+  if n == 0 {
+    return None
+  }
+  let shows = fn(g : Int) { is_open(groups[g].id) && groups[g].choices.length() > 0 }
+  // (the last row of group `g`: its last filter while it is open, else its head)
+  let last_of = fn(g : Int) {
+    if shows(g) { filter_menu_choice_key(g, groups[g].choices.length() - 1) } else { filter_menu_head_key(g) }
+  }
+  let edge = if forward { Some(filter_menu_head_key(0)) } else { Some(last_of(n - 1)) }
+  guard at is Some(k) && k >= 0 else { return edge }
+  let g = k / filter_menu_stride
+  let c = k % filter_menu_stride - 1
+  // (not a row now: a group gone, a filter past its group's end, or of one shut)
+  if g >= n || c >= groups[g].choices.length() || (c >= 0 && !shows(g)) {
+    return edge
+  }
+  if forward {
+    if c < 0 && shows(g) {
+      Some(filter_menu_choice_key(g, 0))
+    } else if c >= 0 && c + 1 < groups[g].choices.length() {
+      Some(filter_menu_choice_key(g, c + 1))
+    } else if g + 1 < n {
+      Some(filter_menu_head_key(g + 1))
+    } else {
+      at
+    }
+  } else if c > 0 {
+    Some(filter_menu_choice_key(g, c - 1))
+  } else if c == 0 {
+    Some(filter_menu_head_key(g))
+  } else if g > 0 {
+    Some(last_of(g - 1))
+  } else {
+    at
+  }
+}
+
+///| What a menu's parts share: its groups, what is chosen (and as a set, `picked`: each filter told only as it turns),
+///| each filter by its id (`by_id`) and the group it is of (`group_of`), which groups are open, the highlighted row.
 struct FilterMenuState {
   groups : Array[FilterGroup]
   chosen : () -> Array[String]
+  picked : signals::KeyedList[String, String]
+  by_id : Map[String, FilterChoice]
+  group_of : Map[String, Int]
   on_toggle : (String) -> Unit
   open : signals::Signal[Array[String]]
   lit : signals::Signal[Option[Int]]
   // (what is said before a group folds: what rides it)
   riding : Array[() -> Unit]
+}
+
+///| Whether the filter `id` is chosen now (followed, told only as it turns): a look-up.
+fn FilterMenuState::is_chosen(self : FilterMenuState, id : String) -> Bool {
+  self.picked.get(id) is Some(_)
+}
+
+///| How many of group `g`'s filters are chosen now (followed): those chosen counted by the group each is of.
+fn FilterMenuState::count(self : FilterMenuState, g : Int) -> Int {
+  let mut n = 0
+  for id in (self.chosen)() {
+    if self.group_of.get(id) == Some(g) {
+      n = n + 1
+    }
+  }
+  n
 }
 
 ///| Group `g` folded open or shut (as one cause of the tree's motion), the highlight brought onto its head where it was
@@ -181,8 +243,8 @@ fn FilterMenuState::act(self : FilterMenuState) -> Bool {
 
 ///| The highlight moved `by` rows.
 fn FilterMenuState::step(self : FilterMenuState, by : Int) -> Unit {
-  let rows = filter_menu_rows(self.groups, self.open.untracked())
-  self.lit.set(filter_menu_step(rows, self.lit.untracked(), by))
+  let open = self.open.untracked()
+  self.lit.set(filter_menu_next(self.groups, fn(id) { open.contains(id) }, self.lit.untracked(), by > 0))
 }
 
 ///| A row's highlight (the quiet grey, concentric with the card's corners) and the pointer coming onto it highlighting
@@ -241,16 +303,13 @@ fn filter_menu_head(root : view::View, st : FilterMenuState, title : String, cle
           }
         })
       })
+      // (each chosen one found by its id at once)
       let tagged = fn() {
         let out : Array[FilterChoice] = []
-        let chosen = (st.chosen)()
-        for id in chosen {
-          for group in st.groups {
-            for c in group.choices {
-              if c.id == id {
-                out.push(c)
-              }
-            }
+        for id in (st.chosen)() {
+          match st.by_id.get(id) {
+            Some(c) => out.push(c)
+            None => ()
           }
         }
         out
@@ -312,14 +371,15 @@ fn filter_menu_group_head(col : view::View, st : FilterMenuState, g : Int, shown
       let _ = Label(words, text=fn() { group.title }, weight=desktop_tokens::w_medium, lines=Lines::One)
       let _ = Label(words, text=fn() { group.choices.length().to_string() }, ink=Ink::Tertiary, tabular=true, lines=Lines::One)
     })
-    let _ = Label(r, text=fn() { filter_menu_count_words(filter_menu_count(group, (st.chosen)())) }, ink=Ink::Tertiary, tabular=true, lines=Lines::One)
+    let _ = Label(r, text=fn() { filter_menu_count_words(st.count(g)) }, ink=Ink::Tertiary, tabular=true, lines=Lines::One)
   })
 }
 
 ///| Filter `c` of group `g`: its check box under the group's name and its words; pressed, it turns.
 fn filter_menu_choice(inner : view::View, st : FilterMenuState, g : Int, c : Int, lit : (Int) -> Bool) -> Unit {
   let choice = st.groups[g].choices[c]
-  let chosen = fn() { (st.chosen)().contains(choice.id) }
+  // (told only as this one turns)
+  let chosen = inner.memo(fn() { st.is_chosen(choice.id) }, loc="filter chosen")
   let _ = inner.box(fn(r : view::View) -> Unit {
     let key = filter_menu_choice_key(g, c)
     let _ = pressable(r, label=fn() { choice.label }, on_press=fn() {
@@ -349,17 +409,24 @@ fn filter_menu_choice(inner : view::View, st : FilterMenuState, g : Int, c : Int
 
 ///| Everything beside `from` and beside each node over it, up the tree, pushed once each into `riders` and given to
 ///| `moves`: what moves as `from` grows where what holds it centres it.
-fn filter_menu_ride_round(from : view::View, moves : motion::Moves, riders : Array[view::NodeId]) -> Unit {
+fn filter_menu_ride_round(from : view::View, moves : motion::Moves, riders : Map[String, Bool]) -> Unit {
   let mut node = from
   while node.parent() is Some(up) {
     for k in up.kids() {
-      if k.id() != node.id() && !riders.contains(k.id()) {
-        riders.push(k.id())
+      let key = filter_menu_node_key(k)
+      if k.id() != node.id() && !riders.contains(key) {
+        riders.set(key, true)
         moves.moves_with(motion_owns(k))
       }
     }
     node = up
   }
+}
+
+///| `v`'s key among the nodes riding a fold: which node it is, and which of those made there.
+fn filter_menu_node_key(v : view::View) -> String {
+  let id = v.id()
+  "\{id.at}:\{id.gen}"
 }
 
 ///| The groups, each a head over its filters folding as the accordion's sections do.
@@ -383,21 +450,23 @@ fn filter_menu_list(holder : view::View, root : view::View, st : FilterMenuState
       if closes { desktop_tokens::m_filter_menu_close } else { desktop_tokens::m_filter_menu_open }
     })
     moves.reshapes(motion_owns(root))
-    let riders : Array[view::NodeId] = []
-    let shapes : Array[view::NodeId] = []
+    // (what rides and what is cut, by node: each found at once)
+    let riders : Map[String, Bool] = Map::new()
+    let shapes : Map[String, Bool] = Map::new()
     // (what a group folding moves rides it: its heads; the card's head, rules and foot; and, where what holds the
     // menu centres it or stands it among others, everything round it up the tree, before it as well as after)
     let ride = fn() {
       let push = fn(k : view::View) {
-        if !riders.contains(k.id()) && !shapes.contains(k.id()) {
-          riders.push(k.id())
+        let key = filter_menu_node_key(k)
+        if !riders.contains(key) && !shapes.contains(key) {
+          riders.set(key, true)
           moves.moves_with(motion_owns(k))
         }
       }
       for k in col.kids() {
         push(k)
         // (what a cut holds rides it too: a group that stays open moves with the card as another folds)
-        if shapes.contains(k.id()) {
+        if shapes.contains(filter_menu_node_key(k)) {
           for inner in k.kids() {
             push(inner)
           }
@@ -420,7 +489,7 @@ fn filter_menu_list(holder : view::View, root : view::View, st : FilterMenuState
       let _ = col.box(fn(cut : view::View) -> Unit {
         let _ = cut.shrink(view::Live::Is(0.0)).clips(view::Live::Is(true))
         moves.reshapes(motion_owns(cut), carry=fn() { true })
-        shapes.push(cut.id())
+        shapes.set(filter_menu_node_key(cut), true)
         let _ = cut
         .height(view::Live::By(fn() { if is_open() { None } else { Some(0.0) } }))
         .presses(view::Live::By(is_open))
@@ -488,7 +557,19 @@ pub fn FilterMenu(
       .shrink(view::Live::Is(0.0))
       .clips(view::Live::Is(true))
       said_group(root, title)
-      let st = FilterMenuState::{ groups, chosen, on_toggle, open: signals::signal(open), lit: signals::signal(None), riding: [] }
+      // (what is chosen as a set, each filter told only as it turns; each filter by its id and its group, once)
+      let picked = root.keyed_by(chosen, fn(id : String) { id })
+      let by_id : Map[String, FilterChoice] = Map::new()
+      let group_of : Map[String, Int] = Map::new()
+      for g, group in groups {
+        for c in group.choices {
+          if !by_id.contains(c.id) {
+            by_id.set(c.id, c)
+            group_of.set(c.id, g)
+          }
+        }
+      }
+      let st = FilterMenuState::{ groups, chosen, picked, by_id, group_of, on_toggle, open: signals::signal(open), lit: signals::signal(None), riding: [] }
       filter_menu_head(root, st, title, clear_label, empty_label, on_clear_all)
       let _ = Separator(root)
       filter_menu_list(holder, root, st)
