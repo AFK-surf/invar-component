@@ -45,11 +45,17 @@ test "m_menu_panel: rows menu_row_h tall, their words on one line past the lead 
     assert_true(test_support_near(w, cw - 2.0 * desktop_tokens::menu_pad, tol=0.5))
   }
   let x0 = test_support_words(t, "New Tab").x
-  for name in ["Copy Link", "Word Wrap", "Normal", "Share", "Delete", "Zoom"] {
+  for name in ["Copy Link", "Word Wrap", "Normal", "Share", "Delete"] {
     assert_true(test_support_near(test_support_words(t, name).x, x0, tol=0.5))
   }
   let (rx, _, _, _) = t.get(view::Role::MenuItem, label="New Tab").rect
   assert_true(test_support_near(x0 - rx, desktop_tokens::menu_row_x + desktop_tokens::menu_lead_w + desktop_tokens::menu_lead_gap, tol=0.5))
+  // (a group's title stands where a row's words would without a lead: never pushed past the glyphs' column)
+  for name in ["File", "Zoom"] {
+    assert_true(test_support_near(test_support_words(t, name).x, rx + desktop_tokens::menu_row_x, tol=0.5))
+  }
+  let zoom = test_support_words(t, "Zoom")
+  assert_eq(zoom.ink, desktop_tokens::Theme::light().ink3)
   assert_eq(test_support_idle(t), 0)
 }
 
@@ -279,15 +285,11 @@ test "m_menu_panel: of two sibling submenus only one is ever drawn: the keys goi
   assert_eq(test_support_idle(t), 0)
 }
 
-test "m_menu_panel: shortcuts are drawn as the system writes them, one key cap each, square under Lyra" {
-  for case in [(desktop_tokens::DesktopPlatform::Mac, "⌘", false), (desktop_tokens::DesktopPlatform::Windows, "Ctrl", true)] {
-    let (platform, mod_cap, lyra) = case
+test "m_menu_panel: shortcuts are written plainly as the system writes them: quiet words, no cap, no well and no edge" {
+  for case in [(desktop_tokens::DesktopPlatform::Mac, "⌘"), (desktop_tokens::DesktopPlatform::Windows, "Ctrl")] {
+    let (platform, mod_cap) = case
     let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
     let log = dropdown_test_log()
-    let preset = signals::signal({
-      ..desktop_tokens::SuitePreset::default(),
-      style: if lyra { desktop_tokens::DesktopStyle::Lyra } else { desktop_tokens::DesktopStyle::Vega },
-    })
     let body = fn(p : view::View) {
       let _ = p.box(fn(bar : view::View) -> Unit {
         let _ = bar.row(view::Live::Is(true))
@@ -296,22 +298,108 @@ test "m_menu_panel: shortcuts are drawn as the system writes them, one key cap e
         }))
       })
     }
-    let t = ui::Tester::tree(test_support_window(preset, body, platform~), w=1280.0, h=800.0, dark=false, platform=0)
+    let t = ui::Tester::tree(test_support_window(test_support_preset(), body, platform~), w=1280.0, h=800.0, dark=false, platform=0)
     let _ = t.frames(30, ms=16.0)
     let (x, y) = dropdown_test_mid(t, test_support_node(held))
     t.tap(x, y)
     let _ = t.frames(40, ms=16.0)
     let _ = t.get(view::Role::Text, label="\{mod_cap} T")
     let cap = test_support_words(t, mod_cap)
-    let mut box : Option[view::Drawn] = None
+    assert_eq(cap.ink, desktop_tokens::Theme::light().ink3)
+    assert_true(cap.h <= desktop_tokens::menu_key_style.line() + 0.5)
     for d in t.drawn() {
-      if d.words == "" && d.w >= cap.w && d.x <= cap.x && d.x + d.w >= cap.x + cap.w && d.y <= cap.y && test_support_near(d.h, desktop_tokens::kbd_h) {
-        box = Some(d)
+      // (nothing painted round its words: no well, no hairline)
+      if d.words == "" && d.w >= cap.w && d.x <= cap.x && d.x + d.w >= cap.x + cap.w && d.y <= cap.y && d.y + d.h >= cap.y + cap.h && d.h < desktop_tokens::menu_row_h {
+        assert_eq(d.edge.0, 0.0)
+        assert_eq(d.ground & 0xFFL, 0L)
       }
     }
-    match box {
-      Some(d) => assert_true(test_support_near(d.radius, if lyra { 0.0 } else { desktop_tokens::kbd_r }))
-      None => abort("no key cap round \{mod_cap}")
+  }
+}
+
+///| What is drawn of a glyph (its shapes) within the row `name`, its start within `from … to` of the row's start.
+fn menu_panel_test_shape(t : ui::Tester, role : view::Role, name : String, from : Double, to : Double) -> view::Drawn {
+  let (rx, ry, _, rh) = t.get(role, label=name).rect
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && d.x >= rx + from - 0.5 && d.x <= rx + to + 0.5 && d.y >= ry - 0.5 && d.y + d.h <= ry + rh + 0.5 {
+      return d
     }
   }
+  abort("no glyph in \{name}")
+}
+
+///| A row's glyph, in its lead column.
+fn menu_panel_test_glyph(t : ui::Tester, name : String) -> view::Drawn {
+  menu_panel_test_shape(t, view::Role::MenuItem, name, 0.0, desktop_tokens::menu_row_x + desktop_tokens::menu_lead_w)
+}
+
+///| A submenu row's arrow, at its end.
+fn menu_panel_test_arrow(t : ui::Tester, name : String) -> view::Drawn {
+  let (_, _, w, _) = t.get(view::Role::MenuItem, label=name).rect
+  menu_panel_test_shape(t, view::Role::MenuItem, name, w / 2.0, w)
+}
+
+test "m_menu_panel: the rule between groups runs from side to side of the card, light and dark" {
+  for dark in [false, true] {
+    let (t, _log, _b) = menu_panel_test_open(dark~)
+    let th = desktop_tokens::Theme::of(dark)
+    let card = match menu_card_test_card(t, th) {
+      Some(d) => d
+      None => abort("no card")
+    }
+    let rule = desktop_tokens::over(th.menu, th.press)
+    let mut rules = 0
+    for d in t.drawn() {
+      if d.ground == rule && test_support_near(d.h, desktop_tokens::rule_w) {
+        rules = rules + 1
+        assert_true(test_support_near(d.x, card.x, tol=0.5))
+        assert_true(test_support_near(d.w, card.w, tol=0.5))
+      }
+    }
+    assert_eq(rules, 3)
+    // (the rows stand menu_pad in from its sides)
+    let (rx, _, rw, _) = t.get(view::Role::MenuItem, label="New Tab").rect
+    assert_true(test_support_near(rx - card.x, desktop_tokens::menu_pad, tol=0.5))
+    assert_true(test_support_near(card.x + card.w - rx - rw, desktop_tokens::menu_pad, tol=0.5))
+  }
+}
+
+test "m_menu_panel: a submenu's card stands menu_sub_gap off its parent's, its first row level with its row" {
+  let (t, _log, _b) = menu_panel_test_open()
+  let (x, y, w, h) = t.get(view::Role::MenuItem, label="Share").rect
+  t.move_to(x + w / 2.0, y + h / 2.0)
+  let _ = t.frames(60, ms=16.0)
+  assert_true(dropdown_test_has_menu(t, "Share"))
+  let (px, _, pw, _) = dropdown_test_card(t, "Options")
+  let (sx, _, _, _) = dropdown_test_card(t, "Share")
+  assert_true(test_support_near(sx - (px + pw), desktop_tokens::menu_sub_gap, tol=0.5))
+  let (_, my, _, _) = t.get(view::Role::MenuItem, label="Mail").rect
+  assert_true(test_support_near(my, y, tol=0.5))
+}
+
+test "m_menu_panel: a row's glyph, shortcut and arrow rest quiet and come up a step as it is lit, nothing laid out; the danger glyph kept" {
+  let (t, _log, _b) = menu_panel_test_open()
+  let th = desktop_tokens::Theme::light()
+  assert_eq(menu_panel_test_glyph(t, "New Tab").tint, th.ink2)
+  assert_eq(menu_panel_test_glyph(t, "Delete").tint, th.danger)
+  let arrow = menu_panel_test_arrow(t, "Share")
+  assert_true(test_support_near(arrow.w, desktop_tokens::menu_sub_arrow_w, tol=0.5))
+  assert_true(test_support_near(arrow.h, desktop_tokens::menu_sub_arrow_h, tol=0.5))
+  assert_eq(arrow.tint, th.ink3)
+  assert_eq(test_support_words(t, "T").ink, th.ink3)
+  assert_eq(test_support_words(t, "S").ink, th.ink3)
+  // (the arrow menu_end_between past the submenu's shortcut)
+  let s = test_support_words(t, "S")
+  assert_true(test_support_near(arrow.x - (s.x + s.w), desktop_tokens::menu_end_between, tol=1.0))
+  let (x, y, w, h) = t.get(view::Role::MenuItem, label="New Tab").rect
+  test_support_composited(t, fn() { t.move_to(x + w / 2.0, y + h / 2.0) }, label="onto New Tab")
+  assert_eq(menu_panel_test_glyph(t, "New Tab").tint, th.ink)
+  assert_eq(test_support_words(t, "T").ink, th.ink2)
+  assert_eq(menu_panel_test_glyph(t, "Copy Link").tint, th.ink2)
+  let (sx, sy, sw, sh) = t.get(view::Role::MenuItem, label="Share").rect
+  t.move_to(sx + sw / 2.0, sy + sh / 2.0)
+  let _ = t.frames(60, ms=16.0)
+  assert_eq(menu_panel_test_arrow(t, "Share").tint, th.ink2)
+  assert_eq(menu_panel_test_glyph(t, "New Tab").tint, th.ink2)
+  assert_eq(test_support_idle(t), 0)
 }
