@@ -29,12 +29,13 @@ fn chat_composer_test_card(t : ui::Tester, th : desktop_tokens::Theme) -> view::
   abort("no composer card drawn")
 }
 
-///| The attachments drawn now: the raised fill on the composer, edged by the hairline, `attach_h` tall.
+///| The attachments drawn now: the raised fill on the composer, edged by the hairline, `attach_h` tall and at most
+///| `attach_w` wide (an empty composer, as tall, runs across the window).
 fn chat_composer_test_cards(t : ui::Tester, th : desktop_tokens::Theme) -> Array[view::Drawn] {
   let out : Array[view::Drawn] = []
   let fill = surface_fill_on(th, SurfaceKind::Raised, SurfaceKind::Floating)
   for d in t.drawn() {
-    if d.ground == fill && d.edge.0 > 0.0 && test_support_near(d.h, desktop_tokens::attach_h) {
+    if d.ground == fill && d.edge.0 > 0.0 && test_support_near(d.h, desktop_tokens::attach_h) && d.w <= desktop_tokens::attach_w + 0.5 {
       out.push(d)
     }
   }
@@ -694,4 +695,83 @@ test "agent_composer: the mode capsule's glyph and name stand in the secondary i
   t.move_to(4.0, 4.0)
   let _ = t.frames(30, ms=16.0)
   assert_eq(test_support_idle(t), 0)
+}
+
+test "attachment_card: as wide as what it holds in a column, never stretched across it; its tile concentric inside it, `attach_pad` in all round; no `×`, its words further in from its end" {
+  let th = desktop_tokens::Theme::light()
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = AttachmentCard(p, title=fn() { "tokens.pion" }, subtitle=fn() { "4.2 KB" }, icon="file-code", on_remove=fn() { () })
+    let _ = AttachmentCard(p, title=fn() { "trace.json" }, subtitle=fn() { "18 KB" }, icon="file")
+  })
+  let _ = t.frames(40, ms=16.0)
+  let card = fn(name : String) -> (Double, Double, Double, Double) { t.get(view::Role::Text, label=name).rect }
+  let (_, _, w1, h1) = card("tokens.pion, 4.2 KB")
+  let (x2, y2, w2, h2) = card("trace.json, 18 KB")
+  assert_eq(h1, desktop_tokens::attach_h)
+  assert_eq(h2, desktop_tokens::attach_h)
+  // (hugging its words: far narrower than the window, and narrower than at most)
+  debug_assert(w2 < desktop_tokens::attach_w, "trace.json's card stretched: \{w2}")
+  debug_assert(w1 < desktop_tokens::attach_w, "tokens.pion's card stretched: \{w1}")
+  // (its words' end `attach_words_end` in from its end where it has no `×`)
+  let words = test_support_words(t, "trace.json")
+  debug_assert(test_support_near(x2 + w2 - (words.x + words.w), desktop_tokens::attach_words_end, tol=0.5), "words' end room: \{x2 + w2 - (words.x + words.w)}")
+  // (its tile `attach_pad` in from its top, its corner concentric with the card's)
+  let card_r = desktop_tokens::concentric(th.corner(desktop_tokens::composer_r), desktop_tokens::composer_pad)
+  let tile_r = desktop_tokens::concentric(card_r, desktop_tokens::attach_pad)
+  let tiles : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if test_support_near(d.w, desktop_tokens::attach_tile_d) && test_support_near(d.h, desktop_tokens::attach_tile_d) && test_support_near(d.y, y2 + desktop_tokens::attach_pad) {
+      tiles.push(d)
+    }
+  }
+  assert_eq(tiles.length(), 1)
+  assert_eq(tiles[0].radius, tile_r)
+  // (its size tabular, in the tertiary ink)
+  assert_eq(test_support_words(t, "18 KB").ink, th.ink3)
+}
+
+test "attachment_strip: more attachments than its width are never squeezed: each as wide as it is, the strip scrolled across" {
+  let field = ui::Field::new()
+  let items = [ComposerAttachment::new("t", "tokens.pion", subtitle="4.2 KB", icon="file-code")]
+  for i = 1; i <= 6; i = i + 1 {
+    items.push(ComposerAttachment::new("s\{i}", "spec-\{i}.md", subtitle="2.1 KB", icon="file-text"))
+  }
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(c : view::View) -> Unit {
+      let _ = c.width(view::Live::Is(Some(520.0)))
+      let _ = ChatComposer(c, field~, on_send=fn(_w) { () }, attachments=fn() { items }, on_remove=fn(_k) { () }, floating=false)
+    })
+  })
+  let _ = t.frames(40, ms=16.0)
+  // (the six of the same length alike in width: none squeezed by the room left)
+  let ws : Array[Double] = []
+  for i = 1; i <= 6; i = i + 1 {
+    ws.push(t.get(view::Role::Text, label="spec-\{i}.md, 2.1 KB").rect.2)
+  }
+  for w in ws {
+    debug_assert(test_support_near(w, ws[0], tol=0.5), "squeezed: \{w} beside \{ws[0]}")
+  }
+  let words = test_support_words(t, "spec-6.md")
+  debug_assert(ws[0] >= words.w + desktop_tokens::attach_tile_d, "a card narrower than its words: \{ws[0]}")
+  // (together wider than the composer: they run past it, scrolled to)
+  let last = t.get(view::Role::Text, label="spec-6.md, 2.1 KB").rect
+  debug_assert(last.0 + last.2 > 520.0, "the strip squeezed them into its width: \{last.0 + last.2}")
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "composer_plugins: two rows `plugin_row_gap` apart, so a lit row and one under the pointer never touch" {
+  let plugins = [ComposerPlugin::new("docs", "Docs", icon="book-open", hint="Search guides"), ComposerPlugin::new("git", "Git", icon="git-branch", hint="Inspect diff")]
+  let lit = signals::signal(0)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = ComposerPlugins(p, items=plugins, query=fn() { Some("") }, lit=fn() { lit.get() }, on_pick=fn(_p) { () })
+  })
+  let _ = t.frames(40, ms=16.0)
+  let a = t.get(view::Role::MenuItem, label="Docs").rect
+  let b = t.get(view::Role::MenuItem, label="Git").rect
+  assert_eq(b.1 - (a.1 + a.3), desktop_tokens::plugin_row_gap)
+  // (the lit pill slides onto the second row whole, on the compositor)
+  test_support_composited(t, fn() { lit.set(1) }, label="lit")
+  let th = desktop_tokens::Theme::light()
+  let pills = test_support_count(t, fn(d) { test_support_near(d.h, desktop_tokens::plugin_row_h) && test_support_near(d.y, b.1, tol=0.5) && desktop_tokens::with_alpha(d.ground, 0.0) != d.ground && d.ground != th.menu })
+  debug_assert(pills >= 1, "the lit pill not on the second row")
 }
