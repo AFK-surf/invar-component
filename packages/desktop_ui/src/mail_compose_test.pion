@@ -1,0 +1,224 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| What a compose card's test reads and counts.
+struct MailComposeTestLog {
+  to : signals::Signal[Array[MailPerson]]
+  writer : signals::Signal[MailWriter]
+  added : signals::Ref[Int]
+  sent : signals::Ref[Int]
+  discarded : signals::Ref[Int]
+  models : signals::Ref[Int]
+  subject : ui::Field
+}
+
+///| A compose card from Lena to Noah and Mara, its body with two template fields, the writer as `writing` says.
+fn mail_compose_test_tester(preset : signals::Signal[desktop_tokens::SuitePreset], writing~ : Bool = false) -> (ui::Tester, MailComposeTestLog) {
+  let log = MailComposeTestLog::{
+    to: signals::signal([mail_person("noah", "Noah Bennett", address="noah@example.com"), mail_person("mara", "Mara Lindqvist")]),
+    writer: signals::signal(if writing { MailWriting("Writing the intro…") } else { MailReady("Draft ready") }),
+    added: signals::ref_new(0),
+    sent: signals::ref_new(0),
+    discarded: signals::ref_new(0),
+    models: signals::ref_new(0),
+    subject: ui::Field::new(),
+  }
+  log.subject.set("Quick intro – 15 minutes next week?")
+  let t = test_support_tester(preset, fn(p) {
+    let _ = MailCompose(
+      p,
+      from=fn() { mail_person("lena", "Lena Hoffmann", address="lena@example.com") },
+      to=fn() { log.to.get() },
+      subject=log.subject,
+      body=fn() {
+        [
+          [MailWords("Dear"), MailField("prospect first name"), MailWords(",")],
+          [MailWords("I noticed"), MailField("prospect company name"), MailWords("just launched its agent platform. Worth a quick chat?")],
+          [MailWords("Best regards,")],
+        ]
+      },
+      writer=fn() { log.writer.get() },
+      model=fn() { "Auto" },
+      on_add=fn() {
+        log.added.v = log.added.v + 1
+        let now = log.to.get().copy()
+        now.push(mail_person("p\{log.added.v}", "Ada Park"))
+        log.to.set(now)
+      },
+      on_remove=fn(id) {
+        let out : Array[MailPerson] = []
+        for p in log.to.get() {
+          if p.id != id {
+            out.push(p)
+          }
+        }
+        log.to.set(out)
+      },
+      on_send=fn() { log.sent.v = log.sent.v + 1 },
+      on_discard=fn() { log.discarded.v = log.discarded.v + 1 },
+      on_model=fn() { log.models.v = log.models.v + 1 },
+      send_disabled=fn() { log.to.get().length() == 0 },
+    )
+  })
+  (t, log)
+}
+
+///| The middle of the control read out as `role` called `label`, pressed.
+fn mail_compose_test_press(t : ui::Tester, role : view::Role, label : String) -> Unit {
+  let (x, y) = test_support_mid_of(t, role, label)
+  t.tap(x, y)
+}
+
+test "mail_compose: initials and the writer's words" {
+  assert_eq(mail_initials("Lena Hoffmann"), "LH")
+  assert_eq(mail_initials("Ada"), "A")
+  assert_eq(mail_initials("Mara  van Lindqvist"), "Mv")
+  assert_true(MailWriting("x").writing())
+  assert_eq(MailReady("Draft ready").words(), "Draft ready")
+  assert_eq(mail_compose_lead_mark(", then"), ",")
+  assert_eq(mail_compose_lead_mark("?! yes"), "?!")
+  assert_eq(mail_compose_lead_mark("just launched"), "")
+}
+
+test "mail_compose: who it is from and to as capsules, its subject, its body with its fields on the accent's soft wash, its foot; light and dark" {
+  for dark in [false, true] {
+    let (t, _log) = mail_compose_test_tester(test_support_preset(dark~))
+    let th = desktop_tokens::Theme::of(dark)
+    for w in ["From", "To", "Subject", "Lena Hoffmann", "Noah Bennett", "Mara Lindqvist", "Add", "Dear", "{prospect first name}", "{prospect company name}", "Draft ready", "Auto", "Discard", "Send"] {
+      debug_assert(surfaces_support_words_seen(t, w) > 0.99, "\{w} not seen")
+    }
+    // (the names of the rows in one column, what they hold starting on one line)
+    let lena = test_support_words(t, "Lena Hoffmann")
+    let noah = test_support_words(t, "Noah Bennett")
+    assert_true(test_support_near(lena.x, noah.x, tol=0.5))
+    // (Lena's capsule as wide as her name, never stretched across the card)
+    for d in t.drawn() {
+      if d.ground != 0L && test_support_near(d.h, desktop_tokens::mail_person_h) && d.x < lena.x && d.x + d.w > lena.x + lena.w {
+        debug_assert(d.w < desktop_tokens::mail_w / 2.0, "From capsule stretched: \{d.w}")
+      }
+    }
+    // (the comma after a field kept on it: no word's gap between)
+    let field_first = test_support_words(t, "{prospect first name}")
+    let comma = test_support_words(t, ",")
+    assert_true(comma.x - (field_first.x + field_first.w) < desktop_tokens::mail_field_pad + desktop_tokens::mail_word_gap)
+    // (a field's words in the accent's soft ink, on a wash; the body's words in ink)
+    let field = test_support_words(t, "{prospect first name}")
+    assert_true(field.ink != th.ink)
+    assert_eq(test_support_words(t, "Dear").ink, th.ink)
+    // (a capsule the person stands in: a control's height)
+    let mut capsule = false
+    for d in t.drawn() {
+      if d.ground != 0L && test_support_near(d.h, desktop_tokens::mail_person_h) && d.x < noah.x && d.x + d.w > noah.x + noah.w {
+        capsule = true
+      }
+    }
+    assert_true(capsule)
+    // (Send the ink's call to action)
+    t.assert_ui_craft(label=if dark { "dark" } else { "light" })
+    assert_eq(test_support_idle(t), 0)
+  }
+}
+
+test "mail_compose: Add asks for another and a person's × takes them off; with no one left Send takes no press" {
+  let (t, log) = mail_compose_test_tester(test_support_preset())
+  mail_compose_test_press(t, view::Role::Button, "Add")
+  let _ = t.frames(40, ms=16.0)
+  assert_eq(log.added.v, 1)
+  assert_eq(log.to.get().length(), 3)
+  assert_true(surfaces_support_words_seen(t, "Ada Park") > 0.99)
+  for name in ["Ada Park", "Noah Bennett", "Mara Lindqvist"] {
+    mail_compose_test_press(t, view::Role::Button, "Remove " + name)
+    let _ = t.frames(40, ms=16.0)
+  }
+  assert_eq(log.to.get().length(), 0)
+  assert_eq(surfaces_support_words_seen(t, "Noah Bennett"), 0.0)
+  mail_compose_test_press(t, view::Role::Button, "Send")
+  let _ = t.frames(20, ms=16.0)
+  assert_eq(log.sent.v, 0)
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "mail_compose: Send, Discard and the model's part answer their presses; Backspace on a person's × takes them off" {
+  let (t, log) = mail_compose_test_tester(test_support_preset())
+  mail_compose_test_press(t, view::Role::Button, "Send")
+  mail_compose_test_press(t, view::Role::Button, "Discard")
+  mail_compose_test_press(t, view::Role::Button, "Model: Auto")
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(log.sent.v, 1)
+  assert_eq(log.discarded.v, 1)
+  assert_eq(log.models.v, 1)
+  test_support_tab_to(t, "Remove Mara", most=12)
+  t.key(ui::key_code_backspace)
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(log.to.get().length(), 1)
+}
+
+test "mail_compose: the subject is a field of one line that takes typing" {
+  let (t, log) = mail_compose_test_tester(test_support_preset())
+  let f = t.all(view::Role::TextField, label="Subject")
+  assert_eq(f.length(), 1)
+  let (x, y, w, h) = f[0].rect
+  t.tap(x + w - 2.0, y + h / 2.0)
+  let _ = t.frames(10, ms=16.0)
+  t.key(ui::key_code_end)
+  let _ = t.frames(10, ms=16.0)
+  t.type_text("!")
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(log.subject.text(), "Quick intro – 15 minutes next week?!")
+}
+
+test "mail_compose: the writer turns from writing (a spinner, its one arc) to ready (a sparkle), then rests" {
+  let (t, log) = mail_compose_test_tester(test_support_preset(), writing=true)
+  assert_true(surfaces_support_words_seen(t, "Writing the intro…") > 0.99)
+  // (the spinner: one arc on the writer's line, before its words)
+  let spinners = fn(words : String) -> Int {
+    let w = test_support_words(t, words)
+    test_support_count(t, fn(d) {
+      d.lines.length() == 1 && test_support_near(d.w, desktop_tokens::mail_ai_glyph) && d.x < w.x && (d.y + d.h / 2.0 - (w.y + w.h / 2.0)).abs() < desktop_tokens::sp_8
+    })
+  }
+  assert_eq(spinners("Writing the intro…"), 1)
+  log.writer.set(MailReady("Draft ready"))
+  let _ = t.frames(40, ms=16.0)
+  assert_true(surfaces_support_words_seen(t, "Draft ready") > 0.99)
+  assert_eq(spinners("Draft ready"), 0)
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "mail_compose: the suite's look and dark switch with nothing laid out" {
+  let preset = test_support_preset()
+  let (t, _log) = mail_compose_test_tester(preset)
+  test_support_composited(t, fn() { preset.set(preset.get().with_dark(true)) }, label="dark")
+  test_support_composited(t, fn() { preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), style: desktop_tokens::DesktopStyle::Lyra }) }, label="lyra")
+}
+
+test "mail_compose: the subject's field runs across the card's room; a press on the empty end of its line puts the caret in it" {
+  let (t, log) = mail_compose_test_tester(test_support_preset())
+  let f = t.all(view::Role::TextField, label="Subject")
+  assert_eq(f.length(), 1)
+  let (fx, fy, fw, fh) = f[0].rect
+  let subject = test_support_words(t, "Subject")
+  // (from just past the names' column to the card's inner end: the card is `mail_w` at most, `mail_pad` in)
+  let room = desktop_tokens::mail_w - 2.0 * desktop_tokens::mail_pad - desktop_tokens::mail_label_w
+  debug_assert(fw > room - 1.0, "the field is \{fw} wide of \{room}")
+  debug_assert(fx > subject.x + subject.w, "the field after its name")
+  t.tap(fx + fw - 4.0, fy + fh / 2.0)
+  let _ = t.frames(10, ms=16.0)
+  assert_true(test_support_focus(t).contains("Subject"))
+  t.key(ui::key_code_end)
+  t.type_text("!")
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(log.subject.text(), "Quick intro – 15 minutes next week?!")
+}
+
+test "mail_compose: a person's × stands a chip's close gap past their name, never the name's gap as well" {
+  let (t, _log) = mail_compose_test_tester(test_support_preset())
+  let name = test_support_words(t, "Noah Bennett")
+  let (x, _y, _w, _h) = t.get(view::Role::Button, label="Remove Noah Bennett").rect
+  // (the × target reaches a pointer's least round its disc: its disc starts `chip_close_gap` past the name)
+  let disc_x = x + (t.get(view::Role::Button, label="Remove Noah Bennett").rect.2 - desktop_tokens::chip_close_d) / 2.0
+  let gap = disc_x - (name.x + name.w)
+  debug_assert(gap < desktop_tokens::mail_person_name_gap + desktop_tokens::chip_close_gap - 0.5, "name to ×: \{gap}")
+}
