@@ -15,7 +15,7 @@ import sys
 import tarfile
 
 COMPRESSIBLE = {'.wasm', '.js', '.mjs', '.html', '.css', '.svg', '.json', '.delta'}
-HASHED_ASSET_RE = re.compile(r'\.[0-9a-f]{12}\.(?:wasm|js|mjs)(?:\.gz|\.gzb|\.br)?$')
+HASHED_ASSET_RE = re.compile(r'\.[0-9a-f]{12}\.(?:wasm|js|mjs|woff2)(?:\.gz|\.gzb|\.br)?$')
 DELTA_ASSET_RE = re.compile(r'^[0-9a-f]{12}-[0-9a-f]{12}\.delta(?:\.gz|\.gzb|\.br)?$')
 RETAIN_PREV_RELEASES = 2
 EXPECTED = {
@@ -26,6 +26,12 @@ EXPECTED = {
     'pion_host_bridge.mjs',
     'pion_wasm_rt_web.min.mjs',
 }
+# The library's face (packages/desktop_tokens/fonts: Inter Variable 4.1, SIL OFL 1.1, the subset the wasm carries) as
+# WOFF2, served beside the boot page so its words are set in the face the app's then are, at the app's tracking.
+FACE_WOFF2 = Path(__file__).resolve().parent.parent / 'desktop_tokens' / 'fonts' / 'InterVariable.woff2'
+# The boot page's letter spacing by size, in em: desktop_tokens' TextStyle::tracking (type.pion), the size's nearest
+# style at or under it (tracking_at).
+TRACKING_EM = {11: '.004em', 12: '-.002em', 13: '-.006em', 14: '-.01em', 16: '-.014em', 18: '-.018em', 20: '-.022em', 24: '-.025em'}
 MAX_DELTA_BASES = 5
 DELTA_KEEP_RATIO = 0.85
 
@@ -211,7 +217,18 @@ def build_boot_html(manifest: dict, root: Path, keep_font_preload: bool = False)
         'if(!fd){let ft=0;await Promise.race([fp,new Promise(x=>{ft=setTimeout(x,180)})]);clearTimeout(ft)}'
         if keep_font_preload else ''
     )
+    face = manifest.get('face')
+    face_preload = (
+        f'<link rel="preload" href="{face["u"]}" as="font" type="font/woff2" crossorigin>' if face else ''
+    )
+    # (Inter Variable, its weight axis whole: every weight the shell sets drawn from the one file, swapped in as it
+    # arrives; preloaded, it is there before the wasm that sets the same face)
+    face_css = (
+        '@font-face{font-family:"Inter Variable";font-style:normal;font-weight:100 900;font-display:swap;'
+        f'src:url({face["u"]}) format("woff2")}}' if face else ''
+    )
     preloads = (
+        f'{face_preload}'
         f'<link rel="preload" href="{manifest["host"]["u"]}" as="script">'
         f'<link rel="modulepreload" href="{manifest["rt"]["u"]}">'
         f'<link rel="modulepreload" href="{manifest["bridge"]["u"]}">'
@@ -600,29 +617,30 @@ else startApp();
         ':root,:root.l{--bg:#F2F2F2;--pn:#FFFFFF;--ed:#E8E8E8;--cd:#FFFFFF;--ce:rgba(13,13,13,.055);--pv:#F9F9F9;--hv:#E7E7E7;--mt:#F2F2F2;--ik:#0D0D0D;--i2:#6B6B6B;--i3:#A3A3A3;--ac:#0285FF;color-scheme:light}'
         '@media(prefers-color-scheme:dark){:root:not(.l){--bg:#0F0F0F;--pn:#1A1A1A;--ed:#262626;--cd:#212121;--ce:rgba(255,255,255,.07);--pv:#2C2C2E;--hv:#363638;--mt:#262626;--ik:#F5F5F5;--i2:#9C9C9C;--i3:#5E5E5E;--ac:#3D9BFF;color-scheme:dark}}'
         ':root.d{--bg:#0F0F0F;--pn:#1A1A1A;--ed:#262626;--cd:#212121;--ce:rgba(255,255,255,.07);--pv:#2C2C2E;--hv:#363638;--mt:#262626;--ik:#F5F5F5;--i2:#9C9C9C;--i3:#5E5E5E;--ac:#3D9BFF;color-scheme:dark}'
+        f'{face_css}'
         '*{box-sizing:border-box}'
-        'html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ik);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",system-ui,sans-serif;-webkit-font-smoothing:antialiased;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}'
+        'html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ik);font-family:"Inter Variable","Inter",-apple-system,BlinkMacSystemFont,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}'
         '#c,#ime,#pg-shell,#pg-err{position:fixed}#c,#pg-shell,#pg-err{inset:0}'
         '#c{width:100%;height:100%;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}'
         '#ime{left:0;top:0;width:2px;height:20px;opacity:0;padding:0;border:0;resize:none;white-space:pre;overflow:hidden;font-size:16px;color:#0000;background:0;outline:0;pointer-events:none}'
         '#pg-shell{z-index:1;display:flex;background:var(--bg);pointer-events:none}'
         '.pg-s{width:256px;flex:0 0 256px;padding:8px 10px 0;display:flex;flex-direction:column}'
         ':root[data-side="0"] .pg-s{display:none}'
-        '.pg-sh{height:38px;padding:0 7.5px;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;letter-spacing:-.2px}'
+        f'.pg-sh{{height:38px;padding:0 7.5px;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;letter-spacing:{TRACKING_EM[14]}}}'
         '.pg-mk{width:18px;height:18px;border-radius:5px;background:var(--ac);display:grid;place-items:center}'
         '.pg-mk i{width:6px;height:6px;border-radius:3px;background:#fff;display:block}'
-        '.pg-sb{margin-top:6px;height:34px;border-radius:8px;background:var(--cd);border:1px solid var(--ce);padding:0 10px;display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--i3)}'
+        f'.pg-sb{{margin-top:6px;height:34px;border-radius:8px;background:var(--cd);border:1px solid var(--ce);padding:0 10px;display:flex;align-items:center;justify-content:space-between;font-size:13px;letter-spacing:{TRACKING_EM[13]};color:var(--i3)}}'
         '.pg-nv{margin-top:10.5px;display:flex;flex-direction:column;gap:1px}'
-        '.pg-ni{height:32px;border-radius:8px;padding:0 8px;display:flex;align-items:center;font-size:13px;font-weight:500;color:var(--ik)}'
+        f'.pg-ni{{height:32px;border-radius:8px;padding:0 8px;display:flex;align-items:center;font-size:13px;font-weight:500;letter-spacing:{TRACKING_EM[13]};color:var(--ik)}}'
         ':root[data-route="lib"] .pg-ni[data-r="lib"],:root[data-route="saved"] .pg-ni[data-r="saved"],:root[data-route="device"] .pg-ni[data-r="device"],:root[data-route="create"] .pg-ni[data-r="create"],:root[data-route="desktop"] .pg-ni[data-r="desktop"]{background:var(--hv)}'
         '.pg-sc{margin-top:24px;display:flex;flex-direction:column;gap:1px}'
-        '.pg-ns{height:29px;border-radius:8px;padding:0 8px;display:flex;align-items:center;font-size:13px;font-weight:500;color:var(--ik)}'
+        f'.pg-ns{{height:29px;border-radius:8px;padding:0 8px;display:flex;align-items:center;font-size:13px;font-weight:500;letter-spacing:{TRACKING_EM[13]};color:var(--ik)}}'
         ':root[data-route="desktop"] .pg-style,:root[data-route="create"] .pg-style{display:none}'
         '.pg-dk{margin:auto -10px 0;padding:6px 10px 10px;position:relative}'
         '.pg-dk:before{content:"";position:absolute;left:18px;right:18px;top:0;height:1px;background:var(--ed)}'
         ':root[data-route="desktop"] .pg-dk{margin:1px 0 0;padding:0}'
         ':root[data-route="desktop"] .pg-dk:before{display:none}'
-        '.pg-dk em{margin-left:auto;height:20px;padding:0 7px;border-radius:10px;background:var(--mt);color:var(--i3);font-style:normal;font-weight:500;font-size:12px;line-height:20px}'
+        f'.pg-dk em{{margin-left:auto;height:20px;padding:0 7px;border-radius:10px;background:var(--mt);color:var(--i3);font-style:normal;font-weight:500;font-size:12px;line-height:20px;letter-spacing:{TRACKING_EM[12]}}}'
         '.pg-pn{flex:1;min-width:0;margin:8px 8px 8px 0;border-radius:18px;background:var(--pn);border:1px solid var(--ed);display:flex;flex-direction:column;overflow:hidden}'
         ':root[data-side="0"] .pg-pn{margin-left:8px}'
         '.pg-tb{height:54px;flex:0 0 54px;padding:0 28px;display:flex;align-items:center;justify-content:flex-end;gap:6px}'
@@ -630,7 +648,7 @@ else startApp();
         '.pg-bd{flex:1;min-height:0;padding:0 28px;overflow:hidden;display:flex;flex-direction:column}'
         '.pg-in{width:100%;max-width:1120px;margin:0 auto}'
         ':root[data-page="other"]:not([data-route="saved"]):not([data-route="desktop"]) .pg-in{display:none}'
-        '#pg-hero{padding-top:22px;max-width:420px;min-height:101px;font-size:24px;font-weight:500;line-height:30px;letter-spacing:-.6px;color:var(--ik)}'
+        f'#pg-hero{{padding-top:22px;max-width:420px;min-height:101px;font-size:24px;font-weight:500;line-height:30px;letter-spacing:{TRACKING_EM[24]};color:var(--ik)}}'
         ':root[data-route="desktop"] #pg-hero{min-height:88px;font-weight:600}'
         '.pg-fl{height:54px;display:flex;align-items:center;gap:10px}'
         ':root[data-route="desktop"] .pg-fl{height:50px}'
@@ -644,9 +662,9 @@ else startApp();
         '@media(max-width:860px){.pg-s{display:none}.pg-pn{margin:0;border-radius:0;border:0}.pg-tb{height:46px;flex-basis:46px;padding:0 12px;border-bottom:1px solid var(--ed)}.pg-bd{padding:0 16px}}'
         '@media(max-width:760px){.pg-gr{grid-template-columns:1fr}}'
         '#pg-err{z-index:2;display:grid;place-items:center;background:var(--bg);padding:24px}'
-        '.pg-ec{max-width:340px;text-align:center}.pg-et{font-size:16px;font-weight:600;margin-bottom:6px}'
-        '.pg-em{font-size:13px;color:var(--i2);word-break:break-word;margin-bottom:16px}'
-        '.pg-er{height:32px;padding:0 16px;border-radius:999px;border:1px solid var(--ed);background:var(--cd);color:var(--ik);font-family:inherit;font-weight:500;font-size:13px;line-height:1;cursor:pointer}'
+        f'.pg-ec{{max-width:340px;text-align:center}}.pg-et{{font-size:16px;font-weight:600;margin-bottom:6px;letter-spacing:{TRACKING_EM[16]}}}'
+        f'.pg-em{{font-size:13px;letter-spacing:{TRACKING_EM[13]};color:var(--i2);word-break:break-word;margin-bottom:16px}}'
+        f'.pg-er{{height:32px;padding:0 16px;border-radius:999px;border:1px solid var(--ed);background:var(--cd);color:var(--ik);font-family:inherit;font-weight:500;font-size:13px;letter-spacing:{TRACKING_EM[13]};line-height:1;cursor:pointer}}'
         '</style></head><body><canvas id="c"></canvas><textarea id="ime"></textarea>'
         '<div id="pg-shell" aria-hidden="true">'
         '<aside class="pg-s"><div class="pg-sh"><span class="pg-mk"><i></i></span><span>Invar</span></div>'
@@ -718,6 +736,14 @@ def prepare_release(root: Path, d: Path, keep_font_preload: bool = False) -> dic
             wasm_sha = full_sha
             wasm_gz_len = len(gz_bytes)
         manifest[key] = entry
+
+    # The library's face, content-hashed beside them (already compressed: no twins)
+    if FACE_WOFF2.is_file():
+        raw = FACE_WOFF2.read_bytes()
+        assert raw[:4] == b'wOF2', f'{FACE_WOFF2} is not WOFF2'
+        h12 = sha256_bytes(raw)[:12]
+        (d / f'InterVariable.{h12}.woff2').write_bytes(raw)
+        manifest['face'] = {'u': f'./InterVariable.{h12}.woff2', 'b': len(raw), 'h': h12}
 
     # Generate SFDELTA1 patches against previous WASM bases
     manifest['deltas'] = generate_wasm_deltas(root, d, d / 'invar_playground.wasm', wasm_sha, wasm_gz_len)
