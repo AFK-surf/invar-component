@@ -87,6 +87,29 @@ check("the manifest lists deltas (an object, patches where smaller)", () => {
   for (const d of Object.values(m.deltas)) assert.ok(fs.existsSync(path.join(root, "releases", "v4", d.gz.slice(2))));
 });
 
+check("the boot page sets its words in the library's Inter Variable, hashed, preloaded, at the type ladder's tracking", () => {
+  const m = JSON.parse(fs.readFileSync(path.join(root, "releases", "v4", "manifest.json"), "utf8"));
+  const font = fs.readFileSync(path.join(here, "..", "desktop_tokens", "fonts", "InterVariable.woff2"));
+  assert.ok(m.face && /^\.\/InterVariable\.[0-9a-f]{12}\.woff2$/.test(m.face.u), "manifest face " + JSON.stringify(m.face));
+  assert.ok(fs.readFileSync(path.join(root, "releases", "v4", m.face.u.slice(2))).equals(font), "the face served is the library's");
+  const html = fs.readFileSync(path.join(root, "releases", "v4", "index.html"), "utf8");
+  assert.ok(html.includes(`<link rel="preload" href="${m.face.u}" as="font" type="font/woff2" crossorigin>`), "face preloaded");
+  assert.ok(html.includes(`@font-face{font-family:"Inter Variable";font-style:normal;font-weight:100 900;font-display:swap;src:url(${m.face.u}) format("woff2")}`), "@font-face");
+  assert.ok(html.includes('font-family:"Inter Variable","Inter",'), "Inter Variable first");
+  // (type.pion's TextStyle::tracking, by the size each of the shell's words is set at)
+  const tok = fs.readFileSync(path.join(here, "..", "desktop_tokens", "src", "type.pion"), "utf8");
+  const fn = tok.slice(tok.indexOf("pub fn TextStyle::tracking"), tok.indexOf("\n}\n", tok.indexOf("pub fn TextStyle::tracking")));
+  const em = { 12: "Footnote", 13: "Body", 14: "Callout", 16: "Headline", 24: "Title1" };
+  for (const [size, style] of Object.entries(em)) {
+    const v = Number(fn.match(new RegExp(`\\b${style} => (-?[0-9.]+)`))[1]);
+    const css = (v < 0 ? "-" : "") + String(Math.abs(v)).replace(/^0/, "") + "em";
+    const sized = [...html.matchAll(new RegExp(`font-size:${size}px[^}]*letter-spacing:([^;}]+)`, "g"))].map(x => x[1]);
+    assert.ok(sized.length > 0, `words at ${size}px`);
+    for (const ls of sized) assert.strictEqual(ls, css, `${size}px tracking (${style})`);
+  }
+  assert.ok(!html.includes("letter-spacing:-.6px") && !html.includes("letter-spacing:-.2px"), "no tracking in px left");
+});
+
 // The instant shell's palette: affect_theme.pion's pal_of over mobile_tokens' theme.pion, byte for byte.
 const bootHtml = () => fs.readFileSync(path.join(root, "releases", "v4", "index.html"), "utf8");
 check("the shell's palette is AffectUI's (affect_theme.pion + mobile_tokens theme.pion)", () => {

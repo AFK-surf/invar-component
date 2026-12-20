@@ -29,12 +29,14 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 
 - A size, colour, radius, gap, shadow or spring goes into `desktop_tokens` first, never as a literal in `desktop_ui`.
 - One ladder per measure, said by name:
-  - type `TextStyle`: Caption 11, Footnote 12, Body 13, Callout 14, Headline 16, Title3 18, Title2 20, Title1 24;
-    weights `w_regular` / `w_medium` / `w_semibold` / `w_bold`; nothing under 11pt.
-  - spacing `Spacing` (17 steps, `0` … `160`) or `sp_*`.
-  - corners `Radius` (`0/4/6/8/12/16/20/9999`) by role `r_xs` … `r_dialog`, concentric inside (`concentric`,
+  - type `TextStyle`: Caption 11, Footnote 12, Body 13, Callout 14, Headline 16, Title3 18, Title2 20, Title1 24, in
+    Inter Variable, each at its own tracking (`TextStyle::tracking`); weights `w_regular` / `w_medium` / `w_semibold` /
+    `w_bold`; nothing under 11pt.
+  - spacing `Spacing` (18 steps, `0` … `160`, every even step to `12`) or `sp_*`.
+  - corners `Radius` (`0/2/4/6/8/10/12/16/20/9999`) by role `r_xs` … `r_dialog` (a menu, a dropdown, a popover
+    `menu_r` / `float_r`, `r_ml` 10), concentric inside (`concentric`,
     `Radius::inner`); never a radius written as a number.
-  - glyphs `g_12` … `g_24`; controls `ctl_xs` … `ctl_xl` (24 … 40).
+  - glyphs `g_12` … `g_24`, stroked `glyph_stroke` (1.5pt) at every size; controls `ctl_xs` … `ctl_xl` (24 … 40).
 - Colour: at least 95% neutral grey (a `BaseColor` only whispers a tint), the main call to action in ink (`cta`:
   `#0D0D0D` light, `#F5F5F5` dark), one accent (`#0285FF` / `#3D9BFF` by default). A floating surface is solid with a
   hairline (`hair_w`) and a soft shadow; in dark each floating step is lighter. A flat fill never takes its holder's
