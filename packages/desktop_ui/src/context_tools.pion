@@ -12,6 +12,7 @@
 ///| (`idle == 0`).
 
 import "desktop_tokens"
+import "hostapi"
 import "signals"
 import "view"
 
@@ -187,6 +188,7 @@ pub fn treemap_nodes(shares : Array[Share], w : Double, h : Double, gap : Double
         color=if shares[i].warned { th.warning } else { th.chart.at(i) },
         fixed_pos=(x + gap * 0.5, y + gap * 0.5),
         label=shares[i].id,
+        detail=token_text(shares[i].value),
       ),
     )
   }
@@ -222,6 +224,149 @@ fn ct_row(card : view::View, body : (view::View) -> Unit) -> Unit {
   })
 }
 
+///| The ink of a legend's key: the meter's palette ink of place `i` (`Series`), the warning colour, or the track's
+///| grey (a plan's outline).
+#derive(Eq)
+enum CtInk {
+  Series(Int)
+  Warned
+  Track
+}
+
+///| A legend's key: its dot's ink, its name, and the figure it holds (tabular; `""` for none).
+#derive(Eq)
+struct CtKey {
+  ink : CtInk
+  name : String
+  figure : String
+}
+
+///| The colour of `ink` where `th` draws it: a series ink the flow meter's own of that place (so a key's dot is its
+///| segment's colour on the bar), the warning colour, or the track's grey.
+fn ct_ink(th : desktop_tokens::Theme, ink : CtInk) -> Int64 {
+  match ink {
+    Series(i) => {
+      let series = flow_palette_of(th).series
+      series[if i >= 0 { i % series.length() } else { 0 }]
+    }
+    Warned => th.warning
+    Track => th.track
+  }
+}
+
+///| A key per share of `shares` with a value, in the bar's order: its ink (the warning colour where warned), its name,
+///| and what it holds as `figure` says.
+fn ct_share_keys(shares : Array[Share], figure : (Double) -> String) -> Array[CtKey] {
+  let out : Array[CtKey] = []
+  for i in 0..<shares.length() {
+    let s = shares[i]
+    if s.value > 0.0 {
+      out.push(CtKey::{ ink: if s.warned { Warned } else { Series(i) }, name: s.id, figure: figure(s.value) })
+    }
+  }
+  out
+}
+
+///| A legend under a bar or a canvas: each of `keys` (followed) a dot in its ink, its name (secondary) and its figure
+///| (tabular, primary), `sp_16` apart; narrower than all of them, the keys go on onto another line, each whole. Made as
+///| the keys change, set again in place as their words do: nothing laid out on a change of look.
+fn ct_legend(card : view::View, keys : () -> Array[CtKey]) -> Unit {
+  let _ = card.box(fn(row : view::View) -> Unit {
+    let _ = row
+    .row(view::Live::Is(true))
+    .fills_across(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(row).gap(desktop_tokens::sp_16) }))
+    .wraps(view::Live::By(fn() { Some(desktop_tokens::theme(row).gap(desktop_tokens::sp_6)) }))
+    let numbered = row.memo(fn() -> Array[(Int, CtKey)] {
+      let out : Array[(Int, CtKey)] = []
+      let ks = keys()
+      for i in 0..<ks.length() {
+        out.push((i, ks[i]))
+      }
+      out
+    })
+    row.each(numbered, fn(k : (Int, CtKey)) { k.0 }, at_once=true, fn(item : view::View, key : signals::Signal[(Int, CtKey)]) -> Unit {
+      let _ = item
+      .row(view::Live::Is(true))
+      .shrink(view::Live::Is(0.0))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .gap(view::Live::By(fn() { desktop_tokens::theme(item).gap(desktop_tokens::sp_6) }))
+      let _ = Badge(item, kind=fn() { BadgeKind::Dot }, ink_by=fn() { ct_ink(desktop_tokens::theme(item), key.get().1.ink) })
+      let _ = Caption(item, text=fn() { key.get().1.name }, ink=Ink::Secondary, lines=Lines::One)
+      item.show(fn() { key.get().1.figure != "" }, fn(fig : view::View) -> Unit {
+        let _ = Caption(fig, text=fn() { key.get().1.figure }, ink=Ink::Primary, lines=Lines::One, tabular=true)
+      }, at_once=true, contents=true)
+    })
+  })
+}
+
+///| A caption over a bar: `name` (secondary) at its start and `figure` (followed; tabular, primary) at its end, on one
+///| line.
+fn ct_bar_head(card : view::View, name : String, figure : () -> String) -> Unit {
+  let _ = card.box(fn(row : view::View) -> Unit {
+    let _ = row
+    .row(view::Live::Is(true))
+    .fills_across(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(row).gap(desktop_tokens::sp_8) }))
+    let _ = Caption(row, text=fn() { name }, ink=Ink::Secondary, lines=Lines::One)
+    let _ = row.box(fn(room : view::View) -> Unit { let _ = room.grow(view::Live::Is(1.0)) })
+    let _ = Caption(row, text=figure, ink=Ink::Primary, lines=Lines::One, tabular=true).shrink(view::Live::Is(0.0))
+  })
+}
+
+///| A bar and what stands under it (its legend), `sp_8` apart: a pair that reads as one, closer than the card's rows.
+fn ct_pair(card : view::View, body : (view::View) -> Unit) -> Unit {
+  let _ = card.box(fn(pair : view::View) -> Unit {
+    let _ = pair.fills_across(view::Live::Is(true)).gap(view::Live::By(fn() { desktop_tokens::theme(pair).gap(desktop_tokens::sp_8) }))
+    body(pair)
+  })
+}
+
+///| How tall a graph's card, disc and diamond stand in a context or tool card: a small control's height, so a graph of
+///| a handful of rows keeps its words at full size in a card of a few lines.
+let ct_node_h : Double = desktop_tokens::ctl_s
+
+///| How far apart a graph's cards stand across its layers: a step of the spacing ladder. A graph with a disc in it keeps
+///| the atom's own gap (`graph_dag_node_gap`): a disc's name stands under it, in that gap.
+let ct_node_gap : Double = desktop_tokens::sp_12
+
+///| How tall a graph's canvas stands: as tall as its graph drawn at full size asks (`natural`: the layout's depth and
+///| the fit's inset over and under it), never past `height` (where it asks more, the graph is drawn smaller to fit),
+///| never under one node's height and the fit's inset.
+fn ct_graph_height(natural : Double, height : Double) -> Double {
+  let least = ct_node_h + desktop_tokens::graph_dag_fit_pad * 2.0
+  let h = if natural < height { natural } else { height }
+  if h > least { h } else { least }
+}
+
+///| `nodes` as a context card draws them: a node of the graph atom's own height (a card's, a disc's or a diamond's)
+///| drawn `ct_node_h` instead; a node standing where it was put (a treemap's tile, an activity dot) as it is.
+fn ct_compact(nodes : Array[DagNode]) -> Array[DagNode] {
+  let out : Array[DagNode] = []
+  for n in nodes {
+    if n.fixed_pos is Some(_) {
+      out.push(n)
+      continue
+    }
+    let tall = desktop_tokens::graph_dag_node_h
+    out.push(DagNode::{ ..n, width: if n.width == tall { ct_node_h } else { n.width }, height: if n.height == tall { ct_node_h } else { n.height } })
+  }
+  out
+}
+
+///| A context card's graph spec of `nodes` and `edges`: its cards `ct_node_gap` apart (the atom's own gap where a disc
+///| names itself under it), its layers the atom's own gap apart.
+fn ct_dag_spec(nodes : Array[DagNode], edges : Array[DagEdge], direction : DagDirection, style : DagEdgeStyle) -> DagSpec {
+  let mut discs = false
+  for n in nodes {
+    discs = discs || (n.shape == DagNodeShape::Circle && n.label != "" && n.fixed_pos is None)
+  }
+  let node_gap = if discs { desktop_tokens::graph_dag_node_gap } else { ct_node_gap }
+  dag_spec(nodes, edges, direction~, edge_style=style, node_gap~)
+}
+
 ///| A flow meter in a card: `spec` (its corners left to this, the suite's) with what is pressed chosen and told
 ///| `on_select`.
 fn ct_meter(
@@ -253,7 +398,8 @@ fn ct_meter(
 }
 
 ///| A graph in a card: `data` (a memo of the atom's nodes and edges) laid out `direction`, edges `style`, its corners
-///| the suite's, the node pressed chosen and told `on_select`.
+///| the suite's, the node pressed chosen and told `on_select`; as tall as its graph drawn at full size asks
+///| (`ct_graph_height`: a change of data may lay it out again, nothing else does).
 fn ct_graph(
   card : view::View,
   data : () -> (Array[DagNode], Array[DagEdge]),
@@ -265,28 +411,38 @@ fn ct_graph(
   lineage~ : Bool = true,
 ) -> view::View {
   let chosen = signals::signal("")
-  DagCanvas(
-    card,
-    spec=fn() {
-      let th = desktop_tokens::theme(card)
-      let (nodes, edges) = data()
-      dag_spec(
-        nodes,
-        edges,
-        direction~,
-        edge_style=style,
-        node_radius=th.corner(desktop_tokens::graph_dag_node_radius),
-        selected_id=chosen.get(),
-        highlight_lineage=lineage,
-      )
-    },
-    height~,
-    on_select=fn(h) {
-      chosen.set(h.id)
-      on_select(h.id)
-    },
-    label=fn() { label },
-  )
+  let drawn = card.memo(fn() {
+    let (nodes, edges) = data()
+    (ct_compact(nodes), edges)
+  })
+  // (how deep the graph is drawn at full size: worked out once per change of its data)
+  let natural = card.memo(fn() {
+    let (nodes, edges) = drawn()
+    let lay = dag_compute_layout(ct_dag_spec(nodes, edges, direction, style))
+    let deep = if lay.positions.length() == 0 { 0.0 } else { lay.max_y - lay.min_y }
+    deep + desktop_tokens::graph_dag_fit_pad * 2.0
+  })
+  card.box(fn(slot : view::View) -> Unit {
+    let _ = slot.fills_across(view::Live::Is(true)).height(view::Live::By(fn() { Some(ct_graph_height(natural(), height)) }))
+    let _ = DagCanvas(
+      slot,
+      spec=fn() {
+        let th = desktop_tokens::theme(slot)
+        let (nodes, edges) = drawn()
+        DagSpec::{
+          ..ct_dag_spec(nodes, edges, direction, style),
+          node_radius: th.corner(desktop_tokens::graph_dag_node_radius),
+          selected_id: chosen.get(),
+          highlight_lineage: lineage,
+        }
+      },
+      on_select=fn(h) {
+        chosen.set(h.id)
+        on_select(h.id)
+      },
+      label=fn() { label },
+    )
+  })
 }
 
 // ── ContextWindow, ContextCompaction, ContextMap ─────────────────────────────
@@ -312,8 +468,12 @@ pub fn ContextWindow(
 ) -> view::View {
   ct_card(parent, title, fn() { context_summary(shares(), capacity()) }, fn(card) {
     let segs = card.memo(fn() { share_segments(shares()) })
+    let keys = card.memo(fn() { ct_share_keys(shares(), token_text) })
     let ticks = [flow_threshold(compact_at)]
-    let _ = ct_meter(card, fn() { flow_stacked_bar_spec(segs(), capacity=capacity(), thresholds=ticks, padding=0.0) }, height, title, on_select)
+    ct_pair(card, fn(pair) {
+      let _ = ct_meter(pair, fn() { flow_stacked_bar_spec(segs(), capacity=capacity(), thresholds=ticks, padding=0.0) }, height, title, on_select)
+      ct_legend(pair, keys)
+    })
   })
 }
 
@@ -358,7 +518,11 @@ pub fn ContextCompaction(
     ["\{token_text(before)} → \{token_text(after)}"]
   }, fn(card) {
     let segs = card.memo(fn() { share_segments(now()) })
-    let _ = ct_meter(card, fn() { flow_stacked_bar_spec(segs(), capacity=capacity(), padding=0.0) }, height, title, fn(_) { () }, interactive=false)
+    let keys = card.memo(fn() { ct_share_keys(now(), token_text) })
+    ct_pair(card, fn(pair) {
+      let _ = ct_meter(pair, fn() { flow_stacked_bar_spec(segs(), capacity=capacity(), padding=0.0) }, height, title, fn(_) { () }, interactive=false)
+      ct_legend(pair, keys)
+    })
     ct_row(card, fn(row) {
       let _ = Button(row, label=fn() { "Compact now" }, on_press=on_compact, kind=ButtonKind::Secondary, size=ButtonSize::S, disabled=compacted)
     })
@@ -379,9 +543,14 @@ pub fn ContextMap(
   ct_card(parent, title, fn() { context_summary(shares(), capacity()) }, fn(card) {
     let data = card.memo(fn() {
       let th = desktop_tokens::theme(card)
-      let side = desktop_tokens::graph_dag_h * 2.0
+      // (tiles as large as they are drawn, as deep as the canvas holds: their words at full size)
+      let room = height - desktop_tokens::graph_dag_fit_pad * 2.0
+      let h = if room > ct_node_h * 2.0 { room } else { ct_node_h * 2.0 }
+      // (about three times as wide as deep: the smallest kinds' tiles keep room for their name and figure)
+      let wide = desktop_tokens::graph_dag_node_w * 4.0
+      let w = if h * 3.0 < wide { h * 3.0 } else { wide }
       let no_edges : Array[DagEdge] = []
-      (treemap_nodes(shares(), side * 1.6, side, desktop_tokens::sp_4, th), no_edges)
+      (treemap_nodes(shares(), w, h, desktop_tokens::sp_6, th), no_edges)
     })
     let _ = ct_graph(card, data, DagDirection::LeftToRight, DagEdgeStyle::Straight, height, title, on_select, lineage=false)
   })
@@ -453,16 +622,20 @@ pub fn ContextRelay(
   }, fn(card) {
     let data = card.memo(fn() { relay_parts(legs()) })
     let _ = ct_graph(card, data, DagDirection::LeftToRight, DagEdgeStyle::Bezier, height, title, on_select)
-    let fill = card.memo(fn() {
+    let now = card.memo(fn() {
       let mut f = 0.0
       for l in legs() {
         if l.current {
           f = l.fill
         }
       }
-      [flow_segment("used", f, warned=f > 0.8)]
+      f
     })
-    let _ = ct_meter(card, fn() { flow_stacked_bar_spec(fill(), capacity=1.0, thresholds=[flow_threshold(0.8)], padding=0.0) }, desktop_tokens::meter_bar_h, title, fn(_) { () }, interactive=false)
+    let fill = card.memo(fn() { [flow_segment("used", now(), warned=now() > 0.8)] })
+    ct_pair(card, fn(pair) {
+      ct_bar_head(pair, "Current context", fn() { "\{(now() * 100.0 + 0.5).floor().to_int()}%" })
+      let _ = ct_meter(pair, fn() { flow_stacked_bar_spec(fill(), capacity=1.0, thresholds=[flow_threshold(0.8)], padding=0.0) }, desktop_tokens::meter_bar_slim_h, title, fn(_) { () }, interactive=false)
+    })
   })
 }
 
@@ -549,7 +722,7 @@ pub fn CacheFlow(
     let parts = card.memo(fn() { flow_sankey(flows(), lit=hit) })
     let _ = ct_meter(card, fn() {
       let (ns, ls) = parts()
-      flow_sankey_spec(ns, ls)
+      flow_sankey_spec(ns, ls, padding=0.0)
     }, height, title, on_select)
   })
 }
@@ -581,7 +754,7 @@ pub fn TokenFlow(
     let parts = card.memo(fn() { flow_sankey(flows()) })
     let _ = ct_meter(card, fn() {
       let (ns, ls) = parts()
-      flow_sankey_spec(ns, ls)
+      flow_sankey_spec(ns, ls, padding=0.0)
     }, height, title, on_select)
   })
 }
@@ -628,9 +801,87 @@ pub fn tool_call_status(c : ToolCall) -> String {
   }
 }
 
-///| One tool call as a compact card: its tool and how it went above, its arguments and its result under it (two grey
-///| lines, `sp_4` apart), its time cut into phases as a slim bar (`meter_bar_slim_h`); only a failed call offers
-///| `Retry` (`on_retry`), a call that went well keeps no dead button.
+///| How a call stands as its tag says it: its tone, glyph and word (`Done`, `Failed`, `Running`, ...).
+fn ct_call_face(st : SpanStatus) -> (NoticeTone, String, String) {
+  match st {
+    Running => (NoticeTone::Info, "loader", "Running")
+    Error => (NoticeTone::Danger, "alert-circle", "Failed")
+    Warning => (NoticeTone::Warning, "alert-circle", "Warnings")
+    Cached => (NoticeTone::Neutral, "check", "Cached")
+    Neutral => (NoticeTone::Neutral, "clock", "Queued")
+    _ => (NoticeTone::Positive, "check", "Done")
+  }
+}
+
+///| Every status a call's tag may show, each face laid out once.
+let ct_call_states : Array[SpanStatus] = [
+  SpanStatus::Ok,
+  SpanStatus::Running,
+  SpanStatus::Error,
+  SpanStatus::Warning,
+  SpanStatus::Cached,
+  SpanStatus::Neutral,
+]
+
+///| A call's status tag (followed): a quiet capsule on its tone's soft wash (`tone_face`, the suite's state tag's
+///| measures) holding its glyph (optically centred) and its word in the tone's words ink; only the face of the status
+///| it has stands, the rest laid nowhere.
+fn ct_call_tag(parent : view::View, status : () -> SpanStatus) -> Unit {
+  for st in ct_call_states {
+    let (tone, glyph, word) = ct_call_face(st)
+    parent.show(fn() { status() == st }, fn(t : view::View) -> Unit {
+      let variant = desktop_tokens::ToneVariant::Soft
+      let _ = tone_face(t, tone=fn() { tone }, variant=fn() { variant }, radius=desktop_tokens::r_s)
+      let _ = t
+      .row(view::Live::Is(true))
+      .shrink(view::Live::Is(0.0))
+      .height(view::Live::Is(Some(desktop_tokens::agent_state_h)))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .gap(view::Live::By(fn() { desktop_tokens::theme(t).gap(desktop_tokens::agent_state_gap) }))
+      .padding(view::Live::By(fn() {
+        let x = desktop_tokens::theme(t).gap(desktop_tokens::agent_state_pad)
+        (x, 0.0, x, 0.0)
+      }))
+      let ink = fn() { tone_ink(t, tone, variant, false) }
+      let _ = Glyph(t, name=glyph, size=desktop_tokens::agent_state_glyph, ink_by=ink, optical=true)
+      let _ = Label(t, text=fn() { word }, style=desktop_tokens::agent_state_style, weight=desktop_tokens::agent_state_weight, ink_by=ink, lines=Lines::One)
+    }, at_once=true)
+  }
+}
+
+///| How long a finished call took (`140 ms`), or nothing while it runs or when it came from the cache.
+fn ct_call_took(c : ToolCall) -> String {
+  if c.status == SpanStatus::Running || c.status == SpanStatus::Cached || c.end < c.start {
+    ""
+  } else {
+    trace_ms_text(c.end - c.start)
+  }
+}
+
+///| A line of a call's well: `key` (a tertiary caption in a column as wide for every line) and `value` (followed) in
+///| the monospaced face, one line, cut at its end; the line laid nowhere while `value` says nothing.
+fn ct_call_line(well : view::View, key : String, value : () -> String, ink : Ink) -> Unit {
+  well.show(fn() { value() != "" }, fn(line : view::View) -> Unit {
+    let _ = line
+    .row(view::Live::Is(true))
+    .fills_across(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(line).gap(desktop_tokens::sp_8) }))
+    let _ = line.box(fn(k : view::View) -> Unit {
+      let _ = k.width(view::Live::Is(Some(desktop_tokens::sp_40 + desktop_tokens::sp_8))).shrink(view::Live::Is(0.0))
+      let _ = Caption(k, text=fn() { key }, ink=Ink::Tertiary, lines=Lines::One)
+    })
+    let _ = Label(line, text=value, style=desktop_tokens::code_style, ink~, lines=Lines::One, face=hostapi::face_code)
+    .shrink(view::Live::Is(1.0))
+    .min_width(view::Live::Is(Some(0.0)))
+  }, at_once=true)
+}
+
+///| One tool call as a compact card: its tool (Callout semibold) and, at the head's end, how long it took (tabular) and
+///| its status tag (`ct_call_tag`: a soft capsule in its tone); under it a grey well of its arguments and its result
+///| (monospaced, each after its key, `sp_8` apart), then its time cut into phases as a slim bar (`meter_bar_slim_h`)
+///| with each phase's key and time; only a failed call offers `Retry` (`on_retry`), a call that went well keeps no
+///| dead button.
 #render_thread
 pub fn ToolCallCard(
   parent : view::View,
@@ -639,20 +890,71 @@ pub fn ToolCallCard(
   height~ : Double = desktop_tokens::meter_bar_slim_h,
 ) -> view::View {
   let title = signals::untracked(fn() { call().tool })
-  ct_card(parent, title, fn() { [tool_call_status(call())] }, fn(card) {
-    let _ = card.box(fn(lines : view::View) -> Unit {
-      let _ = lines.fills_across(view::Live::Is(true)).gap(view::Live::By(fn() { desktop_tokens::theme(lines).gap(desktop_tokens::sp_4) }))
-      let _ = Footnote(lines, text=fn() { call().args }, ink=Ink::Secondary, lines=Lines::One)
-      let _ = Footnote(lines, text=fn() { call().result }, ink=Ink::Tertiary, lines=Lines::One)
+  Surface(parent, kind=SurfaceKind::Raised, radius=SurfaceRadius::R(desktop_tokens::r_l), children=fn(card : view::View) -> Unit {
+    let _ = card
+    .fills_across(view::Live::Is(true))
+    .padding(
+      view::Live::By(fn() {
+        let g = desktop_tokens::theme(card).gap(desktop_tokens::data_card_pad)
+        (g, g, g, g)
+      }),
+    )
+    .gap(view::Live::By(fn() { desktop_tokens::theme(card).gap(desktop_tokens::data_card_head_gap) }))
+    said_group(card, title)
+    let _ = card.box(fn(head : view::View) -> Unit {
+      let _ = head
+      .row(view::Live::Is(true))
+      .fills_across(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .gap(view::Live::By(fn() { desktop_tokens::theme(head).gap(desktop_tokens::sp_8) }))
+      let _ = Label(head, text=fn() { call().tool }, style=desktop_tokens::data_card_title_style, weight=desktop_tokens::data_card_title_weight, lines=Lines::One)
+      .shrink(view::Live::Is(1.0))
+      .min_width(view::Live::Is(Some(0.0)))
+      let _ = head.box(fn(room : view::View) -> Unit { let _ = room.grow(view::Live::Is(1.0)) })
+      head.show(fn() { ct_call_took(call()) != "" }, fn(took : view::View) -> Unit {
+        let _ = Caption(took, text=fn() { ct_call_took(call()) }, lines=Lines::One, tabular=true).shrink(view::Live::Is(0.0))
+      }, at_once=true, contents=true)
+      ct_call_tag(head, fn() { call().status })
     })
+    card.show(fn() { call().args != "" || call().result != "" }, fn(holder : view::View) -> Unit {
+      let _ = holder.fills_across(view::Live::Is(true))
+      let _ = Surface(holder, kind=SurfaceKind::Well, radius=SurfaceRadius::R(desktop_tokens::r_m), children=fn(well : view::View) -> Unit {
+        let _ = well
+        .fills_across(view::Live::Is(true))
+        .padding(
+          view::Live::By(fn() {
+            let th = desktop_tokens::theme(well)
+            let x = th.gap(desktop_tokens::sp_12)
+            let y = th.gap(desktop_tokens::sp_8)
+            (x, y, x, y)
+          }),
+        )
+        .gap(view::Live::By(fn() { desktop_tokens::theme(well).gap(desktop_tokens::sp_6) }))
+        ct_call_line(well, "Input", fn() { call().args }, Ink::Primary)
+        ct_call_line(well, "Output", fn() { call().result }, Ink::Secondary)
+      })
+    }, at_once=true)
     let segs = card.memo(fn() { share_segments(call().phases) })
-    let _ = ct_meter(card, fn() { flow_stacked_bar_spec(segs(), padding=0.0) }, height, title, fn(_) { () }, interactive=false)
+    let keys = card.memo(fn() { ct_share_keys(call().phases, trace_ms_text) })
+    card.show(fn() { call().phases.length() > 0 }, fn(phases : view::View) -> Unit {
+      let _ = phases.fills_across(view::Live::Is(true))
+      ct_pair(phases, fn(pair) {
+        let _ = ct_meter(pair, fn() { flow_stacked_bar_spec(segs(), padding=0.0) }, height, title, fn(_) { () }, interactive=false)
+        ct_legend(pair, keys)
+      })
+    }, at_once=true)
     card.show(fn() { call().status == SpanStatus::Error }, fn(foot : view::View) -> Unit {
       ct_row(foot, fn(row) {
         let _ = Button(row, label=fn() { "Retry" }, on_press=on_retry, kind=ButtonKind::Secondary, size=ButtonSize::S, icon="refresh")
       })
     }, at_once=true)
   })
+}
+
+///| How tall a span canvas may stand: `height`, never under `graph_waterfall_h` (a short `height` scrolls lanes a
+///| card has room to show; the canvas stands only as tall as its lanes ask, `trace_fit_height`).
+fn ct_lanes_most(height : Double) -> Double {
+  if height > desktop_tokens::graph_waterfall_h { height } else { desktop_tokens::graph_waterfall_h }
 }
 
 ///| Every model and tool call as a row with its own bar on one time axis, like a browser's network tab: a row per
@@ -686,7 +988,7 @@ pub fn ToolCallsNetwork(
       }
       out
     })
-    let _ = tw_canvas(card, data, WaterfallMode::Waterfall, height, title, on_select, connectors=false)
+    let _ = tw_canvas(card, data, WaterfallMode::Waterfall, ct_lanes_most(height), title, on_select, connectors=false)
   })
 }
 
@@ -954,20 +1256,35 @@ pub fn MemoryPanel(
   height~ : Double = desktop_tokens::meter_bar_h,
   on_select~ : (String) -> Unit = fn(_) { () },
 ) -> view::View {
-  ct_card(parent, title, fn() { ["\{items().length()} memories"] }, fn(card) {
-    let _ = Switch(card, label=fn() { "Remember things" }, on~, on_change=on_toggle)
+  ct_card(parent, title, fn() { [ct_count(items().length(), "memory", many="memories")] }, fn(card) {
+    // (the master switch a settings line: what it does at the start, the switch at the end)
+    let _ = card.box(fn(line : view::View) -> Unit {
+      let _ = line
+      .row(view::Live::Is(true))
+      .fills_across(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .gap(view::Live::By(fn() { desktop_tokens::theme(line).gap(desktop_tokens::sp_12) }))
+      let _ = Label(line, text=fn() { "Remember things" }, lines=Lines::One).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+      let _ = line.box(fn(room : view::View) -> Unit { let _ = room.grow(view::Live::Is(1.0)) })
+      let _ = Switch(line, label=fn() { "Remember things" }, on~, on_change=on_toggle)
+    })
     let _ = card.box(fn(rest : view::View) -> Unit {
       let _ = rest
       .fills_across(view::Live::Is(true))
-      .gap(view::Live::Is(desktop_tokens::sp_4))
+      .gap(view::Live::By(fn() { desktop_tokens::theme(rest).gap(desktop_tokens::data_card_head_gap) }))
       .group_alpha(view::Live::By(fn() { if on() { 1.0 } else { desktop_tokens::press_off_alpha } }))
       // (off, it takes no press and no focus: the bar's hover, press and keys all pass it by)
       .presses(view::Live::By(on))
-      let segs = rest.memo(fn() { share_segments(memory_categories(items())) })
-      let _ = ct_meter(rest, fn() { flow_stacked_bar_spec(segs(), padding=0.0) }, height, title, fn(id) {
-        if signals::untracked(on) {
-          on_select(id)
-        }
+      let cats = rest.memo(fn() { memory_categories(items()) })
+      let segs = rest.memo(fn() { share_segments(cats()) })
+      let keys = rest.memo(fn() { ct_share_keys(cats(), fn(n) { "\{(n + 0.5).floor().to_int()}" }) })
+      ct_pair(rest, fn(pair) {
+        let _ = ct_meter(pair, fn() { flow_stacked_bar_spec(segs(), padding=0.0) }, height, title, fn(id) {
+          if signals::untracked(on) {
+            on_select(id)
+          }
+        })
+        ct_legend(pair, keys)
       })
       let newest = rest.memo(fn() {
         let all = items()
@@ -979,15 +1296,33 @@ pub fn MemoryPanel(
         }
         out
       })
-      rest.each(newest, fn(m : Memory) { m.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[Memory]) -> Unit {
-        let _ = slot
-        .row(view::Live::Is(true))
-        .fills_across(view::Live::Is(true))
-        .gap(view::Live::Is(desktop_tokens::sp_8))
-        let _ = Label(slot, text=fn() { sig.get().text }, lines=Lines::One)
-        let _ = slot.box(fn(room : view::View) -> Unit { let _ = room.grow(view::Live::Is(1.0)) })
-        let _ = Caption(slot, text=fn() { sig.get().category }, lines=Lines::One)
-      })
+      // (the newest on a grey well, a line each, its words at the start and its category at the end on one line)
+      rest.show(fn() { newest().length() > 0 }, fn(holder : view::View) -> Unit {
+        let _ = holder.fills_across(view::Live::Is(true))
+        let _ = Surface(holder, kind=SurfaceKind::Well, radius=SurfaceRadius::R(desktop_tokens::r_m), children=fn(well : view::View) -> Unit {
+          let _ = well
+          .fills_across(view::Live::Is(true))
+          .padding(
+            view::Live::By(fn() {
+              let th = desktop_tokens::theme(well)
+              let x = th.gap(desktop_tokens::sp_12)
+              let y = th.gap(desktop_tokens::sp_8)
+              (x, y, x, y)
+            }),
+          )
+          .gap(view::Live::By(fn() { desktop_tokens::theme(well).gap(desktop_tokens::data_card_line_gap) }))
+          well.each(newest, fn(m : Memory) { m.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[Memory]) -> Unit {
+            let _ = slot
+            .row(view::Live::Is(true))
+            .fills_across(view::Live::Is(true))
+            .lines_up(view::Live::Is(Some(view::Along::Middle)))
+            .gap(view::Live::By(fn() { desktop_tokens::theme(slot).gap(desktop_tokens::sp_12) }))
+            let _ = Footnote(slot, text=fn() { sig.get().text }, ink=Ink::Primary, lines=Lines::One).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+            let _ = slot.box(fn(room : view::View) -> Unit { let _ = room.grow(view::Live::Is(1.0)) })
+            let _ = Caption(slot, text=fn() { sig.get().category }, ink=Ink::Tertiary, lines=Lines::One).shrink(view::Live::Is(0.0))
+          })
+        })
+      }, at_once=true)
     })
   })
 }
@@ -1075,7 +1410,7 @@ pub fn commit(id : String, parents~ : Array[String] = [], merge~ : Bool = false)
   Commit::{ id, parents, merge }
 }
 
-///| The commits top down, newest first as given: a dot each (a merge a card), each to its parents, the first-parent
+///| The commits from the start, newest first as given: a dot each (a merge a card), each to its parents, the first-parent
 ///| line lit.
 pub fn commit_parts(commits : Array[Commit]) -> (Array[DagNode], Array[DagEdge]) {
   let ns : Array[DagNode] = []
@@ -1093,7 +1428,8 @@ pub fn commit_parts(commits : Array[Commit]) -> (Array[DagNode], Array[DagEdge])
   (ns, es)
 }
 
-///| One line per commit on a trail, newest at the top, merges as cards folding their commits in.
+///| The commits on a trail read from the newest at its start back to the oldest, merges as cards folding their
+///| commits in; each commit's name under its dot, clear of the lines (a trail across, never down through its names).
 #render_thread
 pub fn CommitTrail(
   parent : view::View,
@@ -1112,7 +1448,7 @@ pub fn CommitTrail(
     [ct_count(commits().length(), "commit"), ct_count(merges, "merge")]
   }, fn(card) {
     let data = card.memo(fn() { commit_parts(commits()) })
-    let _ = ct_graph(card, data, DagDirection::TopToBottom, DagEdgeStyle::Metro, height, title, on_select)
+    let _ = ct_graph(card, data, DagDirection::LeftToRight, DagEdgeStyle::Metro, height, title, on_select)
   })
 }
 
@@ -1242,11 +1578,13 @@ pub fn ProgressTracker(
         .row(view::Live::Is(true))
         .gap(view::Live::By(fn() { desktop_tokens::theme(slot).gap(desktop_tokens::sp_8) }))
         .lines_up(view::Live::Is(Some(view::Along::Middle)))
-        let _ = StatusIcon(slot, status=fn() { if sig.get().2 { Status::Done } else { Status::Todo } })
+        let _ = StatusIcon(slot, status=fn() { if sig.get().2 { Status::Done } else { Status::Todo } }, size=desktop_tokens::g_16)
         let _ = Label(slot, text=fn() { sig.get().1 }, ink_by=fn() {
           let th = desktop_tokens::theme(slot)
-          if sig.get().2 { ink_of(th, Ink::Secondary) } else { ink_of(th, Ink::Primary) }
+          if sig.get().2 { ink_of(th, Ink::Tertiary) } else { ink_of(th, Ink::Primary) }
         }, lines=Lines::One)
+        .shrink(view::Live::Is(1.0))
+        .min_width(view::Live::Is(Some(0.0)))
       })
     })
   })
@@ -1272,7 +1610,7 @@ pub fn plan_spans(steps : Array[PlanActualStep], th : desktop_tokens::Theme) -> 
   let out : Array[WaterfallSpan] = []
   for i in 0..<steps.length() {
     let s = steps[i]
-    out.push(waterfall_span("\{s.id}:plan", i * 2, s.plan_start, s.plan_end, status=SpanStatus::Neutral, color=th.track, label="Plan"))
+    out.push(waterfall_span("\{s.id}:plan", i * 2, s.plan_start, s.plan_end, status=SpanStatus::Neutral, color=th.track))
     let over = s.end > s.plan_end
     out.push(waterfall_span(s.id, i * 2 + 1, s.start, s.end, status=if over { SpanStatus::Warning } else { SpanStatus::Ok }, color=if over { 0L } else { th.chart.c1 }, label=s.id))
   }
@@ -1302,6 +1640,20 @@ pub fn PlanVsActual(
 ) -> view::View {
   ct_card(parent, title, fn() { [plan_summary(steps())] }, fn(card) {
     let data = card.memo(fn() { plan_spans(steps(), desktop_tokens::theme(card)) })
-    let _ = tw_canvas(card, data, WaterfallMode::Waterfall, height, title, on_select, connectors=false)
+    let keys = card.memo(fn() {
+      let mut over = false
+      for s in steps() {
+        over = over || s.end > s.plan_end
+      }
+      let out = [CtKey::{ ink: Track, name: "Plan", figure: "" }, CtKey::{ ink: Series(0), name: "Actual", figure: "" }]
+      if over {
+        out.push(CtKey::{ ink: Warned, name: "Over plan", figure: "" })
+      }
+      out
+    })
+    ct_pair(card, fn(pair) {
+      let _ = tw_canvas(pair, data, WaterfallMode::Waterfall, ct_lanes_most(height), title, on_select, connectors=false)
+      ct_legend(pair, keys)
+    })
   })
 }
