@@ -10,7 +10,7 @@
 ///| show and no more (as many for ten thousand choices as for ten); the list keeps its height
 ///| (`command_rows` rows), so the palette never jumps as it filters. The highlight is a quiet fill turning on
 ///| `Motion::Small` (`selection_fill`, a colour: nothing laid out), its corners concentric with the palette's
-///| (`command_row_r`), the highlighted choice's glyph turning from the secondary ink to the primary with it. A group's
+///| (`command_r` less `command_pad`, as the style moves them), the highlighted choice's glyph turning from the secondary ink to the primary with it. A group's
 ///| heading, in the tertiary ink on the rows' glyphs' line, carries the one rule between it and the group before
 ///| (`separator_over`, its ink alone shown or not), the search line one rule under it: never two rules together, none
 ///| first or last. The search line's magnifier stands over the rows' glyphs, its words over theirs.
@@ -18,9 +18,10 @@
 ///| `CommandDialog` holds a palette `command_w` wide a share of the way down its window (`command_top_share`) over a
 ///| light scrim (`command_scrim_share`), in a layer of the window's root over all else (`menu_layer`), so nothing that
 ///| clips what holds it cuts it. A window too short for it brings it up, never nearer the window's foot than
-///| `float_edge`, its list showing fewer rows where even that has not the room. Modal while it is up, made once and laid out once, it comes and goes on `command_tempo` (grown from
-///| `command_from_scale`, faded with its scrim) on the compositor. `⌘K` (`Ctrl` `K` elsewhere) opens and closes it from
-///| anywhere in its window; Escape empties its search line, empty closes it; a press on the scrim closes it; choosing
+///| `float_edge`, its list showing fewer rows where even that has not the room. Modal while it is up, made once and
+///| laid out once, it comes and goes on `command_tempo` (grown from `command_from_scale`, faded with its scrim) on the
+///| compositor. `⌘K` (`Ctrl` `K` elsewhere) opens it from anywhere in its window (not while a modal layer of the page is
+///| over where it is put, nor once that is gone) and closes it while it is up; Escape empties its search line, empty closes it; a press on the scrim closes it; choosing
 ///| closes it. Its search line is emptied once it has gone, so it opens fresh. Closed, the keys go back to what had them
 ///| as it opened (the control that opened it).
 
@@ -163,10 +164,11 @@ pub fn Command(
     Some(f) => f
     None => ui::Field::new()
   }
-  command_palette(parent, items, on_select, label, placeholder, empty, field, fn() { rows }, wraps)
+  command_palette(parent, items, on_select, label, placeholder, empty, field, fn() { rows }, wraps, fn(_k) { false })
 }
 
-///| A palette as `Command` says, its list `rows` rows tall (followed: a dialog's shows fewer in a short window).
+///| A palette as `Command` says, its list `rows` rows tall (followed: a dialog's shows fewer in a short window),
+///| `key_first` asked first of a key its search line is given (true: taken), before the line itself takes it.
 fn command_palette(
   parent : view::View,
   items : () -> Array[CommandItem],
@@ -177,6 +179,7 @@ fn command_palette(
   field : ui::Field,
   rows : () -> Int,
   wraps : Bool,
+  key_first : (view::Key) -> Bool,
 ) -> view::View {
   parent.box(fn(root : view::View) -> Unit {
     let _ = surface(root, SurfaceKind::Menu, radius=SurfaceRadius::R(desktop_tokens::command_r), liquid=LiquidLook::sheet(overlay=true))
@@ -221,14 +224,21 @@ fn command_palette(
         None => ()
       }
     }
-    command_search(root, st, label, placeholder, choose)
+    command_search(root, st, label, placeholder, choose, key_first)
     let _ = Separator(root)
     command_list(root, st, rows, empty, choose)
   })
 }
 
 ///| The search line of palette `st`: a magnifier, then its words, the keys moving the highlight.
-fn command_search(root : view::View, st : CommandState, label : String, placeholder : String, choose : () -> Unit) -> Unit {
+fn command_search(
+  root : view::View,
+  st : CommandState,
+  label : String,
+  placeholder : String,
+  choose : () -> Unit,
+  key_first : (view::Key) -> Bool,
+) -> Unit {
   let style = desktop_tokens::command_input_style
   let _ = root.box(fn(line : view::View) -> Unit {
     let _ = line
@@ -265,6 +275,9 @@ fn command_search(root : view::View, st : CommandState, label : String, placehol
       .fills_across(view::Live::Is(true))
       .cursor(view::Live::Is(Some(view::Cursor::IBeam)))
       .on_focused_key_first(fn(k : view::Key) -> Bool {
+        if key_first(k) {
+          return true
+        }
         if k.mods != 0 {
           return false
         }
@@ -433,7 +446,7 @@ fn command_choice(r : view::View, st : CommandState, rd : CommandRowReads, lit :
     choose()
   }, feel=PressFeel::None, role=view::Role::Option, selected=on, disabled=rd.off)
   let _ = r.focusable(view::Live::Is(false))
-  let _ = selection_fill(r, selected=on, radius=desktop_tokens::command_row_r)
+  let _ = selection_fill(r, selected=on, radius=SurfaceRadius::Concentric(desktop_tokens::command_r, desktop_tokens::command_pad))
   let x = desktop_tokens::command_row_pad
   let _ = r
   .row(view::Live::Is(true))
@@ -498,6 +511,17 @@ pub fn CommandDialog(
   let ways = FloatWays::new(tempo=desktop_tokens::command_tempo, from=desktop_tokens::command_from_scale)
   parent.box(fn(anchor : view::View) -> Unit {
     let _ = anchor.over(view::Live::Is(true)).points(view::Live::Is(false))
+    // (⌘K opens it from where it is put: not while a modal layer of the page is over that, nor once that is gone; the
+    // palette, modal while it is up, closes on it itself)
+    if shortcut {
+      let _ = anchor.on_key(fn(k : view::Key) -> Bool {
+        if !command_is_key(anchor, k) || open.untracked() {
+          return false
+        }
+        view::transition(fn() { open.set(true) })
+        true
+      })
+    }
     menu_layer(anchor, fn(layer : view::View) { command_dialog_layer(layer, open, items, on_select, label, placeholder, empty, shortcut, rows, wraps, field, ways) })
   })
 }
@@ -506,18 +530,20 @@ pub fn CommandDialog(
 ///| `float_edge` off the window's top and foot.
 fn command_dialog_rows(wh : Double, rows : Int, rule : Double) -> Int {
   let chrome = desktop_tokens::command_input_h + rule + 2.0 * desktop_tokens::command_pad + 2.0 * desktop_tokens::float_edge
+  let most = if rows < 1 { 1 } else { rows }
   let fit = ((wh - chrome) / desktop_tokens::command_row_h).floor().to_int()
-  if fit < 1 { 1 } else if fit > rows { rows } else { fit }
+  if fit < 1 { 1 } else if fit > most { most } else { fit }
 }
 
 ///| How far down a window `wh` tall a dialog's palette `card_h` tall stands: `command_top_share` of the way, brought up
-///| where that would take it nearer the window's foot than `float_edge` (never above `float_edge`).
+///| where that would take it nearer the window's foot than `float_edge`; never nearer the window's top than `float_edge`
+///| (a window too short for even the palette's one row cuts its foot, never its search line).
 fn command_dialog_top(wh : Double, card_h : Double) -> Double {
   let edge = desktop_tokens::float_edge
   let share = wh * desktop_tokens::command_top_share
   let most = wh - card_h - edge
-  let most = if most < edge { edge } else { most }
-  if share < most { share } else { most }
+  let top = if share < most { share } else { most }
+  if top < edge { edge } else { top }
 }
 
 ///| The dialog's layer (over the whole window, in its root): the key, the scrim, the palette.
@@ -545,17 +571,6 @@ fn command_dialog_layer(
     desktop_tokens::command_input_h + rule + 2.0 * desktop_tokens::command_pad + shown_rows().to_double() * desktop_tokens::command_row_h
   }
   let close = fn() { view::transition(fn() { open.set(false) }) }
-  // (the key opens and closes it from anywhere in its window)
-  if shortcut {
-    let _ = layer.on_key(fn(k : view::Key) -> Bool {
-      let p = desktop_tokens::platform_now(layer)
-      if k.code != ui::key_of_char(desktop_tokens::command_key) || k.mods != command_mods(p) {
-        return false
-      }
-      view::transition(fn() { open.set(!open.get()) })
-      true
-    })
-  }
   let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
   let palette = headless::overlay(
     layer,
@@ -563,6 +578,15 @@ fn command_dialog_layer(
     fn(v : view::View, _o : headless::Overlay) {
       held.v = Some(v)
       let _ = v.over(view::Live::Is(true)).owns(fn() { ways.stop() })
+      // (⌘K closes it while it is up: asked by the search line first (where the keys are), else by the palette)
+      let close_key = fn(k : view::Key) -> Bool {
+        if !shortcut || !command_is_key(v, k) || !open.untracked() {
+          return false
+        }
+        close()
+        true
+      }
+      let _ = v.on_key(close_key)
       ways.follow(v, fn() { open.get() }, reach=fn() { float_reach(ways, card_w()) })
       // (the search line taken as it opens (once the change that opens it is done, the layer live), emptied once
       // it has gone)
@@ -613,7 +637,7 @@ fn command_dialog_layer(
           let _ = command_palette(card, items, fn(key : String) {
             close()
             on_select(key)
-          }, label, placeholder, empty, field, shown_rows, wraps)
+          }, label, placeholder, empty, field, shown_rows, wraps, close_key)
         })
       })
     },
@@ -625,6 +649,11 @@ fn command_dialog_layer(
   // (the keys back on what had them as it opened (the control that opened it, or whatever had them as ⌘K was
   // pressed) as it closes: it is made with the page, closed, so the layer's own giving back knows of nothing)
   float_keys_back(layer, fn() { held.v.unwrap_or(palette) }, fn() { open.get() })
+}
+
+///| Whether `k` is the palette's key (`⌘K`, `Ctrl` `K` elsewhere) on the system `v` runs on.
+fn command_is_key(v : view::View, k : view::Key) -> Bool {
+  k.code == ui::key_of_char(desktop_tokens::command_key) && k.mods == command_mods(desktop_tokens::platform_now(v))
 }
 
 ///| The modifiers a key of `p` is held with to open a palette: the command key on a Mac, `Ctrl` elsewhere.
