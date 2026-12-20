@@ -25,7 +25,7 @@ fn a_table_row_test_scene(
   })
 }
 
-test "a_table_row: clear at rest, washed under the pointer, a quiet neutral step chosen (never the accent), on the compositor alone" {
+test "a_table_row: clear at rest, washed under the pointer at once, a quiet neutral step chosen at once (never the accent), nothing laid out" {
   for dark in [false, true] {
     let preset = test_support_preset(dark~)
     let th = desktop_tokens::Theme::from_preset(preset.get())
@@ -35,11 +35,12 @@ test "a_table_row: clear at rest, washed under the pointer, a quiet neutral step
     let t = a_table_row_test_scene(chosen, row, cover, preset~)
     let d = test_support_drawn(t, test_support_node(row))
     assert_eq(desktop_tokens::with_alpha(d.ground, 0.0), d.ground)
-    test_support_composited(t, fn() { t.move_to(d.x + d.w / 2.0, d.y + d.h / 2.0) }, label="hover in")
+    test_support_at_once(t, fn() { t.move_to(d.x + d.w / 2.0, d.y + d.h / 2.0) }, label="hover in")
     let lit = test_support_drawn(t, test_support_node(row)).ground
     assert_eq(lit, desktop_tokens::lerp_color(th.canvas, desktop_tokens::over(th.canvas, th.press), desktop_tokens::hover_share))
-    test_support_composited(t, fn() { t.move_to(4.0, 790.0) }, label="hover out")
-    test_support_composited(t, fn() { chosen.set(true) }, label="chosen")
+    test_support_at_once(t, fn() { t.move_to(4.0, 790.0) }, label="hover out")
+    assert_eq(desktop_tokens::with_alpha(test_support_drawn(t, test_support_node(row)).ground, 0.0), test_support_drawn(t, test_support_node(row)).ground)
+    test_support_at_once(t, fn() { chosen.set(true) }, label="chosen")
     let chosen_fill = test_support_drawn(t, test_support_node(row)).ground
     assert_eq(chosen_fill, table_row_chosen_fill(th, SelectionTone::Quiet, th.canvas))
     // (chosen reads apart from pointed at: two neutral steps, never the wash's colour, never the accent)
@@ -57,12 +58,102 @@ test "a_table_row: what stands over the row's end is drawn in the row's own colo
   let t = a_table_row_test_scene(chosen, row, cover)
   assert_eq(test_support_drawn(t, test_support_node(cover)).ground, th.canvas)
   let d = test_support_drawn(t, test_support_node(row))
-  test_support_composited(t, fn() { t.move_to(d.x + d.w / 2.0, d.y + d.h / 2.0) }, label="hover in")
+  test_support_at_once(t, fn() { t.move_to(d.x + d.w / 2.0, d.y + d.h / 2.0) }, label="hover in")
   // (solid where the row is washed: the wash laid over the canvas, never seen through)
   let c = test_support_drawn(t, test_support_node(cover)).ground
   assert_eq(c, test_support_drawn(t, test_support_node(row)).ground)
   assert_eq(desktop_tokens::with_alpha(c, 1.0), c)
-  test_support_composited(t, fn() { chosen.set(true) }, label="chosen")
+  test_support_at_once(t, fn() { chosen.set(true) }, label="chosen")
   assert_eq(test_support_drawn(t, test_support_node(cover)).ground, test_support_drawn(t, test_support_node(row)).ground)
   t.dispose()
+}
+
+test "a_table_row: a pointer sweeping the rows at 240 Hz lights only the row it is over, on that very frame, no wash trailing behind it" {
+  let th = desktop_tokens::Theme::light()
+  let rows : Array[signals::Ref[Option[view::View]]] = [signals::ref_new(None), signals::ref_new(None), signals::ref_new(None), signals::ref_new(None)]
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    for held in rows {
+      let _ = p.box(fn(r : view::View) -> Unit {
+        let _ = r.height(view::Live::Is(Some(desktop_tokens::table_row_h))).row(view::Live::Is(true))
+        held.v = Some(r)
+        let _ = table_row_ground(r)
+        let _ = Label(r, text=fn() { "Quarterly report" })
+      })
+    }
+  })
+  t.set_frame_period(1000.0 / 240.0)
+  let lit = desktop_tokens::lerp_color(th.canvas, desktop_tokens::over(th.canvas, th.press), desktop_tokens::hover_share)
+  for i, held in rows {
+    let d = test_support_drawn(t, test_support_node(held))
+    // (one 240 Hz frame on each row: it whole, every other clear)
+    t.move_to(d.x + d.w / 2.0, d.y + d.h / 2.0)
+    t.frame(ms=1000.0 / 240.0)
+    for j, other in rows {
+      let g = test_support_drawn(t, test_support_node(other)).ground
+      if j == i {
+        debug_assert(g == lit, "row \{i} lit whole on its frame")
+      } else {
+        debug_assert(desktop_tokens::with_alpha(g, 0.0) == g, "row \{j} clear as the pointer is on row \{i}")
+      }
+    }
+  }
+  t.move_to(4.0, 790.0)
+  t.frame(ms=1000.0 / 240.0)
+  for held in rows {
+    let g = test_support_drawn(t, test_support_node(held)).ground
+    assert_eq(desktop_tokens::with_alpha(g, 0.0), g)
+  }
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+///| How far apart two solid greys are drawn: the most any channel of theirs differs, in 8-bit levels.
+fn a_table_row_test_apart(a : Int64, b : Int64) -> Int64 {
+  let mut most = 0L
+  for sh in [8, 16, 24] {
+    let d = ((a >> sh) & 0xFFL) - ((b >> sh) & 0xFFL)
+    let d = if d < 0L { -d } else { d }
+    most = if d > most { d } else { most }
+  }
+  most
+}
+
+test "a_table_row: at rest, under the pointer, chosen and both stand as clear even steps in light and dark (the wash never all but unseen, the chosen firmer)" {
+  for dark in [false, true] {
+    let th = desktop_tokens::Theme::of(dark)
+    let rest = th.canvas
+    let lit = table_row_colour(th, rest, SelectionTone::Quiet, 0.0, 1.0)
+    let chosen = table_row_colour(th, rest, SelectionTone::Quiet, 1.0, 0.0)
+    let both = table_row_colour(th, rest, SelectionTone::Quiet, 1.0, 1.0)
+    // (each at least 6 levels past the one before (light: FF, F6, EF, E7; dark: 12, 1D, 26, 30), seen on any desktop screen)
+    for pair in [(rest, lit), (lit, chosen), (chosen, both)] {
+      let d = a_table_row_test_apart(pair.0, pair.1)
+      debug_assert(d >= 6L, "a step of \{d} levels (dark=\{dark})")
+    }
+    // (the chosen about twice the wash: told apart at a glance, never the accent)
+    debug_assert(a_table_row_test_apart(rest, chosen) >= 2L * a_table_row_test_apart(rest, lit) - 4L, "chosen firmer than the wash (dark=\{dark})")
+    assert_true(chosen != th.accent && (chosen & 0xFFL) == 0xFFL)
+  }
+}
+
+test "a_table_row: chosen and let go of on the very frame at 240 Hz, under the pointer too, nothing laid out, nothing drawn at rest" {
+  for dark in [false, true] {
+    let preset = test_support_preset(dark~)
+    let th = desktop_tokens::Theme::from_preset(preset.get())
+    let chosen = signals::signal(false)
+    let row = signals::ref_new(None)
+    let cover = signals::ref_new(None)
+    let t = a_table_row_test_scene(chosen, row, cover, preset~)
+    t.set_frame_period(1000.0 / 240.0)
+    test_support_at_once(t, fn() { chosen.set(true) }, label="chosen")
+    assert_eq(test_support_drawn(t, test_support_node(row)).ground, table_row_colour(th, th.canvas, SelectionTone::Quiet, 1.0, 0.0))
+    let d = test_support_drawn(t, test_support_node(row))
+    test_support_at_once(t, fn() { t.move_to(d.x + d.w / 2.0, d.y + d.h / 2.0) }, label="hover over chosen")
+    assert_eq(test_support_drawn(t, test_support_node(row)).ground, table_row_colour(th, th.canvas, SelectionTone::Quiet, 1.0, 1.0))
+    // (its cover turns on the same frame, solid)
+    assert_eq(test_support_drawn(t, test_support_node(cover)).ground, test_support_drawn(t, test_support_node(row)).ground)
+    test_support_at_once(t, fn() { chosen.set(false) }, label="let go")
+    assert_eq(test_support_drawn(t, test_support_node(row)).ground, table_row_colour(th, th.canvas, SelectionTone::Quiet, 0.0, 1.0))
+    t.dispose()
+  }
 }
