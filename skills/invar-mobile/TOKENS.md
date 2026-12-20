@@ -1,0 +1,305 @@
+# invar-mobile: tokens
+
+Every value the library draws with, as `packages/mobile_tokens/src` says it at the revision [SKILL.md](SKILL.md)
+names. Sizes are points (iOS pt = Android dp) at 1x. Colours are `0xRRGGBBAA`.
+
+**The rule:** a size, colour, radius, gap, weight, shadow or spring is read from `mobile_tokens` by name. It is never
+written as a number in a component or a page. A value the ladder lacks goes into `mobile_tokens` first. The numbers
+below are for choosing a token and reviewing a picture, not for copying into code. Where an older prose document
+disagrees with a number here, the token source is right.
+
+```pion
+///| Reading tokens: the theme inside a `view::Live::By` (followed as light turns dark), sizes by name.
+#render_thread
+pub fn MyTokenSwatch(parent : view::View) -> view::View {
+  parent.box(fn(v : view::View) -> Unit {
+    let _ = v
+    .fixed(mobile_tokens::btn_m, mobile_tokens::btn_m)
+    .radius(view::Live::Is(mobile_tokens::concentric(mobile_tokens::r_l, mobile_tokens::sp_8)))
+    .ground(view::Live::By(fn() { mobile_tokens::theme(v).well }))
+  })
+}
+```
+
+(That is an atom's code. A page never styles a node: it passes arguments to components.)
+
+## Colour
+
+One look in light and dark, the same on iOS and Android. A white paper canvas, solid floating surfaces lifted by soft
+shadows, ink in three greys, one accent. `mobile_tokens::provide_theme(v, dark)` sets a subtree's look;
+`mobile_tokens::theme(v)` reads it.
+
+| `Theme` field | Light | Dark | What it is |
+|---|---|---|---|
+| `canvas` | `#FFFFFF` | `#0F0F0F` | the screen behind everything |
+| `floating` | `#FFFFFF` | `#212121` | round buttons, the tab capsule, the composer, a toast |
+| `menu` | `#F9F9F9` | `#262626` | an anchored menu's card, a popover |
+| `sheet` | `#FFFFFF` | `#1A1A1A` | a sheet; a dialog (a dialog in dark takes `well`) |
+| `well` | `#F2F2F2` | `#2C2C2E` | a grey group, a field, a search capsule |
+| `pill` | `#F2F2F2` | `#363638` | a chosen segment or chip, a secondary button |
+| `pill_on_well` | `#E7E7E7` | `#424245` | a pill standing on a well: a step darker, so it still shows |
+| `knob` | `#FFFFFF` | `#FFFFFF` | a slider's or a switch's knob |
+| `ink` | `#0D0D0D` | `#F5F5F5` | words, glyphs, the neutral commit (`ButtonKind::Ink`) |
+| `ink2` | `#6B6B6B` | `#9C9C9C` | second lines, values, section heads |
+| `ink3` | `#A3A3A3` | `#5E5E5E` | end marks, placeholders, what is off |
+| `rule` | `#F2F2F2` | `#262626` | a 1pt rule between groups |
+| `accent` | `#0285FF` | `#3D9BFF` | the one accent: a primary commit, a chosen tick, a link |
+| `on_accent` | `#FFFFFF` | `#FFFFFF` | words on the accent |
+| `danger` | `#DC3B3B` | `#FF6B6B` | what destroys, an error |
+| `positive` | `#34C759` | `#30D158` | a switch turned on, income, success |
+| `warning` | `#E3C24D` | `#E3C24D` | a warning's mark (words in `warning_ink`: `#B25000` / `#FFB340`, 4.5:1 on every solid) |
+| `press` | `#000000` 6% | `#FFFFFF` 8% | laid over a pressed surface |
+| `rim` | `#FFFFFF` | `#FFFFFF` 8% | a floating surface's edge (a lift in dark) |
+| `scrim` | `#000000` 30% | `#000000` 50% | under a sheet or dialog |
+| `toggle_off` | `#787880` 32% | `#787880` 36% | a switch's track turned off |
+| `track` | `#787880` 20% | `#787880` 32% | what a progress bar, ring or slider fills |
+
+- **Tints**: a tinted ground (`ButtonKind::Tinted`, `Destructive`, an active `MetaChip`) is its colour at 12% over
+  what it stands on in light, 22% in dark (`tinted`, `tinted_light`, `tinted_dark`).
+- **Nested fills never match their holder.** `fill_ladder(th)` orders the solid fills: light `canvas → menu → well →
+  pill_on_well`; dark `canvas → sheet → floating → well → pill → pill_on_well`. A flat fill drawn on a surface of its
+  own colour is drawn one step up (`fill_step`, `surface_fill_on`). You get this by using `Surface` /
+  `SurfaceKind`; you lose it by writing a ground yourself.
+- **Colours are mixed premultiplied** (`lerp_color`), so a clear wash turning into a solid never passes through a
+  grey.
+- **State is never colour alone**: a tone comes with a glyph or words (`Banner`, `Tag`, `Metric`'s arrow).
+- **Dark** lifts floating surfaces two steps over the canvas and adds a rim, since a shadow does not show on black.
+
+### Surfaces
+
+`Surface(kind=)` / `surface(v, kind)` is the one place a ground, its corners, its shadow and its rim are said.
+
+| `SurfaceKind` | Fill | Shadow | Rim | Corners (`Auto`) |
+|---|---|---|---|---|
+| `Canvas` | `canvas` | none | none | square |
+| `Floating` | `floating` | float | in dark | capsule |
+| `Menu` | `menu` | overlay | 0.5pt, always (`#000` 8% / `#FFF` 12%) | `r_l` 24 |
+| `Sheet` | `sheet` | none | in dark | 38 at its head, 47 at its foot |
+| `Well` | `well` | none | none | `r_l` 24 |
+| `Pill` | `pill` | none | none | capsule |
+| `Raised` | `floating` | raised | in dark | capsule |
+| `Dialog` | `sheet` (`well` in dark) | none | in dark | `r_sheet` 38 |
+| `Knob` | `knob` | knob | none | capsule |
+
+### Shadows (solid only)
+
+| Shadow | Blur (sigma) | Down | Ink, light / dark | Under |
+|---|---|---|---|---|
+| `shadow_raised` | 6 | 1 | black 5% / 25% | a raised tile, a banner over grey |
+| `shadow_float` | 16 | 4 | black 8% / 40% | round buttons, the tab capsule, the composer, a chosen chip |
+| `shadow_overlay` | 24 | 8 | black 12% / 50% | a menu, a toast, a lifted row |
+| `shadow_knob` | 8 | 3 | black 15% | a slider's knob (held: 14 / 6, black 20% / 25%) |
+| `shadow_switch` | 3 | 1.5 | black 16% | a switch's knob |
+
+A raised thing in a row that scrolls across needs room above and below for its shadow (a chosen chip: 12 up, 20
+down).
+
+## Type
+
+Apple's HIG text styles set in Inter (the library's own face on every host; Chinese and Japanese in the system's),
+the titles a step quieter than Apple's. Dynamic Type scales the size and the line box alike.
+
+| `TextStyle` | Size / line | Weight | Used for |
+|---|---|---|---|
+| `Display` | 68 / 76 | 700 | a hero figure standing alone (`AmountDisplay`), never words to read |
+| `LargeTitle` | 30 / 36 | 600 | `Title(level=0)`: the largest words on a screen |
+| `Title1` | 24 / 30 | 600 | a page's large title (`TitleMode::Large`) |
+| `Title2` | 21 / 27 | 600 | a metric's number |
+| `Title3` | 19 / 24 | 600 | a dialog's, an alert's and an empty state's title |
+| `Headline` | 17 / 22 | 600 | a bar's and a sheet's title, a large button |
+| `Body` | 17 / 22 | 400 | input, a list row's title (`row_title_style`), a menu item, a message |
+| `Callout` | 16 / 21 | 400 | a card's body, a banner's title and text |
+| `Subheadline` | 15 / 20 | 400 | a chip, a toast, a small button |
+| `Footnote` | 13 / 18 | 400 | a section's head, a second line (`row_sub_style`) |
+| `Caption1` | 12 / 16 | 400 | a bar's subtitle, a tag |
+
+- **Weights by name only**: `w_regular` 400, `w_medium` 500, `w_semibold` 600, `w_bold` 700; by role `w_commit` 600
+  (what a control that commits says), `w_choice` 500 (a chip, a segment, a tab), `w_section` 500.
+- **Nothing a person reads is under 12pt** (`t_min`; `mobile_audit` holds every drawn word to it).
+- **Numbers in a column are tabular**: `Label(tabular=true)` (amounts, counters, timers, a chart's rules). A count in
+  a badge is not (it stands in no column). Large figures alone are set in the numeral face (Barlow: `AmountDisplay`,
+  `NumberPad`).
+- **Text forms**: `Title(level=0..3)`, `Body` (`compact=true` for Callout), `Caption`, `Footnote`, or
+  `Label(style=)`. `Lines`: `One` (ellipsis, gives way first), `Clip` (keeps its width), `Max(n)`, `Wrap`.
+- **A denser subtree**: `provide_type_scale(v, fn() { 0.88 })` sets its words smaller on top of Dynamic Type (Body
+  14.96, Title1 21.12; Footnote and Caption1 held at 12). Test every screen at Dynamic Type 1.3 and 320pt wide.
+
+## Spacing
+
+A 4pt grid with two micro steps. Use `Gap(step=Spacing::…)`, `Padded(x=, y=)`, or the `sp_*` value in a component.
+
+| `Spacing` | pt | `sp_*` | | `Spacing` | pt | `sp_*` |
+|---|---|---|---|---|---|---|
+| `None` | 0 | | | `X2l` | 20 | `sp_20` |
+| `Xxs` | 2 | `sp_2` | | `X3l` | 24 | `sp_24` |
+| `Xs` | 4 | `sp_4` | | `X4l` | 32 | `sp_32` |
+| `Sm` | 6 | `sp_6` | | `X5l` | 40 | `sp_40` |
+| `Md` | 8 | `sp_8` | | `X6l` … `X11l` | 48, 64, 80, 96, 128, 160 | |
+| `Lg` | 12 | `sp_12` | | | | |
+| `Xl` | 16 | `sp_16` | | (also `sp_28`: the foot's side) | 28 | `sp_28` |
+
+`sp_2` only between two stacked lines of one block; `sp_6` only between a glyph and its words in a compact control.
+No 10, 14 or 18.
+
+### The page's lines
+
+| Line | Value | Token | What stands on it |
+|---|---|---|---|
+| Text column | 20 from the sides | `page_x` | words, flat rows, chips, `PageInset(side=TextColumn)` |
+| Chrome | 16 | `chrome_x` | the top bar's round buttons, a foot bar, a toolbar |
+| Grey groups | 16, or 20 from 414pt wide | `group_x(width)` | `WellGroup`, a field, a sheet's side line (`sheet_x`) |
+| Foot floats | 28 | `foot_x` | the tab capsule, the action circle |
+| Foot height | `max(safe_bottom − 6, 16)` | `foot_of(v)` | every bottom float (Android with a button bar: the whole safe area) |
+| Sheet inset | 8 | `sheet_inset` | a sheet's card from the sides and foot; the least any float keeps |
+| Dialog side | 16 | `dialog_side` | a dialog, an alert, a tray from the sides |
+
+A component that lays itself in from the sides takes only what is left (`edge_x`, `edge_taken`), so nesting never
+adds two insets. Everything a page draws stands on one of `0 / 8 / 16 / group_x / 20`; `assert_mobile_native` checks
+it.
+
+## Corners
+
+One ladder by role, nothing between, and everything inside a corner is concentric with it:
+`inner = outer − inset` (`concentric(outer, inset)`, `Radius::inner`, `SurfaceRadius::Concentric` / `StepIn`).
+
+| Role | pt | `Radius` step | What |
+|---|---|---|---|
+| `r_display` | 55 | | an iPhone's display corner |
+| `r_sheet_foot` | 47 | | a sheet's foot on a round display (55 − 8) |
+| `r_sheet` | 38 | | what floats off the screen's edges: a sheet's head, a dialog, an alert, a tray |
+| `r_l` | 24 | `X4l` | cards and what pops over: wells, a menu, a popover, a banner, a carousel card |
+| `r_m` | 16 | `X2l` | a control's box: fields, choice tiles, media and action tiles, a menu row's wash (24 − 8) |
+| `r_s` | 12 | `Xl` | compact: thumbnails, a lifted row, a tooltip (24 − 12) |
+| `r_xs` | 6 | `Sm` | small marks: a checkbox, a skeleton line |
+| capsule | `h / 2` | `Full` | what is pressed or chosen: buttons, chips, tags, segments, the tab bar, toasts, switches |
+
+The whole `Radius` ladder: `None` 0, `Xxs` 2, `Xs` 4, `Sm` 6, `Md` 8, `Lg` 10, `Xl` 12, `X2l` 16, `X3l` 20, `X4l` 24,
+`Full`. Worked examples from the library: an attachment 72 in a composer's 24 card, 12 in: `concentric(24, 12)` = 12;
+an attached photograph 6 in: 18; a sketch pad 16 in a 38 drawer: 22; a slide action's knob 12 in a 38 capsule: 26. A
+sheet's foot is 38, not 47, where it meets no round display (a browser, a desktop window, a wide window's centred
+card).
+
+## Glyphs
+
+One ladder: `g_12` a badge's mark, `g_14` beside Footnote and Caption words, `g_16` the compact round button's and
+beside Subheadline, `g_20` beside Body and Callout and a row's lead, `g_22` the regular round button's, `g_24` a
+tab's, a FAB's and a main action disc's, `g_28` a tile's and an empty state's. A glyph beside words is one step over
+them. Names are the open Lucide set's as the pack maps them (`"chevron-left"`, `"home"`, `"bell"`); a chosen tab or
+toggle draws the filled counterpart (`Glyph(filled=)`). Inside a disc, square or capsule: `Glyph(optical=true)`,
+never a literal `dx` / `dy`.
+
+| Optical shift (share of the glyph's size) | Value | For |
+|---|---|---|
+| `optical_chevron_shift` | 1/24 | an open chevron, toward its point |
+| `optical_arrow_shift` | 0.5/24 | a shaft-and-head arrow |
+| `optical_play_shift` | 1/24 | a play triangle |
+| `optical_triangle_y` | 1.2/24 | a wide-base triangle, lifted |
+| `optical_delete_shift` | 1.25/24 | the backspace tag |
+| `optical_send_shift` | 0.75/24 | the paper plane |
+| `optical_logout_shift` | 1/24 | the door and arrow |
+
+## The reach of a finger
+
+| | iOS | Android | Token |
+|---|---|---|---|
+| Least target | 44pt | 48dp | `hit(platform)`, `hit_of(v)`, `press_hit` |
+| Slop before a press is a scroll's | 6pt | 8dp | `press_slop()` |
+| Touch and hold | 400ms | 400ms | `ui::long_press_ms` |
+| Back | left-edge swipe (28pt zone) and `‹` | the system's Back | `edge_swipe_back` |
+
+A visual smaller than the reach extends its target transparently and pushes nothing beside it:
+`pressable_extend(v, visual=d)` (`wide=true` for a capsule of words: it reaches above and below only). A disabled
+control is drawn at 0.4 (`press_off_alpha`) and takes no press, no focus and no haptic. `MobilePlatform` changes only
+the hit size, how a person goes back and the haptics. Never the look: Android is not drawn as Material.
+
+## Control sizes
+
+| Control | Height | Details |
+|---|---|---|
+| `Button` `L` | 50 | Headline, 24 sides, glyph 20, gap 8 |
+| `Button` `M` | 44 | Body 600, 20 sides, glyph 20, gap 6 |
+| `Button` `S` | 36 (reach 44 / 48) | Subheadline 600, 16 sides, glyph 16, gap 6 |
+| `Button` `Xs` | 28 (reach 44 / 48) | Footnote 600, 12 sides, glyph 14, gap 4 |
+| `IconButton` `Regular` | 44 disc, glyph 22 | a page's, a sheet's or a whole screen's head and bar |
+| `IconButton` `Compact` | 32 disc, glyph 16 (reach 44 / 48) | the head of what floats: a dialog, a tray step, a card |
+| Compact capsule (`MetaChip`) | 32 | 12 in, a 16 glyph 6 before Subheadline 500 |
+| Bar row | 44 | `bar_h` |
+| Tab capsule | 56, pill 48 inset 4, glyph 24 | `tab_h`, `tabbar_pill_h` |
+| Chip | 36 | Subheadline 500, 16 sides, 8 apart |
+| Segmented | 44 `Regular` (Body 500) / 36 `Compact` (Footnote 500) | `segment_h`, `segment_compact_h` |
+| Row | 48; two lines 64; in a well 52 | `row_h`, `row2_h`, `well_row_h` |
+| Row lead | 20 glyph + 12 on the canvas; 24 glyph at 16 in a well (words 56 in) | `row_lead`, `row_well_lead` |
+| Menu | 248 wide (300 at most), rows 44, 8 pad | `menu_w`, `menu_max_w`, `menu_row_h` |
+| Field / search | 44, `r_m`, words 16 in, glyph 20 | `field_h`, `search_h` |
+| Composer | 48 on one line, send disc 32, 8 over the keyboard | `composer_h`, `send_d` |
+| Switch | 51 × 31, knob 27 (31 wide held), 2 in | `switch_w`, `switch_h` |
+| Stepper | 32 capsule, halves 48 wide | `stepper_h`, `stepper_half_w` |
+| Slider | track 6, knob 38 × 24 (1.32× held) | `slider_track_h`, `slider_knob_w/h` |
+| FAB | 56 disc, glyph 24, 16 from the edge | `fab_d` |
+| Toolbar | buttons 44, main disc 52, 12 apart, at most 3 a side | `toolbar_primary_d` |
+| Toast | at least 48, at most 360 wide | `toast_min_h`, `toast_max_w` |
+| Dialog / alert | at most 360 wide, 24 in, answers `Button` `L` | `dialog_most_w`, `dialog_pad` |
+| Sheet | at most 414 wide; grabber 36 × 5, 6 under its top | `sheet_most_w`, `grabber_w/h` |
+| Popover / tooltip | 300 wide, arrow 24 × 11 / 240 wide, line 32 | `popover_w`, `tooltip_max_w` |
+| Avatar | S 24, M 40, L 64 | `avatar_s/m/l` |
+| Badge | inline 20, corner 16, dot 8, ring 2 | `badge_*` |
+| Tag | 24, Caption1 500, 8 in | `tag_h` |
+| Status mark / spinner / progress | 18 / 20 / bar 4, ring 24 | `status_d`, `spinner_d`, `progress_*` |
+| Empty state | disc 56 (glyph 28), words at most 280 wide | `empty_*` |
+
+Round buttons come in two sizes and only two. Capsules in 50 / 44 / 36 / 28 and the compact 32. One solid commit a
+screen (`Primary` accent or `Ink` neutral); the rest `Secondary`, `Tinted` or `Text`.
+
+## Material
+
+`SurfaceMaterial::Solid` is the default and what everything above describes: solid floating surfaces, solid shadows,
+no blur at rest. `LiquidGlass` is a material a subtree switches its floating chrome to
+(`mobile_tokens::provide_material(v, fn() { … })`). Only chrome that floats over what scrolls under it turns to
+glass: the tab bar, a page's round buttons and their capsules, a sheet's head, a menu, a popover, and the knob a
+finger lifts. Content stays solid. Glass the system draws solid (less transparency asked for, a device slowed by
+heat) is drawn as `Solid`, so the two never mix on one screen.
+
+| Liquid glass | Value | Token |
+|---|---|---|
+| Regular glass's veil, light / dark | `#FDFCFD` 40% / `#121212` 52% | `liquid_veil_light/dark` |
+| A panel's and a words-holding card's veil | 50% / 65% | `liquid_veil_panel_*`, `liquid_veil_words_*` |
+| Band that bends along the outline | `min(side / 4, 20)` | `liquid_bezel_share`, `liquid_bezel_most` |
+| How far it bends | `min(side / 2, 60)` | `liquid_bend_share`, `liquid_bend_most` |
+| A control (sharp) becomes a panel (blurred) | from 64 to 160 across | `liquid_panel_from`, `liquid_panel_span` |
+| Blur under a control / a panel / a card of words | sigma 4.5 / 6.8 / 16 | `liquid_control_blur`, `liquid_panel_blur`, `liquid_overlay_blur` |
+| Rim light | 0.6 | `liquid_rim` |
+| Its own shadow | sigma `4 + 20·panel`, down 8 | `liquid_shadow_*` |
+| Pressed: lit white | 0.75 light, 0.16 dark | `liquid_press_veil_*` |
+| A commit's glass (a sheet's ✓) | the accent at 0.85 | `liquid_prominent_alpha` |
+| The tab bar's selection in the glass | black 8% light, 30% dark | `liquid_selection_*` |
+| Lifted lens: slider / switch / tab | bezel 11, 9, 14; bend 12, 9, 13.5 | `liquid_lens_slider/switch/tab` |
+| The tab lens lifted | 20 wider and taller, dispersion 0.16, zoom 1.08 | `liquid_tab_lift_w/h`, `liquid_lens_tab` |
+| Lens stretched along its way | at most 15%, at 800 pt/s | `liquid_lens_stretch_*` |
+
+Rules: never draw glass yourself (one atom does, `a_liquid_glass.pion`; no `View::glass`, no `paint`'s glass, no
+other glass package); never a glass bar across the screen; never glass over a plain ground with nothing passing under
+it; in a test of a glass screen say `assert_mobile_native(t, allow_glass=true)`.
+
+## Haptics
+
+Every press is felt, as strongly as what it does weighs: six strengths, each the system's own feedback on both
+platforms, never a pattern of your own. A component picks its strength by its role; say `haptic=` only where the
+role is not the one it guesses. A disabled control plays nothing; a press called off plays nothing; a press plays
+once, on the up; a hold as what it opens opens; a drag as it passes a step.
+
+| `Haptic` | Token | iOS | Android | Played by |
+|---|---|---|---|---|
+| `Select` | `haptic_select` | selection changed | `TEXT_HANDLE_MOVE` | a tab, segment, switch, chip, radio or check row, a wheel's notch, a slider's step, a reorder slot crossed, a pull past its threshold |
+| `Tap` | `haptic_tap` | light impact | `KEYBOARD_TAP` | `Secondary` / `Tinted` / `Text` buttons, round icon buttons, a number pad's keys, a disclosure, a banner's action |
+| `Rigid` | `haptic_menu` | rigid impact | `CONTEXT_CLICK` | `Primary` / `Ink` buttons, send, a sheet's ✓, a FAB, a menu opened by a hold, a swipe row pulled to its whole tray |
+| `Impact` | `haptic_impact` | medium impact | `LONG_PRESS` | destructive buttons and swipe actions, a row or tile lifted to be carried |
+| `Confirm` | `haptic_confirm` | success | `CONFIRM` | a success toast, a copy made, a slide confirmed |
+| `Reject` | `haptic_reject` | error | `REJECT` | a key refused, a wrong code, a field's error again, a failure toast |
+| `None` | | | | a plain `Pressable`, a navigation row, menu rows, words and containers |
+
+## Soft edges
+
+What scrolls under a bar is never cut on a line. The canvas eases in over it on `t³(4 − 3t)` (flat at both ends):
+as long as the gap to the nearest thing at rest (24 under a bar's row, `navbar_edge_below`; 24 over a tab bar,
+`shell_fade`) and growing to `edge_soft` 40 once content goes under (`edge_soft_reach(rest, past)`). No bar colour,
+no rule, no blur. It is right only over a plain canvas ground.
