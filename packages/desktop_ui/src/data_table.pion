@@ -99,41 +99,73 @@ let data_table_holds : (String, String) -> Bool = headless_core::filter_includes
 ///| The rows shown of `count`, by their indices: those a shown column of which holds `query` (all of them where it is
 ///| empty), ordered by the column `by` as `sort` says (stable: rows alike keep their order).
 pub fn data_table_rows(columns : Array[DataColumn], hidden : Array[String], count : Int, query : String, by : String, sort : DataSort) -> Array[Int] {
+  data_table_sorted(columns, data_table_kept(columns, hidden, count, query), by, sort)
+}
+
+///| The rows of `count` a shown column of which holds `query`, in their order: with no query, all of them at once, no
+///| column asked. Every row's cells are asked (followed where they read signals), so a cell changed in place keeps or
+///| drops its row.
+fn data_table_kept(columns : Array[DataColumn], hidden : Array[String], count : Int, query : String) -> Array[Int] {
+  let out : Array[Int] = []
+  if query == "" {
+    for i = 0; i < count; i = i + 1 {
+      out.push(i)
+    }
+    return out
+  }
   let shown : Array[DataColumn] = []
   for c in columns {
     if !hidden.contains(c.id) {
       shown.push(c)
     }
   }
-  let out : Array[Int] = []
-  for i = 0; i < count; i = i + 1 {
-    if query == "" {
-      out.push(i)
-    } else {
-      let mut keep = false
-      for c in shown {
-        if !keep && data_table_holds((c.cell)(i), query) {
-          keep = true
-        }
-      }
-      if keep {
-        out.push(i)
+  let holds = fn(i : Int) -> Bool {
+    for c in shown {
+      if data_table_holds((c.cell)(i), query) {
+        return true
       }
     }
+    false
   }
-  if sort != DataSort::Unsorted {
-    for c in columns {
-      if c.id == by {
-        let cmp = match c.compare {
-          Some(f) => f
-          None => fn(a : Int, b : Int) -> Int { data_table_cmp_words((c.cell)(a), (c.cell)(b)) }
-        }
-        let dir = if sort == DataSort::Descending { -1 } else { 1 }
-        headless_core::array_sort_by(out, fn(a : Int, b : Int) -> Int { dir * cmp(a, b) })
-      }
+  for i = 0; i < count; i = i + 1 {
+    if holds(i) {
+      out.push(i)
     }
   }
   out
+}
+
+///| `rows` ordered by the column `by` as `sort` says (stable), a new array; `rows` itself where they stay as they are.
+///| A column sorted by its words has each row's words asked once, never once a comparison.
+fn data_table_sorted(columns : Array[DataColumn], rows : Array[Int], by : String, sort : DataSort) -> Array[Int] {
+  if sort == DataSort::Unsorted {
+    return rows
+  }
+  let dir = if sort == DataSort::Descending { -1 } else { 1 }
+  for c in columns {
+    if c.id == by {
+      match c.compare {
+        Some(cmp) => {
+          let out = rows.copy()
+          headless_core::array_sort_by(out, fn(a : Int, b : Int) -> Int { dir * cmp(a, b) })
+          return out
+        }
+        None => {
+          let keyed : Array[(String, Int)] = []
+          for i in rows {
+            keyed.push(((c.cell)(i), i))
+          }
+          headless_core::array_sort_by(keyed, fn(a : (String, Int), b : (String, Int)) -> Int { dir * data_table_cmp_words(a.0, b.0) })
+          let out : Array[Int] = []
+          for k in keyed {
+            out.push(k.1)
+          }
+          return out
+        }
+      }
+    }
+  }
+  rows
 }
 
 ///| `n` with its thousands set apart (`12,480`).
@@ -190,10 +222,10 @@ pub fn DataTable(
   // (whether the table's first frame is drawn: the rows' actions, unseen until a row is lit, are made after it, so the
   // first frame makes only what it shows)
   let first_drawn = signals::signal(false)
-  // (the rows shown, all pages: worked out again only as the data, the query, the order or the columns change)
-  let rows = signals::computed(fn(_was : Option[Array[Int]]) -> Array[Int] {
-    data_table_rows(columns, hidden.get(), count(), query.get(), sort_by.get(), sort.get())
-  })
+  // (the rows the query keeps, in their order: worked out again as the data, the query, the columns or a cell it asks
+  // change, never as the order does; then the rows shown, those sorted, worked out again as either changes)
+  let kept = signals::computed(fn(_was : Option[Array[Int]]) -> Array[Int] { data_table_kept(columns, hidden.get(), count(), query.get()) })
+  let rows = signals::computed(fn(_was : Option[Array[Int]]) -> Array[Int] { data_table_sorted(columns, kept.get(), sort_by.get(), sort.get()) })
   let pages = fn() { data_table_pages(rows.get().length(), page_size) }
   // (the page shown: the one asked for, kept within the pages there are as the rows shrink under it (a column hidden
   // while a query stands, fewer rows told), never a page past the last)
@@ -321,6 +353,7 @@ pub fn DataTable(
       chosen_set.dispose()
       shown.dispose()
       rows.dispose()
+      kept.dispose()
       for c in columns {
         match hidden_of.get(c.id) {
           Some(h) => h.dispose()
@@ -471,9 +504,13 @@ pub fn DataTable(
                 let cell = TableCell(r, text=fn() { if index() >= 0 { (col.cell)(index()) } else { "" } }, align=col.align, width?=col.width, grow=col.grow)
                 let _ = cell.laid_nowhere(view::Live::By(is_hidden(col.id)))
               }
+              // (its actions, unseen until the row is lit: made, their bar and its ground too, once the table's first
+              // frame is drawn)
               if actions.length() > 0 {
-                let bar = data_table_actions(r, actions, row_look, index, made=fn() { first_drawn.get() })
-                bar.reacts(fn() { bar.focus_within() }, at_start=false, fn(on : Bool) -> Unit { keys_in_actions.set(on) })
+                r.show(fn() { first_drawn.get() }, contents=true, fn(at : view::View) -> Unit {
+                  let bar = data_table_actions(at, actions, row_look, index)
+                  bar.reacts(fn() { bar.focus_within() }, at_start=false, fn(on : Bool) -> Unit { keys_in_actions.set(on) })
+                })
               }
             }
             // (a row past the body's first screenful, made ahead of the scroll on the table's first frame, gets what it
@@ -594,10 +631,10 @@ fn data_table_sort_title(cell : view::View, col : DataColumn, made~ : () -> Bool
   })
 }
 
-///| The actions of a row (`r`, drawn as `look`) at its end: over the row's last cells, on a ground of the row's own colour
-///| made solid, faded in as the row is lit (the pointer over it, the keyboard's focus in it); each a square
+///| The actions of a row (drawn as `look`) at its end, put in `r`: over the row's last cells, on a ground of the row's own
+///| colour made solid, faded in as the row is lit (the pointer over it, the keyboard's focus in it); each a square
 ///| `data_table_action_d` across that takes a press only while it is seen, a bare glyph washed clear under the pointer.
-fn data_table_actions(r : view::View, actions : Array[DataTableAction], look : TableRowLook, index : () -> Int, made~ : () -> Bool) -> view::View {
+fn data_table_actions(r : view::View, actions : Array[DataTableAction], look : TableRowLook, index : () -> Int) -> view::View {
   r.box(fn(bar : view::View) -> Unit {
     let shown = fn() { look.lit() }
     let _ = bar
@@ -611,23 +648,20 @@ fn data_table_actions(r : view::View, actions : Array[DataTableAction], look : T
     }))
     .group_alpha(view::Live::By(shown))
     let _ = table_row_cover(bar, look~)
-    // (its buttons, unseen until the row is lit, made once the table's first frame is drawn)
-    bar.show(made, contents=true, fn(buttons : view::View) -> Unit {
-      for a in actions {
-        let act = a
-        let _ = Pressable(buttons, label=fn() { act.label }, on_press=fn() {
-          let i = signals::untracked(index)
-          if i >= 0 {
-            (act.on_press)(i)
-          }
-        }, feel=PressFeel::RowWash, hit=desktop_tokens::data_table_action_d, shown~, children=fn(b : view::View) -> Unit {
-          let _ = b.fixed(desktop_tokens::data_table_action_d, desktop_tokens::data_table_action_d).center()
-          // (a bare glyph over the row, washed clear and lifted to ink only as it is pointed at: no grey tile at rest)
-          let lift = button_glyph_lift(b)
-          let _ = Glyph(b, name=act.glyph, size=desktop_tokens::data_table_action_glyph, ink_by=fn() { button_lifted_ink(b, lift()) }, optical=true)
-        })
-      }
-    })
+    for a in actions {
+      let act = a
+      let _ = Pressable(bar, label=fn() { act.label }, on_press=fn() {
+        let i = signals::untracked(index)
+        if i >= 0 {
+          (act.on_press)(i)
+        }
+      }, feel=PressFeel::RowWash, hit=desktop_tokens::data_table_action_d, shown~, children=fn(b : view::View) -> Unit {
+        let _ = b.fixed(desktop_tokens::data_table_action_d, desktop_tokens::data_table_action_d).center()
+        // (a bare glyph over the row, washed clear and lifted to ink only as it is pointed at: no grey tile at rest)
+        let lift = button_glyph_lift(b)
+        let _ = Glyph(b, name=act.glyph, size=desktop_tokens::data_table_action_glyph, ink_by=fn() { button_lifted_ink(b, lift()) }, optical=true)
+      })
+    }
   })
 }
 
