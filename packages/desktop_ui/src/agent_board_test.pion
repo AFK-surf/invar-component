@@ -13,6 +13,31 @@ fn agent_board_test_seen(d : view::Drawn) -> Double {
   a[0]
 }
 
+///| The craft audit (`Tester::ui_craft_audit`), words over words judged by what is seen: two words overlap only where
+///| both are seen (their own alpha times every group opacity over them), so the faces an `AgentSwap` holds faded out
+///| under the one it shows are not taken for words over words (the audit's own box check reads a node's alpha alone).
+fn agent_board_test_craft(t : ui::Tester, label~ : String) -> Unit {
+  let faults = t.audit_with(ui::AuditPolicy::{ ..ui::AuditPolicy::default(), words_over: false })
+  let seen : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.words != "" && d.w > 0.5 && d.h > 0.5 && agent_board_test_seen(d) > 0.02 {
+      seen.push(d)
+    }
+  }
+  for i = 0; i < seen.length(); i = i + 1 {
+    for j = i + 1; j < seen.length(); j = j + 1 {
+      let a = seen[i]
+      let b = seen[j]
+      let w = (if a.x + a.w < b.x + b.w { a.x + a.w } else { b.x + b.w }) - (if a.x > b.x { a.x } else { b.x })
+      let h = (if a.y + a.h < b.y + b.h { a.y + a.h } else { b.y + b.h }) - (if a.y > b.y { a.y } else { b.y })
+      if w > 1.0 && h > 1.0 {
+        faults.push("words_over: \"\{a.words}\" overlaps \"\{b.words}\" (\{w}x\{h})")
+      }
+    }
+  }
+  debug_assert(faults.length() == 0, "ui craft faults in \{label}: \{faults.join("; ")}")
+}
+
 ///| `all` with the task told by `id` in state `s`.
 fn agent_board_test_state(all : Array[BoardTask], id : String, s : AgentState) -> Array[BoardTask] {
   let out : Array[BoardTask] = []
@@ -127,7 +152,7 @@ test "agent_board: lanes per agent, and swimlanes whose approval turns into what
   let agents = signals::signal([agent_info("a", "Scout", state=AgentState::AgentRunning), agent_info("b", "Builder")])
   let preset = test_support_preset()
   let t = test_support_tester(preset, fn(p) {
-    let _ = AgentLanes(p, agents=fn() { agents.get() }, tasks=fn() { [board_task("1", "Fix login", lane="a"), board_task("2", "Docs", lane="b")] }, on_open=fn(_) { () })
+    let _ = AgentLanes(p, agents=fn() { agents.get() }, tasks=fn() { [lane_task("1", "Fix login", lane="a", start=0.0, end=20.0), lane_task("2", "Docs", lane="b", start=20.0, end=40.0, from="1")] }, span=fn() { 60.0 }, now=fn() { 30.0 }, on_open=fn(_) { () })
     let _ = HandoffSwimlanes(p, lanes=fn() { [swim_lane("ana", "Ana", kind=SwimKind::SwimPerson), swim_lane("scout", "Scout")] }, steps=fn() { steps.get() }, on_approve=fn(id) {
       let out : Array[SwimStep] = []
       for s in steps.get() {
@@ -141,7 +166,10 @@ test "agent_board: lanes per agent, and swimlanes whose approval turns into what
   assert_true(scout.x > ana.x && scout.y > ana.y)
   test_support_composited(t, fn() { t.click(view::Role::Button, label="Approve", disabled=false) }, label="approved in place")
   assert_true(agent_board_test_seen(test_support_words(t, "Approved")) > 0.99)
-  test_support_composited(t, fn() { agents.set([agent_info("a", "Scout", state=AgentState::AgentDone), agent_info("b", "Builder")]) }, label="agent done")
+  // (an agent done: the head's count of agents at work says so, its words laid out once, then rest)
+  let _ = test_support_laid(t, fn() { agents.set([agent_info("a", "Scout", state=AgentState::AgentDone), agent_info("b", "Builder")]) })
+  assert_eq(test_support_words(t, "0 agents at work").words, "0 agents at work")
+  assert_eq(test_support_idle(t), 0)
   agent_board_test_suite(t, preset)
 }
 
@@ -164,33 +192,144 @@ test "agent_board: lanes share a narrow board's room down to their least, then s
   t.dispose()
 }
 
-test "agent_board: an agent's lanes put its chips under its head where the room is too narrow for both, under its name" {
-  assert_true(agent_lanes_side_by_side(desktop_tokens::agent_node_w + desktop_tokens::agent_lane_least))
-  assert_true(!agent_lanes_side_by_side(250.0))
-  let agents = [agent_info("a", "Scout", state=AgentState::AgentRunning), agent_info("b", "Builder", state=AgentState::AgentWaiting)]
-  let tasks = [board_task("1", "Fix login", lane="a"), board_task("2", "Docs", lane="b")]
-  let t = test_support_tester(test_support_preset(), fn(p) {
+///| The time lanes of a small run: three agents, a handover from Scout to Builder, and an approval waiting on a person.
+fn agent_board_test_run() -> Array[LaneTask] {
+  [
+    lane_task("t1", "Read 12 sources", lane="a", start=0.0, end=24.0, state=AgentState::AgentDone),
+    lane_task("t2", "Draft report", lane="b", start=30.0, end=48.0, state=AgentState::AgentRunning, from="t1"),
+    lane_task("t3", "Publish", lane="c", start=6.0, end=26.0, state=AgentState::AgentWaiting, approval=true),
+  ]
+}
+
+test "agent_board: lane times, shares and handovers" {
+  assert_eq(lane_clock(0.0), "0:00")
+  assert_eq(lane_clock(64.9), "1:04")
+  assert_eq(lane_clock(-3.0), "0:00")
+  assert_true(test_support_near(lane_share(15.0, 60.0), 0.25))
+  assert_eq(lane_share(90.0, 60.0), 1.0)
+  assert_eq(lane_share(5.0, 0.0), 0.0)
+  // (now's word centred on its line, held inside the lanes at either end)
+  assert_eq(lane_mark_x(100.0, 40.0, 400.0), 80.0)
+  assert_eq(lane_mark_x(5.0, 40.0, 400.0), 0.0)
+  assert_eq(lane_mark_x(400.0, 40.0, 400.0), 360.0)
+  assert_eq(lane_mark_x(10.0, 40.0, 20.0), 0.0)
+  let agents = [agent_info("a", "Scout"), agent_info("b", "Builder", state=AgentState::AgentRunning), agent_info("c", "Critic")]
+  assert_eq(lane_index(agents, "c"), 2)
+  assert_eq(lane_index(agents, "z"), -1)
+  assert_eq(lanes_at_work(agents), 1)
+  let hs = lane_handoffs(agents, agent_board_test_run())
+  assert_eq(hs.length(), 1)
+  assert_eq(hs[0], LaneHandoff::{ id: "t2", a: 0, b: 1, at: 24.0, to: 30.0 })
+  // (a handover from a lane not shown, or within one lane, draws nothing)
+  assert_eq(lane_handoffs([agents[1]], agent_board_test_run()).length(), 0)
+}
+
+test "agent_board: time lanes put each bar at its share of the run, slide now on the compositor, and answer an approval in place" {
+  let agents = signals::signal([agent_info("a", "Scout"), agent_info("b", "Builder", state=AgentState::AgentRunning), agent_info("c", "Critic")])
+  let tasks = signals::signal(agent_board_test_run())
+  let now = signals::signal(20.0)
+  let opened = signals::ref_new("")
+  let rejected = signals::ref_new("")
+  let decide = fn(id : String, d : Decision) {
+    let out : Array[LaneTask] = []
+    for t in tasks.get() {
+      out.push(if t.id == id { LaneTask::{ ..t, decision: d } } else { t })
+    }
+    tasks.set(out)
+  }
+  let preset = test_support_preset()
+  let t = test_support_tester(preset, fn(p) {
     let _ = p.box(fn(col : view::View) -> Unit {
-      let _ = col.width(view::Live::Is(Some(250.0))).shrink(view::Live::Is(0.0))
-      let _ = AgentLanes(col, agents=fn() { agents }, tasks=fn() { tasks }, on_open=fn(_) { () })
+      let _ = col.width(view::Live::Is(Some(720.0))).shrink(view::Live::Is(0.0))
+      let _ = AgentLanes(col, agents=fn() { agents.get() }, tasks=fn() { tasks.get() }, span=fn() { 60.0 }, now=fn() { now.get() }, on_open=fn(id) { opened.v = id }, on_approve=fn(id) {
+        decide(id, Decision::DecisionApproved)
+      }, on_reject=fn(id) {
+        rejected.v = id
+        decide(id, Decision::DecisionDenied)
+      }, title="Q4 report")
     })
   })
-  let name = test_support_words(t, "Scout")
-  let chip = test_support_words(t, "Fix login")
-  let next = test_support_words(t, "Builder")
-  debug_assert(chip.y > name.y + name.h && chip.y < next.y, "the chip under its head: \{chip.y}")
-  debug_assert(chip.x >= name.x - 0.5 && chip.x + chip.w <= 250.0, "the chips from the name's start, inside: \{chip.x}")
+  agent_board_test_craft(t, label="agent lanes")
+  // (each bar at its share of the run, its lane under the one before)
+  let read = test_support_words(t, "Read 12 sources")
+  let draft = test_support_words(t, "Draft report")
+  let publish = test_support_words(t, "Publish")
+  debug_assert(draft.y > read.y && publish.y > draft.y, "lanes one under another: \{read.y} \{draft.y} \{publish.y}")
+  debug_assert(draft.x > read.x + read.w, "Draft starts past where Read ends: \{draft.x} \{read.x + read.w}")
+  debug_assert(publish.x > read.x && publish.x < draft.x, "Publish starts a little into the run: \{publish.x}")
+  assert_eq(test_support_words(t, "1 agent at work").words, "1 agent at work")
+  assert_eq(test_support_words(t, "0:20 / 1:00").words, "0:20 / 1:00")
+  for w in ["0:00", "0:15", "0:30", "0:45", "now"] {
+    assert_eq(test_support_words(t, w).words, w)
+  }
+  // (now moves on within a second: the line and its word slide on the compositor, nothing laid out)
+  let before = test_support_words(t, "now").x
+  test_support_composited(t, fn() { now.set(20.9) }, label="now moves on")
+  let moved = test_support_words(t, "now").x
+  debug_assert(moved > before, "now slid across: \{before} then \{moved}")
+  // (on to the next second: the clock's words turn too, then rest)
+  let _ = test_support_laid(t, fn() { now.set(40.0) })
+  assert_eq(test_support_words(t, "0:40 / 1:00").words, "0:40 / 1:00")
+  debug_assert(test_support_words(t, "now").x > moved, "now further on")
+  assert_eq(test_support_idle(t), 0)
+  // (a bar pressed opens its task)
+  t.click(view::Role::Button, label="Open Draft report")
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(opened.v, "t2")
+  // (the approval answered: Reject turns into what was decided in the same room, nothing laid out)
+  test_support_composited(t, fn() { t.click(view::Role::Button, label="Reject Publish") }, label="rejected in place")
+  assert_eq(rejected.v, "t3")
+  assert_eq(tasks.get()[2].decision, Decision::DecisionDenied)
+  // (a task's state turns its mark in place)
+  test_support_composited(t, fn() {
+    let out : Array[LaneTask] = []
+    for x in tasks.get() {
+      out.push(if x.id == "t2" { LaneTask::{ ..x, state: AgentState::AgentDone } } else { x })
+    }
+    tasks.set(out)
+  }, label="task done")
+  agent_board_test_suite(t, preset)
+  agent_board_test_craft(t, label="agent lanes dark")
   t.dispose()
-  // (side by side where there is room: the chip beside the head, past the head's width)
-  let wide = test_support_tester(test_support_preset(), fn(p) {
+}
+
+test "agent_board: time lanes in a narrow room draw their bars shorter, every one inside; an approval waits in dark too" {
+  let agents = [agent_info("a", "Scout"), agent_info("b", "Builder"), agent_info("c", "Critic")]
+  let approved = signals::ref_new("")
+  // (the task comes to wait on a person only once the lanes are up)
+  let asking = signals::signal(false)
+  let tasks = fn() {
+    let out : Array[LaneTask] = []
+    for x in agent_board_test_run() {
+      out.push(if x.id == "t3" { LaneTask::{ ..x, approval: asking.get() } } else { x })
+    }
+    out
+  }
+  let t = test_support_tester(test_support_preset(dark=true), fn(p) {
     let _ = p.box(fn(col : view::View) -> Unit {
-      let _ = col.width(view::Live::Is(Some(600.0))).shrink(view::Live::Is(0.0))
-      let _ = AgentLanes(col, agents=fn() { agents }, tasks=fn() { tasks }, on_open=fn(_) { () })
+      let _ = col.width(view::Live::Is(Some(420.0))).shrink(view::Live::Is(0.0))
+      let _ = AgentLanes(col, agents=fn() { agents }, tasks~, span=fn() { 60.0 }, now=fn() { 60.0 }, on_open=fn(_) { () }, on_approve=fn(id) { approved.v = id })
     })
   })
-  let side = test_support_words(wide, "Fix login")
-  debug_assert(side.x >= desktop_tokens::agent_node_w && side.y < test_support_words(wide, "Builder").y, "the chip beside its head: \{side.x}")
-  wide.dispose()
+  assert_eq(test_support_count(t, fn(d) { d.words == "Publish" }), 1)
+  let _ = t.frames(4, ms=16.0)
+  asking.set(true)
+  let _ = t.frames(20, ms=16.0)
+  let edge = desktop_tokens::sp_24 + 420.0
+  // (now at the run's end: its word held inside the card)
+  let now_word = test_support_words(t, "now")
+  debug_assert(now_word.x + now_word.w <= edge + 0.5, "now inside the card: \{now_word.x + now_word.w}")
+  for d in t.drawn() {
+    if d.words != "" && d.alpha > 0.0 {
+      debug_assert(d.x + d.w <= edge + 0.5, "\"\{d.words}\" inside the card: \{d.x + d.w}")
+    }
+  }
+  t.click(view::Role::Button, label="Approve Publish")
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(approved.v, "t3")
+  agent_board_test_craft(t, label="agent lanes narrow")
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
 }
 
 test "agent_board: swimlanes wider than their room scroll across inside the well, and a step's arrow follows where the step before it is" {
