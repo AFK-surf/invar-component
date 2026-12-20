@@ -329,7 +329,8 @@ fn chart_numeral_only(s : String) -> Bool {
 ///| A cell of `entries` laid one over another where `row` puts it, as wide as the widest (a column of them all, kept
 ///| unseen, gives it its width, cut to one line of `style`), each drawn only while `shown` says its index (`-1`:
 ///| none), lined up in the cell as `align` says: one swapped for another at once, nothing moved, nothing laid out.
-///| Kept from what is read out.
+///| `size_by`, where said, gives the cell its width instead (a figure's cell: as wide as a figure), what is wider than
+///| it left to overhang its sides, never cut. Kept from what is read out.
 fn chart_swap_cell(
   row : view::View,
   entries : Array[String],
@@ -340,17 +341,21 @@ fn chart_swap_cell(
   ink_by : Option[() -> Int64],
   face : Option[Int],
   align : view::Lies,
+  size_by? : Array[String],
 ) -> view::View {
   // (where each mark stands in the cell: at its start, its middle (each as wide as the cell), or its end)
+  // (a cell sized by `size_by` lets a wider mark stand out past its sides by `figure_overhang` of a letter each side,
+  // never cut to an ellipsis)
+  let out = if size_by is Some(_) { -style.size() * desktop_tokens::figure_overhang } else { 0.0 }
   let edges = match align {
     Start => (Some(0.0), Some(0.0), None, None)
     End => (None, Some(0.0), Some(0.0), None)
-    _ => (Some(0.0), Some(0.0), Some(0.0), None)
+    _ => (Some(out), Some(0.0), Some(out), None)
   }
   let centered = align == view::Lies::Middle
   row.box(fn(cell : view::View) -> Unit {
     let _ = cell
-    .clips(view::Live::Is(true))
+    .clips(view::Live::Is(size_by is None))
     .shrink(view::Live::Is(0.0))
     .hides(view::Live::Is(true))
     .height(view::Live::By(fn() {
@@ -361,7 +366,7 @@ fn chart_swap_cell(
       let i = shown()
       if i < 0 { None } else { Some(i) }
     })
-    let sizer = Label(cell, text=fn() { entries.join("\n") }, style~, weight?=weight, ink~, tabular=true, lines=Lines::Wrap, face?=face)
+    let sizer = Label(cell, text=fn() { size_by.unwrap_or(entries).join("\n") }, style~, weight?=weight, ink~, tabular=true, lines=Lines::Wrap, face?=face)
     let _ = sizer.shrink(view::Live::Is(0.0)).alpha(view::Live::Is(0.0))
     for i in 0..<entries.length() {
       let e = entries[i]
@@ -498,11 +503,21 @@ pub fn FigureLabel(
       for i in 0..<whole_entries.length() {
         marked_entries.push(if i < 10 { whole_entries[i] + "," } else { whole_entries[i] })
       }
+      let digits : Array[String] = []
+      let marked_digits : Array[String] = []
+      for i in 0..<10 {
+        digits.push(whole_entries[i])
+        marked_digits.push(marked_entries[i])
+      }
       let top = w + leads - 1
       for j in 0..=top {
         let p = top - j
         let marked = format.group && p > 0 && p < w && p % 3 == 0
-        let c = chart_swap_cell(art, if marked { marked_entries } else { whole_entries }, fn() { entry_at(p) }, style, weight, ink, ink_by, if p >= w { lead_face } else { figure_face }, view::Lies::Middle)
+        let entries = if marked { marked_entries } else { whole_entries }
+        // (a cell is a figure wide, never as wide as its widest mark (`+`, `−`, `$`), and stands what it shows at its
+        // end: the figures are one width, so they stand as they would in the middle, and a sign or a prefix, narrower
+        // or wider than a figure, stands against the figure after it: `$420`, never `$ 420`)
+        let c = chart_swap_cell(art, entries, fn() { entry_at(p) }, style, weight, ink, ink_by, if p >= w { lead_face } else { figure_face }, view::Lies::End, size_by=if marked { marked_digits } else { digits })
         cells.push(c)
       }
       if decimals > 0 {
@@ -803,7 +818,7 @@ fn chart_band_names(parent : view::View, categories : Array[String], across : Bo
         } else {
           let _ = cell.lines_up(view::Live::Is(Some(view::Along::Middle)))
         }
-        let _ = Caption(cell, text=fn() { c }, lines=Lines::One, centered=!across)
+        let _ = Caption(cell, text=fn() { c }, ink=Ink::Tertiary, lines=Lines::One, centered=!across)
       })
     }
   })
@@ -817,17 +832,75 @@ fn chart_end_names(parent : view::View, categories : Array[String]) -> Unit {
   let _ = parent.box(fn(names : view::View) -> Unit {
     let pad = desktop_tokens::graph_chart_pad
     let _ = names.row(view::Live::Is(true)).padding(view::Live::Is((pad, desktop_tokens::chart_axis_gap, pad, 0.0)))
-    let _ = Caption(names, text=fn() { categories[0] }, lines=Lines::One)
+    let _ = Caption(names, text=fn() { categories[0] }, ink=Ink::Tertiary, lines=Lines::One)
     let _ = names.box(fn(gap : view::View) -> Unit { let _ = gap.grow(view::Live::Is(1.0)) })
     if categories.length() > 1 {
-      let _ = Caption(names, text=fn() { categories[categories.length() - 1] }, lines=Lines::One)
+      let _ = Caption(names, text=fn() { categories[categories.length() - 1] }, ink=Ink::Tertiary, lines=Lines::One)
+    }
+  })
+}
+
+///| The names of a plot's values down its start (Linear Insights' axis: Caption, tabular, the tertiary grey, each level
+///| with its reference line), for a plot of `spec` `height` tall, in figures `format` writes. A slot a line, at most
+///| `chart_value_names_most`, each a figure swapped in place (`FigureLabel`) and slid to its line on the move tempo
+///| from where it is drawn as new values move the lines, a slot no line has faded out: nothing laid out. As wide as the
+///| widest name its first values give it room for (a figure more, `figure_room`).
+fn chart_value_names(parent : view::View, spec : () -> ChartSpec, height : Double, format : FigureFormat) -> Unit {
+  let init = signals::untracked(spec)
+  let pad = init.padding
+  let ph = height - pad.top - pad.bottom
+  let first = chart_value_ticks(init)
+  // (worked out once a change and told to every slot as one: never a fan-out of the spec to each of them)
+  let ticks_now = signals::broadcast_signal(first)
+  let ticks = fn() { ticks_now.get() }
+  let room = figure_room(first.2, format)
+  let mut widest = 0.0
+  for v in first.2 {
+    if v.abs() > widest.abs() {
+      widest = v
+    }
+  }
+  let at_y = fn(tp : (Double, Double, Array[Double]), k : Int) -> Double {
+    let (lo, hi, ts) = tp
+    if k < ts.length() && hi > lo { pad.top + (1.0 - (ts[k] - lo) / (hi - lo)) * ph } else { pad.top + ph }
+  }
+  let _ = parent.box(fn(col : view::View) -> Unit {
+    let _ = col.shrink(view::Live::Is(0.0)).height(view::Live::Is(Some(height))).presses(view::Live::Is(false))
+    col.reacts(fn() { chart_value_ticks(spec()) }, fn(tp) { ticks_now.set(tp) }, at_start=false)
+    // (its width: the widest name, laid out once and never drawn)
+    let sizer = FigureLabel(col, value=fn() { widest }, format=room, style=desktop_tokens::TextStyle::Caption, end=true)
+    let _ = sizer.alpha(view::Live::Is(0.0)).hides(view::Live::Is(true))
+    for i in 0..<desktop_tokens::chart_value_names_most {
+      let k = i
+      let _ = col.box(fn(slot : view::View) -> Unit {
+        let way = motion::NodeWay::new(at_y(first, k))
+        slot.reacts(ticks, fn(tp) {
+          desktop_tokens::go_way(way, slot, at_y(tp, k), desktop_tokens::m_move, reach=height, tint=0.0)
+        }, at_start=false)
+        let _ = slot
+        .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
+        .lines_up(view::Live::Is(Some(view::Along::End)))
+        .presses(view::Live::Is(false))
+        .focusable(view::Live::Is(false))
+        .alpha(view::Live::By(fn() { if k < ticks().2.length() { 1.0 } else { 0.0 } }))
+        // (level with its line: its middle on it)
+        let _ = desktop_tokens::moved_by_way_on_pixels(slot, way, fn(_w : Double, h : Double, t : Double) -> (Double, Double) {
+          (0.0, way.value_at(t) - h * 0.5)
+        })
+        let _ = FigureLabel(slot, value=fn() {
+          let ts = ticks().2
+          if k < ts.length() { ts[k] } else { 0.0 }
+        }, format=room, style=desktop_tokens::TextStyle::Caption, ink=Ink::Tertiary, end=true)
+      })
     }
   })
 }
 
 ///| What every plot of this file shares: the chart atom `height` tall drawing `spec` in the colours `tones` say (read
 ///| from the theme as it is drawn), told of the point under the pointer; a tooltip over it where `tooltip`; `names`
-///| beside it as `axis` says (`0` none, `1` under its bands, `2` beside its bands, `3` at its ends).
+///| beside it as `axis` says (`0` none, `1` under its bands, `2` beside its bands, `3` at its ends); a plot named
+///| under its bands or at its ends (`1`, `3`) has its values named down its start (`chart_value_names`), but where its
+///| values are shares of a whole (`StackOffset::Expand`).
 fn chart_plot(
   parent : view::View,
   spec : () -> ChartSpec,
@@ -843,39 +916,61 @@ fn chart_plot(
   interactive : Bool,
   on_select : (ChartHover) -> Unit,
 ) -> view::View {
-  parent.box(fn(holder : view::View) -> Unit {
-    let _ = holder.shrink(view::Live::Is(0.0))
-    if axis == 2 {
-      let _ = holder.row(view::Live::Is(true))
-      chart_band_names(holder, categories, true)
+  let values_named = (axis == 1 || axis == 3) && signals::untracked(spec).stack_offset != headless_core::StackOffset::Expand
+  parent.box(fn(outer : view::View) -> Unit {
+    let _ = outer.shrink(view::Live::Is(0.0))
+    if axis == 2 || values_named {
+      let _ = outer.row(view::Live::Is(true))
     }
-    let hover = signals::signal(chart_hover_none())
-    let _ = holder.box(fn(plot : view::View) -> Unit {
-      let _ = plot.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
-      let _ = ChartCanvas(
-        plot,
-        spec~,
-        palette=fn() { chart_palette_tones(desktop_tokens::theme(plot), tones) },
-        height~,
-        interactive~,
-        on_hover=fn(h) { hover.set(h) },
-        on_select~,
-        label=fn() { label },
-      )
-      if tooltip && interactive {
-        let _ = ChartTooltip(plot, hover=fn() { hover.get() }, data~, categories~, format~, slices?=slices)
+    if axis == 2 {
+      chart_band_names(outer, categories, true)
+    }
+    if values_named {
+      chart_value_names(outer, spec, height, format)
+    }
+    chart_plot_column(outer, values_named, fn(holder : view::View) -> Unit {
+      let hover = signals::signal(chart_hover_none())
+      let _ = holder.box(fn(plot : view::View) -> Unit {
+        let _ = plot.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+        let _ = ChartCanvas(
+          plot,
+          spec~,
+          palette=fn() { chart_palette_tones(desktop_tokens::theme(plot), tones) },
+          height~,
+          interactive~,
+          on_hover=fn(h) { hover.set(h) },
+          on_select~,
+          label=fn() { label },
+        )
+        if tooltip && interactive {
+          let _ = ChartTooltip(plot, hover=fn() { hover.get() }, data~, categories~, format~, slices?=slices)
+        }
+      })
+      if axis == 1 {
+        chart_band_names(holder, categories, false)
+      } else if axis == 3 {
+        chart_end_names(holder, categories)
       }
     })
-    if axis == 1 {
-      chart_band_names(holder, categories, false)
-    } else if axis == 3 {
-      chart_end_names(holder, categories)
-    }
   })
 }
 
+///| Where a plot and the names under it are made: `outer` itself, or a column of its own filling the room after its
+///| value names where `apart`.
+fn chart_plot_column(outer : view::View, apart : Bool, body : (view::View) -> Unit) -> Unit {
+  if apart {
+    let _ = outer.box(fn(c : view::View) -> Unit {
+      let _ = c.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+      body(c)
+    })
+  } else {
+    body(outer)
+  }
+}
+
 ///| A bar chart of `data` (a bar a series a category; piled where `stacked` or where series share a `stack`), across
-///| where `horizontal`, `height` tall, the names of `categories` under (or beside) its bands, a tooltip telling of the
+///| where `horizontal`, `height` tall, the names of `categories` under (or beside) its bands and, standing up, its values
+///| named down its start on their faint reference lines (`chart_value_names`), a tooltip telling of the
 ///| bar under the pointer in figures `format` writes. The bars turn into a new set of values on the move tempo, from
 ///| where they are drawn; `on_select` told of a bar pressed (or Enter on the one the arrows reached).
 #render_thread
@@ -907,7 +1002,8 @@ pub fn BarChart(
 }
 
 ///| A line chart of `data` (a line a series, a point a category; a series said `dashed` drawn so), on `curve`, `height`
-///| tall, the first and last of `categories` under its ends, a tooltip telling of the points under the pointer.
+///| tall, the first and last of `categories` under its ends, its values named down its start, a tooltip telling of the
+///| points under the pointer.
 #render_thread
 pub fn LineChart(
   parent : view::View,
@@ -1054,7 +1150,36 @@ pub fn RadialBarChart(
   })
 }
 
-///| A trend line (a sparkline): `values` as one line in `tone` (filled under where `area`), no grid, no crosshair,
+///| The span a trend line of `values` is drawn over: its own lowest to highest (a sparkline says how it moved, never
+///| how far from zero, so a rise of a tenth still reads as a rise), its lowest standing `chart_trend_floor` of the span
+///| over the foot so the line and its fill never sit flat on it; `0 … 1` where there is nothing to span.
+pub fn chart_trend_domain(values : Array[Double]) -> (Double, Double) {
+  let mut lo = 0.0
+  let mut hi = 0.0
+  let mut seen = false
+  for v in values {
+    if v == v && v.abs() < 1.0e300 {
+      if !seen || v < lo {
+        lo = v
+      }
+      if !seen || v > hi {
+        hi = v
+      }
+      seen = true
+    }
+  }
+  if !seen {
+    return (0.0, 1.0)
+  }
+  if !(hi > lo) {
+    let half = if lo.abs() > 0.0 { lo.abs() * 0.5 } else { 1.0 }
+    return (lo - half, hi + half)
+  }
+  (lo - (hi - lo) * desktop_tokens::chart_trend_floor, hi)
+}
+
+///| A trend line (a sparkline): `values` as one line in `tone` (filled under where `area`) over their own span
+///| (`chart_trend_domain`), no grid, no crosshair,
 ///| taking no press, `height` tall and `width` wide (as wide as its holder gives it where unsaid; inline beside a figure
 ///| `chart_trend_w`), its line `chart_trend_pad` in from its box. Read out as `label`. A new set of values turns into
 ///| it on the move tempo, laying nothing out.
@@ -1070,12 +1195,16 @@ pub fn TrendLine(
 ) -> view::View {
   let pad = desktop_tokens::chart_trend_pad
   let spec = fn() {
+    let vs = values()
+    let (lo, hi) = chart_trend_domain(vs)
     chart_spec(
       if area { ChartKind::Area } else { ChartKind::Line },
-      series=[chart_series("trend", values())],
+      series=[chart_series("trend", vs)],
       padding=chart_padding(left=pad, top=pad, right=pad, bottom=pad),
       show_grid=false,
       show_crosshair=false,
+      domain_min=lo,
+      domain_max=hi,
     )
   }
   parent.box(fn(box : view::View) -> Unit {
