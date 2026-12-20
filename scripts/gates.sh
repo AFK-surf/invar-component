@@ -137,6 +137,8 @@ if [ -d packages/playground ]; then
   fi
   gate fmt --check --json packages/playground/src/*.pion
   gate check --json packages/playground
+  echo "+ python3 scripts/check_snippets.py"
+  python3 scripts/check_snippets.py
   gate check --target wasm32 --json packages/playground
   if [ "$(uname -s)" = Darwin ] || [ -f /usr/include/gtk-4.0/gtk/gtk.h ]; then
     gate test --deps --json packages/playground
