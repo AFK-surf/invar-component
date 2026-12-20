@@ -29,11 +29,12 @@ fn chat_composer_test_card(t : ui::Tester, th : desktop_tokens::Theme) -> view::
   abort("no composer card drawn")
 }
 
-///| The attachments drawn now: the well fill, `attach_h` tall.
+///| The attachments drawn now: the raised fill on the composer, edged by the hairline, `attach_h` tall.
 fn chat_composer_test_cards(t : ui::Tester, th : desktop_tokens::Theme) -> Array[view::Drawn] {
   let out : Array[view::Drawn] = []
+  let fill = surface_fill_on(th, SurfaceKind::Raised, SurfaceKind::Floating)
   for d in t.drawn() {
-    if d.ground == th.well && test_support_near(d.h, desktop_tokens::attach_h) {
+    if d.ground == fill && d.edge.0 > 0.0 && test_support_near(d.h, desktop_tokens::attach_h) {
       out.push(d)
     }
   }
@@ -557,7 +558,7 @@ test "rich_composer: the plugins going out fade as they were, their rows kept ti
   assert_eq(rows[rows.length() - 1], 0)
 }
 
-test "rich_composer: an attachment's card is concentric with the composer it stands in, its tile with the card" {
+test "rich_composer: an attachment's card is concentric with the composer it stands in, its tile with the card; the card edged by the hairline and flat, its tile the well's grey" {
   let th = desktop_tokens::Theme::light()
   let field = ui::Field::new()
   let files = signals::signal(chat_composer_test_files())
@@ -569,11 +570,128 @@ test "rich_composer: an attachment's card is concentric with the composer it sta
   assert_eq(cards.length(), 3)
   for c in cards {
     debug_assert(c.radius == card_r, "the composer's corner less its padding: \{c.radius}")
+    debug_assert(test_support_near(c.edge.0, desktop_tokens::hair_w), "a hairline: \{c.edge.0}")
+    debug_assert((c.shadow.2 & 0xFFL) == 0L, "flat: no shadow")
   }
   let tile_r = desktop_tokens::concentric(card_r, desktop_tokens::attach_pad)
-  let tiles = test_support_count(t, fn(d) { test_support_near(d.w, desktop_tokens::attach_tile_d) && test_support_near(d.h, desktop_tokens::attach_tile_d) && d.shadow.2 != 0L })
-  let concentric = test_support_count(t, fn(d) {
-    test_support_near(d.w, desktop_tokens::attach_tile_d) && test_support_near(d.h, desktop_tokens::attach_tile_d) && d.shadow.2 != 0L && d.radius == tile_r
-  })
+  let tile_fill = surface_fill_in(th, SurfaceKind::Well, SurfaceKind::Raised, SurfaceKind::Floating)
+  let is_tile = fn(d : view::Drawn) {
+    test_support_near(d.w, desktop_tokens::attach_tile_d) && test_support_near(d.h, desktop_tokens::attach_tile_d) && d.ground == tile_fill
+  }
+  let tiles = test_support_count(t, is_tile)
+  let concentric = test_support_count(t, fn(d) { is_tile(d) && d.radius == tile_r })
   debug_assert(tiles == 3 && concentric == 3, "tiles concentric with their cards: \{concentric} of \{tiles}")
+}
+
+///| Whether two rects (`x`, `y`, `w`, `h`) share any room.
+fn chat_composer_test_overlap(a : (Double, Double, Double, Double), b : (Double, Double, Double, Double)) -> Bool {
+  let (ax, ay, aw, ah) = a
+  let (bx, by, bw, bh) = b
+  ax < bx + bw - 0.01 && bx < ax + aw - 0.01 && ay < by + bh - 0.01 && by < ay + ah - 0.01
+}
+
+test "composer_plugins: put alone in a page it takes its own room where it stands, never over what follows it (an attachment's card, a note); a composer's float over its card in the window's menu layer, clear of its attachments, never cut by what clips it" {
+  let th = desktop_tokens::Theme::light()
+  let plugins = [ComposerPlugin::new("docs", "Docs", icon="book-open", hint="Search guides"), ComposerPlugin::new("git", "Git", icon="git-branch", hint="Inspect diff")]
+  // (alone, as a page shows it: the plugins, then an attachment's card and a note under them)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = ComposerPlugins(p, items=plugins, query=fn() { Some("") }, lit=fn() { 0 }, on_pick=fn(_p) { () })
+    let _ = AttachmentCard(p, title=fn() { "trace.json" }, subtitle=fn() { "18 KB" }, icon="file")
+    let _ = Label(p, text=fn() { "A note under them" })
+  })
+  let _ = t.frames(40, ms=16.0)
+  let menus = t.all(view::Role::Menu, label="Plugins")
+  assert_eq(menus.length(), 1)
+  let menu = menus[0].rect
+  let card = t.all(view::Role::Text, label="trace.json, 18 KB")
+  assert_eq(card.length(), 1)
+  let note = test_support_words(t, "A note under them")
+  debug_assert(!chat_composer_test_overlap(menu, card[0].rect), "the plugins clear of the card")
+  debug_assert(!chat_composer_test_overlap(menu, (note.x, note.y, note.w, note.h)), "the plugins clear of the note")
+  debug_assert(menu.1 + menu.3 <= card[0].rect.1 + 0.01, "the card under the plugins")
+  assert_eq(test_support_idle(t), 0)
+  // (a composer's, with its attachments, in a box that clips it short: over its card, as wide as it, whole)
+  let field = ui::Field::new()
+  let files = signals::signal(chat_composer_test_files())
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(room : view::View) -> Unit {
+      let _ = room.grow(view::Live::Is(1.0))
+    })
+    let _ = p.box(fn(clip : view::View) -> Unit {
+      let _ = clip.clips(view::Live::Is(true)).fills_across(view::Live::Is(true))
+      let _ = RichComposer(clip, field~, on_send=fn(_w) { () }, plugins~, on_plugin=fn(_p) { () }, attachments=fn() { files.get() }, on_remove=fn(_k) { () })
+    })
+  })
+  t.set_frame_period(1000.0 / 240.0)
+  chat_composer_test_tap_words(t)
+  let laid = test_support_laid(t, fn() { t.type_text("@") }, frames=60)
+  let menus = t.all(view::Role::Menu, label="Plugins")
+  assert_eq(menus.length(), 1)
+  let (mx, my, mw, mh) = menus[0].rect
+  let card = chat_composer_test_card(t, th)
+  debug_assert(test_support_near(my + mh, card.y - desktop_tokens::plugin_gap, tol=0.5), "plugin_gap over the card: \{my + mh} \{card.y}")
+  debug_assert(test_support_near(mx, card.x, tol=0.5), "lined up with the card's start: \{mx} \{card.x}")
+  debug_assert(mw <= desktop_tokens::plugin_w + 0.01, "at most plugin_w: \{mw}")
+  for c in chat_composer_test_cards(t, th) {
+    debug_assert(!chat_composer_test_overlap(menus[0].rect, (c.x, c.y, c.w, c.h)), "the plugins clear of an attachment")
+  }
+  // (drawn whole over the box that clips the composer: its rows out past the box's top)
+  debug_assert(test_support_words(t, "Docs").y < card.y, "its rows drawn over the card")
+  // (it grows in on the compositor: laid out as it is made, then nothing on its way, then rest)
+  for i = 1; i < laid.length(); i = i + 1 {
+    debug_assert(laid[i] == 0, "nothing laid out on its way: \{test_support_say(laid)}")
+  }
+  field.let_go()
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "chat_composer: with no control but the send disc, the words and the disc share one row: the card no taller than the disc and its pad, the words' line across the disc's middle; light and dark" {
+  for dark in [false, true] {
+    let th = desktop_tokens::Theme::of(dark)
+    let field = ui::Field::new()
+    let t = chat_composer_test_tester(test_support_preset(dark~), fn(p) {
+      let _ = ChatComposer(p, field~, on_send=fn(_w) { () })
+    })
+    let card = chat_composer_test_card(t, th)
+    let tall = desktop_tokens::composer_btn_d + 2.0 * desktop_tokens::composer_pad
+    debug_assert(test_support_near(card.h, tall, tol=0.5), "one row: \{card.h} (\{tall})")
+    let (fx, fy, _, fh) = t.all(view::Role::TextField)[0].rect
+    let (sx, sy, _, sh) = t.all(view::Role::Button, label="Send")[0].rect
+    debug_assert(test_support_near(fy + fh / 2.0, sy + sh / 2.0, tol=0.5), "the line across the disc's middle: \{fy + fh / 2.0} \{sy + sh / 2.0}")
+    debug_assert(fx < sx, "the words before the disc")
+    assert_eq(test_support_idle(t), 0)
+  }
+}
+
+test "agent_composer: the mode capsule's glyph and name stand in the secondary ink, lifted to ink under the pointer with nothing laid out; an attachment's × too" {
+  let th = desktop_tokens::Theme::light()
+  let field = ui::Field::new()
+  let t = chat_composer_test_tester(test_support_preset(), fn(p) {
+    let _ = AgentComposer(
+      p,
+      field~,
+      on_send=fn(_w) { () },
+      modes=[ComposerMode::new("sparkles", "Plan")],
+      mode=fn() { 0 },
+      on_mode=fn(_i) { () },
+      running=fn() { false },
+      on_stop=fn() { () },
+      attachments=fn() { [ComposerAttachment::new("a", "tokens.pion", subtitle="4.2 KB", icon="file-code")] },
+      on_remove=fn(_k) { () },
+    )
+  })
+  t.set_frame_period(1000.0 / 240.0)
+  assert_eq(test_support_words(t, "Plan").ink, th.ink2)
+  let (mx, my) = test_support_mid_of(t, view::Role::Button, "Mode, Plan")
+  let laid = test_support_laid(t, fn() { t.move_to(mx, my) }, frames=60)
+  debug_assert(test_support_most(laid) == 0, "lifted with nothing laid out: \{test_support_say(laid)}")
+  assert_eq(test_support_words(t, "Plan").ink, th.ink)
+  let (xx, xy) = test_support_mid_of(t, view::Role::Button, "Remove tokens.pion")
+  t.move_to(xx, xy)
+  let _ = t.frames(60, ms=16.0)
+  assert_eq(test_support_words(t, "Plan").ink, th.ink2)
+  t.move_to(4.0, 4.0)
+  let _ = t.frames(30, ms=16.0)
+  assert_eq(test_support_idle(t), 0)
 }
