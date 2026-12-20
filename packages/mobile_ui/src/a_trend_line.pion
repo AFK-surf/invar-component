@@ -59,15 +59,16 @@ fn trend_finite(x : Double) -> Bool {
   x == x && x < 1.0e300 && x > -1.0e300
 }
 
-///| `values` gone through once (`TrendStats`).
-pub fn trend_stats(values : Array[Double]) -> TrendStats {
+///| `values` gone through once (`TrendStats`); when `nonneg` is true, negative values are skipped (treated as timeout
+///| markers rather than numeric samples).
+fn trend_stats_filtered(values : Array[Double], nonneg : Bool) -> TrendStats {
   let mut count = 0
   let mut first = 0.0
   let mut last = 0.0
   let mut least = 0.0
   let mut most = 0.0
   for x in values {
-    if trend_finite(x) {
+    if trend_finite(x) && (!nonneg || x >= 0.0) {
       if count == 0 {
         first = x
         least = x
@@ -85,6 +86,28 @@ pub fn trend_stats(values : Array[Double]) -> TrendStats {
     }
   }
   TrendStats::{ count, first, last, least, most }
+}
+
+///| Combine two `TrendStats` into their joint min/max bounds.
+fn trend_stats_join(a : TrendStats, b : TrendStats) -> TrendStats {
+  if a.count == 0 {
+    return b
+  }
+  if b.count == 0 {
+    return a
+  }
+  TrendStats::{
+    count: a.count + b.count,
+    first: a.first,
+    last: a.last,
+    least: if a.least < b.least { a.least } else { b.least },
+    most: if a.most > b.most { a.most } else { b.most },
+  }
+}
+
+///| `values` gone through once (`TrendStats`).
+pub fn trend_stats(values : Array[Double]) -> TrendStats {
+  trend_stats_filtered(values, false)
 }
 
 ///| The round step (`1`, `1.5`, `2`, `2.5`, `3`, `4`, `5`, `6` or `8` times a power of ten) at least `raw`.
@@ -452,6 +475,10 @@ pub fn trend_lines(
   cols : Int,
   ink~ : Ink = Ink::Accent,
   style~ : TrendStyle = TrendPlot,
+  secondary~ : Array[Double] = [],
+  secondary_ink~ : Ink = Ink::Secondary,
+  bars~ : Bool = false,
+  mark_negative~ : Bool = false,
 ) -> Array[paint::Line] {
   let out : Array[paint::Line] = []
   if !(w > 0.0) || s.empty {
@@ -459,6 +486,7 @@ pub fn trend_lines(
   }
   let top = inset
   let plot = if h - 2.0 * inset > 0.0 { h - 2.0 * inset } else { 0.0 }
+  let foot = top + plot
   if style == TrendPlot {
     let spans = mobile_tokens::trend_ticks - 1
     let rule = mobile_tokens::trend_rule_ink(th)
@@ -473,16 +501,86 @@ pub fn trend_lines(
     let d = if cmp.length() == 1 { mobile_tokens::trend_dot_d } else { mobile_tokens::trend_compare_w }
     out.push(paint::line(cmp, width=d, color=mobile_tokens::trend_compare_ink(th)))
   }
-  let pts = trend_points(values, w, top, plot, lo, hi, cols)
-  if pts.length() > 0 {
-    let d = if pts.length() == 1 {
-      mobile_tokens::trend_dot_d
-    } else if style == TrendBare {
-      mobile_tokens::trend_bare_w
+  if secondary.length() > 0 {
+    let sec_src = if mark_negative {
+      let filtered : Array[Double] = []
+      for v in secondary {
+        filtered.push(if v < 0.0 { 0.0 / 0.0 } else { v })
+      }
+      filtered
     } else {
-      mobile_tokens::trend_line_w
+      secondary
     }
-    out.push(paint::line(pts, width=d, color=ink_of(th, ink)))
+    let sec = trend_points(sec_src, w, top, plot, lo, hi, cols)
+    if sec.length() > 0 {
+      let d = if sec.length() == 1 { mobile_tokens::trend_dot_d } else { mobile_tokens::trend_secondary_w }
+      out.push(paint::line(sec, width=d, color=ink_of(th, secondary_ink)))
+    }
+  }
+  if bars {
+    let n = values.length()
+    if n > 0 {
+      let step_w = w / n.to_double()
+      let raw_bw = step_w * 0.6
+      let bw = if raw_bw < mobile_tokens::trend_bar_min_w {
+        mobile_tokens::trend_bar_min_w
+      } else if raw_bw > mobile_tokens::trend_bar_max_w {
+        mobile_tokens::trend_bar_max_w
+      } else {
+        raw_bw
+      }
+      let col = ink_of(th, ink)
+      for i = 0; i < n; i = i + 1 {
+        let v = values[i]
+        let x = trend_point_x(i, n, w)
+        if mark_negative && trend_finite(v) && v < 0.0 {
+          let y1 = if foot - mobile_tokens::trend_timeout_h > top { foot - mobile_tokens::trend_timeout_h } else { top }
+          out.push(paint::line([(x, foot), (x, y1)], width=bw, color=th.danger))
+        } else if trend_finite(v) && (!mark_negative || v >= 0.0) {
+          let y = trend_point_y(v, top, plot, lo, hi)
+          out.push(paint::line([(x, foot), (x, y)], width=bw, color=col))
+        }
+      }
+    }
+  } else {
+    if mark_negative {
+      let n = values.length()
+      let filtered : Array[Double] = []
+      for i = 0; i < n; i = i + 1 {
+        let v = values[i]
+        if trend_finite(v) && v < 0.0 {
+          let x = trend_point_x(i, n, w)
+          let y1 = if foot - mobile_tokens::trend_timeout_h > top { foot - mobile_tokens::trend_timeout_h } else { top }
+          out.push(paint::line([(x, foot), (x, y1)], width=mobile_tokens::trend_bar_min_w, color=th.danger))
+          filtered.push(0.0 / 0.0)
+        } else {
+          filtered.push(v)
+        }
+      }
+      let pts = trend_points(filtered, w, top, plot, lo, hi, cols)
+      if pts.length() > 0 {
+        let d = if pts.length() == 1 {
+          mobile_tokens::trend_dot_d
+        } else if style == TrendBare {
+          mobile_tokens::trend_bare_w
+        } else {
+          mobile_tokens::trend_line_w
+        }
+        out.push(paint::line(pts, width=d, color=ink_of(th, ink)))
+      }
+    } else {
+      let pts = trend_points(values, w, top, plot, lo, hi, cols)
+      if pts.length() > 0 {
+        let d = if pts.length() == 1 {
+          mobile_tokens::trend_dot_d
+        } else if style == TrendBare {
+          mobile_tokens::trend_bare_w
+        } else {
+          mobile_tokens::trend_line_w
+        }
+        out.push(paint::line(pts, width=d, color=ink_of(th, ink)))
+      }
+    }
   }
   out
 }
@@ -501,22 +599,33 @@ struct TrendSnap {
   rev : Int
   values : Array[Double]
   compare : Array[Double]
+  secondary : Array[Double]
   a : TrendStats
   b : TrendStats
   scale : TrendScale
 }
 
-///| The snapshot of `values` and `compare` owned by `v` (`View::memo_by`, a `signals::computed` let go with the node):
-///| the getters read once each time something they read changes, never by the snapshot's readers.
-fn trend_snapshot(v : view::View, values : () -> Array[Double], compare : () -> Array[Double], bare~ : Bool = false) -> () -> TrendSnap {
+///| The snapshot of `values`, `compare`, and optional `secondary` owned by `v` (`View::memo_by`, a `signals::computed`
+///| let go with the node): the getters read once each time something they read changes, never by the snapshot's readers.
+fn trend_snapshot(
+  v : view::View,
+  values : () -> Array[Double],
+  compare : () -> Array[Double],
+  secondary~ : () -> Array[Double] = fn() { [] },
+  bare~ : Bool = false,
+  mark_negative~ : Bool = false,
+) -> () -> TrendSnap {
   let revs = signals::ref_new(0)
   v.memo_by(fn() {
     revs.v = revs.v + 1
     let vs = values().copy()
     let cs = compare().copy()
-    let a = trend_stats(vs)
-    let b = trend_stats(cs)
-    TrendSnap::{ rev: revs.v, values: vs, compare: cs, a, b, scale: if bare { trend_scale_bare(a, b) } else { trend_scale_of(a, b) } }
+    let ss = secondary().copy()
+    let a = trend_stats_filtered(vs, mark_negative)
+    let b = trend_stats_filtered(cs, mark_negative)
+    let c = trend_stats_filtered(ss, mark_negative)
+    let bc = trend_stats_join(b, c)
+    TrendSnap::{ rev: revs.v, values: vs, compare: cs, secondary: ss, a, b, scale: if bare { trend_scale_bare(a, bc) } else { trend_scale_of(a, bc) } }
   }, fn(_x : TrendSnap, _y : TrendSnap) -> Bool { false })
 }
 
@@ -623,6 +732,9 @@ fn trend_plot(
   interactive~ : Bool = false,
   style~ : TrendStyle = TrendPlot,
   morph~ : () -> Bool = fn() { false },
+  secondary_ink~ : Ink = Ink::Secondary,
+  bars~ : Bool = false,
+  mark_negative~ : Bool = false,
 ) -> Unit {
   let _ = v.height(view::Live::Is(Some(height))).fills_across(view::Live::Is(true))
   if !interactive {
@@ -646,7 +758,7 @@ fn trend_plot(
         None => ()
       }
       on_laid()
-      let lines = trend_lines(th, sn.scale, sn.values, sn.compare, w, height, at, cols, ink~, style~)
+      let lines = trend_lines(th, sn.scale, sn.values, sn.compare, w, height, at, cols, ink~, style~, secondary=sn.secondary, secondary_ink~, bars~, mark_negative~)
       kept.v = Some(TrendLaid::{ rev: sn.rev, w, cols, inset: at, theme: th, lines })
       lines
     }, fn(a : Array[paint::Line], b : Array[paint::Line]) -> Bool { signals::same_ref(a, b) })
@@ -1183,6 +1295,10 @@ pub fn TrendLine(
   on_scrub? : (Option[Int]) -> Unit,
   scrub_label? : (Int) -> String,
   style~ : TrendStyle = TrendPlot,
+  secondary? : () -> Array[Double],
+  secondary_ink~ : Ink = Ink::Secondary,
+  bars~ : Bool = false,
+  mark_negative~ : Bool = false,
 ) -> view::View {
   trend_line_view(
     parent,
@@ -1201,6 +1317,10 @@ pub fn TrendLine(
     on_scrub~,
     scrub_label~,
     style~,
+    secondary?=secondary,
+    secondary_ink~,
+    bars~,
+    mark_negative~,
   )
 }
 
@@ -1225,11 +1345,16 @@ fn trend_line_view(
   old_held~ : signals::Ref[Bool] = signals::ref_new(false),
   scrub_label~ : Option[(Int) -> String] = None,
   style~ : TrendStyle = TrendPlot,
+  secondary? : () -> Array[Double],
+  secondary_ink~ : Ink = Ink::Secondary,
+  bars~ : Bool = false,
+  mark_negative~ : Bool = false,
 ) -> view::View {
   let bare = style == TrendBare
+  let sec_fn = secondary.unwrap_or(fn() { [] })
   parent.box(fn(v : view::View) -> Unit {
     // (one snapshot of the numbers for the plot, the tick numbers and what is said)
-    let snap = trend_snapshot(v, values, compare, bare~)
+    let snap = trend_snapshot(v, values, compare, secondary=sec_fn, bare~, mark_negative~)
     // (without `fade_on`, no `old` snapshot or `NodeWay` is allocated or held; with `fade_on`, `old` holds the
     // leaving snapshot only while `way < 0.5` and is cleared to `None` as soon as the fade passes the turn)
     // (another key chosen with numbers before and after: the line turns point by point (`morph`), the plot drawing the
@@ -1345,7 +1470,7 @@ fn trend_line_view(
               None => false
             }
           }
-          trend_plot(p, geometry, line_share, ink, height, inset, on_laid~, interactive=has_scrub, style~, morph=turns)
+          trend_plot(p, geometry, line_share, ink, height, inset, on_laid~, interactive=has_scrub, style~, morph=turns, secondary_ink~, bars~, mark_negative~)
           if on_scrub is Some(cb) {
             trend_scrub_attach(p, geometry, ink, height, cb, inset~, scrub_label~)
           }

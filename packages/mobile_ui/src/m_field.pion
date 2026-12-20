@@ -212,27 +212,38 @@ fn m_field_clear(
   }, at_once=true)
 }
 
+///| How far in from the sides an `InRow` field stands: `row_side_ctx` when a container sets it, else `row_well_pad`
+///| (`16pt`) inside a `Well`, else `page_x` (`20pt`) on the canvas — matching `Row` / `MenuRow` exactly.
+fn m_field_in_row_side(v : view::View) -> Double {
+  match row_side_ctx.untracked(v) {
+    Some(x) => x
+    None =>
+    if surface_on_ctx.untracked(v) == Some(SurfaceKind::Well) {
+      mobile_tokens::row_well_pad
+    } else {
+      mobile_tokens::page_x
+    }
+  }
+}
+
 ///| `row` laid as a field's row in `style`: its height, its sides (the end's room given to the clear button while it
-///| shows), its things on its middle. `lead`: how far in its start is.
+///| shows), its things on its middle. `lead`: how far in its start is; `end_pad`: how far in its end is while empty.
 fn m_field_row(
   row : view::View,
   style : FieldStyle,
   field : ui::Field,
   clears : Bool,
-  lead : Double,
+  lead : () -> Double,
+  end_pad : () -> Double,
   disabled : () -> Bool,
 ) -> Unit {
-  let pad_x = match style {
-    Filled => mobile_tokens::field_pad_x
-    InRow => mobile_tokens::sp_16
-  }
   let _ = row
   .row(view::Live::Is(true))
   .shrink(view::Live::Is(0.0))
   .lines_up(view::Live::Is(Some(view::Along::Middle)))
   .padding(view::Live::By(fn() {
-    let end = if clears && !disabled() && field.text() != "" { 0.0 } else { pad_x }
-    (lead, 0.0, end, 0.0)
+    let end = if clears && !disabled() && field.text() != "" { 0.0 } else { end_pad() }
+    (lead(), 0.0, end, 0.0)
   }))
   let _ = match style {
     // (the capsule's own height: the clear button's reach on Android stands past it, as the search field's does)
@@ -269,18 +280,33 @@ pub fn TextField(
     Some(k) => k
     None => if secure { hostapi::ime_action_secret } else { hostapi::ime_action_none }
   }
+  let lane = if style == InRow && row_side_ctx.untracked(parent) is None { row_lane_ctx.untracked(parent) } else { None }
   let v = parent.box(fn(r : view::View) -> Unit {
-    let lead = match (style, leading) {
-      (Filled, Some(_)) => mobile_tokens::field_lead_pad
-      (Filled, None) => mobile_tokens::field_pad_x
-      (InRow, _) => mobile_tokens::sp_16
+    let (lead, end_pad) : (() -> Double, () -> Double) = match (style, leading, lane) {
+      (Filled, Some(_), _) => (fn() { mobile_tokens::field_lead_pad }, fn() { mobile_tokens::field_pad_x })
+      (Filled, None, _) => (fn() { mobile_tokens::field_pad_x }, fn() { mobile_tokens::field_pad_x })
+      (InRow, _, Some(line)) => {
+        let side = fn() { lane_pad(parent, line) }
+        text_column_ctx.provide_by(r, side)
+        (side, side)
+      }
+      (InRow, _, None) => {
+        let side = m_field_in_row_side(r)
+        text_column_ctx.provide_is(r, side)
+        (fn() { side }, fn() { side })
+      }
     }
     match style {
       Filled => { let _ = surface(r, SurfaceKind::Well, radius=SurfaceRadius::R(mobile_tokens::field_r)) }
-      InRow => separated_over(r, tone=SeparatorTone::Cut)
+      InRow =>
+      if surface_on_ctx.untracked(parent) == Some(SurfaceKind::Well) {
+        separated_over(r, inset=SeparatorInset::Text, tone=SeparatorTone::Cut)
+      } else {
+        separated_over(r, inset=SeparatorInset::Text)
+      }
     }
     let _ = r.group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
-    m_field_row(r, style, field, clear, lead, disabled)
+    m_field_row(r, style, field, clear, lead, end_pad, disabled)
     match (style, leading, label) {
       (Filled, Some(g), _) => {
         let icon = Glyph(r, name=g, size=mobile_tokens::field_icon, ink=Ink::Secondary)
@@ -304,6 +330,15 @@ pub fn TextField(
       m_field_clear(r, field, clear_label, disabled~)
     }
   })
+  match lane {
+    Some(line) => {
+      let _ = v.margin(view::Live::By(fn() {
+        let x = lane_box_x(parent, line)
+        (x, 0.0, x, 0.0)
+      }))
+    }
+    None => ()
+  }
   m_field_error_slot(parent, v, style, error)
   v
 }
@@ -326,24 +361,53 @@ pub fn TextArea(
 ) -> view::View {
   let type_style = m_field_style(style)
   let most = if max_lines < min_lines { min_lines } else { max_lines }
+  let lane = if style == InRow && row_side_ctx.untracked(parent) is None { row_lane_ctx.untracked(parent) } else { None }
   let v = parent.box(fn(a : view::View) -> Unit {
-    let pad = match style {
+    let pad_y = match style {
       Filled => {
         let _ = surface(a, SurfaceKind::Well, radius=SurfaceRadius::R(mobile_tokens::field_r))
-        (mobile_tokens::field_pad_x, mobile_tokens::area_pad_y)
+        mobile_tokens::area_pad_y
       }
       InRow => {
-        separated_over(a, tone=SeparatorTone::Cut)
-        (mobile_tokens::sp_16, (mobile_tokens::well_row_h - type_style.line()) / 2.0)
+        if surface_on_ctx.untracked(parent) == Some(SurfaceKind::Well) {
+          separated_over(a, inset=SeparatorInset::Text, tone=SeparatorTone::Cut)
+        } else {
+          separated_over(a, inset=SeparatorInset::Text)
+        }
+        (mobile_tokens::well_row_h - type_style.line()) / 2.0
+      }
+    }
+    let pad = match (style, lane) {
+      (Filled, _) => view::Live::Is((mobile_tokens::field_pad_x, pad_y, mobile_tokens::field_pad_x, pad_y))
+      (InRow, Some(line)) => {
+        text_column_ctx.provide_by(a, fn() { lane_pad(parent, line) })
+        view::Live::By(fn() {
+          let x = lane_pad(parent, line)
+          (x, pad_y, x, pad_y)
+        })
+      }
+      (InRow, None) => {
+        let x = m_field_in_row_side(a)
+        text_column_ctx.provide_is(a, x)
+        view::Live::Is((x, pad_y, x, pad_y))
       }
     }
     let _ = a
     .row(view::Live::Is(true))
     .shrink(view::Live::Is(0.0))
-    .padding(view::Live::Is((pad.0, pad.1, pad.0, pad.1)))
+    .padding(pad)
     .group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
     let _ = m_field_words(a, field, placeholder, label.unwrap_or(placeholder), type_style, min_lines=min_lines, max_lines=most, disabled~)
   })
+  match lane {
+    Some(line) => {
+      let _ = v.margin(view::Live::By(fn() {
+        let x = lane_box_x(parent, line)
+        (x, 0.0, x, 0.0)
+      }))
+    }
+    None => ()
+  }
   m_field_error_slot(parent, v, style, error)
   v
 }
