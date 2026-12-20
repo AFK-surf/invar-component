@@ -17,6 +17,10 @@ whole library to another style, base colour, accent, font, icon set or material 
 Every component follows the Pion-JSX protocol: first argument `parent : view::View`, returns `view::View`. Rules for
 changing the library: [AGENTS.md](AGENTS.md). Gates: `bash scripts/gates.sh`.
 
+Building with the libraries (for people and agents): [skills/invar-desktop](skills/invar-desktop/SKILL.md) for desktop
+windows (the design language, every token's number, the motion contract, whole-screen recipes and a catalog of all 137
+components) and [skills/invar-mobile](skills/invar-mobile/SKILL.md) for phone screens.
+
 ## Use
 
 ```toml

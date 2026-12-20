@@ -1,0 +1,399 @@
+# invar-desktop motion
+
+How the Desktop library moves, with every number, and how to add motion that keeps its contract. Tokens are in
+`packages/desktop_tokens/src/motion.pion` (and each component's own token file); the molecules that drive motion are
+`packages/desktop_ui/src/m_*.pion`; the gates are `packages/desktop_audit/src/perf.pion`.
+
+Contents: [1 The contract](#1-the-contract) · [2 Should it move at all](#2-should-it-move-at-all) ·
+[3 The four tempos](#3-the-four-tempos) · [4 Springs and curves](#4-springs-and-curves) · [5 Coming in](#5-coming-in) ·
+[6 Going out](#6-going-out) · [7 Interruption and handoff](#7-interruption-and-handoff) ·
+[8 Continuity when layout changes](#8-continuity-when-layout-changes) · [9 Press and hover](#9-press-and-hover) ·
+[10 Landing and rest](#10-landing-and-rest) · [11 Reduced motion](#11-reduced-motion) ·
+[12 Writing a motion](#12-writing-a-motion) · [13 Testing a motion](#13-testing-a-motion)
+
+## 1 The contract
+
+Three numbers, held by tests on every component:
+
+| Rule | Token / gate | Meaning |
+|---|---|---|
+| 240 Hz | `frame_budget_ms` = 1000 / 240 = 4.167 ms | every frame of a motion is drawn within it; what steps by the clock steps at least this often |
+| `laid == 0` | `desktop_audit::assert_motion_composited`, `assert_240hz_budget` | on a frame of motion nothing is laid out: only what the compositor draws changes (a place, a scale, an opacity, a colour, a ground's shape) |
+| `idle == 0` | `desktop_audit::assert_idle_quiet` (2000 ms) | at rest nothing is drawn and nothing asks for a frame |
+
+And one about data: work never grows with how much a component holds. Lists are windowed (`DataTable`, `Command`,
+`Select`, `PeopleList`, `MessageScroller` make only the rows in sight), never walked.
+
+The way to keep `laid == 0`: lay out once, at the act, at the final shape; then move only what the compositor draws.
+Never animate a `width`, a `height`, a `padding` or a `gap`.
+
+## 2 Should it move at all
+
+Decide by how often a person does it and whether the keyboard did it. What is done a hundred times a day, or called up
+by a key, is answered on the next frame with no way between.
+
+| No animation (whole on the frame it changes) | Source |
+|---|---|
+| `CommandDialog` opening and closing, its scrim with it | `command_at_once = true` |
+| A solid menu opening and closing: `DropdownMenu`, `ContextMenu`, `Menubar`'s menus (and the swap between them), `ProfileMenu` | `m_menu_card.pion` |
+| `Select`'s option card opening and closing | `select.pion` |
+| The highlight the pointer sweeps and the keys step: a palette's row, a menu's row, a select's option, a list `Item`, a table's row (hover and chosen) | `selection_fill(instant=true)`, `a_menu_mark.pion`, `a_select_face.pion`, `a_table_row.pion` |
+| A check box's tick and a radio's dot ("a state, not a motion") | `a_check_box.pion`, `a_radio_mark.pion` |
+| A tooltip shown while its neighbour's is up (no delay, no way between) | `tooltip.pion` |
+
+| Animated | Tempo |
+|---|---|
+| A hover or press wash, a colour turning, a link's underline, a field's clear button | `Micro` |
+| What pops over beside its control: a popover, a tooltip (first of its group), a hover card; a field's error; a chip, an attachment coming or going; a tree row opening; a data table's sort arrow | `Small` |
+| What moves or reshapes inside a bar or a panel: a segmented knob, a tab's mark, an accordion, a sidebar turning into a rail, a composer growing, a message coming in, a dropdown card of a combobox or a date picker | `Medium` |
+| A dialog, a sheet, a drawer | `Large` |
+
+Liquid glass is the one exception to the solid menu rule: where a subtree's material is `LiquidGlass`, a control
+turns into its menu and back (`MenuMorph`).
+
+## 3 The four tempos
+
+`desktop_tokens::Motion`: each a critically damped spring in and a quicker one out. `exit_share = 0.7`: an exit takes
+70% of its entry's response.
+
+| `Motion` | Response in (s) | Response out (s) | For |
+|---|---|---|---|
+| `Micro` | 0.12 | 0.084 | a hover, a press, a colour or a wash turning |
+| `Small` | 0.16 | 0.112 | what pops over beside its control |
+| `Medium` | 0.22 | 0.154 | what moves or reshapes within a bar or a panel |
+| `Large` | 0.26 | 0.182 | a dialog, a sheet, a drawer |
+
+```pion
+desktop_tokens::Motion::Small.enter()       // motion::Spec: spring_of(1.0, 0.16)
+desktop_tokens::Motion::Small.exit()        // spring_of(1.0, 0.112)
+desktop_tokens::Motion::Small.toward(open)  // enter where `open`, else exit
+```
+
+Every one is under 300 ms. Named uses: `m_hover_in` / `m_hover_out` (`Micro`), `float_tempo` (`Small`), `slide_tempo`
+and `sidebar_tempo` (`Medium`), `m_fold_open` / `m_fold_close` (`Medium`), `m_present` / `m_dialog` (`Large`).
+
+## 4 Springs and curves
+
+`spring_of(damping, response)`: unit mass, stiffness = (2π / response)², damping ratio 1.0 (critical) unless a hand
+threw it. Critical damping never passes its end, so it never draws frames that show nothing new.
+
+| Spring | Damping / response (s) | For |
+|---|---|---|
+| `m_press_in` | 1.0 / 0.08 | a press going in the moment the pointer comes down (there in about 80 ms) |
+| `m_press` | 1.0 / 0.16 | the press's release |
+| `m_choose` | 1.0 / 0.17 | a choice's colours, a tick, an icon turning into another |
+| `m_leave` (`m_select_leave`) | 1.0 / 0.10 | a small thing taken away, quicker than any way it came |
+| `m_move` | 1.0 / 0.22 | a pill sliding, a row making way |
+| `m_knob` | 1.0 / 0.13 | a switch's knob |
+| `m_snap` | 1.0 / 0.22 | settling back, a height changing after a release |
+| `m_present` / `m_present_close` | 1.0 / 0.26 · 0.182 | a sheet or an overlay |
+| `m_dialog` / `m_dialog_close` | 1.0 / 0.26 · 0.182 | a dialog's card |
+| `m_sonner` / `m_sonner_out` | 1.0 / 0.36 · 0.252 | a toast's place in its stack |
+| `m_lift` | 0.7 / 0.30 | a row taken to be moved |
+| `m_select_pop` | 0.72 / 0.16 | a chosen mark popping (a thumb, a selection circle) |
+| `m_slider_lift_in` / `_out` | 0.95 / 0.16 · 1.0 / 0.12 | a slider's knob under the pointer |
+
+Only what a hand lifts or pops is under-damped. A button, a menu, a dialog never bounces.
+
+The token file also defines springs no desktop component calls at this revision (`m_fling` 0.8 / 0.30, `m_push_pt`
+1.0 / 0.30, `m_toast` 1.0 / 0.20, `m_menu_open` 0.75 / 0.24, `m_menu` 1.0 / 0.19). Take one of them by name before
+adding a new spring.
+
+Curves by the clock (for a fade that follows no spring):
+
+| Curve | Bezier | For |
+|---|---|---|
+| `emil_ease_out` | `cubic-bezier(0.23, 1, 0.32, 1)` | anything coming in or going out: quickest on its first frame, settling softly |
+| `emil_ease_in_out` | `cubic-bezier(0.77, 0, 0.175, 1)` | something already on screen moving from one place to another (defined; components move on springs instead) |
+| `emil_ease_drawer` | `cubic-bezier(0.32, 0.72, 0, 1)` | a panel sliding in from an edge (defined; `Sheet` and `Drawer` slide on `m_present`) |
+
+| Tween | ms | For |
+|---|---|---|
+| `m_fade_reduced` | 120 | any fade with motion reduced |
+| `m_fade_out` (`fade_out_ms`) | 95 | an overlay closed part way in, faded where it stands |
+| `m_menu_fade_out` | 95 | a glass menu's group going |
+| `m_step_in` / `m_step_out` | 160 / 100 | a card's step crossing to the next (§8) |
+
+Never an ease-in for what comes or goes: it delays the first frame, the one a person is watching for.
+
+## 5 Coming in
+
+Never from nothing. A thing that comes in grows a touch and fades, its words readable from the first frame.
+
+| From scale | Token | What |
+|---|---|---|
+| 0.96 | `float_from_scale`, `menu_from_scale`, `dropdown_from_scale`, `dialog_from_scale`, `msg_from_scale`, `viewer_from_scale` | a popover, a tooltip, a hover card, a dropdown, a dialog, a sent message, the photo viewer |
+| 0.92 | `pop_from_scale`, `media_from_scale` | a field's clear button, a new thumbnail |
+| 0.90 | `badge_from_scale`, `msg_thumb_pop_from` | a badge changing, a thumb chosen |
+
+0.90 is the floor: nothing in the library enters from a smaller scale.
+
+Where it grows from (`about=` on `View::scale`):
+
+| Pivot | What |
+|---|---|
+| `view::Pivot::FromBeside` | anything anchored to a control: the side it stands off (`m_float.pion`, `m_dropdown.pion`, a model picker's list, a composer's plugins). It grows out of its control, flipped with it when it turns to the other side |
+| `view::Pivot::At(0.5, 0.5)` | a dialog (the middle of the window), a badge, an item-aligned select |
+| `view::Pivot::At(0.5, 0.0)` | the command palette (its top) |
+| `view::Pivot::At(1.0, 1.0)` / `At(0.0, 1.0)` | one's own bubble (the foot's end) / an answer (the foot's start) |
+
+A floating card also starts a little nearer its control (`tooltip_rise` 4pt, `dialog_rise` 8pt for a morphing tray,
+`msg_rise` 12pt for a message, `field_error_rise` 4pt for an error). It is made with its control and laid out once,
+out of sight, so opening lays nothing out.
+
+Delays before a hover opens anything: a tooltip 500 ms (`tooltip_delay_ms`), a hover card 500 ms to open and 200 ms to
+close, a submenu 120 ms to open and 150 ms to close. A pointer passing over a toolbar opens nothing.
+
+## 6 Going out
+
+- Quicker than it came: `exit_share` 0.7 on every tempo; a toast leaves its stack on 0.252 s against 0.36 in; a step
+  fades out in 100 ms against 160 in.
+- The window is given back on the first frame of the way out. A closing dialog, sheet, drawer, popover, dropdown or
+  menu takes no press and no key and is read out as nothing from the moment it starts to go: a press on what is
+  under the fading card reaches it. Nothing waits for an exit to finish.
+- A control faded under `press_seen_least` (0.5) takes no press: nothing is pressed through where it is no longer seen.
+- Those after a thing taken away close in on `m_move` at the same time; they never wait for it.
+- The keys go back to what had them as the overlay opened.
+
+## 7 Interruption and handoff
+
+Every way goes on from where it is drawn when it is turned, as fast as it was going. There is no "finish, then
+reverse", no snap to an end.
+
+- `go_way(way, n, to, spec, …)` reads the way's place and speed at the cause's moment (`way.value_at`,
+  `way.speed_at`) and sets out from there. `way_on(v, on, spec?, back?, …)` is one way from 0 to 1 that follows a
+  boolean, with `back` the quicker spring out.
+- A release hands its speed on: a segmented knob, a switch's knob and a drawer land where their speed would carry them.
+  `move_handoff(speed, d)` caps a speed at what the spring can stop by its end (ω · |d|), and takes none of a speed
+  pointing away from the end, so a hand-off never overshoots.
+- A drawer comes to rest at the place nearest to where its speed would take it `drawer_project_ms` 160 ms ahead, or
+  goes away flung down faster than `drawer_fling_speed` 1.2pt/ms; past its top it gives `drawer_rubber_share` 0.3pt a
+  point.
+- A dialog, a sheet, a popover or a dropdown asked again on its way out turns back from where it is drawn.
+- A toast said while the one before is still on its way in sets out as fast as that one goes: a burst comes in as a
+  train.
+
+## 8 Continuity when layout changes
+
+When an act changes a card's size (a fold opened, a view switched, a row added), nothing may jump: not the card, not
+what is inside it, not what stands round it.
+
+### 8.1 `m_reshape`: one layout, then the compositor
+
+The card is laid out once, at the act, at the height it comes to. Then, worked out from the card up to the window's
+root at that moment:
+
+- the card and every box holding it draw their ground, and what cuts what they hold, from the shape they stood in to
+  the one they are laid out in;
+- everything else those boxes hold (what stands under the card, over it in a centred stage, beside it in a row) goes
+  from where it was drawn to its place;
+- what the card holds and said to go with it (`Reshape::rides`) does the same.
+
+Nothing is laid out on a frame of its way, nothing is drawn at rest, a second change on its way goes on from where
+each node is drawn. This recipe compiles and passes `assert_240hz_budget` opened, folded and turned back mid-way:
+
+```pion
+#render_thread
+pub fn DeploymentCard(parent : view::View, open~ : signals::Signal[Bool]) -> view::View {
+  // (the cause: any value naming the state that changes the card's height)
+  let reshape = desktop_ui::reshape_for(parent, fn() { open.get() })
+  desktop_ui::Card(parent, style=desktop_ui::CardStyle::CardRaised, children=fn(card) {
+    // (said as the card is made, before what it holds)
+    reshape.card(card)
+    let _ = desktop_ui::CardHeader(card, title=fn() { "Production" }, description=fn() { "Deployed 5 minutes ago" }, action=fn(end) {
+      let _ = desktop_ui::Button(
+        end,
+        label=fn() { if open.get() { "Hide details" } else { "Show details" } },
+        // (the change made as one transition: every node sets out from where it is drawn)
+        on_press=fn() { reshape.change(fn() { open.set(!open.untracked()) }) },
+        kind=desktop_ui::ButtonKind::Ghost,
+        size=desktop_ui::ButtonSize::S,
+      )
+    })
+    let _ = card.box(fn(more : view::View) -> Unit {
+      // (hidden: as tall as nothing, cut, unpressable, unread, its gap taken back; laid out all along)
+      let _ = desktop_ui::reshape_hides(more, fn() { !open.get() }, gap=fn() { desktop_tokens::theme(more).gap(desktop_tokens::card_gap) })
+      reshape.rides(more)
+      let _ = desktop_ui::DataList(more, label="Deployment", items=[
+        desktop_ui::DataItem::new("Commit", desktop_ui::DataValue::Copy("3f9c2ab")),
+        desktop_ui::DataItem::new("Region", desktop_ui::DataValue::Words("eu-west")),
+        desktop_ui::DataItem::new("Status", desktop_ui::DataValue::Tag("Healthy", desktop_ui::Ink::Positive)),
+      ])
+    })
+  })
+}
+```
+
+The four parts: `reshape_for(parent, by, motion=Motion::Medium)` (the cause; its exit spring is used as the cause
+turns back to where it began), `Reshape::card(card)`, `Reshape::change(fn)` (a `view::transition`) and
+`Reshape::rides(v)` for what moves inside. Set the state anywhere but inside `change` and the card jumps: the test
+below then fails.
+
+`Accordion`, `Collapsible`, `TreeView`, `Sidebar`, `DataTable`'s column toggles, `ChatComposer` and `Dialog` already do
+this. Reach for `reshape_for` only for a card of your own.
+
+### 8.2 `SlideMark`: a chosen mark that slides
+
+A tab's underline, a segmented knob, a navigation menu's panel: one node laid over the whole row once, drawn as a
+shape off its box. Where each choice stands is told as the row is laid out, never measured on a frame of motion. It
+goes straight from the place and size it is drawn at to the one it goes to, however many choices it passes, on
+`slide_tempo`. Use `Tabs`, `Segmented`, `TabNav`; do not move a highlight by animating a margin.
+
+### 8.3 Steps that cross, never a gap
+
+A floating card going from one step to the next (`MorphTray`, `QuestionCard`): the next is laid out at once and fades
+in from the first frame on a ground of the card's own colour (`step_in_ms` 160), the one it leaves fades out at the
+same time, quicker (`step_out_ms` 100). At every frame what the two show together is more than half seen. Waiting for
+the old step to be gone before the new comes is a gate failure (`STEP_FADE_GAP`).
+
+### 8.4 Everything else the library already carries
+
+A field's error fades in over its description's kept line (nothing round the field moves). A clear button's room is
+kept whether it shows or not. A sorted column's arrow turns half a turn. A streamed word fades in where it is laid
+out. In each case the room is reserved first, and only an opacity, a turn or a place is animated.
+
+## 9 Press and hover
+
+- A desktop's press is a colour, never a scale. The ground turns a little darker on `m_press_in` the moment the
+  pointer comes down (never as it lifts) and back on `m_press`. Nothing is shrunk, swelled or lifted. An ink ground
+  turns `press_ink_to_canvas` 18% towards the canvas instead (a darkening wash does not show on ink).
+- Hover is a quieter press: `hover_share` 0.6 of the press's wash, on `m_hover_in` / `m_hover_out` (`Micro`). On rows
+  a pointer sweeps (a menu, a table, a list) it is drawn on the very frame, with no way.
+- What a press shows reads `View::press_shown()`, never `pressed()` (`VISUAL_PRESSED`): `press_shown` is the press as
+  it should be seen, at once, but a moment late inside what scrolls, so a scroll flashes nothing. Gating it by
+  `window_held()` swallows a quick tap's pulse (`HELD_GATES_PRESS_SHOWN`).
+- A look only a hover reaches is a fault: show it under a finger and to the keyboard too
+  (`hovered() || press_shown() || focused()`: `HOVER_WITHOUT_PRESS`).
+- A control a hover fades in must not take presses while it is unseen: gate `.presses(` or `.show(` by the same state
+  (`HOVER_CLICK_THROUGH`).
+- A press that turns into a scroll (past the touch slop) is called off. A pointer slid off the target lets the wash
+  go back and does nothing as it lifts there.
+
+All of it comes with `desktop_ui::Pressable` (or `pressable(v, …)`); never rebuild it.
+
+## 10 Landing and rest
+
+A spring is stopped when what it draws can no longer be told from its end, so it never asks for frames no one sees:
+
+- a place or a size lands within `land_px` 0.5 of a device pixel;
+- a colour or an opacity lands within `land_level` 1/255 of a channel;
+- measured against the slowest frame a host draws a spring's tail at (`land_frame_ms`, 60 Hz).
+
+`go_way` works the threshold out for each way from how far it moves (`reach`, points a unit) and how much it turns a
+colour (`tint`: `turn_tint`, `fade_tint` of the theme's colours). Say them truthfully: a way with `reach` and `tint`
+left at their defaults lands as late as the widest change there is.
+
+A host may draw only the frames it is asked for. `moved_by_way(v, way, f)` subscribes to the way so a way said anew
+from rest moves `v` there too; every moving `NodeWay` goes through it. Something as big as the window (a sheet, a
+drawer, a pushed page) uses `moved_by_way_on_pixels`, which sets it on whole device pixels so its words are moved, not
+set again at each phase between pixels.
+
+## 11 Reduced motion
+
+`ui::reduced_motion()` (the system's Reduce Motion). Nothing is removed: a state still changes, it stops travelling.
+
+| What | With motion reduced |
+|---|---|
+| Any way said through `go_way` / `way_on` | there at once, or a fade where `reduced_fade_ms` is given |
+| A fade that stays | `m_fade_reduced`: 120 ms on `emil_ease_out` |
+| A popover, a tooltip, a hover card (`FloatWays`) | only fades, in place: no scale, no rise |
+| A dropdown card | only fades (`dropdown_reduced_fade_ms` 120) |
+| A dialog | only fades, in place (`fade_out_ms` 95) |
+| A sheet | fades in place, no slide |
+| A drawer | fades in and out where it rests; a drag lets go at once to where it lands |
+| A reshaped card, an accordion, a tree, a sidebar | at its new shape at once |
+| A tab's mark, a segmented knob | there at once |
+| A toast stack | each toast there at once |
+| A message coming in | fades |
+| A streamed answer, a thinking mark | there at once |
+| A press or hover wash | there at once |
+| A spinner, a skeleton | held still, asking for no frame |
+| A glass menu | not scaled |
+
+A new motion says its own reduced form the same way: read `signals::untracked(ui::reduced_motion)` once where the way
+is said, or pass `reduced_fade_ms`.
+
+## 12 Writing a motion
+
+For app code, in this order:
+
+1. Use the component that already moves (`Tabs`, `Accordion`, `Popover`, `Sonner`, …).
+2. A card of your own that changes size: `reshape_for` (§8.1).
+3. A floating card of your own beside a control: `FloatWays` + `float_beside` (`m_float.pion`).
+4. A two-state look of your own: one way that follows a boolean, drawn by the compositor (compiled, and held to
+   `assert_240hz_budget` in and out):
+
+```pion
+#render_thread
+pub fn SavedHint(parent : view::View, on~ : () -> Bool) -> view::View {
+  parent.box(fn(hint : view::View) -> Unit {
+    // (one way from 0 to 1 that follows `on`: in on the tempo's spring, out on its quicker one, from where it is drawn)
+    let shown = desktop_tokens::way_on(
+      hint,
+      on,
+      spec=desktop_tokens::Motion::Small.enter(),
+      back=desktop_tokens::Motion::Small.exit(),
+      // (how far a unit of it turns a colour here, so it lands as soon as no channel can tell)
+      tint_by=fn() { desktop_tokens::fade_tint(desktop_ui::surface_fill_here(hint), desktop_tokens::theme(hint).ink2) },
+      reduced_fade_ms=120.0,
+    )
+    let _ = hint.owns(fn() { shown.stop() })
+    // (an opacity alone: nothing is laid out as it comes and goes, and unseen it is not read out)
+    let _ = hint.group_alpha(view::Live::By(fn() { shown.shown(hint) })).hides(view::Live::By(fn() { !on() }))
+    let _ = desktop_ui::Footnote(hint, text=fn() { "All changes saved" })
+  })
+}
+```
+
+Rules for every motion:
+
+- A tempo from `Motion`, or a named `m_*` token. A new spring goes into `desktop_tokens` first.
+- Compositor properties only: a place (`moved_by_way`), a `scale`, an opacity (`group_alpha`), a `turn`, a colour, a
+  ground's drawn shape.
+- From where it is drawn (`go_way`), an exit quicker than its entry (`back=`), a reduced form.
+- No way for what a key called up or a pointer sweeps.
+- Inside the library: every moving `NodeWay` through `moved_by_way`; molecules drive, atoms paint.
+
+## 13 Testing a motion
+
+`desktop_audit` (a dev-dependency) reads a screen through `ui::Tester` as a host that draws only the frames asked for:
+
+```pion
+test "deployment card: opens and folds on the compositor, turned back mid-way, and rests" {
+  let open = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      desktop_tokens::provide_suite(p, fn() { desktop_tokens::SuitePreset::default() })
+      let _ = p.fill().padding(view::Live::Is((desktop_tokens::sp_24, desktop_tokens::sp_24, desktop_tokens::sp_24, desktop_tokens::sp_24))).gap(view::Live::Is(desktop_tokens::sp_12))
+      let _ = DeploymentCard(p, open~)
+      // (what stands under the card rides down with it: it never jumps)
+      let _ = desktop_ui::Body(p, text=fn() { "Next section" })
+    })
+  }, w=720.0, h=480.0, dark=false, platform=0)
+  let _ = t.frames(30, ms=16.0)
+  let _ = desktop_audit::assert_240hz_budget(t, during=fn() { t.tap_by_name("Show details") }, label="open")
+  desktop_audit::assert_idle_quiet(t, label="open, at rest")
+  // (pressed again a few frames into its way back: it turns from where it is drawn, still laying nothing out)
+  t.tap_by_name("Hide details")
+  let _ = t.frames(3, ms=4.0)
+  let _ = desktop_audit::assert_240hz_budget(t, during=fn() { t.tap_by_name("Show details") }, label="turned back")
+  desktop_audit::assert_idle_quiet(t, label="turned back, at rest")
+  // (motion reduced: there at once)
+  t.set_reduce_motion(true)
+  t.tap_by_name("Hide details")
+  let _ = t.frames(4, ms=16.0)
+  desktop_audit::assert_idle_quiet(t, label="reduced")
+  t.dispose()
+}
+```
+
+| Assertion | Holds |
+|---|---|
+| `assert_240hz_budget(t, during~, frames=120, exempt=1, opens=2, max_nodes?, max_insts?)` | at 4.167 ms a frame, every motion frame after the change's own first lays out nothing; at least one motion frame was drawn; optional node and instance caps |
+| `assert_motion_composited(t, during~, frames=60, exempt=1)` | the same at the Tester's own frame period |
+| `assert_idle_quiet(t, ms=2000.0, most=0)` | at rest no frame is drawn over 2 s |
+| `assert_host_driven_motion(t, act~, probe~)` | it moved, not jumped: at least 5 frames, 3 distinct values, 1pt of travel |
+| `assert_lands_near(t, act~, probe~)` | how a spring lands, in least steps |
+
+A change that should be at once (a highlight, a solid menu) is tested the other way round: at most one frame drawn,
+nothing laid out, then rest.
