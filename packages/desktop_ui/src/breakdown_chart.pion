@@ -62,15 +62,56 @@ pub fn breakdown_total(items : Array[BreakdownItem]) -> Double {
   sum
 }
 
-///| The share of the whole the `i`th of `items` is (`0 … 1`; none of none).
-pub fn breakdown_share(items : Array[BreakdownItem], i : Int) -> Double {
-  let total = breakdown_total(items)
-  if i < 0 || i >= items.length() || !(total > 0.0) {
-    0.0
-  } else {
-    let v = items[i].value
-    if v == v && v > 0.0 { v / total } else { 0.0 }
+///| Whether `v` is an amount a share is taken of: a number, finite, above zero (a negative, `NaN` or an infinity is
+///| none of the whole, as the bar of shares draws it).
+fn breakdown_counts(v : Double) -> Bool {
+  v == v && v > 0.0 && v < 1.0e300
+}
+
+///| The whole the shares of `items` are of: the sum of the amounts above zero, each finite (what the bar of shares
+///| fills), so no share is under `0` or past `1`.
+pub fn breakdown_whole(items : Array[BreakdownItem]) -> Double {
+  let mut sum = 0.0
+  for it in items {
+    if breakdown_counts(it.value) {
+      sum = sum + it.value
+    }
   }
+  sum
+}
+
+///| The share of the whole (`breakdown_whole`) the `i`th of `items` is (`0 … 1`; none of none, none of a negative or
+///| an infinity). One part's alone: `breakdown_shown` has every part's in one walk.
+pub fn breakdown_share(items : Array[BreakdownItem], i : Int) -> Double {
+  if i < 0 || i >= items.length() {
+    return 0.0
+  }
+  breakdown_share_of(items[i].value, breakdown_whole(items))
+}
+
+///| `v`'s share of `whole`.
+fn breakdown_share_of(v : Double, whole : Double) -> Double {
+  if whole > 0.0 && breakdown_counts(v) { v / whole } else { 0.0 }
+}
+
+///| A part of a breakdown as it is shown: its place `at`, the part, its tone and its share of the whole (`0 … 1`).
+#derive(Eq)
+pub struct BreakdownShown {
+  pub at : Int
+  pub item : BreakdownItem
+  pub tone : ChartTone
+  pub share : Double
+}
+
+///| Every part of `items` as it is shown, its name, its tone and its share from the one set of parts: the whole summed
+///| once, a share a part from it, `O(N)` in all (never the whole summed again a row).
+pub fn breakdown_shown(items : Array[BreakdownItem]) -> Array[BreakdownShown] {
+  let whole = breakdown_whole(items)
+  let out : Array[BreakdownShown] = []
+  for i, it in items {
+    out.push(BreakdownShown::{ at: i, item: it, tone: breakdown_tone(items, i), share: breakdown_share_of(it.value, whole) })
+  }
+  out
 }
 
 ///| The tones of every part of `items`.
@@ -94,7 +135,6 @@ pub fn ShareBar(
   label~ : String = "Share",
   on_select~ : (FlowHit) -> Unit = fn(_) { () },
 ) -> view::View {
-  let tones = breakdown_tones(signals::untracked(items))
   parent.box(fn(holder : view::View) -> Unit {
     let _ = holder.shrink(view::Live::Is(0.0))
     let _ = FlowMeter(
@@ -109,7 +149,8 @@ pub fn ShareBar(
           None => flow_stacked_bar_spec(segs, padding=0.0)
         }
       },
-      palette=fn() { flow_palette_tones(desktop_tokens::theme(holder), tones) },
+      // (the segments' tones from the same parts as the segments: a part moved takes its tone with it)
+      palette=fn() { flow_palette_tones(desktop_tokens::theme(holder), breakdown_tones(items())) },
       height~,
       on_select~,
       label=fn() { label },
@@ -118,7 +159,7 @@ pub fn ShareBar(
 }
 
 ///| A part's row: its disc, its name (growing), what `figures` puts at its end.
-fn breakdown_row(parent : view::View, name : String, color : () -> Int64, figures : (view::View) -> Unit) -> Unit {
+fn breakdown_row(parent : view::View, name : () -> String, color : () -> Int64, figures : (view::View) -> Unit) -> Unit {
   let _ = parent.box(fn(row : view::View) -> Unit {
     let _ = row
     .row(view::Live::Is(true))
@@ -127,7 +168,7 @@ fn breakdown_row(parent : view::View, name : String, color : () -> Int64, figure
     let _ = chart_swatch(row, color)
     let _ = row.box(fn(n : view::View) -> Unit {
       let _ = n.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
-      let _ = Footnote(n, text=fn() { name }, ink=Ink::Primary, lines=Lines::One)
+      let _ = Footnote(n, text=name, ink=Ink::Primary, lines=Lines::One)
     })
     figures(row)
   })
@@ -146,28 +187,26 @@ pub fn CompactBreakdown(
   items~ : () -> Array[BreakdownItem],
   label~ : String = "Breakdown",
 ) -> view::View {
-  let init = signals::untracked(items)
   parent.box(fn(col : view::View) -> Unit {
     let _ = col.gap(view::Live::Is(desktop_tokens::breakdown_row_gap))
+    // (each part's name, tone and share from one walk of the parts as they change: a part moved, come or gone takes
+    // its name, its disc and its figure with it)
+    let shown = col.memo_by(fn() { breakdown_shown(items()) }, fn(a, b) { a == b })
     let _ = ShareBar(col, items~, label~)
     let _ = col.box(fn(legend : view::View) -> Unit {
       let _ = legend
       .row(view::Live::Is(true))
       .wraps(view::Live::Is(Some(desktop_tokens::chart_legend_row_gap)))
       .gap(view::Live::Is(desktop_tokens::chart_legend_item_gap))
-      for i in 0..<init.length() {
-        let name = init[i].label
-        let tone = breakdown_tone(init, i)
-        let _ = legend.box(fn(item : view::View) -> Unit {
-          let _ = item
-          .row(view::Live::Is(true))
-          .gap(view::Live::Is(desktop_tokens::chart_legend_gap))
-          .lines_up(view::Live::Is(Some(view::Along::Middle)))
-          let _ = chart_swatch(item, fn() { chart_tone_color(desktop_tokens::theme(item), tone) })
-          let _ = Footnote(item, text=fn() { name }, lines=Lines::One)
-          let _ = FigureLabel(item, value=fn() { breakdown_share(items(), i) * 100.0 }, format=breakdown_share_format(), style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, label=name)
-        })
-      }
+      legend.each(shown, fn(p : BreakdownShown) -> Int { p.at }, fn(item : view::View, p : signals::Signal[BreakdownShown]) -> Unit {
+        let _ = item
+        .row(view::Live::Is(true))
+        .gap(view::Live::Is(desktop_tokens::chart_legend_gap))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        let _ = chart_swatch(item, fn() { chart_tone_color(desktop_tokens::theme(item), p.get().tone) })
+        let _ = Footnote(item, text=fn() { p.get().item.label }, lines=Lines::One)
+        let _ = FigureLabel(item, value=fn() { p.get().share * 100.0 }, format=breakdown_share_format(), style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, label_by=fn() { p.get().item.label })
+      }, at_once=true)
     })
   })
 }
@@ -198,16 +237,18 @@ pub fn BreakdownChart(
       let _ = FigureLabel(head, value=fn() { breakdown_total(items()) }, format=total_format, style=desktop_tokens::TextStyle::Title2, weight=desktop_tokens::w_bold, numeral=true, label=total_label)
     })
     let _ = ShareBar(col, items~, label~)
-    for i in 0..<init.length() {
-      let tone = breakdown_tone(init, i)
-      breakdown_row(col, init[i].label, fn() { chart_tone_color(desktop_tokens::theme(col), tone) }, fn(row) {
-        let _ = FigureLabel(row, value=fn() {
-          let now = items()
-          if i < now.length() { now[i].value } else { 0.0 }
-        }, format=row_format, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, end=true, label=init[i].label)
-        let _ = FigureLabel(row, value=fn() { breakdown_share(items(), i) * 100.0 }, format=breakdown_share_format(), style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, end=true, label="share")
-      })
-    }
+    // (each row's name, tone, amount and share from one walk of the parts as they change, the whole summed once, never
+    // once a row: a part moved, come or gone takes all four with it)
+    let shown = col.memo_by(fn() { breakdown_shown(items()) }, fn(a, b) { a == b })
+    let _ = col.box(fn(rows : view::View) -> Unit {
+      let _ = rows.gap(view::Live::Is(desktop_tokens::breakdown_row_gap))
+      rows.each(shown, fn(p : BreakdownShown) -> Int { p.at }, fn(slot : view::View, p : signals::Signal[BreakdownShown]) -> Unit {
+        breakdown_row(slot, fn() { p.get().item.label }, fn() { chart_tone_color(desktop_tokens::theme(slot), p.get().tone) }, fn(row) {
+          let _ = FigureLabel(row, value=fn() { p.get().item.value }, format=row_format, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, end=true, label_by=fn() { p.get().item.label })
+          let _ = FigureLabel(row, value=fn() { p.get().share * 100.0 }, format=breakdown_share_format(), style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, end=true, label="share")
+        })
+      }, at_once=true)
+    })
   })
 }
 

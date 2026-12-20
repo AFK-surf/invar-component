@@ -268,11 +268,15 @@ pub struct WaterfallIndex {
   pub norm_starts : Array[Double]
   pub norm_ends : Array[Double]
   pub parent_idx : Array[Int]
+  /// One index a lane some span stands in, in the order of `lane_ids`: never one a lane between them.
   pub lanes : Array[WaterfallLaneIndex]
+  /// The lanes spans stand in, each once, in order: `lanes[k]` is lane `lane_ids[k]`'s.
+  pub lane_ids : Array[Int]
   pub band_index : WaterfallLaneIndex
   pub marker_indices : Array[Int]
   pub marker_times : Array[Double]
-  pub lane_count : Int
+  /// The farthest lane any span names (`-1` where none does): how tall the lanes stand, each at its own number.
+  pub lane_last : Int
   pub t_min : Double
   pub t_max : Double
   pub has_data : Bool
@@ -570,6 +574,53 @@ fn wf_named(spans : Array[WaterfallSpan]) -> Bool {
   false
 }
 
+///| `ids` in ascending order, in place.
+fn wf_sort_ints(ids : Array[Int]) -> Unit {
+  headless_core::array_sort_by(ids, fn(a : Int, b : Int) -> Int { if a < b { -1 } else if a > b { 1 } else { 0 } })
+}
+
+///| The first of `ids` (ascending) at `lane` or past it, `ids.length()` where none is: `O(log L)`.
+fn wf_lane_from(ids : Array[Int], lane : Int) -> Int {
+  let mut lo = 0
+  let mut hi = ids.length()
+  while lo < hi {
+    let mid = lo + (hi - lo) / 2
+    if ids[mid] < lane {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  lo
+}
+
+///| Lane `lane`'s index, where a span stands in it: `O(log L)`, however far apart the lanes' numbers.
+pub fn waterfall_lane(idx : WaterfallIndex, lane : Int) -> Option[WaterfallLaneIndex] {
+  let k = wf_lane_from(idx.lane_ids, lane)
+  if k < idx.lane_ids.length() && idx.lane_ids[k] == lane { Some(idx.lanes[k]) } else { None }
+}
+
+///| How tall `idx`'s lanes stand at `pitch` a lane, each at its own number: worked in `Double`, so the largest `Int`
+///| lane is one past no sum.
+fn wf_content_h(idx : WaterfallIndex, pitch : Double) -> Double {
+  (idx.lane_last.to_double() + 1.0) * pitch
+}
+
+///| The lanes a plot `ph` tall scrolled `scroll_y` down shows at `pitch` a lane, as `(first, last)` (`last < first`
+///| where none): worked in `Double` and kept to `idx.lane_last` before any is an `Int`, so none passes the largest `Int`.
+fn wf_visible_lanes(idx : WaterfallIndex, scroll_y : Double, ph : Double, pitch : Double) -> (Int, Int) {
+  if idx.lane_last < 0 {
+    return (0, -1)
+  }
+  let most = idx.lane_last.to_double()
+  // (a scroll or a height that is no number read as none: never a `NaN` turned into a lane)
+  let sy = if wf_finite(scroll_y) { scroll_y } else { 0.0 }
+  let tall = if wf_finite(ph) { ph } else { 0.0 }
+  let first = wf_clamp((sy / pitch).floor(), 0.0, most)
+  let last = wf_clamp(((sy + tall) / pitch).ceil(), -1.0, most)
+  (first.to_int(), last.to_int())
+}
+
 ///| Build a `WaterfallIndex` once per dataset in O(N log N):
 ///| normalizes reversed intervals `[10, 5] -> [5, 10]`, resolves `parent_idx` via `Map`, and builds per-lane,
 ///| band, and marker binary-search / segment-tree indices for guaranteed O(log N + K) queries.
@@ -582,7 +633,6 @@ pub fn waterfall_build_index(
   let norm_starts = Array::make(n, 0.0)
   let norm_ends = Array::make(n, 0.0)
   let id_map : Map[String, Int] = Map::new()
-  let mut max_lane = -1
   let mut t_min = 0.0
   let mut t_max = 1.0
   let mut has_data = false
@@ -590,9 +640,6 @@ pub fn waterfall_build_index(
     let sp = spans[i]
     if sp.id != "" {
       id_map.set(sp.id, i)
-    }
-    if sp.lane >= 0 && sp.lane > max_lane {
-      max_lane = sp.lane
     }
     if wf_finite(sp.start) && wf_finite(sp.end) {
       let s0 = wf_min(sp.start, sp.end)
@@ -623,26 +670,42 @@ pub fn waterfall_build_index(
       t_max = t_min + min_step
     }
   }
-  let lane_count = if max_lane >= 0 { max_lane + 1 } else { 0 }
+  // (the spans drawn: a lane and a time each; then a bucket a lane they stand in, in the lanes' order, never one a
+  // lane between: lanes `0` and `1_000_000` make two, the largest `Int` one)
+  let valid : Array[Int] = []
+  let rank : Map[Int, Int] = Map::new()
+  let lane_ids : Array[Int] = []
+  for i in 0..<n {
+    let sp = spans[i]
+    if sp.lane >= 0 && wf_finite(sp.start) && wf_finite(sp.end) {
+      valid.push(i)
+      if !rank.contains(sp.lane) {
+        rank[sp.lane] = 0
+        lane_ids.push(sp.lane)
+      }
+    }
+  }
+  wf_sort_ints(lane_ids)
+  // (the farthest lane a span drawn stands in: a span with no time makes no lane)
+  let lane_last = if lane_ids.length() > 0 { lane_ids[lane_ids.length() - 1] } else { -1 }
   let raw_idx : Array[Array[Int]] = []
   let raw_s : Array[Array[Double]] = []
   let raw_e : Array[Array[Double]] = []
-  for _l in 0..<lane_count {
+  for k, l in lane_ids {
+    rank[l] = k
     raw_idx.push([])
     raw_s.push([])
     raw_e.push([])
   }
-  for i in 0..<n {
-    let sp = spans[i]
-    if sp.lane >= 0 && sp.lane < lane_count && wf_finite(sp.start) && wf_finite(sp.end) {
-      raw_idx[sp.lane].push(i)
-      raw_s[sp.lane].push(norm_starts[i])
-      raw_e[sp.lane].push(norm_ends[i])
-    }
+  for i in valid {
+    let k = rank.get(spans[i].lane).unwrap_or(0)
+    raw_idx[k].push(i)
+    raw_s[k].push(norm_starts[i])
+    raw_e[k].push(norm_ends[i])
   }
   let lanes : Array[WaterfallLaneIndex] = []
-  for l in 0..<lane_count {
-    lanes.push(wf_build_interval_index(raw_idx[l], raw_s[l], raw_e[l]))
+  for k in 0..<lane_ids.length() {
+    lanes.push(wf_build_interval_index(raw_idx[k], raw_s[k], raw_e[k]))
   }
   let b_idxs : Array[Int] = []
   let b_ss : Array[Double] = []
@@ -676,10 +739,11 @@ pub fn waterfall_build_index(
     norm_ends,
     parent_idx,
     lanes,
+    lane_ids,
     band_index,
     marker_indices: m_idxs,
     marker_times: m_ts,
-    lane_count,
+    lane_last,
     t_min,
     t_max,
     has_data,
@@ -844,7 +908,7 @@ pub fn waterfall_pan_by(
   let max_start = wf_max(idx.t_min, idx.t_max - cur_span)
   let next_start = wf_clamp(vp.t_start + dt, idx.t_min, max_start)
   let pitch = wf_max(1.0, spec.lane_height + spec.lane_gap)
-  let content_h = idx.lane_count.to_double() * pitch
+  let content_h = wf_content_h(idx, pitch)
   let max_scroll = wf_max(0.0, content_h - ph)
   let next_scroll = wf_clamp(vp.scroll_y - dy_px, 0.0, max_scroll)
   WaterfallViewport::{ t_start: next_start, t_span: cur_span, scroll_y: next_scroll }
@@ -871,9 +935,15 @@ pub fn waterfall_hit_test(
     return waterfall_hit_none(time=t)
   }
   let pitch = wf_max(1.0, spec.lane_height + spec.lane_gap)
-  let lane = ((py - spec.padding_top + vp.scroll_y) / pitch).floor().to_int()
-  if lane < 0 || lane >= idx.lane_count {
+  // (the lane under the pointer, kept to the lanes there are before it is an `Int`)
+  let lane_at = ((py - spec.padding_top + vp.scroll_y) / pitch).floor()
+  if !wf_finite(lane_at) || lane_at < 0.0 || lane_at > idx.lane_last.to_double() {
     return waterfall_hit_none(time=t)
+  }
+  let lane = lane_at.to_int()
+  let lane_ix = match waterfall_lane(idx, lane) {
+    Some(ix) => ix
+    None => return waterfall_hit_none(time=t)
   }
   let lane_y = spec.padding_top + lane.to_double() * pitch - vp.scroll_y
   if py < lane_y || py > lane_y + spec.lane_height {
@@ -881,7 +951,7 @@ pub fn waterfall_hit_test(
   }
   let tol_t = (spec.min_span_px / pw) * cur_span
   let mut best_hit = waterfall_hit_none(time=t)
-  let _ = waterfall_visit_lane(idx.lanes[lane], t - tol_t, t + tol_t, fn(si) {
+  let _ = waterfall_visit_lane(lane_ix, t - tol_t, t + tol_t, fn(si) {
     let s0 = idx.norm_starts[si]
     let e0 = idx.norm_ends[si]
     let sx = spec.padding_left + (s0 - vp.t_start) / cur_span * pw
@@ -954,24 +1024,26 @@ pub fn waterfall_build_batch(
   }
 
   // 2. Visible lane range [lane_first .. lane_last]
-  let lane_first = wf_max(0.0, (vp.scroll_y / pitch).floor()).to_int()
-  let lane_last_raw = ((vp.scroll_y + ph) / pitch).ceil().to_int()
-  let lane_last = if lane_last_raw >= idx.lane_count { idx.lane_count - 1 } else { lane_last_raw }
+  let (lane_first, lane_last) = wf_visible_lanes(idx, vp.scroll_y, ph, pitch)
   let visible_lanes = if lane_last >= lane_first { lane_last - lane_first + 1 } else { 0 }
 
+  // (each lane in sight, by its number: counted up to the last, never one past it, so the largest `Int` lane ends it)
   if lane_last >= lane_first {
-    for l in lane_first..=lane_last {
+    let mut l = lane_first
+    while true {
       let ly = py0 + l.to_double() * pitch - vp.scroll_y
-      if ly + spec.lane_height < py0 || ly > py0 + ph {
-        continue
-      }
+      let shown = !(ly + spec.lane_height < py0 || ly > py0 + ph)
       let bg = if l % 2 == 1 { palette.lane_odd } else { palette.lane_even }
-      if (bg & 0xFFL) != 0L {
+      if shown && (bg & 0xFFL) != 0L {
         rects.push(paint::rect(px0, ly, pw, spec.lane_height, color=bg))
       }
-      if spec.mode != WaterfallMode::FlameGraph {
+      if shown && spec.mode != WaterfallMode::FlameGraph {
         rects.push(paint::rect(px0, ly + spec.lane_height + spec.lane_gap * 0.5, pw, 1.0, color=palette.lane_divider))
       }
+      if l >= lane_last {
+        break
+      }
+      l = l + 1
     }
   }
 
@@ -1032,8 +1104,14 @@ pub fn waterfall_build_batch(
       }
     }
   }
+  // (the lanes in sight some span stands in, found from the first in sight in `O(log L)`: lanes no span stands in
+  // are never visited, however many lie between)
   if lane_last >= lane_first {
-    for l in lane_first..=lane_last {
+    for lk in wf_lane_from(idx.lane_ids, lane_first)..<idx.lane_ids.length() {
+      let l = idx.lane_ids[lk]
+      if l > lane_last {
+        break
+      }
       let ly = py0 + l.to_double() * pitch - vp.scroll_y
       if ly + spec.lane_height < py0 || ly > py0 + ph {
         continue
@@ -1054,7 +1132,7 @@ pub fn waterfall_build_batch(
         }
       }
 
-      let lane_ix = idx.lanes[l]
+      let lane_ix = idx.lanes[lk]
       let _ = wf_visit_lane_at(lane_ix, t0, t1, fn(si, k) {
         visible_spans = visible_spans + 1
         let sp = idx.spans[si]
