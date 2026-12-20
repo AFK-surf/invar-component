@@ -121,43 +121,157 @@ test "parallel_grid: the overall progress is the jobs' mean, a done one whole" {
   assert_eq(parallel_overall(jobs), 0.75)
 }
 
-test "parallel_grid: a card each job; a job moving on lays nothing out, and the grid rests after" {
-  let jobs = signals::signal([
-    ParallelJob::new("a", "Index", state=AgentState::AgentRunning, progress=0.2, detail="12 of 60 files"),
-    ParallelJob::new("b", "Embed", state=AgentState::AgentRunning, progress=0.5),
-    ParallelJob::new("c", "Sync"),
-    ParallelJob::new("d", "Report"),
-  ])
-  let preset = test_support_preset()
-  let t = test_support_tester(preset, fn(p) { let _ = ParallelGrid(p, jobs=fn() { jobs.get() }) })
-  for name in ["Index", "Embed", "Sync", "Report"] {
-    let _ = t.get(view::Role::Group, label=name)
-  }
-  // (as many in a row as the room takes: four cards across a laptop's window)
-  let a = t.get(view::Role::Group, label="Index").rect
-  let d = t.get(view::Role::Group, label="Report").rect
-  assert_true(test_support_near(a.1, d.1))
-  assert_true(test_support_near(a.2, desktop_tokens::parallel_cell_w))
-  let set = fn(id : String, state : AgentState, progress : Double) {
-    let out : Array[ParallelJob] = []
-    for j in jobs.get() {
-      out.push(if j.id == id { ParallelJob::{ ..j, state, progress } } else { j })
+///| `n` jobs of a fan-out: every third done, every seventh at work, one in eleven trying again, the 40th failed.
+fn parallel_test_jobs(n : Int) -> Array[ParallelJob] {
+  let out : Array[ParallelJob] = []
+  for i = 0; i < n; i = i + 1 {
+    let state = if i == 40 {
+      AgentState::AgentFailed
+    } else if i % 3 == 0 {
+      AgentState::AgentDone
+    } else if i % 7 == 0 || i % 11 == 0 {
+      AgentState::AgentRunning
+    } else {
+      AgentState::AgentQueued
     }
-    jobs.set(out)
+    out.push(ParallelJob::new("j\{i}", "Enrich lead \{i}", state~, retry=if i % 11 == 0 && i % 3 != 0 { 1 } else { 0 }, detail="example.com"))
   }
-  test_support_composited(t, fn() { set("a", AgentState::AgentRunning, 0.6) }, label="progress")
-  // (one more done: the head's count is set again, laid out on the frame it changes alone, then the tag turns and the
-  // bar fills on the compositor)
-  let laid = test_support_laid(t, fn() { set("b", AgentState::AgentDone, 1.0) })
-  assert_true(laid.length() > 1)
+  out
+}
+
+test "parallel_grid: cells, counts, steps and where the pointer is" {
+  let jobs = parallel_test_jobs(24)
+  assert_eq(parallel_cell(jobs[0]), FanCell::FanDone)
+  assert_eq(parallel_cell(jobs[7]), FanCell::FanRunning)
+  assert_eq(parallel_cell(jobs[11]), FanCell::FanRetrying)
+  assert_eq(parallel_cell(jobs[1]), FanCell::FanQueued)
+  assert_eq(parallel_count(jobs, FanCell::FanDone), 8)
+  assert_eq(parallel_said(jobs[11]), ("Enrich lead 11", "retry 1", "example.com"))
+  // (as many to a row as the room takes; the rows as many as they need)
+  let pitch = desktop_tokens::fan_cell_w + desktop_tokens::fan_cell_gap
+  assert_eq(fan_grid_cols(10.0 * pitch - desktop_tokens::fan_cell_gap), 10)
+  assert_eq(fan_grid_cols(1.0), 1)
+  assert_eq(fan_grid_rows(240, 30), 8)
+  assert_eq(fan_grid_rows(241, 30), 9)
+  assert_eq(fan_grid_at(pitch * 2.0 + 1.0, 1.0, 10, 24), 2)
+  assert_eq(fan_grid_at(1.0, desktop_tokens::fan_cell_h + desktop_tokens::fan_cell_gap + 1.0, 10, 24), 10)
+  assert_eq(fan_grid_at(1.0, 1000.0, 10, 24), -1)
+  assert_eq(fan_grid_at(pitch * 12.0, 1.0, 10, 24), -1)
+  // (the keys: a cell, a row, the ends, kept within the matrix; none picked, the first)
+  assert_eq(parallel_step(-1, ui::key_code_right, 10, 24), 0)
+  assert_eq(parallel_step(3, ui::key_code_down, 10, 24), 13)
+  assert_eq(parallel_step(20, ui::key_code_down, 10, 24), 23)
+  assert_eq(parallel_step(3, ui::key_code_home, 10, 24), 0)
+  assert_eq(parallel_step(3, ui::key_code_end, 10, 24), 23)
+  assert_eq(parallel_step(3, ui::key_code_enter, 10, 24), -1)
+}
+
+test "parallel_grid: 240 jobs are one node; a job turning, the pointer and a pick lay nothing out, and the grid rests after" {
+  let jobs = signals::signal(parallel_test_jobs(240))
+  let few = signals::signal(parallel_test_jobs(60))
+  let opened = signals::ref_new("")
+  let preset = test_support_preset()
+  let grid : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = test_support_tester(preset, fn(p) {
+    let _ = p.box(fn(col : view::View) -> Unit {
+      let _ = col.width(view::Live::Is(Some(520.0))).shrink(view::Live::Is(0.0))
+      grid.v = Some(ParallelGrid(col, jobs=fn() { jobs.get() }, label="Fan-out", task="Enrich 240 leads", cost=fn() { "$0.91" }, eta=fn() { "~14s left" }, on_open=fn(id) {
+        opened.v = id
+      }))
+    })
+  })
+  let nodes = t.drawn().length()
+  let _ = test_support_words(t, "80")
+  let _ = test_support_words(t, "/ 240")
+  let _ = test_support_words(t, "$0.91")
+  let _ = test_support_words(t, "retrying")
+  let _ = test_support_words(t, "failed")
+  let m = t.get(view::Role::Button, label="Fan-out jobs")
+  debug_assert(m.value == "80 of 240 done", "said \{m.value}")
+  // (a job finishing: its cell turns, the count is set again on the frame it changes alone, then rest)
+  let set = fn(i : Int, state : AgentState) {
+    let next = jobs.get().copy()
+    next[i] = ParallelJob::{ ..next[i], state, }
+    jobs.set(next)
+  }
+  let laid = test_support_laid(t, fn() { set(1, AgentState::AgentDone) })
   for i, n in laid {
-    assert_true(i == 0 || n == 0)
+    debug_assert(i == 0 || n == 0, "laid out past the frame it changed on: \{test_support_say(laid)}")
   }
   assert_eq(test_support_idle(t), 0)
-  test_support_composited(t, fn() { set("c", AgentState::AgentFailed, 0.0) }, label="failed")
-  assert_eq(t.get(view::Role::ProgressBar, label="Parallel jobs overall").value != "", true)
+  debug_assert(t.get(view::Role::Button, label="Fan-out jobs").value == "81 of 240 done", "said after")
+  // (two jobs trading states, no count changing: nothing laid out at all)
+  test_support_composited(t, fn() {
+    let next = jobs.get().copy()
+    next[7] = ParallelJob::{ ..next[7], state: AgentState::AgentQueued }
+    next[4] = ParallelJob::{ ..next[4], state: AgentState::AgentRunning }
+    jobs.set(next)
+  }, label="two jobs trade places")
+  // (the pointer over the third cell: it says what that job is doing, then rests)
+  let (mx, my, _mw, _mh) = m.rect
+  let pitch = desktop_tokens::fan_cell_w + desktop_tokens::fan_cell_gap
+  let hover = test_support_laid(t, fn() { t.move_to(mx + pitch * 3.0 + 2.0, my + 2.0) })
+  for i, n in hover {
+    debug_assert(i == 0 || n == 0, "the pointer laid out past its first frame: \{test_support_say(hover)}")
+  }
+  assert_eq(test_support_idle(t), 0)
+  let _ = test_support_words(t, "Enrich lead 3")
+  let _ = test_support_words(t, "example.com")
+  // (on to the next cell: the cell under it drawn again, the words set anew on that frame alone)
+  let along = test_support_laid(t, fn() { t.move_to(mx + pitch * 4.0 + 2.0, my + 3.0) })
+  for i, n in along {
+    debug_assert(i == 0 || n == 0, "the pointer laid out past its first frame: \{test_support_say(along)}")
+  }
+  assert_eq(test_support_idle(t), 0)
+  // (a press picks it and opens it)
+  t.tap(mx + pitch * 5.0 + 2.0, my + 2.0)
+  let _ = t.frames(10, ms=16.0)
+  debug_assert(opened.v == "j5", "tap opened \{opened.v}")
+  // (the keys move the pick: a row down, then Return opens it, not the cell the pointer rests on)
+  t.move_to(mx + pitch * 2.0 + 2.0, my + 2.0)
+  let _ = t.frames(10, ms=16.0)
+  test_support_tab_to(t, "Fan-out jobs")
+  t.key(ui::key_code_down)
+  let _ = t.frames(10, ms=16.0)
+  t.key(ui::key_code_enter)
+  let _ = t.frames(10, ms=16.0)
+  let cols = fan_grid_cols(m.rect.2)
+  debug_assert(opened.v == "j\{5 + cols}", "keys opened \{opened.v}, cols \{cols}")
   desktop_audit::assert_desktop_native(t, label="grid")
   desktop_audit::assert_aligned(t, label="grid")
-  // (switched to Lyra and dark: nothing laid out)
+  t.assert_ui_craft(label="grid")
+  // (dark: nothing laid out)
   test_support_composited(t, fn() { preset.set(preset.get().with_dark(true)) }, label="dark")
+  let _ = grid
+  t.dispose()
+  // (a matrix of 60: as many nodes drawn, the cells being one node's rectangles)
+  let t2 = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(col : view::View) -> Unit {
+      let _ = col.width(view::Live::Is(Some(520.0))).shrink(view::Live::Is(0.0))
+      let _ = ParallelGrid(col, jobs=fn() { few.get() }, label="Fan-out", task="Enrich 240 leads", cost=fn() { "$0.91" }, eta=fn() { "~14s left" })
+    })
+  })
+  debug_assert(t2.drawn().length() == nodes, "a matrix of 240 draws as many nodes as one of 60: \{nodes} and \{t2.drawn().length()}")
+  t2.dispose()
+}
+
+test "parallel_grid: in a 280pt column the legend takes another line, nothing past its edge" {
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(col : view::View) -> Unit {
+      let _ = col.width(view::Live::Is(Some(280.0))).shrink(view::Live::Is(0.0))
+      let _ = ParallelGrid(col, jobs=fn() { parallel_test_jobs(240) }, label="Fan-out", task="Enrich 240 leads", cost=fn() { "$0.91" }, eta=fn() { "~14s left" })
+    })
+  })
+  // (the column stands the window's padding in; the card's words its own padding in from the column's end)
+  let right = desktop_tokens::sp_24 + 280.0 - desktop_tokens::agent_card_pad
+  for d in t.drawn() {
+    if d.words != "" && d.alpha > 0.5 {
+      debug_assert(d.x + d.w <= right + 0.5, "\"\{d.words}\" past the card's edge: \{d.x + d.w} > \{right}")
+    }
+  }
+  // (the legend's last key on a line under its first)
+  let done = test_support_words(t, "done")
+  let failed = test_support_words(t, "failed")
+  debug_assert(failed.y > done.y, "the legend wrapped: \{failed.y} and \{done.y}")
+  t.assert_ui_craft(label="narrow grid")
 }

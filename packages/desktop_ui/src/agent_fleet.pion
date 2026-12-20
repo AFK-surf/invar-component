@@ -1,9 +1,11 @@
 ///| Many agents at once: a fleet of cards side by side (`AgentFleet`), a lead and its crew as a tree (`AgentCrew`),
 ///| people and agents by who answers to whom (`AgentOrgChart`), a live matrix of every agent's state, model, heartbeat
-///| and load (`AgentMonitor`), and what runs now, each held or let go again in place (`RunningNow`).
+///| and load (`AgentFleetMonitor`), what runs now, each held or let go again in place (`RunningNow`), and one agent's
+///| run as it goes (`AgentMonitor`: its steps, each by its tool, and a foot that turns into Allow and Decline in place as
+///| it asks leave).
 ///|
 ///| A state turns in place (`AgentStateTag`) and a load slides along its bar (`ProgressBar`): a fleet changing lays
-///| nothing out (`laid == 0`) and rests after (`idle == 0`); nothing at rest beats or spins. The monitor is windowed by
+///| nothing out (`laid == 0`) and rests after (`idle == 0`); nothing at rest beats or spins. The fleet monitor is windowed by
 ///| number (`View::list_uniform`, every row `agent_row_h` tall): a fleet of a hundred thousand agents costs as one of a
 ///| screenful. Composed of the suite's pieces and the library's controls; none paints.
 
@@ -384,7 +386,7 @@ fn agent_fleet_cell(row : view::View, k : Int, cols : () -> Array[Double], make 
 ///| of a screenful; `height` tall. Its columns narrow to the card's room (`agent_monitor_columns`), the model and the
 ///| heartbeat left out where it is too narrow for them. Pressing a row tells `on_open` its agent's id.
 #render_thread
-pub fn AgentMonitor(
+pub fn AgentFleetMonitor(
   parent : view::View,
   agents~ : () -> Array[AgentInfo],
   on_open~ : (String) -> Unit = fn(_) { () },
@@ -472,5 +474,177 @@ pub fn RunningNow(
         ])
       })
     })
+  })
+}
+
+// ── One agent's run ──────────────────────────────────────────────────────────────────────────────────────────────
+
+///| A step of an agent's run: told by `id`, what it did (`title`), the glyph of the tool it used (`tool`: `"search"`,
+///| `"terminal"`, `"file-text"`, …), how long it took (`took`, as said: `"0:02"`; the one at work its clock) and its
+///| `state`.
+#derive(Eq)
+pub struct RunStep {
+  pub id : String
+  pub title : String
+  pub tool : String
+  pub took : String
+  pub state : AgentState
+}
+
+///| A `RunStep`.
+pub fn run_step(id : String, title : String, tool~ : String = "wrench", took~ : String = "", state~ : AgentState = AgentState::AgentDone) -> RunStep {
+  RunStep::{ id, title, tool, took, state }
+}
+
+///| How many of `steps` are done.
+pub fn run_steps_done(steps : Array[RunStep]) -> Int {
+  let mut n = 0
+  for s in steps {
+    if s.state == AgentState::AgentDone {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///| Step `sig` (followed) of a run in `slot`: its tool's glyph, what it did and how long it took, `run_step_h` tall; the
+///| one at work in the accent's glyph and the ink, standing on a pill chip that fades in under it as it starts and
+///| out as it ends (nothing laid out), one failed in the danger's glyph, one done quieter.
+fn agent_fleet_step(slot : view::View, sig : signals::Signal[RunStep]) -> Unit {
+  let tool = signals::untracked(fn() { sig.get().tool })
+  let on = fn() { sig.get().state == AgentState::AgentRunning }
+  let _ = AgentRow(slot, children=fn(row : view::View) -> Unit {
+    let _ = row
+    .height(view::Live::Is(Some(desktop_tokens::run_step_h)))
+    .padding(view::Live::By(fn() {
+      let x = desktop_tokens::theme(row).gap(desktop_tokens::sp_8)
+      (x, 0.0, x, 0.0)
+    }))
+    let _ = row.box(fn(back : view::View) -> Unit {
+      let way = desktop_tokens::way_on(back, on, spec=desktop_tokens::Motion::Small.enter(), back=desktop_tokens::Motion::Small.exit())
+      let _ = back.owns(fn() { way.stop() })
+      let _ = surface(back.over(view::Live::Is(true)).presses(view::Live::Is(false)), SurfaceKind::Pill, radius=SurfaceRadius::R(desktop_tokens::r_m), shown=fn() {
+        way.shown(back)
+      }, tells=false)
+    })
+    // (the inks as they read where the row stands: on glass, turned for its contrast)
+    let _ = Glyph(row, name=tool, size=desktop_tokens::g_14, ink_by=fn() {
+      ink_on(row, match sig.get().state {
+        AgentState::AgentRunning => Ink::Accent
+        AgentState::AgentFailed => Ink::Danger
+        AgentState::AgentQueued | AgentState::AgentIdle => Ink::Tertiary
+        _ => Ink::Secondary
+      })
+    }, optical=true)
+    let _ = Label(row, text=fn() { sig.get().title }, style=desktop_tokens::agent_tag_style, ink_by=fn() {
+      ink_on(row, match sig.get().state {
+        AgentState::AgentRunning | AgentState::AgentWaiting => Ink::Primary
+        AgentState::AgentQueued | AgentState::AgentIdle => Ink::Tertiary
+        _ => Ink::Secondary
+      })
+    }, lines=Lines::One)
+    .grow(view::Live::Is(1.0))
+    .shrink(view::Live::Is(1.0))
+    .min_width(view::Live::Is(Some(0.0)))
+    let _ = Label(row, text=fn() { sig.get().took }, style=desktop_tokens::TextStyle::Caption, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
+  })
+}
+
+///| One agent's run as it goes, called `agent` (on `model`, as `role`): its head says how long it has run (`elapsed`)
+///| and what it has cost (`cost`), its state turning in place; under it a bar of how many steps are done of `total` (as
+///| many as `steps` where `0`), then each step (`steps`, followed) by its tool's glyph, the one at work standing out.
+///| Its foot holds Pause (Resume while it is held) and Cancel, how far it has come and, where `on_log` is given, Log; as
+///| the agent asks leave (`ask`, followed: what for; `""` none) the foot turns in place into what it asks with Decline
+///| and Allow, and back once answered, nothing laid out.
+#render_thread
+pub fn AgentMonitor(
+  parent : view::View,
+  agent~ : String,
+  model~ : String = "",
+  role~ : String = "",
+  state~ : () -> AgentState,
+  steps~ : () -> Array[RunStep],
+  total~ : () -> Int = fn() { 0 },
+  elapsed~ : () -> String = fn() { "" },
+  cost~ : () -> String = fn() { "" },
+  ask~ : () -> String = fn() { "" },
+  on_allow~ : () -> Unit = fn() { () },
+  on_decline~ : () -> Unit = fn() { () },
+  on_pause~ : () -> Unit = fn() { () },
+  on_resume~ : () -> Unit = fn() { () },
+  on_cancel~ : () -> Unit = fn() { () },
+  on_log? : () -> Unit,
+) -> view::View {
+  AgentCard(parent, children=fn(card : view::View) -> Unit {
+    // (as wide as `run_card_w`, narrower where what holds it is)
+    let _ = card.max_width(view::Live::Is(Some(desktop_tokens::run_card_w)), within=true).min_width(view::Live::Is(Some(0.0)))
+    said_group(card, agent)
+    let done = card.memo(fn() { run_steps_done(steps()) })
+    let all = card.memo(fn() {
+      let t = total()
+      if t > 0 { t } else { steps().length() }
+    })
+    let _ = AgentRow(card, children=fn(head : view::View) -> Unit {
+      let _ = AgentFace(head, name=agent, size=AvatarSize::M)
+      let _ = head.box(fn(words : view::View) -> Unit {
+        let _ = words.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+        let _ = words.gap(view::Live::By(fn() { desktop_tokens::theme(words).gap(desktop_tokens::sp_2) }))
+        let _ = AgentTitle(words, text=fn() { agent })
+        // (what it runs on, then its state: the tag keeps the room of its widest word where nothing follows it)
+        let _ = AgentRow(words, children=fn(sub : view::View) -> Unit {
+          for said in [model, role] {
+            if said != "" {
+              let _ = Caption(sub, text=fn() { said }, ink=Ink::Tertiary, lines=Lines::One).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+            }
+          }
+          let _ = AgentStateTag(sub, state~)
+        })
+      })
+      let _ = Label(head, text=elapsed, style=desktop_tokens::agent_tag_style, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
+      let _ = Label(head, text=cost, style=desktop_tokens::agent_tag_style, weight=desktop_tokens::w_medium, tabular=true, lines=Lines::Clip)
+    })
+    // (over the steps, so a step coming moves nothing that slides)
+    let _ = ProgressBar(card, value=fn() {
+      let n = all()
+      if n == 0 { 0.0 } else { done().to_double() / n.to_double() }
+    }, label="\{agent} steps")
+    let _ = card.box(fn(list : view::View) -> Unit {
+      let _ = list.gap(view::Live::By(fn() { desktop_tokens::theme(list).gap(desktop_tokens::sp_2) }))
+      list.each(steps, fn(s : RunStep) { s.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[RunStep]) -> Unit {
+        agent_fleet_step(slot, sig)
+      })
+    })
+    let m = button_metrics(ButtonSize::S)
+    let _ = AgentSwap(card, at=fn() { if ask() != "" { 1 } else { 0 } }, line=fn() { m.h }, fill=true, faces=[
+      fn(face : view::View, _on : () -> Bool) -> Unit {
+        let _ = face.grow(view::Live::Is(1.0)).gap(view::Live::By(fn() { desktop_tokens::theme(face).gap(desktop_tokens::agent_card_gap) }))
+        let held = fn() { state() == AgentState::AgentPaused }
+        let _ = AgentSwap(face, at=fn() { if held() { 1 } else { 0 } }, line=fn() { m.h }, faces=[
+          fn(f : view::View, _on : () -> Bool) -> Unit {
+            let _ = Button(f, label=fn() { "Pause" }, on_press=on_pause, kind=ButtonKind::Secondary, size=ButtonSize::S, icon="pause")
+          },
+          fn(f : view::View, _on : () -> Bool) -> Unit {
+            let _ = Button(f, label=fn() { "Resume" }, on_press=on_resume, kind=ButtonKind::Secondary, size=ButtonSize::S, icon="play")
+          },
+        ])
+        let _ = Button(face, label=fn() { "Cancel" }, on_press=on_cancel, kind=ButtonKind::Ghost, size=ButtonSize::S, icon="close")
+        let _ = face.box(fn(gap : view::View) -> Unit { let _ = gap.grow(view::Live::Is(1.0)) })
+        let _ = Label(face, text=fn() { "\{done()}/\{all()}" }, style=desktop_tokens::agent_tag_style, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
+        match on_log {
+          Some(f) => { let _ = Button(face, label=fn() { "Log" }, on_press=f, kind=ButtonKind::Ghost, size=ButtonSize::S, trailing_icon="arrow-up-right") }
+          None => ()
+        }
+      },
+      fn(face : view::View, _on : () -> Bool) -> Unit {
+        let _ = face.grow(view::Live::Is(1.0)).gap(view::Live::By(fn() { desktop_tokens::theme(face).gap(desktop_tokens::agent_card_gap) }))
+        let _ = Glyph(face, name="shield", size=desktop_tokens::g_14, ink=Ink::Warning, optical=true)
+        let _ = Label(face, text=ask, style=desktop_tokens::agent_tag_style, weight=desktop_tokens::w_medium, lines=Lines::One)
+        .grow(view::Live::Is(1.0))
+        .shrink(view::Live::Is(1.0))
+        .min_width(view::Live::Is(Some(0.0)))
+        let _ = Button(face, label=fn() { "Decline" }, on_press=on_decline, kind=ButtonKind::Secondary, size=ButtonSize::S)
+        let _ = Button(face, label=fn() { "Allow" }, on_press=on_allow, kind=ButtonKind::Ink, size=ButtonSize::S)
+      },
+    ])
   })
 }
