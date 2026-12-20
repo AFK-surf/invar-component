@@ -98,8 +98,8 @@ fn dialog_test_ink(t : ui::Tester, label : String) -> (Double, Double, Double, D
 
 ///| Whether the × of a floating card's head stands on its lines: its ink's end on `end` (the card's inside end, where
 ///| the answers end) and its ink's middle on the middle of `title`'s first line, each within half a point.
-fn dialog_test_close_on_lines(t : ui::Tester, title : String, end : Double) -> String {
-  let (_, y0, x1, y1) = dialog_test_ink(t, "Close")
+fn dialog_test_close_on_lines(t : ui::Tester, title : String, end : Double, label~ : String = "Close") -> String {
+  let (_, y0, x1, y1) = dialog_test_ink(t, label)
   let words = test_support_words(t, title)
   let line = desktop_tokens::TextStyle::Headline.line()
   let mid = words.y + line / 2.0
@@ -458,6 +458,181 @@ test "dialog: the ×'s ink ends on the line its answers end on and stands on the
     debug_assert(test_support_near(rename.0 + rename.2, card.x + card.w - desktop_tokens::dialog_pad, tol=0.5), "the answers end on the card's inside end")
     let on_lines = dialog_test_close_on_lines(t, "Rename file", rename.0 + rename.2)
     debug_assert(on_lines == "", "\{st.name()}: \{on_lines}")
+    t.dispose()
+  }
+}
+
+test "dialog: Escape closes the topmost layer alone: a select, a dropdown menu or a popover opened inside it closes on the first, the dialog on the next" {
+  for inner in ["select", "menu", "popover"] {
+    let log : Array[String] = []
+    let host = DialogHost::new()
+    let shown = signals::signal(false)
+    let menu = MenuCard::new()
+    let value : signals::Signal[Option[String]] = signals::signal(None)
+    let t = dialog_test_window(test_support_preset(), log, fn(p) { let _ = Dialog(p, host~) })
+    host.show(title="Move file", message="Pick where it goes.", actions=[DialogAction::new("Done", on_press=fn() { log.push("done") }, kind=DialogActionKind::Primary)], body=fn(b) {
+      match inner {
+        "select" => {
+          let _ = Select(b, label="Folder", options=fn() { [SelectOption::new("drafts", "Drafts"), SelectOption::new("archive", "Archive")] }, value=fn() { value.get() }, on_change=fn(v) { value.set(Some(v)) }, open=shown)
+        }
+        "menu" => {
+          let _ = DropdownMenu(b, label=fn() { "Folder" }, entries=fn() { [MenuEntry::item("Drafts", on_press=fn() { log.push("drafts") })] }, trigger=fn(g) { let _ = Label(g, text=fn() { "Folder" }) }, host=menu)
+        }
+        _ => {
+          let _ = Popover(b, open=shown, label="Folder", trigger=fn(g) { let _ = Label(g, text=fn() { "Folder" }) }, content=fn(c) { let _ = Label(c, text=fn() { "Where it goes" }) })
+        }
+      }
+    })
+    let _ = t.frames(40, ms=16.0)
+    let inner_up = fn() { if inner == "menu" { menu.up_now() } else { shown.untracked() } }
+    if inner == "menu" {
+      menu.show(by_keys=true)
+    } else {
+      shown.set(true)
+    }
+    let _ = t.frames(40, ms=16.0)
+    debug_assert(inner_up(), "\{inner}: opened inside the dialog")
+    t.key(ui::key_escape)
+    let _ = t.frames(40, ms=16.0)
+    debug_assert(!inner_up(), "\{inner}: the first Escape left it open")
+    debug_assert(dialog_test_open(host) && dialog_test_card(t) is Some(_), "\{inner}: the first Escape closed the dialog under it")
+    t.key(ui::key_escape)
+    let _ = t.frames(40, ms=16.0)
+    debug_assert(!dialog_test_open(host), "\{inner}: the second Escape left the dialog up")
+    assert_eq(log.join(","), "")
+    assert_eq(test_support_idle(t), 0)
+    t.dispose()
+  }
+}
+
+test "dialog: asked for from inside an open popover it stands over the popover: a press where the popover's control is drawn reaches the dialog's scrim, never the control; Escape closes the dialog first" {
+  let log : Array[String] = []
+  let host = DialogHost::new()
+  let shown = signals::signal(false)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Popover(p, open=shown, label="Details", trigger=fn(g) { let _ = Label(g, text=fn() { "Details" }) }, content=fn(c) {
+      let _ = Button(c, label=fn() { "Pin" }, on_press=fn() { log.push("pin") })
+    })
+    let _ = Dialog(p, host~)
+  })
+  shown.set(true)
+  let _ = t.frames(40, ms=16.0)
+  let (px, py, pw, ph) = dialog_test_rect(t, "Pin")
+  dialog_test_ask(host, log)
+  let _ = t.frames(40, ms=16.0)
+  // (the dialog's layer raised over the popover's: its scrim takes the press and cancels it)
+  t.tap(px + pw / 2.0, py + ph / 2.0)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(!log.contains("pin"), "the popover's control was pressed through the dialog over it")
+  debug_assert(!dialog_test_open(host), "the press on the scrim over the popover did not cancel the dialog")
+  debug_assert(shown.untracked(), "one press closes one layer: the popover under it stays")
+  // (and Escape: the dialog first, then the popover)
+  dialog_test_ask(host, log)
+  let _ = t.frames(40, ms=16.0)
+  t.key(ui::key_escape)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(!dialog_test_open(host) && shown.untracked(), "Escape closed the popover under the dialog")
+  t.key(ui::key_escape)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(!shown.untracked(), "the next Escape left the popover open")
+  t.dispose()
+}
+
+test "dialog: its layer, a dropdown's and a menu's run the way their anchor runs (a right-to-left subtree), as a portal keeps its dir" {
+  let log : Array[String] = []
+  let host = DialogHost::new()
+  let dir = signals::signal(TextDirection::Rtl)
+  let body : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let dropped : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let floated : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let open = signals::signal(false)
+  let t = dialog_test_window(test_support_preset(), log, fn(p) {
+    let _ = DirectionProvider(p, dir=fn() { dir.get() }, children=fn(d) {
+      let _ = Dialog(d, host~)
+      let _ = d.box(fn(anchor : view::View) -> Unit {
+        let _ = anchor.fixed(120.0, 32.0)
+        let _ = dropdown(anchor, open=fn() { open.get() }, dismiss=fn() { open.set(false) }, label="Folder", body=fn(c) { dropped.v = Some(c) })
+        menu_layer(anchor, fn(layer : view::View) -> Unit { floated.v = Some(layer) })
+      })
+    })
+  })
+  host.show(title="Move file", actions=[], body=fn(b) { body.v = Some(b) })
+  let _ = t.frames(40, ms=16.0)
+  assert_eq(direction_of(test_support_node(body)), TextDirection::Rtl)
+  assert_eq(direction_of(test_support_node(dropped)), TextDirection::Rtl)
+  assert_eq(direction_of(test_support_node(floated)), TextDirection::Rtl)
+  // (followed: the anchor's subtree turned back, each layer with it; the dialog asked again runs so too)
+  t.key(ui::key_escape)
+  let _ = t.frames(40, ms=16.0)
+  dir.set(TextDirection::Ltr)
+  let _ = t.frames(4, ms=16.0)
+  assert_eq(direction_of(test_support_node(dropped)), TextDirection::Ltr)
+  assert_eq(direction_of(test_support_node(floated)), TextDirection::Ltr)
+  host.show(title="Move file", actions=[], body=fn(b) { body.v = Some(b) })
+  let _ = t.frames(40, ms=16.0)
+  assert_eq(direction_of(test_support_node(body)), TextDirection::Ltr)
+  t.dispose()
+}
+
+test "dialog: let go of with what holds it while it is up (or on its way out), its host is closed and let go of at once: the old close runs nothing it asked, and asked again it comes up anew" {
+  for going in [false, true] {
+    let log : Array[String] = []
+    let host = DialogHost::new()
+    let mounted = signals::signal(true)
+    let t = dialog_test_window(test_support_preset(), log, fn(p) {
+      p.show(fn() { mounted.get() }, fn(m : view::View) -> Unit { let _ = Dialog(m, host~) })
+    })
+    host.show(title="Rename file", actions=[DialogAction::new("Cancel", on_press=fn() { log.push("cancel") }), DialogAction::new("Rename", on_press=fn() { log.push("rename") }, kind=DialogActionKind::Primary)], body=fn(b) {
+      let _ = Label(b, text=fn() { "Body" })
+    })
+    let _ = t.frames(40, ms=16.0)
+    debug_assert(dialog_test_card(t) is Some(_), "up")
+    if going {
+      t.key(ui::key_escape)
+      let _ = t.frame(ms=16.0)
+      debug_assert(host.going.v is Some(_), "on its way out")
+    }
+    mounted.set(false)
+    let _ = t.frames(2, ms=16.0)
+    debug_assert(!dialog_test_open(host), "going=\{going}: its host still open once it is let go")
+    debug_assert(host.closing.v is None && host.going.v is None, "going=\{going}: its handles still bound")
+    debug_assert(host.body.v is None && host.actions.v.length() == 0, "going=\{going}: what it asked still held")
+    host.close()
+    let _ = t.frames(40, ms=16.0)
+    assert_eq(log.join(","), "")
+    debug_assert(dialog_test_card(t) is None, "going=\{going}: drawn once let go")
+    mounted.set(true)
+    let _ = t.frames(2, ms=16.0)
+    dialog_test_ask(host, log)
+    let _ = t.frames(40, ms=16.0)
+    debug_assert(dialog_test_open(host) && dialog_test_card(t) is Some(_), "going=\{going}: asked again it did not come up")
+    t.click(view::Role::Button, label="Rename")
+    let _ = t.frames(40, ms=16.0)
+    assert_eq(log.join(","), "Rename")
+    debug_assert(!dialog_test_open(host), "going=\{going}: answered, it stays up")
+    t.dispose()
+  }
+}
+
+test "dialog: right to left, the × stands at the head's start-side end mirrored: its ink ends on the card's inside left to the hundredth of a point, in every icon style" {
+  for st in desktop_tokens::icon_styles {
+    let log : Array[String] = []
+    let host = DialogHost::new()
+    let preset = signals::signal({ ..desktop_tokens::SuitePreset::default(), icons: st })
+    let t = dialog_test_window(preset, log, fn(p) {
+      let _ = DirectionProvider(p, dir=fn() { TextDirection::Rtl }, children=fn(d) { let _ = Dialog(d, host~) })
+    })
+    dialog_test_ask(host, log)
+    let _ = t.frames(40, ms=16.0)
+    let card = match dialog_test_card(t) { Some(c) => c; None => abort("no card") }
+    let pad = desktop_tokens::dialog_pad
+    let (x0, y0, _, y1) = dialog_test_ink(t, "Close")
+    debug_assert(test_support_near(x0, card.x + pad), "\{st.name()}: the ×'s ink ends \{x0 - (card.x + pad)} off the card's inside left")
+    let title = test_support_words(t, "Rename file")
+    let mid = title.y + desktop_tokens::TextStyle::Headline.line() / 2.0
+    debug_assert(((y0 + y1) / 2.0 - mid).abs() <= 0.5, "\{st.name()}: the ×'s ink stands round \{(y0 + y1) / 2.0}, not on the title's line middle \{mid}")
+    let x = dialog_test_rect(t, "Close")
+    debug_assert(x.0 > card.x && title.x > x.0 + x.2, "\{st.name()}: the × inside the card, at the title's left")
     t.dispose()
   }
 }
