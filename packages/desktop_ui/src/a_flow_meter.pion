@@ -618,6 +618,36 @@ pub struct FmSankeyLayout {
   pub ribbons : Array[FmSankeyRibbon]
 }
 
+///| The columns `cols` stand in, each once, in order (a column below the first standing in the first), and each one's
+///| place in that order: a bucket an occupied column, however far apart their numbers (`1_000_000`, the largest
+///| `Int`), never one a number between them. `O(V log V)`.
+pub fn fm_sankey_columns(cols : Array[Int]) -> (Array[Int], Map[Int, Int]) {
+  let rank : Map[Int, Int] = Map::new()
+  let held : Array[Int] = []
+  for c0 in cols {
+    let c = if c0 < 0 { 0 } else { c0 }
+    if !rank.contains(c) {
+      rank[c] = 0
+      held.push(c)
+    }
+  }
+  headless_core::array_sort_by(held, fn(a : Int, b : Int) -> Int { if a < b { -1 } else if a > b { 1 } else { 0 } })
+  for r, c in held {
+    rank[c] = r
+  }
+  (held, rank)
+}
+
+///| Where along a plot `pw` wide a column `c` of nodes `nw` wide starts, `last` the farthest column's number: its
+///| number's share of the last's, worked in `Double` so no number (the largest `Int`) passes the largest `Int`.
+fn fm_sankey_column_x(c : Int, last : Int, pad : Double, pw : Double, nw : Double) -> Double {
+  if last <= 0 {
+    pad
+  } else {
+    pad + (pw - nw) * (if c < 0 { 0 } else { c }).to_double() / last.to_double()
+  }
+}
+
 ///| Compute Sankey column node rects & guaranteed non-inverting ribbon vertical ports in O(V + E).
 pub fn flow_layout_sankey(spec : FlowSpec, w : Double, h : Double, pal : FlowPalette) -> FmSankeyLayout {
   let nodes = spec.sankey_nodes
@@ -647,19 +677,23 @@ pub fn flow_layout_sankey(spec : FlowSpec, w : Double, h : Double, pal : FlowPal
     }
   }
   let node_val = Array::make(n, 0.0)
-  let mut max_col = 0
+  let raw_cols : Array[Int] = []
   for i in 0..<n {
     node_val[i] = fm_max(in_sum[i], out_sum[i])
-    if nodes[i].column > max_col { max_col = nodes[i].column }
+    raw_cols.push(nodes[i].column)
   }
-  let col_count = max_col + 1
+  // (a bucket a column some node stands in, never one a number between: columns `0` and `1_000_000` make two, the
+  // largest `Int` makes one; each keeps its number for where it stands)
+  let (held, rank) = fm_sankey_columns(raw_cols)
+  let col_count = held.length()
+  let last_col = held[col_count - 1]
   let cols : Array[Array[Int]] = []
   for _c in 0..<col_count {
     cols.push([])
   }
   for i in 0..<n {
     let c = if nodes[i].column < 0 { 0 } else { nodes[i].column }
-    cols[c].push(i)
+    cols[rank.get(c).unwrap_or(0)].push(i)
   }
 
   let pad = spec.padding
@@ -707,11 +741,7 @@ pub fn flow_layout_sankey(spec : FlowSpec, w : Double, h : Double, pal : FlowPal
     let arr = cols[c]
     let m = arr.length()
     if m == 0 { continue }
-    let cx = if col_count <= 1 {
-      pad
-    } else {
-      pad + (pw - nw) * c.to_double() / (col_count - 1).to_double()
-    }
+    let cx = fm_sankey_column_x(held[c], last_col, pad, pw, nw)
     let gap_c = if m > 1 { fm_min(v_gap, ph / (m.to_double() * 3.0)) } else { 0.0 }
     let avail_h = fm_max(1.0, ph - gap_c * (m - 1).to_double())
     let col_heights : Array[Double] = []
@@ -1356,22 +1386,32 @@ pub fn flow_words(
         Some(l) => l
         None => flow_layout_sankey(spec, w, h, palette)
       }
-      let mut cols = 1
+      // (the columns nodes stand in, in order, a column's neighbours the next held on either side: columns `0` and
+      // `1_000_000` are neighbours, never a million empty corridors apart)
+      let node_cols : Array[Int] = []
       for nd in lay.nodes {
-        if nd.col + 1 > cols {
-          cols = nd.col + 1
-        }
+        node_cols.push(nd.col)
       }
+      let (held, rank) = fm_sankey_columns(node_cols)
+      let cols = if held.length() > 0 { held.length() } else { 1 }
+      let last_col = if held.length() > 0 { held[held.length() - 1] } else { 0 }
       let nw = if lay.nodes.length() > 0 { lay.nodes[0].w } else { 0.0 }
-      let col_x = fn(c : Int) -> Double { if cols <= 1 { pad } else { pad + (pw - nw) * c.to_double() / (cols - 1).to_double() } }
+      // (where the `c`th column held starts)
+      let col_x = fn(c : Int) -> Double { fm_sankey_column_x(held[c], last_col, pad, pw, nw) }
+      // (a node's column's place among those held)
+      let col_of = fn(nd : FmSankeyNodeRect) -> Int { rank.get(if nd.col < 0 { 0 } else { nd.col }).unwrap_or(0) }
       // (each node's side: the first column's names on its right, the last's on its left, a middle one's on the side
       // with more room)
       let side_right : Array[Bool] = []
       for nd in lay.nodes {
-        let c = if nd.col < 0 { 0 } else { nd.col }
+        let c = col_of(nd)
         let right_room = (if c + 1 < cols { col_x(c + 1) } else { w - pad }) - (nd.x + nd.w) - gap * 2.0
         let left_room = nd.x - (if c > 0 { col_x(c - 1) + nw } else { pad }) - gap * 2.0
-        side_right.push(if cols <= 1 || c == 0 {
+        // (one column alone: on the side with more room, so a lone column at the plot's end (a column numbered past
+        // `0`) names its nodes on their left, never into no room past the end)
+        side_right.push(if cols <= 1 {
+          right_room >= left_room
+        } else if c == 0 {
           true
         } else if c == cols - 1 {
           false
@@ -1393,7 +1433,7 @@ pub fn flow_words(
         if text == "" {
           continue
         }
-        let c = if nd.col < 0 { 0 } else { nd.col }
+        let c = col_of(nd)
         named_k.push(k)
         corridor.push(if side_right[k] { if c + 1 < cols { c } else { -1 } } else if c > 0 { c - 1 } else { -1 })
         top.push(nd.y + nd.h * 0.5 - name_line * 0.5)
@@ -1471,7 +1511,7 @@ pub fn flow_words(
           }
         }
         let share = fn(room : Double) -> Double { if other < 0.0 { room } else { fm_max((room - gap) * 0.5, room - gap - other) } }
-        let c = if nd.col < 0 { 0 } else { nd.col }
+        let c = col_of(nd)
         if side_right[k] {
           let room = share((if c + 1 < cols { col_x(c + 1) } else { w - pad }) - (nd.x + nd.w) - gap * 2.0)
           place(key, nd.x + nd.w + gap, y, tw, room, palette.words)

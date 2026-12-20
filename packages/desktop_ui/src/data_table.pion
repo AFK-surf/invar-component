@@ -190,13 +190,40 @@ pub fn data_table_count_words(n : Int) -> String {
   if n < 0 { "-" + out } else { out }
 }
 
-///| How many pages `n` rows take at `size` a page (`1` at least; one page where `size` says none).
+///| How many pages `n` rows take at `size` a page (`1` at least; one page where `size` says none). Worked from no sum
+///| that could pass the largest `Int`: a page of `2147483647` rows is one page.
 pub fn data_table_pages(n : Int, size : Int) -> Int {
   if size <= 0 || n <= 0 {
     1
   } else {
-    (n + size - 1) / size
+    1 + (n - 1) / size
   }
+}
+
+///| Which of `n` rows the page `page` shows at `size` a page, as `(from, len)`: the page kept within those there are
+///| (`data_table_pages`), its rows never past the last; all `n` where `size` says none. No sum here can pass the largest
+///| `Int`: `from` is at most `n - 1`, `len` at most what is left from it.
+pub fn data_table_page_span(n : Int, page : Int, size : Int) -> (Int, Int) {
+  let all = if n > 0 { n } else { 0 }
+  if size <= 0 {
+    return (0, all)
+  }
+  let last = data_table_pages(all, size) - 1
+  let p = if page > last { last } else if page < 0 { 0 } else { page }
+  let from = p * size
+  let left = all - from
+  (from, if size < left { size } else { left })
+}
+
+///| The largest of `rows` (`-1` where there are none).
+fn data_table_most_index(rows : Array[Int]) -> Int {
+  let mut most = -1
+  for i in rows {
+    if i > most {
+      most = i
+    }
+  }
+  most
 }
 
 ///| A table of `count` rows called `label`, laid in `columns`, each row known by `row_id` (what `selected` holds and
@@ -242,15 +269,17 @@ pub fn DataTable(
     let p = page.get()
     if p > last { last } else if p < 0 { 0 } else { p }
   }
+  // (the rows of the page shown: never a sum past the largest `Int`, however many a page is said to hold)
+  let span = fn() -> (Int, Int) { data_table_page_span(rows.get().length(), page.get(), page_size) }
   let on_page = fn() -> Array[Int] {
     let all = rows.get()
     if page_size <= 0 {
       return all
     }
-    let from = page_now() * page_size
+    let (from, len) = span()
     let out : Array[Int] = []
-    for i = from; i < all.length() && i < from + page_size; i = i + 1 {
-      out.push(all[i])
+    for i = 0; i < len; i = i + 1 {
+      out.push(all[from + i])
     }
     out
   }
@@ -293,35 +322,72 @@ pub fn DataTable(
     }
     on_select(out)
   }
-  // (how many of the rows the query keeps are chosen, and whether all or some of those shown are: each worked out
-  // once as the choice or the rows change, one look-up a row; with nothing chosen, at once, without a look at the
-  // rows: a table of thousands made or filtered with nothing chosen walks none of them for it)
-  let chosen_in_rows = signals::computed(fn(_was : Option[Int]) -> Int {
-    if chosen_set.get().is_empty() {
-      return 0
-    }
-    let mut n = 0
-    for i in rows.get() {
-      if chosen(i) {
-        n = n + 1
+  // (the rows each id names, made once as the rows told change, and only once something is chosen: a table of
+  // thousands made with nothing chosen asks no row's id for it)
+  let rows_of_id = signals::computed_ref(fn(_was : Option[Map[String, Array[Int]]]) -> Map[String, Array[Int]] {
+    let m : Map[String, Array[Int]] = Map::new()
+    let n = count()
+    for i = 0; i < n; i = i + 1 {
+      let id = row_id(i)
+      match m.get(id) {
+        Some(at) => at.push(i)
+        None => m.set(id, [i])
       }
     }
-    n
+    m
   })
-  let shown_state = signals::computed(fn(_was : Option[(Bool, Bool)]) -> (Bool, Bool) {
-    if chosen_set.get().is_empty() {
-      return (false, false)
+  // (whether the rows shown are all the rows told, in their order: then a row's place among them is its index, read
+  // with no table of places)
+  let in_order = fn() -> Bool { query.get() == "" && sort.get() == DataSort::Unsorted }
+  // (where each row told stands among the rows shown, `-1` where the query drops it: made once as the rows change and
+  // only while they are filtered or sorted)
+  let place_of = signals::computed_ref(fn(_was : Option[Array[Int]]) -> Array[Int] {
+    let rs = rows.get()
+    let place : Array[Int] = Array::make(data_table_most_index(rs) + 1, -1)
+    for k, i in rs {
+      place[i] = k
     }
-    let s = shown.get()
-    let mut n = 0
-    for i in s {
-      if chosen(i) {
-        n = n + 1
+    place
+  })
+  // (how many of the rows the query keeps are chosen, and how many of the page shown: one count for the foot and the
+  // head both, worked out once as the choice, the rows or the page change, a look-up a chosen id, never a walk through
+  // the rows; with nothing chosen, at once)
+  let chosen_counts = signals::computed(fn(_was : Option[(Int, Int)]) -> (Int, Int) {
+    let set = chosen_set.get()
+    if set.is_empty() {
+      return (0, 0)
+    }
+    let (from, len) = span()
+    let ordered = in_order()
+    let ids = rows_of_id.get()
+    let place = if ordered { [] } else { place_of.get() }
+    let mut all = 0
+    let mut here = 0
+    for id in set.keys() {
+      match ids.get(id) {
+        Some(at) => {
+          for i in at {
+            let k = if ordered { i } else if i < place.length() { place[i] } else { -1 }
+            if k >= 0 {
+              all = all + 1
+              if k >= from && k - from < len {
+                here = here + 1
+              }
+            }
+          }
+        }
+        None => ()
       }
     }
-    (s.length() > 0 && n == s.length(), n > 0 && n < s.length())
+    (all, here)
   })
-  let all_state = fn() -> (Bool, Bool) { shown_state.get() }
+  let chosen_in_rows = fn() -> Int { chosen_counts.get().0 }
+  // (whether all or some of the rows shown are chosen, from the same count)
+  let all_state = fn() -> (Bool, Bool) {
+    let here = chosen_counts.get().1
+    let len = span().1
+    (len > 0 && here == len, here > 0 && here < len)
+  }
   let choose_all = fn(on : Bool) {
     let s = signals::untracked(fn() { shown.get() })
     let here : Map[String, Bool] = Map::new()
@@ -359,8 +425,9 @@ pub fn DataTable(
       }
     })
     let _ = v.owns(fn() {
-      shown_state.dispose()
-      chosen_in_rows.dispose()
+      chosen_counts.dispose()
+      place_of.dispose()
+      rows_of_id.dispose()
       chosen_set.dispose()
       shown.dispose()
       rows.dispose()
@@ -570,7 +637,7 @@ pub fn DataTable(
         let _ = said.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
         let _ = Footnote(said, text=fn() {
           // (of the rows the query keeps, how many are chosen: never more than there are)
-          let n = chosen_in_rows.get()
+          let n = chosen_in_rows()
           let all = rows.get().length()
           data_table_count_words(n) + " of " + data_table_count_words(all) + (if all == 1 { " row" } else { " rows" }) + " selected"
         }, tabular=true, lines=Lines::One)
