@@ -110,6 +110,12 @@ if grep -rn --include='*.pion' -E 'Glass::|\.glass\(' packages/ | grep -v '^pack
   echo "glass drawn outside packages/mobile_ui/src/a_liquid_glass.pion" >&2
   exit 1
 fi
+# A picture is blurred at rest in two places only, the immersive view of a run (`a_backdrop_blur.pion` behind it,
+# `a_run_screen.pion` at the card's foot); the amount's blur is a figure turning, on its way (`amount_display.pion`).
+if grep -rn --include='*.pion' -E '\.blur\(' packages/ | grep -v -E '_test\.pion:|^packages/mobile_ui/src/(a_backdrop_blur|a_run_screen|amount_display)\.pion:|^packages/mobile_pages/'; then
+  echo "blur outside a_backdrop_blur.pion, a_run_screen.pion and amount_display.pion" >&2
+  exit 1
+fi
 python3 scripts/check_hygiene.py ${hygiene[@]+"${hygiene[@]}"}
 # Only atoms paint: styling past atoms (and layout in pages) only falls (scripts/layers_known.txt).
 python3 scripts/check_layers.py

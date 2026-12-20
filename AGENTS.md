@@ -52,6 +52,10 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   (`AmountDisplay`), none from `amount_blur_done` of its way; and a glass menu's rows coming into focus and going out of
   it as a control turns into its menu and back (`MenuMorph`, `View::content_lens` bound by `liquid_content_lens` in
   `a_liquid_glass.pion`, `ContentLens::none()` at rest, none of it `Solid`).
+  One exception at rest, by design and for one view only: the opened run of an agent (`RunScreen`, `BackdropBlur`) blurs
+  copies of its own picture (a backdrop behind it, the card's foot blurring towards the foot), by `View::blur`, never by
+  glass; where the system draws glass solid (`View::glass_solid`) there is none of it. `scripts/gates.sh` allows `.blur(` in
+  those two files and `amount_display.pion` only.
 - No web idioms (CATALOG.md, "Never"): no select dropdowns, no in-place disclosure instead of a push, no bordered inputs or boxes in boxes, nothing only hover reaches (a `Tooltip` repeats what a control already says), no nested vertical scrolling, no checkbox instead of a confirmation, no hit target under 44pt / 48dp, no `·`-joined metadata, no full-width bars, rules or color strips.
 - Text: HIG text styles only, weights 400 / 500 / 600 / 700, nothing under 12pt.
 - Corners are concentric: inner radius = outer radius - inset.
