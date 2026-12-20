@@ -1,0 +1,205 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| How opaque `d` is seen: its own alpha times every group opacity over it.
+fn agent_loop_test_seen(d : view::Drawn) -> Double {
+  let a = [d.alpha]
+  match ui::view_tree() {
+    Some(tree) => tree.group_alpha_bound_each(fn(at, g) { if at == d.id || tree.holds(at, d.id) { a[0] = a[0] * g } })
+    None => ()
+  }
+  a[0]
+}
+
+///| The most opaque the words `text` are seen anywhere (`0` where they are not drawn).
+fn agent_loop_test_most_seen(t : ui::Tester, text : String) -> Double {
+  let mut most = 0.0
+  for d in t.drawn() {
+    if d.words == text {
+      let k = agent_loop_test_seen(d)
+      most = if k > most { k } else { most }
+    }
+  }
+  most
+}
+
+///| The words `text` seen at least `least` (and at most `most`), or a fault saying how far they are.
+fn agent_loop_test_sees(t : ui::Tester, text : String, least~ : Double = 0.99, most~ : Double = 1.0) -> Unit {
+  let k = agent_loop_test_most_seen(t, text)
+  if k < least || k > most {
+    abort("\"\{text}\" seen \{k}, not within \{least} … \{most}")
+  }
+}
+
+///| `during` changes what a loop says: its figures may lay their own words out on the frame it changes, never on a
+///| frame of the motion after; then rest.
+fn agent_loop_test_settles(t : ui::Tester, during : () -> Unit, label~ : String) -> Unit {
+  let laid = test_support_laid(t, during)
+  if laid.length() == 0 {
+    abort("\{label}: no frame drawn")
+  }
+  for i = 1; i < laid.length(); i = i + 1 {
+    if laid[i] != 0 {
+      abort("\{label}: laid out on a frame of its motion: \{test_support_say(laid)}")
+    }
+  }
+  let idle = test_support_idle(t)
+  if idle != 0 {
+    abort("\{label}: \{idle} frame(s) drawn at rest")
+  }
+}
+
+///| The stages, ways back and artifacts of a loop like the playground's.
+fn agent_loop_test_stages() -> Array[LoopStage] {
+  [
+    loop_stage("plan", "Plan", glyph="list", model="Atlas", task="Splitting the change", done="Split into 4 steps", tokens=15),
+    loop_stage("build", "Build", glyph="wrench", model="Forge", task="Writing the change", done="Changed 6 files", tokens=42),
+    loop_stage("qa", "QA", glyph="check-square", model="Lumen", task="Running 6 browser checks", done="6 checks passed", tokens=15),
+    loop_stage("review", "Review", glyph="eye", model="Atlas", task="Reading the diff", done="Approved", tokens=9),
+    loop_stage("security", "Security", glyph="shield", model="Atlas", task="Scanning the diff", done="Nothing found", tokens=6),
+  ]
+}
+
+///|
+fn agent_loop_test_returns() -> Array[LoopReturn] {
+  [loop_return(2, 1, "checks failed"), loop_return(3, 1, "changes requested"), loop_return(4, 1, "vulnerability")]
+}
+
+///|
+fn agent_loop_test_artifacts() -> Array[LoopArtifact] {
+  [
+    loop_artifact("narrow", "Checkout narrow", stage=2),
+    loop_artifact("log", "Build log", stage=1, kind=ArtifactKind::ArtifactLog, glyph="terminal", lines=["vite building…", "✓ 412 modules", "✓ built in 3.8s"]),
+    loop_artifact("scan", "Security scan", stage=4, glyph="shield"),
+  ]
+}
+
+///| A loop in a tester, `progress` followed, in the look `preset` says.
+fn agent_loop_test_tester(preset : signals::Signal[desktop_tokens::SuitePreset], progress : signals::Signal[LoopProgress]) -> ui::Tester {
+  test_support_tester(preset, fn(p) {
+    let _ = AgentLoop(p, title="Dev loop", repo="shop", branch="feat/coupons", stages=agent_loop_test_stages(), returns=agent_loop_test_returns(), artifacts=agent_loop_test_artifacts(), progress=fn() {
+      progress.get()
+    })
+  })
+}
+
+test "agent_loop: a loop advances stage by stage, goes back where a way back sends it, and counts each way back" {
+  let returns = agent_loop_test_returns()
+  let p0 = loop_progress(returns.length())
+  assert_eq(p0.at, 0)
+  assert_eq(p0.iteration, 1)
+  assert_eq(p0.counts.length(), 3)
+  let p2 = loop_advance(loop_advance(p0, 5), 5)
+  assert_eq(p2.at, 2)
+  assert_true(loop_stage_state(p2, 1) == AgentState::AgentDone)
+  assert_true(loop_stage_state(p2, 2) == AgentState::AgentRunning)
+  assert_true(loop_stage_state(p2, 3) == AgentState::AgentIdle)
+  assert_true(loop_status(AgentState::AgentDone) == Status::Done && loop_status(AgentState::AgentRunning) == Status::InProgress)
+  assert_true(loop_status(AgentState::AgentIdle) == Status::Todo)
+  // (QA sends the work back to Build: the next pass, its count one more, lit while the work is at Build)
+  let back = loop_bounce(p2, returns, 0)
+  assert_eq(back.at, 1)
+  assert_eq(back.iteration, 2)
+  assert_eq(loop_count(back, 0), 1)
+  assert_eq(back.last, 0)
+  assert_true(loop_lit(back, returns, 0) && !loop_lit(back, returns, 1))
+  assert_true(!loop_lit(loop_advance(back, 5), returns, 0))
+  // (no such way back: as it is; through all stages: no further)
+  assert_eq(loop_bounce(p2, returns, 7), p2)
+  let mut through = p0
+  for _i in 0..<9 {
+    through = loop_advance(through, 5)
+  }
+  assert_eq(through.at, 5)
+  assert_true(loop_stage_state(through, 4) == AgentState::AgentDone)
+}
+
+test "agent_loop: tokens, time, lanes and the wires' geometry" {
+  let stages = agent_loop_test_stages()
+  let p = LoopProgress::{ ..loop_progress(3), at: 2, share: 0.5 }
+  // (15 + 42 through; QA's counted once it is)
+  assert_eq(loop_tokens(stages, p), 57)
+  assert_eq(loop_tokens(stages, LoopProgress::{ ..p, iteration: 2 }), 57 + 87)
+  assert_eq(loop_time(42), "42s")
+  assert_eq(loop_time(194), "3m 14s")
+  assert_eq(loop_time(3900), "1h 05m")
+  let returns = agent_loop_test_returns()
+  let lanes = loop_lanes(returns)
+  assert_eq(lanes, [0, 1, 2])
+  // (the shortest nearest the stages, whatever order they are told in)
+  assert_eq(loop_lanes([returns[2], returns[0], returns[1]]), [2, 0, 1])
+  // (five stages across 1000 with 20 between: each 184 wide, the middles 92, 296, …)
+  assert_true(test_support_near(loop_stage_mid(0, 5, 1000.0, 20.0), 92.0))
+  assert_true(test_support_near(loop_stage_mid(4, 5, 1000.0, 20.0), 908.0))
+  let (path, mid) = loop_return_path(returns, lanes, 1, n=5, w=1000.0, card_h=100.0, gap=20.0, lane_top=24.0, lane_h=32.0, fan=12.0, tip=2.0)
+  assert_eq(path.length(), 4)
+  // (down from Review's middle, across its lane, up to Build fanned one out from the shortest way back)
+  assert_true(test_support_near(path[0].0, 704.0) && test_support_near(path[0].1, 100.0))
+  assert_true(test_support_near(path[1].1, 156.0))
+  assert_true(test_support_near(path[2].0, 296.0 - 12.0))
+  assert_true(test_support_near(path[3].1, 102.0))
+  assert_true(test_support_near(mid.0, (704.0 + 284.0) / 2.0) && test_support_near(mid.1, 156.0))
+  // (a wire's run: its bends smoothed, its ends where it was told, its tail pulled back for its head)
+  let run = flow_wire_run(path, 8.0, 0.1, tail=3.0)
+  assert_true(run.length() > 4)
+  assert_true(test_support_near(run[0].0, 704.0) && test_support_near(run[0].1, 100.0))
+  assert_true(test_support_near(run[run.length() - 1].0, 284.0) && test_support_near(run[run.length() - 1].1, 105.0))
+  let head = flow_wire_head(path, 6.0, 0.5)
+  assert_eq(head.length(), 6)
+  assert_true(test_support_near(head[0], 284.0) && test_support_near(head[1], 102.0))
+}
+
+test "agent_loop: a stage runs and moves on, a way back lights its wire and counts, with nothing laid out on a frame of motion" {
+  let returns = agent_loop_test_returns()
+  let progress = signals::signal(LoopProgress::{ ..loop_progress(returns.length()), at: 2, share: 0.2, seconds: 194 })
+  let preset = test_support_preset()
+  let t = agent_loop_test_tester(preset, progress)
+  agent_loop_test_sees(t, "Running QA")
+  agent_loop_test_sees(t, "Running 6 browser checks")
+  // (a stage not yet reached reads quieter)
+  assert_true(test_support_near(agent_loop_test_most_seen(t, "Waiting for its turn"), desktop_tokens::flow_wait_share))
+  agent_loop_test_sees(t, "checks failed")
+  // (the build's log is through: its preview and `Pass` in; the QA's screenshot still pending)
+  agent_loop_test_sees(t, "Pass")
+  agent_loop_test_sees(t, "Pending")
+  // (the running stage's bar slides on: paint alone)
+  test_support_composited(t, fn() { progress.set(LoopProgress::{ ..progress.get(), share: 0.7 }) }, label="share")
+  // (QA through, Review running: the words cross-fade in place, only the tokens' figure laid out on its frame)
+  agent_loop_test_settles(t, fn() { progress.set(loop_advance(progress.get(), 5)) }, label="advance")
+  agent_loop_test_sees(t, "Running Review")
+  agent_loop_test_sees(t, "6 checks passed")
+  agent_loop_test_sees(t, "Screenshot")
+  // (Review asks for changes: back to Build, the next pass, its way back lit and counted)
+  agent_loop_test_settles(t, fn() { progress.set(loop_bounce(progress.get(), returns, 1)) }, label="bounce")
+  agent_loop_test_sees(t, "Running Build")
+  agent_loop_test_sees(t, "Iteration 2")
+  agent_loop_test_sees(t, "1×")
+  assert_true(test_support_near(agent_loop_test_most_seen(t, "Waiting for its turn"), desktop_tokens::flow_wait_share))
+  // (moving on from Build lets the way back go, nothing laid out but the tokens' figure)
+  agent_loop_test_settles(t, fn() { progress.set(loop_advance(progress.get(), 5)) }, label="let go")
+  t.assert_ui_craft(label="agent loop")
+  t.dispose()
+}
+
+test "agent_loop: dark, another style and the material switch lay nothing out; through every stage it says Done" {
+  let returns = agent_loop_test_returns()
+  let progress = signals::signal(loop_progress(returns.length()))
+  let preset = test_support_preset()
+  let t = agent_loop_test_tester(preset, progress)
+  test_support_composited(t, fn() { preset.set(preset.get().with_dark(true)) }, label="dark")
+  t.assert_ui_craft(label="agent loop dark")
+  test_support_composited(t, fn() { preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), style: desktop_tokens::DesktopStyle::Lyra }) }, label="lyra")
+  let laid = test_support_laid(t, fn() {
+    preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), material: desktop_tokens::SurfaceMaterial::LiquidGlass })
+  })
+  assert_eq(test_support_most(laid), 0)
+  assert_eq(test_support_idle(t), 0)
+  for _i in 0..<5 {
+    agent_loop_test_settles(t, fn() { progress.set(loop_advance(progress.get(), 5)) }, label="through")
+  }
+  agent_loop_test_sees(t, "Done")
+  agent_loop_test_sees(t, "Nothing found")
+  t.dispose()
+}
