@@ -652,7 +652,7 @@ else startApp();
         '<div class="pg-sb"><span>Search...</span><span>⌘K</span></div>'
         '<nav class="pg-nv"><div class="pg-ni" data-r="lib">Library</div><div class="pg-ni" data-r="saved">Saved</div><div class="pg-ni" data-r="device">Mobile Preview</div><div class="pg-ni" data-r="create">Create</div></nav>'
         '<div class="pg-sc"><div class="pg-ns">Style</div><div class="pg-ns">Language</div><div class="pg-ni" data-r="mobile">Mobile</div></div>'
-        '<div class="pg-dk"><div class="pg-ni" data-r="desktop">Desktop<em>165</em></div></div></aside>'
+        '<div class="pg-dk"><div class="pg-ni" data-r="desktop">Desktop<em>174</em></div></div></aside>'
         '<main class="pg-pn"><header class="pg-tb"><span class="pg-pl" style="width:58px"></span><span class="pg-pl" style="width:62px"></span><span class="pg-pl" style="width:68px"></span><span class="pg-pl" style="width:94px"></span></header>'
         '<div class="pg-bd"><div class="pg-in">'
         '<div id="pg-hero">Native-feeling GPU components for Pion and Invar.</div>'
