@@ -109,6 +109,9 @@ check("the shell's palette is AffectUI's (affect_theme.pion + mobile_tokens them
   assert.ok(html.includes('<meta name="theme-color" content="#F2F2F2">'));
   assert.ok(!/pg-ni on/.test(html), "no Library highlight written in: the route says it");
   assert.ok(html.includes('data-r="desktop">Desktop<em>137</em>'));
+  assert.ok(html.includes('<div class="pg-ns pg-style">Style</div>'), "Style row tagged for desktop/create hide");
+  assert.ok(html.includes('<span class="pg-pl pg-style" style="width:94px"></span>'), "topbar Style pill tagged for desktop/create hide");
+  assert.ok(html.includes(':root[data-route="desktop"] .pg-style,:root[data-route="create"] .pg-style{display:none}'), "desktop/create routes hide Style controls");
 });
 check("the palette's values are the ones the Pion sources hold", () => {
   const src = fs.readFileSync(path.join(here, "src", "affect_theme.pion"), "utf8");
