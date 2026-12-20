@@ -19,7 +19,6 @@
 ///| reader hears two sliders, the least and the most. Knobs and fill are moved by the host alone: the fill is the
 ///| accent slid along under a window that slides with the least knob. Nothing laid out, nothing drawn at rest.
 
-import "headless"
 import "desktop_tokens"
 import "motion"
 import "signals"
@@ -54,14 +53,14 @@ fn range_slider_clamp(x : Double, min : Double, max : Double) -> Double {
 ///| says one (`0`: none), never past `min … max`.
 pub fn range_slider_most_low(high : Double, min_gap : Double, min : Double, max : Double, snap : Double) -> Double {
   let x = high - min_gap
-  range_slider_clamp(if snap > 0.0 { min + ((x - min) / snap).floor() * snap } else { x }, min, max)
+  range_slider_clamp(if snap > 0.0 { min + slider_steps(x - min, snap, true) * snap } else { x }, min, max)
 }
 
 ///| The least the most may be with the least at `low`: `min_gap` past it, up to a step from `min` where `snap` says
 ///| one (`0`: none), never past `min … max`.
 pub fn range_slider_least_high(low : Double, min_gap : Double, min : Double, max : Double, snap : Double) -> Double {
   let x = low + min_gap
-  range_slider_clamp(if snap > 0.0 { min + ((x - min) / snap).ceil() * snap } else { x }, min, max)
+  range_slider_clamp(if snap > 0.0 { min + slider_steps(x - min, snap, false) * snap } else { x }, min, max)
 }
 
 ///| Which knob a pointer put down at `x` takes, the knobs' middles at `lo` and `hi` (all in points along the window),
@@ -90,7 +89,10 @@ pub fn range_slider_pick(x : Double, lo : Double, hi : Double, reach : Double) -
 ///| A range slider called `label` (said, not drawn) from `low` to `high`, both within `min … max`, `on_change` told
 ///| each new pair (each on the nearest `step` from `min` when given), the two never nearer than `min_gap`. `low_label`
 ///| and `high_label`: what a screen reader calls each knob. While `disabled`, it draws at `press_off_alpha`, takes no
-///| tap, drag, key or step action, hands gestures back to enclosing scrollers, and still follows external changes.
+///| tap, drag, key or step action, hands gestures back to enclosing scrollers, and still follows external changes. Its
+///| range made sound once as `Slider`'s (`SliderRange`), drawn, read out and told alike; `min_gap` none where it is no
+///| finite number over `0`, the whole range at most; on a `step`, its stops counted in whole steps (`0.2` and a gap of
+///| `0.1` by `0.1` stop at `0.3`, never a step past it).
 #render_thread
 pub fn RangeSlider(
   parent : view::View,
@@ -106,25 +108,32 @@ pub fn RangeSlider(
   high_label~ : String = "Maximum",
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
-  let snap = step.unwrap_or(0.0)
-  let span = if max > min { max - min } else { 1.0 }
-  let lo_part = fn() { range_slider_unit((low() - min) / span) }
+  // (one range for the knobs, the screen reader and `on_change`, `Slider`'s: frozen, off, where `min … max` is none;
+  // the least gap a finite one within it)
+  let range = slider_range(min, max, step.unwrap_or(0.0))
+  let disabled = if range.live { disabled } else { fn() { true } }
+  let min = range.min
+  let max = range.max
+  let snap = range.snap
+  let span = range.span
+  let min_gap = range.gap(min_gap)
+  let lo_part = fn() { range.part(low()) }
   let hi_part = fn() {
-    let h = range_slider_unit((high() - min) / span)
+    let h = range.part(high())
     let l = lo_part()
     if h < l { l } else { h }
   }
   let knob = desktop_tokens::slider_knob_w
   let r = knob / 2.0
   let (arrow, page) = slider_key_steps(span, snap)
-  let value_of = fn(p : Double) { headless::slider_snap(min + range_slider_unit(p) * span, min, max, snap) }
+  let value_of = fn(p : Double) { range.at(p) }
   // (a pair said: kept apart by `min_gap`, the knob that moved giving way to the other)
   let put = fn(which : Int, p : Double) {
     if signals::untracked(disabled) {
       return
     }
-    let l0 = headless::slider_snap(signals::untracked(low), min, max, snap)
-    let h0 = headless::slider_snap(signals::untracked(high), min, max, snap)
+    let l0 = range.value(signals::untracked(low))
+    let h0 = range.value(signals::untracked(high))
     // (on a `step`, the stop short of the other knob is on a step too: never a value off the steps, which a
     // snap read later would round past `min_gap`)
     let (l, h) = if which == 0 {
@@ -246,7 +255,7 @@ pub fn RangeSlider(
                 if signals::untracked(disabled) || k.mods != 0 || !signals::untracked(fn() { reach.focused() }) {
                   return false
                 }
-                let now = headless::slider_snap(signals::untracked(if i == 0 { low } else { high }), min, max, snap)
+                let now = range.value(signals::untracked(if i == 0 { low } else { high }))
                 match slider_key_to(k.code, now, min, max, arrow, page) {
                   Some(to) => {
                     if active_knob.untracked() != i {
@@ -259,7 +268,7 @@ pub fn RangeSlider(
                 }
               })
               .says(view::Live::By(fn() {
-                let now = headless::slider_snap(if i == 0 { low() } else { high() }, min, max, snap)
+                let now = range.value(if i == 0 { low() } else { high() })
                 let off = disabled()
                 Some(
                   view::said(
@@ -358,10 +367,10 @@ pub fn RangeSlider(
       // (the other knob as it stands: what this one stops short of)
       // (the other knob's value as it stands: what this one stops short of, on a step where there are steps)
       let (least, most) = if i == 0 {
-        let h0 = headless::slider_snap(signals::untracked(high), min, max, snap)
+        let h0 = range.value(signals::untracked(high))
         (0.0, (range_slider_most_low(h0, min_gap, min, max, snap) - min) / span)
       } else {
-        let l0 = headless::slider_snap(signals::untracked(low), min, max, snap)
+        let l0 = range.value(signals::untracked(low))
         ((range_slider_least_high(l0, min_gap, min, max, snap) - min) / span, 1.0)
       }
       let p = range_slider_within((if i == 0 { at_lo } else { at_hi }) + dx / w, range_slider_unit(least), range_slider_unit(most))

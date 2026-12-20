@@ -16,7 +16,6 @@
 ///| moved by the host alone: nothing laid out, nothing drawn at rest.
 
 import "desktop_tokens"
-import "headless"
 import "ui"
 import "motion"
 import "signals"
@@ -29,6 +28,79 @@ fn slider_unit(x : Double) -> Double {
   } else {
     0.0
   }
+}
+
+///| A slider's range as it is drawn, read out and told (`Slider`, `RangeSlider`): what its caller says made sound once,
+///| so its knob, what a screen reader hears and what `on_change` is told stand on one value. Live only where `min` and
+///| `max` are finite numbers and `min` is under `max`; else frozen at `min` (or `max`, or `0`, whichever is a number),
+///| drawn and read out off, never telling a change. `snap` the step (`0`: none, as where it is not a finite number over
+///| `0`, or so small against the span that the count of steps in it is none; kept frozen, for how it is read out);
+///| `span` how far `max` is past `min` (`1` frozen, never `0`).
+struct SliderRange {
+  min : Double
+  max : Double
+  span : Double
+  snap : Double
+  live : Bool
+}
+
+///| The range of a slider said to run `min … max` by `step` (see `SliderRange`).
+fn slider_range(min : Double, max : Double, step : Double) -> SliderRange {
+  let snap = if step.is_finite() && step > 0.0 { step } else { 0.0 }
+  if min.is_finite() && max.is_finite() && max > min && (max - min).is_finite() {
+    // (a step so small against the span that the count of them is no finite number: none, or every count of steps
+    // after it would be no number either)
+    let span = max - min
+    let snap = if snap > 0.0 && (span / snap).is_finite() { snap } else { 0.0 }
+    SliderRange::{ min, max, span, snap, live: true }
+  } else {
+    let at = if min.is_finite() { min } else if max.is_finite() { max } else { 0.0 }
+    SliderRange::{ min: at, max: at, span: 1.0, snap, live: false }
+  }
+}
+
+///| How many whole steps of `snap` lie in `x`, rounded down (`down`) or up, a count within a billionth of a step of a
+///| whole one read as that one: `(0.3 - 0.2) / 0.1` is one step, never none or two.
+fn slider_steps(x : Double, snap : Double, down : Bool) -> Double {
+  let k = x / snap
+  let r = k.round()
+  if (k - r).abs() <= 1.0e-9 {
+    r
+  } else if down {
+    k.floor()
+  } else {
+    k.ceil()
+  }
+}
+
+///| `x` as the range holds it: on it (not a number: at `min`; past an end, infinitely too: at that end), on the nearest
+///| step from `min` where it steps; frozen, `min`.
+fn SliderRange::value(self : SliderRange, x : Double) -> Double {
+  if !self.live || x.is_nan() {
+    return self.min
+  }
+  let c = if x < self.min { self.min } else if x > self.max { self.max } else { x }
+  if self.snap > 0.0 {
+    let v = self.min + ((c - self.min) / self.snap).round() * self.snap
+    if v > self.max { self.max } else { v }
+  } else {
+    c
+  }
+}
+
+///| Where `x` stands along the range, `0 … 1` (as `value` holds it).
+fn SliderRange::part(self : SliderRange, x : Double) -> Double {
+  if self.live { slider_unit((self.value(x) - self.min) / self.span) } else { 0.0 }
+}
+
+///| The value at `p` along the range (`0 … 1`, anything else held to it), as `value` holds it.
+fn SliderRange::at(self : SliderRange, p : Double) -> Double {
+  self.value(self.min + slider_unit(p) * self.span)
+}
+
+///| A least gap between two values of the range: none where it is not a finite number over `0`, the whole span at most.
+fn SliderRange::gap(self : SliderRange, g : Double) -> Double {
+  if !g.is_finite() || !(g > 0.0) { 0.0 } else if g > self.span { self.span } else { g }
 }
 
 ///| How far a key moves a value of `span` stepped by `snap` (`0`: none): `(an arrow's, a page's)`.
@@ -62,11 +134,14 @@ pub fn slider_key_to(code : Int, now : Double, min : Double, max : Double, arrow
   }
 }
 
-///| How a slider's value is read out: its whole number where it steps by whole numbers, else its share of the range.
+///| How a slider's value is read out: its whole number where it steps by whole numbers (and a 64-bit Int holds it
+///| exactly), else its share of the range.
 pub fn slider_said_value(v : Double, min : Double, max : Double, snap : Double) -> String {
   let span = if max > min { max - min } else { 1.0 }
-  if snap >= 1.0 && snap == snap.round() && min == min.round() {
-    v.round().to_int().to_string()
+  let r = v.round()
+  // (a whole number said as one only while it is one a 64-bit Int holds exactly (`± 2^53`): past that, its share)
+  if snap >= 1.0 && snap == snap.round() && min == min.round() && r.is_finite() && r >= -9007199254740992.0 && r <= 9007199254740992.0 {
+    r.to_int64().to_string()
   } else {
     "\{(slider_unit((v - min) / span) * 100.0).round().to_int()}%"
   }
@@ -75,7 +150,9 @@ pub fn slider_said_value(v : Double, min : Double, max : Double, snap : Double) 
 ///| A slider called `label` (said, not drawn) of `value` from `min` to `max`, `on_change` told each new value (on the
 ///| nearest `step` from `min` where one is said). `leading` and `trailing`: glyphs at its ends (the least and the most:
 ///| a quiet speaker and a loud one). While `disabled`, it draws at `press_off_alpha`, takes no press, drag, key or
-///| step, and still follows what `value` says.
+///| step, and still follows what `value` says. Its range made sound once (`SliderRange`): a value not a number reads as
+///| `min`, one past an end as that end, a step that is no finite number over `0` as none, and a range that is none
+///| (`min` not under `max`, either not finite) frozen at `min`, drawn and read out off, telling no change.
 #render_thread
 pub fn Slider(
   parent : view::View,
@@ -89,15 +166,20 @@ pub fn Slider(
   trailing? : String,
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
-  let snap = step.unwrap_or(0.0)
-  let span = if max > min { max - min } else { 1.0 }
-  let part = fn() { slider_unit((value() - min) / span) }
+  // (one range for the knob, the screen reader and `on_change`: frozen, off, where `min … max` is none)
+  let range = slider_range(min, max, step.unwrap_or(0.0))
+  let disabled = if range.live { disabled } else { fn() { true } }
+  let min = range.min
+  let max = range.max
+  let snap = range.snap
+  let span = range.span
+  let part = fn() { range.part(value()) }
   let knob = desktop_tokens::slider_knob_w
   let knob_h = desktop_tokens::slider_knob_h
   let r = knob / 2.0
   let (arrow, page) = slider_key_steps(span, snap)
   let set = fn(next : Double) {
-    if next != headless::slider_snap(signals::untracked(value), min, max, snap) {
+    if next != range.value(signals::untracked(value)) {
       on_change(next)
     }
   }
@@ -105,8 +187,8 @@ pub fn Slider(
     if signals::untracked(disabled) {
       return
     }
-    let next = headless::slider_snap(min + slider_unit(p) * span, min, max, snap)
-    if next != headless::slider_snap(signals::untracked(value), min, max, snap) {
+    let next = range.at(p)
+    if next != range.value(signals::untracked(value)) {
       // (a step passed, or an end reached: the selection tick, never one for a glide between)
       if snap > 0.0 || next == min || next == max {
         desktop_tokens::haptic_select()
@@ -185,7 +267,7 @@ pub fn Slider(
     // move it while it has the focus, Return and Space pressing nothing)
     let _ = track
     .says(view::Live::By(fn() {
-      let now = headless::slider_snap(value(), min, max, snap)
+      let now = range.value(value())
       let off = disabled()
       Some(
         view::said(
@@ -211,10 +293,10 @@ pub fn Slider(
       if signals::untracked(disabled) || k.mods != 0 || !signals::untracked(fn() { track.focused() }) {
         return false
       }
-      let now = headless::slider_snap(signals::untracked(value), min, max, snap)
+      let now = range.value(signals::untracked(value))
       match slider_key_to(k.code, now, min, max, arrow, page) {
         Some(to) => {
-          set(headless::slider_snap(to, min, max, snap))
+          set(range.value(to))
           true
         }
         None => false

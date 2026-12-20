@@ -31,10 +31,37 @@ pub fn TimeOfDay::new(hour : Int, minute : Int) -> TimeOfDay {
   TimeOfDay::{ hour: h, minute: m }
 }
 
-///| `t` moved on by `minutes` (back where less than none), round the day.
+///| The minutes of a day.
+let time_picker_day : Int = 1440
+
+///| `t` moved on by `minutes` (back where less than none), round the day. The day is taken out of `minutes` before it is
+///| added, so no count of minutes (`Int::max_value()` too) runs past an `Int`.
 pub fn TimeOfDay::add_minutes(self : TimeOfDay, minutes : Int) -> TimeOfDay {
-  let all = (((self.hour * 60 + self.minute + minutes) % 1440) + 1440) % 1440
+  let t = TimeOfDay::new(self.hour, self.minute)
+  let all = (((t.hour * 60 + t.minute + minutes % time_picker_day) % time_picker_day) + time_picker_day) % time_picker_day
   TimeOfDay::{ hour: all / 60, minute: all % 60 }
+}
+
+///| The minutes a step of a time picker said to step by `step` takes, the one entry its keys and its minute wheel both
+///| read: the largest whole share of an hour (`1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30`) not past `step`, so every step
+///| lands on a row of the wheel and the wheel's rows share the hour evenly; `1` under one, `30` past half an hour.
+pub fn time_picker_step(step : Int) -> Int {
+  for s in [30, 20, 15, 12, 10, 6, 5, 4, 3, 2, 1] {
+    if step >= s {
+      return s
+    }
+  }
+  1
+}
+
+///| `t` stepped once up (`up`) or down by the step `time_picker_step(step)` allows, onto its grid (a time off it goes to
+///| the next row of the wheel that way), round the day.
+pub fn time_picker_stepped(t : TimeOfDay, up : Bool, step : Int) -> TimeOfDay {
+  let s = time_picker_step(step)
+  let n = TimeOfDay::new(t.hour, t.minute)
+  let all = n.hour * 60 + n.minute
+  let next = if up { (all / s + 1) * s } else { ((all + s - 1) / s - 1) * s }
+  TimeOfDay::new(0, 0).add_minutes(next)
 }
 
 ///| Two figures.
@@ -210,16 +237,24 @@ fn time_picker_perspective(p : TimeWheelPose) -> ui::Perspective3D {
   }
 }
 
-///| The row of `count` rows `row` tall nearest to scrolled-by `at` (`-1` of none).
+///| The row of `count` rows `row` tall nearest to scrolled-by `at` (`-1` of none). Only a finite row within the wheel is
+///| ever made a whole number: a row of no height or none at all reads as the first, a scroll past either end (or
+///| infinitely) as the row at that end, one that is not a number as the first.
 pub fn time_wheel_row_at(at : Double, row : Double, count : Int) -> Int {
   if count <= 0 {
     return -1
   }
-  if row <= 0.0 {
+  if !row.is_finite() || !(row > 0.0) || at.is_nan() {
     return 0
   }
-  let i = (at / row + 0.5).floor().to_int()
-  if i < 0 { 0 } else if i > count - 1 { count - 1 } else { i }
+  let k = (at / row + 0.5).floor()
+  if k.is_nan() || k <= 0.0 {
+    0
+  } else if k >= (count - 1).to_double() {
+    count - 1
+  } else {
+    k.to_int()
+  }
 }
 
 ///| A wheel's view: as tall as its rows in sight.
@@ -346,8 +381,8 @@ fn time_picker_wheels(
   first : signals::Ref[Option[view::View]],
   rest : () -> Bool,
 ) -> Unit {
-  let step = if step < 1 { 1 } else if step > 30 { 30 } else { step }
-  let minutes = (60 + step - 1) / step
+  let step = time_picker_step(step)
+  let minutes = 60 / step
   let wide = desktop_tokens::time_seg_w + 2.0 * desktop_tokens::wheel_side
   let _ = card.box(fn(wheels : view::View) -> Unit {
     // (room above and below the wheels for the keys' ring round one: drawn whole inside the card, never cut by its edge)
@@ -388,9 +423,11 @@ fn time_picker_wheels(
 }
 
 ///| A time picker called `label`: `value` the time picked (followed), `on_change` told the time typed or turned to;
-///| `hour12` a 12-hour clock; `step` the minutes a step (`↑` / `↓`, a wheel's row); `wheels` the clock opening the wheels'
-///| card (none: typed alone); `placeholder` shown where no time is; `disabled` (followed). `open`, where given, says
-///| whether its card is open; `field`, where given, holds the words typed.
+///| `hour12` a 12-hour clock; `step` the minutes a step (`↑` / `↓` onto its grid and a wheel's row alike, as
+///| `time_picker_step` allows it); `wheels` the clock opening the wheels' card (none: typed alone); `placeholder` shown
+///| where no time is; `disabled` (followed; its `Field`'s or `Form`'s too, `field_state_ctx`: the field fades it then).
+///| Said wrong by its `Field`, its face's hairline is the danger red. `open`, where given, says whether its card is
+///| open; `field`, where given, holds the words typed.
 #render_thread
 pub fn TimePicker(
   parent : view::View,
@@ -414,7 +451,10 @@ pub fn TimePicker(
       None => ""
     }
   }
-  let step = if step < 1 { 1 } else { step }
+  let step = time_picker_step(step)
+  // (faded by its own say alone: off by its field or form, the field fades it whole)
+  let own_off = disabled
+  let disabled = field_disabled_here(parent, disabled)
   // (read again as a time is handed on, typed, stepped or turned to: nothing told once it is off)
   let on_change = fn(t : TimeOfDay) {
     if !signals::untracked(disabled) {
@@ -442,12 +482,13 @@ pub fn TimePicker(
         None => put_back()
       }
     }
-    let nudge = fn(by : Int) {
+    // (a key's step: an hour with `Shift`, else onto the next row of the wheel that way)
+    let nudge = fn(up : Bool, hour : Bool) {
       let t = match signals::untracked(value) {
         Some(t) => t
         None => TimeOfDay::new(0, 0)
       }
-      on_change(t.add_minutes(by))
+      on_change(if hour { t.add_minutes(if up { 60 } else { -60 }) } else { time_picker_stepped(t, up, step) })
     }
     let _ = root.box(fn(f : view::View) -> Unit {
       let _ = f
@@ -456,8 +497,8 @@ pub fn TimePicker(
       .padding(view::Live::By(fn() { let th = desktop_tokens::theme(f); (th.gap(desktop_tokens::picker_pad_x), 0.0, th.gap(desktop_tokens::sp_4), 0.0) }))
       .gap(view::Live::Is(desktop_tokens::picker_gap))
       .lines_up(view::Live::Is(Some(view::Along::Middle)))
-      .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
-      picker_face(f, by=f)
+      .group_alpha(view::Live::By(fn() { if own_off() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+      picker_face(f, by=f, disabled~)
       let words = ui::field(
         f,
         field,
@@ -479,10 +520,10 @@ pub fn TimePicker(
       .on_focused_key_first(fn(k : view::Key) -> Bool {
         let shift = k.mods == ui::mod_shift_key
         if k.code == ui::key_code_up && (k.mods == 0 || shift) {
-          nudge(if shift { 60 } else { step })
+          nudge(true, shift)
           true
         } else if k.code == ui::key_code_down && (k.mods == 0 || shift) {
-          nudge(if shift { -60 } else { -step })
+          nudge(false, shift)
           true
         } else {
           false
