@@ -14,6 +14,16 @@ fn message_test_bubbles(t : ui::Tester, fill : Int64) -> Array[view::Drawn] {
   out
 }
 
+///| How opaque `d` is seen: its own alpha times every group opacity over it.
+fn message_test_seen(d : view::Drawn) -> Double {
+  let a = [d.alpha]
+  match ui::view_tree() {
+    Some(tree) => tree.group_alpha_bound_each(fn(at, g) { if at == d.id || tree.holds(at, d.id) { a[0] = a[0] * g } })
+    None => ()
+  }
+  a[0]
+}
+
 ///| `during` sets something going: laid out at most on its first frame, every frame after composited (at least
 ///| four), then rest.
 fn message_test_comes(t : ui::Tester, during : () -> Unit, label~ : String) -> Unit {
@@ -118,7 +128,7 @@ test "message: one sent just now rises and fades in on the compositor (laid out 
   message_test_comes(t, fn() { on.set(true) }, label="comes")
 }
 
-test "message_actions: copy turns its mark into a tick by its shape on the compositor and back; a thumb chosen is drawn in the accent, pressed again it is let go" {
+test "message_actions: copy turns its mark into a tick by its shape on the compositor and back; a thumb chosen has its ink turning to the first and popping back on the compositor, pressed again it is let go" {
   let th = desktop_tokens::Theme::light()
   let copied = signals::ref_new(0)
   let rating = signals::signal(0)
@@ -158,16 +168,23 @@ test "message_actions: copy turns its mark into a tick by its shape on the compo
   assert_eq(test_support_idle(t), 0)
   let up = t.all(view::Role::Button, label="Good answer")[0]
   let (ux, uy, uw, uh) = up.rect
-  t.tap(ux + uw / 2.0, uy + uh / 2.0)
-  let _ = t.frames(20, ms=16.0)
-  assert_eq(rating.get(), 1)
-  let mut lit = false
-  for d in t.drawn() {
-    if d.tint == th.accent && d.shapes.length() > 0 {
-      lit = true
+  let thumb = fn() -> view::Drawn {
+    for d in t.drawn() {
+      if d.shapes.length() > 0 && d.x >= ux - 0.5 && d.x + d.w <= ux + uw + 0.5 && d.y >= uy - 0.5 && d.y + d.h <= uy + uh + 0.5 {
+        return d
+      }
     }
+    abort("no thumb drawn")
   }
-  debug_assert(lit, "the thumb in the accent")
+  // (chosen: its ink turned and its mark grown back on the compositor, never laid out, then rest)
+  let laid = test_support_laid(t, fn() { t.tap(ux + uw / 2.0, uy + uh / 2.0) }, frames=60)
+  debug_assert(test_support_most(laid) == 0, "chosen on the compositor: \{test_support_say(laid)}")
+  assert_eq(rating.get(), 1)
+  t.move_to(1.0, 1.0)
+  let _ = t.frames(60, ms=16.0)
+  let lit = thumb()
+  assert_eq(lit.tint, th.ink)
+  assert_eq(test_support_idle(t), 0)
   t.tap(ux + uw / 2.0, uy + uh / 2.0)
   let _ = t.frames(20, ms=16.0)
   assert_eq(rating.get(), 0)
@@ -301,4 +318,184 @@ test "message_scroller: one sent at the newest of ten thousand comes in and is f
   let _ = t.frames(60, ms=16.0)
   assert_eq(comes.v, ["m10000"])
   assert_eq(test_support_idle(t), 0)
+}
+
+test "message_actions: again turns its mark once round on the compositor (laid out never), pressed again a turn more from where it is drawn, then rests" {
+  let again = signals::ref_new(0)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Message(p, role=MessageRole::Assistant, text=fn() { "Done." }, on_retry=fn() { again.v = again.v + 1 })
+  })
+  t.set_frame_period(1000.0 / 240.0)
+  let (ax, ay, aw, ah) = t.all(view::Role::Button, label="Again")[0].rect
+  let turned = fn() -> Double {
+    for d in t.drawn() {
+      if d.shapes.length() > 0 && d.x >= ax - 0.5 && d.x + d.w <= ax + aw + 0.5 {
+        return d.turn
+      }
+    }
+    0.0
+  }
+  assert_eq(turned(), 0.0)
+  t.tap(ax + aw / 2.0, ay + ah / 2.0)
+  let turns : Array[Double] = []
+  for _i = 0; _i < 8; _i = _i + 1 {
+    t.frame(ms=1000.0 / 240.0)
+    turns.push(turned())
+  }
+  debug_assert(turns[turns.length() - 1] > turns[0] && turns[0] > 0.0, "turning: \{turns[0]} → \{turns[turns.length() - 1]}")
+  message_test_comes(t, fn() { t.tap(ax + aw / 2.0, ay + ah / 2.0) }, label="again")
+  assert_eq(again.v, 2)
+  // (two whole turns, landed where it started)
+  let full = 4.0 * 3.141592653589793
+  debug_assert(test_support_near(turned(), full, tol=0.01), "two turns: \{turned()}")
+}
+
+test "message_actions: an answer's versions `< 1 / 2 >` show while there are more than one, each arrow off at its end; turned, the words fade in anew on the compositor" {
+  let version = signals::signal(0)
+  let versions = signals::signal(1)
+  let words = ["The first answer.", "The second answer."]
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Message(
+      p,
+      role=MessageRole::Assistant,
+      text=fn() { words[version.get()] },
+      on_copy=fn() { () },
+      version=fn() { version.get() },
+      versions=fn() { versions.get() },
+      on_version=fn(v) { version.set(v) },
+    )
+  })
+  t.set_frame_period(1000.0 / 240.0)
+  assert_eq(t.all(view::Role::Button, label="Previous version").length(), 0)
+  versions.set(2)
+  let _ = t.frames(10, ms=16.0)
+  let _ = test_support_words(t, "1 / 2")
+  assert_eq(t.all(view::Role::Button, label="Previous version", disabled=true).length(), 1)
+  assert_eq(t.all(view::Role::Button, label="Next version", disabled=false).length(), 1)
+  // (the first glyph of the row still on the words' start)
+  let (px, _py, pw, _ph) = t.all(view::Role::Button, label="Previous version")[0].rect
+  debug_assert(test_support_near(px + (pw - desktop_tokens::msg_action_glyph) / 2.0, test_support_words(t, "The first answer.").x, tol=1.0), "lined up")
+  let (bx, by, bw, bh) = t.all(view::Role::Button, label="Previous version")[0].rect
+  t.tap(bx + bw / 2.0, by + bh / 2.0)
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(version.get(), 0)
+  let (nx, ny, nw, nh) = t.all(view::Role::Button, label="Next version")[0].rect
+  message_test_comes(t, fn() { t.tap(nx + nw / 2.0, ny + nh / 2.0) }, label="next version")
+  assert_eq(version.get(), 1)
+  let _ = test_support_words(t, "2 / 2")
+  let _ = test_support_words(t, "The second answer.")
+  assert_eq(t.all(view::Role::Button, label="Next version", disabled=true).length(), 1)
+  t.tap(nx + nw / 2.0, ny + nh / 2.0)
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(version.get(), 1)
+  let (qx, qy, qw, qh) = t.all(view::Role::Button, label="Previous version")[0].rect
+  t.tap(qx + qw / 2.0, qy + qh / 2.0)
+  let _ = t.frames(60, ms=16.0)
+  assert_eq(version.get(), 0)
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "message_actions: more opens a menu of its entries at the row's end, a choice runs and closes it" {
+  let chosen = signals::ref_new("")
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Message(p, role=MessageRole::Assistant, text=fn() { "Done." }, on_copy=fn() { () }, more=fn() {
+      [
+        MenuEntry::item("Copy as Markdown", on_press=fn() { chosen.v = "markdown" }),
+        MenuEntry::item("Branch from here", on_press=fn() { chosen.v = "branch" }),
+      ]
+    })
+  })
+  let more = t.all(view::Role::Button, label="More actions")
+  assert_eq(more.length(), 1)
+  let (cx, _cy, _cw, _ch) = t.all(view::Role::Button, label="Copy")[0].rect
+  let (mx, my, mw, mh) = more[0].rect
+  debug_assert(mx > cx, "at the row's end")
+  t.tap(mx + mw / 2.0, my + mh / 2.0)
+  let _ = t.frames(60, ms=16.0)
+  let item = test_support_words(t, "Branch from here")
+  t.tap(item.x + item.w / 2.0, item.y + item.h / 2.0)
+  let _ = t.frames(60, ms=16.0)
+  assert_eq(chosen.v, "branch")
+  assert_eq(test_support_count(t, fn(d) { d.words == "Branch from here" }), 0)
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "message_actions: revealed on hover they are unseen and take no press at rest, come in on the compositor under the pointer and take presses, stay while their menu is up, and go; the keys reach and show them; the newest's always show" {
+  let copied = signals::ref_new(0)
+  let newest = signals::signal(false)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Message(
+      p,
+      role=MessageRole::Assistant,
+      text=fn() { "An older answer." },
+      author="Atlas",
+      avatar=AvatarContent::Initials("AT"),
+      on_copy=fn() { copied.v = copied.v + 1 },
+      more=fn() { [MenuEntry::item("Branch from here", on_press=fn() { () })] },
+      reveal_on_hover=true,
+      always_show_actions=fn() { newest.get() },
+    )
+  })
+  t.set_frame_period(1000.0 / 240.0)
+  let words = test_support_words(t, "An older answer.")
+  let (x, y, w, h) = t.all(view::Role::Button, label="Copy")[0].rect
+  // (how much of its copy mark is drawn: by the alpha of its nodes and every holder's)
+  let seen = fn() -> Double {
+    let mut most = 0.0
+    for d in t.drawn() {
+      if d.shapes.length() > 0 && d.x >= x - 0.5 && d.x + d.w <= x + w + 0.5 && d.y >= y - 0.5 && d.y + d.h <= y + h + 0.5 {
+        let a = message_test_seen(d)
+        most = if a > most { a } else { most }
+      }
+    }
+    most
+  }
+  debug_assert(seen() < 0.01, "unseen at rest: \{seen()}")
+  t.assert_unseen_press(label="at rest")
+  t.tap(x + w / 2.0, y + h / 2.0)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(copied.v == 0, "pressed through nothing")
+  t.move_to(1.0, 1.0)
+  let _ = t.frames(30, ms=16.0)
+  // (the pointer on its words: the row comes in, drawn only)
+  message_test_comes(t, fn() { t.move_to(words.x + 4.0, words.y + words.h / 2.0) }, label="reveal")
+  debug_assert(seen() > 0.99, "seen under the pointer: \{seen()}")
+  t.tap(x + w / 2.0, y + h / 2.0)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(copied.v == 1, "pressed once seen")
+  // (its menu up: kept while the pointer is away on the menu)
+  let (mx, my, mw, mh) = t.all(view::Role::Button, label="More actions")[0].rect
+  t.tap(mx + mw / 2.0, my + mh / 2.0)
+  let _ = t.frames(60, ms=16.0)
+  let item = test_support_words(t, "Branch from here")
+  t.move_to(1.0, 1.0)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(seen() > 0.99, "kept while its menu is up: \{seen()}")
+  t.tap(item.x + item.w / 2.0, item.y + item.h / 2.0)
+  t.move_to(words.x + 4.0, words.y + words.h / 2.0)
+  let _ = t.frames(60, ms=16.0)
+  // (the menu closed, the pointer away: it goes, drawn only, and takes no press)
+  message_test_comes(t, fn() { t.move_to(1.0, 1.0) }, label="hide")
+  debug_assert(seen() < 0.01, "gone: \{seen()}")
+  t.assert_unseen_press(label="gone")
+  t.tap(x + w / 2.0, y + h / 2.0)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(copied.v == 1, "pressed through nothing once gone")
+  t.move_to(1.0, 1.0)
+  let _ = t.frames(30, ms=16.0)
+  // (the newest: shown with no pointer)
+  message_test_comes(t, fn() { newest.set(true) }, label="newest")
+  debug_assert(seen() > 0.99, "the newest's always show: \{seen()}")
+  // (no longer the newest: gone again)
+  message_test_comes(t, fn() { newest.set(false) }, label="older")
+  // (the keys on it, unseen: it shows)
+  message_test_comes(t, fn() { t.tab() }, label="keys")
+  debug_assert(seen() > 0.99, "shown to the keys: \{seen()}")
+  // (the next Tab on into it, onto its copy, kept shown)
+  t.tab()
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(seen() > 0.99, "kept shown on its copy: \{seen()}")
+  t.key(ui::key_space)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(copied.v == 2, "pressed by the keys")
 }
