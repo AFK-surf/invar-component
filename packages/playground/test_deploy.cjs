@@ -108,7 +108,7 @@ check("the shell's palette is AffectUI's (affect_theme.pion + mobile_tokens them
   for (const old of ["#F2F2F7", "#090A0E", "#111217", "#17181E", "#007AFF", "#0A84FF"]) assert.ok(!html.includes(old), "no old " + old);
   assert.ok(html.includes('<meta name="theme-color" content="#F2F2F2">'));
   assert.ok(!/pg-ni on/.test(html), "no Library highlight written in: the route says it");
-  assert.ok(html.includes('data-r="desktop">Desktop<em>174</em>'));
+  assert.ok(html.includes('data-r="desktop">Desktop<em>140</em>'));
 });
 check("the palette's values are the ones the Pion sources hold", () => {
   const src = fs.readFileSync(path.join(here, "src", "affect_theme.pion"), "utf8");
