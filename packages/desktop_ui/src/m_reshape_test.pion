@@ -1,5 +1,6 @@
 import "desktop_tokens"
 import "signals"
+import "ui"
 import "view"
 
 test "m_reshape: a card changed for a press is laid out once and drawn to its new height on the compositor; what stands under it rides it" {
@@ -36,4 +37,100 @@ test "m_reshape: a card changed for a press is laid out once and drawn to its ne
   let _ = t.tap_by_name("More")
   let _ = t.frames(60, ms=16.0)
   assert_true(!open.get())
+}
+
+///| `read` frame by frame as a host draws them after `during`, and what each frame laid out; then settled.
+fn m_reshape_test_frames(t : ui::Tester, during : () -> Unit, read : () -> Double) -> (Array[Int], Array[Double]) {
+  during()
+  let laid : Array[Int] = []
+  let xs : Array[Double] = []
+  for _i = 0; _i < 14; _i = _i + 1 {
+    if t.frame_as_host() {
+      let p = t.frame_perf()
+      laid.push(if p.tree_laid > p.laid { p.tree_laid } else { p.laid })
+      xs.push(read())
+    }
+  }
+  let _ = t.frames(60, ms=16.0)
+  xs.push(read())
+  (laid, xs)
+}
+
+///| Whether `xs` (frame by frame, settled last) went from `from` to its last, a frame or more of it between.
+fn m_reshape_test_went(xs : Array[Double], from : Double) -> Bool {
+  let to = xs[xs.length() - 1]
+  (to - from).abs() > 8.0 && (xs[1] - to).abs() > 2.0 && (xs[1] - from).abs() > 0.5
+}
+
+///| A card of `n` lines folding open under a press on `name`, in `p`.
+fn m_reshape_test_card(p : view::View, name : String, open : signals::Signal[Bool]) -> Unit {
+  let r = reshape_for(p, fn() { open.get() })
+  let _ = Surface(p, kind=SurfaceKind::Well, clips=true, children=fn(w) {
+    r.card(w)
+    let _ = Pressable(w, label=fn() { name }, on_press=fn() { r.change(fn() { open.set(!open.untracked()) }) }, children=fn(b) {
+      let _ = b.fixed(100.0, desktop_tokens::ctl_m)
+    })
+    let _ = w.box(fn(x) {
+      let _ = reshape_hides(x, fn() { !open.get() })
+      r.rides(x)
+      let _ = x.box(fn(y) { let _ = y.fixed(100.0, 80.0) })
+    })
+  })
+}
+
+test "m_reshape: two cards on a page share what stands under them; each one's change carries it, one after the other" {
+  let a = signals::signal(false)
+  let b = signals::signal(false)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    m_reshape_test_card(p, "First", a)
+    m_reshape_test_card(p, "Second", b)
+    let _ = Label(p, text=fn() { "Under both" })
+  })
+  for name in ["First", "Second", "First", "Second"] {
+    let y0 = test_support_words(t, "Under both").y
+    let (laid, ys) = m_reshape_test_frames(t, fn() { t.tap_by_name(name) }, fn() { test_support_words(t, "Under both").y })
+    let tail : Array[Int] = []
+    for i = 1; i < laid.length(); i = i + 1 {
+      tail.push(laid[i])
+    }
+    debug_assert(test_support_most(tail) == 0, "\{name}: laid out on its way: \{test_support_say(laid)}")
+    debug_assert(m_reshape_test_went(ys, y0), "\{name}: what stands under both jumped: \{y0} → \{ys[1]} → \{ys[ys.length() - 1]}")
+    assert_eq(test_support_idle(t), 0)
+  }
+}
+
+test "m_reshape: a part inside a part that goes is carried once, and one folding away as it moves is cut by its own ground" {
+  let open = signals::signal(false)
+  let line : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let r = reshape_for(p, fn() { open.get() })
+    let _ = Surface(p, kind=SurfaceKind::Well, clips=true, children=fn(w) {
+      r.card(w)
+      let _ = Pressable(w, label=fn() { "Open" }, on_press=fn() { r.change(fn() { open.set(!open.untracked()) }) }, children=fn(b) {
+        let _ = b.fixed(100.0, desktop_tokens::ctl_m)
+      })
+      let _ = w.box(fn(x) {
+        let _ = reshape_hides(x, fn() { !open.get() })
+        r.rides(x)
+        let _ = x.box(fn(y) { let _ = y.fixed(100.0, 80.0) })
+      })
+      // (a row under what opens, holding a line that rides it too: the line goes with the row, never twice as far)
+      let _ = w.box(fn(row) {
+        r.rides(row)
+        let _ = row.box(fn(inner) {
+          r.also(inner)
+          line.v = Some(Label(inner, text=fn() { "A riding line" }))
+        })
+      })
+    })
+  })
+  let y0 = test_support_words(t, "A riding line").y
+  let (_, ys) = m_reshape_test_frames(t, fn() { t.tap_by_name("Open") }, fn() { test_support_words(t, "A riding line").y })
+  let y1 = ys[ys.length() - 1]
+  debug_assert(m_reshape_test_went(ys, y0), "the line jumped: \{y0} → \{ys[1]}")
+  for y in ys {
+    debug_assert(y >= y0 - 0.5 && y <= y1 + 0.5, "the line was carried past where it goes (twice?): \{y} outside \{y0} … \{y1}")
+  }
+  let _ = test_support_node(line)
+  assert_eq(test_support_idle(t), 0)
 }
