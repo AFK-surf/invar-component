@@ -58,6 +58,59 @@ pub fn answer_words(text : String) -> Array[String] {
   out
 }
 
+///| Whether `c` (a code unit) is a stop or a closing mark that stands on what comes before it: `.` `,` `;` `:` `!`
+///| `?` `)` `]` `}` `%` and their CJK forms.
+fn ai_answer_closes(c : Int) -> Bool {
+  match c {
+    0x2E | 0x2C | 0x3B | 0x3A | 0x21 | 0x3F | 0x29 | 0x5D | 0x7D | 0x25 => true
+    0x3002 | 0x3001 | 0xFF0C | 0xFF1B | 0xFF1A | 0xFF01 | 0xFF1F | 0xFF09 | 0x300D | 0x300F | 0x201D | 0x2019 => true
+    _ => false
+  }
+}
+
+///| Whether `c` (a code unit) is the room between words: a space, a tab or a line's end.
+fn ai_answer_space(c : Int) -> Bool {
+  c == ' '.to_int() || c == '\n'.to_int() || c == '\t'.to_int()
+}
+
+///| `parts` cut into what never breaks apart, in their order: each word alone, but a citation standing on the word
+///| before it, and a word that starts with a stop (`.` `,` `)` …) or runs on with no space from the words before it
+///| standing on what came before it (`budget`, `[2]` and `.` one run, never a space before the stop).
+pub fn answer_runs(parts : Array[AnswerPart]) -> Array[Array[AnswerPart]] {
+  let out : Array[Array[AnswerPart]] = []
+  // (whether the last part ended on a word with no space after it, so what follows runs on from it)
+  let mut runs_on = false
+  for p in parts {
+    match p {
+      Cite(_) => {
+        if out.length() > 0 {
+          out[out.length() - 1].push(p)
+        } else {
+          out.push([p])
+        }
+        runs_on = false
+      }
+      Words(w) => {
+        let n = w.length()
+        if n == 0 {
+          continue
+        }
+        let spaced = ai_answer_space(w.code_unit_at(0).to_int())
+        for i, word in answer_words(w) {
+          let stands_on = i == 0 && !spaced && out.length() > 0 && (runs_on || ai_answer_closes(word.code_unit_at(0).to_int()))
+          if stands_on {
+            out[out.length() - 1].push(AnswerPart::Words(word))
+          } else {
+            out.push([AnswerPart::Words(word)])
+          }
+        }
+        runs_on = !ai_answer_space(w.code_unit_at(n - 1).to_int())
+      }
+    }
+  }
+  out
+}
+
 ///| `v` laid out as running words: a row that wraps, a word `answer_word_gap` from the next, a line `answer_line_gap`
 ///| under the last, across what holds it.
 fn ai_answer_run(v : view::View) -> Unit {
@@ -118,6 +171,9 @@ pub fn ResponseStream(parent : view::View, text~ : () -> String, streaming~ : ()
 fn ai_answer_cite(parent : view::View, n : Int, said : String, lit : () -> Bool, on_lit : (Option[Int]) -> Unit, on_press : () -> Unit) -> view::View {
   let h = desktop_tokens::cite_h
   let b = Pressable(parent, label=fn() { said }, on_press~, feel=PressFeel::None, haptic=Haptic::Tap, hit=h, capsule=true, children=fn(hit : view::View) -> Unit {
+    // (laid out as its capsule alone, the finger's reach past it pushing nothing: a word's line keeps its height and
+    // the citation stands on its word; a number of one figure a disc, of more a capsule reaching past above and below)
+    pressable_extend(hit, visual=h, wide=n >= 10)
     let _ = hit.center()
     let _ = hit.box(fn(face : view::View) -> Unit {
       let way = desktop_tokens::way_on(face, lit, spec=desktop_tokens::m_cite_in, back=desktop_tokens::m_cite_out, tint_by=fn() {
@@ -146,14 +202,15 @@ fn ai_answer_cite(parent : view::View, n : Int, said : String, lit : () -> Bool,
   b
 }
 
-///| A source's card: its number on a disc, its title over its site, on the well (`source_r`), the accent's ring faded in
+///| A source's card: its number on a pill-grey disc, its title over its site, raised and edged by a hairline
+///| (`source_r`), the accent's ring faded in
 ///| while `lit` (followed: one of its citations under the pointer); pressed, `on_press`.
 fn ai_answer_source(parent : view::View, n : Int, src : AnswerSource, lit : () -> Bool, on_press : () -> Unit) -> view::View {
   Pressable(parent, label=fn() { "Source \{n}, \{src.title}, \{src.site}" }, on_press~, feel=PressFeel::Face, haptic=Haptic::Tap, children=fn(hit : view::View) -> Unit {
     let _ = hit.shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
     let _ = hit.box(fn(card : view::View) -> Unit {
-      let _ = surface(card, SurfaceKind::Well, radius=SurfaceRadius::R(desktop_tokens::source_r))
-      pressable_wash(card, by=hit, feel=PressFeel::Wash(SurfaceKind::Well))
+      let _ = surface(card, SurfaceKind::Raised, radius=SurfaceRadius::R(desktop_tokens::source_r))
+      pressable_wash(card, by=hit, feel=PressFeel::Wash(SurfaceKind::Raised))
       let _ = card
       .row(view::Live::Is(true))
       .height(view::Live::Is(Some(desktop_tokens::source_h)))
@@ -175,8 +232,8 @@ fn ai_answer_source(parent : view::View, n : Int, src : AnswerSource, lit : () -
         let _ = o.over(view::Live::Is(true)).points(view::Live::Is(false)).group_alpha(view::Live::By(fn() { ring.shown(o) }))
       })
       let d = desktop_tokens::source_index_d
-      let _ = Surface(card, kind=SurfaceKind::Raised, radius=SurfaceRadius::Capsule, children=fn(disc : view::View) -> Unit {
-        let _ = disc.fixed(d, d).center()
+      let _ = Surface(card, kind=SurfaceKind::Pill, radius=SurfaceRadius::Capsule, children=fn(disc : view::View) -> Unit {
+        let _ = disc.fixed(d, d).shrink(view::Live::Is(0.0)).center()
         let _ = Label(disc, text=fn() { n.to_string() }, style=desktop_tokens::cite_style, weight=desktop_tokens::w_semibold, tabular=true, lines=Lines::Clip).words_trim(
           view::Live::Is(true),
         )
@@ -218,35 +275,38 @@ pub fn CitedAnswer(
     said_group(col, label)
     let _ = col.box(fn(run : view::View) -> Unit {
       ai_answer_run(run)
-      // (each word and citation by its place)
+      // (each run by its place: a word, with the citations and the stop that stand on it)
       let pieces = fn() {
-        let out : Array[(Int, AnswerPart)] = []
-        for p in parts() {
-          match p {
-            Words(w) => {
-              for word in answer_words(w) {
-                out.push((out.length(), AnswerPart::Words(word)))
-              }
-            }
-            Cite(_) => out.push((out.length(), p))
-          }
+        let out : Array[(Int, Array[AnswerPart])] = []
+        for r in answer_runs(parts()) {
+          out.push((out.length(), r))
         }
         out
       }
-      run.each(pieces, fn(e : (Int, AnswerPart)) -> Int { e.0 }, at_once=true, fn(cell : view::View, e : signals::Signal[(Int, AnswerPart)]) -> Unit {
+      run.each(pieces, fn(e : (Int, Array[AnswerPart])) -> Int { e.0 }, at_once=true, fn(cell : view::View, e : signals::Signal[(Int, Array[AnswerPart])]) -> Unit {
         let _ = cell.shrink(view::Live::Is(0.0))
-        cell.pick(fn() { e.get().1 }, fn(c : view::View, p : AnswerPart) -> Unit {
-          match p {
-            Words(w) => { let _ = ai_answer_word(c, fn() { w }) }
-            Cite(n) => {
-              let src = source_of(n)
-              let _ = ai_answer_cite(c, n, "Source \{n}, \{src.title}", fn() { lit.get() == Some(n) }, fn(o) {
-                match o {
-                  Some(_) => lit.set(o)
-                  None => if lit.untracked() == Some(n) { lit.set(None) }
+        cell.pick(fn() { e.get().1 }, fn(c : view::View, run_parts : Array[AnswerPart]) -> Unit {
+          let _ = c.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+          let mut after_cite = false
+          for i, p in run_parts {
+            let cites = p is Cite(_)
+            let lead = if i > 0 && (after_cite || cites) { desktop_tokens::cite_lead } else { 0.0 }
+            let _ = c.box(fn(piece : view::View) -> Unit {
+              let _ = piece.shrink(view::Live::Is(0.0)).margin(view::Live::Is((lead, 0.0, 0.0, 0.0)))
+              match p {
+                Words(w) => { let _ = ai_answer_word(piece, fn() { w }) }
+                Cite(n) => {
+                  let src = source_of(n)
+                  let _ = ai_answer_cite(piece, n, "Source \{n}, \{src.title}", fn() { lit.get() == Some(n) }, fn(o) {
+                    match o {
+                      Some(_) => lit.set(o)
+                      None => if lit.untracked() == Some(n) { lit.set(None) }
+                    }
+                  }, fn() { on_source(n) })
                 }
-              }, fn() { on_source(n) })
-            }
+              }
+            })
+            after_cite = cites
           }
         }, at_once=true)
       })
@@ -269,8 +329,9 @@ pub fn CitedAnswer(
   })
 }
 
-///| Three dots breathing (the skeleton's grey, `think_dot_d` across), a thought on its way; `label` what it is said as.
-///| It draws while it shows: put it away once the thought is done.
+///| Three dots breathing (the third ink, `think_dot_d` across), a thought on its way, standing at the start of the
+///| line on its words' middle; `label` what it is said as. It draws while it shows: put it away once the thought is
+///| done.
 #render_thread
 pub fn ThinkingLoader(parent : view::View, label~ : String = "Thinking") -> view::View {
   parent.box(fn(row : view::View) -> Unit {
@@ -284,7 +345,12 @@ pub fn ThinkingLoader(parent : view::View, label~ : String = "Thinking") -> view
     for _i in 0..<3 {
       let _ = row.box(fn(dot : view::View) -> Unit {
         let _ = dot.fixed(d, d)
-        let _ = skeleton_mark(dot, radius=desktop_tokens::r_capsule_any, breathe=!signals::untracked(ui::reduced_motion))
+        // (a mark in an ink, not a surface: what it stands on stays what its holder's is, glass included)
+        let _ = surface(dot, SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=fn() { ink_on(dot, Ink::Tertiary) }, tells=false)
+        let _ = dot.points(view::Live::Is(false))
+        if !signals::untracked(ui::reduced_motion) {
+          motion::breathe_look(dot, period_ms=desktop_tokens::think_dot_period, low=desktop_tokens::think_dot_low)
+        }
       })
     }
   })
@@ -328,8 +394,9 @@ pub fn ThinkingState(
 
 ///| An answer's reasoning, folded: a head (`title`, followed, in the second ink, after a chevron that turns a quarter as
 ///| it opens) that opens and folds it (`open`, followed; `on_toggle` told), and while open its `steps` (followed) one
-///| under another, `reason_pad` in past a rule down their start, fading in where they are laid out (laid out once as it
-///| opens and once as it is folded away, the frames between on the compositor).
+///| under another past a rule down their start under the chevron's middle, starting where the head's words do, fading
+///| in where they are laid out (laid out once as it opens and once as it is folded away, the frames between on the
+///| compositor).
 #render_thread
 pub fn ReasoningSummary(
   parent : view::View,
@@ -371,7 +438,10 @@ pub fn ReasoningSummary(
       .in_use(view::Live::By(fn() { open() }))
       let _ = body.box(fn(rule : view::View) -> Unit {
         let _ = surface(rule, SurfaceKind::Well, radius=SurfaceRadius::R(0.0), fill_by=fn() { desktop_tokens::theme(rule).rule })
-        let _ = rule.width(view::Live::Is(Some(desktop_tokens::rule_w))).shrink(view::Live::Is(0.0))
+        let _ = rule
+        .width(view::Live::Is(Some(desktop_tokens::rule_w)))
+        .shrink(view::Live::Is(0.0))
+        .margin(view::Live::Is((desktop_tokens::reason_rule_in, 0.0, 0.0, 0.0)))
       })
       let _ = body.box(fn(list : view::View) -> Unit {
         let _ = gives_way(list)
