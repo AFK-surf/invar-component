@@ -20,13 +20,27 @@ fn color_picker_test_tree(
   color : signals::Signal[Int64],
   open : signals::Signal[Bool],
   preset~ : signals::Signal[desktop_tokens::SuitePreset] = test_support_preset(),
-  mode~ : ColorMode = ColorMode::Sliders,
+  copied~ : signals::Ref[Array[String]] = signals::ref_new([]),
 ) -> ui::Tester {
   test_support_tester(preset, fn(p) {
     let _ = p.lines_up(view::Live::Is(Some(view::Along::Start)))
     let _ = ColorWell(p, color=fn() { color.get() }, on_press=fn() { open.set(!open.untracked()) }, open=fn() { open.get() })
-    let _ = ColorPicker(p, color=fn() { color.get() }, on_change=fn(c) { color.set(c) }, mode~)
+    let _ = ColorPicker(p, color=fn() { color.get() }, on_change=fn(c) { color.set(c) }, copy_text=fn(w, done) {
+      copied.v.push(w)
+      done(true)
+    })
   })
+}
+
+///| The chip before the hex: a square `color_chip_d` across (its colour, or none drawn).
+fn color_picker_test_chip(t : ui::Tester) -> Option[view::Drawn] {
+  let mut out : Option[view::Drawn] = None
+  for d in t.drawn() {
+    if test_support_near(d.w, desktop_tokens::color_chip_d) && test_support_near(d.h, desktop_tokens::color_chip_d) && d.radius < desktop_tokens::color_chip_d / 2.0 && (d.ground & 0xFFL) == 0xFFL {
+      out = Some(d)
+    }
+  }
+  out
 }
 
 ///| The picker's card: the floating surface `color_card_w` wide.
@@ -68,17 +82,22 @@ test "color_picker: the well shows its colour in a ring; pressed it asks for the
   debug_assert(open.get(), "asked to open")
 }
 
-test "color_picker: a card with its switch, the plane over the hue track, the hex and presets; both looks" {
+test "color_picker: a card of one way, no switch: the plane over the hue track, the hex with its chip and copy button, the presets; both looks" {
   for dark in [false, true] {
     let color = signals::signal(0x007AFFFFL)
     let t = color_picker_test_tree(color, signals::signal(false), preset=test_support_preset(dark~))
     let card = color_picker_test_card(t)
     debug_assert(card.ground == desktop_tokens::Theme::of(dark).floating, "a floating card")
-    debug_assert(t.all(view::Role::Radio, label="Sliders", checked=view::Check::On).length() == 1, "sliders chosen")
-    // (the way chosen on a segmented control's knob, over the track's grey: one knob, whole)
-    let th = desktop_tokens::Theme::of(dark)
-    debug_assert(test_support_count(t, fn(d) { d.ground == desktop_tokens::seg_knob_fill(th) && test_support_near(d.h, desktop_tokens::seg_compact_h - 2.0 * desktop_tokens::seg_inset) }) == 1, "the chosen way's knob")
-    debug_assert(test_support_words(t, "Sliders").ink == th.ink && test_support_words(t, "Grid").ink == th.ink2, "the chosen way in ink")
+    // (no switch of ways, no grid of named colours)
+    debug_assert(t.all(view::Role::Radio, label="Sliders").length() == 0 && t.all(view::Role::Radio, label="Grid").length() == 0, "no switch")
+    debug_assert(t.all(view::Role::Radio, label="Blue").length() == 0, "no grid")
+    let (_, py, _, _) = color_picker_test_rect(t, view::Role::Slider, "Saturation and brightness")
+    debug_assert(test_support_near(py, card.y + desktop_tokens::color_card_pad, tol=0.5), "the plane first, at the card's padding: \{py} vs \{card.y}")
+    debug_assert(t.all(view::Role::Button, label="Copy hex").length() == 1, "the copy button")
+    match color_picker_test_chip(t) {
+      Some(c) => debug_assert(c.ground == 0x007AFFFFL, "the chip in the colour")
+      None => abort("no chip")
+    }
     debug_assert(t.all(view::Role::Slider, label="Saturation and brightness").length() == 1, "the plane")
     debug_assert(t.all(view::Role::Slider, label="Hue").length() == 1, "the hue track")
     debug_assert(t.all(view::Role::Button, label="#FFFFFF").length() == 1, "the presets")
@@ -121,64 +140,6 @@ test "color_picker: a drag along the hue track turns the hue, the plane drawn ag
   let (hue, _, _, _) = desktop_tokens::color_hsba(color.get())
   debug_assert((hue - 1.0 / 3.0).abs() < 0.02, "a third round: green \{hue}")
   debug_assert(color.get() == 0x00FF00FFL || (hue - 1.0 / 3.0).abs() < 0.02, "green")
-}
-
-test "color_picker: to the grid and back, the switch's knob slides, the ways cross over and the card keeps its height and its foot; never an empty card; at 120 and 240Hz" {
-  for period in motion_budget_periods {
-    let color = signals::signal(0x007AFFFFL)
-    let t = color_picker_test_tree(color, signals::signal(false))
-    t.set_frame_period(period)
-    let before = color_picker_test_card(t)
-    let foot0 = test_support_words(t, "#").y
-    let knob_x = fn() -> Double { nav_support_one(t).0 }
-    let x0 = knob_x()
-    t.click(view::Role::Radio, label="Grid")
-    let xs : Array[Double] = []
-    let mut laying = 0
-    for _i = 0; _i < 30; _i = _i + 1 {
-      let _ = t.frame(ms=period)
-      // (the card's foot and its height never move: only the switch's knob and the ways' fade)
-      debug_assert(test_support_near(test_support_words(t, "#").y, foot0, tol=0.5), "the foot stays: \{test_support_words(t, "#").y} vs \{foot0}")
-      debug_assert(test_support_near(color_picker_test_card(t).h, before.h, tol=0.5), "the card keeps its height")
-      xs.push(knob_x())
-      let p = t.frame_perf()
-      if p.laid > 0 || p.tree_laid > 0 {
-        laying = laying + 1
-      }
-    }
-    debug_assert(laying <= 2, "laid out only as a way is made and let go of: \{laying}")
-    let _ = t.frames(60, ms=16.0)
-    let x1 = knob_x()
-    debug_assert(x1 > x0 + 50.0, "the knob under Grid: \{x0} -> \{x1}")
-    let mut between = 0
-    for x in xs {
-      debug_assert(x >= x0 - 0.5 && x <= x1 + 0.5, "the knob drawn between the two: \{x}")
-      if x > x0 + 1.0 && x < x1 - 1.0 {
-        between = between + 1
-      }
-    }
-    debug_assert(between >= 3, "the knob slides there, never a jump: \{between}")
-    debug_assert(test_support_near(color_picker_test_card(t).h, before.h, tol=0.5), "the grid's card as tall as the sliders'")
-    debug_assert(t.all(view::Role::Radio, label="Blue", checked=view::Check::On).length() == 1, "blue chosen in the grid")
-    debug_assert(t.all(view::Role::Radio, label="Light Blue").length() == 1, "its lighter rows")
-    // (every row of the grid inside the card's way, none cut at its foot)
-    let (_, by, _, bh) = color_picker_test_rect(t, view::Role::Radio, "Light Red")
-    let (_, ly, _, lh) = color_picker_test_rect(t, view::Role::Radio, "Brown")
-    debug_assert(ly + lh <= test_support_words(t, "#").y - desktop_tokens::sp_8 && by >= color_picker_test_card(t).y, "the grid whole: \{by} \{bh} \{ly} \{lh}")
-    debug_assert(test_support_idle(t) == 0, "at rest")
-    motion_budget_after(t, fn() { t.click(view::Role::Radio, label="Sliders") }, label="back \{period}", exempt=2, let_go=1)
-    debug_assert(test_support_near(color_picker_test_card(t).h, before.h, tol=0.5), "the sliders' height again")
-    debug_assert(test_support_near(test_support_words(t, "#").y, foot0, tol=0.5), "the foot where it was")
-  }
-}
-
-test "color_picker: a colour of the grid chosen turns its ring on the compositor and is the colour at once" {
-  let color = signals::signal(0x007AFFFFL)
-  let t = color_picker_test_tree(color, signals::signal(false), mode=ColorMode::Grid)
-  motion_budget_after(t, fn() { t.click(view::Role::Radio, label="Green") }, label="chosen", exempt=1)
-  debug_assert(color.get() == 0x34C759FFL, "green at once")
-  debug_assert(t.all(view::Role::Radio, label="Green", checked=view::Check::On).length() == 1, "green chosen")
-  debug_assert(t.all(view::Role::Radio, label="Blue", checked=view::Check::Off).length() == 1, "blue let go")
 }
 
 test "color_picker: a hex typed is the colour as it is given up; what is no colour is refused and kept" {
@@ -236,17 +197,14 @@ test "color_picker: the hue track a pointer's reach tall, its knob held whole in
   let _ = t.frames(30, ms=16.0)
 }
 
-test "color_picker: the swatch beside the hex shows the colour on every frame of a drag, the hex written as it is let go" {
+test "color_picker: the chip before the hex shows the colour on every frame of a drag, the hex written as it is let go" {
   let color = signals::signal(0xFF0000FFL)
   let t = color_picker_test_tree(color, signals::signal(false))
   let swatch = fn() -> Int64 {
-    let mut out = -1L
-    for d in t.drawn() {
-      if test_support_near(d.w, desktop_tokens::color_swatch_d) && test_support_near(d.h, desktop_tokens::color_swatch_d) && d.radius == desktop_tokens::r_capsule(desktop_tokens::color_swatch_d) {
-        out = d.ground
-      }
+    match color_picker_test_chip(t) {
+      Some(d) => d.ground
+      None => -1L
     }
-    out
   }
   let before = swatch()
   debug_assert(before == 0xFF0000FFL, "red at first: \{before}")
@@ -328,7 +286,7 @@ fn color_picker_test_rings(t : ui::Tester, th : desktop_tokens::Theme) -> Array[
   out
 }
 
-test "color_picker: the chosen swatch of the grid and of the presets is ringed in the ink, white and pale ones too; light and dark" {
+test "color_picker: the chosen preset is ringed in the ink, white and pale ones too; light and dark" {
   for dark in [false, true] {
     let th = desktop_tokens::Theme::of(dark)
     // (a white preset: a ring of its own colour would vanish into the card)
@@ -348,48 +306,91 @@ test "color_picker: the chosen swatch of the grid and of the presets is ringed i
     let after = color_picker_test_rings(t, th)
     let (bx, _, bw, _) = color_picker_test_rect(t, view::Role::Button, "#000000")
     debug_assert(after.length() == 1 && test_support_near(after[0].x + after[0].w / 2.0, bx + bw / 2.0, tol=0.5), "the black preset ringed")
-    // (the grid: a named colour chosen ringed in the ink)
-    let green = signals::signal(0x34C759FFL)
-    let g = color_picker_test_tree(green, signals::signal(false), mode=ColorMode::Grid, preset=test_support_preset(dark~))
-    let (gx, _, gw, _) = color_picker_test_rect(g, view::Role::Radio, "Green")
-    let grid_rings = color_picker_test_rings(g, th)
-    debug_assert(grid_rings.length() == 1 && test_support_near(grid_rings[0].x + grid_rings[0].w / 2.0, gx + gw / 2.0, tol=0.5), "green ringed")
-    debug_assert(test_support_idle(g) == 0, "at rest")
+    debug_assert(test_support_idle(t) == 0, "at rest")
   }
 }
 
-test "color_picker: the hex field takes its row up to the swatch beside it, the swatch and the presets on the grid's columns" {
+test "color_picker: the chip leads the hex inside its field, the field takes its row up to the copy button, the button on the presets' last column" {
   let color = signals::signal(0x0285FFFFL)
-  let t = color_picker_test_tree(color, signals::signal(false), mode=ColorMode::Grid)
+  let t = color_picker_test_tree(color, signals::signal(false))
   let card = color_picker_test_card(t)
   let pad = desktop_tokens::color_card_pad
-  // (the swatch beside the hex: a disc `color_swatch_d` across, filled in the colour)
-  let mut swatch : Option[view::Drawn] = None
-  for d in t.drawn() {
-    if d.ground == 0x0285FFFFL && test_support_near(d.w, desktop_tokens::color_swatch_d) && d.radius == desktop_tokens::r_capsule(desktop_tokens::color_swatch_d) {
-      swatch = Some(d)
-    }
-  }
-  let s = match swatch {
+  let chip = match color_picker_test_chip(t) {
     Some(d) => d
-    None => abort("no swatch beside the hex")
+    None => abort("no chip")
   }
-  let (fx, _, fw, _) = color_picker_test_rect(t, view::Role::TextField, "Hex color")
-  // (the well round the field reaches from the card's padding to the swatch's column, `sp_8` short of it)
-  let mut well_end = 0.0
+  let (fx, fy, fw, fh) = color_picker_test_rect(t, view::Role::TextField, "Hex color")
+  let mut well : Option[view::Drawn] = None
   for d in t.drawn() {
     if test_support_near(d.h, desktop_tokens::color_hex_h) && d.x <= fx && d.x + d.w >= fx + fw && d.edge.0 > 0.0 {
-      well_end = d.x + d.w
+      well = Some(d)
     }
   }
-  let cell_left = s.x + s.w / 2.0 - desktop_tokens::color_swatch_cell / 2.0
-  debug_assert(test_support_near(well_end + desktop_tokens::sp_8, cell_left, tol=0.5), "the field ends \{well_end}, the swatch's column starts \{cell_left}")
-  debug_assert(test_support_near(cell_left + desktop_tokens::color_swatch_cell, card.x + card.w - pad, tol=0.5), "the swatch's column at the card's end")
-  // (its middle on the grid's last column, the last preset's too)
-  let (lx, _, lw, _) = color_picker_test_rect(t, view::Role::Radio, "Brown")
+  let w = match well {
+    Some(d) => d
+    None => abort("no well")
+  }
+  // (the chip inside the well, before the `#` and the words, on their middle: a mark, not a button)
+  let hash = test_support_words(t, "#")
+  debug_assert(chip.x >= w.x + desktop_tokens::sp_8 - 0.5 && chip.x + chip.w < hash.x, "the chip before the #: \{chip.x} \{hash.x}")
+  debug_assert(test_support_near(chip.y + chip.h / 2.0, fy + fh / 2.0, tol=0.6), "the chip on the words' middle")
+  debug_assert(t.all(view::Role::Button, label="#0285FF").length() == 1, "only the preset named by the colour: the chip takes no press")
+  // (the copy button after the field, `color_copy_gap` from it, at the card's end, on the last preset's column)
+  let (bx, by, bw, bh) = color_picker_test_rect(t, view::Role::Button, "Copy hex")
+  debug_assert(test_support_near(w.x + w.w + desktop_tokens::color_copy_gap, bx, tol=0.5), "the field ends \{w.x + w.w}, the button starts \{bx}")
+  debug_assert(test_support_near(bx + bw, card.x + card.w - pad, tol=0.5), "the button at the card's end")
+  debug_assert(test_support_near(by + bh / 2.0, w.y + w.h / 2.0, tol=0.5), "the button on the field's middle")
+  debug_assert(bw >= desktop_tokens::ctl_xs && bh >= desktop_tokens::ctl_xs, "a pointer's reach")
   let (zx, _, zw, _) = color_picker_test_rect(t, view::Role::Button, "#0285FF")
-  debug_assert(test_support_near(s.x + s.w / 2.0, lx + lw / 2.0, tol=0.5), "the swatch off the grid's last column")
-  debug_assert(test_support_near(zx + zw / 2.0, lx + lw / 2.0, tol=0.5), "the last preset off the grid's last column")
+  debug_assert(test_support_near(zx + zw / 2.0, bx + bw / 2.0, tol=0.5), "the last preset under the button")
+}
+
+test "color_picker: the copy button puts #RRGGBB on the clipboard, its pages turning into a tick and back, nothing laid out; at rest after" {
+  let color = signals::signal(0x34C759FFL)
+  let copied : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = color_picker_test_tree(color, signals::signal(false), copied~)
+  // (the press's own frame aside, its tick turns laying nothing out)
+  let laid = test_support_laid(t, fn() { t.click(view::Role::Button, label="Copy hex") }, frames=40)
+  debug_assert(copied.v == ["#34C759"], "copied \{copied.v.length()}")
+  let morph : Array[Int] = []
+  for i = 1; i < laid.length(); i = i + 1 {
+    morph.push(laid[i])
+  }
+  debug_assert(laid.length() > 2 && test_support_most(morph) == 0, "copied: laid out as the tick turns: \{test_support_say(laid)}")
+  debug_assert(t.all(view::Role::Button, label="Copied").length() == 1, "said as copied")
+  debug_assert(test_support_idle(t, ms=400.0) == 0, "at rest while the tick shows")
+  let back = test_support_laid(t, fn() { () }, frames=160)
+  debug_assert(test_support_most(back) == 0, "back: nothing laid out")
+  debug_assert(t.all(view::Role::Button, label="Copy hex").length() == 1, "back to copy")
+  debug_assert(test_support_idle(t) == 0, "at rest")
+  // (a colour changed: the next copy is that one)
+  t.click(view::Role::Button, label="#000000")
+  let _ = t.frames(30, ms=16.0)
+  t.click(view::Role::Button, label="Copy hex")
+  let _ = t.frames(10, ms=16.0)
+  debug_assert(copied.v.length() == 2 && copied.v[1] == "#000000", "the colour now")
+}
+
+test "color_picker: a preset chosen moves the knobs, the hex and the chip to it at once, nothing laid out after; at rest" {
+  let color = signals::signal(0xFF0000FFL)
+  let t = color_picker_test_tree(color, signals::signal(false))
+  let plane0 = color_picker_test_knobs(t)[0]
+  // (its words set on the frame it is chosen; the ring, the knobs and the chip after it lay nothing out, then rest)
+  motion_budget_after(t, fn() { t.click(view::Role::Button, label="#0285FF") }, label="preset chosen", exempt=1)
+  debug_assert(color.get() == 0x0285FFFFL, "the colour")
+  match color_picker_test_chip(t) {
+    Some(c) => debug_assert(c.ground == 0x0285FFFFL, "the chip")
+    None => abort("no chip")
+  }
+  let hex = t.all(view::Role::TextField, label="Hex color")[0].value
+  debug_assert(hex == "0285FF", "the hex: \{hex}")
+  let knobs = color_picker_test_knobs(t)
+  debug_assert(knobs[0].x != plane0.x || knobs[0].y != plane0.y, "the plane's knob moved")
+  let (hx, _, hw, _) = color_picker_test_rect(t, view::Role::Slider, "Hue")
+  let (hue, _, _, _) = desktop_tokens::color_hsba(0x0285FFFFL)
+  let k = knobs[knobs.length() - 1]
+  debug_assert(test_support_near(k.x + k.w / 2.0, hx + hw * hue, tol=0.6), "the hue's knob at its hue")
+  debug_assert(test_support_idle(t) == 0, "at rest")
 }
 
 test "color_picker: a preset under the pointer and held lays no grey over its ring, nothing wider than its disc washed" {
