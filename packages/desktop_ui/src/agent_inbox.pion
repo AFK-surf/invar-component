@@ -1,7 +1,7 @@
 ///| Where agents' work comes back to the person they work for: one inbox of every background task, filtered by what it
 ///| asks of them (`AgentInbox`), the same by agent (`AgentMailroom`), the asks waiting on a decision answered in place,
 ///| a key each (`DecisionInbox`), only what is blocked on them (`BlockedOnYou`), what happened while they were away
-///| (`AwaySummary`) and one agent's recap of a run (`AgentRecap`).
+///| (`AwaySummary`) and what happened over a night, by hour and by how it ended (`AgentRecap`).
 ///|
 ///| An item's state turns in place (`AgentStateTag`), being read turns its title's and its time's inks in place, and an ask
 ///| turns from its buttons into what was decided in the same room (`DecisionBar`): reading, deciding and a state
@@ -387,54 +387,206 @@ pub fn AwaySummary(parent : view::View, since~ : String, items~ : () -> Array[In
   })
 }
 
-///| One agent's recap of a run: its face and name, the run's `title` and how it ended (`state`, turning in place), what
-///| it did (`done`) and what is left (`next`), each a list of short lines, and what it cost (`stats`, as said).
+///| Where an event of a night's recap stands: waiting on a person's review, failed, or done.
+#derive(Eq)
+pub enum RecapKind {
+  RecapReview
+  RecapFailed
+  RecapDone
+}
+
+///| An event of a night's recap: told by `id`, its `title`, where it stands (`kind`), the agent it is from, when (`at`,
+///| as said), and, for one done, whether it was undone since.
+#derive(Eq)
+pub struct RecapItem {
+  pub id : String
+  pub title : String
+  pub kind : RecapKind
+  pub agent : String
+  pub at : String
+  pub undone : Bool
+}
+
+///| A `RecapItem`.
+pub fn recap_item(id : String, title : String, kind~ : RecapKind, agent~ : String = "", at~ : String = "", undone~ : Bool = false) -> RecapItem {
+  RecapItem::{ id, title, kind, agent, at, undone }
+}
+
+///| How many of `items` stand as `kind` says.
+pub fn recap_count(items : Array[RecapItem], kind : RecapKind) -> Int {
+  let mut n = 0
+  for x in items {
+    if x.kind == kind {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///| The first `agent_recent_most` of `items` standing as `kind` says.
+pub fn recap_in(items : Array[RecapItem], kind : RecapKind) -> Array[RecapItem] {
+  let out : Array[RecapItem] = []
+  for x in items {
+    if x.kind == kind && out.length() < desktop_tokens::agent_recent_most {
+      out.push(x)
+    }
+  }
+  out
+}
+
+///| How many events `volume` counts in all (each hour's taken whole).
+pub fn recap_total(volume : Array[Double]) -> Int {
+  let mut n = 0.0
+  for v in volume {
+    n = n + v
+  }
+  n.to_int()
+}
+
+///| Where the most of `volume` stands (the first of the most; `-1` for none).
+pub fn recap_peak(volume : Array[Double]) -> Int {
+  let mut at = -1
+  for i, v in volume {
+    if at < 0 || v > volume[at] {
+      at = i
+    }
+  }
+  at
+}
+
+///| A column of a recap: its name, its glyph and the ink of it.
+fn agent_inbox_recap_part(kind : RecapKind) -> (String, String, Ink) {
+  match kind {
+    RecapReview => ("Needs review", "alert-circle", Ink::Warning)
+    RecapFailed => ("Failed", "x-circle", Ink::Danger)
+    RecapDone => ("Completed", "check-circle", Ink::Positive)
+  }
+}
+
+///| What happened over a night (`title`, `since` as said): at its head how many events (all of `volume`), then their count by hour as
+///| bars (`volume` over `hours`, one vector node, its tooltip telling the hour under the pointer) and the hour they
+///| peaked; under them three columns, Needs review, Failed and Completed, each its count and its first events (a
+///| title and when, who). An event's action comes in at its row's end as the pointer comes (or the keys): Review on
+///| one waiting (`on_open`), Replay on one failed (`on_replay`), Undo on one done (`on_undo`), each told its id; one
+///| undone says so in place of when it was, nothing laid out.
 #render_thread
 pub fn AgentRecap(
   parent : view::View,
-  agent~ : String,
-  title~ : String,
-  state~ : () -> AgentState,
-  done~ : () -> Array[String],
-  next~ : () -> Array[String],
-  stats~ : () -> String = fn() { "" },
-  width~ : Double = desktop_tokens::agent_island_w,
+  title~ : String = "Overnight",
+  since~ : String = "",
+  hours~ : Array[String] = [],
+  volume~ : () -> Array[Double],
+  items~ : () -> Array[RecapItem],
+  on_open~ : (String) -> Unit,
+  on_undo~ : (String) -> Unit,
+  on_replay~ : (String) -> Unit,
+  width? : Double,
 ) -> view::View {
-  AgentCard(parent, width~, children=fn(card : view::View) -> Unit {
-    said_group(card, "\{agent}: \{title}")
+  AgentCard(parent, width?=width, children=fn(card : view::View) -> Unit {
+    said_group(card, title)
     let _ = AgentRow(card, children=fn(head : view::View) -> Unit {
-      let _ = AgentFace(head, name=agent, size=AvatarSize::M)
-      let _ = head.box(fn(words : view::View) -> Unit {
-        let _ = words.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
-        let _ = AgentTitle(words, text=fn() { title })
-        let _ = Caption(words, text=fn() { agent }, lines=Lines::One)
-      })
-      let _ = AgentStateTag(head, state~)
+      let _ = Glyph(head, name="moon", size=desktop_tokens::g_16, ink=Ink::Secondary)
+      let _ = Label(head, text=fn() { title }, style=desktop_tokens::agent_title_style, weight=desktop_tokens::agent_title_weight, lines=Lines::One)
+      .shrink(view::Live::Is(0.0))
+      let _ = Caption(head, text=fn() { since }, ink=Ink::Tertiary, lines=Lines::One).shrink(view::Live::Is(1.0))
+      let _ = head.box(fn(gap : view::View) -> Unit { let _ = gap.grow(view::Live::Is(1.0)) })
+      let _ = Caption(head, text=fn() {
+        let n = recap_total(volume())
+        if n == 1 { "1 event" } else { "\{n} events" }
+      }, ink=Ink::Secondary, tabular=true, lines=Lines::Clip)
     })
-    // (each part a group of its head and its lines, held close; the parts a card's step apart)
-    for part in [("Done", done, "check"), ("Next", next, "arrow-right")] {
-      let (name, lines, icon) = part
-      let _ = card.box(fn(group : view::View) -> Unit {
-        let _ = group.gap(view::Live::By(fn() { desktop_tokens::theme(group).gap(desktop_tokens::sp_6) }))
-        let _ = AgentHead(group, title=name)
-        group.each_of(lines, fn(l : view::View, s : String) -> Unit {
-          // (a line that wraps keeps its glyph on its first line)
-          let _ = l.box(fn(r : view::View) -> Unit {
-            let _ = r
-            .row(view::Live::Is(true))
-            .lines_up_first_line(view::Live::Is(true))
-            .gap(view::Live::By(fn() { desktop_tokens::theme(r).gap(desktop_tokens::agent_card_gap) }))
-            let _ = Glyph(r, name=icon, size=desktop_tokens::g_14, ink=Ink::Tertiary, optical=true)
-            let _ = Footnote(r, text=fn() { s }, ink=Ink::Primary, lines=Lines::Max(2))
-          })
-        }, at_once=true)
+    let _ = card.box(fn(over : view::View) -> Unit {
+      let _ = over.fills_across(view::Live::Is(true)).gap(view::Live::By(fn() { desktop_tokens::theme(over).gap(desktop_tokens::sp_6) }))
+      let _ = BarChart(over, data=fn() { [chart_data("events", volume(), label="Events", tone=ChartTone::Accent)] }, categories=hours, height=desktop_tokens::agent_recap_chart_h, label="Events by hour")
+      let _ = Caption(over, text=fn() {
+        let v = volume()
+        let at = recap_peak(v)
+        if at < 0 {
+          ""
+        } else {
+          let n = v[at].to_int()
+          let hour = if at < hours.length() { hours[at] } else { "\{at}" }
+          "Peaked at \{hour}, \{n} events"
+        }
+      }, ink=Ink::Tertiary, tabular=true, lines=Lines::One)
+    })
+    let _ = Separator(card, tone=SeparatorTone::Hair)
+    let _ = AgentRow(card, children=fn(cols : view::View) -> Unit {
+      let _ = cols.lines_up(view::Live::Is(Some(view::Along::Start))).gap(view::Live::By(fn() { desktop_tokens::theme(cols).gap(desktop_tokens::sp_32) }))
+      for kind in [RecapKind::RecapReview, RecapKind::RecapFailed, RecapKind::RecapDone] {
+        agent_inbox_recap_column(cols, kind, items, on_open, on_undo, on_replay)
+      }
+    })
+  })
+}
+
+///| A column of `AgentRecap`: its glyph, name and count, then its first events.
+fn agent_inbox_recap_column(
+  cols : view::View,
+  kind : RecapKind,
+  items : () -> Array[RecapItem],
+  on_open : (String) -> Unit,
+  on_undo : (String) -> Unit,
+  on_replay : (String) -> Unit,
+) -> Unit {
+  let (name, icon, tone) = agent_inbox_recap_part(kind)
+  let _ = cols.box(fn(col : view::View) -> Unit {
+    let _ = col
+    .grow(view::Live::Is(1.0))
+    .basis(view::Live::Is(Some(0.0)))
+    .min_width(view::Live::Is(Some(0.0)))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(col).gap(desktop_tokens::sp_6) }))
+    said_group(col, name)
+    let _ = AgentRow(col, gap=desktop_tokens::agent_tag_gap, children=fn(head : view::View) -> Unit {
+      let _ = Glyph(head, name=icon, size=desktop_tokens::g_14, ink=tone)
+      let _ = Label(head, text=fn() { name }, style=desktop_tokens::agent_head_style, weight=desktop_tokens::agent_head_weight, lines=Lines::One)
+      .shrink(view::Live::Is(1.0))
+      let _ = head.box(fn(gap : view::View) -> Unit { let _ = gap.grow(view::Live::Is(1.0)) })
+      let _ = Caption(head, text=fn() { "\{recap_count(items(), kind)}" }, ink=Ink::Secondary, tabular=true, lines=Lines::Clip)
+    })
+    col.show(fn() { recap_count(items(), kind) == 0 }, at_once=true, fn(none : view::View) -> Unit {
+      let _ = Caption(none, text=fn() { "Nothing here" }, ink=Ink::Tertiary, lines=Lines::One)
+    })
+    col.each(fn() { recap_in(items(), kind) }, fn(x : RecapItem) { x.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[RecapItem]) -> Unit {
+      let id = signals::untracked(fn() { sig.get().id })
+      let _ = AgentRow(slot, children=fn(row : view::View) -> Unit {
+        // (its action on the middle of its title, the first of its two lines)
+        let _ = row.lines_up_first_line(view::Live::Is(true))
+        let _ = row.box(fn(words : view::View) -> Unit {
+          let _ = words.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+          let _ = Label(words, text=fn() { sig.get().title }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, ink_by=fn() {
+            ink_on(words, if sig.get().undone { Ink::Tertiary } else { Ink::Primary })
+          }, lines=Lines::One)
+          // (when and who, or Undone in their place: turning in place, nothing laid out)
+          let said = fn(words : () -> String) -> (view::View, () -> Bool) -> Unit {
+            fn(face : view::View, _on : () -> Bool) -> Unit { let _ = Caption(face, text=words, ink=Ink::Tertiary, tabular=true, lines=Lines::One) }
+          }
+          let _ = AgentSwap(words, at=fn() { if sig.get().undone { 1 } else { 0 } }, line=fn() {
+            desktop_tokens::style_line_of(words, desktop_tokens::TextStyle::Caption)
+          }, fill=true, faces=[
+            said(fn() {
+              let x = sig.get()
+              if x.agent == "" { x.at } else if x.at == "" { x.agent } else { "\{x.at} · \{x.agent}" }
+            }),
+            said(fn() { "Undone" }),
+          ])
+        })
+        let _ = AgentReveal(row, near=slot, label=fn() { sig.get().title }, children=fn(tray : view::View) -> Unit {
+          match kind {
+            RecapReview => {
+              let _ = IconButton(tray, icon="eye", label=fn() { "Review \{sig.get().title}" }, on_press=fn() { on_open(id) }, size=IconButtonSize::Compact)
+            }
+            RecapFailed => {
+              let _ = IconButton(tray, icon="refresh", label=fn() { "Replay \{sig.get().title}" }, on_press=fn() { on_replay(id) }, size=IconButtonSize::Compact)
+            }
+            RecapDone => {
+              let _ = IconButton(tray, icon="undo", label=fn() { "Undo \{sig.get().title}" }, on_press=fn() { on_undo(id) }, size=IconButtonSize::Compact, disabled=fn() {
+                sig.get().undone
+              })
+            }
+          }
+        })
       })
-    }
-    // (what it cost under a hairline, both there only while it says something: no rule closing the card)
-    card.show(fn() { stats() != "" }, at_once=true, fn(foot : view::View) -> Unit {
-      let _ = foot.gap(view::Live::By(fn() { desktop_tokens::theme(foot).gap(desktop_tokens::agent_card_stack) }))
-      let _ = Separator(foot)
-      let _ = Caption(foot, text=stats, ink=Ink::Tertiary, tabular=true, lines=Lines::One).words_trim(view::Live::Is(true))
     })
   })
 }

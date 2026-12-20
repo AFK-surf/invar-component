@@ -121,9 +121,8 @@ test "agent_inbox: the decision inbox answers the first open ask by a key; the m
   assert_true(builder.y > scout.y)
 }
 
-test "agent_inbox: blocked on you, the away summary and a recap" {
+test "agent_inbox: blocked on you and the away summary" {
   let items = signals::signal(agent_inbox_test_items())
-  let state = signals::signal(AgentState::AgentRunning)
   let opened = signals::ref_new("")
   let preset = test_support_preset()
   let t = test_support_tester(preset, fn(p) {
@@ -131,17 +130,112 @@ test "agent_inbox: blocked on you, the away summary and a recap" {
       let _ = row.lines_up(view::Live::Is(Some(view::Along::Start)))
       let _ = BlockedOnYou(row, items=fn() { items.get() }, on_open=fn(id) { opened.v = id })
       let _ = AwaySummary(row, since="2 hours", items=fn() { items.get() }, on_open=fn(_) { () })
-      let _ = AgentRecap(row, agent="Scout", title="Support digest", state=fn() { state.get() }, done=fn() { ["Read 12 tickets", "Grouped them"] }, next=fn() { ["Draft replies"] }, stats=fn() { "4 minutes, $0.12" })
     })
   })
   t.click(view::Role::Button, label="Jump back")
   let _ = t.frames(10, ms=16.0)
   assert_eq(opened.v, "2")
-  test_support_composited(t, fn() { state.set(AgentState::AgentDone) }, label="recap done")
   // (nothing blocked: it says so)
   let laid = test_support_laid(t, fn() { items.set(agent_inbox_test_set(items.get(), "2", fn(x) { InboxItem::{ ..x, state: AgentState::AgentDone } })) }, frames=30)
   assert_true(laid.length() > 0)
   assert_true(test_support_words(t, "Nothing waits on you.").words.length() > 0)
   assert_eq(test_support_idle(t), 0)
   agent_inbox_test_suite(t, preset)
+}
+
+///| A night's events: two waiting on review, one failed, two done.
+fn agent_inbox_test_night() -> Array[RecapItem] {
+  [
+    recap_item("r1", "Refund order #4821", kind=RecapKind::RecapReview, agent="Lumen", at="01:12"),
+    recap_item("r2", "Reply to a churn risk", kind=RecapKind::RecapReview, agent="Scout", at="03:40"),
+    recap_item("f1", "Reindex search", kind=RecapKind::RecapFailed, agent="Indexer", at="02:05"),
+    recap_item("d1", "Closed 18 stale tickets", kind=RecapKind::RecapDone, agent="Scout", at="00:30"),
+    recap_item("d2", "Tagged 42 invoices", kind=RecapKind::RecapDone, agent="Ledger", at="04:55"),
+  ]
+}
+
+test "agent_inbox: a recap's counts, columns and peak" {
+  let night = agent_inbox_test_night()
+  assert_eq(recap_count(night, RecapKind::RecapReview), 2)
+  assert_eq(recap_count(night, RecapKind::RecapFailed), 1)
+  assert_eq(recap_in(night, RecapKind::RecapDone).length(), 2)
+  assert_eq(recap_peak([3.0, 9.0, 9.0, 1.0]), 1)
+  assert_eq(recap_peak([]), -1)
+  assert_eq(recap_total([4.0, 6.0, 12.5]), 22)
+  let many : Array[RecapItem] = []
+  for i = 0; i < 10; i = i + 1 {
+    many.push(recap_item("x\{i}", "Event \{i}", kind=RecapKind::RecapDone))
+  }
+  assert_eq(recap_in(many, RecapKind::RecapDone).length(), desktop_tokens::agent_recent_most)
+}
+
+test "agent_inbox: a night's recap: its overview, three columns, Undo and Replay on the pointer, undone in place" {
+  let items = signals::signal(agent_inbox_test_night())
+  let replayed = signals::ref_new("")
+  let opened = signals::ref_new("")
+  let preset = test_support_preset()
+  let t = test_support_tester(preset, fn(p) {
+    let _ = p.box(fn(col : view::View) -> Unit {
+      let _ = col.width(view::Live::Is(Some(640.0))).shrink(view::Live::Is(0.0))
+      let _ = AgentRecap(
+        col,
+        since="22:00 – 06:00",
+        hours=["22", "23", "00", "01", "02", "03", "04", "05"],
+        volume=fn() { [4.0, 6.0, 12.0, 30.0, 48.0, 22.0, 9.0, 5.0] },
+        items=fn() { items.get() },
+        on_open=fn(id) { opened.v = id },
+        on_undo=fn(id) { items.set(agent_inbox_test_undo(items.get(), id)) },
+        on_replay=fn(id) { replayed.v = id },
+      )
+    })
+  })
+  agent_board_test_craft(t, label="recap")
+  for w in ["Needs review", "Failed", "Completed", "136 events", "Peaked at 02, 48 events"] {
+    assert_eq(test_support_words(t, w).words, w)
+  }
+  // (the three columns side by side, their first events under their heads)
+  let review = test_support_words(t, "Needs review")
+  let failed = test_support_words(t, "Failed")
+  let done = test_support_words(t, "Completed")
+  assert_true(failed.x > review.x && done.x > failed.x && test_support_near(failed.y, review.y, tol=1.0))
+  assert_true(test_support_words(t, "Reindex search").y > failed.y)
+  // (the pointer on an event: its action comes in, nothing laid out)
+  let row = test_support_words(t, "Reindex search")
+  test_support_composited(t, fn() { t.move_to(row.x + row.w / 2.0, row.y + row.h / 2.0) }, label="replay shown")
+  t.click(view::Role::Button, label="Replay Reindex search")
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(replayed.v, "f1")
+  let ask = test_support_words(t, "Refund order #4821")
+  test_support_composited(t, fn() { t.move_to(ask.x + ask.w / 2.0, ask.y + ask.h / 2.0) }, label="review shown")
+  t.click(view::Role::Button, label="Review Refund order #4821")
+  let _ = t.frames(10, ms=16.0)
+  assert_eq(opened.v, "r1")
+  // (undone: Undone in place of when it was, the title's ink turned, nothing laid out)
+  let d = test_support_words(t, "Tagged 42 invoices")
+  test_support_composited(t, fn() { t.move_to(d.x + d.w / 2.0, d.y + d.h / 2.0) }, label="undo shown")
+  test_support_composited(t, fn() { t.click(view::Role::Button, label="Undo Tagged 42 invoices") }, label="undone in place")
+  assert_true(items.get()[4].undone)
+  assert_true(t.get(view::Role::Button, label="Undo Tagged 42 invoices").disabled)
+  agent_inbox_test_suite(t, preset)
+  agent_board_test_craft(t, label="recap dark")
+  t.dispose()
+}
+
+test "agent_inbox: a recap with nothing failed says so, in dark" {
+  let t = test_support_tester(test_support_preset(dark=true), fn(p) {
+    let _ = AgentRecap(p, volume=fn() { [1.0, 2.0] }, hours=["01", "02"], items=fn() { [recap_item("d", "Synced", kind=RecapKind::RecapDone)] }, on_open=fn(_) { () }, on_undo=fn(_) { () }, on_replay=fn(_) { () }, width=desktop_tokens::agent_island_w * 2.0)
+  })
+  assert_eq(test_support_count(t, fn(d) { d.words == "Nothing here" }), 2)
+  agent_board_test_craft(t, label="recap empty")
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+///| `all` with `id` undone.
+fn agent_inbox_test_undo(all : Array[RecapItem], id : String) -> Array[RecapItem] {
+  let out : Array[RecapItem] = []
+  for x in all {
+    out.push(if x.id == id { RecapItem::{ ..x, undone: true } } else { x })
+  }
+  out
 }

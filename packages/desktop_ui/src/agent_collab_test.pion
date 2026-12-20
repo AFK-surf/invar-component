@@ -123,7 +123,7 @@ test "agent_collab: a plan's steps turn their state in place; a failed one keeps
 test "agent_collab: a ledger and a stream of a hundred thousand rows draw only a screenful" {
   let entries : Array[LedgerEntry] = []
   for i = 0; i < 100000; i = i + 1 {
-    entries.push(ledger_entry("Agent \{i % 7}", "Step \{i}", cost="$0.0\{i % 10}", at="10:\{i % 60}"))
+    entries.push(ledger_entry("e\{i}", "Step \{i}", target="file \{i % 7}", agent="Agent \{i % 7}", at="10:\{i % 60}", after=if i > 0 { ["e\{i - 1}"] } else { [] }))
   }
   let events : Array[StreamEvent] = []
   for i = 0; i < 100000; i = i + 1 {
@@ -131,7 +131,7 @@ test "agent_collab: a ledger and a stream of a hundred thousand rows draw only a
   }
   let t = test_support_tester(test_support_preset(), fn(p) {
     let _ = AgentRow(p, children=fn(row) {
-      let _ = AgentLedger(row, entries=fn() { entries }, total=fn() { "$12.40" })
+      let _ = AgentLedger(row, entries=fn() { entries }, on_undo=fn(_) { () }, on_redo=fn(_) { () })
       let _ = CollaborationStream(row, events=fn() { events })
     })
   })
@@ -140,6 +140,92 @@ test "agent_collab: a ledger and a stream of a hundred thousand rows draw only a
   let msgs = test_support_count(t, fn(d) { d.words.starts_with("Message ") })
   debug_assert(msgs > 0 && msgs < 40, "a screenful of stream rows: \{msgs}")
   assert_eq(test_support_idle(t), 0)
+}
+
+///| A launch's ledger: a branch merged, a page deployed on it, its cache purged after, a mail sent (one-way), and a
+///| flag turned on alone.
+fn agent_collab_test_ledger() -> Array[LedgerEntry] {
+  [
+    ledger_entry("merge", "Merged PR #482", target="pricing-v2 → main", agent="Builder", at="02:10", icon="git-branch"),
+    ledger_entry("deploy", "Deployed example.com", target="production", agent="Builder", at="02:14", icon="upload", after=["merge"]),
+    ledger_entry("purge", "Purged the cache", target="cdn", agent="Ops", at="02:15", icon="zap", after=["deploy"]),
+    ledger_entry("flag", "Turned on new pricing", target="flags", agent="Ops", at="02:20", icon="layers"),
+    ledger_entry("mail", "Mailed the launch note", target="list@example.com", agent="Writer", at="02:30", icon="file-text", reversible=false, after=["flag"]),
+  ]
+}
+
+test "agent_collab: a ledger's dependencies: undo takes back what stands on a change, redo brings back what it stands on" {
+  let all = agent_collab_test_ledger()
+  let ix = ledger_index(all)
+  let down = ledger_downstream(all, ix, "merge")
+  assert_true(down.contains("deploy") && down.contains("purge") && !down.contains("merge") && !down.contains("flag"))
+  assert_eq(ledger_downstream(all, ix, "").length(), 0)
+  let up = ledger_upstream(all, ix, "purge")
+  assert_true(up.contains("deploy") && up.contains("merge") && !up.contains("purge"))
+  // (one-way, or with something one-way standing on it: not undone)
+  assert_true(!ledger_can_undo(all, ix, "mail"))
+  assert_true(!ledger_can_undo(all, ix, "flag"))
+  assert_eq(ledger_undo(all, "flag"), all)
+  assert_true(ix.blocked.contains("flag") && !ix.blocked.contains("merge"))
+  assert_eq(ledger_control_at(all[4]), 2)
+  let undone = ledger_undo(all, "merge")
+  assert_true(undone[0].undone && undone[1].undone && undone[2].undone && !undone[3].undone)
+  assert_eq(ledger_standing(undone), 2)
+  assert_eq(ledger_control_at(undone[0]), 1)
+  assert_true(!ledger_can_undo(undone, ledger_index(undone), "merge"))
+  // (redoing the purge redoes the deploy and the merge it stands on first)
+  let redone = ledger_redo(undone, "purge")
+  assert_eq(ledger_standing(redone), 5)
+  assert_eq(ledger_redo(all, "merge"), all)
+}
+
+test "agent_collab: a ledger's Undo washes what stands on it, nothing laid out; pressed, it takes them back and Redo brings them again" {
+  let entries = signals::signal(agent_collab_test_ledger())
+  let preset = test_support_preset()
+  let t = test_support_tester(preset, fn(p) {
+    let _ = p.box(fn(col : view::View) -> Unit {
+      let _ = col.width(view::Live::Is(Some(640.0))).shrink(view::Live::Is(0.0))
+      let _ = AgentLedger(col, subtitle="Launch agent", entries=fn() { entries.get() }, on_undo=fn(id) { entries.set(ledger_undo(entries.get(), id)) }, on_redo=fn(id) {
+        entries.set(ledger_redo(entries.get(), id))
+      }, height=desktop_tokens::agent_row_h * 5.0)
+    })
+  })
+  agent_board_test_craft(t, label="ledger")
+  assert_eq(test_support_words(t, "5 changes").words, "5 changes")
+  assert_eq(test_support_words(t, "One-way").words, "One-way")
+  // (washes: what is drawn wider than a row's words, as tall as a row)
+  let washes = fn() {
+    test_support_count(t, fn(d) {
+      (d.ground & 0xFFL) > 0x40L && agent_collab_test_seen(d) > 0.5 && d.w > 400.0 && test_support_near(d.h, desktop_tokens::agent_row_h, tol=0.5)
+    })
+  }
+  debug_assert(washes() == 0, "no wash at rest: \{washes()}")
+  // (the pointer on the merge's Undo: the deploy and the purge washed, nothing laid out)
+  let (x, y) = test_support_mid_of(t, view::Role::Button, "Undo Merged PR #482")
+  test_support_composited(t, fn() { t.move_to(x, y) }, label="undo hovered")
+  debug_assert(washes() == 2, "the deploy and the purge washed: \{washes()}")
+  test_support_composited(t, fn() { t.move_to(4.0, 790.0) }, label="undo left")
+  debug_assert(washes() == 0, "no wash once left: \{washes()}")
+  // (the row under the pointer windowed onto another change: the wash follows it, and goes once the pointer does)
+  let first = agent_collab_test_ledger()
+  test_support_composited(t, fn() { t.move_to(x, y) }, label="undo hovered again")
+  let _ = test_support_laid(t, fn() { entries.set([first[1], first[0], first[2], first[3], first[4]]) })
+  debug_assert(washes() == 1, "the purge washed under the deploy now in that row: \{washes()}")
+  test_support_composited(t, fn() { t.move_to(4.0, 790.0) }, label="undo left again")
+  debug_assert(washes() == 0, "nothing left washed once the pointer went: \{washes()}")
+  entries.set(first)
+  let _ = t.frames(30, ms=16.0)
+  // (a flag with a one-way mail standing on it: its Undo off)
+  assert_true(t.get(view::Role::Button, label="Undo Turned on new pricing").disabled)
+  // (pressed: the three undone, each turning to Redo in place, nothing laid out)
+  test_support_composited(t, fn() { t.click(view::Role::Button, label="Undo Merged PR #482") }, label="undone")
+  debug_assert(ledger_standing(entries.get()) == 2, "three undone: \{ledger_standing(entries.get())}")
+  assert_eq(test_support_words(t, "2 changes").words, "2 changes")
+  test_support_composited(t, fn() { t.click(view::Role::Button, label="Redo Purged the cache") }, label="redone")
+  assert_eq(ledger_standing(entries.get()), 5)
+  agent_collab_test_suite(t, preset)
+  agent_board_test_craft(t, label="ledger dark")
+  t.dispose()
 }
 
 test "agent_collab: consensus, handoff, relay, self-review, attempts and the judge's bracket: marks pop in place, then rest" {

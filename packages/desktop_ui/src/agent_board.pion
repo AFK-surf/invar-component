@@ -1,7 +1,8 @@
 ///| Boards of the work agents do: every task a card in the lane of the stream of work it belongs to (`AgentBoard`), or
 ///| in the lane of the agent it is handed to (`DelegateBoard`, with Auto handing the waiting ones to whoever is free
-///| first), each agent a line of the tasks it holds (`AgentLanes`), and the lanes of people, agents and tools a task is
-///| handed along, its approvals acted on in place (`HandoffSwimlanes`).
+///| first), each agent a lane of a run's time line, its tasks bars from when they start to when they end (`AgentLanes`),
+///| and the lanes of people, agents and tools a task is handed along, its approvals acted on in place
+///| (`HandoffSwimlanes`).
 ///|
 ///| A lane is a grey well holding its head (its title and count, or an agent's face, name and when it is free, all one
 ///| height so lanes line up) and its cards; a card is raised on it, concentric with its corner: its title (up to two
@@ -327,80 +328,385 @@ pub fn DelegateBoard(
   })
 }
 
-///| Whether the room `w` wide holds an agent's head and its tasks side by side (`agent_node_w` and a lane at its least),
-///| else its tasks go under its head.
-pub fn agent_lanes_side_by_side(w : Double) -> Bool {
-  w >= desktop_tokens::agent_node_w + desktop_tokens::agent_lane_least
+///| A task on an agent's time lane: told by `id`, its `title`, the lane it runs in (`lane`, an agent's id), when it
+///| starts and ends (`start`, `end`, seconds from the run's start), its `state`, the task it was handed over from
+///| (`from`, by id; `""` none) and, where it waits on a person (`approval`), how that stands (`decision`).
+#derive(Eq)
+pub struct LaneTask {
+  pub id : String
+  pub title : String
+  pub lane : String
+  pub start : Double
+  pub end : Double
+  pub state : AgentState
+  pub from : String
+  pub approval : Bool
+  pub decision : Decision
 }
 
-///| Each agent a line of the work it holds, lines a hairline apart: its face, name and state at the line's head (state
-///| turning in place), then each of its tasks (`tasks` in the lane of the agent's id) as a chip, pressing it telling
-///| `on_open` the task's id. Where the room is too narrow for both side by side (`agent_lanes_side_by_side`), the chips
-///| go under the head, their start under the name's.
+///| A `LaneTask`.
+pub fn lane_task(
+  id : String,
+  title : String,
+  lane~ : String,
+  start~ : Double,
+  end~ : Double,
+  state~ : AgentState = AgentState::AgentQueued,
+  from~ : String = "",
+  approval~ : Bool = false,
+  decision~ : Decision = Decision::DecisionOpen,
+) -> LaneTask {
+  LaneTask::{ id, title, lane, start, end, state, from, approval, decision }
+}
+
+///| `s` seconds as a run's clock says them: `m:ss` (none under `0`).
+pub fn lane_clock(s : Double) -> String {
+  let whole = if s > 0.0 { s.floor().to_int() } else { 0 }
+  let m = whole / 60
+  let r = whole % 60
+  if r < 10 { "\{m}:0\{r}" } else { "\{m}:\{r}" }
+}
+
+///| The share of `span` that `t` stands at, held to `0 … 1` (`0` where the span is none).
+pub fn lane_share(t : Double, span : Double) -> Double {
+  if span <= 0.0 {
+    return 0.0
+  }
+  let s = t / span
+  if s < 0.0 { 0.0 } else if s > 1.0 { 1.0 } else { s }
+}
+
+///| Where a mark `w` wide stands to be centred on `x` across a room `room` wide, held inside it at either end.
+pub fn lane_mark_x(x : Double, w : Double, room : Double) -> Double {
+  let at = x - w / 2.0
+  let most = room - w
+  if at > most { if most > 0.0 { most } else { 0.0 } } else if at < 0.0 { 0.0 } else { at }
+}
+
+///| Where among `agents` the lane told by `id` stands (`-1` none).
+pub fn lane_index(agents : Array[AgentInfo], id : String) -> Int {
+  for i, a in agents {
+    if a.id == id {
+      return i
+    }
+  }
+  -1
+}
+
+///| A task handed over from one lane to another: told by the task it reaches (`id`), from lane `a` to lane `b` (by
+///| their place among the lanes), leaving where the task before it ends (`at`) and reaching where it starts (`to`).
+#derive(Eq)
+pub struct LaneHandoff {
+  pub id : String
+  pub a : Int
+  pub b : Int
+  pub at : Double
+  pub to : Double
+}
+
+///| The handovers between lanes of `tasks`: each task handed over from a task in another lane (both lanes shown).
+pub fn lane_handoffs(agents : Array[AgentInfo], tasks : Array[LaneTask]) -> Array[LaneHandoff] {
+  let by : Map[String, LaneTask] = Map::new()
+  for t in tasks {
+    by.set(t.id, t)
+  }
+  let out : Array[LaneHandoff] = []
+  for t in tasks {
+    if t.from == "" {
+      continue
+    }
+    match by.get(t.from) {
+      Some(f) => {
+        let a = lane_index(agents, f.lane)
+        let b = lane_index(agents, t.lane)
+        if a >= 0 && b >= 0 && a != b {
+          out.push(LaneHandoff::{ id: t.id, a, b, at: f.end, to: t.start })
+        }
+      }
+      None => ()
+    }
+  }
+  out
+}
+
+///| How many of `agents` are at work.
+pub fn lanes_at_work(agents : Array[AgentInfo]) -> Int {
+  let mut n = 0
+  for a in agents {
+    if a.state == AgentState::AgentRunning {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///| The mark a task's bar leads with for its state.
+fn agent_board_lane_status(s : AgentState) -> Status {
+  match s {
+    AgentRunning => Status::InProgress
+    AgentDone => Status::Done
+    AgentFailed => Status::Canceled
+    AgentQueued | AgentIdle => Status::Backlog
+    _ => Status::Todo
+  }
+}
+
+///| `v` laid over its holder where `edges` says (followed), taking no room.
+fn agent_board_over(v : view::View, edges : () -> (view::Edge, view::Edge, view::Edge, view::Edge)) -> view::View {
+  v.over_edges(view::Live::By(edges))
+}
+
+///| A run's agents on a time line, one lane each, a hairline apart: at a lane's head its agent's face and name, then
+///| across the run's `span` (seconds, followed) its tasks (`tasks` in the lane of the agent's id), each a bar from
+///| where it starts to where it ends, its state's mark and its title on it, pressing it telling `on_open` its id. A
+///| task handed over from another lane is joined to the one before it by a hairline down from where that ends; a task
+///| waiting on a person holds Reject and Approve at its bar's end (`on_approve`, `on_reject` told its id), turning into
+///| what was decided in the same room. Over the lanes, the run's times (`agent_time_spans` of them) and where it
+///| stands now (`now`, followed): a line sliding across on the compositor, nothing laid out as the run moves on. Bars
+///| stand at shares of the lanes' width, so a narrower room only draws them shorter.
 #render_thread
 pub fn AgentLanes(
   parent : view::View,
   agents~ : () -> Array[AgentInfo],
-  tasks~ : () -> Array[BoardTask],
+  tasks~ : () -> Array[LaneTask],
+  span~ : () -> Double,
+  now~ : () -> Double,
   on_open~ : (String) -> Unit,
-  label~ : String = "Agent lanes",
+  on_approve~ : (String) -> Unit = fn(_) { () },
+  on_reject~ : (String) -> Unit = fn(_) { () },
+  title~ : String = "Agent lanes",
 ) -> view::View {
-  AgentColumn(parent, label~, children=fn(col : view::View) -> Unit {
-    let _ = col.by_room(fn(holder : view::View, room : view::Room) -> Unit {
-      let _ = holder.fills_across(view::Live::Is(true))
-      // (laid out again only as the room crosses the width both need)
-      holder.pick(fn() { agent_lanes_side_by_side(room.width()) }, fn(list : view::View, wide : Bool) -> Unit {
-        let _ = list.fills_across(view::Live::Is(true))
-        list.each(agents, fn(a : AgentInfo) { a.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[AgentInfo]) -> Unit {
+  let lane_h = desktop_tokens::agent_time_lane_h
+  AgentCard(parent, children=fn(card : view::View) -> Unit {
+    said_group(card, title)
+    let _ = AgentRow(card, children=fn(head : view::View) -> Unit {
+      let _ = Glyph(head, name="workflow", size=desktop_tokens::g_16, ink=Ink::Secondary)
+      let _ = Label(head, text=fn() { title }, style=desktop_tokens::agent_title_style, weight=desktop_tokens::agent_title_weight, lines=Lines::One)
+      .shrink(view::Live::Is(1.0))
+      let _ = Caption(head, text=fn() {
+        let n = lanes_at_work(agents())
+        if n == 1 { "1 agent at work" } else { "\{n} agents at work" }
+      }, ink=Ink::Tertiary, lines=Lines::One).shrink(view::Live::Is(1.0))
+      let _ = head.box(fn(gap : view::View) -> Unit { let _ = gap.grow(view::Live::Is(1.0)) })
+      let _ = Caption(head, text=fn() { "\{lane_clock(now())} / \{lane_clock(span())}" }, ink=Ink::Secondary, tabular=true, lines=Lines::Clip)
+    })
+    let _ = card.box(fn(body : view::View) -> Unit {
+      let _ = body.row(view::Live::Is(true)).fills_across(view::Live::Is(true))
+      // (the heads: a lane's height each, under the times' row, so each stands beside its lane)
+      let _ = body.box(fn(heads : view::View) -> Unit {
+        let _ = heads
+        .width(view::Live::Is(Some(desktop_tokens::agent_swim_name_w)))
+        .shrink(view::Live::Is(0.0))
+        .padding(view::Live::Is((0.0, desktop_tokens::agent_time_axis_h, 0.0, 0.0)))
+        heads.each(agents, fn(a : AgentInfo) { a.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[AgentInfo]) -> Unit {
           let a = signals::untracked(fn() { sig.get() })
-          slot.show(fn() {
-            let all = agents()
-            all.length() > 0 && all[0].id != a.id
-          }, fn(rule : view::View) -> Unit { let _ = Separator(rule, tone=SeparatorTone::Hair) }, at_once=true)
-          let _ = slot.box(fn(line : view::View) -> Unit {
-            let _ = line
-            .fills_across(view::Live::Is(true))
-            .row(view::Live::Is(wide))
-            .lines_up(view::Live::Is(Some(if wide { view::Along::Middle } else { view::Along::Start })))
-            .gap(view::Live::By(fn() { desktop_tokens::theme(line).gap(desktop_tokens::agent_card_gap) }))
-            .padding(view::Live::By(fn() {
-              let y = desktop_tokens::theme(line).gap(desktop_tokens::agent_card_gap)
-              (0.0, y, 0.0, y)
-            }))
-            let _ = line.box(fn(who : view::View) -> Unit {
-              if wide {
-                let _ = who.width(view::Live::Is(Some(desktop_tokens::agent_node_w))).shrink(view::Live::Is(0.0))
-              }
-              let _ = AgentRow(who, children=fn(r : view::View) -> Unit {
-                let _ = AgentFace(r, name=a.name)
-                let _ = r.box(fn(words : view::View) -> Unit {
-                  let _ = words
-                  .grow(view::Live::Is(1.0))
-                  .shrink(view::Live::Is(1.0))
-                  .min_width(view::Live::Is(Some(0.0)))
-                  .gap(view::Live::By(fn() { desktop_tokens::theme(words).gap(desktop_tokens::agent_state_gap) }))
-                  let _ = Label(words, text=fn() { sig.get().name }, style=desktop_tokens::agent_title_style, weight=desktop_tokens::agent_title_weight, lines=Lines::One)
-                  let _ = AgentStateTag(words, state=fn() { sig.get().state })
-                })
-              })
+          let _ = slot.height(view::Live::Is(Some(lane_h))).row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+          let _ = AgentRow(slot, children=fn(r : view::View) -> Unit {
+            let _ = AgentFace(r, name=a.name)
+            let _ = Label(r, text=fn() { sig.get().name }, style=desktop_tokens::agent_tag_style, weight=desktop_tokens::w_medium, lines=Lines::One)
+            .shrink(view::Live::Is(1.0))
+          })
+        })
+      })
+      // (the lanes' own room, so where a time stands is a share of their width)
+      let _ = body.box(fn(hold : view::View) -> Unit {
+        let _ = hold.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+        let _ = hold.by_room(fn(track : view::View, room : view::Room) -> Unit {
+          let _ = track.fills_across(view::Live::Is(true))
+          // (where now stands across the lanes, in points: a move on the compositor alone)
+          let now_x = fn() { lane_share(now(), span()) * room.width() }
+          agent_board_time_axis(track, room, span, now_x)
+          let _ = track.box(fn(lanes : view::View) -> Unit {
+            let _ = lanes.width(view::Live::By(fn() { Some(room.width()) }))
+            agent_board_time_grid(lanes)
+            lanes.each(agents, fn(a : AgentInfo) { a.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[AgentInfo]) -> Unit {
+              let id = signals::untracked(fn() { sig.get().id })
+              let _ = slot.height(view::Live::Is(Some(lane_h))).fills_across(view::Live::Is(true))
+              slot.show(fn() {
+                let all = agents()
+                all.length() > 0 && all[0].id != id
+              }, fn(rule : view::View) -> Unit { separator_over(rule, tone=SeparatorTone::Hair) }, at_once=true)
             })
-            let _ = ChipRow(line, label="\{a.name}'s tasks", children=fn(chips : view::View) -> Unit {
-              if wide {
-                // (the rest of the line beside the head)
-                let _ = chips.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
-              } else {
-                // (under the head, starting where the name does)
-                let _ = chips.padding(view::Live::By(fn() { (desktop_tokens::avatar_s + desktop_tokens::theme(chips).gap(desktop_tokens::agent_card_gap), 0.0, 0.0, 0.0) }))
-              }
-              chips.each(fn() { board_tasks_in(tasks(), a.id) }, fn(t : BoardTask) { t.id }, at_once=true, fn(c : view::View, ts : signals::Signal[BoardTask]) -> Unit {
-                let id = signals::untracked(fn() { ts.get().id })
-                let _ = Chip(c, label=fn() { ts.get().title }, on_press=fn() { on_open(id) }, selected=fn() { ts.get().state == AgentState::AgentRunning })
-              })
+            agent_board_time_handoffs(lanes, agents, tasks, span)
+            // (now: a line down the lanes under the bars, slid across as the run moves on)
+            let _ = lanes.box(fn(line : view::View) -> Unit {
+              let _ = agent_board_over(line, fn() { (view::Edge::Pt(0.0), view::Edge::Pt(0.0), view::Edge::Auto, view::Edge::Pt(0.0)) })
+              .width(view::Live::Is(Some(desktop_tokens::hair_w)))
+              .offset(view::Live::By(fn() { (lane_mark_x(now_x(), desktop_tokens::hair_w * 2.0, room.width()) + desktop_tokens::hair_w, 0.0) }))
+              separator_over(line, at_x=0.0, tone=SeparatorTone::Rule)
+            })
+            lanes.each(tasks, fn(t : LaneTask) { t.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[LaneTask]) -> Unit {
+              agent_board_time_task(slot, sig, agents, span, on_open, on_approve, on_reject)
             })
           })
         })
-      }, at_once=true)
+      })
     })
+  })
+}
+
+///| The times over a run's lanes: `0:00` at its start, each `agent_time_spans`th of the run after it, and where it
+///| stands now (a word on the accent, slid across with the line under it, a time it comes near fading out of its way).
+fn agent_board_time_axis(track : view::View, room : view::Room, span : () -> Double, now_x : () -> Double) -> Unit {
+  let _ = track.box(fn(axis : view::View) -> Unit {
+    let _ = axis.height(view::Live::Is(Some(desktop_tokens::agent_time_axis_h))).width(view::Live::By(fn() { Some(room.width()) }))
+    let n = desktop_tokens::agent_time_spans
+    for k = 0; k < n; k = k + 1 {
+      let share = k.to_double() / n.to_double()
+      let _ = axis.box(fn(tick : view::View) -> Unit {
+        // (making way for now's word as it comes near, fading back once it has gone by: nothing laid out)
+        let clear = desktop_tokens::way_on(tick, fn() { (now_x() - share * room.width()).abs() >= desktop_tokens::sp_40 }, spec=desktop_tokens::m_agent_reveal_in, back=desktop_tokens::m_agent_reveal_out)
+        let _ = agent_board_over(tick, fn() { (view::Edge::Share(share), view::Edge::Pt(0.0), view::Edge::Auto, view::Edge::Auto) })
+        .group_alpha(view::Live::By(fn() { clear.shown(tick) }))
+        let _ = Caption(tick, text=fn() { lane_clock(span() * share) }, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
+      })
+    }
+    let _ = axis.box(fn(mark : view::View) -> Unit {
+      // (its own width as laid out, so it stands centred on the line, held inside the lanes at either end)
+      let wide = signals::signal(0.0)
+      let told = mark.on_layout(fn(_x : Double, _y : Double, w : Double, _h : Double) {
+        if (signals::untracked(fn() { wide.get() }) - w).abs() >= 0.01 {
+          wide.set(w)
+        }
+      })
+      let _ = mark.owns(told)
+      let _ = agent_board_over(mark, fn() { (view::Edge::Pt(0.0), view::Edge::Pt(0.0), view::Edge::Auto, view::Edge::Auto) })
+      .offset(view::Live::By(fn() { (lane_mark_x(now_x(), wide.get(), room.width()), 0.0) }))
+      let _ = Badge(mark, kind=fn() { BadgeKind::Text("now") }, tone=Ink::Accent)
+    })
+  })
+}
+
+///| The run's times down its lanes: a hairline at each `agent_time_spans`th of it past its start.
+fn agent_board_time_grid(lanes : view::View) -> Unit {
+  let n = desktop_tokens::agent_time_spans
+  for k = 1; k < n; k = k + 1 {
+    let share = k.to_double() / n.to_double()
+    let _ = lanes.box(fn(line : view::View) -> Unit {
+      let _ = agent_board_over(line, fn() { (view::Edge::Share(share), view::Edge::Pt(0.0), view::Edge::Auto, view::Edge::Pt(0.0)) })
+      .width(view::Live::Is(Some(desktop_tokens::hair_w)))
+      separator_over(line, at_x=0.0, tone=SeparatorTone::Hair)
+    })
+  }
+}
+
+///| The handovers between a run's lanes: a hairline down from where the task before ends, from its lane's middle to the
+///| middle of the lane it is handed to, then across to where the task it reaches starts.
+fn agent_board_time_handoffs(
+  lanes : view::View,
+  agents : () -> Array[AgentInfo],
+  tasks : () -> Array[LaneTask],
+  span : () -> Double,
+) -> Unit {
+  let lane_h = desktop_tokens::agent_time_lane_h
+  lanes.each(fn() { lane_handoffs(agents(), tasks()) }, fn(h : LaneHandoff) { h.id }, at_once=true, fn(slot : view::View, sig : signals::Signal[LaneHandoff]) -> Unit {
+    let _ = slot.over(view::Live::Is(true))
+    let _ = slot.box(fn(down : view::View) -> Unit {
+      let _ = agent_board_over(down, fn() {
+        let h = sig.get()
+        let lo = if h.a < h.b { h.a } else { h.b }
+        (view::Edge::Share(lane_share(h.at, span())), view::Edge::Pt(lo.to_double() * lane_h + lane_h / 2.0), view::Edge::Auto, view::Edge::Auto)
+      })
+      .width(view::Live::Is(Some(desktop_tokens::hair_w)))
+      .height(view::Live::By(fn() {
+        let h = sig.get()
+        let d = if h.a < h.b { h.b - h.a } else { h.a - h.b }
+        Some(d.to_double() * lane_h)
+      }))
+      separator_over(down, at_x=0.0, tone=SeparatorTone::Rule)
+    })
+    let _ = slot.box(fn(across : view::View) -> Unit {
+      let _ = agent_board_over(across, fn() {
+        let h = sig.get()
+        let at = lane_share(h.at, span())
+        let to = lane_share(h.to, span())
+        let to = if to < at { at } else { to }
+        (view::Edge::Share(at), view::Edge::Pt(h.b.to_double() * lane_h + lane_h / 2.0), view::Edge::Share(1.0 - to), view::Edge::Auto)
+      })
+      separator_over(across, tone=SeparatorTone::Rule)
+    })
+  })
+}
+
+///| A task's bar on its lane, the lanes' whole room its own (`slot` laid over them): from where it starts to where it
+///| ends, its state's mark and its title on a raised face, pressing it telling `on_open` its id; a task waiting on a
+///| person holds Reject and Approve at its end, turning into what was decided (its tone's mark) in the same room.
+fn agent_board_time_task(
+  slot : view::View,
+  sig : signals::Signal[LaneTask],
+  agents : () -> Array[AgentInfo],
+  span : () -> Double,
+  on_open : (String) -> Unit,
+  on_approve : (String) -> Unit,
+  on_reject : (String) -> Unit,
+) -> Unit {
+  let lane_h = desktop_tokens::agent_time_lane_h
+  let bar_h = desktop_tokens::agent_time_bar_h
+  let id = signals::untracked(fn() { sig.get().id })
+  let _ = slot.over(view::Live::Is(true))
+  let top = fn() { lane_index(agents(), sig.get().lane).to_double() * lane_h + (lane_h - bar_h) / 2.0 }
+  // (shown only while its lane is)
+  slot.show(fn() { lane_index(agents(), sig.get().lane) >= 0 }, at_once=true, fn(here : view::View) -> Unit {
+    let _ = here.over(view::Live::Is(true))
+    let _ = here.box(fn(bar : view::View) -> Unit {
+      let _ = agent_board_over(bar, fn() {
+        let t = sig.get()
+        let a = lane_share(t.start, span())
+        let b = lane_share(t.end, span())
+        (view::Edge::Share(a), view::Edge::Pt(top()), view::Edge::Share(1.0 - if b < a { a } else { b }), view::Edge::Auto)
+      })
+      .height(view::Live::Is(Some(bar_h)))
+      let _ = Pressable(bar, label=fn() { "Open \{sig.get().title}" }, on_press=fn() { on_open(id) }, feel=PressFeel::Wash(SurfaceKind::Raised), radius_by=fn() { desktop_tokens::theme(bar).control_corner(desktop_tokens::icon_btn_compact_r) }, children=fn(hit : view::View) -> Unit {
+        let _ = hit.fills_across(view::Live::Is(true)).height(view::Live::Is(Some(bar_h)))
+        let _ = Surface(hit, kind=SurfaceKind::Raised, radius=SurfaceRadius::Control(desktop_tokens::icon_btn_compact_r), clips=true, children=fn(face : view::View) -> Unit {
+          let _ = face
+          .fills_across(view::Live::Is(true))
+          .height(view::Live::Is(Some(bar_h)))
+          .row(view::Live::Is(true))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          .gap(view::Live::By(fn() { desktop_tokens::theme(face).gap(desktop_tokens::agent_tag_gap) }))
+          .padding(view::Live::By(fn() {
+            let x = desktop_tokens::theme(face).gap(desktop_tokens::agent_tag_gap)
+            (x, 0.0, x, 0.0)
+          }))
+          let _ = StatusIcon(face, status=fn() { agent_board_lane_status(sig.get().state) }, size=desktop_tokens::g_12)
+          let _ = Label(face, text=fn() { sig.get().title }, style=desktop_tokens::agent_tag_style, weight=desktop_tokens::w_medium, lines=Lines::One)
+          .shrink(view::Live::Is(1.0))
+          .min_width(view::Live::Is(Some(0.0)))
+          // (room kept at its end for an approval's answer)
+          face.show(fn() { sig.get().approval }, at_once=true, fn(room : view::View) -> Unit {
+            let _ = room.width(view::Live::Is(Some(desktop_tokens::icon_btn_compact * 2.0))).shrink(view::Live::Is(0.0))
+          })
+        })
+      })
+      // (an approval's answer at its bar's end: Reject and Approve, turning into what was decided in the same room)
+      bar.show(fn() { sig.get().approval }, at_once=true, fn(ask : view::View) -> Unit {
+        let _ = ask.box(fn(ask : view::View) -> Unit {
+          let _ = ask.over(view::Live::Is(true), edges=(None, Some(0.0), Some(0.0), Some(0.0)))
+          let mark = fn(icon : String, ink : Ink) -> (view::View, () -> Bool) -> Unit {
+            fn(face : view::View, _on : () -> Bool) -> Unit {
+              let _ = face.width(view::Live::Is(Some(desktop_tokens::icon_btn_compact * 2.0))).center()
+              let _ = Glyph(face, name=icon, size=desktop_tokens::g_14, ink~)
+            }
+          }
+          let _ = AgentSwap(ask, at=fn() {
+            match sig.get().decision {
+              DecisionOpen => 0
+              DecisionApproved => 1
+              DecisionDenied => 2
+            }
+          }, line=fn() { bar_h }, faces=[
+            fn(face : view::View, _on : () -> Bool) -> Unit {
+              let _ = IconButton(face, icon="close", label=fn() { "Reject \{sig.get().title}" }, on_press=fn() { on_reject(id) }, size=IconButtonSize::Compact)
+              let _ = IconButton(face, icon="check", label=fn() { "Approve \{sig.get().title}" }, on_press=fn() { on_approve(id) }, kind=IconButtonKind::Ink, size=IconButtonSize::Compact)
+            },
+            mark("check-circle", Ink::Positive),
+            mark("x-circle", Ink::Danger),
+          ])
+        })
+      })
+    })
+
   })
 }
 

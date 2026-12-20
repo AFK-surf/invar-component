@@ -1,8 +1,8 @@
 ///| How agents work together and with the person they work for: a plan to look over before it runs and its roadmap, a
-///| ledger of what was spent, findings and the stack they pile into, checkpoints to rewind to, branches a run forks
-///| into, a consensus of answers, a handoff passed along like a relay, a stream of what was said, a self-review loop,
-///| parallel attempts and the bracket a judge picks the best of them in, and the three asks that stop on a person: an
-///| approval, a permission and a decision.
+///| ledger of the changes made that can be taken back, findings and the stack they pile into, checkpoints to rewind to,
+///| branches a run forks into, a consensus of answers, a handoff passed along like a relay, a stream of what was said, a
+///| self-review loop, parallel attempts and the bracket a judge picks the best of them in, and the three asks that stop
+///| on a person: an approval, a permission and a decision.
 ///|
 ///| Every one is composed of the suite's pieces (`m_agent.pion`) and the library's controls; none paints. A state turns
 ///| in place (`AgentStateTag`), a choice pops its mark in (`SelectionIndicator`), and an ask turns from its buttons
@@ -633,40 +633,318 @@ pub fn RewindBranches(parent : view::View, title~ : String = "Rewind", branches~
 
 // ── Ledger and stream (windowed) ─────────────────────────────────────────────────────────────────────────────────
 
-///| What a run spent: who (`agent`), on what, how much (`cost`, as said) and when (`at`).
+///| A change an agent made, on a ledger that can take it back: told by `id`, what was done (`action`), to what
+///| (`target`: a resource, a branch, a page), by whom (`agent`), when (`at`, as said), its glyph (`icon`), whether it
+///| can be undone at all (`reversible`), whether it is undone now (`undone`) and the changes it stands on (`after`, by
+///| id: undoing one of those undoes it too).
 #derive(Eq)
 pub struct LedgerEntry {
+  pub id : String
+  pub action : String
+  pub target : String
   pub agent : String
-  pub what : String
-  pub cost : String
   pub at : String
+  pub icon : String
+  pub reversible : Bool
+  pub undone : Bool
+  pub after : Array[String]
 }
 
 ///| A `LedgerEntry`.
-pub fn ledger_entry(agent : String, what : String, cost~ : String = "", at~ : String = "") -> LedgerEntry {
-  LedgerEntry::{ agent, what, cost, at }
+pub fn ledger_entry(
+  id : String,
+  action : String,
+  target~ : String = "",
+  agent~ : String = "",
+  at~ : String = "",
+  icon~ : String = "circle-dot",
+  reversible~ : Bool = true,
+  undone~ : Bool = false,
+  after~ : Array[String] = [],
+) -> LedgerEntry {
+  LedgerEntry::{ id, action, target, agent, at, icon, reversible, undone, after }
 }
 
-///| A ledger of what a run spent, newest last: each a row of when, who, on what and how much, windowed by number so a
-///| ledger of any length costs as one of a screenful; at its head, `total` (followed).
+///| A ledger read once a change: where each change stands (`at`, by id), the changes standing on each (`on`, by id),
+///| and the changes a one-way change that still stands stands on, however far up (`blocked`: none of them can be undone).
+pub struct LedgerIndex {
+  pub at : Map[String, Int]
+  pub on : Map[String, Array[String]]
+  pub blocked : Map[String, Bool]
+}
+
+///| The `LedgerIndex` of `all`, walked once.
+pub fn ledger_index(all : Array[LedgerEntry]) -> LedgerIndex {
+  let at : Map[String, Int] = Map::new()
+  let on : Map[String, Array[String]] = Map::new()
+  for i, e in all {
+    at.set(e.id, i)
+    for d in e.after {
+      match on.get(d) {
+        Some(xs) => xs.push(e.id)
+        None => on.set(d, [e.id])
+      }
+    }
+  }
+  // (walked up once from every one-way change that stands, each change met at most once)
+  let blocked : Map[String, Bool] = Map::new()
+  let todo : Array[String] = []
+  for e in all {
+    if !e.reversible && !e.undone {
+      todo.push(e.id)
+    }
+  }
+  while todo.length() > 0 {
+    let next = todo.pop().unwrap_or("")
+    match at.get(next) {
+      Some(i) => {
+        for d in all[i].after {
+          if !blocked.contains(d) {
+            blocked.set(d, true)
+            todo.push(d)
+          }
+        }
+      }
+      None => ()
+    }
+  }
+  LedgerIndex::{ at, on, blocked }
+}
+
+///| The changes standing on `id`, however far down, in the order they are reached (`id` itself left out; none for
+///| `""`). Walks only what stands on it (`ix`, the ledger's index).
+fn agent_collab_ledger_below(ix : LedgerIndex, id : String) -> Array[String] {
+  let out : Array[String] = []
+  if id == "" {
+    return out
+  }
+  let seen : Map[String, Bool] = Map::new()
+  let todo = [id]
+  while todo.length() > 0 {
+    let next = todo.pop().unwrap_or("")
+    match ix.on.get(next) {
+      Some(xs) => {
+        for x in xs {
+          if x != id && !seen.contains(x) {
+            seen.set(x, true)
+            out.push(x)
+            todo.push(x)
+          }
+        }
+      }
+      None => ()
+    }
+  }
+  out
+}
+
+///| Every change of `all` that stands on `id`, however far down (`id` itself left out; none for `""`): what undoing
+///| `id` undoes with it. Walks only what stands on it (`ix`, the ledger's index).
+pub fn ledger_downstream(all : Array[LedgerEntry], ix : LedgerIndex, id : String) -> Map[String, Bool] {
+  let _ = all
+  let seen : Map[String, Bool] = Map::new()
+  for x in agent_collab_ledger_below(ix, id) {
+    seen.set(x, true)
+  }
+  seen
+}
+
+///| Every change of `all` that `id` stands on, however far up (`id` itself left out): what redoing `id` redoes first.
+pub fn ledger_upstream(all : Array[LedgerEntry], ix : LedgerIndex, id : String) -> Map[String, Bool] {
+  let seen : Map[String, Bool] = Map::new()
+  let todo = [id]
+  while todo.length() > 0 {
+    let next = todo.pop().unwrap_or("")
+    match ix.at.get(next) {
+      Some(i) => {
+        for d in all[i].after {
+          if d != id && !seen.contains(d) {
+            seen.set(d, true)
+            todo.push(d)
+          }
+        }
+      }
+      None => ()
+    }
+  }
+  seen
+}
+
+///| Whether `id` can be undone now: it stands, it is reversible, and nothing standing on it that still stands is not.
+pub fn ledger_can_undo(all : Array[LedgerEntry], ix : LedgerIndex, id : String) -> Bool {
+  match ix.at.get(id) {
+    Some(i) => all[i].reversible && !all[i].undone && !ix.blocked.contains(id)
+    None => false
+  }
+}
+
+///| `all` with `id` undone, and every change standing on it with it (`all` as it is where it cannot be undone).
+pub fn ledger_undo(all : Array[LedgerEntry], id : String) -> Array[LedgerEntry] {
+  let ix = ledger_index(all)
+  if !ledger_can_undo(all, ix, id) {
+    return all
+  }
+  let down = ledger_downstream(all, ix, id)
+  let out : Array[LedgerEntry] = []
+  for e in all {
+    out.push(if e.id == id || down.contains(e.id) { LedgerEntry::{ ..e, undone: true } } else { e })
+  }
+  out
+}
+
+///| `all` with `id` done again, and every change it stands on first (`all` as it is where it is not undone).
+pub fn ledger_redo(all : Array[LedgerEntry], id : String) -> Array[LedgerEntry] {
+  let ix = ledger_index(all)
+  match ix.at.get(id) {
+    Some(i) => if !all[i].undone { return all }
+    None => return all
+  }
+  let up = ledger_upstream(all, ix, id)
+  let out : Array[LedgerEntry] = []
+  for e in all {
+    out.push(if e.id == id || up.contains(e.id) { LedgerEntry::{ ..e, undone: false } } else { e })
+  }
+  out
+}
+
+///| How many changes of `all` still stand.
+pub fn ledger_standing(all : Array[LedgerEntry]) -> Int {
+  let mut n = 0
+  for e in all {
+    if !e.undone {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///| Which of a change's controls it shows: `0` Undo (it stands and can be taken back), `1` Redo (it is undone), `2`
+///| none (it is one-way: a lock).
+pub fn ledger_control_at(e : LedgerEntry) -> Int {
+  if !e.reversible { 2 } else if e.undone { 1 } else { 0 }
+}
+
+///| A ledger of the changes a run made that can be taken back, newest last: each a row of its glyph, what was done
+///| and to what, whether it can be undone (said quietly), when, and its control (Undo, Redo, or a lock where it is
+///| one-way, each taking the other's place in the same room). The pointer (or the keys) on a change's Undo washes
+///| every change standing on it, however far down: what undoing it takes back with it (nothing laid out, the wash
+///| fading in and out). Undo is off where something one-way stands on the change. `on_undo` and `on_redo` told its id
+///| (`ledger_undo`, `ledger_redo` say what they do). Rows are windowed by number, so a ledger of any length costs as
+///| one of a screenful; at its head `title`, what it is of (`subtitle`) and how many changes stand.
 #render_thread
 pub fn AgentLedger(
   parent : view::View,
   title~ : String = "Ledger",
+  subtitle~ : String = "",
   entries~ : () -> Array[LedgerEntry],
-  total~ : () -> String = fn() { "" },
+  on_undo~ : (String) -> Unit,
+  on_redo~ : (String) -> Unit,
   height~ : Double = desktop_tokens::agent_monitor_h,
 ) -> view::View {
   AgentCard(parent, children=fn(card : view::View) -> Unit {
     said_group(card, title)
-    let _ = AgentHead(card, title~, meta=total)
+    // (the ledger read once a change, and what stands on the change the pointer is on read once it moves)
+    let ix = signals::detached(fn() { signals::computed_ref(fn(_) { ledger_index(entries()) }) })
+    let hot = signals::signal("")
+    let down = signals::detached(fn() { signals::computed_ref(fn(_) { ledger_downstream(entries(), ix.get(), hot.get()) }) })
+    let _ = card.owns(fn() {
+      down.dispose()
+      ix.dispose()
+    })
+    // (its head stood in as far as its rows' words, so the rows' glyphs line up under its own)
+    let _ = AgentRow(card, children=fn(head : view::View) -> Unit {
+      let _ = head.padding(view::Live::By(fn() {
+        let x = desktop_tokens::theme(head).gap(desktop_tokens::agent_card_gap)
+        (x, 0.0, x, 0.0)
+      }))
+      let _ = Glyph(head, name="history", size=desktop_tokens::g_16, ink=Ink::Secondary)
+      let _ = Label(head, text=fn() { title }, style=desktop_tokens::agent_title_style, weight=desktop_tokens::agent_title_weight, lines=Lines::One)
+      .shrink(view::Live::Is(0.0))
+      let _ = Caption(head, text=fn() { subtitle }, ink=Ink::Tertiary, lines=Lines::One).shrink(view::Live::Is(1.0))
+      let _ = head.box(fn(gap : view::View) -> Unit { let _ = gap.grow(view::Live::Is(1.0)) })
+      let _ = Caption(head, text=fn() {
+        let n = ledger_standing(entries())
+        if n == 1 { "1 change" } else { "\{n} changes" }
+      }, ink=Ink::Secondary, tabular=true, lines=Lines::Clip)
+    })
     agent_window(card, entries, ledger_entry("", ""), height, fn(row : view::View, at : () -> LedgerEntry) -> Unit {
+      // (washed while a change it stands on is about to be undone)
+      let way = desktop_tokens::way_on(row, fn() {
+        let id = at().id
+        id != "" && down.get().contains(id)
+      }, spec=desktop_tokens::m_agent_reveal_in, back=desktop_tokens::m_agent_reveal_out)
+      let _ = Surface(row, kind=SurfaceKind::Well, radius=SurfaceRadius::Step(desktop_tokens::Radius::Md), shown=fn() { way.shown(row) }, children=fn(wash : view::View) -> Unit {
+        let _ = wash.over(view::Live::Is(true)).points(view::Live::Is(false))
+      })
       let _ = AgentRow(row, children=fn(r : view::View) -> Unit {
-        let _ = r.fills_across(view::Live::Is(true)).height(view::Live::Is(Some(desktop_tokens::agent_row_h)))
+        let _ = r
+        .fills_across(view::Live::Is(true))
+        .height(view::Live::Is(Some(desktop_tokens::agent_row_h)))
+        .padding(view::Live::By(fn() {
+          let x = desktop_tokens::theme(r).gap(desktop_tokens::agent_card_gap)
+          (x, 0.0, x, 0.0)
+        }))
+        let ink = fn(on : Ink) -> () -> Int64 {
+          fn() { ink_on(r, if at().undone { Ink::Tertiary } else { on }) }
+        }
+        // (its glyph on the middle of what was done, the first of its two lines)
+        let _ = AgentRow(r, children=fn(lead : view::View) -> Unit {
+          let _ = lead.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0))).lines_up_first_line(view::Live::Is(true))
+          lead.pick(fn() { at().icon }, fn(g : view::View, icon : String) -> Unit {
+            let _ = Glyph(g, name=icon, size=desktop_tokens::g_16, ink_by=ink(Ink::Secondary))
+          }, at_once=true)
+          let _ = lead.box(fn(words : view::View) -> Unit {
+            let _ = words.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+            let _ = Label(words, text=fn() { at().action }, style=desktop_tokens::agent_tag_style, weight=desktop_tokens::w_medium, ink_by=ink(Ink::Primary), lines=Lines::One)
+            let _ = Caption(words, text=fn() {
+              let e = at()
+              if e.agent == "" { e.target } else if e.target == "" { e.agent } else { "\{e.target} · \{e.agent}" }
+            }, ink=Ink::Tertiary, lines=Lines::One)
+          })
+        })
+        // (whether it can be taken back, said quietly; a one-way change in the warning's ink)
+        r.pick(fn() { at().reversible }, fn(tag : view::View, back : Bool) -> Unit {
+          let _ = Caption(tag, text=fn() { if back { "Reversible" } else { "One-way" } }, ink=if back { Ink::Tertiary } else { Ink::Warning }, lines=Lines::Clip)
+        }, at_once=true)
         let _ = Caption(r, text=fn() { at().at }, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
-        let _ = Label(r, text=fn() { at().agent }, style=desktop_tokens::agent_tag_style, weight=desktop_tokens::w_medium, lines=Lines::Clip)
-        let _ = Label(r, text=fn() { at().what }, style=desktop_tokens::agent_tag_style, ink=Ink::Secondary, lines=Lines::One).grow(view::Live::Is(1.0))
-        let _ = Label(r, text=fn() { at().cost }, style=desktop_tokens::agent_tag_style, tabular=true, lines=Lines::Clip)
+        let m = button_metrics(ButtonSize::Xs)
+        let _ = AgentSwap(r, at=fn() { ledger_control_at(at()) }, line=fn() { m.h }, faces=[
+          fn(face : view::View, _on : () -> Bool) -> Unit {
+            let b = Button(face, label=fn() { "Undo" }, on_press=fn() { on_undo(signals::untracked(fn() { at().id })) }, kind=ButtonKind::Ghost, size=ButtonSize::Xs, icon="undo", said_by=fn() { "Undo \{at().action}" }, disabled=fn() {
+              !ledger_can_undo(entries(), ix.get(), at().id)
+            })
+            // (the pointer or the keys on Undo: what stands on this change washed; the change this row holds followed,
+            // so a row windowed onto another change, or let go, never leaves the one it held washed)
+            let held = signals::ref_new("")
+            let let_go = fn() {
+              if held.v != "" && signals::untracked(fn() { hot.get() }) == held.v {
+                hot.set("")
+              }
+              held.v = ""
+            }
+            b.reacts(fn() { (b.pointer_within() || b.focused(), at().id) }, fn(now : (Bool, String)) -> Unit {
+              let (on, id) = now
+              if on && id != "" {
+                if held.v != id {
+                  let_go()
+                  held.v = id
+                }
+                hot.set(id)
+              } else {
+                let_go()
+              }
+            }, at_start=false)
+            let _ = b.owns(let_go)
+          },
+          fn(face : view::View, _on : () -> Bool) -> Unit {
+            let _ = Button(face, label=fn() { "Redo" }, on_press=fn() { on_redo(signals::untracked(fn() { at().id })) }, kind=ButtonKind::Ghost, size=ButtonSize::Xs, icon="redo", said_by=fn() { "Redo \{at().action}" })
+          },
+          fn(face : view::View, _on : () -> Bool) -> Unit {
+            let _ = face.gap(view::Live::By(fn() { desktop_tokens::theme(face).gap(desktop_tokens::agent_tag_gap) }))
+            let _ = Glyph(face, name="lock", size=desktop_tokens::g_12, ink=Ink::Tertiary, optical=true)
+            let _ = Caption(face, text=fn() { "Final" }, ink=Ink::Tertiary, lines=Lines::Clip)
+          },
+        ])
       })
     })
   })
