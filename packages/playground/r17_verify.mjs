@@ -143,7 +143,7 @@ async function analyseIn(shellB64, gpuB64, pts, panelBox) {
 // where it is clear), a card's stage at (650, 420), and the chosen row; the asked points are reported as they are.)
 const pts = desktop => ({
   sidebar: [80, 300], sidebarGround: [240, 300], panel: [700, 300], panelGround: [1100, 130], panelTopbar: [700, 30],
-  ...(desktop ? { desktopRow: [180, 330], stageGround: [650, 360] } : { libraryRow: [150, 100], stageGround: [650, 420] }),
+  ...(desktop ? { desktopRow: [180, 398], stageGround: [650, 360] } : { libraryRow: [150, 100], stageGround: [650, 420] }),
 });
 const gateKeys = desktop => desktop ? ["sidebarGround", "panelGround", "stageGround", "desktopRow"] : ["sidebarGround", "panelGround", "stageGround", "libraryRow"];
 const report = { base, viewport: [W, H, DSF], scenes: [], gate: "maxDeltaRGB <= 1 at every gate point (gateKeys); sidebar (80,300) and Library panel (700,300) reported, on the GPU's words" };
