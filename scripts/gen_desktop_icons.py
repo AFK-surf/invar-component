@@ -923,6 +923,12 @@ def build_lucide_filled(name: str, svg_path: Path):
         hole = el_cmds(elems[1], close=True)
         return [(gear + hole, "E", 1.0), (gear, "S", 1.0)]
 
+    if name == "tag-filled":
+        # (the tag solid, its eyelet punched through where the outline draws its dot)
+        tag = el_cmds(elems[0], close=True)
+        eyelet = parse_path_to_cmds(circle_path(7.5, 7.5, 1.5), force_close=True)
+        return [(tag + eyelet, "E", 1.0), (tag, "S", 1.0)]
+
     if name == "check-circle-filled":
         disc = parse_path_to_cmds(circle_path(12.0, 12.0, 10.5), force_close=True)
         tick = parse_path_to_cmds(tick_cutout_d((8.0, 12.0), (10.5, 14.5), (16.0, 9.0), 1.05), force_close=True)
