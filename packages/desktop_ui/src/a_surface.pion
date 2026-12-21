@@ -96,6 +96,58 @@ enum SurfaceRim {
   SurfaceNoRim
   SurfaceRimDark
   SurfaceRimMenu
+  ///| The look's edge where it is a line or a bold frame (a well, a pill).
+  SurfaceRimLined
+}
+
+///| How a surface wears a tone over its kind (`Surface(tone=...)`): `Kind` its kind's own fill (the table above);
+///| `Tinted(t)` its kind's fill washed with the tone (`desktop_tokens::tinted`), what it holds in its own inks;
+///| `Solid(t)` the tone itself (a brand's card, an inverted panel: `Tone::Neutral` the ink), every word and glyph it
+///| holds in what reads on it (`ink_on`: the primary and the accent ink `Tone::on`, the secondary and the tertiary a
+///| share of it kept readable on it, `desktop_tokens::solid_tone_inks`), so nothing in it is passed an ink of its own.
+#derive(Eq)
+pub enum SurfaceTone {
+  Kind
+  Tinted(desktop_tokens::Tone)
+  Solid(desktop_tokens::Tone)
+}
+
+///| The tone a node's words stand on, where it stands on a `Solid` one (`None`: its kind's fill, the theme's inks).
+let surface_tone_ctx : ui_context::Context[Option[desktop_tokens::Tone]] = ui_context::Context::new(
+  fn() { None },
+  same=fn(a : Option[desktop_tokens::Tone], b : Option[desktop_tokens::Tone]) -> Bool { a == b },
+  broadcast=true,
+)
+
+///| The solid tone `v` stands on (tracked), where it stands on one.
+pub fn surface_tone_here(v : view::View) -> Option[desktop_tokens::Tone] {
+  surface_tone_ctx.get(v)
+}
+
+///| What `v` holds told it stands on no solid tone (a control with a ground of its own: its words read on that ground,
+///| in the theme's inks). Call before `v` holds anything.
+pub fn surface_tone_reset(v : view::View) -> Unit {
+  if surface_tone_ctx.untracked(v) is Some(_) {
+    surface_tone_ctx.provide_is(v, None)
+  }
+}
+
+///| `ink` as it reads on the solid tone `v` stands on (tracked), or `None` where it stands on none: the primary and the
+///| accent ink what reads on the tone, the secondary and the tertiary a share of that, a state's ink and the inks of a
+///| ground of their own (`OnAccent`, `OnInk`) as they are.
+pub fn surface_tone_ink(v : view::View, ink : Ink) -> Option[Int64] {
+  match surface_tone_ctx.get(v) {
+    Some(tone) => {
+      let on = tone.on(desktop_tokens::theme(v))
+      match ink {
+        Primary | Accent => Some(on)
+        Secondary => Some(desktop_tokens::solid_tone_inks(desktop_tokens::theme(v), tone).0)
+        Tertiary => Some(desktop_tokens::solid_tone_inks(desktop_tokens::theme(v), tone).1)
+        _ => None
+      }
+    }
+    None => None
+  }
 }
 
 ///| The fill of `kind` in `th`.
@@ -202,17 +254,27 @@ fn surface_rim_of(kind : SurfaceKind) -> SurfaceRim {
   match kind {
     Floating | Sheet | Raised | Dialog => SurfaceRimDark
     Menu => SurfaceRimMenu
-    Canvas | Well | Sidebar | Pill | Knob | Field => SurfaceNoRim
+    Well | Pill => SurfaceRimLined
+    Canvas | Sidebar | Knob | Field => SurfaceNoRim
   }
 }
 
-///| The rim of `kind` in `th`: how wide, its colour (`0` wide: none).
+///| The rim of `kind` in `th`: how wide, its colour (`0` wide: none). A floating surface's is the look's edge
+///| (`Theme::edge_w`, `Theme::rim`: a hairline by default, none, a line or a bold frame as the suite's edge says); a
+///| menu's its own (`Theme::menu_rim`); a well and a pill take the look's edge only where it is a line or a bold frame
+///| (a hairline round every grey group would be noise; a brutalist frame is not). Drawn inside the box: nothing laid
+///| out as it turns.
 pub fn surface_rim(th : desktop_tokens::Theme, kind : SurfaceKind) -> (Double, Int64) {
   match surface_rim_of(kind) {
-    SurfaceRimMenu => (desktop_tokens::menu_rim_w, desktop_tokens::menu_rim(th))
+    SurfaceRimMenu => th.menu_rim()
     // (a desktop's floating surfaces take a hairline in both looks: white on white needs an edge as black on black does)
-    SurfaceRimDark => (desktop_tokens::rim_w, th.rim)
-    _ => (0.0, 0L)
+    SurfaceRimDark => (th.edge_w, th.rim)
+    SurfaceRimLined =>
+    match th.preset.edge {
+      desktop_tokens::EdgeStyle::Line | desktop_tokens::EdgeStyle::Bold => (th.edge_w, th.rim)
+      _ => (0.0, 0L)
+    }
+    SurfaceNoRim => (0.0, 0L)
   }
 }
 
@@ -291,6 +353,8 @@ pub fn surface(
   part_of~ : Bool = false,
   tells~ : Bool = true,
   liquid? : LiquidLook,
+  tone~ : SurfaceTone = SurfaceTone::Kind,
+  edge? : desktop_tokens::EdgeStyle,
 ) -> view::View {
   let held_on = surface_on_ctx.untracked(v)
   let on = held_on.unwrap_or(SurfaceKind::Canvas)
@@ -316,6 +380,11 @@ pub fn surface(
       row_side_ctx.provide_is(v, None)
       row_lane_ctx.provide_is(v, None)
     }
+    // (the words it holds read on its solid tone; a surface of its own fill inside one takes the theme's inks back)
+    match tone {
+      Solid(t) => surface_tone_ctx.provide_is(v, Some(t))
+      _ => if surface_tone_ctx.untracked(v) is Some(_) { surface_tone_ctx.provide_is(v, None) }
+    }
   }
   let faded = fn(c : Int64) -> Int64 {
     match shown {
@@ -332,7 +401,12 @@ pub fn surface(
           if on_glass && liquid is None && (kind == SurfaceKind::Well || kind == SurfaceKind::Pill) && liquid_drawn(v) {
             desktop_tokens::liquid_pill_on_glass(th.dark)
           } else {
-            surface_fill_in(th, kind, on, held_under, part_of=part_of && held_on == Some(kind))
+            let own = surface_fill_in(th, kind, on, held_under, part_of=part_of && held_on == Some(kind))
+            match tone {
+              Kind => own
+              Tinted(t) => desktop_tokens::tinted(th, own, t.color(th))
+              Solid(t) => t.color(th)
+            }
           }
         }
       },
@@ -356,12 +430,16 @@ pub fn surface(
     (None, Some(f)) => { let _ = v.radius(view::Live::By(f)) }
     (None, None) => surface_corners(v, kind, radius)
   }
-  if surface_rim_of(kind) != SurfaceNoRim {
+  if surface_rim_of(kind) != SurfaceNoRim || edge is Some(_) {
     let _ = v.edge(view::Live::By(fn() {
       if glassy() {
         (0.0, 0L)
       } else {
-        let (w, c) = surface_rim(desktop_tokens::theme(v), kind)
+        let th = desktop_tokens::theme(v)
+        let (w, c) = match edge {
+          Some(style) => desktop_tokens::edge_paint(th, style)
+          None => surface_rim(th, kind)
+        }
         (w, faded(c))
       }
     }))
@@ -450,6 +528,8 @@ pub fn Surface(
   part_of~ : Bool = false,
   tells~ : Bool = true,
   liquid? : LiquidLook,
+  tone~ : SurfaceTone = SurfaceTone::Kind,
+  edge? : desktop_tokens::EdgeStyle,
   children~ : (view::View) -> Unit,
 ) -> view::View {
   parent.box(fn(s : view::View) -> Unit {
@@ -468,6 +548,8 @@ pub fn Surface(
       part_of~,
       tells~,
       liquid?=liquid,
+      tone~,
+      edge?=edge,
     )
     if clips {
       let _ = s.clips(view::Live::Is(true))

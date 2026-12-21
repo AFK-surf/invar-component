@@ -400,6 +400,9 @@ def test_motion_and_curves():
         ("PEN_FIXED_TOL", "packages/desktop_ui/src/a_pen.pion", "pub fn P() -> Int { Pen::new() }\n"),
         ("FIXED_STEP_CURVE", "packages/desktop_ui/src/a_loop.pion", "pub fn L() -> Double { let mut x = 0.0\n for i = 0; i < 16; i = i + 1 { x = x + dmath::cos(i.to_double()) }\n x }\n"),
         ("NO_OPTICAL_INK", "packages/desktop_ui/src/a_trim.pion", "pub fn W(v : Int) -> Int { v.words_optical_ink(true) }\n"),
+        ("WAY_BYPASS", "packages/desktop_ui/src/a_way.pion", "pub fn W(w : Int, n : Int) -> Unit { w.go(n, 1.0, m_choose, velocity=2.0) }\n"),
+        ("WAY_BYPASS", "packages/desktop_ui/src/a_way.pion", "pub fn W(w : Int, n : Int) -> Unit { w.put_at(n, 0.0, 1.0, m_choose, 3.0) }\n"),
+        ("WAY_BYPASS", "packages/desktop_ui/src/a_way.pion", "pub fn W(w : Int, n : Int) -> Unit { w.go_from(n, 0.0, 1.0, m_choose) }\n"),
     ]
     for code, fname, body in cases_fail:
         with tempfile.TemporaryDirectory() as td:
