@@ -741,6 +741,25 @@ pressed, it goes 3pt down into the lip and does not shrink. `Skip` is the same k
 lip. The answers' group keeps its line; the question is 900. The page said none of it, and in the default look
 the same page is a blue capsule on a white page.
 
+## Extending one look to unseen pages
+
+When a brief supplies one or two seed screens (for example a home or lesson screen) and asks for unseen screens
+(settings, detail, form sheet, empty state), keep **both** the single `MobilePreset` and the persistent app shell
+(`MobileShell` with the chosen `TabBarStyle` and `DockedTabSelection`, or the screen's persistent header/footer chrome)
+in the one look file. Every unseen screen mounts inside that shell so none of them drift back to default grey cards or
+drop the app's navigation bar:
+
+- **Brand ink vs vivid fill**: where the brand's fill is too light for words on white (a lime `#9FE870`), declare both
+  `on=` for button text and `with_brand_ink(light, dark)` for canvas links, subtitles and active icons in the single
+  preset, so unseen settings and empty screens keep the brand's own deep ink rather than shifting hue.
+- **Bordered white cards on white**: where the seed draws pure white cards separated by 1pt or 2pt borders on a pure
+  white page, pair `MobileEdge::Subtle` or `MobileEdge::Crisp` with the canvas tone (`CanvasTone::Tinted` when the page
+  is light grey `#F5F6F7`, or `CanvasTone::PureWhite` when the page itself is `#FFFFFF`) instead of letting unseen
+  settings cards fall back to grey wells.
+- **Keep shell and vertical rhythm**: mount top-level unseen tabs inside the same `MobileShell` (floating capsule or
+  docked bar with `DockedTabSelection::FramedBox` where the seed uses framed icons), and populate settings/detail views
+  with realistic grouped sections so the lower half of the viewport does not turn into an empty stub.
+
 ## Prove a look
 
 The tests of a product look are Layer A's, run in the look, plus what the brief promised. One helper mounts a screen
