@@ -2,8 +2,12 @@
 
 Complete recipes for the screens a phone app is made of, put together from public `mobile_ui` components only. Every
 `pion` block on this page type-checks against `mobile_tokens` / `mobile_ui` at the revision [SKILL.md](SKILL.md)
-names, and the test block runs green. Component arguments are in [CATALOG.md](CATALOG.md), values in
-[TOKENS.md](TOKENS.md), how things move in [MOTION.md](MOTION.md).
+names, and the test blocks run green. Component arguments are in [CATALOG.md](CATALOG.md), values in
+[TOKENS.md](TOKENS.md), how things move in [MOTION.md](MOTION.md), a product's look in [STYLES.md](STYLES.md).
+
+These recipes are structure and behaviour: Layer A ([SKILL.md](SKILL.md), "Two layers"). None of them names a
+colour, a corner or a spring, so each is drawn in the library's default look or in a product's by what the app's
+root provides, unchanged (section 11).
 
 All blocks assume a package with `[render_thread] enabled = true` and these imports:
 
@@ -167,7 +171,11 @@ fn my_pushed_page(v : view::View, stack : nav::NavController[String], title : St
   // (the foot: the canvas easing in over what scrolls, then the one commit)
   let _ = mobile_ui::EasingEdge(v, top=false, height=0.0, reach=tail, past=fn() { mobile_ui::scroll_past_foot(sc) })
   let _ = mobile_ui::FootBar(v, children=fn(f : view::View) -> Unit {
-    let _ = mobile_ui::Button(f, label=fn() { "Mark as done" }, kind=mobile_ui::ButtonKind::Ink, fill=true, on_press=fn() { let _ = stack.pop() })
+    // (the one commit takes what is left of the foot: the box that holds it gives way)
+    let _ = f.box(fn(b : view::View) -> Unit {
+      let _ = mobile_ui::gives_way(b)
+      let _ = mobile_ui::Button(b, label=fn() { "Mark as done" }, kind=mobile_ui::ButtonKind::Ink, fill=true, on_press=fn() { let _ = stack.pop() })
+    })
   })
   let _ = mobile_ui::NavBar(v, title=fn() { title }, mode=mobile_ui::TitleMode::Large, scrolled=fn() { sc.drawn_now() }, scroll=fn() { Some(sc) }, room~, leading=fn(l : view::View) -> Unit {
     let _ = mobile_ui::IconButton(l, icon="chevron-left", label="Back", on_press=fn() { let _ = stack.pop() })
@@ -440,7 +448,9 @@ pub fn MyPhoneFrame(parent : view::View, app~ : (view::View) -> Unit) -> view::V
 }
 ```
 
-(The frame itself is a host's chrome, not a page: it is the one place here that styles a node.) The iPad idiom for
+(The frame itself is a host's chrome, not a page: it is the one place here that styles a node. `provide_theme` gives
+the default look; an app with a look of its own says `mobile_tokens::provide_preset(screen, fn() { look })` there
+instead.) The iPad idiom for
 two levels side by side is `SplitView`: a sidebar and a detail from 700pt wide, one `NavStack` below that.
 
 ## 10. Prove it: tests and pictures
@@ -449,11 +459,18 @@ A screen is not done when it compiles. Each screen ships a test that holds it to
 to stillness at rest, and its pictures are taken by the offscreen renderer at 3x, never from a simulator or a browser.
 
 ```pion test
-///| `build` as a phone shows it: a theme, a platform and a safe area (59 over, 34 under, an iPhone's).
-fn my_test_phone(build : (view::View) -> Unit, dark~ : Bool = false, android~ : Bool = false, w~ : Double = 393.0) -> ui::Tester {
+///| `build` as a phone shows it: a look (the library's own unless `look` says a product's), light or dark, a platform
+///| and a safe area (59 over, 34 under, an iPhone's). The default preset is `provide_theme`'s look, value for value.
+fn my_test_phone(
+  build : (view::View) -> Unit,
+  dark~ : Bool = false,
+  android~ : Bool = false,
+  w~ : Double = 393.0,
+  look~ : mobile_tokens::MobilePreset = mobile_tokens::MobilePreset::default(),
+) -> ui::Tester {
   ui::Tester::tree(fn(root : view::View) {
     let _ = root.box(fn(p : view::View) -> Unit {
-      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_preset(p, fn() { look.with_dark(dark) })
       mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
       mobile_tokens::provide_safe_area(p, 59.0, 34.0)
       let _ = p.fill()
@@ -519,10 +536,11 @@ Pictures, in a program of its own that depends on Invar's `film` and `host` pack
 so it is not a member of your workspace and is run by hand):
 
 ```pion shots
-///| `build` drawn offscreen at 3x into `dir/name.png`, light or dark, iOS or Android.
-fn my_shot(dir : String, name : String, dark : Bool, android : Bool, build : (view::View) -> Unit) -> Bool {
+///| `build` drawn offscreen at 3x into `dir/name.png` in `look` (`MobilePreset::default()`: the library's own), light
+///| or dark, iOS or Android.
+fn my_shot(dir : String, name : String, look : mobile_tokens::MobilePreset, dark : Bool, android : Bool, build : (view::View) -> Unit) -> Bool {
   film::picture(fn(root : view::View) {
-    mobile_tokens::provide_theme(root, fn() { dark })
+    mobile_tokens::provide_preset(root, fn() { look.with_dark(dark) })
     mobile_tokens::provide_platform(root, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
     mobile_tokens::provide_safe_area(root, 59.0, 34.0)
     build(root)
@@ -532,4 +550,42 @@ fn my_shot(dir : String, name : String, dark : Bool, android : Bool, build : (vi
 
 Take every changed screen before and after, same size and data, in light and dark, and look at them at full size
 before calling the change done: alignment to the page's lines, concentric corners, nothing cut, nothing under 12pt,
-one accent, one solid commit.
+words that read, one solid commit (Layer A, in every look); in the default look, one accent and almost all neutral;
+in a product's look, every axis its brief named ([STYLES.md](STYLES.md), "Review of a styled screen").
+
+## 11. The same screens in a product's look
+
+Nothing above changes when a product has a style of its own. The look is one `MobilePreset` in the app's one look
+file, provided once at the root (`mobile_tokens::provide_preset(root, fn() { look.with_dark(ui::system_dark()) })`),
+and every recipe on this page is then drawn in it: the commit in the look's `cta`, cards and fields at its
+roundness, floats at its finish, springs in its feel. What part of a screen says differently, it says by role
+(`provide_look` for a subtree, `Surface(tone=)`, `Button(style=)`), never by a value. How to choose the preset from
+a brief, the conflict rules and four whole products are in [STYLES.md](STYLES.md). The proof is the same test in
+the look:
+
+```pion test
+test "my app in four products' looks: the same screens native and quiet, light and dark, on iOS and Android" {
+  let looks = [
+    mobile_tokens::MobilePreset::fintech_crisp(),
+    mobile_tokens::MobilePreset::brand_consumer(0x5B5BD6FFL),
+    mobile_tokens::MobilePreset::warm_editorial(),
+    mobile_tokens::MobilePreset::minimal_flat(),
+  ]
+  for look in looks {
+    for mode in [(false, false), (true, false), (false, true), (true, true)] {
+      let (dark, android) = mode
+      let t = my_test_phone(fn(p) { let _ = MyApp(p) }, dark~, android~, look~)
+      let _ = t.frames(60, ms=16.0)
+      let label = "\{look.to_pion()} android \{android}"
+      mobile_audit::assert_mobile_native(t, label~, android~)
+      mobile_audit::assert_idle_quiet(t, label~)
+      // (a pushed page's foot commit, said `Ink` by the page: the ink of whichever look this is)
+      t.click(view::Role::Button, label="Home item 1")
+      let _ = t.frames(60, ms=16.0)
+      mobile_audit::assert_mobile_native(t, label="pushed " + label, android~)
+      mobile_audit::assert_idle_quiet(t, label="pushed " + label)
+      t.dispose()
+    }
+  }
+}
+```

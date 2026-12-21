@@ -10,6 +10,12 @@ How to read a call: `Name(required~; optional, …)`. The first argument is alwa
 out here. `label~ : () -> String` style arguments are functions (followed as they change); most optional arguments
 have defaults. Enum arguments can be written whole (`mobile_ui::ButtonKind::Ink`) or leading-dot (`.Ink`).
 
+What a component is for, how it is called and what it measures are Layer A ([SKILL.md](SKILL.md), "Two layers"):
+the same in every look. Where a row names a colour ("accent", "grey", "white"), it is that role in the default
+look; a product's preset draws the same role in its own colours ([STYLES.md](STYLES.md)). No component here takes a
+colour, a radius, a shadow or a spring: the ones that take a look take it by role (`Button`'s `style`, `Surface`'s
+`tone`).
+
 ```pion
 ///| Both spellings of one call: the function form the library itself is written in, and the tag form.
 #render_thread
@@ -99,7 +105,7 @@ How a screen is put together: surfaces and separators, rows, groups and lists.
 | **Separator** 分隔线<br>`a_separator.pion` | `Separator(inset, tone, above, below, end, upright, shown)`<br>with `SeparatedGroup`, `SeparatorTone` | The one line between two things: `Rule` on the canvas, `Cut` in a well, `Hair` upright in a chip. | A full-width bar; a line before the first or after the last row. |
 | **Snap Carousel** 吸附轮播<br>`snap_carousel.pion` | `SnapCarousel(count~, key~, selected~, on_select~, label~, height~, item~; page_label, align, peek, gap, card_width, min_card_w, max_card_w, …)`<br>with `SnapAlign`, `ValueCarousel` | Cards across that snap, the neighbour peeking, bounded dots under them. | A photo strip (`MediaStrip`); a pager of tabs' pages (`SwipeTabs`). |
 | **Split View** 分栏视图<br>`split_view.pion` | `SplitView(selected~, on_select~, sidebar~, detail~, empty~; sidebar_w, wide_at)` | A sidebar and a detail side by side from 700pt wide, one stack below that. | A phone-only screen (`NavStack`). |
-| **Surface** 表面<br>`a_surface.pion` | `Surface(kind~, children~; radius, clips, lift, radius_by, shown, fill_by, drawn_by, …)`<br>with `SurfaceKind`, `SurfaceRadius`, `surface` | A new component's ground: fill, corners, shadow and rim from one table. | Pages (they pass arguments); a card to decorate content. |
+| **Surface** 表面<br>`a_surface.pion` | `Surface(kind~, children~; radius, tone, clips, lift, radius_by, shown, fill_by, drawn_by, …)`<br>with `SurfaceKind`, `SurfaceRadius`, `mobile_tokens::SurfaceTone`, `surface`, `surface_corner_by` | A new component's ground: fill, corners, shadow and rim from one table, its role corners drawn in the look (`Theme::corner`). `tone`: `Kind` (its own fill), `Tinted(tone)` (a wash), `Solid(tone)` (the tone's ground, every `Label` and `Glyph` in it turned to read on it): how an app's own card component stands in the accent, the ink or a state's colour. | Pages (they call your card component); a card to decorate content; a raw colour (there is no such argument). |
 | **Well Group** 分组<br>`list.pion` | `WellGroup(label~, children~)`<br>with `WellRow` | A grey inset group of rows, on a page or in a sheet; lays itself `group_x` in. | A card round arbitrary content; a group inside a group (no boxes in boxes). |
 | **Windowed List** 窗口化列表<br>`windowed_list.pion` | `WindowedList(keys~, row~, scroll~; rows, top, foot, head, empty)`<br>with `WindowedRows` | A long list (hundreds to thousands): a screenful of nodes whatever its length, rows reused by key. | Inside another vertical scroll; a short list (`ScrollColumn`). |
 
@@ -110,10 +116,10 @@ What a person does: buttons, menus opened by a press or a hold, quick actions an
 | Component | Call (required~; optional) | Use it for | Not for |
 |---|---|---|---|
 | **Action Strip** 操作条<br>`action_strip.pion` | `ActionStrip(actions~; more, menu, more_label, lead, label)`<br>with `StripAction` | Two to four labelled quick actions as tiles, the first in ink, the rest grey, an optional More. | One commit (`Button`); glyph-only tools (`Toolbar`). |
-| **Button** 按钮<br>`button.pion` | `Button(label~, on_press~; kind, size, icon, trailing_icon, fill, disabled, loading, …)`<br>with `ButtonKind`, `ButtonSize` | A capsule action. `Primary` (accent) or `Ink` (neutral) for the one commit; `Secondary`, `Tinted`, `Text` for the rest; `Destructive` / `DestructiveFilled` for what destroys. | Two solid commits on a screen; navigation (a row); a glyph alone (`IconButton`). |
+| **Button** 按钮<br>`button.pion` | `Button(label~, on_press~; kind, size, style, icon, trailing_icon, fill, disabled, loading, …)`<br>with `ButtonKind` (`style()`), `ButtonSize`, `mobile_tokens::ButtonStyle` | A capsule action. `Primary` (the commit, the default kind: drawn in the look's `Theme::cta`, the accent unless the preset says ink) or `Ink` (neutral, in every look) for the one commit; `Secondary`, `Tinted`, `Text` for the rest; `Destructive` / `DestructiveFilled` for what destroys. `style=ButtonStyle::new(tone, emphasis)` paints it by role in place of its kind's (`Neutral` / `Ink` / `Accent` / `Danger` / `Positive` / `Warning` x `Solid` / `Tinted` / `Quiet` / `Plain`); its kind still says its size, weight and haptic. | Two solid commits on a screen; navigation (a row); a glyph alone (`IconButton`); an outlined button (there is no such emphasis); an accent solid on a card in the accent's ground. |
 | **Context Menu** 上下文菜单<br>`menu.pion` | `ContextMenu(host~)`<br>with `MenuHost` (`show`, `close`), `MenuItem`, `ContextMenuTrigger` | The screen's anchored menu layer: a menu of up to about seven items growing out of the view it is shown from. | A long or searchable list (`SelectSheet`); a question (`ConfirmationDialog`). |
 | **Edit Menu** 编辑菜单<br>`edit_menu.pion` | `EditMenu(host~)`<br>with `EditMenuHost`, `EditAction` | Copy, paste and the like in a capsule over what a finger holds. | A general menu (`ContextMenu`). |
-| **Floating Action Button** 悬浮操作按钮<br>`fab.pion` | `FAB(icon~, label~; on_press, kind, extended, hidden, actions, dial, disabled)`<br>with `FabAction`, `FabDial`, `FabKind` | A screen's one main action as a disc over its foot; can extend with words or open a speed dial. | A shell that already has an action circle; more than one on a screen. |
+| **Floating Action Button** 悬浮操作按钮<br>`fab.pion` | `FAB(icon~, label~; on_press, kind, extended, hidden, actions, dial, disabled)`<br>with `FabAction`, `FabDial`, `FabKind` | A screen's one main action as a disc over its foot; can extend with words or open a speed dial. `Accent` is the look's accent (also where the preset's commit is in ink). | A shell that already has an action circle; more than one on a screen. |
 | **Icon Button** 图标按钮<br>`icon_button.pion` | `IconButton(icon~, label~, on_press~; kind, tier, size, glyph, badge, disabled, label_by, …)`<br>with `IconButtonKind`, `RoundTier`, `IconGroup` | A round glyph button: `Regular` 44 in a bar or head, `Compact` 32 in what floats; `IconGroup` joins several in one capsule. Always has a `label`. | An action that needs words (`Button`); the main action (`FAB`). |
 | **Pop-up Button** 弹出按钮<br>`menu_button.pion` | `PopUpButton(host~, label~, options~, chosen~, on_choose~; kind, size, disabled)`<br>with `PullDownButton` | A capsule that chooses one of a few options and shows the choice (`PullDownButton`: a few actions). | Many options (`SelectField`); two or three always in sight (`Segmented`). |
 | **Share Sheet** 分享面板<br>`share_sheet.pion` | `ShareSheet(host~, title~, contacts~, on_contact~, quick~, actions~; subtitle, actions_label, people_label, quick_label, on_closed, presence)`<br>with `ShareContact`, `ShareAction` | Sharing something: people, quick tiles, then the rest of the actions. | A list of unrelated actions. |
@@ -245,11 +251,27 @@ Every screen uses these; the playground shows them only as part of other entries
 | Soft edge | `EasingEdge(height~; top, fade, reach, past, rest)` | The canvas easing in over what scrolls under a bar or over a foot. |
 | Sheet body | `SheetGroups(children~)`, `SheetHead(title~, on_close~; subtitle, confirm, subtitle_lines, subtitle_said)` | A sheet's grey groups one under the other; its balanced head. |
 
+### The look (`mobile_tokens`)
+
+How a subtree's look is said. Pages call none of these: the app's root and its one look file do
+([STYLES.md](STYLES.md), "The look file").
+
+| Block | Call | What it does |
+|---|---|---|
+| The default look | `provide_theme(v, dark)` | `MobilePreset::default()` light or dark, words in Inter. Also what a subtree gets with nothing provided (the system's light or dark). |
+| A product's look | `provide_preset(v, preset)` with `preset : () -> MobilePreset` | The subtree's theme (`Theme::from_preset`), its motion's feel and its chrome's material, followed as the preset changes: switched while up, nothing is laid out (a face excepted, once). |
+| A subtree turned | `provide_look(v, f)` with `f : (MobilePreset) -> MobilePreset` | The look round `v` turned by `f` (`p.inverted()`, `p.with_dark(true)`, `p.with_brand(seed)`, `p.with_accent(.Orange)`), followed as the look round it changes. |
+| The preset | `MobilePreset::default()`, `warm_editorial()`, `brand_consumer(seed)`, `fintech_crisp()`, `minimal_flat()`; `with_accent`, `with_brand`, `with_neutral`, `with_cta`, `with_roundness`, `with_finish`, `with_feel`, `with_faces(heading~, body~)`, `with_material`, `with_dark`, `inverted()`; `to_pion()` | The one input of a look: `MobileAccent`, a brand seed, `NeutralChroma`, `MobileCta`, `Roundness`, `MobileFinish`, `MobileFeel`, `MobileFace` x2, `SurfaceMaterial`, `dark` ([TOKENS.md](TOKENS.md), "Looks"). |
+| Reading it | `theme(v)`, `preset_of(v)`, `Theme::corner(r)`, `Theme::pressed(ground)`, `Theme::hovered(ground)` | For atoms, inside a `view::Live::By`. Roles only: `theme(v).cta`, never a value. |
+| A brand's face | `provide_brand_face(bytes, weight~)` | The app's own font for `MobileFace::Brand`, a call a weight, once, before the first screen. |
+| Roles | `ButtonStyle::new(tone, emphasis)`, `Tone`, `Emphasis`, `SurfaceTone`, `control_paint(th, style, under)` | What `Button(style=)` and `Surface(tone=)` take; `control_paint` for a control of your own. |
+| Colour arithmetic | `contrast(a, b)`, `ensure_contrast(fg, bg, least)`, `on_color(ground)`, `oklch_of`, `from_oklch`, `brand_pair` | What the derivation uses; in a test, `contrast` proves a look's words read. |
+
 ### Text and glyphs
 
 | Block | Call | Notes |
 |---|---|---|
-| Any text | `Label(text~; style, weight, ink, ink_by, tabular, wrap, max_lines, shrinks, centered, lines, loc, weight_by, mono)` | `Lines`: `One`, `Clip`, `Max(n)`, `Wrap`. `Ink`: `Primary`, `Secondary`, `Tertiary`, `Accent`, `Danger`, `Positive`, `Warning`, `WarningText`, `OnAccent`, `OnInk`. |
+| Any text | `Label(text~; style, weight, ink, ink_by, tabular, wrap, max_lines, shrinks, centered, lines, loc, weight_by, mono)` | `Lines`: `One`, `Clip`, `Max(n)`, `Wrap`. `Ink`: `Primary`, `Secondary`, `Tertiary`, `Accent`, `Danger`, `Positive`, `Warning`, `WarningText`, `OnAccent`, `OnInk`, `Control(style)` (a styled control's words). On a surface in a solid tone the first four turn to read on it (`ink_on`). Titles are set in the look's heading face, the rest in its body face, where a preset says them. |
 | Titles | `Title(text~; level, ink, lines, weight, tabular, centered)` | `level` 0 LargeTitle, 1 Title1, 2 Title2, 3 Title3; one line unless said. |
 | Body text | `Body(text~; ink, lines, compact, weight, tabular, centered)`, `Caption(text~; ink, lines, weight, tabular, centered)`, `Footnote(text~; ink, lines, weight, tabular, centered, mono)` | Wrap unless said; `Body(compact=true)` is Callout. |
 | A glyph | `Glyph(name~; size, ink, ink_by, weight, filled, turn, dx, dy, optical, loc)` | `filled` swaps to the filled twin on the same node; `optical=true` inside a disc, square or capsule. |
@@ -314,7 +336,7 @@ monospace block with copy), `WellJoin(label~)` (a logic connector between two we
 
 ### Atoms you may meet
 
-For authoring components, not pages: `Surface(kind~, children~; radius, clips, lift, radius_by, shown, …)`, `Separator(inset, tone, above, below, …)`, `Accessory(kind~)`, `Grabber`, `Scrim(on_dismiss~, shown_at~, moving_at~; slide, till, …)`,
+For authoring components, not pages: `Surface(kind~, children~; radius, tone, clips, lift, radius_by, shown, …)` (`SurfaceRadius`: `Auto`, `Capsule`, `Half(h)` for round ends said by a height, `R(r)`, `Concentric(outer, inset)`, `Step`, `StepIn`, `Keep`; a role corner on a node you hold is `surface_corner_by(v, r)`, never a static `.radius`), `Separator(inset, tone, above, below, …)`, `Accessory(kind~)`, `Grabber`, `Scrim(on_dismiss~, shown_at~, moving_at~; slide, till, …)`,
 `Mark(kind~, fill~)`, `PriorityIcon(priority~)`, `SelectionIndicator(selected~, style~)`, `StatusRing(status~; size, box)`, `Wheel(label~, count~, item~, value~, on_change~; spoken, min_index, tail)`, `Ringed(r~,
 children~)`, and their lower-case forms that style a node you already hold (`surface`, `separator`, `accessory`,
 `badge_corner`, `spinner`, `progress_bar`, `progress_ring`, `grabber`, `mark`, `scrim`). Helpers every layer uses:

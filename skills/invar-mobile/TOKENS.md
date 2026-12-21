@@ -8,26 +8,33 @@ written as a number in a component or a page. A value the ladder lacks goes into
 below are for choosing a token and reviewing a picture, not for copying into code. Where an older prose document
 disagrees with a number here, the token source is right.
 
+Each section says which layer it is ([SKILL.md](SKILL.md), "Two layers"). **Layer A** values hold in every look:
+spacing, the page's lines, the type ladder and its floor, a finger's reach, control sizes, the corner ladder's
+shape (concentric, capsules, the sheet), haptics, the contrast floors. **Layer B** values are the default look's
+(`MobilePreset::default()`) and are what a product's preset turns: the colours, the shadows, how round the role
+corners are, the faces. A Layer B value is never read as a number: it is read off the theme, by role.
+
 ```pion
-///| Reading tokens: the theme inside a `view::Live::By` (followed as light turns dark), sizes by name.
+///| Reading tokens: the theme inside a `view::Live::By` (followed as the look changes), sizes by name, a role corner
+///| through the look (`surface_corner_by`: moved by a preset's roundness, nothing laid out again).
 #render_thread
 pub fn MyTokenSwatch(parent : view::View) -> view::View {
   parent.box(fn(v : view::View) -> Unit {
-    let _ = v
-    .fixed(mobile_tokens::btn_m, mobile_tokens::btn_m)
-    .radius(view::Live::Is(mobile_tokens::concentric(mobile_tokens::r_l, mobile_tokens::sp_8)))
-    .ground(view::Live::By(fn() { mobile_tokens::theme(v).well }))
+    let _ = v.fixed(mobile_tokens::btn_m, mobile_tokens::btn_m).ground(view::Live::By(fn() { mobile_tokens::theme(v).well }))
+    mobile_ui::surface_corner_by(v, mobile_tokens::concentric(mobile_tokens::r_l, mobile_tokens::sp_8))
   })
 }
 ```
 
 (That is an atom's code. A page never styles a node: it passes arguments to components.)
 
-## Colour
+## Colour: the default look (Layer B)
 
-One look in light and dark, the same on iOS and Android. A white paper canvas, solid floating surfaces lifted by soft
-shadows, ink in three greys, one accent. `mobile_tokens::provide_theme(v, dark)` sets a subtree's look;
-`mobile_tokens::theme(v)` reads it.
+The library's own look, `MobilePreset::default()`, in light and dark, the same on iOS and Android: a white paper
+canvas, solid floating surfaces lifted by soft shadows, ink in three greys, one blue accent.
+`mobile_tokens::provide_theme(v, dark)` gives a subtree this look; `mobile_tokens::theme(v)` reads whichever look a
+subtree is in. A product's look turns the values below through its preset (next section); the roles, and the rules
+under the table, do not change.
 
 | `Theme` field | Light | Dark | What it is |
 |---|---|---|---|
@@ -43,8 +50,10 @@ shadows, ink in three greys, one accent. `mobile_tokens::provide_theme(v, dark)`
 | `ink2` | `#6B6B6B` | `#9C9C9C` | second lines, values, section heads |
 | `ink3` | `#A3A3A3` | `#5E5E5E` | end marks, placeholders, what is off |
 | `rule` | `#F2F2F2` | `#262626` | a 1pt rule between groups |
-| `accent` | `#0285FF` | `#3D9BFF` | the one accent: a primary commit, a chosen tick, a link |
+| `accent` | `#0285FF` | `#3D9BFF` | the one accent: a chosen tick, a link, a tint, an accent disc |
 | `on_accent` | `#FFFFFF` | `#FFFFFF` | words on the accent |
+| `cta` | `#0285FF` | `#3D9BFF` | the ground of the one commit (`Button` `Primary`): the accent, or the ink where the preset says `cta: Ink` |
+| `on_cta` | `#FFFFFF` | `#FFFFFF` | words on the commit |
 | `danger` | `#DC3B3B` | `#FF6B6B` | what destroys, an error |
 | `positive` | `#34C759` | `#30D158` | a switch turned on, income, success |
 | `warning` | `#E3C24D` | `#E3C24D` | a warning's mark (words in `warning_ink`: `#B25000` / `#FFB340`, 4.5:1 on every solid) |
@@ -53,6 +62,11 @@ shadows, ink in three greys, one accent. `mobile_tokens::provide_theme(v, dark)`
 | `scrim` | `#000000` 30% | `#000000` 50% | under a sheet or dialog |
 | `toggle_off` | `#787880` 32% | `#787880` 36% | a switch's track turned off |
 | `track` | `#787880` 20% | `#787880` 32% | what a progress bar, ring or slider fills |
+
+A theme also carries where it came from and what its preset said besides colour: `preset` (the `MobilePreset` it
+was worked out of: what `provide_look` turns), `radius_shift` (0, +4 or -4: `Theme::corner`), `heading_face` and
+`body_face`. `danger`, `positive`, `warning`, `knob`, `scrim`, `press`, `rim`, `toggle_off` and `track` are the same
+in every look.
 
 - **Tints**: a tinted ground (`ButtonKind::Tinted`, `Destructive`, an active `MetaChip`) is its colour at 12% over
   what it stands on in light, 22% in dark (`tinted`, `tinted_light`, `tinted_dark`).
@@ -64,24 +78,131 @@ shadows, ink in three greys, one accent. `mobile_tokens::provide_theme(v, dark)`
   grey.
 - **State is never colour alone**: a tone comes with a glyph or words (`Banner`, `Tag`, `Metric`'s arrow).
 - **Dark** lifts floating surfaces two steps over the canvas and adds a rim, since a shadow does not show on black.
+- **A pressed solid** is `Theme::pressed(ground)`: 12% of white over a dark ground (luminance under 0.18), of black
+  over any other (`pressed_wash`); a hover is half of it (`Theme::hovered`, `hover_share`). One rule for an ink, an
+  accent, a brand or a danger ground; no pressed colour is ever said by hand.
+
+These rules are Layer A: they hold whatever the colours are.
+
+## Looks: what a preset turns (Layer B)
+
+`MobilePreset` (`preset.pion`) is the one input a theme is worked out of (`Theme::from_preset`, with `color.pion`'s
+OKLCH and WCAG arithmetic). `Theme::from_preset(MobilePreset::default())` is `Theme::light()` value for value, and
+dark `Theme::dark()` (`preset_test`). How to choose one for a product is [STYLES.md](STYLES.md); this is what each
+field is.
+
+| Field | Type | Default | Choices |
+|---|---|---|---|
+| `accent` | `MobileAccent` | `Blue` | `Blue`, `Indigo`, `Purple`, `Pink`, `Red`, `Orange`, `Amber`, `Green`, `Teal`, `Graphite` |
+| `brand` | `Option[Int64]` | `None` | any seed `0xRRGGBBAA`, drawn as the accent in place of `accent` |
+| `neutral` | `NeutralChroma` | `Whisper` | `Whisper`, `Soft`, `Paper` |
+| `cta` | `MobileCta` | `Accent` | `Accent`, `Ink` |
+| `roundness` | `Roundness` | `Native` | `Native`, `Soft`, `Crisp` |
+| `finish` | `MobileFinish` | `Soft` | `Flat`, `Soft`, `Lifted` |
+| `feel` | `MobileFeel` | `Native` | `Native`, `Snappy`, `Lively` ([MOTION.md](MOTION.md)) |
+| `heading`, `body` | `MobileFace` | `Inter` | `Inter`, `System`, `Brand` |
+| `material` | `SurfaceMaterial` | `Solid` | `Solid`, `LiquidGlass` |
+| `dark` | `Bool` | `false` | |
+
+Built with `MobilePreset::default()`, `warm_editorial()`, `brand_consumer(seed)`, `fintech_crisp()`,
+`minimal_flat()`; turned with `with_accent`, `with_brand`, `with_neutral`, `with_cta`, `with_roundness`,
+`with_finish`, `with_feel`, `with_faces(heading~, body~)`, `with_material`, `with_dark`, `inverted()`; printed back
+as its literal with `to_pion()`. Given to a subtree with `provide_preset(v, fn() { preset })` (its theme, its feel and
+its material, followed as the preset changes); turned for a subtree with `provide_look(v, fn(p) { ... })` (the look
+round `v`, read off what holds it); read with `preset_of(v)`. Both are called before `v` holds anything.
+
+**Accents.** The palette's twins, and what `from_preset` draws on the default canvas (an accent is made to read at
+least 3:1 on its canvas and its words on it, its lightness alone moved; on a `Paper` canvas the light ones come out
+a few levels darker still, `Amber` `#B57600`):
+
+| `MobileAccent` | Palette, light / dark | Drawn light (on white) | Drawn dark | Words on it, light / dark |
+|---|---|---|---|---|
+| `Blue` | `#0285FF` / `#3D9BFF` | as given, 3.62:1 | as given | white / white |
+| `Indigo` | `#5856D6` / `#7D7AFF` | as given, 5.65:1 | as given | white / white |
+| `Purple` | `#AF52DE` / `#BF5AF2` | as given, 4.13:1 | as given | white / white |
+| `Pink` | `#FF2D55` / `#FF375F` | as given, 3.65:1 | as given | white / white |
+| `Red` | `#FF3B30` / `#FF453A` | `#FE372F` | as given | white / white |
+| `Orange` | `#FF9500` / `#FF9F0A` | `#CB7300` | as given | white / `#0D0D0D` |
+| `Amber` | `#E8A33D` / `#FFC861` | `#BD7B00` | as given | white / `#0D0D0D` |
+| `Green` | `#34C759` / `#30D158` | `#009E3C` | as given | white / `#0D0D0D` |
+| `Teal` | `#30B0C7` / `#40C8E0` | `#0096AD` | as given | white / `#0D0D0D` |
+| `Graphite` | `#6E6E73` / `#98989D` | as given, 5.07:1 | as given | white / white |
+
+**A brand's seed** (`brand_pair`): in light, the seed darkened (hue and chroma kept) until it reads 3:1 on the light
+canvas; in dark, its chroma x0.9 and lightened until it reads 3:1 on the dark canvas. The dark twin always comes of
+the light one's seed, never a second literal. A seed that already reads is drawn as given (`#1A7F5A`, `#7C3AED`); a
+light one is not (`#58CC02` is `#429C00` in light, `#64CA33` in dark; `#FFD400` is `#A48700` and `#FBD53F`). Words on a solid are white where white reads at least 2.75 on it, else `#0D0D0D` (`on_color`).
+
+**Neutrals.** `Whisper` is the table above. `Soft` and `Paper` cast every neutral toward hue 80 (OKLCH,
+`neutral_hue`): `Soft` chroma 0.008 on surfaces (0.006 dark) and 0.010 on inks, the page still white; `Paper` 0.016
+on surfaces with their lightness 0.025 down (0.010 dark, lightness kept) and 0.014 on inks.
+
+| | `Soft` light | `Soft` dark | `Paper` light | `Paper` dark |
+|---|---|---|---|---|
+| `canvas` | `#FFFFFF` | `#100F0C` | `#FDF6EB` | `#110F0A` |
+| `menu` | `#FCF9F3` | `#282623` | `#F7F0E5` | `#292621` |
+| `sheet` | `#FFFFFF` | `#1C1A17` | `#FDF6EB` | `#1D1A15` |
+| `well` | `#F5F2EC` | `#2E2C29` | `#F0E9DE` | `#2F2C27` |
+| `pill` | `#F5F2EC` | `#383633` | `#F0E9DE` | `#393631` |
+| `pill_on_well` | `#EAE7E1` | `#44423F` | `#E5DED3` | `#45423D` |
+| `ink` | `#0F0D08` | `#F9F5EE` | `#100C07` | `#FAF4EB` |
+| `ink2` | `#6E6B65` | `#9F9C95` | `#6E6962` | `#A19B93` |
+| `ink3` | `#A6A39C` | `#615E58` | `#A6A099` | `#625D55` |
+
+**The commit.** `cta: Accent` draws `Button` `Primary` in the accent with the accent's words; `cta: Ink` in the ink
+with the canvas as its words (19.4:1 in the default light look, 17.6:1 dark). Only `Theme::cta` / `on_cta` move:
+links, ticks, tints and the accent discs (`IconButton(kind=Accent)`, a sheet's ✓, `FAB`) stay in the accent.
+
+**The contrast floors** (Layer A; `theme_contrast_test` holds every accent x neutral x commit x finish x light and
+dark, and 24 brand seeds round the wheel, to them):
+
+| What | At least | Token | The default look reads |
+|---|---|---|---|
+| `ink`, `ink2` on the canvas, a well, a sheet, a floating surface | 4.5:1 | `ink_least` | ink 19.4 / 17.6; ink2 5.33 on white, 4.76 on a well; dark 6.98, 5.08 |
+| `ink3` on the canvas (a placeholder, a hint: never the only carrier of anything) | 2.4:1 | `ink3_least` | 2.52 / 2.96 |
+| the accent on its canvas (a control's shape, large words) | 3:1 | `accent_least` | 3.62 / 6.69 |
+| words on a solid ground of their own (a capsule's on the accent, a card's in a tone) | 2.75:1 | `on_color_least` | 3.62 / 2.86 |
+| positive and warning words on any ground they stand on | 4.5:1 | `tone_words_least` | made so by `tone_ink` |
+
+**Roles a control is drawn by** (`control.pion`). A component takes a `ButtonStyle { tone, emphasis }`, never a
+colour; `control_paint(th, style, under)` gives its ground, its words and its pressed ground.
+
+| `Emphasis` | Ground | Words | Pressed |
+|---|---|---|---|
+| `Solid` | the tone's colour (`Accent`: `Theme::cta`) | `on_cta` on the accent, the canvas on the ink, else white or near black, whichever reads (`on_color`) | `Theme::pressed(ground)` |
+| `Tinted` | the tone at 12% over what it stands on (22% in dark) | the tone as words (`tone_ink`) | `Theme::pressed(ground)` |
+| `Quiet` | the pill's grey (a step up the ladder on a well or a pill) | the tone as words | the theme's `press` over it |
+| `Plain` | none | the tone as words | the theme's `press` over what it stands on |
+
+`Tone`: `Neutral` (the greys: `ink2` as a wash, `ink` as words), `Ink`, `Accent`, `Danger`, `Positive`, `Warning`.
+`ButtonKind::style()` is each kind's own: `Primary` accent solid, `Ink` ink solid, `Secondary` neutral quiet,
+`Tinted` accent tinted, `Text` accent plain, `Destructive` danger tinted, `DestructiveFilled` danger solid. There is
+no `Outline`.
+
+**A surface in a tone** (`SurfaceTone`, `Surface`'s `tone`): `Kind` its kind's own fill; `Tinted(tone)` the tone's
+wash over it; `Solid(tone)` the tone's colour, on which what it holds is drawn by `ink_on`: `Ink::Primary` and
+`Ink::Accent` the tone's own words, `Secondary` those at 72% over the ground and `Tertiary` at 52%
+(`surface_tone_secondary`, `surface_tone_tertiary`), each raised as far as it must to read 2.75:1. A control with a
+ground of its own inside it reads on its own ground again (`surface_tone_reset`).
 
 ### Surfaces
 
-`Surface(kind=)` / `surface(v, kind)` is the one place a ground, its corners, its shadow and its rim are said.
+`Surface(kind=)` / `surface(v, kind)` is the one place a ground, its corners, its shadow and its rim are said (Layer
+A: which surface takes which fill, lift and corner role; the fills and shadows themselves are the look's).
 
 | `SurfaceKind` | Fill | Shadow | Rim | Corners (`Auto`) |
 |---|---|---|---|---|
 | `Canvas` | `canvas` | none | none | square |
 | `Floating` | `floating` | float | in dark | capsule |
-| `Menu` | `menu` | overlay | 0.5pt, always (`#000` 8% / `#FFF` 12%) | `r_l` 24 |
+| `Menu` | `menu` | overlay | 0.5pt, always (`#000` 8% / `#FFF` 12%) | `r_l` 24 (the look's) |
 | `Sheet` | `sheet` | none | in dark | 38 at its head, 47 at its foot |
-| `Well` | `well` | none | none | `r_l` 24 |
+| `Well` | `well` | none | none | `r_l` 24 (the look's) |
 | `Pill` | `pill` | none | none | capsule |
 | `Raised` | `floating` | raised | in dark | capsule |
 | `Dialog` | `sheet` (`well` in dark) | none | in dark | `r_sheet` 38 |
 | `Knob` | `knob` | knob | none | capsule |
 
-### Shadows (solid only)
+### Shadows (solid only; the default look's, `MobileFinish::Soft`)
 
 | Shadow | Blur (sigma) | Down | Ink, light / dark | Under |
 |---|---|---|---|---|
@@ -94,10 +215,20 @@ shadows, ink in three greys, one accent. `mobile_tokens::provide_theme(v, dark)`
 A raised thing in a row that scrolls across needs room above and below for its shadow (a chosen chip: 12 up, 20
 down).
 
+| `MobileFinish` | `shadow_raised` | `shadow_float` | `shadow_overlay` | Floating surfaces |
+|---|---|---|---|---|
+| `Flat` | none | none | as `Soft` (what pops over still stands apart) | in light, the well's grey, so they still show; in dark as they are |
+| `Soft` | 6 / 1, black 5% (25% dark) | 16 / 4, black 8% (40%) | 24 / 8, black 12% (50%) | the table above |
+| `Lifted` | 9 / 1.5, black 8% (38%) | 24 / 6, black 12% (60%) | 36 / 12, black 18% (75%) | the table above |
+
+`Lifted` is each shadow's blur and drop x1.5 (`lifted_reach`) and its ink x1.5 (`lifted_ink`); a row that scrolls
+across needs half as much room again. `shadow_knob` and `shadow_switch` never change.
+
 ## Type
 
-Apple's HIG text styles set in Inter (the library's own face on every host; Chinese and Japanese in the system's),
-the titles a step quieter than Apple's. Dynamic Type scales the size and the line box alike.
+Apple's HIG text styles, the titles a step quieter than Apple's. Dynamic Type scales the size and the line box
+alike. The styles, sizes, weights and the 12pt floor are Layer A. The face is the look's (Layer B): the default sets
+everything in Inter (the library's own face on every host; Chinese and Japanese in the system's).
 
 | `TextStyle` | Size / line | Weight | Used for |
 |---|---|---|---|
@@ -123,10 +254,17 @@ the titles a step quieter than Apple's. Dynamic Type scales the size and the lin
   `Label(style=)`. `Lines`: `One` (ellipsis, gives way first), `Clip` (keeps its width), `Max(n)`, `Wrap`.
 - **A denser subtree**: `provide_type_scale(v, fn() { 0.88 })` sets its words smaller on top of Dynamic Type (Body
   14.96, Title1 21.12; Footnote and Caption1 held at 12). Test every screen at Dynamic Type 1.3 and 320pt wide.
+- **Faces** (`MobileFace`, a preset's `heading` and `body`): `Inter` (`ui_face`), `System` (the host's own), `Brand`
+  (the app's, face slot `brand_face` 13). Titles (`LargeTitle`, `Title1`, `Title2`, `Title3`:
+  `TextStyle::is_heading`) are set in `heading`, every other style in `body`. The brand's font is given once, a call
+  a weight, before the first screen: `provide_brand_face(bytes, weight=mobile_tokens::w_semibold)`. Give the weights the face is drawn in: titles are
+  600, body styles 400 with 500 and 600 where a control says so. Where the host cannot take the font, words stay
+  in the system's face. Changing a face is the one preset choice that sets words again (once, then still); every
+  other choice lays nothing out. Large figures (`AmountDisplay`, `NumberPad`) keep the numeral face.
 
 ## Spacing
 
-A 4pt grid with two micro steps. Use `Gap(step=Spacing::…)`, `Padded(x=, y=)`, or the `sp_*` value in a component.
+Layer A, as are the page's lines, a finger's reach and the control sizes below: no look changes them. A 4pt grid with two micro steps. Use `Gap(step=Spacing::…)`, `Padded(x=, y=)`, or the `sp_*` value in a component.
 
 | `Spacing` | pt | `sp_*` | | `Spacing` | pt | `sp_*` |
 |---|---|---|---|---|---|---|
@@ -160,18 +298,28 @@ it.
 ## Corners
 
 One ladder by role, nothing between, and everything inside a corner is concentric with it:
-`inner = outer − inset` (`concentric(outer, inset)`, `Radius::inner`, `SurfaceRadius::Concentric` / `StepIn`).
+`inner = outer − inset` (`concentric(outer, inset)`, `Radius::inner`, `SurfaceRadius::Concentric` / `StepIn`). The
+roles, the concentric rule, capsules and the screen's own corners are Layer A. How round the four role corners are
+is the look's (Layer B): `Native` is the default, a preset's `Roundness` moves them by `roundness_step` 4.
 
-| Role | pt | `Radius` step | What |
-|---|---|---|---|
-| `r_display` | 55 | | an iPhone's display corner |
-| `r_sheet_foot` | 47 | | a sheet's foot on a round display (55 − 8) |
-| `r_sheet` | 38 | | what floats off the screen's edges: a sheet's head, a dialog, an alert, a tray |
-| `r_l` | 24 | `X4l` | cards and what pops over: wells, a menu, a popover, a banner, a carousel card |
-| `r_m` | 16 | `X2l` | a control's box: fields, choice tiles, media and action tiles, a menu row's wash (24 − 8) |
-| `r_s` | 12 | `Xl` | compact: thumbnails, a lifted row, a tooltip (24 − 12) |
-| `r_xs` | 6 | `Sm` | small marks: a checkbox, a skeleton line |
-| capsule | `h / 2` | `Full` | what is pressed or chosen: buttons, chips, tags, segments, the tab bar, toasts, switches |
+| Role | `Native` | `Soft` | `Crisp` | `Radius` step | What |
+|---|---|---|---|---|---|
+| `r_display` | 55 | 55 | 55 | | an iPhone's display corner |
+| `r_sheet_foot` | 47 | 47 | 47 | | a sheet's foot on a round display (55 − 8) |
+| `r_sheet` | 38 | 38 | 38 | | what floats off the screen's edges: a sheet's head, a dialog, an alert, a tray |
+| `r_l` | 24 | 28 | 20 | `X4l` | cards and what pops over: wells, a menu, a popover, a banner, a carousel card |
+| `r_m` | 16 | 20 | 12 | `X2l` | a control's box: fields, choice tiles, media and action tiles, a menu row's wash (24 − 8) |
+| `r_s` | 12 | 16 | 8 | `Xl` | compact: thumbnails, a lifted row, a tooltip (24 − 12) |
+| `r_xs` | 6 | 8 | 4 | `Sm` | small marks: a checkbox, a skeleton line |
+| capsule | `h / 2` | `h / 2` | `h / 2` | `Full` | what is pressed or chosen: buttons, chips, tags, segments, the tab bar, toasts, switches |
+
+`Theme::corner(r)` is a corner as the look draws it: from `r_s` to `r_l` moved by the whole step, so what stands an
+inset in from a moved corner stays concentric with it (`corner(concentric(r_l, 8)) == concentric(corner(r_l), 8)`);
+from `r_xs` up to `r_s` by half; under `r_xs` and from `r_sheet` on, never. In a component a role corner is always
+said through the look: a `SurfaceRadius` (`Auto`, `R(r)`, `Step`, `StepIn`, `Concentric`) or
+`surface_corner_by(v, r)`, never `.radius(view::Live::Is(r_m))` (the library's `RADIUS_STATIC` gate). Round ends said
+by a height are `SurfaceRadius::Half(h)` or `Capsule`, never `R(h / 2.0)` (`RADIUS_CAPSULE_AS_R`), so a crisper look
+never squares a capsule. A roundness switched redraws corners and lays nothing out.
 
 The whole `Radius` ladder: `None` 0, `Xxs` 2, `Xs` 4, `Sm` 6, `Md` 8, `Lg` 10, `Xl` 12, `X2l` 16, `X3l` 20, `X4l` 24,
 `Full`. Worked examples from the library: an attachment 72 in a composer's 24 card, 12 in: `concentric(24, 12)` = 12;
@@ -248,13 +396,16 @@ the hit size, how a person goes back and the haptics. Never the look: Android is
 | Empty state | disc 56 (glyph 28), words at most 280 wide | `empty_*` |
 
 Round buttons come in two sizes and only two. Capsules in 50 / 44 / 36 / 28 and the compact 32. One solid commit a
-screen (`Primary` accent or `Ink` neutral); the rest `Secondary`, `Tinted` or `Text`.
+screen (`Primary`, in the look's `cta`; or `Ink`); the rest `Secondary`, `Tinted` or `Text`, or a
+`style=ButtonStyle::new(tone, emphasis)` where the tone carries meaning. None of these sizes is a look's to change:
+there is no density on a phone.
 
 ## Material
 
 `SurfaceMaterial::Solid` is the default and what everything above describes: solid floating surfaces, solid shadows,
 no blur at rest. `LiquidGlass` is a material a subtree switches its floating chrome to
-(`mobile_tokens::provide_material(v, fn() { … })`). Only chrome that floats over what scrolls under it turns to
+(`mobile_tokens::provide_material(v, fn() { … })`, or a preset's `material`, which `provide_preset` provides). Which
+of the two is the look's choice (Layer B); the rules under the table are Layer A. Only chrome that floats over what scrolls under it turns to
 glass: the tab bar, a page's round buttons and their capsules, a sheet's head, a menu, a popover, and the knob a
 finger lifts. Content stays solid. Glass the system draws solid (less transparency asked for, a device slowed by
 heat) is drawn as `Solid`, so the two never mix on one screen.
