@@ -4,6 +4,9 @@
 
 import "headless"
 import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
 import "ui_context"
 import "view"
 
@@ -18,7 +21,8 @@ pub enum IconButtonKind {
   ///| The pill grey, no shadow: a sheet's close. Of glass, regular glass.
   Quiet
   ///| Nothing under it until pressed: inside an `IconGroup` or a bar of its own. Of glass, lit white in its capsule's
-  ///| glass as it is pressed.
+  ///| glass as it is pressed. In an `IconGroup`, its press a disc `icon_group_press_inset` in from the capsule,
+  ///| concentric with it, the whole capsule swelling under the finger rather than the disc alone.
   Plain
   ///| Black at `70%` (`on_media_fill`), a white glyph, the same in both looks: standing on a picture (`RemoveBadge`).
   OnMedia
@@ -44,6 +48,9 @@ pub fn round_tier_size(tier : RoundTier) -> (Double, Double) {
 
 ///| Whether a subtree is a group's capsule (what a plain button's badge rings itself against).
 let grouped : ui_context::Context[Bool] = ui_context::Context::new(fn() { false })
+
+///| How many of a group's plain buttons are held now: the capsule swells while any is (`IconGroup`).
+let icon_group_held : ui_context::Context[Option[signals::Signal[Int]]] = ui_context::Context::new(fn() { None })
 
 ///| The ellipsis draws its dots from the glyph's box, so at `22pt` they come out `2.7pt` across where both references
 ///| draw ~`4pt` dots spanning ~`19pt`: it is drawn larger to match them; every other glyph keeps its size.
@@ -105,6 +112,10 @@ pub fn IconButton(
   let reach = { let h = hit_of(parent); if h > size { h } else { size } }
   let out = (reach - size) / 2.0
   let in_group = grouped.untracked(parent)
+  // (a plain one in a group's capsule: its press a disc `icon_group_press_inset` in from the capsule, concentric with
+  // it; the capsule swells as one with it held (`IconGroup`), the disc never swelling on its own past the capsule)
+  let capsuled = in_group && kind == IconButtonKind::Plain
+  let group_held = if capsuled { icon_group_held.untracked(parent) } else { None }
   headless::button(parent, match label_by { Some(f) => f; None => fn() { label } }, fn(_b : view::View) -> Unit {
     pressable_play(feel)
     on_press()
@@ -117,7 +128,22 @@ pub fn IconButton(
     .center()
     .group_alpha(view::Live::By(fn() { (if disabled() { mobile_tokens::press_off_alpha } else { 1.0 }) * menu_trigger_alpha(b) }))
     let _ = b.box(fn(disc : view::View) -> Unit {
-      pressable_sink_of(disc, by=b)
+      match group_held {
+        // (told to its capsule while held, untold as it lets go or goes)
+        Some(count) => {
+          let told = signals::ref_new(false)
+          let tell = fn(on : Bool) -> Unit {
+            if told.v != on {
+              told.v = on
+              let cur = count.untracked()
+              count.set(if on { cur + 1 } else if cur > 0 { cur - 1 } else { 0 })
+            }
+          }
+          let _ = disc.owns(fn() { tell(false) })
+          disc.reacts(fn() { pressable_held(b) }, tell, at_start=false)
+        }
+        None => pressable_sink_of(disc, by=b)
+      }
       let _ = disc.fixed(size, size).center().points(view::Live::Is(false))
       // (its look at rest, washed as the target is held; of glass where its subtree is drawn of liquid glass: a
       // floating or a quiet one regular glass, an accent one a commit's glass, a plain one lit in its capsule's)
@@ -134,7 +160,15 @@ pub fn IconButton(
           liquid_press(disc, by=b, rest=fn(_th) { pressable_fill(disc, SurfaceKind::Pill) }, pressed=washed, veil~)
         }
         Plain =>
-        liquid_press(disc, by=b, rest=fn(th) { mobile_tokens::with_alpha(th.press, 0.0) }, pressed=fn(th, _base) { th.press }, veil~, radius=round)
+        if capsuled {
+          let inset = mobile_tokens::icon_group_press_inset
+          let _ = disc.box(fn(lit : view::View) -> Unit {
+            let _ = lit.over(view::Live::Is(true), edges=(Some(inset), Some(inset), Some(inset), Some(inset))).points(view::Live::Is(false))
+            liquid_press(lit, by=b, rest=fn(th) { mobile_tokens::with_alpha(th.press, 0.0) }, pressed=fn(th, _base) { th.press }, veil~, radius=SurfaceRadius::Half(size - 2.0 * inset))
+          })
+        } else {
+          liquid_press(disc, by=b, rest=fn(th) { mobile_tokens::with_alpha(th.press, 0.0) }, pressed=fn(th, _base) { th.press }, veil~, radius=round)
+        }
         Accent => {
           let _ = surface(disc, SurfaceKind::Pill, radius=round, fill_by=fn() { mobile_tokens::theme(disc).accent_fill }, liquid=LiquidLook::sheet(tinted=true, pressed=b))
           liquid_press(disc, by=b, rest=fn(th) { th.accent_fill }, pressed=washed, veil=fn(_th) { mobile_tokens::liquid_prominent_press_veil })
@@ -168,11 +202,31 @@ pub fn IconButton(
 ///| Plain icon buttons sharing one floating capsule (`44pt` high, round ends, the floating look; regular glass where its
 ///| subtree is drawn of liquid glass), called `label`:
 ///| `children` puts `IconButton(kind=Plain)`s in it side by side with nothing between them, so the end buttons' discs
-///| are the capsule's own ends.
+///| are the capsule's own ends. While any is held the whole capsule swells about its middle as a lone round button
+///| does (`press_grow`, at most `press_grow_max_inset` a side), its buttons' press discs with it, on the compositor.
 #render_thread
 pub fn IconGroup(parent : view::View, label~ : String, children~ : (view::View) -> Unit) -> view::View {
   parent.box(fn(g : view::View) -> Unit {
     grouped.provide_is(g, true)
+    let held = signals::signal(0)
+    icon_group_held.provide_is(g, Some(held))
+    let way = motion::NodeWay::new(0.0)
+    let grown = fn(tracked : Bool) -> Double {
+      let size = if tracked { g.laid_size_told() } else { Some(signals::untracked(fn() { g.laid_size() })) }
+      match size {
+        Some((w, h)) => mobile_tokens::scale_capped(mobile_tokens::press_grow, mobile_tokens::press_grow_max_inset, w, h)
+        None => 1.0
+      }
+    }
+    g.reacts(fn() { held.get() > 0 }, fn(now : Bool) -> Unit {
+      let (w, h) = signals::untracked(fn() { g.laid_size() })
+      let reach = if signals::untracked(ui::reduced_motion) { 0.0 } else { (grown(false) - 1.0) * (if w > h { w } else { h }) / 2.0 }
+      mobile_tokens::go_way(way, g, if now { 1.0 } else { 0.0 }, if now { mobile_tokens::m_sink_in } else { mobile_tokens::m_sink_out }, reach~, tint=0.0, marks_turn=true)
+    }, at_start=false)
+    let _ = g.scale(view::Live::By(fn() {
+      let k = way.shown(g)
+      if k == 0.0 || ui::reduced_motion() { 1.0 } else { 1.0 + (grown(true) - 1.0) * k }
+    }), moves_besides=false)
     let _ = g
     .row(view::Live::Is(true))
     .height(view::Live::Is(Some(mobile_tokens::round_btn)))
