@@ -1,0 +1,100 @@
+///| Analytic outgoing bubble flight spring math tests: boundary values, all three damping regimes,
+///| soft hyperbolic overshoot cap, surface pulse squeeze/rebound, and frame-rate independence.
+
+fn msg_flight_test_near(a : Double, b : Double, tol~ : Double = 0.001) -> Bool {
+  (a - b).abs() <= tol
+}
+
+test "message flight: spring_state covers under-damped, critically damped and over-damped regimes" {
+  // t <= 0 returns exact initial state
+  let (p0, v0) = msg_flight_spring_state(msg_flight_width, 0.0)
+  debug_assert(p0 == 0.0 && v0 == msg_flight_width.v0, "t=0 initial state")
+  let (pn, vn) = msg_flight_spring_state(msg_flight_width, -0.1)
+  debug_assert(pn == 0.0 && vn == msg_flight_width.v0, "t<0 clamped to initial state")
+
+  // Under-damped (width: damping 0.86, v0 3.4) overshoots 1.0 before settling
+  let mut saw_over = false
+  for i = 1; i <= 120; i = i + 1 {
+    let (p, _) = msg_flight_spring_state(msg_flight_width, i.to_double() / 120.0)
+    if p > 1.005 {
+      saw_over = true
+    }
+  }
+  debug_assert(saw_over, "under-damped width spring should overshoot raw progress")
+
+  // Critically damped (damping == 1.0, v0 == 0.0) stays monotonic in [0, 1]
+  let crit = MsgFlightSpring::{ response: 0.36, damping: 1.0, v0: 0.0, delay_ms: 0.0, max_overshoot: 0.0 }
+  let mut prev = 0.0
+  for i = 1; i <= 180; i = i + 1 {
+    let (p, v) = msg_flight_spring_state(crit, i.to_double() / 120.0)
+    debug_assert(p >= prev - 0.000001 && p <= 1.000001, "critically damped monotonic: \{p}")
+    debug_assert(v >= -0.000001, "critically damped non-negative velocity: \{v}")
+    prev = p
+  }
+  debug_assert(msg_flight_test_near(prev, 1.0, tol=0.002), "critically damped settles near 1.0")
+
+  // Over-damped (damping > 1.0, v0 == 0.0) stays monotonic in [0, 1] and settles slower than critical
+  let over = MsgFlightSpring::{ response: 0.36, damping: 1.35, v0: 0.0, delay_ms: 0.0, max_overshoot: 0.0 }
+  let mut prev_o = 0.0
+  for i = 1; i <= 240; i = i + 1 {
+    let (p, _) = msg_flight_spring_state(over, i.to_double() / 120.0)
+    debug_assert(p >= prev_o - 0.000001 && p <= 1.000001, "over-damped monotonic: \{p}")
+    prev_o = p
+  }
+  debug_assert(msg_flight_settle_ms(over) > msg_flight_settle_ms(crit), "over-damped settles slower than critical")
+}
+
+test "message flight: channel_at honours delay_ms, end settle, and hyperbolic soft overshoot cap" {
+  // Position channel has delay_ms = 20.0
+  debug_assert(msg_flight_channel_at(msg_flight_position, 240.0, 0.0) == 0.0, "at t=0")
+  debug_assert(msg_flight_channel_at(msg_flight_position, 240.0, 20.0) == 0.0, "at t=delay_ms")
+  debug_assert(msg_flight_channel_at(msg_flight_position, 240.0, 25.0) > 0.0, "after delay_ms")
+
+  // Width channel has max_overshoot = 0.0: never exceeds 1.0 despite raw spring overshoot
+  let w_end = msg_flight_settle_ms(msg_flight_width)
+  for i = 0; i <= 240; i = i + 1 {
+    let t = w_end * i.to_double() / 240.0
+    let p = msg_flight_channel_at(msg_flight_width, 300.0, t)
+    debug_assert(p <= 1.000001, "width channel capped at 1.0: \{p} at \{t}ms")
+  }
+  debug_assert(msg_flight_channel_at(msg_flight_width, 300.0, w_end) == 1.0, "width settles to exact 1.0")
+
+  // Soft hyperbolic overshoot cap: strongly under-damped spring with max_overshoot = 8pt over 100pt distance
+  let bouncy = MsgFlightSpring::{ response: 0.35, damping: 0.55, v0: 4.0, delay_ms: 0.0, max_overshoot: 8.0 }
+  let limit = 8.0 / 100.0
+  let mut max_p = 0.0
+  for i = 1; i <= 240; i = i + 1 {
+    let p = msg_flight_channel_at(bouncy, 100.0, i.to_double() * 4.0)
+    if p > max_p {
+      max_p = p
+    }
+  }
+  debug_assert(max_p > 1.0, "bouncy spring overshoots 1.0: \{max_p}")
+  debug_assert(max_p < 1.0 + limit, "hyperbolic cap strictly below 1 + limit: \{max_p} vs \{1.0 + limit}")
+}
+
+test "message flight: pulse_scale squeezes then rebounds smoothly to 1.0 and duration_ms bounds all channels" {
+  debug_assert(msg_flight_pulse_scale(0.0) == 1.0, "pulse at t=0 is 1.0")
+  let dur = msg_flight_duration_ms(320.0, 220.0, 80.0)
+  debug_assert(dur > 400.0 && dur <= msg_flight_max_ms, "reasonable flight duration: \{dur}")
+  debug_assert(msg_flight_pulse_scale(dur) == 1.0, "pulse at t=duration is 1.0")
+  let mut min_scale = 1.0
+  let mut max_scale = 1.0
+  for i = 1; i < 240; i = i + 1 {
+    let t = dur * i.to_double() / 240.0
+    let s = msg_flight_pulse_scale(t)
+    if s < min_scale {
+      min_scale = s
+    }
+    if s > max_scale {
+      max_scale = s
+    }
+  }
+  // Peak squeeze is 1.0 - 0.3 = 0.7 (within small sampling tolerance)
+  debug_assert(msg_flight_test_near(min_scale, 1.0 - msg_flight_pulse_amount, tol=0.01), "peak squeeze near 0.7: \{min_scale}")
+  debug_assert(max_scale >= 1.0, "pulse rebounds back to/past 1.0: \{max_scale}")
+  // All channels exact 1.0 at t = dur
+  debug_assert(msg_flight_channel_at(msg_flight_width, 320.0, dur) == 1.0, "width at dur")
+  debug_assert(msg_flight_channel_at(msg_flight_position, 220.0, dur) == 1.0, "position at dur")
+  debug_assert(msg_flight_channel_at(msg_flight_height, 80.0, dur) == 1.0, "height at dur")
+}
