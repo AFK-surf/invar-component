@@ -134,7 +134,9 @@ check("the shell's palette is AffectUI's (affect_theme.pion + mobile_tokens them
   assert.ok(html.includes('data-r="desktop">Desktop<em>137</em>'));
   assert.ok(html.includes('<div class="pg-ns pg-style">Style</div>'), "Style row tagged for desktop/create hide");
   assert.ok(html.includes('<span class="pg-pl pg-style" style="width:94px"></span>'), "topbar Style pill tagged for desktop/create hide");
-  assert.ok(html.includes(':root[data-route="desktop"] .pg-style,:root[data-route="create"] .pg-style{display:none}'), "desktop/create routes hide Style controls");
+  assert.ok(html.includes(':root[data-route="desktop"] .pg-style,:root[data-route="dpreview"] .pg-style,:root[data-route="create"] .pg-style{display:none}'), "desktop, Desktop Preview and create routes hide Style controls");
+  assert.ok(html.includes('<div class="pg-ni" data-r="device">Mobile Preview</div><div class="pg-ni" data-r="dpreview">Desktop Preview</div><div class="pg-ni" data-r="create">Create</div>'), "Desktop Preview right after Mobile Preview, as the sidebar has it");
+  assert.ok(html.includes(':root[data-route="dpreview"] .pg-ni[data-r="dpreview"]'), "Desktop Preview's row lit on its route");
 });
 check("the palette's values are the ones the Pion sources hold", () => {
   const src = fs.readFileSync(path.join(here, "src", "affect_theme.pion"), "utf8");
@@ -217,8 +219,8 @@ check("boot: ?pg= and ?dark= over localStorage", () => {
 });
 check("boot: routes", () => {
   const r = h => boot({ hash: h }).de.dataset.route;
-  assert.deepStrictEqual(["", "#", "#/", "#/desktop", "#/desktop/window", "#/create", "#/design-system", "#/saved", "#/device", "#/components/avatar"].map(r),
-    ["lib", "lib", "lib", "desktop", "desktop", "create", "lib", "saved", "device", "detail"]);
+  assert.deepStrictEqual(["", "#", "#/", "#/desktop", "#/desktop/window", "#/create", "#/design-system", "#/saved", "#/device", "#/desktop-preview", "#/components/avatar"].map(r),
+    ["lib", "lib", "lib", "desktop", "desktop", "create", "lib", "saved", "device", "dpreview", "detail"]);
 });
 
 fs.rmSync(root, { recursive: true, force: true });

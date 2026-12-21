@@ -13,6 +13,9 @@ pub enum Page {
   Library
   Detail
   Device
+  ///| Desktop Preview (`#/desktop-preview`): a whole desktop app made of `desktop_ui`'s components alone
+  ///| (`desktop_preview.pion`), live in the playground's look and suite.
+  DesktopPreview
   ///| Invar Desktop: its library (`desktop_registry.pion`), Coming soon while that is empty.
   Desktop
   ///| The suite workbench (`#/create`): every axis of the suite picked live on its canvas.
@@ -82,6 +85,13 @@ pub struct St {
   pub device_app : signals::Signal[String]
   ///| The library's section filter (`""` all).
   pub section : signals::Signal[String]
+  ///| Where the library was last scrolled to, and for which of its filters (`St::library_key`): a component's page
+  ///| left for the library comes back to it there, not to its top.
+  pub library_at : LibraryPlace
+  ///| Bumped by the brand's press on the library already shown: it glides back to its top.
+  pub library_top : signals::Signal[Int]
+  ///| Desktop Preview's own command palette (its `⌘K` while that page is shown).
+  pub preview_cmdk : signals::Signal[Bool]
   pub saved_only : signals::Signal[Bool]
   pub menu : signals::Signal[Menu]
   ///| Where the open pop-up hangs from: its trigger's left, top, width and height, in the window.
@@ -150,6 +160,9 @@ pub fn St::new(initial~ : String = "", save~ : (String, String) -> Unit = fn(_k,
     tab: signals::signal(0),
     device_app: signals::signal("showcase"),
     section: signals::signal(""),
+    library_at: LibraryPlace::{ y: 0.0, key: "" },
+    library_top: signals::signal(0),
+    preview_cmdk: signals::signal(false),
     saved_only: signals::signal(false),
     menu: signals::signal(Menu::NoMenu),
     menu_at: signals::signal((0.0, 0.0, 0.0, 0.0)),
@@ -277,7 +290,7 @@ pub fn St::set_glass(self : St, g : Bool) -> Unit {
 ///| Whether the page shown is the desktop's (its library or the workbench): solid, no material to choose (followed).
 pub fn St::desktop_page(self : St) -> Bool {
   let p = self.page.get()
-  p == Page::Desktop || p == Page::Create
+  p == Page::Desktop || p == Page::Create || p == Page::DesktopPreview
 }
 
 ///| Open the command palette (`⌘K`), remembering `opener` (when triggered by a button) so focus returns to it on close.
@@ -428,6 +441,7 @@ pub fn St::route(self : St) -> String {
   match self.page.get() {
     Page::Detail => "#/components/" + self.detail.get()
     Page::Device => "#/device"
+    Page::DesktopPreview => desktop_preview_route
     Page::Desktop => desktop_route_of(self.desktop_detail.get())
     Page::Create => create_route_of(self.create.suite())
     Page::Library => if self.saved_only.get() { "#/saved" } else { "#/" }
@@ -440,11 +454,47 @@ pub fn St::go(self : St, page : Page) -> Unit {
   signals::batch(fn() {
     self.menu.set(Menu::NoMenu)
     self.cmdk.set(false)
+    self.preview_cmdk.set(false)
     self.drawer.set(false)
     self.create.dialog.set(CreateDialog::NoDialog)
     self.page.set(page)
   })
   (self.routed)(self.route())
+}
+
+///| Home, as the brand's press asks: the whole library from its top, every filter let go; the library already shown
+///| glides back up to it (`library_top`).
+pub fn St::home(self : St) -> Unit {
+  let here = signals::untracked(fn() { self.page.get() }) == Page::Library
+  self.library_at.y = 0.0
+  self.library_at.key = ""
+  self.library()
+  if here {
+    self.library_top.set(signals::untracked(fn() { self.library_top.get() }) + 1)
+  }
+}
+
+///| The library's filters and the grid's `layout` (`library_layout`: its columns, the desktop's frame or the phone's)
+///| as one key (untracked): where it was scrolled to is kept for them alone.
+pub fn St::library_key(self : St, layout : String) -> String {
+  signals::untracked(fn() { (if self.saved_only.get() { "saved" } else { "all" }) + "|" + self.section.get() + "|" + layout })
+}
+
+///| Where the library was scrolled to last, for the filters it shows now in a grid of `layout` (`0`: never, or for other
+///| filters or another grid).
+pub fn St::library_y(self : St, layout : String) -> Double {
+  if self.library_at.key == self.library_key(layout) { self.library_at.y } else { 0.0 }
+}
+
+///| `y`, where the library is scrolled to now, kept for the filters it shows in a grid of `layout`.
+pub fn St::keep_library_y(self : St, y : Double, layout : String) -> Unit {
+  self.library_at.y = y
+  self.library_at.key = self.library_key(layout)
+}
+
+///| Where the library was scrolled to last, whatever its filters and grid (`0` once they changed where it is shown).
+pub fn St::library_kept_y(self : St) -> Double {
+  self.library_at.y
 }
 
 ///| The detail of `id`: its preview tab, its stage in the page's look, its controls where they start.
@@ -467,13 +517,14 @@ pub fn St::library(self : St, saved~ : Bool = false, section~ : String = "") -> 
   self.go(Page::Library)
 }
 
-///| A route read back (`#/components/x`, `#/device`, `#/desktop`, `#/desktop/x`, `#/saved`), as the address bar has it.
+///| A route read back (`#/components/x`, `#/device`, `#/desktop-preview`, `#/desktop`, `#/desktop/x`, `#/saved`), as the address bar has it.
 ///| Legacy `#/design-system` falls back to Library.
 pub fn St::follow_route(self : St, hash : String, known : (String) -> Bool) -> Unit {
   let h = if hash.starts_with("#") { from_byte(hash, 1) } else { hash }
   signals::batch(fn() {
     self.menu.set(Menu::NoMenu)
     self.cmdk.set(false)
+    self.preview_cmdk.set(false)
     self.drawer.set(false)
     self.create.dialog.set(CreateDialog::NoDialog)
     if h.starts_with("/components/") {
@@ -489,6 +540,8 @@ pub fn St::follow_route(self : St, hash : String, known : (String) -> Bool) -> U
     }
     if h == "/device" {
       self.page.set(Page::Device)
+    } else if desktop_preview_route_read(h) {
+      self.page.set(Page::DesktopPreview)
     } else if desktop_route_read(h) is Some(id) {
       self.desktop_detail.set(id)
       if desktop_ready() {
@@ -535,6 +588,12 @@ pub fn St::set_knob(self : St, i : Int, v : Int) -> Unit {
   }
   k[i] = v
   self.knobs.set(k)
+}
+
+///| Where the library was scrolled to (`y`) and for which filters and grid (`key`, `St::library_key`).
+pub struct LibraryPlace {
+  mut y : Double
+  mut key : String
 }
 
 ///|
