@@ -16,7 +16,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 | Layer | Where | May |
 |---|---|---|
 | Tokens | `packages/desktop_tokens` | Hold every value: theme, suite preset, type, spacing, radius, shadows, springs, material, optical shifts, each component's own measures. No `view` node is built here. |
-| Atoms | `packages/desktop_ui/src/a_*.pion`, `text.pion`, `base.pion` | The only files that paint: a ground, an ink, a radius, an edge, a shadow, a tint, glass. |
+| Atoms | `packages/desktop_ui/src/a_*.pion`, `text.pion`, `base.pion` | The only files that paint: a ground, an ink, a radius, an edge, a shadow (and a layered lift, `elevate`), a tint, a shape, glass. |
 | Molecules | `packages/desktop_ui/src/m_*.pion` | Lay atoms out and drive their motion; never paint. |
 | Organisms and pages | `packages/desktop_ui/src/*.pion` past the above, `packages/desktop_pages` | Compose molecules; pages use public components only. |
 
@@ -77,14 +77,17 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   finish (`Finish`), motion feel (`MotionFeel`), contrast (`Contrast`), canvas tone (`CanvasTone`), the brand's own ink
   on its fill (`brand_on`), corners apart from the style's density (`RadiusOverride`), controls' shape (`ControlShape`),
   menus (`MenuLook`, `MenuAccent`), display weight (`DisplayWeight`), fields (`FieldStyle`, `FocusRingStyle`), a second
-  brand colour for the call to action (`cta_brand`), the leading of running words (`LineHeightScale`) and how far its
-  `Optical::Auto` glyphs are moved (`OpticalStrength`): a few closed choices and three seed colours, nothing continuous.
+  brand colour for the call to action (`cta_brand`), the leading of running words (`LineHeightScale`), how far its
+  `Optical::Auto` glyphs are moved (`OpticalStrength`) and what kind of app its chrome is measured for
+  (`MetricsProfile`: a toolbar's, a menu's rows', a tree's, a table's, a segmented control's measures,
+  `Theme::metrics`): a few closed choices and three seed colours, nothing continuous.
   `normalized` is the one place a combination that cannot stand is corrected. It is written as a code (`encode` /
   `decode`: a preset the first code says keeps its 7-character `d` code, one the second says its 8-character `e` code,
   `.rrggbb` after it for a brand colour; one the third says an 11-character `f` code, `.rrggbb` after it for a brand
   colour and `-rrggbb` for its ink; any other (a sixth canvas tone, a lighter display weight, a second brand colour, a
   leading) an 11-character `g` code, `+rrggbb` after those for the second brand colour; one past the default optical
-  strength a 12-character `h` code, its colours as a `g` code's; the `d`, `e`, `f` and `g` codes' tables are frozen, so
+  strength or metrics a 12-character `h` code, its colours as a `g` code's (the metrics its most significant place, so
+  an `h` code written before them reads as it did); the `d`, `e`, `f` and `g` codes' tables are frozen, so
   every code ever written reads as it did) and as Pion (`to_pion`). Nothing else in the repository defines a preset, a
   code or a style table: the playground and the create page read this one.
 - `Theme::from_preset` is the one derivation (contrast kept, dark twins, presses); a theme keeps its preset
@@ -101,9 +104,10 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   app to dress a component with.
 - Switching colours, corners, edges, finishes, the brand and its ink, the neutral, the contrast, the material, the
   canvas tone, the corner override, the control shape, the menus, the fields, a second brand colour or a wash (a wash's
-  band, `WashExtent`, too) or the optical strength (only `Auto` glyphs draw again) lays nothing out (`laid == 0`; every
-  edge is drawn inside its box and `shadow_float_room` is the largest lift of any finish); the motion feel draws nothing
-  at all; density, fonts, the display weight and the leading lay out once, then the window rests (`idle == 0`). Tests
+  band, `WashExtent`, too), the optical strength (only `Auto` glyphs draw again) or a layered lift (`Elevation`, drawn by
+  `elevate` alone) lays nothing out (`laid == 0`; every edge is drawn inside its box and `shadow_float_room` is the
+  largest lift of any finish, every layer of a layered lift within it); the motion feel draws nothing at all; density,
+  fonts, the display weight, the leading and the metrics lay out once, then the window rests (`idle == 0`). Tests
   hold them all (`desktop_ui/src/suite_switch_test.pion`).
 
 ## Material
@@ -111,7 +115,8 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 Solid by default. Liquid glass is a material a subtree switches its floating chrome to (`SurfaceMaterial::LiquidGlass`);
 it is drawn by the one atom `a_liquid_glass.pion`, the only file that touches `View::glass` or `paint`'s glass, every
 number of it in `desktop_tokens/src/liquid_glass.pion`. Glass the system draws solid (less transparency asked for) is
-drawn as `Solid`. No blur at rest.
+drawn as `Solid`. No blur at rest. Frosted glass (`SurfaceMaterial::Frosted`: what is under a regular sheet blurred, no
+bend, drawn once and at rest after) is a subtree's alone, said with `provide_material`; a suite preset draws it `Solid`.
 
 ## Motion: 240 Hz
 

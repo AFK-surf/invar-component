@@ -235,6 +235,23 @@ either look) is the room a clipping box leaves so a floating control's shadow in
 the finish lays nothing out. Modal scrim: `modal_scrim_share = 0.7` of `Theme::scrim`; the palette's lighter,
 `command_scrim_share = 0.4`.
 
+A layered lift (`Elevation` in `elevation.pion`: `drops : Array[DropShadowLayer]` cast outside the outline, the first
+lowest, and `insets : Array[InsetShadowLayer]` inside it, each `{ dx, dy, blur, spread, ink }` as CSS's `box-shadow`
+says it, `blur` a CSS blur radius) is what a surface casts over its lift's one shadow. The default look casts none
+(`Theme::elevation_float`, `Theme::elevation_overlay` are `Elevation::none()`); a suite whose metrics say a layered lift
+(`SuiteMetrics::layered_lift`: `MetricsProfile::DesignTool`, `Workspace`) stands its floating surfaces and overlays on
+two more under a `Keycap` or `Soft` finish (`Elevation::of_finish`; none under `Flat` or `Hard`):
+
+| Layer | Token | Light | Dark | Reach |
+|---|---|---|---|---|
+| contact | `elevation_contact_*` | dy 1, blur 2, black 6% | dy 1, blur 2, black 20% | 4pt |
+| ring | `elevation_ring_*` | no blur, spread `hair_w`, black 6% | no blur, spread `hair_w`, black 40% | 0.5pt |
+
+Every layer reaches no further than `shadow_float_room` (`Elevation::reach`), so turning a layered lift on lays nothing
+out. It is drawn by `elevate(v, by)` (`desktop_ui`'s `base.pion`, through `View::shadows` / `View::inset_shadows`), the
+one place one is said; `Surface` calls it for `Float` and `Overlay` lifts, faded with the surface, none on liquid glass.
+`desktop_audit` holds a layered lift to the room a clipping box leaves as it holds a shadow (`Tree::shadows_of`).
+
 ## 4 Lines and edges
 
 | Token | pt | Where |
@@ -477,6 +494,36 @@ An accent focus line is 1.5pt (`field_accent_focus_w`), inside the box.
 | Scroll bar | thumb 6 wide, 2 in, at least 24 long; holds 900 ms, fades in 200 ms |
 | Split view | sidebar 240 wide, 180 to 400, detail at least 320 |
 
+### 9.1 The suite's metrics (`SuiteMetrics`, `suite_metrics.pion`)
+
+A toolbar's, a menu's rows', a tree's, a table's and a segmented control's measures are one closed choice of the preset
+(`SuitePreset::metrics`, `MetricsProfile`), made into `Theme::metrics`; `Standard` is every measure above, value for
+value. A component reads them through its theme, never as a number passed to it.
+
+| Profile | Toolbar (`ToolbarMetrics`) | Menu rows (`MenuMetrics`) | Tree (`TreeMetrics`) | Table (`TableMetrics`) | Segmented | Layered lift |
+|---|---|---|---|---|---|---|
+| `Standard` | items `ctl_s` 28, `sp_4` in, `sp_2` apart, rules `Inset(g_16)`, raised | `menu_row_h` 28, `menu_pad` 4 | `Standard` 28 / 16 | `Standard` 36 / 32 | regular | no |
+| `DesignTool` | floating, items `ctl_m` 32, `sp_8` in, `sp_4` apart, rules `Full`, groups on wells, a tool on in the accent | as `Standard` | `Spacious` 32 / 24, chosen row `Flush` | as `Standard` | compact | yes |
+| `Workspace` | as `Standard` | `ctl_m` 32, `sp_6`, a lit row's words lifted (`lit_lifts_ink`) | as `Standard` | `Spacious` 50 / 32 | regular | yes |
+| `Media` | as `Standard` | as `Standard` | as `Standard` | `Media` 56 / 32, head `Upper(table_upper_tracking)` | regular | no |
+| `Dense` | as `Standard` | `ctl_xs` 24, `sp_4` | `Compact` 24 / 12 | `Compact` 28 / 24 | compact | no |
+
+A toolbar's items' height, padding and gaps, a menu row's height and its card's padding, and the tone a tool that is on
+takes follow a switch of the profile (laid out once, then at rest; a colour alone redrawn, `laid == 0`). Whether a
+toolbar floats, groups on wells and how its rules stand, and a tree's, a table's and a segmented control's density
+(`TreeDensity::FromSuite`, `TableDensity::FromSuite`, `SegmentedSize::FromSuite`, their defaults) are read as each is
+made. A density said by name stands as said whatever the suite: `TreeDensity::Spacious` (32 / 24), `TableDensity::Spacious`
+(`table_spacious_row_h` 50), `TableDensity::Media` (`table_media_row_h` 56).
+
+Other new measures: a split button's chevron part `split_chevron_w` (`ctl_xs` 24), its chevron `split_chevron_glyph`
+(`g_12`), its seam `split_divider_inset` (`sp_6`) in from its top and foot in `split_seam_share` (24%) of its own ink,
+the round under an open chevron `split_open_d` (`g_20`) at `split_open_r`; a document tab `tabs_doc_h` (`ctl_m`), its top
+corners `tabs_doc_top_r` and feet `tabs_doc_inverted_r` (`r_m` both), its words `tabs_doc_pad_x` in past its feet, a
+rule `tabs_doc_rule_h` between two not chosen; a chat bubble's words `bubble_pad_x` / `bubble_pad_y` in, its tail
+`bubble_tail_w` out and `bubble_tail_h` up; a popover's caret `caret_w` × `caret_h`, its tip `caret_tip_r`; a
+connector `connector_stroke_w` with `connector_handle_d` handles; a toolbar group's well `toolbar_group_pad` round its
+items, the bar's corner concentric round the well's (`toolbar_corner`).
+
 ## 10 The suite preset
 
 `SuitePreset` (`preset.pion`) is the one source of a look: a few closed choices and two seed colours (a brand's
@@ -561,13 +608,14 @@ Its code is `d000tkb`.
 | `focus_style` | 2: `FocusRingStyle::Ink`, `Accent` | how a text field shows the keys are in it (§4) |
 | `heading`, `body` | 4 each: `FontChoice::Inter`, `System`, `Mono`, `Brand` | the faces (§5) |
 | `icons` | 4: `Lucide`, `Tabler`, `Phosphor`, `Remix` | the glyph set |
-| `material` | 2: `Solid`, `LiquidGlass` | floating chrome solid or glass (§11) |
+| `material` | 2: `Solid`, `LiquidGlass` | floating chrome solid or glass (§11; `Frosted` is a subtree's alone, coded `Solid`) |
+| `metrics` | 5: `MetricsProfile::Standard`, `DesignTool`, `Workspace`, `Media`, `Dense` | what its chrome is measured by (`Theme::metrics`, §9.1) |
 | `dark` | `false`, `true` | the look; the person's, said with `with_dark` |
 
 Builders, each returning a new preset: `with_dark`, `inverted` (the other look), `with_brand`, `with_brand_on`,
 `with_cta`, `with_edge`, `with_finish`, `with_feel`, `with_contrast`, `with_neutral`, `with_canvas_tone`,
 `with_radius`, `with_control_shape`, `with_menus(menu_look, menu_accent)`, `with_display_weight`,
-`with_fields(field_style, focus_style)`; `branded()` (a panel of it on its brand's deep colour) and `menu_preset()`
+`with_fields(field_style, focus_style)`, `with_optical_strength`, `with_metrics`; `branded()` (a panel of it on its brand's deep colour) and `menu_preset()`
 (what a menu of it is drawn in); any other field through `SuitePreset::{ ..p, style: … }`.
 
 ### 10.3 What is derived
@@ -624,8 +672,12 @@ suite, not the look: light or dark is the person's.
   brand colour and `-rrggbb` for its ink where it has them, in that order, each mark and its digits taken into the
   check digit (`f000qyo0tks` the default on `OledBlack`; `f00fhxc0tkd.9fe870-163300` a lime, its ink and capsule
   controls). 4 815 794 995 200 presets (`preset_count_f()`), times any seed and ink.
+- Past those, a `g` code (11 characters: a sixth canvas tone, a lighter display weight, a second brand colour after
+  `+rrggbb`, a leading), and past the default optical strength or metrics an `h` code (12 characters: the `g` code's
+  places, then the optical strength, then the metrics, the most significant, so an `h` code written before the metrics
+  were counted, `h0khga680tk7`, reads as it did).
 - Every code ever written reads as it did: a `d` code reads every later choice at its default, an `e` code every
-  choice past its own. `encode` writes the shortest of the three that says the preset whole.
+  choice past its own. `encode` writes the shortest that says the preset whole.
 - The check digit (a Damm fold) catches every single-character error and every adjacent swap; `decode` gives `None`
   for a wrong tag, length, digit, mark, order or check.
 
@@ -703,6 +755,10 @@ pub fn PresetWindow(root : view::View, code~ : String) -> view::View {
   on a Mac and `Ctrl` elsewhere; `Shortcut(mods, key)` writes a shortcut in the system's order.
 - Haptics by meaning (`Haptic`: `Select`, `Tap`, `Rigid`, `Impact`, `Confirm`, `Reject`), played by `Pressable`; a
   trackpad's tick where the host has one, nothing elsewhere.
+- Frosted glass: `SurfaceMaterial::Frosted`, a subtree's alone (`provide_material`; a preset drawing it `Solid`), draws a
+  regular sheet (`LiquidLook::sheet()`) as frosted glass (`paint::Glass::frosted`): what is under it blurred by
+  `frost_blur` (24), saturated `frost_saturation` (1.6) times, the floating fill over it at `frost_tint_share` (72%), its
+  ground clear, its rim and solid shadow kept; no bend, no bevel, drawn once and at rest after (`a_liquid_glass.pion`).
 - Material: `Solid` is the default. `SurfaceMaterial::LiquidGlass` turns a subtree's
   floating chrome (a menu, a popover, a sheet's head, a held knob) to liquid glass; every other surface stays solid,
   and where the system asks for less transparency glass is drawn as `Solid`. Glass is drawn by the one atom

@@ -82,6 +82,7 @@ CORE_TOKEN_FILES = {
     "optical.pion",
     "a_surface.pion",
     "a_pressable.pion",
+    "elevation.pion",
 }
 
 IMPORT_RE = cl.IMPORT_RE

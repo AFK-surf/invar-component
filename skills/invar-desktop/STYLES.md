@@ -258,6 +258,21 @@ rounds its controls (`Rhea`, `Maia`, `Luma`) keeps them capsules under `Small`, 
 alone may be a capsule: `Button(shape=ControlShape::Capsule)` (square in a look that squares every corner). Corners
 and shapes are drawn, never laid out.
 
+The chrome's own measures are a choice of their own, apart from the style's density: `with_metrics(MetricsProfile::…)`
+(`TOKENS.md` §9.1). Reach for it when a product's working chrome has a measure of its kind, never to pass a height to a
+component:
+
+| Profile | Reach for it when the product | What turns |
+|---|---|---|
+| `Standard` (default) | is a calm desktop app | nothing: every measure as drawn |
+| `DesignTool` | is a canvas editor with a floating tool dock and a layers panel | the toolbar floats on a layered lift with `32pt` tools on wells, full rules between groups, a tool on in the accent; layers `32pt` a row, `24pt` a level, flush; a compact segmented control |
+| `Workspace` | is an issue tracker or a docs tool | `32pt` menu rows whose words lift with their glyph as they are lit; `50pt` table rows; floating surfaces on a layered lift |
+| `Media` | is a player or a catalogue | `56pt` track rows under a head in spaced capitals |
+| `Dense` | is an inspector, a terminal or a trading desk | `24pt` menu and tree rows, a compact table and segmented control |
+
+A layered lift (a contact shadow and a hairline ring over the one soft shadow, `Elevation`) comes with `DesignTool` and
+`Workspace` under a `Keycap` or `Soft` finish; a `Flat` or `Hard` finish keeps its own lift alone.
+
 ### 2.6 Type and icons
 
 `heading` and `body` each take `Inter` (carried in the library), `System`, `Mono`, or `Brand`, the app's own
@@ -1014,7 +1029,8 @@ dark in both looks, their lit row solid blue.
 | 5 Shape | `RadiusOverride::Small` | a control 6, a card 8, a menu 8 |
 | 6 Density | `Nova` | 8 / 12 / 16 gaps become 6 / 8 / 12 |
 
-Codes `f1dqal1ctls.0d99ff` (light), `f1cuyadctl6.0d99ff` (dark).
+Codes `f1dqal1ctls.0d99ff` (light), `f1cuyadctl6.0d99ff` (dark). Its floating tool dock, layers panel and compact
+segmented controls come with `.with_metrics(MetricsProfile::DesignTool)` (§2.5), written then in an `h` code.
 
 ```pion
 ///| A design tool matched to a canvas editor: a grey desk by day, lifted greys by night, filled fields framed in the
