@@ -78,6 +78,7 @@ Hex below is the default preset: the `Neutral` base at `Whisper`.
 | `press` | laid over a pressed surface | `#0000000F` (5.9%) | `#FFFFFF14` (7.8%) |
 | `hover` | laid over a surface under the pointer | `#00000008` (3.1%) | `#FFFFFF0A` (3.9%) |
 | `scrim` | under a dialog or a sheet | `#0000004D` (30%) | `#00000080` (50%) |
+| `scrim_soft()` | a `ScrimTone::Soft` scrim (Linear's drawer), drawn as it is | `#8F919964` (white under it `#D3D4D7`) | `#00000066` (40%) |
 | `toggle_off` | a switch's track off, a check box's rim | `#78788052` (32%) | `#7878805C` (36%) |
 | `track` | a progress track | `#78788033` (20%) | `#78788052` (32%) |
 | `knob` | a slider's or a switch's knob | `#FFFFFF` | `#FFFFFF` |
@@ -197,12 +198,14 @@ further off the canvas (`contrast_fill_times`).
 | `Pill` | `pill` | `Flat` | capsule | a chosen pill, a secondary button |
 | `Knob` | `knob` | `Knob` | capsule | a slider's knob |
 | `Field` | `field_fill` | `Flat` | `field_r` 8 | a field's box |
+| `InsetPage` | `canvas` | `Crisp` | `inset_page_r` (`r_s` 6) | the page set into a grey shell (`CanvasTone::InsetLight`) |
 
 A `Floating`, `Raised`, `Sheet` or `Dialog` surface takes the look's edge as its rim (`Theme::edge_w`, `Theme::rim`:
 a 0.5pt hairline by default) in both looks: white on white needs an edge as black on black does. A menu takes
 `Theme::menu_rim()`: under hairlines its own quiet line (0.5pt, black 8% light, white 12% dark), under any other edge
-the look's. A `Well` and a `Pill` are edged only where the look's edge is a `Line` or `Bold`. The modal components
-(`Dialog`, `Sheet`, `CommandDialog`) add their own overlay shadow and scrim.
+the look's. A `Well` and a `Pill` are edged only where the look's edge is a `Line` or `Bold`. An `InsetPage` takes the
+look's rule as its hairline (`Theme::edge_w`, `Theme::rule`; the rim under a `Line` or `Bold` edge). The modal
+components (`Dialog`, `Sheet`, `CommandDialog`) add their own overlay shadow and scrim.
 
 A surface may wear a tone and an edge of its own: `Surface(tone=SurfaceTone::Tinted(tone) | Solid(tone) | Wash(tone))`,
 `Surface(edge=EdgeStyle::…)` (`edge_paint`), the same on `Card` (§2.3). The fills of the table are the theme's: a
@@ -232,8 +235,10 @@ finish alone. The other finishes (`finish_shadow`), light look:
 Read a lift from the theme (`theme(v).shadow_float`), never from the `shadow_*_light` constants: the finish is in the
 theme. `shadow_float_room` (22pt; `shadow_float_room_up` 10pt over its top: the largest medium lift of any finish in
 either look) is the room a clipping box leaves so a floating control's shadow inside it is drawn whole, so switching
-the finish lays nothing out. Modal scrim: `modal_scrim_share = 0.7` of `Theme::scrim`; the palette's lighter,
-`command_scrim_share = 0.4`.
+the finish lays nothing out. Modal scrim (`modal_scrim(th, tone)`): `ScrimTone::Dim` (the default)
+`modal_scrim_share = 0.7` of `Theme::scrim`; `ScrimTone::Soft` `Theme::scrim_soft()` as it is (a cool light grey in
+light, black 40% in dark), said by the suite (`SuitePreset::scrim_tone`) or by one surface (`Dialog(scrim=…)`,
+`Sheet(scrim=…)`, `Drawer(scrim=…)`); the palette's lighter, `command_scrim_share = 0.4`.
 
 A layered lift (`Elevation` in `elevation.pion`: `drops : Array[DropShadowLayer]` cast outside the outline, the first
 lowest, and `insets : Array[InsetShadowLayer]` inside it, each `{ dx, dy, blur, spread, ink }` as CSS's `box-shadow`
@@ -247,9 +252,18 @@ two more under a `Keycap` or `Soft` finish (`Elevation::of_finish`; none under `
 | contact | `elevation_contact_*` | dy 1, blur 2, black 6% | dy 1, blur 2, black 20% | 4pt |
 | ring | `elevation_ring_*` | no blur, spread `hair_w`, black 6% | no blur, spread `hair_w`, black 40% | 0.5pt |
 
+A crisp lift (`SurfaceLift::Crisp`, `Elevation::crisp(dark)`) is one layer alone, CSS's `0 1px 1px` pulled in at its
+sides so no grey halo shows past them, only under its foot: a card, a key cap or an inset page set down on its
+ground. It casts no soft shadow under it (`surface_shadow` gives none for `Crisp`).
+
+| Layer | Token | Light | Dark | Reach |
+|---|---|---|---|---|
+| crisp | `elevation_crisp_*` | dy 1, blur 1, spread −0.25 (`elevation_crisp_spread`), black 10% | the same, black 40% | 2.5pt |
+
 Every layer reaches no further than `shadow_float_room` (`Elevation::reach`), so turning a layered lift on lays nothing
 out. It is drawn by `elevate(v, by)` (`desktop_ui`'s `base.pion`, through `View::shadows` / `View::inset_shadows`), the
-one place one is said; `Surface` calls it for `Float` and `Overlay` lifts, faded with the surface, none on liquid glass.
+one place one is said; `Surface` calls it for `Float`, `Overlay` and `Crisp` lifts, faded with the surface, none on
+liquid glass.
 `desktop_audit` holds a layered lift to the room a clipping box leaves as it holds a shadow (`Tree::shadows_of`).
 
 ## 4 Lines and edges
@@ -598,7 +612,7 @@ Its code is `d000tkb`.
 | `finish` | 4: `Finish::Keycap`, `Flat`, `Soft`, `Hard` | the three lifts, the key cap's shadow and the top light (§3) |
 | `feel` | 3: `MotionFeel::Restrained`, `Instant`, `Lively` | how every way travels (`MOTION.md` §3) |
 | `contrast` | 2: `Contrast::Standard`, `High` | the floors of §2.4 |
-| `canvas_tone` | 5: `CanvasTone::Standard`, `OledBlack`, `ElevatedDark`, `RecessedLight`, `Branded` | how bright the canvas is and how the panels and floating steps stand over it (§10.3); a dark tone draws only a dark look, a light one only a light look, `Branded` is dark in both |
+| `canvas_tone` | 7: `CanvasTone::Standard`, `OledBlack`, `ElevatedDark`, `RecessedLight`, `Branded`, `TintedLight`, `InsetLight` | how bright the canvas is and how the panels and floating steps stand over it (§10.3); a dark tone draws only a dark look, a light one only a light look, `Branded` is dark in both |
 | `radius_override` | 5: `RadiusOverride::Auto`, `None`, `Small`, `Medium`, `Large` | the corners, apart from the style's density (§7) |
 | `control_shape` | 2: `ControlShape::Auto`, `Capsule` | every button, icon button and toggle round-ended, whatever the corners |
 | `menu_look` | 3: `MenuLook::Default`, `Inverted`, `Translucent` | a menu in the look of what opens it, in the other look, or of liquid glass (`SuitePreset::menu_preset`) |
@@ -610,12 +624,13 @@ Its code is `d000tkb`.
 | `icons` | 4: `Lucide`, `Tabler`, `Phosphor`, `Remix` | the glyph set |
 | `material` | 2: `Solid`, `LiquidGlass` | floating chrome solid or glass (§11; `Frosted` is a subtree's alone, coded `Solid`) |
 | `metrics` | 5: `MetricsProfile::Standard`, `DesignTool`, `Workspace`, `Media`, `Dense` | what its chrome is measured by (`Theme::metrics`, §9.1) |
+| `scrim_tone` | 2: `ScrimTone::Dim`, `Soft` | the scrim under every modal surface: the theme's dimming, or a cool light grey (§3) |
 | `dark` | `false`, `true` | the look; the person's, said with `with_dark` |
 
 Builders, each returning a new preset: `with_dark`, `inverted` (the other look), `with_brand`, `with_brand_on`,
 `with_cta`, `with_edge`, `with_finish`, `with_feel`, `with_contrast`, `with_neutral`, `with_canvas_tone`,
 `with_radius`, `with_control_shape`, `with_menus(menu_look, menu_accent)`, `with_display_weight`,
-`with_fields(field_style, focus_style)`, `with_optical_strength`, `with_metrics`; `branded()` (a panel of it on its brand's deep colour) and `menu_preset()`
+`with_fields(field_style, focus_style)`, `with_optical_strength`, `with_metrics`, `with_scrim_tone`; `branded()` (a panel of it on its brand's deep colour) and `menu_preset()`
 (what a menu of it is drawn in); any other field through `SuitePreset::{ ..p, style: … }`.
 
 ### 10.3 What is derived
@@ -644,6 +659,7 @@ Builders, each returning a new preset: `with_dark`, `inverted` (the other look),
 | `OledBlack` (dark) | `#000000` | `#000000` | `#121212` | `#181818` | `#1C1C1C` | `#242424` | `#2C2C2C` | `#363636` | `#1E1E1E` | 19.77 / 7.19 / 6.08 |
 | `ElevatedDark` (dark) | `#1E1E1E` | `#2C2C2C` | `#282828` | `#2C2C2C` | `#303030` | `#383838` | `#3E3E3E` | `#484848` | `#323232` | 15.70 / 5.71 / 4.83 |
 | `RecessedLight` (light) | `#F0F0F0` | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#E8E8E8` | `#E2E2E2` | `#D8D8D8` | `#DEDEDE` | 13.45 / 5.96 / 3.47 |
+| `InsetLight` (light) | `#FCFCFC` | `#F2F2F2` | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#F3F3F3` | `#EFEFEF` | `#E8E8E8` | `#E6E6E6` | 14.94 / 6.62 / 3.85 |
 | `Branded`, seed `#4A154B` | `#461147` | `#461147` | `#521D52` | `#582359` | `#5C285C` | `#602D60` | `#673767` | `#724572` | `#5A265B` | 13.76 / 7.47 / 5.92 |
 | `Branded`, no brand (the default blue) | `#002B5B` | `#002B5B` | `#00356D` | `#083B73` | `#104077` | `#17447A` | `#224D80` | `#33598A` | `#0C3D75` | 13.18 / 7.25 / 5.77 |
 
@@ -675,7 +691,9 @@ suite, not the look: light or dark is the person's.
 - Past those, a `g` code (11 characters: a sixth canvas tone, a lighter display weight, a second brand colour after
   `+rrggbb`, a leading), and past the default optical strength or metrics an `h` code (12 characters: the `g` code's
   places, then the optical strength, then the metrics, the most significant, so an `h` code written before the metrics
-  were counted, `h0khga680tk7`, reads as it did).
+  were counted, `h0khga680tk7`, reads as it did), and past the six canvas tones an `h` code counts
+  (`canvas_tones_g`, frozen) or past the default scrim an `i` code (13 characters: the `h` code's places, the canvas
+  tone counted over all seven, then the scrim tone, the most significant; its colours as a `g` code's).
 - Every code ever written reads as it did: a `d` code reads every later choice at its default, an `e` code every
   choice past its own. `encode` writes the shortest that says the preset whole.
 - The check digit (a Damm fold) catches every single-character error and every adjacent swap; `decode` gives `None`

@@ -42,7 +42,7 @@ corrects the combinations that cannot stand.
 
 | Axis | The brief says | Field | Choices (default first) |
 |---|---|---|---|
-| 1 Canvas and neutrality | warm, cool, paper, clinical, "not pure white"; a pure black shell, lifted dark greys, a grey desk under white panels | `base`, `neutral`, `contrast`, `canvas_tone` | `BaseColor` `Neutral` · `Stone` · `Zinc` · `Mauve` · `Olive` · `Mist` · `Taupe`; `NeutralChroma` `Whisper` · `Soft` · `Paper`; `Contrast` `Standard` · `High`; `CanvasTone` `Standard` · `OledBlack` · `ElevatedDark` · `RecessedLight` · `Branded` |
+| 1 Canvas and neutrality | warm, cool, paper, clinical, "not pure white"; a pure black shell, lifted dark greys, a grey desk under white panels | `base`, `neutral`, `contrast`, `canvas_tone` | `BaseColor` `Neutral` · `Stone` · `Zinc` · `Mauve` · `Olive` · `Mist` · `Taupe`; `NeutralChroma` `Whisper` · `Soft` · `Paper`; `Contrast` `Standard` · `High`; `CanvasTone` `Standard` · `OledBlack` · `ElevatedDark` · `RecessedLight` · `Branded` · `TintedLight` · `InsetLight` |
 | 2 Accent and main action | a brand colour, "our purple", "the button is the brand", "our lime with our dark green on it" | `accent`, `brand`, `brand_on`, `cta`, `chart` | 18 `AccentColor`s, or any seed through `with_brand(0xRRGGBBFFL)`, its own ink through `with_brand_on(0xRRGGBBFFL)`; `CtaSource` `Ink` · `Accent` |
 | 3 Edges and fields | borderless, hairlines, outlined, heavy black borders; grey filled inputs, a blue frame round the field being typed in | `edge`, `field_style`, `focus_style` | `EdgeStyle` `Hairline` · `None` · `Line` · `Bold`; `FieldStyle` `Outlined` · `Filled`; `FocusRingStyle` `Ink` · `Accent` |
 | 4 Finish, lift and menus | flat, soft shadows, hard shadows, glass; dark menus on a light window, a solid highlight on the lit row | `finish`, `material`, `menu_look`, `menu_accent` | `Finish` `Keycap` · `Flat` · `Soft` · `Hard`; `SurfaceMaterial` `Solid` · `LiquidGlass`; `MenuLook` `Default` · `Inverted` · `Translucent`; `MenuAccent` `Subtle` · `Bold` |
@@ -85,6 +85,7 @@ said together with it: a canvas tone (§2.1) and, where a product's menus are da
 | `OledBlack` | dark only | `#000000` | `#000000` | `#121212` | `#181818` | `#1C1C1C` | `#242424` | `#2C2C2C` | 19.77, 7.19, 6.08 |
 | `ElevatedDark` | dark only | `#1E1E1E` | `#2C2C2C` | `#282828` | `#2C2C2C` | `#303030` | `#383838` | `#3E3E3E` | 15.70, 5.71, 4.83 |
 | `RecessedLight` | light only | `#F0F0F0` | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#E8E8E8` | `#E2E2E2` | 13.45, 5.96, 3.47 |
+| `InsetLight` | light only | `#FCFCFC` (the inset page) | `#F2F2F2` (the shell) | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#F3F3F3` | `#EFEFEF` | 14.94, 6.62, 3.85 |
 | `Branded` | dark, whatever `dark` says | the brand's hue, deep: `#461147` from the seed `#4A154B`, `#1D2362` from `#5865F2`, `#002B5B` from the default blue | the canvas | a step over it (`#521D52`) | `#582359` | `#5C285C` | `#602D60` | `#673767` | 13.76, 7.47, 5.92 (aubergine) |
 
   - A dark tone draws only a dark look and a light one only a light look: in the other look the preset draws
@@ -98,6 +99,11 @@ said together with it: a canvas tone (§2.1) and, where a product's menus are da
     OKLCH chroma of at most 0.11, its inks kept readable as any look's are. It is a ground for a panel far more often
     than for a window: a branded sidebar is `Sidebar(look=SidebarLook::Branded)` (§3), not a preset for the page. Its
     `inverted()` is the standard light look.
+  - `InsetLight` is the reverse of `RecessedLight`: a grey shell (the sidebar and the window's chrome `#F2F2F2`) round
+    a near-white page set into it (`#FCFCFC`), what floats pure white. The page is drawn by
+    `Surface(kind=SurfaceKind::InsetPage)`: the canvas's fill, the rule (`#E6E6E6`) as its hairline, a crisp lift
+    (`SurfaceLift::Crisp`, `0 1px 1px` with no halo at its sides), `inset_page_r` round (moved by `RadiusOverride`).
+    In dark it draws `Standard`.
   - Switching the tone is colours alone: nothing is laid out.
 
 ### 2.2 Accent and main action
@@ -923,6 +929,20 @@ one:
 | Pill buttons on square or lightly rounded cards | `with_control_shape(ControlShape::Capsule)`, `with_radius(…)` | capsule controls whatever the corners |
 | Corners rounder or squarer than its density suggests | `with_radius(RadiusOverride::…)` over the style that has its gaps | §2.5 |
 | Very heavy headlines and figures | `with_display_weight(DisplayWeight::Bold)` or `Black` | titles 700 or 800, a metric's figures 800 or 900 |
+| A grey window shell round a white page set into it (Linear's 2024 and 2026 windows) | `with_canvas_tone(CanvasTone::InsetLight)` in light; the page `Surface(kind=SurfaceKind::InsetPage)` beside a `Sidebar` | shell `#F2F2F2`, page `#FCFCFC` edged `#E6E6E6`, a crisp lift |
+| A drawer or dialog over a light grey veil, not a dark one | `with_scrim_tone(ScrimTone::Soft)`, or `Drawer(scrim=ScrimTone::Soft)` for one surface | white under it `#D3D4D7`; in dark black 40% |
+| A card or key cap set down by a tight shadow, no grey at its sides | `Surface(lift=SurfaceLift::Crisp)` | `0 1px 1px`, spread −0.25, black 10% / 40% |
+
+Linear's windows by generation, each said by the preset's own choices (no product enum):
+
+| Generation | Say |
+|---|---|
+| 2022: a flat white page | `CanvasTone::Standard`, `with_metrics(MetricsProfile::Workspace)`, `with_radius(RadiusOverride::Small)` |
+| 2024: a grey shell, a page a step squarer | `CanvasTone::InsetLight`, `with_radius(RadiusOverride::Small)`, the page an `InsetPage` |
+| 2026: a grey shell, its page at the role's 6pt | `CanvasTone::InsetLight`, `with_radius(RadiusOverride::Medium)`, the page an `InsetPage` |
+
+Each takes `with_scrim_tone(ScrimTone::Soft)` where its drawers stand on the light veil. A preset with
+`InsetLight` or a soft scrim is written in an `i` code (`TOKENS.md` §10.4); every older code reads as it did.
 
 Then hold the match to numbers, as §8 does: the values you promised are asserted against `Theme::from_preset`, in a
 test, beside the gates.

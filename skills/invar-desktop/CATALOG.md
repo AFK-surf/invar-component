@@ -112,10 +112,10 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
-| **`Dialog`**<br>`dialog.pion` | `host` | (none) | A short modal task: a title, a message, review rows or a small body, answers at its foot. | A long or scrolling task (`Sheet`); a destructive confirmation (`AlertDialog`); a notice (`Toast`). |
+| **`Dialog`**<br>`dialog.pion` | `host` | `scrim` | A short modal task: a title, a message, review rows or a small body, answers at its foot. | A long or scrolling task (`Sheet`); a destructive confirmation (`AlertDialog`); a notice (`Toast`). |
 | **`AlertDialog`**<br>`alert_dialog.pion` | `host` | (none) | Confirming what cannot be undone: no ×, the scrim does nothing, focus starts on Cancel. | Anything undoable (do it, then offer Undo in a `Toast`); information. |
-| **`Sheet`**<br>`sheet.pion` | `host`, `title`, `children` | `side`, `description`, `actions`, `close_label` | A side panel for a longer task that keeps the page in view (filters, details, edit). | A two-button question (`Dialog`); permanent navigation (`Sidebar`). |
-| **`Drawer`**<br>`drawer.pion` | `host`, `title`, `children` | `description`, `actions`, `close_label` | A bottom panel a pointer drags between two rests or flings away. | A desktop form (`Sheet`): prefer it only where dragging matters. |
+| **`Sheet`**<br>`sheet.pion` | `host`, `title`, `children` | `side`, `description`, `actions`, `close_label`, `scrim` | A side panel for a longer task that keeps the page in view (filters, details, edit). | A two-button question (`Dialog`); permanent navigation (`Sidebar`). |
+| **`Drawer`**<br>`drawer.pion` | `host`, `title`, `children` | `description`, `actions`, `close_label`, `scrim` | A bottom panel a pointer drags between two rests or flings away. | A desktop form (`Sheet`): prefer it only where dragging matters. |
 | **`MorphTray`**<br>`morph_tray.pion` | `host` | (none) | One card that goes step to step and opens out to a panel without closing. | A single step (`Dialog`); a linear form (`WizardStepper`). |
 | **`ShareDialog`**<br>`share_dialog.pion` | `host` | (none) | Sharing a link with copy feedback and destinations. | A generic dialog. |
 
@@ -626,9 +626,9 @@ written leading-dot: `kind={.Outline}`.
 | `SeparatorTone` | `Rule` · `RuleHair` · `Cut` · `Hair` |
 | `Status` | `Backlog` · `Todo` · `InProgress` · `Done` · `Canceled` |
 | `SelectionStyle` | `Check` · `Circle` |
-| `SurfaceKind` | `Canvas` · `Floating` · `Menu` · `Sheet` · `Well` · `Sidebar` · `Pill` · `Raised` · `Dialog` · `Knob` · `Field` |
+| `SurfaceKind` | `Canvas` · `Floating` · `Menu` · `Sheet` · `Well` · `Sidebar` · `Pill` · `Raised` · `Dialog` · `Knob` · `Field` · `InsetPage` |
 | `SurfaceRadius` | `Auto` · `Capsule` · `R(Double)` · `Concentric(Double, Double)` · `Step(desktop_tokens::Radius)` · `StepIn(desktop_tokens::Radius, desktop_tokens::Spacing)` · `Control(Double)` · `Keep` |
-| `SurfaceLift` | `Flat` · `Raised` · `Float` · `Overlay` · `Knob` · `Switch` |
+| `SurfaceLift` | `Flat` · `Raised` · `Float` · `Overlay` · `Knob` · `Switch` · `Crisp` |
 | `SurfaceTone` | `Kind` · `Tinted(desktop_tokens::Tone)` · `Solid(desktop_tokens::Tone)` · `Wash(desktop_tokens::Tone)` |
 | `SidebarLook` | `Recessed` · `Flush` · `Inverted` · `Branded` |
 | `AnswerPart` | `Words(String)` · `Cite(Int)` |
