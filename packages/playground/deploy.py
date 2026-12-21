@@ -32,6 +32,7 @@ FACE_WOFF2 = Path(__file__).resolve().parent.parent / 'desktop_tokens' / 'fonts'
 GRADIENTS_DIR = Path(__file__).resolve().parent / 'assets' / 'gradients'
 # The #/create Liquid Glass wallpaper (fixed filename matching web.sh; already JPEG-compressed, no .gz/.br twins).
 AQUA_WALLPAPER_JPG = Path(__file__).resolve().parent / 'assets' / 'os-x-panther-aqua.jpg'
+MOBILE_BRANDS_DIR = Path(__file__).resolve().parent / 'assets' / 'mobile_brands'
 # The boot page's letter spacing by size, in em: desktop_tokens' TextStyle::tracking (type.pion), the size's nearest
 # style at or under it (tracking_at).
 TRACKING_EM = {11: '.004em', 12: '-.002em', 13: '-.006em', 14: '-.01em', 16: '-.014em', 18: '-.018em', 20: '-.022em', 24: '-.025em'}
@@ -284,7 +285,7 @@ de.className=isDark?"d":"l";
 if(de.style)de.style.colorScheme=isDark?"dark":"light";
 try{{D.querySelector?.('meta[name="theme-color"]')?.setAttribute("content",isDark?"#0F0F0F":"#F2F2F2")}}catch{{}}
 const hs=K.hash||"";
-const route=(!hs||hs==="#"||hs==="#/"||hs==="#/design-system")?"lib":(hs==="#/desktop"||hs.startsWith("#/desktop/"))?"desktop":(hs==="#/desktop-preview"||hs==="#/desktop-preview/")?"dpreview":hs==="#/saved"?"saved":hs==="#/device"?"device":(hs==="#/create"||hs.startsWith("#/create/"))?"create":"detail";
+const route=(!hs||hs==="#"||hs==="#/"||hs==="#/design-system")?"lib":(hs==="#/desktop"||hs.startsWith("#/desktop/"))?"desktop":(hs==="#/desktop-preview"||hs==="#/desktop-preview/")?"dpreview":hs==="#/saved"?"saved":hs==="#/device"?"device":(hs==="#/create"||hs.startsWith("#/create/"))?"create":(hs==="#/mobile-styles"||hs.startsWith("#/mobile-styles/"))?"mstyles":"detail";
 if(de.dataset){{
   de.dataset.side=sideOpen?"1":"0";
   de.dataset.lang=lang;
@@ -635,10 +636,10 @@ else startApp();
         f'.pg-sb{{margin-top:6px;height:34px;border-radius:8px;background:var(--cd);border:1px solid var(--ce);padding:0 10px;display:flex;align-items:center;justify-content:space-between;font-size:13px;letter-spacing:{TRACKING_EM[13]};color:var(--i3)}}'
         '.pg-nv{margin-top:10.5px;display:flex;flex-direction:column;gap:1px}'
         f'.pg-ni{{height:32px;border-radius:8px;padding:0 8px;display:flex;align-items:center;font-size:13px;font-weight:500;letter-spacing:{TRACKING_EM[13]};color:var(--ik)}}'
-        ':root[data-route="lib"] .pg-ni[data-r="lib"],:root[data-route="saved"] .pg-ni[data-r="saved"],:root[data-route="device"] .pg-ni[data-r="device"],:root[data-route="dpreview"] .pg-ni[data-r="dpreview"],:root[data-route="create"] .pg-ni[data-r="create"],:root[data-route="desktop"] .pg-ni[data-r="desktop"]{background:var(--hv)}'
+        ':root[data-route="lib"] .pg-ni[data-r="lib"],:root[data-route="saved"] .pg-ni[data-r="saved"],:root[data-route="device"] .pg-ni[data-r="device"],:root[data-route="dpreview"] .pg-ni[data-r="dpreview"],:root[data-route="create"] .pg-ni[data-r="create"],:root[data-route="mstyles"] .pg-ni[data-r="mstyles"],:root[data-route="desktop"] .pg-ni[data-r="desktop"]{background:var(--hv)}'
         '.pg-sc{margin-top:24px;display:flex;flex-direction:column;gap:1px}'
         f'.pg-ns{{height:29px;border-radius:8px;padding:0 8px;display:flex;align-items:center;font-size:13px;font-weight:500;letter-spacing:{TRACKING_EM[13]};color:var(--ik)}}'
-        ':root[data-route="desktop"] .pg-style,:root[data-route="dpreview"] .pg-style,:root[data-route="create"] .pg-style{display:none}'
+        ':root[data-route="desktop"] .pg-style,:root[data-route="dpreview"] .pg-style,:root[data-route="create"] .pg-style,:root[data-route="mstyles"] .pg-style{display:none}'
         '.pg-dk{margin:auto -10px 0;padding:6px 10px 10px;position:relative}'
         '.pg-dk:before{content:"";position:absolute;left:18px;right:18px;top:0;height:1px;background:var(--ed)}'
         ':root[data-route="desktop"] .pg-dk{margin:1px 0 0;padding:0}'
@@ -672,7 +673,7 @@ else startApp();
         '<div id="pg-shell" aria-hidden="true">'
         '<aside class="pg-s"><div class="pg-sh"><span class="pg-mk"><i></i></span><span>Invar</span></div>'
         '<div class="pg-sb"><span>Search...</span><span>⌘K</span></div>'
-        '<nav class="pg-nv"><div class="pg-ni" data-r="lib">Library</div><div class="pg-ni" data-r="saved">Saved</div><div class="pg-ni" data-r="device">Mobile Preview</div><div class="pg-ni" data-r="dpreview">Desktop Preview</div><div class="pg-ni" data-r="create">Create</div></nav>'
+        '<nav class="pg-nv"><div class="pg-ni" data-r="lib">Library</div><div class="pg-ni" data-r="saved">Saved</div><div class="pg-ni" data-r="device">Mobile Preview</div><div class="pg-ni" data-r="dpreview">Desktop Preview</div><div class="pg-ni" data-r="create">Create</div><div class="pg-ni" data-r="mstyles">Mobile Styles</div></nav>'
         '<div class="pg-sc"><div class="pg-ns pg-style">Style</div><div class="pg-ns">Language</div><div class="pg-ni" data-r="mobile">Mobile</div></div>'
         '<div class="pg-dk"><div class="pg-ni" data-r="desktop">Desktop<em>137</em></div></div></aside>'
         '<main class="pg-pn"><header class="pg-tb"><span class="pg-pl" style="width:58px"></span><span class="pg-pl" style="width:62px"></span><span class="pg-pl" style="width:68px"></span><span class="pg-pl pg-style" style="width:94px"></span></header>'
@@ -760,6 +761,14 @@ def prepare_release(root: Path, d: Path, keep_font_preload: bool = False) -> dic
     # The #/create Liquid Glass wallpaper (fixed filename matching web.sh; already JPEG-compressed, no .gz/.br twins)
     if AQUA_WALLPAPER_JPG.is_file() and not (d / 'os-x-panther-aqua.jpg').is_file():
         shutil.copy2(AQUA_WALLPAPER_JPG, d / 'os-x-panther-aqua.jpg')
+    # Static mobile brand PNGs served beside the release (already compressed: no .gz/.br twins)
+    if MOBILE_BRANDS_DIR.is_dir():
+        brands_out = d / 'mobile_brands'
+        brands_out.mkdir(parents=True, exist_ok=True)
+        for png in sorted(MOBILE_BRANDS_DIR.glob('*.png')):
+            dst_png = brands_out / png.name
+            if not dst_png.is_file():
+                shutil.copy2(png, dst_png)
 
     # Generate SFDELTA1 patches against previous WASM bases
     manifest['deltas'] = generate_wasm_deltas(root, d, d / 'invar_playground.wasm', wasm_sha, wasm_gz_len)
@@ -890,6 +899,12 @@ def main() -> None:
                 shutil.copy2(jpg, dst_grad / jpg.name)
         if (src_dir / 'os-x-panther-aqua.jpg').is_file():
             shutil.copy2(src_dir / 'os-x-panther-aqua.jpg', d / 'os-x-panther-aqua.jpg')
+        src_brands = src_dir / 'mobile_brands'
+        if src_brands.is_dir():
+            dst_brands = d / 'mobile_brands'
+            dst_brands.mkdir(parents=True, exist_ok=True)
+            for png in sorted(src_brands.glob('*.png')):
+                shutil.copy2(png, dst_brands / png.name)
         manifest = prepare_release(root, d, keep_font_preload=keep_font)
         prev = os.readlink(root / 'current') if (root / 'current').is_symlink() else '(none)'
         print(prev, '->', version, f'deltas={len(manifest["deltas"])}')
