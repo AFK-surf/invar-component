@@ -5,13 +5,14 @@ name (`desktop_tokens::sp_8`, `desktop_tokens::theme(v).ink2`); a number or a `0
 gate failure (`RAW_COLOR`, `RAW_RADIUS`, `RAW_SPACING`, `WEIGHT_LITERAL`, `UI_LOCAL_VALUE` in `scripts/check_arch.py`).
 Contrast ratios, the styled corner and gap values and every preset's colours and code below were measured by running
 the library's own functions (`Theme::from_preset`, `contrast`, `brand_pair`, `Theme::corner`, `Theme::gap`,
-`SuitePreset::encode`) at the pinned revision (`27e1ccdd`).
+`field_fill`, `surface_wash`, `SuitePreset::encode`) at the pinned revision (`9766f847`).
 
 The numbers of §2 to §9 are the default look's (`SuitePreset::default()`), value for value
-(`desktop_tokens/src/theme_test.pion`). They are a default, not a law: a preset turns the greys, the accent, the
-edges, the lifts, the corners, the gaps, the faces and the motion's feel (§10; how to choose them for a product,
-`STYLES.md`). What no preset turns is said where it stands: the ladders themselves, 11pt as the least type, 24pt
-targets, the focus ring's least width and contrast, and the contrast floors of §2.4.
+(`desktop_tokens/src/theme_test.pion`). They are a default, not a law: a preset turns the greys and the canvas's
+tone, the accent and a brand's own fill, the edges, the fields, the lifts, the menus, the corners, the gaps, the
+faces, the display weight and the motion's feel (§10; how to choose them for a product, `STYLES.md`). What no preset
+turns is said where it stands: the ladders themselves, 11pt as the least type, 24pt targets, the focus ring's least
+width and contrast, and the contrast floors of §2.4.
 
 Contents: [1 Reading a token](#1-reading-a-token) · [2 Colour](#2-colour) · [3 Surfaces and elevation](#3-surfaces-and-elevation) ·
 [4 Lines and edges](#4-lines-and-edges) · [5 Type](#5-type) · [6 Spacing](#6-spacing) · [7 Corners](#7-corners) ·
@@ -30,6 +31,7 @@ Contents: [1 Reading a token](#1-reading-a-token) · [2 Colour](#2-colour) · [3
 | An inner corner | `desktop_tokens::concentric(outer, inset)`, `Radius::inner(inset)`, `SurfaceRadius::Concentric(outer, inset)` | inner = outer − inset, never under 0 |
 | A text style | `desktop_ui::Label(parent, text=…, style=desktop_tokens::TextStyle::Footnote)` | size, line box, tracking, weight and face come with the style |
 | An ink for words of your own | `desktop_ui::ink_on(v, desktop_ui::Ink::Secondary)` | the theme's ink, or on a `SurfaceTone::Solid` what reads on that tone |
+| The accent as a ground, and what reads on it | `desktop_tokens::Tone::Accent.fill(th)` / `.on(th)` (`Theme::accent_fill`, `Theme::on_accent_fill`) | a brand's own colour as it is, though too light for words; `Theme::accent` is the accent as words, a mark and the focus ring |
 | An edge's width | `desktop_tokens::theme(v).edge_w`, `theme(v).outline_w()` for a control's outline | the look's edge (0, 0.5, 1 or 2pt); an outline never under 1pt where there is one |
 | A control's colours by role | `desktop_tokens::control_paint(theme(v), style, under)` | ground, ink, glyph, edge, lift and sheen of a `ButtonStyle` on the solid `under` (an atom draws them) |
 | A spring | `desktop_tokens::Motion::Small.enter()` / `.exit()` | see `MOTION.md` |
@@ -53,7 +55,7 @@ Hex below is the default preset: the `Neutral` base at `Whisper`.
 
 | Field | Role | Light | Dark |
 |---|---|---|---|
-| `canvas` | the window | `#FFFFFF` (255) | `#121212` (18) |
+| `canvas` | the window (at `CanvasTone::Standard`; the other tones, §10.3) | `#FFFFFF` (255) | `#121212` (18) |
 | `sheet` | a dialog, a sheet | `#FFFFFF` | `#1C1C1C` (28) |
 | `floating` | a popover, a toast, a raised card | `#FFFFFF` | `#262626` (38) |
 | `menu` | a menu's card | `#FFFFFF` | `#292929` (41) |
@@ -67,7 +69,8 @@ Hex below is the default preset: the `Neutral` base at `Whisper`.
 | `rule` | a `1pt` rule between groups | `#E2E2E2` (226) | `#222222` (34) |
 | `rim`, `hair` | a hairline edge | `#00000016` (black 8.6%) | `#FFFFFF1A` (white 10.2%) |
 | `cta` / `on_cta` | the main call to action: ink by default (`CtaSource::Ink`), the accent where the preset says `CtaSource::Accent` | `#0D0D0D` / `#FFFFFF`, 19.44:1 | `#F5F5F5` / `#0F0F0F`, 17.18:1 |
-| `accent` / `on_accent` | what is chosen, what has the focus | `#0285FF` / `#FFFFFF`, 3.62:1 | `#3D9BFF` / `#0D0D0D`, 6.54:1 |
+| `accent` / `on_accent` | the accent as words, a link, a chosen mark and the focus ring | `#0285FF` / `#FFFFFF`, 3.62:1 | `#3D9BFF` / `#0D0D0D`, 6.54:1 |
+| `accent_fill` / `on_accent_fill` | the accent as a solid ground that holds words (a filled button, a solid card, a solid selection, a bold menu row), and what reads on it | the accent and what reads on it: `#0285FF` / `#FFFFFF` | `#3D9BFF` / `#0D0D0D` |
 | `focus` | the keyboard focus ring | the accent | the accent |
 | `danger` | | `#D03434`, 4.97:1 | `#FF6B6B`, 6.75:1 |
 | `positive` | | `#248A3D`, 4.40:1 | `#30D158`, 9.27:1 |
@@ -80,7 +83,9 @@ Hex below is the default preset: the `Neutral` base at `Whisper`.
 | `knob` | a slider's or a switch's knob | `#FFFFFF` | `#FFFFFF` |
 
 Ratios are WCAG contrast against `canvas`. What reads on the accent is `#FFFFFF` at 3.62:1 in light and `#0D0D0D` at
-6.78:1 in dark; on the call to action 19.44:1 and 17.58:1.
+6.78:1 in dark; on the call to action 19.44:1 and 17.58:1. In the default look, and under any `AccentColor`, the
+accent's fill is the accent. They part only under a brand's seed, in a look where the seed itself cannot be the
+accent as words (§10.3).
 
 The default look's own choices (Layer B: each is one field of the preset, §10):
 
@@ -97,7 +102,8 @@ What the palette holds in every look (Layer A):
   `pill_on_well`); `fill_step(th, c)` is the next step up; `surface_fill_on(th, kind, on)` picks it for a `Surface`.
   A `CardFilled` on a well is drawn a step darker by itself: do not pick its colour by hand.
 - Words use an `Ink` (`desktop_ui`): `Primary` → `ink`, `Secondary` → `ink2`, `Tertiary` → `ink3`, `Accent`, `Danger`,
-  `Positive`, `Warning`, `OnAccent`, `OnInk` (what reads on the call to action). On a `SurfaceTone::Solid` the first
+  `Positive`, `Warning`, `OnAccent`, `OnAccentFill` (what reads on the accent's fill: a filled accent button's words),
+  `OnInk` (what reads on the call to action). On a `SurfaceTone::Solid` the first
   four are drawn in what reads on that tone (`ink_on`): pass no ink of your own.
 - The contrast floors of §2.4.
 
@@ -136,16 +142,23 @@ a surface ground 5% / 9%, its rim 30% / 40%, an outline 48% / 56%. Never mix a t
 A control or a surface is coloured by role (`buttons.pion`), never by a colour:
 
 - `Tone`: `Neutral` (the ink and the greys), `Ink` (the call to action, `Theme::cta`), `Accent` (the accent or the
-  brand), `Danger`, `Positive`, `Warning`. `Tone::color(th)` is its solid, `Tone::on(th)` what reads on it.
-- `Emphasis`: `Solid` (the tone's ground, what reads on it, the key cap's shadow and top light), `Tinted` (a wash of
+  brand), `Danger`, `Positive`, `Warning`. `Tone::color(th)` is its colour as words, a wash or an outline;
+  `Tone::fill(th)` its solid ground (the same, but `Theme::accent_fill` for `Accent`: a brand's own colour);
+  `Tone::on(th)` what reads on that ground.
+- `Emphasis`: `Solid` (the tone's fill, what reads on it, the key cap's shadow and top light), `Tinted` (a wash of
   it, `tinted`: 12% light / 22% dark, its words in it), `Outline` (a key cap edged in it: 48% / 56% of a coloured
   tone, the hairline for a neutral one, `Theme::outline_w` wide), `Quiet` (the well's grey), `Plain` (no ground).
 - `ButtonStyle::new(tone, emphasis)` is a control's whole look; `control_paint(th, style, under)` turns it into
   colours, its words kept at least `control_words_least = 3.0` on its ground in every look.
 - `desktop_ui::SurfaceTone`: `Kind` (the surface's own fill), `Tinted(tone)` (its fill washed with the tone),
-  `Solid(tone)` (the tone itself). On a solid tone the secondary and tertiary inks are 72% and 52% of what reads on
-  it at the least (`surface_tone_secondary`, `surface_tone_tertiary`), more where that would not read
-  (`solid_tone_inks`); a chosen pill on it is washed 20% (`surface_tone_pill_share`).
+  `Solid(tone)` (the tone's fill), `Wash(tone)` (its own fill under the tone's fill fading from its top to nothing at
+  its foot). On a solid tone the secondary and tertiary inks are 72% and 52% of what reads on it at the least
+  (`surface_tone_secondary`, `surface_tone_tertiary`), more where that would not read (`solid_tone_inks`); a chosen
+  pill on it is washed 20% (`surface_tone_pill_share`). A wash lays the tone at 32% in light and 48% in dark along
+  its top (`surface_wash_light`, `surface_wash_dark`; straight down, `surface_wash_angle` 180°), thinned where the
+  primary ink would read under 4.5:1 on it (`surface_wash`). Measured tops on the canvas: the default blue `#AED8FF`
+  in light (ink 10.27:1) and `#275483` in dark (ink 7.37:1, the secondary ink 2.68:1: only the primary ink is held
+  there); a lime `#9FE870` on a dark raised card is thinned to 44%. It is the one gradient the library draws.
 
 ### 2.4 Contrast floors (every look)
 
@@ -158,6 +171,9 @@ A control or a surface is coloured by role (`buttons.pion`), never by a colour:
 | `ink3` | the same | 3:1 (`contrast_ink3`; the default draws 3.95:1) | 4.5:1 |
 | `danger`, `positive`, `warning` as words | the same | never less than the default look's own, 4.5:1 at most (`contrast_state`) | 4.5:1 |
 | `on_cta` on `cta`, `on_accent` on `accent`, a control's words on its ground | | 3:1 (`ink_on_least`, `control_words_least`) | 3:1 |
+| `on_accent_fill` on a brand's own fill (one that is not the accent itself, or whose ink the preset says) | | 4.5:1 (`accent_fill_on_least`) | 4.5:1 |
+| A brand's own colour as the accent's fill | the canvas | 1.25:1 (`accent_fill_least`); under it the fill is the accent | the same |
+| A field's accent focus line (`FocusRingStyle::Accent`) | the field's own fill | 3:1 (`focus_contrast_least`) | 3:1 |
 | The accent, a brand's light and dark accents | the canvas | 3:1 (`brand_least`) | 3:1 |
 | The focus ring | the canvas | 3:1, at least 1.5pt wide and half opaque (`focus_contrast_least`, `focus_w_least`, `focus_alpha_least`) | the same |
 
@@ -188,8 +204,9 @@ a 0.5pt hairline by default) in both looks: white on white needs an edge as blac
 the look's. A `Well` and a `Pill` are edged only where the look's edge is a `Line` or `Bold`. The modal components
 (`Dialog`, `Sheet`, `CommandDialog`) add their own overlay shadow and scrim.
 
-A surface may wear a tone and an edge of its own: `Surface(tone=SurfaceTone::Tinted(tone) | Solid(tone))`,
-`Surface(edge=EdgeStyle::…)` (`edge_paint`), the same on `Card` (§2.3).
+A surface may wear a tone and an edge of its own: `Surface(tone=SurfaceTone::Tinted(tone) | Solid(tone) | Wash(tone))`,
+`Surface(edge=EdgeStyle::…)` (`edge_paint`), the same on `Card` (§2.3). The fills of the table are the theme's: a
+canvas tone other than `Standard` stands each of them at its own grey (§10.3).
 
 Shadows (`Shadow { blur, dy, ink }`; `blur` is a sigma, half a CSS blur radius), in the default finish
 (`Finish::Keycap`):
@@ -249,9 +266,18 @@ A field (`a_field.pion`, every text control and field-like trigger), in the defa
 | invalid | the same | `hair_w` in `Theme::danger` |
 | disabled | the whole drawn at `press_off_alpha` 0.5 | |
 
-The edge never changes width between states, in any look, so nothing grows or jumps as the keys come and go
-(`field_line_w(th)`: the look's edge, 1pt under `Line`, 2pt under `Bold`). Under `EdgeStyle::None` a field is filled
-with the well's grey instead (`field_fill`), clear at rest, its 0.5pt line coming with the pointer and the keys.
+The edge is drawn inside its box in every state and every look, so nothing grows or jumps as the keys come and go
+(`field_line_w(th)`: the look's edge, 1pt under `Line`, 2pt under `Bold`; in the default look one width through
+every state). Under `EdgeStyle::None` a field is filled with the well's grey instead (`field_fill`), clear at rest,
+its 0.5pt line coming with the pointer and the keys.
+
+Two choices of the preset turn a field (`with_fields`, §10.2):
+
+| Choice | Fill at rest | Edge at rest | Edge with the keys in it |
+|---|---|---|---|
+| `FieldStyle::Outlined`, `FocusRingStyle::Ink` (default) | as above | as above | the ink at 50% / 45%, `field_line_w` wide: 3.11:1 on the white field, 4.31:1 in dark |
+| `FieldStyle::Filled` | the well: `#F6F6F6` / `#2C2C2C` (`#E8E8E8` on `CanvasTone::RecessedLight`, `#383838` on `ElevatedDark`) | clear (`field_edge`), coming with the pointer | as `focus_style` says (the ink's line reads 3.07:1 on the light well, 3.94:1 on the dark one, 2.97:1 on `RecessedLight`'s) |
+| `FocusRingStyle::Accent` | | | `Theme::focus`, held to 3:1 on the field's own fill (`field_edge_focus`), `field_focus_line_w` wide: 1.5pt (`field_accent_focus_w`), or the look's edge where that is wider, grown inside the box. `#0285FF` 3.62:1 on the white field, 3.35:1 on the filled one; `#3D9BFF` 6.20:1 and 4.88:1 in dark |
 
 ## 5 Type
 
@@ -274,14 +300,19 @@ below hold in every face; the tracking column is Inter's own and is zero in any 
 | `Body` | 13 / 18 | −0.006 | 400 | body | running words, a row's title, a button at `M` (500) |
 | `Callout` | 14 / 20 | −0.010 | 400 | body | a large field, a message, a card title (600) |
 | `Headline` | 16 / 22 | −0.014 | 600 | heading | a dialog's title, a form group's title |
-| `Title3` | 18 / 24 | −0.018 | 600 | heading | a page section |
-| `Title2` | 20 / 26 | −0.022 | 600 | heading | a page title |
-| `Title1` | 24 / 30 | −0.025 | 600 | heading | a hero figure, a metric |
+| `Title3` | 18 / 24 | −0.018 | 600 (display) | heading | a page section |
+| `Title2` | 20 / 26 | −0.022 | 600 (display) | heading | a page title |
+| `Title1` | 24 / 30 | −0.025 | 600 (display) | heading | a hero figure, a metric |
 
 - Nothing a person reads is under `t_min = 11`. `desktop_audit::assert_desktop_native` fails a screen that draws one.
-- Weights by name only: `w_regular` 400, `w_medium` 500, `w_semibold` 600, `w_bold` 700. Roles: `w_commit` (600, what a
-  committing control says), `w_choice` (500, a chip, a segment, a tab), `w_section` (500), `btn_weight` (500: a
-  button's words are medium in every look at this revision), `heading_weight` (600).
+- Weights by name only: `w_regular` 400, `w_medium` 500, `w_semibold` 600, `w_bold` 700, and `w_heavy` 800 and
+  `w_black` 900 for a display weight's titles and figures alone (`snap_weight` keeps a weight to these six). Roles:
+  `w_commit` (600, what a committing control says), `w_choice` (500, a chip, a segment, a tab), `w_section` (500),
+  `btn_weight` (500: a button's words are medium in every look at this revision), `heading_weight` (600).
+- The display words (`TextStyle::display`: `Title1`, `Title2`, `Title3`, where no weight is said for them) and a
+  metric's figures take the preset's `DisplayWeight`: `Semibold` (default) titles 600, figures 700; `Bold` 700 and
+  800; `Black` 800 and 900 (`DisplayWeight::title`, `DisplayWeight::figure`). A `Headline` and every smaller style
+  keep their own weight in every look.
 - Tracking is a share of the size as drawn, so it survives Dynamic Type (`ui::font_scale`) and a subtree's own scale
   (`provide_type_scale(v, fn() { 0.92 })`, never under `t_min`). `tracking_at(size)` gives it for a size off the ladder.
 - Atoms: `Label` (any style), `Title(level=1…4)` (24, 20, 18, 16), `Body`, `Footnote`, `Caption`. `Heading(level=1…9)`
@@ -337,6 +368,10 @@ Rules:
 - A style moves every role along `radius_style_steps` (4, 6, 8, 12, 16, 20; the atomic 2 and 10 go to the role step
   past them): `Theme::corner(r)`. Measured: `Maia` / `Rhea` (+1) 8 → 12, 10 → 12; `Luma` (+2) 8 → 16, 12 → 20, 16 → 20;
   `Mira` / `Sera` (−1) 8 → 6, 10 → 8, 4 → 4 (never under `Xs`); `Lyra` squares every corner, capsules included.
+- A preset may say its corners apart from its style (`RadiusOverride`, §10.2): the style's corners are replaced, its
+  gaps kept. Measured on the roles 4 / 6 / 8 / 10 / 12 / 16: `None` 0 throughout; `Small` 4 / 4 / 6 / 8 / 8 / 12;
+  `Medium` as said; `Large` 8 / 12 / 16 / 16 / 20 / 20 (`radius_large_shift` 2). A control's corner
+  (`Theme::control_corner`) is a capsule wherever the suite says `ControlShape::Capsule`, under `None` too.
 - A corner is never drawn rounder than half its box's shorter side (`Radius::for_height`).
 
 ## 8 Glyphs, controls, targets
@@ -374,10 +409,12 @@ capsule. A press is shown as a colour (not a scale, in every look at this revisi
 accent, a state and a brand's colour alike (`Theme::pressed(base)`): the theme's `press` laid over the ground, or
 where that wash would not be seen on it (a black wash on ink) the ground turned 18% towards the canvas
 (`press_ink_to_canvas`); the pointer over it shows `hover_share` 0.6 of that (`Theme::hovered(base)`). A button by
-role: `ButtonStyle` (§2.3); round ends whatever the style: `ControlShape::Capsule`.
+role: `ButtonStyle` (§2.3); round ends whatever the style: `ControlShape::Capsule`, on one control (`shape=`) or
+across the suite (the preset's `control_shape`).
 
 Fields (`FieldSize`): `S` 28, Footnote, padding 8, glyph 14; `M` 32, Body, padding 12, glyph 14; `L` 36, Callout,
 padding 12, glyph 16. A control inside a field is 20 / 24 / 28 tall. The clear button is a 16pt disc with a 12pt cross.
+An accent focus line is 1.5pt (`field_accent_focus_w`), inside the box.
 
 | Component | Measures |
 |---|---|
@@ -390,11 +427,12 @@ padding 12, glyph 16. A control inside a field is 20 / 24 / 28 tall. The clear b
 | Dialog | at most 448 wide (alert 400, least 280), 32 off the window's sides, padding 20, corner 12; answers 32 tall, 8 apart; grows from 0.96 |
 | Sheet | at most 400 wide from a side, 8 off the window's edges, padding 20; from top or foot at most 60% of the window |
 | Drawer | at most 640 wide, rests at 55% or full, 40 left above it, grabber 36 × 4 |
-| Command palette | 560 wide, 18% down the window, corner 16, padding 8; search line 48, rows 40 in Body, 8 rows shown, headings 24 (32 after another group) in Footnote 500 |
+| Command palette | 560 wide, 18% down the window, corner 16, padding 8; search line 48 (the focus ring round its words cornered 6, `command_input_r`), rows 40 in Body, 8 rows shown, headings 24 (32 after another group) in Footnote 500 |
 | Sidebar | 244 wide, rail 48; rows 28 tall, 8 in, glyph 16, 2 between rows, nested rows 24 further in; group title 24 tall in Caption 500, 16 above a group; folds on `Motion::Medium`, key `B` with the command key |
-| Tabs | 32 tall, 12 side padding, 4 between, Body 500; underline 2pt; pill inset 2 |
+| Tabs | 32 tall, 12 side padding, 4 between, Body 500; underline 2pt over a hairline that starts under the first tab's words; pill inset 2 |
 | Segmented | `Regular` 32 / `Compact` 28, knob inset 2, corner 8, Body / Footnote 500 |
 | Switch | 32 × 20, knob 16, travel 12, target 24 tall |
+| Slider | track 4 tall, knob 16 round, row 24 tall; `SliderLook::Scrubber` the same track played in the accent's fill, knob 12 (`slider_scrubber_knob`) |
 | Check box, radio | 16 square (corner 4) / 16 round, 1pt rim, mark 12 / dot 6, 8 to the label |
 | Table | head 32 in Footnote 500 tertiary, rows 36 in Body, cells 12 in, hairline between rows; `DataTable` body 10 rows tall, 4 rows overscan |
 | List row (`Item`) | at least 36 tall, 8 in, glyph 16, hover actions 14; people rows 48 |
@@ -405,7 +443,7 @@ padding 12, glyph 16. A control inside a field is 20 / 24 / 28 tall. The clear b
 | Composer | corner 16, padding 8, 1 to 8 lines, buttons 28 |
 | Charts | card padding 16, corner 12; chart 220 tall, polar 200, KPI 160, sparkline 96 × 32; bars corner 4, line stroke 2, area fill 22% |
 | Key cap | 20 tall, Caption 500 in the monospaced face, corner 4, a 1pt lip under it |
-| Avatar | `S` 24, `M` 32, `L` 48; badge dot 8 with a 2pt ring |
+| Avatar | `S` 24, `M` 32, `L` 48; badge dot 8 with a 2pt ring; `AvatarShape::Rounded` a corner of 4 / 8 / 12 (`avatar_rounded_r`), moved by the look's corners |
 | Progress, spinner | bar 4 tall; ring 16 with a 2pt stroke; spinner 16, stroke 1.5, one turn in 800 ms |
 | Skeleton | line 12 tall, corner 4, breathing to 55% over 1600 ms |
 | Scroll bar | thumb 6 wide, 2 in, at least 24 long; holds 900 ms, fades in 200 ms |
@@ -413,9 +451,10 @@ padding 12, glyph 16. A control inside a field is 20 / 24 / 28 tall. The clear b
 
 ## 10 The suite preset
 
-`SuitePreset` (`preset.pion`) is the one source of a look: a few closed choices and one seed colour, nothing
-continuous. Nothing else defines a preset, a code or a style table, and an app never writes a `Theme`:
-`Theme::from_preset` is the one derivation. How to choose each field for a product: `STYLES.md`.
+`SuitePreset` (`preset.pion`) is the one source of a look: a few closed choices and two seed colours (a brand's
+colour and its own ink on it), nothing continuous. Nothing else defines a preset, a code or a style table, and an
+app never writes a `Theme`: `Theme::from_preset` is the one derivation. How to choose each field for a product:
+`STYLES.md`.
 
 ```pion
 ///| The library's own look with every choice said: the same preset as `SuitePreset::default()`.
@@ -441,6 +480,15 @@ pub fn default_preset_said() -> desktop_tokens::SuitePreset {
     finish: desktop_tokens::Finish::Keycap,
     feel: desktop_tokens::MotionFeel::Restrained,
     contrast: desktop_tokens::Contrast::Standard,
+    canvas_tone: desktop_tokens::CanvasTone::Standard,
+    brand_on: None,
+    radius_override: desktop_tokens::RadiusOverride::Auto,
+    control_shape: desktop_tokens::ControlShape::Auto,
+    menu_look: desktop_tokens::MenuLook::Default,
+    menu_accent: desktop_tokens::MenuAccent::Subtle,
+    display_weight: desktop_tokens::DisplayWeight::Semibold,
+    field_style: desktop_tokens::FieldStyle::Outlined,
+    focus_style: desktop_tokens::FocusRingStyle::Ink,
   }
 }
 ```
@@ -468,28 +516,66 @@ Its code is `d000tkb`.
 | `base` | 7: `Neutral`, `Stone`, `Zinc`, `Mauve`, `Olive`, `Mist`, `Taupe` | the hue the greys lean to |
 | `neutral` | 3: `NeutralChroma::Whisper`, `Soft`, `Paper` | how far they lean: at most 4 levels a channel at the middle greys; twice that; twice that and kept at the ends, the light canvas at level 246. OKLCH chroma at most 0.012 / 0.024 / 0.036 (`chroma_most`). `Soft` on the `Neutral` base changes nothing; `Paper` on it takes `Stone`'s warm lean |
 | `accent`, `chart` | 18 each (§2.2) | what is chosen and focused; a chart's five inks |
-| `brand` | `None`, or `Some(0xRRGGBBFFL)` through `with_brand(seed)` | a brand's seed said over `accent`: its light and dark accents made by `brand_pair` (§10.3) |
-| `cta` | 2: `CtaSource::Ink`, `Accent` | where the main call to action takes its colour (`Theme::cta`, `Theme::on_cta`) |
+| `brand` | `None`, or `Some(0xRRGGBBFFL)` through `with_brand(seed)` | a brand's seed said over `accent`: its light and dark accents made by `brand_pair`, its own colour kept as the accent's fill (§10.3) |
+| `brand_on` | `None`, or `Some(0xRRGGBBFFL)` through `with_brand_on(ink)` | the brand's own ink on its fill (`Theme::on_accent_fill`), held to 4.5:1 on it |
+| `cta` | 2: `CtaSource::Ink`, `Accent` | where the main call to action takes its colour (`Theme::cta`, `Theme::on_cta`): the ink, or the accent's fill and what reads on it |
 | `edge` | 4: `EdgeStyle::Hairline`, `None`, `Line`, `Bold` | `Theme::edge_w` 0.5 / 0 / 1 / 2 and the colour of every rim and hairline (§4) |
 | `finish` | 4: `Finish::Keycap`, `Flat`, `Soft`, `Hard` | the three lifts, the key cap's shadow and the top light (§3) |
 | `feel` | 3: `MotionFeel::Restrained`, `Instant`, `Lively` | how every way travels (`MOTION.md` §3) |
 | `contrast` | 2: `Contrast::Standard`, `High` | the floors of §2.4 |
+| `canvas_tone` | 5: `CanvasTone::Standard`, `OledBlack`, `ElevatedDark`, `RecessedLight`, `Branded` | how bright the canvas is and how the panels and floating steps stand over it (§10.3); a dark tone draws only a dark look, a light one only a light look, `Branded` is dark in both |
+| `radius_override` | 5: `RadiusOverride::Auto`, `None`, `Small`, `Medium`, `Large` | the corners, apart from the style's density (§7) |
+| `control_shape` | 2: `ControlShape::Auto`, `Capsule` | every button, icon button and toggle round-ended, whatever the corners |
+| `menu_look` | 3: `MenuLook::Default`, `Inverted`, `Translucent` | a menu in the look of what opens it, in the other look, or of liquid glass (`SuitePreset::menu_preset`) |
+| `menu_accent` | 2: `MenuAccent::Subtle`, `Bold` | a menu's lit row a quiet wash, or the accent's fill with what reads on it |
+| `display_weight` | 3: `DisplayWeight::Semibold`, `Bold`, `Black` | how heavy titles and a metric's figures are (§5) |
+| `field_style` | 2: `FieldStyle::Outlined`, `Filled` | a text field at rest (§4) |
+| `focus_style` | 2: `FocusRingStyle::Ink`, `Accent` | how a text field shows the keys are in it (§4) |
 | `heading`, `body` | 4 each: `FontChoice::Inter`, `System`, `Mono`, `Brand` | the faces (§5) |
 | `icons` | 4: `Lucide`, `Tabler`, `Phosphor`, `Remix` | the glyph set |
 | `material` | 2: `Solid`, `LiquidGlass` | floating chrome solid or glass (§11) |
 | `dark` | `false`, `true` | the look; the person's, said with `with_dark` |
 
-Builders, each returning a new preset: `with_dark`, `inverted` (the other look), `with_brand`, `with_cta`, `with_edge`,
-`with_finish`, `with_feel`, `with_contrast`, `with_neutral`; any other field through `SuitePreset::{ ..p, style: … }`.
+Builders, each returning a new preset: `with_dark`, `inverted` (the other look), `with_brand`, `with_brand_on`,
+`with_cta`, `with_edge`, `with_finish`, `with_feel`, `with_contrast`, `with_neutral`, `with_canvas_tone`,
+`with_radius`, `with_control_shape`, `with_menus(menu_look, menu_accent)`, `with_display_weight`,
+`with_fields(field_style, focus_style)`; `branded()` (a panel of it on its brand's deep colour) and `menu_preset()`
+(what a menu of it is drawn in); any other field through `SuitePreset::{ ..p, style: … }`.
 
 ### 10.3 What is derived
 
 - `Theme::from_preset(p)` reads `p.normalized()`, the one place a combination that cannot stand is corrected:
-  `EdgeStyle::None` with `Finish::Flat` (a surface with neither an edge nor a lift would be lost) is lifted `Soft`.
+  `EdgeStyle::None` with `Finish::Flat` (a surface with neither an edge nor a lift would be lost) is lifted `Soft`; a
+  brand colour and its ink are made opaque; a `Branded` canvas is drawn dark.
 - `brand_pair(seed, light_canvas, dark_canvas)`: in light the seed, darkened only till it reads 3:1 on the canvas; in
   dark the seed at 0.9 of its chroma (`brand_dark_chroma`), lightened till it reads as much; the hue kept. Measured on
   the default canvases: `#5B5BD6` → `#5B5BD6` / `#5C5FCC`; `#0F766E` → `#0F766E` / `#23756D`; `#F2545B` → `#F2545B` /
-  `#EA5E61`; a yellow `#FFD400` → `#B19200` (3.01:1 on white) / `#FBD53F`.
+  `#EA5E61`; a yellow `#FFD400` → `#B19200` (3.01:1 on white) / `#FBD53F`; a lime `#9FE870` → `#61A62A` (3.00:1) /
+  `#A4E67C`; a green `#1ED760` → `#00AC48` / `#42D46B`; a blue `#0D99FF` → `#0B98FE` / `#2F9AF5`.
+- The accent's fill (`Theme::accent_fill`) is the brand's seed as it is wherever it stands 1.25:1 off the canvas
+  (`accent_fill_least`), else the accent. What reads on it (`accent_fill_ink`): the brand's ink where the preset says
+  one, held to 4.5:1 (`accent_fill_on_least`); where the fill is the accent itself, `on_accent`; else white where
+  white reads 4.5:1; else a deep ink of the fill's own hue (OKLCH lightness 0.28, chroma at most 0.09), held to
+  4.5:1. Measured: the lime takes `#163100` (9.67:1; its own `#163300` 9.45:1 where said), the green `#003310`
+  (7.39:1), the yellow `#322800` (10.19:1), the blue `#002A4D` (4.88:1); the coral `#F2545B` keeps white in light
+  (it is the accent there, 3.39:1) and takes `#4B0E13` in dark (4.52:1). Under `CtaSource::Accent` these are the call
+  to action's colours.
+- A canvas tone stands the greys at its own levels (`preset_levels`), then the base, the neutral and the contrast
+  tint them as any other. Measured on the default base and contrast:
+
+| `CanvasTone` | `canvas` | `sidebar` | `sheet` | `floating` | `menu` | `well` | `pill` | `pill_on_well` | `rule` | `ink` / `ink2` / `ink3` on the canvas |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `OledBlack` (dark) | `#000000` | `#000000` | `#121212` | `#181818` | `#1C1C1C` | `#242424` | `#2C2C2C` | `#363636` | `#1E1E1E` | 19.77 / 7.19 / 6.08 |
+| `ElevatedDark` (dark) | `#1E1E1E` | `#2C2C2C` | `#282828` | `#2C2C2C` | `#303030` | `#383838` | `#3E3E3E` | `#484848` | `#323232` | 15.70 / 5.71 / 4.83 |
+| `RecessedLight` (light) | `#F0F0F0` | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#E8E8E8` | `#E2E2E2` | `#D8D8D8` | `#DEDEDE` | 13.45 / 5.96 / 3.47 |
+| `Branded`, seed `#4A154B` | `#461147` | `#461147` | `#521D52` | `#582359` | `#5C285C` | `#602D60` | `#673767` | `#724572` | `#5A265B` | 13.76 / 7.47 / 5.92 |
+| `Branded`, no brand (the default blue) | `#002B5B` | `#002B5B` | `#00356D` | `#083B73` | `#104077` | `#17447A` | `#224D80` | `#33598A` | `#0C3D75` | 13.18 / 7.25 / 5.77 |
+
+  `Standard` is §2.1's. In the look a tone does not draw (`preset_canvas_tone`) the theme is `Standard`'s. A
+  `Branded` ground takes each grey into the brand's hue at its own OKLCH lightness, the brand's chroma (0.11 at the
+  most, `branded_chroma_most`) whole at and under a lightness of 0.35 and less as it lightens, so its inks stay near
+  white. On a tone of its own the accent is held to 3:1 on that canvas too (the default blue reads 3.18:1 on the
+  grey desk, 5.82:1 on `ElevatedDark`).
 - The inks, the states and what reads on the accent are held to §2.4's floors on the preset's own canvas, well and
   pill. At standard contrast every default look already reads, so none of the default's colours moves.
 - A theme keeps the preset it was made from (`Theme::preset`); `preset_at(v)` is the whole preset a node is drawn in.
@@ -499,14 +585,21 @@ Builders, each returning a new preset: `with_dark`, `inverted` (the other look),
 A preset is written as a code (`encode` / `decode`) and as the Pion that makes it (`to_pion`). The code says the
 suite, not the look: light or dark is the person's.
 
-- A preset the first code can say whole (every choice of this revision at its default, no brand, no brand face) keeps
-  its 7-character `d` code: the tag `d`, five base-36 digits and one check digit. Every code written before stays the
-  same. There are 1 306 368 of them (`preset_count()`).
-- Any other is an `e` code: the tag `e`, six base-36 digits and a check digit, and where it has a brand colour `.` and
-  its six hexadecimal digits (`e4ydctka.5b5bd6`), the check digit taken over those too. 1 337 720 832 presets
-  (`preset_count_e()`), times any seed.
+- A preset the first code can say whole (every later choice at its default, no brand, no brand face) keeps its
+  7-character `d` code: the tag `d`, five base-36 digits and one check digit. There are 1 306 368 of them
+  (`preset_count()`).
+- One the second code can say whole (every choice past the contrast at its default, no brand ink) keeps its `e` code:
+  the tag `e`, six base-36 digits and a check digit, and where it has a brand colour `.` and its six hexadecimal
+  digits (`e4ydctka.5b5bd6`), the check digit taken over those too. 1 337 720 832 presets (`preset_count_e()`), times
+  any seed.
+- Any other is an `f` code: the tag `f`, nine base-36 digits and a check digit (11 characters), then `.rrggbb` for a
+  brand colour and `-rrggbb` for its ink where it has them, in that order, each mark and its digits taken into the
+  check digit (`f000qyo0tks` the default on `OledBlack`; `f00fhxc0tkd.9fe870-163300` a lime, its ink and capsule
+  controls). 4 815 794 995 200 presets (`preset_count_f()`), times any seed and ink.
+- Every code ever written reads as it did: a `d` code reads every later choice at its default, an `e` code every
+  choice past its own. `encode` writes the shortest of the three that says the preset whole.
 - The check digit (a Damm fold) catches every single-character error and every adjacent swap; `decode` gives `None`
-  for a wrong tag, length, digit or check.
+  for a wrong tag, length, digit, mark, order or check.
 
 ### 10.5 The five product looks
 
@@ -517,9 +610,9 @@ Each is one preset and nothing more (`product_presets()`); `packages/desktop_sho
 |---|---|---|---|
 | `SuitePreset::warm_paper()` | `e3zu3new` | `Maia`, `Stone`, `Amber`, heading `Brand`, `Paper`, `Flat` | canvas `#FAF8F4`, ink `#282622` 14.24:1, accent `#B45309`; dark canvas `#161410` |
 | `SuitePreset::finance_high_contrast()` | `ebitcto7` | `Mira`, `Line`, `Flat`, `Instant`, `High` | ink2 `#4B4B4B` 8.72:1, ink3 `#686868` 5.57:1, edges 1pt; dark ink2 13.06:1 |
-| `SuitePreset::brand_saas()` | `e4ydctka.5b5bd6` | default, `CtaSource::Accent`, brand `#5B5BD6` (`brand_saas_seed`) | call to action `#5B5BD6`, white on it 5.37:1; dark `#5C5FCC` |
+| `SuitePreset::brand_saas()` | `e4ydctka.5b5bd6` | default, `CtaSource::Accent`, brand `#5B5BD6` (`brand_saas_seed`) | call to action `#5B5BD6`, white on it 5.37:1, in dark too (its fill is the seed; the dark accent is `#5C5FCC`) |
 | `SuitePreset::brutalist()` | `eeip5yjo` | `Lyra`, `Yellow`, heading `Mono`, `Bold`, `Hard`, `Instant`, `High` | edges 2pt of the ink, every corner 0, accent `#A16207` light / `#FACC15` dark |
-| `SuitePreset::consumer_soft()` | `e9djmtpu.f2545b` | `Luma`, faces `Brand`, `Soft`, `CtaSource::Accent`, `EdgeStyle::None`, finish `Soft`, `Lively`, brand `#F2545B` (`consumer_soft_seed`) | no edges, a field filled `#F6F6F6`, card corner 20, white on the coral 3.39:1 |
+| `SuitePreset::consumer_soft()` | `e9djmtpu.f2545b` | `Luma`, faces `Brand`, `Soft`, `CtaSource::Accent`, `EdgeStyle::None`, finish `Soft`, `Lively`, brand `#F2545B` (`consumer_soft_seed`) | no edges, a field filled `#F6F6F6`, card corner 20, white on the coral 3.39:1; in dark the coral as given under `#4B0E13`, 4.52:1 |
 
 ### 10.6 Giving it, and taking it on
 
@@ -563,13 +656,16 @@ pub fn PresetWindow(root : view::View, code~ : String) -> view::View {
   `provide_material_by(v, preset)` the material; `provide_suite` both. `provide_theme(v, dark)` is the default suite
   in light or dark. With none above it a subtree is drawn in the system's light or dark.
 - `provide_look(v, f)` gives `v`'s subtree its holder's preset as `f` turns it (`inverted()`, `with_contrast(…)`,
-  `with_brand(seed)`, `with_edge(…)`): the preset is changed, never a colour, so the dark twin, the contrast and
-  every press come with it; a dialog or a menu opened inside takes it on. Call it before `v` holds anything.
+  `with_brand(seed)`, `with_edge(…)`, `branded()`, `with_canvas_tone(…)`): the preset is changed, never a colour, so
+  the dark twin, the contrast and every press come with it; a dialog or a menu opened inside takes it on. Call it
+  before `v` holds anything. The library does the same for its own: `Sidebar(look=Inverted | Branded)` gives itself
+  `inverted()` or `branded()`, and every menu opens in `menu_preset()` of its holder.
 - Read it back with `theme(v)`, `is_dark(v)`, `icon_style(v)`, `material(v)`, `preset_at(v)` (all tracked);
   `motion_feel(v)` is read untracked, once as a way sets out.
-- Switching colours, corners, edges, finishes, the brand, the neutral, the contrast, icons or the material lays
-  nothing out (`laid == 0`): every edge is drawn inside its box, and `shadow_float_room` is the largest lift of any
-  finish. The motion's feel draws nothing at all. Density and fonts lay out once, then the window rests
+- Switching colours, corners, edges, finishes, the brand and its ink, the neutral, the contrast, icons, the material,
+  the canvas tone, the corner override, the control shape, the menus, the fields or a wash lays nothing out
+  (`laid == 0`): every edge is drawn inside its box, and `shadow_float_room` is the largest lift of any finish. The
+  motion's feel draws nothing at all. Density, fonts and the display weight lay out once, then the window rests
   (`idle == 0`). `desktop_ui/src/suite_switch_test.pion` holds them all.
 
 ## 11 Platform and material
@@ -583,4 +679,5 @@ pub fn PresetWindow(root : view::View, code~ : String) -> view::View {
   floating chrome (a menu, a popover, a sheet's head, a held knob) to liquid glass; every other surface stays solid,
   and where the system asks for less transparency glass is drawn as `Solid`. Glass is drawn by the one atom
   `a_liquid_glass.pion` from `liquid_glass.pion`'s numbers. Ask for it with `provide_material` or the preset, never by
-  calling a glass primitive (`GLASS_OUTSIDE_ATOM`, `GLASS_PACKAGE`). No blur at rest.
+  calling a glass primitive (`GLASS_OUTSIDE_ATOM`, `GLASS_PACKAGE`). No blur at rest. Menus alone of glass, the rest
+  of the suite solid: `MenuLook::Translucent`.

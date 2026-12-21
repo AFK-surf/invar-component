@@ -1,7 +1,7 @@
 # invar-desktop catalog
 
 All 137 components of `desktop_ui`, in the 14 sections of `packages/playground/src/desktop_registry.pion`, generated
-from the public signatures at the library's pinned revision (`27e1ccdd`). Every component is called as
+from the public signatures at the library's pinned revision (`9766f847`). Every component is called as
 `desktop_ui::Name(parent, name=value, …)` (or as a Pion-JSX tag, `SKILL.md` §6) and returns its `view::View`.
 
 How to read a row:
@@ -17,9 +17,15 @@ How to read a row:
 - An `icon` / `glyph` / `leading` is a semantic glyph name of `scripts/desktop_icon_map.txt` (`"search"`,
   `"file-plus"`), drawn in the suite's icon style.
 - A look is said by role, never by value: `style` (`desktop_tokens::ButtonStyle`), `tone` (`SurfaceTone`, or a
-  `desktop_tokens::Tone`), `edge` (`desktop_tokens::EdgeStyle`), `look` (`SidebarLook`), `shape`
-  (`desktop_tokens::ControlShape`), `emphasis` (`desktop_tokens::Emphasis`). What each draws: `TOKENS.md` §2.3; when
-  to reach for them: `STYLES.md` §3. The "Use for" notes below describe the default look where they name a colour.
+  `desktop_tokens::Tone`), `edge` (`desktop_tokens::EdgeStyle`), `look` (`SidebarLook`, `TabsLook`,
+  `desktop_tokens::SliderLook`), `shape` (`desktop_tokens::ControlShape`, `desktop_tokens::AvatarShape`), `emphasis`
+  (`desktop_tokens::Emphasis`). What each draws: `TOKENS.md` §2.3; when to reach for them: `STYLES.md` §3. The "Use
+  for" notes below describe the default look where they name a colour.
+- What a component takes from the suite's preset is not an argument: a field filled or outlined and how it shows the
+  keys (`FieldStyle`, `FocusRingStyle`), a menu's look and its lit row (`MenuLook`, `MenuAccent`), every control a
+  capsule (`ControlShape`), corners (`RadiusOverride`), how heavy titles and a metric's figures are (`DisplayWeight`),
+  the canvas's tone (`CanvasTone`), a brand's own fill and the ink on it. Say them once on the `SuitePreset`
+  (`TOKENS.md` §10, `STYLES.md` §2).
 
 Sections: [Buttons and toggles](#buttons-and-toggles-6) · [Selection and sliders](#selection-and-sliders-8) · [Text and forms](#text-and-forms-8) · [Search and filters](#search-and-filters-6) · [Pickers and dates](#pickers-and-dates-8) · [Menus and popovers](#menus-and-popovers-10) · [Dialogs and sheets](#dialogs-and-sheets-6) · [Feedback and notices](#feedback-and-notices-10) · [Navigation and tabs](#navigation-and-tabs-7) · [Layout and surfaces](#layout-and-surfaces-26) · [Data and tables](#data-and-tables-5) · [Charts and metrics](#charts-and-metrics-15) · [Code and diffs](#code-and-diffs-7) · [AI chat and prompts](#ai-chat-and-prompts-15)
 
@@ -27,7 +33,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-6) · [Selection and slider
 
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
-| **`Button`**<br>`button.pion` | `label`, `on_press` | `kind`, `size`, `icon`, `trailing_icon`, `fill`, `disabled`, `loading`, `liquid`, `said_by`, `haptic`, `style`, `shape` | Any labelled act. `Ink` is the one main call to action of a view (ink by default, the brand under `CtaSource::Accent`); `Accent` for the single accented commit; `Outline`/`Secondary` beside it; `Ghost` in dense chrome; `Destructive` to delete; `Link` inline. `style`: a look by role over the kind's (a tinted accent, an outlined danger, a solid positive); `shape=Capsule`: round ends whatever the suite's style. | Two `Ink` buttons side by side; an icon with no words (`IconButton`); a state that stays on (`Toggle`). |
+| **`Button`**<br>`button.pion` | `label`, `on_press` | `kind`, `size`, `icon`, `trailing_icon`, `fill`, `disabled`, `loading`, `liquid`, `said_by`, `haptic`, `style`, `shape` | Any labelled act. `Ink` is the one main call to action of a view (ink by default, the brand under `CtaSource::Accent`); `Accent` for the single accented commit (on the accent's fill: a brand's own colour as it is, what reads on it its words); `Outline`/`Secondary` beside it; `Ghost` in dense chrome; `Destructive` to delete; `Link` inline. `style`: a look by role over the kind's (a tinted accent, an outlined danger, a solid positive); `shape=Capsule`: round ends whatever the suite's style. | Two `Ink` buttons side by side; an icon with no words (`IconButton`); a state that stays on (`Toggle`). |
 | **`IconButton`**<br>`icon_button.pion` | `icon`, `label`, `on_press` | `kind`, `size`, `shape`, `disabled`, `liquid`, `haptic` | A glyph-only act in a toolbar, a row or a card head. Always wrap in `Tooltip`; `label` is its spoken name. | The main commit of a form; anything whose meaning needs words. |
 | **`ButtonGroup`**<br>`button_group.pion` | `label`, `children` | `vertical`, `size` | 2–5 related buttons joined on one seam (undo/redo, a range). | Mutually exclusive choices (`Segmented`, `ToggleGroup(single=true)`). |
 | **`Toggle`**<br>`toggle.pion` | `label`, `on`, `on_change` | `icon`, `text`, `variant`, `size`, `disabled` | One formatting or view flag that stays on (bold, pin). | A setting that takes effect on its own (`Switch`); a choice among several (`ToggleGroup`). |
@@ -41,7 +47,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-6) · [Selection and slider
 | **`Switch`**<br>`switch.pion` | `label`, `on`, `on_change` | `disabled` | A setting that applies at once (auto-save). | A choice that waits for Save (`Checkbox`); a formatting flag (`Toggle`). |
 | **`Checkbox`**<br>`checkbox.pion` | `label`, `checked`, `on_change` | `mixed`, `detail`, `disabled` | One independent option, also mixed (`mixed`), with a line of detail. | An immediate system setting (`Switch`); one of several exclusive (`RadioGroup`). |
 | **`RadioGroup`**<br>`radio_group.pion` | `label`, `value`, `on_change`, `choices` | `across`, `disabled` | 2–6 exclusive choices all visible, with details. | More than ~6 (`Select`); a view switch (`Segmented`). |
-| **`Slider`**<br>`slider.pion` | `value`, `on_change`, `label` | `min`, `max`, `step`, `leading`, `trailing`, `disabled` | A continuous or stepped value where the position matters more than the number. | An exact number (`NumberInput`, `Stepper`). |
+| **`Slider`**<br>`slider.pion` | `value`, `on_change`, `label` | `min`, `max`, `step`, `leading`, `trailing`, `disabled`, `look` | A continuous or stepped value where the position matters more than the number. `look=desktop_tokens::SliderLook::Scrubber`: a media player's progress line, its played part in the accent's fill under a compact 12pt knob. | An exact number (`NumberInput`, `Stepper`). |
 | **`RangeSlider`**<br>`range_slider.pion` | `low`, `high`, `on_change`, `label` | `min`, `max`, `step`, `min_gap`, `low_label`, `high_label`, `disabled` | A low and a high bound on one track (`min_gap` keeps them apart). | A single value (`Slider`). |
 | **`Stepper`**<br>`stepper.pion` | `value`, `on_change`, `min`, `max`, `label` | `step`, `decrement_label`, `increment_label`, `disabled` | A small integer nudged up or down (seats, copies). | A wide range or a typed value (`NumberInput`). |
 | **`Rating`**<br>`rating.pion` | `label`, `value` | `on_change`, `count`, `half`, `read_only`, `disabled`, `ink` | A star score, whole or half, also read-only as a meter. | A yes/no reaction (`ReactionBar`, `MessageActions`). |
@@ -51,7 +57,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-6) · [Selection and slider
 
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
-| **`Input`**<br>`input.pion` | `field` | `placeholder`, `label`, `size`, `leading`, `prefix`, `suffix`, `clear`, `clear_label`, `mono`, `keyboard`, `max_length`, `on_submit`, `on_change`, `invalid`, `disabled` | One line of text: `FieldSize` S/M/L, a leading glyph, prefix/suffix, clear. | Search (`SearchField`); several lines (`Textarea`); a secret (`PasswordField`). |
+| **`Input`**<br>`input.pion` | `field` | `placeholder`, `label`, `size`, `leading`, `prefix`, `suffix`, `clear`, `clear_label`, `mono`, `keyboard`, `max_length`, `on_submit`, `on_change`, `invalid`, `disabled` | One line of text: `FieldSize` S/M/L, a leading glyph, prefix/suffix, clear. Outlined or filled, its focus a deep grey line or the accent's frame, as the preset says. | Search (`SearchField`); several lines (`Textarea`); a secret (`PasswordField`). |
 | **`Textarea`**<br>`textarea.pion` | `field` | `placeholder`, `label`, `rows`, `max_rows`, `max_length`, `counter`, `on_change`, `on_submit`, `invalid`, `disabled` | Several lines that grow from `rows` to `max_rows`, optional counter. | Rich or Markdown text (`MarkdownEditor`); a chat box (`ChatComposer`). |
 | **`PasswordField`**<br>`password_field.pion` | `field` | `placeholder`, `label`, `size`, `strength`, `strength_of`, `strength_word`, `strength_name`, `show_label`, `hide_label`, `revealed`, `on_reveal`, `on_submit`, `on_change`, `invalid`, `disabled` | A secret with reveal and an optional strength meter. | A one-time code (`InputOTP`). |
 | **`InputGroup`**<br>`input_group.pion` | `field` | `placeholder`, `label`, `size`, `start`, `end`, `clear`, `clear_label`, `keyboard`, `on_submit`, `on_change`, `invalid`, `disabled` | An input with text, unit, icon or button add-ons inside one box (`InputAddon`). | A single leading glyph (`Input(leading=…)`). |
@@ -88,12 +94,12 @@ Sections: [Buttons and toggles](#buttons-and-toggles-6) · [Selection and slider
 
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
-| **`DropdownMenu`**<br>`dropdown_menu.pion` | `label`, `entries`, `trigger` | `feel`, `along`, `disabled`, `host` | Acts on what a control stands for: actions, checks, radios, submenus (`MenuEntry`). | Choosing a value (`Select`); navigation; the only way to a primary act. |
+| **`DropdownMenu`**<br>`dropdown_menu.pion` | `label`, `entries`, `trigger` | `feel`, `along`, `disabled`, `host` | Acts on what a control stands for: actions, checks, radios, submenus (`MenuEntry`). Opens in the look the preset gives its menus (`MenuLook`), its lit row quiet or on the accent's fill (`MenuAccent`), as every menu does. | Choosing a value (`Select`); navigation; the only way to a primary act. |
 | **`ContextMenu`**<br>`context_menu.pion` | `entries`, `children` | `label`, `disabled`, `host` | The same acts on a right click, a long hold or the menu key inside an area. | The only way to reach an act: every entry needs another route. |
 | **`Menubar`**<br>`menubar.pion` | `menus` | `label`, `host` | An application's menus in a bar; gliding along it swaps menus at once. | A page's local actions (`Toolbar`, `DropdownMenu`). |
 | **`EditMenu`**<br>`edit_menu.pion` | `label`, `actions`, `trigger` | `feel`, `disabled`, `host` | Cut, copy, paste beside selected text. | Anything but text editing acts. |
 | **`ProfileMenu`**<br>`profile_menu.pion` | `accounts` | `current`, `on_switch`, `entries`, `label`, `named`, `switch_title`, `host` | The account switcher and account acts behind an avatar. | General settings navigation (`Sidebar`). |
-| **`CommandDialog`**<br>`command.pion` | `open`, `items`, `on_select` | `label`, `placeholder`, `empty`, `shortcut`, `rows`, `wraps` | Every act of the app by typing, on ⌘K. Opens and closes with no animation. `Command` is the inline list. | A list search with results as pages (`SearchField`); fewer than ~10 commands. |
+| **`CommandDialog`**<br>`command.pion` | `open`, `items`, `on_select` | `label`, `placeholder`, `empty`, `shortcut`, `rows`, `wraps` | Every act of the app by typing, on ⌘K. Opens and closes with no animation; Tab keeps the keys on its search line, ringed inside the palette. `Command` is the inline list. | A list search with results as pages (`SearchField`); fewer than ~10 commands. |
 | **`Popover`**<br>`popover.pion` | `open`, `label`, `trigger`, `content` | `side`, `along`, `width`, `pad`, `layer` | A little interactive content beside its control: quick settings, a small form. | Words only (`Tooltip`); a task that needs focus (`Dialog`, `Sheet`); a list of acts (`DropdownMenu`). |
 | **`HoverCard`**<br>`hover_card.pion` | `label`, `trigger`, `content` | `open_ms`, `close_ms`, `side`, `along`, `width`, `layer`, `open` | A preview of what a link, a name or an avatar stands for, on hover or focus. | Anything a person must be able to press on touch; essential information. |
 | **`Tooltip`**<br>`tooltip.pion` | `text`, `children` | `side`, `delay_ms`, `disabled`, `text_by`, `group`, `layer` | A control's name or shortcut after the pointer rests (500 ms; neighbours at once). | Information needed to use the control; interactive content (`Popover`). |
@@ -129,8 +135,8 @@ Sections: [Buttons and toggles](#buttons-and-toggles-6) · [Selection and slider
 
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
-| **`Sidebar`**<br>`sidebar.pion` | `groups`, `selected`, `on_select`, `rail` | `label`, `shortcut`, `collapse`, `expand`, `layer`, `look` | The app's places down its side: groups, badges, nested rows, a rail on ⌘B. `look`: `Recessed` (its own grey), `Flush` (the page's canvas), `Inverted` (the other look). | Views of one page (`Tabs`); a tree of files (`TreeView`). |
-| **`Tabs`**<br>`tabs.pion` | `labels`, `selected`, `on_select` | `look`, `glyphs`, `label`, `disabled`, `tone` | Views of one page: `Underline` for a document or settings pane, `Pill` for a toolbar. `tone`: the role its mark takes (the underline in the tone, the pill a wash of it). | Top-level places (`Sidebar`); 2–4 short choices of a control (`Segmented`). |
+| **`Sidebar`**<br>`sidebar.pion` | `groups`, `selected`, `on_select`, `rail` | `label`, `shortcut`, `collapse`, `expand`, `layer`, `look` | The app's places down its side: groups, badges, nested rows, a rail on ⌘B. `look`: `Recessed` (its own grey), `Flush` (the page's canvas), `Inverted` (the other look), `Branded` (the brand's deep colour, the accent's where no brand is said, in either look). | Views of one page (`Tabs`); a tree of files (`TreeView`). |
+| **`Tabs`**<br>`tabs.pion` | `labels`, `selected`, `on_select` | `look`, `glyphs`, `label`, `disabled`, `tone` | Views of one page: `Underline` for a document or settings pane (its hairline starts under the first tab's words), `Pill` for a toolbar. `tone`: the role its mark takes (the underline in the tone, the pill a wash of it). | Top-level places (`Sidebar`); 2–4 short choices of a control (`Segmented`). |
 | **`Segmented`**<br>`segmented.pion` | `labels`, `selected`, `on_select` | `size`, `glyphs`, `label`, `fill`, `disabled` | 2–5 short choices or view modes with a gliding knob. | Navigation between pages (`Tabs`, `TabNav`). |
 | **`NavigationMenu`**<br>`navigation_menu.pion` | `items` | `label` | A site-style top navigation whose one panel glides between triggers. | An app's main navigation (`Sidebar`). |
 | **`Breadcrumb`**<br>`breadcrumb.pion` | `crumbs`, `on_crumb` | `mark`, `glyphs`, `most`, `label`, `more` | The way down to the current page; folds its middle into a menu. | Sibling views (`Tabs`). |
@@ -148,7 +154,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-6) · [Selection and slider
 | **`SplitView`**<br>`resizable.pion` | `sidebar`, `detail` | `width`, `default_width`, `least`, `most`, `label`, `disabled` | A sidebar and a detail with a draggable, double-click-reset divider. | More than two panes (`ResizablePanelGroup`). |
 | **`ScrollArea`**<br>`scroll_area.pion` | `children` | `axis`, `height`, `scroll` | A bounded box that scrolls with thin overlay bars. | A long uniform list (use the windowed `DataTable`, `PeopleList`, `MessageScroller`). |
 | **`TreeView`**<br>`tree_view.pion` | `nodes`, `expanded`, `on_expand`, `selected`, `on_select` | `label`, `guides` | Nested things with guides, disclosure and arrow keys. | Flat navigation (`Sidebar`). |
-| **`Card`**<br>`card.pion` | `children` | `style`, `padded`, `tone`, `edge` | A grouped surface: `CardFilled` (flat grey) or `CardRaised` (the floating fill, the look's edge and low lift); `tone=SurfaceTone::Tinted(…)` / `Solid(…)` for a toned one (what it holds reads on it by itself), `edge` for an edge of its own; `CardHeader`, `CardFooter`, `WellGroup`, `WellRow`, `Section`. | Wrapping every block: a page is not a wall of cards. |
+| **`Card`**<br>`card.pion` | `children` | `style`, `padded`, `tone`, `edge` | A grouped surface: `CardFilled` (flat grey) or `CardRaised` (the floating fill, the look's edge and low lift); `tone=SurfaceTone::Tinted(…)` / `Solid(…)` for a toned one (what it holds reads on it by itself), `Wash(…)` for a tone fading down from its top, `edge` for an edge of its own; `CardHeader`, `CardFooter`, `WellGroup`, `WellRow`, `Section`. | Wrapping every block: a page is not a wall of cards. |
 | **`ProjectCard`**<br>`card.pion` | `title`, `subtitle`, `on_press` | `cover`, `people`, `progress`, `disabled` | A project tile with cover, people and progress. | A generic card. |
 | **`Item`**<br>`item.pion` | `title` | `subtitle`, `lead`, `trailing`, `actions`, `selected`, `on_press`, `disabled`, `status`, `meta`, `lead_mark` | A list row: lead, title, second line, trailing, hover actions, `status`/`meta`. | A table's row (`TableRow`); a menu's row (`MenuEntry`). |
 | **`PeopleList`**<br>`item.pion` | `people` | `selected`, `on_select`, `scroll` | A windowed list of people with avatars and selection (`AvatarGroup` for a cluster). | A handful of rows (`Item`). |
@@ -163,7 +169,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-6) · [Selection and slider
 | **`RadioCards`**<br>`choice_cards.pion` | `options`, `chosen`, `on_change`, `label` | `columns`, `size`, `disabled` | Options as cards, one chosen (`ChoiceTiles` for glyph tiles). | Plain options (`RadioGroup`). |
 | **`Heading`**<br>`typography.pion` | `text` | `level`, `ink`, `weight`, `lines`, `centered` | Prose on the ladder: `Heading`, `Blockquote`, `Quote`, `Em`, `Strong`, `InlineCode`, `Link`, `Inset`; plus the atoms `Label`, `Title`, `Body`, `Caption`, `Footnote`. | A size or weight written by hand. |
 | **`DirectionProvider`**<br>`direction.pion` | `dir`, `children` | (none) | A subtree read right to left: rows, insets and arrow keys flip. | Mirroring one glyph. |
-| **`Avatar`**<br>`a_avatar.pion` | `content` | `size`, `tint`, `badge`, `ring_by`, `whole` | Initials, a glyph or a picture in three sizes with a presence badge. | A generic picture (`Photo`). |
+| **`Avatar`**<br>`a_avatar.pion` | `content` | `size`, `tint`, `badge`, `ring_by`, `whole`, `shape` | Initials, a glyph or a picture in three sizes with a presence badge. `shape=desktop_tokens::AvatarShape::Rounded`: a rounded square for the disc. | A generic picture (`Photo`). |
 | **`Kbd`**<br>`a_kbd.pion` | `keys` | `quiet` | Key caps and shortcuts as the platform writes them (`Shortcut`, `PlainShortcut`). | Typing a shortcut as text ("Cmd+K"). |
 | **`Separator`**<br>`a_separator.pion` | (none) | `inset`, `tone`, `above`, `below`, `end`, `upright`, `shown` | A rule between groups or upright between items; tones `Rule`, `RuleHair`, `Cut`, `Hair`. | Space: use a gap (`Gap`, `Theme::gap`) before a line. |
 | **`AspectRatio`**<br>`card.pion` | `ratio`, `children` | (none) | A box that keeps a ratio for media and previews. | Fixed-size thumbnails. |
@@ -188,7 +194,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-6) · [Selection and slider
 | **`PieChart`**<br>`chart.pion` | `values` | `categories`, `tones`, `donut`, `height`, `tooltip`, `legend`, `name`, `format`, `label`, `on_select` | A few shares of a whole, pie or donut. | More than ~5 slices (`BreakdownChart`, `BarChart`). |
 | **`RadarChart`**<br>`chart.pion` | `data` | `categories`, `height`, `tooltip`, `format`, `label`, `on_select` | Several axes compared (`RadialBarChart` for progress rings). | Time series. |
 | **`TrendLine`**<br>`chart.pion` | `values` | `tone`, `area`, `width`, `height`, `label` | A sparkline beside a figure (`FigureLabel`, `NameLabel`). | A chart a person reads values off. |
-| **`MetricCard`**<br>`metric_card.pion` | `label`, `value`, `trend` | `format`, `change`, `up_is_good`, `caption`, `glyph`, `tone` | A headline figure with its change and a sparkline (`StatCard` without one). | A table of numbers. |
+| **`MetricCard`**<br>`metric_card.pion` | `label`, `value`, `trend` | `format`, `change`, `up_is_good`, `caption`, `glyph`, `tone` | A headline figure with its change and a sparkline (`StatCard` without one), its figures as heavy as the preset's display weight says. | A table of numbers. |
 | **`KpiChart`**<br>`metric_card.pion` | `label`, `periods` | `selected`, `on_select`, `format`, `up_is_good`, `tone`, `height` | One KPI with a period switch over a bar chart. | Several KPIs (a row of `MetricCard`). |
 | **`BreakdownChart`**<br>`breakdown_chart.pion` | `items` | `format`, `total_label`, `label` | Shares as one bar with a legend and totals (`ShareBar`, `CompactBreakdown`). | Change over time. |
 | **`CostWaterfall`**<br>`breakdown_chart.pion` | `steps` | `format`, `up_is_good`, `height`, `label`, `on_select` | How steps add to and take from a total (`MeteringChart` for quota). | Plain categories (`BarChart`). |
@@ -300,7 +306,8 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 The atoms most pages reach for: `Label` / `Title` / `Body` / `Caption` / `Footnote` (every run of text), `Glyph`
 (every icon; `optical=true` inside a disc, a square or a capsule), `Surface` (every ground: `SurfaceKind`,
 `SurfaceRadius`, `SurfaceLift`; `tone=` a `SurfaceTone`, `edge=` an `EdgeStyle` of its own), `Pressable` (every press), `Selection` (a chosen row's fill), `Separator`, `Gap`
-(a step of the spacing ladder as a spacer), `FieldFrame` (a field's box round a custom control).
+(a step of the spacing ladder as a spacer), `FieldFrame` (a field's box round a custom control). `FigureLabel` takes
+`weight_by` beside `weight` (a weight that follows the look: a metric's figures).
 
 ## Data types and constructors
 
@@ -610,8 +617,8 @@ written leading-dot: `kind={.Outline}`.
 | `SurfaceKind` | `Canvas` · `Floating` · `Menu` · `Sheet` · `Well` · `Sidebar` · `Pill` · `Raised` · `Dialog` · `Knob` · `Field` |
 | `SurfaceRadius` | `Auto` · `Capsule` · `R(Double)` · `Concentric(Double, Double)` · `Step(desktop_tokens::Radius)` · `StepIn(desktop_tokens::Radius, desktop_tokens::Spacing)` · `Control(Double)` · `Keep` |
 | `SurfaceLift` | `Flat` · `Raised` · `Float` · `Overlay` · `Knob` · `Switch` |
-| `SurfaceTone` | `Kind` · `Tinted(desktop_tokens::Tone)` · `Solid(desktop_tokens::Tone)` |
-| `SidebarLook` | `Recessed` · `Flush` · `Inverted` |
+| `SurfaceTone` | `Kind` · `Tinted(desktop_tokens::Tone)` · `Solid(desktop_tokens::Tone)` · `Wash(desktop_tokens::Tone)` |
+| `SidebarLook` | `Recessed` · `Flush` · `Inverted` · `Branded` |
 | `AnswerPart` | `Words(String)` · `Cite(Int)` |
 | `BillingStatus` | `Upcoming` · `Current` · `Paid` · `Due` · `Overdue` · `Credited` |
 | `BreadcrumbMark` | `Mark(String)` · `Words(String)` |
@@ -646,7 +653,7 @@ written leading-dot: `kind={.Outline}`.
 | `SonnerPosition` | `TopLeft` · `TopCenter` · `TopRight` · `BottomLeft` · `BottomCenter` · `BottomRight` |
 | `TableAlign` | `Start` · `Middle` · `End` |
 | `TabsLook` | `Underline` · `Pill` |
-| `Ink` | `Primary` · `Secondary` · `Tertiary` · `Accent` · `Danger` · `Positive` · `Warning` · `OnAccent` · `OnInk` |
+| `Ink` | `Primary` · `Secondary` · `Tertiary` · `Accent` · `Danger` · `Positive` · `Warning` · `OnAccent` · `OnAccentFill` · `OnInk` |
 | `Lines` | `One` · `Clip` · `Max(Int)` · `Wrap` |
 | `ToastKind` | `Plain` · `Info` · `Success` · `Warning` · `Danger` · `Loading` |
 | `ToggleVariant` | `Default` · `Outline` |
@@ -663,12 +670,21 @@ written leading-dot: `kind={.Outline}`.
 | `desktop_tokens::Tone` | `Neutral` · `Ink` · `Accent` · `Danger` · `Positive` · `Warning` |
 | `desktop_tokens::Emphasis` | `Solid` · `Tinted` · `Outline` · `Quiet` · `Plain` |
 | `desktop_tokens::ControlShape` | `Auto` · `Capsule` |
+| `desktop_tokens::AvatarShape` | `Circle` · `Rounded` |
+| `desktop_tokens::SliderLook` | `Standard` · `Scrubber` |
 | `desktop_tokens::EdgeStyle` | `None` · `Hairline` · `Line` · `Bold` |
 | `desktop_tokens::Finish` | `Flat` · `Keycap` · `Soft` · `Hard` |
 | `desktop_tokens::NeutralChroma` | `Whisper` · `Soft` · `Paper` |
 | `desktop_tokens::CtaSource` | `Ink` · `Accent` |
 | `desktop_tokens::MotionFeel` | `Instant` · `Restrained` · `Lively` |
 | `desktop_tokens::Contrast` | `Standard` · `High` |
+| `desktop_tokens::CanvasTone` | `Standard` · `OledBlack` · `ElevatedDark` · `RecessedLight` · `Branded` |
+| `desktop_tokens::RadiusOverride` | `Auto` · `None` · `Small` · `Medium` · `Large` |
+| `desktop_tokens::MenuLook` | `Default` · `Inverted` · `Translucent` |
+| `desktop_tokens::MenuAccent` | `Subtle` · `Bold` |
+| `desktop_tokens::DisplayWeight` | `Semibold` · `Bold` · `Black` |
+| `desktop_tokens::FieldStyle` | `Outlined` · `Filled` |
+| `desktop_tokens::FocusRingStyle` | `Ink` · `Accent` |
 | `desktop_tokens::FontChoice` | `Inter` · `System` · `Mono` · `Brand` |
 | `desktop_tokens::DesktopStyle` | `Vega` · `Nova` · `Maia` · `Lyra` · `Mira` · `Luma` · `Sera` · `Rhea` |
 | `desktop_tokens::DesktopPlatform` | `Mac` · `Windows` · `Linux` · `Web` |
