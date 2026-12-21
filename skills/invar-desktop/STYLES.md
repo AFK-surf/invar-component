@@ -1164,8 +1164,9 @@ pub fn ChatHome(root : view::View, preset~ : signals::Signal[desktop_tokens::Sui
 ```
 
 What the library held back, and what to say: the sidebar's ground is derived from the seed and lands a shade off the
-product's hex (§5); a second hue on one button (the product's green) is not sayable beside the brand: the nearest
-role is `ButtonStyle::new(Tone::Positive, Emphasis::Solid)`.
+product's hex (§5). Where the product's main call to action uses a second brand colour beside the sidebar's deep seed
+(a green primary button beside an aubergine sidebar), declare `.with_cta_brand(0x007A5AFFL).with_cta(desktop_tokens::CtaSource::Accent)`
+on the same preset instead of hard-coding button colours per page.
 
 Where the page is led by another colour than the sidebar's (the product's links are blue, its sidebar aubergine), the
 window's preset takes the page's seed and the box round the sidebar says the brand's first:
@@ -1268,6 +1269,126 @@ pub fn PayHome(root : view::View, preset~ : signals::Signal[desktop_tokens::Suit
 
 What the library held back, and what to say: a link or a focus ring in the lime itself would be 1.47:1 on white, so
 as words and as the ring it is `#61A62A`; the brand's `#163300` is its ink on the lime, not a second accent.
+
+### 7.5 Extending one look to unseen pages (the app shell)
+
+When a brief supplies one or two seed screens (such as a home or channel screen) and asks for unseen screens
+(settings, detail, form, empty state), the look file owns **both** the single `SuitePreset` and the persistent **app
+shell** (outer canvas, floating or inset rounded panels, navigation rail/sidebar, and any persistent footer bar). Every
+unseen screen mounts inside that one shell instead of inventing a flat form page:
+
+- **OLED floating panels**: provide `CanvasTone::OledBlack` on the root `#000000` frame, place the sidebar and main
+  pane inside rounded `Surface(kind=SurfaceKind::Sheet)` panels separated by `sp_8` gutters, and keep the persistent
+  bottom playback strip in the shell so settings and empty states never collapse into a generic dark form.
+- **Branded frame with inset workspace**: keep the branded navigation shell and any second CTA brand (`with_cta_brand`)
+  in the single look file so unseen dialogs, detail panels and settings views inherit both colours without drift.
+- **Vertical density parity**: avoid stub pages that leave the lower half of the viewport as dead canvas; group
+  secondary controls, summary cards or action footers so unseen views match the seed's rhythm.
+
+```pion
+///| One look file owning both `player_preset()` and the persistent OLED floating-panel shell, extended to an unseen
+///| Audio Settings screen without drifting to a flat form.
+
+import "desktop_tokens"
+import "desktop_ui"
+import "signals"
+import "view"
+
+///| Persistent OLED floating-panel shell: `#000000` outer frame, `#121212` rounded Sheet panes (`sp_8` gutter), and
+///| a persistent bottom playback bar shared by every unseen screen.
+#render_thread
+pub fn PlayerAppShell(
+  root : view::View,
+  preset~ : signals::Signal[desktop_tokens::SuitePreset],
+  active~ : String,
+  page~ : (view::View) -> Unit,
+) -> view::View {
+  let groups = [
+    desktop_ui::SidebarGroup::new("", items=[
+      desktop_ui::SidebarItem::new("home", "Home", icon="home"),
+      desktop_ui::SidebarItem::new("library", "Your Library", icon="layers"),
+      desktop_ui::SidebarItem::new("settings", "Audio Settings", icon="settings"),
+    ]),
+  ]
+  let at = signals::signal(64.0)
+  root.box(fn(shell : view::View) -> Unit {
+    desktop_tokens::provide_suite(shell, fn() { preset.get() })
+    let _ = shell
+    .fill()
+    .ground(view::Live::By(fn() { desktop_tokens::theme(shell).canvas }))
+    .padding(view::Live::Is((desktop_tokens::sp_8, desktop_tokens::sp_8, desktop_tokens::sp_8, desktop_tokens::sp_8)))
+    .gap(view::Live::Is(desktop_tokens::sp_8))
+    let _ = shell.box(fn(body : view::View) -> Unit {
+      let _ = body.row(view::Live::Is(true)).grow(view::Live::Is(1.0)).gap(view::Live::Is(desktop_tokens::sp_8))
+      let _ = desktop_ui::Surface(body, kind=desktop_ui::SurfaceKind::Sheet, children=fn(nav : view::View) -> Unit {
+        let _ = nav.row(view::Live::Is(true))
+        let _ = desktop_ui::Sidebar(
+          nav,
+          groups~,
+          selected=fn() { active },
+          on_select=fn(_id) { () },
+          rail=signals::signal(false),
+          look=desktop_ui::SidebarLook::Flush,
+          selection_tone=desktop_ui::SelectionTone::Tinted,
+        )
+      })
+      let _ = desktop_ui::Surface(body, kind=desktop_ui::SurfaceKind::Sheet, children=fn(main : view::View) -> Unit {
+        let _ = main
+        .grow(view::Live::Is(1.0))
+        .padding(view::Live::Is((desktop_tokens::sp_24, desktop_tokens::sp_24, desktop_tokens::sp_24, desktop_tokens::sp_24)))
+        .gap(view::Live::Is(desktop_tokens::sp_20))
+        .lines_up(view::Live::Is(Some(view::Along::Start)))
+        page(main)
+      })
+    })
+    let _ = desktop_ui::Surface(shell, kind=desktop_ui::SurfaceKind::Sheet, children=fn(bar : view::View) -> Unit {
+      let _ = bar
+      .row(view::Live::Is(true))
+      .fills_across(view::Live::Is(true))
+      .padding(view::Live::Is((desktop_tokens::sp_16, desktop_tokens::sp_10, desktop_tokens::sp_16, desktop_tokens::sp_10)))
+      .gap(view::Live::Is(desktop_tokens::sp_16))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      let _ = desktop_ui::Label(bar, text=fn() { "Late Shift — Studio Mix" }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium)
+      let _ = bar.box(fn(track : view::View) -> Unit {
+        let _ = track.grow(view::Live::Is(1.0))
+        let _ = desktop_ui::Slider(track, value=fn() { at.get() }, on_change=fn(v) { at.set(v) }, min=0.0, max=158.0, label="Now playing", look=desktop_tokens::SliderLook::Scrubber)
+      })
+      let _ = desktop_ui::Button(bar, label=fn() { "Play" }, on_press=fn() { () }, icon="play", size=desktop_ui::ButtonSize::S)
+    })
+  })
+}
+
+///| An unseen settings screen mounted inside `PlayerAppShell`, inheriting the OLED floating panes, capsule CTA and
+///| playback strip with zero local colour or radius literals.
+#render_thread
+pub fn PlayerSettings(root : view::View, preset~ : signals::Signal[desktop_tokens::SuitePreset]) -> view::View {
+  let lossless = signals::signal(true)
+  let normalize = signals::signal(true)
+  PlayerAppShell(root, preset~, active="settings", page=fn(p) {
+    let _ = desktop_ui::Title(p, text=fn() { "Audio Settings" }, level=2)
+    let _ = desktop_ui::Card(p, style=desktop_ui::CardStyle::CardRaised, children=fn(c) {
+      let _ = desktop_ui::CardHeader(c, title=fn() { "Playback quality" }, description=fn() { "Applied to local desktop audio output" })
+      let _ = c.box(fn(r : view::View) -> Unit {
+        let _ = r.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+        let _ = r.box(fn(l : view::View) -> Unit {
+          let _ = l.grow(view::Live::Is(1.0))
+          let _ = desktop_ui::Label(l, text=fn() { "Lossless streaming over Wi-Fi" })
+        })
+        let _ = desktop_ui::Switch(r, label=fn() { "Lossless streaming over Wi-Fi" }, on=fn() { lossless.get() }, on_change=fn(v) { lossless.set(v) })
+      })
+      let _ = desktop_ui::Separator(c)
+      let _ = c.box(fn(r : view::View) -> Unit {
+        let _ = r.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+        let _ = r.box(fn(l : view::View) -> Unit {
+          let _ = l.grow(view::Live::Is(1.0))
+          let _ = desktop_ui::Label(l, text=fn() { "Normalize volume" })
+        })
+        let _ = desktop_ui::Switch(r, label=fn() { "Normalize volume" }, on=fn() { normalize.get() }, on_change=fn(v) { normalize.set(v) })
+      })
+    })
+  })
+}
+```
 
 ## 8 Proving a look
 
