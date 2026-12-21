@@ -1,0 +1,253 @@
+///| A toolbar (HIG Bars › Toolbars): the actions that work on what a screen shows, never its navigation. Its helpers
+///| stand grouped at its sides in floating capsules (`IconGroup`, plain icon buttons with nothing between them), one
+///| main action between them in the middle as an accent disc, a step larger (`toolbar_primary_d`); actions past a side's
+///| room go in a last `More` button opening the screen's anchored menu out of it (`MenuHost::show`), never a menu of its
+///| own. Every target is a finger's reach (44pt / 48dp), a disabled action drawn at `0.4` and taking no press.
+///|
+///| `Foot` stands it on the screen's foot over what scrolls (`chrome_x` in, on `foot_of`: clear of the home indicator),
+///| taking no press itself between its capsules; `Inline` lays it in a row where it is put (a sheet's or a card's foot).
+///|
+///| Its motion, all on the compositor (nothing laid out a frame of it): hidden (`shown` false), a foot toolbar slides
+///| down out of the window by its own height and its room on the foot, an inline one fades where it stands, both on
+///| `m_present`; shown again on its way, it turns back from where it is drawn, as fast. A keyboard coming or going
+///| (the window laid out anew over it, `keyboard_inset`) moves a foot toolbar on from where it was drawn to its new
+///| place `toolbar_over_keyboard` over the keyboard, on `m_present` too, its speed kept where it was already moving.
+///| Its More menu leaves with it: hidden, or moved by a keyboard, the menu it opened fades where it stands. From the
+///| moment it starts hiding it takes no press and a screen reader no longer reads it. With motion reduced it fades in
+///| place and the keyboard puts it at once.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| One action of a toolbar: its name (said, never drawn), its glyph, what it does, whether it is off now.
+pub struct ToolbarItem {
+  label : String
+  icon : String
+  on_press : () -> Unit
+  disabled : () -> Bool
+}
+
+///|
+pub fn ToolbarItem::new(label : String, icon~ : String, on_press~ : () -> Unit, disabled~ : () -> Bool = fn() { false }) -> ToolbarItem {
+  ToolbarItem::{ label, icon, on_press, disabled }
+}
+
+///| Where a toolbar stands.
+#derive(Eq)
+pub enum ToolbarPlace {
+  ///| On the screen's foot, over what scrolls, moved by a keyboard.
+  Foot
+  ///| In a row where it is put.
+  Inline
+}
+
+///| How far over the window's foot a foot toolbar stands: over a keyboard `toolbar_over_keyboard`, else `foot_of`.
+fn toolbar_foot_room(v : view::View) -> Double {
+  if v.keyboard_inset() > 0.0 {
+    mobile_tokens::toolbar_over_keyboard
+  } else {
+    mobile_tokens::foot_of(v)
+  }
+}
+
+///| One side's capsule called `label`: `items` as plain icon buttons, then the More button where `more` is given (its
+///| name and what it does with the button pressed).
+fn toolbar_group(row : view::View, label : String, items : Array[ToolbarItem], more : Option[(String, (view::View) -> Unit)]) -> Unit {
+  if items.length() == 0 && more is None {
+    return
+  }
+  let _ = IconGroup(row, label~, children=fn(g : view::View) -> Unit {
+    for it in items {
+      let _ = IconButton(
+        g,
+        icon=it.icon,
+        label=it.label,
+        on_press=it.on_press,
+        kind=IconButtonKind::Plain,
+        disabled=it.disabled,
+      )
+    }
+    match more {
+      Some((more_label, open)) => {
+        let at : signals::Ref[Option[view::View]] = ui::ref_new(None)
+        let b = IconButton(g, icon="more-horizontal", label=more_label, on_press=fn() {
+          match at.v {
+            Some(v) => open(v)
+            None => ()
+          }
+        }, kind=IconButtonKind::Plain)
+        at.v = Some(b)
+      }
+      None => ()
+    }
+  })
+}
+
+///| A toolbar called `label`: `leading` grouped at its start, `primary` in its middle, `trailing` grouped at its end
+///| (each side `toolbar_side_most` at most, the More button counted at the end), `more` opened from a last More button
+///| (`more_label`) in `menu`, the screen's anchored menu. `shown`: whether it is in sight (followed).
+#render_thread
+pub fn Toolbar(
+  parent : view::View,
+  leading~ : Array[ToolbarItem] = [],
+  primary? : ToolbarItem,
+  trailing~ : Array[ToolbarItem] = [],
+  more~ : Array[MenuItem] = [],
+  menu? : MenuHost,
+  more_label~ : String = "More",
+  shown~ : () -> Bool = fn() { true },
+  place~ : ToolbarPlace = ToolbarPlace::Foot,
+  label~ : String = "Toolbar",
+) -> view::View {
+  let opens = if more.length() > 0 {
+    match menu {
+      Some(host) => Some(host)
+      None => abort("Toolbar: `more` needs the screen's `menu`")
+    }
+  } else {
+    None
+  }
+  let trailing_n = trailing.length() + (if opens is Some(_) { 1 } else { 0 })
+  if leading.length() > mobile_tokens::toolbar_side_most || trailing_n > mobile_tokens::toolbar_side_most {
+    abort("Toolbar: a side holds at most \{mobile_tokens::toolbar_side_most} actions; put the rest in `more`")
+  }
+  let foot = place == ToolbarPlace::Foot
+  // (the More button last opened from: the menu goes with it as it leaves or moves)
+  let opened_from : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let menu_goes = fn() {
+    match (opens, opened_from.v) {
+      (Some(host), Some(b)) => host.close_now_from(b)
+      _ => ()
+    }
+  }
+  let more_open : Option[(String, (view::View) -> Unit)] = match opens {
+    Some(host) =>
+    Some((more_label, fn(b : view::View) {
+      let hooked = match opened_from.v {
+        Some(v) => v.id() == b.id()
+        None => false
+      }
+      if !hooked {
+        host.goes_with(b)
+      }
+      opened_from.v = Some(b)
+      host.show(b, more)
+    }))
+    None => None
+  }
+  parent.box(fn(lane : view::View) -> Unit {
+    // (whether motion is reduced, read as each motion sets out: what it is then decides how that one goes)
+    let faded = fn() { signals::untracked(ui::reduced_motion) }
+    // (whether the way `vis` is on now slides a foot toolbar (else it fades it where it stands))
+    let slides = signals::signal(foot && !faded())
+    // (`vis`: `1` in sight, `0` out of it; with motion reduced, how opaque it is)
+    let vis = motion::NodeWay::new(if signals::untracked(shown) { 1.0 } else { 0.0 })
+    // (how far a foot toolbar is drawn off where the window lays it: a keyboard came or went on its way)
+    let lift = motion::NodeWay::new(0.0)
+    // (its height and room on the foot as last laid out: what `vis` moves it by a unit)
+    let tall : signals::Ref[Double] = ui::ref_new(mobile_tokens::toolbar_primary_d + signals::untracked(fn() { mobile_tokens::foot_of(lane) }))
+    let go_vis = fn(to : Double) {
+      slides.set(foot && !faded())
+      if foot && !faded() {
+        // (turned back on its way, it reverses as a spring does: a turn said so, for the steady-sizes check)
+        mobile_tokens::go_way(vis, lane, to, mobile_tokens::m_present, reach=tall.v, tint=0.0, marks_turn=true)
+      } else {
+        let tint = signals::untracked(fn() { mobile_tokens::fade_tint_any([mobile_tokens::theme(lane).floating, mobile_tokens::theme(lane).accent]) })
+        mobile_tokens::go_way(vis, lane, to, mobile_tokens::m_present, reach=0.0, tint~, reduced_fade_ms=mobile_tokens::fade_out_ms)
+      }
+    }
+    lane.reacts(shown, at_start=false, fn(on : Bool) -> Unit {
+      if !on {
+        menu_goes()
+      }
+      go_vis(if on { 1.0 } else { 0.0 })
+    })
+    if foot {
+      let _ = lane
+      .over(view::Live::Is(true))
+      .points(view::Live::Is(false))
+      .lies_along(view::Live::Is(view::Lies::End))
+      .padding(view::Live::By(fn() { (mobile_tokens::chrome_x, 0.0, mobile_tokens::chrome_x, toolbar_foot_room(lane)) }))
+      // (the window laid out anew (a keyboard coming or going): on from where it was drawn, as fast, to its new place)
+      let lane_size = base_overlay_size(lane)
+      let rest_was : signals::Ref[Double] = ui::ref_new(
+        signals::untracked(fn() {
+          let h = lane_size().1
+          if h > 0.0 { h - toolbar_foot_room(lane) } else { -1.0 }
+        }),
+      )
+      lane.reacts(fn() { lane_size().1 - toolbar_foot_room(lane) }, at_start=false, fn(rest : Double) {
+        let was = rest_was.v
+        rest_was.v = rest
+        if was < 0.0 || rest == was {
+          return
+        }
+        menu_goes()
+        if faded() {
+          lift.put(0.0)
+          return
+        }
+        let now = lane.cause_at()
+        let v = lift.speed_at(now)
+        lift.put(lift.value_at(now) - (rest - was))
+        mobile_tokens::go_way(lift, lane, 0.0, mobile_tokens::m_present, reach=1.0, tint=0.0, velocity=v, marks_turn=true)
+      })
+    } else {
+      let _ = lane.fills_across(view::Live::Is(true))
+    }
+    let _ = lane.box(fn(moved : view::View) -> Unit {
+      let _ = moved.fills_across(view::Live::Is(true))
+      if foot {
+        let _ = mobile_tokens::moved_by_way(moved, lift, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+          (0.0, lift.value_at(t))
+        })
+      }
+      let _ = moved.box(fn(row : view::View) -> Unit {
+        let _ = row
+        .row(view::Live::Is(true))
+        .fills_across(view::Live::Is(true))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        .gap(view::Live::Is(mobile_tokens::toolbar_gap))
+        .presses(view::Live::By(shown))
+        .hides(view::Live::By(fn() { !shown() }))
+        .alpha(view::Live::By(fn() { if slides.get() { 1.0 } else { vis.shown(row) } }))
+        said_group(row, label)
+        if foot {
+          let _ = mobile_tokens::moved_by_way(row, vis, fn(_w : Double, h : Double, t : Double) -> (Double, Double) {
+            let room = signals::untracked(fn() { toolbar_foot_room(row) })
+            if h > 0.0 {
+              tall.v = h + room
+            }
+            if signals::untracked(fn() { slides.get() }) { (0.0, (1.0 - vis.value_at(t)) * (h + room)) } else { (0.0, 0.0) }
+          })
+        }
+        let _ = row.box(fn(start : view::View) -> Unit {
+          let _ = gives_way(start).row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+          toolbar_group(start, label, leading, None)
+        })
+        match primary {
+          Some(p) => {
+            let _ = IconButton(
+              row,
+              icon=p.icon,
+              label=p.label,
+              on_press=p.on_press,
+              kind=IconButtonKind::Accent,
+              size=mobile_tokens::toolbar_primary_d,
+              glyph=mobile_tokens::toolbar_primary_glyph,
+              disabled=p.disabled,
+            )
+          }
+          None => ()
+        }
+        let _ = row.box(fn(end : view::View) -> Unit {
+          let _ = gives_way(end).row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).lies_along(view::Live::Is(view::Lies::End))
+          toolbar_group(end, label, trailing, more_open)
+        })
+      })
+    })
+  })
+}

@@ -1,0 +1,451 @@
+///| Who is in something (molecule: avatars and a line of words, laid out): up to three people's avatars overlapping in
+///| a row, each ringed apart from the one before it by the ground they stand on (`Ringed`, `badge_ring`), the later
+///| over the earlier, initials their first alone (`avatar_stack_face`); past three, one more disc of the same size and
+///| ring on the pill grey telling how many more (`+N`). Beside them a summary that counts once, by the total, never by
+///| a remainder another number could contradict ("6 people, including Lin and Mia" / "林、Mia 等 6 人"), wrapped as the
+///| room asks (vertically centred on the discs while beside; under them where too little is left beside), names cut past
+///| `avatar_stack_name_most` at a grapheme's end, the count never cut. However many people there are, it asks for the
+///| first three once (one read shared by discs, colours, summary and reading) and the total: at most four discs, at
+///| most three pictures. The whole is one target (`a_pressable`, `Sink`) read once with whole names and the total
+///| ("Participants: 6 people, including Lin Park and Mia Kovac"); what it opens (a page listing everyone,
+///| `PeopleList`) is its caller's. Nobody: the words for none alone, no discs, no target; or nothing at all where
+///| those are blank.
+
+import "mobile_tokens"
+import "signals"
+import "text"
+import "view"
+
+///| A person in a stack: their name (the summary cuts it, a screen reader reads it whole), their avatar, and its tint.
+#derive(Eq)
+pub struct Participant {
+  name : String
+  avatar : AvatarContent
+  tint : AvatarTint
+}
+
+///| `name` with `avatar` (their initials unless said), on `tint` (their own hue, `avatar_tint_of(name)`, unless said).
+pub fn Participant::new(name : String, avatar? : AvatarContent, tint? : AvatarTint) -> Participant {
+  let avatar = match avatar {
+    Some(a) => a
+    None => AvatarContent::Initials(m_avatar_stack_initials(name))
+  }
+  let tint = match tint {
+    Some(t) => t
+    None => avatar_tint_of(name)
+  }
+  Participant::{ name, avatar, tint }
+}
+
+///| Their name.
+pub fn Participant::name(self : Participant) -> String {
+  self.name
+}
+
+///| Their avatar.
+pub fn Participant::avatar(self : Participant) -> AvatarContent {
+  self.avatar
+}
+
+///| Their avatar's tint.
+pub fn Participant::tint(self : Participant) -> AvatarTint {
+  self.tint
+}
+
+///| What a stack says of the people in it: its summary (of the names shown, each cut, and how many there are in all);
+///| what a screen reader reads of it (of the same names whole); and what it says of nobody (`""`: it is not there).
+pub struct PeopleWords {
+  summary : (Array[String], Int) -> String
+  said : (Array[String], Int) -> String
+  none : String
+}
+
+///| Words of a stack's own.
+pub fn PeopleWords::new(summary~ : (Array[String], Int) -> String, said~ : (Array[String], Int) -> String, none~ : String) -> PeopleWords {
+  PeopleWords::{ summary, said, none }
+}
+
+///| How many people, in English (a no-break space before the noun: never wrapped apart).
+fn m_avatar_stack_people_en(n : Int, nbsp~ : Bool = true) -> String {
+  let space = if nbsp { "\u{A0}" } else { " " }
+  "\{n}\{space}\{if n == 1 { "person" } else { "people" }}"
+}
+
+///| `s` with its last space no-break when the last word is short (at most 8 half-widths): wrapped, it never ends on a
+///| short word alone ("… and Mia", not "Mia"), while a long name stays free to take its own line rather than splitting
+///| mid-word.
+fn m_avatar_stack_keep_last(s : String) -> String {
+  let mut i = s.length() - 1
+  while i >= 0 {
+    if s.code_unit_at(i).to_int() == 0x20 {
+      let mut j = i + 1
+      let mut w = 0
+      while j < s.length() {
+        let next = text::next_grapheme_utf8(s, j)
+        w = w + m_avatar_stack_units(s, j)
+        j = if next > j { next } else { j + 1 }
+      }
+      if w > 8 {
+        return s
+      }
+      return s.slice(0, i) + "\u{A0}" + s.slice(i + 1, s.length())
+    }
+    i = i - 1
+  }
+  s
+}
+
+///| The English summary, its spaces as said.
+fn m_avatar_stack_summary_en(names : Array[String], total : Int) -> String {
+  let n = names.length()
+  if total <= 0 || n == 0 {
+    ""
+  } else if total == 1 || n == 1 {
+    names[0]
+  } else if total == 2 || n == 2 && total <= mobile_tokens::avatar_stack_most {
+    "\{names[0]} and \{names[1]}"
+  } else if total <= mobile_tokens::avatar_stack_most {
+    "\{names[0]}, \{names[1]} and \{names[2]}"
+  } else {
+    "\{m_avatar_stack_people_en(total)}, including \{names[0]} and \{names[1]}"
+  }
+}
+
+///| The summary in English: "Lin", "Lin and Mia", "Lin, Mia and Kai"; past three the total alone counts: "6 people,
+///| including Lin and Mia". Its last word held to the one before (a no-break space): wrapped, it never ends on a word
+///| alone ("… and / Mia").
+pub fn people_summary_en(names : Array[String], total : Int) -> String {
+  m_avatar_stack_keep_last(m_avatar_stack_summary_en(names, total))
+}
+
+///| A space where a Chinese word meets a Latin name or a digit: after `left` when it ends in a Latin letter or digit.
+fn m_avatar_stack_space_after(left : String) -> String {
+  if left.length() > 0 && m_avatar_stack_ascii_alnum(left.code_unit_at(left.length() - 1).to_int()) { " " } else { "" }
+}
+
+///| A space before `right` when it starts with a Latin letter or digit.
+fn m_avatar_stack_space_before(right : String) -> String {
+  if right.length() > 0 && m_avatar_stack_ascii_alnum(right.code_unit_at(0).to_int()) { " " } else { "" }
+}
+
+///| Whether byte `c` starts a letter: an ASCII one, or any character past ASCII (never a digit, a space or a mark).
+fn m_avatar_stack_letter(c : Int) -> Bool {
+  (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || c >= 0xC0
+}
+
+///| Whether byte `c` is an ASCII letter or digit.
+fn m_avatar_stack_ascii_alnum(c : Int) -> Bool {
+  (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A)
+}
+
+///| The Chinese summary, its spaces as said.
+fn m_avatar_stack_summary_zh(names : Array[String], total : Int) -> String {
+  let n = names.length()
+  if total <= 0 || n == 0 {
+    ""
+  } else if total == 1 || n == 1 {
+    names[0]
+  } else if total == 2 || n == 2 && total <= mobile_tokens::avatar_stack_most {
+    "\{names[0]}\{m_avatar_stack_space_after(names[0])}和\{m_avatar_stack_space_before(names[1])}\{names[1]}"
+  } else if total <= mobile_tokens::avatar_stack_most {
+    "\{names[0]}、\{names[1]}\{m_avatar_stack_space_after(names[1])}和\{m_avatar_stack_space_before(names[2])}\{names[2]}"
+  } else {
+    "\{names[0]}、\{names[1]}\{m_avatar_stack_space_after(names[1])}等\u{A0}\{total}\u{A0}人"
+  }
+}
+
+///| The summary in Chinese: "林"、"林和 Mia"、"林、Mia 和陈杰"; past three the total alone counts: "林、Mia 等 6 人". The count
+///| held to its words (no-break spaces) and a Latin name at its end to the word before: never a count or a name alone
+///| on its last line.
+pub fn people_summary_zh(names : Array[String], total : Int) -> String {
+  m_avatar_stack_keep_last(m_avatar_stack_summary_zh(names, total))
+}
+
+///| What a screen reader reads, in English: the names and the total, "Participants: Lin, Mia and Kai, 3 people";
+///| past three, "Participants: 6 people, including Lin Park and Mia Kovac".
+pub fn people_said_en(names : Array[String], total : Int) -> String {
+  if total <= 0 {
+    ""
+  } else if total > mobile_tokens::avatar_stack_most && names.length() >= 2 {
+    "Participants: \{m_avatar_stack_people_en(total, nbsp=false)}, including \{names[0]} and \{names[1]}"
+  } else {
+    "Participants: \{m_avatar_stack_summary_en(names, total)}, \{m_avatar_stack_people_en(total, nbsp=false)}"
+  }
+}
+
+///| What a screen reader reads, in Chinese: "参与者：林、Mia 和陈杰，共 3 人"; past three, "参与者：林、Mia 等 1000 人".
+pub fn people_said_zh(names : Array[String], total : Int) -> String {
+  if total <= 0 {
+    ""
+  } else if total > mobile_tokens::avatar_stack_most && names.length() >= 2 {
+    "参与者：\{names[0]}、\{names[1]}\{m_avatar_stack_space_after(names[1])}等 \{total} 人"
+  } else {
+    "参与者：\{m_avatar_stack_summary_zh(names, total)}，共 \{total} 人"
+  }
+}
+
+///| A stack's words in English.
+pub fn people_words_en() -> PeopleWords {
+  PeopleWords::{ summary: people_summary_en, said: people_said_en, none: "No participants yet" }
+}
+
+///| A stack's words in Chinese.
+pub fn people_words_zh() -> PeopleWords {
+  PeopleWords::{ summary: people_summary_zh, said: people_said_zh, none: "还没有参与者" }
+}
+
+///| How many of `total` people a stack shows as themselves (at most `avatar_stack_most`), and whether a `+N` disc
+///| follows them.
+pub fn avatar_stack_shown(total : Int) -> (Int, Bool) {
+  let most = mobile_tokens::avatar_stack_most
+  if total <= 0 {
+    (0, false)
+  } else if total <= most {
+    (total, false)
+  } else {
+    (most, true)
+  }
+}
+
+///| What a `+N` disc of `size` writes for `more` people: "+5", past the most it counts ("+99" on M and L, "+9" on S)
+///| "99+" / "9+".
+pub fn avatar_stack_more_words(more : Int, size~ : AvatarSize = AvatarSize::M) -> String {
+  let most = mobile_tokens::avatar_stack_more_most(size.d())
+  if more > most { "\{most}+" } else { "+\{more}" }
+}
+
+///| How wide a stack's discs are for `total` people at `size` (rings said): `0` for nobody.
+pub fn avatar_stack_width(total : Int, size~ : AvatarSize = AvatarSize::M) -> Double {
+  let (shown, more) = avatar_stack_shown(total)
+  let k = shown + (if more { 1 } else { 0 })
+  if k == 0 {
+    return 0.0
+  }
+  let side = size.d() + 2.0 * mobile_tokens::badge_ring
+  side + (k - 1).to_double() * (side - mobile_tokens::avatar_stack_overlap(size.d()))
+}
+
+///| How many half-widths the grapheme of `s` from byte `i` takes: `2` where its first character is past the two-byte
+///| range of UTF-8 (Chinese, Japanese, Korean, an emoji), else `1`.
+fn m_avatar_stack_units(s : String, i : Int) -> Int {
+  if s.code_unit_at(i).to_int() >= 0xE0 { 2 } else { 1 }
+}
+
+///| `name` as a summary writes it: whole up to `avatar_stack_name_most` half-widths, else cut at the end of the last
+///| grapheme (`text::next_grapheme_utf8`) that leaves a half-width for its `…`.
+pub fn avatar_stack_name_cut(name : String) -> String {
+  let most = mobile_tokens::avatar_stack_name_most
+  let mut used = 0
+  let mut i = 0
+  let mut fits = 0
+  while i < name.length() {
+    let next = text::next_grapheme_utf8(name, i)
+    used = used + m_avatar_stack_units(name, i)
+    if used <= most - 1 {
+      fits = next
+    }
+    if used > most {
+      // (past the bound: stop there)
+      return name.slice(0, fits) + "…"
+    }
+    i = if next > i { next } else { i + 1 }
+  }
+  name
+}
+
+///| The first grapheme of `s` (`""` for none).
+fn m_avatar_stack_first(s : String) -> String {
+  if s.length() == 0 { "" } else { s.slice(0, text::next_grapheme_utf8(s, 0)) }
+}
+
+///| What a person's disc in a stack shows: their first initial alone (the next disc covers a third of it, where a
+///| second would be: as `S` avatars do), a glyph or a picture as it is.
+pub fn avatar_stack_face(c : AvatarContent) -> AvatarContent {
+  match c {
+    Initials(s) => AvatarContent::Initials(m_avatar_stack_first(s))
+    _ => c
+  }
+}
+
+///| The initials a name gives where none are said: a Chinese name its first character, else the first letters of its
+///| first two words (a word that starts with no letter, a number, gives none).
+fn m_avatar_stack_initials(name : String) -> String {
+  let first = m_avatar_stack_first(name)
+  if first == "" || first.code_unit_at(0).to_int() >= 0xE0 {
+    return first
+  }
+  let mut i = 0
+  while i < name.length() {
+    let next = text::next_grapheme_utf8(name, i)
+    if name.code_unit_at(i).to_int() == 0x20 && next < name.length() && m_avatar_stack_letter(name.code_unit_at(next).to_int()) {
+      return first + name.slice(next, text::next_grapheme_utf8(name, next))
+    }
+    i = if next > i { next } else { i + 1 }
+  }
+  first
+}
+
+///| The names of `people`, each cut as a summary writes it.
+fn m_avatar_stack_cut_names(people : Array[Participant]) -> Array[String] {
+  let out : Array[String] = []
+  for p in people {
+    out.push(avatar_stack_name_cut(p.name))
+  }
+  out
+}
+
+///| The names of `people`, whole.
+fn m_avatar_stack_names(people : Array[Participant]) -> Array[String] {
+  let out : Array[String] = []
+  for p in people {
+    out.push(p.name)
+  }
+  out
+}
+
+///| The people in something: `person(i)` (followed) for the first three alone (`i < 3`), asked once each as they
+///| change (`signals::memo_by`: discs, colours, summary and reading share it), however many there are in all (`total`,
+///| followed). Their avatars `size` across, in a row, each ringed apart from the one before, its ground and ink
+///| following its person (a slot made again only as its tint changes); past three a `+N` disc; beside them (or under
+///| them, with too little room) the summary `words` makes. `on_press`: the whole is one target read as `words.said`
+///| says (it opens the list of everyone: `PeopleList` on a pushed page, the caller's). Nobody: `words.none` alone (no
+///| discs, no target), or nothing at all if that is blank. `summary`: the words shown (else the discs alone, still read
+///| whole).
+#render_thread
+pub fn AvatarStack(
+  parent : view::View,
+  person~ : (Int) -> Participant,
+  total~ : () -> Int,
+  size~ : AvatarSize = AvatarSize::M,
+  words~ : PeopleWords = people_words_en(),
+  summary~ : Bool = true,
+  on_press? : () -> Unit,
+) -> view::View {
+  let d = size.d()
+  let r = d / 2.0
+  let side = d + 2.0 * mobile_tokens::badge_ring
+  let step = side - mobile_tokens::avatar_stack_overlap(d)
+  // (the first three, read once per change of them or of how many there are)
+  let firsts = signals::memo_by(
+    fn() {
+      let (shown, _) = avatar_stack_shown(total())
+      let out : Array[Participant] = []
+      for i = 0; i < shown; i = i + 1 {
+        out.push(person(i))
+      }
+      out
+    },
+    fn(k) { k },
+    fn(a, b) { a == b },
+    fn(a, b) { a == b },
+  )
+  let at = fn(i : Int) -> Option[Participant] {
+    let all = firsts.get()
+    if i < all.length() { Some(all[i]) } else { None }
+  }
+  parent.box(fn(o : view::View) -> Unit {
+    // (somebody or nobody: a target of discs and words, or the words for none alone)
+    o.pick(fn() { total() > 0 }, fn(k : view::View, any : Bool) -> Unit {
+      if !any {
+        if words.none != "" {
+          let _ = Label(k, text=fn() { words.none }, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::Secondary, lines=Lines::Wrap)
+        }
+        return
+      }
+      let row = k.box(fn(target : view::View) -> Unit {
+        let _ = target.by_room(fn(held : view::View, room : view::Room) -> Unit {
+          let _ = held.box(fn(row : view::View) -> Unit {
+            if on_press is Some(_) {
+              pressable_sink_of(row, by=target)
+            }
+            // (beside the discs while the words keep `avatar_stack_words_least` there at the size words are drawn; else
+            // under them)
+            let beside = fn() {
+              summary &&
+              room.width() - avatar_stack_width(total(), size~) - mobile_tokens::avatar_stack_words_gap >=
+              mobile_tokens::avatar_stack_words_least * mobile_tokens::type_scale()
+            }
+            let _ = row
+            .row(view::Live::By(beside))
+            .gap(view::Live::By(fn() { if beside() { mobile_tokens::avatar_stack_words_gap } else { mobile_tokens::avatar_stack_words_under } }))
+            // (beside them: discs as tall as two lines of the summary (M, L) stand on the middle of all of it, as a
+            // face beside a row's two lines; small ones (S) on the middle of its first line, a summary that wraps going
+            // on under it, never the discs floating between its lines)
+            let first_line = fn() { mobile_tokens::TextStyle::Subheadline.line() * mobile_tokens::type_scale() }
+            let on_first = fn() { beside() && side < first_line() * 1.5 }
+            let _ = row.lines_up(view::Live::By(fn() {
+              if on_first() {
+                Some(view::Along::Start)
+              } else if beside() {
+                Some(view::Along::Middle)
+              } else {
+                None
+              }
+            }))
+            // (made again only as how many discs there are changes: who is on them is followed in place)
+            row.pick(fn() { let (shown, more) = avatar_stack_shown(total()); shown * 2 + (if more { 1 } else { 0 }) }, fn(
+              ds : view::View,
+              key : Int,
+            ) -> Unit {
+              let shown = key / 2
+              let more = key % 2 == 1
+              let discs = shown + (if more { 1 } else { 0 })
+              let _ = ds.box(fn(s : view::View) -> Unit {
+                let _ = s.fixed(side + (discs - 1).to_double() * step, side).shrink(view::Live::Is(0.0)).points(view::Live::Is(false))
+                let _ = s.margin(view::Live::By(fn() {
+                  let over = if on_first() { (first_line() - side) / 2.0 } else { 0.0 }
+                  (0.0, if over > 0.0 { over } else { 0.0 }, 0.0, 0.0)
+                }))
+                // (the earliest first, so each later one is drawn over the one before it; each slot made again only as
+                // its person's tint changes, its face followed in place; initials cut to their first, whole at every size)
+                for i = 0; i < shown; i = i + 1 {
+                  let slot_at = i
+                  let _ = s.box(fn(slot : view::View) -> Unit {
+                    let _ = slot.fixed(side, side)
+                    slot.pick(fn() { match at(slot_at) { Some(p) => p.tint; None => AvatarTint::Neutral } }, fn(
+                      sv : view::View,
+                      tint : AvatarTint,
+                    ) -> Unit {
+                      let _ = Ringed(sv, r~, children=fn(b) {
+                        let _ = Avatar(b, content=fn() {
+                          match at(slot_at) {
+                            Some(p) => avatar_stack_face(p.avatar)
+                            None => AvatarContent::Initials("")
+                          }
+                        }, size~, tint~, whole=true)
+                      })
+                    }, at_once=true, contents=true)
+                  })
+                  .over(view::Live::Is(true), edges=(Some(step * slot_at.to_double()), Some(0.0), None, None))
+                }
+                if more {
+                  let _ = Ringed(s, r~, children=fn(b) {
+                    let _ = Avatar(b, content=fn() {
+                      AvatarContent::Initials(avatar_stack_more_words(total() - mobile_tokens::avatar_stack_most, size~))
+                    }, size~, tint=AvatarTint::Neutral, whole=true)
+                  })
+                  .over(view::Live::Is(true), edges=(Some(step * shown.to_double()), Some(0.0), None, None))
+                }
+              })
+            }, at_once=true, contents=true)
+            if summary {
+              let _ = Label(row, text=fn() { (words.summary)(m_avatar_stack_cut_names(firsts.get()), total()) }, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::Secondary, lines=Lines::Wrap)
+              .grow(view::Live::By(fn() { if beside() { 1.0 } else { 0.0 } }))
+              .shrink(view::Live::Is(1.0))
+              .min_width(view::Live::Is(Some(0.0)))
+              .margin(view::Live::By(fn() {
+                let under = if on_first() { (side - first_line()) / 2.0 } else { 0.0 }
+                (0.0, if under > 0.0 { under } else { 0.0 }, 0.0, 0.0)
+              }))
+            }
+          })
+        })
+      })
+      let said = fn() { (words.said)(m_avatar_stack_names(firsts.get()), total()) }
+      match on_press {
+        Some(f) => { let _ = pressable(row, label=said, on_press=f, feel=PressFeel::None) }
+        None => { let _ = row.says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=said())) })) }
+      }
+    }, at_once=true, contents=true)
+  })
+}

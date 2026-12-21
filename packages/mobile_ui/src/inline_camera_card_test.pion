@@ -1,0 +1,134 @@
+import "hostapi"
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+// InlineCameraCard's `viewfinder` holding Invar's own live camera preview (ui::NativeView::camera): the card's flip
+// (`front`) turns the camera, and its controls move over the preview by the compositor alone. A Tester's fake host
+// opens no camera until the test says it has one (Tester::cameras_here) and says how it stands (Tester::set_camera).
+
+///| A phone of `platform` holding the card, its viewfinder a camera facing as `front` says (kept in `held`), opened
+///| once `on` is set: the fake host's camera (or none) said before it opens.
+fn inline_camera_card_test_phone(front : signals::Signal[Bool], held : Array[ui::NativeView], on : signals::Signal[Bool], platform : Int) -> ui::Tester {
+  let flash = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, if platform == 2 { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      p.show(fn() { on.get() }, fn(s : view::View) {
+        let _ = s.fill()
+        let _ = InlineCameraCard(s, on_back=fn() { () }, on_take=fn() { () }, flash~, front~, viewfinder=fn(vf : view::View) -> Unit {
+          let cam = ui::NativeView::camera(front=signals::untracked(fn() { front.get() }))
+          held.push(cam)
+          let _ = ui::native(vf, cam).fill()
+          vf.reacts(fn() { front.get() }, fn(f : Bool) { cam.set_camera_front(f) })
+        })
+      })
+    })
+  }, w=393.0, h=852.0, platform~, finish=false)
+  t
+}
+
+///| What the fake host was asked of `cam`'s camera turns (op 30), in order.
+fn inline_camera_card_test_turns(t : ui::Tester, cam : ui::NativeView) -> Array[String] {
+  let out : Array[String] = []
+  for l in t.views() {
+    if l.starts_with("control \{cam.id()} 30 ") {
+      out.push(l)
+    }
+  }
+  out
+}
+
+///| Whether the last frame drew `cam`'s picture (its hole), and its rect.
+fn inline_camera_card_test_hole(t : ui::Tester, cam : ui::NativeView) -> Option[(Double, Double)] {
+  let tex = (hostapi::view_tex_base + cam.id()).to_double()
+  for a in t.drawn_instances() {
+    if a.length() > 20 && a[5] == 9.0 && a[20] == tex {
+      return Some((a[2], a[3]))
+    }
+  }
+  None
+}
+
+///|
+test "inline_camera_card: a host without a camera opens none, read as unsupported; the card and its flip still work over it, nothing asked of the host, on iOS and Android" {
+  for platform in [1, 2] {
+    let front = signals::signal(true)
+    let held : Array[ui::NativeView] = []
+    let on = signals::signal(false)
+    let t = inline_camera_card_test_phone(front, held, on, platform)
+    t.cameras_here(false)
+    on.set(true)
+    let _ = t.frames(30, ms=1000.0 / 120.0)
+    debug_assert(held.length() == 1, "one camera made")
+    let cam = held[0]
+    debug_assert(!cam.here() && cam.camera_state() == ui::CameraState::Unsupported, "unsupported")
+    debug_assert(t.views().contains("refused open 6 front"), "asked for the front camera and refused: \{t.views().join(" | ")}")
+    debug_assert(inline_camera_card_test_hole(t, cam) is None, "no picture drawn")
+    let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.click(view::Role::Button, label="More controls") }, frames=72, exempt=2, label="unsupported controls")
+    t.click(view::Role::Button, label="Use back camera")
+    let _ = t.frames(30, ms=1000.0 / 120.0)
+    debug_assert(!signals::untracked(fn() { front.get() }), "the flip said back")
+    debug_assert(inline_camera_card_test_turns(t, cam).length() == 0 && t.views().length() == 1, "nothing asked of a camera never opened: \{t.views().join(" | ")}")
+    mobile_audit::assert_mobile_native(t, label="unsupported \{platform}", android=platform == 2)
+    mobile_audit::assert_idle_quiet(t, label="unsupported \{platform}")
+    cam.close()
+    t.dispose()
+  }
+}
+
+///|
+test "inline_camera_card: the card's flip turns Invar's own camera preview (NativeView::camera), its picture over the whole card under the controls, the controls rising over it with nothing laid out, at rest drawing nothing" {
+  for platform in [1, 2] {
+    let front = signals::signal(true)
+    let held : Array[ui::NativeView] = []
+    let on = signals::signal(false)
+    let t = inline_camera_card_test_phone(front, held, on, platform)
+    t.cameras_here(true)
+    on.set(true)
+    let _ = t.frame(ms=1000.0 / 120.0)
+    let cam = held[0]
+    debug_assert(cam.here() && cam.camera_front(), "the front camera opened")
+    debug_assert(t.views().contains("open \{cam.id()} 6 5"), "kind 6, front: \{t.views().join(" | ")}")
+    debug_assert(cam.camera_state() == ui::CameraState::Requesting, "asking first")
+    t.set_camera(cam.id(), ui::CameraState::Ready, natural=(1280.0, 720.0))
+    let _ = t.frames(30, ms=1000.0 / 120.0)
+    debug_assert(cam.camera_state() == ui::CameraState::Ready && cam.natural() == (1280.0, 720.0), "ready")
+    match inline_camera_card_test_hole(t, cam) {
+      Some((w, h)) => debug_assert((w - 393.0).abs() < 0.75 && (h - 852.0).abs() < 0.75, "its picture over the whole card: \{w}x\{h}")
+      None => abort("the camera's picture drawn")
+    }
+    // (the controls rise over the preview by the compositor alone)
+    let laid = mobile_audit::assert_motion_composited(t, during=fn() { t.click(view::Role::Button, label="More controls") }, frames=72, exempt=2, label="controls over the camera")
+    for i = 2; i < laid.length(); i = i + 1 {
+      debug_assert(laid[i] == 0, "frame \{i} laid \{laid[i]}")
+    }
+    // (the flip: the camera turned to the back one, its host told once, asking again until it shows)
+    t.click(view::Role::Button, label="Use back camera")
+    let _ = t.frame(ms=1000.0 / 120.0)
+    debug_assert(!cam.camera_front() && cam.camera_state() == ui::CameraState::Requesting, "turning to the back camera")
+    let turns = inline_camera_card_test_turns(t, cam)
+    debug_assert(turns.length() == 1 && turns[0].starts_with("control \{cam.id()} 30 0"), "told once, to the back: \{turns.join(" | ")}")
+    t.set_camera(cam.id(), ui::CameraState::Ready, natural=(1280.0, 720.0))
+    let _ = t.frames(30, ms=1000.0 / 120.0)
+    debug_assert(cam.camera_state() == ui::CameraState::Ready, "the back camera shows")
+    // (and back to the front)
+    t.click(view::Role::Button, label="Use front camera")
+    let _ = t.frame(ms=1000.0 / 120.0)
+    let turns = inline_camera_card_test_turns(t, cam)
+    debug_assert(cam.camera_front() && turns.length() == 2 && turns[1].starts_with("control \{cam.id()} 30 1"), "to the front: \{turns.join(" | ")}")
+    t.set_camera(cam.id(), ui::CameraState::Ready, natural=(1280.0, 720.0))
+    let _ = t.frames(30, ms=1000.0 / 120.0)
+    debug_assert(cam.camera_state() == ui::CameraState::Ready && inline_camera_card_test_hole(t, cam) is Some(_), "the front camera shows")
+    mobile_audit::assert_mobile_native(t, label="camera \{platform}", android=platform == 2)
+    mobile_audit::assert_idle_quiet(t, label="camera \{platform}")
+    cam.close()
+    debug_assert(inline_camera_card_test_turns(t, cam).length() == 2, "closed, nothing more asked")
+    t.dispose()
+  }
+}

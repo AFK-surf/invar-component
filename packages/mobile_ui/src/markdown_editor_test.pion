@@ -1,0 +1,754 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///|
+let markdown_editor_test_md : String =
+#|We want to add weekly progress visualization so users can quickly understand how consistent they are.
+#|
+#|- Show habit completion per day
+#|- Display data for the last 7 days
+#|  - Must work for both single habit view and all habits view
+#|
+#|- [ ] Create chart component
+#|- [x] Fetch completion data
+#|
+#|```JavaScript
+#|let name = "Alex";
+#|```
+#|
+#|> The chart should update immediately
+
+///|
+let markdown_editor_test_people : Array[MentionPerson] = [
+  MentionPerson::new("samlee.mobbin1", name="Sam Lee"),
+  MentionPerson::new("sarah", name="Sarah Chen"),
+  MentionPerson::new("alex", name="Alex Kim"),
+]
+
+///| A phone screen writing `host`'s document.
+fn markdown_editor_test_tree(
+  host : MarkdownEditorHost,
+  w~ : Double = 393.0,
+  h~ : Double = 852.0,
+  dark~ : Bool = false,
+  android~ : Bool = false,
+) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill()
+      let _ = MarkdownEditorScreen(p, host~, meta=[
+        MarkdownMeta::new(label=fn() { "Backlog" }, on_press=fn() { () }),
+        MarkdownMeta::new(label=fn() { "Priority" }, on_press=fn() { () }),
+      ], on_image=fn() { () })
+    })
+  }, w~, h~, platform=if android { 2 } else { 1 }, dark~)
+}
+
+///|
+fn markdown_editor_test_host(md~ : String = markdown_editor_test_md) -> MarkdownEditorHost {
+  MarkdownEditorHost::new(markdown=md, title="HBT-14: Build weekly progress chart", people=markdown_editor_test_people)
+}
+
+///| Where block `i` (in order) is drawn in the window: its words' node.
+fn markdown_editor_test_words(host : MarkdownEditorHost, i : Int) -> (Double, Double, Double, Double) {
+  let id = host.doc.untracked().blocks[i].id
+  match host.words_at.get(id) {
+    Some(n) => n.rect()
+    None => abort("block \{i} has no words")
+  }
+}
+
+///| Where block `i`'s node is drawn (with how it is moved).
+fn markdown_editor_test_slot(host : MarkdownEditorHost, i : Int) -> (Double, Double, Double, Double) {
+  let id = host.doc.untracked().blocks[i].id
+  match host.rows.get(id) {
+    Some(r) => {
+      r.slot.rect()
+    }
+    None => abort("block \{i} has no node")
+  }
+}
+
+///| The kinds of the document's blocks, as `doc_model`'s tests say them.
+fn markdown_editor_test_kinds(host : MarkdownEditorHost) -> String {
+  let out : Array[String] = []
+  for b in host.doc.untracked().blocks {
+    out.push(
+      match b.kind {
+        DocPara => "p"
+        DocHeading(l) => "h\{l}"
+        DocBullet(i) => "b\{i}"
+        DocTask(c, i) => if c { "x\{i}" } else { "t\{i}" }
+        DocCode(l) => "c(\{l})"
+        DocQuote => "q"
+      },
+    )
+  }
+  out.join(" ")
+}
+
+///|
+fn markdown_editor_test_settle(t : ui::Tester) -> Unit {
+  let _ = t.frames(60, ms=16.0)
+}
+
+///| A tap on the middle of `r`.
+fn markdown_editor_test_tap(t : ui::Tester, r : (Double, Double, Double, Double)) -> Unit {
+  t.tap(r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
+}
+
+///|
+test "markdown_editor: every kind of block drawn as it reads; light and dark, iOS and Android; native and quiet" {
+  for android in [false, true] {
+    for dark in [false, true] {
+      let host = markdown_editor_test_host()
+      let t = markdown_editor_test_tree(host, dark~, android~)
+      markdown_editor_test_settle(t)
+      let th = mobile_tokens::Theme::of(dark)
+      debug_assert(markdown_editor_test_kinds(host) == "p b0 b0 b1 t0 x0 c(JavaScript) q", "kinds: \{markdown_editor_test_kinds(host)}")
+      // (a bullet's dot and a ring one step in, `md_editor_step` further in)
+      let mut dots = 0
+      let mut rings = 0
+      for d in t.drawn() {
+        if d.w == mobile_tokens::md_editor_dot && d.h == mobile_tokens::md_editor_dot && d.alpha > 0.5 {
+          if d.ground == th.ink2 {
+            dots = dots + 1
+          } else {
+            rings = rings + 1
+          }
+        }
+      }
+      debug_assert(dots == 2 && rings == 1, "dots \{dots} rings \{rings}")
+      let w1 = markdown_editor_test_words(host, 1)
+      let w3 = markdown_editor_test_words(host, 3)
+      debug_assert((w3.0 - w1.0 - mobile_tokens::md_editor_step).abs() < 0.5, "a step in: \{w3.0 - w1.0}")
+      // (two task boxes, the ticked one filled in the accent)
+      let mut boxes = 0
+      let mut ticked = 0
+      for d in t.drawn() {
+        if d.w == mobile_tokens::md_editor_check && d.h == mobile_tokens::md_editor_check && d.radius == mobile_tokens::md_editor_check_r {
+          boxes = boxes + 1
+          if d.ground == th.accent {
+            ticked = ticked + 1
+          }
+        }
+      }
+      debug_assert(boxes == 2 && ticked == 1, "boxes \{boxes} ticked \{ticked}")
+      let checks = t.all(view::Role::Checkbox)
+      debug_assert(checks.length() == 2, "two boxes said as boxes")
+      for c in checks {
+        debug_assert(c.rect.2 >= (if android { 48.0 } else { 44.0 }) - 0.01, "a finger's reach")
+      }
+      // (code on the well at a card's corners, its language a button; the quote's bar)
+      let mut well = false
+      let mut bar = false
+      for d in t.drawn() {
+        if d.ground == th.well && d.radius == mobile_tokens::md_editor_code_r {
+          well = true
+        }
+        if d.w == mobile_tokens::md_quote_bar_w && d.ground == th.accent {
+          bar = true
+        }
+      }
+      debug_assert(well && bar, "code well \{well} quote bar \{bar}")
+      debug_assert(t.all(view::Role::Button, label="JavaScript").length() == 1, "the language's button")
+      // (the toolbar: its chips and its buttons a finger's reach, over the screen's foot)
+      debug_assert(t.all(view::Role::Button, label="Mention").length() == 1, "mention button")
+      for b in [t.all(view::Role::Button, label="Indent")[0], t.all(view::Role::Button, label="Code")[0]] {
+        debug_assert(b.rect.2 >= 44.0 && b.rect.3 >= 44.0, "toolbar button reach")
+        debug_assert(b.rect.1 + b.rect.3 <= 852.0 - 20.0, "over the foot: \{b.rect.1 + b.rect.3}")
+      }
+      mobile_audit::assert_mobile_native(t, android~, label="markdown editor")
+      mobile_audit::assert_idle_quiet(t, label="markdown editor")
+      t.dispose()
+    }
+  }
+}
+
+///|
+test "markdown_editor: at 320, 390 and 430 wide, in English and Chinese, at Dynamic Type 1.3, nothing goes past the screen" {
+  let zh = "我们希望增加每周进度可视化，让用户快速了解自己坚持习惯的情况，这一段故意写得很长。\n\n- 显示每天的完成情况\n  - 单个习惯与全部习惯视图都要支持\n\n- [ ] 创建图表组件\n\n> 勾选习惯后图表应立即更新"
+  for w in [320.0, 390.0, 430.0] {
+    for src in [markdown_editor_test_md, zh] {
+      for scale in [1.0, 1.3] {
+        let host = markdown_editor_test_host(md=src)
+        let t = markdown_editor_test_tree(host, w~, h=1400.0)
+        t.set_font_scale(scale)
+        markdown_editor_test_settle(t)
+        for i = 0; i < host.doc.untracked().blocks.length(); i = i + 1 {
+          let r = markdown_editor_test_words(host, i)
+          debug_assert(r.0 >= mobile_tokens::page_x - 0.5 && r.0 + r.2 <= w - mobile_tokens::page_x + 0.5, "\{w} × \{scale}: block \{i} past the column: \{r.0}+\{r.2}")
+        }
+        mobile_audit::assert_mobile_native(t, label="markdown editor \{w} \{scale}")
+        t.dispose()
+      }
+    }
+  }
+}
+
+///|
+test "markdown_editor: Enter splits a list item into the next, an empty one steps out then is a paragraph; Backspace at its start steps back" {
+  let host = markdown_editor_test_host(md="- one")
+  let t = markdown_editor_test_tree(host)
+  markdown_editor_test_settle(t)
+  host.put_caret(host.doc.untracked().blocks[0].id, 3)
+  let _ = t.frames(4, ms=16.0)
+  t.enter()
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(markdown_editor_test_kinds(host) == "b0 b0", "a new item: \{markdown_editor_test_kinds(host)}")
+  t.type_text("two")
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(host.doc.untracked().blocks[1].text == "two", "typed into it: \{host.doc.untracked().blocks[1].text}")
+  t.enter()
+  let _ = t.frames(4, ms=16.0)
+  t.enter()
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(markdown_editor_test_kinds(host) == "b0 b0 p", "an empty item Enter: a paragraph: \{markdown_editor_test_kinds(host)}")
+  let pid = host.doc.untracked().blocks[2].id
+  let probe = "focus=\{host.focus.untracked()} pid=\{pid} focused=\{host.field_of(pid).focused()} sel=\{host.field_of(pid).selection_range().0},\{host.field_of(pid).selection_range().1}"
+  t.backspace()
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(markdown_editor_test_kinds(host) == "b0 b0", "backspace at an empty paragraph's start joins it to the item: \{markdown_editor_test_kinds(host)} \{probe}")
+  // (Markdown typed at a paragraph's start makes the block)
+  t.enter()
+  let _ = t.frames(4, ms=16.0)
+  t.enter()
+  let _ = t.frames(4, ms=16.0)
+  t.type_text("[] ")
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(markdown_editor_test_kinds(host).ends_with("t0"), "[] made a task: \{markdown_editor_test_kinds(host)}")
+  markdown_editor_test_settle(t)
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, most=200, label="typing (the caret blinks)")
+  t.dispose()
+}
+
+///|
+test "markdown_editor: an @ opens the people under its line, narrowed as the handle is written; a row pressed puts the mention in and the card goes" {
+  let host = markdown_editor_test_host(md="Ask ")
+  let t = markdown_editor_test_tree(host)
+  markdown_editor_test_settle(t)
+  let id = host.doc.untracked().blocks[0].id
+  host.put_caret(id, 4)
+  let _ = t.frames(4, ms=16.0)
+  t.type_text("@")
+  markdown_editor_test_settle(t)
+  let rows = t.all(view::Role::Button, label="samlee.mobbin1")
+  debug_assert(rows.length() == 1 && t.all(view::Role::Button, label="sarah").length() == 1, "the people")
+  // (under the line the @ is on, kept on the screen)
+  let line = markdown_editor_test_words(host, 0)
+  debug_assert(rows[0].rect.1 > line.1 && rows[0].rect.0 >= 0.0 && rows[0].rect.0 + rows[0].rect.2 <= 393.0, "under its line: \{rows[0].rect.1} vs \{line.1}")
+  t.type_text("sam")
+  markdown_editor_test_settle(t)
+  debug_assert(t.all(view::Role::Button, label="sarah").length() == 0 && t.all(view::Role::Button, label="samlee.mobbin1").length() == 1, "narrowed")
+  // (the words still go into the block while it shows)
+  debug_assert(host.doc.untracked().blocks[0].text == "Ask @sam", "words kept: \{host.doc.untracked().blocks[0].text}")
+  let r = t.all(view::Role::Button, label="samlee.mobbin1")[0]
+  markdown_editor_test_tap(t, r.rect)
+  markdown_editor_test_settle(t)
+  debug_assert(host.doc.untracked().blocks[0].text == "Ask @samlee.mobbin1 ", "mention put in: \{host.doc.untracked().blocks[0].text}")
+  debug_assert(!host.asking() && t.all(view::Role::Button, label="samlee.mobbin1").length() == 0, "the card gone")
+  debug_assert(host.field_of(id).caret() == 20, "caret after it")
+  mobile_audit::assert_mobile_native(t, label="mention")
+  t.dispose()
+}
+
+///| How near two measures are (a 3x pixel).
+fn markdown_editor_test_near(a : Double, b : Double) -> Bool {
+  (a - b).abs() <= 0.34
+}
+
+///|
+test "markdown_editor: the card of people stands its rows in from all four sides alike; a held row's wash concentric with the card, never meeting its edge" {
+  let inset = mobile_tokens::md_editor_pop_inset
+  let row_r = mobile_tokens::md_editor_pop_row_r
+  debug_assert(row_r == mobile_tokens::concentric(mobile_tokens::popover_r, inset) && inset > 0.0 && row_r > 0.0, "the wash's corners concentric")
+  for android in [false, true] {
+    for dark in [false, true] {
+      let look = "\{if dark { "dark" } else { "light" }} \{if android { "Android" } else { "iOS" }}"
+      let host = markdown_editor_test_host(md="Ask ")
+      let t = markdown_editor_test_tree(host, dark~, android~)
+      markdown_editor_test_settle(t)
+      host.put_caret(host.doc.untracked().blocks[0].id, 4)
+      let _ = t.frames(4, ms=16.0)
+      t.type_text("@")
+      markdown_editor_test_settle(t)
+      let cards = t.all(view::Role::Dialog, label=host.words.people)
+      debug_assert(cards.length() == 1, "\{look}: one card")
+      let (cx, cy, cw, ch) = cards[0].rect
+      let rows = [
+        t.all(view::Role::Button, label="samlee.mobbin1"),
+        t.all(view::Role::Button, label="sarah"),
+        t.all(view::Role::Button, label="alex"),
+      ]
+      for r in rows {
+        debug_assert(r.length() == 1, "\{look}: each person a row")
+      }
+      let first = rows[0][0].rect
+      let last = rows[2][0].rect
+      // (in as far at its sides as at its top and foot: no white seam over the first row, no wash on the card's rim)
+      for r in rows {
+        let (x, _, w, _) = r[0].rect
+        debug_assert(markdown_editor_test_near(x - cx, inset) && markdown_editor_test_near(cx + cw - (x + w), inset), "\{look}: a row in \{inset} at its sides: \{x - cx}, \{cx + cw - (x + w)}")
+      }
+      debug_assert(markdown_editor_test_near(first.1 - cy, inset), "\{look}: the first row in \{inset} from the top: \{first.1 - cy}")
+      debug_assert(markdown_editor_test_near(cy + ch - (last.1 + last.3), inset), "\{look}: the last row in \{inset} from the foot: \{cy + ch - (last.1 + last.3)}")
+      debug_assert(first.3 >= mobile_tokens::menu_row_h, "\{look}: a menu row's height")
+      // (the card's corners `popover_r`, the lead where a menu's row has it)
+      let mut card_r = -1.0
+      for d in t.drawn() {
+        if markdown_editor_test_near(d.x, cx) && markdown_editor_test_near(d.y, cy) && markdown_editor_test_near(d.w, cw) && markdown_editor_test_near(d.h, ch) && d.radius > 0.0 {
+          card_r = d.radius
+        }
+      }
+      debug_assert(card_r == mobile_tokens::popover_r, "\{look}: the card \{mobile_tokens::popover_r} round: \{card_r}")
+      mobile_audit::assert_idle_quiet(t, ms=2000.0, most=200, label="\{look}: the card open (the caret blinks)")
+      // (held: its wash fills the row, its corners concentric with the card's, inside it)
+      let (x, y) = (first.0 + first.2 / 2.0, first.1 + first.3 / 2.0)
+      t.touch(0, x, y)
+      let _ = t.frames(20, ms=16.0)
+      let mut washes = 0
+      for d in t.drawn() {
+        if markdown_editor_test_near(d.x, first.0) && markdown_editor_test_near(d.y, first.1) && markdown_editor_test_near(d.w, first.2) && markdown_editor_test_near(d.h, first.3) && d.ground != 0L {
+          washes = washes + 1
+          debug_assert(d.radius == row_r, "\{look}: the wash \{row_r} round: \{d.radius}")
+          debug_assert(d.x >= cx + inset - 0.34 && d.y >= cy + inset - 0.34 && d.x + d.w <= cx + cw - inset + 0.34, "\{look}: the wash inside the card")
+        }
+      }
+      debug_assert(washes == 1, "\{look}: one wash under the finger: \{washes}")
+      t.touch(2, x, y)
+      markdown_editor_test_settle(t)
+      debug_assert(host.doc.untracked().blocks[0].text == "Ask @samlee.mobbin1 ", "\{look}: the mention put in")
+      mobile_audit::assert_mobile_native(t, label="\{look}: mention card")
+      t.dispose()
+    }
+  }
+}
+
+///|
+test "markdown_editor: the card of people grows in on the compositor and leaves the same way" {
+  let host = markdown_editor_test_host(md="x ")
+  let t = markdown_editor_test_tree(host)
+  markdown_editor_test_settle(t)
+  host.put_caret(host.doc.untracked().blocks[0].id, 2)
+  let _ = t.frames(4, ms=16.0)
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.type_text("@") }, frames=30, exempt=2, label="people card in")
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { host.dismiss() }, frames=30, exempt=2, label="people card out")
+  markdown_editor_test_settle(t)
+  debug_assert(t.all(view::Role::Button, label="alex").length() == 0, "gone")
+  t.dispose()
+}
+
+///|
+test "markdown_editor: a / on an empty line opens the kinds of block; one pressed makes the line that kind" {
+  let host = markdown_editor_test_host(md="Intro")
+  let t = markdown_editor_test_tree(host)
+  markdown_editor_test_settle(t)
+  host.put_caret(host.doc.untracked().blocks[0].id, 5)
+  let _ = t.frames(4, ms=16.0)
+  t.enter()
+  let _ = t.frames(4, ms=16.0)
+  t.type_text("/to")
+  markdown_editor_test_settle(t)
+  // (the card's row: the toolbar has a To-do of its own, at the foot)
+  let rows = t.all(view::Role::Button, label="To-do")
+  debug_assert(rows.length() == 2, "To-do offered: \{rows.length()} asking=\{host.asking()} kinds=\{markdown_editor_test_kinds(host)} texts=\{host.doc.untracked().blocks[0].text}|\{host.doc.untracked().blocks.length()}")
+  let row = if rows[0].rect.1 < rows[1].rect.1 { rows[0] } else { rows[1] }
+  debug_assert(t.all(view::Role::Button, label="Text").length() == 0, "narrowed by what follows the /")
+  markdown_editor_test_tap(t, row.rect)
+  markdown_editor_test_settle(t)
+  debug_assert(markdown_editor_test_kinds(host) == "p t0" && host.doc.untracked().blocks[1].text == "", "a task, the / gone: \{markdown_editor_test_kinds(host)}")
+  t.dispose()
+}
+
+///|
+test "markdown_editor: a task's box ticks on a press with a tick of the haptics, popping on the compositor, its words struck" {
+  let host = markdown_editor_test_host(md="- [ ] Create chart component")
+  let t = markdown_editor_test_tree(host)
+  markdown_editor_test_settle(t)
+  let b = t.all(view::Role::Checkbox)[0]
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { markdown_editor_test_tap(t, b.rect) }, frames=40, exempt=2, label="tick")
+  debug_assert(markdown_editor_test_kinds(host) == "x0", "ticked")
+  debug_assert(t.haptics().length() >= 1, "a tick of the haptics")
+  // (at 240Hz too: drawn every 4.167ms on its way, landing still)
+  markdown_editor_test_tap(t, b.rect)
+  let _ = t.frames(120, ms=mobile_tokens::frame_budget_ms)
+  debug_assert(markdown_editor_test_kinds(host) == "t0", "unticked")
+  mobile_audit::assert_idle_quiet(t, label="tick")
+  t.dispose()
+}
+
+///|
+test "markdown_editor: the code block's language opens the languages, the one it is in ticked; another chosen is its language" {
+  let host = markdown_editor_test_host(md="```\nlet a = 1\n```")
+  let t = markdown_editor_test_tree(host)
+  markdown_editor_test_settle(t)
+  let lang = t.all(view::Role::Button, label="Plaintext")
+  debug_assert(lang.length() == 1, "Plaintext where none is said")
+  markdown_editor_test_tap(t, lang[0].rect)
+  markdown_editor_test_settle(t)
+  let items = t.all(view::Role::MenuItem)
+  debug_assert(items.length() == doc_code_langs.length(), "every language: \{items.length()}")
+  for it in items {
+    debug_assert(it.rect.1 >= 0.0 && it.rect.1 + it.rect.3 <= 852.0, "on the screen")
+  }
+  let rust = t.all(view::Role::MenuItem, label="Rust")
+  markdown_editor_test_tap(t, rust[0].rect)
+  markdown_editor_test_settle(t)
+  debug_assert(markdown_editor_test_kinds(host) == "c(Rust)", "Rust: \{markdown_editor_test_kinds(host)}")
+  debug_assert(t.all(view::Role::Button, label="Rust").length() == 1, "says Rust")
+  mobile_audit::assert_idle_quiet(t, label="language")
+  t.dispose()
+}
+
+///|
+test "markdown_editor: swiped right a block steps in, left out, following the finger on the compositor and springing back; a paragraph swiped left opens its actions" {
+  let host = markdown_editor_test_host(md="Words\n\n- Item")
+  let t = markdown_editor_test_tree(host)
+  markdown_editor_test_settle(t)
+  let r = markdown_editor_test_slot(host, 1)
+  let w0 = markdown_editor_test_words(host, 1)
+  let y = r.1 + r.3 / 2.0
+  let x0 = r.0 + 40.0
+  // (right past the step: one step in)
+  t.touch(0, x0, y)
+  let _ = t.frame(ms=16.0)
+  let laid = mobile_audit::motion_laid(t, fn() {
+    for i in 1..=8 {
+      t.touch(1, x0 + i.to_double() * 10.0, y)
+      let _ = t.frame(ms=16.0)
+    }
+  }, frames=4)
+  match mobile_audit::motion_fault(laid, exempt=1) {
+    Some(f) => abort("swipe laid out: \{f}")
+    None => ()
+  }
+  let moved = markdown_editor_test_words(host, 1).0 - w0.0
+  debug_assert(moved > 25.0, "followed the finger: \{moved}")
+  t.touch(2, x0 + 80.0, y)
+  markdown_editor_test_settle(t)
+  debug_assert(markdown_editor_test_kinds(host) == "p b1", "stepped in: \{markdown_editor_test_kinds(host)}")
+  debug_assert((markdown_editor_test_words(host, 1).0 - w0.0 - mobile_tokens::md_editor_step).abs() < 0.5, "back in place, a step in")
+  debug_assert(t.haptics().length() >= 1, "a tick as it passed the step")
+  // (left past the step twice: out, then a paragraph)
+  for _k in 0..<2 {
+    let r2 = markdown_editor_test_slot(host, 1)
+    t.drag(r2.0 + 200.0, y, r2.0 + 100.0, y, steps=10)
+    markdown_editor_test_settle(t)
+  }
+  debug_assert(markdown_editor_test_kinds(host) == "p p", "out twice: \{markdown_editor_test_kinds(host)}")
+  // (a paragraph cannot step out: its actions open)
+  t.drag(r.0 + 200.0, y, r.0 + 100.0, y, steps=10)
+  markdown_editor_test_settle(t)
+  debug_assert(t.all(view::Role::MenuItem, label="Delete").length() == 1, "its actions")
+  markdown_editor_test_tap(t, t.all(view::Role::MenuItem, label="Delete")[0].rect)
+  markdown_editor_test_settle(t)
+  debug_assert(markdown_editor_test_kinds(host) == "p", "deleted")
+  // (a slow swipe short of the step: back, nothing done)
+  let r3 = markdown_editor_test_slot(host, 0)
+  t.drag(r3.0 + 40.0, r3.1 + r3.3 / 2.0, r3.0 + 70.0, r3.1 + r3.3 / 2.0, steps=10)
+  markdown_editor_test_settle(t)
+  debug_assert(markdown_editor_test_kinds(host) == "p", "short: nothing")
+  mobile_audit::assert_idle_quiet(t, label="swipe")
+  t.dispose()
+}
+
+///|
+test "markdown_editor: held still a block lifts with a tick, follows the finger one to one on the compositor, the others make way, and lands in its new place" {
+  let host = markdown_editor_test_host(md="One\n\nTwo\n\nThree")
+  let t = markdown_editor_test_tree(host)
+  markdown_editor_test_settle(t)
+  let r0 = markdown_editor_test_slot(host, 0)
+  let r1 = markdown_editor_test_slot(host, 1)
+  let (x, y) = (r0.0 + 60.0, r0.1 + r0.3 / 2.0)
+  t.touch(0, x, y)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(host.held.untracked() == host.doc.untracked().blocks[0].id, "lifted")
+  debug_assert(t.haptics().contains(ui::Haptic::LongPress), "the medium press as it lifts: \{t.haptics().length()}")
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() {
+    t.touch(1, x, y + 10.0)
+    let _ = t.frame(ms=16.0)
+    t.touch(1, x, y + 20.0)
+  }, frames=4, label="block drag")
+  debug_assert((markdown_editor_test_slot(host, 0).1 - r0.1 - 20.0).abs() < 0.6, "one to one: \{markdown_editor_test_slot(host, 0).1 - r0.1}")
+  // (past the next block's middle: it makes way up)
+  t.touch(1, x, y + r1.3 + 10.0)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(markdown_editor_test_slot(host, 1).1 < r1.1 - 10.0, "the next made way")
+  t.touch(2, x, y + r1.3 + 10.0)
+  markdown_editor_test_settle(t)
+  let texts : Array[String] = []
+  for b in host.doc.untracked().blocks {
+    texts.push(b.text)
+  }
+  debug_assert(texts == ["Two", "One", "Three"], "moved: \{texts.join(",")}")
+  debug_assert((markdown_editor_test_slot(host, 0).1 - r0.1).abs() < 0.6 && (markdown_editor_test_slot(host, 1).1 - r1.1).abs() < 0.6, "landed in place")
+  debug_assert(host.held.untracked() < 0, "set down")
+  mobile_audit::assert_idle_quiet(t, label="block reorder")
+  t.dispose()
+}
+
+///|
+test "markdown_editor: held and let go unmoved, a block is chosen; the toolbar turns, copies and deletes the chosen; presses choose more; done lets go" {
+  let host = markdown_editor_test_host(md="One\n\nTwo\n\nThree")
+  let t = markdown_editor_test_tree(host)
+  markdown_editor_test_settle(t)
+  let r0 = markdown_editor_test_slot(host, 0)
+  t.touch(0, r0.0 + 60.0, r0.1 + r0.3 / 2.0)
+  let _ = t.frames(30, ms=16.0)
+  t.touch(2, r0.0 + 60.0, r0.1 + r0.3 / 2.0)
+  markdown_editor_test_settle(t)
+  debug_assert(host.chosen.untracked() == [host.doc.untracked().blocks[0].id], "chosen")
+  // (its wash at a compact corner)
+  let th = mobile_tokens::Theme::light()
+  let mut wash = false
+  for d in t.drawn() {
+    if d.radius == mobile_tokens::md_editor_chosen_r && d.ground == mobile_tokens::md_editor_chosen(th) {
+      wash = true
+    }
+  }
+  debug_assert(wash, "chosen wash")
+  let r2 = markdown_editor_test_slot(host, 2)
+  markdown_editor_test_tap(t, r2)
+  markdown_editor_test_settle(t)
+  debug_assert(host.chosen.untracked().length() == 2, "a press chose another")
+  let todo = t.all(view::Role::Button, label="To-do")
+  markdown_editor_test_tap(t, todo[todo.length() - 1].rect)
+  markdown_editor_test_settle(t)
+  debug_assert(markdown_editor_test_kinds(host) == "t0 p t0", "turned: \{markdown_editor_test_kinds(host)}")
+  let dup = t.all(view::Role::Button, label="Duplicate")
+  markdown_editor_test_tap(t, dup[dup.length() - 1].rect)
+  markdown_editor_test_settle(t)
+  debug_assert(markdown_editor_test_kinds(host) == "t0 t0 p t0 t0", "copied: \{markdown_editor_test_kinds(host)}")
+  let del = t.all(view::Role::Button, label="Delete")
+  markdown_editor_test_tap(t, del[del.length() - 1].rect)
+  markdown_editor_test_settle(t)
+  debug_assert(markdown_editor_test_kinds(host) == "t0 p t0", "deleted the copies: \{markdown_editor_test_kinds(host)}")
+  debug_assert(host.chosen.untracked().length() == 0, "none chosen after a delete")
+  mobile_audit::assert_idle_quiet(t, label="chosen")
+  t.dispose()
+}
+
+///| Whether a disc round (`cx`, `cy`), `r` round, lies inside the rounded box (`x`, `y`, `w`, `h`) `big_r` round with
+///| `room` to spare at its sides and corners (a 3x pixel's slack).
+fn markdown_editor_test_disc_in(cx : Double, cy : Double, r : Double, box : (Double, Double, Double, Double), big_r : Double, room : Double) -> Bool {
+  let (x, y, w, h) = box
+  let slack = 0.34
+  if cx - r < x + room - slack || cx + r > x + w - room + slack || cy - r < y + room - slack || cy + r > y + h - room + slack {
+    return false
+  }
+  // (in a corner's square: inside its round, less the room)
+  let ax = if cx < x + big_r { x + big_r } else if cx > x + w - big_r { x + w - big_r } else { cx }
+  let ay = if cy < y + big_r { y + big_r } else if cy > y + h - big_r { y + h - big_r } else { cy }
+  let dx = cx - ax
+  let dy = cy - ay
+  (dx * dx + dy * dy).sqrt() + r <= big_r - room + slack
+}
+
+///|
+test "markdown_editor: the toolbar's buttons stand whole inside its card: a chosen disc never cut flat at its foot or at a corner" {
+  for android in [false, true] {
+    for dark in [false, true] {
+      let look = "\{if dark { "dark" } else { "light" }} \{if android { "Android" } else { "iOS" }}"
+      let host = markdown_editor_test_host(md="- Words")
+      let t = markdown_editor_test_tree(host, dark~, android~)
+      markdown_editor_test_settle(t)
+      host.put_caret(host.doc.untracked().blocks[0].id, 5)
+      markdown_editor_test_settle(t)
+      debug_assert(host.shape_now() == Some(DocShape::AsList), "\{look}: a list")
+      let lb = t.all(view::Role::Button, label="Bulleted list")[0].rect
+      // (the card: the floating surface round the buttons, `r_l` round)
+      let mut card : Option[(Double, Double, Double, Double)] = None
+      for d in t.drawn() {
+        if d.radius == mobile_tokens::r_l && d.x <= lb.0 && d.x + d.w >= lb.0 + lb.2 && d.y <= lb.1 && d.y + d.h >= lb.1 + lb.3 && d.clips {
+          card = Some((d.x, d.y, d.w, d.h))
+        }
+      }
+      let box = match card {
+        Some(b) => b
+        None => abort("\{look}: no toolbar card")
+      }
+      // (the chosen capsule: whole, as far over the card's foot as the chips stand under its top)
+      let mut lit = 0
+      for d in t.drawn() {
+        if d.w == mobile_tokens::md_toolbar_face_d && d.h == mobile_tokens::md_toolbar_face_d && d.x >= lb.0 - 0.5 && d.x + d.w <= lb.0 + lb.2 + 0.5 && d.ground != 0L && d.alpha > 0.5 {
+          lit = lit + 1
+          let foot = box.1 + box.3 - (d.y + d.h)
+          debug_assert(foot >= mobile_tokens::md_toolbar_foot - 0.34, "\{look}: the chosen disc \{foot} over the card's foot")
+          debug_assert(d.y >= box.1, "\{look}: the chosen disc under the card's top")
+        }
+      }
+      debug_assert(lit >= 1, "\{look}: the chosen capsule drawn")
+      // (every button's disc inside the card's round box, the first and last at its corners too)
+      let r = mobile_tokens::md_toolbar_face_d / 2.0
+      for name in ["Picture", "Mention", "Bulleted list", "To-do", "Code"] {
+        let b = t.all(view::Role::Button, label=name)
+        let b = if b.length() > 1 { if b[0].rect.1 > b[1].rect.1 { b[0] } else { b[1] } } else { b[0] }
+        let (cx, cy) = (b.rect.0 + b.rect.2 / 2.0, b.rect.1 + b.rect.3 / 2.0)
+        if cx + r <= box.0 + box.2 {
+          debug_assert(markdown_editor_test_disc_in(cx, cy, r, box, mobile_tokens::r_l, 0.0), "\{look}: \{name}'s disc inside the card: \{cx},\{cy} in \{box.0},\{box.1},\{box.2}x\{box.3}")
+          debug_assert(box.1 + box.3 - (cy + r) >= mobile_tokens::md_toolbar_foot - 0.34, "\{look}: \{name}'s disc clear of the foot")
+        }
+      }
+      // (a chip's words and a button's glyph start on one line, where the button is no wider than its disc)
+      let pic = t.all(view::Role::Button, label="Picture")[0].rect
+      debug_assert(android ||markdown_editor_test_near(pic.0 + pic.2 / 2.0 - mobile_tokens::md_toolbar_glyph / 2.0, box.0 + mobile_tokens::md_toolbar_x + mobile_tokens::cap_compact_pad), "\{look}: the first glyph under the first chip's words")
+      mobile_audit::assert_idle_quiet(t, ms=2000.0, most=200, label="\{look}: toolbar (the caret blinks)")
+      t.dispose()
+    }
+  }
+}
+
+///|
+test "markdown_editor: the toolbar stands 8 over the keyboard as it comes, on the foot as it goes; its kind shows chosen; steps fade where they do nothing" {
+  let host = markdown_editor_test_host(md="Words")
+  let t = markdown_editor_test_tree(host)
+  markdown_editor_test_settle(t)
+  let foot = fn() {
+    let b = t.all(view::Role::Button, label="Indent")[0]
+    b.rect.1 + b.rect.3
+  }
+  let rest = foot()
+  host.put_caret(host.doc.untracked().blocks[0].id, 5)
+  t.set_ime_inset(300.0)
+  t.resize(393.0, 852.0 - 300.0)
+  markdown_editor_test_settle(t)
+  debug_assert(foot() < 852.0 - 300.0 - mobile_tokens::md_toolbar_over_keyboard + 0.5, "over the keyboard: \{foot()}")
+  // (a paragraph: no kind chosen, it cannot step out)
+  debug_assert(t.all(view::Role::Button, label="Outdent", disabled=true).length() >= 1, "outdent does nothing")
+  let list = t.all(view::Role::Button, label="Bulleted list")
+  markdown_editor_test_tap(t, list[0].rect)
+  markdown_editor_test_settle(t)
+  debug_assert(markdown_editor_test_kinds(host) == "b0", "a list: \{markdown_editor_test_kinds(host)}")
+  debug_assert(host.shape_now() == Some(DocShape::AsList), "the caret's block a list")
+  let lb = t.all(view::Role::Button, label="Bulleted list")[0].rect
+  let pill = mobile_tokens::Theme::light().pill
+  let mut lit = false
+  for d in t.drawn() {
+    if d.ground == pill && d.w == mobile_tokens::md_toolbar_face_d && d.x >= lb.0 - 0.5 && d.x + d.w <= lb.0 + lb.2 + 0.5 {
+      lit = true
+    }
+  }
+  let near : Array[String] = []
+  for d in t.drawn() {
+    if d.x >= lb.0 - 1.0 && d.x <= lb.0 + lb.2 && d.y >= lb.1 - 1.0 && d.y <= lb.1 + lb.3 {
+      near.push("\{d.x},\{d.y},\{d.w}x\{d.h} g=\{d.ground} a=\{d.alpha}")
+    }
+  }
+  debug_assert(lit, "its button shows chosen: a quiet capsule; pill=\{pill} lb=\{lb.0},\{lb.1},\{lb.2} near: \{near.join(" | ")}")
+  t.set_ime_inset(0.0)
+  t.resize(393.0, 852.0)
+  markdown_editor_test_settle(t)
+  debug_assert((foot() - rest).abs() < 0.5, "back on the foot")
+  t.dispose()
+}
+
+///|
+test "markdown_editor: the document reads back as Markdown, its title a heading; Chinese words kept" {
+  let host = MarkdownEditorHost::new(markdown="- [x] 完成\n\n> 引用", title="周报")
+  debug_assert(host.markdown() == "# 周报\n\n- [x] 完成\n\n> 引用", "markdown: \{host.markdown()}")
+  debug_assert(host.title_text() == "周报", "title")
+  let none = MarkdownEditorHost::new(words=MarkdownEditorWords::zh())
+  debug_assert(none.markdown() == "\\", "an empty document: one empty paragraph: \{none.markdown()}")
+  debug_assert(markdown_editor_initials("Sam Lee") == "SL" && markdown_editor_initials("alex") == "a" && markdown_editor_initials("") == "?", "initials")
+  for s in markdown_editor_shapes {
+    debug_assert(markdown_shape_glyph(s) != "" && markdown_editor_shape_name(MarkdownEditorWords::zh(), s) != "", "named")
+  }
+}
+
+///|
+test "markdown_editor: code is coloured as code is: key words, strings, numbers and comments" {
+  let th = mobile_tokens::Theme::light()
+  let sets = markdown_editor_code_sets("let a = \"x\" // n\n# c\n42", th)
+  let said : Array[String] = []
+  for s in sets {
+    said.push("\{s.from}-\{s.to}")
+  }
+  debug_assert(said == ["0-3", "8-11", "12-16", "17-20", "21-23"], "sets: \{said.join(",")}")
+  debug_assert(sets[0].color == mobile_tokens::md_editor_keyword(th) && sets[1].color == mobile_tokens::md_editor_string(th), "inks")
+  debug_assert(sets[2].color == mobile_tokens::md_editor_comment(th) && sets[4].color == mobile_tokens::md_editor_number(th), "inks 2")
+  let m = markdown_editor_word_sets("Hi @sam and @", DocKind::DocPara, th)
+  debug_assert(m.length() == 1 && m[0].from == 3 && m[0].to == 7 && m[0].weight == 600, "a mention in 600")
+  let done = markdown_editor_word_sets("done", DocKind::DocTask(true, 0), th)
+  debug_assert(done.length() == 1 && done[0].strike && done[0].color == th.ink3, "struck")
+}
+
+///|
+test "markdown_editor: motion reduced, a block's lift and a tick arrive at once" {
+  let host = markdown_editor_test_host(md="- [ ] A\n\nB")
+  let t = markdown_editor_test_tree(host)
+  t.set_reduce_motion(true)
+  markdown_editor_test_settle(t)
+  let b = t.all(view::Role::Checkbox)[0]
+  markdown_editor_test_tap(t, b.rect)
+  let _ = t.frames(2, ms=16.0)
+  let th = mobile_tokens::Theme::light()
+  let mut full = false
+  for d in t.drawn() {
+    if d.w == mobile_tokens::md_editor_check && d.ground == th.accent {
+      full = true
+    }
+  }
+  debug_assert(full, "ticked at once")
+  mobile_audit::assert_idle_quiet(t, label="reduced")
+  t.dispose()
+}
+
+///|
+test "markdown_editor: a toolbar button's disc is a compact capsule's (md_toolbar_face_d), 4 clear of its finger's reach above and below and 8 from the next, its reach still 44 / 48; native" {
+  for android in [false, true] {
+    let look = if android { "Android" } else { "iOS" }
+    let reach = if android { 48.0 } else { 44.0 }
+    let host = markdown_editor_test_host(md="- Words")
+    let t = markdown_editor_test_tree(host, android~)
+    markdown_editor_test_settle(t)
+    host.put_caret(host.doc.untracked().blocks[0].id, 5)
+    markdown_editor_test_settle(t)
+    let lb = t.all(view::Role::Button, label="Bulleted list")[0].rect
+    let nb = t.all(view::Role::Button, label="To-do")[0].rect
+    debug_assert(markdown_editor_test_near(lb.2, reach) && markdown_editor_test_near(lb.3, reach), "\{look}: its reach \{lb.2}x\{lb.3}")
+    let pill = mobile_tokens::Theme::light().pill
+    let mut lit = false
+    for d in t.drawn() {
+      if d.ground == pill && d.x >= lb.0 - 0.5 && d.x + d.w <= lb.0 + lb.2 + 0.5 && d.y >= lb.1 - 0.5 && d.y + d.h <= lb.1 + lb.3 + 0.5 {
+        lit = true
+        debug_assert(markdown_editor_test_near(d.w, mobile_tokens::md_toolbar_face_d) && markdown_editor_test_near(d.h, mobile_tokens::md_toolbar_face_d), "\{look}: the chosen disc \{d.w}x\{d.h}")
+        let room = (reach - mobile_tokens::md_toolbar_face_d) / 2.0
+        debug_assert(markdown_editor_test_near(d.y - lb.1, room) && markdown_editor_test_near(lb.1 + lb.3 - (d.y + d.h), room), "\{look}: as much room over it as under it, inside its reach: \{d.y - lb.1}")
+        debug_assert(nb.0 + room - (d.x + d.w) >= 2.0 * room - 0.5, "\{look}: clear of the next disc: \{nb.0 + room - (d.x + d.w)}")
+      }
+    }
+    debug_assert(lit, "\{look}: the chosen disc drawn")
+    mobile_audit::assert_mobile_native(t, label="toolbar \{look}", android~)
+    t.dispose()
+  }
+}
+
+///|
+test "markdown_editor: on a wide window the toolbar is a phone's width, centred; on a phone chrome_x in" {
+  for case in [(393.0, 393.0 - 2.0 * mobile_tokens::chrome_x), (1280.0, mobile_tokens::sheet_most_w)] {
+    let (w, want) = case
+    let host = markdown_editor_test_host(md="- Words")
+    let t = markdown_editor_test_tree(host, w~, h=800.0)
+    markdown_editor_test_settle(t)
+    host.put_caret(host.doc.untracked().blocks[0].id, 5)
+    markdown_editor_test_settle(t)
+    let lb = t.all(view::Role::Button, label="Bulleted list")[0].rect
+    let mut card : Option[(Double, Double, Double, Double)] = None
+    for d in t.drawn() {
+      if d.radius == mobile_tokens::r_l && d.x <= lb.0 && d.x + d.w >= lb.0 + lb.2 && d.y <= lb.1 && d.y + d.h >= lb.1 + lb.3 && d.clips {
+        card = Some((d.x, d.y, d.w, d.h))
+      }
+    }
+    match card {
+      Some((x, _, cw, _)) => debug_assert(markdown_editor_test_near(cw, want) && markdown_editor_test_near(x, (w - cw) / 2.0), "\{w}: \{x} \{cw}")
+      None => abort("\{w}: no toolbar card")
+    }
+    t.dispose()
+  }
+}

@@ -1,0 +1,700 @@
+///| The harness: one scenario's screen in a Tester measured as a phone's host draws it. The native text and glyph
+///| atlas of the machine (CoreText on a Mac), the machine's clock for the work (`ui::set_work_clock`), a 120 Hz
+///| display walked frame by frame by `Tester::frame_as_host` (a frame drawn only where the app asks for one), each frame
+///| drawn told by `ui::on_frame_stats`, and, where the Metal renderer is there, the frame's instances drawn once more
+///| offscreen for the GPU's time.
+
+import "film"
+import "host"
+import "hostapi"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+extern "C" fn bench_c_draw_timed(inst : Ptr, count : Int, r : Double, g : Double, b : Double, out : Ptr) -> Unit = "mb_render_draw_timed"
+
+///| The phone measured: `393 × 852pt` at `3×`, a `59pt` status bar and a `34pt` home indicator.
+pub let bench_w : Double = 393.0
+
+///|
+pub let bench_h : Double = 852.0
+
+///|
+pub let bench_scale : Double = 3.0
+
+///| The display's frame: 120 Hz.
+pub let bench_period : Double = 1000.0 / 120.0
+
+///| How long a screen is watched at rest after its last interaction.
+pub let bench_idle_ms : Double = 2000.0
+
+///| The run's settings, said once by `main`.
+pub struct BenchConfig {
+  mut hz : Int
+  mut android : Bool
+  mut dark : Bool
+  mut gpu : Bool
+  mut native_text : Bool
+  // (glyphs drawn ahead off the frames' thread where the native host says it can, as on a phone; the Tester's own
+  // `glyphs_ahead_able` is `false` without a live host: every glyph drawn in paint. `MOBILE_BENCH_AHEAD=0`: that)
+  mut ahead : Bool
+  // (what the Tester's host said, once the native text was put in it: `hostapi::glyphs_ahead_able()`; `false` with
+  // the fake text or MOBILE_BENCH_AHEAD=0)
+  mut ahead_seen : Bool
+  // (`MOBILE_BENCH_FRAMES=all`: every run's frames, counts and fingers written, not the first run's frames alone)
+  mut all_frames : Bool
+  // (`MOBILE_BENCH_WORDS=1`, read by `main`: a Tester's host has no environment of its own)
+  mut words : Bool
+}
+
+///|
+pub let bench_config : BenchConfig = BenchConfig::{ hz: 120, android: false, dark: false, gpu: false, native_text: true, ahead: true, ahead_seen: false, all_frames: false, words: false }
+
+///| The active display frame period (ms) for this run (`1000 / bench_config.hz`).
+pub fn bench_frame_period() -> Double {
+  let hz = if bench_config.hz > 0 { bench_config.hz } else { 120 }
+  1000.0 / hz.to_double()
+}
+
+///| What the host's text was asked since the run began: shapes (a run of words shaped by CoreText: what the
+///| framework's own cache did not hold), glyphs looked up and glyphs put in the atlas.
+struct BenchTextCalls {
+  mut shapes : Int
+  mut glyphs : Int
+  mut glyph_puts : Int
+}
+
+///|
+let bench_text_calls : BenchTextCalls = BenchTextCalls::{ shapes: 0, glyphs: 0, glyph_puts: 0 }
+
+///| One frame drawn, as `ui::on_frame_stats` told it (ms on the machine's clock).
+pub struct BenchFrame {
+  phase : String
+  at : Double
+  nodes : Int
+  alive : Int
+  made : Int
+  tree_laid : Int
+  measured : Int
+  laid : Int
+  placed : Int
+  same : Int
+  insts : Int
+  looks : Bool
+  painted : Bool
+  passes : Int
+  build_ms : Double
+  layout_ms : Double
+  paint_ms : Double
+  tree_ms : Double
+  present_ms : Double
+  total_ms : Double
+  dirty_share : Double
+  mut gpu_ms : Double
+}
+
+///| A finger or a key handed to the Tester: `kind` 0 down, 1 moved, 2 up (`Tester::touch`), 9 a letter
+///| typed (`x` its code unit); `at` the Tester's time (ms) since the phase began.
+pub struct BenchTouch {
+  phase : String
+  at : Double
+  kind : Int
+  x : Double
+  y : Double
+}
+
+///| The counters of the caches the framework keeps, at one moment.
+pub struct BenchCounts {
+  shape_rasterized : Int
+  shape_lru_hits : Int
+  shape_atlas_puts : Int
+  shape_gpu_emits : Int
+  halos_blurred : Int
+  halos_put : Int
+  text_shapes : Int
+  text_glyphs : Int
+  text_glyph_puts : Int
+  meter_shape_runs : Int
+  meter_glyph_hits : Int
+  meter_glyph_raster : Int
+  meter_glyph_uploads : Int
+}
+
+///| One phase of a scenario: its frames and what the caches did during it.
+pub struct BenchPhase {
+  name : String
+  ms : Double
+  frames : Array[BenchFrame]
+  counts : BenchCounts
+}
+
+///| A scenario being measured.
+pub struct Bench {
+  name : String
+  group : String
+  t : ui::Tester
+  phases : Array[BenchPhase]
+  mut hook : Int
+  mut idle_frames : Int
+  mut idle_why : String
+  mut atlas_pages : Int
+  mut atlas_pages_colour : Int
+  // (the phone's logical height this scenario opened at: `bench_h` unless it asked for a shorter one)
+  h : Double
+  mut ahead_able : Bool
+  touches : Array[BenchTouch]
+  checks : Array[BenchCheck]
+}
+
+///| What a scenario asserts about itself (a page that must have scrolled, a scroll back at its top): `ok` false makes
+///| the scenario's result invalid, the program exiting 3 once its JSON is written.
+pub struct BenchCheck {
+  phase : String
+  what : String
+  ok : Bool
+  said : String
+}
+
+///| Every frame drawn since the scenario's Tester was asked for, and the phase they are drawn in.
+struct BenchRecorder {
+  frames : Array[BenchFrame]
+  mut phase : String
+  mut phase_at : Double
+  mut tester : Option[ui::Tester]
+  mut made_was : Int
+  mut measured_was : Int
+}
+
+///|
+let bench_rec : BenchRecorder = BenchRecorder::{ frames: [], phase: "static", phase_at: 0.0, tester: None, made_was: 0, measured_was: 0 }
+
+///| The window's tree's count `c` now (`0` without one).
+fn bench_tree_count(c : view::TreeCount) -> Int {
+  match ui::view_tree() {
+    Some(tr) => tr.work_count(c)
+    None => 0
+  }
+}
+
+///| The window's tree's work meter's count `c` now (`0` without one).
+fn bench_meter(c : view::WorkCount) -> Int {
+  match ui::view_tree() {
+    Some(tr) => tr.meter().count(c)
+    None => 0
+  }
+}
+
+///| A frame told by `ui::on_frame_stats`, kept in the phase it is drawn in.
+fn bench_frame_told(s : ui::FrameStats) -> Unit {
+  let p = s.perf
+  let alive = match ui::view_tree() {
+    Some(tr) => tr.alive()
+    None => 0
+  }
+  let made = bench_tree_count(view::TreeCount::Made)
+  let measured = bench_tree_count(view::TreeCount::Measured)
+  bench_rec.frames.push(BenchFrame::{
+    phase: bench_rec.phase,
+    at: s.frame_at_ms - bench_rec.phase_at,
+    nodes: p.nodes,
+    alive,
+    made: made - bench_rec.made_was,
+    tree_laid: p.tree_laid,
+    measured: measured - bench_rec.measured_was,
+    laid: p.laid,
+    placed: p.placed,
+    same: p.same,
+    insts: p.insts,
+    looks: p.looks,
+    painted: p.painted,
+    passes: p.passes,
+    build_ms: p.build_ms,
+    layout_ms: p.layout_ms,
+    paint_ms: p.paint_ms,
+    tree_ms: p.tree_ms,
+    present_ms: s.present_ms,
+    total_ms: s.total_ms,
+    dirty_share: s.dirty_share,
+    gpu_ms: match bench_rec.tester {
+      Some(t) => bench_gpu_time(t)
+      None => -1.0
+    },
+  })
+  bench_rec.made_was = made
+  bench_rec.measured_was = measured
+}
+
+///| The counters as a run begins: the framework's own count from none (a new Tester's), the host's text and the
+///| tree's meter from where they stand.
+fn bench_counts_zero() -> BenchCounts {
+  BenchCounts::{
+    shape_rasterized: 0,
+    shape_lru_hits: 0,
+    shape_atlas_puts: 0,
+    shape_gpu_emits: 0,
+    halos_blurred: 0,
+    halos_put: 0,
+    text_shapes: bench_text_calls.shapes,
+    text_glyphs: bench_text_calls.glyphs,
+    text_glyph_puts: bench_text_calls.glyph_puts,
+    meter_shape_runs: 0,
+    meter_glyph_hits: 0,
+    meter_glyph_raster: 0,
+    meter_glyph_uploads: 0,
+  }
+}
+
+///| The counters now.
+fn bench_counts_now(t : ui::Tester) -> BenchCounts {
+  let (r, l, p, e) = t.shape_stats()
+  let (hb, hp) = t.halos_made()
+  BenchCounts::{
+    shape_rasterized: r,
+    shape_lru_hits: l,
+    shape_atlas_puts: p,
+    shape_gpu_emits: e,
+    halos_blurred: hb,
+    halos_put: hp,
+    text_shapes: bench_text_calls.shapes,
+    text_glyphs: bench_text_calls.glyphs,
+    text_glyph_puts: bench_text_calls.glyph_puts,
+    meter_shape_runs: bench_meter(view::WorkCount::ShapeRuns),
+    meter_glyph_hits: bench_meter(view::WorkCount::GlyphReadyHit),
+    meter_glyph_raster: bench_meter(view::WorkCount::GlyphSyncRaster),
+    meter_glyph_uploads: bench_meter(view::WorkCount::GlyphUploads),
+  }
+}
+
+///| What the counters went up by from `a` to `b`.
+fn bench_counts_since(a : BenchCounts, b : BenchCounts) -> BenchCounts {
+  BenchCounts::{
+    shape_rasterized: b.shape_rasterized - a.shape_rasterized,
+    shape_lru_hits: b.shape_lru_hits - a.shape_lru_hits,
+    shape_atlas_puts: b.shape_atlas_puts - a.shape_atlas_puts,
+    shape_gpu_emits: b.shape_gpu_emits - a.shape_gpu_emits,
+    halos_blurred: b.halos_blurred - a.halos_blurred,
+    halos_put: b.halos_put - a.halos_put,
+    text_shapes: b.text_shapes - a.text_shapes,
+    text_glyphs: b.text_glyphs - a.text_glyphs,
+    text_glyph_puts: b.text_glyph_puts - a.text_glyph_puts,
+    meter_shape_runs: b.meter_shape_runs - a.meter_shape_runs,
+    meter_glyph_hits: b.meter_glyph_hits - a.meter_glyph_hits,
+    meter_glyph_raster: b.meter_glyph_raster - a.meter_glyph_raster,
+    meter_glyph_uploads: b.meter_glyph_uploads - a.meter_glyph_uploads,
+  }
+}
+
+///| The native host's text and glyph atlas put in the Tester's fake host as its tree begins (what `film` does for a
+///| picture), its calls to shape words and put glyphs counted on the way.
+fn bench_native_text() -> Unit {
+  if !bench_config.native_text {
+    return
+  }
+  let cur = hostapi::host()
+  let native = host::native_host()
+  cur.font_metrics = native.font_metrics
+  cur.font_metrics_base = native.font_metrics_base
+  cur.font_cap_height = native.font_cap_height
+  cur.words_spaced = Some(fn() -> Int { native.words_spaced() })
+  cur.rows_on_pixels = native.rows_on_pixels
+  cur.lines_on_pixels = native.lines_on_pixels
+  let shape = native.shape
+  cur.shape = fn(s : String, size : Double, weight : Int, flags : Int, out : FixedArray[Double]) -> Int {
+    bench_text_calls.shapes = bench_text_calls.shapes + 1
+    shape(s, size, weight, flags, out)
+  }
+  cur.text_key = native.text_key
+  let glyph = native.glyph
+  cur.glyph = fn(id : Int, out : FixedArray[Double]) -> Unit {
+    bench_text_calls.glyphs = bench_text_calls.glyphs + 1
+    glyph(id, out)
+  }
+  let glyph_put = native.glyph_put
+  cur.glyph_put = fn(a : Int, b : Int, c : Int) -> Unit {
+    bench_text_calls.glyph_puts = bench_text_calls.glyph_puts + 1
+    glyph_put(a, b, c)
+  }
+  cur.glyph_picture = native.glyph_picture
+  cur.atlas_put_cover = native.atlas_put_cover
+  cur.atlas_size = native.atlas_size
+  cur.atlas_generation = native.atlas_generation
+  cur.glyphs_ahead = native.glyphs_ahead
+  if bench_config.ahead {
+    cur.glyphs_ahead_able = native.glyphs_ahead_able
+  }
+  let ext = hostapi::host_ext()
+  let native_ext = host::native_host_ext()
+  ext.atlas_pages_most = native_ext.atlas_pages_most
+  ext.atlas_pages_now = native_ext.atlas_pages_now
+  ext.atlas_pages = native_ext.atlas_pages
+  ext.atlas_initial_size = native_ext.atlas_initial_size
+  cur.face_add = native.face_add
+  cur.face_add_bytes = native.face_add_bytes
+  cur.face_clear = native.face_clear
+  cur.face_add_family = native.face_add_family
+  cur.face_set_ligatures = native.face_set_ligatures
+  cur.set_host_autospace = native.set_host_autospace
+  cur.word_at = native.word_at
+  hostapi::set_host(cur)
+  match ui::view_tree() {
+    Some(tr) => tr.meter().set_on(true)
+    None => ()
+  }
+}
+
+///| The offscreen Metal renderer made ready for the GPU's time of each frame; whether it is there.
+pub fn bench_gpu_init() -> Bool {
+  if !film::is_supported() {
+    return false
+  }
+  let prev = hostapi::host()
+  hostapi::set_host(host::native_host())
+  let ok = film::init_offscreen(bench_w, bench_h, bench_scale)
+  hostapi::set_host(prev)
+  ok
+}
+
+///|
+let bench_gpu_out : Array[Double] = [0.0, 0.0]
+
+///| The GPU's time (ms) to draw the frame the Tester presented last, whole, offscreen; `-1` where it cannot say.
+fn bench_gpu_time(t : ui::Tester) -> Double {
+  if !bench_config.gpu {
+    return -1.0
+  }
+  let (inst, n) = film::prepare_metal_instances(t.scene())
+  if n <= 0 {
+    return -1.0
+  }
+  bench_c_draw_timed(array_data_ptr(inst), n, 0.98, 0.98, 0.99, array_data_ptr(bench_gpu_out))
+  bench_gpu_out[1]
+}
+
+///| `body` in a phone: the run's look and system, the safe area, the canvas under it.
+pub fn bench_phone(body : (view::View) -> Unit) -> (view::View) -> Unit {
+  let dark = bench_config.dark
+  let android = bench_config.android
+  fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      body(p)
+    })
+  }
+}
+
+///| A scenario `name` of `group` opened on `tree` (made with `bench_phone`): the frames the Tester draws as it opens
+///| and those that follow until it rests are its phase `static`, the first of them the screen built whole.
+///| `h`: a shorter phone, for a page that must overflow it to scroll (the offscreen GPU target stays `bench_w × bench_h`).
+pub fn Bench::open(name : String, group : String, tree : (view::View) -> Unit, h~ : Double = bench_h) -> Bench {
+  bench_rec.frames.clear()
+  bench_rec.phase = "static"
+  bench_rec.phase_at = 0.0
+  bench_rec.tester = None
+  bench_rec.made_was = 0
+  bench_rec.measured_was = 0
+  let hook = ui::on_frame_stats(bench_frame_told)
+  let before = bench_counts_zero()
+  let t = ui::Tester::tree(
+    tree,
+    w=bench_w,
+    h=h,
+    scale=bench_scale,
+    platform=if bench_config.android { 2 } else { 1 },
+    dark=bench_config.dark,
+    corners_held=false,
+    presses_held=false,
+    words_over_held=false,
+    unseen_press_held=false,
+    untracked_read_held=false,
+    unnamed_press_held=false,
+    effect_in_view_held=false,
+    words_beside_held=false,
+    fanout_limit=0,
+    begun=bench_native_text,
+  )
+  match ui::view_tree() {
+    Some(tr) => tr.meter().set_on(true)
+    None => ()
+  }
+  bench_config.ahead_seen = hostapi::glyphs_ahead_able()
+  t.check_looks(false)
+  t.corners_look(false)
+  t.set_frame_period(bench_frame_period())
+  bench_rec.tester = Some(t)
+  // (the frames drawn as it opened: the GPU's time of the last, what the screen shows, said for the first)
+  if bench_rec.frames.length() > 0 && bench_rec.frames[0].gpu_ms < 0.0 {
+    bench_rec.frames[0].gpu_ms = bench_gpu_time(t)
+  }
+  let b = Bench::{ name, group, t, phases: [], hook, idle_frames: 0, idle_why: "", atlas_pages: 0, atlas_pages_colour: 0, h, ahead_able: false, touches: [], checks: [] }
+  b.ahead_able = hostapi::glyphs_ahead_able()
+  b.settle(600.0)
+  b.phases.push(BenchPhase::{ name: "static", ms: t.time(), frames: bench_rec.frames.copy(), counts: bench_counts_since(before, bench_counts_now(t)) })
+  bench_rec.phase = "between"
+  if bench_config.words {
+    b.say_words()
+  }
+  b
+}
+
+///| `act` run as phase `name`: its frames and what the caches did through it kept apart.
+pub fn Bench::run(self : Bench, name : String, act : () -> Unit) -> Unit {
+  bench_rec.phase = name
+  bench_rec.phase_at = self.t.time()
+  let from = bench_rec.frames.length()
+  let before = bench_counts_now(self.t)
+  act()
+  let frames : Array[BenchFrame] = []
+  for i = from; i < bench_rec.frames.length(); i = i + 1 {
+    frames.push(bench_rec.frames[i])
+  }
+  self.phases.push(BenchPhase::{ name, ms: self.t.time() - bench_rec.phase_at, frames, counts: bench_counts_since(before, bench_counts_now(self.t)) })
+  bench_rec.phase = "between"
+}
+
+///| The display's frames walked for `ms` as a host walks them; how many were drawn.
+pub fn Bench::walk(self : Bench, ms : Double) -> Int {
+  let end = self.t.time() + ms
+  let mut drew = 0
+  while self.t.time() < end - 0.001 {
+    if self.t.frame_as_host() {
+      drew = drew + 1
+    }
+  }
+  drew
+}
+
+///| The display's frames walked until the app asks for none by the display (`Tester::wanted_after` past the next
+///| frame for `3` frames running), at most `most` ms.
+pub fn Bench::settle(self : Bench, most : Double) -> Unit {
+  let end = self.t.time() + most
+  let mut quiet = 0
+  while self.t.time() < end - 0.001 && quiet < 3 {
+    if self.t.frame_as_host() {
+      quiet = 0
+    } else {
+      quiet = quiet + 1
+    }
+  }
+}
+
+///| The middle of the first node of `role` called `label`.
+pub fn Bench::middle(self : Bench, role : view::Role, label : String) -> (Double, Double) {
+  let found = self.t.all(role, label~)
+  if found.length() == 0 {
+    abort("bench \{self.name}: no \{role.to_string()} \"\{label}\"")
+  }
+  let (x, y, w, h) = found[0].rect
+  (x + w / 2.0, y + h / 2.0)
+}
+
+///| A finger `kind` (0 down, 1 moved, 2 up) at `(x, y)` handed to the Tester, kept in `touches`.
+pub fn Bench::touch(self : Bench, kind : Int, x : Double, y : Double) -> Unit {
+  self.touches.push(BenchTouch::{ phase: bench_rec.phase, at: self.t.time() - bench_rec.phase_at, kind, x, y })
+  self.t.touch(kind, x, y)
+}
+
+///| A finger down at `(x, y)`, held `hold` ms, lifted, then `after` ms of frames.
+pub fn Bench::tap(self : Bench, x : Double, y : Double, hold~ : Double = 100.0, after~ : Double = 800.0) -> Unit {
+  self.touch(0, x, y)
+  let _ = self.walk(hold)
+  self.touch(2, x, y)
+  let _ = self.walk(after)
+}
+
+///| A tap on the middle of the node of `role` called `label`.
+pub fn Bench::tap_on(self : Bench, role : view::Role, label : String, hold~ : Double = 100.0, after~ : Double = 800.0) -> Unit {
+  let (x, y) = self.middle(role, label)
+  self.tap(x, y, hold~, after~)
+}
+
+///| A finger put down at `(x0, y0)`, moved to `(x1, y1)` evenly over `ms` (one move a display frame), held there
+///| `hold` ms, lifted, then `after` ms of frames.
+pub fn Bench::drag(
+  self : Bench,
+  x0 : Double,
+  y0 : Double,
+  x1 : Double,
+  y1 : Double,
+  ms~ : Double = 300.0,
+  hold~ : Double = 0.0,
+  after~ : Double = 800.0,
+) -> Unit {
+  self.touch(0, x0, y0)
+  let _ = self.t.frame_as_host()
+  let steps = (ms / bench_frame_period()).ceil().to_int()
+  let n = if steps < 1 { 1 } else { steps }
+  for k = 1; k <= n; k = k + 1 {
+    let f = k.to_double() / n.to_double()
+    self.touch(1, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f)
+    let _ = self.t.frame_as_host()
+  }
+  if hold > 0.0 {
+    let _ = self.walk(hold)
+  }
+  self.touch(2, x1, y1)
+  let _ = self.walk(after)
+}
+
+///| A finger already down moved from `(x0, y0)` to `(x1, y1)` evenly over `ms`, one move a display frame.
+pub fn Bench::drag_held(self : Bench, x0 : Double, y0 : Double, x1 : Double, y1 : Double, ms~ : Double = 300.0) -> Unit {
+  let steps = (ms / bench_frame_period()).ceil().to_int()
+  let n = if steps < 1 { 1 } else { steps }
+  for k = 1; k <= n; k = k + 1 {
+    let f = k.to_double() / n.to_double()
+    self.touch(1, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f)
+    let _ = self.t.frame_as_host()
+  }
+}
+
+///| `step` told how far through `ms` each display frame is (`0 < f ≤ 1`), before the frame: what a scroll or a value
+///| driven by the finger sets, frame by frame; then `400ms` more of frames.
+pub fn Bench::drive(self : Bench, ms : Double, step : (Double) -> Unit) -> Unit {
+  let n = (ms / bench_frame_period()).ceil().to_int()
+  for k = 1; k <= n; k = k + 1 {
+    step(k.to_double() / n.to_double())
+    let _ = self.t.frame_as_host()
+  }
+  let _ = self.walk(400.0)
+}
+
+///| `text` typed into the focused field a letter every `120ms`, as the keyboard hands each on, then `500ms` more.
+pub fn Bench::type_slowly(self : Bench, text : String) -> Unit {
+  for i = 0; i < text.length(); i = i + 1 {
+    self.touches.push(BenchTouch::{ phase: bench_rec.phase, at: self.t.time() - bench_rec.phase_at, kind: 9, x: text.code_unit_at(i).to_double(), y: 0.0 })
+    self.t.type_text(text.slice(i, i + 1).to_string())
+    let _ = self.walk(120.0)
+  }
+  let _ = self.walk(500.0)
+}
+
+///| The middle of the words `words` as drawn.
+pub fn Bench::words_middle(self : Bench, words : String) -> (Double, Double) {
+  for d in self.t.drawn() {
+    if d.words == words {
+      return (d.x + d.w / 2.0, d.y + d.h / 2.0)
+    }
+  }
+  abort("bench \{self.name}: no words \"\{words}\"")
+}
+
+///| The screen watched at rest for `bench_idle_ms` as a host walks its frames: how many it drew, and why it still asks
+///| for one at the end (`""`: it asks for none).
+pub fn Bench::idle(self : Bench) -> Unit {
+  self.run("idle", fn() {
+    self.idle_frames = self.walk(bench_idle_ms)
+    self.idle_why = self.t.wanted_why()
+  })
+}
+
+///| The scenario ended: the atlas's pages read, the hook and the Tester let go.
+pub fn Bench::close(self : Bench) -> Unit {
+  self.atlas_pages = hostapi::atlas_pages_now(false)
+  self.atlas_pages_colour = hostapi::atlas_pages_now(true)
+  ui::remove_frame_stats(self.hook)
+  bench_rec.tester = None
+  self.t.dispose(keep_glyph_atlas=true)
+}
+
+///| The top `y` (pt) of the first node the screen reader is told is `words` (`Tester::semantics`: where it is now,
+///| scrolled with its page), where there is one.
+pub fn Bench::words_y(self : Bench, words : String) -> Option[Double] {
+  for n in self.t.semantics() {
+    if n.label == words {
+      return Some(n.rect.1)
+    }
+  }
+  None
+}
+
+///| A check kept with the phase it is made in; said on the log where it fails.
+pub fn Bench::check(self : Bench, what : String, ok : Bool, said : String) -> Unit {
+  self.checks.push(BenchCheck::{ phase: bench_rec.phase, what, ok, said })
+  if !ok {
+    film::say("bench \{self.name} CHECK FAILED [\{bench_rec.phase}] \{what}: \{said}")
+  }
+}
+
+///| The `y` of marker `words` now (`at`: when it is read, for the log); where none is drawn, a failed check and `None`.
+pub fn Bench::marker(self : Bench, words : String, at : String) -> Option[Double] {
+  match self.words_y(words) {
+    Some(y) => Some(y)
+    None => {
+      self.check("marker found (\{at})", false, "no node told \"\{words}\" on screen at \{at}")
+      None
+    }
+  }
+}
+
+///| A check that marker `words` went up more than `by` (pt) from `y0` to `y1`: both must have been found.
+pub fn Bench::moved_up(self : Bench, what : String, words : String, y0 : Option[Double], y1 : Option[Double], by : Double) -> Unit {
+  match y0 {
+    Some(a) =>
+      match y1 {
+        Some(b) => self.check(what, b < a - by, "\"\{words}\" y \{a} -> \{b} (want < \{a} - \{by})")
+        None => self.check(what, false, "\"\{words}\" not found at the end")
+      }
+    None => self.check(what, false, "\"\{words}\" not found at the start")
+  }
+}
+
+///| The display's frames walked for `ms` as a host walks them, marker `words`' `y` read after each (`None` where it is
+///| not drawn).
+pub fn Bench::follow(self : Bench, words : String, ms : Double) -> Array[Option[Double]] {
+  let end = self.t.time() + ms
+  let ys : Array[Option[Double]] = []
+  while self.t.time() < end - 0.001 {
+    let _ = self.t.frame_as_host()
+    ys.push(self.words_y(words))
+  }
+  ys
+}
+
+///| A check that marker `words`, found in every frame of `ys`, only went up (`down` false) or only down (`down` true),
+///| by more than `by` (pt) all told from `y0`; `None` for `by` asks only that it moved one way.
+pub fn Bench::moved_monotonic(self : Bench, what : String, words : String, y0 : Option[Double], ys : Array[Option[Double]], down~ : Bool) -> Option[Double] {
+  let start = match y0 {
+    Some(a) => a
+    None => {
+      self.check(what, false, "\"\{words}\" not found at the start")
+      return None
+    }
+  }
+  let mut was = start
+  let mut one_way = true
+  let mut missing = 0
+  for y in ys {
+    match y {
+      Some(v) => {
+        if (down && v < was - 0.01) || (!down && v > was + 0.01) {
+          one_way = false
+        }
+        was = v
+      }
+      None => missing = missing + 1
+    }
+  }
+  if missing > 0 || ys.length() == 0 {
+    self.check(what, false, "\"\{words}\" missing in \{missing} of \{ys.length()} frames")
+    return None
+  }
+  self.check(what + " (one way)", one_way, "\"\{words}\" \{start} -> \{was}, one way: \{one_way}")
+  Some(was)
+}
+
+///| The words drawn now and their `y`, said on the log (MOBILE_BENCH_WORDS=1: to choose a scroll's marker).
+pub fn Bench::say_words(self : Bench) -> Unit {
+  for n in self.t.semantics() {
+    if n.label != "" {
+      film::say("words \{self.name} y=\{n.rect.1} h=\{n.rect.3} \{n.role.to_string()} \"\{n.label}\"")
+    }
+  }
+}
+
+///| Whether a signal read here is read untracked (for scenarios setting state between frames).
+pub fn bench_untracked[T](f : () -> T) -> T {
+  signals::untracked(f)
+}

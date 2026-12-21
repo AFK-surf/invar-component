@@ -1,0 +1,476 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| The tabs the tests play: short English names.
+let swipe_tabs_test_names : Array[String] = ["Inbox", "Mentions", "Drafts", "Archive"]
+
+///| Long English names, outgrowing a `320pt` row.
+let swipe_tabs_test_long : Array[String] = ["Everything shared", "Mentioned recently", "Waiting for review", "Archived long ago"]
+
+///| Long Chinese names.
+let swipe_tabs_test_zh : Array[String] = ["全部共享内容", "最近提到我的", "等待审阅事项", "很久以前归档"]
+
+///| What a test holds: the tester, the chosen tab, every tab told to `on_select`, whether the tabs are off, whether
+///| the tabs are there at all.
+struct SwipeTabsTestPhone {
+  t : ui::Tester
+  chosen : signals::Signal[Int]
+  told : Array[Int]
+  off : signals::Signal[Bool]
+  there : signals::Signal[Bool]
+}
+
+///| A phone `w` wide holding swipe tabs named `names` over pages, each page a column that scrolls down: its title
+///| `Page <i>` at the text column and `rows` rows under it.
+fn swipe_tabs_test_phone(
+  names~ : Array[String] = swipe_tabs_test_names,
+  w~ : Double = 390.0,
+  android~ : Bool = false,
+  dark~ : Bool = false,
+  scrolls~ : Bool = false,
+  start~ : Int = 0,
+  rows~ : Int = 20,
+) -> SwipeTabsTestPhone {
+  let chosen = signals::signal(start)
+  let told : Array[Int] = []
+  let off = signals::signal(false)
+  let there = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().padding(view::Live::Is((0.0, 59.0, 0.0, 0.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      p.show(fn() { there.get() }, fn(s : view::View) -> Unit {
+        let _ = s.fill()
+        let _ = SwipeTabs(
+          s,
+          tabs=names,
+          selected=fn() { chosen.get() },
+          on_select=fn(i) {
+            told.push(i)
+            chosen.set(i)
+          },
+          scrolls~,
+          disabled=fn() { off.get() },
+          page=fn(pg : view::View, i : Int) {
+            let _ = ScrollColumn(pg, top=fn(_v) { 16.0 }, foot=fn(_v) { 34.0 }, children=fn(col) {
+              let _ = col.box(fn(h : view::View) -> Unit {
+                let _ = h.padding(view::Live::Is((20.0, 0.0, 20.0, 8.0)))
+                let _ = Label(h, text=fn() { "Page \{i}" }, style=mobile_tokens::TextStyle::Title2)
+              })
+              for r = 0; r < rows; r = r + 1 {
+                let row = r
+                let _ = ListRow(col, title=fn() { "Row \{i}.\{row}" }, on_press=fn() { () })
+              }
+            })
+          },
+        )
+      }, at_once=true)
+    })
+  }, w~, h=852.0, platform=if android { 2 } else { 1 }, dark~)
+  let _ = t.frames(3, ms=16.0)
+  SwipeTabsTestPhone::{ t, chosen, told, off, there }
+}
+
+///| Where page `i`'s title is drawn: `(x, y)`, or `(-1000, -1000)` where it is not drawn (or drawn clear).
+fn swipe_tabs_test_title(t : ui::Tester, i : Int) -> (Double, Double) {
+  let s = "Page \{i}"
+  for d in t.drawn() {
+    if d.words == s && mobile_audit::seen_alpha(d) > 0.002 {
+      return (d.x, d.y)
+    }
+  }
+  (-1000.0, -1000.0)
+}
+
+///| Where page `i`'s title is drawn across.
+fn swipe_tabs_test_x(t : ui::Tester, i : Int) -> Double {
+  swipe_tabs_test_title(t, i).0
+}
+
+///| The chosen tab's capsule as drawn: its ground's place and width (`(-1, -1)` where none is drawn).
+fn swipe_tabs_test_pill(t : ui::Tester, dark~ : Bool = false) -> (Double, Double) {
+  let grey = mobile_tokens::Theme::of(dark).pill
+  for d in t.drawn() {
+    if (d.h - 44.0).abs() < 0.01 && (d.radius - 22.0).abs() < 0.01 && d.ground == grey && d.alpha > 0.5 && d.y < 200.0 {
+      return match ui::view_tree() {
+        Some(tree) => {
+          let g = tree.ground_drawn_of(d.id)
+          (d.x + g.dx, d.w + g.dw)
+        }
+        None => (d.x, d.w)
+      }
+    }
+  }
+  (-1.0, -1.0)
+}
+
+///| The tab named `name` as a screen reader finds it: `(x, y, w, h)`.
+fn swipe_tabs_test_tab(t : ui::Tester, name : String) -> (Double, Double, Double, Double) {
+  t.all(view::Role::Tab, label=name)[0].rect
+}
+
+///|
+fn swipe_tabs_test_near(a : Double, b : Double, tol~ : Double = 0.51) -> Bool {
+  (a - b).abs() <= tol
+}
+
+///| Whether the frame drawn last laid nothing out.
+fn swipe_tabs_test_still_laid(t : ui::Tester) -> Bool {
+  let p = t.frame_perf()
+  p.laid == 0 && p.tree_laid == 0
+}
+
+///| A finger down at (`x0`, `y`), moved to each of `xs` a frame (`ms`) apart, the frames' layouts checked; held at the
+///| last `hold` frames; let go there.
+fn swipe_tabs_test_drag(t : ui::Tester, x0 : Double, y : Double, xs : Array[Double], ms~ : Double = 16.0, hold~ : Int = 0, lift~ : Bool = true) -> Unit {
+  t.touch(0, x0, y)
+  let _ = t.frame(ms~)
+  for i, x in xs {
+    t.touch(1, x, y)
+    let _ = t.frame(ms~)
+    if i > 0 {
+      debug_assert(swipe_tabs_test_still_laid(t), "a frame of the drag laid nothing out (move \{i})")
+    }
+  }
+  for _k = 0; _k < hold; _k = _k + 1 {
+    t.touch(1, xs[xs.length() - 1], y)
+    let _ = t.frame(ms~)
+  }
+  if lift {
+    t.touch(2, xs[xs.length() - 1], y)
+  }
+}
+
+test "swipe tabs: the row and the pages in light and dark, iOS and Android, 320 / 390 / 430, long English and Chinese, Dynamic Type 1.3" {
+  for names in [swipe_tabs_test_names, swipe_tabs_test_long, swipe_tabs_test_zh] {
+    for w in [320.0, 390.0, 430.0] {
+      for android in [false, true] {
+        for dark in [false, true] {
+          for scrolls in [false, true] {
+            let ph = swipe_tabs_test_phone(names~, w~, android~, dark~, scrolls~, start=1, rows=4)
+            let t = ph.t
+            for big in [false, true] {
+              if big {
+                t.set_font_scale(1.3)
+                let _ = t.frames(3, ms=16.0)
+              }
+              let label = "\{w} android=\{android} dark=\{dark} scrolls=\{scrolls} big=\{big} \{names[0]}"
+              let reach = if android { 48.0 } else { 44.0 }
+              let tabs = t.all(view::Role::Tab)
+              debug_assert(tabs.length() == 4, "four tabs: \{tabs.length()} \{label}")
+              for tab in tabs {
+                debug_assert(tab.rect.3 >= reach - 0.01, "a tab a finger's reach tall: \{tab.rect.3} \{label}")
+              }
+              // (the capsule under the chosen tab, as wide as it)
+              let (tx, _ty, tw, _th) = swipe_tabs_test_tab(t, names[1])
+              let (px, pw) = swipe_tabs_test_pill(t, dark~)
+              debug_assert(swipe_tabs_test_near(px, tx) && swipe_tabs_test_near(pw, tw), "the capsule under the chosen tab: \{px} \{pw} vs \{tx} \{tw} \{label}")
+              // (the chosen page alone drawn, at the text column)
+              debug_assert(swipe_tabs_test_near(swipe_tabs_test_x(t, 1), 20.0), "the chosen page at the text column \{label}")
+              for i in [0, 2, 3] {
+                debug_assert(swipe_tabs_test_x(t, i) == -1000.0, "page \{i} not drawn \{label}")
+              }
+              mobile_audit::assert_mobile_native(t, label="swipe tabs " + label, android~)
+            }
+            t.dispose()
+          }
+        }
+      }
+    }
+  }
+}
+
+test "swipe tabs: a drag moves the pages one to one, the grab kept, the capsule following; let go short it goes back, long it goes on" {
+  let ph = swipe_tabs_test_phone()
+  let t = ph.t
+  let (t0x, _, t0w, _) = swipe_tabs_test_tab(t, "Inbox")
+  let (t1x, _, t1w, _) = swipe_tabs_test_tab(t, "Mentions")
+  // (past the slop the pages set out from where they stood: the slop taken out, one to one from there)
+  swipe_tabs_test_drag(t, 300.0, 500.0, [280.0, 240.0, 200.0], hold=20, lift=false)
+  let x = swipe_tabs_test_x(t, 0)
+  debug_assert(swipe_tabs_test_near(x, 20.0 - (300.0 - 6.0 - 200.0), tol=0.7), "one to one past the slop: \{x}")
+  let x1 = swipe_tabs_test_x(t, 1)
+  debug_assert(swipe_tabs_test_near(x1 - x, 390.0, tol=0.7), "the next page beside it: \{x1}")
+  // (the capsule as far between the two tabs as the pages are between their pages)
+  let k = (20.0 - x) / 390.0
+  let (px, pw) = swipe_tabs_test_pill(t)
+  debug_assert(swipe_tabs_test_near(px, t0x + (t1x - t0x) * k, tol=0.7) && swipe_tabs_test_near(pw, t0w + (t1w - t0w) * k, tol=0.7), "the capsule follows: \{px} \{pw}")
+  // (held still, let go a quarter of the way: back)
+  t.touch(2, 200.0, 500.0)
+  let _ = t.frames(80, ms=16.0)
+  debug_assert(ph.chosen.get() == 0 && ph.told.length() == 0 && swipe_tabs_test_near(swipe_tabs_test_x(t, 0), 20.0, tol=0.01), "went back")
+  mobile_audit::assert_idle_quiet(t, label="swipe tabs went back")
+  // (held still, let go past half way: on to the next, told once, a selection tick)
+  let haptics = t.haptics().length()
+  swipe_tabs_test_drag(t, 340.0, 500.0, [320.0, 260.0, 200.0, 140.0, 100.0], hold=20)
+  let _ = t.frames(80, ms=16.0)
+  debug_assert(ph.chosen.get() == 1 && ph.told == [1] && t.haptics().length() == haptics + 1, "on to the next: \{ph.told.length()}")
+  debug_assert(swipe_tabs_test_near(swipe_tabs_test_x(t, 1), 20.0, tol=0.01) && swipe_tabs_test_x(t, 0) == -1000.0, "the next page at rest, the first no longer drawn")
+  let (px, pw) = swipe_tabs_test_pill(t)
+  debug_assert(swipe_tabs_test_near(px, t1x) && swipe_tabs_test_near(pw, t1w), "the capsule under the next tab")
+  mobile_audit::assert_idle_quiet(t, label="swipe tabs went on")
+  t.dispose()
+}
+
+test "swipe tabs: a flick turns one page whatever the distance, one big move counts its whole way, past the ends a rubber band" {
+  let ph = swipe_tabs_test_phone()
+  let t = ph.t
+  // (a quick short flick: 60pt in two frames, let go moving)
+  swipe_tabs_test_drag(t, 300.0, 500.0, [280.0, 240.0])
+  let _ = t.frames(80, ms=16.0)
+  debug_assert(ph.chosen.get() == 1, "a flick turned the page")
+  // (a hard flick never turns more than one page)
+  swipe_tabs_test_drag(t, 380.0, 500.0, [340.0, 180.0, 20.0], ms=8.0)
+  let _ = t.frames(80, ms=16.0)
+  debug_assert(ph.chosen.get() == 2, "one page a flick: \{ph.chosen.get()}")
+  // (one move told at once, far past the slop: the pages go its whole way less the slop)
+  t.touch(0, 300.0, 500.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, 150.0, 500.0)
+  let _ = t.frame(ms=16.0)
+  let x = swipe_tabs_test_x(t, 2)
+  debug_assert(swipe_tabs_test_near(x, 20.0 - (150.0 - 6.0), tol=0.7), "the whole way of one move: \{x}")
+  t.touch(1, 150.0, 500.0)
+  let _ = t.frames(10, ms=16.0)
+  t.touch(2, 150.0, 500.0)
+  let _ = t.frames(80, ms=16.0)
+  // (past the last page: drawn less than the finger goes, back to rest)
+  ph.chosen.set(3)
+  let _ = t.frames(80, ms=16.0)
+  swipe_tabs_test_drag(t, 300.0, 500.0, [280.0, 200.0, 100.0], hold=5, lift=false)
+  let off = 20.0 - swipe_tabs_test_x(t, 3)
+  debug_assert(off > 10.0 && off < (300.0 - 6.0 - 100.0) * 0.55 + 0.5, "banded past the last page: \{off}")
+  t.touch(2, 100.0, 500.0)
+  let _ = t.frames(80, ms=16.0)
+  debug_assert(ph.chosen.get() == 3 && swipe_tabs_test_near(swipe_tabs_test_x(t, 3), 20.0, tol=0.01), "back at the last page")
+  mobile_audit::assert_idle_quiet(t, label="swipe tabs banded")
+  t.dispose()
+}
+
+test "swipe tabs: a drag down scrolls the page, never the pages" {
+  let ph = swipe_tabs_test_phone()
+  let t = ph.t
+  let (_, y0) = swipe_tabs_test_title(t, 0)
+  t.touch(0, 200.0, 600.0)
+  for y in [590.0, 560.0, 520.0, 480.0, 440.0] {
+    let _ = t.frame(ms=16.0)
+    t.touch(1, 203.0, y)
+  }
+  let _ = t.frame(ms=16.0)
+  let (x, y) = swipe_tabs_test_title(t, 0)
+  debug_assert(swipe_tabs_test_near(x, 20.0, tol=0.01), "the pages stay: \{x}")
+  debug_assert(y < y0 - 100.0, "the page scrolled: \{y0} then \{y}")
+  t.touch(2, 203.0, 440.0)
+  let _ = t.frames(200, ms=16.0)
+  debug_assert(ph.chosen.get() == 0 && swipe_tabs_test_x(t, 1) == -1000.0, "no page turned")
+  t.dispose()
+}
+
+test "swipe tabs: a tab pressed slides the pages on the host's frames, laid out by none, passing pages between, then rests drawing nothing" {
+  for dark in [false, true] {
+    let ph = swipe_tabs_test_phone(dark~)
+    let t = ph.t
+    let seen = mobile_audit::assert_host_driven_motion(t, act=fn() { t.click(view::Role::Tab, label="Mentions") }, probe=fn() { swipe_tabs_test_x(t, 1) }, ms=800.0, min_travel=0.0, label="tab pressed")
+    debug_assert(seen[1] > 20.5, "set out from the right: \{seen[1]}")
+    for i = 2; i < seen.length(); i = i + 1 {
+      debug_assert(seen[i] <= seen[i - 1] + 0.01, "on one way: \{seen[i - 1]} then \{seen[i]}")
+    }
+    debug_assert(ph.told == [1] && swipe_tabs_test_near(seen[seen.length() - 1], 20.0, tol=0.01), "at rest on its page")
+    mobile_audit::assert_idle_quiet(t, label="swipe tabs pressed")
+    // (two pages on: composited, the page between drawn on its way, the one past not)
+    let between : signals::Ref[Bool] = ui::ref_new(false)
+    let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.click(view::Role::Tab, label="Archive") }, frames=60, label="swipe tabs far")
+    debug_assert(ph.chosen.get() == 3 && swipe_tabs_test_near(swipe_tabs_test_x(t, 3), 20.0, tol=0.01), "on the last page")
+    t.click(view::Role::Tab, label="Inbox")
+    for _f = 0; _f < 80; _f = _f + 1 {
+      let _ = t.frame(ms=16.0)
+      if swipe_tabs_test_x(t, 2) != -1000.0 {
+        between.v = true
+      }
+    }
+    debug_assert(between.v, "the pages between drawn on the way")
+    mobile_audit::assert_idle_quiet(t, label="swipe tabs far")
+    for i in [1, 2, 3] {
+      debug_assert(swipe_tabs_test_x(t, i) == -1000.0, "page \{i} let go of drawing at rest")
+    }
+    t.dispose()
+  }
+}
+
+test "swipe tabs: interrupted at 120 Hz and 240 Hz it goes on from where it is drawn: another tab, a finger catching it, the window turning" {
+  for ms in [1000.0 / 120.0, 1000.0 / 240.0] {
+    let ph = swipe_tabs_test_phone()
+    let t = ph.t
+    // (pressed on, pressed back mid-way: no jump, back at the first)
+    t.click(view::Role::Tab, label="Drafts")
+    let _ = t.frames((90.0 / ms).to_int(), ms~)
+    let mut last = swipe_tabs_test_x(t, 1)
+    t.click(view::Role::Tab, label="Inbox")
+    for _f = 0; _f < (900.0 / ms).to_int(); _f = _f + 1 {
+      let _ = t.frame(ms~)
+      let x = swipe_tabs_test_x(t, 1)
+      if x != -1000.0 && last != -1000.0 {
+        debug_assert((x - last).abs() < 60.0 * ms / 8.0, "no jump turning back (\{ms}ms): \{last} then \{x}")
+      }
+      last = x
+    }
+    debug_assert(ph.chosen.get() == 0 && swipe_tabs_test_near(swipe_tabs_test_x(t, 0), 20.0, tol=0.01), "back on the first page (\{ms}ms)")
+    // (caught on its way: held where it is drawn; dragged one to one from there; let go, to the nearest page)
+    t.click(view::Role::Tab, label="Archive")
+    let _ = t.frames((100.0 / ms).to_int(), ms~)
+    let before = swipe_tabs_test_x(t, 2)
+    t.touch(0, 200.0, 500.0)
+    let caught = swipe_tabs_test_x(t, 2)
+    let _ = t.frames(5, ms~)
+    debug_assert(swipe_tabs_test_near(swipe_tabs_test_x(t, 2), caught, tol=0.01) && (caught - before).abs() < 80.0, "held where caught: \{before} \{caught} \{swipe_tabs_test_x(t, 2)}")
+    t.touch(1, 230.0, 500.0)
+    let _ = t.frame(ms~)
+    debug_assert(swipe_tabs_test_near(swipe_tabs_test_x(t, 2) - caught, 30.0, tol=0.7), "one to one at once once caught")
+    t.touch(1, 230.0, 500.0)
+    let _ = t.frames((200.0 / ms).to_int(), ms~)
+    t.touch(2, 230.0, 500.0)
+    let _ = t.frames((900.0 / ms).to_int(), ms~)
+    let rest = ph.chosen.get()
+    debug_assert(swipe_tabs_test_near(swipe_tabs_test_x(t, rest), 20.0, tol=0.01), "at rest on a page once let go (\{ms}ms): \{rest}")
+    mobile_audit::assert_idle_quiet(t, label="swipe tabs caught \{ms}")
+    // (the window turned mid-way: it goes on, at rest on its page at the new width)
+    t.click(view::Role::Tab, label=swipe_tabs_test_names[if rest == 0 { 1 } else { 0 }])
+    let _ = t.frames((80.0 / ms).to_int(), ms~)
+    t.resize(844.0, 390.0)
+    let _ = t.frames((900.0 / ms).to_int(), ms~)
+    let on = ph.chosen.get()
+    debug_assert(swipe_tabs_test_near(swipe_tabs_test_x(t, on), 20.0, tol=0.01), "at rest at the new width: \{swipe_tabs_test_x(t, on)}")
+    let (tx, _, tw, _) = swipe_tabs_test_tab(t, swipe_tabs_test_names[on])
+    let (px, pw) = swipe_tabs_test_pill(t)
+    debug_assert(swipe_tabs_test_near(px, tx) && swipe_tabs_test_near(pw, tw), "the capsule under its tab at the new width")
+    mobile_audit::assert_idle_quiet(t, label="swipe tabs turned \{ms}")
+    t.dispose()
+  }
+}
+
+test "swipe tabs: a caught tap goes on where it was going; motion reduced, a tab and a swipe land at once" {
+  let ph = swipe_tabs_test_phone()
+  let t = ph.t
+  t.click(view::Role::Tab, label="Drafts")
+  let _ = t.frames(6, ms=16.0)
+  t.touch(0, 200.0, 500.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, 200.0, 500.0)
+  let _ = t.frames(80, ms=16.0)
+  debug_assert(ph.chosen.get() == 2 && swipe_tabs_test_near(swipe_tabs_test_x(t, 2), 20.0, tol=0.01), "went on to where it was going")
+  t.set_reduce_motion(true)
+  t.click(view::Role::Tab, label="Inbox")
+  let _ = t.frame(ms=16.0)
+  debug_assert(swipe_tabs_test_near(swipe_tabs_test_x(t, 0), 20.0, tol=0.01) && swipe_tabs_test_x(t, 2) == -1000.0, "there at once")
+  // (a drag still follows the finger; let go, the page is there at once)
+  swipe_tabs_test_drag(t, 340.0, 500.0, [320.0, 200.0, 100.0], hold=10)
+  let _ = t.frame(ms=16.0)
+  debug_assert(ph.chosen.get() == 1 && swipe_tabs_test_near(swipe_tabs_test_x(t, 1), 20.0, tol=0.01), "landed at once")
+  mobile_audit::assert_idle_quiet(t, label="swipe tabs reduced")
+  t.dispose()
+}
+
+test "swipe tabs: turned off mid-drag the pages go back and nothing is chosen; taken away mid-drag nothing is left holding" {
+  let ph = swipe_tabs_test_phone()
+  let t = ph.t
+  swipe_tabs_test_drag(t, 340.0, 500.0, [320.0, 200.0, 100.0], lift=false)
+  ph.off.set(true)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, 60.0, 500.0)
+  t.touch(2, 60.0, 500.0)
+  let _ = t.frames(80, ms=16.0)
+  debug_assert(ph.chosen.get() == 0 && ph.told.length() == 0 && swipe_tabs_test_near(swipe_tabs_test_x(t, 0), 20.0, tol=0.01), "called off, back")
+  // (off: a drag takes nothing, a tab takes no press)
+  swipe_tabs_test_drag(t, 340.0, 500.0, [320.0, 200.0, 100.0], hold=10)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(ph.chosen.get() == 0 && swipe_tabs_test_near(swipe_tabs_test_x(t, 0), 20.0, tol=0.01), "off: no swipe")
+  ph.off.set(false)
+  let _ = t.frames(3, ms=16.0)
+  swipe_tabs_test_drag(t, 340.0, 500.0, [320.0, 200.0, 100.0], lift=false)
+  ph.there.set(false)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, 60.0, 500.0)
+  t.touch(2, 60.0, 500.0)
+  let _ = t.frames(10, ms=16.0)
+  debug_assert(ph.told.length() == 0, "taken away: nothing chosen")
+  mobile_audit::assert_idle_quiet(t, label="swipe tabs taken away")
+  t.dispose()
+}
+
+test "swipe tabs: pages mount lazily on entering win, stay mounted once built, and preserve scroll position" {
+  let chosen = signals::signal(1)
+  let built : Array[Int] = [0, 0, 0, 0]
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().padding(view::Live::Is((0.0, 59.0, 0.0, 0.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = SwipeTabs(
+        p,
+        tabs=swipe_tabs_test_names,
+        selected=fn() { chosen.get() },
+        on_select=fn(i) { chosen.set(i) },
+        page=fn(pg : view::View, i : Int) {
+          built[i] = built[i] + 1
+          let _ = ScrollColumn(pg, top=fn(_v) { 16.0 }, foot=fn(_v) { 34.0 }, children=fn(col) {
+            let _ = col.box(fn(h : view::View) -> Unit {
+              let _ = h.padding(view::Live::Is((20.0, 0.0, 20.0, 8.0)))
+              let _ = Label(h, text=fn() { "Page \{i}" }, style=mobile_tokens::TextStyle::Title2)
+            })
+            for r = 0; r < 20; r = r + 1 {
+              let row = r
+              let _ = ListRow(col, title=fn() { "Row \{i}.\{row}" }, on_press=fn() { () })
+            }
+          })
+        },
+      )
+    })
+  }, w=390.0, h=852.0, platform=1, dark=false)
+  let _ = t.frames(3, ms=16.0)
+  // (only the initially selected page is built)
+  debug_assert(built == [0, 1, 0, 0], "initial lazy mount: \{built[0]} \{built[1]} \{built[2]} \{built[3]}")
+  // (scroll page 1 down so we can verify its scroll position survives switching away and back)
+  let (_, y0) = swipe_tabs_test_title(t, 1)
+  t.touch(0, 200.0, 600.0)
+  for y in [590.0, 560.0, 520.0, 480.0, 440.0] {
+    let _ = t.frame(ms=16.0)
+    t.touch(1, 203.0, y)
+  }
+  let _ = t.frame(ms=16.0)
+  t.touch(2, 203.0, 440.0)
+  let _ = t.frames(80, ms=16.0)
+  let (_, y_scrolled) = swipe_tabs_test_title(t, 1)
+  debug_assert(y_scrolled < y0 - 80.0, "page 1 scrolled before leaving: \{y0} -> \{y_scrolled}")
+  // (dragging slightly toward page 2 mounts page 2 immediately without rebuilding page 1 or mounting others)
+  swipe_tabs_test_drag(t, 300.0, 500.0, [280.0, 240.0, 200.0], hold=10, lift=false)
+  debug_assert(built == [0, 1, 1, 0], "drag into neighbour mounts it once: \{built[0]} \{built[1]} \{built[2]} \{built[3]}")
+  debug_assert(swipe_tabs_test_x(t, 2) != -1000.0, "neighbour page drawn during drag")
+  // (let go short: snaps back to page 1; page 2 stays mounted)
+  t.touch(2, 200.0, 500.0)
+  let _ = t.frames(80, ms=16.0)
+  debug_assert(chosen.get() == 1 && built == [0, 1, 1, 0], "snap back does not rebuild: \{built[0]} \{built[1]} \{built[2]} \{built[3]}")
+  // (click tab 2 and back to tab 1: no rebuild, page 1 scroll position preserved)
+  t.click(view::Role::Tab, label="Drafts")
+  let _ = t.frames(80, ms=16.0)
+  debug_assert(chosen.get() == 2 && built == [0, 1, 1, 0], "clicking already-mounted tab does not rebuild")
+  t.click(view::Role::Tab, label="Mentions")
+  let _ = t.frames(80, ms=16.0)
+  debug_assert(chosen.get() == 1 && built == [0, 1, 1, 0], "returning to page 1 does not rebuild")
+  let (_, y_back) = swipe_tabs_test_title(t, 1)
+  debug_assert(swipe_tabs_test_near(y_back, y_scrolled, tol=1.0), "page 1 kept its scroll position: \{y_scrolled} vs \{y_back}")
+  // (click tab 0: mounts page 0 once, page 3 still unmounted)
+  t.click(view::Role::Tab, label="Inbox")
+  let _ = t.frames(80, ms=16.0)
+  debug_assert(chosen.get() == 0 && built == [1, 1, 1, 0], "clicking tab 0 mounts only page 0")
+  // (click tab 3: mounts page 3 once)
+  t.click(view::Role::Tab, label="Archive")
+  let _ = t.frames(80, ms=16.0)
+  debug_assert(chosen.get() == 3 && built == [1, 1, 1, 1], "clicking tab 3 mounts page 3 once")
+  t.dispose()
+}

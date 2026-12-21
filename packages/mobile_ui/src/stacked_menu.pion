@@ -1,0 +1,840 @@
+///| The stacked menu: an anchored menu (`ContextMenu`'s card, place and way in and out) whose branches open in place.
+///| A branch row (its chevron `>` at its end) opens its choices as a card of its own laid over that row, as wide as the
+///| card it came out of: its first row the branch's icon and name in bold with the chevron turned down (`⌄`), a rule,
+///| then its choices. The card it came out of stays behind it, stepped back (`stack_back_scale` about its middle) and
+///| what it holds faded to `stack_back_shown`; a branch of a branch stacks a third card the same way, to any depth.
+///| The root comes in out of its control on `m_stack` (a light bounce) fading in on `m_menu_fade_in`. A branch's card
+///| is laid out once where it ends and grows out of its row, never scaled nor narrowed: drawn first over that row, one
+///| row tall, its head on it, it slides to its place as its ground grows down to whole (`m_stack`), its choices cut by
+///| that ground's foot as it goes, coming whole under its head (`stack_rows_melt_k`); taken back it shrinks and slides
+///| back over its row on `m_menu` (critical, no bounce), its choices melting first, and melts into that row as it
+///| arrives (`stack_card_melt_k`). Everything of it moves on the compositor. A press on a
+///| card's first row, on what shows of a card behind, the system's Back or `Escape` takes back only the cards in front
+///| of that one (the one behind stepping forward again as it goes); a choice runs as the whole menu closes; a press
+///| outside every card closes it. Every way goes on from where it is drawn when turned, as fast (a branch opened again
+///| on its way out grows back from there). With motion reduced nothing is scaled nor moved: cards and the dimming fade.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| One row of a stacked menu: a choice (`Leaf`: its words, an icon at its start or `""`, whether it destroys, whether
+///| it is off, what it does) or a branch (`Branch`: its words, an icon, the rows it opens).
+pub enum StackedMenuItem {
+  Leaf(String, String, Bool, Bool, () -> Unit)
+  Branch(String, String, Array[StackedMenuItem])
+}
+
+///| A choice.
+pub fn StackedMenuItem::leaf(
+  label : String,
+  on_press~ : () -> Unit,
+  icon~ : String = "",
+  destructive~ : Bool = false,
+  disabled~ : Bool = false,
+) -> StackedMenuItem {
+  Leaf(label, icon, destructive, disabled, on_press)
+}
+
+///| A branch opening `children` in a card of their own.
+pub fn StackedMenuItem::branch(label : String, children~ : Array[StackedMenuItem], icon~ : String = "") -> StackedMenuItem {
+  Branch(label, icon, children)
+}
+
+///| Its words.
+pub fn StackedMenuItem::label(self : StackedMenuItem) -> String {
+  match self {
+    Leaf(l, _, _, _, _) => l
+    Branch(l, _, _) => l
+  }
+}
+
+///| Its icon (`""`: none).
+pub fn StackedMenuItem::icon(self : StackedMenuItem) -> String {
+  match self {
+    Leaf(_, i, _, _, _) => i
+    Branch(_, i, _) => i
+  }
+}
+
+///| One card of the stack: the rows it holds, its branch's words and icon (`""` for the root), the row of the card
+///| behind it it opened out of (and that row's place there), and the rows of its own that open branches.
+struct StackedMenuLevel {
+  title : String
+  icon : String
+  items : Array[StackedMenuItem]
+  from_row : Int
+  row : Option[view::View]
+  rows : Array[Option[view::View]]
+}
+
+///| What the host says to a card's ways: come in (again, from where it is drawn), go out, step back `n` cards' worth,
+///| turn its own fade back where it is drawn if it still comes in (the whole menu closing: it goes out from there with the
+///| stack's fade, never brightening, never held part way over the row it covers).
+struct StackedMenuWays {
+  come : () -> Unit
+  go : () -> Unit
+  recede : (Double) -> Unit
+  hold : () -> Unit
+}
+
+///| The stacked menu of a screen: what opens it says what it grows out of and what it holds; the `StackedMenu` layer
+///| draws it.
+pub struct StackedMenuHost {
+  open : signals::Signal[Bool]
+  // (how many times it was opened: opened on its way back, it is made anew)
+  opened : signals::Signal[Int]
+  from : signals::Ref[Option[view::View]]
+  levels : signals::Ref[Array[StackedMenuLevel]]
+  // (each card's making: a card is made anew as its count changes; as many cards are made as there are counts)
+  made : signals::Signal[Array[Int]]
+  makes : signals::Ref[Int]
+  // (the card in front, `0` the root: what takes rows' presses, the system's Back and `Escape`)
+  top : signals::Signal[Int]
+  ways : signals::Ref[Array[Option[StackedMenuWays]]]
+  closing : signals::Ref[Option[() -> Unit]]
+  keep : PopoverKeep
+}
+
+///|
+pub fn StackedMenuHost::new() -> StackedMenuHost {
+  StackedMenuHost::{
+    open: signals::signal(false),
+    opened: signals::signal(0),
+    from: ui::ref_new(None),
+    levels: ui::ref_new([]),
+    made: signals::signal([]),
+    makes: ui::ref_new(0),
+    top: { let s = signals::signal(0); s.set_broadcast(true); s },
+    ways: ui::ref_new([]),
+    closing: ui::ref_new(None),
+    keep: PopoverKeep::new(),
+  }
+}
+
+///| Open `items` growing out of `from` (its root card only). Opened again while closing out of the same control, it
+///| goes on from where it is drawn.
+pub fn StackedMenuHost::open(self : StackedMenuHost, from : view::View, items : Array[StackedMenuItem]) -> Unit {
+  self.keep.shown_from(self.from.v, from, fn() {
+    self.keep.lose(signals::untracked(fn() { self.open.get() }), self.from.v, from, fn() { self.close() })
+  })
+  self.from.v = Some(from)
+  self.levels.v = [stacked_menu_level_of("", "", items, -1, None)]
+  self.makes.v = self.makes.v + 1
+  self.ways.v = [None]
+  let again = signals::untracked(fn() { self.open.get() }) || self.keep.going.v is Some(_)
+  let first = self.makes.v
+  view::transition(fn() {
+    self.made.set([first])
+    self.top.set(0)
+    self.open.set(true)
+    if again {
+      self.opened.set(self.opened.untracked() + 1)
+    }
+  })
+}
+
+///| Open the branch called `label` of the card in front, laid over its row: `false` where it holds no such branch (or
+///| the menu is not open).
+pub fn StackedMenuHost::push(self : StackedMenuHost, label : String) -> Bool {
+  let top = signals::untracked(fn() { self.top.get() })
+  if !signals::untracked(fn() { self.open.get() }) || top >= self.levels.v.length() {
+    return false
+  }
+  for i, it in self.levels.v[top].items {
+    match it {
+      Branch(l, _, _) if l == label => {
+        self.push_from(top, i)
+        return true
+      }
+      _ => ()
+    }
+  }
+  false
+}
+
+///| Take back the card in front (the one behind steps forward again); with only the root open, close.
+pub fn StackedMenuHost::pop(self : StackedMenuHost) -> Unit {
+  let top = signals::untracked(fn() { self.top.get() })
+  if top > 0 {
+    self.pop_to(top - 1)
+  } else {
+    self.close()
+  }
+}
+
+///| Back into its control's corner, every card with it, then closed.
+pub fn StackedMenuHost::close(self : StackedMenuHost) -> Unit {
+  match self.closing.v {
+    Some(f) => f()
+    None => self.open.set(false)
+  }
+}
+
+///| Whether it is open (followed): on its way back too.
+pub fn StackedMenuHost::is_open(self : StackedMenuHost) -> Bool {
+  self.open.get()
+}
+
+///| How many cards stand in front of the root (followed): `0` with the root alone.
+pub fn StackedMenuHost::depth(self : StackedMenuHost) -> Int {
+  self.top.get()
+}
+
+///| A card of `items` (a branch's: `title`, `icon`, out of row `from_row` of the card behind, `row`).
+fn stacked_menu_level_of(title : String, icon : String, items : Array[StackedMenuItem], from_row : Int, row : Option[view::View]) -> StackedMenuLevel {
+  let rows : Array[Option[view::View]] = []
+  for _ in items {
+    rows.push(None)
+  }
+  StackedMenuLevel::{ title, icon, items, from_row, row, rows }
+}
+
+///| The ways of card `i`, where it is made.
+fn StackedMenuHost::ways_at(self : StackedMenuHost, i : Int) -> Option[StackedMenuWays] {
+  if i >= 0 && i < self.ways.v.length() { self.ways.v[i] } else { None }
+}
+
+///| Every card behind `top` stepped back by how many stand in front of it.
+fn StackedMenuHost::recede_all(self : StackedMenuHost, top : Int) -> Unit {
+  for j = 0; j < self.levels.v.length(); j = j + 1 {
+    match self.ways_at(j) {
+      Some(w) if j <= top => (w.recede)((top - j).to_double())
+      _ => ()
+    }
+  }
+}
+
+///| Open branch `at` of card `i` (the card in front) over its row. The same branch's card still made (on its way out)
+///| comes back from where it is drawn; another's is made anew in its place.
+fn StackedMenuHost::push_from(self : StackedMenuHost, i : Int, at : Int) -> Unit {
+  guard i < self.levels.v.length() && at < self.levels.v[i].items.length() else { return }
+  guard self.levels.v[i].items[at] is Branch(title, icon, children) else { return }
+  let n = i + 1
+  let row = self.levels.v[i].rows[at]
+  let kept = n < self.levels.v.length() && self.levels.v[n].from_row == at && (match self.ways_at(n) {
+    Some(_) => true
+    None => false
+  })
+  if kept {
+    // (the card above it let go of: only this one comes back)
+    while self.levels.v.length() > n + 1 {
+      let _ = self.levels.v.pop()
+    }
+    while self.ways.v.length() > n + 1 {
+      let _ = self.ways.v.pop()
+    }
+    let made = signals::untracked(fn() { self.made.get() })
+    let keep : Array[Int] = []
+    for j, g in made {
+      if j <= n {
+        keep.push(g)
+      }
+    }
+    self.made.set(keep)
+    match self.ways_at(n) {
+      Some(w) => (w.come)()
+      None => ()
+    }
+  } else {
+    while self.levels.v.length() > n {
+      let _ = self.levels.v.pop()
+    }
+    while self.ways.v.length() > n {
+      let _ = self.ways.v.pop()
+    }
+    self.levels.v.push(stacked_menu_level_of(title, icon, children, at, row))
+    self.ways.v.push(None)
+    self.makes.v = self.makes.v + 1
+    let made = signals::untracked(fn() { self.made.get() })
+    let next : Array[Int] = []
+    for j, g in made {
+      if j < n {
+        next.push(g)
+      }
+    }
+    next.push(self.makes.v)
+    self.made.set(next)
+  }
+  self.top.set(n)
+  self.recede_all(n)
+}
+
+///| Take back every card in front of card `i`, together.
+fn StackedMenuHost::pop_to(self : StackedMenuHost, i : Int) -> Unit {
+  let top = signals::untracked(fn() { self.top.get() })
+  guard i >= 0 && i < top else { return }
+  for j = top; j > i; j = j - 1 {
+    match self.ways_at(j) {
+      Some(w) => (w.go)()
+      None => ()
+    }
+  }
+  self.top.set(i)
+  self.recede_all(i)
+}
+
+///| Row `at` of card `i` chosen: a branch opens over it; a choice runs as the menu closes.
+fn StackedMenuHost::choose(self : StackedMenuHost, i : Int, at : Int) -> Unit {
+  guard i < self.levels.v.length() && at < self.levels.v[i].items.length() else { return }
+  match self.levels.v[i].items[at] {
+    Branch(_, _, _) => self.push_from(i, at)
+    Leaf(_, _, _, off, run) =>
+    if !off {
+      self.close()
+      run()
+    }
+  }
+}
+
+///| The system's Back or `Escape`: the card in front taken back, the menu closed with the root alone.
+fn StackedMenuHost::back(self : StackedMenuHost) -> Unit {
+  self.pop()
+}
+
+///| The layer the stacked menu of `host` is drawn in: put it over everything a menu may open over.
+#render_thread
+pub fn StackedMenu(parent : view::View, host~ : StackedMenuHost) -> view::View {
+  parent.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    let _ = layer.owns(fn() { host.keep.disconnect() })
+    layer.show(fn() { host.open.get() }, fn(o : view::View) -> Unit {
+      let _ = o.over(view::Live::Is(true))
+      o.switch_by(fn() { host.opened.get() }, fn(m : view::View, mine : Int) -> Unit { stacked_menu_up(m, host, mine, layer) })
+    })
+  })
+}
+
+///| What every card of one opening shares: whether motion is reduced, whether it is closing, the widest a card may be.
+struct StackedMenuRun {
+  faded : Bool
+  closing : signals::Signal[Bool]
+  most : Double
+  along : view::Along
+  room_x : Double
+  room_y : Double
+}
+
+///| The stacked menu of `host`, the `mine`th time it is opened, built in `m`.
+fn stacked_menu_up(m : view::View, host : StackedMenuHost, mine : Int, layer : view::View) -> Unit {
+  let (room_x, room_y, room_w, _) = base_overlay_room(layer)
+  let run = StackedMenuRun::{
+    faded: signals::untracked(ui::reduced_motion),
+    closing: signals::signal(false),
+    most: room_w - 2.0 * mobile_tokens::menu_gap,
+    along: menu_along(room_x, room_w, host.from.v),
+    room_x,
+    room_y,
+  }
+  run.closing.set_broadcast(true)
+  // (`k`: the root `0` in its control's corner, `1` whole; `shown`: how opaque every card is, as one group. Reopened
+  // out of the same control on its way back, both go on from where they are drawn)
+  let (k, shown) = host.keep.going.v.unwrap_or((motion::NodeWay::new(0.0), motion::NodeWay::new(0.0)))
+  host.keep.going.v = None
+  let gm = MenuMorph::new(m, host.from.v, radius=mobile_tokens::r_l, keep=host.keep.morph)
+  let root_items = if host.levels.v.length() > 0 { host.levels.v[0].items } else { [] }
+  let reach = stacked_menu_reach(root_items.length(), false, if mobile_tokens::menu_max_w < run.most { mobile_tokens::menu_max_w } else { run.most }, mobile_tokens::menu_from_scale)
+  if gm.active {
+    gm.open(m)
+  } else {
+    menu_come(k, shown, m, reach, run.faded, spring=mobile_tokens::m_stack)
+  }
+  let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  let (anchor, freeze_anchor) = popover_stand_in(m, host.from.v)
+  // (as the menu's (`menu_go`): once grown, settling or not, back into the corner as the whole stack fades; closed
+  // early in its growth, its scale eased to rest; its control gone, faded where it stands; motion reduced, in place)
+  let close = fn() {
+    if pending.v is Some(_) {
+      return
+    }
+    run.closing.set(true)
+    let _ = freeze_anchor(host.keep.lost.v)
+    let gone = fn() {
+      pending.v = None
+      if signals::untracked(fn() { host.opened.get() }) == mine {
+        host.keep.going.v = None
+        host.keep.morph.clear()
+        host.open.set(false)
+      }
+    }
+    // (a card still coming in turns back or comes to rest where it is drawn as the whole menu goes, out of its control
+    // or turning back into it: none brightening as the menu goes, none held part way over the row it covers)
+    for w in host.ways.v {
+      match w {
+        Some(ws) => (ws.hold)()
+        None => ()
+      }
+    }
+    if gm.active {
+      pending.v = Some(gm.close(m, gone, keep=host.keep.morph, lost=host.keep.lost.v is Some(_)))
+    } else {
+      host.keep.going.v = Some((k, shown))
+      menu_go(k, shown, m, reach, run.faded, host.keep.lost.v is Some(_))
+      pending.v = Some(m.at_moment(shown.end(), gone))
+    }
+  }
+  host.closing.v = Some(close)
+  let _ = m.owns(fn() {
+    if pending.v is Some(cancel) {
+      pending.v = None
+      cancel()
+    }
+    k.stop()
+    shown.stop()
+    gm.stop()
+    if signals::untracked(fn() { host.opened.get() }) == mine {
+      host.closing.v = None
+      host.keep.going.v = None
+      host.keep.morph.clear()
+    }
+  })
+  let back = fn() { if !signals::untracked(fn() { run.closing.get() }) { host.back() } }
+  let _ = base_overlay_modal(m.over(view::Live::Is(true)).takes_back(back), fn() { !run.closing.get() }, on_dismiss=back)
+  // (a press outside every card closes the whole menu and reaches nothing under it)
+  let _ = m.box(fn(catch : view::View) -> Unit {
+    let _ = catch
+    .over(view::Live::Is(true))
+    .says(view::Live::Is(Some(view::said(view::Role::Button, label="Dismiss Menu"))))
+    .on_press(close)
+  })
+  // (every card in one group: the whole stack fades as one as it closes)
+  let _ = m.box(fn(all : view::View) -> Unit {
+    let _ = all.over(view::Live::Is(true)).points(view::Live::Is(false)).group_alpha(view::Live::By(fn() {
+      if gm.active { gm.card_alpha(all) } else { shown.shown(all) }
+    }))
+    stacked_menu_card(all, host, 0, run, k=k, anchor=anchor, morph=gm)
+  })
+}
+
+///| How tall a card of `rows` rows (a branch's head over them where `head`) is laid out at the least.
+fn stacked_menu_tall(rows : Int, head : Bool) -> Double {
+  let mut h = 2.0 * mobile_tokens::menu_pad_y + rows.to_double() * mobile_tokens::menu_row_h
+  if head {
+    h = h + mobile_tokens::menu_row_h + 2.0 * mobile_tokens::menu_rule_room
+  }
+  h
+}
+
+///| How far the farthest corner of a card of `rows` rows (a branch's head over them where `head`) at most `w` wide
+///| goes a unit of its scale's way grown from `from` about a corner: what its way lands by.
+fn stacked_menu_reach(rows : Int, head : Bool, w : Double, from : Double) -> Double {
+  let h = stacked_menu_tall(rows, head)
+  (1.0 - from) * (w * w + h * h).sqrt()
+}
+
+///| `g` (a branch's growth) as far as `k` of it, eased in and out: `0` at `0` and under, `1` at `k` and past.
+fn stacked_menu_melt(g : Double, k : Double) -> Double {
+  let x = if g <= 0.0 { 0.0 } else if g >= k { 1.0 } else { g / k }
+  x * x * (3.0 - 2.0 * x)
+}
+
+///| `g` held to `0 … 1`.
+fn stacked_menu_unit(g : Double) -> Double {
+  if g < 0.0 { 0.0 } else if g > 1.0 { 1.0 } else { g }
+}
+
+///| Card `i` of the stack built in `slot` (the root's `k` is its growth out of its control, `anchor` that control),
+///| and where a card is laid over one of its rows, the slot of the card in front of it.
+fn stacked_menu_card(
+  slot : view::View,
+  host : StackedMenuHost,
+  i : Int,
+  run : StackedMenuRun,
+  k? : motion::NodeWay,
+  anchor? : signals::Signal[view::NodeId],
+  morph? : MenuMorph,
+) -> Unit {
+  guard i < host.levels.v.length() else { return }
+  let level = host.levels.v[i]
+  let root = i == 0
+  // (`grow`: `0` where it grows from (the root its control's corner, a branch the row it opened from), `1` whole;
+  // `seen`: a branch's own fade with motion reduced (its look else its growth's), the root's being the group's;
+  // `behind`: how many cards stand in front of it, `0 … stack_back_most`)
+  let grow = match k {
+    Some(w) => w
+    None => motion::NodeWay::new(0.0)
+  }
+  let seen = motion::NodeWay::new(if root || !run.faded { 1.0 } else { 0.0 })
+  let behind = motion::NodeWay::new(0.0)
+  let (row_x, row_y, row_w, row_h) = match level.row {
+    Some(r) => signals::untracked(fn() { r.placed_window_now() })
+    None => (0.0, 0.0, 0.0, 0.0)
+  }
+  // (a branch stands over where its row is laid out as it opens, not where the row is drawn as the card behind steps
+  // back: a box of the row's size there, in the layer's room, which every slot fills)
+  let stand = if root {
+    None
+  } else {
+    Some(slot.box(fn(g : view::View) -> Unit {
+      let _ = g
+      .over(view::Live::Is(true))
+      .points(view::Live::Is(false))
+      .width(view::Live::Is(Some(row_w)))
+      .height(view::Live::Is(Some(row_h)))
+      .offset(view::Live::Is((row_x - run.room_x, row_y - run.room_y)))
+    }))
+  }
+  let most_w = if root { if mobile_tokens::menu_max_w < run.most { mobile_tokens::menu_max_w } else { run.most } } else { row_w }
+  let from = mobile_tokens::menu_from_scale
+  // (a branch's growth moves its top from its row to its place and its foot from under its row to its own: never
+  // farther a unit of it than it is tall)
+  let reach = if root { stacked_menu_reach(level.items.length(), false, most_w, from) } else { stacked_menu_tall(level.items.length(), true) }
+  // (a branch drawn over its row: one row tall, the card's padding round it)
+  let h0 = row_h + 2.0 * mobile_tokens::menu_pad_y
+  // (how drawn a branch's growth is, motion reduced: whole)
+  let grown = fn(v : view::View) -> Double { if run.faded { 1.0 } else { grow.shown(v) } }
+  // (a branch as it is laid out, told once it is (and again as it is laid out anew): how far its top stands from over
+  // its row (`dy0`: up, where the room keeps it up), how wide and tall it is. Till it is told it is drawn not at all, so
+  // no frame of it is drawn from where it stood before it was laid out)
+  let told : signals::Signal[Option[(Double, Double, Double)]] = signals::signal(None)
+  // (how far out of its row a branch is drawn as opaque as at most: as far as it had come when the whole menu began to
+  // close, so it never brightens as it comes to rest and goes; past its whole till then)
+  let lit_most : signals::Signal[Double] = signals::signal(2.0)
+  let lit = fn(v : view::View, k : Double) -> Double {
+    let g = grown(v)
+    let most = lit_most.get()
+    stacked_menu_melt(if g < most { g } else { most }, k)
+  }
+  let back_reach = (1.0 - mobile_tokens::stack_back_scale) * stacked_menu_reach(level.items.length(), !root, most_w, 0.0) / 2.0
+  let back_tint = 1.0 - mobile_tokens::stack_back_shown
+  let card = slot.box(fn(card : view::View) -> Unit {
+    // (what the stack's state says of this card: in front, behind one, taken back; `top` and `closing` are read by
+    // every row, changing only as a card comes or goes: broadcasts)
+    let active = fn() { host.top.get() == i && !run.closing.get() }
+    let covered = fn() { host.top.get() > i && !run.closing.get() }
+    let kept = fn() { host.top.get() >= i }
+    // (the root beside its control as the menu stands; a branch over its row, as wide as the card behind, kept in the
+    // room: where it has none under its row it goes up over it)
+    match (k, anchor) {
+      (Some(_), Some(a)) => {
+        let _ = card.over(view::Live::Is(true)).beside_by(
+          view::Live::By(fn() { a.get() }),
+          side=view::Side::Bottom,
+          along=run.along,
+          // (over its control, as a menu out of one stands: `menu_offset`, kept no farther in than it, `menu_padding`)
+          offset=menu_offset(slot, host.from.v, false, 0.0),
+          padding=menu_padding(slot, host.from.v, menu_offset(slot, host.from.v, false, 0.0)),
+        )
+        let _ = card
+        .min_width(view::Live::Is(Some(if mobile_tokens::menu_w < run.most { mobile_tokens::menu_w } else { run.most })))
+        .max_width(view::Live::Is(Some(most_w)))
+      }
+      _ => {
+        let row_id = match stand {
+          Some(g) => g.id()
+          None => card.id()
+        }
+        let _ = card.over(view::Live::Is(true)).beside_by(
+          view::Live::Is(row_id),
+          side=view::Side::Bottom,
+          along=view::Along::Middle,
+          offset=-(row_h + mobile_tokens::menu_pad_y),
+          padding=mobile_tokens::menu_gap,
+        )
+        let card_w = row_w + 2.0 * mobile_tokens::menu_pad_x
+        let _ = card.min_width(view::Live::Is(Some(card_w))).max_width(view::Live::Is(Some(card_w)))
+      }
+    }
+    let root_morphing = match morph {
+      Some(gm) if root && gm.active => true
+      _ => false
+    }
+    if root && !root_morphing {
+      let _ = card.scale(view::Live::By(fn() { if run.faded { 1.0 } else { from + (1.0 - from) * grow.shown(card) } }), about=view::Pivot::FromBeside)
+    }
+    if !root {
+      // (taken back or let go of, it takes nothing and is read out no more, still drawn on its way out; drawn as much
+      // as it has come out of its row, melting back into it as it arrives there)
+      let _ = card
+      .group_alpha(view::Live::By(fn() {
+        if run.faded {
+          seen.shown(card)
+        } else if told.get() is Some(_) {
+          lit(card, mobile_tokens::stack_card_melt_k)
+        } else {
+          0.0
+        }
+      }))
+      .presses(view::Live::By(kept))
+      .hides(view::Live::By(fn() { !kept() }))
+    }
+    let _ = card.box(fn(face : view::View) -> Unit {
+      let _ = face
+      .fills_across(view::Live::Is(true))
+      .padding(view::Live::Is((mobile_tokens::menu_pad_x, mobile_tokens::menu_pad_y, mobile_tokens::menu_pad_x, mobile_tokens::menu_pad_y)))
+      .clip()
+      .says(view::Live::Is(Some(view::said(view::Role::Menu, label=if root { "Menu" } else { level.title }))))
+      // (the menu's card: its fill, `r_l` corners, rim and `overlay` shadow, stepped back about its middle)
+      match morph {
+        Some(gm) if root && gm.active => {
+          let _ = surface(face, SurfaceKind::Menu, liquid=gm.liquid_look(), drawn_by=fn() { gm.drawn(face) }, lift_shown=fn() { gm.shadow_shown(face) })
+        }
+        _ if root => {
+          let _ = surface(face, SurfaceKind::Menu, liquid=LiquidLook::sheet(overlay=true))
+        }
+        _ => {
+          // (a branch's ground, glass and shadow drawn from one row tall to whole as it grows, its foot cutting what it
+          // holds (`clip`): laid out once, nothing laid out on the way)
+          let drawn_h = fn() -> Option[(Double, Double, Double)] {
+            match told.get() {
+              Some((_, w, h)) if h > h0 => Some((w, h, h - (h - h0) * (1.0 - stacked_menu_unit(grown(face)))))
+              Some((_, w, h)) => Some((w, h, h))
+              None => None
+            }
+          }
+          let side = fn(_v : view::View) -> Double {
+            match drawn_h() {
+              Some((w, _, d)) => if w < d { w } else { d }
+              None => 0.0
+            }
+          }
+          let _ = surface(face, SurfaceKind::Menu, liquid=LiquidLook::sheet(overlay=true, side~), drawn_by=fn() {
+            match drawn_h() {
+              Some((_, h, d)) if d < h => view::GroundShape::{ ..view::ground_as_laid, dh: d - h }
+              _ => view::ground_as_laid
+            }
+          })
+        }
+      }
+      if !root && !run.faded {
+        face.reacts(fn() { face.laid_size_told() }, fn(size) {
+          match size {
+            Some((w, h)) if h > 0.0 => {
+              let (_, fy, _, _) = signals::untracked(fn() { face.laid_window_now() })
+              told.set(Some((row_y - mobile_tokens::menu_pad_y - fy, w, h)))
+            }
+            _ => ()
+          }
+        }, at_start=true)
+        // (its top from over its row to its place, what it holds with it)
+        let _ = mobile_tokens::moved_by_way(face, grow, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+          match told.get() {
+            Some((dy0, _, _)) => {
+              let g = grow.value_at(t)
+              (0.0, dy0 * (1.0 - (if g < 0.0 { 0.0 } else { g })))
+            }
+            None => (0.0, 0.0)
+          }
+        })
+      }
+      let _ = face.scale(view::Live::By(fn() {
+        if run.faded {
+          1.0
+        } else {
+          1.0 - (1.0 - mobile_tokens::stack_back_scale) * behind.shown(face)
+        }
+      }))
+      let iconned = stacked_menu_iconned(level)
+      let _ = face.box(fn(col : view::View) -> Unit {
+        match morph {
+          Some(gm) if root && gm.active => {
+            gm.bind_rows(col, face, also=fn(c) {
+              let b = behind.shown(c)
+              1.0 - back_tint * (if b > 1.0 { 1.0 } else { b })
+            })
+          }
+          _ => {
+            let _ = col.group_alpha(view::Live::By(fn() {
+              let b = behind.shown(col)
+              1.0 - back_tint * (if b > 1.0 { 1.0 } else { b })
+            }))
+          }
+        }
+        if root {
+          for at, it in level.items {
+            stacked_menu_row(col, host, i, at, it, iconned, active)
+          }
+        } else {
+          stacked_menu_head(col, host, i, level, iconned, fn() { mobile_tokens::disclosure_turn * grown(col) }, active)
+          // (its choices under its head: whole once it has grown `stack_rows_melt_k` out of its row, melted before it
+          // is one row tall again)
+          let _ = col.box(fn(body : view::View) -> Unit {
+            let _ = body.group_alpha(view::Live::By(fn() { lit(body, mobile_tokens::stack_rows_melt_k) }))
+            menu_rule(body)
+            for at, it in level.items {
+              stacked_menu_row(body, host, i, at, it, iconned, active)
+            }
+          })
+        }
+      })
+      // (what shows of it behind a card in front: a press there takes back every card in front of it)
+      let _ = face.box(fn(catch : view::View) -> Unit {
+        let _ = catch
+        .over(view::Live::Is(true))
+        .presses(view::Live::By(covered))
+        .hides(view::Live::By(fn() { !covered() }))
+        .says(view::Live::Is(Some(view::said(view::Role::Button, label="Back to \{if root { "Menu" } else { level.title }}"))))
+        .on_press(fn() { host.pop_to(i) })
+      })
+    })
+  })
+  // (its ways as the host drives them: the root's as the menu's; a branch's growth turned from where it is drawn, as
+  // fast, out on `m_stack` and back on `m_menu` (critical: it never passes its row), a turn back said as one (its
+  // place and size turning with it); with motion reduced only faded)
+  let come = fn() {
+    if root || run.faded {
+      menu_come(grow, seen, card, reach, run.faded, spring=mobile_tokens::m_stack)
+    } else {
+      mobile_tokens::go_way(grow, card, 1.0, mobile_tokens::m_stack, reach~, marks_turn=true)
+    }
+  }
+  let go = fn() {
+    if root || run.faded {
+      menu_go(grow, seen, card, reach, run.faded, false)
+    } else {
+      mobile_tokens::go_way(grow, card, 0.0, mobile_tokens::m_menu, reach~, marks_turn=true)
+    }
+  }
+  let recede = fn(n : Double) {
+    let to = if n > mobile_tokens::stack_back_most { mobile_tokens::stack_back_most } else { n }
+    if signals::untracked(fn() { behind.target() }) != to {
+      let spec = if to > signals::untracked(fn() { behind.target() }) { mobile_tokens::m_stack } else { mobile_tokens::m_menu }
+      mobile_tokens::go_way(behind, card, to, spec, reach=back_reach, tint=back_tint, reduced_fade_ms=mobile_tokens::fade_out_ms)
+    }
+  }
+  if i < host.ways.v.length() {
+    let hold = fn() {
+      // (only one still coming in: one going out goes on going. A branch growing out of its row eases to rest where it
+      // is drawn, as fast as it goes, never turned back: no jolt, and it comes no further out as the menu goes)
+      if !root && !run.faded {
+        if grow.goes(card) && signals::untracked(fn() { grow.target() }) == 1.0 {
+          let now = card.cause_at()
+          lit_most.set(grow.value_at(now))
+          popover_ease_rest(grow, card, now, reach)
+        }
+      } else if seen.goes(card) && signals::untracked(fn() { seen.target() }) == 1.0 {
+        mobile_tokens::go_way(seen, card, 0.0, mobile_tokens::m_menu_fade_out, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+      }
+    }
+    host.ways.v[i] = Some(StackedMenuWays::{ come, go, recede, hold })
+  }
+  let _ = card.owns(fn() {
+    seen.stop()
+    behind.stop()
+    if !root {
+      grow.stop()
+    }
+  })
+  if !root {
+    come()
+  }
+  // (the card in front of it, made where one is opened out of it; its head laid over the row it opened out of)
+  slot.show(fn() { host.made.get().length() > i + 1 }, fn(next : view::View) -> Unit {
+    let _ = next.over(view::Live::Is(true)).points(view::Live::Is(false))
+    next.switch_by(fn() {
+      let made = host.made.get()
+      if made.length() > i + 1 { made[i + 1] } else { -1 }
+    }, fn(n : view::View, _made : Int) -> Unit {
+      let _ = n.over(view::Live::Is(true)).points(view::Live::Is(false))
+      stacked_menu_card(n, host, i + 1, run)
+    })
+  })
+}
+
+///| Whether any row of `level` (or its head) has an icon: then every row keeps the icon column.
+fn stacked_menu_iconned(level : StackedMenuLevel) -> Bool {
+  if level.icon != "" {
+    return true
+  }
+  for it in level.items {
+    if it.icon() != "" {
+      return true
+    }
+  }
+  false
+}
+
+///| A row's insides in `content`: its icon in the icon column where the card has one, its words in `ink` (as `weight`),
+///| `end` at its end.
+fn stacked_menu_line(
+  content : view::View,
+  label : String,
+  icon : String,
+  iconned : Bool,
+  ink : Ink,
+  weight : Int,
+  end : (view::View) -> Unit,
+) -> Unit {
+  if iconned {
+    menu_line_slot(content, mobile_tokens::menu_icon + mobile_tokens::menu_icon_gap, view::Lies::Start, fn(s) {
+      if icon != "" {
+        let _ = Glyph(s, name=icon, size=mobile_tokens::menu_icon, ink=ink)
+      }
+    })
+  }
+  let _ = content.box(fn(w : view::View) -> Unit {
+    let _ = w.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+    let _ = Label(w, text=fn() { label }, ink=ink, weight=weight, shrinks=true)
+  })
+  end(content)
+}
+
+///| The padding of a row of a card with or without the icon column.
+fn stacked_menu_pad(iconned : Bool) -> (Double, Double, Double, Double) {
+  ((if iconned { mobile_tokens::menu_edge_x } else { mobile_tokens::menu_text_x }) - mobile_tokens::menu_pad_x, mobile_tokens::menu_row_pad, mobile_tokens::menu_edge_x - mobile_tokens::menu_pad_x, mobile_tokens::menu_row_pad)
+}
+
+///| A branch card's head: its icon, its words in bold, its chevron turning down as it comes (`turn`); pressed, it takes
+///| back its card.
+fn stacked_menu_head(col : view::View, host : StackedMenuHost, i : Int, level : StackedMenuLevel, iconned : Bool, turn : () -> Double, active : () -> Bool) -> Unit {
+  let _ = col.box(fn(h : view::View) -> Unit {
+    let _ = pressable(h, label=fn() { level.title }, on_press=fn() { host.pop_to(i - 1) }, feel=PressFeel::None, role=view::Role::Button, disabled=fn() { !active() })
+    pressable_wash(h, by=h, feel=PressFeel::RowWash, radius=SurfaceRadius::R(mobile_tokens::menu_row_r))
+    let _ = h
+    .row(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .padding(view::Live::Is(stacked_menu_pad(iconned)))
+    .lines_up(view::Live::Is(Some(view::Along::Start)))
+    let _ = h.box(fn(content : view::View) -> Unit {
+      let _ = gives_way(content)
+      .row(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Start)))
+      .points(view::Live::Is(false))
+      pressable_sink_of(content, by=h, scale=mobile_tokens::press_scale_menu)
+      stacked_menu_line(content, level.title, level.icon, iconned, Ink::Primary, 600, fn(c) {
+        let look = accessory_look(AccessoryKind::Chevron)
+        menu_line_slot(c, look.size, view::Lies::End, fn(s) {
+          let _ = Glyph(s, name=look.glyph, size=look.size, weight=look.weight, ink=Ink::Primary, turn=turn)
+        })
+      })
+    })
+  })
+}
+
+///| One row of card `i`: a choice (off: in the tertiary ink, taking no press) or a branch with its chevron at its end;
+///| as tall as a finger presses at the least.
+fn stacked_menu_row(col : view::View, host : StackedMenuHost, i : Int, at : Int, it : StackedMenuItem, iconned : Bool, active : () -> Bool) -> Unit {
+  let (branch, off, ink) = match it {
+    Leaf(_, _, d, o, _) => (false, o, if o { Ink::Tertiary } else if d { Ink::Danger } else { Ink::Primary })
+    Branch(_, _, _) => (true, false, Ink::Primary)
+  }
+  let _ = col.box(fn(r : view::View) -> Unit {
+    let _ = pressable(r, label=fn() { it.label() }, on_press=fn() { host.choose(i, at) }, feel=PressFeel::None, role=view::Role::MenuItem, disabled=fn() { off || !active() })
+    pressable_wash(r, by=r, feel=PressFeel::RowWash, radius=SurfaceRadius::R(mobile_tokens::menu_row_r))
+    let _ = r
+    .row(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .padding(view::Live::Is(stacked_menu_pad(iconned)))
+    .lines_up(view::Live::Is(Some(view::Along::Start)))
+    if branch && i < host.levels.v.length() && at < host.levels.v[i].rows.length() {
+      host.levels.v[i].rows[at] = Some(r)
+    }
+    let _ = r.box(fn(content : view::View) -> Unit {
+      let _ = gives_way(content)
+      .row(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Start)))
+      .points(view::Live::Is(false))
+      pressable_sink_of(content, by=r, scale=mobile_tokens::press_scale_menu)
+      stacked_menu_line(content, it.label(), it.icon(), iconned, ink, 400, fn(c) {
+        if branch {
+          let look = accessory_look(AccessoryKind::Chevron)
+          menu_line_slot(c, look.size, view::Lies::End, fn(s) {
+            let _ = Glyph(s, name=look.glyph, size=look.size, weight=look.weight, ink=look.ink, dx=look.dx)
+          })
+        }
+      })
+    })
+  })
+}

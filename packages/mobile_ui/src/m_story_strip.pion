@@ -1,0 +1,616 @@
+///| A horizontal strip of stories (molecule: `across_window`, `StoryRing`, `Thumbnail`, `Ringed`, `Avatar`,
+///| `ProgressRing`, `Surface`, `pressable`): an optional leading create entry followed by keyed story cards supporting
+///| four states (`Unread` accent ring, `Seen` muted ring, `Active` emphasized ring + selected state, `Uploading(p)`
+///| corner progress ring), multi-photo cover stacking (`photo_stack_behind`), horizontal windowing for long lists,
+///| zero fan-out on active switching (`View::selected`), and exact scroll-position restoration across unmount/remount
+///| via `StoryStripState`.
+
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| One story's visual and semantic state.
+#derive(Eq)
+pub enum StoryState {
+  ///| Unread story: accent ring, primary ink title.
+  Unread
+  ///| Already viewed story: muted ring, secondary ink title.
+  Seen
+  ///| Currently active story: emphasized accent ring and selected state.
+  Active
+  ///| Uploading story with progress `0.0 .. 1.0` (clamped).
+  Uploading(Double)
+}
+
+///| Optional leading creation entry ("Add story").
+pub struct StoryCreate {
+  label : () -> String
+  subtitle : Option[() -> String]
+  on_press : () -> Unit
+}
+
+///| Construct a `StoryCreate` entry.
+pub fn story_create(
+  label~ : () -> String,
+  subtitle? : () -> String,
+  on_press~ : () -> Unit,
+) -> StoryCreate {
+  StoryCreate::{ label, subtitle, on_press }
+}
+
+///| One story item in a `StoryStrip`, identified by its stable `key`.
+#derive(Eq)
+pub struct StoryItem {
+  key : String
+  title : String
+  subtitle : String
+  photos : Array[String]
+  author : Option[AvatarContent]
+  author_tint : AvatarTint
+  state : StoryState
+}
+
+///| Construct a `StoryItem`.
+pub fn story_item(
+  key~ : String,
+  title~ : String,
+  subtitle~ : String = "",
+  photos~ : Array[String] = [],
+  author? : AvatarContent,
+  author_tint~ : AvatarTint = AvatarTint::Accent,
+  state~ : StoryState = StoryState::Unread,
+) -> StoryItem {
+  StoryItem::{ key, title, subtitle, photos, author, author_tint, state }
+}
+
+///| Persistent horizontal scroll state for `StoryStrip`: survives unmount/remount so switching tabs or returning from
+///| a pushed story viewer restores the exact horizontal offset (distinguishing unset `None` from an explicit `0.0`).
+pub struct StoryStripState {
+  scroll : view::Scroll
+  saved_x : signals::Ref[Option[Double]]
+}
+
+///| Create a new `StoryStripState` with no recorded offset yet.
+pub fn StoryStripState::new() -> StoryStripState {
+  StoryStripState::{ scroll: view::Scroll::across(), saved_x: signals::ref_new(None) }
+}
+
+///| Underlying horizontal `view::Scroll`.
+pub fn StoryStripState::scroll(self : StoryStripState) -> view::Scroll {
+  self.scroll
+}
+
+///| Whether an explicit horizontal scroll offset (including `0.0`) has been recorded.
+pub fn StoryStripState::has_offset(self : StoryStripState) -> Bool {
+  self.saved_x.v is Some(_)
+}
+
+///| Last recorded horizontal scroll offset (`0.0` when unset).
+pub fn StoryStripState::offset(self : StoryStripState) -> Double {
+  self.saved_x.v.unwrap_or(0.0)
+}
+
+///| Set an explicit horizontal scroll offset to restore (clamped to `>= 0`; distinguishes `Some(0.0)` from unset).
+pub fn StoryStripState::restore(self : StoryStripState, x : Double) -> Unit {
+  let clamped = if x == x && x > 0.0 && x < 1.0e9 { x } else { 0.0 }
+  self.saved_x.v = Some(clamped)
+  self.scroll.put(clamped)
+}
+
+///| Clamp an upload progress value into `0.0 .. 1.0` (NaN / infinite / negative -> `0.0`, `> 1` -> `1.0`).
+pub fn story_upload_progress(p : Double) -> Double {
+  if !(p > 0.0 && p < 1.0e9) {
+    0.0
+  } else if p > 1.0 {
+    1.0
+  } else {
+    p
+  }
+}
+
+///| Screen-reader description of a story item (Chinese when its title or subtitle contains CJK, else English).
+pub fn story_said(item : StoryItem, active~ : Bool = false) -> String {
+  let zh = trend_cjk(item.title) || trend_cjk(item.subtitle)
+  let state_word = if active {
+    if zh { "当前" } else { "active" }
+  } else {
+    match item.state {
+      Unread => if zh { "未读" } else { "unread" }
+      Seen => if zh { "已看" } else { "seen" }
+      Active => if zh { "当前" } else { "active" }
+      Uploading(p) => {
+        let pct = (story_upload_progress(p) * 100.0).round().to_int()
+        if zh { "上传中 \{pct}%" } else { "uploading \{pct}%" }
+      }
+    }
+  }
+  if item.subtitle == "" {
+    if zh { "\{item.title}，\{state_word}" } else { "\{item.title}, \{state_word}" }
+  } else {
+    if zh { "\{item.title}，\{item.subtitle}，\{state_word}" } else { "\{item.title}, \{item.subtitle}, \{state_word}" }
+  }
+}
+
+///| Internal slot entry in the windowed horizontal strip.
+#derive(Eq)
+enum StorySlotKind {
+  CreateSlot
+  ItemSlot(StoryItem)
+}
+
+///| One windowed slot with its deduplicated stable key.
+#derive(Eq)
+struct StorySlot {
+  slot_key : String
+  kind : StorySlotKind
+}
+
+///| Prepared strip layout built once per change of `items` with an O(1) key-to-slot index.
+struct StoryStripLay {
+  rev : Int
+  items : Array[StoryItem]
+  keys : Array[String]
+  index : Map[String, Int]
+  has_create : Bool
+}
+
+///| Build deduplicated stable keys and O(1) first-match lookup index for `items`.
+fn m_story_strip_lay(rev : Int, items : Array[StoryItem], has_create : Bool) -> StoryStripLay {
+  let keys : Array[String] = []
+  let seen : Map[String, Int] = Map::new()
+  let index : Map[String, Int] = Map::new()
+  let base = if has_create { 1 } else { 0 }
+  for i = 0; i < items.length(); i = i + 1 {
+    let raw = items[i].key
+    let nth = seen.get(raw).unwrap_or(0)
+    seen.set(raw, nth + 1)
+    if nth == 0 {
+      keys.push("\u{1}\{raw}")
+      if raw != "" {
+        index.set(raw, base + i)
+      }
+    } else {
+      keys.push("\u{1}\{raw}\u{0}\{nth}")
+    }
+  }
+  StoryStripLay::{ rev, items, keys, index, has_create }
+}
+
+///| Total slot count (including optional create entry).
+fn StoryStripLay::total(self : StoryStripLay) -> Int {
+  self.items.length() + (if self.has_create { 1 } else { 0 })
+}
+
+///| O(1) slot index lookup for `key` (first occurrence when duplicates exist; `-1` if absent).
+fn StoryStripLay::find(self : StoryStripLay, key : String) -> Int {
+  if key == "" {
+    return -1
+  }
+  self.index.get(key).unwrap_or(-1)
+}
+
+///| Horizontal step per slot (`story_item_w + story_gap`).
+fn m_story_strip_step() -> Double {
+  mobile_tokens::story_item_w + mobile_tokens::story_gap
+}
+
+///| Top area height (stacked peek room + card height + corner overhang).
+fn m_story_strip_media_box_h() -> Double {
+  let peek_total = mobile_tokens::story_stack_peek * mobile_tokens::stack_behind_most.to_double()
+  peek_total + mobile_tokens::story_card_h + mobile_tokens::story_corner_out
+}
+
+///| Dynamic cell height scaling with Dynamic Type so titles and subtitles never clip.
+fn m_story_strip_cell_h() -> Double {
+  let scale = mobile_tokens::type_scale()
+  let title_h = mobile_tokens::TextStyle::Subheadline.line() * scale
+  let sub_h = mobile_tokens::TextStyle::Footnote.line() * scale
+  m_story_strip_media_box_h() + mobile_tokens::story_title_gap + title_h + mobile_tokens::story_line_gap + sub_h
+}
+
+///| Unsaid label for decorative cover thumbnails inside a pressable story cell.
+fn m_story_strip_unsaid() -> String {
+  ""
+}
+
+///| Return photo `i` of `item` (`""` when out of bounds -> neutral pill grey).
+fn m_story_strip_photo_at(item : () -> StoryItem, i : Int) -> () -> String {
+  fn() {
+    let ps = item().photos
+    if i < ps.length() { ps[i] } else { "" }
+  }
+}
+
+///| Effective `StoryRingKind` combining item state and external `active`.
+fn m_story_strip_ring_kind(state : StoryState, is_active : Bool) -> StoryRingKind {
+  if is_active {
+    return StoryRingKind::Active
+  }
+  match state {
+    Unread => StoryRingKind::Unread
+    Seen => StoryRingKind::Seen
+    Active => StoryRingKind::Active
+    Uploading(_) => StoryRingKind::Uploading
+  }
+}
+
+///| Build the leading create-entry cell.
+fn m_story_strip_create_cell(cell : view::View, create : StoryCreate) -> Unit {
+  let _ = pressable(cell, label=create.label, on_press=create.on_press, haptic=Haptic::Select)
+  let _ = cell
+  .width(view::Live::Is(Some(mobile_tokens::story_item_w)))
+  .height(view::Live::By(fn() { Some(m_story_strip_cell_h()) }))
+  .lines_up(view::Live::Is(Some(view::Along::Middle)))
+  let _ = cell.box(fn(top : view::View) -> Unit {
+    let _ = top
+    .fixed(mobile_tokens::story_item_w, m_story_strip_media_box_h())
+    .center()
+    .margin(view::Live::Is((0.0, 0.0, 0.0, mobile_tokens::story_title_gap)))
+    .points(view::Live::Is(false))
+    let _ = Surface(top, kind=SurfaceKind::Pill, radius=SurfaceRadius::Capsule, children=fn(disc) {
+      let _ = disc.fixed(mobile_tokens::story_create_d, mobile_tokens::story_create_d).center().points(view::Live::Is(false))
+      let _ = Glyph(disc, name="plus", size=mobile_tokens::story_create_glyph, ink=Ink::Secondary, optical=true)
+    })
+  })
+  let _ = Label(cell, text=create.label, style=mobile_tokens::TextStyle::Subheadline, weight=mobile_tokens::w_medium, ink=Ink::Secondary, lines=Lines::One)
+  match create.subtitle {
+    Some(sub) => {
+      let _ = cell.box(fn(s : view::View) -> Unit {
+        let _ = s.margin(view::Live::Is((0.0, mobile_tokens::story_line_gap, 0.0, 0.0))).points(view::Live::Is(false))
+        let _ = Footnote(s, text=sub, lines=Lines::One)
+      })
+    }
+    None => ()
+  }
+}
+
+///| Build one keyed story cell.
+fn m_story_strip_item_cell(
+  cell : view::View,
+  p : signals::Signal[(Int, StorySlot)],
+  is_active_key : (String) -> Bool,
+  on_press : (String) -> Unit,
+) -> Unit {
+  let fallback = story_item(key="", title="")
+  let item = fn() {
+    match p.get().1.kind {
+      ItemSlot(it) => it
+      CreateSlot => fallback
+    }
+  }
+  let item_key = signals::untracked(fn() { item().key })
+  let slot_key = signals::untracked(fn() { p.get().1.slot_key })
+  let is_active = fn() {
+    if is_active_key(slot_key) {
+      true
+    } else {
+      item().state == StoryState::Active
+    }
+  }
+  let _ = pressable(
+    cell,
+    label=fn() { story_said(item(), active=is_active()) },
+    on_press=fn() { on_press(item_key) },
+    selected=is_active,
+    haptic=Haptic::Select,
+  )
+  let _ = cell
+  .width(view::Live::Is(Some(mobile_tokens::story_item_w)))
+  .height(view::Live::By(fn() { Some(m_story_strip_cell_h()) }))
+  .lines_up(view::Live::Is(Some(view::Along::Middle)))
+  let peek = mobile_tokens::story_stack_peek
+  let step_in = mobile_tokens::story_stack_step_in
+  let peek_total = peek * mobile_tokens::stack_behind_most.to_double()
+  let ring_inset = mobile_tokens::story_ring_inset
+  let _ = cell.box(fn(stage : view::View) -> Unit {
+    let _ = stage
+    .fixed(mobile_tokens::story_card_w, m_story_strip_media_box_h())
+    .margin(view::Live::Is((0.0, 0.0, 0.0, mobile_tokens::story_title_gap)))
+    .points(view::Live::Is(false))
+    // Multi-photo cover stack behind the front card (reuses PhotoStack's `photo_stack_behind`)
+    stage.pick(fn() { photo_stack_behind(item().photos.length()) }, fn(k : view::View, behind : Int) -> Unit {
+      for i = behind; i >= 1; i = i - 1 {
+        let inset_x = ring_inset + step_in * i.to_double()
+        let top_y = peek * (mobile_tokens::stack_behind_most - i).to_double()
+        let bot_y = mobile_tokens::story_corner_out + peek * i.to_double() + ring_inset
+        let _ = Thumbnail(
+          k,
+          source=m_story_strip_photo_at(item, i),
+          size=ThumbnailSize::Laid,
+          label=m_story_strip_unsaid,
+          radius=SurfaceRadius::R(mobile_tokens::story_card_r),
+          ring=true,
+        )
+        .over(view::Live::Is(true), edges=(Some(inset_x), Some(top_y), Some(inset_x), Some(bot_y)))
+      }
+    }, at_once=true, contents=true)
+    // Front cover wrapped in concentric state ring
+    let _ = StoryRing(
+      stage,
+      kind=fn() { m_story_strip_ring_kind(item().state, is_active()) },
+      inner_r=mobile_tokens::story_card_r,
+      children=fn(r : view::View) -> Unit {
+        let _ = Thumbnail(
+          r,
+          source=m_story_strip_photo_at(item, 0),
+          size=ThumbnailSize::Laid,
+          label=m_story_strip_unsaid,
+          radius=SurfaceRadius::R(mobile_tokens::story_card_r),
+        )
+        .grow(view::Live::Is(1.0))
+        .fills_across(view::Live::Is(true))
+      },
+    )
+    .over(view::Live::Is(true), edges=(Some(0.0), Some(peek_total), Some(0.0), Some(mobile_tokens::story_corner_out)))
+    // Bottom-right corner: Upload ProgressRing when uploading, otherwise ringed author Avatar
+    stage.pick(
+      fn() {
+        match item().state {
+          Uploading(_) => 2
+          _ => if item().author is Some(_) { 1 } else { 0 }
+        }
+      },
+      fn(corner : view::View, mode : Int) -> Unit {
+        if mode == 2 {
+          let d = mobile_tokens::story_upload_badge_d
+          let _ = Ringed(corner, r=d / 2.0, children=fn(b) {
+            let _ = Surface(b, kind=SurfaceKind::Floating, radius=SurfaceRadius::Capsule, children=fn(disc) {
+              let _ = disc.fixed(d, d).center().points(view::Live::Is(false))
+              let _ = ProgressRing(
+                disc,
+                value=fn() {
+                  match item().state {
+                    Uploading(prog) => story_upload_progress(prog)
+                    _ => 0.0
+                  }
+                },
+                size=mobile_tokens::story_upload_ring_d,
+                ink=Ink::Accent,
+              )
+            })
+          })
+          .over(view::Live::Is(true), edges=(None, None, Some(-mobile_tokens::story_corner_out), Some(0.0)))
+        } else if mode == 1 {
+          let av_d = AvatarSize::S.d()
+          let _ = Ringed(corner, r=av_d / 2.0, children=fn(b) {
+            let _ = Avatar(
+              b,
+              content=fn() {
+                match item().author {
+                  Some(a) => a
+                  None => AvatarContent::Initials("")
+                }
+              },
+              size=AvatarSize::S,
+              tint=signals::untracked(fn() { item().author_tint }),
+            )
+          })
+          .over(view::Live::Is(true), edges=(None, None, Some(-mobile_tokens::story_corner_out), Some(0.0)))
+        }
+      },
+      at_once=true,
+      contents=true,
+    )
+  })
+  // Title line (accent when active, primary when unread, secondary when seen)
+  let title_ink = fn() {
+    let th = mobile_tokens::theme(cell)
+    if is_active() {
+      ink_of(th, Ink::Accent)
+    } else {
+      match item().state {
+        Seen => ink_of(th, Ink::Secondary)
+        _ => ink_of(th, Ink::Primary)
+      }
+    }
+  }
+  let _ = Label(cell, text=fn() { item().title }, style=mobile_tokens::TextStyle::Subheadline, weight=mobile_tokens::w_semibold, ink_by=title_ink, lines=Lines::One)
+  // Subtitle / timestamp line
+  let sub_ink = fn() {
+    let th = mobile_tokens::theme(cell)
+    if is_active() {
+      ink_of(th, Ink::Secondary)
+    } else {
+      match item().state {
+        Seen => ink_of(th, Ink::Tertiary)
+        _ => ink_of(th, Ink::Secondary)
+      }
+    }
+  }
+  let _ = cell.box(fn(s : view::View) -> Unit {
+    let _ = s.margin(view::Live::Is((0.0, mobile_tokens::story_line_gap, 0.0, 0.0))).points(view::Live::Is(false))
+    let _ = Label(s, text=fn() { item().subtitle }, style=mobile_tokens::TextStyle::Footnote, ink_by=sub_ink, lines=Lines::One)
+  })
+}
+
+///| A horizontal strip of stories named `label`, with optional leading `create` entry, keyed `items` (followed, read
+///| once per change via `View::memo_by`), optional controlled `active` key (zero fan-out via `View::selected`),
+///| `on_press` called with the pressed story's `key`, and optional persistent `state` (`StoryStripState`) to restore
+///| scroll position across tab switches or unmount/remount.
+#render_thread
+pub fn StoryStrip(
+  parent : view::View,
+  label~ : String,
+  items~ : () -> Array[StoryItem],
+  create? : StoryCreate,
+  active? : () -> String,
+  on_press~ : (String) -> Unit,
+  state? : StoryStripState,
+) -> view::View {
+  let st = match state {
+    Some(s) => s
+    None => StoryStripState::new()
+  }
+  let sc = st.scroll
+  let has_create = create is Some(_)
+  let step = m_story_strip_step()
+  let lead = mobile_tokens::page_x
+  let trail = if lead > mobile_tokens::story_gap { lead - mobile_tokens::story_gap } else { 0.0 }
+  let active_fn = match active {
+    Some(f) => f
+    None => fn() { "" }
+  }
+  let rev = signals::ref_new(0)
+  let placed = signals::ref_new(false)
+  let host = parent.by_room(fn(inner : view::View, room : view::Room) -> Unit {
+    let row = ui::scroll_row(inner, scroll=sc, fill=false, bar=false, fn(r : view::View) -> Unit {
+      // Memoized layout owned by `r` (automatically disposed on unmount)
+      let lay = r.memo_by(
+        fn() {
+          rev.v = rev.v + 1
+          m_story_strip_lay(rev.v, items(), has_create)
+        },
+        fn(a : StoryStripLay, b : StoryStripLay) -> Bool { a.rev == b.rev },
+      )
+      let spans = fn() { AcrossSpans::Even(lay().total(), step) }
+      // O(1) active-key notification keyed by deduplicated slot_key (first match only when duplicate keys exist)
+      let is_active_key = r.selected(fn() {
+        let k = active_fn()
+        if k == "" { None } else { Some("\u{1}\{k}") }
+      })
+      let pending_active : signals::Ref[Option[String]] = signals::ref_new(None)
+      let bring = fn(key : String) {
+        let wide = signals::untracked(fn() { room.width() })
+        let l = signals::untracked(lay)
+        let s = AcrossSpans::Even(l.total(), step)
+        let idx = l.find(key)
+        if idx >= 0 {
+          match across_bring(s, idx, signals::untracked(fn() { sc.drawn_now() }), lead, wide, margin=lead) {
+            Some(to) => {
+              sc.put(to)
+              st.saved_x.v = Some(to)
+            }
+            None => ()
+          }
+        }
+      }
+      let _ = r.padding(view::Live::Is((lead, 0.0, trail, 0.0)))
+      let _ = r.box(fn(c : view::View) -> Unit {
+        let _ = c.height(view::Live::By(fn() {
+          if lay().total() == 0 { Some(0.0) } else { Some(m_story_strip_cell_h()) }
+        }))
+        across_window(
+          c,
+          sc,
+          spans~,
+          lead~,
+          wide=fn() { room.width() },
+          item=fn(i) {
+            let l = lay()
+            if l.has_create && i == 0 {
+              StorySlot::{ slot_key: "\u{0}create", kind: StorySlotKind::CreateSlot }
+            } else {
+              let idx = if l.has_create { i - 1 } else { i }
+              if idx >= 0 && idx < l.items.length() {
+                StorySlot::{ slot_key: l.keys[idx], kind: StorySlotKind::ItemSlot(l.items[idx]) }
+              } else {
+                StorySlot::{ slot_key: "\u{0}empty-\{i}", kind: StorySlotKind::ItemSlot(story_item(key="", title="")) }
+              }
+            }
+          },
+          key=fn(slot : StorySlot) { slot.slot_key },
+          make=fn(cell : view::View, p : signals::Signal[(Int, StorySlot)]) -> Unit {
+            let first = p.untracked().1
+            match first.kind {
+              CreateSlot =>
+              match create {
+                Some(cr) => m_story_strip_create_cell(cell, cr)
+                None => ()
+              }
+              ItemSlot(_) => m_story_strip_item_cell(cell, p, is_active_key, on_press)
+            }
+          },
+        )
+      })
+      // Restore saved horizontal position on mount (or bring active into sight if fresh)
+      r.reacts(fn() { room.width() > 0.0 && lay().total() > 0 }, fn(ready : Bool) -> Unit {
+        if !ready {
+          if signals::untracked(fn() { lay().total() == 0 }) {
+            placed.v = false
+          }
+        } else if !placed.v {
+          placed.v = true
+          let wide = signals::untracked(fn() { room.width() })
+          let s = AcrossSpans::Even(signals::untracked(lay).total(), step)
+          let most = s.end() + lead + trail - wide
+          let most = if most > 0.0 { most } else { 0.0 }
+          match st.saved_x.v {
+            Some(saved) => {
+              let clamped = if saved > most { most } else if saved < 0.0 { 0.0 } else { saved }
+              sc.put(clamped)
+              st.saved_x.v = Some(clamped)
+            }
+            None => {
+              let k = signals::untracked(active_fn)
+              if k != "" {
+                let l = signals::untracked(lay)
+                let idx = l.find(k)
+                if idx >= 0 {
+                  let left = lead + s.start(idx)
+                  let right = left + mobile_tokens::story_item_w
+                  let vis_lo = if left > 0.0 { left } else { 0.0 }
+                  let vis_hi = if right < wide { right } else { wide }
+                  let visible = if vis_hi > vis_lo { vis_hi - vis_lo } else { 0.0 }
+                  // Only auto-scroll on initial mount when the active story is offscreen (less than half visible);
+                  // keep the leading create entry unclipped when the active story is already clearly visible.
+                  if visible < mobile_tokens::story_item_w / 2.0 {
+                    bring(k)
+                  }
+                }
+              }
+            }
+          }
+        }
+      }, at_start=true)
+      // Track user scroll offset (including explicit 0.0 once user interacts) so unmount/remount restores exact position
+      r.reacts(fn() { sc.drawn_now() }, fn(x : Double) -> Unit {
+        if placed.v {
+          let clamped = if x > 0.0 { x } else { 0.0 }
+          if clamped > 0.0 || st.saved_x.v is Some(_) || signals::untracked(fn() { sc.in_hand() }) {
+            st.saved_x.v = Some(clamped)
+          }
+        }
+      }, at_start=false)
+      // Bring externally changed active item into sight; if dragging/gliding, defer to last target until settled
+      r.reacts(active_fn, fn(key : String) -> Unit {
+        if key == "" {
+          pending_active.v = None
+        } else if placed.v {
+          if sc.in_hand() || sc.glides_till() is Some(_) {
+            pending_active.v = Some(key)
+          } else {
+            pending_active.v = None
+            bring(key)
+          }
+        }
+      }, at_start=false)
+      // Resume deferred active bring once scroll settles (never disturbs a manual drag with no active change)
+      r.reacts(fn() { !sc.in_hand() && sc.glides_till() is None }, fn(settled : Bool) -> Unit {
+        if settled && placed.v {
+          match pending_active.v {
+            Some(k) => {
+              pending_active.v = None
+              let cur = signals::untracked(active_fn)
+              if cur != "" && cur == k && signals::untracked(lay).find(cur) >= 0 {
+                bring(cur)
+              }
+            }
+            None => ()
+          }
+        }
+      }, at_start=false)
+      // Save final scroll offset on unmount
+      let _ = r.owns(fn() {
+        let cur = signals::untracked(fn() { sc.drawn_now() })
+        if cur > 0.0 || st.saved_x.v is Some(_) {
+          st.saved_x.v = Some(if cur > 0.0 { cur } else { 0.0 })
+        }
+      })
+    })
+    let _ = row.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+  })
+  let _ = host.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+  said_group(host, label)
+  host
+}

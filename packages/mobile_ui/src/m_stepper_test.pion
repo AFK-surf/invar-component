@@ -1,0 +1,413 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A screen in the given look and system, its column `20` from the sides, `12` between what it holds.
+fn m_stepper_test_screen(dark : Bool, android : Bool, body : (view::View) -> Unit) -> (view::View) -> Unit {
+  fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      let _ = p.fill().padding(view::Live::Is((20.0, 80.0, 20.0, 40.0))).gap(view::Live::Is(12.0)).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      body(p)
+    })
+  }
+}
+
+///|
+fn m_stepper_test_near(a : Double, b : Double, tol~ : Double = 0.01) -> Bool {
+  (a - b).abs() <= tol
+}
+
+///| The capsule as drawn: the first node of the pill grey `32pt` tall.
+fn m_stepper_test_pill(t : ui::Tester, th : mobile_tokens::Theme) -> view::Drawn {
+  for d in t.drawn() {
+    if d.ground == th.pill && m_stepper_test_near(d.h, mobile_tokens::stepper_h) {
+      return d
+    }
+  }
+  abort("no capsule drawn")
+}
+
+///|
+fn m_stepper_test_tree(v : signals::Signal[Int], dark~ : Bool = false, android~ : Bool = false, w~ : Double = 393.0) -> ui::Tester {
+  ui::Tester::tree(m_stepper_test_screen(dark, android, fn(p) {
+    let _ = Stepper(p, value=fn() { v.get() }, on_change=fn(x) { v.set(x) }, min=0, max=3, label="Copies")
+  }), w=w, h=400.0, platform=if android { 2 } else { 1 }, dark=dark)
+}
+
+///|
+test "m_stepper: a 96×32 pill capsule, two 48pt halves each a target 44pt tall (48dp on Android), a cut between them" {
+  for android in [false, true] {
+    for dark in [false, true] {
+      let v = signals::signal(1)
+      let t = m_stepper_test_tree(v, dark~, android~)
+      t.frame()
+      let th = mobile_tokens::Theme::of(dark)
+      let hit = if android { 48.0 } else { 44.0 }
+      let pill = m_stepper_test_pill(t, th)
+      debug_assert(m_stepper_test_near(pill.w, 96.0) && m_stepper_test_near(pill.h, 32.0), "pill \{pill.w}×\{pill.h}")
+      debug_assert(pill.radius >= 16.0, "a capsule")
+      let minus = t.all(view::Role::Button, label="Decrement")[0]
+      let plus = t.all(view::Role::Button, label="Increment")[0]
+      for b in [minus, plus] {
+        debug_assert(m_stepper_test_near(b.rect.2, 48.0) && m_stepper_test_near(b.rect.3, hit), "half \{b.rect.2}×\{b.rect.3}")
+        debug_assert(m_stepper_test_near(b.rect.1 + hit / 2.0, pill.y + 16.0), "on the capsule's middle")
+        debug_assert(b.value == "1", "says the value")
+      }
+      debug_assert(m_stepper_test_near(minus.rect.0, pill.x) && m_stepper_test_near(plus.rect.0, pill.x + 48.0), "side by side")
+      // (the cut: one pixel of what is round the pill, 8pt short of its top and foot, at its middle)
+      let mut cut = false
+      for d in t.drawn() {
+        if m_stepper_test_near(d.x, pill.x + 48.0) && m_stepper_test_near(d.h, 16.0) && d.w < 1.0 {
+          debug_assert(m_stepper_test_near(d.y, pill.y + 8.0), "cut 8pt in")
+          debug_assert(d.ground != th.pill, "the cut shows")
+          cut = true
+        }
+      }
+      debug_assert(cut, "a cut drawn")
+      mobile_audit::assert_mobile_native(t, android=android, label="stepper")
+      mobile_audit::assert_idle_quiet(t, label="stepper")
+      t.dispose()
+    }
+  }
+}
+
+///|
+test "m_stepper: each half steps within the range; at an end that half takes no press and fades" {
+  let v = signals::signal(1)
+  let t = m_stepper_test_tree(v)
+  t.frame()
+  t.click(view::Role::Button, label="Increment")
+  t.frames(20)
+  debug_assert(v.get() == 2, "up: \{v.get()}")
+  t.click(view::Role::Button, label="Increment")
+  t.frames(20)
+  debug_assert(v.get() == 3, "up: \{v.get()}")
+  debug_assert(t.all(view::Role::Button, label="Increment", disabled=true).length() == 1, "at the most: + disabled")
+  t.click(view::Role::Button, label="Increment")
+  t.frames(20)
+  debug_assert(v.get() == 3, "stays at the most")
+  // (the faded glyph: the plus at 0.4)
+  let mut faded = 0
+  for d in t.drawn() {
+    if m_stepper_test_near(d.w, mobile_tokens::stepper_glyph) && m_stepper_test_near(d.alpha, mobile_tokens::press_off_alpha) {
+      faded = faded + 1
+    }
+  }
+  debug_assert(faded == 1, "one faded glyph: \{faded}")
+  for _ in 0..<4 {
+    t.click(view::Role::Button, label="Decrement")
+    t.frames(20)
+  }
+  debug_assert(v.get() == 0, "down to the least: \{v.get()}")
+  debug_assert(t.all(view::Role::Button, label="Decrement", disabled=true).length() == 1, "at the least: − disabled")
+  debug_assert(t.haptics().length() == 5, "a haptic each step taken: \{t.haptics().length()}")
+  mobile_audit::assert_idle_quiet(t, label="stepped")
+  t.dispose()
+}
+
+///|
+test "m_stepper: a press shows on the finger's own frames and springs back; a step redraws the glyphs alone" {
+  let v = signals::signal(1)
+  let t = m_stepper_test_tree(v)
+  t.frame()
+  let plus = t.all(view::Role::Button, label="Increment")[0]
+  let (x, y) = (plus.rect.0 + 24.0, plus.rect.1 + plus.rect.3 / 2.0)
+  let glyph_w = fn() {
+    let mut w = 0.0
+    for d in t.drawn() {
+      if d.x > plus.rect.0 && d.x < plus.rect.0 + 48.0 && d.h > 10.0 && d.h < 20.0 && d.w > 10.0 {
+        w = d.w
+      }
+    }
+    w
+  }
+  let min_t = 16.0 * (1.0 - mobile_tokens::press_scale) * 0.8
+  let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { t.touch(0, x, y) }, probe=glyph_w, ms=400.0, min_frames=4, min_travel=min_t, label="sink")
+  let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { t.touch(2, x, y) }, probe=glyph_w, ms=600.0, min_frames=4, min_travel=min_t, label="back")
+  debug_assert(v.get() == 2, "stepped")
+  mobile_audit::assert_idle_quiet(t, label="after a press")
+  t.dispose()
+}
+
+///|
+test "m_stepper: six nodes; 320 and 430 wide beside long words, Dynamic Type 1.3" {
+  let bare = ui::Tester::tree(m_stepper_test_screen(false, false, fn(_p) { }), w=393.0, h=400.0, platform=1)
+  bare.frame()
+  let empty = bare.boxes().length()
+  bare.dispose()
+  let v = signals::signal(2)
+  let t = m_stepper_test_tree(v)
+  t.frame()
+  // (the capsule, two targets with a glyph each, the cut)
+  let n = t.boxes().length() - empty
+  debug_assert(n <= 6, "nodes: \{n}")
+  v.set(3)
+  t.frame()
+  debug_assert(t.frame_perf().laid == 0, "a step lays nothing out")
+  t.dispose()
+  for w in [320.0, 430.0] {
+    let c = signals::signal(1)
+    let t2 = ui::Tester::tree(m_stepper_test_screen(false, false, fn(p) {
+      let _ = p.box(fn(r : view::View) -> Unit {
+        let _ = r.row(view::Live::Is(true)).gap(view::Live::Is(12.0)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+        let _ = r.box(fn(l : view::View) -> Unit {
+          let _ = l.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+          let _ = Body(l, text=fn() { "打印份数（包括封面、附录与全部签字页的完整副本）" }, compact=true)
+        })
+        let _ = Stepper(r, value=fn() { c.get() }, on_change=fn(x) { c.set(x) }, min=1, max=9, label="打印份数")
+      })
+    }), w=w, h=400.0, platform=1)
+    t2.set_font_scale(1.3)
+    t2.frame()
+    let pill = m_stepper_test_pill(t2, mobile_tokens::Theme::light())
+    debug_assert(m_stepper_test_near(pill.w, 96.0) && m_stepper_test_near(pill.x + pill.w, w - 20.0), "kept whole at the end: \{pill.x}")
+    mobile_audit::assert_mobile_native(t2, label="stepper \{w}")
+    t2.dispose()
+  }
+}
+
+///|
+test "m_stepper: on a well the capsule is pill_on_well, so it shows" {
+  for dark in [false, true] {
+    let v = signals::signal(1)
+    let t = ui::Tester::tree(m_stepper_test_screen(dark, false, fn(p) {
+      let _ = Surface(p, kind=SurfaceKind::Well, children=fn(w) {
+        let _ = w.padding(view::Live::Is((16.0, 10.0, 16.0, 10.0)))
+        let _ = Stepper(w, value=fn() { v.get() }, on_change=fn(x) { v.set(x) }, min=0, max=3, label="Copies")
+      })
+    }), w=393.0, h=400.0, platform=1, dark=dark)
+    t.frame()
+    let th = mobile_tokens::Theme::of(dark)
+    let mut found = false
+    for d in t.drawn() {
+      if m_stepper_test_near(d.w, 96.0) && m_stepper_test_near(d.h, 32.0) {
+        debug_assert(d.ground == th.pill_on_well && d.ground != th.well, "pill_on_well dark=\{dark}")
+        found = true
+      }
+    }
+    debug_assert(found, "the capsule drawn")
+    t.dispose()
+  }
+}
+
+///|
+test "m_stepper: ending a row, the words take all the stepper leaves (row − 96 − 12), wrapping only past it" {
+  let texts = ["打印份数（含封面、附录与全部签字页）：12", "Copies of the signed contract, with every appendix and cover page: 12", "Reminders a day"]
+  for w in [320.0, 390.0, 430.0] {
+    for scale in [1.0, 1.3] {
+      for text in texts {
+        let c = signals::signal(1)
+        let t = ui::Tester::tree(m_stepper_test_screen(false, false, fn(p) {
+          let _ = p.box(fn(r : view::View) -> Unit {
+            let _ = r.row(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::sp_12)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+            let _ = r.box(fn(l : view::View) -> Unit {
+              let _ = gives_way(l)
+              let _ = Body(l, text=fn() { text }, compact=true)
+            })
+            let _ = Stepper(r, value=fn() { c.get() }, on_change=fn(x) { c.set(x) }, min=1, max=99, label="Copies")
+          })
+        }), w=w, h=600.0, platform=1)
+        t.set_font_scale(scale)
+        t.frame()
+        let row_w = w - 40.0
+        let pill = m_stepper_test_pill(t, mobile_tokens::Theme::light())
+        let mut words : Option[view::Drawn] = None
+        for d in t.drawn() {
+          if d.words == text {
+            words = Some(d)
+          }
+        }
+        guard words is Some(l) else { abort("no words drawn") }
+        debug_assert(
+          m_stepper_test_near(l.w, row_w - 2.0 * mobile_tokens::stepper_half_w - mobile_tokens::sp_12),
+          "words \{l.w} wide at \{w} ×\{scale}",
+        )
+        debug_assert(m_stepper_test_near(l.x, 20.0), "words from the row's start")
+        debug_assert(m_stepper_test_near(pill.x + pill.w, w - 20.0) && m_stepper_test_near(pill.w, 96.0), "stepper whole at the end")
+        // (the short name in one line beside it at any of these widths)
+        if text == "Reminders a day" {
+          debug_assert(l.h < 1.5 * mobile_tokens::TextStyle::Callout.line() * scale, "one line: \{l.h}")
+        }
+        mobile_audit::assert_mobile_native(t, label="stepper row \{w}")
+        t.dispose()
+      }
+    }
+  }
+}
+
+///| The middle of the half called `label`.
+fn m_stepper_test_mid(t : ui::Tester, label : String) -> (Double, Double) {
+  let r = t.all(view::Role::Button, label~)[0].rect
+  (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
+}
+
+///| How strongly the glyph of the half called `label` is drawn.
+fn m_stepper_test_glyph_alpha(t : ui::Tester, label : String) -> Double {
+  let r = t.all(view::Role::Button, label~)[0].rect
+  for d in t.drawn() {
+    if m_stepper_test_near(d.w, mobile_tokens::stepper_glyph) && d.x >= r.0 && d.x + d.w <= r.0 + r.2 {
+      return d.alpha
+    }
+  }
+  abort("no glyph in \{label}")
+}
+
+///|
+test "m_stepper: held still, a half steps by itself after 500ms, ever faster down to 50ms, a tick each; its lift steps no more" {
+  let v = signals::signal(0)
+  let t = ui::Tester::tree(m_stepper_test_screen(false, false, fn(p) {
+    let _ = Stepper(p, value=fn() { v.get() }, on_change=fn(x) { v.set(x) }, min=0, max=200, label="Copies")
+  }), w=393.0, h=400.0, platform=1)
+  t.frame()
+  let (x, y) = m_stepper_test_mid(t, "Increment")
+  t.touch(0, x, y)
+  // (the moments of each step, as the tree's clock tells them, by 4ms frames)
+  let at : Array[Double] = []
+  let mut seen = 0
+  for i = 1; i <= 1000; i = i + 1 {
+    t.frame(ms=4.0)
+    if v.untracked() != seen {
+      seen = v.untracked()
+      at.push(i.to_double() * 4.0)
+    }
+  }
+  debug_assert(at.length() > 10, "it steps on by itself: \{at.length()}")
+  debug_assert(at[0] >= 496.0 && at[0] <= 508.0, "the first step held after 500ms: \{at[0]}")
+  debug_assert((at[1] - at[0] - 200.0).abs() <= 8.0 && (at[2] - at[1] - 160.0).abs() <= 8.0, "then 200ms, 160ms: \{at[1] - at[0]} \{at[2] - at[1]}")
+  for i = 2; i < at.length(); i = i + 1 {
+    let gap = at[i] - at[i - 1]
+    debug_assert(gap <= at[i - 1] - (if i >= 2 { at[i - 2] } else { 0.0 }) + 8.0, "never slower: \{gap}")
+    debug_assert(gap >= 50.0 - 8.0, "never under 50ms: \{gap}")
+  }
+  debug_assert((at[at.length() - 1] - at[at.length() - 2] - 50.0).abs() <= 8.0, "at the least wait by the end")
+  let held = v.untracked()
+  debug_assert(t.haptics().length() == held, "a tick each step: \{t.haptics().length()} \{held}")
+  t.touch(2, x, y)
+  t.frames(30, ms=16.0)
+  debug_assert(v.untracked() == held, "its lift steps no more: \{v.untracked()} \{held}")
+  // (a tap after it steps once again: the hold's mark gone with it)
+  t.touch(0, x, y)
+  t.frame(ms=16.0)
+  t.touch(2, x, y)
+  t.frames(30, ms=16.0)
+  debug_assert(v.untracked() == held + 1, "a tap after it steps once")
+  mobile_audit::assert_idle_quiet(t, label="after a hold")
+  t.dispose()
+}
+
+///|
+test "m_stepper: a hold runs up to the end and stops there, the half fading out on the host's frames as it gets there; slid off, a hold stops" {
+  let v = signals::signal(0)
+  let t = m_stepper_test_tree(v)
+  t.frame()
+  let (x, y) = m_stepper_test_mid(t, "Increment")
+  t.touch(0, x, y)
+  t.frames(80, ms=16.0)
+  debug_assert(v.untracked() == 3, "up to the most and no further: \{v.untracked()}")
+  // (fading out as it reached the end, from where it stood: never a jump)
+  let a = m_stepper_test_glyph_alpha(t, "Increment")
+  debug_assert(m_stepper_test_near(a, mobile_tokens::press_off_alpha, tol=0.02), "faded at the end: \{a}")
+  t.touch(2, x, y)
+  t.frames(30, ms=16.0)
+  debug_assert(v.untracked() == 3 && t.haptics().length() == 3, "three steps, three ticks: \{t.haptics().length()}")
+  mobile_audit::assert_idle_quiet(t, label="at the end")
+  // (the minus held, then slid off it: the hold stops)
+  let (mx, my) = m_stepper_test_mid(t, "Decrement")
+  t.touch(0, mx, my)
+  t.frames(33, ms=16.0)
+  let after = v.untracked()
+  debug_assert(after == 2, "one step after 500ms: \{after}")
+  t.touch(1, mx, my + 60.0)
+  t.frames(40, ms=16.0)
+  debug_assert(v.untracked() == after, "slid off, it stops: \{v.untracked()}")
+  t.touch(2, mx, my + 60.0)
+  t.frames(30, ms=16.0)
+  debug_assert(v.untracked() == after, "and its lift off it steps nothing")
+  t.dispose()
+}
+
+///|
+test "m_stepper: reaching an end the half fades on m_choose, host-driven, laying nothing out, turned back mid-way from where it is drawn; at once with motion reduced" {
+  let v = signals::signal(2)
+  let t = m_stepper_test_tree(v)
+  t.frames(2)
+  let plus = fn() { m_stepper_test_glyph_alpha(t, "Increment") }
+  debug_assert(m_stepper_test_near(plus(), 1.0), "not at the end: whole")
+  let seen = mobile_audit::assert_host_driven_motion(t, act=fn() { v.set(3) }, probe=plus, ms=400.0, min_travel=0.55, label="fade at the end")
+  for i = 1; i < seen.length(); i = i + 1 {
+    debug_assert(seen[i] <= seen[i - 1] + 1.0e-9, "only ever fading: \{seen[i - 1]} \{seen[i]}")
+  }
+  mobile_audit::assert_idle_quiet(t, label="faded")
+  // (back off the end mid-way through coming back: turned from where it is drawn, nothing laid out)
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { v.set(2) }, frames=4, label="stepper end")
+  let mid = plus()
+  debug_assert(mid > mobile_tokens::press_off_alpha + 0.05 && mid < 0.95, "mid-way back: \{mid}")
+  v.set(3)
+  t.frame()
+  debug_assert((plus() - mid).abs() < 0.2, "no jump on the turn: \{mid} \{plus()}")
+  t.frames(40)
+  debug_assert(m_stepper_test_near(plus(), mobile_tokens::press_off_alpha), "faded again")
+  t.set_reduce_motion(true)
+  v.set(2)
+  t.frame()
+  t.frame()
+  debug_assert(plus() > 0.6, "with motion reduced, a short fade: \{plus()}")
+  t.frames(10)
+  debug_assert(m_stepper_test_near(plus(), 1.0), "whole")
+  mobile_audit::assert_idle_quiet(t, label="reduced")
+  t.dispose()
+}
+
+///|
+test "m_stepper: non-divisible last step clamps to bounds via Int64 and disabled long-press never repeats" {
+  // 1. Wide Int64 clamp prevents Int32 overflow at extremes
+  debug_assert(m_stepper_step_clamp(2147483640, 20, 0, 2147483647) == 2147483647, "upper Int64 clamp")
+  debug_assert(m_stepper_step_clamp(-2147483640, -20, -2147483648, 0) == -2147483648, "lower Int64 clamp")
+
+  // 2. Non-divisible last step: min=0, max=10, step=3 -> 9 + 3 = 10, 1 - 3 = 0
+  let v = signals::signal(9)
+  let t = ui::Tester::tree(m_stepper_test_screen(false, false, fn(p) {
+    let _ = Stepper(p, value=fn() { v.get() }, on_change=fn(x) { v.set(x) }, min=0, max=10, step=3, label="Qty")
+  }), w=393.0, h=400.0, platform=1)
+  t.frame()
+  t.click(view::Role::Button, label="Increment")
+  t.frame()
+  debug_assert(v.get() == 10, "9 + 3 clamps to max 10, got \{v.get()}")
+  v.set(1)
+  t.frame()
+  t.click(view::Role::Button, label="Decrement")
+  t.frame()
+  debug_assert(v.get() == 0, "1 - 3 clamps to min 0, got \{v.get()}")
+  t.dispose()
+
+  // 3. Long-press while disabled fires zero repeats
+  let v2 = signals::signal(5)
+  let off = signals::signal(true)
+  let calls : Array[Int] = []
+  let t2 = ui::Tester::tree(m_stepper_test_screen(false, false, fn(p) {
+    let _ = Stepper(
+      p,
+      value=fn() { v2.get() },
+      on_change=fn(x) {
+        calls.push(x)
+        v2.set(x)
+      },
+      min=0,
+      max=20,
+      label="Qty",
+      disabled=fn() { off.get() },
+    )
+  }), w=393.0, h=400.0, platform=1)
+  t2.frame()
+  let (px, py) = m_stepper_test_mid(t2, "Increment")
+  t2.touch(0, px, py)
+  t2.frames(80, ms=16.0)
+  t2.touch(2, px, py)
+  t2.frames(4, ms=16.0)
+  debug_assert(calls.length() == 0 && v2.get() == 5, "disabled long-press must not repeat, got len=\{calls.length()} v=\{v2.get()}")
+  t2.dispose()
+}

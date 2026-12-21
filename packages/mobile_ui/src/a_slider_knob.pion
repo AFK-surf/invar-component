@@ -1,0 +1,168 @@
+///| Shared slider track and horizontal capsule knob primitives for `Slider` and `RangeSlider`.
+///|
+///| At rest the knob is a `38×24pt` full capsule (`slider_knob_w × slider_knob_h`) over a `6pt` capsule track
+///| (`slider_track_h`). Under a finger:
+///| - Solid (`SurfaceMaterial::Solid`): expands on `m_slider_lift_in` to `slider_solid_grow_w × slider_solid_grow_h`
+///|   with an elevated shadow (`slider_knob_shadow`), zero glass passes (`drawn_glass() == 0`), and restrained velocity
+///|   jelly stretch while dragging (`slider_stretch` on `m_slider_stretch`).
+///| - Liquid Glass (`SurfaceMaterial::LiquidGlass`): expands on `m_slider_lift_in` to `slider_lens_grow_w ×
+///|   slider_lens_grow_h` (`~59×36pt`), smoothly fading out its white solid fill into a crystal-clear refractive lens
+///|   (`a_liquid_glass.pion` / `liquid_lens_slider`) with the same velocity jelly stretch.
+///|
+///| All size, corner and shadow changes run purely on the compositor (`View::ground_drawn`, `laid == 0`, `idle_2s == 0`).
+///| Under Reduce Motion the knob stays at its resting `38×24pt` capsule with zero elastic scaling or stretch.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///|
+fn a_slider_knob_clamp(x : Double, lo : Double, hi : Double) -> Double {
+  if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+///| Shared physics and drawing state for a horizontal capsule slider knob.
+pub struct SliderKnob {
+  lift : motion::NodeWay
+  stretch : motion::NodeWay
+  knob : signals::Ref[Option[view::View]]
+}
+
+///| A `SliderKnob` at rest (`lift == 0`, `stretch == 0`).
+pub fn slider_knob_new() -> SliderKnob {
+  SliderKnob::{ lift: motion::NodeWay::new(0.0), stretch: motion::NodeWay::new(0.0), knob: signals::ref_new(None) }
+}
+
+///| Stop all running springs on unmount.
+pub fn SliderKnob::stop(self : SliderKnob) -> Unit {
+  self.lift.stop()
+  self.stretch.stop()
+}
+
+///| Drive the knob's held (`true`) or released (`false`) spring from its presented value. Under Reduce Motion it stays
+///| unscaled at `0`.
+pub fn SliderKnob::hold(self : SliderKnob, held : Bool) -> Unit {
+  guard self.knob.v is Some(k) else { return }
+  let reach = (mobile_tokens::slider_lens_grow_w - 1.0) * mobile_tokens::slider_knob_w / 2.0
+  if held && !signals::untracked(ui::reduced_motion) {
+    mobile_tokens::go_way(self.lift, k, 1.0, mobile_tokens::m_slider_lift_in, reach~, tint=0.0)
+  } else {
+    mobile_tokens::go_way(self.lift, k, 0.0, mobile_tokens::m_slider_lift_out, reach~, tint=0.0)
+  }
+}
+
+///| Follow `on` (tracked, on `v`): held while `on()` is true, released otherwise.
+pub fn SliderKnob::follow(self : SliderKnob, v : view::View, on : () -> Bool) -> Unit {
+  v.reacts(on, fn(held : Bool) -> Unit { self.hold(held) }, at_start=false)
+}
+
+///| Feed horizontal drag velocity (pt/s) for restrained velocity jelly stretch (`1 + s` horizontally, `1 - s`
+///| vertically), decaying smoothly back to `0` as the finger slows or stops. No-op under Reduce Motion.
+pub fn SliderKnob::drag_speed(self : SliderKnob, speed_pt_per_s : Double) -> Unit {
+  if signals::untracked(ui::reduced_motion) {
+    return
+  }
+  guard self.knob.v is Some(k) else { return }
+  let at = k.cause_at()
+  let now = mobile_tokens::slider_stretch(speed_pt_per_s)
+  let smoothed = (self.stretch.value_at(at).abs() + now) / 2.0
+  self.stretch.put(smoothed)
+  let reach = mobile_tokens::slider_knob_w * mobile_tokens::slider_lens_grow_w
+  mobile_tokens::go_way(self.stretch, k, 0.0, mobile_tokens::m_slider_stretch, reach~, tint=0.0)
+}
+
+///| The knob's drawn `(w, h)` on `v`, factoring in material (`Solid` vs `LiquidGlass`), lift spring and velocity
+///| stretch. Under Reduce Motion it stays at its resting `slider_knob_w × slider_knob_h`.
+pub fn SliderKnob::size_at(self : SliderKnob, v : view::View) -> (Double, Double) {
+  let bw = mobile_tokens::slider_knob_w
+  let bh = mobile_tokens::slider_knob_h
+  if ui::reduced_motion() {
+    return (bw, bh)
+  }
+  let lift = self.lift.shown(v)
+  let (gw, gh) = if liquid_drawn(v) {
+    (mobile_tokens::slider_lens_grow_w, mobile_tokens::slider_lens_grow_h)
+  } else {
+    (mobile_tokens::slider_solid_grow_w, mobile_tokens::slider_solid_grow_h)
+  }
+  let w0 = bw * (1.0 + (gw - 1.0) * lift)
+  let h0 = bh * (1.0 + (gh - 1.0) * lift)
+  let up = a_slider_knob_clamp(lift, 0.0, 1.0)
+  let s = a_slider_knob_clamp(self.stretch.shown(v), 0.0, mobile_tokens::slider_stretch_most) * up
+  let w = w0 * (1.0 + s)
+  let h = h0 * (1.0 - s)
+  (if w > bw * 0.9 { w } else { bw * 0.9 }, if h > bh * 0.8 { h } else { bh * 0.8 })
+}
+
+///| Build the horizontal capsule knob `Surface` inside `parent`, bound to `self`'s lift, stretch, shadow and lens.
+pub fn SliderKnob::view(self : SliderKnob, parent : view::View) -> view::View {
+  let bw = mobile_tokens::slider_knob_w
+  let bh = mobile_tokens::slider_knob_h
+  parent.box(fn(s : view::View) -> Unit {
+    self.knob.v = Some(s)
+    let _ = surface(
+      s,
+      SurfaceKind::Knob,
+      radius=SurfaceRadius::Capsule,
+      shadow_by=fn(th) {
+        let lift = if ui::reduced_motion() { 0.0 } else { self.lift.shown(s) }
+        mobile_tokens::slider_knob_shadow(th, lift)
+      },
+      liquid=LiquidLook::Lens(mobile_tokens::liquid_lens_slider, fn(v) {
+        if ui::reduced_motion() { 0.0 } else { self.lift.shown(v) }
+      }),
+      drawn_by=fn() {
+        let (w, h) = self.size_at(s)
+        let r = h / 2.0
+        view::GroundShape::{ dx: (bw - w) / 2.0, dy: (bh - h) / 2.0, dw: w - bw, dh: h - bh, corners: Some((r, r, r, r)) }
+      },
+    ).fixed(bw, bh)
+  })
+}
+
+///| Single-knob slider track: `slider_track_h` (`6pt`) capsule grey bar with accent fill ending at the knob's middle
+///| (`inset + way * (w - 2 * inset)`), moved purely on the compositor (`laid == 0`, 2 nodes total).
+pub fn slider_track_single(s : view::View, way : motion::NodeWay, inset : Double) -> Unit {
+  let h = mobile_tokens::slider_track_h
+  let _ = Surface(s, kind=SurfaceKind::Pill, radius=SurfaceRadius::Capsule, clips=true, fill_by=fn() {
+    mobile_tokens::progress_track(mobile_tokens::theme(s))
+  }, children=fn(bar : view::View) -> Unit {
+    let _ = bar.height(view::Live::Is(Some(h))).fills_across(view::Live::Is(true)).points(view::Live::Is(false))
+    let _ = Surface(bar, kind=SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=fn() {
+      ink_of(mobile_tokens::theme(bar), Ink::Accent)
+    }, children=fn(fill : view::View) -> Unit {
+      let _ = fill.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).points(view::Live::Is(false))
+      let _ = mobile_tokens::moved_by_way(fill, way, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
+        let travel = if w > 2.0 * inset { w - 2.0 * inset } else { 0.0 }
+        ((way.value_at(t) - 1.0) * travel - inset, 0.0)
+      })
+    })
+  })
+}
+
+///| Range slider track: `slider_track_h` (`6pt`) capsule grey bar with accent fill between `lo` and `hi` knobs'
+///| middles (`inset` in from either end), moved purely on the compositor (`laid == 0`).
+pub fn slider_track_range(s : view::View, lo : motion::NodeWay, hi : motion::NodeWay, inset : Double) -> Unit {
+  let h = mobile_tokens::slider_track_h
+  let _ = Surface(s, kind=SurfaceKind::Pill, radius=SurfaceRadius::Capsule, clips=true, fill_by=fn() {
+    mobile_tokens::progress_track(mobile_tokens::theme(s))
+  }, children=fn(bar : view::View) -> Unit {
+    let _ = bar.height(view::Live::Is(Some(h))).fills_across(view::Live::Is(true)).points(view::Live::Is(false))
+    let _ = bar.box(fn(window : view::View) -> Unit {
+      let _ = window.over(view::Live::Is(true), edges=(Some(inset), Some(0.0), Some(inset), Some(0.0))).clips(view::Live::Is(true)).points(view::Live::Is(false))
+      let _ = mobile_tokens::moved_by_way(window, lo, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
+        (lo.value_at(t) * w, 0.0)
+      })
+      let _ = Surface(window, kind=SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=fn() {
+        ink_of(mobile_tokens::theme(window), Ink::Accent)
+      }, children=fn(fill : view::View) -> Unit {
+        let _ = fill.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).points(view::Live::Is(false))
+        let _ = mobile_tokens::moved_by_way(fill, hi, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
+          ((hi.value_at(t) - 1.0 - lo.value_at(t)) * w, 0.0)
+        }, also=[lo])
+      })
+    })
+  })
+}

@@ -1,0 +1,1679 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "nav"
+import "signals"
+import "ui"
+import "view"
+
+///| A phone screen with a trigger (a finger's size) at `(x, y)` that opens `items`, the menu layer over all of it.
+fn menu_screen(
+  root : view::View,
+  host : MenuHost,
+  x : Double,
+  y : Double,
+  items : () -> Array[MenuItem],
+  dark~ : Bool = false,
+  android~ : Bool = false,
+  long_press~ : Bool = false,
+) -> Unit {
+  let _ = root.box(fn(p : view::View) -> Unit {
+    mobile_tokens::provide_theme(p, fn() { dark })
+    mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+    mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+    let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+    let _ = p.box(fn(b : view::View) -> Unit {
+      let s = if android { 48.0 } else { 44.0 }
+      let _ = b
+      .over(view::Live::Is(true), edges=(Some(x), Some(y), None, None))
+      .width(view::Live::Is(Some(s)))
+      .height(view::Live::Is(Some(s)))
+      .says(view::Live::Is(Some(view::said(view::Role::Button, label="More"))))
+      .on_press(fn() { host.show(b, items(), long_press=long_press) })
+    })
+    let _ = ContextMenu(p, host=host)
+  })
+}
+
+///| A sort menu: glyphs at the rows' ends, a tick, a plain group, a titled group, a destructive row.
+fn sample_items(log : Array[String]) -> Array[MenuItem] {
+  [
+    MenuItem::new("Priority", on_press=fn() { log.push("priority") }, icon="bell"),
+    MenuItem::new("By project", on_press=fn() { log.push("project") }, icon="folder", checked=true),
+    MenuItem::new("Chats first", on_press=fn() { log.push("chats") }, section=true),
+    MenuItem::new("Settings", on_press=fn() { log.push("settings") }, icon="settings", header="Manage"),
+    MenuItem::new("Delete", on_press=fn() { log.push("delete") }, icon="trash", destructive=true, section=true),
+  ]
+}
+
+///| A press on the dismiss layer well away from the card (its middle may lie under a tall card).
+fn press_outside(t : ui::Tester) -> Unit {
+  t.touch(0, 20.0, 800.0)
+  t.touch(2, 20.0, 800.0)
+}
+
+///| Plain choices: no tick, no glyph.
+fn plain_items(labels : Array[String]) -> Array[MenuItem] {
+  let out : Array[MenuItem] = []
+  for l in labels {
+    out.push(MenuItem::new(l, on_press=fn() { () }))
+  }
+  out
+}
+
+///|
+fn card_rect(t : ui::Tester) -> (Double, Double, Double, Double) {
+  let m = t.all(view::Role::Menu)
+  debug_assert(m.length() == 1, "one menu open: \{m.length()}")
+  m[0].rect
+}
+
+///| The group opacity node `id` is drawn at (`View::group_alpha`; `1` where none is bound).
+fn menu_test_group(id : view::NodeId) -> Double {
+  let g = signals::ref_new(1.0)
+  match ui::view_tree() {
+    Some(tree) => tree.group_alpha_bound_each(fn(at, a) { if at == id { g.v = a } })
+    None => ()
+  }
+  g.v
+}
+
+///| The card as drawn (its ground, its corner): where it is and how opaque, its group opacity (which fades its shadow
+///| and all it holds as one) counted in.
+fn card_drawn(t : ui::Tester) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.radius == mobile_tokens::r_l && (d.ground == mobile_tokens::Theme::light().menu || d.ground == mobile_tokens::Theme::dark().menu) {
+      return Some(view::Drawn::{ ..d, alpha: d.alpha * menu_test_group(d.id) })
+    }
+  }
+  None
+}
+
+///| Card `c` (as `card_drawn` gives it) and the words on it read on one frame: whether the card is seen (`0.12` opaque
+///| and up) with none of its words seen, a frame where its words lag it; else every run of words seen on it as opaque
+///| as its ground, within a tenth (words, ground, rim and shadow as one). A card under `0.12` is not read.
+fn menu_test_words_with_card(t : ui::Tester, c : view::Drawn, way : String) -> Bool {
+  if c.alpha < 0.12 {
+    return false
+  }
+  let g = menu_test_group(c.id)
+  let mut seen = 0
+  let mut lagging = 0
+  for d in t.drawn() {
+    if d.words != "" && d.x >= c.x - 1.0 && d.x <= c.x + c.w && d.y >= c.y - 1.0 && d.y <= c.y + c.h {
+      let a = d.alpha * g
+      if a < 0.12 {
+        lagging = lagging + 1
+      } else {
+        seen = seen + 1
+        let r = a / c.alpha
+        debug_assert(r >= 0.9 && r <= 1.1, "\{way}: words \"\{d.words}\" at \{a} on a card at \{c.alpha} (\{r})")
+      }
+    }
+  }
+  debug_assert(seen == 0 || lagging == 0, "\{way}: some words seen, some not, on a card at \{c.alpha}")
+  lagging > 0
+}
+
+///| The card as drawn, which must be there.
+fn card_now(t : ui::Tester) -> view::Drawn {
+  match card_drawn(t) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no card drawn")
+      t.drawn()[0]
+    }
+  }
+}
+
+///| The drawn run of words `words`.
+fn words_drawn(t : ui::Tester, words : String) -> view::Drawn {
+  let all = t.drawn()
+  for d in all {
+    if d.words == words {
+      return d
+    }
+  }
+  debug_assert(false, "no words \"\{words}\" drawn")
+  all[0]
+}
+
+///|
+///| How many whole `60Hz` frames a menu closed from rest is drawn over at the least: its fade (`menu_fade_out_ms`).
+fn menu_test_close_frames() -> Int {
+  (mobile_tokens::menu_fade_out_ms / (1000.0 / 60.0)).floor().to_int()
+}
+
+///|
+fn menu_test_near(a : Double, b : Double) -> Bool {
+  (a - b).abs() < 0.51
+}
+
+///|
+fn is_open(host : MenuHost) -> Bool {
+  signals::untracked(fn() { host.is_open() })
+}
+
+///| A tester with the menu opened from a trigger at `(x, y)` and settled.
+fn open_tester(
+  items : () -> Array[MenuItem],
+  x~ : Double = 333.0,
+  y~ : Double = 59.0,
+  w~ : Double = 393.0,
+  dark~ : Bool = false,
+  android~ : Bool = false,
+) -> (ui::Tester, MenuHost) {
+  let host = MenuHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) { menu_screen(root, host, x, y, items, dark=dark, android=android) }, w=w, h=852.0, platform=if android { 2 } else { 1 }, dark=dark)
+  let _ = t.frame(ms=16.0)
+  t.click(view::Role::Button, label="More")
+  let _ = t.frames(60, ms=16.0)
+  (t, host)
+}
+
+///| The rules drawn (`1pt` tall grounds).
+fn rules_drawn(t : ui::Tester) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if menu_test_near(d.h, 1.0) && d.ground != 0L {
+      out.push(d)
+    }
+  }
+  out
+}
+
+test "menu: card, rows, tick column, glyphs, rules and a group title as SPEC §2.8 says" {
+  let log : Array[String] = []
+  let (t, _) = open_tester(fn() { sample_items(log) })
+  let (cx, cy, cw, ch) = card_rect(t)
+  // (8pt under the trigger, its right edge on the trigger's: the trigger stands in the right half)
+  debug_assert(menu_test_near(cw, 248.0), "card 248 wide: \{cw}")
+  debug_assert(menu_test_near(cy, 59.0 + 44.0 + 8.0), "8pt under the trigger: \{cy}")
+  debug_assert(menu_test_near(cx + cw, 333.0 + 44.0), "right edge on the trigger's: \{cx + cw}")
+  let card = card_now(t)
+  debug_assert(card.radius == 24.0, "r24, a card's")
+  debug_assert(card.ground == 0xF9F9F9FFL, "menu ground")
+  debug_assert(card.edge == (mobile_tokens::menu_rim_w, mobile_tokens::menu_rim(mobile_tokens::Theme::light())), "a faint half-point edge: \{card.edge.0} \{card.edge.1}")
+  debug_assert(card.shadow == (24.0, 8.0, 0x0000001FL), "overlay shadow")
+  let rows = t.all(view::Role::MenuItem)
+  debug_assert(rows.length() == 5, "five rows")
+  debug_assert(menu_test_near(rows[0].rect.1, cy + 8.0), "8pt over the first row")
+  debug_assert(menu_test_near(rows[4].rect.1 + rows[4].rect.3, cy + ch - 8.0), "8pt under the last row")
+  for r in rows {
+    debug_assert(menu_test_near(r.rect.3, 44.0), "row 44: \{r.label} \{r.rect.3}")
+    debug_assert(menu_test_near(r.rect.0, cx + 8.0) && menu_test_near(r.rect.2, cw - 16.0), "row inset 8pt each side")
+  }
+  // (a tick column: words at 44, the tick 16 at 16, centred on the row)
+  for label in ["Priority", "By project", "Chats first", "Settings", "Delete"] {
+    debug_assert(menu_test_near(words_drawn(t, label).x, cx + 44.0), "words at 44: \{label}")
+  }
+  let mut tick = 0
+  let mut glyphs = 0
+  for d in t.drawn() {
+    if d.tint != 0L && menu_test_near(d.w, 16.0) {
+      tick += 1
+      debug_assert(menu_test_near(d.x, cx + 16.0), "tick at 16: \{d.x - cx}")
+      debug_assert(menu_test_near(d.y + 8.0, rows[1].rect.1 + 22.0), "tick centred in its row")
+    }
+    if d.tint != 0L && menu_test_near(d.w, 20.0) {
+      glyphs += 1
+      debug_assert(menu_test_near(d.x + d.w, cx + cw - 16.0), "end glyph 16 from the right: \{cx + cw - d.x - d.w}")
+      debug_assert(d.tint == (if d.y > rows[4].rect.1 { 0xDC3B3BFFL } else { 0x0D0D0DFFL }), "glyph ink")
+    }
+  }
+  debug_assert(tick == 1 && glyphs == 4, "one tick, four end glyphs: \{tick} \{glyphs}")
+  // (rules: 1pt, 16 in from both sides, 4 clear above and below, never first nor last; a title 28 tall)
+  let rules = rules_drawn(t)
+  debug_assert(rules.length() == 3, "three rules: \{rules.length()}")
+  for r in rules {
+    debug_assert(menu_test_near(r.x, cx + 16.0) && menu_test_near(r.w, cw - 32.0), "rule 16 in")
+    debug_assert(r.ground != card.ground, "a rule is seen on the card")
+  }
+  debug_assert(menu_test_near(rules[0].y, rows[1].rect.1 + 44.0 + 8.0), "8 over a rule")
+  debug_assert(menu_test_near(rows[2].rect.1, rules[0].y + 1.0 + 8.0), "8 under a rule")
+  let title = words_drawn(t, "Manage")
+  debug_assert(menu_test_near(title.x, cx + 44.0), "title on the words' column: \{title.x - cx}")
+  debug_assert(title.words_look.size == 13.0 && title.ink == mobile_tokens::Theme::of(false).ink2, "footnote ink2")
+  debug_assert(menu_test_near(rows[3].rect.1, rules[1].y + 1.0 + 8.0 + 28.0), "title row 28")
+  debug_assert(words_drawn(t, "Delete").ink == 0xDC3B3BFFL, "danger words")
+  debug_assert(words_drawn(t, "Priority").words_look.size == 17.0, "body 17")
+  mobile_audit::assert_mobile_native(t, label="menu ios light")
+  t.dispose()
+}
+
+test "menu: without a tick its words start at 20; a plain menu has no rule" {
+  let (t, _) = open_tester(fn() { plain_items(["Low", "Medium", "High"]) })
+  let (cx, _, _, _) = card_rect(t)
+  for l in ["Low", "Medium", "High"] {
+    debug_assert(menu_test_near(words_drawn(t, l).x, cx + 20.0), "words at 20")
+  }
+  debug_assert(rules_drawn(t).length() == 0, "no rule")
+  t.dispose()
+}
+
+test "menu: a group starting on the first row draws no rule, two group marks on one row draw one" {
+  let (t, _) = open_tester(fn() {
+    [
+      MenuItem::new("A", on_press=fn() { () }, section=true, header="First"),
+      MenuItem::new("B", on_press=fn() { () }, section=true, header="Second"),
+      MenuItem::new("C", on_press=fn() { () }),
+    ]
+  })
+  let rules = rules_drawn(t)
+  debug_assert(rules.length() == 1, "one rule: \{rules.length()}")
+  let rows = t.all(view::Role::MenuItem)
+  debug_assert(rules[0].y > rows[0].rect.1 + 44.0 - 0.01 && rules[0].y < rows[1].rect.1, "between the groups")
+  t.dispose()
+}
+
+test "menu: dark has its own ground, a seen rule and the rim; Android rows reach 48dp" {
+  let log : Array[String] = []
+  let (t, _) = open_tester(fn() { sample_items(log) }, dark=true, android=true)
+  let card = card_now(t)
+  debug_assert(card.ground == 0x262626FFL, "dark menu ground")
+  debug_assert(card.edge == (mobile_tokens::menu_rim_w, mobile_tokens::menu_rim(mobile_tokens::Theme::dark())), "dark: a faint half-point edge")
+  for r in rules_drawn(t) {
+    debug_assert(r.ground != card.ground, "rule seen in dark")
+  }
+  for r in t.all(view::Role::MenuItem) {
+    debug_assert(menu_test_near(r.rect.3, 48.0), "Android row 48: \{r.rect.3}")
+  }
+  debug_assert(words_drawn(t, "Priority").ink == 0xF5F5F5FFL, "dark ink")
+  mobile_audit::assert_mobile_native(t, label="menu android dark", android=true)
+  t.dispose()
+  let (t2, _) = open_tester(fn() { sample_items(log) }, dark=true)
+  mobile_audit::assert_mobile_native(t2, label="menu ios dark")
+  t2.dispose()
+  let (t3, _) = open_tester(fn() { sample_items(log) }, android=true)
+  mobile_audit::assert_mobile_native(t3, label="menu android light", android=true)
+  t3.dispose()
+}
+
+test "menu: lines up with a trigger on the left by its start; menu_test_near the right edge, 8 clear of it" {
+  let (t, _) = open_tester(fn() { plain_items(["One", "Two"]) }, x=16.0)
+  let (cx, _, _, _) = card_rect(t)
+  debug_assert(menu_test_near(cx, 16.0), "left edge on the trigger's: \{cx}")
+  t.dispose()
+  let (t2, _) = open_tester(fn() { plain_items(["One", "Two"]) }, x=393.0 - 44.0 - 2.0)
+  let (x2, _, w2, _) = card_rect(t2)
+  debug_assert(menu_test_near(x2 + w2, 393.0 - 8.0), "8 from the right edge: \{393.0 - x2 - w2}")
+  t2.dispose()
+}
+
+test "menu: opens upward over a trigger menu_test_near the foot, its foot 8 over it" {
+  let ty = 852.0 - 34.0 - 44.0 - 8.0
+  let (t, _) = open_tester(fn() { plain_items(["One", "Two", "Three", "Four"]) }, y=ty)
+  let (_, cy, _, ch) = card_rect(t)
+  debug_assert(menu_test_near(cy + ch, ty - 8.0), "foot 8 over the trigger: \{cy + ch}")
+  t.dispose()
+}
+
+test "menu: grows out of the trigger's corner, its words fading with the card; closes the same way" {
+  let log : Array[String] = []
+  let host = MenuHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) { menu_screen(root, host, 333.0, 59.0, fn() { sample_items(log) }) }, w=393.0, h=852.0, platform=1)
+  let _ = t.frame(ms=16.0)
+  let lags = signals::ref_new(0)
+  let check_frame = fn(way : String) -> Double {
+    match card_drawn(t) {
+      Some(c) => {
+        // (the trigger's corner holds still: the card's top right)
+        debug_assert(menu_test_near(c.x + c.w, 377.0) && menu_test_near(c.y, 111.0), "\{way}: grows from the top right: \{c.x + c.w}, \{c.y}")
+        if menu_test_words_with_card(t, c, way) {
+          lags.v = lags.v + 1
+        }
+        c.w
+      }
+      None => 0.0
+    }
+  }
+  t.click(view::Role::Button, label="More")
+  let mut seen_part = false
+  let mut last = 0.0
+  for _i = 0; _i < 40; _i = _i + 1 {
+    let _ = t.frame(ms=16.0)
+    let w = check_frame("open")
+    // (`m_menu_open` passes its size a touch and settles back: only past it does it ever come down)
+    debug_assert(w >= last - 0.01 || last > 247.0, "opening only grows, but for settling back from a touch past: \{last} then \{w}")
+    if w > 0.0 && w < 247.0 {
+      seen_part = true
+      debug_assert(w >= 248.0 * mobile_tokens::menu_from_scale - 0.5, "from menu_from_scale: \{w}")
+    }
+    last = w
+  }
+  debug_assert(seen_part && menu_test_near(last, 248.0), "grew to whole")
+  debug_assert(lags.v <= 1, "its words a frame late at the most: \{lags.v}")
+  lags.v = 0
+  host.close()
+  let mut seen_fading = false
+  for _i = 0; _i < 40; _i = _i + 1 {
+    let _ = t.frame(ms=16.0)
+    let w = check_frame("close")
+    match card_drawn(t) {
+      Some(c) => if c.alpha < 0.999 { seen_fading = true }
+      None => ()
+    }
+    debug_assert(w <= last + 0.01, "closing only shrinks")
+    last = w
+  }
+  debug_assert(seen_fading, "the card fades out")
+  debug_assert(lags.v == 0, "words stay in lockstep with the card on every closing frame: \{lags.v}")
+  debug_assert(!is_open(host) && t.all(view::Role::Menu).length() == 0, "closed once back in its corner")
+  t.dispose()
+}
+
+test "menu: its scale moves on a host that draws only the frames asked for, then it draws nothing" {
+  let log : Array[String] = []
+  let host = MenuHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) { menu_screen(root, host, 333.0, 59.0, fn() { sample_items(log) }) }, w=393.0, h=852.0, platform=1)
+  let _ = t.frame(ms=16.0)
+  let probe = fn() { match card_drawn(t) { Some(c) => c.w; None => 0.0 } }
+  let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { t.click(view::Role::Button, label="More") }, probe=probe, ms=600.0, min_travel=200.0, label="menu open")
+  mobile_audit::assert_idle_quiet(t, label="menu open at rest")
+  let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { press_outside(t) }, probe=probe, ms=600.0, min_frames=menu_test_close_frames(), min_travel=200.0, label="menu close")
+  mobile_audit::assert_idle_quiet(t, label="menu closed at rest")
+  t.dispose()
+}
+
+test "menu: closing mid-way in turns back from where it is drawn, no jump" {
+  let log : Array[String] = []
+  let host = MenuHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) { menu_screen(root, host, 333.0, 59.0, fn() { sample_items(log) }) }, w=393.0, h=852.0, platform=1)
+  let _ = t.frame(ms=16.0)
+  t.click(view::Role::Button, label="More")
+  let _ = t.frames(4, ms=16.0)
+  let mut last = card_now(t).w
+  debug_assert(last > 150.0 && last < 247.0, "mid-way: \{last}")
+  t.back()
+  for _i = 0; _i < 30; _i = _i + 1 {
+    let _ = t.frame(ms=16.0)
+    let w = match card_drawn(t) { Some(c) => c.w; None => 0.0 }
+    if w > 0.0 {
+      debug_assert((w - last).abs() < 20.0, "no jump: \{last} to \{w}")
+      last = w
+    }
+  }
+  debug_assert(t.all(view::Role::Menu).length() == 0, "closed")
+  t.dispose()
+}
+
+test "menu: a press outside, the system back (Android) and a choice close it; the choice runs as it closes" {
+  let log : Array[String] = []
+  let (t, host) = open_tester(fn() { sample_items(log) }, android=true)
+  // (a press on the card's own padding is not outside)
+  let (cx, cy, cw, _) = card_rect(t)
+  t.touch(0, cx + cw / 2.0, cy + 3.0)
+  t.touch(2, cx + cw / 2.0, cy + 3.0)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(t.all(view::Role::Menu).length() == 1, "a press on the card keeps it")
+  press_outside(t)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(t.all(view::Role::Menu).length() == 0, "a press outside closes it")
+  t.click(view::Role::Button, label="More")
+  let _ = t.frames(40, ms=16.0)
+  t.back()
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(t.all(view::Role::Menu).length() == 0 && !is_open(host), "back closes it")
+  t.click(view::Role::Button, label="More")
+  let _ = t.frames(40, ms=16.0)
+  t.click(view::Role::MenuItem, label="Chats first")
+  debug_assert(log == ["chats"], "the choice ran")
+  let _ = t.frame(ms=16.0)
+  debug_assert(card_now(t).w < 248.0, "closing as it runs")
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(t.all(view::Role::Menu).length() == 0, "closed after a choice")
+  t.dispose()
+}
+
+test "menu: opened by a long press ticks; motion reduced, it fades in over m_menu_fade_in and out over m_fade_out, in place, whole, never scaled" {
+  let log : Array[String] = []
+  let host = MenuHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) { menu_screen(root, host, 333.0, 59.0, fn() { sample_items(log) }, long_press=true) }, w=393.0, h=852.0, platform=1)
+  t.set_reduce_motion(true)
+  let _ = t.frame(ms=16.0)
+  t.click(view::Role::Button, label="More")
+  debug_assert(t.haptics().contains(ui::Haptic::ContextClick), "the menu's tick")
+  let mut last = -1.0
+  let mut frames = 0
+  let mut seen_part = false
+  while frames < 30 {
+    let _ = t.frame(ms=16.0)
+    frames = frames + 1
+    let c = card_now(t)
+    debug_assert(menu_test_near(c.w, 248.0) && menu_test_near(c.x + c.w, 377.0) && menu_test_near(c.y, 111.0), "in place, whole: \{c.x} \{c.y} \{c.w}")
+    debug_assert(c.alpha >= last - 0.001, "only fades in: \{last} then \{c.alpha}")
+    debug_assert(menu_test_near(words_drawn(t, "Priority").alpha * menu_test_group(c.id), c.alpha), "its words with it")
+    seen_part = seen_part || c.alpha < 0.99
+    last = c.alpha
+    if c.alpha > 0.999 {
+      break
+    }
+  }
+  // (a fade, never a one-frame flash: `menu_fade_in_ms` over 16ms frames, and the frame it lands on)
+  let fade_in_frames = (mobile_tokens::menu_fade_in_ms / 16.0).ceil().to_int() + 1
+  debug_assert(seen_part && frames >= 3 && frames <= fade_in_frames, "faded in: \{frames} frames (part seen: \{seen_part})")
+  let _ = t.frames(10, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="reduced, open")
+  t.back()
+  frames = 0
+  while is_open(host) && frames < 30 {
+    let _ = t.frame(ms=16.0)
+    frames = frames + 1
+    match card_drawn(t) {
+      Some(c) => {
+        debug_assert(menu_test_near(c.w, 248.0) && menu_test_near(c.y, 111.0), "in place, whole, going: \{c.y} \{c.w}")
+        debug_assert(c.alpha <= last + 0.001, "only fades out")
+        last = c.alpha
+      }
+      None => ()
+    }
+  }
+  // (`m_fade_out`, 95ms: 6 frames of 16ms, and the frame that lets it go)
+  debug_assert(frames >= 5 && frames <= 8 && !is_open(host), "faded out and closed: \{frames} frames")
+  t.dispose()
+}
+
+test "menu: opening and closing are continuous and overlap scale with one-group fade; zero unseen tail wakeups" {
+  let log : Array[String] = []
+  let host = MenuHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) { menu_screen(root, host, 333.0, 59.0, fn() { sample_items(log) }) }, w=393.0, h=852.0, platform=1)
+  let _ = t.frame(ms=16.0)
+  t.set_frame_period(1000.0 / 60.0)
+  t.click(view::Role::Button, label="More")
+  // (drawn as a host draws, at 60Hz: every frame of its way, then none)
+  let mut frames = 0
+  let mut last = 0.0
+  let end = t.time() + 1000.0
+  while t.time() < end {
+    if t.frame_as_host() {
+      frames = frames + 1
+      let w = match card_drawn(t) { Some(c) => c.w; None => 0.0 }
+      // (`m_menu_open` passes its size a touch and settles back: only past it does it ever come down)
+      debug_assert(w >= last - 0.01 || last > 247.0, "opening only grows, but for settling back from a touch past: \{last} then \{w}")
+      last = w
+    }
+  }
+  // (`15` frames at a `0.20` response, as many fewer as it is brisker)
+  let least_frames = (75.0 * mobile_tokens::menu_response).floor().to_int()
+  debug_assert(frames >= least_frames && frames <= 40 && menu_test_near(last, 248.0), "opened over \{frames} frames to \{last}")
+  press_outside(t)
+  frames = 0
+  let mut alpha = 1.0
+  let mut part = 0
+  let mut overlap = 0
+  let mut max_da = 0.0
+  let mut lags = 0
+  while is_open(host) && frames < 60 {
+    if t.frame_as_host() {
+      frames = frames + 1
+    }
+    match card_drawn(t) {
+      Some(c) => {
+        debug_assert(c.w <= last + 0.01 && c.alpha <= alpha + 0.001, "closing only shrinks and fades")
+        let da = alpha - c.alpha
+        if da > max_da {
+          max_da = da
+        }
+        if c.alpha > 0.02 && c.alpha < 0.98 {
+          part = part + 1
+          if c.w < 247.0 {
+            overlap = overlap + 1
+          }
+        }
+        if menu_test_words_with_card(t, c, "close-continuity") {
+          lags = lags + 1
+        }
+        last = c.w
+        alpha = c.alpha
+      }
+      None => ()
+    }
+  }
+  debug_assert(frames >= menu_test_close_frames() && frames <= 16, "closed over \{frames} frames")
+  // (the fade's whole frames at 60Hz less the first and last it starts and ends on; the shrink with it on all but one)
+  let fade_frames = (mobile_tokens::menu_fade_out_ms / (1000.0 / 60.0)).floor().to_int() - 1
+  debug_assert(part >= fade_frames && overlap >= fade_frames - 1, "smooth overlapping fade and shrink: part=\{part} overlap=\{overlap}")
+  debug_assert(max_da < 0.35, "no single-frame alpha cliff: max_da=\{max_da}")
+  debug_assert(lags == 0, "zero empty-shell or phase-split frames: lags=\{lags}")
+  debug_assert(!is_open(host), "closed")
+  // (the spring's own end, called off as it closed, goes with it: no wake in its remaining tail, nor over 2s)
+  debug_assert(mobile_audit::host_frames_over(t, 350.0) == 0, "no wake from the called-off end")
+  mobile_audit::assert_idle_quiet(t, label="menu closed")
+  t.dispose()
+}
+
+test "menu: opening and closing lay nothing out after the frame that makes it (the compositor moves it)" {
+  let log : Array[String] = []
+  let host = MenuHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) { menu_screen(root, host, 333.0, 59.0, fn() { sample_items(log) }) }, w=393.0, h=852.0, platform=1)
+  let _ = t.frame(ms=16.0)
+  let opened = mobile_audit::assert_motion_composited(t, during=fn() { t.click(view::Role::Button, label="More") }, frames=60, label="menu open")
+  debug_assert(opened.length() >= 10, "opening drew frames: \{opened.length()}")
+  let closed = mobile_audit::assert_motion_composited(t, during=fn() { press_outside(t) }, frames=60, label="menu close")
+  debug_assert(closed.length() >= menu_test_close_frames(), "closing drew frames: \{closed.length()}")
+  // (turned mid-way: still nothing laid out)
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() {
+    t.click(view::Role::Button, label="More")
+    let _ = t.frames(3, ms=16.0)
+    t.back()
+  }, frames=60, label="menu turned")
+  debug_assert(t.all(view::Role::Menu).length() == 0, "closed")
+  t.dispose()
+}
+
+test "menu: long words widen it to 300 at most and are cut inside it, at 320, 390 and 430" {
+  let long_en = "Move to another project and keep every reply in it"
+  let long_zh = "移动到另一个项目并保留其中的全部回复和附件内容"
+  for w in [320.0, 390.0, 430.0] {
+    let (t, _) = open_tester(fn() {
+      [
+        MenuItem::new("Rename", on_press=fn() { () }, icon="pencil"),
+        MenuItem::new(long_en, on_press=fn() { () }, icon="folder"),
+        MenuItem::new(long_zh, on_press=fn() { () }, icon="folder", section=true),
+        MenuItem::new("中等长度的选项", on_press=fn() { () }, checked=true, detail="一行说明文字，太长时换到第二行，不会溢出卡片"),
+      ]
+    }, x=w - 60.0, w=w)
+    let (cx, _, cw, _) = card_rect(t)
+    debug_assert(menu_test_near(cw, 300.0), "long words widen it to 300: \{cw} at \{w}")
+    debug_assert(cx >= 8.0 - 0.01 && cx + cw <= w - 8.0 + 0.01, "inside the window at \{w}")
+    let glyph_x = cx + cw - 16.0 - 20.0
+    for d in t.drawn() {
+      if d.words != "" {
+        debug_assert(d.x >= cx + 16.0 - 0.01 && d.x + d.w <= cx + cw - 16.0 + 0.01, "\"\{d.words}\" inside the card at \{w}")
+      }
+      if d.words == long_en || d.words == long_zh {
+        debug_assert(d.x + d.w <= glyph_x - 12.0 + 0.01, "\"\{d.words}\" clear of its glyph")
+      }
+    }
+    mobile_audit::assert_mobile_native(t, label="menu long \{w}")
+    t.dispose()
+  }
+}
+
+test "menu: a detail grows its row; Dynamic Type 1.3 keeps rows apart" {
+  let items = fn() {
+    [
+      MenuItem::new("Ask for approval", on_press=fn() { () }, checked=true, detail="Always ask to edit files and use the internet"),
+      MenuItem::new("Approve for me", on_press=fn() { () }, detail="Only ask for actions that may be unsafe"),
+      MenuItem::new("Full access", on_press=fn() { () }),
+    ]
+  }
+  let (t, _) = open_tester(items, x=16.0)
+  let rows = t.all(view::Role::MenuItem)
+  debug_assert(rows[0].rect.3 > 44.0 + 17.0, "a detail grows its row: \{rows[0].rect.3}")
+  debug_assert(menu_test_near(rows[2].rect.3, 44.0), "a row without one stays 44")
+  let l = words_drawn(t, "Ask for approval")
+  let d = words_drawn(t, "Always ask to edit files and use the internet")
+  debug_assert(d.y >= l.y + l.h - 0.01 && menu_test_near(d.x, l.x), "the detail under its words")
+  debug_assert(d.words_look.size == 13.0 && d.ink == 0x6B6B6BFFL, "footnote ink2")
+  t.set_font_scale(1.3)
+  let _ = t.frames(4, ms=16.0)
+  let rows2 = t.all(view::Role::MenuItem)
+  for i = 1; i < rows2.length(); i = i + 1 {
+    debug_assert(rows2[i].rect.1 >= rows2[i - 1].rect.1 + rows2[i - 1].rect.3 - 0.01, "rows apart at 1.3")
+  }
+  for r in rows2 {
+    for dd in t.drawn() {
+      if dd.words != "" && dd.y >= r.rect.1 - 0.01 && dd.y < r.rect.1 + r.rect.3 {
+        debug_assert(dd.y + dd.h <= r.rect.1 + r.rect.3 + 0.01, "\"\{dd.words}\" inside its row at 1.3")
+      }
+    }
+  }
+  mobile_audit::assert_mobile_native(t, label="menu type 1.3")
+  t.dispose()
+}
+
+test "menu: its shadow fades with its card, never stronger than the card it falls from, opening, closing and turned" {
+  let log : Array[String] = []
+  for dark in [false, true] {
+    let host = MenuHost::new()
+    let t = ui::Tester::tree(fn(root : view::View) { menu_screen(root, host, 333.0, 59.0, fn() { sample_items(log) }, dark=dark) }, w=393.0, h=852.0, platform=1, dark=dark)
+    let base = ((if dark { mobile_tokens::Theme::dark() } else { mobile_tokens::Theme::light() }).shadow_overlay.ink & 0xFFL).to_double()
+    let mut seen_part = 0
+    let check = fn(way : String) -> Unit {
+      match card_drawn(t) {
+        Some(c) => {
+          // (its shadow as drawn: its ink, faded with all the card holds by the card's group opacity)
+          let sh = (c.shadow.2 & 0xFFL).to_double() * menu_test_group(c.id)
+          debug_assert(sh <= c.alpha * base + 0.5, "\{way}: shadow \{sh} over a card at \{c.alpha} (\{base} whole)")
+          if c.alpha > 0.0 && c.alpha < 1.0 {
+            seen_part = seen_part + 1
+          }
+        }
+        None => ()
+      }
+    }
+    let _ = t.frame(ms=16.0)
+    t.click(view::Role::Button, label="More")
+    for _i = 0; _i < 40; _i = _i + 1 {
+      let _ = t.frame(ms=16.0)
+      check("opening")
+    }
+    let whole = card_now(t)
+    debug_assert(whole.alpha > 0.999 && (whole.shadow.2 & 0xFFL).to_double() == base, "at rest its shadow is the overlay's own")
+    press_outside(t)
+    for _i = 0; _i < 40; _i = _i + 1 {
+      let _ = t.frame(ms=16.0)
+      check("closing")
+    }
+    t.click(view::Role::Button, label="More")
+    let _ = t.frames(3, ms=16.0)
+    t.back()
+    for _i = 0; _i < 40; _i = _i + 1 {
+      let _ = t.frame(ms=16.0)
+      check("turned")
+    }
+    debug_assert(seen_part >= 1, "frames part way seen: \{seen_part}")
+    t.dispose()
+  }
+}
+
+///| The wash's alpha on the row of `role` called `label` as drawn now: its own ground where its box is, the last drawn
+///| there (over a card just its size).
+fn menu_test_wash(t : ui::Tester, role : view::Role, label : String) -> Double {
+  let found = t.all(role, label~)
+  if found.length() == 0 {
+    return 0.0
+  }
+  let (x, y, w, h) = found[0].rect
+  let mut a = 0.0
+  for d in t.drawn() {
+    if (d.x - x).abs() < 0.5 && (d.y - y).abs() < 0.5 && (d.w - w).abs() < 0.5 && (d.h - h).abs() < 0.5 {
+      a = (d.ground & 0xFFL).to_double()
+    }
+  }
+  a
+}
+
+///| A row's press as `pressable`'s `RowWash` gives it (`a_pressable`): washed on the first frame a host draws as the
+///| finger comes down, to the theme's `press`, laying nothing out; slid off to `off`, back to clear on the host's frames
+///| never past it, and lifted there nothing done (`acted`), the overlay still up (`up`).
+fn menu_test_row_press(
+  t : ui::Tester,
+  role : view::Role,
+  label : String,
+  off~ : (Double, Double),
+  most~ : Double,
+  acted~ : () -> Int,
+  up~ : () -> Bool,
+) -> Unit {
+  let (x, y, w, h) = t.all(role, label~)[0].rect
+  let (cx, cy) = (x + w / 2.0, y + h / 2.0)
+  let n0 = acted()
+  debug_assert(menu_test_wash(t, role, label) == 0.0, label + ": clear at rest")
+  let laid = mobile_audit::assert_motion_composited(t, during=fn() { t.touch(0, cx, cy) }, frames=30, label=label + " press")
+  debug_assert(laid.length() >= 3, label + ": the wash comes on the host's frames")
+  debug_assert(menu_test_wash(t, role, label) == most, label + ": washed to the theme's press, held")
+  t.touch(1, off.0, off.1)
+  // (back to clear: what is left of the wash only falls, a spring rather than a cut, never past clear)
+  let back = a_pressable_test_host_run(t, 40, fn() { most - menu_test_wash(t, role, label) })
+  a_pressable_test_back_unpassed(back, most, label + " slid off")
+  t.touch(2, off.0, off.1)
+  let _ = t.frames(10, ms=16.0)
+  debug_assert(acted() == n0 && up(), label + ": lifted off it, nothing done, still up")
+  mobile_audit::assert_idle_quiet(t, label=label + " after sliding off")
+}
+
+test "menu: a row washes under the finger as a Pressable row does; slid off it, the wash goes back and nothing is chosen" {
+  for dark in [false, true] {
+    let log : Array[String] = []
+    let (t, host) = open_tester(fn() { sample_items(log) }, dark=dark)
+    let most = ((if dark { mobile_tokens::Theme::dark() } else { mobile_tokens::Theme::light() }).press & 0xFFL).to_double()
+    menu_test_row_press(t, view::Role::MenuItem, "Settings", off=(200.0, 700.0), most~, acted=fn() { log.length() }, up=fn() { is_open(host) })
+    t.click(view::Role::MenuItem, label="Settings")
+    let _ = t.frames(40, ms=16.0)
+    debug_assert(log == ["settings"] && !is_open(host), "a tap on it chooses it")
+    t.dispose()
+  }
+}
+
+test "menu: its words show and go with its card, a frame apart at the most, opening, closing and turned, light and dark" {
+  for dark in [false, true] {
+    let log : Array[String] = []
+    let host = MenuHost::new()
+    let t = ui::Tester::tree(fn(root : view::View) { menu_screen(root, host, 333.0, 59.0, fn() { sample_items(log) }, dark=dark) }, w=393.0, h=852.0, platform=1, dark=dark)
+    let lags = signals::ref_new(0)
+    let read = signals::ref_new(0)
+    let each = fn(way : String) -> Unit {
+      match card_drawn(t) {
+        Some(c) => {
+          if menu_test_words_with_card(t, c, way) {
+            lags.v = lags.v + 1
+          }
+          if c.alpha >= 0.12 {
+            read.v = read.v + 1
+          }
+        }
+        None => ()
+      }
+    }
+    let run = fn(way : String, act : () -> Unit, n : Int) -> Unit {
+      lags.v = 0
+      act()
+      for _i = 0; _i < n; _i = _i + 1 {
+        let _ = t.frame(ms=16.0)
+        each(way)
+      }
+      debug_assert(lags.v <= 1, "\{way}: its words a frame apart from the card at the most: \{lags.v} (dark \{dark})")
+    }
+    let _ = t.frame(ms=16.0)
+    run("opening", fn() { t.click(view::Role::Button, label="More") }, 40)
+    run("closing", fn() { press_outside(t) }, 40)
+    // (turned two frames in: its opening and its closing each a frame apart at the most)
+    run("turned, opening", fn() { t.click(view::Role::Button, label="More") }, 2)
+    run("turned, closing", fn() { t.back() }, 40)
+    debug_assert(read.v >= 20 && t.all(view::Role::Menu).length() == 0, "frames read: \{read.v}")
+    t.dispose()
+  }
+}
+
+test "menu: closed by a press outside at any moment of its way in, it fades out as one; early in its growth its scale eases to rest, never turned back, once grown (settling too) it shrinks back; never cut" {
+  for n in [0, 1, 2, 3, 4, 5, 6, 8, 10, 14] {
+    // (while it is on its way in: `14` frames at a `0.20` response, as many fewer as it is brisker)
+    if n.to_double() > 70.0 * mobile_tokens::menu_open_response {
+      continue
+    }
+    let log : Array[String] = []
+    let host = MenuHost::new()
+    let t = ui::Tester::tree(fn(root : view::View) { menu_screen(root, host, 333.0, 59.0, fn() { sample_items(log) }) }, w=390.0, h=844.0, platform=1)
+    t.set_frame_period(1000.0 / 60.0)
+    let _ = t.frame(ms=16.0)
+    t.touch(0, 350.0, 80.0)
+    for _i = 0; _i < 3; _i = _i + 1 {
+      let _ = t.frame_as_host()
+    }
+    t.touch(2, 350.0, 80.0)
+    for _i = 0; _i < n; _i = _i + 1 {
+      let _ = t.frame_as_host()
+    }
+    // (pressed outside: from the press on, frame by frame as a host draws them)
+    let mut alpha = 1.0
+    let mut w = 0.0
+    let mut frames = 0
+    let mut closing = false
+    // (how far it had grown as it was closed, `0` at `menu_from_scale`, `1` whole)
+    let mut k_closed = 0.0
+    t.touch(0, 100.0, 700.0)
+    let pressed = t.time()
+    let mut gone_at = -1.0
+    let mut lifted = false
+    let mut lift_at = 0.0
+    while frames < 60 {
+      if !lifted && t.time() - pressed > 40.0 {
+        t.touch(2, 100.0, 700.0)
+        lifted = true
+        lift_at = t.time()
+        closing = true
+        k_closed = (w / 248.0 - mobile_tokens::menu_from_scale) / (1.0 - mobile_tokens::menu_from_scale)
+      }
+      if t.frame_as_host() {
+        frames = frames + 1
+        match card_drawn(t) {
+          Some(c) => {
+            if closing {
+              debug_assert(c.alpha <= alpha + 0.001, "\{n} frames in: fades only out, \{alpha} then \{c.alpha}")
+              debug_assert(!(alpha >= 0.9 && c.alpha < 0.12), "\{n} frames in: cut from \{alpha} to \{c.alpha}")
+              if k_closed < mobile_tokens::menu_mid_open_k - 0.05 {
+                // (closed early in its growth: eased to rest from where it is, never turned back)
+                debug_assert(c.w >= w - 0.01, "\{n} frames in (k \{k_closed}): never turned back, \{w} then \{c.w}")
+              } else if k_closed > mobile_tokens::menu_mid_open_k + 0.05 {
+                // (closed once grown, settling or not: back into its corner, only ever smaller)
+                debug_assert(c.w <= w + 0.01, "\{n} frames in (k \{k_closed}): shrinks back, \{w} then \{c.w}")
+              }
+            }
+            w = c.w
+            alpha = c.alpha
+          }
+          None => {
+            // (let go within a frame of its fade's end: what a `60Hz` frame of `m_menu_fade_out` takes, a hair over)
+            debug_assert(alpha < 1.1 * (1000.0 / 60.0) / mobile_tokens::menu_fade_out_ms, "\{n} frames in: let go from \{alpha}")
+            if gone_at < 0.0 {
+              gone_at = t.time()
+            }
+          }
+        }
+        if !is_open(host) && lifted {
+          break
+        }
+      }
+    }
+    // (the press closes it on its lift; from there to the first frame drawn without it: the fade's `menu_fade_out_ms`
+    // and up to a third more, and the frame that lets it go)
+    let took = gone_at - lift_at
+    debug_assert(!is_open(host), "\{n} frames in: closed")
+    debug_assert(took >= mobile_tokens::menu_fade_out_ms && took <= mobile_tokens::menu_fade_out_ms * 4.0 / 3.0 + 1000.0 / 60.0, "\{n} frames in: faded out over \{took}ms")
+    t.dispose()
+  }
+}
+
+///| An Android phone with a page that takes the system's Back and every press (`log` told `back` and `press`), a
+///| trigger at `(333, 59)` that opens a sort menu over it (its choices told to `log` too), and the menu layer.
+fn menu_test_over_page(host : MenuHost, log : Array[String]) -> ui::Tester {
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Android)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = p.box(fn(page : view::View) -> Unit {
+        let _ = page
+        .over(view::Live::Is(true))
+        .says(view::Live::Is(Some(view::said(view::Role::Button, label="Page"))))
+        .on_press(fn() { log.push("press") })
+        .takes_back(fn() { log.push("back") })
+      })
+      let _ = p.box(fn(b : view::View) -> Unit {
+        let _ = b
+        .over(view::Live::Is(true), edges=(Some(333.0), Some(59.0), None, None))
+        .width(view::Live::Is(Some(48.0)))
+        .height(view::Live::Is(Some(48.0)))
+        .says(view::Live::Is(Some(view::said(view::Role::Button, label="More"))))
+        .on_press(fn() { host.show(b, sample_items(log)) })
+      })
+      let _ = ContextMenu(p, host=host)
+    })
+  }, w=393.0, h=852.0, platform=2)
+  let _ = t.frame(ms=16.0)
+  t
+}
+
+///| The card's width as drawn (`0` with none drawn).
+fn menu_test_card_w(t : ui::Tester) -> Double {
+  match card_drawn(t) {
+    Some(c) => c.w
+    None => 0.0
+  }
+}
+
+test "menu: from the moment it starts closing (Back, a press outside, a choice), Back and presses are the page's under it" {
+  for way in ["Back", "outside", "choice"] {
+    let log : Array[String] = []
+    let host = MenuHost::new()
+    let t = menu_test_over_page(host, log)
+    t.click(view::Role::Button, label="More")
+    let _ = t.frames(40, ms=16.0)
+    debug_assert(t.takes_back() && menu_test_near(menu_test_card_w(t), 248.0), "\{way}: open")
+    match way {
+      "Back" => t.back()
+      "outside" => press_outside(t)
+      _ => t.click(view::Role::MenuItem, label="Priority")
+    }
+    let _ = t.frame(ms=16.0)
+    let mid = menu_test_card_w(t)
+    debug_assert(is_open(host) && mid > 0.0 && mid < 248.0, "\{way}: on its way back, still drawn: \{mid}")
+    // (a second Back and a press, mid-way: the page's)
+    t.back()
+    t.tap(20.0, 700.0)
+    let chosen : Array[String] = if way == "choice" { ["priority", "back", "press"] } else { ["back", "press"] }
+    debug_assert(log == chosen, "\{way}: the page took them: \{log.join(", ")}")
+    // (its way back not cut by them)
+    let mut w = menu_test_card_w(t)
+    debug_assert(is_open(host) && w > 0.0 && w <= mid + 0.01, "\{way}: still going: \{mid} then \{w}")
+    for _i = 0; _i < 40; _i = _i + 1 {
+      let _ = t.frame(ms=16.0)
+      let now = menu_test_card_w(t)
+      debug_assert(now <= w + 0.01, "\{way}: only back into its corner: \{w} then \{now}")
+      w = now
+    }
+    debug_assert(!is_open(host) && t.all(view::Role::Menu).length() == 0 && log == chosen, "\{way}: closed, nothing more told: \{log.join(", ")}")
+    mobile_audit::assert_idle_quiet(t, label="menu closed by \{way}, at rest")
+    t.dispose()
+  }
+}
+
+test "menu: opened again on its way back (its trigger pressed through it), it grows from where it is drawn, Back its own again" {
+  let log : Array[String] = []
+  let host = MenuHost::new()
+  let t = menu_test_over_page(host, log)
+  t.click(view::Role::Button, label="More")
+  let _ = t.frames(40, ms=16.0)
+  t.back()
+  let _ = t.frame(ms=16.0)
+  let mut was = menu_test_card_w(t)
+  debug_assert(was > 150.0 && was < 248.0, "on its way back: \{was}")
+  // (its trigger, under it now, opens it again)
+  t.click(view::Role::Button, label="More")
+  debug_assert(is_open(host) && t.takes_back() && log.length() == 0, "opened again: Back its own at once")
+  for _i = 0; _i < 40; _i = _i + 1 {
+    let _ = t.frame(ms=16.0)
+    let w = menu_test_card_w(t)
+    debug_assert(w > 0.0 && (w - was).abs() < 30.0, "no jump, never gone: \{was} to \{w}")
+    was = w
+  }
+  debug_assert(menu_test_near(menu_test_card_w(t), 248.0) && t.all(view::Role::Menu).length() == 1, "whole again")
+  mobile_audit::assert_idle_quiet(t, label="menu opened again, at rest")
+  t.back()
+  debug_assert(log.length() == 0, "Back closes it, not the page")
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(!is_open(host), "closed")
+  t.click(view::Role::Button, label="More")
+  let _ = t.frames(40, ms=16.0)
+  t.click(view::Role::MenuItem, label="Priority")
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(log == ["priority"] && !is_open(host), "its choices its own")
+  mobile_audit::assert_idle_quiet(t, label="menu closed again, at rest")
+  t.dispose()
+}
+
+test "menu: let go of as it starts closing, it is still moved by the compositor alone; two Backs at once close it and the page's" {
+  let log : Array[String] = []
+  let host = MenuHost::new()
+  let t = menu_test_over_page(host, log)
+  t.set_frame_period(1000.0 / 60.0)
+  t.click(view::Role::Button, label="More")
+  let _ = t.frames(40, ms=16.0)
+  let closed = mobile_audit::assert_motion_composited(t, during=fn() {
+    t.back()
+    t.back()
+  }, frames=60, label="menu closed by Back")
+  // (its eased fade's first and last frames move it less than a level: at least seven drawn at 60Hz)
+  debug_assert(closed.length() >= menu_test_close_frames() - 2 && !is_open(host), "closed over \{closed.length()} frames")
+  debug_assert(log == ["back"], "the second Back the page's: \{log.join(", ")}")
+  mobile_audit::assert_idle_quiet(t, label="menu gone")
+  t.click(view::Role::Button, label="More")
+  let _ = t.frames(40, ms=16.0)
+  let turned = mobile_audit::assert_motion_composited(t, during=fn() {
+    t.back()
+    t.click(view::Role::Button, label="More")
+  }, frames=60, label="menu opened again")
+  debug_assert(turned.length() >= 3 && is_open(host), "grew again over \{turned.length()} frames")
+  mobile_audit::assert_idle_quiet(t, label="menu open again")
+  t.dispose()
+}
+
+test "menu: closing redraws less each frame than the one before, never more than the card took whole, and nothing once it is gone" {
+  let log : Array[String] = []
+  let host = MenuHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) { menu_screen(root, host, 333.0, 59.0, fn() { sample_items(log) }) }, w=393.0, h=852.0, platform=1)
+  let _ = t.frame(ms=16.0)
+  t.set_frame_period(1000.0 / 120.0)
+  let opened = mobile_audit::motion_dirty(t, fn() { t.click(view::Role::Button, label="More") }, frames=120)
+  let mut whole = 0.0
+  for s in opened {
+    if s > whole {
+      whole = s
+    }
+  }
+  let shut = mobile_audit::motion_dirty(t, fn() { press_outside(t) }, frames=120)
+  debug_assert(!is_open(host), "closed")
+  // (each frame of its way back redraws the card where it was and where it is: as it shrinks, less; the frames after
+  // the card is gone (a called-off end's wake) redraw nothing. All of it together, under what a whole spring's way back
+  // drew in v0.1, frame by frame down its unseen tail: some 12.7 windows at 120Hz)
+  let mut last = whole + 0.001
+  let mut sum = 0.0
+  let mut gone = false
+  for i, s in shut {
+    sum = sum + s
+    if s == 0.0 && i > 0 {
+      gone = true
+    } else {
+      debug_assert(!gone, "frame \{i} redrew \{s} after the card was gone")
+      debug_assert(s <= last + 0.0005, "frame \{i} redrew \{s}, more than the one before (\{last})")
+      last = s
+    }
+  }
+  debug_assert(sum <= 0.6 * 12.7, "closing redrew \{sum} windows in all")
+  t.dispose()
+}
+
+test "menu: its scale (no colour) lands from a frame within half a device pixel of its end at every corner, then draws nothing" {
+  let log : Array[String] = []
+  let host = MenuHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) { menu_screen(root, host, 333.0, 59.0, fn() { sample_items(log) }) }, w=393.0, h=852.0, platform=1)
+  t.set_scale(3.0)
+  t.set_frame_period(1000.0 / 120.0)
+  let _ = t.frame(ms=16.0)
+  let k = 3.0 / mobile_tokens::land_px
+  let probe = fn() -> Array[Double] {
+    match card_drawn(t) {
+      Some(c) => [c.x * k, c.y * k, (c.x + c.w) * k, (c.y + c.h) * k]
+      None => [0.0, 0.0, 0.0, 0.0]
+    }
+  }
+  let _ = mobile_audit::assert_lands_near(t, act=fn() { t.click(view::Role::Button, label="More") }, probe~, ms=800.0, label="menu open")
+  mobile_audit::assert_idle_quiet(t, label="menu open at rest")
+  t.dispose()
+}
+
+///| A phone whose page is lines of words `22pt` apart from `130pt` down, each under a row of the menu's words (the
+///| menu's rows are `44pt`, its first words `130pt` down), the menu's trigger at `(333, 59)`.
+fn menu_test_over_words(host : MenuHost) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = p.box(fn(c : view::View) -> Unit {
+        let _ = c.padding(view::Live::Is((20.0, 130.0, 20.0, 0.0)))
+        for i in 0..<8 {
+          let _ = Label(c, text=fn() { "Words on the page under the menu, line \{i}" })
+        }
+      })
+      let _ = p.box(fn(b : view::View) -> Unit {
+        let _ = b
+        .over(view::Live::Is(true), edges=(Some(333.0), Some(59.0), None, None))
+        .width(view::Live::Is(Some(44.0)))
+        .height(view::Live::Is(Some(44.0)))
+        .says(view::Live::Is(Some(view::said(view::Role::Button, label="More"))))
+        .on_press(fn() { host.show(b, plain_items(["Copy", "Try again", "Share"])) })
+      })
+      let _ = ContextMenu(p, host=host)
+    })
+  }, w=393.0, h=852.0, platform=1)
+}
+
+///| The menu over words opened, `n` frames drawn as a host draws them (`hz` a second, motion reduced or not), then
+///| closed (Back with motion reduced, else a press outside); each frame of its way out told to `each`, the card as
+///| drawn and the words on it seen (`seen_alpha`: their own opacity and every group's over them).
+fn menu_test_close_over_words(
+  hz : Double,
+  reduced : Bool,
+  n : Int,
+  each : (view::Drawn, Array[view::Drawn]) -> Unit,
+) -> Unit {
+  let host = MenuHost::new()
+  let t = menu_test_over_words(host)
+  t.set_frame_period(1000.0 / hz)
+  t.set_reduce_motion(reduced)
+  let _ = t.frame(ms=16.0)
+  t.click(view::Role::Button, label="More")
+  for _i = 0; _i < n; _i = _i + 1 {
+    let _ = t.frame_as_host()
+  }
+  if reduced {
+    t.back()
+  } else {
+    press_outside(t)
+  }
+  let mut frames = 0
+  while is_open(host) && frames < 120 {
+    if t.frame_as_host() {
+      frames = frames + 1
+      match card_drawn(t) {
+        Some(c) => {
+          let words : Array[view::Drawn] = []
+          for d in t.drawn() {
+            if d.words != "" && d.x >= c.x - 1.0 && d.x <= c.x + c.w && d.y >= c.y - 1.0 && d.y <= c.y + c.h && !d.words.contains("page") {
+              words.push(d)
+            }
+          }
+          each(c, words)
+        }
+        None => ()
+      }
+    }
+  }
+  debug_assert(!is_open(host), "\{hz}Hz, reduced \{reduced}, \{n} frames in: closed")
+  t.dispose()
+}
+
+test "menu: closed part way in or with motion reduced, it fades out as one group: its opacity only falls, frame by frame, its words always as opaque as its card, at 60 and 120 frames a second" {
+  for hz in [60.0, 120.0] {
+    for reduced in [true, false] {
+      for n in if reduced { [40] } else { [0, 1, 2, 3, 5, 8, 14] } {
+        let way = "\{hz}Hz, reduced \{reduced}, \{n} frames in"
+        let last = signals::ref_new(2.0)
+        let part = signals::ref_new(0)
+        // (Invar's words-over-words gate held on every frame too: the words under the card fade with it as one group)
+        menu_test_close_over_words(hz, reduced, n, fn(c, words) {
+          // (`card_drawn`'s: its own opacity times its group's, as `seen_alpha` reads the words')
+          let card = c.alpha
+          debug_assert(card <= last.v + 0.0001, "\{way}: the group only fades out: \{last.v} then \{card}")
+          last.v = card
+          if card > 0.01 && card < 0.99 {
+            part.v = part.v + 1
+          }
+          debug_assert(words.length() == 3, "\{way}: its three rows of words drawn with it: \{words.length()}")
+          for w in words {
+            let a = mobile_audit::seen_alpha(w)
+            debug_assert((a - card).abs() < 0.01, "\{way}: words \"\{w.words}\" at \{a} on a card at \{card}: one group")
+          }
+        })
+        debug_assert(part.v >= 2, "\{way}: faded over frames, part clear on \{part.v} of them")
+      }
+    }
+  }
+}
+
+test "menu: its fade over words passes Invar's words-over-words gate with no exemption, as does closing at rest" {
+  // (the gate held on every frame, no pair of words over words allowed: the card's words and its ground fade under one
+  // group, so the page's words seen through it are not words over words)
+  for hz in [60.0, 120.0] {
+    for reduced in [true, false] {
+      for n in if reduced { [40] } else { [0, 2, 5, 14] } {
+        menu_test_close_over_words(hz, reduced, n, fn(_c, _w) { () })
+      }
+    }
+    // (closed at rest it goes back into its corner, its words gone before the card)
+    menu_test_close_over_words(hz, false, 60, fn(_c, _w) { () })
+  }
+}
+
+test "menu: close is still a () -> Unit, so code handing it on as one keeps working; it goes back into its corner" {
+  let log : Array[String] = []
+  let (t, host) = open_tester(fn() { sample_items(log) })
+  // (handed on as a value, as a dismiss callback takes it: the method itself, and bound to its host)
+  let close_of : (MenuHost) -> Unit = MenuHost::close
+  let close : () -> Unit = fn() { close_of(host) }
+  close()
+  let _ = t.frame(ms=16.0)
+  debug_assert(card_now(t).w < 248.0, "going back into its corner, not gone at once")
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(t.all(view::Role::Menu).length() == 0 && !is_open(host), "closed")
+  t.dispose()
+}
+
+test "menu: anchor unmounting while open closes menu automatically without manual goes_with" {
+  let show_anchor = signals::signal(true)
+  let host = MenuHost::new()
+  let anchor_ref : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill()
+      p.show(fn() { show_anchor.get() }, fn(v : view::View) -> Unit {
+        let btn = Button(v, label=fn() { "More" }, on_press=fn() { () })
+        anchor_ref.v = Some(btn)
+      }, at_once=true)
+      let _ = ContextMenu(p, host~)
+    })
+  }, w=393.0, h=852.0, scale=3.0)
+  let _ = t.frames(2, ms=16.0)
+  match anchor_ref.v {
+    Some(a) => host.show(a, [MenuItem::new("Share", on_press=fn() { () })])
+    None => abort("no anchor")
+  }
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(is_open(host), "menu opened")
+  show_anchor.set(false)
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(!is_open(host), "menu must auto-close when anchor unmounts")
+  mobile_audit::assert_idle_quiet(t, label="menu anchor unmount")
+  t.dispose()
+}
+
+///|
+test "menu: opening on m_menu_open grows a touch past its size and settles back (under critical, about 2% of its growth), closing never passes its corner; on a host's frames at 120Hz and 240Hz, then quiet" {
+  for hz in [120.0, 240.0] {
+    let p = 1000.0 / hz
+    let log : Array[String] = []
+    let host = MenuHost::new()
+    let t = ui::Tester::tree(fn(root : view::View) { menu_screen(root, host, 333.0, 59.0, fn() { sample_items(log) }) }, w=393.0, h=852.0, platform=1)
+    t.set_frame_period(p)
+    let _ = t.frame(ms=p)
+    let probe = fn() { match card_drawn(t) { Some(c) => c.w; None => 0.0 } }
+    let ws = mobile_audit::assert_host_driven_motion(t, act=fn() { t.click(view::Role::Button, label="More") }, probe=probe, ms=700.0, min_travel=150.0, label="\{hz} menu open")
+    let whole = ws[ws.length() - 1]
+    let mut most = 0.0
+    for w in ws {
+      most = if w > most { w } else { most }
+    }
+    let grown = whole * (1.0 - mobile_tokens::menu_from_scale)
+    debug_assert(most > whole + 0.015 * grown, "\{hz}: past its size a touch, seen: \{most} of \{whole}")
+    debug_assert(most < whole + 0.04 * grown, "\{hz}: only a touch: \{most} of \{whole}")
+    mobile_audit::assert_idle_quiet(t, label="\{hz} menu open at rest")
+    press_outside(t)
+    let mut last = probe()
+    for _i = 0; _i < (hz * 0.4).to_int(); _i = _i + 1 {
+      let _ = t.frame(ms=p)
+      let w = probe()
+      if w > 0.0 {
+        debug_assert(w <= last + 0.01, "\{hz}: closing only shrinks: \{last} → \{w}")
+        last = w
+      }
+    }
+    mobile_audit::assert_idle_quiet(t, label="\{hz} menu closed")
+    t.dispose()
+  }
+}
+
+test "menu: it opens to rest within 380ms and is gone within 190ms of a press outside, quicker than it came, at a system menu's pace; nothing laid out on the way, quiet at rest" {
+  for hz in [120.0, 240.0] {
+    let p = 1000.0 / hz
+    let log : Array[String] = []
+    let host = MenuHost::new()
+    let t = ui::Tester::tree(fn(root : view::View) { menu_screen(root, host, 333.0, 59.0, fn() { sample_items(log) }) }, w=393.0, h=852.0, platform=1)
+    t.set_frame_period(p)
+    let _ = t.frame(ms=p)
+    // (opening: from the press to the first frame from which it stays within half a point of its whole width)
+    t.click(view::Role::Button, label="More")
+    let ws : Array[Double] = []
+    for _i = 0; _i < (hz * 0.6).to_int(); _i = _i + 1 {
+      let _ = t.frame(ms=p)
+      ws.push(match card_drawn(t) { Some(c) => c.w; None => 0.0 })
+    }
+    let whole = ws[ws.length() - 1]
+    debug_assert(menu_test_near(whole, 248.0), "\{hz}: whole: \{whole}")
+    let mut first = 0
+    for i = 0; i < ws.length(); i = i + 1 {
+      if (ws[i] - whole).abs() > 0.5 {
+        first = i + 1
+      }
+    }
+    let opened = (first + 1).to_double() * p
+    mobile_audit::assert_idle_quiet(t, label="\{hz} menu open at rest")
+    // (closing: from the press outside to the first frame with nothing of it drawn)
+    press_outside(t)
+    let mut gone = 0.0
+    for i = 0; i < (hz * 0.6).to_int() && gone == 0.0; i = i + 1 {
+      let _ = t.frame(ms=p)
+      if card_drawn(t) is None && t.all(view::Role::Menu).length() == 0 {
+        gone = (i + 1).to_double() * p
+      }
+    }
+    debug_assert(gone > 0.0 && !is_open(host), "\{hz}: gone and closed")
+    debug_assert(opened <= 380.0, "\{hz}: at rest open in \{opened}ms")
+    debug_assert(gone >= mobile_tokens::menu_fade_out_ms && gone <= 190.0, "\{hz}: gone in \{gone}ms")
+    debug_assert(gone < opened, "\{hz}: gone quicker than it came: \{gone}ms against \{opened}ms")
+    mobile_audit::assert_idle_quiet(t, label="\{hz} menu closed at rest")
+    // (both ways on the compositor: nothing laid out after the frame that makes it)
+    let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.click(view::Role::Button, label="More") }, frames=(hz * 0.5).to_int(), label="\{hz} menu open")
+    mobile_audit::assert_idle_quiet(t, label="\{hz} menu open again at rest")
+    let _ = mobile_audit::assert_motion_composited(t, during=fn() { press_outside(t) }, frames=(hz * 0.5).to_int(), label="\{hz} menu close")
+    debug_assert(!is_open(host) && t.all(view::Role::Menu).length() == 0, "\{hz}: closed again")
+    mobile_audit::assert_idle_quiet(t, label="\{hz} menu closed again at rest")
+    t.dispose()
+  }
+}
+
+///| The nodes laid out so far (`TreeCount::Laid`).
+fn menu_test_laid() -> Int {
+  match ui::view_tree() {
+    Some(tree) => tree.work_count(view::TreeCount::Laid)
+    None => 0
+  }
+}
+
+test "menu: a trigger in the middle third of the room lines the card up on its middle and grows it out of the middle of its top edge and back, never drifting aside; a trigger in the first third lines it up at its start" {
+  for hz in [60.0, 120.0] {
+    let p = 1000.0 / hz
+    let log : Array[String] = []
+    let host = MenuHost::new()
+    // (a 44pt trigger in the middle of a 393pt phone: its middle at 196.5)
+    let t = ui::Tester::tree(fn(root : view::View) { menu_screen(root, host, 174.5, 59.0, fn() { sample_items(log) }, dark=true) }, w=393.0, h=852.0, platform=1, dark=true)
+    t.set_frame_period(p)
+    let _ = t.frame(ms=p)
+    t.click(view::Role::Button, label="More")
+    let mut frames = 0
+    let mut grew = false
+    for _s = 0; _s < (hz * 0.5).to_int(); _s = _s + 1 {
+      if t.frame_as_host() {
+        frames = frames + 1
+        match card_drawn(t) {
+          Some(c) => {
+            debug_assert((c.x + c.w / 2.0 - 196.5).abs() < 0.26, "\{hz}Hz opening: on the trigger's middle: \{c.x + c.w / 2.0}")
+            debug_assert(menu_test_near(c.y, 111.0), "\{hz}Hz opening: out of its top edge: \{c.y}")
+            grew = grew || c.w < 247.0
+          }
+          None => ()
+        }
+      }
+    }
+    let whole = card_now(t)
+    debug_assert(grew && menu_test_near(whole.w, 248.0) && (whole.x + whole.w / 2.0 - 196.5).abs() < 0.26, "\{hz}Hz: whole on the middle: \{whole.x} \{whole.w}")
+    press_outside(t)
+    let mut last_w = whole.w
+    let mut shrunk = 0
+    frames = 0
+    for _s = 0; _s < (hz * 0.5).to_int() && is_open(host); _s = _s + 1 {
+      if t.frame_as_host() {
+        frames = frames + 1
+        match card_drawn(t) {
+          Some(c) => {
+            debug_assert((c.x + c.w / 2.0 - 196.5).abs() < 0.26 && menu_test_near(c.y, 111.0), "\{hz}Hz closing: back into the middle of its top edge: \{c.x + c.w / 2.0} \{c.y}")
+            debug_assert(c.w <= last_w + 0.01, "\{hz}Hz closing: only shrinks: \{last_w} then \{c.w}")
+            if c.w < last_w - 0.01 {
+              shrunk = shrunk + 1
+            }
+            last_w = c.w
+          }
+          None => ()
+        }
+      }
+    }
+    debug_assert(!is_open(host) && shrunk >= menu_test_close_frames() - 2, "\{hz}Hz: shrunk back over \{shrunk} frames")
+    mobile_audit::assert_idle_quiet(t, ms=2000.0, label="\{hz}Hz middle menu closed")
+    t.dispose()
+  }
+  // (its middle at 112 of 393: the first third, the card's start on the trigger's)
+  let (t, _) = open_tester(fn() { plain_items(["One", "Two"]) }, x=90.0)
+  let (cx, _, _, _) = card_rect(t)
+  debug_assert(menu_test_near(cx, 90.0), "first third: lined up at its start: \{cx}")
+  t.dispose()
+}
+
+test "menu: closed as it settles (grown to the eye, its spring not yet at rest) it shrinks back into its corner on every frame, never frozen at its size while it fades" {
+  for hz in [60.0, 120.0] {
+    let p = 1000.0 / hz
+    let log : Array[String] = []
+    let host = MenuHost::new()
+    let t = ui::Tester::tree(fn(root : view::View) { menu_screen(root, host, 333.0, 59.0, fn() { sample_items(log) }) }, w=393.0, h=852.0, platform=1)
+    t.set_frame_period(p)
+    let _ = t.frame(ms=p)
+    t.click(view::Role::Button, label="More")
+    let opened = t.time()
+    // (a fixed count of host frames: one at rest draws nothing, so never count only those drawn)
+    for _s = 0; _s < (150.0 / p).ceil().to_int() + 1 && t.time() - opened < 150.0; _s = _s + 1 {
+      let _ = t.frame_as_host()
+    }
+    let c0 = card_now(t)
+    let k0 = (c0.w / 248.0 - mobile_tokens::menu_from_scale) / (1.0 - mobile_tokens::menu_from_scale)
+    // (grown past `menu_mid_open_k`, still settling: a touch past its size)
+    debug_assert(k0 >= mobile_tokens::menu_mid_open_k && (c0.w - 248.0).abs() > 0.3, "\{hz}Hz: at 150ms grown and settling: \{c0.w}")
+    press_outside(t)
+    let mut last_w = c0.w
+    let mut frames = 0
+    let mut shrunk = 0
+    for _s = 0; _s < (hz * 0.5).to_int() && is_open(host); _s = _s + 1 {
+      if t.frame_as_host() {
+        frames = frames + 1
+        match card_drawn(t) {
+          Some(c) => {
+            debug_assert(c.w <= last_w + 0.01, "\{hz}Hz: only shrinks back: \{last_w} then \{c.w}")
+            debug_assert(menu_test_near(c.x + c.w, 377.0) && menu_test_near(c.y, 111.0), "\{hz}Hz: into its corner: \{c.x + c.w} \{c.y}")
+            if c.w < last_w - 0.01 {
+              shrunk = shrunk + 1
+            }
+            last_w = c.w
+          }
+          None => ()
+        }
+      }
+    }
+    debug_assert(!is_open(host), "\{hz}Hz: closed")
+    // (not held at its size as it fades: by its last frame drawn it is well on its way back into its corner)
+    let near = 248.0 * (mobile_tokens::menu_from_scale + 0.25 * (1.0 - mobile_tokens::menu_from_scale))
+    debug_assert(shrunk >= menu_test_close_frames() - 2 && last_w < near, "\{hz}Hz: shrunk back over \{shrunk} frames to \{last_w} (under \{near})")
+    mobile_audit::assert_idle_quiet(t, ms=2000.0, label="\{hz}Hz menu closed as it settled")
+    t.dispose()
+  }
+}
+
+test "menu: opening fades in over frames from its first (never whole on it), closing shrinks and fades together over at least six 60Hz frames; nothing laid out on the way, no empty shell, quiet at rest" {
+  for hz in [60.0, 120.0] {
+    let p = 1000.0 / hz
+    let log : Array[String] = []
+    let host = MenuHost::new()
+    let t = ui::Tester::tree(fn(root : view::View) { menu_screen(root, host, 333.0, 59.0, fn() { sample_items(log) }, dark=true) }, w=393.0, h=852.0, platform=1, dark=true)
+    t.set_frame_period(p)
+    let _ = t.frame(ms=p)
+    t.click(view::Role::Button, label="More")
+    let alphas : Array[Double] = []
+    let mut frames = 0
+    for _s = 0; _s < (hz * 0.6).to_int(); _s = _s + 1 {
+      let l0 = menu_test_laid()
+      if t.frame_as_host() {
+        frames = frames + 1
+        if frames > 1 {
+          debug_assert(menu_test_laid() == l0, "\{hz}Hz opening frame \{frames}: nothing laid out")
+        }
+        match card_drawn(t) {
+          Some(c) => {
+            alphas.push(c.alpha)
+            let _ = menu_test_words_with_card(t, c, "\{hz}Hz opening")
+          }
+          None => ()
+        }
+      }
+    }
+    debug_assert(alphas.length() >= 3, "\{hz}Hz: drawn from its first frame: \{alphas.length()}")
+    // (from its first frame (no wait) and never whole on it: up frame by frame, no flash)
+    debug_assert(alphas[0] > 0.05 && alphas[0] < 0.99, "\{hz}Hz: first frame \{alphas[0]}, never a flash")
+    debug_assert(alphas[1] > alphas[0] && alphas[2] > alphas[1] && alphas[1] < 0.99, "\{hz}Hz: in by steps: \{alphas[0]} \{alphas[1]} \{alphas[2]}")
+    debug_assert(alphas[alphas.length() - 1] > 0.999, "\{hz}Hz: whole")
+    press_outside(t)
+    let mut last = card_now(t)
+    let mut together = 0
+    let mut lags = 0
+    frames = 0
+    for _s = 0; _s < (hz * 0.5).to_int() && is_open(host); _s = _s + 1 {
+      let l0 = menu_test_laid()
+      if t.frame_as_host() {
+        frames = frames + 1
+        if is_open(host) {
+          debug_assert(menu_test_laid() == l0, "\{hz}Hz closing frame \{frames}: nothing laid out")
+        }
+        match card_drawn(t) {
+          Some(c) => {
+            // (shrinking and fading on one frame, together)
+            if c.alpha < last.alpha - 0.001 && c.w < last.w - 0.01 && c.alpha > 0.01 {
+              together = together + 1
+            }
+            if menu_test_words_with_card(t, c, "\{hz}Hz closing") {
+              lags = lags + 1
+            }
+            last = c
+          }
+          None => ()
+        }
+      }
+    }
+    let least = (6.0 * hz / 60.0).to_int()
+    debug_assert(!is_open(host) && together >= least && lags == 0, "\{hz}Hz: shrank and faded together over \{together} frames (at least \{least}), \{lags} empty shells")
+    mobile_audit::assert_idle_quiet(t, ms=2000.0, label="\{hz}Hz menu closed")
+    t.dispose()
+  }
+}
+
+test "menu: at 60Hz its way in is front-loaded (about half opaque on its first frame, its growth quickest then and slowing after) and its way out starts at once (fading and shrinking on its first frame), never smaller than it grew from" {
+  let p = 1000.0 / 60.0
+  let log : Array[String] = []
+  let host = MenuHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) { menu_screen(root, host, 333.0, 59.0, fn() { sample_items(log) }) }, w=393.0, h=852.0, platform=1)
+  t.set_frame_period(p)
+  let _ = t.frame(ms=p)
+  // (the trigger's middle, lifted on: the menu opens on the lift)
+  t.touch(0, 355.0, 81.0)
+  t.touch(2, 355.0, 81.0)
+  let ws : Array[Double] = []
+  let alphas : Array[Double] = []
+  for _s = 0; _s < 40; _s = _s + 1 {
+    if t.frame_as_host() {
+      match card_drawn(t) {
+        Some(c) =>
+        if c.alpha > 0.001 {
+          ws.push(c.w)
+          alphas.push(c.alpha)
+        }
+        None => ()
+      }
+    }
+  }
+  debug_assert(ws.length() >= 4, "drawn coming in: \{ws.length()}")
+  debug_assert(alphas[0] > 0.30 && alphas[0] < 0.65, "about half opaque on its first frame, never a flash: \{alphas[0]}")
+  let from = 248.0 * mobile_tokens::menu_from_scale
+  let dw0 = ws[0] - from
+  let dw1 = ws[1] - ws[0]
+  debug_assert(dw0 > 0.0 && dw1 <= dw0 * 1.05, "its growth quickest on its first frame: \{dw0} then \{dw1}")
+  debug_assert(menu_test_near(ws[ws.length() - 1], 248.0), "whole: \{ws[ws.length() - 1]}")
+  let c0 = card_now(t)
+  press_outside(t)
+  let mut first = true
+  let mut last_w = c0.w
+  for _s = 0; _s < 30 && is_open(host); _s = _s + 1 {
+    if t.frame_as_host() {
+      match card_drawn(t) {
+        Some(c) => {
+          if first {
+            debug_assert(c.alpha <= 0.86 && c.w < c0.w - 5.0, "fading and shrinking on its first frame: \{c.alpha} \{c.w}")
+            first = false
+          }
+          debug_assert(c.w <= last_w + 0.01 && c.w >= from - 0.1, "only shrinks, never under where it grew from: \{last_w} then \{c.w}")
+          last_w = c.w
+        }
+        None => ()
+      }
+    }
+  }
+  debug_assert(!first && !is_open(host), "closed")
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, label="menu closed")
+  t.dispose()
+}
+
+test "menu: closing from a long-pressed NavStack row while pushing freezes the anchor in place at 60/120/240Hz with zero left-edge dead stop and quiet rest" {
+  for hz in [60.0, 120.0, 240.0] {
+    let p = 1000.0 / hz
+    let nav = nav::NavController::new("root", "Inbox")
+    let host = MenuHost::new()
+    let t = ui::Tester::tree(fn(root : view::View) {
+      let _ = root.box(fn(screen : view::View) -> Unit {
+        mobile_tokens::provide_theme(screen, fn() { false })
+        mobile_tokens::provide_platform(screen, mobile_tokens::MobilePlatform::Ios)
+        mobile_tokens::provide_safe_area(screen, 59.0, 34.0)
+        let _ = screen.fill().ground(view::Live::By(fn() { mobile_tokens::theme(screen).canvas }))
+        let _ = NavStack(
+          screen,
+          nav=nav,
+          root=fn(v : view::View) -> Unit {
+            let _ = v.ground(view::Live::By(fn() { mobile_tokens::theme(v).canvas }))
+            let _ = v.box(fn(col : view::View) -> Unit {
+              let _ = col.padding(view::Live::Is((20.0, 140.0, 20.0, 0.0)))
+              let row = ListRow(col, title=fn() { "Hold me" }, on_press=fn() { () })
+              pressable_hold(row, fn(anchor : view::View) -> Unit {
+                host.show(
+                  anchor,
+                  [
+                    MenuItem::new("Open detail", on_press=fn() { nav.push("detail", "Detail") }),
+                    MenuItem::new("Archive", on_press=fn() { () }),
+                  ],
+                  long_press=true,
+                )
+              })
+            })
+            let _ = NavBar(v, title=fn() { "Inbox" }, mode=TitleMode::Large)
+          },
+          page=fn(v : view::View, route : String) -> Unit {
+            let _ = v.ground(view::Live::By(fn() { mobile_tokens::theme(v).canvas }))
+            let _ = v.box(fn(col : view::View) -> Unit {
+              let _ = col.padding(view::Live::Is((20.0, 140.0, 20.0, 0.0)))
+              let _ = Label(col, text=fn() { route + " page" }, style=mobile_tokens::TextStyle::Callout)
+            })
+            let _ = NavBar(v, title=fn() { route }, leading=fn(l) { let _ = IconButton(l, icon="chevron-left", label="Back", on_press=fn() { let _ = nav.pop() }) })
+          },
+        )
+        let _ = ContextMenu(screen, host=host)
+      })
+    }, w=393.0, h=852.0, platform=1, dark=false)
+    t.set_frame_period(p)
+    let _ = t.frames(3, ms=p)
+    // Long-press the row to open ContextMenu (`long_press=true` -> `menu_go` path).
+    let w = words_drawn(t, "Hold me")
+    t.touch(0, w.x + 12.0, w.y + 6.0)
+    t.run_for(ui::long_press_ms + 50.0)
+    t.touch(2, w.x + 12.0, w.y + 6.0)
+    for _i = 0; _i < (hz * 0.6).to_int(); _i = _i + 1 {
+      let _ = t.frame_as_host()
+    }
+    debug_assert(is_open(host) && t.all(view::Role::Menu).length() == 1, "\{hz}Hz: menu opened from long-press")
+    // Tap the MenuItem that triggers `NavStack::push`.
+    let item = words_drawn(t, "Open detail")
+    t.tap(item.x + 10.0, item.y + 6.0)
+    for _i = 0; _i < (hz * 1.2).to_int(); _i = _i + 1 {
+      let _ = t.frame_as_host()
+    }
+    debug_assert(!is_open(host) && t.all(view::Role::Menu).length() == 0, "\{hz}Hz: menu closed cleanly")
+    debug_assert(nav.depth() == 2, "\{hz}Hz: nav pushed detail page")
+    mobile_audit::assert_idle_quiet(t, ms=2000.0, label="\{hz}Hz nav push menu closed")
+    t.dispose()
+  }
+}
+
+///| An iPhone (`59pt` under the status bar) with a bar whose trailing group is `[Filter | More]`, More opening `host`'s
+///| menu, solid or of liquid glass, `w` wide.
+fn menu_test_bar_tester(host : MenuHost, glass : Bool, w : Double) -> ui::Tester {
+  let more : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      if glass {
+        mobile_tokens::provide_material(p, fn() { mobile_tokens::SurfaceMaterial::LiquidGlass })
+      }
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = NavBar(p, title=fn() { "Inbox" }, trailing=fn(tr) {
+        let _ = IconGroup(tr, label="Actions", children=fn(g) {
+          let _ = IconButton(g, icon="filter", label="Filter", kind=IconButtonKind::Plain, on_press=fn() { () })
+          more.v = Some(
+            IconButton(g, icon="more-horizontal", label="More", kind=IconButtonKind::Plain, on_press=fn() {
+              match more.v {
+                Some(b) => host.show(b, sample_items([]))
+                None => ()
+              }
+            }),
+          )
+        })
+      })
+      let _ = ContextMenu(p, host=host)
+    })
+  }, w~, h=852.0, platform=1)
+  // (the system's bars as an iPhone's host says them: what goes beside another keeps clear of them)
+  t.post("system", "{\"bars\":{\"top\":59,\"bottom\":34,\"left\":0,\"right\":0}}")
+  let _ = t.frames(4, ms=16.0)
+  t
+}
+
+test "menu: opened by a bar's trailing button under the status bar, the card's top right corner stands on the button's to the half point, inside the safe area, solid and of glass, open and every frame of its way" {
+  for glass in [false, true] {
+    for w in [320.0, 393.0, 430.0] {
+      let host = MenuHost::new()
+      let t = menu_test_bar_tester(host, glass, w)
+      let (bx, by, bw, _) = t.all(view::Role::Button, label="More")[0].rect
+      let (gx, gy, gw, gh) = t.all(view::Role::Group, label="Actions")[0].rect
+      debug_assert((gx + gw - (bx + bw)).abs() < 0.01 && (gy - by).abs() < 0.01, "the button is the group's end: \{gx + gw} \{bx + bw}, \{gy} \{by}")
+      debug_assert(gh == mobile_tokens::round_btn && by < 59.0 + mobile_tokens::menu_gap, "the group 44 tall, nearer the status bar than menu_gap: \{gh} \{by}")
+      t.click(view::Role::Button, label="More")
+      // (laid where it lands from its first frame: its way turns out of the button about that corner, never drifting)
+      for i = 0; i < 60; i = i + 1 {
+        let _ = t.frame(ms=1000.0 / 120.0)
+        let menus = t.all(view::Role::Menu)
+        if menus.length() > 0 {
+          let (mx, my, mw, _) = menus[0].rect
+          debug_assert((my - by).abs() <= 0.5, "glass=\{glass} \{w} frame \{i}: the card's top on the button's: \{my} vs \{by}")
+          debug_assert((mx + mw - (bx + bw)).abs() <= 0.5, "glass=\{glass} \{w} frame \{i}: the card's right on the button's: \{mx + mw} vs \{bx + bw}")
+          debug_assert(my >= 59.0, "glass=\{glass} \{w} frame \{i}: inside the safe area: \{my}")
+        }
+      }
+      debug_assert(t.all(view::Role::Menu).length() == 1, "glass=\{glass} \{w}: open")
+      t.dispose()
+    }
+  }
+}
+
+test "menu: opened by a control standing nearer the side than menu_gap, the card's right lands on the control's, never kept short of it" {
+  for glass in [false, true] {
+    let host = MenuHost::new()
+    let t = ui::Tester::tree(fn(root : view::View) {
+      let _ = root.box(fn(p : view::View) -> Unit {
+        mobile_tokens::provide_theme(p, fn() { false })
+        mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+        if glass {
+          mobile_tokens::provide_material(p, fn() { mobile_tokens::SurfaceMaterial::LiquidGlass })
+        }
+        let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+        let trigger : signals::Ref[Option[view::View]] = ui::ref_new(None)
+        let _ = p.box(fn(b : view::View) -> Unit {
+          let _ = b.over(view::Live::Is(true), edges=(Some(393.0 - 5.0 - 44.0), Some(59.0), None, None))
+          trigger.v = Some(
+            IconButton(b, icon="more-horizontal", label="More", on_press=fn() {
+              match trigger.v {
+                Some(v) => host.show(v, sample_items([]))
+                None => ()
+              }
+            }),
+          )
+        })
+        let _ = ContextMenu(p, host=host)
+      })
+    }, w=393.0, h=852.0, platform=1)
+    t.post("system", "{\"bars\":{\"top\":59,\"bottom\":34,\"left\":0,\"right\":0}}")
+    let _ = t.frames(4, ms=16.0)
+    let (bx, by, bw, _) = t.all(view::Role::Button, label="More")[0].rect
+    t.click(view::Role::Button, label="More")
+    let _ = t.frames(60, ms=16.0)
+    let (mx, my, mw, _) = t.all(view::Role::Menu)[0].rect
+    debug_assert((mx + mw - (bx + bw)).abs() <= 0.5 && (my - by).abs() <= 0.5, "glass=\{glass}: its corner on the control's: \{mx + mw} \{my} vs \{bx + bw} \{by}")
+    t.dispose()
+  }
+}

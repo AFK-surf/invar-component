@@ -1,0 +1,577 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| `(cx, cy, diameter)` of the MoodPad knob as it is drawn: its surface's ground (laid out at rest's size at the pad's
+///| top left, `View::ground_drawn` off and grown to where and how big the knob is).
+fn mood_motion_test_knob(t : ui::Tester) -> (Double, Double, Double) {
+  guard ui::view_tree() is Some(tree) else { return (0.0, 0.0, 0.0) }
+  for d in t.drawn() {
+    if (d.w - mobile_tokens::mood_knob_idle).abs() < 0.01 && (d.h - mobile_tokens::mood_knob_idle).abs() < 0.01 && d.shadow.2 != 0L {
+      let g = tree.ground_drawn_of(d.id)
+      let dia = d.w + g.dw
+      return (d.x + g.dx + dia * 0.5, d.y + g.dy + (d.h + g.dh) * 0.5, dia)
+    }
+  }
+  (0.0, 0.0, 0.0)
+}
+
+///| Extract the weighted centroid `(fx, fy)` of magnified dots in the 11x11 dot matrix directly from drawn shapes.
+fn mood_motion_test_field_centroid(t : ui::Tester) -> (Double, Double, Bool) {
+  for d in t.drawn() {
+    if d.shapes.length() >= 121 {
+      let mut sum_w = 0.0
+      let mut sum_x = 0.0
+      let mut sum_y = 0.0
+      for sh in d.shapes {
+        let a = (sh.fill & 0xFFL).to_int()
+        if a >= 140 && sh.outlines.length() > 0 {
+          let pts = sh.outlines[0].0
+          if pts.length() >= 4 {
+            let mut min_x = pts[0]
+            let mut max_x = pts[0]
+            let mut min_y = pts[1]
+            let mut max_y = pts[1]
+            let mut i = 2
+            while i + 1 < pts.length() {
+              let x = pts[i]
+              let y = pts[i + 1]
+              if x < min_x { min_x = x }
+              if x > max_x { max_x = x }
+              if y < min_y { min_y = y }
+              if y > max_y { max_y = y }
+              i = i + 2
+            }
+            let r = (max_x - min_x) * 0.5
+            if r > 2.4 && r < 12.0 {
+              let w = (r - 2.0) * (r - 2.0)
+              sum_w = sum_w + w
+              sum_x = sum_x + (d.x + (min_x + max_x) * 0.5) * w
+              sum_y = sum_y + (d.y + (min_y + max_y) * 0.5) * w
+            }
+          }
+        }
+      }
+      if sum_w > 0.0 {
+        return (sum_x / sum_w, sum_y / sum_w, true)
+      }
+    }
+  }
+  (0.0, 0.0, false)
+}
+
+///| Find drawn text matching `words`.
+fn mood_motion_test_words(t : ui::Tester, words : String) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.words == words {
+      return Some(d)
+    }
+  }
+  None
+}
+
+///| Find drawn text matching `words` or panic.
+fn mood_motion_test_words_req(t : ui::Tester, words : String) -> view::Drawn {
+  match mood_motion_test_words(t, words) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "expected drawn words: \{words}")
+      t.drawn()[0]
+    }
+  }
+}
+
+///|
+test "mood_pad_motion: orb tracks finger 1:1 while dot-matrix field trails smoothly (5-6 frames at 60Hz) and knob springs on press/release" {
+  let pt = signals::signal(MoodPoint::center())
+  let t = ui::Tester::tree(
+    mood_pad_test_screen(false, false, fn(v) {
+      let _ = MoodPad(v, value=fn() { pt.get() }, on_change=fn(next) { pt.set(next) }, words=MoodWords::en(), show_header=true)
+    }),
+    w=393.0,
+    h=600.0,
+    platform=1,
+  )
+  let period = 1000.0 / 60.0
+  t.set_frame_period(period)
+  let _ = t.frames(4, ms=period)
+  let pad = t.all(view::Role::Slider, label="Mood")[0]
+  let (rx, ry, rw, rh) = pad.rect
+  let rest_d = mood_motion_test_knob(t).2
+  debug_assert((rest_d - mobile_tokens::mood_knob_idle).abs() < 0.8, "idle knob diameter: \{rest_d}")
+
+  // Press down on left side and verify host-driven smooth knob expansion (not a 1-frame snap)
+  let start_x = rx + rw * 0.22
+  let start_y = ry + rh * 0.50
+  let expand = mobile_audit::assert_host_driven_motion(
+    t,
+    act=fn() { t.touch(0, start_x, start_y) },
+    probe=fn() { mood_motion_test_knob(t).2 },
+    ms=350.0,
+    min_frames=5,
+    min_travel=(mobile_tokens::mood_knob_drag - mobile_tokens::mood_knob_idle) * 0.8,
+    label="mood knob expand",
+  )
+  debug_assert(expand[expand.length() - 1] > mobile_tokens::mood_knob_drag - 1.0, "expanded knob diameter: \{expand[expand.length() - 1]}")
+
+  // Steady sweep left -> right over 14 frames at 60fps: the knob tracks 1:1 (< 1pt lag), dot-matrix trails behind
+  let end_x = rx + rw * 0.82
+  let mut max_orb_err = 0.0
+  let mut max_field_lag = 0.0
+  let mut trailing_frames = 0
+  for i = 1; i <= 14; i = i + 1 {
+    let f = i.to_double() / 14.0
+    let px = start_x + (end_x - start_x) * f
+    t.touch(1, px, start_y)
+    let _ = t.frame(ms=period)
+    let (kx, ky, _kd) = mood_motion_test_knob(t)
+    let orb_err = (kx - px).abs()
+    if orb_err > max_orb_err {
+      max_orb_err = orb_err
+    }
+    let _ = ky
+    let (fx, _fy, ok) = mood_motion_test_field_centroid(t)
+    if ok && i >= 4 && i <= 12 {
+      // Moving rightward, so trailing field center is to the left of orb (kx - fx > 0)
+      let lag = kx - fx
+      if lag > max_field_lag {
+        max_field_lag = lag
+      }
+      if lag > 10.0 {
+        trailing_frames = trailing_frames + 1
+      }
+    }
+  }
+  debug_assert(max_orb_err < 1.5, "orb must track finger 1:1, got max err \{max_orb_err}pt")
+  debug_assert(max_field_lag > 20.0 && trailing_frames >= 5, "dot-matrix field must trail behind moving orb (max_lag=\{max_field_lag}pt, frames=\{trailing_frames})")
+
+  // Hold still for 450ms -> field catches up to the knob cleanly
+  let _ = t.frames(28, ms=period)
+  let (kx_rest, _ky_rest, _) = mood_motion_test_knob(t)
+  let (fx_rest, _fy_rest, ok_rest) = mood_motion_test_field_centroid(t)
+  debug_assert(ok_rest && (kx_rest - fx_rest).abs() < 6.0, "field must catch up after stop: kx=\{kx_rest}, fx=\{fx_rest}")
+
+  // Release -> knob contracts smoothly via host-driven spring, then 2s zero wakeups
+  let _ = mobile_audit::assert_host_driven_motion(
+    t,
+    act=fn() { t.touch(2, end_x, start_y) },
+    probe=fn() { mood_motion_test_knob(t).2 },
+    ms=450.0,
+    min_frames=5,
+    min_travel=(mobile_tokens::mood_knob_drag - mobile_tokens::mood_knob_idle) * 0.8,
+    label="mood knob contract",
+  )
+  let (_kx_up, _ky_up, final_d) = mood_motion_test_knob(t)
+  debug_assert((final_d - mobile_tokens::mood_knob_idle).abs() < 0.8, "settled knob diameter: \{final_d}")
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, label="mood_pad_motion_settled_2s")
+  t.dispose()
+}
+
+///|
+test "mood_pad_motion: word cross-fades while black suffix slides continuously un-faded on long word (#176..192) and rapid reversal (#236..248)" {
+  let pt = signals::signal(MoodPoint::new(0.41, 0.50)) // sad
+  let t = ui::Tester::tree(
+    mood_pad_test_screen(false, false, fn(v) {
+      let _ = MoodPad(v, value=fn() { pt.get() }, on_change=fn(next) { pt.set(next) }, words=MoodWords::en(), show_header=true)
+    }),
+    w=393.0,
+    h=600.0,
+    platform=1,
+  )
+  let period = 1000.0 / 60.0
+  t.set_frame_period(period)
+  let _ = t.frames(6, ms=period)
+  let nodes0 = mobile_audit::tree_nodes()
+  let suf0 = mood_motion_test_words_req(t, " feelings")
+  let x0 = suf0.x
+
+  // 1. Switch short -> long word: sad -> surprised (#176..192)
+  pt.set(MoodPoint::new(-0.79, -0.07))
+  let xs : Array[Double] = [x0]
+  let mut seen_crossfade = false
+  let mut min_suffix_alpha = 1.0
+  let mut max_laid_anim = 0
+  for i = 0; i < 24; i = i + 1 {
+    let l0 = match ui::view_tree() {
+      Some(tree) => tree.work_count(view::TreeCount::Laid)
+      None => 0
+    }
+    let _ = t.frame(ms=period)
+    let l1 = match ui::view_tree() {
+      Some(tree) => tree.work_count(view::TreeCount::Laid)
+      None => 0
+    }
+    if i >= 1 && l1 - l0 > max_laid_anim {
+      max_laid_anim = l1 - l0
+    }
+    let suf = mood_motion_test_words_req(t, " feelings")
+    xs.push(suf.x)
+    let sa = mobile_audit::seen_alpha(suf)
+    if sa < min_suffix_alpha {
+      min_suffix_alpha = sa
+    }
+    match mood_motion_test_words(t, "surprised") {
+      Some(w) => {
+        let wa = mobile_audit::seen_alpha(w)
+        if wa > 0.05 && wa < 0.95 {
+          seen_crossfade = true
+        }
+      }
+      None => ()
+    }
+  }
+  let x_long = xs[xs.length() - 1]
+  debug_assert(x_long > x0 + 40.0, "suffix must reach end of surprised: x0=\{x0} x_long=\{x_long}")
+  debug_assert(min_suffix_alpha > 0.99, "black suffix must NEVER fade: min_alpha=\{min_suffix_alpha}")
+  debug_assert(seen_crossfade, "incoming mood word must fade in smoothly across intermediate frames")
+  debug_assert(max_laid_anim == 0, "suffix slide and word dissolve must lay nothing out after change frame, got laid=\{max_laid_anim}")
+  debug_assert(mobile_audit::tree_nodes() == nodes0, "word swap must keep node count constant")
+  // Verify suffix glided smoothly instead of teleporting in 1 frame
+  let mut mid_frames = 0
+  for x in xs {
+    if x > x0 + 5.0 && x < x_long - 5.0 {
+      mid_frames = mid_frames + 1
+    }
+  }
+  debug_assert(mid_frames >= 4, "suffix must glide across intermediate positions, got \{mid_frames} mid frames")
+
+  // 2. Rapid reversal mid-flight (#236..248): sad -> surprised -> (50ms later) sad
+  pt.set(MoodPoint::new(0.41, 0.50)) // sad
+  let _ = t.frames(24, ms=period)
+  let x_sad = mood_motion_test_words_req(t, " feelings").x
+  pt.set(MoodPoint::new(-0.79, -0.07)) // surprised
+  let _ = t.frames(4, ms=period)
+  let x_mid = mood_motion_test_words_req(t, " feelings").x
+  debug_assert(x_mid > x_sad + 5.0 && x_mid < x_long - 5.0, "suffix mid-flight towards surprised: sad=\{x_sad} mid=\{x_mid} long=\{x_long}")
+  // Reverse immediately to sad mid-flight!
+  pt.set(MoodPoint::new(0.41, 0.50))
+  let _ = t.frame(ms=period)
+  let x_after_rev1 = mood_motion_test_words_req(t, " feelings").x
+  // Continuous velocity: cannot jump instantaneously to x0 on the very first frame!
+  debug_assert((x_after_rev1 - x_mid).abs() < (x_mid - x0).abs() * 0.65, "rapid reversal must redirect continuously from presented x: mid=\{x_mid} next=\{x_after_rev1} target=\{x0}")
+  let _ = t.frames(36, ms=period)
+  let x_end = mood_motion_test_words_req(t, " feelings").x
+  debug_assert((x_end - x0).abs() < 1.0, "rapid reversal must land back at sad: got \{x_end}, want \{x0}")
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, label="mood_pad_word_settled_2s")
+  t.dispose()
+}
+
+///|
+test "mood_pad_motion: Reduce Motion snaps knob, dot-matrix field, and word/suffix immediately with zero travel" {
+  ui::set_reduced_motion(Some(true))
+  let pt = signals::signal(MoodPoint::center())
+  let t = ui::Tester::tree(
+    mood_pad_test_screen(false, false, fn(v) {
+      let _ = MoodPad(v, value=fn() { pt.get() }, on_change=fn(next) { pt.set(next) }, words=MoodWords::en(), show_header=true)
+    }),
+    w=393.0,
+    h=600.0,
+    platform=1,
+  )
+  let period = 1000.0 / 60.0
+  t.set_frame_period(period)
+  let _ = t.frames(4, ms=period)
+  let pad = t.all(view::Role::Slider, label="Mood")[0]
+  let (rx, ry, rw, rh) = pad.rect
+
+  // Touch down in bottom-mid (helpless) -> knob, field, and suffix snap immediately with zero intermediate travel!
+  let px = rx + rw * 0.56
+  let py = ry + rh * 0.78
+  t.touch(0, px, py)
+  let _ = t.frame(ms=period)
+  let (kx, _ky, kd) = mood_motion_test_knob(t)
+  let (fx, _fy, ok) = mood_motion_test_field_centroid(t)
+  debug_assert((kd - mobile_tokens::mood_knob_drag).abs() < 0.8, "reduced motion knob snaps on down: \{kd}")
+  debug_assert(ok && (kx - fx).abs() < 6.0, "reduced motion field snaps immediately: kx=\{kx} fx=\{fx}")
+  // Verify zero intermediate travel while held (all values stay locked across subsequent frames)
+  let _ = t.frame(ms=period)
+  let suf_down_x = mood_motion_test_words_req(t, " feelings").x
+  for _j = 0; _j < 4; _j = _j + 1 {
+    let _ = t.frame(ms=period)
+    debug_assert((mood_motion_test_knob(t).2 - kd).abs() < 0.01, "reduced motion knob must not drift while held")
+    debug_assert((mood_motion_test_words_req(t, " feelings").x - suf_down_x).abs() < 0.01, "reduced motion suffix must not travel")
+  }
+
+  // Release -> snaps back immediately, zero trailing animation over 2s
+  t.touch(2, px, py)
+  let _ = t.frame(ms=period)
+  let kd_up = mood_motion_test_knob(t).2
+  debug_assert((kd_up - mobile_tokens::mood_knob_idle).abs() < 0.8, "reduced motion knob snaps on up: \{kd_up}")
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, label="reduced_motion_up_quiet_2s")
+  ui::set_reduced_motion(None)
+  t.dispose()
+}
+
+///|
+test "mood_pad_motion: gesture edge cases — unclaimed cancel, fast tap, drag outside up, second-finger interference, color/word/orb sync" {
+  let start = MoodPoint::new(-0.45, -0.75) // happy
+  let pt = signals::signal(start)
+  let ends : signals::Ref[Array[MoodPoint]] = signals::ref_new([])
+  let drag_log : signals::Ref[Array[Bool]] = signals::ref_new([])
+  let t = ui::Tester::tree(
+    mood_pad_test_screen(false, false, fn(v) {
+      let _ = MoodPad(
+        v,
+        value=fn() { pt.get() },
+        on_change=fn(next) { pt.set(next) },
+        on_end=fn(p) { ends.v.push(p) },
+        words=MoodWords::en(),
+        motion=MoodPadMotion::new(on_drag_state=fn(on) { drag_log.v.push(on) }),
+        show_header=true,
+      )
+    }),
+    w=393.0,
+    h=600.0,
+    platform=1,
+  )
+  let period = 1000.0 / 60.0
+  t.set_frame_period(period)
+  let _ = t.frames(6, ms=period)
+  let pad = t.all(view::Role::Slider, label="Mood")[0]
+  let (rx, ry, rw, rh) = pad.rect
+
+  let is_dragging_a11y = fn() -> Bool {
+    t.all(view::Role::Slider, label="Mood")[0].value.contains("adjusting")
+  }
+
+  // Case A: First touch down, NO move past slop, then host cancel (touch 3) -> dragging MUST reset, restore start, 0 on_end!
+  t.touch(0, rx + rw * 0.85, ry + rh * 0.15)
+  let _ = t.frame(ms=period)
+  debug_assert(is_dragging_a11y(), "Case A: dragging true on down")
+  debug_assert(pt.untracked() != start, "Case A: moved on down")
+  t.touch(3, rx + rw * 0.85, ry + rh * 0.15)
+  let _ = t.frames(35, ms=period)
+  debug_assert(!is_dragging_a11y(), "Case A: dragging must reset to false after unclaimed cancel")
+  debug_assert(pt.untracked() == start, "Case A: unclaimed cancel must restore original start point")
+  debug_assert(ends.v.length() == 0, "Case A: unclaimed cancel must emit 0 on_end, got \{ends.v.length()}")
+  debug_assert(mood_motion_test_words(t, "happy") is Some(_), "Case A: word synced back to happy")
+
+  // Case B: Fast tap (down + up without moving past slop) -> dragging resets, value commits, exactly 1 on_end!
+  let tap_x = rx + rw * 0.86
+  let tap_y = ry + rh * 0.14
+  t.touch(0, tap_x, tap_y)
+  let _ = t.frame(ms=period)
+  t.touch(2, tap_x, tap_y)
+  let _ = t.frames(35, ms=period)
+  debug_assert(!is_dragging_a11y(), "Case B: dragging must reset after fast tap")
+  debug_assert(ends.v.length() == 1, "Case B: fast tap must emit exactly 1 on_end, got \{ends.v.length()}")
+  debug_assert(pt.untracked().x > 0.6 && pt.untracked().y < -0.6, "Case B: fast tap committed top-right")
+  debug_assert(mood_motion_test_words(t, "peaceful") is Some(_), "Case B: word synced to peaceful")
+
+  // Case C: Drag outside pad bounds and release -> clamped, dragging resets, exactly 1 on_end!
+  t.touch(0, rx + rw * 0.5, ry + rh * 0.5)
+  let _ = t.frame(ms=period)
+  t.touch(1, rx + rw + 140.0, ry + rh + 140.0)
+  let _ = t.frame(ms=period)
+  t.touch(2, rx + rw + 140.0, ry + rh + 140.0)
+  let _ = t.frames(35, ms=period)
+  debug_assert(!is_dragging_a11y(), "Case C: dragging must reset after outside release")
+  debug_assert(ends.v.length() == 2, "Case C: outside release must emit 1 on_end, total \{ends.v.length()}")
+  debug_assert(pt.untracked() == MoodPoint::new(1.0, 1.0), "Case C: clamped to (1, 1)")
+  debug_assert(mood_motion_test_words(t, "sad") is Some(_), "Case C: word synced to sad")
+
+  // Case D: Real second-finger interference (finger 2 touches down while finger 1 drags) -> on_drag(Off) cancels
+  // cleanly, restores original start, emits 0 on_end, resets dragging=false!
+  let before_d = pt.untracked()
+  let t0 = t.time()
+  t.touch_raw(0, 1, rx + rw * 0.2, ry + rh * 0.2, t0)
+  let _ = t.frame(ms=period)
+  t.touch_raw(1, 1, rx + rw * 0.25, ry + rh * 0.25, t.time())
+  let _ = t.frame(ms=period)
+  debug_assert(is_dragging_a11y(), "Case D: dragging active on finger 1")
+  // Second finger lands while finger 1 is active -> system calls hold off
+  t.touch_raw(0, 2, rx + rw * 0.7, ry + rh * 0.7, t.time())
+  let _ = t.frame(ms=period)
+  t.touch_raw(2, 2, rx + rw * 0.7, ry + rh * 0.7, t.time())
+  t.touch_raw(2, 1, rx + rw * 0.25, ry + rh * 0.25, t.time())
+  let _ = t.frames(35, ms=period)
+  debug_assert(!is_dragging_a11y(), "Case D: dragging must reset after second-finger cancel")
+  debug_assert(pt.untracked() == before_d, "Case D: must restore point before drag started")
+  debug_assert(ends.v.length() == 2, "Case D: second-finger cancel must not emit on_end, total \{ends.v.length()}")
+  let (kx_d, ky_d, _) = mood_motion_test_knob(t)
+  let (lx_d, ly_d) = a_mood_pad_to_local(before_d.x, before_d.y, rw, rh)
+  debug_assert((kx_d - (rx + lx_d)).abs() < 2.0 && (ky_d - (ry + ly_d)).abs() < 2.0, "Case D: orb synced back to restored point")
+
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, label="mood_pad_edge_cases_quiet_2s")
+  t.dispose()
+}
+
+///|
+test "mood_pad_motion: mid-drag unmount clears external drag state without on_end and remounts cleanly" {
+  let shown = signals::signal(true)
+  let pt = signals::signal(MoodPoint::center())
+  let drag_log : signals::Ref[Array[Bool]] = signals::ref_new([])
+  let end_count = signals::ref_new(0)
+  let t = ui::Tester::tree(
+    mood_pad_test_screen(false, false, fn(v) {
+      let _ = v.show(fn() { shown.get() }, fn(host : view::View) -> Unit {
+        let _ = MoodPad(
+          host,
+          value=fn() { pt.get() },
+          on_change=fn(next) { pt.set(next) },
+          on_end=fn(_p) { end_count.v = end_count.v + 1 },
+          words=MoodWords::en(),
+          motion=MoodPadMotion::new(on_drag_state=fn(on) { drag_log.v.push(on) }),
+          show_header=true,
+        )
+      })
+    }),
+    w=393.0,
+    h=600.0,
+    platform=1,
+  )
+  let period = 1000.0 / 60.0
+  t.set_frame_period(period)
+  let _ = t.frames(4, ms=period)
+  let pad = t.all(view::Role::Slider, label="Mood")[0]
+  let (rx, ry, rw, rh) = pad.rect
+
+  // Start dragging, then unmount MoodPad mid-drag!
+  t.touch(0, rx + rw * 0.78, ry + rh * 0.22)
+  let _ = t.frame(ms=period)
+  t.touch(1, rx + rw * 0.82, ry + rh * 0.18)
+  let _ = t.frame(ms=period)
+  debug_assert(drag_log.v.length() == 1 && drag_log.v[0] == true, "drag started before unmount")
+  shown.set(false)
+  // Allow any pending NodeWay hand_at_end (framework way.pion:257) to elapse before verifying 2s steady idle.
+  let _ = t.frames(35, ms=period)
+  debug_assert(drag_log.v.length() == 2 && drag_log.v[1] == false, "unmount mid-drag must notify on_drag_state(false)")
+  debug_assert(end_count.v == 0, "unmount mid-drag must NOT emit on_end, got \{end_count.v}")
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, label="mood_pad_unmount_quiet_2s")
+
+  // Remount cleanly: starts at rest (idle knob, dragging=false) and handles a fresh drag -> 1 on_end.
+  shown.set(true)
+  let _ = t.frames(4, ms=period)
+  let pad2 = t.all(view::Role::Slider, label="Mood")[0]
+  debug_assert(!pad2.value.contains("adjusting"), "remounted MoodPad must start idle")
+  let kd_re = mood_motion_test_knob(t).2
+  debug_assert((kd_re - mobile_tokens::mood_knob_idle).abs() < 0.8, "remounted knob diameter idle: \{kd_re}")
+  let (r2x, r2y, r2w, r2h) = pad2.rect
+  t.touch(0, r2x + r2w * 0.25, r2y + r2h * 0.75)
+  let _ = t.frame(ms=period)
+  t.touch(2, r2x + r2w * 0.25, r2y + r2h * 0.75)
+  let _ = t.frames(35, ms=period)
+  debug_assert(drag_log.v.length() == 4 && drag_log.v[2] == true && drag_log.v[3] == false, "remounted drag lifecycle clean")
+  debug_assert(end_count.v == 1, "remounted drag emits exactly 1 on_end, got \{end_count.v}")
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, label="mood_pad_remount_quiet_2s")
+  t.dispose()
+}
+
+///|
+test "mood_pad_motion: word change inside MoodSheet isolates layout (no Sheet cascade), handles 320/1.3x resize, arbitrary long words, and rapid A->B->C switch" {
+  // 1. Inside MoodSheet: word change must NOT cascade layout to Sheet (lays_out_alone isolates to <= 6 nodes vs 15),
+  //    and pure drag moves within a zone must lay out 0 nodes.
+  let host = SheetHost::new()
+  let pt = signals::signal(MoodPoint::new(0.41, 0.50)) // sad
+  let t = ui::Tester::tree(
+    mood_sheet_test_screen(false, false, 1.0, host, pt, MoodWords::en(), show_header=true),
+    w=393.0,
+    h=852.0,
+    platform=1,
+  )
+  let period = 1000.0 / 60.0
+  t.set_frame_period(period)
+  host.open(detent=Detent::Medium)
+  let _ = t.frames(45, ms=period)
+  let l0 = match ui::view_tree() {
+    Some(tree) => tree.work_count(view::TreeCount::Laid)
+    None => 0
+  }
+  pt.set(MoodPoint::new(-0.79, -0.07)) // sad -> surprised
+  let _ = t.frame(ms=period)
+  let l1 = match ui::view_tree() {
+    Some(tree) => tree.work_count(view::TreeCount::Laid)
+    None => 0
+  }
+  let word_change_laid = l1 - l0
+  debug_assert(word_change_laid <= 8, "word change inside MoodSheet must stay isolated (no Sheet cascade), got laid=\{word_change_laid}")
+  // Animation frames after word change must lay out 0 nodes
+  let mut anim_laid = 0
+  for _i = 0; _i < 16; _i = _i + 1 {
+    let a0 = match ui::view_tree() {
+      Some(tree) => tree.work_count(view::TreeCount::Laid)
+      None => 0
+    }
+    let _ = t.frame(ms=period)
+    let a1 = match ui::view_tree() {
+      Some(tree) => tree.work_count(view::TreeCount::Laid)
+      None => 0
+    }
+    anim_laid = anim_laid + (a1 - a0)
+  }
+  debug_assert(anim_laid == 0, "word dissolve/suffix glide animation frames must lay out 0 nodes, got \{anim_laid}")
+
+  // 2. Rapid triple switch A -> B -> C while A is still fading out (20ms later): A must NOT pop abruptly to 0,
+  //    zero words-over-words, and C settles cleanly!
+  pt.set(MoodPoint::new(0.41, 0.50)) // A: sad
+  let _ = t.frames(20, ms=period)
+  // The 55ms fade-out spans ~3 frames at 60Hz, so sample it at 120Hz (the Tester steps by its frame period).
+  let fast = 1000.0 / 120.0
+  t.set_frame_period(fast)
+  pt.set(MoodPoint::new(-0.79, -0.07)) // B: surprised (A starts 55ms fade-out, B waits 55ms)
+  let _ = t.frame(ms=fast) // +8.3ms: A is mid-fade-out, B is 0.0
+  let a_mid1 = match mood_motion_test_words(t, "sad") {
+    Some(d) => mobile_audit::seen_alpha(d)
+    None => 0.0
+  }
+  debug_assert(a_mid1 > 0.1 && a_mid1 < 0.95, "A must be fading out mid-flight: \{a_mid1}")
+  pt.set(MoodPoint::new(-0.79, -0.07)) // C: surprised while A is still fading out!
+  let _ = t.frame(ms=fast) // +16.7ms: A must STILL be smoothly fading out (not popped!)
+  let a_mid2 = match mood_motion_test_words(t, "sad") {
+    Some(d) => mobile_audit::seen_alpha(d)
+    None => 0.0
+  }
+  debug_assert(a_mid2 > 0.05 && a_mid2 < a_mid1, "rapid A->B->C must let A finish fading out smoothly without popping: \{a_mid1} -> \{a_mid2}")
+  t.set_frame_period(period)
+  let _ = t.frames(24, ms=period)
+  debug_assert(mood_motion_test_words(t, "surprised") is Some(_), "C (surprised) settled cleanly")
+  t.dispose()
+
+  // 3. 320pt x 1.3x Dynamic Type + runtime resize 320 -> 430 -> 320 + arbitrarily long external custom word:
+  //    zero overflow, zero words-over-words, suffix stays inside card bounds and adapts on resize!
+  let long_words = MoodWords::new(
+    prefix="Header line",
+    resolve=fn(p : MoodPoint) -> MoodEntry {
+      if p.x < 0.0 {
+        MoodEntry::new(word="Calm", suffix=" mood")
+      } else {
+        MoodEntry::new(word="Overwhelmingly nostalgic and quietly hopeful", suffix=" mood")
+      }
+    },
+    pad_label="Long word pad",
+    dragging_state="active",
+    idle_state="idle",
+  )
+  let lpt = signals::signal(MoodPoint::new(-0.5, 0.0))
+  let t2 = ui::Tester::tree(
+    fn(root : view::View) {
+      ui::set_font_scale(Some(1.3))
+      mood_pad_test_screen(false, false, fn(v) {
+        let _ = MoodPad(v, value=fn() { lpt.get() }, on_change=fn(next) { lpt.set(next) }, words=long_words, show_header=true)
+      })(root)
+    },
+    w=320.0,
+    h=640.0,
+    platform=1,
+  )
+  t2.set_frame_period(period)
+  let _ = t2.frames(6, ms=period)
+  lpt.set(MoodPoint::new(0.6, 0.0))
+  let _ = t2.frames(24, ms=period)
+  let suf320 = mood_motion_test_words_req(t2, " mood")
+  debug_assert(suf320.x + suf320.w <= 320.0, "320x1.3x long word suffix must stay inside 320pt window: right=\{suf320.x + suf320.w}")
+  // Runtime resize 320 -> 430: suffix expands smoothly to use new width without overflow
+  t2.resize(430.0, 640.0)
+  let _ = t2.frames(12, ms=period)
+  let suf430 = mood_motion_test_words_req(t2, " mood")
+  debug_assert(suf430.x > suf320.x + 40.0 && suf430.x + suf430.w <= 430.0, "resize 320->430 must adapt suffix: \{suf320.x} -> \{suf430.x}")
+  // Runtime resize 430 -> 320: clamps back cleanly inside 320pt
+  t2.resize(320.0, 640.0)
+  let _ = t2.frames(12, ms=period)
+  let suf_back = mood_motion_test_words_req(t2, " mood")
+  debug_assert(suf_back.x + suf_back.w <= 320.0, "resize 430->320 must re-clamp suffix inside 320pt: right=\{suf_back.x + suf_back.w}")
+  ui::set_font_scale(None)
+  t2.dispose()
+}

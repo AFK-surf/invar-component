@@ -1,0 +1,280 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| The list's first line under the status bar and a 44pt bar.
+fn pull_to_refresh_test_top(v : view::View) -> Double {
+  mobile_tokens::safe_top(v) + 44.0
+}
+
+///| A page of `rows` rows on the list `scroll` with its refresh, `refreshing` whether it runs, `log` told each refresh
+///| asked for (which starts it).
+fn pull_to_refresh_test_phone(
+  scroll : view::Scroll,
+  refreshing : signals::Signal[Bool],
+  log : Array[String],
+  rows~ : signals::Signal[Int] = signals::signal(30),
+  w~ : Double = 393.0,
+  dark~ : Bool = false,
+  android~ : Bool = false,
+) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = ScrollColumn(p, scroll~, top=pull_to_refresh_test_top, foot=fn(_v) { 34.0 }, children=fn(col) {
+        col.each(fn() { pull_to_refresh_test_ids(rows.get()) }, fn(i : Int) -> Int { i }, at_once=true, fn(c : view::View, i : signals::Signal[Int]) -> Unit {
+          let _ = c.height(view::Live::Is(Some(48.0))).padding(view::Live::Is((20.0, 0.0, 20.0, 0.0))).lines_up(view::Live::Is(Some(view::Along::Middle))).row(view::Live::Is(true))
+          let _ = Label(c, text=fn() { "Row \{i.get()}" })
+        })
+      })
+      let _ = PullToRefresh(p, scroll~, refreshing=fn() { refreshing.get() }, on_refresh=fn() {
+        log.push("refresh")
+        refreshing.set(true)
+      }, top=pull_to_refresh_test_top)
+    })
+  }, w~, h=852.0, platform=if android { 2 } else { 1 }, dark~)
+}
+
+///| `0` to `n - 1`.
+fn pull_to_refresh_test_ids(n : Int) -> Array[Int] {
+  let out : Array[Int] = []
+  for i = 0; i < n; i = i + 1 {
+    out.push(i)
+  }
+  out
+}
+
+///| Where the first row's words are drawn.
+fn pull_to_refresh_test_row(t : ui::Tester) -> Double {
+  for d in t.drawn() {
+    if d.words == "Row 0" {
+      return d.y
+    }
+  }
+  abort("no first row")
+}
+
+///| The mark as drawn: (where its disc's middle is, the arc's seen alpha, the spinner's).
+fn pull_to_refresh_test_mark(t : ui::Tester) -> (Double, Double, Double) {
+  let mut disc : Option[view::Drawn] = None
+  let marks : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.w == mobile_tokens::refresh_mark_d && d.h == mobile_tokens::refresh_mark_d && (d.ground & 0xFFL) != 0L {
+      disc = Some(d)
+    } else if d.w == mobile_tokens::spinner_d && d.h == mobile_tokens::spinner_d && (d.ground & 0xFFL) == 0L && d.words == "" {
+      marks.push(d)
+    }
+  }
+  match disc {
+    Some(c) if marks.length() >= 2 => (c.y + c.h / 2.0, mobile_audit::seen_alpha(marks[0]), mobile_audit::seen_alpha(marks[1]))
+    _ => (-1.0, 0.0, 0.0)
+  }
+}
+
+///| A finger put on the list at `(200, 300)` and pulled down `dy` over `steps` frames, `each` told after each; let go
+///| unless `keep`.
+fn pull_to_refresh_test_pull(t : ui::Tester, dy : Double, steps~ : Int = 20, keep~ : Bool = false, each~ : () -> Unit = fn() { () }) -> Unit {
+  t.touch(0, 200.0, 300.0)
+  let _ = t.frame()
+  for i = 1; i <= steps; i = i + 1 {
+    t.touch(1, 200.0, 300.0 + dy * i.to_double() / steps.to_double())
+    let _ = t.frame()
+    each()
+  }
+  if !keep {
+    t.touch(2, 200.0, 300.0 + dy)
+  }
+}
+
+test "pull_to_refresh: pulled past refresh_pull a tick, the arc drawn as far as pulled in the middle of the room; let go, one refresh, the list held open 56 from where the finger left it, the spinner said; done, back up on the compositor" {
+  for android in [false, true] {
+    let scroll = view::Scroll::list()
+    let refreshing = signals::signal(false)
+    let log : Array[String] = []
+    let t = pull_to_refresh_test_phone(scroll, refreshing, log, android~)
+    t.set_frame_period(1000.0 / 120.0)
+    let _ = t.frames(3, ms=16.0)
+    let rest = pull_to_refresh_test_row(t)
+    let top = 59.0 + 44.0
+    let mut last_mark = -1.0
+    let mut drew_arc = false
+    pull_to_refresh_test_pull(t, 240.0, keep=true, each=fn() {
+      let (mid, arc, spin) = pull_to_refresh_test_mark(t)
+      debug_assert(spin == 0.0, "no spinner while pulled")
+      debug_assert(mid >= last_mark - 0.01, "the mark only goes down with the finger: \{mid} after \{last_mark}")
+      if !android {
+        let p = pull_to_refresh_test_row(t) - rest
+        let shown = if p > mobile_tokens::refresh_mark_most { mobile_tokens::refresh_mark_most } else { p }
+        debug_assert((mid - (top + shown / 2.0)).abs() < 0.5, "in the middle of the room: \{mid} at a pull of \{p}")
+      }
+      last_mark = mid
+      drew_arc = drew_arc || arc > 0.5
+    })
+    debug_assert(drew_arc, "the arc seen while pulled")
+    debug_assert(t.haptics() == [ui::Haptic::TextHandleMove], "one tick as it passed: \{t.haptics().length()}")
+    debug_assert(log.length() == 0, "nothing asked while held")
+    let before = pull_to_refresh_test_row(t)
+    let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.touch(2, 200.0, 540.0) }, frames=60, label="pull let go android=\{android}")
+    debug_assert(log == ["refresh"], "one refresh asked: \{log.length()}")
+    debug_assert(alert_test_near(pull_to_refresh_test_row(t) - rest, mobile_tokens::refresh_hold), "held open 56: \{pull_to_refresh_test_row(t) - rest} (from \{before - rest})")
+    let (mid, arc, spin) = pull_to_refresh_test_mark(t)
+    debug_assert(alert_test_near(mid, top + mobile_tokens::refresh_hold / 2.0) && arc == 0.0 && spin == 1.0, "the spinner in the middle of the room: \{mid} \{arc} \{spin}")
+    debug_assert(t.all(view::Role::ProgressBar, label="Refreshing").length() == 1, "said refreshing")
+    let ys = mobile_audit::assert_host_driven_motion(t, act=fn() { refreshing.set(false) }, probe=fn() { pull_to_refresh_test_row(t) }, ms=800.0, min_travel=mobile_tokens::refresh_hold - 0.5, label="refresh done android=\{android}")
+    for k = 1; k < ys.length(); k = k + 1 {
+      debug_assert(ys[k] <= ys[k - 1] + 0.01, "only up: \{ys[k - 1]} then \{ys[k]}")
+    }
+    debug_assert(alert_test_near(pull_to_refresh_test_row(t), rest) && pull_to_refresh_test_mark(t).2 == 0.0, "back, the spinner gone with the room")
+    debug_assert(t.all(view::Role::ProgressBar, label="Refreshing").length() == 0, "no more said")
+    mobile_audit::assert_idle_quiet(t, label="refreshed at rest android=\{android}")
+    t.dispose()
+  }
+}
+
+test "pull_to_refresh: pulled short of refresh_pull nothing is asked and nothing ticks, back to its top" {
+  let scroll = view::Scroll::list()
+  let refreshing = signals::signal(false)
+  let log : Array[String] = []
+  let t = pull_to_refresh_test_phone(scroll, refreshing, log)
+  t.set_frame_period(1000.0 / 120.0)
+  let _ = t.frames(3, ms=16.0)
+  let rest = pull_to_refresh_test_row(t)
+  pull_to_refresh_test_pull(t, 90.0)
+  let _ = t.frames(90)
+  debug_assert(log.length() == 0 && t.haptics().length() == 0, "nothing asked, nothing played")
+  debug_assert(alert_test_near(pull_to_refresh_test_row(t), rest), "back to its top")
+  mobile_audit::assert_idle_quiet(t, label="short pull")
+  t.dispose()
+}
+
+test "pull_to_refresh: caught on its way back a finger holds it where it is drawn; rows that come in while it refreshes keep it held" {
+  let scroll = view::Scroll::list()
+  let refreshing = signals::signal(false)
+  let log : Array[String] = []
+  let rows = signals::signal(30)
+  let t = pull_to_refresh_test_phone(scroll, refreshing, log, rows~)
+  t.set_frame_period(1000.0 / 120.0)
+  let _ = t.frames(3, ms=16.0)
+  let rest = pull_to_refresh_test_row(t)
+  pull_to_refresh_test_pull(t, 240.0)
+  let _ = t.frames(60)
+  rows.set(45)
+  let _ = t.frames(30)
+  debug_assert(alert_test_near(pull_to_refresh_test_row(t) - rest, mobile_tokens::refresh_hold), "held as rows come in: \{pull_to_refresh_test_row(t) - rest}")
+  refreshing.set(false)
+  let _ = t.frames(4)
+  let caught = pull_to_refresh_test_row(t)
+  debug_assert(caught > rest + 1.0 && caught < rest + mobile_tokens::refresh_hold - 1.0, "on its way: \{caught - rest}")
+  t.touch(0, 200.0, 400.0)
+  let _ = t.frames(20)
+  debug_assert((pull_to_refresh_test_row(t) - caught).abs() < 0.5, "held where caught: \{caught} then \{pull_to_refresh_test_row(t)}")
+  t.touch(2, 200.0, 400.0)
+  let _ = t.frames(90)
+  debug_assert(alert_test_near(pull_to_refresh_test_row(t), rest) && log.length() == 1, "back to its top, nothing more asked")
+  mobile_audit::assert_idle_quiet(t, label="caught")
+  t.dispose()
+}
+
+test "pull_to_refresh: with motion reduced it still refreshes and holds open; refreshing as it is built, it is held open from the start" {
+  let scroll = view::Scroll::list()
+  let refreshing = signals::signal(false)
+  let log : Array[String] = []
+  let t = pull_to_refresh_test_phone(scroll, refreshing, log)
+  t.set_reduce_motion(true)
+  let _ = t.frames(3, ms=16.0)
+  let rest = pull_to_refresh_test_row(t)
+  pull_to_refresh_test_pull(t, 240.0)
+  let _ = t.frames(90)
+  debug_assert(log == ["refresh"] && alert_test_near(pull_to_refresh_test_row(t) - rest, mobile_tokens::refresh_hold), "refreshing, held open")
+  refreshing.set(false)
+  let _ = t.frames(90)
+  debug_assert(alert_test_near(pull_to_refresh_test_row(t), rest), "back")
+  mobile_audit::assert_idle_quiet(t, label="reduced")
+  t.dispose()
+  let s2 = view::Scroll::list()
+  let r2 = signals::signal(true)
+  let t2 = pull_to_refresh_test_phone(s2, r2, [])
+  let _ = t2.frames(90, ms=16.0)
+  let (_, _, spin) = pull_to_refresh_test_mark(t2)
+  debug_assert(spin == 1.0 && t2.all(view::Role::ProgressBar, label="Refreshing").length() == 1, "refreshing from the start, said")
+  r2.set(false)
+  let _ = t2.frames(90, ms=16.0)
+  debug_assert(pull_to_refresh_test_mark(t2).2 == 0.0, "done")
+  mobile_audit::assert_idle_quiet(t2, label="built refreshing")
+  t2.dispose()
+}
+
+test "pull_to_refresh: light and dark, iOS and Android, 320 and 430 pass the native gate, at rest and refreshing" {
+  for w in [320.0, 430.0] {
+    for dark in [false, true] {
+      let scroll = view::Scroll::list()
+      let refreshing = signals::signal(false)
+      let t = pull_to_refresh_test_phone(scroll, refreshing, [], w~, dark~, android=dark)
+      let _ = t.frames(3, ms=16.0)
+      mobile_audit::assert_mobile_native(t, android=dark, label="pull w=\{w} dark=\{dark}")
+      refreshing.set(true)
+      let _ = t.frames(60, ms=16.0)
+      mobile_audit::assert_mobile_native(t, android=dark, label="refreshing w=\{w} dark=\{dark}")
+      t.dispose()
+    }
+  }
+}
+
+test "pull_to_refresh: the window turned on its way to held open and on its way back up, the list goes on from where it is drawn, the mark in the middle across, and rests at its top; refresh done the frame it began, it goes back up from where it is drawn" {
+  for to_w in [320.0, 430.0] {
+    let scroll = view::Scroll::list()
+    let refreshing = signals::signal(false)
+    let log : Array[String] = []
+    let t = pull_to_refresh_test_phone(scroll, refreshing, log)
+    t.set_frame_period(1000.0 / 120.0)
+    let _ = t.frames(3, ms=16.0)
+    let rest = pull_to_refresh_test_row(t)
+    pull_to_refresh_test_pull(t, 240.0, keep=true)
+    t.touch(2, 200.0, 540.0)
+    let ys : Array[Double] = []
+    for i = 0; i < 160; i = i + 1 {
+      if i == 4 {
+        t.resize(to_w, 852.0)
+      } else if i == 60 {
+        refreshing.set(false)
+      } else if i == 64 {
+        t.resize(393.0, 852.0)
+      }
+      let _ = t.frame(ms=1000.0 / 120.0)
+      ys.push(pull_to_refresh_test_row(t))
+    }
+    for i = 1; i < ys.length(); i = i + 1 {
+      debug_assert((ys[i] - ys[i - 1]).abs() < 24.0, "\{to_w}: no jump at \{i}: \{ys[i - 1]} → \{ys[i]}")
+    }
+    debug_assert(log == ["refresh"] && alert_test_near(ys[ys.length() - 1], rest), "\{to_w}: back at its top: \{ys[ys.length() - 1]}")
+    mobile_audit::assert_idle_quiet(t, label="refresh turned window")
+    t.dispose()
+  }
+  // (done on the very frame it began: back up from where the finger left it, never a jump)
+  let scroll = view::Scroll::list()
+  let refreshing = signals::signal(false)
+  let log : Array[String] = []
+  let t = pull_to_refresh_test_phone(scroll, refreshing, log)
+  t.set_frame_period(1000.0 / 120.0)
+  let _ = t.frames(3, ms=16.0)
+  let rest = pull_to_refresh_test_row(t)
+  pull_to_refresh_test_pull(t, 240.0, keep=true)
+  t.touch(2, 200.0, 540.0)
+  refreshing.set(false)
+  let ys : Array[Double] = []
+  for _i = 0; _i < 120; _i = _i + 1 {
+    let _ = t.frame(ms=1000.0 / 120.0)
+    ys.push(pull_to_refresh_test_row(t))
+  }
+  for i = 1; i < ys.length(); i = i + 1 {
+    debug_assert((ys[i] - ys[i - 1]).abs() < 24.0, "done at once: no jump at \{i}: \{ys[i - 1]} → \{ys[i]}")
+  }
+  debug_assert(alert_test_near(ys[ys.length() - 1], rest), "done at once: back at its top")
+  mobile_audit::assert_idle_quiet(t, label="refresh done at once")
+  t.dispose()
+}

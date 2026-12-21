@@ -1,0 +1,141 @@
+# Gestures
+
+How every component takes a finger, after Apple's Human Interface Guidelines › Gestures. One contract per gesture:
+the components below keep it, their tests hold them to it, and a new component takes a gesture through the primitive
+named here, never one of its own. Sizes in points (iOS pt = Android dp). [CATALOG.md](CATALOG.md) lists the
+components by category.
+
+## A new component
+
+Takes every gesture through the primitive named below and ships, with its first version and in the same commit, the
+tests that hold it to the contract here and to the motion rules in [AGENTS.md](AGENTS.md) (continuity on the
+compositor, interruption from where it is drawn, Reduce Motion). Never a gesture of its own, never tests added later.
+
+## Everything a finger touches
+
+- **Target.** Never under a finger's reach: `44pt` on iOS, `48dp` on Android (`hit_of`, `mobile_tokens::press_hit`),
+  reaching past what is drawn where the control is smaller, never taking more room for it.
+- **Feedback on the down, the act on the up.** A press shows the moment the finger comes down; what it does runs as
+  the finger lifts on it, not as it comes down. Slid off before it lifts, nothing is done and the feedback goes back.
+- **Slop.** A finger that moves past `ui::touch_slop()` (`press_slop`: 6pt, Android 8dp) before anything claims it is
+  what scrolls round it's: the press is called off, the scroll goes on from the finger.
+- **Disabled.** Drawn at `press_off_alpha` (0.4), it takes no press, no focus, no key, and a screen reader hears it
+  disabled; a drag it had already started still gets its end (`Up` / `Off`), so nothing is left holding.
+- **Reduce Motion.** Every gesture still works; what it moves arrives at once or fades, never travels.
+
+## Tap
+
+`Pressable` (`pressable`, `pressable_sink_of`, `pressable_wash`) for everything pressed. It sinks on the press
+spring (`m_press_in`, back on `m_press`) to one of three tiers, `press_scale` 0.98, rows `press_scale_row` 0.99,
+menus `press_scale_menu` 0.995, never more than `press_max_inset` 3.5pt a side; its ground washed with the theme's
+`press`. Nested pressables never both sink. With Reduce Motion it washes without scaling. A control that is a button
+has a name (`.says`, `headless::button`).
+
+A press that takes something away is a `Pressable` named for it ("Remove <name>"): an `AttachmentCard` shrinks and
+fades where it stands on `m_move` and is told gone only as it ends (pressed again on its way, nothing more), an
+`AgentComposer` reference goes at once, as does the last one by Backspace with nothing typed before it.
+
+## Haptics
+
+Every press is felt, as strongly as what it does weighs: six strengths, lightest first, each the system's own feedback
+on both platforms (`mobile_tokens::haptic_*`, `Haptic` on a `Pressable`), never a pattern of our own. A disabled
+control plays nothing; a press called off (slid off, taken by a scroll) plays nothing; a press plays once, as it is
+done (on the up), a hold as what it opens opens, a drag as it passes a step. A component says its strength by its
+role; a caller changes it only where the role is not the one the component guesses (`Button(haptic=)`,
+`IconButton(haptic=)`).
+
+| Strength | `Haptic` / token | iOS | Android | Played by |
+|---|---|---|---|---|
+| Select: a choice made, a step passed | `Select` / `haptic_select` | `UISelectionFeedbackGenerator` `selectionChanged` | `TEXT_HANDLE_MOVE` | `TabBar`, `Segmented`, `Toggle`, `Chip` / `FilterBar`, chosen `ListRow` (radio, check), `Wheel`, `ChoiceTiles`, `MonthBars`, `ShareChart` / `TrendLine` scrub, `DateSheet` days, `ColorPicker`, `ReorderList` a slot crossed, `Slider` each step and either end, `RangeSlider` a stop, `PullToRefresh` past its pull, `Stepper`, `IndexBar` |
+| Tap: an everyday press | `Tap` / `haptic_tap` | `UIImpactFeedbackGenerator(.light)` | `KEYBOARD_TAP` | `Button` `Secondary` / `Tinted` / `Text`, `IconButton` (every kind but `Accent`: back, close, tools, `RemoveBadge`), `NumberPad` keys and delete, `DisclosureGroup`, `SelectField`, `PasswordField`'s eye, `Composer` / `AgentComposer` tools, `Banner` action and ×, `ShareSheet` targets, `AttachmentCard` removed, `FilterBar` clear all, a closing `Fab` dial |
+| Rigid: a commit locked in | `Rigid` / `haptic_menu` | `UIImpactFeedbackGenerator(.rigid)` | `CONTEXT_CLICK` | `Button` `Primary` / `Ink`, `IconButton` `Accent` (send, a sheet's ✓), `AgentComposer` send / stop, `Fab`, a menu opened by a hold (`ContextMenuTrigger`, `EditMenuHost`), `SwipeRow` dragged out to its whole tray |
+| Impact: a heavy act | `Impact` / `haptic_impact` | `UIImpactFeedbackGenerator(.medium)` | `LONG_PRESS` | `Button` `Destructive` / `DestructiveFilled` (an `Alert`'s or `ConfirmationDialog`'s destructive answer), a `SwipeRow` destructive action, a row, tile or block lifted to be carried (`ReorderList`, `MediaPickerField`, `MarkdownEditor`), `MarkdownEditor` blocks deleted, `Composer` voice |
+| Confirm: something done | `Confirm` / `haptic_confirm` | `UINotificationFeedbackGenerator` `.success` | `CONFIRM` | `Toast` success, a copy made (`MarkdownView` code block, `SummarySection` once the clipboard says so), a `SwipeRow` action other than destructive |
+| Reject: something refused | `Reject` / `haptic_reject` | `UINotificationFeedbackGenerator` `.error` | `REJECT` | `AmountDisplay` / `AmountField` / `AmountPair` a key refused, `OtpField` a code refused, `FieldGroup` an error again, `TokenField`, `Toast` failure |
+| None | `None` | nothing | nothing | a plain `Pressable` (the default), a navigation row with nothing chosen, menu rows, what is disabled, words and containers |
+
+## Double tap
+
+Only where a control says it zooms or toggles by a double tap (a photograph's viewer, `ImageViewer`: `1×` ↔ `2.5×` about
+the point tapped, turned on its way from where it is drawn). Never on a
+control that is also tapped: no control waits to see whether a second tap comes.
+
+## Touch and hold
+
+`pressable_hold` (atom), for everything that opens something by a hold: held still for `ui::long_press_ms` (400ms),
+or asked for its menu (the secondary button, the menu key). It sinks from the finger's down, so the hold shows before
+it opens, and is back as what it opens opens or the finger lifts; the opening plays the menu's tick
+(`mobile_tokens::haptic_menu`, `long_press=true` on the host), a row lifted to be carried the heavier one
+(`mobile_tokens::haptic_impact`). Past the slop before then, the finger is what scrolls round it's.
+
+| Opens | Component |
+|---|---|
+| A context menu out of what is held | `ContextMenuTrigger`, `MessageBubble(on_long_press)` |
+| An edit menu over what is held | `EditMenuHost::show(long_press=true)` |
+| Lifting a row to reorder it | `ReorderList`, `MediaPickerField(on_move)`, `MarkdownEditor` (a block: the hold chooses and lifts it; the drag then follows) |
+| Reading a chart's values under the finger | `TrendLine(on_scrub)` |
+| Deleting on by itself, ever faster, a tick each (its lift deletes no more) | `NumberPad` (delete) |
+
+## Drag
+
+- **Claimed by its axis.** A drag is a control's only once it has gone past the slop more along the control's axis
+  than across it (`View::claims`); across, it is what scrolls round it's (a row's swipe hands a vertical drag to the
+  page, a page's back swipe hands a vertical one to its list).
+- **One to one.** What is dragged follows the finger, the grab kept (where the finger took it stays under the
+  finger), moved on the compositor (`moved_by_way`, `moved_by_way_on_pixels`): no frame of a drag lays anything out.
+- **Past a bound, a rubber band.** `rubber_band` 0.55 (UIScrollView's), a swipe row's tray `swipe_rubber` 0.35.
+- **Let go, the speed goes on.** The finger's speed is handed to the spring that settles it (`go_way(velocity=…)`),
+  so nothing stops dead and jumps.
+- **Caught.** A finger put on something moving on its own catches it where it is drawn and holds it.
+- **Gone or disabled mid-drag.** Called off at once, nothing committed; unmounted, its subscriptions and deadlines go
+  with it (`View::owns`).
+
+| Drags | Component |
+|---|---|
+| A voice message's played share, one to one across its waveform (called off back where it began) | `VoiceBubble` |
+| Either thumb of a range, never past the other by its least gap | `RangeSlider` |
+| Down an index, section by section, a tick each (the first chosen on the down) | `IndexBar` |
+| Across a pager of tabs' pages, one to one, a rubber band past the ends | `SwipeTabs` |
+
+A press on a stacked menu's first row, or on what shows of a card behind, takes back the cards in front (`StackedMenu`); a press on a question card's answer answers it and goes on (`QuestionCard`, never modal: the conversation over it takes presses). Back and `Escape` take back a stacked menu's front card, dock an open `DockWindow`, step a `MorphTray` back and close a `QuestionCard`.
+
+A promotion (`PromoStage`, `GuideStep`, `Walkthrough`, `FeaturePromo`) adds no gesture of its own: it is read and
+scrolled; what its stage's card holds keeps its own (a switch, a row), and its one commit is a `Button` on its foot.
+
+## Flick
+
+A drag let go fast enough goes where its speed takes it: a scroll's deceleration `decel_normal` (0.998), a sheet's and
+a pager's `decel_fast` (0.99). Past a speed, a flick commits whatever the distance: a swipe row at
+`swipe_velocity_threshold` (0.45pt/ms), a sheet one detent on (`ui::flung_away`), a page back at
+`nav::nav_commit_velocity_pt_s`. Below it, where it would land decides (a swipe row opens past `swipe_open_threshold`
+40% of its tray, a page goes back past half the screen, a sheet closes landing 40% of its lowest detent under it).
+
+## Swipe
+
+| Swipe | Component |
+|---|---|
+| From the left edge, back one page (iOS; Android's system Back gesture is the system's) | `NavStack` (28pt edge zone) |
+| Across a row, its actions revealed (never a full swipe that deletes by itself: an action runs only when pressed) | `SwipeRow` + `SwipeHost` (one row open at a time; scrolling closes it) |
+| Down a sheet, to its next detent or closed | `Sheet` |
+| Across a pager, to the next card | `SnapCarousel`, `DateSheet` (months), `SwipeTabs` (pages) |
+| From the left edge, back from a detail to its list (folded) | `SplitView` (its `NavStack`) |
+| Down a photograph at `1×`, closed (past 18% of the screen or flicked; else back with its speed) | `ImageViewer` |
+| A docking window by its head (docked or open) or its body from its top, one to one, rubber-banded past the window and the docked head; let go, docked or opened (where it would land or where flicked) | `DockWindow` |
+| Down a list past its top, a refresh (let go past `refresh_pull`; held open while it runs) | `PullToRefresh` |
+
+## Pinch
+
+Only where a control says it zooms (a photograph's viewer, `ImageViewer`, `1×` … `4×`): about the middle of the two fingers, held within its least
+and most zoom by a rubber band, springing back into them as the fingers lift.
+
+## The system's Back
+
+Android's Back key or gesture, and `Escape` on a keyboard, close the topmost thing first, one at a time, and the
+moment one starts closing, Back is what is under it's:
+
+`Alert` (answers Cancel; one with no Cancel stays) → `ConfirmationDialog` → `EditMenu`, `ContextMenu`, `Popover` →
+`Sheet` (a `ShareSheet` too) → a floating button's speed dial (`FAB`) → a split view's detail, folded (`SplitView`) → a
+pushed page (`NavStack`) → the first tab.
+
+An overlay takes Back, presses and the screen reader only while it is up and not on its way out
+(`base_overlay_modal`).

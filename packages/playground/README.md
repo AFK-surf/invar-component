@@ -1,17 +1,17 @@
 # Invar Components playground
 
-The web and desktop playground of Invar's component libraries: every Mobile component (from
-[`AFK-surf/invar-mobile`](https://github.com/AFK-surf/invar-mobile)) on a card and a fully interactive detail, the
-sidebar's seven sections with the continuous hover preview, Mobile Preview with a live camera, six languages, light,
-dark and liquid glass. Desktop is Coming soon until its components are registered (below).
+The web and desktop playground of Invar's component libraries: every Desktop and Mobile component (from this
+repository's `packages/desktop_*` and `packages/mobile_*`) on a card and a fully interactive detail, the
+sidebar's sections with the continuous hover preview, Mobile Preview with a live camera, six languages, light,
+dark and liquid glass.
 
 Live: <https://afk-surf.github.io/invar-component/>
 
 ## Pins
 
 - `AFK-surf/invar` `e7ee456b054c8af9b9f31346f9b8892c9581ceb4`, in every `invar.git` line of `pion.toml`.
-- `AFK-surf/invar-mobile` `d9898bb712010b7801c4d1b6e79311b6b2fdb59d` (`mobile_tokens`, `mobile_ui`, `mobile_pages`,
-  `mobile_audit`), whose own manifests pin the same Invar revision. Move both together.
+- `mobile_tokens`, `mobile_icon_pack`, `mobile_ui`, `mobile_pages`, `mobile_audit` and `desktop_*` are local path
+  dependencies within this repository.
 - Pion `PION_SHA` in `pion-env.sh`: the compiler the pinned Invar revision's CI builds with.
 
 ## Commands (from the repository root)
@@ -36,7 +36,7 @@ Testing are fetched into `~/.cache/invar-component-tools` when the machine has n
 ## Desktop
 
 - `src/desktop_registry.pion`: `desktop_catalog()` lists the Desktop components (`DesktopEntry`: id, names, section,
-  how its stage is built), filed by `desktop_sections`. It is empty, so `desktop_ready()` is false.
+  how its stage is built), filed by `desktop_sections`.
 - `src/desktop_route.pion`: `#/desktop` is the Desktop library, `#/desktop/<id>` one component's stage
   (`St::desktop_detail`); an unknown id opens the library.
 - `src/affect_desktop.pion` shows Coming soon while the registry is empty and the registered components once it is

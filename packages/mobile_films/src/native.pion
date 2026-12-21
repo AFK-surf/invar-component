@@ -1,0 +1,177 @@
+///| A Tester drawn by the native renderer's text and pictures from its first frame: what `film::film` builds for its
+///| own run, built here because a film of a gesture drives the Tester frame by frame itself (`film::film` takes only a
+///| drive script, whose steps cannot hold a finger down across a move and a pause, and tells nothing of where the
+///| finger is). Follows `film`'s private `native_tester` / `patch_native_text_and_images` at the pinned Invar rev.
+
+import "film"
+import "host"
+import "hostapi"
+import "ui"
+import "view"
+
+///| The native host's text, pictures and layers put in the Tester's fake host before its tree is built.
+fn native_patch(cur : hostapi::Host) -> Unit {
+  let native = host::native_host()
+  cur.font_metrics = native.font_metrics
+  cur.font_metrics_base = native.font_metrics_base
+  cur.font_cap_height = native.font_cap_height
+  cur.words_spaced = Some(fn() -> Int {
+    if (hostapi::host().env)("MBUI_AUTOSPACE") == "off" {
+      hostapi::words_spaced_none
+    } else {
+      native.words_spaced()
+    }
+  })
+  cur.rows_on_pixels = native.rows_on_pixels
+  cur.lines_on_pixels = native.lines_on_pixels
+  cur.shape = native.shape
+  cur.text_key = native.text_key
+  cur.glyph = native.glyph
+  cur.glyph_put = native.glyph_put
+  cur.glyph_picture = native.glyph_picture
+  cur.atlas_put_cover = native.atlas_put_cover
+  cur.atlas_size = native.atlas_size
+  cur.atlas_generation = native.atlas_generation
+  cur.glyphs_ahead = native.glyphs_ahead
+  let ext = hostapi::host_ext()
+  let native_ext = host::native_host_ext()
+  ext.atlas_pages_most = native_ext.atlas_pages_most
+  ext.atlas_pages_now = native_ext.atlas_pages_now
+  ext.atlas_pages = native_ext.atlas_pages
+  ext.atlas_initial_size = native_ext.atlas_initial_size
+  ext.layer_supported = native_ext.layer_supported
+  ext.layer_render = native_ext.layer_render
+  ext.layer_destroy = native_ext.layer_destroy
+  hostapi::set_shader_hooks(host::shader_create, host::shader_destroy, host::shader_run)
+  hostapi::set_layer_read_hook(host::layer_read_rgba)
+  cur.face_add = native.face_add
+  cur.face_add_bytes = native.face_add_bytes
+  cur.face_clear = native.face_clear
+  cur.face_add_family = native.face_add_family
+  cur.face_set_ligatures = native.face_set_ligatures
+  cur.set_host_autospace = native.set_host_autospace
+  cur.set_win_text_tuning = native.set_win_text_tuning
+  cur.word_at = native.word_at
+  cur.rn_glass_light_angle = native.rn_glass_light_angle
+  cur.image_load = native.image_load
+  cur.image_load_bytes = native.image_load_bytes
+  cur.image_info = native.image_info
+  cur.image_free = native.image_free
+  cur.image_pixels = native.image_pixels
+  cur.drawn_pixels = native.drawn_pixels
+  cur.drawn_pixels_of = native.drawn_pixels_of
+  cur.groups_here = native.groups_here
+  cur.group_set = native.group_set
+  cur.group_drop = native.group_drop
+  hostapi::set_host(cur)
+  // (pictures asked for on a frame decoded before it is presented, within ~2 s of real time)
+  ui::images_reset()
+  let native_now = native.now
+  ui::set_image_wait_hook(Some(fn() -> ((() -> Bool) -> Unit) {
+    let deadline = native_now() + 2000.0
+    let tries = ui::ref_new(0)
+    fn(poll_done : () -> Bool) -> Unit {
+      while tries.v < 200 {
+        if poll_done() || native_now() >= deadline {
+          return
+        }
+        host::pump_main_loop(10.0)
+        tries.v = tries.v + 1
+      }
+      let _ = poll_done()
+    }
+  }))
+}
+
+///| The native host as the offscreen renderer is called under, the Tester's settings kept.
+fn native_offscreen(prev : hostapi::Host) -> hostapi::Host {
+  let h = host::native_host()
+  h.system_dark = prev.system_dark
+  h.platform = prev.platform
+  h.keys_platform = prev.keys_platform
+  h.pointing = prev.pointing
+  h.native_pointing = prev.native_pointing
+  h.pointer_kinds = prev.pointer_kinds
+  h.hover_kinds = prev.hover_kinds
+  h.exit = prev.exit
+  h
+}
+
+///| The offscreen renderer made ready for `w × h` points at `scale`.
+fn native_init(w : Double, h : Double, scale : Double) -> Bool {
+  let prev = hostapi::host()
+  hostapi::set_host(native_offscreen(prev))
+  let ok = film::init_offscreen(w, h, scale)
+  hostapi::set_host(prev)
+  ok
+}
+
+///| A Tester of `tree`, natively measured and drawn, without the test-only frame audits (a film is not a test).
+fn native_tester(tree : (view::View) -> Unit, w : Double, h : Double, scale : Double, platform : Int, dark : Bool, transitions_only : Bool) -> ui::Tester {
+  let t = ui::Tester::tree(
+    tree,
+    w=w,
+    h=h,
+    scale=scale,
+    transitions_only=transitions_only,
+    platform=platform,
+    dark=dark,
+    corners_held=false,
+    unnamed_press_held=false,
+    unseen_press_held=false,
+    effect_in_view_held=false,
+    untracked_read_held=false,
+    fanout_limit=0,
+    begun=fn() { native_patch(hostapi::host()) },
+  )
+  t.check_looks(false)
+  t.corners_look(false)
+  t.motion = ui::MotionJudged::Count
+  t.set_rows_on_pixels(true)
+  if t.frame_requested() {
+    t.resize(w, h)
+  }
+  t
+}
+
+///| The Tester let go, the native ride groups it dropped flushed against the native host.
+fn native_dispose(t : ui::Tester) -> Unit {
+  ui::set_image_wait_hook(None)
+  t.dispose()
+  let prev = hostapi::host()
+  hostapi::set_host(native_offscreen(prev))
+  ui::flush_ride_groups_gone()
+  hostapi::set_host(prev)
+}
+
+///| A frame's instances (`film::prepare_metal_instances`) drawn into the film's frame buffer, the theme's canvas under
+///| them.
+fn native_draw_inst(inst : FixedArray[Float], count : Int, dark : Bool) -> Bool {
+  let bg = ui::tree_theme().bg
+  let (r, g, b) = if (bg & 0xFFL) != 0L {
+    (((bg >> 24) & 0xFFL).to_double() / 255.0, ((bg >> 16) & 0xFFL).to_double() / 255.0, ((bg >> 8) & 0xFFL).to_double() / 255.0)
+  } else if dark {
+    (0.0, 0.0, 0.0)
+  } else {
+    (1.0, 1.0, 1.0)
+  }
+  let prev = hostapi::host()
+  hostapi::set_host(native_offscreen(prev))
+  let ok = film::film_draw(inst, count, r, g, b)
+  hostapi::set_host(prev)
+  ok
+}
+
+///| Save the current offscreen frame buffer directly to a lossless 3x PNG at `path`.
+fn native_save_png(path : String) -> Bool {
+  let prev = hostapi::host()
+  hostapi::set_host(native_offscreen(prev))
+  let ok = film::save_snapshot(path)
+  hostapi::set_host(prev)
+  ok
+}
+
+///| Alias for `native_save_png` used by press-audit snapshot scripts.
+fn native_save_snapshot(path : String) -> Bool {
+  native_save_png(path)
+}

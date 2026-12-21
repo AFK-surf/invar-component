@@ -1,37 +1,135 @@
 #!/usr/bin/env bash
-# The one list of gates for invar-component, run before every commit and by CI.
+# The one list of gates for invar-component (Desktop + Mobile + Playground), run before every commit and by CI.
 #
-# usage: bash scripts/gates.sh [--commits BASE] [--native-only]
-#   --commits BASE  also look over the commits since BASE (scripts/check_hygiene.py --commits).
-#   --native-only   only what depends on the machine: the native checks and the tests. A second CI platform runs this,
-#                   the format, wasm32 and script gates being the same on every machine and run in full on the first.
+# usage: bash scripts/gates.sh [--commits BASE] [--native-only] [--scope all|desktop|mobile|playground] [--changed-from BASE] [--print-scope]
+#   --commits BASE       also look over the commits since BASE (scripts/check_hygiene.py --commits).
+#   --native-only        only what depends on the machine: the native checks and the tests. A second CI platform runs
+#                        this, the format, wasm32 and script gates being the same on every machine.
+#   --scope SCOPE        limit compiler checks/tests to all (default), desktop, mobile, or playground; all Python
+#                        static gates and selftests always run in full (non-native-only mode).
+#   --changed-from BASE  derive the minimal safe scope from `git diff --name-only --no-renames BASE...HEAD` (fail-open to all).
+#   --print-scope        print the resolved scope and exit 0 (useful for testing scope derivation).
+#
+# Note: packages/playground native unit tests (`pionc test --deps --json packages/playground`) are executed by
+# `packages/playground/verify.sh` rather than here, keeping single-job Linux/macOS CI under the 3-minute ceiling;
+# gates.sh still verifies playground formatting, registry completeness, native + wasm32 checks, and doc snippets.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
 native_only=0
+scope=""
+changed_from=""
+print_scope=0
 hygiene=()
+
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --native-only) native_only=1; shift ;;
+    --print-scope) print_scope=1; shift ;;
     --commits)
       [ "$#" -ge 2 ] || { echo "gates.sh: --commits needs a base" >&2; exit 2; }
       hygiene+=(--commits "$2"); shift 2 ;;
     --commits=*) hygiene+=("$1"); shift ;;
+    --scope)
+      [ "$#" -ge 2 ] || { echo "gates.sh: --scope needs a value" >&2; exit 2; }
+      scope="$2"; shift 2 ;;
+    --scope=*) scope="${1#--scope=}"; shift ;;
+    --changed-from)
+      [ "$#" -ge 2 ] || { echo "gates.sh: --changed-from needs a base" >&2; exit 2; }
+      changed_from="$2"; shift 2 ;;
+    --changed-from=*) changed_from="${1#--changed-from=}"; shift ;;
     *) echo "gates.sh: unknown argument $1" >&2; exit 2 ;;
   esac
 done
+
 if [ "$native_only" = 1 ] && [ "${#hygiene[@]}" -gt 0 ]; then
   echo "gates.sh: --commits is a script gate, not run with --native-only" >&2
   exit 2
 fi
+
+if [ -n "$scope" ]; then
+  case "$scope" in
+    all|desktop|mobile|playground) ;;
+    *) echo "gates.sh: invalid --scope '$scope' (expected all|desktop|mobile|playground)" >&2; exit 2 ;;
+  esac
+fi
+
+derive_scope() {
+  local base="$1"
+  local files
+  if ! files="$(git diff --name-only --no-renames "${base}...HEAD" 2>/dev/null)"; then
+    echo "all"
+    return
+  fi
+  if [ -z "$files" ]; then
+    echo "all"
+    return
+  fi
+  local has_desktop=0 has_mobile=0 has_playground=0 force_all=0
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    case "$f" in
+      packages/desktop_*|skills/invar-desktop|skills/invar-desktop/*)
+        has_desktop=1 ;;
+      packages/mobile_*|skills/invar-mobile|skills/invar-mobile/*|docs/mobile|docs/mobile/*)
+        has_mobile=1 ;;
+      packages/playground|packages/playground/*)
+        has_playground=1 ;;
+      *)
+        force_all=1 ;;
+    esac
+  done <<< "$files"
+  if [ "$force_all" = 1 ]; then
+    echo "all"
+  elif [ "$has_desktop" = 1 ] && [ "$has_mobile" = 1 ]; then
+    echo "all"
+  elif [ "$has_desktop" = 1 ]; then
+    echo "desktop"
+  elif [ "$has_mobile" = 1 ]; then
+    echo "mobile"
+  elif [ "$has_playground" = 1 ]; then
+    echo "playground"
+  else
+    echo "all"
+  fi
+}
+
+if [ -z "$scope" ]; then
+  if [ -n "$changed_from" ]; then
+    scope="$(derive_scope "$changed_from")"
+    if [ "$print_scope" = 0 ]; then
+      echo "[gates] derived scope from ${changed_from}...HEAD: ${scope}"
+    fi
+  else
+    scope="all"
+  fi
+fi
+
+if [ "$print_scope" = 1 ]; then
+  echo "$scope"
+  exit 0
+fi
+
 compiler="${PIONC:-pionc}"
-result="$(mktemp)"
-trap 'rm -f "$result"' EXIT
+TOTAL_START="$(date +%s)"
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "$tmpdir"' EXIT
 
 gate() {
   echo "+ pionc $*"
+  local out
+  out="$(mktemp)"
   local rc=0
-  "$compiler" "$@" > "$result" || rc=$?
-  python3 - "$1" "$result" "$rc" <<'PY'
+  local only_pkg=0
+  local arg
+  for arg in "$@"; do
+    if [ "$arg" = "--only-pkg" ]; then
+      only_pkg=1
+    fi
+  done
+  "$compiler" "$@" > "$out" || rc=$?
+  local py_rc=0
+  python3 - "$1" "$out" "$rc" "$only_pkg" <<'PY' || py_rc=$?
 import json
 import re
 import sys
@@ -78,71 +176,253 @@ for warning in result.get("warnings", []):
     ]
     if sorted(warning.get("sources", [])) != sorted(expected):
         sys.exit(f"Unexpected duplicate sources for {package}")
-if sys.argv[1] == "test" and (result.get("failed") != 0 or result.get("deps_skipped") != 0 or result.get("passed") != result.get("total")):
+only_pkg = len(sys.argv) > 4 and sys.argv[4] == "1"
+if sys.argv[1] == "test" and (result.get("failed") != 0 or (not only_pkg and result.get("deps_skipped") != 0) or result.get("passed") != result.get("total")):
     sys.exit("Workspace has failing or skipped tests")
 PY
+  rm -f "$out"
+  return "$py_rc"
 }
 
-if [ "$native_only" = 1 ]; then
-  gate check --json
+P_PIDS=()
+P_LOGS=()
+P_NAMES=()
+
+spawn_task() {
+  local name="$1"
+  shift
+  local log="$tmpdir/task_${#P_PIDS[@]}.log"
+  ( "$@" ) > "$log" 2>&1 &
+  P_PIDS+=("$!")
+  P_LOGS+=("$log")
+  P_NAMES+=("$name")
+}
+
+wait_tasks() {
+  local failed=0
+  local i
+  for i in "${!P_PIDS[@]}"; do
+    local rc=0
+    wait "${P_PIDS[$i]}" || rc=$?
+    if [ -s "${P_LOGS[$i]}" ]; then
+      cat "${P_LOGS[$i]}"
+    fi
+    if [ "$rc" -ne 0 ]; then
+      echo "[gates] FAILED task: ${P_NAMES[$i]} (exit=$rc)" >&2
+      failed=1
+    fi
+  done
+  P_PIDS=()
+  P_LOGS=()
+  P_NAMES=()
+  if [ "$failed" -ne 0 ]; then
+    exit 1
+  fi
+}
+
+check_glass_and_blur() {
+  if grep -rn --include='*.pion' -E 'import "lg"|import "glass"' packages/; then
+    echo "lg or glass package imported by the library" >&2
+    return 1
+  fi
+  if grep -rn --include='*.pion' -E 'Glass::|\.glass\(' packages/mobile_* | grep -v '^packages/mobile_ui/src/a_liquid_glass\.pion:'; then
+    echo "glass drawn outside packages/mobile_ui/src/a_liquid_glass.pion" >&2
+    return 1
+  fi
+  if grep -rn --include='*.pion' -E '\.blur\(' packages/mobile_* | grep -v -E '_test\.pion:|^packages/mobile_ui/src/(a_backdrop_blur|a_run_screen|amount_display)\.pion:|^packages/mobile_pages/'; then
+    echo "blur outside a_backdrop_blur.pion, a_run_screen.pion and amount_display.pion" >&2
+    return 1
+  fi
+}
+
+desktop_test_pkgs() {
+  local args=(-p desktop_tokens -p desktop_icon_pack -p desktop_ui -p desktop_audit)
+  if [ -d packages/desktop_pages ]; then
+    args+=(-p desktop_pages)
+  fi
+  gate test --json "${args[@]}"
+}
+
+task_desktop_wasm_and_tools() {
+  local package
+  for package in desktop_tokens desktop_icon_pack desktop_ui desktop_audit; do
+    gate check --target wasm32 --json "packages/$package"
+  done
+  if [ -d packages/desktop_pages ]; then
+    gate check --target wasm32 --json packages/desktop_pages
+  fi
   gate check --json packages/desktop_shots
   gate check --json packages/desktop_bench
-  if [ -d packages/desktop_films ]; then
-    gate check --json packages/desktop_films
-  fi
-  gate test --json
-  if [ -d packages/playground ]; then
-    gate check --json packages/playground
-    if [ "$(uname -s)" = Darwin ] || [ -f /usr/include/gtk-4.0/gtk/gtk.h ]; then
-      gate test --deps --json packages/playground
-    else
-      echo "note: skipping packages/playground native test link (missing GTK4 headers for invar host)"
-    fi
-  fi
-  exit 0
-fi
+}
 
-gate fmt --check --json
-gate check --json
-for package in desktop_tokens desktop_icon_pack desktop_ui desktop_audit; do
-  gate check --target wasm32 --json "packages/$package"
-done
-if [ -d packages/desktop_pages ]; then
-  gate check --target wasm32 --json packages/desktop_pages
-fi
-# The picture and benchmark programs link the native renderer: type-checked here, run by hand.
-gate check --json packages/desktop_shots
-gate check --json packages/desktop_bench
-if [ -d packages/desktop_films ]; then
-  gate check --json packages/desktop_films
-  gate check --target wasm32 --json packages/desktop_films
-fi
-# Every manifest and lock (including tool packages outside the workspace) pins the root pion.toml's Invar rev.
-python3 scripts/check_invar_rev.py
-gate test --json
+task_mobile_wasm_and_tools() {
+  local package
+  for package in mobile_tokens mobile_icon_pack mobile_ui mobile_audit mobile_pages; do
+    gate check --target wasm32 --json "packages/$package"
+  done
+  gate check --json packages/mobile_shots
+  gate check --json packages/mobile_bench
+  gate check --json packages/mobile_films
+  gate check --target wasm32 --json packages/mobile_films
+}
 
-# Comment-stripped, JSX-aware static gates: public hygiene, strict layer direction & atom-only painting
-# (including zero painting/upward imports in desktop_tokens and desktop_icon_pack), and design-language architecture
-# (single glass atom, zero bare colors/radius/spacing/weight, motion, hover/cursor, optical alignment).
-python3 scripts/check_hygiene.py ${hygiene[@]+"${hygiene[@]}"}
-python3 scripts/check_layers.py
-python3 scripts/check_arch.py
-# Red/green counterexample selftest for layering, architecture, hygiene, Invar rev, and gates.sh CLI.
-python3 scripts/selftest_gates.py
-# Strict Playground gate when packages/playground is present.
-if [ -d packages/playground ]; then
+# All Python static gates and all 3 selftest suites always run regardless of --scope so no PR can bypass
+# cross-paradigm, glass/blur, layer/arch, hygiene, or monorepo selftest checks.
+task_static_gates_all() {
+  check_glass_and_blur
+  python3 scripts/check_hygiene.py ${hygiene[@]+"${hygiene[@]}"}
+  python3 scripts/check_layers.py --scope all
+  python3 scripts/check_arch.py --scope all
+  python3 scripts/check_showcase.py
+  python3 scripts/selftest_gates.py
+}
+
+task_playground_checks_only() {
+  if [ -f packages/playground/registry.py ]; then
+    echo "+ python3 packages/playground/registry.py"
+    python3 packages/playground/registry.py
+  fi
+  gate check --target wasm32 --json packages/playground
+}
+
+task_playground_checks_all() {
   if [ -f packages/playground/registry.py ]; then
     echo "+ python3 packages/playground/registry.py"
     python3 packages/playground/registry.py
   fi
   gate fmt --check --json packages/playground/src/*.pion
   gate check --json packages/playground
+  gate check --target wasm32 --json packages/playground
+}
+
+if [ "$native_only" = 1 ]; then
+  t0="$(date +%s)"
+  case "$scope" in
+    all)
+      gate check --json
+      spawn_task "desktop_shots" gate check --json packages/desktop_shots
+      spawn_task "desktop_bench" gate check --json packages/desktop_bench
+      spawn_task "mobile_shots" gate check --json packages/mobile_shots
+      spawn_task "mobile_bench" gate check --json packages/mobile_bench
+      spawn_task "mobile_films" gate check --json packages/mobile_films
+      if [ -d packages/playground ]; then
+        spawn_task "playground_check" gate check --json packages/playground
+      fi
+      wait_tasks
+      echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
+      t1="$(date +%s)"
+      gate test --json
+      echo "[gates] native-test: $(( $(date +%s) - t1 ))s"
+      ;;
+    desktop)
+      gate check --json
+      spawn_task "desktop_shots" gate check --json packages/desktop_shots
+      spawn_task "desktop_bench" gate check --json packages/desktop_bench
+      if [ -d packages/playground ]; then
+        spawn_task "playground_check" gate check --json packages/playground
+      fi
+      wait_tasks
+      echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
+      t1="$(date +%s)"
+      desktop_test_pkgs
+      echo "[gates] native-test: $(( $(date +%s) - t1 ))s"
+      ;;
+    mobile)
+      gate check --json
+      spawn_task "mobile_shots" gate check --json packages/mobile_shots
+      spawn_task "mobile_bench" gate check --json packages/mobile_bench
+      spawn_task "mobile_films" gate check --json packages/mobile_films
+      if [ -d packages/playground ]; then
+        spawn_task "playground_check" gate check --json packages/playground
+      fi
+      wait_tasks
+      echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
+      t1="$(date +%s)"
+      gate test --json -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
+      echo "[gates] native-test: $(( $(date +%s) - t1 ))s"
+      ;;
+    playground)
+      if [ -d packages/playground ]; then
+        gate check --json packages/playground
+      fi
+      echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
+      ;;
+  esac
+  echo "[gates] total (native-only, scope=${scope}): $(( $(date +%s) - TOTAL_START ))s"
+  exit 0
+fi
+
+# --- Batch 1: fast preflight (format, invar rev, cross-paradigm, native workspace check) ---
+t1="$(date +%s)"
+if [ "$scope" = "playground" ]; then
+  python3 scripts/check_invar_rev.py
+  python3 scripts/check_cross_paradigm.py
+  if [ -d packages/playground ]; then
+    gate fmt --check --json packages/playground/src/*.pion
+    gate check --json packages/playground
+  fi
+else
+  gate fmt --check --json
+  python3 scripts/check_invar_rev.py
+  python3 scripts/check_cross_paradigm.py
+  gate check --json
+fi
+echo "[gates] batch-1 (preflight, scope=${scope}): $(( $(date +%s) - t1 ))s"
+
+# --- Batch 2: parallel read-only gates (full static python gates + scoped wasm32/tool/playground checks) ---
+t2="$(date +%s)"
+spawn_task "static_gates_all" task_static_gates_all
+case "$scope" in
+  all)
+    spawn_task "desktop_wasm_and_tools" task_desktop_wasm_and_tools
+    spawn_task "mobile_wasm_and_tools" task_mobile_wasm_and_tools
+    if [ -d packages/playground ]; then
+      spawn_task "playground_checks_all" task_playground_checks_all
+    fi
+    ;;
+  desktop)
+    spawn_task "desktop_wasm_and_tools" task_desktop_wasm_and_tools
+    if [ -d packages/playground ]; then
+      spawn_task "playground_checks_all" task_playground_checks_all
+    fi
+    ;;
+  mobile)
+    spawn_task "mobile_wasm_and_tools" task_mobile_wasm_and_tools
+    if [ -d packages/playground ]; then
+      spawn_task "playground_checks_all" task_playground_checks_all
+    fi
+    ;;
+  playground)
+    if [ -d packages/playground ]; then
+      spawn_task "playground_checks_only" task_playground_checks_only
+    fi
+    ;;
+esac
+
+wait_tasks
+echo "[gates] batch-2 (parallel checks, scope=${scope}): $(( $(date +%s) - t2 ))s"
+
+# Run check_snippets.py serially after parallel read-only tasks because it writes/removes a temporary .pion file
+# inside packages/playground/src/, avoiding TOCTOU races with check_hygiene.py and check_arch.py.
+if [ -d packages/playground ] && { [ "$scope" = "all" ] || [ "$scope" = "desktop" ] || [ "$scope" = "playground" ]; }; then
   echo "+ python3 scripts/check_snippets.py"
   python3 scripts/check_snippets.py
-  gate check --target wasm32 --json packages/playground
-  if [ "$(uname -s)" = Darwin ] || [ -f /usr/include/gtk-4.0/gtk/gtk.h ]; then
-    gate test --deps --json packages/playground
-  else
-    echo "note: skipping packages/playground native test link (missing GTK4 headers for invar host)"
-  fi
 fi
+
+# --- Batch 3: workspace unit tests (scoped) ---
+t3="$(date +%s)"
+case "$scope" in
+  all)
+    gate test --json
+    ;;
+  desktop)
+    desktop_test_pkgs
+    ;;
+  mobile)
+    gate test --json -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
+    ;;
+  playground)
+    ;;
+esac
+echo "[gates] batch-3 (tests, scope=${scope}): $(( $(date +%s) - t3 ))s"
+echo "[gates] total (scope=${scope}): $(( $(date +%s) - TOTAL_START ))s"

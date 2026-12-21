@@ -1,0 +1,811 @@
+///| A grey group whose rows a finger puts in another order (`SPEC.md` §2.7), as a sheet that customises a sidebar
+///| holds one: each row a well's `Row` (`as_row`), `52pt`, a `≡` grip at its end (`Trailing::Grip`).
+///|
+///| The grip takes a drag the moment the finger goes down; anywhere else on a row, a finger held still there for a long
+///| press (`ui::long_press_ms`) takes it, with a tick as the row lifts (a finger that strays first is the page's to
+///| scroll; let go without moving, the row is set down where it was). Either way the row lifts
+///| (`reorder_lift_scale`, the `overlay` shadow) and follows the finger one to one, moved by the host alone, the others making way on `m_reorder` from wherever
+///| they are drawn, so the finger can turn back mid-way without a jump. Held near the top or the foot of what scrolls
+///| round the list (clear of the status bar and the home indicator), that scrolls on by itself (at one steady speed,
+///| `mobile_tokens::edge_scroll_speed`), the row kept under the finger as the rows pass under it; with motion reduced nothing
+///| scrolls by itself. Called off (the system takes the touch), the row falls back to where it was taken from. The
+///| others make way by places, not by points: a row goes to the place on the other side of the lifted one only as the
+///| lifted row passes the middle of the way to it (`reorder_landing_by`), so a move of the finger that crosses no middle
+///| moves the lifted row alone (one way put, nothing else said, nothing laid out), and one that crosses some sets off
+///| those rows alone, each once. The lifted row is drawn over the list on a whole card, so what it passes over is hidden
+///| under it, never two lines of words in one place. Let go, the row springs into its place, a selection tick says it
+///| landed, and `on_move(from, to)` is told. Every row stands at its place by a way of its own (never laid out again
+///| for a move), so a new order said while rows are still on their way takes them on from where they are.
+
+import "headless"
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| `order` with what stands at `from` moved to `to`.
+pub fn reorder_moved(order : Array[String], from : Int, to : Int) -> Array[String] {
+  let out = order.copy()
+  if from < 0 || from >= out.length() || to < 0 || to >= out.length() || from == to {
+    return out
+  }
+  let k = out.remove(from)
+  out.insert(to, k)
+  out
+}
+
+///| Where a row stands while another is held: `c` its place among the rows not held, `at` where the held row would
+///| land, `pos` where the held row is drawn (in rows), `last` the last place. Its place (`c`, or `c + 1` past the gap)
+///| plus its share of the held row's lean: leaning `d = pos − at` towards the `k` rows on one side, the nearest gives
+///| way `d·(k−1)/k`, the next `d·(k−2)/k` and so on, the farthest none, so every meeting overlaps `d/k`.
+pub fn reorder_making_way(c : Int, at : Int, pos : Double, last : Int) -> Double {
+  let place = if c < at { c } else { c + 1 }
+  let d = pos - at.to_double()
+  let share = if d > 0.0 && c >= at {
+    let k = (last - at).to_double()
+    let i = (c - at + 1).to_double()
+    if k > 0.0 { d * (k - i) / k } else { 0.0 }
+  } else if d < 0.0 && c < at {
+    let k = at.to_double()
+    let i = (at - c).to_double()
+    if k > 0.0 { d * (k - i) / k } else { 0.0 }
+  } else {
+    0.0
+  }
+  place.to_double() + share
+}
+
+///| How much each meeting overlaps (in rows) if the row held at `pos` would land at `at`: its lean shared among the
+///| rows on that side (none there to share it: as good as never).
+fn list_reorder_crowding(at : Int, pos : Double, last : Int) -> Double {
+  let d = pos - at.to_double()
+  let k = if d > 0.0 { last - at } else { at }
+  if d == 0.0 {
+    0.0
+  } else if k <= 0 {
+    1.0e9
+  } else {
+    (if d > 0.0 { d } else { -d }) / k.to_double()
+  }
+}
+
+///| Where the row held at `pos` would land: of the two places beside it, the one leaving the less to share, staying at
+///| `now` unless the other is clearly better (no flicker at the turn).
+pub fn reorder_landing(pos : Double, now : Int, last : Int) -> Int {
+  let last = if last < 0 { 0 } else { last }
+  let pos = list_reorder_clamp(pos, 0.0, last.to_double())
+  let lo = pos.floor().to_int()
+  let hi = if lo + 1 > last { last } else { lo + 1 }
+  let (a, b) = (list_reorder_crowding(lo, pos, last), list_reorder_crowding(hi, pos, last))
+  let best = if a <= b { lo } else { hi }
+  if (now == lo || now == hi) && list_reorder_crowding(now, pos, last) <= list_reorder_crowding(best, pos, last) + 0.02 {
+    now
+  } else {
+    best
+  }
+}
+
+///| Where a row not held stands while another is: `c` its place among the rows not held, `at` the place the held row
+///| would land at. Its own place before the gap the held row leaves, the next one past it.
+pub fn reorder_place(c : Int, at : Int) -> Int {
+  if c < at { c } else { c + 1 }
+}
+
+///| Where the row held at `pos` (in rows) would land, by places: at `now` until it is past the middle of the way to
+///| another place by `mobile_tokens::reorder_turn_slack` (no flicker at the turn), then at the place nearest it, however
+///| many it passed in one move. `last` the last place.
+pub fn reorder_landing_by(pos : Double, now : Int, last : Int) -> Int {
+  let last = if last < 0 { 0 } else { last }
+  let p = list_reorder_clamp(pos, 0.0, last.to_double())
+  if now >= 0 && now <= last && (p - now.to_double()).abs() <= 0.5 + mobile_tokens::reorder_turn_slack {
+    now
+  } else {
+    let r = (p + 0.5).floor().to_int()
+    if r > last { last } else { r }
+  }
+}
+
+///|
+fn list_reorder_max_of(a : Double, b : Double) -> Double {
+  if a > b { a } else { b }
+}
+
+///|
+fn list_reorder_min_of(a : Double, b : Double) -> Double {
+  if a < b { a } else { b }
+}
+
+///|
+fn list_reorder_max_int(a : Int, b : Int) -> Int {
+  if a > b { a } else { b }
+}
+
+///|
+fn list_reorder_min_int(a : Int, b : Int) -> Int {
+  if a < b { a } else { b }
+}
+
+///| How near an end of the well (in places) a row's way must start or end for its corners to follow where it is drawn:
+///| two, wider than any way of a row's reaches past where it set out or goes (a row turned back on its way goes on a
+///| little first).
+let list_reorder_end_places : Int = 2
+
+///|
+fn list_reorder_clamp(x : Double, lo : Double, hi : Double) -> Double {
+  if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+///| Above this many rows `ReorderList` mounts only the visible viewport window plus overscan buffer and the grabbed row.
+let list_reorder_window_threshold : Int = 40
+
+///| Overscan rows mounted above and below the visible window.
+let list_reorder_window_buf : Int = 4
+
+///| One row's live handles kept by `ReorderList` so slot updates and long-press hit testing run without per-row global
+///| signal subscriptions.
+struct ListReorderRow {
+  row : view::View
+  way : motion::NodeWay
+  grip : signals::Ref[Option[view::View]]
+  take : (Double) -> Unit
+  reanchor : (Double) -> Unit
+  fall_back : () -> Unit
+}
+
+///| A grey group of rows to put in order: `items` by their titles (each title one row, its key), `icon` a row's glyph
+///| and `badge` its count (`""`: none), by title. Dropping a row tells `on_move(from, to)`; the list shows the new order
+///| at once and keeps to `items` as it changes.
+#render_thread
+pub fn ReorderList(
+  parent : view::View,
+  items~ : () -> Array[String],
+  icon? : (String) -> String,
+  badge? : (String) -> String,
+  on_move~ : (Int, Int) -> Unit,
+  label~ : String,
+) -> view::View {
+  list_reorder_in(parent, items~, icon?=icon, badge?=badge, on_move~, label~)
+}
+
+///| Package-private body of `ReorderList` with optional local test hooks (`on_map_build`, `on_slot_sync`) so tests
+///| never require global mutable counters.
+#render_thread
+fn list_reorder_in(
+  parent : view::View,
+  items~ : () -> Array[String],
+  icon? : (String) -> String,
+  badge? : (String) -> String,
+  on_move~ : (Int, Int) -> Unit,
+  label~ : String,
+  on_map_build? : (Int) -> Unit,
+  on_slot_sync? : () -> Unit,
+) -> view::View {
+  parent.box(fn(w : view::View) -> Unit {
+    let _ = list_well_room(surface(w, SurfaceKind::Well), parent)
+    // (its rows a group of their own: never counted as rows of a separated group round it)
+    separated_ctx.provide_is(w, None)
+    said_group(w, label)
+    let rh = mobile_tokens::well_row_h
+    // (the order shown: `items`, or a drop's ahead of it; a memoized `key -> index` map rebuilt only when `order`
+    // changes; the row held, where it currently stands in `order`, where it would land, and its drag position)
+    let init_items = signals::untracked(items)
+    let order = signals::signal(init_items)
+    let last_slot : signals::Signal[Double] = signals::broadcast_signal((if init_items.length() > 0 { init_items.length() - 1 } else { 0 }).to_double())
+    let index_map = signals::computed_ref(fn(_prev : Option[Map[String, Int]]) -> Map[String, Int] {
+      let arr = order.get()
+      let m : Map[String, Int] = Map::new()
+      for i, k in arr {
+        m.set(k, i)
+      }
+      match on_map_build {
+        Some(tell) => tell(arr.length())
+        None => ()
+      }
+      m
+    })
+    let index_of = fn(key : String) -> Int {
+      match signals::untracked(fn() { index_map.get() }).get(key) {
+        Some(i) => i
+        None => -1
+      }
+    }
+    let held : signals::Ref[Option[String]] = ui::ref_new(None)
+    let held_key : signals::Signal[Option[String]] = signals::signal(None)
+    // (the row held, as each row asks whether it is the one: told to that row alone, not to every row of a long list)
+    let lifting : signals::Keyed[String] = signals::keyed()
+    let hold = fn(k : Option[String]) {
+      held.v = k
+      signals::batch(fn() {
+        held_key.set(k)
+        lifting.set(match k {
+          Some(x) => [x]
+          None => []
+        })
+      })
+    }
+    let w_geom : signals::Signal[(Double, Double)] = signals::signal((0.0, 0.0))
+    let sv_geom : signals::Signal[(Double, Double)] = signals::signal((0.0, 0.0))
+    let stop_w_layout = w.on_layout(fn(_x, y, _w, h) { w_geom.set((y, h)) })
+    let stop_sv_layout = match w.scroll_holding() {
+      Some(s) =>
+      match s.shown_by() {
+        Some(sv) => sv.on_layout(fn(_x, y, _w, h) { sv_geom.set((y, h)) })
+        None => fn() { }
+      }
+      None => fn() { }
+    }
+    let window_range = signals::computed(fn(_prev : Option[(Int, Int)]) -> (Int, Int) {
+      let n = order.get().length()
+      if n <= list_reorder_window_threshold {
+        return (0, n)
+      }
+      let (w_y, w_h) = w_geom.get()
+      let (rel_top, vh) = match w.scroll_holding() {
+        Some(s) => {
+          let sc = s.drawn_now()
+          let (sv_y, sv_h) = sv_geom.get()
+          match s.shown_by() {
+            Some(sv) => {
+              let h = if sv_h > 1.0 { sv_h } else { let wh = sv.window_h(); if wh > 1.0 { wh } else { 900.0 } }
+              let top = if sv_h > 1.0 && w_h > 1.0 { sv_y - w_y } else { sc }
+              (top, h)
+            }
+            None => (sc, 900.0)
+          }
+        }
+        None => {
+          let wh = w.window_h()
+          let h = if wh > 1.0 { wh } else { 900.0 }
+          let top = if w_h > 1.0 { -w_y } else { 0.0 }
+          (top, h)
+        }
+      }
+      let lo0 = (rel_top / rh).floor().to_int() - list_reorder_window_buf
+      let hi0 = ((rel_top + vh) / rh).ceil().to_int() + list_reorder_window_buf
+      let lo = if lo0 < 0 { 0 } else if lo0 > n { n } else { lo0 }
+      let hi = if hi0 < lo { lo } else if hi0 > n { n } else { hi0 }
+      (lo, hi)
+    })
+    let mounted_keys = fn() -> Array[String] {
+      let arr = order.get()
+      let n = arr.length()
+      let (lo0, hi0) = window_range.get()
+      let lo = if lo0 < 0 { 0 } else if lo0 > n { n } else { lo0 }
+      let hi = if hi0 < lo { lo } else if hi0 > n { n } else { hi0 }
+      let out : Array[String] = []
+      let hk = held_key.get()
+      let mut has_held = false
+      for i = lo; i < hi; i = i + 1 {
+        let k = arr[i]
+        if hk == Some(k) {
+          has_held = true
+        }
+        out.push(k)
+      }
+      match hk {
+        Some(k) if !has_held =>
+        if index_of(k) >= 0 {
+          out.push(k)
+        }
+        _ => ()
+      }
+      out
+    }
+    // (the row held: where it stood in `order` as it was taken, the place it would land at, where it was drawn (in
+    // rows) as last told)
+    let from = ui::ref_new(0)
+    let at = ui::ref_new(0)
+    let pos = ui::ref_new(0.0)
+    let row_entries : Map[String, ListReorderRow] = Map::new()
+    // (a long press holds it: no drag of the grip's; the scroll round the list as the row was taken; the hand past its
+    // edge as said (points a ms); what calls off the next look at where it would land)
+    let pressed_long = ui::ref_new(false)
+    let long_off : signals::Ref[() -> Unit] = ui::ref_new(fn() { })
+    let strayed = ui::ref_new(false)
+    let scroll_from = ui::ref_new(0.0)
+    let edge_v = ui::ref_new(0.0)
+    let edge_off : signals::Ref[() -> Unit] = ui::ref_new(fn() { })
+    // (where a held finger scrolls the list on by itself, in the window: worked out at a drag's first move, not on
+    // every move; again as the row is taken anew)
+    let edge_zone : signals::Ref[Option[(Double, Double)]] = ui::ref_new(None)
+    let scrolled = fn() -> Double {
+      match (w.scroll_holding(), ui::view_tree()) {
+        (Some(s), Some(tr)) => s.at(tr)
+        _ => 0.0
+      }
+    }
+    let edge_stop = fn() {
+      (edge_off.v)()
+      edge_off.v = fn() { }
+      if edge_v.v != 0.0 {
+        edge_v.v = 0.0
+        if w.scroll_holding() is Some(s) {
+          s.edge_toward(0.0)
+        }
+      }
+    }
+    let _ = w.owns(fn() {
+      edge_stop()
+      (long_off.v)()
+      long_off.v = fn() { }
+      stop_w_layout()
+      stop_sv_layout()
+      index_map.dispose()
+      window_range.dispose()
+    })
+    let _ = w.height(view::Live::By(fn() { Some(order.get().length().to_double() * rh) }))
+    // (a row come or gone: the well laid out once for its new height, then drawn there by the compositor on
+    // `m_reorder` as its rows make way, from where it is drawn; what stands under it in its column riding its foot.
+    // Never a cut: a switch beside it taking a row out answers the press with every frame steady. A drag puts rows in
+    // another order, never another count: nothing of it moves for that. Said of the well, so all of it goes with it)
+    let count = fn() { order.get().length() }
+    let riders : Array[view::NodeId] = []
+    let moves_of : signals::Ref[Option[motion::Moves]] = signals::ref_new(None)
+    let ride_under = fn() {
+      guard moves_of.v is Some(moves) else { return }
+      let mut after = false
+      for k in parent.kids() {
+        if after && !riders.contains(k.id()) {
+          riders.push(k.id())
+          moves.moves_with(k)
+        }
+        if k.id() == w.id() {
+          after = true
+        }
+      }
+    }
+    // (a row come or gone is the well's own cause, judged so as it is told: what stands under it now rides its foot,
+    // and its height makes its way where only a transition moves things; with motion reduced, there at once. Said
+    // before what moves for it, so both are so when that sets out)
+    w.reacts(count, fn(_n : Int) -> Unit {
+      ride_under()
+      if !signals::untracked(ui::reduced_motion) {
+        view::transition(fn() { () }, within=parent)
+      }
+    }, at_start=false)
+    let moves = motion::moves_for(w, count, spec=mobile_tokens::m_reorder)
+    moves_of.v = Some(moves)
+    moves.reshapes(w)
+    signals::after_flush(fn() { ride_under() })
+    let tell_slot = fn() {
+      match on_slot_sync {
+        Some(tell) => tell()
+        None => ()
+      }
+    }
+    let last_place = fn() -> Int {
+      let n = order.untracked().length()
+      if n > 0 { n - 1 } else { 0 }
+    }
+    // (the place of the row of `key`, standing at `j` in `order`: `j`, or while another is held its place round the
+    // gap that one leaves)
+    let place_at = fn(key : String, j : Int) -> Double {
+      match held.v {
+        Some(k) if k != key => reorder_place(if j > from.v { j - 1 } else { j }, at.v).to_double()
+        _ => j.to_double()
+      }
+    }
+    let slot_for = fn(key : String) -> Double {
+      let j = index_of(key)
+      if j < 0 { 0.0 } else { place_at(key, j) }
+    }
+    // (the row of `key`, where mounted, off to `s` on `m_reorder` from where it is drawn, unless it goes there already)
+    let send = fn(key : String, s : Double) {
+      match row_entries.get(key) {
+        Some(entry) => {
+          tell_slot()
+          if entry.way.target() != s {
+            mobile_tokens::go_way(entry.way, entry.row, s, mobile_tokens::m_reorder, reach=rh, tint=0.0, marks_turn=true)
+          }
+        }
+        None => ()
+      }
+    }
+    // (every mounted row but the one held to its place: as the order changes and as a drag ends, never on a move)
+    let sync_slots = fn() {
+      let arr = order.untracked()
+      let n = arr.length()
+      let (lo0, hi0) = signals::untracked(fn() { window_range.get() })
+      let lo = if lo0 < 0 { 0 } else if lo0 > n { n } else { lo0 }
+      let hi = if hi0 < lo { lo } else if hi0 > n { n } else { hi0 }
+      for j = lo; j < hi; j = j + 1 {
+        let k = arr[j]
+        if held.v != Some(k) {
+          send(k, place_at(k, j))
+        }
+      }
+    }
+    // (the held row's landing place from `at` to `to`: the rows between the two, those mounted, cross the gap, each
+    // off to its new place once; no other row is touched)
+    let make_way = fn(to : Int) {
+      let a = at.v
+      if to == a {
+        return
+      }
+      at.v = to
+      let arr = order.untracked()
+      let n = arr.length()
+      let f = from.v
+      let (wlo, whi) = signals::untracked(fn() { window_range.get() })
+      // (the rows not held at places `lo` … `hi - 1` among themselves, those of them in the window (a row's place
+      // among the rest is its index or one less))
+      let lo = list_reorder_max_int(if a < to { a } else { to }, wlo - 1)
+      let hi = list_reorder_min_int(if a < to { to } else { a }, whi)
+      for c = lo; c < hi; c = c + 1 {
+        let j = if c < f { c } else { c + 1 }
+        if j >= 0 && j < n {
+          send(arr[j], reorder_place(c, to).to_double())
+        }
+      }
+    }
+    let cancel_drag = fn() {
+      edge_stop()
+      (long_off.v)()
+      long_off.v = fn() { }
+      pressed_long.v = false
+      hold(None)
+    }
+    w.reacts(items, fn(now : Array[String]) -> Unit {
+      if now == order.untracked() {
+        return
+      }
+      let next_last = if now.length() > 0 { now.length() - 1 } else { 0 }
+      match held.v {
+        Some(hk) => {
+          let mut found = -1
+          for i, k in now {
+            if k == hk {
+              found = i
+              break
+            }
+          }
+          if found < 0 {
+            signals::batch(fn() {
+              order.set(now)
+              last_slot.set(next_last.to_double())
+              cancel_drag()
+            })
+            sync_slots()
+          } else {
+            from.v = found
+            let (cur_p, target_past) = match row_entries.get(hk) {
+              Some(entry) => (entry.way.value_at(entry.row.cause_at()), entry.way.target() > next_last.to_double())
+              None => (pos.v, pos.v > next_last.to_double())
+            }
+            let clamped = list_reorder_clamp(cur_p, 0.0, next_last.to_double())
+            if cur_p != clamped || target_past || edge_v.v != 0.0 {
+              edge_stop()
+              match row_entries.get(hk) {
+                Some(entry) => (entry.reanchor)(clamped)
+                None => ()
+              }
+            }
+            pos.v = clamped
+            at.v = reorder_landing_by(clamped, if at.v > next_last { next_last } else { at.v }, next_last)
+            signals::batch(fn() {
+              order.set(now)
+              last_slot.set(next_last.to_double())
+            })
+            sync_slots()
+          }
+        }
+        None => {
+          signals::batch(fn() {
+            order.set(now)
+            last_slot.set(next_last.to_double())
+          })
+          sync_slots()
+        }
+      }
+    }, at_start=false)
+    // (a single window-level press observer for long-press initiation so N rows never fan out on `window_held`)
+    w.reacts(fn() { w.window_held() }, at_start=false, fn(down : Bool) -> Unit {
+      (long_off.v)()
+      long_off.v = fn() { }
+      if down {
+        if held.v is None {
+          let (dx, dy) = w.window_down_point()
+          let (wx, wy, ww, wh) = w.rect()
+          if dx >= wx && dx < wx + ww && dy >= wy && dy < wy + wh {
+            let idx = ((dy - wy) / rh).floor().to_int()
+            let arr = order.untracked()
+            if idx >= 0 && idx < arr.length() {
+              let key = arr[idx]
+              match row_entries.get(key) {
+                Some(entry) => {
+                  let (rx, ry, rw, rhh) = entry.row.rect()
+                  let gx = match entry.grip.v {
+                    Some(g) => g.rect().0
+                    None => rx + rw
+                  }
+                  if dx >= rx && dx < gx && dy >= ry && dy < ry + rhh {
+                    strayed.v = false
+                    long_off.v = entry.row.at_moment(entry.row.cause_at() + ui::long_press_ms, fn() {
+                      long_off.v = fn() { }
+                      if !strayed.v && held.v is None && index_of(key) >= 0 && signals::untracked(fn() { w.window_held() }) {
+                        pressed_long.v = true
+                        (entry.take)(dy)
+                        // (a row lifted to be carried: the heavier press, medium)
+                        mobile_tokens::haptic_impact()
+                      }
+                    })
+                  }
+                }
+                None => ()
+              }
+            }
+          }
+        }
+      } else if pressed_long.v {
+        match held.v {
+          Some(hk) =>
+          match row_entries.get(hk) {
+            Some(entry) => (entry.fall_back)()
+            None => cancel_drag()
+          }
+          None => ()
+        }
+      }
+    })
+    w.each(mounted_keys, fn(k : String) -> String { k }, at_once=true, fn(row : view::View, item : signals::Signal[String]) -> Unit {
+      let key = item.untracked()
+      let way = motion::NodeWay::new(slot_for(key))
+      let lifted = fn() { lifting.has(key) }
+      let lift = mobile_tokens::way_on(row, lifted, spec=mobile_tokens::m_press)
+      let _ = row
+      .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
+      .height(view::Live::Is(Some(rh)))
+      // (over the list while held and till it is set down: told as its lift is said and as that ends, never as it goes)
+      .drawn_over_in(w, view::Live::By(fn() { lifted() || lift.target() > 0.0 || lift.goes(row) }))
+      .scale(view::Live::By(fn() { 1.0 + (mobile_tokens::reorder_lift_scale - 1.0) * lift.shown(row) }))
+      // (a piece of the well, whole all along (what it passes over hidden, never seen through it): the well's corners
+      // where it stands at an end of the well, a lifted card's all round, turning from one to the other as it lifts,
+      // its shadow coming as it rises. Held, its way is not read (a move of the finger works out no corners); at rest
+      // or on a way that keeps clear of the well's ends, the clock is not read: none of the well's corners there)
+      let _ = surface(
+        row,
+        SurfaceKind::Well,
+        lift=SurfaceLift::Overlay,
+        part_of=true,
+        corners_by=fn() {
+          let l = lift.shown(row)
+          let th = mobile_tokens::theme(row)
+          let card = th.corner(mobile_tokens::reorder_lift_radius)
+          if l >= 1.0 {
+            return (card, card, card, card)
+          }
+          let last = last_slot.get()
+          let to = way.target()
+          let set_out = way.starts_at()
+          let from_p = if set_out >= 0.0 { way.value_at(set_out) } else { to }
+          let reach = list_reorder_end_places.to_double()
+          let ends = fn(x : Double) -> Bool { x < reach || x > last - reach }
+          let p = if ends(to) || ends(from_p) { way.shown(row) } else { to }
+          let well_r = th.corner(mobile_tokens::r_l)
+          let top = well_r * list_reorder_clamp(1.0 - p, 0.0, 1.0)
+          let bottom = well_r * list_reorder_clamp(1.0 - (last - p), 0.0, 1.0)
+          let t = top + (card - top) * l
+          let b = bottom + (card - bottom) * l
+          (t, t, b, b)
+        },
+        lift_shown=fn() { lift.shown(row) },
+      )
+      let _ = mobile_tokens::moved_by_way(row, way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (0.0, way.value_at(t) * rh) })
+      // (where the row stood as it was taken, in rows, and the finger then, in the window; and the last finger y seen)
+      let start = ui::ref_new((0.0, 0.0))
+      let last_wy = ui::ref_new(0.0)
+      let reanchor = fn(clamped : Double) {
+        way.put(clamped)
+        start.v = (clamped, last_wy.v)
+        scroll_from.v = scrolled()
+        edge_zone.v = None
+      }
+      // (taken: lifted where it is drawn now, the finger then at `wy`)
+      let take = fn(wy : Double) {
+        let i = index_of(key)
+        if i < 0 {
+          return
+        }
+        let here = way.value_at(row.cause_at())
+        way.put(here)
+        start.v = (here, wy)
+        last_wy.v = wy
+        scroll_from.v = scrolled()
+        edge_zone.v = None
+        from.v = i
+        at.v = i
+        pos.v = i.to_double()
+        hold(Some(key))
+      }
+      // (drawn at `p`: where it would land, the rows it passed the middle of making way, none else)
+      let lean_at = fn(p : Double) {
+        pos.v = p
+        make_way(reorder_landing_by(p, at.v, last_place()))
+      }
+      let lean = fn() { lean_at(way.value_at(row.cause_at())) }
+      // (the finger at `wy`: the row under it, the scroll round the list on by itself near its ends, the row going with
+      // it at its speed as far as the list's end. As the scroll is said the others make way at once for where the row
+      // will be at its end, together on one spring (rows passed one by one under a moving list would open and close the
+      // room between them again and again), so the room is under the row as the scroll ends; stopped short (the finger
+      // out of the zone), they make way for where it is then, from where they are drawn)
+      let follow = fn(wy : Double) {
+        last_wy.v = wy
+        let n = order.untracked().length()
+        if n == 0 {
+          return
+        }
+        let last = (n - 1).to_double()
+        let p = list_reorder_clamp(start.v.0 + (wy - start.v.1 + scrolled() - scroll_from.v) / rh, 0.0, last)
+        way.put(p)
+        let v = match w.scroll_holding() {
+          Some(s) if !signals::untracked(ui::reduced_motion) => {
+            // (what is seen of what scrolls, clear of what covers it and of the status bar and the home indicator: a
+            // finger can hold a row there, not on the indicator; nothing scrolling it, a zone nothing reaches)
+            let (lo, hi) = match edge_zone.v {
+              Some(z) => z
+              None => {
+                let z = match s.shown_by() {
+                  Some(sv) => {
+                    let (_, sy, _, sh) = sv.rect()
+                    let (top, foot) = signals::untracked(fn() {
+                      (mobile_tokens::safe_top(w), sv.window_h() - mobile_tokens::safe_bottom(w))
+                    })
+                    (list_reorder_max_of(sy + s.top_covered(), top), list_reorder_min_of(sy + sh - s.foot_covered_now(), foot))
+                  }
+                  None => (-1.0e9, 1.0e9)
+                }
+                edge_zone.v = Some(z)
+                z
+              }
+            }
+            // (within the zone at one speed: the slow start of `headless::edge_scroll_speed` would say a new speed
+            // on every move, and each plan said leaves its end waiting on the tree's timeline)
+            let edge = mobile_tokens::edge_scroll_speed
+            let raw = headless::edge_scroll_speed(wy, lo, hi, zone=mobile_tokens::edge_scroll_zone, max_speed=edge)
+            let v = if raw > 0.0 { edge } else if raw < 0.0 { -edge } else { 0.0 }
+            // (nowhere left to go that way: none)
+            let x = scrolled()
+            if (v > 0.0 && x >= s.most() - 0.5) || (v < 0.0 && x <= 0.5) { 0.0 } else { v }
+          }
+          _ => 0.0
+        }
+        if v == 0.0 {
+          edge_stop()
+          lean_at(p)
+        } else if w.scroll_holding() is Some(s) {
+          (edge_off.v)()
+          // (said once as the row comes into the zone: the same speed goes on as it was, its end as it was)
+          if v != edge_v.v {
+            edge_v.v = v
+            s.edge_toward(v)
+          }
+          // (the row at the scroll's speed till the scroll or the row is at its end; at the scroll's own end where that
+          // comes first, so the two ends are one moment)
+          let x = scrolled()
+          let room = if v > 0.0 { s.most() - x } else { x }
+          let rows = if v > 0.0 { last - p } else { p }
+          let go = if room / rh < rows { room / rh } else { rows }
+          if go > 0.0 {
+            let now = row.cause_at()
+            let ms = match s.glides_till() {
+              Some(e) if room / rh <= rows && e > now => e - now
+              _ => go * rh / v.abs()
+            }
+            let end = if v > 0.0 { p + go } else { p - go }
+            way.go(row, end, motion::tween(ms, ease=.Linear))
+            lean_at(end)
+            // (at its end, where it lands worked out again from where it is)
+            edge_off.v = row.at_moment(row.cause_at() + ms, fn() {
+              edge_off.v = fn() { }
+              if held.v == Some(key) {
+                edge_stop()
+                lean()
+              }
+            })
+          } else {
+            edge_stop()
+            lean()
+          }
+        }
+      }
+      // (let go: into its place on `m_reorder` from where it is drawn, as fast as the finger went (`vy`, points a ms) as far
+      // as it lands without passing its place (`move_handoff`), a tick, the move told)
+      let drop = fn(vy : Double) {
+        edge_stop()
+        let f = index_of(key)
+        let n = order.untracked().length()
+        if f < 0 || n == 0 {
+          cancel_drag()
+          sync_slots()
+          return
+        }
+        from.v = f
+        let last = n - 1
+        let p = list_reorder_clamp(way.value_at(row.cause_at()), 0.0, last.to_double())
+        pos.v = p
+        let to = reorder_landing_by(p, at.v, last)
+        at.v = to
+        mobile_tokens::go_way(way, row, to.to_double(), mobile_tokens::m_reorder, reach=rh, tint=0.0, velocity=mobile_tokens::move_handoff(vy * 1000.0 / rh, to.to_double() - p, response=mobile_tokens::reorder_response), marks_turn=true)
+        if to != f {
+          order.set(reorder_moved(order.untracked(), f, to))
+        }
+        hold(None)
+        pressed_long.v = false
+        sync_slots()
+        mobile_tokens::haptic_select()
+        if to != f {
+          on_move(f, to)
+        }
+      }
+      // (called off, or a long press let go unmoved: back where it was taken from, nothing told)
+      let fall_back = fn() {
+        edge_stop()
+        let f = index_of(key)
+        if f >= 0 {
+          mobile_tokens::go_way(way, row, f.to_double(), mobile_tokens::m_reorder, reach=rh, tint=0.0, marks_turn=true)
+        }
+        hold(None)
+        pressed_long.v = false
+        sync_slots()
+      }
+      let grip_of : signals::Ref[Option[view::View]] = ui::ref_new(None)
+      row_entries.set(key, ListReorderRow::{ row, way, grip: grip_of, take, reanchor, fall_back })
+      let _ = row.owns(fn() { row_entries.remove(key) })
+      let _ = row
+      .claims(fn(dx : Double, dy : Double) -> Bool {
+        if pressed_long.v && held.v == Some(key) {
+          true
+        } else {
+          if dx * dx + dy * dy > mobile_tokens::press_slop() * mobile_tokens::press_slop() {
+            strayed.v = true
+          }
+          false
+        }
+      })
+      .on_drag(fn(d : view::Drag) -> Unit {
+        guard pressed_long.v && held.v == Some(key) else { return }
+        match d.kind {
+          view::DragIs::Down => follow(d.wy)
+          view::DragIs::Moved => follow(d.wy)
+          view::DragIs::Up => drop(d.vy())
+          view::DragIs::Off => fall_back()
+        }
+      })
+      // (the row itself, a well's `Row` in this node, its grip taking a drag the moment the finger goes down)
+      let grip = RowGrip::new(
+        label=fn() { "Reorder " + item.get() },
+        on_drag=fn(d : view::Drag) -> Unit {
+          match d.kind {
+            view::DragIs::Down => if held.v is None { take(d.wy) }
+            view::DragIs::Moved => if held.v == Some(key) && !pressed_long.v { follow(d.wy) }
+            view::DragIs::Up => if held.v == Some(key) && !pressed_long.v { drop(d.vy()) }
+            view::DragIs::Off => if held.v == Some(key) && !pressed_long.v { fall_back() }
+          }
+        },
+        badge?=match badge {
+          Some(f) => Some(list_count_kind(fn() { f(item.get()) }))
+          None => None
+        },
+        on_made=fn(g) { grip_of.v = Some(g) },
+      )
+      let lead = match icon {
+        Some(f) => Leading::Glyph(f(key), Ink::Primary)
+        None => Leading::NoLead
+      }
+      let _ = as_row(row, title=fn() { item.get() }, leading=lead, trailing=Trailing::Grip(grip), density=RowDensity::Well)
+      // (the cut over every row but the first, gone while it is lifted: from the words' column the row says (every
+      // row of the group led alike, so the upper row's start is this one's, wherever the rows are put), drawn last)
+      separator_over(row, inset=SeparatorInset::Text, tone=SeparatorTone::Cut, ink_shown=fn() {
+        // (held, its way not read: a move of the finger asks nothing of it)
+        if lifted() {
+          1.0 - lift.shown(row)
+        } else if way.target() < 0.5 {
+          0.0
+        } else {
+          1.0 - lift.shown(row)
+        }
+      })
+    })
+  })
+}

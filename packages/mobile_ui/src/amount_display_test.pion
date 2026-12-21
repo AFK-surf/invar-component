@@ -1,0 +1,448 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| An amount over a number pad, `w` wide: its text, the keys refused.
+fn amount_display_test_tree(text : signals::Signal[String], refused : signals::Signal[Int], w~ : Double = 393.0, dark~ : Bool = false, android~ : Bool = false) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      let _ = p.fill().padding(view::Live::Is((20.0, 60.0, 20.0, 40.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = AmountDisplay(p, text=fn() { text.get() }, prefix="$", refused=fn() { refused.get() }, fill=true)
+      let _ = NumberPad(p, on_key=fn(k) {
+        let was = text.untracked()
+        let now = k.apply(was, places=2, most=6)
+        if now == was { refused.set(refused.untracked() + 1) } else { text.set(now) }
+      }, decimal=true, can_delete=fn() { text.get() != "" })
+    })
+  }, w~, h=852.0, platform=if android { 2 } else { 1 }, dark~)
+}
+
+///| The amount's figures as drawn, left to right.
+fn amount_display_test_figures(t : ui::Tester) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.words_look.size == mobile_tokens::TextStyle::Display.size() && d.words != "" && mobile_audit::seen_alpha(d) > 0.01 {
+      out.push(d)
+    }
+  }
+  out
+}
+
+///| The middle across of what the amount draws, as drawn now.
+fn amount_display_test_mid(t : ui::Tester) -> Double {
+  let f = amount_display_test_figures(t)
+  let mut lo = 1.0e9
+  let mut hi = -1.0e9
+  for d in f {
+    if d.x < lo { lo = d.x }
+    if d.x + d.w > hi { hi = d.x + d.w }
+  }
+  (lo + hi) / 2.0
+}
+
+///| Tap the key called `label`.
+fn amount_display_test_tap(t : ui::Tester, label : String) -> Unit {
+  let b = t.all(view::Role::Button, label~)
+  let (x, y, w, h) = b[0].rect
+  t.touch(0, x + w / 2.0, y + h / 2.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, x + w / 2.0, y + h / 2.0)
+}
+
+///|
+test "amount_display: the figure in Display bold tabular, centred across and down in the room the pad leaves; the placeholder grey; light and dark, iOS and Android, native and quiet" {
+  for android in [false, true] {
+    for dark in [false, true] {
+      let text = signals::signal("")
+      let t = amount_display_test_tree(text, signals::signal(0), dark~, android~)
+      let _ = t.frames(4, ms=16.0)
+      let f = amount_display_test_figures(t)
+      debug_assert(f.length() == 2, "$ and a grey 0: \{f.length()}")
+      let th = mobile_tokens::Theme::of(dark)
+      debug_assert(f[1].ink == th.ink3 && f[0].ink == th.ink, "the placeholder grey, the prefix ink")
+      debug_assert(f[0].words_look.weight == 700, "bold")
+      debug_assert((amount_display_test_mid(t) - 393.0 / 2.0).abs() <= 1.0, "centred across: \{amount_display_test_mid(t)}")
+      mobile_audit::assert_mobile_native(t, android~, label="amount \{android} \{dark}")
+      mobile_audit::assert_idle_quiet(t, label="amount at rest")
+      t.dispose()
+    }
+  }
+}
+
+///|
+test "amount_display: a figure typed pops in and the rest glide to the centre, one taken back shrinks away as they glide back, each on the compositor at 120 and 240Hz, resting centred" {
+  for period in [1000.0 / 120.0, 1000.0 / 240.0] {
+    let text = signals::signal("12")
+    let t = amount_display_test_tree(text, signals::signal(0))
+    t.set_frame_period(period)
+    let _ = t.frames(4, ms=16.0)
+    let before = amount_display_test_figures(t)[1].x
+    let _ = mobile_audit::assert_motion_composited(t, during=fn() { amount_display_test_tap(t, "3") }, frames=60, exempt=2, label="typed \{period}")
+    debug_assert(text.untracked() == "123", "typed")
+    let _ = t.frames(30, ms=16.0)
+    debug_assert(amount_display_test_figures(t)[1].x < before - 1.0, "the rest moved across to centre the wider figure")
+    debug_assert((amount_display_test_mid(t) - 393.0 / 2.0).abs() <= 1.0, "resting centred: \{amount_display_test_mid(t)}")
+    mobile_audit::assert_idle_quiet(t, label="typed rest \{period}")
+    let _ = mobile_audit::assert_motion_composited(t, during=fn() { amount_display_test_tap(t, "Delete") }, frames=60, exempt=2, label="deleted \{period}")
+    debug_assert(text.untracked() == "12", "taken back")
+    let _ = t.frames(30, ms=16.0)
+    debug_assert((amount_display_test_mid(t) - 393.0 / 2.0).abs() <= 1.0, "centred again")
+    mobile_audit::assert_idle_quiet(t, label="deleted rest \{period}")
+    t.dispose()
+  }
+}
+
+///|
+test "amount_display: mid-glide, typed again, the figures go on from where they are drawn, never a jump" {
+  let text = signals::signal("1")
+  let t = amount_display_test_tree(text, signals::signal(0))
+  let _ = t.frames(4, ms=16.0)
+  amount_display_test_tap(t, "2")
+  let _ = t.frames(3, ms=16.0)
+  let one = fn() { amount_display_test_figures(t)[1].x }
+  let was = one()
+  amount_display_test_tap(t, "3")
+  let _ = t.frame(ms=16.0)
+  debug_assert((one() - was).abs() < 12.0, "on from where it was drawn: \{was} → \{one()}")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert((amount_display_test_mid(t) - 393.0 / 2.0).abs() <= 1.0, "centred")
+  t.dispose()
+}
+
+///|
+test "amount_display: a key that changes nothing shakes it across on the compositor with the refusal haptic and lands where it was" {
+  let text = signals::signal("12.5")
+  let refused = signals::signal(0)
+  let t = amount_display_test_tree(text, refused)
+  let _ = t.frames(4, ms=16.0)
+  let rest = amount_display_test_mid(t)
+  let mut moved = 0.0
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { amount_display_test_tap(t, "Decimal point") }, frames=40, exempt=2, label="refused")
+  debug_assert(refused.untracked() == 1 && text.untracked() == "12.5", "refused, nothing changed")
+  let _ = t.frames(1, ms=16.0)
+  moved = (amount_display_test_mid(t) - rest).abs()
+  let _ = t.frames(80, ms=16.0)
+  debug_assert((amount_display_test_mid(t) - rest).abs() <= 0.5, "landed where it was")
+  debug_assert(t.haptics().length() >= 1, "the refusal haptic")
+  mobile_audit::assert_idle_quiet(t, label="shaken rest")
+  let _ = moved
+  t.dispose()
+}
+
+///|
+test "amount_display: past its room the figure is drawn smaller to fit, one line, never cut; at 320, Dynamic Type 1.3" {
+  let text = signals::signal("88888.88")
+  let t = amount_display_test_tree(text, signals::signal(0), w=320.0)
+  t.set_font_scale(1.3)
+  let _ = t.frames(60, ms=16.0)
+  let f = amount_display_test_figures(t)
+  let mut lo = 1.0e9
+  let mut hi = -1.0e9
+  let mut top = 1.0e9
+  let mut bottom = -1.0e9
+  for d in f {
+    if d.x < lo { lo = d.x }
+    if d.x + d.w > hi { hi = d.x + d.w }
+    if d.y < top { top = d.y }
+    if d.y + d.h > bottom { bottom = d.y + d.h }
+  }
+  debug_assert(lo >= 20.0 - 0.5 && hi <= 300.0 + 0.5, "within its room: \{lo} … \{hi}")
+  debug_assert(bottom - top < mobile_tokens::TextStyle::Display.line() * 1.3, "one line")
+  mobile_audit::assert_idle_quiet(t, label="fitted")
+  t.dispose()
+}
+
+///|
+test "amount_display: with motion reduced nothing travels: a figure typed fades in where it stands, the rest at their places at once, nothing shakes" {
+  let text = signals::signal("12")
+  let refused = signals::signal(0)
+  let t = amount_display_test_tree(text, refused)
+  t.set_reduce_motion(true)
+  let _ = t.frames(4, ms=16.0)
+  amount_display_test_tap(t, "3")
+  let _ = t.frames(2, ms=16.0)
+  debug_assert((amount_display_test_mid(t) - 393.0 / 2.0).abs() <= 1.0, "centred at once: \{amount_display_test_mid(t)}")
+  let rest = amount_display_test_mid(t)
+  amount_display_test_tap(t, "Decimal point")
+  amount_display_test_tap(t, "5")
+  amount_display_test_tap(t, "5")
+  amount_display_test_tap(t, "9")
+  let _ = t.frames(2, ms=16.0)
+  let _ = rest
+  let _ = t.frames(60, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="reduced rest")
+  t.dispose()
+}
+
+///|
+test "amount_display: past shrink_after figures it is drawn smaller frame by frame on one spring, typed again on its way it goes on from the size drawn, taken back under it whole again; a figure comes in blurred, nothing rests blurred, at 240Hz on the compositor" {
+  let text = signals::signal("1234")
+  let t = amount_display_test_tree(text, signals::signal(0))
+  t.set_frame_period(1000.0 / 240.0)
+  let _ = t.frames(8, ms=16.0)
+  let span = fn() -> Double {
+    let f = amount_display_test_figures(t)
+    let mut lo = 1.0e9
+    let mut hi = -1.0e9
+    for d in f {
+      if d.x < lo { lo = d.x }
+      if d.x + d.w > hi { hi = d.x + d.w }
+    }
+    hi - lo
+  }
+  let whole = span()
+  // (a figure coming in: blurred on its way, none at rest)
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { amount_display_test_tap(t, "5") }, frames=4, exempt=2, label="fifth")
+  let mut blurred = false
+  for d in t.drawn() {
+    if d.blur > 0.0 {
+      blurred = true
+    }
+    debug_assert(d.turn == 0.0, "never turned: it comes straight up")
+  }
+  debug_assert(blurred, "the new figure blurred on its way")
+  let _ = t.frames(60, ms=16.0)
+  for d in t.drawn() {
+    debug_assert(d.blur == 0.0, "nothing rests blurred")
+  }
+  let five = span()
+  debug_assert(five > whole, "five figures at their size")
+  // (a sixth, a seventh on its way: smaller, smoothly, on from what is drawn)
+  // (how big it is drawn: its prefix's width, there all along)
+  let dollar = fn() -> Double {
+    let mut w = 0.0
+    for d in amount_display_test_figures(t) {
+      if d.words == "$" { w = d.w }
+    }
+    w
+  }
+  let full = dollar()
+  amount_display_test_tap(t, "6")
+  let mut last = dollar()
+  let mut most_step = 0.0
+  for i = 0; i < 40; i = i + 1 {
+    if i == 6 {
+      amount_display_test_tap(t, "7")
+    }
+    let _ = t.frame(ms=1000.0 / 240.0)
+    let now = dollar()
+    let step = (now - last).abs()
+    if step > most_step { most_step = step }
+    last = now
+  }
+  let _ = t.frames(60, ms=16.0)
+  let seven = span()
+  debug_assert(seven < five * 7.0 / 5.0 - 1.0, "drawn smaller past five: \{seven} vs \{five}")
+  debug_assert(dollar() < full - 1.0, "drawn smaller: \{dollar()} vs \{full}")
+  debug_assert(most_step < 0.06 * full, "no frame jumps: the most one frame changed \{most_step} of \{full}")
+  mobile_audit::assert_idle_quiet(t, label="shrunk rest")
+  // (taken back under five: whole again)
+  debug_assert(text.untracked().length() > 5, "past five: \{text.untracked()}")
+  while text.untracked().length() > 4 {
+    amount_display_test_tap(t, "Delete")
+    let _ = t.frames(20, ms=16.0)
+  }
+  let _ = t.frames(60, ms=16.0)
+  debug_assert((dollar() - full).abs() < 0.5, "under five again: whole: \{dollar()} of \{full}")
+  t.dispose()
+}
+
+///| The figure `w` as drawn now, seen (by what holds it faded too) or not.
+fn amount_display_test_one(t : ui::Tester, w : String) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.words_look.size == mobile_tokens::TextStyle::Display.size() && d.words == w && mobile_audit::seen_alpha(d) > 0.01 {
+      out.push(d)
+    }
+  }
+  out
+}
+
+///|
+test "amount_display: a figure typed comes straight up from close under its place, barely smaller, in ink at once, never a small figure hung under the line; at 120 and 240Hz" {
+  for period in [1000.0 / 120.0, 1000.0 / 240.0] {
+    let text = signals::signal("12")
+    let t = amount_display_test_tree(text, signals::signal(0))
+    t.set_frame_period(period)
+    let _ = t.frames(4, ms=16.0)
+    amount_display_test_tap(t, "3")
+    let size = mobile_tokens::TextStyle::Display.size()
+    let seen : Array[view::Drawn] = []
+    let alphas : Array[Double] = []
+    for _i = 0; _i < 40; _i = _i + 1 {
+      let _ = t.frame(ms=period)
+      let f = amount_display_test_one(t, "3")
+      if f.length() == 1 {
+        seen.push(f[0])
+        alphas.push(mobile_audit::seen_alpha(f[0]))
+      }
+    }
+    let _ = t.frames(60, ms=16.0)
+    let rest = amount_display_test_one(t, "3")[0]
+    debug_assert(seen.length() > 2, "seen on its way: \{seen.length()}")
+    let first = seen[0]
+    debug_assert(first.h >= rest.h * 0.82, "barely smaller from the first frame: \{first.h} of \{rest.h}")
+    let mut lowest = 0.0
+    for d in seen {
+      let below = (d.y + d.h / 2.0) - (rest.y + rest.h / 2.0)
+      debug_assert(below >= -0.5, "never over its place: \{below}")
+      if below > lowest { lowest = below }
+      debug_assert(d.h <= rest.h + 0.5, "never past its size")
+    }
+    debug_assert(lowest <= 0.32 * size, "close under its place: \{lowest} of \{size}")
+    // (in ink at once: whole within about 70ms)
+    let by_70 = (70.0 / period).to_int()
+    debug_assert(alphas.length() > by_70 && alphas[by_70] >= 0.99, "in ink by 70ms")
+    debug_assert(rest.blur == 0.0 && rest.turn == 0.0, "rests clean")
+    mobile_audit::assert_idle_quiet(t, label="in rest \{period}")
+    t.dispose()
+  }
+}
+
+///|
+test "amount_display: a figure taken back sinks a little and fades where it stood, gone quicker than one comes, no gap opening beside the rest; at 120 and 240Hz" {
+  for period in [1000.0 / 120.0, 1000.0 / 240.0] {
+    let text = signals::signal("123")
+    let t = amount_display_test_tree(text, signals::signal(0))
+    t.set_frame_period(period)
+    let _ = t.frames(4, ms=16.0)
+    let three = amount_display_test_one(t, "3")[0]
+    let two = amount_display_test_one(t, "2")[0]
+    let rest_gap = three.x - (two.x + two.w)
+    let size = mobile_tokens::TextStyle::Display.size()
+    amount_display_test_tap(t, "Delete")
+    debug_assert(text.untracked() == "12", "taken back")
+    let mut out_ms = -1.0
+    for i = 0; i < 80; i = i + 1 {
+      let _ = t.frame(ms=period)
+      let g = amount_display_test_one(t, "3")
+      if g.length() == 0 {
+        if out_ms < 0.0 { out_ms = (i + 1).to_double() * period }
+        continue
+      }
+      let d = g[0]
+      let b = amount_display_test_one(t, "2")[0]
+      debug_assert(d.x - (b.x + b.w) <= rest_gap + 0.1 * size, "no gap opening: \{d.x - (b.x + b.w)} vs \{rest_gap}")
+      debug_assert(d.y + d.h / 2.0 - (three.y + three.h / 2.0) <= 0.15 * size, "sinks only a little")
+      debug_assert(d.h >= three.h * 0.85, "shrinks only a little")
+    }
+    debug_assert(out_ms > 0.0 && out_ms <= 130.0, "gone within 130ms: \{out_ms}")
+    let _ = t.frames(40, ms=16.0)
+    debug_assert((amount_display_test_mid(t) - 393.0 / 2.0).abs() <= 1.0, "centred again")
+    mobile_audit::assert_idle_quiet(t, label="out rest \{period}")
+    t.dispose()
+  }
+}
+
+///|
+test "amount_display: the grey 0 taken over turns over in its place, the new figure up from under, the 0 out over; taken back, the other way; on the compositor" {
+  let text = signals::signal("")
+  let t = amount_display_test_tree(text, signals::signal(0))
+  t.set_frame_period(1000.0 / 240.0)
+  let _ = t.frames(4, ms=16.0)
+  let zero = amount_display_test_one(t, "0")[0]
+  let mid = fn(d : view::Drawn) { d.y + d.h / 2.0 }
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { amount_display_test_tap(t, "5") }, frames=8, exempt=2, label="0 to 5")
+  let five = amount_display_test_one(t, "5")
+  let old = amount_display_test_one(t, "0")
+  debug_assert(five.length() == 1 && mid(five[0]) > mid(zero) + 0.5, "5 up from under")
+  debug_assert(old.length() == 0 || mid(old[0]) < mid(zero) - 0.5, "the 0 out over")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(amount_display_test_one(t, "0").length() == 0, "the 0 gone")
+  mobile_audit::assert_idle_quiet(t, label="0 to 5 rest")
+  let at = amount_display_test_one(t, "5")[0]
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { amount_display_test_tap(t, "Delete") }, frames=8, exempt=2, label="5 to 0")
+  let back = amount_display_test_one(t, "0")
+  let gone = amount_display_test_one(t, "5")
+  debug_assert(back.length() == 1 && mid(back[0]) < mid(at) - 0.5, "the 0 down from over")
+  debug_assert(gone.length() == 0 || mid(gone[0]) > mid(at) + 0.5, "the 5 out under")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(amount_display_test_one(t, "5").length() == 0, "the 5 gone")
+  mobile_audit::assert_idle_quiet(t, label="5 to 0 rest")
+  t.dispose()
+}
+
+///|
+test "amount_display: typed fast and taken back fast, the rest close in frame by frame with no jump, at 120 and 240Hz, resting centred" {
+  for period in [1000.0 / 240.0, 1000.0 / 120.0] {
+    let text = signals::signal("")
+    let t = amount_display_test_tree(text, signals::signal(0))
+    t.set_frame_period(period)
+    let _ = t.frames(4, ms=16.0)
+    let dollar = fn() -> Double {
+      let mut x = 0.0
+      for d in amount_display_test_figures(t) {
+        if d.words == "$" { x = d.x }
+      }
+      x
+    }
+    let mut last = dollar()
+    let mut most = 0.0
+    let keys = ["8", "8", "8", "8", "8", "8", "Delete", "Delete", "Delete", "Delete", "Delete", "Delete"]
+    for k in keys {
+      // (the key held a frame, at the rate drawn)
+      let b = t.all(view::Role::Button, label=k)
+      let (x, y, w, h) = b[0].rect
+      t.touch(0, x + w / 2.0, y + h / 2.0)
+      let _ = t.frame(ms=period)
+      t.touch(2, x + w / 2.0, y + h / 2.0)
+      for _i = 0; _i < 6; _i = _i + 1 {
+        let _ = t.frame(ms=period)
+        let now = dollar()
+        if (now - last).abs() > most { most = (now - last).abs() }
+        last = now
+      }
+    }
+    debug_assert(text.untracked() == "", "all taken back")
+    // (a spring's way, never a cut: under 1000pt a second however fast the keys come, the whole drawn smaller too)
+    debug_assert(most < 1.0 * period, "no jump: the most the prefix moved in a frame \{most} at \{period}ms")
+    let _ = t.frames(60, ms=16.0)
+    debug_assert((amount_display_test_mid(t) - 393.0 / 2.0).abs() <= 1.0, "centred")
+    mobile_audit::assert_idle_quiet(t, label="fast rest \{period}")
+    t.dispose()
+  }
+}
+
+///|
+test "amount_display: with motion reduced a figure typed stands in its place at its size from its first frame, only fading" {
+  let text = signals::signal("12")
+  let t = amount_display_test_tree(text, signals::signal(0))
+  t.set_reduce_motion(true)
+  let _ = t.frames(4, ms=16.0)
+  amount_display_test_tap(t, "3")
+  let _ = t.frame(ms=16.0)
+  let f = amount_display_test_one(t, "3")
+  let _ = t.frames(60, ms=16.0)
+  let rest = amount_display_test_one(t, "3")[0]
+  debug_assert(f.length() == 0 || (f[0].y - rest.y).abs() < 0.5 && (f[0].h - rest.h).abs() < 0.5 && f[0].blur == 0.0, "in its place at its size")
+  mobile_audit::assert_idle_quiet(t, label="reduced in rest")
+  t.dispose()
+}
+
+test "amount_display: a heavy look's figure stands black (bold in a bold look), measured as drawn, still centred, native and quiet" {
+  for weight in [mobile_tokens::DisplayWeight::Semibold, mobile_tokens::DisplayWeight::Bold, mobile_tokens::DisplayWeight::Black] {
+    let text = signals::signal("1250")
+    let t = ui::Tester::tree(fn(root : view::View) {
+      let _ = root.box(fn(p : view::View) -> Unit {
+        mobile_tokens::provide_preset(p, fn() { mobile_tokens::MobilePreset::default().with_display_weight(weight) })
+        let _ = p.fill().padding(view::Live::Is((20.0, 60.0, 20.0, 40.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+        let _ = AmountDisplay(p, text=fn() { text.get() }, prefix="$", fill=true)
+      })
+    }, w=393.0, h=852.0, platform=1)
+    let _ = t.frames(4, ms=16.0)
+    let figures = amount_display_test_figures(t)
+    let want = match weight { Semibold => 700; Bold => mobile_tokens::w_bold; Black => mobile_tokens::w_black }
+    debug_assert(figures.length() == 5, "five figures")
+    for f in figures {
+      debug_assert(f.words_look.weight == want, "\{f.words} at \{f.words_look.weight}, want \{want}")
+    }
+    debug_assert((amount_display_test_mid(t) - 393.0 / 2.0).abs() < 1.0, "centred")
+    mobile_audit::assert_mobile_native(t, label="amount weight")
+    mobile_audit::assert_idle_quiet(t, label="amount weight")
+    t.dispose()
+  }
+}

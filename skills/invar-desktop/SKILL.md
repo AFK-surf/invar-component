@@ -17,7 +17,7 @@ every code block compiled against it. At another pin, the source wins.
 Use it for anything a pointer and a keyboard drive in a resizable window: macOS, Windows, Linux, the web.
 
 Desktop and Mobile never mix. Desktop is `desktop_tokens`, `desktop_ui`, `desktop_icon_pack`, `desktop_audit` in this
-repository. Mobile is a separate library (`mobile_tokens`, `mobile_ui`, the `invar-mobile` repository; its skill is
+repository. Mobile is a separate library (`mobile_tokens`, `mobile_ui`, `packages/mobile_*` in this repository; its skill is
 [../invar-mobile](../invar-mobile/SKILL.md)) with its own ladders: a finger's 44pt targets and 17pt body against a
 pointer's 24pt targets, 13pt body, hover and focus rings here. Never import a `mobile_*` package into a desktop
 screen, never copy a mobile measure or component across, never share a token file. The only thing the two share is

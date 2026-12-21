@@ -1,0 +1,166 @@
+///| Tests for `Waterfall` (`a_waterfall.pion`, `m_waterfall.pion`).
+
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///|
+fn wf_test_tree(
+  build : (view::View) -> Unit,
+  w~ : Double = 390.0,
+  h~ : Double = 844.0,
+  dark~ : Bool = false,
+  platform~ : Int = 1,
+) -> ui::Tester {
+  let t = ui::Tester::tree(
+    fn(root : view::View) -> Unit {
+      mobile_tokens::provide_theme(root, fn() { dark })
+      mobile_tokens::provide_platform(root, if platform == 2 { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      let _ = Surface(root, kind=SurfaceKind::Canvas, children=fn(s : view::View) -> Unit {
+        let _ = s.fill()
+        build(s)
+      })
+    },
+    w=w,
+    h=h,
+    platform=platform,
+    dark=dark,
+  )
+  t.frames(5)
+  t
+}
+
+///|
+test "waterfall: math clamps tiny 1ms span beside 1570ms to at least 6pt visible width" {
+  let phases = [
+    phase_span(key="tcp", label="TCP", start=0.0, duration=1.0, value="1 ms", tone=PhaseTone::Normal),
+    phase_span(key="ttfb", label="First Byte", start=1.0, duration=1570.0, value="1570 ms", tone=PhaseTone::Warning),
+  ]
+  let total = waterfall_total(phases)
+  debug_assert((total - 1571.0).abs() < 0.01, "total span 1571: \{total}")
+  let (x0, w0) = waterfall_bar_span(200.0, 0.0, 1.0 / total)
+  debug_assert(x0 == 0.0 && w0 >= mobile_tokens::waterfall_bar_min_w - 0.01, "1ms bar visible >= 6pt: x=\{x0} w=\{w0}")
+  let (x1, w1) = waterfall_bar_span(200.0, 1.0 / total, 1570.0 / total)
+  debug_assert(x1 >= 0.0 && x1 + w1 <= 200.01 && w1 > 190.0, "1570ms bar fits track: x=\{x1} w=\{w1}")
+}
+
+///|
+test "waterfall: single, 2-phase, 5-phase, summary WarningText, light/dark, iOS/Android, idle quiet" {
+  for dark in [false, true] {
+    for platform in [1, 2] {
+      let phases = [
+        phase_span(key="dns", label="DNS", start=0.0, duration=18.0, value="18 ms"),
+        phase_span(key="tcp", label="TCP", start=18.0, duration=25.0, value="25 ms"),
+        phase_span(key="tls", label="TLS", start=43.0, duration=61.0, value="61 ms"),
+        phase_span(key="hop", label="Relay", start=104.0, duration=140.0, value="140 ms", tone=PhaseTone::Accent),
+        phase_span(key="ttfb", label="First Byte", start=244.0, duration=320.0, value="320 ms", tone=PhaseTone::Warning),
+      ]
+      let t = wf_test_tree(fn(s) {
+        let _ = WellGroup(s, label="Timing", children=fn(g) {
+          let _ = Waterfall(
+            g,
+            phases=fn() { phases },
+            summary=fn() { Some(("Total latency", "564 ms", PhaseTone::Warning)) },
+            label="Timing waterfall",
+          )
+        })
+      }, dark~, platform~)
+      let th = mobile_tokens::Theme::of(dark)
+      // Summary value uses readable WarningText ink (WCAG AA >= 4.5:1)
+      let mut found_warn = false
+      for d in t.drawn() {
+        if d.words == "564 ms" && d.ink == mobile_tokens::warning_ink(th) {
+          found_warn = true
+        }
+      }
+      debug_assert(found_warn, "summary Warning uses warning_ink")
+      mobile_audit::assert_mobile_native(t, label="waterfall dark=\{dark} p=\{platform}")
+      mobile_audit::assert_idle_quiet(t, label="waterfall idle")
+      t.dispose()
+    }
+  }
+}
+
+///|
+test "waterfall: 320/390/430 widths, EN & ZH, and Dynamic Type 1.3 narrow two-line fallback" {
+  let zh_phases = [
+    phase_span(key="dns", label="域名解析", start=0.0, duration=12.0, value="12 ms"),
+    phase_span(key="tcp", label="TCP 握手", start=12.0, duration=18.0, value="18 ms"),
+    phase_span(key="ttfb", label="等待首包响应", start=30.0, duration=1570.0, value="1570 ms", tone=PhaseTone::Warning),
+  ]
+  for w in [320.0, 390.0, 430.0] {
+    let t = wf_test_tree(fn(s) {
+      let _ = WellGroup(s, label="耗时", children=fn(g) {
+        let _ = Waterfall(g, phases=fn() { zh_phases }, summary=fn() { Some(("等待首包耗时最长", "1600 ms", PhaseTone::Warning)) }, label="耗时瀑布图")
+      })
+    }, w~)
+    mobile_audit::assert_mobile_native(t, label="waterfall zh w=\{w}")
+    t.dispose()
+  }
+  ui::set_font_scale(Some(1.3))
+  let t320 = wf_test_tree(fn(s) {
+    let _ = WellGroup(s, label="耗时", children=fn(g) {
+      let _ = Waterfall(g, phases=fn() { zh_phases }, label="耗时瀑布图")
+    })
+  }, w=320.0)
+  mobile_audit::assert_mobile_native(t320, label="waterfall 320 type 1.3")
+  t320.dispose()
+  ui::set_font_scale(None)
+}
+
+///|
+test "waterfall: Accent text stays Primary ink for AA contrast, only its bar takes the accent" {
+  debug_assert(waterfall_text_ink(PhaseTone::Accent) == Ink::Primary, "Accent text ink is Primary")
+  for dark in [false, true] {
+    let th = mobile_tokens::Theme::of(dark)
+    debug_assert(waterfall_bar_ink(th, PhaseTone::Accent) == th.accent, "Accent bar keeps th.accent dark=\{dark}")
+  }
+}
+
+///| Draws a `Waterfall` of `phases` at width `w` and checks every label is drawn whole, never cut to an ellipsis.
+fn m_waterfall_test_labels_whole(phases : Array[PhaseSpan], w~ : Double, label~ : String) -> Unit {
+  let t = wf_test_tree(fn(s) {
+    let _ = WellGroup(s, label="Timing", children=fn(g) {
+      let _ = Waterfall(g, phases=fn() { phases }, label="Timing waterfall")
+    })
+  }, w~)
+  mobile_audit::assert_mobile_native(t, label="waterfall labels \{label}")
+  let px = signals::untracked(fn() { mobile_tokens::TextStyle::Subheadline.size() * mobile_tokens::type_scale() })
+  let need : Array[(String, Double)] = []
+  for p in phases {
+    need.push((p.label, ui::measure_text_width(p.label, px, weight=mobile_tokens::w_regular).ceil()))
+  }
+  for item in need {
+    let (words, want) = item
+    let mut drawn_w = -1.0
+    for d in t.drawn() {
+      if d.words == words {
+        drawn_w = d.w
+      }
+    }
+    debug_assert(drawn_w >= want - 0.5, "\{label}: \{words} drawn whole (\{drawn_w} >= \{want})")
+  }
+  t.dispose()
+}
+
+///|
+test "waterfall: a label wider than the name column stacks into two lines instead of being cut" {
+  let phases = [
+    phase_span(key="dns", label="DNS", start=0.0, duration=18.0, value="18 ms"),
+    phase_span(key="ttfb", label="First Byte", start=18.0, duration=320.0, value="320 ms", tone=PhaseTone::Accent),
+    phase_span(key="dl", label="Content Download", start=338.0, duration=90.0, value="90 ms"),
+  ]
+  // 390pt at 1x: the track has room, but "Content Download" overruns the 96pt name column.
+  m_waterfall_test_labels_whole(phases, w=390.0, label="390 1x")
+  // 320pt at Dynamic Type 1.3: short labels like "First Byte" are never cut by the name column's cap.
+  ui::set_font_scale(Some(1.3))
+  let short = [
+    phase_span(key="dns", label="DNS", start=0.0, duration=18.0, value="18 ms"),
+    phase_span(key="ttfb", label="First Byte", start=18.0, duration=320.0, value="320 ms"),
+  ]
+  m_waterfall_test_labels_whole(short, w=320.0, label="320 1.3x short")
+  m_waterfall_test_labels_whole(phases, w=320.0, label="320 1.3x long")
+  ui::set_font_scale(None)
+}

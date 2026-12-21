@@ -1,0 +1,129 @@
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| A screen of `n` small boxes in a column, each its own ground.
+fn perf_test_boxes(n : Int) -> (view::View) -> Unit {
+  fn(root : view::View) {
+    let _ = root.box(fn(col : view::View) -> Unit {
+      let _ = col.fill().padding(view::Live::Is((20.0, 60.0, 20.0, 0.0))).gap(view::Live::Is(8.0))
+      for _i = 0; _i < n; _i = _i + 1 {
+        let _ = col.box(fn(b : view::View) -> Unit {
+          let _ = b.width(view::Live::Is(Some(40.0))).height(view::Live::Is(Some(20.0))).ground(view::Live::Is(0x3366CCFFL))
+        })
+      }
+    })
+  }
+}
+
+///| A box that `on` moves: by an offset on a `NodeWay` (`composited`), else by its width following the same way.
+fn perf_test_mover(on : signals::Signal[Bool], composited : Bool) -> (view::View) -> Unit {
+  fn(root : view::View) {
+    let _ = root.box(fn(col : view::View) -> Unit {
+      let _ = col.fill().padding(view::Live::Is((20.0, 60.0, 20.0, 0.0)))
+      let _ = col.box(fn(b : view::View) -> Unit {
+        let way : motion::NodeWay = mobile_tokens::way_on(b, fn() { on.get() })
+        let _ = b.height(view::Live::Is(Some(40.0))).ground(view::Live::Is(0x3366CCFFL))
+        if composited {
+          let _ = b.width(view::Live::Is(Some(40.0)))
+          let _ = mobile_tokens::moved_by_way(b, way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (way.value_at(t) * 200.0, 0.0) })
+        } else {
+          let _ = b.width(view::Live::By(fn() { Some(40.0 + 200.0 * way.shown(b)) }))
+        }
+      })
+    })
+  }
+}
+
+test "perf: the node budget counts the tree's nodes, and says when there are more" {
+  let t = ui::Tester::tree(perf_test_boxes(10), w=393.0, h=852.0)
+  let _ = t.frames(2, ms=16.0)
+  let n = tree_nodes()
+  debug_assert(n >= 11, "the column and its ten boxes: \{n}")
+  debug_assert(node_budget_fault(n) is None, "within its own count")
+  debug_assert(node_budget_fault(n - 1) is Some(_), "one over")
+  assert_node_budget(t, most=n, label="ten boxes")
+  t.dispose()
+}
+
+test "perf: the instance budget counts what the last frame drew, and says when it drew more" {
+  let t = ui::Tester::tree(perf_test_boxes(6), w=393.0, h=852.0)
+  let _ = t.frames(2, ms=16.0)
+  let n = insts_drawn(t)
+  debug_assert(n >= 6, "a ground each: \{n}")
+  debug_assert(inst_budget_fault(t, n) is None, "within its own count")
+  debug_assert(inst_budget_fault(t, n - 1) is Some(_), "one over")
+  assert_inst_budget(t, most=n, label="six boxes")
+  t.dispose()
+}
+
+test "perf: a box moved by an offset on its way is composited: no frame of the motion lays out" {
+  let on = signals::signal(false)
+  let t = ui::Tester::tree(perf_test_mover(on, true), w=393.0, h=852.0)
+  let _ = t.frames(2, ms=16.0)
+  let laid = assert_motion_composited(t, during=fn() { on.set(true) }, frames=60, label="offset")
+  debug_assert(laid.length() > 3, "it moved over several frames: \{laid.length()}")
+  t.dispose()
+}
+
+test "perf: a width following the way lays out every frame of the motion, and is said" {
+  let on = signals::signal(false)
+  let t = ui::Tester::tree(perf_test_mover(on, false), w=393.0, h=852.0)
+  let _ = t.frames(2, ms=16.0)
+  let laid = motion_laid(t, fn() { on.set(true) }, frames=60)
+  debug_assert(laid.length() > 3, "it moved over several frames: \{laid.length()}")
+  match motion_fault(laid) {
+    Some(f) => debug_assert(f.contains("laid nodes out again"), f)
+    None => abort("a layout motion passed as composited: \{laid.length()} frames")
+  }
+  t.dispose()
+}
+
+test "perf: a change that sets nothing going lays nothing out, and passes" {
+  let on = signals::signal(false)
+  let t = ui::Tester::tree(perf_test_mover(on, true), w=393.0, h=852.0)
+  let _ = t.frames(2, ms=16.0)
+  let laid = assert_motion_composited(t, during=fn() { () }, frames=30, label="nothing")
+  debug_assert(laid.length() <= 1, "no frame of its own: \{laid.length()} frames")
+  t.dispose()
+}
+
+test "perf: the change's own frame may lay out; a frame that makes or lets go of nodes is no motion's" {
+  debug_assert(motion_fault([12, 0, 0, 0]) is None, "the change's own frame laid out once")
+  // (a frame that made or let go of nodes lays out as it is laid out: said, unless it is one of the few opens let)
+  debug_assert(motion_fault([12, 0, 5, 0]) is Some(_), "a frame laid out, nothing said of what it made")
+  debug_assert(motion_fault([12, 0, 5, 0], changed=[true, false, true, false]) is None, "one that let go of nodes as it closed")
+  debug_assert(motion_fault([12, 4, 0, 5], changed=[true, true, false, true]) is None, "two: one opening, one closing")
+  debug_assert(motion_fault([12, 4, 0, 5], changed=[true, true, false, true], opens=1) is Some(_), "one past `opens`")
+  debug_assert(motion_fault([12, 0, 3, 0]) is Some(_), "a motion frame laid out")
+  debug_assert(motion_fault([12, 0, 3, 0], exempt=3) is None, "three of the change's own")
+  debug_assert(motion_fault([]) is None, "no frame at all")
+}
+
+test "perf: a motion that makes and lets go of nodes frame after frame, laying the rest out again, is said" {
+  let laid = [12, 6, 6, 6, 6, 6, 6, 6]
+  let changed = [true, true, true, true, true, true, true, true]
+  match motion_fault(laid, changed~) {
+    Some(f) => debug_assert(f.contains("as it made or let go of nodes"), f)
+    None => abort("nodes made and let go of each frame, the others laid out again, passed as composited")
+  }
+}
+
+test "perf: motion_laid keeps every frame's laid out count, and tells which frames made or let go of nodes" {
+  let on = signals::signal(false)
+  let t = ui::Tester::tree(perf_test_mover(on, false), w=393.0, h=852.0)
+  let _ = t.frames(2, ms=16.0)
+  let changed : Array[Bool] = []
+  let laid = motion_laid(t, fn() { on.set(true) }, frames=60, changed~)
+  debug_assert(changed.length() == laid.length(), "a flag a frame: \{changed.length()} of \{laid.length()}")
+  let mut moved = 0
+  for i, n in laid {
+    if i > 0 && n > 0 && !changed[i] {
+      moved = moved + 1
+    }
+  }
+  debug_assert(moved > 2, "a width following the way laid out frame after frame, none of them making nodes: \{moved}")
+  t.dispose()
+}

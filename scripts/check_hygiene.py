@@ -11,31 +11,64 @@ private = re.compile(
     r"\b(?:ghp|gho|ghs|github_pat)_[A-Za-z0-9_]{20,}|"
     r"\b(?:sk|rk)_live_[A-Za-z0-9]{16,}|"
     r"\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b",
-    re.I,
+    re.I | re.A,
 )
-trailer = re.compile(r"^(?:co-authored-by|generated-by|assisted-by|signed-off-by:.*\[bot\])\s*:?", re.I | re.M)
+trailer = re.compile(r"^(?:co-authored-by|generated-by|assisted-by|signed-off-by:.*\[bot\])\s*:?", re.I | re.M | re.A)
 
 
-email = re.compile(r"[\w.+%-]+@([\w.-]+\.[a-z]{2,})\b", re.I)
+email = re.compile(r"(?<![\w.+%-])[\w.+%-]+@([\w.-]+\.[a-z]{2,})\b", re.I | re.A)
 internal_host = re.compile(
-    r"\b(?:[a-z0-9]+-)+(?:office|pool|studio|host)-[a-z0-9-]+\b|"
-    r"\b[a-z0-9.-]+\.(?:internal|corp|lan|local)\b(?![.-][a-z0-9-])", re.I
+    r"(?<![a-z0-9-])(?:[a-z0-9]+-)+(?:office|pool|studio|host)-[a-z0-9-]+\b|"
+    r"(?<![a-z0-9.-])[a-z0-9.-]+\.(?:internal|corp|lan|local)\b(?![.-][a-z0-9-])", re.I | re.A
 )
+
+# Historical tip of AFK-surf/invar-mobile merged into this monorepo. Only ancestors of this commit may carry the
+# historical pre-Lucide open-source stub (`"open"`) in `packages/mobile_icon_pack/src/pack.pion`; all non-ancestors
+# (including every PR commit under GitHub's refs/pull/N/merge) and index/HEAD strictly require `"lucide"`.
+LEGACY_MOBILE_TIP = "49e020e958bc29ab90542dc712bd0abc6afeb4ca"
+
+
+_PRIVATE_NON_IP_MARKERS = (
+    "/users/", "/home/", "file:" + "//", ".agent" + "/skills/", ".agents" + "/skills/",
+    "private key-----", "ghp_", "gho_", "ghs_", "github_pat_", "sk_live_", "rk_live_",
+)
+_PRIVATE_IP_RE = re.compile(
+    r"\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b",
+    re.A,
+)
+_HOST_MARKERS = ("-office-", "-pool-", "-studio-", "-host-", ".internal", ".corp", ".lan", ".local")
 
 
 def private_reference(line):
-    if private.search(line) or internal_host.search(line):
+    low = line.lower()
+    if any(m in low for m in _PRIVATE_NON_IP_MARKERS) and private.search(line):
         return True
-    for domain in email.findall(line):
-        if domain.lower() not in {"example.com", "example.org", "example.net", "users.noreply.github.com"}:
-            return True
-    return any(token.lower() in line.lower() for token in os.getenv("HYGIENE_PRIVATE_TERMS", "").split())
+    if ("10." in line or "192.168." in line or "172." in line) and _PRIVATE_IP_RE.search(line):
+        return True
+    if any(m in low for m in _HOST_MARKERS) and internal_host.search(line):
+        return True
+    if "@" in line:
+        for domain in email.findall(line):
+            if domain.lower() not in {"example.com", "example.org", "example.net", "users.noreply.github.com"}:
+                return True
+    terms = os.getenv("HYGIENE_PRIVATE_TERMS", "").split()
+    if terms:
+        return any(token.lower() in low for token in terms)
+    return False
 
 
-ICON_PACK_FILES = (
+DESKTOP_ICON_PACK_FILES = (
     "packages/desktop_icon_pack/src/data_lucide.pion",
     "packages/desktop_icon_pack/src/pack.pion",
 )
+DESKTOP_EXTRA_ICON_PACK_FILES = (
+    "packages/desktop_icon_pack/src/pack.pion",
+    "packages/desktop_icon_pack/src/data_tabler.pion",
+    "packages/desktop_icon_pack/src/data_phosphor.pion",
+    "packages/desktop_icon_pack/src/data_remix.pion",
+)
+MOBILE_ICON_PACK = "packages/mobile_icon_pack/src/pack.pion"
+
 # (the name the pack's one `pack_name()` declaration returns, read with comments taken out so a comment naming a pack
 # or holding a declaration never counts)
 PACK_NAME = re.compile(rb'^pub\s+fn\s+pack_name\s*\(\s*\)\s*->\s*String\s*\{\s*"([^"]+)"\s*\}', re.M)
@@ -51,9 +84,56 @@ def git(*args):
     return subprocess.check_output(["git", *args])
 
 
+def batch_cat_blobs(specs):
+    """Fetch many `<rev>:<path>` blobs in a single `git cat-file --batch` invocation.
+
+    Returns dict mapping spec -> bytes (for existing blobs only).
+    """
+    if not specs:
+        return {}
+    proc = subprocess.Popen(
+        ["git", "cat-file", "--batch"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
+    payload = ("\n".join(specs) + "\n").encode("utf-8")
+    out, _ = proc.communicate(payload)
+    if proc.returncode != 0:
+        raise RuntimeError(f"git cat-file --batch failed (rc={proc.returncode})")
+
+    blobs = {}
+    pos = 0
+    n = len(out)
+    for spec in specs:
+        nl = out.find(b"\n", pos)
+        if nl == -1:
+            break
+        header = out[pos:nl].decode("utf-8", errors="replace")
+        pos = nl + 1
+        if header.endswith(" missing") or header.endswith(" ambiguous"):
+            continue
+        parts = header.split()
+        if len(parts) < 3:
+            continue
+        obj_type, size = parts[1], int(parts[2])
+        content = out[pos : pos + size]
+        pos += size
+        if pos < n and out[pos : pos + 1] == b"\n":
+            pos += 1
+        if obj_type == "blob":
+            blobs[spec] = content
+    return blobs
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--commits", metavar="BASE")
+    parser.add_argument(
+        "--legacy-mobile-tip",
+        metavar="SHA",
+        default=LEGACY_MOBILE_TIP,
+        help="Commit whose ancestors are allowed to carry the historical pre-Lucide mobile 'open' stub.",
+    )
     args = parser.parse_args()
     failed = False
     for name in git("ls-files", "-co", "--exclude-standard", "-z").split(b"\0"):
@@ -64,46 +144,92 @@ def main():
             print(f"{path}: private path")
             failed = True
         if path.is_file():
-            for i, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
-                if private_reference(line):
-                    print(f"{path}:{i}: private reference")
-                    failed = True
+            text = path.read_text(errors="replace")
+            if private_reference(text):
+                for i, line in enumerate(text.splitlines(), 1):
+                    if private_reference(line):
+                        print(f"{path}:{i}: private reference")
+                        failed = True
+
     commits = []
+    head_sha = ""
+    legacy_ancestors = set()
     if subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD"], stdout=subprocess.DEVNULL).returncode == 0:
         revision = f"{args.commits}..HEAD" if args.commits else "HEAD"
-        commits = git("rev-list", revision).decode().splitlines()
-        for sha in commits:
-            message = git("show", "-s", "--format=%B", sha).decode()
+        head_sha = git("rev-parse", "HEAD").decode().strip()
+
+        # Fetch all commit SHAs and messages in a single git log invocation.
+        log_out = git("log", "--format=%H%x1f%B%x1e", revision).decode("utf-8", errors="replace")
+        for rec in log_out.split("\x1e"):
+            rec = rec.lstrip("\n")
+            if not rec or "\x1f" not in rec:
+                continue
+            sha, message = rec.split("\x1f", 1)
+            sha = sha.strip()
+            if not sha:
+                continue
+            commits.append(sha)
             if private_reference(message) or trailer.search(message):
                 print(f"{sha}: private reference or disallowed trailer")
                 failed = True
-    # (licensed icon sets are never handed on: the default Lucide slot as staged, at HEAD and in every commit a change
-    # brings (`--commits BASE`) is the open-source Lucide one, and no committed icon pack file mentions licensed sources)
-    for where in [""] + commits:
+
+        if args.commits and args.legacy_mobile_tip:
+            tip_check = subprocess.run(
+                ["git", "cat-file", "-e", f"{args.legacy_mobile_tip}^{{commit}}"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            if tip_check.returncode == 0:
+                legacy_ancestors = set(git("rev-list", args.legacy_mobile_tip).decode().splitlines())
+
+    # Batch-fetch all icon pack blobs across index and commits in a single git cat-file --batch call.
+    all_pack_paths = list(dict.fromkeys((*DESKTOP_ICON_PACK_FILES, *DESKTOP_EXTRA_ICON_PACK_FILES, MOBILE_ICON_PACK)))
+    revs = [""] + commits
+    specs = [f"{where}:{p}" for where in revs for p in all_pack_paths]
+    blobs = batch_cat_blobs(specs)
+
+    for where in revs:
         found = None
-        for icon_pack in ICON_PACK_FILES:
-            blob = subprocess.run(["git", "show", f"{where}:{icon_pack}"], capture_output=True)
-            if blob.returncode == 0:
-                found = (icon_pack, blob.stdout)
+        for icon_pack in DESKTOP_ICON_PACK_FILES:
+            content = blobs.get(f"{where}:{icon_pack}")
+            if content is not None:
+                found = (icon_pack, content)
                 break
-        if found is None:
-            continue
-        icon_pack, stdout = found
-        name = pack_name(stdout)
-        allowed = (b"lucide",)
-        if name not in allowed or b"iconists" in stdout.lower():
-            print(f"{icon_pack} ({where or 'index'}): not the committed Lucide icon pack")
-            failed = True
-        for extra in (
-            "packages/desktop_icon_pack/src/pack.pion",
-            "packages/desktop_icon_pack/src/data_tabler.pion",
-            "packages/desktop_icon_pack/src/data_phosphor.pion",
-            "packages/desktop_icon_pack/src/data_remix.pion",
-        ):
-            blob = subprocess.run(["git", "show", f"{where}:{extra}"], capture_output=True)
-            if blob.returncode == 0 and b"iconists" in blob.stdout.lower():
+        if found is not None:
+            icon_pack, stdout = found
+            name = pack_name(stdout)
+            if name not in (b"lucide",) or b"iconists" in stdout.lower():
+                print(f"{icon_pack} ({where or 'index'}): not the committed Lucide icon pack")
+                failed = True
+        for extra in DESKTOP_EXTRA_ICON_PACK_FILES:
+            content = blobs.get(f"{where}:{extra}")
+            if content is not None and b"iconists" in content.lower():
                 print(f"{extra} ({where or 'index'}): licensed icon reference not allowed in committed pack")
                 failed = True
+
+        # Mobile icon pack:
+        #   - Index and HEAD always strictly require "lucide".
+        #   - Under `--commits BASE`, only exact ancestors of the merged invar-mobile tip may hold the historical
+        #     "open" stub; every other commit in BASE..HEAD (including PR commits under refs/pull/N/merge) strictly
+        #     requires "lucide".
+        #   - Without `--commits` (full-history scan), pre-HEAD commits may hold "open".
+        #   - "iconists" is forbidden across all history with zero exceptions.
+        mcontent = blobs.get(f"{where}:{MOBILE_ICON_PACK}")
+        if mcontent is not None:
+            mname = pack_name(mcontent)
+            if where == "" or where == head_sha:
+                allowed = (b"lucide",)
+            elif args.commits:
+                allowed = (b"lucide", b"open") if where in legacy_ancestors else (b"lucide",)
+            else:
+                allowed = (b"lucide", b"open")
+            if mname not in allowed or b"iconists" in mcontent.lower():
+                print(
+                    f"{MOBILE_ICON_PACK} ({where or 'index'}): not the committed Lucide icon pack; "
+                    f"INVAR_MOBILE_ICONS=lucide bash scripts/deps_mobile_icons.sh"
+                )
+                failed = True
+
     if not failed:
         print("Repository hygiene passed.")
     return int(failed)

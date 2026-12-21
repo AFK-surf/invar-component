@@ -1,0 +1,429 @@
+import "headless_core"
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A screen in the given look and system, full width.
+fn m_share_chart_test_screen(dark : Bool, android : Bool, body : (view::View) -> Unit) -> (view::View) -> Unit {
+  fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      let _ = p.fill().padding(view::Live::Is((0.0, 80.0, 0.0, 40.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      body(p)
+    })
+  }
+}
+
+///| Shares of `parts` (name, count), keyed by name.
+fn m_share_chart_test_of(parts : Array[(String, Double)]) -> Array[Share] {
+  let out : Array[Share] = []
+  for p in parts {
+    out.push(share(key=p.0, name=p.0, value=p.1))
+  }
+  out
+}
+
+///| Sample album traffic breakdown (non-brand neutral data).
+let m_share_chart_test_sample : Array[(String, Double)] = [
+  ("Share link", 554.0),
+  ("Album page", 337.0),
+  ("Search", 193.0),
+  ("Other", 120.0),
+]
+
+///| Per-test ask counter (local struct, never a global mutable).
+struct MShareChartAsk {
+  mut n : Int
+}
+
+test "m_share_chart: shared allocation reuses ShareRows rules, sums to 100%, preserves zero items alongside positive, clamps invalid values" {
+  let (total, entries) = share_chart_entries(m_share_chart_test_of(m_share_chart_test_sample), month_count_text)
+  debug_assert(total == 1204.0, "total: \{total}")
+  debug_assert(entries.length() == 4, "four entries")
+  debug_assert(entries[0].percent == "46%" && entries[1].percent == "28%" && entries[2].percent == "16%" && entries[3].percent == "10%", "percents")
+  // Zero-value item alongside a positive item stays in the legend with 0%
+  let (t2, e2) = share_chart_entries(m_share_chart_test_of([("Desktop", 4.0), ("Mobile", 0.0)]), month_count_text)
+  debug_assert(t2 == 4.0 && e2.length() == 2, "zero preserved beside positive")
+  debug_assert(e2[0].percent == "100%" && e2[0].positive && e2[1].percent == "0%" && !e2[1].positive, "100% and 0%")
+  // Tiny <1% sliver beside the rest
+  let (t3, e3) = share_chart_entries(m_share_chart_test_of([("Share link", 9990.0), ("Search", 10.0)]), month_count_text)
+  debug_assert(t3 == 10000.0 && e3[0].percent == ">99%" && e3[1].percent == "<1%", "sliver percents")
+  // Invalid values clamped to 0
+  let (t4, e4) = share_chart_entries(m_share_chart_test_of([("BadNaN", 0.0 / 0.0), ("Neg", -5.0), ("Good", 12.0)]), month_count_text)
+  debug_assert(t4 == 12.0 && e4[2].percent == "100%" && !e4[0].positive && !e4[1].positive, "invalid clamped")
+  // All-zero and empty return empty entries
+  let (t5, e5) = share_chart_entries(m_share_chart_test_of([("A", 0.0), ("B", 0.0)]), month_count_text)
+  debug_assert(t5 == 0.0 && e5.length() == 0, "all zero -> empty")
+  let (t6, e6) = share_chart_entries([], month_count_text)
+  debug_assert(t6 == 0.0 && e6.length() == 0, "empty -> empty")
+}
+
+test "m_share_chart: ring slices cover full circle, single 100% has zero pad, tiny <1% keeps minimum visible sweep, zero omitted" {
+  let tau = 6.28318530717958647692
+  // Single item: 100% full ring, zero pad
+  let s1 = share_chart_ring_slices([1.0], ["only"])
+  debug_assert(s1.length() == 1, "one slice")
+  debug_assert(s1[0].pad == 0.0 && (s1[0].end - s1[0].start - tau).abs() < 1.0e-6, "full ring without pad")
+  // Single positive + zero item: still 100% full ring
+  let s1z = share_chart_ring_slices([1.0, 0.0], ["a", "b"])
+  debug_assert(s1z.length() == 1 && s1z[0].key == "a" && s1z[0].pad == 0.0, "zero omitted from ring")
+  // Tiny <1% sliver alongside large share: visible sweep >= min_sweep, total == tau
+  let sliver = share_chart_ring_slices([0.999, 0.001], ["big", "tiny"])
+  debug_assert(sliver.length() == 2, "two slices")
+  let tiny_vis = sliver[1].end - sliver[1].start - sliver[1].pad
+  debug_assert(tiny_vis >= mobile_tokens::share_chart_ring_min_sweep - 1.0e-4, "tiny visible sweep: \{tiny_vis}")
+  let total_span = (sliver[0].end - sliver[0].start) + (sliver[1].end - sliver[1].start)
+  debug_assert((total_span - tau).abs() < 1.0e-5, "sum of ring spans == tau: \{total_span}")
+  // Empty / all-zero -> no slices
+  debug_assert(share_chart_ring_slices([], []).length() == 0, "empty")
+  debug_assert(share_chart_ring_slices([0.0, 0.0], ["a", "b"]).length() == 0, "all zero")
+}
+
+test "m_share_chart: bar segments fill width via stack, single 100% has zero gap, tiny <1% keeps minimum visible width" {
+  let w = 350.0
+  // Single item: full width
+  let b1 = share_chart_bar_segments([1.0], ["only"], w)
+  debug_assert(b1.length() == 1 && b1[0].x == 0.0 && (b1[0].w - w).abs() < 1.0e-5, "full bar")
+  // Tiny <1% sliver: visible width >= min_w, fills full width cleanly
+  let bs = share_chart_bar_segments([0.999, 0.001], ["big", "tiny"], w)
+  debug_assert(bs.length() == 2, "two bar segments")
+  debug_assert(bs[1].w >= mobile_tokens::share_chart_bar_min_w - 1.0e-4, "tiny bar width: \{bs[1].w}")
+  let end = bs[1].x + bs[1].w
+  debug_assert((end - w).abs() < 1.0e-4, "segments end at bar width: \{end}")
+  let gap = bs[1].x - (bs[0].x + bs[0].w)
+  debug_assert((gap - mobile_tokens::share_chart_bar_gap).abs() < 1.0e-4, "exact segment gap: \{gap}")
+  // Zero item omitted
+  let bz = share_chart_bar_segments([1.0, 0.0], ["a", "b"], w)
+  debug_assert(bz.length() == 1 && (bz[0].w - w).abs() < 1.0e-5, "zero omitted from bar")
+  // Empty / all-zero
+  debug_assert(share_chart_bar_segments([], [], w).length() == 0, "empty bar")
+  debug_assert(share_chart_bar_segments([0.0, 0.0], ["a", "b"], w).length() == 0, "all-zero bar")
+}
+
+test "m_share_chart: ring center text adapts style to fit inner hole without crowding at 1.3x Dynamic Type" {
+  let inner_r = mobile_tokens::share_chart_ring_d / 2.0 - mobile_tokens::share_chart_ring_w
+  let st_short = share_chart_center_style("4", true, inner_r, 1.0)
+  let st_long = share_chart_center_style("1,248,930", true, inner_r, 1.3)
+  debug_assert(st_short.size() > st_long.size(), "long value at 1.3x steps down: \{st_short.size()} vs \{st_long.size()}")
+  debug_assert(st_long.size() >= 12.0, "never under 12pt")
+  // Verify rendered center text stays strictly inside the inner ring hole at 320pt x 1.3
+  let shares = signals::signal(m_share_chart_test_of([("A very long channel name", 1248930.0), ("Other", 412.0)]))
+  let sel : signals::Signal[Option[String]] = signals::signal(None)
+  let t = ui::Tester::tree(m_share_chart_test_screen(false, false, fn(p) {
+    let _ = ShareChart(p, shares=fn() { shares.get() }, kind=fn() { ShareChartKind::Donut }, selected=fn() { sel.get() }, on_select=fn(k) { sel.set(k) }, empty=fn() { "No data." }, title=fn() { "Total" })
+  }), w=320.0, h=852.0, platform=1)
+  t.set_font_scale(1.3)
+  let _ = t.frames(3, ms=16.0)
+  let mut found_val = false
+  for d in t.drawn() {
+    if d.words == "1,249,342" {
+      found_val = true
+      debug_assert(d.w <= inner_r * 2.0 - mobile_tokens::share_chart_ring_inset, "center text fits inside inner hole: w=\{d.w}")
+    }
+  }
+  debug_assert(found_val, "center total drawn")
+  mobile_audit::assert_mobile_native(t, android=false, label="ring center 320x1.3")
+  t.dispose()
+}
+
+test "m_share_chart: bidirectional selection between legend and ring/bar, toggle off, host-driven motion, idle quiet, and Reduce Motion" {
+  let shares = signals::signal(m_share_chart_test_of(m_share_chart_test_sample))
+  let kind = signals::signal(ShareChartKind::Donut)
+  let sel : signals::Signal[Option[String]] = signals::signal(None)
+  let ask = MShareChartAsk::{ n: 0 }
+  let t = ui::Tester::tree(m_share_chart_test_screen(false, false, fn(p) {
+    let _ = ShareChart(
+      p,
+      shares=fn() {
+        ask.n = ask.n + 1
+        shares.get()
+      },
+      kind=fn() { kind.get() },
+      selected=fn() { sel.get() },
+      on_select=fn(k) { sel.set(k) },
+      empty=fn() { "No visits this month." },
+      title=fn() { "Total" },
+    )
+  }), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(3, ms=16.0)
+  let asked0 = ask.n
+  mobile_audit::assert_idle_quiet(t, label="share chart ring idle")
+  debug_assert(ask.n == asked0, "shares not re-read at rest")
+  // 1. Tap legend row -> selects "Album page"
+  let tabs = t.all(view::Role::Tab, has="Album page")
+  debug_assert(tabs.length() == 1, "legend tab for Album page")
+  let (tx, ty, tw, th) = tabs[0].rect
+  t.tap(tx + tw / 2.0, ty + th / 2.0)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(sel.get() == Some("Album page"), "legend tap selected Album page")
+  // Ring center now shows Album page's value "337" and "28%"
+  let mut saw_337 = false
+  let mut saw_28 = false
+  for d in t.drawn() {
+    if d.words == "337" { saw_337 = true }
+    if d.words == "28%" { saw_28 = true }
+  }
+  debug_assert(saw_337 && saw_28, "ring center updated to selected share")
+  mobile_audit::assert_idle_quiet(t, label="after legend select")
+  // 2. Tap same legend row again -> toggles off to None
+  t.tap(tx + tw / 2.0, ty + th / 2.0)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(sel.get() == None, "second tap toggles off")
+  // 3. Tap directly on the Ring's first slice ("Share link", ~46% starting at 12 o'clock clockwise -> ~3 o'clock)
+  // Graphic is Role::Text (not Role::Button, not focusable); direct pointer tap still selects the slice!
+  debug_assert(t.all(view::Role::Button).length() == 0, "chart graphic never exposed as Role::Button: \{t.a11y_dump()}")
+  let ring_nodes = t.all(view::Role::Text, has="Total")
+  debug_assert(ring_nodes.length() == 1, "ring graphic text summary present: \{t.a11y_dump()}")
+  let (rx, ry, rw, rh) = ring_nodes[0].rect
+  let cx = rx + rw / 2.0
+  let cy = ry + rh / 2.0
+  let mid_r = mobile_tokens::share_chart_ring_d / 2.0 - mobile_tokens::share_chart_ring_w / 2.0
+  let frame = headless_core::PolarFrame::new(cx, cy)
+  let (sx, sy) = frame.point(mid_r, 1.2)
+  t.tap(sx, sy)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(sel.get() == Some("Share link"), "ring tap selected Share link")
+  // 4. Switch presentation from Donut to Segmented: selection state stays preserved!
+  kind.set(ShareChartKind::Segmented)
+  let _ = t.frames(3, ms=16.0)
+  debug_assert(sel.get() == Some("Share link"), "selection preserved across Donut -> Segmented")
+  // 5. Tap directly on the Bar's right-most segment ("Other")
+  debug_assert(t.all(view::Role::Button).length() == 0, "bar graphic never exposed as Role::Button")
+  let bar_nodes = t.all(view::Role::Text, has="Total")
+  debug_assert(bar_nodes.length() == 1, "bar graphic text summary present")
+  let (bx, by, bw, bh) = bar_nodes[0].rect
+  t.tap(bx + bw - 8.0, by + bh / 2.0)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(sel.get() == Some("Other"), "bar tap selected Other")
+  mobile_audit::assert_idle_quiet(t, label="after bar tap")
+  // 6. Reduce Motion: selection arrives immediately in 1 frame with zero idle frames
+  ui::set_reduced_motion(Some(true))
+  sel.set(Some("Search"))
+  let _ = t.frames(2, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="reduced motion immediate")
+  ui::set_reduced_motion(None)
+  t.dispose()
+}
+
+test "m_share_chart: empty and all-zero show empty message cleanly and recover when data arrives" {
+  let shares = signals::signal(m_share_chart_test_of([("Share link", 0.0), ("Search", 0.0)]))
+  let kind = signals::signal(ShareChartKind::Donut)
+  let sel : signals::Signal[Option[String]] = signals::signal(None)
+  let t = ui::Tester::tree(m_share_chart_test_screen(false, false, fn(p) {
+    let _ = ShareChart(p, shares=fn() { shares.get() }, kind=fn() { kind.get() }, selected=fn() { sel.get() }, on_select=fn(k) { sel.set(k) }, empty=fn() { "No visits this month." }, title=fn() { "Total" })
+  }), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  let has_empty = fn() {
+    let mut n = 0
+    for d in t.drawn() {
+      if d.words == "No visits this month." { n = n + 1 }
+    }
+    n
+  }
+  debug_assert(has_empty() == 1, "all-zero ring shows empty")
+  kind.set(ShareChartKind::Segmented)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(has_empty() == 1, "all-zero bar shows empty")
+  shares.set([])
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(has_empty() == 1, "empty array shows empty")
+  shares.set(m_share_chart_test_of(m_share_chart_test_sample))
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(has_empty() == 0 && t.all(view::Role::Tab).length() == 4, "recovered with 4 legend tabs")
+  mobile_audit::assert_idle_quiet(t, label="recovered")
+  t.dispose()
+}
+
+test "m_share_chart: screen reader semantics in English and Chinese" {
+  let shares = signals::signal(m_share_chart_test_of([("分享链接", 554.0), ("相册主页", 337.0)]))
+  let sel : signals::Signal[Option[String]] = signals::signal(Some("分享链接"))
+  let t = ui::Tester::tree(m_share_chart_test_screen(false, false, fn(p) {
+    let _ = ShareChart(p, shares=fn() { shares.get() }, kind=fn() { ShareChartKind::Donut }, selected=fn() { sel.get() }, on_select=fn(k) { sel.set(k) }, empty=fn() { "本月暂无访问。" }, title=fn() { "总计" })
+  }), w=393.0, h=852.0, platform=1)
+  t.set_a11y(true)
+  t.set_screen_reader(true)
+  let _ = t.frames(3, ms=16.0)
+  let t1 = t.all(view::Role::Tab, label="分享链接，554，62%")
+  let t2 = t.all(view::Role::Tab, label="相册主页，337，38%")
+  debug_assert(t1.length() == 1 && t2.length() == 1, "zh legend tabs: \{t.a11y_dump()}")
+  t.dispose()
+}
+
+test "m_share_chart: host-driven motion on selection change and memo disposal on unmount" {
+  let shown = signals::signal(true)
+  let shares = signals::signal(m_share_chart_test_of(m_share_chart_test_sample))
+  let sel : signals::Signal[Option[String]] = signals::signal(None)
+  let ask = MShareChartAsk::{ n: 0 }
+  let t = ui::Tester::tree(m_share_chart_test_screen(false, false, fn(p) {
+    p.show(fn() { shown.get() }, fn(s : view::View) -> Unit {
+      let _ = ShareChart(
+        s,
+        shares=fn() {
+          ask.n = ask.n + 1
+          shares.get()
+        },
+        kind=fn() { ShareChartKind::Donut },
+        selected=fn() { sel.get() },
+        on_select=fn(k) { sel.set(k) },
+        empty=fn() { "No data." },
+        title=fn() { "Total" },
+      )
+    }, at_once=true)
+  }), w=393.0, h=852.0, platform=1)
+  let _ = t.frames(3, ms=16.0)
+  sel.set(Some("Share link"))
+  let frames = mobile_audit::host_frames_over(t, 300.0)
+  debug_assert(frames >= 3, "selection change drives host frames: \{frames}")
+  let _ = t.frames(40, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="after host-driven selection")
+  // Unmount and mutate shares: memo_by must be disposed so shares is never asked again
+  shown.set(false)
+  let _ = t.frames(2, ms=16.0)
+  let after_unmount = ask.n
+  shares.set(m_share_chart_test_of([("Only", 42.0)]))
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(ask.n == after_unmount, "disposed memo never reads shares after unmount: \{ask.n} vs \{after_unmount}")
+  t.dispose()
+}
+
+test "m_share_chart: 393pt English legend names never truncate (Album page, Desktop, Direct link)" {
+  let cases : Array[(Array[(String, Double)], Array[String])] = [
+    (m_share_chart_test_sample, ["Share link", "Album page", "Search", "Other"]),
+    ([("Desktop", 9990.0), ("Mobile", 10.0)], ["Desktop", "Mobile"]),
+    ([("Direct link", 149.0)], ["Direct link"]),
+  ]
+  for c in cases {
+    let shares = signals::signal(m_share_chart_test_of(c.0))
+    let t = ui::Tester::tree(m_share_chart_test_screen(false, false, fn(p) {
+      let _ = ShareChart(p, shares=fn() { shares.get() }, kind=fn() { ShareChartKind::Donut }, empty=fn() { "No data." }, title=fn() { "Total" })
+    }), w=393.0, h=852.0, platform=1)
+    let _ = t.frames(3, ms=16.0)
+    // Verify each legend name fits inside its legend box without ellipsis clipping (drawn width >= measured full width)
+    for name in c.1 {
+      let need = ui::measure_text_width(name, mobile_tokens::TextStyle::Subheadline.size(), weight=400).ceil()
+      let mut ok = false
+      for d in t.drawn() {
+        if d.words == name && d.w + 1.0 >= need {
+          ok = true
+        }
+      }
+      debug_assert(ok, "393pt legend name '\{name}' truncated or too narrow (need=\{need})")
+    }
+    mobile_audit::assert_mobile_native(t, android=false, label="393 legend no trunc")
+    t.dispose()
+  }
+}
+
+test "m_share_chart: empty data or missing on_select disables interactive buttons and tabs" {
+  // 1. Positive data with no on_select -> zero interactive Button or Tab nodes
+  let shares = signals::signal(m_share_chart_test_of(m_share_chart_test_sample))
+  for kind in [ShareChartKind::Donut, ShareChartKind::Segmented] {
+    let t = ui::Tester::tree(m_share_chart_test_screen(false, false, fn(p) {
+      let _ = ShareChart(p, shares=fn() { shares.get() }, kind=fn() { kind }, empty=fn() { "No data." }, title=fn() { "Total" })
+    }), w=393.0, h=852.0, platform=1)
+    t.set_a11y(true)
+    t.set_screen_reader(true)
+    let _ = t.frames(3, ms=16.0)
+    debug_assert(t.all(view::Role::Button).length() == 0, "no Button when on_select is None: \{t.a11y_dump()}")
+    debug_assert(t.all(view::Role::Tab).length() == 0, "no Tab when on_select is None: \{t.a11y_dump()}")
+    debug_assert(t.all(view::Role::Text, label="Share link, 554, 46%").length() == 1, "legend still read as Text")
+    mobile_audit::assert_mobile_native(t, android=false, label="non-interactive share chart")
+    t.dispose()
+  }
+  // 2. Empty / all-zero data WITH on_select -> still zero interactive Button or Tab nodes
+  let empty_shares = signals::signal(m_share_chart_test_of([("Share link", 0.0), ("Search", 0.0)]))
+  let tapped = MShareChartAsk::{ n: 0 }
+  for kind in [ShareChartKind::Donut, ShareChartKind::Segmented] {
+    let t = ui::Tester::tree(m_share_chart_test_screen(false, false, fn(p) {
+      let _ = ShareChart(
+        p,
+        shares=fn() { empty_shares.get() },
+        kind=fn() { kind },
+        on_select=fn(_) { tapped.n = tapped.n + 1 },
+        empty=fn() { "No data." },
+        title=fn() { "Total" },
+      )
+    }), w=393.0, h=852.0, platform=1)
+    let _ = t.frames(3, ms=16.0)
+    debug_assert(t.all(view::Role::Button).length() == 0, "no Button when data is all-zero: \{t.a11y_dump()}")
+    debug_assert(t.all(view::Role::Tab).length() == 0, "no Tab when data is all-zero")
+    t.tap(100.0, 150.0)
+    let _ = t.frames(2, ms=16.0)
+    debug_assert(tapped.n == 0, "tapping empty chart never fires on_select")
+    t.dispose()
+  }
+}
+
+test "m_share_chart: chart graphic rejects non-pointer / keyboard activation and never reuses stale pointer coordinates" {
+  let shares = signals::signal(m_share_chart_test_of(m_share_chart_test_sample))
+  let sel : signals::Signal[Option[String]] = signals::signal(None)
+  for kind in [ShareChartKind::Donut, ShareChartKind::Segmented] {
+    sel.set(None)
+    let t = ui::Tester::tree(m_share_chart_test_screen(false, false, fn(p) {
+      let _ = ShareChart(
+        p,
+        shares=fn() { shares.get() },
+        kind=fn() { kind },
+        selected=fn() { sel.get() },
+        on_select=fn(k) { sel.set(k) },
+        empty=fn() { "No data." },
+        title=fn() { "Total" },
+      )
+    }), w=393.0, h=852.0, platform=1)
+    t.set_a11y(true)
+    t.set_screen_reader(true)
+    let _ = t.frames(3, ms=16.0)
+    // Graphic must not be exposed as a focusable/activatable Button; all keyboard/a11y focus stays on legend Tabs
+    debug_assert(t.all(view::Role::Button).length() == 0, "no graphic Button: \{t.a11y_dump()}")
+    let graphic = t.all(view::Role::Text, has="Total")
+    debug_assert(graphic.length() == 1 && !graphic[0].focused, "graphic is non-focusable Role::Text")
+    // After a pointer tap populates window_down_point, clearing selection and pressing Tab + Return
+    // only operates on legend tabs, never activating the chart graphic with stale coordinates
+    let tabs = t.all(view::Role::Tab)
+    debug_assert(tabs.length() == 4, "4 accessible legend tabs")
+    let (tx, ty, tw, th) = tabs[1].rect
+    t.tap(tx + tw / 2.0, ty + th / 2.0)
+    let _ = t.frames(4, ms=16.0)
+    debug_assert(sel.get() == Some("Album page"), "legend tap works")
+    sel.set(None)
+    let _ = t.frames(2, ms=16.0)
+    let _ = t.key_named("Tab")
+    let _ = t.frames(2, ms=16.0)
+    let g_after = t.all(view::Role::Text, has="Total")
+    debug_assert(g_after.length() == 1 && !g_after[0].focused, "Tab never focuses chart graphic")
+    debug_assert(sel.get() == None, "no stale-coordinate mis-selection")
+    t.dispose()
+  }
+}
+
+test "m_share_chart: light and dark, iOS and Android, 320 / 390 / 430, Dynamic Type 1 and 1.3, Ring and Bar, long EN and ZH" {
+  let long : Array[(String, Double)] = [
+    ("A link shared in the Lake Bled travel club's newsletter", 1248930.0),
+    ("「湖畔夏日」相册在朋友圈的分享链接", 412.0),
+    ("Search", 10.0),
+  ]
+  for kind in [ShareChartKind::Donut, ShareChartKind::Segmented] {
+    for android in [false, true] {
+      for dark in [false, true] {
+        for w in [320.0, 390.0, 430.0] {
+          for scale in [1.0, 1.3] {
+            let shares = signals::signal(m_share_chart_test_of(long))
+            let sel : signals::Signal[Option[String]] = signals::signal(None)
+            let t = ui::Tester::tree(m_share_chart_test_screen(dark, android, fn(p) {
+              let _ = ShareChart(p, shares=fn() { shares.get() }, kind=fn() { kind }, selected=fn() { sel.get() }, on_select=fn(k) { sel.set(k) }, empty=fn() { "No data." }, title=fn() { "Total" })
+            }), w~, h=852.0, platform=if android { 2 } else { 1 })
+            t.set_font_scale(scale)
+            let _ = t.frames(3, ms=16.0)
+            debug_assert(t.all(view::Role::Tab).length() == 3, "three legend tabs")
+            mobile_audit::assert_mobile_native(t, android~, label="share_chart \{w} \{scale}")
+            mobile_audit::assert_idle_quiet(t, label="share_chart \{w} \{scale}")
+            t.dispose()
+          }
+        }
+      }
+    }
+  }
+}

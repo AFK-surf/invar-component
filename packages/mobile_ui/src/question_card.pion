@@ -1,0 +1,482 @@
+///| An agent's questions (`QuestionCard`): a floating card on its room's foot (`chrome_x` off its sides, a phone's
+///| width centred on a wider room, `r_l` corners, `8pt` over the keyboard while it is up), never modal: the
+///| conversation over it stays in sight and takes presses.
+///| Its head is a step switcher (`‹ 1 of 2 ›`, the first step's `‹` and the last's `›` faded and taking no press) and a
+///| quiet round `×`; under it the question (Title 3, 600) and its answers one under another, each led by its number in
+///| a soft disc, a rule between two; at its foot a line to write an answer of one's own, a pencil at its start and, once
+///| there are words, the accent send disc popping in at its end (and back out as they are cleared).
+///|
+///| A press on an answer answers the question and goes on to the next; on the last, the card is done (`on_done`, every
+///| answer given) and goes. The words written are sent the same way (the send disc, or Return).
+///|
+///| Its height goes on (`CardMorph`): going to a question with more or fewer answers, the card is laid out anew at once
+///| and drawn from the height it had to the new on the compositor, its foot and its writing line where they stand and
+///| its head riding its top; what the question before held and the next cross over one another the same while
+///| (`step_crossfade`: the next in from the first frame over the one it leaves, never an empty card between them).
+///| Asked again on its way (`‹ ›` pressed fast), it goes on from the height drawn, as fast, and so does each question's
+///| fade. It rises from under its room's foot as it is asked and goes back down as it is done or closed, from where it
+///| is drawn; the keyboard coming or going, it goes on to its new foot from where it is drawn. With motion reduced
+///| nothing travels: it fades in and out, and is each height at once.
+///|
+///| It is kept to the room its own layer is laid out in (`base_overlay_size`: a phone's frame in a wide window).
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| One question: what is asked and the answers offered.
+pub struct Question {
+  title : String
+  options : Array[String]
+}
+
+///|
+pub fn Question::new(title : String, options~ : Array[String]) -> Question {
+  Question::{ title, options }
+}
+
+///| What asks a card's questions, takes it from one to another and closes it.
+pub struct QuestionHost {
+  open : signals::Signal[Bool]
+  questions : signals::Ref[Array[Question]]
+  // (the question shown, followed)
+  at : signals::Signal[Int]
+  answers : signals::Ref[Array[String]]
+  // (told by the card as it is made: what takes it down from where it is drawn)
+  steer : signals::Ref[Option[() -> Unit]]
+}
+
+///|
+pub fn QuestionHost::new() -> QuestionHost {
+  QuestionHost::{ open: signals::signal(false), questions: ui::ref_new([]), at: signals::signal(0), answers: ui::ref_new([]), steer: ui::ref_new(None) }
+}
+
+///| Ask `questions`, from the first; nothing while it is up or with none.
+pub fn QuestionHost::ask(self : QuestionHost, questions : Array[Question]) -> Unit {
+  if self.open.untracked() || questions.length() == 0 {
+    return
+  }
+  self.questions.v = questions
+  let none : Array[String] = []
+  for _q in questions {
+    none.push("")
+  }
+  self.answers.v = none
+  self.at.set(0)
+  self.open.set(true)
+}
+
+///| Go to question `i` (kept to those there are).
+pub fn QuestionHost::go(self : QuestionHost, i : Int) -> Unit {
+  let n = self.questions.v.length()
+  let to = if i < 0 { 0 } else if i >= n { n - 1 } else { i }
+  if to >= 0 && to != self.at.untracked() {
+    self.at.set(to)
+  }
+}
+
+///| Close it, down from where it is drawn, no answer given.
+pub fn QuestionHost::close(self : QuestionHost) -> Unit {
+  match self.steer.v {
+    Some(go) if self.open.untracked() => go()
+    _ => self.open.set(false)
+  }
+}
+
+///| Whether it is up (followed): from its asking till it has gone.
+pub fn QuestionHost::is_open(self : QuestionHost) -> Bool {
+  self.open.get()
+}
+
+///| The question it shows (followed), from `0`.
+pub fn QuestionHost::step(self : QuestionHost) -> Int {
+  self.at.get()
+}
+
+///| The answers given so far, one a question (`""` where none is).
+pub fn QuestionHost::answers(self : QuestionHost) -> Array[String] {
+  self.answers.v.copy()
+}
+
+///| The questions of `host` on `parent`'s foot, over all of it. `on_done` is told every answer once the last is given;
+///| `on_close` once it is closed by its `×` (or the system's Back) unanswered. `field` holds the words written.
+#render_thread
+pub fn QuestionCard(
+  parent : view::View,
+  host~ : QuestionHost,
+  field~ : ui::Field,
+  placeholder~ : String = "Type your answer...",
+  on_done~ : (Array[String]) -> Unit,
+  on_close~ : () -> Unit = fn() { () },
+) -> view::View {
+  parent.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    let room = base_overlay_size(layer)
+    layer.show(fn() { host.open.get() }, at_once=true, fn(s : view::View) -> Unit {
+      question_card_up(s, host, field, placeholder, room, on_done, on_close)
+    })
+  })
+}
+
+///| The card of `host` made in `s` as it is asked, in the room `room` says.
+fn question_card_up(
+  s : view::View,
+  host : QuestionHost,
+  field : ui::Field,
+  placeholder : String,
+  room : () -> (Double, Double),
+  on_done : (Array[String]) -> Unit,
+  on_close : () -> Unit,
+) -> Unit {
+  let faded = signals::untracked(ui::reduced_motion)
+  // (`shown`: `0` under the room's foot, `1` up; with motion reduced how opaque it is instead)
+  let shown = motion::NodeWay::new(0.0)
+  // (how tall what rises is, a unit of `shown` moving it that far)
+  let tall : signals::Ref[Double] = ui::ref_new(mobile_tokens::qc_tall_guess)
+  // (how far it is drawn off where its foot is laid: the keyboard came or went, on to the new foot from there)
+  let lift = motion::NodeWay::new(0.0)
+  // (its height going on as the question changes)
+  let morph = CardMorph::new()
+  let closing = signals::signal(false)
+  let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  let _ = s.over(view::Live::Is(true)).points(view::Live::Is(false))
+  // (how far over the room's foot it stands: on the foot's room, or over the keyboard while it is up)
+  let foot = fn() {
+    if s.keyboard_inset() > 0.0 {
+      mobile_tokens::qc_over_keyboard
+    } else {
+      mobile_tokens::foot_of(s)
+    }
+  }
+  let go = fn(to : Double) {
+    // (turned back on its way, it reverses as a spring does: a turn said so)
+    let spec = if to == 0.0 { mobile_tokens::m_dialog_close } else { mobile_tokens::m_dialog }
+    mobile_tokens::go_way(shown, s, to, spec, reach=tall.v, tint=0.0, marks_turn=to == 0.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+  }
+  go(1.0)
+  // (its card drawn from the frame after the one that makes and lays it out: asked as the screen is first built, its
+  // room is laid out with it, and it is never drawn where that first layout put it)
+  let drawn = signals::signal(false)
+  let hook : signals::Ref[Int] = ui::ref_new(0)
+  hook.v = ui::on_before_frame(fn() {
+    ui::remove_before_frame(hook.v)
+    hook.v = 0
+    ui::after_frame(fn() { drawn.set(true) })
+  })
+  let _ = s.owns(fn() { if hook.v != 0 { ui::remove_before_frame(hook.v) } })
+  let out_at = fn() {
+    let a = shown.end()
+    let b = lift.end()
+    if b > a { b } else { a }
+  }
+  let close_at = fn() {
+    pending.v = Some(s.at_moment(out_at(), fn() {
+      pending.v = None
+      host.steer.v = None
+      host.open.set(false)
+    }))
+  }
+  let down = fn() {
+    if signals::untracked(fn() { closing.get() }) {
+      return
+    }
+    closing.set(true)
+    field.let_go()
+    go(0.0)
+    close_at()
+  }
+  host.steer.v = Some(down)
+  let _ = s.owns(fn() {
+    match pending.v {
+      Some(stop) => stop()
+      None => ()
+    }
+    host.steer.v = None
+  })
+  // (drawn `by` further off its foot than at `now`, then on to the foot from there as fast as it went)
+  let drawn_off = fn(by : Double, now : Double) {
+    let v = lift.speed_at(now)
+    lift.put(lift.value_at(now) + by)
+    mobile_tokens::go_way(lift, s, 0.0, mobile_tokens::m_dialog, reach=1.0, tint=0.0, velocity=v, marks_turn=true)
+    match pending.v {
+      Some(stop) => {
+        stop()
+        close_at()
+      }
+      None => ()
+    }
+  }
+  // (its foot moved in the room (the keyboard coming or going, the room laid out anew): on from where it is drawn)
+  let foot_y = fn() { room().1 - foot() }
+  let foot_was : signals::Ref[Double] = ui::ref_new(signals::untracked(foot_y))
+  s.reacts(foot_y, at_start=false, fn(y : Double) {
+    let moved = y - foot_was.v
+    foot_was.v = y
+    // (its room laid out for the first time (asked as the screen is built) moved nothing it was drawn on)
+    if faded || moved.abs() < 0.01 || !signals::untracked(fn() { drawn.get() }) {
+      return
+    }
+    drawn_off(-moved, s.cause_at())
+  })
+  let answer = fn(i : Int, words : String) {
+    if signals::untracked(fn() { closing.get() }) {
+      return
+    }
+    let all = host.answers.v
+    if i >= 0 && i < all.length() {
+      all[i] = words
+    }
+    if i + 1 < host.questions.v.length() {
+      host.go(i + 1)
+    } else {
+      down()
+      on_done(all.copy())
+    }
+  }
+  let dismiss = fn() {
+    if !signals::untracked(fn() { closing.get() }) {
+      down()
+      on_close()
+    }
+  }
+  // (the card: as wide as its room less `chrome_x` a side on a phone, a phone's width centred on a wider room, as a
+  // tray's (`tray_side_in`), on its foot)
+  let _ = s.box(fn(c : view::View) -> Unit {
+    let _ = c
+    .over(view::Live::Is(true), edges=(Some(0.0), None, Some(0.0), Some(0.0)))
+    .margin(view::Live::By(fn() {
+      let side = mobile_tokens::tray_side_in(room().0)
+      (side, 0.0, side, foot())
+    }))
+    .padding(view::Live::Is((mobile_tokens::qc_pad, mobile_tokens::qc_pad_top, mobile_tokens::qc_pad, mobile_tokens::qc_pad_foot)))
+    .presses(view::Live::By(fn() { !closing.get() }))
+    .group_alpha(view::Live::By(fn() { if !drawn.get() { 0.0 } else if faded { shown.shown(c) } else { 1.0 } }))
+    .takes_back(dismiss)
+    said_group(c, question_card_said(host))
+    // (its ground and the cut of what it holds, as tall as it is drawn, its foot where it is laid)
+    let _ = surface(c, SurfaceKind::Floating, radius=SurfaceRadius::R(mobile_tokens::r_l), drawn_by=fn() {
+      morph.cut(c, 0.0, 0.0, mobile_tokens::r_l)
+    })
+    let _ = c.clips(view::Live::Is(true))
+    // (while it is drawn shorter than it is laid out, what is over its drawn top passes presses to the page under it)
+    let _ = c.takes(fn(w : Double, h : Double, t : Double) -> Array[(Double, Double, Double, Double)] {
+      let more = signals::untracked(fn() { -morph.off_at(t) })
+      [(0.0, 0.0, w, h + more)]
+    })
+    // (its height as laid out, told once a layout: the card drawn from the height it had to the new)
+    let told = c.on_layout(fn(_x : Double, _y : Double, _w : Double, h : Double) {
+      if h > 0.0 {
+        let now = c.cause_at()
+        tall.v = h + signals::untracked(foot)
+        morph.told(s, h, now, goes=!faded && !shown.goes_at(now))
+      }
+    })
+    let _ = c.owns(told)
+    // (it rises from under the room's foot by its height and the foot's room; its top drawn as high as it is drawn
+    // taller than laid out, its foot kept)
+    let _ = mobile_tokens::moved_by_way(c, shown, fn(_w : Double, _ch : Double, t : Double) -> (Double, Double) {
+      if faded {
+        (0.0, 0.0)
+      } else {
+        (0.0, (1.0 - shown.value_at(t)) * tall.v + lift.value_at(t) + morph.off_at(t))
+      }
+    }, until=fn() { Some(out_at()) }, also=[lift, morph.way()])
+    question_card_head(c, host, dismiss)
+    question_card_panes(c, host, morph, answer)
+    question_card_write(c, host, field, placeholder, morph, faded, answer)
+  })
+}
+
+///| What a screen reader calls the card: the question it is on, and where in them it is.
+fn question_card_said(host : QuestionHost) -> String {
+  let qs = host.questions.v
+  if qs.length() == 0 {
+    return "Questions"
+  }
+  "Question \{host.at.untracked() + 1} of \{qs.length()}"
+}
+
+///| The head: the step switcher at its start, the quiet `×` at its end.
+fn question_card_head(c : view::View, host : QuestionHost, dismiss : () -> Unit) -> Unit {
+  let _ = c.box(fn(h : view::View) -> Unit {
+    let _ = h.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).shrink(view::Live::Is(0.0))
+    let n = fn() { host.questions.v.length() }
+    let _ = h.box(fn(sw : view::View) -> Unit {
+      let _ = gives_way(sw).row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+      let _ = IconButton(sw, icon="chevron-left", label="Previous question", kind=IconButtonKind::Plain, disabled=fn() {
+        host.at.get() <= 0
+      }, on_press=fn() { host.go(host.at.untracked() - 1) }, tier=RoundTier::Compact)
+      let _ = Label(sw, text=fn() { "\{host.at.get() + 1} of \{n()}" }, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::Secondary, tabular=true)
+      let _ = IconButton(sw, icon="chevron-right", label="Next question", kind=IconButtonKind::Plain, disabled=fn() {
+        host.at.get() >= n() - 1
+      }, on_press=fn() { host.go(host.at.untracked() + 1) }, tier=RoundTier::Compact)
+    })
+    let _ = IconButton(h, icon="close", label="Close", kind=IconButtonKind::Quiet, on_press=dismiss, tier=RoundTier::Compact)
+  })
+}
+
+///| The questions' panes: each laid over the area, the area as tall as the one shown, the one it leaves fading out
+///| under it where it stands as it fades in (`step_crossfade`); cut at the writing line as the card's height goes on,
+///| so nothing leaving runs over it.
+fn question_card_panes(c : view::View, host : QuestionHost, morph : CardMorph, answer : (Int, String) -> Unit) -> Unit {
+  let _ = c.box(fn(area : view::View) -> Unit {
+    step_crossfade_flow(area, morph~, now=fn() { host.at.get().to_string() }, ground=SurfaceKind::Floating, pane=fn(pane : view::View, key : String, _on : () -> Bool, _crowded : () -> Bool) -> Unit {
+      let qs = host.questions.v
+      let mut i = -1
+      for k = 0; k < qs.length(); k = k + 1 {
+        if k.to_string() == key {
+          i = k
+        }
+      }
+      if i < 0 {
+        return
+      }
+      question_card_pane(pane, host, i, qs[i], answer)
+    })
+  })
+}
+
+///| What question `i` holds: its words, then its answers, a rule between two.
+fn question_card_pane(pane : view::View, host : QuestionHost, i : Int, q : Question, answer : (Int, String) -> Unit) -> Unit {
+  let _ = pane.box(fn(t : view::View) -> Unit {
+    let _ = t.fills_across(view::Live::Is(true)).margin(view::Live::Is((0.0, mobile_tokens::qc_title_gap, 0.0, mobile_tokens::qc_title_gap)))
+    let _ = Label(t, text=fn() { q.title }, style=mobile_tokens::TextStyle::Title3, weight=mobile_tokens::w_semibold, wrap=true)
+  })
+  for k, words in q.options {
+    if k > 0 {
+      let _ = Separator(pane)
+    }
+    question_card_option(pane, host, i, k, words, answer)
+  }
+}
+
+///| Answer `k` of question `i`: its number in a soft disc (an accent disc with a white tick once it is the answer
+///| given), its words; pressed, it answers.
+fn question_card_option(pane : view::View, host : QuestionHost, i : Int, k : Int, words : String, answer : (Int, String) -> Unit) -> Unit {
+  let given = fn() {
+    let _ = host.at.get()
+    let all = host.answers.v
+    i < all.length() && all[i] == words
+  }
+  let r = Pressable(pane, label=fn() { words }, on_press=fn() { answer(i, words) }, feel=PressFeel::RowWash, haptic=Haptic::Select, selected=given, children=fn(r : view::View) -> Unit {
+    let _ = r
+    .row(view::Live::Is(true))
+    .fills_across(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::Is(mobile_tokens::qc_badge_gap))
+    .min_height(view::Live::Is(Some(mobile_tokens::qc_row_h)))
+    .padding(view::Live::Is((0.0, mobile_tokens::sp_8, 0.0, mobile_tokens::sp_8)))
+    let chosen = mobile_tokens::way_on(r, given, tint=1.0)
+    let _ = r.box(fn(d : view::View) -> Unit {
+      let _ = d.fixed(mobile_tokens::qc_badge_d, mobile_tokens::qc_badge_d).shrink(view::Live::Is(0.0)).points(view::Live::Is(false))
+      let _ = surface(d, SurfaceKind::Pill, radius=SurfaceRadius::Capsule)
+      let _ = d.box(fn(num : view::View) -> Unit {
+        let _ = num.over(view::Live::Is(true)).center().group_alpha(view::Live::By(fn() { 1.0 - chosen.shown(num) }))
+        let _ = Label(num, text=fn() { "\{k + 1}" }, style=mobile_tokens::TextStyle::Subheadline, weight=mobile_tokens::w_medium, ink=Ink::Secondary, tabular=true).words_trim(view::Live::Is(true))
+      })
+      let _ = d.box(fn(tick : view::View) -> Unit {
+        let _ = surface(tick, SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=fn() { mobile_tokens::theme(tick).accent })
+        let _ = tick.over(view::Live::Is(true)).center().group_alpha(view::Live::By(fn() { chosen.shown(tick) }))
+        let _ = Glyph(tick, name="check", size=mobile_tokens::qc_pencil, ink=Ink::OnAccent, weight=.Semibold)
+      })
+    })
+    let _ = r.box(fn(wd : view::View) -> Unit {
+      let _ = gives_way(wd)
+      let _ = Label(wd, text=fn() { words }, style=mobile_tokens::TextStyle::Body, wrap=true)
+    })
+  })
+  ignore(r)
+}
+
+///| The writing line, kept on the card's foot as its height goes on: the pencil, the words, and the send disc popping
+///| in once there are words (scaled and faded on `m_choose`; faded alone with motion reduced), sending them as the
+///| answer to the question shown.
+fn question_card_write(
+  c : view::View,
+  host : QuestionHost,
+  field : ui::Field,
+  placeholder : String,
+  morph : CardMorph,
+  faded : Bool,
+  answer : (Int, String) -> Unit,
+) -> Unit {
+  let words = fn() { field.text().trim(" \n\t").to_string() }
+  let send = fn() {
+    let w = words()
+    if w.length() > 0 {
+      let i = host.at.untracked()
+      field.set("")
+      answer(i, w)
+    }
+  }
+  let _ = c.box(fn(foot : view::View) -> Unit {
+    let _ = foot.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+    // (drawn where it stood as the card's top goes on: its foot's, the rule over it with it)
+    let _ = mobile_tokens::moved_by_way(foot, morph.way(), fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (0.0, -morph.off_at(t)) })
+    let _ = Separator(foot)
+    question_card_write_row(foot, field, placeholder, faded, words, send)
+  })
+}
+
+///| The writing line's row in `foot`: the pencil, the words, the send disc's room.
+fn question_card_write_row(
+  foot : view::View,
+  field : ui::Field,
+  placeholder : String,
+  faded : Bool,
+  words : () -> String,
+  send : () -> Unit,
+) -> Unit {
+  let _ = foot.box(fn(row : view::View) -> Unit {
+    let _ = row
+    .row(view::Live::Is(true))
+    .fills_across(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::Is(mobile_tokens::qc_badge_gap))
+    .min_height(view::Live::Is(Some(mobile_tokens::qc_row_h)))
+    let _ = row.box(fn(p : view::View) -> Unit {
+      let _ = p.fixed(mobile_tokens::qc_badge_d, mobile_tokens::qc_badge_d).shrink(view::Live::Is(0.0)).center()
+      let _ = Glyph(p, name="pen", size=mobile_tokens::qc_pencil, ink=Ink::Tertiary)
+    })
+    let _ = row.box(fn(w : view::View) -> Unit {
+      let _ = gives_way(w)
+      let f = ui::field(
+        w,
+        field,
+        placeholder=placeholder,
+        size_by=fn() { field_type_size(mobile_tokens::TextStyle::Body) },
+        line_by=fn() { field_type_line(mobile_tokens::TextStyle::Body) },
+        max_lines=1,
+        enter_sends=true,
+        submitted=fn(_s : String) { send() },
+        label=placeholder,
+        colors_by=fn() {
+          let th = mobile_tokens::theme(w)
+          (th.ink, th.ink3, th.accent)
+        },
+      )
+      let _ = f.fills_across(view::Live::Is(true))
+    })
+    // (the send disc's room: laid out always, the disc drawn in it only while there are words or it goes)
+    let can = fn() { words().length() > 0 }
+    let way = mobile_tokens::way_on(row, can, reach=(1.0 - mobile_tokens::pop_from_scale) * mobile_tokens::send_d / 2.0, tint_by=fn() {
+      let th = mobile_tokens::theme(row)
+      mobile_tokens::fade_tint_of(surface_fill_here(row), [th.accent, th.on_accent])
+    })
+    let _ = row.box(fn(slot : view::View) -> Unit {
+      let _ = slot.fixed(mobile_tokens::send_d, mobile_tokens::send_d).shrink(view::Live::Is(0.0))
+      slot.show(fn() { way.target() == 1.0 || way.goes(slot) }, at_once=true, fn(x : view::View) -> Unit {
+        let k = fn() { way.shown(x) }
+        let _ = x
+        .over(view::Live::Is(true))
+        .center()
+        .presses(view::Live::By(fn() { way.target() == 1.0 }))
+        .group_alpha(view::Live::By(k))
+        .scale(view::Live::By(fn() { if faded { 1.0 } else { mobile_tokens::pop_from_scale + (1.0 - mobile_tokens::pop_from_scale) * k() } }), about=view::Pivot::At(0.5, 0.5))
+        let _ = IconButton(x, icon="arrow-up", label="Send", on_press=send, kind=IconButtonKind::Accent, tier=RoundTier::Compact)
+      })
+    })
+  })
+}

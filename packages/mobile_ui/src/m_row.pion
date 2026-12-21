@@ -1,0 +1,790 @@
+///| The row molecule (`SPEC.md` §2.7, `V2_PLAN.md` molecules): one row of a list, a settings page or a sheet's grey
+///| group, made of three slots and nothing drawn of its own. What leads it (`Leading`), its words (a title, an optional
+///| grey second line, an optional grey value), what ends it (`Trailing`), and how dense it stands (`RowDensity`). Every
+///| mark is an atom's (`Glyph`, `Avatar`, `StatusIcon`, `SelectionIndicator`, `Accessory`, `Badge`, `Label`, the
+///| `Toggle`); the press is `Pressable`'s (`RowWash`); the line between two rows is `separated_over`'s.
+///|
+///| What ends a row says what pressing it does, so the two are checked together as the row is made:
+///|
+///| | trailing                            | the row                                    | said as                 |
+///| |-------------------------------------|--------------------------------------------|-------------------------|
+///| | `Push`, `PushValue`, `PushCustom`   | must be pressed (it pushes a page)         | a button                |
+///| | `Menu`                              | must be pressed (it opens a menu on itself)| a button with a menu    |
+///| | `External`                          | must be pressed (it leaves the app)        | a link                  |
+///| | `Check`, `CheckCustom`, `Danger`    | must be pressed (it chooses, it destroys)  | a checkbox / a button   |
+///| | `Toggle`                            | must not be: the switch is the target      | (the switch says itself)|
+///| | `NoTrail`, `Value`, `Badge`, `Handle`, `Custom` | may be pressed                 | a button                |
+///| | `Grip`                              | must not be: its grip is the target        | (the grip says itself)  |
+///|
+///| A two-line row stands a `Status` or `Selection` lead and a non-`Setting` end mark on its first line's middle
+///| (`SPEC.md` §2.7); a `Glyph` lead, an avatar and a switch stand on the middle of both lines, and on a `Setting` row
+///| every end mark does so too.
+///|
+///| The row says where its words start (`text_column_ctx`), so a separator laid over it with `inset=Text` lines up with
+///| them; in a `SeparatedGroup` it lays that line over its own top itself (a cut on a grey group, a text-inset rule on
+///| the canvas), never over the group's first row, starting on the words of the row above it (iOS's separator belongs
+///| to the upper cell: under a row led by a glyph it starts at the words even when the row below has none).
+
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "ui_context"
+import "view"
+
+///| What leads a row: nothing, a glyph in an ink, an avatar, a work item's state, or a choice's mark.
+pub enum Leading {
+  NoLead
+  Glyph(String, Ink)
+  Avatar(() -> AvatarContent)
+  Status(() -> Status)
+  Selection(() -> Bool, SelectionStyle)
+}
+
+///| What ends a row (see the table above): nothing; a grey value; `›` (with a value before it, or what the caller draws
+///| before it: `PushCustom`); `⌃⌄` after the choice
+///| made; `↗`; the accent tick of a chosen row; a switch (on, told what it is to be); a count or a dot; a red glyph; the
+///| `≡` grip; that grip taking a drag (`Grip`, a count before it); or `Custom`.
+///|
+///| `Custom` is the one way out, for organisms only (a menu row's own end, a page's legacy control): a molecule or a
+///| page never ends a row with it, so that a row's end always says what the row does.
+pub enum Trailing {
+  NoTrail
+  Value(() -> String)
+  Push
+  PushValue(() -> String)
+  ///| `›` after what the caller draws in its slot (a badge, a swatch, a face): placed, spaced and pressed as
+  ///| `PushValue`'s value is, the row still a button that pushes a page.
+  PushCustom((view::View) -> Unit)
+  Menu(() -> String)
+  External
+  Check(() -> Bool)
+  ///| The accent tick of a chosen row after what the caller draws in its slot (a badge, a swatch, a price): placed,
+  ///| spaced and pressed as `PushCustom`'s slot is, the tick where its `›` stands; the row still chosen by a press.
+  CheckCustom((view::View) -> Unit, () -> Bool)
+  Toggle(() -> Bool, (Bool) -> Unit)
+  Badge(() -> BadgeKind)
+  Danger(String)
+  Handle
+  Custom((view::View) -> Unit)
+  Grip(RowGrip)
+}
+
+///| The grip of a row a finger puts in another order (`Trailing::Grip`): the `Handle`'s bars on a finger's reach, said
+///| as a button named `label`, given every drag that starts on it from the moment the finger goes down (`on_drag`,
+///| with `whole` drags: no slop first). `badge`: a count before it (none while `NoBadge`); `on_made`: told the grip's
+///| target as it is made (what is off it is the row's own, for a long press).
+pub struct RowGrip {
+  label : () -> String
+  on_drag : (view::Drag) -> Unit
+  badge : Option[() -> BadgeKind]
+  on_made : Option[(view::View) -> Unit]
+}
+
+///| A grip (see `RowGrip`).
+pub fn RowGrip::new(label~ : () -> String, on_drag~ : (view::Drag) -> Unit, badge? : () -> BadgeKind, on_made? : (view::View) -> Unit) -> RowGrip {
+  RowGrip::{ label, on_drag, badge, on_made }
+}
+
+///| How a row stands: `Plain`, a list row on the canvas (`48pt`, `64pt` with a second line, its end marks on its first
+///| line); `Setting`, a settings row on the canvas (as tall, its end centred on both lines); `Well`, a row of a sheet's
+///| grey group (`52pt`, a `24pt` glyph, words `56pt` in, a pixel's cut between rows).
+#derive(Eq)
+pub enum RowDensity {
+  Plain
+  Setting
+  Well
+}
+
+///| Why a row ending in `trailing` cannot be made pressed (`pressed`) or not: `""` when it can.
+fn m_row_press_fault(trailing : Trailing, pressed : Bool) -> String {
+  match (trailing, pressed) {
+    (Push, false) => "a row ending in › pushes a page: it needs on_press"
+    (PushValue(_), false) => "a row ending in › pushes a page: it needs on_press"
+    (PushCustom(_), false) => "a row ending in › pushes a page: it needs on_press"
+    (Menu(_), false) => "a row ending in ⌃⌄ opens a menu: it needs on_press"
+    (External, false) => "a row ending in ↗ opens a link: it needs on_press"
+    (Check(_), false) | (CheckCustom(_, _), false) => "a row ending in a tick is chosen by a press: it needs on_press"
+    (Danger(_), false) => "a destructive row does something: it needs on_press"
+    (Toggle(_, _), true) => "a row ending in a switch takes no press: the switch is the target"
+    (Grip(_), true) => "a row ending in a grip takes no press: the grip is the target"
+    _ => ""
+  }
+}
+
+///| Why a row led by `leading` cannot be made pressed (`pressed`) or not: `""` when it can.
+fn m_row_lead_fault(leading : Leading, pressed : Bool) -> String {
+  match (leading, pressed) {
+    (Selection(_, _), false) => "a row led by a choice's circle is chosen by a press: it needs on_press"
+    _ => ""
+  }
+}
+
+///| A row's two lines in `v`, as tall as Dynamic Type and its subtree's type scale draw them (tracked): the first line
+///| alone, or (`whole`) both and the gap.
+fn m_row_lines(v : view::View, whole : Bool) -> Double {
+  let first = mobile_tokens::style_line_of(v, mobile_tokens::row_title_style)
+  if whole {
+    first + mobile_tokens::row_line_gap + mobile_tokens::style_line_of(v, mobile_tokens::TextStyle::Footnote)
+  } else {
+    first
+  }
+}
+
+///| Whether a one-line row with a value has gone to two lines (`m_row_words_valued`: its title and its value no longer
+///| side by side), said on the row where one may: what stands beside its words then stands on its first line.
+let m_row_stack_ctx : ui_context::Context[Option[signals::Signal[Bool]]] = ui_context::Context::new(fn() { None })
+
+///| Whether the row `v` stands in has gone to two lines (tracked; `false` where it cannot).
+fn m_row_stacked(v : view::View) -> Bool {
+  match m_row_stack_ctx.untracked(v) {
+    Some(s) => s.get()
+    None => false
+  }
+}
+
+///| `v` (`size` tall) in a row, `before` after what precedes it and `after` before what follows: on a two-line row
+///| (`two`) dropped onto its first line's middle, or (`whole`) onto the middle of both lines; on one line the row
+///| centres it, unless its words have gone to two lines (`m_row_stacked`): then on its first line's middle, as a
+///| two-line row's glyph stands.
+fn m_row_place(v : view::View, before : Double, after : Double, two : Bool, whole : Bool, size : Double) -> Unit {
+  if two {
+    if whole {
+      mobile_tokens::provide_two_line_centered_mark(v)
+    }
+    let _ = v.margin(view::Live::By(fn() { (before, (m_row_lines(v, whole) - size) / 2.0, after, 0.0) }))
+  } else if m_row_stack_ctx.untracked(v) is Some(_) {
+    let _ = v.margin(view::Live::By(fn() {
+      if m_row_stacked(v) {
+        // (the words' column stands `row2_h`'s room in from the row's top, its first line's middle on the glyph's)
+        let pad = (mobile_tokens::row2_h - m_row_lines_at_rest(v)) / 2.0
+        (before, pad + (m_row_lines(v, false) - size) / 2.0, after, 0.0)
+      } else {
+        (before, 0.0, after, 0.0)
+      }
+    }))
+  } else {
+    let _ = v.margin(view::Live::Is((before, 0.0, after, 0.0)))
+  }
+}
+
+///| How far a `density` row's words stand from its start, before its lead.
+fn m_row_start(density : RowDensity) -> Double {
+  if density == Well { mobile_tokens::row_well_pad } else { mobile_tokens::page_x }
+}
+
+///| A `density` row's lead column, and the room after it.
+fn m_row_slot(density : RowDensity) -> (Double, Double) {
+  if density == Well {
+    (mobile_tokens::row_well_lead, mobile_tokens::row_well_lead_gap)
+  } else {
+    (mobile_tokens::row_lead, mobile_tokens::row_lead_gap)
+  }
+}
+
+///| The avatar a `density` row is led by: `24pt` on one line, `40pt` beside two lines (as tall as both), in a grey group too.
+fn m_row_avatar_size(density : RowDensity, two : Bool) -> AvatarSize {
+  if two { AvatarSize::M } else { AvatarSize::S }
+}
+
+///| How wide `leading` is drawn in a `density` row (`0`: nothing leads it).
+fn m_row_lead_w(leading : Leading, density : RowDensity, two : Bool) -> Double {
+  match leading {
+    NoLead => 0.0
+    Glyph(_, _) => m_row_slot(density).0
+    Avatar(_) => m_row_avatar_size(density, two).d()
+    Status(_) => mobile_tokens::status_d
+    Selection(_, _) => mobile_tokens::select_circle
+  }
+}
+
+///| Where the words of a `density` row led by something `lead_w` wide start (`0`: nothing leads it).
+fn m_row_column(side : Double, density : RowDensity, lead_w : Double) -> Double {
+  if lead_w <= 0.0 {
+    return side
+  }
+  let (slot, gap) = m_row_slot(density)
+  side + (if lead_w > slot { lead_w } else { slot }) + gap
+}
+
+fn m_row_sink_child(sink : Option[PressSink], r : view::View, child : view::View) -> Unit {
+  match sink {
+    Some(s) => s.apply_in(child, r)
+    None => ()
+  }
+}
+
+fn m_row_dim(v : view::View, disabled : () -> Bool, active : Bool) -> Unit {
+  if active {
+    let _ = v.group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
+  }
+}
+
+///| `leading` drawn in row `r`: centred in the lead column (or as wide as it is, if wider), the words' room after it.
+fn m_row_lead(r : view::View, leading : Leading, density : RowDensity, two : Bool, sink : Option[PressSink], disabled : () -> Bool, dim : Bool) -> Unit {
+  let w = m_row_lead_w(leading, density, two)
+  let (slot, gap) = m_row_slot(density)
+  let side = if w < slot { (slot - w) / 2.0 } else { 0.0 }
+  let mark = match leading {
+    NoLead => return
+    Glyph(name, ink) => Glyph(r, name~, size=w, ink~, dy=glyph_line_offset(name, w))
+    Avatar(content) => Avatar(r, content~, size=m_row_avatar_size(density, two))
+    Status(status) => StatusIcon(r, status~, size=w)
+    Selection(selected, style) => SelectionIndicator(r, selected~, style~)
+  }
+  m_row_place(mark, side, side + gap, two, leading is Avatar(_) || leading is Glyph(_, _), w)
+  m_row_sink_child(sink, r, mark)
+  m_row_dim(mark, disabled, dim)
+}
+
+///| A lead `custom` draws itself (`ListRow`'s and `WellRow`'s own), `gap` before the words. On a two-line row its box
+///| is as tall as the first line and what is in it stands on that line's middle (a glyph), or (`whole`) as tall as both
+///| lines and on their middle (a face, as a `Leading::Avatar` stands); on one line the row centres it.
+fn m_row_lead_custom(r : view::View, two : Bool, gap : Double, custom : (view::View) -> Unit, sink : Option[PressSink], disabled : () -> Bool, dim : Bool, whole~ : Bool = false) -> Unit {
+  let l = r.box(fn(l : view::View) -> Unit {
+    let _ = l.shrink(view::Live::Is(0.0)).margin(view::Live::Is((0.0, 0.0, gap, 0.0)))
+    if two {
+      let _ = l.height(view::Live::By(fn() { Some(m_row_lines(l, whole)) })).center()
+      // (on both lines' middle, the lead column is a face's (`AvatarSize::M`) whatever it holds: a list mixing faces
+      // with a status or a glyph keeps its words on one line)
+      if whole {
+        let _ = l.min_width(view::Live::Is(Some(AvatarSize::M.d())))
+      }
+    }
+    custom(l)
+  })
+  m_row_sink_child(sink, r, l)
+  m_row_dim(l, disabled, dim)
+}
+
+///| The words of a row without a value: its title over an optional grey second line, cut short where the row has
+///| not the room. `title_mark`, when given, puts a compact mark `sp_6` before the title on its line; when `None`, the
+///| title stands directly in the column with no extra node.
+fn m_row_words(
+  r : view::View,
+  title : () -> String,
+  subtitle : Option[() -> String],
+  ink : Ink,
+  sink : Option[PressSink],
+  disabled : () -> Bool,
+  dim : Bool,
+  title_mark : Option[(view::View) -> Unit],
+) -> Unit {
+  let col = r.box(fn(col : view::View) -> Unit {
+    let _ = gives_way(col).gap(view::Live::Is(mobile_tokens::row_line_gap))
+    match title_mark {
+      Some(mark) => {
+        let _ = col.box(fn(line : view::View) -> Unit {
+          let _ = line.row(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::sp_6)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+          let _ = line.box(fn(m : view::View) -> Unit {
+            let _ = m.shrink(view::Live::Is(0.0)).center()
+            mark(m)
+          })
+          let _ = Label(line, text=title, style=mobile_tokens::row_title_style, ink~, lines=Lines::One)
+        })
+      }
+      None => { let _ = Label(col, text=title, style=mobile_tokens::row_title_style, ink~, lines=Lines::One) }
+    }
+    match subtitle {
+      Some(s) => { let _ = Footnote(col, text=s, lines=Lines::One) }
+      None => ()
+    }
+  })
+  m_row_sink_child(sink, r, col)
+  m_row_dim(col, disabled, dim)
+}
+
+///| The words of a row with a value: its title, then the value in grey on the title's line. The title comes first:
+///| while title and value fit side by side they stand so (the title never cut for the value); where they do not, the
+///| row goes to two lines as iOS Settings does at large type, the title whole (wrapping if it must) and the value
+///| under it in Footnote grey, cut short only there. Beside a second line (`on_first`), the value stands on the title's
+///| line, else on the middle of the words.
+fn m_row_words_valued(
+  r : view::View,
+  title : () -> String,
+  subtitle : Option[() -> String],
+  value : () -> String,
+  ink : Ink,
+  on_first : Bool,
+  sink : Option[PressSink],
+  title_mark : Option[(view::View) -> Unit],
+) -> Unit {
+  let mark_w : Option[signals::Signal[Double]] = match title_mark {
+    Some(_) => Some(signals::signal(0.0))
+    None => None
+  }
+  let room = r.by_room(fn(inner : view::View, room : view::Room) -> Unit {
+    let along = if on_first { view::Along::Start } else { view::Along::Middle }
+    let _ = inner.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(along)))
+    // (whether the title and the value, both whole, have not the room side by side)
+    let stacked = fn() -> Bool {
+      let style = mobile_tokens::row_title_style
+      let size = mobile_tokens::style_size_of(inner, style)
+      let tw = ui::measure_text_width(title(), size, weight=style.weight()).ceil()
+      let vw = ui::measure_text_width(value(), size, weight=style.weight()).ceil()
+      let mw = match mark_w {
+        Some(s) => {
+          let w = s.get()
+          if w > 0.0 { w + mobile_tokens::sp_6 } else { 0.0 }
+        }
+        None => 0.0
+      }
+      mw + tw + mobile_tokens::row_end_gap + vw > room.width()
+    }
+    // (told to what stands beside the words: on the first line once they go to two)
+    match m_row_stack_ctx.untracked(r) {
+      Some(sig) => inner.reacts(stacked, fn(now : Bool) { if sig.untracked() != now { sig.set(now) } })
+      None => ()
+    }
+    let _ = inner.box(fn(col : view::View) -> Unit {
+      let _ = gives_way(col).gap(view::Live::Is(mobile_tokens::row_line_gap))
+      // (stacked, the two lines make a `64pt` row)
+      let _ = col.margin(view::Live::By(fn() {
+        if stacked() {
+          let pad = (mobile_tokens::row2_h - m_row_lines_at_rest(col)) / 2.0
+          (0.0, pad, 0.0, pad)
+        } else {
+          (0.0, 0.0, 0.0, 0.0)
+        }
+      }))
+      match title_mark {
+        Some(mark) => {
+          let _ = col.box(fn(line : view::View) -> Unit {
+            let _ = line.row(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::sp_6)).lines_up(view::Live::Is(Some(view::Along::Start)))
+            let _ = line.box(fn(m : view::View) -> Unit {
+              let _ = m.shrink(view::Live::Is(0.0)).height(view::Live::By(fn() { Some(m_row_lines(m, false)) })).center()
+              match mark_w {
+                Some(s) => { let _ = m.on_layout(fn(_x, _y, w, _h) { if w != s.untracked() { s.set(w) } }) }
+                None => ()
+              }
+              mark(m)
+            })
+            let _ = Label(line, text=title, style=mobile_tokens::row_title_style, ink~, shrinks=true, wrap=true)
+          })
+        }
+        None => { let _ = Label(col, text=title, style=mobile_tokens::row_title_style, ink~, shrinks=true, wrap=true) }
+      }
+      match subtitle {
+        Some(s) => { let _ = Footnote(col, text=s, lines=Lines::One) }
+        None => ()
+      }
+      let under = Footnote(col, text=value, lines=Lines::One)
+      let _ = under.laid_nowhere(view::Live::By(fn() { !stacked() }))
+    })
+    let beside = Label(inner, text=value, style=mobile_tokens::row_value_style, ink=Ink::Secondary)
+    let _ = beside
+    .shrink(view::Live::Is(0.0))
+    .margin(view::Live::Is((mobile_tokens::row_end_gap, 0.0, 0.0, 0.0)))
+    .laid_nowhere(view::Live::By(stacked))
+  })
+  let _ = gives_way(room)
+  m_row_sink_child(sink, r, room)
+}
+
+///| Both lines of a two-line row in `v` and the gap between them, at the type's own size in its subtree (tracked;
+///| Dynamic Type aside).
+fn m_row_lines_at_rest(v : view::View) -> Double {
+  let here = mobile_tokens::type_scale_here(v)
+  mobile_tokens::scaled_line_height(mobile_tokens::row_title_style, here) +
+  mobile_tokens::row_line_gap +
+  mobile_tokens::scaled_line_height(mobile_tokens::TextStyle::Footnote, here)
+}
+
+///| The value `trailing` shows on the title's line, if any.
+fn m_row_value_of(trailing : Trailing) -> Option[() -> String] {
+  match trailing {
+    Value(v) | PushValue(v) | Menu(v) => Some(v)
+    _ => None
+  }
+}
+
+///| The caller's slot `f` draws in at the end of row `r` where `PushValue`'s value stands (`PushCustom`, `CheckCustom`):
+///| `gap` after the words, side by side, before the mark after it; on a two-line row on the first line's middle, or on a
+///| setting row (`whole`) both lines', as the mark after it.
+fn m_row_custom_slot(r : view::View, f : (view::View) -> Unit, gap : Double, two : Bool, whole : Bool, sink : Option[PressSink]) -> Unit {
+  let e = r.box(fn(e : view::View) -> Unit {
+    let _ = e.shrink(view::Live::Is(0.0)).margin(view::Live::Is((gap, 0.0, 0.0, 0.0))).row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+    if two {
+      let _ = e.height(view::Live::By(fn() { Some(m_row_lines(e, whole)) }))
+    }
+    f(e)
+  })
+  m_row_sink_child(sink, r, e)
+}
+
+///| `trailing` drawn at the end of row `r` (titled `title`), after its words.
+fn m_row_end(
+  r : view::View,
+  trailing : Trailing,
+  title : () -> String,
+  density : RowDensity,
+  two : Bool,
+  sink : Option[PressSink],
+  disabled : () -> Bool,
+  end_mark~ : Option[signals::Ref[Option[view::View]]] = None,
+) -> Unit {
+  let whole = density == Setting
+  let gap = mobile_tokens::row_end_gap
+  let mark = fn(kind : AccessoryKind, before : Double) {
+    let a = Accessory(r, kind~)
+    match end_mark {
+      Some(m) => m.v = Some(a)
+      None => ()
+    }
+    m_row_place(a, before, 0.0, two, whole, accessory_look(kind).size)
+    m_row_sink_child(sink, r, a)
+  }
+  match trailing {
+    NoTrail | Value(_) => ()
+    Push => mark(AccessoryKind::Chevron, gap)
+    PushValue(_) => mark(AccessoryKind::Chevron, mobile_tokens::row_value_gap)
+    PushCustom(f) => {
+      m_row_custom_slot(r, f, gap, two, whole, sink)
+      mark(AccessoryKind::Chevron, mobile_tokens::row_value_gap)
+    }
+    Menu(_) => mark(AccessoryKind::UpDown, mobile_tokens::row_value_gap)
+    External => mark(AccessoryKind::External, gap)
+    Danger(glyph) => mark(AccessoryKind::Danger(glyph), gap)
+    Check(selected) => {
+      let tick = SelectionIndicator(r, selected~, style=SelectionStyle::Check)
+      m_row_place(tick, gap, 0.0, two, whole, mobile_tokens::select_circle)
+      m_row_sink_child(sink, r, tick)
+    }
+    CheckCustom(f, selected) => {
+      // (the caller's slot, then the tick `row_value_gap` after it, as `PushCustom`'s slot and its `›`)
+      m_row_custom_slot(r, f, gap, two, whole, sink)
+      let tick = SelectionIndicator(r, selected~, style=SelectionStyle::Check)
+      m_row_place(tick, mobile_tokens::row_value_gap, 0.0, two, whole, mobile_tokens::select_circle)
+      m_row_sink_child(sink, r, tick)
+    }
+    Toggle(on, on_change) => {
+      let switch = Toggle(r, label=title, on~, on_change~, disabled~)
+      m_row_place(switch, gap, 0.0, two, true, hit_of(r))
+    }
+    Badge(kind) => {
+      let b = Badge(r, kind~)
+      if two && whole {
+        mobile_tokens::provide_two_line_centered_mark(b)
+      }
+      // (no room kept for a badge that is not there)
+      let drop = fn() { if two { (m_row_lines(b, whole) - mobile_tokens::badge_count_h) / 2.0 } else { 0.0 } }
+      let _ = b.margin(view::Live::By(fn() { (if kind() == NoBadge { 0.0 } else { gap }, drop(), 0.0, 0.0) }))
+      m_row_sink_child(sink, r, b)
+    }
+    Handle => m_row_grip(r, gap, two, whole, None, disabled)
+    Grip(grip) => {
+      match grip.badge {
+        // (made only while there is a count: a reordered list's rows hold nothing for one not there)
+        Some(kind) =>
+        r.show(fn() { kind() != NoBadge }, at_once=true, contents=true, fn(holder : view::View) -> Unit {
+          m_row_place(Badge(holder, kind~), gap, 0.0, two, whole, mobile_tokens::badge_count_h)
+        })
+        None => ()
+      }
+      m_row_grip(r, gap, two, whole, Some(grip), disabled)
+    }
+    Custom(f) => {
+      let e = r.box(fn(e : view::View) -> Unit {
+        let _ = e.shrink(view::Live::Is(0.0)).margin(view::Live::Is((gap, 0.0, 0.0, 0.0))).lines_up(view::Live::Is(Some(view::Along::Middle)))
+        if two && whole {
+          // (centred on the row's two lines, not on the first)
+          let _ = e.height(view::Live::By(fn() { Some(m_row_lines_at_rest(e)) })).center()
+        }
+        f(e)
+      })
+      m_row_sink_child(sink, r, e)
+    }
+  }
+}
+
+///| The `≡` grip at the end of row `r`, `gap` after what precedes it: its target a finger's reach round the bars, where
+///| a drag will start; with `grip`, said and taking that drag. While `disabled` it starts no new drag and says so; a
+///| drag it already started still gets its `Up` / `Off` (its moves stop), so whoever follows it is never left holding.
+fn m_row_grip(r : view::View, gap : Double, two : Bool, whole : Bool, grip : Option[RowGrip], disabled : () -> Bool) -> Unit {
+  let hit = hit_of(r)
+  let _ = r.box(fn(g : view::View) -> Unit {
+    let _ = g.fixed(hit, hit).shrink(view::Live::Is(0.0)).center()
+    m_row_place(g, gap - (hit - mobile_tokens::acc_handle_w) / 2.0, 0.0, two, whole, hit)
+    match grip {
+      Some(it) => {
+        let able = fn() { !disabled() }
+        // (whether the drag being told was started while able: only that one is told on, to its end)
+        let held = signals::ref_new(false)
+        let _ = g
+        .presses(view::Live::By(able))
+        .focusable(view::Live::By(able))
+        .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=(it.label)(), disabled=disabled())) }))
+        .on_drag(whole=true, fn(d : view::Drag) -> Unit {
+          match d.kind {
+            view::DragIs::Down => {
+              if !signals::untracked(disabled) {
+                held.v = true
+                (it.on_drag)(d)
+              }
+            }
+            view::DragIs::Moved => {
+              if held.v && !signals::untracked(disabled) {
+                (it.on_drag)(d)
+              }
+            }
+            view::DragIs::Up | view::DragIs::Off => {
+              if held.v {
+                held.v = false
+                (it.on_drag)(d)
+              }
+            }
+          }
+        })
+        match it.on_made {
+          Some(f) => f(g)
+          None => ()
+        }
+      }
+      None => ()
+    }
+    let _ = Accessory(g, kind=AccessoryKind::Handle)
+  })
+}
+
+///| How far from its end a `density` row ending in `trailing` stands what ends it: `page_x` (`16pt` in a grey group);
+///| the grip's target reaching past its bars into that room.
+fn m_row_end_pad(side : Double, trailing : Trailing, hit : Double) -> Double {
+  match trailing {
+    Handle | Grip(_) => mobile_tokens::row_handle_end - (hit - mobile_tokens::acc_handle_w) / 2.0
+    _ => side
+  }
+}
+
+///| Row `r`'s frame: a row of its slots at least `48pt` (`52pt` in a grey group, `64pt` with a second line) tall,
+///| `sides` (its start and its end) in from its start and its end; a two-line row's lines centred in it, its slots from
+///| the top.
+fn m_row_frame(r : view::View, density : RowDensity, two : Bool, sides : view::Live[(Double, Double)]) -> Unit {
+  let h = if two {
+    mobile_tokens::row2_h
+  } else if density == Well {
+    mobile_tokens::well_row_h
+  } else {
+    mobile_tokens::row_h
+  }
+  // (a two-line row's lines centred in it as tall as they stand in its subtree, read as that changes)
+  let pad_y = fn() { if two { (mobile_tokens::row2_h - m_row_lines_at_rest(r)) / 2.0 } else { 0.0 } }
+  let _ = r
+  .row(view::Live::Is(true))
+  .shrink(view::Live::Is(0.0))
+  .min_height(view::Live::Is(Some(h)))
+  .padding(
+    match sides {
+      view::Live::Is((start, end)) if !two => view::Live::Is((start, 0.0, end, 0.0))
+      view::Live::Is((start, end)) => view::Live::By(fn() { (start, pad_y(), end, pad_y()) })
+      view::Live::By(f) =>
+      view::Live::By(fn() {
+        let (start, end) = f()
+        (start, pad_y(), end, pad_y())
+      })
+    },
+  )
+  .lines_up(
+    if two {
+      view::Live::Is(Some(view::Along::Start))
+    } else if m_row_stack_ctx.untracked(r) is Some(_) {
+      view::Live::By(fn() { Some(if m_row_stacked(r) { view::Along::Start } else { view::Along::Middle }) })
+    } else {
+      view::Live::Is(Some(view::Along::Middle))
+    },
+  )
+}
+
+///| The role a pressed row ending in `trailing` and led by `leading` is said in, unless its caller says one.
+fn m_row_role(leading : Leading, trailing : Trailing) -> view::Role {
+  match (leading, trailing) {
+    (_, External) => view::Role::Link
+    (_, Check(_)) | (_, CheckCustom(_, _)) | (Selection(_, _), _) => view::Role::Checkbox
+    _ => view::Role::Button
+  }
+}
+
+///| Whether a row is chosen, where it is one of a choice.
+fn m_row_chosen(leading : Leading, trailing : Trailing) -> Option[() -> Bool] {
+  match (leading, trailing) {
+    (_, Check(f)) | (_, CheckCustom(_, f)) | (Selection(f, _), _) => Some(f)
+    _ => None
+  }
+}
+
+///| A row (see `Row`); `lead_by`, a lead drawn by its caller (`ListRow`'s and `WellRow`'s own, said to stand in the
+///| lead column: the words' column is taken to start after it as after a glyph).
+fn m_row_make(
+  parent : view::View,
+  title : () -> String,
+  subtitle : Option[() -> String],
+  leading : Leading,
+  lead_by : Option[(view::View) -> Unit],
+  trailing : Trailing,
+  density : RowDensity,
+  ink : Ink,
+  on_press : Option[() -> Unit],
+  role : Option[view::Role],
+  disabled~ : () -> Bool = fn() { false },
+  in_place~ : Bool = false,
+  lead_whole~ : Bool = false,
+  end_mark~ : Option[signals::Ref[Option[view::View]]] = None,
+  title_mark~ : Option[(view::View) -> Unit] = None,
+) -> view::View {
+  let pressed = on_press is Some(_)
+  for fault in [m_row_press_fault(trailing, pressed), m_row_lead_fault(leading, pressed)] {
+    if fault != "" {
+      abort("Row \"\{signals::untracked(title)}\": \{fault}")
+    }
+  }
+  // (a row standing in a grey group is a grey group's row, whatever kind it is (a `NavRow`, a `MenuRow`, a `ToggleRow`):
+  // its words, its lead and its height on the group's own lines, as a `WellRow`'s beside it, never a page's)
+  let density = if density != Well && surface_on_ctx.untracked(parent) == Some(SurfaceKind::Well) { Well } else { density }
+  let two = subtitle is Some(_)
+  let value = m_row_value_of(trailing)
+  let lead_w = match lead_by {
+    Some(_) => m_row_slot(density).0
+    None => m_row_lead_w(leading, density, two)
+  }
+  let has_toggle = trailing is Toggle(_, _)
+  // (a row straight on a side line of its own (a sheet's body): what it holds on that line, its box reaching out past it)
+  let lane = if in_place || row_side_ctx.untracked(parent) is Some(_) { None } else { row_lane_ctx.untracked(parent) }
+  let look = fn(r : view::View) -> Unit {
+    // (a one-line row with a value may go to two lines: what stands beside its words is told)
+    if value is Some(_) && !two {
+      m_row_stack_ctx.provide_is(r, Some(signals::signal(false)))
+    }
+    match (row_side_ctx.untracked(r), lane) {
+      (None, Some(line)) => {
+        // (on a side line of its own: what it holds on the line, its box (`on_lane`) reaching out past it; followed as
+        // the window's width changes the line)
+        let side = fn() { lane_pad(parent, line) }
+        text_column_ctx.provide_by(r, fn() { m_row_column(side(), density, lead_w) })
+        m_row_frame(r, density, two, view::Live::By(fn() {
+          let x = side()
+          (x, m_row_end_pad(x, trailing, hit_of(r)))
+        }))
+      }
+      (held, _) => {
+        let side = held.unwrap_or(m_row_start(density))
+        text_column_ctx.provide_is(r, m_row_column(side, density, lead_w))
+        m_row_frame(r, density, two, view::Live::Is((side, m_row_end_pad(side, trailing, hit_of(r)))))
+      }
+    }
+    // (affine compression of leading + words + trailing about the row's middle with ZERO extra nodes, keeping outer hit
+    // target, full-width wash and separator completely stationary; under reduced motion keep instant wash only)
+    let sink = if pressed {
+      Some(pressable_sink_way(r, scale=mobile_tokens::press_scale_row))
+    } else {
+      None
+    }
+    // (a toggle dims itself: the rest of its row dims beside it, so nothing is dimmed twice)
+    if !has_toggle {
+      let _ = r.group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
+    }
+    match lead_by {
+      Some(f) => m_row_lead_custom(r, two, m_row_slot(density).1, f, sink, disabled, has_toggle, whole=lead_whole)
+      None => m_row_lead(r, leading, density, two, sink, disabled, has_toggle)
+    }
+    match value {
+      Some(v) => m_row_words_valued(r, title, subtitle, v, ink, two && density != Setting, sink, title_mark)
+      None => m_row_words(r, title, subtitle, ink, sink, disabled, has_toggle, title_mark)
+    }
+    m_row_end(r, trailing, title, density, two, sink, disabled, end_mark~)
+    // (the line between this row and the one before it in a separated group: drawn over the row, last, never scaled)
+    if density == Well {
+      separated_over(r, inset=SeparatorInset::Text, tone=SeparatorTone::Cut)
+    } else {
+      separated_over(r, inset=SeparatorInset::Text)
+    }
+  }
+  let on_lane = fn(row : view::View) -> view::View {
+    match lane {
+      Some(line) => {
+        let _ = row.margin(view::Live::By(fn() {
+          let x = lane_box_x(parent, line)
+          (x, 0.0, x, 0.0)
+        }))
+      }
+      None => ()
+    }
+    row
+  }
+  match on_press {
+    None if in_place => {
+      look(parent)
+      parent
+    }
+    None => on_lane(parent.box(look))
+    Some(f) => {
+      let haptic = if m_row_chosen(leading, trailing) is Some(_) { Haptic::Select } else { Haptic::None }
+      let row = Pressable(
+        parent,
+        label=title,
+        on_press=f,
+        feel=PressFeel::RowWash,
+        haptic~,
+        disabled~,
+        role=role.unwrap_or(m_row_role(leading, trailing)),
+        value?=value,
+        selected?=m_row_chosen(leading, trailing),
+        children=look,
+      )
+      // (washed under the finger with a compact corner, `r_s`: a row's wash never a hard-cornered block on the canvas;
+      // in a well it fills its band square, rows meeting edge to edge, the well's own `clips` cutting the first and the
+      // last to its corners, as an inset grouped list's cell is washed; on a side line of its own, a control's
+      // (`row_lane_r`), as a field's on the same line)
+      let wash_r = if surface_on_ctx.untracked(parent) == Some(SurfaceKind::Well) {
+        0.0
+      } else if lane is Some(_) {
+        mobile_tokens::row_lane_r
+      } else {
+        mobile_tokens::r_s
+      }
+      surface_corners(row, SurfaceKind::Canvas, SurfaceRadius::R(wash_r))
+      if trailing is Menu(_) {
+        let _ = row.says_over(fn(s : view::Said) -> view::Said { view::Said::{ ..s, haspopup: Some(view::SaidPopup::Menu) } })
+      }
+      on_lane(row)
+    }
+  }
+}
+
+///| A row: `title` (in `ink`) over an optional grey `subtitle`, `leading` before them, `trailing` after them, standing
+///| as `density` says. `title_mark`, when given, draws a compact mark `sp_6` before the title on its first line (for a
+///| flag, status dot or brand glyph when `leading` is already taken by a choice mark); `None` adds no node. With
+///| `on_press` the whole row is the target, washed under the finger (`RowWash`) and named by its title, in `role` (else
+///| the one its ends say: a link for `External`, a checkbox for a tick or a choice's circle, a button); `on_press` is
+///| required or refused by what ends it (the table above): a row made otherwise aborts as it is made. While `disabled`,
+///| interactive rows dim to `press_off_alpha`, take no press or keys and mark `disabled=true` for screen readers; pure
+///| content rows without `on_press` keep their non-interactive semantics.
+#render_thread
+pub fn Row(
+  parent : view::View,
+  title~ : () -> String,
+  subtitle? : () -> String,
+  leading~ : Leading = Leading::NoLead,
+  trailing~ : Trailing = Trailing::NoTrail,
+  density~ : RowDensity = RowDensity::Plain,
+  ink~ : Ink = Ink::Primary,
+  on_press? : () -> Unit,
+  role? : view::Role,
+  disabled~ : () -> Bool = fn() { false },
+  title_mark? : (view::View) -> Unit,
+) -> view::View {
+  m_row_make(parent, title, subtitle, leading, None, trailing, density, ink, on_press, role, disabled~, title_mark~)
+}
+
+///| `v` itself made a row (see `Row`) that takes no press: its frame, its slots and what ends it, in no box of its own.
+///| For a node something else already places and moves as a row (a reordered list's), so the row costs it no node.
+pub fn as_row(
+  v : view::View,
+  title~ : () -> String,
+  subtitle? : () -> String,
+  leading~ : Leading = Leading::NoLead,
+  trailing~ : Trailing = Trailing::NoTrail,
+  density~ : RowDensity = RowDensity::Plain,
+  ink~ : Ink = Ink::Primary,
+  disabled~ : () -> Bool = fn() { false },
+  title_mark? : (view::View) -> Unit,
+) -> view::View {
+  m_row_make(v, title, subtitle, leading, None, trailing, density, ink, None, None, disabled~, in_place=true, title_mark~)
+}

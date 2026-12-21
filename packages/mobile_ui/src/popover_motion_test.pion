@@ -1,0 +1,379 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Continuity of the anchored cards (`Popover`, `EditMenu`, both on `popover_layer`): closed part way in, opened
+///| again part way out, moved to another control, their control gone, their window turned, motion reduced; on the
+///| compositor alone, nothing drawn once at rest.
+
+///| A phone with two `44pt` controls, `Info` (`16pt` in from the end, `y` down, there while `here`) and `Help`
+///| (`16pt` in from the start, `y` down), each opening the popover (or, `edit`, the edit menu) out of itself, and a
+///| button said `Under` the card may lie over (`pressed` counting its presses).
+fn popover_motion_test_phone(
+  edit : Bool,
+  y : Double,
+  here : signals::Signal[Bool],
+  pressed : signals::Ref[Int],
+  w~ : Double = 393.0,
+  opens~ : Array[() -> Unit] = [],
+  help_x~ : Double = 16.0,
+) -> (ui::Tester, PopoverHost, EditMenuHost) {
+  let pop = PopoverHost::new()
+  let em = EditMenuHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = p.box(fn(u : view::View) -> Unit {
+        let _ = u
+        .over(view::Live::Is(true), edges=(Some(0.0), Some(600.0), Some(0.0), None))
+        .height(view::Live::Is(Some(200.0)))
+        .says(view::Live::Is(Some(view::said(view::Role::Button, label="Under"))))
+        .on_press(fn() { pressed.v = pressed.v + 1 })
+      })
+      let open = fn(b : view::View) {
+        if edit {
+          let out : Array[EditAction] = []
+          for l in ["Copy", "Paste", "Share"] {
+            out.push(EditAction::new(l, on_press=fn() { () }))
+          }
+          em.show(from=b, actions=out, long_press=true)
+        } else {
+          pop.show(from=b, label="Shared album", content=fn(c) {
+            let _ = Label(c, text=fn() { "Shared album" }, style=mobile_tokens::TextStyle::Headline, weight=600, wrap=true)
+            let _ = Label(c, text=fn() { "Everyone with the link can add photos." }, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::Secondary, wrap=true)
+          })
+        }
+      }
+      p.show(fn() { here.get() }, fn(s : view::View) -> Unit {
+        let _ = s.box(fn(b : view::View) -> Unit {
+          let _ = b
+          .over(view::Live::Is(true), edges=(None, Some(y), Some(16.0), None))
+          .width(view::Live::Is(Some(44.0)))
+          .height(view::Live::Is(Some(44.0)))
+          .says(view::Live::Is(Some(view::said(view::Role::Button, label="Info"))))
+          .on_press(fn() { open(b) })
+        })
+      })
+      let _ = p.box(fn(b : view::View) -> Unit {
+        let _ = b
+        .over(view::Live::Is(true), edges=(Some(help_x), Some(y), None, None))
+        .width(view::Live::Is(Some(44.0)))
+        .height(view::Live::Is(Some(44.0)))
+        .says(view::Live::Is(Some(view::said(view::Role::Button, label="Help"))))
+        .on_press(fn() { open(b) })
+        opens.push(fn() { open(b) })
+      })
+      if edit {
+        let _ = EditMenu(p, host=em)
+      } else {
+        let _ = Popover(p, host=pop)
+      }
+    })
+  }, w~, h=852.0, platform=1)
+  (t, pop, em)
+}
+
+///| The card as drawn (the popover's, or the edit menu's capsule), if up.
+fn popover_motion_test_card(t : ui::Tester, edit : Bool) -> Option[view::Drawn] {
+  if edit {
+    // (the capsule, at most a finger's reach tall and round as half of that: drawn at any scale of its way)
+    for d in t.drawn() {
+      if d.ground != 0L && d.h > 10.0 && d.h < 44.5 && d.radius > 15.0 && d.radius < 22.5 {
+        return Some(d)
+      }
+    }
+    None
+  } else {
+    popover_test_card(t)
+  }
+}
+
+///| One frame's card and arrow: `(x, y, w, h, alpha, tip)`; `w == 0` where none is drawn, `tip` the arrow's middle.
+fn popover_motion_test_seen(t : ui::Tester, edit : Bool) -> (Double, Double, Double, Double, Double, Double) {
+  let tip = match popover_test_arrow(t) {
+    Some(a) => a.x + a.w / 2.0
+    None => -1.0
+  }
+  match popover_motion_test_card(t, edit) {
+    Some(c) => (c.x, c.y, c.w, c.h, mobile_audit::seen_alpha(c), tip)
+    None => (0.0, 0.0, 0.0, 0.0, 0.0, tip)
+  }
+}
+
+///| `frames` frames of `ms` each, `act(i)` before frame `i`: what each shows.
+fn popover_motion_test_run(
+  t : ui::Tester,
+  edit : Bool,
+  frames : Int,
+  act : (Int) -> Unit,
+  ms~ : Double = 1000.0 / 120.0,
+) -> Array[(Double, Double, Double, Double, Double, Double)] {
+  let out : Array[(Double, Double, Double, Double, Double, Double)] = []
+  for i = 0; i < frames; i = i + 1 {
+    act(i)
+    let _ = t.frame(ms~)
+    out.push(popover_motion_test_seen(t, edit))
+  }
+  out
+}
+
+///|
+fn popover_motion_test_open(edit : Bool, pop : PopoverHost, em : EditMenuHost) -> Bool {
+  signals::untracked(fn() { if edit { em.is_open() } else { pop.is_open() } })
+}
+
+///| A press well away from both controls and the card.
+fn popover_motion_test_outside(t : ui::Tester) -> Unit {
+  t.touch(0, 196.0, 820.0)
+  t.touch(2, 196.0, 820.0)
+}
+
+///| The most any one frame's drawn width moves in `seen` from frame `from` (frames with a card on both sides).
+fn popover_motion_test_step(seen : Array[(Double, Double, Double, Double, Double, Double)], from : Int) -> Double {
+  let mut most = 0.0
+  for i = from + 1; i < seen.length(); i = i + 1 {
+    let a = seen[i - 1].2
+    let b = seen[i].2
+    if a > 0.0 && b > 0.0 && (b - a).abs() > most {
+      most = (b - a).abs()
+    }
+  }
+  most
+}
+
+///| The frames of `seen` as words, for a failing check.
+fn popover_motion_test_say(seen : Array[(Double, Double, Double, Double, Double, Double)]) -> String {
+  let mut s = ""
+  for i, f in seen {
+    s = s + " f\{i}:w\{(f.2 * 10.0).round() / 10.0}/a\{(f.4 * 100.0).round() / 100.0}/x\{(f.0 * 10.0).round() / 10.0}"
+  }
+  s
+}
+
+test "popover motion: closed part way in, it fades out as one from where it is drawn, never a jump, its opacity only falling; then nothing" {
+  for edit in [false, true] {
+    // (its own way's largest step a frame, opening whole from rest: no step of the cut may be larger)
+    let (t2, _, _) = popover_motion_test_phone(edit, 400.0, signals::signal(true), signals::ref_new(0))
+    t2.set_frame_period(1000.0 / 120.0)
+    let _ = t2.frame(ms=16.0)
+    let whole = popover_motion_test_run(t2, edit, 60, fn(i) { if i == 0 { t2.click(view::Role::Button, label="Info") } })
+    t2.dispose()
+    let most = popover_motion_test_step(whole, 0)
+    for at in [2, 4, 8] {
+      let here = signals::signal(true)
+      let pressed = signals::ref_new(0)
+      let (t, pop, em) = popover_motion_test_phone(edit, 400.0, here, pressed)
+      t.set_frame_period(1000.0 / 120.0)
+      let _ = t.frame(ms=16.0)
+      let seen = popover_motion_test_run(t, edit, 70, fn(i) {
+        if i == 0 {
+          t.click(view::Role::Button, label="Info")
+        } else if i == at {
+          popover_motion_test_outside(t)
+        }
+      })
+      let step = popover_motion_test_step(seen, at - 1)
+      let say = popover_motion_test_say(seen)
+      debug_assert(step <= most + 0.5, "edit \{edit} at \{at}: no frame of the cut steps more than its own way (\{most}): \{step};\{say}")
+      let mut last_a = 2.0
+      for i = at; i < seen.length(); i = i + 1 {
+        let a = seen[i].4
+        debug_assert(a <= last_a + 0.001, "edit \{edit} at \{at} f\{i}: its opacity only falls: \{last_a} then \{a};\{say}")
+        last_a = a
+      }
+      debug_assert(seen[seen.length() - 1].2 == 0.0 && !popover_motion_test_open(edit, pop, em), "edit \{edit} at \{at}: gone;\{say}")
+      mobile_audit::assert_idle_quiet(t, label="edit \{edit}: closed part way in")
+      t.dispose()
+    }
+  }
+}
+
+test "popover motion: opened again on its way out, it grows on from where it is drawn, never back down to where it starts; then rests" {
+  for edit in [false, true] {
+    let here = signals::signal(true)
+    let pressed = signals::ref_new(0)
+    let (t, pop, em) = popover_motion_test_phone(edit, 400.0, here, pressed)
+    t.set_frame_period(1000.0 / 120.0)
+    let _ = t.frame(ms=16.0)
+    t.click(view::Role::Button, label="Info")
+    let _ = t.frames(60, ms=16.0)
+    let full = popover_motion_test_seen(t, edit).2
+    let seen = popover_motion_test_run(t, edit, 90, fn(i) {
+      if i == 0 {
+        popover_motion_test_outside(t)
+      } else if i == 6 {
+        t.click(view::Role::Button, label="Info")
+      }
+    })
+    let say = popover_motion_test_say(seen)
+    // (no frame drops back toward where it starts: from the reopen on, its width and opacity never fall by more than
+    // a frame of their own way, and it lands whole)
+    let before = seen[5]
+    debug_assert(before.2 > 0.0 && before.2 < full - 0.5, "edit \{edit}: on its way out by frame 6: \{before.2} of \{full};\{say}")
+    for i = 6; i < seen.length(); i = i + 1 {
+      debug_assert(seen[i].2 >= before.2 - 3.0, "edit \{edit} f\{i}: grows on from where it is drawn (\{before.2}): \{seen[i].2};\{say}")
+      debug_assert(seen[i].4 >= before.4 - 0.15, "edit \{edit} f\{i}: its opacity on from where it was (\{before.4}): \{seen[i].4};\{say}")
+    }
+    let end = seen[seen.length() - 1]
+    debug_assert((end.2 - full).abs() < 0.5 && end.4 > 0.999 && popover_motion_test_open(edit, pop, em), "edit \{edit}: lands whole and stays: \{end.2} of \{full};\{say}")
+    let _ = t.frames(120, ms=16.0)
+    debug_assert(popover_motion_test_open(edit, pop, em), "edit \{edit}: no old close deadline closes it")
+    mobile_audit::assert_idle_quiet(t, label="edit \{edit}: reopened")
+    t.dispose()
+  }
+}
+
+test "popover motion: shown out of another control while up, it opens there afresh, no deadline of the old one closing it; then rests" {
+  for edit in [false, true] {
+    let here = signals::signal(true)
+    let pressed = signals::ref_new(0)
+    let opens : Array[() -> Unit] = []
+    let (t, pop, em) = popover_motion_test_phone(edit, 400.0, here, pressed, opens~)
+    let _ = t.frame(ms=16.0)
+    for mid_close in [false, true] {
+      t.click(view::Role::Button, label="Info")
+      let _ = t.frames(60, ms=16.0)
+      if mid_close {
+        popover_motion_test_outside(t)
+        let _ = t.frames(3, ms=8.0)
+      }
+      // (up, what is under it takes no press: shown out of Help by what the app does)
+      (opens[0])()
+      let _ = t.frames(60, ms=16.0)
+      let (_, _, w, _, a, tip) = popover_motion_test_seen(t, edit)
+      // (the arrow on Help, kept off the card's corner as far as its curve asks)
+      debug_assert(w > 0.0 && a > 0.999 && tip >= 16.0 && tip <= 60.0, "edit \{edit} mid_close \{mid_close}: up out of Help, the arrow on it: \{tip}")
+      let _ = t.frames(60, ms=16.0)
+      debug_assert(popover_motion_test_open(edit, pop, em), "edit \{edit} mid_close \{mid_close}: stays up")
+      mobile_audit::assert_idle_quiet(t, label="edit \{edit}: moved to another control")
+      popover_motion_test_outside(t)
+      let _ = t.frames(60, ms=16.0)
+    }
+    t.dispose()
+  }
+}
+
+test "popover motion: its control gone while it is up or on its way, it fades out where it stood, never moved, taking no press from then" {
+  for edit in [false, true] {
+    for at in [3, 40] {
+      let here = signals::signal(true)
+      let pressed = signals::ref_new(0)
+      let (t, pop, em) = popover_motion_test_phone(edit, 400.0, here, pressed)
+      t.set_frame_period(1000.0 / 120.0)
+      let _ = t.frame(ms=16.0)
+      let seen = popover_motion_test_run(t, edit, 90, fn(i) {
+        if i == 0 {
+          t.click(view::Role::Button, label="Info")
+        } else if i == at {
+          here.set(false)
+        } else if i == at + 1 {
+          t.click(view::Role::Button, label="Under")
+        }
+      })
+      let say = popover_motion_test_say(seen)
+      debug_assert(pressed.v == 1, "edit \{edit} at \{at}: from then a press is what is under it's: \{pressed.v}")
+      let tip0 = seen[at - 1].5
+      let most = popover_motion_test_step(seen, 0)
+      let mut last_a = 2.0
+      for i = at; i < seen.length(); i = i + 1 {
+        let (_, _, w, _, a, tip) = seen[i]
+        if w > 0.0 && tip >= 0.0 && tip0 >= 0.0 {
+          // (where it stood: grown about its arrow's tip, which stays put, never moved toward what is gone)
+          debug_assert((tip - tip0).abs() < 1.0, "edit \{edit} at \{at} f\{i}: its arrow where it stood (\{tip0}): \{tip};\{say}")
+        }
+        debug_assert(a <= last_a + 0.001, "edit \{edit} at \{at} f\{i}: only fading: \{last_a} then \{a};\{say}")
+        last_a = a
+      }
+      debug_assert(popover_motion_test_step(seen, at - 1) <= most + 0.5, "edit \{edit} at \{at}: no jump;\{say}")
+      debug_assert(seen[seen.length() - 1].2 == 0.0 && !popover_motion_test_open(edit, pop, em), "edit \{edit} at \{at}: gone, closed;\{say}")
+      mobile_audit::assert_idle_quiet(t, label="edit \{edit}: its control gone")
+      t.dispose()
+    }
+  }
+}
+
+test "popover motion: its window turned narrower or wider while it is up or on its way, it stays on its control, the arrow on the control's middle as the card is moved along, inside the window" {
+  for edit in [false, true] {
+    for at in [3, 40] {
+      for to_w in [320.0, 430.0] {
+        let here = signals::signal(true)
+        let pressed = signals::ref_new(0)
+        let (t, _, _) = popover_motion_test_phone(edit, 400.0, here, pressed, help_x=150.0)
+        t.set_frame_period(1000.0 / 120.0)
+        let _ = t.frame(ms=16.0)
+        let seen = popover_motion_test_run(t, edit, 90, fn(i) {
+          if i == 0 {
+            t.click(view::Role::Button, label="Help")
+          } else if i == at {
+            t.resize(to_w, 852.0)
+          }
+        })
+        let say = popover_motion_test_say(seen)
+        let gap = mobile_tokens::popover_gap
+        for i = at + 1; i < seen.length(); i = i + 1 {
+          let (x, _, w, _, _, tip) = seen[i]
+          // (Help stands 150 in from the start: its middle where it was, the card moved along the narrower window)
+          let mid = 150.0 + 22.0
+          debug_assert(tip < 0.0 || (tip - mid).abs() < 1.5, "edit \{edit} at \{at} to \{to_w} f\{i}: the arrow on the control (\{mid}): \{tip};\{say}")
+          if i == seen.length() - 1 {
+            debug_assert(x >= gap - 0.5 && x + w <= to_w - gap + 0.5, "edit \{edit} at \{at} to \{to_w}: inside the window: \{x}..\{x + w};\{say}")
+          }
+        }
+        mobile_audit::assert_idle_quiet(t, label="edit \{edit}: window turned")
+        t.dispose()
+      }
+    }
+  }
+}
+
+test "popover motion: closing (and closing part way in) is the compositor's alone; motion reduced, closed part way in, it fades in place, never scaled" {
+  for edit in [false, true] {
+    let here = signals::signal(true)
+    let pressed = signals::ref_new(0)
+    let (t, _, _) = popover_motion_test_phone(edit, 400.0, here, pressed)
+    t.set_frame_period(1000.0 / 120.0)
+    let _ = t.frame(ms=16.0)
+    t.click(view::Role::Button, label="Info")
+    let _ = t.frames(60, ms=16.0)
+    let _ = mobile_audit::assert_motion_composited(t, during=fn() { popover_motion_test_outside(t) }, frames=60, exempt=2, label="edit \{edit}: out")
+    let _ = mobile_audit::assert_motion_composited(t, during=fn() {
+      t.click(view::Role::Button, label="Info")
+      let _ = t.frames(4, ms=1000.0 / 120.0)
+      popover_motion_test_outside(t)
+    }, frames=60, exempt=2, label="edit \{edit}: cut part way in")
+    t.dispose()
+    let (t2, pop2, em2) = popover_motion_test_phone(edit, 400.0, signals::signal(true), signals::ref_new(0))
+    t2.set_reduce_motion(true)
+    let _ = t2.frame(ms=16.0)
+    let seen = popover_motion_test_run(t2, edit, 60, fn(i) {
+      if i == 0 {
+        t2.click(view::Role::Button, label="Info")
+      } else if i == 3 {
+        popover_motion_test_outside(t2)
+      }
+    }, ms=16.0)
+    let say = popover_motion_test_say(seen)
+    let mut w0 = -1.0
+    let mut last_a = 2.0
+    for i, f in seen {
+      if f.2 > 0.0 {
+        if w0 < 0.0 {
+          w0 = f.2
+        }
+        debug_assert((f.2 - w0).abs() < 0.01, "edit \{edit} f\{i}: reduced, never scaled;\{say}")
+      }
+      if i >= 3 {
+        debug_assert(f.4 <= last_a + 0.001, "edit \{edit} f\{i}: reduced, only fading once closed;\{say}")
+        last_a = f.4
+      }
+    }
+    debug_assert(!popover_motion_test_open(edit, pop2, em2), "edit \{edit}: reduced, closed")
+    mobile_audit::assert_idle_quiet(t2, label="edit \{edit}: reduced closed")
+    t2.dispose()
+  }
+}

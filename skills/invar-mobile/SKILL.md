@@ -5,11 +5,11 @@ description: Build native-feeling iOS and Android screens in Pion with the invar
 
 # invar-mobile
 
-`invar-mobile` (github.com/AFK-surf/invar-mobile, MIT) is a component library for phones on
+`invar-mobile` (`packages/mobile_*` in github.com/AFK-surf/invar-component, MIT) is a component library for phones on
 [Invar](https://github.com/AFK-surf/invar): one native behaviour on iOS and Android (HIG text styles, 44pt / 48dp
 targets, 1:1 gestures, interruptible springs, no web idioms) under a look a product chooses. Its own look, used when
 nobody asks for another, is white paper, one blue accent, solid floating surfaces and Inter. This skill is how to
-build with it. It was written against `invar-mobile` `69e9b4b30fd224b222672378df37fed994d74fc4` (Invar `1b503741`):
+build with it. It was synced against `mobile/*` `ef398535871b50971b49f5c4d119fd13fef44ed8` (Invar `e7ee456b`):
 every signature, number and code block was read from or compiled against that source. At another pin, the source
 wins.
 
@@ -22,17 +22,17 @@ wins.
 | [TOKENS.md](TOKENS.md) | every value: colour and looks, type, spacing, corners, sizes, material, haptics |
 | [MOTION.md](MOTION.md) | every spring and threshold, gestures, morphs, the motion feel, the 240 Hz budget |
 
-In the library's own repository: `CATALOG.md` (measures and motion of each component), `GESTURES.md` (the gesture
-contracts), `RECIPES.md`, `AGENTS.md` (rules for changing the library), and the example apps in
-`packages/mobile_pages` (`ShowcaseApp` reaches every component). The `///|` comment over a component is its full
-specification.
+In the library's own repository: `docs/mobile/CATALOG.md` (measures and motion of each component),
+`docs/mobile/GESTURES.md` (the gesture contracts), `docs/mobile/RECIPES.md`, `packages/mobile_ui/AGENTS.md` (rules for
+changing the mobile library), and the example apps in `packages/mobile_pages` (`ShowcaseApp` reaches every component).
+The `///|` comment over a component is its full specification.
 
 ## Use it, and only it
 
 ```toml
 [dependencies]
-mobile_tokens = { git = "https://github.com/AFK-surf/invar-mobile.git", rev = "<sha>", subdir = "packages/mobile_tokens" }
-mobile_ui = { git = "https://github.com/AFK-surf/invar-mobile.git", rev = "<sha>", subdir = "packages/mobile_ui" }
+mobile_tokens = { git = "https://github.com/AFK-surf/invar-component.git", rev = "<sha>", subdir = "packages/mobile_tokens" }
+mobile_ui = { git = "https://github.com/AFK-surf/invar-component.git", rev = "<sha>", subdir = "packages/mobile_ui" }
 # tests: mobile_audit, from the same repository and rev
 
 [render_thread]
@@ -74,7 +74,7 @@ Everything in this skill is of one of two kinds. Tell them apart before writing 
 | Four layers | tokens, atoms (the only code that paints), molecules, organisms; pages call components and style nothing; zero bare values | `check_layers.py`, `check_arch.py` |
 | Mobile and desktop apart | `mobile_*` and `desktop_*` never in one subtree, never one's tokens with the other's components | imports |
 | Words that read | `ink` and `ink2` at least 4.5:1 on the canvas and a well (WCAG AA); positive and warning words 4.5:1; an accent at least 3:1 on its canvas; words on a solid ground at least `on_color_least` 2.75 (the default blue's own floor; a commit that must be 4.5:1 is said `cta: Ink`), on a vivid fill at least `on_fill_least` 4.5; `ink3` is a hint's grey (2.4:1) and never the only carrier of anything; state never colour alone; nothing under 12pt; Dynamic Type 1.3 | `theme_contrast_test` (every preset choice and 24 brand seeds), `assert_mobile_native` |
-| Optical centring | a glyph in a disc, square or capsule is `Glyph(optical=true)`; never a literal `dx` / `dy` | `check_arch.py`, `mobile_audit` |
+| Optical centring | a glyph in a disc, square or capsule is `Glyph(optical=true)`; never a literal `dx` / `dy`; glyph+label capsules balance optical center of gravity via `capsule_sides` (`capsule_glyph_ink(pad) = 0.75 * pad`, `pad / 3` floor) | `check_arch.py`, `mobile_audit` |
 | Concentric corners | inner = outer - inset; capsules for what is pressed or chosen (a look's rounded keys are its buttons' own shape, `key_corner`, never a roundness squaring a capsule); a sheet concentric with the display (`r_sheet` 38, `r_sheet_foot` 47) | `check_arch.py`, `Theme::corner` |
 | Reduce Motion | travel becomes arriving at once or a 120ms fade; every gesture still works | the motion tests |
 | Native structure | one vertical scroll; push for hierarchy, sheet for a task, dialog to confirm, menu to choose; filled fields and no box in a box (a crisp look's one line goes round a card or a field on the page, never round one inside another); no free edge style, no density shift, no `Instant` motion; floating chrome over a soft edge (a docked look's system tab bar aside); no blur at rest; glass drawn by one atom | `assert_mobile_native`, `check_arch.py` |

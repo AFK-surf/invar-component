@@ -1,0 +1,421 @@
+///| The month bars atom: how many there were each month, one bar a month on a shared foot, oldest first, the month's
+///| short name under it. One month is chosen: its bar in the accent (or the ink said), the others in the progress track's grey, its name
+///| in the primary ink, the others in the secondary grey; nothing else marks it (no gradient, no shadow, no card). As
+///| another is chosen the colours turn on `m_choose`, and as a month's count changes its bar grows or shrinks to its new
+///| height on `m_choose` from where it is drawn (a change on its way turning from there, as fast): a bar is painted in
+///| its column's plot, never laid out again (a short fade with motion reduced). Each month's whole column is a target
+///| pressed with the library's press (`pressable`: a sink on the finger's down, a selection haptic), said as a tab with
+///| the month's name and its count, and whether it is the one chosen; what is drawn in it is not said again.
+///|
+///| Three kinds of month are told apart: a month of some (a capsule as tall as its share of the most; where that comes
+///| to less than a bar is wide, a solid dot as round as it is tall, `bars_trace_d` at the least, so a count a million
+///| times smaller than the most is a dot of `6pt`, not a bar of a sixth of the plot); a month of nothing (its count
+///| `0`: a flat `20 × 3` mark on the foot, said "0"); a month with no data (`NoData`: a hollow dashed ring, said "no
+///| data", `无数据`).
+///|
+///| The row scrolls across alone (Invar's own `Scroll::across`). As it first opens it shows the chosen month (the
+///| newest where none is chosen, or the chosen one is not among them); a month chosen by another hand is brought into
+///| sight the least way, never while a finger holds the row or it glides on; the row left alone stays where the reader
+///| scrolled it. Only the months in sight and a screen's width on each side are made (`across_window`, each column kept
+///| by its key, its place found by dividing: nothing done per month as it scrolls), so six hundred months cost as twelve.
+///| The months are read once per change of them: the most of them and what each column shows are worked out then, and a
+///| column is told again only as its own month (or the most of all) comes out otherwise. At rest it draws nothing.
+
+import "mobile_tokens"
+import "motion"
+import "paint"
+import "signals"
+import "ui"
+import "view"
+
+///| What a month counted: `Count(n)` (`Count(0.0)` a month of nothing), or `NoData` (nothing is known of it). A count
+///| that is not a number (NaN, infinite) is taken as no data; one under `0` as `0`.
+#derive(Eq)
+pub enum MonthValue {
+  NoData
+  Count(Double)
+}
+
+///| One month of the bars: `key` tells it apart from the others (kept by it: `"2026-03"`), `short` is what stands under
+///| its bar (`"Mar"`, `"3月"`), `name` what is said of it (`"March 2026"`, `"2026年3月"`), `value` what it counted.
+#derive(Eq)
+pub struct Month {
+  key : String
+  short : String
+  name : String
+  value : MonthValue
+}
+
+///| A month (`Month`).
+pub fn month(key~ : String, short~ : String, name~ : String, value~ : MonthValue) -> Month {
+  Month::{ key, short, name, value }
+}
+
+///| How a month is drawn: a bar (or a dot) of its count, the mark of nothing, or the ring of no data.
+#derive(Eq)
+pub enum MonthBarKind {
+  Bar
+  Nothing
+  Missing
+}
+
+///| `v` as it is drawn: a count that is not a number is no data, one under `0` is `0`.
+pub fn month_value_kept(v : MonthValue) -> MonthValue {
+  match v {
+    NoData => NoData
+    Count(x) => if x == x && x < 1.0e300 && x > -1.0e300 { Count(if x > 0.0 { x } else { 0.0 }) } else { NoData }
+  }
+}
+
+///| Which kind of month `v` is drawn as.
+pub fn month_bar_kind(v : MonthValue) -> MonthBarKind {
+  match month_value_kept(v) {
+    NoData => Missing
+    Count(x) => if x > 0.0 { Bar } else { Nothing }
+  }
+}
+
+///| The most any of `months` counted (`0` where none counted more than nothing, or there is none): the tallest bar's.
+pub fn month_bars_top(months : Array[Month]) -> Double {
+  let mut top = 0.0
+  for m in months {
+    match month_value_kept(m.value) {
+      Count(x) => if x > top { top = x }
+      NoData => ()
+    }
+  }
+  top
+}
+
+///| How wide and tall the mark of `v` is drawn in a plot `plot` tall whose tallest bar counted `top`: a count's bar
+///| as wide as a bar and its share of `top` of the plot tall; where that share is less than a bar is wide, a dot as
+///| round as its share is tall, and never under `bars_trace_d` (a count is never drawn as nothing); `0`, the flat
+///| mark's `bars_w × bars_zero_h`; no data, the ring's `bars_w` round.
+pub fn month_bar_size(v : MonthValue, top : Double, plot~ : Double = mobile_tokens::bars_h) -> (Double, Double) {
+  let w = mobile_tokens::bars_w
+  match month_value_kept(v) {
+    NoData => (w, w)
+    Count(x) =>
+    if x <= 0.0 {
+      (w, mobile_tokens::bars_zero_h)
+    } else {
+      let h = if top > 0.0 { x / top * plot } else { plot }
+      let h = if h < plot { h } else { plot }
+      if h >= w {
+        (w, h)
+      } else {
+        let d = if h > mobile_tokens::bars_trace_d { h } else { mobile_tokens::bars_trace_d }
+        (d, d)
+      }
+    }
+  }
+}
+
+///| A count as it is said and shown unless told otherwise, never a number it is not, by the trend line's own number
+///| pieces (`trend_grouped`, `trend_fixed`, `trend_sci`, …, `a_trend_line.pion`; never cut to thousands): a whole one
+///| with a comma every three figures (`1,204`, `4,200,000,000,000`); one under a thousand to three figures that count (`0.1`, `2.5`,
+///| `999.6` → `1,000`); one of a thousand trillion or more, or under a ten-thousandth, in short scientific notation
+///| (`1e20`, `1.2e−5`); `0` alone where it is nothing; a true minus under it.
+pub fn month_count_text(x : Double) -> String {
+  let a = x.abs()
+  if !(a > 0.0) {
+    return "0"
+  }
+  if !(a < 1.0e300) {
+    return "—"
+  }
+  let three = trend_pow10(trend_exp10(a) - 2)
+  let body = if a >= 1.0e15 || three < 0.0001 {
+    trend_sci(a, three)
+  } else if a >= 1000.0 {
+    trend_grouped(a.round().to_int64())
+  } else {
+    trend_fixed(a, trend_decimals(three))
+  }
+  if x < 0.0 { "−" + body } else { body }
+}
+
+///| What a screen reader says of month `m`, its count shown by `shown`: its name and its count, or that there is no
+///| data. In Chinese where its name is.
+pub fn month_said(m : Month, shown : (Double) -> String) -> String {
+  let zh = trend_cjk(m.name)
+  match month_value_kept(m.value) {
+    NoData => if zh { "\{m.name}，无数据" } else { "\{m.name}, no data" }
+    Count(x) => if zh { "\{m.name}，\{shown(x)}" } else { "\{m.name}, \{shown(x)}" }
+  }
+}
+
+///| Half a turn.
+let month_bars_pi : Double = 3.141592653589793
+
+///| The dashes of a ring `d` round, its stroke `w`, in `color`: `bars_missing_dashes` arcs, each half of its share of
+///| the ring, the first from twelve o'clock.
+pub fn month_bars_ring(d : Double, w : Double, color : Int64, top~ : Double = 0.0) -> Array[paint::Line] {
+  let n = mobile_tokens::bars_missing_dashes
+  let c = d / 2.0
+  let r = c - w / 2.0
+  let step = 2.0 * month_bars_pi / n.to_double()
+  let out : Array[paint::Line] = []
+  for i = 0; i < n; i = i + 1 {
+    let from = -month_bars_pi / 2.0 + step * i.to_double() + step / 4.0
+    out.push(paint::arc_line(c, top + c, r, from~, sweep=step / 2.0, width=w, color~))
+  }
+  out
+}
+
+///| What one column shows: its month and the most of all of them (what its bar is a share of). A column is told again
+///| only as this comes out otherwise.
+#derive(Eq)
+struct MonthBarsSlot {
+  month : Month
+  top : Double
+}
+
+///| The months as read once per change of them, and the most of them.
+struct MonthBarsLay {
+  months : Array[Month]
+  top : Double
+}
+
+///| How tall a month's short name stands (a Footnote line at the Dynamic Type now): its box, so the name is on its
+///| middle however tall the host sets it.
+fn month_bars_name_h() -> Double {
+  mobile_tokens::TextStyle::Footnote.line() * mobile_tokens::type_scale()
+}
+
+///| How tall a column is: the plot, the gap, the name.
+fn month_bars_cell_h() -> Double {
+  mobile_tokens::bars_h + mobile_tokens::bars_label_gap + month_bars_name_h()
+}
+
+///| `b` made the mark of the column's month (`slot`, followed), `on` whether it is chosen: a capsule or a dot of its
+///| count, the flat mark of nothing or the dashed ring of no data, standing on the plot's foot. `b` is the plot's whole
+///| room (`bars_w × bars_h`), laid out once; the mark is painted in it (`View::rects`), its width and height sprung to
+///| a new count's from where they are drawn and its colour turned as it is chosen or let go, on `m_choose`. A month
+///| coming to no data (or out of it) goes over on the same spring from where it is drawn: its bar shrinks to the ring's
+///| round as it fades out, the ring fading in where it ends (and back), never one cut for the other.
+fn month_bars_mark(b : view::View, slot : () -> MonthBarsSlot, on : () -> Bool, ink : Ink) -> Unit {
+  let chosen = fn(th : mobile_tokens::Theme) { if ink == Ink::Accent { mobile_tokens::bars_chosen_ink(th) } else { ink_of(th, ink) } }
+  let kind = fn() { month_bar_kind(slot().month.value) }
+  let size = fn() {
+    let s = slot()
+    month_bar_size(s.month.value, s.top)
+  }
+  let (w0, h0) = signals::untracked(size)
+  let wv = motion::NodeWay::new(w0)
+  let hv = motion::NodeWay::new(h0)
+  b.reacts(size, at_start=false, fn(now : (Double, Double)) -> Unit {
+    let spec = mobile_tokens::m_choose_now()
+    mobile_tokens::go_way(wv, b, now.0, spec, reach=1.0, tint=0.0)
+    mobile_tokens::go_way(hv, b, now.1, spec, reach=1.0, tint=0.0)
+  })
+  // (the kind it was drawn as before it came to no data: its bar's ink kept as it fades)
+  let last_kind : signals::Ref[MonthBarKind] = signals::ref_new(match signals::untracked(kind) {
+    Missing => Bar
+    other => other
+  })
+  // (how far over to the ring of no data it is drawn: `0` the bar (or mark) alone, `1` the ring alone)
+  let gone = mobile_tokens::way_on(b, fn() { kind() == Missing }, spec=mobile_tokens::m_choose_now(), tint=1.0)
+  let k = mobile_tokens::way_on(b, on, spec=mobile_tokens::m_choose_now(), tint_by=fn() {
+    let th = mobile_tokens::theme(b)
+    mobile_tokens::turn_tint(th.canvas, mobile_tokens::bars_ink(th), chosen(th))
+  })
+  let pw = mobile_tokens::bars_w
+  let ph = mobile_tokens::bars_h
+  let _ = b.width(view::Live::Is(Some(pw))).height(view::Live::Is(Some(ph))).shrink(view::Live::Is(0.0)).points(view::Live::Is(false))
+  let _ = b.rects(view::Live::By(fn() {
+    let m = gone.shown(b)
+    if m >= 1.0 {
+      return []
+    }
+    let th = mobile_tokens::theme(b)
+    let w = wv.shown(b)
+    let h = hv.shown(b)
+    // (a dot, narrower than a bar: the tertiary grey, the track's too faint at that size)
+    // (going over to the ring: in the ink of what it was, never another ink as it goes)
+    let was = match kind() {
+      Missing => last_kind.v
+      other => {
+        last_kind.v = other
+        other
+      }
+    }
+    let rest = if was == Bar && w >= mobile_tokens::bars_w - 0.01 { mobile_tokens::bars_ink(th) } else { mobile_tokens::bars_mark_ink(th) }
+    let color = mobile_tokens::lerp_color(rest, chosen(th), k.shown(b))
+    let color = if m > 0.0 { mobile_tokens::with_alpha(color, 1.0 - m) } else { color }
+    // (round at both ends: half of its narrower side)
+    let r = (if w < h { w } else { h }) / 2.0
+    [paint::rect((pw - w) / 2.0, ph - h, w, h, color~, corners=(r, r, r, r))]
+  }))
+  let _ = b.lines(view::Live::By(fn() {
+    let m = gone.shown(b)
+    if m <= 0.0 {
+      return []
+    }
+    let th = mobile_tokens::theme(b)
+    let color = mobile_tokens::lerp_color(mobile_tokens::bars_mark_ink(th), chosen(th), k.shown(b))
+    let color = if m < 1.0 { mobile_tokens::with_alpha(color, m) } else { color }
+    month_bars_ring(pw, mobile_tokens::bars_missing_w, color, top=ph - pw)
+  }))
+}
+
+///| `cell` made a month's column (kept by its key while it is in the window): the target, said as a tab (`said`)
+///| chosen while `is_on` says so of its key, pressed to choose it; its mark on the plot's foot and its short name under it
+///| (the tab is one to a screen reader: neither is told again).
+fn month_bars_cell(
+  cell : view::View,
+  p : signals::Signal[(Int, MonthBarsSlot)],
+  is_on : (String) -> Bool,
+  on_choose : (String) -> Unit,
+  said : (Month) -> String,
+  ink : Ink,
+) -> Unit {
+  let key = signals::untracked(fn() { p.get().1.month.key })
+  let slot = fn() { p.get().1 }
+  let on = fn() { is_on(key) }
+  let _ = pressable(cell, label=fn() { said(slot().month) }, on_press=fn() { on_choose(key) }, feel=PressFeel::None, role=view::Role::Tab, selected=on, haptic=Haptic::Select)
+  let _ = cell.height(view::Live::By(fn() { Some(month_bars_cell_h()) })).lines_up(view::Live::Is(Some(view::Along::Middle)))
+  let _ = cell.box(fn(face : view::View) -> Unit {
+    pressable_sink_of(face, by=cell)
+    let _ = face
+    .fills_across(view::Live::Is(true))
+    .height(view::Live::By(fn() { Some(month_bars_cell_h()) }))
+    .gap(view::Live::Is(mobile_tokens::bars_label_gap))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .points(view::Live::Is(false))
+    let _ = face.box(fn(plot : view::View) -> Unit {
+      let _ = plot
+      .fills_across(view::Live::Is(true))
+      .height(view::Live::Is(Some(mobile_tokens::bars_h)))
+      .shrink(view::Live::Is(0.0))
+      .lies_along(view::Live::Is(view::Lies::End))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .points(view::Live::Is(false))
+      let _ = plot.box(fn(b : view::View) -> Unit { month_bars_mark(b, slot, on, ink) })
+    })
+    // (the name's ink turned as the month is chosen or let go, with its bar's)
+    let named = mobile_tokens::way_on(face, on, spec=mobile_tokens::m_choose_now(), tint_by=fn() {
+      let th = mobile_tokens::theme(face)
+      mobile_tokens::turn_tint(th.canvas, ink_of(th, Ink::Secondary), ink_of(th, Ink::Primary))
+    })
+    let ink = fn() {
+      let th = mobile_tokens::theme(face)
+      mobile_tokens::lerp_color(ink_of(th, Ink::Secondary), ink_of(th, Ink::Primary), named.shown(face))
+    }
+    let _ = face.box(fn(n : view::View) -> Unit {
+      let _ = n
+      .height(view::Live::By(fn() { Some(month_bars_name_h()) }))
+      .shrink(view::Live::Is(0.0))
+      .lies_along(view::Live::Is(view::Lies::Middle))
+      .points(view::Live::Is(false))
+      let _ = Label(n, text=fn() { slot().month.short }, style=.Footnote, ink_by=ink, tabular=true, lines=Lines::One)
+    })
+  })
+}
+
+///| Where month `key` is among `months` (`-1` where it is not).
+fn month_bars_find(months : Array[Month], key : String) -> Int {
+  for i = 0; i < months.length(); i = i + 1 {
+    if months[i].key == key {
+      return i
+    }
+  }
+  -1
+}
+
+///| A row of month bars named `label`, `months` (oldest first, followed; read once per change) each kept by its key;
+///| the month whose key `chosen` gives (followed) drawn chosen; pressing another calls `on_choose` with its key (it is
+///| chosen when `chosen` says so). `shown`: a count as it is said (`month_count_text` unless said); `said`: what a
+///| month's tab says, whole (its name and count, `month_said`, unless said). `scroll`: one its caller keeps (a new one
+///| otherwise). As it first opens the chosen month is in sight (the newest where none is); a month chosen later is
+///| brought into sight unless a finger holds the row or it glides on. Its bars line up with the page's words: the
+///| first and last bars' outer edges `page_x` in, and a month brought into sight stops there.
+#render_thread
+pub fn MonthBars(
+  parent : view::View,
+  label~ : String,
+  months~ : () -> Array[Month],
+  chosen~ : () -> String,
+  on_choose~ : (String) -> Unit,
+  shown~ : (Double) -> String = month_count_text,
+  said? : (Month) -> String,
+  scroll? : view::Scroll,
+  ink~ : Ink = Ink::Accent,
+) -> view::View {
+  let sc = match scroll {
+    Some(s) => s
+    None => view::Scroll::across()
+  }
+  let said = match said {
+    Some(f) => f
+    None => fn(m : Month) -> String { month_said(m, shown) }
+  }
+  // (the months read once per change of them, the most worked out then: what scrolls reads only this)
+  let lay = signals::computed_ref(fn(_) {
+    let ms = months()
+    MonthBarsLay::{ months: ms, top: month_bars_top(ms) }
+  })
+  let placed = signals::ref_new(false)
+  let host = parent.by_room(fn(inner : view::View, room : view::Room) -> Unit {
+    let row = ui::scroll_row(inner, scroll=sc, fill=false, bar=false, fn(r : view::View) -> Unit {
+      let reach = hit_of(r)
+      let col = if mobile_tokens::bars_col_w > reach { mobile_tokens::bars_col_w } else { reach }
+      // (the first and last bars' outer edges on the page's words)
+      let side = mobile_tokens::page_x - (col - mobile_tokens::bars_w) / 2.0
+      let spans = fn() { AcrossSpans::Even(lay.get().months.length(), col) }
+      // (whether a month is the chosen one, told to a column only as it comes to be chosen or stops: a choice moving
+      // between two others tells no other column)
+      let is_on = r.selected(fn() {
+        let k = chosen()
+        if k == "" { None } else { Some(k) }
+      })
+      // (month `key` brought into sight from `from` the least way, or (`first`) as it opens: the newest where it is none)
+      let bring = fn(key : String, first : Bool) {
+        let wide = signals::untracked(fn() { room.width() })
+        let l = signals::untracked(fn() { lay.get() })
+        let s = AcrossSpans::Even(l.months.length(), col)
+        let most = s.end() + 2.0 * side - wide
+        let most = if most > 0.0 { most } else { 0.0 }
+        let from = if first { most } else { signals::untracked(fn() { sc.drawn_now() }) }
+        match across_bring(s, month_bars_find(l.months, key), from, side, wide, margin=side) {
+          Some(to) => sc.put(to)
+          None => if first { sc.put(most) }
+        }
+      }
+      let _ = r
+      .padding(view::Live::Is((side, 0.0, side, 0.0)))
+      .lines_up(view::Live::Is(Some(view::Along::End)))
+      let _ = r.box(fn(c : view::View) -> Unit {
+        let _ = c.height(view::Live::By(fn() { Some(month_bars_cell_h()) }))
+        across_window(c, sc, spans~, lead=side, wide=fn() { room.width() }, item=fn(i) {
+          let l = lay.get()
+          MonthBarsSlot::{ month: l.months[i], top: l.top }
+        }, key=fn(s : MonthBarsSlot) { s.month.key }, make=fn(cell, p) {
+          let _ = cell.height(view::Live::By(fn() { Some(month_bars_cell_h()) }))
+          month_bars_cell(cell, p, is_on, on_choose, said, ink)
+        })
+      })
+      // (as it opens, once the row's width and months are both known: the chosen month in sight, else the newest;
+      // emptied and refilled later, placed anew)
+      r.reacts(fn() { room.width() > 0.0 && lay.get().months.length() > 0 }, fn(ready : Bool) -> Unit {
+        if !ready {
+          if signals::untracked(fn() { lay.get().months.length() == 0 }) {
+            placed.v = false
+          }
+        } else if !placed.v {
+          placed.v = true
+          bring(signals::untracked(chosen), true)
+        }
+      }, at_start=true)
+      // (chosen by another hand: into sight, unless the reader holds the row or it glides on)
+      r.reacts(chosen, fn(key : String) -> Unit {
+        if placed.v && !sc.in_hand() && sc.glides_till() is None {
+          bring(key, false)
+        }
+      }, at_start=false)
+    })
+    let _ = row.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+  })
+  let _ = host.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+  host.says(view::Live::Is(Some(view::said(view::Role::TabList, label~))))
+}

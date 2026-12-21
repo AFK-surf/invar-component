@@ -1,0 +1,386 @@
+///| The list of plugins over a composer (`ComposerPluginPopover`), opened by an `@` written or by the `+` menu's
+///| Plugins: a solid card `plugin_gap` over the composer's card and as wide, its corners `r_l`, kept in the room its
+///| layer is laid out in (`base_overlay_room`). Its head says `Plugins` in grey with a settings button at its end;
+///| under it each plugin is a row, its glyph in its own colour and its name, the one a Return would pick lit by a quiet
+///| capsule. Past `plugin_rows_shown` rows the list scrolls in the card, its foot fading so it reads as more.
+///|
+///| It grows out of the composer's top as a menu does (`menu_come`: from `menu_from_scale` on `m_menu_open`, fading in
+///| on `m_menu_fade_in`) and shrinks back into it fading out (`menu_go`: `m_menu`, `m_menu_fade_out`).
+///| What is written after the `@` narrows the list, the field under it still taking what is typed: the card is laid
+///| out once at its new height and drawn from the height it had, its foot where it stands on the composer
+///| (`CardMorph`); the lit capsule goes from row to row on `m_move`, never a cut. The system's Back, `Escape` and a
+///| press anywhere outside the card close it, that press reaching nothing under it; a row pressed is picked and closes
+///| it. With motion reduced it fades in and out where it stands.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| One plugin: what it is known by, its name, its glyph and the colour its glyph is drawn in.
+#derive(Eq)
+pub struct PluginItem {
+  pub id : String
+  pub label : String
+  pub icon : String
+  pub tint : Int64
+}
+
+///|
+pub fn PluginItem::new(id : String, label : String, icon~ : String, tint~ : Int64) -> PluginItem {
+  PluginItem::{ id, label, icon, tint }
+}
+
+///| What opens the list, narrows it and lights a row of it.
+pub struct PluginHost {
+  shown : signals::Signal[Bool]
+  query : signals::Signal[String]
+  lit : signals::Signal[Int]
+}
+
+///|
+pub fn PluginHost::new() -> PluginHost {
+  PluginHost::{ shown: signals::signal(false), query: signals::signal(""), lit: signals::signal(0) }
+}
+
+///| Open it narrowed to `query` (what is written after the `@`), or narrow it again while it is open.
+pub fn PluginHost::open(self : PluginHost, query~ : String = "") -> Unit {
+  if self.query.untracked() != query {
+    self.query.set(query)
+    self.lit.set(0)
+  }
+  self.shown.set(true)
+}
+
+///| Close it.
+pub fn PluginHost::close(self : PluginHost) -> Unit {
+  self.shown.set(false)
+}
+
+///| Whether it is open (followed).
+pub fn PluginHost::is_open(self : PluginHost) -> Bool {
+  self.shown.get()
+}
+
+///| Light the row `by` on from the one lit (an arrow key), kept to the rows there are (`count`).
+pub fn PluginHost::step(self : PluginHost, by : Int, count : Int) -> Unit {
+  if count <= 0 {
+    return
+  }
+  let to = self.lit.untracked() + by
+  self.lit.set(if to < 0 { 0 } else if to >= count { count - 1 } else { to })
+}
+
+///| `s` with its ASCII capitals made small (what a name is matched by, any case).
+fn composer_plugins_lower(s : String) -> String {
+  let sb = StringBuilder()
+  for i = 0; i < s.length(); i = i + 1 {
+    let c = s.code_unit_at(i).to_int()
+    if c >= 'A'.to_int() && c <= 'Z'.to_int() {
+      sb.write_char((c + 32).unsafe_to_char())
+    } else {
+      sb.write_char(s.code_unit_at(i).unsafe_to_char())
+    }
+  }
+  sb.to_string()
+}
+
+///| The plugins of `items` that `query` narrows them to: those whose name holds it, any case.
+pub fn plugins_matching(items : Array[PluginItem], query : String) -> Array[PluginItem] {
+  let q = composer_plugins_lower(query)
+  if q == "" {
+    return items
+  }
+  let out : Array[PluginItem] = []
+  for it in items {
+    if composer_plugins_lower(it.label).contains(q) {
+      out.push(it)
+    }
+  }
+  out
+}
+
+///| The query a field's words `text` hold: what is written after its last `@` where nothing but a name follows it
+///| (no space) and the `@` starts a word, `None` where there is none.
+pub fn plugin_query_of(text : String) -> Option[String] {
+  let n = text.length()
+  let space = fn(c : Int) { c == ' '.to_int() || c == '\n'.to_int() }
+  let mut i = n - 1
+  while i >= 0 {
+    let c = text.code_unit_at(i).to_int()
+    if c == '@'.to_int() {
+      if i == 0 || space(text.code_unit_at(i - 1).to_int()) {
+        let out = StringBuilder()
+        for k = i + 1; k < n; k = k + 1 {
+          out.write_char(text.code_unit_at(k).unsafe_to_char())
+        }
+        return Some(out.to_string())
+      }
+      return None
+    }
+    if space(c) {
+      return None
+    }
+    i = i - 1
+  }
+  None
+}
+
+///| The list of `items` over the composer `anchors` says, narrowed by `host`; a row pressed tells `on_pick`, its head's
+///| button `on_settings`. `title` heads it, `none` says there is no plugin of that name.
+#render_thread
+pub fn ComposerPluginPopover(
+  parent : view::View,
+  host~ : PluginHost,
+  items~ : Array[PluginItem],
+  anchors~ : ComposerAnchors,
+  on_pick~ : (PluginItem) -> Unit,
+  on_settings~ : () -> Unit,
+  title~ : String = "Plugins",
+  none~ : String = "No plugins match",
+) -> view::View {
+  parent.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    // (`k`: its growth, `0` at `menu_from_scale`, `1` whole; `way`: how opaque it is)
+    let k = motion::NodeWay::new(0.0)
+    let way = motion::NodeWay::new(0.0)
+    // (its scale's way lands as its far corner comes within half a device pixel: its width's share of the way)
+    let reach = fn() {
+      let (_, _, cw, _) = signals::untracked(fn() { anchors.card_rect() })
+      (1.0 - mobile_tokens::menu_from_scale) * cw
+    }
+    let gm_keep = MenuMorphKeep::new()
+    let gm_alive = signals::signal(
+      signals::untracked(fn() { host.shown.get() }) &&
+      signals::untracked(fn() { liquid_drawn(layer) }) &&
+      !signals::untracked(ui::reduced_motion),
+    )
+    layer.reacts(fn() { host.shown.get() }, at_start=false, fn(on : Bool) {
+      let faded = signals::untracked(ui::reduced_motion)
+      let use_gm = signals::untracked(fn() { liquid_drawn(layer) }) && !faded
+      if on {
+        if use_gm {
+          gm_alive.set(true)
+        } else {
+          menu_come(k, way, layer, reach(), faded)
+        }
+      } else if !use_gm {
+        menu_go(k, way, layer, reach(), faded, false)
+      }
+    })
+    layer.show(fn() { host.shown.get() || way.goes(layer) || gm_alive.get() }, fn(s : view::View) -> Unit {
+      composer_plugins_up(s, host, items, anchors, on_pick, on_settings, title, none, k, way, gm_keep, gm_alive)
+    })
+  })
+}
+
+///| The card of `host`, made in `s` while it shows.
+fn composer_plugins_up(
+  s : view::View,
+  host : PluginHost,
+  items : Array[PluginItem],
+  anchors : ComposerAnchors,
+  on_pick : (PluginItem) -> Unit,
+  on_settings : () -> Unit,
+  title : String,
+  none : String,
+  k : motion::NodeWay,
+  way : motion::NodeWay,
+  gm_keep : MenuMorphKeep,
+  gm_alive : signals::Signal[Bool],
+) -> Unit {
+  let faded = signals::untracked(ui::reduced_motion)
+  let gm = MenuMorph::new(s, None, radius=mobile_tokens::r_l, fallback_start=fn() {
+    let (cx, cy, _, ch) = anchors.card_rect()
+    let d = if ch > 0.0 { ch } else { mobile_tokens::round_regular_d }
+    (cx, cy, d, d)
+  }, keep=gm_keep)
+  let gm_pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  if gm.active {
+    gm.open(s)
+    s.reacts(fn() { host.shown.get() }, at_start=false, fn(on : Bool) {
+      if on {
+        match gm_pending.v {
+          Some(cancel) => {
+            gm_pending.v = None
+            cancel()
+          }
+          None => ()
+        }
+        gm.open(s)
+      } else if gm_pending.v is None {
+        gm_pending.v = Some(gm.close(s, fn() {
+          gm_pending.v = None
+          if !signals::untracked(fn() { host.shown.get() }) {
+            gm_keep.clear()
+            gm_alive.set(false)
+          }
+        }, keep=gm_keep))
+      }
+    })
+    let _ = s.owns(fn() {
+      match gm_pending.v {
+        Some(cancel) => {
+          gm_pending.v = None
+          cancel()
+        }
+        None => ()
+      }
+      gm.stop()
+      if !signals::untracked(fn() { host.shown.get() }) {
+        gm_keep.clear()
+        gm_alive.set(false)
+      }
+    })
+  }
+  let shown = fn() { plugins_matching(items, host.query.get()) }
+  let rows_h = fn() {
+    let n = shown().length()
+    let k = if n == 0 { 1.0 } else if n.to_double() > mobile_tokens::plugin_rows_shown { mobile_tokens::plugin_rows_shown } else { n.to_double() }
+    k * mobile_tokens::plugin_row_h
+  }
+  let tall = fn() { mobile_tokens::plugin_head_h + rows_h() + mobile_tokens::plugin_pad }
+  let morph = CardMorph::new()
+  let pick = fn(it : PluginItem) {
+    host.close()
+    on_pick(it)
+  }
+  // (what is written after the `@` still the field's, narrowing the list: View::leaves_typing)
+  let _ = base_overlay_modal(s.over(view::Live::Is(true)), fn() { host.shown.get() }, on_dismiss=fn() { host.close() })
+  .takes_back(fn() { host.close() })
+  .leaves_typing()
+  // (a press anywhere outside the card closes it and reaches nothing under it: modal, it holds every press)
+  let _ = s.box(fn(catch : view::View) -> Unit {
+    let _ = catch
+    .over(view::Live::Is(true))
+    .says(view::Live::Is(Some(view::said(view::Role::Button, label="Dismiss \{title}"))))
+    .on_press(fn() { host.close() })
+  })
+  // (the room it is kept in, and the card it stands over, both in the window)
+  let laid : signals::Signal[(Double, Double, Double, Double)] = signals::signal(base_overlay_room(s))
+  let stop = s.on_layout(fn(x : Double, y : Double, w : Double, h : Double) {
+    if w > 0.0 && h > 0.0 && laid.untracked() != (x, y, w, h) {
+      laid.set((x, y, w, h))
+    }
+  })
+  let _ = s.owns(stop)
+  let room_at = fn() -> (Double, Double, Double, Double) { laid.get() }
+  let _ = s.box(fn(card : view::View) -> Unit {
+    let _ = card
+    .over(view::Live::Is(true))
+    .over_at(view::Live::By(fn() {
+      let (rx, ry, rw, rh) = room_at()
+      let (cx, cy, cw, _) = anchors.card_rect()
+      let left = cx - rx
+      let right = rw - (cx - rx) - cw
+      let foot = rh - (cy - ry) + mobile_tokens::plugin_gap
+      (Some(left), None, Some(if right > 0.0 { right } else { 0.0 }), Some(foot))
+    }))
+    .height(view::Live::By(fn() { Some(tall()) }))
+    .says(view::Live::Is(Some(view::said(view::Role::Menu, label=title))))
+    // (its height told as it is narrowed: drawn from the height it had, its foot kept)
+    card.reacts(tall, fn(h : Double) { morph.told(card, h, card.cause_at(), goes=!faded && !way.goes(card) && !k.goes(card) && !gm.goes(card)) })
+    if gm.active {
+      let _ = surface(card, SurfaceKind::Menu, radius=SurfaceRadius::R(mobile_tokens::r_l), liquid=gm.liquid_look(), drawn_by=fn() {
+        let more = morph.way().shown(card)
+        if gm.goes(card) || gm.closing.get() {
+          gm.drawn(card)
+        } else if more != 0.0 {
+          view::GroundShape::{ ..view::ground_as_laid, dy: -more, dh: more }
+        } else {
+          view::ground_as_laid
+        }
+      })
+      let _ = card
+      .clips(view::Live::Is(true))
+      .group_alpha(view::Live::By(fn() { gm.card_alpha(card) }))
+    } else {
+      let _ = surface(card, SurfaceKind::Menu, radius=SurfaceRadius::R(mobile_tokens::r_l), liquid=LiquidLook::sheet(overlay=true), drawn_by=fn() {
+        let more = morph.way().shown(card)
+        if more != 0.0 { view::GroundShape::{ ..view::ground_as_laid, dy: -more, dh: more } } else { view::ground_as_laid }
+      })
+      let _ = card
+      .clips(view::Live::Is(true))
+      .group_alpha(view::Live::By(fn() { way.shown(card) }))
+      .scale(view::Live::By(fn() {
+        if faded { 1.0 } else { mobile_tokens::menu_from_scale + (1.0 - mobile_tokens::menu_from_scale) * k.shown(card) }
+      }), about=view::Pivot::At(0.5, 1.0))
+    }
+    let _ = card.box(fn(col : view::View) -> Unit {
+      let _ = col.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None)).padding(view::Live::Is((mobile_tokens::plugin_pad, 0.0, mobile_tokens::plugin_pad, mobile_tokens::plugin_pad)))
+      if gm.active {
+        let _ = col
+        .group_alpha(view::Live::By(fn() { gm.rows_alpha(col) }))
+        .scale(view::Live::By(fn() { gm.rows_scale(card) }))
+        // (of glass, coming into focus as they appear; its rows already ride the card's top, `moved_by_way`)
+        liquid_content_lens(col, fn(v) { gm.lens(v) })
+      }
+      // (riding the card's top as its height goes)
+      let _ = mobile_tokens::moved_by_way(col, morph.way(), fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (0.0, morph.off_at(t)) })
+      // (its head: the title in grey, settings at its end)
+      let _ = col.box(fn(hd : view::View) -> Unit {
+        let _ = hd
+        .row(view::Live::Is(true))
+        .height(view::Live::Is(Some(mobile_tokens::plugin_head_h)))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        .padding(view::Live::Is((mobile_tokens::poll_pad_x - mobile_tokens::plugin_pad, 0.0, 0.0, 0.0)))
+        let _ = Label(hd, text=fn() { title }, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::Tertiary, lines=Lines::One)
+        let _ = hd.box(fn(g : view::View) -> Unit { let _ = gives_way(g) })
+        let _ = IconButton(hd, icon="sliders", label="\{title} settings", on_press=on_settings, kind=IconButtonKind::Plain, tier=RoundTier::Compact)
+      })
+      // (its rows, scrolling past `plugin_rows_shown`, the foot fading)
+      let _ = col.box(fn(list : view::View) -> Unit {
+        let _ = list.height(view::Live::By(fn() { Some(rows_h()) })).fills_across(view::Live::Is(true))
+        list.show(fn() { shown().length() == 0 }, at_once=true, fn(e : view::View) -> Unit {
+          let _ = e.height(view::Live::Is(Some(mobile_tokens::plugin_row_h))).lines_up(view::Live::Is(Some(view::Along::Middle))).row(view::Live::Is(true)).padding(view::Live::Is((mobile_tokens::poll_pad_x - mobile_tokens::plugin_pad, 0.0, 0.0, 0.0)))
+          let _ = Label(e, text=fn() { none }, ink=Ink::Tertiary, lines=Lines::One)
+        })
+        let sc = ui::scroll_box(list, bar=false, fn(rows : view::View) -> Unit {
+          // (the lit capsule, under the rows, going from row to row)
+          let lit = fn() {
+            let n = shown().length()
+            let i = host.lit.get()
+            if n == 0 { -1 } else if i >= n { n - 1 } else { i }
+          }
+          let at = motion::NodeWay::new(signals::untracked(lit).to_double())
+          rows.reacts(lit, at_start=false, fn(i : Int) {
+            if i >= 0 {
+              if signals::untracked(ui::reduced_motion) {
+                at.put(i.to_double())
+              } else {
+                mobile_tokens::go_way(at, rows, i.to_double(), mobile_tokens::m_move, reach=mobile_tokens::plugin_row_h, tint=0.0)
+              }
+            }
+          })
+          let _ = rows.box(fn(band : view::View) -> Unit {
+            let _ = surface(band, SurfaceKind::Pill, radius=SurfaceRadius::Concentric(mobile_tokens::r_l, mobile_tokens::plugin_pad))
+            let _ = band
+            .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
+            .height(view::Live::Is(Some(mobile_tokens::plugin_row_h)))
+            .points(view::Live::Is(false))
+            .group_alpha(view::Live::By(fn() { if lit() >= 0 { 1.0 } else { 0.0 } }))
+            let _ = mobile_tokens::moved_by_way(band, at, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (0.0, at.value_at(t) * mobile_tokens::plugin_row_h) })
+          })
+          rows.each(shown, fn(it : PluginItem) -> String { it.id }, at_once=true, fn(row : view::View, it : signals::Signal[PluginItem]) -> Unit {
+            let item = signals::untracked(fn() { it.get() })
+            let _ = Pressable(row, label=fn() { item.label }, on_press=fn() { pick(item) }, role=view::Role::MenuItem, feel=PressFeel::RowWash, children=fn(b : view::View) -> Unit {
+              let _ = b
+              .row(view::Live::Is(true))
+              .height(view::Live::Is(Some(mobile_tokens::plugin_row_h)))
+              .lines_up(view::Live::Is(Some(view::Along::Middle)))
+              .gap(view::Live::Is(mobile_tokens::sp_12))
+              .padding(view::Live::Is((mobile_tokens::poll_pad_x - mobile_tokens::plugin_pad, 0.0, mobile_tokens::poll_pad_x - mobile_tokens::plugin_pad, 0.0)))
+              let _ = Glyph(b, name=item.icon, size=mobile_tokens::plugin_icon, ink_by=fn() { item.tint })
+              let _ = Label(b, text=fn() { item.label }, lines=Lines::One)
+            })
+          })
+        })
+        let _ = sc.fades(view::Live::By(fn() {
+          let more = shown().length().to_double() > mobile_tokens::plugin_rows_shown
+          (0.0, 0.0, 0.0, if more { mobile_tokens::plugin_row_h } else { 0.0 })
+        }), smooth=true)
+      })
+    })
+  })
+}

@@ -1,0 +1,250 @@
+///| A film's gesture: a script of steps, one a line, in points of the phone's screen and milliseconds, laid out on the
+///| film's frames (one finger; at 120fps a frame is `8.3ms`).
+///|
+///|   # a comment
+///|   down X Y              the finger comes down at X Y, on the next frame
+///|   move X Y MS           it slides there in a straight line at one speed, one sample a frame
+///|   up                    it lifts where it is, on the frame of the step before (after a `move`: still moving)
+///|   wait MS               nothing for MS
+///|   tap X Y               down, 50ms, up
+///|   hold X Y MS           down, MS, up
+///|   drag X0 Y0 X1 Y1 MS   down, a move over MS, held still 100ms (its speed let die), up
+///|   flick X0 Y0 X1 Y1 MS  down, a move over MS, up on its last frame (its speed handed on)
+///|   back                  the system's Back (Android), on the next frame
+///|   cancel                the system takes the touch where the finger is (called off), on the frame of the step before
+///|   window W H            the host lays the app out in a window W by H from the next frame (a keyboard coming: its
+///|                         height less; the film's picture keeps its size, what is under the window its ground)
+///|
+///| `tap`, `press_hold`, `drag`, `flick`, `wait` write these lines; a script is their lines joined (`steps`).
+
+///| A finger's event on a film's frame: `kind` 0 down, 1 moved, 2 up, 3 called off (`ui::Tester::touch`'s), or `gesture_back` (the
+///| system's Back, `x`, `y` unused), told half a frame before the frame is drawn.
+pub struct FilmTouch {
+  pub frame : Int
+  pub kind : Int
+  pub x : Double
+  pub y : Double
+}
+
+///| The kind of a `back` step's event.
+pub let gesture_back : Int = 4
+
+///| The kind of a `window` step's event (`x`, `y`: the window's new width and height).
+pub let gesture_window : Int = 5
+
+///| The host's window `w` by `h` from the next frame (a keyboard's coming or going).
+pub fn window(w : Double, h : Double) -> String {
+  "window \{gesture_num(w)} \{gesture_num(h)}"
+}
+
+///| How long a `tap` is held, and how long a `drag` is held still before it lifts.
+let gesture_tap_ms : Double = 50.0
+
+///|
+let gesture_rest_ms : Double = 100.0
+
+///| The system's Back (Android).
+pub fn back() -> String {
+  "back"
+}
+
+///| `x` as a script's number (whole where it is).
+fn gesture_num(x : Double) -> String {
+  if x == x.round() { x.to_int().to_string() } else { x.to_string() }
+}
+
+///| A tap at `x, y`.
+pub fn tap(x : Double, y : Double) -> String {
+  "tap \{gesture_num(x)} \{gesture_num(y)}"
+}
+
+///| A press at `x, y` held `ms` before it lifts.
+pub fn press_hold(x : Double, y : Double, ms : Double) -> String {
+  "hold \{gesture_num(x)} \{gesture_num(y)} \{gesture_num(ms)}"
+}
+
+///| A drag from `x0, y0` to `x1, y1` over `ms`, held still there before it lifts (lets go with no speed).
+pub fn drag(x0 : Double, y0 : Double, x1 : Double, y1 : Double, ms : Double) -> String {
+  "drag \{gesture_num(x0)} \{gesture_num(y0)} \{gesture_num(x1)} \{gesture_num(y1)} \{gesture_num(ms)}"
+}
+
+///| A flick from `x0, y0` to `x1, y1` over `ms`, lifted while it moves (lets go at its speed).
+pub fn flick(x0 : Double, y0 : Double, x1 : Double, y1 : Double, ms : Double) -> String {
+  "flick \{gesture_num(x0)} \{gesture_num(y0)} \{gesture_num(x1)} \{gesture_num(y1)} \{gesture_num(ms)}"
+}
+
+///| A pause of `ms`.
+pub fn wait(ms : Double) -> String {
+  "wait \{gesture_num(ms)}"
+}
+
+///| Lines joined into a script.
+pub fn steps(lines : Array[String]) -> String {
+  lines.join("\n")
+}
+
+///| The number `s` says (`-`, digits, one `.`), or none.
+fn gesture_parse_num(s : String) -> Option[Double] {
+  let mut v = 0.0
+  let mut neg = false
+  let mut frac = 0.0
+  let mut digits = 0
+  for i = 0; i < s.length(); i = i + 1 {
+    let c = s.code_unit_at(i)
+    if c == 45 && i == 0 {
+      neg = true
+    } else if c == 46 && frac == 0.0 {
+      frac = 1.0
+    } else if c >= 48 && c <= 57 {
+      let d = (c - 48).to_double()
+      digits = digits + 1
+      if frac > 0.0 {
+        frac = frac / 10.0
+        v = v + d * frac
+      } else {
+        v = v * 10.0 + d
+      }
+    } else {
+      return None
+    }
+  }
+  if digits == 0 { None } else if neg { Some(-v) } else { Some(v) }
+}
+
+///| Where a script being laid out is: its last frame used, and its finger.
+struct GesturePen {
+  out : Array[FilmTouch]
+  per_ms : Double
+  mut at : Int
+  mut down : Bool
+  mut x : Double
+  mut y : Double
+}
+
+///| `ms` in whole frames.
+fn GesturePen::frames(self : GesturePen, ms : Double) -> Int {
+  (ms * self.per_ms).round().to_int()
+}
+
+///| The finger down at `x, y` on the next frame.
+fn GesturePen::put_down(self : GesturePen, x : Double, y : Double) -> Unit {
+  self.at = self.at + 1
+  self.out.push(FilmTouch::{ frame: self.at, kind: 0, x, y })
+  self.x = x
+  self.y = y
+  self.down = true
+}
+
+///| The finger slid to `x, y` over `ms`, a move a frame (at least one).
+fn GesturePen::put_move(self : GesturePen, x : Double, y : Double, ms : Double) -> Unit {
+  let n = if self.frames(ms) < 1 { 1 } else { self.frames(ms) }
+  let (x0, y0) = (self.x, self.y)
+  for k = 1; k <= n; k = k + 1 {
+    let f = k.to_double() / n.to_double()
+    self.out.push(FilmTouch::{ frame: self.at + k, kind: 1, x: x0 + (x - x0) * f, y: y0 + (y - y0) * f })
+  }
+  self.at = self.at + n
+  self.x = x
+  self.y = y
+}
+
+///| The finger lifted on the frame of the step before.
+fn GesturePen::put_up(self : GesturePen) -> Unit {
+  self.out.push(FilmTouch::{ frame: self.at, kind: 2, x: self.x, y: self.y })
+  self.down = false
+}
+
+///|
+fn GesturePen::put_wait(self : GesturePen, ms : Double) -> Unit {
+  self.at = self.at + self.frames(ms)
+}
+
+///| The script laid out on frames at `fps`, or what is wrong with it (its line and why). Frame `0` is the picture before
+///| the first step; a `down` lands on the frame after the step before it.
+pub fn gesture_plan(script : String, fps : Int) -> Result[Array[FilmTouch], String] {
+  let pen = GesturePen::{ out: [], per_ms: fps.to_double() / 1000.0, at: 0, down: false, x: 0.0, y: 0.0 }
+  let mut line_no = 0
+  for raw in script.split("\n") {
+    line_no = line_no + 1
+    let line = raw.to_string().trim(" ").to_string()
+    if line == "" || line.starts_with("#") {
+      continue
+    }
+    let words : Array[String] = []
+    for w in line.split(" ") {
+      let s = w.to_string()
+      if s != "" {
+        words.push(s)
+      }
+    }
+    let nums : Array[Double] = []
+    for i = 1; i < words.length(); i = i + 1 {
+      match gesture_parse_num(words[i]) {
+        Some(v) => nums.push(v)
+        None => return Err("line \{line_no}: `\{words[i]}` is no number: \{line}")
+      }
+    }
+    let n = nums.length()
+    let down = pen.down
+    let cmd = words[0]
+    let ok = match cmd {
+      "down" => n == 2 && !down
+      "move" => n == 3 && down
+      "up" => n == 0 && down
+      "wait" => n == 1
+      "back" => n == 0 && !down
+      "window" => n == 2
+      "cancel" => n == 0 && down
+      "tap" => n == 2 && !down
+      "hold" => n == 3 && !down
+      "drag" | "flick" => n == 5 && !down
+      _ => return Err("line \{line_no}: no step `\{cmd}`: \{line}")
+    }
+    if !ok {
+      return Err("line \{line_no}: wrong numbers, or the finger \{if down { "already down" } else { "not down" }}: \{line}")
+    }
+    match cmd {
+      "down" => pen.put_down(nums[0], nums[1])
+      "move" => pen.put_move(nums[0], nums[1], nums[2])
+      "up" => pen.put_up()
+      "cancel" => {
+        pen.out.push(FilmTouch::{ frame: pen.at, kind: 3, x: pen.x, y: pen.y })
+        pen.down = false
+      }
+      "wait" => pen.put_wait(nums[0])
+      "back" => {
+        pen.at = pen.at + 1
+        pen.out.push(FilmTouch::{ frame: pen.at, kind: gesture_back, x: pen.x, y: pen.y })
+      }
+      "window" => {
+        pen.at = pen.at + 1
+        pen.out.push(FilmTouch::{ frame: pen.at, kind: gesture_window, x: nums[0], y: nums[1] })
+      }
+      "tap" => {
+        pen.put_down(nums[0], nums[1])
+        pen.put_wait(gesture_tap_ms)
+        pen.put_up()
+      }
+      "hold" => {
+        pen.put_down(nums[0], nums[1])
+        pen.put_wait(nums[2])
+        pen.put_up()
+      }
+      "drag" => {
+        pen.put_down(nums[0], nums[1])
+        pen.put_move(nums[2], nums[3], nums[4])
+        pen.put_wait(gesture_rest_ms)
+        pen.put_up()
+      }
+      _ => {
+        pen.put_down(nums[0], nums[1])
+        pen.put_move(nums[2], nums[3], nums[4])
+        pen.put_up()
+      }
+    }
+  }
+  if pen.down {
+    return Err("the script ends with the finger down (add `up`)")
+  }
+  Ok(pen.out)
+}

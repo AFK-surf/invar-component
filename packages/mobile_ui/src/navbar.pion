@@ -1,0 +1,419 @@
+///| A page's top bar (`SPEC.md` §2.4): round buttons floating at its ends, `44pt` high at the safe area's top, `16pt`
+///| from the sides; its title in the middle of the screen whatever stands at either end (both ends kept as wide as the
+///| wider), cut short before it reaches a button. A large title stands at the page's text column instead: beside the
+///| buttons on a root page, `8pt` under them once a button leads. It goes up with the page one to one and out of sight
+///| on the bar's soft edge (`easing_edge.pion`) towards where the bar's solid canvas starts (the row's foot under a
+///| button, the safe area's foot beside them), so it is seen going under the bar, never through it, and never cut on a
+///| line. Once it is under, the inline title fades in by the clock (`m_title_fade`), and out again as the page comes
+///| back past the same line. Under it the canvas eases in over what scrolls on the same soft edge: no ground across the
+///| bar and no rule under it. The soft edge is right only over a plain canvas ground and its curve is the framework's
+///| `t^3 (4 - 3t)`, not strictly smoothstep, until `design/INVAR_ISSUES.md` #29 (`easing_edge.pion`).
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| How a bar shows its title.
+#derive(Eq)
+pub enum TitleMode {
+  ///| `17/600` in the middle of the screen, a `12pt` subtitle under it.
+  Inline
+  ///| Title 1 (`24/30` semibold) at the page's text column, going under the bar with the page as it scrolls, the inline title
+  ///| fading in once it is under.
+  Large
+}
+
+///| How many lines a large title under a back button takes before it is cut short.
+let navbar_large_lines : Int = 2
+
+///| How far a page scrolls before its large title is under the bar, the inline title then fading in: under a button,
+///| till its first line's baseline passes the row's foot (what of the line hangs under its baseline is still in sight
+///| there, under the row, clear of the inline title in it); beside the buttons, where the two share the row, till all
+///| of its line has passed the safe area's foot (`navbar_gone_at`) and `8pt` more. `here`: the bar's subtree's type
+///| scale (`mobile_tokens::type_scale_here`), `1` unless said.
+fn navbar_fold_at(leads : Bool, here~ : Double = 1.0) -> Double {
+  let k = mobile_tokens::type_scale()
+  let style = mobile_tokens::TextStyle::Title1
+  if leads {
+    let line = mobile_tokens::scaled_line_drawn(style, here)
+    let size = mobile_tokens::scaled_font_size(style, here) * k
+    mobile_tokens::navbar_large_gap + ui::line_baseline(line, size~, weight=style.weight())
+  } else {
+    navbar_gone_at(here~) + mobile_tokens::navbar_large_gap
+  }
+}
+
+///| How far a root page's large title's line stands clear of the safe area's foot at rest (its line centred in the row).
+fn navbar_root_rest(here~ : Double = 1.0) -> Double {
+  let room = mobile_tokens::bar_h - mobile_tokens::scaled_line_drawn(mobile_tokens::TextStyle::Title1, here)
+  if room > 0.0 { room / 2.0 } else { 0.0 }
+}
+
+///| Opacity of a root page's status-bar soft edge when `backdrop` is supplied: clear at rest (`scrolled <= 0`) so the
+///| backdrop is not cut at the safe area's foot, fading linearly to `1` over `navbar_root_rest()` (or `sp_8` when Dynamic
+///| Type leaves no gap) so the large title is still masked as it scrolls up into the status bar.
+fn navbar_status_edge_alpha(scrolled : Double, here~ : Double = 1.0) -> Double {
+  if scrolled <= 0.0 {
+    return 0.0
+  }
+  let rest = navbar_root_rest(here~)
+  let span = if rest > 0.0 { rest } else { mobile_tokens::sp_8 }
+  let k = scrolled / span
+  if k >= 1.0 { 1.0 } else { k }
+}
+
+///| How far a root page scrolls before all of its large title's line has gone past the safe area's foot.
+fn navbar_gone_at(here~ : Double = 1.0) -> Double {
+  let line = mobile_tokens::scaled_line_drawn(mobile_tokens::TextStyle::Title1, here)
+  if line > mobile_tokens::bar_h { line } else { (mobile_tokens::bar_h + line) / 2.0 }
+}
+
+///| How much of the inline title a root page lets show as it is scrolled back (`0` to `1`): its large title comes back
+///| into the row the inline one stands in, so the inline one, fading out by the clock, is also put out over the `8pt`
+///| before the large one is in sight again, however fast the page comes back. Scrolled on to within `mobile_tokens::navbar_fold_slack`
+///| of the end of those `8pt` (where the fade in starts) it lets all of it show.
+fn navbar_room_left(scrolled : Double, here~ : Double = 1.0) -> Double {
+  let k = (scrolled - navbar_gone_at(here~)) / (mobile_tokens::navbar_large_gap - mobile_tokens::navbar_fold_slack)
+  if k < 0.0 { 0.0 } else if k > 1.0 { 1.0 } else { k }
+}
+
+///| How far down a page under a bar starts what it holds so that nothing of it stands under the bar at rest: the
+///| safe area's top and the row, then the reach of the eased canvas; or, once a button leads a large title, the title's
+///| first line `8pt` under the row and `12pt` under it. The title may take two lines: give the bar `room` to have the
+///| laid-out reach, this its first value.
+pub fn nav_bar_room(v : view::View, mode~ : TitleMode = TitleMode::Inline, leads~ : Bool = false) -> Double {
+  let below = if mode == TitleMode::Large && leads {
+    mobile_tokens::navbar_large_gap + mobile_tokens::style_line_of(v, mobile_tokens::TextStyle::Title1) + mobile_tokens::navbar_large_below
+  } else {
+    mobile_tokens::navbar_edge_below
+  }
+  mobile_tokens::safe_top(v) + mobile_tokens::bar_h + below
+}
+
+///| Makes `page` (what scrolls in `window`, under a bar whose large title stands under its back button) at least as
+///| tall as `window` and the title's way under the bar: the title's lines and the `8pt` over them, from the `room` the
+///| bar tells (`nav_bar_room`'s, with a second line when it takes one). A page any shorter stops scrolled with some of
+///| its title still in sight under the inline one.
+pub fn nav_fold_room(page : view::View, window : view::View, room : () -> Double) -> Unit {
+  let window_h = signals::signal(0.0)
+  let _ = window.on_layout(fn(_x, _y, _w, h) { if h != window_h.untracked() { window_h.set(h) } })
+  let _ = page.min_height(view::Live::By(fn() {
+    Some(window_h.get() + room() - mobile_tokens::safe_top(page) - mobile_tokens::bar_h - mobile_tokens::navbar_large_below)
+  }))
+}
+
+///| A bar over the page `parent` holds (put it after the page's content). `leading` puts the button at its start (a
+///| back `IconButton` with `chevron-left`, or a menu), `trailing` up to two round buttons `8pt` apart or one
+///| `IconGroup`. `title_mark`, when given, draws a compact mark `sp_6` before the title (centred on the inline title's
+///| line, and beside the large title on its first line, sliding and fading with it); `None` adds no node. `backdrop`,
+///| when given, puts a non-interactive composition slot above the main soft edge and behind the titles and buttons
+///| (`points(false)`), and keeps a root page's status-bar soft edge clear at rest (`scrolled <= 0`) while fading it in
+///| on the compositor (`group_alpha`) as the page scrolls. `scrolled`: how far the page under it is scrolled
+///| (`Scroll::drawn_now`), what folds a large title. `room`, when given, is told how far down the page's content starts
+///| as the bar is laid out (`nav_bar_room`, with a large title's second line when it takes one). `scroll`: the page's
+///| scroll (followed: `None` till it is found), when given with a large title never left at rest part way through the
+///| title's way under the bar (`nav_snap_end`).
+#render_thread
+pub fn NavBar(
+  parent : view::View,
+  title~ : () -> String,
+  subtitle? : () -> String,
+  mode~ : TitleMode = TitleMode::Inline,
+  scrolled~ : () -> Double = fn() { 0.0 },
+  leading? : (view::View) -> Unit,
+  trailing? : (view::View) -> Unit,
+  backdrop? : (view::View) -> Unit,
+  title_mark? : (view::View) -> Unit,
+  room? : signals::Signal[Double],
+  scroll? : () -> Option[view::Scroll],
+) -> view::View {
+  let large = mode == TitleMode::Large
+  let leads = leading is Some(_)
+  // (how wide each end's buttons are laid out: the inline title keeps clear of the wider on both sides)
+  let lead_w = signals::signal(0.0)
+  let trail_w = signals::signal(0.0)
+  let side = fn() {
+    let w = if lead_w.get() > trail_w.get() { lead_w.get() } else { trail_w.get() }
+    if w > 0.0 { mobile_tokens::chrome_x + w + mobile_tokens::navbar_title_gap } else { mobile_tokens::page_x }
+  }
+  // (whether the large title is under the bar: the inline title's way follows it by the clock)
+  // (within half a point of the line counts: a page let go that near the end of its title's way is left there, its
+  // scroll taking no move under half a point, `Scroll::settle_to`; nor is one within `title_snap_rest` sent on)
+  // (the type scale of the bar's subtree (`provide_type_scale`), read as it changes; `1` unless said)
+  let here = fn() { mobile_tokens::type_scale_here(parent) }
+  let under = fn() { scrolled() >= navbar_fold_at(leads, here=here()) - mobile_tokens::navbar_fold_slack }
+  let fold = motion::NodeWay::new(if large && signals::untracked(under) { 1.0 } else { 0.0 })
+  // (a large title goes up with the page, one to one)
+  let large_off = fn() { (0.0, -scrolled()) }
+  // (how far the page goes for all of the large title to be under the bar: a root page's, worked out; one under a
+  // button, as its box is laid out)
+  // (a title under a button: its box as laid out; a root page's worked out when asked, as the type is then)
+  let travel = signals::signal(0.0)
+  parent.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None)).points(view::Live::Is(false))
+    match scroll {
+      Some(find) if large => navbar_snaps(layer, find, fn() { if leads { travel.get() } else { navbar_fold_at(false, here=here()) } })
+      _ => ()
+    }
+    // (a large title under its buttons once one leads: under the canvas, so it goes out of sight on the same soft edge
+    // as the page, the edge only as long as its 8pt over it at rest)
+    if large && leads {
+      let _ = layer.box(fn(col : view::View) -> Unit {
+        let _ = col
+        .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
+        .padding(view::Live::By(fn() { (mobile_tokens::chrome_x, mobile_tokens::safe_top(col) + mobile_tokens::bar_h, mobile_tokens::chrome_x, 0.0) }))
+        .points(view::Live::Is(false))
+        match room {
+          Some(r) => { let _ = col.on_layout(fn(_x, _y, _w, h) { if h + mobile_tokens::navbar_large_below != r.untracked() { r.set(h + mobile_tokens::navbar_large_below) } }) }
+          None => ()
+        }
+        let _ = col.box(fn(t : view::View) -> Unit {
+          let _ = t
+          .margin(view::Live::Is((mobile_tokens::page_x - mobile_tokens::chrome_x, 0.0, mobile_tokens::page_x - mobile_tokens::chrome_x, 0.0)))
+          .padding(view::Live::Is((0.0, mobile_tokens::navbar_large_gap, 0.0, 0.0)))
+          // (a row: the title squeezed across it, never down, though its column stands over the bar unbounded below)
+          .row(view::Live::Is(true))
+          .points(view::Live::Is(false))
+          let _ = t.on_layout(fn(_x, _y, _w, h) { if h != travel.untracked() { travel.set(h) } })
+          match title_mark {
+            Some(f) => {
+              let _ = t.gap(view::Live::Is(mobile_tokens::sp_6)).lines_up(view::Live::Is(Some(view::Along::Start)))
+              let _ = t.box(fn(m : view::View) -> Unit {
+                let _ = m
+                .shrink(view::Live::Is(0.0))
+                .height(view::Live::By(fn() { Some(mobile_tokens::style_line_of(m, mobile_tokens::TextStyle::Title1)) }))
+                .center()
+                .drawn_off(view::Live::By(large_off))
+                f(m)
+              })
+            }
+            None => ()
+          }
+          let _ = Label(t, text=title, style=mobile_tokens::TextStyle::Title1, wrap=true, max_lines=navbar_large_lines, shrinks=true)
+          .drawn_off(view::Live::By(large_off))
+          navbar_goes_past(t, scroll)
+        })
+      })
+    }
+    let rest = if large && leads { mobile_tokens::navbar_large_gap } else { mobile_tokens::navbar_edge_below }
+    let _ = EasingEdge(layer, top=true, height=mobile_tokens::bar_h + rest, fade=rest, past=scrolled)
+    match backdrop {
+      Some(f) => {
+        let _ = layer.box(fn(bg : view::View) -> Unit {
+          let _ = bg.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None)).points(view::Live::Is(false))
+          f(bg)
+        })
+      }
+      None => ()
+    }
+    // (a root page's large title, beside its buttons at the text column, going out of sight on the soft edge towards
+    // the safe area's foot; under the inline title)
+    if large && !leads {
+      let _ = layer.box(fn(top : view::View) -> Unit {
+        let _ = top
+        .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
+        .padding(view::Live::By(fn() { (0.0, mobile_tokens::safe_top(top), 0.0, 0.0) }))
+        .points(view::Live::Is(false))
+        let _ = top.box(fn(row : view::View) -> Unit {
+          let _ = row
+          .row(view::Live::Is(true))
+          .padding(view::Live::By(fn() {
+            let end = if trail_w.get() > 0.0 { mobile_tokens::chrome_x + trail_w.get() + mobile_tokens::navbar_title_gap } else { mobile_tokens::page_x }
+            (mobile_tokens::page_x, 0.0, end, 0.0)
+          }))
+          .min_height(view::Live::Is(Some(mobile_tokens::bar_h)))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          .points(view::Live::Is(false))
+          match title_mark {
+            Some(f) => {
+              let _ = row.gap(view::Live::Is(mobile_tokens::sp_6))
+              let _ = row.box(fn(m : view::View) -> Unit {
+                let _ = m.shrink(view::Live::Is(0.0)).center().drawn_off(view::Live::By(large_off))
+                f(m)
+              })
+            }
+            None => ()
+          }
+          let _ = Label(row, text=title, style=mobile_tokens::TextStyle::Title1, shrinks=true).drawn_off(view::Live::By(large_off))
+          navbar_goes_past(row, scroll)
+        })
+        // (over it, the canvas easing in towards the safe area's foot, all of it over the bar's own solid canvas; its
+        // rest, the gap over the title's line, read again as the type size changes it)
+        let status_edge = EasingEdge(top, top=true, height=0.0, reach=fn(v) { mobile_tokens::safe_top(v) + navbar_root_rest(here=here()) }, rest=fn() { navbar_root_rest(here=here()) }, past=scrolled)
+        if backdrop is Some(_) {
+          let _ = status_edge.group_alpha(view::Live::By(fn() { navbar_status_edge_alpha(scrolled(), here=here()) }))
+        }
+      })
+    }
+    // (the inline title and its subtitle, centred on the screen in the row)
+    let _ = layer.box(fn(mid : view::View) -> Unit {
+      let _ = mid
+      .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
+      .padding(view::Live::By(fn() { let s = side(); (s, mobile_tokens::safe_top(mid), s, 0.0) }))
+      .points(view::Live::Is(false))
+      let inline_alpha = if large {
+        mid.reacts(under, fn(now : Bool) -> Unit {
+          let to = if now { 1.0 } else { 0.0 }
+          if fold.target() != to {
+            if signals::untracked(ui::reduced_motion) { fold.put(to) } else { fold.go(mid, to, mobile_tokens::m_title_fade) }
+          }
+        }, at_start=false)
+        // (only to wake a host that draws the frames asked for: the way fades, it moves nothing)
+        let _ = mobile_tokens::moved_by_way(mid, fold, fn(_w : Double, _h : Double, _t : Double) -> (Double, Double) { (0.0, 0.0) })
+        if leads { fn() { fold.shown(mid) } } else { fn() { fold.shown(mid) * navbar_room_left(scrolled(), here=here()) } }
+      } else {
+        fn() { 1.0 }
+      }
+      let _ = mid.box(fn(col : view::View) -> Unit {
+        let _ = col.min_height(view::Live::Is(Some(mobile_tokens::bar_h))).lies_along(view::Live::Is(view::Lies::Middle)).points(view::Live::Is(false))
+        navbar_line(col, title, mobile_tokens::TextStyle::Headline, Ink::Primary, inline_alpha, mark=title_mark)
+        match subtitle {
+          Some(f) => navbar_line(col, f, mobile_tokens::TextStyle::Caption1, Ink::Secondary, inline_alpha)
+          None => ()
+        }
+      })
+    })
+    // (the buttons)
+    let _ = layer.box(fn(col : view::View) -> Unit {
+      let _ = col.padding(view::Live::By(fn() { (mobile_tokens::chrome_x, mobile_tokens::safe_top(col), mobile_tokens::chrome_x, 0.0) })).points(view::Live::Is(false))
+      match room {
+        Some(r) if !(large && leads) => {
+          let _ = col.on_layout(fn(_x, _y, _w, h) { if h + mobile_tokens::navbar_edge_below != r.untracked() { r.set(h + mobile_tokens::navbar_edge_below) } })
+        }
+        _ => ()
+      }
+      let _ = col.box(fn(row : view::View) -> Unit {
+        let _ = row.row(view::Live::Is(true)).height(view::Live::Is(Some(mobile_tokens::bar_h))).lines_up(view::Live::Is(Some(view::Along::Middle))).points(view::Live::Is(false))
+        navbar_end(row, leading, lead_w)
+        let _ = gives_way(row.box(fn(_s : view::View) -> Unit { () })).points(view::Live::Is(false))
+        navbar_end(row, trailing, trail_w)
+      })
+    })
+  })
+}
+
+///| Where a page let go comes to rest instead of `lands` (where its fling would have it rest, or where it was let go
+///| still), its large title's way under the bar `travel` long: `None` where that is outside that way, at its top or
+///| past its end; else the end of the way nearer it, so a page let go going one way goes on to that way's end once it
+///| would have come past half of it.
+pub fn nav_snap_end(lands : Double, travel : Double) -> Option[Double] {
+  if travel <= mobile_tokens::title_snap_rest {
+    return None
+  }
+  if lands <= mobile_tokens::title_snap_rest || lands >= travel - mobile_tokens::title_snap_rest {
+    None
+  } else if lands * 2.0 >= travel {
+    Some(travel)
+  } else {
+    Some(0.0)
+  }
+}
+
+///| A page's scroll (`find`'s once there is one: a tab's, found as its page is laid out) under a bar with a large title
+///| (its way under the bar `travel` long) never left part way through that way: as the hand lets it go, where it would
+///| come to rest there is moved to the end `nav_snap_end` says (`Scroll::settle_to`: on the same way at the same speed,
+///| or, let go still, drawn there as by a spring; a finger down on its way stops it where it is). With motion reduced
+///| it is put at that end at once.
+fn navbar_snaps(v : view::View, find : () -> Option[view::Scroll], travel : () -> Double) -> Unit {
+  let in_hand = fn() {
+    match find() {
+      Some(sc) => sc.in_hand()
+      None => false
+    }
+  }
+  v.reacts(in_hand, fn(held : Bool) -> Unit {
+    // (told as the hand takes it, the scroll the bar has then: once a drag, whichever it is)
+    if !held {
+      return
+    }
+    guard signals::untracked(find) is Some(sc) else { return }
+    let _ = sc.settle_to(fn(lands : Double, _speed : Double) -> Double {
+      guard nav_snap_end(lands, signals::untracked(travel)) is Some(to) else { return lands }
+      if signals::untracked(ui::reduced_motion) {
+        // (there at once, no frame between: its own way left as it would have been, so it takes none of it)
+        sc.put(to)
+        return lands
+      }
+      to
+    })
+  }, at_start=false)
+}
+
+///| A large title's box `c` (its cut and all) on iOS drawn down with what the page's scroll (`find`'s) shows pulled
+///| past its top (never up with what shows past its foot), and back with it as it lets go (`Scroll::past_moved_by`): slid as one by what hosts the tree, nothing
+///| laid out or painted anew for it, and slid so only while something shows past the top. On Android what shows past
+///| an end is stretched, not moved: nothing.
+fn navbar_goes_past(c : view::View, find : Option[() -> Option[view::Scroll]]) -> Unit {
+  guard find is Some(f) else { return }
+  if mobile_tokens::platform_now(c) != mobile_tokens::MobilePlatform::Ios {
+    return
+  }
+  let _ = c.slides(
+    fn(at : Double) -> Double {
+      match signals::untracked(f) {
+        // (past its top alone: pulled past its foot, the title is far up under the bar, where it stays)
+        Some(sc) => {
+          let by = sc.past_moved_by(at)
+          if by > 0.0 { by } else { 0.0 }
+        }
+        None => 0.0
+      }
+    },
+    fn() -> Double {
+      match signals::untracked(f) {
+        Some(sc) => sc.glides_till().unwrap_or(-1.0)
+        None => -1.0
+      }
+    },
+    across=false,
+    // (only while something shows past the top: else drawn as laid out, no group of its own to keep)
+    sliding=fn() {
+      match f() {
+        Some(sc) => sc.past_drawn_now() > 0.0
+        None => false
+      }
+    },
+  )
+}
+
+///| One line of the inline title: `text` in `style` and `ink`, centred, cut short where it would reach the ends.
+///| `mark`, when given, stands `sp_6` before `text`, vertically centred and fading with `alpha`.
+fn navbar_line(
+  col : view::View,
+  text : () -> String,
+  style : mobile_tokens::TextStyle,
+  ink : Ink,
+  alpha : () -> Double,
+  mark~ : Option[(view::View) -> Unit] = None,
+) -> Unit {
+  let _ = col.box(fn(line : view::View) -> Unit {
+    let _ = line.row(view::Live::Is(true)).center().points(view::Live::Is(false))
+    match mark {
+      Some(f) => {
+        let _ = line.gap(view::Live::Is(mobile_tokens::sp_6))
+        let _ = line.box(fn(m : view::View) -> Unit {
+          let _ = m.shrink(view::Live::Is(0.0)).center().group_alpha(view::Live::By(alpha))
+          f(m)
+        })
+      }
+      None => ()
+    }
+    let _ = Label(line, text=text, style=style, ink=ink, shrinks=true).alpha(view::Live::By(alpha))
+  })
+}
+
+///| One end of the bar: `make`'s buttons side by side `8pt` apart, how wide they are laid out told to `width`.
+fn navbar_end(row : view::View, make : Option[(view::View) -> Unit], width : signals::Signal[Double]) -> Unit {
+  match make {
+    Some(f) => {
+      let _ = row.box(fn(end : view::View) -> Unit {
+        let _ = end.row(view::Live::Is(true)).shrink(view::Live::Is(0.0)).gap(view::Live::Is(mobile_tokens::sp_8)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+        let _ = end.on_layout(fn(_x, _y, w, _h) { if w != width.untracked() { width.set(w) } })
+        f(end)
+      })
+    }
+    None => ()
+  }
+}

@@ -1,0 +1,513 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A page `w` wide on the canvas holding `make` inside a `ScrollColumn`.
+fn tx_test_page(
+  make : (view::View) -> Unit,
+  w~ : Double = 393.0,
+  h~ : Double = 852.0,
+  dark~ : Bool = false,
+  android~ : Bool = false,
+  reduced_motion~ : Bool = false,
+) -> ui::Tester {
+  ui::Tester::tree(w=w, h=h, platform=if android { 2 } else { 1 }, dark=dark, fn(root : view::View) {
+    ui::set_reduced_motion(Some(reduced_motion))
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill()
+      let _ = Screen(p, children=fn(s : view::View) -> Unit {
+        let _ = ScrollColumn(s, top=fn(v) { mobile_tokens::safe_top(v) + mobile_tokens::sp_8 }, foot=fn(v) { mobile_tokens::safe_bottom(v) + mobile_tokens::sp_16 }, children=fn(col) {
+          make(col)
+        })
+      })
+    })
+  })
+}
+
+///| Filter drawn items by predicate.
+fn tx_test_where(ds : Array[view::Drawn], f : (view::Drawn) -> Bool) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in ds {
+    if f(d) {
+      out.push(d)
+    }
+  }
+  out
+}
+
+///| Whether `a` and `b` are within `tol`.
+fn tx_test_near(a : Double, b : Double, tol~ : Double = 0.5) -> Bool {
+  (a - b).abs() <= tol
+}
+
+///| Check whether any drawn text, the a11y mirror dump, or any SemNode across roles contains `needle`.
+fn tx_test_tree_contains(t : ui::Tester, needle : String) -> Bool {
+  for d in t.drawn() {
+    if d.words.contains(needle) {
+      return true
+    }
+  }
+  let _ = t.a11y_update()
+  if t.a11y_dump().contains(needle) {
+    return true
+  }
+  let roles = [
+    view::Role::Button,
+    view::Role::Group,
+    view::Role::Heading,
+    view::Role::Link,
+    view::Role::Checkbox,
+    view::Role::Radio,
+    view::Role::Switch,
+    view::Role::Tab,
+  ]
+  for r in roles {
+    for n in t.all(r) {
+      if n.label.contains(needle) || n.description.contains(needle) || n.value.contains(needle) {
+        return true
+      }
+    }
+  }
+  false
+}
+
+test "transaction_row: accessibility summary masks amounts and includes state" {
+  let en = tx_words_en()
+  let zh = tx_words_zh()
+  let s_open = tx_row_said("Print Lab", "Completed, Mar 27", "48.50 CR", "35.00 USD", TxKind::TxExpense, TxState::TxPosted, false, en)
+  debug_assert(s_open.contains("Print Lab") && s_open.contains("48.50 CR") && s_open.contains("35.00 USD"), "unmasked includes amount: \{s_open}")
+  let s_masked = tx_row_said("Print Lab", "Completed, Mar 27", "48.50 CR", "35.00 USD", TxKind::TxExpense, TxState::TxPosted, true, en)
+  debug_assert(!s_masked.contains("48.50") && !s_masked.contains("35.00"), "masked leaks no amount: \{s_masked}")
+  debug_assert(s_masked.contains(en.hidden_said), "masked includes hidden label: \{s_masked}")
+  let s_zh_masked = tx_row_said("冲印工坊", "已完成，3 月 27 日", "48.50 点", "35.00 美元", TxKind::TxIncome, TxState::TxPosted, true, zh)
+  debug_assert(!s_zh_masked.contains("48.50") && !s_zh_masked.contains("35.00"), "zh masked leaks no amount: \{s_zh_masked}")
+  debug_assert(s_zh_masked.contains(zh.hidden_said) && s_zh_masked.contains(zh.income_said), "zh masked includes hidden + income: \{s_zh_masked}")
+  let s_cancel = tx_row_said("Bookshop", "Mar 28", "12.00 CR", "", TxKind::TxExpense, TxState::TxCanceled, false, en)
+  debug_assert(s_cancel.contains(en.canceled_said), "canceled state spoken: \{s_cancel}")
+}
+
+test "transaction_row: income accent vs expense ink, light and dark, iOS and Android" {
+  for android in [false, true] {
+    for dark in [false, true] {
+      let mut tapped = 0
+      let t = tx_test_page(dark~, android~, fn(col) {
+        let _ = TransactionGroup(col, title=fn() { "Recent activity" }, children=fn(g) {
+          let _ = TransactionRow(
+            g,
+            title=fn() { "Studio Refund" },
+            subtitle=fn() { "Received, Mar 28" },
+            amount=fn() { "+120.00 CR" },
+            sub_amount=fn() { "100.00 USD" },
+            lead=TxLead::glyph("arrow-down"),
+            kind=fn() { TxKind::TxIncome },
+            on_press=fn() { tapped = tapped + 1 },
+          )
+          let _ = TransactionRow(
+            g,
+            title=fn() { "Print Lab" },
+            subtitle=fn() { "Sent, Mar 27" },
+            amount=fn() { "48.50 CR" },
+            sub_amount=fn() { "35.00 USD" },
+            lead=TxLead::initials("PL"),
+            kind=fn() { TxKind::TxExpense },
+            on_press=fn() { tapped = tapped + 10 },
+          )
+        })
+      })
+      let _ = t.frames(2, ms=16.0)
+      let th = mobile_tokens::Theme::of(dark)
+      let inc = tx_test_where(t.drawn(), fn(d) { d.words == "+120.00 CR" })[0]
+      let exp = tx_test_where(t.drawn(), fn(d) { d.words == "48.50 CR" })[0]
+      let sub = tx_test_where(t.drawn(), fn(d) { d.words == "35.00 USD" })[0]
+      debug_assert(inc.ink == mobile_tokens::tone_ink(th, mobile_tokens::Tone::Positive), "income in the positive made words")
+      debug_assert(mobile_tokens::contrast(inc.ink, th.canvas) >= mobile_tokens::tone_words_least - 0.005, "and reads 4.5:1")
+      debug_assert(exp.ink == th.ink, "expense uses primary ink token")
+      debug_assert(sub.ink == th.ink2, "sub_amount uses secondary ink token")
+      debug_assert(inc.words_look.size == 16.0 && inc.words_look.weight == 600, "amount Callout 600")
+      debug_assert(sub.words_look.size == 13.0, "sub_amount Footnote")
+      // (separator between the two rows starts at tx_text_x = 72pt, none before first)
+      let rules = tx_test_where(t.drawn(), fn(d) { d.h > 0.0 && d.h <= 1.01 && d.w > 100.0 && (d.ground & 0xFFL) != 0L && d.words == "" })
+      debug_assert(rules.length() == 1 && tx_test_near(rules[0].x, mobile_tokens::tx_text_x), "one text-inset separator at 72pt: \{rules.length()}")
+      // (tap first row, hit >= 44/48)
+      let hit = if android { 48.0 } else { 44.0 }
+      let btns = t.all(view::Role::Button)
+      debug_assert(btns.length() == 2, "two row buttons: \{btns.length()}")
+      debug_assert(btns[0].rect.3 >= hit && btns[1].rect.3 >= hit, "rows meet platform hit height")
+      let _ = t.tap(btns[0].rect.0 + btns[0].rect.2 / 2.0, btns[0].rect.1 + btns[0].rect.3 / 2.0)
+      let _ = t.frames(4, ms=16.0)
+      debug_assert(tapped == 1, "tap invokes on_press")
+      mobile_audit::assert_mobile_native(t, android~, label="transaction_row dark=\{dark} android=\{android}")
+      let _ = t.frames(25, ms=16.0)
+      mobile_audit::assert_idle_quiet(t, label="transaction_row rest dark=\{dark} android=\{android}")
+      t.dispose()
+    }
+  }
+  ui::set_reduced_motion(None)
+}
+
+test "transaction_row: canceled state draws strike line and muted theme tokens (no hardcoded color)" {
+  for dark in [false, true] {
+    let t = tx_test_page(dark~, fn(col) {
+      let _ = TransactionRow(
+        col,
+        title=fn() { "Transit Pass" },
+        subtitle=fn() { "Canceled, Mar 25" },
+        amount=fn() { "18.00 CR" },
+        lead=TxLead::glyph("arrow-up"),
+        state=fn() { TxState::TxCanceled },
+        on_press=fn() { () },
+      )
+    })
+    let _ = t.frames(2, ms=16.0)
+    let th = mobile_tokens::Theme::of(dark)
+    let title = tx_test_where(t.drawn(), fn(d) { d.words == "Transit Pass" })[0]
+    let amt = tx_test_where(t.drawn(), fn(d) { d.words == "18.00 CR" })[0]
+    debug_assert(title.ink == th.ink2, "canceled title uses secondary ink")
+    debug_assert(amt.ink == th.ink2, "canceled amount uses secondary ink")
+    // (a 1pt horizontal strike bar in th.ink2 drawn across the amount's box)
+    let strikes = tx_test_where(t.drawn(), fn(d) {
+      d.words == "" &&
+      tx_test_near(d.h, mobile_tokens::rule_w, tol=0.2) &&
+      d.ground == th.ink2 &&
+      d.x >= amt.x - 1.0 &&
+      d.x + d.w <= amt.x + amt.w + 1.0 &&
+      d.y >= amt.y &&
+      d.y <= amt.y + amt.h
+    })
+    debug_assert(strikes.length() == 1, "canceled amount has 1 strike line in theme ink2: \{strikes.length()}")
+    // (avatar dimmed to tx_canceled_alpha)
+    let discs = tx_test_where(t.drawn(), fn(d) {
+      tx_test_near(d.w, mobile_tokens::avatar_m) && tx_test_near(d.h, mobile_tokens::avatar_m) && tx_test_near(d.radius, mobile_tokens::avatar_m / 2.0)
+    })
+    debug_assert(discs.length() == 1, "one avatar disc")
+    let alpha = mobile_audit::seen_alpha(discs[0])
+    debug_assert((alpha - mobile_tokens::tx_canceled_alpha).abs() < 0.02, "canceled avatar dimmed: \{alpha}")
+    mobile_audit::assert_idle_quiet(t, label="transaction_row canceled dark=\{dark}")
+    t.dispose()
+  }
+  ui::set_reduced_motion(None)
+}
+
+test "transaction_row: privacy mask hides amounts visually AND in accessibility tree, toggles cleanly with zero idle frames" {
+  let masked = signals::signal(false)
+  let t = tx_test_page(fn(col) {
+    let _ = col.box(fn(bar : view::View) -> Unit {
+      let _ = bar.row(view::Live::Is(true)).padding(view::Live::Is((mobile_tokens::page_x, 0.0, mobile_tokens::page_x, mobile_tokens::sp_8)))
+      let _ = TxPrivacyToggle(
+        bar,
+        masked=fn() { masked.get() },
+        on_toggle=fn() { masked.set(!masked.get()) },
+        label_show="Show amounts",
+        label_hide="Hide amounts",
+      )
+    })
+    let _ = TransactionRow(
+      col,
+      title=fn() { "Cloud Storage" },
+      subtitle=fn() { "Sent, Apr 22" },
+      amount=fn() { "39.00 USD" },
+      sub_amount=fn() { "52.40 SGD" },
+      lead=TxLead::initials("CS"),
+      masked=fn() { masked.get() },
+      on_press=fn() { () },
+    )
+  })
+  let _ = t.frames(2, ms=16.0)
+  // (before masking: real amounts present visually and in accessibility tree)
+  debug_assert(tx_test_tree_contains(t, "39.00 USD"), "unmasked shows primary amount")
+  debug_assert(tx_test_tree_contains(t, "52.40 SGD"), "unmasked shows secondary amount")
+  // (tap privacy toggle to enable masking)
+  let hide_btn = t.all(view::Role::Button, label="Hide amounts")
+  debug_assert(hide_btn.length() == 1, "hide button present")
+  let _ = t.tap(hide_btn[0].rect.0 + hide_btn[0].rect.2 / 2.0, hide_btn[0].rect.1 + hide_btn[0].rect.3 / 2.0)
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(masked.get(), "masked flipped true")
+  // (after masking: ZERO leakage of real numbers in drawn text OR accessibility tree)
+  debug_assert(!tx_test_tree_contains(t, "39.00"), "masked leaks no primary amount in visual or a11y tree")
+  debug_assert(!tx_test_tree_contains(t, "52.40"), "masked leaks no secondary amount in visual or a11y tree")
+  debug_assert(tx_test_where(t.drawn(), fn(d) { d.words == tx_words_en().mask }).length() == 1, "visual mask shown")
+  let mut found_hidden_said = false
+  for b in t.all(view::Role::Button) {
+    if b.label.contains("Cloud Storage") && b.label.contains(tx_words_en().hidden_said) {
+      found_hidden_said = true
+    }
+  }
+  debug_assert(found_hidden_said, "row a11y label announces hidden amount")
+  // (its eye struck through by its shape, then still)
+  t.frames(60, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="transaction_row masked rest")
+  // (tap again to reveal)
+  let show_btn = t.all(view::Role::Button, label="Show amounts")
+  debug_assert(show_btn.length() == 1, "show button present")
+  let _ = t.tap(show_btn[0].rect.0 + show_btn[0].rect.2 / 2.0, show_btn[0].rect.1 + show_btn[0].rect.3 / 2.0)
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(!masked.get(), "masked flipped false")
+  debug_assert(tx_test_tree_contains(t, "39.00 USD") && tx_test_tree_contains(t, "52.40 SGD"), "unmasked restores amounts")
+  t.frames(60, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="transaction_row unmasked rest")
+  t.dispose()
+  ui::set_reduced_motion(None)
+}
+
+test "transaction_row: 320 / 393 / 430 widths with long English & Chinese text and Dynamic Type 1.3x never overlap or overflow" {
+  for scale in [1.0, 1.3] {
+    for w in [320.0, 393.0, 430.0] {
+      for zh in [false, true] {
+        let t = tx_test_page(w~, fn(col) {
+          let _ = TransactionRow(
+            col,
+            title=fn() {
+              if zh {
+                "工作室跨区域高清冲印与画册精装年度套餐结算"
+              } else {
+                "Annual Studio Archival Printing and Photo Book Subscription"
+              }
+            },
+            subtitle=fn() { if zh { "已完成，3 月 27 日" } else { "Completed, Mar 27" } },
+            amount=fn() { if zh { "+12,840.50 点" } else { "+12,840.50 CR" } },
+            sub_amount=fn() { if zh { "约 9,200.00 美元" } else { "9,200.00 USD" } },
+            lead=TxLead::initials(if zh { "印" } else { "SP" }),
+            kind=fn() { TxKind::TxIncome },
+            words=if zh { tx_words_zh() } else { tx_words_en() },
+            on_press=fn() { () },
+          )
+        })
+        t.set_font_scale(scale)
+        let _ = t.frames(3, ms=16.0)
+        let title_str = if zh { "工作室跨区域高清冲印与画册精装年度套餐结算" } else { "Annual Studio Archival Printing and Photo Book Subscription" }
+        let amt_str = if zh { "+12,840.50 点" } else { "+12,840.50 CR" }
+        let title_d = tx_test_where(t.drawn(), fn(d) { d.words == title_str })[0]
+        let amt_d = tx_test_where(t.drawn(), fn(d) { d.words == amt_str })[0]
+        // (neither overflows the viewport)
+        debug_assert(title_d.x + title_d.w <= w - mobile_tokens::page_x + 1.0, "title within bounds w=\{w} s=\{scale}")
+        debug_assert(amt_d.x + amt_d.w <= w - mobile_tokens::page_x + 1.0, "amount within bounds w=\{w} s=\{scale}")
+        // (no overlap between title and amount boxes)
+        let h_sep = title_d.x + title_d.w <= amt_d.x + 0.5 || amt_d.x + amt_d.w <= title_d.x + 0.5
+        let v_sep = title_d.y + title_d.h <= amt_d.y + 0.5 || amt_d.y + amt_d.h <= title_d.y + 0.5
+        debug_assert(h_sep || v_sep, "title and amount never overlap w=\{w} s=\{scale} zh=\{zh}")
+        mobile_audit::assert_mobile_native(t, android=false, label="tx w=\{w} s=\{scale} zh=\{zh}")
+        t.dispose()
+      }
+    }
+  }
+  ui::set_font_scale(None)
+  ui::set_reduced_motion(None)
+}
+
+test "transaction_row: press feedback is host-driven and Reduce Motion settles immediately" {
+  let t = tx_test_page(reduced_motion=false, fn(col) {
+    let _ = TransactionRow(
+      col,
+      title=fn() { "Bookshop" },
+      subtitle=fn() { "Sent, Apr 28" },
+      amount=fn() { "16.35 CR" },
+      lead=TxLead::initials("BK"),
+      on_press=fn() { () },
+    )
+  })
+  let _ = t.frames(2, ms=16.0)
+  let b = t.all(view::Role::Button)[0]
+  let cx = b.rect.0 + b.rect.2 / 2.0
+  let cy = b.rect.1 + b.rect.3 / 2.0
+  let wash_alpha = fn() -> Double {
+    for d in t.drawn() {
+      if tx_test_near(d.x, b.rect.0, tol=1.0) && tx_test_near(d.y, b.rect.1, tol=1.0) && tx_test_near(d.w, b.rect.2, tol=1.0) && d.words == "" {
+        return (d.ground & 0xFFL).to_double()
+      }
+    }
+    0.0
+  }
+  let _ = mobile_audit::assert_host_driven_motion(
+    t,
+    act=fn() { t.touch(0, cx, cy) },
+    probe=wash_alpha,
+    ms=400.0,
+    min_frames=3,
+    min_travel=5.0,
+    label="transaction_row press down",
+  )
+  t.touch(2, cx, cy)
+  let _ = t.frames(40, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="transaction_row after press release")
+  t.dispose()
+
+  let trm = tx_test_page(reduced_motion=true, fn(col) {
+    let _ = TransactionRow(
+      col,
+      title=fn() { "Bookshop" },
+      subtitle=fn() { "Sent, Apr 28" },
+      amount=fn() { "16.35 CR" },
+      lead=TxLead::initials("BK"),
+      on_press=fn() { () },
+    )
+  })
+  let _ = trm.frames(2, ms=16.0)
+  let b2 = trm.all(view::Role::Button)[0]
+  let _ = trm.tap(b2.rect.0 + b2.rect.2 / 2.0, b2.rect.1 + b2.rect.3 / 2.0)
+  let _ = trm.frames(2, ms=16.0)
+  let _ = trm.frames(4, ms=16.0)
+  mobile_audit::assert_idle_quiet(trm, label="transaction_row reduced motion rest")
+  trm.dispose()
+  ui::set_reduced_motion(None)
+}
+
+test "transaction_row: canceled + masked hides real figure while keeping canceled cue, static row & corner badge rest quietly" {
+  let t = tx_test_page(fn(col) {
+    let _ = TransactionRow(
+      col,
+      title=fn() { "Studio Pass" },
+      subtitle=fn() { "Mar 25" },
+      amount=fn() { "88.00 CR" },
+      sub_amount=fn() { "64.00 USD" },
+      lead=TxLead::glyph("arrow-up", badge=fn() { BadgeKind::Dot }),
+      state=fn() { TxState::TxCanceled },
+      masked=fn() { true },
+    )
+  })
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(!tx_test_tree_contains(t, "88.00"), "canceled + masked leaks no primary amount")
+  debug_assert(!tx_test_tree_contains(t, "64.00"), "canceled + masked leaks no secondary amount")
+  let groups = t.all(view::Role::Group)
+  let mut found = false
+  for g in groups {
+    if g.label.contains("Studio Pass") && g.label.contains(tx_words_en().canceled_said) && g.label.contains(tx_words_en().hidden_said) {
+      found = true
+    }
+  }
+  debug_assert(found, "static row exposes Role::Group with canceled and hidden labels")
+  mobile_audit::assert_mobile_native(t, android=false, label="transaction_row static canceled masked")
+  mobile_audit::assert_idle_quiet(t, label="transaction_row static canceled masked rest")
+  t.dispose()
+  ui::set_reduced_motion(None)
+}
+
+test "transaction_row: ultra-long amount +12,345,678,901.23 USD at 320x1.3 and 280pt wraps cleanly without clipping, single mount, and masks immediately" {
+  let long_amt = "+12,345,678,901.23 USD"
+  let long_sub = "16,543,210,987.65 SGD"
+  for cfg in [(320.0, 1.3), (280.0, 1.0), (280.0, 1.3)] {
+    let (w, scale) = cfg
+    let masked = signals::signal(false)
+    let t = tx_test_page(w~, fn(col) {
+      let _ = TransactionRow(
+        col,
+        title=fn() { "Global Archival Settlement" },
+        subtitle=fn() { "Received, Mar 28" },
+        amount=fn() { long_amt },
+        sub_amount=fn() { long_sub },
+        lead=TxLead::glyph("arrow-down"),
+        kind=fn() { TxKind::TxIncome },
+        masked=fn() { masked.get() },
+        on_press=fn() { () },
+      )
+    })
+    t.set_font_scale(scale)
+    let _ = t.frames(3, ms=16.0)
+    let amts = tx_test_where(t.drawn(), fn(d) { d.words == long_amt })
+    let subs = tx_test_where(t.drawn(), fn(d) { d.words == long_sub })
+    debug_assert(amts.length() == 1, "single mounted primary amount node: \{amts.length()} w=\{w} s=\{scale}")
+    debug_assert(subs.length() == 1, "single mounted secondary amount node: \{subs.length()} w=\{w} s=\{scale}")
+    let amt_d = amts[0]
+    let sub_d = subs[0]
+    let title_d = tx_test_where(t.drawn(), fn(d) { d.words == "Global Archival Settlement" })[0]
+    // (must stay strictly inside right padding AND must wrap rather than single-line clip/truncate)
+    debug_assert(amt_d.x + amt_d.w <= w - mobile_tokens::page_x + 1.0, "long amount within viewport w=\{w} s=\{scale}: right=\{amt_d.x + amt_d.w}")
+    debug_assert(sub_d.x + sub_d.w <= w - mobile_tokens::page_x + 1.0, "long sub_amount within viewport w=\{w} s=\{scale}: right=\{sub_d.x + sub_d.w}")
+    debug_assert(amt_d.words_look.wrap, "stacked ultra-long amount enables wrapping so digits are never clipped w=\{w} s=\{scale}")
+    debug_assert(sub_d.words_look.wrap, "stacked ultra-long sub_amount enables wrapping w=\{w} s=\{scale}")
+    // (must stack below title with zero overlap)
+    debug_assert(title_d.y + title_d.h <= amt_d.y + 0.5, "stacked amount sits cleanly below title w=\{w} s=\{scale}")
+    // (at 280x1.3 where available width is 188pt, the 22-char amount wraps to >= 2 lines instead of clipping)
+    if w <= 280.0 && scale > 1.0 {
+      let one_line = mobile_tokens::tx_primary_style.line() * scale
+      debug_assert(amt_d.h >= one_line * 1.8, "ultra-long amount wraps to multiple lines at w=\{w} s=\{scale}: h=\{amt_d.h} line=\{one_line}")
+    }
+    // (toggling masked hides every digit visually and in a11y tree immediately)
+    masked.set(true)
+    let _ = t.frames(2, ms=16.0)
+    debug_assert(!tx_test_tree_contains(t, "12,345,678,901.23"), "masked hides ultra-long primary amount w=\{w} s=\{scale}")
+    debug_assert(!tx_test_tree_contains(t, "16,543,210,987.65"), "masked hides ultra-long secondary amount w=\{w} s=\{scale}")
+    mobile_audit::assert_mobile_native(t, android=false, label="tx ultra-long w=\{w} s=\{scale}")
+    mobile_audit::assert_idle_quiet(t, label="tx ultra-long rest w=\{w} s=\{scale}")
+    t.dispose()
+  }
+  ui::set_font_scale(None)
+  ui::set_reduced_motion(None)
+}
+
+test "transaction_row: masked short-circuits amount/sub reads with zero relayout and zero frames on price updates" {
+  let amt = signals::signal("48.50 CR")
+  let sub = signals::signal("35.00 USD")
+  let masked = signals::signal(true)
+  let mut amt_reads = 0
+  let mut sub_reads = 0
+  let t = tx_test_page(fn(col) {
+    let _ = TransactionRow(
+      col,
+      title=fn() { "Print Lab" },
+      subtitle=fn() { "Completed, Mar 28" },
+      amount=fn() {
+        amt_reads = amt_reads + 1
+        amt.get()
+      },
+      sub_amount=fn() {
+        sub_reads = sub_reads + 1
+        sub.get()
+      },
+      lead=TxLead::initials("PL"),
+      masked=fn() { masked.get() },
+      on_press=fn() { () },
+    )
+  })
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(amt_reads == 0, "masked initial mount does not read amount: \{amt_reads}")
+  debug_assert(sub_reads == 0, "masked initial mount does not read sub_amount: \{sub_reads}")
+  let laid_before = match ui::view_tree() {
+    Some(tr) => tr.work_count(view::TreeCount::Laid)
+    None => abort("no tree")
+  }
+  for i = 1; i <= 5; i = i + 1 {
+    amt.set("\{48 + i}.50 CR")
+    sub.set("\{35 + i}.00 USD")
+  }
+  let frames = mobile_audit::host_frames_over(t, 200.0)
+  let laid_after = match ui::view_tree() {
+    Some(tr) => tr.work_count(view::TreeCount::Laid)
+    None => abort("no tree")
+  }
+  debug_assert(amt_reads == 0, "masked updates do not read amount: \{amt_reads}")
+  debug_assert(sub_reads == 0, "masked updates do not read sub_amount: \{sub_reads}")
+  debug_assert(laid_after == laid_before, "masked updates trigger zero relayout: \{laid_after - laid_before}")
+  debug_assert(frames == 0, "masked updates draw zero frames: \{frames}")
+  // (unmasking immediately displays the latest values)
+  masked.set(false)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(amt_reads > 0 && sub_reads > 0, "unmasking reads amount and sub_amount")
+  debug_assert(tx_test_tree_contains(t, "53.50 CR") && tx_test_tree_contains(t, "40.00 USD"), "unmasking shows latest updated figures")
+  mobile_audit::assert_idle_quiet(t, label="transaction_row unmasked after short-circuit rest")
+  t.dispose()
+  ui::set_reduced_motion(None)
+}
+
+///|
+test "transaction_row: TxPrivacyToggle is one button whose eye is struck through by its shape, at 120Hz and 240Hz, turned back from where it is drawn, at once with motion reduced" {
+  a_icon_morph_test_component(
+    fn(reduced) {
+      let masked = signals::signal(false)
+      let t = tx_test_page(fn(col) {
+        let _ = TxPrivacyToggle(col, masked=fn() { masked.get() }, on_toggle=fn() { masked.set(!masked.get()) })
+      }, reduced_motion=reduced)
+      t.frame()
+      t
+    },
+    fn(t) { a_icon_morph_test_button(t, ["Hide amounts", "Show amounts"]) },
+    a_icon_morph_test_eye_k,
+    fn(t) { a_icon_morph_test_tap(t, a_icon_morph_test_button(t, ["Hide amounts"])) },
+    fn(t) { a_icon_morph_test_tap(t, a_icon_morph_test_button(t, ["Show amounts"])) },
+    label="privacy toggle",
+  )
+}

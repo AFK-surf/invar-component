@@ -1,0 +1,1558 @@
+///| The trend line atom: how one number went over a period, as one line in the accent (and, when given, the period it
+///| is compared with in a quiet grey under it, named in a legend under the plot), over three hairline rules at its
+///| foot, middle and top whose numbers stand beside the plot in Caption1 grey, in a column as wide whatever they are
+///| (so the plot never moves across as the numbers change), the period's first and last names under it. No fill under
+///| the line, no gradient, no card round it: the room round the line is what sets it apart. With no number at all it
+///| shows one line of words (`No data`, `无数据`) and nothing else.
+///|
+///| All of it is drawn by one node (Invar's `View::lines`: each piece of a line one instance, worked out only as the
+///| numbers, the width or the theme change), never a node a point. A line of more points than its plot is pixels wide
+///| is cut down to each pixel column's lowest and highest (in the order they come), so what it costs to draw goes with
+///| how wide it is, not with how many points it has. New numbers draw it again in the same nodes: nothing is built
+///| anew. The nodes it has are the same for no point, one or fifty thousand. What the numbers come to (their count,
+///| ends, least and most, the ticks) is worked out once for each new set of numbers and shared by the plot, the tick
+///| numbers and what is said (one snapshot a change, `signals::computed`).
+
+import "mobile_tokens"
+import "motion"
+import "paint"
+import "signals"
+import "ui"
+import "view"
+
+///| How a trend line is drawn: `TrendPlot` over three rules with their numbers beside it and the period's ends under
+///| it; `TrendBare` the line alone (`trend_bare_w`), across all of its room, no rule, number, end or legend: a price's
+///| line under its figure, its period chosen beside it.
+#derive(Eq)
+pub enum TrendStyle {
+  TrendPlot
+  TrendBare
+}
+
+///| The ticks of a plot: the number at its foot (`lo`) and the step from rule to rule (`step`), the top
+///| `lo + 2 × step`; `empty` where there was no number to show (nothing drawn but a line of words).
+#derive(Eq)
+pub struct TrendScale {
+  lo : Double
+  step : Double
+  empty : Bool
+}
+
+///| The number at the top of `s`.
+pub fn TrendScale::hi(self : TrendScale) -> Double {
+  self.lo + self.step * (mobile_tokens::trend_ticks - 1).to_double()
+}
+
+///| What a set of numbers comes to, in one pass: how many are numbers (`count`; NaN and infinities left out), the
+///| first and last of them, the least and the most.
+#derive(Eq)
+pub struct TrendStats {
+  count : Int
+  first : Double
+  last : Double
+  least : Double
+  most : Double
+}
+
+///| Whether `x` is a number to draw (neither NaN nor infinite).
+fn trend_finite(x : Double) -> Bool {
+  x == x && x < 1.0e300 && x > -1.0e300
+}
+
+///| `values` gone through once (`TrendStats`); when `nonneg` is true, negative values are skipped (treated as timeout
+///| markers rather than numeric samples).
+fn trend_stats_filtered(values : Array[Double], nonneg : Bool) -> TrendStats {
+  let mut count = 0
+  let mut first = 0.0
+  let mut last = 0.0
+  let mut least = 0.0
+  let mut most = 0.0
+  for x in values {
+    if trend_finite(x) && (!nonneg || x >= 0.0) {
+      if count == 0 {
+        first = x
+        least = x
+        most = x
+      } else {
+        if x < least {
+          least = x
+        }
+        if x > most {
+          most = x
+        }
+      }
+      last = x
+      count = count + 1
+    }
+  }
+  TrendStats::{ count, first, last, least, most }
+}
+
+///| Combine two `TrendStats` into their joint min/max bounds.
+fn trend_stats_join(a : TrendStats, b : TrendStats) -> TrendStats {
+  if a.count == 0 {
+    return b
+  }
+  if b.count == 0 {
+    return a
+  }
+  TrendStats::{
+    count: a.count + b.count,
+    first: a.first,
+    last: a.last,
+    least: if a.least < b.least { a.least } else { b.least },
+    most: if a.most > b.most { a.most } else { b.most },
+  }
+}
+
+///| `values` gone through once (`TrendStats`).
+pub fn trend_stats(values : Array[Double]) -> TrendStats {
+  trend_stats_filtered(values, false)
+}
+
+///| The round step (`1`, `1.5`, `2`, `2.5`, `3`, `4`, `5`, `6` or `8` times a power of ten) at least `raw`.
+fn trend_nice(raw : Double) -> Double {
+  if !(raw > 0.0) {
+    return 1.0
+  }
+  let mut p = 1.0
+  while p * 10.0 <= raw {
+    p = p * 10.0
+  }
+  while p > raw {
+    p = p / 10.0
+  }
+  for k in [1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0] {
+    if k * p >= raw {
+      return k * p
+    }
+  }
+  10.0 * p
+}
+
+///| The ticks for a line and the period compared with it (`TrendStats` of each): round numbers with every number
+///| between the foot and the top. A period of counts that never goes under nothing starts at `0` (its line's height
+///| then says how much, not how much more than the least), a tenth of room over the most. The same number throughout
+///| gets a plot round it: never a plot of no height.
+pub fn trend_scale_of(a : TrendStats, b : TrendStats) -> TrendScale {
+  if a.count == 0 && b.count == 0 {
+    return TrendScale::{ lo: 0.0, step: 1.0, empty: true }
+  }
+  let (mn, mx) = if a.count == 0 {
+    (b.least, b.most)
+  } else if b.count == 0 {
+    (a.least, a.most)
+  } else {
+    (if a.least < b.least { a.least } else { b.least }, if a.most > b.most { a.most } else { b.most })
+  }
+  let spans = (mobile_tokens::trend_ticks - 1).to_double()
+  if mn >= 0.0 {
+    if mx <= 0.0 {
+      return TrendScale::{ lo: 0.0, step: 1.0, empty: false }
+    }
+    // (a tenth over the most, so the line never runs along the top rule)
+    return TrendScale::{ lo: 0.0, step: trend_nice(mx * 1.1 / spans), empty: false }
+  }
+  if mx == mn {
+    // (one negative number throughout: round it, the line along the middle)
+    let step = trend_nice(mn.abs() / spans)
+    let mid = (mn / step).round() * step
+    return TrendScale::{ lo: mid - step, step, empty: false }
+  }
+  let mut step = trend_nice((mx - mn) / spans)
+  // (the foot rounded down onto the step; a step up where the top so falls short)
+  let mut tries = 0
+  while tries < 64 {
+    let lo = (mn / step).floor() * step
+    if lo + step * spans >= mx {
+      return TrendScale::{ lo, step, empty: false }
+    }
+    step = trend_nice(step * 1.0001)
+    tries = tries + 1
+  }
+  TrendScale::{ lo: mn, step: (mx - mn) / spans, empty: false }
+}
+
+///| The span a bare line (`TrendBare`) is drawn over: from the least to the most of both, so the line fills its
+///| room top to foot (no rule asks for round numbers); the same number throughout drawn on the middle.
+pub fn trend_scale_bare(a : TrendStats, b : TrendStats) -> TrendScale {
+  if a.count + b.count == 0 {
+    return TrendScale::{ lo: 0.0, step: 1.0, empty: true }
+  }
+  let least = if b.count == 0 { a.least } else if a.count == 0 { b.least } else if a.least < b.least { a.least } else { b.least }
+  let most = if b.count == 0 { a.most } else if a.count == 0 { b.most } else if a.most > b.most { a.most } else { b.most }
+  let spans = (mobile_tokens::trend_ticks - 1).to_double()
+  if most - least <= 0.0 {
+    let pad = if least.abs() > 0.0 { least.abs() } else { 1.0 }
+    return TrendScale::{ lo: least - pad, step: 2.0 * pad / spans, empty: false }
+  }
+  TrendScale::{ lo: least, step: (most - least) / spans, empty: false }
+}
+
+///| The ticks for `values` and `compare` together (`trend_scale_of` of their `trend_stats`).
+pub fn trend_scale(values : Array[Double], compare : Array[Double]) -> TrendScale {
+  trend_scale_of(trend_stats(values), trend_stats(compare))
+}
+
+///| How many figures after the point the multiples of `step` need to be told apart (`0` to `4`).
+fn trend_decimals(step : Double) -> Int {
+  let mut scale = 1.0
+  for d = 0; d <= 4; d = d + 1 {
+    let s = step * scale
+    if (s - s.round()).abs() < 1.0e-6 * (if s > 1.0 { s } else { 1.0 }) {
+      return d
+    }
+    scale = scale * 10.0
+  }
+  4
+}
+
+///| `n` (a whole number at or over `0`) with a comma every three figures.
+fn trend_grouped(n : Int64) -> String {
+  if n < 1000L {
+    return n.to_string()
+  }
+  let r = n % 1000L
+  let pad = if r < 10L { "00" } else if r < 100L { "0" } else { "" }
+  trend_grouped(n / 1000L) + "," + pad + r.to_string()
+}
+
+///| `x` (at or over `0`) with at most `d` figures after the point, those at its end that are `0` dropped.
+fn trend_fixed(x : Double, d : Int) -> String {
+  let mut unit = 1L
+  for _i = 0; _i < d; _i = _i + 1 {
+    unit = unit * 10L
+  }
+  let n = (x * unit.to_double()).round().to_int64()
+  let whole = trend_grouped(n / unit)
+  let mut frac = n % unit
+  let mut digits = d
+  while digits > 0 && frac % 10L == 0L {
+    frac = frac / 10L
+    digits = digits - 1
+  }
+  if digits == 0 {
+    return whole
+  }
+  let mut s = frac.to_string()
+  while s.length() < digits {
+    s = "0" + s
+  }
+  "\{whole}.\{s}"
+}
+
+///| `10` to the power `k`.
+fn trend_pow10(k : Int) -> Double {
+  let mut p = 1.0
+  if k >= 0 {
+    for _i = 0; _i < k; _i = _i + 1 {
+      p = p * 10.0
+    }
+  } else {
+    for _i = 0; _i < -k; _i = _i + 1 {
+      p = p / 10.0
+    }
+  }
+  p
+}
+
+///| The power of ten of `a` (`a > 0`): the `k` with `10^k ≤ a < 10^(k+1)`.
+fn trend_exp10(a : Double) -> Int {
+  let mut k = 0
+  let mut p = 1.0
+  while p * 10.0 <= a && k < 400 {
+    p = p * 10.0
+    k = k + 1
+  }
+  while p > a && k > -400 {
+    p = p / 10.0
+    k = k - 1
+  }
+  k
+}
+
+///| `a` (over `0`) in short scientific notation, as many figures after the point as `step` needs (at most three):
+///| `1.5e−6`, `4e20`.
+fn trend_sci(a : Double, step : Double) -> String {
+  let k = trend_exp10(a)
+  let unit = trend_pow10(k)
+  let d = trend_decimals(step / unit)
+  let m = trend_fixed(a / unit, if d > 3 { 3 } else { d })
+  // (rounding may carry the mantissa to 10)
+  let (m, k) = if m == "10" { ("1", k + 1) } else { (m, k) }
+  let e = if k < 0 { "−\{-k}" } else { k.to_string() }
+  "\{m}e\{e}"
+}
+
+///| A tick's number as the rules show it: short (`950`, `1,200`, `12K`, `1.5M`, `2.5B`), as many figures after the point
+///| as the step needs to tell the ticks apart (`0`, `1.5`, `3`; `0`, `0.01`, `0.02`), negatives with a true minus. Past
+///| what that can say (a step under `0.0001`, a number of a thousand trillion or more) in short scientific notation
+///| (`1.5e−6`, `4e20`), never all `0` nor a number past what a whole number holds. `step`: the step between rules.
+pub fn trend_tick_text(x : Double, step : Double) -> String {
+  let a = x.abs()
+  if !(a > 0.0) || !trend_finite(a) {
+    return "0"
+  }
+  let small = step > 0.0 && step < 0.0001
+  let body = if small || a >= 1.0e15 {
+    // (a number far under the step is the foot's rounding: 0)
+    if small && a < step * 0.001 {
+      return "0"
+    }
+    trend_sci(a, if step > 0.0 { step } else { a })
+  } else {
+    let (unit, suffix) = if a >= 1.0e9 {
+      (1.0e9, "B")
+    } else if a >= 1.0e6 {
+      (1.0e6, "M")
+    } else if a >= 1.0e4 {
+      (1.0e3, "K")
+    } else {
+      (1.0, "")
+    }
+    trend_fixed(a / unit, trend_decimals(step / unit)) + suffix
+  }
+  if body == "0" {
+    return "0"
+  }
+  if x < 0.0 { "−" + body } else { body }
+}
+
+///| The points the line through `values` is drawn through in a plot `w` by `h` (its top `top` down, `lo` at its foot,
+///| `hi` at its top), at most two a column of the `cols` across (the pixel columns of its width): where there are more
+///| numbers than columns, each column's lowest and highest number in the order they come (one point where they are as
+///| good as the same), so a peak of one number among thousands still shows. One number: a point at the end (where
+///| the period ends). Numbers that are not numbers are left out (the line goes on past them).
+pub fn trend_points(values : Array[Double], w : Double, top : Double, h : Double, lo : Double, hi : Double, cols : Int) -> Array[(Double, Double)] {
+  let cols = if cols < 1 { 1 } else { cols }
+  // (a point on the straight line through its neighbours, going on the same way, adds nothing: a flat or steady run is
+  // one piece, one instance; nothing else is merged, so nothing drawn strays from a number)
+  trend_merged(trend_points_all(values, w, top, h, lo, hi, cols))
+}
+
+///| `pts` (left to right) less every point that lies on the straight line from the point before it to the point after
+///| it and between them (the line going on the same way): exactly what was drawn, in fewer pieces. Only true straight
+///| runs merge (to the rounding of the arithmetic): a curve, however gentle, keeps every point.
+fn trend_merged(pts : Array[(Double, Double)]) -> Array[(Double, Double)] {
+  let n = pts.length()
+  if n <= 2 {
+    return pts
+  }
+  let out : Array[(Double, Double)] = [pts[0]]
+  for i = 1; i < n - 1; i = i + 1 {
+    let (ax, ay) = out[out.length() - 1]
+    let (bx, by) = pts[i]
+    let (cx, cy) = pts[i + 1]
+    let (ux, uy) = (bx - ax, by - ay)
+    let (vx, vy) = (cx - bx, cy - by)
+    // (a and b, b and c on one line through b, and c on from b the way b is on from a)
+    let cross = ux * vy - uy * vx
+    let scale = (ux.abs() + uy.abs()) * (vx.abs() + vy.abs())
+    let straight = cross.abs() <= 1.0e-9 * scale
+    let onward = ux * vx + uy * vy > 0.0
+    if !(straight && onward) {
+      out.push(pts[i])
+    }
+  }
+  out.push(pts[n - 1])
+  out
+}
+
+///| The X coordinate of equidistant sample `index` (out of `n`) in a plot `w` wide: the exact projection shared by
+///| drawing (`trend_points_all`) and scrub hit-testing (`trend_index_at`). A single point sits at the right end (`w`).
+pub fn trend_point_x(index : Int, n : Int, w : Double) -> Double {
+  if n <= 0 || !(w > 0.0) {
+    return 0.0
+  }
+  if n == 1 {
+    return w
+  }
+  let i = if index < 0 { 0 } else if index >= n { n - 1 } else { index }
+  w * i.to_double() / (n - 1).to_double()
+}
+
+///| The Y coordinate of sample value `v` in a plot whose top is `top`, height is `h`, and vertical scale is `lo .. hi`.
+pub fn trend_point_y(v : Double, top : Double, h : Double, lo : Double, hi : Double) -> Double {
+  let span = if hi > lo { hi - lo } else { 1.0 }
+  top + h - (v - lo) / span * h
+}
+
+///| O(1) inverse of `trend_point_x`: maps a local plot X coordinate `x` to the nearest sample index in `0 .. n - 1`.
+///| Returns `None` when `n <= 0`, `Some(0)` for a single point (`n == 1`), and clamps left/right out-of-bounds to
+///| `0` / `n - 1`.
+pub fn trend_index_at(x : Double, n : Int, w : Double) -> Option[Int] {
+  if n <= 0 {
+    return None
+  }
+  if n == 1 || !(w > 0.0) {
+    return Some(0)
+  }
+  let t = x / w
+  if !(t > 0.0) {
+    return Some(0)
+  }
+  if t >= 1.0 {
+    return Some(n - 1)
+  }
+  let idx = (t * (n - 1).to_double()).round().to_int()
+  let clamped = if idx < 0 { 0 } else if idx >= n { n - 1 } else { idx }
+  Some(clamped)
+}
+
+///| The points before any are merged (`trend_points`).
+fn trend_points_all(values : Array[Double], w : Double, top : Double, h : Double, lo : Double, hi : Double, cols : Int) -> Array[(Double, Double)] {
+  let out : Array[(Double, Double)] = []
+  let n = values.length()
+  if n == 0 || !(w > 0.0) {
+    return out
+  }
+  let span = if hi > lo { hi - lo } else { 1.0 }
+  let y_of = fn(v : Double) -> Double { trend_point_y(v, top, h, lo, hi) }
+  if n == 1 {
+    if trend_finite(values[0]) {
+      out.push((trend_point_x(0, 1, w), y_of(values[0])))
+    }
+    return out
+  }
+  let cols = if cols < 1 { 1 } else { cols }
+  if n <= cols {
+    for i = 0; i < n; i = i + 1 {
+      let v = values[i]
+      if trend_finite(v) {
+        out.push((trend_point_x(i, n, w), y_of(v)))
+      }
+    }
+    return out
+  }
+  // (a column `c` holds the numbers from `c × n / cols` up to the next column's first)
+  let px = h / span
+  // (one column: its place the middle, never 0 / 0)
+  let last_col = (cols - 1).to_double()
+  let x_of = fn(c : Int) -> Double { if cols == 1 { w / 2.0 } else { w * c.to_double() / last_col } }
+  for c = 0; c < cols; c = c + 1 {
+    // (worked out in Int64: c × n passes 2^31 for a few million numbers)
+    let a = (c.to_int64() * n.to_int64() / cols.to_int64()).to_int()
+    let b = ((c + 1).to_int64() * n.to_int64() / cols.to_int64()).to_int()
+    let mut lo_i = -1
+    let mut hi_i = -1
+    for i = a; i < b; i = i + 1 {
+      let v = values[i]
+      if trend_finite(v) {
+        if lo_i < 0 || v < values[lo_i] {
+          lo_i = i
+        }
+        if hi_i < 0 || v > values[hi_i] {
+          hi_i = i
+        }
+      }
+    }
+    if lo_i < 0 {
+      continue
+    }
+    let x = x_of(c)
+    let first = if lo_i <= hi_i { lo_i } else { hi_i }
+    let second = if lo_i <= hi_i { hi_i } else { lo_i }
+    out.push((x, y_of(values[first])))
+    // (the other end of the column where it is a quarter pixel or more away from the first)
+    if second != first && (values[second] - values[first]).abs() * px >= 0.25 {
+      out.push((x, y_of(values[second])))
+    }
+  }
+  out
+}
+
+///| The lines a plot `w` by `h` draws in theme `th` for ticks `s`: a rule at each tick (from its foot up, the first and
+///| last `inset` in from its top and foot), the compared period, then the line in `ink` over them; each line cut down
+///| to `cols` columns (`trend_points`). Nothing at all where `s` is empty.
+pub fn trend_lines(
+  th : mobile_tokens::Theme,
+  s : TrendScale,
+  values : Array[Double],
+  compare : Array[Double],
+  w : Double,
+  h : Double,
+  inset : Double,
+  cols : Int,
+  ink~ : Ink = Ink::Accent,
+  style~ : TrendStyle = TrendPlot,
+  secondary~ : Array[Double] = [],
+  secondary_ink~ : Ink = Ink::Secondary,
+  bars~ : Bool = false,
+  mark_negative~ : Bool = false,
+) -> Array[paint::Line] {
+  let out : Array[paint::Line] = []
+  if !(w > 0.0) || s.empty {
+    return out
+  }
+  let top = inset
+  let plot = if h - 2.0 * inset > 0.0 { h - 2.0 * inset } else { 0.0 }
+  let foot = top + plot
+  if style == TrendPlot {
+    let spans = mobile_tokens::trend_ticks - 1
+    let rule = mobile_tokens::trend_rule_ink(th)
+    for k = 0; k <= spans; k = k + 1 {
+      let y = top + plot * k.to_double() / spans.to_double()
+      out.push(paint::line([(0.0, y), (w, y)], width=mobile_tokens::trend_rule_w, color=rule))
+    }
+  }
+  let (lo, hi) = (s.lo, s.hi())
+  let cmp = trend_points(compare, w, top, plot, lo, hi, cols)
+  if cmp.length() > 0 {
+    let d = if cmp.length() == 1 { mobile_tokens::trend_dot_d } else { mobile_tokens::trend_compare_w }
+    out.push(paint::line(cmp, width=d, color=mobile_tokens::trend_compare_ink(th)))
+  }
+  if secondary.length() > 0 {
+    let sec_src = if mark_negative {
+      let filtered : Array[Double] = []
+      for v in secondary {
+        filtered.push(if v < 0.0 { 0.0 / 0.0 } else { v })
+      }
+      filtered
+    } else {
+      secondary
+    }
+    let sec = trend_points(sec_src, w, top, plot, lo, hi, cols)
+    if sec.length() > 0 {
+      let d = if sec.length() == 1 { mobile_tokens::trend_dot_d } else { mobile_tokens::trend_secondary_w }
+      out.push(paint::line(sec, width=d, color=ink_of(th, secondary_ink)))
+    }
+  }
+  if bars {
+    let n = values.length()
+    if n > 0 {
+      let step_w = w / n.to_double()
+      let raw_bw = step_w * 0.6
+      let bw = if raw_bw < mobile_tokens::trend_bar_min_w {
+        mobile_tokens::trend_bar_min_w
+      } else if raw_bw > mobile_tokens::trend_bar_max_w {
+        mobile_tokens::trend_bar_max_w
+      } else {
+        raw_bw
+      }
+      let col = ink_of(th, ink)
+      for i = 0; i < n; i = i + 1 {
+        let v = values[i]
+        let x = trend_point_x(i, n, w)
+        if mark_negative && trend_finite(v) && v < 0.0 {
+          let y1 = if foot - mobile_tokens::trend_timeout_h > top { foot - mobile_tokens::trend_timeout_h } else { top }
+          out.push(paint::line([(x, foot), (x, y1)], width=bw, color=th.danger))
+        } else if trend_finite(v) && (!mark_negative || v >= 0.0) {
+          let y = trend_point_y(v, top, plot, lo, hi)
+          out.push(paint::line([(x, foot), (x, y)], width=bw, color=col))
+        }
+      }
+    }
+  } else {
+    if mark_negative {
+      let n = values.length()
+      let filtered : Array[Double] = []
+      for i = 0; i < n; i = i + 1 {
+        let v = values[i]
+        if trend_finite(v) && v < 0.0 {
+          let x = trend_point_x(i, n, w)
+          let y1 = if foot - mobile_tokens::trend_timeout_h > top { foot - mobile_tokens::trend_timeout_h } else { top }
+          out.push(paint::line([(x, foot), (x, y1)], width=mobile_tokens::trend_bar_min_w, color=th.danger))
+          filtered.push(0.0 / 0.0)
+        } else {
+          filtered.push(v)
+        }
+      }
+      let pts = trend_points(filtered, w, top, plot, lo, hi, cols)
+      if pts.length() > 0 {
+        let d = if pts.length() == 1 {
+          mobile_tokens::trend_dot_d
+        } else if style == TrendBare {
+          mobile_tokens::trend_bare_w
+        } else {
+          mobile_tokens::trend_line_w
+        }
+        out.push(paint::line(pts, width=d, color=ink_of(th, ink)))
+      }
+    } else {
+      let pts = trend_points(values, w, top, plot, lo, hi, cols)
+      if pts.length() > 0 {
+        let d = if pts.length() == 1 {
+          mobile_tokens::trend_dot_d
+        } else if style == TrendBare {
+          mobile_tokens::trend_bare_w
+        } else {
+          mobile_tokens::trend_line_w
+        }
+        out.push(paint::line(pts, width=d, color=ink_of(th, ink)))
+      }
+    }
+  }
+  out
+}
+
+///| How tall a Caption1 line is now (Dynamic Type): the rules sit on the middles of the numbers beside them.
+fn trend_label_line() -> Double {
+  mobile_tokens::TextStyle::Caption1.line() * mobile_tokens::type_scale()
+}
+
+///| What a plot draws from, taken at once each time its numbers change: copies of the two arrays as they were read
+///| (never the getters' own arrays: one changed in place later never reaches a snapshot already taken, so a line going
+///| out keeps the numbers its ticks were worked out from), what they come to and the ticks. Everything in the plot
+///| (its lines, the tick numbers, what is said) reads this one snapshot, so each change goes through the numbers once,
+///| whether the getters hand back a new array each time or the same one changed in place (told by a signal they read).
+struct TrendSnap {
+  rev : Int
+  values : Array[Double]
+  compare : Array[Double]
+  secondary : Array[Double]
+  a : TrendStats
+  b : TrendStats
+  scale : TrendScale
+}
+
+///| The snapshot of `values`, `compare`, and optional `secondary` owned by `v` (`View::memo_by`, a `signals::computed`
+///| let go with the node): the getters read once each time something they read changes, never by the snapshot's readers.
+fn trend_snapshot(
+  v : view::View,
+  values : () -> Array[Double],
+  compare : () -> Array[Double],
+  secondary~ : () -> Array[Double] = fn() { [] },
+  bare~ : Bool = false,
+  mark_negative~ : Bool = false,
+) -> () -> TrendSnap {
+  let revs = signals::ref_new(0)
+  v.memo_by(fn() {
+    revs.v = revs.v + 1
+    let vs = values().copy()
+    let cs = compare().copy()
+    let ss = secondary().copy()
+    let a = trend_stats_filtered(vs, mark_negative)
+    let b = trend_stats_filtered(cs, mark_negative)
+    let c = trend_stats_filtered(ss, mark_negative)
+    let bc = trend_stats_join(b, c)
+    TrendSnap::{ rev: revs.v, values: vs, compare: cs, secondary: ss, a, b, scale: if bare { trend_scale_bare(a, bc) } else { trend_scale_of(a, bc) } }
+  }, fn(_x : TrendSnap, _y : TrendSnap) -> Bool { false })
+}
+
+///| Where a plot's lines lie (`lines`, whole colours) and what they were worked out for: the snapshot (`rev`), the
+///| width, the pixel columns, the inset and the theme.
+struct TrendLaid {
+  rev : Int
+  w : Double
+  cols : Int
+  inset : Double
+  theme : mobile_tokens::Theme
+  lines : Array[paint::Line]
+}
+
+///| `pts` (left to right) at `n` points evenly across its own span, each on the straight piece through it: what a
+///| line is drawn through, for one to turn into another point by point.
+fn trend_resampled(pts : Array[(Double, Double)], n : Int) -> Array[(Double, Double)] {
+  let out : Array[(Double, Double)] = []
+  if pts.length() == 0 {
+    return out
+  }
+  if pts.length() == 1 || n < 2 {
+    for _i = 0; _i < (if n > 1 { n } else { 1 }); _i = _i + 1 {
+      out.push(pts[0])
+    }
+    return out
+  }
+  let x0 = pts[0].0
+  let x1 = pts[pts.length() - 1].0
+  let mut at = 0
+  for j = 0; j < n; j = j + 1 {
+    let x = x0 + (x1 - x0) * j.to_double() / (n - 1).to_double()
+    while at + 2 < pts.length() && pts[at + 1].0 < x {
+      at = at + 1
+    }
+    let (ax, ay) = pts[at]
+    let (bx, by) = pts[at + 1]
+    let f = if bx - ax > 1.0e-9 { (x - ax) / (bx - ax) } else { 0.0 }
+    let f = if f < 0.0 { 0.0 } else if f > 1.0 { 1.0 } else { f }
+    out.push((x, ay + (by - ay) * f))
+  }
+  out
+}
+
+///| Line `a` turned `k` of the way (`0 … 1`) into line `b`: both through as many points (the more of theirs, at most
+///| `trend_morph_most`), each point, the width and the colour a share between them.
+fn trend_morph_line(a : paint::Line, b : paint::Line, k : Double) -> paint::Line {
+  let most = mobile_tokens::trend_morph_most
+  let n0 = if a.points.length() > b.points.length() { a.points.length() } else { b.points.length() }
+  let n = if n0 > most { most } else if n0 < 2 { 2 } else { n0 }
+  let pa = trend_resampled(a.points, n)
+  let pb = trend_resampled(b.points, n)
+  let pts : Array[(Double, Double)] = []
+  for j = 0; j < n; j = j + 1 {
+    pts.push((pa[j].0 + (pb[j].0 - pa[j].0) * k, pa[j].1 + (pb[j].1 - pa[j].1) * k))
+  }
+  paint::line(pts, width=a.width + (b.width - a.width) * k, color=mobile_tokens::lerp_color(a.color, b.color, k))
+}
+
+///| The lines `from` (as drawn when the numbers changed) turned `k` of the way into `to`: the first `rules` of each
+///| (the rules, where they are drawn) paired in order, the rest (the compared period, the line) paired from the last
+///| (the line with the line), so a compared period coming or going never turns into the line; one with nothing to pair
+///| with fades out (of `from`) or in (of `to`).
+fn trend_morphed(from : Array[paint::Line], to : Array[paint::Line], k : Double, rules : Int) -> Array[paint::Line] {
+  let out : Array[paint::Line] = []
+  let ra = if from.length() < rules { from.length() } else { rules }
+  let rb = if to.length() < rules { to.length() } else { rules }
+  for i = 0; i < rb; i = i + 1 {
+    out.push(if i < ra { trend_morph_line(from[i], to[i], k) } else { to[i] })
+  }
+  let na = from.length() - ra
+  let nb = to.length() - rb
+  // (the ones only `from` has, first: under the rest, fading out)
+  for j = nb; j < na; j = j + 1 {
+    let l = from[from.length() - 1 - j]
+    out.push(paint::line(l.points, width=l.width, color=mobile_tokens::with_alpha(l.color, 1.0 - k)))
+  }
+  for j = nb - 1; j >= 0; j = j - 1 {
+    let b = to[to.length() - 1 - j]
+    if j < na {
+      out.push(trend_morph_line(from[from.length() - 1 - j], b, k))
+    } else {
+      out.push(paint::line(b.points, width=b.width, color=mobile_tokens::with_alpha(b.color, k)))
+    }
+  }
+  out
+}
+
+///| `v` made a plot drawing the snapshot `shown` gives with its lines at `share` of their colours (`0 … 1`; the rules
+///| always whole) in its one node. Where the lines lie is kept (`View::memo_by`) and worked out again only as the
+///| snapshot shown (its `rev`), the width, the pixel columns, the inset or the theme change: a fade changes colours
+///| alone, never samples the numbers again. `on_laid` is called only when the geometry is worked out anew (tests pass
+///| a local counter). `morph` (asked as the snapshot shown changes): its lines turn out of the ones drawn into the new
+///| ones point by point on `m_choose` rather than being drawn anew at once, again from where they are drawn should the
+///| numbers change on the way; at once with motion reduced.
+fn trend_plot(
+  v : view::View,
+  shown : () -> TrendSnap,
+  share : () -> Double,
+  ink : Ink,
+  height : Double,
+  inset : () -> Double,
+  on_laid~ : () -> Unit = fn() { () },
+  interactive~ : Bool = false,
+  style~ : TrendStyle = TrendPlot,
+  morph~ : () -> Bool = fn() { false },
+  secondary_ink~ : Ink = Ink::Secondary,
+  bars~ : Bool = false,
+  mark_negative~ : Bool = false,
+) -> Unit {
+  let _ = v.height(view::Live::Is(Some(height))).fills_across(view::Live::Is(true))
+  if !interactive {
+    let _ = v.points(view::Live::Is(false))
+  }
+  let _ = v.by_room(fn(plot : view::View, room : view::Room) -> Unit {
+    let _ = plot.height(view::Live::Is(Some(height))).fills_across(view::Live::Is(true)).points(view::Live::Is(false))
+    // (what the lines were last worked out for, and the lines: kept while those stay as they were, whatever else
+    // asks again (a frame of the fade, the animation clock coming and going))
+    let kept : signals::Ref[Option[TrendLaid]] = signals::ref_new(None)
+    let laid = plot.memo_by(fn() {
+      let w = room.width()
+      let cols = (w * plot.pixel_scale()).floor().to_int()
+      let sn = shown()
+      let th = mobile_tokens::theme(plot)
+      let at = inset()
+      match kept.v {
+        Some(k) => if k.rev == sn.rev && k.w == w && k.cols == cols && k.inset == at && k.theme == th {
+          return k.lines
+        }
+        None => ()
+      }
+      on_laid()
+      let lines = trend_lines(th, sn.scale, sn.values, sn.compare, w, height, at, cols, ink~, style~, secondary=sn.secondary, secondary_ink~, bars~, mark_negative~)
+      kept.v = Some(TrendLaid::{ rev: sn.rev, w, cols, inset: at, theme: th, lines })
+      lines
+    }, fn(a : Array[paint::Line], b : Array[paint::Line]) -> Bool { signals::same_ref(a, b) })
+    // (turning from the lines as drawn to new numbers' lines: what was drawn as they changed, and how far it is)
+    let way = motion::NodeWay::new(1.0)
+    let from : signals::Ref[Array[paint::Line]] = signals::ref_new([])
+    let drawn : signals::Ref[Array[paint::Line]] = signals::ref_new([])
+    // (the numbers `drawn` was last worked out for, and what was drawn for the numbers before them: whichever of the
+    // lines' own redraw and the turn's reaction runs first as the numbers change, the turn starts from what was on the
+    // screen, never from the new lines themselves)
+    let drawn_rev = signals::ref_new(signals::untracked(fn() { shown().rev }))
+    let before : signals::Ref[Array[paint::Line]] = signals::ref_new([])
+    let rev_seen = signals::ref_new(signals::untracked(fn() { shown().rev }))
+    // (its turn moves nothing laid out but is drawn frame by frame: told to the host as a move, so one drawing only the
+    // frames asked for (the web's, ProMotion's) draws each of them, not the end alone)
+    let _ = mobile_tokens::moved_by_way(plot, way, fn(_w : Double, _h : Double, _t : Double) -> (Double, Double) { (0.0, 0.0) })
+    plot.reacts(fn() { shown().rev }, at_start=false, fn(rev : Int) -> Unit {
+      if rev == rev_seen.v {
+        return
+      }
+      rev_seen.v = rev
+      let was = if drawn_rev.v == rev { before.v } else { drawn.v }
+      if !signals::untracked(morph) || signals::untracked(ui::reduced_motion) || was.length() == 0 {
+        from.v = []
+        way.put(1.0)
+        return
+      }
+      from.v = was
+      way.put(0.0)
+      mobile_tokens::go_way(way, plot, 1.0, mobile_tokens::m_choose, reach=height, tint=0.0)
+    })
+    let rules = if style == TrendPlot { mobile_tokens::trend_ticks } else { 0 }
+    let _ = plot.lines(view::Live::By(fn() {
+      let all = laid()
+      let rev = signals::untracked(fn() { shown().rev })
+      if rev != drawn_rev.v {
+        before.v = drawn.v
+        drawn_rev.v = rev
+      }
+      let k = way.shown(plot)
+      if k < 1.0 && from.v.length() > 0 {
+        let now = trend_morphed(from.v, all, k, rules)
+        drawn.v = now
+        return now
+      }
+      drawn.v = all
+      let k = share()
+      if k >= 1.0 {
+        return all
+      }
+      // (the rules whole, the lines over them at `k`)
+      let out : Array[paint::Line] = []
+      for i = 0; i < all.length(); i = i + 1 {
+        let l = all[i]
+        if style == TrendPlot && i < mobile_tokens::trend_ticks {
+          out.push(l)
+        } else {
+          out.push(paint::line(l.points, width=l.width, color=mobile_tokens::with_alpha(l.color, k)))
+        }
+      }
+      out
+    }))
+  })
+}
+
+///| What a plot that changes over (`TrendLine`'s `fade_on`) shows as `way` goes from `0` to `1`: the snapshot it
+///| leaves (`old`, held only while `k < 0.5`) fading out over the first half, then the one it comes to (`now`) fading
+///| in over the second; the rules stay. At rest (`1`) the one it came to, whole.
+fn trend_shown(old : Option[TrendSnap], now : TrendSnap, k : Double) -> (TrendSnap, Double) {
+  if k >= 1.0 {
+    (now, 1.0)
+  } else if k < 0.5 {
+    let s = match old {
+      Some(o) => o
+      None => now
+    }
+    (s, 1.0 - 2.0 * k)
+  } else {
+    (now, 2.0 * k - 1.0)
+  }
+}
+
+///| `v` made a plot (the modifier form): as wide as what holds it gives it, `height` tall, drawing the rules, the
+///| compared period and the line (`trend_lines`) in its one node, cut down to its pixel columns (`View::pixel_scale`).
+///| Followed: new numbers (a new array, or the same one changed in place and told by a signal the getter reads), a new
+///| width, theme or Dynamic Type draw it again; nothing in it is built again; the numbers are gone through once a
+///| change. `inset`: how far in from its top and foot the top and foot rules are (`0` unless numbers stand beside
+///| them).
+pub fn trend_line(
+  v : view::View,
+  values~ : () -> Array[Double],
+  compare~ : () -> Array[Double] = fn() { [] },
+  ink~ : Ink = Ink::Accent,
+  height~ : Double = mobile_tokens::trend_h,
+  inset~ : () -> Double = fn() { 0.0 },
+) -> view::View {
+  let snap = trend_snapshot(v, values, compare)
+  trend_plot(v, snap, fn() { 1.0 }, ink, height, inset)
+  v
+}
+
+///| A number as said: written as the ticks write numbers (`trend_tick_text`: grouped, K / M / B, scientific past
+///| them), to as many figures as the ticks' step (`step`) shows and at least three significant ones, so `0.01` is
+///| said `0.01` and `1,204` is not said `1,200`.
+fn trend_say(x : Double, step : Double) -> String {
+  let a = x.abs()
+  if !(a > 0.0) {
+    return "0"
+  }
+  let three = trend_pow10(trend_exp10(a) - 2)
+  trend_tick_text(x, if step > 0.0 && step < three { step } else { three })
+}
+
+///| What is said of the numbers `st` come to (not their name): how many points, where they start and end, their least
+///| and most, each number as the ticks of step `step` show it.
+fn trend_said_numbers(st : TrendStats, step : Double, zh : Bool) -> String {
+  let last = trend_say(st.last, step)
+  if st.count == 1 {
+    return if zh { "1 个点，\{last}" } else { "1 point, \{last}" }
+  }
+  let first = trend_say(st.first, step)
+  let least = trend_say(st.least, step)
+  let most = trend_say(st.most, step)
+  if zh {
+    "\{st.count} 个点，从 \{first} 到 \{last}，最低 \{least}，最高 \{most}"
+  } else {
+    "\{st.count} points, from \{first} to \{last}, lowest \{least}, highest \{most}"
+  }
+}
+
+///| What a screen reader says of a line named `label` whose numbers come to `st`: how many points, where it starts and
+///| ends, its least and most, each as its ticks show it. In Chinese where `label` is.
+pub fn trend_said_of(label : String, st : TrendStats) -> String {
+  let zh = trend_cjk(label)
+  if st.count == 0 {
+    return if zh { "\{label}，无数据" } else { "\{label}, no data" }
+  }
+  let step = trend_scale_of(st, trend_stats([])).step
+  let sep = if zh { "，" } else { ", " }
+  label + sep + trend_said_numbers(st, step, zh)
+}
+
+///| What a screen reader says of a plot: its line (`a`) and, where there is one, the period it is compared with (`b`),
+///| each number as the plot's ticks (`s`) show it. A compared period alone is said as what it is, never as no data.
+fn trend_said_plot(label : String, a : TrendStats, b : TrendStats, s : TrendScale) -> String {
+  let zh = trend_cjk(label)
+  if a.count == 0 && b.count == 0 {
+    return if zh { "\{label}，无数据" } else { "\{label}, no data" }
+  }
+  let sep = if zh { "，" } else { ", " }
+  let now = if a.count == 0 {
+    if zh { "本期无数据" } else { "no data this period" }
+  } else {
+    trend_said_numbers(a, s.step, zh)
+  }
+  if b.count == 0 {
+    return label + sep + now
+  }
+  let before = if zh { "；对比期 " } else { "; compared period, " }
+  label + sep + now + before + trend_said_numbers(b, s.step, zh)
+}
+
+///| What a screen reader says of a line named `label` through `values` (`trend_said_of` of their stats).
+pub fn trend_said(label : String, values : Array[Double]) -> String {
+  trend_said_of(label, trend_stats(values))
+}
+
+///| The code points of `s` (its UTF-8 bytes read back), each handed to `f` till it says stop.
+fn trend_code_points(s : String, f : (Int) -> Bool) -> Unit {
+  let n = s.length()
+  let mut i = 0
+  while i < n {
+    let b = s.code_unit_at(i).to_int()
+    let (len, lead) = if b < 0x80 {
+      (1, b)
+    } else if b >= 0xF0 {
+      (4, b & 0x07)
+    } else if b >= 0xE0 {
+      (3, b & 0x0F)
+    } else if b >= 0xC0 {
+      (2, b & 0x1F)
+    } else {
+      (1, b)
+    }
+    let mut cp = lead
+    for k = 1; k < len && i + k < n; k = k + 1 {
+      cp = cp * 64 + (s.code_unit_at(i + k).to_int() & 0x3F)
+    }
+    if !f(cp) {
+      return
+    }
+    i = i + len
+  }
+}
+
+///| Whether `s` holds a Chinese or Japanese character (CJK ideographs, kana, CJK punctuation, full-width forms): then
+///| what is said of it is said in Chinese. Accented Latin (`Café`) is not.
+pub fn trend_cjk(s : String) -> Bool {
+  let mut found = false
+  trend_code_points(s, fn(cp) {
+    if cp >= 0x3000 && cp <= 0x9FFF || cp >= 0xF900 && cp <= 0xFAFF || cp >= 0xFF00 && cp <= 0xFFEF {
+      found = true
+      false
+    } else {
+      true
+    }
+  })
+  found
+}
+
+///| A legend's swatch: a short stroke in `color` on a Caption1 line's middle.
+fn trend_swatch(r : view::View, color : (mobile_tokens::Theme) -> Int64, w : Double) -> Unit {
+  let _ = r.box(fn(s : view::View) -> Unit {
+    let _ = s
+    .width(view::Live::Is(Some(mobile_tokens::trend_swatch_w)))
+    .height(view::Live::By(fn() { Some(trend_label_line()) }))
+    .shrink(view::Live::Is(0.0))
+    .points(view::Live::Is(false))
+    let _ = s.lines(view::Live::By(fn() {
+      let y = trend_label_line() / 2.0
+      [paint::line([(w / 2.0, y), (mobile_tokens::trend_swatch_w - w / 2.0, y)], width=w, color=color(mobile_tokens::theme(s)))]
+    }))
+  })
+}
+
+///| A trend line on its own: the plot (`trend_line`), the numbers of its three rules beside it in a column of a
+///| width of its own (`trend_axis_w`, growing with the words; Caption1, secondary, figures one width, at its end),
+///| under it the period's first and last names (`start`, `end`; none drawn where both are blank) and, where
+///| `compare_label` names the compared period, a legend: the accent's swatch and `now_label`, the grey's and
+///| `compare_label`. With no number at all only `empty` shows (`No data`, `无数据` by `label`'s language). Said as one
+///| picture named `label` with what it shows (`trend_said_of`), or as `said` says. Its nodes are the same whatever
+///| `values` holds and as it changes. `fade_on`: a key (the metric chosen) whose change is shown as one: the line turns
+///| out of the one drawn into the new one point by point and the tick numbers shown fade out, the new ones in, on
+///| `m_choose`, the rules staying (paint alone, nothing laid out
+///| but the tick numbers' words once at the turn); at once with motion reduced; changed again mid-way it goes on from
+///| what shows. Other changes of the numbers (new data for the same key) turn the line the same way, the numbers at once.
+///| Attach finger-scrub inspection to the plot box `p`: horizontal drags (`dx > dy` past slop) or a hold-in-place
+///| (`ui::long_press_ms`) claim the gesture while vertical swipes yield to any ancestor `Scroll`. Emits `on_scrub`
+///| only when the clamped sample index changes (and `None` at most once on release, data emptying, or unmount).
+///| The vertical indicator line and highlight dot are positioned purely via `mobile_tokens::moved_by_way` (`laid == 0`).
+fn trend_scrub_attach(
+  p : view::View,
+  shown : () -> TrendSnap,
+  ink : Ink,
+  height : Double,
+  on_scrub : (Option[Int]) -> Unit,
+  inset~ : () -> Double = fn() { trend_label_line() / 2.0 },
+  scrub_label~ : Option[(Int) -> String] = None,
+) -> Unit {
+  let vis_way = motion::NodeWay::new(0.0)
+  let last_pw = signals::ref_new(0.0)
+  let said_now = signals::signal("")
+  let scrub_pos_rev = signals::signal(0)
+  let last_dot_ok = signals::signal(false)
+  let last_x = signals::ref_new(0.0)
+  let last_y = signals::ref_new(0.0)
+  let last_top = signals::ref_new(0.0)
+  let last_emitted : signals::Ref[Option[Int]] = signals::ref_new(None)
+  let scrubbing = signals::ref_new(false)
+  let held_scrub = signals::ref_new(false)
+  let strayed = signals::ref_new(false)
+  let finger_down = signals::ref_new(false)
+  let down_wx = signals::ref_new(0.0)
+  let last_wx = signals::ref_new(0.0)
+  let hold_cancel : signals::Ref[() -> Unit] = signals::ref_new(fn() { })
+
+  let cancel_hold = fn() -> Unit {
+    (hold_cancel.v)()
+    hold_cancel.v = fn() { }
+  }
+
+  let update_indicator_pos = fn(idx : Int, sn : TrendSnap, pw : Double) -> Unit {
+    let n = sn.values.length()
+    if idx < 0 || idx >= n {
+      return
+    }
+    let top = signals::untracked(inset)
+    let plot_h = if height - 2.0 * top > 0.0 { height - 2.0 * top } else { 0.0 }
+    last_x.v = trend_point_x(idx, n, pw)
+    last_pw.v = pw
+    last_top.v = top
+    match scrub_label {
+      Some(f) => {
+        let w = f(idx)
+        if said_now.untracked() != w {
+          said_now.set(w)
+        }
+      }
+      None => ()
+    }
+    let v = sn.values[idx]
+    if trend_finite(v) {
+      last_y.v = trend_point_y(v, top, plot_h, sn.scale.lo, sn.scale.hi())
+      if !last_dot_ok.untracked() {
+        last_dot_ok.set(true)
+      }
+    } else if last_dot_ok.untracked() {
+      last_dot_ok.set(false)
+    }
+    scrub_pos_rev.set(scrub_pos_rev.untracked() + 1)
+  }
+
+  let emit_scrub = fn(next : Option[Int], animate : Bool) -> Unit {
+    if last_emitted.v != next {
+      last_emitted.v = next
+      if animate {
+        match next {
+          Some(_) => {
+            mobile_tokens::haptic_select()
+            if signals::untracked(ui::reduced_motion) {
+              vis_way.put(1.0)
+            } else if signals::untracked(fn() { vis_way.target() }) != 1.0 {
+              mobile_tokens::go_way(vis_way, p, 1.0, mobile_tokens::m_press_in, tint=1.0)
+            }
+          }
+          None =>
+          if signals::untracked(ui::reduced_motion) {
+            vis_way.put(0.0)
+          } else if signals::untracked(fn() { vis_way.target() }) != 0.0 {
+            mobile_tokens::go_way(vis_way, p, 0.0, mobile_tokens::m_fade_out, tint=1.0)
+          }
+        }
+      }
+      on_scrub(next)
+    }
+  }
+
+  let scrub_at_wx = fn(wx : Double) -> Unit {
+    last_wx.v = wx
+    let sn = signals::untracked(shown)
+    let n = sn.values.length()
+    if n == 0 || sn.a.count == 0 {
+      emit_scrub(None, true)
+      return
+    }
+    let (px, _, pw, _) = p.rect()
+    match trend_index_at(wx - px, n, pw) {
+      Some(idx) => {
+        update_indicator_pos(idx, sn, pw)
+        emit_scrub(Some(idx), true)
+      }
+      None => emit_scrub(None, true)
+    }
+  }
+
+  let end_scrub = fn() -> Unit {
+    cancel_hold()
+    finger_down.v = false
+    scrubbing.v = false
+    held_scrub.v = false
+    strayed.v = false
+    emit_scrub(None, true)
+  }
+
+  // Re-clamp or clear immediately if underlying data or plot width changes mid-scrub
+  p.reacts(fn() { (shown().rev, p.laid_size().0) }, fn(_pair : (Int, Double)) -> Unit {
+    if scrubbing.v {
+      scrub_at_wx(last_wx.v)
+    }
+  }, at_start=false)
+
+  // Clean up on unmount: cancel timer and emit None at most once if still actively scrubbing
+  let _ = p.owns(fn() {
+    cancel_hold()
+    finger_down.v = false
+    scrubbing.v = false
+    held_scrub.v = false
+    strayed.v = false
+    emit_scrub(None, false)
+  })
+
+  // Compositor-only vertical hairline indicator (laid == 0)
+  let rule_w = mobile_tokens::trend_scrub_rule_w
+  let _ = p.box(fn(rule : view::View) -> Unit {
+    let _ = rule
+    .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None))
+    .width(view::Live::Is(Some(rule_w)))
+    .height(view::Live::By(fn() {
+      let ins = trend_label_line() / 2.0
+      Some(if height - 2.0 * ins > 0.0 { height - 2.0 * ins } else { 0.0 })
+    }))
+    .ground(view::Live::By(fn() { mobile_tokens::trend_scrub_rule_ink(mobile_tokens::theme(rule)) }))
+    .alpha(view::Live::By(fn() { vis_way.shown(rule) }))
+    .points(view::Live::Is(false))
+    let _ = mobile_tokens::moved_by_way(
+      rule,
+      vis_way,
+      fn(_w : Double, _h : Double, _t : Double) -> (Double, Double) { (last_x.v - rule_w / 2.0, last_top.v) },
+      until=fn() {
+        let _ = scrub_pos_rev.get()
+        None
+      },
+    )
+  })
+
+  // What the scrub says, over its line: moved with it on the compositor, kept within the plot's sides (its own width
+  // read as it is drawn: laid out only as its words change)
+  match scrub_label {
+    Some(_) => {
+      let _ = p.box(fn(tag : view::View) -> Unit {
+        let _ = tag
+        .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None))
+        .shrink(view::Live::Is(0.0))
+        .alpha(view::Live::By(fn() { vis_way.shown(tag) }))
+        .points(view::Live::Is(false))
+        let _ = Label(tag, text=fn() { said_now.get() }, style=mobile_tokens::TextStyle::Footnote, weight=mobile_tokens::w_semibold, ink=Ink::Secondary, tabular=true, lines=Lines::Clip)
+        let _ = mobile_tokens::moved_by_way(
+          tag,
+          vis_way,
+          fn(w : Double, h : Double, _t : Double) -> (Double, Double) {
+            let most = last_pw.v - w
+            let x = last_x.v - w / 2.0
+            let x = if x > most { most } else { x }
+            let x = if x < 0.0 { 0.0 } else { x }
+            (x, last_top.v - h - mobile_tokens::trend_scrub_label_gap)
+          },
+          until=fn() {
+            let _ = scrub_pos_rev.get()
+            None
+          },
+        )
+      })
+    }
+    None => ()
+  }
+
+  // Compositor-only highlighted point dot (laid == 0)
+  let dot_d = mobile_tokens::trend_scrub_dot_d
+  let dot_r = dot_d / 2.0
+  let _ = p.box(fn(dot : view::View) -> Unit {
+    let _ = dot
+    .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None))
+    .fixed(dot_d, dot_d)
+    .radius(view::Live::Is(dot_r))
+    .ground(view::Live::By(fn() { ink_of(mobile_tokens::theme(dot), ink) }))
+    .edge(view::Live::By(fn() { (mobile_tokens::trend_scrub_dot_ring, mobile_tokens::theme(dot).canvas) }))
+    .alpha(view::Live::By(fn() { if last_dot_ok.get() { vis_way.shown(dot) } else { 0.0 } }))
+    .points(view::Live::Is(false))
+    let _ = mobile_tokens::moved_by_way(
+      dot,
+      vis_way,
+      fn(_w : Double, _h : Double, _t : Double) -> (Double, Double) { (last_x.v - dot_r, last_y.v - dot_r) },
+      until=fn() {
+        let _ = scrub_pos_rev.get()
+        None
+      },
+    )
+  })
+
+  // Window-level touch observer for hold-to-scrub initiation (works inside Scroll before drag is claimed)
+  p.reacts(fn() { p.window_held() }, fn(down : Bool) -> Unit {
+    cancel_hold()
+    if down {
+      let (dx, dy) = p.window_down_point()
+      let (px, py, pw, ph) = p.rect()
+      if dx >= px && dx < px + pw && dy >= py && dy < py + ph {
+        finger_down.v = true
+        strayed.v = false
+        held_scrub.v = false
+        scrubbing.v = false
+        down_wx.v = dx
+        last_wx.v = dx
+        hold_cancel.v = p.at_moment(p.cause_at() + ui::long_press_ms, fn() {
+          hold_cancel.v = fn() { }
+          if finger_down.v && !strayed.v && !scrubbing.v && signals::untracked(fn() { p.window_held() }) {
+            let sn = signals::untracked(shown)
+            if sn.values.length() > 0 && sn.a.count > 0 {
+              held_scrub.v = true
+              scrubbing.v = true
+              scrub_at_wx(down_wx.v)
+            }
+          }
+        })
+      }
+    } else if finger_down.v || held_scrub.v || scrubbing.v {
+      end_scrub()
+    }
+  }, at_start=false)
+
+  // Gesture arbitration: claim only on horizontal dominance (dx > dy past slop) or after hold timer fires
+  let _ = p
+  .claims(fn(dx : Double, dy : Double) -> Bool {
+    let sn = signals::untracked(shown)
+    if sn.values.length() == 0 || sn.a.count == 0 {
+      return false
+    }
+    if held_scrub.v || scrubbing.v {
+      return true
+    }
+    let slop = mobile_tokens::press_slop()
+    if dx.abs() > slop && dx.abs() > dy.abs() {
+      cancel_hold()
+      true
+    } else {
+      if dx * dx + dy * dy > slop * slop {
+        strayed.v = true
+        cancel_hold()
+      }
+      false
+    }
+  })
+  .on_drag(whole=true, fn(d : view::Drag) -> Unit {
+    match d.kind {
+      view::DragIs::Down => {
+        down_wx.v = d.wx
+        last_wx.v = d.wx
+      }
+      view::DragIs::Moved => {
+        cancel_hold()
+        scrubbing.v = true
+        scrub_at_wx(d.wx)
+      }
+      view::DragIs::Up => end_scrub()
+      view::DragIs::Off => end_scrub()
+    }
+  })
+}
+
+#render_thread
+pub fn TrendLine(
+  parent : view::View,
+  values~ : () -> Array[Double],
+  label~ : () -> String,
+  compare~ : () -> Array[Double] = fn() { [] },
+  start~ : () -> String = fn() { "" },
+  end~ : () -> String = fn() { "" },
+  now_label~ : () -> String = fn() { "" },
+  compare_label~ : () -> String = fn() { "" },
+  empty? : () -> String,
+  ink~ : Ink = Ink::Accent,
+  height~ : Double = mobile_tokens::trend_h,
+  said? : () -> String,
+  fade_on? : () -> Int,
+  on_scrub? : (Option[Int]) -> Unit,
+  scrub_label? : (Int) -> String,
+  style~ : TrendStyle = TrendPlot,
+  secondary? : () -> Array[Double],
+  secondary_ink~ : Ink = Ink::Secondary,
+  bars~ : Bool = false,
+  mark_negative~ : Bool = false,
+) -> view::View {
+  trend_line_view(
+    parent,
+    values~,
+    label~,
+    compare~,
+    start~,
+    end~,
+    now_label~,
+    compare_label~,
+    empty~,
+    ink~,
+    height~,
+    said~,
+    fade_on~,
+    on_scrub~,
+    scrub_label~,
+    style~,
+    secondary?=secondary,
+    secondary_ink~,
+    bars~,
+    mark_negative~,
+  )
+}
+
+///| Package-private body of `TrendLine`, taking optional local test hooks (`on_laid` when plot geometry is worked out,
+///| `old_held` whether a previous snapshot is currently held for a fade-out) with no global state.
+fn trend_line_view(
+  parent : view::View,
+  values~ : () -> Array[Double],
+  label~ : () -> String,
+  compare~ : () -> Array[Double] = fn() { [] },
+  start~ : () -> String = fn() { "" },
+  end~ : () -> String = fn() { "" },
+  now_label~ : () -> String = fn() { "" },
+  compare_label~ : () -> String = fn() { "" },
+  empty~ : Option[() -> String] = None,
+  ink~ : Ink = Ink::Accent,
+  height~ : Double = mobile_tokens::trend_h,
+  said~ : Option[() -> String] = None,
+  fade_on~ : Option[() -> Int] = None,
+  on_scrub~ : Option[(Option[Int]) -> Unit] = None,
+  on_laid~ : () -> Unit = fn() { () },
+  old_held~ : signals::Ref[Bool] = signals::ref_new(false),
+  scrub_label~ : Option[(Int) -> String] = None,
+  style~ : TrendStyle = TrendPlot,
+  secondary? : () -> Array[Double],
+  secondary_ink~ : Ink = Ink::Secondary,
+  bars~ : Bool = false,
+  mark_negative~ : Bool = false,
+) -> view::View {
+  let bare = style == TrendBare
+  let sec_fn = secondary.unwrap_or(fn() { [] })
+  parent.box(fn(v : view::View) -> Unit {
+    // (one snapshot of the numbers for the plot, the tick numbers and what is said)
+    let snap = trend_snapshot(v, values, compare, secondary=sec_fn, bare~, mark_negative~)
+    // (without `fade_on`, no `old` snapshot or `NodeWay` is allocated or held; with `fade_on`, `old` holds the
+    // leaving snapshot only while `way < 0.5` and is cleared to `None` as soon as the fade passes the turn)
+    // (another key chosen with numbers before and after: the line turns point by point (`morph`), the plot drawing the
+    // new numbers from the start while the tick numbers fade across; to or from no numbers, all of it fades)
+    let morphing = signals::signal(false)
+    let (shown, share) : (() -> TrendSnap, () -> Double) = match fade_on {
+      None => (snap, fn() { 1.0 })
+      Some(key) => {
+        let old : signals::Signal[Option[TrendSnap]] = signals::signal_by(None, same=fn(_a, _b) { false })
+        let way = motion::NodeWay::new(1.0)
+        // (the fade is drawn frame by frame: told to the host as a move, as the plot's turn is)
+        let _ = mobile_tokens::moved_by_way(v, way, fn(_w : Double, _h : Double, _t : Double) -> (Double, Double) { (0.0, 0.0) })
+        let seen = signals::ref_new(signals::untracked(snap))
+        let key_seen = signals::ref_new(signals::untracked(key))
+        let set_old = fn(next : Option[TrendSnap]) {
+          old_held.v = match next {
+            Some(_) => true
+            None => false
+          }
+          old.set(next)
+        }
+        v.reacts(fn() { snap().rev }, fn(_rev : Int) -> Unit {
+          let now = signals::untracked(snap)
+          let k = signals::untracked(key)
+          if k != key_seen.v {
+            key_seen.v = k
+            morphing.set(!signals::untracked(ui::reduced_motion) && !seen.v.scale.empty && !now.scale.empty)
+            if signals::untracked(ui::reduced_motion) {
+              // (motion reduced: the new one at once, nothing old held)
+              set_old(None)
+              way.put(1.0)
+            } else {
+              // (from what shows: the old one still going out keeps going; one coming in goes out from where it is)
+              let at = signals::untracked(fn() { way.shown(v) })
+              if at >= 0.5 {
+                let start_at = 1.0 - at
+                if start_at < 0.5 {
+                  set_old(Some(seen.v))
+                } else {
+                  set_old(None)
+                }
+                way.put(start_at)
+              }
+              mobile_tokens::go_way(way, v, 1.0, mobile_tokens::m_choose, tint=1.0)
+            }
+          }
+          seen.v = now
+        }, at_start=false)
+        // (once the fade passes the turn or settles, drop the leaving snapshot so no old large array stays held)
+        v.reacts(fn() { way.shown(v) >= 0.5 }, fn(past : Bool) -> Unit {
+          if past && old_held.v {
+            set_old(None)
+          }
+        }, at_start=false)
+        let phase = fn() {
+          let k = way.shown(v)
+          let prev = if k < 0.5 { old.get() } else { None }
+          trend_shown(prev, snap(), k)
+        }
+        // (the snapshot shown: changed at the fade's turn and by new numbers, never by a frame of the fade; the plot's
+        // lines, the tick numbers and No data all follow it, so none of them shows one snapshot while another shows the next)
+        let sh = v.memo_by(fn() { phase().0 }, fn(a : TrendSnap, b : TrendSnap) -> Bool { a.rev == b.rev })
+        (sh, fn() { phase().1 })
+      }
+    }
+    let is_empty = fn() { shown().scale.empty }
+    let _ = v.fills_across(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::trend_axis_gap))
+    let _ = v.says(view::Live::By(fn() {
+      let words = match said {
+        Some(f) => f()
+        None => {
+          let sn = snap()
+          trend_said_plot(label(), sn.a, sn.b, sn.scale)
+        }
+      }
+      Some(view::said(view::Role::Image, label=words))
+    }))
+    let has_scrub = on_scrub is Some(_)
+    let _ = v.box(fn(r : view::View) -> Unit {
+      let _ = r.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Start))).gap(view::Live::Is(mobile_tokens::trend_axis_gap))
+      if !has_scrub {
+        let _ = r.points(view::Live::Is(false))
+      }
+      // (the plot and, under it, the period's ends: as wide as the plot, never under the rules' numbers)
+      let _ = r.box(fn(c : view::View) -> Unit {
+        let _ = c.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0))).gap(view::Live::Is(mobile_tokens::trend_axis_gap))
+        if !has_scrub {
+          let _ = c.points(view::Live::Is(false))
+        }
+        let _ = c.box(fn(p : view::View) -> Unit {
+          // (bare: the line's own half stroke in from its top and foot, never cut by them)
+          let inset = if bare { fn() { mobile_tokens::trend_bare_w } } else { fn() { trend_label_line() / 2.0 } }
+          // (another period chosen: its line turns out of the one drawn, point by point, the tick numbers fading
+          // across; without `fade_on`, new numbers are drawn at once)
+          let geometry = if fade_on is Some(_) { fn() { if morphing.get() { snap() } else { shown() } } } else { shown }
+          let line_share = fn() { if morphing.get() { 1.0 } else { share() } }
+          // (whether the plot's new numbers are a turn of the line: asked by the plot as its numbers change, whichever of
+          // it and the key's own reaction runs first (a tap setting the key with no transition): another key than the
+          // one it last drew, numbers before and after, motion not reduced)
+          let plot_key : signals::Ref[Option[Int]] = signals::ref_new(match fade_on {
+            Some(key) => Some(signals::untracked(key))
+            None => None
+          })
+          let turns = fn() {
+            match fade_on {
+              Some(key) => {
+                let k = signals::untracked(key)
+                let changed = plot_key.v != Some(k)
+                plot_key.v = Some(k)
+                // (another key, or new numbers while a turn is on its way: on from where it is drawn)
+                (changed || signals::untracked(fn() { morphing.get() })) && !signals::untracked(ui::reduced_motion) && !signals::untracked(snap).scale.empty
+              }
+              None => false
+            }
+          }
+          trend_plot(p, geometry, line_share, ink, height, inset, on_laid~, interactive=has_scrub, style~, morph=turns, secondary_ink~, bars~, mark_negative~)
+          if on_scrub is Some(cb) {
+            trend_scrub_attach(p, geometry, ink, height, cb, inset~, scrub_label~)
+          }
+          // (no number at all: one line of words on the plot's middle, nothing else; shown, and faded, with the plot)
+          let _ = p.box(fn(e : view::View) -> Unit {
+            let _ = e
+            .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+            .lies_along(view::Live::Is(view::Lies::Middle))
+            .lines_up(view::Live::Is(Some(view::Along::Middle)))
+            .laid_nowhere(view::Live::By(fn() { !is_empty() }))
+            .points(view::Live::Is(false))
+            let _ = Label(e, text=fn() {
+              match empty {
+                Some(f) => f()
+                None => if trend_cjk(label()) { "无数据" } else { "No data" }
+              }
+            }, style=.Footnote, ink_by=fn() { mobile_tokens::with_alpha(mobile_tokens::theme(e).ink2, share()) }, lines=Lines::One)
+          })
+        })
+        let _ = c.box(fn(foot : view::View) -> Unit {
+          let _ = foot
+          .row(view::Live::Is(true))
+          .fills_across(view::Live::Is(true))
+          .lies_along(view::Live::Is(view::Lies::Between))
+          .gap(view::Live::Is(mobile_tokens::trend_axis_gap))
+          .laid_nowhere(view::Live::By(fn() { bare || is_empty() || start() == "" && end() == "" }))
+          .points(view::Live::Is(false))
+          let _ = Label(foot, text=start, style=.Caption1, ink=.Secondary, shrinks=true)
+          let _ = Label(foot, text=end, style=.Caption1, ink=.Secondary, shrinks=true)
+        })
+      })
+      // (the rules' numbers, top first, each on its rule's middle, in a column of one width whatever they are; none
+      // drawn bare)
+      if !bare {
+        let _ = r.box(fn(col : view::View) -> Unit {
+          let _ = col
+          .height(view::Live::Is(Some(height)))
+          .width(view::Live::By(fn() { Some(mobile_tokens::trend_axis_w * mobile_tokens::type_scale()) }))
+          .shrink(view::Live::Is(0.0))
+          .lies_along(view::Live::Is(view::Lies::Between))
+          .lines_up(view::Live::Is(Some(view::Along::End)))
+          .points(view::Live::Is(false))
+          let spans = mobile_tokens::trend_ticks - 1
+          for k = spans; k >= 0; k = k - 1 {
+            let at = k
+            // (a box a Caption1 line tall, as the plot counts it, its number on its middle however tall the host sets it)
+            let _ = col.box(fn(b : view::View) -> Unit {
+              let _ = b
+              .height(view::Live::By(fn() { Some(trend_label_line()) }))
+              .shrink(view::Live::Is(0.0))
+              .lies_along(view::Live::Is(view::Lies::Middle))
+              .points(view::Live::Is(false))
+              let _ = Label(b, text=fn() {
+                let s = shown().scale
+                if s.empty { "" } else { trend_tick_text(s.lo + s.step * at.to_double(), s.step) }
+              }, style=.Caption1, ink_by=fn() { mobile_tokens::with_alpha(mobile_tokens::theme(b).ink2, share()) }, tabular=true, lines=Lines::One)
+            })
+          }
+        })
+      }
+    })
+    // (the legend: what the accent line is, what the grey one is)
+    let _ = v.box(fn(lg : view::View) -> Unit {
+      let _ = lg
+      .row(view::Live::Is(true))
+      .gap(view::Live::Is(mobile_tokens::sp_16))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .laid_nowhere(view::Live::By(fn() { bare || is_empty() || compare_label() == "" }))
+      .points(view::Live::Is(false))
+      for item in [(true, now_label), (false, compare_label)] {
+        let (now, words) = item
+        let _ = lg.box(fn(it : view::View) -> Unit {
+          let _ = it.row(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::sp_4)).lines_up(view::Live::Is(Some(view::Along::Middle))).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+          let _ = it.laid_nowhere(view::Live::By(fn() { words() == "" }))
+          if now {
+            trend_swatch(it, fn(th) { ink_of(th, ink) }, mobile_tokens::trend_line_w)
+          } else {
+            trend_swatch(it, mobile_tokens::trend_compare_ink, mobile_tokens::trend_compare_w)
+          }
+          let _ = Label(it, text=words, style=.Caption1, ink=.Secondary, lines=Lines::One)
+        })
+      }
+    })
+  })
+}

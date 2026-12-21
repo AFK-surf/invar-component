@@ -1,0 +1,286 @@
+///| An agent's composer (as an assistant takes a request: what it is given, the words, how it is to go about it): a
+///| solid floating card (`r_l`, a half-point edge, the soft floating shadow; no glass) holding, top to bottom, the
+///| attachments across (`AttachmentStrip`, where there are any), the words (Body, growing to `composer_max_lines`
+///| lines) with what they refer to as grey pills before them (`refs`: a press on one, or Backspace with nothing typed,
+///| takes the last away), and a row of actions: a ringed round `+` (`on_add`), the mode as a ringed capsule (its glyph
+///| on a grey disc, its name; a press opens the menu of `modes` on `menu`), and at the end the keyboard put away and the
+///| send disc (the ink, an arrow up; faded with nothing to send; while `running` a solid rounded stop square, turning
+///| between the two by `send_stop_glyph` on `m_leave` from where it is drawn).
+///|
+///| Its height goes on (`CardMorph`): an attachment given or taken away, a line more or less of words, and the card is
+///| laid out at its new height at once (on its foot: what it holds stays where it is) but its ground and cut drawn going
+///| there from the height it had, on the compositor alone, uncovering what came in at its top; changed again on its way
+///| it goes on from the height drawn. It grows on `m_composer_grow` and shrinks on the quicker `m_composer_shrink`; the
+///| last attachment taken away, the card closes over their room the moment it starts going, as it fades, not after.
+///| With motion reduced it is the new height at once and `send_stop_glyph` switches at once.
+///|
+///| With `on_foot` it stands over what holds it (a screen) on its foot, `chrome_x` in from its sides, `foot_of` over
+///| the foot, or `composer_card_over_keyboard` over the keyboard while it is up.
+
+import "hostapi"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A mode the agent can go about a request in: its glyph and its name.
+pub struct AgentMode {
+  icon : String
+  label : String
+}
+
+///|
+pub fn AgentMode::new(icon : String, label : String) -> AgentMode {
+  AgentMode::{ icon, label }
+}
+
+///| A ringed round button `d` across, `icon` on it, a finger's reach round it.
+fn agent_composer_ring_button(parent : view::View, icon : String, label : String, on_press : () -> Unit) -> view::View {
+  let d = mobile_tokens::composer_btn_d
+  Pressable(parent, label=fn() { label }, on_press~, feel=PressFeel::None, haptic=Haptic::Tap, children=fn(hit : view::View) -> Unit {
+    pressable_extend(hit, visual=d)
+    let _ = hit.box(fn(disc : view::View) -> Unit {
+      let _ = agent_ring(disc, d / 2.0)
+      pressable_sink_of(disc, by=hit)
+      pressable_wash(disc, by=hit, feel=PressFeel::RowWash, radius=SurfaceRadius::Half(d))
+      let _ = disc.fixed(d, d).center().points(view::Live::Is(false))
+      let _ = Glyph(disc, name=icon, size=mobile_tokens::composer_btn_glyph, weight=.Semibold, optical=true)
+    })
+  })
+}
+
+///| The composer writing into `field`, `attachments` (followed) over it, `refs` (followed) before its words.
+#render_thread
+pub fn AgentComposer(
+  parent : view::View,
+  field~ : ui::Field,
+  placeholder~ : String = "Ask anything",
+  attachments~ : () -> Array[AgentAttachment] = fn() { [] },
+  on_remove_attachment? : (String) -> Unit,
+  refs~ : () -> Array[String] = fn() { [] },
+  on_remove_ref? : (Int) -> Unit,
+  modes~ : Array[AgentMode] = [],
+  mode~ : () -> Int = fn() { 0 },
+  on_mode? : (Int) -> Unit,
+  menu? : MenuHost,
+  on_add? : () -> Unit,
+  add_items? : () -> Array[MenuItem],
+  on_add_from? : (view::View) -> Unit,
+  on_send~ : () -> Unit,
+  running~ : () -> Bool = fn() { false },
+  on_stop? : () -> Unit,
+  on_hide_keyboard? : () -> Unit,
+  label~ : String = "Message the agent",
+  on_foot~ : Bool = false,
+) -> view::View {
+  let morph = CardMorph::new(grow=mobile_tokens::m_composer_grow, shrink=mobile_tokens::m_composer_shrink)
+  // (the attachments' room as laid out, and the keys of those on their way out: the last of them starting to go, the
+  // card closes over the room at that moment rather than once it has gone)
+  let strip_h = signals::ref_new(0.0)
+  let leaving : signals::Ref[Array[String]] = signals::ref_new([])
+  let all_leaving = fn(now : Array[AgentAttachment]) -> Bool {
+    if now.length() == 0 {
+      return false
+    }
+    for a in now {
+      if !leaving.v.contains(a.key) {
+        return false
+      }
+    }
+    true
+  }
+  let on_leave = fn(key : String) {
+    leaving.v.push(key)
+    if all_leaving(signals::untracked(attachments)) && strip_h.v > 0.0 {
+      morph.ahead(parent, -(strip_h.v + mobile_tokens::composer_card_gap), goes=!signals::untracked(ui::reduced_motion))
+    }
+  }
+  let empty = fn() { field.text() == "" && attachments().length() == 0 && refs().length() == 0 }
+  let drawn = signals::ref_new(false)
+  let card = Surface(parent, kind=SurfaceKind::Menu, radius=SurfaceRadius::R(mobile_tokens::r_l), lift=SurfaceLift::Float, clips=true, fill_by=fn() {
+    mobile_tokens::theme(parent).floating
+  }, drawn_by=fn() {
+    // (its top drawn where it was, going to where it is: what it holds laid out where it stands, nothing moved; what
+    // came in over it uncovered as the top goes up, what went covered as it comes down)
+    let more = morph.way().shown(parent)
+    let r = mobile_tokens::r_l
+    view::GroundShape::{ dx: 0.0, dy: -more, dw: 0.0, dh: more, corners: Some((r, r, r, r)) }
+  }, children=fn(c : view::View) -> Unit {
+    let p = mobile_tokens::composer_card_pad
+    let _ = c.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0)).padding(view::Live::Is((p, p, p, p))).gap(view::Live::Is(mobile_tokens::composer_card_gap))
+    // (what it was given, across its top)
+    c.show(fn() { attachments().length() > 0 }, at_once=true, fn(s : view::View) -> Unit {
+      let _ = s.fills_across(view::Live::Is(true))
+      let told = s.on_layout(fn(_x : Double, _y : Double, _w : Double, h : Double) { strip_h.v = h })
+      let _ = s.owns(told)
+      let _ = AttachmentStrip(s, items=attachments, on_remove?=on_remove_attachment, on_leave~, pops=drawn.v)
+    })
+    // (the words, what they refer to before them)
+    let _ = c.box(fn(w : view::View) -> Unit {
+      let _ = w.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Start))).gap(view::Live::Is(mobile_tokens::sp_4))
+      w.each(fn() {
+        let out : Array[(Int, String)] = []
+        for i, r in refs() {
+          out.push((i, r))
+        }
+        out
+      }, fn(e : (Int, String)) -> Int { e.0 }, at_once=true, fn(slot : view::View, e : signals::Signal[(Int, String)]) -> Unit {
+        let _ = slot.shrink(view::Live::Is(0.0))
+        let at = signals::untracked(fn() { e.get().0 })
+        // (as tall as a line of the words, on its line; its target a finger's reach past it, laid out as the pill alone)
+        let _ = Pressable(slot, label=fn() { "Remove \{e.get().1}" }, on_press=fn() {
+          match on_remove_ref {
+            Some(f) => f(at)
+            None => ()
+          }
+        }, feel=PressFeel::None, haptic=Haptic::Tap, children=fn(hit : view::View) -> Unit {
+          pressable_extend(hit, visual=mobile_tokens::TextStyle::Body.line(), wide=true)
+          let _ = hit.box(fn(pill : view::View) -> Unit {
+            let x = mobile_tokens::composer_ref_pad
+            let _ = agent_ref_pill(pill)
+            pressable_sink_of(pill, by=hit)
+            let _ = pill.padding(view::Live::Is((x, 0.0, x, 0.0))).points(view::Live::Is(false))
+            let _ = Label(pill, text=fn() { e.get().1 }, style=mobile_tokens::TextStyle::Body, lines=Lines::Clip)
+          })
+        })
+      })
+      let words = m_field_words(w, field, placeholder, label, mobile_tokens::TextStyle::Body, max_lines=mobile_tokens::composer_max_lines, ime=hostapi::ime_action_none)
+      let _ = gives_way(words).on_focused_key_first(fn(k : view::Key) -> Bool {
+        if k.code != ui::key_code_backspace || field.text() != "" {
+          return false
+        }
+        let rs = signals::untracked(refs)
+        match on_remove_ref {
+          Some(f) if rs.length() > 0 => {
+            f(rs.length() - 1)
+            true
+          }
+          _ => false
+        }
+      })
+    })
+    // (what to do: give, how, put the keyboard away, send or stop)
+    let _ = c.box(fn(row : view::View) -> Unit {
+      let _ = row.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).gap(view::Live::Is(mobile_tokens::sp_8))
+      // (with `menu` and `add_items`, the `+` turns into that menu (`MenuMorph`); else it tells what pressed it
+      // (`on_add_from`) or `on_add`)
+      if on_add is Some(_) || add_items is Some(_) || on_add_from is Some(_) {
+        let plus : signals::Ref[Option[view::View]] = signals::ref_new(None)
+        let b = agent_composer_ring_button(row, "plus", "Add", fn() {
+          match (plus.v, menu, add_items, on_add_from, on_add) {
+            (Some(b), Some(m), Some(items), _, _) => m.show(b, signals::untracked(items), align_to=c)
+            (Some(b), _, _, Some(f), _) => f(b)
+            (_, _, _, _, Some(f)) => f()
+            _ => ()
+          }
+        })
+        plus.v = Some(b)
+        match menu {
+          Some(m) => m.goes_with(b)
+          None => ()
+        }
+      }
+      if modes.length() > 0 {
+        let anchor : signals::Ref[Option[view::View]] = signals::ref_new(None)
+        let current = fn() {
+          let i = mode()
+          if i >= 0 && i < modes.length() { modes[i] } else { modes[0] }
+        }
+        let cap = Pressable(row, label=fn() { "Mode, \{current().label}" }, on_press=fn() {
+          match (menu, anchor.v) {
+            (Some(m), Some(from)) => {
+              let items : Array[MenuItem] = []
+              for i, md in modes {
+                let at = i
+                items.push(MenuItem::new(md.label, icon=md.icon, checked=signals::untracked(mode) == at, on_press=fn() {
+                  match on_mode {
+                    Some(f) => f(at)
+                    None => ()
+                  }
+                }))
+              }
+              m.show(from, items)
+            }
+            _ => ()
+          }
+        }, haptic=Haptic::Tap, children=fn(face : view::View) -> Unit {
+          let h = mobile_tokens::composer_btn_d
+          let _ = agent_ring(face, h / 2.0)
+          let _ = face.height(view::Live::Is(Some(h))).row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).padding(view::Live::Is((mobile_tokens::sp_4, 0.0, mobile_tokens::sp_12, 0.0))).gap(view::Live::Is(mobile_tokens::sp_8))
+          let disc_d = mobile_tokens::composer_mode_disc
+          let _ = face.box(fn(disc : view::View) -> Unit {
+            let _ = agent_mode_disc(disc, disc_d)
+            let _ = disc.fixed(disc_d, disc_d).center()
+            disc.pick(fn() { current().icon }, fn(g : view::View, icon : String) -> Unit {
+              let _ = Glyph(g, name=icon, size=mobile_tokens::composer_mode_glyph, ink=Ink::Secondary, weight=.Semibold, optical=true)
+            }, at_once=true)
+          })
+          let _ = Label(face, text=fn() { current().label }, style=mobile_tokens::TextStyle::Callout, ink=Ink::Secondary, lines=Lines::Clip).words_trim(view::Live::Is(true))
+        })
+        anchor.v = Some(cap)
+      }
+      let _ = row.box(fn(s : view::View) -> Unit { let _ = gives_way(s) })
+      match on_hide_keyboard {
+        Some(f) => { let _ = IconButton(row, icon="chevron-down", label="Hide keyboard", on_press=f, kind=IconButtonKind::Plain, tier=RoundTier::Compact) }
+        None => ()
+      }
+      // (send, or stop while it runs: the disc's glyph turning between the two)
+      let d = mobile_tokens::composer_btn_d
+      let off = fn() { !running() && empty() }
+      let _ = Pressable(row, label=fn() { if running() { "Stop" } else { "Send" } }, on_press=fn() {
+        if signals::untracked(running) {
+          match on_stop {
+            Some(f) => f()
+            None => ()
+          }
+        } else if !signals::untracked(empty) {
+          on_send()
+        }
+      }, feel=PressFeel::None, haptic=Haptic::Rigid, disabled=off, children=fn(hit : view::View) -> Unit {
+        pressable_extend(hit, visual=d)
+        let _ = hit.box(fn(disc : view::View) -> Unit {
+          let _ = agent_send_disc(disc, d, off)
+          pressable_sink_of(disc, by=hit)
+          let _ = disc.fixed(d, d).center().points(view::Live::Is(false))
+          let _ = send_stop_glyph(disc, running~, size=mobile_tokens::composer_btn_glyph, ink_by=fn() { mobile_tokens::theme(disc).canvas }, weight=.Semibold)
+        })
+      })
+    })
+  })
+  // (its height going on: laid out anew at once on its foot, nothing in it moved; its ground and cut drawn from the
+  // height it had, told once a layout (as `QuestionCard`'s), never from within one: a way changed in a layout pass
+  // is told again by each pass after it)
+  let laid = card.on_layout(fn(_x : Double, _y : Double, _w : Double, h : Double) {
+    if h > 0.0 {
+      morph.told(card, h, card.cause_at(), goes=!signals::untracked(ui::reduced_motion))
+    }
+  })
+  let _ = card.owns(laid)
+  let _ = mobile_tokens::moved_by_way(card, morph.way(), fn(_w : Double, _h : Double, _t : Double) -> (Double, Double) { (0.0, 0.0) })
+  card.reacts(attachments, fn(now : Array[AgentAttachment]) {
+    let kept : Array[String] = []
+    for a in now {
+      if leaving.v.contains(a.key) {
+        kept.push(a.key)
+      }
+    }
+    leaving.v = kept
+    // (one given again while the last went: back to as laid)
+    if now.length() > 0 && !all_leaving(now) {
+      morph.ahead(card, 0.0, goes=!signals::untracked(ui::reduced_motion))
+    }
+  }, at_start=false)
+  let _ = card.says(view::Live::Is(Some(view::said(view::Role::Group, label~))))
+  if on_foot {
+    let x = mobile_tokens::chrome_x
+    let _ = card
+    .over(view::Live::Is(true), edges=(Some(x), None, Some(x), Some(0.0)))
+    .margin(view::Live::By(fn() {
+      let kb = card.keyboard_inset()
+      (0.0, 0.0, 0.0, if kb > 0.0 { mobile_tokens::composer_card_over_keyboard } else { mobile_tokens::foot_of(card) })
+    }))
+  }
+  // (attachments given once it is drawn pop in, the first ones too)
+  signals::after_flush(fn() { drawn.v = true })
+  card
+}

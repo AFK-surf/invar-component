@@ -1,0 +1,302 @@
+///| Date-grouped agenda rows (organism: `AgendaDay`, `AgendaRow`, `AgendaStatus`, `AgendaPeople`): a travel album's
+///| photo-shoot schedule on the canvas, grouped by day (`SectionHeader` Plain, `SeparatedGroup` rules between rows,
+///| `InlineEmpty` for an empty day).
+///|
+///| Each row pairs an optional square cover `Thumbnail` with a wrapping column of status `Tag`, `Headline` title,
+///| time (`clock` glyph + `Footnote`), optional location (`pin` glyph + `Footnote`) and optional participants
+///| (`AvatarStack` S). The status `Tag` stands in flow above the title, so it never covers the photograph's subject,
+///| never collides with words at any width or Dynamic Type scale, and keeps its place when there is no cover.
+///| A canceled item dims its cover (`agenda_canceled_alpha`) and sets its title in secondary ink while keeping its
+///| status tag at full strength. With `on_press`, the whole row is one target (`Pressable`, `RowWash`) pushing its
+///| detail page onto `NavStack`.
+
+import "mobile_tokens"
+import "ui_context"
+import "view"
+
+///| Whether the enclosing `AgendaDay` holds at least one row with a cover: rows without a cover in that day align
+///| their words and separators to `agenda_text_x` instead of jumping back to `page_x`.
+let agenda_day_has_cover_ctx : ui_context::Context[Bool] = ui_context::Context::new(fn() { false })
+
+///| Where an agenda item stands: none (normal upcoming), in progress (positive tag), canceled (danger tag, muted
+///| cover and title), or a custom label and tone.
+#derive(Eq)
+pub enum AgendaStatus {
+  AgendaNone
+  AgendaLive(String)
+  AgendaCanceled(String)
+  AgendaTag(String, TagTone)
+}
+
+///| The tag label and tone for `status` (`None` when no tag should be drawn).
+pub fn agenda_status_tag(status : AgendaStatus) -> Option[(String, TagTone)] {
+  match status {
+    AgendaNone => Option::None
+    AgendaLive(s) => if s == "" { Option::None } else { Some((s, TagTone::Positive)) }
+    AgendaCanceled(s) => if s == "" { Option::None } else { Some((s, TagTone::Danger)) }
+    AgendaTag(s, tone) => if s == "" { Option::None } else { Some((s, tone)) }
+  }
+}
+
+///| Whether `status` is canceled.
+pub fn agenda_status_is_canceled(status : AgendaStatus) -> Bool {
+  match status {
+    AgendaCanceled(_) => true
+    _ => false
+  }
+}
+
+///| Participants shown inside an agenda row (rendered via `AvatarStack` S, non-interactive because the whole row is
+///| the press target; the detail page carries the interactive `AvatarStack` opening `PeopleList`).
+pub struct AgendaPeople {
+  pub person : (Int) -> Participant
+  pub total : () -> Int
+  pub words : PeopleWords
+}
+
+///|
+pub fn AgendaPeople::new(
+  person~ : (Int) -> Participant,
+  total~ : () -> Int,
+  words~ : PeopleWords = people_words_en(),
+) -> AgendaPeople {
+  AgendaPeople::{ person, total, words }
+}
+
+///| One meta line: `icon` (`agenda_meta_glyph`, secondary ink) aligned to the first line's middle, beside wrapping
+///| Footnote `text`.
+fn agenda_row_meta(col : view::View, icon : String, text : () -> String, tabular~ : Bool = false) -> Unit {
+  let _ = col.box(fn(m : view::View) -> Unit {
+    let _ = m
+    .row(view::Live::Is(true))
+    .gap(view::Live::Is(mobile_tokens::agenda_meta_gap))
+    .lines_up(view::Live::Is(Some(view::Along::Start)))
+    let g = Glyph(m, name=icon, size=mobile_tokens::agenda_meta_glyph, ink=Ink::Secondary)
+    let _ = g.margin(view::Live::By(fn() {
+      let line = mobile_tokens::agenda_meta_style.line() * mobile_tokens::type_scale()
+      let top = (line - mobile_tokens::agenda_meta_glyph) / 2.0
+      (0.0, if top > 0.0 { top } else { 0.0 }, 0.0, 0.0)
+    }))
+    let words = Footnote(m, text~, ink=Ink::Secondary, lines=Lines::Wrap, tabular~)
+    let _ = gives_way(words)
+  })
+}
+
+///| What a screen reader reads for an agenda row: its title, status (if any), time, and location (if any).
+pub fn agenda_row_said(title : String, status : AgendaStatus, time : String, location : String) -> String {
+  let parts : Array[String] = []
+  if title != "" {
+    parts.push(title)
+  }
+  match agenda_status_tag(status) {
+    Some((s, _)) => parts.push(s)
+    None => ()
+  }
+  if time != "" {
+    parts.push(time)
+  }
+  if location != "" {
+    parts.push(location)
+  }
+  let mut out = ""
+  for i, p in parts {
+    if i > 0 {
+      out = out + ", "
+    }
+    out = out + p
+  }
+  out
+}
+
+///| One agenda row on the canvas: an optional `80×80` cover `Thumbnail` (`cover`), a wrapping column with an optional
+///| status `Tag` above the `Headline` `title`, `time` (`clock` glyph), optional `location` (`pin` glyph), and optional
+///| `people` (`AvatarStack` S). Inside an `AgendaDay` (`SeparatedGroup`), draws a `1pt` rule at `page_x` over every
+///| row after the first. With `on_press`, the whole row is one button with `RowWash` feedback.
+#render_thread
+pub fn AgendaRow(
+  parent : view::View,
+  title~ : () -> String,
+  time~ : () -> String,
+  location? : () -> String,
+  cover? : () -> String,
+  status~ : () -> AgendaStatus = fn() { AgendaStatus::AgendaNone },
+  people? : AgendaPeople,
+  on_press? : () -> Unit,
+) -> view::View {
+  parent.box(fn(row : view::View) -> Unit {
+    let align_cover = agenda_day_has_cover_ctx.untracked(row)
+    let has_own_cover = cover is Some(_)
+    let pad_start = if !has_own_cover && align_cover { mobile_tokens::agenda_text_x } else { mobile_tokens::page_x }
+    let sep_x = if has_own_cover || align_cover { mobile_tokens::agenda_text_x } else { mobile_tokens::page_x }
+    let _ = row
+    .row(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .fills_across(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Start)))
+    .gap(view::Live::Is(mobile_tokens::agenda_col_gap))
+    .padding(view::Live::Is((pad_start, mobile_tokens::agenda_pad_y, mobile_tokens::page_x, mobile_tokens::agenda_pad_y)))
+    separated_over(row, inset=SeparatorInset::Leading(sep_x), tone=SeparatorTone::Rule)
+    let build_content = fn(host : view::View) -> Unit {
+      match cover {
+        Some(src) => {
+          let th = Thumbnail(
+            host,
+            source=src,
+            size=ThumbnailSize::Box(mobile_tokens::agenda_thumb_w, mobile_tokens::agenda_thumb_h),
+            label=fn() { "" },
+            radius=SurfaceRadius::R(mobile_tokens::agenda_thumb_r),
+          )
+          let _ = th
+          .shrink(view::Live::Is(0.0))
+          .alpha(view::Live::By(fn() {
+            if agenda_status_is_canceled(status()) { mobile_tokens::agenda_canceled_alpha } else { 1.0 }
+          }))
+        }
+        None => ()
+      }
+      let _ = host.box(fn(col : view::View) -> Unit {
+        let _ = gives_way(col).gap(view::Live::Is(mobile_tokens::agenda_text_gap))
+        col.pick(status, fn(sv : view::View, st : AgendaStatus) -> Unit {
+          match agenda_status_tag(st) {
+            Some((lbl, tone)) => {
+              let _ = sv.box(fn(tr : view::View) -> Unit {
+                let _ = tr.row(view::Live::Is(true))
+                let _ = Tag(tr, label=fn() { lbl }, tone~)
+              })
+            }
+            None => ()
+          }
+        }, at_once=true, contents=true)
+        let _ = Label(
+          col,
+          text=title,
+          style=mobile_tokens::agenda_title_style,
+          ink_by=fn() {
+            ink_of(mobile_tokens::theme(col), if agenda_status_is_canceled(status()) { Ink::Secondary } else { Ink::Primary })
+          },
+          lines=Lines::Wrap,
+        )
+        agenda_row_meta(col, "clock", time, tabular=true)
+        match location {
+          Some(loc) =>
+          col.show(fn() { loc() != "" }, at_once=true, fn(lv : view::View) -> Unit {
+            agenda_row_meta(lv, "pin", loc)
+          })
+          None => ()
+        }
+        match people {
+          Some(p) =>
+          col.show(fn() { (p.total)() > 0 }, at_once=true, fn(pv : view::View) -> Unit {
+            let _ = pv.padding(view::Live::Is((0.0, mobile_tokens::agenda_people_above, 0.0, 0.0)))
+            let _ = AvatarStack(pv, person=p.person, total=p.total, size=AvatarSize::S, words=p.words, summary=true)
+          })
+          None => ()
+        }
+      })
+    }
+    let said = fn() {
+      let loc = match location {
+        Some(f) => f()
+        None => ""
+      }
+      agenda_row_said(title(), status(), time(), loc)
+    }
+    match on_press {
+      Some(f) => {
+        let _ = pressable(row, label=said, on_press=f, feel=PressFeel::RowWash)
+        let _ = row.box(fn(content : view::View) -> Unit {
+          let _ = gives_way(content)
+          .row(view::Live::Is(true))
+          .lines_up(view::Live::Is(Some(view::Along::Start)))
+          .gap(view::Live::Is(mobile_tokens::agenda_col_gap))
+          pressable_sink_of(content, by=row, scale=mobile_tokens::press_scale_row)
+          build_content(content)
+        })
+      }
+      None => {
+        build_content(row)
+        let _ = row.says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=said())) }))
+      }
+    }
+  })
+}
+
+///| One day's group in an agenda: a plain `SectionHeader` (`title`, optional `action`), then either its rows separated
+///| by `1pt` rules (`SeparatedGroup`) or, when `empty` is given, an `InlineEmpty` well inset by `group_x`. Set
+///| `has_cover=true` when at least one row in the day has a cover so cover-less siblings align their words and rules
+///| to `agenda_text_x` (`112pt`) without drawing a placeholder; leave `false` for all-no-cover days (no left hole).
+#render_thread
+pub fn AgendaDay(
+  parent : view::View,
+  title~ : () -> String,
+  action? : SectionAction,
+  empty? : () -> String,
+  has_cover~ : Bool = false,
+  children~ : (view::View) -> Unit = fn(_) { () },
+) -> view::View {
+  parent.box(fn(day : view::View) -> Unit {
+    let _ = day.shrink(view::Live::Is(0.0)).fills_across(view::Live::Is(true))
+    let _ = SectionHeader(day, title~, style=SectionStyle::Plain, action?=action)
+    match empty {
+      Some(msg) => {
+        let _ = PageInset(day, side=InsetSide::WellInset, below=mobile_tokens::agenda_day_empty_below, children=fn(i : view::View) -> Unit {
+          let _ = InlineEmpty(i, text=msg)
+        })
+      }
+      None => {
+        let _ = day.box(fn(rows : view::View) -> Unit {
+          let _ = rows.shrink(view::Live::Is(0.0)).fills_across(view::Live::Is(true))
+          SeparatedGroup::start(rows)
+          if has_cover {
+            agenda_day_has_cover_ctx.provide_is(rows, true)
+          }
+          children(rows)
+        })
+      }
+    }
+  })
+}
+
+///| A shoot detail page's header block: optional status `Tag`, `Title` (level 2, wrapping, secondary ink when
+///| canceled), time (`clock` + `Footnote`), and optional location (`pin` + `Footnote`), laid out on the text column
+///| so `mobile_pages` composes detail screens without raw layout calls.
+#render_thread
+pub fn AgendaDetailHead(
+  parent : view::View,
+  title~ : () -> String,
+  time~ : () -> String,
+  location? : () -> String,
+  status~ : () -> AgendaStatus = fn() { AgendaStatus::AgendaNone },
+) -> view::View {
+  parent.box(fn(h : view::View) -> Unit {
+    let _ = h.shrink(view::Live::Is(0.0)).fills_across(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::agenda_text_gap))
+    h.pick(status, fn(sv : view::View, st : AgendaStatus) -> Unit {
+      match agenda_status_tag(st) {
+        Some((lbl, tone)) => {
+          let _ = sv.box(fn(tr : view::View) -> Unit {
+            let _ = tr.row(view::Live::Is(true))
+            let _ = Tag(tr, label=fn() { lbl }, tone~)
+          })
+        }
+        None => ()
+      }
+    }, at_once=true, contents=true)
+    let _ = Label(
+      h,
+      text=title,
+      style=mobile_tokens::TextStyle::Title2,
+      ink_by=fn() {
+        ink_of(mobile_tokens::theme(h), if agenda_status_is_canceled(status()) { Ink::Secondary } else { Ink::Primary })
+      },
+      lines=Lines::Wrap,
+    )
+    agenda_row_meta(h, "clock", time, tabular=true)
+    match location {
+      Some(loc) =>
+      h.show(fn() { loc() != "" }, at_once=true, fn(lv : view::View) -> Unit {
+        agenda_row_meta(lv, "pin", loc)
+      })
+      None => ()
+    }
+  })
+}
