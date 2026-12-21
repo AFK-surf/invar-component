@@ -1,8 +1,11 @@
 """Builds the Inter faces invar-mobile carries (packages/mobile_tokens/fonts/Inter-*.ttf).
 
 From the five static Inter 4.1 fonts (https://github.com/rsms/inter, SIL Open Font License 1.1): the single-storey
-`a` (cv11) and the open figures (ss01) made each font's own shapes, then only the Latin a UI sets kept (Basic Latin,
-Latin-1, Latin Extended-A, typographic punctuation, currency signs and a few marks), hinting dropped.
+`a` (cv11) and the open figures (ss01) made each font's own shapes, the hyphen left out of the tabular figures (tnum:
+Inter draws `-` as wide as a figure there, so `-£4.80` reads `- £4.80` and `23-14-70` reads `23 - 14 - 70`; the minus
+sign `−` and the plus stay as wide as a figure), then only the Latin a UI sets kept (Basic Latin, Latin-1, Latin
+Extended-A, typographic punctuation, currency signs and a few marks), hinting dropped. Each face keeps its source's
+time stamp, so the same sources make the same bytes.
 
     pip install fonttools
     python3 scripts/subset_inter.py <dir of Inter-{Regular,Medium,SemiBold,Bold,Black}.ttf> packages/mobile_tokens/fonts
@@ -61,11 +64,39 @@ def freeze(font):
     return len(shapes)
 
 
+# What the tabular figures (tnum) leave as they are: the hyphen-minus keeps its own narrow advance.
+UNTABULAR = [0x002D]
+
+
+def untabulate(font):
+    """The tnum substitutions of the characters in UNTABULAR dropped, so they keep their own advance set tabular."""
+    cmap = font.getBestCmap()
+    names = {cmap[c] for c in UNTABULAR if c in cmap}
+    gsub = font["GSUB"].table
+    dropped = 0
+    for record in gsub.FeatureList.FeatureRecord:
+        if record.FeatureTag != "tnum":
+            continue
+        for index in record.Feature.LookupListIndex:
+            lookup = gsub.LookupList.Lookup[index]
+            for sub in lookup.SubTable:
+                if lookup.LookupType == 7:
+                    sub = sub.ExtSubTable
+                mapping = getattr(sub, "mapping", None)
+                if not mapping:
+                    continue
+                for name in names & set(mapping):
+                    del mapping[name]
+                    dropped += 1
+    return dropped
+
+
 def main(src, dst):
     os.makedirs(dst, exist_ok=True)
     for weight in WEIGHTS:
-        font = TTFont(os.path.join(src, f"Inter-{weight}.ttf"))
+        font = TTFont(os.path.join(src, f"Inter-{weight}.ttf"), recalcTimestamp=False)
         swapped = freeze(font)
+        untabular = untabulate(font)
         options = subset.Options()
         options.layout_features = FEATURES
         options.hinting = False
@@ -78,7 +109,7 @@ def main(src, dst):
         subsetter.subset(font)
         out = os.path.join(dst, f"Inter-{weight}.ttf")
         font.save(out)
-        print(f"{out}: {os.path.getsize(out)} bytes, {len(font.getGlyphOrder())} glyphs, {swapped} alternates frozen")
+        print(f"{out}: {os.path.getsize(out)} bytes, {len(font.getGlyphOrder())} glyphs, {swapped} alternates frozen, {untabular} left untabular")
 
 
 if __name__ == "__main__":

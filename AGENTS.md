@@ -19,16 +19,20 @@ The rules below are of two kinds; tell them apart before changing anything.
   shape, `key_corner`, never a roundness squaring a capsule); a finger followed `1:1` and its speed
   handed to the spring; every way interruptible, nothing laid out on a frame of motion or of a look switched
   (`laid == 0`), zero frames at rest; the four layers; tokens before values. No preset moves any of it, and there is no
-  free `EdgeStyle` (`MobileEdge::Crisp` is one fixed line of the well's grey), no density shift, no `Instant` motion and no general `Card` on mobile.
+  free `EdgeStyle` (`MobileEdge::Subtle` and `Crisp` are two fixed lines worked out of the well), no density shift, no `Instant` motion and no general `Card` on mobile.
 - **Layer B, the look (a default, then a product's).** The library's own look (white paper, the blue accent, pure
   greys, soft solid shadows, Inter, the native springs) is `MobilePreset::default()`, and `Theme::from_preset` of it is
   `Theme::light()` / `dark()` value for value (`preset_test`). A product turns it only through a `MobilePreset`
   (`provide_preset`) or, for a subtree, `provide_look(v, fn(p) { ... })`: its accent or brand seed, neutral chroma, its
   commit's colour, roundness, finish, motion feel, faces, material, and (`look.pion`) how its accent's solid grounds
-  are drawn (`AccentFill::Vivid`: the brand's own colour, its words `4.5:1` on it), its canvas tone (`OledBlack`,
-  `Tinted`), its tab bar (`TabBarStyle::Docked`, `tab_labels`), its button shape (`MobileButtonShape::Rounded`), a crisp
-  line round cards and fields (`MobileEdge::Crisp`, never round one inside another), a tactile key's lip
-  (`MobileFinish::Tactile3D`) and how heavy its figures and titles stand (`DisplayWeight`, `w_black` for those alone).
+  are drawn (`AccentFill::Vivid`: the brand's own colour, its words the brand's or worked out, `vivid_on`), its canvas tone (`OledBlack`,
+  `Tinted`), its tab bar (`TabBarStyle::Docked`, `tab_labels`, a framed chosen tab `DockedTabSelection::FramedBox`), its
+  button shape (`MobileButtonShape::Rounded`), a line round cards and fields (`MobileEdge::Subtle` a hairline,
+  `Crisp`, never round one inside another), a sharp look's corners (`Roundness::Sharp`), a tactile key's lip
+  (`MobileFinish::Tactile3D`: a lined key's lip its line's colour), the brand's own words on its keys (`brand_on`, kept
+  as said above `brand_declared_least`), its words' ink apart from its fill (`brand_ink`), its tones (`BrandTones`), a
+  switch's tint (`SwitchTint`), whether rows are ruled (`row_dividers`) and how heavy its figures and titles stand
+  (`DisplayWeight`, `w_black` for those alone).
   Each is a product's opt-in: the rules below that name a capsule button, a borderless field, a floating tab bar or the
   four weights say the library's own look, and a look that turns them keeps every Layer A rule. What a component draws comes of the theme by role
   (`ButtonStyle`, `SurfaceTone`, `Theme::corner`, `motion_feel_ctx`), never a colour, a radius or a spring of its own:
@@ -53,7 +57,9 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   over what scrolls under it says how it is glass (`surface`'s `liquid`: the tab bar, a page's round buttons and their
   capsules, a sheet's head, a menu, a popover, and the knob a finger lifts into a lens), drawn by the one atom
   `a_liquid_glass.pion` (the only file that touches `paint`'s glass or `View::glass`), every number of it in
-  `mobile_tokens/src/liquid_glass.pion`. `Solid` draws no glass at all, and glass the system draws solid (less
+  `mobile_tokens/src/liquid_glass.pion`. A product may opt its docked bars alone into frosted glass
+  (`SurfaceMaterial::Frosted`: what scrolls under a docked tab bar blurred through its own ground, no lens, drawn by the
+  same atom, `frosted_glass`; at rest, the one blur a product may say), the rest of its chrome solid. `Solid` draws no glass at all, and glass the system draws solid (less
   transparency, a device slowed by its heat) is drawn as `Solid`. No blur pass, no `lg` / `glass` packages. Two
   blurs, both only on their way, never at rest: a single figure's motion blur while it turns in or out
   (`AmountDisplay`), none from `amount_blur_done` of its way; and a glass menu's rows coming into focus and going out of
