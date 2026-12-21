@@ -13,8 +13,7 @@
 ///| across one over another, the commit on top (the footer wraps the other way round, as shadcn's `flex-col-reverse`).
 ///|
 ///| It comes in over the scrim fading in: grown from `dialog_from_scale` about its middle and transparent, to whole on
-///| `m_dialog` (`Motion::Large`), scaled and faded on the compositor alone (a tray whose steps morph rises
-///| `dialog_rise` instead: its steps are measured as drawn). It
+///| `m_dialog` (`Motion::Large`), scaled and faded on the compositor alone. It
 ///| is made and laid out on the frame it is asked on and drawn from the next, so no frame of its motion lays anything out.
 ///| `Escape`, the × or a press on the scrim cancel it; an answer runs as it goes. Going, it shrinks back on the quicker
 ///| `m_dialog_close` and lets go of the window from its first frame: presses, the keyboard and the screen reader go to
@@ -285,20 +284,31 @@ fn dialog_present(
     let reach = if grows { desktop_tokens::dialog_grow_reach } else { desktop_tokens::dialog_rise }
     desktop_tokens::go_way(shown, s, to, spec, reach~, marks_turn=true, reduced_fade_ms=desktop_tokens::fade_out_ms)
   }
-  go(1.0)
-  // (its card drawn from the frame after the one that makes and lays it out; at once where it carries one drawn)
+  // (on its way out from the moment it starts: what is under it takes presses and keys from then)
+  let closing = signals::signal(false)
+  // (its card drawn from the frame after the one that makes and lays it out; at once where it carries one drawn.
+  // For a fresh open, `shown` starts from `0.0` in lockstep with `drawn.set(true)` right after the layout frame so
+  // the scrim and card emerge together from alpha `0` with zero first-frame pop)
   let drawn = signals::signal(carried is Some(_))
   let hook : signals::Ref[Int] = ui::ref_new(0)
-  if carried is None {
+  if carried is Some(_) {
+    go(1.0)
+  } else {
     hook.v = ui::on_before_frame(fn() {
       ui::remove_before_frame(hook.v)
       hook.v = 0
-      ui::after_frame(fn() { drawn.set(true) })
+      ui::after_frame(fn() {
+        if !signals::untracked(fn() { closing.get() }) {
+          let t = s.logic_at()
+          let spec = if faded { desktop_tokens::m_fade_out } else { desktop_tokens::m_dialog }
+          let reach = if grows { desktop_tokens::dialog_grow_reach } else { desktop_tokens::dialog_rise }
+          desktop_tokens::put_way_at(shown, s, 0.0, 1.0, spec, t, reach~)
+          drawn.set(true)
+        }
+      })
     })
   }
   let _ = s.owns(fn() { if hook.v != 0 { ui::remove_before_frame(hook.v) } })
-  // (on its way out from the moment it starts: what is under it takes presses and keys from then)
-  let closing = signals::signal(false)
   let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
   let down = fn() {
     closing.set(true)
@@ -329,7 +339,12 @@ fn dialog_present(
     Some(f) => f
     None => cancel
   })
-  dialog_scrim(s, fn(t) { shown.value_at(t) }, fn(t) { shown.goes_at(t) }, if scrim_cancels { Some(cancel) } else { None })
+  dialog_scrim(
+    s,
+    fn(t) { if signals::untracked(fn() { drawn.get() }) { shown.value_at(t) } else { 0.0 } },
+    fn(t) { !signals::untracked(fn() { drawn.get() }) || shown.goes_at(t) },
+    if scrim_cancels { Some(cancel) } else { None },
+  )
   // (its height changed at rest (what it holds changed): drawn from the height it had to the new, nothing in it
   // jumping: `CardMorph`, its middle kept where it was by moving it half as far as its top goes)
   let morph = CardMorph::new()
@@ -361,12 +376,24 @@ fn dialog_present(
     let _ = col.box(fn(c : view::View) -> Unit {
       // (solid, or the suite's liquid glass where its material says so: switched while it is up, nothing laid out)
       let _ = surface(c, SurfaceKind::Dialog, lift=SurfaceLift::Overlay, liquid=LiquidLook::sheet(overlay=true), drawn_by=fn() {
+        let _ = morph.follow()
         let tall = morph.drawn(c, desktop_tokens::theme(c).corner(desktop_tokens::r_dialog))
         let more = wide.shown(c)
-        if more == 0.0 {
+        let sc = if faded || !grows {
+          1.0
+        } else {
+          let k = shown.shown(c)
+          let k = if k < 0.0 { 0.0 } else if k > 1.0 { 1.0 } else { k }
+          desktop_tokens::dialog_from_scale + (1.0 - desktop_tokens::dialog_from_scale) * k
+        }
+        let dx = (tall.dx - more / 2.0) * sc
+        let dy = tall.dy * sc
+        let dw = (tall.dw + more) * sc
+        let dh = tall.dh * sc
+        if dx == 0.0 && dy == 0.0 && dw == 0.0 && dh == 0.0 {
           tall
         } else {
-          view::GroundShape::{ ..tall, dx: tall.dx - more / 2.0, dw: tall.dw + more }
+          view::GroundShape::{ ..tall, dx, dy, dw, dh }
         }
       })
       let _ = c
@@ -386,12 +413,13 @@ fn dialog_present(
         }
       }))
       // (its height as laid out, against the one before: told as it is laid out, before that frame is drawn, so the
-      // frame laid out anew is drawn from the old height)
-      let told = c.on_layout(fn(_x : Double, _y : Double, w : Double, h : Double) {
+      // frame laid out anew is drawn from the old height; read unscaled `laid_size()` so parent scale never skews morph)
+      let told = c.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) {
+        let (w, h) = signals::untracked(fn() { c.laid_size() })
         if h > 0.0 {
           // (the moment the frame laid out anew is drawn at: the card goes on from where that frame would draw it; its
-          // size goes as soon as it is drawn, coming in or not: its coming in only moves it and fades it, so a step
-          // pushed as it rises goes from the height it is drawn at, never a jump to the new)
+          // size goes as soon as it is drawn, coming in or not: its coming in only scales/moves and fades it, so a step
+          // pushed as it opens goes from the height it is drawn at, never a jump to the new)
           let t = s.logic_at()
           let goes = !faded && signals::untracked(fn() { drawn.get() })
           morph.told(c, h, t, goes~)

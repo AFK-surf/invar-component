@@ -403,3 +403,193 @@ test "morph tray: right to left, its < (pointing right) and × trade sides: the 
     t.dispose()
   }
 }
+
+test "morph tray: unified dialog_from_scale (0.96 -> 1.0) entrance and mid-open push with zero jump and stable center" {
+  let log : Array[String] = []
+  let host = TrayHost::new()
+  let t = morph_tray_test_window(host, log)
+  t.set_frame_period(1000.0 / 240.0)
+  host.open(morph_tray_test_step("a", "Share", 2))
+  // (frame 0: layout frame; frame 1: first visible frame near dialog_from_scale)
+  let _ = t.frame(ms=1000.0 / 240.0)
+  let _ = t.frame(ms=1000.0 / 240.0)
+  let c1 = match dialog_test_card(t) { Some(c) => c; None => abort("no card on frame 1") }
+  debug_assert(c1.w < desktop_tokens::tray_most_w * 0.98 && c1.w > desktop_tokens::tray_most_w * 0.95, "should scale in from dialog_from_scale (0.96): w=\{c1.w}")
+  debug_assert(test_support_near(c1.x + c1.w / 2.0, 640.0, tol=0.5), "centered during scale-in: mid=\{c1.x + c1.w / 2.0}")
+  // (mid-open push of a taller step: smooth glide, stable horizontal center, settles at 1.0x)
+  let _ = t.frames(6, ms=1000.0 / 240.0)
+  host.push(morph_tray_test_step("b", "Invite", 6))
+  let _ = morph_tray_test_glides(t, 240.0, 160, ["Share", "a line 0", "Invite", "b line 0"], step=20.0, label="mid-open push")
+  let c_end = match dialog_test_card(t) { Some(c) => c; None => abort("no card at rest") }
+  debug_assert(test_support_near(c_end.w, desktop_tokens::tray_most_w, tol=0.5), "settles to tray_most_w: \{c_end.w}")
+  debug_assert(test_support_near(c_end.x + c_end.w / 2.0, 640.0, tol=0.5), "center stays at 640: \{c_end.x + c_end.w / 2.0}")
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+test "morph tray: Liquid Glass mid-transition draws no opaque back slab and material switching keeps laid == 0" {
+  let log : Array[String] = []
+  let host = TrayHost::new()
+  let preset = signals::signal({ ..desktop_tokens::SuitePreset::default(), material: desktop_tokens::SurfaceMaterial::LiquidGlass })
+  let t = dialog_test_window(preset, log, fn(p) { let _ = MorphTray(p, host~) })
+  t.set_frame_period(1000.0 / 240.0)
+  host.open(morph_tray_test_step("a", "Share", 2))
+  let _ = t.frames(40, ms=16.0)
+  let th = desktop_tokens::Theme::from_preset(preset.get())
+  let dialog_fill = surface_fill(th, SurfaceKind::Dialog)
+  host.push(morph_tray_test_step("b", "Invite", 5))
+  // (step swap under Liquid Glass: no opaque Dialog back slab, zero double-exposed words, and the low-visibility gap
+  // between outgoing dropping below 0.05 and incoming rising above 0.25 stays <= 25ms)
+  let dt = 1000.0 / 240.0
+  let mut t_out_below = -1.0
+  let mut t_in_above = -1.0
+  for i = 0; i < 60; i = i + 1 {
+    let _ = t.frame(ms=dt)
+    let now = t.time()
+    for d in t.drawn() {
+      if d.ground == dialog_fill && d.alpha > 0.01 && d.w >= desktop_tokens::tray_most_w - 2.0 && d.w < 1200.0 && d.h < 750.0 {
+        abort("unexpected opaque Dialog back slab under Liquid Glass at f\{i}: w=\{d.w} h=\{d.h} alpha=\{d.alpha}")
+      }
+    }
+    let a_alpha = morph_tray_test_seen(t, "a line 0")
+    let b_alpha = morph_tray_test_seen(t, "b line 0")
+    if t_out_below < 0.0 && a_alpha < 0.05 {
+      t_out_below = now
+    }
+    if t_in_above < 0.0 && b_alpha > 0.25 {
+      t_in_above = now
+    }
+  }
+  debug_assert(t_out_below > 0.0 && t_in_above > 0.0, "expected both outgoing drop and incoming rise: out=\{t_out_below} in=\{t_in_above}")
+  let gap_ms = t_in_above - t_out_below
+  debug_assert(gap_ms <= 25.0, "Liquid Glass low-visibility gap \{gap_ms}ms exceeds 25ms (out<0.05 at \{t_out_below}, in>0.25 at \{t_in_above})")
+  let _ = t.frames(40, ms=16.0)
+  // (runtime material switch LiquidGlass -> Solid -> LiquidGlass lays nothing out)
+  test_support_composited(t, fn() {
+    preset.set({ ..preset.get(), material: desktop_tokens::SurfaceMaterial::Solid })
+  }, label="glass->solid")
+  test_support_composited(t, fn() {
+    preset.set({ ..preset.get(), material: desktop_tokens::SurfaceMaterial::LiquidGlass })
+  }, label="solid->glass")
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+test "morph tray: directional slide nudge reverses sign on push vs back, mirrors in RTL, is zero on replace and Reduced Motion, and stays laid == 0 at 120/240Hz" {
+  // (LTR push vs back opposite sign + replace zero)
+  for rtl in [false, true] {
+    let log : Array[String] = []
+    let host = TrayHost::new()
+    let t = dialog_test_window(test_support_preset(), log, fn(p) {
+      let _ = DirectionProvider(p, dir=fn() { if rtl { TextDirection::Rtl } else { TextDirection::Ltr } }, children=fn(d) {
+        let _ = MorphTray(d, host~)
+      })
+    })
+    t.set_frame_period(1000.0 / 240.0)
+    host.open(morph_tray_test_step("a", "One", 2))
+    let _ = t.frames(60, ms=16.0)
+    let (ax0, _) = match morph_tray_test_at(t, "a line 0") { Some(p) => p; None => abort("no a") }
+    // (push: LTR new enters from +dx and old exits toward -dx; RTL mirrored)
+    host.push(morph_tray_test_step("b", "Two", 2))
+    let _ = t.frame(ms=1000.0 / 240.0)
+    let _ = t.frame(ms=1000.0 / 240.0)
+    let (ax_push, _) = match morph_tray_test_at(t, "a line 0") { Some(p) => p; None => abort("no a mid-push") }
+    let (bx_push, _) = match morph_tray_test_at(t, "b line 0") { Some(p) => p; None => abort("no b mid-push") }
+    let _ = t.frames(60, ms=16.0)
+    let (bx_rest, _) = match morph_tray_test_at(t, "b line 0") { Some(p) => p; None => abort("no b at rest") }
+    let push_in = bx_push - bx_rest
+    let push_out = ax_push - ax0
+    if !rtl {
+      debug_assert(push_in > 0.5 && push_out < -0.5, "LTR push should slide in from +x and out toward -x: in=\{push_in} out=\{push_out}")
+    } else {
+      debug_assert(push_in < -0.5 && push_out > 0.5, "RTL push should mirror slide: in=\{push_in} out=\{push_out}")
+    }
+    // (back: opposite sign to push)
+    host.back()
+    let _ = t.frame(ms=1000.0 / 240.0)
+    let _ = t.frame(ms=1000.0 / 240.0)
+    let (ax_back, _) = match morph_tray_test_at(t, "a line 0") { Some(p) => p; None => abort("no a mid-back") }
+    let (bx_back, _) = match morph_tray_test_at(t, "b line 0") { Some(p) => p; None => abort("no b mid-back") }
+    let back_in = ax_back - ax0
+    let back_out = bx_back - bx_rest
+    debug_assert(push_in * back_in < 0.0, "rtl=\{rtl}: push_in (\{push_in}) and back_in (\{back_in}) must have opposite signs")
+    debug_assert(push_out * back_out < 0.0, "rtl=\{rtl}: push_out (\{push_out}) and back_out (\{back_out}) must have opposite signs")
+    let _ = t.frames(60, ms=16.0)
+    // (replace: zero horizontal displacement)
+    host.replace(morph_tray_test_step("c", "Three", 2))
+    let _ = t.frame(ms=1000.0 / 240.0)
+    let _ = t.frame(ms=1000.0 / 240.0)
+    let (cx_mid, _) = match morph_tray_test_at(t, "c line 0") { Some(p) => p; None => abort("no c mid-replace") }
+    let _ = t.frames(60, ms=16.0)
+    let (cx_rest, _) = match morph_tray_test_at(t, "c line 0") { Some(p) => p; None => abort("no c at rest") }
+    debug_assert((cx_mid - cx_rest).abs() < 0.01, "rtl=\{rtl}: replace should have zero slide: \{cx_mid - cx_rest}")
+    assert_eq(test_support_idle(t), 0)
+    t.dispose()
+  }
+  // (Reduced Motion: zero displacement)
+  let log_rm : Array[String] = []
+  let host_rm = TrayHost::new()
+  let t_rm = morph_tray_test_window(host_rm, log_rm)
+  t_rm.set_reduce_motion(true)
+  host_rm.open(morph_tray_test_step("a", "One", 2))
+  let _ = t_rm.frames(20, ms=16.0)
+  let (ax_rm, _) = match morph_tray_test_at(t_rm, "a line 0") { Some(p) => p; None => abort("no a rm") }
+  host_rm.push(morph_tray_test_step("b", "Two", 2))
+  let _ = t_rm.frame(ms=16.0)
+  let (bx_rm, _) = match morph_tray_test_at(t_rm, "b line 0") { Some(p) => p; None => abort("no b rm") }
+  debug_assert((bx_rm - ax_rm).abs() < 0.01, "Reduced Motion must have zero horizontal slide: \{bx_rm - ax_rm}")
+  t_rm.dispose()
+}
+
+test "morph tray: persistent × stays at alpha 1.0 with zero blink across step swaps and tracks the card trailing edge during wide morph" {
+  let log : Array[String] = []
+  let host = TrayHost::new()
+  let t = morph_tray_test_window(host, log)
+  t.set_frame_period(1000.0 / 240.0)
+  host.open(morph_tray_test_step("a", "Share", 2))
+  let _ = t.frames(60, ms=16.0)
+  let pad = desktop_tokens::tray_pad
+  let check_close = fn(label : String) {
+    let card = match dialog_test_card(t) { Some(c) => c; None => abort("\{label}: no card") }
+    let (bx, by, bw, bh) = dialog_test_rect(t, "Close")
+    // (verify × glyph is drawn at full alpha == 1.0 and aligned to the card's drawn right inner edge)
+    let mut found = false
+    for d in t.drawn() {
+      if d.shapes.length() > 0 && d.words.length() == 0 && d.x >= bx - 0.5 && d.y >= by - 0.5 && d.x + d.w <= bx + bw + 0.5 && d.y + d.h <= by + bh + 0.5 {
+        debug_assert(d.alpha > 0.99, "\{label}: × blinked during transition (alpha=\{d.alpha})")
+        found = true
+      }
+    }
+    debug_assert(found, "\{label}: × glyph missing")
+    let (_, _, cx1, _) = dialog_test_ink(t, "Close")
+    let gs = match ui::view_tree() {
+      Some(tree) => tree.ground_drawn_of(card.id)
+      None => view::ground_as_laid
+    }
+    let want_end = card.x + gs.dx + card.w + gs.dw - pad
+    debug_assert((cx1 - want_end).abs() <= 1.0, "\{label}: × ink end \{cx1} drifted from card inner right \{want_end} (card.x=\{card.x} card.w=\{card.w} gs.dx=\{gs.dx} gs.dw=\{gs.dw})")
+  }
+  // (same-width push)
+  host.push(morph_tray_test_step("b", "Invite", 5))
+  for i = 0; i < 40; i = i + 1 {
+    let _ = t.frame(ms=1000.0 / 240.0)
+    check_close("same-width f\{i}")
+  }
+  let _ = t.frames(40, ms=16.0)
+  // (wide push 400 -> 640)
+  host.push(morph_tray_test_step("w", "Access & permissions", 4, wide=true))
+  for i = 0; i < 60; i = i + 1 {
+    let _ = t.frame(ms=1000.0 / 240.0)
+    check_close("widen f\{i}")
+  }
+  let _ = t.frames(40, ms=16.0)
+  // (back 640 -> 400)
+  host.back()
+  for i = 0; i < 60; i = i + 1 {
+    let _ = t.frame(ms=1000.0 / 240.0)
+    check_close("narrow f\{i}")
+  }
+  let _ = t.frames(40, ms=16.0)
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}

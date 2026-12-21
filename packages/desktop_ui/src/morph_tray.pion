@@ -62,6 +62,8 @@ pub struct TrayHost {
   closing : signals::Ref[Option[() -> Unit]]
   asked : signals::Signal[Int]
   going : signals::Ref[Option[motion::NodeWay]]
+  // (last step transition direction: `+1` push, `-1` back, `0` replace / open)
+  dir : signals::Ref[Int]
 }
 
 ///|
@@ -77,6 +79,7 @@ pub fn TrayHost::new() -> TrayHost {
     closing: ui::ref_new(None),
     asked: signals::signal(0),
     going: ui::ref_new(None),
+    dir: ui::ref_new(0),
   }
 }
 
@@ -143,6 +146,7 @@ fn TrayHost::pane_drawn(self : TrayHost, key : String, on : Bool) -> Unit {
 fn TrayHost::let_go(self : TrayHost) -> Unit {
   self.closing.v = None
   self.going.v = None
+  self.dir.v = 0
   self.steps.v = []
   self.known.v = []
   self.keys.set([])
@@ -157,6 +161,7 @@ pub fn TrayHost::open(self : TrayHost, first : TrayStep, close_label~ : String =
   }
   self.close_label.v = close_label
   self.back_label.v = back_label
+  self.dir.v = 0
   self.known.v = []
   self.set_steps([first])
   view::transition(fn() {
@@ -167,6 +172,7 @@ pub fn TrayHost::open(self : TrayHost, first : TrayStep, close_label~ : String =
 
 ///| Go on to `step`, the same card going there from where it is drawn.
 pub fn TrayHost::push(self : TrayHost, step : TrayStep) -> Unit {
+  self.dir.v = 1
   let now = self.steps.v.copy()
   now.push(step)
   self.set_steps(now)
@@ -174,6 +180,7 @@ pub fn TrayHost::push(self : TrayHost, step : TrayStep) -> Unit {
 
 ///| Put `step` in the place of the step up now (no way back to that one).
 pub fn TrayHost::replace(self : TrayHost, step : TrayStep) -> Unit {
+  self.dir.v = 0
   let now = self.steps.v.copy()
   if now.length() > 0 {
     let _ = now.pop()
@@ -186,6 +193,7 @@ pub fn TrayHost::replace(self : TrayHost, step : TrayStep) -> Unit {
 pub fn TrayHost::back(self : TrayHost) -> Unit {
   let now = self.steps.v
   if now.length() > 1 {
+    self.dir.v = -1
     let fewer = now.copy()
     let _ = fewer.pop()
     self.set_steps(fewer)
@@ -273,15 +281,33 @@ fn morph_tray_up(s : view::View, host : TrayHost, mine : Int, layer : view::View
         None => CardMorph::new()
       }
       let _ = card.box(fn(area : view::View) -> Unit {
-        step_crossfade_flow(area, morph~, now=top_key, ground=SurfaceKind::Dialog, pane=fn(p : view::View, key : String, _on : () -> Bool, _crowded : () -> Bool) -> Unit {
+        step_crossfade_flow(area, morph~, now=top_key, ground=SurfaceKind::Dialog, dir=fn() { host.dir.v }, pane=fn(p : view::View, key : String, _on : () -> Bool, _crowded : () -> Bool) -> Unit {
           match host.step_of(key) {
             Some(step) => morph_tray_pane(p, host, step, layer)
             None => ()
           }
         })
       })
+      // (persistent top-end × anchored to the card above `step_crossfade_flow` so it never blinks across step swaps
+      // and rides the card's drawn trailing edge smoothly during width morphs)
+      let close_label = host.close_label.v
+      let _ = card.box(fn(chrome : view::View) -> Unit {
+        let _ = chrome
+        .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
+        .row(view::Live::Is(true))
+        .lies_along(view::Live::Is(view::Lies::End))
+        .points(view::Live::Is(false))
+        .padding(view::Live::By(fn() {
+          let pad = desktop_tokens::theme(chrome).gap(desktop_tokens::tray_pad)
+          (pad, pad, pad, 0.0)
+        }))
+        let _ = desktop_tokens::moved_by_way(chrome, morph.wide_way(), fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+          let dx = morph.wider_at(t) / 2.0
+          (if signals::untracked(fn() { chrome.dir_is_rtl() }) { -dx } else { dx }, 0.0)
+        }, until=fn() { morph.follow() })
+        let _ = dialog_edge_close(chrome, close_label, fn() { host.close() })
+      })
     },
-    grows=false,
   )
   host.closing.v = Some(close)
 }
@@ -310,7 +336,6 @@ fn morph_tray_pane(p : view::View, host : TrayHost, step : TrayStep, layer : vie
   // (one pane of its step drawn: the step known while it is, forgotten once none is)
   host.pane_drawn(step.key, true)
   let _ = p.owns(fn() { host.pane_drawn(step.key, false) })
-  let close_label = host.close_label.v
   let back_label = host.back_label.v
   let _ = p.box(fn(head : view::View) -> Unit {
     let _ = head
@@ -318,15 +343,16 @@ fn morph_tray_pane(p : view::View, host : TrayHost, step : TrayStep, layer : vie
     .fills_across(view::Live::Is(true))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     .gap(view::Live::By(fn() { desktop_tokens::theme(head).gap(desktop_tokens::tray_head_gap) }))
-    // (the `<` and the ×, their inks on the lines the title and the answers keep, at the head's start and end)
+    // (the `<` stands on the start line; the title reserves room at its end for the card-anchored ×)
     if depth > 0 {
       let _ = dialog_edge_back(head, back_label, fn() { host.back() })
     }
     let _ = head.box(fn(words : view::View) -> Unit {
-      let _ = gives_way(words)
+      let _ = gives_way(words).margin_logical(view::Live::By(fn() {
+        (0.0, desktop_tokens::dialog_close_d + desktop_tokens::theme(words).gap(desktop_tokens::dialog_close_gap), 0.0, 0.0)
+      }))
       let _ = Label(words, text=fn() { step.title }, style=desktop_tokens::TextStyle::Headline, weight=desktop_tokens::w_semibold, lines=Lines::One)
     })
-    let _ = dialog_edge_close(head, close_label, fn() { host.close() })
   })
   let _ = p.box(fn(body : view::View) -> Unit {
     let _ = body.fills_across(view::Live::Is(true))

@@ -48,14 +48,14 @@ pub struct CardMorph {
 
 ///| A card not laid out yet: its first height is where it starts, drawn as laid. `from`: a height it is known to have
 ///| been drawn at before (a slot over the words shown empty, `0`), so its first height goes on from there. `grow` and
-///| `shrink`: the springs it goes taller and shorter on (both `m_dialog` where not given; a card that shrinks as
-///| something is taken away goes quicker than it grew, as every exit does).
+///| `shrink`: the springs it goes taller/wider and shorter/narrower on (`m_card_morph_grow` and `m_card_morph_shrink`
+///| where not given; contracting goes quicker than expanding, as every exit does).
 pub fn CardMorph::new(from? : Double, grow? : motion::Spec, shrink? : motion::Spec) -> CardMorph {
   CardMorph::{
     more: motion::NodeWay::new(0.0),
     laid: signals::ref_new(from.unwrap_or(-1.0)),
-    grow: grow.unwrap_or(desktop_tokens::m_dialog),
-    shrink: shrink.unwrap_or(desktop_tokens::m_dialog),
+    grow: grow.unwrap_or(desktop_tokens::m_card_morph_grow),
+    shrink: shrink.unwrap_or(desktop_tokens::m_card_morph_shrink),
     told_n: signals::signal(0),
     wide: motion::NodeWay::new(0.0),
     wide_laid: signals::ref_new(-1.0),
@@ -92,8 +92,8 @@ pub fn CardMorph::told(self : CardMorph, v : view::View, h : Double, t : Double,
 }
 
 ///| `v` (the card) told it is laid out `w` wide at `t`: from the width it was drawn at, on to `w` as fast as it went, on
-///| `m_dialog`, about its middle, where `goes`; else `w` at once. What keeps to its width (`CardMorph::hears_wide`) told
-///| by how much wider it is laid out, at `t`, once its way is put. Whether it was put anew.
+///| `grow` when widening or `shrink` when narrowing, about its middle, where `goes`; else `w` at once. What keeps to its
+///| width (`CardMorph::hears_wide`) told by how much wider it is laid out, at `t`, once its way is put. Whether it was put anew.
 pub fn CardMorph::told_wide(self : CardMorph, v : view::View, w : Double, t : Double, goes~ : Bool) -> Bool {
   let was = self.wide_laid.v
   self.wide_laid.v = w
@@ -105,9 +105,12 @@ pub fn CardMorph::told_wide(self : CardMorph, v : view::View, w : Double, t : Do
   } else {
     let speed = self.wide.speed_at(t)
     let from = self.wide.value_at(t) + was - w
-    desktop_tokens::put_way_at(self.wide, v, from, 0.0, desktop_tokens::m_dialog, t, reach=1.0, tint=0.0)
+    // (when reversing mid-flight against existing momentum, use `m_dialog` so a wide card turns smoothly without a
+    // high-frequency whip-back jolt; normal widening/narrowing still uses `grow`/`shrink`)
+    let spec = if from * speed > 0.0 { desktop_tokens::m_dialog } else { self.spec_to(from, 0.0) }
+    desktop_tokens::put_way_at(self.wide, v, from, 0.0, spec, t, reach=1.0, tint=0.0)
     // (turned back on its way, or past its end and back: said so, as `CardMorph::told` says it)
-    card_morph_turns(v, desktop_tokens::m_dialog, from, speed, t)
+    card_morph_turns(v, spec, from, speed, t)
   }
   for h in self.wide_heard.v {
     (h.1)(w - was, t)
@@ -234,8 +237,10 @@ pub fn CardMorph::keeps_foot(v : view::View) -> view::View {
 }
 
 ///| The steps of a card in `area`, by key: `now` the one shown (followed; `""` none, all going out), `ground` the kind of
-///| the card's surface (what the one coming in is backed with while another is still there; `fill_by` its colour where
-///| the card's ground is not its kind's own, followed), `pane` what makes a step
+///| the card's surface (what the one coming in is backed with while another is still there on Solid surfaces; `fill_by`
+///| its colour where the card's ground is not its kind's own, followed), `dir` optional navigation direction (`+1` push,
+///| `-1` back, `0` replace; adds a subtle `step_slide_dx` directional nudge on the compositor, mirrored in RTL and
+///| disabled under Reduced Motion), `pane` what makes a step
 ///| in its node, told its key, whether it is the one shown and whether another is still there with it (both followed).
 ///| Where each pane is laid out is `pane`'s to say (laid over what holds it while another is there with it, so the one
 ///| shown lies over the one it leaves, never beside it in its flow); how opaque it is drawn, this one's.
@@ -245,7 +250,26 @@ pub fn step_crossfade(
   now~ : () -> String,
   ground~ : SurfaceKind,
   fill_by? : () -> Int64,
+  dir~ : () -> Int = fn() { 0 },
   pane~ : (view::View, String, () -> Bool, () -> Bool) -> Unit,
+) -> Unit {
+  step_crossfade_core(area, now~, ground~, fill_by?=fill_by, dir~, own_slide=true, pane=fn(p, key, on, crowded, _slide) {
+    pane(p, key, on, crowded)
+  })
+}
+
+///| Shared implementation for `step_crossfade` and `step_crossfade_flow`: manages mounted panes, fade ways, and optional
+///| directional horizontal nudge ways (`slide`). When `own_slide` is `true`, drives `p` via `moved_by_way`; when
+///| `false` (`step_crossfade_flow`), hands `slide` to the caller so it composes in the single `moved_by_way` alongside
+///| width-change edge riding.
+fn step_crossfade_core(
+  area : view::View,
+  now~ : () -> String,
+  ground~ : SurfaceKind,
+  fill_by? : () -> Int64,
+  dir~ : () -> Int = fn() { 0 },
+  own_slide~ : Bool,
+  pane~ : (view::View, String, () -> Bool, () -> Bool, motion::NodeWay) -> Unit,
 ) -> Unit {
   let faded = signals::untracked(ui::reduced_motion)
   let first = signals::untracked(now)
@@ -253,8 +277,23 @@ pub fn step_crossfade(
   let mounted : signals::Signal[Array[String]] = signals::signal(if first == "" { [] } else { [first] })
   // (how far each is seen, by key: made at `0`, the first one shown at once)
   let fades : signals::Ref[Array[(String, motion::NodeWay)]] = ui::ref_new([])
+  let slides : signals::Ref[Array[(String, motion::NodeWay)]] = ui::ref_new([])
+  let glass_seq : signals::Ref[Int] = ui::ref_new(0)
+  let glass_pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  let cancel_glass_pending = fn() {
+    glass_seq.v = glass_seq.v + 1
+    match glass_pending.v {
+      Some(stop) => {
+        glass_pending.v = None
+        stop()
+      }
+      None => ()
+    }
+  }
+  let _ = area.owns(cancel_glass_pending)
   if first != "" {
     fades.v.push((first, motion::NodeWay::new(1.0)))
+    slides.v.push((first, motion::NodeWay::new(0.0)))
   }
   let fade_of = fn(key : String) -> motion::NodeWay {
     for kv in fades.v {
@@ -264,6 +303,16 @@ pub fn step_crossfade(
     }
     let w = motion::NodeWay::new(0.0)
     fades.v.push((key, w))
+    w
+  }
+  let slide_of = fn(key : String) -> motion::NodeWay {
+    for kv in slides.v {
+      if kv.0 == key {
+        return kv.1
+      }
+    }
+    let w = motion::NodeWay::new(0.0)
+    slides.v.push((key, w))
     w
   }
   let let_go = fn(key : String) {
@@ -281,13 +330,21 @@ pub fn step_crossfade(
       }
     }
     fades.v = left
+    let sleft : Array[(String, motion::NodeWay)] = []
+    for kv in slides.v {
+      if kv.0 != key {
+        sleft.push(kv)
+      }
+    }
+    slides.v = sleft
   }
   area.reacts(now, at_start=false, fn(top : String) {
     let unseen = signals::untracked(fn() { area.laid_size().1 }) <= 0.0
     let cut = faded || unseen
+    let prev = mounted.untracked()
     let keep : Array[String] = []
     if !cut {
-      for m in mounted.untracked() {
+      for m in prev {
         if m != top {
           keep.push(m)
         }
@@ -296,6 +353,7 @@ pub fn step_crossfade(
     if top != "" {
       keep.push(top)
     }
+    cancel_glass_pending()
     if cut {
       // (there at once, the ones before gone with it)
       for kv in fades.v {
@@ -303,8 +361,12 @@ pub fn step_crossfade(
           kv.1.put(0.0)
         }
       }
+      for kv in slides.v {
+        kv.1.put(0.0)
+      }
       if top != "" {
         fade_of(top).put(1.0)
+        slide_of(top).put(0.0)
       }
       let left : Array[(String, motion::NodeWay)] = []
       for kv in fades.v {
@@ -313,15 +375,64 @@ pub fn step_crossfade(
         }
       }
       fades.v = left
+      let sleft : Array[(String, motion::NodeWay)] = []
+      for kv in slides.v {
+        if kv.0 == top {
+          sleft.push(kv)
+        }
+      }
+      slides.v = sleft
       mounted.set(keep)
       return
     }
+    let glass = signals::untracked(fn() { desktop_tokens::glass_drawn(area) })
+    let spec_in = if glass { desktop_tokens::m_step_glass_in } else { desktop_tokens::m_step_in }
+    let spec_out = if glass { desktop_tokens::m_step_glass_out } else { desktop_tokens::m_step_out }
+    let d = signals::untracked(dir)
+    let raw = if d > 0 { 1.0 } else if d < 0 { -1.0 } else { 0.0 }
+    let sign = if signals::untracked(fn() { area.dir_is_rtl() }) { -raw } else { raw }
+    let dx = sign * desktop_tokens::step_slide_dx
+    let has_leaving = keep.length() > (if top == "" { 0 } else { 1 })
     for m in keep {
       let w = fade_of(m)
+      let sw = slide_of(m)
       if m == top {
-        desktop_tokens::go_way(w, area, 1.0, desktop_tokens::m_step_in, lands=false)
+        let had_prev = prev.contains(m)
+        if glass && has_leaving {
+          w.put(0.0)
+          if !had_prev {
+            sw.put(dx)
+          }
+          let my_seq = glass_seq.v
+          glass_pending.v = Some(area.at_moment(area.cause_at() + desktop_tokens::step_glass_out_ms, fn() {
+            if glass_seq.v != my_seq || signals::untracked(now) != m {
+              return
+            }
+            glass_pending.v = None
+            desktop_tokens::go_way(w, area, 1.0, spec_in, lands=false)
+            if had_prev {
+              desktop_tokens::go_way(sw, area, 0.0, spec_in, reach=1.0, tint=0.0, lands=false)
+            } else if dx != 0.0 {
+              desktop_tokens::go_way_from(sw, area, dx, 0.0, spec_in, reach=1.0, tint=0.0, lands=false)
+            } else {
+              sw.put(0.0)
+            }
+          }))
+        } else {
+          desktop_tokens::go_way(w, area, 1.0, spec_in, lands=false)
+          if had_prev {
+            desktop_tokens::go_way(sw, area, 0.0, spec_in, reach=1.0, tint=0.0, lands=false)
+          } else if dx != 0.0 {
+            desktop_tokens::go_way_from(sw, area, dx, 0.0, spec_in, reach=1.0, tint=0.0, lands=false)
+          } else {
+            sw.put(0.0)
+          }
+        }
       } else if w.target() != 0.0 {
-        desktop_tokens::go_way(w, area, 0.0, desktop_tokens::m_step_out, lands=false)
+        desktop_tokens::go_way(w, area, 0.0, spec_out, lands=false)
+        if dx != 0.0 {
+          desktop_tokens::go_way(sw, area, -dx, spec_out, reach=1.0, tint=0.0, lands=false)
+        }
         // (let go of once out of sight, unless shown again, or sent out anew, by then)
         let end = w.end()
         let _ = area.at_moment(end, fn() {
@@ -336,22 +447,32 @@ pub fn step_crossfade(
   area.each(fn() { mounted.get() }, fn(k : String) -> String { k }, at_once=true, fn(p : view::View, st : signals::Signal[String]) -> Unit {
     let key = signals::untracked(fn() { st.get() })
     let w = fade_of(key)
+    let sw = slide_of(key)
     let on = fn() { now() == key }
     let _ = p.group_alpha(view::Live::By(fn() { w.shown(p) }))
+    if own_slide {
+      let _ = desktop_tokens::moved_by_way(p, sw, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+        (sw.value_at(t), 0.0)
+      })
+    }
     if !faded {
-      // (while another step is still there, the one shown now drawn on a ground of the card's own colour, inside its
-      // own opacity: it covers the one it leaves as it comes, one dissolving into the other, never words over words
-      // nor an empty card; let go of once it is alone)
+      // (while another step is still there on Solid surfaces, the one shown now is backed with the card's own colour
+      // inside its opacity to dissolve cleanly without double-exposed words; under Liquid Glass, keep it clear so no
+      // opaque slab breaks glass refraction, and switching material at runtime stays laid == 0)
       p.show(fn() { mounted.get().length() > 1 }, at_once=true, fn(back : view::View) -> Unit {
         let _ = surface(back.over(view::Live::Is(true)).presses(view::Live::Is(false)), SurfaceKind::Canvas, fill_by=fn() {
-          match fill_by {
-            Some(f) => f()
-            None => surface_fill(desktop_tokens::theme(back), ground)
+          if desktop_tokens::glass_drawn(back) {
+            0L
+          } else {
+            match fill_by {
+              Some(f) => f()
+              None => surface_fill(desktop_tokens::theme(back), ground)
+            }
           }
         }, tells=false)
       })
     }
-    pane(p, key, on, fn() { mounted.get().length() > 1 })
+    pane(p, key, on, fn() { mounted.get().length() > 1 }, sw)
   })
 }
 
@@ -364,7 +485,8 @@ pub fn step_crossfade(
 ///| card never seen empty. The step shown alone takes presses and is read out. `bleed`: how far past `area`'s edges what
 ///| it holds may still be drawn, its foot too (a knob's shadow as it swells: up to the card's padding at its top and
 ///| sides, where the card cuts it itself, and no farther down than the gap to what keeps to the card's foot under it,
-///| so a step leaving never runs over that). `pane`: as `step_crossfade`'s.
+///| so a step leaving never runs over that). `dir`: optional navigation direction (`+1` push, `-1` back, `0` replace),
+///| applied on same-width transitions only and suppressed whenever the card width morphs. `pane`: as `step_crossfade`'s.
 #render_thread
 pub fn step_crossfade_flow(
   area : view::View,
@@ -372,6 +494,7 @@ pub fn step_crossfade_flow(
   now~ : () -> String,
   ground~ : SurfaceKind,
   bleed~ : Double = 0.0,
+  dir~ : () -> Int = fn() { 0 },
   pane~ : (view::View, String, () -> Bool, () -> Bool) -> Unit,
 ) -> Unit {
   // (how tall the step shown is, and whether another is still there with it, as the panes are told it)
@@ -387,6 +510,7 @@ pub fn step_crossfade_flow(
   .padding(view::Live::Is((bleed, bleed, bleed, bleed)))
   .clips(view::Live::Is(true))
   .ground_drawn(view::Live::By(fn() {
+    let _ = morph.follow()
     // (and its sides as far off as the card is drawn wider or narrower, about its middle)
     let more = morph.way().shown(area)
     let wider = morph.wide_way().shown(area)
@@ -401,7 +525,7 @@ pub fn step_crossfade_flow(
     let _ = steps.box(fn(room : view::View) -> Unit {
       let _ = room.fills_across(view::Live::Is(true)).height(view::Live::By(fn() { Some(if crowded_now.get() { shown_h.get() } else { 0.0 }) }))
     })
-    step_crossfade_flow_panes(steps, morph, now, ground, shown_h, crowded_now, pane)
+    step_crossfade_flow_panes(steps, morph, now, ground, dir, shown_h, crowded_now, pane)
   })
 }
 
@@ -418,11 +542,12 @@ fn step_crossfade_flow_panes(
   morph : CardMorph,
   now : () -> String,
   ground : SurfaceKind,
+  dir : () -> Int,
   shown_h : signals::Signal[Double],
   crowded_now : signals::Signal[Bool],
   pane : (view::View, String, () -> Bool, () -> Bool) -> Unit,
 ) -> Unit {
-  step_crossfade(steps, now~, ground~, pane=fn(p : view::View, key : String, on : () -> Bool, crowded : () -> Bool) -> Unit {
+  step_crossfade_core(steps, now~, ground~, dir~, own_slide=false, pane=fn(p : view::View, key : String, on : () -> Bool, crowded : () -> Bool, slide : motion::NodeWay) -> Unit {
     p.reacts(crowded, fn(c : Bool) {
       if signals::untracked(fn() { crowded_now.get() }) != c {
         crowded_now.set(c)
@@ -437,9 +562,9 @@ fn step_crossfade_flow_panes(
     .width(view::Live::By(fn() { if leaves.get() && shown_w.v > 0.0 { Some(shown_w.v) } else { None } }))
     .presses(view::Live::By(on))
     .hides(view::Live::By(fn() { !on() }))
-    step_crossfade_flow_across(p, morph, on, leaves)
+    step_crossfade_flow_across(p, morph, on, leaves, slide)
     // (its height as laid out, told to the area while it is the one shown, and again as it is shown anew (turned back
-    // to while it fades out, laid out as it was))
+    // to while it fades out, laid out as it was); read unscaled `laid_size()` so parent scale never skews layout size)
     let laid_h : signals::Ref[Double] = ui::ref_new(-1.0)
     let tell = fn() {
       let h = laid_h.v
@@ -447,7 +572,8 @@ fn step_crossfade_flow_panes(
         shown_h.set(h)
       }
     }
-    let told = p.on_layout(fn(_x : Double, _y : Double, w : Double, h : Double) {
+    let told = p.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) {
+      let (w, h) = signals::untracked(fn() { p.laid_size() })
       laid_h.v = h
       if signals::untracked(on) && !signals::untracked(fn() { leaves.get() }) {
         shown_w.v = w
@@ -465,14 +591,30 @@ fn step_crossfade_flow_panes(
 ///| wider, as its start is) from the moment it is made; standing still, about the card's middle, from the moment it
 ///| starts to leave while the card's width is at rest (`stands`, `still`: how far off where it is laid out it is drawn).
 ///| Laid out anew at another width, a step standing still is drawn where it stood (what it stands off goes by half the
-///| width's change), and goes back to its place, from where it stands, where it is shown again. Nothing laid out.
-fn step_crossfade_flow_across(p : view::View, morph : CardMorph, on : () -> Bool, leaves : signals::Signal[Bool]) -> Unit {
+///| width's change), and goes back to its place, from where it stands, where it is shown again. On same-width
+///| transitions, adds `slide`'s subtle directional nudge; whenever the card width morphs, `slide` is suppressed so edge
+///| riding stays clean. Nothing laid out.
+fn step_crossfade_flow_across(
+  p : view::View,
+  morph : CardMorph,
+  on : () -> Bool,
+  leaves : signals::Signal[Bool],
+  slide : motion::NodeWay,
+) -> Unit {
   let stands : signals::Ref[Bool] = ui::ref_new(false)
   let still = motion::NodeWay::new(0.0)
   let stood_n = signals::signal(0)
   let wide = morph.wide_way()
+  // (if the card is already mid-width-morph when this step enters, suppress the directional nudge)
+  let t0 = p.cause_at()
+  if wide.goes_at(t0) || wide.value_at(t0).abs() >= 0.01 {
+    slide.put(0.0)
+  }
   p.reacts(on, at_start=false, fn(o : Bool) {
     let t = p.cause_at()
+    if wide.goes_at(t) || wide.value_at(t).abs() >= 0.01 {
+      slide.put(0.0)
+    }
     if !o {
       // (leaving with the card's width at rest: it stands where it is drawn, about the card's middle, from now on;
       // leaving as it moves, it rides on, as fast)
@@ -485,12 +627,15 @@ fn step_crossfade_flow_across(p : view::View, morph : CardMorph, on : () -> Bool
     } else {
       leaves.set(false)
       if stands.v && still.target() != 0.0 {
-        // (shown again: back to its place from where it stands)
-        desktop_tokens::go_way(still, p, 0.0, desktop_tokens::m_dialog, reach=1.0, tint=0.0, marks_turn=true)
+        // (shown again: back to its place from where it stands, matching the card's grow/shrink tempo)
+        let spec = morph.spec_to(wide.value_at(t), 0.0)
+        desktop_tokens::go_way(still, p, 0.0, spec, reach=1.0, tint=0.0, marks_turn=true)
       }
     }
   })
   morph.hears_wide(p, fn(by : Double, t : Double) {
+    // (width changed: suppress directional nudge so edge-riding stays exact)
+    slide.put(0.0)
     if stands.v {
       // (laid out at a start `by / 2` further out: drawn where it stood, on to its place where it is shown, still
       // where it leaves)
@@ -499,19 +644,17 @@ fn step_crossfade_flow_across(p : view::View, morph : CardMorph, on : () -> Bool
       if from == to && !still.goes_at(t) {
         still.put(to)
       } else {
-        desktop_tokens::put_way_at(still, p, from, to, desktop_tokens::m_dialog, t, reach=1.0, tint=0.0)
+        let spec = if by >= 0.0 { morph.grow } else { morph.shrink }
+        desktop_tokens::put_way_at(still, p, from, to, spec, t, reach=1.0, tint=0.0)
       }
-      stood_n.set(stood_n.untracked() + 1)
     }
+    stood_n.set(stood_n.untracked() + 1)
   })
   let _ = p.owns(fn() { still.stop() })
   let _ = desktop_tokens::moved_by_way(p, still, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
-    if stands.v {
-      (still.value_at(t), 0.0)
-    } else {
-      (-wide.value_at(t) / 2.0, 0.0)
-    }
-  }, also=[wide], until=fn() {
+    let base = if stands.v { still.value_at(t) } else { -wide.value_at(t) / 2.0 }
+    (base + slide.value_at(t), 0.0)
+  }, also=[wide, slide], until=fn() {
     // (placed anew as it starts to stand, and in the very frame the card is laid out at another width)
     let _ = stood_n.get()
     morph.follow()
