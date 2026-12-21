@@ -32,6 +32,7 @@ fn tokens_test_presets(style : DesktopStyle, base : BaseColor) -> Array[SuitePre
     let font = font_choices[i % font_choices.length()]
     let body = font_choices[(i + 1) % font_choices.length()]
     out.push(SuitePreset::{
+      ..SuitePreset::default(),
       style,
       base,
       accent,
@@ -208,11 +209,13 @@ test "tokens: the default look is the one asked for: ink CTA, blue accent, at le
   assert_true(dark.floating != dark.canvas)
 }
 
-test "tokens: every base keeps every grey at least 95% grey, in both looks" {
+test "tokens: every built-in base keeps every grey at least 95% grey at the Whisper neutral, in both looks" {
+  // (the 95% bound is the Whisper neutral's, the built-in bases' own; `Soft` and `Paper` are held by their OKLCH chroma
+  // instead: `NeutralChroma::chroma_most`, `theme_contrast_test`)
   let most = (255.0 * 0.05).to_int()
   for base in base_colors {
     for dark in [false, true] {
-      let th = Theme::from_preset(SuitePreset::{ ..SuitePreset::default(), base, dark })
+      let th = Theme::from_preset(SuitePreset::{ ..SuitePreset::default(), base, dark, neutral: NeutralChroma::Whisper })
       for c in [th.canvas, th.floating, th.menu, th.sheet, th.well, th.pill, th.pill_on_well, th.ink, th.ink2, th.ink3, th.rule, th.cta, th.on_cta] {
         assert_true(tokens_test_spread(c) <= most)
       }
@@ -308,6 +311,7 @@ test "tokens: nothing but a preset's code is read as one" {
 
 test "tokens: to_pion writes every choice by name" {
   let p = SuitePreset::{
+    ..SuitePreset::default(),
     style: DesktopStyle::Lyra,
     base: BaseColor::Taupe,
     accent: AccentColor::Violet,
@@ -523,16 +527,24 @@ test "tokens: a control's corner is a capsule in a style that rounds controls, i
 test "tokens: a key cap's ground is white in light; in dark clearly over the page and a step over whatever holds it" {
   let light = Theme::light()
   debug_assert(btn_key_fill(light, light.canvas) == light.floating, "white in light")
-  let dark = Theme::dark()
-  let lum = fn(c : Int64) -> Int64 { (c >> 24) & 0xFFL }
-  let ladder = fill_ladder(dark)
-  for i, under in ladder {
-    let key = btn_key_fill(dark, under)
-    debug_assert(lum(key) > lum(under), "a key cap stands over step \{i}")
+  // (brightness as it is seen, WCAG's relative luminance, not one channel: a tinted or paper grey reads as bright as
+  // its luminance says, whatever its red)
+  for base in base_colors {
+    for neutral in neutral_chromas {
+      for contrast_ in contrasts {
+        let dark = Theme::from_preset(SuitePreset::{ ..SuitePreset::default(), base, neutral, contrast: contrast_, dark: true })
+        let ladder = fill_ladder(dark)
+        for i, under in ladder {
+          let key = btn_key_fill(dark, under)
+          debug_assert(relative_luminance(key) > relative_luminance(under), "a key cap stands over step \{i}")
+        }
+        // (on the page, at least the well's grey: the page clearly the darker, `1.3:1` at least, as the default's
+        // `#2C2C2C` on `#121212`)
+        debug_assert(btn_key_fill(dark, dark.canvas) == dark.well, "the well's grey on the page")
+        debug_assert(tokens_test_contrast(dark.well, dark.canvas) >= 1.3, "clearly apart")
+      }
+    }
   }
-  // (on the page, at least the well's grey: the page clearly the darker)
-  debug_assert(btn_key_fill(dark, dark.canvas) == dark.well, "the well's grey on the page")
-  debug_assert(lum(dark.well) - lum(dark.canvas) >= 20L, "clearly apart")
 }
 
 test "tokens: the quietest ink still reads, in every base: 3.8:1 on the light canvas, 3.5:1 on the dark pill, below ink2" {
@@ -627,4 +639,83 @@ test "tokens: a precise control's knob lifts with no loose bounce and settles ba
   assert_true(swell_in >= 0.85)
   assert_eq(swell_out, 1.0)
   assert_true(swell_out_k > swell_in_k)
+}
+
+test "tokens: a preset the first code says keeps its d code; any other is an e code, read back whole, a brand after it" {
+  // (every code written before reads as it did, its later choices at their defaults)
+  let d = SuitePreset::{ ..SuitePreset::default(), style: DesktopStyle::Maia, accent: AccentColor::Rose }
+  assert_eq(d.encode().length(), 7)
+  assert_eq(d.encode()[0], 100)
+  assert_eq(SuitePreset::decode(d.encode()), Some(d))
+  let seen : Array[String] = []
+  for neutral in neutral_chromas {
+    for cta in cta_sources {
+      for edge in edge_styles {
+        for finish in finishes {
+          for feel in motion_feels {
+            for contrast_ in contrasts {
+              let p = SuitePreset::{ ..d, neutral, cta, edge, finish, feel, contrast: contrast_ }
+              let code = p.encode()
+              assert_eq(SuitePreset::decode(code), Some(p))
+              assert_true(!seen.contains(code))
+              seen.push(code)
+              if p == d {
+                assert_eq(code[0], 100)
+              } else {
+                assert_eq(code.length(), 8)
+                assert_eq(code[0], 101)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  assert_eq(seen.length(), 3 * 2 * 4 * 4 * 3 * 2)
+  // (a brand face and a brand colour: an e code, the colour after it, the check digit over it too)
+  let b = SuitePreset::{ ..d, heading: HeadingFont::{ font: FontChoice::Brand } }.with_brand(0x5B5BD6FFL)
+  let code = b.encode()
+  assert_eq(code.length(), 15)
+  assert_true(code.contains(".5b5bd6"))
+  assert_eq(SuitePreset::decode(code), Some(b))
+  let cut = StringBuilder::new()
+  for i = 0; i < 14; i = i + 1 {
+    cut.write_char(code[i].unsafe_to_char())
+  }
+  let head = cut.to_string()
+  let other = head + (if code[14] == 54 { "7" } else { "6" })
+  assert_eq(SuitePreset::decode(other), None)
+  assert_eq(SuitePreset::decode(head), None)
+  assert_true(preset_count_e() < 2176782336L)
+  for named in product_presets() {
+    let (_, look) = named
+    assert_eq(SuitePreset::decode(look.encode()), Some(look))
+  }
+  assert_true(b.to_pion().contains("brand: Some(0x5B5BD6FFL)") && b.to_pion().contains("EdgeStyle::Hairline"))
+}
+
+test "tokens: every grey keeps within its neutral's chroma, Whisper's as the base alone says" {
+  for base in base_colors {
+    for level in [0, 32, 64, 128, 192, 230, 255] {
+      let p = SuitePreset::{ ..SuitePreset::default(), base }
+      assert_eq(preset_grey(p, false, level), base_grey(base, level))
+      for neutral in neutral_chromas {
+        for dark in [false, true] {
+          let (_, c, _) = oklch_of(preset_grey(p.with_neutral(neutral), dark, level))
+          debug_assert(c <= neutral.chroma_most(), "\{neutral.name()} \{level}: \{c}")
+        }
+      }
+    }
+  }
+}
+
+test "tokens: a style's tracking is Inter's own table in Inter, none in another face (the system's, the monospaced, a brand's)" {
+  for s in text_styles {
+    assert_eq(s.tracking_in(ui_face), s.tracking())
+    assert_eq(s.tracking_in(FontChoice::Mono.face()), 0.0)
+    assert_eq(s.tracking_in(FontChoice::Brand.face()), 0.0)
+  }
+  assert_true(brand_face != numeral_face && brand_face != ui_face)
+  let th = Theme::from_preset(SuitePreset::consumer_soft())
+  assert_eq(th.face_of(TextStyle::Body), brand_face)
 }

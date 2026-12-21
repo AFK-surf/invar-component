@@ -15,7 +15,9 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
      step (`TOKEN_LITERAL_SPACING`, `GLYPH_LADDER`, `RADIUS_LADDER`).
   4. Glass in one place: only `desktop_ui/src/a_liquid_glass.pion` calls `View::glass` / `Glass::` (`GLASS_OUTSIDE_ATOM`),
      nothing imports Invar's `lg` or `glass` (`GLASS_PACKAGE`).
-  5. Motion: the next step never waits for the one it leaves to be gone (`STEP_FADE_GAP`: a delay of `tray_out_ms`).
+  5. Motion: the next step never waits for the one it leaves to be gone (`STEP_FADE_GAP`: a delay of `tray_out_ms`);
+     every way set going goes through `go_way` / `go_way_from` / `put_way_at`, where its landing and the suite's feel
+     are said (`WAY_BYPASS`).
   6. Curves drawn round, never in a fixed count of pieces (`POLYLINE_ARC`, `COARSE_CURVE_TOL`, `PEN_FIXED_TOL`,
      `FIXED_STEP_CURVE`), one line of words trimmed to cap and baseline (`NO_OPTICAL_INK`).
   7. Presses and pointers: a press shown reads `press_shown()` (`VISUAL_PRESSED`, `HELD_GATES_PRESS_SHOWN`), a hover's
@@ -520,6 +522,52 @@ def check_step_fade_gaps(root):
     return faults
 
 
+# (every way set going goes through the one place its landing and its feel are said: `go_way`, `go_way_from`,
+# `put_way_at` in `desktop_tokens/src/motion.pion`; a `NodeWay::go` takes `(node, to, spec)`, three said in place, a
+# `NodeWay::go_from` / `put_at` more: a method of two (a mark's, a page stack's) is another's own)
+WAY_GO_RE = re.compile(r"\.(go|go_from|put_at)\s*\(")
+WAY_HOME = os.path.join(TOKENS_SRC, "motion.pion")
+
+
+def _positional_args(call):
+    """How many arguments a call (its text from `(` to `)`) says in place, none named (`x=`, `x~`, `x?=`)."""
+    inner = call[1:-1]
+    depth = 0
+    parts, cur = [], []
+    for ch in inner:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            parts.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    if "".join(cur).strip():
+        parts.append("".join(cur))
+    return sum(1 for a in parts if not re.match(r"^\s*[A-Za-z_][A-Za-z0-9_]*\s*(=|~|\?=)", a) and a.strip())
+
+
+def check_way_bypass(root):
+    faults = []
+    for src in (UI_SRC, TOKENS_SRC, PAGES_SRC):
+        for _name, rel, path in cl.sources(src, root=root):
+            if rel == WAY_HOME:
+                continue
+            stripped = cl.read_stripped(path)
+            for m in WAY_GO_RE.finditer(stripped):
+                call = _balanced_call(stripped, m.end() - 1)
+                least = 3 if m.group(1) == "go" else 4
+                if _positional_args(call) >= least:
+                    faults.append(
+                        f"[WAY_BYPASS] {rel}:{_line_at(stripped, m.start())}: a way set going straight on `NodeWay::{m.group(1)}`; "
+                        f"go through `desktop_tokens::go_way` / `go_way_from` / `put_way_at`, where its landing and the suite's "
+                        f"motion feel are said"
+                    )
+    return faults
+
+
 # --- 6/7. Curves, presses, pointers ------------------------------------------------------------------------------------
 CURVE_HELPER_FILE = "a_curve.pion"
 # (what may lay a curve in a fixed count of pieces, and why: the eye morph lays its outlines point to point on one
@@ -747,6 +795,7 @@ CHECKS = (
     check_token_ladders,
     check_glass,
     check_step_fade_gaps,
+    check_way_bypass,
     check_curves_and_presses,
     check_optical_governance,
 )

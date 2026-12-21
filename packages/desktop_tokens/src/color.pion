@@ -1,0 +1,181 @@
+///| Colour as it is seen: Björn Ottosson's OKLab and its polar OKLCH (lightness `0 … 1`, chroma, hue in degrees), WCAG's
+///| contrast, and the few things a suite derives with them: a brand's seed colour made an accent that reads on both
+///| canvases (`brand_pair`), an ink kept readable on what it stands on (`ensure_contrast`, moving its lightness alone, its
+///| hue kept), and a ground's press and hover (`Theme::pressed`, `Theme::hovered`). Pure functions of opaque `0xRRGGBBAA`
+///| colours; nothing here is drawn.
+
+///| An sRGB channel (`0 … 255`) as linear light (`0 … 1`).
+fn color_lin(c8 : Int64) -> Double {
+  let v = c8.to_double() / 255.0
+  if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).pow(2.4) }
+}
+
+///| Linear light (`0 … 1`) as an sRGB channel, unrounded (`0 … 255` when in gamut).
+fn color_srgb(l : Double) -> Double {
+  let v = if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.pow(1.0 / 2.4) - 0.055 }
+  v * 255.0
+}
+
+///| The cube root of `x`, either sign.
+fn color_cbrt(x : Double) -> Double {
+  if x < 0.0 { -(-x).pow(1.0 / 3.0) } else { x.pow(1.0 / 3.0) }
+}
+
+///| `c`'s OKLab (`L`, `a`, `b`).
+pub fn oklab_of(c : Int64) -> (Double, Double, Double) {
+  let r = color_lin((c >> 24) & 0xFFL)
+  let g = color_lin((c >> 16) & 0xFFL)
+  let b = color_lin((c >> 8) & 0xFFL)
+  let l = color_cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+  let m = color_cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+  let s = color_cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+  (
+    0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+  )
+}
+
+///| `c`'s OKLCH: lightness (`0` black … `1` white), chroma (`0` grey), hue in degrees (`0 … 360`).
+pub fn oklch_of(c : Int64) -> (Double, Double, Double) {
+  let (l, a, b) = oklab_of(c)
+  let h = b.atan2(a) * 180.0 / 3.141592653589793
+  (l, (a * a + b * b).sqrt(), if h < 0.0 { h + 360.0 } else { h })
+}
+
+///| The linear sRGB of an OKLab colour, unclamped.
+fn color_lab_lin(l : Double, a : Double, b : Double) -> (Double, Double, Double) {
+  let l_ = l + 0.3963377774 * a + 0.2158037573 * b
+  let m_ = l - 0.1055613458 * a - 0.0638541728 * b
+  let s_ = l - 0.0894841775 * a - 1.2914855480 * b
+  let ll = l_ * l_ * l_
+  let mm = m_ * m_ * m_
+  let ss = s_ * s_ * s_
+  (
+    4.0767416621 * ll - 3.3077115913 * mm + 0.2309699292 * ss,
+    -1.2684380046 * ll + 2.6097574011 * mm - 0.3413193965 * ss,
+    -0.0041960863 * ll - 0.7034186147 * mm + 1.7076147010 * ss,
+  )
+}
+
+///| Whether linear sRGB is within the gamut (a hair of rounding allowed).
+fn color_in_gamut(rgb : (Double, Double, Double)) -> Bool {
+  let (r, g, b) = rgb
+  let lo = -0.0001
+  let hi = 1.0001
+  r >= lo && r <= hi && g >= lo && g <= hi && b >= lo && b <= hi
+}
+
+///| The OKLCH colour (`l`, `c`, `h` in degrees) as an opaque sRGB colour: past the gamut its chroma comes down (its
+///| lightness and hue kept) till it is within it.
+pub fn from_oklch(l : Double, c : Double, h : Double) -> Int64 {
+  let ll = if l < 0.0 { 0.0 } else if l > 1.0 { 1.0 } else { l }
+  let rad = h * 3.141592653589793 / 180.0
+  let ca = rad.cos()
+  let sa = rad.sin()
+  let mut chroma = if c < 0.0 { 0.0 } else { c }
+  if !color_in_gamut(color_lab_lin(ll, chroma * ca, chroma * sa)) {
+    let mut lo = 0.0
+    let mut hi = chroma
+    for _ in 0..<24 {
+      let mid = (lo + hi) / 2.0
+      if color_in_gamut(color_lab_lin(ll, mid * ca, mid * sa)) {
+        lo = mid
+      } else {
+        hi = mid
+      }
+    }
+    chroma = lo
+  }
+  let (r, g, b) = color_lab_lin(ll, chroma * ca, chroma * sa)
+  let ch = fn(x : Double) -> Int64 {
+    let n = (color_srgb(if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }) + 0.5).to_int64()
+    if n < 0L { 0L } else if n > 255L { 255L } else { n }
+  }
+  (ch(r) << 24) | (ch(g) << 16) | (ch(b) << 8) | 0xFFL
+}
+
+///| WCAG's contrast of two opaque colours (`1` the same … `21` black on white).
+pub fn contrast(a : Int64, b : Int64) -> Double {
+  let la = relative_luminance(a)
+  let lb = relative_luminance(b)
+  if la > lb { (la + 0.05) / (lb + 0.05) } else { (lb + 0.05) / (la + 0.05) }
+}
+
+///| `fg` kept at least `least` to one on `bg` (WCAG's contrast): as it is where it reads already, else its OKLCH
+///| lightness alone moved (its hue kept, its chroma brought into gamut) the least way that reads, away from `bg` (darker
+///| on a light ground, lighter on a dark one; the other way where that way cannot reach it). Its alpha kept.
+pub fn ensure_contrast(fg : Int64, bg : Int64, least : Double) -> Int64 {
+  let solid = fg | 0xFFL
+  if contrast(solid, bg) >= least {
+    return fg
+  }
+  let (l, c, h) = oklch_of(solid)
+  let alpha = fg & 0xFFL
+  // (the end lightness a way can go: black or white)
+  let reach = fn(to : Double) -> Option[Int64] {
+    if contrast(from_oklch(to, c, h), bg) < least {
+      return None
+    }
+    let mut near = l
+    let mut far = to
+    for _ in 0..<24 {
+      let mid = (near + far) / 2.0
+      if contrast(from_oklch(mid, c, h), bg) >= least {
+        far = mid
+      } else {
+        near = mid
+      }
+    }
+    Some(from_oklch(far, c, h))
+  }
+  let darker_first = relative_luminance(bg) > 0.18
+  let first = reach(if darker_first { 0.0 } else { 1.0 })
+  let found = match first {
+    Some(x) => Some(x)
+    None => reach(if darker_first { 1.0 } else { 0.0 })
+  }
+  match found {
+    Some(x) => (x & 0xFFFFFF00L) | alpha
+    // (nothing of its hue reads that far: black or white, whichever reads the more)
+    None => (if contrast(0x000000FFL, bg) > contrast(0xFFFFFFFFL, bg) { 0x000000FFL } else { 0xFFFFFFFFL } & 0xFFFFFF00L) | alpha
+  }
+}
+
+///| The least contrast a brand's accent keeps on its look's canvas: WCAG's non-text `3:1` (a focus ring, a chosen mark).
+pub let brand_least : Double = 3.0
+
+///| How much of its chroma a brand's colour keeps in dark, so a saturated hue does not shimmer on black.
+pub let brand_dark_chroma : Double = 0.9
+
+///| A brand's seed colour (opaque sRGB) made the accent of a light look and of a dark one: in light the seed, made
+///| darker till it reads `brand_least` on `light_canvas`; in dark the seed at `brand_dark_chroma` of its chroma, made
+///| lighter till it reads as much on `dark_canvas`. Its hue kept in both.
+pub fn brand_pair(seed : Int64, light_canvas : Int64, dark_canvas : Int64) -> (Int64, Int64) {
+  let solid = seed | 0xFFL
+  let light = ensure_contrast(solid, light_canvas, brand_least)
+  let (l, c, h) = oklch_of(solid)
+  let dark = ensure_contrast(from_oklch(l, c * brand_dark_chroma, h), dark_canvas, brand_least)
+  (light, dark)
+}
+
+///| How many 8-bit levels at least a press's wash must turn a ground's widest channel to be seen; a ground it turns less
+///| (ink on a light page, near white on a dark one) is pressed towards the canvas instead.
+pub let press_seen_levels : Double = 4.0
+
+///| `base` (a control's solid ground) as it is drawn pressed in this look: the theme's `press` laid over it, or where
+///| that wash would not be seen on it (`press_seen_levels`: a black wash on ink, a white one on near white) turned
+///| `press_ink_to_canvas` towards the canvas. One rule for the ink, the accent, the danger and a brand's colour alike.
+pub fn Theme::pressed(self : Theme, base : Int64) -> Int64 {
+  let washed = over(base, self.press)
+  if turn_tint(base, base, washed) * 255.0 < press_seen_levels {
+    lerp_color(base, self.canvas, press_ink_to_canvas)
+  } else {
+    washed
+  }
+}
+
+///| `base` under the pointer: `hover_share` of the way to its press (`Theme::pressed`).
+pub fn Theme::hovered(self : Theme, base : Int64) -> Int64 {
+  lerp_color(base, self.pressed(base), hover_share)
+}

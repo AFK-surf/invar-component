@@ -25,6 +25,21 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   Icon 4.8.0 Apache-2.0) and precomputed mathematical optical offsets (`icon_pack`, `pack_shapes_in`,
   `optical_offset_in`). See `THIRD_PARTY_NOTICES.md`.
 
+## Two layers of rules
+
+- **Layer A, engineering invariants (never negotiable, whatever a look says):** four layers pointing down, painting
+  only in atoms, zero hard-coded values in `desktop_ui`, one ladder per measure, glass in one atom, `laid == 0` on a
+  frame of motion and `idle == 0` at rest, every way through `go_way` / `go_way_from` / `put_way_at`, every press
+  through `a_pressable.pion`, a focus ring always seen (at least `focus_w_least` wide, `focus_contrast_least` on its
+  canvas), words that read on what they stand on (`ensure_contrast`), hygiene. The gates hold these (`scripts/gates.sh`).
+- **Layer B, the visual baseline:** the default look below (Linear-like greys, an ink call to action, one blue accent,
+  hairlines, key caps, restrained motion) is what `SuitePreset::default()` draws, value for value
+  (`desktop_tokens/src/theme_test.pion`). It is a default, not a law: a product turns it only through the suite preset
+  (`SuitePreset`, its five product looks `warm_paper`, `finance_high_contrast`, `brand_saas`, `brutalist`,
+  `consumer_soft`) and a subtree through `provide_look`, never by a colour, a width or a shadow passed to a component.
+  Gates of Layer B measure what the preset says (`Theme::corner`, `Theme::gap`, `NeutralChroma::chroma_most`), never
+  the default's numbers.
+
 ## Tokens: zero hard-coded values
 
 - A size, colour, radius, gap, shadow or spring goes into `desktop_tokens` first, never as a literal in `desktop_ui`.
@@ -37,20 +52,38 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
     `menu_r` / `float_r`, `r_ml` 10), concentric inside (`concentric`,
     `Radius::inner`); never a radius written as a number.
   - glyphs `g_12` … `g_24`, stroked `glyph_stroke` (1.5pt) at every size; controls `ctl_xs` … `ctl_xl` (24 … 40).
-- Colour: at least 95% neutral grey (a `BaseColor` only whispers a tint), the main call to action in ink (`cta`:
-  `#0D0D0D` light, `#F5F5F5` dark), one accent (`#0285FF` / `#3D9BFF` by default). A floating surface is solid with a
-  hairline (`hair_w`) and a soft shadow; in dark each floating step is lighter. A flat fill never takes its holder's
-  colour (`surface_fill_on`, `fill_ladder`). Colours are mixed premultiplied (`lerp_color`).
+- Colour (Layer B by default): at least 95% neutral grey at the `Whisper` neutral (a `BaseColor` only whispers a tint;
+  `Soft` and `Paper` keep their greys under `NeutralChroma::chroma_most`), the main call to action in ink (`cta`:
+  `#0D0D0D` light, `#F5F5F5` dark; the accent where the preset says `CtaSource::Accent`), one accent (`#0285FF` /
+  `#3D9BFF` by default, or a brand's seed made a light and a dark accent by `brand_pair`, never written by hand). A
+  floating surface is solid with the look's edge (a hairline, `Theme::edge_w`, by default) and the finish's lift; in
+  dark each floating step is lighter. A flat fill never takes its holder's colour (`surface_fill_on`, `fill_ladder`).
+  Colours are mixed premultiplied (`lerp_color`); a press and a hover are derived (`Theme::pressed`, `Theme::hovered`),
+  never said per component.
 
 ## The suite preset is the one source of a look
 
 - `SuitePreset` (`desktop_tokens/src/preset.pion`) says style, base, accent, chart, heading and body faces, icon style,
-  material and dark. It is written as a 7-character code (`encode` / `decode`) and as Pion (`to_pion`). Nothing else
-  in the repository defines a preset, a code or a style table: the playground and the create page read this one.
-- A subtree takes it through `provide_theme_by` / `provide_material_by` (`provide_suite` for both). A style moves every
-  corner and gap along its ladder (`Theme::corner`, `Theme::gap`), never off it.
-- Switching colours, corners, hairlines, shadows or the material lays nothing out (`laid == 0`); density and fonts lay
-  out once, then the window rests (`idle == 0`). Tests hold both (`desktop_ui/src/suite_switch_test.pion`).
+  material and dark, and neutral (`NeutralChroma`), brand colour, call to action (`CtaSource`), edge (`EdgeStyle`),
+  finish (`Finish`), motion feel (`MotionFeel`) and contrast (`Contrast`): a few closed choices and one seed colour,
+  nothing continuous. `normalized` is the one place a combination that cannot stand is corrected. It is written as a
+  code (`encode` / `decode`: a preset the first code says keeps its 7-character `d` code, any other an 8-character `e`
+  code, `.rrggbb` after it for a brand colour) and as Pion (`to_pion`). Nothing else in the repository defines a
+  preset, a code or a style table: the playground and the create page read this one.
+- `Theme::from_preset` is the one derivation (contrast kept, dark twins, presses); a theme keeps its preset
+  (`Theme::preset`). An app never writes a `Theme` literal.
+- A subtree takes it through `provide_theme_by` / `provide_material_by` (`provide_suite` for both), or takes its
+  holder's on through `provide_look(v, fn(p) { p.inverted() })` (a dark sidebar, a high-contrast panel, a brand's card):
+  the preset is changed, never a colour. A style moves every corner and gap along its ladder (`Theme::corner`,
+  `Theme::gap`), never off it.
+- A component is styled by role, never by value: `ButtonStyle` (a `Tone` and an `Emphasis`, `control_paint`),
+  `SurfaceTone` (`Kind`, `Tinted`, `Solid`: what it holds reads on it through `ink_on`), an `EdgeStyle` said on a
+  surface. A new public parameter says a role, never a colour, a width, a radius or a shadow; `fill_by` / `shadow_by`
+  are for what an atom's own motion turns (a switch's track), never for an app to dress a component with.
+- Switching colours, corners, edges, finishes, the brand, the neutral, the contrast or the material lays nothing out
+  (`laid == 0`; every edge is drawn inside its box and `shadow_float_room` is the largest lift of any finish); the
+  motion feel draws nothing at all; density and fonts lay out once, then the window rests (`idle == 0`). Tests hold
+  them all (`desktop_ui/src/suite_switch_test.pion`).
 
 ## Material
 
@@ -65,12 +98,16 @@ drawn as `Solid`. No blur at rest.
   drawn (`idle == 0`); work never grows with how much data a component holds (windowed, not walked).
 - Four crisp tempos (`Motion::Micro`, `Small`, `Medium`, `Large`), each a critically damped spring in and a quicker one
   out (`exit_share`). Every animation goes on from where it is drawn when interrupted; Reduce Motion arrives at once or
-  fades. Every moving `NodeWay` goes through `moved_by_way`.
+  fades. Every moving `NodeWay` goes through `moved_by_way`; every way is set going through `go_way` / `go_way_from` /
+  `put_way_at` (`WAY_BYPASS`), where its landing and the subtree's feel are said (`feel_spec`: `Restrained` as said,
+  `Lively` slower with a give for what moves or sizes alone, never a colour; `Instant` there at once), read once as
+  it sets out.
 
 ## Interaction (desktop)
 
 - Every press goes through `a_pressable.pion`: hover wash (`hover_share` of a press, `m_hover_in` / `m_hover_out`), what
-  a press shows reads `press_shown()`, a keyboard focus ring (`focus_w`, `focus_gap`, `Theme::focus`), the pointer an
+  a press shows reads `press_shown()`, a keyboard focus ring (`focus_w`, `focus_gap`, `Theme::focus`; a gate takes any
+  width from `focus_w_least`, always at least `focus_contrast_least` on its canvas), the pointer an
   arrow over a control and a hand over a link only (`pressable_cursor`), nothing pressed through a control faded under
   `press_seen_least`, a disabled control takes no press and no focus. Targets are at least `hit` (24pt).
 - Anything pressable has a name.
