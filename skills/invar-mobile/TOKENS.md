@@ -11,8 +11,9 @@ disagrees with a number here, the token source is right.
 Each section says which layer it is ([SKILL.md](SKILL.md), "Two layers"). **Layer A** values hold in every look:
 spacing, the page's lines, the type ladder and its floor, a finger's reach, control sizes, the corner ladder's
 shape (concentric, capsules, the sheet), haptics, the contrast floors. **Layer B** values are the default look's
-(`MobilePreset::default()`) and are what a product's preset turns: the colours, the shadows, how round the role
-corners are, the faces. A Layer B value is never read as a number: it is read off the theme, by role.
+(`MobilePreset::default()`) and are what a product's preset turns: the colours and the canvas's tone, the shadows
+and a key's lip, how round the role corners are, a button's shape, a card's line, the tab bar, the faces and the
+display weight. A Layer B value is never read as a number: it is read off the theme, by role.
 
 ```pion
 ///| Reading tokens: the theme inside a `view::Live::By` (followed as the look changes), sizes by name, a role corner
@@ -50,9 +51,11 @@ under the table, do not change.
 | `ink2` | `#6B6B6B` | `#9C9C9C` | second lines, values, section heads |
 | `ink3` | `#A3A3A3` | `#5E5E5E` | end marks, placeholders, what is off |
 | `rule` | `#F2F2F2` | `#262626` | a 1pt rule between groups |
-| `accent` | `#0285FF` | `#3D9BFF` | the one accent: a chosen tick, a link, a tint, an accent disc |
+| `accent` | `#0285FF` | `#3D9BFF` | the one accent as it reads on the canvas: a chosen tick, a link, a tint, a badge, words and glyphs in the accent |
 | `on_accent` | `#FFFFFF` | `#FFFFFF` | words on the accent |
-| `cta` | `#0285FF` | `#3D9BFF` | the ground of the one commit (`Button` `Primary`): the accent, or the ink where the preset says `cta: Ink` |
+| `accent_fill` | `#0285FF` | `#3D9BFF` | the accent's solid ground: an accent disc (`IconButton(kind=Accent)`), an accent `FAB`, an accent swipe action, a card in `Solid(.Accent)`. The accent itself here; the brand's own colour where the preset says `AccentFill::Vivid` |
+| `on_accent_fill` | `#FFFFFF` | `#FFFFFF` | words on that ground (`Ink::OnAccentFill`) |
+| `cta` | `#0285FF` | `#3D9BFF` | the ground of the one commit (`Button` `Primary`): the accent's fill, or the ink where the preset says `cta: Ink` |
 | `on_cta` | `#FFFFFF` | `#FFFFFF` | words on the commit |
 | `danger` | `#DC3B3B` | `#FF6B6B` | what destroys, an error |
 | `positive` | `#34C759` | `#30D158` | a switch turned on, income, success |
@@ -71,9 +74,11 @@ in every look.
 - **Tints**: a tinted ground (`ButtonKind::Tinted`, `Destructive`, an active `MetaChip`) is its colour at 12% over
   what it stands on in light, 22% in dark (`tinted`, `tinted_light`, `tinted_dark`).
 - **Nested fills never match their holder.** `fill_ladder(th)` orders the solid fills: light `canvas → menu → well →
-  pill_on_well`; dark `canvas → sheet → floating → well → pill → pill_on_well`. A flat fill drawn on a surface of its
-  own colour is drawn one step up (`fill_step`, `surface_fill_on`). You get this by using `Surface` /
-  `SurfaceKind`; you lose it by writing a ground yourself.
+  pill_on_well`; dark `canvas → sheet → floating → well → pill → pill_on_well`. A canvas tone has its own order: a
+  tinted light page stands its white cards over it (`well → canvas → pill_on_well`), a true black one its cards
+  under its floating surfaces (`canvas → sheet → well → floating → pill → pill_on_well`). A flat fill drawn on a
+  surface of its own colour is drawn one step up (`fill_step`, `surface_fill_on`). You get this by using `Surface`
+  / `SurfaceKind`; you lose it by writing a ground yourself.
 - **Colours are mixed premultiplied** (`lerp_color`), so a clear wash turning into a solid never passes through a
   grey.
 - **State is never colour alone**: a tone comes with a glyph or words (`Banner`, `Tag`, `Metric`'s arrow).
@@ -95,19 +100,29 @@ field is.
 |---|---|---|---|
 | `accent` | `MobileAccent` | `Blue` | `Blue`, `Indigo`, `Purple`, `Pink`, `Red`, `Orange`, `Amber`, `Green`, `Teal`, `Graphite` |
 | `brand` | `Option[Int64]` | `None` | any seed `0xRRGGBBAA`, drawn as the accent in place of `accent` |
-| `neutral` | `NeutralChroma` | `Whisper` | `Whisper`, `Soft`, `Paper` |
+| `neutral` | `NeutralChroma` | `Whisper` | `Whisper`, `Soft`, `Paper`, `BrandTint` |
 | `cta` | `MobileCta` | `Accent` | `Accent`, `Ink` |
 | `roundness` | `Roundness` | `Native` | `Native`, `Soft`, `Crisp` |
-| `finish` | `MobileFinish` | `Soft` | `Flat`, `Soft`, `Lifted` |
+| `finish` | `MobileFinish` | `Soft` | `Flat`, `Soft`, `Lifted`, `Tactile3D` |
 | `feel` | `MobileFeel` | `Native` | `Native`, `Snappy`, `Lively` ([MOTION.md](MOTION.md)) |
 | `heading`, `body` | `MobileFace` | `Inter` | `Inter`, `System`, `Brand` |
 | `material` | `SurfaceMaterial` | `Solid` | `Solid`, `LiquidGlass` |
 | `dark` | `Bool` | `false` | |
+| `fill` | `AccentFill` | `Readable` | `Readable`, `Vivid` |
+| `brand_on` | `Option[Int64]` | `None` | the words on a vivid fill, `0xRRGGBBAA`, where the brand says them |
+| `canvas` | `CanvasTone` | `Standard` | `Standard`, `OledBlack`, `Tinted` |
+| `tab_bar` | `TabBarStyle` | `Floating` | `Floating`, `Docked` |
+| `tab_labels` | `Bool` | `false` | each tab's name under its glyph |
+| `button_shape` | `MobileButtonShape` | `Capsule` | `Capsule`, `Rounded` |
+| `edge` | `MobileEdge` | `None` | `None`, `Crisp` |
+| `display_weight` | `DisplayWeight` | `Semibold` | `Semibold`, `Bold`, `Black` |
 
 Built with `MobilePreset::default()`, `warm_editorial()`, `brand_consumer(seed)`, `fintech_crisp()`,
-`minimal_flat()`; turned with `with_accent`, `with_brand`, `with_neutral`, `with_cta`, `with_roundness`,
-`with_finish`, `with_feel`, `with_faces(heading~, body~)`, `with_material`, `with_dark`, `inverted()`; printed back
-as its literal with `to_pion()`. Given to a subtree with `provide_preset(v, fn() { preset })` (its theme, its feel and
+`minimal_flat()`, `oled_banking()`, `vivid_money(seed, on?)`, `playful_tactile(seed)`; turned with `with_accent`,
+`with_brand`, `with_neutral`, `with_cta`, `with_roundness`, `with_finish`, `with_feel`,
+`with_faces(heading~, body~)`, `with_material`, `with_dark`, `inverted()`, `with_fill(fill, on?)`, `with_canvas`,
+`with_tab_bar(style, labels~)`, `with_button_shape`, `with_edge`, `with_display_weight`; printed back as its literal
+with `to_pion()`. Given to a subtree with `provide_preset(v, fn() { preset })` (its theme, its feel and
 its material, followed as the preset changes); turned for a subtree with `provide_look(v, fn(p) { ... })` (the look
 round `v`, read off what holds it); read with `preset_of(v)`. Both are called before `v` holds anything.
 
@@ -133,9 +148,33 @@ canvas; in dark, its chroma x0.9 and lightened until it reads 3:1 on the dark ca
 the light one's seed, never a second literal. A seed that already reads is drawn as given (`#1A7F5A`, `#7C3AED`); a
 light one is not (`#58CC02` is `#429C00` in light, `#64CA33` in dark; `#FFD400` is `#A48700` and `#FBD53F`). Words on a solid are white where white reads at least 2.75 on it, else `#0D0D0D` (`on_color`).
 
+**The accent's solid grounds** (`fill`, `look.pion`). `Readable`: `accent_fill` is `accent` and `on_accent_fill`
+`on_accent`, one colour for the accent's words and its grounds. `Vivid`: `accent_fill` is the palette's twin or the
+brand's seed as given, however light, and `accent` is still worked out to read, so a lime button and a lime-green
+link are two values of one seed. The words on a vivid fill (`vivid_on`) read at least `on_fill_least` 4.5: the
+brand's own `brand_on` where it is said (its lightness alone moved if it does not read), else white where white
+reads 4.5, else a deep ink of the fill's own hue (OKLCH lightness `on_fill_deep_l` 0.30, chroma at most
+`on_fill_deep_chroma` 0.11).
+
+| Seed, `Vivid` | `accent_fill` | `on_accent_fill` | Reads | `accent`, light / dark |
+|---|---|---|---|---|
+| `#9FE870` with `on=#163300` | `#9FE870` | `#163300` | 9.45 | `#57991A` (`#599C1D` on a tinted page) / `#A4E67C` |
+| `#9FE870` | `#9FE870` | `#193700` | 8.98 | the same |
+| `#58CC02` | `#58CC02` | `#123800` | 6.32 | `#429C00` / `#64CA33` |
+| `#FFD400` | `#FFD400` | `#382D00` | 9.50 | `#A48700` / `#FBD53F` |
+| `Orange` (the palette's) | `#FF9500` / `#FF9F0A` | `#462400` / `#432600` | 6.31 / 6.74 | `#CB7300` / `#FF9F0A` |
+| `Blue` (the palette's) | `#0285FF` / `#3D9BFF` | `#001F46` / `#002E5A` | 4.52 / 4.77 | `#0285FF` / `#3D9BFF` |
+
+Only what is drawn in the fill follows it: `Theme::cta` (where `cta: Accent`), `tone_solid` and `tone_fill` of
+`Tone::Accent`, `Ink::OnAccentFill`. A tint is still of the readable accent (`tone_color`).
+
 **Neutrals.** `Whisper` is the table above. `Soft` and `Paper` cast every neutral toward hue 80 (OKLCH,
 `neutral_hue`): `Soft` chroma 0.008 on surfaces (0.006 dark) and 0.010 on inks, the page still white; `Paper` 0.016
-on surfaces with their lightness 0.025 down (0.010 dark, lightness kept) and 0.014 on inks.
+on surfaces with their lightness 0.025 down (0.010 dark, lightness kept) and 0.014 on inks. `BrandTint` casts them
+toward the accent's own hue instead (`brand_tint_of`): chroma `brand_tint_surface` 0.018 on surfaces and
+`brand_tint_ink` 0.012 on inks, all of it for an accent of chroma `brand_tint_full` 0.10 or more, less for a duller
+one, none for a grey; white stays white. Under `#7B61FF`: well `#F0F1FE`, menu `#F8F8FF`, pill on a well `#E5E6F3`,
+ink `#0C0C12`, ink2 `#6A6A72`; dark canvas `#0E0E17`, well `#2B2B35`, ink `#F4F4FD`.
 
 | | `Soft` light | `Soft` dark | `Paper` light | `Paper` dark |
 |---|---|---|---|---|
@@ -149,12 +188,31 @@ on surfaces with their lightness 0.025 down (0.010 dark, lightness kept) and 0.0
 | `ink2` | `#6E6B65` | `#9F9C95` | `#6E6962` | `#A19B93` |
 | `ink3` | `#A6A39C` | `#615E58` | `#A6A099` | `#625D55` |
 
-**The commit.** `cta: Accent` draws `Button` `Primary` in the accent with the accent's words; `cta: Ink` in the ink
+**Canvas tones** (`canvas`, `canvas_toned`). Each turns only its own of light and dark; the other is `Standard`.
+
+| | `Standard` light | `Tinted` light | `Standard` dark | `OledBlack` dark |
+|---|---|---|---|---|
+| `canvas` | `#FFFFFF` | `#F5F6F7` (`canvas_tinted`) | `#0F0F0F` | `#000000` (`canvas_oled`) |
+| `sheet` | `#FFFFFF` | `#F5F6F7` | `#1A1A1A` | `#0E0F10` |
+| `well` | `#F2F2F2` | `#FFFFFF` | `#2C2C2E` | `#16181A` (`well_oled`) |
+| `floating` | `#FFFFFF` | `#FFFFFF` | `#212121` | `#1D1F22` |
+| `menu` | `#F9F9F9` | `#FFFFFF` | `#262626` | `#222427` |
+| `pill` | `#F2F2F2` | `#EAEBED` | `#363638` | `#2A2C30` |
+| `pill_on_well` | `#E7E7E7` | `#F2F2F2` | `#424245` | `#303237` |
+| `rule` | `#F2F2F2` | `#E4E5E7` | `#262626` | `#1D1F22` |
+
+The inks are the standard ones (`ink3` a shade darker on the tinted page, `#A0A0A0`, to keep its 2.4:1). The
+default blue reads 3.35:1 on the tinted page and 7.33:1 on the black one.
+
+**The commit.** `cta: Accent` draws `Button` `Primary` in the accent's fill with its words (`accent_fill` /
+`on_accent_fill`: the accent's own in a readable look, the brand's own colour in a vivid one); `cta: Ink` in the ink
 with the canvas as its words (19.4:1 in the default light look, 17.6:1 dark). Only `Theme::cta` / `on_cta` move:
-links, ticks, tints and the accent discs (`IconButton(kind=Accent)`, a sheet's ✓, `FAB`) stay in the accent.
+links, ticks and tints stay in the accent, and the accent discs (`IconButton(kind=Accent)`, a sheet's ✓, `FAB`)
+in the accent's fill.
 
 **The contrast floors** (Layer A; `theme_contrast_test` holds every accent x neutral x commit x finish x light and
-dark, and 24 brand seeds round the wheel, to them):
+dark, and 24 brand seeds round the wheel x fill x canvas tone x `Whisper` and `BrandTint` x commit x light and dark,
+to them):
 
 | What | At least | Token | The default look reads |
 |---|---|---|---|
@@ -162,6 +220,8 @@ dark, and 24 brand seeds round the wheel, to them):
 | `ink3` on the canvas (a placeholder, a hint: never the only carrier of anything) | 2.4:1 | `ink3_least` | 2.52 / 2.96 |
 | the accent on its canvas (a control's shape, large words) | 3:1 | `accent_least` | 3.62 / 6.69 |
 | words on a solid ground of their own (a capsule's on the accent, a card's in a tone) | 2.75:1 | `on_color_least` | 3.62 / 2.86 |
+| words on a vivid fill (`AccentFill::Vivid`) | 4.5:1 | `on_fill_least` | not a vivid look |
+| `ink` and `ink2` on a wash's head (`SurfaceTone::Wash`) | 4.5:1 | `ink_least` | the wash is thinned until they do |
 | positive and warning words on any ground they stand on | 4.5:1 | `tone_words_least` | made so by `tone_ink` |
 
 **Roles a control is drawn by** (`control.pion`). A component takes a `ButtonStyle { tone, emphasis }`, never a
@@ -169,7 +229,7 @@ colour; `control_paint(th, style, under)` gives its ground, its words and its pr
 
 | `Emphasis` | Ground | Words | Pressed |
 |---|---|---|---|
-| `Solid` | the tone's colour (`Accent`: `Theme::cta`) | `on_cta` on the accent, the canvas on the ink, else white or near black, whichever reads (`on_color`) | `Theme::pressed(ground)` |
+| `Solid` | the tone's colour (`Accent`: `Theme::cta`, so the accent's fill, vivid where the look is) | `on_cta` on the accent, the canvas on the ink, else white or near black, whichever reads (`on_color`) | `Theme::pressed(ground)` |
 | `Tinted` | the tone at 12% over what it stands on (22% in dark) | the tone as words (`tone_ink`) | `Theme::pressed(ground)` |
 | `Quiet` | the pill's grey (a step up the ladder on a well or a pill) | the tone as words | the theme's `press` over it |
 | `Plain` | none | the tone as words | the theme's `press` over what it stands on |
@@ -180,15 +240,21 @@ colour; `control_paint(th, style, under)` gives its ground, its words and its pr
 no `Outline`.
 
 **A surface in a tone** (`SurfaceTone`, `Surface`'s `tone`): `Kind` its kind's own fill; `Tinted(tone)` the tone's
-wash over it; `Solid(tone)` the tone's colour, on which what it holds is drawn by `ink_on`: `Ink::Primary` and
-`Ink::Accent` the tone's own words, `Secondary` those at 72% over the ground and `Tertiary` at 52%
-(`surface_tone_secondary`, `surface_tone_tertiary`), each raised as far as it must to read 2.75:1. A control with a
-ground of its own inside it reads on its own ground again (`surface_tone_reset`).
+wash over it; `Solid(tone)` the tone's colour (`tone_fill`: for `Accent` the accent's fill), on which what it holds
+is drawn by `ink_on`: `Ink::Primary` and `Ink::Accent` the tone's own words (`tone_on_color`: on the accent,
+`on_accent_fill`), `Secondary` those at 72% over the ground and `Tertiary` at 52% (`surface_tone_secondary`,
+`surface_tone_tertiary`), each raised as far as it must to read 2.75:1. A control with a ground of its own inside
+it reads on its own ground again (`surface_tone_reset`). `Wash(tone)` is the tone's tint at the surface's head going
+down into the surface's own fill at its foot (`surface_wash(th, tone, base)`: the tint's share, 12% light and 22%
+dark, or as much less as `ink` and `ink2` still read 4.5:1 on its head), the one linear gradient a surface draws;
+its words read as on its own fill. On a default well: head `#E7EDF3` light, `#2D353F` dark; on a true black look's
+card `#1F354C`.
 
 ### Surfaces
 
-`Surface(kind=)` / `surface(v, kind)` is the one place a ground, its corners, its shadow and its rim are said (Layer
-A: which surface takes which fill, lift and corner role; the fills and shadows themselves are the look's).
+`Surface(kind=)` / `surface(v, kind)` is the one place a ground, its corners, its shadow, its rim and its line are
+said (Layer A: which surface takes which fill, lift and corner role; the fills and shadows themselves are the
+look's).
 
 | `SurfaceKind` | Fill | Shadow | Rim | Corners (`Auto`) |
 |---|---|---|---|---|
@@ -202,6 +268,13 @@ A: which surface takes which fill, lift and corner role; the fills and shadows t
 | `Dialog` | `sheet` (`well` in dark) | none | in dark | `r_sheet` 38 |
 | `Knob` | `knob` | knob | none | capsule |
 
+**A crisp edge** (`edge`, `edge_crisp(th)`): in a look of `MobileEdge::Crisp`, a `Well` standing on what is not a
+well itself (a card, a grey group, a field on the page or on a sheet) keeps a line `edge_crisp_w` 2 wide, drawn on
+its own edge, in the well's grey a step down in light (OKLCH lightness -0.06, `crisp_shade_light`) and up in dark
+(+0.07): `#DEDEDE` round `#F2F2F2`, `#EBEBEB` round a white card on a tinted page, `#3E3E40` round `#2C2C2E`. None
+round a well inside a well, a card in a tone's solid ground (its own colour is its edge), a part of a larger
+surface, or glass. `edge_crisp` is `(0, 0)` in every other look. There is no other edge.
+
 ### Shadows (solid only; the default look's, `MobileFinish::Soft`)
 
 | Shadow | Blur (sigma) | Down | Ink, light / dark | Under |
@@ -212,17 +285,26 @@ A: which surface takes which fill, lift and corner role; the fills and shadows t
 | `shadow_knob` | 8 | 3 | black 15% | a slider's knob (held: 14 / 6, black 20% / 25%) |
 | `shadow_switch` | 3 | 1.5 | black 16% | a switch's knob |
 
-A raised thing in a row that scrolls across needs room above and below for its shadow (a chosen chip: 12 up, 20
-down).
+A raised thing in a row that scrolls across needs room above and below for its shadow. A row of chips keeps the
+deepest finish's room in every look (`chip_row_shade_up` 18, `chip_row_shade_down` 30: the soft shadow's 12 and 20
+times `lifted_reach`), so a look switched lays nothing out and never cuts it.
 
 | `MobileFinish` | `shadow_raised` | `shadow_float` | `shadow_overlay` | Floating surfaces |
 |---|---|---|---|---|
 | `Flat` | none | none | as `Soft` (what pops over still stands apart) | in light, the well's grey, so they still show; in dark as they are |
 | `Soft` | 6 / 1, black 5% (25% dark) | 16 / 4, black 8% (40%) | 24 / 8, black 12% (50%) | the table above |
 | `Lifted` | 9 / 1.5, black 8% (38%) | 24 / 6, black 12% (60%) | 36 / 12, black 18% (75%) | the table above |
+| `Tactile3D` | as `Soft` | as `Soft` | as `Soft` | the table above; and every `Button` with a ground stands on a lip |
 
-`Lifted` is each shadow's blur and drop x1.5 (`lifted_reach`) and its ink x1.5 (`lifted_ink`); a row that scrolls
-across needs half as much room again. `shadow_knob` and `shadow_switch` never change.
+`Lifted` is each shadow's blur and drop x1.5 (`lifted_reach`) and its ink x1.5 (`lifted_ink`). `shadow_knob` and
+`shadow_switch` never change.
+
+**A tactile key's lip** (`Tactile3D`; `tactile(th)`, `lip_ink`, `lip_at`): a hard shadow with no blur straight under
+a button, `lip_depth` 4 deep at rest, in the key's own ground a step darker (OKLCH lightness -0.16 `lip_darker`,
+chroma x0.9 `lip_chroma`): `#58CC02` on `#3D9300`, `#9FE870` on `#73B248`, the default blue on `#0058AC`, a light
+pill's grey on `#BEBEBE`. Pressed, the key goes `lip_press` 3 down and the lip is that much shallower
+(`lip_at(k)` = 4 - 3k), so its foot stays where it stood; the key does not shrink. Drawn as a shadow and an
+offset: nothing is laid out for it. Plain buttons (`Emphasis::Plain`), round buttons, a `FAB`, chips and rows have none.
 
 ## Type
 
@@ -245,7 +327,13 @@ everything in Inter (the library's own face on every host; Chinese and Japanese 
 | `Caption1` | 12 / 16 | 400 | a bar's subtitle, a tag |
 
 - **Weights by name only**: `w_regular` 400, `w_medium` 500, `w_semibold` 600, `w_bold` 700; by role `w_commit` 600
-  (what a control that commits says), `w_choice` 500 (a chip, a segment, a tab), `w_section` 500.
+  (what a control that commits says), `w_choice` 500 (a chip, a segment, a tab), `w_section` 500. `w_black` 900 is
+  for a heavy look's figure and two largest titles alone and is never said in a component.
+- **Display weight** (`DisplayWeight`, a preset's `display_weight`; `display_weight_of(th, style, own)`,
+  `display_commit_weight(th, own)`): `Semibold` every style its own weight; `Bold` `Display`, `LargeTitle` and
+  `Title1` 700; `Black` those three 900. A button's words are 700 in both heavier looks. It turns only a `Label`
+  whose weight is not said (`weight`, `weight_by`), `AmountDisplay`'s figures and `Button`'s words; `Title2` and
+  under keep theirs. Words are set again once as it turns, then still.
 - **Nothing a person reads is under 12pt** (`t_min`; `mobile_audit` holds every drawn word to it).
 - **Numbers in a column are tabular**: `Label(tabular=true)` (amounts, counters, timers, a chart's rules). A count in
   a badge is not (it stands in no column). Large figures alone are set in the numeral face (Barlow: `AmountDisplay`,
@@ -254,13 +342,15 @@ everything in Inter (the library's own face on every host; Chinese and Japanese 
   `Label(style=)`. `Lines`: `One` (ellipsis, gives way first), `Clip` (keeps its width), `Max(n)`, `Wrap`.
 - **A denser subtree**: `provide_type_scale(v, fn() { 0.88 })` sets its words smaller on top of Dynamic Type (Body
   14.96, Title1 21.12; Footnote and Caption1 held at 12). Test every screen at Dynamic Type 1.3 and 320pt wide.
-- **Faces** (`MobileFace`, a preset's `heading` and `body`): `Inter` (`ui_face`), `System` (the host's own), `Brand`
+- **Faces** (`MobileFace`, a preset's `heading` and `body`): `Inter` (`ui_face`, carried in the library in its five
+  weights, 400 to 700 and 900), `System` (the host's own), `Brand`
   (the app's, face slot `brand_face` 13). Titles (`LargeTitle`, `Title1`, `Title2`, `Title3`:
   `TextStyle::is_heading`) are set in `heading`, every other style in `body`. The brand's font is given once, a call
   a weight, before the first screen: `provide_brand_face(bytes, weight=mobile_tokens::w_semibold)`. Give the weights the face is drawn in: titles are
   600, body styles 400 with 500 and 600 where a control says so. Where the host cannot take the font, words stay
-  in the system's face. Changing a face is the one preset choice that sets words again (once, then still); every
-  other choice lays nothing out. Large figures (`AmountDisplay`, `NumberPad`) keep the numeral face.
+  in the system's face. Changing a face or the display weight sets words again (once, then still); every other
+  choice lays nothing out (the tab bar's style is read once, as a shell is made). Large figures (`AmountDisplay`,
+  `NumberPad`) keep the numeral face.
 
 ## Spacing
 
@@ -286,7 +376,7 @@ No 10, 14 or 18.
 | Text column | 20 from the sides | `page_x` | words, flat rows, chips, `PageInset(side=TextColumn)` |
 | Chrome | 16 | `chrome_x` | the top bar's round buttons, a foot bar, a toolbar |
 | Grey groups | 16, or 20 from 414pt wide | `group_x(width)` | `WellGroup`, a field, a sheet's side line (`sheet_x`) |
-| Foot floats | 28 | `foot_x` | the tab capsule, the action circle |
+| Foot floats | 28, less on a narrow screen | `foot_x`, `tabbar_fit` | the tab capsule, the action circle (a docked tab bar spans the foot) |
 | Foot height | `max(safe_bottom − 6, 16)` | `foot_of(v)` | every bottom float (Android with a button bar: the whole safe area) |
 | Sheet inset | 8 | `sheet_inset` | a sheet's card from the sides and foot; the least any float keeps |
 | Dialog side | 16 | `dialog_side` | a dialog, an alert, a tray from the sides |
@@ -312,6 +402,7 @@ is the look's (Layer B): `Native` is the default, a preset's `Roundness` moves t
 | `r_s` | 12 | 16 | 8 | `Xl` | compact: thumbnails, a lifted row, a tooltip (24 − 12) |
 | `r_xs` | 6 | 8 | 4 | `Sm` | small marks: a checkbox, a skeleton line |
 | capsule | `h / 2` | `h / 2` | `h / 2` | `Full` | what is pressed or chosen: buttons, chips, tags, segments, the tab bar, toasts, switches |
+| a rounded key (`MobileButtonShape::Rounded`) | 16 from 44 tall, 12 under | 20, 16 (never past `h / 2`: a 28 button 14) | 12, 8 | | a `Button`'s ground where the look says keys, in place of its capsule (`key_corner(th, h)`) |
 
 `Theme::corner(r)` is a corner as the look draws it: from `r_s` to `r_l` moved by the whole step, so what stands an
 inset in from a moved corner stays concentric with it (`corner(concentric(r_l, 8)) == concentric(corner(r_l), 8)`);
@@ -319,7 +410,10 @@ from `r_xs` up to `r_s` by half; under `r_xs` and from `r_sheet` on, never. In a
 said through the look: a `SurfaceRadius` (`Auto`, `R(r)`, `Step`, `StepIn`, `Concentric`) or
 `surface_corner_by(v, r)`, never `.radius(view::Live::Is(r_m))` (the library's `RADIUS_STATIC` gate). Round ends said
 by a height are `SurfaceRadius::Half(h)` or `Capsule`, never `R(h / 2.0)` (`RADIUS_CAPSULE_AS_R`), so a crisper look
-never squares a capsule. A roundness switched redraws corners and lays nothing out.
+never squares a capsule. A button's ground is `SurfaceRadius::Key(h)`: round ends in the library's own look, the
+look's rounded key where it says `MobileButtonShape::Rounded`. It is a button's shape alone, never a way for a
+roundness to square what is chosen or floats. A roundness or a button shape switched redraws corners and lays
+nothing out.
 
 The whole `Radius` ladder: `None` 0, `Xxs` 2, `Xs` 4, `Sm` 6, `Md` 8, `Lg` 10, `Xl` 12, `X2l` 16, `X3l` 20, `X4l` 24,
 `Full`. Worked examples from the library: an attachment 72 in a composer's 24 card, 12 in: `concentric(24, 12)` = 12;
@@ -372,7 +466,9 @@ the hit size, how a person goes back and the haptics. Never the look: Android is
 | `IconButton` `Compact` | 32 disc, glyph 16 (reach 44 / 48) | the head of what floats: a dialog, a tray step, a card |
 | Compact capsule (`MetaChip`) | 32 | 12 in, a 16 glyph 6 before Subheadline 500 |
 | Bar row | 44 | `bar_h` |
-| Tab capsule | 56, pill 48 inset 4, glyph 24 | `tab_h`, `tabbar_pill_h` |
+| Tab capsule | 56, pill 48 inset 4, glyph 24; a name under it Caption1 500, 2 under the glyph | `tab_h`, `tabbar_pill_h`, `tabbar_label_gap` |
+| Tab capsule on a narrow screen | every tab at least 44 / 48 wide: first its sides come in from 28 (to 8 at least), then the action circle is 44 / 48 and 4 from it | `tabbar_fit(w, n, action, hit)`, `tabbar_side_least` |
+| Docked tab bar | 49 over the home indicator's room, tabs sharing its width, glyph 24, a name Caption1 500 | `tabbar_docked_h` |
 | Chip | 36 | Subheadline 500, 16 sides, 8 apart |
 | Segmented | 44 `Regular` (Body 500) / 36 `Compact` (Footnote 500) | `segment_h`, `segment_compact_h` |
 | Row | 48; two lines 64; in a well 52 | `row_h`, `row2_h`, `well_row_h` |
@@ -398,7 +494,8 @@ the hit size, how a person goes back and the haptics. Never the look: Android is
 Round buttons come in two sizes and only two. Capsules in 50 / 44 / 36 / 28 and the compact 32. One solid commit a
 screen (`Primary`, in the look's `cta`; or `Ink`); the rest `Secondary`, `Tinted` or `Text`, or a
 `style=ButtonStyle::new(tone, emphasis)` where the tone carries meaning. None of these sizes is a look's to change:
-there is no density on a phone.
+there is no density on a phone. A look changes a button's corners (`MobileButtonShape`), what it stands on
+(`Tactile3D`) and how heavy its words are (`DisplayWeight`), never its height or its target.
 
 ## Material
 
