@@ -72,7 +72,7 @@ What each choice works out to (measured at this revision):
 | `CanvasTone::Tinted` | canvas and sheet `#F5F6F7`, cards and menu `#FFFFFF`, pill `#EAEBED`, rule `#E4E5E7` | as `Standard` |
 | `MobileButtonShape::Rounded` | a 50 or 44 button's corner 16, a 36 or 28 one's 12 (`Roundness::Soft`: 20 and 16, never past round ends) | the same |
 | `MobileEdge::Crisp` | 2pt (`edge_crisp_w`) of `#DEDEDE` round a `#F2F2F2` card (`#EBEBEB` round a white one on a tinted page) | 2pt of `#3E3E40` round a `#2C2C2E` card |
-| `TabBarStyle::Docked` | a bar 49pt tall (`tabbar_docked_h`) over the home indicator's room, on the canvas, a rule over it; the chosen tab in the accent, the rest in `ink2` | the same |
+| `TabBarStyle::Docked` | a bar 49pt tall (`tabbar_docked_h`, more where a framed tab and its name need it: `tabbar_docked_tall`) over the home indicator's room, on the canvas, a rule over it, what each tab shows `tabbar_docked_top` (6pt) clear under the rule; the chosen tab in the accent, the rest in `ink2` | the same |
 | `DisplayWeight::Bold` | `Display`, `LargeTitle`, `Title1` and a button's words 700 | the same |
 | `DisplayWeight::Black` | `Display`, `LargeTitle`, `Title1` 900 (`w_black`), a button's words 700 | the same |
 
