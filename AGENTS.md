@@ -74,18 +74,19 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 
 - `SuitePreset` (`desktop_tokens/src/preset.pion`) says style, base, accent, chart, heading and body faces, icon style,
   material and dark, and neutral (`NeutralChroma`), brand colour, call to action (`CtaSource`), edge (`EdgeStyle`),
-  finish (`Finish`), motion feel (`MotionFeel`), contrast (`Contrast`), canvas tone (`CanvasTone`), the brand's own
-  ink on its fill (`brand_on`), corners apart from the style's density (`RadiusOverride`), controls' shape
-  (`ControlShape`), menus (`MenuLook`, `MenuAccent`), display weight (`DisplayWeight`), fields (`FieldStyle`,
-  `FocusRingStyle`), a second brand colour for the call to action (`cta_brand`) and the leading of running words
-  (`LineHeightScale`): a few closed choices and three seed colours, nothing continuous. `normalized` is the one place a
-  combination that cannot stand is corrected. It is written as a code (`encode` / `decode`: a preset the first code
-  says keeps its 7-character `d` code, one the second says its 8-character `e` code, `.rrggbb` after it for a brand
-  colour; one the third says an 11-character `f` code, `.rrggbb` after it for a brand colour and `-rrggbb` for its ink;
-  any other (a sixth canvas tone, a lighter display weight, a second brand colour, a leading) an 11-character `g` code,
-  `+rrggbb` after those for the second brand colour; the `d`, `e` and `f` codes' tables are frozen, so every code ever
-  written reads as it did) and as Pion (`to_pion`). Nothing else in the repository defines a preset, a code
-  or a style table: the playground and the create page read this one.
+  finish (`Finish`), motion feel (`MotionFeel`), contrast (`Contrast`), canvas tone (`CanvasTone`), the brand's own ink
+  on its fill (`brand_on`), corners apart from the style's density (`RadiusOverride`), controls' shape (`ControlShape`),
+  menus (`MenuLook`, `MenuAccent`), display weight (`DisplayWeight`), fields (`FieldStyle`, `FocusRingStyle`), a second
+  brand colour for the call to action (`cta_brand`), the leading of running words (`LineHeightScale`) and how far its
+  `Optical::Auto` glyphs are moved (`OpticalStrength`): a few closed choices and three seed colours, nothing continuous.
+  `normalized` is the one place a combination that cannot stand is corrected. It is written as a code (`encode` /
+  `decode`: a preset the first code says keeps its 7-character `d` code, one the second says its 8-character `e` code,
+  `.rrggbb` after it for a brand colour; one the third says an 11-character `f` code, `.rrggbb` after it for a brand
+  colour and `-rrggbb` for its ink; any other (a sixth canvas tone, a lighter display weight, a second brand colour, a
+  leading) an 11-character `g` code, `+rrggbb` after those for the second brand colour; one past the default optical
+  strength a 12-character `h` code, its colours as a `g` code's; the `d`, `e`, `f` and `g` codes' tables are frozen, so
+  every code ever written reads as it did) and as Pion (`to_pion`). Nothing else in the repository defines a preset, a
+  code or a style table: the playground and the create page read this one.
 - `Theme::from_preset` is the one derivation (contrast kept, dark twins, presses); a theme keeps its preset
   (`Theme::preset`). An app never writes a `Theme` literal.
 - A subtree takes it through `provide_theme_by` / `provide_material_by` (`provide_suite` for both), or takes its
@@ -100,10 +101,10 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   app to dress a component with.
 - Switching colours, corners, edges, finishes, the brand and its ink, the neutral, the contrast, the material, the
   canvas tone, the corner override, the control shape, the menus, the fields, a second brand colour or a wash (a wash's
-  band, `WashExtent`, too) lays nothing out (`laid == 0`; every edge is drawn inside its box and `shadow_float_room` is
-  the largest lift of any finish); the motion feel draws nothing at all; density, fonts, the display weight and the
-  leading lay out once, then the window rests (`idle == 0`). Tests hold them all
-  (`desktop_ui/src/suite_switch_test.pion`).
+  band, `WashExtent`, too) or the optical strength (only `Auto` glyphs draw again) lays nothing out (`laid == 0`; every
+  edge is drawn inside its box and `shadow_float_room` is the largest lift of any finish); the motion feel draws nothing
+  at all; density, fonts, the display weight and the leading lay out once, then the window rests (`idle == 0`). Tests
+  hold them all (`desktop_ui/src/suite_switch_test.pion`).
 
 ## Material
 
@@ -136,8 +137,22 @@ drawn as `Solid`. No blur at rest.
 
 ## Optical centring
 
-Every glyph inside a disc, square or capsule uses `Glyph(..., optical=true)` (shares in `desktop_tokens/src/optical.pion`).
-No local `dx` / `dy` numbers, no local optical helpers.
+How a glyph is centred is a decision said once per glyph (`Glyph(..., optical=)`, `desktop_tokens::Optical`), never a
+reflex applied to every glyph:
+
+- `Off` (the default): a symmetric glyph (`plus`, `close`, `search`, `check`), a vector already balanced in its own
+  grid, a glyph inline with words, a glyph that turns about its middle.
+- `Auto`: a directional or asymmetric glyph alone in a disc, a square or a capsule's end (`play-filled`, `chevron-*`,
+  `arrow-*`, `send`), moved from its ink box's middle `OpticalStrength` of the way towards its perceptual centre
+  (`Balanced`, half way, by default; `SuitePreset::optical_strength`), so a vector drawn off its grid's middle is never
+  pushed twice.
+- `Measured(dx, dy)`: a shift measured off a reference (a 1:1 port), shares of the glyph's size.
+
+An asymmetric glyph in a disc or a square says its decision (`OPTICAL_DISC_MISSING`); `Auto` never takes a hand nudge
+on top (`OPTICAL_AUTO_STACKED`); no local `dx` / `dy` numbers, no local optical helpers. A compact capsule
+(`capsule_compact_pad`) keeps its glyph's ink as far in as its words. `desktop_audit` holds each glyph to what was said
+of it and fails any perceptual centre pushed past its holder's middle (`optical-overcomp`). When to use which:
+`skills/invar-desktop/SKILL.md` (optical weight boundaries).
 
 ## Code
 

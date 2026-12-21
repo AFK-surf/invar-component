@@ -260,11 +260,15 @@ pub fn Footnote(
 }
 
 ///| A glyph of the icon set `size` points square that takes no press, drawn in one colour (a tint: a colour change
-///| draws it again without new outlines), turned by `turn` radians about its middle; `dx` and `dy` nudge it statically,
-///| and `optical` centres its drawn shapes automatically via `glyph_optical_offset_in` for the active `IconStyle` and
-///| `filled` state (updating live on style/fill switches with zero layout, `laid == 0`). When `filled` is given, both
-///| outline and filled shapes are prepared once per `IconStyle` and swapped on the same node only when the boolean flips.
-///| Drawn in the suite's icon style (`desktop_tokens::icon_style`), or `style` where said.
+///| draws it again without new outlines), turned by `turn` radians about its middle. `optical` says once how it is
+///| centred (`desktop_tokens::Optical`): `Off` (the default) by its geometry, `Auto` moved from its ink box's middle
+///| towards its perceptual centre by the subtree's `desktop_tokens::OpticalStrength` (`glyph_optical_shift`: a vector
+///| drawn already off its grid's middle is never pushed twice), `Measured` by a shift measured off a reference. Its
+///| shapes are moved, never its box, so switching the icon style, `filled` or the optical strength draws it again with
+///| nothing laid out (`laid == 0`). When `filled` is given, both outline and filled shapes are prepared once per icon
+///| style and strength and swapped on the same node only when the boolean flips. Drawn in the suite's icon style
+///| (`desktop_tokens::icon_style`), or `style` where said. What was said is kept on its node
+///| (`desktop_tokens::optical_mode_ctx`) for `desktop_audit` to hold it to.
 #render_thread
 pub fn Glyph(
   parent : view::View,
@@ -275,26 +279,32 @@ pub fn Glyph(
   weight~ : icons::IconWeight = icons::IconWeight::Medium,
   filled? : () -> Bool,
   turn? : () -> Double,
-  dx~ : Double = 0.0,
-  dy~ : Double = 0.0,
-  optical~ : Bool = false,
+  optical~ : desktop_tokens::Optical = desktop_tokens::Optical::Off,
   loc~ : String = "",
   style? : desktop_tokens::IconStyle,
 ) -> view::View {
   parent.box(loc=loc, fn(g : view::View) -> Unit {
+    if optical != desktop_tokens::Optical::Off {
+      desktop_tokens::optical_mode_ctx.provide_is(g, optical)
+    }
     let _ = g
     .width(view::Live::Is(Some(size)))
     .height(view::Live::Is(Some(size)))
     .shrink(view::Live::Is(0.0))
     .points(view::Live::Is(false))
-    if dx != 0.0 || dy != 0.0 {
-      let _ = g.margin(view::Live::Is((dx, dy, -dx, -dy)))
+    // (the strength an `Auto` glyph is moved by, tracked; any other reads none, so a switch never reaches it)
+    let strength = fn() -> desktop_tokens::OpticalStrength {
+      match optical {
+        desktop_tokens::Optical::Auto => desktop_tokens::optical_strength(g)
+        _ => desktop_tokens::OpticalStrength::Balanced
+      }
     }
     match filled {
       Some(is_filled) => {
-        // (both made once per icon style, the suite's or `style`, with each variant's own optical offset; swapped as
-        // the boolean flips, made again only as the style switches, zero layout)
-        let made : signals::Ref[Option[(desktop_tokens::IconStyle, (Array[paint::Shape], Array[paint::Shape]))]] = signals::ref_new(
+        // (both made once per icon style, the suite's or `style`, and optical strength, with each variant's own
+        // optical shift; swapped as the boolean flips, made again only as the style or the strength switches, zero
+        // layout)
+        let made : signals::Ref[Option[(desktop_tokens::IconStyle, desktop_tokens::OpticalStrength, (Array[paint::Shape], Array[paint::Shape]))]] = signals::ref_new(
           None,
         )
         let pair = fn() {
@@ -302,11 +312,12 @@ pub fn Glyph(
             Some(st) => st
             None => desktop_tokens::icon_style(g)
           }
+          let k = strength()
           match made.v {
-            Some((was, p)) if was == st => p
+            Some((was, was_k, p)) if was == st && was_k == k => p
             _ => {
-              let p = text_pair_shapes_opt(st, name, size, weight, optical)
-              made.v = Some((st, p))
+              let p = text_pair_shapes_opt(st, name, size, weight, optical, k)
+              made.v = Some((st, k, p))
               p
             }
           }
@@ -319,9 +330,14 @@ pub fn Glyph(
       None =>
       // (drawn in the suite's icon style, or `style` where said, with its style-specific optical offset applied to the
       // shapes so switching styles never touches layout)
-      match style {
-        Some(st) => { let _ = g.shapes(view::Live::Is(text_glyph_shapes_opt(st, name, size, weight, optical))) }
-        None => { let _ = g.shapes(view::Live::By(fn() { text_glyph_shapes_opt(desktop_tokens::icon_style(g), name, size, weight, optical) })) }
+      match (style, optical) {
+        (Some(st), desktop_tokens::Optical::Off) | (Some(st), desktop_tokens::Optical::Measured(_, _)) => {
+          let _ = g.shapes(view::Live::Is(text_glyph_shapes_opt(st, name, size, weight, optical, strength())))
+        }
+        (Some(st), _) => { let _ = g.shapes(view::Live::By(fn() { text_glyph_shapes_opt(st, name, size, weight, optical, strength()) })) }
+        (None, _) => {
+          let _ = g.shapes(view::Live::By(fn() { text_glyph_shapes_opt(desktop_tokens::icon_style(g), name, size, weight, optical, strength()) }))
+        }
       }
     }
     let _ = match ink_by {
@@ -336,7 +352,7 @@ pub fn Glyph(
 }
 
 ///| How far in from each side of its `size`-point square the ink of `name` lies as `Glyph` draws it in `style` at
-///| `weight` (its optical offset applied where `optical`, a stroke's half width counted): `(start, top, end, foot)`,
+///| `weight` (moved as `optical` says at `strength`, a stroke's half width counted): `(start, top, end, foot)`,
 ///| nothing where it draws nothing. A control standing at a block's edge pulls out by its own clear room plus these, so
 ///| the glyph's ink, not its box, stands on the block's edge line in every icon style.
 pub fn glyph_ink_insets(
@@ -344,14 +360,41 @@ pub fn glyph_ink_insets(
   name : String,
   size : Double,
   weight~ : icons::IconWeight = icons::IconWeight::Medium,
-  optical~ : Bool = false,
+  optical~ : desktop_tokens::Optical = desktop_tokens::Optical::Off,
+  strength~ : desktop_tokens::OpticalStrength = desktop_tokens::OpticalStrength::Balanced,
 ) -> (Double, Double, Double, Double) {
-  let mut x0 = size
-  let mut y0 = size
-  let mut x1 = 0.0
-  let mut y1 = 0.0
+  match text_shapes_box(text_glyph_shapes_opt(style, name, size, weight, optical, strength)) {
+    Some((x0, y0, x1, y1)) => (x0, y0, size - x1, size - y1)
+    None => (0.0, 0.0, 0.0, 0.0)
+  }
+}
+
+///| Where the ink of `name` is drawn in its `size`-point square as `Glyph` draws it in `style` at `weight`, moved as
+///| `optical` says at `strength` (a stroke's half width counted): `(x, y, w, h)` in the square's own points, all `0`
+///| where it draws nothing. What a caller or a test asserts of a glyph's drawn place, never the 24-unit grid's.
+pub fn glyph_ink_box(
+  style : desktop_tokens::IconStyle,
+  name : String,
+  size : Double,
+  weight~ : icons::IconWeight = icons::IconWeight::Medium,
+  optical~ : desktop_tokens::Optical = desktop_tokens::Optical::Off,
+  strength~ : desktop_tokens::OpticalStrength = desktop_tokens::OpticalStrength::Balanced,
+) -> (Double, Double, Double, Double) {
+  match text_shapes_box(text_glyph_shapes_opt(style, name, size, weight, optical, strength)) {
+    Some((x0, y0, x1, y1)) => (x0, y0, x1 - x0, y1 - y0)
+    None => (0.0, 0.0, 0.0, 0.0)
+  }
+}
+
+///| The box `(x0, y0, x1, y1)` the ink of `shapes` fills, each stroke's half width past its outline; `None` where they
+///| draw nothing.
+fn text_shapes_box(shapes : Array[paint::Shape]) -> Option[(Double, Double, Double, Double)] {
+  let mut x0 = 1.0e9
+  let mut y0 = 1.0e9
+  let mut x1 = -1.0e9
+  let mut y1 = -1.0e9
   let mut inked = false
-  for sh in text_glyph_shapes_opt(style, name, size, weight, optical) {
+  for sh in shapes {
     let half = if sh.stroke != 0L { sh.width / 2.0 } else { 0.0 }
     for o in sh.outlines {
       let (pts, _) = o
@@ -367,9 +410,9 @@ pub fn glyph_ink_insets(
     }
   }
   if !inked {
-    return (0.0, 0.0, 0.0, 0.0)
+    return None
   }
-  (x0, y0, size - x1, size - y1)
+  Some((x0, y0, x1, y1))
 }
 
 ///| Which icon pack draws the glyphs first: `"lucide"` as committed (open-source Lucide, ISC License).
@@ -466,59 +509,91 @@ fn text_base_name(name : String, size : Double, weight : icons::IconWeight) -> S
   }
 }
 
-///| Prepare one glyph's shapes in `style`, applying `glyph_optical_offset_in` when `optical` is true.
+///| The shift `(dx, dy)` `optical` asks of `shapes`, the glyph `name` drawn `size` square in `style` at `weight`, at
+///| `strength`: none for `Off`; a `Measured` shift's shares of `size`, each held to `desktop_tokens::optical_most`; for
+///| `Auto`, its ink box's middle aimed `strength` of the way from the square's middle towards where its full perceptual
+///| shift (`glyph_optical_offset_in`) would put it, measured off the shapes as drawn
+///| (`desktop_tokens::optical_auto_shift`), so a vector drawn already off its grid's middle is moved back by what it
+///| was drawn off, never pushed again by it, and never past the room its ink leaves in its square.
+pub fn glyph_optical_shift(
+  style : desktop_tokens::IconStyle,
+  name : String,
+  shapes : Array[paint::Shape],
+  size : Double,
+  weight : icons::IconWeight,
+  optical : desktop_tokens::Optical,
+  strength : desktop_tokens::OpticalStrength,
+) -> (Double, Double) {
+  match optical {
+    desktop_tokens::Optical::Off => (0.0, 0.0)
+    desktop_tokens::Optical::Measured(sx, sy) => (desktop_tokens::optical_shift(sx, size), desktop_tokens::optical_shift(sy, size))
+    desktop_tokens::Optical::Auto =>
+    match text_shapes_box(shapes) {
+      Some((x0, y0, x1, y1)) => {
+        let (fx, fy) = glyph_optical_offset_in(style, name, size, weight)
+        desktop_tokens::optical_auto_shift(
+          size,
+          (x0 + x1) / 2.0,
+          (y0 + y1) / 2.0,
+          fx,
+          fy,
+          strength.factor(),
+          room=(x0, size - x1, y0, size - y1),
+        )
+      }
+      None => (0.0, 0.0)
+    }
+  }
+}
+
+///| `shapes`, the glyph `name`, moved as `optical` says at `strength` (`glyph_optical_shift`).
+fn text_moved(
+  style : desktop_tokens::IconStyle,
+  name : String,
+  shapes : Array[paint::Shape],
+  size : Double,
+  weight : icons::IconWeight,
+  optical : desktop_tokens::Optical,
+  strength : desktop_tokens::OpticalStrength,
+) -> Array[paint::Shape] {
+  let (odx, ody) = glyph_optical_shift(style, name, shapes, size, weight, optical, strength)
+  text_translate_shapes(shapes, odx, ody)
+}
+
+///| Prepare one glyph's shapes in `style`, moved as `optical` says at `strength`.
 fn text_glyph_shapes_opt(
   style : desktop_tokens::IconStyle,
   name : String,
   size : Double,
   weight : icons::IconWeight,
-  optical : Bool,
+  optical : desktop_tokens::Optical,
+  strength : desktop_tokens::OpticalStrength,
 ) -> Array[paint::Shape] {
-  let shapes = glyph_shapes_in(style, name, size, weight)
-  if !optical {
-    return shapes
-  }
-  let (odx, ody) = glyph_optical_offset_in(style, name, size, weight)
-  text_translate_shapes(shapes, odx, ody)
+  text_moved(style, name, glyph_shapes_in(style, name, size, weight), size, weight, optical, strength)
 }
 
-///| Prepare `(outline, filled)` shapes in `style`, applying each variant's own `glyph_optical_offset_in` when `optical` is true.
+///| Prepare `(outline, filled)` shapes in `style`, each variant moved by its own shift as `optical` says at `strength`.
 fn text_pair_shapes_opt(
   style : desktop_tokens::IconStyle,
   name : String,
   size : Double,
   weight : icons::IconWeight,
-  optical : Bool,
+  optical : desktop_tokens::Optical,
+  strength : desktop_tokens::OpticalStrength,
 ) -> (Array[paint::Shape], Array[paint::Shape]) {
   let base = text_base_name(name, size, weight)
   let outline_raw = glyph_shapes_in(style, base, size, weight)
-  let outline = if optical {
-    let (ox, oy) = glyph_optical_offset_in(style, base, size, weight)
-    text_translate_shapes(outline_raw, ox, oy)
-  } else {
-    outline_raw
-  }
+  let outline = text_moved(style, base, outline_raw, size, weight, optical, strength)
   let f_candidate = base + "-filled"
   let filled = match text_pack_shapes(f_candidate, size, weight, style~) {
-    Some(s) =>
-    if optical {
-      let (fx, fy) = glyph_optical_offset_in(style, f_candidate, size, weight)
-      text_translate_shapes(s, fx, fy)
-    } else {
-      s
-    }
+    Some(s) => text_moved(style, f_candidate, s, size, weight, optical, strength)
     None => {
       let fallback = text_pair_filled(base, outline_raw, size, weight)
-      if optical {
-        let f_name = match text_filled_name(base) {
-          Some(n) => n
-          None => base
-        }
-        let (fx, fy) = glyph_optical_offset_in(style, f_name, size, weight)
-        text_translate_shapes(fallback, fx, fy)
-      } else {
-        fallback
+      let f_name = match text_filled_name(base) {
+        Some(n) => n
+        None => base
       }
+      text_moved(style, f_name, fallback, size, weight, optical, strength)
     }
   }
   (outline, filled)
@@ -1120,7 +1195,9 @@ fn text_delete_left_filled_shapes(s : Double, weight : icons::IconWeight) -> Arr
 ///| `play-filled` on the 24-point grid: a solid triangle pointing right, its three corners eased (each a short arc).
 fn text_play_filled_shapes(s : Double) -> Array[paint::Shape] {
   let pts : Array[Double] = []
-  let corners = [(6.2, 3.6), (21.0, 12.0), (6.2, 20.4)]
+  // (its ink box centred on the grid, its eased point drawn in to about `19.07`: how far forward it reads centred is
+  // `Glyph`'s to say, `Optical::Auto`, never drawn into the outline)
+  let corners = [(4.9, 3.6), (19.7, 12.0), (4.9, 20.4)]
   let ease = 1.4
   for i in 0..<3 {
     let (px, py) = corners[(i + 2) % 3]

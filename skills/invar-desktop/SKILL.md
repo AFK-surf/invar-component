@@ -33,7 +33,7 @@ Every rule in this skill belongs to one of two layers. Know which before you fol
 | Structure | Four layers pointing down, painting only in atoms, zero bare values, one ladder a measure, glass in one atom; Desktop and Mobile never mixed | |
 | Reading | Words read on what they stand on: the ink at least 4.5:1 on the canvas, the well and the pill; the quieter inks, a control's words on its ground and the accent on the canvas at least 3:1; words on a brand's own fill 4.5:1, or 3:1 where that fill is itself the look's accent (`ensure_contrast`, `control_words_least`, `brand_least`, `accent_fill_on_least`); no prose under 11pt (a chrome role's micro step alone, 9–10pt: `TextRole`); figures that line up are tabular; a light and a dark twin of every colour | Which greys, how warm, how bright the canvas and how its panels stand over it, how much contrast past the floor (`Contrast::High`: every ink AA or better), which accent or brand and whether a brand's own colour fills its buttons, which faces, how heavy the titles |
 | Pointer and keys | Targets at least 24pt; every press through `Pressable` (hover, press, focus ring, name, pointer shape); a focus ring always seen, at least 1.5pt and 3:1 on its canvas; the keyboard reaches everything; the right overlay for the job, Escape and focus return as the library does them | The ring's colour (it follows the accent) |
-| Geometry | Glyphs optically centred in a disc, a square or a capsule (`optical=true`); asymmetric glyph+words capsules balanced for visual centre of gravity (`capsule_sides`: glyph side trims grid clear room plus `capsule_glyph_bias` 25% for a 3:4 optical ratio, pure-words ends symmetric); corners concentric (inner = outer − inset); a floating surface told from its page; a flat fill never its holder's colour; a field's line drawn inside its box, so no state of it moves what stands round it | Where on the ladders a style puts each corner and gap, and corners said apart from density; hairlines, lines, bold frames or none; a field outlined or filled, its focus a deep grey line or the accent's frame; flat, key-cap, soft or hard lifts; a menu in its opener's look, the other one or glass |
+| Geometry | A glyph's centring said once, by judgement, never by reflex (`optical=`: `Off` for a symmetric or already balanced glyph, `Auto` for a directional one alone in a disc, a square or a capsule's end, `Measured` off a reference; see the optical weight boundaries, §9); asymmetric glyph+words capsules balanced for visual centre of gravity (`capsule_sides`: glyph side trims grid clear room plus `capsule_glyph_bias` 25% for a 3:4 optical ratio, pure-words ends symmetric, a compact capsule's glyph as far in as its words); corners concentric (inner = outer − inset); a floating surface told from its page; a flat fill never its holder's colour; a field's line drawn inside its box, so no state of it moves what stands round it | How far `Auto` glyphs are moved (`OpticalStrength`: `Balanced` half way by default, `Off`, `Full`); where on the ladders a style puts each corner and gap, and corners said apart from density; hairlines, lines, bold frames or none; a field outlined or filled, its focus a deep grey line or the accent's frame; flat, key-cap, soft or hard lifts; a menu in its opener's look, the other one or glass |
 | Hierarchy | One main call to action a view; alerts only for decisions; words a person would write | Whether that action is drawn in ink (default) or in the brand |
 | Default | (there is none to choose) | **Nothing said about style: the default look** (§4, `SuitePreset::default()`), value for value. Do not invent a style |
 | When a style is said | Unchanged | **A UI style, a brand or a product type is named: the five-step protocol of `STYLES.md`.** Forcing the default grey and white onto such a request is a failed task |
@@ -98,7 +98,7 @@ the axis of `STYLES.md` §2).
 | Content first, chrome quiet | at least 95% neutral grey; one call to action in ink (`cta`: `#0D0D0D` light, `#F5F5F5` dark); one accent (`#0285FF` / `#3D9BFF`) only for what is chosen and what has the focus | A: one main action a view, a fill never its holder's colour, light and dark twins. B: the greys and the canvas's tone (axis 1), the accent or a brand's seed (its own colour kept wherever it is a fill, a readable twin of it wherever it is words), the action in ink or in the brand (axis 2) |
 | Depth by layers, not decoration | solid surfaces, a 0.5pt hairline (`hair_w`) and a soft shadow in three lifts; in dark each floating step is lighter (18 → 28 → 38 → 41 → 44 → 50) since a shadow does not show on black | A: what floats is told from its page. B: the edge (axis 3), the finish and the material (axis 4); the levels themselves are the canvas tone's (a black shell, lifted greys, a grey desk under white panels: axis 1) |
 | Dense, legible type | Inter Variable 4.1 on eight steps, 11 to 24pt, and two micro steps (9, 10pt) a chrome role alone takes, body 13pt as a Mac's; each step its own tracking (+0.004 to −0.025 em); tabular figures where numbers line up | A: no prose under 11pt (Micro 9 / Micro 10 for a chrome role alone: a badge, a tag, a key cap, a ruler's tick), tabular figures. B: the faces and how heavy titles and a metric's figures are (axis 6); the sizes are the library's at this revision |
-| Consistent controls | one control ladder (24, 28, 32, 36, 40pt), one glyph ladder (12, 14, 16, 20, 24pt) at a constant 1.5pt stroke, optically centred (`optical=true`) | A. B: the icon set |
+| Consistent controls | one control ladder (24, 28, 32, 36, 40pt), one glyph ladder (12, 14, 16, 20, 24pt) at a constant 1.5pt stroke, a directional glyph alone in a control optically centred half way (`optical=.Auto`, `Balanced`) | A. B: the icon set and its optical strength |
 | The pointer | an arrow over controls, a hand only over a link; hover is a quieter press (60% of it); a press is a colour; targets at least 24pt | A (a press being a colour and not a scale is the library's at this revision) |
 | The keyboard reaches everything | a 2pt focus ring 2pt out, in the accent; one Tab stop per group with arrow keys inside; `⌘K` palette, `⌘B` sidebar, `⌘Return` submits a form; shortcuts written as the platform writes them | A: a ring never under 1.5pt or 3:1 on its canvas |
 | Menus | groups set off by rules, shortcuts at the row's end, "…" on a row that asks for more, destructive rows marked (`destructive=true`); a solid menu opens with no animation | A. B: a menu in its opener's look, the other one or glass, its lit row a quiet wash or the accent's fill (axis 4) |
@@ -214,8 +214,9 @@ the same mistakes in an app, in every look.
       and the keyboard's focus (`HOVER_WITHOUT_PRESS`).
 - [ ] No transparent click-through: a control a hover fades in takes no press while unseen (`HOVER_CLICK_THROUGH`). A
       hand pointer only on a link (`CURSOR_ON_STATIC`).
-- [ ] Every glyph in a disc, a square or a capsule has `optical=true`; no local `dx` / `dy` (`OPTICAL_DISC_MISSING`,
-      `OPTICAL_LITERAL_DX`). Every asymmetric glyph+words or words+glyph/close/chevron capsule, button, chip, tab,
+- [ ] Every directional or asymmetric glyph in a disc or a square says its decision (`optical=.Auto`, `.Off` or
+      `.Measured(...)`), by the boundaries below; never `Auto` with a hand nudge on top; no local `dx` / `dy`
+      (`OPTICAL_DISC_MISSING`, `OPTICAL_AUTO_STACKED`, `OPTICAL_LITERAL_DX`; `assert_aligned` `optical-overcomp`). Every asymmetric glyph+words or words+glyph/close/chevron capsule, button, chip, tab,
       segment or trigger balances visual centre of gravity through `capsule_sides(..., lead_glyph=, trail_glyph=)`
       (glyph side tightened by `capsule_glyph_bias` 25%, never equal geometric padding; enforced by `assert_aligned`
       `optical weight`). A leading mark beside wrapped text lines up with its first line (`MULTILINE_MIDDLE_ALIGN`).
@@ -225,6 +226,24 @@ the same mistakes in an app, in every look.
 - [ ] No layout on a motion frame; steps cross, never one out then the other in (`assert_240hz_budget`,
       `STEP_FADE_GAP`). Inside the library every way is set going through `go_way` / `go_way_from` / `put_way_at`,
       where its landing and the look's feel are said (`WAY_BYPASS`).
+
+### Optical weight boundaries: when the eye, not the geometry, centres a glyph
+
+Optical centring is a judgement made per glyph, never a rule applied to every one. Ask in order: is the glyph
+symmetric? Does it stand alone in a holder whose middle the eye reads (a disc, a square, a capsule's end)? Was its vector
+already balanced by its maker (`glyph_ink_box` against its grid's middle)? Only a directional glyph alone in such a
+holder, drawn on its grid as geometry, takes `Auto`.
+
+| Situation | Say | Never |
+|---|---|---|
+| A symmetric glyph (`plus`, `close`, `search`, `check`, `minus`, `settings`, `more-horizontal`) in a disc or a square | `Optical::Off` (the default): its geometric middle is its visual one | `Auto` by reflex |
+| A directional or asymmetric glyph (`play-filled`, `chevron-*`, `arrow-*`, `send`, `delete-left`) alone in a disc, a square or a capsule's end | `Optical::Auto`, moved the suite's `OpticalStrength` of the way to its perceptual centre (`Balanced`, `0.5`, by default) | a full push past where it reads centred (`Full` by hand), or a `dx` / `.margin` on top |
+| A vector already balanced in its own grid (a brand's play mark, a design exported off its middle) | `Optical::Off`, or check it with `glyph_ink_box` and say `Optical::Measured` | `Auto` over it: pushed twice, it reads off to its tip |
+| A 1:1 port whose reference was measured | `Optical::Measured(dx, dy)`, shares of the 24-unit grid, the measure noted beside it | `Auto` over the reference's own placement |
+| A glyph inline with words (a row's leading mark, a menu row, a breadcrumb) or one that turns about its middle (a refresh, a disclosure) | `Off`: the row's line or the turn's middle places it | `Auto`: the turn wobbles, the row's marks stand apart |
+| A compact capsule (a micro tag, a small chip, `pad` at most `capsule_compact_pad` 6pt) or words alone | symmetric ink: `capsule_sides(..., compact=true)` (automatic at `capsule_compact_pad`) | the 25% glyph bias: on so little room it crowds the glyph against its end |
+| A roomy glyph+words capsule (a button, a chip, a segment: `pad` 8pt or more) | `capsule_sides(..., lead_glyph=true)`: the glyph's side tightened, 3:4 | equal geometric padding |
+| A product look that wants no push, or the strongest | `SuitePreset::with_optical_strength(OpticalStrength::Off / Full)`, switched live, nothing laid out | a component's own strength or nudge |
 
 Review (Layer A): not gated, and what a reviewer sends back in every look.
 

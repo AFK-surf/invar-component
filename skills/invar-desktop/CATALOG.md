@@ -305,7 +305,7 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 | `voice_bubble.pion` | `VoiceBubble`(levels, seconds, played, playing, on_toggle) |
 
 The atoms most pages reach for: `Label` / `Title` / `Body` / `Caption` / `Footnote` (every run of text), `Glyph`
-(every icon; `optical=true` inside a disc, a square or a capsule), `Surface` (every ground: `SurfaceKind`,
+(every icon; `optical=.Auto` for a directional glyph alone in a disc, a square or a capsule's end, `.Off` by default), `Surface` (every ground: `SurfaceKind`,
 `SurfaceRadius`, `SurfaceLift`; `tone=` a `SurfaceTone`, `edge=` an `EdgeStyle` of its own), `Pressable` (every press), `Selection` (a chosen row's fill), `Separator`, `Gap`
 (a step of the spacing ladder as a spacer), `FieldFrame` (a field's box round a custom control). `FigureLabel` takes
 `weight_by` beside `weight` (a weight that follows the look: a metric's figures).

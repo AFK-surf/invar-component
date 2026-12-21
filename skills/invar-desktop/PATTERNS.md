@@ -330,7 +330,7 @@ pub fn ProjectActions(parent : view::View, on_delete~ : () -> Unit) -> view::Vie
     })
     let _ = desktop_ui::DropdownMenu(row, label=fn() { "More actions" }, entries~, feel=desktop_ui::PressFeel::RowWash, along=view::Along::End, trigger=fn(t) {
       let _ = t.fixed(desktop_tokens::ctl_s, desktop_tokens::ctl_s).center()
-      let _ = desktop_ui::Glyph(t, name="more-horizontal", ink=desktop_ui::Ink::Secondary, optical=true)
+      let _ = desktop_ui::Glyph(t, name="more-horizontal", ink=desktop_ui::Ink::Secondary)
     })
     // (the modal layers: one of each for the page, opened from anywhere through its host)
     let _ = desktop_ui::Sheet(row, host=filters, title=fn() { "Filters" }, description=fn() { "Narrow the board down." }, actions=[
@@ -718,7 +718,7 @@ test "overlays: Escape closes the innermost first and the keys go back to what o
 | Gate | Fails a screen that has |
 |---|---|
 | `assert_desktop_native(t)` | a vertical scroll inside another, glass nobody asked for, a pointer target under 24pt, words under 11pt, words crowding a corner, a cut shadow, a transparent control that still takes the click |
-| `assert_aligned(t)` | a double indent, a corner that is not concentric with its holder's, content off its control's middle, a glyph not optically centred in its disc, an asymmetric glyph+words capsule whose glyph side was left equal to its words side instead of tightened to `capsule_glyph_ink` (`optical weight`), a rounded ground sliced by a flatter clip, a rule off its row's words. Insets and corners are measured in the look's own style (`Theme::gap`, `Theme::corner`), and a flat or hard-lifted menu still counts as floating |
+| `assert_aligned(t)` | a double indent, a corner that is not concentric with its holder's, content off its control's middle, a glyph not where its `optical=` decision puts it in its disc (an `Auto` one short of or past its strength's share, any perceptual centre pushed past the middle: `optical-overcomp`), an asymmetric glyph+words capsule whose glyph side was left equal to its words side instead of tightened to `capsule_glyph_ink` (`optical weight`), a rounded ground sliced by a flatter clip, a rule off its row's words. Insets and corners are measured in the look's own style (`Theme::gap`, `Theme::corner`), and a flat or hard-lifted menu still counts as floating |
 | `assert_hover_hygiene(t)` | a faded-out control that still catches clicks, a hand pointer on what takes no press, a hover over a static region that lays anything out |
 | `assert_focus_ring(t)`, `assert_tab_focus_ring(t)` | a control with the keyboard's focus and no visible concentric ring (at least `focus_w_least` 1.5pt, half opaque, 3:1 on its look's canvas), or a stray ring after a pointer press |
 | `assert_idle_quiet(t)` | anything drawn at rest over 2 s (but the system's text caret blinking where the keys are in a field: `caret_blink_frames`) |

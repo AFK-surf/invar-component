@@ -375,6 +375,8 @@ quietly fall back to the default look either.
 | A pure black shell in the light look too, or one look's greys in the other | a canvas tone is one look's: a dark tone draws only a dark look | say the tone with the look (`with_canvas_tone` beside `with_dark`), or make the product one look by nature (`.with_dark(true)`) | |
 | Quiet grey words on a gradient header | words read on what they stand on | the primary ink in the washed top (held to 4.5:1 there); quieter words under it | |
 | Equal left/right CSS padding on an icon+text pill or button | optical alignment & visual centre of gravity: an asymmetric glyph+words container must tighten the glyph side so visual weight stays centred | `capsule_sides(pad, lead_clear=, trail_clear=, lead_glyph=, trail_glyph=)` (`capsule_glyph_bias` 0.25, 3:4 optical ratio; pure-words ends stay symmetric) | "Icon ends are tightened optically so the pill's visual centre of gravity sits in the middle, never pulled toward the icon." |
+| The same tightening on a micro tag (16pt, `pad` 6pt) | a compact capsule keeps its glyph's ink as far in as its words; the bias only crowds it | `capsule_sides(..., compact=true)` (automatic at `capsule_compact_pad`) | "On a tag this small the icon is not pulled in: it would touch the end." |
+| Every icon in every button nudged "optically" / a play icon pushed hard to the right | optical centring is a per-glyph judgement: a symmetric glyph centres by geometry, a directional one moves half way, a vector already balanced is left alone, never twice (`optical-overcomp`) | `optical=.Auto` only on a directional glyph alone in its control; `.Off` for the rest or a balanced vector; a look's strength through `SuitePreset::with_optical_strength` (`Off` / `Balanced` / `Full`); the boundaries in `SKILL.md` §9 | "Directional icons sit half way between their box's middle and where they weigh; a full push reads off to the tip." |
 | A phone's look on the desktop (44pt rows, bottom tabs) | Desktop and Mobile never mix | the desktop ladders; `Maia` or `Luma` for the roominess | |
 
 ## 6 Recipes
@@ -1075,7 +1077,7 @@ pub fn ToolInspector(root : view::View, preset~ : signals::Signal[desktop_tokens
         // (a menu of this look: dark over the grey desk as over the dark canvas, its lit row on the accent's fill)
         let _ = desktop_ui::DropdownMenu(head, label=fn() { "Layer actions" }, entries=fn() { tool_layer_entries() }, feel=desktop_ui::PressFeel::RowWash, along=view::Along::End, trigger=fn(t) {
           let _ = t.fixed(desktop_tokens::ctl_s, desktop_tokens::ctl_s).center()
-          let _ = desktop_ui::Glyph(t, name="more-horizontal", ink=desktop_ui::Ink::Secondary, optical=true)
+          let _ = desktop_ui::Glyph(t, name="more-horizontal", ink=desktop_ui::Ink::Secondary)
         })
       })
       // (filled fields: the well's grey with no edge at rest; with the keys in one, the accent's frame inside its box)

@@ -397,11 +397,17 @@ Rules:
 - Icons: four open-source sets (`IconStyle::Lucide`, `Tabler`, `Phosphor`, `Remix`), 221 semantic names
   (`scripts/desktop_icon_map.txt`), one name in every set, Lucide where a set lacks it.
 - Optical centring & visual centre of gravity:
-  1. **Single glyph centroid**: `Glyph(…, optical=true)` inside any disc, square or capsule. Shifts are shares of the
-     glyph's size on the 24-unit grid: chevron 1/24 towards its point, arrow 0.5/24, play 1/24, a wide triangle 1.2/24
-     up, `delete-left` 1.25/24, `send` 0.75/24, `log-out` 1/24; never more than `optical_most` 2/24. Per-set offsets
-     are precomputed in `desktop_icon_pack`. `glyph_ink_insets(style, name, size)` gives the clear room round a glyph's
-     ink, so a control at a block's edge stands by its ink, not its box.
+  1. **Single glyph, said once** (`Glyph(…, optical=)`, `Optical`): `Off` (default) centres by geometry; `Auto` moves
+     the glyph's ink box `OpticalStrength::factor()` of the way from its holder's middle towards where its full
+     correction puts it (`optical_auto_shift`: target `12 + k × (box_c − perceptual_c)` on the grid, so a vector drawn
+     off its grid's middle is moved back by what it was drawn off, never pushed twice); `Measured(dx, dy)` takes shares
+     of the size. Strength: `Off` 0, `Balanced` `optical_balanced` 0.5 (default), `Full` 1, said by the suite
+     (`SuitePreset::optical_strength`, `optical_strength_ctx`, broadcast; switched with nothing laid out). The full
+     corrections are shares of the glyph's size on the 24-unit grid: chevron 1/24 towards its point, arrow 0.5/24,
+     play 1/24, a wide triangle 1.2/24 up, `delete-left` 1.25/24, `send` 0.75/24, `log-out` 1/24, per-set ones
+     precomputed in `desktop_icon_pack`; never more than `optical_most` 2/24. `glyph_ink_box(style, name, size,
+     optical=, strength=)` says where the ink is drawn and `glyph_ink_insets` the clear room round it, so a control at
+     a block's edge stands by its ink, not its box. When to say which: `SKILL.md` §9, optical weight boundaries.
   2. **Asymmetric glyph+words visual centre of gravity**: equal ink distances (`left_ink == right_ink`) look visually
      heavy on the glyph end because a filled/stroked glyph carries more optical mass than open letterforms and sits
      inside a curved end arc. `capsule_sides(pad, lead_clear=, trail_clear=, lead_glyph=, trail_glyph=)` leaves
@@ -410,7 +416,9 @@ Rules:
      to a minimum box inset of `pad * capsule_min_pad_share` (`pad / 3`). Concrete examples: a `24pt` compact chip
      (`pad = 12pt`) places glyph ink at `9pt` vs `12pt` words (and nests a `16pt` `×` hover disc `5pt` from the right
      edge, concentric with the `4pt` vertical inset); a `32pt` regular chip/button (`pad = 16pt`) pairs `12pt` glyph
-     ink with `16pt` words; an `8pt` state tag pairs `6pt` glyph ink with `8pt` words.
+     ink with `16pt` words; an `8pt` state tag pairs `6pt` glyph ink with `8pt` words. A compact capsule (`pad` at most
+     `capsule_compact_pad` 6pt, or `compact=true`: a micro tag, a 16pt tag) takes no bias: its glyph's ink stands as far
+     in as its words' (`capsule_glyph_ink(pad) = pad`), only its grid clear taken back.
 
 ## 9 Component measures
 
