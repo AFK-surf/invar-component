@@ -109,4 +109,8 @@ fi
 python3 "$stage/tools/scripts/invar" web build --pkg "$PWD/$stage" --out "$out" --title "Invar Components" "${minify_args[@]}" --opt --json
 # (the wasm sets its words in the Inter it carries: the build's font file is not served)
 rm -f "$out/inter.woff2" "$out/inter.woff2.gz" "$out/inter.woff2.br"
+if [ -d "$pkg/assets/gradients" ]; then
+  mkdir -p "$out/gradients"
+  cp "$pkg/assets/gradients/"*.jpg "$out/gradients/"
+fi
 ls -la "$out"

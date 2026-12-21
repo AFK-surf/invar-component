@@ -29,6 +29,7 @@ EXPECTED = {
 # The library's face (packages/desktop_tokens/fonts: Inter Variable 4.1, SIL OFL 1.1, the subset the wasm carries) as
 # WOFF2, served beside the boot page so its words are set in the face the app's then are, at the app's tracking.
 FACE_WOFF2 = Path(__file__).resolve().parent.parent / 'desktop_tokens' / 'fonts' / 'InterVariable.woff2'
+GRADIENTS_DIR = Path(__file__).resolve().parent / 'assets' / 'gradients'
 # The boot page's letter spacing by size, in em: desktop_tokens' TextStyle::tracking (type.pion), the size's nearest
 # style at or under it (tracking_at).
 TRACKING_EM = {11: '.004em', 12: '-.002em', 13: '-.006em', 14: '-.01em', 16: '-.014em', 18: '-.018em', 20: '-.022em', 24: '-.025em'}
@@ -745,6 +746,15 @@ def prepare_release(root: Path, d: Path, keep_font_preload: bool = False) -> dic
         (d / f'InterVariable.{h12}.woff2').write_bytes(raw)
         manifest['face'] = {'u': f'./InterVariable.{h12}.woff2', 'b': len(raw), 'h': h12}
 
+    # Static gradient JPEGs served beside the release (already compressed: no .gz/.br twins)
+    if GRADIENTS_DIR.is_dir():
+        grad_out = d / 'gradients'
+        grad_out.mkdir(parents=True, exist_ok=True)
+        for jpg in sorted(GRADIENTS_DIR.glob('*.jpg')):
+            dst_jpg = grad_out / jpg.name
+            if not dst_jpg.is_file():
+                shutil.copy2(jpg, dst_jpg)
+
     # Generate SFDELTA1 patches against previous WASM bases
     manifest['deltas'] = generate_wasm_deltas(root, d, d / 'invar_playground.wasm', wasm_sha, wasm_gz_len)
 
@@ -866,6 +876,12 @@ def main() -> None:
         for name in EXPECTED:
             assert (src_dir / name).is_file(), f'missing {name} in {src_dir}'
             shutil.copy2(src_dir / name, d / name)
+        src_grad = src_dir / 'gradients'
+        if src_grad.is_dir():
+            dst_grad = d / 'gradients'
+            dst_grad.mkdir(parents=True, exist_ok=True)
+            for jpg in sorted(src_grad.glob('*.jpg')):
+                shutil.copy2(jpg, dst_grad / jpg.name)
         manifest = prepare_release(root, d, keep_font_preload=keep_font)
         prev = os.readlink(root / 'current') if (root / 'current').is_symlink() else '(none)'
         print(prev, '->', version, f'deltas={len(manifest["deltas"])}')
