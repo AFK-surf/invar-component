@@ -1,0 +1,641 @@
+///| Outgoing bubble flight: 240 Hz compositor-only morph from a mobile chat composer into a sent user message bubble.
+///|
+///| Four analytic unit-mass springs (`mobile_tokens::msg_flight_*`) drive width, position, height and surface pulse
+///| independently over one shared `NodeWay` timeline (`0 -> 1`). Nothing is laid out on a frame of motion (`laid == 0`),
+///| nothing is drawn at rest (`idle == 0`), multiple rapid sends fly concurrently without overlap, and Reduce Motion
+///| degrades to an in-place `150ms` fade.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| Captured composer surface geometry and paint snapshot taken right before clearing the draft.
+pub struct OutgoingFlightSource {
+  pub x : Double
+  pub y : Double
+  pub w : Double
+  pub h : Double
+  pub text_x : Double
+  pub text_y : Double
+  pub has_text_origin : Bool
+  pub radius : Double
+  pub ground : Int64
+  pub border : Int64
+  pub border_w : Double
+}
+
+///| Measured resting frame of the real message bubble in window coordinates.
+#derive(Eq)
+pub struct OutgoingFlightTarget {
+  pub x : Double
+  pub y : Double
+  pub w : Double
+  pub h : Double
+  pub text_x : Double
+  pub text_y : Double
+  pub has_text_origin : Bool
+}
+
+///| One active outgoing flight tracked by `OutgoingFlightHost`.
+pub struct OutgoingFlightEntry {
+  pub id : Int
+  pub seq : Int
+  pub text : String
+  pub source : Option[OutgoingFlightSource]
+  pub target : signals::Signal[Option[OutgoingFlightTarget]]
+  pub target_live : signals::Ref[Option[OutgoingFlightTarget]]
+  pub target_rev : signals::Signal[Int]
+  pub started_at : Double
+  pub duration_ms : signals::Ref[Double]
+  pub way : motion::NodeWay
+  pub launched : signals::Ref[Bool]
+  pub landed : signals::Signal[Bool]
+  pub slot_h : signals::Ref[Double]
+}
+
+///| Clamp `v` into `[lo, hi]`.
+fn outgoing_flight_clamp(v : Double, lo : Double, hi : Double) -> Double {
+  if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+///| Minimum of two doubles.
+fn outgoing_flight_min(a : Double, b : Double) -> Double {
+  if a < b { a } else { b }
+}
+
+///| Maximum of two doubles.
+fn outgoing_flight_max(a : Double, b : Double) -> Double {
+  if a > b { a } else { b }
+}
+
+///| Filter `xs` keeping items for which `f` returns true.
+fn[T] outgoing_flight_keep(xs : Array[T], f : (T) -> Bool) -> Array[T] {
+  let out : Array[T] = []
+  for x in xs {
+    if f(x) {
+      out.push(x)
+    }
+  }
+  out
+}
+
+///| Controller managing concurrent outgoing bubble flights, composer capture, target handoff and column glide offset.
+pub struct OutgoingFlightHost {
+  active_ids : signals::Signal[Array[Int]]
+  entries : signals::Ref[Array[OutgoingFlightEntry]]
+  pending_source : signals::Ref[Option[OutgoingFlightSource]]
+  glide_tick : signals::Signal[Int]
+  next_seq : signals::Ref[Int]
+  glide_bound : signals::Ref[Bool]
+  last_glide_y : signals::Ref[Double]
+  column_gap : signals::Ref[Double]
+  composer_capture : signals::Ref[Option[() -> Unit]]
+  composer_reg_id : signals::Ref[Int]
+}
+
+///| Create a new outgoing bubble flight host.
+pub fn OutgoingFlightHost::new() -> OutgoingFlightHost {
+  OutgoingFlightHost::{
+    active_ids: signals::signal([]),
+    entries: signals::ref_new([]),
+    pending_source: signals::ref_new(None),
+    glide_tick: signals::signal(0),
+    next_seq: signals::ref_new(0),
+    glide_bound: signals::ref_new(false),
+    last_glide_y: signals::ref_new(0.0),
+    column_gap: signals::ref_new(mobile_tokens::sp_12),
+    composer_capture: signals::ref_new(None),
+    composer_reg_id: signals::ref_new(0),
+  }
+}
+
+///| Register an automatic composer capture callback bound to `owner`'s lifetime.
+///| Used when `launch` is triggered programmatically without a prior explicit `capture_composer` call.
+pub fn OutgoingFlightHost::register_composer(
+  self : OutgoingFlightHost,
+  owner : view::View,
+  capture : () -> Unit,
+) -> Unit {
+  let reg_id = self.composer_reg_id.v + 1
+  self.composer_reg_id.v = reg_id
+  self.composer_capture.v = Some(capture)
+  let _ = owner.owns(fn() {
+    if self.composer_reg_id.v == reg_id {
+      self.composer_capture.v = None
+    }
+  })
+}
+
+///| Look up an active flight entry by `id`.
+fn OutgoingFlightHost::entry_of(self : OutgoingFlightHost, id : Int) -> Option[OutgoingFlightEntry] {
+  for e in self.entries.v {
+    if e.id == id {
+      return Some(e)
+    }
+  }
+  None
+}
+
+///| Capture the composer card's window-space frame, optional text origin, corner radius and surface colours before send.
+///| Reads `placed_window_now()` without triggering layout.
+pub fn OutgoingFlightHost::capture_composer(
+  self : OutgoingFlightHost,
+  card : view::View,
+  field_box? : view::View,
+  radius~ : Double,
+  ground~ : Int64,
+  border~ : Int64,
+  border_w~ : Double = 0.0,
+) -> Unit {
+  let (x, y, w, h) = card.placed_window_now()
+  if w <= 0.0 || h <= 0.0 {
+    self.pending_source.v = None
+    return
+  }
+  let (text_x, text_y, has_text_origin) = match field_box {
+    Some(fb) => {
+      let (fx, fy, fw, fh) = fb.placed_window_now()
+      if fw > 0.0 && fh > 0.0 {
+        (fx, fy, true)
+      } else {
+        (x, y, false)
+      }
+    }
+    None => (x, y, false)
+  }
+  self.pending_source.v = Some(OutgoingFlightSource::{
+    x,
+    y,
+    w,
+    h,
+    text_x,
+    text_y,
+    has_text_origin,
+    radius,
+    ground,
+    border,
+    border_w,
+  })
+}
+
+///| Capture a mobile composer card's visual surface (respecting both Solid and LiquidGlass materials) into `self`.
+pub fn OutgoingFlightHost::capture_surface(
+  self : OutgoingFlightHost,
+  card : view::View,
+  kind : SurfaceKind,
+  radius : Double,
+  field_box? : view::View,
+) -> Unit {
+  let th = signals::untracked(fn() { mobile_tokens::theme(card) })
+  let is_glass = signals::untracked(fn() { liquid_drawn(card) })
+  let ground = if is_glass {
+    mobile_tokens::liquid_veil_words(th.dark)
+  } else {
+    surface_fill(th, kind)
+  }
+  let (bw, bc) = if is_glass {
+    (0.0, 0L)
+  } else {
+    surface_rim(th, kind)
+  }
+  self.capture_composer(card, field_box?=field_box, radius=th.corner(radius), ground~, border=bc, border_w=bw)
+}
+
+///| Launch an outgoing bubble flight for message `id` with `text` at timestamp `at`.
+///| Consumes the most recently captured composer snapshot if present; if none was captured explicitly, invokes the
+///| registered composer capture callback when available; otherwise degrades to a subtle upward rise.
+pub fn OutgoingFlightHost::launch(self : OutgoingFlightHost, id : Int, text : String, at~ : Double = 0.0) -> Unit {
+  if self.pending_source.v is None {
+    match self.composer_capture.v {
+      Some(capture) => capture()
+      None => ()
+    }
+  }
+  let src = self.pending_source.v
+  self.pending_source.v = None
+  let seq = self.next_seq.v + 1
+  self.next_seq.v = seq
+  let dur = mobile_tokens::msg_flight_duration_ms(0.0, 0.0, 0.0)
+  let entry = OutgoingFlightEntry::{
+    id,
+    seq,
+    text,
+    source: src,
+    target: signals::signal(None),
+    target_live: signals::ref_new(None),
+    target_rev: signals::signal(0),
+    started_at: at,
+    duration_ms: signals::ref_new(dur),
+    way: motion::NodeWay::new(0.0),
+    launched: signals::ref_new(false),
+    landed: signals::signal(false),
+    slot_h: signals::ref_new(0.0),
+  }
+  let next = outgoing_flight_keep(self.entries.v, fn(e) { e.id != id })
+  next.push(entry)
+  self.entries.v = next
+  let ids : Array[Int] = []
+  for e in next {
+    ids.push(e.id)
+  }
+  self.active_ids.set(ids)
+  self.glide_tick.set(self.glide_tick.untracked() + 1)
+}
+
+///| Whether message `id` is currently in flight (tracked).
+pub fn OutgoingFlightHost::is_flying(self : OutgoingFlightHost, id : Int) -> Bool {
+  if !self.active_ids.get().contains(id) {
+    return false
+  }
+  match self.entry_of(id) {
+    Some(e) => !e.landed.get()
+    None => false
+  }
+}
+
+///| Number of currently active flights (tracked).
+pub fn OutgoingFlightHost::active_count(self : OutgoingFlightHost) -> Int {
+  self.active_ids.get().length()
+}
+
+///| Report the resting bubble's window-space frame and optional text origin for message `id`.
+pub fn OutgoingFlightHost::report_target(
+  self : OutgoingFlightHost,
+  id : Int,
+  bubble : view::View,
+  words? : view::View,
+) -> Unit {
+  let (x, y_raw, w, h) = bubble.laid_window_now()
+  if w <= 0.0 || h <= 0.0 {
+    return
+  }
+  let glide_y = if self.glide_bound.v { self.last_glide_y.v } else { 0.0 }
+  let y = y_raw - glide_y
+  let (text_x, text_y, has_text_origin) = match words {
+    Some(wv) => {
+      let (wx, wy_raw, ww, wh) = wv.laid_window_now()
+      let w_glide_y = if self.glide_bound.v { self.last_glide_y.v } else { 0.0 }
+      if ww > 0.0 && wh > 0.0 {
+        (wx, wy_raw - w_glide_y, true)
+      } else {
+        (x, y, false)
+      }
+    }
+    None => (x, y, false)
+  }
+  match self.entry_of(id) {
+    Some(e) => {
+      let next = OutgoingFlightTarget::{ x, y, w, h, text_x, text_y, has_text_origin }
+      if e.target.untracked() is None {
+        e.slot_h.v = h + self.column_gap.v
+        e.target_live.v = Some(next)
+        e.target.set(Some(next))
+        self.glide_tick.set(self.glide_tick.untracked() + 1)
+      } else {
+        let changed = match e.target_live.v {
+          Some(prev) =>
+          (x - prev.x).abs() >= 0.1 ||
+          (y - prev.y).abs() >= 0.1 ||
+          (w - prev.w).abs() >= 0.1 ||
+          (h - prev.h).abs() >= 0.1 ||
+          (text_x - prev.text_x).abs() >= 0.1 ||
+          (text_y - prev.text_y).abs() >= 0.1
+          None => true
+        }
+        if changed {
+          e.target_live.v = Some(next)
+          e.target_rev.set(e.target_rev.untracked() + 1)
+          self.glide_tick.set(self.glide_tick.untracked() + 1)
+        }
+      }
+    }
+    None => ()
+  }
+}
+
+///| Mark flight `id` landed and remove it from the active list.
+fn OutgoingFlightHost::finish(self : OutgoingFlightHost, id : Int) -> Unit {
+  match self.entry_of(id) {
+    Some(e) => {
+      e.way.stop()
+      e.landed.set(true)
+    }
+    None => ()
+  }
+  let kept = outgoing_flight_keep(self.entries.v, fn(e) { e.id != id })
+  self.entries.v = kept
+  let ids : Array[Int] = []
+  for e in kept {
+    ids.push(e.id)
+  }
+  self.active_ids.set(ids)
+}
+
+///| Compositor-layer vertical offset (pt) for rows above flights launched after `after_seq`.
+fn OutgoingFlightHost::column_glide_offset_after(self : OutgoingFlightHost, after_seq : Int, t : Double) -> Double {
+  if signals::untracked(ui::reduced_motion) {
+    return 0.0
+  }
+  let mut total = 0.0
+  for e in self.entries.v {
+    if e.seq <= after_seq || e.landed.untracked() || !e.launched.v {
+      continue
+    }
+    let sh = e.slot_h.v
+    if sh <= 0.0 {
+      continue
+    }
+    let p = e.way.value_at(t)
+    let elapsed_ms = p * e.duration_ms.v
+    let h_p = mobile_tokens::msg_flight_channel_at(mobile_tokens::msg_flight_height, sh, elapsed_ms)
+    let clamped = outgoing_flight_clamp(h_p, 0.0, 1.0)
+    total = total + sh * (1.0 - clamped)
+  }
+  total
+}
+
+///| Compositor-layer vertical offset (pt) for history rows gliding upward as newly sent bubbles claim height.
+///| Evaluates `slot_h * (1 - clamp(height_p, 0, 1))` across all active flights at moment `t` (`laid == 0`).
+pub fn OutgoingFlightHost::column_glide_offset(self : OutgoingFlightHost, t : Double) -> Double {
+  self.column_glide_offset_after(0, t)
+}
+
+///| Bind compositor-only vertical glide onto a message column so existing history moves up smoothly with zero reflow.
+pub fn OutgoingFlightHost::bind_column_glide(
+  self : OutgoingFlightHost,
+  column : view::View,
+  gap~ : Double = mobile_tokens::sp_12,
+) -> Unit {
+  self.glide_bound.v = true
+  self.last_glide_y.v = 0.0
+  self.column_gap.v = gap
+  let _ = column.owns(fn() {
+    self.glide_bound.v = false
+    self.last_glide_y.v = 0.0
+  })
+  let _ = column.moved_by(
+    fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+      let g = self.column_glide_offset(t)
+      self.last_glide_y.v = g
+      (0.0, g)
+    },
+    fn(_w : Double, _h : Double) -> Double {
+      let _ = self.glide_tick.get()
+      let _ = self.active_ids.get()
+      let mut end = -1.0
+      for e in self.entries.v {
+        let _ = e.way.target()
+        let e_end = e.way.end()
+        if e_end > end {
+          end = e_end
+        }
+      }
+      end
+    },
+  )
+}
+
+///| Resolve source geometry for `entry` against its resting `target`: uses captured composer or a subtle upward rise.
+fn outgoing_flight_start(entry : OutgoingFlightEntry, target : OutgoingFlightTarget, fallback_ground : Int64, fallback_r : Double) -> OutgoingFlightSource {
+  match entry.source {
+    Some(s) if s.w > 0.0 && s.h > 0.0 => s
+    _ => OutgoingFlightSource::{
+      x: target.x,
+      y: target.y + mobile_tokens::msg_flight_fallback_rise,
+      w: target.w,
+      h: target.h,
+      text_x: target.text_x,
+      text_y: target.text_y + mobile_tokens::msg_flight_fallback_rise,
+      has_text_origin: target.has_text_origin,
+      radius: fallback_r,
+      ground: fallback_ground,
+      border: 0L,
+      border_w: 0.0,
+    }
+  }
+}
+
+///| Render one flying bubble surface inside `overlay` once its resting `target` is reported.
+fn outgoing_flight_bubble(
+  slot : view::View,
+  overlay : view::View,
+  host : OutgoingFlightHost,
+  entry : OutgoingFlightEntry,
+  target : OutgoingFlightTarget,
+) -> Unit {
+  let (ox, oy, _, _) = overlay.laid_window_now()
+  let th0 = mobile_tokens::theme(slot)
+  let target_ground0 = surface_fill_on(th0, SurfaceKind::Pill, SurfaceKind::Canvas)
+  let target_r0 = th0.corner(mobile_tokens::message_bubble_r)
+  let start = outgoing_flight_start(entry, target, target_ground0, target_r0)
+  let dw = target.w - start.w
+  let dh = target.h - start.h
+  let dx = start.x + start.w - (target.x + target.w)
+  let dy = start.y + start.h - (target.y + target.h)
+  let dpos = (dx * dx + dy * dy).sqrt()
+  let dur = mobile_tokens::msg_flight_duration_ms(dw, dpos, dh)
+  entry.duration_ms.v = dur
+  let src_r = outgoing_flight_min(start.radius, outgoing_flight_min(start.w * 0.5, start.h * 0.5))
+  let pad_x0 = mobile_tokens::message_bubble_pad_x
+  let pad_y0 = mobile_tokens::message_bubble_pad_y
+  let target_tx = if target.has_text_origin { target.text_x } else { target.x + pad_x0 }
+  let target_ty = if target.has_text_origin { target.text_y } else { target.y + pad_y0 }
+  let text_dx = if start.has_text_origin { start.text_x - (target_tx + dx) } else { 0.0 }
+  let text_dy = if start.has_text_origin { start.text_y - (target_ty + dy) } else { 0.0 }
+
+  let rel_x = target.x - ox
+  let rel_y = target.y - oy
+
+  let _ = slot.box(fn(fly : view::View) -> Unit {
+    let _ = fly
+    .over(view::Live::Is(true), edges=(Some(rel_x), Some(rel_y), None, None))
+    .fixed(target.w, target.h)
+    .clips(view::Live::Is(true))
+    .points(view::Live::Is(false))
+    .padding(view::Live::Is((pad_x0, pad_y0, pad_x0, pad_y0)))
+
+    let elapsed_at = fn(t : Double) -> Double { entry.way.value_at(t) * dur }
+    let elapsed_shown = fn() -> Double { entry.way.shown(fly) * dur }
+
+    // Position channel: compositor-only translate anchored at bottom-end, tracking live slot shifts and
+    // newer concurrent flights' column glide so earlier in-flight bubbles never overlap or jump at handoff.
+    let _ = mobile_tokens::moved_by_way(
+      fly,
+      entry.way,
+      fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+        let (shift_x, shift_y) = match entry.target_live.v {
+          Some(live) => (live.x - target.x, live.y - target.y)
+          None => (0.0, 0.0)
+        }
+        let glide_y = if host.glide_bound.v { host.column_glide_offset_after(entry.seq, t) } else { 0.0 }
+        if signals::untracked(ui::reduced_motion) {
+          (shift_x, shift_y)
+        } else {
+          let e_ms = elapsed_at(t)
+          let pos_p = mobile_tokens::msg_flight_channel_at(mobile_tokens::msg_flight_position, dpos, e_ms)
+          (dx * (1.0 - pos_p) + shift_x, dy * (1.0 - pos_p) + shift_y + glide_y)
+        }
+      },
+      until=fn() {
+        let _ = entry.target_rev.get()
+        let _ = host.glide_tick.get()
+        let _ = host.active_ids.get()
+        let mut end = entry.way.end()
+        for other in host.entries.v {
+          if other.seq > entry.seq {
+            let _ = other.way.target()
+            let oe = other.way.end()
+            if oe > end {
+              end = oe
+            }
+          }
+        }
+        Some(end)
+      },
+    )
+
+    // Surface pulse: uniform scale squeeze and rebound about bottom-end pivot.
+    let _ = fly.scale(
+      view::Live::By(fn() {
+        if ui::reduced_motion() {
+          1.0
+        } else {
+          mobile_tokens::msg_flight_pulse_scale(elapsed_shown())
+        }
+      }),
+      about=view::Pivot::At(1.0, 1.0),
+      moves_besides=false,
+    )
+
+    // Reduce Motion: in-place fade over 150ms without travel or squeeze.
+    let _ = fly.group_alpha(view::Live::By(fn() {
+      if entry.landed.get() {
+        0.0
+      } else if ui::reduced_motion() {
+        entry.way.shown(fly)
+      } else {
+        1.0
+      }
+    }))
+
+    // Painted outline (width & height springs) + continuous corner radius interpolation.
+    let _ = fly.ground_drawn(view::Live::By(fn() {
+      if ui::reduced_motion() {
+        view::ground_as_laid
+      } else {
+        let e_ms = elapsed_shown()
+        let w_p = mobile_tokens::msg_flight_channel_at(mobile_tokens::msg_flight_width, dw, e_ms)
+        let h_p = mobile_tokens::msg_flight_channel_at(mobile_tokens::msg_flight_height, dh, e_ms)
+        let pw = outgoing_flight_max(1.0, start.w + dw * w_p)
+        let ph = outgoing_flight_max(1.0, start.h + dh * h_p)
+        let th = mobile_tokens::theme(fly)
+        let target_r = th.corner(mobile_tokens::message_bubble_r)
+        let r_p = outgoing_flight_clamp(outgoing_flight_min(w_p, h_p), 0.0, 1.0)
+        let raw_r = src_r + (target_r - src_r) * r_p
+        let r = outgoing_flight_max(0.0, outgoing_flight_min(raw_r, outgoing_flight_min(pw * 0.5, ph * 0.5)))
+        view::GroundShape::{
+          dx: target.w - pw,
+          dy: target.h - ph,
+          dw: pw - target.w,
+          dh: ph - target.h,
+          corners: Some((r, r, r, r)),
+        }
+      }
+    }))
+
+    // Base radius for rest/reduced-motion state, following the look's corner ladder.
+    surface_corner_by(fly, mobile_tokens::message_bubble_r)
+
+    // Material transition (0..150ms): composer ground -> Pill bubble ground, composer rim fading out.
+    let _ = fly.ground(view::Live::By(fn() {
+      let th = mobile_tokens::theme(fly)
+      let target_ground = surface_fill_on(th, SurfaceKind::Pill, SurfaceKind::Canvas)
+      if ui::reduced_motion() {
+        target_ground
+      } else {
+        let m = outgoing_flight_clamp(elapsed_shown() / mobile_tokens::msg_flight_material_ms, 0.0, 1.0)
+        mobile_tokens::lerp_color(start.ground, target_ground, m)
+      }
+    }))
+
+    let _ = fly.edge(view::Live::By(fn() {
+      if ui::reduced_motion() || start.border_w <= 0.0 || start.border == 0L {
+        let th = mobile_tokens::theme(fly)
+        surface_rim(th, SurfaceKind::Pill)
+      } else {
+        let m = outgoing_flight_clamp(elapsed_shown() / mobile_tokens::msg_flight_material_ms, 0.0, 1.0)
+        (start.border_w, mobile_tokens::with_alpha(start.border, 1.0 - m))
+      }
+    }))
+
+    // Text laid out once at final bubble width; compositor-only drawn_off slides it from the composer text origin.
+    let _ = fly.box(fn(words : view::View) -> Unit {
+      let _ = words.fills_across(view::Live::Is(true)).drawn_off(view::Live::By(fn() {
+        if ui::reduced_motion() {
+          (0.0, 0.0)
+        } else {
+          let e_ms = elapsed_shown()
+          let w_p = mobile_tokens::msg_flight_channel_at(mobile_tokens::msg_flight_width, dw, e_ms)
+          let h_p = mobile_tokens::msg_flight_channel_at(mobile_tokens::msg_flight_height, dh, e_ms)
+          (text_dx * (1.0 - w_p), text_dy * (1.0 - h_p))
+        }
+      }))
+      let _ = Body(words, text=fn() { entry.text })
+    })
+
+    // Launch timeline once and schedule exact landing handoff + cleanup.
+    if !entry.launched.v {
+      entry.launched.v = true
+      let spec = motion::tween_to(duration=dur, ease=fn(x : Double) { x })
+      mobile_tokens::go_way(
+        entry.way,
+        fly,
+        1.0,
+        spec,
+        reach=outgoing_flight_max(dpos, outgoing_flight_max(dw.abs(), dh.abs())),
+        tint=1.0,
+        reduced_fade_ms=mobile_tokens::msg_flight_material_ms,
+      )
+      host.glide_tick.set(host.glide_tick.untracked() + 1)
+      let end_at = entry.way.end()
+      let id = entry.id
+      let stop = fly.at_moment(end_at, fn() { host.finish(id) })
+      let _ = fly.owns(fn() {
+        stop()
+        entry.way.stop()
+      })
+    }
+  })
+}
+
+///| Top-level overlay rendering active outgoing bubble flights above the conversation and composer without clipping
+///| or intercepting pointer events.
+#render_thread
+pub fn OutgoingFlightOverlay(parent : view::View, host~ : OutgoingFlightHost) -> view::View {
+  parent.box(fn(overlay : view::View) -> Unit {
+    let _ = overlay
+    .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+    .points(view::Live::Is(false))
+    overlay.each(fn() { host.active_ids.get() }, fn(id : Int) -> Int { id }, at_once=true, fn(
+      slot : view::View,
+      sig : signals::Signal[Int],
+    ) -> Unit {
+      let id = signals::untracked(fn() { sig.get() })
+      let _ = slot.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).points(view::Live::Is(false))
+      match host.entry_of(id) {
+        Some(entry) => {
+          slot.show(fn() { entry.target.get() is Some(_) }, at_once=true, fn(holder : view::View) -> Unit {
+            let _ = holder.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).points(view::Live::Is(false))
+            match signals::untracked(fn() { entry.target.get() }) {
+              Some(target) => outgoing_flight_bubble(holder, overlay, host, entry, target)
+              None => ()
+            }
+          })
+        }
+        None => ()
+      }
+    })
+  })
+}
