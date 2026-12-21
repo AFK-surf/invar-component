@@ -282,7 +282,7 @@ de.className=isDark?"d":"l";
 if(de.style)de.style.colorScheme=isDark?"dark":"light";
 try{{D.querySelector?.('meta[name="theme-color"]')?.setAttribute("content",isDark?"#0F0F0F":"#F2F2F2")}}catch{{}}
 const hs=K.hash||"";
-const route=(!hs||hs==="#"||hs==="#/"||hs==="#/design-system")?"lib":(hs==="#/desktop"||hs.startsWith("#/desktop/"))?"desktop":hs==="#/saved"?"saved":hs==="#/device"?"device":(hs==="#/create"||hs.startsWith("#/create/"))?"create":"detail";
+const route=(!hs||hs==="#"||hs==="#/"||hs==="#/design-system")?"lib":(hs==="#/desktop"||hs.startsWith("#/desktop/"))?"desktop":(hs==="#/desktop-preview"||hs==="#/desktop-preview/")?"dpreview":hs==="#/saved"?"saved":hs==="#/device"?"device":(hs==="#/create"||hs.startsWith("#/create/"))?"create":"detail";
 if(de.dataset){{
   de.dataset.side=sideOpen?"1":"0";
   de.dataset.lang=lang;
@@ -633,10 +633,10 @@ else startApp();
         f'.pg-sb{{margin-top:6px;height:34px;border-radius:8px;background:var(--cd);border:1px solid var(--ce);padding:0 10px;display:flex;align-items:center;justify-content:space-between;font-size:13px;letter-spacing:{TRACKING_EM[13]};color:var(--i3)}}'
         '.pg-nv{margin-top:10.5px;display:flex;flex-direction:column;gap:1px}'
         f'.pg-ni{{height:32px;border-radius:8px;padding:0 8px;display:flex;align-items:center;font-size:13px;font-weight:500;letter-spacing:{TRACKING_EM[13]};color:var(--ik)}}'
-        ':root[data-route="lib"] .pg-ni[data-r="lib"],:root[data-route="saved"] .pg-ni[data-r="saved"],:root[data-route="device"] .pg-ni[data-r="device"],:root[data-route="create"] .pg-ni[data-r="create"],:root[data-route="desktop"] .pg-ni[data-r="desktop"]{background:var(--hv)}'
+        ':root[data-route="lib"] .pg-ni[data-r="lib"],:root[data-route="saved"] .pg-ni[data-r="saved"],:root[data-route="device"] .pg-ni[data-r="device"],:root[data-route="dpreview"] .pg-ni[data-r="dpreview"],:root[data-route="create"] .pg-ni[data-r="create"],:root[data-route="desktop"] .pg-ni[data-r="desktop"]{background:var(--hv)}'
         '.pg-sc{margin-top:24px;display:flex;flex-direction:column;gap:1px}'
         f'.pg-ns{{height:29px;border-radius:8px;padding:0 8px;display:flex;align-items:center;font-size:13px;font-weight:500;letter-spacing:{TRACKING_EM[13]};color:var(--ik)}}'
-        ':root[data-route="desktop"] .pg-style,:root[data-route="create"] .pg-style{display:none}'
+        ':root[data-route="desktop"] .pg-style,:root[data-route="dpreview"] .pg-style,:root[data-route="create"] .pg-style{display:none}'
         '.pg-dk{margin:auto -10px 0;padding:6px 10px 10px;position:relative}'
         '.pg-dk:before{content:"";position:absolute;left:18px;right:18px;top:0;height:1px;background:var(--ed)}'
         ':root[data-route="desktop"] .pg-dk{margin:1px 0 0;padding:0}'
@@ -670,7 +670,7 @@ else startApp();
         '<div id="pg-shell" aria-hidden="true">'
         '<aside class="pg-s"><div class="pg-sh"><span class="pg-mk"><i></i></span><span>Invar</span></div>'
         '<div class="pg-sb"><span>Search...</span><span>⌘K</span></div>'
-        '<nav class="pg-nv"><div class="pg-ni" data-r="lib">Library</div><div class="pg-ni" data-r="saved">Saved</div><div class="pg-ni" data-r="device">Mobile Preview</div><div class="pg-ni" data-r="create">Create</div></nav>'
+        '<nav class="pg-nv"><div class="pg-ni" data-r="lib">Library</div><div class="pg-ni" data-r="saved">Saved</div><div class="pg-ni" data-r="device">Mobile Preview</div><div class="pg-ni" data-r="dpreview">Desktop Preview</div><div class="pg-ni" data-r="create">Create</div></nav>'
         '<div class="pg-sc"><div class="pg-ns pg-style">Style</div><div class="pg-ns">Language</div><div class="pg-ni" data-r="mobile">Mobile</div></div>'
         '<div class="pg-dk"><div class="pg-ni" data-r="desktop">Desktop<em>137</em></div></div></aside>'
         '<main class="pg-pn"><header class="pg-tb"><span class="pg-pl" style="width:58px"></span><span class="pg-pl" style="width:62px"></span><span class="pg-pl" style="width:68px"></span><span class="pg-pl pg-style" style="width:94px"></span></header>'
