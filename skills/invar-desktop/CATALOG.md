@@ -261,6 +261,7 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 | `a_step_mark.pion` | `StepMark`(number, d) |
 | `a_surface.pion` | `Surface`(kind, children) |
 | `a_swatch.pion` | `Swatch`(color) · `SwatchChip`(color) · `SwatchTrack`(stops, count) · `SwatchPlane`(hue) · `SwatchKnob`(color) |
+| `a_tag.pion` | `Tag`() — `text` or `parts` (`TagPart`), `tone`, `size` (`TagSize`), `fill` (`TagFill`), `radius` (`TagRadius`), `role`, `max_width`: a compact face of a tone (`10 connected`, `Exceeded limit 329%`), as wide as its parts, never given a width |
 | `a_waterfall_bar.pion` | `WaterfallBar`(spec) |
 | `ai_answer.pion` | `ResponseStream`(text) · `CitedAnswer`(parts, sources) · `ThinkingLoader`() · `ThinkingState`(thinking) · `ReasoningSummary`(title, steps, open, on_toggle) |
 | `amount_field.pion` | `AmountField`(field, currency) · `AmountPair`(top, bottom, from, to, rate) |
@@ -601,6 +602,10 @@ written leading-dot: `kind={.Outline}`.
 | `AvatarContent` | `Initials(String)` · `Glyph(String)` · `Image(String)` |
 | `AvatarTint` | `Accent` · `Neutral` · `Hue(Int)` |
 | `BadgeKind` | `NoBadge` · `Dot` · `Count(String)` · `Text(String)` |
+| `desktop_tokens::TagPart` | `Dot` · `Icon(String)` · `Words(String)` · `Strong(String)` · `Muted(String)` |
+| `desktop_tokens::TagSize` | `Micro14` · `Small16` · `Regular20` |
+| `desktop_tokens::TagFill` | `Solid` · `Soft` · `Outline` |
+| `desktop_tokens::TagRadius` | `Micro2` · `Micro25` · `Small4` · `Pill` |
 | `GapAxis` | `Vertical` · `Horizontal` |
 | `NoticeTone` | `Neutral` · `Info` · `Positive` · `Warning` · `Danger` |
 | `NoticeActionKind` | `Primary` · `Secondary` · `Quiet` · `Outline` |
@@ -659,7 +664,8 @@ written leading-dot: `kind={.Outline}`.
 | `ToggleVariant` | `Default` · `Outline` |
 | `TooltipSide` | `Above` · `Below` · `After` |
 | `VoiceState` | `Connecting` · `Listening` · `Speaking` · `Thinking` |
-| `desktop_tokens::TextStyle` | `Caption` · `Footnote` · `Body` · `Callout` · `Headline` · `Title3` · `Title2` · `Title1` |
+| `desktop_tokens::TextStyle` | `Micro9` · `Micro10` (a chrome role's alone) · `Caption` · `Footnote` · `Body` · `Callout` · `Headline` · `Title3` · `Title2` · `Title1` |
+| `desktop_tokens::TextRole` | `Prose` (default) · `Badge` · `Tag` · `Kbd` · `RulerTick` · `CanvasLabel` · `AvatarInitials` · `Meta` |
 | `desktop_tokens::FieldSize` | `S` · `M` · `L` |
 | `desktop_tokens::SizeStep` | `S1` · `S2` · `S3` |
 | `desktop_tokens::KeyMod` | `Command` · `Shift` · `Alt` · `Control` |
