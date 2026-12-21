@@ -251,9 +251,8 @@ if [ "$native_only" = 1 ]; then
       wait_tasks
       echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
       t1="$(date +%s)"
-      spawn_task "workspace_test" gate test --json
-      spawn_task "playground_test" run_playground_native_test only-pkg
-      wait_tasks
+      gate test --json
+      run_playground_native_test only-pkg
       echo "[gates] native-test: $(( $(date +%s) - t1 ))s"
       ;;
     desktop)
@@ -266,9 +265,8 @@ if [ "$native_only" = 1 ]; then
       wait_tasks
       echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
       t1="$(date +%s)"
-      spawn_task "desktop_test" gate test --json -p desktop_tokens -p desktop_icon_pack -p desktop_ui -p desktop_audit
-      spawn_task "playground_test" run_playground_native_test only-pkg
-      wait_tasks
+      gate test --json -p desktop_tokens -p desktop_icon_pack -p desktop_ui -p desktop_audit
+      run_playground_native_test only-pkg
       echo "[gates] native-test: $(( $(date +%s) - t1 ))s"
       ;;
     mobile)
@@ -282,9 +280,8 @@ if [ "$native_only" = 1 ]; then
       wait_tasks
       echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
       t1="$(date +%s)"
-      spawn_task "mobile_test" gate test --json -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
-      spawn_task "playground_test" run_playground_native_test only-pkg
-      wait_tasks
+      gate test --json -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
+      run_playground_native_test only-pkg
       echo "[gates] native-test: $(( $(date +%s) - t1 ))s"
       ;;
     playground)
@@ -425,19 +422,16 @@ echo "[gates] batch-2 (parallel checks, scope=${scope}): $(( $(date +%s) - t2 ))
 t3="$(date +%s)"
 case "$scope" in
   all)
-    spawn_task "workspace_test" gate test --json
-    spawn_task "playground_test" run_playground_native_test only-pkg
-    wait_tasks
+    gate test --json
+    run_playground_native_test only-pkg
     ;;
   desktop)
-    spawn_task "desktop_test" gate test --json -p desktop_tokens -p desktop_icon_pack -p desktop_ui -p desktop_audit
-    spawn_task "playground_test" run_playground_native_test only-pkg
-    wait_tasks
+    gate test --json -p desktop_tokens -p desktop_icon_pack -p desktop_ui -p desktop_audit
+    run_playground_native_test only-pkg
     ;;
   mobile)
-    spawn_task "mobile_test" gate test --json -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
-    spawn_task "playground_test" run_playground_native_test only-pkg
-    wait_tasks
+    gate test --json -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
+    run_playground_native_test only-pkg
     ;;
   playground)
     run_playground_native_test deps
