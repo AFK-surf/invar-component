@@ -158,6 +158,10 @@ def test_layer_painting_and_comments():
         ("packages/desktop_ui/src/m_bad_lines.pion", "pub fn BadMol(v : Int) -> Int { v.lines(0) }\n"),
         ("packages/desktop_ui/src/m_bad_jsx.pion", "pub fn BadMol(p : Int, c : Int) -> Int { <ui::Box in={p} bg={c} /> }\n"),
         ("packages/desktop_ui/src/bad_org.pion", "pub fn BadOrg(v : Int) -> Int { v.ground(0) }\n"),
+        ("packages/desktop_ui/src/bad_org_shadows.pion", "pub fn BadOrg(v : Int) -> Int { v.shadows(0) }\n"),
+        ("packages/desktop_ui/src/bad_org_insets.pion", "pub fn BadOrg(v : Int) -> Int { v.inset_shadows(0) }\n"),
+        ("packages/desktop_ui/src/bad_org_gradient.pion", "pub fn BadOrg(v : Int) -> Int { v.gradient(0) }\n"),
+        ("packages/desktop_ui/src/m_bad_drop.pion", "pub fn BadMol(v : Int) -> Int { paint::drop_shadow(color=v) }\n"),
         ("packages/desktop_pages/src/bad_page.pion", "pub fn BadPage(v : Int) -> Int { v.gap(0) }\n"),
         ("packages/desktop_pages/src/bad_page_jsx.pion", "pub fn BadPage(p : Int) -> Int { <ui::Box in={p} pad={desktop_tokens::sp_8} /> }\n"),
     ]:
