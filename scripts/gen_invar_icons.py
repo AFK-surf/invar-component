@@ -1,0 +1,255 @@
+"""Compile original, 16-unit construction drawings into one indexed rail stream.
+
+A closed rail records the outside, never the centreline. Open rails denote axes.
+The two-byte printable fields encode 1/256 units on the 24-unit rendering grid.
+No input artwork, geometry library or network access is required.
+"""
+from math import pi
+from pathlib import Path
+import json
+from gen_desktop_icons import read_map
+from icon_geom import clockwise_shell
+
+from icon_shards import (
+    shard_a_nav_edit,
+    shard_b_agent_state_comm,
+    shard_c_files_ui_media_type,
+    shard_d_dev_workspace,
+)
+
+SHARDS = (
+    shard_a_nav_edit,
+    shard_b_agent_state_comm,
+    shard_c_files_ui_media_type,
+    shard_d_dev_workspace,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+# Twelve construction frames. The short edge determines the corner family.
+FRAMES = dict(square=(14,14), disc=(14,14), tray=(14,12), strip=(14,10),
+              upright=(12,14), narrow=(10,14), triangle=(13,12.4),
+              arrow=(10,7.5), tick=(10,8), cross=(10,10),
+              chevron=(5.5,10), diagonal=(7.5,7.5))
+GROUPS = {
+    "Navigation": "arrow-down arrow-left arrow-right arrow-up arrow-up-down arrow-up-right chevron-down chevron-left chevron-right chevron-up chevrons-left chevrons-right chevrons-up-down corner-down-left external-link move maximize minimize redo undo refresh rotate-ccw rotate-cw reply sort-asc sort-desc download upload log-in log-out send share arrow-down-left arrow-down-right arrow-up-left chevrons-up chevrons-down corner-up-left corner-up-right".split(),
+    "Editing": "check close plus minus more more-horizontal more-vertical menu search search-filled zoom-in zoom-out filter sliders sliders-filled copy clipboard scissors save trash edit pencil pen compose eraser link paperclip pin tag bookmark bookmark-filled flag flag-filled heart heart-filled star star-filled thumbs-up thumbs-down grip-vertical delete-left delete-left-filled copy-check link-off pin-off highlighter crop undo-dot check-double".split(),
+    "State": "ban loader info info-filled alert-circle alert-circle-filled alert-triangle alert-triangle-filled help-circle check-circle check-circle-filled x-circle plus-circle minus-circle check-square circle circle-filled circle-dot square square-filled stop shield shield-check lock unlock key eye eye-off zap zap-filled gauge activity calendar calendar-filled clock timer history lock-filled shield-filled clock-filled check-square-filled alert-octagon shield-alert status-online status-offline".split(),
+    "Communication": "user user-filled user-plus users users-filled at-sign chat chat-filled message-square mail mail-filled inbox inbox-filled archive bell bell-filled bell-off phone video bell-ring mail-open send-filled chat-plus chat-off message-circle message-dots mail-check".split(),
+    "Media": "mic mic-off volume volume-mute languages play play-filled pause pause-filled camera image clapperboard video-off camera-filled music headphones volume-high volume-low rewind fast-forward".split(),
+    "Files": "file file-text file-code file-plus folder folder-filled folder-plus home home-filled book-open package database server cloud cloud-upload globe map-pin credit-card printer briefcase library folder-open archive-filled file-filled folder-open-filled package-filled cloud-filled trash-filled tag-filled".split(),
+    "Interface": "layout-grid layers layers-filled panel-left panel-right sidebar window table columns rows list monitor laptop smartphone keyboard mouse-pointer command palette sun sun-filled moon moon-filled settings settings-filled layout-grid-filled square-plus sidebar-right split-view sidebar-left panel-top panel-bottom panel-close grid-rows tiles align-horizontal align-vertical".split(),
+    "Development": "chart-bar chart-line chart-pie hash code terminal bug git-branch git-pull-request git-pr workflow network bot brain cpu wrench puzzle sparkles sparkles-filled wifi bluetooth airdrop git-merge git-commit diff sparkle-wand wifi-off code-xml brackets braces variable merge branch-plus network-off".split(),
+    "Typography": "doc-bold doc-italic doc-underline doc-strike doc-heading doc-quote doc-checklist doc-list-ordered doc-indent doc-outdent doc-align-start doc-align-centre doc-align-end doc-align-justify doc-type".split(),
+    "Agent": "status-wait status-alert status-busy status-waiting status-stalled status-done status-done-filled status-updating status-watch status-need status-archive".split(),
+    "Workspace": "kanban backlog cycle roadmap milestone triage issue priority-urgent priority-high priority-medium priority-low project workspace team target sprint checkpoint timeline".split(),
+}
+PAIRS = {n[:-7] for group in GROUPS.values() for n in group if n.endswith("-filled")}
+# The low digit selects geometry. The next selects the paint operation.
+PRIMITIVES = ("Poly", "Cubic", "Arc", "Circle", "Cut")
+ROLES = ("shell", "rail", "symbol", "spot", "rim", "axis", "strike", "break", "ring", "inset-mark", "inset-dot", "open-outline-closed-fill")
+KINDS = dict(B=("Poly","shell"), L=("Poly","axis"), A=("Poly","rim"),
+             G=("Poly","symbol"), S=("Poly","rail"), C=("Circle","shell"),
+             D=("Circle","spot"), H=("Circle","shell"), K=("Circle","spot"),
+             P=("Cubic","spot"), V=("Cubic","shell"), U=("Cubic","rail"), T=("Cubic","axis"), Q=("Cubic","symbol"), E=("Arc","rail"), Y=("Arc","rail"),
+             M=("Arc","shell"), X=("Cut","strike"), Z=("Cut","axis"), J=("Cut","break"),
+             # Open cubic centreline. Only the filled silhouette spans its ends.
+             F=("Cubic","open-outline-closed-fill"),
+             I=("Poly","inset-mark"), O=("Circle","inset-dot"))
+
+# Preserve the original public enumeration and the record order independently
+# of the order in which drawings are maintained.
+MASTER_ORDER = (
+    "home inbox search settings bell folder layers layout-grid compose "
+    "trash copy check plus close send paperclip link sliders "
+    "filter heart star bookmark eye eye-off bell-off lock unlock "
+    "play pause sparkles refresh alert-triangle check-circle arrow-right arrow-left chevron-right "
+    "clapperboard briefcase library square-plus sun moon terminal git-branch chevrons-right "
+    "arrow-up-right arrow-down chevron-down chevrons-down arrow-down-right chevron-left chevrons-left arrow-down-left arrow-up "
+    "chevron-up chevrons-up arrow-up-left chevrons-up-down arrow-up-down corner-down-left corner-up-left corner-up-right external-link "
+    "move maximize minimize redo undo reply undo-dot rotate-cw rotate-ccw "
+    "sort-asc sort-desc download upload log-in log-out share minus more "
+    "more-horizontal more-vertical grip-vertical menu zoom-in zoom-out clipboard scissors save "
+    "edit pen pencil highlighter eraser pin tag flag thumbs-up "
+    "thumbs-down delete-left copy-check link-off pin-off crop check-double ban info "
+    "alert-circle help-circle x-circle plus-circle minus-circle circle circle-dot clock status-alert "
+    "status-done status-watch status-online issue target loader status-waiting square stop "
+    "check-square shield shield-check shield-alert key zap gauge activity calendar "
+    "timer history alert-octagon status-offline user user-plus users team at-sign "
+    "chat message-square message-dots chat-plus status-wait status-need chat-off message-circle mail "
+    "mail-open mail-check archive status-archive phone video video-off bell-ring mic "
+    "mic-off volume volume-low volume-high volume-mute languages camera image music "
+    "headphones fast-forward rewind file file-text file-code file-plus folder-plus folder-open "
+    "book-open package database server cloud cloud-upload globe map-pin credit-card "
+    "printer panel-left panel-right sidebar sidebar-left sidebar-right panel-top panel-bottom panel-close "
+    "window columns rows grid-rows table split-view tiles align-horizontal align-vertical "
+    "list monitor laptop smartphone keyboard mouse-pointer command palette chart-bar "
+    "chart-line chart-pie hash code code-xml brackets braces variable bug "
+    "git-pull-request git-pr workflow network network-off bot brain cpu wrench "
+    "puzzle wifi wifi-off bluetooth airdrop git-merge git-commit diff sparkle-wand "
+    "merge branch-plus doc-bold doc-italic doc-underline doc-strike doc-heading doc-quote doc-checklist "
+    "doc-list-ordered doc-indent doc-outdent doc-align-start doc-align-centre doc-align-end doc-align-justify doc-type status-busy "
+    "status-stalled status-updating kanban backlog cycle roadmap milestone triage priority-urgent "
+    "priority-high priority-medium priority-low project workspace sprint checkpoint timeline "
+).split()
+
+
+def masters():
+    art = {}
+
+    def add(name, family, *parts, pivots=(), dx=0, rotation=(), hidden=()):
+        if name in art or not parts or family not in FRAMES:
+            raise ValueError(name)
+        art[name] = dict(family=family, parts=list(parts), pivots=pivots, dx=dx, rotation=rotation, hidden=hidden)
+
+    for shard in SHARDS:
+        shard.draw(add)
+    if art.keys() != set(MASTER_ORDER):
+        raise ValueError(art.keys() ^ set(MASTER_ORDER))
+    return {name: art[name] for name in MASTER_ORDER}
+
+
+def names():
+    keys=list(masters())
+    order=[n for n in keys for n in ([n,n+'-filled'] if n in PAIRS else [n])]
+    expected=[n for group in GROUPS.values() for n in group]
+    assert sorted(order)==sorted(expected), (set(order)-set(expected),set(expected)-set(order))
+    return order
+
+def one(v):
+    assert 0<=v<89,v
+    return chr(35+v)
+
+def word(v):
+    assert 0<=v<89**2,v
+    return one(v//89)+one(v%89)
+
+def coord(x):
+    return word(round(x*384))
+
+def interior_run(run, parts):
+    """A free mark inside a closed frame can retreat as the stroke grows.
+
+    A divider connected to a wall, a silhouette or a cut keeps its anchors.
+    Determine containment on the master, independently of part filters.
+    """
+    kind, _, _, points = run
+    if kind not in "GQSUKHDPLT":
+        return False
+    if kind in "KHD":
+        (x,y),(r,_) = points[:2]
+        points = [(x-r,y-r),(x+r,y+r)]
+    for shell, _, _, outer in parts:
+        if shell in "CH":
+            (x,y),(r,_) = outer[:2]
+            outer = [(x-r,y-r),(x+r,y+r)]
+        elif shell not in "BV":
+            continue
+        xs,ys = zip(*outer)
+        # A nominal round cap can touch a 1.5-unit wall up to 2.25
+        # units from its outside. Keep those intentional joins attached.
+        edge = 2.25 if kind in "GQSULT" else 1.5
+        if all(min(xs)+edge < x < max(xs)-edge and
+               min(ys)+edge < y < max(ys)-edge for x,y in points):
+            return True
+    return False
+
+
+def dotted_frame(parts):
+    """Disjoint clockwise frames followed by dots and straight dividers."""
+    frames = []
+    for op, _, _, box in parts:
+        if op != "B":
+            break
+        if len(box) != 4:
+            return False
+        (x,y),_,(u,v),_ = box
+        if box != [(x,y),(u,y),(u,v),(x,v)] or min(u-x,v-y) <= 4:
+            return False
+        if any(x <= c and a <= u and y <= d and b <= v for a,b,c,d in frames):
+            return False
+        frames.append((x,y,u,v))
+    marks = parts[len(frames):]
+    return (bool(frames) and any(k=="K" for k,*_ in marks)
+            and all(k in "KG" and len(pts)==2 for k,_,_,pts in marks))
+
+
+def compile_library():
+    shared=[row[0] for row in read_map(ROOT/'scripts/desktop_icon_map.txt')]
+    keys=names()
+    assert set(shared)<=set(keys)
+    extra=sorted(set(keys)-set(shared))
+    lookup=shared+extra
+    blob=''
+    offsets={}
+    drawings = masters()
+    for name,g in drawings.items():
+        offsets[name]=len(blob)
+        count=1+max(p[1] for p in g['parts'])
+        family=g['family']
+        # Winding cuts must stay on the same even-odd shape as the shell.
+        grouped=any(k in "GQPKD" and part>0 and part not in g["hidden"]
+                    for k,part,_,_ in g["parts"])
+        clipped=any(k=="J" for k,_,_,_ in g['parts'])
+        axes=count==1 and all(k in "LSEUTY" and not (k=="U" and side) for k,_,side,_ in g['parts'])
+        # Keep dots as true disks on both sides of a travelling cut.
+        strike_pair = drawings.get(name+'-off',g)
+        struck=any(k in 'XZ' for drawing in (g,strike_pair) for k,_,_,_ in drawing['parts'])
+        grouped=grouped and any(k in 'BCMVHF' for k,_,_,_ in g['parts'])
+        batch=count==1 and not struck and not g['rotation'] and dotted_frame(g['parts'])
+        flags=int(family=='square')+2*grouped+4*clipped+8*axes+16*struck+32*batch
+        blob+=one(count)+one(len(g['parts']))+one(flags)+coord(g['dx'])
+        span=max(FRAMES[family]) if family in ('arrow','tick','cross','chevron') else 10 if family=='diagonal' else 14
+        blob+=coord(span/2)
+        pivots=g['pivots'] or [(8,8)]*count
+        assert len(pivots)==count
+        for i,(x,y) in enumerate(pivots):
+            angle=g['rotation'][i] if g['rotation'] else 0.
+            blob+=coord(x)+coord(y)+word(round(angle*1024)+4096)
+        for kind,part,side,pts in g['parts']:
+            primitive,role=KINDS[kind]
+            if kind in ('V', 'P'):
+                pts = clockwise_shell(pts)
+            if kind=='A' and any(r[0]=='J' and r[1]==part for r in g['parts']):
+                role='ring'
+            if (role=='axis' and primitive!='Cut') or kind=='F' and not side:
+                side=0 if family in ('arrow','tick','cross','chevron','diagonal') else span*.32
+            legs = kind=='Y'
+            if kind=='F' and (len(pts)<4 or (len(pts)-1)%3 or pts[0]==pts[-1]):
+                raise ValueError(f"{name}: expected an open chain of cubic segments")
+            if primitive=='Arc':
+                assert len(pts)>=3+2*legs and (len(pts)-2*legs)%3==0
+            internal=interior_run((kind,part,side,pts),g["parts"])
+            blob+=one(PRIMITIVES.index(primitive)+8*legs+16*(part in g["hidden"])+32*internal)+one(ROLES.index(role))+one(part)+one(len(pts))+coord(side)
+            for i,(x,y) in enumerate(pts):
+                if primitive=='Arc' and (i-int(legs))%3==2 and i>=int(legs):
+                    blob+=word(round((x/pi+2)*1920))+word(round((y/pi+2)*1920))
+                elif primitive=='Cubic':
+                    blob+=coord(x+2)+coord(y+2)
+                else:
+                    blob+=coord(x)+coord(y)
+    index=''
+    for n in lookup:
+        v=0 if n not in keys else 1+offsets[n.removesuffix('-filled')]
+        index+=one(v//7921)+word(v%7921)+one(int(n.endswith('-filled')))
+    return keys,extra,lookup,index,blob
+
+def source():
+    keys,extra,lookup,index,blob=compile_library()
+    lines=['// Generated by scripts/gen_invar_icons.py. One rail record per foundation drawing.',
+           'pub fn invar_names() -> Array[String] {','  '+json.dumps(keys),'}',
+           'fn invar_extra(name : String) -> Int {','  match name {']
+    lines.extend(f'    "{n}" => {lookup.index(n)}' for n in extra)
+    # An encoded character sequence can look like a mail address in source.
+    # Escape the delimiter without changing any decoded byte or offset.
+    stream = json.dumps(blob).replace("@", r"\u{40}")
+    lines+=['    _ => -1' ,'  }','}',f'fn invar_index() -> String {{ {json.dumps(index)} }}',
+            f'fn invar_blob() -> String {{ {stream} }}',f'fn invar_count() -> Int {{ {len(keys)} }}']
+    group={n:i for i,g in enumerate(GROUPS.values()) for n in g}
+    ids=''.join(one(group[n]) for n in lookup)
+    lines+=['pub fn invar_groups() -> Array[String] {','  '+json.dumps(list(GROUPS)),'}',
+            'pub fn invar_group(id : Int) -> Int {','  let groups='+json.dumps(ids),
+            '  if id<0 || id>=groups.length() { -1 } else { groups[id]-35 }','}']
+    return '\n'.join(lines)+'\n'
+
+if __name__=='__main__':
+    (ROOT/'packages/desktop_icon_pack/src/data_invar.pion').write_text(source())

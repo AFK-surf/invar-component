@@ -1,0 +1,258 @@
+"""Production icon checks shared by offline image audits and dependency-free tests."""
+from itertools import combinations
+import math
+
+# The counts describe the drawing at rest. Separate annotation marks (e.g.
+# underline, handle, second track) never justify a break in the object itself.
+CONNECTED = {
+    "git-branch", "git-merge", "git-commit", "share", "workflow", "network",
+    "clipboard", "pencil", "pin", "mouse-pointer", "clapperboard", "printer",
+    "chat", "message-circle", "message-square", "calendar", "paperclip",
+}
+COMPONENTS = {name: 1 for name in CONNECTED}
+COMPONENTS.update({name: 2 for name in (
+    "edit", "highlighter", "git-pr", "git-pull-request", "branch-plus",
+    "archive", "status-archive", "lock", "unlock", "briefcase",
+)})
+# These have intended junctions too, but the number of annotations is variable.
+JOINTS = set(COMPONENTS) | {
+    "pen", "bell", "bell-ring", "cloud-upload", "timer", "history", "gauge",
+    "undo-dot", "redo", "undo", "refresh", "status-updating", "mail-check",
+    "message-dots", "chat-plus", "status-wait", "status-need", "bot",
+}
+ALIASES = {frozenset(pair) for pair in (
+    ("check-circle", "status-done"), ("more", "more-horizontal"), ("git-pr", "git-pull-request"),
+)}
+
+
+def contact_errors(name, areas, dots, separations=()):
+    """Dots are indices of *measured* isolated marks in the component list."""
+    expected = COMPONENTS.get(name)
+    errors = []
+    if expected is not None and len(areas) != expected:
+        errors.append(f"expected {expected} components, found {len(areas)}")
+        if len(areas)>expected:
+            for i,j,distance in separations:
+                if i not in dots and j not in dots and .3-1e-4<=distance<=1.5+1e-4:
+                    errors.append(f"open seam {i}-{j} ({distance:.3f} units)")
+    for i, area in enumerate(areas):
+        if area < 2 and i not in dots:
+            errors.append(f"fragment {i} ({area:.3f} square units)")
+    return errors
+
+
+def review_findings(row):
+    """Split release blockers from visual findings without changing the measurements."""
+    checks = {"pixels"}
+    if row["hero"] and row["name"] == row["base"]:
+        checks.update(("contact", "g1", "distinct"))
+    failed = [k[:-3] for k,v in row.items() if k.endswith("_ok") and not v]
+    blockers = [k for k in failed if k in checks]
+    advisory = [k for k in failed if k not in checks]
+    # Retain a taper warning even when local exclusions clear the metric.
+    derived = row["stroke"] == 2 or row["corner"] == "R0Sharp"
+    if derived and (not row["raw_gap"] or row["joint_samples"] or row["gap_policy"] == "warn"):
+        if "gap" not in advisory:
+            advisory.append("gap")
+    return dict(failed=" ".join(failed), blocking=" ".join(blockers), advisory=" ".join(advisory))
+
+
+def gap_policy(stroke, ok, remaining_alpha):
+    """Severity for the clearance measurement. Release checks are separate."""
+    if ok:
+        return "pass"
+    if stroke == 2 and (remaining_alpha is None or remaining_alpha <= .5):
+        return "warn"
+    return "block"
+
+
+def collisions(masks):
+    """Compare registered ink, with no per-pair shifts, resizing or alignment."""
+    popcount = getattr(int, "bit_count", lambda v: bin(v).count("1"))
+    for (a, x), (b, y) in combinations(masks.items(), 2):
+        overlap = popcount(x & y)
+        total = popcount(x | y)
+        if 10*overlap > 9*total or x == y:
+            yield dict(left=a, right=b, iou=overlap/total if total else 1.,
+                       identical=x == y, alias=frozenset((a,b)) in ALIASES)
+
+
+def classify_collisions(hits):
+    """Only identical silhouettes in every size and scale block a release."""
+    exact = {}
+    for r in hits:
+        if r["identical"]:
+            exact.setdefault((r["left"],r["right"]),set()).add((r["size"],r["scale"]))
+    complete = {(pt,z) for pt in (16,20,24) for z in ("1x","4x")}
+    for r in hits:
+        samples = exact.get((r["left"],r["right"]),set())
+        r.update(exact_count=len(samples),policy="alias" if r["alias"] else
+                 "block" if samples==complete else "warn")
+
+
+def join_error(p, a, q, b):
+    """Tangents a and b point away from the joint along their own segments."""
+    norm = math.hypot(*a)*math.hypot(*b)
+    if norm == 0:
+        return None
+    angle = math.degrees(math.acos(max(-1., min(1., -(a[0]*b[0]+a[1]*b[1])/norm))))
+    delta = abs((p[0]-q[0])*a[1]-(p[1]-q[1])*a[0])/math.hypot(*a)
+    # Parallel but offset is a step even though tangent directions agree.
+    if angle > 20 or delta > .125:
+        return f"{p[0]:.3f},{p[1]:.3f} {angle:.1f}deg step={delta:.3f}"
+    return None
+
+
+# Heads, serifs and forks meet the shaft at intentional corners.
+ANGULAR = {"refresh", "rotate-cw", "rotate-ccw", "cycle", "status-updating",
+           "history", "git-pr", "git-pull-request", "merge", "branch-plus",
+           "download", "upload", "log-in", "log-out", "cloud-upload", "reply",
+           "corner-down-left", "corner-up-left", "corner-up-right", "doc-bold"}
+
+
+def continuity(name, rails):
+    """Check emitted open curves against adjacent straight rail endpoints.
+
+    Use the final, weight-adjusted paths so inset arcs cannot silently detach
+    from a straight rail. Interior polygon vertices are declared corners.
+    """
+    errors = []
+    lines, curves = [], []
+    for path, closed in rails:
+        if closed or len(path)<2:
+            continue
+        for edge in (path, path[::-1]):
+            p, q = edge[:2]
+            tangent = (q[0]-p[0], q[1]-p[1])
+            if len(path)>3:
+                # One-sided three-point derivative of a sampled curve.
+                r = edge[2]
+                tangent = tuple(4*q[j]-3*p[j]-r[j] for j in (0,1))
+                curves.append((p,tangent))
+            else:
+                lines.append((p,tangent))
+    for p, a in lines:
+        for q, b in curves:
+            if math.dist(p,q) > .75:
+                continue
+            error = join_error(p,a,q,b)
+            if error and not (name in ANGULAR and math.dist(p,q)<.125):
+                errors.append(error)
+    return errors
+
+
+# Only meridians and perspective faces may be axis-aligned ellipses.
+ELLIPSES = {"database", "globe"}
+
+
+def _sub(p, q):
+    return p[0]-q[0], p[1]-q[1]
+
+
+def _cross(a, b):
+    return a[0]*b[1]-a[1]*b[0]
+
+
+def _dot(a, b):
+    return a[0]*b[0]+a[1]*b[1]
+
+
+def _inflects(u, w, v):
+    # Signed curvature has the sign of this quadratic. Check its vertex
+    # as well as the endpoints, so two close roots cannot escape sampling.
+    a, b, c = _cross(u,w), _cross(u,v), _cross(w,v)
+    q = a-b+c
+    values = [a,c]
+    if q:
+        t = (2*a-b)/(2*q)
+        if 0 < t < 1:
+            values.append(a+(b-2*a)*t+q*t*t)
+    return min(values)<-1e-10 and max(values)>1e-10
+
+
+def cubic_kind(segment, allow_ellipse=False):
+    """Validate unquantized controls. Return the construction or a diagnostic."""
+    a,b,c,d = segment
+    u,w,v = _sub(b,a), _sub(c,b), _sub(d,c)
+    chord = _sub(d,a)
+    span = math.hypot(*chord)
+    if span < 1e-8 or not all(math.isfinite(x) for p in segment for x in p):
+        return "degenerate"
+    if max(abs(_cross(chord,t)) for t in (u,v)) < 1e-7*span:
+        return "line" if min(_dot(chord,t) for t in (u,w,v))>=-1e-9 else "backtracking"
+    if _inflects(u,w,v):
+        return "inflection"
+    l, r = math.hypot(*u), math.hypot(*v)
+    if min(l,r)<1e-8:
+        return "zero handle"
+    left = math.atan2(_cross(u,chord), _dot(u,chord))
+    right = math.atan2(_cross(chord,v), _dot(chord,v))
+    sweep = abs(left+right)
+    error = abs(left-right)
+    ratio = max(l,r)/min(l,r)
+    k = (4/3)*math.tan(sweep/4)
+    inv_radius = 2*math.sin(sweep/2)/span
+    # Relative kappa error also catches shallow, symmetric elliptical bends.
+    dk = max(abs(length*inv_radius-k) for length in (l,r))
+    if (1e-6 < sweep <= math.pi/2+1e-4 and error < .04 and ratio < 1.05 and dk < .05*k
+            and left*right>0):
+        return "circle"
+    if allow_ellipse:
+        # Undo a y scale only if it restores the equal tangent angles of
+        # a circle. A permitted drawing still has to pass the circle test.
+        x,y = chord
+        m,n = _cross(u,chord), _cross(v,chord)
+        den = y*(m*v[1]+n*u[1])
+        scale2 = 0.
+        if abs(den)>1e-12:
+            scale2 = -x*(m*v[0]+n*u[0])/den
+        elif abs(x*y)<1e-12:
+            # For a symmetric sweep the two angles agree at any scale.
+            # The handle sum divided by the chord is 4 cos(t)/(3+3 cos(t)),
+            # where t is half the sweep. Recover the scale from one tangent.
+            fraction = _dot(chord, (u[0]+v[0],u[1]+v[1]))/(span*span)
+            if 0 < fraction < 2/3 and u[0] and u[1]:
+                cosine = 3*fraction/(4-3*fraction)
+                tan2 = 1/(cosine*cosine)-1
+                scale2 = (u[0]/u[1])**2 * (tan2 if abs(x)>abs(y) else 1/tan2)
+        if scale2>0:
+            scaled = [(i,j*math.sqrt(scale2)) for i,j in segment]
+            if cubic_kind(scaled)=="circle":
+                return "ellipse"
+    return f"angle={error:.4f} ratio={ratio:.4f} kappa={dk:.4f}/{k:.4f} sweep={math.degrees(sweep):.2f}"
+
+
+def construction(name, drawing):
+    """Classify the visible master. Audit hidden motion rails for defects too."""
+    errors, kinds = [], set()
+    for index, (op, part, _, pts) in enumerate(drawing["parts"]):
+        visible = part not in drawing.get("hidden", ())
+        prefix = f"{op}{index}"
+        if op in "PVUTFQ":
+            if len(pts)<4 or (len(pts)-1)%3:
+                errors.append(f"{prefix} malformed")
+            for j in range(0,len(pts)-3,3):
+                tag = cubic_kind(pts[j:j+4], name in ELLIPSES)
+                if tag not in ("circle","line","ellipse"):
+                    errors.append(f"{prefix}.{j//3} {tag}")
+                elif visible and tag!="line":
+                    kinds.add(tag)
+        elif op in "BL" and len(pts)>8:
+            # A pointed star alternates convex and reflex corners throughout.
+            sequence = pts + pts[:2] if op=="B" else pts
+            turns = [_cross(_sub(b,a),_sub(c,b)) for a,b,c in
+                     zip(sequence,sequence[1:],sequence[2:])]
+            if not all(a*b<0 for a,b in zip(turns,turns[1:])):
+                errors.append(f"{prefix} polygon approximation ({len(pts)} vertices)")
+        elif op in "EYM":
+            for i in range(int(op=="Y")+1,len(pts)-1,3):
+                x,y = pts[i]
+                if x!=y and name not in ELLIPSES:
+                    errors.append(f"{prefix} undeclared ellipse")
+                if visible:
+                    kinds.add("circle" if x==y else "ellipse")
+        elif visible and (op in "CH" or op in "DKO" and pts[1][0]>=2):
+            kinds.add("circle")
+    category = "review" if errors else "circular" if kinds else "grid"
+    return dict(name=name, category=category, evidence=" ".join(sorted(kinds)),
+                violations=len(errors), details=" | ".join(errors))

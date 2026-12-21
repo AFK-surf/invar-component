@@ -1,0 +1,1023 @@
+import "paint"
+
+fn style_id(style : IconStyle, name : String) -> Int {
+  let id=icon_id(name)
+  if id<0 && style==IconStyle::Invar { invar_extra(name) } else { id }
+}
+
+///| All fields are printable ASCII. Offsets take three bytes, coordinates two.
+fn invar_word(b : String,i : Int) -> Int {
+  (b[i]-35)*89+b[i+1]-35
+}
+
+fn invar_pos(id : Int) -> Int {
+  if id<0 || id>=invar_index().length()/4 { return -1 }
+  (invar_index()[id*4]-35)*7921+invar_word(invar_index(),id*4+1)-1
+}
+
+fn invar_offset(id : Int) -> (Double,Double) {
+  let p=invar_pos(id)
+  if p>=0 && invar_index()[4*id+3]==36 { return (invar_word(invar_blob(),p+3).to_double()/256.0,0.0) }
+  (0.0,0.0)
+
+}
+
+///| A counter cannot subtract ink from another compositor layer.
+pub fn invar_grouped(id : Int, solid : Bool) -> Bool {
+  let slot=invar_pos(id)
+  if slot<0 {return false}
+  let frame=invar_blob()[slot+2]-35
+  frame/4%2==1 || (solid && frame/2%2==1)
+}
+
+pub fn invar_parts(id : Int) -> Int {
+  let p=invar_pos(id)
+  if p<0 { 0 } else { invar_blob()[p]-35 }
+}
+
+pub fn invar_pivot(id : Int, part : Int) -> (Double,Double) {
+  if part<0 || part>=invar_parts(id) { return (12.0,12.0) }
+  let i=invar_pos(id)+7+6*part
+  (invar_word(invar_blob(),i).to_double()/256.0,invar_word(invar_blob(),i+2).to_double()/256.0)
+}
+
+///| A cache belongs to the caller. Slots are populated only on first use.
+///| No cache or point array is allocated at module initialization.
+pub struct InvarCache {
+  priv slots : Array[Option[Array[paint::Shape]]]
+}
+
+pub fn InvarCache::new() -> InvarCache {
+  InvarCache::{ slots:Array::make(invar_index().length()/4*3,None) }
+}
+
+pub fn InvarCache::template(self : InvarCache,id : Int,size : Double) -> Option[Array[paint::Shape]] {
+  if id<0 || id>=invar_index().length()/4 { return None }
+  if invar_pos(id)<0 { return None }
+  let slot=if size==16.0 {0} else if size==20.0 {1} else if size==24.0 {2} else {-1}
+  if slot<0 { return None }
+  let index=3*id+slot
+  if self.slots[index] is Some(_) { return self.slots[index] }
+  let value=invar_draw(id,size/24.0,255L,2.25*(size/24.0),true,-1,3,false,false)
+  self.slots[index]=Some(value)
+  self.slots[index]
+}
+
+fn invar_min(a : Double,b : Double) -> Double {
+  if a<b { a } else { b }
+}
+
+fn invar_steps(r : Double) -> Int {
+  let n=(r*3.0).sqrt().ceil()
+  if n<3.0 { 3 } else if n>12.0 { 12 } else { n.to_int() }
+}
+
+fn invar_circle(cx : Double,cy : Double,r : Double) -> Array[Double] {
+  let out : Array[Double]=[]
+  let n=12*invar_steps(r)
+  for i in 0..<n {
+    let a=6.283185307179586*i.to_double()/n.to_double()
+    out.push(cx+r*a.cos())
+    out.push(cy+r*a.sin())
+  }
+  out
+}
+
+///| Offset the two incident edges before constructing each tangent. A convex
+///| vertex loses one inset from its outside radius, a reflex vertex gains it.
+fn invar_path(pts : Array[Double],closed : Bool,radius : Double,inset : Double) -> Array[Double] {
+  let n=pts.length()/2
+  if n<2 { return [] }
+  if radius==0.0 && inset==0.0 { return pts }
+  let out : Array[Double]=[]
+  let mut area=0.0
+  for i in 0..<n {
+    let j=(i+1)%n
+    area=area+pts[2*i]*pts[2*j+1]-pts[2*j]*pts[2*i+1]
+  }
+  let sign=if area<0.0 { -1.0 } else { 1.0 }
+  for i in 0..<n {
+    let j=2*((i+n-1)%n)
+    let k=2*((i+1)%n)
+    let (x,y)=(pts[2*i],pts[2*i+1])
+    let (ax,ay)=(x-pts[j],y-pts[j+1])
+    let (bx,by)=(pts[k]-x,pts[k+1]-y)
+    let l=(ax*ax+ay*ay).sqrt()
+    let h=(bx*bx+by*by).sqrt()
+    if l*h<=0.0 { continue }
+    let (u,v)=(ax/l,ay/l)
+    let (w,z)=(bx/h,by/h)
+    if !closed && (i==0 || i==n-1) {
+      let (a,b)=if i==0 { (w,z) } else { (u,v) }
+      out.push(x-sign*b*inset)
+      out.push(y+sign*a*inset)
+      continue
+    }
+    let d=1.0+u*w+v*z
+    if d<0.125 { out.push(x);out.push(y);continue }
+    let cross=u*z-v*w
+    let ratio=cross.abs()/d
+    let bend=if cross*sign<0.0 { -1.0 } else { 1.0 }
+    let x=x-sign*(v+z)*inset/d
+    let y=y+sign*(u+w)*inset/d
+    let r=if ratio>0.0 { invar_min(radius,0.45*invar_min(l,h)/ratio)-bend*inset } else { 0.0 }
+    if r<=0.0 || ratio<0.001 { out.push(x);out.push(y);continue }
+    let trim=r*ratio
+    let steps=invar_steps(r)
+    let weight=(d*0.5).sqrt()
+    for j in 0..=steps {
+      let t=j.to_double()/steps.to_double()
+      let a=(1.0-t)*(1.0-t)
+      let b=t*t
+      let f=trim/(a+b+2.0*weight*t*(1.0-t))
+      out.push(x+f*(w*b-u*a))
+      out.push(y+f*(z*b-v*a))
+    }
+  }
+  out
+}
+
+///| Offset both sides of a polyline along the bisector. Open ends are flush.
+///| A miter longer than four half-widths becomes a bevel.
+fn invar_expand(pts : Array[Double], closed : Bool, width : Double, split~ : Bool=false) -> Array[(Array[Double], Bool)] {
+  let n = pts.length()/2
+  if n < 2 { return [] }
+  let normals : Array[(Double, Double)] = []
+  for i in 0..<n {
+    let j = (i+1)%n
+    let x = pts[2*j]-pts[2*i]
+    let y = pts[2*j+1]-pts[2*i+1]
+    let d = (x*x+y*y).sqrt()
+    normals.push(if d > 0.0 { (0.0-y/d,x/d) } else { (0.0,0.0) })
+  }
+  let sides : Array[(Array[Double], Bool)] = []
+  for side in [0.5,-0.5] {
+    let path : Array[Double] = []
+    for k in 0..<n {
+      let i = if side > 0.0 { k } else { n-k-1 }
+      let a = normals[if i == 0 && !closed { 0 } else { (i+n-1)%n }]
+      let b = normals[if i == n-1 && !closed { i-1 } else { i }]
+      let d = 1.0+a.0*b.0+a.1*b.1
+      let cap=if closed { 0.0 } else if i==0 { -width*0.5 } else if i==n-1 { width*0.5 } else { 0.0 }
+      let put = fn(x : Double,y : Double) {
+        path.push(pts[2*i]+width*side*x+cap*a.1)
+        path.push(pts[2*i+1]+width*side*y-cap*a.0)
+      }
+      if d < 0.125 {
+        let first = if side > 0.0 { a } else { b }
+        let last = if side > 0.0 { b } else { a }
+        put(first.0,first.1)
+        put(last.0,last.1)
+      } else {
+        put((a.0+b.0)/d,(a.1+b.1)/d)
+      }
+    }
+    sides.push((path,true))
+  }
+  if closed || split { return sides }
+  for v in sides[1].0 { sides[0].0.push(v) }
+  [sides[0]]
+}
+
+///| Close the outside of an open rail, preserving the cap extremities.
+///| A closing miter would move inclined square caps past the original bounds.
+fn invar_open_fill(path : Array[Double],width : Double,sharp : Bool) -> Array[Double] {
+  if !sharp {return invar_envelope(path,width*0.5)}
+  let n=path.length()/2
+  let mut area=0.0
+  for i in 0..<n {
+    let j=(i+1)%n
+    area=area+path[2*i]*path[2*j+1]-path[2*j]*path[2*i+1]
+  }
+  let sides=invar_expand(path,false,width,split=true)
+  let index=if area>0.0 {1}else{0}
+  let outer=sides[index].0
+  let inner=sides[1-index].0
+  outer.push(inner[0]);outer.push(inner[1])
+  outer.push(inner[inner.length()-2]);outer.push(inner[inner.length()-1])
+  outer
+}
+
+///| Convert strokes of an intermediate pose without touching the master.
+pub fn invar_sharp(shapes : Array[paint::Shape]) -> Array[paint::Shape] {
+  let out : Array[paint::Shape]=[]
+  for sh in shapes {
+    if sh.stroke==0L { out.push(sh); continue }
+    for run in sh.outlines {
+      let edges=invar_expand(run.0,run.1,sh.width)
+      if !edges.is_empty(){out.push(paint::shape_of(edges,fill=sh.stroke,even_odd=false))}
+    }
+  }
+  out
+}
+
+///| A fillet clips the extremum of a sloping side. Restore the chosen
+///| keyline on the rail, before the renderer strokes it at the original width.
+fn invar_anchor(raw : Array[Double],path : Array[Double],inset : Double) -> Unit {
+  for axis in 0..<2 {
+    let mut lo=raw[axis]
+    let mut hi=lo
+    for i in 1..<(raw.length()/2) {
+      let x=raw[2*i+axis]
+      if x<lo {lo=x}
+      if x>hi {hi=x}
+    }
+    let mut a=path[axis]
+    let mut b=a
+    for i in 1..<(path.length()/2) {
+      let x=path[2*i+axis]
+      if x<a {a=x}
+      if x>b {b=x}
+    }
+    if b<=a || hi-lo<=2.0*inset {continue}
+    let f=(hi-lo-2.0*inset)/(b-a)
+    for i in 0..<(path.length()/2) {
+      let j=2*i+axis
+      path[j]=lo+inset+(path[j]-a)*f
+    }
+  }
+}
+
+///| Align an expanded join with the declared outer edge. Without this
+///| correction a miter can project several stroke widths past a cubic cusp.
+fn invar_miter_bounds(path : Array[Double],raw : Array[Double],width : Double) -> Unit {
+  if path.length()<6 || raw.length()<6 {return}
+  for _ in 0..<3 {
+    let outside=invar_expand(path,true,width)[1].0
+    for axis in 0..<2 {
+      let mut lo=raw[axis]
+      let mut hi=lo
+      let mut a=outside[axis]
+      let mut b=a
+      for i in 1..<(raw.length()/2) {
+        let v=raw[2*i+axis]
+        if v<lo {lo=v}
+        if v>hi {hi=v}
+      }
+      for i in 1..<(outside.length()/2) {
+        let v=outside[2*i+axis]
+        if v<a {a=v}
+        if v>b {b=v}
+      }
+      if hi-lo<=width || b-a<=width {continue}
+      let f=(hi-lo-width)/(b-a-width)
+      for i in 0..<(path.length()/2) {
+        let k=2*i+axis
+        path[k]=(path[k]-(a+b)*0.5)*f+(lo+hi)*0.5
+      }
+    }
+  }
+}
+
+///| Normalize a free curve to its declared frame. For sharp caps measure
+///| the expanded outline, since diagonal square caps extend past a half-width.
+fn invar_fit(path : Array[Double],span : Double,scale : Double,width : Double,sharp : Bool,closed : Bool) -> Unit {
+  invar_fit_axes([(path,closed)],span,scale,width,sharp)
+}
+
+///| Fit related open axes as one unit. Measure square caps after expansion
+///| but only move rail coordinates, preserving the stroke at each weight.
+fn invar_fit_axes(paths : Array[(Array[Double],Bool)],span : Double,scale : Double,width : Double,sharp : Bool,horizontal~ : Bool=false) -> Unit {
+  if paths.is_empty() || span<=width {return}
+  for pass in 0..<(if sharp {3}else{1}) {
+    let mut x=span*span+span
+    let mut y=x
+    let mut u= -x
+    let mut v= -y
+    for run in paths {
+      let (path,closed)=run
+      if path.length()<4 {continue}
+      let p=if pass==0 {path}else{invar_expand(path,closed,width)[if closed {1}else{0}].0}
+      for i in 0..<(p.length()/2) {
+        if p[2*i]<x {x=p[2*i]}
+        if p[2*i]>u {u=p[2*i]}
+        if p[2*i+1]<y {y=p[2*i+1]}
+        if p[2*i+1]>v {v=p[2*i+1]}
+      }
+    }
+    let major=if horizontal || u-x>v-y {u-x}else{v-y}
+    if major<=0.0 {return}
+    let f=(if pass==0 {span-width}else{span})/major
+    for run in paths {
+      let path=run.0
+      for j in 0..<(path.length()/2) {
+        path[j*2]=12.0*scale+(path[j*2]-(x+u)*0.5)*f
+        if !horizontal {path[j*2+1]=12.0*scale+(path[j*2+1]-(y+v)*0.5)*f}
+      }
+    }
+  }
+}
+
+///| Exterior of a closed round stroke. Interpolate adjacent normals on a
+///| unit circle. Reflex joins meet on the bisector inside the corner.
+fn invar_envelope(p : Array[Double],half : Double) -> Array[Double] {
+  let n=p.length()/2
+  let out : Array[Double]=[]
+  if n<3 {return out}
+  let mut area=0.0
+  for i in 0..<n {
+    let j=(i+1)%n
+    area=area+p[2*i]*p[2*j+1]-p[2*i+1]*p[2*j]
+  }
+  let sign=if area>0.0 {1.0}else{-1.0}
+  for i in 0..<n {
+    let j=2*((i+n-1)%n)
+    let k=2*((i+1)%n)
+    let x=p[2*i]
+    let y=p[2*i+1]
+    let (a,b)=(sign*(y-p[j+1]),sign*(p[j]-x))
+    let (c,d)=(sign*(p[k+1]-y),sign*(x-p[k]))
+    let u=(a*a+b*b).sqrt()
+    let v=(c*c+d*d).sqrt()
+    if u*v<=1.0e-12 {continue}
+    let (a,b,c,d)=(a/u,b/u,c/v,d/v)
+    let dot=a*c+b*d
+    if sign*(a*d-b*c)<0.0 && dot> -0.875 {
+      out.push(x+half*(a+c)/(1.0+dot))
+      out.push(y+half*(b+d)/(1.0+dot))
+    } else {
+      let steps=if dot>0.95 {1}else if dot>0.65 {3}else{10}
+      for j in 0..=steps {
+        let t=j.to_double()/steps.to_double()
+        let (q,r)=if dot< -0.9 {
+          let angle=sign*(a*d-b*c).atan2(dot)
+          let theta=t*angle*sign
+          (a*theta.cos()-b*theta.sin(),a*theta.sin()+b*theta.cos())
+        } else { (a+(c-a)*t,b+(d-b)*t) }
+        let len=(q*q+r*r).sqrt()
+        if len>0.0 {out.push(x+half*q/len);out.push(y+half*r/len)}
+      }
+    }
+  }
+  out
+}
+
+///| Subdivide the closed contour once so even a long straight side has
+///| samples inside the crossing. The travelling tip only clips reached ink.
+pub fn invar_cut_rail(p : Array[Double],step : Double,closed~ : Bool=true) -> Array[(Double,Double)] {
+  let line : Array[(Double,Double)]=[]
+  if p.length()<4 || step<=0.0 {return line}
+  let n=p.length()/2
+  for i in 0..<(if closed {n}else{n-1}) {
+    let j=2*((i+1)%n)
+    let x=p[2*i]
+    let y=p[2*i+1]
+    let u=p[j]-x
+    let v=p[j+1]-y
+    let count=((u*u+v*v).sqrt()/step).ceil().to_int()
+    for k in 0..<count {
+      let t=k.to_double()/count.to_double()
+      line.push((x+u*t,y+v*t))
+    }
+  }
+  if !closed {line.push((p[2*n-2],p[2*n-1]))}
+  line
+}
+
+///| How far the point `p` is from the segment from `a` to `b` (from `a` where they meet).
+fn invar_seg_dist(p : (Double, Double), a : (Double, Double), b : (Double, Double)) -> Double {
+  let (px, py) = p
+  let (ax, ay) = a
+  let (bx, by) = b
+  let (dx, dy) = (bx - ax, by - ay)
+  let l2 = dx * dx + dy * dy
+  if l2 < 1.0e-12 {
+    return ((px-ax)*(px-ax)+(py-ay)*(py-ay)).sqrt()
+  }
+  let u=((px-ax)*dx+(py-ay)*dy)/l2
+  let t=if u<0.0{0.0}else if u>1.0{1.0}else{u}
+  let x=px-ax-dx*t
+  let y=py-ay-dy*t
+  (x*x+y*y).sqrt()
+}
+
+///| Linear zero of the signed distances on one short, already sampled edge.
+///| The intersection stays between its endpoints and varies continuously.
+fn invar_crossing(o : (Double, Double), i : (Double, Double), a : (Double, Double), b : (Double, Double), d : Double) -> (Double, Double) {
+  let outer = invar_seg_dist(o,a,b)
+  let inner = invar_seg_dist(i,a,b)
+  let t=if outer > inner { (outer-d)/(outer-inner) } else { 0.0 }
+  (o.0+t*(i.0-o.0),o.1+t*(i.1-o.1))
+}
+
+///| The closed outline `poly` with what lies within `d` of the segment `a`–`b` taken out of it: itself, closed, where
+///| nothing of it is that near; otherwise the open runs left, each ending exactly where it meets that distance (so the
+///| ends move on without a jump as the segment grows).
+pub fn invar_cut(poly : Array[(Double, Double)], a : (Double, Double), b : (Double, Double), d : Double,closed~ : Bool=true) -> Array[(Array[(Double, Double)], Bool)] {
+  let n = poly.length()
+  if n<2 { return [] }
+  let outside=Array::make(n,false)
+  let mut s = -1
+  let mut all_out = true
+  for i in 0..<n {
+    outside[i]=invar_seg_dist(poly[i],a,b)>=d
+    if outside[i] {
+      if s < 0 {
+        s = i
+      }
+    } else {
+      all_out = false
+    }
+  }
+  if s < 0 {
+    return []
+  }
+  if all_out {
+    return [(poly, closed)]
+  }
+  let runs : Array[Array[(Double, Double)]] = []
+  if !closed {s=0}
+  let mut cur : Array[(Double, Double)] = if outside[s] {[poly[s]]}else{[]}
+  for j in 0..<(if closed {n}else{n-1}) {
+    let p = poly[(s + j) % n]
+    let q = poly[(s + j + 1) % n]
+    let (po, qo) = (outside[(s+j)%n], outside[(s+j+1)%n])
+    if po && qo {
+      cur.push(q)
+    } else if po {
+      cur.push(invar_crossing(p, q, a, b, d))
+      runs.push(cur)
+      cur = []
+    } else if qo {
+      cur = [invar_crossing(q, p, a, b, d), q]
+    }
+  }
+  // (the last run ends where the first began: one run across the start)
+  if !closed {runs.push(cur)} else if cur.length() > 0 && runs.length() > 0 {
+    let first = runs[0]
+    for i in 1..<first.length() {
+      cur.push(first[i])
+    }
+    runs[0] = cur
+  }
+  let out : Array[(Array[(Double, Double)], Bool)] = []
+  for r in runs {
+    if r.length() >= 2 {
+      out.push((r, false))
+    }
+  }
+  out
+}
+
+///| Intersect a solid contour with one side of a diagonal band.
+fn invar_side(path : Array[Double],slash : Array[Double],side : Double,distance : Double) -> Array[Double] {
+  let out : Array[Double]=[]
+  let n=path.length()/2
+  if n<3 || slash.length()<4 {return out}
+  let dx=slash[2]-slash[0]
+  let dy=slash[3]-slash[1]
+  let h=distance*(dx*dx+dy*dy).sqrt()
+  let signed=fn(i : Int){side*((path[i+1]-slash[1])*dx-(path[i]-slash[0])*dy)-h}
+  for k in 0..<n {
+    let i=k*2
+    let j=((k+1)%n)*2
+    let a=signed(i)
+    let b=signed(j)
+    if a>=0.0 {out.push(path[i]);out.push(path[i+1])}
+    if (a>=0.0)!=(b>=0.0) {
+      let t=a/(a-b)
+      out.push(path[i]+t*(path[j]-path[i]))
+      out.push(path[i+1]+t*(path[j+1]-path[i+1]))
+    }
+  }
+  out
+}
+
+///| Split only the portion behind the travelling line. Keep the front
+///| and the two sides in a single even-odd shape to avoid antialias seams.
+pub fn invar_strike(body : Array[Double],slash : Array[Double],progress : Double,distance : Double) -> Array[(Array[Double],Bool)] {
+  if body.length()<6 || slash.length()<4 { return [] }
+  let dx=slash[2]-slash[0]
+  let dy=slash[3]-slash[1]
+  let x=slash[0]+dx*progress
+  let y=slash[1]+dy*progress
+  let plane=[x,y,x-dy,y+dx]
+  let out : Array[(Array[Double],Bool)]=[]
+  let back=if progress>=1.0 {body}else{invar_side(body,plane,1.0,0.0)}
+  for side in [-1.0,1.0] {
+    let half=invar_side(back,slash,side,distance)
+    if half.length()>=6 {out.push((half,true))}
+  }
+  if progress<1.0 {
+    let front=invar_side(body,plane,-1.0,0.0)
+    if front.length()>=6 {out.push((front,true))}
+  }
+  out
+}
+
+///| Keep the negative half-plane. Rotate a closed rail to start in
+///| discarded space, so a break across its seam stays one open run.
+fn invar_break(path : Array[Double], closed : Bool, blade : Array[Double], gap : Double, out : Array[(Array[Double],Bool)]) -> Unit {
+  let n=path.length()/2
+  if n<2 {return}
+  let dx=blade[2]-blade[0]
+  let dy=blade[3]-blade[1]
+  let h=gap*(dx*dx+dy*dy).sqrt()
+  let value=fn(i : Int){(path[2*i+1]-blade[1])*dx-(path[2*i]-blade[0])*dy+h}
+  let mut start=0
+  if closed {
+    while start<n && value(start)<=0.0 { start=start+1 }
+    if start==n {out.push((path,true));return}
+  }
+  let mut piece : Array[Double]=[]
+  for j in 0..<(if closed {n+1}else{n}) {
+    let k=(start+j)%n
+    let b=value(k)
+    if j>0 {
+      let i=(k+n-1)%n
+      let a=value(i)
+      if (a<=0.0)!=(b<=0.0) {
+        let t=a/(a-b)
+        piece.push(path[2*i]+(path[2*k]-path[2*i])*t)
+        piece.push(path[2*i+1]+(path[2*k+1]-path[2*i+1])*t)
+        if b>0.0 {
+          if piece.length()>=4 {out.push((piece,false))}
+          piece=[]
+        }
+      }
+    }
+    if b<=0.0 {piece.push(path[2*k]);piece.push(path[2*k+1])}
+  }
+  if piece.length()>=4 {out.push((piece,false))}
+}
+
+///| Clip all previously emitted rails and contours, preserving even-odd
+///| holes. A later badge or strike cannot clip its own ink.
+fn invar_clip(strokes : Array[(Array[Double],Bool)], fills : Array[(Array[Double],Bool)], pts : Array[Double], corner : Bool, width : Double, gap : Double, sharp : Bool, scale : Double) -> Unit {
+  if pts.length()<4 || (pts[0]==pts[2] && pts[1]==pts[3]) {return}
+  let next : Array[(Array[Double],Bool)]=[]
+  for run in fills {
+    if corner {
+      let kept=invar_side(run.0,pts,-1.0,gap)
+      if kept.length()>=6 {next.push((kept,true))}
+    } else {
+      for kept in invar_strike(run.0,pts,1.0,invar_strike_gap(width*0.5,gap)) {next.push(kept)}
+    }
+  }
+  fills.clear()
+  for item in next {fills.push(item)}
+  next.clear()
+  for run in strokes {
+    if corner {
+      invar_break(run.0,run.1,pts,gap,next)
+    } else {
+      let contour=invar_cut_rail(run.0,scale,closed=run.1)
+      let d=width+gap+(if sharp {width*0.25}else{0.0})
+      for kept in invar_cut(contour,(pts[0],pts[1]),(pts[2],pts[3]),d,closed=run.1) {
+        let xy : Array[Double]=[]
+        for v in kept.0 {xy.push(v.0);xy.push(v.1)}
+        next.push((xy,kept.1))
+      }
+    }
+  }
+  strokes.clear()
+  for item in next {strokes.push(item)}
+  if !corner {strokes.push((pts,false))}
+}
+
+pub fn invar_rotation(id : Int, part : Int) -> Double {
+  if part<0 || part>=invar_parts(id) { return 0.0 }
+  (invar_word(invar_blob(),invar_pos(id)+11+6*part)-4096).to_double()/1024.0
+}
+
+#derive(Eq)
+enum InvarPrimitive { Poly; Cubic; Arc; Circle; Cut }
+#derive(Eq)
+enum InvarRole { Shell; Rail; Symbol; Spot; Rim; Axis; Strike; BreakAt; Ring; InsetMark; InsetDot; OpenOutlineClosedFill }
+
+fn invar_primitive(tag : Int) -> InvarPrimitive {
+  match tag%8 {0=>Poly;1=>Cubic;2=>Arc;3=>Circle;_=>Cut}
+}
+
+///| Clearance between the centreline and the clipped solid silhouette.
+pub fn invar_strike_gap(half : Double,gap : Double) -> Double {
+  half+gap
+}
+
+fn invar_grid_ratio(square : Bool, level : Int) -> Double {
+  if square && level<2 {13.5/14.0}else{1.0}
+}
+
+pub fn invar_clearance(id : Int, level~ : Int=3) -> Double {
+  let slot=invar_pos(id)
+  if slot<0 {return 0.0}
+  let b=invar_blob()
+  let mut i=slot+7+6*(b[slot]-35)
+  for _ in 0..<(b[slot+1]-35) {
+    if invar_primitive(b[i]-35)==Cut {return invar_word(b,i+4).to_double()/256.0*invar_grid_ratio((b[slot+2]-35)%2==1,level)}
+    i=i+6+4*(b[i+3]-35)
+  }
+  0.0
+}
+
+///| Bound linear interpolation error by max |B''| / (8 n²).
+fn invar_curve(p : Array[Double],closed : Bool) -> Array[Double] {
+  if p.length()<8 || (p.length()-2)%6!=0 {return []}
+  let out : Array[Double]=[]
+  for i in 0..<((p.length()-2)/6) {
+    let k=i*6
+    let mut bend=0.0
+    for j in [k,k+2] {
+      let x=p[j]-2.0*p[j+2]+p[j+4]
+      let y=p[j+1]-2.0*p[j+3]+p[j+5]
+      if x*x+y*y>bend {bend=x*x+y*y}
+    }
+    let n=1+invar_min(63.0,(30.0*bend.sqrt()).sqrt()).to_int()
+    for j in 0..<n {
+      let t=j.to_double()/n.to_double()
+      let u=1.0-t
+      for l in k..<(k+2) {
+        out.push(u*u*u*p[l]+3.0*u*t*(u*p[l+2]+t*p[l+4])+t*t*t*p[l+6])
+      }
+    }
+  }
+  if !closed {out.push(p[p.length()-2]);out.push(p[p.length()-1])}
+  out
+}
+
+///| One or more contiguous elliptical arcs, optionally flanked by straight
+///| legs. Scale the chain about its first centre to keep junctions coincident.
+fn invar_arc(p : Array[Double],closed : Bool,inset : Double,offset : Double,leg : Bool) -> Array[Double] {
+  let out : Array[Double]=[]
+  let k=if leg {2}else{0}
+  if p.length()<6+2*k || (p.length()-2*k)%6!=0 || p[k+2]<=inset {return out}
+  let f=1.0-inset/p[k+2]
+  if leg {out.push(p[0]);out.push(p[1])}
+  for i in 0..<(p.length()/6) {
+    let j=k+6*i
+    let cx=p[k]+f*(p[j]-p[k])
+    let cy=p[k+1]+f*(p[j+1]-p[k+1])+offset
+    let rx=p[j+2]*f
+    let ry=p[j+3]*f
+    let sweep=p[j+5]
+    let n=1+(sweep.abs()*invar_steps(if rx>ry {rx}else{ry}).to_double()).to_int()
+    for z in 0..<(n+(if closed || j+6+k<p.length() {0}else{1})) {
+      let a=p[j+4]+sweep*z.to_double()/n.to_double()
+      out.push(cx+rx*a.cos());out.push(cy+ry*a.sin())
+    }
+  }
+  if leg {out.push(p[p.length()-2]);out.push(p[p.length()-1])}
+  out
+}
+
+fn invar_rotate(p : Array[Double],pivot : (Double,Double),angle : Double,scale : Double) -> Unit {
+  let (c,s)=(angle.cos(),angle.sin())
+  let (cx,cy)=(pivot.0*scale,pivot.1*scale)
+  for i in 0..<(p.length()/2) {
+    let x=p[2*i]-cx
+    let y=p[2*i+1]-cy
+    p[2*i]=cx+x*c-y*s
+    p[2*i+1]=cy+x*s+y*c
+  }
+}
+
+fn invar_capsule(p : Array[Double],r : Double) -> Array[Double] {
+  let x=p[2]-p[0]
+  let y=p[3]-p[1]
+  let d=(x*x+y*y).sqrt()
+  if d<=0.0 {return invar_circle(p[0],p[1],r)}
+  let n=6*invar_steps(r)
+  let out : Array[Double]=[]
+  for j in 0..=1 {
+    let k=j*2
+    for i in 0..=n {
+      let a=3.141592653589793*(j.to_double()+i.to_double()/n.to_double())
+      let u=r*a.cos()/d
+      let v=r*a.sin()/d
+      out.push(p[k]-y*u-x*v)
+      out.push(p[k+1]+x*u-y*v)
+    }
+  }
+  out
+}
+
+///| Construct the union of the expanded cuts, then subtract it once from
+///| the shell. Between successive vertices and intersections, active edges
+///| have fixed vertical order. Their nonzero winding intervals are disjoint
+///| trapezoids. Shared sides cancel inside a single even-odd paint operation.
+fn invar_union(cuts : Array[Array[Double]], fills : Array[(Array[Double],Bool)]) -> Unit {
+  if cuts.is_empty() {return}
+  if cuts.length()==1 {fills.push((cuts[0],true));return}
+  let xs : Array[Double]=[]
+  let insert=fn(x : Double) {
+    let mut j=xs.length()
+    while j>0 && xs[j-1]>x {j=j-1}
+    if j<xs.length() && (xs[j]-x).abs()<1.0e-8 {return}
+    if j>0 && (x-xs[j-1]).abs()<1.0e-8 {return}
+    xs.push(x)
+    let mut k=xs.length()-1
+    while k>j {xs[k]=xs[k-1];k=k-1}
+    xs[j]=x
+  }
+  // x range, slope, intercept, winding. Normalize each cut separately.
+  let edges : Array[(Double,Double,Double,Double,Int)]=[]
+  for path in cuts {
+    let n=path.length()/2
+    let mut area=0.0
+    for i in 0..<n {
+      let j=(i+1)%n
+      area=area+path[i*2]*path[j*2+1]-path[j*2]*path[i*2+1]
+    }
+    for i in 0..<n {
+      let j=(i+1)%n
+      let x=path[i*2]
+      let u=path[j*2]
+      if (u-x).abs()<1.0e-8 {continue}
+      let lo=if x<u {x}else{u}
+      let hi=if x<u {u}else{x}
+      let m=(path[j*2+1]-path[i*2+1])/(u-x)
+      let b=path[i*2+1]-m*x
+      insert(lo)
+      insert(hi)
+      for e in edges {
+        if e.1<=lo || e.0>=hi || (m-e.2).abs()<1.0e-8 {continue}
+        let cross=(e.3-b)/(m-e.2)
+        if cross>lo && cross<hi && cross>e.0 && cross<e.1 {insert(cross)}
+      }
+      edges.push((lo,hi,m,b,if (x<u)==(area>0.0){1}else{-1}))
+    }
+  }
+  let order : Array[Int]=[]
+  for i in 1..<xs.length() {
+    let x=xs[i-1]
+    let u=xs[i]
+    let mid=(x+u)*0.5
+    order.clear()
+    for j,e in edges {
+      if mid<=e.0 || mid>=e.1 {continue}
+      let y=e.2*mid+e.3
+      let mut k=order.length()
+      order.push(j)
+      while k>0 {
+        let prev=edges[order[k-1]]
+        if prev.2*mid+prev.3<=y {break}
+        order[k]=order[k-1]
+        k=k-1
+      }
+      order[k]=j
+    }
+    let mut winding=0
+    let mut top=0
+    for j in order {
+      let e=edges[j]
+      if winding==0 {top=j}
+      winding=winding+e.4
+      if winding==0 {
+        let a=edges[top]
+        fills.push(([x,a.2*x+a.3,u,a.2*u+a.3,u,e.2*u+e.3,x,e.2*x+e.3],true))
+      }
+    }
+  }
+}
+
+///| A wider centred stroke gains half the extra width on either side.
+///| Pull a free internal rail inward by this amount at its furthest point.
+///| Scale both axes together so curves, diagonals and crosses keep their
+///| proportions. A dot keeps its centre and contracts at its perimeter.
+fn invar_inset_symbol(pts : Array[Double], delta : Double, circle : Bool) -> Unit {
+  if delta<=0.0 {return}
+  if circle {
+    if pts[2]>delta*2.0 {pts[2]=pts[2]-delta}
+    return
+  }
+  // A drawer handle or a divider can be far from the canvas centre.
+  // Its local anchor must remain fixed even at the heaviest weight.
+  let mut x=pts[0]
+  let mut y=pts[1]
+  let mut u=x
+  let mut v=y
+  for i in 1..<(pts.length()/2) {
+    let a=pts[2*i]
+    let b=pts[2*i+1]
+    if a<x {x=a}
+    if a>u {u=a}
+    if b<y {y=b}
+    if b>v {v=b}
+  }
+  let cx=(x+u)*0.5
+  let cy=(y+v)*0.5
+  let reach=if u-x>v-y {u-cx}else{v-cy}
+  if reach<=delta*2.0 {return}
+  let ratio=1.0-delta/reach
+  for i in 0..<pts.length() {
+    let center=if i%2==0 {cx}else{cy}
+    pts[i]=center+(pts[i]-center)*ratio
+  }
+}
+
+///| Evaluate the source rails at any scale. Sharp always selects level zero.
+///| A solid request without a dedicated partner fills closed components.
+pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical : Bool, part : Int, radius : Int, sharp : Bool, solid : Bool, rails~ : Bool=false) -> Array[paint::Shape] {
+  if scale <= 0.0 || !scale.is_finite() || !width.is_finite() || width < 0.0 { return [] }
+  let slot = invar_pos(id)
+  if slot < 0 { return [] }
+  let b=invar_blob()
+  let frame=b[slot+2]-35
+  let square=frame%2==1
+  let filled=solid || invar_index()[4*id+3]==36
+  // The stream stores the full correction. Bake the default half of it into the points.
+  let dx=if optical && filled { 0.5*invar_word(b,slot+3).to_double()/256.0 } else { 0.0 }
+  let level=if sharp { 0 } else { radius }
+  let ratio=match level { 0=>0.0;1=>0.10;2=>0.17;_=>0.26 }
+  let compensate=invar_grid_ratio(square,level)
+  let strokes : Array[(Array[Double],Bool)]=[]
+  let fills : Array[(Array[Double],Bool)]=[]
+  let cuts : Array[Array[Double]]=[]
+  let half=width*0.5
+  // Disjoint fixed frames, dots and straight dividers share one winding mask.
+  // Keep the source rails for cuts, articulation and sharp expansion.
+  let batch=frame/32%2==1 && !filled && !sharp && !rails && width>0.0 && width<=3.0*scale
+  let grid=scale*compensate
+  let normal=grid*2.25/2.0
+  let span=invar_word(b,slot+5).to_double()/256.0*grid
+  let mut i=slot+7+6*(b[slot]-35)
+  for _ in 0..<(b[slot+1]-35) {
+    let tag=b[i]-35
+    let primitive=invar_primitive(tag)
+    let leg=tag%16>=8
+    let role : InvarRole=match b[i+1]-35 {0=>Shell;1=>Rail;2=>Symbol;3=>Spot;4=>Rim;5=>Axis;6=>Strike;7=>BreakAt;8=>Ring;9=>InsetMark;10=>InsetDot;_=>OpenOutlineClosedFill}
+    let component=b[i+2]-35
+    let n=b[i+3]-35
+    let side=invar_word(b,i+4).to_double()/256.0*grid
+    let base=i+6
+    i=base+4*n
+    if n<2 || (tag%32>=16 && part<0) || (part>=0 && part!=component) { continue }
+    let pts=Array::make(2*n,0.0)
+    let bias=if primitive==Cubic {3.0}else{0.0}
+    for j in 0..<n {
+      let u=invar_word(b,base+4*j).to_double()
+      let v=invar_word(b,base+4*j+2).to_double()
+      let field=if leg {if j==0 || j==n-1 {0}else{1+(j-1)%3}}else{1+j%3}
+      if primitive==Arc && field==3 {
+        pts[2*j]=(u/1920.0-2.0)*3.141592653589793
+        pts[2*j+1]=(v/1920.0-2.0)*3.141592653589793
+      } else if (primitive==Arc && field==2) || (primitive==Circle && j%2==1) {
+        pts[2*j]=u/256.0*grid;pts[2*j+1]=v/256.0*grid
+      } else {
+        pts[2*j]=(12.0+dx)*scale+(u/256.0-bias-12.0)*grid
+        pts[2*j+1]=12.0*scale+(v/256.0-bias-12.0)*grid
+      }
+    }
+    if tag>=32 && width>scale*2.25 {
+      invar_inset_symbol(pts,half-scale*2.25*0.5,primitive==Circle)
+    }
+    if batch {
+      if role==Shell {
+        let r=if ratio*side<half {half}else{ratio*side}
+        fills.push((invar_path(pts,true,r,0.0),true))
+        let back=[pts[6],pts[7],pts[4],pts[5],pts[2],pts[3],pts[0],pts[1]]
+        fills.push((invar_path(back,true,r,width),true))
+      } else if role==Spot {
+        fills.push((invar_circle(pts[0],pts[1],pts[2]),true))
+      } else {
+        fills.push((invar_capsule(pts,half),true))
+      }
+      continue
+    }
+    if role==InsetMark || role==InsetDot {
+      if pts.length()<8 {continue}
+      let tight= !filled && half>normal
+      let k=if role==InsetMark && pts.length()>=12 {if tight {8}else if sharp {4}else{0}}else if tight {4}else{0}
+      if role==InsetDot {
+        let r=if half<pts[k+2] {half}else{pts[k+2]}
+        fills.push((invar_circle(pts[k],pts[k+1],r),true))
+      } else {
+        let axis=[pts[k],pts[k+1],pts[k+2],pts[k+3]]
+        if tight || filled {
+          let w=if tight {side}else{width}
+          if sharp {
+            for edge in invar_expand(axis,false,w) {fills.push(edge)}
+          } else {
+            let line=invar_capsule(axis,w*0.5)
+            if !line.is_empty() {fills.push((line,true))}
+          }
+        } else {strokes.push((axis,false))}
+      }
+      continue
+    }
+    if primitive==Cut && role==Axis {
+      // The cut may define the overall silhouette. Its clearance stays
+      // independent of the keyline the expanded end caps must reach.
+      invar_fit(pts,span*2.0,scale,width,sharp,false)
+    } else if role==Axis || role==OpenOutlineClosedFill {
+      // A round cap projects half a stroke. Measure a square cap and
+      // miter after expansion instead, then move the rail inwards.
+      let h=span
+      let center=12.0*scale
+      let nominal=h-normal
+      let unit=(h-half)/nominal
+      for j in 0..<pts.length() {
+        let d=pts[j]-center
+        if d.abs()>=side {pts[j]=center+d*unit}
+      }
+      if sharp {
+        let edges=invar_expand(pts,false,width)
+        for axis in 0..<2 {
+          let mut excess=0.0
+          for run in edges {
+            for j in 0..<(run.0.length()/2) {
+              let spill=(run.0[2*j+axis]-center).abs()-h
+              if spill>excess {excess=spill}
+            }
+          }
+          if excess>0.0 && h>half {
+            for j in 0..<n {
+              let k=2*j+axis
+              pts[k]=center+(pts[k]-center)*(1.0-excess/(h-half))
+            }
+          }
+        }
+      }
+    }
+    if primitive==Circle {
+      let r=pts[2]
+      // When the inside radius is non-positive a round stroke covers
+      // the entire disk. Coalesce it with the other rails of that width.
+      // A strike clips ink, not the substitute centreline of a small disk.
+      // Keep the real contour through clipping in both rendering modes.
+      // A separate moving part must retain its own fill mask at rest.
+      let single=b[slot]-35==1 && frame/4%2==0
+      if role==Spot && frame/16%2==0 && !sharp && !filled && r>half && (r<=width || (single && r<width+half)) {
+        // Above one stroke width the uncovered core has radius r-width.
+        // A round cap covers it, and the short segment stays inside the disk.
+        if r>width {
+          let d=r-width
+          strokes.push(([pts[0]-d,pts[1],pts[0]+d,pts[1]],false))
+        }
+        strokes.push((invar_circle(pts[0],pts[1],r-half),true))
+      } else if role==Spot || filled || 2.0*r-2.0*width<width*0.5 {
+        fills.push((invar_circle(pts[0],pts[1],r),true))
+      } else if r>half {
+        strokes.push((invar_circle(pts[0],pts[1],r-half),true))
+      }
+      continue
+    }
+    if primitive==Cut {
+      invar_union(cuts,fills)
+      cuts.clear()
+      invar_clip(strokes,fills,pts,role==BreakAt,width,side,sharp,scale)
+      continue
+    }
+    let closed=role==Shell || role==Ring || role==Spot
+    let fill=filled && (role==Shell)
+    let path=match primitive {
+      Cubic => {
+        let line=invar_curve(pts,closed)
+        if role!=Spot && closed && !line.is_empty() {
+          if sharp {
+            let bounds=line.copy()
+            invar_anchor(bounds,line,half)
+            invar_miter_bounds(line,bounds,width)
+          }else{invar_anchor(line,line,half)}
+        }
+        if role==Rail && side>0.0 {invar_fit(line,side,scale,width,sharp,closed)}
+        line
+      }
+      Arc => {
+        let line=invar_arc(pts,closed,if closed || !leg {half}else{0.0},if leg && side>0.0 {half-normal}else{0.0},leg)
+        // An open arc with a span has a fixed horizontal keyline. Its
+        // vertical registration stays relative to the other rails.
+        if !leg && !closed && side>0.0 {invar_fit_axes([(line,false)],side,scale,width,sharp,horizontal=true)}
+        if sharp && closed {invar_fit(line,pts[2]*2.0,scale,width,sharp,true)}
+        line
+      }
+      _ => {
+        if closed || role==Rim {
+          let r=if !sharp && ratio*side<half {half}else{ratio*side}
+          let inset=if fill && sharp {0.0}else{half}
+          let line=invar_path(pts,closed,r,inset)
+          if closed && !sharp && !line.is_empty() { invar_anchor(pts,line,inset) }
+          line
+        } else {pts}
+      }
+    }
+    if path.length()<4 { continue }
+    let angle=invar_rotation(id,component)
+    if angle!=0.0 {invar_rotate(path,invar_pivot(id,component),angle,scale)}
+    if role==Spot {fills.push((path,true))}
+    else if role==OpenOutlineClosedFill && filled {
+      fills.push((invar_open_fill(path,width,sharp),true))
+    } else if fill {
+      if !sharp {fills.push((invar_envelope(path,half),true))}
+      else if primitive==Poly {fills.push((path,true))}
+      else {
+        let sides=invar_expand(path,true,width)
+        if sides.length()==2 {fills.push(sides[1])}
+      }
+    } else if role==Symbol && filled {
+      for edge in invar_expand(path,false,width) { cuts.push(edge.0) }
+    } else {
+      strokes.push((path,closed))
+    }
+  }
+  let out : Array[paint::Shape]=[]
+  invar_union(cuts,fills)
+  if frame/8%2==1 {invar_fit_axes(strokes,span*2.0,scale,width,sharp)}
+  if !fills.is_empty() { out.push(paint::shape_of(fills,fill=ink,even_odd=!batch)) }
+  if !strokes.is_empty() { out.push(paint::shape_of(strokes,stroke=ink,width~)) }
+  if sharp && !rails { invar_sharp(out) } else { out }
+}
+
+pub fn invar_shapes(glyph : IconGlyph, scale : Double, ink : Int64, width : Double, optical : Bool, part~ : Int = -1) -> Array[paint::Shape] {
+  invar_draw(glyph.id,scale,ink,width,optical,part,3,false,false)
+}

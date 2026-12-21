@@ -176,6 +176,8 @@ for warning in result.get("warnings", []):
     ]
     if sorted(warning.get("sources", [])) != sorted(expected):
         sys.exit(f"Unexpected duplicate sources for {package}")
+if sys.argv[1] == "test":
+    print("  tests " + " ".join(f"{key}={result.get(key)}" for key in ("passed", "failed", "deps_skipped", "total")))
 only_pkg = len(sys.argv) > 4 and sys.argv[4] == "1"
 if sys.argv[1] == "test" and (result.get("failed") != 0 or (not only_pkg and result.get("deps_skipped") != 0) or result.get("passed") != result.get("total")):
     sys.exit("Workspace has failing or skipped tests")
@@ -272,6 +274,7 @@ task_static_gates_all() {
   check_glass_and_blur
   python3 scripts/check_hygiene.py ${hygiene[@]+"${hygiene[@]}"}
   python3 scripts/check_layers.py --scope all
+  python3 scripts/check_icon_ir.py --strict
   python3 scripts/check_arch.py --scope all
   python3 scripts/check_showcase.py
   python3 scripts/selftest_gates.py

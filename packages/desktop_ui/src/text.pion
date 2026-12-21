@@ -293,6 +293,7 @@ pub fn Glyph(
   loc~ : String = "",
   style? : desktop_tokens::IconStyle,
 ) -> view::View {
+  let size = if size.is_finite() && size > 0.0 { size } else { 0.0 }
   parent.box(loc=loc, fn(g : view::View) -> Unit {
     if optical != desktop_tokens::Optical::Off {
       desktop_tokens::optical_mode_ctx.provide_is(g, optical)
@@ -309,12 +310,28 @@ pub fn Glyph(
         _ => desktop_tokens::OpticalStrength::Balanced
       }
     }
+    // Report the design target independently of whether the caller
+    // applied optical alignment. Imported drawings have no grid record.
+    if style is None || style==Some(desktop_tokens::IconStyle::Invar) {
+      desktop_tokens::glyph_grid_ctx.provide_by(g,fn(){
+        let st=match style {Some(x)=>x;None=>desktop_tokens::icon_style(g)}
+        if st!=desktop_tokens::IconStyle::Invar {return None}
+        let v=desktop_tokens::icon_variant(g)
+        let key=match filled {
+          Some(f)=>text_variant_name(text_base_name(name,size,weight),{ ..v,fill:if f(){desktop_tokens::IconFill::Filled}else{desktop_tokens::IconFill::Outlined} })
+          None=>text_variant_name(name,v)
+        }
+        guard desktop_icon_pack::icon_pack(desktop_icon_pack::IconStyle::Invar,key) is Some(icon) else {return None}
+        if desktop_icon_pack::invar_parts(icon.id)==0 {return None}
+        Some(text_grid_shift(key,size,weight,optical,strength()))
+      })
+    }
     match filled {
       Some(is_filled) => {
         // (both made once per icon style, the suite's or `style`, and optical strength, with each variant's own
         // optical shift; swapped as the boolean flips, made again only as the style or the strength switches, zero
         // layout)
-        let made : signals::Ref[Option[(desktop_tokens::IconStyle, desktop_tokens::OpticalStrength, (Array[paint::Shape], Array[paint::Shape]))]] = signals::ref_new(
+        let made : signals::Ref[Option[(desktop_tokens::IconStyle, desktop_tokens::OpticalStrength, desktop_tokens::IconVariant, (Array[paint::Shape], Array[paint::Shape]))]] = signals::ref_new(
           None,
         )
         let pair = fn() {
@@ -323,11 +340,12 @@ pub fn Glyph(
             None => desktop_tokens::icon_style(g)
           }
           let k = strength()
+          let variant=desktop_tokens::icon_variant(g)
           match made.v {
-            Some((was, was_k, p)) if was == st && was_k == k => p
+            Some((was, was_k, was_v, p)) if was == st && was_k == k && was_v==variant => p
             _ => {
-              let p = text_pair_shapes_opt(st, name, size, weight, optical, k)
-              made.v = Some((st, k, p))
+              let p = text_pair_shapes_opt(st, name, size, weight, optical, k,variant~)
+              made.v = Some((st, k,variant,p))
               p
             }
           }
@@ -340,14 +358,24 @@ pub fn Glyph(
       None =>
       // (drawn in the suite's icon style, or `style` where said, with its style-specific optical offset applied to the
       // shapes so switching styles never touches layout)
-      match (style, optical) {
-        (Some(st), desktop_tokens::Optical::Off) | (Some(st), desktop_tokens::Optical::Measured(_, _)) => {
-          let _ = g.shapes(view::Live::Is(text_glyph_shapes_opt(st, name, size, weight, optical, strength())))
-        }
-        (Some(st), _) => { let _ = g.shapes(view::Live::By(fn() { text_glyph_shapes_opt(st, name, size, weight, optical, strength()) })) }
-        (None, _) => {
-          let _ = g.shapes(view::Live::By(fn() { text_glyph_shapes_opt(desktop_tokens::icon_style(g), name, size, weight, optical, strength()) }))
-        }
+      {
+        let _=g.shapes(view::Live::By(fn(){
+          let st=match style {Some(x)=>x; None=>desktop_tokens::icon_style(g)}
+          let k=strength()
+          if st!=desktop_tokens::IconStyle::Invar {return text_glyph_shapes_opt(st,name,size,weight,optical,k)}
+          let variant=desktop_tokens::icon_variant(g)
+          if variant==desktop_tokens::IconVariant::default() && weight==icons::IconWeight::Medium {
+            if desktop_icon_pack::icon_pack(desktop_icon_pack::IconStyle::Invar,name) is Some(icon) {
+              let aligned=(optical==desktop_tokens::Optical::Auto && k==desktop_tokens::OpticalStrength::Balanced) ||
+              (optical==desktop_tokens::Optical::Off && icon.optical_dx==0.0 && icon.optical_dy==0.0)
+              if aligned && desktop_tokens::text_icon_cache_ctx.try_untracked(g) is Some(slot) {
+                let cache=slot()
+                if cache.template(icon.id,size) is Some(paths) {return paths}
+              }
+            }
+          }
+          text_glyph_shapes_opt(st,name,size,weight,optical,k,variant~)
+        }))
       }
     }
     let _ = match ink_by {
@@ -456,6 +484,10 @@ fn text_pack_shapes(name : String, size : Double, weight : icons::IconWeight, st
     return None
   }
   let s = size / 24.0
+  if style == desktop_tokens::IconStyle::Invar {
+    if text_invar_shapes(name,size,weight,desktop_tokens::Optical::Off,desktop_tokens::OpticalStrength::Balanced) is Some(paths) {return Some(paths)}
+    return None
+  }
   let slug = style.pack()
   let w = glyph_stroke_w(weight) * desktop_icon_pack::pack_stroke_ratio_in(slug)
   desktop_icon_pack::pack_shapes_in(slug, name, s, 0x000000FFL, w)
@@ -513,9 +545,48 @@ fn text_translate_shapes(shapes : Array[paint::Shape], odx : Double, ody : Doubl
 fn text_base_name(name : String, size : Double, weight : icons::IconWeight) -> String {
   if name.length() > 7 && name.slice(name.length() - 7, name.length()).to_string() == "-filled" {
     let candidate = name.slice(0, name.length() - 7).to_string()
-    if glyph_shapes(candidate, size, weight).length() > 0 { candidate } else { name }
+    if desktop_icon_pack::icon_id(candidate) >= 0 || glyph_shapes(candidate, size, weight).length() > 0 { candidate } else { name }
   } else {
     name
+  }
+}
+
+///| Resolve a filled partner before selecting the optical table or rail evaluator.
+fn text_variant_name(name : String, variant : desktop_tokens::IconVariant) -> String {
+  if variant.fill == desktop_tokens::IconFill::Filled && desktop_icon_pack::has_icon(desktop_icon_pack::IconStyle::Invar, name+"-filled") {
+    name+"-filled"
+  } else { name }
+}
+
+fn text_invar_shapes(name : String, size : Double, weight : icons::IconWeight, optical : desktop_tokens::Optical, strength : desktop_tokens::OpticalStrength,
+  variant~ : desktop_tokens::IconVariant = desktop_tokens::IconVariant::default(), part~ : Int = -1, rails~ : Bool=false,
+) -> Option[Array[paint::Shape]] {
+  let st = desktop_icon_pack::IconStyle::Invar
+  let resolved = text_variant_name(name,variant)
+  guard desktop_icon_pack::icon_pack(st,resolved) is Some(g) else { return None }
+  if desktop_icon_pack::invar_parts(g.id)==0 {return None}
+  let solid = variant.fill == desktop_tokens::IconFill::Filled && resolved == name && !name.ends_with("-filled")
+  let s = size / 24.0
+  let w = glyph_stroke_w(weight) * desktop_icon_pack::pack_stroke_ratio_for(st) * variant.weight()
+  let sharp = variant.corner == desktop_tokens::IconCorner::R0Sharp
+  let balanced=optical==desktop_tokens::Optical::Auto && strength==desktop_tokens::OpticalStrength::Balanced
+  let shapes=desktop_icon_pack::invar_draw(g.id,s,255L,w*s,balanced,part,variant.level(),sharp,solid,rails~)
+  if balanced || optical==desktop_tokens::Optical::Off {return Some(shapes)}
+  let (dx,dy)=text_grid_shift(resolved,size,weight,optical,strength)
+  Some(text_translate_shapes(shapes,dx,dy))
+}
+
+///| The declared grid is centred by construction. Its offsets describe
+///| the full correction. Never measure a moving part in isolation.
+fn text_grid_shift(name : String,size : Double,weight : icons::IconWeight,optical : desktop_tokens::Optical,strength : desktop_tokens::OpticalStrength) -> (Double,Double) {
+  match optical {
+    Off=>(0.0,0.0)
+    Measured(x,y)=>(desktop_tokens::optical_shift(x,size),desktop_tokens::optical_shift(y,size))
+    Auto=>{
+      let (x,y)=glyph_optical_offset_in(desktop_tokens::IconStyle::Invar,name,size,weight)
+      let k=strength.factor()
+      (x*k,y*k)
+    }
   }
 }
 
@@ -534,6 +605,11 @@ pub fn glyph_optical_shift(
   optical : desktop_tokens::Optical,
   strength : desktop_tokens::OpticalStrength,
 ) -> (Double, Double) {
+  if style==desktop_tokens::IconStyle::Invar {
+    if desktop_icon_pack::icon_pack(desktop_icon_pack::IconStyle::Invar,name) is Some(icon) {
+      if desktop_icon_pack::invar_parts(icon.id)>0 {return text_grid_shift(name,size,weight,optical,strength)}
+    }
+  }
   match optical {
     desktop_tokens::Optical::Off => (0.0, 0.0)
     desktop_tokens::Optical::Measured(sx, sy) => (desktop_tokens::optical_shift(sx, size), desktop_tokens::optical_shift(sy, size))
@@ -578,7 +654,12 @@ fn text_glyph_shapes_opt(
   weight : icons::IconWeight,
   optical : desktop_tokens::Optical,
   strength : desktop_tokens::OpticalStrength,
+  variant~ : desktop_tokens::IconVariant = desktop_tokens::IconVariant::default(),
 ) -> Array[paint::Shape] {
+  if !size.is_finite() || size<=0.0 {return []}
+  if style==desktop_tokens::IconStyle::Invar {
+    if text_invar_shapes(name,size,weight,optical,strength,variant~) is Some(shapes) {return shapes}
+  }
   text_moved(style, name, glyph_shapes_in(style, name, size, weight), size, weight, optical, strength)
 }
 
@@ -590,8 +671,15 @@ fn text_pair_shapes_opt(
   weight : icons::IconWeight,
   optical : desktop_tokens::Optical,
   strength : desktop_tokens::OpticalStrength,
+  variant~ : desktop_tokens::IconVariant = desktop_tokens::IconVariant::default(),
 ) -> (Array[paint::Shape], Array[paint::Shape]) {
+  if !size.is_finite() || size <= 0.0 { return ([], []) }
   let base = text_base_name(name, size, weight)
+  if style == desktop_tokens::IconStyle::Invar {
+    if text_invar_shapes(base, size, weight, optical, strength, variant={ ..variant, fill: desktop_tokens::IconFill::Outlined }) is Some(a) {
+      if text_invar_shapes(base, size, weight, optical, strength, variant={ ..variant, fill: desktop_tokens::IconFill::Filled }) is Some(b) { return (a, b) }
+    }
+  }
   let outline_raw = glyph_shapes_in(style, base, size, weight)
   let outline = text_moved(style, base, outline_raw, size, weight, optical, strength)
   let f_candidate = base + "-filled"
@@ -1321,14 +1409,14 @@ pub fn glyph_optical_dx(shapes : Array[paint::Shape], size : Double) -> Double {
 
 ///| Per-style perceptual optical centering `(dx, dy)` for `name` drawn `size` square in `style` (O(1), zero allocation
 ///| from `desktop_icon_pack::optical_offset_in`, blending 80% convex-hull visual envelope with 20% ink centroid across
-///| all 4 libraries, and falling back to `glyph_optical_offset` for built-in icons outside `desktop_icon_pack`).
+///| all five libraries, and falling back to `glyph_optical_offset` for built-in icons outside `desktop_icon_pack`).
 pub fn glyph_optical_offset_in(
   style : desktop_tokens::IconStyle,
   name : String,
   size : Double,
   weight : icons::IconWeight,
 ) -> (Double, Double) {
-  if desktop_icon_pack::icon_id(name) >= 0 {
+  if desktop_icon_pack::icon_id(name) >= 0 || (style == desktop_tokens::IconStyle::Invar && desktop_icon_pack::has_icon(desktop_icon_pack::IconStyle::Invar, name)) {
     desktop_icon_pack::optical_offset_in(style.pack(), name, size)
   } else {
     glyph_optical_offset(name, size, weight)
