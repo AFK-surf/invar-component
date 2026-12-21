@@ -491,11 +491,13 @@ def check_glass(root):
     if not os.path.isdir(pkgs):
         return faults
     for pkg in sorted(os.listdir(pkgs)):
+        if pkg.startswith("mobile_"):
+            continue
         for _name, rel, path in cl.sources(f"packages/{pkg}/src", root=root, include_tests=True):
             stripped = cl.read_stripped(path, keep_strings=True)
             for m in GLASS_IMPORT_RE.finditer(stripped):
                 faults.append(f"[GLASS_PACKAGE] {rel}:{_line_at(stripped, m.start())}: imports Invar's \"{m.group(1)}\"; glass is drawn by `{GLASS_ATOM}` alone")
-            if rel in (GLASS_ATOM, "packages/mobile_ui/src/a_liquid_glass.pion") or rel.endswith("_test.pion"):
+            if rel == GLASS_ATOM or rel.endswith("_test.pion"):
                 continue
             code = cl.read_stripped(path)
             for m in GLASS_CALL_RE.finditer(code):

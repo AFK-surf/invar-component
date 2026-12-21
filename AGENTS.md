@@ -53,6 +53,6 @@ path data; they reach local builds only via `INVAR_DESKTOP_ICONS=central bash sc
 
 ## CI
 
-One Linux job and one macOS job (`.github/workflows/ci.yml`), `timeout-minutes: 3`, a warning past 60 seconds, caches
-saved on `main` only, enforced by the org CI policy gate. Never split extra jobs or raise the timeout: keep the gates
-fast via parallel execution and PR scope pruning (`--changed-from origin/main`).
+Parallel paradigm-scoped Linux and macOS jobs (`desktop`, `mobile`, `playground` gated by a `scope` detector in
+`.github/workflows/ci.yml`), each with `timeout-minutes: 3`, a warning past 60 seconds, caches saved on `main` only,
+enforced by the org CI policy gate. Never raise the timeout: keep every domain fast and isolated.

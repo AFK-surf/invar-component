@@ -675,11 +675,28 @@ def test_gates_arguments():
             "check --json packages/mobile_films",
             "test --json -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages",
         }
-        if os.path.isdir(os.path.join(check_layers.ROOT, "packages", "playground")):
-            native.add("check --json packages/playground")
-            if sys.platform == "darwin" or os.path.exists("/usr/include/gtk-4.0/gtk/gtk.h"):
-                native.add("test --only-pkg --json packages/playground")
         assert set(calls) == native, f"--native-only --scope mobile ran {calls}"
+
+        if os.path.isdir(os.path.join(check_layers.ROOT, "packages", "playground")):
+            has_host = sys.platform == "darwin" or os.path.exists("/usr/include/gtk-4.0/gtk/gtk.h")
+            r_pg, calls_pg = run("--native-only", "--scope", "playground")
+            assert r_pg.returncode == 0, f"--native-only --scope playground: rc={r_pg.returncode} {r_pg.stdout}{r_pg.stderr}"
+            want_pg = {"check --json packages/playground"}
+            if has_host:
+                want_pg.add("test --deps --json packages/playground")
+            assert set(calls_pg) == want_pg, f"--native-only --scope playground ran {calls_pg}"
+
+            if log.exists():
+                log.unlink()
+            env_only = dict(env, PLAYGROUND_TEST_ONLY_PKG="1")
+            r_only = subprocess.run(["bash", gates, "--native-only", "--scope", "playground"], capture_output=True, text=True, env=env_only)
+            calls_only = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+            assert r_only.returncode == 0, f"PLAYGROUND_TEST_ONLY_PKG=1: rc={r_only.returncode} {r_only.stdout}{r_only.stderr}"
+            want_only = {"check --json packages/playground"}
+            if has_host:
+                want_only.add("test --only-pkg --json packages/playground")
+            assert set(calls_only) == want_only, f"PLAYGROUND_TEST_ONLY_PKG=1 ran {calls_only}"
+
         for args in (["--bogus"], ["--native-only", "--list"], ["--commits"], ["--native-only", "--commits", "HEAD"]):
             r, calls = run(*args)
             assert r.returncode == 2 and not calls, f"{args}: rc={r.returncode} compiler ran {calls}"

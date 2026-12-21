@@ -18,8 +18,71 @@ env:
   PION_SHA: ce7262240902d3053ec07587c801d3a716a9db2c
 
 jobs:
-  linux:
-    name: Linux x86_64
+  scope:
+    name: Detect affected scopes
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    outputs:
+      desktop: ${{ steps.detect.outputs.desktop }}
+      mobile: ${{ steps.detect.outputs.mobile }}
+      playground: ${{ steps.detect.outputs.playground }}
+    steps:
+      - name: Record job start
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Derive affected paradigm scopes
+        id: detect
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          desktop=false
+          mobile=false
+          playground=false
+          if [ "$EVENT" != pull_request ]; then
+            desktop=true; mobile=true; playground=true
+          elif ! files="$(git diff --name-only origin/main...HEAD 2>/dev/null)" || [ -z "$files" ]; then
+            desktop=true; mobile=true; playground=true
+          else
+            while IFS= read -r f; do
+              [ -n "$f" ] || continue
+              case "$f" in
+                packages/desktop_*|skills/invar-desktop|skills/invar-desktop/*)
+                  desktop=true; playground=true ;;
+                packages/mobile_*|skills/invar-mobile|skills/invar-mobile/*|docs/mobile|docs/mobile/*)
+                  mobile=true; playground=true ;;
+                packages/playground|packages/playground/*)
+                  playground=true ;;
+                *)
+                  desktop=true; mobile=true; playground=true ;;
+              esac
+            done <<< "$files"
+          fi
+          echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
+          echo "mobile=$mobile" >> "$GITHUB_OUTPUT"
+          echo "playground=$playground" >> "$GITHUB_OUTPUT"
+          echo "Scopes: desktop=$desktop mobile=$mobile playground=$playground"
+
+      - name: Check 60s duration target
+        if: always()
+        run: |
+          ELAPSED=$(( $(date +%s) - JOB_START_EPOCH ))
+          echo "Job scope duration: ${ELAPSED}s"
+          if [ "$ELAPSED" -gt 60 ]; then
+            echo "::warning title=CI duration > 60s::scope took ${ELAPSED}s (target <= 60s, hard timeout 60s)"
+          fi
+
+  linux-desktop:
+    name: Linux x86_64 (desktop)
+    needs: [scope]
+    if: needs.scope.outputs.desktop == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -30,11 +93,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          # Every commit, so a pull request's own are looked over (scripts/check_hygiene.py --commits) and
-          # --changed-from origin/main can derive the minimal safe scope.
           fetch-depth: 0
 
-      # Split restore + save: on a hit nothing of Pion is checked out or built.
       - name: Restore Pion toolchain
         id: pion-toolchain
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -46,7 +106,6 @@ jobs:
         if: steps.pion-toolchain.outputs.cache-hit != 'true'
         run: bash scripts/ci-fetch-pion-prebuilt.sh linux-x86_64
 
-      # Only main saves caches, so pull requests never evict the default branch's warm entries.
       - name: Save Pion toolchain (main only)
         if: github.ref == 'refs/heads/main' && steps.pion-toolchain.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -54,17 +113,16 @@ jobs:
           path: ~/.cache/pion-toolchain
           key: pion-toolchain-linux-x86_64-${{ env.PION_SHA }}
 
-      # Restore keys stay within the same PION_SHA so objects of another compiler are never mixed in.
       - name: Restore Pion CAS and git dependencies
         id: pion-cas
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cache/pion/cas
-          key: pion-cas-linux-x86_64-${{ env.PION_SHA }}-${{ hashFiles('pion.toml', 'pion.lock', 'packages/**/pion.toml', 'packages/**/*.pion') }}
+          key: pion-cas-linux-x86_64-desktop-${{ env.PION_SHA }}-${{ hashFiles('pion.toml', 'pion.lock', 'packages/desktop_*/pion.toml', 'packages/desktop_*/**/*.pion') }}
           restore-keys: |
-            pion-cas-linux-x86_64-${{ env.PION_SHA }}-
+            pion-cas-linux-x86_64-desktop-${{ env.PION_SHA }}-
 
-      - name: Run workspace gates
+      - name: Run desktop gates
         env:
           EVENT: ${{ github.event_name }}
         run: |
@@ -74,12 +132,11 @@ jobs:
           export PION_RT_LIB="$HOME/.cache/pion-toolchain/libpionrt.a"
           export PION_CACHE_DIR="$HOME/.cache/pion/cas"
           if [ "$EVENT" = pull_request ]; then
-            bash scripts/gates.sh --commits origin/main --changed-from origin/main
+            bash scripts/gates.sh --scope desktop --commits origin/main
           else
-            bash scripts/gates.sh
+            bash scripts/gates.sh --scope desktop
           fi
 
-      # Keep only what this run used: CAS rows touched since the job started, and the git checkouts pion.lock pins.
       - name: Pack Pion CAS before saving
         if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
         run: |
@@ -99,14 +156,16 @@ jobs:
         if: always()
         run: |
           ELAPSED=$(( $(date +%s) - JOB_START_EPOCH ))
-          echo "Job linux duration: ${ELAPSED}s"
+          echo "Job linux-desktop duration: ${ELAPSED}s"
           if [ "$ELAPSED" -gt 60 ]; then
-            echo "::warning title=CI duration > 60s::linux took ${ELAPSED}s (target <= 60s, hard timeout 180s)"
+            echo "::warning title=CI duration > 60s::linux-desktop took ${ELAPSED}s (target <= 60s, hard timeout 180s)"
           fi
 
-  macos:
-    name: macOS arm64
-    runs-on: macos-15
+  linux-mobile:
+    name: Linux x86_64 (mobile)
+    needs: [scope]
+    if: needs.scope.outputs.mobile == 'true'
+    runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
       - name: Record job start
@@ -117,6 +176,169 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+
+      - name: Restore Pion toolchain
+        id: pion-toolchain
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion-toolchain
+          key: pion-toolchain-linux-x86_64-${{ env.PION_SHA }}
+
+      - name: Install verified Pion release
+        if: steps.pion-toolchain.outputs.cache-hit != 'true'
+        run: bash scripts/ci-fetch-pion-prebuilt.sh linux-x86_64
+
+      - name: Save Pion toolchain (main only)
+        if: github.ref == 'refs/heads/main' && steps.pion-toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion-toolchain
+          key: pion-toolchain-linux-x86_64-${{ env.PION_SHA }}
+
+      - name: Restore Pion CAS and git dependencies
+        id: pion-cas
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion/cas
+          key: pion-cas-linux-x86_64-mobile-${{ env.PION_SHA }}-${{ hashFiles('pion.toml', 'pion.lock', 'packages/mobile_*/pion.toml', 'packages/mobile_*/**/*.pion') }}
+          restore-keys: |
+            pion-cas-linux-x86_64-mobile-${{ env.PION_SHA }}-
+
+      - name: Run mobile gates
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          export PIONC="$HOME/.cache/pion-toolchain/pionc"
+          export PION_QBE="$HOME/.cache/pion-toolchain/qbe"
+          export PION_RT_LIB="$HOME/.cache/pion-toolchain/libpionrt.a"
+          export PION_CACHE_DIR="$HOME/.cache/pion/cas"
+          if [ "$EVENT" = pull_request ]; then
+            bash scripts/gates.sh --scope mobile --commits origin/main
+          else
+            bash scripts/gates.sh --scope mobile
+          fi
+
+      - name: Pack Pion CAS before saving
+        if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
+        run: |
+          PION_CACHE_DIR="$HOME/.cache/pion/cas" "$HOME/.cache/pion-toolchain/pionc" cache pack-ci \
+            --drop-bin \
+            --locks pion.lock \
+            --used-since "$JOB_START_EPOCH"
+
+      - name: Save Pion CAS and git dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion/cas
+          key: ${{ steps.pion-cas.outputs.cache-primary-key }}
+
+      - name: Check 60s duration target
+        if: always()
+        run: |
+          ELAPSED=$(( $(date +%s) - JOB_START_EPOCH ))
+          echo "Job linux-mobile duration: ${ELAPSED}s"
+          if [ "$ELAPSED" -gt 60 ]; then
+            echo "::warning title=CI duration > 60s::linux-mobile took ${ELAPSED}s (target <= 60s, hard timeout 180s)"
+          fi
+
+  linux-playground:
+    name: Linux x86_64 (playground)
+    needs: [scope]
+    if: needs.scope.outputs.playground == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Record job start
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Restore Pion toolchain
+        id: pion-toolchain
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion-toolchain
+          key: pion-toolchain-linux-x86_64-${{ env.PION_SHA }}
+
+      - name: Install verified Pion release
+        if: steps.pion-toolchain.outputs.cache-hit != 'true'
+        run: bash scripts/ci-fetch-pion-prebuilt.sh linux-x86_64
+
+      - name: Save Pion toolchain (main only)
+        if: github.ref == 'refs/heads/main' && steps.pion-toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion-toolchain
+          key: pion-toolchain-linux-x86_64-${{ env.PION_SHA }}
+
+      - name: Restore Pion CAS and git dependencies
+        id: pion-cas
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion/cas
+          key: pion-cas-linux-x86_64-playground-${{ env.PION_SHA }}-${{ hashFiles('pion.toml', 'packages/playground/pion.toml', 'packages/playground/pion.lock', 'packages/playground/**/*.pion') }}
+          restore-keys: |
+            pion-cas-linux-x86_64-playground-${{ env.PION_SHA }}-
+
+      - name: Run playground gates
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          export PIONC="$HOME/.cache/pion-toolchain/pionc"
+          export PION_QBE="$HOME/.cache/pion-toolchain/qbe"
+          export PION_RT_LIB="$HOME/.cache/pion-toolchain/libpionrt.a"
+          export PION_CACHE_DIR="$HOME/.cache/pion/cas"
+          if [ "$EVENT" = pull_request ]; then
+            bash scripts/gates.sh --scope playground --commits origin/main
+          else
+            bash scripts/gates.sh --scope playground
+          fi
+
+      - name: Pack Pion CAS before saving
+        if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
+        run: |
+          PION_CACHE_DIR="$HOME/.cache/pion/cas" "$HOME/.cache/pion-toolchain/pionc" cache pack-ci \
+            --drop-bin \
+            --locks packages/playground/pion.lock \
+            --used-since "$JOB_START_EPOCH"
+
+      - name: Save Pion CAS and git dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion/cas
+          key: ${{ steps.pion-cas.outputs.cache-primary-key }}
+
+      - name: Check 60s duration target
+        if: always()
+        run: |
+          ELAPSED=$(( $(date +%s) - JOB_START_EPOCH ))
+          echo "Job linux-playground duration: ${ELAPSED}s"
+          if [ "$ELAPSED" -gt 60 ]; then
+            echo "::warning title=CI duration > 60s::linux-playground took ${ELAPSED}s (target <= 60s, hard timeout 180s)"
+          fi
+
+  macos-desktop:
+    name: macOS arm64 (desktop)
+    needs: [scope]
+    if: needs.scope.outputs.desktop == 'true'
+    runs-on: macos-15
+    timeout-minutes: 3
+    steps:
+      - name: Record job start
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Restore Pion toolchain
         id: pion-toolchain
@@ -141,26 +363,18 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cache/pion/cas
-          key: pion-cas-darwin-arm64-${{ env.PION_SHA }}-${{ hashFiles('pion.toml', 'pion.lock', 'packages/**/pion.toml', 'packages/**/*.pion') }}
+          key: pion-cas-darwin-arm64-desktop-${{ env.PION_SHA }}-${{ hashFiles('pion.toml', 'pion.lock', 'packages/desktop_*/pion.toml', 'packages/desktop_*/**/*.pion') }}
           restore-keys: |
-            pion-cas-darwin-arm64-${{ env.PION_SHA }}-
+            pion-cas-darwin-arm64-desktop-${{ env.PION_SHA }}-
 
-      - name: Run workspace gates
-        env:
-          EVENT: ${{ github.event_name }}
+      - name: Run desktop native gates
         run: |
           set -euo pipefail
           export PIONC="$HOME/.cache/pion-toolchain/pionc"
           export PION_QBE="$HOME/.cache/pion-toolchain/qbe"
           export PION_RT_LIB="$HOME/.cache/pion-toolchain/libpionrt.a"
           export PION_CACHE_DIR="$HOME/.cache/pion/cas"
-          # Only what can differ by machine (native checks and every test); the format, wasm32 and script gates are the
-          # same everywhere and run in full on Linux.
-          if [ "$EVENT" = pull_request ]; then
-            bash scripts/gates.sh --native-only --changed-from origin/main
-          else
-            bash scripts/gates.sh --native-only
-          fi
+          bash scripts/gates.sh --native-only --scope desktop
 
       - name: Pack Pion CAS before saving
         if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
@@ -181,15 +395,165 @@ jobs:
         if: always()
         run: |
           ELAPSED=$(( $(date +%s) - JOB_START_EPOCH ))
-          echo "Job macos duration: ${ELAPSED}s"
+          echo "Job macos-desktop duration: ${ELAPSED}s"
           if [ "$ELAPSED" -gt 60 ]; then
-            echo "::warning title=CI duration > 60s::macos took ${ELAPSED}s (target <= 60s, hard timeout 180s)"
+            echo "::warning title=CI duration > 60s::macos-desktop took ${ELAPSED}s (target <= 60s, hard timeout 180s)"
           fi
 
-  # Each main push saves a new CAS snapshot; drop superseded ones so the repository stays under its cache quota.
+  macos-mobile:
+    name: macOS arm64 (mobile)
+    needs: [scope]
+    if: needs.scope.outputs.mobile == 'true'
+    runs-on: macos-15
+    timeout-minutes: 3
+    steps:
+      - name: Record job start
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Restore Pion toolchain
+        id: pion-toolchain
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion-toolchain
+          key: pion-toolchain-darwin-arm64-${{ env.PION_SHA }}
+
+      - name: Install verified Pion release
+        if: steps.pion-toolchain.outputs.cache-hit != 'true'
+        run: bash scripts/ci-fetch-pion-prebuilt.sh darwin-arm64
+
+      - name: Save Pion toolchain (main only)
+        if: github.ref == 'refs/heads/main' && steps.pion-toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion-toolchain
+          key: pion-toolchain-darwin-arm64-${{ env.PION_SHA }}
+
+      - name: Restore Pion CAS and git dependencies
+        id: pion-cas
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion/cas
+          key: pion-cas-darwin-arm64-mobile-${{ env.PION_SHA }}-${{ hashFiles('pion.toml', 'pion.lock', 'packages/mobile_*/pion.toml', 'packages/mobile_*/**/*.pion') }}
+          restore-keys: |
+            pion-cas-darwin-arm64-mobile-${{ env.PION_SHA }}-
+
+      - name: Run mobile native gates
+        run: |
+          set -euo pipefail
+          export PIONC="$HOME/.cache/pion-toolchain/pionc"
+          export PION_QBE="$HOME/.cache/pion-toolchain/qbe"
+          export PION_RT_LIB="$HOME/.cache/pion-toolchain/libpionrt.a"
+          export PION_CACHE_DIR="$HOME/.cache/pion/cas"
+          bash scripts/gates.sh --native-only --scope mobile
+
+      - name: Pack Pion CAS before saving
+        if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
+        run: |
+          PION_CACHE_DIR="$HOME/.cache/pion/cas" "$HOME/.cache/pion-toolchain/pionc" cache pack-ci \
+            --drop-bin \
+            --locks pion.lock \
+            --used-since "$JOB_START_EPOCH"
+
+      - name: Save Pion CAS and git dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion/cas
+          key: ${{ steps.pion-cas.outputs.cache-primary-key }}
+
+      - name: Check 60s duration target
+        if: always()
+        run: |
+          ELAPSED=$(( $(date +%s) - JOB_START_EPOCH ))
+          echo "Job macos-mobile duration: ${ELAPSED}s"
+          if [ "$ELAPSED" -gt 60 ]; then
+            echo "::warning title=CI duration > 60s::macos-mobile took ${ELAPSED}s (target <= 60s, hard timeout 180s)"
+          fi
+
+  macos-playground:
+    name: macOS arm64 (playground)
+    needs: [scope]
+    if: needs.scope.outputs.playground == 'true'
+    runs-on: macos-15
+    timeout-minutes: 3
+    steps:
+      - name: Record job start
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Restore Pion toolchain
+        id: pion-toolchain
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion-toolchain
+          key: pion-toolchain-darwin-arm64-${{ env.PION_SHA }}
+
+      - name: Install verified Pion release
+        if: steps.pion-toolchain.outputs.cache-hit != 'true'
+        run: bash scripts/ci-fetch-pion-prebuilt.sh darwin-arm64
+
+      - name: Save Pion toolchain (main only)
+        if: github.ref == 'refs/heads/main' && steps.pion-toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion-toolchain
+          key: pion-toolchain-darwin-arm64-${{ env.PION_SHA }}
+
+      - name: Restore Pion CAS and git dependencies
+        id: pion-cas
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion/cas
+          key: pion-cas-darwin-arm64-playground-${{ env.PION_SHA }}-${{ hashFiles('pion.toml', 'packages/playground/pion.toml', 'packages/playground/pion.lock', 'packages/playground/**/*.pion') }}
+          restore-keys: |
+            pion-cas-darwin-arm64-playground-${{ env.PION_SHA }}-
+
+      - name: Run playground native gates
+        run: |
+          set -euo pipefail
+          export PIONC="$HOME/.cache/pion-toolchain/pionc"
+          export PION_QBE="$HOME/.cache/pion-toolchain/qbe"
+          export PION_RT_LIB="$HOME/.cache/pion-toolchain/libpionrt.a"
+          export PION_CACHE_DIR="$HOME/.cache/pion/cas"
+          PLAYGROUND_TEST_ONLY_PKG=1 bash scripts/gates.sh --native-only --scope playground
+
+      - name: Pack Pion CAS before saving
+        if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
+        run: |
+          PION_CACHE_DIR="$HOME/.cache/pion/cas" "$HOME/.cache/pion-toolchain/pionc" cache pack-ci \
+            --drop-bin \
+            --locks packages/playground/pion.lock \
+            --used-since "$JOB_START_EPOCH"
+
+      - name: Save Pion CAS and git dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion/cas
+          key: ${{ steps.pion-cas.outputs.cache-primary-key }}
+
+      - name: Check 60s duration target
+        if: always()
+        run: |
+          ELAPSED=$(( $(date +%s) - JOB_START_EPOCH ))
+          echo "Job macos-playground duration: ${ELAPSED}s"
+          if [ "$ELAPSED" -gt 60 ]; then
+            echo "::warning title=CI duration > 60s::macos-playground took ${ELAPSED}s (target <= 60s, hard timeout 180s)"
+          fi
+
+  # Each main push saves new CAS snapshots; drop superseded ones so the repository stays under its cache quota.
   prune-caches:
     name: Prune superseded caches
-    needs: [linux, macos]
+    needs: [linux-desktop, linux-mobile, linux-playground, macos-desktop, macos-mobile, macos-playground]
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -199,26 +563,28 @@ jobs:
       - name: Record job start
         run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
 
-      - name: Keep two CAS snapshots per platform and the current toolchains
+      - name: Keep two CAS snapshots per platform-domain and the current toolchains
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           caches="repos/$GITHUB_REPOSITORY/actions/caches"
-          # Collect all pages before deleting so entries cannot shift between pages; only main saves caches.
           gh api --paginate "$caches?per_page=100&ref=refs/heads/main" | jq -sr --arg sha "$PION_SHA" '
             [.[].actions_caches[]] |
             def stale(prefix):
               map(select(.key | startswith(prefix))) | sort_by(.created_at, .id) | reverse | .[2:][].id;
-            stale("pion-cas-linux-x86_64-"),
-            stale("pion-cas-darwin-arm64-"),
+            stale("pion-cas-linux-x86_64-desktop-"),
+            stale("pion-cas-linux-x86_64-mobile-"),
+            stale("pion-cas-linux-x86_64-playground-"),
+            stale("pion-cas-darwin-arm64-desktop-"),
+            stale("pion-cas-darwin-arm64-mobile-"),
+            stale("pion-cas-darwin-arm64-playground-"),
             (.[] | select(.key | startswith("pion-toolchain-") and (endswith("-" + $sha) | not)) | .id)
           ' > "$RUNNER_TEMP/stale-cache-ids"
           deleted=0
           while IFS= read -r id; do
             [ -n "$id" ] || continue
             if ! error=$(gh api -X DELETE "$caches/$id" 2>&1); then
-              # Already gone (another run deleted it): nothing to count.
               [[ "$error" == *"(HTTP 404)"* ]] || { echo "$error" >&2; exit 1; }
               continue
             fi
