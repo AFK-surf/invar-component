@@ -5,7 +5,7 @@ name (`desktop_tokens::sp_8`, `desktop_tokens::theme(v).ink2`); a number or a `0
 gate failure (`RAW_COLOR`, `RAW_RADIUS`, `RAW_SPACING`, `WEIGHT_LITERAL`, `UI_LOCAL_VALUE` in `scripts/check_arch.py`).
 Contrast ratios, the styled corner and gap values and every preset's colours and code below were measured by running
 the library's own functions (`Theme::from_preset`, `contrast`, `brand_pair`, `Theme::corner`, `Theme::gap`,
-`field_fill`, `surface_wash`, `SuitePreset::encode`) at the pinned revision (`9766f847`).
+`field_fill`, `surface_wash`, `SuitePreset::encode`) at the pinned revision (`9766f847`, Invar `1b503741`; Invar `e7ee456b` since, which moves none of these).
 
 The numbers of §2 to §9 are the default look's (`SuitePreset::default()`), value for value
 (`desktop_tokens/src/theme_test.pion`). They are a default, not a law: a preset turns the greys and the canvas's

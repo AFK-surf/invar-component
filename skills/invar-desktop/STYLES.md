@@ -199,10 +199,10 @@ page, so `EdgeStyle::None` with `Finish::Flat` is drawn `Soft` (`normalized`): s
 you mean. `material` stays `Solid` unless the brief asks for glass; `LiquidGlass` turns floating chrome only, and the
 system's "less transparency" draws it solid again.
 
-Look for the finish in your pictures before you promise it. Measured at this revision in offscreen pictures on macOS:
-the `Keycap` and `Soft` lifts are drawn; a `Hard` lift under a key cap and under a raised card was not (the frame's
-2pt edge was, with no drop under it), though `ui::Tester` reports it as drawn. Until a picture shows it, describe a
-`Hard` look by its bold edge and square corners.
+Look for the finish in your pictures before you promise it. Measured in offscreen pictures on macOS since Invar
+`e7ee456b`: the `Keycap`, `Soft` and `Hard` lifts are all drawn (a `Hard` one, no blur, as its outline filled in the
+ink and dropped straight down under a button and a card; before that revision Invar drew no shadow without a
+blur).
 
 A menu (a `DropdownMenu`'s, a `ContextMenu`, a `Menubar`'s, an `EditMenu`'s, a `NavigationMenu`'s panel) has two
 choices of its own, said together with `with_menus(menu_look, menu_accent)`:
