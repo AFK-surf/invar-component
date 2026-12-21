@@ -678,7 +678,7 @@ def test_gates_arguments():
         if os.path.isdir(os.path.join(check_layers.ROOT, "packages", "playground")):
             native.add("check --json packages/playground")
             if sys.platform == "darwin" or os.path.exists("/usr/include/gtk-4.0/gtk/gtk.h"):
-                native.add("test --deps --json packages/playground")
+                native.add("test --only-pkg --json packages/playground")
         assert set(calls) == native, f"--native-only --scope mobile ran {calls}"
         for args in (["--bogus"], ["--native-only", "--list"], ["--commits"], ["--native-only", "--commits", "HEAD"]):
             r, calls = run(*args)

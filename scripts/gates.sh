@@ -105,9 +105,16 @@ gate() {
   local out
   out="$(mktemp)"
   local rc=0
+  local only_pkg=0
+  local arg
+  for arg in "$@"; do
+    if [ "$arg" = "--only-pkg" ]; then
+      only_pkg=1
+    fi
+  done
   "$compiler" "$@" > "$out" || rc=$?
   local py_rc=0
-  python3 - "$1" "$out" "$rc" <<'PY' || py_rc=$?
+  python3 - "$1" "$out" "$rc" "$only_pkg" <<'PY' || py_rc=$?
 import json
 import re
 import sys
@@ -154,7 +161,8 @@ for warning in result.get("warnings", []):
     ]
     if sorted(warning.get("sources", [])) != sorted(expected):
         sys.exit(f"Unexpected duplicate sources for {package}")
-if sys.argv[1] == "test" and (result.get("failed") != 0 or result.get("deps_skipped") != 0 or result.get("passed") != result.get("total")):
+only_pkg = len(sys.argv) > 4 and sys.argv[4] == "1"
+if sys.argv[1] == "test" and (result.get("failed") != 0 or (not only_pkg and result.get("deps_skipped") != 0) or result.get("passed") != result.get("total")):
     sys.exit("Workspace has failing or skipped tests")
 PY
   rm -f "$out"
@@ -213,9 +221,14 @@ check_mobile_glass_and_blur() {
 }
 
 run_playground_native_test() {
+  local mode="${1:-deps}"
   if [ -d packages/playground ]; then
     if [ "$(uname -s)" = Darwin ] || [ -f /usr/include/gtk-4.0/gtk/gtk.h ]; then
-      gate test --deps --json packages/playground
+      if [ "$mode" = "only-pkg" ]; then
+        gate test --only-pkg --json packages/playground
+      else
+        gate test --deps --json packages/playground
+      fi
     else
       echo "note: skipping packages/playground native test link (missing GTK4 headers for invar host)"
     fi
@@ -238,8 +251,9 @@ if [ "$native_only" = 1 ]; then
       wait_tasks
       echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
       t1="$(date +%s)"
-      gate test --json
-      run_playground_native_test
+      spawn_task "workspace_test" gate test --json
+      spawn_task "playground_test" run_playground_native_test only-pkg
+      wait_tasks
       echo "[gates] native-test: $(( $(date +%s) - t1 ))s"
       ;;
     desktop)
@@ -252,8 +266,9 @@ if [ "$native_only" = 1 ]; then
       wait_tasks
       echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
       t1="$(date +%s)"
-      gate test --json -p desktop_tokens -p desktop_icon_pack -p desktop_ui -p desktop_audit
-      run_playground_native_test
+      spawn_task "desktop_test" gate test --json -p desktop_tokens -p desktop_icon_pack -p desktop_ui -p desktop_audit
+      spawn_task "playground_test" run_playground_native_test only-pkg
+      wait_tasks
       echo "[gates] native-test: $(( $(date +%s) - t1 ))s"
       ;;
     mobile)
@@ -267,15 +282,16 @@ if [ "$native_only" = 1 ]; then
       wait_tasks
       echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
       t1="$(date +%s)"
-      gate test --json -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
-      run_playground_native_test
+      spawn_task "mobile_test" gate test --json -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
+      spawn_task "playground_test" run_playground_native_test only-pkg
+      wait_tasks
       echo "[gates] native-test: $(( $(date +%s) - t1 ))s"
       ;;
     playground)
       gate check --json packages/playground
       echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
       t1="$(date +%s)"
-      run_playground_native_test
+      run_playground_native_test deps
       echo "[gates] native-test: $(( $(date +%s) - t1 ))s"
       ;;
   esac
@@ -409,19 +425,22 @@ echo "[gates] batch-2 (parallel checks, scope=${scope}): $(( $(date +%s) - t2 ))
 t3="$(date +%s)"
 case "$scope" in
   all)
-    gate test --json
-    run_playground_native_test
+    spawn_task "workspace_test" gate test --json
+    spawn_task "playground_test" run_playground_native_test only-pkg
+    wait_tasks
     ;;
   desktop)
-    gate test --json -p desktop_tokens -p desktop_icon_pack -p desktop_ui -p desktop_audit
-    run_playground_native_test
+    spawn_task "desktop_test" gate test --json -p desktop_tokens -p desktop_icon_pack -p desktop_ui -p desktop_audit
+    spawn_task "playground_test" run_playground_native_test only-pkg
+    wait_tasks
     ;;
   mobile)
-    gate test --json -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
-    run_playground_native_test
+    spawn_task "mobile_test" gate test --json -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
+    spawn_task "playground_test" run_playground_native_test only-pkg
+    wait_tasks
     ;;
   playground)
-    run_playground_native_test
+    run_playground_native_test deps
     ;;
 esac
 echo "[gates] batch-3 (tests, scope=${scope}): $(( $(date +%s) - t3 ))s"
