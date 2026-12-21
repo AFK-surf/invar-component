@@ -288,6 +288,15 @@ Review (Layer B, a look someone asked for): `STYLES.md`.
 - [ ] Where the brief met Layer A, the nearest sound value was taken and said in words; nothing was bent silently,
       and the screen did not fall back to the default grey and white.
 
+### Engine features not yet in Invar: what to use meanwhile
+
+- A dashed outline on a box (a `+ Filter` button, a dashed avatar): `View::edge_dashed(Live[Bool])`, said in an atom
+  alone (as `a_drop_well.pion` does), until Invar's per-edge dash lands; then the one line is replaced. A dashed open
+  line (a burn-up's projection, a month's rule): `chart_data(..., dashed=true)`, drawn as dashes in the chart's one
+  batch. Never a row of tiny boxes laid out to fake a dash.
+- Inter's optical size axis (`'opsz'`) is not yet driven by the text hosts: a size off the ladder takes its tracking
+  from `tracking_at(size)` (a style's from `TextStyle::tracking`), never a local letter-spacing number.
+
 ## 10 Before you send
 
 - An app screen: `pionc check`, `pionc fmt --check`, a `ui::Tester` test with `desktop_audit`'s gates
