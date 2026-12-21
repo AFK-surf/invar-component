@@ -113,4 +113,5 @@ if [ -d "$pkg/assets/gradients" ]; then
   mkdir -p "$out/gradients"
   cp "$pkg/assets/gradients/"*.jpg "$out/gradients/"
 fi
+cp "$pkg/assets/os-x-panther-aqua.jpg" "$out/os-x-panther-aqua.jpg"
 ls -la "$out"
