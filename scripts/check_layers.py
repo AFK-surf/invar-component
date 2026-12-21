@@ -5,7 +5,8 @@ The layers of `invar-component`, each reading only those under it:
 
 - `desktop_tokens`: values (colours, ladders, springs). Reads no component package.
 - atoms (`desktop_ui/src/a_*.pion`, `base.pion`, `text.pion`): the only files that call `view`'s styling API
-  (`.ground(`, `.radius(`, `.edge(`, `.shadow(`, `.tint(`, `.shapes(`, `.lines(`, ...). An atom calls atoms alone.
+  (`.ground(`, `.radius(`, `.edge(`, `.shadow(`, `.shadows(`, `.inset_shadows(`, `.gradient(`, `.tint(`, `.shapes(`,
+  `.lines(`, ...). An atom calls atoms alone.
 - molecules (`desktop_ui/src/m_*.pion`): lay out and move what atoms drew; call atoms, the layout files
   (`LAYOUT_FILES`) and other molecules, never an organism.
 - organisms (the rest of `desktop_ui/src`): lay out and move what atoms and molecules drew.
@@ -40,8 +41,11 @@ PAGES_SRC = f"packages/{PAGES}/src"
 COMPONENT_PACKAGES = {UI, PAGES, "desktop_audit", "desktop_shots", "desktop_bench", "desktop_films", "desktop_playground"}
 ICON_PACK_SRC = "packages/desktop_icon_pack/src"
 
+# (a node's layered lift and its gradient too: `View::shadows`, `View::inset_shadows`, `View::gradient` and the paint
+# values they take, so no organism dresses a surface with shadows of its own past `elevate` and `a_surface.pion`)
 STYLE = re.compile(
-    r"(?:\.|::)(ground|ink|radius|corners|edge|shadow|lift|words_look|tint|group_tint|ring|focus_ring|shapes|lines)\(|Shadow::\{|0x[0-9A-Fa-f]{6,8}L\b"
+    r"(?:\.|::)(ground|ink|radius|corners|edge|shadow|shadows|inset_shadows|drop_shadow|inset_shadow|gradient|lift|words_look|"
+    r"tint|group_tint|ring|focus_ring|shapes|lines)\(|(?:Drop|Inset)?Shadow::\{|0x[0-9A-Fa-f]{6,8}L\b"
 )
 LAYOUT = re.compile(
     r"(?:\.|::)(row|gap|padding|pad|pad_x|pad_y|pad_all|pad_xy|margin|width|height|min_width|min_height|max_width|max_height|grow|shrink|"

@@ -1,7 +1,8 @@
 # invar-desktop catalog
 
-All 137 components of `desktop_ui`, in the 14 sections of `packages/playground/src/desktop_registry.pion`, generated
-from the public signatures at the library's pinned revision (`9766f847`). Every component is called as
+All 137 components of `desktop_ui` in the 14 sections of `packages/playground/src/desktop_registry.pion`, generated
+from the public signatures at the library's pinned revision (`9766f847`), and five since, not yet in the playground's
+registry (`SplitButton`; the vector atoms `ChatBubble`, `PopoverCaret`, `ConnectorCurve`, `ShapeCanvas`). Every component is called as
 `desktop_ui::Name(parent, name=value, …)` (or as a Pion-JSX tag, `SKILL.md` §6) and returns its `view::View`.
 
 How to read a row:
@@ -22,23 +23,25 @@ How to read a row:
   (`desktop_tokens::Emphasis`). What each draws: `TOKENS.md` §2.3; when to reach for them: `STYLES.md` §3. The "Use
   for" notes below describe the default look where they name a colour.
 - What a component takes from the suite's preset is not an argument: a field filled or outlined and how it shows the
-  keys (`FieldStyle`, `FocusRingStyle`), a menu's look and its lit row (`MenuLook`, `MenuAccent`), every control a
+  keys (`FieldStyle`, `FocusRingStyle`), a menu's look and its lit row (`MenuLook`, `MenuAccent`), a toolbar's, a menu
+  row's, a tree's, a table's and a segmented control's measures (`MetricsProfile`, `TOKENS.md` §9.1), every control a
   capsule (`ControlShape`), corners (`RadiusOverride`), how heavy titles and a metric's figures are (`DisplayWeight`),
   the canvas's tone (`CanvasTone`), a brand's own fill and the ink on it. Say them once on the `SuitePreset`
   (`TOKENS.md` §10, `STYLES.md` §2).
 
-Sections: [Buttons and toggles](#buttons-and-toggles-6) · [Selection and sliders](#selection-and-sliders-8) · [Text and forms](#text-and-forms-8) · [Search and filters](#search-and-filters-6) · [Pickers and dates](#pickers-and-dates-8) · [Menus and popovers](#menus-and-popovers-10) · [Dialogs and sheets](#dialogs-and-sheets-6) · [Feedback and notices](#feedback-and-notices-10) · [Navigation and tabs](#navigation-and-tabs-7) · [Layout and surfaces](#layout-and-surfaces-26) · [Data and tables](#data-and-tables-5) · [Charts and metrics](#charts-and-metrics-15) · [Code and diffs](#code-and-diffs-7) · [AI chat and prompts](#ai-chat-and-prompts-15)
+Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and sliders](#selection-and-sliders-8) · [Text and forms](#text-and-forms-8) · [Search and filters](#search-and-filters-6) · [Pickers and dates](#pickers-and-dates-8) · [Menus and popovers](#menus-and-popovers-10) · [Dialogs and sheets](#dialogs-and-sheets-6) · [Feedback and notices](#feedback-and-notices-10) · [Navigation and tabs](#navigation-and-tabs-7) · [Layout and surfaces](#layout-and-surfaces-30) · [Data and tables](#data-and-tables-5) · [Charts and metrics](#charts-and-metrics-15) · [Code and diffs](#code-and-diffs-7) · [AI chat and prompts](#ai-chat-and-prompts-15)
 
-## Buttons and toggles (6)
+## Buttons and toggles (7)
 
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
 | **`Button`**<br>`button.pion` | `label`, `on_press` | `kind`, `size`, `icon`, `trailing_icon`, `fill`, `disabled`, `loading`, `liquid`, `said_by`, `haptic`, `style`, `shape` | Any labelled act. `Ink` is the one main call to action of a view (ink by default, the brand under `CtaSource::Accent`); `Accent` for the single accented commit (on the accent's fill: a brand's own colour as it is, what reads on it its words); `Outline`/`Secondary` beside it; `Ghost` in dense chrome; `Destructive` to delete; `Link` inline. `style`: a look by role over the kind's (a tinted accent, an outlined danger, a solid positive); `shape=Capsule`: round ends whatever the suite's style. | Two `Ink` buttons side by side; an icon with no words (`IconButton`); a state that stays on (`Toggle`). |
 | **`IconButton`**<br>`icon_button.pion` | `icon`, `label`, `on_press` | `kind`, `size`, `shape`, `disabled`, `liquid`, `haptic` | A glyph-only act in a toolbar, a row or a card head. Always wrap in `Tooltip`; `label` is its spoken name. | The main commit of a form; anything whose meaning needs words. |
 | **`ButtonGroup`**<br>`button_group.pion` | `label`, `children` | `vertical`, `size` | 2–5 related buttons joined on one seam (undo/redo, a range). | Mutually exclusive choices (`Segmented`, `ToggleGroup(single=true)`). |
+| **`SplitButton`**<br>`split_button.pion` | `label`, `on_press` | `menu_label`, `entries`, `on_menu`, `open`, `icon`, `kind`, `size`, `disabled` | A button and its menu's chevron joined into one control (a commit with its other ways to commit, a tool with its variants): a seam standing `split_divider_inset` in, the chevron `ctl_xs` wide, a soft round under it while its menu is open. `entries`: a menu of its own; otherwise `on_menu` and `open`. | Two separate acts side by side (`ButtonGroup`); a menu with no default act (`DropdownMenu`). |
 | **`Toggle`**<br>`toggle.pion` | `label`, `on`, `on_change` | `icon`, `text`, `variant`, `size`, `disabled` | One formatting or view flag that stays on (bold, pin). | A setting that takes effect on its own (`Switch`); a choice among several (`ToggleGroup`). |
 | **`ToggleGroup`**<br>`toggle_group.pion` | `label`, `items`, `value`, `on_change` | `single`, `variant`, `size`, `vertical`, `joined`, `disabled` | A set of flags, single or multiple, with roving focus (alignment, text style). | Switching views of a page (`Segmented`, `Tabs`). |
-| **`Toolbar`**<br>`toolbar.pion` | `label`, `items` | `vertical`, `disabled` | A compact bar of buttons, toggles and links that is one Tab stop. | Page navigation (`Tabs`, `TabNav`); more than one row of controls. |
+| **`Toolbar`**<br>`toolbar.pion` | `label`, `items` | `vertical`, `disabled` | A compact bar of buttons, toggles and links that is one Tab stop (`toolbar_button`, `toolbar_toggle`, `toolbar_link`, `toolbar_separator`, `toolbar_group`: items set together, on a well where the suite's metrics say). A design tool's suite floats it (`MetricsProfile::DesignTool`). | Page navigation (`Tabs`, `TabNav`); more than one row of controls. |
 
 ## Selection and sliders (8)
 
@@ -136,14 +139,14 @@ Sections: [Buttons and toggles](#buttons-and-toggles-6) · [Selection and slider
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
 | **`Sidebar`**<br>`sidebar.pion` | `groups`, `selected`, `on_select`, `rail` | `label`, `shortcut`, `collapse`, `expand`, `layer`, `look` | The app's places down its side: groups, badges, nested rows, a rail on ⌘B. `look`: `Recessed` (its own grey), `Flush` (the page's canvas), `Inverted` (the other look), `Branded` (the brand's deep colour, the accent's where no brand is said, in either look). | Views of one page (`Tabs`); a tree of files (`TreeView`). |
-| **`Tabs`**<br>`tabs.pion` | `labels`, `selected`, `on_select` | `look`, `glyphs`, `label`, `disabled`, `tone` | Views of one page: `Underline` for a document or settings pane (its hairline starts under the first tab's words), `Pill` for a toolbar. `tone`: the role its mark takes (the underline in the tone, the pill a wash of it). | Top-level places (`Sidebar`); 2–4 short choices of a control (`Segmented`). |
-| **`Segmented`**<br>`segmented.pion` | `labels`, `selected`, `on_select` | `size`, `glyphs`, `label`, `fill`, `disabled` | 2–5 short choices or view modes with a gliding knob. | Navigation between pages (`Tabs`, `TabNav`). |
+| **`Tabs`**<br>`tabs.pion` | `labels`, `selected`, `on_select` | `look`, `glyphs`, `label`, `disabled`, `tone`, `size` | Views of one page: `Underline` for a document or settings pane (its hairline starts under the first tab's words), `Pill` for a toolbar, `Text` for a panel switch, `Document` for a browser's or an editor's open documents (the chosen tab rising out of a well's strip as one outline, its feet turned out). `tone`: the role its mark takes (the underline in the tone, the pill a wash of it). | Top-level places (`Sidebar`); 2–4 short choices of a control (`Segmented`). |
+| **`Segmented`**<br>`segmented.pion` | `labels`, `selected`, `on_select` | `size`, `glyphs`, `label`, `fill`, `disabled` | 2–5 short choices or view modes with a gliding knob; `size` unsaid is the suite's (`SegmentedSize::FromSuite`). | Navigation between pages (`Tabs`, `TabNav`). |
 | **`NavigationMenu`**<br>`navigation_menu.pion` | `items` | `label` | A site-style top navigation whose one panel glides between triggers. | An app's main navigation (`Sidebar`). |
 | **`Breadcrumb`**<br>`breadcrumb.pion` | `crumbs`, `on_crumb` | `mark`, `glyphs`, `most`, `label`, `more` | The way down to the current page; folds its middle into a menu. | Sibling views (`Tabs`). |
 | **`Pagination`**<br>`pagination.pion` | `pages`, `current`, `on_page` | `label`, `previous`, `next`, `disabled` | Page numbers of a long result. | A `DataTable` (paging built in with `page_size`). |
 | **`TabNav`**<br>`tab_nav.pion` | `tabs`, `active`, `on_select` | `label`, `size`, `high_contrast`, `disabled` | A link bar between pages, in three sizes. | Views kept inside one page (`Tabs`). |
 
-## Layout and surfaces (26)
+## Layout and surfaces (30)
 
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
@@ -153,7 +156,11 @@ Sections: [Buttons and toggles](#buttons-and-toggles-6) · [Selection and slider
 | **`ResizablePanelGroup`**<br>`resizable.pion` | `children` | `direction`, `on_layout` | Panes with draggable handles and limits (`ResizablePanel`, `ResizableHandle`). | Sidebar + detail (`SplitView`). |
 | **`SplitView`**<br>`resizable.pion` | `sidebar`, `detail` | `width`, `default_width`, `least`, `most`, `label`, `disabled` | A sidebar and a detail with a draggable, double-click-reset divider. | More than two panes (`ResizablePanelGroup`). |
 | **`ScrollArea`**<br>`scroll_area.pion` | `children` | `axis`, `height`, `scroll` | A bounded box that scrolls with thin overlay bars. | A long uniform list (use the windowed `DataTable`, `PeopleList`, `MessageScroller`). |
-| **`TreeView`**<br>`tree_view.pion` | `nodes`, `expanded`, `on_expand`, `selected`, `on_select` | `label`, `guides` | Nested things with guides, disclosure and arrow keys. | Flat navigation (`Sidebar`). |
+| **`TreeView`**<br>`tree_view.pion` | `nodes`, `expanded`, `on_expand`, `selected`, `on_select` | `label`, `guides`, `density`, `selection_tone` | Nested things with guides, disclosure and arrow keys; `density` unsaid is the suite's (`TreeDensity::FromSuite`: a design tool's `Spacious` 32 / 24 layers, its chosen row flush). | Flat navigation (`Sidebar`). |
+| **`ChatBubble`**<br>`a_shape.pion` | `children` | `tail`, `tone`, `radius` | A message's bubble with its tail (`BubbleTail::BottomLeft` / `BottomRight`) as one outline, no seam; `tone=SurfaceTone::Solid(Tone::Accent)` for what you wrote. | A card (`Card`); a whole message row with its avatar (`Message`). |
+| **`PopoverCaret`**<br>`a_shape.pion` | (none) | `side` | The small rounded caret a popover points with, its rim along the slanted edges alone. | A popover's own body (`Popover`). |
+| **`ConnectorCurve`**<br>`a_shape.pion` | `width`, `height`, `from`, `to`, `c1`, `c2` | `tone`, `handles` | A canvas's cubic between two nodes, handles at its ends. | A chart's line (`Chart`). |
+| **`ShapeCanvas`**<br>`a_shape.pion` | `width`, `height`, `build` | (none) | Any outline worked out of the theme (`ShapePath`: lines, quadratics, cubics, arcs cut within `paint::curve_tol(v.pixel_scale())`). | A glyph (`Glyph`); a corner (a node's `radius`). |
 | **`Card`**<br>`card.pion` | `children` | `style`, `padded`, `tone`, `edge` | A grouped surface: `CardFilled` (flat grey) or `CardRaised` (the floating fill, the look's edge and low lift); `tone=SurfaceTone::Tinted(…)` / `Solid(…)` for a toned one (what it holds reads on it by itself), `Wash(…)` for a tone fading down from its top, `edge` for an edge of its own; `CardHeader`, `CardFooter`, `WellGroup`, `WellRow`, `Section`. | Wrapping every block: a page is not a wall of cards. |
 | **`ProjectCard`**<br>`card.pion` | `title`, `subtitle`, `on_press` | `cover`, `people`, `progress`, `disabled` | A project tile with cover, people and progress. | A generic card. |
 | **`Item`**<br>`item.pion` | `title` | `subtitle`, `lead`, `trailing`, `actions`, `selected`, `on_press`, `disabled`, `status`, `meta`, `lead_mark` | A list row: lead, title, second line, trailing, hover actions, `status`/`meta`. | A table's row (`TableRow`); a menu's row (`MenuEntry`). |
@@ -178,7 +185,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-6) · [Selection and slider
 
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
-| **`Table`**<br>`table.pion` | `children` | `label` | A small structured table written part by part (`TableHeader`, `TableBody`, `TableFooter`, `TableRow`, `TableHead`, `TableCell`, `TableCaption`). | More than a screenful, sorting or selection (`DataTable`). |
+| **`Table`**<br>`table.pion` | `children` | `label`, `density`, `rules` | A small structured table (`density` unsaid the suite's, `TableDensity::FromSuite`: a workspace's 50pt rows, a media app's 56pt under spaced capitals) written part by part (`TableHeader`, `TableBody`, `TableFooter`, `TableRow`, `TableHead`, `TableCell`, `TableCaption`). | More than a screenful, sorting or selection (`DataTable`). |
 | **`DataTable`**<br>`data_table.pion` | `label`, `columns`, `count`, `row_id` | `selected`, `on_select`, `actions`, `page_size`, `body_h`, `search`, `placeholder` | Any real data set: windowed rows, sort, filter, column toggles, selection, row actions, paging. | A dozen static rows (`Table`); key/value facts (`DataList`). |
 | **`DecisionTable`**<br>`decision_table.pion` | `label`, `conditions`, `actions`, `rules` | `selected`, `on_select`, `confidence`, `hits` | Rules as conditions × actions with confidence and hits. | Generic data. |
 | **`ReorderList`**<br>`reorder_list.pion` | `label`, `items`, `on_move` | `detail`, `disabled` | A list reordered by drag or keys. | A ranking with numbered badges (`RerankList`). |

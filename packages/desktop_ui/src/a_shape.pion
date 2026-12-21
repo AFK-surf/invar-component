@@ -1,0 +1,455 @@
+///| Vector shapes drawn as one outline each (`View::shapes`): a canvas of shapes worked out from the theme
+///| (`ShapeCanvas`), a chat bubble with its tail (`ChatBubble`), a popover's caret (`PopoverCaret`), a connector between
+///| two points of a canvas (`ConnectorCurve`) and a document tab's outline (`document_tab_surface`). What a page would
+///| otherwise build of rectangles laid side by side (a bubble's body and its tail, a tab and its turned out feet) is one
+///| closed outline here, so no seam ever shows between two pieces on a dense screen. Every curve is cut through
+///| `a_curve.pion` within `paint::curve_tol(v.pixel_scale())` of itself (`ShapePath`), never in a fixed count of pieces.
+///| An outline is worked out once for its size and the screen; a colour turned redraws it (`View::tint`), nothing laid
+///| out.
+
+import "desktop_tokens"
+import "paint"
+import "signals"
+import "view"
+
+///| A half turn, in radians.
+let shape_pi : Double = 3.141592653589793
+
+///| An outline being drawn, point by point from the top left of the box it is drawn in, each curve cut within `tol` of
+///| itself (`paint::curve_tol(v.pixel_scale())`: `a_curve.pion`'s cutting).
+pub struct ShapePath {
+  priv tol : Double
+  priv outlines : Array[(Array[Double], Bool)]
+  priv mut run : Array[Double]
+  priv mut x : Double
+  priv mut y : Double
+}
+
+///| A path with nothing drawn yet, its curves cut within `tol`.
+pub fn ShapePath::new(tol : Double) -> ShapePath {
+  ShapePath::{ tol, outlines: [], run: [], x: 0.0, y: 0.0 }
+}
+
+///| The point it stands at now, the run it draws started there where it has none.
+fn ShapePath::at(self : ShapePath, x : Double, y : Double) -> Unit {
+  self.x = x
+  self.y = y
+}
+
+///| A new outline started at (`x`, `y`) (the one before kept open where it was not closed).
+pub fn ShapePath::move_to(self : ShapePath, x : Double, y : Double) -> ShapePath {
+  if self.run.length() > 0 {
+    self.outlines.push((self.run, false))
+  }
+  self.run = [x, y]
+  self.at(x, y)
+  self
+}
+
+///| A straight line on to (`x`, `y`).
+pub fn ShapePath::line_to(self : ShapePath, x : Double, y : Double) -> ShapePath {
+  if self.run.length() == 0 {
+    self.run.push(self.x)
+    self.run.push(self.y)
+  }
+  self.run.push(x)
+  self.run.push(y)
+  self.at(x, y)
+  self
+}
+
+///| A quadratic on to (`x`, `y`), bent towards (`cx`, `cy`).
+pub fn ShapePath::quad_to(self : ShapePath, cx : Double, cy : Double, x : Double, y : Double) -> ShapePath {
+  if self.run.length() == 0 {
+    self.run.push(self.x)
+    self.run.push(self.y)
+  }
+  curve_quad_into(self.run, self.x, self.y, cx, cy, x, y, tol=self.tol, first=false)
+  self.at(x, y)
+  self
+}
+
+///| A cubic on to (`x`, `y`), bent towards (`c1x`, `c1y`) and (`c2x`, `c2y`).
+pub fn ShapePath::cubic_to(
+  self : ShapePath,
+  c1x : Double,
+  c1y : Double,
+  c2x : Double,
+  c2y : Double,
+  x : Double,
+  y : Double,
+) -> ShapePath {
+  if self.run.length() == 0 {
+    self.run.push(self.x)
+    self.run.push(self.y)
+  }
+  let pts = curve_cubic_points(self.x, self.y, c1x, c1y, c2x, c2y, x, y, self.tol)
+  for i, p in pts {
+    if i > 0 {
+      self.run.push(p.0)
+      self.run.push(p.1)
+    }
+  }
+  self.at(x, y)
+  self
+}
+
+///| An arc round (`cx`, `cy`), `r` round, from the angle `from` through `sweep` (radians, clockwise on the screen from
+///| 3 o'clock; a negative sweep turns the other way), a line to its start first where it does not start where the path
+///| stands.
+pub fn ShapePath::arc_to(self : ShapePath, cx : Double, cy : Double, r : Double, from~ : Double, sweep~ : Double) -> ShapePath {
+  if r <= 0.0 {
+    return self
+  }
+  curve_arc_into(self.run, cx, cy, r, from~, sweep~, tol=self.tol)
+  let n = self.run.length()
+  self.at(self.run[n - 2], self.run[n - 1])
+  self
+}
+
+///| The outline it draws closed (its last point joined to its first); the next one starts where this one did.
+pub fn ShapePath::close(self : ShapePath) -> ShapePath {
+  if self.run.length() > 0 {
+    self.outlines.push((self.run, true))
+    let sx = self.run[0]
+    let sy = self.run[1]
+    self.run = []
+    self.at(sx, sy)
+  }
+  self
+}
+
+///| Its outlines (each run of points and whether it is closed), what is drawn of it so far included.
+pub fn ShapePath::outlines(self : ShapePath) -> Array[(Array[Double], Bool)] {
+  let out = self.outlines.copy()
+  if self.run.length() > 0 {
+    out.push((self.run, false))
+  }
+  out
+}
+
+///| It as a shape: filled in `fill` (by the nonzero rule, or the even-odd one), stroked in `stroke` `width` wide; `0`
+///| neither.
+pub fn ShapePath::into_shape(self : ShapePath, fill~ : Int64 = 0L, stroke~ : Int64 = 0L, width~ : Double = 0.0, even_odd~ : Bool = false) -> paint::Shape {
+  paint::shape_of(self.outlines(), fill~, stroke~, width~, even_odd~)
+}
+
+///| A box `width` by `height` drawing the shapes `build` works out (its theme, its width, its height and the tolerance its
+///| curves are cut within: `paint::curve_tol(v.pixel_scale())`), worked out again as the theme or the screen changes:
+///| drawn again, nothing laid out. It takes no press.
+#render_thread
+pub fn ShapeCanvas(
+  parent : view::View,
+  width~ : Double,
+  height~ : Double,
+  build~ : (desktop_tokens::Theme, Double, Double, Double) -> Array[paint::Shape],
+) -> view::View {
+  parent.box(fn(v : view::View) -> Unit {
+    let _ = v
+    .fixed(width, height)
+    .shrink(view::Live::Is(0.0))
+    .points(view::Live::Is(false))
+    .shapes(view::Live::By(fn() { build(desktop_tokens::theme(v), width, height, paint::curve_tol(v.pixel_scale())) }))
+  })
+}
+
+///| Where a chat bubble's tail stands.
+#derive(Eq)
+pub enum BubbleTail {
+  ///| None: a rounded body alone.
+  None
+  ///| Out of its foot's start (what another wrote).
+  BottomLeft
+  ///| Out of its foot's end (what you wrote).
+  BottomRight
+}
+
+///| A bubble's body and its tail, `w` by `h` (the tail's reach inside it, on its side), its corners `r`, its curves cut
+///| within `tol`: one closed outline.
+fn shape_bubble_outline(w : Double, h : Double, r : Double, tail : BubbleTail, tol : Double) -> paint::Shape {
+  let w = if w > 0.0 { w } else { 0.0 }
+  let h = if h > 0.0 { h } else { 0.0 }
+  // (the tail's reach never past half its width, so its body keeps a side of its own on a narrow bubble)
+  let tw = if desktop_tokens::bubble_tail_w * 2.0 > w { w / 2.0 } else { desktop_tokens::bubble_tail_w }
+  // (the body's sides, the tail's reach kept out of it)
+  let x0 = if tail == BubbleTail::BottomLeft { tw } else { 0.0 }
+  let x1 = if tail == BubbleTail::BottomRight { w - tw } else { w }
+  let half = if x1 - x0 < h { (x1 - x0) / 2.0 } else { h / 2.0 }
+  let r = if r > half { half } else if r < 0.0 { 0.0 } else { r }
+  // (the tail rises no higher than its side's straight run, under the top corner: never back down past it, so a short
+  // bubble's outline never crosses itself)
+  let th = if desktop_tokens::bubble_tail_h > h - r { h - r } else { desktop_tokens::bubble_tail_h }
+  let p = ShapePath::new(tol)
+  let q = shape_pi / 2.0
+  let _ = p.move_to(x0 + r, 0.0).line_to(x1 - r, 0.0).arc_to(x1 - r, r, r, from=-q, sweep=q)
+  match tail {
+    BubbleTail::BottomRight => {
+      // (down the end to the tail, out to its tip on the foot, back along the foot)
+      let _ = p.line_to(x1, h - th).quad_to(x1, h, w, h).line_to(x1 - r, h)
+    }
+    _ => {
+      let _ = p.line_to(x1, h - r).arc_to(x1 - r, h - r, r, from=0.0, sweep=q)
+    }
+  }
+  match tail {
+    BubbleTail::BottomLeft => {
+      // (along the foot to the tail's tip, then up into the start's side)
+      let _ = p.line_to(x0 + r, h).line_to(0.0, h).quad_to(x0, h, x0, h - th)
+    }
+    _ => {
+      let _ = p.line_to(x0 + r, h).arc_to(x0 + r, h - r, r, from=q, sweep=q)
+    }
+  }
+  let _ = p.line_to(x0, r).arc_to(x0 + r, r, r, from=shape_pi, sweep=q).close()
+  p.into_shape(fill=0x000000FFL)
+}
+
+///| The fill of a bubble of `tone` in `th` on what it stands on, `on`: the well's grey (what another wrote), a tone
+///| laid lightly over it, or a tone's solid fill (what you wrote, in the accent).
+fn shape_bubble_fill(th : desktop_tokens::Theme, tone : SurfaceTone, on : Int64) -> Int64 {
+  match tone {
+    SurfaceTone::Kind | SurfaceTone::Wash(_) => desktop_tokens::fill_step(th, on)
+    SurfaceTone::Tinted(t) => desktop_tokens::tinted(th, on, t.color(th))
+    SurfaceTone::Solid(t) => t.fill(th)
+  }
+}
+
+///| A chat bubble holding what `children` puts in it: one outline, its rounded body (its corners `radius` along the
+///| style's ladder) and its tail (`tail`) a single closed shape, so no seam shows where they meet; its words
+///| `bubble_pad_x` / `bubble_pad_y` in (the tail's reach kept besides). `tone`: `Kind` the well's grey, `Solid` a tone's
+///| fill with what it holds read on it. As wide as what it holds (in a row of its own: at its start, at its end where
+///| its tail is `BottomRight`). Its outline is worked out again only as its size or the screen changes; its colour is a
+///| tint, switched with nothing laid out.
+#render_thread
+pub fn ChatBubble(
+  parent : view::View,
+  tail~ : BubbleTail = BubbleTail::None,
+  tone~ : SurfaceTone = SurfaceTone::Kind,
+  radius~ : desktop_tokens::Radius = desktop_tokens::Radius::Xl,
+  children~ : (view::View) -> Unit,
+) -> view::View {
+  // (as wide as what it holds, in a row of its own across what holds it: at its start, or at its end where its tail
+  // is, what you wrote)
+  let made : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let _ = parent.box(fn(holder : view::View) -> Unit {
+    let _ = holder.row(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+    if tail == BubbleTail::BottomRight {
+      let _ = holder.lies_along(view::Live::Is(view::Lies::End))
+    }
+    made.v = Some(shape_bubble_in(holder, tail, tone, radius, children))
+  })
+  match made.v {
+    Some(v) => v
+    None => abort("chat bubble: none made")
+  }
+}
+
+///| A bubble's body in `holder` (see `ChatBubble`).
+fn shape_bubble_in(
+  holder : view::View,
+  tail : BubbleTail,
+  tone : SurfaceTone,
+  radius : desktop_tokens::Radius,
+  children : (view::View) -> Unit,
+) -> view::View {
+  holder.box(fn(v : view::View) -> Unit {
+    // (what it stands on, followed: its holder's fill)
+    let on = fn() -> Int64 {
+      match v.parent() {
+        Some(up) => surface_fill_here(up)
+        None => desktop_tokens::theme(v).canvas
+      }
+    }
+    // (what it holds reads on its tone: a solid one's own inks; its ground is the shape's alone)
+    let told = match tone {
+      SurfaceTone::Solid(_) => tone
+      _ => SurfaceTone::Kind
+    }
+    let _ = surface(v, SurfaceKind::Well, radius=SurfaceRadius::Keep, tone=told, fill_by=fn() { desktop_tokens::with_alpha(on(), 0.0) })
+    let tw = desktop_tokens::bubble_tail_w
+    let _ = v
+    .shrink(view::Live::Is(0.0))
+    .padding(view::Live::By(fn() {
+      let th = desktop_tokens::theme(v)
+      let x = th.gap(desktop_tokens::bubble_pad_x)
+      let y = th.gap(desktop_tokens::bubble_pad_y)
+      (x + (if tail == BubbleTail::BottomLeft { tw } else { 0.0 }), y, x + (if tail == BubbleTail::BottomRight { tw } else { 0.0 }), y)
+    }))
+    .shapes(view::Live::By(fn() {
+      match v.laid_size_told() {
+        Some((w, h)) if w > 0.0 && h > 0.0 => {
+          let r = desktop_tokens::theme(v).corner(radius.pt())
+          [shape_bubble_outline(w, h, r, tail, paint::curve_tol(v.pixel_scale()))]
+        }
+        _ => []
+      }
+    }))
+    .tint(view::Live::By(fn() { shape_bubble_fill(desktop_tokens::theme(v), tone, on()) }))
+    children(v)
+  })
+}
+
+///| Where a popover's caret points out of it.
+#derive(Eq)
+pub enum CaretSide {
+  Top
+  Bottom
+  Left
+  Right
+}
+
+///| A caret's outline in a box `w` by `h` (its base along the side it stands on, `caret_w` across, `caret_h` out),
+///| pointing to `side`, its tip rounded by `caret_tip_r`: filled where `closed`, its two slanted edges alone otherwise.
+fn shape_caret_outline(side : CaretSide, tol : Double, closed : Bool) -> Array[(Array[Double], Bool)] {
+  let bw = desktop_tokens::caret_w
+  let bh = desktop_tokens::caret_h
+  let tip = desktop_tokens::caret_tip_r
+  // (drawn pointing up in a `bw` by `bh` box: its base along the foot, its tip a quadratic round the top's middle)
+  let p = ShapePath::new(tol)
+  let _ = p
+  .move_to(0.0, bh)
+  .line_to(bw / 2.0 - tip, tip)
+  .quad_to(bw / 2.0, 0.0, bw / 2.0 + tip, tip)
+  .line_to(bw, bh)
+  let up = if closed { p.close().outlines() } else { p.outlines() }
+  // (turned to the side it points to)
+  let out : Array[(Array[Double], Bool)] = []
+  for o in up {
+    let (pts, shut) = o
+    let turned : Array[Double] = []
+    for i = 0; i + 1 < pts.length(); i = i + 2 {
+      let x = pts[i]
+      let y = pts[i + 1]
+      let (tx, ty) = match side {
+        Top => (x, y)
+        Bottom => (x, bh - y)
+        Left => (y, x)
+        Right => (bh - y, x)
+      }
+      turned.push(tx)
+      turned.push(ty)
+    }
+    out.push((turned, shut))
+  }
+  out
+}
+
+///| A popover's caret pointing out of its `side`: the floating surface's fill with its rim along the two slanted edges
+///| (none along its base, where it joins the popover), its tip rounded, one outline. `caret_w` across its base and
+///| `caret_h` out (turned about for `Left` and `Right`); laid where its popover puts it, taking no press.
+#render_thread
+pub fn PopoverCaret(parent : view::View, side~ : CaretSide = CaretSide::Top) -> view::View {
+  let across = side == CaretSide::Top || side == CaretSide::Bottom
+  let (w, h) = if across { (desktop_tokens::caret_w, desktop_tokens::caret_h) } else { (desktop_tokens::caret_h, desktop_tokens::caret_w) }
+  parent.box(fn(v : view::View) -> Unit {
+    let _ = v
+    .fixed(w, h)
+    .shrink(view::Live::Is(0.0))
+    .points(view::Live::Is(false))
+    .shapes(view::Live::By(fn() {
+      let th = desktop_tokens::theme(v)
+      let tol = paint::curve_tol(v.pixel_scale())
+      let (rim_w, rim) = surface_rim(th, SurfaceKind::Floating)
+      let edge_w = if rim_w > 0.0 { rim_w } else { th.edge_w }
+      [
+        paint::shape_of(shape_caret_outline(side, tol, true), fill=th.floating),
+        paint::shape_of(shape_caret_outline(side, tol, false), stroke=if (rim & 0xFFL) != 0L { rim } else { th.rim }, width=edge_w),
+      ]
+    }))
+  })
+}
+
+///| A connector across a box `width` by `height` (a canvas's two nodes joined): the cubic from `from` to `to` bent
+///| towards `c1` and `c2` (points from its top left), stroked `connector_stroke_w` in `tone`'s colour, a disc
+///| `connector_handle_d` across at each end where `handles`. Its outline is worked out again as its points or the screen
+///| change; its colour is a tint (switched with nothing laid out). It takes no press.
+#render_thread
+pub fn ConnectorCurve(
+  parent : view::View,
+  width~ : Double,
+  height~ : Double,
+  from~ : (Double, Double),
+  to~ : (Double, Double),
+  c1~ : (Double, Double),
+  c2~ : (Double, Double),
+  tone~ : desktop_tokens::Tone = desktop_tokens::Tone::Accent,
+  handles~ : Bool = false,
+) -> view::View {
+  parent.box(fn(v : view::View) -> Unit {
+    let _ = v
+    .fixed(width, height)
+    .shrink(view::Live::Is(0.0))
+    .points(view::Live::Is(false))
+    .shapes(view::Live::By(fn() {
+      let tol = paint::curve_tol(v.pixel_scale())
+      let line = ShapePath::new(tol).move_to(from.0, from.1).cubic_to(c1.0, c1.1, c2.0, c2.1, to.0, to.1)
+      let out = [line.into_shape(stroke=0x000000FFL, width=desktop_tokens::connector_stroke_w)]
+      if handles {
+        let r = desktop_tokens::connector_handle_d / 2.0
+        for end in [from, to] {
+          let disc = ShapePath::new(tol).arc_to(end.0, end.1, r, from=0.0, sweep=2.0 * shape_pi).close()
+          out.push(disc.into_shape(fill=0x000000FFL))
+        }
+      }
+      out
+    }))
+    .tint(view::Live::By(fn() { tone.color(desktop_tokens::theme(v)) }))
+  })
+}
+
+///| A document tab's outline in a box `w` by `h`: its top corners `top_r`, its feet turned out by `foot_r` into the
+///| strip under it (within its box: the tab's body stands `foot_r` in from either side), its curves cut within `tol`:
+///| one closed outline, its foot open onto what it opens.
+pub fn document_tab_outline(w : Double, h : Double, top_r : Double, foot_r : Double, tol : Double) -> paint::Shape {
+  let q = shape_pi / 2.0
+  let w = if w > 0.0 { w } else { 0.0 }
+  let h = if h > 0.0 { h } else { 0.0 }
+  // (its feet turn out no wider than half the tab, nor higher than the tab: on a short tab its sides never run down)
+  let ir = if foot_r < 0.0 { 0.0 } else { foot_r }
+  let ir = if ir * 2.0 > w { w / 2.0 } else { ir }
+  let ir = if ir > h { h } else { ir }
+  let body = w - 2.0 * ir
+  let r = if top_r * 2.0 > body { body / 2.0 } else { top_r }
+  let r = if r > h - ir { h - ir } else { r }
+  let r = if r < 0.0 { 0.0 } else { r }
+  let p = ShapePath::new(tol)
+  let _ = p
+  .move_to(0.0, h)
+  // (the start's foot turning out, the round turned the other way)
+  .arc_to(0.0, h - ir, ir, from=q, sweep=-q)
+  .line_to(ir, r)
+  .arc_to(ir + r, r, r, from=shape_pi, sweep=q)
+  .line_to(w - ir - r, 0.0)
+  .arc_to(w - ir - r, r, r, from=-q, sweep=q)
+  .line_to(w - ir, h - ir)
+  .arc_to(w, h - ir, ir, from=shape_pi, sweep=-q)
+  .close()
+  p.into_shape(fill=0x000000FFL)
+}
+
+///| `v` (a document tab, `TabsLook::Document`) drawn chosen as `chosen` says: one outline of the canvas's colour rising
+///| out of the strip (`document_tab_outline`: its top corners `tabs_doc_top_r`, its feet turned out by the suite's
+///| `doc_tab_inverted_r`, both along the style's ladder), so the chosen tab and what it opens are one surface with no
+///| seam; faded in and out on the small tempo (a tint: nothing laid out). The way it turns on, `0 … 1`, for its words'
+///| ink.
+pub fn document_tab_surface(v : view::View, chosen~ : () -> Bool) -> () -> Double {
+  let way = desktop_tokens::way_on(
+    v,
+    chosen,
+    spec=desktop_tokens::Motion::Small.enter(),
+    back=desktop_tokens::Motion::Small.exit(),
+    tint_by=fn() { desktop_tokens::fade_tint(surface_fill_here(v), desktop_tokens::theme(v).canvas) },
+  )
+  let _ = v
+  .shapes(view::Live::By(fn() {
+    match v.laid_size_told() {
+      Some((w, h)) if w > 0.0 && h > 0.0 => {
+        let th = desktop_tokens::theme(v)
+        [document_tab_outline(w, h, th.corner(desktop_tokens::tabs_doc_top_r), th.corner(th.metrics.doc_tab_inverted_r), paint::curve_tol(v.pixel_scale()))]
+      }
+      _ => []
+    }
+  }))
+  .tint(view::Live::By(fn() { desktop_tokens::with_alpha(desktop_tokens::theme(v).canvas, way.shown(v)) }))
+  fn() { way.shown(v) }
+}
