@@ -8,6 +8,8 @@
 ///|   glyph and words, and directional/asymmetric glyphs in round discs or square icon buttons sit optically centred.
 ///| - Cuts: a rounded ground is never sliced flat by a less-round clip round it, except along a scroll.
 ///| - Rules: a separator line stays inside its ground and aligns with the row's words or the ground's edge.
+///| - Words on grounds: words on a compact coloured ground stay inside it, `tag_pad_min` clear of its ends, and are
+///|   held by it (or by what it backs), never floated over a tag-sized block from outside.
 
 import "desktop_tokens"
 import "halt"
@@ -233,6 +235,139 @@ pub fn alignment_faults(t : ui::Tester) -> Array[String] {
   }
   for f in rule_faults(tree, drawn, grounds, frame_of, sw) {
     out.push(f)
+  }
+  for f in ink_in_ground_faults(tree, drawn) {
+    out.push(f)
+  }
+  for f in sibling_text_ground_faults(tree, drawn) {
+    out.push(f)
+  }
+  out
+}
+
+///| The most a compact ground is across and tall (a tag, a badge, a pill, a key cap, a chip, a button, a field): what
+///| words standing on one are held inside, clear of its sides.
+let align_compact_w : Double = 360.0
+
+///|
+let align_compact_h : Double = 44.0
+
+///| The most a ground is tall that words are never laid over from outside it (a tag's, a badge's, a pill's): a block of
+///| colour with words floated on it as a sibling is a tag drawn by hand.
+let align_tag_h : Double = 32.0
+
+///| The most a tag's ends stand out from its words: a block wider than its words by more than twice this is a band or a
+///| row's highlight behind them, not a tag.
+let align_tag_pad_most : Double = desktop_tokens::sp_12
+
+///| How far words may stand past a ground's side and still be inside it: a quarter point.
+let align_ink_room : Double = 0.25
+
+///| Every run of words standing on a compact coloured ground (`align_compact_w` × `align_compact_h` at most), each
+///| with that ground: the last ground drawn under its middle before it (whatever holds it: an ancestor, or a sibling
+///| laid under it), where that one is compact (words on a menu that opens over a field stand on the menu, not on the
+///| field under it).
+fn align_words_on_grounds(drawn : Array[view::Drawn]) -> Array[(view::Drawn, view::Drawn)] {
+  let out : Array[(view::Drawn, view::Drawn)] = []
+  let under : Array[view::Drawn] = []
+  for d in drawn {
+    if d.words.length() == 0 {
+      if align_is_ground(d) && !align_is_rule(d) && align_ground_alpha(d) > 0.01 {
+        under.push(d)
+      }
+      continue
+    }
+    if d.alpha <= 0.01 || d.w <= 0.5 || d.h <= 0.5 {
+      continue
+    }
+    let cx = d.x + d.w / 2.0
+    let cy = d.y + d.h / 2.0
+    let mut i = under.length() - 1
+    while i >= 0 {
+      let g = under[i]
+      if cx >= g.x && cx <= g.x + g.w && cy >= g.y && cy <= g.y + g.h {
+        if g.w <= align_compact_w && g.h <= align_compact_h && seen_alpha(d) > 0.01 && seen_alpha(g) > 0.01 {
+          out.push((d, g))
+        }
+        break
+      }
+      i = i - 1
+    }
+  }
+  out
+}
+
+///| Words on a compact coloured ground (a tag, a badge, a pill, a key cap) that run past its sides (`tag-overflow`), are
+///| cut short on it (`tag-truncated`, unless a tag held under its `max_width` says it may, `tag_cuts_ctx`), or stand on
+///| one line closer than `tag_pad_min` to its start or end (`tag-pad`): a tag given a width too narrow for its words, a
+///| pad dropped. A ground is never given a width its words do not fit: `Tag` grows with them.
+fn ink_in_ground_faults(tree : view::Tree, drawn : Array[view::Drawn]) -> Array[String] {
+  let out : Array[String] = []
+  for pair in align_words_on_grounds(drawn) {
+    let (d, g) = pair
+    let past = d.x < g.x - align_ink_room ||
+    d.x + d.w > g.x + g.w + align_ink_room ||
+    d.y < g.y - align_ink_room ||
+    d.y + d.h > g.y + g.h + align_ink_room
+    // (cut short where it is laid out narrower than its one line: a headless test's words never run past their box,
+    // they are cut; a tag held under its `max_width` may cut them, `tag_cuts_ctx`)
+    let cut = match tree.view_of(d.id) {
+      Some(v) => align_one_line(d) && !desktop_tokens::tag_cuts_ctx.untracked(v) && v.words_cut_now()
+      None => false
+    }
+    if cut && !past {
+      out.push(
+        "tag-truncated: \"\{d.words}\" at (\{align_tenth(d.x)}, \{align_tenth(d.y)}) \{align_tenth(d.w)}×\{align_tenth(d.h)} is cut short on \{tree.drawn_name(g.id)} at (\{align_tenth(g.x)}, \{align_tenth(g.y)}) \{align_tenth(g.w)}×\{align_tenth(g.h)}: let it grow with its words (`Tag`)",
+      )
+      continue
+    }
+    if past {
+      out.push(
+        "tag-overflow: \"\{d.words}\" at (\{align_tenth(d.x)}, \{align_tenth(d.y)}) \{align_tenth(d.w)}×\{align_tenth(d.h)} runs past \{tree.drawn_name(g.id)} at (\{align_tenth(g.x)}, \{align_tenth(g.y)}) \{align_tenth(g.w)}×\{align_tenth(g.h)}: let it grow with its words (`Tag`)",
+      )
+      continue
+    }
+    if !align_one_line(d) || d.ellipsis_past {
+      continue
+    }
+    let l = d.x - g.x
+    let r = g.x + g.w - (d.x + d.w)
+    let least = if l < r { l } else { r }
+    if least < desktop_tokens::tag_pad_min - align_ink_room {
+      out.push(
+        "tag-pad: \"\{d.words}\" stands \{align_tenth(l)} from the start and \{align_tenth(r)} from the end of \{tree.drawn_name(g.id)} at (\{align_tenth(g.x)}, \{align_tenth(g.y)}) \{align_tenth(g.w)}×\{align_tenth(g.h)}, under \{desktop_tokens::tag_pad_min}",
+      )
+    }
+  }
+  out
+}
+
+///| Words laid over a tag-sized coloured ground (`align_tag_h` tall at most, no wider than its words and two of a tag's
+///| widest ends, `align_tag_pad_most`) that does not hold them (`sibling-overlay`):
+///| a block of colour with words floated on it from outside, which nothing keeps under them as either changes. A layer
+///| that backs what holds the words (a press's wash, a chosen segment's thumb, a row's highlight: as large as one of
+///| the words' holders) is no such block.
+fn sibling_text_ground_faults(tree : view::Tree, drawn : Array[view::Drawn]) -> Array[String] {
+  let out : Array[String] = []
+  for pair in align_words_on_grounds(drawn) {
+    let (d, g) = pair
+    // (a block about as wide as its words: a band behind a wheel's columns, a row's highlight are far wider)
+    if g.h > align_tag_h || g.w > d.w + 2.0 * align_tag_pad_most || g.id == d.id || tree.holds(g.id, d.id) {
+      continue
+    }
+    let mut backs = false
+    for h in drawn {
+      if h.id != g.id && tree.holds(h.id, d.id) && (h.x - g.x).abs() <= 1.0 && (h.y - g.y).abs() <= 1.0 && (h.w - g.w).abs() <= 1.0 && (h.h - g.h).abs() <= 1.0 {
+        backs = true
+        break
+      }
+    }
+    if backs {
+      continue
+    }
+    out.push(
+      "sibling-overlay: text \"\{d.words}\" painted over non-ancestor ground \{tree.drawn_name(g.id)} at (\{align_tenth(g.x)}, \{align_tenth(g.y)}) \{align_tenth(g.w)}×\{align_tenth(g.h)}: wrap it inside a `Tag` or `Badge` instead of an absolute sibling overlay",
+    )
   }
   out
 }

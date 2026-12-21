@@ -303,8 +303,15 @@ below hold in every face; the tracking column is Inter's own and is zero in any 
 | `Title3` | 18 / 24 | −0.018 | 600 (display) | heading | a page section |
 | `Title2` | 20 / 26 | −0.022 | 600 (display) | heading | a page title |
 | `Title1` | 24 / 30 | −0.025 | 600 (display) | heading | a hero figure, a metric |
+| `Micro10` | 10 / 13 | +0.008 | 500 | body | a compact tag, a key cap, a canvas label, dense meta (a chrome role only) |
+| `Micro9` | 9 / 12 | +0.010 | 600 | body | a micro badge, a ruler's tick, an avatar's initials (a chrome role only) |
 
-- Nothing a person reads is under `t_min = 11`. `desktop_audit::assert_desktop_native` fails a screen that draws one.
+- No prose a person reads is under `t_min = 11`. The two micro steps (`micro_text_styles`, never in `text_styles`) are
+  a chrome role's alone: `Label(..., style=Micro9, role=TextRole::Tag)`; the roles `Badge`, `Tag`, `Kbd`, `RulerTick`,
+  `CanvasLabel`, `AvatarInitials`, `Meta` may go down to `t_micro_min = 9` (`t_min_for(role)`), `Prose` (the default)
+  never under 11. `Label` says its role and a micro step on its own node (`text_role_ctx`, `text_micro_ctx`);
+  `desktop_audit::assert_desktop_native` fails words under their role's floor, and a micro step asked as `Prose` (drawn
+  at 11 by `scaled_font_size_for`, never quietly passed). `scaled_font_size` keeps the eight steps' sizes as they were.
 - Weights by name only: `w_regular` 400, `w_medium` 500, `w_semibold` 600, `w_bold` 700, and `w_heavy` 800 and
   `w_black` 900 for a display weight's titles and figures alone (`snap_weight` keeps a weight to these six). Roles:
   `w_commit` (600, what a committing control says), `w_choice` (500, a chip, a segment, a tab), `w_section` (500),
@@ -350,7 +357,7 @@ number breaks a style.
 | Step | pt | Role token | What |
 |---|---|---|---|
 | `None` | 0 | | |
-| `Xxs` | 2 | | a hairline mark's ends, a swatch's inner rim |
+| `Xxs` | 2 | `r_xxs` | a hairline mark's ends, a swatch's inner rim, an editor's near-square tag (`TagRadius::Micro2`) |
 | `Xs` | 4 | `r_xs` | a check box, a key cap, a little badge, an inline code run |
 | `Sm` | 6 | `r_s` | a menu's row, a tag, a tooltip, a compact button |
 | `Md` | 8 | `r_m` | a control's box: a button, a field, a select, a segmented track, a toast |
@@ -359,6 +366,9 @@ number breaks a style.
 | `Xl` | 16 | `r_xl` | a panel, a large card, the command palette, a composer |
 | `X2l` | 20 | | what a style two steps rounder makes of a card |
 | `Full` | 9999 | `r_capsule(h)` = `h / 2` | a switch, a pill, a badge, an avatar |
+
+`r_micro` (2.5) is the one corner off the even steps: a dense inline tag's (`TagRadius::Micro25`). A tag's micro
+corners are never rounded along the ladder by a style, only squared by a square one (`TagRadius::in_theme`).
 
 Rules:
 
@@ -452,6 +462,7 @@ An accent focus line is 1.5pt (`field_accent_focus_w`), inside the box.
 | Composer | corner 16, padding 8, 1 to 8 lines, buttons 28 |
 | Charts | card padding 16, corner 12; chart 220 tall, polar 200, KPI 160, sparkline 96 × 32; bars corner 4, line stroke 2, area fill 22% |
 | Key cap | 20 tall, Caption 500 in the monospaced face, corner 4, a 1pt lip under it |
+| Tag | never a width: as wide as its parts (`TagPart`), `tag_part_gap` 4 apart, at least as wide as tall; `TagSize::Micro14` 14 tall, Micro 9, 4 in; `Small16` 16, Micro 10, 6 in (default); `Regular20` 20, Caption, 8 in; glyph 12, dot 6; corners `TagRadius` (2, 2.5, 4, pill); `TagFill` `Solid` / `Soft` / `Outline`; words at least `tag_pad_min` 3 from its ends |
 | Avatar | `S` 24, `M` 32, `L` 48; badge dot 8 with a 2pt ring; `AvatarShape::Rounded` a corner of 4 / 8 / 12 (`avatar_rounded_r`), moved by the look's corners |
 | Progress, spinner | bar 4 tall; ring 16 with a 2pt stroke; spinner 16, stroke 1.5, one turn in 800 ms |
 | Skeleton | line 12 tall, corner 4, breathing to 55% over 1600 ms |

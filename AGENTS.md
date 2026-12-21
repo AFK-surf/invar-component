@@ -47,7 +47,8 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   - type `TextStyle`: Caption 11, Footnote 12, Body 13, Callout 14, Headline 16, Title3 18, Title2 20, Title1 24, in
     Inter Variable, each at its own tracking (`TextStyle::tracking`); weights `w_regular` / `w_medium` / `w_semibold` /
     `w_bold`, and `w_light` / `w_heavy` / `w_black` for a display weight's titles and figures alone (`DisplayWeight`);
-    nothing under 11pt.
+    no prose under 11pt: the micro steps Micro9 9 and Micro10 10 are a chrome role's alone (`TextRole`: a badge, a tag,
+    a key cap, a ruler's tick), said through `Label(..., role=)` and held by `desktop_audit` (`t_min_for`).
   - spacing `Spacing` (18 steps, `0` … `160`, every even step to `12`) or `sp_*`.
   - corners `Radius` (`0/2/4/6/8/10/12/16/20/9999`) by role `r_xs` … `r_dialog` (a menu, a dropdown, a popover
     `menu_r` / `float_r`, `r_ml` 10), concentric inside (`concentric`,
