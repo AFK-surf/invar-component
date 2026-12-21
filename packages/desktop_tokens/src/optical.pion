@@ -1,6 +1,15 @@
-///| Optical centring of glyphs inside discs, squares and capsules (`Glyph(..., optical=true)` in `desktop_ui`): shifts
-///| for directional or asymmetric glyphs, each a share of the glyph's `size` (the 24-unit icon grid), so the correction
-///| scales along the glyph ladder. Never a `dx` or `dy` written as a number in a component.
+import "ui_context"
+import "view"
+
+///| Optical centring of glyphs inside discs, squares and capsules (`Glyph(..., optical=.Auto)` in `desktop_ui`): an
+///| explicit decision per glyph (`Optical`), never a reflex. A symmetric glyph (`plus`, `close`, `search`, `check`) is
+///| centred by its geometry (`Optical::Off`, the default); a directional or asymmetric one alone in a disc or a square
+///| (`play-filled`, `chevron-*`, `arrow-*`, `send`) takes `Optical::Auto`, moved part of the way from its ink box's
+///| middle towards its perceptual centre by the suite's `OpticalStrength` (`Balanced`, half way, by default), so a
+///| vector drawn already off its grid's middle is never pushed twice; a glyph a reference was measured off takes
+///| `Optical::Measured`. The shifts below are what a built-in glyph's perceptual centre is said to be, each a share of
+///| the glyph's `size` (the 24-unit icon grid), so the correction scales along the glyph ladder. Never a `dx` or `dy`
+///| written as a number in a component.
 ///|
 ///| - `optical_chevron_shift`: an open chevron's mass sits on its open side; nudge it towards its point.
 ///| - `optical_arrow_shift`: an arrow carries more stroke at its head; nudge it back towards the middle.
@@ -36,4 +45,125 @@ pub let optical_most : Double = 2.0 / 24.0
 pub fn optical_shift(share : Double, size : Double) -> Double {
   let s = if share > optical_most { optical_most } else if share < -optical_most { -optical_most } else { share }
   s * size
+}
+
+///| How a `Glyph` is centred in what holds it, said once per glyph (one decision: an automatic centring and a hand
+///| nudge never stack).
+#derive(Eq)
+pub enum Optical {
+  ///| Centred by its geometry as drawn: a symmetric glyph, a vector already balanced in its own grid (a brand's play
+  ///| mark, an exported design), a glyph inline with words, or a 1:1 port's raw parity.
+  Off
+  ///| Moved from its ink box's middle towards its perceptual centre by the subtree's `OpticalStrength`
+  ///| (`optical_strength_ctx`, `Balanced` by default): what a directional glyph alone in a disc or a square takes.
+  Auto
+  ///| A shift measured off a reference, `(dx, dy)` as shares of the glyph's size (the 24-unit grid), each held to
+  ///| `optical_most`.
+  Measured(Double, Double)
+}
+
+///| How far an `Optical::Auto` glyph is moved from its ink box's middle towards its perceptual centre, said by the suite
+///| (`SuitePreset::optical_strength`): a closed choice, switched live with nothing laid out.
+#derive(Eq)
+pub enum OpticalStrength {
+  ///| Not at all: every glyph's ink box centred by its geometry.
+  Off
+  ///| Half way (the default): between the ink box's middle and the perceptual centre, where a directional glyph reads
+  ///| centred without being pushed past it (a play triangle's back no longer heavier than its tip, nor its tip further
+  ///| out than its back).
+  Balanced
+  ///| All the way: the perceptual centre on the holder's middle (the strongest push, for a look that asks for it).
+  Full
+}
+
+///| The share of the way from the ink box's middle to the perceptual centre it moves a glyph.
+pub fn OpticalStrength::factor(self : OpticalStrength) -> Double {
+  match self {
+    Off => 0.0
+    Balanced => optical_balanced
+    Full => 1.0
+  }
+}
+
+///| Its name, as Pion writes it.
+pub fn OpticalStrength::name(self : OpticalStrength) -> String {
+  match self {
+    Off => "Off"
+    Balanced => "Balanced"
+    Full => "Full"
+  }
+}
+
+///| `Balanced`'s share: half way between a glyph's ink box middle and its perceptual centre (a reference media app's
+///| play button measures about `0.53`).
+pub let optical_balanced : Double = 0.5
+
+///| Every optical strength, the default first (as a code counts them: never reordered, a new one only added at the end).
+pub let optical_strengths : Array[OpticalStrength] = [OpticalStrength::Balanced, OpticalStrength::Off, OpticalStrength::Full]
+
+///| The optical strength a subtree's `Optical::Auto` glyphs are moved by: the nearest `provide_theme_by` above it, else
+///| `Balanced`. Broadcast so a switch reaches every glyph at once; only a glyph reads it, and redraws its shapes alone
+///| (nothing laid out).
+pub let optical_strength_ctx : ui_context::Context[OpticalStrength] = ui_context::Context::new(
+  fn() { OpticalStrength::Balanced },
+  same=fn(a : OpticalStrength, b : OpticalStrength) -> Bool { a == b },
+  broadcast=true,
+)
+
+///| The optical strength `v` is drawn in now (tracked).
+pub fn optical_strength(v : view::View) -> OpticalStrength {
+  optical_strength_ctx.get(v)
+}
+
+///| How a glyph's node was said to be centred (`Glyph` writes it on its own node), read by `desktop_audit` to hold each
+///| glyph to what was said of it.
+pub let optical_mode_ctx : ui_context::Context[Optical] = ui_context::Context::new(
+  fn() { Optical::Off },
+  same=fn(a : Optical, b : Optical) -> Bool { a == b },
+)
+
+///| The shift `(dx, dy)`, in points, that `optical` asks of a glyph `size` square whose ink box's middle is
+///| `(box_cx, box_cy)` and whose perceptual centre stands `(full_dx, full_dy)` off the box's middle (what moves its
+///| perceptual centre onto the middle of its box), at `strength`. `Auto` aims the ink box's middle at
+///| `size / 2 + strength × (box_c − perceptual_c)`: a glyph drawn already off its grid's middle (its ink box's middle
+///| past the box's) is moved back by what it was drawn off, never pushed again by it. Its ink box's
+///| middle is never aimed past `optical_most` off the box's (wherever its outline was put, so two outlines of one glyph
+///| land alike); the shift is held to `optical_most` and to the room `(room_lo_x, room_hi_x, room_lo_y, room_hi_y)` its
+///| ink leaves in its box.
+pub fn optical_auto_shift(
+  size : Double,
+  box_cx : Double,
+  box_cy : Double,
+  full_dx : Double,
+  full_dy : Double,
+  strength : Double,
+  room~ : (Double, Double, Double, Double) = (1.0e9, 1.0e9, 1.0e9, 1.0e9),
+) -> (Double, Double) {
+  let half = size / 2.0
+  // (the perceptual centre the full shift says, on the glyph's own grid)
+  let pcx = half - full_dx
+  let pcy = half - full_dy
+  // (where its ink box's middle is aimed, never more than `optical_most` off the middle, wherever its outline was put)
+  let most = optical_most * size
+  let aim = fn(d : Double) -> Double { if d > most { most } else if d < -most { -most } else { d } }
+  let dx = half + aim(strength * (box_cx - pcx)) - box_cx
+  let dy = half + aim(strength * (box_cy - pcy)) - box_cy
+  let (lo_x, hi_x, lo_y, hi_y) = room
+  (optical_held(dx, size, lo_x, hi_x), optical_held(dy, size, lo_y, hi_y))
+}
+
+///| `d` held to `optical_most` of `size` and to `lo` back and `hi` forward.
+fn optical_held(d : Double, size : Double, lo : Double, hi : Double) -> Double {
+  let most = optical_most * size
+  let back = if lo < most { lo } else { most }
+  let fwd = if hi < most { hi } else { most }
+  let back = if back > 0.0 { back } else { 0.0 }
+  let fwd = if fwd > 0.0 { fwd } else { 0.0 }
+  if d < -back {
+    -back
+  } else if d > fwd {
+    fwd
+  } else {
+    d
+  }
 }

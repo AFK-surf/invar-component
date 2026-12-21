@@ -64,7 +64,7 @@ def base_fixture():
         "packages/desktop_ui/src/text.pion": (
             'import "desktop_tokens"\n'
             "pub fn Label(parent : Int) -> Int { let _ = desktop_tokens::rule_w\n parent }\n"
-            "pub fn Glyph(parent : Int, name : String, optical~ : Bool = false) -> Int { let _ = (name, optical)\n parent }\n"
+            "pub fn Glyph(parent : Int, name : String, optical~ : desktop_tokens::Optical = desktop_tokens::Optical::Off) -> Int { let _ = (name, optical)\n parent }\n"
         ),
         "packages/desktop_ui/src/a_liquid_glass.pion": (
             'import "view"\n'
@@ -489,6 +489,18 @@ def test_optical_governance():
             "packages/desktop_ui/src/m_sq_disc.pion",
             'pub fn Sq(p : view::View) -> Unit {\n  let _ = p.box(fn(b : view::View) -> Unit {\n    let _ = b.fixed(d, d).center()\n    let _ = Glyph(b, name="arrow-up")\n  })\n}\n',
         ),
+        # An automatic centring with a hand nudge stacked on it: in the call, or chained after it.
+        ("OPTICAL_AUTO_STACKED", "packages/desktop_ui/src/m_stack_dx.pion", 'pub fn S(p : Int) -> Int { Glyph(p, name="play-filled", optical=.Auto, dx=tok) }\n'),
+        (
+            "OPTICAL_AUTO_STACKED",
+            "packages/desktop_ui/src/m_stack_margin.pion",
+            'pub fn S(p : Int) -> Int { Glyph(p, name="play-filled", optical=desktop_tokens::Optical::Auto).margin(view::Live::Is((1.0, 0.0, -1.0, 0.0))) }\n',
+        ),
+        (
+            "OPTICAL_AUTO_STACKED",
+            "packages/desktop_ui/src/m_stack_off.pion",
+            'pub fn S(p : Int) -> Int { Glyph(p, name="send", optical=.Auto).drawn_off(view::Live::Is((0.5, 0.0))) }\n',
+        ),
         (
             "MULTILINE_MIDDLE_ALIGN",
             "packages/desktop_ui/src/m_ml_bad.pion",
@@ -510,15 +522,20 @@ def test_optical_governance():
         files["packages/desktop_ui/src/m_disc_ok.pion"] = (
             'pub fn D(p : Int) -> Int {\n'
             '  let _ = round_disc(p)\n'
-            '  let _ = Glyph(p, "chevron-right", optical=true)\n'
-            '  Glyph(p, "x") // optical-exempt\n'
+            '  let _ = Glyph(p, name="chevron-right", optical=.Auto)\n'
+            '  let _ = Glyph(p, name="chevron-right") // optical-exempt\n'
+            '  Glyph(p, name="close")\n'
             '}\n'
             'pub fn Sq(p : view::View) -> Unit {\n'
             '  let _ = p.box(fn(b : view::View) -> Unit {\n'
             '    let _ = b.fixed(d, d).center()\n'
-            '    let _ = Glyph(b, name="arrow-up", optical=true)\n'
+            '    let _ = Glyph(b, name="arrow-up", optical=desktop_tokens::Optical::Off)\n'
+            '    let _ = Glyph(b, name="play-filled", optical=.Measured(desktop_tokens::optical_play_shift, 0.0))\n'
+            '    let _ = Glyph(b, name="plus")\n'
+            '    let _ = Glyph(b, name="arrow-up-down")\n'
             '  })\n'
             '}\n'
+            'pub fn Auto(p : Int) -> Int { Glyph(p, name="send", optical=.Auto).alpha(shown) }\n'
             'pub fn Ml(p : view::View) -> Unit {\n'
             '  let _ = p.box(fn(line : view::View) -> Unit {\n'
             '    let _ = line.row(view::Live::Is(true)).lines_up_first_line(view::Live::Is(true))\n'
@@ -529,7 +546,7 @@ def test_optical_governance():
         )
         write_tree(root, files)
         rc, out = run_arch(root)
-        assert rc == 0, f"expected optical=true / optical-exempt / lines_up_first_line to pass:\n{out}"
+        assert rc == 0, f"expected said optical decisions / symmetric glyphs / optical-exempt / lines_up_first_line to pass:\n{out}"
 
 
 # --- check_invar_rev -------------------------------------------------------------------------------------------------

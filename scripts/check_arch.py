@@ -24,8 +24,9 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
      look shows under a finger too (`HOVER_WITHOUT_PRESS`), what a hover fades in takes presses only while it is seen
      (`HOVER_CLICK_THROUGH`: no transparent control that still catches the click), a hand pointer only on what presses
      (`CURSOR_ON_STATIC`).
-  8. Optical & multi-line alignment said once (`OPTICAL_LOCAL_FN`, `OPTICAL_LITERAL_DX`, `OPTICAL_DISC_MISSING`,
-     `MULTILINE_MIDDLE_ALIGN`).
+  8. Optical & multi-line alignment said once (`OPTICAL_LOCAL_FN`, `OPTICAL_LITERAL_DX`, `OPTICAL_DISC_MISSING`: a
+     directional or asymmetric glyph alone in a disc or a square says its `optical=` decision, `OPTICAL_AUTO_STACKED`:
+     an `Optical::Auto` glyph is never nudged by hand on top, `MULTILINE_MIDDLE_ALIGN`).
 
 usage: python3 scripts/check_arch.py [--root DIR]
 """
@@ -703,8 +704,29 @@ SQUARE_DISC_BLOCK_RE = re.compile(r"\bfn\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?::\
 FIXED_SQUARE_RE = re.compile(r"\.fixed\s*\(\s*([A-Za-z0-9_:.()]+)\s*,\s*\1\s*\)")
 ROW_MIDDLE_RE = re.compile(r"\.row\s*\(\s*view::Live::Is\s*\(\s*true\s*\)\s*\)")
 ALONG_MIDDLE_RE = re.compile(r"\.lines_up\s*\(\s*view::Live::Is\s*\(\s*Some\s*\(\s*view::Along::Middle\s*\)\s*\)\s*\)")
+# Glyphs whose geometric middle is not where they read centred: alone in a disc or a square, each says its decision
+# (`optical=.Auto`, `.Off` or `.Measured(...)`); a symmetric glyph (`plus`, `close`, `search`, `check`) needs none.
+ASYMMETRIC_GLYPHS_RE = re.compile(
+    r"^(?:play(?:-filled)?|chevron-[a-z-]+|arrow-(?:left|right|up|down|up-right|up-left|down-right|down-left)(?:-circle)?|send|delete-left(?:-filled)?|reply"
+    r"|log-in|log-out|alert-triangle(?:-filled)?|volume(?:-[a-z0-9]+)?|skip-(?:back|forward)(?:-filled)?)$"
+)
+# (the name said `name="…"`, or as the second positional argument: `Glyph(p, "…")`)
+GLYPH_NAME_LITERAL_RE = re.compile(r'(?:\bname\s*=\s*|\A\(\s*[^,()"]+,\s*)"([^"]*)"')
+OPTICAL_SAID_RE = re.compile(r"\boptical\s*=")
+OPTICAL_AUTO_RE = re.compile(r"\boptical\s*=\s*(?:desktop_tokens::Optical::|Optical::|\.)Auto\b")
+GLYPH_DXY_ARG_RE = re.compile(r"\b(?:dx|dy)\s*=")
+CHAINED_NUDGE_RE = re.compile(r"\A\s*\.(?:margin|drawn_off|offset)\s*\(")
 LEAD_MARK_RE = re.compile(r"\b(?:Glyph|Spinner|check_box|radio_mark)\s*\(")
 MULTILINE_TEXT_RE = re.compile(r"\b(?:lines\s*=\s*Lines::(?:Wrap|Max\s*\()|wrap\s*=\s*true)\b")
+
+
+def _glyph_said(call):
+    """Whether a `Glyph(...)` call needs no `optical=` said: one that says it, one turned (its middle the turn's), or
+    one of a symmetric or unknown-at-compile-time name (a component's own `name` parameter is said where it calls)."""
+    if OPTICAL_SAID_RE.search(call) or re.search(r"\bturn\s*=", call):
+        return True
+    m = GLYPH_NAME_LITERAL_RE.search(call)
+    return not (m and ASYMMETRIC_GLYPHS_RE.match(m.group(1)))
 
 
 def check_optical_governance(root):
@@ -716,26 +738,33 @@ def check_optical_governance(root):
             raw = f.read()
         stripped = cl.strip_pion_source(raw, keep_strings=True)
         for m in OPTICAL_LOCAL_FN_RE.finditer(stripped):
-            faults.append(f"[OPTICAL_LOCAL_FN] {rel}:{_line_at(stripped, m.start())}: local optical helper outside `text.pion`; use `Glyph(..., optical=true)`")
+            faults.append(f"[OPTICAL_LOCAL_FN] {rel}:{_line_at(stripped, m.start())}: local optical helper outside `text.pion`; use `Glyph(..., optical=.Auto)`")
         for m in GLYPH_CALL_RE.finditer(stripped):
             call = _balanced_call(stripped, m.end() - 1)
             if "parent : view::View" in call:
                 continue
             if GLYPH_LITERAL_DXY_RE.search(call):
-                faults.append(f"[OPTICAL_LITERAL_DX] {rel}:{_line_at(stripped, m.start())}: literal `dx`/`dy` in `Glyph(...)`; use `optical=true` or a `desktop_tokens::optical_*` token")
+                faults.append(f"[OPTICAL_LITERAL_DX] {rel}:{_line_at(stripped, m.start())}: literal `dx`/`dy` in `Glyph(...)`; say `optical=.Auto` or `optical=.Measured(...)` (shares in `desktop_tokens/src/optical.pion`)")
+            if OPTICAL_AUTO_RE.search(call):
+                after = stripped[m.end() - 1 + len(call):]
+                if GLYPH_DXY_ARG_RE.search(call) or CHAINED_NUDGE_RE.match(after):
+                    faults.append(
+                        f"[OPTICAL_AUTO_STACKED] {rel}:{_line_at(stripped, m.start())}: an `Optical::Auto` glyph nudged by hand on top "
+                        f"(`dx`/`dy`, `.margin`, `.drawn_off`); one decision: `Auto`, or `Measured(dx, dy)` alone"
+                    )
         raw_lines = raw.splitlines()
         seen_disc = set()
         for start_line, stmt in top_level_statements(stripped, include_bodies=True):
             if DISC_HELPER_RE.search(stmt):
                 for m in GLYPH_CALL_RE.finditer(stmt):
                     call = _balanced_call(stmt, m.end() - 1)
-                    if "optical=true" in call or re.search(r"\bturn\s*=", call):
+                    if _glyph_said(call):
                         continue
                     lineno = start_line + stmt[: m.start()].count("\n")
                     if 0 < lineno <= len(raw_lines) and "optical-exempt" in raw_lines[lineno - 1]:
                         continue
                     seen_disc.add(lineno)
-                    faults.append(f"[OPTICAL_DISC_MISSING] {rel}:{lineno}: `Glyph(...)` inside a round disc without `optical=true`")
+                    faults.append(f"[OPTICAL_DISC_MISSING] {rel}:{lineno}: an asymmetric `Glyph(...)` inside a round disc says no `optical=` (`.Auto`, `.Off` or `.Measured`)")
         # Also catch desktop fixed-square centred containers (`.fixed(d, d)` + `.center()`) holding a `Glyph(...)`
         for bm in SQUARE_DISC_BLOCK_RE.finditer(stripped):
             vname = bm.group(1)
@@ -747,7 +776,7 @@ def check_optical_governance(root):
                     # re-slice from the actual '(' of Glyph(
                     open_p = body.find("(", gm.start())
                     call = _balanced_call(body, open_p)
-                    if "optical=true" in call or re.search(r"\bturn\s*=", call):
+                    if _glyph_said(call):
                         continue
                     lineno = _line_at(stripped, bm.end() - 1 + gm.start())
                     if lineno in seen_disc:
@@ -756,7 +785,7 @@ def check_optical_governance(root):
                         continue
                     seen_disc.add(lineno)
                     faults.append(
-                        f"[OPTICAL_DISC_MISSING] {rel}:{lineno}: `Glyph({vname}, ...)` inside a centred square/round icon container without `optical=true`"
+                        f"[OPTICAL_DISC_MISSING] {rel}:{lineno}: an asymmetric `Glyph({vname}, ...)` inside a centred square/round icon container says no `optical=` (`.Auto`, `.Off` or `.Measured`)"
                     )
             # Multi-line prose row check: a single row block using `Along::Middle` directly pairing a leading mark with
             # a wrapping / multi-line `Label` must use `lines_up_first_line(view::Live::Is(true))` instead.
