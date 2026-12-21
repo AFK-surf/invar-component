@@ -30,6 +30,8 @@ EXPECTED = {
 # WOFF2, served beside the boot page so its words are set in the face the app's then are, at the app's tracking.
 FACE_WOFF2 = Path(__file__).resolve().parent.parent / 'desktop_tokens' / 'fonts' / 'InterVariable.woff2'
 GRADIENTS_DIR = Path(__file__).resolve().parent / 'assets' / 'gradients'
+# The #/create Liquid Glass wallpaper (fixed filename matching web.sh; already JPEG-compressed, no .gz/.br twins).
+AQUA_WALLPAPER_JPG = Path(__file__).resolve().parent / 'assets' / 'os-x-panther-aqua.jpg'
 # The boot page's letter spacing by size, in em: desktop_tokens' TextStyle::tracking (type.pion), the size's nearest
 # style at or under it (tracking_at).
 TRACKING_EM = {11: '.004em', 12: '-.002em', 13: '-.006em', 14: '-.01em', 16: '-.014em', 18: '-.018em', 20: '-.022em', 24: '-.025em'}
@@ -755,6 +757,10 @@ def prepare_release(root: Path, d: Path, keep_font_preload: bool = False) -> dic
             if not dst_jpg.is_file():
                 shutil.copy2(jpg, dst_jpg)
 
+    # The #/create Liquid Glass wallpaper (fixed filename matching web.sh; already JPEG-compressed, no .gz/.br twins)
+    if AQUA_WALLPAPER_JPG.is_file() and not (d / 'os-x-panther-aqua.jpg').is_file():
+        shutil.copy2(AQUA_WALLPAPER_JPG, d / 'os-x-panther-aqua.jpg')
+
     # Generate SFDELTA1 patches against previous WASM bases
     manifest['deltas'] = generate_wasm_deltas(root, d, d / 'invar_playground.wasm', wasm_sha, wasm_gz_len)
 
@@ -882,6 +888,8 @@ def main() -> None:
             dst_grad.mkdir(parents=True, exist_ok=True)
             for jpg in sorted(src_grad.glob('*.jpg')):
                 shutil.copy2(jpg, dst_grad / jpg.name)
+        if (src_dir / 'os-x-panther-aqua.jpg').is_file():
+            shutil.copy2(src_dir / 'os-x-panther-aqua.jpg', d / 'os-x-panther-aqua.jpg')
         manifest = prepare_release(root, d, keep_font_preload=keep_font)
         prev = os.readlink(root / 'current') if (root / 'current').is_symlink() else '(none)'
         print(prev, '->', version, f'deltas={len(manifest["deltas"])}')
