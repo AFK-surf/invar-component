@@ -1,0 +1,310 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Three looks to choose (`titles`), `chosen` the one chosen, in a page `w` wide (`page_x` in).
+fn choice_tiles_test_phone(
+  chosen : signals::Signal[Int],
+  titles~ : Array[String] = ["Light", "Dark", "System"],
+  w~ : Double = 393.0,
+  dark~ : Bool = false,
+  android~ : Bool = false,
+) -> ui::Tester {
+  let icons = ["sun", "moon", "settings"]
+  ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      let _ = p.fill().padding(view::Live::Is((mobile_tokens::page_x, 200.0, mobile_tokens::page_x, 0.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let options : Array[ChoiceTile] = []
+      for i, s in titles {
+        options.push(ChoiceTile::new(s, icon=icons[i % 3]))
+      }
+      let _ = ChoiceTiles(p, options~, chosen=fn() { chosen.get() }, on_choose=fn(i) { chosen.set(i) }, label="Appearance")
+    })
+  }, w~, h=852.0, platform=if android { 2 } else { 1 }, dark~)
+}
+
+///| The ring as it is seen most: its rect and how opaque.
+fn choice_tiles_test_ring(t : ui::Tester, th : mobile_tokens::Theme) -> (Double, Double, Double, Double, Double) {
+  let mut best = (0.0, 0.0, 0.0, 0.0, -1.0)
+  for d in t.drawn() {
+    if d.edge == (mobile_tokens::choice_tile_ring, th.accent) && mobile_audit::seen_alpha(d) > best.4 {
+      best = (d.x, d.y, d.w, d.h, mobile_audit::seen_alpha(d))
+    }
+  }
+  best
+}
+
+///| The tiles' grounds, start to end.
+fn choice_tiles_test_tiles(t : ui::Tester, th : mobile_tokens::Theme) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.ground == th.well && d.radius == mobile_tokens::choice_tile_r {
+      out.push(d)
+    }
+  }
+  out
+}
+
+test "choice_tiles: tiles alike across the column 12 apart, the well grey with a control's corners, glyph over name; the chosen ringed 2pt in the accent inside its corners; said as a radio group" {
+  for android in [false, true] {
+    for dark in [false, true] {
+      let th = mobile_tokens::Theme::of(dark)
+      let chosen = signals::signal(1)
+      let t = choice_tiles_test_phone(chosen, dark~, android~)
+      let _ = t.frames(3, ms=16.0)
+      let tiles = choice_tiles_test_tiles(t, th)
+      debug_assert(tiles.length() == 3, "three tiles: \{tiles.length()}")
+      let tw = (393.0 - 40.0 - 24.0) / 3.0
+      for i, d in tiles {
+        debug_assert(alert_test_near(d.x, 20.0 + i.to_double() * (tw + 12.0)) && alert_test_near(d.w, tw), "tile \{i}: \{d.x} \{d.w}")
+        debug_assert(d.h >= mobile_tokens::choice_tile_h - 0.01 && d.radius == 16.0, "96 tall at least, r16")
+      }
+      let (rx, ry, rw, rh, ra) = choice_tiles_test_ring(t, th)
+      debug_assert(ra == 1.0 && alert_test_near(rx, tiles[1].x) && alert_test_near(ry, tiles[1].y) && alert_test_near(rw, tw) && alert_test_near(rh, tiles[1].h), "the ring round Dark: \{rx} \{ry} \{rw} \{rh}")
+      let radios = t.all(view::Role::Radio)
+      debug_assert(radios.length() == 3 && t.all(view::Role::RadioGroup, label="Appearance").length() == 1, "three radios in a group")
+      debug_assert(t.all(view::Role::Radio, label="Dark", checked=view::Check::On).length() == 1 && t.all(view::Role::Radio, label="Light", checked=view::Check::Off).length() == 1, "Dark chosen")
+      for r in radios {
+        debug_assert(r.rect.3 >= (if android { 48.0 } else { 44.0 }), "a finger's reach")
+      }
+      let name = alert_test_words(t, "System")
+      debug_assert(name.words_look.weight == 600 && name.y > tiles[2].y + 12.0 + 28.0, "the name under the glyph")
+      mobile_audit::assert_mobile_native(t, android~, label="choice tiles android=\{android} dark=\{dark}")
+      mobile_audit::assert_idle_quiet(t, label="choice tiles at rest")
+      t.dispose()
+    }
+  }
+}
+
+test "choice_tiles: a press chooses, the ring sliding there on the host's frames and nothing laid out; turned mid-way it goes on from where it is drawn; a press washes the tile, never scaling it" {
+  let chosen = signals::signal(0)
+  let t = choice_tiles_test_phone(chosen)
+  t.set_frame_period(1000.0 / 120.0)
+  let _ = t.frames(3, ms=16.0)
+  let th = mobile_tokens::Theme::light()
+  let pitch = (393.0 - 40.0 - 24.0) / 3.0 + 12.0
+  debug_assert(alert_test_near(choice_tiles_test_ring(t, th).0, 20.0), "round Light")
+  let xs = mobile_audit::assert_host_driven_motion(t, act=fn() { t.click(view::Role::Radio, label="System") }, probe=fn() { choice_tiles_test_ring(t, th).0 }, ms=600.0, min_travel=2.0 * pitch - 1.0, label="ring slides")
+  debug_assert(chosen.untracked() == 2 && alert_test_near(xs[xs.length() - 1], 20.0 + 2.0 * pitch), "round System: \{xs[xs.length() - 1]}")
+  mobile_audit::assert_idle_quiet(t, label="ring slid")
+  // (back to Light mid-way, then Dark: on from where it is drawn)
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.click(view::Role::Radio, label="Light") }, frames=5, label="ring back")
+  let mid = choice_tiles_test_ring(t, th).0
+  debug_assert(mid > 20.0 + 0.2 * pitch && mid < 20.0 + 1.9 * pitch, "on its way back: \{mid}")
+  t.click(view::Role::Radio, label="Dark")
+  let _ = t.frame()
+  let turned = choice_tiles_test_ring(t, th).0
+  debug_assert((turned - mid).abs() < 0.5 * pitch, "turned from where it is drawn: \{mid} then \{turned}")
+  let _ = t.frames(90)
+  debug_assert(alert_test_near(choice_tiles_test_ring(t, th).0, 20.0 + pitch), "round Dark")
+  mobile_audit::assert_idle_quiet(t, label="ring turned")
+  // (held: the tile's ground washed, its size kept)
+  let tile = choice_tiles_test_tiles(t, th)[0]
+  t.touch(0, tile.x + tile.w / 2.0, tile.y + tile.h / 2.0)
+  let _ = t.frames(20)
+  let mut washed = false
+  for d in t.drawn() {
+    if d.radius == 16.0 && d.ground == mobile_tokens::over(th.well, th.press) {
+      washed = alert_test_near(d.w, tile.w) && alert_test_near(d.x, tile.x)
+    }
+  }
+  debug_assert(washed, "washed, never scaled")
+  t.touch(2, tile.x + tile.w / 2.0, tile.y + tile.h / 2.0)
+  let _ = t.frames(90)
+  debug_assert(chosen.untracked() == 0, "Light chosen")
+  mobile_audit::assert_idle_quiet(t, label="pressed at rest")
+  t.dispose()
+}
+
+test "choice_tiles: with motion reduced the ring never travels, it fades across" {
+  let chosen = signals::signal(0)
+  let t = choice_tiles_test_phone(chosen)
+  t.set_reduce_motion(true)
+  let _ = t.frames(3, ms=16.0)
+  let th = mobile_tokens::Theme::light()
+  let pitch = (393.0 - 40.0 - 24.0) / 3.0 + 12.0
+  t.click(view::Role::Radio, label="System")
+  let mut faded = false
+  for _i = 0; _i < 20; _i = _i + 1 {
+    let _ = t.frame(ms=16.0)
+    for d in t.drawn() {
+      if d.edge == (mobile_tokens::choice_tile_ring, th.accent) && mobile_audit::seen_alpha(d) > 0.01 {
+        debug_assert(alert_test_near(d.x, 20.0) || alert_test_near(d.x, 20.0 + 2.0 * pitch), "never between: \{d.x}")
+        faded = faded || mobile_audit::seen_alpha(d) < 0.99
+      }
+    }
+  }
+  debug_assert(faded, "faded across")
+  mobile_audit::assert_idle_quiet(t, label="choice tiles reduced")
+  t.dispose()
+}
+
+test "choice_tiles: long English and Chinese names wrap inside their tiles at 320, 390 and 430 and under Dynamic Type 1.3, the tiles one height, the ring as tall" {
+  for w in [320.0, 390.0, 430.0] {
+    for titles in [["Light appearance", "Dark appearance everywhere", "Match the system"], ["浅色外观", "在所有地方使用深色外观", "跟随系统设置"]] {
+      let chosen = signals::signal(1)
+      let t = choice_tiles_test_phone(chosen, titles~, w~)
+      t.set_font_scale(1.3)
+      let _ = t.frames(4, ms=16.0)
+      let th = mobile_tokens::Theme::light()
+      let tiles = choice_tiles_test_tiles(t, th)
+      debug_assert(tiles.length() == 3 && alert_test_near(tiles[0].h, tiles[1].h) && alert_test_near(tiles[1].h, tiles[2].h), "one height at \{w}")
+      for i, s in titles {
+        let d = alert_test_words(t, s)
+        debug_assert(d.x >= tiles[i].x + 12.0 - 0.5 && d.x + d.w <= tiles[i].x + tiles[i].w - 12.0 + 0.5 && d.y + d.h <= tiles[i].y + tiles[i].h - 12.0 + 0.5, "\"\{s}\" inside its tile at \{w}")
+      }
+      let ring = choice_tiles_test_ring(t, th)
+      debug_assert(alert_test_near(ring.3, tiles[1].h), "the ring as tall: \{ring.3} \{tiles[1].h}")
+      mobile_audit::assert_mobile_native(t, label="choice tiles \{w}")
+      t.dispose()
+    }
+  }
+}
+
+test "choice_tiles: the window turned on the ring's way, it goes on to the chosen tile as laid out now, never jumping past a tile's width; tapped across the row a frame apart, it lands on the last" {
+  for to_w in [320.0, 430.0] {
+    let chosen = signals::signal(0)
+    let t = choice_tiles_test_phone(chosen)
+    t.set_frame_period(1000.0 / 120.0)
+    let _ = t.frames(3, ms=16.0)
+    let th = mobile_tokens::Theme::light()
+    t.click(view::Role::Radio, label="System")
+    let xs : Array[Double] = []
+    for i = 0; i < 90; i = i + 1 {
+      if i == 5 {
+        t.resize(to_w, 852.0)
+      }
+      let _ = t.frame(ms=1000.0 / 120.0)
+      xs.push(choice_tiles_test_ring(t, th).0)
+    }
+    let tiles = choice_tiles_test_tiles(t, th)
+    let pitch = tiles[1].x - tiles[0].x
+    for i = 1; i < xs.length(); i = i + 1 {
+      debug_assert((xs[i] - xs[i - 1]).abs() < 0.6 * pitch, "\{to_w}: no jump at \{i}: \{xs[i - 1]} → \{xs[i]}")
+    }
+    let ring = choice_tiles_test_ring(t, th)
+    debug_assert(alert_test_near(ring.0, tiles[2].x) && alert_test_near(ring.2, tiles[2].w), "\{to_w}: round System as laid out now: \{ring.0}+\{ring.2} vs \{tiles[2].x}+\{tiles[2].w}")
+    mobile_audit::assert_idle_quiet(t, label="ring after the turn")
+    t.dispose()
+  }
+  let chosen = signals::signal(0)
+  let t = choice_tiles_test_phone(chosen)
+  t.set_frame_period(1000.0 / 120.0)
+  let _ = t.frames(3, ms=16.0)
+  let th = mobile_tokens::Theme::light()
+  let pitch = (393.0 - 40.0 - 24.0) / 3.0 + 12.0
+  let xs : Array[Double] = []
+  let order = ["System", "Light", "Dark", "System", "Dark"]
+  for i = 0; i < 100; i = i + 1 {
+    if i < order.length() {
+      t.click(view::Role::Radio, label=order[i])
+    }
+    let _ = t.frame(ms=1000.0 / 120.0)
+    xs.push(choice_tiles_test_ring(t, th).0)
+  }
+  for i = 1; i < xs.length(); i = i + 1 {
+    debug_assert((xs[i] - xs[i - 1]).abs() < 0.6 * pitch, "taps: no jump at \{i}: \{xs[i - 1]} → \{xs[i]}")
+  }
+  debug_assert(chosen.untracked() == 1 && alert_test_near(xs[xs.length() - 1], 20.0 + pitch), "on Dark at last: \{xs[xs.length() - 1]}")
+  mobile_audit::assert_idle_quiet(t, label="ring after taps")
+  t.dispose()
+}
+
+test "choice_tiles: the ring slides four tenths again as quick as m_move (m_choice_ring, response move_response / 1.4), critically damped: nine tenths of its way in 3.89 / ω, never past the tile; at 120Hz and 240Hz" {
+  for hz in [120.0, 240.0] {
+    let p = 1000.0 / hz
+    let chosen = signals::signal(0)
+    let t = choice_tiles_test_phone(chosen)
+    t.set_frame_period(p)
+    let _ = t.frames(3, ms=p)
+    let th = mobile_tokens::Theme::light()
+    let x0 = choice_tiles_test_ring(t, th).0
+    t.click(view::Role::Radio, label="Dark")
+    let to = t.all(view::Role::Radio, label="Dark")[0].rect.0
+    let mut nine = -1.0
+    let mut most = x0
+    for i = 1; i <= (hz * 0.6).to_int(); i = i + 1 {
+      let _ = t.frame(ms=p)
+      let x = choice_tiles_test_ring(t, th).0
+      most = if x > most { x } else { most }
+      if nine < 0.0 && x - x0 >= 0.9 * (to - x0) {
+        nine = i.to_double() * p
+      }
+    }
+    // (a critically damped spring from rest covers nine tenths of its way in 3.89 / ω, ω = 2π / response)
+    let want = 3.89 * mobile_tokens::choice_ring_response / (2.0 * 3.141592653589793) * 1000.0
+    let was = 3.89 * mobile_tokens::move_response / (2.0 * 3.141592653589793) * 1000.0
+    debug_assert(nine > 0.0 && (nine - want).abs() <= 2.0 * p + 4.0, "\{hz}: nine tenths at \{nine}ms, \{want}ms wanted")
+    debug_assert(nine < was * 0.8, "\{hz}: quicker than m_move's \{was}ms: \{nine}ms")
+    debug_assert(most <= to + 0.5, "\{hz}: never past the tile: \{most} vs \{to}")
+    mobile_audit::assert_idle_quiet(t, label="\{hz} ring quick")
+    t.dispose()
+  }
+}
+
+test "choice_tiles: a tactile crisp look stands each tile white in the look's line on a lip of that line's colour, going down into it on the compositor as it is pressed; the library's own no line, no lip" {
+  for tactile in [false, true] {
+    for dark in [false, true] {
+      let preset = if tactile { mobile_tokens::MobilePreset::playful_tactile(0x58CC02FFL).with_dark(dark) } else { mobile_tokens::MobilePreset::default().with_dark(dark) }
+      let chosen = signals::signal(0)
+      let t = ui::Tester::tree(w=393.0, h=852.0, dark~, fn(root : view::View) {
+        let _ = root.box(fn(p : view::View) -> Unit {
+          mobile_tokens::provide_preset(p, fn() { preset })
+          let _ = p.fill().padding(view::Live::Is((mobile_tokens::page_x, 200.0, mobile_tokens::page_x, 0.0)))
+          let options = [ChoiceTile::new("Light", icon="sun"), ChoiceTile::new("Dark", icon="moon")]
+          let _ = ChoiceTiles(p, options~, chosen=fn() { chosen.get() }, on_choose=fn(i) { chosen.set(i) }, label="Appearance")
+        })
+      })
+      let _ = t.frames(3, ms=16.0)
+      let th = mobile_tokens::Theme::from_preset(preset)
+      let tree = match ui::view_tree() { Some(tr) => tr; None => abort("no tree") }
+      let radios = t.all(view::Role::Radio)
+      debug_assert(radios.length() == 2, "two tiles")
+      for r in radios {
+        let mut tile : Option[view::Drawn] = None
+        for d in t.drawn() {
+          if d.x == r.rect.0 && d.w == r.rect.2 && (d.h - r.rect.3).abs() < 0.01 && (d.ground & 0xFFL) == 0xFFL { tile = Some(d) }
+        }
+        match tile {
+          Some(d) => {
+            let lips = tree.shadows_of(d.id)
+            if tactile {
+              let (w, c) = mobile_tokens::edge_crisp(th)
+              debug_assert(d.edge == (w, c) && d.ground == th.floating && lips.length() == 1 && lips[0].color == c && lips[0].dy == mobile_tokens::lip_depth, "a lined tile on its line's lip")
+            } else {
+              debug_assert(d.edge == (0.0, 0L) && lips.length() == 0 && d.ground == th.well, "the well's grey, no line, no lip")
+            }
+          }
+          None => abort("no tile drawn")
+        }
+      }
+      if tactile {
+        // (the chosen tile pressed: its ring goes down into the lip with it, never left standing 3pt over it)
+        let ring0 = choice_tiles_test_ring(t, th)
+        let (cx, cy, cw, ch) = radios[0].rect
+        let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.touch(0, cx + cw / 2.0, cy + ch / 2.0) }, frames=30, label="chosen tile down")
+        let ring1 = choice_tiles_test_ring(t, th)
+        let mut face_y = -1.0
+        for d in t.drawn() {
+          if d.x == cx && d.w == cw && (d.h - ch).abs() < 0.01 && (d.ground & 0xFFL) == 0xFFL { face_y = d.y }
+        }
+        debug_assert((ring1.1 - ring0.1 - mobile_tokens::lip_press).abs() < 0.05 && (ring1.1 - face_y).abs() < 0.05, "the ring down with its tile: \{ring0.1} -> \{ring1.1}, the tile at \{face_y}")
+        t.touch(2, cx + cw / 2.0, cy + ch / 2.0)
+        let _ = t.frames(40, ms=16.0)
+        debug_assert((choice_tiles_test_ring(t, th).1 - ring0.1).abs() < 0.05, "and back up")
+        let (x, y, w, h) = radios[1].rect
+        let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.touch(0, x + w / 2.0, y + h / 2.0) }, frames=30, label="tile down")
+        t.touch(2, x + w / 2.0, y + h / 2.0)
+        let _ = t.frames(40, ms=16.0)
+        debug_assert(chosen.get() == 1, "chosen")
+      }
+      mobile_audit::assert_mobile_native(t, label="tactile tiles \{tactile}")
+      mobile_audit::assert_idle_quiet(t, label="tactile tiles")
+      t.dispose()
+    }
+  }
+}

@@ -1,0 +1,966 @@
+#!/usr/bin/env python3
+"""Red/green counterexample selftest for `check_layers.py`, `check_arch.py`, `check_showcase.py`, strict Playground
+gating, the arguments of `gates.sh` and the icon pack gate of `check_hygiene.py`.
+
+Runs exclusively in isolated temporary directories so the repository working tree is never modified.
+usage: python3 scripts/selftest_gates.py
+"""
+import contextlib
+import io
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+import check_mobile_arch as check_arch
+import check_mobile_layers as check_layers
+import check_showcase
+
+
+def write_tree(root: Path, files: dict):
+    for rel, content in files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
+
+
+def base_fixture():
+    return {
+        "packages/mobile_tokens/pion.toml": '[package]\nname = "mobile_tokens"\n[dependencies]\n',
+        "packages/mobile_tokens/src/metrics.pion": "pub let rule_w : Double = 1.0\n",
+        "packages/mobile_tokens/src/date_sheet.pion": "pub let date_disc : Double = 40.0\n",
+        "packages/mobile_tokens/src/transaction_row.pion": "pub let tx_strike_h : Double = 1.0\n",
+        "packages/mobile_ui/pion.toml": (
+            '[package]\nname = "mobile_ui"\n[dependencies]\nmobile_tokens = { workspace = true }\n'
+            '[dev-dependencies]\nmobile_audit = { workspace = true }\n'
+        ),
+        "packages/mobile_ui/src/base.pion": (
+            'import "mobile_tokens"\n'
+            "pub fn base_rule() -> Double { mobile_tokens::rule_w }\n"
+        ),
+        "packages/mobile_ui/src/text.pion": (
+            'import "mobile_tokens"\n'
+            "pub fn Label(parent : Int) -> Int { let _ = mobile_tokens::rule_w\n parent }\n"
+        ),
+        "packages/mobile_ui/src/a_day.pion": (
+            'import "mobile_tokens"\n'
+            "pub fn DayMark(v : Int) -> Int { let _ = mobile_tokens::date_disc\n v.shapes(0) }\n"
+        ),
+        "packages/mobile_ui/src/a_ok.pion": (
+            'import "view"\n'
+            "pub fn OkAtom(v : view::View, share : () -> Double) -> view::View {\n"
+            "  let _ = view::Role::Button\n"
+            "  let _ = share()\n"
+            "  let _ = v.lines(view::Live::Is([]))\n"
+            "  v.shapes(view::Live::Is([]))\n"
+            "}\n"
+        ),
+        "packages/mobile_ui/src/button.pion": "pub fn Button(parent : Int) -> Int { parent }\n",
+        "packages/mobile_ui/src/amount_edit.pion": 'import "text"\npub fn amount_raw(s : String) -> String { s }\n',
+        "packages/mobile_ui/src/m_share_rows.pion": "pub fn share(x : Int) -> Int { x }\n",
+        "packages/mobile_ui/src/snap_carousel.pion": (
+            "pub fn SnapCarousel[T : Eq](parent : Int, items : Array[T]) -> Int { let _ = items\n parent }\n"
+        ),
+        "packages/mobile_ui/src/ok_test.pion": (
+            'import "mobile_audit"\n'
+            'import "signals"\n'
+            "let test_counter : signals::Ref[Int] = signals::ref_new(0)\n"
+        ),
+        "packages/mobile_pages/pion.toml": (
+            '[package]\nname = "mobile_pages"\n[dependencies]\n'
+            'mobile_tokens = { workspace = true }\nmobile_ui = { workspace = true }\n'
+            '[dev-dependencies]\nmobile_audit = { workspace = true }\n'
+        ),
+        "packages/mobile_pages/src/home.pion": (
+            'import "mobile_ui"\n'
+            "pub fn HomePage(p : Int) -> Int { mobile_ui::Label(p) }\n"
+        ),
+    }
+
+
+def run_layers(root: Path):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = check_layers.check_layers(root=str(root))
+    return rc, buf.getvalue()
+
+
+def run_arch(root: Path):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = check_arch.check_arch(root=str(root))
+    return rc, buf.getvalue()
+
+
+def case(name, fn):
+    try:
+        fn()
+        print(f"  ok   {name}")
+    except AssertionError as e:
+        print(f"  FAIL {name}: {e}")
+        raise
+
+
+def test_clean_baseline():
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        write_tree(root, base_fixture())
+        rc_l, out_l = run_layers(root)
+        assert rc_l == 0, f"expected layers pass, got {rc_l}:\n{out_l}"
+        rc_a, out_a = run_arch(root)
+        assert rc_a == 0, f"expected arch pass, got {rc_a}:\n{out_a}"
+
+
+def test_shapes_and_lines_layer_gate():
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/m_bad.pion"] = "pub fn BadMol(v : Int) -> Int { v.shapes(0) }\n"
+        write_tree(root, files)
+        rc, out = run_layers(root)
+        assert rc == 1 and "m_bad.pion" in out, f"expected .shapes( fail in molecule:\n{out}"
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/m_bad_lines.pion"] = "pub fn BadMol(v : Int) -> Int { v.lines(0) }\n"
+        write_tree(root, files)
+        rc, out = run_layers(root)
+        assert rc == 1 and "m_bad_lines.pion" in out, f"expected .lines( fail in molecule:\n{out}"
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_pages/src/bad_page.pion"] = "pub fn BadPage(v : Int) -> Int { v.shapes(0) }\n"
+        write_tree(root, files)
+        rc, out = run_layers(root)
+        assert rc == 1 and "bad_page.pion" in out, f"expected .shapes( fail in page:\n{out}"
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/m_comment_string.pion"] = (
+            '/* multiline comment with .shapes(0) and .lines(0)\n'
+            '   /* nested .ground(0) */\n'
+            '   still commented .shapes(1) */\n'
+            'pub fn SafeMol() -> String { "literal .shapes(0) and .lines(0)" }\n'
+        )
+        write_tree(root, files)
+        rc, out = run_layers(root)
+        assert rc == 0, f"expected comment/string .shapes(/.lines( ignored:\n{out}"
+
+
+def test_multiline_binding_and_comments():
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/bad_multiline.pion"] = (
+            'import "signals"\n'
+            "let\n"
+            "  hidden_counter\n"
+            "  : signals::Ref[Int]\n"
+            "  = signals::ref_new(0)\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[TEST_ISO_GLOBAL_REF]" in out and "hidden_counter" in out, (
+            f"expected multiline Ref caught:\n{out}"
+        )
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/commented_multiline.pion"] = (
+            'import "signals"\n'
+            "/*\n"
+            "let\n"
+            "  commented_counter : signals::Ref[Int] = signals::ref_new(0)\n"
+            "*/\n"
+            "pub fn LocalOk() -> Int {\n"
+            "  let local_ref : signals::Ref[Int] = signals::ref_new(0)\n"
+            "  local_ref.v\n"
+            "}\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected commented/local Ref allowed:\n{out}"
+
+
+def test_global_counter_and_hook():
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/bad_counter.pion"] = (
+            "let amount_field_measured : signals::Ref[Int] = signals::ref_new(0)\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[TEST_ISO_GLOBAL_REF]" in out, f"expected global counter caught:\n{out}"
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/bad_hook.pion"] = "fn reset_layout_count() -> Unit { () }\n"
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[TEST_ISO_HOOK]" in out, f"expected test hook caught:\n{out}"
+
+
+def test_generic_constructor_and_per_fn_scoping():
+    # Generic constructor called from atom -> RED
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/a_bad_generic.pion"] = (
+            "pub fn BadAtom(p : Int) -> Int {\n"
+            "  SnapCarousel\n"
+            "    [String]\n"
+            "    (\n"
+            "      p, []\n"
+            "    )\n"
+            "}\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[DEP_ATOM_UI_CALL]" in out and "SnapCarousel" in out, (
+            f"expected multiline generic constructor call from atom caught:\n{out}"
+        )
+
+    # Multiline call `Button\n  (` in atom -> RED
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/a_bad_multiline_call.pion"] = (
+            "pub fn BadMulti(p : Int) -> Int {\n"
+            "  Button\n"
+            "    (\n"
+            "      p\n"
+            "    )\n"
+            "}\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[DEP_ATOM_UI_CALL]" in out and "Button" in out, (
+            f"expected multiline Button call from atom caught:\n{out}"
+        )
+
+    # Sibling function parameter `share` MUST NOT exempt illegal `share(1)` in another function -> RED
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/a_sibling_param.pion"] = (
+            "fn ok_helper(share : () -> Double) -> Double {\n"
+            "  share()\n"
+            "}\n"
+            "pub fn bad_sibling() -> Int {\n"
+            "  share(1)\n"
+            "}\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[DEP_ATOM_UI_CALL]" in out and "a_sibling_param.pion:5" in out and "share" in out, (
+            f"expected sibling param NOT to exempt call in bad_sibling:\n{out}"
+        )
+
+
+def test_foundation_reads_business_token():
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/text.pion"] = (
+            'import "mobile_tokens"\n'
+            "pub fn Label(p : Int) -> Int { let _ = mobile_tokens::tx_strike_h\n p }\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[DEP_FOUNDATION_TOKEN]" in out and "tx_strike_h" in out, (
+            f"expected text.pion reading business token caught:\n{out}"
+        )
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/base.pion"] = (
+            'import "mobile_tokens"\n'
+            "pub fn bad_base() -> Double { mobile_tokens::tx_strike_h }\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[DEP_FOUNDATION_TOKEN]" in out and "tx_strike_h" in out, (
+            f"expected base.pion reading business token caught:\n{out}"
+        )
+
+
+def test_package_reverse_imports_and_pure_logic():
+    # mobile_tokens prod imports mobile_ui -> RED
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_tokens/src/bad_tok.pion"] = 'import "mobile_ui"\n'
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[DEP_IMPORT]" in out and "mobile_ui" in out, f"expected tokens->ui fail:\n{out}"
+
+    # mobile_tokens manifest depends on mobile_ui -> RED
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_tokens/pion.toml"] = (
+            '[package]\nname = "mobile_tokens"\n[dependencies]\nmobile_ui = { workspace = true }\n'
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[DEP_MANIFEST]" in out and "mobile_ui" in out, f"expected manifest fail:\n{out}"
+
+    # mobile_ui prod imports mobile_audit -> RED (while ok_test.pion importing mobile_audit stays GREEN)
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/bad_prod.pion"] = 'import "mobile_audit"\n'
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[DEP_IMPORT]" in out and "bad_prod.pion" in out and "ok_test.pion" not in out, (
+            f"expected prod mobile_audit fail while test allowed:\n{out}"
+        )
+
+    # mobile_tokens test imports mobile_ui -> RED
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_tokens/src/bad_test.pion"] = 'import "mobile_ui"\n'
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[DEP_IMPORT]" in out and "bad_test.pion" in out, (
+            f"expected tokens test importing mobile_ui fail:\n{out}"
+        )
+
+    # pure logic module imports view -> RED
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/amount_edit.pion"] = 'import "view"\npub fn f() -> Unit { () }\n'
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[DEP_PURE_LOGIC]" in out and "view" in out, f"expected pure logic fail:\n{out}"
+
+
+def test_playground_strict_gate():
+    # Minimal strict registry.py supporting generic constructors `pub fn Name[T](`
+    registry_script = (
+        'import argparse, re\n'
+        'from pathlib import Path\n'
+        'src = Path(__file__).resolve().parent / "src"\n'
+        'output = src / "registry.pion"\n'
+        'def generate(partial):\n'
+        '    public = set()\n'
+        '    for path in sorted((src.parents[1] / "mobile_ui/src").glob("*.pion")):\n'
+        '        if path.name.endswith("_test.pion"): continue\n'
+        '        for line in path.read_text().splitlines():\n'
+        '            m = re.match(r"pub fn ([A-Z]\\w*)(?:\\[[^\\]]*\\])?\\(", line)\n'
+        '            if m: public.add(m.group(1))\n'
+        '    seen = set()\n'
+        '    for path in sorted(src.glob("builder_*.pion")):\n'
+        '        for row in re.findall(r"^///\\| @sample (.+)$", path.read_text(), re.M):\n'
+        '            for k in row.split("|")[0].split(","):\n'
+        '                seen.add(k.strip())\n'
+        '    missing = sorted(public - seen)\n'
+        '    if missing and not partial:\n'
+        '        raise SystemExit("Missing " + ", ".join(missing))\n'
+        '    return "// generated " + ",".join(sorted(seen)) + "\\n"\n'
+        'p = argparse.ArgumentParser()\n'
+        'p.add_argument("--partial", action="store_true")\n'
+        'p.add_argument("--write", action="store_true")\n'
+        'opts = p.parse_args()\n'
+        'data = generate(opts.partial)\n'
+        'if opts.write: output.write_text(data)\n'
+        'elif not output.exists() or output.read_text() != data:\n'
+        '    raise SystemExit("Stale registry")\n'
+    )
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = {
+            "packages/mobile_ui/src/snap_carousel.pion": (
+                "pub fn SnapCarousel[T : Eq](p : Int, xs : Array[T]) -> Int { p }\n"
+            ),
+            "packages/mobile_playground/registry.py": registry_script,
+            "packages/mobile_playground/src/builder_core.pion": "///| @sample Other | Other | Core | A, B, C, D\n",
+            "packages/mobile_playground/src/registry.pion": "// generated Other\n",
+        }
+        write_tree(root, files)
+        # Strict mode (no --partial) MUST fail on missing generic constructor SnapCarousel
+        r_miss = subprocess.run(
+            [sys.executable, str(root / "packages/mobile_playground/registry.py")],
+            capture_output=True,
+            text=True,
+        )
+        assert r_miss.returncode != 0 and "Missing SnapCarousel" in (r_miss.stdout + r_miss.stderr), (
+            f"expected strict registry miss on SnapCarousel: rc={r_miss.returncode} out={r_miss.stdout}{r_miss.stderr}"
+        )
+
+        # Register SnapCarousel but leave registry.pion stale -> MUST fail
+        (root / "packages/mobile_playground/src/builder_core.pion").write_text(
+            "///| @sample SnapCarousel | Carousel | Core | A, B, C, D\n", encoding="utf-8"
+        )
+        r_stale = subprocess.run(
+            [sys.executable, str(root / "packages/mobile_playground/registry.py")],
+            capture_output=True,
+            text=True,
+        )
+        assert r_stale.returncode != 0 and "Stale registry" in (r_stale.stdout + r_stale.stderr), (
+            f"expected stale registry fail: rc={r_stale.returncode} out={r_stale.stdout}{r_stale.stderr}"
+        )
+
+        # Sync registry.pion -> MUST pass in strict mode
+        subprocess.run(
+            [sys.executable, str(root / "packages/mobile_playground/registry.py"), "--write"],
+            check=True,
+        )
+        r_ok = subprocess.run(
+            [sys.executable, str(root / "packages/mobile_playground/registry.py")],
+            capture_output=True,
+            text=True,
+        )
+        assert r_ok.returncode == 0, f"expected strict registry pass: {r_ok.stdout}{r_ok.stderr}"
+
+    # Verify scripts/gates.sh has strict playground branch (no --partial on command lines)
+    gates_raw = Path(check_layers.ROOT, "scripts/gates.sh").read_text(encoding="utf-8")
+    gates_code = "\n".join(line.split("#", 1)[0] for line in gates_raw.splitlines())
+    assert "packages/playground/registry.py" in gates_code, "gates.sh missing registry.py check"
+    assert "--partial" not in gates_code, "gates.sh must never pass --partial to registry.py"
+    assert "gate check --json packages/playground" in gates_code, "gates.sh missing native playground check"
+    assert "gate check --target wasm32 --json packages/playground" in gates_code, "gates.sh missing wasm32 playground check"
+    assert "gate test --deps --json packages/playground" in gates_code, "gates.sh missing playground test with --deps"
+    assert "gate test --json packages/playground" not in gates_code, "gates.sh must pass --deps to single-package playground test"
+
+
+def test_compiler_nonzero_exit_fails_gate():
+    gates_raw = Path(check_layers.ROOT, "scripts/gates.sh").read_text(encoding="utf-8")
+    m = re.search(r"(gate\(\)\s*\{.*?\n\})", gates_raw, re.S)
+    assert m, "could not locate gate() definition in scripts/gates.sh"
+    gate_fn = m.group(1)
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "pion.toml").write_text(
+            'invar = { git = "https://github.com/AFK-surf/invar.git", rev = "' + ("a" * 40) + '" }\n',
+            encoding="utf-8",
+        )
+        fake_fail = root / "fake_pionc_fail.sh"
+        fake_fail.write_text('#!/usr/bin/env bash\necho \'{"ok": true}\'\nexit 1\n', encoding="utf-8")
+        fake_fail.chmod(0o755)
+        fake_ok = root / "fake_pionc_ok.sh"
+        fake_ok.write_text('#!/usr/bin/env bash\necho \'{"ok": true}\'\nexit 0\n', encoding="utf-8")
+        fake_ok.chmod(0o755)
+
+        harness = (
+            "set -euo pipefail\n"
+            f'cd "{root}"\n'
+            'result="$(mktemp)"\n'
+            'trap \'rm -f "$result"\' EXIT\n'
+            f"{gate_fn}\n"
+            'gate check --json\n'
+        )
+        r_red = subprocess.run(
+            ["bash", "-c", f'compiler="{fake_fail}"\n{harness}'],
+            capture_output=True,
+            text=True,
+        )
+        assert r_red.returncode != 0, (
+            f"expected non-zero compiler exit with ok=true JSON to FAIL gate(): rc={r_red.returncode} out={r_red.stdout}{r_red.stderr}"
+        )
+        r_green = subprocess.run(
+            ["bash", "-c", f'compiler="{fake_ok}"\n{harness}'],
+            capture_output=True,
+            text=True,
+        )
+        assert r_green.returncode == 0, (
+            f"expected zero compiler exit with ok=true JSON to PASS gate(): rc={r_green.returncode} out={r_green.stdout}{r_green.stderr}"
+        )
+
+
+def test_window_size_whitelist_gate():
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/sheet.pion"] = (
+            'import "view"\n'
+            "pub fn BadSheet(s : view::View) -> Double { s.window_h() }\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "OVERLAY_WINDOW_SIZE" in out and "sheet.pion" in out, (
+            f"expected non-whitelisted .window_h() to fail:\n{out}"
+        )
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/dialog.pion"] = (
+            'import "view"\n'
+            "pub fn BadDialog(col : view::View) -> Double { col.window_w() }\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "OVERLAY_WINDOW_SIZE" in out and "dialog.pion" in out, (
+            f"expected non-whitelisted .window_w() to fail:\n{out}"
+        )
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/base.pion"] = (
+            'import "mobile_tokens"\n'
+            'import "view"\n'
+            "pub fn base_rule(v : view::View) -> Double { let _ = mobile_tokens::rule_w\n v.window_w() + v.window_h() }\n"
+        )
+        files["packages/mobile_ui/src/popover.pion"] = (
+            '// comment mentioning s.window_w() and s.window_h()\n'
+            'pub fn SafePopover() -> String { "literal .window_w()" }\n'
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected whitelisted base.pion + comments/strings to pass:\n{out}"
+
+
+def test_design_ladder_gates():
+    red = {
+        "TOKEN_LITERAL_SPACING": ("packages/mobile_tokens/src/widget.pion", "pub let widget_gap : Double = 10.0\n"),
+        "GLYPH_LADDER": ("packages/mobile_tokens/src/widget.pion", "pub let widget_glyph : Double = 18.0\n"),
+        "RADIUS_LADDER": ("packages/mobile_tokens/src/widget.pion", "pub let widget_r : Double = 16.0\n"),
+        "UI_LOCAL_VALUE": ("packages/mobile_ui/src/widget.pion", "let widget_pad : Double = 14.0\n"),
+        "ROUND_TIER": (
+            "packages/mobile_ui/src/widget.pion",
+            "pub fn W(v : view::View) -> Unit { let _ = IconButton(v, icon=\"x\", label=\"X\", on_press=fn() { () }, size=36.0, glyph=18.0) }\n",
+        ),
+        "WEIGHT_LITERAL": ("packages/mobile_ui/src/widget.pion", "pub fn W(v : view::View) -> Unit { let _ = Label(v, text=fn() { \"a\" }, weight=500) }\n"),
+    }
+    for code, (path, body) in red.items():
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            files = base_fixture()
+            files[path] = body
+            write_tree(root, files)
+            rc, out = run_arch(root)
+            assert rc == 1 and code in out, f"expected {code} RED:\n{out}"
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_tokens/src/widget.pion"] = (
+            "pub let widget_gap : Double = sp_8\n"
+            "pub let widget_glyph : Double = g_20\n"
+            "pub let widget_r : Double = concentric(r_l, sp_8)\n"
+            "pub let widget_h : Double = 120.0\n"
+            "pub let priority_bar_gap : Double = 2.5\n"
+        )
+        files["packages/mobile_ui/src/widget.pion"] = (
+            "let widget_pi : Double = 3.141592653589793\n"
+            "// let widget_pad : Double = 14.0 in a comment, weight=500 too\n"
+            "pub fn W(v : view::View) -> Unit { let _ = IconButton(v, icon=\"x\", label=\"X\", on_press=fn() { () }, tier=RoundTier::Compact) }\n"
+            "pub fn T(v : view::View) -> Unit { let _ = IconButton(v, icon=\"x\", label=\"X\", on_press=fn() { () }, size=mobile_tokens::tab_h, glyph=mobile_tokens::g_24) }\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected ladder-named tokens, a tier, an exempt tab and a mark GREEN:\n{out}"
+
+
+def test_step_fade_gap_gate():
+    for body in (
+        "pub fn W(v : view::View) -> Unit { fade.go(v, 1.0, motion::tween(mobile_tokens::tray_in_ms, ease=.InOut, delay=mobile_tokens::tray_out_ms)) }\n",
+        "pub fn W(v : view::View) -> Unit {\n  let delay = if many { mobile_tokens::tray_out_ms } else { 0.0 }\n  w.go(v, 1.0, motion::tween(mobile_tokens::tray_in_ms, delay~))\n}\n",
+    ):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            files = base_fixture()
+            files["packages/mobile_ui/src/widget.pion"] = body
+            write_tree(root, files)
+            rc, out = run_arch(root)
+            assert rc == 1 and "STEP_FADE_GAP" in out and "widget.pion" in out, f"expected a tray_out_ms delay RED:\n{out}"
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/widget.pion"] = (
+            "// a delay=mobile_tokens::tray_out_ms in a comment\n"
+            "pub fn W(v : view::View) -> Unit { w.go(v, 0.0, motion::tween(mobile_tokens::tray_out_ms, ease=.Out))\n"
+            "  let s = \"delay=tray_out_ms\" }\n"
+        )
+        files["packages/mobile_ui/src/widget_test.pion"] = (
+            "test \"w\" { let _ = motion::tween(1.0, delay=mobile_tokens::tray_out_ms) }\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected a tray_out_ms way out, a comment, a string and a test GREEN:\n{out}"
+
+
+def test_showcase_gate():
+    ui = "packages/mobile_ui/src/"
+    pages = "packages/mobile_pages/src/"
+
+    def reached(files):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write_tree(root, files)
+            names, seen = check_showcase.reach(str(root))
+            return [n for n in names if n not in seen]
+
+    base = {
+        ui + "card.pion": "pub fn Card(parent : Int) -> Int { Title(parent) }\n",
+        ui + "title.pion": "pub fn Title(parent : Int) -> Int { parent }\n",
+        ui + "card_test.pion": "fn card_test_all() -> Int { Badge(0) }\n",
+        ui + "badge.pion": "pub fn Badge(parent : Int) -> Int {\n  Badge(parent)\n}\n",
+        pages + "showcase.pion": "fn showcase_tab(p : Int) -> Int { mobile_ui::Card(p) }\n",
+        pages + "showcase_test.pion": "fn showcase_test_all() -> Int { mobile_ui::Badge(0) }\n",
+    }
+    # Called by the showcase (Card) and by what it calls (Title) is reached; Badge, called only by itself, its test and
+    # the showcase's test, is not.
+    assert reached(base) == ["Badge"], reached(base)
+    # A showcase call reaches it.
+    files = dict(base)
+    files[pages + "showcase.pion"] += "fn showcase_more(p : Int) -> Int { mobile_ui::Badge(p) }\n"
+    assert reached(files) == [], reached(files)
+    # A call behind a line comment is no call.
+    files = dict(base)
+    files[pages + "showcase.pion"] += "// mobile_ui::Badge(p)\n"
+    files[ui + "card.pion"] += "// Badge(parent)\n"
+    assert reached(files) == ["Badge"], reached(files)
+    # Through another component's file it is reached, inside a line or at a line's start.
+    files = dict(base)
+    files[ui + "title.pion"] = "pub fn Title(parent : Int) -> Int { Badge(parent) }\n"
+    assert reached(files) == [], reached(files)
+    files[ui + "title.pion"] = "pub fn Title(parent : Int) -> Int {\nBadge(parent) }\n"
+    assert reached(files) == [], reached(files)
+    # The single pass says what the rule says name by name, in every corner of it.
+    names = {"Foo", "Bar", "FooBar", "Ba"}
+    for text in [
+        "Foo(", "a.Foo(", "\nFoo(", "xFoo(", "\n.Foo(", "pub fn Foo(", "pub fn Foo(Foo(", "pub fn Foo( x Foo(",
+        "\npub fn Bar(\nBar(", " pub fn FooBar(", "pub fn Ba(r(", "FooBar(", "é.Bar(", "Bar_(", "",
+    ]:
+        slow = {n for n in names if check_showcase.calls_slow(n, text)}
+        fast = check_showcase.file_calls(text, names)
+        assert slow == fast, f"{text!r}: rule {sorted(slow)}, single pass {sorted(fast)}"
+
+
+def test_gates_arguments():
+    with tempfile.TemporaryDirectory() as td:
+        log = Path(td, "calls")
+        fake = Path(td, "fake_pionc.sh")
+        fake.write_text(
+            "#!/usr/bin/env bash\n"
+            f'echo "$*" >> "{log}"\n'
+            "echo '{\"ok\": true, \"total\": 0, \"passed\": 0, \"failed\": 0, \"deps_skipped\": 0}'\n",
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        gates = os.path.join(check_layers.ROOT, "scripts", "gates.sh")
+        env = dict(os.environ, PIONC=str(fake))
+
+        def run(*args):
+            if log.exists():
+                log.unlink()
+            r = subprocess.run(["bash", gates, *args], capture_output=True, text=True, env=env)
+            return r, (log.read_text(encoding="utf-8").splitlines() if log.exists() else [])
+
+        r, calls = run("--native-only", "--scope", "mobile")
+        assert r.returncode == 0, f"--native-only --scope mobile: rc={r.returncode} {r.stdout}{r.stderr}"
+        native = {
+            "check --json",
+            "check --json packages/mobile_shots",
+            "check --json packages/mobile_bench",
+            "check --json packages/mobile_films",
+            "test --json -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages",
+        }
+        if os.path.isdir(os.path.join(check_layers.ROOT, "packages", "playground")):
+            native.add("check --json packages/playground")
+            if sys.platform == "darwin" or os.path.exists("/usr/include/gtk-4.0/gtk/gtk.h"):
+                native.add("test --deps --json packages/playground")
+        assert set(calls) == native, f"--native-only --scope mobile ran {calls}"
+        for args in (["--bogus"], ["--native-only", "--list"], ["--commits"], ["--native-only", "--commits", "HEAD"]):
+            r, calls = run(*args)
+            assert r.returncode == 2 and not calls, f"{args}: rc={r.returncode} compiler ran {calls}"
+
+
+def test_smooth_arcs_and_press_gate():
+    ui = "packages/mobile_ui/src/"
+    bad_cases = [
+        ("POLYLINE_ARC", "pub fn A() -> Unit { let _ = paint::line(paint::arc(1.0, 1.0, 5.0, from=0.0, sweep=3.0, tol=paint::curve_tol(2.0)), width=1.0, color=0L) }\n"),
+        ("COARSE_CURVE_TOL", "pub fn A() -> Unit { let _ = paint::arc(1.0, 1.0, 5.0, from=0.0, sweep=3.0) }\n"),
+        ("COARSE_CURVE_TOL", "pub fn A() -> Unit { let _ = headless_core::ring_piece(f, 1.0, 2.0, 0.0, 3.0) }\n"),
+        ("COARSE_CURVE_TOL", "pub fn A() -> Unit { let _ = headless_core::ring_piece(f, 1.0, 2.0, 0.0, 3.0, tol=0.25) }\n"),
+        ("COARSE_CURVE_TOL", "pub fn A() -> Unit { let _ = headless_core::ring_piece(f, r(), 2.0, 0.0, 3.0, tol=0.25) }\n"),
+        ("COARSE_CURVE_TOL", "pub fn A() -> Unit { let _ = paint::circle(1.0, 1.0, 5.0, tol=0.02) }\n"),
+        ("COARSE_CURVE_TOL", "pub fn A() -> Unit { let _ = headless_core::polar_arc(f, 1.0, 0.0, 3.0, 0.1, out) }\n"),
+        ("PEN_FIXED_TOL", "pub fn A() -> Unit { let pen = paint::Pen::new()\n  pen.round_rect(0.0, 0.0, 9.0, 9.0, 3.0) }\n"),
+        ("FIXED_STEP_CURVE", "fn a_dot(r : Double) -> Array[Double] {\n  let out = []\n  for i = 0; i < 24; i = i + 1 {\n    let a = 6.28 * i.to_double() / 24.0\n    out.push(r * a.cos())\n  }\n  out\n}\n"),
+        ("FIXED_STEP_CURVE", "fn a_dot(r : Double) -> Array[Double] {\n  let out = []\n  for k in 0..=4 {\n    out.push(dmath::sin(k.to_double()))\n  }\n  out\n}\n"),
+        ("FIXED_STEP_CURVE", "fn a_bend() -> Array[Double] {\n  let out = []\n  for k in 0..=4 {\n    let t = k.to_double() / 4.0\n    let u = 1.0 - t\n    out.push(u * u * 1.0 + t * t * 2.0)\n  }\n  out\n}\n"),
+        ("NO_OPTICAL_INK", "pub fn A(v : view::View) -> Unit { let _ = v.words_optical_ink(view::Live::Is(true)) }\n"),
+        ("VISUAL_PRESSED", "pub fn A(v : view::View) -> Unit { let _ = mobile_tokens::way_on(v, fn() { v.pressed() }) }\n"),
+        ("VISUAL_PRESSED", "pub fn A(v : view::View) -> Unit {\n  let _ = v.alpha(view::Live::By(fn() {\n    if v.pressed() { 0.5 } else { 1.0 }\n  }))\n}\n"),
+        ("HOVER_WITHOUT_PRESS", "pub fn A(v : view::View) -> Unit { let _ = v.ground(view::Live::By(fn() { if v.hovered() { 1L } else { 0L } })) }\n"),
+        ("HELD_GATES_PRESS_SHOWN", "pub fn A(v : view::View) -> Unit { let _ = mobile_tokens::way_on(v, fn() { v.window_held() && v.press_shown() }) }\n"),
+    ]
+    for code, body in bad_cases:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            files = base_fixture()
+            files[ui + "a_widget.pion"] = body
+            write_tree(root, files)
+            rc, out = run_arch(root)
+            assert rc == 1 and f"[{code}]" in out and "a_widget.pion" in out, f"expected {code} RED for {body!r}:\n{out}"
+    # (an optical ink trim in a page is said too)
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_pages/src/page.pion"] = "pub fn P(v : view::View) -> Unit { let _ = v.words_optical_ink(view::Live::Is(true)) }\n"
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[NO_OPTICAL_INK]" in out and "page.pion" in out, f"expected NO_OPTICAL_INK RED in a page:\n{out}"
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files[ui + "a_widget.pion"] = (
+            "// paint::arc(1, 2, 3), ring_piece(f, 1, 2, 0, 3) and Pen::new() in a comment; for i in 0..=4 { a.cos() }\n"
+            "pub fn A(v : view::View) -> Unit {\n"
+            "  let _ = paint::arc_line(1.0, 1.0, 5.0, from=0.0, sweep=3.0, width=1.0, color=0L)\n"
+            "  let _ = paint::line([(0.0, 0.0), (1.0, 1.0)], width=1.0, color=0L)\n"
+            "  let _ = paint::arc(1.0, 1.0, 5.0, from=0.0, sweep=3.0, tol=paint::curve_tol(v.pixel_scale()))\n"
+            "  let _ = paint::circle(1.0, 1.0, 5.0, tol=curve_tol_once(1.0))\n"
+            "  let _ = headless_core::ring_piece(f, 1.0, 2.0, 0.0, 3.0, tol=paint::curve_tol(v.pixel_scale()))\n"
+            "  let _ = headless_core::ring_piece(f, r(), 2.0, 0.0, 3.0, tol=paint::curve_tol(v.pixel_scale()))\n"
+            "  let _ = paint::rect(0.0, 0.0, 9.0, 9.0, color=0L, corners=(3.0, 3.0, 3.0, 3.0))\n"
+            "  let _ = mobile_tokens::way_on(v, fn() { v.press_shown() })\n"
+            "  let _ = v.ground(view::Live::By(fn() { if v.hovered() || v.press_shown() { 1L } else { 0L } }))\n"
+            "  let _ = v.words_trim(view::Live::Is(true))\n"
+            "  v.reacts(fn() { v.pressed() }, fn(down : Bool) { () })\n"
+            "  v.reacts(fn() { v.window_held() }, fn(down : Bool) { () })\n"
+            "  for i in 0..<3 {\n    let _ = i.to_double() * 2.0\n  }\n"
+            "  let a = 0.3\n  let _ = a.sin()\n"
+            "}\n"
+            "fn a_dashes(n : Int) -> Array[paint::Line] {\n  let out = []\n  for i in 0..<n {\n    out.push(paint::arc_line(0.0, 0.0, 4.0, from=i.to_double(), sweep=0.2, width=1.0, color=0L))\n  }\n  out\n}\n"
+            "fn a_take(tol~ : Double) -> Double { tol }\n"
+        )
+        files[ui + "a_widget_test.pion"] = (
+            'test "ok" { let _ = paint::arc(1.0, 1.0, 5.0, from=0.0, sweep=3.0)\n  for i in 0..=4 { let _ = i.to_double().cos() } }\n'
+        )
+        # (the one atom that cuts curves, and the morph whose outlines are laid point to point, cut them their way)
+        files[ui + "a_curve.pion"] = (
+            "fn curve_arc_into(out : Array[Double], tol~ : Double) -> Unit {\n  for p in paint::arc(0.0, 0.0, 1.0, from=0.0, sweep=1.0, tol~) { out.push(p.0) }\n}\n"
+            "fn curve_quad_even_into(out : Array[Double], n : Int) -> Unit {\n  for k in 0..=n {\n    let t = k.to_double()\n    let u = 1.0 - t\n    out.push(u * u * t)\n  }\n}\n"
+        )
+        files[ui + "a_icon_morph.pion"] = "fn icon_morph_circle(n : Int) -> Array[Double] {\n  let out = []\n  for i in 0..<n {\n    out.push(i.to_double().cos())\n  }\n  out\n}\n"
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected arc_line / curve_tol / rect corners / press_shown / reacts / comment / test / a_curve GREEN:\n{out}"
+
+
+def test_hygiene_icon_pack_gate():
+    hygiene = os.path.join(SCRIPT_DIR, "check_hygiene.py")
+    pack = "packages/mobile_icon_pack/src/pack.pion"
+
+    def pack_src(name, extra=""):
+        return f"{extra}pub fn pack_name() -> String {{\n  \"{name}\"\n}}\n"
+
+    # (the open-source stub the Lucide pack replaced names the generated pack in its doc comment)
+    open_stub = pack_src("open", '///| Which pack this is: `"open"` here, `"central"` in the generated one.\n')
+    lucide = pack_src("lucide")
+    central = pack_src("central", "// Central Icons by Iconists\n")
+    fake_lucide = pack_src("lucide", "// Central Icons by Iconists\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "HYGIENE_"))}
+
+    def git(root, *args):
+        return subprocess.run(["git", *args], cwd=root, env=env, check=True, capture_output=True, text=True).stdout.strip()
+
+    def repo(root, *versions):
+        git(root, "init", "-q")
+        git(root, "config", "user.name", "Lin")
+        git(root, "config", "user.email", "lin@example.com")
+        git(root, "config", "commit.gpgsign", "false")
+        shas = []
+        for i, src in enumerate(versions):
+            write_tree(root, {pack: src})
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", f"icons {i}")
+            shas.append(git(root, "rev-parse", "HEAD"))
+        return shas
+
+    def hygiene_rc(root, *args):
+        r = subprocess.run([sys.executable, hygiene, *args], cwd=root, env=env, capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    def expect(root, want, *args):
+        rc, out = hygiene_rc(root, *args)
+        assert rc == want, f"check_hygiene.py {' '.join(args)}: expected rc={want}, got {rc}:\n{out}"
+
+    with tempfile.TemporaryDirectory() as td:
+        # (a full-history scan lets an earlier commit hold the open stub, its doc comment naming "central")
+        repo(Path(td), open_stub, lucide)
+        expect(Path(td), 0)
+    for history in (central, fake_lucide):
+        with tempfile.TemporaryDirectory() as td:
+            # (and never Central Icons, nor anything by Iconists, anywhere in history)
+            repo(Path(td), history, lucide)
+            expect(Path(td), 1)
+    with tempfile.TemporaryDirectory() as td:
+        # (HEAD going back to the stub is caught with and without --commits)
+        repo(Path(td), lucide, open_stub)
+        expect(Path(td), 1)
+        expect(Path(td), 1, "--commits", "HEAD~1")
+    with tempfile.TemporaryDirectory() as td:
+        # (every commit a change brings is held to Lucide, not only its last)
+        first, _, _ = repo(Path(td), lucide, open_stub, lucide)
+        expect(Path(td), 1, "--commits", first)
+        expect(Path(td), 0)
+    for staged in (open_stub, central):
+        with tempfile.TemporaryDirectory() as td:
+            # (the index is held to Lucide)
+            repo(Path(td), lucide)
+            write_tree(Path(td), {pack: staged})
+            git(Path(td), "add", pack)
+            expect(Path(td), 1)
+    with tempfile.TemporaryDirectory() as td:
+        # (a pack claiming to be Lucide but carrying Iconists' marks is caught at HEAD and in a change)
+        repo(Path(td), lucide, fake_lucide)
+        expect(Path(td), 1)
+        expect(Path(td), 1, "--commits", "HEAD~1")
+    for disguised in (
+        "// pub fn pack_name() -> String { \"lucide\" }\n" + pack_src("central"),
+        "/*\npub fn pack_name() -> String {\n  \"lucide\"\n}\n*/\n" + pack_src("central"),
+        pack_src("lucide", "// round icons from iconists.co\n"),
+        pack_src("lucide") + pack_src("central"),
+    ):
+        with tempfile.TemporaryDirectory() as td:
+            # (a Lucide declaration in a comment, a second declaration or a lower-case iconists mark is caught)
+            repo(Path(td), lucide, disguised)
+            expect(Path(td), 1)
+            expect(Path(td), 1, "--commits", "HEAD~1")
+
+
+def test_optical_governance_gate():
+    # (1) Local `fn optical_dx` outside text.pion -> RED
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/bad_opt_fn.pion"] = (
+            "fn optical_dx(icon : String) -> Double { 0.0 }\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[OPTICAL_LOCAL_FN]" in out, f"expected OPTICAL_LOCAL_FN caught:\n{out}"
+
+    # (2) Literal `dx=-0.5` in `Glyph(` -> RED
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/bad_opt_lit.pion"] = (
+            'pub fn BadPromo(p : Int) -> Int {\n'
+            '  let _ = Glyph(p, name="chevron-left", dx=-0.5)\n'
+            '  p\n'
+            '}\n'
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[OPTICAL_LITERAL_DX]" in out, f"expected OPTICAL_LITERAL_DX caught:\n{out}"
+
+    # (3) `Glyph(` inside `dark_disc(` without `optical=true` -> RED
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/bad_disc.pion"] = (
+            'pub fn BadDisc(p : Int) -> Int {\n'
+            '  let _ = dark_disc(p, d=44.0)\n'
+            '  let _ = Glyph(p, name="chevron-left", size=22.0)\n'
+            '  p\n'
+            '}\n'
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[OPTICAL_DISC_MISSING]" in out, f"expected OPTICAL_DISC_MISSING caught:\n{out}"
+
+    # (4) `Glyph(` inside `dark_disc(` with `optical=true` -> GREEN
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/mobile_ui/src/good_disc.pion"] = (
+            'pub fn GoodDisc(p : Int) -> Int {\n'
+            '  let _ = dark_disc(p, d=44.0)\n'
+            '  let _ = Glyph(p, name="chevron-left", size=22.0, optical=true)\n'
+            '  p\n'
+            '}\n'
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected good_disc to pass:\n{out}"
+
+
+def test_radius_static_gate():
+    tokens = (
+        "pub let r_xs : Double = 6.0\npub let r_m : Double = 16.0\npub let r_sheet : Double = 38.0\n"
+        "pub let field_r : Double = r_m\npub let inner_r : Double = concentric(field_r, 4.0)\n"
+    )
+
+    def arch(body):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            files = base_fixture()
+            files["packages/mobile_tokens/src/metrics.pion"] = "pub let rule_w : Double = 1.0\n" + tokens
+            files["packages/mobile_ui/src/a_corner.pion"] = body
+            write_tree(root, files)
+            return run_arch(root)
+
+    # (1) a role corner, an alias of one, a concentric one said static -> RED
+    for sym in ("r_m", "field_r", "inner_r"):
+        rc, out = arch(f"pub fn A(v : Int) -> Int {{ v.radius(view::Live::Is(mobile_tokens::{sym})) }}\n")
+        assert rc == 1 and "[RADIUS_STATIC]" in out and sym in out, f"expected RADIUS_STATIC for {sym}:\n{out}"
+    # (2) round ends as an `R` of half a height -> RED
+    for arg in ("mobile_tokens::r_capsule(h)", "d / 2.0"):
+        rc, out = arch(f"pub fn B(v : Int) -> Int {{ surface(v, Pill, radius=SurfaceRadius::R({arg})) }}\n")
+        assert rc == 1 and "[RADIUS_CAPSULE_AS_R]" in out, f"expected RADIUS_CAPSULE_AS_R for {arg}:\n{out}"
+    # (3) the screen's corners, a capsule, the look's corner, a comment, a role `R` -> GREEN
+    rc, out = arch(
+        "pub fn C(v : Int) -> Int {\n"
+        "  let _ = v.radius(view::Live::Is(mobile_tokens::r_sheet))\n"
+        "  let _ = v.radius(view::Live::Is(mobile_tokens::r_capsule(h)))\n"
+        "  let _ = v.radius(view::Live::By(fn() { mobile_tokens::theme(v).corner(mobile_tokens::r_m) }))\n"
+        "  // .radius(view::Live::Is(mobile_tokens::r_m))\n"
+        "  surface(v, Well, radius=SurfaceRadius::R(mobile_tokens::field_r))\n"
+        "}\n"
+    )
+    assert rc == 0, f"expected corners in the look to pass:\n{out}"
+
+
+def main():
+    tests = [
+        ("clean baseline (layers + arch)", test_clean_baseline),
+        (".shapes( and .lines( in molecule/page RED, atom/comment/string GREEN", test_shapes_and_lines_layer_gate),
+        ("multiline binding RED, multiline/nested block comment GREEN", test_multiline_binding_and_comments),
+        ("global mutable counter & test hook RED", test_global_counter_and_hook),
+        ("generic ctor, multiline call, and per-fn sibling param scoping RED", test_generic_constructor_and_per_fn_scoping),
+        ("foundation text.pion/base.pion reading business token RED", test_foundation_reads_business_token),
+        ("package reverse import/manifest (prod vs test) & pure logic RED", test_package_reverse_imports_and_pure_logic),
+        ("playground strict registry.py (generic ctor, stale, no --partial, skip)", test_playground_strict_gate),
+        ("gates.sh compiler non-zero exit with ok=true JSON RED, exit 0 GREEN", test_compiler_nonzero_exit_fails_gate),
+        ("window_w()/window_h() overlay whitelist gate RED/GREEN", test_window_size_whitelist_gate),
+        ("design ladders: spacing/glyph/radius literal, ui local measure, round tier, weight literal RED/GREEN", test_design_ladder_gates),
+        ("step fade gap: a tray_out_ms delay in mobile_ui RED, way out/comment/string/test GREEN", test_step_fade_gap_gate),
+        ("showcase: unreached/self-call/test/comment RED, showcase or component call GREEN, rule = one pass", test_showcase_gate),
+        ("gates.sh --native-only runs the native checks and tests alone; unknown or misplaced arguments exit 2", test_gates_arguments),
+        ("curves and presses: polyline arc / default or literal tol / Pen / fixed-step loop / optical ink / visual pressed / hover alone / held-gated press RED; arc_line / curve_tol / rect / press_shown / reacts / a_curve GREEN", test_smooth_arcs_and_press_gate),
+        ("icon pack: open stub before HEAD GREEN; central / Iconists anywhere, open at HEAD, in a change or staged RED", test_hygiene_icon_pack_gate),
+        ("optical governance: local optical_dx / literal Glyph dx / dark_disc without optical=true RED; optical=true GREEN", test_optical_governance_gate),
+        ("corners in the look: a role corner set static / round ends as R(h / 2) RED; r_sheet, capsule, theme corner, role R GREEN", test_radius_static_gate),
+    ]
+    print("selftest_gates: running counterexample suite")
+    for name, fn in tests:
+        case(name, fn)
+    print(f"selftest_gates: {len(tests)}/{len(tests)} passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

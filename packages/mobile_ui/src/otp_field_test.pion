@@ -1,0 +1,451 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| An OTP field in a page `w` wide (`page_x` in, `200` down) in the look said; `done` counts and keeps what
+///| `on_complete` was told.
+fn otp_test_tree(
+  field : ui::Field,
+  length~ : Int = 6,
+  w~ : Double = 393.0,
+  dark~ : Bool = false,
+  android~ : Bool = false,
+  secure~ : Bool = false,
+  error~ : signals::Signal[Bool] = signals::signal(false),
+  disabled~ : signals::Signal[Bool] = signals::signal(false),
+  here~ : signals::Signal[Bool] = signals::signal(true),
+  done~ : signals::Ref[Array[String]] = signals::ref_new([]),
+  label~ : String = "Verification code",
+) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      let _ = p.fill().padding(view::Live::Is((mobile_tokens::page_x, 200.0, mobile_tokens::page_x, 0.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      p.show(fn() { here.get() }, fn(h : view::View) -> Unit {
+        let _ = OTPField(h, field~, length~, label~, secure~, on_complete=fn(c) { done.v.push(c) }, error=fn() { error.get() }, disabled=fn() { disabled.get() })
+      })
+    })
+  }, w~, h=852.0, platform=if android { 2 } else { 1 }, dark~)
+}
+
+///|
+fn otp_test_near(a : Double, b : Double, tol~ : Double = 0.51) -> Bool {
+  (a - b).abs() <= tol
+}
+
+///| The cells: drawn `otp_cell_h` tall in the well grey with a control's corners, start to end.
+fn otp_test_cells(t : ui::Tester, th : mobile_tokens::Theme) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.ground == th.well && d.radius == mobile_tokens::otp_r && d.h == mobile_tokens::otp_cell_h {
+      out.push(d)
+    }
+  }
+  out
+}
+
+///| The ring in `ink` seen most: its x (as moved), y, w and how opaque.
+fn otp_test_ring(t : ui::Tester, ink : Int64) -> (Double, Double, Double, Double) {
+  let mut best = (0.0, 0.0, 0.0, -1.0)
+  for d in t.drawn() {
+    if d.edge == (mobile_tokens::otp_ring, ink) {
+      let a = mobile_audit::seen_alpha(d)
+      if a > best.3 {
+        best = (d.x, d.y, d.w, a)
+      }
+    }
+  }
+  best
+}
+
+///| How many rings in `ink` are seen (more than half opaque).
+fn otp_test_rings_seen(t : ui::Tester, ink : Int64) -> Int {
+  let mut n = 0
+  for d in t.drawn() {
+    if d.edge == (mobile_tokens::otp_ring, ink) && mobile_audit::seen_alpha(d) > 0.5 {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///| The figures seen (more than half opaque), start to end.
+fn otp_test_figures(t : ui::Tester) -> String {
+  let mut s = ""
+  for d in t.drawn() {
+    if d.words.length() == 1 && d.words_look.size == mobile_tokens::TextStyle::Title1.size() && mobile_audit::seen_alpha(d) > 0.5 {
+      s = s + d.words
+    }
+  }
+  s
+}
+
+///|
+fn otp_test_settle(t : ui::Tester) -> Unit {
+  let _ = t.frames(60, ms=16.0)
+}
+
+test "otp_field: six cells of the well grey r16, 56 tall, at most 52 wide and 8 apart in the middle of the column, no border at rest; said as one text field; light and dark, iOS and Android" {
+  for android in [false, true] {
+    for dark in [false, true] {
+      let th = mobile_tokens::Theme::of(dark)
+      let field = ui::Field::new()
+      let t = otp_test_tree(field, dark~, android~)
+      otp_test_settle(t)
+      let cells = otp_test_cells(t, th)
+      debug_assert(cells.length() == 6, "six cells: \{cells.length()}")
+      let row_w = 6.0 * 52.0 + 5.0 * 8.0
+      let room = 393.0 - 40.0
+      let x0 = 20.0 + (room - row_w) / 2.0
+      for i, c in cells {
+        debug_assert(otp_test_near(c.w, 52.0) && otp_test_near(c.x, x0 + i.to_double() * 60.0), "cell \{i}: \{c.x} \{c.w} (from \{x0})")
+        debug_assert(c.edge.0 == 0.0 && c.y == 200.0, "no border, on the row")
+      }
+      debug_assert(otp_test_rings_seen(t, th.accent) == 0 && otp_test_rings_seen(t, th.danger) == 0, "no ring at rest")
+      let fs = t.all(view::Role::TextField, label="Verification code")
+      debug_assert(fs.length() == 1, "one field")
+      let (fx, _, fw, fh) = fs[0].rect
+      debug_assert(otp_test_near(fx, x0) && otp_test_near(fw, row_w) && fh >= (if android { 48.0 } else { 44.0 }), "the field over the whole row, a finger's reach: \{fx} \{fw} \{fh}")
+      debug_assert(t.drawn_glass().length() == 0, "no glass")
+      mobile_audit::assert_mobile_native(t, android~, label="otp android=\{android} dark=\{dark}")
+      mobile_audit::assert_idle_quiet(t, label="otp at rest")
+      t.dispose()
+    }
+  }
+}
+
+test "otp_field: each figure goes in the next cell, Backspace takes the last back, a paste is cut to the code and spread; on_complete told once as the last cell fills; more is never taken" {
+  let field = ui::Field::new()
+  let done : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = otp_test_tree(field, done~)
+  otp_test_settle(t)
+  field.focus()
+  otp_test_settle(t)
+  t.type_text("4")
+  t.type_text("2")
+  otp_test_settle(t)
+  debug_assert(otp_test_figures(t) == "42", "two figures: \{otp_test_figures(t)}")
+  t.type_text("a")
+  t.type_text(" ")
+  otp_test_settle(t)
+  debug_assert(signals::untracked(fn() { field.text() }) == "42", "a letter and a space not taken")
+  t.backspace()
+  otp_test_settle(t)
+  debug_assert(otp_test_figures(t) == "4" && done.v.length() == 0, "one taken back")
+  field.set("")
+  otp_test_settle(t)
+  t.paste("Your code: 123-456. Do not share it.")
+  otp_test_settle(t)
+  debug_assert(signals::untracked(fn() { field.text() }) == "123456" && otp_test_figures(t) == "123456", "spread across: \{otp_test_figures(t)}")
+  debug_assert(done.v.length() == 1 && done.v[0] == "123456", "told once: \{done.v.join(",")}")
+  t.type_text("7")
+  otp_test_settle(t)
+  debug_assert(signals::untracked(fn() { field.text() }) == "123456" && done.v.length() == 1, "full: nothing more taken, not told again")
+  t.backspace()
+  t.type_text("9")
+  otp_test_settle(t)
+  debug_assert(signals::untracked(fn() { field.text() }) == "123459" && done.v.length() == 2 && done.v[1] == "123459", "a figure changed at the end: told again")
+  t.dispose()
+}
+
+test "otp_field: a tap on a filled cell keeps the caret after the last figure, so the next goes at the end" {
+  let field = ui::Field::new()
+  let t = otp_test_tree(field, length=4)
+  otp_test_settle(t)
+  let th = mobile_tokens::Theme::light()
+  let cells = otp_test_cells(t, th)
+  t.tap(cells[0].x + cells[0].w / 2.0, cells[0].y + cells[0].h / 2.0)
+  otp_test_settle(t)
+  debug_assert(signals::untracked(fn() { field.focused() }), "a tap gives it the keyboard")
+  t.type_text("12")
+  otp_test_settle(t)
+  t.tap(cells[0].x + 4.0, cells[0].y + cells[0].h / 2.0)
+  otp_test_settle(t)
+  debug_assert(signals::untracked(fn() { field.selection() }) == (2, 2), "the caret after the last")
+  t.type_text("3")
+  otp_test_settle(t)
+  debug_assert(signals::untracked(fn() { field.text() }) == "123", "the next at the end")
+  t.dispose()
+}
+
+test "otp_field: with the keyboard the next cell is ringed 2pt in the accent; the ring slides on as figures come and back as they go, on the host's frames, every one composited, never jumping, at 120 and 240Hz" {
+  for step in [1000.0 / 120.0, 1000.0 / 240.0] {
+    let th = mobile_tokens::Theme::light()
+    let field = ui::Field::new()
+    let t = otp_test_tree(field)
+    t.set_frame_period(step)
+    otp_test_settle(t)
+    field.focus()
+    otp_test_settle(t)
+    let cells = otp_test_cells(t, th)
+    let (rx, ry, rw, ra) = otp_test_ring(t, th.accent)
+    debug_assert(otp_test_near(rx, cells[0].x) && otp_test_near(ry, cells[0].y) && otp_test_near(rw, cells[0].w) && ra > 0.99, "round the first cell: \{rx} \{ra}")
+    let seen = mobile_audit::assert_host_driven_motion(t, act=fn() { t.type_text("5") }, probe=fn() { otp_test_ring(t, th.accent).0 }, ms=600.0, min_frames=10, min_travel=50.0, label="ring on at \{step}")
+    for i = 1; i < seen.length(); i = i + 1 {
+      debug_assert(seen[i] >= seen[i - 1] - 0.01 && seen[i] - seen[i - 1] < 30.0, "on, never back, no jump: \{seen[i - 1]} → \{seen[i]}")
+    }
+    debug_assert(otp_test_near(seen[seen.length() - 1], cells[1].x), "round the second cell")
+    let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.type_text("6") }, frames=60, label="ring on at \{step}")
+    otp_test_settle(t)
+    // (taken back before it lands: back from where it is drawn)
+    t.type_text("7")
+    let xs : Array[Double] = []
+    for i = 0; i < 80; i = i + 1 {
+      if i == 4 {
+        t.backspace()
+      }
+      t.frame(ms=step)
+      xs.push(otp_test_ring(t, th.accent).0)
+    }
+    for i = 1; i < xs.length(); i = i + 1 {
+      debug_assert((xs[i] - xs[i - 1]).abs() < 30.0, "turned mid-way, no jump at \{i}: \{xs[i - 1]} → \{xs[i]}")
+    }
+    otp_test_settle(t)
+    debug_assert(otp_test_near(otp_test_ring(t, th.accent).0, cells[2].x), "back round the third cell")
+    mobile_audit::assert_idle_quiet(t, most=2, label="focused at rest (the field's caret blink alone)")
+    field.let_go()
+    otp_test_settle(t)
+    debug_assert(otp_test_rings_seen(t, th.accent) == 0, "gone with the keyboard")
+    mobile_audit::assert_idle_quiet(t, label="let go")
+    t.dispose()
+  }
+}
+
+test "otp_field: with motion reduced the ring never travels, it fades across" {
+  let th = mobile_tokens::Theme::light()
+  let field = ui::Field::new()
+  let t = otp_test_tree(field)
+  t.set_reduce_motion(true)
+  field.focus()
+  otp_test_settle(t)
+  let cells = otp_test_cells(t, th)
+  t.type_text("1")
+  for _i = 0; _i < 30; _i = _i + 1 {
+    t.frame(ms=1000.0 / 120.0)
+    for d in t.drawn() {
+      if d.edge == (mobile_tokens::otp_ring, th.accent) && mobile_audit::seen_alpha(d) > 0.01 {
+        debug_assert(otp_test_near(d.x, cells[0].x) || otp_test_near(d.x, cells[1].x), "only ever round a cell: \{d.x}")
+      }
+    }
+  }
+  debug_assert(otp_test_near(otp_test_ring(t, th.accent).0, cells[1].x), "round the second")
+  t.dispose()
+}
+
+test "otp_field: said wrong, every cell is ringed red and the row shakes on the compositor and comes back to rest; a second wrong code mid-shake goes on from where it is drawn; with motion reduced only red" {
+  for step in [1000.0 / 120.0, 1000.0 / 240.0] {
+    let th = mobile_tokens::Theme::light()
+    let field = ui::Field::new(text="123456")
+    let error = signals::signal(false)
+    let t = otp_test_tree(field, error~)
+    t.set_frame_period(step)
+    field.focus()
+    otp_test_settle(t)
+    let x0 = otp_test_cells(t, th)[0].x
+    let seen = mobile_audit::assert_host_driven_motion(t, act=fn() { error.set(true) }, probe=fn() { otp_test_cells(t, th)[0].x - x0 }, ms=1000.0, min_frames=30, min_travel=0.0, label="shake at \{step}")
+    let mut most = 0.0
+    let mut turns = 0
+    for i = 1; i < seen.length(); i = i + 1 {
+      if seen[i].abs() > most {
+        most = seen[i].abs()
+      }
+      debug_assert((seen[i] - seen[i - 1]).abs() < 6.0, "smooth at \{step}: \{seen[i - 1]} → \{seen[i]}")
+      if i > 1 && (seen[i] - seen[i - 1]) * (seen[i - 1] - seen[i - 2]) < 0.0 {
+        turns = turns + 1
+      }
+    }
+    debug_assert(most > 4.0 && most < 24.0 && turns >= 2, "swings and settles: \{most} \{turns}")
+    debug_assert(otp_test_near(seen[seen.length() - 1], 0.0, tol=0.01), "back in place")
+    debug_assert(otp_test_rings_seen(t, th.danger) == 6 && otp_test_rings_seen(t, th.accent) == 0, "every cell red, the accent ring gone")
+    mobile_audit::assert_idle_quiet(t, most=2, label="said wrong, at rest")
+    // (every frame of the shake the compositor's)
+    error.set(false)
+    otp_test_settle(t)
+    let _ = mobile_audit::assert_motion_composited(t, during=fn() { error.set(true) }, frames=60, label="shake at \{step}")
+    otp_test_settle(t)
+    // (said wrong again mid-shake: on from where it is drawn)
+    error.set(false)
+    otp_test_settle(t)
+    error.set(true)
+    let xs : Array[Double] = []
+    for i = 0; i < 120; i = i + 1 {
+      if i == 6 {
+        error.set(false)
+      }
+      if i == 7 {
+        error.set(true)
+      }
+      t.frame(ms=step)
+      xs.push(otp_test_cells(t, th)[0].x - x0)
+    }
+    for i = 1; i < xs.length(); i = i + 1 {
+      debug_assert((xs[i] - xs[i - 1]).abs() < 6.0, "again mid-way, no jump at \{i}: \{xs[i - 1]} → \{xs[i]}")
+    }
+    otp_test_settle(t)
+    debug_assert(otp_test_near(otp_test_cells(t, th)[0].x, x0, tol=0.01), "at rest in place")
+    t.dispose()
+  }
+  let th = mobile_tokens::Theme::light()
+  let field = ui::Field::new(text="1234")
+  let error = signals::signal(false)
+  let t = otp_test_tree(field, length=4, error~)
+  t.set_reduce_motion(true)
+  otp_test_settle(t)
+  let x0 = otp_test_cells(t, th)[0].x
+  error.set(true)
+  for _i = 0; _i < 40; _i = _i + 1 {
+    t.frame(ms=1000.0 / 120.0)
+    debug_assert(otp_test_cells(t, th)[0].x == x0, "never shaken")
+  }
+  debug_assert(otp_test_rings_seen(t, th.danger) == 4, "red")
+  mobile_audit::assert_idle_quiet(t, label="reduced, said wrong")
+  t.dispose()
+}
+
+test "otp_field: secure, each figure a 10pt dot in ink, no figure drawn; a figure pops in on m_choose, faded and scaled, and out as it is taken back" {
+  for dark in [false, true] {
+    let th = mobile_tokens::Theme::of(dark)
+    let field = ui::Field::new()
+    let t = otp_test_tree(field, length=4, secure=true, dark~)
+    field.focus()
+    otp_test_settle(t)
+    t.type_text("2580")
+    otp_test_settle(t)
+    let mut dots = 0
+    for d in t.drawn() {
+      if d.ground == th.ink && d.w == 10.0 && d.h == 10.0 && d.radius >= 5.0 && mobile_audit::seen_alpha(d) > 0.99 {
+        dots = dots + 1
+      }
+    }
+    debug_assert(dots == 4 && otp_test_figures(t) == "", "four dots, no figure: \{dots}")
+    mobile_audit::assert_mobile_native(t, label="otp secure dark=\{dark}")
+    t.dispose()
+  }
+  let field = ui::Field::new()
+  let t = otp_test_tree(field, length=4)
+  field.focus()
+  otp_test_settle(t)
+  let alpha = fn() -> Double {
+    let mut a = 0.0
+    for d in t.drawn() {
+      if d.words == "8" {
+        a = mobile_audit::seen_alpha(d)
+      }
+    }
+    a
+  }
+  let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { t.type_text("8") }, probe=alpha, ms=500.0, min_frames=8, min_travel=0.9, label="pop in")
+  let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { t.backspace() }, probe=alpha, ms=500.0, min_frames=8, min_travel=0.9, label="pop out")
+  t.dispose()
+}
+
+test "otp_field: 4 and 6 cells at 320, 390 and 430 wide, English and Chinese, Dynamic Type 1.3, stay inside the column" {
+  for w in [320.0, 390.0, 430.0] {
+    for n in [4, 6] {
+      for label in ["Verification code", "验证码"] {
+        for k in [1.0, 1.3] {
+          let th = mobile_tokens::Theme::light()
+          let field = ui::Field::new(text="9081")
+          let t = otp_test_tree(field, length=n, w~, label~)
+          t.set_font_scale(k)
+          otp_test_settle(t)
+          let cells = otp_test_cells(t, th)
+          debug_assert(cells.length() == n, "\{n} cells")
+          let first = cells[0]
+          let last = cells[n - 1]
+          debug_assert(first.x >= 20.0 - 0.01 && last.x + last.w <= w - 20.0 + 0.01, "\{w} \{n}: inside: \{first.x} \{last.x + last.w}")
+          debug_assert(otp_test_near(first.x - 20.0, w - 20.0 - (last.x + last.w)), "\{w} \{n}: in the middle")
+          debug_assert(first.w >= mobile_tokens::otp_cell_w_least && first.w <= mobile_tokens::otp_cell_w_most, "\{w} \{n}: \{first.w}")
+          debug_assert(otp_test_figures(t) == "9081", "the figures shown at \{k}: \{otp_test_figures(t)}")
+          debug_assert(t.all(view::Role::TextField, label~).length() == 1, "said \{label}")
+          mobile_audit::assert_mobile_native(t, label="otp \{w} \{n} \{label} \{k}")
+          t.dispose()
+        }
+      }
+    }
+  }
+}
+
+test "otp_field: the window turned as the ring slides and the row shakes, at 120 and 240Hz: laid out for the new width at once, going on from where it is drawn to its cell, quiet at rest" {
+  for step in [1000.0 / 120.0, 1000.0 / 240.0] {
+    for to_w in [320.0, 430.0] {
+      let th = mobile_tokens::Theme::light()
+      let field = ui::Field::new()
+      let error = signals::signal(false)
+      let t = otp_test_tree(field, error~)
+      t.set_frame_period(step)
+      field.focus()
+      otp_test_settle(t)
+      t.type_text("12")
+      let xs : Array[Double] = []
+      for i = 0; i < 90; i = i + 1 {
+        if i == 3 {
+          t.resize(to_w, 852.0)
+        }
+        t.frame(ms=step)
+        xs.push(otp_test_ring(t, th.accent).0)
+      }
+      let cells = otp_test_cells(t, th)
+      for i = 1; i < xs.length(); i = i + 1 {
+        if i != 4 {
+          debug_assert((xs[i] - xs[i - 1]).abs() < 40.0, "\{to_w}: no jump at \{i}: \{xs[i - 1]} → \{xs[i]}")
+        }
+      }
+      otp_test_settle(t)
+      debug_assert(otp_test_near(otp_test_ring(t, th.accent).0, cells[2].x), "\{to_w}: round the third cell as laid out now: \{otp_test_ring(t, th.accent).0} vs \{cells[2].x}")
+      error.set(true)
+      for i = 0; i < 8; i = i + 1 {
+        if i == 3 {
+          t.resize(393.0, 852.0)
+        }
+        t.frame(ms=step)
+      }
+      otp_test_settle(t)
+      let again = otp_test_cells(t, th)
+      debug_assert(otp_test_near(again[0].x, (393.0 - 6.0 * 52.0 - 40.0) / 2.0, tol=0.01), "\{to_w}: the shake at rest in place")
+      mobile_audit::assert_idle_quiet(t, most=2, label="turned at rest")
+      t.dispose()
+    }
+  }
+}
+
+test "otp_field: disabled, it draws at 0.4, takes no tap or key, is said disabled, and lets the keyboard go at once; let go of mid-shake, nothing is left asking for frames" {
+  let th = mobile_tokens::Theme::light()
+  let field = ui::Field::new()
+  let disabled = signals::signal(false)
+  let here = signals::signal(true)
+  let error = signals::signal(false)
+  let t = otp_test_tree(field, disabled~, here~, error~)
+  otp_test_settle(t)
+  field.focus()
+  t.type_text("12")
+  otp_test_settle(t)
+  disabled.set(true)
+  otp_test_settle(t)
+  debug_assert(!signals::untracked(fn() { field.focused() }), "keyboard let go")
+  let cells = otp_test_cells(t, th)
+  t.tap(cells[0].x + 10.0, cells[0].y + 10.0)
+  t.type_text("3")
+  otp_test_settle(t)
+  debug_assert(signals::untracked(fn() { field.text() }) == "12" && !signals::untracked(fn() { field.focused() }), "no tap, no key")
+  let fs = t.all(view::Role::TextField, label="Verification code")
+  debug_assert(fs.length() == 1 && fs[0].disabled, "said disabled")
+  let mut faded = false
+  for d in t.drawn() {
+    if d.ground == th.well && d.h == mobile_tokens::otp_cell_h && otp_test_near(mobile_audit::seen_alpha(d), mobile_tokens::press_off_alpha, tol=0.01) {
+      faded = true
+    }
+  }
+  debug_assert(faded, "drawn at 0.4")
+  disabled.set(false)
+  otp_test_settle(t)
+  error.set(true)
+  let _ = t.frames(4, ms=8.0)
+  here.set(false)
+  let _ = t.frames(2, ms=8.0)
+  mobile_audit::assert_idle_quiet(t, label="let go of mid-shake")
+  t.dispose()
+}

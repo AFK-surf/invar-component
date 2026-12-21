@@ -1,0 +1,365 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Whether `d` is the MoodPad's knob: a white surface laid out at rest's size, its shadow `shadow_knob`'s.
+fn mood_pad_test_is_knob(d : view::Drawn) -> Bool {
+  (d.w - mobile_tokens::mood_knob_idle).abs() < 0.01 && (d.h - mobile_tokens::mood_knob_idle).abs() < 0.01 && d.shadow.2 != 0L
+}
+
+///|
+fn mood_pad_test_screen(dark : Bool, android : Bool, body : (view::View) -> Unit) -> (view::View) -> Unit {
+  fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(
+        p,
+        if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios },
+      )
+      let _ = p
+      .fill()
+      .padding(view::Live::Is((0.0, 64.0, 0.0, 32.0)))
+      .ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      body(p)
+    })
+  }
+}
+
+///| Words in Chinese, injected as an app would, for the long CJK text the widths and type sizes are tried with.
+fn mood_pad_test_cjk() -> MoodWords {
+  MoodWords::new(prefix="这场梦留给我的是", resolve=fn(p : MoodPoint) -> MoodEntry {
+    if p.x >= 0.0 { MoodEntry::new(word="难以言说的平静", suffix="的心境") } else { MoodEntry::new(word="不安", suffix="的感觉") }
+  }, pad_label="情绪", dragging_state="调整中", idle_state="已选定")
+}
+
+///|
+fn mood_pad_test_near(a : Double, b : Double, tol~ : Double = 0.02) -> Bool {
+  (a - b).abs() <= tol
+}
+
+///| Extract `(r, g, b)` channels from an `0xRRGGBBAAL` color.
+fn mood_pad_test_rgb(c : Int64) -> (Int, Int, Int) {
+  (((c >> 24) & 0xFFL).to_int(), ((c >> 16) & 0xFFL).to_int(), ((c >> 8) & 0xFFL).to_int())
+}
+
+///|
+test "mood_pad: continuous coordinates, 4-quadrant color field (light & dark), and 11x11 dot matrix" {
+  // Continuous arbitrary coordinates are preserved without snapping to grid intersections.
+  let p = MoodPoint::new(0.37, -0.61)
+  debug_assert(mood_pad_test_near(p.x, 0.37, tol=1.0e-9) && mood_pad_test_near(p.y, -0.61, tol=1.0e-9), "continuous")
+  let clamped = MoodPoint::new(2.5, -3.2)
+  debug_assert(clamped.x == 1.0 && clamped.y == -1.0, "clamped")
+
+  // Verify 4-quadrant color field hue separation in both light and dark modes.
+  for dark in [false, true] {
+    let tl = mood_pad_test_rgb(mobile_tokens::mood_color_at(-1.0, -1.0, dark)) // warm yellow: R,G high, B lower
+    let tr = mood_pad_test_rgb(mobile_tokens::mood_color_at(1.0, -1.0, dark)) // green: G highest
+    let bl = mood_pad_test_rgb(mobile_tokens::mood_color_at(-1.0, 1.0, dark)) // rose pink: R highest
+    let br = mood_pad_test_rgb(mobile_tokens::mood_color_at(1.0, 1.0, dark)) // periwinkle blue: B highest
+    let mid = mood_pad_test_rgb(mobile_tokens::mood_color_at(0.0, 0.0, dark)) // neutral grey: R~G~B
+    debug_assert(tl.0 > tl.2 + 80 && tl.1 > tl.2 + 60, "tl yellow dark=\{dark}")
+    debug_assert(tr.1 > tr.0 + 40 && tr.1 > tr.2 + 40, "tr green dark=\{dark}")
+    debug_assert(bl.0 > bl.1 + 50, "bl pink dark=\{dark}")
+    debug_assert(br.2 > br.0 + 40 && br.2 > br.1 + 30, "br blue dark=\{dark}")
+    debug_assert((mid.0 - mid.1).abs() <= 12 && (mid.1 - mid.2).abs() <= 12, "center neutral dark=\{dark}")
+  }
+
+  // Verify 11x11 constant dot matrix (121 dots) + hollow center ring in drawn shapes.
+  let pt = signals::signal(MoodPoint::center())
+  let t = ui::Tester::tree(
+    mood_pad_test_screen(false, false, fn(v) {
+      let _ = MoodPad(v, value=fn() { pt.get() }, on_change=fn(next) { pt.set(next) }, words=MoodWords::en())
+    }),
+    w=393.0,
+    h=600.0,
+    platform=1,
+  )
+  t.frame()
+  let mut dot_layer_shapes = 0
+  let mut has_hollow_center = false
+  let mut knobs = 0
+  for d in t.drawn() {
+    if d.shapes.length() >= 121 {
+      dot_layer_shapes = d.shapes.length()
+      for sh in d.shapes {
+        if sh.fill == 0L && sh.stroke != 0L && sh.width > 0.5 {
+          has_hollow_center = true
+        }
+      }
+    } else if mood_pad_test_is_knob(d) {
+      knobs = knobs + 1
+      // (a slider's knob: white, round, `shadow_knob` drawn by the renderer, its hairline edge in light; no outlines)
+      let th = mobile_tokens::Theme::light()
+      debug_assert(d.shapes.length() == 0, "the knob is a surface, not outlines")
+      debug_assert(d.shadow.0 == th.shadow_knob.blur && d.shadow.1 == th.shadow_knob.dy && d.shadow.2 == th.shadow_knob.ink, "knob shadow")
+      debug_assert(d.edge.0 == mobile_tokens::mood_knob_edge_w && d.edge.1 == th.rule, "knob edge")
+    }
+  }
+  debug_assert(dot_layer_shapes == 121, "expected 121 idle dots, got \{dot_layer_shapes}")
+  debug_assert(has_hollow_center, "expected hollow center ring")
+  debug_assert(knobs == 1, "expected one knob surface, got \{knobs}")
+  mobile_audit::assert_mobile_native(t, android=false, label="mood_pad_idle")
+  mobile_audit::assert_idle_quiet(t, label="mood_pad_idle")
+  t.dispose()
+}
+
+///|
+test "mood_pad: 1:1 drag, edge clamping, constant nodes, laid=0 within zone, and motion hooks" {
+  let pt = signals::signal(MoodPoint::center())
+  let ended : signals::Ref[Option[MoodPoint]] = signals::ref_new(None)
+  let drag_events : signals::Ref[Array[Bool]] = signals::ref_new([])
+  let sample_count = signals::ref_new(0)
+  let motion = MoodPadMotion::new(
+    on_drag_state=fn(on : Bool) { drag_events.v.push(on) },
+    on_pointer_sample=fn(_p : MoodPoint, _vx : Double, _vy : Double) { sample_count.v = sample_count.v + 1 },
+  )
+  let t = ui::Tester::tree(
+    mood_pad_test_screen(false, false, fn(v) {
+      let _ = MoodPad(
+        v,
+        value=fn() { pt.get() },
+        on_change=fn(next) { pt.set(next) },
+        on_end=fn(p) { ended.v = Some(p) },
+        words=MoodWords::en(),
+        motion=motion,
+      )
+    }),
+    w=393.0,
+    h=600.0,
+    platform=1,
+  )
+  t.frame()
+  let nodes_before = mobile_audit::tree_nodes()
+  let pad = t.all(view::Role::Slider, label="Mood")[0]
+  let (rx, ry, rw, rh) = pad.rect
+
+  // Drag within outer top-right zone (`peaceful`): continuous movement with constant nodes and laid=0.
+  let x0 = rx + rw * 0.82
+  let y0 = ry + rh * 0.18
+  t.touch(0, x0, y0)
+  t.frame()
+  debug_assert(drag_events.v.length() == 1 && drag_events.v[0] == true, "drag started")
+  let p0 = pt.untracked()
+  debug_assert(p0.x > 0.5 && p0.y < -0.5, "moved to outer top-right on down")
+
+  // Small continuous moves inside the same mood zone must keep nodes constant and laid == 0.
+  let mut total_laid = 0
+  for i = 1; i <= 5; i = i + 1 {
+    let f = i.to_double() * 0.015
+    t.touch(1, x0 + rw * f, y0 - rh * f * 0.5)
+    t.frame()
+    let pf = t.frame_perf()
+    let laid = if pf.tree_laid > pf.laid { pf.tree_laid } else { pf.laid }
+    total_laid = total_laid + laid
+  }
+  debug_assert(mobile_audit::tree_nodes() == nodes_before, "node count must stay constant during drag")
+  debug_assert(total_laid == 0, "expected laid=0 during continuous drag in zone, got \{total_laid}")
+
+  // Drag far past bottom-right corner -> clamped strictly to (+1.0, +1.0).
+  t.touch(1, rx + rw + 120.0, ry + rh + 120.0)
+  t.frame()
+  let edge_pt = pt.untracked()
+  debug_assert(edge_pt.x == 1.0 && edge_pt.y == 1.0, "edge clamped to (1, 1)")
+
+  t.touch(2, rx + rw + 120.0, ry + rh + 120.0)
+  let _ = t.frames(35, ms=16.0)
+  debug_assert(drag_events.v.length() == 2 && drag_events.v[1] == false, "drag ended")
+  debug_assert(ended.v == Some(MoodPoint::new(1.0, 1.0)), "on_end received final clamped point")
+  debug_assert(sample_count.v >= 7, "pointer samples emitted")
+  debug_assert(mobile_audit::tree_nodes() == nodes_before, "node count unchanged after drag")
+  mobile_audit::assert_idle_quiet(t, label="mood_pad_after_drag")
+  t.dispose()
+}
+
+///|
+test "mood_pad: gesture cancel restores original value and does not emit on_end" {
+  let start = MoodPoint::new(-0.4, 0.3)
+  let pt = signals::signal(start)
+  let end_count = signals::ref_new(0)
+  let t = ui::Tester::tree(
+    mood_pad_test_screen(false, false, fn(v) {
+      let _ = MoodPad(
+        v,
+        value=fn() { pt.get() },
+        on_change=fn(next) { pt.set(next) },
+        on_end=fn(_p) { end_count.v = end_count.v + 1 },
+        words=MoodWords::en(),
+      )
+    }),
+    w=393.0,
+    h=600.0,
+    platform=1,
+  )
+  t.frame()
+  let pad = t.all(view::Role::Slider, label="Mood")[0]
+  let (rx, ry, rw, rh) = pad.rect
+  t.touch(0, rx + rw * 0.8, ry + rh * 0.2)
+  t.frame()
+  t.touch(1, rx + rw * 0.85, ry + rh * 0.28)
+  t.frame()
+  debug_assert(pt.untracked() != start, "moved during drag")
+  t.touch(3, rx + rw * 0.85, ry + rh * 0.28)
+  let _ = t.frames(35, ms=16.0)
+  debug_assert(pt.untracked() == start, "cancel restored original point")
+  debug_assert(end_count.v == 0, "cancel must not call on_end")
+  mobile_audit::assert_idle_quiet(t, label="mood_pad_after_cancel")
+  t.dispose()
+}
+
+///|
+test "mood_pad: injectable dictionaries (en multi-ring, custom) and 2D accessibility reachability" {
+  // The English preset across key coordinates (same angle, different radius: inner vs outer ring).
+  let en = MoodWords::en()
+  debug_assert(en.prefix == "This dream left me with", "en prefix")
+  debug_assert((en.resolve)(MoodPoint::center()).word == "neutral", "en center")
+  debug_assert((en.resolve)(MoodPoint::new(-0.47, -0.77)).word == "happy", "en tl")
+  debug_assert((en.resolve)(MoodPoint::new(-0.79, -0.42)).word == "playful", "en upper-left")
+  debug_assert((en.resolve)(MoodPoint::new(-0.79, -0.07)).word == "surprised", "en mid-left")
+  debug_assert((en.resolve)(MoodPoint::new(-0.24, 0.53)).word == "anxious", "en bl")
+  debug_assert((en.resolve)(MoodPoint::new(0.16, 0.55)).word == "helpless", "en bottom-mid")
+  debug_assert((en.resolve)(MoodPoint::new(0.41, 0.50)).word == "sad", "en br")
+  debug_assert((en.resolve)(MoodPoint::new(0.20, -0.56)).word == "glad", "en top-mid")
+  debug_assert((en.resolve)(MoodPoint::new(0.59, 0.04)).word == "content", "en inner right")
+  debug_assert((en.resolve)(MoodPoint::new(0.92, -0.10)).word == "joyful", "en outer right")
+  debug_assert((en.resolve)(MoodPoint::new(0.52, -0.50)).word == "serene", "en inner tr")
+  debug_assert((en.resolve)(MoodPoint::new(0.88, -0.90)).word == "peaceful", "en outer tr")
+  debug_assert((en.resolve)(MoodPoint::new(0.41, 0.50)).suffix == " feelings", "en suffix the same for every mood")
+
+  // Custom injected dictionary with adaptive suffix + 2D screen reader reachability (X and Y).
+  let custom = MoodWords::new(
+    prefix="Custom header",
+    resolve=fn(p : MoodPoint) -> MoodEntry {
+      if p.x >= 0.0 { MoodEntry::new(word="Bright", suffix=" vibe") } else { MoodEntry::new(word="Deep", suffix=" tone") }
+    },
+    pad_label="Custom mood pad",
+    dragging_state="active",
+    idle_state="still",
+  )
+  let pt = signals::signal(MoodPoint::new(0.5, 0.0))
+  let t = ui::Tester::tree(
+    mood_pad_test_screen(false, false, fn(v) {
+      let _ = MoodPad(v, value=fn() { pt.get() }, on_change=fn(next) { pt.set(next) }, words=custom)
+    }),
+    w=393.0,
+    h=600.0,
+    platform=1,
+  )
+  t.frame()
+  let pad = t.all(view::Role::Slider, label="Custom mood pad")[0]
+  debug_assert(pad.value.contains("Bright") && pad.value.contains("50%") && pad.value.contains("still"), "a11y value: \{pad.value}")
+  // Step 1: X advances from 0.5 -> 1.0 (same row y=0.0).
+  t.act(view::Role::Slider, label="Custom mood pad", view::Action::Increment)
+  t.frame()
+  debug_assert(mood_pad_test_near(pt.untracked().x, 1.0) && mood_pad_test_near(pt.untracked().y, 0.0), "a11y step reached x=1.0")
+  // Step 2: wraps to next row -> reaches y > 0 (y=0.5, x=-1.0).
+  t.act(view::Role::Slider, label="Custom mood pad", view::Action::Increment)
+  t.frame()
+  debug_assert(mood_pad_test_near(pt.untracked().x, -1.0) && mood_pad_test_near(pt.untracked().y, 0.5), "a11y step reached y>0")
+  // Decrement repeatedly -> crosses back into y < 0.
+  for _i = 0; _i < 7; _i = _i + 1 {
+    t.act(view::Role::Slider, label="Custom mood pad", view::Action::Decrement)
+    t.frame()
+  }
+  debug_assert(pt.untracked().y < 0.0, "a11y decrement reached y<0")
+  t.dispose()
+}
+
+///|
+test "mood_pad: light/dark, iOS/Android, 320/393/430 widths, Dynamic Type 1.3x, and Reduce Motion" {
+  ui::set_reduced_motion(Some(true))
+  for android in [false, true] {
+    for dark in [false, true] {
+      for w in [320.0, 393.0, 430.0] {
+        let scale = if w == 320.0 { 1.3 } else { 1.0 }
+        let pt = signals::signal(MoodPoint::new(0.65, -0.65))
+        let t = ui::Tester::tree(
+          fn(root : view::View) {
+            ui::set_font_scale(if scale != 1.0 { Some(scale) } else { None })
+            mood_pad_test_screen(dark, android, fn(v) {
+              let _ = MoodPad(v, value=fn() { pt.get() }, on_change=fn(next) { pt.set(next) }, words=mood_pad_test_cjk())
+            })(root)
+          },
+          w=w,
+          h=700.0,
+          platform=if android { 2 } else { 1 },
+          dark=dark,
+        )
+        t.frame()
+        mobile_audit::assert_mobile_native(t, android=android, label="mood_pad_w\{w.to_int()}_d\{dark}_a\{android}")
+        mobile_audit::assert_idle_quiet(t, label="mood_pad_quiet_w\{w.to_int()}")
+        t.dispose()
+      }
+    }
+  }
+  ui::set_font_scale(None)
+  ui::set_reduced_motion(None)
+}
+
+///|
+test "mood_pad: smooth continuity across deadzone (0.21..0.23) and feather threshold (rad 3.0..3.4)" {
+  let th = mobile_tokens::Theme::light()
+  // 1. Sample axis dot influence across mag 0.20..0.24 in fine steps (drag_t = 0.0) -> no step jump!
+  let mut prev_infl = mobile_tokens::mood_dot_influence_pt(171.0, 127.0, 171.0, 127.0, 342.0, 0.20, 0.0)
+  let mut max_infl_step = 0.0
+  for i = 1; i <= 40; i = i + 1 {
+    let mag = 0.20 + i.to_double() * 0.001
+    let cur = mobile_tokens::mood_dot_influence_pt(171.0, 127.0, 171.0, 127.0, 342.0, mag, 0.0)
+    let step = (cur - prev_infl).abs()
+    if step > max_infl_step { max_infl_step = step }
+    prev_infl = cur
+  }
+  debug_assert(max_infl_step < 0.02, "deadzone influence jump too large: max_step=\{max_infl_step}")
+
+  // 2. Sample dot layer alpha & bounding radius across rad ~ 3.0..3.4 (by sweeping drag_t smoothly) -> no sudden alpha/radius jump!
+  let mut prev_max_alpha = -1
+  let mut max_alpha_jump = 0
+  for i = 0; i <= 40; i = i + 1 {
+    let dt = 0.10 + i.to_double() * 0.005
+    let ds = a_mood_dot_shapes(th, 342.0, 254.0, 0.6, -0.6, dt)
+    // Pick the dot closest to (0.6, -0.6) -> max alpha among filled shapes in dot layer
+    let mut cur_max_a = 0
+    for s in ds {
+      if s.fill != 0L {
+        let a = (s.fill & 0xFFL).to_int()
+        if a > cur_max_a { cur_max_a = a }
+      }
+    }
+    if prev_max_alpha >= 0 {
+      let jump = (cur_max_a - prev_max_alpha).abs()
+      if jump > max_alpha_jump { max_alpha_jump = jump }
+    }
+    prev_max_alpha = cur_max_a
+  }
+  debug_assert(max_alpha_jump <= 6, "dot feather alpha jump too large: max_alpha_jump=\{max_alpha_jump}")
+}
+
+///|
+test "mood_pad: by default the pad alone, no phrase over it; show_header puts it back; native either way" {
+  for show in [false, true] {
+    for android in [false, true] {
+      let pt = signals::signal(MoodPoint::new(0.65, -0.65))
+      let t = ui::Tester::tree(
+        mood_pad_test_screen(false, android, fn(v) {
+          let _ = MoodPad(v, value=fn() { pt.get() }, on_change=fn(next) { pt.set(next) }, show_header=show)
+        }),
+        w=393.0,
+        h=700.0,
+        platform=if android { 2 } else { 1 },
+      )
+      t.frame()
+      let mut phrase = false
+      for w in t.drawn_words_found() {
+        if w.3.contains("This dream left me with") {
+          phrase = true
+        }
+      }
+      debug_assert(phrase == show, "show_header \{show}: the phrase \{if phrase { "drawn" } else { "not drawn" }}")
+      debug_assert(t.all(view::Role::Slider).length() >= 1, "the pad there")
+      mobile_audit::assert_mobile_native(t, android~, label="mood pad header \{show}")
+      mobile_audit::assert_idle_quiet(t, label="mood pad header \{show}")
+      t.dispose()
+    }
+  }
+}

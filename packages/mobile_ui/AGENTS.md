@@ -1,0 +1,150 @@
+# Working in invar-mobile
+
+Rules for anyone (person or agent) changing this repository. Keep them true in what you change.
+
+## Before a commit
+
+- `bash scripts/gates.sh` passes: format, check (native + `wasm32`, the tool packages too), one Invar revision in every
+  manifest and lock, every test, glass in one place, hygiene, layers (README, "Gates").
+- A visible change comes with its 3x pictures from `packages/mobile_shots`, before and after, same size and data.
+- One component per file in `packages/mobile_ui/src/`, its tests beside it in `<file>_test.pion`, its pictures in `packages/mobile_shots/src/shots_<name>.pion`.
+
+## Two layers: what never moves, and the look a product chooses
+
+The rules below are of two kinds; tell them apart before changing anything.
+
+- **Layer A, engineering and the native floor (hard, every look).** Targets of `44pt` / `48dp`; one vertical scroll; no
+  box in a box (a crisp look's line goes round a card or a field on the page, never round one inside another); HIG text styles; words that read (`theme_contrast_test`); liquid glass drawn in one
+  atom; corners concentric, `r_sheet` / `r_display` and capsules as they are (a look's rounded keys are its buttons' own
+  shape, `key_corner`, never a roundness squaring a capsule); a finger followed `1:1` and its speed
+  handed to the spring; every way interruptible, nothing laid out on a frame of motion or of a look switched
+  (`laid == 0`), zero frames at rest; the four layers; tokens before values. No preset moves any of it, and there is no
+  free `EdgeStyle` (`MobileEdge::Subtle` and `Crisp` are two fixed lines worked out of the well), no density shift, no `Instant` motion and no general `Card` on mobile.
+- **Layer B, the look (a default, then a product's).** The library's own look (white paper, the blue accent, pure
+  greys, soft solid shadows, Inter, the native springs) is `MobilePreset::default()`, and `Theme::from_preset` of it is
+  `Theme::light()` / `dark()` value for value (`preset_test`). A product turns it only through a `MobilePreset`
+  (`provide_preset`) or, for a subtree, `provide_look(v, fn(p) { ... })`: its accent or brand seed, neutral chroma, its
+  commit's colour, roundness, finish, motion feel, faces, material, and (`look.pion`) how its accent's solid grounds
+  are drawn (`AccentFill::Vivid`: the brand's own colour, its words the brand's or worked out, `vivid_on`), its canvas tone (`OledBlack`,
+  `Tinted`), its tab bar (`TabBarStyle::Docked`, `tab_labels`, a framed chosen tab `DockedTabSelection::FramedBox`), its
+  button shape (`MobileButtonShape::Rounded`), a line round cards and fields (`MobileEdge::Subtle` a hairline,
+  `Crisp`, never round one inside another), a sharp look's corners (`Roundness::Sharp`), a tactile key's lip
+  (`MobileFinish::Tactile3D`: a lined key's lip its line's colour), the brand's own words on its keys (`brand_on`, kept
+  as said above `brand_declared_least`), its words' ink apart from its fill (`brand_ink`), its tones (`BrandTones`), a
+  switch's tint (`SwitchTint`), whether rows are ruled (`row_dividers`) and how heavy its figures and titles stand
+  (`DisplayWeight`, `w_black` for those alone).
+  Each is a product's opt-in: the rules below that name a capsule button, a borderless field, a floating tab bar or the
+  four weights say the library's own look, and a look that turns them keeps every Layer A rule. What a component draws comes of the theme by role
+  (`ButtonStyle`, `SurfaceTone`, `Theme::corner`, `motion_feel_ctx`), never a colour, a radius or a spring of its own:
+  no component takes a raw colour or number for its look, no theme is written as a struct literal, no state colour
+  (pressed, hovered) is said apart from `Theme::pressed` / `hovered`.
+
+Where a rule below names a colour, a shadow or a corner, it is Layer B's default: say it as the theme's role
+(`theme(v).accent`, `theme(v).corner(r_l)`), never as the default's value.
+
+## Design rules (hard)
+
+- Values come from `mobile_tokens`. A new size, color, radius or spring goes into tokens first, never as a local literal.
+- One ladder per measure, said by name (`scripts/check_arch.py`): spacing `sp_*` or a `Spacing` step (`spacing.pion`:
+  `None` 0 … `X11l` 160; `Gap`, `Padded` lay them out), glyphs `g_*`, corners `r_*` / `concentric` or a `Radius` step
+  (`radius.pion`: `None` 0 … `X4l` 24, `Full`; `SurfaceRadius::Step` / `StepIn`), words in `TextStyle` and named
+  weights (`w_*`), round buttons by `IconButton(tier=Regular|Compact)` (44 / 22, 32 / 16), capsules 50 / 44 / 36 and
+  the compact 32. What only a mark draws inside itself is named one by one in `MARK_TOKENS`. A flat fill (a well, a
+  pill) never takes its holder's colour (`surface_fill_on` steps it up `fill_ladder`).
+- One look on both platforms. `MobilePlatform` only changes hit size (44pt / 48dp), back behaviour and haptics.
+- Solid floating surfaces with solid shadows, by default. Liquid glass is a material a subtree switches its chrome to
+  (`mobile_tokens::provide_material`, `SurfaceMaterial::LiquidGlass`, `Solid` unless said): only the chrome that floats
+  over what scrolls under it says how it is glass (`surface`'s `liquid`: the tab bar, a page's round buttons and their
+  capsules, a sheet's head, a menu, a popover, and the knob a finger lifts into a lens), drawn by the one atom
+  `a_liquid_glass.pion` (the only file that touches `paint`'s glass or `View::glass`), every number of it in
+  `mobile_tokens/src/liquid_glass.pion`. A product may opt its docked bars alone into frosted glass
+  (`SurfaceMaterial::Frosted`: what scrolls under a docked tab bar blurred through its own ground, no lens, drawn by the
+  same atom, `frosted_glass`; at rest, the one blur a product may say), the rest of its chrome solid. `Solid` draws no glass at all, and glass the system draws solid (less
+  transparency, a device slowed by its heat) is drawn as `Solid`. No blur pass, no `lg` / `glass` packages. Two
+  blurs, both only on their way, never at rest: a single figure's motion blur while it turns in or out
+  (`AmountDisplay`), none from `amount_blur_done` of its way; and a glass menu's rows coming into focus and going out of
+  it as a control turns into its menu and back (`MenuMorph`, `View::content_lens` bound by `liquid_content_lens` in
+  `a_liquid_glass.pion`, `ContentLens::none()` at rest, none of it `Solid`).
+  One exception at rest, by design and for one view only: the opened run of an agent (`RunScreen`, `BackdropBlur`) blurs
+  copies of its own picture (a backdrop behind it, the card's foot blurring towards the foot), by `View::blur`, never by
+  glass; where the system draws glass solid (`View::glass_solid`) there is none of it. `scripts/gates.sh` allows `.blur(` in
+  those two files and `amount_display.pion` only.
+- No web idioms (`docs/mobile/CATALOG.md`, "Never"): no select dropdowns, no in-place disclosure instead of a push, no bordered inputs (a `MobileEdge::Crisp` look's one line aside) or boxes in boxes, nothing only hover reaches (a `Tooltip` repeats what a control already says), no nested vertical scrolling, no checkbox instead of a confirmation, no hit target under 44pt / 48dp, no `·`-joined metadata, no full-width bars, rules or color strips (a `TabBarStyle::Docked` look's system tab bar aside).
+- Text: HIG text styles only, weights 400 / 500 / 600 / 700 (a `DisplayWeight::Black` look's display figure and two
+  largest titles `900`), nothing under 12pt.
+- Corners are concentric: inner radius = outer radius - inset.
+- Corners are drawn in the look (`scripts/check_arch.py`: `RADIUS_STATIC`, `RADIUS_CAPSULE_AS_R`): a role corner
+  (`r_xs` … `r_l`, or a token said as one) is set through a `SurfaceRadius` or `surface_corner_by` (`Theme::corner`,
+  followed), never `.radius(view::Live::Is(<role corner>))`; round ends said by a height are `SurfaceRadius::Half(h)`,
+  never `R(h / 2.0)`, so a crisper look never squares a capsule.
+- Corners come from one ladder (`mobile_tokens/src/metrics.pion`): `r_sheet` 38 floating off the screen's edges (sheet,
+  dialog, alert), `r_l` 24 cards and what pops over (wells, menu, popover, carousel cards), `r_m` 16 a control's box
+  (fields, choice tiles, media and action tiles), `r_s` 12 compact (thumbnails), `r_xs` 6 small marks, a capsule for
+  what is pressed or chosen (buttons, chips, segments, the tab bar, toasts). These are steps of the `Radius` ladder
+  (`r_xs` `Sm`, `r_s` `Xl`, `r_m` `X2l`, `r_l` `X4l`, a capsule `Full`); a corner no role names takes a step of it. What
+  stands inside one takes `concentric(outer, inset)` (`Radius::inner`). No radius written as a number in a component.
+- One visual language: a dialog's or an alert's head is its title at the start (Title 3, 600) and a 32pt round quiet ×
+  at its end; a sheet's head is balanced, its quiet × at the start, its title centred, an accent ✓ at the end; fields
+  are a soft solid fill with no border at rest (in the library's own look); a chosen row shows an accent badge with a white tick, a chosen tile a
+  2pt accent ring, a chosen period or segment a quiet capsule.
+- Curves are drawn round, never in a fixed count of pieces (`scripts/check_arch.py`: `POLYLINE_ARC`, `COARSE_CURVE_TOL`,
+  `PEN_FIXED_TOL`, `FIXED_STEP_CURVE`): a ring or an arc stroked is `paint::arc_line`, a round corner a node's `radius` or
+  a `paint::rect`'s corners; an outline that must be points is cut for the pixels it is drawn at
+  (`tol=paint::curve_tol(v.pixel_scale())`, or `curve_tol_once` / `curve_arc_into` / `curve_quad_into` of
+  `a_curve.pion` for one built once), never a tolerance written as a number, never `paint::Pen`.
+- One line of words in a capsule, a disc or a key is trimmed to its cap height and baseline (`words_trim(true)`), never
+  to its ink (`words_optical_ink`: `NO_OPTICAL_INK`); paragraphs and lines that must share a line height are not.
+- A capsule of a glyph and words balances optical center of gravity (`mobile_tokens::capsule_sides` with `glyph_clear`
+  and `lead_glyph`/`trail_glyph`, targeting `capsule_glyph_ink(pad)` = `0.75 * pad` with a `pad / 3` floor);
+  `mobile_audit` measures the ink of every capsule a screen draws and rejects geometric equality (`optical weight`).
+- Optical glyph alignment (`scripts/check_arch.py`: `OPTICAL_LOCAL_FN`, `OPTICAL_LITERAL_DX`, `OPTICAL_DISC_MISSING`;
+  `mobile_audit`: `optical:`): every glyph inside a round disc, square button or pill uses `Glyph(..., optical=true)`
+  (or `glyph_optical_offset`), scaled by `mobile_tokens::optical_*`; never define local `optical_dx` helpers or pass
+  literal `dx`/`dy` numbers in `mobile_ui`.
+- What a press shows reads `press_shown()`, never `pressed()`, never gated by `window_held()`, and a hover's look shows
+  under a finger too (`VISUAL_PRESSED`, `HELD_GATES_PRESS_SHOWN`, `HOVER_WITHOUT_PRESS`).
+- A raised thing in a row that scrolls across has room above and below for its shadow (`mobile_audit`: `shadow:`); an
+  overlay takes presses only while it is not closing (`base_overlay_modal`'s `active`).
+
+## Motion rules (hard)
+
+- Frame budget: a 240Hz display's frame, `4.167ms` (`mobile_tokens::frame_budget_ms`). A component's work on a frame
+  of its motion or a gesture fits in it with room to spare; nothing on such a frame lays out (`laid == 0`), nothing
+  grows with how much data it holds (windowed, not walked), and nothing is stepped by a clock slower than it. Motion
+  tests run at 120Hz and 240Hz where the rate could show.
+
+Every new or reworked component ships these with its first version, its tests in the same commit, never added later:
+
+- Continuity: what slides (a chosen capsule or ring, a disclosure, a value or progress, an overlay coming or going)
+  moves on a spring on the compositor (`laid == 0` on its frames, `idle_2s == 0` at rest), never a cut and never a
+  fade out here and in there instead of travelling. Interrupted (closed while opening, opened while closing, tapped
+  back and forth, the window or keyboard changing, its anchor gone, unmounted) it goes on from where it is drawn, as
+  fast; Reduce Motion fades. Its tests cover each that applies.
+- Gestures: only through the primitives `docs/mobile/GESTURES.md` names (`Pressable`, `pressable_hold`, `View::claims`,
+  `rubber_band`, `base_overlay_modal`), with its contract held: a finger's reach, disabled mid-drag ending safely, the
+  system's Back and `Escape` in stack order.
+- Springs from `mobile_tokens` (damping ratio + response). Press feedback on down, not up. A subtree's feel
+  (`MobileFeel`, `motion_feel_ctx`) turns them in one place only, `go_way` / `put_way_at` (`feel_spec`, read once as a
+  way sets out): `Snappy` a quicker response, `Lively` a place or a size let go at `0.8`, never a colour; a finger's
+  `1:1` and the speed it hands on are never touched, and there is no `Instant`.
+- Gestures follow the finger 1:1 and keep the grab offset; release hands the velocity to the spring.
+- Every animation is interruptible from its presented value.
+- Every moving `NodeWay` goes through `mobile_tokens::moved_by_way`, so on-demand hosts are woken by it. `assert_host_driven_motion` tests this.
+- At rest a screen draws zero frames. `assert_idle_quiet` tests this.
+- Reduce Motion: things arrive at once or fade, never travel.
+
+## Tests
+
+Each component test covers, where it applies: sizes from `docs/mobile/CATALOG.md` read from `t.drawn()` / `t.all(...)`; light and dark; `assert_mobile_native` on iOS (`platform=1`) and Android (`platform=2`); 320 / 390 / 430 widths with long English and Chinese text; Dynamic Type 1.3; host-driven motion, interruption and zero idle frames; Android back closing overlays.
+
+## Code
+
+- Pion-JSX components: first parameter `parent : view::View`, return `view::View`, `#render_thread`, `///|` doc comments.
+- Read signals while building only through `untracked`; reactive reads live in `view::Live::By(...)` or `v.reacts(...)`.
+- Anything pressable has a name (`headless::button`, or `.says(...)`).
+- Non-public top-level names carry their file's prefix, so files in one package never clash.
+
+## Publishing hygiene
+
+No private paths, machine names, personal e-mail addresses or tokens in files or commit messages (`scripts/check_hygiene.py`). Example data uses invented names and `example.com`. Commits carry no generated-by or co-author trailers. Never commit Central Icons (Iconists, licensed) path data: they reach
+`packages/mobile_icon_pack` only through `INVAR_MOBILE_ICONS=central bash scripts/deps_mobile_icons.sh` (README, "Icons").

@@ -1,0 +1,757 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Neutral print/length units: inches (254/100 cm, 3 places allowed via rules or 2), cm (1/1, 1 place), mm (1/10, 0 places), ft (3048/100, 2 places).
+fn amount_pair_test_units(zh~ : Bool = false) -> Array[AmountUnit] {
+  [
+    AmountUnit::new("in", name=if zh { "英寸" } else { "Inches" }, num=254L, den=100L, places=2),
+    AmountUnit::new("cm", name=if zh { "厘米" } else { "Centimetres" }, num=1L, den=1L, places=1),
+    AmountUnit::new("mm", name=if zh { "毫米" } else { "Millimetres" }, num=1L, den=10L, places=0),
+    AmountUnit::new("ft", name=if zh { "英尺" } else { "Feet" }, num=3048L, den=100L, places=2),
+  ]
+}
+
+///|
+struct AmountPairTestRig {
+  state : AmountPairState
+  menu : MenuHost
+  changes : Array[(String, String, AmountPairSide)]
+  swaps : Array[(Int, Int)]
+  off : signals::Signal[Bool]
+  max_sig : signals::Signal[Option[String]]
+  rate_sig : signals::Signal[Option[Double]]
+  use_rate : Bool
+}
+
+///|
+fn AmountPairTestRig::new(
+  from_text~ : String = "",
+  from_unit~ : Int = 0,
+  to_unit~ : Int = 1,
+  max~ : Option[String] = None,
+  rate~ : Option[Double] = None,
+  use_rate~ : Bool = false,
+) -> AmountPairTestRig {
+  AmountPairTestRig::{
+    state: AmountPairState::new(from_text~, from_unit~, to_unit~),
+    menu: MenuHost::new(),
+    changes: [],
+    swaps: [],
+    off: signals::signal(false),
+    max_sig: signals::signal(max),
+    rate_sig: signals::signal(rate),
+    use_rate,
+  }
+}
+
+///|
+fn amount_pair_test_screen(dark : Bool, android : Bool, menu : MenuHost, body : (view::View) -> Unit) -> (view::View) -> Unit {
+  fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = p.box(fn(col : view::View) -> Unit {
+        let _ = col.fill().padding(view::Live::Is((20.0, 80.0, 20.0, 40.0))).gap(view::Live::Is(20.0))
+        body(col)
+      })
+      let _ = ContextMenu(p, host=menu)
+    })
+  }
+}
+
+///|
+fn amount_pair_test_tree(
+  rig : AmountPairTestRig,
+  units~ : Array[AmountUnit] = amount_pair_test_units(),
+  words~ : AmountPairWords = AmountPairWords::english(),
+  rules~ : AmountRules = AmountRules::new(),
+  separator~ : String = ".",
+  clamp_max~ : Bool = false,
+  dark~ : Bool = false,
+  android~ : Bool = false,
+  w~ : Double = 393.0,
+) -> ui::Tester {
+  ui::Tester::tree(amount_pair_test_screen(dark, android, rig.menu, fn(col) {
+    let rate_fn : Option[(Int, Int) -> Option[Double]] = if rig.use_rate {
+      Some(fn(_a : Int, _b : Int) { rig.rate_sig.get() })
+    } else {
+      None
+    }
+    let _ = AmountPair(
+      col,
+      state=rig.state,
+      units~,
+      menu=rig.menu,
+      words~,
+      rules~,
+      separator~,
+      rate?=rate_fn,
+      max=fn() { rig.max_sig.get() },
+      clamp_max~,
+      disabled=fn() { rig.off.get() },
+      on_change=fn(a, b, side) { rig.changes.push((a, b, side)) },
+      on_swap=fn(u0, u1) { rig.swaps.push((u0, u1)) },
+    )
+  }), w=w, h=760.0, platform=if android { 2 } else { 1 }, dark=dark)
+}
+
+///|
+fn amount_pair_test_type(t : ui::Tester, field : ui::Field, typed : String) -> Unit {
+  if !field.focused() {
+    field.focus()
+    t.frames(3)
+  }
+  for i in 0..<typed.length() {
+    t.type_text(typed.slice(i, i + 1))
+  }
+  t.frames(3)
+}
+
+///|
+fn amount_pair_test_tap_button(t : ui::Tester, label : String) -> Unit {
+  let bs = t.all(view::Role::Button, label~)
+  debug_assert(bs.length() == 1, "expected 1 button '\{label}', got \{bs.length()}")
+  let (x, y, w, h) = bs[0].rect
+  t.tap(x + w / 2.0, y + h / 2.0)
+  t.frames(4)
+}
+
+///|
+test "amount_pair: pure rate validation and exact decimal comparison" {
+  debug_assert(amount_rate_valid(2.54), "positive finite rate is valid")
+  debug_assert(!amount_rate_valid(0.0), "zero rate invalid")
+  debug_assert(!amount_rate_valid(-1.25), "negative rate invalid")
+  debug_assert(!amount_rate_valid(0.0 / 0.0), "NaN rate invalid")
+  debug_assert(!amount_rate_valid(1.0 / 0.0), "+Inf rate invalid")
+  debug_assert(!amount_rate_valid(-1.0 / 0.0), "-Inf rate invalid")
+
+  debug_assert(amount_compare_raw("40.00", "40") == 0, "trailing zeros equal")
+  debug_assert(amount_compare_raw("40.0001", "40") == 1, "slightly above max")
+  debug_assert(amount_compare_raw("39.9999", "40") == -1, "slightly below max")
+  debug_assert(amount_compare_raw("100", "40") == 1, "more integer digits is greater")
+  debug_assert(amount_compare_raw("", "0") == 0, "empty equals zero")
+  debug_assert(amount_compare_raw("0.01", "") == 1, "positive greater than empty")
+
+  let units = amount_pair_test_units()
+  let rules = AmountRules::new()
+  debug_assert(amount_pair_convert("10", units[0], units[1], rules) == Some("25.4"), "10 in = 25.4 cm")
+  debug_assert(amount_pair_convert("25.4", units[1], units[0], rules) == Some("10"), "25.4 cm = 10 in")
+  debug_assert(amount_pair_convert("10", units[0], units[1], rules, rate=None) == None, "None rate -> None")
+  debug_assert(amount_pair_convert("10", units[0], units[1], rules, rate=Some(-2.0)) == None, "negative rate -> None")
+  debug_assert(amount_pair_convert("10", units[0], units[1], rules, rate=Some(0.0 / 0.0)) == None, "NaN rate -> None")
+  debug_assert(amount_pair_convert("10", units[0], units[1], rules, rate=Some(2.54)) == Some("25.4"), "dynamic rate forward")
+  debug_assert(amount_pair_convert("25.4", units[1], units[0], rules, rate=Some(2.54), invert=true) == Some("10"), "dynamic rate inverse")
+  debug_assert(amount_pair_rate_text(units[0], units[1], rules) == Some("1 in = 2.54 cm"), "rate text accurate to 4 places")
+}
+
+///|
+test "amount_pair: bidirectional editing with strict callback-loop prevention" {
+  let rig = AmountPairTestRig::new(from_text="10")
+  let t = amount_pair_test_tree(rig)
+  t.frames(5)
+  // Initial mount populates To without firing on_change
+  debug_assert(rig.state.from_raw() == "10", "initial from")
+  debug_assert(rig.state.to_raw() == "25.4", "initial to: \{rig.state.to_raw()}")
+  debug_assert(rig.changes.length() == 0, "no on_change on initial mount: \{rig.changes.length()}")
+
+  // Edit From: append '0' -> 100 in -> 254 cm; strictly 1 callback, no loop back to From
+  rig.state.from_field.focus()
+  t.frames(2)
+  t.type_text("0")
+  t.frames(3)
+  debug_assert(rig.state.from_raw() == "100", "from is 100")
+  debug_assert(rig.state.to_raw() == "254", "to is 254")
+  debug_assert(rig.changes.length() == 1, "strictly 1 on_change for 1 edit: \{rig.changes.length()}")
+  debug_assert(rig.changes[0] == ("100", "254", AmountPairSide::From), "change payload matches From")
+
+  // Edit To: select all and type "25.4" -> From becomes "10"; strictly 1 callback per keystroke, never loops
+  rig.changes.clear()
+  rig.state.to_field.focus()
+  t.frames(2)
+  rig.state.to_field.pick(0, rig.state.to_field.text().length())
+  t.type_text("50.8")
+  t.frames(3)
+  debug_assert(rig.state.to_raw() == "50.8", "to is 50.8")
+  debug_assert(rig.state.from_raw() == "20", "from is 20: \{rig.state.from_raw()}")
+  debug_assert(rig.changes.length() == 1, "strictly 1 on_change for To replacement: \{rig.changes.length()}")
+  debug_assert(rig.changes[0] == ("20", "50.8", AmountPairSide::To), "change payload matches To")
+}
+
+///|
+test "amount_pair: last-edited unrounded anchor prevents round-trip drift across swaps and unit changes" {
+  // Use 3 decimal places on inches (via rules) and 1 place on cm so cm rounds!
+  let units = [
+    AmountUnit::new("in", name="Inches", num=254L, den=100L, places=3),
+    AmountUnit::new("cm", name="Centimetres", num=1L, den=1L, places=1),
+    AmountUnit::new("mm", name="Millimetres", num=1L, den=10L, places=0),
+  ]
+  let rig = AmountPairTestRig::new()
+  let t = amount_pair_test_tree(rig, units~, rules=AmountRules::new(whole=7, places=3))
+  t.frames(5)
+
+  // Type 3.123 in -> 3.123 * 2.54 = 7.93242 -> rounded to 7.9 cm
+  amount_pair_test_type(t, rig.state.from_field, "3.123")
+  debug_assert(rig.state.from_raw() == "3.123", "from kept unrounded")
+  debug_assert(rig.state.to_raw() == "7.9", "to rounded to 1 place: \{rig.state.to_raw()}")
+  debug_assert(rig.state.anchor() == (AmountPairSide::From, "3.123"), "anchor is From 3.123")
+
+  // Swap once: units become cm -> in, anchor flips to To keeping EXACT "3.123"
+  amount_pair_test_tap_button(t, "Swap units")
+  debug_assert(rig.state.from_unit.get() == 1 && rig.state.to_unit.get() == 0, "units swapped")
+  debug_assert(rig.state.to_raw() == "3.123", "unrounded anchor moved to To: \{rig.state.to_raw()}")
+  debug_assert(rig.state.from_raw() == "7.9", "from derived from unrounded anchor: \{rig.state.from_raw()}")
+  debug_assert(rig.state.anchor() == (AmountPairSide::To, "3.123"), "anchor flipped to To")
+
+  // Swap back: From is STILL "3.123" (if it had converted from 7.9, it would have drifted to 3.11!)
+  amount_pair_test_tap_button(t, "Swap units")
+  debug_assert(rig.state.from_unit.get() == 0 && rig.state.to_unit.get() == 1, "units swapped back")
+  debug_assert(rig.state.from_raw() == "3.123", "zero drift after round-trip swap: \{rig.state.from_raw()}")
+  debug_assert(rig.state.to_raw() == "7.9", "to still 7.9")
+
+  // Change To unit to mm via unit menu: 3.123 in = 79.3242 mm -> 79 mm (from unrounded 3.123, not 7.9 cm!)
+  amount_pair_test_tap_button(t, "Target unit")
+  t.frames(20)
+  let mm = t.find("Millimetres")
+  debug_assert(mm is Some(_), "unit menu opened with Millimetres")
+  match mm {
+    Some((x, y)) => { t.tap(x, y); let _ = t.frames(10) }
+    None => ()
+  }
+  debug_assert(rig.state.to_unit.get() == 2, "to unit changed to mm")
+  debug_assert(rig.state.from_raw() == "3.123", "from anchor untouched")
+  debug_assert(rig.state.to_raw() == "79", "3.123 in = 79 mm: \{rig.state.to_raw()}")
+}
+
+///|
+test "amount_pair: empty value clearing and swap while empty" {
+  let rig = AmountPairTestRig::new(from_text="8")
+  let t = amount_pair_test_tree(rig)
+  t.frames(5)
+  debug_assert(rig.state.to_raw() == "20.3", "8 in = 20.3 cm")
+
+  // Clear From -> To also becomes empty (placeholder "0"), no crash
+  rig.state.from_field.focus()
+  t.frames(2)
+  rig.state.from_field.pick(0, rig.state.from_field.text().length())
+  t.backspace()
+  t.frames(4)
+  debug_assert(rig.state.from_raw() == "", "from cleared")
+  debug_assert(rig.state.to_raw() == "", "to cleared with from: \{rig.state.to_raw()}")
+  debug_assert(!rig.state.over_max.get(), "not over max when empty")
+
+  // Swap while empty swaps units cleanly and keeps both empty
+  amount_pair_test_tap_button(t, "Swap units")
+  debug_assert(rig.state.from_unit.get() == 1 && rig.state.to_unit.get() == 0, "units swapped when empty")
+  debug_assert(rig.state.from_raw() == "" && rig.state.to_raw() == "", "still empty after swap")
+}
+
+///|
+test "amount_pair: max limit button, warning state, and clamp_max mode" {
+  let rig = AmountPairTestRig::new(from_text="10", max=Some("40"))
+  let t = amount_pair_test_tree(rig)
+  t.frames(5)
+  debug_assert(!rig.state.over_max.get(), "10 <= 40")
+
+  // Tap Max button -> fills 40 in and converts to 101.6 cm
+  amount_pair_test_tap_button(t, "Max 40 in")
+  debug_assert(rig.state.from_raw() == "40", "Max filled 40: \{rig.state.from_raw()}")
+  debug_assert(rig.state.to_raw() == "101.6", "40 in = 101.6 cm: \{rig.state.to_raw()}")
+  debug_assert(!rig.state.over_max.get(), "40 == 40 is not over max")
+
+  // Type 50 -> over_max becomes true and danger notice is shown
+  rig.state.from_field.focus()
+  t.frames(2)
+  rig.state.from_field.pick(0, rig.state.from_field.text().length())
+  t.type_text("50")
+  t.frames(4)
+  debug_assert(rig.state.over_max.get(), "50 > 40 sets over_max")
+  debug_assert(t.find("Exceeds max 40 in") is Some(_), "danger notice shown for over max")
+
+  // clamp_max=true clamps typing above max back to 40
+  let rig2 = AmountPairTestRig::new(from_text="10", max=Some("40"))
+  let t2 = amount_pair_test_tree(rig2, clamp_max=true)
+  t2.frames(5)
+  rig2.state.from_field.focus()
+  t2.frames(2)
+  rig2.state.from_field.pick(0, rig2.state.from_field.text().length())
+  t2.type_text("99")
+  t2.frames(4)
+  debug_assert(rig2.state.from_raw() == "40", "clamp_max clamped 99 to 40: \{rig2.state.from_raw()}")
+  debug_assert(rig2.state.to_raw() == "101.6", "clamped To is 101.6")
+  debug_assert(!rig2.state.over_max.get(), "clamped value is not over max")
+}
+
+///|
+test "amount_pair: unavailable rates (None, <=0, NaN, Inf) give clear feedback without crash and recover cleanly" {
+  let rig = AmountPairTestRig::new(from_text="10", rate=None, use_rate=true)
+  let t = amount_pair_test_tree(rig)
+  t.frames(5)
+  debug_assert(!rig.state.rate_ok.get(), "None rate sets rate_ok=false")
+  debug_assert(rig.state.to_raw() == "", "To cleared when rate unavailable")
+  debug_assert(t.find("Conversion rate unavailable") is Some(_), "unavailable notice visible")
+
+  // Negative, zero, NaN, Inf all stay safe and never render NaN/Infinity
+  for bad in [Some(0.0), Some(-3.0), Some(0.0 / 0.0), Some(1.0 / 0.0)] {
+    rig.rate_sig.set(bad)
+    t.frames(4)
+    debug_assert(!rig.state.rate_ok.get(), "bad rate sets rate_ok=false")
+    debug_assert(rig.state.to_raw() == "", "To stays empty for bad rate")
+    debug_assert(t.find("NaN") is None && t.find("Infinity") is None, "never renders NaN or Infinity")
+  }
+
+  // Recover to valid rate 2.54 -> To recomputes immediately from preserved anchor "10"
+  rig.rate_sig.set(Some(2.54))
+  t.frames(4)
+  debug_assert(rig.state.rate_ok.get(), "rate recovered")
+  debug_assert(rig.state.to_raw() == "25.4", "To recovered to 25.4 from unrounded anchor: \{rig.state.to_raw()}")
+  debug_assert(t.find("Conversion rate unavailable") is None, "unavailable notice cleared")
+}
+
+///|
+test "amount_pair: native audit across light/dark, iOS/Android, 320/393/430, Chinese, Dynamic Type 1.3 and idle quiet" {
+  for android in [false, true] {
+    for dark in [false, true] {
+      let rig = AmountPairTestRig::new(from_text="12", max=Some("40"))
+      let t = amount_pair_test_tree(rig, dark~, android~)
+      t.frames(6)
+      mobile_audit::assert_mobile_native(t, android=android, label="amount_pair_4looks")
+      mobile_audit::assert_idle_quiet(t, label="amount_pair_idle")
+    }
+  }
+  for w in [320.0, 393.0, 430.0] {
+    for zh in [false, true] {
+      ui::set_font_scale(if w == 320.0 { Some(1.3) } else { None })
+      let rig = AmountPairTestRig::new(from_text="12.5", max=Some("40"))
+      let t = amount_pair_test_tree(
+        rig,
+        units=amount_pair_test_units(zh~),
+        words=if zh { AmountPairWords::chinese() } else { AmountPairWords::english() },
+        w~,
+      )
+      t.frames(6)
+      mobile_audit::assert_mobile_native(t, android=false, label="amount_pair_w\{w}_zh\{zh}")
+      ui::set_font_scale(None)
+    }
+  }
+}
+
+///|
+test "amount_pair: swap motion is host-driven, composited, and respects Reduce Motion" {
+  let rig = AmountPairTestRig::new(from_text="10")
+  let t = amount_pair_test_tree(rig)
+  t.frames(6)
+  mobile_audit::assert_idle_quiet(t, label="before_swap_idle")
+
+  let swap_btn = t.all(view::Role::Button, label="Swap units")
+  debug_assert(swap_btn.length() == 1, "swap button present")
+  let (sx, sy, sw, sh) = swap_btn[0].rect
+
+  // Tap swap and verify host-driven motion frames with 0 layout during spring
+  let _ = mobile_audit::assert_host_driven_motion(
+    t,
+    act=fn() { t.tap(sx + sw / 2.0, sy + sh / 2.0) },
+    probe=fn() {
+      for d in t.drawn() {
+        if d.turn != 0.0 {
+          return d.turn
+        }
+      }
+      0.0
+    },
+    ms=400.0,
+    min_frames=5,
+    min_travel=0.5,
+    label="amount_pair_swap_turn",
+  )
+  t.frames(40)
+  mobile_audit::assert_idle_quiet(t, label="after_swap_idle")
+
+  // Reduce Motion: lands immediately with 0 travel frames
+  ui::set_reduced_motion(Some(true))
+  let rig_rm = AmountPairTestRig::new(from_text="10")
+  let t_rm = amount_pair_test_tree(rig_rm)
+  t_rm.frames(6)
+  amount_pair_test_tap_button(t_rm, "Swap units")
+  t_rm.frames(2)
+  mobile_audit::assert_idle_quiet(t_rm, label="reduced_motion_swap_idle")
+  ui::set_reduced_motion(None)
+}
+
+///|
+test "amount_pair: comma separator and lifecycle unmount disposal" {
+  let show = signals::signal(true)
+  let rig = AmountPairTestRig::new(from_text="12,5", rate=Some(2.54), use_rate=true)
+  let t = ui::Tester::tree(amount_pair_test_screen(false, false, rig.menu, fn(col) {
+    col.pick(fn() { show.get() }, fn(slot, on) {
+      if on {
+        let _ = AmountPair(
+          slot,
+          state=rig.state,
+          units=amount_pair_test_units(),
+          menu=rig.menu,
+          separator=",",
+          rate=fn(_a, _b) { rig.rate_sig.get() },
+          max=fn() { rig.max_sig.get() },
+        )
+      }
+    }, at_once=true)
+  }), w=393.0, h=700.0, platform=1, dark=false)
+  t.frames(6)
+  debug_assert(rig.state.to_field.text() == "31,8", "comma separator formatted: \{rig.state.to_field.text()}")
+
+  // Unmount AmountPair and mutate external signals: disposed reacts must not run or crash
+  show.set(false)
+  t.frames(4)
+  rig.rate_sig.set(None)
+  rig.max_sig.set(Some("5"))
+  t.frames(4)
+  debug_assert(rig.state.rate_ok.get(), "disposed subscription did not mutate rate_ok after unmount")
+}
+
+///|
+test "amount_pair: disabled state, non-positive unit ratio, and UTF-8 paste filtering" {
+  // Disabled state ignores swap and max presses
+  let rig = AmountPairTestRig::new(from_text="10", max=Some("40"))
+  rig.off.set(true)
+  let t = amount_pair_test_tree(rig)
+  t.frames(5)
+  amount_pair_test_tap_button(t, "Swap units")
+  debug_assert(rig.state.from_unit.get() == 0 && rig.swaps.length() == 0, "disabled ignores swap")
+  amount_pair_test_tap_button(t, "Max 40 in")
+  debug_assert(rig.state.from_raw() == "10", "disabled ignores max")
+
+  // Non-positive AmountUnit ratio (num=0) triggers unavailable without crash
+  let bad_units = [
+    AmountUnit::new("bad", name="Broken", num=0L, den=1L, places=2),
+    AmountUnit::new("cm", name="Centimetres", num=1L, den=1L, places=1),
+  ]
+  let rig_bad = AmountPairTestRig::new(from_text="5")
+  let t_bad = amount_pair_test_tree(rig_bad, units=bad_units)
+  t_bad.frames(5)
+  debug_assert(!rig_bad.state.rate_ok.get(), "zero-num unit sets rate_ok=false")
+  debug_assert(rig_bad.state.to_raw() == "", "to cleared on broken unit")
+
+  // UTF-8 paste with CJK unit text keeps digits/point and converts accurately
+  let rig_u = AmountPairTestRig::new()
+  let t_u = amount_pair_test_tree(rig_u)
+  t_u.frames(5)
+  rig_u.state.from_field.focus()
+  t_u.frames(2)
+  t_u.paste("10 英寸")
+  t_u.frames(4)
+  debug_assert(rig_u.state.from_raw() == "10", "UTF-8 paste kept 10: \{rig_u.state.from_raw()}")
+  debug_assert(rig_u.state.to_raw() == "25.4", "UTF-8 paste converted to 25.4: \{rig_u.state.to_raw()}")
+}
+
+///|
+test "amount_pair: exact decimal multiply/divide avoids binary64 rounding error and 53-bit precision loss" {
+  // Boundary half-up rounding cases where binary64 `x * 100 + 0.5` fails (1.005 * 100 = 100.49999999999999)
+  debug_assert(amount_convert_rate("1.005", 1.0, places=2) == Some("1.01"), "1.005 * 1 -> 1.01 (half up)")
+  debug_assert(amount_convert_rate("9.995", 1.0, places=2) == Some("10"), "9.995 * 1 -> 10 (carry across 9s)")
+  debug_assert(amount_convert_rate("2.675", 1.0, places=2) == Some("2.68"), "2.675 * 1 -> 2.68 (half up)")
+  debug_assert(amount_convert_rate("0.005", 1.0, places=2) == Some("0.01"), "0.005 * 1 -> 0.01")
+  debug_assert(amount_convert_rate("0.004999999", 1.0, places=2) == Some("0"), "0.004999999 * 1 -> 0")
+
+  // Inverse exact division & half-up
+  debug_assert(amount_convert_rate("1.005", 1.0, invert=true, places=2) == Some("1.01"), "1.005 / 1 -> 1.01")
+  debug_assert(amount_convert_rate("1", 2.0, invert=true, places=0) == Some("1"), "1 / 2 -> 1 (exact half up)")
+  debug_assert(amount_convert_rate("3", 200.0, invert=true, places=2) == Some("0.02"), "3 / 200 = 0.015 -> 0.02")
+  debug_assert(amount_convert_rate("25.4", 2.54, invert=true, places=2) == Some("10"), "25.4 / 2.54 -> 10")
+
+  // 16..18 digit integers past IEEE-754 53-bit significand (2^53 + 1 = 9007199254740993) must NOT lose low bits
+  debug_assert(
+    amount_convert_rate("9007199254740993", 1.0, places=2) == Some("9007199254740993"),
+    "2^53 + 1 forward exact without 53-bit loss",
+  )
+  debug_assert(
+    amount_convert_rate("9007199254740993", 1.0, invert=true, places=2) == Some("9007199254740993"),
+    "2^53 + 1 inverse exact without 53-bit loss",
+  )
+  debug_assert(
+    amount_convert_rate("999999999999999999", 1.0, places=2) == Some("999999999999999999"),
+    "18-digit max integer exact",
+  )
+  debug_assert(
+    amount_convert_rate("123456789012345678", 1.0, places=0) == Some("123456789012345678"),
+    "18-digit arbitrary integer exact",
+  )
+
+  // Overflow past 18-digit domain or extreme exponent explicitly returns None (unavailable), never silently drops digits
+  debug_assert(amount_convert_rate("999999999999999999", 10.0, places=2) == None, "19-digit product reports unavailable")
+  debug_assert(amount_convert_rate("1000000000000000000", 1.0, places=2) == None, "19-digit input reports unavailable")
+  debug_assert(amount_convert_rate("10", 1.0e50, places=2) == None, "extreme exponent reports unavailable")
+
+  // In AmountPair UI: overflow rate sets rate_ok=false and recovers cleanly when rate returns to valid
+  let rig = AmountPairTestRig::new(from_text="999999999999999999", rate=Some(10.0), use_rate=true)
+  let t = amount_pair_test_tree(rig, rules=AmountRules::new(whole=18, places=0))
+  t.frames(5)
+  debug_assert(!rig.state.rate_ok.get(), "overflow marks rate_ok=false")
+  debug_assert(rig.state.to_raw() == "", "overflow clears derived field")
+  debug_assert(t.find("Conversion rate unavailable") is Some(_), "overflow shows unavailable notice")
+
+  rig.rate_sig.set(Some(1.0))
+  t.frames(5)
+  debug_assert(rig.state.rate_ok.get(), "valid rate recovers rate_ok=true")
+  debug_assert(rig.state.to_raw() == "999999999999999999", "recovered exact 18-digit value: \{rig.state.to_raw()}")
+}
+
+///|
+test "amount_pair: r3 boundaries — reject 1e3 raw, half-inputs, extreme negative exp, 18->19 carry, 6x swap, single-sample rate" {
+  // 1. Illegal raw inputs (including scientific notation "1e3") must be rejected strictly as None
+  debug_assert(amount_convert_rate("1e3", 1.0, places=2) == None, "1e3 raw must be rejected")
+  debug_assert(amount_convert_rate("1E3", 1.0, places=2) == None, "1E3 raw must be rejected")
+  debug_assert(amount_convert_rate("-5", 1.0, places=2) == None, "negative raw must be rejected")
+  debug_assert(amount_convert_rate("1.2.3", 1.0, places=2) == None, "double dot raw must be rejected")
+  debug_assert(amount_convert_rate("12abc", 1.0, places=2) == None, "alpha raw must be rejected")
+
+  // 2. Half-inputs (".", ".5", "1.", "0.", "12.50") convert cleanly
+  debug_assert(amount_convert_rate(".", 2.54, places=2) == Some("0"), "lone dot converts as 0")
+  debug_assert(amount_convert_rate("1.", 2.54, places=2) == Some("2.54"), "trailing dot converts as 1")
+  debug_assert(amount_convert_rate("0.", 2.54, places=2) == Some("0"), "0. converts as 0")
+  debug_assert(amount_convert_rate(".5", 2.54, places=2) == Some("1.27"), ".5 converts as 0.5")
+  debug_assert(amount_convert_rate("12.50", 2.54, places=2) == Some("31.75"), "12.50 converts as 12.5")
+
+  // 3. Extreme negative exponent (tiny positive number) rounds to "0", never fails or pads blindly
+  debug_assert(amount_convert_rate("1", 1.0e-20, places=2) == Some("0"), "tiny positive rate rounds to 0")
+  debug_assert(amount_convert_rate("1", 1.0e-100, places=9) == Some("0"), "1e-100 rounds to 0")
+  debug_assert(amount_convert_rate("1", 1.0e50, invert=true, places=2) == Some("0"), "1 / 1e50 rounds to 0")
+
+  // 4. Post-rounding carry from 18 digits to 19 digits returns None (unavailable)
+  debug_assert(
+    amount_convert_rate("333333333333333333", 3.0, places=0) == Some("999999999999999999"),
+    "18-digit exact max passes",
+  )
+  debug_assert(
+    amount_convert_rate("333333333333333334", 3.0, places=0) == None,
+    "19-digit product returns None",
+  )
+  // 199999999999999999 / 0.19999999999999998 = 1000000000000000005... (19 digits after carry)
+  debug_assert(
+    amount_convert_rate("999999999999999999", 0.9999999999999999, invert=true, places=0) == None,
+    "18->19 rounding carry returns None",
+  )
+
+  // 5. Repeated 6x swap preserves exact unrounded anchor "3.123" with zero drift
+  let units3 = [
+    AmountUnit::new("in", name="Inches", num=254L, den=100L, places=3),
+    AmountUnit::new("cm", name="Centimetres", num=1L, den=1L, places=1),
+  ]
+  let rig6 = AmountPairTestRig::new()
+  let t6 = amount_pair_test_tree(rig6, units=units3, rules=AmountRules::new(whole=7, places=3))
+  t6.frames(5)
+  amount_pair_test_type(t6, rig6.state.from_field, "3.123")
+  for _ in 0..<6 {
+    amount_pair_test_tap_button(t6, "Swap units")
+  }
+  debug_assert(rig6.state.from_unit.get() == 0 && rig6.state.to_unit.get() == 1, "even swaps return to original units")
+  debug_assert(rig6.state.from_raw() == "3.123", "zero drift after 6 swaps: \{rig6.state.from_raw()}")
+  debug_assert(rig6.state.to_raw() == "7.9", "derived side still 7.9")
+
+  // 6. Single-sample rate: mount = 1, single swap = 1, single unit change = 1 (zero duplicate sampling)
+  let samples = signals::ref_new(0)
+  let state_s = AmountPairState::new(from_text="10", from_unit=0, to_unit=1)
+  let menu_s = MenuHost::new()
+  let t_s = ui::Tester::tree(amount_pair_test_screen(false, false, menu_s, fn(col) {
+    let _ = AmountPair(
+      col,
+      state=state_s,
+      units=amount_pair_test_units(),
+      menu=menu_s,
+      rate=fn(_a, _b) {
+        samples.v = samples.v + 1
+        Some(2.54)
+      },
+    )
+  }), w=393.0, h=700.0, platform=1, dark=false)
+  t_s.frames(5)
+  debug_assert(samples.v == 1, "initial mount must sample rate strictly once, got \{samples.v}")
+
+  // Single swap -> strictly 1 rate sample
+  samples.v = 0
+  amount_pair_test_tap_button(t_s, "Swap units")
+  t_s.frames(5)
+  debug_assert(samples.v == 1, "single swap must sample rate strictly once, got \{samples.v}")
+
+  // Single unit change via menu -> strictly 1 rate sample
+  samples.v = 0
+  amount_pair_test_tap_button(t_s, "Target unit")
+  t_s.frames(20)
+  let mm_s = t_s.find("Millimetres")
+  debug_assert(mm_s is Some(_), "unit menu opened with Millimetres")
+  match mm_s {
+    Some((x, y)) => { t_s.tap(x, y); let _ = t_s.frames(10) }
+    None => ()
+  }
+  debug_assert(samples.v == 1, "single unit change must sample rate strictly once, got \{samples.v}")
+  t_s.dispose()
+}
+
+///|
+test "amount_pair: same-side edits trigger 0 rate resamples, reactive rate change triggers 1, and derived value matches footer rate text" {
+  let samples = signals::ref_new(0)
+  let live_rate = signals::signal(2.5)
+  let state = AmountPairState::new(from_text="10", from_unit=0, to_unit=1)
+  let menu = MenuHost::new()
+  let t = ui::Tester::tree(amount_pair_test_screen(false, false, menu, fn(col) {
+    let _ = AmountPair(
+      col,
+      state=state,
+      units=amount_pair_test_units(),
+      menu=menu,
+      rate=fn(_a, _b) {
+        samples.v = samples.v + 1
+        Some(live_rate.get())
+      },
+    )
+  }), w=393.0, h=700.0, platform=1, dark=false)
+  t.frames(5)
+  debug_assert(samples.v == 1, "initial mount samples once, got \{samples.v}")
+  debug_assert(state.to_raw() == "25", "initial 10 * 2.5 = 25, got \{state.to_raw()}")
+
+  // (a) Continuous same-side raw edits trigger 0 extra rate resamples ("10" -> "100" -> "100." -> "100.4")
+  samples.v = 0
+  amount_pair_test_type(t, state.from_field, "0")
+  amount_pair_test_type(t, state.from_field, ".")
+  amount_pair_test_type(t, state.from_field, "4")
+  debug_assert(samples.v == 0, "same-side edits must trigger 0 extra rate resamples, got \{samples.v}")
+  debug_assert(state.from_raw() == "100.4" && state.to_raw() == "251", "100.4 * 2.5 = 251, got from=\{state.from_raw()} to=\{state.to_raw()}")
+
+  // (b) External reactive rate signal update triggers strictly 1 resample
+  samples.v = 0
+  live_rate.set(3.25)
+  t.frames(5)
+  debug_assert(samples.v == 1, "reactive rate signal update must trigger strictly 1 resample, got \{samples.v}")
+
+  // (c) Derived side value and bottom footer rate text agree on the live rate (3.25)
+  debug_assert(state.to_raw() == "326.3", "100.4 * 3.25 = 326.3, got \{state.to_raw()}")
+  let mut saw_footer = false
+  for d in t.drawn() {
+    if d.words.contains("3.25") && d.words.contains("in") && d.words.contains("cm") {
+      saw_footer = true
+    }
+  }
+  debug_assert(saw_footer, "footer rate text must reflect live rate 3.25 matching derived side 326.3")
+  t.dispose()
+}
+
+test "amount_pair: inside a Screen its divider broken by the swap reads as one line, not a row's separator (light and dark, iOS and Android, 320 to 430)" {
+  for dark in [false, true] {
+    for android in [false, true] {
+      for w in [320.0, 393.0, 430.0] {
+        let menu = MenuHost::new()
+        let st = AmountPairState::new(from_text="12.5", from_unit=0, to_unit=1)
+        let t = ui::Tester::tree(w=w, h=852.0, platform=if android { 2 } else { 1 }, dark=dark, fn(root : view::View) {
+          let _ = root.box(fn(p : view::View) -> Unit {
+            mobile_tokens::provide_theme(p, fn() { dark })
+            mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+            mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+            let _ = p.fill()
+            let _ = Screen(p, children=fn(s) {
+              let _ = AmountPair(s, state=st, units=amount_pair_test_units(), menu~, on_change=fn(_a, _b, _s) { () }, on_swap=fn(_a, _b) { () })
+            })
+            let _ = ContextMenu(p, host=menu)
+          })
+        })
+        let _ = t.frames(3, ms=16.0)
+        mobile_audit::assert_mobile_native(t, android~, label="amount pair in a screen dark=\{dark} android=\{android} \{w}")
+        t.dispose()
+      }
+    }
+  }
+}
+
+test "amount_pair: in a grey card (a well on the page) its swap divider and its fields read as native, no rule run past the card, no inset twice (light and dark, iOS and Android, 320 to 430, Dynamic Type 1.3)" {
+  for dark in [false, true] {
+    for android in [false, true] {
+      for w in [320.0, 393.0, 430.0] {
+        let menu = MenuHost::new()
+        let st = AmountPairState::new(from_text="12.5", from_unit=0, to_unit=1)
+        let t = ui::Tester::tree(w=w, h=852.0, platform=if android { 2 } else { 1 }, dark=dark, fn(root : view::View) {
+          let _ = root.box(fn(p : view::View) -> Unit {
+            mobile_tokens::provide_theme(p, fn() { dark })
+            mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+            mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+            let _ = p.fill()
+            let _ = Screen(p, children=fn(s) {
+              let _ = WellGroup(s, label="Convert", children=fn(g) {
+                let _ = g.box(fn(c) {
+                  let _ = c.padding(view::Live::Is((mobile_tokens::sp_16, mobile_tokens::sp_16, mobile_tokens::sp_16, mobile_tokens::sp_16)))
+                  let _ = AmountPair(c, state=st, units=amount_pair_test_units(), menu~, on_change=fn(_a, _b, _s) { () }, on_swap=fn(_a, _b) { () })
+                })
+              })
+            })
+            let _ = ContextMenu(p, host=menu)
+          })
+        })
+        for scale in [1.0, 1.3] {
+          t.set_font_scale(scale)
+          let _ = t.frames(3, ms=16.0)
+          mobile_audit::assert_mobile_native(t, android~, label="amount pair in a card dark=\{dark} android=\{android} \{w} \{scale}")
+        }
+        t.dispose()
+      }
+    }
+  }
+}
+
+test "amount_pair: stacked cards stand each field in a grey card of its own, the swap a disc ringed in the page's colour riding the seam over both, its target its disc alone; a press swaps them (light and dark, iOS and Android, 320 to 430, Dynamic Type 1.3)" {
+  for dark in [false, true] {
+    for android in [false, true] {
+      for w in [320.0, 393.0, 430.0] {
+        let menu = MenuHost::new()
+        let st = AmountPairState::new(from_text="12.5", from_unit=0, to_unit=1)
+        let swaps = signals::ref_new(0)
+        let t = ui::Tester::tree(w=w, h=852.0, platform=if android { 2 } else { 1 }, dark=dark, fn(root : view::View) {
+          let _ = root.box(fn(p : view::View) -> Unit {
+            mobile_tokens::provide_theme(p, fn() { dark })
+            mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+            mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+            let _ = p.fill()
+            let _ = Screen(p, children=fn(s) {
+              let _ = AmountPair(s, state=st, units=amount_pair_test_units(), menu~, kind=AmountPairKind::StackedCards, on_change=fn(_a, _b, _s) { () }, on_swap=fn(_a, _b) { swaps.v = swaps.v + 1 })
+            })
+            let _ = ContextMenu(p, host=menu)
+          })
+        })
+        let _ = t.frames(3, ms=16.0)
+        let th = mobile_tokens::Theme::of(dark)
+        let cards : Array[view::Drawn] = []
+        for d in t.drawn() {
+          if d.ground == th.well && d.h > 60.0 && d.radius == mobile_tokens::r_l {
+            cards.push(d)
+          }
+        }
+        debug_assert(cards.length() == 2, "two grey cards: \{cards.length()}")
+        let seam = (cards[0].y + cards[0].h + cards[1].y) / 2.0
+        debug_assert((cards[1].y - cards[0].y - cards[0].h - mobile_tokens::amount_pair_cards_gap).abs() < 0.01, "a seam apart")
+        let swap = t.all(view::Role::Button, label="Swap units")
+        debug_assert(swap.length() == 1, "one swap")
+        let (sx, sy, sw, sh) = swap[0].rect
+        debug_assert((sy + sh / 2.0 - seam).abs() < 0.51 && (sx + sw / 2.0 - w / 2.0).abs() < 0.51 && sw >= mobile_tokens::amount_pair_swap_size && sh == sw, "its disc on the seam's middle: \{sy + sh / 2.0} vs \{seam}")
+        let mut ringed = false
+        for d in t.drawn() {
+          if d.w == mobile_tokens::amount_pair_swap_size && d.h == mobile_tokens::amount_pair_swap_size && d.edge == (mobile_tokens::amount_pair_seam_ring, th.canvas) {
+            ringed = true
+          }
+        }
+        debug_assert(ringed, "ringed in the page's colour")
+        // (it reaches into each card less than the card stands its field in)
+        debug_assert((sh - mobile_tokens::amount_pair_cards_gap) / 2.0 <= mobile_tokens::amount_pair_card_pad, "never over a field")
+        let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.tap(sx + sw / 2.0, sy + sh / 2.0) }, frames=30, label="stacked swap")
+        let _ = t.frames(40, ms=16.0)
+        debug_assert(swaps.v == 1, "swapped")
+        for scale in [1.0, 1.3] {
+          t.set_font_scale(scale)
+          let _ = t.frames(3, ms=16.0)
+          mobile_audit::assert_mobile_native(t, android~, label="stacked dark=\{dark} android=\{android} \{w} \{scale}")
+        }
+        mobile_audit::assert_idle_quiet(t, label="stacked")
+        t.dispose()
+      }
+    }
+  }
+}

@@ -1,0 +1,238 @@
+///| Shared-timeline phase waterfall (`Waterfall`): shows sequential or overlapping spans on one time axis, aligned to
+///| its holder's row side (`row_side_ctx`, `row_well_pad` in a `WellGroup`, or `page_x` on the canvas) so it sits
+///| directly inside a card with no nested boxes. Degrades to a two-line layout when the available track width drops
+///| under `waterfall_track_min_w` (`64pt`) or a label would be cut at the name column's widest (`waterfall_name_max_w`). Zero initial animation (epistemological stillness).
+
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Finite non-negative value, else `0.0`.
+fn m_waterfall_nonneg(x : Double) -> Double {
+  if x == x && x > 0.0 && x < 1.0e300 { x } else { 0.0 }
+}
+
+///| Total timeline extent across `phases` (`max(start + duration)`).
+pub fn waterfall_total(phases : Array[PhaseSpan]) -> Double {
+  let mut most = 0.0
+  for p in phases {
+    let end = m_waterfall_nonneg(p.start) + m_waterfall_nonneg(p.duration)
+    if end > most {
+      most = end
+    }
+  }
+  most
+}
+
+///| Horizontal side inset matching `Row` / `MenuRow`.
+fn m_waterfall_side(v : view::View) -> Double {
+  match row_side_ctx.untracked(v) {
+    Some(x) => x
+    None =>
+    if surface_on_ctx.untracked(v) == Some(SurfaceKind::Well) {
+      mobile_tokens::row_well_pad
+    } else {
+      mobile_tokens::page_x
+    }
+  }
+}
+
+///| Computed column widths and total span for a `Waterfall`, shared by every row.
+#derive(Eq)
+struct WaterfallMetrics {
+  total : Double
+  name_w : Double
+  val_w : Double
+  // The widest label overruns the name column's cap, so a one-line row would cut it.
+  label_clipped : Bool
+}
+
+///| Measure unified name and value column widths for `phases` at the current Dynamic Type scale.
+fn m_waterfall_metrics(v : view::View, phases : Array[PhaseSpan]) -> WaterfallMetrics {
+  let scale = mobile_tokens::type_scale() * mobile_tokens::type_scale_here(v)
+  let name_px = mobile_tokens::style_size_of(v, mobile_tokens::TextStyle::Subheadline)
+  let val_px = name_px
+  let mut max_name = 0.0
+  let mut max_val = 0.0
+  for p in phases {
+    let nw = ui::measure_text_width(p.label, name_px, weight=mobile_tokens::w_regular).ceil()
+    if nw > max_name {
+      max_name = nw
+    }
+    let vw = ui::measure_text_width(p.value, val_px, weight=mobile_tokens::w_semibold).ceil() + mobile_tokens::sp_8
+    if vw > max_val {
+      max_val = vw
+    }
+  }
+  let lo = mobile_tokens::waterfall_name_min_w * scale
+  let hi = mobile_tokens::waterfall_name_max_w * scale
+  let name_w = if max_name < lo { lo } else if max_name > hi { hi } else { max_name }
+  WaterfallMetrics::{ total: waterfall_total(phases), name_w, val_w: max_val, label_clipped: max_name > hi }
+}
+
+///| Shared-timeline waterfall chart: optional top `summary` `(title, total_value, tone)`, followed by keyed `phases`
+///| (`PhaseSpan`). Each row aligns its left label column and right tabular value column across all phases, with a
+///| `gives_way` shared-axis track in between; when the track shrinks below `waterfall_track_min_w` (`64pt`) or a label
+///| is wider than the name column's cap, rows automatically stack into two lines (label + value above a full-width
+///| track), so a label is never cut while the stacked layout could show it whole.
+#render_thread
+pub fn Waterfall(
+  parent : view::View,
+  phases~ : () -> Array[PhaseSpan],
+  summary? : () -> Option[(String, String, PhaseTone)],
+  label~ : String,
+  said? : (PhaseSpan) -> String,
+) -> view::View {
+  parent.box(fn(root : view::View) -> Unit {
+    let side = m_waterfall_side(root)
+    let _ = root
+    .fills_across(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .padding(view::Live::Is((side, mobile_tokens::waterfall_pad_y, side, mobile_tokens::waterfall_pad_y)))
+    said_group(root, label)
+    match summary {
+      Some(sum_fn) => {
+        let _ = root.box(fn(head : view::View) -> Unit {
+          let _ = head
+          .row(view::Live::Is(true))
+          .fills_across(view::Live::Is(true))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          .gap(view::Live::Is(mobile_tokens::waterfall_col_gap))
+          .padding(view::Live::Is((0.0, 0.0, 0.0, mobile_tokens::waterfall_summary_gap)))
+          .laid_nowhere(view::Live::By(fn() { sum_fn() is None }))
+          let _ = gives_way(
+            Label(
+              head,
+              text=fn() {
+                match sum_fn() {
+                  Some((t, _, _)) => t
+                  None => ""
+                }
+              },
+              style=mobile_tokens::TextStyle::Footnote,
+              ink=Ink::Secondary,
+              lines=Lines::One,
+            ),
+          )
+          let _ = Label(
+            head,
+            text=fn() {
+              match sum_fn() {
+                Some((_, v, _)) => v
+                None => ""
+              }
+            },
+            style=mobile_tokens::TextStyle::Subheadline,
+            weight=mobile_tokens::w_semibold,
+            ink_by=fn() {
+              let tone = match sum_fn() {
+                Some((_, _, tn)) => tn
+                None => PhaseTone::Normal
+              }
+              ink_on(head, waterfall_text_ink(tone))
+            },
+            tabular=true,
+            lines=Lines::Clip,
+          )
+        })
+      }
+      None => ()
+    }
+    let _ = root.by_room(fn(inner : view::View, room : view::Room) -> Unit {
+      let _ = inner.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+      let metrics = inner.memo_by(fn() { m_waterfall_metrics(inner, phases()) }, fn(a, b) { a == b })
+      let stacked = fn() -> Bool {
+        let m = metrics()
+        let avail = room.width() - m.name_w - m.val_w - 2.0 * mobile_tokens::waterfall_col_gap
+        avail < mobile_tokens::waterfall_track_min_w || m.label_clipped
+      }
+      inner.each(phases, fn(p : PhaseSpan) -> String { p.key }, fn(cell : view::View, item : signals::Signal[PhaseSpan]) -> Unit {
+        let start_frac = fn() -> Double {
+          let tot = metrics().total
+          if tot > 0.0 { m_waterfall_nonneg(item.get().start) / tot } else { 0.0 }
+        }
+        let len_frac = fn() -> Double {
+          let tot = metrics().total
+          if tot > 0.0 { m_waterfall_nonneg(item.get().duration) / tot } else { 0.0 }
+        }
+        let tone_fn = fn() -> PhaseTone { item.get().tone }
+        let _ = cell
+        .fills_across(view::Live::Is(true))
+        .shrink(view::Live::Is(0.0))
+        .says(view::Live::By(fn() {
+          let p = item.get()
+          let spoken = match said {
+            Some(f) => f(p)
+            None => "\{p.label}, \{p.value}"
+          }
+          Some(view::said(view::Role::Text, label=spoken))
+        }))
+        // Single-line layout (wide enough for track >= 64pt)
+        let _ = cell.box(fn(row : view::View) -> Unit {
+          let _ = row
+          .row(view::Live::Is(true))
+          .fills_across(view::Live::Is(true))
+          .min_height(view::Live::Is(Some(mobile_tokens::waterfall_row_h)))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          .gap(view::Live::Is(mobile_tokens::waterfall_col_gap))
+          .laid_nowhere(view::Live::By(stacked))
+          let _ = row.box(fn(name_col : view::View) -> Unit {
+            let _ = name_col.width(view::Live::By(fn() { Some(metrics().name_w) })).shrink(view::Live::Is(0.0))
+            let _ = Label(name_col, text=fn() { item.get().label }, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::Secondary, lines=Lines::One)
+          })
+          let _ = row.box(fn(track_col : view::View) -> Unit {
+            let _ = gives_way(track_col).box(fn(bar : view::View) -> Unit {
+              let _ = waterfall_bar(bar, start_frac~, len_frac~, tone=tone_fn)
+            })
+          })
+          let _ = row.box(fn(val_col : view::View) -> Unit {
+            let _ = val_col
+            .width(view::Live::By(fn() { Some(metrics().val_w) }))
+            .shrink(view::Live::Is(0.0))
+            .lines_up(view::Live::Is(Some(view::Along::End)))
+            let _ = Label(
+              val_col,
+              text=fn() { item.get().value },
+              style=mobile_tokens::TextStyle::Subheadline,
+              weight=mobile_tokens::w_choice,
+              ink_by=fn() { ink_on(val_col, waterfall_text_ink(item.get().tone)) },
+              tabular=true,
+              lines=Lines::Clip,
+            )
+          })
+        })
+        // Stacked two-line fallback (track width < 64pt, or a label wider than the name column's cap)
+        let _ = cell.box(fn(stack : view::View) -> Unit {
+          let _ = stack
+          .fills_across(view::Live::Is(true))
+          .padding(view::Live::Is((0.0, mobile_tokens::waterfall_stack_gap, 0.0, mobile_tokens::waterfall_stack_gap)))
+          .gap(view::Live::Is(mobile_tokens::waterfall_stack_gap))
+          .laid_nowhere(view::Live::By(fn() { !stacked() }))
+          let _ = stack.box(fn(top : view::View) -> Unit {
+            let _ = top
+            .row(view::Live::Is(true))
+            .fills_across(view::Live::Is(true))
+            .lines_up(view::Live::Is(Some(view::Along::Middle)))
+            .gap(view::Live::Is(mobile_tokens::waterfall_col_gap))
+            let _ = gives_way(
+              Label(top, text=fn() { item.get().label }, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::Secondary, lines=Lines::One),
+            )
+            let _ = Label(
+              top,
+              text=fn() { item.get().value },
+              style=mobile_tokens::TextStyle::Subheadline,
+              weight=mobile_tokens::w_choice,
+              ink_by=fn() { ink_on(top, waterfall_text_ink(item.get().tone)) },
+              tabular=true,
+              lines=Lines::Clip,
+            )
+          })
+          let _ = stack.box(fn(bar : view::View) -> Unit {
+            let _ = waterfall_bar(bar, start_frac~, len_frac~, tone=tone_fn)
+          })
+        })
+      }, at_once=true)
+    })
+  })
+}

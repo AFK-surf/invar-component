@@ -1,0 +1,413 @@
+///| Text fields: one line (`TextField`) or several (`TextArea`), in one of two looks and never with a border.
+///|
+///| - `Filled`: a well-grey surface of its own, `44pt` tall for one line, its corners a control's (`field_r`, as a
+///|   search field's), one line or several. Its words are Body `17`, the placeholder tertiary, the caret accent.
+///| - `InRow`: a row of a grouped list (the well row's `52pt`, `16pt` in), clear on the group's grey: a title at its
+///|   start and the words after it, or the words alone. Its words are Callout `16`, as a row's are. Counted in a
+///|   `SeparatedGroup`, every row but the first takes the group's cut over its top.
+///|
+///| While a one-line field holds words its end shows the clear button (the search field's disc), a finger's reach
+///| wide. An area grows a line at a time from `min_lines` to `max_lines`, then scrolls inside itself: the one inner
+///| scroll a page may hold (one way, and only while it is that full).
+
+import "hostapi"
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| How a field is drawn: its own well-grey surface, or a row of a grouped list.
+#derive(Eq)
+pub enum FieldStyle {
+  Filled
+  InRow
+}
+
+///| The type a field's words are set in.
+fn m_field_style(style : FieldStyle) -> mobile_tokens::TextStyle {
+  match style {
+    Filled => mobile_tokens::TextStyle::Body
+    InRow => mobile_tokens::row_title_style
+  }
+}
+
+///| How much larger a field's words are drawn: `secure_dot_scale` for hidden dots (`dots`) once there are any, else as
+///| they are.
+fn m_field_dot_scale(dots : Bool, field : ui::Field) -> Double {
+  if dots && field.text() != "" { mobile_tokens::secure_dot_scale } else { 1.0 }
+}
+
+///| `field`'s words laid in `holder`, taking what its row leaves them: set in `style` (size and line growing with
+///| Dynamic Type once, `field_type_size` / `field_type_line`), between `min_lines` and `max_lines` lines, the theme's inks for its words, placeholder and caret.
+fn m_field_words(
+  holder : view::View,
+  field : ui::Field,
+  placeholder : String,
+  label : String,
+  style : mobile_tokens::TextStyle,
+  min_lines~ : Int = 1,
+  max_lines~ : Int = 1,
+  secure~ : Bool = false,
+  ime~ : Int = hostapi::ime_action_none,
+  on_submit? : () -> Unit,
+  disabled~ : () -> Bool = fn() { false },
+  dots~ : Bool = false,
+) -> view::View {
+  let able = fn() { !disabled() }
+  let f = ui::field(
+    holder,
+    field,
+    placeholder=placeholder,
+    // (`dots`: a hidden secret's dots drawn as the system's are, words and line `secure_dot_scale` their size once there
+    // are any, so the dots stand on the field's middle as the words did; its placeholder as it was)
+    size_by=fn() { field_type_size(style) * m_field_dot_scale(dots && secure, field) },
+    line_by=fn() { field_type_line(style) * m_field_dot_scale(dots && secure, field) },
+    min_lines=min_lines,
+    max_lines=max_lines,
+    enter_sends=max_lines <= 1,
+    ime_action=ime,
+    secret=secure,
+    submitted=fn(_words : String) {
+      if !signals::untracked(disabled) {
+        if on_submit is Some(go) { go() }
+      }
+    },
+    label=label,
+    colors_by=fn() {
+      let th = mobile_tokens::theme(holder)
+      (ink_of(th, Ink::Primary), ink_of(th, Ink::Tertiary), ink_of(th, Ink::Accent))
+    },
+  )
+  let _ = f
+  .presses(view::Live::By(able))
+  .focusable(view::Live::By(able), keys=0)
+  .cursor(view::Live::By(fn() { if disabled() { None } else { Some(view::Cursor::IBeam) } }))
+  .says_over(fn(s : view::Said) -> view::Said {
+    if disabled() {
+      view::Said::{ ..s, disabled: Some(true), actions: [] }
+    } else {
+      s
+    }
+  })
+  f.reacts(disabled, fn(off : Bool) -> Unit {
+    if off {
+      field.let_go()
+    }
+  }, at_start=true)
+  gives_way(f)
+}
+
+///| A way from `0` to `1` that follows `on` on `spec` from wherever it is drawn (so a change mid-way turns it), a short
+///| fade with motion reduced: for what only fades or scales by it, never what moves. It lands as `go_way` does for
+///| `reach` and the colour it turns (`tint`, read untracked each time it sets out).
+fn m_field_fade_on(
+  v : view::View,
+  on : () -> Bool,
+  spec~ : motion::Spec = mobile_tokens::m_choose,
+  reach~ : Double = 0.0,
+  tint~ : () -> Double,
+) -> motion::NodeWay {
+  let way = motion::NodeWay::new(if signals::untracked(on) { 1.0 } else { 0.0 })
+  v.reacts(on, fn(now : Bool) -> Unit {
+    let tint = signals::untracked(tint)
+    mobile_tokens::go_way(way, v, if now { 1.0 } else { 0.0 }, spec, reach~, tint~, reduced_fade_ms=motion::reduced_fade)
+  }, at_start=false)
+  way
+}
+
+///| `x` drawn as much as its ways show it: scaled up from `mobile_tokens::pop_from_scale` about its middle as `grows`
+///| shows, faded as `fades` shows (one way for both, or two said together on one spring from one moment, so each lands
+///| by what it draws: the scale by the pixel, the fade by the colour). Faded alone with motion reduced. Drawn only:
+///| nothing laid out again.
+fn m_field_pops(x : view::View, grows : motion::NodeWay, fades : motion::NodeWay, mul? : (view::View) -> Double) -> Unit {
+  let _ = x
+  .group_alpha(view::Live::By(fn() { fades.shown(x) }))
+  .scale(view::Live::By(fn() {
+    let base = if ui::reduced_motion() {
+      1.0
+    } else {
+      mobile_tokens::pop_from_scale + (1.0 - mobile_tokens::pop_from_scale) * grows.shown(x)
+    }
+    match mul {
+      Some(f) => base * f(x)
+      None => base
+    }
+  }), moves_besides=false)
+}
+
+///| Active error string for `error`, or `""` when none.
+fn m_field_error_text(error : Option[() -> Option[String]]) -> String {
+  match error {
+    Some(f) =>
+    match f() {
+      Some(msg) => msg
+      None => ""
+    }
+    None => ""
+  }
+}
+
+///| Mounts an optional `InlineNotice(..., tone=Danger)` error slot directly in `parent` bound to `owner`'s
+///| lifetime so absent or empty errors add zero wrapper nodes.
+fn m_field_error_slot(
+  parent : view::View,
+  owner : view::View,
+  style : FieldStyle,
+  error : Option[() -> Option[String]],
+) -> Unit {
+  if error is Some(_) {
+    parent.show(fn() { m_field_error_text(error) != "" }, fn(e : view::View) -> Unit {
+      match style {
+        InRow => { let _ = e.padding(view::Live::Is((mobile_tokens::sp_16, 0.0, mobile_tokens::sp_16, mobile_tokens::sp_8))) }
+        Filled => ()
+      }
+      let _ = InlineNotice(e, text=fn() { m_field_error_text(error) }, tone=NoticeTone::Danger)
+    }, at_once=true, lives_with=owner)
+  }
+}
+
+///| The clear button over `row`'s end (its room in the row is its caller's, given at once): the well's clear disc in a
+///| square a finger reaches, coming in faded and scaled as `field` takes words and going out so as it empties, on
+///| `m_choose` (`m_field_pops`), made only while it shows or goes. Pressed, it empties the field and keeps (or gives it)
+///| the keyboard; it takes no focus of its own. Its slot, what it stands in, is given to `slot` (a search field's moves
+///| it with the capsule's end).
+fn m_field_clear(
+  row : view::View,
+  field : ui::Field,
+  label : String,
+  slot~ : (view::View) -> Unit = fn(_s) { },
+  disabled~ : () -> Bool = fn() { false },
+) -> Unit {
+  let words = fn() { !disabled() && field.text() != "" }
+  // (two ways said as one on `m_choose`, each landing by what it draws: the scale once the disc's edge, `1 -
+  // pop_from_scale` of its half a unit, is within half a pixel; the fade once its ink over what it stands on is within
+  // a level)
+  let grows = m_field_fade_on(row, words, reach=(1.0 - mobile_tokens::pop_from_scale) * mobile_tokens::acc_clear / 2.0, tint=fn() {
+    0.0
+  })
+  let fades = m_field_fade_on(row, words, tint=fn() {
+    mobile_tokens::fade_tint(surface_fill_here(row), ink_of(mobile_tokens::theme(row), accessory_look(AccessoryKind::Clear).ink))
+  })
+  row.show(fn() { words() || grows.goes(row) || fades.goes(row) }, fn(x : view::View) -> Unit {
+    let reach = hit_of(x)
+    let _ = x.over(view::Live::Is(true), edges=(None, Some(0.0), Some(0.0), Some(0.0))).width(view::Live::Is(Some(reach))).center()
+    slot(x)
+    let b = Pressable(x, label=fn() { label }, disabled~, on_press=fn() {
+      if signals::untracked(disabled) {
+        return
+      }
+      field.set("")
+      if !field.focused() {
+        field.focus()
+      }
+    }, feel=PressFeel::None, children=fn(b : view::View) -> Unit {
+      let _ = b.center()
+      // (the pop on the disc alone, not the reach round it: its frames draw the disc's few points again, no more)
+      let acc = Accessory(b, kind=AccessoryKind::Clear)
+      let sink = pressable_sink_way(b)
+      m_field_pops(acc, grows, fades, mul=fn(v) { sink.scale(v) })
+    })
+    let _ = b.fixed(reach, reach).focusable(view::Live::Is(false))
+  }, at_once=true)
+}
+
+///| How far in from the sides an `InRow` field stands: `row_side_ctx` when a container sets it, else `row_well_pad`
+///| (`16pt`) inside a `Well`, else `page_x` (`20pt`) on the canvas — matching `Row` / `MenuRow` exactly.
+fn m_field_in_row_side(v : view::View) -> Double {
+  match row_side_ctx.untracked(v) {
+    Some(x) => x
+    None =>
+    if surface_on_ctx.untracked(v) == Some(SurfaceKind::Well) {
+      mobile_tokens::row_well_pad
+    } else {
+      mobile_tokens::page_x
+    }
+  }
+}
+
+///| `row` laid as a field's row in `style`: its height, its sides (the end's room given to the clear button while it
+///| shows), its things on its middle. `lead`: how far in its start is; `end_pad`: how far in its end is while empty.
+fn m_field_row(
+  row : view::View,
+  style : FieldStyle,
+  field : ui::Field,
+  clears : Bool,
+  lead : () -> Double,
+  end_pad : () -> Double,
+  disabled : () -> Bool,
+) -> Unit {
+  let _ = row
+  .row(view::Live::Is(true))
+  .shrink(view::Live::Is(0.0))
+  .lines_up(view::Live::Is(Some(view::Along::Middle)))
+  .padding(view::Live::By(fn() {
+    let end = if clears && !disabled() && field.text() != "" { 0.0 } else { end_pad() }
+    (lead(), 0.0, end, 0.0)
+  }))
+  let _ = match style {
+    // (the capsule's own height: the clear button's reach on Android stands past it, as the search field's does)
+    Filled => row.height(view::Live::Is(Some(mobile_tokens::field_h)))
+    InRow => row.min_height(view::Live::Is(Some(mobile_tokens::well_row_h)))
+  }
+}
+
+///| A field of one line showing and editing `field`: `placeholder` while empty, `label` what a screen reader calls it
+///| (its placeholder unless said) and, `InRow`, the title drawn at the row's start. `leading`: a glyph before the words
+///| (`Filled`). `clear`: the clear button while it holds words (called `clear_label`). `secure`: its words hidden as
+///| typed. `keyboard`: the keyboard it asks for and its action key (`hostapi::ime_action_*`: search, go, number,
+///| email, plain; a secure field's own unless said). `on_submit`: told as the action key gives its words up.
+///| `disabled`: drawn at `press_off_alpha`, takes no focus/input/clear/submit and drops IME focus immediately.
+///| `error`: optional `InlineNotice(..., tone=Danger)` shown underneath only when non-empty (zero wrapper nodes when absent).
+#render_thread
+pub fn TextField(
+  parent : view::View,
+  field~ : ui::Field,
+  placeholder~ : String,
+  label? : String,
+  style~ : FieldStyle = Filled,
+  leading? : String,
+  clear~ : Bool = true,
+  secure~ : Bool = false,
+  keyboard? : Int,
+  on_submit? : () -> Unit,
+  clear_label~ : String = "Clear",
+  disabled~ : () -> Bool = fn() { false },
+  error? : () -> Option[String],
+) -> view::View {
+  let said = label.unwrap_or(placeholder)
+  let ime = match keyboard {
+    Some(k) => k
+    None => if secure { hostapi::ime_action_secret } else { hostapi::ime_action_none }
+  }
+  let lane = if style == InRow && row_side_ctx.untracked(parent) is None { row_lane_ctx.untracked(parent) } else { None }
+  let v = parent.box(fn(r : view::View) -> Unit {
+    let (lead, end_pad) : (() -> Double, () -> Double) = match (style, leading, lane) {
+      (Filled, Some(_), _) => (fn() { mobile_tokens::field_lead_pad }, fn() { mobile_tokens::field_pad_x })
+      (Filled, None, _) => (fn() { mobile_tokens::field_pad_x }, fn() { mobile_tokens::field_pad_x })
+      (InRow, _, Some(line)) => {
+        let side = fn() { lane_pad(parent, line) }
+        text_column_ctx.provide_by(r, side)
+        (side, side)
+      }
+      (InRow, _, None) => {
+        let side = m_field_in_row_side(r)
+        text_column_ctx.provide_is(r, side)
+        (fn() { side }, fn() { side })
+      }
+    }
+    match style {
+      Filled => { let _ = surface(r, SurfaceKind::Well, radius=SurfaceRadius::R(mobile_tokens::field_r)) }
+      InRow =>
+      if surface_on_ctx.untracked(parent) == Some(SurfaceKind::Well) {
+        separated_over(r, inset=SeparatorInset::Text, tone=SeparatorTone::Cut)
+      } else {
+        separated_over(r, inset=SeparatorInset::Text)
+      }
+    }
+    let _ = r.group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
+    m_field_row(r, style, field, clear, lead, end_pad, disabled)
+    match (style, leading, label) {
+      (Filled, Some(g), _) => {
+        let icon = Glyph(r, name=g, size=mobile_tokens::field_icon, ink=Ink::Secondary)
+        let _ = icon.margin(view::Live::Is((0.0, 0.0, mobile_tokens::field_icon_gap, 0.0)))
+      }
+      (InRow, _, Some(title)) => {
+        let t = Label(r, text=fn() { title }, style=mobile_tokens::row_title_style, lines=Lines::One)
+        let _ = t.margin(view::Live::Is((0.0, 0.0, mobile_tokens::in_row_gap, 0.0)))
+      }
+      _ => ()
+    }
+    let words = m_field_words(r, field, placeholder, said, m_field_style(style), secure=secure, ime=ime, on_submit?=on_submit, disabled~)
+    if style == InRow && label is Some(_) {
+      let _ = words.min_width(view::Live::Is(Some(mobile_tokens::in_row_input_min)))
+    }
+    if clear {
+      // (the clear button's room, given to it at once as words come and back to the words as they go)
+      let _ = r.box(fn(room : view::View) -> Unit {
+        let _ = room.shrink(view::Live::Is(0.0)).width(view::Live::By(fn() { Some(if !disabled() && field.text() != "" { hit_of(room) } else { 0.0 }) }))
+      })
+      m_field_clear(r, field, clear_label, disabled~)
+    }
+  })
+  match lane {
+    Some(line) => {
+      let _ = v.margin(view::Live::By(fn() {
+        let x = lane_box_x(parent, line)
+        (x, 0.0, x, 0.0)
+      }))
+    }
+    None => ()
+  }
+  m_field_error_slot(parent, v, style, error)
+  v
+}
+
+///| A field of several lines showing and editing `field`: `placeholder` while empty (and what a screen reader calls it
+///| unless `label` says), as tall as `min_lines` and growing a line at a time with its words up to `max_lines`, then
+///| scrolling inside. Return gives a new line. `disabled`: drawn at `press_off_alpha`, takes no focus/input and yields
+///| drag to parent scroll. `error`: optional `InlineNotice(..., tone=Danger)` shown underneath only when non-empty.
+#render_thread
+pub fn TextArea(
+  parent : view::View,
+  field~ : ui::Field,
+  placeholder~ : String,
+  min_lines~ : Int = 3,
+  max_lines~ : Int = 8,
+  style~ : FieldStyle = Filled,
+  label? : String,
+  disabled~ : () -> Bool = fn() { false },
+  error? : () -> Option[String],
+) -> view::View {
+  let type_style = m_field_style(style)
+  let most = if max_lines < min_lines { min_lines } else { max_lines }
+  let lane = if style == InRow && row_side_ctx.untracked(parent) is None { row_lane_ctx.untracked(parent) } else { None }
+  let v = parent.box(fn(a : view::View) -> Unit {
+    let pad_y = match style {
+      Filled => {
+        let _ = surface(a, SurfaceKind::Well, radius=SurfaceRadius::R(mobile_tokens::field_r))
+        mobile_tokens::area_pad_y
+      }
+      InRow => {
+        if surface_on_ctx.untracked(parent) == Some(SurfaceKind::Well) {
+          separated_over(a, inset=SeparatorInset::Text, tone=SeparatorTone::Cut)
+        } else {
+          separated_over(a, inset=SeparatorInset::Text)
+        }
+        (mobile_tokens::well_row_h - type_style.line()) / 2.0
+      }
+    }
+    let pad = match (style, lane) {
+      (Filled, _) => view::Live::Is((mobile_tokens::field_pad_x, pad_y, mobile_tokens::field_pad_x, pad_y))
+      (InRow, Some(line)) => {
+        text_column_ctx.provide_by(a, fn() { lane_pad(parent, line) })
+        view::Live::By(fn() {
+          let x = lane_pad(parent, line)
+          (x, pad_y, x, pad_y)
+        })
+      }
+      (InRow, None) => {
+        let x = m_field_in_row_side(a)
+        text_column_ctx.provide_is(a, x)
+        view::Live::Is((x, pad_y, x, pad_y))
+      }
+    }
+    let _ = a
+    .row(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .padding(pad)
+    .group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
+    let _ = m_field_words(a, field, placeholder, label.unwrap_or(placeholder), type_style, min_lines=min_lines, max_lines=most, disabled~)
+  })
+  match lane {
+    Some(line) => {
+      let _ = v.margin(view::Live::By(fn() {
+        let x = lane_box_x(parent, line)
+        (x, 0.0, x, 0.0)
+      }))
+    }
+    None => ()
+  }
+  m_field_error_slot(parent, v, style, error)
+  v
+}

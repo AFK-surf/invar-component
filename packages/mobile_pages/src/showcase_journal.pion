@@ -1,0 +1,330 @@
+///| The showcase's Journal tab: today's mood (logged on a pad in a sheet), the day's plans (an event's span, a
+///| reminder's time, the days a trip covers, where it is), how the journal is shown, and a new entry pushed over the
+///| window (the mood pad itself, a rating, a title and notes, a colour, energy, tags).
+
+import "headless_core"
+import "mobile_tokens"
+import "mobile_ui"
+import "signals"
+import "ui"
+import "view"
+
+///| What the journal holds while the app runs, and the sheets it opens.
+struct ShowcaseJournal {
+  mood : signals::Signal[mobile_ui::MoodPoint]
+  mood_sheet : mobile_ui::SheetHost
+  span : signals::Signal[mobile_ui::TimeSpan]
+  span_host : mobile_ui::TimeSpanHost
+  remind : signals::Signal[Int]
+  remind_sheet : mobile_ui::SheetHost
+  trip : signals::Signal[Option[headless_core::DateRange]]
+  date_sheet : mobile_ui::SheetHost
+  place : signals::Signal[Option[String]]
+  place_sheet : mobile_ui::SheetHost
+  view_as : signals::Signal[Int]
+  rating : signals::Signal[Double]
+  title : ui::Field
+  notes : ui::Field
+  tag_color : signals::Signal[Int64]
+  energy : signals::Signal[Double]
+  tags : signals::Signal[Array[String]]
+  sleep : signals::Signal[Int]
+  sleep_sheet : mobile_ui::SheetHost
+}
+
+///|
+fn ShowcaseJournal::new() -> ShowcaseJournal {
+  let at = fn(h : Int, m : Int) { mobile_ui::DateTime::new(showcase_today, h * 60 + m) }
+  ShowcaseJournal::{
+    mood: signals::signal_by(mobile_ui::MoodPoint::new(0.41, 0.5), same=fn(a, b) { a == b }),
+    mood_sheet: mobile_ui::SheetHost::new(),
+    span: signals::signal_by(mobile_ui::TimeSpan::new(at(18, 30), at(21, 0)), same=fn(a, b) { a == b }),
+    span_host: mobile_ui::TimeSpanHost::new(),
+    remind: signals::signal(8 * 60 + 30),
+    remind_sheet: mobile_ui::SheetHost::new(),
+    trip: signals::signal_by(
+      Some(headless_core::DateRange::normalized(headless_core::CalDate::new(2026, 3, 20), headless_core::CalDate::new(2026, 3, 24))),
+      same=fn(a, b) { a == b },
+    ),
+    date_sheet: mobile_ui::SheetHost::new(),
+    place: signals::signal(Some("lake")),
+    place_sheet: mobile_ui::SheetHost::new(),
+    view_as: signals::signal(0),
+    rating: signals::signal(4.0),
+    title: ui::Field::new(text="A slow Sunday by the lake"),
+    notes: ui::Field::new(),
+    tag_color: signals::signal(mobile_tokens::color_palette[3].1),
+    energy: signals::signal(0.6),
+    tags: signals::signal(["Outside"]),
+    sleep: signals::signal(7),
+    sleep_sheet: mobile_ui::SheetHost::new(),
+  }
+}
+
+///| The places a plan can be.
+let showcase_places : Array[mobile_ui::SelectOption] = [
+  mobile_ui::SelectOption::new("lake", "Lake house", detail="North shore", icon="home"),
+  mobile_ui::SelectOption::new("studio", "Studio", detail="Harbour street 12", icon="camera"),
+  mobile_ui::SelectOption::new("park", "City park", detail="East gate", icon="pin"),
+  mobile_ui::SelectOption::new("cafe", "Corner café", detail="Old town", icon="star"),
+]
+
+///| The tags an entry can carry.
+let showcase_tags : Array[String] = ["Outside", "Family", "Work", "Rest"]
+
+///| `all` with `t` taken out where it is in it, else put at its end.
+fn showcase_toggled(all : Array[String], t : String) -> Array[String] {
+  let out : Array[String] = []
+  for x in all {
+    if x != t {
+      out.push(x)
+    }
+  }
+  if out.length() == all.length() {
+    out.push(t)
+  }
+  out
+}
+
+///| The mood's word as the pad says it.
+fn showcase_mood_word(p : mobile_ui::MoodPoint) -> String {
+  (mobile_ui::MoodWords::en().resolve)(p).word
+}
+
+///| Journal's bar: its large title, and a new entry at its end.
+fn showcase_journal_bar(layer : view::View, st : ShowcaseState, scrolled : () -> Double, scroll : () -> Option[view::Scroll]) -> Unit {
+  let _ = mobile_ui::NavBar(layer, title=fn() { "Journal" }, subtitle=fn() { "Monday, March 16" }, mode=mobile_ui::TitleMode::Large, scrolled~, scroll~, trailing=fn(tr) {
+    let _ = mobile_ui::IconButton(tr, icon="edit", label="Write an entry", on_press=fn() { st.push("entry:") })
+  })
+}
+
+///| The Journal tab's page in `col`.
+fn showcase_journal_page(col : view::View, st : ShowcaseState) -> Unit {
+  let j = st.journal
+  let words = mobile_ui::TimeSpanWords::en()
+  // (today's mood: logged on a pad in a sheet)
+  let _ = mobile_ui::SectionHeader(col, title=fn() { "Today" })
+  let _ = mobile_ui::WellGroup(col, label="Today", children=fn(g) {
+    let _ = mobile_ui::WellRow(g, title=fn() { "Mood" }, icon="heart", trailing=fn(e) {
+      let _ = mobile_ui::ValueMark(e, value=fn() { showcase_mood_word(j.mood.get()) }, mark=mobile_ui::AccessoryKind::Chevron)
+    }, on_press=fn() { j.mood_sheet.open() })
+    let _ = mobile_ui::WellRow(g, title=fn() { "New entry" }, icon="edit", trailing=fn(e) {
+      let _ = mobile_ui::Accessory(e, kind=mobile_ui::AccessoryKind::Chevron)
+    }, on_press=fn() { st.push("entry:") })
+  })
+  // (the day's plans: the evening's span, the rest on a page of its own)
+  let _ = mobile_ui::SectionHeader(col, title=fn() { "Plans" })
+  let _ = mobile_ui::TimeSpanGroup(col, value=fn() { j.span.get() }, host=j.span_host, words~, timezone=fn() { "Local time" })
+  let _ = mobile_ui::Gap(col, step=mobile_tokens::Spacing::Xl)
+  let _ = mobile_ui::WellGroup(col, label="The day", children=fn(g) {
+    let _ = mobile_ui::NavRow(g, title=fn() { "Entries" }, icon="file-text", on_push=fn() { st.push("entries:") })
+    let _ = mobile_ui::NavRow(g, title=fn() { "Trip notes" }, icon="edit", on_push=fn() { st.push("doc:") })
+    let _ = mobile_ui::NavRow(g, title=fn() { "Plan details" }, value=fn() { mobile_ui::select_label_of(showcase_places, j.place.get()).unwrap_or("") }, icon="calendar", on_push=fn() { st.push("day:") })
+  })
+  let _ = mobile_ui::Gap(col, step=mobile_tokens::Spacing::X3l)
+}
+
+///| The day's plan pushed over the window: where, the reminder, the trip's days, how the journal is shown and what
+///| can be done with it.
+fn showcase_journal_day(v : view::View, st : ShowcaseState) -> Unit {
+  let j = st.journal
+  showcase_pushed(v, st, "Plan details", fn(col) {
+    let _ = mobile_ui::PageInset(col, side=mobile_ui::InsetSide::WellInset, children=fn(i) {
+      let _ = mobile_ui::SelectField(
+        i,
+        label=fn() { "Where" },
+        value=fn() { mobile_ui::select_label_of(showcase_places, j.place.get()) },
+        placeholder=fn() { "Choose a place" },
+        on_open=fn() { j.place_sheet.open(detent=mobile_ui::Detent::Large) },
+        leading="pin",
+      )
+      let _ = mobile_ui::Gap(i, step=mobile_tokens::Spacing::Lg)
+      let _ = mobile_ui::CoverGrid(i, count=2, columns=2, cell=fn(r, k) {
+        if k == 0 {
+          let _ = mobile_ui::Button(r, label=fn() { mobile_ui::TimeWords::en().format_time(j.remind.get(), mobile_ui::TimeClock::Hour12) }, kind=mobile_ui::ButtonKind::Secondary, size=mobile_ui::ButtonSize::M, icon="bell", on_press=fn() {
+            j.remind_sheet.open(detent=mobile_ui::Detent::Large)
+          })
+        } else {
+          let _ = mobile_ui::Chip(r, label=fn() {
+            match j.trip.get() {
+              Some(range) => (mobile_ui::DateWords::en().span)(range)
+              None => "Trip dates"
+            }
+          }, selected=fn() { j.trip.get() is Some(_) }, on_press=fn() { j.date_sheet.open(detent=mobile_ui::Detent::Large) }, trailing_icon="calendar")
+        }
+      })
+    })
+    // (how the journal is shown, and what can be done with it)
+    let _ = mobile_ui::Gap(col, step=mobile_tokens::Spacing::X3l)
+    let _ = mobile_ui::PageInset(col, side=mobile_ui::InsetSide::Chrome, children=fn(i) {
+      let _ = mobile_ui::Segmented(i, labels=["Day", "Week", "Month"], selected=fn() { j.view_as.get() }, on_select=fn(k) { j.view_as.set(k) }, label="Show the journal by", fill=true)
+      let _ = mobile_ui::Gap(i, step=mobile_tokens::Spacing::Lg)
+      let _ = mobile_ui::PullDownButton(i, host=st.hosts.menu, label=fn() { "Export" }, items=fn() {
+        [
+          mobile_ui::MenuItem::new("As a PDF", on_press=fn() { st.say("Journal exported as a PDF", kind=mobile_ui::ToastKind::Success) }, icon="file"),
+          mobile_ui::MenuItem::new("As plain text", on_press=fn() { st.say("Journal exported as text", kind=mobile_ui::ToastKind::Success) }, icon="file-text"),
+          mobile_ui::MenuItem::new("Print", on_press=fn() { st.say("Sent to the printer") }, icon="file", section=true),
+        ]
+      })
+    })
+  })
+}
+
+///| A new entry pushed over the window: the mood pad, how the day was, its title and notes, its colour, energy and
+///| tags; saved from its foot.
+fn showcase_journal_entry(v : view::View, st : ShowcaseState) -> Unit {
+  let j = st.journal
+  showcase_pushed(v, st, "New entry", foot=fn(row) {
+    let _ = row.box(fn(b : view::View) -> Unit {
+      let _ = mobile_ui::gives_way(b)
+      let _ = mobile_ui::Button(b, label=fn() { "Save entry" }, kind=mobile_ui::ButtonKind::Ink, fill=true, on_press=fn() {
+        st.say("Entry saved", kind=mobile_ui::ToastKind::Success)
+        st.back()
+      })
+    })
+  }, fn(col) {
+    let _ = mobile_ui::PageInset(col, side=mobile_ui::InsetSide::WellInset, children=fn(i) {
+      let _ = mobile_ui::MoodPad(i, value=fn() { j.mood.get() }, on_change=fn(p) { j.mood.set(p) })
+      let _ = mobile_ui::Gap(i, step=mobile_tokens::Spacing::Xl)
+      let _ = mobile_ui::Label(i, text=fn() { "How was the day" }, style=mobile_tokens::TextStyle::Headline)
+      let _ = mobile_ui::RatingIndicator(i, value=fn() { j.rating.get() }, on_change=fn(x) { j.rating.set(x) }, label="How was the day", half=true)
+      let _ = mobile_ui::Gap(i, step=mobile_tokens::Spacing::Xl)
+      let _ = mobile_ui::TextField(i, field=j.title, placeholder="Title", label="Title")
+      let _ = mobile_ui::Gap(i, step=mobile_tokens::Spacing::Lg)
+      let _ = mobile_ui::TextArea(i, field=j.notes, placeholder="What happened today?", label="Notes")
+      let _ = mobile_ui::Gap(i, step=mobile_tokens::Spacing::Xl)
+      let _ = mobile_ui::WellGroup(i, label="Details", children=fn(g) {
+        let _ = mobile_ui::SettingRow(g, title=fn() { "Colour" }, icon="tag", control=fn(c) {
+          let _ = mobile_ui::ColorWell(c, color=fn() { j.tag_color.get() }, on_change=fn(x) { j.tag_color.set(x) }, host=st.colors, label="Entry colour", title="Entry colour")
+        })
+      })
+      let _ = mobile_ui::Gap(i, step=mobile_tokens::Spacing::Xl)
+      let _ = mobile_ui::Slider(i, value=fn() { j.energy.get() }, on_change=fn(x) { j.energy.set(x) }, label="Energy", leading="moon", trailing="sun")
+      let _ = mobile_ui::Gap(i, step=mobile_tokens::Spacing::Xl)
+      let _ = mobile_ui::WellGroup(i, label="Sleep", children=fn(g) {
+        let _ = mobile_ui::WellRow(g, title=fn() { "Hours slept" }, icon="moon", trailing=fn(e) {
+          let _ = mobile_ui::ValueMark(e, value=fn() { "\{j.sleep.get()} h" }, mark=mobile_ui::AccessoryKind::UpDown)
+        }, on_press=fn() { j.sleep_sheet.open() })
+      })
+      let _ = mobile_ui::Gap(i, step=mobile_tokens::Spacing::Lg)
+      let _ = mobile_ui::ChipRow(i, label="Tags", children=fn(row) {
+        for t in showcase_tags {
+          let _ = mobile_ui::Chip(row, label=fn() { t }, selected=fn() { j.tags.get().contains(t) }, on_press=fn() {
+            j.tags.set(showcase_toggled(j.tags.untracked(), t))
+          })
+        }
+      })
+    })
+  })
+}
+
+///| The journal's sheets over the window: the mood, the event's span, the reminder's time, the trip's days and the
+///| place.
+fn showcase_journal_sheets(root : view::View, st : ShowcaseState) -> Unit {
+  let j = st.journal
+  let _ = mobile_ui::MoodSheet(root, host=j.mood_sheet, value=fn() { j.mood.get() }, on_change=fn(p) { j.mood.set(p) }, presence=st.presence)
+  let _ = mobile_ui::TimeSpanSheets(root, host=j.span_host, value=fn() { j.span.get() }, on_change=fn(s) { j.span.set(s) }, today=showcase_today, presence=st.presence)
+  let _ = mobile_ui::TimeSheet(root, host=j.remind_sheet, value=fn() { j.remind.get() }, on_apply=fn(m) { j.remind.set(m) }, words=mobile_ui::TimeWords::en().with(title="Remind me at", apply="Set"), presence=st.presence)
+  let _ = mobile_ui::DateSheet(
+    root,
+    host=j.date_sheet,
+    value=fn() { j.trip.get() },
+    on_apply=fn(r) { j.trip.set(r) },
+    today=showcase_today,
+    words=mobile_ui::DateWords::en().with(title="Trip dates", apply="Save"),
+    presence=st.presence,
+  )
+  let _ = mobile_ui::SelectSheet(
+    root,
+    host=j.place_sheet,
+    options=fn() { showcase_places },
+    selected=fn() { j.place.get() },
+    on_select=fn(v) { j.place.set(Some(v)) },
+    searchable=true,
+    presence=st.presence,
+  )
+  // (the hours slept, on a wheel in a sheet of its own (a wheel scrolls: never inside the page's scroll))
+  let _ = mobile_ui::Sheet(root, host=j.sleep_sheet, presence=st.presence, detents=[mobile_ui::Detent::Large], fit=fn() { true }, scroll=false, head=fn(hd) {
+    let _ = mobile_ui::SheetHead(hd, title=fn() { "Hours slept" }, on_close=fn() { j.sleep_sheet.close() })
+  }, content=fn(c) {
+    let _ = mobile_ui::Padded(c, bottom=mobile_tokens::Spacing::X3l, centered=true, children=fn(i) {
+      let _ = mobile_ui::Wheel(i, label=fn() { "Hours slept" }, count=13, item=fn(h) { "\{h} h" }, spoken=fn(h) { "\{h} hours" }, value=fn() { j.sleep.get() }, on_change=fn(h) { j.sleep.set(h) })
+    })
+  })
+}
+
+///| The journal's entries: a date, a title, what was written.
+let showcase_journal_entries_all : Array[(String, String, String)] = [
+  ("e1", "Sunrise swim", "Cold water, then coffee on the pier. Kai came late but brought pastries."),
+  ("e2", "Rainy Sunday", "Read most of the afternoon; the cat slept on the map of the lake."),
+  ("e3", "Photo walk", "The old harbour at golden hour. Ana showed me how to shoot into the light."),
+  ("e4", "周末市集", "买了一盆薄荷和两本旧书，回家的路上下起了小雨。"),
+  ("e5", "First snow", "The whole street went quiet. Built a lopsided snowman with Mia."),
+]
+
+///| The journal's entries pushed over the window: a split view, the entries beside the one chosen on a wide window, one
+///| stack on a phone (the list, then the entry pushed over it; Back or a swipe from the edge back to the list, then out).
+fn showcase_journal_entries(v : view::View, st : ShowcaseState) -> Unit {
+  let chosen : signals::Signal[Option[String]] = signals::signal(None)
+  let entry = fn(id : String) -> (String, String) {
+    let mut out = ("", "")
+    for e in showcase_journal_entries_all {
+      if e.0 == id {
+        out = (e.1, e.2)
+      }
+    }
+    out
+  }
+  let _ = mobile_ui::screen(v)
+  let _ = mobile_ui::SplitView(
+    v,
+    selected=fn() { chosen.get() },
+    on_select=fn(id) { chosen.set(Some(id)) },
+    sidebar=fn(s : view::View, show : (String) -> Unit, side : Bool) {
+      let _ = mobile_ui::ScrollColumn(s, top=showcase_bar_inline, foot=fn(p) { mobile_tokens::foot_of(p) }, children=fn(col) {
+        for e in showcase_journal_entries_all {
+          let (id, title, body) = e
+          if side {
+            let _ = mobile_ui::RadioRow(col, title=fn() { title }, subtitle=fn() { body }, selected=fn() { chosen.get() == Some(id) }, on_select=fn() { show(id) })
+          } else {
+            let _ = mobile_ui::ListRow(col, title=fn() { title }, subtitle=fn() { body }, on_press=fn() { show(id) })
+          }
+        }
+      })
+      showcase_bar_back(s, st, "Entries")
+    },
+    detail=fn(d : view::View, id : String, back : Option[() -> Unit]) {
+      let (title, body) = entry(id)
+      let _ = mobile_ui::ScrollColumn(d, top=fn(p) { showcase_bar_inline(p) + mobile_tokens::sp_16 }, foot=fn(p) { mobile_tokens::foot_of(p) }, children=fn(col) {
+        let _ = mobile_ui::PageInset(col, children=fn(i) {
+          let _ = mobile_ui::Title(i, text=fn() { title }, level=1)
+          let _ = mobile_ui::Gap(i, step=mobile_tokens::Spacing::Lg)
+          let _ = mobile_ui::Body(i, text=fn() { body })
+        })
+      })
+      match back {
+        Some(f) => {
+          let _ = mobile_ui::NavBar(d, title=fn() { "" }, leading=fn(l) {
+            let _ = mobile_ui::IconButton(l, icon="chevron-left", label="Entries", on_press=f)
+          })
+        }
+        None => ()
+      }
+    },
+    empty=fn(e : view::View) {
+      let _ = mobile_ui::EmptyState(e, icon="file-text", title=fn() { "No entry chosen" }, message=fn() { "Choose an entry to read it here." })
+    },
+  )
+}
+
+///| Notes written block by block pushed over the window (`MarkdownEditorScreen`): under the bar, the status bar's
+///| room its bar's; its toolbar over the foot.
+fn showcase_journal_doc(v : view::View, st : ShowcaseState) -> Unit {
+  let _ = mobile_ui::screen(v)
+  let _ = mobile_ui::ScreenLayer(v, top=showcase_bar_inline, children=fn(l : view::View) -> Unit {
+    // (the editor stands its title its own room under what is over it: the bar's, here)
+    mobile_tokens::provide_safe_area(l, 0.0, signals::untracked(fn() { mobile_tokens::safe_bottom(v) }))
+    let _ = ShowcaseNotes(l)
+  })
+  showcase_bar_back(v, st, "Trip notes")
+}

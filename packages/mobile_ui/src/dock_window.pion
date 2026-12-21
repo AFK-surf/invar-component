@@ -1,0 +1,662 @@
+///| A window that docks (iOS Mail's draft, a player's mini window, a running task): one solid card that is either a
+///| whole window under the status bar (`Expanded`) or, pulled down or told to, only its head at the bottom of the
+///| screen (`Docked`), full width, its top corners round and its foot on the screen's foot, the home indicator's room
+///| under its head. Its head is the same all along: a quiet × at the start, its title and a grey line centred, what it
+///| does (`actions`) at the end; what it holds scrolls under it, `foot` under that.
+///|
+///| It stands over the screen it was opened over (`under`), which it holds: docked, that screen (its tab bar too) is
+///| laid out above the window's head, its foot corners round and a `dock_seam` of the display's black between the two;
+///| closed, it is the whole room again. The screen is laid out short once the window is up (unseen under it) and whole
+///| again as it starts away (the window still over its foot), never while anything moves.
+///|
+///| One number moves it: where the card's top is drawn, between the window's top (`1`, open) and the docked head's
+///| (`0`); the card reaches the room's foot from there, drawn by the compositor alone (`View::ground_drawn`), nothing
+///| laid out on the way. What it holds under its head fades out as it docks (`dock_body_seen`) and the scrim over the
+///| screen under it is as opaque as it is open.
+///|
+///| Held (its head, docked or open; its body pulled down from its top), it follows the finger one to one, rubber-banded
+///| past the window and the docked head; let go, the finger's speed goes on in a spring (`m_dock_snap_pt`) to the one it
+///| would land nearest at the sheet's deceleration, a flick to the one it was flicked towards. A press on the docked
+///| head opens it; a press on the scrim, the system's Back and `Escape` dock the open window (or close it,
+///| `back_closes`). The × closes it: what it holds fades as it goes down from where it is drawn, let go of once gone.
+///| Told anything on its way (a finger put down, `expand`, `minimize`, `close`, `open` again while it closes), it goes
+///| on from where it is drawn, as fast.
+///|
+///| It is kept to the room it is laid out in (a phone's frame in a wide window: `base_overlay_room`). With motion
+///| reduced nothing travels: it is open, docked or gone at once, and what it holds fades in.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| Where a docking window is: gone, docked (its head at the bottom of the screen), or a whole window.
+#derive(Eq)
+pub enum DockWindowState {
+  Closed
+  Docked
+  Expanded
+}
+
+///| What opens a docking window, docks it, opens it out and closes it: the one that says where it goes.
+pub struct DockWindowHost {
+  open : signals::Signal[Bool]
+  // (where it goes, followed: `Closed` from the moment it starts away)
+  state : signals::Signal[DockWindowState]
+  // (told by the window as it is made: where it goes, from where it is drawn)
+  steer : signals::Ref[Option[(DockWindowState) -> Unit]]
+  // (where its card was last drawn in the window: left, top, width, height; and how open it was drawn; for what
+  // checks it)
+  seen : signals::Ref[(Double, Double, Double, Double)]
+  seen_open : signals::Ref[Double]
+}
+
+///|
+pub fn DockWindowHost::new() -> DockWindowHost {
+  DockWindowHost::{
+    open: signals::signal(false),
+    state: signals::signal(DockWindowState::Closed),
+    steer: ui::ref_new(None),
+    seen: ui::ref_new((0.0, 1.0e5, 0.0, 0.0)),
+    seen_open: ui::ref_new(0.0),
+  }
+}
+
+///| Where it goes, there from where it is drawn (made first where it is not up).
+fn DockWindowHost::go(self : DockWindowHost, to : DockWindowState) -> Unit {
+  match self.steer.v {
+    Some(go) if self.open.untracked() => go(to)
+    _ =>
+    if to == DockWindowState::Closed {
+      self.state.set(DockWindowState::Closed)
+      self.open.set(false)
+    } else {
+      self.state.set(to)
+      view::transition(fn() { self.open.set(true) })
+    }
+  }
+}
+
+///| Open it as a whole window, up from under the room's foot (from where it is, if it is up or on its way away).
+pub fn DockWindowHost::open(self : DockWindowHost) -> Unit {
+  self.go(DockWindowState::Expanded)
+}
+
+///| Dock it: down till only its head shows at the bottom of the screen; nothing while it is not up.
+pub fn DockWindowHost::minimize(self : DockWindowHost) -> Unit {
+  if self.open.untracked() {
+    self.go(DockWindowState::Docked)
+  }
+}
+
+///| Open it out to a whole window (opening it if it is not up).
+pub fn DockWindowHost::expand(self : DockWindowHost) -> Unit {
+  self.go(DockWindowState::Expanded)
+}
+
+///| Close it: what it holds fades as it goes down from where it is drawn; gone once out of sight.
+pub fn DockWindowHost::close(self : DockWindowHost) -> Unit {
+  if self.open.untracked() {
+    self.go(DockWindowState::Closed)
+  }
+}
+
+///| Docked to open, open to docked, closed to open.
+pub fn DockWindowHost::toggle(self : DockWindowHost) -> Unit {
+  match self.state.untracked() {
+    DockWindowState::Expanded => self.minimize()
+    _ => self.expand()
+  }
+}
+
+///| Where it goes (followed).
+pub fn DockWindowHost::state(self : DockWindowHost) -> DockWindowState {
+  self.state.get()
+}
+
+///| Whether it is up (followed): from its opening till it has gone.
+pub fn DockWindowHost::is_open(self : DockWindowHost) -> Bool {
+  self.open.get()
+}
+
+///| The card's geometry in a room `w` by `h`: the window's top `open_top`, the docked head's `bar_top`.
+#derive(Eq)
+struct DockWindowRoom {
+  w : Double
+  h : Double
+  open_top : Double
+  bar_top : Double
+}
+
+///| How open the card is drawn with its top at `top` (`0` docked, `1` the window), kept within them.
+fn dock_window_open_at(g : DockWindowRoom, top : Double) -> Double {
+  let span = g.bar_top - g.open_top
+  if span <= 0.0 {
+    return 1.0
+  }
+  let p = (g.bar_top - top) / span
+  if p < 0.0 { 0.0 } else if p > 1.0 { 1.0 } else { p }
+}
+
+///| The card with its top at `top`: how tall (down to the room's foot) and its corners (top left, top right, bottom
+///| right, bottom left: round at its top, square on the foot).
+fn dock_window_edges(g : DockWindowRoom, top : Double) -> (Double, (Double, Double, Double, Double)) {
+  let tall = g.h - top
+  let r = mobile_tokens::dock_r
+  (if tall > 0.0 { tall } else { 0.0 }, (r, r, 0.0, 0.0))
+}
+
+///| Where a card held by a finger is drawn, pulled to `raw`: one to one between the window's top and the docked head's,
+///| rubber-banded past either.
+fn dock_window_held_top(g : DockWindowRoom, raw : Double) -> Double {
+  if raw < g.open_top {
+    g.open_top + motion::rubber_band(raw - g.open_top, g.h, coeff=mobile_tokens::rubber_band)
+  } else if raw > g.bar_top {
+    g.bar_top + motion::rubber_band(raw - g.bar_top, g.h, coeff=mobile_tokens::rubber_band)
+  } else {
+    raw
+  }
+}
+
+///| Where a card let go with its top at `top`, going `speed` points a second down, goes: a flick the way it went,
+///| else the one nearest where it would land at the sheet's deceleration.
+fn dock_window_settle(g : DockWindowRoom, top : Double, speed : Double) -> DockWindowState {
+  let flick = ui::flung_away * 1000.0
+  if speed >= flick {
+    return DockWindowState::Docked
+  }
+  if speed <= -flick {
+    return DockWindowState::Expanded
+  }
+  match motion::snap_detent(top, speed, [g.open_top, g.bar_top], decel_rate=mobile_tokens::decel_fast) {
+    Some(1) => DockWindowState::Docked
+    _ => DockWindowState::Expanded
+  }
+}
+
+///| The docking window of `host` over all of `parent`, the screen `under` builds beneath it: `title` and `subtitle` (a
+///| grey line: what it is doing) in its head, `actions` at the head's end (a quiet round button or two), `foot` fixed
+///| under what it holds (an input or a commit), `content` in its body, which scrolls. `back_closes`: the system's Back,
+///| `Escape` and a press on the scrim close the open window rather than dock it.
+#render_thread
+pub fn DockWindow(
+  parent : view::View,
+  host~ : DockWindowHost,
+  title~ : () -> String,
+  subtitle? : () -> String,
+  actions? : (view::View) -> Unit,
+  foot? : (view::View) -> Unit,
+  under? : (view::View) -> Unit,
+  back_closes~ : Bool = false,
+  content~ : (view::View) -> Unit,
+) -> view::View {
+  parent.box(fn(root : view::View) -> Unit {
+    let _ = root.over(view::Live::Is(true)).points(view::Live::Is(false))
+    // (the room it stands in, as laid out)
+    let laid : signals::Signal[(Double, Double, Double, Double)] = signals::signal(base_overlay_room(root))
+    let stop = root.on_layout(fn(x : Double, y : Double, w : Double, h : Double) {
+      if w > 0.0 && h > 0.0 && laid.untracked() != (x, y, w, h) {
+        laid.set((x, y, w, h))
+      }
+    })
+    let _ = root.owns(stop)
+    // (the window's head as laid out, and whether the screen under it stands above the docked head)
+    let head_h = signals::signal(mobile_tokens::dock_head_h)
+    let lifted = signals::signal(false)
+    match under {
+      Some(build) => {
+        // (the display's black round the lifted screen's corners and in the seam)
+        let _ = surface(root, SurfaceKind::Canvas, fill_by=fn() { mobile_tokens::dock_stage_fill(mobile_tokens::theme(root)) }, tells=false)
+        let _ = root.box(fn(screen : view::View) -> Unit {
+          let _ = screen
+          .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
+          .height(view::Live::By(fn() {
+            let (_, _, _, h) = laid.get()
+            if lifted.get() {
+              Some(h - mobile_tokens::safe_bottom(screen) - head_h.get() - mobile_tokens::dock_seam)
+            } else {
+              Some(h)
+            }
+          }))
+          .clips(view::Live::Is(true))
+          .ground_drawn(view::Live::By(fn() {
+            if lifted.get() {
+              let r = mobile_tokens::dock_r
+              view::GroundShape::{ ..view::ground_as_laid, corners: Some((0.0, 0.0, r, r)) }
+            } else {
+              view::ground_as_laid
+            }
+          }))
+          build(screen)
+        })
+      }
+      None => ()
+    }
+    let _ = root.box(fn(layer : view::View) -> Unit {
+      let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+      layer.show(fn() { host.open.get() }, fn(s : view::View) -> Unit {
+        dock_window_up(s, host, laid, head_h, lifted, title, subtitle, actions, foot, back_closes, content)
+      })
+    })
+  })
+}
+
+///| The window of `host` made in `s` as it opens, in the room `laid` says; `head_h` told its head's height as laid
+///| out, `lifted` whether the screen under it stands above the docked head.
+fn dock_window_up(
+  s : view::View,
+  host : DockWindowHost,
+  laid : signals::Signal[(Double, Double, Double, Double)],
+  head_h : signals::Signal[Double],
+  lifted : signals::Signal[Bool],
+  title : () -> String,
+  subtitle : Option[() -> String],
+  actions : Option[(view::View) -> Unit],
+  foot : Option[(view::View) -> Unit],
+  back_closes : Bool,
+  content : (view::View) -> Unit,
+) -> Unit {
+  let faded = signals::untracked(ui::reduced_motion)
+  let room_size = base_overlay_size(s)
+  // (the room and where the window's and the docked head's tops stand in it, followed)
+  let room = fn() -> DockWindowRoom {
+    let (_, _, lw, lh) = laid.get()
+    let (w, h) = if lw > 0.0 && lh > 0.0 { (lw, lh) } else { room_size() }
+    let bar_top = h - mobile_tokens::safe_bottom(s) - head_h.get()
+    DockWindowRoom::{ w, h, open_top: mobile_tokens::safe_top(s) + mobile_tokens::dock_open_gap, bar_top }
+  }
+  let geo = fn() { signals::untracked(room) }
+  let out_of_sight = fn() { geo().h + mobile_tokens::dock_open_gap }
+  let top_of = fn(to : DockWindowState) -> Double {
+    match to {
+      DockWindowState::Expanded => geo().open_top
+      DockWindowState::Docked => geo().bar_top
+      DockWindowState::Closed => out_of_sight()
+    }
+  }
+  // (where the card's top is drawn, in points; how much of what it holds and of the scrim is shown (faded out as it
+  // closes, the card itself solid all the way down over the screen under it); what it holds and the scrim faded in as
+  // it goes at once (motion reduced: the card there at once, never faded over what is under it))
+  let top = motion::NodeWay::new(if faded { top_of(host.state.untracked()) } else { out_of_sight() })
+  let shown = motion::NodeWay::new(1.0)
+  let swap = motion::NodeWay::new(if faded { 0.0 } else { 1.0 })
+  let closing = signals::signal(false)
+  let holding : signals::Ref[Bool] = ui::ref_new(false)
+  let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  let rose : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  let stop_ref = fn(r : signals::Ref[Option[() -> Unit]]) {
+    match r.v {
+      Some(f) => {
+        r.v = None
+        f()
+      }
+      None => ()
+    }
+  }
+  let lift = fn(on : Bool) {
+    if lifted.untracked() != on {
+      lifted.set(on)
+    }
+  }
+  let _ = s.owns(fn() {
+    stop_ref(pending)
+    stop_ref(rose)
+    host.steer.v = None
+    lift(false)
+  })
+  // (the screen under it laid out short once the card is up over it: then, unseen, never while it moves)
+  let lift_when_up = fn() {
+    if lifted.untracked() || rose.v is Some(_) {
+      return
+    }
+    rose.v = Some(s.at_moment(top.end(), fn() {
+      rose.v = None
+      if !signals::untracked(fn() { closing.get() }) {
+        lift(true)
+      }
+    }))
+  }
+  // (the top on a spring to `to`, from where it is drawn, as fast as it goes or at `speed`)
+  let send = fn(to : Double, spec : motion::Spec, speed : Option[Double]) {
+    if faded {
+      top.put(to)
+    } else {
+      mobile_tokens::go_way(top, s, to, spec, reach=1.0, tint=0.0, velocity?=speed, marks_turn=true)
+    }
+  }
+  let go_to = fn(to : DockWindowState, spec : motion::Spec, speed : Option[Double]) {
+    if pending.v is Some(_) {
+      // (turned back as it closes: shown again from where it is)
+      stop_ref(pending)
+      closing.set(false)
+      if faded {
+        swap.go(s, 1.0, mobile_tokens::m_fade_reduced, reduced_fade_ms=mobile_tokens::fade_out_ms)
+      } else {
+        mobile_tokens::go_way(shown, s, 1.0, mobile_tokens::m_present, tint=1.0)
+      }
+    }
+    let was = host.state.untracked()
+    if was != to {
+      host.state.set(to)
+    }
+    if faded && was != to {
+      // (motion reduced: there at once, what it holds fading in)
+      swap.put(0.0)
+      swap.go(s, 1.0, mobile_tokens::m_fade_reduced, reduced_fade_ms=mobile_tokens::fade_out_ms)
+    }
+    send(top_of(to), spec, speed)
+    lift_when_up()
+  }
+  let close = fn(speed : Option[Double]) {
+    if pending.v is Some(_) {
+      return
+    }
+    stop_ref(rose)
+    closing.set(true)
+    host.state.set(DockWindowState::Closed)
+    // (the screen under it whole again as it starts away: its foot still under the card)
+    lift(false)
+    let end = if faded {
+      // (motion reduced: what it holds fades, then the card is gone at once)
+      swap.go(s, 0.0, mobile_tokens::m_fade_reduced, reduced_fade_ms=mobile_tokens::fade_out_ms)
+      swap.end()
+    } else {
+      mobile_tokens::go_way(top, s, out_of_sight(), mobile_tokens::m_dock_close_pt, reach=1.0, tint=0.0, velocity?=speed, marks_turn=true)
+      shown.go(s, 0.0, mobile_tokens::m_fade_out)
+      if shown.end() > top.end() { shown.end() } else { top.end() }
+    }
+    pending.v = Some(s.at_moment(end, fn() {
+      pending.v = None
+      host.steer.v = None
+      host.open.set(false)
+    }))
+  }
+  let steer = fn(to : DockWindowState) {
+    match to {
+      DockWindowState::Closed => close(None)
+      _ => go_to(to, mobile_tokens::m_dock_pt, None)
+    }
+  }
+  host.steer.v = Some(steer)
+  // (up from under the room's foot as it is made)
+  if faded {
+    swap.go(s, 1.0, mobile_tokens::m_fade_reduced, reduced_fade_ms=mobile_tokens::fade_out_ms)
+  }
+  go_to(host.state.untracked(), mobile_tokens::m_dock_pt, None)
+  // (the room laid out anew (a phone turned, the keyboard, the head's words): where it goes there, from where it is
+  // drawn if it moves, at once if it rests; held, it stays under the finger)
+  s.reacts(room, at_start=false, fn(_g : DockWindowRoom) {
+    if holding.v || signals::untracked(fn() { closing.get() }) {
+      return
+    }
+    let now = s.cause_at()
+    let to = top_of(host.state.untracked())
+    if !faded && top.goes_at(now) {
+      mobile_tokens::go_way(top, s, to, mobile_tokens::m_dock_pt, reach=1.0, tint=0.0)
+    } else {
+      top.put(to)
+    }
+  })
+  // (how open it is drawn on node `v`, followed frame by frame on the compositor; at a moment `t`)
+  let open_on = fn(v : view::View) -> Double { dock_window_open_at(room(), top.shown(v)) }
+  let open_at = fn(t : Double) -> Double { dock_window_open_at(geo(), top.value_at(t)) }
+  let up_now = fn() { !closing.get() }
+  let expanded = fn() { host.state.get() == DockWindowState::Expanded && up_now() }
+  let docked = fn() { host.state.get() == DockWindowState::Docked && up_now() }
+  // (the card's shape where its top is drawn, in a node as big as the room: the room's width on a phone, a phone's
+  // (`sheet_most_w`) centred on a wider window)
+  let shape = fn(v : view::View) -> view::GroundShape {
+    let g = room()
+    let t = top.shown(v)
+    let (tall, corners) = dock_window_edges(g, t)
+    let (lx, ly, _, _) = signals::untracked(fn() { laid.get() })
+    let side = mobile_tokens::dock_side_in(g.w)
+    host.seen.v = (lx + side, ly + t, g.w - 2.0 * side, tall)
+    host.seen_open.v = dock_window_open_at(g, t)
+    view::GroundShape::{ dx: side, dy: t, dw: -2.0 * side, dh: tall - g.h, corners: Some(corners) }
+  }
+  // (a finger moving the card: taken from where it is drawn, its top following the finger; let go, on to the one it
+  // lands at, the finger's speed handed on)
+  let caught : signals::Ref[Bool] = ui::ref_new(false)
+  let from_y : signals::Ref[Double] = ui::ref_new(0.0)
+  let from_top : signals::Ref[Double] = ui::ref_new(0.0)
+  let held_at = fn(d : view::Drag) { dock_window_held_top(geo(), from_top.v + d.wy - from_y.v) }
+  let settle = fn(at : Double, speed : Double) {
+    holding.v = false
+    go_to(dock_window_settle(geo(), at, speed), mobile_tokens::m_dock_snap_pt, Some(speed))
+  }
+  let pull = fn(d : view::Drag) -> Unit {
+    if signals::untracked(fn() { closing.get() }) {
+      return
+    }
+    match d.kind {
+      view::DragIs::Down => {
+        holding.v = true
+        caught.v = false
+        from_y.v = d.wy
+        from_top.v = top.value_at(d.at)
+        top.put(from_top.v)
+      }
+      view::DragIs::Moved if holding.v => top.put(held_at(d))
+      view::DragIs::Up if holding.v => {
+        let at = held_at(d)
+        top.put(at)
+        settle(at, d.vy() * 1000.0)
+      }
+      // (called off: on from where it is, still)
+      view::DragIs::Off if holding.v => settle(signals::untracked(fn() { top.target() }), 0.0)
+      _ => ()
+    }
+  }
+  // (caught: a finger put down on the card as it moves holds it where it is drawn from that moment (a drag takes it
+  // only past the slop); lifted with no drag taken, it goes on to the one it is nearest, from still)
+  s.reacts(fn() { s.window_downs() }, at_start=false, fn(_n : Int) {
+    let now = s.cause_at()
+    if holding.v || signals::untracked(fn() { closing.get() }) || !top.goes_at(now) {
+      return
+    }
+    let (px, py) = signals::untracked(fn() { s.window_down_point() })
+    let g = geo()
+    let at = top.value_at(now)
+    let (lx, ly, _, _) = signals::untracked(fn() { laid.get() })
+    let side = mobile_tokens::dock_side_in(g.w)
+    if px >= lx + side && px <= lx + g.w - side && py >= ly + at && py <= ly + g.h {
+      top.put(at)
+      caught.v = true
+    }
+  })
+  s.reacts(fn() { s.window_held() }, at_start=false, fn(held : Bool) {
+    if held || !caught.v {
+      return
+    }
+    caught.v = false
+    if !holding.v {
+      settle(top.value_at(s.cause_at()), 0.0)
+    }
+  })
+  let claims_drag = fn(dx : Double, dy : Double) -> Bool { dy.abs() > ui::touch_slop() && dy.abs() > dx.abs() }
+  let back = fn() {
+    if back_closes {
+      close(None)
+    } else {
+      go_to(DockWindowState::Docked, mobile_tokens::m_dock_pt, None)
+    }
+  }
+  let _ = s.over(view::Live::Is(true)).points(view::Live::Is(false))
+  // (the window's layer: modal over the screen under it and taking the system's Back only while it is open)
+  let _ = s.box(fn(win : view::View) -> Unit {
+    // (modal only while open: docked, the screen above its head is the person's, its head its own)
+    let _ = win
+    .over(view::Live::Is(true))
+    .points(view::Live::Is(false))
+    .modal(view::Live::By(expanded))
+    .presses(view::Live::By(up_now))
+    .hides(view::Live::By(fn() { !up_now() }))
+    .on_key(fn(k : view::Key) -> Bool {
+      if k.code == ui::key_escape && k.mods == 0 && signals::untracked(expanded) {
+        back()
+        return true
+      }
+      false
+    })
+    win.show(expanded, fn(bk : view::View) -> Unit {
+      let _ = bk.over(view::Live::Is(true)).points(view::Live::Is(false)).takes_back(back)
+    }, at_once=true)
+    // (the scrim: as opaque as the card is open, taking a press only while it is open)
+    let _ = win.box(fn(sc : view::View) -> Unit {
+      let _ = sc.over(view::Live::Is(true)).points(view::Live::Is(false)).presses(view::Live::By(expanded))
+      let _ = Scrim(sc, on_dismiss=back, shown_at=fn(t : Double) {
+        shown.value_at(t) * open_at(t) * (if faded { swap.value_at(t) } else { 1.0 })
+      }, moving_at=fn(t : Double) { top.goes_at(t) || shown.goes_at(t) || swap.goes_at(t) })
+    })
+    // (the card's ground: one solid surface drawn where its top is, taking no press)
+    let _ = win.box(fn(g : view::View) -> Unit {
+      let _ = surface(g, SurfaceKind::Sheet, radius=SurfaceRadius::Keep, lift=SurfaceLift::Float, drawn_by=fn() { shape(g) })
+      let _ = g.over(view::Live::Is(true)).presses(view::Live::Is(false))
+    })
+    // (what the window holds, cut to the card: its own presses docked and open)
+    let _ = win.box(fn(card : view::View) -> Unit {
+      let _ = card
+      .over(view::Live::Is(true))
+      .points(view::Live::Is(false))
+      .clips(view::Live::Is(true))
+      .ground_drawn(view::Live::By(fn() { shape(card) }))
+      let _ = card.box(fn(pane : view::View) -> Unit {
+        let _ = pane
+        .over_at(view::Live::By(fn() { (Some(mobile_tokens::dock_side_in(room().w)), Some(0.0), None, None) }))
+        .width(view::Live::By(fn() { let g = room(); Some(g.w - 2.0 * mobile_tokens::dock_side_in(g.w)) }))
+        .height(view::Live::By(fn() { let g = room(); Some(g.h - g.open_top) }))
+        .says(view::Live::By(fn() { Some(view::said(view::Role::Dialog, label=title())) }))
+        .group_alpha(view::Live::By(fn() { shown.shown(pane) * swap.shown(pane) }))
+        let _ = mobile_tokens::moved_by_way_on_pixels(pane, top, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (0.0, top.value_at(t)) })
+        dock_window_pane(pane, title, subtitle, actions, foot, head_h, docked, fn() { go_to(DockWindowState::Expanded, mobile_tokens::m_dock_pt, None) }, fn() {
+          close(None)
+        }, fn(v : view::View) { mobile_tokens::dock_body_seen(open_on(v)) }, claims_drag, pull, content)
+      })
+    })
+  })
+}
+
+///| The window's pane: its head (a quiet × at the start, the title and its grey line centred, `actions` or as wide a
+///| room at the end; its grabber over it), what it holds scrolling under it, `foot` under that on the home indicator's
+///| room, those two seen as `seen` says. The head is held to move the card, and pressed, docked, opens it (`on_open`);
+///| the body too is held where it is pulled down from its top. `head_h` told the head's height as laid out.
+fn dock_window_pane(
+  pane : view::View,
+  title : () -> String,
+  subtitle : Option[() -> String],
+  actions : Option[(view::View) -> Unit],
+  foot : Option[(view::View) -> Unit],
+  head_h : signals::Signal[Double],
+  docked : () -> Bool,
+  on_open : () -> Unit,
+  on_close : () -> Unit,
+  seen : (view::View) -> Double,
+  claims_drag : (Double, Double) -> Bool,
+  pull : (view::Drag) -> Unit,
+  content : (view::View) -> Unit,
+) -> Unit {
+  let pad = mobile_tokens::dock_head_pad
+  let _ = pane.box(fn(hd : view::View) -> Unit {
+    let _ = hd
+    .row(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    // (its round buttons on the window's side line (`sheet_x`, as a sheet's head's), the edges of the grey groups,
+    // fields and rows' words under it; `pad` over them)
+    .padding(view::Live::By(fn() {
+      let x = edge_line_x(hd, mobile_tokens::sheet_x)
+      (x, pad, x, mobile_tokens::dock_head_under)
+    }))
+    .gap(view::Live::Is(mobile_tokens::dock_head_gap))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .says(view::Live::By(fn() {
+      if docked() {
+        Some(view::said(view::Role::Button, label="Open \{title()}"))
+      } else {
+        Some(view::said(view::Role::Group, label=title()))
+      }
+    }))
+    .on_press(fn() {
+      if docked() {
+        on_open()
+      }
+    })
+    .claims(claims_drag)
+    .on_drag(pull)
+    let told = hd.on_layout(fn(_x, _y, _w, h) {
+      if h > 0.0 && signals::untracked(fn() { head_h.get() }) != h {
+        ui::after_frame(fn() { head_h.set(h) })
+      }
+    })
+    let _ = hd.owns(told)
+    let _ = IconButton(hd, icon="close", label="Close", on_press=on_close, kind=IconButtonKind::Quiet)
+    let _ = hd.box(fn(mid : view::View) -> Unit {
+      let _ = gives_way(mid).lines_up(view::Live::Is(Some(view::Along::Middle))).points(view::Live::Is(false))
+      let _ = Label(mid, text=title, style=mobile_tokens::TextStyle::Headline, centered=true, shrinks=true)
+      match subtitle {
+        Some(sub) => { let _ = Label(mid, text=sub, style=mobile_tokens::TextStyle::Footnote, ink=Ink::Secondary, centered=true, shrinks=true) }
+        None => ()
+      }
+    })
+    match actions {
+      Some(f) => {
+        let _ = hd.box(fn(end : view::View) -> Unit {
+          let _ = end.row(view::Live::Is(true)).shrink(view::Live::Is(0.0)).gap(view::Live::Is(mobile_tokens::dock_head_gap)).min_width(view::Live::Is(Some(mobile_tokens::round_btn)))
+          f(end)
+        })
+      }
+      None => {
+        // (as wide as the × so the title stays in the middle)
+        let _ = hd.box(fn(sp : view::View) -> Unit {
+          let _ = sp.fixed(mobile_tokens::round_btn, mobile_tokens::round_btn).points(view::Live::Is(false))
+        })
+      }
+    }
+    let _ = hd.box(fn(g : view::View) -> Unit {
+      let _ = g
+      .over(view::Live::Is(true), edges=(Some(0.0), Some(mobile_tokens::grabber_top), Some(0.0), None))
+      .row(view::Live::Is(true))
+      .center()
+      .points(view::Live::Is(false))
+      let _ = Grabber(g)
+    })
+  })
+  let body_scroll = view::Scroll::new()
+  let _ = pane.box(fn(b : view::View) -> Unit {
+    let _ = gives_way(b).group_alpha(view::Live::By(fn() { seen(b) }))
+    let _ = ui::scroll_box(b, scroll=body_scroll, fn(holder : view::View) -> Unit {
+      let _ = holder.box(fn(col : view::View) -> Unit {
+        // (flush with the card's sides, as a sheet's body: a grey group lays itself `group_x` in, a row straight in it
+        // stands what it holds on the side line its head's × stands on (`row_lane_ctx`, `sheet_x`))
+        row_lane_ctx.provide_is(col, Some(mobile_tokens::sheet_x))
+        let _ = col
+        .padding(view::Live::Is((0.0, mobile_tokens::sp_8, 0.0, mobile_tokens::sp_16)))
+        .gap(view::Live::Is(mobile_tokens::sp_16))
+        // (pulled down from its top it moves the card; else it scrolls)
+        .claims(fn(dx : Double, dy : Double) -> Bool {
+          if !claims_drag(dx, dy) {
+            return false
+          }
+          !body_scroll.goes() || (body_scroll.drawn_now() <= 0.5 && dy > 0.0)
+        })
+        .on_drag(pull)
+        content(col)
+      })
+    })
+  })
+  let _ = pane.box(fn(ft : view::View) -> Unit {
+    let _ = ft
+    .shrink(view::Live::Is(0.0))
+    .group_alpha(view::Live::By(fn() { seen(ft) }))
+    .padding(view::Live::By(fn() {
+      let under = mobile_tokens::safe_bottom(ft)
+      (0.0, 0.0, 0.0, if under > pad { under } else { pad })
+    }))
+    // (the foot's own box inside: what it pads or lays out never takes the room under it)
+    match foot {
+      Some(f) => { let _ = ft.box(fn(slot : view::View) -> Unit { f(slot) }) }
+      None => ()
+    }
+  })
+}

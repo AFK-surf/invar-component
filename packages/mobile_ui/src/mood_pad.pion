@@ -1,0 +1,481 @@
+///| MoodPad: continuous 2D mood selector with a two-line mood phrase header (prefix + color-reactive mood word +
+///| adaptive suffix) and an 11x11 dot-matrix pad (`a_mood_pad_canvas`).
+///|
+///| Designed to work standalone inside any page or embedded inside `MoodSheet`. All text, dictionaries, and callbacks
+///| are injectable (`MoodWords`, English by default: `MoodWords::en`). The header is the library's type in its inks;
+///| the pad sits on the theme's well with a slider's knob. Motion hooks
+///| (`MoodPadMotion`) expose presented point/drag overrides and pointer velocity samples so a motion layer can attach
+///| springs without altering layout or node structure.
+
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Continuous normalized coordinate in `[-1.0, 1.0] x [-1.0, 1.0]` (screen-aligned: `-1` left/top, `+1` right/bottom).
+#derive(Eq)
+pub struct MoodPoint {
+  pub x : Double
+  pub y : Double
+}
+
+///| Construct a `MoodPoint` clamped to `[-1.0, 1.0]^2`.
+pub fn MoodPoint::new(x : Double, y : Double) -> MoodPoint {
+  MoodPoint::{
+    x: mobile_tokens::mood_clamp(x, -1.0, 1.0),
+    y: mobile_tokens::mood_clamp(y, -1.0, 1.0),
+  }
+}
+
+///| The neutral center `(0.0, 0.0)`.
+pub fn MoodPoint::center() -> MoodPoint {
+  MoodPoint::{ x: 0.0, y: 0.0 }
+}
+
+///| Resolved mood word and its suffix (e.g. `("sad", " feelings")`).
+#derive(Eq)
+pub struct MoodEntry {
+  pub word : String
+  pub suffix : String
+}
+
+///|
+pub fn MoodEntry::new(word~ : String, suffix~ : String) -> MoodEntry {
+  MoodEntry::{ word, suffix }
+}
+
+///| Injectable language, phrase, and accessibility dictionary for `MoodPad` / `MoodSheet`.
+pub struct MoodWords {
+  pub prefix : String
+  pub resolve : (MoodPoint) -> MoodEntry
+  pub pad_label : String
+  pub dragging_state : String
+  pub idle_state : String
+  pub format_spoken : (MoodPoint, MoodEntry, Bool) -> String
+}
+
+///| Construct a custom `MoodWords` dictionary.
+pub fn MoodWords::new(
+  prefix~ : String,
+  resolve~ : (MoodPoint) -> MoodEntry,
+  pad_label~ : String,
+  dragging_state~ : String,
+  idle_state~ : String,
+  format_spoken? : (MoodPoint, MoodEntry, Bool) -> String,
+) -> MoodWords {
+  let default_spoken = fn(pt : MoodPoint, entry : MoodEntry, dragging : Bool) -> String {
+    let px = (pt.x * 100.0).round().to_int()
+    let py = (pt.y * 100.0).round().to_int()
+    let st = if dragging { dragging_state } else { idle_state }
+    "\{entry.word} (\{px}%, \{py}%), \{st}"
+  }
+  MoodWords::{
+    prefix,
+    resolve,
+    pad_label,
+    dragging_state,
+    idle_state,
+    format_spoken: format_spoken.unwrap_or(default_spoken),
+  }
+}
+
+///| Compute angle in radians `[-pi, pi]` for `(x, y)` without relying on platform `atan2` differences.
+fn mood_pad_angle(y : Double, x : Double) -> Double {
+  let pi = 3.141592653589793
+  if x > 0.0 {
+    (y / x).atan()
+  } else if x < 0.0 {
+    if y >= 0.0 { (y / x).atan() + pi } else { (y / x).atan() - pi }
+  } else if y > 0.0 {
+    pi * 0.5
+  } else if y < 0.0 {
+    -pi * 0.5
+  } else {
+    0.0
+  }
+}
+
+///| Map `(x, y)` to `(sector, ring)` for multi-ring 2D mood region lookup (never frame-indexed):
+///| - `ring = 0`: neutral center (`r < mood_center_deadzone`)
+///| - `ring = 1`: inner intensity ring (`mood_center_deadzone <= r < mood_outer_ring`)
+///| - `ring = 2`: outer intensity ring (`r >= mood_outer_ring`, e.g. `serene` vs `peaceful` at same angle)
+///| - `sector`: `1` top-left, `2` top-mid, `3` top-right, `4` right, `5` bottom-right, `6` bottom-mid, `7` bottom-left,
+///|   `8` mid-left, `9` upper-left.
+pub fn mood_pad_zone(pt : MoodPoint) -> (Int, Int) {
+  let r = (pt.x * pt.x + pt.y * pt.y).sqrt()
+  if r < mobile_tokens::mood_center_deadzone {
+    return (0, 0)
+  }
+  let ring = if r >= mobile_tokens::mood_outer_ring { 2 } else { 1 }
+  let a = mood_pad_angle(pt.y, pt.x)
+  let sector = if a >= -2.40 && a < -1.65 {
+    1
+  } else if a >= -1.65 && a < -1.05 {
+    2
+  } else if a >= -1.05 && a < -0.45 {
+    3
+  } else if a >= -0.45 && a < 0.35 {
+    4
+  } else if a >= 0.35 && a < 1.10 {
+    5
+  } else if a >= 1.10 && a < 1.60 {
+    6
+  } else if a >= 1.60 && a < 2.55 {
+    7
+  } else if a >= -2.90 && a < -2.40 {
+    9
+  } else {
+    8
+  }
+  (sector, ring)
+}
+
+///| Convenience sector index (`0` = center, `1..9` = directional sector).
+pub fn mood_pad_sector(pt : MoodPoint) -> Int {
+  mood_pad_zone(pt).0
+}
+
+///| The built-in English dictionary across center, inner ring and outer ring: one sentence over two lines, the mood
+///| word changing in it and the words after it (` feelings`) the same for every mood.
+pub fn MoodWords::en() -> MoodWords {
+  MoodWords::new(
+    prefix="This dream left me with",
+    resolve=fn(pt : MoodPoint) -> MoodEntry {
+      let word = match mood_pad_zone(pt) {
+        (0, _) => "neutral"
+        (1, _) => "happy"
+        (2, _) => "glad"
+        (3, 1) => "serene"
+        (3, _) => "peaceful"
+        (4, 1) => "content"
+        (4, _) => "joyful"
+        (5, _) => "sad"
+        (6, _) => "helpless"
+        (7, _) => "anxious"
+        (9, _) => "playful"
+        _ => "surprised"
+      }
+      MoodEntry::new(word~, suffix=" feelings")
+    },
+    pad_label="Mood",
+    dragging_state="adjusting",
+    idle_state="set",
+  )
+}
+
+///| Motion handoff hooks for attaching springs/transitions without modifying layout or node structure.
+pub struct MoodPadMotion {
+  ///| Optional presented knob coordinate override (1:1 with finger or settled); defaults to `value()`.
+  pub presented_point : Option[() -> MoodPoint]
+  ///| Optional presented dot-matrix field center override (drive with a single critically damped spring `m_mood_field`,
+  ///| `omega ~= 23-25/s`); defaults to `presented_point` / `value()`.
+  pub presented_field_point : Option[() -> MoodPoint]
+  ///| Optional presented drag emphasis in `[0.0, 1.0]` (drives knob diameter `20pt -> 38pt` and dot boost).
+  pub presented_drag : Option[() -> Double]
+  ///| Called when dragging starts (`true`) or ends/cancels (`false`).
+  pub on_drag_state : Option[(Bool) -> Unit]
+  ///| Called on drag updates with `(point, vx_norm_per_s, vy_norm_per_s)` for velocity handoff.
+  pub on_pointer_sample : Option[(MoodPoint, Double, Double) -> Unit]
+  ///| Optional custom builder for the second line (`mood word` + `adaptive suffix`) so a motion layer can cross-fade
+  ///| the mood word while sliding the un-faded black suffix.
+  pub word_row : Option[(view::View, () -> MoodEntry, () -> Int64) -> Unit]
+}
+
+///| Default static/instant motion hooks (no springs attached).
+pub fn MoodPadMotion::none() -> MoodPadMotion {
+  MoodPadMotion::{
+    presented_point: None,
+    presented_field_point: None,
+    presented_drag: None,
+    on_drag_state: None,
+    on_pointer_sample: None,
+    word_row: None,
+  }
+}
+
+///| Create custom motion handoff hooks.
+pub fn MoodPadMotion::new(
+  presented_point? : () -> MoodPoint,
+  presented_field_point? : () -> MoodPoint,
+  presented_drag? : () -> Double,
+  on_drag_state? : (Bool) -> Unit,
+  on_pointer_sample? : (MoodPoint, Double, Double) -> Unit,
+  word_row? : (view::View, () -> MoodEntry, () -> Int64) -> Unit,
+) -> MoodPadMotion {
+  MoodPadMotion::{ presented_point, presented_field_point, presented_drag, on_drag_state, on_pointer_sample, word_row }
+}
+
+///| Continuous 2D mood pad with a two-line phrase header and an 11x11 dot-matrix surface.
+///|
+///| - `value`: current normalized `MoodPoint` in `[-1, 1]^2`.
+///| - `on_change`: called continuously during 1:1 drag (and on cancel restore / accessibility step).
+///| - `on_end`: optional callback called once when a drag finishes (`Up`) or an accessibility step commits.
+///| - `words`: injectable `MoodWords` dictionary (defaults to `MoodWords::en()`).
+///| - `motion`: optional `MoodPadMotion` hooks for the animation layer.
+///| - `show_header`: whether the two-line phrase header stands over the pad (none by default: the pad alone, its caller
+///|   saying what it is about where it is used).
+#render_thread
+pub fn MoodPad(
+  parent : view::View,
+  value~ : () -> MoodPoint,
+  on_change~ : (MoodPoint) -> Unit,
+  on_end? : (MoodPoint) -> Unit,
+  words~ : MoodWords = MoodWords::en(),
+  motion~ : MoodPadMotion = MoodPadMotion::none(),
+  show_header~ : Bool = false,
+) -> view::View {
+  let dragging = signals::signal(false)
+  let init_pt = signals::untracked(value)
+  let default_motion = mood_motion_state_new(init_pt)
+  let shown_point = fn() -> MoodPoint {
+    match motion.presented_point {
+      Some(f) => f()
+      None => value()
+    }
+  }
+  let shown_xy = fn() -> (Double, Double) {
+    let p = shown_point()
+    (p.x, p.y)
+  }
+  parent.box(fn(root : view::View) -> Unit {
+    let shown_field_xy = fn() -> (Double, Double) {
+      match motion.presented_field_point {
+        Some(f) => {
+          let p = f()
+          (p.x, p.y)
+        }
+        None => default_motion.shown_field_xy(root, shown_point)
+      }
+    }
+    let shown_drag = fn() -> Double {
+      match motion.presented_drag {
+        Some(f) => mobile_tokens::mood_clamp(f(), 0.0, 1.0)
+        None => default_motion.shown_drag(root, dragging)
+      }
+    }
+    // Owned by `root` so the memo subscription disposes cleanly with the view subtree.
+    let resolved = root.memo_by(fn() { (words.resolve)(shown_point()) }, fn(a : MoodEntry, b : MoodEntry) -> Bool { a == b })
+    let _ = root
+    .fills_across(view::Live::Is(true))
+    // (the pad a grey group's `group_x` in from the sides of what it lies on, once: less what laid it in already)
+    .padding(
+      view::Live::By(fn() {
+        let x = edge_x(root, mobile_tokens::mood_pad_side_inset(root.window_w()))
+        (x, mobile_tokens::mood_pad_top_inset, x, mobile_tokens::mood_pad_bottom_inset)
+      }),
+    )
+    .gap(view::Live::Is(mobile_tokens::mood_pad_head_gap))
+    // Two-line mood phrase header: prefix line + mood word + suffix, on the text column (`page_x` in from the sides
+    // of what it lies on: what the pad's inset leaves of it, `4pt` beside a `16pt` group, none beside a `20pt` one),
+    // where it is asked for.
+    if show_header {
+      let _ = root.box(fn(head : view::View) -> Unit {
+        let _ = head
+        .fills_across(view::Live::Is(true))
+        .padding(view::Live::By(fn() {
+          let w = head.window_w()
+          let pad = edge_taken(root) + edge_x(root, mobile_tokens::mood_pad_side_inset(w))
+          let x = if mobile_tokens::page_x > pad { mobile_tokens::page_x - pad } else { 0.0 }
+          (x, 0.0, x, 0.0)
+        }))
+        .gap(view::Live::Is(mobile_tokens::mood_pad_line_gap))
+        let _ = Label(
+          head,
+          text=fn() { words.prefix },
+          style=mobile_tokens::TextStyle::Title3,
+          ink=Ink::Primary,
+          lines=Lines::Wrap,
+        )
+        let _ = head.box(fn(line2 : view::View) -> Unit {
+          let _ = line2
+          .row(view::Live::Is(true))
+          .fills_across(view::Live::Is(true))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          // (the mood word in the secondary ink, the sentence round it in the primary)
+          let word_ink = fn() { mobile_tokens::theme(line2).ink2 }
+          match motion.word_row {
+            Some(render_row) => render_row(line2, fn() { resolved() }, word_ink)
+            None => mood_pad_word_row(line2, fn() { resolved() }, word_ink)
+          }
+        })
+      })
+    }
+
+    // Interactive 11x11 dot-matrix pad.
+    let pad_ref : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let start_pt : signals::Ref[Option[MoodPoint]] = signals::ref_new(None)
+    let last_pt : signals::Ref[Option[MoodPoint]] = signals::ref_new(None)
+    let last_t : signals::Ref[Double] = signals::ref_new(0.0)
+    let in_drag : signals::Ref[Bool] = signals::ref_new(false)
+
+    // Keep the continuous 2D dot-matrix field spring following every point update (drag, tap, cancel, a11y, programmatic).
+    root.reacts(shown_point, at_start=false, fn(next : MoodPoint) -> Unit {
+      default_motion.on_point_change(root, next, pad_ref.v)
+    })
+
+    let set_dragging = fn(on : Bool) -> Unit {
+      if signals::untracked(fn() { dragging.get() }) != on {
+        dragging.set(on)
+        default_motion.on_drag_change(root, on)
+        if motion.on_drag_state is Some(f) {
+          f(on)
+        }
+      }
+    }
+
+    let emit_change = fn(next : MoodPoint, now_t : Double) -> Unit {
+      let prev = signals::untracked(value)
+      if next != prev {
+        on_change(next)
+      }
+      if motion.on_pointer_sample is Some(sample) {
+        let (vx, vy) = match last_pt.v {
+          Some(lp) => {
+            let dt = (now_t - last_t.v) / 1000.0
+            if dt > 0.001 {
+              ((next.x - lp.x) / dt, (next.y - lp.y) / dt)
+            } else {
+              (0.0, 0.0)
+            }
+          }
+          None => (0.0, 0.0)
+        }
+        sample(next, vx, vy)
+      }
+      last_pt.v = Some(next)
+      last_t.v = now_t
+    }
+
+    let point_from_window = fn(wx : Double, wy : Double) -> MoodPoint {
+      guard pad_ref.v is Some(p) else { return signals::untracked(value) }
+      let (rx, ry, rw, rh) = p.rect()
+      let (nx, ny) = a_mood_pad_from_local(wx - rx, wy - ry, rw, rh)
+      MoodPoint::new(nx, ny)
+    }
+
+    let begin_drag = fn(wx : Double, wy : Double, now_t : Double) -> Unit {
+      if !signals::untracked(fn() { dragging.get() }) {
+        start_pt.v = Some(signals::untracked(value))
+        last_pt.v = None
+        last_t.v = now_t
+        set_dragging(true)
+      }
+      emit_change(point_from_window(wx, wy), now_t)
+    }
+
+    let finish_drag = fn(final_pt : MoodPoint, now_t : Double) -> Unit {
+      emit_change(final_pt, now_t)
+      in_drag.v = false
+      set_dragging(false)
+      start_pt.v = None
+      last_pt.v = None
+      if on_end is Some(f) {
+        f(final_pt)
+      }
+    }
+
+    let cancel_drag = fn() -> Unit {
+      in_drag.v = false
+      set_dragging(false)
+      match start_pt.v {
+        Some(orig) => {
+          if signals::untracked(value) != orig {
+            on_change(orig)
+          }
+        }
+        None => ()
+      }
+      start_pt.v = None
+      last_pt.v = None
+    }
+
+    // If unmounted mid-drag (e.g. sheet closed programmatically), clear external drag state cleanly without `on_end`.
+    let _ = root.owns(fn() {
+      in_drag.v = false
+      if signals::untracked(fn() { dragging.get() }) {
+        dragging.set(false)
+        if motion.on_drag_state is Some(f) {
+          f(false)
+        }
+      }
+      start_pt.v = None
+      last_pt.v = None
+    })
+
+    let pad = a_mood_pad_canvas(
+      root,
+      point=shown_xy,
+      field_point=shown_field_xy,
+      drag_t=shown_drag,
+      on_pad_view=fn(p : view::View) -> Unit { pad_ref.v = Some(p) },
+    )
+    let _ = pad
+    .presses(view::Live::Is(true))
+    .focusable(view::Live::Is(true))
+    .says(view::Live::By(fn() {
+      let p = shown_point()
+      let entry = resolved()
+      let is_drag = dragging.get()
+      Some(
+        view::said(
+          view::Role::Slider,
+          label=words.pad_label,
+          value=(words.format_spoken)(p, entry, is_drag),
+          range=(-1.0, p.x, 1.0),
+          actions=[view::Action::Increment, view::Action::Decrement],
+        ),
+      )
+    }))
+    .on_step(fn(by : Int) -> Unit {
+      // 5x5 row-major 2D traversal (`{-1, -0.5, 0, 0.5, 1}^2`) so screen readers reach both X and Y dimensions.
+      let cur = signals::untracked(value)
+      let ix0 = ((cur.x + 1.0) * 2.0).round().to_int()
+      let iy0 = ((cur.y + 1.0) * 2.0).round().to_int()
+      let ix = if ix0 < 0 { 0 } else if ix0 > 4 { 4 } else { ix0 }
+      let iy = if iy0 < 0 { 0 } else if iy0 > 4 { 4 } else { iy0 }
+      let raw = iy * 5 + ix + by
+      let idx = if raw < 0 { 0 } else if raw > 24 { 24 } else { raw }
+      let nx = (idx % 5).to_double() * 0.5 - 1.0
+      let ny = (idx / 5).to_double() * 0.5 - 1.0
+      let next = MoodPoint::new(nx, ny)
+      if next != cur {
+        on_change(next)
+      }
+      if on_end is Some(f) {
+        f(next)
+      }
+    })
+    .on_press(fn() -> Unit {
+      let (wx, wy) = signals::untracked(fn() { pad.window_down_point() })
+      finish_drag(point_from_window(wx, wy), pad.cause_at())
+    })
+    // Claim any drag starting on the pad so an enclosing Sheet or ScrollColumn never steals it.
+    .claims(fn(_dx : Double, _dy : Double) -> Bool { true })
+    .on_drag(whole=true, captures=true, fn(d : view::Drag) -> Unit {
+      match d.kind {
+        view::DragIs::Down => {
+          in_drag.v = true
+          begin_drag(d.wx, d.wy, d.at)
+        }
+        view::DragIs::Moved => {
+          in_drag.v = true
+          begin_drag(d.wx, d.wy, d.at)
+        }
+        view::DragIs::Up => finish_drag(point_from_window(d.wx, d.wy), d.at)
+        view::DragIs::Off => cancel_drag()
+      }
+    })
+    // Immediate touch-down direct landing (#50) and unclaimed cancel recovery (Off / host cancel / multi-touch before slop).
+    pad.reacts(fn() { pad.pressed() }, at_start=false, fn(down : Bool) -> Unit {
+      if down {
+        in_drag.v = false
+        if !signals::untracked(fn() { dragging.get() }) {
+          let (wx, wy) = signals::untracked(fn() { pad.window_down_point() })
+          begin_drag(wx, wy, pad.cause_at())
+        }
+      } else if !in_drag.v && signals::untracked(fn() { dragging.get() }) {
+        cancel_drag()
+      }
+    })
+  })
+}

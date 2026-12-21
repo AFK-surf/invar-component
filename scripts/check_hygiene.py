@@ -32,10 +32,18 @@ def private_reference(line):
     return any(token.lower() in line.lower() for token in os.getenv("HYGIENE_PRIVATE_TERMS", "").split())
 
 
-ICON_PACK_FILES = (
+DESKTOP_ICON_PACK_FILES = (
     "packages/desktop_icon_pack/src/data_lucide.pion",
     "packages/desktop_icon_pack/src/pack.pion",
 )
+DESKTOP_EXTRA_ICON_PACK_FILES = (
+    "packages/desktop_icon_pack/src/pack.pion",
+    "packages/desktop_icon_pack/src/data_tabler.pion",
+    "packages/desktop_icon_pack/src/data_phosphor.pion",
+    "packages/desktop_icon_pack/src/data_remix.pion",
+)
+MOBILE_ICON_PACK = "packages/mobile_icon_pack/src/pack.pion"
+
 # (the name the pack's one `pack_name()` declaration returns, read with comments taken out so a comment naming a pack
 # or holding a declaration never counts)
 PACK_NAME = re.compile(rb'^pub\s+fn\s+pack_name\s*\(\s*\)\s*->\s*String\s*\{\s*"([^"]+)"\s*\}', re.M)
@@ -69,41 +77,59 @@ def main():
                     print(f"{path}:{i}: private reference")
                     failed = True
     commits = []
+    strict_mobile = set()
     if subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD"], stdout=subprocess.DEVNULL).returncode == 0:
         revision = f"{args.commits}..HEAD" if args.commits else "HEAD"
         commits = git("rev-list", revision).decode().splitlines()
+        head_sha = git("rev-parse", "HEAD").decode().strip()
+        if args.commits:
+            # First-parent commits since BASE (and HEAD) must strictly hold Lucide; unrelated-history merge side-branches
+            # from early invar-mobile history may hold the empty open-source stub ("open"), never "iconists".
+            first_parent = git("rev-list", "--first-parent", revision).decode().splitlines()
+            strict_mobile = set(first_parent) | {head_sha}
+        else:
+            strict_mobile = {head_sha}
         for sha in commits:
             message = git("show", "-s", "--format=%B", sha).decode()
             if private_reference(message) or trailer.search(message):
                 print(f"{sha}: private reference or disallowed trailer")
                 failed = True
-    # (licensed icon sets are never handed on: the default Lucide slot as staged, at HEAD and in every commit a change
-    # brings (`--commits BASE`) is the open-source Lucide one, and no committed icon pack file mentions licensed sources)
+
+    # Desktop icon packs: licensed icon sets are never handed on; default Lucide slot is always "lucide", and no
+    # committed icon pack file mentions licensed sources.
     for where in [""] + commits:
         found = None
-        for icon_pack in ICON_PACK_FILES:
+        for icon_pack in DESKTOP_ICON_PACK_FILES:
             blob = subprocess.run(["git", "show", f"{where}:{icon_pack}"], capture_output=True)
             if blob.returncode == 0:
                 found = (icon_pack, blob.stdout)
                 break
-        if found is None:
-            continue
-        icon_pack, stdout = found
-        name = pack_name(stdout)
-        allowed = (b"lucide",)
-        if name not in allowed or b"iconists" in stdout.lower():
-            print(f"{icon_pack} ({where or 'index'}): not the committed Lucide icon pack")
-            failed = True
-        for extra in (
-            "packages/desktop_icon_pack/src/pack.pion",
-            "packages/desktop_icon_pack/src/data_tabler.pion",
-            "packages/desktop_icon_pack/src/data_phosphor.pion",
-            "packages/desktop_icon_pack/src/data_remix.pion",
-        ):
+        if found is not None:
+            icon_pack, stdout = found
+            name = pack_name(stdout)
+            if name not in (b"lucide",) or b"iconists" in stdout.lower():
+                print(f"{icon_pack} ({where or 'index'}): not the committed Lucide icon pack")
+                failed = True
+        for extra in DESKTOP_EXTRA_ICON_PACK_FILES:
             blob = subprocess.run(["git", "show", f"{where}:{extra}"], capture_output=True)
             if blob.returncode == 0 and b"iconists" in blob.stdout.lower():
                 print(f"{extra} ({where or 'index'}): licensed icon reference not allowed in committed pack")
                 failed = True
+
+        # Mobile icon pack: index, HEAD and first-parent commits since BASE strictly require "lucide"; older history
+        # (including merged invar-mobile history) may hold the open-source stub "open"; "iconists" is forbidden across
+        # all history with zero exceptions.
+        mblob = subprocess.run(["git", "show", f"{where}:{MOBILE_ICON_PACK}"], capture_output=True)
+        if mblob.returncode == 0:
+            mname = pack_name(mblob.stdout)
+            allowed = (b"lucide",) if where == "" or where in strict_mobile else (b"lucide", b"open")
+            if mname not in allowed or b"iconists" in mblob.stdout.lower():
+                print(
+                    f"{MOBILE_ICON_PACK} ({where or 'index'}): not the committed Lucide icon pack; "
+                    f"INVAR_MOBILE_ICONS=lucide bash scripts/deps_mobile_icons.sh"
+                )
+                failed = True
+
     if not failed:
         print("Repository hygiene passed.")
     return int(failed)

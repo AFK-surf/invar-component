@@ -1,4 +1,4 @@
-// INVAR_MOBILE_ROOT=<invar-mobile checkout> node packages/playground/test_deploy.cjs <invar checkout> — four releases published by deploy.py into a
+// node packages/playground/test_deploy.cjs <invar checkout> — four releases published by deploy.py into a
 // temporary root: hashed assets with their .gz / .gzb / .br twins, a boot index.html that parses, `current` swapped
 // atomically, and each release keeping only the two before it's own hashed assets (never what those kept).
 "use strict";
@@ -141,9 +141,8 @@ check("the shell's palette is AffectUI's (affect_theme.pion + mobile_tokens them
 });
 check("the palette's values are the ones the Pion sources hold", () => {
   const src = fs.readFileSync(path.join(here, "src", "affect_theme.pion"), "utf8");
-  // (mobile_tokens is the pinned AFK-surf/invar-mobile's: INVAR_MOBILE_ROOT is a checkout of the revision pion.toml names)
-  const mobile = process.env.INVAR_MOBILE_ROOT;
-  assert.ok(mobile, "set INVAR_MOBILE_ROOT to the pinned invar-mobile checkout");
+  // (mobile_tokens lives in this repository; INVAR_MOBILE_ROOT may still override the root path)
+  const mobile = process.env.INVAR_MOBILE_ROOT || path.resolve(here, "../..");
   const tok = fs.readFileSync(path.join(mobile, "packages", "mobile_tokens", "src", "theme.pion"), "utf8");
   for (const v of ["0x262626FFL", "0xFFFFFF12L", "0xE8E8E8FFL", "0x0D0D0D0EL"]) assert.ok(src.includes(v), v);
   for (const v of ["0xF2F2F2FFL", "0xF9F9F9FFL", "0xE7E7E7FFL", "0x0D0D0DFFL", "0x6B6B6BFFL", "0xA3A3A3FFL", "0x0285FFFFL",

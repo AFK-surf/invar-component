@@ -1,0 +1,562 @@
+import "icons"
+import "mobile_audit"
+import "mobile_tokens"
+import "paint"
+import "ui"
+import "view"
+
+///| Whether `a` and `b` are within `tol`.
+fn a_icon_morph_test_near(a : Double, b : Double, tol~ : Double = 0.0001) -> Bool {
+  (a - b).abs() <= tol
+}
+
+///| The points of every outline of `shapes`, as pairs.
+fn a_icon_morph_test_points(shapes : Array[paint::Shape]) -> Array[(Double, Double)] {
+  let out : Array[(Double, Double)] = []
+  for sh in shapes {
+    for o in sh.outlines {
+      let (pts, _) = o
+      for i = 0; i + 1 < pts.length(); i = i + 2 {
+        out.push((pts[i], pts[i + 1]))
+      }
+    }
+  }
+  out
+}
+
+///| How far the farthest point of either set is from the nearest of the other (the two drawn alike within it).
+fn a_icon_morph_test_apart(a : Array[(Double, Double)], b : Array[(Double, Double)]) -> Double {
+  let one_way = fn(p : Array[(Double, Double)], q : Array[(Double, Double)]) -> Double {
+    let mut most = 0.0
+    for x in p {
+      let mut least = 1.0e9
+      for y in q {
+        let d = icon_morph_dist(x, y)
+        least = if d < least { d } else { least }
+      }
+      most = if least > most { least } else { most }
+    }
+    most
+  }
+  let ab = one_way(a, b)
+  let ba = one_way(b, a)
+  if ab > ba { ab } else { ba }
+}
+
+///| How far an eye glyph `size` square drawn as `shapes` has been struck through (`0` open … `1` struck), read off
+///| its slash's end (none drawn: open).
+fn a_icon_morph_test_eye_k(shapes : Array[paint::Shape], size : Double) -> Double {
+  if shapes.length() < 2 {
+    return 0.0
+  }
+  let (pts, _) = shapes[1].outlines[0]
+  icon_morph_clamp((pts[2] / (size / 24.0) - 3.0) / 18.0)
+}
+
+///| How far apart two copy-check drawings are point for point, where they are made alike (as many pieces, each of as
+///| many points); otherwise far.
+fn a_icon_morph_test_copy_apart(a : Array[paint::Shape], b : Array[paint::Shape]) -> Double {
+  if a.length() != b.length() {
+    return 1.0e9
+  }
+  let mut most = 0.0
+  for i in 0..<a.length() {
+    let (pa, _) = a[i].outlines[0]
+    let (pb, _) = b[i].outlines[0]
+    if pa.length() != pb.length() {
+      return 1.0e9
+    }
+    for j in 0..<pa.length() {
+      let d = (pa[j] - pb[j]).abs()
+      most = if d > most { d } else { most }
+    }
+  }
+  most
+}
+
+///| How far a copy glyph `size` square drawn as `shapes` has turned into the check (`0` copy … `1` check): the `k`
+///| whose drawing it is, to a thousandth (by its points alone, so whatever weight it is stroked at).
+fn a_icon_morph_test_copy_k(shapes : Array[paint::Shape], size : Double) -> Double {
+  let mut best = 0.0
+  let mut least = 1.0e18
+  for i in 0..=100 {
+    let k = i.to_double() / 100.0
+    let d = a_icon_morph_test_copy_apart(shapes, copy_check_shapes(k, size, icons::IconWeight::Medium))
+    if d < least {
+      least = d
+      best = k
+    }
+  }
+  let lo = best - 0.012
+  for i in 0..=48 {
+    let k = icon_morph_clamp(lo + i.to_double() * 0.0005)
+    let d = a_icon_morph_test_copy_apart(shapes, copy_check_shapes(k, size, icons::IconWeight::Medium))
+    if d < least {
+      least = d
+      best = k
+    }
+  }
+  best
+}
+
+///| The one node drawing shapes whose middle is within `rect`: the turning glyph (exactly one, or the test stops).
+fn a_icon_morph_test_glyph(t : ui::Tester, rect : (Double, Double, Double, Double)) -> view::Drawn {
+  let seen : Array[view::Drawn] = []
+  for d in t.drawn() {
+    let (cx, cy) = (d.x + d.w / 2.0, d.y + d.h / 2.0)
+    if d.shapes.length() > 0 && cx >= rect.0 && cx <= rect.0 + rect.2 && cy >= rect.1 && cy <= rect.1 + rect.3 {
+      seen.push(d)
+    }
+  }
+  if seen.length() != 1 {
+    abort("one turning glyph: \{seen.length()}")
+  }
+  seen[0]
+}
+
+///| The reach of the first button called one of `labels`.
+fn a_icon_morph_test_button(t : ui::Tester, labels : Array[String]) -> (Double, Double, Double, Double) {
+  for b in t.all(view::Role::Button) {
+    for l in labels {
+      if b.label == l {
+        return b.rect
+      }
+    }
+  }
+  abort("no button called \{labels.join(" / ")}")
+}
+
+///| A tap on the middle of `rect`.
+fn a_icon_morph_test_tap(t : ui::Tester, rect : (Double, Double, Double, Double)) -> Unit {
+  t.tap(rect.0 + rect.2 / 2.0, rect.1 + rect.3 / 2.0)
+}
+
+///| What every component holding a turning glyph does, `make` building it (with motion reduced or not), its glyph the
+///| one in `rect`, read by `read` (`0` … `1`), `on` and `off` turning it each way (`back_first`: interrupted from its
+///| other state back, where only that way can be stopped half way; `rests_on` false: its other state is not a rest,
+///| as a copied mark that goes back by itself): at 120Hz and 240Hz its glyph turns on the
+///| compositor (at most `exempt` frames laid out, where the holder's words change with it), lands exactly, draws
+///| nothing at rest, is drawn wholly opaque on every frame, and turned back half way it turns back from where it is
+///| drawn without a jump; with motion reduced it is there at once.
+fn a_icon_morph_test_component(
+  make : (Bool) -> ui::Tester,
+  rect : (ui::Tester) -> (Double, Double, Double, Double),
+  read : (Array[paint::Shape], Double) -> Double,
+  on : (ui::Tester) -> Unit,
+  off : (ui::Tester) -> Unit,
+  exempt~ : Int = 0,
+  back_first~ : Bool = false,
+  rests_on~ : Bool = true,
+  label~ : String,
+) -> Unit {
+  for period in [1000.0 / 120.0, 1000.0 / 240.0] {
+    ui::set_reduced_motion(Some(false))
+    let t = make(false)
+    t.set_frame_period(period)
+    t.frames(30)
+    let at = fn() -> Double {
+      let d = a_icon_morph_test_glyph(t, rect(t))
+      debug_assert(mobile_audit::seen_alpha(d) == 1.0, "\{label}: drawn wholly opaque")
+      for sh in d.shapes {
+        debug_assert(sh.stroke == 0x000000FFL && sh.fill == 0L, "\{label}: one opaque ink, tinted as drawn")
+      }
+      read(d.shapes, d.w)
+    }
+    debug_assert(at() < 0.0001, "\{label}: at rest in its first state: \{at()}")
+    let frames = (700.0 / period).to_int()
+    let laid = mobile_audit::assert_motion_composited(t, during=fn() { on(t) }, frames~, exempt~, label="\{label} on \{period}")
+    debug_assert(laid.length() > 3, "\{label}: turned on its frames: \{laid.length()}")
+    debug_assert(a_icon_morph_test_near(at(), 1.0), "\{label}: landed on its other state: \{at()}")
+    if rests_on {
+      mobile_audit::assert_idle_quiet(t, label="\{label} on")
+    }
+    let laid = mobile_audit::assert_motion_composited(t, during=fn() { off(t) }, frames~, exempt~, label="\{label} off \{period}")
+    debug_assert(laid.length() > 3, "\{label}: turned back on its frames: \{laid.length()}")
+    debug_assert(at() < 0.0001, "\{label}: back at its first state: \{at()}")
+    mobile_audit::assert_idle_quiet(t, label="\{label} off")
+    // (interrupted half way: back from where it is drawn)
+    let (go, back, from, to) = if back_first {
+      on(t)
+      for _ in 0..<(700.0 / period).to_int() {
+        let _ = t.frame_as_host()
+      }
+      debug_assert(a_icon_morph_test_near(at(), 1.0), "\{label}: turned before it is turned back: \{at()}")
+      (off, on, 1.0, 0.0)
+    } else {
+      (on, off, 0.0, 1.0)
+    }
+    go(t)
+    let mut mid = from
+    for _ in 0..<400 {
+      let _ = t.frame_as_host()
+      mid = at()
+      if (mid - from).abs() > 0.4 {
+        break
+      }
+    }
+    debug_assert((mid - from).abs() > 0.4 && (mid - to).abs() > 0.05, "\{label}: on its way: \{mid}")
+    back(t)
+    let _ = t.frame_as_host()
+    let first = at()
+    debug_assert((first - mid).abs() < 0.3 && (first - from).abs() > 0.2, "\{label}: turned back from where it was: \{mid} → \{first}")
+    let mut prev = first
+    let mut most = 0.0
+    // (as long as a turn takes: what goes back by itself stays where it was turned)
+    for _ in 0..<(700.0 / period).to_int() {
+      let _ = t.frame_as_host()
+      let k = at()
+      most = if (k - prev).abs() > most { (k - prev).abs() } else { most }
+      prev = k
+    }
+    debug_assert(most < 0.3, "\{label}: no jump on its way back: \{most}")
+    debug_assert(a_icon_morph_test_near(prev, from), "\{label}: back where it began: \{prev}")
+    if !rests_on && from == 1.0 {
+      // (its other state goes back by itself: let it, then it rests)
+      off(t)
+      for _ in 0..<(700.0 / period).to_int() {
+        let _ = t.frame_as_host()
+      }
+      debug_assert(at() < 0.0001, "\{label}: gone back by itself: \{at()}")
+    }
+    mobile_audit::assert_idle_quiet(t, label="\{label} turned back")
+    t.dispose()
+  }
+  // (motion reduced: there at once, asking for no frame)
+  ui::set_reduced_motion(Some(true))
+  let t = make(true)
+  t.frames(30)
+  let at = fn() -> Double {
+    let d = a_icon_morph_test_glyph(t, rect(t))
+    read(d.shapes, d.w)
+  }
+  on(t)
+  t.frame()
+  debug_assert(a_icon_morph_test_near(at(), 1.0), "\{label}: reduced, there at once: \{at()}")
+  if rests_on {
+    let _ = t.frames(5, ms=16.0)
+    mobile_audit::assert_idle_quiet(t, label="\{label} reduced on")
+  }
+  off(t)
+  t.frame()
+  debug_assert(at() < 0.0001, "\{label}: reduced, back at once: \{at()}")
+  let _ = t.frames(5, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="\{label} reduced off")
+  t.dispose()
+  ui::set_reduced_motion(None)
+}
+
+///|
+test "eye_toggle_shapes: open eye at 0 (eye's outline and its pupil, closed), struck through at 1 (a slash corner to corner, the eye parted round it with a clear gap)" {
+  for weight in [icons::IconWeight::Medium, icons::IconWeight::Semibold] {
+    for size in [16.0, 20.0, 22.0] {
+      let s = size / 24.0
+      let w = icon_morph_stroke(size, weight)
+      let open = eye_toggle_shapes(0.0, size, weight)
+      debug_assert(open.length() == 1 && open[0].outlines.length() == 2 && open[0].width == w, "the eye and its pupil, one stroke")
+      let (lids, lc) = open[0].outlines[0]
+      let (pupil, pc) = open[0].outlines[1]
+      debug_assert(lc && pc && lids.length() == 384 && pupil.length() == 192, "both whole, closed")
+      debug_assert(a_icon_morph_test_near(lids[0], 3.25 * s) && a_icon_morph_test_near(lids[1], 12.0 * s), "from the eye's corner")
+      for p in a_icon_morph_test_points([paint::shape_of([open[0].outlines[1]])]) {
+        debug_assert(a_icon_morph_test_near(icon_morph_dist(p, (12.0 * s, 12.0 * s)), 2.6 * s, tol=0.001), "the pupil 2.6 round")
+      }
+      let struck = eye_toggle_shapes(1.0, size, weight)
+      debug_assert(struck.length() == 2 && struck[1].width == w, "the eye and its slash, as wide")
+      let (slash, sc) = struck[1].outlines[0]
+      debug_assert(!sc && slash == [3.0 * s, 3.0 * s, 21.0 * s, 21.0 * s], "the slash from (3, 3) to (21, 21)")
+      // (the lids cut once at each end of the slash's crossing, the pupil across its middle: four open runs)
+      debug_assert(struck[0].outlines.length() == 4, "parted into four: \{struck[0].outlines.length()}")
+      for o in struck[0].outlines {
+        let (_, closed) = o
+        debug_assert(!closed, "every piece open")
+      }
+      for i in 0..<4 {
+        // (the lids a stroke and a clear gap from the slash, the pupil's two arcs a stroke and a hair)
+        let clear = if i < 2 { 1.2 } else { 0.3 }
+        for p in a_icon_morph_test_points([paint::shape_of([struck[0].outlines[i]])]) {
+          let d = icon_morph_seg_dist(p, (3.0 * s, 3.0 * s), (21.0 * s, 21.0 * s))
+          debug_assert(d >= w + clear * s - 0.001, "a clear gap round the slash: \{d}")
+        }
+      }
+      // (the pupil grown a little, as what the slash crosses)
+      let (half, _) = struck[0].outlines[3]
+      let m = half.length() / 4 * 2
+      debug_assert(a_icon_morph_test_near(icon_morph_dist((half[m], half[m + 1]), (12.0 * s, 12.0 * s)), 2.9 * s, tol=0.001), "the pupil 2.9 round")
+    }
+  }
+  debug_assert(eye_toggle_shapes(0.5, 0.0, .Medium).length() == 0, "nothing at no size")
+}
+
+///|
+test "eye_toggle_shapes: one figure all the way, the slash growing out of nothing and the gap's ends moving on with it, no jump" {
+  let size = 22.0
+  let s = size / 24.0
+  let w = icon_morph_stroke(size, .Semibold)
+  let mut last = eye_toggle_shapes(0.0, size, .Semibold)
+  let mut last_w = 0.0
+  for i in 1..=600 {
+    let k = i.to_double() / 600.0
+    let sh = eye_toggle_shapes(k, size, .Semibold)
+    debug_assert(sh.length() == 2, "the eye and its slash at \{k}")
+    // (the eye apart from its slash: the slash itself read by its end and width)
+    let apart = a_icon_morph_test_apart(a_icon_morph_test_points([last[0]]), a_icon_morph_test_points([sh[0]]))
+    // (where the gap first touches a lid it opens as fast as a circle cuts a line it touches, its width going as the
+    // root of its depth: within three quarters of a grid unit on a 600th of the way, never a piece popping in or out)
+    debug_assert(apart < 0.75 * s, "no jump at \{k}: \{apart / s}")
+    debug_assert((sh[1].width - last_w).abs() < 0.08 * w, "the slash's width grows in at \{k}")
+    debug_assert(a_icon_morph_test_near(a_icon_morph_test_eye_k(sh, size), k, tol=0.000001), "its end k of the way")
+    last = sh
+    last_w = sh[1].width
+  }
+  // (the first slash drawn: thinner than a hairline)
+  debug_assert(eye_toggle_shapes(1.0 / 600.0, size, .Semibold)[1].width < 0.01 * w, "out of nothing")
+}
+
+///|
+test "eye_toggle_shapes: half way it is one figure between the two, the slash to the eye's middle, the lid parted, never the two icons laid over each other" {
+  let size = 20.0
+  let s = size / 24.0
+  let mid = eye_toggle_shapes(0.5, size, .Medium)
+  debug_assert(mid.length() == 2, "the eye and its slash")
+  let (slash, _) = mid[1].outlines[0]
+  debug_assert(a_icon_morph_test_near(slash[2], 12.0 * s) && a_icon_morph_test_near(slash[3], 12.0 * s), "the slash to the middle")
+  // (the upper lid parted where the slash crossed it; the lower one, not reached yet, whole: one open run of the lids)
+  let (_, lids_closed) = mid[0].outlines[0]
+  debug_assert(!lids_closed, "the lid parted")
+  let pts = a_icon_morph_test_points(mid)
+  debug_assert(a_icon_morph_test_apart(pts, a_icon_morph_test_points(eye_toggle_shapes(0.0, size, .Medium))) > 0.5 * s, "not the open eye")
+  debug_assert(a_icon_morph_test_apart(pts, a_icon_morph_test_points(eye_toggle_shapes(1.0, size, .Medium))) > 0.5 * s, "not the struck one")
+  // (not eye and eye-off drawn over each other: none of eye-off's own strokes, as the icon set draws it)
+  debug_assert(a_icon_morph_test_apart(pts, a_icon_morph_test_points(glyph_shapes("eye-off", size, .Medium))) > 0.5 * s, "not eye-off's own")
+  for sh in mid {
+    debug_assert(sh.stroke == 0x000000FFL && sh.fill == 0L, "one opaque ink")
+  }
+}
+
+///|
+test "copy_check_shapes: copy's two pages at 0, the tick at 1, each a run of as many points" {
+  for weight in [icons::IconWeight::Medium, icons::IconWeight::Semibold] {
+    for size in [16.0, 22.0] {
+      let s = size / 24.0
+      let w = icon_morph_stroke(size, weight)
+      let copy = copy_check_shapes(0.0, size, weight)
+      debug_assert(copy.length() == 2 && copy[0].width == w && copy[1].width == w, "two pages, one stroke")
+      let (back, _) = copy[0].outlines[0]
+      debug_assert(back.length() == 48, "the back page in 24 points")
+      debug_assert(a_icon_morph_test_near(back[0], 15.0 * s, tol=0.001) && a_icon_morph_test_near(back[1], 2.0 * s, tol=0.001), "from its top edge's end")
+      debug_assert(a_icon_morph_test_near(back[46], 2.0 * s, tol=0.001) && a_icon_morph_test_near(back[47], 14.0 * s, tol=0.001), "down its left edge")
+      let (front, _) = copy[1].outlines[0]
+      debug_assert(front.length() == 118, "the front page in 59 points")
+      debug_assert(a_icon_morph_test_near(front[0], 8.0 * s, tol=0.001) && a_icon_morph_test_near(front[1], 10.0 * s, tol=0.001), "from the top of its left edge")
+      debug_assert(a_icon_morph_test_near(front[116], front[0], tol=0.001) && a_icon_morph_test_near(front[117], front[1], tol=0.001), "all the way round")
+      let mut lo = 1.0e9
+      let mut hi = -1.0e9
+      for p in a_icon_morph_test_points([copy[1]]) {
+        let (x, _) = p
+        lo = if x < lo { x } else { lo }
+        hi = if x > hi { x } else { hi }
+      }
+      debug_assert(a_icon_morph_test_near(lo, 8.0 * s, tol=0.001) && a_icon_morph_test_near(hi, 22.0 * s, tol=0.001), "8.0 … 22.0 across")
+      let check = copy_check_shapes(1.0, size, weight)
+      debug_assert(check.length() == 1 && check[0].width == w, "the tick alone")
+      let (tick, closed) = check[0].outlines[0]
+      debug_assert(!closed && tick.length() == 118, "one open run of 59 points")
+      debug_assert(a_icon_morph_test_near(tick[0], 4.0 * s, tol=0.001) && a_icon_morph_test_near(tick[1], 12.0 * s, tol=0.001), "from (4, 12)")
+      debug_assert(a_icon_morph_test_near(tick[116], 20.0 * s, tol=0.001) && a_icon_morph_test_near(tick[117], 6.0 * s, tol=0.001), "to (20, 6)")
+      let mut bend = 1.0e9
+      for p in a_icon_morph_test_points(check) {
+        let d = icon_morph_dist(p, (9.0 * s, 17.0 * s))
+        bend = if d < bend { d } else { bend }
+      }
+      debug_assert(bend < 0.6 * s, "by (9, 17): \{bend / s}")
+    }
+  }
+  debug_assert(copy_check_shapes(0.5, -1.0, .Medium).length() == 0, "nothing at no size")
+}
+
+///|
+test "copy_check_shapes: one figure all the way, each piece moving on without a jump, coming and going at no width" {
+  let size = 16.0
+  let s = size / 24.0
+  let w = icon_morph_stroke(size, .Medium)
+  let mut last = copy_check_shapes(0.0, size, .Medium)
+  for i in 1..=1000 {
+    let k = i.to_double() / 1000.0
+    let sh = copy_check_shapes(k, size, .Medium)
+    let apart = a_icon_morph_test_copy_apart(last, sh)
+    if apart < 1.0e8 {
+      debug_assert(apart < 0.25 * s, "no jump at \{k}: \{apart / s}")
+      for j in 0..<sh.length() {
+        debug_assert((sh[j].width - last[j].width).abs() < 0.06 * w, "widths move on at \{k}")
+      }
+    } else {
+      // (a piece comes or goes: at no width to speak of)
+      let (more, less) = if sh.length() > last.length() { (sh, last) } else { (last, sh) }
+      debug_assert(more.length() == less.length() + 1, "one piece at a time at \{k}")
+      let mut thin = 0
+      for p in more {
+        if p.width < 0.1 * w {
+          thin = thin + 1
+        }
+      }
+      debug_assert(thin >= 1, "what comes or goes is thinner than a tenth at \{k}")
+    }
+    last = sh
+  }
+}
+
+///|
+test "copy_check_shapes: half way it is one figure between the two, the pages gone and the tick part drawn along its run, never the two icons laid over each other" {
+  let size = 22.0
+  let s = size / 24.0
+  let mid = copy_check_shapes(0.5, size, .Semibold)
+  debug_assert(mid.length() == 1, "the tick alone, the pages gone: \{mid.length()}")
+  let (run, closed) = mid[0].outlines[0]
+  debug_assert(!closed && run.length() == 118, "one open run of 59 points")
+  // (drawn from its short stroke's end, not yet to its long stroke's tip)
+  let lift = 0.84 + 0.16 * icon_morph_ease((0.5 - 0.26) / 0.74 / 0.6)
+  let start = ((12.0 + (4.0 - 12.0) * lift) * s, (11.5 + (12.0 - 11.5) * lift) * s)
+  debug_assert(icon_morph_dist((run[0], run[1]), start) < 0.01 * s, "from the short stroke's end")
+  debug_assert(icon_morph_dist((run[116], run[117]), (20.0 * s, 6.0 * s)) > 2.0 * s, "its tip not drawn yet")
+  let pts = a_icon_morph_test_points(mid)
+  debug_assert(a_icon_morph_test_apart(pts, a_icon_morph_test_points(copy_check_shapes(0.0, size, .Semibold))) > 0.5 * s, "not copy")
+  debug_assert(a_icon_morph_test_apart(pts, a_icon_morph_test_points(copy_check_shapes(1.0, size, .Semibold))) > 0.5 * s, "not check")
+  debug_assert(a_icon_morph_test_apart(pts, a_icon_morph_test_points(glyph_shapes("check", size, .Semibold))) > 0.5 * s, "not check's own")
+  for sh in mid {
+    debug_assert(sh.stroke == 0x000000FFL && sh.fill == 0L, "one opaque ink")
+  }
+  // (read back from its points, whatever its weight)
+  debug_assert(a_icon_morph_test_near(a_icon_morph_test_copy_k(mid, size), 0.5, tol=0.001), "read back: \{a_icon_morph_test_copy_k(mid, size)}")
+}
+
+///|
+test "copy_check_shapes: nothing folds or hooks on its way: the pages keep their shape, the tick only ever lies on check's own run, drawn on further each step" {
+  let size = 22.0
+  let s = size / 24.0
+  let pages0 = copy_check_shapes(0.0, size, .Medium)
+  let pi = Double::from_bits(0x400921fb54442d18L)
+  let mut drawn = 0.0
+  for i in 0..=200 {
+    let k = i.to_double() / 200.0
+    let sh = copy_check_shapes(k, size, .Medium)
+    for j in 0..<sh.length() {
+      let (pts, _) = sh[j].outlines[0]
+      if k > 0.26 && j == sh.length() - 1 {
+        // (the tick: every point on check's run (`(4, 12)`, `(9, 17)`, `(20, 6)`) as it stands at its size now)
+        let b = icon_morph_clamp((k - 0.26) / 0.74)
+        let lift = 0.84 + 0.16 * icon_morph_ease(b / 0.6) + 0.04 * (pi * icon_morph_clamp((k - 0.8) / 0.2)).sin()
+        for q = 0; q + 1 < pts.length(); q = q + 2 {
+          let p = (12.0 + (pts[q] / s - 12.0) / lift, 11.5 + (pts[q + 1] / s - 11.5) / lift)
+          let d1 = icon_morph_seg_dist(p, (4.0, 12.0), (9.0, 17.0))
+          let d2 = icon_morph_seg_dist(p, (9.0, 17.0), (20.0, 6.0))
+          debug_assert((if d1 < d2 { d1 } else { d2 }) < 0.35, "on check's run at \{k}")
+        }
+        // (its end only ever drawn on further)
+        let along = icon_morph_ease(b)
+        debug_assert(along >= drawn - 1.0e-9, "drawn on, never back, at \{k}")
+        drawn = along
+      } else {
+        // (a page: the one at `0` drawn smaller about the glyph's middle, point for point, never bent)
+        // (the back page in 24 points, the front in 59)
+        let (p0, _) = pages0[if pts.length() == 48 { 0 } else { 1 }].outlines[0]
+        debug_assert(p0.length() == pts.length(), "a page in as many points at \{k}")
+        let sc = (pts[0] - 12.0 * s) / (p0[0] - 12.0 * s)
+        debug_assert(sc > 0.5 && sc <= 1.0 + 1.0e-9, "smaller, not turned, at \{k}: \{sc}")
+        for q = 0; q + 1 < pts.length(); q = q + 2 {
+          let x = 12.0 * s + (p0[q] - 12.0 * s) * sc
+          let y = 12.0 * s + (p0[q + 1] - 12.0 * s) * sc
+          debug_assert((pts[q] - x).abs() < 1.0e-6 && (pts[q + 1] - y).abs() < 1.0e-6, "its shape kept at \{k}")
+        }
+      }
+    }
+  }
+}
+
+///|
+test "send_stop_shapes: arrow-up with optical shift at 0, centred solid rounded stop square at 1, nothing at no size" {
+  for weight in [icons::IconWeight::Medium, icons::IconWeight::Semibold] {
+    for size in [16.0, 22.0] {
+      let s = size / 24.0
+      let w = icon_morph_stroke(size, weight)
+      let dy_opt = size * mobile_tokens::optical_arrow_shift
+      let send = send_stop_shapes(0.0, size, weight)
+      debug_assert(send.length() == 1 && send[0].stroke == 0x000000FFL && send[0].fill == 0L && send[0].width == w, "send arrow stroked")
+      debug_assert(send[0].outlines.length() == 2, "head and shaft")
+      let (head, hc) = send[0].outlines[0]
+      let (shaft, sc) = send[0].outlines[1]
+      debug_assert(!hc && !sc && head.length() == 6 && shaft.length() == 4, "open head and shaft")
+      debug_assert(a_icon_morph_test_near(head[0], 5.0 * s) && a_icon_morph_test_near(head[1], 12.0 * s + dy_opt), "head left")
+      debug_assert(a_icon_morph_test_near(head[2], 12.0 * s) && a_icon_morph_test_near(head[3], 5.0 * s + dy_opt), "head tip")
+      debug_assert(a_icon_morph_test_near(head[4], 19.0 * s) && a_icon_morph_test_near(head[5], 12.0 * s + dy_opt), "head right")
+      debug_assert(a_icon_morph_test_near(shaft[0], 12.0 * s) && a_icon_morph_test_near(shaft[1], 19.0 * s + dy_opt), "shaft foot")
+      debug_assert(a_icon_morph_test_near(shaft[2], 12.0 * s) && a_icon_morph_test_near(shaft[3], 5.0 * s + dy_opt), "shaft tip")
+
+      let stop = send_stop_shapes(1.0, size, weight)
+      debug_assert(stop.length() == 1 && stop[0].fill == 0x000000FFL && stop[0].stroke == 0L, "solid filled stop square")
+      debug_assert(stop[0].outlines.length() == 1, "single closed outline")
+      let (sq, sq_closed) = stop[0].outlines[0]
+      debug_assert(sq_closed && sq.length() == 72, "36 points closed")
+      let pts = a_icon_morph_test_points(stop)
+      let mut min_x = 1.0e9
+      let mut max_x = -1.0e9
+      let mut min_y = 1.0e9
+      let mut max_y = -1.0e9
+      let mut sum_x = 0.0
+      let mut sum_y = 0.0
+      for p in pts {
+        let (x, y) = p
+        if x < min_x { min_x = x }
+        if x > max_x { max_x = x }
+        if y < min_y { min_y = y }
+        if y > max_y { max_y = y }
+        sum_x = sum_x + x
+        sum_y = sum_y + y
+      }
+      debug_assert(a_icon_morph_test_near(min_x, 4.8 * s, tol=0.001) && a_icon_morph_test_near(max_x, 19.2 * s, tol=0.001), "width 14.4 on 24-grid")
+      debug_assert(a_icon_morph_test_near(min_y, 4.8 * s, tol=0.001) && a_icon_morph_test_near(max_y, 19.2 * s, tol=0.001), "height 14.4 on 24-grid")
+      let cx = sum_x / pts.length().to_double()
+      let cy = sum_y / pts.length().to_double()
+      debug_assert((cx - 12.0 * s).abs() < 0.01 * s && (cy - 12.0 * s).abs() < 0.01 * s, "optical centroid centred: \{cx / s}, \{cy / s}")
+      // (corners are rounded, not sharp: farthest from (19.2, 19.2) is at least 1.0 grid unit clear)
+      let mut corner_d = 1.0e9
+      for p in pts {
+        let d = icon_morph_dist(p, (19.2 * s, 19.2 * s))
+        if d < corner_d { corner_d = d }
+      }
+      debug_assert(corner_d > 1.0 * s && corner_d < 1.5 * s, "rounded corner radius 3.0: \{corner_d / s}")
+    }
+  }
+  debug_assert(send_stop_shapes(0.5, 0.0, .Semibold).length() == 0, "nothing at zero size")
+  debug_assert(send_stop_shapes(0.5, -2.0, .Semibold).length() == 0, "nothing at negative size")
+}
+
+///|
+test "send_stop_shapes: continuous without jump, zero overlap at crossover, single shape at k=0.5" {
+  let size = 16.0
+  let s = size / 24.0
+  let w = icon_morph_stroke(size, .Semibold)
+  // (mid-way k=0.5: only the blooming solid square, never both icons overlapped)
+  let mid = send_stop_shapes(0.5, size, .Semibold)
+  debug_assert(mid.length() == 1 && mid[0].fill == 0x000000FFL && mid[0].stroke == 0L, "single solid shape at k=0.5")
+  let (_, mid_closed) = mid[0].outlines[0]
+  debug_assert(mid_closed, "closed outline at k=0.5")
+  // (exact crossover k=0.30: empty, zero overlap)
+  debug_assert(send_stop_shapes(0.30, size, .Semibold).length() == 0, "clear at crossover k=0.30")
+  let mut last = send_stop_shapes(0.0, size, .Semibold)
+  for i in 1..=1000 {
+    let k = i.to_double() / 1000.0
+    let sh = send_stop_shapes(k, size, .Semibold)
+    debug_assert(sh.length() <= 1, "at most one figure at \{k}: \{sh.length()}")
+    if sh.length() == 1 && last.length() == 1 && sh[0].fill == last[0].fill && sh[0].stroke == last[0].stroke {
+      let apart = a_icon_morph_test_apart(a_icon_morph_test_points(last), a_icon_morph_test_points(sh))
+      debug_assert(apart < 0.25 * s, "no jump at \{k}: \{apart / s}")
+      if sh[0].stroke != 0L {
+        debug_assert((sh[0].width - last[0].width).abs() < 0.06 * w, "arrow stroke thins smoothly at \{k}")
+      } else {
+        let (pts, closed) = sh[0].outlines[0]
+        debug_assert(closed && pts.length() == 72, "constant 36 points at \{k}")
+      }
+    }
+    last = sh
+  }
+}

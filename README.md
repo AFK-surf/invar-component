@@ -2,26 +2,59 @@
 
 Desktop and mobile components for [Invar](https://github.com/AFK-surf/invar), written in pure Pion.
 
-A calm, neutral desktop language (solid surfaces with hairline edges, or liquid glass where a subtree asks for it),
-Inter at a dense desktop type ladder, crisp springs within a 240 Hz frame budget, and one suite preset that turns the
-whole library to another style, base colour, accent, font, icon set or material without laying anything out again.
+- **Desktop**: a calm, neutral desktop language (solid surfaces with hairline edges, or liquid glass where a subtree
+  asks for it), Inter at a dense desktop type ladder, crisp springs within a 240 Hz frame budget, and one
+  `SuitePreset` that turns the whole library to another style, base colour, accent, font, icon set or material without
+  laying anything out again.
+- **Mobile**: one native-feeling visual language across iOS and Android (solid floating surfaces, or liquid/frosted
+  glass where opted in), Inter at HIG text styles, critically damped springs, 1:1 gestures, and `MobilePreset` for
+  product looks. Platform only changes hit size (44pt / 48dp), back behaviour and haptics.
+
+Desktop and Mobile live in the same workspace pinned to a single Invar revision, while remaining strictly isolated from
+each other (`scripts/check_cross_paradigm.py`, zero waivers). Only `packages/playground` depends on both.
 
 ## Packages
 
+### Desktop (6 packages)
+
 | Package | What it holds |
 |---|---|
-| `packages/desktop_tokens` | Every value: the theme and the suite preset (`SuitePreset`: 8 styles, 7 base colours, 18 accent and chart colours, heading and body faces, 4 icon styles, solid or liquid glass, light or dark, a 7-character `--preset` code), the type, spacing, corner, glyph and control ladders, shadows, the four motion tempos, liquid glass, optical shifts |
-| `packages/desktop_ui` | Components. Atoms (`a_*.pion`, `text.pion`, `base.pion`) are the only files that paint; molecules and organisms lay them out |
+| `packages/desktop_tokens` | Every desktop value: theme, `SuitePreset`, type, spacing, corner, glyph and control ladders, shadows, four motion tempos, liquid glass, optical shifts |
 | `packages/desktop_icon_pack` | Multi-library vector icon engine: Lucide (`lucide-static@1.94.0`, ISC), Tabler (`@tabler/icons@3.60.0`, MIT), Phosphor (`@phosphor-icons/core@2.1.1`, MIT), and Remix Icon (`remixicon@4.8.0`, Apache-2.0) across 221 semantic glyphs (884 total) with precomputed mathematical optical offsets |
+| `packages/desktop_ui` | Desktop components in layers: atoms (`a_*.pion`, `text.pion`, `base.pion`) are the only files that paint; molecules (`m_*.pion`) and organisms lay them out |
+| `packages/desktop_audit` | Desktop test assertions and visual/motion/optical/contrast audits |
+| `packages/desktop_shots` | Off-screen pictures of desktop components (native renderer; tool package outside workspace members) |
+| `packages/desktop_bench` | Desktop motion and frame-budget benchmarks (tool package outside workspace members) |
+
+### Mobile (8 packages)
+
+| Package | What it holds |
+|---|---|
+| `packages/mobile_tokens` | Mobile theme (light / dark), `MobilePreset`, HIG text styles, radii, shadows, spacing, hit sizes, safe area, springs, haptics, `moved_by_way` / `go_way` |
+| `packages/mobile_icon_pack` | Mobile icon pack: open-source Lucide (`lucide-static@1.94.0`, ISC) as committed; optional local Central Icons build hook (`INVAR_MOBILE_ICONS=central bash scripts/deps_mobile_icons.sh`) |
+| `packages/mobile_ui` | Mobile components in layers (atoms, molecules, screen layout, organisms). See [docs/mobile/CATALOG.md](docs/mobile/CATALOG.md), [docs/mobile/GESTURES.md](docs/mobile/GESTURES.md), [docs/mobile/RECIPES.md](docs/mobile/RECIPES.md), [docs/mobile/MIGRATION.md](docs/mobile/MIGRATION.md) |
+| `packages/mobile_audit` | Mobile test assertions: `assert_mobile_native`, `assert_idle_quiet`, `assert_host_driven_motion`, optical alignment and frame budgets |
+| `packages/mobile_pages` | Complete example mobile screens built only from public components (`ShowcaseApp` reaching every component, enforced by `scripts/check_showcase.py`) |
+| `packages/mobile_shots` | Off-screen 3x pictures of mobile components and pages (native renderer; tool package) |
+| `packages/mobile_films` | Mobile motion films: gesture scripts played at 120 Hz and recorded to MP4 (tool package) |
+| `packages/mobile_bench` | Mobile frame-budget and end-to-end consumer benchmarks (tool package) |
+
+### Playground (1 package)
+
+| Package | What it holds |
+|---|---|
+| `packages/playground` | Interactive web and desktop showcase of both Desktop and Mobile components, Product Styles, and Preset Builder ([packages/playground/README.md](packages/playground/README.md)) |
 
 Every component follows the Pion-JSX protocol: first argument `parent : view::View`, returns `view::View`. Rules for
-changing the library: [AGENTS.md](AGENTS.md). Gates: `bash scripts/gates.sh`.
+changing the library: [AGENTS.md](AGENTS.md) ([Desktop rules](packages/desktop_ui/AGENTS.md),
+[Mobile rules](packages/mobile_ui/AGENTS.md)).
 
 Building with the libraries (for people and agents): [skills/invar-desktop](skills/invar-desktop/SKILL.md) for desktop
-windows (the design language, every token's number, the motion contract, whole-screen recipes and a catalog of all 137
-components) and [skills/invar-mobile](skills/invar-mobile/SKILL.md) for phone screens.
+windows and [skills/invar-mobile](skills/invar-mobile/SKILL.md) for phone screens.
 
 ## Use
+
+### Desktop
 
 ```toml
 [dependencies]
@@ -35,9 +68,42 @@ desktop_tokens::provide_suite(root, fn() { preset.get() })
 // …or from a code: desktop_tokens::SuitePreset::decode("d…")
 ```
 
+### Mobile
+
+```toml
+[dependencies]
+mobile_tokens = { git = "https://github.com/AFK-surf/invar-component.git", rev = "<sha>", subdir = "packages/mobile_tokens" }
+mobile_ui = { git = "https://github.com/AFK-surf/invar-component.git", rev = "<sha>", subdir = "packages/mobile_ui" }
+```
+
+```pion
+let preset = signals::signal(mobile_tokens::MobilePreset::default())
+mobile_tokens::provide_preset(root, fn() { preset.get() })
+```
+
+## Icons
+
+Only open-source icons are committed to this repository (`lucide` by default for both Desktop and Mobile, plus Tabler,
+Phosphor and Remix Icon for Desktop). Licensed icon sets (Central Icons by Iconists) are never committed; internal
+builds swap them in locally via `INVAR_DESKTOP_ICONS=central bash scripts/deps_desktop_icons.sh` or
+`INVAR_MOBILE_ICONS=central bash scripts/deps_mobile_icons.sh` and restore with `=lucide`. `scripts/check_hygiene.py`
+enforces this across staged changes and commit history.
+
+## Gates
+
+```sh
+bash scripts/gates.sh                          # full gate (Desktop + Mobile + Playground)
+bash scripts/gates.sh --scope desktop          # desktop + playground checks
+bash scripts/gates.sh --scope mobile           # mobile + playground checks
+bash scripts/gates.sh --scope playground       # playground-only checks
+bash scripts/gates.sh --changed-from origin/main
+```
+
 ## License
 
-MIT, see [LICENSE](LICENSE). Bundled fonts and icons keep their own licenses, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md):
+MIT, see [LICENSE](LICENSE). Bundled fonts and icons keep their own licenses, see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md):
 Inter and Barlow (SIL Open Font License 1.1, `packages/desktop_tokens/fonts/OFL-Inter.txt`,
-`packages/desktop_ui/fonts/OFL-Barlow.txt`), Lucide (ISC / Feather MIT), Tabler Icons (MIT), Phosphor Icons (MIT),
+`packages/desktop_ui/fonts/OFL-Barlow.txt`, `packages/mobile_tokens/fonts/OFL-Inter.txt`,
+`packages/mobile_ui/fonts/OFL-Barlow.txt`), Lucide (ISC / Feather MIT), Tabler Icons (MIT), Phosphor Icons (MIT),
 and Remix Icon 4.8.0 (Apache-2.0).

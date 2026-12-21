@@ -1,0 +1,137 @@
+///| A pad drawn on with a finger (`SketchPad`): black paper with rounded corners, every stroke drawn as the finger
+///| goes, round-capped, in the ink chosen; and the discs an ink is chosen by (`ink_disc`).
+///|
+///| A stroke is kept as the points a finger passed (a point kept each `sketch_point_least` it moves, so a slow finger
+///| does not pile them up). The strokes done are drawn by one node whose lines change only as a
+///| stroke ends; the stroke under the finger by another, so a frame of drawing redraws the one stroke alone, never
+///| the whole sketch, and lays nothing out. A finger put down on it is its own at once, whatever way it goes (a pad is
+///| drawn on, never scrolled); called off, the stroke under it is let go of, nothing kept.
+
+import "mobile_tokens"
+import "paint"
+import "signals"
+import "ui"
+import "view"
+
+///| One stroke of a sketch: its ink and the points it went through (from the pad's top left).
+#derive(Eq)
+pub struct SketchStroke {
+  pub ink : Int64
+  pub points : Array[(Double, Double)]
+}
+
+///|
+fn a_sketch_line(s : SketchStroke) -> paint::Line {
+  // (a tap: one point drawn as a dot, a line from it to itself)
+  let pts = if s.points.length() == 1 { [s.points[0], s.points[0]] } else { s.points }
+  paint::line(pts, width=mobile_tokens::sketch_stroke_w, color=s.ink)
+}
+
+///| A pad `r` round drawing into `strokes` in the ink `ink` gives (followed), each stroke told to `on_stroke` as it
+///| is kept. `label` is what a screen reader calls it.
+#render_thread
+pub fn SketchPad(
+  parent : view::View,
+  strokes~ : signals::Signal[Array[SketchStroke]],
+  ink~ : () -> Int64,
+  r~ : Double,
+  label~ : String = "Sketch",
+  on_stroke? : (SketchStroke) -> Unit,
+) -> view::View {
+  parent.box(fn(pad : view::View) -> Unit {
+    let live : signals::Signal[Array[(Double, Double)]] = signals::signal([])
+    let drawing : signals::Ref[Bool] = ui::ref_new(false)
+    let _ = pad
+    .radius(view::Live::Is(r))
+    .ground(view::Live::Is(mobile_tokens::sketch_pad))
+    .clips(view::Live::Is(true))
+    .says(view::Live::Is(Some(view::said(view::Role::Image, label~))))
+    // (the strokes done, changed as one ends)
+    let _ = pad.box(fn(done : view::View) -> Unit {
+      let _ = done.over(view::Live::Is(true)).points(view::Live::Is(false))
+      let _ = done.lines(view::Live::By(fn() {
+        let out : Array[paint::Line] = []
+        for s in strokes.get() {
+          out.push(a_sketch_line(s))
+        }
+        out
+      }))
+    })
+    // (the stroke under the finger)
+    let _ = pad.box(fn(now : view::View) -> Unit {
+      let _ = now.over(view::Live::Is(true)).points(view::Live::Is(false))
+      let _ = now.lines(view::Live::By(fn() {
+        let pts = live.get()
+        if pts.length() == 0 { [] } else { [a_sketch_line(SketchStroke::{ ink: ink(), points: pts })] }
+      }))
+    })
+    let add = fn(x : Double, y : Double) {
+      let pts = live.untracked()
+      if pts.length() > 0 {
+        let (px, py) = pts[pts.length() - 1]
+        if (x - px) * (x - px) + (y - py) * (y - py) < mobile_tokens::sketch_point_least * mobile_tokens::sketch_point_least {
+          return
+        }
+      }
+      let next = pts.copy()
+      next.push((x, y))
+      live.set(next)
+    }
+    let _ = pad
+    .claims(fn(_dx : Double, _dy : Double) -> Bool { true }, from=fn(_x : Double, _y : Double) -> Bool { true })
+    .on_drag(whole=true, fn(d : view::Drag) -> Unit {
+      match d.kind {
+        view::DragIs::Down => {
+          drawing.v = true
+          live.set([(d.x, d.y)])
+        }
+        view::DragIs::Moved => if drawing.v { add(d.x, d.y) }
+        view::DragIs::Up =>
+        if drawing.v {
+          drawing.v = false
+          add(d.x, d.y)
+          let s = SketchStroke::{ ink: signals::untracked(ink), points: live.untracked() }
+          let next = strokes.untracked().copy()
+          next.push(s)
+          strokes.set(next)
+          live.set([])
+          match on_stroke {
+            Some(f) => f(s)
+            None => ()
+          }
+        }
+        view::DragIs::Off => {
+          drawing.v = false
+          live.set([])
+        }
+      }
+    })
+  })
+}
+
+///| `v` drawn as a disc of `ink` (followed) `d` across; `ringed` (followed, `0 … 1`): the brush's look, a ring of the
+///| ink `sketch_brush_ring` wide round a middle of the dark ground, the ring closing over it as it goes to `0`.
+pub fn ink_disc(v : view::View, d~ : Double, ink~ : () -> Int64, ringed~ : () -> Double = fn() { 0.0 }) -> view::View {
+  let _ = v
+  .fixed(d, d)
+  .radius(view::Live::Is(d / 2.0))
+  .ground(view::Live::By(ink))
+  .center()
+  let _ = v.box(fn(dot : view::View) -> Unit {
+    let inner = d - 2.0 * mobile_tokens::sketch_brush_ring
+    let _ = dot
+    .fixed(inner, inner)
+    .radius(view::Live::Is(inner / 2.0))
+    .ground(view::Live::Is(mobile_tokens::sketch_ground))
+    .points(view::Live::Is(false))
+    .scale(view::Live::By(ringed), about=view::Pivot::At(0.5, 0.5))
+  })
+  v
+}
+
+///| The points of a ring round (`cx`, `cy`) `r` across from its middle, closed (a ring drawn on a pad), each piece
+///| within `tol` points of it: by default cut for every screen (`curve_tol_once`); a pad drawing it again as its scale
+///| changes passes `paint::curve_tol(v.pixel_scale())`.
+pub fn sketch_ring(cx : Double, cy : Double, r : Double, tol? : Double) -> Array[(Double, Double)] {
+  paint::arc(cx, cy, r, from=0.0, sweep=2.0 * 3.141592653589793, tol=tol.unwrap_or(curve_tol_once(1.0)))
+}

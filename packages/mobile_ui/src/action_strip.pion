@@ -1,0 +1,265 @@
+///| A strip of two to four labelled quick actions (a shared album's Invite, Share, Edit, More): each a tile with a
+///| glyph over its words on a neutral ground (`Pill`, a step darker on a well), the leading one in ink where `lead`
+///| says (`PressFeel::Ink`: inverted in dark). Each tile is one target and one name (`pressable`): glyph and words are
+///| never two. It sinks and washes on the finger's down as every control does (`pressable_sink`, `pressable_wash`).
+///| Tiles stand on the surface they are put on, side by side, never in a card of their own.
+///|
+///| Where the words have not the room (a narrow screen, long words, Dynamic Type) they are never squeezed under their
+///| size: the tiles take two lines; where two lines are not enough, or a tile would be narrower than
+///| `action_tile_least_w`, the whole strip stands as one column of rows, a glyph before its words
+///| (`action_strip_layout` says which, from the room, the words measured and the type's scale).
+///|
+///| `more`: a last tile, `More`, opening those choices in the screen's anchored menu (`MenuHost::show`, out of the
+///| tile), never a menu of its own.
+
+import "mobile_tokens"
+import "signals"
+import "text"
+import "ui"
+import "view"
+
+///| One action of a strip: its words, its glyph, what it does; `disabled`, drawn at `press_off_alpha` and taking no
+///| press.
+pub struct StripAction {
+  pub label : String
+  pub icon : String
+  pub on_press : () -> Unit
+  pub disabled : () -> Bool
+}
+
+///|
+pub fn StripAction::new(label : String, icon~ : String, on_press~ : () -> Unit, disabled~ : () -> Bool = fn() { false }) -> StripAction {
+  StripAction::{ label, icon, on_press, disabled }
+}
+
+///| How a strip stands: `Across(lines)`, its tiles side by side, as many lines of words in the tallest as said (one
+///| or two); `Stacked`, one column of rows.
+#derive(Eq)
+pub enum StripLayout {
+  Across(Int)
+  Stacked
+}
+
+///| How a strip of actions with `labels` stands `width` points wide at Dynamic Type `scale`: side by side while each
+///| tile is at least `action_tile_least_w` wide and every label takes at most `action_lines_most` lines in it (no
+///| word broken: a word wider than the tile's words never fits), else stacked.
+pub fn action_strip_layout(labels : Array[String], width : Double, scale : Double) -> StripLayout {
+  let n = labels.length()
+  if n == 0 {
+    return Across(1)
+  }
+  let tile = (width - mobile_tokens::action_gap * (n - 1).to_double()) / n.to_double()
+  if tile < mobile_tokens::action_tile_least_w {
+    return Stacked
+  }
+  let room = tile - 2.0 * mobile_tokens::action_pad_x
+  let size = mobile_tokens::action_words.size() * scale
+  let mut most = 1
+  for s in labels {
+    let lines = action_strip_lines(s, size, room)
+    if lines > mobile_tokens::action_lines_most {
+      return Stacked
+    }
+    if lines > most {
+      most = lines
+    }
+  }
+  Across(most)
+}
+
+///| `s` without the spaces and line ends after its last mark (bytes: a space or a line end is one byte in UTF-8).
+fn action_strip_trimmed(s : String) -> String {
+  let mut n = s.length()
+  while n > 0 {
+    let c = s.code_unit_at(n - 1).to_int()
+    if c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09 {
+      n = n - 1
+    } else {
+      break
+    }
+  }
+  s.slice(0, n)
+}
+
+///| How many lines `s` takes `room` points wide at `size` (the strip's words), laid greedily as a line breaks: at
+///| Unicode's line break opportunities (UAX #14, `text::break_opportunities_utf8`: after spaces, between CJK
+///| characters, never inside a word), a hard break (`\n`) always a new line. Each line is measured whole, spaces at
+///| its end not counted. A piece between two opportunities wider than `room` takes more lines than any strip allows.
+fn action_strip_lines(s : String, size : Double, room : Double) -> Int {
+  let weight = mobile_tokens::action_words_weight
+  let wide = fn(a : Int, b : Int) { ui::measure_text_width(action_strip_trimmed(s.slice(a, b)), size, weight~).ceil() }
+  let n = s.length()
+  let mut lines = 1
+  let mut start = 0
+  // (the last opportunity on this line up to which it still fits)
+  let mut fits = -1
+  for o in text::break_opportunities_utf8(s) {
+    let (at, hard) = o
+    if at <= start {
+      continue
+    }
+    if wide(start, at) <= room {
+      fits = at
+    } else {
+      if fits < 0 {
+        return mobile_tokens::action_lines_most + 1
+      }
+      lines = lines + 1
+      start = fits
+      fits = -1
+      if wide(start, at) > room {
+        return mobile_tokens::action_lines_most + 1
+      }
+      fits = at
+    }
+    if hard && at < n {
+      lines = lines + 1
+      start = at
+      fits = -1
+    }
+  }
+  lines
+}
+
+///| The glyph `icon` of a tile or row in `ink`, `top` (followed) under where it would stand: laid out
+///| `action_glyph` square whatever it is drawn (the ellipsis drawn larger, as a round button draws it: `optical_size`;
+///| directional glyphs centred optically via `glyph_optical_offset`), so every tile's words stand on one line.
+fn action_strip_glyph(b : view::View, icon : String, ink : Ink, top : () -> Double) -> Unit {
+  let size = optical_size(icon, mobile_tokens::action_glyph)
+  let out = (size - mobile_tokens::action_glyph) / 2.0
+  let (dx, dy) = glyph_optical_offset(icon, size, .Semibold)
+  let g = Glyph(b, name=icon, size~, ink~, weight=.Semibold)
+  let _ = g.margin(view::Live::By(fn() { (dx - out, top() + dy - out, -dx - out, -dy - out) }))
+}
+
+///| One tile or row, `a` in it, its look as `lead` says; `stacked`, a row of the column, else a tile across.
+fn action_strip_item(strip : view::View, a : StripAction, lead : Bool, stacked : Bool, on_press : (view::View) -> Unit) -> Unit {
+  let _ = strip.box(fn(hit : view::View) -> Unit {
+    // (keep the hit target unscaled so edge taps never drop while the inner visual tile scales and washes)
+    let _ = pressable(hit, label=fn() { a.label }, on_press=fn() { on_press(hit) }, feel=PressFeel::None, disabled=a.disabled)
+    let _ = hit.group_alpha(view::Live::By(fn() { if (a.disabled)() { mobile_tokens::press_off_alpha } else { 1.0 } }))
+    if !stacked {
+      let _ = gives_way(hit)
+    } else {
+      let _ = hit.fills_across(view::Live::Is(true))
+    }
+    let _ = hit.box(fn(b : view::View) -> Unit {
+      let feel = if lead { PressFeel::Ink } else { PressFeel::Wash(SurfaceKind::Pill) }
+      pressable_sink_of(b, by=hit)
+      pressable_wash(b, by=hit, feel~, radius=SurfaceRadius::R(mobile_tokens::action_r))
+      let _ = b.fills_across(view::Live::Is(true)).grow(view::Live::Is(1.0)).points(view::Live::Is(false))
+      let ink = if lead { Ink::OnInk } else { Ink::Primary }
+      let line = fn() { mobile_tokens::action_words.line() * mobile_tokens::type_scale() }
+      if stacked {
+        // (a row: the glyph on the words' first line, the words wrapping beside it; a single line `action_row_h` tall)
+        let _ = b
+        .row(view::Live::Is(true))
+        .lines_up(view::Live::Is(Some(view::Along::Start)))
+        .gap(view::Live::Is(mobile_tokens::action_row_gap))
+        .min_height(view::Live::Is(Some(mobile_tokens::action_row_h)))
+        .padding(view::Live::By(fn() {
+          let l = line()
+          let y = (mobile_tokens::action_row_h - l) / 2.0
+          let y = if y > mobile_tokens::action_pad_y { y } else { mobile_tokens::action_pad_y }
+          (mobile_tokens::action_row_pad, y, mobile_tokens::action_row_pad, y)
+        }))
+        action_strip_glyph(b, a.icon, ink, fn() { (line() - mobile_tokens::action_glyph) / 2.0 })
+        let words = Label(b, text=fn() { a.label }, style=mobile_tokens::action_words, weight=mobile_tokens::action_words_weight, ink~, lines=Lines::Wrap)
+        let _ = gives_way(words)
+      } else {
+        // (a tile: as wide as every other, its glyph over its words, both centred across and standing from its top, so
+        // glyphs and first lines line up along the strip however many lines a neighbour takes)
+        let _ = b
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        .gap(view::Live::Is(mobile_tokens::action_glyph_gap))
+        .min_height(view::Live::By(fn() { Some(mobile_tokens::action_tile_h(1, mobile_tokens::type_scale())) }))
+        .padding(view::Live::Is((mobile_tokens::action_pad_x, mobile_tokens::action_pad_y, mobile_tokens::action_pad_x, mobile_tokens::action_pad_y)))
+        action_strip_glyph(b, a.icon, ink, fn() { 0.0 })
+        let words = Label(b, text=fn() { a.label }, style=mobile_tokens::action_words, weight=mobile_tokens::action_words_weight, ink~, lines=Lines::Max(mobile_tokens::action_lines_most), centered=true)
+        let _ = words.fills_across(view::Live::Is(true))
+      }
+    })
+  })
+}
+
+///| A strip of `actions` called `label`, then a `More` tile (`more_label`, `more-horizontal`) opening `more` in `menu`
+///| where `more` holds any (a tile that does nothing is never shown). Two to four tiles in all, or it aborts. `lead`:
+///| the first in ink, the one a person most likely comes for; else all on the neutral ground.
+#render_thread
+pub fn ActionStrip(
+  parent : view::View,
+  actions~ : Array[StripAction],
+  more~ : Array[MenuItem] = [],
+  menu? : MenuHost,
+  more_label~ : String = "More",
+  lead~ : Bool = true,
+  label~ : String = "Actions",
+) -> view::View {
+  let all : Array[StripAction] = []
+  for a in actions {
+    all.push(a)
+  }
+  let opens = if more.length() > 0 {
+    match menu {
+      Some(host) => Some(host)
+      None => abort("ActionStrip: `more` needs the screen's `menu`")
+    }
+  } else {
+    None
+  }
+  if opens is Some(_) {
+    all.push(StripAction::new(more_label, icon="more-horizontal", on_press=fn() { () }))
+  }
+  if all.length() < mobile_tokens::action_least || all.length() > mobile_tokens::action_most {
+    abort("ActionStrip: \{all.length()} actions; a strip holds 2 to 4")
+  }
+  let labels : Array[String] = []
+  for a in all {
+    labels.push(a.label)
+  }
+  let last = all.length() - 1
+  // (the More tile last opened from: the menu goes at once with it as it leaves, laid out anew or the strip gone, if it
+  // still grows out of it; a menu since opened out of something else is left alone)
+  let hooked : signals::Ref[Option[view::NodeId]] = ui::ref_new(None)
+  let pressed = fn(i : Int) -> (view::View) -> Unit {
+    fn(tile : view::View) {
+      match opens {
+        Some(host) if i == last => {
+          if hooked.v != Some(tile.id()) {
+            hooked.v = Some(tile.id())
+            host.goes_with(tile)
+          }
+          host.show(tile, more)
+        }
+        _ => (all[i].on_press)()
+      }
+    }
+  }
+  let held = parent.by_room(fn(inner : view::View, room : view::Room) -> Unit {
+    said_group(inner, label)
+    // (the layout, measured once a width and a type size)
+    let measured : signals::Ref[(Double, Double, StripLayout)] = ui::ref_new((-1.0, -1.0, StripLayout::Stacked))
+    let layout = fn() -> StripLayout {
+      let w = room.width()
+      let s = mobile_tokens::type_scale()
+      if measured.v.0 != w || measured.v.1 != s {
+        measured.v = (w, s, action_strip_layout(labels, w, s))
+      }
+      measured.v.2
+    }
+    inner.show(fn() { layout() != StripLayout::Stacked }, at_once=true, fn(row : view::View) -> Unit {
+      let _ = row.row(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::action_gap)).fills_across(view::Live::Is(true))
+      for i, a in all {
+        action_strip_item(row, a, lead && i == 0, false, pressed(i))
+      }
+    })
+    inner.show(fn() { layout() == StripLayout::Stacked }, at_once=true, fn(col : view::View) -> Unit {
+      let _ = col.gap(view::Live::Is(mobile_tokens::action_gap)).fills_across(view::Live::Is(true))
+      for i, a in all {
+        action_strip_item(col, a, lead && i == 0, true, pressed(i))
+      }
+    })
+  })
+  let _ = held.fills_across(view::Live::Is(true))
+  held
+}

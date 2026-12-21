@@ -1,0 +1,249 @@
+///| A one-time code field (HIG › Text fields, a verification code or a PIN): `length` cells (four or six) side by side
+///| in the middle of what holds it, each `otp_cell_h` tall and at most `otp_cell_w_most` wide (narrower where the row
+///| has not the room), a soft solid fill of the well grey with a control's corners (`field_r`), never a border at rest
+///| and never a box in a box. Each holds one figure in Title 1 (`600`, tabular), or a dot while `secure`.
+///|
+///| The cells are one field (`ui::field`, laid over the row, drawing nothing of its own): a tap anywhere on the row
+///| gives it the keyboard (the number pad unless `numeric` is off), a finger's reach tall; each figure typed goes in the
+///| next cell, Backspace takes the last one back, a code pasted whole (by the keyboard's suggestion or a hold's Paste)
+///| is cut to what a code holds and spread across the cells. The caret is always after the last figure: a tap on a
+///| filled cell never puts it between two. As the last cell fills, `on_complete` is told the code.
+///|
+///| While it has the keyboard, the cell the next figure goes in is ringed `2pt` in the accent; the ring slides to the
+///| next cell as a figure comes and back as one goes (`m_move` from where it is drawn, on the compositor alone; with
+///| motion reduced it never travels, it fades across), fading in and out as the keyboard comes and goes on `m_choose`.
+///| A figure comes in faded and scaled up from `pop_from_scale` about its middle, and goes so. Said wrong (`error`),
+///| every cell is ringed in the danger red and the row is shaken across on `m_shake` (an underdamped spring, set off
+///| from where it is drawn and as fast, so a second wrong code shakes it on from there); with motion reduced it only
+///| turns red. `disabled`: drawn at `press_off_alpha`, taking no press, focus or key, the keyboard let go at once.
+
+import "hostapi"
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| What of `text` a code of `length` takes: its figures (with `numeric` off, its letters and figures too), in order,
+///| the rest dropped (spaces, a dash, words round a code pasted from a message), no more than `length` of them.
+pub fn otp_code_of(text : String, length : Int, numeric~ : Bool = true) -> String {
+  let mut out = ""
+  let mut n = 0
+  for i in 0..<text.length() {
+    if n >= length {
+      break
+    }
+    let c = text.code_unit_at(i)
+    let digit = c >= '0'.to_int() && c <= '9'.to_int()
+    let letter = (c >= 'a'.to_int() && c <= 'z'.to_int()) || (c >= 'A'.to_int() && c <= 'Z'.to_int())
+    if digit || (!numeric && letter) {
+      out = out + text.slice(i, i + 1)
+      n = n + 1
+    }
+  }
+  out
+}
+
+///| How wide each of `n` cells is in `room` with `otp_gap` between: as wide as it may be, never past
+///| `otp_cell_w_most`, never under `otp_cell_w_least`.
+pub fn otp_cell_w(room : Double, n : Int) -> Double {
+  if n <= 0 {
+    return mobile_tokens::otp_cell_w_most
+  }
+  let each = (room - mobile_tokens::otp_gap * (n - 1).to_double()) / n.to_double()
+  let w = if each > mobile_tokens::otp_cell_w_most { mobile_tokens::otp_cell_w_most } else { each }
+  if w < mobile_tokens::otp_cell_w_least { mobile_tokens::otp_cell_w_least } else { w.floor() }
+}
+
+///| A one-time code field showing and editing `field` (its words kept to `otp_code_of` them), `length` cells, said
+///| `label`. `secure`: each figure drawn as a dot. `numeric`: figures alone, on the number pad (off: letters too, on the
+///| plain keyboard). `on_complete`: told the code as its last cell fills (by typing or a paste) or as the action key is
+///| pressed with every cell full. `error` (followed): the code was said wrong; ringed red, shaken as it turns on.
+#render_thread
+pub fn OTPField(
+  parent : view::View,
+  field~ : ui::Field,
+  length~ : Int = 6,
+  label~ : String = "Verification code",
+  secure~ : Bool = false,
+  numeric~ : Bool = true,
+  on_complete? : (String) -> Unit,
+  error~ : () -> Bool = fn() { false },
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  let n = if length < 1 { 1 } else { length }
+  let gap = mobile_tokens::otp_gap
+  let code = fn() { otp_code_of(field.text(), n, numeric~) }
+  let able = fn() { !disabled() }
+  let tell = fn(c : String) -> Unit {
+    if c.length() == n && !signals::untracked(disabled) {
+      if on_complete is Some(f) { f(c) }
+    }
+  }
+  parent.by_room(fn(outer : view::View, room : view::Room) -> Unit {
+    let cw = fn() { otp_cell_w(room.width(), n) }
+    let _ = outer
+    .row(view::Live::Is(true))
+    .fills_across(view::Live::Is(true))
+    .lies_along(view::Live::Is(view::Lies::Middle))
+    .shrink(view::Live::Is(0.0))
+    .group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
+    let _ = outer.box(fn(row : view::View) -> Unit {
+      let _ = row
+      .row(view::Live::Is(true))
+      .shrink(view::Live::Is(0.0))
+      .gap(view::Live::Is(gap))
+      .height(view::Live::Is(Some(mobile_tokens::otp_cell_h)))
+      // (the shake: the whole row moved across, never laid out again; from where it is drawn and as fast)
+      let shake = motion::NodeWay::new(0.0)
+      let _ = mobile_tokens::moved_by_way(row, shake, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (shake.value_at(t), 0.0) })
+      let _ = row.owns(fn() { shake.stop() })
+      // (the ring round the cell the next figure goes in, shown while the field has the keyboard and is not said wrong)
+      let ring_on = fn() { !disabled() && field.focused() && !error() }
+      let ring_shown = mobile_tokens::way_on(row, ring_on, tint_by=fn() { mobile_tokens::fade_tint(surface_fill_here(row), mobile_tokens::theme(row).accent) })
+      let wrong = mobile_tokens::way_on(row, error, tint_by=fn() { mobile_tokens::fade_tint(surface_fill_here(row), mobile_tokens::theme(row).danger) })
+      // (let go of: every way it set going let go with it, no frame asked for after)
+      let _ = row.owns(fn() {
+        ring_shown.stop()
+        wrong.stop()
+      })
+      row.reacts(error, at_start=false, fn(on : Bool) -> Unit {
+        if !on {
+          return
+        }
+        mobile_tokens::haptic_reject()
+        if !signals::untracked(ui::reduced_motion) {
+          let at = row.cause_at()
+          mobile_tokens::go_way(shake, row, 0.0, mobile_tokens::m_shake, reach=1.0, tint=0.0, velocity=shake.speed_at(at) + mobile_tokens::otp_shake_speed)
+        }
+      })
+      // (complete, however it came: typed, pasted, filled in by the system from a message, or set)
+      row.reacts(code, at_start=false, fn(c : String) -> Unit { tell(c) })
+      for i = 0; i < n; i = i + 1 {
+        otp_field_cell(row, i, code, cw, secure, wrong)
+      }
+      // (the ring: one, moved along the row, never laid out again)
+      let at_of = fn(c : String) -> Int { if c.length() >= n { n - 1 } else { c.length() } }
+      let slide = chips_slide(signals::untracked(fn() { at_of(code()) }))
+      // (a cell and a gap, by the row's width as it is laid out: `n` cells and `n - 1` gaps)
+      let pitch = fn(w : Double) -> Double { (w + gap) / n.to_double() }
+      row.reacts(fn() { at_of(code()) }, at_start=false, fn(i : Int) {
+        if slide.at.target() != i.to_double() {
+          let tint = signals::untracked(fn() { mobile_tokens::fade_tint(surface_fill_here(row), mobile_tokens::theme(row).accent) })
+          slide.go(row, i.to_double(), None, signals::untracked(cw) + gap, tint)
+        }
+      })
+      let _ = row.box(fn(holder : view::View) -> Unit {
+        let _ = holder
+        .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+        .points(view::Live::Is(false))
+        .group_alpha(view::Live::By(fn() { ring_shown.shown(holder) }))
+        chips_slide_marks(holder, slide, pitch, fn(layer : view::View) {
+          let _ = layer.gap(view::Live::Is(gap))
+          let _ = layer.box(fn(cell : view::View) -> Unit {
+            let _ = chosen_ring(cell, radius=mobile_tokens::otp_r, width=mobile_tokens::otp_ring)
+            let _ = cell.width(view::Live::By(fn() { Some(cw()) })).height(view::Live::Is(Some(mobile_tokens::otp_cell_h)))
+          })
+        })
+      })
+      // (the field: laid over the row, a finger's reach on every cell, drawing nothing of its own)
+      let _ = row.box(fn(slot : view::View) -> Unit {
+        let _ = slot.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+        let body = mobile_tokens::TextStyle::Body
+        let f = ui::field(
+          slot,
+          field,
+          size_by=fn() { field_type_size(body) },
+          line_by=fn() { field_type_line(body) },
+          max_lines=1,
+          enter_sends=true,
+          ime_action=if numeric { hostapi::ime_action_number } else { hostapi::ime_action_plain },
+          secret=secure,
+          submitted=fn(_w : String) { tell(otp_code_of(field.text(), n, numeric~)) },
+          edit=fn(e : ui::FieldEdit) {
+            // (kept to a code, the caret after its last figure, whatever the edit, a paste or a tap did)
+            let kept = otp_code_of(e.now, n, numeric~)
+            let end = kept.length()
+            if kept != e.now {
+              field.set(kept, caret=end)
+            } else if e.selection != (end, end) {
+              field.pick(end, end)
+            }
+          },
+          label=label,
+          colors_by=fn() {
+            let th = mobile_tokens::theme(slot)
+            (mobile_tokens::with_alpha(th.ink, 0.0), mobile_tokens::with_alpha(th.ink3, 0.0), mobile_tokens::with_alpha(th.accent, 0.0))
+          },
+        )
+        let _ = f
+        .fills_across(view::Live::Is(true))
+        .height(view::Live::Is(Some(mobile_tokens::otp_cell_h)))
+        .presses(view::Live::By(able))
+        .focusable(view::Live::By(able), keys=0)
+        .says_over(fn(sd : view::Said) -> view::Said {
+          if disabled() {
+            view::Said::{ ..sd, disabled: Some(true), actions: [] }
+          } else {
+            sd
+          }
+        })
+        f.reacts(disabled, fn(off : Bool) -> Unit {
+          if off {
+            field.let_go()
+          }
+        }, at_start=true)
+      })
+    })
+  })
+}
+
+///| Cell `i` of the row: the well grey with a control's corners, `cw` wide; its figure (or dot) coming in faded and
+///| scaled up as it is typed and going so as it is taken back (`m_field_pops`), kept drawn as it goes; its red ring
+///| shown as `wrong` shows.
+fn otp_field_cell(row : view::View, i : Int, code : () -> String, cw : () -> Double, secure : Bool, wrong : motion::NodeWay) -> Unit {
+  let _ = row.box(fn(cell : view::View) -> Unit {
+    let _ = surface(cell, SurfaceKind::Well, radius=SurfaceRadius::R(mobile_tokens::otp_r))
+    let _ = cell
+    .width(view::Live::By(fn() { Some(cw()) }))
+    .height(view::Live::Is(Some(mobile_tokens::otp_cell_h)))
+    .shrink(view::Live::Is(0.0))
+    .points(view::Live::Is(false))
+    .center()
+    let has = fn() { code().length() > i }
+    // (the figure last in it, kept as it goes)
+    let kept = signals::ref_new("")
+    let figure = fn() {
+      let c = code()
+      if c.length() > i {
+        kept.v = c.slice(i, i + 1)
+      }
+      kept.v
+    }
+    let size = if secure { mobile_tokens::otp_dot } else { mobile_tokens::TextStyle::Title1.size() }
+    let grows = m_field_fade_on(cell, has, reach=(1.0 - mobile_tokens::pop_from_scale) * size / 2.0, tint=fn() { 0.0 })
+    let fades = m_field_fade_on(cell, has, tint=fn() { mobile_tokens::fade_tint(surface_fill_here(cell), mobile_tokens::theme(cell).ink) })
+    let _ = cell.owns(fn() {
+      grows.stop()
+      fades.stop()
+    })
+    if secure {
+      let _ = cell.box(fn(dot : view::View) -> Unit {
+        let _ = surface(dot, SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=fn() { ink_of(mobile_tokens::theme(dot), Ink::Primary) })
+        let _ = dot.width(view::Live::Is(Some(mobile_tokens::otp_dot))).height(view::Live::Is(Some(mobile_tokens::otp_dot)))
+        m_field_pops(dot, grows, fades)
+      })
+    } else {
+      let l = Label(cell, text=figure, style=mobile_tokens::TextStyle::Title1, weight=mobile_tokens::w_semibold, tabular=true, lines=Lines::Clip).words_trim(view::Live::Is(true))
+      m_field_pops(l, grows, fades)
+    }
+    // (said wrong: a red ring inside its corners, faded in)
+    let _ = cell.box(fn(r : view::View) -> Unit {
+      let _ = chosen_ring(r, radius=mobile_tokens::otp_r, width=mobile_tokens::otp_ring, ink=Ink::Danger)
+      let _ = r
+      .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+      .points(view::Live::Is(false))
+      .group_alpha(view::Live::By(fn() { wrong.shown(r) }))
+    })
+  })
+}

@@ -1,0 +1,171 @@
+///| The QR code atom (`QrCode`): renders a pure boolean `n × n` module matrix (row-major, `true` = dark module) on a
+///| high-contrast white scanning paper backing with a quiet zone and look-aware rounded corners. Zero third-party
+///| QR encoding dependencies: callers compute the matrix externally and pass it reactively.
+///|
+///| Dark modules are snapped to an integer device-pixel grid and merged into horizontal runs per row so adjacent
+///| modules never show subpixel seams and draw calls stay minimal. An empty matrix (`n <= 0`) renders a clean
+///| neutral placeholder surface (`thumbnail_fallback`) without panicking or dividing by zero.
+
+import "mobile_tokens"
+import "paint"
+import "view"
+
+///| The corner radius `radius` says for a `QrCode` (`Auto`: `qr_code_r`; `Keep`: square).
+pub fn qr_code_r(radius : SurfaceRadius) -> Double {
+  match radius {
+    Auto => mobile_tokens::qr_code_r
+    Capsule => mobile_tokens::r_capsule_any
+    R(r) => r
+    Half(h) | Key(h) => mobile_tokens::r_capsule(h)
+    Concentric(outer, inset) => mobile_tokens::concentric(outer, inset)
+    Step(_) | StepIn(_, _) => surface_radius_pt(radius)
+    Keep => 0.0
+  }
+}
+
+///| Builds integer-pixel-aligned dark module rectangles for an `n × n` row-major boolean matrix `cells` inside a
+///| `box_pt × box_pt` square with `quiet_pt` minimum quiet zone at `scale` device pixels per point.
+///| Adjacent dark modules in each row are merged into a single rectangle to eliminate horizontal seams and cut
+///| instance count. Returns an empty array when `n <= 0` or the available inner area is non-positive.
+pub fn qr_code_module_rects(
+  n : Int,
+  cells : Array[Bool],
+  box_pt : Double,
+  quiet_pt : Double,
+  scale : Double,
+  ink : Int64,
+) -> Array[paint::Rect] {
+  if n <= 0 || box_pt <= 0.0 {
+    return []
+  }
+  let q = if quiet_pt > 0.0 { quiet_pt } else { 0.0 }
+  let avail_pt = box_pt - 2.0 * q
+  if avail_pt <= 0.0 {
+    return []
+  }
+  let s = if scale > 0.0 { scale } else { 1.0 }
+  let nf = n.to_double()
+  let box_px = (box_pt * s).floor()
+  let avail_px = (avail_pt * s).floor()
+  let mod_px = (avail_px / nf).floor()
+  let len = cells.length()
+  let out : Array[paint::Rect] = []
+  if mod_px >= 1.0 {
+    let grid_px = mod_px * nf
+    let origin_px = ((box_px - grid_px) / 2.0).floor()
+    let h = mod_px / s
+    for r = 0; r < n; r = r + 1 {
+      let row_off = r * n
+      let y = (origin_px + r.to_double() * mod_px) / s
+      let mut c = 0
+      while c < n {
+        let idx = row_off + c
+        if idx < len && cells[idx] {
+          let start = c
+          c = c + 1
+          while c < n {
+            let next_idx = row_off + c
+            if next_idx < len && cells[next_idx] {
+              c = c + 1
+            } else {
+              break
+            }
+          }
+          let x = (origin_px + start.to_double() * mod_px) / s
+          let w = ((c - start).to_double() * mod_px) / s
+          out.push(paint::rect(x, y, w, h, color=ink))
+        } else {
+          c = c + 1
+        }
+      }
+    }
+  } else {
+    // (fallback for extreme ratios where `avail_px < n`: snap every module boundary to integer pixels)
+    let step = avail_pt / nf
+    let snap = fn(pt : Double) -> Double { (pt * s).round() / s }
+    for r = 0; r < n; r = r + 1 {
+      let row_off = r * n
+      let y0 = snap(q + r.to_double() * step)
+      let y1 = snap(q + (r + 1).to_double() * step)
+      let h = y1 - y0
+      if h <= 0.0 {
+        continue
+      }
+      let mut c = 0
+      while c < n {
+        let idx = row_off + c
+        if idx < len && cells[idx] {
+          let start = c
+          c = c + 1
+          while c < n {
+            let next_idx = row_off + c
+            if next_idx < len && cells[next_idx] {
+              c = c + 1
+            } else {
+              break
+            }
+          }
+          let x0 = snap(q + start.to_double() * step)
+          let x1 = snap(q + c.to_double() * step)
+          let w = x1 - x0
+          if w > 0.0 {
+            out.push(paint::rect(x0, y0, w, h, color=ink))
+          }
+        } else {
+          c = c + 1
+        }
+      }
+    }
+  }
+  out
+}
+
+///| A QR code atom rendering `matrix` (reactive `(n, cells)` where `cells` is `n × n` row-major booleans, `true` =
+///| dark module) inside a `size_pt × size_pt` square with `quiet` inset and `radius` corners (moved by the look's
+///| `Theme::corner`). Always stays white paper with pure black modules in both light and dark themes for 100%
+///| camera scannability. When `n <= 0`, renders a clean neutral placeholder surface.
+#render_thread
+pub fn QrCode(
+  parent : view::View,
+  matrix~ : () -> (Int, Array[Bool]),
+  size_pt~ : Double = mobile_tokens::qr_code_size,
+  quiet~ : Double = mobile_tokens::qr_code_quiet,
+  radius~ : SurfaceRadius = SurfaceRadius::Auto,
+  label~ : () -> String = fn() { "QR code" },
+) -> view::View {
+  let side = if size_pt > 0.0 { size_pt } else { mobile_tokens::qr_code_size }
+  let q = if quiet >= 0.0 { quiet } else { 0.0 }
+  let r = qr_code_r(radius)
+  parent.box(fn(v : view::View) -> Unit {
+    surface_corner_by(v, r)
+    let _ = v
+    .fixed(side, side)
+    .shrink(view::Live::Is(0.0))
+    .clips(view::Live::Is(true))
+    .points(view::Live::Is(false))
+    .ground(view::Live::By(fn() {
+      let (n, _) = matrix()
+      if n > 0 {
+        mobile_tokens::qr_code_paper
+      } else {
+        thumbnail_fallback(v)
+      }
+    }))
+    .edge(view::Live::By(fn() {
+      let (n, _) = matrix()
+      if n > 0 && !mobile_tokens::theme(v).dark {
+        (mobile_tokens::qr_code_rim_w, mobile_tokens::qr_code_light_rim)
+      } else {
+        (0.0, 0L)
+      }
+    }))
+    .rects(view::Live::By(fn() {
+      let (n, cells) = matrix()
+      qr_code_module_rects(n, cells, side, q, v.pixel_scale(), mobile_tokens::qr_code_ink)
+    }))
+    .says(view::Live::By(fn() {
+      let l = label()
+      if l == "" { None } else { Some(view::said(view::Role::Image, label=l)) }
+    }))
+  })
+}

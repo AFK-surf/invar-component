@@ -1,0 +1,805 @@
+///| Filter chips and the segmented page switch (`SPEC.md` §2.6).
+///|
+///| A chip is a `36pt` capsule of words that turns on and off: floating (white, lifted by its shadow) with ink words while chosen, bare
+///| ground and secondary words while not, its press reaching `44pt` (`48dp`) tall around it. A row of chips scrolls
+///| across alone. A segmented switch is a row of words with one pill grey capsule under the chosen one; the capsule
+///| slides on `m_move`, each word's ink following how near it is drawn, and a finger put down on it drags it one to one.
+
+import "headless"
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| A filter chip: `label` in Subheadline 15/500. Chosen, it floats: the floating surface lifted by its soft shadow (a
+///| rim in dark), ink words, the same material as a floating round button; not chosen, bare ground and secondary words
+///| (the way between on `m_choose`, the press wash under the finger). `trailing_icon` (a `16pt` glyph) or `count`
+///| (secondary figures) trails the words behind a hairline `8pt` either side of it, drawn while chosen (its room kept
+///| either way, so choosing never moves a chip). Drawn `36pt` tall, pressed anywhere in the `44pt` (`48dp`) band, the
+///| selection tick played as it is pressed.
+///| `spoken`: what a screen reader calls it, where that is longer than its words (none: its words). `disabled`: drawn at
+///| `press_off_alpha`, taking no press, no focus and no haptic, handing gestures to what scrolls round it.
+///|
+///| Made of atoms only: a `Pressable` (a toggle button saying whether it is chosen) holding a `Floating` surface faded
+///| in as it is chosen, washed as it is pressed; `Label`s, an upright `Hair` separator and a `Glyph`.
+#render_thread
+pub fn Chip(
+  parent : view::View,
+  label~ : () -> String,
+  selected~ : () -> Bool,
+  on_press~ : () -> Unit,
+  trailing_icon? : String,
+  count? : () -> String,
+  spoken? : () -> String,
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  chip_in(parent, label~, selected~, on_press~, trailing_icon?=trailing_icon, count?=count, spoken?=spoken, disabled~)
+}
+
+///| A filter chip, with optional horizontal padding (`pad_x`) and equal-column fill (`fill`) for rows that share the
+///| content column evenly.
+#render_thread
+fn chip_in(
+  parent : view::View,
+  label~ : () -> String,
+  selected~ : () -> Bool,
+  on_press~ : () -> Unit,
+  trailing_icon? : String,
+  count? : () -> String,
+  spoken? : () -> String,
+  disabled~ : () -> Bool = fn() { false },
+  pad_x~ : Double = mobile_tokens::chip_pad_x,
+  fill~ : Bool = false,
+  basis? : () -> Double,
+) -> view::View {
+  // (read out by `spoken` where its words are shortened for the eye: "7 days" read "Last 7 days")
+  Pressable(parent, label=spoken.unwrap_or(label), on_press~, feel=PressFeel::None, haptic=Haptic::Select, selected~, disabled~, children=fn(hit : view::View) -> Unit {
+    let reach = hit_of(hit)
+    let _ = hit.group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
+    if fill {
+      let b = match basis {
+        Some(f) => view::Live::By(fn() { Some(f()) })
+        None => view::Live::Is(Some(0.0))
+      }
+      let _ = hit.grow(view::Live::Is(1.0)).basis(b).center()
+    } else {
+      let _ = hit.shrink(view::Live::Is(0.0)).center()
+    }
+    // (choosing turns its words ink2 to ink, fades its capsule in over what it stands on and its hairline in on it)
+    let lit = mobile_tokens::way_on(hit, selected, tint_by=fn() {
+      let th = mobile_tokens::theme(hit)
+      let on = surface_on(hit)
+      let under = surface_fill_here(hit)
+      let fill = surface_fill_on(th, SurfaceKind::Floating, on)
+      mobile_tokens::most_tint([
+        mobile_tokens::turn_tint(under, th.ink2, th.ink),
+        surface_shown_tint(th, SurfaceKind::Floating, on, under),
+        mobile_tokens::fade_tint(under, mobile_tokens::lerp_color(fill, th.ink, mobile_tokens::separator_hair_share)),
+      ])
+    })
+    let ink = fn() {
+      let th = mobile_tokens::theme(hit)
+      mobile_tokens::lerp_color(th.ink2, th.ink, lit.shown(hit))
+    }
+    let trails = trailing_icon is Some(_) || count is Some(_)
+    let _ = hit.box(fn(face : view::View) -> Unit {
+      // (a lined chip stands whole whether chosen or not: its ground solid under its lip, its line turning to the chosen
+      // line as it is chosen; no soft shadow under its hard lip)
+      let shown = fn() { if chip_lined(mobile_tokens::theme(face)) { 1.0 } else { lit.shown(face) } }
+      let _ = surface(face, SurfaceKind::Floating, radius=SurfaceRadius::Half(mobile_tokens::chip_h), shown~, shadow_by=fn(th) {
+        if chip_lined(th) { surface_shadow(th, SurfaceLift::Flat) } else { surface_shadow(th, SurfaceLift::Float) }
+      })
+      // (a tactile look's lined chip: a key on a lip of its line's colour, going down into it as it is pressed)
+      pressable_sink_of(face, by=hit, still=fn() { chip_lined(mobile_tokens::theme(face)) })
+      pressable_wash(face, by=hit, feel=PressFeel::Wash(SurfaceKind::Floating), shown~)
+      chip_lip(face, hit, fn() { lit.shown(face) })
+      let _ = face
+      .row(view::Live::Is(true))
+      .min_height(view::Live::Is(Some(mobile_tokens::chip_h)))
+      .min_width(view::Live::Is(Some(reach)))
+      .padding(view::Live::Is(mobile_tokens::capsule_sides(
+        pad_x,
+        trail_clear=match (trailing_icon, count) {
+          (Some(name), None) => glyph_clear(name, mobile_tokens::chip_icon, .Medium).1
+          _ => 0.0
+        },
+        trail_glyph=trailing_icon is Some(_) && count is None,
+      )))
+      .points(view::Live::Is(false))
+      if fill {
+        let _ = face.fills_across(view::Live::Is(true)).center()
+      } else {
+        let _ = face.lines_up(view::Live::Is(Some(view::Along::Middle)))
+      }
+      let _ = Label(face, text=label, style=mobile_tokens::TextStyle::Subheadline, weight=mobile_tokens::w_choice, ink_by=ink).words_trim(view::Live::Is(true))
+      if trails {
+        let _ = face.box(fn(line : view::View) -> Unit {
+          let _ = separator(line, tone=SeparatorTone::Hair, upright=mobile_tokens::chip_hairline_h, above=mobile_tokens::chip_hairline_gap, below=mobile_tokens::chip_hairline_gap, shown=fn() {
+            lit.shown(line)
+          })
+        })
+      }
+      match trailing_icon {
+        Some(name) => { let _ = Glyph(face, name=name, size=mobile_tokens::chip_icon, ink_by=ink, optical=true) }
+        None => ()
+      }
+      match count {
+        Some(c) => {
+          let n = Label(face, text=c, style=mobile_tokens::TextStyle::Subheadline, weight=mobile_tokens::w_choice, ink=Ink::Secondary, tabular=true).words_trim(view::Live::Is(true))
+          if trailing_icon is Some(_) {
+            let _ = n.margin(view::Live::Is((mobile_tokens::chip_trail_gap, 0.0, 0.0, 0.0)))
+          }
+        }
+        None => ()
+      }
+    })
+  })
+}
+
+///| Whether a chip in `th` stands as a lined key (`MobileFinish::Tactile3D` with a line round its cards, `MobileEdge`): a
+///| line round it whether chosen or not, standing on a lip of that line's colour, as a sentence's word tiles.
+fn chip_lined(th : mobile_tokens::Theme) -> Bool {
+  mobile_tokens::tactile(th) && th.preset.edge != mobile_tokens::MobileEdge::None
+}
+
+///| A chip's line and lip where it is a lined key (`chip_lined`), followed: the look's line turning to the chosen line
+///| (`selection_edge`) as it is chosen (`chosen`, `0 … 1`), its lip that line's colour; in any other look its floating
+///| capsule's own rim (dark) as it fades in with it (`chosen`), and no lip.
+fn chip_lip(face : view::View, hit : view::View, chosen : () -> Double) -> Unit {
+  let lip = fn(th : mobile_tokens::Theme) -> (Double, Int64) {
+    if chip_lined(th) {
+      let (w, c) = mobile_tokens::edge_crisp(th)
+      (w, mobile_tokens::lerp_color(c, mobile_tokens::selection_edge(th), chosen()))
+    } else {
+      (0.0, 0L)
+    }
+  }
+  surface_line(face, fn(th) {
+    if chip_lined(th) {
+      lip(th)
+    } else {
+      let (w, c) = surface_rim(th, SurfaceKind::Floating)
+      (w, mobile_tokens::with_alpha(c, chosen()))
+    }
+  })
+  pressable_key_lip(face, by=hit, fn(th) { surface_fill_on(th, SurfaceKind::Floating, surface_on(hit)) }, edge_by=lip)
+}
+
+///| A row of chips under one name (`label`, what a screen reader says): `20pt` in from the screen's sides (`page_x`),
+///| or on the side line `line` draws in a window so wide where it stands on one (a sheet's, `sheet_x`), `8pt` between
+///| chips, scrolling across alone (never up and down) once it outgrows the screen.
+#render_thread
+pub fn ChipRow(parent : view::View, label~ : String, line? : (Double) -> Double, children~ : (view::View) -> Unit) -> view::View {
+  let vp = ui::scroll_row(parent, fill=false, bar=false, fn(row : view::View) -> Unit {
+    let _ = row
+    .row(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    // (room above and below for a chosen chip's shadow, which the scroller would cut; given back by `vp`'s margins so
+    // the row takes the chips' height in its column)
+    .padding(
+      match line {
+        None => page_x_padding(row, above=mobile_tokens::chip_row_shade_up, below=mobile_tokens::chip_row_shade_down)
+        Some(l) =>
+        view::Live::By(fn() {
+          let x = edge_line_x(row, l)
+          (x, mobile_tokens::chip_row_shade_up, x, mobile_tokens::chip_row_shade_down)
+        })
+      },
+    )
+    .gap(view::Live::Is(mobile_tokens::sp_8))
+    children(row)
+  })
+  let _ = vp
+  .fills_across(view::Live::Is(true))
+  .shrink(view::Live::Is(0.0))
+  .margin(view::Live::Is((0.0, -mobile_tokens::chip_row_shade_up, 0.0, -mobile_tokens::chip_row_shade_down)))
+  said_group(vp, label)
+  vp
+}
+
+///| How lit segment `i` is with the pill drawn at `pos`: whole under it, none a segment or more away, in proportion between.
+pub fn segment_lit(pos : Double, i : Int) -> Double {
+  let d = (pos - i.to_double()).abs()
+  if d >= 1.0 { 0.0 } else { 1.0 - d }
+}
+
+///| A pill's way along a row of choices (a segmented switch's, the tab bar's), counted in choices: where it is drawn
+///| (`at`) and, with motion reduced, how far the pill put at once in its new place has faded in (`fade`, `1` at rest)
+///| over the one it left at `from`, fading out.
+struct ChipsSlide {
+  at : motion::NodeWay
+  fade : motion::NodeWay
+  from : signals::Ref[Double]
+}
+
+///| At choice `i`, still.
+fn chips_slide(i : Int) -> ChipsSlide {
+  let x = i.to_double()
+  ChipsSlide::{ at: motion::NodeWay::new(x), fade: motion::NodeWay::new(1.0), from: ui::ref_new(x) }
+}
+
+///| Off to choice `to` on `spec` (`m_move` unless said) from where it is drawn at `v`'s cause's moment, as fast as it goes then or as
+///| `speed` says (a finger's, let go, in choices a second), landing as `go_way` does with a choice `wide` points across
+///| (the widest), the colours it turns turned `tint` a choice (`go_way`'s). With motion reduced it never travels: it is
+///| there at once, faded in over `120ms` as the pill it leaves fades out.
+fn ChipsSlide::go(
+  self : ChipsSlide,
+  v : view::View,
+  to : Double,
+  speed : Option[Double],
+  wide : Double,
+  tint : Double,
+  spec~ : motion::Spec = mobile_tokens::m_move,
+) -> Unit {
+  if !signals::untracked(ui::reduced_motion) {
+    match speed {
+      Some(s) => mobile_tokens::go_way(self.at, v, to, spec, reach=wide, tint~, velocity=s, marks_turn=true)
+      None => mobile_tokens::go_way(self.at, v, to, spec, reach=wide, tint~, marks_turn=true)
+    }
+    return
+  }
+  let now = self.at.value_at(v.cause_at())
+  self.at.put(to)
+  if now != to {
+    self.from.v = now
+    self.fade.put(0.0)
+    self.fade.go(v, 1.0, mobile_tokens::m_fade_reduced, reduced_fade_ms=mobile_tokens::m_fade_reduced.duration(0.0, 1.0, 0.0))
+  }
+}
+
+///| Held by a finger at `pos`: there at once, a fade cut short.
+fn ChipsSlide::hold(self : ChipsSlide, pos : Double) -> Unit {
+  self.at.put(pos)
+  self.fade.put(1.0)
+}
+
+///| How lit choice `i` is as `v` is drawn: by how near the pill is drawn, crossed from where it stood as it fades in.
+fn ChipsSlide::lit(self : ChipsSlide, v : view::View, i : Int) -> Double {
+  let k = self.fade.shown(v)
+  let now = segment_lit(self.at.shown(v), i)
+  if k >= 1.0 { now } else { segment_lit(self.from.v, i) * (1.0 - k) + now * k }
+}
+
+///| The mark of the chosen one of a row of alike choices `pitch(w)` apart along `row` (`w` wide), the first at its
+///| start: built by `mark` at the row's start in a layer over the row, moved along it by `slide` (`moved_by_way`), so
+///| nothing is laid out again for where it stands. With motion reduced, the one it left stays where it stood, fading
+///| out as the new one fades in. Built before what it stands under (after what it stands round).
+fn chips_slide_marks(row : view::View, slide : ChipsSlide, pitch : (Double) -> Double, mark : (view::View) -> Unit) -> Unit {
+  for left in [true, false] {
+    let _ = row.box(fn(layer : view::View) -> Unit {
+      let _ = layer
+      .over(view::Live::Is(true))
+      .points(view::Live::Is(false))
+      .row(view::Live::Is(true))
+      .alpha(view::Live::By(fn() { let k = slide.fade.shown(layer); if left { 1.0 - k } else { k } }))
+      let _ = mobile_tokens::moved_by_way(layer, if left { slide.fade } else { slide.at }, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
+        let pos = if left { slide.from.v } else { slide.at.value_at(t) }
+        (pos * pitch(w), 0.0)
+      })
+      mark(layer)
+    })
+  }
+  let _ = row.owns(fn() {
+    slide.at.stop()
+    slide.fade.stop()
+  })
+}
+
+///|
+fn clamp(x : Double, lo : Double, hi : Double) -> Double {
+  if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+///| Which choice a finger let go at `pos` going `speed` (choices a second) sends the pill to: the one nearest where it
+///| would come to rest, slowing as a sheet does (`decel_fast`), of `0 … last`.
+fn chips_landing(pos : Double, speed : Double, last : Double) -> Double {
+  clamp((motion::project_landing(pos, speed, decel_rate=mobile_tokens::decel_fast) + 0.5).floor(), 0.0, last)
+}
+
+///| Where each segment starts and how wide it is, `pos` the pill's place in segments: the place and width of the pill
+///| drawn there, between two segments' as far as it has come.
+fn pill_at(starts : Array[Double], widths : Array[Double], pos : Double) -> (Double, Double) {
+  let n = starts.length()
+  if n == 0 {
+    return (0.0, 0.0)
+  }
+  let p = clamp(pos, 0.0, (n - 1).to_double())
+  let i = p.floor().to_int()
+  if i >= n - 1 {
+    return (starts[n - 1], widths[n - 1])
+  }
+  let k = p - i.to_double()
+  (starts[i] + (starts[i + 1] - starts[i]) * k, widths[i] + (widths[i + 1] - widths[i]) * k)
+}
+
+///| Which place in segments puts the pill's leading edge at `x` (`pill_at`'s, turned round), and how many points a
+///| segment's step is there.
+fn pos_at(starts : Array[Double], x : Double) -> (Double, Double) {
+  let n = starts.length()
+  if n < 2 {
+    return (0.0, 1.0)
+  }
+  let mut i = 0
+  while i < n - 2 && x >= starts[i + 1] {
+    i = i + 1
+  }
+  let step = starts[i + 1] - starts[i]
+  let s = if step > 0.0 { step } else { 1.0 }
+  (clamp(i.to_double() + (x - starts[i]) / s, 0.0, (n - 1).to_double()), s)
+}
+
+///| How big a segmented switch is: `Regular` (`44pt`, Body 17pt) or `Compact` (`36pt`, Footnote 13pt).
+#derive(Eq)
+pub enum SegmentedSize {
+  Regular
+  Compact
+}
+
+///| Each segment's width, its words `words` wide, in `room` with `gap` between: words `+2*pad_x`; where that outgrows
+///| the room, the sides given up alike down to `pad_least` each, then the words' room cut in proportion (the words cut short).
+pub fn segment_widths(
+  words : Array[Double],
+  room : Double,
+  gap : Double,
+  reach : Double,
+  pad_x~ : Double = mobile_tokens::seg_pad_x,
+  pad_least~ : Double = mobile_tokens::seg_pad_least,
+) -> Array[Double] {
+  let n = words.length()
+  let mut sum = 0.0
+  for w in words {
+    sum = sum + w
+  }
+  let free = room - gap * (n - 1).to_double()
+  let wanted = sum + 2.0 * pad_x * n.to_double()
+  let (pad, k) = if room <= 0.0 || n == 0 || wanted <= free {
+    (pad_x, 1.0)
+  } else if sum + 2.0 * pad_least * n.to_double() <= free {
+    ((free - sum) / (2.0 * n.to_double()), 1.0)
+  } else {
+    (pad_least, if sum > 0.0 { clamp((free - 2.0 * pad_least * n.to_double()) / sum, 0.0, 1.0) } else { 1.0 })
+  }
+  let out : Array[Double] = []
+  for w in words {
+    let s = w * k + 2.0 * pad
+    out.push(if s > reach { s } else { reach })
+  }
+  out
+}
+
+///| A segmented page switch: `labels` in Body 17/500, each segment its words `+32pt` wide and `8pt` apart (or, with
+///| `fill`, the room shared alike), `44pt` tall (`48dp` on Android) on no track. It is laid in the room it is given (a
+///| column's width, or its share of a row it grows in); where the words outgrow it, `segment_widths` gives up the sides
+///| first. One pill grey capsule (`r22`) stands under the chosen segment and slides on `m_move` as another is chosen,
+///| each label turning from secondary to ink as the capsule comes under it. A finger put down on the capsule drags it
+///| one to one, keeping where it took hold, and lets it go to the segment nearest where its speed would carry it,
+///| handing that speed on; one put down on another segment chooses that segment however far it slips. A choice ticks
+///| the selection haptic. With motion reduced the capsule never travels: it fades across.
+///|
+///| Every frame of its motion is the compositor's: the capsule is laid out once and moved (`moved_by_way`), its width
+///| between two segments' drawn by its ground alone; each label is two runs of words laid one over the other, the
+///| secondary one fading out as the ink one fades in, so no ink changes and nothing is measured or shaped again.
+///| `disabled`: drawn at `press_off_alpha`, taking no press, drag, focus or keys (a drag in hand is called off at once
+///| and returns the pill without committing), handing gestures to what scrolls round it; external `selected` changes
+///| still update the pill and words.
+#render_thread
+pub fn Segmented(
+  parent : view::View,
+  labels~ : Array[String],
+  selected~ : () -> Int,
+  on_select~ : (Int) -> Unit,
+  label~ : String = "Segmented Control",
+  fill~ : Bool = false,
+  disabled~ : () -> Bool = fn() { false },
+  size~ : SegmentedSize = SegmentedSize::Regular,
+) -> view::View {
+  let (seg_h, text_style, pad_x, pad_least, seg_gap) = match size {
+    Regular => (mobile_tokens::segment_h, mobile_tokens::TextStyle::Body, mobile_tokens::seg_pad_x, mobile_tokens::seg_pad_least, mobile_tokens::seg_gap)
+    Compact => (mobile_tokens::segment_compact_h, mobile_tokens::TextStyle::Footnote, mobile_tokens::seg_compact_pad_x, mobile_tokens::seg_compact_pad_least, mobile_tokens::seg_compact_gap)
+  }
+  let n = labels.length()
+  let last = if n > 0 { (n - 1).to_double() } else { 0.0 }
+  let pick = fn(i : Int) -> Unit {
+    if !signals::untracked(disabled) && i != signals::untracked(selected) {
+      mobile_tokens::haptic_select()
+      on_select(i)
+    }
+  }
+  let gap = if fill { 0.0 } else { seg_gap }
+  parent.by_room(fn(inner : view::View, room : view::Room) -> Unit {
+    // (each segment's width by its words at the size drawn now, Dynamic Type followed, in the room given; the words
+    // measured once a size, never as the pill goes)
+    let measured : signals::Ref[(Double, Array[Double])] = ui::ref_new((-1.0, []))
+    let widths = fn(reach : Double) -> Array[Double] {
+      let text_px = text_style.size() * mobile_tokens::type_scale()
+      if measured.v.0 != text_px {
+        let words : Array[Double] = []
+        for s in labels {
+          words.push(ui::measure_text_width(s, text_px, weight=mobile_tokens::w_choice).ceil())
+        }
+        measured.v = (text_px, segment_widths(words, room.width(), gap, reach, pad_x~, pad_least~))
+      }
+      measured.v.1
+    }
+    let _ = headless::radio_group(inner, fn() { label }, selected, pick, disabled=disabled, fn(row : view::View, rg : headless::RadioGroup[Int]) -> Unit {
+      let reach = hit_of(row)
+      let _ = row
+      .row(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .height(view::Live::Is(Some(reach)))
+      .gap(view::Live::Is(gap))
+      .shrink(view::Live::Is(0.0))
+      .group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
+      if fill {
+        let _ = row.fills_across(view::Live::Is(true))
+      }
+      // (where each segment starts and how wide it is, the row `w` wide)
+      let geometry = fn(w : Double) -> (Array[Double], Array[Double]) {
+        if fill {
+          let each = if n > 0 { w / n.to_double() } else { 0.0 }
+          let starts : Array[Double] = []
+          let ws : Array[Double] = []
+          for i = 0; i < n; i = i + 1 {
+            starts.push(i.to_double() * each)
+            ws.push(each)
+          }
+          (starts, ws)
+        } else {
+          let ws = widths(reach)
+          let starts : Array[Double] = []
+          let mut x = 0.0
+          for sw in ws {
+            starts.push(x)
+            x = x + sw + gap
+          }
+          (starts, ws)
+        }
+      }
+      let slide = chips_slide(signals::untracked(selected))
+      // (a slide's leg: from where, at what place and width the pill was drawn, to which segment. The pill goes straight
+      // from that place and width to the segment's, however many it passes, so its width never turns mid-way; held by a
+      // finger, none: it is drawn between the two segments it stands between)
+      let leg : signals::Ref[Option[(Double, Double, Double, Double)]] = ui::ref_new(None)
+      let drawn_at = fn(starts : Array[Double], ws : Array[Double], pos : Double) -> (Double, Double) {
+        match leg.v {
+          Some((from, fx, fw, to)) if !fill && to != from => {
+            let (tx, tw) = pill_at(starts, ws, to)
+            let k = (pos - from) / (to - from)
+            (fx + (tx - fx) * k, fw + (tw - fw) * k)
+          }
+          _ => pill_at(starts, ws, pos)
+        }
+      }
+      let now_geometry = fn() { signals::untracked(fn() { geometry(row.laid_size().0) }) }
+      // (from where it is drawn, as fast as it goes then or as `speed` says: a finger's, let go)
+      let go = fn(to : Double, speed : Option[Double]) -> Unit {
+        let (starts, ws) = now_geometry()
+        let pos = slide.at.value_at(row.cause_at())
+        let (x, w) = drawn_at(starts, ws, pos)
+        leg.v = Some((pos, x, w, to))
+        let mut wide = 0.0
+        for sw in ws {
+          if sw > wide {
+            wide = sw
+          }
+        }
+        // (a choice turns its words ink2 to ink)
+        let tint = signals::untracked(fn() { let th = mobile_tokens::theme(row); mobile_tokens::turn_tint(th.ink, th.ink2, th.ink) })
+        slide.go(row, to, speed, wide, tint)
+      }
+      row.reacts(selected, at_start=false, fn(i : Int) { if slide.at.target() != i.to_double() { go(i.to_double(), None) } })
+      // (the pill, under the words: a layer over the row moved along it, never laid out again for where it stands: laid
+      // out as wide as the first segment, its ground drawn as wide as where it stands says. With motion reduced, the
+      // pill it left stays where it stood under it, fading out)
+      for left in [true, false] {
+        let _ = row.box(fn(layer : view::View) -> Unit {
+          let _ = layer
+          .over(view::Live::Is(true))
+          .points(view::Live::Is(false))
+          .row(view::Live::Is(true))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          // (where and how wide this pill is drawn with the pill at `pos`)
+          let drawn = fn(starts : Array[Double], ws : Array[Double], pos : Double) -> (Double, Double) {
+            if left { pill_at(starts, ws, slide.from.v) } else { drawn_at(starts, ws, pos) }
+          }
+          let _ = mobile_tokens::moved_by_way(layer, if left { slide.fade } else { slide.at }, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
+            let (starts, ws) = signals::untracked(fn() { geometry(w) })
+            (drawn(starts, ws, slide.at.value_at(t)).0, 0.0)
+          })
+          let _ = layer.box(fn(pill : view::View) -> Unit {
+            let first = fn() { let ws = geometry(0.0).1; if ws.length() > 0 { ws[0] } else { 0.0 } }
+            let stretch = fn() {
+              let (starts, ws) = geometry(0.0)
+              // (the pill left behind is told where it stood as a fade is said)
+              let _ = slide.fade.target()
+              let w = drawn(starts, ws, if left { 0.0 } else { slide.at.shown(pill) }).1
+              view::GroundShape::{ dx: 0.0, dy: 0.0, dw: w - first(), dh: 0.0, corners: None }
+            }
+            let _ = surface(pill, SurfaceKind::Pill, radius=SurfaceRadius::Half(seg_h), drawn_by?=if fill { None } else { Some(stretch) })
+            let _ = pill
+            .height(view::Live::Is(Some(seg_h)))
+            .alpha(view::Live::By(fn() { let k = slide.fade.shown(pill); if left { 1.0 - k } else { k } }))
+            if fill {
+              let _ = pill.width_share(view::Live::Is(if n > 0 { 1.0 / n.to_double() } else { 1.0 }))
+            } else {
+              let _ = pill.width(view::Live::By(fn() { Some(first()) }))
+            }
+          })
+        })
+      }
+      // (only a finger put down on the pill drags it; where it took hold, where the pill's edge stood then)
+      let dragging = ui::ref_new(false)
+      let held = ui::ref_new((0.0, 0.0))
+      let cancel_drag = fn() -> Unit {
+        dragging.v = false
+        held.v = (0.0, 0.0)
+        go(signals::untracked(selected).to_double(), None)
+      }
+      row.reacts(disabled, at_start=false, fn(off : Bool) -> Unit {
+        if off && dragging.v {
+          cancel_drag()
+        }
+      })
+      let _ = row.owns(fn() {
+        dragging.v = false
+        held.v = (0.0, 0.0)
+        leg.v = None
+        slide.at.stop()
+        slide.fade.stop()
+      })
+      // (caught: a finger put down on the pill as it slides holds it where it is drawn from that moment (a drag takes it
+      // only past the slop, so this is told by the window's press); lifted with no drag taken, it goes on to the choice
+      // from there, a press on a segment choosing it as ever)
+      let caught = ui::ref_new(false)
+      // (how it went as it was caught: when, where it was drawn, how fast, where to, on which leg. Lifted on that same
+      // moment (a tap, no frame drawn held), it is put back on that way as it was, as if never caught, never stopped
+      // dead nor reshaped)
+      let was : signals::Ref[(Double, Double, Double, Double, Option[(Double, Double, Double, Double)])] = ui::ref_new((
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        None,
+      ))
+      row.reacts(fn() { row.window_downs() }, at_start=false, fn(_n : Int) {
+        let now = row.cause_at()
+        if dragging.v || signals::untracked(disabled) || !slide.at.goes_at(now) {
+          return
+        }
+        let (px, py) = signals::untracked(fn() { row.window_down_point() })
+        let (rx, ry, _rw, rh) = signals::untracked(fn() { row.rect() })
+        let (starts, ws) = now_geometry()
+        let (x, w) = drawn_at(starts, ws, slide.at.value_at(now))
+        if py >= ry && py <= ry + rh && px >= rx + x && px <= rx + x + w {
+          // (between the segments it stands between from now on, as a drag's Down holds it)
+          let pos = pos_at(starts, x).0
+          was.v = (now, slide.at.value_at(now), slide.at.speed_at(now), slide.at.target(), leg.v)
+          leg.v = None
+          slide.hold(pos)
+          caught.v = true
+        }
+      })
+      row.reacts(fn() { row.window_held() }, at_start=false, fn(on : Bool) {
+        if on || !caught.v {
+          return
+        }
+        caught.v = false
+        if dragging.v {
+          return
+        }
+        let (at, value, speed, target, on_leg) = was.v
+        if row.cause_at() - at < 1.0 {
+          leg.v = on_leg
+          slide.at.put(value)
+          go(target, Some(speed))
+        } else {
+          go(signals::untracked(selected).to_double(), None)
+        }
+      })
+      let _ = row
+      .claims(fn(dx : Double, dy : Double) -> Bool {
+        !signals::untracked(disabled) && dx.abs() > mobile_tokens::chips_drag_slop && dx.abs() > dy.abs()
+      }, from=fn(x : Double, _y : Double) -> Bool {
+        if signals::untracked(disabled) {
+          return false
+        }
+        let (starts, ws) = now_geometry()
+        let (px, pw) = drawn_at(starts, ws, slide.at.value_at(row.cause_at()))
+        pw > 0.0 && x >= px && x < px + pw
+      })
+      .on_drag(whole=true, fn(d : view::Drag) -> Unit {
+        let (starts, ws) = now_geometry()
+        match d.kind {
+          view::DragIs::Down => {
+            if signals::untracked(disabled) {
+              dragging.v = false
+              return
+            }
+            dragging.v = true
+            // (caught mid-slide: held where it is drawn, between the segments it stands between from now on)
+            let pos = pos_at(starts, drawn_at(starts, ws, slide.at.value_at(row.cause_at())).0).0
+            leg.v = None
+            slide.hold(pos)
+            held.v = (d.wx, pill_at(starts, ws, pos).0)
+          }
+          view::DragIs::Moved => {
+            if !dragging.v {
+              return
+            }
+            if signals::untracked(disabled) {
+              cancel_drag()
+              return
+            }
+            slide.hold(pos_at(starts, held.v.1 + d.wx - held.v.0).0)
+          }
+          view::DragIs::Up => {
+            if !dragging.v {
+              return
+            }
+            if signals::untracked(disabled) {
+              cancel_drag()
+              return
+            }
+            dragging.v = false
+            let (pos, step) = pos_at(starts, held.v.1 + d.wx - held.v.0)
+            // (the finger's speed, points a ms, in segments a second)
+            let speed = d.vx() * 1000.0 / step
+            let to = chips_landing(pos, speed, last)
+            go(to, Some(speed))
+            pick(to.to_int())
+          }
+          view::DragIs::Off =>
+          if dragging.v {
+            cancel_drag()
+          }
+        }
+      })
+      for i, name in labels {
+        let idx = i
+        let _ = rg.item(row, fn() { idx }, fn() { name }, fn(it : view::View, _ri : headless::RadioItem) -> Unit {
+          let _ = it.height(view::Live::Is(Some(reach))).center()
+          if fill {
+            let _ = gives_way(it)
+          } else {
+            let _ = it.shrink(view::Live::Is(0.0)).width(view::Live::By(fn() { Some(widths(reach)[idx]) }))
+          }
+          let _ = Label(it, text=fn() { name }, style=text_style, weight=mobile_tokens::w_choice, shrinks=true, ink_by=fn() {
+            let th = mobile_tokens::theme(it)
+            mobile_tokens::lerp_color(th.ink2, th.ink, slide.lit(it, idx))
+          }).words_trim(view::Live::Is(true))
+        })
+      }
+    })
+  }).fills_across(view::Live::Is(true))
+}
+
+///| A wrapping row of chips under an optional name (`label`, what a screen reader says): lays out `children` in a
+///| horizontal row that wraps onto new lines (`gap` between items, `line_gap` between lines). With `flush=false`
+///| (default), stands `page_x` in from the sides (less what `PageInset` already laid in); with `flush=true`, adds no
+///| horizontal padding so it sits inside a `WellGroup` or `PageInset` without double indents.
+#render_thread
+pub fn ChipWrap(
+  parent : view::View,
+  gap~ : Double = mobile_tokens::sp_8,
+  line_gap~ : Double = mobile_tokens::sp_4,
+  flush~ : Bool = false,
+  label? : String,
+  children~ : (view::View) -> Unit,
+) -> view::View {
+  parent.box(fn(v : view::View) -> Unit {
+    let _ = v
+    .row(view::Live::Is(true))
+    .wraps(view::Live::Is(Some(line_gap)))
+    .gap(view::Live::Is(gap))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .fills_across(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    if !flush {
+      let _ = v.padding(page_x_padding(v))
+    }
+    match label {
+      Some(l) => said_group(v, l)
+      None => ()
+    }
+    children(v)
+  })
+}
+
+///| A fact's chip (`MarkdownMeta` over a document's toolbar, a compact float's row of facts, or a wrapping suggestion
+///| chip): the compact capsule (`cap_compact_h` tall, `cap_compact_pad` in from its ends, a quiet pill under it, or an
+///| accent-tinted capsule with accent ink when `active`), `icon` (none: words alone, `cap_compact_glyph`,
+///| `cap_compact_gap` before them; `active_icon`, when given, leads while `active`, such as `"check"`) and `label` in
+///| Subheadline at `w_choice`, in the primary ink once `set`, else secondary, and in `Ink::Accent` while `active`;
+///| pressed, it sinks and is washed; its finger's reach is `hit(p)` tall round it without taking more room across.
+#render_thread
+pub fn MetaChip(
+  parent : view::View,
+  label~ : () -> String,
+  on_press~ : () -> Unit,
+  set~ : () -> Bool = fn() { false },
+  active~ : () -> Bool = fn() { false },
+  icon~ : String = "",
+  active_icon? : String,
+) -> view::View {
+  Pressable(parent, label~, on_press~, feel=PressFeel::None, children=fn(hit : view::View) -> Unit {
+    let _ = hit
+    .min_height(view::Live::By(fn() { Some(hit_of(hit)) }))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .lies_along(view::Live::Is(view::Lies::Middle))
+    let on_glass = surface_on_glass_ctx.untracked(hit)
+    let idle_fill_of = fn(v : view::View, th : mobile_tokens::Theme) -> Int64 {
+      if on_glass && liquid_drawn(v) {
+        mobile_tokens::liquid_pill_on_glass(th.dark)
+      } else {
+        surface_fill_on(th, SurfaceKind::Pill, surface_on(v))
+      }
+    }
+    let lit = mobile_tokens::way_on(hit, active, tint_by=fn() {
+      let th = mobile_tokens::theme(hit)
+      let under = surface_fill_here(hit)
+      let idle_fill = idle_fill_of(hit, th)
+      let active_fill = mobile_tokens::tinted(th, under, th.accent)
+      let idle_ink = ink_on(hit, if set() { Ink::Primary } else { Ink::Secondary })
+      mobile_tokens::most_tint([
+        mobile_tokens::turn_tint(under, idle_fill, active_fill),
+        mobile_tokens::turn_tint(under, idle_ink, th.accent),
+      ])
+    })
+    let ink = fn(v : view::View) -> Int64 {
+      let base = ink_on(v, if set() { Ink::Primary } else { Ink::Secondary })
+      let accent = ink_on(v, Ink::Accent)
+      mobile_tokens::lerp_color(base, accent, lit.shown(v))
+    }
+    let _ = hit.box(fn(face : view::View) -> Unit {
+      pressable_sink_of(face, by=hit)
+      // (the capsule is the face's own ground: quiet pill at rest, accent-tinted when active, washed under the finger)
+      pressable_tint(
+        face,
+        by=hit,
+        fn(th) {
+          let under = surface_fill_here(face)
+          let idle_fill = idle_fill_of(face, th)
+          let active_fill = mobile_tokens::tinted(th, under, th.accent)
+          mobile_tokens::lerp_color(idle_fill, active_fill, lit.shown(face))
+        },
+        radius=SurfaceRadius::Capsule,
+      )
+      let _ = face
+      .row(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .gap(view::Live::Is(mobile_tokens::cap_compact_gap))
+      .height(view::Live::Is(Some(mobile_tokens::cap_compact_h)))
+      .padding(view::Live::By(fn() {
+        let lead_name = if active() {
+          match active_icon {
+            Some(n) => n
+            None => icon
+          }
+        } else {
+          icon
+        }
+        mobile_tokens::capsule_sides(
+          mobile_tokens::cap_compact_pad,
+          lead_clear=if lead_name != "" { glyph_clear(lead_name, mobile_tokens::cap_compact_glyph, .Medium).0 } else { 0.0 },
+          lead_glyph=lead_name != "",
+        )
+      }))
+      match active_icon {
+        Some(act_name) => {
+          let act_g = Glyph(face, name=act_name, size=mobile_tokens::cap_compact_glyph, ink_by=fn() { ink(face) }, optical=true)
+          let _ = act_g.laid_nowhere(view::Live::By(fn() { !active() }))
+          if icon != "" {
+            let idle_g = Glyph(face, name=icon, size=mobile_tokens::cap_compact_glyph, ink_by=fn() { ink(face) }, optical=true)
+            let _ = idle_g.laid_nowhere(view::Live::By(active))
+          }
+        }
+        None =>
+        if icon != "" {
+          let _ = Glyph(face, name=icon, size=mobile_tokens::cap_compact_glyph, ink_by=fn() { ink(face) }, optical=true)
+        }
+      }
+      let _ = Label(face, text=label, style=mobile_tokens::TextStyle::Subheadline, weight=mobile_tokens::w_choice, ink_by=fn() { ink(face) }, lines=Lines::One).words_trim(view::Live::Is(true))
+    })
+  })
+}

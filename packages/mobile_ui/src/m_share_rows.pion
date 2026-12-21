@@ -1,0 +1,232 @@
+///| Rows of shares: where a whole came from, one row a part. Each row is a list row (`Row`: the part's name, its count
+///| in grey at its end) over a progress bar (`progress_bar`, the accent: its share of the whole) and that share in per
+///| cent at the bar's end (Footnote, secondary, figures one width, in a column as wide on every row, so every bar ends
+///| at the same place). A screen reader hears each row whole, in one sentence: "Share link, 1,204, 42%".
+///|
+///| The whole is the sum of the parts as they are (nothing given apart from them), each bar its exact share of it.
+///|
+///| Whole per cents (`share_percents`, the working out): whole numbers that add up to exactly `100` by largest
+///| remainder (each share rounded down, then the points left over given one each to the shares that lost the most in
+///| rounding, the first of them where two lost as much), so a list never comes to `33 + 33 + 33`.
+///|
+///| What is shown (`share_percent_text`, the showing): that whole per cent and `%`, but `<1%` for a part that is
+///| something and rounds to none, and `>99%` for one that rounds to all while other parts are something (10 of 10,000
+///| beside 9,990: `<1%` and `>99%`, never `0%` nor `100%`); a part of nothing `0%`. Where the parts come to nothing
+///| (none, or every one `0`), the rows give way to one line of words (`empty`). A count that is not a number, or under
+///| `0`, is taken as `0`.
+///|
+///| The parts are asked for once per change of them and worked out then into one line a row; each part is kept by its
+///| key (`View::each`) and told only its own line: another set of parts with the same keys (another month chosen) hands
+///| each row its new count and share, its bar sliding there on `m_move` from where it is drawn (the progress bar's own
+///| way); nothing is built again.
+
+import "mobile_tokens"
+import "signals"
+import "view"
+
+///| One part of a whole: `key` tells it apart from the others (kept by it), `name` is what it is called, `value` how
+///| many it counted.
+#derive(Eq)
+pub struct Share {
+  key : String
+  name : String
+  value : Double
+}
+
+///| A part of a whole (`Share`).
+pub fn share(key~ : String, name~ : String, value~ : Double) -> Share {
+  Share::{ key, name, value }
+}
+
+///| `x` as a part counts: `0` where it is not a number, infinite, or under `0`.
+fn m_share_kept(x : Double) -> Double {
+  if x == x && x > 0.0 && x < 1.0e300 { x } else { 0.0 }
+}
+
+///| The sum of `values` as parts count (`m_share_kept`).
+pub fn share_total(values : Array[Double]) -> Double {
+  let mut t = 0.0
+  for x in values {
+    t = t + m_share_kept(x)
+  }
+  t
+}
+
+///| The whole per cents of `values` that add up to exactly `100` (largest remainder; see above), each in its place;
+///| all `0` where they come to nothing.
+pub fn share_percents(values : Array[Double]) -> Array[Int] {
+  let n = values.length()
+  let total = share_total(values)
+  let out : Array[Int] = []
+  let rest : Array[Double] = []
+  if !(total > 0.0) {
+    for _i = 0; _i < n; _i = _i + 1 {
+      out.push(0)
+    }
+    return out
+  }
+  let mut given = 0
+  for x in values {
+    let exact = m_share_kept(x) / total * 100.0
+    let down = exact.floor()
+    out.push(down.to_int())
+    rest.push(exact - down)
+    given = given + down.to_int()
+  }
+  // (the points left over, one each, to the largest remainders; the first of equal ones first)
+  let mut left = 100 - given
+  while left > 0 {
+    let mut best = -1
+    for i = 0; i < n; i = i + 1 {
+      if rest[i] >= 0.0 && (best < 0 || rest[i] > rest[best]) {
+        best = i
+      }
+    }
+    if best < 0 {
+      break
+    }
+    out[best] = out[best] + 1
+    rest[best] = -1.0
+    left = left - 1
+  }
+  out
+}
+
+///| A part's per cent as shown (the showing, apart from the whole per cents worked out above): `pct` (from
+///| `share_percents`) and `%`; but `<1%` where the part is something (`value > 0`) that rounds to none, and `>99%`
+///| where it rounds to all of the whole (`100`) while it is not the only part that is something (`parts`, how many
+///| are over `0`: counted, never told by comparing it with the sum, which a part far over the rest rounds to, `1e20`
+///| beside `1`). So a part is never shown as all or none of what it is not. The whole per cents still add up to
+///| `100`; what is shown of the two ends says only that they are near it.
+pub fn share_percent_text(pct : Int, value : Double, parts : Int) -> String {
+  let v = m_share_kept(value)
+  if pct == 0 && v > 0.0 {
+    "<1%"
+  } else if pct >= 100 && parts > 1 {
+    ">99%"
+  } else {
+    "\{pct}%"
+  }
+}
+
+///| What a screen reader says of a share row, whole: its name, its count and its per cent. In Chinese where its name
+///| is.
+pub fn share_said(name : String, value : String, percent : String) -> String {
+  if trend_cjk(name) { "\{name}，\{value}，\{percent}" } else { "\{name}, \{value}, \{percent}" }
+}
+
+///| One share row: `name` and its count `value` (shown as given) on a list row, under them a bar of `share` (`0 … 1`,
+///| followed: it slides to a new one) and `percent` (shown as given) at its end; said whole (`share_said`). When
+///| `primary_share` is given and returns `Some(p)` (`0 … 1`), splits the filled bar into an accent primary segment
+///| (`share * p`) followed by a secondary muted segment (`share * (1 - p)`).
+#render_thread
+pub fn ShareRow(
+  parent : view::View,
+  name~ : () -> String,
+  value~ : () -> String,
+  share~ : () -> Double,
+  percent~ : () -> String,
+  primary_share? : () -> Option[Double],
+) -> view::View {
+  parent.box(fn(item : view::View) -> Unit {
+    let _ = item
+    .fills_across(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .padding(view::Live::Is((0.0, 0.0, 0.0, mobile_tokens::share_row_foot)))
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Text, label=share_said(name(), value(), percent()))) }))
+    // (said whole by the row: a node said by a name of its own is one to a screen reader, what it holds is not told
+    // again; the test reads what the reader is told)
+    let _ = Row(item, title=name, trailing=Trailing::Value(value))
+    let _ = item.box(fn(line : view::View) -> Unit {
+      let _ = line
+      .row(view::Live::Is(true))
+      .fills_across(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .padding(page_x_padding(line))
+      .gap(view::Live::Is(mobile_tokens::share_bar_gap))
+      // (the bar in a box that gives way across: the bar fills the box across, the box stands on the line's middle)
+      let _ = line.box(fn(b : view::View) -> Unit {
+        let _ = gives_way(b).box(fn(bar : view::View) -> Unit {
+          match primary_share {
+            Some(ps) => { let _ = split_progress_bar(bar, value=share, primary=ps) }
+            None => { let _ = progress_bar(bar, value=share) }
+          }
+        })
+      })
+      let _ = line.box(fn(p : view::View) -> Unit {
+        let _ = p
+        .width(view::Live::By(fn() { Some(mobile_tokens::share_pct_w * mobile_tokens::type_scale()) }))
+        .shrink(view::Live::Is(0.0))
+        .lines_up(view::Live::Is(Some(view::Along::End)))
+        let _ = Label(p, text=percent, style=.Footnote, ink=.Secondary, tabular=true, lines=Lines::One)
+      })
+    })
+  })
+}
+
+///| One row as the parts come to it, worked out once per change of the parts: its name, its count as shown, its exact
+///| share of the whole (`0 … 1`) and its per cent as shown. A row is told again only as this comes out otherwise.
+#derive(Eq)
+struct ShareLine {
+  key : String
+  name : String
+  value : String
+  fraction : Double
+  percent : String
+}
+
+///| The rows `shares` come to (none where they come to nothing), their counts shown by `shown`: the whole and the
+///| whole per cents worked out once for all of them.
+fn m_share_lines(shares : Array[Share], shown : (Double) -> String) -> Array[ShareLine] {
+  let values : Array[Double] = []
+  for s in shares {
+    values.push(s.value)
+  }
+  let total = share_total(values)
+  let out : Array[ShareLine] = []
+  if !(total > 0.0) {
+    return out
+  }
+  let pcts = share_percents(values)
+  let mut parts = 0
+  for x in values {
+    if m_share_kept(x) > 0.0 {
+      parts = parts + 1
+    }
+  }
+  for i = 0; i < shares.length(); i = i + 1 {
+    let s = shares[i]
+    let v = m_share_kept(s.value)
+    out.push(ShareLine::{ key: s.key, name: s.name, value: shown(v), fraction: v / total, percent: share_percent_text(pcts[i], v, parts) })
+  }
+  out
+}
+
+///| The rows of `shares` (followed: asked once per change, each row kept by its key and told only its own line),
+///| their counts shown by `shown` (`month_count_text` unless said), the whole the sum of them; where they come to
+///| nothing, `empty` alone in their place (one line of grey words, `page_x` in).
+#render_thread
+pub fn ShareRows(
+  parent : view::View,
+  shares~ : () -> Array[Share],
+  empty~ : () -> String,
+  shown~ : (Double) -> String = month_count_text,
+) -> view::View {
+  parent.box(fn(list : view::View) -> Unit {
+    let _ = list.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+    // (the parts asked for once per change of them; every row reads its own line, never the parts)
+    let lines = signals::computed_ref(fn(_) { m_share_lines(shares(), shown) })
+    list.each(fn() { lines.get() }, fn(l : ShareLine) -> String { l.key }, fn(cell : view::View, l : signals::Signal[ShareLine]) -> Unit {
+      let _ = ShareRow(cell, name=fn() { l.get().name }, value=fn() { l.get().value }, share=fn() { l.get().fraction }, percent=fn() {
+        l.get().percent
+      })
+    }, at_once=true)
+    let _ = list.box(fn(e : view::View) -> Unit {
+      let _ = e
+      .fills_across(view::Live::Is(true))
+      .padding(page_x_padding(e, above=mobile_tokens::sp_12, below=mobile_tokens::sp_12))
+      .laid_nowhere(view::Live::By(fn() { lines.get().length() > 0 }))
+      let _ = Label(e, text=empty, style=.Footnote, ink=.Secondary, wrap=true)
+    })
+  })
+}

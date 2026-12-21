@@ -1,0 +1,628 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Two questions: the first with four answers, the second with two (a tall card, then a short one).
+fn question_card_test_questions(zh~ : Bool = false) -> Array[Question] {
+  if zh {
+    return [
+      Question::new("有什么不能吃或不喜欢吃的吗？比如过敏、忌口或者特别讨厌的食材", options=["没有限制", "素食", "不吃乳制品", "无麸质"]),
+      Question::new("你愿意花多少时间做饭？", options=["越简单越好，几乎不用开火", "做点饭没问题"]),
+    ]
+  }
+  [
+    Question::new("Any foods you can't eat or don't like?", options=["No restrictions", "Vegetarian", "No dairy", "Gluten-free"]),
+    Question::new("How much cooking are you up for?", options=["Super easy, barely any cooking", "Some cooking is fine"]),
+  ]
+}
+
+///| What a phone made last told: answers given at the end, closes, presses on the page.
+struct QuestionCardTestLog {
+  done : signals::Ref[Array[Array[String]]]
+  closed : signals::Ref[Int]
+  page : signals::Ref[Int]
+}
+
+///|
+fn QuestionCardTestLog::new() -> QuestionCardTestLog {
+  QuestionCardTestLog::{ done: signals::ref_new([]), closed: signals::ref_new(0), page: signals::ref_new(0) }
+}
+
+///| A phone `w` by `h` (in a window `ww` wide: a phone's frame in a wide window), a conversation on it (a press on its
+///| button told to `log`) and `host`'s card on its foot.
+fn question_card_test_phone(
+  host : QuestionHost,
+  field : ui::Field,
+  log : QuestionCardTestLog,
+  w~ : Double = 393.0,
+  h~ : Double = 852.0,
+  ww? : Double,
+  hz~ : Double = 120.0,
+  dark~ : Bool = false,
+  android~ : Bool = false,
+) -> ui::Tester {
+  let win = ww.unwrap_or(w)
+  let side = (win - w) / 2.0
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      let _ = p.fill().padding(view::Live::Is((side, 0.0, side, 0.0)))
+      let _ = p.box(fn(frame : view::View) -> Unit {
+        mobile_tokens::provide_theme(frame, fn() { dark })
+        mobile_tokens::provide_platform(frame, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+        mobile_tokens::provide_safe_area(frame, 59.0, 34.0)
+        let _ = frame.fill().clip().ground(view::Live::By(fn() { mobile_tokens::theme(frame).canvas }))
+        let _ = frame.box(fn(page : view::View) -> Unit {
+          let _ = page.fill().padding(view::Live::Is((16.0, 80.0, 16.0, 0.0))).gap(view::Live::Is(12.0))
+          let _ = Body(page, text=fn() { "Give me a 2-day healthy meal plan" })
+          let _ = Button(page, label=fn() { "Copy" }, on_press=fn() { log.page.v = log.page.v + 1 })
+        })
+        let _ = QuestionCard(frame, host~, field~, on_done=fn(a : Array[String]) { log.done.v.push(a) }, on_close=fn() { log.closed.v = log.closed.v + 1 })
+      })
+    })
+  }, w=win, h~, platform=if android { 2 } else { 1 }, dark~)
+  t.set_frame_period(1000.0 / hz)
+  let _ = t.frames(3, ms=16.0)
+  t
+}
+
+///| The card as drawn: left, top, width, height (its ground as the compositor draws it, as tall as its height going
+///| on has it); `None` while none is drawn.
+fn question_card_test_card(t : ui::Tester, dark~ : Bool = false) -> Option[(Double, Double, Double, Double)] {
+  let th = mobile_tokens::Theme::of(dark)
+  for d in t.drawn() {
+    if d.ground == th.floating && d.w > 200.0 && d.shadow == (th.shadow_float.blur, th.shadow_float.dy, th.shadow_float.ink) {
+      let g = match ui::view_tree() {
+        Some(tree) => tree.ground_drawn_of(d.id)
+        None => view::ground_as_laid
+      }
+      return Some((d.x + g.dx, d.y + g.dy, d.w + g.dw, d.h + g.dh))
+    }
+  }
+  None
+}
+
+///| `n` frames of `1000 / hz`, the card after each (`(0, 2000, 0, 0)` while none is drawn).
+fn question_card_test_track(t : ui::Tester, n : Int, hz : Double, before~ : (Int) -> Unit = fn(_i) { () }) -> Array[(Double, Double, Double, Double)] {
+  let out : Array[(Double, Double, Double, Double)] = []
+  for i = 0; i < n; i = i + 1 {
+    before(i)
+    let _ = t.frame(ms=1000.0 / hz)
+    out.push(question_card_test_card(t).unwrap_or((0.0, 2000.0, 0.0, 0.0)))
+  }
+  out
+}
+
+///| The most the card's top moves between two frames of `seen`.
+fn question_card_test_step(seen : Array[(Double, Double, Double, Double)]) -> Double {
+  let mut most = 0.0
+  for i = 1; i < seen.length(); i = i + 1 {
+    let d = (seen[i].1 - seen[i - 1].1).abs()
+    most = if d > most { d } else { most }
+  }
+  most
+}
+
+///|
+fn question_card_test_say(seen : Array[(Double, Double, Double, Double)]) -> String {
+  let parts : Array[String] = []
+  for i, f in seen {
+    parts.push("\{i}:\{(f.1 * 10.0).round() / 10.0}+\{(f.3 * 10.0).round() / 10.0}")
+  }
+  parts.join(" ")
+}
+
+///|
+fn question_card_test_near(a : Double, b : Double, tol~ : Double = 0.6) -> Bool {
+  (a - b).abs() <= tol
+}
+
+///| The accent disc of the send button as drawn: its width and how opaque it is seen (`(0, 0)` while none).
+fn question_card_test_send(t : ui::Tester, dark~ : Bool = false) -> (Double, Double) {
+  let accent = mobile_tokens::Theme::of(dark).accent
+  let mut best = (0.0, 0.0)
+  for d in t.drawn() {
+    if d.ground == accent && d.w <= mobile_tokens::send_d + 0.01 && d.w > best.0 && d.radius >= d.w / 2.0 - 0.01 {
+      best = (d.w, mobile_audit::seen_alpha(d))
+    }
+  }
+  best
+}
+
+///| Settled: enough frames for every spring and fade.
+fn question_card_test_settle(t : ui::Tester) -> Unit {
+  let _ = t.frames(90, ms=1000.0 / 120.0)
+}
+
+test "question card: asked, it rises from under the foot to stand chrome_x off its sides over the foot's room, on the compositor; the conversation over it still takes presses; then nothing" {
+  let host = QuestionHost::new()
+  let log = QuestionCardTestLog::new()
+  let t = question_card_test_phone(host, ui::Field::new(), log)
+  debug_assert(question_card_test_card(t) is None, "nothing drawn before it is asked")
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { host.ask(question_card_test_questions()) }, frames=90, exempt=3, label="card rises")
+  match question_card_test_card(t) {
+    Some((x, y, w, h)) => {
+      debug_assert(question_card_test_near(x, 16.0) && question_card_test_near(w, 393.0 - 32.0), "its sides: \{x} \{w}")
+      debug_assert(question_card_test_near(y + h, 852.0 - 28.0), "on the foot's room: \{y + h}")
+      debug_assert(h > 250.0 && h < 520.0, "as tall as the question and its four answers: \{h}")
+    }
+    None => abort("no card")
+  }
+  for label in ["Previous question", "Next question", "Close", "No restrictions", "Vegetarian", "No dairy", "Gluten-free"] {
+    debug_assert(t.all(view::Role::Button, label=label).length() == 1, "\{label} there")
+  }
+  debug_assert(t.all(view::Role::TextField, label="Type your answer...").length() == 1, "the writing line there")
+  // (not modal: the page over it takes a press)
+  t.click(view::Role::Button, label="Copy")
+  debug_assert(log.page.v == 1, "the page took the press")
+  debug_assert(signals::untracked(fn() { host.is_open() }), "still up")
+  mobile_audit::assert_aligned(t, label="card up")
+  mobile_audit::assert_idle_quiet(t, label="card up")
+  t.dispose()
+}
+
+test "question card: an answer pressed goes on to the next question, a shorter card: its foot and sides stay, its top goes there frame by frame from where it is drawn on the compositor; ‹ back makes it as tall again, at 120Hz and 240Hz" {
+  for hz in [120.0, 240.0] {
+    let host = QuestionHost::new()
+    let log = QuestionCardTestLog::new()
+    let t = question_card_test_phone(host, ui::Field::new(), log, hz~)
+    host.ask(question_card_test_questions())
+    let _ = t.frames((hz * 0.9).to_int(), ms=1000.0 / hz)
+    let tall = question_card_test_card(t).unwrap_or((0.0, 0.0, 0.0, 0.0))
+    t.click(view::Role::Button, label="Vegetarian")
+    debug_assert(signals::untracked(fn() { host.step() }) == 1, "\{hz}: on the second question")
+    debug_assert(host.answers()[0] == "Vegetarian", "\{hz}: the answer kept")
+    let seen = question_card_test_track(t, (hz * 0.8).to_int(), hz)
+    let say = question_card_test_say(seen)
+    for f in seen {
+      debug_assert(question_card_test_near(f.1 + f.3, tall.1 + tall.3) && question_card_test_near(f.0, tall.0) && question_card_test_near(f.2, tall.2), "\{hz}: its foot and sides stay: \{say}")
+    }
+    let end = seen[seen.length() - 1]
+    debug_assert(end.3 < tall.3 - 80.0, "\{hz}: shorter: \{tall.3} to \{end.3}")
+    // (the first frame drawn after the press is still about as tall as it was: its height goes on, never a cut)
+    debug_assert(seen[0].3 > tall.3 - (tall.3 - end.3) * 0.5, "\{hz}: from the height it had: \{say}")
+    debug_assert(question_card_test_step(seen) < (tall.3 - end.3) * 0.4, "\{hz}: nothing jumps: \{say}")
+    // (frames after: the same way on, its top moving every frame till it lands)
+    let mut moving = 0
+    for i = 1; i < seen.length(); i = i + 1 {
+      if (seen[i].1 - seen[i - 1].1).abs() > 0.01 {
+        moving = moving + 1
+      }
+    }
+    debug_assert(moving >= (hz * 0.12).to_int(), "\{hz}: drawn on its way over frames: \{moving}")
+    // (back: as tall again, from where it is drawn)
+    let back = question_card_test_track(t, (hz * 0.8).to_int(), hz, before=fn(i) {
+      if i == 0 {
+        t.click(view::Role::Button, label="Previous question")
+      }
+    })
+    let bend = back[back.length() - 1]
+    debug_assert(question_card_test_near(bend.3, tall.3), "\{hz}: back as tall: \{question_card_test_say(back)}")
+    debug_assert(question_card_test_step(back) < (tall.3 - end.3) * 0.4, "\{hz}: back, nothing jumps: \{question_card_test_say(back)}")
+    debug_assert(signals::untracked(fn() { host.step() }) == 0, "\{hz}: back on the first")
+    mobile_audit::assert_idle_quiet(t, label="\{hz} after steps")
+    t.dispose()
+  }
+}
+
+test "question card: going to another question lays out once and draws the rest of the way on the compositor, at 120Hz and 240Hz" {
+  for hz in [120.0, 240.0] {
+    let host = QuestionHost::new()
+    let log = QuestionCardTestLog::new()
+    let t = question_card_test_phone(host, ui::Field::new(), log, hz~)
+    host.ask(question_card_test_questions())
+    let _ = t.frames((hz * 0.9).to_int(), ms=1000.0 / hz)
+    let _ = mobile_audit::assert_motion_composited(t, during=fn() { host.go(1) }, frames=(hz * 0.8).to_int(), exempt=2, label="\{hz} to the short question")
+    let _ = mobile_audit::assert_motion_composited(t, during=fn() { host.go(0) }, frames=(hz * 0.8).to_int(), exempt=2, label="\{hz} back to the tall one")
+    let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { host.go(1) }, probe=fn() { question_card_test_card(t).unwrap_or((0.0, 2000.0, 0.0, 0.0)).1 }, ms=600.0, min_frames=8, min_travel=60.0, label="\{hz} host draws the way")
+    t.dispose()
+  }
+}
+
+test "question card: › and ‹ pressed fast, mid-way, it turns from the height drawn with the speed it had, never a jump, and lands on the last question's height, at 120Hz and 240Hz" {
+  for hz in [120.0, 240.0] {
+    let host = QuestionHost::new()
+    let log = QuestionCardTestLog::new()
+    let t = question_card_test_phone(host, ui::Field::new(), log, hz~)
+    host.ask(question_card_test_questions())
+    let _ = t.frames((hz * 0.9).to_int(), ms=1000.0 / hz)
+    let tall = question_card_test_card(t).unwrap_or((0.0, 0.0, 0.0, 0.0))
+    host.go(1)
+    let _ = t.frames((hz * 0.9).to_int(), ms=1000.0 / hz)
+    let short = question_card_test_card(t).unwrap_or((0.0, 0.0, 0.0, 0.0))
+    host.go(0)
+    let _ = t.frame(ms=1000.0 / hz)
+    // (the presses come every 70ms, each before the way before it lands)
+    let every = (hz * 0.07).to_int()
+    let seen = question_card_test_track(t, (hz * 1.0).to_int(), hz, before=fn(i) {
+      if i == every {
+        t.click(view::Role::Button, label="Next question")
+      } else if i == 2 * every {
+        t.click(view::Role::Button, label="Previous question")
+      } else if i == 3 * every {
+        t.click(view::Role::Button, label="Next question")
+      }
+    })
+    let say = question_card_test_say(seen)
+    let span = tall.3 - short.3
+    debug_assert(question_card_test_step(seen) < span * 0.25, "\{hz}: never a jump: \{say}")
+    for f in seen {
+      debug_assert(question_card_test_near(f.1 + f.3, tall.1 + tall.3), "\{hz}: its foot kept: \{say}")
+      debug_assert(f.3 >= short.3 - 1.0 && f.3 <= tall.3 + 1.0, "\{hz}: between the two heights: \{say}")
+    }
+    // (turned at each press: the frame after it is drawn on from the one before, as fast as it went then)
+    for k in [every, 2 * every, 3 * every] {
+      let was = seen[k - 1].3 - seen[k - 2].3
+      let now = seen[k].3 - seen[k - 1].3
+      debug_assert((now - was).abs() < span * 0.12, "\{hz}: at frame \{k} it goes on as fast: \{was} then \{now}: \{say}")
+    }
+    let end = seen[seen.length() - 1]
+    debug_assert(question_card_test_near(end.3, short.3), "\{hz}: lands on the second question's height: \{end.3} \{short.3}")
+    debug_assert(signals::untracked(fn() { host.step() }) == 1, "\{hz}: on the second question")
+    // (only the second question's words are drawn once it rests: never words over words)
+    debug_assert(t.all(view::Role::Button, label="Vegetarian").length() == 0, "\{hz}: the first question let go of")
+    mobile_audit::assert_idle_quiet(t, label="\{hz} after fast steps")
+    t.dispose()
+  }
+}
+
+///| How opaque the words `s` are seen (the most of any drawn so) and how big they are drawn then; `(0, 1)` where none.
+fn question_card_test_seen(t : ui::Tester, s : String) -> (Double, Double) {
+  let mut best = (0.0, 1.0)
+  for d in t.drawn() {
+    let a = mobile_audit::seen_alpha(d)
+    if d.words == s && a > best.0 {
+      let k = match ui::view_tree() {
+        Some(tree) => tree.drawn_scale(d.id)
+        None => 1.0
+      }
+      best = (a, k)
+    }
+  }
+  best
+}
+
+///|
+let question_card_test_q1 : String = "Any foods you can't eat or don't like?"
+
+///|
+let question_card_test_q2 : String = "How much cooking are you up for?"
+
+test "question card: going to another question the next crosses over the one it leaves from its first frame, never scaled, the two together always more than half seen (never an empty card), the card's height going on the same while, at 120Hz and 240Hz" {
+  for hz in [120.0, 240.0] {
+    let host = QuestionHost::new()
+    let log = QuestionCardTestLog::new()
+    let t = question_card_test_phone(host, ui::Field::new(), log, hz~)
+    host.ask(question_card_test_questions())
+    let _ = t.frames((hz * 0.9).to_int(), ms=1000.0 / hz)
+    let tall = question_card_test_card(t).unwrap_or((0.0, 2000.0, 0.0, 0.0))
+    host.go(1)
+    let mut overlapped = false
+    let mut grew = false
+    let mut shrank = false
+    let mut early = (0.0, 0.0)
+    let mut early_h = tall.3
+    let say : Array[String] = []
+    for i = 0; i < (hz * 0.4).to_int(); i = i + 1 {
+      let _ = t.frame(ms=1000.0 / hz)
+      let (a, sa) = question_card_test_seen(t, question_card_test_q1)
+      let (b, sb) = question_card_test_seen(t, question_card_test_q2)
+      say.push("\{i}:\{(a * 100.0).round() / 100.0}/\{(b * 100.0).round() / 100.0}")
+      debug_assert((if a > b { a } else { b }) >= 0.25 && a + b - a * b >= 0.6, "\{hz}: frame \{i}, never an empty card: \{say.join(" ")}")
+      if i == 1 {
+        early = (a, b)
+        early_h = question_card_test_card(t).unwrap_or(tall).3
+      }
+      if a > 0.05 && b > 0.05 {
+        overlapped = true
+      }
+      // (faded, never scaled: a scale would lay it out again on every frame)
+      debug_assert((sa - 1.0).abs() < 0.0001 && (sb - 1.0).abs() < 0.0001, "\{hz}: frame \{i}, drawn whole: \{sa} \{sb}")
+      if b > 0.05 && b < 0.9 {
+        grew = true
+      }
+      if a > 0.05 && a < 0.9 {
+        shrank = true
+      }
+    }
+    debug_assert(early.1 > 0.0 && early.0 > 0.25, "\{hz}: the next in from its first frames, over the one it leaves: \{early.0} \{early.1}")
+    debug_assert(early_h < tall.3 - 0.01, "\{hz}: the card's height on its way from the same frames: \{tall.3} then \{early_h}")
+    debug_assert(overlapped && grew && shrank, "\{hz}: the two crossed over one another: \{say.join(" ")}")
+    let _ = t.frames((hz * 0.6).to_int(), ms=1000.0 / hz)
+    let (a, _) = question_card_test_seen(t, question_card_test_q1)
+    let (b, sb) = question_card_test_seen(t, question_card_test_q2)
+    debug_assert(a == 0.0 && b > 0.99 && (sb - 1.0).abs() < 0.0001, "\{hz}: the next alone, whole: \{a} \{b} \{sb}")
+    debug_assert(t.all(view::Role::Button, label="Vegetarian").length() == 0, "\{hz}: the one left let go of")
+    mobile_audit::assert_idle_quiet(t, label="\{hz} after the cross-fade")
+    t.dispose()
+  }
+}
+
+test "question card: › and ‹ pressed fast, every frame the two questions together more than half seen, each fade going on from where it is; it lands on the last pressed alone, at 120Hz and 240Hz" {
+  for hz in [120.0, 240.0] {
+    let host = QuestionHost::new()
+    let log = QuestionCardTestLog::new()
+    let t = question_card_test_phone(host, ui::Field::new(), log, hz~)
+    host.ask(question_card_test_questions())
+    let _ = t.frames((hz * 0.9).to_int(), ms=1000.0 / hz)
+    // (a press every 40ms, each before the cross-fade before it ends)
+    let every = (hz * 0.04).to_int()
+    let say : Array[String] = []
+    for i = 0; i < (hz * 0.8).to_int(); i = i + 1 {
+      if i == 0 || i == 2 * every {
+        t.click(view::Role::Button, label="Next question")
+      } else if i == every || i == 3 * every {
+        t.click(view::Role::Button, label="Previous question")
+      } else if i == 4 * every {
+        t.click(view::Role::Button, label="Next question")
+      }
+      let _ = t.frame(ms=1000.0 / hz)
+      let (a, _) = question_card_test_seen(t, question_card_test_q1)
+      let (b, _) = question_card_test_seen(t, question_card_test_q2)
+      say.push("\{i}:\{(a * 100.0).round() / 100.0}/\{(b * 100.0).round() / 100.0}")
+      debug_assert((if a > b { a } else { b }) >= 0.25 && a + b - a * b >= 0.6, "\{hz}: frame \{i}, never an empty card: \{say.join(" ")}")
+    }
+    let (a, _) = question_card_test_seen(t, question_card_test_q1)
+    let (b, _) = question_card_test_seen(t, question_card_test_q2)
+    debug_assert(signals::untracked(fn() { host.step() }) == 1 && a == 0.0 && b > 0.99, "\{hz}: on the second alone: \{a} \{b}")
+    mobile_audit::assert_idle_quiet(t, label="\{hz} after fast cross-fades")
+    t.dispose()
+  }
+}
+
+test "question card: words written pop the send disc in scaled and faded, cleared it goes back out; sent, they answer the question shown" {
+  let host = QuestionHost::new()
+  let log = QuestionCardTestLog::new()
+  let field = ui::Field::new()
+  let t = question_card_test_phone(host, field, log)
+  host.ask(question_card_test_questions())
+  question_card_test_settle(t)
+  debug_assert(t.all(view::Role::Button, label="Send").length() == 0, "no send disc while empty")
+  field.set("10 minutes cooking")
+  let _ = t.frames(2, ms=1000.0 / 120.0)
+  let (w_mid, _) = question_card_test_send(t)
+  debug_assert(w_mid > 0.0 && w_mid < mobile_tokens::send_d - 0.01, "on its way in, scaled: \{w_mid}")
+  question_card_test_settle(t)
+  let (w_in, a_in) = question_card_test_send(t)
+  debug_assert(question_card_test_near(w_in, mobile_tokens::send_d, tol=0.01) && a_in > 0.99, "in, whole: \{w_in} \{a_in}")
+  let (_, _, sw, sh) = t.all(view::Role::Button, label="Send")[0].rect
+  debug_assert(sw >= 44.0 && sh >= 44.0, "a finger reaches it: \{sw} \{sh}")
+  let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { field.set("") }, probe=fn() { question_card_test_send(t).0 }, ms=500.0, min_frames=4, min_travel=0.0, label="send disc out")
+  question_card_test_settle(t)
+  debug_assert(t.all(view::Role::Button, label="Send").length() == 0, "gone once cleared")
+  // (back in, and sent: the answer to the first question, the field emptied, on to the second)
+  field.set("No mushrooms")
+  question_card_test_settle(t)
+  t.click(view::Role::Button, label="Send")
+  debug_assert(host.answers()[0] == "No mushrooms", "the words the answer: " + host.answers().join(","))
+  debug_assert(field.text() == "", "emptied")
+  debug_assert(signals::untracked(fn() { host.step() }) == 1, "on to the second")
+  question_card_test_settle(t)
+  mobile_audit::assert_idle_quiet(t, label="after send")
+  t.dispose()
+}
+
+test "question card: the last answer given, on_done is told every answer and the card goes down from where it is drawn; × closes it unanswered; Back closes it" {
+  for how in ["done", "close", "back"] {
+    let host = QuestionHost::new()
+    let log = QuestionCardTestLog::new()
+    let t = question_card_test_phone(host, ui::Field::new(), log)
+    host.ask(question_card_test_questions())
+    question_card_test_settle(t)
+    if how == "done" {
+      t.click(view::Role::Button, label="No dairy")
+      question_card_test_settle(t)
+    }
+    let rest = question_card_test_card(t).unwrap_or((0.0, 0.0, 0.0, 0.0))
+    match how {
+      "done" => t.click(view::Role::Button, label="Some cooking is fine")
+      "close" => t.click(view::Role::Button, label="Close")
+      _ => t.back()
+    }
+    let seen = question_card_test_track(t, 60, 120.0)
+    let mut was = rest.1
+    for f in seen {
+      if f.1 < 1999.0 {
+        debug_assert(f.1 >= was - 0.01, "\{how}: down, never up: \{question_card_test_say(seen)}")
+        debug_assert(f.1 - was < 60.0, "\{how}: on its way, never a jump: \{question_card_test_say(seen)}")
+        was = f.1
+      }
+    }
+    question_card_test_settle(t)
+    debug_assert(!signals::untracked(fn() { host.is_open() }) && question_card_test_card(t) is None, "\{how}: gone")
+    match how {
+      "done" => {
+        debug_assert(log.done.v.length() == 1 && log.done.v[0] == ["No dairy", "Some cooking is fine"], "\{how}: every answer told once: \{log.done.v.length()}")
+        debug_assert(log.closed.v == 0, "\{how}: not closed unanswered")
+      }
+      _ => debug_assert(log.closed.v == 1 && log.done.v.length() == 0, "\{how}: closed unanswered")
+    }
+    mobile_audit::assert_idle_quiet(t, label="\{how} gone")
+    t.dispose()
+  }
+}
+
+test "question card: closed part way up it turns back down from where it is drawn, never a jump" {
+  let host = QuestionHost::new()
+  let log = QuestionCardTestLog::new()
+  let t = question_card_test_phone(host, ui::Field::new(), log)
+  host.ask(question_card_test_questions())
+  let seen = question_card_test_track(t, 70, 120.0, before=fn(i) {
+    if i == 12 {
+      t.click(view::Role::Button, label="Close")
+    }
+  })
+  let mut most = 0.0
+  for i = 1; i < seen.length(); i = i + 1 {
+    if seen[i].1 < 1999.0 && seen[i - 1].1 < 1999.0 {
+      let d = (seen[i].1 - seen[i - 1].1).abs()
+      most = if d > most { d } else { most }
+    }
+  }
+  debug_assert(most < 40.0, "never a jump: \{question_card_test_say(seen)}")
+  question_card_test_settle(t)
+  debug_assert(!signals::untracked(fn() { host.is_open() }), "gone")
+  t.dispose()
+}
+
+test "question card: the keyboard coming and going, it goes to stand 8 over it and back on the foot's room from where it is drawn, never a jump" {
+  let host = QuestionHost::new()
+  let log = QuestionCardTestLog::new()
+  let field = ui::Field::new()
+  let t = question_card_test_phone(host, field, log)
+  host.ask(question_card_test_questions())
+  question_card_test_settle(t)
+  let rest = question_card_test_card(t).unwrap_or((0.0, 0.0, 0.0, 0.0))
+  field.focus()
+  t.set_ime_inset(300.0)
+  t.resize(393.0, 852.0 - 300.0)
+  let up = question_card_test_track(t, 90, 120.0)
+  let foot = fn(f : (Double, Double, Double, Double)) { f.1 + f.3 }
+  for i = 1; i < up.length(); i = i + 1 {
+    debug_assert((foot(up[i]) - foot(up[i - 1])).abs() < 60.0, "up: on its way: \{question_card_test_say(up)}")
+  }
+  debug_assert(foot(up[0]) > 852.0 - 300.0 - 8.0 + 30.0, "up: drawn from where it stood: \{foot(up[0])}")
+  debug_assert(question_card_test_near(foot(up[up.length() - 1]), 852.0 - 300.0 - mobile_tokens::qc_over_keyboard), "up: 8 over the keyboard: \{foot(up[up.length() - 1])}")
+  debug_assert(question_card_test_near(up[up.length() - 1].3, rest.3), "up: as tall")
+  t.set_ime_inset(0.0)
+  t.resize(393.0, 852.0)
+  let down = question_card_test_track(t, 90, 120.0)
+  for i = 1; i < down.length(); i = i + 1 {
+    debug_assert((foot(down[i]) - foot(down[i - 1])).abs() < 60.0, "down: on its way: \{question_card_test_say(down)}")
+  }
+  debug_assert(question_card_test_near(foot(down[down.length() - 1]), foot(rest)), "down: back on the foot's room")
+  // (the field let go of: no caret blinking)
+  field.let_go()
+  question_card_test_settle(t)
+  mobile_audit::assert_idle_quiet(t, label="keyboard gone")
+  t.dispose()
+}
+
+test "question card: held in a 402 by 874 phone's frame in a 1280 window it stays in the frame" {
+  let host = QuestionHost::new()
+  let log = QuestionCardTestLog::new()
+  let t = question_card_test_phone(host, ui::Field::new(), log, w=402.0, h=874.0, ww=1280.0)
+  host.ask(question_card_test_questions())
+  question_card_test_settle(t)
+  match question_card_test_card(t) {
+    Some((x, y, w, h)) => {
+      debug_assert(question_card_test_near(x, 439.0 + 16.0) && question_card_test_near(x + w, 439.0 + 402.0 - 16.0), "in the frame: \{x} \{x + w}")
+      debug_assert(question_card_test_near(y + h, 874.0 - 28.0), "on the frame's foot: \{y + h}")
+    }
+    None => abort("no card")
+  }
+  host.go(1)
+  question_card_test_settle(t)
+  match question_card_test_card(t) {
+    Some((x, _, w, _)) => debug_assert(question_card_test_near(x, 439.0 + 16.0) && question_card_test_near(w, 402.0 - 32.0), "the short card in the frame: \{x} \{w}")
+    None => abort("no card")
+  }
+  t.dispose()
+}
+
+test "question card: with motion reduced nothing travels: it fades in where it stands, each height at once" {
+  let host = QuestionHost::new()
+  let log = QuestionCardTestLog::new()
+  let t = question_card_test_phone(host, ui::Field::new(), log)
+  t.set_reduce_motion(true)
+  host.ask(question_card_test_questions())
+  let _ = t.frames(3, ms=1000.0 / 120.0)
+  let first = question_card_test_card(t).unwrap_or((0.0, 2000.0, 0.0, 0.0))
+  question_card_test_settle(t)
+  let rest = question_card_test_card(t).unwrap_or((0.0, 2000.0, 0.0, 0.0))
+  debug_assert(question_card_test_near(first.1, rest.1) && question_card_test_near(first.3, rest.3), "where it stands at once: \{first.1} \{rest.1}")
+  host.go(1)
+  let _ = t.frames(2, ms=1000.0 / 120.0)
+  // (the next question there at once, whole, the one before gone with it)
+  let (a, _) = question_card_test_seen(t, question_card_test_q1)
+  let (b, sb) = question_card_test_seen(t, question_card_test_q2)
+  debug_assert(a == 0.0 && b > 0.99 && (sb - 1.0).abs() < 0.0001, "the next at once: \{a} \{b} \{sb}")
+  let short = question_card_test_card(t).unwrap_or((0.0, 2000.0, 0.0, 0.0))
+  question_card_test_settle(t)
+  let short_rest = question_card_test_card(t).unwrap_or((0.0, 2000.0, 0.0, 0.0))
+  debug_assert(question_card_test_near(short.3, short_rest.3) && short.3 < rest.3 - 80.0, "the short height at once: \{short.3} \{short_rest.3}")
+  mobile_audit::assert_idle_quiet(t, label="reduced")
+  t.dispose()
+}
+
+test "question card: native in light and dark, iOS and Android; 320, 390 and 430 wide with long English and Chinese and Dynamic Type 1.3, nothing leaves the card; aligned; quiet at rest" {
+  for dark in [false, true] {
+    for android in [false, true] {
+      let host = QuestionHost::new()
+      let log = QuestionCardTestLog::new()
+      let field = ui::Field::new()
+      let t = question_card_test_phone(host, field, log, dark~, android~)
+      host.ask(question_card_test_questions())
+      question_card_test_settle(t)
+      let tag = (if dark { "dark" } else { "light" }) + (if android { " android" } else { " ios" })
+      debug_assert(question_card_test_card(t, dark~) is Some(_), "\{tag}: the card drawn")
+      mobile_audit::assert_mobile_native(t, label=tag, android~)
+      mobile_audit::assert_aligned(t, label=tag)
+      field.set("10 minutes cooking")
+      question_card_test_settle(t)
+      mobile_audit::assert_mobile_native(t, label=tag + " writing", android~)
+      mobile_audit::assert_idle_quiet(t, label=tag)
+      t.dispose()
+    }
+  }
+  for w in [320.0, 390.0, 430.0] {
+    for zh in [false, true] {
+      let host = QuestionHost::new()
+      let log = QuestionCardTestLog::new()
+      let t = question_card_test_phone(host, ui::Field::new(), log, w~)
+      host.ask(question_card_test_questions(zh~))
+      t.set_font_scale(1.3)
+      question_card_test_settle(t)
+      let tag = "\{w} \{if zh { "zh" } else { "en" }}"
+      let (cx, cy, cw, ch) = question_card_test_card(t).unwrap_or((0.0, 0.0, 0.0, 0.0))
+      debug_assert(question_card_test_near(cx, 16.0) && question_card_test_near(cw, w - 32.0), "\{tag}: its sides")
+      for b in t.all(view::Role::Button) {
+        if b.label == "Copy" {
+          continue
+        }
+        let (bx, by, bw, bh) = b.rect
+        debug_assert(bx >= cx - 6.01 && bx + bw <= cx + cw + 6.01 && by >= cy - 6.01 && by + bh <= cy + ch + 6.01, "\{tag}: \{b.label} inside the card")
+      }
+      for d in t.drawn() {
+        if d.words != "" && d.y > cy - 1.0 && d.y < cy + ch {
+          debug_assert(d.x >= cx - 0.01 && d.x + d.w <= cx + cw + 0.01, "\{tag}: words \"\{d.words}\" inside the card across")
+        }
+      }
+      mobile_audit::assert_mobile_native(t, label=tag)
+      mobile_audit::assert_aligned(t, label=tag)
+      t.dispose()
+    }
+  }
+}
+
+///|
+test "question card: on a wide window it is a phone's width, centred, never stretched across it; on a phone chrome_x in" {
+  let host = QuestionHost::new()
+  let log = QuestionCardTestLog::new()
+  let t = question_card_test_phone(host, ui::Field::new(), log, w=1280.0, h=800.0)
+  host.ask(question_card_test_questions())
+  question_card_test_settle(t)
+  match question_card_test_card(t) {
+    Some((x, y, w, h)) => {
+      debug_assert(w <= mobile_tokens::sheet_most_w + 0.5 && question_card_test_near(w, mobile_tokens::sheet_most_w), "a phone's width: \{w}")
+      debug_assert(question_card_test_near(x, (1280.0 - w) / 2.0), "centred: \{x}")
+      debug_assert(question_card_test_near(y + h, 800.0 - 28.0), "on the foot's room: \{y + h}")
+    }
+    None => abort("no card")
+  }
+  mobile_audit::assert_aligned(t, label="wide card")
+  mobile_audit::assert_idle_quiet(t, label="wide card")
+  t.dispose()
+  for pw in [320.0, 430.0] {
+    let host = QuestionHost::new()
+    let t = question_card_test_phone(host, ui::Field::new(), log, w=pw)
+    host.ask(question_card_test_questions())
+    question_card_test_settle(t)
+    match question_card_test_card(t) {
+      Some((x, _, w, _)) => debug_assert(question_card_test_near(x, mobile_tokens::chrome_x) && question_card_test_near(w, pw - 2.0 * mobile_tokens::chrome_x), "\{pw}: chrome_x in: \{x} \{w}")
+      None => abort("no card")
+    }
+    t.dispose()
+  }
+}

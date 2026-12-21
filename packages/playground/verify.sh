@@ -3,7 +3,7 @@
 #   bash packages/playground/verify.sh [out_dir]
 # Unit tests (native check, wasm32 check, every test), the web storage / deploy tests, the WebGPU build, a release
 # published by deploy.py, and real Chrome on WebGPU against it (webgpu_smoke.mjs, r17_verify.mjs). Leaves the site to
-# publish in <out_dir>/site and every log in <out_dir>. DEPS=1 also runs the pinned invar-mobile packages' own tests. Node and Chrome for Testing are fetched into
+# publish in <out_dir>/site and every log in <out_dir>. DEPS=1 also runs the workspace mobile packages' own tests. Node and Chrome for Testing are fetched into
 # ~/.cache/invar-component-tools when they are not on the machine (CHROME / a node on PATH win).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -69,16 +69,8 @@ if [ ! -f "$INVAR_ROOT/.done" ]; then
 fi
 export INVAR_ROOT
 
-# The pinned invar-mobile checkout (test_deploy.cjs reads mobile_tokens' palette from it)
-INVAR_MOBILE_REV=$(sed -n 's/^mobile_tokens = .*rev = "\([0-9a-f]\{40\}\)".*/\1/p' $D/pion.toml)
-INVAR_MOBILE_ROOT=$tools/invar-mobile-$INVAR_MOBILE_REV
-if [ ! -f "$INVAR_MOBILE_ROOT/.done" ]; then
-  step "fetch invar-mobile $INVAR_MOBILE_REV"
-  rm -rf "$INVAR_MOBILE_ROOT" && git init -q "$INVAR_MOBILE_ROOT"
-  git -C "$INVAR_MOBILE_ROOT" fetch -q --depth 1 https://github.com/AFK-surf/invar-mobile.git "$INVAR_MOBILE_REV"
-  git -C "$INVAR_MOBILE_ROOT" -c advice.detachedHead=false checkout -q FETCH_HEAD
-  touch "$INVAR_MOBILE_ROOT/.done"
-fi
+# Mobile packages live in this repository (test_deploy.cjs reads mobile_tokens' palette from it)
+INVAR_MOBILE_ROOT="${INVAR_MOBILE_ROOT:-$PWD}"
 export INVAR_MOBILE_ROOT
 
 step "format"
@@ -133,7 +125,7 @@ node $D/webgpu_smoke.mjs "$base" "$out/webgpu" 2>&1 | tee "$out/webgpu_smoke.log
 node $D/r17_verify.mjs "$base" "$out/r17" 2>&1 | tee "$out/r17_verify.log"
 
 if [ "${DEPS:-0}" = 1 ]; then
-  step "the pinned invar-mobile packages' own tests"
+  step "the workspace mobile packages' own tests"
   for p in mobile_tokens mobile_icon_pack mobile_ui mobile_pages mobile_audit; do
     $PIONC test --json "$INVAR_MOBILE_ROOT/packages/$p" > "$out/deps_$p.json" || true
     python3 $D/report.py "$out/deps_$p.json" > "$out/deps_$p.log"

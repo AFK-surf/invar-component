@@ -1,0 +1,489 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Anchor corner coordinates for `(x, y)` trigger on a `393x852` phone:
+///| - `right`: whether menu aligns its right edge (`c.x + c.w`) to trigger right edge
+///| - `above`: whether menu opens above trigger (bottom edge `c.y + c.h` anchored)
+fn menu_cont_anchor(c : view::Drawn, right : Bool, above : Bool) -> (Double, Double) {
+  let ax = if right { c.x + c.w } else { c.x }
+  let ay = if above { c.y + c.h } else { c.y }
+  (ax, ay)
+}
+
+///| The steepest a frame of `m_menu_fade_out` falls at `hz`: its ease-out curve's steepest (`1.72` on its first frames,
+///| CSS's ease-out), a frame of it, and a tenth over.
+fn menu_cont_max_step(hz : Double) -> Double {
+  1.75 * (1000.0 / hz) / mobile_tokens::menu_fade_out_ms * 1.1
+}
+
+///| How many frames at `hz` at the least `m_menu_fade_out` draws part way (between `0.02` and `0.98`): its eased ends
+///| (about a tenth of it each) left out, less the frame it starts on.
+fn menu_cont_min_part(hz : Double) -> Int {
+  (0.78 * mobile_tokens::menu_fade_out_ms / (1000.0 / hz)).floor().to_int() - 1
+}
+
+///| Verify every visible closing frame has overlapping smooth scale + unified group_alpha (words/icons/card in lockstep,
+///| zero empty shell, zero sudden word cut, zero anchor jump, zero layout, and zero post-close 2s idle wakeups).
+fn menu_cont_assert_close(
+  hz : Double,
+  trigger_x : Double,
+  trigger_y : Double,
+  right : Bool,
+  above : Bool,
+  close_way : String,
+  dark : Bool,
+) -> Unit {
+  let log : Array[String] = []
+  let host = MenuHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) {
+    menu_screen(root, host, trigger_x, trigger_y, fn() {
+      [
+        MenuItem::new("Sort by Date", on_press=fn() { log.push("date") }, icon="clock", checked=true),
+        MenuItem::new("Filter Active", on_press=fn() { log.push("filter") }, icon="sliders"),
+        MenuItem::new("Archive All", on_press=fn() { log.push("archive") }, icon="archive", section=true),
+      ]
+    }, dark=dark)
+  }, w=393.0, h=852.0, platform=1, dark=dark)
+  let period = 1000.0 / hz
+  t.set_frame_period(period)
+  let _ = t.frames(4, ms=period)
+  t.click(view::Role::Button, label="More")
+  let open_frames = (650.0 / period).round().to_int()
+  let _ = t.frames(open_frames, ms=period)
+
+  let c0 = match card_drawn(t) {
+    Some(c) => c
+    None => {
+      debug_assert(false, "\{close_way} @\{hz}Hz: menu did not open")
+      t.drawn()[0]
+    }
+  }
+  let (ax0, ay0) = menu_cont_anchor(c0, right, above)
+  let w0 = c0.w
+  debug_assert(w0 >= 247.0, "\{close_way} @\{hz}Hz: expected full open width, got \{w0}")
+
+  // Trigger close (for choice, hold 120ms first to also exercise MenuItem press-release + anti-double-trigger!)
+  let tag = "\{close_way} @\{hz}Hz (\{trigger_x.to_int()},\{trigger_y.to_int()})"
+  if close_way == "choice" {
+    let item = t.all(view::Role::MenuItem, label="Sort by Date")[0].rect
+    let ix = item.0 + item.2 * 0.5
+    let iy = item.1 + item.3 * 0.5
+    t.touch(0, ix, iy)
+    let hold_n = (120.0 / period).round().to_int()
+    let _ = t.frames(hold_n, ms=period)
+    t.touch(2, ix, iy)
+    // Immediate rapid second tap on same spot must NOT double-trigger the choice
+    t.touch(0, ix, iy)
+    t.touch(2, ix, iy)
+    debug_assert(log == ["date"], "\{tag}: choice must fire once (no double trigger), got \{log.join(",")}")
+  } else if close_way == "outside" {
+    let ox = if trigger_x > 200.0 { 20.0 } else { 370.0 }
+    let oy = if trigger_y > 400.0 { 100.0 } else { 780.0 }
+    t.touch(0, ox, oy)
+    t.touch(2, ox, oy)
+  } else {
+    t.back()
+  }
+
+  let mut last_w = w0
+  let mut last_a = 1.0
+  let mut frames = 0
+  let mut part_frames = 0
+  let mut overlap_frames = 0
+  let mut max_alpha_step = 0.0
+  let mut first_close_alpha = 1.0
+  let mut first_close_w = w0
+  let max_steps = (800.0 / period).round().to_int()
+
+  while is_open(host) && frames < max_steps {
+    let l0 = match ui::view_tree() {
+      Some(tree) => tree.work_count(view::TreeCount::Laid)
+      None => 0
+    }
+    if t.frame_as_host() {
+      frames = frames + 1
+      let l1 = match ui::view_tree() {
+        Some(tree) => tree.work_count(view::TreeCount::Laid)
+        None => 0
+      }
+      if is_open(host) {
+        debug_assert(l1 - l0 == 0, "\{tag}: closing frame \{frames} laid out \{l1 - l0} nodes")
+      }
+      match card_drawn(t) {
+        Some(c) => {
+          if frames == 1 {
+            first_close_alpha = c.alpha
+            first_close_w = c.w
+          }
+          // Monotonic shrink & fade
+          debug_assert(c.w <= last_w + 0.02, "\{tag}: width must only shrink: \{last_w} -> \{c.w}")
+          debug_assert(c.alpha <= last_a + 0.001, "\{tag}: alpha must only fall: \{last_a} -> \{c.alpha}")
+          // (the first frame drawn after the close can fall a frame on from it: its step two frames' worth)
+          let da = if frames == 1 { (last_a - c.alpha) / 2.0 } else { last_a - c.alpha }
+          if da > max_alpha_step {
+            max_alpha_step = da
+          }
+          // Anchor corner must remain locked (zero anchor jump)
+          let (ax, ay) = menu_cont_anchor(c, right, above)
+          debug_assert(
+            (ax - ax0).abs() < 0.25 && (ay - ay0).abs() < 0.25,
+            "\{tag}: anchor drifted on frame \{frames}: (\{ax0},\{ay0}) -> (\{ax},\{ay})",
+          )
+          // Overlapping scale & opacity progression
+          if c.alpha > 0.02 && c.alpha < 0.98 {
+            part_frames = part_frames + 1
+            if c.w < w0 - 1.0 {
+              overlap_frames = overlap_frames + 1
+            }
+          }
+          // Every visible card frame MUST draw all 3 row words at the EXACT same group alpha (zero empty shell!)
+          if c.alpha > 0.01 {
+            let mut word_hits = 0
+            for d in t.drawn() {
+              if d.words == "Sort by Date" || d.words == "Filter Active" || d.words == "Archive All" {
+                word_hits = word_hits + 1
+                let wa = mobile_audit::seen_alpha(d)
+                debug_assert(
+                  (wa - c.alpha).abs() < 0.015,
+                  "\{tag} frame \{frames}: word \"\{d.words}\" alpha \{wa} != card alpha \{c.alpha} (empty shell / phase split)",
+                )
+              }
+            }
+            debug_assert(
+              word_hits == 3,
+              "\{tag} frame \{frames}: expected all 3 words visible with card (alpha=\{c.alpha}), got \{word_hits}",
+            )
+          }
+          last_w = c.w
+          last_a = c.alpha
+        }
+        None => ()
+      }
+    }
+  }
+  debug_assert(!is_open(host) && t.all(view::Role::Menu).length() == 0, "\{tag}: must finish closing")
+  // Immediate fade + shrink overlap from frame 1 (no waiting for k<=0.15!)
+  debug_assert(first_close_alpha < 0.999 && first_close_w < w0 - 0.1, "\{tag}: close must start fading and shrinking immediately on frame 1 (alpha=\{first_close_alpha}, w=\{first_close_w}/\{w0})")
+  // (the fade's frames drawn part way: at 60Hz six at the least, never a two-frame blink)
+  let min_part = menu_cont_min_part(hz)
+  debug_assert(part_frames >= min_part, "\{tag}: expected >= \{min_part} smooth fading frames, got \{part_frames}")
+  debug_assert(overlap_frames >= min_part - 1, "\{tag}: opacity and scale must overlap across >= \{min_part - 1} frames, got \{overlap_frames}")
+  // (the eased fade's steepest frame, a tenth over: never a cliff)
+  let max_step_ok = menu_cont_max_step(hz)
+  debug_assert(max_alpha_step < max_step_ok, "\{tag}: alpha dropped too abruptly in 1 frame: \{max_alpha_step}")
+
+  // Closed, nothing wakes the host: a called-off way's `hand_at_end` goes with it (Invar's per-node cancellable
+  // deadlines), the card's `k` and a pressed item's release spring included; then 0 across 2000ms at rest.
+  let tail_wakes = mobile_audit::host_frames_over(t, 350.0)
+  debug_assert(tail_wakes == 0, "\{tag}: expected no host wake within 350ms of closing, got \{tail_wakes}")
+  let stray = mobile_audit::host_frames_over(t, 2000.0)
+  debug_assert(stray == 0, "\{tag}: expected 0 stray host wakeups over 2000ms after settle, got \{stray}")
+  t.dispose()
+}
+
+///|
+test "menu_close_continuity: 60Hz and 120Hz choice, outside press, and Back close smoothly with zero empty shell (0 wakes in first 350ms, 0 in post-2s)" {
+  for hz in [60.0, 120.0] {
+    for way in ["choice", "outside", "back"] {
+      menu_cont_assert_close(hz, 333.0, 59.0, true, false, way, way == "choice")
+    }
+  }
+}
+
+///|
+test "menu_close_continuity: all four screen corners keep exact anchor lock and phase-locked fade+shrink on close" {
+  // Top-right, top-left, bottom-right (opens above), bottom-left (opens above)
+  menu_cont_assert_close(120.0, 333.0, 59.0, true, false, "outside", false)
+  menu_cont_assert_close(120.0, 16.0, 59.0, false, false, "outside", false)
+  menu_cont_assert_close(120.0, 333.0, 740.0, true, true, "outside", false)
+  menu_cont_assert_close(120.0, 16.0, 740.0, false, true, "outside", false)
+}
+
+///|
+test "menu_close_continuity: mid-close reopen inherits current scale and opacity smoothly, then closes cleanly (0 wakes in first 350ms, 0 in post-2s)" {
+  let log : Array[String] = []
+  let host = MenuHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) {
+    menu_screen(root, host, 333.0, 59.0, fn() { sample_items(log) })
+  }, w=393.0, h=852.0, platform=1)
+  let period = 1000.0 / 120.0
+  t.set_frame_period(period)
+  let _ = t.frames(4, ms=period)
+  t.click(view::Role::Button, label="More")
+  let _ = t.frames(75, ms=period)
+  press_outside(t)
+  // Advance 3 frames @120Hz (~25ms into the close) -> card is already shrinking & fading (eased out: at once)
+  let _ = t.frames(3, ms=period)
+  let mid = match card_drawn(t) {
+    Some(c) => c
+    None => {
+      debug_assert(false, "expected card mid-close")
+      t.drawn()[0]
+    }
+  }
+  debug_assert(mid.w < 245.0 && mid.w > 180.0 && mid.alpha > 0.5 && mid.alpha < 0.95, "mid-close state: w=\{mid.w} alpha=\{mid.alpha}")
+
+  // Reopen mid-close on the same anchor: must resume upward from presented width without wrong-way dip
+  t.click(view::Role::Button, label="More")
+  let _ = t.frame(ms=period)
+  let reopened = match card_drawn(t) {
+    Some(c) => c
+    None => {
+      debug_assert(false, "expected reopened card")
+      t.drawn()[0]
+    }
+  }
+  debug_assert((reopened.w - mid.w).abs() < 15.0 && reopened.w >= mid.w - 0.5, "reopen must continue upward from presented width without wrong-way dip: mid=\{mid.w} -> \{reopened.w}")
+  let _ = t.frames(80, ms=period)
+  debug_assert(menu_test_near(card_now(t).w, 248.0), "reopened to full width")
+  t.back()
+  let _ = t.frames(40, ms=period)
+  debug_assert(!is_open(host), "closed cleanly after reopen")
+  let tail = mobile_audit::host_frames_over(t, 350.0)
+  debug_assert(tail == 0, "no host wake within 350ms of closing, got \{tail}")
+  let stray = mobile_audit::host_frames_over(t, 2000.0)
+  debug_assert(stray == 0, "0 stray wakeups over 2000ms after reopen+close, got \{stray}")
+  t.dispose()
+}
+
+///|
+test "menu_close_continuity: rapid switch to different anchor mid-close cancels old deadline and opens freshly at new anchor" {
+  let log : Array[String] = []
+  let host = MenuHost::new()
+  let anchor_a_ref : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = p.box(fn(a : view::View) -> Unit {
+        anchor_a_ref.v = Some(a)
+        let _ = a.over(view::Live::Is(true), edges=(Some(333.0), Some(59.0), None, None))
+        let _ = Button(a, label=fn() { "AnchorA" }, on_press=fn() {
+          host.show(a, [
+            MenuItem::new("Alpha One", on_press=fn() { log.push("a1") }),
+            MenuItem::new("Alpha Two", on_press=fn() { log.push("a2") }),
+          ])
+        })
+      })
+      let _ = p.box(fn(b : view::View) -> Unit {
+        let _ = b.over(view::Live::Is(true), edges=(Some(16.0), Some(740.0), None, None))
+        let _ = Button(b, label=fn() { "AnchorB" }, on_press=fn() {
+          host.show(b, [
+            MenuItem::new("Beta One", on_press=fn() { log.push("b1") }),
+            MenuItem::new("Beta Two", on_press=fn() { log.push("b2") }),
+          ])
+        })
+      })
+      let _ = ContextMenu(p, host=host)
+    })
+  }, w=393.0, h=852.0, platform=1)
+  let period = 1000.0 / 120.0
+  t.set_frame_period(period)
+  let _ = t.frames(4, ms=period)
+
+  // 1. Open at AnchorA (top-right), settle, then start closing
+  t.click(view::Role::Button, label="AnchorA")
+  let _ = t.frames(65, ms=period)
+  let card_a = card_now(t)
+  debug_assert(card_a.y < 200.0 && card_a.x > 100.0, "AnchorA opened top-right: (\{card_a.x},\{card_a.y})")
+  press_outside(t)
+  // 5 frames (~42ms) into AnchorA close -> switch directly to AnchorB (bottom-left)!
+  let _ = t.frames(5, ms=period)
+  t.click(view::Role::Button, label="AnchorB")
+  let _ = t.frame(ms=period)
+  let card_b0 = card_now(t)
+  // Fresh open from AnchorB corner: starts near bottom-left and starts small (does NOT inherit AnchorA's scale)
+  debug_assert(card_b0.y > 400.0 && card_b0.x < 60.0, "AnchorB opened bottom-left: (\{card_b0.x},\{card_b0.y})")
+  debug_assert(card_b0.w < 248.0 * (mobile_tokens::menu_from_scale + 0.6 * (1.0 - mobile_tokens::menu_from_scale)), "different anchor must grow freshly from corner, got w=\{card_b0.w}")
+  // 2. Stale deadline test: advance past AnchorA's original close deadline (120ms) and well beyond (350ms)
+  let _ = t.frames(50, ms=period)
+  debug_assert(is_open(host) && t.all(view::Role::Menu).length() == 1, "stale AnchorA deadline must NOT close AnchorB")
+  debug_assert(t.all(view::Role::MenuItem, label="Beta One").length() == 1, "AnchorB items remain active")
+  let card_b1 = card_now(t)
+  debug_assert(menu_test_near(card_b1.w, 248.0), "AnchorB reached full width: \{card_b1.w}")
+  // 3. Programmatic switch while open (not closing) from AnchorB back to AnchorA works too!
+  match anchor_a_ref.v {
+    Some(av) => host.show(av, [
+      MenuItem::new("Alpha One", on_press=fn() { log.push("a1") }),
+      MenuItem::new("Alpha Two", on_press=fn() { log.push("a2") }),
+    ])
+    None => debug_assert(false, "anchor_a_ref missing")
+  }
+  let _ = t.frames(65, ms=period)
+  debug_assert(is_open(host) && t.all(view::Role::MenuItem, label="Alpha One").length() == 1, "programmatic anchor switch while open works")
+  t.back()
+  let _ = t.frames(30, ms=period)
+  debug_assert(!is_open(host), "closed cleanly")
+  t.dispose()
+}
+
+///|
+test "menu_close_continuity: unmount mid-open and mid-close cleans up host state and remounts cleanly" {
+  let shown_host = signals::signal(true)
+  let log : Array[String] = []
+  let host = MenuHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = p.show(fn() { shown_host.get() }, fn(v : view::View) -> Unit {
+        menu_screen(v, host, 333.0, 59.0, fn() { sample_items(log) })
+      })
+    })
+  }, w=393.0, h=852.0, platform=1)
+  let period = 1000.0 / 120.0
+  t.set_frame_period(period)
+  let _ = t.frames(4, ms=period)
+
+  // Unmount mid-open
+  t.click(view::Role::Button, label="More")
+  let _ = t.frames(4, ms=period)
+  shown_host.set(false)
+  let _ = t.frames(20, ms=period)
+  // Close host and remount
+  host.close()
+  shown_host.set(true)
+  let _ = t.frames(4, ms=period)
+  debug_assert(!is_open(host) && t.all(view::Role::Menu).length() == 0, "remounted idle after mid-open unmount")
+
+  // Open, start closing, then unmount mid-close -> pending deadline cancelled cleanly
+  t.click(view::Role::Button, label="More")
+  let _ = t.frames(65, ms=period)
+  press_outside(t)
+  let _ = t.frames(4, ms=period)
+  shown_host.set(false)
+  let _ = t.frames(30, ms=period)
+  host.close()
+  shown_host.set(true)
+  let _ = t.frames(4, ms=period)
+  // Reopen after remount works cleanly
+  t.click(view::Role::Button, label="More")
+  let _ = t.frames(65, ms=period)
+  debug_assert(is_open(host) && menu_test_near(card_now(t).w, 248.0), "reopen after mid-close unmount works")
+  t.back()
+  let _ = t.frames(30, ms=period)
+  debug_assert(!is_open(host), "closed cleanly after remount")
+  t.dispose()
+}
+
+///|
+test "menu_close_continuity: Reduce Motion closes in place unscaled with unified group fade and zero anchor jump" {
+  ui::set_reduced_motion(Some(true))
+  let log : Array[String] = []
+  let host = MenuHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) {
+    menu_screen(root, host, 333.0, 59.0, fn() { sample_items(log) })
+  }, w=393.0, h=852.0, platform=1)
+  let period = 1000.0 / 120.0
+  t.set_frame_period(period)
+  let _ = t.frames(4, ms=period)
+  t.click(view::Role::Button, label="More")
+  let _ = t.frames(10, ms=period)
+  let c0 = card_now(t)
+  debug_assert(menu_test_near(c0.w, 248.0), "RM open full width: \{c0.w}")
+  let (ax0, ay0) = menu_cont_anchor(c0, true, false)
+
+  press_outside(t)
+  let mut part = 0
+  let mut frames = 0
+  while is_open(host) && frames < 60 {
+    if t.frame_as_host() {
+      frames = frames + 1
+      match card_drawn(t) {
+        Some(c) => {
+          debug_assert(menu_test_near(c.w, 248.0), "RM close must never scale: w=\{c.w}")
+          let (ax, ay) = menu_cont_anchor(c, true, false)
+          debug_assert((ax - ax0).abs() < 0.25 && (ay - ay0).abs() < 0.25, "RM anchor locked")
+          if c.alpha > 0.02 && c.alpha < 0.98 {
+            part = part + 1
+          }
+          if c.alpha > 0.01 {
+            for d in t.drawn() {
+              if d.words == "Sort by Date" {
+                let wa = mobile_audit::seen_alpha(d)
+                debug_assert((wa - c.alpha).abs() < 0.015, "RM word/card phase locked: \{wa} vs \{c.alpha}")
+              }
+            }
+          }
+        }
+        None => ()
+      }
+    }
+  }
+  debug_assert(!is_open(host), "RM closed")
+  debug_assert(part >= 4, "RM smooth fade frames: \{part}")
+  let stray = mobile_audit::host_frames_over(t, 2000.0)
+  debug_assert(stray == 0, "RM 0 idle wakeups over 2s, got \{stray}")
+  ui::set_reduced_motion(None)
+  t.dispose()
+}
+
+///|
+test "menu_close_continuity: mid-open close uses the menu's eased fade (menu_fade_out_ms) with no frame-1 alpha cliff at 60Hz and 120Hz" {
+  for hz in [60, 120] {
+    let period = 1000.0 / hz.to_double()
+    let host = MenuHost::new()
+    let t = ui::Tester::tree(fn(root : view::View) {
+      menu_screen(root, host, 333.0, 59.0, fn() {
+        [
+          MenuItem::new("Sort by Date", on_press=fn() { () }, icon="clock", checked=true),
+          MenuItem::new("Filter Active", on_press=fn() { () }, icon="sliders"),
+          MenuItem::new("Archive All", on_press=fn() { () }, icon="archive", section=true),
+        ]
+      })
+    }, w=393.0, h=852.0, platform=1)
+    t.set_frame_period(period)
+    let _ = t.frames(4, ms=period)
+    t.click(view::Role::Button, label="More")
+    // Interrupt mid-open (~50ms in: k still rising, alpha ~0.8)
+    let open_steps = if hz == 120 { 6 } else { 3 }
+    let _ = t.frames(open_steps, ms=period)
+    let before = match card_drawn(t) {
+      Some(c) => c
+      None => abort("expected mid-open card")
+    }
+    let mut prev_a = before.alpha
+    press_outside(t)
+    // (the eased fade's steepest frame, and a tenth over it: never a cliff)
+    let max_allowed = menu_cont_max_step(hz.to_double())
+    let mut max_step = 0.0
+    let mut part = 0
+    for _ in 0..<40 {
+      if !is_open(host) {
+        break
+      }
+      if t.frame_as_host() {
+        match card_drawn(t) {
+          Some(c) => {
+            let da = prev_a - c.alpha
+            if da > max_step {
+              max_step = da
+            }
+            prev_a = c.alpha
+            if c.alpha > 0.02 && c.alpha < 0.98 {
+              part = part + 1
+            }
+            if c.alpha > 0.01 {
+              for d in t.drawn() {
+                if d.words == "Sort by Date" {
+                  let wa = mobile_audit::seen_alpha(d)
+                  debug_assert((wa - c.alpha).abs() < 0.01, "mid-open \{hz}Hz phase locked: \{wa} vs \{c.alpha}")
+                }
+              }
+            }
+          }
+          None => ()
+        }
+      }
+    }
+    debug_assert(!is_open(host), "mid-open \{hz}Hz closed")
+    debug_assert(max_step <= max_allowed, "mid-open \{hz}Hz alpha cliff: max_step=\{max_step} > \{max_allowed}")
+    debug_assert(part >= menu_cont_min_part(hz.to_double()), "mid-open \{hz}Hz too few fade frames: \{part}")
+    t.dispose()
+  }
+}

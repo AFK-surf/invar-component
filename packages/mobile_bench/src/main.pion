@@ -1,0 +1,130 @@
+///| The library's performance, measured scenario by scenario as a phone's host draws it, written as JSON.
+///|
+///|   MOBILE_BENCH_OUT=<file>      where the JSON goes (default `mobile_bench.json`)
+///|   MOBILE_BENCH_ONLY=<a,b,...>  only the scenarios whose name holds one of these (default: all)
+///|   MOBILE_BENCH_ANDROID=1       Android's system (hit sizes, back) instead of iOS'
+///|   MOBILE_BENCH_DARK=1          the dark look
+///|   MOBILE_BENCH_RUNS=<n>        each scenario run n times (default 5); the first run's frames are kept, every
+///|                                run's are summed up
+///|   MOBILE_BENCH_HZ=<n>          display refresh rate in Hz (default 120; e.g. 240 for 4.167ms frames)
+///|   MOBILE_BENCH_CLOCK=wall      time the work by the wall clock instead of the render thread's CPU time (on a
+///|                                shared machine the wall clock also counts the time the thread waited to run)
+///|   MOBILE_BENCH_TEXT=fake       the Tester's own made-up text metrics instead of the machine's (CoreText): what a
+///|                                unit test sees
+///|   MOBILE_BENCH_GPU=0           no offscreen GPU time per frame
+///|   MOBILE_BENCH_ONLY=selftest_missing_marker  a scenario whose marker is never drawn: must exit 3 (run only where named)
+///|   MOBILE_BENCH_LIST=1          the scenarios' names, nothing run
+///|   MOBILE_BENCH_EXACT=1         MOBILE_BENCH_ONLY's parts are whole names (`reorder` alone, not `reorder_edge` too)
+///|   MOBILE_BENCH_AHEAD=0         glyphs drawn in paint, none ahead (the Tester's own `glyphs_ahead_able`) instead of
+///|                                the native host's (glyphs drawn ahead off the frames' thread, as on a phone)
+///|   MOBILE_BENCH_FRAMES=all      every run's frames (as rows, columns in `frame_cols`), counts and length, and every
+///|                                run's fingers and keys, written: not the first run's frames alone (default: light)
+///|   MOBILE_BENCH_WORDS=1         the words the screen reader is told as each scenario opens, with their y, on the log
+///|                                (to choose a scroll check's marker)
+///|   (a scenario's checks (its page must have scrolled): any failed, the JSON is written and the exit code is 3)
+
+import "film"
+import "host"
+import "ui"
+
+///| Whether scenario `name` is one `only` (comma separated parts, any of them in the name) asks for.
+fn main_wanted(only : String, name : String, exact~ : Bool = false) -> Bool {
+  if only == "" {
+    return true
+  }
+  for part in only.split(",") {
+    let p = part.to_string().trim(" ").to_string()
+    if p != "" && (if exact { name == p } else { name.contains(p) }) {
+      return true
+    }
+  }
+  false
+}
+
+///| The whole number `s` says, else `or`.
+fn main_count(s : String, or : Int) -> Int {
+  let mut n = 0
+  for i = 0; i < s.length(); i = i + 1 {
+    let c = s.code_unit_at(i)
+    if c < 48 || c > 57 {
+      return or
+    }
+    n = n * 10 + (c - 48)
+  }
+  if s.length() == 0 || n <= 0 { or } else { n }
+}
+
+///|
+pub fn main(world : World) -> Int {
+  host::install()
+  let wall = ui::env("MOBILE_BENCH_CLOCK") == "wall"
+  let cpu = host::native_host().thread_cpu_ms
+  ui::set_work_clock(Some(if wall { fn() { film::now_ms() } } else { fn() { cpu() } }))
+  bench_config.hz = main_count(ui::env("MOBILE_BENCH_HZ"), 120)
+  bench_config.android = ui::env("MOBILE_BENCH_ANDROID") == "1"
+  bench_config.dark = ui::env("MOBILE_BENCH_DARK") == "1"
+  bench_config.native_text = ui::env("MOBILE_BENCH_TEXT") != "fake"
+  bench_config.ahead = ui::env("MOBILE_BENCH_AHEAD") != "0"
+  bench_config.all_frames = ui::env("MOBILE_BENCH_FRAMES") == "all"
+  bench_config.words = ui::env("MOBILE_BENCH_WORDS") == "1"
+  bench_config.gpu = ui::env("MOBILE_BENCH_GPU") != "0" && bench_gpu_init()
+  let out = if ui::env("MOBILE_BENCH_OUT") != "" { ui::env("MOBILE_BENCH_OUT") } else { "mobile_bench.json" }
+  let only = ui::env("MOBILE_BENCH_ONLY")
+  let runs_n = main_count(ui::env("MOBILE_BENCH_RUNS"), 5)
+  let all = scenarios()
+  if ui::env("MOBILE_BENCH_LIST") == "1" {
+    // (the self-tests, made to fail their checks, left out: a list run name by name must not trip on them)
+    for s in all {
+      if !(s.0.length() > 9 && s.0.slice(0, 9).to_string() == "selftest_") {
+        film::say(s.0)
+      }
+    }
+    return 0
+  }
+  // (one screen of words built and let go first: the process's own start (fonts opened, the atlas made, code paged
+  // in) is no scenario's)
+  let warm = scenario_warmup()
+  warm.close()
+  // (whether glyphs are drawn ahead, as the host said once the warm-up's Tester had it; what was asked beside it)
+  let ahead_seen = bench_config.ahead_seen
+  let parts : Array[String] = []
+  let mut failed = 0
+  let started = film::now_ms()
+  for s in all {
+    // (a self-test (a scenario made to fail its checks) runs only where named whole)
+    if s.0.length() > 9 && s.0.slice(0, 9).to_string() == "selftest_" && (only == "" || !main_wanted(only, s.0, exact=true)) {
+      continue
+    }
+    if !main_wanted(only, s.0, exact=ui::env("MOBILE_BENCH_EXACT") == "1") {
+      continue
+    }
+    let at = film::now_ms()
+    let runs : Array[Bench] = []
+    for _i = 0; _i < runs_n; _i = _i + 1 {
+      let b = (s.1)()
+      b.close()
+      for c in b.checks {
+        if !c.ok {
+          failed = failed + 1
+        }
+      }
+      runs.push(b)
+    }
+    parts.push(bench_json(runs))
+    film::say("bench: \{s.0} (\{((film::now_ms() - at) / 100.0).round() / 10.0}s)")
+  }
+  let json = "{\"schema\":\"mobile_bench/1\",\"display_hz\":\{bench_config.hz},\"budget_ms\":\{json_num(bench_frame_period())},\"w\":\{json_num(bench_w)},\"h_default\":\{json_num(bench_h)},\"gpu_target\":{\"w\":\{json_num(bench_w)},\"h\":\{json_num(bench_h)}},\"scale\":\{json_num(bench_scale)},\"system\":\{json_str(if bench_config.android { "android" } else { "ios" })},\"dark\":\{bench_config.dark},\"gpu\":\{bench_config.gpu},\"runs\":\{runs_n},\"clock\":\{json_str(if wall { "wall" } else { "thread_cpu" })},\"text\":\{json_str(if bench_config.native_text { "native" } else { "fake" })},\"glyphs_ahead\":\{ahead_seen},\"glyphs_ahead_asked\":\{bench_config.ahead},\"all_frames\":\{bench_config.all_frames},\"frame_cols\":\{json_frame_cols},\"scenarios\":[\n  \{json_list(parts, sep="\n  ")}\n]}\n"
+  match fs_write(world, out, json) {
+    Ok(_) => ()
+    Err(e) => {
+      film::say("bench: could not write \{out}: \{e}")
+      return 1
+    }
+  }
+  if failed > 0 {
+    film::say("bench: \{failed} check(s) failed: a scenario did not do what it measures (it did not scroll); its result is invalid")
+    return 3
+  }
+  film::say("bench: \{parts.length()} scenario(s) in \{((film::now_ms() - started) / 100.0).round() / 10.0}s, written to \{out}")
+  0
+}

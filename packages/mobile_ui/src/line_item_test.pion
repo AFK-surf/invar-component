@@ -1,0 +1,252 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A page `w` wide on the canvas holding `make` inside a `ScrollColumn`.
+fn line_item_test_page(make : (view::View) -> Unit, w~ : Double = 393.0, h~ : Double = 852.0, dark~ : Bool = false, android~ : Bool = false) -> ui::Tester {
+  ui::Tester::tree(w=w, h=h, platform=if android { 2 } else { 1 }, dark=dark, fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill()
+      let _ = Screen(p, children=fn(s : view::View) -> Unit {
+        let _ = ScrollColumn(s, top=fn(v) { mobile_tokens::safe_top(v) + mobile_tokens::sp_8 }, foot=fn(v) { mobile_tokens::safe_bottom(v) + mobile_tokens::sp_16 }, children=fn(col) {
+          make(col)
+        })
+      })
+    })
+  })
+}
+
+///|
+fn line_item_test_near(a : Double, b : Double) -> Bool {
+  (a - b).abs() < 0.5
+}
+
+///| Tap the first button with accessibility label `label`; returns whether one was found.
+fn line_item_test_tap(t : ui::Tester, label : String) -> Bool {
+  let btns = t.all(view::Role::Button, label=label)
+  if btns.is_empty() {
+    return false
+  }
+  let r = btns[0].rect
+  let _ = t.tap(r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
+  true
+}
+
+///| Whether any drawn text node contains `sub`.
+fn line_item_test_has_words(t : ui::Tester, sub : String) -> Bool {
+  for w in t.drawn_words_found() {
+    if w.3.contains(sub) {
+      return true
+    }
+  }
+  false
+}
+
+test "line_item: accessibility summary and caller-supplied price formatting" {
+  let en = line_item_words_en()
+  let zh = line_item_words_zh()
+  let s1 = line_item_said("Matte archival print", "8×10 in, Pearl cotton", "$24.99", "$49.98", 2, false, "", en)
+  debug_assert(s1.contains("Matte archival print"), "said includes title")
+  debug_assert(s1.contains("8×10 in, Pearl cotton"), "said includes variant")
+  debug_assert(s1.contains("$24.99"), "said includes caller unit price")
+  debug_assert(s1.contains("$49.98"), "said includes caller total price")
+  debug_assert(s1.contains("2"), "said includes quantity")
+
+  let s2 = line_item_said("Walnut frame", "16×20 in", "EUR 40.00", "EUR 40.00", 1, true, "Out of stock", en)
+  debug_assert(s2.contains("Out of stock"), "unavailable said includes custom unavailable label")
+
+  let s3 = line_item_said("亚光艺术微喷", "", "¥128.00", "¥128.00", 1, true, "", zh)
+  debug_assert(s3.contains(zh.unavailable), "blank unavailable_label falls back to words.unavailable")
+}
+
+test "line_item: light/dark, iOS/Android native audit, thumbnail size, quantity step, remove at 0" {
+  for android in [false, true] {
+    for dark in [false, true] {
+      let qty = signals::signal(2)
+      let mut removed = 0
+      let mut tapped = 0
+      let t = line_item_test_page(dark~, android~, fn(col) {
+        let _ = LineItem(
+          col,
+          title=fn() { "Matte archival print" },
+          variant=fn() { "8×10 in, Pearl cotton" },
+          thumbnail=fn() { "" },
+          unit_price=fn() { "$24.99" },
+          total_price=fn() {
+            let q = qty.get()
+            if q == 1 { "$24.99" } else if q == 2 { "$49.98" } else if q == 3 { "$74.97" } else { "$0.00" }
+          },
+          quantity=fn() { qty.get() },
+          on_quantity_change=fn(next) { qty.set(next) },
+          on_remove=fn() { removed = removed + 1 },
+          on_press=fn() { tapped = tapped + 1 },
+        )
+      })
+      mobile_audit::assert_mobile_native(t, android~)
+      mobile_audit::assert_idle_quiet(t)
+
+      // Thumbnail matches token size 56x56
+      let mut found_thumb = false
+      for d in t.drawn() {
+        if line_item_test_near(d.w, mobile_tokens::line_item_thumb) && line_item_test_near(d.h, mobile_tokens::line_item_thumb) {
+          found_thumb = true
+        }
+      }
+      debug_assert(found_thumb, "thumbnail drawn at line_item_thumb size")
+
+      // Increment: 2 -> 3
+      debug_assert(line_item_test_tap(t, "Increment"), "Increment button found")
+      t.frame(ms=16.0)
+      debug_assert(qty.untracked() == 3, "increment updates quantity to 3")
+      debug_assert(line_item_test_has_words(t, "$74.97"), "total price updates reactively")
+
+      // Decrement down to 0 triggers on_remove
+      debug_assert(line_item_test_tap(t, "Decrement"), "Decrement button found")
+      t.frame(ms=16.0)
+      debug_assert(qty.untracked() == 2, "decrement 3 -> 2")
+      debug_assert(line_item_test_tap(t, "Decrement"), "Decrement button found")
+      t.frame(ms=16.0)
+      debug_assert(qty.untracked() == 1, "decrement 2 -> 1")
+      debug_assert(line_item_test_tap(t, "Decrement"), "Decrement button found")
+      t.frame(ms=16.0)
+      debug_assert(removed == 1, "decrement from 1 to 0 calls on_remove")
+
+      // Direct remove button also works
+      debug_assert(line_item_test_tap(t, "Remove Matte archival print"), "Remove button found")
+      t.frame(ms=16.0)
+      debug_assert(removed == 2, "explicit remove button invokes on_remove")
+
+      // Tapping item header invokes on_press without triggering stepper
+      debug_assert(line_item_test_tap(t, "Matte archival print"), "header button found")
+      t.frame(ms=16.0)
+      debug_assert(tapped == 1, "header tap calls on_press")
+    }
+  }
+}
+
+test "line_item: unavailable/disabled disables stepper, announces unavailable, allows remove" {
+  let qty = signals::signal(2)
+  let mut removed = 0
+  let t = line_item_test_page(fn(col) {
+    let _ = LineItem(
+      col,
+      title=fn() { "Linen portfolio box" },
+      variant=fn() { "Charcoal, 11×14 in" },
+      thumbnail=fn() { "" },
+      unit_price=fn() { "¥180.00" },
+      total_price=fn() { "¥360.00" },
+      quantity=fn() { qty.get() },
+      on_quantity_change=fn(next) { qty.set(next) },
+      on_remove=fn() { removed = removed + 1 },
+      unavailable=fn() { true },
+      unavailable_label=fn() { "Out of stock" },
+    )
+  })
+  mobile_audit::assert_mobile_native(t, android=false)
+  debug_assert(line_item_test_has_words(t, "Out of stock"), "unavailable tag visible")
+
+  // Screen reader announces unavailable
+  let mut announced = false
+  for g in t.all(view::Role::Group) {
+    if g.label.contains("Linen portfolio box") && g.label.contains("Out of stock") {
+      announced = true
+    }
+  }
+  debug_assert(announced, "screen reader announces unavailable state")
+
+  // Stepper halves are disabled and do not change quantity
+  let _ = line_item_test_tap(t, "Increment")
+  t.frame(ms=16.0)
+  let _ = line_item_test_tap(t, "Decrement")
+  t.frame(ms=16.0)
+  debug_assert(qty.untracked() == 2, "disabled stepper ignores taps")
+
+  // Explicit remove button still works on unavailable item
+  debug_assert(line_item_test_tap(t, "Remove Linen portfolio box"), "Remove button found on unavailable item")
+  t.frame(ms=16.0)
+  debug_assert(removed == 1, "unavailable item can still be removed")
+}
+
+test "line_item: 320/393/430 widths, EN and ZH, Dynamic Type 1.3 no overflow or overlap" {
+  ui::set_font_scale(Some(1.3))
+  for w in [320.0, 393.0, 430.0] {
+    for zh in [false, true] {
+      let t = line_item_test_page(w=w, h=852.0, fn(col) {
+        let _ = LineItem(
+          col,
+          title=fn() {
+            if zh {
+              "博物馆级无酸纯棉艺术微喷装裱画作套装"
+            } else {
+              "Museum archival cotton rag fine art print with walnut mount"
+            }
+          },
+          variant=fn() {
+            if zh {
+              "16×20 英寸，珍珠棉纸，哑光胡桃木框"
+            } else {
+              "16×20 in, Pearl cotton, Matte walnut frame"
+            }
+          },
+          thumbnail=fn() { "" },
+          unit_price=fn() { if zh { "¥328.00" } else { "$124.50" } },
+          total_price=fn() { if zh { "¥656.00" } else { "$249.00" } },
+          quantity=fn() { 2 },
+          on_quantity_change=fn(_) { () },
+          on_remove=fn() { () },
+          words=if zh { line_item_words_zh() } else { line_item_words_en() },
+        )
+      })
+      mobile_audit::assert_mobile_native(t, android=false)
+      for d in t.drawn() {
+        if d.h < 800.0 {
+          debug_assert(d.x + d.w <= w + 1.0, "w=\{w} zh=\{zh}: element stays within viewport width (x=\{d.x} w=\{d.w} h=\{d.h} right=\{d.x + d.w})")
+        }
+      }
+      // Stepper right edge never overlaps total price left edge
+      let total_str = if zh { "¥656.00" } else { "$249.00" }
+      let inc_label = if zh { "增加" } else { "Increment" }
+      let inc_btns = t.all(view::Role::Button, label=inc_label)
+      debug_assert(inc_btns.length() == 1, "w=\{w} zh=\{zh}: Increment button present")
+      let stepper_right = inc_btns[0].rect.0 + inc_btns[0].rect.2
+      let mut found_total = false
+      for wf in t.drawn_words_found() {
+        if wf.3 != "" {
+          debug_assert(wf.0.x + wf.0.w <= w + 0.5, "w=\{w} zh=\{zh}: words stay within viewport (text=\{wf.3} right=\{wf.0.x + wf.0.w})")
+        }
+        if wf.3 == total_str {
+          found_total = true
+          debug_assert(stepper_right <= wf.0.x + 0.5, "w=\{w} zh=\{zh}: stepper (\{stepper_right}) never overlaps total (\{wf.0.x})")
+        }
+      }
+      debug_assert(found_total, "w=\{w} zh=\{zh}: total price drawn")
+    }
+  }
+  ui::set_font_scale(None)
+}
+
+test "line_item: reduce motion and idle quiet" {
+  let qty = signals::signal(1)
+  let t = line_item_test_page(fn(col) {
+    let _ = LineItem(
+      col,
+      title=fn() { "Contact sheet print" },
+      unit_price=fn() { "$18.00" },
+      total_price=fn() { "$18.00" },
+      quantity=fn() { qty.get() },
+      on_quantity_change=fn(next) { qty.set(next) },
+      min=1,
+    )
+  })
+  t.set_reduce_motion(true)
+  debug_assert(line_item_test_tap(t, "Increment"), "Increment button found")
+  t.frame(ms=16.0)
+  debug_assert(qty.untracked() == 2, "reduce motion increment works")
+  let _ = t.frames(5, ms=16.0)
+  mobile_audit::assert_idle_quiet(t)
+}

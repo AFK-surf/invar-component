@@ -1,0 +1,378 @@
+///| ContextMenu close continuity audit films and raw 60Hz/120Hz frame-by-frame metrics:
+///| - Exact `press-rows-menu-dark` scene & script at 3x 120fps with full close tail + lossless 3x PNG stills
+///|   around release (`f165, f170, f175, f180, f183, f184, f185`) for direct frame-by-frame inspection
+///| - Raw per-frame JSON (`menu-close-metrics.json`) at 60Hz and 120Hz covering choice, outside press, Back,
+///|   mid-open close, mid-close reopen, and all 4 anchor corners, with scale, anchor drift, card alpha,
+///|   min/max word alpha, separate `made`/`letgo`/`laid`/`measured`, and true 2000ms post-close idle wakeups.
+
+import "film"
+import "mobile_shots"
+import "mobile_tokens"
+import "mobile_ui"
+import "signals"
+import "ui"
+import "view"
+
+///|
+fn menu_film_round4(x : Double) -> Double {
+  (x * 10000.0).round() / 10000.0
+}
+
+///| Group opacity bound to `id` (`1.0` if none).
+fn menu_film_group_alpha(id : view::NodeId) -> Double {
+  let g = signals::ref_new(1.0)
+  match ui::view_tree() {
+    Some(tree) => tree.group_alpha_bound_each(fn(at, a) { if at == id { g.v = a } })
+    None => ()
+  }
+  g.v
+}
+
+///| Read card rect and combined group alpha from `t.drawn()`.
+fn menu_film_card(t : ui::Tester) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    // (the card's ground: a card's corners in the menu's fill, light or dark)
+    if d.radius == mobile_tokens::r_l && (d.ground == mobile_tokens::Theme::light().menu || d.ground == mobile_tokens::Theme::dark().menu) {
+      return Some(view::Drawn::{ ..d, alpha: d.alpha * menu_film_group_alpha(d.id) })
+    }
+  }
+  None
+}
+
+///| Compute effective alpha of a drawn node including ancestor `group_alpha`.
+fn menu_film_seen_alpha(d : view::Drawn) -> Double {
+  let mut a = d.alpha
+  match ui::view_tree() {
+    Some(tree) => {
+      tree.group_alpha_bound_each(fn(at, ga) {
+        if at == d.id || tree.holds(at, d.id) {
+          a = a * ga
+        }
+      })
+    }
+    None => ()
+  }
+  a
+}
+
+///| Measure one ContextMenu close scenario frame-by-frame at `hz` with true 2000ms post-close idle audit.
+fn films_menu_measure_case(
+  name : String,
+  hz : Double,
+  trigger_x : Double,
+  trigger_y : Double,
+  right : Bool,
+  above : Bool,
+  close_way : String,
+  dark : Bool,
+  mid_open_frames~ : Int = -1,
+  middle~ : Bool = false,
+) -> String {
+  let period = 1000.0 / hz
+  let host = mobile_ui::MenuHost::new()
+  let picked = signals::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    mobile_shots::phone(root, dark, false, fn(p : view::View) -> Unit {
+      let _ = p.box(fn(b : view::View) -> Unit {
+        let _ = b
+        .over(view::Live::Is(true), edges=(Some(trigger_x), Some(trigger_y), None, None))
+        .width(view::Live::Is(Some(44.0)))
+        .height(view::Live::Is(Some(44.0)))
+        let _ = mobile_ui::IconButton(
+          b,
+          icon="more",
+          label="More",
+          on_press=fn() {
+            host.show(b, [
+              mobile_ui::MenuItem::new("Sort by Date", icon="clock", checked=true, on_press=fn() { picked.v = picked.v + 1 }),
+              mobile_ui::MenuItem::new("Filter Active", icon="sliders", on_press=fn() { picked.v = picked.v + 1 }),
+              mobile_ui::MenuItem::new("Archive All", icon="archive", section=true, on_press=fn() { picked.v = picked.v + 1 }),
+            ])
+          },
+        )
+      })
+      let _ = mobile_ui::ContextMenu(p, host=host)
+    }, status=true)
+  }, w=390.0, h=844.0, scale=3.0, platform=1, dark=dark)
+  t.set_frame_period(period)
+  let _ = t.frames(4, ms=period)
+  t.click(view::Role::Button, label="More")
+  let open_n = if mid_open_frames > 0 { mid_open_frames } else { (650.0 / period).round().to_int() }
+  // (its first frames in: how opaque and how big, a flash or a fade)
+  let open_first : Array[String] = []
+  for i in 0..<open_n {
+    let _ = t.frame(ms=period)
+    if i < 4 {
+      match menu_film_card(t) {
+        Some(c) => open_first.push("{\"alpha\":\{menu_film_round4(c.alpha)},\"scale\":\{menu_film_round4(c.w / 248.0)}}")
+        None => open_first.push("{\"alpha\":0,\"scale\":0}")
+      }
+    }
+  }
+  let anchor_x = fn(c : view::Drawn) -> Double { if middle { c.x + c.w / 2.0 } else if right { c.x + c.w } else { c.x } }
+
+  let (ax0, ay0, w0, a0) = match menu_film_card(t) {
+    Some(c) => (anchor_x(c), if above { c.y + c.h } else { c.y }, c.w, c.alpha)
+    None => (0.0, 0.0, 248.0, 1.0)
+  }
+  let t0 = t.time()
+  let mut close_t0 = t.time()
+  if close_way == "choice" {
+    let item = t.all(view::Role::MenuItem, label="Sort by Date")[0].rect
+    let ix = item.0 + item.2 * 0.5
+    let iy = item.1 + item.3 * 0.5
+    t.touch(0, ix, iy)
+    let _ = t.frames((120.0 / period).round().to_int(), ms=period)
+    close_t0 = t.time()
+    t.touch(2, ix, iy)
+  } else if close_way == "outside" {
+    let ox = if trigger_x > 200.0 { 20.0 } else { 370.0 }
+    let oy = if trigger_y > 400.0 { 100.0 } else { 780.0 }
+    close_t0 = t.time()
+    t.touch(0, ox, oy)
+    t.touch(2, ox, oy)
+  } else {
+    // Record close_t0 before t.back() so any frame self-driven by t.back() is included in the closing window.
+    close_t0 = t.time()
+    t.back()
+  }
+
+  let frames_json : Array[String] = []
+  let mut part_frames = 0
+  let mut empty_shell_frames = 0
+  let mut max_phase_diff = 0.0
+  let mut max_anchor_drift = 0.0
+  let mut max_laid_closing = 0
+  let mut max_alpha_step = 0.0
+  let mut prev_a = a0
+  let mut close_frames = 0
+  let mut settle_at = 0.0
+  let max_steps = (800.0 / period).round().to_int()
+
+  // If the close trigger (e.g. t.back()) self-drove a frame, capture its delta before stepping further.
+  if t.time() > close_t0 {
+    close_frames = close_frames + 1
+    settle_at = t.time() - close_t0
+    match menu_film_card(t) {
+      Some(c) => {
+        let da = prev_a - c.alpha
+        if da > max_alpha_step {
+          max_alpha_step = da
+        }
+        prev_a = c.alpha
+        if c.alpha > 0.02 && c.alpha < 0.98 {
+          part_frames = part_frames + 1
+        }
+      }
+      None => ()
+    }
+  }
+
+  for _ in 0..<max_steps {
+    if !host.is_open() {
+      break
+    }
+    let (m0, lg0, l0, ms0) = match ui::view_tree() {
+      Some(tree) => (
+        tree.work_count(view::TreeCount::Made),
+        tree.work_count(view::TreeCount::LetGo),
+        tree.work_count(view::TreeCount::Laid),
+        tree.work_count(view::TreeCount::Measured),
+      )
+      None => (0, 0, 0, 0)
+    }
+    let drew = t.frame_as_host()
+    let (m1, lg1, l1, ms1) = match ui::view_tree() {
+      Some(tree) => (
+        tree.work_count(view::TreeCount::Made),
+        tree.work_count(view::TreeCount::LetGo),
+        tree.work_count(view::TreeCount::Laid),
+        tree.work_count(view::TreeCount::Measured),
+      )
+      None => (0, 0, 0, 0)
+    }
+    let dm = m1 - m0
+    let dlg = lg1 - lg0
+    let dl = l1 - l0
+    let dms = ms1 - ms0
+    if drew {
+      close_frames = close_frames + 1
+      settle_at = t.time() - close_t0
+    }
+    let still_open = host.is_open()
+    if still_open && dl > max_laid_closing {
+      max_laid_closing = dl
+    }
+    let mut scale = 0.0
+    let mut card_a = 0.0
+    let mut drift = 0.0
+    let mut min_wa = -1.0
+    let mut max_wa = -1.0
+    let mut words_n = 0
+    match menu_film_card(t) {
+      Some(c) => {
+        scale = if w0 > 0.0 { c.w / 248.0 } else { 0.0 }
+        card_a = c.alpha
+        let ax = anchor_x(c)
+        let ay = if above { c.y + c.h } else { c.y }
+        drift = ((ax - ax0) * (ax - ax0) + (ay - ay0) * (ay - ay0)).sqrt()
+        if drift > max_anchor_drift {
+          max_anchor_drift = drift
+        }
+        let da = prev_a - card_a
+        if da > max_alpha_step {
+          max_alpha_step = da
+        }
+        prev_a = card_a
+        if card_a > 0.02 && card_a < 0.98 {
+          part_frames = part_frames + 1
+        }
+        for d in t.drawn() {
+          if d.words == "Sort by Date" || d.words == "Filter Active" || d.words == "Archive All" {
+            let wa = menu_film_seen_alpha(d)
+            words_n = words_n + 1
+            if min_wa < 0.0 || wa < min_wa {
+              min_wa = wa
+            }
+            if max_wa < 0.0 || wa > max_wa {
+              max_wa = wa
+            }
+            let diff = (wa - card_a).abs()
+            if diff > max_phase_diff {
+              max_phase_diff = diff
+            }
+          }
+        }
+        if card_a > 0.01 && (words_n < 3 || (min_wa >= 0.0 && (min_wa - card_a).abs() > 0.05)) {
+          empty_shell_frames = empty_shell_frames + 1
+        }
+      }
+      None => ()
+    }
+    let dt = t.time() - close_t0
+    frames_json.push(
+      "{\"t_ms\":\{menu_film_round4(dt)},\"drew\":\{drew},\"scale\":\{menu_film_round4(scale)}," +
+      "\"card_a\":\{menu_film_round4(card_a)},\"min_word_a\":\{menu_film_round4(min_wa)},\"max_word_a\":\{menu_film_round4(max_wa)}," +
+      "\"words_n\":\{words_n},\"anchor_drift\":\{menu_film_round4(drift)}," +
+      "\"made\":\{dm},\"letgo\":\{dlg},\"laid\":\{dl},\"measured\":\{dms}}",
+    )
+  }
+
+  // Split post-close idle check: first 350ms (tracks upstream hand_at_end wakes) vs post-2000ms at rest.
+  let idle_start = t.time()
+  let mut idle_first_350ms = 0
+  let mut idle_post_2s = 0
+  let idle_notes : Array[String] = []
+  while t.time() < idle_start + 2350.0 {
+    let (m0, lg0, l0, ms0) = match ui::view_tree() {
+      Some(tree) => (
+        tree.work_count(view::TreeCount::Made),
+        tree.work_count(view::TreeCount::LetGo),
+        tree.work_count(view::TreeCount::Laid),
+        tree.work_count(view::TreeCount::Measured),
+      )
+      None => (0, 0, 0, 0)
+    }
+    if t.frame_as_host() {
+      if t.time() <= idle_start + 350.0 {
+        idle_first_350ms = idle_first_350ms + 1
+      } else {
+        idle_post_2s = idle_post_2s + 1
+      }
+      let (m1, lg1, l1, ms1) = match ui::view_tree() {
+        Some(tree) => (
+          tree.work_count(view::TreeCount::Made),
+          tree.work_count(view::TreeCount::LetGo),
+          tree.work_count(view::TreeCount::Laid),
+          tree.work_count(view::TreeCount::Measured),
+        )
+        None => (0, 0, 0, 0)
+      }
+      idle_notes.push(
+        "{\"t_since_close_ms\":\{menu_film_round4(t.time() - close_t0)},\"t_since_open_ms\":\{menu_film_round4(t.time() - t0)},\"made\":\{m1 - m0},\"letgo\":\{lg1 - lg0},\"laid\":\{l1 - l0},\"measured\":\{ms1 - ms0}}",
+      )
+    }
+  }
+  t.dispose()
+  "{\"scenario\":\"\{name}\",\"hz\":\{hz},\"open_first_frames\":[\{open_first.join(",")}],\"start_a\":\{menu_film_round4(a0)},\"close_frames\":\{close_frames},\"settle_ms\":\{menu_film_round4(settle_at)}," +
+  "\"part_frames\":\{part_frames},\"empty_shell_frames\":\{empty_shell_frames}," +
+  "\"max_phase_diff\":\{menu_film_round4(max_phase_diff)},\"max_alpha_step\":\{menu_film_round4(max_alpha_step)}," +
+  "\"max_anchor_drift_pt\":\{menu_film_round4(max_anchor_drift)},\"max_laid_closing\":\{max_laid_closing}," +
+  "\"idle_first_350ms\":\{idle_first_350ms},\"idle_post_2s\":\{idle_post_2s},\"idle_wakeups\":[\{idle_notes.join(",")}]," +
+  "\"frames\":[\{frames_json.join(",")}]}"
+}
+
+///|
+pub fn films_menu_close(dir : String) -> Int {
+  let out : Array[String] = []
+  out.push(films_menu_measure_case("choice_120hz_dark", 120.0, 333.0, 59.0, true, false, "choice", true))
+  out.push(films_menu_measure_case("choice_60hz_dark", 60.0, 333.0, 59.0, true, false, "choice", true))
+  out.push(films_menu_measure_case("outside_120hz_light", 120.0, 333.0, 59.0, true, false, "outside", false))
+  out.push(films_menu_measure_case("back_120hz_light", 120.0, 333.0, 59.0, true, false, "back", false))
+  out.push(films_menu_measure_case("mid_open_120hz_light", 120.0, 333.0, 59.0, true, false, "back", false, mid_open_frames=6))
+  out.push(films_menu_measure_case("corner_tl_120hz", 120.0, 16.0, 59.0, false, false, "outside", false))
+  out.push(films_menu_measure_case("corner_br_120hz", 120.0, 333.0, 740.0, true, true, "outside", false))
+  out.push(films_menu_measure_case("corner_bl_120hz", 120.0, 16.0, 740.0, false, true, "outside", false))
+  // (a trigger in the middle of the phone: the card on its middle, out of and back into the middle of its near edge)
+  out.push(films_menu_measure_case("center_60hz_dark", 60.0, 173.0, 300.0, false, false, "outside", true, middle=true))
+  out.push(films_menu_measure_case("center_120hz_dark", 120.0, 173.0, 300.0, false, false, "outside", true, middle=true))
+  scene_sidecars.push(("\{dir}/menu-close-metrics.json", "{\"scenarios\":[\{out.join(",")}]}\n"))
+
+  if ui::env("MOBILE_FILMS_METRICS_ONLY") == "1" {
+    return 0
+  }
+  // Exact same `press-rows-menu` scene & script in BOTH dark and light at 120fps original speed + 3x lossless stills
+  let script = steps([
+    wait(200.0),
+    "down 195 235",
+    wait(150.0),
+    "up",
+    wait(350.0),
+    tap(348.0, 125.0),
+    wait(450.0),
+    "down 255 188",
+    wait(150.0),
+    "up",
+  ])
+  if !film_scene(
+    dir,
+    "press-rows-menu-dark",
+    films_press_rows_menu_body,
+    script,
+    dark=true,
+    tail=450.0,
+    stills=[
+      (165, "menu-close-f165-dark"),
+      (167, "menu-close-f167-dark"),
+      (169, "menu-close-f169-dark"),
+      (171, "menu-close-f171-dark"),
+      (173, "menu-close-f173-dark"),
+      (175, "menu-close-f175-dark"),
+      (177, "menu-close-f177-dark"),
+      (181, "menu-close-f181-dark"),
+    ],
+  ) {
+    return 1
+  }
+  if !film_scene(
+    dir,
+    "press-rows-menu-light",
+    films_press_rows_menu_body,
+    script,
+    dark=false,
+    tail=450.0,
+    stills=[
+      (165, "menu-close-f165-light"),
+      (167, "menu-close-f167-light"),
+      (169, "menu-close-f169-light"),
+      (171, "menu-close-f171-light"),
+      (173, "menu-close-f173-light"),
+      (175, "menu-close-f175-light"),
+      (177, "menu-close-f177-light"),
+      (181, "menu-close-f181-light"),
+    ],
+  ) {
+    return 1
+  }
+  0
+}

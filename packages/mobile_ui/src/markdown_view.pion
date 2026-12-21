@@ -1,0 +1,504 @@
+///| A block of rich text written in Markdown (`MarkdownView`): a reply, a note, release notes. A small parser of its
+///| own reads it a line at a time (no patterns): `#` … `####` headings, paragraphs (lines run together until a blank
+///| one), `-` / `*` / `+` bullets and `1.` numbered items, `>` quotes, and ```` ``` ```` code blocks (an optional
+///| language after the fence); inside a line, `**bold**`, `*italic*` / `_italic_`, `` `code` `` and `[words](link)`,
+///| a backslash keeping the mark after it as it is. What it cannot read is shown as written.
+///|
+///| Headings take the title steps (`30 / 24 / 21 / 19`, `600`), the rest Body; a bullet's or a number's mark stands in
+///| a column of its own, the item's lines wrapping under its words; a quote is its words in the secondary ink beside an
+///| accent bar; a code block lies on the well grey (`r_m` 16) in the code face, its lines kept (it scrolls across when
+///| they are longer than it is wide, never down), its language and a copy button (`md_copy_d`, its press a finger's
+///| reach) over it, the button showing a tick for `md_copied_ms` once copied. Links are pressed where their words are
+///| (`a_md`): each reaches a finger's reach, shows its pressed ground on the finger's down, and tells `on_link` where it
+///| leads as the finger lifts on it. Everything wraps in the column's width at every width and Dynamic Type size; one
+///| block's change makes again that block alone.
+
+import "mobile_tokens"
+import "signals"
+import "text"
+import "ui"
+import "view"
+
+///| A run of words inside a block, as written: bold, italic, inline code, or a link (where it leads; `""`: none).
+#derive(Eq)
+pub struct MdSpan {
+  pub text : String
+  pub bold : Bool
+  pub italic : Bool
+  pub code : Bool
+  pub link : String
+}
+
+///| A block: a heading (its level `1 … 4`), a paragraph, a bullet's item, a numbered item (its number), a quote, or a
+///| code block (its language, `""` where none is said, and its lines).
+#derive(Eq)
+pub enum MdBlock {
+  Heading(Int, Array[MdSpan])
+  Para(Array[MdSpan])
+  Bullet(Array[MdSpan])
+  Numbered(Int, Array[MdSpan])
+  Quote(Array[MdSpan])
+  Code(String, String)
+}
+
+///| Whether code unit `c` is a space or a tab.
+fn markdown_view_blank_unit(c : Int) -> Bool {
+  c == 32 || c == 9
+}
+
+///| `s` without spaces and tabs at either end.
+fn markdown_view_trim(s : String) -> String {
+  let n = s.length()
+  let mut a = 0
+  while a < n && markdown_view_blank_unit(s.code_unit_at(a).to_int()) {
+    a = a + 1
+  }
+  let mut b = n
+  while b > a && (markdown_view_blank_unit(s.code_unit_at(b - 1).to_int()) || s.code_unit_at(b - 1).to_int() == 13) {
+    b = b - 1
+  }
+  s.slice(a, b).to_string()
+}
+
+///| Where `pat` (ASCII) is in `s` at or after `from` (`-1`: nowhere).
+fn markdown_view_find(s : String, pat : String, from : Int) -> Int {
+  let n = s.length()
+  let m = pat.length()
+  let mut i = from
+  while i + m <= n {
+    let mut same = true
+    for j = 0; j < m; j = j + 1 {
+      if s.code_unit_at(i + j) != pat.code_unit_at(j) {
+        same = false
+        break
+      }
+    }
+    if same {
+      return i
+    }
+    i = i + 1
+  }
+  -1
+}
+
+///| Whether `s` starts with `pat` at `at`.
+fn markdown_view_at(s : String, pat : String, at : Int) -> Bool {
+  if at + pat.length() > s.length() {
+    return false
+  }
+  for j = 0; j < pat.length(); j = j + 1 {
+    if s.code_unit_at(at + j) != pat.code_unit_at(j) {
+      return false
+    }
+  }
+  true
+}
+
+///| A line's runs of words as written (`**`, `*`, `_`, `` ` ``, `[…](…)`, `\`), a mark with no partner shown as it is.
+pub fn markdown_spans(line : String) -> Array[MdSpan] {
+  let out : Array[MdSpan] = []
+  let n = line.length()
+  let buf : Array[String] = []
+  let mut bold = false
+  let mut italic = false
+  let flush = fn(bold : Bool, italic : Bool) {
+    let t = buf.join("")
+    if t != "" {
+      out.push(MdSpan::{ text: t, bold, italic, code: false, link: "" })
+    }
+    buf.clear()
+  }
+  let mut i = 0
+  while i < n {
+    let c = line.code_unit_at(i).to_int()
+    // (`\` keeps the mark after it)
+    if c == 92 && i + 1 < n {
+      buf.push(line.slice(i + 1, i + 2).to_string())
+      i = i + 2
+      continue
+    }
+    // (`code`: up to the next backtick, its words as they are)
+    if c == 96 {
+      let end = markdown_view_find(line, "`", i + 1)
+      if end > i {
+        flush(bold, italic)
+        out.push(MdSpan::{ text: line.slice(i + 1, end).to_string(), bold, italic, code: true, link: "" })
+        i = end + 1
+        continue
+      }
+    }
+    // ([words](link))
+    if c == 91 {
+      let close = markdown_view_find(line, "](", i + 1)
+      let end = if close > i { markdown_view_find(line, ")", close + 2) } else { -1 }
+      if close > i && end > close {
+        flush(bold, italic)
+        let href = line.slice(close + 2, end).to_string()
+        for s in markdown_spans(line.slice(i + 1, close).to_string()) {
+          out.push(MdSpan::{ ..s, bold: s.bold || bold, italic: s.italic || italic, link: href })
+        }
+        i = end + 1
+        continue
+      }
+    }
+    // (`**`: bold, where it is closed later on the line or is the close)
+    if markdown_view_at(line, "**", i) && (bold || markdown_view_find(line, "**", i + 2) > i) {
+      flush(bold, italic)
+      bold = !bold
+      i = i + 2
+      continue
+    }
+    // (a `**` that opens nothing: as written)
+    if markdown_view_at(line, "**", i) {
+      buf.push("**")
+      i = i + 2
+      continue
+    }
+    // (`*` or `_`: italic, likewise; `_` inside a word (snake_case) is a letter)
+    if c == 42 || c == 95 {
+      let mark = line.slice(i, i + 1).to_string()
+      let inside = c == 95 && i > 0 && !markdown_view_blank_unit(line.code_unit_at(i - 1).to_int()) && !italic
+      if !inside && (italic || markdown_view_find(line, mark, i + 1) > i) {
+        flush(bold, italic)
+        italic = !italic
+        i = i + 1
+        continue
+      }
+    }
+    buf.push(line.slice(i, i + 1).to_string())
+    i = i + 1
+  }
+  flush(bold, italic)
+  out
+}
+
+///| The number a numbered item's line starts with and where its words begin (`None`: not one).
+fn markdown_view_numbered(line : String) -> Option[(Int, Int)] {
+  let n = line.length()
+  let mut i = 0
+  let mut v = 0
+  while i < n && i < 9 {
+    let c = line.code_unit_at(i).to_int()
+    if c >= 48 && c <= 57 {
+      v = v * 10 + (c - 48)
+      i = i + 1
+    } else {
+      break
+    }
+  }
+  if i == 0 || i + 1 >= n {
+    return None
+  }
+  let c = line.code_unit_at(i).to_int()
+  if (c == 46 || c == 41) && markdown_view_blank_unit(line.code_unit_at(i + 1).to_int()) {
+    Some((v, i + 2))
+  } else {
+    None
+  }
+}
+
+///| `src`'s blocks, in order.
+pub fn markdown_blocks(src : String) -> Array[MdBlock] {
+  let out : Array[MdBlock] = []
+  let para : Array[String] = []
+  let quote : Array[String] = []
+  let end_para = fn() {
+    if para.length() > 0 {
+      out.push(MdBlock::Para(markdown_spans(para.join(" "))))
+      para.clear()
+    }
+  }
+  let end_quote = fn() {
+    if quote.length() > 0 {
+      out.push(MdBlock::Quote(markdown_spans(quote.join(" "))))
+      quote.clear()
+    }
+  }
+  let lines : Array[String] = []
+  for l in src.split("\n") {
+    lines.push(l.to_string())
+  }
+  let mut i = 0
+  while i < lines.length() {
+    let raw = lines[i]
+    let line = markdown_view_trim(raw)
+    i = i + 1
+    // (a fence: what follows up to the next fence, its lines kept as they are)
+    if markdown_view_at(line, "```", 0) {
+      end_para()
+      end_quote()
+      let lang = markdown_view_trim(line.slice(3, line.length()).to_string())
+      let body : Array[String] = []
+      while i < lines.length() && !markdown_view_at(markdown_view_trim(lines[i]), "```", 0) {
+        let l = lines[i]
+        let n = l.length()
+        body.push(if n > 0 && l.code_unit_at(n - 1).to_int() == 13 { l.slice(0, n - 1).to_string() } else { l })
+        i = i + 1
+      }
+      // (past the closing fence; one never closed runs to the end)
+      i = i + 1
+      out.push(MdBlock::Code(lang, body.join("\n")))
+      continue
+    }
+    if line == "" {
+      end_para()
+      end_quote()
+      continue
+    }
+    if markdown_view_at(line, ">", 0) {
+      end_para()
+      quote.push(markdown_view_trim(line.slice(1, line.length()).to_string()))
+      continue
+    }
+    end_quote()
+    // (a heading: one to four `#` and a space; more, the smallest)
+    if markdown_view_at(line, "#", 0) {
+      let mut k = 0
+      while k < line.length() && line.code_unit_at(k).to_int() == 35 {
+        k = k + 1
+      }
+      if k < line.length() && markdown_view_blank_unit(line.code_unit_at(k).to_int()) {
+        end_para()
+        out.push(MdBlock::Heading(if k > 4 { 4 } else { k }, markdown_spans(markdown_view_trim(line.slice(k, line.length()).to_string()))))
+        continue
+      }
+    }
+    if line.length() > 1 && (markdown_view_at(line, "- ", 0) || markdown_view_at(line, "* ", 0) || markdown_view_at(line, "+ ", 0)) {
+      end_para()
+      out.push(MdBlock::Bullet(markdown_spans(markdown_view_trim(line.slice(2, line.length()).to_string()))))
+      continue
+    }
+    match markdown_view_numbered(line) {
+      Some((v, at)) => {
+        end_para()
+        out.push(MdBlock::Numbered(v, markdown_spans(markdown_view_trim(line.slice(at, line.length()).to_string()))))
+        continue
+      }
+      None => ()
+    }
+    para.push(line)
+  }
+  end_para()
+  end_quote()
+  out
+}
+
+///| `spans` as pieces of words to set (bold `600`, or `700` over a heading's `600`).
+fn markdown_view_runs(spans : Array[MdSpan], heading : Bool) -> Array[text::Run] {
+  let out : Array[text::Run] = []
+  for s in spans {
+    let weight = if s.bold { if heading { mobile_tokens::w_bold } else { mobile_tokens::w_semibold } } else if heading { mobile_tokens::w_semibold } else { mobile_tokens::w_regular }
+    out.push(text::span(s.text, weight~, italic=s.italic, code=s.code, link=s.link))
+  }
+  out
+}
+
+///| `spans`' words alone, for a screen reader.
+fn markdown_view_plain(spans : Array[MdSpan]) -> String {
+  let sb = StringBuilder::new()
+  for s in spans {
+    sb.write_string(s.text)
+  }
+  sb.to_string()
+}
+
+///| Words that change with the screen's language: what the copy button is called, and what it is after a copy.
+pub struct MarkdownWords {
+  copy_label : String
+  copied_label : String
+}
+
+///|
+pub fn MarkdownWords::en() -> MarkdownWords {
+  MarkdownWords::{ copy_label: "Copy code", copied_label: "Copied" }
+}
+
+///|
+pub fn MarkdownWords::zh() -> MarkdownWords {
+  MarkdownWords::{ copy_label: "复制代码", copied_label: "已复制" }
+}
+
+///| `source` (followed) read as Markdown and shown block under block, as wide as its column; `on_link` told where a
+///| pressed link leads; `copy_text` how a code block is copied (the system's clipboard unless said: told the words and
+///| a callback for whether they were) and `on_copied` told as one is; `words`, the copy button's names.
+#render_thread
+pub fn MarkdownView(
+  parent : view::View,
+  source~ : () -> String,
+  on_link? : (String) -> Unit,
+  copy_text~ : (String, (Bool) -> Unit) -> Unit = ui::clipboard_set_then,
+  on_copied? : (String) -> Unit,
+  words~ : MarkdownWords = MarkdownWords::en(),
+) -> view::View {
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.gap(view::Live::Is(mobile_tokens::md_block_gap)).min_width(view::Live::Is(Some(0.0)))
+    // (the blocks read once per change of the words, each kept by its place and what it is)
+    let blocks = signals::computed_ref(fn(_) {
+      let out : Array[(Int, MdBlock)] = []
+      for i, b in markdown_blocks(source()) {
+        out.push((i, b))
+      }
+      out
+    })
+    col.each(fn() { blocks.get() }, fn(p : (Int, MdBlock)) -> String {
+      let kind = match p.1 {
+        Heading(l, _) => "h\{l}"
+        Para(_) => "p"
+        Bullet(_) => "b"
+        Numbered(_, _) => "n"
+        Quote(_) => "q"
+        Code(_, _) => "c"
+      }
+      "\{p.0}:\{kind}"
+    }, fn(slot : view::View, p : signals::Signal[(Int, MdBlock)]) -> Unit {
+      let first = p.untracked()
+      markdown_view_block(slot, first.0, first.1, fn() { p.get().1 }, on_link, copy_text, on_copied, words)
+    }, at_once=true)
+  })
+}
+
+///| One block in `slot` (`now`, followed: its words as they change).
+fn markdown_view_block(
+  slot : view::View,
+  at : Int,
+  first : MdBlock,
+  now : () -> MdBlock,
+  on_link : Option[(String) -> Unit],
+  copy_text : (String, (Bool) -> Unit) -> Unit,
+  on_copied : Option[(String) -> Unit],
+  words : MarkdownWords,
+) -> Unit {
+  let spans = fn() {
+    match now() {
+      Heading(_, s) | Para(s) | Bullet(s) | Numbered(_, s) | Quote(s) => s
+      Code(_, _) => []
+    }
+  }
+  let para = fn(v : view::View, style : mobile_tokens::TextStyle, ink : Ink, heading : Bool) {
+    let t = md_text(v, runs=fn() { markdown_view_runs(spans(), heading) }, style~, ink~, on_link?=on_link)
+    let _ = t.says(view::Live::By(fn() { Some(view::said(if heading { view::Role::Heading } else { view::Role::Text }, label=markdown_view_plain(spans()))) }))
+  }
+  match first {
+    Heading(level, _) => {
+      if at > 0 {
+        let _ = slot.margin(view::Live::Is((0.0, mobile_tokens::md_head_gap, 0.0, 0.0)))
+      }
+      let _ = slot.box(fn(v : view::View) -> Unit { para(v, mobile_tokens::md_heading_style(level), Ink::Primary, true) })
+    }
+    Para(_) => { let _ = slot.box(fn(v : view::View) -> Unit { para(v, mobile_tokens::TextStyle::Body, Ink::Primary, false) }) }
+    Bullet(_) | Numbered(_, _) => {
+      let _ = slot.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Start)))
+      let _ = slot.box(fn(m : view::View) -> Unit {
+        let _ = m.width(view::Live::Is(Some(mobile_tokens::md_marker_w))).shrink(view::Live::Is(0.0))
+        let _ = Label(m, text=fn() {
+          match now() {
+            Numbered(n, _) => "\{n}."
+            _ => "•"
+          }
+        }, style=mobile_tokens::TextStyle::Body, ink=Ink::Secondary, tabular=true)
+      })
+      let _ = slot.box(fn(v : view::View) -> Unit {
+        let _ = gives_way(v)
+        para(v, mobile_tokens::TextStyle::Body, Ink::Primary, false)
+      })
+    }
+    Quote(_) => {
+      let _ = slot.row(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::md_quote_gap))
+      let _ = slot.box(fn(bar : view::View) -> Unit { let _ = md_quote_bar(bar) })
+      let _ = slot.box(fn(v : view::View) -> Unit {
+        let _ = gives_way(v)
+        para(v, mobile_tokens::TextStyle::Body, Ink::Secondary, false)
+      })
+    }
+    Code(_, _) => markdown_view_code(slot, now, copy_text, on_copied, words)
+  }
+}
+
+///| A code block: on the well grey, its language and copy button over its lines, which scroll across alone.
+fn markdown_view_code(
+  slot : view::View,
+  now : () -> MdBlock,
+  copy_text : (String, (Bool) -> Unit) -> Unit,
+  on_copied : Option[(String) -> Unit],
+  words : MarkdownWords,
+) -> Unit {
+  let code = fn() {
+    match now() {
+      Code(_, c) => c
+      _ => ""
+    }
+  }
+  let lang = fn() {
+    match now() {
+      Code(l, _) => l
+      _ => ""
+    }
+  }
+  let copied = signals::signal(false)
+  let copy_timer : signals::Ref[() -> Unit] = ui::ref_new(fn() { () })
+  let stop_copy_timer = fn() -> Unit {
+    (copy_timer.v)()
+    copy_timer.v = fn() { () }
+  }
+  let _ = Surface(slot, kind=SurfaceKind::Well, radius=SurfaceRadius::R(mobile_tokens::md_code_r), clips=true, children=fn(w : view::View) -> Unit {
+    let pad = mobile_tokens::md_code_pad
+    let _ = w.padding(view::Live::Is((0.0, 0.0, 0.0, pad)))
+    // (its head: the language, the copy button at its end, a finger's reach tall)
+    let _ = w.box(fn(hd : view::View) -> Unit {
+      let _ = hd.owns(stop_copy_timer)
+      let _ = hd
+      .row(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .padding(view::Live::Is((pad, 0.0, pad - (mobile_tokens::round_btn - mobile_tokens::md_copy_d) / 2.0, 0.0)))
+      let _ = hd.box(fn(l : view::View) -> Unit {
+        let _ = gives_way(l)
+        let _ = Label(l, text=lang, style=mobile_tokens::TextStyle::Footnote, ink=Ink::Secondary, lines=Lines::One)
+      })
+      // (one button: its copy glyph turns into a check by its shape as the code is copied, `copy_check_glyph`)
+      let _ = hd.box(fn(b : view::View) -> Unit {
+        let _ = IconButton(b, icon="copy", label="", label_by=fn() { if copied.get() { words.copied_label } else { words.copy_label } }, haptic=Haptic::None, on_press=fn() {
+          let c = code()
+          copy_text(c, fn(ok : Bool) {
+            if ok {
+              // (felt as done once it is: the success, never a tap before the clipboard said so)
+              mobile_tokens::haptic_confirm()
+              stop_copy_timer()
+              copied.set(true)
+              match on_copied {
+                Some(f) => f(c)
+                None => ()
+              }
+              copy_timer.v = hd.at_moment(hd.cause_at() + mobile_tokens::md_copied_ms, fn() {
+                copy_timer.v = fn() { () }
+                copied.set(false)
+              })
+            }
+          })
+        }, kind=IconButtonKind::Plain, tier=RoundTier::Compact, figure=fn(disc, size, ink) {
+          let _ = copy_check_glyph(disc, copied=fn() { copied.get() }, size~, ink~, weight=.Semibold)
+        })
+      })
+    })
+    // (its lines in the code face, kept as they are, scrolling across where they are longer than it is wide)
+    let vp = ui::scroll_row(w, fill=false, bar=false, fn(row : view::View) -> Unit {
+      let _ = row.padding(view::Live::Is((pad, 0.0, pad, 0.0)))
+      // (one line a node, in a column: the words of one line set on that line alone)
+      let _ = row.box(fn(lines : view::View) -> Unit {
+        let _ = lines.says(view::Live::By(fn() { Some(view::said(view::Role::Text, label=code())) }))
+        lines.each(fn() {
+          let out : Array[(Int, String)] = []
+          for i, l in code().split("\n") {
+            out.push((i, l.to_string()))
+          }
+          out
+        }, fn(l : (Int, String)) -> Int { l.0 }, fn(t : view::View, l : signals::Signal[(Int, String)]) -> Unit {
+          let _ = md_text(t, runs=fn() {
+            let w = l.get().1
+            [text::span(if w == "" { " " } else { w }, mono=true)]
+          }, style=mobile_tokens::md_code_style, code=true)
+        }, at_once=true)
+      })
+    })
+    let _ = vp.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+  })
+}

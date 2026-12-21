@@ -1,0 +1,413 @@
+///| A voice message in a conversation, or any short recording's player bar (`VoiceBubble`): a bubble `voice_bubble_h`
+///| tall, a card's step round (`r_l` 24), the play disc at its start, the waveform (`a_waveform`) across its middle, the
+///| time and the rate capsule at its end. `Outgoing` stands at the column's end on the accent (white bars and words),
+///| `Incoming` at its start on the pill grey (accent bars), each `voice_lead` short of the far side, at most
+///| `voice_bubble_max_w` wide, in light and dark alike.
+///|
+///| Played, the waveform's played share runs on to the end on the compositor alone (a straight way over what is left
+///| of the message at its rate: no frame lays anything out, and nothing is asked of the host once it ends or is paused).
+///| A tap on the waveform seeks there, the played share springing to it on `m_move` from where it is drawn; a finger
+///| dragged across it (claimed past the slop more across than down, `View::claims`) takes the played share from where
+///| it is drawn as it came down, a spring on its way caught there, and carries it one to one with its grab kept, the
+///| message seeking under it; let go, it stays where the finger left it and plays on from there. Called off (the system
+///| takes the touch, the bubble disabled or unmounted mid-drag) the drag goes back where it began, nothing committed.
+///| The disc (a `Pressable`, its press reaching `44pt` / `48dp`) plays and pauses, its glyph turning from play into pause
+///| and back by its shape on `m_choose` (`play_pause_glyph`, one figure throughout, never two faded across); the rate capsule (a `Pressable` as tall as a finger's reach) steps `1× → 1.5× → 2× → 1×`, its
+///| chosen ground (any rate past `1×`) turning on `m_choose`, the capsule as wide whatever it says so nothing moves.
+///| Reduce Motion: the played share follows the message's clock in steps, seeks land at once, the glyph is there at
+///| once and the capsule fades.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| Which way a voice message goes: sent by the person (`Outgoing`, at the column's end on the accent) or received
+///| (`Incoming`, at its start on the pill grey).
+#derive(Eq)
+pub enum VoiceSide {
+  Incoming
+  Outgoing
+}
+
+///| `x` kept within `0 … 1`.
+fn voice_bubble_unit(x : Double) -> Double {
+  if x > 0.0 {
+    if x < 1.0 { x } else { 1.0 }
+  } else {
+    0.0
+  }
+}
+
+///| A voice message (`label`, said) of `levels` (followed, each `0 … 1`, as many as the recording has: the bars are as
+///| many as its width holds) lasting `duration` seconds (followed), at `position` seconds (followed: the player's clock,
+///| told as often as it likes), `playing` (followed). `on_toggle`: the disc pressed (play or pause); `on_seek`: the
+///| seconds a tap or a finger on the waveform seeks to; `rate` (followed) and `on_rate` (the next of `voice_rates`):
+///| the rate capsule, shown only with `on_rate`; `on_end`: told as the played share reaches the end while it plays.
+///| While `disabled` it is drawn at `press_off_alpha` and takes no press nor drag.
+#render_thread
+pub fn VoiceBubble(
+  parent : view::View,
+  levels~ : () -> Array[Double],
+  duration~ : () -> Double,
+  position~ : () -> Double,
+  playing~ : () -> Bool,
+  on_toggle~ : () -> Unit,
+  on_seek~ : (Double) -> Unit,
+  rate~ : () -> Double = fn() { 1.0 },
+  on_rate? : (Double) -> Unit,
+  on_end? : () -> Unit,
+  side~ : VoiceSide = Outgoing,
+  label~ : String = "Voice message",
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  let out = side == VoiceSide::Outgoing
+  let frac = fn() {
+    let d = duration()
+    if d > 0.0 { voice_bubble_unit(position() / d) } else { 0.0 }
+  }
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col
+    .row(view::Live::Is(true))
+    .lies_along(view::Live::Is(if out { view::Lies::End } else { view::Lies::Start }))
+    .padding(view::Live::Is(
+      if out {
+        (mobile_tokens::voice_lead, 0.0, mobile_tokens::page_x, 0.0)
+      } else {
+        (mobile_tokens::page_x, 0.0, mobile_tokens::voice_lead, 0.0)
+      },
+    ))
+    let ground = fn(th : mobile_tokens::Theme) { if out { mobile_tokens::voice_out_ground(th) } else { mobile_tokens::voice_in_ground(th) } }
+    let bubble = Surface(col, kind=SurfaceKind::Pill, radius=SurfaceRadius::Half(mobile_tokens::voice_bubble_h), fill_by=fn() {
+      ground(mobile_tokens::theme(col))
+    }, children=fn(b : view::View) -> Unit {
+      let _ = b
+      .row(view::Live::Is(true))
+      .grow(view::Live::Is(1.0))
+      .shrink(view::Live::Is(1.0))
+      .min_width(view::Live::Is(Some(0.0)))
+      .max_width(view::Live::Is(Some(mobile_tokens::voice_bubble_max_w)))
+      .height(view::Live::Is(Some(mobile_tokens::voice_bubble_h)))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .padding(view::Live::By(fn() {
+        // (the disc's press, a finger's reach, centred on the disc `voice_inset` in from the start)
+        let reach = hit_of(b)
+        let lead = mobile_tokens::voice_inset - (reach - mobile_tokens::voice_play_d) / 2.0
+        let end = if on_rate is Some(_) { mobile_tokens::voice_rate_inset } else { mobile_tokens::voice_gap + 4.0 }
+        (lead, 0.0, end, 0.0)
+      }))
+      .gap(view::Live::Is(mobile_tokens::voice_gap))
+      .group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
+      voice_bubble_body(b, levels, duration, position, frac, playing, on_toggle, on_seek, rate, on_rate, on_end, out, label, disabled)
+    })
+    let _ = bubble.shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+  })
+}
+
+///| What the bubble holds: the disc, the waveform, the time and the rate capsule.
+fn voice_bubble_body(
+  b : view::View,
+  levels : () -> Array[Double],
+  duration : () -> Double,
+  position : () -> Double,
+  frac : () -> Double,
+  playing : () -> Bool,
+  on_toggle : () -> Unit,
+  on_seek : (Double) -> Unit,
+  rate : () -> Double,
+  on_rate : Option[(Double) -> Unit],
+  on_end : Option[() -> Unit],
+  out : Bool,
+  label : String,
+  disabled : () -> Bool,
+) -> Unit {
+  let th = fn() { mobile_tokens::theme(b) }
+  // (the played share, `0 … 1`: what the waveform shows played)
+  let way = motion::NodeWay::new(signals::untracked(frac))
+  // (a finger has the played share: it alone moves it)
+  let dragging : signals::Ref[Bool] = ui::ref_new(false)
+  // (the waveform's box, for where a finger is on it; and its width, a unit of the way in points)
+  let wave_of : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let wide = fn() {
+    match wave_of.v {
+      Some(w) => {
+        let x = w.laid_size().0
+        if x > 1.0 { x } else { 1.0 }
+      }
+      None => 1.0
+    }
+  }
+  // (what is pending as it plays: its end told, or its run picked up again once a seek's spring lands)
+  let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  let cancel = fn() {
+    match pending.v {
+      Some(stop) => {
+        pending.v = None
+        stop()
+      }
+      None => ()
+    }
+  }
+  // (playing on from where it is drawn: a straight way to the end over what is left at its rate, its end told; with
+  // motion reduced, the clock's steps alone (`follow`))
+  let run_on = fn() {
+    cancel()
+    let now = b.cause_at()
+    let from = way.value_at(now)
+    let d = signals::untracked(duration)
+    let r = signals::untracked(rate)
+    if d <= 0.0 || from >= 1.0 {
+      return
+    }
+    let ms = (1.0 - from) * d * 1000.0 / (if r > 0.0 { r } else { 1.0 })
+    // (set out anew from where it is drawn: a way already bound for the end (another rate) is said again, not kept)
+    way.go_from(b, from, 1.0, motion::tween(ms, ease=.Linear), at=now)
+    pending.v = Some(b.at_moment(way.end(), fn() {
+      pending.v = None
+      match on_end {
+        Some(f) => f()
+        None => ()
+      }
+    }))
+  }
+  // (to `p` on `m_move` from where it is drawn, as fast as it goes; playing, on from there once it lands)
+  let spring_to = fn(p : Double) {
+    cancel()
+    mobile_tokens::go_way(way, b, p, mobile_tokens::m_move, reach=wide(), tint=0.0)
+    if signals::untracked(playing) && !signals::untracked(ui::reduced_motion) {
+      let lands = way.end()
+      if lands >= 0.0 && way.goes_at(b.cause_at()) {
+        pending.v = Some(b.at_moment(lands, fn() {
+          pending.v = None
+          run_on()
+        }))
+      } else {
+        run_on()
+      }
+    }
+  }
+  // (where it plays from now on: played or paused, a new rate, the clock gone elsewhere than it is drawn)
+  let settle = fn(clock : Bool) {
+    if dragging.v {
+      return
+    }
+    let p = signals::untracked(frac)
+    let now = b.cause_at()
+    let on = signals::untracked(playing) && !signals::untracked(disabled)
+    if signals::untracked(ui::reduced_motion) {
+      cancel()
+      way.put(p)
+      return
+    }
+    let drawn = way.value_at(now)
+    let d = signals::untracked(duration)
+    // (the clock told this far off what is drawn (a seek elsewhere): sprung there; else, and as it is played, paused or
+    // its rate changed, on from where it is drawn)
+    let off = clock && (drawn - p).abs() * d > mobile_tokens::voice_drift_s
+    if on {
+      if off {
+        spring_to(p)
+      } else if !way.goes_at(now) || way.target() != 1.0 || pending.v is None {
+        run_on()
+      }
+    } else {
+      cancel()
+      if off || (way.goes_at(now) && way.target() == 1.0) {
+        // (paused: stopped where it is drawn, or sprung to where the clock is when that is elsewhere)
+        if off {
+          mobile_tokens::go_way(way, b, p, mobile_tokens::m_move, reach=wide(), tint=0.0)
+        } else {
+          way.put(drawn)
+        }
+      }
+    }
+  }
+  b.reacts(fn() { (playing(), disabled()) }, at_start=false, fn(_x) { settle(false) })
+  // (a new rate as it plays: on from where it is drawn over what is left at that rate)
+  b.reacts(rate, at_start=false, fn(_r : Double) {
+    if signals::untracked(playing) && !signals::untracked(disabled) && !dragging.v && !signals::untracked(ui::reduced_motion) {
+      run_on()
+    }
+  })
+  b.reacts(fn() { position() }, at_start=false, fn(_x) { settle(true) })
+  if signals::untracked(playing) {
+    settle(false)
+  }
+  let _ = b.owns(fn() {
+    cancel()
+    way.stop()
+    dragging.v = false
+  })
+  // (the disc: play or pause, its glyph turning from one into the other by its shape on `m_choose`)
+  let _ = Pressable(b, label=fn() { if playing() { "Pause" } else { "Play" } }, on_press=on_toggle, haptic=Haptic::Tap, disabled~, children=fn(face : view::View) -> Unit {
+    let _ = face.center()
+    let d = mobile_tokens::voice_play_d
+    let disc = Surface(face, kind=SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=fn() {
+      if out { mobile_tokens::voice_out_disc(th()) } else { mobile_tokens::voice_in_disc(th()) }
+    }, children=fn(c : view::View) -> Unit {
+      let _ = c.center().points(view::Live::Is(false))
+      // (solid, the play triangle forward to where it reads centred in the disc, the pause bars on its middle)
+      let _ = play_pause_glyph(c, playing~, size=mobile_tokens::voice_play_glyph, ink_by=fn() {
+        if out { mobile_tokens::voice_out_disc_glyph(th()) } else { mobile_tokens::voice_in_disc_glyph(th()) }
+      })
+    })
+    let _ = disc.fixed(d, d)
+  })
+  // (the waveform: a tap seeks, a drag across scrubs)
+  let tap = fn() {
+    if signals::untracked(disabled) {
+      return
+    }
+    guard wave_of.v is Some(w) else { return }
+    let (wx, _) = signals::untracked(fn() { w.window_down_point() })
+    let (x0, _, _, _) = w.rect()
+    let p = voice_bubble_unit((wx - x0) / wide())
+    spring_to(p)
+    on_seek(p * signals::untracked(duration))
+  }
+  let hit = Pressable(
+    b,
+    label=fn() { label },
+    on_press=tap,
+    feel=PressFeel::None,
+    disabled~,
+    role=view::Role::Slider,
+    children=fn(s : view::View) -> Unit {
+      wave_of.v = Some(s)
+      let _ = gives_way(s).center()
+      let _ = s.box(fn(w : view::View) -> Unit {
+        let _ = waveform(w, levels~, way~, rest=fn() {
+          if out { mobile_tokens::voice_out_rest(th()) } else { mobile_tokens::voice_in_rest(th()) }
+        }, played=fn() {
+          if out { mobile_tokens::voice_out_played(th()) } else { mobile_tokens::voice_in_played(th()) }
+        })
+      })
+    },
+  )
+  let _ = hit.says(view::Live::By(fn() {
+    let d = duration()
+    let now = frac() * d
+    Some(
+      view::said(
+        view::Role::Slider,
+        label~,
+        value="\{mobile_tokens::voice_clock(now)} of \{mobile_tokens::voice_clock(d)}",
+        range=(0.0, now, d),
+        actions=if disabled() { [] } else { [view::Action::Increment, view::Action::Decrement] },
+      ),
+    )
+  }))
+  .on_step(fn(by : Int) {
+    if signals::untracked(disabled) {
+      return
+    }
+    let p = voice_bubble_unit(signals::untracked(frac) + by.to_double() * 0.1)
+    spring_to(p)
+    on_seek(p * signals::untracked(duration))
+  })
+  // (a finger across the waveform: carried one to one from where it was drawn as it came down)
+  let grab : signals::Ref[Option[(Double, Double)]] = ui::ref_new(None)
+  let carry = fn(d : view::Drag) {
+    guard grab.v is Some((wx, at)) else { return }
+    let p = voice_bubble_unit(at + (d.wx - wx) / wide())
+    if !dragging.v {
+      dragging.v = true
+      cancel()
+    }
+    way.put(p)
+    on_seek(p * signals::untracked(duration))
+  }
+  let call_off = fn() {
+    match grab.v {
+      Some((_, at)) if dragging.v => {
+        grab.v = None
+        dragging.v = false
+        // (nothing committed: back where it began, the clock with it)
+        on_seek(at * signals::untracked(duration))
+        spring_to(at)
+      }
+      _ => {
+        grab.v = None
+        dragging.v = false
+      }
+    }
+  }
+  b.reacts(disabled, at_start=false, fn(off : Bool) {
+    if off {
+      call_off()
+    }
+  })
+  let _ = hit
+  .claims(
+    fn(dx : Double, dy : Double) -> Bool { !signals::untracked(disabled) && dx.abs() > mobile_tokens::press_slop() && dx.abs() > dy.abs() },
+    from=fn(_x : Double, _y : Double) -> Bool { !signals::untracked(disabled) },
+  )
+  .on_drag(whole=true, fn(d : view::Drag) -> Unit {
+    match d.kind {
+      view::DragIs::Down => {
+        if signals::untracked(disabled) {
+          grab.v = None
+          return
+        }
+        grab.v = Some((d.wx, way.value_at(b.drawn_at())))
+      }
+      view::DragIs::Moved => if signals::untracked(disabled) { call_off() } else { carry(d) }
+      view::DragIs::Up => {
+        if signals::untracked(disabled) {
+          call_off()
+          return
+        }
+        if dragging.v {
+          carry(d)
+          dragging.v = false
+          grab.v = None
+          settle(false)
+        } else {
+          grab.v = None
+        }
+      }
+      view::DragIs::Off => call_off()
+    }
+  })
+  // (the time: the duration until it is played, then where it is)
+  let _ = Label(b, text=fn() {
+    let p = position()
+    if playing() || p > 0.0 { mobile_tokens::voice_clock(p) } else { mobile_tokens::voice_clock(duration()) }
+  }, style=mobile_tokens::TextStyle::Footnote, weight=mobile_tokens::w_medium, tabular=true, ink_by=fn() {
+    if out { mobile_tokens::voice_out_played(th()) } else { mobile_tokens::theme(b).ink2 }
+  })
+  // (the rate: a capsule as wide whatever it says, its chosen ground turning on `m_choose`)
+  match on_rate {
+    Some(f) => {
+      let chosen = fn() { (rate() - 1.0).abs() > 0.001 }
+      let _ = Pressable(b, label=fn() { "Playback speed" }, value=fn() { mobile_tokens::voice_rate_words(rate()) }, on_press=fn() {
+        f(mobile_tokens::voice_rate_after(rate()))
+      }, haptic=Haptic::Select, disabled~, children=fn(face : view::View) -> Unit {
+        let _ = face.center()
+        let cap = Surface(face, kind=SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=fn() {
+          if out { mobile_tokens::voice_out_rate(th()) } else { mobile_tokens::voice_in_rate(th()) }
+        }, children=fn(c : view::View) -> Unit {
+          let _ = c.center().points(view::Live::Is(false))
+          let k = mobile_tokens::way_on(c, chosen)
+          let _ = c.box(fn(hl : view::View) -> Unit {
+            let _ = hl.over(view::Live::Is(true)).points(view::Live::Is(false)).group_alpha(view::Live::By(fn() { k.shown(hl) }))
+            let _ = Surface(hl, kind=SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=fn() {
+              if out { mobile_tokens::voice_out_rate_chosen(th()) } else { mobile_tokens::voice_in_rate_chosen(th()) }
+            }, children=fn(_x : view::View) -> Unit { }).fill()
+          })
+          // (its words, their ink turning with the chosen ground: one run of words, never two over each other)
+          let _ = Label(c, text=fn() { mobile_tokens::voice_rate_words(rate()) }, style=mobile_tokens::TextStyle::Caption1, weight=mobile_tokens::w_semibold, tabular=true, lines=Lines::One, ink_by=fn() {
+            let t = th()
+            let rest = if out { mobile_tokens::voice_out_played(t) } else { t.ink }
+            let on = if out { mobile_tokens::voice_out_rate_words_chosen(t) } else { mobile_tokens::voice_in_rate_words_chosen(t) }
+            mobile_tokens::lerp_color(rest, on, k.shown(c))
+          }).words_trim(view::Live::Is(true))
+        })
+        // (as wide as a finger's reach on either system: its press the capsule itself, its ends concentric with the bubble's)
+        let _ = cap.fixed(hit_of(face), mobile_tokens::voice_rate_h)
+      })
+    }
+    None => ()
+  }
+}

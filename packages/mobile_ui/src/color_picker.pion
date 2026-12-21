@@ -1,0 +1,753 @@
+///| The colour well and its picker (HIG Selection and input › Color wells).
+///|
+///| `ColorWell`: a round well showing a colour (a disc of it, a ring of it round the disc a gap of the ground out,
+///| `color_well_d` across), a finger's reach round it (44pt / 48dp); it sinks the moment the finger lands and opens the
+///| screen's picker as it lifts; disabled it is drawn at `0.4` and takes no press.
+///|
+///| `ColorPicker`: the floating card of the family (`dialog_present`'s: off the screen's sides and foot, `Dialog`
+///| surface `r_sheet` 38, `dialog_pad` 24 in) under its head (`FloatingCardHead`: the title at the start, a quiet round
+///| × at the end, a rule under it), then a switch of two ways of choosing (`Segmented`, `Grid` and `Sliders`), what the
+///| way chosen shows, a rule and the card's foot. `Grid`: the named colours (six to a row where there is the room, four
+///| at the least; the chosen one's disc drawn smaller inside a ring of its colour, the turn on `m_choose`, one select
+///| tick a choice). `Sliders`: three tracks, hue, saturation and brightness, each a capsule of the colours it runs
+///| through, its knob the slider's white disc with the colour in it, and under them the colour's figures in four boxes
+///| (`#` and its hex, R, G and B: tabular, each place a reel of its faces set once and slid to the one shown, so a drag
+///| changes no words and lays nothing out). The foot: the colour shown in a block at its start, then a row of no
+///| colour, the colours kept and the quick colours, and `+` (keep this one) at its end. A tap on a track puts its value there (the knob springing to it on
+///| `m_move` from where it is drawn); a drag that starts on the knob carries it one to one from where it was drawn, its
+///| grab kept (a spring on its way caught there), claimed only once it has gone past the slop more across than down;
+///| let go it stays. Each change is the colour at once (`on_change`): nothing to commit. The ×, a press on the scrim
+///| and the system's Back / `Escape` close it.
+///|
+///| Going from one way to the other, the card goes from its height to the new one on the compositor (`CardMorph`: its
+///| foot kept, its top drawn from where it was, its ground and cut as tall as it is drawn so the foot is never cut),
+///| what the two ways show crossing over one another (`step_crossfade`: the new one in from the first frame over the
+///| one it leaves, never an empty card between them); switched back on its way it goes on from the height drawn, and so
+///| does each way's fade.
+///|
+///| It rises and falls as the confirmation does (`dialog_present`): from below the window's foot on `m_dialog`, sent
+///| down from where it is drawn; asked again on its way down it turns back up from there, as fast; a keyboard moving the
+///| window moves it on from where it is drawn. Every motion is a move, a scale or an opacity: nothing laid out a frame
+///| of it. With motion reduced it fades in place, a choice is there at once.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| A screen's colour picker: what it edits, and whether it is up.
+pub struct ColorPickerHost {
+  open : signals::Signal[Bool]
+  // (hue, saturation, brightness, opacity: a grey keeps the hue it had)
+  hsba : signals::Signal[(Double, Double, Double, Double)]
+  title : signals::Ref[String]
+  on_change : signals::Ref[(Int64) -> Unit]
+  closing : signals::Ref[Option[() -> Unit]]
+  asked : signals::Signal[Int]
+  going : signals::Ref[Option[DialogGoing]]
+  // (the way of choosing shown: `color_mode_grid` or `color_mode_sliders`, kept from one opening to the next)
+  mode : signals::Signal[Int]
+  // (the colours kept with `+`, the newest first)
+  kept : signals::Signal[Array[Int64]]
+}
+
+///|
+pub fn ColorPickerHost::new() -> ColorPickerHost {
+  ColorPickerHost::{
+    open: signals::signal(false),
+    hsba: signals::signal((0.6, 1.0, 1.0, 1.0)),
+    title: ui::ref_new("Color"),
+    on_change: ui::ref_new(fn(_c : Int64) { () }),
+    closing: ui::ref_new(None),
+    asked: signals::signal(0),
+    going: ui::ref_new(None),
+    mode: signals::signal(mobile_tokens::color_mode_grid),
+    kept: signals::signal([]),
+  }
+}
+
+///| Open on `color`, `on_change` told each colour chosen from then. Asked while it is up, it stays as it is; asked on
+///| its way down, it turns back up from where it is drawn.
+pub fn ColorPickerHost::show(
+  self : ColorPickerHost,
+  color~ : Int64,
+  on_change~ : (Int64) -> Unit,
+  title~ : String = "Color",
+) -> Unit {
+  if signals::untracked(fn() { self.open.get() }) && self.going.v is None {
+    return
+  }
+  self.title.v = title
+  self.on_change.v = on_change
+  view::transition(fn() {
+    self.hsba.set(color_picker_hsba_of(color, self.hsba.untracked().0))
+    self.open.set(true)
+    self.asked.set(self.asked.untracked() + 1)
+  })
+}
+
+///| Sent down as the × would.
+pub fn ColorPickerHost::close(self : ColorPickerHost) -> Unit {
+  match self.closing.v {
+    Some(f) => f()
+    None => self.open.set(false)
+  }
+}
+
+///| Whether it is up (followed), on its way down too.
+pub fn ColorPickerHost::is_open(self : ColorPickerHost) -> Bool {
+  self.open.get()
+}
+
+///| The colour it holds now (followed).
+pub fn ColorPickerHost::color(self : ColorPickerHost) -> Int64 {
+  let (h, s, b, a) = self.hsba.get()
+  mobile_tokens::color_of_hsba(h, s, b, a)
+}
+
+///| The way of choosing shown (followed): `color_mode_grid` or `color_mode_sliders`.
+pub fn ColorPickerHost::mode(self : ColorPickerHost) -> Int {
+  self.mode.get()
+}
+
+///| Show the way of choosing `mode` (`color_mode_grid` or `color_mode_sliders`): up, the card goes to its new height.
+pub fn ColorPickerHost::set_mode(self : ColorPickerHost, mode : Int) -> Unit {
+  if mode != self.mode.untracked() {
+    self.mode.set(mode)
+  }
+}
+
+///| The colours kept with `+` (followed), the newest first.
+pub fn ColorPickerHost::kept(self : ColorPickerHost) -> Array[Int64] {
+  self.kept.get()
+}
+
+///| Keep the colour it holds (as `+` does): first among the kept, once, `color_kept_most` at most.
+pub fn ColorPickerHost::keep(self : ColorPickerHost) -> Unit {
+  let (h, s, b, a) = self.hsba.untracked()
+  if a <= 0.0 {
+    return
+  }
+  let c = mobile_tokens::color_of_hsba(h, s, b, a)
+  let next = [c]
+  for k in self.kept.untracked() {
+    if !color_picker_same_rgb(k, c) && next.length() < mobile_tokens::color_kept_most {
+      next.push(k)
+    }
+  }
+  self.kept.set(next)
+}
+
+///| `c` as hue, saturation, brightness and opacity, a grey keeping `hue`.
+fn color_picker_hsba_of(c : Int64, hue : Double) -> (Double, Double, Double, Double) {
+  let (h, s, b, a) = mobile_tokens::color_hsba(c)
+  if s <= 0.0 { (hue, s, b, a) } else { (h, s, b, a) }
+}
+
+///| A new hue, saturation, brightness and opacity: the colour told.
+fn ColorPickerHost::put(self : ColorPickerHost, next : (Double, Double, Double, Double)) -> Unit {
+  if next == self.hsba.untracked() {
+    return
+  }
+  self.hsba.set(next)
+  let (h, s, b, a) = next
+  (self.on_change.v)(mobile_tokens::color_of_hsba(h, s, b, a))
+}
+
+///| A well called `label` showing `color` (followed): pressed, it opens `host` on it, `on_change` told each colour
+///| chosen there (`title`: the card's).
+#render_thread
+pub fn ColorWell(
+  parent : view::View,
+  color~ : () -> Int64,
+  on_change~ : (Int64) -> Unit,
+  host~ : ColorPickerHost,
+  label~ : String = "Color",
+  title~ : String = "Color",
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  let ring = mobile_tokens::color_well_ring
+  let gap = mobile_tokens::color_well_gap
+  let well = Pressable(
+    parent,
+    label=fn() { label },
+    on_press=fn() { host.show(color=signals::untracked(color), on_change~, title~) },
+    disabled~,
+    value=fn() { mobile_tokens::color_said(color()) },
+    children=fn(face : view::View) -> Unit {
+      let _ = ColorSwatch(face, color~, d=mobile_tokens::color_well_d - 2.0 * (ring + gap), ring~, gap~)
+    },
+  )
+  let _ = well.shrink(view::Live::Is(0.0)).center().group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
+  well
+}
+
+///| The picker's own words: its two ways of choosing and the switch between them, what a screen reader calls its grid,
+///| its tracks and its figures, no colour, keeping one and the colours kept (`opacity`: kept for those who set it).
+pub struct ColorPickerWords {
+  pub colors : String
+  pub hue : String
+  pub brightness : String
+  pub opacity : String
+  pub saturation : String
+  pub grid : String
+  pub sliders : String
+  pub mode : String
+  pub figures : String
+  pub red : String
+  pub green : String
+  pub blue : String
+  pub none : String
+  pub keep : String
+  pub kept : String
+}
+
+///| English copy for `ColorPicker`.
+pub fn ColorPickerWords::en() -> ColorPickerWords {
+  ColorPickerWords::{
+    colors: "Colors",
+    hue: "Hue",
+    brightness: "Brightness",
+    opacity: "Opacity",
+    saturation: "Saturation",
+    grid: "Grid",
+    sliders: "Sliders",
+    mode: "Color Mode",
+    figures: "Color Values",
+    red: "Red",
+    green: "Green",
+    blue: "Blue",
+    none: "No Color",
+    keep: "Keep Color",
+    kept: "Kept Colors",
+  }
+}
+
+///| Simplified Chinese copy for `ColorPicker`.
+pub fn ColorPickerWords::zh() -> ColorPickerWords {
+  ColorPickerWords::{
+    colors: "颜色",
+    hue: "色相",
+    brightness: "亮度",
+    opacity: "不透明度",
+    saturation: "饱和度",
+    grid: "网格",
+    sliders: "滑块",
+    mode: "取色方式",
+    figures: "颜色数值",
+    red: "红",
+    green: "绿",
+    blue: "蓝",
+    none: "无颜色",
+    keep: "保存颜色",
+    kept: "已保存的颜色",
+  }
+}
+
+///| The layer the picker of `host` is drawn in: put it over everything it may open over (as a confirmation's);
+///| `words` its own words.
+#render_thread
+pub fn ColorPicker(parent : view::View, host~ : ColorPickerHost, words~ : ColorPickerWords = ColorPickerWords::en()) -> view::View {
+  parent.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    let room_size = base_overlay_size(layer)
+    let room_w = fn() { room_size().0 }
+    layer.show(fn() { host.open.get() }, fn(o : view::View) -> Unit {
+      let _ = o.over(view::Live::Is(true))
+      o.switch_by(fn() { host.asked.get() }, fn(s : view::View, mine : Int) -> Unit { color_picker_up(s, host, mine, words, room_w) })
+    })
+  })
+}
+
+///| The picker `host` asks, the `mine`th time it is asked, built in `s`.
+fn color_picker_up(s : view::View, host : ColorPickerHost, mine : Int, words : ColorPickerWords, room_w : () -> Double) -> Unit {
+  let title = host.title.v
+  let close = dialog_present(s, host.going, fn() { host.open.set(false) }, fn() {
+    if signals::untracked(fn() { host.asked.get() }) == mine {
+      host.closing.v = None
+      host.going.v = None
+    }
+  }, view::Role::Dialog, title, true, true, fn() { () }, fn(col, _answer, cancel) {
+    color_picker_card(col, host, title, cancel, words, room_w)
+  })
+  host.closing.v = Some(close)
+}
+
+///| The card in `col`: the family's head (`FloatingCardHead`: `title` at the start, the × closing it, a rule), the
+///| switch of ways, what the way chosen shows, a rule, the foot.
+fn color_picker_card(col : view::View, host : ColorPickerHost, title : String, cancel : () -> Unit, words : ColorPickerWords, room_w : () -> Double) -> Unit {
+  let pad = mobile_tokens::dialog_pad
+  // (the card's height going on as its way changes (`dialog_present`'s); one of its own where it stands alone)
+  let morph = card_morph_ctx.untracked(col).unwrap_or(CardMorph::new())
+  let _ = dialog_surface(col, fn(card : view::View) -> Unit {
+    let _ = card
+    .shrink(view::Live::Is(0.0))
+    .fills_across(view::Live::Is(true))
+    .padding(view::Live::Is((pad, pad, pad, pad)))
+    .gap(view::Live::Is(mobile_tokens::float_block_gap))
+    let _ = FloatingCardHead(card, title=fn() { title }, close=cancel, rule=true, bleed=pad)
+    // (how wide what it holds is: the card's width, off the room's sides and at most `dialog_most_w`, less its padding;
+    // followed, so a room laid out after the card is built, or one turned, takes its own columns)
+    let inside = fn() {
+      let ww = room_w()
+      let w = if ww > 0.0 { ww - 2.0 * mobile_tokens::dialog_side } else { mobile_tokens::dialog_most_w }
+      (if w > mobile_tokens::dialog_most_w { mobile_tokens::dialog_most_w } else { w }) - 2.0 * pad
+    }
+    let _ = Segmented(card, labels=[words.grid, words.sliders], selected=fn() { host.mode.get() }, on_select=fn(i) { host.set_mode(i) }, label=words.mode, fill=true)
+    // (what the way chosen shows: the one chosen now crossing over the one it leaves (`step_crossfade_flow`), laid out
+    // at once so the card goes to its height on `CardMorph` from the same frame, cut where the card is drawn; as it
+    // opens, at once)
+    let _ = card.box(fn(body : view::View) -> Unit {
+      step_crossfade_flow(body, morph~, bleed=pad, now=fn() { host.mode.get().to_string() }, ground=SurfaceKind::Dialog, pane=fn(b : view::View, key : String, _on : () -> Bool, _crowded : () -> Bool) -> Unit {
+        if key == mobile_tokens::color_mode_sliders.to_string() {
+          color_picker_sliders(b, host, words)
+        } else {
+          color_picker_grid(b, host, inside, words.colors)
+        }
+      })
+    })
+    // (the rule and the foot keep to the card's foot as it goes to its new height, what is over them riding its top)
+    let _ = card.box(fn(low : view::View) -> Unit {
+      let _ = CardMorph::keeps_foot(low).fills_across(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::float_block_gap))
+      let _ = Separator(low, inset=SeparatorInset::Leading(-pad), end=-pad)
+      color_picker_foot(low, host, inside, words)
+    })
+  })
+}
+
+///| `v` (`0 … 1`) said as a whole per cent.
+fn color_picker_percent(v : Double) -> String {
+  "\{(v * 100.0).round().to_int()}%"
+}
+
+///| `x` within `0 … 1`.
+fn color_picker_unit(x : Double) -> Double {
+  if x > 0.0 {
+    if x < 1.0 { x } else { 1.0 }
+  } else {
+    0.0
+  }
+}
+
+///| Whether `a` and `b` are the same colour, their opacity aside (a level apart a channel: what a turn through hue,
+///| saturation and brightness rounds).
+fn color_picker_same_rgb(a : Int64, b : Int64) -> Bool {
+  for shift in [24, 16, 8] {
+    if (((a >> shift) & 0xFFL) - ((b >> shift) & 0xFFL)).abs() > 1L {
+      return false
+    }
+  }
+  true
+}
+
+///| `c` made the colour `host` holds: seen, whatever the opacity was (no colour turned back to a whole one).
+fn color_picker_take(host : ColorPickerHost, c : Int64) -> Unit {
+  let (h, _, _, a) = host.hsba.untracked()
+  let (nh, ns, nb, _) = color_picker_hsba_of(c, h)
+  host.put((nh, ns, nb, if a <= 0.0 { 1.0 } else { a }))
+}
+
+///| Whether `host` holds `c` (seen: no colour holds none).
+fn color_picker_holds(host : ColorPickerHost, c : Int64) -> Bool {
+  let now = host.color()
+  (now & 0xFFL) > 0L && color_picker_same_rgb(now, c)
+}
+
+///| The grid of named colours, `inside` points across, as many columns as fit a finger's reach each.
+fn color_picker_grid(card : view::View, host : ColorPickerHost, inside : () -> Double, said : String) -> Unit {
+  let palette = mobile_tokens::color_palette
+  let _ = card.box(fn(grid : view::View) -> Unit {
+    let _ = grid.fills_across(view::Live::Is(true))
+    said_group(grid, said)
+    grid.switch_by(fn() { mobile_tokens::color_grid_columns(inside(), hit_of(grid)) }, fn(rows : view::View, cols : Int) -> Unit {
+      let _ = rows.fills_across(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::color_grid_gap))
+      let mut at = 0
+      while at < palette.length() {
+        let first = at
+        let _ = rows.box(fn(row : view::View) -> Unit {
+          let _ = row.row(view::Live::Is(true)).fills_across(view::Live::Is(true))
+          for i = first; i < first + cols; i = i + 1 {
+            let _ = row.box(fn(cell : view::View) -> Unit {
+              let _ = gives_way(cell).center()
+              if i < palette.length() {
+                let (name, c) = palette[i]
+                color_picker_swatch(cell, host, name, c, mobile_tokens::color_swatch_d)
+              }
+            })
+          }
+        })
+        at = at + cols
+      }
+    })
+  })
+}
+
+///| One named colour `c` in `cell`, a disc `d` across: pressed, it is the colour (its opacity kept); chosen, its disc
+///| drawn smaller inside a ring of it.
+fn color_picker_swatch(cell : view::View, host : ColorPickerHost, name : String, c : Int64, d : Double) -> Unit {
+  let chosen = fn() { color_picker_holds(host, c) }
+  let _ = Pressable(
+    cell,
+    label=fn() { name },
+    on_press=fn() { color_picker_take(host, c) },
+    haptic=Haptic::Select,
+    role=view::Role::Radio,
+    selected=chosen,
+    children=fn(face : view::View) -> Unit {
+      let way = mobile_tokens::way_on(face, chosen, reach=d * (1.0 - mobile_tokens::color_swatch_chosen_scale) / 2.0 + mobile_tokens::color_swatch_ring)
+      let _ = ColorSwatch(face, color=fn() { c }, d~, ring_shown=fn() { way.shown(face) }, disc_scale=fn() {
+        1.0 - (1.0 - mobile_tokens::color_swatch_chosen_scale) * way.shown(face)
+      })
+    },
+  )
+}
+
+///| The three tracks (hue, saturation, brightness) and the colour's figures under them.
+fn color_picker_sliders(body : view::View, host : ColorPickerHost, words : ColorPickerWords) -> Unit {
+  let hsba = fn() { host.hsba.get() }
+  let _ = body.gap(view::Live::Is(mobile_tokens::float_block_gap))
+  let _ = body.box(fn(tracks : view::View) -> Unit {
+    let _ = tracks.fills_across(view::Live::Is(true))
+    color_picker_slider(tracks, words.hue, fn() { hsba().0 }, fn(p) {
+      let (_, s, b, a) = host.hsba.untracked()
+      // (a grey taken along the hue turns that hue at its full)
+      host.put((p, if s <= 0.0 { 1.0 } else { s }, if s <= 0.0 && b < 0.5 { 1.0 } else { b }, if a <= 0.0 { 1.0 } else { a }))
+    }, fn(v) { "\{(v * 360.0).round().to_int()}°" }, 7, fn() {
+      let out : Array[Int64] = []
+      for i = 0; i <= 6; i = i + 1 {
+        out.push(mobile_tokens::color_of_hsba(i.to_double() / 6.0, 1.0, 1.0, 1.0))
+      }
+      out
+    }, host)
+    color_picker_slider(tracks, words.saturation, fn() { hsba().1 }, fn(p) {
+      let (h, _, b, a) = host.hsba.untracked()
+      host.put((h, p, b, if a <= 0.0 { 1.0 } else { a }))
+    }, color_picker_percent, 2, fn() {
+      let (h, _, b, _) = hsba()
+      [mobile_tokens::color_of_hsba(h, 0.0, b, 1.0), mobile_tokens::color_of_hsba(h, 1.0, b, 1.0)]
+    }, host)
+    color_picker_slider(tracks, words.brightness, fn() { hsba().2 }, fn(p) {
+      let (h, s, _, a) = host.hsba.untracked()
+      host.put((h, s, p, if a <= 0.0 { 1.0 } else { a }))
+    }, color_picker_percent, 2, fn() {
+      let (h, s, _, _) = hsba()
+      [mobile_tokens::color_of_hsba(h, s, 0.0, 1.0), mobile_tokens::color_of_hsba(h, s, 1.0, 1.0)]
+    }, host)
+  })
+  color_picker_figures(body, host, words)
+}
+
+///| The hex digits.
+let color_picker_hex : Array[String] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"]
+
+///| The colour's figures in a row of four boxes: `#` and its hex (as wide as two), R, G and B (`0 … 255`), each a
+///| `Well` box `color_value_r` round, its mark in the tertiary ink at its start and its figures at its end. Said as one.
+fn color_picker_figures(body : view::View, host : ColorPickerHost, words : ColorPickerWords) -> Unit {
+  let channel = fn(shift : Int) -> Int { ((host.color() >> shift) & 0xFFL).to_int() }
+  let _ = body.box(fn(row : view::View) -> Unit {
+    let _ = row
+    .row(view::Live::Is(true))
+    .fills_across(view::Live::Is(true))
+    .gap(view::Live::Is(mobile_tokens::color_value_gap))
+    .says(view::Live::By(fn() {
+      Some(view::said(view::Role::Group, label=words.figures, value="\{mobile_tokens::color_said(host.color())}, \{words.red} \{channel(24)}, \{words.green} \{channel(16)}, \{words.blue} \{channel(8)}"))
+    }))
+    color_picker_figure_box(row, "#", 2.0, 6, color_picker_hex, fn(i) {
+      // (the `i`th hex digit, from the start)
+      let c = host.color()
+      Some(color_picker_hex[((c >> (28 - 4 * i)) & 0xFL).to_int()])
+    })
+    for ch in [("R", 24), ("G", 16), ("B", 8)] {
+      let (mark, shift) = ch
+      color_picker_figure_box(row, mark, 1.0, 3, ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"], fn(i) {
+        // (the `i`th of three places, none before a value's first figure)
+        let v = channel(shift)
+        match i {
+          0 => if v >= 100 { Some(color_picker_hex[v / 100]) } else { None }
+          1 => if v >= 10 { Some(color_picker_hex[v / 10 % 10]) } else { None }
+          _ => Some(color_picker_hex[v % 10])
+        }
+      })
+    }
+  })
+}
+
+///| One figures box in `row` taking `share` of it: `mark` at its start, `places` figures at its end, each of `faces`
+///| (`at(i)` says which shows in the `i`th place, or none).
+fn color_picker_figure_box(row : view::View, mark : String, share : Double, places : Int, faces : Array[String], at : (Int) -> Option[String]) -> Unit {
+  let style = mobile_tokens::TextStyle::Subheadline
+  let bx = Surface(row, kind=SurfaceKind::Well, radius=SurfaceRadius::R(mobile_tokens::color_value_r), children=fn(b : view::View) -> Unit {
+    let _ = b
+    .row(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .height(view::Live::Is(Some(mobile_tokens::color_value_h)))
+    .padding(view::Live::Is((mobile_tokens::sp_8, 0.0, mobile_tokens::sp_8, 0.0)))
+    .points(view::Live::Is(false))
+    let _ = b.box(fn(m : view::View) -> Unit {
+      let _ = gives_way(m)
+      let _ = Label(m, text=fn() { mark }, style~, ink=Ink::Tertiary, tabular=true, lines=Lines::One)
+    })
+    for i = 0; i < places; i = i + 1 {
+      let place = i
+      let _ = b.box(fn(slot : view::View) -> Unit {
+        // (as wide as the widest face)
+        let _ = slot.shrink(view::Live::Is(0.0)).width(view::Live::By(fn() {
+          let size = style.size() * mobile_tokens::type_scale()
+          let mut most = 0.0
+          for f in faces {
+            let w = ui::measure_text_width(f, size, weight=mobile_tokens::w_medium)
+            most = if w > most { w } else { most }
+          }
+          Some(most.ceil())
+        }))
+        let shown = slot.memo_by(fn() { at(place) }, fn(x : Option[String], y : Option[String]) -> Bool { x == y })
+        let _ = slot.clips(view::Live::Is(true))
+        // (a face laid as the slot's height, never seen)
+        let _ = Label(slot, text=fn() { faces[0] }, style~, weight=mobile_tokens::w_medium, tabular=true, lines=Lines::Clip).group_alpha(view::Live::Is(0.0))
+        // (every face set once, one over the next, a reel slid on the compositor to the one shown: a value changing
+        // changes no words, so nothing is laid out a frame of a drag)
+        let reel = Label(slot, text=fn() { faces.join("\n") }, style~, weight=mobile_tokens::w_medium, tabular=true, lines=Lines::Wrap, centered=true)
+        let _ = reel
+        .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
+        .shift(view::Live::By(fn() {
+          match shown() {
+            Some(f) => {
+              let mut i = 0
+              for j = 0; j < faces.length(); j = j + 1 {
+                if faces[j] == f {
+                  i = j
+                }
+              }
+              (0.0, -i.to_double() / faces.length().to_double())
+            }
+            None => (0.0, 0.0)
+          }
+        }))
+        .group_alpha(view::Live::By(fn() { if shown() is None { 0.0 } else { 1.0 } }))
+      })
+    }
+  })
+  let _ = gives_way(bx).grow(view::Live::Is(share))
+}
+
+///| The foot: the colour shown in a block at its start; beside it one row of marks, each a finger's reach, as many as
+///| fit: no colour first, `+` (keep this one) last, and between them the colours kept (the newest first) and then the
+///| quick colours, each colour once.
+fn color_picker_foot(card : view::View, host : ColorPickerHost, inside : () -> Double, words : ColorPickerWords) -> Unit {
+  let _ = card.box(fn(foot : view::View) -> Unit {
+    let _ = foot.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::float_block_gap))
+    let _ = foot.box(fn(p : view::View) -> Unit {
+      let _ = p.shrink(view::Live::Is(0.0)).height(view::Live::By(fn() { Some(hit_of(p)) })).center()
+      let _ = ColorBlock(p, color=fn() { host.color() }, w=mobile_tokens::color_preview_d, h=mobile_tokens::color_preview_d, radius=mobile_tokens::color_preview_r)
+    })
+    let _ = foot.box(fn(marks : view::View) -> Unit {
+      let _ = gives_way(marks)
+      said_group(marks, words.kept)
+      let room = fn() { inside() - mobile_tokens::color_preview_d - mobile_tokens::float_block_gap }
+      let quick : Array[(String, Int64)] = []
+      for q in mobile_tokens::color_quick {
+        for nc in mobile_tokens::color_palette {
+          if nc.0 == q {
+            quick.push(nc)
+          }
+        }
+      }
+      // (made anew as the room or the colours kept change: a colour kept takes its place at the start of the middle)
+      marks.switch_by(fn() {
+        let n = (room() / hit_of(marks)).floor().to_int()
+        (if n < 3 { 3 } else { n }, host.kept.get())
+      }, fn(row : view::View, key : (Int, Array[Int64])) -> Unit {
+        let (cols, kept) = key
+        let _ = row.row(view::Live::Is(true)).fills_across(view::Live::Is(true))
+        color_picker_mark_cell(row, fn(cell) {
+          let chosen = fn() { (host.color() & 0xFFL) == 0L }
+          let _ = Pressable(cell, label=fn() { words.none }, on_press=fn() {
+            let (h, s, b, _) = host.hsba.untracked()
+            host.put((h, s, b, 0.0))
+          }, haptic=Haptic::Select, role=view::Role::Radio, selected=chosen, children=fn(face) {
+            let way = mobile_tokens::way_on(face, chosen)
+            let _ = face.center()
+            let _ = ColorSwatch(face, color=fn() { mobile_tokens::theme(face).accent }, d=mobile_tokens::color_mark_d, ring_shown=fn() { way.shown(face) }, disc_scale=fn() { 0.0 })
+            let _ = face.box(fn(o : view::View) -> Unit {
+              let _ = o.over(view::Live::Is(true)).center()
+              let _ = ColorNone(o, d=mobile_tokens::color_mark_d * mobile_tokens::color_swatch_chosen_scale)
+            })
+          })
+        })
+        // (the middle: the kept, then the quick colours not among them)
+        let middle : Array[(String, Int64)] = []
+        for k in kept {
+          middle.push((mobile_tokens::color_said(k), k))
+        }
+        for q in quick {
+          let mut seen = false
+          for m in middle {
+            if color_picker_same_rgb(m.1, q.1) {
+              seen = true
+            }
+          }
+          if !seen {
+            middle.push(q)
+          }
+        }
+        for i = 0; i < cols - 2; i = i + 1 {
+          if i < middle.length() {
+            let (name, c) = middle[i]
+            color_picker_mark_cell(row, fn(cell) { color_picker_swatch(cell, host, name, c, mobile_tokens::color_mark_d) })
+          } else {
+            color_picker_mark_cell(row, fn(_cell) { () })
+          }
+        }
+        color_picker_mark_cell(row, fn(cell) {
+          let _ = IconButton(cell, icon="plus", label=words.keep, kind=IconButtonKind::Quiet, on_press=fn() {
+            host.keep()
+          }, disabled=fn() { (host.color() & 0xFFL) == 0L }, tier=RoundTier::Compact)
+        })
+      })
+    })
+  })
+}
+
+///| A cell of the foot's marks in `row`: a finger's reach tall, its share of the row, what `fill` puts in its middle.
+fn color_picker_mark_cell(row : view::View, fill : (view::View) -> Unit) -> Unit {
+  let _ = row.box(fn(cell : view::View) -> Unit {
+    let _ = gives_way(cell).height(view::Live::By(fn() { Some(hit_of(cell)) })).center()
+    fill(cell)
+  })
+}
+
+///| One track called `label` in `block`: a target a finger's reach tall, a capsule of `count` stops (`stops`) across
+///| it, its knob at `value` (`0 … 1`, followed) holding the colour, its value said to a screen reader (`said`), never
+///| drawn; `put` told each value a finger or a screen reader gives. A tap puts the value (the knob springing to it, moved
+///| by the host alone), a drag from the knob carries it (`Slider`'s gestures), the knob swelling under the finger that
+///| has it (`pressable_knob`).
+fn color_picker_slider(
+  block : view::View,
+  label : String,
+  value : () -> Double,
+  put : (Double) -> Unit,
+  said : (Double) -> String,
+  count : Int,
+  stops : () -> Array[Int64],
+  host : ColorPickerHost,
+) -> Unit {
+  let knob = mobile_tokens::color_track_h
+  let r = knob / 2.0
+  let hit = hit_of(block)
+  let way = motion::NodeWay::new(color_picker_unit(signals::untracked(value)))
+  let dragging = signals::ref_new(false)
+  let track_of : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  // (the knob swells under the finger that has it)
+  let press = pressable_knob(knob)
+  let travel = fn(t : view::View) {
+    let w = t.laid_size().0 - knob
+    if w > 1.0 { w } else { 1.0 }
+  }
+  let set = fn(p : Double) {
+    let next = color_picker_unit(p)
+    if (next - signals::untracked(value)).abs() > 1.0e-9 {
+      put(next)
+    }
+  }
+  // (a tap, the finger let go within the slop: the value where it went down, unless that was on the knob)
+  let tap = fn() {
+    guard track_of.v is Some(t) else { return }
+    let (wx, _) = signals::untracked(fn() { t.window_down_point() })
+    let (tx, _, _, _) = t.rect()
+    let at = (wx - tx - r) / travel(t)
+    if (at - way.value_at(t.drawn_at())).abs() * travel(t) > r {
+      set(at)
+    }
+  }
+  let track = Pressable(block, label=fn() { label }, on_press=tap, feel=PressFeel::None, role=view::Role::Slider, children=fn(s : view::View) -> Unit {
+    track_of.v = Some(s)
+    let _ = s.fills_across(view::Live::Is(true)).height(view::Live::Is(Some(hit))).center()
+    // (a value said while no finger has the knob: sprung there from where it is drawn)
+    s.reacts(fn() { color_picker_unit(value()) }, fn(p : Double) -> Unit {
+      if !dragging.v && way.target() != p {
+        mobile_tokens::go_way(way, s, p, mobile_tokens::m_move, reach=signals::untracked(fn() { travel(s) }) + knob, tint=0.0)
+      }
+    }, at_start=false)
+    let _ = ColorTrack(s, stops~, count~)
+    // (a pin as wide as the knob's travel slid by the way: its end is the knob's middle)
+    let _ = s.box(fn(pin : view::View) -> Unit {
+      let _ = pin.over(view::Live::Is(true), edges=(Some(r), Some(0.0), Some(r), Some(0.0)))
+      let _ = mobile_tokens::moved_by_way(pin, way, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
+        ((way.value_at(t) - 1.0) * w, 0.0)
+      })
+      let k = Surface(pin, kind=SurfaceKind::Knob, radius=SurfaceRadius::Capsule, children=fn(kv : view::View) -> Unit {
+        let _ = kv.center()
+        let _ = ColorSwatch(kv, color=fn() { host.color() | 0xFFL }, d=mobile_tokens::color_knob_dot, ring=0.0, gap=0.0)
+      })
+      let _ = press.on(k.over(view::Live::Is(true), edges=(None, Some((hit - knob) / 2.0), Some(-r), None)).fixed(knob, knob))
+    })
+  })
+  let _ = track
+  .fills_across(view::Live::Is(true))
+  .says(view::Live::By(fn() {
+    let now = color_picker_unit(value())
+    Some(view::said(view::Role::Slider, label~, value=said(now), range=(0.0, now, 1.0), actions=[view::Action::Increment, view::Action::Decrement]))
+  }))
+  .on_step(fn(by : Int) { set(signals::untracked(value) + by.to_double() * 0.05) })
+  // (a finger gone sideways past the slop is a drag, no tap: one that went down on the knob carries it, its grab kept;
+  // one that went down elsewhere moves nothing)
+  let grab : signals::Ref[Option[(Double, Double)]] = signals::ref_new(None)
+  let _ = track.owns(fn() {
+    grab.v = None
+    dragging.v = false
+  })
+  // (a drag carrying the knob: it stays swelled however far the finger strays)
+  let carried = signals::signal(false)
+  let carry = fn(d : view::Drag) -> Unit {
+    guard grab.v is Some((wx, at)) else { return }
+    let p = color_picker_unit(at + (d.wx - wx) / travel(track))
+    dragging.v = true
+    if !carried.untracked() {
+      carried.set(true)
+    }
+    way.put(p)
+    set(p)
+  }
+  let settle = fn() {
+    grab.v = None
+    dragging.v = false
+    carried.set(false)
+    let p = color_picker_unit(signals::untracked(value))
+    if (way.target() - p).abs() > 1.0e-9 || (way.value_at(track.drawn_at()) - p).abs() > 1.0e-9 {
+      mobile_tokens::go_way(way, track, p, mobile_tokens::m_move, reach=signals::untracked(fn() { travel(track) }) + knob, tint=0.0)
+    }
+  }
+  // (the knob held: a finger come down on it, shown pressed as a press is, or a drag carrying it)
+  press.follow(track, fn() {
+    carried.get() ||
+    (
+      pressable_held(track) &&
+      signals::untracked(fn() {
+        let (px, _) = track.window_down_point()
+        let (tx, _, _, _) = track.rect()
+        (px - (tx + r + way.value_at(track.drawn_at()) * travel(track))).abs() <= hit / 2.0
+      })
+    )
+  })
+  let _ = track
+  .claims(fn(dx : Double, dy : Double) -> Bool { dx.abs() > mobile_tokens::press_slop() && dx.abs() > dy.abs() })
+  .on_drag(whole=true, fn(d : view::Drag) -> Unit {
+    match d.kind {
+      view::DragIs::Down => {
+        let (tx, _, _, _) = track.rect()
+        let at = way.value_at(track.drawn_at())
+        let mid = tx + r + at * travel(track)
+        grab.v = if (d.wx - mid).abs() <= hit / 2.0 { Some((d.wx, at)) } else { None }
+      }
+      view::DragIs::Moved => carry(d)
+      view::DragIs::Up => {
+        if dragging.v {
+          carry(d)
+        }
+        settle()
+      }
+      view::DragIs::Off => settle()
+    }
+  })
+}

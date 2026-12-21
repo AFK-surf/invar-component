@@ -1,0 +1,184 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Three attachments across a strip, the ones taken away told in `gone` and taken out of `items`.
+fn attachment_strip_test_tree(items : signals::Signal[Array[AgentAttachment]], gone : Array[String]) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      let _ = p.fill().padding(view::Live::Is((16.0, 80.0, 16.0, 40.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).floating }))
+      let _ = AttachmentStrip(p, items=fn() { items.get() }, on_remove=fn(k) {
+        gone.push(k)
+        let out : Array[AgentAttachment] = []
+        for a in items.untracked() {
+          if a.key != k {
+            out.push(a)
+          }
+        }
+        items.set(out)
+      })
+    })
+  }, w=393.0, h=852.0, platform=1)
+}
+
+///|
+fn attachment_strip_test_three() -> Array[AgentAttachment] {
+  [
+    AgentAttachment::new("docs", "Docs", subtitle="Space", icon="file-text"),
+    AgentAttachment::new("notes", "Notes", subtitle="Folder", icon="folder"),
+    AgentAttachment::new("lake", "Lake", subtitle="Photo", icon="image"),
+  ]
+}
+
+///| Where the words `w` (a card's title) are drawn, seen whole; `-1` where they are not.
+fn attachment_strip_test_x(t : ui::Tester, w : String) -> Double {
+  for d in t.drawn() {
+    if d.words == w && d.alpha > 0.99 {
+      return d.x
+    }
+  }
+  -1.0
+}
+
+test "attachment_strip: one taken away shrinks where it stands, then those after it close in on the move spring from where they are drawn, no jump, nothing laid out, at 120Hz and 240Hz; quiet at rest" {
+  for hz in [120.0, 240.0] {
+    let items = signals::signal(attachment_strip_test_three())
+    let gone : Array[String] = []
+    let t = attachment_strip_test_tree(items, gone)
+    t.set_frame_period(1000.0 / hz)
+    let _ = t.frames(30, ms=16.0)
+    let x0 = attachment_strip_test_x(t, "Docs")
+    let x1 = attachment_strip_test_x(t, "Notes")
+    let from = attachment_strip_test_x(t, "Lake")
+    debug_assert(x0 >= 0.0 && x1 > x0 && from > x1, "\{hz}: three cards across: \{x0} \{x1} \{from}")
+    let to = from - (x1 - x0)
+    let changed : Array[Bool] = []
+    let (seen, laid) = mobile_audit::motion_track(t, fn() { t.click(view::Role::Button, label="Remove Docs") }, fn(tt : ui::Tester) -> Double { attachment_strip_test_x(tt, "Lake") }, frames=(hz * 1.6).to_int(), changed~)
+    debug_assert(gone == ["docs"], "\{hz}: told gone once: \{gone.length()}")
+    match mobile_audit::way_fault(seen, from~, to~, most=(from - to) * 120.0 / hz * 0.15) {
+      Some(f) => abort("\{hz}: the last card: \{f}")
+      None => ()
+    }
+    // (the frame it is let go of on lays the row out closed up, once: the one such frame let)
+    match mobile_audit::motion_fault(laid, exempt=1, changed~, opens=1) {
+      Some(f) => abort("\{hz}: \{f}")
+      None => ()
+    }
+    // (on its way, not there at once: more than a few frames between where it was and where it goes)
+    let mut between = 0
+    for a in seen {
+      if a < from - 0.5 && a > to + 0.5 {
+        between = between + 1
+      }
+    }
+    debug_assert(between >= (hz * 0.08).to_int(), "\{hz}: drawn on its way \{between} frame(s)")
+    let _ = t.frames(30, ms=16.0)
+    mobile_audit::assert_idle_quiet(t, label="attachment strip after one taken away \{hz}")
+    t.dispose()
+  }
+}
+
+test "attachment_strip: with motion reduced, one taken away is gone and the rest closed up at once" {
+  let items = signals::signal(attachment_strip_test_three())
+  let gone : Array[String] = []
+  let t = attachment_strip_test_tree(items, gone)
+  t.set_reduce_motion(true)
+  let _ = t.frames(10, ms=16.0)
+  let x0 = attachment_strip_test_x(t, "Docs")
+  let x1 = attachment_strip_test_x(t, "Notes")
+  let x2 = attachment_strip_test_x(t, "Lake")
+  t.click(view::Role::Button, label="Remove Docs")
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(gone == ["docs"], "reduced: gone at once")
+  debug_assert((attachment_strip_test_x(t, "Lake") - (x2 - (x1 - x0))).abs() < 0.05, "reduced: closed up at once")
+  mobile_audit::assert_idle_quiet(t, label="attachment strip reduced")
+  t.dispose()
+}
+
+///| Where the words `w` are drawn now, seen or not (`-1`: not drawn).
+fn attachment_strip_test_any_x(t : ui::Tester, w : String) -> Double {
+  for d in t.drawn() {
+    if d.words == w {
+      return d.x
+    }
+  }
+  -1.0
+}
+
+test "attachment_strip: one put in front, those after it slide from where they stood, never from a place it did not take" {
+  for hz in [120.0, 240.0] {
+    let two = attachment_strip_test_three()
+    let items = signals::signal([two[0], two[1]])
+    let gone : Array[String] = []
+    let t = attachment_strip_test_tree(items, gone)
+    t.set_frame_period(1000.0 / hz)
+    let _ = t.frames(30, ms=16.0)
+    let from = attachment_strip_test_x(t, "Notes")
+    let (seen, _) = mobile_audit::motion_track(t, fn() { items.set([two[2], two[0], two[1]]) }, fn(tt : ui::Tester) -> Double { attachment_strip_test_any_x(tt, "Notes") }, frames=(hz * 1.6).to_int())
+    let _ = t.frames(30, ms=16.0)
+    let to = attachment_strip_test_x(t, "Notes")
+    debug_assert(to > from, "\{hz}: Notes moved on: \{from} to \{to}")
+    match mobile_audit::way_fault(seen, from~, to~, most=(to - from) * 120.0 / hz * 0.15) {
+      Some(f) => abort("\{hz}: Notes: \{f}")
+      None => ()
+    }
+    mobile_audit::assert_idle_quiet(t, label="attachment strip, one put in front \{hz}")
+    t.dispose()
+  }
+}
+
+test "attachment_strip: added and taken away one after another, the cards end closed up where a strip made of them stands" {
+  let three = attachment_strip_test_three()
+  // (where a strip made of the last of them stands: one Tester at a time)
+  let fresh = attachment_strip_test_tree(signals::signal([three[2], three[1], three[0]]), [])
+  let _ = fresh.frames(30, ms=16.0)
+  let wants : Array[Double] = []
+  for w in ["Lake", "Notes", "Docs"] {
+    wants.push(attachment_strip_test_x(fresh, w))
+  }
+  fresh.dispose()
+  let items = signals::signal([three[0], three[1]])
+  let gone : Array[String] = []
+  let t = attachment_strip_test_tree(items, gone)
+  let _ = t.frames(30, ms=16.0)
+  items.set([three[2], three[0], three[1]])
+  let _ = t.frame(ms=16.0)
+  items.set([three[2], three[1]])
+  let _ = t.frame(ms=16.0)
+  // (the one taken away put back at the end: added, taken away and added in three frames, none passing another)
+  items.set([three[2], three[1], three[0]])
+  let _ = t.frames(120, ms=16.0)
+  for i, w in ["Lake", "Notes", "Docs"] {
+    let got = attachment_strip_test_x(t, w)
+    debug_assert(got >= 0.0 && (got - wants[i]).abs() < 0.05, "\{w} where a strip made of them stands: \{got}, not \{wants[i]}")
+  }
+  mobile_audit::assert_idle_quiet(t, label="attachment strip after changes")
+  t.dispose()
+}
+
+test "attachment_strip: a card kept by its key redraws its new glyph in place" {
+  let items = signals::signal([AgentAttachment::new("docs", "Docs", subtitle="Space", icon="file-text")])
+  let gone : Array[String] = []
+  let t = attachment_strip_test_tree(items, gone)
+  let _ = t.frames(30, ms=16.0)
+  let glyph = fn() -> view::Drawn {
+    let words = attachment_strip_test_x(t, "Docs")
+    for d in t.drawn() {
+      if d.shapes.length() > 0 && (d.w - mobile_tokens::attach_glyph).abs() < 0.01 && d.x < words {
+        return d
+      }
+    }
+    abort("no glyph on the tile")
+  }
+  let was = glyph()
+  items.set([AgentAttachment::new("docs", "Docs", subtitle="Space", icon="image")])
+  let _ = t.frames(30, ms=16.0)
+  let now = glyph()
+  debug_assert(now.id != was.id, "a new glyph drawn for the new kind")
+  debug_assert((now.x - was.x).abs() < 0.01 && (now.y - was.y).abs() < 0.01, "in its place")
+  mobile_audit::assert_idle_quiet(t, label="attachment strip, a glyph changed")
+  t.dispose()
+}

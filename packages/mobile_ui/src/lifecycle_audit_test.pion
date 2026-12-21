@@ -1,0 +1,346 @@
+///| Empirical lifecycle tests for the 6 bare `signals::computed` / `signals::computed_ref` / `signals::memo_by`
+///| sites in `mobile_ui`: repeated mount/unmount node & link counts, post-unmount source mutation callback count,
+///| and per-change evaluation cost.
+
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn lifecycle_audit_screen(body : (view::View) -> Unit) -> (view::View) -> Unit {
+  fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      body(p)
+    })
+  }
+}
+
+fn lifecycle_audit_warmup() -> Unit {
+  let w = ui::Tester::tree(lifecycle_audit_screen(fn(_p) { () }), w=390.0, h=844.0)
+  w.draw()
+  w.dispose()
+}
+
+///| Run 10 mount/unmount rounds for a component mounted inside `p.show`, checking:
+///| 1. live_node_count / live_link_count do not grow across rounds (mounted and unmounted);
+///| 2. mutating the source signal while unmounted invokes the component's source callback 0 times;
+///| 3. full tree dispose returns live_node_count / live_link_count to baseline.
+fn lifecycle_audit_run(
+  name : String,
+  mount : (view::View) -> Unit,
+  bump : (Int) -> Unit,
+  reads : signals::Ref[Int],
+) -> (Int, Int, Int, Int, Int) {
+  lifecycle_audit_warmup()
+  let base_nodes = signals::live_node_count()
+  let base_links = signals::live_link_count()
+  let shown = signals::signal(false)
+  let t = ui::Tester::tree(
+    lifecycle_audit_screen(fn(p : view::View) -> Unit {
+      p.show(fn() { shown.get() }, fn(v : view::View) -> Unit {
+        let _ = v.fill()
+        mount(v)
+      }, at_once=true)
+    }),
+    w=390.0,
+    h=844.0,
+  )
+  t.draw()
+
+  // Warm up 2 rounds so any one-time caches settle
+  for r in 0..<2 {
+    shown.set(true)
+    t.draw()
+    bump(r + 1)
+    t.draw()
+    shown.set(false)
+    t.draw()
+  }
+  let off_nodes_0 = signals::live_node_count()
+  let off_links_0 = signals::live_link_count()
+
+  // Measure one mounted round
+  shown.set(true)
+  t.draw()
+  let on_nodes_0 = signals::live_node_count()
+  let on_links_0 = signals::live_link_count()
+
+  // Regular access cost: one source mutation while mounted
+  reads.v = 0
+  bump(100)
+  t.draw()
+  let per_change_reads = reads.v
+
+  shown.set(false)
+  t.draw()
+
+  // 8 more mount/unmount rounds
+  for r in 0..<8 {
+    shown.set(true)
+    t.draw()
+    bump(200 + r)
+    t.draw()
+    shown.set(false)
+    t.draw()
+  }
+  let off_nodes_end = signals::live_node_count()
+  let off_links_end = signals::live_link_count()
+
+  // Post-unmount mutation check: mutate source 3 times while unmounted
+  reads.v = 0
+  for k in 0..<3 {
+    bump(500 + k)
+    t.draw()
+  }
+  let unmounted_reads = reads.v
+
+  // Remount once more to compare mounted node/link counts
+  shown.set(true)
+  t.draw()
+  let on_nodes_end = signals::live_node_count()
+  let on_links_end = signals::live_link_count()
+  shown.set(false)
+  t.draw()
+
+  t.dispose()
+  let disposed_nodes = signals::live_node_count()
+  let disposed_links = signals::live_link_count()
+
+  debug_assert(
+    off_nodes_end == off_nodes_0 && off_links_end == off_links_0,
+    "\{name}: leaked while unmounted: nodes \{off_nodes_0}->\{off_nodes_end}, links \{off_links_0}->\{off_links_end}",
+  )
+  debug_assert(
+    on_nodes_end == on_nodes_0 && on_links_end == on_links_0,
+    "\{name}: leaked while mounted: nodes \{on_nodes_0}->\{on_nodes_end}, links \{on_links_0}->\{on_links_end}",
+  )
+  debug_assert(
+    unmounted_reads == 0,
+    "\{name}: post-unmount source mutation triggered \{unmounted_reads} callbacks",
+  )
+  debug_assert(
+    disposed_nodes == base_nodes && disposed_links == base_links,
+    "\{name}: leaked after dispose: nodes \{base_nodes}->\{disposed_nodes}, links \{base_links}->\{disposed_links}",
+  )
+  (on_nodes_0 - off_nodes_0, on_links_0 - off_links_0, per_change_reads, unmounted_reads, disposed_nodes - base_nodes)
+}
+
+test "lifecycle audit: people_list.pion:50 memo_by mount/unmount and row shrink" {
+  let rev = signals::signal(0)
+  rev.set_broadcast(true)
+  let total = signals::signal(15)
+  total.set_broadcast(true)
+  let reads = signals::ref_new(0)
+  let (dn, dl, per_change, unmounted_reads, _) = lifecycle_audit_run(
+    "people_list",
+    fn(v : view::View) -> Unit {
+      let sc = view::Scroll::list()
+      let _ = PeopleList(
+        v,
+        person=fn(i : Int) -> Participant {
+          reads.v = reads.v + 1
+          let r = rev.get()
+          Participant::new("Person \{i} r\{r}")
+        },
+        total=fn() { total.get() },
+        scroll=sc,
+        top=fn(_x) { 0.0 },
+        foot=fn(_x) { 0.0 },
+      )
+    },
+    fn(k : Int) { rev.set(k) },
+    reads,
+  )
+  debug_assert(dn > 0 && dl > 0 && per_change > 0 && unmounted_reads == 0, "people_list sanity")
+
+  // Also test row shrink/grow inside a live PeopleList (scrolls_reused row release)
+  lifecycle_audit_warmup()
+  let base_nodes = signals::live_node_count()
+  let base_links = signals::live_link_count()
+  let rev2 = signals::signal(0)
+  rev2.set_broadcast(true)
+  let total2 = signals::signal(20)
+  total2.set_broadcast(true)
+  let reads2 = signals::ref_new(0)
+  let t = ui::Tester::tree(
+    lifecycle_audit_screen(fn(p : view::View) -> Unit {
+      let sc = view::Scroll::list()
+      let _ = PeopleList(
+        p,
+        person=fn(i : Int) -> Participant {
+          reads2.v = reads2.v + 1
+          let r = rev2.get()
+          Participant::new("Row \{i} r\{r}")
+        },
+        total=fn() { total2.get() },
+        scroll=sc,
+        top=fn(_x) { 0.0 },
+        foot=fn(_x) { 0.0 },
+      )
+    }),
+    w=390.0,
+    h=844.0,
+  )
+  t.draw()
+  // Warm up shrink/grow
+  for _ in 0..<2 {
+    total2.set(0)
+    t.draw()
+    total2.set(20)
+    t.draw()
+  }
+  total2.set(0)
+  t.draw()
+  let empty_nodes_0 = signals::live_node_count()
+  let empty_links_0 = signals::live_link_count()
+  for r in 0..<6 {
+    total2.set(20)
+    t.draw()
+    rev2.set(r + 1)
+    t.draw()
+    total2.set(0)
+    t.draw()
+  }
+  let empty_nodes_end = signals::live_node_count()
+  let empty_links_end = signals::live_link_count()
+  reads2.v = 0
+  rev2.set(999)
+  t.draw()
+  let shrunk_reads = reads2.v
+  t.dispose()
+  debug_assert(
+    empty_nodes_end == empty_nodes_0 && empty_links_end == empty_links_0,
+    "people_list row shrink leaked: nodes \{empty_nodes_0}->\{empty_nodes_end}, links \{empty_links_0}->\{empty_links_end}",
+  )
+  debug_assert(shrunk_reads == 0, "people_list row shrink: rev change called person \{shrunk_reads} times when total=0")
+  debug_assert(
+    signals::live_node_count() == base_nodes && signals::live_link_count() == base_links,
+    "people_list row shrink dispose leaked",
+  )
+}
+
+test "lifecycle audit: m_avatar_stack.pion:329 memo_by mount/unmount" {
+  let rev = signals::signal(0)
+  let reads = signals::ref_new(0)
+  let (dn, dl, per_change, unmounted_reads, _) = lifecycle_audit_run(
+    "m_avatar_stack",
+    fn(v : view::View) -> Unit {
+      let _ = AvatarStack(
+        v,
+        person=fn(i : Int) -> Participant {
+          reads.v = reads.v + 1
+          let r = rev.get()
+          Participant::new("Member \{i} r\{r}")
+        },
+        total=fn() { 5 },
+      )
+    },
+    fn(k : Int) { rev.set(k) },
+    reads,
+  )
+  // First 3 people read once each per change
+  debug_assert(dn > 0 && dl > 0 && per_change == 3 && unmounted_reads == 0, "m_avatar_stack per_change=\{per_change}")
+}
+
+test "lifecycle audit: easing_edge.pion:31 computed mount/unmount" {
+  let past = signals::signal(0.0)
+  let reads = signals::ref_new(0)
+  let (dn, dl, per_change, unmounted_reads, _) = lifecycle_audit_run(
+    "easing_edge",
+    fn(v : view::View) -> Unit {
+      let _ = EasingEdge(
+        v,
+        height=56.0,
+        past=fn() {
+          reads.v = reads.v + 1
+          past.get()
+        },
+      )
+    },
+    fn(k : Int) { past.set(k.to_double()) },
+    reads,
+  )
+  debug_assert(dn > 0 && dl > 0 && per_change == 1 && unmounted_reads == 0, "easing_edge per_change=\{per_change}")
+}
+
+test "lifecycle audit: a_month_bars.pion:312 computed_ref mount/unmount" {
+  let rev = signals::signal(0)
+  let chosen = signals::signal("2026-01")
+  let reads = signals::ref_new(0)
+  let (dn, dl, per_change, unmounted_reads, _) = lifecycle_audit_run(
+    "a_month_bars",
+    fn(v : view::View) -> Unit {
+      let _ = MonthBars(
+        v,
+        label="Visits",
+        months=fn() {
+          reads.v = reads.v + 1
+          let r = rev.get().to_double()
+          [
+            month(key="2026-01", short="Jan", name="January 2026", value=MonthValue::Count(10.0 + r)),
+            month(key="2026-02", short="Feb", name="February 2026", value=MonthValue::Count(20.0 + r)),
+          ]
+        },
+        chosen=fn() { chosen.get() },
+        on_choose=fn(k) { chosen.set(k) },
+      )
+    },
+    fn(k : Int) { rev.set(k) },
+    reads,
+  )
+  debug_assert(dn > 0 && dl > 0 && per_change == 1 && unmounted_reads == 0, "a_month_bars per_change=\{per_change}")
+}
+
+test "lifecycle audit: m_media_strip.pion:118 computed_ref mount/unmount" {
+  let rev = signals::signal(0)
+  let reads = signals::ref_new(0)
+  let (dn, dl, per_change, unmounted_reads, _) = lifecycle_audit_run(
+    "m_media_strip",
+    fn(v : view::View) -> Unit {
+      let _ = MediaStrip(
+        v,
+        items=fn() {
+          reads.v = reads.v + 1
+          let r = rev.get()
+          [
+            MediaItem::new("", aspect=1.5, label="Photo A \{r}"),
+            MediaItem::new("", aspect=0.75, label="Photo B \{r}"),
+          ]
+        },
+        label="Photos",
+      )
+    },
+    fn(k : Int) { rev.set(k) },
+    reads,
+  )
+  debug_assert(dn > 0 && dl > 0 && per_change == 1 && unmounted_reads == 0, "m_media_strip per_change=\{per_change}")
+}
+
+test "lifecycle audit: m_share_rows.pion:210 computed_ref mount/unmount" {
+  let rev = signals::signal(0)
+  let reads = signals::ref_new(0)
+  let (dn, dl, per_change, unmounted_reads, _) = lifecycle_audit_run(
+    "m_share_rows",
+    fn(v : view::View) -> Unit {
+      let _ = ShareRows(
+        v,
+        shares=fn() {
+          reads.v = reads.v + 1
+          let r = rev.get().to_double()
+          [
+            share(key="a", name="Link", value=100.0 + r),
+            share(key="b", name="Search", value=50.0 + r),
+          ]
+        },
+        empty=fn() { "None" },
+      )
+    },
+    fn(k : Int) { rev.set(k) },
+    reads,
+  )
+  debug_assert(dn > 0 && dl > 0 && per_change == 1 && unmounted_reads == 0, "m_share_rows per_change=\{per_change}")
+}

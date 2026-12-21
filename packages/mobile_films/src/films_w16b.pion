@@ -1,0 +1,190 @@
+///| Films of Wave 16b at 120fps, the playground's own screens (`shots_swipe_tabs`, `shots_index_bar`, `shots_split_view` in `mobile_shots`), each played by one
+///| script that takes it through its gestures and catches it on its way:
+///|
+///| - `w16b-swipe_tabs`: a slow drag on to the next page, a flick on to the next, caught in flight by a finger and let
+///|   go; a tab two pages back pressed and, half way, another pressed (the pages turning from where they are drawn);
+///|   a drag past the last page, banded, back.
+///| - `w16b-index_bar`: a finger down on the bar and down it letter by letter, the bubble following; lifted, and put
+///|   down again as the bubble goes (back from where it is drawn).
+///| - `w16b-split_view`: a note chosen side by side; the window narrowed (folded onto the note), taken back to the
+///|   sidebar (iOS by the left edge, Android by Back), another note pushed and, half way in, the window widened again.
+///|
+///| Each also runs once more without drawing, its frames stepped at 240 Hz as a host walks them, and says the longest
+///| frame's work on the render thread's CPU clock against a 240 Hz frame (`4.167ms`).
+
+import "film"
+import "host"
+import "mobile_shots"
+import "ui"
+import "view"
+
+///| The frame of a 240 Hz display (ms).
+let films_w16b_frame_240 : Double = 1000.0 / 240.0
+
+///| The swipe tabs' script: the pages' row of tabs at the phone's top, its pages under it.
+fn films_w16b_tabs_script() -> String {
+  let y = 520.0
+  // (the tabs share 358pt from 16pt in: each 89.5 wide, in the middle of a 44pt row under the status bar)
+  let tab_y = 59.0 + 8.0 + 22.0
+  let tab_x = fn(i : Int) { 16.0 + 89.5 * (i.to_double() + 0.5) }
+  steps([
+    wait(400.0),
+    drag(330.0, y, 120.0, y, 320.0),
+    wait(500.0),
+    flick(320.0, y, 230.0, y, 70.0),
+    wait(110.0),
+    press_hold(200.0, y, 260.0),
+    wait(500.0),
+    tap(tab_x(0), tab_y),
+    wait(140.0),
+    tap(tab_x(3), tab_y),
+    wait(700.0),
+    drag(300.0, y, 90.0, y, 300.0),
+    wait(500.0),
+  ])
+}
+
+///| The index bar's script: down the bar's letters and back up a little, lifted, caught again.
+fn films_w16b_index_script() -> String {
+  let x = 393.0 - 22.0
+  steps([
+    wait(400.0),
+    drag(x, 300.0, x, 640.0, 1100.0),
+    wait(500.0),
+    drag(x, 520.0, x, 360.0, 500.0),
+    wait(90.0),
+    press_hold(x, 420.0, 450.0),
+    wait(600.0),
+  ])
+}
+
+///| The split view's script, on iOS (`back` by the left edge) or Android (the system's Back).
+fn films_w16b_split_script(android : Bool) -> String {
+  // (rows of two lines, `64pt`, from under the bar: the third and the fifth note's middles)
+  let row = fn(i : Int) { 59.0 + 44.0 + 64.0 * (i.to_double() - 0.5) }
+  steps([
+    wait(400.0),
+    tap(160.0, row(3)),
+    wait(600.0),
+    window(600.0, 768.0),
+    wait(600.0),
+    if android { back() } else { drag(6.0, 420.0, 420.0, 420.0, 260.0) },
+    wait(700.0),
+    tap(200.0, row(5)),
+    wait(170.0),
+    window(1024.0, 768.0),
+    wait(700.0),
+  ])
+}
+
+///| `body` played by `script` without drawing, its frames as a host walks them at 240 Hz, each frame's work timed on
+///| the render thread's CPU clock (as `mobile_bench` times it: not the time the thread waited to run on a busy
+///| machine). Played twice in one tree, the first warming what is kept (glyphs, shaped words): the work of each frame
+///| drawn in the second, slowest first, and the slowest of the first.
+fn films_w16b_budget(body : (view::View) -> Unit, script : String, w : Double, h : Double) -> (Array[Double], Double, String) {
+  let plan = match gesture_plan(script, 240) {
+    Ok(p) => p
+    Err(_) => return ([], 0.0, "")
+  }
+  let cpu = host::native_host().thread_cpu_ms
+  let t = ui::Tester::tree(fn(root : view::View) { mobile_shots::phone(root, false, false, body) }, w~, h~, platform=1)
+  let period = films_w16b_frame_240
+  t.set_frame_period(period)
+  let _ = t.frames(4, ms=period)
+  let mut cold = 0.0
+  let mut warm : Array[Double] = []
+  let over : Array[String] = []
+  for pass in [0, 1] {
+    let seen : Array[Double] = []
+    let mut next = 0
+    let mut k = 1
+    let end = plan[plan.length() - 1].frame + 240
+    while k <= end {
+      if next < plan.length() && plan[next].frame == k {
+        t.advance(period / 2.0)
+        while next < plan.length() && plan[next].frame == k {
+          let p = plan[next]
+          if p.kind == gesture_back {
+            t.back_raw(2, 0.0, t.time())
+          } else if p.kind == gesture_window {
+            t.resize_next(p.x, p.y)
+          } else {
+            t.touch(p.kind, p.x, p.y)
+          }
+          next = next + 1
+        }
+      }
+      let t0 = cpu()
+      let did = t.frame_as_host()
+      let ms = cpu() - t0
+      if did {
+        seen.push(ms)
+        if pass == 1 && ms > films_w16b_frame_240 {
+          over.push("frame \{k} \{films_w16b_ms(ms)}ms")
+        }
+      }
+      k = k + 1
+    }
+    // (slowest first: sorted by whole microseconds)
+    let us : Array[Int] = []
+    for ms in seen {
+      us.push((ms * 1000.0).round().to_int())
+    }
+    us.sort()
+    let sorted : Array[Double] = []
+    for i = us.length() - 1; i >= 0; i = i - 1 {
+      sorted.push(us[i].to_double() / 1000.0)
+    }
+    if pass == 0 {
+      cold = if sorted.length() > 0 { sorted[0] } else { 0.0 }
+    } else {
+      warm = sorted
+    }
+  }
+  t.dispose()
+  (warm, cold, over.join(", "))
+}
+
+///| `ms` to two places.
+fn films_w16b_ms(ms : Double) -> String {
+  ((ms * 100.0).round() / 100.0).to_string()
+}
+
+///| Every film of this wave in each look `MOBILE_FILMS_LOOKS` asks for, then each one's 240 Hz frame budget.
+pub fn films_w16b(dir : String) -> Int {
+  let mut failed = 0
+  for look in scene_looks() {
+    let (dark, android, tag) = look
+    if !film_scene(dir, "w16b-swipe_tabs-\{tag}", mobile_shots::shots_swipe_tabs_mail, films_w16b_tabs_script(), dark~, android~, w=393.0, h=852.0, tail=500.0, stills=[(84, "w16b-swipe_tabs-held-\{tag}")]) {
+      failed = failed + 1
+    }
+    if !film_scene(dir, "w16b-index_bar-\{tag}", mobile_shots::shots_index_bar_contacts, films_w16b_index_script(), dark~, android~, w=393.0, h=852.0, tail=500.0, stills=[(132, "w16b-index_bar-held-\{tag}")]) {
+      failed = failed + 1
+    }
+    if !film_scene(dir, "w16b-split_view-\{tag}", mobile_shots::shots_split_view_notes, films_w16b_split_script(android), dark~, android~, w=1024.0, h=768.0, scale=2.0, tail=500.0) {
+      failed = failed + 1
+    }
+  }
+  for run in [
+    ("swipe_tabs", mobile_shots::shots_swipe_tabs_mail, films_w16b_tabs_script(), 393.0, 852.0),
+    ("index_bar", mobile_shots::shots_index_bar_contacts, films_w16b_index_script(), 393.0, 852.0),
+    ("split_view", mobile_shots::shots_split_view_notes, films_w16b_split_script(false), 1024.0, 768.0),
+  ] {
+    let (name, body, script, w, h) = run
+    let (warm, cold, slow) = films_w16b_budget(body, script, w, h)
+    let n = warm.length()
+    let mut over = 0
+    let mut sum = 0.0
+    for ms in warm {
+      sum = sum + ms
+      if ms > films_w16b_frame_240 {
+        over = over + 1
+      }
+    }
+    let at = fn(q : Double) { if n > 0 { warm[((1.0 - q) * (n - 1).to_double()).round().to_int()] } else { 0.0 } }
+    film::say(
+      "films: w16b budget \{name}: \{n} frames at 240 Hz on the render thread's CPU, longest \{films_w16b_ms(at(1.0))}ms, p99 \{films_w16b_ms(at(0.99))}ms, p95 \{films_w16b_ms(at(0.95))}ms, mean \{films_w16b_ms(if n > 0 { sum / n.to_double() } else { 0.0 })}ms, \{over} over \{films_w16b_ms(films_w16b_frame_240)}ms; cold, longest \{films_w16b_ms(cold)}ms" + (if slow == "" { "" } else { " (over: \{slow})" }),
+    )
+  }
+  failed
+}

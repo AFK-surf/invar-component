@@ -1,0 +1,1813 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| What a test sheet holds: a few rows that fit, or many that scroll.
+fn sheet_test_rows(n : Int) -> Array[String] {
+  let out : Array[String] = []
+  for i = 0; i < n; i = i + 1 {
+    out.push("Row \{i}")
+  }
+  out
+}
+
+///| A phone (`59pt` status bar, `34pt` home indicator) with a page, the sheet of `host` over it (a head titled `title`
+///| with its × and ✓, `rows` in a well of `52pt` rows), and the confirmation of `dialog` over that; under it all, where
+///| `page` is given, a page that takes the system's Back and every press (`page` told `back` and `press`).
+fn sheet_test_phone(
+  host : SheetHost,
+  dialog~ : DialogHost = DialogHost::new(),
+  rows~ : Array[String] = sheet_test_rows(3),
+  title~ : String = "Customize",
+  subtitle~ : String = "",
+  detents~ : Array[Detent] = [Detent::Medium, Detent::Large],
+  log~ : Array[String] = [],
+  on_done? : () -> Unit,
+  w~ : Double = 393.0,
+  dark~ : Bool = false,
+  android~ : Bool = false,
+  ahead~ : Bool = false,
+  ahead_idle~ : Bool = false,
+  page? : Array[String],
+) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      // (a page under it that takes the system's Back and every press, told to `page`)
+      match page {
+        Some(pl) => {
+          let _ = p.box(fn(pg : view::View) -> Unit {
+            let _ = pg
+            .over(view::Live::Is(true))
+            .says(view::Live::Is(Some(view::said(view::Role::Button, label="Page"))))
+            .on_press(fn() { pl.push("press") })
+            .takes_back(fn() { pl.push("back") })
+          })
+        }
+        None => ()
+      }
+      let head = fn(hd : view::View) {
+        let sub = if subtitle != "" { Some(fn() { subtitle }) } else { None }
+        let _ = SheetHead(hd, title=fn() { title }, subtitle?=sub, on_close=fn() { host.close() }, confirm=("Done", on_done.unwrap_or(fn() { log.push("done") })))
+      }
+      let _ = Sheet(p, host=host, detents=detents, head=head, ahead~, ahead_idle~, on_closed=fn() { log.push("closed") }, on_presence=fn(v) { log.push("presence \{v}") }, content=fn(c : view::View) {
+        let _ = PageInset(c, side=InsetSide::WellInset, children=fn(inset : view::View) -> Unit { let _ = inset.box(fn(well : view::View) -> Unit {
+          let _ = well.radius(view::Live::Is(mobile_tokens::r_l)).clip().ground(view::Live::By(fn() { mobile_tokens::theme(well).well }))
+          for r in rows {
+            let _ = well.box(fn(row : view::View) -> Unit {
+              let _ = row
+              .row(view::Live::Is(true))
+              .height(view::Live::Is(Some(mobile_tokens::well_row_h)))
+              .shrink(view::Live::Is(0.0))
+              .padding(view::Live::Is((16.0, 0.0, 16.0, 0.0)))
+              .lines_up(view::Live::Is(Some(view::Along::Middle)))
+              let _ = Label(row, text=fn() { r }, style=mobile_tokens::TextStyle::Callout, shrinks=true)
+            })
+          }
+        }) })
+      })
+      let _ = ConfirmationDialog(p, host=dialog)
+    })
+  }, w=w, h=852.0, platform=if android { 2 } else { 1 }, dark=dark)
+}
+
+///|
+fn sheet_test_near(a : Double, b : Double, tol~ : Double = 0.51) -> Bool {
+  (a - b).abs() <= tol
+}
+
+///| The sheet's card as laid out: (x, y, w, h); `(0, 2000, 0, 0)` with none up.
+fn sheet_test_card(t : ui::Tester) -> (Double, Double, Double, Double) {
+  let all = t.all(view::Role::Dialog, label="Sheet")
+  if all.length() == 0 { (0.0, 2000.0, 0.0, 0.0) } else { all[0].rect }
+}
+
+///| The card as drawn (its ground, corners, edge), found by its corners.
+fn sheet_test_card_drawn(t : ui::Tester) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.corners == Some(mobile_tokens::sheet_corners_for(true)) || d.corners == Some(mobile_tokens::sheet_corners_for(false)) {
+      return Some(d)
+    }
+  }
+  None
+}
+
+///| The card as drawn, there.
+fn sheet_test_card_now(t : ui::Tester) -> view::Drawn {
+  match sheet_test_card_drawn(t) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no sheet drawn")
+      t.drawn()[0]
+    }
+  }
+}
+
+///| The card's top as drawn (`2000` with none up).
+fn sheet_test_top(t : ui::Tester) -> Double {
+  match sheet_test_card_drawn(t) {
+    Some(d) => d.y
+    None => 2000.0
+  }
+}
+
+///| The words drawn that read `s`.
+fn sheet_test_words(t : ui::Tester, s : String) -> view::Drawn {
+  for d in t.drawn() {
+    if d.words == s {
+      return d
+    }
+  }
+  debug_assert(false, "no words \"\{s}\" drawn")
+  t.drawn()[0]
+}
+
+///|
+fn sheet_test_is_open(host : SheetHost) -> Bool {
+  signals::untracked(fn() { host.is_open() })
+}
+
+///| A finger down at `(x, y)`, moved by `dy` in `steps` moves a frame apart, held still `rest` frames, let go.
+fn sheet_test_drag(t : ui::Tester, x : Double, y : Double, dy : Double, steps~ : Int = 12, rest~ : Int = 4) -> Unit {
+  t.touch(0, x, y)
+  let _ = t.frame(ms=16.0)
+  for i = 1; i <= steps; i = i + 1 {
+    t.touch(1, x, y + dy * i.to_double() / steps.to_double())
+    let _ = t.frame(ms=16.0)
+  }
+  for _i = 0; _i < rest; _i = _i + 1 {
+    t.touch(1, x, y + dy)
+    let _ = t.frame(ms=16.0)
+  }
+  t.touch(2, x, y + dy)
+}
+
+///| A quick flick of `dy` from `(x, y)`: three moves `8ms` apart and let go at once.
+fn sheet_test_flick(t : ui::Tester, x : Double, y : Double, dy : Double) -> Unit {
+  t.touch(0, x, y)
+  let _ = t.frame(ms=8.0)
+  for i = 1; i <= 3; i = i + 1 {
+    t.touch(1, x, y + dy * i.to_double() / 3.0)
+    let _ = t.frame(ms=8.0)
+  }
+  t.touch(2, x, y + dy)
+}
+
+///| The sheet opened at `detent` and settled.
+fn sheet_test_opened(host : SheetHost, t : ui::Tester, detent~ : Detent = Detent::Medium) -> Unit {
+  let _ = t.frame(ms=16.0)
+  host.open(detent=detent)
+  let _ = t.frames(60, ms=16.0)
+}
+
+test "sheet: 8 in from the sides and foot, 38 over 47 round, grabber 36×5 at 6, head 16 in, Medium at the middle" {
+  let host = SheetHost::new()
+  let t = sheet_test_phone(host)
+  sheet_test_opened(host, t)
+  let (x, y, w, h) = sheet_test_card(t)
+  debug_assert(sheet_test_near(x, 8.0) && sheet_test_near(w, 393.0 - 16.0), "8 in from the sides: \{x} \{w}")
+  debug_assert(sheet_test_near(y + h, 852.0 - 8.0), "8 over the foot: \{y + h}")
+  debug_assert(sheet_test_near(y, 426.0), "Medium: its top at the window's middle: \{y}")
+  let card = sheet_test_card_now(t)
+  debug_assert(card.ground == 0xFFFFFFFFL, "sheet ground")
+  debug_assert(card.edge.0 == 0.0, "no rim in light")
+  // (the grabber)
+  let mut grabbers = 0
+  for d in t.drawn() {
+    if sheet_test_near(d.w, 36.0, tol=0.01) && sheet_test_near(d.h, 5.0, tol=0.01) {
+      grabbers += 1
+      debug_assert(sheet_test_near(d.y, y + 6.0) && sheet_test_near(d.x + 18.0, x + w / 2.0), "6 under the top, centred")
+      debug_assert(d.ground == 0xA3A3A3FFL && d.radius == 2.5, "ink3, r2.5")
+    }
+  }
+  debug_assert(grabbers == 1, "one grabber")
+  // (its head: × quiet at 16, ✓ accent at 16 from the end, both 44 and 16 under the top; the title centred on them)
+  let close = t.all(view::Role::Button, label="Close")[0].rect
+  let done = t.all(view::Role::Button, label="Done")[0].rect
+  debug_assert(sheet_test_near(close.0, x + 16.0) && sheet_test_near(close.1, y + 16.0) && sheet_test_near(close.2, 44.0), "× at 16: \{close.0} \{close.1}")
+  debug_assert(sheet_test_near(done.0 + done.2, x + w - 16.0) && sheet_test_near(done.1, y + 16.0), "✓ at 16 from the end: \{done.0}")
+  let mut quiet = false
+  let mut accent = false
+  for d in t.drawn() {
+    if sheet_test_near(d.w, 44.0, tol=0.01) && d.radius == 22.0 {
+      quiet = quiet || (d.ground == 0xF2F2F2FFL && sheet_test_near(d.x, close.0))
+      accent = accent || (d.ground == 0x0285FFFFL && sheet_test_near(d.x, done.0))
+    }
+  }
+  debug_assert(quiet && accent, "quiet × and accent ✓")
+  let title = sheet_test_words(t, "Customize")
+  debug_assert(title.words_look.size == 17.0 && title.words_look.weight == 600, "headline 17/600")
+  debug_assert(sheet_test_near(title.x + title.w / 2.0, x + w / 2.0, tol=1.0), "title centred: \{title.x + title.w / 2.0}")
+  debug_assert(sheet_test_near(title.y + title.h / 2.0, close.1 + 22.0, tol=1.0), "title centred on the buttons")
+  // (the body: 16 in and 16 under the head, the scrim at full)
+  let row = sheet_test_words(t, "Row 0")
+  debug_assert(sheet_test_near(row.x, x + 16.0 + 16.0), "body 16 in, its row's words 16 more: \{row.x - x}")
+  let mut well = false
+  for d in t.drawn() {
+    if d.radius == 24.0 && d.ground == 0xF2F2F2FFL {
+      well = sheet_test_near(d.y, close.1 + 44.0 + 16.0) && sheet_test_near(d.x, x + 16.0) && sheet_test_near(d.w, w - 32.0)
+    }
+  }
+  debug_assert(well, "the well 16 in, 16 under the head")
+  let mut scrim = false
+  for d in t.drawn() {
+    if d.w == 393.0 && d.h == 852.0 && d.ground == 0x0000004DL {
+      scrim = d.alpha > 0.99
+    }
+  }
+  debug_assert(scrim, "the scrim at full")
+  mobile_audit::assert_mobile_native(t, label="sheet ios light")
+  t.dispose()
+}
+
+test "sheet: dark has its ground and rim; Android keeps the shape; every look passes the native gate" {
+  for look in [(false, false), (true, false), (false, true), (true, true)] {
+    let (dark, android) = look
+    let host = SheetHost::new()
+    let t = sheet_test_phone(host, dark=dark, android=android, subtitle="3 hidden")
+    sheet_test_opened(host, t, detent=Detent::Large)
+    let card = sheet_test_card_now(t)
+    debug_assert(card.ground == (if dark { 0x1A1A1AFFL } else { 0xFFFFFFFFL }), "sheet ground dark=\{dark}")
+    debug_assert(card.edge.0 > 0.0 == dark, "a rim in dark alone")
+    let (x, y, w, _) = sheet_test_card(t)
+    debug_assert(sheet_test_near(x, 8.0) && sheet_test_near(w, 377.0) && sheet_test_near(y, 59.0 + 8.0), "Large: 8 under the status bar: \{y}")
+    let sub = sheet_test_words(t, "3 hidden")
+    debug_assert(sub.words_look.size == 13.0 && sub.ink == (if dark { 0x9C9C9CFFL } else { 0x6B6B6BFFL }), "footnote ink2")
+    debug_assert(sub.y >= sheet_test_words(t, "Customize").y + 17.0, "under the title")
+    mobile_audit::assert_mobile_native(t, label="sheet dark=\{dark} android=\{android}", android=android)
+    t.dispose()
+  }
+}
+
+test "sheet: dragged one to one, it settles at the detent it would land at; a flick goes one detent on" {
+  let host = SheetHost::new()
+  let t = sheet_test_phone(host)
+  sheet_test_opened(host, t)
+  // (held on its head: one to one)
+  t.touch(0, 200.0, 426.0 + 30.0)
+  let _ = t.frame(ms=16.0)
+  for i = 1; i <= 10; i = i + 1 {
+    t.touch(1, 200.0, 456.0 - 15.0 * i.to_double())
+    let _ = t.frame(ms=16.0)
+  }
+  debug_assert(sheet_test_near(sheet_test_top(t), 426.0 - 150.0 + ui::touch_slop(), tol=ui::touch_slop() + 0.6), "one to one: \{sheet_test_top(t)}")
+  for _i = 0; _i < 4; _i = _i + 1 {
+    t.touch(1, 200.0, 306.0)
+    let _ = t.frame(ms=16.0)
+  }
+  t.touch(2, 200.0, 306.0)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(sheet_test_near(sheet_test_top(t), 426.0), "let go still nearer Medium, back at Medium: \{sheet_test_top(t)}")
+  sheet_test_drag(t, 200.0, 456.0, -260.0)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(sheet_test_near(sheet_test_top(t), 67.0), "let go nearer Large, at Large: \{sheet_test_top(t)}")
+  let (_, y, _, h) = sheet_test_card(t)
+  debug_assert(sheet_test_near(y + h, 844.0), "its foot kept")
+  // (a flick down from Large: one detent on, not closed)
+  sheet_test_flick(t, 200.0, 97.0, 60.0)
+  let _ = t.frames(80, ms=16.0)
+  debug_assert(sheet_test_near(sheet_test_top(t), 426.0) && sheet_test_is_open(host), "flicked down from Large: Medium: \{sheet_test_top(t)}")
+  // (a flick up from Medium: Large)
+  sheet_test_flick(t, 200.0, 456.0, -40.0)
+  let _ = t.frames(80, ms=16.0)
+  debug_assert(sheet_test_near(sheet_test_top(t), 67.0), "flicked up from Medium: Large: \{sheet_test_top(t)}")
+  t.dispose()
+}
+
+test "sheet: rubber-banded over Large; let go under Medium by 40% or flicked down from it, it closes" {
+  let log : Array[String] = []
+  let host = SheetHost::new()
+  let t = sheet_test_phone(host, log=log)
+  sheet_test_opened(host, t, detent=Detent::Large)
+  t.touch(0, 200.0, 97.0)
+  let _ = t.frame(ms=16.0)
+  for i = 1; i <= 10; i = i + 1 {
+    t.touch(1, 200.0, 97.0 + 20.0 * i.to_double())
+    let _ = t.frame(ms=16.0)
+  }
+  for i = 1; i <= 20; i = i + 1 {
+    t.touch(1, 200.0, 297.0 - 20.0 * i.to_double())
+    let _ = t.frame(ms=16.0)
+  }
+  let top = sheet_test_top(t)
+  debug_assert(top < 67.0 - 20.0 && top > 67.0 - 200.0 * 0.55, "200 over Large drawn less than 0.55 of it: \{top}")
+  t.touch(2, 200.0, -103.0)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(sheet_test_near(sheet_test_top(t), 67.0), "back at Large")
+  // (from Medium, let go still 45% of its height under it: closed)
+  host.open(detent=Detent::Medium)
+  let _ = t.frames(60, ms=16.0)
+  sheet_test_drag(t, 200.0, 456.0, 418.0 * 0.45)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!sheet_test_is_open(host) && t.all(view::Role::Dialog, label="Sheet").length() == 0, "closed")
+  debug_assert(log.contains("closed"), "told once out of sight")
+  // (let go 30% under it, still: back)
+  host.open()
+  let _ = t.frames(60, ms=16.0)
+  sheet_test_drag(t, 200.0, 456.0, 418.0 * 0.3)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(sheet_test_near(sheet_test_top(t), 426.0), "back at Medium: \{sheet_test_top(t)}")
+  // (a short flick down: closed)
+  sheet_test_flick(t, 200.0, 456.0, 40.0)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!sheet_test_is_open(host), "flicked down from Medium: closed")
+  t.dispose()
+}
+
+test "sheet: a body that fits never scrolls, every drag of it the sheet's; one that scrolls gives the sheet a pull from its top" {
+  let host = SheetHost::new()
+  let t = sheet_test_phone(host)
+  sheet_test_opened(host, t, detent=Detent::Large)
+  let row_at = fn() { sheet_test_words(t, "Row 1").y - sheet_test_top(t) }
+  let before = row_at()
+  // (pushed up at Large: the sheet bands up, the body stays put in it)
+  t.touch(0, 200.0, 250.0)
+  let _ = t.frame(ms=16.0)
+  for i = 1; i <= 8; i = i + 1 {
+    t.touch(1, 200.0, 250.0 - 15.0 * i.to_double())
+    let _ = t.frame(ms=16.0)
+    debug_assert(sheet_test_near(row_at(), before), "the body does not scroll: \{row_at()} \{before}")
+  }
+  debug_assert(sheet_test_top(t) < 67.0 - 5.0, "the sheet took it: \{sheet_test_top(t)}")
+  t.touch(2, 200.0, 130.0)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(sheet_test_near(sheet_test_top(t), 67.0) && sheet_test_near(row_at(), before), "back, unscrolled")
+  // (pulled down on the body: the sheet goes down with it)
+  sheet_test_drag(t, 200.0, 250.0, 120.0, rest=0)
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(sheet_test_top(t) > 67.0 + 60.0, "pulled down on its body: \{sheet_test_top(t)}")
+  t.dispose()
+  // (a body that scrolls: pushed up, it scrolls; pulled down from its top, the sheet goes)
+  let host2 = SheetHost::new()
+  let t2 = sheet_test_phone(host2, rows=sheet_test_rows(30))
+  sheet_test_opened(host2, t2, detent=Detent::Large)
+  let row_at2 = fn() { sheet_test_words(t2, "Row 1").y }
+  let before2 = row_at2()
+  sheet_test_drag(t2, 200.0, 600.0, -200.0)
+  let _ = t2.frames(60, ms=16.0)
+  debug_assert(sheet_test_near(sheet_test_top(t2), 67.0), "the sheet stays at Large")
+  debug_assert(row_at2() < before2 - 100.0, "the body scrolled: \{row_at2()} from \{before2}")
+  // (pulled down while scrolled: it scrolls back first)
+  sheet_test_drag(t2, 200.0, 300.0, 60.0)
+  let _ = t2.frames(60, ms=16.0)
+  debug_assert(sheet_test_near(sheet_test_top(t2), 67.0), "still at Large while the body scrolls back")
+  sheet_test_drag(t2, 200.0, 300.0, 400.0)
+  let _ = t2.frames(80, ms=16.0)
+  sheet_test_drag(t2, 200.0, 300.0, 120.0, rest=0)
+  let _ = t2.frames(3, ms=16.0)
+  debug_assert(sheet_test_top(t2) > 67.0 + 40.0, "from its top, a pull down is the sheet's: \{sheet_test_top(t2)}")
+  mobile_audit::assert_mobile_native(t2, label="sheet scrolls")
+  t2.dispose()
+}
+
+test "sheet: its way out is a spring told once out of sight; opened again on its way down, it turns back up" {
+  let log : Array[String] = []
+  let host = SheetHost::new()
+  let t = sheet_test_phone(host, log=log)
+  sheet_test_opened(host, t)
+  debug_assert(log == ["presence 1"], "presence 1 as it opens")
+  t.click(view::Role::Button, label="Close")
+  let _ = t.frame(ms=16.0)
+  debug_assert(log == ["presence 1", "presence 0"], "presence 0 the moment it starts down")
+  let mut last = sheet_test_top(t)
+  let mut steps = 0
+  for _i = 0; _i < 6; _i = _i + 1 {
+    let _ = t.frame(ms=16.0)
+    let top = sheet_test_top(t)
+    if top < 2000.0 {
+      debug_assert(top >= last - 0.01, "only down")
+      if top > last + 0.5 {
+        steps += 1
+      }
+      last = top
+    }
+  }
+  debug_assert(steps >= 4 && sheet_test_is_open(host), "a way down, still open on it: \{steps}")
+  // (opened again mid-way: back up from where it is drawn, not closed)
+  let mut was = sheet_test_top(t)
+  host.open()
+  for _i = 0; _i < 40; _i = _i + 1 {
+    let _ = t.frame(ms=16.0)
+    let top = sheet_test_top(t)
+    // (`40pt` a `16ms` frame on `m_present` at `0.40`: as much faster as its response is shorter)
+    debug_assert((top - was).abs() < 16.0 / mobile_tokens::present_response, "no jump: \{was} to \{top}")
+    was = top
+  }
+  debug_assert(sheet_test_near(sheet_test_top(t), 426.0) && sheet_test_is_open(host), "back at Medium, open")
+  debug_assert(!log.contains("closed") && log[log.length() - 1] == "presence 1", "never closed")
+  // (closed all the way, opened at once again: up again)
+  host.close()
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!sheet_test_is_open(host) && log.contains("closed"), "closed once out of sight")
+  host.open(detent=Detent::Large)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(sheet_test_near(sheet_test_top(t), 67.0), "opened again at once: \{sheet_test_top(t)}")
+  t.dispose()
+}
+
+test "sheet: it moves on a host that draws only the frames asked for, then draws nothing; reduced motion is there at once" {
+  let host = SheetHost::new()
+  // (moved on by a press, as an app moves it: a press is a cause of the moment it comes)
+  let t = sheet_test_phone(host, on_done=fn() { host.open(detent=Detent::Large) })
+  let _ = t.frame(ms=16.0)
+  let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { host.open() }, probe=fn() { sheet_test_top(t) }, ms=800.0, min_travel=300.0, label="sheet open")
+  mobile_audit::assert_idle_quiet(t, label="sheet up at rest")
+  let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { t.click(view::Role::Button, label="Done") }, probe=fn() { sheet_test_top(t) }, ms=800.0, min_travel=300.0, label="sheet to Large")
+  mobile_audit::assert_idle_quiet(t, label="sheet at Large at rest")
+  let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { t.touch(0, 20.0, 30.0); t.touch(2, 20.0, 30.0) }, probe=fn() { let y = sheet_test_top(t); if y > 852.0 { 852.0 } else { y } }, ms=800.0, min_travel=300.0, label="sheet close")
+  mobile_audit::assert_idle_quiet(t, label="sheet closed at rest")
+  debug_assert(!sheet_test_is_open(host), "a press on the scrim closed it")
+  t.dispose()
+  let host2 = SheetHost::new()
+  let t2 = sheet_test_phone(host2)
+  t2.set_reduce_motion(true)
+  let _ = t2.frame(ms=16.0)
+  host2.open()
+  let _ = t2.frames(2, ms=16.0)
+  debug_assert(sheet_test_near(sheet_test_top(t2), 426.0), "at once with motion reduced: \{sheet_test_top(t2)}")
+  t2.dispose()
+}
+
+test "sheet: closing mid-way in turns back from where it is drawn" {
+  let host = SheetHost::new()
+  let t = sheet_test_phone(host)
+  let _ = t.frame(ms=16.0)
+  host.open()
+  let _ = t.frames(5, ms=16.0)
+  let mut was = sheet_test_top(t)
+  debug_assert(was > 440.0 && was < 840.0, "mid-way: \{was}")
+  host.close()
+  for _i = 0; _i < 40; _i = _i + 1 {
+    let _ = t.frame(ms=16.0)
+    let top = sheet_test_top(t)
+    if top < 2000.0 {
+      // (`40pt` a `16ms` frame on `m_present` at `0.40`: as much faster as its response is shorter)
+      debug_assert((top - was).abs() < 16.0 / mobile_tokens::present_response, "no jump: \{was} to \{top}")
+      was = top
+    }
+  }
+  debug_assert(!sheet_test_is_open(host), "closed")
+  t.dispose()
+}
+
+test "sheet: the system's Back closes a confirmation over it first, then it" {
+  let host = SheetHost::new()
+  let dialog = DialogHost::new()
+  let t = sheet_test_phone(host, dialog=dialog, android=true)
+  sheet_test_opened(host, t)
+  dialog.show(title="Discard changes?", actions=[DialogAction::new("Discard", on_press=fn() { () }, destructive=true)])
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(t.all(view::Role::Button, label="Discard").length() == 1, "the confirmation up")
+  t.back()
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(t.all(view::Role::Button, label="Discard").length() == 0, "Back closed the confirmation")
+  debug_assert(sheet_test_is_open(host) && sheet_test_near(sheet_test_top(t), 426.0), "the sheet still up")
+  t.back()
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!sheet_test_is_open(host), "Back again closed the sheet")
+  t.dispose()
+}
+
+test "sheet: only Large allowed, it opens there and closes from there; a head without ✓ keeps its title centred" {
+  let host = SheetHost::new()
+  let t = sheet_test_phone(host, detents=[Detent::Large])
+  sheet_test_opened(host, t)
+  debug_assert(sheet_test_near(sheet_test_top(t), 67.0), "Medium asked, Large given")
+  sheet_test_drag(t, 200.0, 97.0, 777.0 * 0.45)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!sheet_test_is_open(host), "closed under Large by 45%")
+  t.dispose()
+  let host2 = SheetHost::new()
+  let t2 = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill()
+      let _ = Sheet(p, host=host2, head=fn(hd) { let _ = SheetHead(hd, title=fn() { "Folder" }, on_close=fn() { host2.close() }) }, content=fn(c) {
+        let _ = PageInset(c, side=InsetSide::WellInset, children=fn(i) { let _ = Label(i, text=fn() { "Nothing here yet" }, ink=Ink::Secondary) })
+      })
+    })
+  }, w=393.0, h=852.0, platform=1)
+  sheet_test_opened(host2, t2)
+  let title = sheet_test_words(t2, "Folder")
+  debug_assert(sheet_test_near(title.x + title.w / 2.0, 393.0 / 2.0, tol=1.0), "centred without ✓")
+  mobile_audit::assert_mobile_native(t2, label="sheet no confirm")
+  t2.dispose()
+}
+
+test "sheet: long Chinese and English titles stay between the buttons at 320, 390 and 430; Dynamic Type 1.3 keeps the head apart" {
+  let titles = ["Customize the sidebar items and their order for every workspace", "自定义侧边栏中的项目以及它们在每个工作区里的显示顺序"]
+  for w in [320.0, 390.0, 430.0] {
+    for title in titles {
+      let host = SheetHost::new()
+      let t = sheet_test_phone(host, title=title, subtitle="长副标题也只占一行，太长时在末尾省略", w=w)
+      sheet_test_opened(host, t)
+      let close = t.all(view::Role::Button, label="Close")[0].rect
+      let done = t.all(view::Role::Button, label="Done")[0].rect
+      let d = sheet_test_words(t, title)
+      debug_assert(d.x >= close.0 + close.2 + 8.0 - 0.01 && d.x + d.w <= done.0 - 8.0 + 0.01, "\"\{title}\" between the buttons at \{w}")
+      // (on the sheet's side line: `sheet_x` in from the card's sides, where its fields, groups and rows' washes end)
+      let side = mobile_tokens::sheet_side_in(w) + mobile_tokens::sheet_x(w)
+      debug_assert(sheet_test_near(close.0, side) && sheet_test_near(done.0 + done.2, w - side), "buttons \{mobile_tokens::sheet_x(w)} in at \{w}: \{close.0}")
+      mobile_audit::assert_mobile_native(t, label="sheet long \{w}")
+      t.dispose()
+    }
+  }
+  let host = SheetHost::new()
+  let t = sheet_test_phone(host, subtitle="3 hidden")
+  sheet_test_opened(host, t)
+  t.set_font_scale(1.3)
+  let _ = t.frames(4, ms=16.0)
+  let title = sheet_test_words(t, "Customize")
+  let sub = sheet_test_words(t, "3 hidden")
+  let row = sheet_test_words(t, "Row 0")
+  debug_assert(sub.y >= title.y + title.h - 0.01, "title and subtitle apart at 1.3")
+  debug_assert(row.y >= sub.y + sub.h - 0.01, "head and body apart at 1.3")
+  mobile_audit::assert_mobile_native(t, label="sheet type 1.3")
+  t.dispose()
+}
+
+///| A host's display: a frame every `1000 / 60` ms, a finger's events coming half a frame before the vsync that shows
+///| them (`sheet_test_event` takes the clock there).
+let sheet_test_vsync : Double = 1000.0 / 60.0
+
+///|
+fn sheet_test_event(t : ui::Tester) -> Unit {
+  t.advance(sheet_test_vsync / 2.0)
+}
+
+///| How many of a host's frames show a sheet let go with its top at `top` going `speed` down (points a second), on its
+///| way out (critically damped, `m_present_close`'s response) to `wh + 8` in a window `wh` tall: the frames whose moment
+///| (the first half a frame after the release) has its top over `wh`.
+fn sheet_test_frames_in_sight(top : Double, speed : Double, wh : Double) -> Int {
+  let w = 2.0 * 3.141592653589793 / mobile_tokens::present_close_response
+  let x0 = top - (wh + 8.0)
+  let mut n = 0
+  while true {
+    let s = (n.to_double() * sheet_test_vsync + sheet_test_vsync / 2.0) / 1000.0
+    let x = (x0 + (speed + w * x0) * s) * (-w * s).exp()
+    if wh + 8.0 + x >= wh {
+      break
+    }
+    n = n + 1
+  }
+  n
+}
+
+///| The sheet at Medium on a host's display (`sheet_test_vsync`), held by its head and dragged `200pt` down over
+///| `30` frames, then flicked `40pt` a frame for two more: the finger's last place before it lets go `40pt` further on.
+fn sheet_test_flicked_till_release(host : SheetHost, t : ui::Tester) -> Double {
+  let _ = t.frame(ms=16.0)
+  t.set_frame_period(sheet_test_vsync)
+  host.open()
+  for _i = 0; _i < 60; _i = _i + 1 {
+    let _ = t.frame_as_host()
+  }
+  let y0 = sheet_test_top(t) + 18.0
+  sheet_test_event(t)
+  t.touch(0, 195.0, y0)
+  let _ = t.frame_as_host()
+  for i = 1; i <= 30; i = i + 1 {
+    sheet_test_event(t)
+    t.touch(1, 195.0, y0 + 200.0 * i.to_double() / 30.0)
+    let _ = t.frame_as_host()
+  }
+  for i = 1; i <= 2; i = i + 1 {
+    sheet_test_event(t)
+    t.touch(1, 195.0, y0 + 200.0 + 40.0 * i.to_double())
+    let _ = t.frame_as_host()
+  }
+  y0 + 320.0
+}
+
+test "sheet: flicked down, it leaves on its spring as fast as the finger, going down every frame till out of sight" {
+  let log : Array[String] = []
+  let host = SheetHost::new()
+  let t = sheet_test_phone(host, detents=[Detent::Medium], log=log)
+  // (probe `t.drawn()` on every `frame_as_host()` tick without H2 self-drive skipping `tree.clock`)
+  t.set_self_drive(false)
+  let last = sheet_test_flicked_till_release(host, t)
+  let before = sheet_test_top(t)
+  // (let go moving: its last move and its lift in one event batch, the speed handed to the spring)
+  let seen = mobile_audit::assert_host_driven_motion(t, act=fn() {
+    sheet_test_event(t)
+    t.touch(1, 195.0, last)
+    t.touch(2, 195.0, last)
+  }, probe=fn() { let y = sheet_test_top(t); if y > 852.0 { 852.0 } else { y } }, ms=600.0, min_travel=100.0, label="sheet flicked out")
+  debug_assert(seen[0] == before && before < 852.0 - 100.0, "let go with the sheet in sight: \{before}")
+  // (the lift's frame moves it on as much as a frame of the finger's, not a jump out of sight)
+  let step = seen[1] - seen[0]
+  debug_assert(seen[1] < 852.0 && step >= 0.5 * 40.0 && step <= 2.5 * 40.0, "the lift's frame: \{seen[0]} to \{seen[1]}")
+  // (and the frame after goes on at the finger's pace: its speed went on in the spring, not from rest)
+  debug_assert(seen[2] - seen[1] >= 0.5 * 40.0, "the frame after the lift: \{seen[1]} to \{seen[2]}")
+  // (down every frame while in sight, as many frames as its spring takes at the most the finger could have gone)
+  let mut shown = 0
+  for i = 1; i < seen.length(); i = i + 1 {
+    if seen[i - 1] < 852.0 {
+      // (its last frame in sight may be under 1pt from the foot: the probe holds it at the foot once it is out)
+      debug_assert(seen[i] > seen[i - 1] + 1.0 || seen[i] >= 852.0, "down every frame: \{seen[i - 1]} to \{seen[i]}")
+    }
+    if seen[i] < 852.0 {
+      shown += 1
+    }
+  }
+  let least = sheet_test_frames_in_sight(before + 40.0, 2.0 * 40.0 * 60.0, 852.0)
+  debug_assert(least >= 2 && shown >= least, "in sight \{shown} frames after the lift, its spring's \{least} at least")
+  // (closed the moment it is out of sight, then nothing drawn: no frame for its spring's swing past, out of sight)
+  debug_assert(seen.length() - 1 <= shown + 2, "\{seen.length() - 1} frames drawn, \{shown} of them with it in sight")
+  debug_assert(!sheet_test_is_open(host) && log.contains("closed"), "closed")
+  mobile_audit::assert_idle_quiet(t, label="sheet flicked out, at rest")
+  t.dispose()
+}
+
+test "sheet: its ×, the scrim and Back send it down on a spring the host draws, closed once out of sight, then nothing" {
+  for way in ["×", "scrim", "Back"] {
+    let log : Array[String] = []
+    let host = SheetHost::new()
+    let t = sheet_test_phone(host, log=log, android=way == "Back")
+    let _ = t.frame(ms=16.0)
+    t.set_frame_period(sheet_test_vsync)
+    host.open()
+    for _i = 0; _i < 60; _i = _i + 1 {
+      let _ = t.frame_as_host()
+    }
+    let seen = mobile_audit::assert_host_driven_motion(t, act=fn() {
+      sheet_test_event(t)
+      match way {
+        "×" => t.click(view::Role::Button, label="Close")
+        // (a press on the scrim over the sheet, where its middle (`Dismiss`'s) is the sheet's)
+        "scrim" => {
+          t.touch(0, 20.0, 200.0)
+          t.touch(2, 20.0, 200.0)
+        }
+        _ => t.back()
+      }
+    }, probe=fn() { let y = sheet_test_top(t); if y > 852.0 { 852.0 } else { y } }, ms=800.0, min_travel=300.0, label="sheet closed by \{way}")
+    let mut shown = 0
+    for i = 1; i < seen.length(); i = i + 1 {
+      if seen[i - 1] < 852.0 {
+        debug_assert(seen[i] >= seen[i - 1], "\{way}: only down: \{seen[i - 1]} to \{seen[i]}")
+      }
+      if seen[i] < 852.0 {
+        shown += 1
+      }
+    }
+    debug_assert(shown >= 8, "\{way}: in sight \{shown} frames on its way down")
+    debug_assert(seen.length() - 1 <= shown + 2, "\{way}: \{seen.length() - 1} frames drawn, \{shown} of them with it in sight")
+    debug_assert(!sheet_test_is_open(host) && log.contains("closed"), "\{way}: closed")
+    mobile_audit::assert_idle_quiet(t, label="sheet closed by \{way}, at rest")
+    t.dispose()
+  }
+}
+
+///| How many nodes the window's tree has made so far.
+fn sheet_test_made() -> Int {
+  match ui::view_tree() {
+    Some(tree) => tree.work_count(view::TreeCount::Made)
+    None => 0
+  }
+}
+
+test "sheet: built ahead, it is kept closed out of sight, drawn, read out and pressed by nothing, Back not its own; opened, it makes nothing and moves as one built then (perf)" {
+  for android in [false, true] {
+    let host = SheetHost::new()
+    let log : Array[String] = []
+    let t = sheet_test_phone(host, log~, android~, ahead=true)
+    let _ = t.frames(10, ms=16.0)
+    let kept = sheet_test_made()
+    let closed = fn(what : String) {
+      debug_assert(!sheet_test_is_open(host), "\{what}: closed")
+      let seen = match sheet_test_card_drawn(t) {
+        Some(d) => mobile_audit::seen_alpha(d) > 0.001
+        None => false
+      }
+      debug_assert(!seen, "\{what}: nothing of it seen")
+      debug_assert(t.all(view::Role::Dialog).length() == 0 && t.all(view::Role::Button, label="Close").length() == 0, "\{what}: nothing of it read out")
+    }
+    closed("built ahead")
+    mobile_audit::assert_idle_quiet(t, label="kept closed")
+    // (a press where its scrim would be, and the system's Back: neither is the kept sheet's)
+    t.tap(196.0, 300.0)
+    let _ = t.frames(20, ms=16.0)
+    if android {
+      t.back()
+      let _ = t.frames(20, ms=16.0)
+    }
+    debug_assert(log.length() == 0, "nothing of it told: \{log.join(", ")}")
+    closed("pressed and backed")
+    // (opened: nothing made, at its detent on its spring as ever)
+    let made = sheet_test_made()
+    let _ = mobile_audit::assert_motion_composited(t, during=fn() { host.open() }, frames=60, exempt=1, label="kept sheet rising")
+    debug_assert(sheet_test_made() - made <= 2, "opened, it makes next to nothing: \{sheet_test_made() - made}")
+    debug_assert(sheet_test_near(sheet_test_top(t), 426.0), "at Medium: \{sheet_test_top(t)}")
+    debug_assert(log == ["presence 1"], "present: \{log.join(", ")}")
+    mobile_audit::assert_mobile_native(t, label="kept sheet up", android~)
+    // (closed by Back on Android, by its × on iOS: kept again, and opened again it makes nothing)
+    if android {
+      t.back()
+    } else {
+      t.click(view::Role::Button, label="Close")
+    }
+    let _ = t.frames(60, ms=16.0)
+    debug_assert(log == ["presence 1", "presence 0", "closed"], "closed: \{log.join(", ")}")
+    closed("closed again")
+    let again = sheet_test_made()
+    sheet_test_opened(host, t, detent=Detent::Large)
+    debug_assert(sheet_test_made() - again <= 2 && sheet_test_made() - kept <= 4, "kept as it closed: \{sheet_test_made() - again}")
+    debug_assert(sheet_test_near(sheet_test_top(t), 67.0), "at Large: \{sheet_test_top(t)}")
+    t.dispose()
+  }
+}
+
+test "sheet: from the moment it starts down (its ×, the scrim, Back, a flick), Back and presses are the page's under it" {
+  for ahead in [false, true] {
+    for way in ["×", "scrim", "Back", "flick"] {
+      let log : Array[String] = []
+      let page : Array[String] = []
+      let host = SheetHost::new()
+      let t = sheet_test_phone(host, log~, page~, android=true, ahead~)
+      let _ = t.frames(4, ms=16.0)
+      sheet_test_opened(host, t)
+      debug_assert(t.takes_back() && sheet_test_near(sheet_test_top(t), 426.0), "\{way}: up")
+      match way {
+        "×" => t.click(view::Role::Button, label="Close")
+        "scrim" => t.tap(20.0, 200.0)
+        "Back" => t.back()
+        _ => sheet_test_flick(t, 196.0, 440.0, 150.0)
+      }
+      let _ = t.frames(2, ms=16.0)
+      let mid = sheet_test_top(t)
+      debug_assert(sheet_test_is_open(host) && mid > 430.0 && mid < 800.0, "\{way}: on its way down, still drawn: \{mid}")
+      // (a second Back, a press on its scrim and one on its card, mid-way: the page's)
+      t.back()
+      t.tap(20.0, 200.0)
+      t.tap(196.0, mid + 60.0)
+      debug_assert(page == ["back", "press", "press"], "\{way}: the page took them: \{page.join(", ")}")
+      // (its way down not cut by them)
+      let mut y = sheet_test_top(t)
+      debug_assert(sheet_test_is_open(host) && y >= mid, "\{way}: still going down: \{mid} then \{y}")
+      for _i = 0; _i < 60; _i = _i + 1 {
+        let _ = t.frame(ms=16.0)
+        let now = sheet_test_top(t)
+        if now < 2000.0 {
+          debug_assert(now >= y - 0.01, "\{way}: only down: \{y} then \{now}")
+          y = now
+        }
+      }
+      debug_assert(!sheet_test_is_open(host) && log.contains("closed") && page.length() == 3, "\{way}: closed, nothing more told")
+      mobile_audit::assert_idle_quiet(t, label="sheet closed by \{way}, at rest")
+      t.dispose()
+    }
+  }
+}
+
+test "sheet: a confirmation over it on its way down, Back closes the sheet at once, then is the page's" {
+  let page : Array[String] = []
+  let host = SheetHost::new()
+  let dialog = DialogHost::new()
+  let t = sheet_test_phone(host, dialog~, page~, android=true)
+  sheet_test_opened(host, t)
+  dialog.show(title="Discard changes?", actions=[DialogAction::new("Discard", on_press=fn() { () }, destructive=true)])
+  let _ = t.frames(60, ms=16.0)
+  let was = sheet_test_words(t, "Discard").y
+  // (Back, and Back again as the confirmation starts down: the second the sheet's. Both go down together, each on its
+  // own spring from the same moment, so the room between them only closes (Invar's gaps-steady gate holds))
+  t.back()
+  t.back()
+  let _ = t.frames(2, ms=16.0)
+  let discard = sheet_test_words(t, "Discard").y
+  let top = sheet_test_top(t)
+  debug_assert(signals::untracked(fn() { dialog.is_open() }) && discard > was && discard < 852.0, "the confirmation going down, drawn: \{discard}")
+  debug_assert(sheet_test_is_open(host) && top > 430.0 && top < 852.0, "the sheet going down, drawn: \{top}")
+  debug_assert(page.length() == 0, "the page told nothing yet")
+  // (the next the page's, both still on their way)
+  t.back()
+  debug_assert(page == ["back"] && signals::untracked(fn() { dialog.is_open() }) && sheet_test_is_open(host), "then the page's: \{page.join(", ")}")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!signals::untracked(fn() { dialog.is_open() }) && !sheet_test_is_open(host) && page == ["back"], "both closed")
+  mobile_audit::assert_idle_quiet(t, label="confirmation and sheet closed, at rest")
+  t.dispose()
+}
+
+test "sheet: opened again on its way down, Back and presses are its own again" {
+  let log : Array[String] = []
+  let page : Array[String] = []
+  let host = SheetHost::new()
+  let t = sheet_test_phone(host, log~, page~, android=true)
+  sheet_test_opened(host, t)
+  t.back()
+  let _ = t.frames(3, ms=16.0)
+  host.open()
+  debug_assert(t.takes_back(), "opened again")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(sheet_test_near(sheet_test_top(t), 426.0) && sheet_test_is_open(host), "back at Medium")
+  mobile_audit::assert_idle_quiet(t, label="sheet opened again, at rest")
+  // (its scrim its own again: a press there closes it, the page told nothing)
+  t.tap(20.0, 200.0)
+  let _ = t.frames(2, ms=16.0)
+  host.open()
+  let _ = t.frames(60, ms=16.0)
+  t.back()
+  debug_assert(page.length() == 0 && log[log.length() - 1] == "presence 0", "Back closes it, not the page: \{page.join(", ")}")
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(!sheet_test_is_open(host) && log.contains("closed"), "closed")
+  mobile_audit::assert_idle_quiet(t, label="sheet closed, at rest")
+  t.dispose()
+}
+
+test "sheet: let go of as it starts down, it is still moved by the compositor alone; two Backs at once close it and the page's" {
+  let page : Array[String] = []
+  let host = SheetHost::new()
+  let t = sheet_test_phone(host, page~, android=true)
+  t.set_frame_period(sheet_test_vsync)
+  sheet_test_opened(host, t)
+  let down = mobile_audit::assert_motion_composited(t, during=fn() {
+    t.back()
+    t.back()
+  }, frames=60, label="sheet down by Back")
+  debug_assert(down.length() >= 8 && !sheet_test_is_open(host), "down over \{down.length()} frames")
+  debug_assert(page == ["back"], "the second Back the page's: \{page.join(", ")}")
+  mobile_audit::assert_idle_quiet(t, label="sheet gone")
+  t.dispose()
+}
+
+test "sheet: built ahead in the quiet via when_idle, none of it in its first frame, its card then its body across two 120Hz idle turns; opened then, it makes next to nothing (perf)" {
+  let host = SheetHost::new()
+  let mounted = signals::signal(false)
+  let anim_until = signals::signal(0.0)
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = p.box(fn(b : view::View) -> Unit {
+        let _ = b.fixed(20.0, 20.0).alpha(view::Live::By(fn() {
+          let until = anim_until.get()
+          let now = b.drawn_while(fn(at) { at < until })
+          if until > 0.0 && now < until { 0.5 } else { 1.0 }
+        }))
+      })
+      p.show(fn() { mounted.get() }, fn(slot : view::View) -> Unit {
+        let _ = Sheet(slot, host=host, ahead=true, ahead_idle=true, head=fn(hd) {
+          let _ = SheetHead(hd, title=fn() { "Customize" }, on_close=fn() { host.close() })
+        }, content=fn(c : view::View) {
+          for r in sheet_test_rows(3) {
+            let _ = Label(c, text=fn() { r })
+          }
+        })
+      }, at_once=true)
+    })
+  }, w=393.0, h=852.0, platform=1, dark=false)
+  t.set_frame_period(1000.0 / 120.0)
+  // (mount while a 100ms motion is active so when_idle defers; first frame builds none of the sheet's card/body)
+  let start = t.time()
+  anim_until.set(start + 100.0)
+  mounted.set(true)
+  let _ = t.frame(ms=1000.0 / 120.0)
+  let first = sheet_test_made()
+  debug_assert(sheet_test_card_drawn(t) is None, "no card in the first frame")
+  // (while motion runs: when_idle never runs)
+  while t.time() < start + 80.0 {
+    let _ = t.frame_as_host()
+  }
+  debug_assert(sheet_test_made() == first, "nothing built while motion runs: \{sheet_test_made() - first}")
+  // (once motion ends: 120Hz idle turns build kept (stage 1, yield) then held (stage 2, done))
+  let drawn : Array[Int] = []
+  let t0 = t.time()
+  while t.time() < t0 + 200.0 {
+    let was = sheet_test_made()
+    if t.frame_as_host() {
+      let delta = sheet_test_made() - was
+      if delta > 0 {
+        drawn.push(delta)
+      }
+    }
+  }
+  debug_assert(drawn.length() == 2 && drawn[0] > 0 && drawn[1] > 0, "its card, then its body, two 120Hz idle turns: \{drawn.length()}")
+  let built = sheet_test_made() - first
+  debug_assert(built > 10, "built once idle: \{built}")
+  debug_assert(!sheet_test_is_open(host) && t.all(view::Role::Dialog).length() == 0, "kept closed, read out by nothing")
+  mobile_audit::assert_idle_quiet(t, label="kept closed")
+  let made = sheet_test_made()
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { host.open() }, frames=100, exempt=1, label="quiet-built sheet rising")
+  debug_assert(sheet_test_made() - made <= 2, "opened, it makes next to nothing: \{sheet_test_made() - made}")
+  debug_assert(sheet_test_near(sheet_test_top(t), 426.0), "at Medium: \{sheet_test_top(t)}")
+  t.dispose()
+}
+
+test "sheet: built ahead via when_idle opened immediately at any stage (before kept, after kept before held, or unmounted) cancels idle work and opens whole" {
+  let make_staged = fn(host : SheetHost, mounted : signals::Signal[Bool]) -> ui::Tester {
+    let t = ui::Tester::tree(fn(root : view::View) {
+      let _ = root.box(fn(p : view::View) -> Unit {
+        mobile_tokens::provide_theme(p, fn() { false })
+        mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+        mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+        let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+        p.show(fn() { mounted.get() }, fn(slot : view::View) -> Unit {
+          let _ = Sheet(slot, host=host, ahead=true, ahead_idle=true, head=fn(hd) {
+            let _ = SheetHead(hd, title=fn() { "Customize" }, on_close=fn() { host.close() })
+          }, content=fn(c : view::View) {
+            for r in sheet_test_rows(3) {
+              let _ = Label(c, text=fn() { r })
+            }
+          })
+        }, at_once=true)
+      })
+    }, w=393.0, h=852.0, platform=1, dark=false)
+    t.set_frame_period(1000.0 / 120.0)
+    t
+  }
+  // (stage 0: opened immediately before kept runs -> cancels idle task, builds frame + body on open)
+  let host0 = SheetHost::new()
+  let m0 = signals::signal(false)
+  let t0 = make_staged(host0, m0)
+  t0.touch(0, 20.0, 200.0)
+  m0.set(true)
+  let _ = t0.frame(ms=1000.0 / 120.0)
+  debug_assert(sheet_test_card_drawn(t0) is None, "stage 0: kept not built yet")
+  host0.open()
+  t0.touch(2, 20.0, 200.0)
+  let _ = t0.frames(40, ms=16.0)
+  debug_assert(sheet_test_is_open(host0) && sheet_test_near(sheet_test_top(t0), 426.0), "stage 0 up at Medium")
+  debug_assert(t0.all(view::Role::Button, label="Close").length() == 1, "stage 0 head read out")
+  let mut body0 = false
+  for d in t0.drawn() {
+    if d.words == "Row 0" && d.alpha > 0.01 {
+      body0 = true
+    }
+  }
+  debug_assert(body0, "stage 0 body built with it")
+  host0.close()
+  let _ = t0.frames(60, ms=16.0)
+  let made0 = sheet_test_made()
+  host0.open()
+  let _ = t0.frames(2, ms=16.0)
+  debug_assert(sheet_test_made() - made0 <= 2, "stage 0 kept as it closed: \{sheet_test_made() - made0}")
+  t0.dispose()
+  // (stage 1: let kept build on first idle turn, then open immediately before held runs)
+  let host1 = SheetHost::new()
+  let m1 = signals::signal(false)
+  let t1 = make_staged(host1, m1)
+  t1.touch(0, 20.0, 200.0)
+  m1.set(true)
+  let _ = t1.frame(ms=1000.0 / 120.0)
+  let base1 = sheet_test_made()
+  t1.touch(2, 20.0, 200.0)
+  // (one idle frame after release triggers kept on end-of-frame idle_run, then next frame builds kept)
+  let mut got_kept = false
+  for _ in 0..<4 {
+    let _ = t1.frame_as_host()
+    if sheet_test_made() > base1 {
+      got_kept = true
+      break
+    }
+  }
+  debug_assert(got_kept, "stage 1 kept built on first idle turn")
+  host1.open()
+  let _ = t1.frames(40, ms=16.0)
+  debug_assert(sheet_test_is_open(host1) && sheet_test_near(sheet_test_top(t1), 426.0), "stage 1 up at Medium")
+  let mut body1 = false
+  for d in t1.drawn() {
+    if d.words == "Row 0" && d.alpha > 0.01 {
+      body1 = true
+    }
+  }
+  debug_assert(body1, "stage 1 body built immediately on open")
+  mobile_audit::assert_idle_quiet(t1, label="stage 1 open at rest")
+  t1.dispose()
+  // (unmount before idle runs: idle task cancelled, zero nodes built after unmount)
+  let host2 = SheetHost::new()
+  let m2 = signals::signal(false)
+  let t2 = make_staged(host2, m2)
+  t2.touch(0, 20.0, 200.0)
+  m2.set(true)
+  let _ = t2.frame(ms=1000.0 / 120.0)
+  m2.set(false)
+  t2.touch(2, 20.0, 200.0)
+  let _ = t2.frame(ms=1000.0 / 120.0)
+  let after_unmount = sheet_test_made()
+  for _ in 0..<20 {
+    let _ = t2.frame_as_host()
+  }
+  debug_assert(sheet_test_made() == after_unmount, "unmounted sheet built nothing in idle: \{sheet_test_made() - after_unmount}")
+  mobile_audit::assert_idle_quiet(t2, label="unmounted idle quiet")
+  t2.dispose()
+}
+
+///| How many bindings the window's tree has run so far.
+fn sheet_test_bindings_run() -> Int {
+  match ui::view_tree() {
+    Some(tree) => tree.work_count(view::TreeCount::BindingsRun)
+    None => 0
+  }
+}
+
+///| How many nodes the window's tree has made and let go so far.
+fn sheet_test_structure() -> Int {
+  match ui::view_tree() {
+    Some(tree) => tree.work_count(view::TreeCount::Made) + tree.work_count(view::TreeCount::LetGo)
+    None => 0
+  }
+}
+
+test "sheet: on its way out (×, scrim, Back, a flick, from Large) each frame lays out nothing and runs only its place; the frame it is let go in is the last (perf)" {
+  for way in ["×", "scrim", "Back", "flick", "Large"] {
+    let log : Array[String] = []
+    let host = SheetHost::new()
+    let t = sheet_test_phone(host, log~, android=way == "Back")
+    // (probe `t.drawn()` on every `frame_as_host()` tick without H2 self-drive skipping `tree.clock`)
+    t.set_self_drive(false)
+    let _ = t.frame(ms=16.0)
+    t.set_frame_period(1000.0 / 120.0)
+    host.open(detent=if way == "Large" { Detent::Large } else { Detent::Medium })
+    for _i = 0; _i < 120; _i = _i + 1 {
+      let _ = t.frame_as_host()
+    }
+    let y = sheet_test_top(t) + 18.0
+    if way == "flick" {
+      t.touch(0, 195.0, y)
+      let _ = t.frame_as_host()
+      for i = 1; i <= 3; i = i + 1 {
+        t.touch(1, 195.0, y + 40.0 * i.to_double())
+        let _ = t.frame_as_host()
+      }
+    }
+    match way {
+      "×" => t.click(view::Role::Button, label="Close")
+      "scrim" => {
+        t.touch(0, 20.0, 200.0)
+        t.touch(2, 20.0, 200.0)
+      }
+      "Back" => t.back()
+      "flick" => t.touch(2, 195.0, y + 120.0)
+      _ => host.close()
+    }
+    // (each frame drawn: the nodes it laid out anew (none counted where nodes were made or let go), the bindings it ran
+    // and where the sheet is drawn)
+    let laid : Array[Int] = []
+    let runs : Array[Int] = []
+    let tops : Array[Double] = []
+    for _i = 0; _i < 120; _i = _i + 1 {
+      let made = sheet_test_structure()
+      let ran = sheet_test_bindings_run()
+      if t.frame_as_host() {
+        let p = t.frame_perf()
+        let n = if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+        laid.push(if sheet_test_structure() != made { 0 } else { n })
+        runs.push(sheet_test_bindings_run() - ran)
+        tops.push(sheet_test_top(t))
+      }
+    }
+    match mobile_audit::motion_fault(laid, exempt=0) {
+      Some(f) => debug_assert(false, "\{way}: \{f}")
+      None => ()
+    }
+    let n = tops.length()
+    debug_assert(n >= 10, "\{way}: \{n} frames on its way out")
+    // (every frame till the one it is let go in shows it, lower each frame, running one binding: its place; that frame
+    // is the last: nothing wakes the host for the rest of its spring out of sight. A flick's lift wakes it once more,
+    // the framework's own, drawing nothing and running nothing)
+    let mut gone = n
+    for i = n - 1; i >= 0; i = i - 1 {
+      if tops[i] == 2000.0 {
+        gone = i
+      }
+    }
+    debug_assert(gone < n, "\{way}: let go")
+    let after = if way == "flick" { 1 } else { 0 }
+    debug_assert(n - 1 - gone <= after, "\{way}: \{n - 1 - gone} frame(s) drawn after it is let go")
+    for i = gone + 1; i < n; i = i + 1 {
+      debug_assert(runs[i] == 0, "\{way}: frame \{i} after it is let go ran \{runs[i]} bindings")
+    }
+    for i = 0; i < gone; i = i + 1 {
+      debug_assert(tops[i] < 852.0, "\{way}: frame \{i} shows it: \{tops[i]}")
+      if i > 0 {
+        debug_assert(tops[i] > tops[i - 1], "\{way}: frame \{i} lower: \{tops[i - 1]} to \{tops[i]}")
+        debug_assert(runs[i] <= 1, "\{way}: frame \{i} ran \{runs[i]} bindings")
+      }
+    }
+    debug_assert(!sheet_test_is_open(host) && log.contains("closed"), "\{way}: closed")
+    t.dispose()
+  }
+}
+
+test "sheet: opened and moved to Large, on whole device pixels, it lands from a frame within one device pixel of its detent (top and height), then draws nothing" {
+  let host = SheetHost::new()
+  let t = sheet_test_phone(host, on_done=fn() { host.open(detent=Detent::Large) })
+  t.set_scale(3.0)
+  t.set_frame_period(1000.0 / 120.0)
+  // (probe `t.drawn()` on every `frame_as_host()` tick without H2 self-drive skipping `tree.clock`)
+  t.set_self_drive(false)
+  let _ = t.frame(ms=16.0)
+  // (its card's top and foot in half device pixels; none up, out of sight)
+  let k = 3.0 / mobile_tokens::land_px
+  let probe = fn() -> Array[Double] {
+    match sheet_test_card_drawn(t) {
+      Some(d) => [d.y * k, (d.y + d.h) * k]
+      None => [2000.0 * k, 2000.0 * k]
+    }
+  }
+  let (opened, _) = mobile_audit::assert_lands_near(t, act=fn() { host.open() }, probe~, ms=900.0, snapped=true, label="sheet open")
+  let _ = mobile_audit::assert_lands_near(t, act=fn() { t.click(view::Role::Button, label="Done") }, probe~, ms=900.0, snapped=true, label="sheet to Large")
+  // (`m_present_pt`'s own rest, a quarter of a point, is coarser than half a device pixel at 3x: it lands later)
+  debug_assert(opened > 0.0, "opened at \{opened}ms")
+  mobile_audit::assert_idle_quiet(t, label="sheet at Large at rest")
+  t.dispose()
+}
+
+test "sheet: its scrim covers all of the screen to its edges, safe areas within: every corner pixel and the lowest row darkened, at 320, 393 and 430, iOS and Android, light and dark, Dynamic Type 1.3" {
+  let fails : Array[String] = []
+  for w in [320.0, 393.0, 430.0] {
+    for look in [(false, false), (true, false), (false, true), (true, true)] {
+      let (dark, android) = look
+      for scale in [1.0, 1.3] {
+        let host = SheetHost::new()
+        let t = sheet_test_phone(host, w=w, dark=dark, android=android)
+        t.set_font_scale(scale)
+        let _ = t.frames(4, ms=16.0)
+        let under = a_scrim_test_edges_seen(t, w, 852.0)
+        sheet_test_opened(host, t)
+        let label = "sheet \{w} dark=\{dark} android=\{android} type=\{scale}"
+        for f in a_scrim_test_edges(t, under, w, 852.0, dark, label) {
+          fails.push(f)
+        }
+        t.dispose()
+      }
+    }
+  }
+  debug_assert(fails.length() == 0, fails.join("\n"))
+}
+
+///|
+test "sheet: dragging between detents and settling lays nothing out per frame, while keeping Scroll goes/most/reach at rest" {
+  // (9 rows × 52pt = 468pt: overflows Medium (~418pt card), fits Large (~777pt card))
+  let host = SheetHost::new()
+  let t = sheet_test_phone(host, rows=sheet_test_rows(9))
+  t.set_frame_period(1000.0 / 120.0)
+  sheet_test_opened(host, t)
+  debug_assert(sheet_test_near(sheet_test_top(t), 426.0), "at Medium")
+  // (at Medium at rest: body scrolls so Row 8 can be brought into view)
+  let r8_before = sheet_test_words(t, "Row 8").y
+  sheet_test_drag(t, 200.0, 650.0, -200.0, steps=8, rest=2)
+  let _ = t.frames(40, ms=16.0)
+  let r8_after = sheet_test_words(t, "Row 8").y
+  debug_assert(r8_after < r8_before - 40.0, "body scrolls at Medium: \{r8_before} → \{r8_after}")
+  // (scroll back to top before dragging sheet)
+  sheet_test_drag(t, 200.0, 550.0, 260.0, steps=8, rest=2)
+  let _ = t.frames(40, ms=16.0)
+  // (grab head and drag UP from Medium toward Large: 0 layouts on every drag-move frame!)
+  let top0 = sheet_test_top(t)
+  t.touch(0, 200.0, top0 + 24.0)
+  let _ = t.frame(ms=1000.0 / 120.0)
+  let drag_laid : Array[Int] = []
+  for i = 1; i <= 14; i = i + 1 {
+    t.touch(1, 200.0, top0 + 24.0 - 20.0 * i.to_double())
+    let _ = t.frame(ms=1000.0 / 120.0)
+    let p = t.frame_perf()
+    let n = if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+    drag_laid.push(n)
+  }
+  // (frame 1 claims the drag once past touch_slop and expands laid_h once; every drag frame after has laid == 0)
+  let mut drag_bad = 0
+  for i = 1; i < drag_laid.length(); i = i + 1 {
+    if drag_laid[i] > 0 {
+      drag_bad = drag_bad + 1
+    }
+  }
+  debug_assert(drag_bad == 0, "drag move frames past claim laid out: \{drag_bad} of \{drag_laid.length() - 1}")
+  // (release: spring to Large lays nothing out on motion frames)
+  let settle_laid = mobile_audit::assert_motion_composited(t, during=fn() { t.touch(2, 200.0, top0 + 24.0 - 280.0) }, frames=100, exempt=1, label="drag release to Large")
+  debug_assert(settle_laid.length() >= 8, "settled over host frames: \{settle_laid.length()}")
+  let _ = t.frames(40, ms=16.0)
+  debug_assert(sheet_test_near(sheet_test_top(t), 67.0), "settled at Large: \{sheet_test_top(t)}")
+  // (at Large at rest: 9 rows fit inside 777pt card, so dragging body pulls the sheet down instead of scrolling)
+  let top_large = sheet_test_top(t)
+  t.touch(0, 200.0, top_large + 24.0)
+  let _ = t.frame(ms=1000.0 / 120.0)
+  let down_laid : Array[Int] = []
+  for i = 1; i <= 14; i = i + 1 {
+    t.touch(1, 200.0, top_large + 24.0 + 20.0 * i.to_double())
+    let _ = t.frame(ms=1000.0 / 120.0)
+    let p = t.frame_perf()
+    let n = if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+    down_laid.push(n)
+  }
+  let mut down_bad = 0
+  for n in down_laid {
+    if n > 0 {
+      down_bad = down_bad + 1
+    }
+  }
+  debug_assert(down_bad == 0, "drag down frames laid out: \{down_bad} of \{down_laid.length()}")
+  t.touch(2, 200.0, top_large + 24.0 + 280.0)
+  let _ = t.frames(80, ms=16.0)
+  debug_assert(sheet_test_near(sheet_test_top(t), 426.0), "back at Medium: \{sheet_test_top(t)}")
+  // (back at Medium at rest: body scrolls again!)
+  let r8_again0 = sheet_test_words(t, "Row 8").y
+  sheet_test_drag(t, 200.0, 650.0, -200.0, steps=8, rest=2)
+  let _ = t.frames(40, ms=16.0)
+  let r8_again1 = sheet_test_words(t, "Row 8").y
+  debug_assert(r8_again1 < r8_again0 - 40.0, "body scrolls again at Medium: \{r8_again0} → \{r8_again1}")
+  mobile_audit::assert_idle_quiet(t, label="sheet drag composited at rest")
+  t.dispose()
+}
+
+///|
+test "sheet: fixed foot stays pinned to card bottom during composited drag and remains tappable; scrim tap closes" {
+  let host = SheetHost::new()
+  let foot_taps = signals::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = Sheet(
+        p,
+        host=host,
+        detents=[Detent::Medium, Detent::Large],
+        head=fn(hd) { let _ = SheetHead(hd, title=fn() { "With Foot" }, on_close=fn() { host.close() }) },
+        foot=fn(ft) {
+          let _ = ft.padding(view::Live::Is((16.0, 8.0, 16.0, 0.0)))
+          let _ = Button(ft, label=fn() { "Apply" }, on_press=fn() { foot_taps.v = foot_taps.v + 1 }, fill=true)
+        },
+        content=fn(c) {
+          for r in sheet_test_rows(8) {
+            let _ = Label(c, text=fn() { r })
+          }
+        },
+      )
+    })
+  }, w=393.0, h=852.0, platform=1, dark=false)
+  t.set_frame_period(1000.0 / 120.0)
+  sheet_test_opened(host, t)
+  // (its own padding, bottom 0, never takes the home indicator's room under it)
+  let under0 = sheet_test_foot_under(t)
+  debug_assert(under0 >= 34.0 - 0.01, "Apply over the home indicator's room: \{under0}")
+  let foot_y0 = t.all(view::Role::Button, label="Apply")[0].rect.1
+  // (drag up from Medium toward Large: foot stays pinned at same y, 0 layouts on move frames)
+  let top0 = sheet_test_top(t)
+  t.touch(0, 200.0, top0 + 24.0)
+  let _ = t.frame(ms=1000.0 / 120.0)
+  for i = 1; i <= 10; i = i + 1 {
+    t.touch(1, 200.0, top0 + 24.0 - 20.0 * i.to_double())
+    let _ = t.frame(ms=1000.0 / 120.0)
+    let p = t.frame_perf()
+    let n = if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+    if i >= 2 {
+      debug_assert(n == 0, "foot drag frame \{i} laid out \{n}")
+    }
+    let fy = t.all(view::Role::Button, label="Apply")[0].rect.1
+    debug_assert(sheet_test_near(fy, foot_y0, tol=1.0), "foot stayed pinned at frame \{i}: \{fy} vs \{foot_y0}")
+  }
+  t.touch(2, 200.0, top0 + 24.0 - 200.0)
+  let _ = t.frames(80, ms=16.0)
+  // (foot button tappable at Large)
+  t.click(view::Role::Button, label="Apply")
+  debug_assert(foot_taps.v == 1, "foot tapped at Large: \{foot_taps.v}")
+  // (scrim tap above card top closes sheet)
+  t.tap(200.0, 20.0)
+  let _ = t.frames(80, ms=16.0)
+  debug_assert(!sheet_test_is_open(host), "scrim tap closed sheet")
+  t.dispose()
+}
+
+///| From the card's bottom up to the bottom of its "Apply" button.
+fn sheet_test_foot_under(t : ui::Tester) -> Double {
+  let (_x, y, _w, h) = sheet_test_card(t)
+  let b = t.all(view::Role::Button, label="Apply")[0].rect
+  y + h - (b.1 + b.3)
+}
+
+///|
+test "sheet: with no home indicator's room (a browser), a foot padded to 0 under it still stands sheet_foot_pad over the card's foot, clear of its round corners" {
+  let host = SheetHost::new()
+  let foot_taps = signals::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 0.0, 0.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = Sheet(
+        p,
+        host=host,
+        detents=[Detent::Medium, Detent::Large],
+        head=fn(hd) { let _ = SheetHead(hd, title=fn() { "With Foot" }, on_close=fn() { host.close() }) },
+        foot=fn(ft) {
+          let _ = ft.padding(view::Live::Is((mobile_tokens::page_x, mobile_tokens::sp_12, mobile_tokens::page_x, 0.0)))
+          let _ = Button(ft, label=fn() { "Apply" }, on_press=fn() { foot_taps.v = foot_taps.v + 1 }, fill=true)
+        },
+        content=fn(c) {
+          for r in sheet_test_rows(8) {
+            let _ = Label(c, text=fn() { r })
+          }
+        },
+      )
+    })
+  }, w=393.0, h=852.0, platform=1, dark=false)
+  t.set_frame_period(1000.0 / 120.0)
+  sheet_test_opened(host, t)
+  let under = sheet_test_foot_under(t)
+  debug_assert(under >= mobile_tokens::sheet_foot_pad - 0.01, "Apply \{mobile_tokens::sheet_foot_pad} over the card's foot: \{under}")
+  // (its capsule concentric with the foot's corners, with room to spare)
+  debug_assert(under >= mobile_tokens::r_sheet_foot - mobile_tokens::btn_l / 2.0, "room for the corners: \{under}")
+  // (no round display under its foot: r_sheet all round, as a dialog's)
+  debug_assert(sheet_test_card_now(t).corners == Some(mobile_tokens::sheet_corners_for(false)), "r_sheet all round: \{sheet_test_corners_said(sheet_test_card_now(t))}")
+  let faults = t.corner_clearance_faults()
+  debug_assert(faults.is_empty(), "clear of the corners: \{faults.length()}")
+  // (dragged up on the compositor: no layout, the foot where it was over the card's foot)
+  let top0 = sheet_test_top(t)
+  t.touch(0, 200.0, top0 + 24.0)
+  let _ = t.frame(ms=1000.0 / 120.0)
+  for i = 1; i <= 6; i = i + 1 {
+    t.touch(1, 200.0, top0 + 24.0 - 20.0 * i.to_double())
+    let _ = t.frame(ms=1000.0 / 120.0)
+    let p = t.frame_perf()
+    let n = if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+    if i >= 2 {
+      debug_assert(n == 0, "foot drag frame \{i} laid out \{n}")
+    }
+  }
+  t.touch(2, 200.0, top0 + 24.0 - 120.0)
+  let _ = t.frames(80, ms=16.0)
+  let under1 = sheet_test_foot_under(t)
+  debug_assert(sheet_test_near(under1, under, tol=1.0), "still over the card's foot: \{under1} vs \{under}")
+  t.click(view::Role::Button, label="Apply")
+  debug_assert(foot_taps.v == 1, "Apply tapped: \{foot_taps.v}")
+  mobile_audit::assert_idle_quiet(t, label="sheet foot with no home indicator's room")
+  t.dispose()
+}
+
+test "sheet: opened as the screen is built, it rises from under the window's foot, never down from its top" {
+  let host = SheetHost::new()
+  host.open(detent=Detent::Medium)
+  let t = sheet_test_phone(host)
+  let mut last = 2000.0
+  for _i = 0; _i < 60; _i = _i + 1 {
+    let _ = t.frame(ms=16.0)
+    match sheet_test_card_drawn(t) {
+      Some(d) => {
+        debug_assert(d.y >= 426.0 - 30.0 && d.y <= last + 0.01, "only ever up, from under the foot: \{d.y} after \{last}")
+        last = d.y
+      }
+      None => ()
+    }
+  }
+  debug_assert(sheet_test_near(last, 426.0), "at Medium: \{last}")
+  mobile_audit::assert_idle_quiet(t, label="sheet opened as built")
+  t.dispose()
+}
+
+test "sheet: unmounting mid-close cancels pending timer and leaves zero idle wakes" {
+  let mounted = signals::signal(true)
+  let closed = signals::ref_new(0)
+  let host = SheetHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill()
+      p.show(fn() { mounted.get() }, fn(v : view::View) -> Unit {
+        let _ = Sheet(v, host~, on_closed=fn() { closed.v = closed.v + 1 }, content=fn(c : view::View) -> Unit {
+          let _ = Body(c, text=fn() { "Content" })
+        })
+      }, at_once=true)
+    })
+  }, w=393.0, h=852.0, scale=3.0)
+  let _ = t.frames(2, ms=16.0)
+  host.open(detent=Detent::Medium)
+  let _ = t.frames(40, ms=16.0)
+  host.close()
+  let _ = t.frames(2, ms=16.0)
+  mounted.set(false)
+  let _ = t.frames(2, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, label="sheet unmounted mid-close")
+  debug_assert(closed.v == 0, "unmounted mid-close: stale pending timer must not fire on_closed (\{closed.v})")
+  t.dispose()
+}
+
+test "sheet: 240Hz open, drag, and close run smoothly and settle with zero idle wakes" {
+  let host = SheetHost::new()
+  let t = sheet_test_phone(host)
+  let dt = 1000.0 / 240.0
+  t.set_frame_period(dt)
+  let _ = t.frames(4, ms=dt)
+  host.open(detent=Detent::Medium)
+  let _ = t.frames(160, ms=dt)
+  match sheet_test_card_drawn(t) {
+    Some(d) => debug_assert(sheet_test_near(d.y, 426.0), "240Hz open landed at Medium: \{d.y}")
+    None => abort("240Hz open: no card drawn")
+  }
+  host.close()
+  let _ = t.frames(160, ms=dt)
+  debug_assert(!sheet_test_is_open(host), "240Hz close finished")
+  mobile_audit::assert_idle_quiet(t, label="sheet 240Hz close")
+  t.dispose()
+}
+
+///|
+test "sheet: (perf) rising, dragged and going, its card and foot stand on the host's whole pixels every frame, so what they hold is moved as kept" {
+  let host = SheetHost::new()
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = Sheet(
+        p,
+        host~,
+        head=fn(hd) { let _ = SheetHead(hd, title=fn() { "With Foot" }, on_close=fn() { host.close() }) },
+        foot=fn(ft) { let _ = Button(ft, label=fn() { "Apply" }, on_press=fn() { () }, fill=true) },
+        content=fn(c) {
+          for r in sheet_test_rows(8) {
+            let _ = Label(c, text=fn() { r })
+          }
+        },
+      )
+    })
+  }, w=393.0, h=852.0, platform=1, dark=false)
+  t.set_scale(3.0)
+  let _ = t.frames(3, ms=16.0)
+  // (on a frame that lays nothing out, what the card and its foot hold moves only by their moves: each step a whole
+  // number of the host's pixels)
+  let last : Array[Double] = [-1.0, -1.0]
+  let on_pixels = fn(label : String) {
+    let p = t.frame_perf()
+    let laid = if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+    for k, w in ["Row 1", "Apply"] {
+      for d in t.drawn() {
+        if d.words == w && d.alpha > 0.002 {
+          if laid == 0 && last[k] >= 0.0 {
+            let step = (d.y - last[k]) * 3.0
+            debug_assert((step - step.round()).abs() < 0.001, "\{label}: \{w} moved \{d.y - last[k]}, off the 1/3pt grid")
+          }
+          last[k] = d.y
+        }
+      }
+    }
+  }
+  host.open(detent=Detent::Medium)
+  for i = 0; i < 90; i = i + 1 {
+    let _ = t.frame(ms=1000.0 / 240.0)
+    on_pixels("rise frame \{i}")
+  }
+  let top0 = sheet_test_top(t)
+  t.touch(0, 200.0, top0 + 24.0)
+  for i = 1; i <= 8; i = i + 1 {
+    let _ = t.frame(ms=1000.0 / 240.0)
+    t.touch(1, 200.0, top0 + 24.0 - 17.3 * i.to_double())
+    on_pixels("held \{i}")
+  }
+  t.touch(2, 200.0, top0 + 24.0 - 17.3 * 8.0)
+  for i = 0; i < 90; i = i + 1 {
+    let _ = t.frame(ms=1000.0 / 240.0)
+    on_pixels("let go frame \{i}")
+  }
+  host.close()
+  for i = 0; i < 60; i = i + 1 {
+    let _ = t.frame(ms=1000.0 / 240.0)
+    on_pixels("close frame \{i}")
+  }
+  t.dispose()
+}
+
+///| How long (ms from what set it going) the sheet's top, read each `p` ms frame into `tops`, takes to come within `1pt`
+///| of where it ends and stay there.
+fn sheet_test_settled_ms(tops : Array[Double], p : Double) -> Double {
+  let rest = tops[tops.length() - 1]
+  let mut first = 0
+  for i = 0; i < tops.length(); i = i + 1 {
+    if (tops[i] - rest).abs() > 1.0 {
+      first = i + 1
+    }
+  }
+  (first + 1).to_double() * p
+}
+
+test "sheet: sent away it is out of sight quicker than it rises to its detent, both at a system sheet's pace; nothing laid out on the way, quiet at rest" {
+  for hz in [120.0, 240.0] {
+    let p = 1000.0 / hz
+    let host = SheetHost::new()
+    let t = sheet_test_phone(host, ahead=true)
+    t.set_frame_period(p)
+    let _ = t.frames(10, ms=p)
+    // (rising: within a point of Medium and staying there)
+    host.open()
+    let tops : Array[Double] = []
+    for _i = 0; _i < (hz * 0.8).to_int(); _i = _i + 1 {
+      let _ = t.frame(ms=p)
+      tops.push(sheet_test_top(t))
+    }
+    debug_assert(sheet_test_near(tops[tops.length() - 1], 426.0), "\{hz}: at Medium: \{tops[tops.length() - 1]}")
+    let rise = sheet_test_settled_ms(tops, p)
+    mobile_audit::assert_idle_quiet(t, label="\{hz} sheet up at rest")
+    // (sent away: from its × to the first frame it is out of sight)
+    t.click(view::Role::Button, label="Close")
+    let mut gone = 0.0
+    for i = 0; i < (hz * 0.8).to_int() && gone == 0.0; i = i + 1 {
+      let _ = t.frame(ms=p)
+      if sheet_test_top(t) >= 852.0 {
+        gone = (i + 1).to_double() * p
+      }
+    }
+    debug_assert(gone > 0.0 && !sheet_test_is_open(host), "\{hz}: out of sight and closed")
+    // (a system sheet's pace: rising in about a third of a second, gone in under a fifth; old springs took
+    // `~430ms` and `~300ms`)
+    debug_assert(rise <= 370.0, "\{hz}: rose to Medium in \{rise}ms")
+    debug_assert(gone <= 210.0, "\{hz}: out of sight in \{gone}ms")
+    debug_assert(gone < rise, "\{hz}: sent away quicker than it rose: \{gone}ms against \{rise}ms")
+    mobile_audit::assert_idle_quiet(t, label="\{hz} sheet gone at rest")
+    // (both ways on the compositor: nothing laid out after the frame that sets it going)
+    let _ = mobile_audit::assert_motion_composited(t, during=fn() { host.open() }, frames=(hz * 0.6).to_int(), exempt=1, label="\{hz} sheet rising")
+    mobile_audit::assert_idle_quiet(t, label="\{hz} sheet up again at rest")
+    let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.click(view::Role::Button, label="Close") }, frames=(hz * 0.6).to_int(), exempt=1, label="\{hz} sheet going")
+    debug_assert(!sheet_test_is_open(host), "\{hz}: closed again")
+    mobile_audit::assert_idle_quiet(t, label="\{hz} sheet gone again at rest")
+    t.dispose()
+  }
+}
+
+test "sheet: in a wide window (a desktop browser) it is a phone's sheet, at most sheet_most_w wide and centred; a phone's keeps sheet_inset; on the compositor, quiet at rest" {
+  for w in [320.0, 393.0, 430.0, 1280.0] {
+    let host = SheetHost::new()
+    let t = sheet_test_phone(host, w~, ahead=true)
+    let _ = t.frames(10, ms=16.0)
+    let _ = mobile_audit::assert_motion_composited(t, during=fn() { host.open() }, frames=60, exempt=1, label="\{w} sheet rising")
+    let (x, _, cw, _) = sheet_test_card(t)
+    let want = if w - 2.0 * mobile_tokens::sheet_inset < mobile_tokens::sheet_most_w { w - 2.0 * mobile_tokens::sheet_inset } else { mobile_tokens::sheet_most_w }
+    debug_assert(sheet_test_near(cw, want) && cw <= mobile_tokens::sheet_most_w + 0.5, "\{w}: \{cw} wide, \{want} wanted")
+    debug_assert(sheet_test_near(x, w - (x + cw)), "\{w}: centred: \{x} and \{w - (x + cw)} from its sides")
+    debug_assert(x >= mobile_tokens::sheet_inset - 0.5, "\{w}: at least sheet_inset in: \{x}")
+    let d = sheet_test_card_now(t)
+    debug_assert(sheet_test_near(d.x, x) && sheet_test_near(d.w, cw), "\{w}: drawn as laid out: \{d.x} \{d.w}")
+    mobile_audit::assert_idle_quiet(t, label="\{w} sheet up at rest")
+    // (dragged a little and let go: nothing laid out on the way, back at its detent)
+    let top = sheet_test_top(t)
+    let _ = mobile_audit::assert_motion_composited(t, during=fn() { sheet_test_drag(t, w / 2.0, top + 18.0, 60.0) }, frames=60, exempt=2, label="\{w} sheet dragged")
+    debug_assert(sheet_test_near(sheet_test_top(t), top), "\{w}: back at Medium: \{sheet_test_top(t)}")
+    let _ = mobile_audit::assert_motion_composited(t, during=fn() { host.close() }, frames=60, exempt=1, label="\{w} sheet going")
+    debug_assert(!sheet_test_is_open(host), "\{w}: closed")
+    mobile_audit::assert_idle_quiet(t, label="\{w} sheet gone at rest")
+    t.dispose()
+  }
+}
+
+///| A drawn node's corners, said.
+fn sheet_test_corners_said(d : view::Drawn) -> String {
+  match d.corners {
+    Some((a, b, c, e)) => "(\{a}, \{b}, \{c}, \{e})"
+    None => "none"
+  }
+}
+
+///| A fitted sheet (as tall as it holds) on a window `w` wide whose home indicator's room is `bottom` (`0` as in a
+///| browser), holding a grey group that ends at its foot.
+fn sheet_test_fitted(host : SheetHost, w : Double, bottom : Double, dark~ : Bool = false) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, if bottom > 0.0 { 59.0 } else { 0.0 }, bottom)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = Sheet(
+        p,
+        host=host,
+        detents=[Detent::Large],
+        head=fn(hd) { let _ = SheetHead(hd, title=fn() { "Appearance" }, on_close=fn() { host.close() }) },
+        fit=fn() { true },
+        content=fn(c) {
+          let _ = WellGroup(c, label="Appearance", children=fn(g) {
+            for r in ["System", "Light", "Dark"] {
+              let _ = WellRow(g, title=fn() { r }, on_press=fn() { () })
+            }
+          })
+        },
+      )
+    })
+  }, w=w, h=852.0, platform=1, dark=dark)
+}
+
+test "sheet: its foot is concentric with a phone's round display (r_sheet_foot); with no home indicator's room (a browser) or on a wide window it is r_sheet all round, and the group it holds stays clear of its corners" {
+  for c in [(320.0, 34.0, true), (393.0, 34.0, true), (430.0, 34.0, true), (393.0, 0.0, false), (430.0, 0.0, false), (1280.0, 0.0, false), (1280.0, 34.0, false)] {
+    let (w, bottom, round) = c
+    for dark in [false, true] {
+      let host = SheetHost::new()
+      let t = sheet_test_fitted(host, w, bottom, dark~)
+      let _ = t.frames(10, ms=16.0)
+      // (opened: its rise is the plain sheet's, whose motion the wide-window test holds to the compositor)
+      host.open()
+      let _ = t.frames(60, ms=16.0)
+      let d = sheet_test_card_now(t)
+      let want = if round {
+        (mobile_tokens::r_sheet, mobile_tokens::r_sheet, mobile_tokens::r_sheet_foot, mobile_tokens::r_sheet_foot)
+      } else {
+        (mobile_tokens::r_sheet, mobile_tokens::r_sheet, mobile_tokens::r_sheet, mobile_tokens::r_sheet)
+      }
+      debug_assert(d.corners == Some(want), "\{w}/\{bottom}: corners \{sheet_test_corners_said(d)}")
+      debug_assert(mobile_tokens::sheet_meets_display(w, bottom) == round, "\{w}/\{bottom}: meets a round display")
+      let faults = t.corner_clearance_faults()
+      debug_assert(faults.is_empty(), "\{w}/\{bottom} dark=\{dark}: clear of the corners: \{faults.length()}")
+      mobile_audit::assert_idle_quiet(t, label="\{w}/\{bottom} fitted up at rest")
+      // (dragged and let go: the corners held, nothing laid out on the way)
+      let top = sheet_test_top(t)
+      let _ = mobile_audit::assert_motion_composited(t, during=fn() { sheet_test_drag(t, w / 2.0, top + 18.0, 60.0) }, frames=60, exempt=2, label="\{w}/\{bottom} fitted dragged")
+      debug_assert(sheet_test_card_now(t).corners == Some(want), "\{w}/\{bottom}: corners kept through a drag")
+      let _ = mobile_audit::assert_motion_composited(t, during=fn() { host.close() }, frames=60, exempt=1, label="\{w}/\{bottom} fitted going")
+      mobile_audit::assert_idle_quiet(t, label="\{w}/\{bottom} fitted gone at rest")
+      t.dispose()
+    }
+  }
+}
+
+test "sheet: open and close self-drive on the host (H2) with Scrim and MobileShell TabBar at 240Hz, then quiet at rest" {
+  // (standalone Sheet: card + Scrim both run H2 self-drive with ~3 app frames across 240Hz open/close)
+  let host = SheetHost::new()
+  let t = sheet_test_phone(host, ahead=true)
+  t.set_frame_period(1000.0 / 240.0)
+  for _ in 0..<10 {
+    let _ = t.frame_as_host()
+  }
+  let sd0 = t.self_driven_frames()
+  host.open()
+  let mut open_host = 0
+  let mut open_why = ""
+  for k in 0..<140 {
+    if t.frame_as_host() {
+      open_host = open_host + 1
+      if k == 3 {
+        open_why = t.self_drive_why()
+      }
+    }
+  }
+  let open_sd = t.self_driven_frames() - sd0
+  let open_app = open_host - open_sd
+  debug_assert(open_why == "" && open_sd >= 70 && open_app <= 5, "sheet/open H2: host=\{open_host} sd=\{open_sd} app=\{open_app} why=[\{open_why}]")
+  mobile_audit::assert_idle_quiet(t, label="sheet H2 open at rest")
+
+  let sd1 = t.self_driven_frames()
+  host.close()
+  let mut close_host = 0
+  let mut close_why = ""
+  for k in 0..<100 {
+    if t.frame_as_host() {
+      close_host = close_host + 1
+      if k == 3 {
+        close_why = t.self_drive_why()
+      }
+    }
+  }
+  let close_sd = t.self_driven_frames() - sd1
+  let close_app = close_host - close_sd
+  debug_assert(close_why == "" && close_sd >= 30 && close_app <= 5, "sheet/close H2: host=\{close_host} sd=\{close_sd} app=\{close_app} why=[\{close_why}]")
+  mobile_audit::assert_idle_quiet(t, label="sheet H2 close at rest")
+  t.dispose()
+
+  // (MobileShell + TabBar hidden_way + Sheet: all three columns self-drive together at 240Hz)
+  let sp = SheetPresence::new()
+  let sh = SheetHost::new()
+  let sel = signals::signal(0)
+  let t2 = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      let _ = MobileShell(
+        p,
+        tabs=[
+          TabItem::new("Home", icon="home"),
+          TabItem::new("Inbox", icon="inbox"),
+          TabItem::new("Settings", icon="settings"),
+        ],
+        selected=fn() { sel.get() },
+        on_select=fn(i) { sel.set(i) },
+        presence=sp,
+        page=fn(v, _i) { let _ = Label(v, text=fn() { "Page" }) },
+      )
+      let _ = Sheet(p, host=sh, presence=sp, ahead=true, content=fn(c) { let _ = Label(c, text=fn() { "Body" }) })
+    })
+  }, w=393.0, h=852.0, platform=1, dark=false)
+  t2.set_frame_period(1000.0 / 240.0)
+  for _ in 0..<10 {
+    let _ = t2.frame_as_host()
+  }
+  let sd2 = t2.self_driven_frames()
+  sh.open()
+  let mut sh_open_host = 0
+  let mut sh_open_why = ""
+  for k in 0..<140 {
+    if t2.frame_as_host() {
+      sh_open_host = sh_open_host + 1
+      if k == 3 {
+        sh_open_why = t2.self_drive_why()
+      }
+    }
+  }
+  let sh_open_sd = t2.self_driven_frames() - sd2
+  let sh_open_app = sh_open_host - sh_open_sd
+  debug_assert(sh_open_why == "" && sh_open_sd >= 70 && sh_open_app <= 8, "shell+sheet/open H2: host=\{sh_open_host} sd=\{sh_open_sd} app=\{sh_open_app} why=[\{sh_open_why}]")
+  mobile_audit::assert_idle_quiet(t2, label="shell+sheet H2 open at rest")
+
+  let sd3 = t2.self_driven_frames()
+  sh.close()
+  let mut sh_close_host = 0
+  let mut sh_close_why = ""
+  for k in 0..<100 {
+    if t2.frame_as_host() {
+      sh_close_host = sh_close_host + 1
+      if k == 3 {
+        sh_close_why = t2.self_drive_why()
+      }
+    }
+  }
+  let sh_close_sd = t2.self_driven_frames() - sd3
+  let sh_close_app = sh_close_host - sh_close_sd
+  debug_assert(sh_close_why == "" && sh_close_sd >= 55 && sh_close_app <= 8, "shell+sheet/close H2: host=\{sh_close_host} sd=\{sh_close_sd} app=\{sh_close_app} why=[\{sh_close_why}]")
+  mobile_audit::assert_idle_quiet(t2, label="shell+sheet H2 close at rest")
+  t2.dispose()
+}
+
+test "sheet: a row straight in its body stands what it holds on its side line (sheet_x), its wash out past it to row_lane_wash_inset, never on the card's sides; in a PageInset never in twice; a grey group on the line, its rows in from the well again" {
+  for w in [320.0, 393.0, 430.0] {
+    for android in [false, true] {
+      let host = SheetHost::new()
+      let t = ui::Tester::tree(fn(root : view::View) {
+        let _ = root.box(fn(p : view::View) -> Unit {
+          mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+          mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+          let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+          let _ = Sheet(p, host=host, detents=[Detent::Large], head=fn(hd) { let _ = SheetHead(hd, title=fn() { "Lines" }, on_close=fn() { host.close() }) }, content=fn(c : view::View) {
+            let _ = Row(c, title=fn() { "Straight" }, leading=Leading::Glyph("globe", Ink::Primary), trailing=Trailing::Push, on_press=fn() { () })
+            let _ = Row(c, title=fn() { "Plain words" })
+            let _ = PageInset(c, side=InsetSide::SheetSide, children=fn(i : view::View) -> Unit {
+              let _ = Row(i, title=fn() { "Inset once" }, on_press=fn() { () })
+            })
+            let _ = WellGroup(c, label="Group", children=fn(g : view::View) -> Unit {
+              let _ = WellRow(g, title=fn() { "In a well" }, icon="globe", on_press=fn() { () })
+            })
+          })
+        })
+      }, w~, h=852.0, platform=if android { 2 } else { 1 })
+      let _ = t.frame(ms=16.0)
+      host.open(detent=Detent::Large)
+      let _ = t.frames(80, ms=16.0)
+      let tag = "w=\{w} android=\{android}"
+      let (cx, _, cw, _) = t.get(view::Role::Dialog, label="Sheet").rect
+      let line = mobile_tokens::sheet_x(w)
+      let (left, right) = (cx + line, cx + cw - line)
+      let close = t.get(view::Role::Button, label="Close").rect
+      // (the ×'s disc on the line: on Android its target reaches past it, centred on it)
+      let disc_x = close.0 + (close.2 - mobile_tokens::round_btn) / 2.0
+      debug_assert(sheet_test_near(disc_x, left), "\{tag}: × \{disc_x - cx} in, the line \{line}")
+      // (straight in the body: its box (its wash) `row_lane_wash_inset` in, out past the line; its lead on the line, its
+      // words a lead's column after it, its end on the line)
+      let wash = mobile_tokens::row_lane_wash_inset
+      let r = t.get(view::Role::Button, label="Straight").rect
+      debug_assert(sheet_test_near(r.0, cx + wash) && sheet_test_near(r.0 + r.2, cx + cw - wash), "\{tag}: \"Straight\" \{r.0 - cx} … \{cx + cw - r.0 - r.2} in, not \{wash}")
+      let words = sheet_test_words(t, "Straight")
+      debug_assert(sheet_test_near(words.x, left + mobile_tokens::row_lead + mobile_tokens::row_lead_gap), "\{tag}: \"Straight\"'s words \{words.x - left} in from the line")
+      let mut push_end = 0.0
+      for d in t.drawn() {
+        if d.y > r.1 && d.y + d.h < r.1 + r.3 && d.x > words.x + words.w && d.words == "" && d.w < 40.0 && d.x + d.w > push_end {
+          push_end = d.x + d.w
+        }
+      }
+      debug_assert(push_end <= right + 0.5 && push_end > right - mobile_tokens::sp_8, "\{tag}: its › ends \{right - push_end} before the line")
+      // (in a `PageInset` of the sheet's side: laid in once, its box on the line and its words on it, never in twice)
+      let r2 = t.get(view::Role::Button, label="Inset once").rect
+      debug_assert(sheet_test_near(r2.0, left) && sheet_test_near(r2.0 + r2.2, right), "\{tag}: \"Inset once\" \{r2.0 - cx} … \{cx + cw - r2.0 - r2.2} in, the line \{line}")
+      let words2 = sheet_test_words(t, "Inset once")
+      debug_assert(sheet_test_near(words2.x, left), "\{tag}: \"Inset once\"'s words \{words2.x - left} in from the line, never in twice")
+      // (a row that takes no press stands on the line too, its words as a pressed one's)
+      let plain = sheet_test_words(t, "Plain words")
+      debug_assert(sheet_test_near(plain.x, left), "\{tag}: plain words \{plain.x - left} in from the line")
+      // (pressed: its wash on its box, never on the card's sides)
+      t.touch(0, r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
+      let _ = t.frames(20, ms=16.0)
+      let mut wx = (0.0, 0.0)
+      for d in t.drawn() {
+        if (d.radius - mobile_tokens::row_lane_r).abs() < 0.01 && d.y >= r.1 - 0.5 && d.y + d.h <= r.1 + r.3 + 0.5 && d.ground != 0L && d.w > wx.1 - wx.0 {
+          wx = (d.x, d.x + d.w)
+        }
+      }
+      debug_assert(sheet_test_near(wx.0, cx + wash) && sheet_test_near(wx.1, cx + cw - wash), "\{tag}: the wash \{wx.0 - cx} … \{cx + cw - wx.1} in, not \{wash}")
+      t.touch(2, r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
+      let _ = t.frames(40, ms=16.0)
+      // (a grey group: its well on the line, its row across it and its words row_well_pad in from the well's edge again)
+      let wr = t.get(view::Role::Button, label="In a well").rect
+      debug_assert(sheet_test_near(wr.0, left) && sheet_test_near(wr.0 + wr.2, right), "\{tag}: the well's row \{wr.0 - cx} in, the line \{line}")
+      let ww = sheet_test_words(t, "In a well")
+      debug_assert(sheet_test_near(ww.x, wr.0 + mobile_tokens::row_well_pad + mobile_tokens::row_well_lead + mobile_tokens::row_well_lead_gap), "\{tag}: the well's row's words \{ww.x - wr.0} in, never in twice")
+      mobile_audit::assert_mobile_native(t, label="sheet line \{tag}")
+      mobile_audit::assert_idle_quiet(t, label="sheet line \{tag}")
+      t.dispose()
+    }
+  }
+}

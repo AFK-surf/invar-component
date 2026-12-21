@@ -1,0 +1,569 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///|
+fn a_wheel_test_allow_cylinder_gaps() -> Unit {
+  // (a 3D cylindrical wheel intentionally foreshortens inter-row gaps at the edges and widens them across the front;
+  // scope the gaps_steady allowance strictly to tests that pass loc="a_wheel_cylinder:1:1", leaving all other tests at 0)
+  ui::gaps_steady_known([("a_wheel_cylinder", 32)])
+}
+
+///|
+fn a_wheel_test_near(a : Double, b : Double, tol~ : Double = 0.51) -> Bool {
+  (a - b).abs() <= tol
+}
+
+///|
+fn a_wheel_test_screen(dark : Bool, android : Bool, body : (view::View) -> Unit) -> (view::View) -> Unit {
+  fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      let _ = p.fill().center().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      body(p)
+    })
+  }
+}
+
+///|
+fn a_wheel_test_pad2(n : Int) -> String {
+  if n < 10 { "0\{n}" } else { n.to_string() }
+}
+
+///|
+test "a_wheel: pure row lookup and settle snap to nearest row within bounds" {
+  debug_assert(wheel_row_at(0.0, 44.0, 24) == 0, "at 0")
+  debug_assert(wheel_row_at(-10.0, 44.0, 24) == 0, "clamped low")
+  debug_assert(wheel_row_at(21.9, 44.0, 24) == 0, "just under half")
+  debug_assert(wheel_row_at(22.1, 44.0, 24) == 1, "just over half")
+  debug_assert(wheel_row_at(10000.0, 44.0, 24) == 23, "clamped high")
+  debug_assert(a_wheel_test_near(wheel_settle(65.0, 44.0, 24), 44.0, tol=0.01), "settle 1")
+  debug_assert(a_wheel_test_near(wheel_settle(67.0, 44.0, 24), 88.0, tol=0.01), "settle 2")
+  debug_assert(a_wheel_test_near(wheel_settle(-30.0, 48.0, 12), 0.0, tol=0.01), "settle 0")
+  debug_assert(a_wheel_test_near(wheel_settle(999.0, 48.0, 12), 528.0, tol=0.01), "settle last")
+}
+
+///|
+test "a_wheel: 7-row cylindrical viewport (216pt), adjustable semantics, native audit and idle quiet in every look" {
+  for look in [(false, false), (true, false), (false, true), (true, true)] {
+    let (dark, android) = look
+    let hit = if android { 48.0 } else { 44.0 }
+    let want_h = mobile_tokens::wheel_row_pt * mobile_tokens::wheel_view_rows
+    let v = signals::signal(8)
+    let t = ui::Tester::tree(a_wheel_test_screen(dark, android, fn(p) {
+      let _ = Wheel(
+        p,
+        label=fn() { "Hour" },
+        count=24,
+        item=a_wheel_test_pad2,
+        spoken=fn(i) { "\{i} o'clock" },
+        value=fn() { v.get() },
+        on_change=fn(i) { v.set(i) },
+      )
+    }), w=390.0, h=400.0, platform=if android { 2 } else { 1 }, dark=dark)
+    let _ = t.frame(ms=16.0)
+    let s = t.get(view::Role::Slider, label="Hour")
+    debug_assert(a_wheel_test_near(s.rect.3, want_h), "height want_h=\{want_h}, got \{s.rect.3}")
+    debug_assert(s.rect.2 >= hit, "width >= hit")
+    debug_assert(s.value == "8 o'clock", "spoken value: \{s.value}")
+    debug_assert(s.actions.contains(view::Action::Increment) && s.actions.contains(view::Action::Decrement), "adjustable actions")
+    mobile_audit::assert_mobile_native(t, android=android, label="wheel")
+    mobile_audit::assert_idle_quiet(t, label="wheel")
+    t.dispose()
+  }
+}
+
+///|
+test "a_wheel: dragging settles to the nearest row via settle_to and updates value" {
+  a_wheel_test_allow_cylinder_gaps()
+  let v = signals::signal(5)
+  let changes : Array[Int] = []
+  let t = ui::Tester::tree(a_wheel_test_screen(false, false, fn(p) {
+    let _ = Wheel(
+      p,
+      label=fn() { "Hour" },
+      count=24,
+      item=a_wheel_test_pad2,
+      value=fn() { v.get() },
+      on_change=fn(i) {
+        v.set(i)
+        changes.push(i)
+      },
+    )
+  }), w=390.0, h=400.0, platform=1, loc="a_wheel_cylinder:1:1")
+  let _ = t.frame(ms=16.0)
+  let s = t.get(view::Role::Slider, label="Hour")
+  let cx = s.rect.0 + s.rect.2 / 2.0
+  let cy = s.rect.1 + s.rect.3 / 2.0
+  // (drag up by ~1.7 rows = ~75pt: should snap to row 7)
+  t.touch(0, cx, cy)
+  let _ = t.frame(ms=16.0)
+  for i = 1; i <= 10; i = i + 1 {
+    t.touch(1, cx, cy - 75.0 * i.to_double() / 10.0)
+    let _ = t.frame(ms=16.0)
+  }
+  // (hold briefly so velocity is low, then release to test settle_to snapping)
+  t.touch(1, cx, cy - 75.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, cx, cy - 75.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, cx, cy - 75.0)
+  let _ = t.frames(80, ms=16.0)
+  debug_assert(v.get() == 7, "snapped to 7, got \{v.get()}")
+  debug_assert(changes.length() >= 1, "on_change fired")
+  mobile_audit::assert_idle_quiet(t, label="wheel after settle")
+  t.dispose()
+}
+
+///|
+test "a_wheel: external value change puts immediately and width grows with Dynamic Type 1.3" {
+  let v = signals::signal(2)
+  let t = ui::Tester::tree(a_wheel_test_screen(false, false, fn(p) {
+    let _ = Wheel(
+      p,
+      label=fn() { "Minute" },
+      count=12,
+      item=fn(i) { a_wheel_test_pad2(i * 5) },
+      value=fn() { v.get() },
+      on_change=fn(i) { v.set(i) },
+    )
+  }), w=320.0, h=400.0, platform=1)
+  let _ = t.frame(ms=16.0)
+  let w1 = t.get(view::Role::Slider, label="Minute").rect.2
+  v.set(9)
+  let _ = t.frame(ms=16.0)
+  debug_assert(t.get(view::Role::Slider, label="Minute").value == "45", "jumped to 45")
+  t.set_font_scale(1.3)
+  let _ = t.frames(2, ms=16.0)
+  let w2 = t.get(view::Role::Slider, label="Minute").rect.2
+  debug_assert(w2 > w1, "width grew at 1.3: \{w1} -> \{w2}")
+  mobile_audit::assert_mobile_native(t, label="wheel 1.3")
+  mobile_audit::assert_idle_quiet(t, label="wheel 1.3")
+  t.dispose()
+}
+
+///|
+test "a_wheel: non-looping bounds clamp at 0 and count-1, and a finger down mid-glide stops it" {
+  a_wheel_test_allow_cylinder_gaps()
+  let v = signals::signal(0)
+  let t = ui::Tester::tree(a_wheel_test_screen(false, false, fn(p) {
+    let _ = Wheel(
+      p,
+      label=fn() { "Hour" },
+      count=24,
+      item=a_wheel_test_pad2,
+      value=fn() { v.get() },
+      on_change=fn(i) { v.set(i) },
+    )
+  }), w=390.0, h=400.0, platform=1, loc="a_wheel_cylinder:1:1")
+  let _ = t.frame(ms=16.0)
+  let s = t.get(view::Role::Slider, label="Hour")
+  let cx = s.rect.0 + s.rect.2 / 2.0
+  let cy = s.rect.1 + s.rect.3 / 2.0
+  // (drag down past 0: stays at 0, never wraps to 23)
+  t.touch(0, cx, cy)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, cx, cy + 120.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, cx, cy + 120.0)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(v.get() == 0, "clamped at 0, got \{v.get()}")
+  // (fling up fast, then interrupt mid-glide with finger down)
+  t.touch(0, cx, cy)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, cx, cy - 40.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, cx, cy - 110.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, cx, cy - 110.0)
+  let _ = t.frames(4, ms=16.0)
+  t.touch(0, cx, cy)
+  let _ = t.frame(ms=16.0)
+  let stopped_at = v.get()
+  t.touch(2, cx, cy)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert((v.get() - stopped_at).abs() <= 1, "interrupted near \{stopped_at}, ended at \{v.get()}")
+  // (verify the settled row's drawn text is genuinely centered in the wheel, not stuck partway)
+  let want_text = a_wheel_test_pad2(v.get())
+  let mut centered = false
+  let wheel_mid = s.rect.1 + s.rect.3 / 2.0
+  for d in t.drawn() {
+    if d.words == want_text && (d.y + d.h / 2.0 - wheel_mid).abs() <= 1.0 {
+      centered = true
+    }
+  }
+  debug_assert(centered, "settled row \{want_text} must be centered at wheel_mid=\{wheel_mid}")
+  mobile_audit::assert_idle_quiet(t, label="wheel interrupted")
+  t.dispose()
+}
+
+///|
+test "a_wheel: count == 0 never calls item, spoken, or on_change and passes audit" {
+  let v = signals::signal(0)
+  let t = ui::Tester::tree(a_wheel_test_screen(false, false, fn(p) {
+    let _ = Wheel(
+      p,
+      label=fn() { "Empty" },
+      count=0,
+      item=fn(i) { abort("item(\{i}) must not be called when count == 0") },
+      spoken=fn(i) { abort("spoken(\{i}) must not be called when count == 0") },
+      value=fn() { v.get() },
+      on_change=fn(i) { abort("on_change(\{i}) must not be called when count == 0") },
+    )
+  }), w=390.0, h=400.0, platform=1)
+  let _ = t.frame(ms=16.0)
+  let s = t.get(view::Role::Slider, label="Empty")
+  debug_assert(s.value == "", "empty wheel spoken value is empty")
+  let cx = s.rect.0 + s.rect.2 / 2.0
+  let cy = s.rect.1 + s.rect.3 / 2.0
+  t.touch(0, cx, cy)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, cx, cy - 60.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, cx, cy - 60.0)
+  let _ = t.frames(30, ms=16.0)
+  v.set(3)
+  let _ = t.frame(ms=16.0)
+  mobile_audit::assert_mobile_native(t, label="empty wheel")
+  mobile_audit::assert_idle_quiet(t, label="empty wheel")
+  t.dispose()
+}
+
+///|
+test "a_wheel: fling does not re-schedule at_moment per frame at 60Hz or 120Hz and draws 0 idle frames after settling" {
+  a_wheel_test_allow_cylinder_gaps()
+  for step_ms in [16.6667, 8.3333] {
+    let sched = ui::ref_new(0)
+    let v = signals::signal(2)
+    let t = ui::Tester::tree(a_wheel_test_screen(false, false, fn(p) {
+      let _ = wheel_in(
+        p,
+        label=fn() { "Hour" },
+        count=24,
+        item=a_wheel_test_pad2,
+        value=fn() { v.get() },
+        on_change=fn(i) { v.set(i) },
+        on_align_sched=fn() { sched.v = sched.v + 1 },
+      )
+    }), w=390.0, h=400.0, platform=1, loc="a_wheel_cylinder:1:1")
+    t.set_frame_period(step_ms)
+    let _ = t.frame(ms=step_ms)
+    let s = t.get(view::Role::Slider, label="Hour")
+    let cx = s.rect.0 + s.rect.2 / 2.0
+    let cy = s.rect.1 + s.rect.3 / 2.0
+    // (fling up over 3 frames and let glide settle on host-driven frames)
+    t.touch(0, cx, cy)
+    let _ = t.frame(ms=step_ms)
+    t.touch(1, cx, cy - 45.0)
+    let _ = t.frame(ms=step_ms)
+    t.touch(1, cx, cy - 110.0)
+    let _ = t.frame(ms=step_ms)
+    t.touch(2, cx, cy - 110.0)
+    let mut woke = 0
+    let total = if step_ms < 10.0 { 240 } else { 120 }
+    for _ in 0..<total {
+      if t.frame_as_host() {
+        woke = woke + 1
+      }
+    }
+    debug_assert(woke > 0, "glide drove real host frames at \{step_ms}ms")
+    debug_assert(sched.v <= 1, "at_moment scheduled \{sched.v} times (must be <= 1, not per-frame) at \{step_ms}ms")
+    // (after settling: 0 idle frames over 1000ms)
+    mobile_audit::assert_idle_quiet(t, label="wheel after fling \{step_ms}ms")
+    t.dispose()
+  }
+}
+
+///|
+test "a_wheel: wheel_row_at returns -1 for count <= 0 regardless of offset and wheel_settle returns 0" {
+  debug_assert(wheel_row_at(0.0, 44.0, 0) == -1, "count=0 at=0 -> -1")
+  debug_assert(wheel_row_at(-100.0, 44.0, 0) == -1, "count=0 at=-100 -> -1")
+  debug_assert(wheel_row_at(100.0, 44.0, 0) == -1, "count=0 at=100 -> -1")
+  debug_assert(wheel_row_at(0.0, 0.0, 0) == -1, "count=0 row=0 -> -1")
+  debug_assert(wheel_row_at(0.0, 44.0, -3) == -1, "count<0 -> -1")
+  debug_assert(wheel_settle(88.0, 44.0, 0) == 0.0, "settle count=0 -> 0.0")
+  debug_assert(wheel_settle(-88.0, 44.0, 0) == 0.0, "settle count=0 neg -> 0.0")
+}
+
+///|
+test "a_wheel: value initialized below min_index and dynamic min_index raise both clamp immediately" {
+  // (1: value initialized below min_index)
+  let v1 = signals::signal(2)
+  let t1 = ui::Tester::tree(a_wheel_test_screen(false, false, fn(p) {
+    let _ = Wheel(
+      p,
+      label=fn() { "Hour" },
+      count=12,
+      item=a_wheel_test_pad2,
+      min_index=fn() { 5 },
+      value=fn() { v1.get() },
+      on_change=fn(i) { v1.set(i) },
+    )
+  }), w=390.0, h=852.0, platform=1)
+  let _ = t1.frames(2, ms=16.0)
+  let s1 = t1.get(view::Role::Slider, label="Hour")
+  debug_assert(s1.value == "05", "initial value below min_index must start clamped at 05, got \{s1.value}")
+  t1.dispose()
+
+  // (2: dynamic min_index raise while open snaps wheel and fires on_change)
+  let v2 = signals::signal(2)
+  let lo2 = signals::signal(0)
+  let changes : Array[Int] = []
+  let t2 = ui::Tester::tree(a_wheel_test_screen(false, false, fn(p) {
+    let _ = Wheel(
+      p,
+      label=fn() { "Hour" },
+      count=12,
+      item=a_wheel_test_pad2,
+      min_index=fn() { lo2.get() },
+      value=fn() { v2.get() },
+      on_change=fn(i) {
+        changes.push(i)
+        v2.set(i)
+      },
+    )
+  }), w=390.0, h=852.0, platform=1)
+  let _ = t2.frames(2, ms=16.0)
+  let s2a = t2.get(view::Role::Slider, label="Hour")
+  debug_assert(s2a.value == "02", "starts at 02, got \{s2a.value}")
+  lo2.set(7)
+  let _ = t2.frames(2, ms=16.0)
+  let s2b = t2.get(view::Role::Slider, label="Hour")
+  debug_assert(s2b.value == "07", "dynamic min_index raise to 7 must snap to 07, got \{s2b.value}")
+  debug_assert(v2.get() == 7 && changes.length() == 1 && changes[0] == 7, "on_change must report 7 once, got v=\{v2.get()} len=\{changes.length()}")
+  mobile_audit::assert_idle_quiet(t2, label="wheel dynamic min_index raise")
+  t2.dispose()
+}
+
+///|
+test "a_wheel: live_row releases on unmount and isolates owners across overlapping remount" {
+  let show_a = signals::signal(true)
+  let show_b = signals::signal(false)
+  let slot : signals::Ref[Option[WheelLive]] = ui::ref_new(None)
+  let t = ui::Tester::tree(a_wheel_test_screen(false, false, fn(p) {
+    p.show(fn() { show_a.get() }, fn(box : view::View) -> Unit {
+      let _ = wheel_in(
+        box,
+        label=fn() { "A" },
+        count=12,
+        item=a_wheel_test_pad2,
+        value=fn() { 3 },
+        on_change=fn(_) { },
+        live_row=slot,
+      )
+    }, at_once=true)
+    p.show(fn() { show_b.get() }, fn(box : view::View) -> Unit {
+      let _ = wheel_in(
+        box,
+        label=fn() { "B" },
+        count=12,
+        item=a_wheel_test_pad2,
+        value=fn() { 8 },
+        on_change=fn(_) { },
+        live_row=slot,
+      )
+    }, at_once=true)
+  }), w=390.0, h=852.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  let owner_a = match slot.v {
+    Some(h) => {
+      debug_assert((h.snap)() == 3, "A snaps to 3")
+      Some(h.owner)
+    }
+    None => {
+      debug_assert(false, "slot must be populated when A is mounted")
+      None
+    }
+  }
+  // (mount B before A unmounts: slot transfers to B)
+  show_b.set(true)
+  let _ = t.frames(2, ms=16.0)
+  let owner_b = match slot.v {
+    Some(h) => {
+      debug_assert(Some(h.owner) != owner_a, "B must have a distinct owner NodeId")
+      debug_assert((h.snap)() == 8, "B snaps to 8")
+      Some(h.owner)
+    }
+    None => {
+      debug_assert(false, "slot must be populated by B")
+      None
+    }
+  }
+  // (unmount A: A's cleanup must NOT clobber B's live_row)
+  show_a.set(false)
+  let _ = t.frames(2, ms=16.0)
+  match slot.v {
+    Some(h) => {
+      debug_assert(Some(h.owner) == owner_b, "unmounting A must preserve B as owner")
+      debug_assert((h.snap)() == 8, "B still snaps to 8 after A unmounts")
+    }
+    None => debug_assert(false, "unmounting A must not clear B's slot")
+  }
+  // (unmount B: slot must now clear to None, releasing w/sc)
+  show_b.set(false)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(slot.v is None, "unmounting B must clear live_row to None")
+  t.dispose()
+}
+
+///|
+test "a_wheel: wheel_row_pose true 3D cylindrical math has right tilt sign, spacious edge gaps, monotonic depth/alpha, zero-layer center/cull, and flat reduced_motion" {
+  let pitch = mobile_tokens::wheel_row_pt
+  let p0 = wheel_row_pose(0.0, pitch)
+  debug_assert(a_wheel_test_near(p0.dy, 0.0, tol=1.0e-6), "center dy=0")
+  debug_assert(a_wheel_test_near(p0.rotate_x, 0.0, tol=1.0e-6), "center rotate_x=0")
+  debug_assert(a_wheel_test_near(p0.translate_z, 0.0, tol=1.0e-6), "center translate_z=0")
+  debug_assert(a_wheel_test_near(p0.alpha, 1.0, tol=1.0e-6), "center alpha=1")
+  debug_assert(p0.flat && a_wheel_perspective(p0).is_identity(), "center row uses identity zero-layer path")
+  let p05 = wheel_row_pose(0.5, pitch)
+  let p1 = wheel_row_pose(1.0, pitch)
+  let p2 = wheel_row_pose(2.0, pitch)
+  let p3 = wheel_row_pose(3.0, pitch)
+  let p36 = wheel_row_pose(mobile_tokens::wheel_fade_rows, pitch)
+  let p4 = wheel_row_pose(4.0, pitch)
+  // (lower rows d > 0 tilt backward at the bottom: rotate_x < 0 and strictly more negative with d)
+  debug_assert(p0.rotate_x > p05.rotate_x && p05.rotate_x > p1.rotate_x && p1.rotate_x > p2.rotate_x && p2.rotate_x > p3.rotate_x, "monotonic rotate_x for d > 0")
+  // (upper rows d < 0 tilt backward at the top: rotate_x > 0)
+  debug_assert(wheel_row_pose(-1.0, pitch).rotate_x > 0.0 && wheel_row_pose(-2.0, pitch).rotate_x > wheel_row_pose(-1.0, pitch).rotate_x, "upper rows rotate_x > 0")
+  // (depth recedes monotonically into -Z)
+  debug_assert(p0.translate_z > p05.translate_z && p05.translate_z > p1.translate_z && p1.translate_z > p2.translate_z && p2.translate_z > p3.translate_z, "monotonic translate_z")
+  // (strict monotonic decrease in alpha through fade_end)
+  debug_assert(p0.alpha > p05.alpha && p05.alpha > p1.alpha && p1.alpha > p2.alpha && p2.alpha > p3.alpha && p3.alpha > p36.alpha, "monotonic alpha")
+  debug_assert(a_wheel_test_near(p36.alpha, 0.0, tol=1.0e-6), "fade_end alpha=0")
+  debug_assert(a_wheel_test_near(p4.alpha, 0.0, tol=1.0e-6) && p4.flat && a_wheel_perspective(p4).is_identity(), "culled row alpha=0 and identity zero-layer")
+  // (cylindrical inward foreshortening: dy < 0 for d > 0, and edge rows ±2/±3 keep spacious >= 20pt gap without colliding)
+  debug_assert(p1.dy < 0.0 && p2.dy < p1.dy && p3.dy < p2.dy, "inward cylindrical compression")
+  let y2 = 2.0 * pitch + p2.dy
+  let y3 = 3.0 * pitch + p3.dy
+  debug_assert(y3 - y2 >= 20.0, "edge rows 2 and 3 keep spacious spacing >= 20pt, got \{y3 - y2}")
+  // (odd dy/rotate_x, even translate_z/alpha symmetry across center)
+  for d in [0.5, 1.0, 2.0, 3.0] {
+    let pos = wheel_row_pose(d, pitch)
+    let neg = wheel_row_pose(-d, pitch)
+    debug_assert(a_wheel_test_near(pos.dy, -neg.dy, tol=1.0e-6), "dy odd symmetry at \{d}")
+    debug_assert(a_wheel_test_near(pos.rotate_x, -neg.rotate_x, tol=1.0e-6), "rotate_x odd symmetry at \{d}")
+    debug_assert(a_wheel_test_near(pos.translate_z, neg.translate_z, tol=1.0e-6), "translate_z even symmetry at \{d}")
+    debug_assert(a_wheel_test_near(pos.alpha, neg.alpha, tol=1.0e-6), "alpha even symmetry at \{d}")
+    debug_assert(!pos.flat && !a_wheel_perspective(pos).is_identity(), "visible non-center row uses 3D perspective at \{d}")
+  }
+  // (offscreen cull short-circuits to exact equal struct so signal equality skips offscreen rows)
+  debug_assert(wheel_row_pose(4.5, pitch) == wheel_row_pose(50.0, pitch), "offscreen cull returns identical pose")
+  debug_assert(wheel_row_pose(-4.5, pitch) == wheel_row_pose(50.0, pitch), "negative offscreen cull identical")
+  // (reduced_motion disables 3D tilt, depth, and arc displacement while preserving opacity hierarchy)
+  let rm0 = wheel_row_pose(0.0, pitch, reduced_motion=true)
+  let rm05 = wheel_row_pose(0.5, pitch, reduced_motion=true)
+  let rm1 = wheel_row_pose(1.0, pitch, reduced_motion=true)
+  let rm2 = wheel_row_pose(2.0, pitch, reduced_motion=true)
+  for rp in [rm0, rm05, rm1, rm2] {
+    debug_assert(a_wheel_test_near(rp.dy, 0.0, tol=1.0e-6) && a_wheel_test_near(rp.rotate_x, 0.0, tol=1.0e-6) && a_wheel_test_near(rp.translate_z, 0.0, tol=1.0e-6), "reduced_motion keeps dy=0, rotate_x=0, translate_z=0")
+  }
+  debug_assert(a_wheel_test_near(rm0.alpha, 1.0, tol=1.0e-6) && rm0.alpha > rm05.alpha && rm05.alpha > rm1.alpha, "reduced_motion opacity hierarchy")
+}
+
+///|
+test "a_wheel: count == 1 and count == 2 (AM/PM), Dynamic Type 1.3 keeps selected row centered, and reduced_motion flattens rows" {
+  // (count == 1)
+  let v1 = signals::signal(0)
+  let t1 = ui::Tester::tree(a_wheel_test_screen(false, false, fn(p) {
+    let _ = Wheel(p, label=fn() { "Single" }, count=1, item=fn(_) { "Only" }, value=fn() { v1.get() }, on_change=fn(i) { v1.set(i) })
+  }), w=390.0, h=400.0, platform=1)
+  let _ = t1.frame(ms=16.0)
+  let s1 = t1.get(view::Role::Slider, label="Single")
+  debug_assert(s1.value == "Only", "count=1 value")
+  mobile_audit::assert_mobile_native(t1, label="wheel count=1")
+  mobile_audit::assert_idle_quiet(t1, label="wheel count=1")
+  t1.dispose()
+
+  // (count == 2, AM/PM at index 1)
+  let v2 = signals::signal(1)
+  let t2 = ui::Tester::tree(a_wheel_test_screen(true, false, fn(p) {
+    let _ = Wheel(p, label=fn() { "Period" }, count=2, item=fn(i) { if i == 0 { "AM" } else { "PM" } }, value=fn() { v2.get() }, on_change=fn(i) { v2.set(i) })
+  }), w=390.0, h=400.0, platform=1, dark=true)
+  let _ = t2.frame(ms=16.0)
+  let s2 = t2.get(view::Role::Slider, label="Period")
+  let mid2 = s2.rect.1 + s2.rect.3 / 2.0
+  let mut pm_centered = false
+  let mut am_seen = false
+  for d in t2.drawn() {
+    if d.words == "PM" && (d.y + d.h / 2.0 - mid2).abs() <= 1.0 {
+      pm_centered = true
+    }
+    if d.words == "AM" {
+      am_seen = true
+    }
+  }
+  debug_assert(pm_centered && am_seen, "count=2 PM centered and AM visible")
+  // (Dynamic Type 1.3 keeps PM centered without drifting)
+  t2.set_font_scale(1.3)
+  let _ = t2.frames(2, ms=16.0)
+  let s2b = t2.get(view::Role::Slider, label="Period")
+  debug_assert(s2b.value == "PM", "Dynamic Type 1.3 preserved PM, got \{s2b.value}")
+  mobile_audit::assert_mobile_native(t2, label="wheel count=2 1.3")
+  mobile_audit::assert_idle_quiet(t2, label="wheel count=2 1.3")
+  t2.dispose()
+
+  // (reduced_motion keeps selected row centered and passes native audit)
+  ui::set_reduced_motion(Some(true))
+  let v3 = signals::signal(6)
+  let t3 = ui::Tester::tree(a_wheel_test_screen(false, false, fn(p) {
+    let _ = Wheel(p, label=fn() { "Hour" }, count=12, item=a_wheel_test_pad2, value=fn() { v3.get() }, on_change=fn(i) { v3.set(i) })
+  }), w=390.0, h=400.0, platform=1)
+  let _ = t3.frame(ms=16.0)
+  debug_assert(t3.get(view::Role::Slider, label="Hour").value == "06", "reduced_motion at 06")
+  mobile_audit::assert_mobile_native(t3, label="wheel reduced_motion")
+  mobile_audit::assert_idle_quiet(t3, label="wheel reduced_motion")
+  ui::set_reduced_motion(None)
+  t3.dispose()
+}
+
+///|
+test "a_wheel: 60-row wheel at 240Hz scrolls and flings with laid == 0 on compositor frames and 0 idle frames at rest" {
+  a_wheel_test_allow_cylinder_gaps()
+  let step_ms = 1000.0 / 240.0
+  let v = signals::signal(25)
+  let t = ui::Tester::tree(a_wheel_test_screen(false, false, fn(p) {
+    let _ = Wheel(p, label=fn() { "Minute" }, count=60, item=a_wheel_test_pad2, value=fn() { v.get() }, on_change=fn(i) { v.set(i) })
+  }), w=390.0, h=400.0, platform=1, loc="a_wheel_cylinder:1:1")
+  t.set_frame_period(step_ms)
+  let _ = t.frames(2, ms=step_ms)
+  let s = t.get(view::Role::Slider, label="Minute")
+  let cx = s.rect.0 + s.rect.2 / 2.0
+  let cy = s.rect.1 + s.rect.3 / 2.0
+  let mid = cy
+  // (drag up by half a row = 18pt: 25 and 26 straddle the center continuously with laid == 0)
+  t.touch(0, cx, cy)
+  let _ = t.frame(ms=step_ms)
+  let mut laid_drag = 0
+  for i = 1; i <= 6; i = i + 1 {
+    t.touch(1, cx, cy - 18.0 * i.to_double() / 6.0)
+    let _ = t.frame(ms=step_ms)
+    let p = t.frame_perf()
+    if p.laid > 0 || p.tree_laid > 0 {
+      laid_drag = laid_drag + 1
+    }
+  }
+  debug_assert(laid_drag == 0, "drag frames laid out \{laid_drag} times (must be 0)")
+  let mut y25 = -1.0
+  let mut y26 = -1.0
+  for d in t.drawn() {
+    if d.words == "25" {
+      y25 = d.y + d.h / 2.0
+    }
+    if d.words == "26" {
+      y26 = d.y + d.h / 2.0
+    }
+  }
+  debug_assert(y25 > 0.0 && y26 > 0.0 && y25 < mid && y26 > mid, "half-row scroll straddles mid=\{mid}: y25=\{y25}, y26=\{y26}")
+  // (fling faster and release: host-driven 240Hz glide frames must stay laid == 0)
+  t.touch(1, cx, cy - 60.0)
+  let _ = t.frame(ms=step_ms)
+  t.touch(1, cx, cy - 120.0)
+  let _ = t.frame(ms=step_ms)
+  let laid_glide = mobile_audit::assert_motion_composited(t, during=fn() { t.touch(2, cx, cy - 120.0) }, frames=240, exempt=0, label="60-row 240Hz wheel fling")
+  debug_assert(laid_glide.length() > 5, "240Hz fling drove real host frames: \{laid_glide.length()}")
+  mobile_audit::assert_idle_quiet(t, label="60-row 240Hz wheel at rest")
+  t.dispose()
+}

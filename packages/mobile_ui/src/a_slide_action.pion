@@ -1,0 +1,132 @@
+///| Atoms for `SlideAction`: the compositor-only glyph-level text shimmer (`slide_action_shimmer_label`), the
+///| tactile hold shadow interpolation (`slide_action_knob_shadow`), and the press-width capsule geometry
+///| (`slide_action_knob_shape`, `slide_action_glyph_offset`, `slide_action_trail_shape`).
+///|
+///| Glyph-level shimmer: the title is drawn once in `base_ink` (`with_alpha(th.ink, 1 - veil_alpha)`) and swept
+///| directly on its glyphs by `ui::text_shimmer` (`base_ink -> peak_ink -> base_ink`, cosine bell). Zero background
+///| rectangles or veil strips are painted, so Solid and LiquidGlass capsules render identically without ever cutting
+///| into glass refraction or edge highlights. Runs solely at paint time (`laid == 0`), pauses automatically under
+///| `ui::reduced_motion()`, and stops immediately while dragging, holding, or disabled so idle/reduced states draw
+///| zero frames.
+
+import "mobile_tokens"
+import "ui"
+import "view"
+
+///| Peak ink of the shimmer sweep in `th` (crisp dark ink in light, luminous white ink in dark).
+pub fn slide_action_peak_ink(th : mobile_tokens::Theme) -> Int64 {
+  th.ink
+}
+
+///| Dimming factor applied to `peak_ink` outside the shimmer highlight peak in `th`.
+fn slide_action_veil_alpha(th : mobile_tokens::Theme) -> Double {
+  if th.dark {
+    mobile_tokens::slide_action_shimmer_veil_dark
+  } else {
+    mobile_tokens::slide_action_shimmer_veil_light
+  }
+}
+
+///| Resting muted-grey ink derived by alpha-dimming `peak_ink`, blending naturally over both Solid and LiquidGlass.
+pub fn slide_action_base_ink(th : mobile_tokens::Theme) -> Int64 {
+  mobile_tokens::with_alpha(slide_action_peak_ink(th), 1.0 - slide_action_veil_alpha(th))
+}
+
+///| Clamp `u` into `0 … 1` (NaN maps to `0`).
+fn slide_action_clamp01(u : Double) -> Double {
+  if u > 0.0 {
+    if u < 1.0 { u } else { 1.0 }
+  } else {
+    0.0
+  }
+}
+
+///| Compositor-only `GroundShape` for the knob while held or dragged: stretches horizontally from a `52pt` disc to a
+///| `64pt` capsule (`+slide_action_press_w_extra`), interpolating `dx = -p * extra` across `progress` (`0 … 1`) so the
+///| knob stays strictly inside both the left and right capsule insets at every position. Unstretched under Reduce Motion.
+pub fn slide_action_knob_shape(progress : Double, hold : Double, reduced : Bool) -> view::GroundShape {
+  if reduced {
+    return view::ground_as_laid
+  }
+  let extra = mobile_tokens::slide_action_press_w_extra * slide_action_clamp01(hold)
+  if extra <= 0.0 {
+    return view::ground_as_laid
+  }
+  let p = slide_action_clamp01(progress)
+  view::GroundShape::{ dx: -p * extra, dy: 0.0, dw: extra, dh: 0.0, corners: None }
+}
+
+///| Compositor offset for the knob's arrow glyph so it stays optically centred inside the stretched pill.
+pub fn slide_action_glyph_offset(progress : Double, hold : Double, reduced : Bool) -> (Double, Double) {
+  let g = slide_action_knob_shape(progress, hold, reduced)
+  (g.dx + g.dw / 2.0, 0.0)
+}
+
+///| Compositor-only `GroundShape` for the neutral trail so its right concentric curve hugs the stretched knob.
+pub fn slide_action_trail_shape(progress : Double, hold : Double, reduced : Bool) -> view::GroundShape {
+  if reduced {
+    return view::ground_as_laid
+  }
+  let extra = mobile_tokens::slide_action_press_w_extra * slide_action_clamp01(hold)
+  let p = slide_action_clamp01(progress)
+  let dw = (1.0 - p) * extra
+  if dw <= 0.0 {
+    view::ground_as_laid
+  } else {
+    view::GroundShape::{ dx: 0.0, dy: 0.0, dw, dh: 0.0, corners: None }
+  }
+}
+
+///| Interpolated knob shadow between resting `th.shadow_knob` and elevated hold shadow at `k` (`0 … 1`).
+pub fn slide_action_knob_shadow(th : mobile_tokens::Theme, k : Double) -> mobile_tokens::Shadow {
+  let c = if k <= 0.0 { 0.0 } else if k >= 1.0 { 1.0 } else { k }
+  let base = th.shadow_knob
+  let hold_ink = mobile_tokens::with_alpha(base.ink, 1.0)
+  // Slightly deepen shadow alpha on hold while keeping it soft and natural.
+  let a0 = (base.ink & 0xFFL).to_double()
+  let a1 = if a0 * 1.45 > 255.0 { 255.0 } else { a0 * 1.45 }
+  let a = (a0 + (a1 - a0) * c + 0.5).to_int64()
+  mobile_tokens::Shadow::{
+    blur: base.blur + (mobile_tokens::slide_action_hold_shadow_blur - base.blur) * c,
+    dy: base.dy + (mobile_tokens::slide_action_hold_shadow_dy - base.dy) * c,
+    ink: (hold_ink & 0xFFFFFF00L) | a,
+  }
+}
+
+///| Centred single-line title with a compositor-only glyph-level shimmer sweep while `active()` is true.
+#render_thread
+pub fn slide_action_shimmer_label(
+  parent : view::View,
+  title~ : () -> String,
+  active~ : () -> Bool,
+  alpha~ : () -> Double,
+) -> view::View {
+  let pad = mobile_tokens::slide_action_text_pad
+  let band_width = 2.0 * mobile_tokens::slide_action_shimmer_band
+  parent.box(fn(words : view::View) -> Unit {
+    let _ = words
+    .over(view::Live::Is(true), edges=(Some(pad), Some(0.0), Some(pad), Some(0.0)))
+    .center()
+    .clips(view::Live::Is(true))
+    .points(view::Live::Is(false))
+    .group_alpha(view::Live::By(alpha))
+    let lbl = Label(
+      words,
+      text=title,
+      style=mobile_tokens::TextStyle::Headline,
+      weight=mobile_tokens::w_choice,
+      ink_by=fn() { slide_action_base_ink(mobile_tokens::theme(words)) },
+      lines=Lines::One,
+    )
+    .allow_ellipsis(view::Live::Is(true))
+    .words_trim(view::Live::Is(true))
+    let _ = ui::text_shimmer(
+      lbl,
+      view::Live::By(fn() { slide_action_base_ink(mobile_tokens::theme(lbl)) }),
+      view::Live::By(fn() { slide_action_peak_ink(mobile_tokens::theme(lbl)) }),
+      active=view::Live::By(active),
+      period=mobile_tokens::slide_action_shimmer_period,
+      band_width~,
+    )
+  })
+}

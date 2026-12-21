@@ -1,0 +1,719 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| A sheet holding a list of `order` to put in order, counting each row the list sends to a place (`syncs`).
+fn list_reorder_test_page(order : signals::Signal[Array[String]], moves : signals::Ref[Array[(Int, Int)]], syncs : signals::Ref[Int]) -> ui::Tester {
+  ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).sheet })).padding(view::Live::Is((0.0, 40.0, 0.0, 0.0)))
+      let _ = list_reorder_in(
+        p,
+        items=fn() { order.get() },
+        icon=fn(_s) { "star" },
+        on_move=fn(f, to) {
+          moves.v.push((f, to))
+          order.set(reorder_moved(order.untracked(), f, to))
+        },
+        label="Customize",
+        on_slot_sync=fn() { syncs.v = syncs.v + 1 },
+      )
+    })
+  })
+}
+
+///|
+fn list_reorder_test_rows(n : Int) -> Array[String] {
+  let out : Array[String] = []
+  for i = 0; i < n; i = i + 1 {
+    out.push("Row \{i}")
+  }
+  out
+}
+
+///| The middle of row `name`'s grip.
+fn list_reorder_test_grip(t : ui::Tester, name : String) -> (Double, Double) {
+  let all = t.all(view::Role::Button, label="Reorder " + name)
+  debug_assert(all.length() == 1, "one grip for \{name}: \{all.length()}")
+  let (x, y, w, h) = all[0].rect
+  (x + w / 2.0, y + h / 2.0)
+}
+
+///| The middle of row `name`'s words as drawn.
+fn list_reorder_test_mid(t : ui::Tester, name : String) -> Double {
+  for d in t.drawn() {
+    if d.words == name {
+      return d.y + d.h / 2.0
+    }
+  }
+  abort("no row \"\{name}\" drawn")
+}
+
+///| The finger moved to `y`, then a frame `ms` long: what that frame laid out (the window's tree's or its own, the more).
+fn list_reorder_test_move(t : ui::Tester, x : Double, y : Double, ms : Double) -> Int {
+  t.touch(1, x, y)
+  t.frame(ms~)
+  let p = t.frame_perf()
+  if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+}
+
+///| A display frame at `hz`, in ms.
+fn list_reorder_test_period(hz : Int) -> Double {
+  1000.0 / hz.to_double()
+}
+
+test "list_reorder: a row not held stands at its place, or the next past the gap" {
+  debug_assert(reorder_place(0, 2) == 0 && reorder_place(1, 2) == 1, "before the gap: its own place")
+  debug_assert(reorder_place(2, 2) == 3 && reorder_place(4, 0) == 5, "at or past the gap: one on")
+}
+
+test "list_reorder: the held row lands by places, turning only past the middle, however many it passes in one move" {
+  let slack = mobile_tokens::reorder_turn_slack
+  // (within the middle and the slack past it: where it was)
+  debug_assert(reorder_landing_by(0.4, 0, 5) == 0 && reorder_landing_by(0.5 + slack * 0.5, 0, 5) == 0, "short of the turn")
+  debug_assert(reorder_landing_by(0.5 + slack * 2.0, 0, 5) == 1, "past it: the next")
+  // (back from 1: it stays at 1 till it is as far past the middle the other way)
+  debug_assert(reorder_landing_by(0.5 - slack * 0.5, 1, 5) == 1 && reorder_landing_by(0.5 - slack * 2.0, 1, 5) == 0, "a turn back holds as far")
+  // (a fling across many places in one move lands at the nearest at once)
+  debug_assert(reorder_landing_by(3.4, 0, 9) == 3 && reorder_landing_by(8.7, 1, 9) == 9 && reorder_landing_by(0.2, 7, 9) == 0, "flung")
+  // (outside the list: its ends; a place the list no longer holds: the nearest)
+  debug_assert(reorder_landing_by(-3.0, 2, 5) == 0 && reorder_landing_by(9.0, 0, 5) == 5 && reorder_landing_by(2.2, 7, 3) == 2, "clamped")
+  debug_assert(reorder_landing_by(0.0, 0, -1) == 0, "an empty list: the first place")
+}
+
+test "list_reorder: held and moved within its place at 120Hz and 240Hz, only the held row moves: no row sent anywhere, no way said, nothing laid out" {
+  for hz in [120, 240] {
+    let order = signals::signal(list_reorder_test_rows(30))
+    let moves : signals::Ref[Array[(Int, Int)]] = signals::ref_new([])
+    let syncs = signals::ref_new(0)
+    let t = list_reorder_test_page(order, moves, syncs)
+    let ms = list_reorder_test_period(hz)
+    let _ = t.frames(2, ms=16.0)
+    let (x, y) = list_reorder_test_grip(t, "Row 5")
+    let m0 = list_reorder_test_mid(t, "Row 5")
+    let below = list_reorder_test_mid(t, "Row 6")
+    t.touch(0, x, y)
+    let _ = t.frames(20, ms~)
+    let (said0, syncs0) = (motion::ways_said(), syncs.v)
+    // (to and fro over ±24pt, a step a frame: never past the middle of the way to the next place, 26pt)
+    let mut most_laid = 0
+    for i = 0; i < 4 * hz / 10; i = i + 1 {
+      let k = i % 16
+      let dy = if k < 8 { -24.0 + 6.0 * k.to_double() } else { 24.0 - 6.0 * (k - 8).to_double() }
+      let laid = list_reorder_test_move(t, x, y + dy, ms)
+      if laid > most_laid {
+        most_laid = laid
+      }
+      debug_assert((list_reorder_test_mid(t, "Row 5") - m0 - dy).abs() < 0.6, "\{hz}Hz frame \{i}: one to one")
+    }
+    debug_assert(most_laid == 0, "\{hz}Hz: nothing laid out: \{most_laid}")
+    debug_assert(motion::ways_said() == said0, "\{hz}Hz: no way said: \{motion::ways_said() - said0}")
+    debug_assert(syncs.v == syncs0, "\{hz}Hz: no row sent: \{syncs.v - syncs0}")
+    debug_assert((list_reorder_test_mid(t, "Row 6") - below).abs() < 0.01, "\{hz}Hz: the row below at its place")
+    t.touch(2, x, y)
+    let _ = t.frames(hz, ms~)
+    debug_assert(moves.v.length() == 0, "\{hz}Hz: nothing moved")
+    mobile_audit::assert_idle_quiet(t, label="\{hz}Hz held in place")
+    t.dispose()
+  }
+}
+
+test "list_reorder: flung five rows down in one frame, those five rows alone set off, each once, nothing laid out; back up, the same five back" {
+  for hz in [120, 240] {
+    let order = signals::signal(list_reorder_test_rows(30))
+    let moves : signals::Ref[Array[(Int, Int)]] = signals::ref_new([])
+    let syncs = signals::ref_new(0)
+    let t = list_reorder_test_page(order, moves, syncs)
+    let ms = list_reorder_test_period(hz)
+    let rh = mobile_tokens::well_row_h
+    let _ = t.frames(2, ms=16.0)
+    let (x, y) = list_reorder_test_grip(t, "Row 2")
+    let mids : Array[Double] = []
+    for i = 0; i < 12; i = i + 1 {
+      mids.push(list_reorder_test_mid(t, "Row \{i}"))
+    }
+    t.touch(0, x, y)
+    let _ = t.frames(20, ms~)
+    let (said0, syncs0) = (motion::ways_said(), syncs.v)
+    let laid = list_reorder_test_move(t, x, y + 5.0 * rh, ms)
+    debug_assert(laid == 0, "\{hz}Hz: the fling laid nothing out: \{laid}")
+    debug_assert(syncs.v - syncs0 == 5, "\{hz}Hz: five rows sent: \{syncs.v - syncs0}")
+    debug_assert(motion::ways_said() - said0 == 5, "\{hz}Hz: five ways said: \{motion::ways_said() - said0}")
+    let mut most_laid = 0
+    for _ in 0..<(hz / 2) {
+      t.frame(ms~)
+      let p = t.frame_perf()
+      let l = if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+      if l > most_laid {
+        most_laid = l
+      }
+    }
+    debug_assert(most_laid == 0, "\{hz}Hz: making way laid nothing out: \{most_laid}")
+    for i = 3; i <= 7; i = i + 1 {
+      debug_assert((list_reorder_test_mid(t, "Row \{i}") - mids[i - 1]).abs() < 0.01, "\{hz}Hz: Row \{i} a place up")
+    }
+    debug_assert((list_reorder_test_mid(t, "Row 8") - mids[8]).abs() < 0.01 && (list_reorder_test_mid(t, "Row 1") - mids[1]).abs() < 0.01, "\{hz}Hz: the rows round them stay")
+    // (back up in one frame: the same five back, five more ways, none else)
+    let (said1, syncs1) = (motion::ways_said(), syncs.v)
+    let laid2 = list_reorder_test_move(t, x, y, ms)
+    debug_assert(laid2 == 0 && syncs.v - syncs1 == 5 && motion::ways_said() - said1 == 5, "\{hz}Hz: back: \{laid2} \{syncs.v - syncs1} \{motion::ways_said() - said1}")
+    t.touch(2, x, y)
+    let _ = t.frames(hz, ms~)
+    debug_assert(moves.v.length() == 0, "\{hz}Hz: let go where it began: nothing moved")
+    for i = 0; i < 12; i = i + 1 {
+      debug_assert((list_reorder_test_mid(t, "Row \{i}") - mids[i]).abs() < 0.01, "\{hz}Hz: Row \{i} home")
+    }
+    debug_assert(t.fanout_faults().length() == 0, "\{hz}Hz: no fan-out")
+    mobile_audit::assert_idle_quiet(t, label="\{hz}Hz flung")
+    t.dispose()
+  }
+}
+
+test "list_reorder: turned to and fro over a middle every frame at 240Hz, one row sent at each turn and no other, no frame jumps, nothing laid out" {
+  let order = signals::signal(list_reorder_test_rows(30))
+  let moves : signals::Ref[Array[(Int, Int)]] = signals::ref_new([])
+  let syncs = signals::ref_new(0)
+  let t = list_reorder_test_page(order, moves, syncs)
+  let ms = list_reorder_test_period(240)
+  let _ = t.frames(2, ms=16.0)
+  let (x, y) = list_reorder_test_grip(t, "Row 4")
+  t.touch(0, x, y)
+  let _ = t.frames(20, ms~)
+  let (said0, syncs0) = (motion::ways_said(), syncs.v)
+  let ys : Array[Double] = [list_reorder_test_mid(t, "Row 5")]
+  let mut most_laid = 0
+  let turns = 60
+  for i = 0; i < turns; i = i + 1 {
+    // (34pt down and 18pt down in turn: past the middle (26pt) and back short of it, each frame)
+    let laid = list_reorder_test_move(t, x, y + (if i % 2 == 0 { 34.0 } else { 18.0 }), ms)
+    if laid > most_laid {
+      most_laid = laid
+    }
+    ys.push(list_reorder_test_mid(t, "Row 5"))
+  }
+  debug_assert(most_laid == 0, "nothing laid out: \{most_laid}")
+  debug_assert(syncs.v - syncs0 == turns && motion::ways_said() - said0 == turns, "one row each turn: \{syncs.v - syncs0} \{motion::ways_said() - said0}")
+  let mut most = 0.0
+  for i = 1; i < ys.length(); i = i + 1 {
+    let step = (ys[i] - ys[i - 1]).abs()
+    if step > most {
+      most = step
+    }
+  }
+  // (a frame of 4.2ms on `m_reorder` from where it is drawn: a few points at most)
+  debug_assert(most < 6.0, "no frame jumps: largest step \{most}")
+  t.touch(2, x, y + 18.0)
+  let _ = t.frames(240, ms~)
+  debug_assert(moves.v.length() == 0 && order.untracked()[4] == "Row 4", "let go short of the middle: nothing moved")
+  mobile_audit::assert_idle_quiet(t, label="to and fro")
+  t.dispose()
+}
+
+test "list_reorder: a hundred rows (those in sight mounted), flung eight places down and back: rows sent as many as the places passed, never the window's" {
+  let order = signals::signal(list_reorder_test_rows(100))
+  let moves : signals::Ref[Array[(Int, Int)]] = signals::ref_new([])
+  let syncs = signals::ref_new(0)
+  let t = list_reorder_test_page(order, moves, syncs)
+  let ms = list_reorder_test_period(240)
+  let rh = mobile_tokens::well_row_h
+  let _ = t.frames(2, ms=16.0)
+  let mounted = t.all(view::Role::Button).length()
+  debug_assert(mounted < 40, "the rows in sight mounted, not all: \{mounted}")
+  let (x, y) = list_reorder_test_grip(t, "Row 3")
+  t.touch(0, x, y)
+  let _ = t.frames(20, ms~)
+  let (said0, syncs0) = (motion::ways_said(), syncs.v)
+  let most_laid = signals::ref_new(0)
+  // (eight rows down in eight frames, held till they have made way, and back up as fast: each way passes eight middles)
+  let fling = fn(from : Double, to : Double) {
+    for k = 1; k <= 8; k = k + 1 {
+      let l = list_reorder_test_move(t, x, y + rh * (from + (to - from) * k.to_double() / 8.0), ms)
+      if l > most_laid.v {
+        most_laid.v = l
+      }
+    }
+    let _ = t.frames(120, ms~)
+  }
+  fling(0.0, 8.0)
+  fling(8.0, 0.0)
+  fling(0.0, 8.0)
+  fling(8.0, 0.0)
+  let passed = 4 * 8
+  debug_assert(most_laid.v == 0, "nothing laid out: \{most_laid.v}")
+  debug_assert(syncs.v - syncs0 == passed && motion::ways_said() - said0 == passed, "a row a place passed: \{syncs.v - syncs0} \{motion::ways_said() - said0} of \{passed}")
+  // (then two rows down, held there till the rows have made way, and let go)
+  for k = 1; k <= 4; k = k + 1 {
+    t.touch(1, x, y + rh * 2.0 * k.to_double() / 4.0)
+    t.frame(ms~)
+  }
+  let _ = t.frames(120, ms~)
+  t.touch(2, x, y + rh * 2.0)
+  let _ = t.frames(240, ms~)
+  debug_assert(moves.v.length() == 1 && moves.v[0] == (3, 5), "landed two down: \{moves.v.length()}")
+  debug_assert(t.fanout_faults().length() == 0, "no fan-out")
+  mobile_audit::assert_idle_quiet(t, label="hundred flung")
+  t.dispose()
+}
+
+test "list_reorder: lifted and held, the row is drawn over the list with a card's corners all round, set down it takes the well's again" {
+  let order = signals::signal(list_reorder_test_rows(6))
+  let moves : signals::Ref[Array[(Int, Int)]] = signals::ref_new([])
+  let syncs = signals::ref_new(0)
+  let t = list_reorder_test_page(order, moves, syncs)
+  let _ = t.frames(2, ms=16.0)
+  // (the row's own ground: the node as tall as a row, under its words, drawn with corners of its own)
+  let corners_of = fn(name : String) -> (Double, Double, Double, Double) {
+    let mid = list_reorder_test_mid(t, name)
+    for d in t.drawn() {
+      match d.corners {
+        Some(c) if d.h > mobile_tokens::well_row_h - 0.5 && d.h < mobile_tokens::well_row_h * 1.05 && mid > d.y && mid < d.y + d.h => return c
+        _ => ()
+      }
+    }
+    let seen : Array[String] = []
+    for d in t.drawn() {
+      if mid > d.y && mid < d.y + d.h {
+        seen.push("h=\{d.h} r=\{d.radius} corners=\{d.corners is Some(_)} words=\{d.words}")
+      }
+    }
+    abort("no row \"\{name}\" drawn: \{seen.join("; ")}")
+  }
+  let r = mobile_tokens::r_l
+  let card = mobile_tokens::reorder_lift_radius
+  debug_assert(corners_of("Row 0") == (r, r, 0.0, 0.0) && corners_of("Row 5") == (0.0, 0.0, r, r), "at rest the well's corners at its ends: \{corners_of("Row 0").0} \{corners_of("Row 5").2}")
+  let (x, y) = list_reorder_test_grip(t, "Row 0")
+  t.touch(0, x, y)
+  let _ = t.frames(30, ms=16.0)
+  debug_assert(corners_of("Row 0") == (card, card, card, card), "held: a card's all round: \{corners_of("Row 0").0} \{corners_of("Row 0").2}")
+  t.touch(1, x, y + 10.0)
+  t.frame(ms=16.0)
+  debug_assert(corners_of("Row 0") == (card, card, card, card), "moved: still a card's")
+  t.touch(2, x, y + 10.0)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(corners_of("Row 0") == (r, r, 0.0, 0.0), "set down: the well's again: \{corners_of("Row 0").0} \{corners_of("Row 0").2}")
+  mobile_audit::assert_idle_quiet(t, label="corners")
+  t.dispose()
+}
+
+///| A sheet holding a grey group of one row and a list of four to put in order, drawn in `th` (a look whose well may be
+///| the sheet's own white).
+fn list_reorder_test_on_sheet(th : mobile_tokens::Theme) -> ui::Tester {
+  ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { th.dark })
+      mobile_tokens::theme_ctx.provide_by(p, fn() { th })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill().padding(view::Live::Is((0.0, 40.0, 0.0, 0.0)))
+      let _ = surface(p, SurfaceKind::Sheet)
+      let _ = p.gap(view::Live::Is(mobile_tokens::sp_16))
+      let _ = WellGroup(p, label="Group", children=fn(w : view::View) { let _ = WellRow(w, title=fn() { "Alone" }) })
+      let _ = ReorderList(p, items=fn() { list_reorder_test_rows(4) }, icon=fn(_s) { "star" }, on_move=fn(_f, _to) { () }, label="Customize")
+    })
+  })
+}
+
+///| The grounds drawn `h` tall and wider than half the screen (a well, a row of one).
+fn list_reorder_test_grounds(t : ui::Tester, h : Double) -> Array[Int64] {
+  let out : Array[Int64] = []
+  for d in t.drawn() {
+    if (d.h - h).abs() < 0.5 && d.w > 196.0 && d.alpha > 0.5 && d.ground != 0L {
+      out.push(d.ground)
+    }
+  }
+  out
+}
+
+test "reorder list: on a sheet of the well's own white, its well and each of its rows are drawn the step up the group beside it is, never the sheet's white" {
+  let white : mobile_tokens::Theme = { ..mobile_tokens::Theme::light(), well: 0xFFFFFFFFL, sheet: 0xFFFFFFFFL }
+  for th in [white, mobile_tokens::Theme::light(), mobile_tokens::Theme::dark()] {
+    let t = list_reorder_test_on_sheet(th)
+    let _ = t.frames(4, ms=16.0)
+    let rh = mobile_tokens::well_row_h
+    // (the group of one: its well the row's height, as each row of the list)
+    let rows = list_reorder_test_grounds(t, rh)
+    let well = list_reorder_test_grounds(t, rh * 4.0)
+    let expect = surface_fill_on(th, SurfaceKind::Well, SurfaceKind::Sheet)
+    debug_assert(well.length() == 1 && well[0] == expect, "the list's well: \{well.length()} \{if well.length() > 0 { well[0] } else { 0L }} (expect \{expect})")
+    debug_assert(rows.length() >= 5, "the group and the four rows: \{rows.length()}")
+    for g in rows {
+      debug_assert(g == expect, "a row drawn \{g}, its well \{expect}")
+    }
+    if th.well == th.sheet {
+      debug_assert(expect != th.sheet, "a step up from the sheet's white")
+    } else {
+      debug_assert(expect == th.well, "the well's own grey where it is not the sheet's")
+    }
+    t.dispose()
+  }
+}
+
+///| A sheet with a switch and a list of four to put in order that loses its last row as the switch is turned off,
+///| solid or of liquid glass.
+fn list_reorder_test_switched(glass : Bool, on : signals::Signal[Bool]) -> ui::Tester {
+  ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      if glass {
+        mobile_tokens::provide_material(p, fn() { mobile_tokens::SurfaceMaterial::LiquidGlass })
+      }
+      let _ = p.fill().padding(view::Live::Is((0.0, 40.0, 0.0, 0.0)))
+      let _ = surface(p, SurfaceKind::Sheet)
+      let _ = p.gap(view::Live::Is(mobile_tokens::sp_16))
+      let _ = WellGroup(p, label="Options", children=fn(w : view::View) {
+        let _ = ToggleRow(w, title=fn() { "Show archived" }, on=fn() { on.get() }, on_change=fn(b) { on.set(b) })
+      })
+      let _ = ReorderList(p, items=fn() { list_reorder_test_rows(if on.get() { 4 } else { 3 }) }, icon=fn(_s) { "star" }, on_move=fn(_f, _to) { () }, label="Customize")
+    })
+  })
+}
+
+test "reorder list: a switch on the page taking a row out of the list draws every frame steady (sizes_steady), solid and of liquid glass, at 120Hz and 240Hz" {
+  for glass in [false, true] {
+    for hz in [120.0, 240.0] {
+      let on = signals::signal(true)
+      let t = list_reorder_test_switched(glass, on)
+      let _ = t.frames(4, ms=16.0)
+      t.set_frame_period(1000.0 / hz)
+      t.click(view::Role::Switch, label="Show archived")
+      let _ = t.frames((800.0 * hz / 1000.0).to_int(), ms=1000.0 / hz)
+      debug_assert(!on.untracked(), "glass=\{glass}: turned off")
+      t.click(view::Role::Switch, label="Show archived")
+      let _ = t.frames((800.0 * hz / 1000.0).to_int(), ms=1000.0 / hz)
+      debug_assert(on.untracked(), "glass=\{glass}: turned back on")
+      mobile_audit::assert_idle_quiet(t, label="at rest")
+      t.dispose()
+    }
+  }
+}
+
+///| A phone with a sheet of `host` (fitted to what it holds, or not) holding a switch and a list of four to put in order
+///| that loses its last row as the switch is turned off, solid or of liquid glass.
+fn list_reorder_test_sheet_switched(host : SheetHost, glass : Bool, fit : Bool, on : signals::Signal[Bool]) -> ui::Tester {
+  ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      if glass {
+        mobile_tokens::provide_material(p, fn() { mobile_tokens::SurfaceMaterial::LiquidGlass })
+      }
+      let _ = p.fill()
+      let head = fn(hd : view::View) { let _ = SheetHead(hd, title=fn() { "Edit" }, on_close=fn() { host.close() }) }
+      let _ = Sheet(p, host=host, detents=[Detent::Large], head~, fit=fn() { fit }, content=fn(c : view::View) {
+        let _ = SheetGroups(c, children=fn(w : view::View) -> Unit {
+          let _ = SectionHeader(w, title=fn() { "Cards" }, style=SectionStyle::Inset)
+          let _ = WellGroup(w, label="Cards", children=fn(g : view::View) -> Unit {
+            for i in [0, 1, 2, 3] {
+              let k = i
+              g.show(fn() { true }, fn(r : view::View) -> Unit {
+                let _ = ToggleRow(
+                  r,
+                  title=fn() { if k == 3 { "Show archived" } else { "Card \{k}" } },
+                  on=fn() { k != 3 || on.get() },
+                  on_change=fn(b) { if k == 3 { on.set(b) } },
+                )
+              }, at_once=true)
+            }
+          })
+          let _ = SectionHeader(w, title=fn() { "Order" }, style=SectionStyle::Inset)
+          let _ = ReorderList(w, items=fn() { list_reorder_test_rows(if on.get() { 4 } else { 3 }) }, on_move=fn(_f, _to) { () }, label="Order")
+          let _ = Spacer(w, h=fn() { mobile_tokens::sp_16 })
+        })
+      })
+    })
+  })
+}
+
+test "reorder list: in a sheet, fitted or not, a switch taking a row out of the list and back draws every frame steady (sizes_steady), solid and of liquid glass, at 60Hz, 120Hz and 240Hz" {
+  for glass in [false, true] {
+    for fit in [false, true] {
+      for hz in [60.0, 120.0, 240.0] {
+        let on = signals::signal(true)
+        let host = SheetHost::new()
+        let t = list_reorder_test_sheet_switched(host, glass, fit, on)
+        let _ = t.frame(ms=16.0)
+        host.open(detent=Detent::Large)
+        let _ = t.frames(80, ms=16.0)
+        t.set_frame_period(1000.0 / hz)
+        // (a press, then the frames an on-demand host draws, only those asked for, till it rests)
+        for want in [false, true] {
+          t.click(view::Role::Switch, label="Show archived")
+          let _ = mobile_audit::motion_laid(t, fn() { () }, frames=(800.0 * hz / 1000.0).to_int())
+          debug_assert(on.untracked() == want, "glass=\{glass} fit=\{fit}: turned")
+        }
+        mobile_audit::assert_idle_quiet(t, label="at rest")
+        t.dispose()
+      }
+    }
+  }
+}
+
+///| A page with a switch in a grey group, a list of four to put in order that loses its last row as the switch is
+///| turned off, and a grey group under it, solid or of liquid glass: where the list's well and the group under it are
+///| told as they are made. `mounted`: the list and the group under it made and let go together as it says.
+fn list_reorder_test_ridden(
+  glass : Bool,
+  on : signals::Signal[Bool],
+  android : Bool,
+  list : signals::Ref[Option[view::NodeId]],
+  under : signals::Ref[Option[view::NodeId]],
+  mounted~ : signals::Signal[Bool] = signals::signal(true),
+) -> ui::Tester {
+  ui::Tester::tree(w=393.0, h=852.0, platform=if android { 2 } else { 1 }, fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      if glass {
+        mobile_tokens::provide_material(p, fn() { mobile_tokens::SurfaceMaterial::LiquidGlass })
+      }
+      let _ = p.fill().padding(view::Live::Is((0.0, 40.0, 0.0, 0.0)))
+      let _ = surface(p, SurfaceKind::Sheet)
+      let _ = p.gap(view::Live::Is(mobile_tokens::sp_16))
+      let _ = WellGroup(p, label="Options", children=fn(w : view::View) {
+        let _ = ToggleRow(w, title=fn() { "Show archived" }, on=fn() { on.get() }, on_change=fn(b) { on.set(b) })
+      })
+      p.show(fn() { mounted.get() }, fn(c : view::View) -> Unit {
+        let _ = c.gap(view::Live::Is(mobile_tokens::sp_16))
+        let l = ReorderList(c, items=fn() { list_reorder_test_rows(if on.get() { 4 } else { 3 }) }, icon=fn(_s) { "star" }, on_move=fn(_f, _to) { () }, label="Customize")
+        list.v = Some(l.id())
+        let u = WellGroup(c, label="Below", children=fn(w : view::View) { let _ = WellRow(w, title=fn() { "Footer" }) })
+        under.v = Some(u.id())
+      }, at_once=true)
+    })
+  })
+}
+
+///| The node `r` told last.
+fn list_reorder_test_id(r : signals::Ref[Option[view::NodeId]]) -> view::NodeId {
+  match r.v {
+    Some(id) => id
+    None => abort("not made")
+  }
+}
+
+///| The switch pressed and the host's frames drawn till it rests: each frame, how tall the list's well is drawn,
+///| checked against the group under it riding its foot (`gap` under it, as at rest).
+fn list_reorder_test_switch(t : ui::Tester, list : view::NodeId, under : view::NodeId, gap : Double, hz : Double, label : String) -> Array[Double] {
+  t.click(view::Role::Switch, label="Show archived")
+  list_reorder_test_ride(t, list, under, gap, hz, label)
+}
+
+///| The host's frames drawn till it rests (two asked for and none drawn), each one's well height (`list_reorder_test_switch`).
+fn list_reorder_test_ride(t : ui::Tester, list : view::NodeId, under : view::NodeId, gap : Double, hz : Double, label : String) -> Array[Double] {
+  let hs : Array[Double] = []
+  let mut quiet = 0
+  for _i = 0; _i < (1500.0 * hz / 1000.0).to_int() && quiet < 2; _i = _i + 1 {
+    if t.frame_as_host() {
+      quiet = 0
+      // (laid out once, at the press: every frame after drawn by the compositor)
+      let p = t.frame_perf()
+      let laid = if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+      debug_assert(hs.length() < 1 || laid == 0, "\{label}: frame \{hs.length()} of its way laid out \{laid}")
+      let (y, h) = list_reorder_test_at(t, list)
+      hs.push(h)
+      // (the group under it rides its foot: as far under its drawn foot on every frame as it stood at rest)
+      let uy = list_reorder_test_at(t, under).0
+      debug_assert((uy - (y + h) - gap).abs() < 1.0, "\{label}: under at \{uy}, the well's foot at \{y + h} (gap \{gap})")
+    } else {
+      quiet = quiet + 1
+    }
+  }
+  hs
+}
+
+///| Heights said one after another.
+fn list_reorder_test_said(hs : Array[Double]) -> String {
+  let mut out = ""
+  for h in hs {
+    out = out + " \{h}"
+  }
+  out
+}
+
+///| Where node `id` is drawn now: its top, and how tall its ground is drawn (as its way has it, not as it is laid out).
+fn list_reorder_test_at(t : ui::Tester, id : view::NodeId) -> (Double, Double) {
+  for d in t.drawn() {
+    if d.id == id {
+      for r in t.drawn_rects() {
+        if (r.0 - d.x).abs() < 0.5 && (r.1 - d.y).abs() < 0.5 && (r.2 - d.w).abs() < 0.5 {
+          return (d.y, r.3)
+        }
+      }
+      return (d.y, d.h)
+    }
+  }
+  abort("node not drawn")
+}
+
+test "reorder list: a switch taking a row out of the list and back, the well goes from 208 to 156pt and back on m_reorder, never a cut, the group under it riding its foot, solid and of liquid glass, at 60Hz, 120Hz and 240Hz" {
+  let rh = mobile_tokens::well_row_h
+  for glass in [false, true] {
+    for hz in [60.0, 120.0, 240.0] {
+      let on = signals::signal(true)
+      let (lr, ur) : (signals::Ref[Option[view::NodeId]], signals::Ref[Option[view::NodeId]]) = (ui::ref_new(None), ui::ref_new(None))
+      let t = list_reorder_test_ridden(glass, on, false, lr, ur)
+      let (list, under) = (list_reorder_test_id(lr), list_reorder_test_id(ur))
+      let _ = t.frames(4, ms=16.0)
+      t.set_frame_period(1000.0 / hz)
+      let (y0, h0) = list_reorder_test_at(t, list)
+      debug_assert((h0 - rh * 4.0).abs() < 0.05, "glass=\{glass} \{hz}Hz: four rows, \{h0}")
+      let gap = list_reorder_test_at(t, under).0 - (y0 + h0)
+      for want in [false, true] {
+        let label = "glass=\{glass} \{hz}Hz on=\{want}"
+        let (from_h, to_h) = if want { (rh * 3.0, rh * 4.0) } else { (rh * 4.0, rh * 3.0) }
+        let hs = list_reorder_test_switch(t, list, under, gap, hz, label)
+        debug_assert(on.untracked() == want, "\{label}: turned")
+        let lo = if from_h < to_h { from_h } else { to_h }
+        let hi = if from_h < to_h { to_h } else { from_h }
+        let mut between = 0
+        for i, h in hs {
+          debug_assert(h >= lo - 0.5 && h <= hi + 0.5, "\{label}: frame \{i} drawn \{h}, outside \{lo}…\{hi}")
+          if h > lo + 0.5 && h < hi - 0.5 {
+            between = between + 1
+          }
+          if i > 0 {
+            let step = if want { h - hs[i - 1] } else { hs[i - 1] - h }
+            debug_assert(step >= -0.5, "\{label}: frame \{i} turned back, \{hs[i - 1]} → \{h}")
+          }
+        }
+        // (on its way over frames, not cut in one: as many frames on its way as four of a 60Hz display's at least)
+        debug_assert(between >= (hz / 60.0 * 4.0).to_int(), "\{label}: only \{between} frames on its way (\{list_reorder_test_said(hs)})")
+        let (_, end_h) = list_reorder_test_at(t, list)
+        debug_assert((end_h - to_h).abs() < 0.05, "\{label}: at rest \{end_h}, not \{to_h}")
+      }
+      mobile_audit::assert_mobile_native(t, label="reorder list switched glass=\{glass}", allow_glass=glass)
+      mobile_audit::assert_idle_quiet(t, label="at rest glass=\{glass} \{hz}Hz")
+      t.dispose()
+    }
+  }
+}
+
+test "reorder list: a row taken out and put back as it goes (each press within its way), the well turns once from where it is drawn and lands, the group under it riding its foot, at 120Hz and 240Hz, iOS and Android" {
+  let rh = mobile_tokens::well_row_h
+  for android in [false, true] {
+    for hz in [120.0, 240.0] {
+      let on = signals::signal(true)
+      let (lr, ur) : (signals::Ref[Option[view::NodeId]], signals::Ref[Option[view::NodeId]]) = (ui::ref_new(None), ui::ref_new(None))
+      let t = list_reorder_test_ridden(false, on, android, lr, ur)
+      let (list, under) = (list_reorder_test_id(lr), list_reorder_test_id(ur))
+      let _ = t.frames(4, ms=16.0)
+      t.set_frame_period(1000.0 / hz)
+      let (y0, h0) = list_reorder_test_at(t, list)
+      let gap = list_reorder_test_at(t, under).0 - (y0 + h0)
+      let label = "android=\{android} \{hz}Hz"
+      // (off, then on again a few frames into its way, then off and on once more: each from where it is drawn)
+      let hs : Array[Double] = []
+      for k in 0..<4 {
+        t.click(view::Role::Switch, label="Show archived")
+        for _i = 0; _i < (60.0 * hz / 1000.0).to_int(); _i = _i + 1 {
+          if t.frame_as_host() {
+            let (y, h) = list_reorder_test_at(t, list)
+            hs.push(h)
+            let uy = list_reorder_test_at(t, under).0
+            debug_assert((uy - (y + h) - gap).abs() < 1.0, "\{label} press \{k}: under at \{uy}, the well's foot at \{y + h}")
+          }
+        }
+      }
+      for h in list_reorder_test_ride(t, list, under, gap, hz, label) {
+        hs.push(h)
+      }
+      debug_assert(on.untracked(), "\{label}: on again")
+      // (never a jump: no frame moves it further than a 60Hz frame of the whole way would at the spring's fastest)
+      let mut turns = 0
+      let mut dir = 0.0
+      for i = 1; i < hs.length(); i = i + 1 {
+        let d = hs[i] - hs[i - 1]
+        debug_assert(d.abs() <= rh * 0.5, "\{label}: frame \{i} stepped \{d} (\{list_reorder_test_said(hs)})")
+        if d.abs() > 0.01 {
+          let s = if d > 0.0 { 1.0 } else { -1.0 }
+          if dir != 0.0 && s != dir {
+            turns = turns + 1
+          }
+          dir = s
+        }
+      }
+      debug_assert(turns <= 3, "\{label}: turned \{turns} times for three turns of the switch")
+      debug_assert(hs.length() > 0 && (hs[hs.length() - 1] - rh * 4.0).abs() < 0.05, "\{label}: lands at four rows")
+      mobile_audit::assert_mobile_native(t, label="reorder list interrupted \{label}", android~)
+      mobile_audit::assert_idle_quiet(t, label="at rest \{label}")
+      t.dispose()
+    }
+  }
+}
+
+test "reorder list: with motion reduced, a row taken out and put back is there at once: the well and the group under it at their places on the frame after the press" {
+  ui::set_reduced_motion(Some(true))
+  let rh = mobile_tokens::well_row_h
+  let on = signals::signal(true)
+  let (lr, ur) : (signals::Ref[Option[view::NodeId]], signals::Ref[Option[view::NodeId]]) = (ui::ref_new(None), ui::ref_new(None))
+  let t = list_reorder_test_ridden(false, on, false, lr, ur)
+  let (list, under) = (list_reorder_test_id(lr), list_reorder_test_id(ur))
+  let _ = t.frames(4, ms=16.0)
+  let (y0, h0) = list_reorder_test_at(t, list)
+  let u0 = list_reorder_test_at(t, under).0
+  for want in [false, true] {
+    t.click(view::Role::Switch, label="Show archived")
+    let _ = t.frame(ms=16.0)
+    let n = if want { 4.0 } else { 3.0 }
+    let (_, h) = list_reorder_test_at(t, list)
+    let uy = list_reorder_test_at(t, under).0
+    debug_assert((h - rh * n).abs() < 0.05, "on=\{want}: the well \{h} at once, not \{rh * n}")
+    debug_assert((uy - (u0 - (h0 - rh * n))).abs() < 0.05, "on=\{want}: under at \{uy} at once (rest \{u0}, foot \{y0 + h})")
+  }
+  mobile_audit::assert_idle_quiet(t, label="reduced at rest")
+  t.dispose()
+  ui::set_reduced_motion(None)
+}
+
+test "reorder list: a row dragged to another place moves neither the well's height nor the group under it; the list let go and made again moves for its rows as the first did, nothing left going" {
+  let rh = mobile_tokens::well_row_h
+  let on = signals::signal(true)
+  let mounted = signals::signal(true)
+  let (lr, ur) : (signals::Ref[Option[view::NodeId]], signals::Ref[Option[view::NodeId]]) = (ui::ref_new(None), ui::ref_new(None))
+  let t = list_reorder_test_ridden(false, on, false, lr, ur, mounted~)
+  let _ = t.frames(4, ms=16.0)
+  let (list, under) = (list_reorder_test_id(lr), list_reorder_test_id(ur))
+  let (y0, h0) = list_reorder_test_at(t, list)
+  let u0 = list_reorder_test_at(t, under).0
+  let gap = u0 - (y0 + h0)
+  // (the first row dragged two places down by its grip and let go: another order, the same count)
+  let (x, y) = list_reorder_test_grip(t, "Row 0")
+  t.touch(0, x, y)
+  let _ = t.frames(4, ms=16.0)
+  for k = 1; k <= 12; k = k + 1 {
+    t.touch(1, x, y + rh * 2.0 * k.to_double() / 12.0)
+    let _ = t.frame(ms=16.0)
+    debug_assert((list_reorder_test_at(t, list).1 - h0).abs() < 0.05, "dragged: the well as tall")
+    debug_assert((list_reorder_test_at(t, under).0 - u0).abs() < 0.05, "dragged: under where it was")
+  }
+  t.touch(2, x, y + rh * 2.0)
+  for h in list_reorder_test_ride(t, list, under, gap, 60.0, "dropped") {
+    debug_assert((h - h0).abs() < 0.05, "dropped: the well as tall, \{h}")
+  }
+  debug_assert((list_reorder_test_at(t, under).0 - u0).abs() < 0.05, "dropped: under where it was")
+  // (let go and made again: its own riders anew, the group under it drawn off by the new list's alone)
+  mounted.set(false)
+  let _ = t.frames(4, ms=16.0)
+  mounted.set(true)
+  let _ = t.frames(4, ms=16.0)
+  let (list, under) = (list_reorder_test_id(lr), list_reorder_test_id(ur))
+  for want in [false, true] {
+    let hs = list_reorder_test_switch(t, list, under, gap, 60.0, "made again on=\{want}")
+    let mut between = 0
+    for h in hs {
+      if h > rh * 3.0 + 0.5 && h < rh * 4.0 - 0.5 {
+        between = between + 1
+      }
+    }
+    debug_assert(between >= 4, "made again on=\{want}: \{between} frames on its way")
+  }
+  debug_assert((list_reorder_test_at(t, under).0 - u0).abs() < 0.05, "made again: under back where it was")
+  mobile_audit::assert_idle_quiet(t, label="made again at rest")
+  t.dispose()
+}

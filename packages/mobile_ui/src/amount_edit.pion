@@ -1,0 +1,798 @@
+///| A number typed with the system's keyboard into an `AmountField`, as plain functions of its words. Only what an edit
+///| actually leaves in the field is looked at (`amount_edit`): digits and one point kept, the point shown as the
+///| place's own separator (`.` or `,`), what is typed past the number's length or places not taken, a lone leading `0`
+///| given up for the digit after it, `0.` and a point or zeros at the end (`12.`, `12.50`) kept as typed. `""` is
+///| nothing typed: the field shows its placeholder. The number read back (`amount_raw`) is always written with `.`.
+
+import "text"
+
+///| How long a number may be: `whole` digits at most before its point, `places` at most after it (`0`: no point).
+#derive(Eq)
+pub struct AmountRules {
+  pub whole : Int
+  pub places : Int
+}
+
+///| The domain of a number: at most `amount_digits_most` digits in all (what a whole `Int64` holds whatever they
+///| are, so every sum below is exact) and at most `amount_places_most` places.
+pub let amount_digits_most : Int = 18
+
+///|
+pub let amount_places_most : Int = 9
+
+///| `whole` kept within `1 …`, `places` within `0 … amount_places_most`, the two within `amount_digits_most`.
+pub fn AmountRules::new(whole~ : Int = 7, places~ : Int = 2) -> AmountRules {
+  let p = if places < 0 { 0 } else if places > amount_places_most { amount_places_most } else { places }
+  let most = amount_digits_most - p
+  AmountRules::{ whole: if whole < 1 { 1 } else if whole > most { most } else { whole }, places: p }
+}
+
+///| The separator said as a UTF-16 unit: `,` where it is a comma, else `.` (an empty or odd one is a point).
+pub fn amount_separator(separator : String) -> Int {
+  if separator.length() == 1 && separator.code_unit_at(0) == ','.to_int() { ','.to_int() } else { '.'.to_int() }
+}
+
+///| Whether `now` is `was` with one run of it taken out and nothing put in (a delete, a cut).
+pub fn amount_is_cut(was : String, now : String) -> Bool {
+  let n = now.length()
+  let w = was.length()
+  if n >= w {
+    return false
+  }
+  let mut head = 0
+  while head < n && was.code_unit_at(head) == now.code_unit_at(head) {
+    head = head + 1
+  }
+  let mut tail = 0
+  while tail < n - head && was.code_unit_at(w - 1 - tail) == now.code_unit_at(n - 1 - tail) {
+    tail = tail + 1
+  }
+  head + tail == n
+}
+
+///| Where the point is in `raw`, if there is one.
+fn amount_point_at(raw : String) -> Option[Int] {
+  for i in 0..<raw.length() {
+    if raw.code_unit_at(i) == '.'.to_int() {
+      return Some(i)
+    }
+  }
+  None
+}
+
+///| How many digits `raw` has before its point and after it.
+pub fn amount_digits(raw : String) -> (Int, Int) {
+  match amount_point_at(raw) {
+    Some(i) => (i, raw.length() - i - 1)
+    None => (raw.length(), 0)
+  }
+}
+
+///| Whether `c` (a UTF-16 unit) is a decimal point a keyboard may type: `.` or `,` (a place's own, whichever its
+///| keyboard has: iOS's decimal pad and Android's both type the locale's).
+fn amount_is_point(c : Int) -> Bool {
+  c == '.'.to_int() || c == ','.to_int()
+}
+
+///| What an edit of the field leaves in it, `was` (its selection `was_from … was_to`) turned by the person into `now`
+///| (its caret at `caret`): `(words, from, to)`, the words to keep and the selection to give them.
+///|
+///| Of what `now` holds only digits and points are kept (a paste of `12 in` keeps `12`), each point written as
+///| `separator`; a point first is `0` and the point; a `0` first with a digit after it goes (`05` is `5`, `0.` stays).
+///| What is typed past `rules` (a second point, a point where it takes no places, a digit past `whole` before the point
+///| or past `places` after it) is not taken: `was` stays as it was, its selection too. What only takes away (a delete,
+///| a cut) is always taken, even where what is left is longer than `whole` (a point taken out from between digits).
+///| `12.` and `12.50` stay as they are. The caret stays after what it was after.
+pub fn amount_edit(
+  was : String,
+  was_from : Int,
+  was_to : Int,
+  now : String,
+  caret : Int,
+  rules : AmountRules,
+  separator : String,
+) -> (String, Int, Int) {
+  if now == was {
+    return (now, caret, caret)
+  }
+  let sep = amount_separator(separator)
+  let zero = '0'.to_int()
+  // (one pass: digits and points kept, the caret converted from UTF-16 code units to UTF-8 bytes in `now` so it is
+  // counted accurately in what is kept)
+  let caret_byte = text::utf16_to_utf8_offset(now, caret)
+  let kept : Array[Int] = []
+  let mut at = 0
+  let mut points = 0
+  for i in 0..<now.length() {
+    let c = now.code_unit_at(i)
+    let take = if c >= zero && c <= '9'.to_int() {
+      kept.push(c)
+      true
+    } else if amount_is_point(c) {
+      kept.push(sep)
+      points = points + 1
+      true
+    } else {
+      false
+    }
+    if take && i < caret_byte {
+      at = at + 1
+    }
+  }
+  // (a second point is never taken, whatever else the edit did)
+  if points > 1 {
+    return (was, was_from, was_to)
+  }
+  // (zeros first: all but one go where a digit follows them, all but one stay before a point; a point first gets
+  // its zero: in one pass, the caret moved back by those that go)
+  let mut zeros = 0
+  while zeros < kept.length() && kept[zeros] == zero {
+    zeros = zeros + 1
+  }
+  let drop = if zeros == 0 {
+    0
+  } else if zeros == kept.length() || kept[zeros] == sep {
+    zeros - 1
+  } else {
+    zeros
+  }
+  let out : Array[Int] = []
+  if kept.length() > 0 && kept[0] == sep {
+    out.push(zero)
+    if at > 0 {
+      at = at + 1
+    }
+  }
+  for k in drop..<kept.length() {
+    out.push(kept[k])
+  }
+  at = if at > drop { at - drop } else { 0 }
+  let words = amount_words(out)
+  let (whole, places) = amount_digits_at(out, sep)
+  let past = (points == 1 && rules.places <= 0) || whole > rules.whole || places > rules.places
+  // (past the rules only a true cut stays: what was there less one run of it)
+  if past && !amount_is_cut(was, now) {
+    return (was, was_from, was_to)
+  }
+  (words, at, at)
+}
+
+///| UTF-16 units as words.
+fn amount_words(units : Array[Int]) -> String {
+  let sb = StringBuilder::new()
+  for u in units {
+    sb.write_char(u.unsafe_to_char())
+  }
+  sb.to_string()
+}
+
+///| How many digits `units` has before its point `sep` and after it.
+fn amount_digits_at(units : Array[Int], sep : Int) -> (Int, Int) {
+  let mut whole = 0
+  let mut places = 0
+  let mut after = false
+  for u in units {
+    if u == sep {
+      after = true
+    } else if after {
+      places = places + 1
+    } else {
+      whole = whole + 1
+    }
+  }
+  (whole, places)
+}
+
+///| The field's words as a number written with `.` (whichever point it shows): what `amount_value` and
+///| `amount_convert` read.
+pub fn amount_raw(words : String) -> String {
+  let units : Array[Int] = []
+  for i in 0..<words.length() {
+    let c = words.code_unit_at(i)
+    units.push(if amount_is_point(c) { '.'.to_int() } else { c })
+  }
+  amount_words(units)
+}
+
+///| `raw` as the place shows it: its point as `separator` (`.` or `,`).
+pub fn amount_shown(raw : String, separator : String) -> String {
+  match amount_point_at(raw) {
+    Some(i) => raw.slice(0, i) + amount_words([amount_separator(separator)]) + raw.slice(i + 1, raw.length())
+    None => raw
+  }
+}
+
+///| `raw` as a whole number of its least places: `(units, places)`, `12.5` is `(125, 1)`, `""` and `.` alone `(0, 0)`;
+///| none past the domain (more than `amount_digits_most` digits: an `Int64` would not hold them).
+pub fn amount_units(raw : String) -> Option[(Int64, Int)] {
+  let mut units = 0L
+  let mut places = 0
+  let mut digits = 0
+  let mut after = false
+  for i in 0..<raw.length() {
+    let c = raw.code_unit_at(i)
+    if c == '.'.to_int() {
+      after = true
+    } else if c >= '0'.to_int() && c <= '9'.to_int() {
+      digits = digits + 1
+      if digits > amount_digits_most {
+        return None
+      }
+      units = units * 10L + (c - '0'.to_int()).to_int64()
+      if after {
+        places = places + 1
+      }
+    }
+  }
+  Some((units, places))
+}
+
+///| `raw`'s value (read as a double: any length, the nearest it holds).
+pub fn amount_value(raw : String) -> Double {
+  let mut v = 0.0
+  let mut scale = 1.0
+  let mut after = false
+  for i in 0..<raw.length() {
+    let c = raw.code_unit_at(i)
+    if c == '.'.to_int() {
+      after = true
+    } else if c >= '0'.to_int() && c <= '9'.to_int() {
+      v = v * 10.0 + (c - '0'.to_int()).to_double()
+      if after {
+        scale = scale * 10.0
+      }
+    }
+  }
+  v / scale
+}
+
+///| `a · b` for `a, b ≥ 0`, none where an `Int64` would not hold it.
+fn amount_times(a : Int64, b : Int64) -> Option[Int64] {
+  if a == 0L || b == 0L {
+    return Some(0L)
+  }
+  if a > amount_int_most / b {
+    None
+  } else {
+    Some(a * b)
+  }
+}
+
+///|
+let amount_int_most : Int64 = 9223372036854775807L
+
+///| `10` to the power `n`.
+fn amount_ten(n : Int) -> Int64 {
+  // (never past what an `Int64` holds: `10^18` at the most)
+  let n = if n > amount_digits_most { amount_digits_most } else { n }
+  let mut p = 1L
+  for _ in 0..<n {
+    p = p * 10L
+  }
+  p
+}
+
+///| `units` of `places` places (kept within `0 … amount_places_most`) written out the shortest way: no point where it is whole, no zero at the end of what
+///| follows the point (`(2540, 2)` is `25.4`, `(1000, 2)` is `10`, `(0, 1)` is `0`).
+fn amount_of_units(units : Int64, places : Int) -> String {
+  let places = if places < 0 { 0 } else if places > amount_places_most { amount_places_most } else { places }
+  let ten = amount_ten(places)
+  let whole = units / ten
+  let mut rest = units % ten
+  let mut left = places
+  while left > 0 && rest % 10L == 0L {
+    rest = rest / 10L
+    left = left - 1
+  }
+  if left == 0 {
+    return whole.to_string()
+  }
+  let digits = rest.to_string()
+  let mut pad = ""
+  for _ in 0..<(left - digits.length()) {
+    pad = pad + "0"
+  }
+  whole.to_string() + "." + pad + digits
+}
+
+///| `raw` times `num / den`, rounded half up to `places` places (`0 … amount_places_most`) and written out the
+///| shortest way (`amount_of_units`): a number in another unit. Inches to centimetres are `254 / 100` (exactly),
+///| centimetres to inches `100 / 254`. `""` is `""`. Exact in whole numbers all the way (no binary fraction), or none
+///| where it cannot be: `raw` past the domain, a product past what an `Int64` holds, a measure not above `0`.
+pub fn amount_convert(raw : String, num~ : Int64, den~ : Int64, places~ : Int) -> Option[String] {
+  if raw == "" {
+    return Some("")
+  }
+  if num <= 0L || den <= 0L {
+    return None
+  }
+  let p = if places < 0 { 0 } else if places > amount_places_most { amount_places_most } else { places }
+  guard amount_units(raw) is Some((units, from)) else { return None }
+  // (preserve Int64 intermediate overflow contract: units · num · 10^p and den · 10^from must fit Int64)
+  guard amount_times(units, num) is Some(a) else { return None }
+  guard amount_times(a, amount_ten(p)) is Some(_) else { return None }
+  guard amount_times(den, amount_ten(from)) is Some(_) else { return None }
+  amount_bounded_round(units, amount_limbs_of_i64(num), amount_limbs_of_i64(den), -from, p)
+}
+
+///| Base `10^9` for the bounded multi-precision decimal core (at most 8 limbs, `<= 10^9 * 10^9 < Int64::MAX`).
+let amount_limb_base : Int64 = 1000000000L
+
+///| Trim trailing zero limbs (little-endian base `10^9`; `[]` is `0`).
+fn amount_limbs_trim(a : Array[Int64]) -> Array[Int64] {
+  let mut n = a.length()
+  while n > 0 && a[n - 1] == 0L {
+    n = n - 1
+  }
+  if n == a.length() {
+    return a
+  }
+  let out : Array[Int64] = []
+  for i in 0..<n {
+    out.push(a[i])
+  }
+  out
+}
+
+///| Non-negative `Int64` as little-endian base-`10^9` limbs (`0` -> `[]`).
+fn amount_limbs_of_i64(v : Int64) -> Array[Int64] {
+  if v <= 0L {
+    return []
+  }
+  let out : Array[Int64] = []
+  let mut x = v
+  while x > 0L {
+    out.push(x % amount_limb_base)
+    x = x / amount_limb_base
+  }
+  out
+}
+
+///| Exact decimal digit count of a non-negative limb array (`0` -> `0`).
+fn amount_limbs_digits(a : Array[Int64]) -> Int {
+  let n = a.length()
+  if n == 0 {
+    return 0
+  }
+  let mut top = a[n - 1]
+  let mut d = 0
+  while top > 0L {
+    d = d + 1
+    top = top / 10L
+  }
+  (n - 1) * 9 + d
+}
+
+///| Compare two trimmed little-endian base-`10^9` limb arrays (`-1`, `0`, `1`).
+fn amount_limbs_cmp(a : Array[Int64], b : Array[Int64]) -> Int {
+  if a.length() != b.length() {
+    return if a.length() < b.length() { -1 } else { 1 }
+  }
+  let mut i = a.length() - 1
+  while i >= 0 {
+    if a[i] != b[i] {
+      return if a[i] < b[i] { -1 } else { 1 }
+    }
+    i = i - 1
+  }
+  0
+}
+
+///| Exact multiplication of two base-`10^9` limb arrays.
+fn amount_limbs_mul(a : Array[Int64], b : Array[Int64]) -> Array[Int64] {
+  if a.length() == 0 || b.length() == 0 {
+    return []
+  }
+  let na = a.length()
+  let nb = b.length()
+  let out : Array[Int64] = []
+  for _ in 0..<(na + nb) {
+    out.push(0L)
+  }
+  for i in 0..<na {
+    let mut carry = 0L
+    for j in 0..<nb {
+      let cur = out[i + j] + a[i] * b[j] + carry
+      out[i + j] = cur % amount_limb_base
+      carry = cur / amount_limb_base
+    }
+    out[i + nb] = out[i + nb] + carry
+  }
+  amount_limbs_trim(out)
+}
+
+///| Multiply limb array by `10^k` (`k >= 0`).
+fn amount_limbs_mul_pow10(a : Array[Int64], k : Int) -> Array[Int64] {
+  if a.length() == 0 || k <= 0 {
+    return a
+  }
+  let whole = k / 9
+  let rem = k % 9
+  let mul = amount_ten(rem)
+  let out : Array[Int64] = []
+  for _ in 0..<whole {
+    out.push(0L)
+  }
+  let mut carry = 0L
+  for x in a {
+    let cur = x * mul + carry
+    out.push(cur % amount_limb_base)
+    carry = cur / amount_limb_base
+  }
+  if carry > 0L {
+    out.push(carry)
+  }
+  amount_limbs_trim(out)
+}
+
+///| Exact `a + b` for little-endian base-`10^9` limb arrays.
+fn amount_limbs_add(a : Array[Int64], b : Array[Int64]) -> Array[Int64] {
+  let n = if a.length() > b.length() { a.length() } else { b.length() }
+  let out : Array[Int64] = []
+  let mut carry = 0L
+  for i in 0..<n {
+    let da = if i < a.length() { a[i] } else { 0L }
+    let db = if i < b.length() { b[i] } else { 0L }
+    let s = da + db + carry
+    out.push(s % amount_limb_base)
+    carry = s / amount_limb_base
+  }
+  if carry > 0L {
+    out.push(carry)
+  }
+  amount_limbs_trim(out)
+}
+
+///| Exact `a - b` assuming `a >= b`.
+fn amount_limbs_sub(a : Array[Int64], b : Array[Int64]) -> Array[Int64] {
+  let out : Array[Int64] = []
+  let mut borrow = 0L
+  for i in 0..<a.length() {
+    let db = if i < b.length() { b[i] } else { 0L }
+    let mut diff = a[i] - db - borrow
+    if diff < 0L {
+      diff = diff + amount_limb_base
+      borrow = 1L
+    } else {
+      borrow = 0L
+    }
+    out.push(diff)
+  }
+  amount_limbs_trim(out)
+}
+
+///| Exact `(q, rem)` for non-negative base-`10^9` limb arrays (`den` non-empty) via per-limb binary search (at most 30
+///| steps per quotient limb, bounded to `<= 4` output limbs).
+fn amount_limbs_divmod(num : Array[Int64], den : Array[Int64]) -> (Array[Int64], Array[Int64]) {
+  if amount_limbs_cmp(num, den) < 0 {
+    return ([], num)
+  }
+  let q_rev : Array[Int64] = []
+  let mut rem : Array[Int64] = []
+  let mut i = num.length() - 1
+  while i >= 0 {
+    // (rem = rem * 10^9 + num[i])
+    let next_rem : Array[Int64] = [num[i]]
+    for x in rem {
+      next_rem.push(x)
+    }
+    rem = amount_limbs_trim(next_rem)
+    let mut lo = 0L
+    let mut hi = amount_limb_base - 1L
+    while lo < hi {
+      let mid = (lo + hi + 1L) / 2L
+      let prod = amount_limbs_mul(den, [mid])
+      if amount_limbs_cmp(prod, rem) <= 0 {
+        lo = mid
+      } else {
+        hi = mid - 1L
+      }
+    }
+    if lo > 0L {
+      rem = amount_limbs_sub(rem, amount_limbs_mul(den, [lo]))
+    }
+    q_rev.push(lo)
+    i = i - 1
+  }
+  let q : Array[Int64] = []
+  let mut k = q_rev.length() - 1
+  while k >= 0 {
+    q.push(q_rev[k])
+    k = k - 1
+  }
+  (amount_limbs_trim(q), rem)
+}
+
+///| Format non-negative base-`10^9` limb array `q` scaled by `10^(-places)` in shortest decimal form.
+fn amount_limbs_format(q : Array[Int64], places : Int) -> String {
+  if q.length() == 0 {
+    return "0"
+  }
+  let sb = StringBuilder::new()
+  let top = q.length() - 1
+  sb.write_string(q[top].to_string())
+  let mut i = top - 1
+  while i >= 0 {
+    let s = q[i].to_string()
+    for _ in 0..<(9 - s.length()) {
+      sb.write_char('0')
+    }
+    sb.write_string(s)
+    i = i - 1
+  }
+  let digits = sb.to_string()
+  if places <= 0 {
+    return digits
+  }
+  let whole = if digits.length() <= places { "0" } else { digits.slice(0, digits.length() - places) }
+  let frac_raw = if digits.length() < places {
+    let pad = StringBuilder::new()
+    for _ in 0..<(places - digits.length()) {
+      pad.write_char('0')
+    }
+    pad.write_string(digits)
+    pad.to_string()
+  } else {
+    digits.slice(digits.length() - places, digits.length())
+  }
+  let mut end = frac_raw.length()
+  while end > 0 && frac_raw.code_unit_at(end - 1) == '0'.to_int() {
+    end = end - 1
+  }
+  if end == 0 { whole } else { whole + "." + frac_raw.slice(0, end) }
+}
+
+///| Single bounded decimal rational conversion & round-half-up core: evaluates `units * num / den * 10^exp10` rounded
+///| half-up to `places` (`0 … amount_places_most`). Uses exact decimal digit-offset bounds before shifting so tiny
+///| positive numbers round to `"0"` in O(1) and huge products reject in O(1) with zero blind zero-padding; enforces
+///| the 18-digit domain AFTER rounding carry (e.g. `999999999999999999.5` -> 19 digits -> `None`).
+fn amount_bounded_round(
+  units : Int64,
+  num : Array[Int64],
+  den : Array[Int64],
+  exp10 : Int,
+  places : Int,
+) -> Option[String] {
+  if num.length() == 0 || den.length() == 0 {
+    return None
+  }
+  if units == 0L {
+    return Some("0")
+  }
+  let p = if places < 0 { 0 } else if places > amount_places_most { amount_places_most } else { places }
+  let n_val = amount_limbs_mul(amount_limbs_of_i64(units), num)
+  let dn = amount_limbs_digits(n_val)
+  let dd = amount_limbs_digits(den)
+  let k = exp10 + p
+  let mag = dn - dd + k
+  // (strictly < 0.1 before rounding -> always rounds half-up to 0)
+  if mag < -1 {
+    return Some("0")
+  }
+  // (strictly >= 10^(18 + p) -> guaranteed to exceed 18-digit output domain)
+  if mag > amount_digits_most + p + 1 {
+    return None
+  }
+  let (n_sh, d_sh) = if k >= 0 {
+    (amount_limbs_mul_pow10(n_val, k), den)
+  } else {
+    (n_val, amount_limbs_mul_pow10(den, -k))
+  }
+  let (q0, rem) = amount_limbs_divmod(n_sh, d_sh)
+  let q = if amount_limbs_cmp(amount_limbs_add(rem, rem), d_sh) >= 0 {
+    amount_limbs_add(q0, [1L])
+  } else {
+    q0
+  }
+  let out = amount_limbs_format(q, p)
+  // (post-rounding 18-digit domain check catches 18->19 digit carry)
+  match amount_parse_raw_strict(out) {
+    Some(_) => Some(out)
+    None => None
+  }
+}
+
+///| Strict raw user-input parser: accepts only ASCII digits and at most one decimal point (`.` or `,`), enforcing
+///| `<= amount_digits_most` (18) digits. Half-inputs (`.` -> `0`, `1.` -> `1`, `0.` -> `0`) are valid; rejects
+///| scientific notation (`1e3`), signs (`-5`), extra points (`1.2.3`), and any non-digit characters.
+fn amount_parse_raw_strict(raw : String) -> Option[(Int64, Int)] {
+  let mut units = 0L
+  let mut places = 0
+  let mut digits = 0
+  let mut seen_dot = false
+  for i in 0..<raw.length() {
+    let c = raw.code_unit_at(i)
+    if amount_is_point(c) {
+      if seen_dot {
+        return None
+      }
+      seen_dot = true
+    } else if c >= '0'.to_int() && c <= '9'.to_int() {
+      digits = digits + 1
+      if digits > amount_digits_most {
+        return None
+      }
+      units = units * 10L + (c - '0'.to_int()).to_int64()
+      if seen_dot {
+        places = places + 1
+      }
+    } else {
+      return None
+    }
+  }
+  Some((units, places))
+}
+
+///| Whether a `Double` conversion rate is finite and strictly positive.
+fn amount_rate_valid(rate : Double) -> Bool {
+  rate == rate && rate > 0.0 && rate < 1.0e300
+}
+
+///| Parse a validated positive `Double` rate (`rate.to_string()`, including `e`/`E` scientific exponent) into exact
+///| `(sig_limbs, exp10)` where `rate == sig * 10^exp10`.
+fn amount_parse_rate(rate : Double) -> Option[(Array[Int64], Int)] {
+  if !amount_rate_valid(rate) {
+    return None
+  }
+  let s = rate.to_string()
+  let n = s.length()
+  let zero = '0'.to_int()
+  let nine = '9'.to_int()
+  let mut i = 0
+  if i < n && s.code_unit_at(i) == '+'.to_int() {
+    i = i + 1
+  }
+  let digits : Array[Int] = []
+  let mut seen_dot = false
+  let mut frac = 0
+  while i < n {
+    let c = s.code_unit_at(i)
+    if c >= zero && c <= nine {
+      digits.push(c - zero)
+      if seen_dot {
+        frac = frac + 1
+      }
+      i = i + 1
+    } else if c == '.'.to_int() && !seen_dot {
+      seen_dot = true
+      i = i + 1
+    } else if c == 'e'.to_int() || c == 'E'.to_int() {
+      break
+    } else {
+      return None
+    }
+  }
+  let mut exp = -frac
+  if i < n {
+    i = i + 1
+    let mut sign = 1
+    if i < n && s.code_unit_at(i) == '-'.to_int() {
+      sign = -1
+      i = i + 1
+    } else if i < n && s.code_unit_at(i) == '+'.to_int() {
+      i = i + 1
+    }
+    if i >= n {
+      return None
+    }
+    let mut ev = 0
+    while i < n {
+      let c = s.code_unit_at(i)
+      if c < zero || c > nine {
+        return None
+      }
+      if ev < 10000 {
+        ev = ev * 10 + (c - zero)
+      }
+      i = i + 1
+    }
+    exp = exp + sign * ev
+  }
+  // (trim leading & trailing zeros; trailing zeros absorbed into exp)
+  let mut start = 0
+  while start < digits.length() && digits[start] == 0 {
+    start = start + 1
+  }
+  if start == digits.length() {
+    return None
+  }
+  let mut end = digits.length()
+  while end > start && digits[end - 1] == 0 {
+    end = end - 1
+    exp = exp + 1
+  }
+  if end - start > 24 {
+    return None
+  }
+  // (pack significant digits into base-10^9 limbs)
+  let limbs : Array[Int64] = []
+  let mut pos = end
+  while pos > start {
+    let chunk_start = if pos - 9 > start { pos - 9 } else { start }
+    let mut chunk = 0L
+    for k in chunk_start..<pos {
+      chunk = chunk * 10L + digits[k].to_int64()
+    }
+    limbs.push(chunk)
+    pos = chunk_start
+  }
+  Some((amount_limbs_trim(limbs), exp))
+}
+
+///| Convert strict raw user input `raw` by a dynamic `Double` `rate` (`!invert`: `raw * rate`, `invert`: `raw / rate`)
+///| using the single bounded decimal rounding core.
+fn amount_convert_rate(raw : String, rate : Double, invert~ : Bool = false, places~ : Int = 2) -> Option[String] {
+  guard amount_parse_rate(rate) is Some((r_limbs, r_exp)) else { return None }
+  if raw == "" {
+    return Some("")
+  }
+  guard amount_parse_raw_strict(raw) is Some((units, raw_places)) else { return None }
+  if invert {
+    amount_bounded_round(units, [1L], r_limbs, -raw_places - r_exp, places)
+  } else {
+    amount_bounded_round(units, r_limbs, [1L], -raw_places + r_exp, places)
+  }
+}
+
+///| Convert strict raw user input `raw` by exact positive rational `(n1 * n2) / (d1 * d2)` via the single bounded core
+///| (handles full 18-digit inputs without `Int64` intermediate overflow).
+fn amount_convert_rational(
+  raw : String,
+  n1 : Int64,
+  n2 : Int64,
+  d1 : Int64,
+  d2 : Int64,
+  places : Int,
+) -> Option[String] {
+  if n1 <= 0L || n2 <= 0L || d1 <= 0L || d2 <= 0L {
+    return None
+  }
+  if raw == "" {
+    return Some("")
+  }
+  guard amount_parse_raw_strict(raw) is Some((units, raw_places)) else { return None }
+  let num = amount_limbs_mul(amount_limbs_of_i64(n1), amount_limbs_of_i64(n2))
+  let den = amount_limbs_mul(amount_limbs_of_i64(d1), amount_limbs_of_i64(d2))
+  amount_bounded_round(units, num, den, -raw_places, places)
+}
+
+///| Exact decimal comparison of two non-negative raw strings (`""` treated as `0`): `-1`, `0`, or `1`.
+fn amount_compare_raw(a : String, b : String) -> Int {
+  let split = fn(raw : String) -> (String, String) {
+    let clean = amount_raw(raw)
+    let (w_raw, f_raw) = match amount_point_at(clean) {
+      Some(dot) => (clean.slice(0, dot), clean.slice(dot + 1, clean.length()))
+      None => (clean, "")
+    }
+    let mut w0 = 0
+    while w0 < w_raw.length() && w_raw.code_unit_at(w0) == '0'.to_int() {
+      w0 = w0 + 1
+    }
+    let mut f1 = f_raw.length()
+    while f1 > 0 && f_raw.code_unit_at(f1 - 1) == '0'.to_int() {
+      f1 = f1 - 1
+    }
+    (w_raw.slice(w0, w_raw.length()), f_raw.slice(0, f1))
+  }
+  let (wa, fa) = split(a)
+  let (wb, fb) = split(b)
+  if wa.length() != wb.length() {
+    return if wa.length() < wb.length() { -1 } else { 1 }
+  }
+  for i in 0..<wa.length() {
+    let ca = wa.code_unit_at(i)
+    let cb = wb.code_unit_at(i)
+    if ca != cb {
+      return if ca < cb { -1 } else { 1 }
+    }
+  }
+  let n = if fa.length() > fb.length() { fa.length() } else { fb.length() }
+  for i in 0..<n {
+    let ca = if i < fa.length() { fa.code_unit_at(i) } else { '0'.to_int() }
+    let cb = if i < fb.length() { fb.code_unit_at(i) } else { '0'.to_int() }
+    if ca != cb {
+      return if ca < cb { -1 } else { 1 }
+    }
+  }
+  0
+}

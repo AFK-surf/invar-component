@@ -1,0 +1,303 @@
+///| A number pad (HIG › Keyboards, a custom input view): a keypad of its own for an amount or a code (`AmountField`,
+///| a one-time code), three keys across and four down: `1` to `9`, then the decimal mark (or an empty place), `0` and
+///| delete, in one of two looks (`NumberPadStyle`) over one kernel of presses, holds and ticks:
+///|
+///| - `Minimal` (the default): no box at rest, the keys a bare grid (`number_key_min_h`, `64pt` rows), each digit in
+///|   Large Title semibold tabular figures; pressed, a disc of the theme's press wash comes up behind it as it sinks.
+///|   Delete is the filled `delete-left`.
+///| - `Keypad`: the system keypad's tray (the well grey, `r_l`) holding solid raised keys (`r_s`, lifted a little,
+///|   `number_key_h` tall, `number_key_gap` apart), each digit in Title 1 semibold over its letters (`letters`: `2 ABC`
+///|   … `9 WXYZ`); the decimal mark and the filled delete stand bare on the tray, washed as they are pressed.
+///|
+///| Every key is a `Pressable`: it sinks and is washed the moment the finger comes down, types as it lifts with a
+///| key's light tap (`Haptic::Tap`, the system keyboard's own), and nothing is typed when the finger slides off before
+///| it lifts or a scroll takes it. Delete held
+///| still for `ui::long_press_ms` deletes on by itself, ever faster (`number_delete_repeat_first`, each wait
+///| `number_delete_repeat_quicken` of the one before, never under `number_delete_repeat_least`), a tick each, until
+///| the finger lifts or slides off, there is nothing left to delete (`can_delete`), the pad is disabled or taken down:
+///| each of these calls the next delete off at once, and a hold that deleted deletes nothing more as it lifts. At rest
+///| it draws no frame. Delete is drawn at `press_off_alpha` while there is nothing to delete; the whole pad while
+///| `disabled`. No glass.
+
+import "mobile_tokens"
+import "signals"
+import "view"
+
+///| How the pad looks: a bare grid (`Minimal`) or the system keypad's tray of raised keys (`Keypad`).
+#derive(Eq)
+pub enum NumberPadStyle {
+  Minimal
+  Keypad
+}
+
+///| A style's key height.
+fn number_pad_key_h(style : NumberPadStyle) -> Double {
+  if style == Keypad { mobile_tokens::number_key_h } else { mobile_tokens::number_key_min_h }
+}
+
+///| What a key of the pad types.
+#derive(Eq)
+pub enum NumberKey {
+  Digit(Int)
+  Decimal
+  Delete
+}
+
+///| `text` after `self` is typed at its end: a digit put on (a lone `0` taken over by the digit; none past `most`
+///| digits or `places` digits after the mark, `-1` none said), the mark put on once (`0` before it when it comes first;
+///| none where `places` is `0`), the last character taken off by delete. `mark` is one character (`.` or `,`).
+pub fn NumberKey::apply(self : NumberKey, text : String, places~ : Int = -1, most~ : Int = 12, mark~ : String = ".") -> String {
+  let n = text.length()
+  let m = if mark.length() > 0 { mark.code_unit_at(0) } else { '.'.to_int() }
+  let mut at = -1
+  let mut digits = 0
+  for i in 0..<n {
+    let u = text.code_unit_at(i)
+    if u == m && at < 0 {
+      at = i
+    }
+    if u >= '0'.to_int() && u <= '9'.to_int() {
+      digits = digits + 1
+    }
+  }
+  match self {
+    Delete => number_pad_units(text, if n > 0 { n - 1 } else { 0 }, "")
+    Decimal =>
+    if at >= 0 || places == 0 {
+      text
+    } else if n == 0 {
+      "0" + mark
+    } else {
+      text + mark
+    }
+    Digit(d) =>
+    if d < 0 || d > 9 || digits >= most || (at >= 0 && places >= 0 && n - at - 1 >= places) {
+      text
+    } else if text == "0" {
+      d.to_string()
+    } else {
+      text + d.to_string()
+    }
+  }
+}
+
+///| The first `k` UTF-16 units of `text`, then `tail`.
+fn number_pad_units(text : String, k : Int, tail : String) -> String {
+  let sb = StringBuilder::new()
+  for i in 0..<k {
+    sb.write_char(text.code_unit_at(i).unsafe_to_char())
+  }
+  sb.write_string(tail)
+  sb.to_string()
+}
+
+///| One key's place in a row of the pad: a target sharing the row with the other two, its box the style's key height.
+fn number_pad_place(row : view::View, style : NumberPadStyle, build : (view::View) -> Unit) -> Unit {
+  let _ = row.box(fn(cell : view::View) -> Unit {
+    let _ = gives_way(cell).min_height(view::Live::Is(Some(number_pad_key_h(style))))
+    build(cell)
+  })
+}
+
+///| A bare key's face in `style`: the whole key's box, and inside it what the press washes (a disc as tall as the key,
+///| in its middle, for `Minimal`; the box itself, `r_s`, on the keypad's tray), `inner` drawn in it.
+fn number_pad_bare(face : view::View, style : NumberPadStyle, inner : (view::View) -> Unit) -> Unit {
+  let h = number_pad_key_h(style)
+  let _ = face.height(view::Live::Is(Some(h))).fills_across(view::Live::Is(true)).center()
+  if style == Keypad {
+    pressable_wash(face, by=face, feel=PressFeel::RowWash, radius=SurfaceRadius::R(mobile_tokens::number_key_r))
+    inner(face)
+  } else {
+    let _ = face.box(fn(disc : view::View) -> Unit {
+      let _ = disc.fixed(h, h).center().points(view::Live::Is(false))
+      pressable_wash(disc, by=face, feel=PressFeel::RowWash, radius=SurfaceRadius::Capsule)
+      inner(disc)
+    })
+  }
+}
+
+///| A digit key `d` in `style`: a bare digit in Large Title semibold (`Minimal`), or a raised key over the tray with its
+///| digit in Title 1 semibold over its letters where `letters` says so (`Keypad`).
+fn number_pad_digit(row : view::View, d : Int, style : NumberPadStyle, letters : Bool, on_key : (NumberKey) -> Unit, disabled : () -> Bool) -> Unit {
+  number_pad_place(row, style, fn(cell) {
+    let _ = Pressable(cell, label=fn() { d.to_string() }, on_press=fn() { on_key(NumberKey::Digit(d)) }, haptic=Haptic::Tap, disabled~, children=fn(face : view::View) -> Unit {
+      if style == Keypad {
+        let _ = face.height(view::Live::Is(Some(mobile_tokens::number_key_h))).fills_across(view::Live::Is(true))
+        let key_fill = fn() { mobile_tokens::number_keypad_key(mobile_tokens::theme(face)) }
+        let _ = Surface(face, kind=SurfaceKind::Raised, radius=SurfaceRadius::R(mobile_tokens::number_key_r), fill_by=key_fill, children=fn(k : view::View) -> Unit {
+          let _ = k.fill().center()
+          pressable_tint(k, by=face, fn(_th) { key_fill() }, radius=SurfaceRadius::R(mobile_tokens::number_key_r))
+          let _ = k.box(fn(fig : view::View) -> Unit {
+            let _ = numeral_face_on(fig)
+            let _ = Title(fig, text=fn() { d.to_string() }, level=1, weight=mobile_tokens::w_semibold, tabular=true, centered=true, lines=Lines::Clip).words_trim(view::Live::Is(true))
+          })
+          let under = mobile_tokens::number_key_letters(d)
+          if letters && (under != "" || d == 1) {
+            // (`1` keeps the line its letters would take, so every digit stands at one height)
+            let _ = Label(k, text=fn() { under }, style=mobile_tokens::TextStyle::Caption1, weight=mobile_tokens::w_semibold, centered=true, lines=Lines::Clip)
+          }
+        })
+      } else {
+        number_pad_bare(face, style, fn(disc) {
+          let _ = numeral_face_on(disc)
+          let _ = Title(disc, text=fn() { d.to_string() }, level=0, weight=mobile_tokens::w_semibold, tabular=true, centered=true, lines=Lines::Clip).words_trim(view::Live::Is(true))
+        })
+      }
+    })
+  })
+}
+
+///| The decimal key: its mark bare over the key's box, washed as it is pressed.
+fn number_pad_decimal(row : view::View, style : NumberPadStyle, mark : String, label : String, on_key : (NumberKey) -> Unit, disabled : () -> Bool) -> Unit {
+  number_pad_place(row, style, fn(cell) {
+    let _ = Pressable(cell, label=fn() { label }, on_press=fn() { on_key(NumberKey::Decimal) }, haptic=Haptic::Tap, disabled~, children=fn(face : view::View) -> Unit {
+      number_pad_bare(face, style, fn(disc) {
+        let _ = numeral_face_on(disc)
+        let _ = Title(disc, text=fn() { mark }, level=0, weight=mobile_tokens::w_semibold, centered=true, lines=Lines::Clip).words_trim(view::Live::Is(true))
+      })
+    })
+  })
+}
+
+///| The delete key: its glyph bare over the key's box, washed as it is pressed, faded and taking no press while there
+///| is nothing to delete; held still it deletes on by itself (`number_pad_repeats`).
+fn number_pad_delete(row : view::View, style : NumberPadStyle, label : String, on_key : (NumberKey) -> Unit, can_delete : () -> Bool, disabled : () -> Bool) -> Unit {
+  // (a hold that deleted by itself: its lift deletes no more)
+  let repeated = signals::ref_new(false)
+  let off = fn() { disabled() || !can_delete() }
+  number_pad_place(row, style, fn(cell) {
+    let _ = Pressable(
+      cell,
+      label=fn() { label },
+      on_press=fn() {
+        if repeated.v {
+          repeated.v = false
+        } else {
+          mobile_tokens::haptic_tap()
+          on_key(NumberKey::Delete)
+        }
+      },
+      disabled=off,
+      children=fn(face : view::View) -> Unit {
+        number_pad_repeats(face, off, repeated, fn() { on_key(NumberKey::Delete) })
+        number_pad_bare(face, style, fn(disc) {
+          let g = Glyph(disc, name="delete-left-filled", size=mobile_tokens::number_key_glyph, weight=.Medium, optical=true)
+          // (nothing to delete: the glyph fades to `press_off_alpha` over the key's box, on `m_choose` from where it is)
+          let faded = mobile_tokens::way_on(g, fn() { !disabled() && !can_delete() }, tint_by=fn() {
+            (1.0 - mobile_tokens::press_off_alpha) * mobile_tokens::fade_tint(surface_fill_here(g), mobile_tokens::theme(g).ink)
+          })
+          let _ = g.alpha(view::Live::By(fn() { 1.0 - (1.0 - mobile_tokens::press_off_alpha) * faded.shown(g) }))
+        })
+      },
+    )
+  })
+}
+
+///| The delete key `face` deleting by itself while held still on it (`pressable_held`): `go` once
+///| `number_delete_repeat_after` (`ui::long_press_ms`) has passed, then on quicker waits, a tick each, till the finger
+///| lets go, slides off, or `off` says there is nothing to delete (or the pad is disabled); `repeated` says it deleted
+///| so. Each delete is a moment of the tree's clock, no frame's; taken down, the next is called off with it.
+fn number_pad_repeats(face : view::View, off : () -> Bool, repeated : signals::Ref[Bool], go : () -> Unit) -> Unit {
+  let pending : signals::Ref[() -> Unit] = signals::ref_new(fn() { })
+  let stop = fn() {
+    (pending.v)()
+    pending.v = fn() { }
+  }
+  face.reacts(fn() { pressable_held(face) }, fn(now : Bool) -> Unit {
+    stop()
+    if now && signals::untracked(fn() { face.window_held() }) {
+      repeated.v = false
+      number_pad_step(face, face.cause_at() + mobile_tokens::number_delete_repeat_after, mobile_tokens::number_delete_repeat_first, off, repeated, pending, go)
+    }
+  }, at_start=false)
+  // (nothing left to delete, or disabled, mid-hold: the next delete called off at once)
+  face.reacts(off, fn(now : Bool) -> Unit {
+    if now {
+      stop()
+    }
+  }, at_start=false)
+  let _ = face.owns(stop)
+}
+
+///| A delete of `face` held still said at `at`, the next `wait` after it, `pending` calling it off.
+fn number_pad_step(
+  face : view::View,
+  at : Double,
+  wait : Double,
+  off : () -> Bool,
+  repeated : signals::Ref[Bool],
+  pending : signals::Ref[() -> Unit],
+  go : () -> Unit,
+) -> Unit {
+  pending.v = face.at_moment(at, fn() {
+    pending.v = fn() { }
+    if signals::untracked(fn() { pressable_held(face) && face.window_held() }) && !signals::untracked(off) {
+      repeated.v = true
+      mobile_tokens::haptic_tap()
+      go()
+      if !signals::untracked(off) {
+        number_pad_step(face, at + wait, mobile_tokens::number_delete_next_wait(wait), off, repeated, pending, go)
+      }
+    }
+  })
+}
+
+///| A number pad typing into what `on_key` is told (`NumberKey::apply` puts a key on a field's words), looking as
+///| `style` says (`Minimal`, a bare grid, unless said). `letters` (`Keypad`): each digit's letters under it, as a
+///| phone's keypad has them. `decimal`: the key left of `0` types `mark` (said `decimal_label`), else that place stays
+///| empty (a code's pad). `can_delete` (followed): whether there is anything to delete; delete takes no press and is
+///| drawn faded while there is not. `delete_label`: what a screen reader calls delete. `disabled`: the whole pad drawn
+///| at `press_off_alpha`, taking no press, a hold of delete called off.
+#render_thread
+pub fn NumberPad(
+  parent : view::View,
+  on_key~ : (NumberKey) -> Unit,
+  style~ : NumberPadStyle = NumberPadStyle::Minimal,
+  letters~ : Bool = false,
+  decimal~ : Bool = false,
+  mark~ : String = ".",
+  decimal_label~ : String = "Decimal point",
+  delete_label~ : String = "Delete",
+  can_delete~ : () -> Bool = fn() { true },
+  disabled~ : () -> Bool = fn() { false },
+  label~ : String = "Number pad",
+) -> view::View {
+  let rows = fn(pad : view::View) -> Unit {
+    let gap = if style == NumberPadStyle::Keypad { mobile_tokens::number_key_gap } else { 0.0 }
+    let _ = pad.gap(view::Live::Is(gap))
+    for r in 0..<3 {
+      let _ = pad.box(fn(row : view::View) -> Unit {
+        let _ = row.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0)).gap(view::Live::Is(gap))
+        for c in 0..<3 {
+          number_pad_digit(row, r * 3 + c + 1, style, letters, on_key, disabled)
+        }
+      })
+    }
+    let _ = pad.box(fn(row : view::View) -> Unit {
+      let _ = row.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0)).gap(view::Live::Is(gap))
+      if decimal {
+        number_pad_decimal(row, style, mark, decimal_label, on_key, disabled)
+      } else {
+        number_pad_place(row, style, fn(_cell) { () })
+      }
+      number_pad_digit(row, 0, style, letters, on_key, disabled)
+      number_pad_delete(row, style, delete_label, on_key, can_delete, disabled)
+    })
+  }
+  parent.box(fn(pad : view::View) -> Unit {
+    let _ = pad
+    .fills_across(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
+    said_group(pad, label)
+    if style == NumberPadStyle::Keypad {
+      let _ = Surface(pad, kind=SurfaceKind::Well, radius=SurfaceRadius::R(mobile_tokens::r_l), children=fn(tray : view::View) -> Unit {
+        let t = mobile_tokens::number_tray_pad
+        let _ = tray.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0)).padding(view::Live::Is((t, t, t, t)))
+        rows(tray)
+      })
+    } else {
+      rows(pad)
+    }
+  })
+}

@@ -2,19 +2,22 @@
 
 `invar-component` itself is licensed under the MIT License (see [`LICENSE`](LICENSE)).
 
-The multi-library icon engine in `packages/desktop_icon_pack/` bundles vector glyph outlines extracted from four
-permissively licensed open-source icon libraries (`scripts/gen_desktop_icons.py`, mapping table
-`scripts/desktop_icon_map.txt`). Each upstream library retains its own copyright notice and license below.
+The icon engines in `packages/desktop_icon_pack/` and `packages/mobile_icon_pack/` bundle vector glyph outlines
+extracted from permissively licensed open-source icon libraries (`scripts/gen_desktop_icons.py`,
+`scripts/desktop_icon_map.txt`, `scripts/gen_lucide_pack.py`, `scripts/lucide_map.txt`). Bundled Inter and Barlow
+font subsets live under `packages/{desktop,mobile}_{tokens,ui}/fonts/`. Each upstream library and font retains its own
+copyright notice and license below.
 
-> **Build-time private icon hook (`INVAR_DESKTOP_ICONS=central`)**: No licensed or commercial icon data is committed to
-> or redistributed in this repository. The optional `scripts/deps_desktop_icons.sh` hook replaces only the local
-> git-ignored/skip-worktree `data_lucide.pion` slot during internal builds.
+> **Build-time private icon hooks (`INVAR_DESKTOP_ICONS=central`, `INVAR_MOBILE_ICONS=central`)**: No licensed or
+> commercial icon data (such as Central Icons by Iconists) is committed to or redistributed in this repository. The
+> optional `scripts/deps_desktop_icons.sh` and `scripts/deps_mobile_icons.sh` hooks replace only the local
+> `data_lucide.pion` / `pack.pion` slot during internal builds.
 
 ---
 
 ## 1. Lucide Icons (`lucide-static@1.94.0`)
 
-- **Files**: `packages/desktop_icon_pack/src/data_lucide.pion`
+- **Files**: `packages/desktop_icon_pack/src/data_lucide.pion`, `packages/mobile_icon_pack/src/pack.pion`
 - **Source**: <https://lucide.dev/> / <https://github.com/lucide-icons/lucide> (npm `lucide-static@1.94.0`)
 - **License**: ISC License (Feather-derived icons retain the MIT License below)
 - **Copyright**:
@@ -352,3 +355,12 @@ SOFTWARE.
    See the License for the specific language governing permissions and
    limitations under the License.
 ```
+
+---
+
+## 5. Bundled Fonts (SIL Open Font License 1.1)
+
+- **Inter**: `packages/desktop_tokens/fonts/OFL-Inter.txt`, `packages/mobile_tokens/fonts/OFL-Inter.txt`
+  - Copyright 2016 The Inter Project Authors (<https://github.com/rsms/inter>), SIL Open Font License 1.1.
+- **Barlow**: `packages/desktop_ui/fonts/OFL-Barlow.txt`, `packages/mobile_ui/fonts/OFL-Barlow.txt`
+  - Copyright 2017 The Barlow Project Authors (<https://github.com/jpt/barlow>), SIL Open Font License 1.1.

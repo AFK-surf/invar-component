@@ -1,0 +1,209 @@
+///| A rating indicator (HIG › Rating indicators): a row of stars, filled in gold up to the value (half a star where it
+///| rates by halves), the rest an outline in the tertiary ink. Given `on_change` it takes a finger: each star a finger's
+///| reach wide (`44pt`, `48dp` on Android) in a row as tall; without, `small` stars (`16pt`, `2pt` apart) only show it.
+///|
+///| A tap on a star rates it (on its left half, half a star less where it rates by halves). A finger gone sideways past
+///| the slop (`View::claims`, the row's own axis) scrubs: the rating follows the star under the finger, however far it
+///| strays up or down meanwhile; up and down from the first is left to what scrolls round it. Each new rating a finger
+///| makes plays the selection tick and pops the star it comes to (it swells `rating_pop` from still and settles back
+///| to still on one spring, `rating_pop_bump`; popped again on its way it goes on from as swollen as it is drawn, never
+///| jumping); the stars fill along one way (`m_choose`) from where they are drawn, so a
+///| new rating on its way turns there. Fill and pop are the compositor's (`moved_by_way`, a scale): nothing is laid out
+///| as they go and nothing drawn at rest. With motion reduced the stars fill at once and nothing pops. While
+///| `disabled` it draws at `press_off_alpha`, takes no tap, drag or step and says so. A screen reader hears a slider
+///| stepped a star (or half) at a time, or, showing only, a meter.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| How a rating is said: `4` or `3.5`.
+pub fn rating_said(v : Double) -> String {
+  let halves = (v * 2.0).round().to_int()
+  if halves % 2 == 0 {
+    (halves / 2).to_string()
+  } else {
+    "\{halves / 2}.5"
+  }
+}
+
+///| The rating a finger `x` points along a row of `count` stars each `cell` wide (from the row's start) gives: the star
+///| under it, half a star less on its left half where it rates by `half`; past the start nothing, past the end all.
+pub fn rating_at(x : Double, cell : Double, count : Int, half : Bool) -> Double {
+  if !(cell > 0.0) || !(x > 0.0) {
+    return 0.0
+  }
+  let u = x / cell
+  let k = if half { (u * 2.0).ceil() / 2.0 } else { u.ceil() }
+  mobile_tokens::rating_snap(k, count, half)
+}
+
+///| A rating called `label` of `value` (`0 … count`), on halves where `half` says. `on_change` (told each new rating a
+///| finger or a screen reader makes) makes it one a finger rates; `small` shows it only, in the small stars.
+#render_thread
+pub fn RatingIndicator(
+  parent : view::View,
+  value~ : () -> Double,
+  on_change? : (Double) -> Unit,
+  label~ : String = "Rating",
+  count~ : Int = mobile_tokens::rating_count,
+  half~ : Bool = false,
+  small~ : Bool = false,
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  let rates = on_change is Some(_) && !small
+  let now = fn() { mobile_tokens::rating_snap(value(), count, half) }
+  let star = if small { mobile_tokens::rating_star_small } else { mobile_tokens::rating_star }
+  parent.box(fn(row : view::View) -> Unit {
+    let cell = if rates { hit_of(row) } else { star }
+    // (as wide as its stars, at the start of what holds it: a finger past the last star rates nothing)
+    let _ = row
+    .row(view::Live::Is(true))
+    .lined_up(view::Live::Is(Some(view::Along::Start)))
+    .shrink(view::Live::Is(0.0))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::Is(if rates { 0.0 } else { mobile_tokens::rating_gap_small }))
+    .group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
+    // (how many stars are drawn filled, `0 … count`: every star's fill from it, sprung from where it is drawn)
+    let level = motion::NodeWay::new(signals::untracked(now))
+    row.reacts(now, fn(v : Double) -> Unit {
+      if level.target() != v {
+        mobile_tokens::go_way(level, row, v, mobile_tokens::m_choose, reach=star, tint=0.0)
+      }
+    }, at_start=false)
+    // (each star's pop: at rest at `1`, its end; set off again from as swollen as it is drawn)
+    let pops : Array[motion::NodeWay] = []
+    for i = 0; i < count; i = i + 1 {
+      let pop = motion::NodeWay::new(1.0)
+      pops.push(pop)
+      let k = i.to_double()
+      let _ = row.box(fn(c : view::View) -> Unit {
+        let _ = c.fixed(cell, if rates { cell } else { star }).center().points(view::Live::Is(false))
+        let _ = c.box(fn(s : view::View) -> Unit {
+          let _ = s
+          .fixed(star, star)
+          .scale(view::Live::By(fn() { 1.0 + mobile_tokens::rating_pop * mobile_tokens::rating_pop_bump(pop.shown(s)) }), about=view::Pivot::At(0.5, 0.5), moves_besides=false)
+          let _ = Glyph(s, name="star", size=star, ink_by=fn() { mobile_tokens::rating_off(mobile_tokens::theme(s)) })
+          // (the gold star seen through a window as wide as its share of the level: the window slid back by what is
+          // left, the star slid on as far, so it stays put as the window opens)
+          let fill = fn(t : Double) -> Double {
+            let f = level.value_at(t) - k
+            if f > 0.0 {
+              if f < 1.0 { f } else { 1.0 }
+            } else {
+              0.0
+            }
+          }
+          let _ = s.box(fn(win : view::View) -> Unit {
+            let _ = win.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).clips(view::Live::Is(true))
+            let _ = win.box(fn(pane : view::View) -> Unit {
+              let _ = pane.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).clips(view::Live::Is(true))
+              let _ = mobile_tokens::moved_by_way(pane, level, fn(w : Double, _h : Double, t : Double) -> (Double, Double) { ((fill(t) - 1.0) * w, 0.0) })
+              let g = Glyph(pane, name="star-filled", size=star, ink_by=fn() { mobile_tokens::rating_on(mobile_tokens::theme(pane)) })
+              let _ = mobile_tokens::moved_by_way(g, level, fn(w : Double, _h : Double, t : Double) -> (Double, Double) { ((1.0 - fill(t)) * w, 0.0) })
+            })
+          })
+        })
+      })
+    }
+    match on_change {
+      Some(tell) if rates => rating_takes(row, cell, count, half, now, tell, pops, disabled, label)
+      _ => {
+        let _ = row.says(view::Live::By(fn() {
+          let v = now()
+          Some(view::said(view::Role::Meter, label~, value="\{rating_said(v)} of \{count}", range=(0.0, v, count.to_double())))
+        }))
+      }
+    }
+  })
+}
+
+///| `row` (its stars `cell` wide) made to take a finger, a key and a screen reader's step, telling `tell` each new rating
+///| and popping the star it comes to.
+fn rating_takes(
+  row : view::View,
+  cell : Double,
+  count : Int,
+  half : Bool,
+  now : () -> Double,
+  tell : (Double) -> Unit,
+  pops : Array[motion::NodeWay],
+  disabled : () -> Bool,
+  label : String,
+) -> Unit {
+  let put = fn(v : Double) {
+    if signals::untracked(disabled) {
+      return
+    }
+    let next = mobile_tokens::rating_snap(v, count, half)
+    if next == signals::untracked(now) {
+      return
+    }
+    tell(next)
+    mobile_tokens::haptic_select()
+    // (the star it comes to pops; none with motion reduced)
+    let k = next.ceil().to_int() - 1
+    if k >= 0 && k < pops.length() && !signals::untracked(ui::reduced_motion) {
+      let pop = pops[k]
+      let at = row.cause_at()
+      pop.go_from(row, mobile_tokens::rating_pop_from(pop.value_at(at)), 1.0, mobile_tokens::m_rating_pop, at~)
+    }
+  }
+  let along = fn(wx : Double) -> Double {
+    let (rx, _, _, _) = row.rect()
+    rating_at(wx - rx, cell, count, half)
+  }
+  // (a tap: the star where the finger went down)
+  let _ = pressable(row, label=fn() { label }, on_press=fn() {
+    let (wx, _) = signals::untracked(fn() { row.window_down_point() })
+    put(along(wx))
+  }, feel=PressFeel::None, disabled=disabled, role=view::Role::Slider)
+  let step = if half { 0.5 } else { 1.0 }
+  let _ = row
+  .says(view::Live::By(fn() {
+    let v = now()
+    let off = disabled()
+    Some(
+      view::said(
+        view::Role::Slider,
+        label~,
+        value="\{rating_said(v)} of \{count}",
+        range=(0.0, v, count.to_double()),
+        actions=if off { [] } else { [view::Action::Increment, view::Action::Decrement] },
+        disabled=off,
+      ),
+    )
+  }))
+  .on_step(fn(by : Int) { put(signals::untracked(now) + by.to_double() * step) })
+  // (sideways past the slop, a scrub: the star under the finger, wherever it strays up or down; up and down first is
+  // what scrolls round it's)
+  let scrubbing = signals::ref_new(false)
+  let _ = row.owns(fn() { scrubbing.v = false })
+  let _ = row
+  .claims(
+    fn(dx : Double, dy : Double) -> Bool { !signals::untracked(disabled) && dx.abs() > mobile_tokens::press_slop() && dx.abs() > dy.abs() },
+    from=fn(_x : Double, _y : Double) -> Bool { !signals::untracked(disabled) },
+  )
+  .on_drag(whole=true, fn(d : view::Drag) -> Unit {
+    match d.kind {
+      view::DragIs::Down => scrubbing.v = false
+      view::DragIs::Moved => {
+        if signals::untracked(disabled) {
+          scrubbing.v = false
+          return
+        }
+        scrubbing.v = true
+        put(along(d.wx))
+      }
+      view::DragIs::Up => {
+        if scrubbing.v {
+          put(along(d.wx))
+        }
+        scrubbing.v = false
+      }
+      view::DragIs::Off => scrubbing.v = false
+    }
+  })
+}
