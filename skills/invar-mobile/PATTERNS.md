@@ -7,7 +7,9 @@ names, and the test blocks run green. Component arguments are in [CATALOG.md](CA
 
 These recipes are structure and behaviour: Layer A ([SKILL.md](SKILL.md), "Two layers"). None of them names a
 colour, a corner or a spring, so each is drawn in the library's default look or in a product's by what the app's
-root provides, unchanged (section 11).
+root provides, unchanged (section 11). Where a recipe says "capsule", "borderless" or "floating", that is the
+default look's drawing of it: a product's preset may draw the same button as a rounded key on a lip, the same
+field with one crisp line, the same tab bar docked with names, and the recipe does not change by a line.
 
 All blocks assume a package with `[render_thread] enabled = true` and these imports:
 
@@ -41,6 +43,16 @@ seems to need a style call, the component is missing an argument or the wrong co
 goes under). A sheet opened over it sinks and fades the tab bar through the shared `SheetPresence`. The selected tab draws its
 filled glyph and the others their outline: that is the library's doing, say only `icon`. `NavStack` wraps the shell so
 a pushed page covers the tab bar, as a system push does.
+
+What the bar is belongs to the look, not to this code. Under a preset that says
+`with_tab_bar(mobile_tokens::TabBarStyle::Docked, labels=true)` (`oled_banking()` and `vivid_money(…)` do) the same
+`MobileShell` draws the system's bar across the foot: 49pt over the home indicator, a rule over it, each tab's name
+under its glyph, the chosen one in the accent, the action an accent disc in a slot at its end, no soft edge over it
+(nothing passes under a solid bar). Each page's room under its last row follows by itself. A `TabItem`'s label is
+therefore always a real name, short enough for a fifth of a 320pt screen: a screen reader says it in every look,
+and a docked look shows it. On a narrow screen the floating capsule fits itself too (its sides come in from 28,
+then its action circle is a finger's least), so five tabs and an action hold at 320pt without a page doing
+anything.
 
 ```pion
 ///| The scroll a tab's page sits on, found once its column is laid out (the shell keeps each tab's scroll to itself;
@@ -140,9 +152,10 @@ pub fn MyApp(parent : view::View) -> view::View {
 }
 ```
 
-Never: a full-width tab bar with a top rule, labels under tab glyphs you draw yourself, a tab that slides its page in
-(tabs switch at once and come back where they were left), a tab bar you hide by unmounting (a sheet sinks and fades it
-through `SheetPresence`).
+Never: a tab bar of your own drawing (a full-width bar with a top rule, labels under tab glyphs: where the product's
+bar is that, its preset says so and `MobileShell` draws it), a tab that slides its page in (tabs switch at once and
+come back where they were left), a tab bar you hide by unmounting (a sheet sinks and fades it through
+`SheetPresence`), a room under a page's last row written by hand (the shell keeps it, floating or docked).
 
 ## 2. Push for hierarchy
 
@@ -190,8 +203,9 @@ says "task", not "deeper").
 ## 3. A sheet for a self-contained task
 
 A sheet is for a task with a start and an end that leaves the person where they were: create, edit, pick, filter. Its
-head is balanced: a quiet × at its start, its title centred, an accent ✓ at its end. Inputs are borderless wells:
-`TextField(style=InRow)` in a `WellGroup` (or `Filled` standing alone), never an outlined box. A choice among a few is
+head is balanced: a quiet × at its start, its title centred, an accent ✓ at its end. Inputs are filled wells:
+`TextField(style=InRow)` in a `WellGroup` (or `Filled` standing alone), never a box you outline. (In a look of crisp
+edges the group and a field standing alone keep the look's one line; a field inside the group still has none.) A choice among a few is
 a menu out of a `MenuRow`; among many, a `SelectField` opening a `SelectSheet`. Neither is a dropdown.
 
 ```pion
@@ -421,8 +435,37 @@ pub fn MyDot(parent : view::View, label~ : String, on_press~ : () -> Unit) -> vi
 }
 ```
 
+A component of your own that is a button in all but name follows the look the same way `Button` does, through the
+same four helpers, and never by reading a preset's field: its corner is `SurfaceRadius::Key(h)` (round ends, or the
+look's rounded key), its ground the accent's fill under `Ink::OnAccentFill` (the brand's own colour and ink in a
+vivid look), its press `pressable_sink_of(still=…)` with `pressable_key_lip` (a sink, or in a tactile look a key
+going down into its lip), its words' weight `display_commit_weight`. Written so, it needs no change for any look.
+
+```pion
+///| A key of your own (an atom): `label` on the accent's fill, shaped, lipped and weighted as the look says.
+#render_thread
+pub fn MyKey(parent : view::View, label~ : String, on_press~ : () -> Unit) -> view::View {
+  let h = mobile_tokens::btn_m
+  mobile_ui::Pressable(parent, label=fn() { label }, on_press~, feel=mobile_ui::PressFeel::None, haptic=mobile_ui::Haptic::Tap, children=fn(hit : view::View) -> Unit {
+    let _ = mobile_ui::Surface(hit, kind=mobile_ui::SurfaceKind::Pill, radius=mobile_ui::SurfaceRadius::Key(h), fill_by=fn() { mobile_tokens::theme(hit).accent_fill }, children=fn(cap : view::View) -> Unit {
+      // (in a tactile look it does not shrink: it goes down into the lip under it)
+      mobile_ui::pressable_sink_of(cap, by=hit, still=fn() { mobile_tokens::tactile(mobile_tokens::theme(cap)) })
+      mobile_ui::pressable_key_lip(cap, by=hit, fn(th) { th.accent_fill })
+      let _ = cap.height(view::Live::Is(Some(h))).center().points(view::Live::Is(false))
+      let _ = mobile_ui::Padded(cap, x=mobile_tokens::Spacing::X2l, children=fn(c : view::View) -> Unit {
+        let _ = mobile_ui::Label(c, text=fn() { label }, style=mobile_tokens::TextStyle::Body, ink=mobile_ui::Ink::OnAccentFill, weight_by=fn() {
+          mobile_tokens::display_commit_weight(mobile_tokens::theme(c), mobile_tokens::w_commit)
+        })
+      })
+    })
+  })
+}
+```
+
 Never: `on_press` on a bare node, a press look read from `pressed()` (read `press_shown()`, which is what the
-helpers above do), a literal `dx` / `dy` to centre a glyph (`optical=true`), a hover-only state.
+helpers above do), a literal `dx` / `dy` to centre a glyph (`optical=true`), a hover-only state, a corner, a border
+or a lip written for one product's look (`th.preset.button_shape` read in a component is the same mistake as a
+colour literal: build on the helper that already follows it).
 
 ## 9. A phone on a wide window
 
@@ -455,8 +498,8 @@ two levels side by side is `SplitView`: a sidebar and a detail from 700pt wide, 
 
 ## 10. Prove it: tests and pictures
 
-A screen is not done when it compiles. Each screen ships a test that holds it to the platform in the four looks and
-to stillness at rest, and its pictures are taken by the offscreen renderer at 3x, never from a simulator or a browser.
+A screen is not done when it compiles. Each screen ships a test that holds it to the platform (light and dark, iOS
+and Android) and to stillness at rest, and its pictures are taken by the offscreen renderer at 3x, never from a simulator or a browser.
 
 ```pion test
 ///| `build` as a phone shows it: a look (the library's own unless `look` says a product's), light or dark, a platform
@@ -515,6 +558,56 @@ test "my app: a row pushes its page, the action circle opens its sheet, and Andr
   t.dispose()
 }
 
+test "my key: a capsule in the library's own look, a rounded key going down into its lip in a tactile one" {
+  let look = signals::signal(mobile_tokens::MobilePreset::default())
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_preset(p, fn() { look.get() })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      let _ = mobile_ui::Screen(p, children=fn(s : view::View) -> Unit {
+        let _ = mobile_ui::Spacer(s, h=fn() { mobile_tokens::safe_top(s) + mobile_tokens::bar_h })
+        let _ = mobile_ui::PageInset(s, children=fn(d : view::View) -> Unit {
+          let _ = MyKey(d, label="Check", on_press=fn() { () })
+        })
+      })
+    })
+  }, w=393.0, h=852.0, platform=1)
+  let _ = t.frames(10, ms=16.0)
+  let key = fn() {
+    let mut found : Option[view::Drawn] = None
+    for d in t.drawn() {
+      if d.h == mobile_tokens::btn_m && d.radius > 0.0 {
+        found = Some(d)
+      }
+    }
+    match found { Some(d) => d; None => abort("no key") }
+  }
+  let tree = match ui::view_tree() { Some(tr) => tr; None => abort("no tree") }
+  let own = mobile_tokens::Theme::from_preset(look.get())
+  debug_assert(key().radius == mobile_tokens::r_capsule(mobile_tokens::btn_m) && key().ground == own.accent_fill, "a capsule in the accent's fill")
+  debug_assert(tree.shadows_of(key().id).length() == 0, "no lip")
+  mobile_audit::assert_mobile_native(t, label="my key")
+  // (the look turned: the same key, nothing laid out)
+  look.set(mobile_tokens::MobilePreset::playful_tactile(0x58CC02FFL))
+  let _ = t.frame(ms=16.0)
+  debug_assert(t.frame_perf().laid == 0, "a look switched lays nothing out")
+  let _ = t.frames(4, ms=16.0)
+  let rest = key()
+  let lips = tree.shadows_of(rest.id)
+  debug_assert(rest.radius == mobile_tokens::r_m && rest.ground == 0x58CC02FFL, "a rounded key in the brand's own green: \{rest.radius}")
+  debug_assert(lips.length() == 1 && lips[0].dy == mobile_tokens::lip_depth && lips[0].color == mobile_tokens::lip_ink(0x58CC02FFL), "on its lip")
+  // (pressed: down into the lip, as wide as it was, every frame composited)
+  let (kx, ky) = (rest.x + rest.w / 2.0, rest.y + rest.h / 2.0)
+  let _ = mobile_audit::assert_motion_composited(t, during=fn() { t.touch(0, kx, ky) }, frames=40, label="going down")
+  debug_assert((key().y - rest.y - mobile_tokens::lip_press).abs() < 0.05 && (key().w - rest.w).abs() < 0.05, "down \{key().y - rest.y}")
+  t.touch(2, kx, ky)
+  let _ = t.frames(60, ms=8.0)
+  mobile_audit::assert_mobile_native(t, label="my key, tactile")
+  mobile_audit::assert_idle_quiet(t, label="my key at rest")
+  t.dispose()
+}
+
 test "my chat and inbox: native and quiet" {
   for build in [fn(p : view::View) { let _ = MyChat(p) }, fn(p : view::View) { let _ = MyInbox(p) }] {
     let t = my_test_phone(build)
@@ -551,25 +644,30 @@ fn my_shot(dir : String, name : String, look : mobile_tokens::MobilePreset, dark
 Take every changed screen before and after, same size and data, in light and dark, and look at them at full size
 before calling the change done: alignment to the page's lines, concentric corners, nothing cut, nothing under 12pt,
 words that read, one solid commit (Layer A, in every look); in the default look, one accent and almost all neutral;
-in a product's look, every axis its brief named ([STYLES.md](STYLES.md), "Review of a styled screen").
+in a product's look, every choice its brief named, and beside the reference where one was to be matched
+([STYLES.md](STYLES.md), "Review of a styled screen").
 
 ## 11. The same screens in a product's look
 
 Nothing above changes when a product has a style of its own. The look is one `MobilePreset` in the app's one look
 file, provided once at the root (`mobile_tokens::provide_preset(root, fn() { look.with_dark(ui::system_dark()) })`),
-and every recipe on this page is then drawn in it: the commit in the look's `cta`, cards and fields at its
-roundness, floats at its finish, springs in its feel. What part of a screen says differently, it says by role
-(`provide_look` for a subtree, `Surface(tone=)`, `Button(style=)`), never by a value. How to choose the preset from
-a brief, the conflict rules and four whole products are in [STYLES.md](STYLES.md). The proof is the same test in
-the look:
+and every recipe on this page is then drawn in it: the commit in the look's `cta` (the brand's own colour where
+its fill is vivid), buttons in its shape and on its lip, cards and fields at its roundness and with its line, floats
+at its finish, the tab bar as it says, titles at its display weight, springs in its feel. What part of a screen
+says differently, it says by role (`provide_look` for a subtree, `Surface(tone=)`, `Button(style=)`), never by a
+value. How to choose the preset from a brief, how to match an existing product 1:1, the conflict rules and seven
+whole products are in [STYLES.md](STYLES.md). The proof is the same test in the look:
 
 ```pion test
-test "my app in four products' looks: the same screens native and quiet, light and dark, on iOS and Android" {
+test "my app in seven products' looks: the same screens native and quiet, light and dark, on iOS and Android" {
   let looks = [
     mobile_tokens::MobilePreset::fintech_crisp(),
     mobile_tokens::MobilePreset::brand_consumer(0x5B5BD6FFL),
     mobile_tokens::MobilePreset::warm_editorial(),
     mobile_tokens::MobilePreset::minimal_flat(),
+    mobile_tokens::MobilePreset::oled_banking(),
+    mobile_tokens::MobilePreset::vivid_money(0x9FE870FFL, on=0x163300FFL),
+    mobile_tokens::MobilePreset::playful_tactile(0x58CC02FFL),
   ]
   for look in looks {
     for mode in [(false, false), (true, false), (false, true), (true, true)] {

@@ -1,6 +1,6 @@
 ---
 name: invar-mobile
-description: Build native-feeling iOS and Android screens in Pion with the invar-mobile component library (mobile_tokens + mobile_ui on the Invar UI framework), following Apple's Human Interface Guidelines. Use when designing, writing, reviewing or testing any phone or tablet UI on Invar - screens, navigation, sheets, lists, forms, composers, motion and gestures - when choosing among the library's components and tokens, or when a product's style, brand or type has to show in the look (MobilePreset). Not for desktop or web-style UI, which uses desktop_tokens + desktop_ui.
+description: Build native-feeling iOS and Android screens in Pion with the invar-mobile component library (mobile_tokens + mobile_ui on the Invar UI framework), following Apple's Human Interface Guidelines. Use when designing, writing, reviewing or testing any phone or tablet UI on Invar - screens, navigation, sheets, lists, forms, composers, motion and gestures - when choosing among the library's components and tokens, when a product's style, brand or type has to show in the look (MobilePreset), or when an existing product's look has to be matched 1:1 (its own brand fill, canvas tone, tab bar, button shape, edges, tactile keys, display weight). Not for desktop or web-style UI, which uses desktop_tokens + desktop_ui.
 ---
 
 # invar-mobile
@@ -9,14 +9,14 @@ description: Build native-feeling iOS and Android screens in Pion with the invar
 [Invar](https://github.com/AFK-surf/invar): one native behaviour on iOS and Android (HIG text styles, 44pt / 48dp
 targets, 1:1 gestures, interruptible springs, no web idioms) under a look a product chooses. Its own look, used when
 nobody asks for another, is white paper, one blue accent, solid floating surfaces and Inter. This skill is how to
-build with it. It was written against `invar-mobile` `dac8630e20fbb0d8d3968f0e4d6d2ed5b8a760ab` (Invar `1b503741`):
+build with it. It was written against `invar-mobile` `69e9b4b30fd224b222672378df37fed994d74fc4` (Invar `1b503741`):
 every signature, number and code block was read from or compiled against that source. At another pin, the source
 wins.
 
 | Read | For |
 |---|---|
 | this file | the two layers, the rules, the HIG map, the screen skeleton, the gates |
-| [STYLES.md](STYLES.md) | a product's style, brand or type: the six axes, the five-step protocol, conflicts, four compiled looks |
+| [STYLES.md](STYLES.md) | a product's style, brand or type: the twelve choices of a look, the five-step protocol, matching a reference 1:1, conflicts, seven compiled looks |
 | [CATALOG.md](CATALOG.md) | which component: all 131 by HIG category, calls, when to use and when not |
 | [PATTERNS.md](PATTERNS.md) | whole screens as compiled recipes: shell, push, sheet, lists, menus, composer, tests |
 | [TOKENS.md](TOKENS.md) | every value: colour and looks, type, spacing, corners, sizes, material, haptics |
@@ -52,8 +52,8 @@ two sizes of one:
 | Body text | 17pt (`Body`), nothing under 12 | 13pt (`Body`), nothing under 11 |
 | Going deeper | push a page, edge swipe back | panes, popovers, disclosure in place |
 | Choosing | a menu out of its control, a sheet | dropdowns, menus, command palette |
-| Corners | 38 sheet / 24 card / 16 control / capsules (cards and controls moved by a look's roundness) | one ladder from 2 to 20, by role |
-| A product's look | `MobilePreset`: no density, no outlines | its own suite preset, its own axes |
+| Corners | 38 sheet / 24 card / 16 control / capsules (cards and controls moved by a look's roundness; buttons rounded keys where a look says so) | one ladder from 2 to 20, by role |
+| A product's look | `MobilePreset`: no density, no free edge style | its own suite preset, its own axes |
 | Hover | does not exist | first-class |
 
 A wide window does not turn a phone screen into a desktop one. Sheets, dialogs, trays, toasts and menus keep a
@@ -73,23 +73,30 @@ Everything in this skill is of one of two kinds. Tell them apart before writing 
 | 1:1 gestures | a drag follows the finger and keeps its grab point; a release hands its speed to a spring; every animation is interruptible from where it is drawn; feedback on the down | `GESTURES.md`, the motion tests |
 | Four layers | tokens, atoms (the only code that paints), molecules, organisms; pages call components and style nothing; zero bare values | `check_layers.py`, `check_arch.py` |
 | Mobile and desktop apart | `mobile_*` and `desktop_*` never in one subtree, never one's tokens with the other's components | imports |
-| Words that read | `ink` and `ink2` at least 4.5:1 on the canvas and a well (WCAG AA); positive and warning words 4.5:1; an accent at least 3:1 on its canvas; words on a solid ground at least `on_color_least` 2.75 (the default blue's own floor; a commit that must be 4.5:1 is said `cta: Ink`); `ink3` is a hint's grey (2.4:1) and never the only carrier of anything; state never colour alone; nothing under 12pt; Dynamic Type 1.3 | `theme_contrast_test` (every preset choice and 24 brand seeds), `assert_mobile_native` |
+| Words that read | `ink` and `ink2` at least 4.5:1 on the canvas and a well (WCAG AA); positive and warning words 4.5:1; an accent at least 3:1 on its canvas; words on a solid ground at least `on_color_least` 2.75 (the default blue's own floor; a commit that must be 4.5:1 is said `cta: Ink`), on a vivid fill at least `on_fill_least` 4.5; `ink3` is a hint's grey (2.4:1) and never the only carrier of anything; state never colour alone; nothing under 12pt; Dynamic Type 1.3 | `theme_contrast_test` (every preset choice and 24 brand seeds), `assert_mobile_native` |
 | Optical centring | a glyph in a disc, square or capsule is `Glyph(optical=true)`; never a literal `dx` / `dy` | `check_arch.py`, `mobile_audit` |
-| Concentric corners | inner = outer - inset; capsules for what is pressed or chosen; a sheet concentric with the display (`r_sheet` 38, `r_sheet_foot` 47) | `check_arch.py`, `Theme::corner` |
+| Concentric corners | inner = outer - inset; capsules for what is pressed or chosen (a look's rounded keys are its buttons' own shape, `key_corner`, never a roundness squaring a capsule); a sheet concentric with the display (`r_sheet` 38, `r_sheet_foot` 47) | `check_arch.py`, `Theme::corner` |
 | Reduce Motion | travel becomes arriving at once or a 120ms fade; every gesture still works | the motion tests |
-| Native structure | one vertical scroll; push for hierarchy, sheet for a task, dialog to confirm, menu to choose; filled fields, never outlined; floating chrome over a soft edge; no blur at rest; glass drawn by one atom | `assert_mobile_native`, `check_arch.py` |
+| Native structure | one vertical scroll; push for hierarchy, sheet for a task, dialog to confirm, menu to choose; filled fields and no box in a box (a crisp look's one line goes round a card or a field on the page, never round one inside another); no free edge style, no density shift, no `Instant` motion; floating chrome over a soft edge (a docked look's system tab bar aside); no blur at rest; glass drawn by one atom | `assert_mobile_native`, `check_arch.py` |
 
 **Layer B: the look. A default, then a product's.**
 
 | The person | The look | How |
 |---|---|---|
-| said nothing about style | the library's own: `MobilePreset::default()` (white paper, the blue accent `#0285FF` / `#3D9BFF`, pure greys, soft solid shadows, Inter, the native springs) | nothing to do; do not invent a style nobody asked for |
-| named a UI style, a brand or a kind of product | theirs. **The five-step protocol in [STYLES.md](STYLES.md) is mandatory**: read the brief into the six axes, say it once as a `MobilePreset`, say the rest by role, run Layer A again in the look, show pictures with the adaptation note | handing back the default grey and white is a failed task |
+| said nothing about style | the library's own: `MobilePreset::default()` (white paper, the blue accent `#0285FF` / `#3D9BFF`, pure greys, soft solid shadows, Inter, the native springs, capsule buttons, borderless fields, the floating tab capsule) | nothing to do; do not invent a style nobody asked for |
+| named a UI style, a brand or a kind of product | theirs. **The five-step protocol in [STYLES.md](STYLES.md) is mandatory**: read the brief into the twelve choices, say it once as a `MobilePreset`, say the rest by role, run Layer A again in the look, show pictures with the adaptation note | handing back the default grey and white is a failed task |
+| gave a product to match (screenshots, an existing app, "1:1") | that product's. **"Matching a reference 1:1" in [STYLES.md](STYLES.md)**: measure the reference into the twelve choices (its own brand fill and the ink on it, its canvas tone, its tab bar, its button shape and lip, its edges, its display weight), write the literal, compare pictures side by side, say what stays the library's | the brand's colour dropped into the default look is a failed match |
 
-The look has six axes and no more: canvas and neutrals, brand accent and the commit, depth, roundness, typeface,
-motion feel. There is no density axis and no outline axis on a phone, on purpose. Where a brief and Layer A
-disagree (a brand yellow that cannot be seen on white, 32pt targets, outlined inputs), Layer A holds, the nearest
-thing inside it is done, and the hand-over says so: never a silent substitution, never a painted workaround.
+A look is twelve closed choices and two seed colours, no more. Six axes every look has: canvas and neutrals, brand
+accent and the commit, depth, roundness, typeface, motion feel. Six a product opts into, each the library's own
+unless said: how the accent's solid grounds are drawn (`AccentFill::Vivid`: the brand's own colour, however light,
+its words 4.5:1 on it), the canvas tone (`CanvasTone::OledBlack`, `Tinted`), the tab bar (`TabBarStyle::Docked`,
+named tabs), the button shape (`MobileButtonShape::Rounded`), a crisp line round cards and fields
+(`MobileEdge::Crisp`), and the display weight (`DisplayWeight::Bold`, `Black`); with them a tactile key's lip
+(`MobileFinish::Tactile3D`) and a breath of the brand's hue in the greys (`NeutralChroma::BrandTint`). There is no
+density axis and no free edge style on a phone, on purpose. Where a brief and Layer A disagree (32pt targets, a
+border in the brand's colour, an offset shadow), Layer A holds, the nearest thing inside it is done, and the
+hand-over says so: never a silent substitution, never a painted workaround.
 
 Whenever this skill names a colour, a shadow, a corner of a card or a face, it is the default look's value. In code
 it is always the theme's role (`theme(v).accent`, `theme(v).corner(r_l)`, `Button`'s `Primary`), never that value.
@@ -117,7 +124,9 @@ All Layer A.
 9. **Every pressable has a name**; state is never colour alone; every screen holds at Dynamic Type 1.3 and 320pt wide.
 10. **A look is said once, by its preset, and drawn by role.** A theme is only ever `Theme::from_preset(preset)`. No
     component is handed a colour, a radius, a shadow or a spring; no `Theme` is written as a struct literal; no
-    pressed or hovered colour is said apart from `Theme::pressed` / `hovered`.
+    pressed or hovered colour is said apart from `Theme::pressed` / `hovered`. A border, a lip under a button, a
+    labelled tab bar or a heavier title is the preset's choice too (`with_edge`, `with_finish`, `with_tab_bar`,
+    `with_display_weight`), and a gradient is a card's role (`SurfaceTone::Wash`): never something a page draws.
 11. **Not done until proven**: the audit tests green in light and dark on iOS and Android, and 3x offscreen pictures
     looked at; for a product's look, in that look, with the adaptation note.
 
@@ -135,7 +144,7 @@ separate things are separate groups (`WellGroup`, `SectionHeader`), never one bi
 
 | Need | Use | Motion says |
 |---|---|---|
-| A few top-level places | `MobileShell`: a floating tab capsule, glyphs only, the selected one **filled** | switched at once; each place kept as left |
+| A few top-level places | `MobileShell`: a floating tab capsule, glyphs only, the selected one **filled** (the default look; a preset may dock the bar across the foot and name its tabs: `with_tab_bar`) | switched at once; each place kept as left |
 | Deeper into one thing | a row that pushes onto `NavStack`; a back button; a large title that folds | in from the right; back by edge swipe or Back |
 | A self-contained task | `Sheet`: detents (`Medium`, `Large`), a grabber, `× … title … ✓` | up from the foot; drag down to dismiss |
 | "Are you sure?" | `ConfirmationDialog` (or `Alert` when it cannot be waved off) | a floating card off the foot |
@@ -143,8 +152,8 @@ separate things are separate groups (`WellGroup`, `SectionHeader`), never one bi
 | One of many | `SelectField` + `SelectSheet` | |
 
 A tab bar is for places, never actions. A screen has one solid commit (`Button` `Primary`, drawn in the look's
-`Theme::cta`: the accent, or the ink where the preset says `cta: Ink`; or `Button` `Ink`); a toolbar acts on content
-and never navigates.
+`Theme::cta`: the accent's fill, or the ink where the preset says `cta: Ink`; or `Button` `Ink`); a toolbar acts on
+content and never navigates.
 
 **Touch** (HIG: Gestures, Accessibility). Targets 44pt on iOS, 48dp on Android. A press answers on the finger's down;
 slid off before it lifts, nothing happens. Past the slop (6pt / 8dp) the finger belongs to what scrolls. A drag
@@ -159,12 +168,16 @@ rim; fills never match their holder (`fill_ladder`); words read on what they sta
 glass, when a subtree opts in, is physical: it refracts what actually scrolls under it, and is never laid over a
 flat ground. The default look, Layer B: a screen almost all neutral, a white canvas, three inks, pure greys, and one
 blue accent kept for the primary commit, a chosen tick and links. The HIG asks for none of white, blue or grey: a
-product's preset turns the neutrals warm, the accent to its brand, the commit to ink ([STYLES.md](STYLES.md)).
+product's preset turns the neutrals warm or to its brand's hue, the page true black or a faint grey under white
+cards, the accent to its brand, its solid grounds to the brand's own colour, the commit to ink
+([STYLES.md](STYLES.md)).
 
 **Type** (HIG: Typography). Layer A: eleven named styles (`Display` 68 for a hero figure, `LargeTitle` 30 down to
 `Caption1` 12), four named weights, sizes scaling with Dynamic Type, numbers in columns tabular, hierarchy from the
 style and the ink (`ink`, `ink2`, `ink3`), not from more colours or more boxes. The default look sets them in Inter;
-a preset sets titles and other words in Inter, the system's face or the app's brand face (`MobileFace`).
+a preset sets titles and other words in Inter, the system's face or the app's brand face (`MobileFace`), and may
+stand its hero figure, its two largest titles and its buttons' words heavier (`DisplayWeight`: 700, or 900
+`w_black` for the figure and those titles alone).
 
 **Never** (web idioms; each has a native answer; all Layer A, in every look):
 
@@ -172,13 +185,13 @@ a preset sets titles and other words in Inter, the system's face or the app's br
 |---|---|
 | a select dropdown | a menu (up to about 7), a `SelectSheet` (more) |
 | a disclosure opening the next level in place | push a page |
-| an outlined input, a box in a box (there is no `Outline` emphasis and no edge style, whatever the brand) | a borderless well: `TextField` (`Filled` or `InRow`) |
+| an outlined input or card drawn by a page, a box in a box, an outlined button (there is no `Outline` emphasis and no free edge style, whatever the brand) | a borderless well: `TextField` (`Filled` or `InRow`); where the product's cards and fields keep a line, the look says so once (`with_edge(.Crisp)`) |
 | anything only hover reaches, a tooltip as the only explanation | a label, a second line, a visible control |
 | a vertical scroll inside a vertical scroll | one `ScrollColumn` / `WindowedList`; a strip scrolls across |
 | a checkbox to confirm a decision | `ConfirmationDialog` |
 | a target under 44pt / 48dp | `pressable_extend`, `IconButton(tier=Compact)`, `Button(size=S)` |
 | metadata joined with `·` | a second line, a quieter ink |
-| a full-width bar, rule or colour strip at the top or foot (a brand's colour too) | floating blocks over a soft edge; the brand through the accent and toned cards |
+| a full-width bar, rule or colour strip at the top or foot (a brand's colour too), a tab bar of your own | floating blocks over a soft edge; the brand through the accent and toned cards; the system's docked tab bar only as the look's choice (`with_tab_bar(.Docked, labels=true)`), drawn by `MobileShell` |
 | a shimmer, a spinner for content with a known shape | `Skeleton*` breathing |
 | Android drawn as Material | the same look; only hit size, Back and haptics differ |
 
@@ -243,8 +256,9 @@ a selection slides, a control turns into its menu (`MenuMorph`), a card changes 
 tray card goes from step to step (`MorphTray`), glyphs turn into each other by their shape, figures turn over like
 `numericText`. In a page you change a signal and the component moves; you write no animation. Those numbers are the
 `Native` feel; a preset's `feel` makes every spring `Snappy` (response x0.85) or `Lively` (a place or a size landing
-at damping 0.8) without a page or a component saying anything, and never touches a finger's 1:1. Everything else is
-in [MOTION.md](MOTION.md).
+at damping 0.8) without a page or a component saying anything, and never touches a finger's 1:1. In a tactile look
+(`MobileFinish::Tactile3D`) a button answers the down by going 3pt into its lip in place of sinking, on the same
+way. Everything else is in [MOTION.md](MOTION.md).
 
 ## Mistakes agents make
 
@@ -268,7 +282,12 @@ in [MOTION.md](MOTION.md).
 | A brand colour written into a component, a `Theme` built as a struct literal or edited by field | One `MobilePreset` in the look file; `with_brand(seed)`; `Theme::from_preset` does the rest |
 | `provide_theme` inside a product's look to get a dark section | `provide_look(v, fn(p) { p.with_dark(true) })`: the look kept, only its input turned |
 | An accent button on a card in the accent's solid ground | `Button(kind=Ink)` or a quiet style there |
-| Outlines, small targets or square buttons painted in because the brand "needs" them | Layer A holds; do the nearest thing inside it and say so in the adaptation note |
+| Outlines, small targets or square buttons painted in because the brand "needs" them | Layer A holds; do the nearest thing inside it (`with_edge(.Crisp)`, the compact tiers, `with_button_shape(.Rounded)`) and say so in the adaptation note |
+| A bright brand colour (a lime, a yellow) came back darkened on the buttons when the reference shows it as it is | `with_fill(.Vivid, on=<the brand's ink>)`: solid grounds are the seed itself; only words and glyphs in the accent are worked out to read |
+| Black or white words written onto a brand fill | `Ink::OnAccentFill` / `Theme::on_accent_fill`: the brand's own `on`, or a deep ink of its hue, 4.5:1 |
+| A reference "matched" by eye: the default look with a new accent | Measure it into the twelve choices ([STYLES.md](STYLES.md), "Matching a reference 1:1"); canvas tone, button shape, edge, tab bar and display weight are what an eye recognises first |
+| A border, a lip, a gradient or a labelled tab bar built in a page to get nearer a reference | Each is one preset choice (`with_edge`, `with_finish(.Tactile3D)`, `with_tab_bar`) or one role (`SurfaceTone::Wash`), or not drawn |
+| `with_dark(ui::system_dark())` on a look that is dark by design | Provide `oled_banking()` as it is; `OledBlack` only shows in dark |
 | "Compiles" reported as done | Run the gates below |
 
 ## Gates before calling it done
@@ -282,8 +301,9 @@ in [MOTION.md](MOTION.md).
 2. **Pictures**: 3x offscreen renders (Invar's `film::picture`, the native renderer), before and after, same size
    and data, light and dark. Never a simulator or browser screenshot. Look at them at full size in three passes.
    Layer A, every look: lines, concentric corners, optical centring, nothing cut, nothing under 12pt, words that
-   read, one solid commit. The default look only: almost all neutral, one accent. A product's look only: every axis
-   the brief named shows, the same screen beside its default-look picture, the adaptation note with it.
+   read, one solid commit. The default look only: almost all neutral, one accent. A product's look only: every
+   choice the brief named shows, the same screen beside its default-look picture (and beside the reference, where
+   one was to be matched), the adaptation note with it.
 3. **Static**: `pionc fmt --check`, `pionc check` (native and `wasm32`), no glass call outside the library's one
    atom, no bare colour, radius, spacing or weight, no styling call in a page, no private path or name in a public
    file. The library's own repository runs all of it as `bash scripts/gates.sh` (`check_layers.py`: only atoms

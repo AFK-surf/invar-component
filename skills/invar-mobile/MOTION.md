@@ -169,6 +169,13 @@ never overshoots.
 `press_scale_for(base, w, h)` gives the scale for a size: a wide button never moves more than 4pt a side, a compact
 one keeps its whole tier. Nested pressables never both sink. With Reduce Motion a press washes without scaling.
 
+**A tactile key** (a look of `MobileFinish::Tactile3D`; `pressable_key_lip`). A `Button` with a ground stands on a
+hard lip 4pt deep (`lip_depth`). On the down it does not shrink (`pressable_sink_of`'s `still`): it goes 3pt down
+(`lip_press`) into the lip on the press's own way, the lip as much shallower (`lip_at`), so its foot stays where it
+stood; let go, it comes back up on the same way, from wherever it is drawn. An offset and a shadow, both on the
+compositor: `laid == 0` on every frame, nothing at rest. Its wash and its haptic are the press's own. No page and
+no component says any of it: the same `Button` sinks in every other look.
+
 **Touch and hold** (`pressable_hold`): the press sinks on the down; after `hold_delay_ms` 150 it deepens on `m_hold`
 to `hold_scale` 0.95 (at most `hold_max_inset` 6pt a side) by `ui::long_press_ms` 400; as the hold is told it lifts
 past rest to `lift_scale` 1.03 (at most 4pt a side) on `m_lift` (0.7 / 0.30) while what it opens comes, and is back
@@ -235,7 +242,14 @@ A capsule 48pt tall stands 4pt in under the chosen tab. Chosen elsewhere, it lif
 on `m_tabbar_fly` drawn stretched along its way (at most 10% of its width, squashed half that across), and lands with
 a slight overshoot; a glyph it comes over pops 1.07; a flight shows it lifted at least 120ms. A finger on the pill
 drags it 1:1, past the ends on a rubber band over 24pt. A press on the tab on screen pulses it. The chosen tab draws
-its filled glyph, switched on `selected` and never by where the pill is drawn, so nothing lays out.
+its filled glyph, switched on `selected` and never by where the pill is drawn, so nothing lays out. Where a look
+names its tabs (`tab_labels`), a name's ink follows the pill: the ink as the pill comes under it, `ink2` away.
+
+A docked bar (`TabBarStyle::Docked`) has no pill. The chosen tab's glyph and name turn to the accent and the one
+left to `ink2` on `m_tabbar_fly` (a colour: never past its end), its glyph switches to
+its filled twin on `selected`, and a press sinks the tab's face as any press does. A sheet sinks and fades it as it
+does the capsule (`tabbar_sink`). Which of the two a shell draws is read once, as it is made: no motion goes from
+one to the other.
 
 ## Continuity: the morphs
 
