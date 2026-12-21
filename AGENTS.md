@@ -46,13 +46,14 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 - One ladder per measure, said by name:
   - type `TextStyle`: Caption 11, Footnote 12, Body 13, Callout 14, Headline 16, Title3 18, Title2 20, Title1 24, in
     Inter Variable, each at its own tracking (`TextStyle::tracking`); weights `w_regular` / `w_medium` / `w_semibold` /
-    `w_bold`, and `w_heavy` / `w_black` for a display weight's titles and figures alone (`DisplayWeight`); nothing
-    under 11pt.
+    `w_bold`, and `w_light` / `w_heavy` / `w_black` for a display weight's titles and figures alone (`DisplayWeight`);
+    nothing under 11pt.
   - spacing `Spacing` (18 steps, `0` … `160`, every even step to `12`) or `sp_*`.
   - corners `Radius` (`0/2/4/6/8/10/12/16/20/9999`) by role `r_xs` … `r_dialog` (a menu, a dropdown, a popover
     `menu_r` / `float_r`, `r_ml` 10), concentric inside (`concentric`,
     `Radius::inner`); never a radius written as a number.
-  - glyphs `g_12` … `g_24`, stroked `glyph_stroke` (1.5pt) at every size; controls `ctl_xs` … `ctl_xl` (24 … 40).
+  - glyphs `g_12` … `g_24`, stroked `glyph_stroke` (1.5pt) at every size; controls `ctl_xs` … `ctl_xl` (24 … 40), and
+    a media app's `ctl_2xl` / `ctl_3xl` (48 / 56: a round top-bar button or search field, a play button).
 - Colour (Layer B by default): at least 95% neutral grey at the `Whisper` neutral (a `BaseColor` only whispers a tint;
   `Soft` and `Paper` keep their greys under `NeutralChroma::chroma_most`), the main call to action in ink (`cta`:
   `#0D0D0D` light, `#F5F5F5` dark; the accent where the preset says `CtaSource::Accent`), one accent (`#0285FF` /
@@ -60,10 +61,13 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   accent as words, a link, a mark and the focus ring is `Theme::accent` (`3:1` on the canvas); as a solid ground that
   holds words (a filled button, a solid badge or card, a solid selection, a bold menu row) it is `Theme::accent_fill`
   (a brand's own colour as it is, though too light for words) with `Theme::on_accent_fill` on it (`4.5:1`); the
-  default look's fill is its accent (`Tone::fill`, `Tone::on`). A floating surface is solid with the look's edge (a
-  hairline, `Theme::edge_w`, by default) and the finish's lift; in dark each floating step is lighter. A flat fill
-  never takes its holder's colour (`surface_fill_on`, `fill_ladder`). Colours are mixed premultiplied (`lerp_color`);
-  a press and a hover are derived (`Theme::pressed`, `Theme::hovered`), never said per component.
+  default look's fill is its accent (`Tone::fill`, `Tone::on`). The states are split the same way: `Theme::danger` /
+  `positive` / `warning` as words and marks (lifted to read on a branded or high-contrast ground), `danger_fill` /
+  `positive_fill` / `warning_fill` as a solid ground (a destructive button, a solid badge: never lifted, white on it). A
+  floating surface is solid with the look's edge (a hairline, `Theme::edge_w`, by default) and the finish's lift; in
+  dark each floating step is lighter. A flat fill never takes its holder's colour (`surface_fill_on`, `fill_ladder`).
+  Colours are mixed premultiplied (`lerp_color`); a press and a hover are derived (`Theme::pressed`, `Theme::hovered`),
+  never said per component.
 
 ## The suite preset is the one source of a look
 
@@ -71,12 +75,15 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   material and dark, and neutral (`NeutralChroma`), brand colour, call to action (`CtaSource`), edge (`EdgeStyle`),
   finish (`Finish`), motion feel (`MotionFeel`), contrast (`Contrast`), canvas tone (`CanvasTone`), the brand's own
   ink on its fill (`brand_on`), corners apart from the style's density (`RadiusOverride`), controls' shape
-  (`ControlShape`), menus (`MenuLook`, `MenuAccent`), display weight (`DisplayWeight`) and fields (`FieldStyle`,
-  `FocusRingStyle`): a few closed choices and two seed colours, nothing continuous. `normalized` is the one place a
+  (`ControlShape`), menus (`MenuLook`, `MenuAccent`), display weight (`DisplayWeight`), fields (`FieldStyle`,
+  `FocusRingStyle`), a second brand colour for the call to action (`cta_brand`) and the leading of running words
+  (`LineHeightScale`): a few closed choices and three seed colours, nothing continuous. `normalized` is the one place a
   combination that cannot stand is corrected. It is written as a code (`encode` / `decode`: a preset the first code
   says keeps its 7-character `d` code, one the second says its 8-character `e` code, `.rrggbb` after it for a brand
-  colour; any other an 11-character `f` code, `.rrggbb` after it for a brand colour and `-rrggbb` for its ink; every
-  code ever written reads as it did) and as Pion (`to_pion`). Nothing else in the repository defines a preset, a code
+  colour; one the third says an 11-character `f` code, `.rrggbb` after it for a brand colour and `-rrggbb` for its ink;
+  any other (a sixth canvas tone, a lighter display weight, a second brand colour, a leading) an 11-character `g` code,
+  `+rrggbb` after those for the second brand colour; the `d`, `e` and `f` codes' tables are frozen, so every code ever
+  written reads as it did) and as Pion (`to_pion`). Nothing else in the repository defines a preset, a code
   or a style table: the playground and the create page read this one.
 - `Theme::from_preset` is the one derivation (contrast kept, dark twins, presses); a theme keeps its preset
   (`Theme::preset`). An app never writes a `Theme` literal.
@@ -91,10 +98,11 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   radius or a shadow; `fill_by` / `shadow_by` are for what an atom's own motion turns (a switch's track), never for an
   app to dress a component with.
 - Switching colours, corners, edges, finishes, the brand and its ink, the neutral, the contrast, the material, the
-  canvas tone, the corner override, the control shape, the menus, the fields or a wash lays nothing out (`laid == 0`;
-  every edge is drawn inside its box and `shadow_float_room` is the largest lift of any finish); the motion feel draws
-  nothing at all; density, fonts and the display weight lay out once, then the window rests (`idle == 0`). Tests hold
-  them all (`desktop_ui/src/suite_switch_test.pion`).
+  canvas tone, the corner override, the control shape, the menus, the fields, a second brand colour or a wash (a wash's
+  band, `WashExtent`, too) lays nothing out (`laid == 0`; every edge is drawn inside its box and `shadow_float_room` is
+  the largest lift of any finish); the motion feel draws nothing at all; density, fonts, the display weight and the
+  leading lay out once, then the window rests (`idle == 0`). Tests hold them all
+  (`desktop_ui/src/suite_switch_test.pion`).
 
 ## Material
 
