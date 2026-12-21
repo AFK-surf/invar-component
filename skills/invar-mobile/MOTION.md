@@ -5,6 +5,12 @@ Motion and Gestures pages, with every number as `mobile_tokens` says it (`motion
 token file). Stiffness is worked out from the response (`(2π / response)²`, unit mass) and rounded. Read a spring by
 its token name in code; the numbers here are for reasoning and review.
 
+Two layers, as everywhere in this skill ([SKILL.md](SKILL.md)). **Layer A**, in every look: the eight laws, the
+budget, every gesture threshold, the sheet's and the menu's models, the morphs, Reduce Motion. **Layer B**, a
+default and then a product's: how a spring feels. The spring ladder's damping and response numbers below are the
+`Native` feel (`MobilePreset::default()`); a preset's `feel` turns them in one place ("Motion feel"). No look turns
+a law.
+
 ## The eight laws
 
 1. **Answer on the down.** A press shows the moment the finger comes down (`m_press_in`, `m_sink_in`); what it does
@@ -15,8 +21,9 @@ its token name in code; the numbers here are for reasoning and review.
    (`go_way(velocity=…)`), so nothing stops dead and then starts again.
 4. **Interruptible from where it is drawn.** Every animation can be caught, turned back or redirected at any frame,
    and goes on from its presented value at its presented speed. Never from its target, never restarted from zero.
-5. **Springs, said by damping and response.** `spring_of(damping, response)`. Critically damped (`1.0`) unless a hand
-   threw it or a little give is wanted on purpose; no durations, no easing curves for things that travel.
+5. **Springs, said by damping and response.** `spring_of(damping, response)`; no durations, no easing curves for
+   things that travel. (How damped is the feel, not the law: `Native` is critically damped, `1.0`, unless a hand
+   threw it or a little give is wanted on purpose.)
 6. **Leaving is quicker than arriving.** Every exit is 20-35% quicker than its entry (a sheet rises on `0.24`, goes
    on `0.18`).
 7. **Things travel, they do not teleport.** A selection slides to its new place, a card grows from its control and
@@ -47,7 +54,8 @@ tail.
 
 ## Spring ladder
 
-Four tiers by how much moves. `damping` is the damping ratio, `response` in seconds.
+Four tiers by how much moves. `damping` is the damping ratio, `response` in seconds. The tiers and which token a
+thing takes are Layer A; the numbers are the `Native` feel.
 
 **Tier 1: a small thing under a finger**
 
@@ -118,6 +126,32 @@ quarter of a point.
 | `tray_out_ms` / `tray_in_ms` | 60 / 100 | ease out | a tray's step swapping |
 | `m_step_out` / `m_step_in` | 100 / 160 | ease out | steps crossing over in a morphing card |
 | `m_hold` | 250 (`400 − 150`) | ease in-out | a hold deepening before its menu opens |
+
+## Motion feel
+
+A product's look says how its motion feels (`MobilePreset`'s `feel : MobileFeel`, given to a subtree by
+`provide_preset` / `provide_look` as `motion_feel_ctx`). It is applied in one place, where a way sets out: `go_way`
+and `put_way_at` (and `way_on`, which goes through `go_way`) pass their spring through
+`feel_spec(feel, spec, reach)`, read once, untracked. No component and no page names a feel.
+
+| `MobileFeel` | A spring becomes | Leaves alone |
+|---|---|---|
+| `Native` | itself: the ladder above | |
+| `Snappy` | the same damping, its response x0.85 (`snappy_response`: stiffness / 0.7225, so `m_move` 0.22 answers as 0.187, `m_present` 0.24 as 0.204) | tweens, delays, the speed handed on |
+| `Lively` | a critically damped spring (ratio at least 1.0) that moves a place or a size (`reach > 0`) is let go at ratio 0.8 (`lively_ratio`): it lands a touch past its end and settles | a colour or an opacity (`reach == 0`: never past its end); a spring already under-damped (`m_menu_open`, `m_sink_in`, `m_fling`); tweens |
+
+What no feel touches (Layer A): a finger is followed 1:1 and keeps its grab point; a release's speed is handed on
+as it is; every way is still interruptible from where it is drawn; exits stay quicker than entries (both scaled
+alike); Reduce Motion still lands at once or fades; `laid == 0` and `idle == 0` hold, and switching the feel itself
+draws no frame (it is read as the next way sets out). There is no `Instant`: a native screen always travels, and a
+person who wants less motion has the system's Reduce Motion. A lively spring's landing is still reckoned to half a
+device pixel (`spring_lands_ms` lands an under-damped spring past its last overshoot), so it asks for no extra
+frames at rest.
+
+A way a component drives itself rather than through `go_way` keeps its own numbers in every feel: the menu morph's
+launch springs, the clock-timed fades. When you author a component, drive its ways with `way_on` / `go_way` and say
+`reach` (points moved by one unit of the way) so a place or a size takes the feel and a colour (`reach` left 0)
+never overshoots.
 
 ## A press
 
@@ -245,7 +279,8 @@ library, both only on their way.
 In a page you write none: you change a signal and the component moves. Authoring a component, take the spring from
 the ladder by what moves (never a new number in the component), drive it with `way_on` so it follows a state from
 wherever it stands, and draw it with `moved_by_way` so nothing is laid out. Say `reach` (how many points a unit of the
-way moves the farthest edge) so the spring lands within half a device pixel and stops asking for frames.
+way moves the farthest edge) so the spring lands within half a device pixel and stops asking for frames, and so the
+look's feel knows it is a place moving. Never read the feel or scale a spring yourself: `way_on` does.
 
 ```pion
 ///| What `children` builds, slid up 12pt into place while `shown` and back as it goes: on `m_move` in, the quicker
@@ -311,4 +346,6 @@ test "my slide-in: composited, host-driven, turned back part way, quiet at rest"
 - Does anything cut, or fade out here and in there, where it should travel?
 - `laid == 0` on every frame of it, `idle == 0` after, at 120 Hz and 240 Hz?
 - Does Reduce Motion remove the travel and keep the gesture?
+- Under a product's feel (`Snappy`, `Lively`): is every way still driven through `way_on` / `go_way` with its
+  `reach` said, no component naming a feel, a drag still 1:1, a colour never past its end?
 - Is the haptic the system's, played once, as strong as what the press does weighs ([TOKENS.md](TOKENS.md))?
