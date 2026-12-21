@@ -135,8 +135,8 @@ check("the shell's palette is AffectUI's (affect_theme.pion + mobile_tokens them
   assert.ok(html.includes('<div class="pg-ns pg-style">Style</div>'), "Style row tagged for desktop/create hide");
   assert.ok(html.includes('<span class="pg-pl pg-style" style="width:94px"></span>'), "topbar Style pill tagged for desktop/create hide");
   assert.ok(html.includes(':root[data-route="styles"] .pg-style,:root[data-route="create"] .pg-style{display:none}'), "Product Styles and create routes hide Style controls");
-  assert.ok(html.includes('<div class="pg-ni" data-r="device">Mobile Preview</div><div class="pg-ni" data-r="dpreview">Desktop Preview</div><div class="pg-ni" data-r="styles">Product Styles<em>21</em></div><div class="pg-ni" data-r="create">Create</div>'), "Desktop Preview and Product Styles between Mobile Preview and Create, as the sidebar has it");
-  assert.ok(html.includes(':root[data-route="dpreview"] .pg-ni[data-r="dpreview"]'), "Desktop Preview's row lit on its route");
+  assert.ok(html.includes('<nav class="pg-nv"><div class="pg-ni" data-r="lib">Library</div><div class="pg-ni" data-r="saved">Saved</div><div class="pg-ni" data-r="styles">Product Styles<em>21</em></div><div class="pg-ni" data-r="create">Create</div></nav>'), "sidebar nav has exactly Library, Saved, Product Styles, Create");
+  assert.ok(!html.includes("Mobile Preview") && !html.includes("Desktop Preview"), "no removed Mobile Preview or Desktop Preview in instant shell");
   assert.ok(html.includes(':root[data-route="styles"] .pg-ni[data-r="styles"]'), "Product Styles's row lit on its route");
 });
 check("the palette's values are the ones the Pion sources hold", () => {
@@ -219,8 +219,8 @@ check("boot: ?pg= and ?dark= over localStorage", () => {
 });
 check("boot: routes", () => {
   const r = h => boot({ hash: h }).de.dataset.route;
-  assert.deepStrictEqual(["", "#", "#/", "#/desktop", "#/desktop/window", "#/create", "#/design-system", "#/saved", "#/device", "#/desktop-preview", "#/styles", "#/styles/linear", "#/components/avatar"].map(r),
-    ["lib", "lib", "lib", "desktop", "desktop", "create", "lib", "saved", "device", "dpreview", "styles", "styles", "detail"]);
+  assert.deepStrictEqual(["", "#", "#/", "#/desktop", "#/desktop/window", "#/create", "#/design-system", "#/saved", "#/device", "#/desktop-preview", "#/desktop-preview/", "#/styles", "#/styles/linear", "#/components/avatar"].map(r),
+    ["lib", "lib", "lib", "desktop", "desktop", "create", "lib", "saved", "lib", "lib", "lib", "styles", "styles", "detail"]);
 });
 
 fs.rmSync(root, { recursive: true, force: true });

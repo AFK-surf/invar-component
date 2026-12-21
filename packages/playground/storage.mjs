@@ -1,7 +1,7 @@
 // Imported by the staged Web bridge (web.sh appends it and calls attachPlaygroundStorage(rt)).
 // The playground's settings kept in localStorage, read synchronously at load so the first frame already has them;
 // a one-time idle migration of the old IndexedDB store; the clipboard; and the address bar's hash (#/components/<id>,
-// #/device, #/desktop, #/saved) followed both ways, with Back and Forward.
+// #/styles, #/desktop, #/saved) followed both ways, with Back and Forward.
 const storageKey = "invar-component-playground-v1";
 const legacySpillKey = "invar-component-playground-pending";
 const migratedKey = "invar-component-playground-idb-migrated-v1";

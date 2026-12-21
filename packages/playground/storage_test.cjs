@@ -171,8 +171,8 @@ test("route: opened on a hash, pushed on a page change, told back on Back", asyn
   const rt = rtOf();
   s.module.exports.attachPlaygroundStorage(rt);
   assert.ok(rt.imports.pion_rt.mb_web_playground_load().endsWith("route -1 #/components/avatar"));
-  rt.imports.pion_rt.mb_web_playground_push("#/device", 8);
-  assert.deepStrictEqual(s.history.pushed, ["#/device"]);
+  rt.imports.pion_rt.mb_web_playground_push("#/styles", 8);
+  assert.deepStrictEqual(s.history.pushed, ["#/styles"]);
   assert.strictEqual(rt.imports.pion_rt.mb_web_playground_route(), "", "nothing pending before Back");
   s.location.hash = "#/components/avatar";
   s.listeners.popstate();
