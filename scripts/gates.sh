@@ -65,7 +65,7 @@ if len(invar_revs) != 1:
     sys.exit(f"Expected one pinned AFK-surf/invar rev in pion.toml, found {sorted(invar_revs)}")
 invar_rev12 = next(iter(invar_revs))[:12]
 # The pinned Invar facades import their namesakes from pion-packages.
-facade_revisions = {"dmath": "1810d97be2f8", "utf16": "e8fb46d3bda3"}
+facade_revisions = {"dmath": "0b95a828c11f", "utf16": "e8fb46d3bda3"}
 for warning in result.get("warnings", []):
     if warning.get("code") != "W_DUPLICATE_PACKAGE":
         continue
