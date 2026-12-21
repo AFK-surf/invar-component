@@ -44,11 +44,20 @@ pub struct TrayHost {
   steer : signals::Ref[Option[() -> Unit]]
   // (where its card was last drawn in the window: left, top, width, height; for what checks it)
   seen : signals::Ref[(Double, Double, Double, Double)]
+  // (last step transition direction: +1 push, -1 back, 0 neutral/initial/whole transition)
+  nav_dir : signals::Ref[Int]
 }
 
 ///|
 pub fn TrayHost::new() -> TrayHost {
-  TrayHost::{ open: signals::signal(false), steps: ui::ref_new([]), keys: signals::signal([]), steer: ui::ref_new(None), seen: ui::ref_new((0.0, 1.0e5, 0.0, 0.0)) }
+  TrayHost::{
+    open: signals::signal(false),
+    steps: ui::ref_new([]),
+    keys: signals::signal([]),
+    steer: ui::ref_new(None),
+    seen: ui::ref_new((0.0, 1.0e5, 0.0, 0.0)),
+    nav_dir: ui::ref_new(0),
+  }
 }
 
 ///| The steps now `next`.
@@ -64,6 +73,7 @@ fn TrayHost::set_steps(self : TrayHost, next : Array[TrayStep]) -> Unit {
 ///| Open it at `first`; nothing while it is up.
 pub fn TrayHost::open(self : TrayHost, first : TrayStep) -> Unit {
   if !self.open.untracked() {
+    self.nav_dir.v = 0
     self.set_steps([first])
     view::transition(fn() { self.open.set(true) })
   }
@@ -72,6 +82,8 @@ pub fn TrayHost::open(self : TrayHost, first : TrayStep) -> Unit {
 ///| Go on to `step`, the same card going there from where it is drawn.
 pub fn TrayHost::push(self : TrayHost, step : TrayStep) -> Unit {
   let now = self.steps.v.copy()
+  let prev_whole = if now.length() > 0 { now[now.length() - 1].whole } else { false }
+  self.nav_dir.v = if prev_whole != step.whole { 0 } else { 1 }
   now.push(step)
   self.set_steps(now)
 }
@@ -80,6 +92,9 @@ pub fn TrayHost::push(self : TrayHost, step : TrayStep) -> Unit {
 pub fn TrayHost::back(self : TrayHost) -> Unit {
   let now = self.steps.v
   if now.length() > 1 {
+    let prev_whole = now[now.length() - 1].whole
+    let next_whole = now[now.length() - 2].whole
+    self.nav_dir.v = if prev_whole != next_whole { 0 } else { -1 }
     let fewer = now.copy()
     let _ = fewer.pop()
     self.set_steps(fewer)
@@ -209,19 +224,25 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
     }
     Some(morph_tray_edges(step.whole, w, h, tall, foot(), closing.get()))
   }
-  let spring = fn(way : motion::NodeWay, to : Double) {
+  let spring = fn(way : motion::NodeWay, to : Double, spec : motion::Spec) {
     if faded {
       way.put(to)
-    } else {
-      mobile_tokens::go_way(way, s, to, mobile_tokens::m_present_pt, reach=1.0, tint=0.0, marks_turn=true)
+    } else if way.target() != to {
+      mobile_tokens::go_way(way, s, to, spec, reach=1.0, tint=0.0, marks_turn=true)
     }
   }
   let first = ui::ref_new(true)
+  let was_whole = ui::ref_new(false)
   // (with motion reduced, the card going from one step's place to the next is never seen jumping there: it is put
   // there unseen and fades in)
   let swap = motion::NodeWay::new(1.0)
   let go_to = fn(edges : (Double, Double, Double, Double, Double)) {
     let (l, t, r, b, c) = edges
+    let is_closing = signals::untracked(fn() { closing.get() })
+    let cur_whole = match signals::untracked(top) {
+      Some(step) => step.whole
+      None => false
+    }
     if faded && !first.v && (et.target() != t || eb.target() != b || el.target() != l || er.target() != r) {
       // (faded out where it stands, put at the next step's place unseen, faded in there)
       swap.go(s, 0.0, motion::tween(mobile_tokens::tray_out_ms, ease=.Out))
@@ -233,11 +254,14 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
         ec.put(c)
         swap.go(s, 1.0, motion::tween(mobile_tokens::tray_in_ms, ease=.InOut))
       })
+      was_whole.v = cur_whole
       return
     }
+    let is_first = first.v
     if first.v {
       // (made under the room's foot: it rises from there)
       first.v = false
+      was_whole.v = cur_whole
       match signals::untracked(top) {
         Some(step) => {
           let (w, h) = signals::untracked(room)
@@ -252,11 +276,27 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
         None => ()
       }
     }
-    spring(el, l)
-    spring(et, t)
-    spring(er, r)
-    spring(eb, b)
-    spring(ec, c)
+    let spec = if is_closing {
+      mobile_tokens::m_present_close_pt
+    } else if is_first || cur_whole || was_whole.v {
+      mobile_tokens::m_present_pt
+    } else {
+      let (_, h) = signals::untracked(room)
+      let at = s.cause_at()
+      let cur_tall = h - et.value_at(at) - eb.value_at(at)
+      let new_tall = h - t - b
+      if new_tall < cur_tall - 0.5 {
+        mobile_tokens::m_tray_morph_shrink_pt
+      } else {
+        mobile_tokens::m_tray_morph_grow_pt
+      }
+    }
+    was_whole.v = cur_whole
+    spring(el, l, spec)
+    spring(et, t, spec)
+    spring(er, r, spec)
+    spring(eb, b, spec)
+    spring(ec, c, spec)
   }
   s.reacts(target, fn(t : Option[(Double, Double, Double, Double, Double)]) {
     match t {
@@ -277,7 +317,11 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
       return
     }
     closing.set(true)
-    mobile_tokens::go_way(shown, s, 0.0, mobile_tokens::m_present, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+    match signals::untracked(target) {
+      Some(edges) => go_to(edges)
+      None => ()
+    }
+    mobile_tokens::go_way(shown, s, 0.0, mobile_tokens::m_present_close, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
     pending.v = Some(s.at_moment(end_of(), fn() {
       pending.v = None
       host.steer.v = None
@@ -315,7 +359,7 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
   }
   // (its ground: drawn only, taking no press, so a press on the scrim round it reaches the scrim)
   let ground : signals::Ref[Option[view::View]] = ui::ref_new(None)
-  let _ = Surface(s, kind=SurfaceKind::Dialog, radius=SurfaceRadius::Keep, drawn_by=fn() {
+  let _ = Surface(s, kind=SurfaceKind::Dialog, radius=SurfaceRadius::Keep, liquid=LiquidLook::sheet(overlay=true), drawn_by=fn() {
     // (before its node is made, the shape seen from the layer: read, so it is drawn anew once the node is there)
     match ground.v {
       Some(g) => shape(g)
@@ -366,7 +410,7 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
       let ks = host.keys.get()
       if ks.length() > 0 { ks[ks.length() - 1] } else { "" }
     }
-    step_crossfade(card, now=top_key, ground=SurfaceKind::Dialog, pane=fn(pane : view::View, key : String, on : () -> Bool, _crowded : () -> Bool) -> Unit {
+    step_crossfade(card, now=top_key, ground=SurfaceKind::Dialog, dir=fn() { host.nav_dir.v }, pane=fn(pane : view::View, key : String, on : () -> Bool, _crowded : () -> Bool) -> Unit {
       let step = match step_of(key) {
         Some(x) => x
         None => return
@@ -500,7 +544,9 @@ pub fn TrayPane(
       // (with motion reduced the steps swap at once where they stand, the card's own fill under them: none of its own,
       // so one step's fill is never seen turning into the next's height)
       if !signals::untracked(ui::reduced_motion) {
-        let _ = surface(col, SurfaceKind::Canvas, fill_by=fn() { surface_fill(mobile_tokens::theme(col), SurfaceKind::Dialog) }, tells=false)
+        let _ = surface(col, SurfaceKind::Canvas, fill_by=fn() {
+          if liquid_drawn(col) { 0L } else { surface_fill(mobile_tokens::theme(col), SurfaceKind::Dialog) }
+        }, tells=false)
       }
       surface_on_ctx.provide_is(col, Some(SurfaceKind::Dialog))
     }
