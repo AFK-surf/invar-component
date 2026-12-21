@@ -225,6 +225,7 @@ Layer A wins, the nearest thing inside it is done, and the note says so in plain
 | glass everywhere | glass only on chrome floating over what scrolls | `with_material(SurfaceMaterial::LiquidGlass)`; a docked bar stays solid | where glass is and is not |
 | its own red, green or amber for states | `danger`, `positive`, `warning` are the library's in every look | Roles: `Tone::Danger`, `Positive`, `Warning` | that state colours are not part of a preset |
 | every title in the heaviest weight | only the display figure, the two largest titles and a button's words turn | `with_display_weight(.Black)`; other styles keep their weights, so the hierarchy still reads | which styles are heavy |
+| equal left/right padding on an icon+text capsule, button or chip | optical alignment & visual centre of gravity (Layer A): single glyphs use `optical=true`; asymmetric glyph+words and words+glyph/close/chevron containers must tighten the glyph end (~25%, 3:4 optical ratio) after trimming icon grid clear room so the heavier glyph nests concentrically into the end arc and visual weight stays centred; pure-words ends stay symmetric | governed globally in tokens and components (`optical=true`, `words_trim(true)`, asymmetric optical side padding), never hand-nudged in a page | "Icon ends are tightened optically so the pill's visual centre of gravity sits in the middle, never pulled toward the icon" |
 
 What a look does not reach at this revision, so a brief that needs it is a proposal to the library and a line in
 the note, not a workaround:

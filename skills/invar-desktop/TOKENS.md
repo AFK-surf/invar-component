@@ -386,12 +386,21 @@ Rules:
   `press_seen_least` 0.5 takes no press; a disabled one is drawn at `press_off_alpha` 0.5.
 - Icons: four open-source sets (`IconStyle::Lucide`, `Tabler`, `Phosphor`, `Remix`), 221 semantic names
   (`scripts/desktop_icon_map.txt`), one name in every set, Lucide where a set lacks it.
-- Optical centring: `Glyph(…, optical=true)` inside any disc, square or capsule. Shifts are shares of the glyph's
-  size on the 24-unit grid: chevron 1/24 towards its point, arrow 0.5/24, play 1/24, a wide triangle 1.2/24 up,
-  `delete-left` 1.25/24, `send` 0.75/24, `log-out` 1/24; never more than `optical_most` 2/24. Per-set offsets are
-  precomputed in `desktop_icon_pack`. `glyph_ink_insets(style, name, size)` gives the clear room round a glyph's ink,
-  so a control at a block's edge stands by its ink, not its box. `capsule_sides(pad, lead_clear, trail_clear)` gives a
-  capsule's sides so a glyph's ink stands `pad` in as words do.
+- Optical centring & visual centre of gravity:
+  1. **Single glyph centroid**: `Glyph(…, optical=true)` inside any disc, square or capsule. Shifts are shares of the
+     glyph's size on the 24-unit grid: chevron 1/24 towards its point, arrow 0.5/24, play 1/24, a wide triangle 1.2/24
+     up, `delete-left` 1.25/24, `send` 0.75/24, `log-out` 1/24; never more than `optical_most` 2/24. Per-set offsets
+     are precomputed in `desktop_icon_pack`. `glyph_ink_insets(style, name, size)` gives the clear room round a glyph's
+     ink, so a control at a block's edge stands by its ink, not its box.
+  2. **Asymmetric glyph+words visual centre of gravity**: equal ink distances (`left_ink == right_ink`) look visually
+     heavy on the glyph end because a filled/stroked glyph carries more optical mass than open letterforms and sits
+     inside a curved end arc. `capsule_sides(pad, lead_clear=, trail_clear=, lead_glyph=, trail_glyph=)` leaves
+     pure-words ends at full `pad` (symmetric) and tightens any glyph end by `clear + pad * capsule_glyph_bias`
+     (`capsule_glyph_bias = 0.25`, giving the `3:4` optical ratio via `capsule_glyph_ink(pad) = 0.75 * pad`), clamped
+     to a minimum box inset of `pad * capsule_min_pad_share` (`pad / 3`). Concrete examples: a `24pt` compact chip
+     (`pad = 12pt`) places glyph ink at `9pt` vs `12pt` words (and nests a `16pt` `×` hover disc `5pt` from the right
+     edge, concentric with the `4pt` vertical inset); a `32pt` regular chip/button (`pad = 16pt`) pairs `12pt` glyph
+     ink with `16pt` words; an `8pt` state tag pairs `6pt` glyph ink with `8pt` words.
 
 ## 9 Component measures
 
