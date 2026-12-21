@@ -13,7 +13,7 @@ import re
 import sys
 
 INVAR_GIT = "https://github.com/AFK-surf/invar.git"
-RETIRED_MOBILE_GIT = "AFK-surf/invar-mobile.git"
+RETIRED_MOBILE_RE = re.compile(r"AFK-surf/invar-mobile(?:\.git)?(?=$|[\s\"'/?#])", re.I)
 MANIFEST_REV = re.compile(r'"' + re.escape(INVAR_GIT) + r'"\s*,\s*rev\s*=\s*"([^"]*)"')
 ANY_INVAR = re.compile(re.escape(INVAR_GIT))
 
@@ -60,8 +60,8 @@ def check_invar_rev(root=None):
     locks = [p for p in [root_lock] + sorted((root / "packages").glob("*/pion.lock")) if p.exists()]
     for path in manifests:
         text = path.read_text(encoding="utf-8")
-        if RETIRED_MOBILE_GIT in text:
-            faults.append(f"{path.relative_to(root)}: still references external {RETIRED_MOBILE_GIT} (use local path)")
+        if RETIRED_MOBILE_RE.search(text):
+            faults.append(f"{path.relative_to(root)}: still references retired external AFK-surf/invar-mobile (use local path)")
         try:
             revs = manifest_revs(path, root)
         except ValueError as e:
@@ -72,8 +72,8 @@ def check_invar_rev(root=None):
                 faults.append(f"{path.relative_to(root)}: invar rev {rev}, the root's {pinned}")
     for path in locks:
         text = path.read_text(encoding="utf-8")
-        if RETIRED_MOBILE_GIT in text:
-            faults.append(f"{path.relative_to(root)}: still locks external {RETIRED_MOBILE_GIT} (regenerate lock)")
+        if RETIRED_MOBILE_RE.search(text):
+            faults.append(f"{path.relative_to(root)}: still locks retired external AFK-surf/invar-mobile (regenerate lock)")
         entries = lock_revs(path)
         if not entries:
             faults.append(f"{path.relative_to(root)}: no AFK-surf/invar package locked")

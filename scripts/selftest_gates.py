@@ -5,15 +5,16 @@ Runs:
   1. `scripts/selftest_desktop_gates.py` (all Desktop layer, arch, hygiene, invar rev, and CLI checks)
   2. `scripts/selftest_mobile_gates.py` (all Mobile layer, arch, showcase, hygiene, and CLI checks)
   3. Monorepo-level adversarial tests:
-     - `check_cross_paradigm.py`: desktop->mobile / mobile->desktop manifest & import RED, comments & playground GREEN
-     - `check_hygiene.py`: index/HEAD rejects "open", unrelated-history merge side-branch allows "open", all history
-       rejects "iconists"
-     - `check_invar_rev.py`: residual external `AFK-surf/invar-mobile.git` in manifest or lock is RED
-     - `gates.sh`: `--scope` validation & `--changed-from` CLI validation
+     - `check_cross_paradigm.py`: direct/alias/transitive neutral-bridge RED, no-.git retired repo RED, comments & playground GREEN
+     - `check_hygiene.py`: index/HEAD rejects "open", legacy-mobile-tip ancestor allows "open", GitHub refs/pull/N/merge
+       PR commit with "open" is RED, all history rejects "iconists"
+     - `check_invar_rev.py`: residual external `AFK-surf/invar-mobile` (with or without `.git`) in manifest or lock is RED
+     - `gates.sh`: `--scope` / `--changed-from` CLI validation + `derive_scope` (including `--no-renames` cross-paradigm `git mv`)
 """
 import io
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -51,10 +52,15 @@ def test_cross_paradigm_gate():
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         write_tree(root, {
-            "pion.toml": '[workspace]\nmembers = ["packages/desktop_ui", "packages/mobile_ui"]\n',
-            "packages/desktop_ui/pion.toml": '[package]\nname = "desktop_ui"\n[dependencies]\ndesktop_tokens = { path = "../desktop_tokens" }\n',
+            "pion.toml": (
+                '[workspace]\nmembers = ["packages/desktop_ui", "packages/mobile_ui"]\n'
+                '[workspace.dependencies]\n'
+                'desktop_tokens = { path = "packages/desktop_tokens" }\n'
+                'mobile_tokens = { path = "packages/mobile_tokens" }\n'
+            ),
+            "packages/desktop_ui/pion.toml": '[package]\nname = "desktop_ui"\n[dependencies]\ndesktop_tokens = { workspace = true }\n',
             "packages/desktop_ui/src/a.pion": '// import "mobile_ui"\nimport "desktop_tokens"\npub fn d() -> Unit { () }\n',
-            "packages/mobile_ui/pion.toml": '[package]\nname = "mobile_ui"\n[dependencies]\nmobile_tokens = { path = "../mobile_tokens" }\n',
+            "packages/mobile_ui/pion.toml": '[package]\nname = "mobile_ui"\n[dependencies]\nmobile_tokens = { workspace = true }\n',
             "packages/mobile_ui/src/a.pion": '/* import "desktop_ui" */\nimport "mobile_tokens"\npub fn m() -> Unit { () }\n',
             "packages/playground/pion.toml": (
                 '[package]\nname = "invar_playground"\n[dependencies]\n'
@@ -110,6 +116,45 @@ def test_cross_paradigm_gate():
         rc, out = run_cross(root)
         assert rc == 1 and "[DEP_CROSS_PARADIGM]" in out, f"expected non-playground dual-paradigm RED:\n{out}"
 
+    # Alias bypass: m = { package = "mobile_ui", workspace = true } + import "m" -> RED
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        write_tree(root, {
+            "pion.toml": (
+                '[workspace]\nmembers = ["packages/desktop_ui", "packages/mobile_ui"]\n'
+                '[workspace.dependencies]\n'
+                'mobile_ui = { path = "packages/mobile_ui" }\n'
+            ),
+            "packages/desktop_ui/pion.toml": '[package]\nname = "desktop_ui"\n[dependencies]\nm = { package = "mobile_ui", workspace = true }\n',
+            "packages/desktop_ui/src/a.pion": 'import "m"\npub fn d() -> Unit { () }\n',
+            "packages/mobile_ui/pion.toml": '[package]\nname = "mobile_ui"\n',
+        })
+        rc, out = run_cross(root)
+        assert rc == 1 and "[DEP_CROSS_PARADIGM]" in out, f"expected alias bypass RED:\n{out}"
+
+    # Neutral bridge bypass: desktop_ui -> shared_kit -> mobile_ui -> RED
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        write_tree(root, {
+            "packages/desktop_ui/pion.toml": '[package]\nname = "desktop_ui"\n[dependencies]\nshared_kit = { path = "../shared_kit" }\n',
+            "packages/shared_kit/pion.toml": '[package]\nname = "shared_kit"\n[dependencies]\nmobile_ui = { path = "../mobile_ui" }\n',
+            "packages/mobile_ui/pion.toml": '[package]\nname = "mobile_ui"\n',
+        })
+        rc, out = run_cross(root)
+        assert rc == 1 and "[DEP_CROSS_PARADIGM]" in out and "shared_kit" in out, f"expected neutral bridge RED:\n{out}"
+
+    # Retired repo URL without `.git` suffix -> RED
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        write_tree(root, {
+            "packages/playground/pion.toml": (
+                '[package]\nname = "invar_playground"\n[dependencies]\n'
+                'mobile_ui = { git = "https://github.com/AFK-surf/invar-mobile", rev = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }\n'
+            ),
+        })
+        rc, out = run_cross(root)
+        assert rc == 1 and "[DEP_CROSS_PARADIGM]" in out, f"expected no-.git retired repo RED:\n{out}"
+
 
 def test_unified_hygiene_merge_history():
     hygiene = os.path.join(SCRIPT_DIR, "check_hygiene.py")
@@ -127,7 +172,7 @@ def test_unified_hygiene_merge_history():
         r = subprocess.run([sys.executable, hygiene, *args], cwd=root, env=env, capture_output=True, text=True)
         return r.returncode, r.stdout + r.stderr
 
-    # Unrelated-history merge where side-branch had early "open" stub -> final "lucide" is GREEN under --commits BASE
+    # Unrelated-history merge where legacy mobile tip ancestor had early "open" stub -> GREEN under --commits BASE --legacy-mobile-tip <tip>
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         git(root, "init", "-q", "-b", "main")
@@ -147,20 +192,48 @@ def test_unified_hygiene_merge_history():
         write_tree(root, {mpack: lucide})
         git(root, "add", "-A")
         git(root, "commit", "-q", "-m", "mobile lucide")
+        mobile_tip = git(root, "rev-parse", "HEAD")
 
         git(root, "checkout", "main", "-q")
         git(root, "merge", "--allow-unrelated-histories", "--no-edit", "mobile-hist", "-q")
 
-        rc, out = run_hygiene(root, "--commits", base_sha)
+        rc, out = run_hygiene(root, "--commits", base_sha, "--legacy-mobile-tip", mobile_tip)
         assert rc == 0, f"expected unrelated-history merge with early open stub GREEN:\n{out}"
 
         # Putting "open" back in index must be RED
         write_tree(root, {mpack: open_stub})
         git(root, "add", mpack)
-        rc, out = run_hygiene(root, "--commits", base_sha)
+        rc, out = run_hygiene(root, "--commits", base_sha, "--legacy-mobile-tip", mobile_tip)
         assert rc == 1, f"expected open stub in index RED:\n{out}"
 
-    # Unrelated-history merge where side-branch ever touched "iconists" must be RED
+    # GitHub refs/pull/N/merge simulation: PR branch commits "open" then reverts to "lucide", merged onto main -> MUST BE RED
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        git(root, "init", "-q", "-b", "main")
+        git(root, "config", "user.name", "Lin")
+        git(root, "config", "user.email", "lin@example.com")
+        git(root, "config", "commit.gpgsign", "false")
+        write_tree(root, {dpack: lucide, mpack: lucide})
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "main base")
+        main_sha = git(root, "rev-parse", "HEAD")
+
+        git(root, "checkout", "-b", "pr-branch", "-q")
+        write_tree(root, {mpack: open_stub})
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "pr accidentally adds open stub")
+        write_tree(root, {mpack: lucide})
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "pr reverts to lucide")
+
+        # Synthesize refs/pull/N/merge commit on main (first-parent is main, second-parent is pr-branch)
+        git(root, "checkout", "main", "-q")
+        git(root, "merge", "--no-ff", "--no-edit", "pr-branch", "-q")
+
+        rc, out = run_hygiene(root, "--commits", main_sha)
+        assert rc == 1, f"expected refs/pull/N/merge PR commit with open stub RED:\n{out}"
+
+    # Unrelated-history merge where side-branch ever touched "iconists" must be RED even if in legacy-mobile-tip
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         git(root, "init", "-q", "-b", "main")
@@ -180,11 +253,12 @@ def test_unified_hygiene_merge_history():
         write_tree(root, {mpack: lucide})
         git(root, "add", "-A")
         git(root, "commit", "-q", "-m", "replace with lucide")
+        bad_tip = git(root, "rev-parse", "HEAD")
 
         git(root, "checkout", "main", "-q")
         git(root, "merge", "--allow-unrelated-histories", "--no-edit", "mobile-bad", "-q")
 
-        rc, out = run_hygiene(root, "--commits", base_sha)
+        rc, out = run_hygiene(root, "--commits", base_sha, "--legacy-mobile-tip", bad_tip)
         assert rc == 1, f"expected leaked iconists in merge history RED:\n{out}"
 
 
@@ -192,32 +266,91 @@ def test_invar_rev_forbids_retired_mobile_git():
     rev = "a" * 40
     invar_line = f'view = {{ git = "https://github.com/AFK-surf/invar.git", rev = "{rev}", subdir = "packages/view" }}\n'
     lock_block = f'[[package]]\nname = "view"\ngit = "https://github.com/AFK-surf/invar.git"\nref = "rev:{rev}"\nrev = "{rev}"\n'
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        write_tree(root, {
-            "pion.toml": "[workspace.dependencies]\n" + invar_line,
-            "pion.lock": lock_block,
-            "packages/playground/pion.toml": (
-                "[dependencies]\n" + invar_line
-                + 'mobile_ui = { git = "https://github.com/AFK-surf/invar-mobile.git", rev = "' + rev + '", subdir = "packages/mobile_ui" }\n'
-            ),
-            "packages/playground/pion.lock": lock_block,
-        })
-        buf = io.StringIO()
-        old = sys.stderr
-        sys.stderr = buf
-        try:
-            rc = check_invar_rev.check_invar_rev(root=str(root))
-        finally:
-            sys.stderr = old
-        assert rc == 1 and "invar-mobile.git" in buf.getvalue(), f"expected retired invar-mobile.git RED:\n{buf.getvalue()}"
+    for url in ("https://github.com/AFK-surf/invar-mobile.git", "https://github.com/AFK-surf/invar-mobile"):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write_tree(root, {
+                "pion.toml": "[workspace.dependencies]\n" + invar_line,
+                "pion.lock": lock_block,
+                "packages/playground/pion.toml": (
+                    "[dependencies]\n" + invar_line
+                    + f'mobile_ui = {{ git = "{url}", rev = "{rev}", subdir = "packages/mobile_ui" }}\n'
+                ),
+                "packages/playground/pion.lock": lock_block,
+            })
+            buf = io.StringIO()
+            old = sys.stderr
+            sys.stderr = buf
+            try:
+                rc = check_invar_rev.check_invar_rev(root=str(root))
+            finally:
+                sys.stderr = old
+            assert rc == 1 and "invar-mobile" in buf.getvalue(), f"expected retired {url} RED:\n{buf.getvalue()}"
 
 
-def test_gates_scope_cli():
+def test_gates_scope_cli_and_derive_scope():
     gates = os.path.join(SCRIPT_DIR, "gates.sh")
     for args in (["--scope"], ["--scope", "bogus"], ["--changed-from"]):
         r = subprocess.run(["bash", gates, *args], capture_output=True, text=True)
         assert r.returncode == 2, f"expected exit 2 for {args}, got {r.returncode}: {r.stderr}"
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def git(root, *args):
+        return subprocess.run(["git", *args], cwd=root, env=env, check=True, capture_output=True, text=True).stdout.strip()
+
+    def init_repo(root):
+        git(root, "init", "-q", "-b", "main")
+        git(root, "config", "user.name", "Lin")
+        git(root, "config", "user.email", "lin@example.com")
+        git(root, "config", "commit.gpgsign", "false")
+        (root / "scripts").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(gates, root / "scripts" / "gates.sh")
+        write_tree(root, {
+            "pion.toml": "[workspace]\n",
+            "packages/desktop_ui/src/x.pion": "pub fn x() -> Int { 1 }\n",
+            "packages/mobile_ui/src/y.pion": "pub fn y() -> Int { 2 }\n",
+            "packages/playground/src/main.pion": "pub fn main() -> Unit { () }\n",
+        })
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "base")
+        return git(root, "rev-parse", "HEAD")
+
+    def derived(root, base):
+        r = subprocess.run(
+            ["bash", str(root / "scripts" / "gates.sh"), "--changed-from", base, "--print-scope"],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert r.returncode == 0, f"gates.sh --print-scope failed: {r.stderr}"
+        return r.stdout.strip()
+
+    # 1. Cross-paradigm git mv must derive `all` (verifies --no-renames)
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        base = init_repo(root)
+        git(root, "mv", "packages/desktop_ui/src/x.pion", "packages/mobile_ui/src/x.pion")
+        git(root, "commit", "-q", "-m", "move across paradigms")
+        assert derived(root, base) == "all", f"expected git mv desktop->mobile => all, got {derived(root, base)}"
+
+    # 2. Desktop-only -> desktop; Mobile-only -> mobile; Playground-only -> playground; Root pion.toml -> all
+    cases = [
+        ("packages/desktop_ui/src/x.pion", "pub fn x() -> Int { 2 }\n", "desktop"),
+        ("packages/mobile_ui/src/y.pion", "pub fn y() -> Int { 3 }\n", "mobile"),
+        ("packages/playground/src/main.pion", "pub fn main() -> Unit { let _ = 1 }\n", "playground"),
+        ("pion.toml", "[workspace]\nmembers = []\n", "all"),
+    ]
+    for path, content, want in cases:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            base = init_repo(root)
+            write_tree(root, {path: content})
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", f"edit {path}")
+            got = derived(root, base)
+            assert got == want, f"expected {path} => {want}, got {got}"
 
 
 def main():
@@ -231,10 +364,10 @@ def main():
         return rc_m
     print("=== [3/3] unified monorepo gates ===")
     unified = [
-        ("cross-paradigm isolation (DEP_CROSS_PARADIGM)", test_cross_paradigm_gate),
-        ("unified hygiene merge history (open stub vs iconists)", test_unified_hygiene_merge_history),
-        ("invar_rev forbids retired invar-mobile.git", test_invar_rev_forbids_retired_mobile_git),
-        ("gates.sh --scope / --changed-from CLI validation", test_gates_scope_cli),
+        ("cross-paradigm isolation (DEP_CROSS_PARADIGM, aliases, transitive bridge, no-.git)", test_cross_paradigm_gate),
+        ("unified hygiene merge history (legacy tip, refs/pull/N/merge RED, iconists RED)", test_unified_hygiene_merge_history),
+        ("invar_rev forbids retired invar-mobile (with and without .git)", test_invar_rev_forbids_retired_mobile_git),
+        ("gates.sh --scope / --changed-from CLI & derive_scope (--no-renames)", test_gates_scope_cli_and_derive_scope),
     ]
     for name, fn in unified:
         fn()

@@ -36,7 +36,7 @@ Testing are fetched into `~/.cache/invar-component-tools` when the machine has n
 ## Desktop
 
 - `src/desktop_registry.pion`: `desktop_catalog()` lists the Desktop components (`DesktopEntry`: id, names, section,
-  how its stage is built), filed by `desktop_sections`. It is empty, so `desktop_ready()` is false.
+  how its stage is built), filed by `desktop_sections`.
 - `src/desktop_route.pion`: `#/desktop` is the Desktop library, `#/desktop/<id>` one component's stage
   (`St::desktop_detail`); an unknown id opens the library.
 - `src/affect_desktop.pion` shows Coming soon while the registry is empty and the registered components once it is

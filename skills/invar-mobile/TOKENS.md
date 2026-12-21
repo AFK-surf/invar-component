@@ -111,12 +111,13 @@ field is.
 | `fill` | `AccentFill` | `Readable` | `Readable`, `Vivid` |
 | `brand_on` | `Option[Int64]` | `None` | the words on a vivid fill, `0xRRGGBBAA`, where the brand says them |
 | `brand_ink` | `Option[(Int64, Int64)]` | `None` | the brand's own words/icon ink `(light, dark)` on canvas, apart from its fill |
-| `brand_tones` | `BrandTones` | `BrandTones::default()` | optional brand-tuned semantic tones |
-| `switch_tint` | `SwitchTint` | `Positive` | `Positive`, `Accent`, `Ink` |
+| `tones` | `BrandTones` | `BrandTones::none()` | optional brand-tuned semantic tones (`positive`, `danger`, `warning`, `info`, `on_vivid`) |
+| `switch_tint` | `SwitchTint` | `Positive` | `Positive`, `Accent`, `AccentFill` |
+| `brand_lip` | `Option[Int64]` | `None` | optional lip colour under a `Tactile3D` accent key (`0xRRGGBBAA`) |
 | `canvas` | `CanvasTone` | `Standard` | `Standard`, `OledBlack`, `Tinted`, `PureWhite` (bordered white-on-white cards) |
 | `tab_bar` | `TabBarStyle` | `Floating` | `Floating`, `Docked` |
 | `tab_labels` | `Bool` | `false` | each tab's name under its glyph |
-| `docked_selection` | `DockedTabSelection` | `Glyph` | `Glyph`, `FramedBox` (42x36 framed chosen tab on docked bar) |
+| `docked_tab` | `DockedTabSelection` | `InkTint` | `InkTint`, `FramedBox` (42x36 framed chosen tab on docked bar) |
 | `button_shape` | `MobileButtonShape` | `Capsule` | `Capsule`, `Rounded` |
 | `edge` | `MobileEdge` | `None` | `None`, `Subtle` (1pt hairline), `Crisp` (2pt line) |
 | `row_dividers` | `Bool` | `true` | whether grouped rows are ruled |
@@ -124,9 +125,9 @@ field is.
 
 Built with `MobilePreset::default()`, `warm_editorial()`, `brand_consumer(seed)`, `fintech_crisp()`,
 `minimal_flat()`, `oled_banking()`, `vivid_money(seed, on?)`, `playful_tactile(seed)`; turned with `with_accent`,
-`with_brand`, `with_brand_ink(light, dark)`, `with_brand_tones`, `with_switch_tint`, `with_neutral`, `with_cta`,
+`with_brand`, `with_brand_ink(light, dark)`, `with_tones`, `with_switch_tint`, `with_brand_lip(lip)`, `with_neutral`, `with_cta`,
 `with_roundness`, `with_finish`, `with_feel`, `with_faces(heading~, body~)`, `with_material`, `with_dark`,
-`inverted()`, `with_fill(fill, on?)`, `with_canvas`, `with_tab_bar(style, labels~)`, `with_docked_selection`,
+`inverted()`, `with_fill(fill, on?)`, `with_canvas`, `with_tab_bar(style, labels~)`, `with_docked_tab`,
 `with_button_shape`, `with_edge`, `with_row_dividers`, `with_display_weight`; printed back as its literal
 with `to_pion()`. Given to a subtree with `provide_preset(v, fn() { preset })` (its theme, its feel and
 its material, followed as the preset changes); turned for a subtree with `provide_look(v, fn(p) { ... })` (the look

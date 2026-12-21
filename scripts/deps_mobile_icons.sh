@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Chooses the icon pack packages/mobile_icon_pack draws from (mobile_ui looks a glyph up there first).
 #
-#   bash scripts/deps_icons.sh                             # default: the committed Lucide pack (https://lucide.dev/, ISC)
-#   INVAR_MOBILE_ICONS=lucide bash scripts/deps_icons.sh   # same (alias: open)
-#   INVAR_MOBILE_ICONS=central bash scripts/deps_icons.sh  # AFK's own builds: Central Icons by Iconists, outlined and
+#   bash scripts/deps_mobile_icons.sh                             # default: the committed Lucide pack (https://lucide.dev/, ISC)
+#   INVAR_MOBILE_ICONS=lucide bash scripts/deps_mobile_icons.sh   # same (alias: open)
+#   INVAR_MOBILE_ICONS=central bash scripts/deps_mobile_icons.sh  # AFK's own builds: Central Icons by Iconists, outlined and
 #                                                          # filled in pairs, for the names in scripts/icon_map.txt
 #
 # Central Icons are licensed to AFK for its products (https://iconists.co/license): they may be drawn in its own builds,

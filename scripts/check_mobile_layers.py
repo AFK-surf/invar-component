@@ -5,7 +5,7 @@ Atoms (`mobile_ui/src/a_*.pion`, `base.pion`, `text.pion`) may call `view`'s sty
 rest of `mobile_ui/src`) only lay out and move what atoms drew. Pages (`mobile_pages/src`) use public components only:
 neither styling nor layout calls of `view`. No raw colour literal (`0x...L`) outside `mobile_tokens` and atoms.
 
-What each file still breaks is counted in `scripts/layers_known.txt` (`<path> <count>`); a file may break the rule at
+What each file still breaks is counted in `scripts/mobile_layers_known.txt` (`<path> <count>`); a file may break the rule at
 most that many times, and the bar only falls: when a file does better, lower its line (`--update` writes the counts as
 they are now, never raising one).
 
@@ -115,7 +115,7 @@ def counts(root=ROOT):
 
 
 def known(root=ROOT):
-    known_path = os.path.join(root, "scripts", "layers_known.txt")
+    known_path = os.path.join(root, "scripts", "mobile_layers_known.txt")
     bars = {}
     if os.path.exists(known_path):
         for line in open(known_path, encoding="utf-8"):
@@ -129,10 +129,10 @@ def known(root=ROOT):
 def check_layers(root=ROOT, update=False):
     now = counts(root=root)
     bars = known(root=root)
-    known_path = os.path.join(root, "scripts", "layers_known.txt")
+    known_path = os.path.join(root, "scripts", "mobile_layers_known.txt")
     if update:
         with open(known_path, "w", encoding="utf-8") as f:
-            f.write("# check_layers.py: what each file still breaks of the layer rule; only falls\n")
+            f.write("# check_mobile_layers.py: what each mobile file still breaks of the layer rule; only falls\n")
             for path, n in sorted(now.items()):
                 if n:
                     bar = bars.get(path, n) if bars else n

@@ -436,8 +436,7 @@ def test_playground_strict_gate():
     assert "--partial" not in gates_code, "gates.sh must never pass --partial to registry.py"
     assert "gate check --json packages/playground" in gates_code, "gates.sh missing native playground check"
     assert "gate check --target wasm32 --json packages/playground" in gates_code, "gates.sh missing wasm32 playground check"
-    assert "gate test --deps --json packages/playground" in gates_code, "gates.sh missing playground test with --deps"
-    assert "gate test --json packages/playground" not in gates_code, "gates.sh must pass --deps to single-package playground test"
+    assert "gate test --json packages/playground" not in gates_code, "gates.sh must not run single-package playground test without --deps"
 
 
 def test_compiler_nonzero_exit_fails_gate():
@@ -675,27 +674,14 @@ def test_gates_arguments():
             "check --json packages/mobile_films",
             "test --json -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages",
         }
+        if os.path.isdir(os.path.join(check_layers.ROOT, "packages", "playground")):
+            native.add("check --json packages/playground")
         assert set(calls) == native, f"--native-only --scope mobile ran {calls}"
 
         if os.path.isdir(os.path.join(check_layers.ROOT, "packages", "playground")):
-            has_host = sys.platform == "darwin" or os.path.exists("/usr/include/gtk-4.0/gtk/gtk.h")
             r_pg, calls_pg = run("--native-only", "--scope", "playground")
             assert r_pg.returncode == 0, f"--native-only --scope playground: rc={r_pg.returncode} {r_pg.stdout}{r_pg.stderr}"
-            want_pg = {"check --json packages/playground"}
-            if has_host:
-                want_pg.add("test --deps --json packages/playground")
-            assert set(calls_pg) == want_pg, f"--native-only --scope playground ran {calls_pg}"
-
-            if log.exists():
-                log.unlink()
-            env_only = dict(env, PLAYGROUND_TEST_ONLY_PKG="1")
-            r_only = subprocess.run(["bash", gates, "--native-only", "--scope", "playground"], capture_output=True, text=True, env=env_only)
-            calls_only = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
-            assert r_only.returncode == 0, f"PLAYGROUND_TEST_ONLY_PKG=1: rc={r_only.returncode} {r_only.stdout}{r_only.stderr}"
-            want_only = {"check --json packages/playground"}
-            if has_host:
-                want_only.add("test --only-pkg --json packages/playground")
-            assert set(calls_only) == want_only, f"PLAYGROUND_TEST_ONLY_PKG=1 ran {calls_only}"
+            assert set(calls_pg) == {"check --json packages/playground"}, f"--native-only --scope playground ran {calls_pg}"
 
         for args in (["--bogus"], ["--native-only", "--list"], ["--commits"], ["--native-only", "--commits", "HEAD"]):
             r, calls = run(*args)

@@ -3,15 +3,17 @@
 
 Desktop (`packages/desktop_*`) and Mobile (`packages/mobile_*`) are strictly isolated paradigms:
   - No `packages/desktop_*` manifest or `.pion` source (production or `*_test.pion`) may depend on or import any
-    `mobile_*` package (`[DEP_CROSS_PARADIGM]`).
+    `mobile_*` package, directly, via dependency rename aliases, via `[workspace.dependencies]`, or transitively
+    through an intermediate package (`[DEP_CROSS_PARADIGM]`).
   - No `packages/mobile_*` manifest or `.pion` source (production or `*_test.pion`) may depend on or import any
-    `desktop_*` package (`[DEP_CROSS_PARADIGM]`).
-  - Only `packages/playground` may depend on both paradigms.
-  - The root `pion.toml` must not reference external `AFK-surf/invar-mobile.git` or mix invalid paradigm paths.
+    `desktop_*` package, directly, via aliases, or transitively (`[DEP_CROSS_PARADIGM]`).
+  - Only `packages/playground` may reach both `desktop_*` and `mobile_*`.
+  - No manifest may reference the retired external `AFK-surf/invar-mobile` repository (with or without `.git`).
 
 usage: python3 scripts/check_cross_paradigm.py [--root DIR]
 """
 import argparse
+from collections import deque
 import os
 import re
 import sys
@@ -23,8 +25,11 @@ _LEX_RE = re.compile(
     re.S,
 )
 IMPORT_RE = re.compile(r'^\s*import\s+"([^"]+)"', re.M)
-TOML_DEP_KEY_RE = re.compile(r'^\s*([A-Za-z0-9_-]+)\s*=', re.M)
-TOML_PATH_RE = re.compile(r'(?:path|subdir)\s*=\s*"([^"]+)"')
+RETIRED_MOBILE_RE = re.compile(r"AFK-surf/invar-mobile(?:\.git)?(?=$|[\s\"'/?#])", re.I)
+
+_KV_RE = re.compile(r'^\s*([A-Za-z0-9_-]+)\s*=\s*(.+)$')
+_STR_FIELD_RE = re.compile(r'\b(package|path|subdir|git)\s*=\s*"([^"]+)"')
+_WORKSPACE_TRUE_RE = re.compile(r'\bworkspace\s*=\s*true\b')
 
 
 def strip_pion_comments(text):
@@ -78,27 +83,97 @@ def strip_toml_comments(text):
     return "\n".join(lines)
 
 
-def parse_manifest_deps(text):
-    """Return set of dependency package names and path/subdir targets from a pion.toml."""
+def _path_leaf(val):
+    if not val:
+        return None
+    leaf = val.rstrip("/").split("/")[-1]
+    return leaf or None
+
+
+def parse_toml_dep_entries(text, target_sections):
+    """Parse dependency entries from target sections (both inline tables and `[section.<alias>]` subtables).
+
+    Returns dict: alias -> {"package": str|None, "path": str|None, "subdir": str|None, "git": str|None, "workspace": bool}.
+    """
     clean = strip_toml_comments(text)
-    deps = set()
+    entries = {}
     section = ""
-    for line in clean.splitlines():
-        s = line.strip()
+    subtable_alias = None
+
+    def ensure(alias):
+        if alias not in entries:
+            entries[alias] = {"package": None, "path": None, "subdir": None, "git": None, "workspace": False}
+        return entries[alias]
+
+    for raw in clean.splitlines():
+        s = raw.strip()
         if not s:
             continue
         if s.startswith("[") and s.endswith("]"):
-            section = s[1:-1].strip()
+            hdr = s[1:-1].strip()
+            section = hdr
+            subtable_alias = None
+            for base in target_sections:
+                prefix = base + "."
+                if hdr.startswith(prefix):
+                    sub = hdr[len(prefix) :].strip().strip('"').strip("'")
+                    if sub and "." not in sub:
+                        section = base
+                        subtable_alias = sub
+                        ensure(sub)
+                    break
             continue
-        if section in ("dependencies", "dev-dependencies", "build-dependencies", "workspace.dependencies"):
-            m = TOML_DEP_KEY_RE.match(s)
-            if m:
-                deps.add(m.group(1))
-            for pm in TOML_PATH_RE.finditer(s):
-                target = pm.group(1).rstrip("/").split("/")[-1]
-                if target:
-                    deps.add(target)
-    return deps
+
+        if section not in target_sections:
+            continue
+
+        m = _KV_RE.match(s)
+        if not m:
+            continue
+        key, rhs = m.group(1), m.group(2).strip()
+
+        if subtable_alias is not None:
+            ent = ensure(subtable_alias)
+            if key in ("package", "path", "subdir", "git"):
+                sm = re.match(r'^"([^"]*)"$', rhs)
+                if sm:
+                    ent[key] = sm.group(1)
+            elif key == "workspace" and rhs == "true":
+                ent["workspace"] = True
+        else:
+            ent = ensure(key)
+            for fm in _STR_FIELD_RE.finditer(rhs):
+                ent[fm.group(1)] = fm.group(2)
+            if _WORKSPACE_TRUE_RE.search(rhs):
+                ent["workspace"] = True
+
+    return entries
+
+
+def resolve_entry_targets(alias, entry, ws_deps):
+    """Resolve a single dependency entry (plus workspace.dependencies lookup) into real target package names."""
+    targets = set()
+    pkg = entry.get("package")
+    if pkg:
+        targets.add(pkg)
+    for field in ("path", "subdir"):
+        leaf = _path_leaf(entry.get(field))
+        if leaf:
+            targets.add(leaf)
+    if entry.get("workspace"):
+        ws_key = pkg or alias
+        ws_ent = ws_deps.get(ws_key)
+        if ws_ent:
+            if ws_ent.get("package"):
+                targets.add(ws_ent["package"])
+            for field in ("path", "subdir"):
+                leaf = _path_leaf(ws_ent.get(field))
+                if leaf:
+                    targets.add(leaf)
+        targets.add(ws_key)
+    if not targets:
+        targets.add(alias)
+    return targets
 
 
 def paradigm_of(pkg_name):
@@ -109,78 +184,110 @@ def paradigm_of(pkg_name):
     return None
 
 
+def _bfs_find(graph, start, pred):
+    """Return shortest path list [start, ..., target] where pred(target) holds (target != start), else None."""
+    visited = {start}
+    q = deque([(start, [start])])
+    while q:
+        cur, path = q.popleft()
+        for nxt in sorted(graph.get(cur, ())):
+            if nxt in visited:
+                continue
+            npath = path + [nxt]
+            if pred(nxt):
+                return npath
+            visited.add(nxt)
+            q.append((nxt, npath))
+    return None
+
+
 def cross_paradigm_faults(root=ROOT):
     faults = []
+    ws_deps = {}
     root_manifest = os.path.join(root, "pion.toml")
     if os.path.isfile(root_manifest):
         raw = open(root_manifest, encoding="utf-8").read()
         clean = strip_toml_comments(raw)
-        if "AFK-surf/invar-mobile.git" in clean:
-            faults.append("[DEP_CROSS_PARADIGM] pion.toml: external AFK-surf/invar-mobile.git reference is forbidden")
-        for m in re.finditer(r'^\s*(desktop_[A-Za-z0-9_-]+)\s*=\s*\{[^}]*path\s*=\s*"([^"]+)"', clean, re.M):
-            if "mobile_" in m.group(2):
-                faults.append(f"[DEP_CROSS_PARADIGM] pion.toml: {m.group(1)} points into {m.group(2)}")
-        for m in re.finditer(r'^\s*(mobile_[A-Za-z0-9_-]+)\s*=\s*\{[^}]*path\s*=\s*"([^"]+)"', clean, re.M):
-            if "desktop_" in m.group(2):
-                faults.append(f"[DEP_CROSS_PARADIGM] pion.toml: {m.group(1)} points into {m.group(2)}")
+        if RETIRED_MOBILE_RE.search(clean):
+            faults.append("[DEP_CROSS_PARADIGM] pion.toml: retired external AFK-surf/invar-mobile reference is forbidden")
+        ws_deps = parse_toml_dep_entries(raw, ("workspace.dependencies",))
+        for dep_key, ent in sorted(ws_deps.items()):
+            targets = resolve_entry_targets(dep_key, ent, {})
+            key_side = paradigm_of(dep_key)
+            if key_side == "desktop" and any(paradigm_of(t) == "mobile" for t in targets):
+                faults.append(f"[DEP_CROSS_PARADIGM] pion.toml: {dep_key} points into mobile target {sorted(targets)}")
+            elif key_side == "mobile" and any(paradigm_of(t) == "desktop" for t in targets):
+                faults.append(f"[DEP_CROSS_PARADIGM] pion.toml: {dep_key} points into desktop target {sorted(targets)}")
 
     packages_dir = os.path.join(root, "packages")
     if not os.path.isdir(packages_dir):
         return faults
 
-    for pkg_name in sorted(os.listdir(packages_dir)):
+    graph = {}  # pkg_name -> set of target pkg names
+    pkg_names = sorted(d for d in os.listdir(packages_dir) if os.path.isdir(os.path.join(packages_dir, d)))
+
+    for pkg_name in pkg_names:
         pkg_dir = os.path.join(packages_dir, pkg_name)
-        if not os.path.isdir(pkg_dir):
-            continue
-        side = paradigm_of(pkg_name)
-        forbidden_prefix = "mobile_" if side == "desktop" else ("desktop_" if side == "mobile" else None)
+        edges = set()
+        alias_map = {}
 
         manifest = os.path.join(pkg_dir, "pion.toml")
-        manifest_deps = set()
         if os.path.isfile(manifest):
             raw = open(manifest, encoding="utf-8").read()
-            manifest_deps = parse_manifest_deps(raw)
+            clean = strip_toml_comments(raw)
             rel_m = os.path.relpath(manifest, root)
-            if forbidden_prefix:
-                for dep in sorted(manifest_deps):
-                    if dep.startswith(forbidden_prefix):
-                        faults.append(
-                            f"[DEP_CROSS_PARADIGM] {rel_m}: {side} package `{pkg_name}` must not depend on `{dep}`"
-                        )
-            elif pkg_name != "playground":
-                has_d = any(d.startswith("desktop_") for d in manifest_deps)
-                has_m = any(d.startswith("mobile_") for d in manifest_deps)
-                if has_d and has_m:
-                    faults.append(
-                        f"[DEP_CROSS_PARADIGM] {rel_m}: only `packages/playground` may depend on both desktop_* and mobile_*"
-                    )
+            if RETIRED_MOBILE_RE.search(clean):
+                faults.append(f"[DEP_CROSS_PARADIGM] {rel_m}: retired external AFK-surf/invar-mobile reference is forbidden")
+            entries = parse_toml_dep_entries(raw, ("dependencies", "dev-dependencies", "build-dependencies"))
+            for alias, ent in sorted(entries.items()):
+                targets = resolve_entry_targets(alias, ent, ws_deps)
+                alias_map[alias] = targets
+                edges.update(targets)
 
-        if not forbidden_prefix and pkg_name == "playground":
-            continue
-
-        for dirpath, dirnames, filenames in os.walk(pkg_dir):
-            dirnames[:] = sorted(d for d in dirnames if d not in (".pion", "target", "node_modules"))
-            for fn in sorted(filenames):
-                if not fn.endswith(".pion"):
-                    continue
-                fpath = os.path.join(dirpath, fn)
-                rel = os.path.relpath(fpath, root)
-                clean = strip_pion_comments(open(fpath, encoding="utf-8").read())
-                imports = set(IMPORT_RE.findall(clean))
-                if forbidden_prefix:
-                    for imp in sorted(imports):
+        if pkg_name != "playground":
+            for dirpath, dirnames, filenames in os.walk(pkg_dir):
+                dirnames[:] = sorted(d for d in dirnames if d not in (".pion", "target", "node_modules"))
+                for fn in sorted(filenames):
+                    if not fn.endswith(".pion"):
+                        continue
+                    fpath = os.path.join(dirpath, fn)
+                    clean = strip_pion_comments(open(fpath, encoding="utf-8").read())
+                    for imp in IMPORT_RE.findall(clean):
                         top = imp.split("/")[0]
-                        if top.startswith(forbidden_prefix):
-                            faults.append(
-                                f"[DEP_CROSS_PARADIGM] {rel}: {side} source must not import `{imp}`"
-                            )
-                else:
-                    has_d = any(imp.split("/")[0].startswith("desktop_") for imp in imports)
-                    has_m = any(imp.split("/")[0].startswith("mobile_") for imp in imports)
-                    if has_d and has_m:
-                        faults.append(
-                            f"[DEP_CROSS_PARADIGM] {rel}: only `packages/playground` may import both desktop_* and mobile_*"
-                        )
+                        if top in alias_map:
+                            edges.update(alias_map[top])
+                        else:
+                            edges.add(top)
+
+        edges.discard(pkg_name)
+        graph[pkg_name] = edges
+
+    # Evaluate direct and transitive paradigm reachability across the whole package graph.
+    for pkg_name in pkg_names:
+        if pkg_name == "playground":
+            continue
+        side = paradigm_of(pkg_name)
+        if side == "desktop":
+            bad = _bfs_find(graph, pkg_name, lambda t: paradigm_of(t) == "mobile")
+            if bad:
+                faults.append(
+                    f"[DEP_CROSS_PARADIGM] desktop package `{pkg_name}` reaches mobile package via {' -> '.join(bad)}"
+                )
+        elif side == "mobile":
+            bad = _bfs_find(graph, pkg_name, lambda t: paradigm_of(t) == "desktop")
+            if bad:
+                faults.append(
+                    f"[DEP_CROSS_PARADIGM] mobile package `{pkg_name}` reaches desktop package via {' -> '.join(bad)}"
+                )
+        else:
+            d_path = _bfs_find(graph, pkg_name, lambda t: paradigm_of(t) == "desktop")
+            m_path = _bfs_find(graph, pkg_name, lambda t: paradigm_of(t) == "mobile")
+            if d_path and m_path:
+                faults.append(
+                    f"[DEP_CROSS_PARADIGM] non-playground package `{pkg_name}` bridges both paradigms "
+                    f"({' -> '.join(d_path)} and {' -> '.join(m_path)})"
+                )
+
     return faults
 
 

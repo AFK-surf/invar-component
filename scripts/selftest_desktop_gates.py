@@ -246,7 +246,7 @@ def test_layer_ratchet():
         root = Path(td)
         files = base_fixture()
         files["packages/desktop_ui/src/m_paint.pion"] = "pub fn P(v : Int) -> Int { v.ground(0) }\n"
-        files["scripts/layers_known.txt"] = "packages/desktop_ui/src/m_paint.pion 2\n"
+        files["scripts/desktop_layers_known.txt"] = "packages/desktop_ui/src/m_paint.pion 2\n"
         write_tree(root, files)
         rc, out = run_layers(root)
         assert rc == 1 and "better than known, lower its line" in out, f"expected ratchet lower:\n{out}"

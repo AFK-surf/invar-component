@@ -17,7 +17,7 @@ Two kinds of fault:
 1. The direction (zero tolerance, no baseline): an atom calling a molecule's or an organism's function
    (`[LAYER_ATOM_UP]`), a molecule calling an organism's (`[LAYER_MOLECULE_UP]`), `desktop_tokens` importing a
    component package (`[LAYER_TOKENS_UP]`).
-2. Painting past atoms (and layout in pages): counted per file against `scripts/layers_known.txt`
+2. Painting past atoms (and layout in pages): counted per file against `scripts/desktop_layers_known.txt`
    (`<path> <count>`); a file may break the rule at most that many times, and the bar only falls: when a file does
    better, lower its line (`--update` writes the counts as they are now, never raising one).
 
@@ -492,7 +492,7 @@ def counts(root=ROOT):
 
 
 def known(root=ROOT):
-    known_path = os.path.join(root, "scripts", "layers_known.txt")
+    known_path = os.path.join(root, "scripts", "desktop_layers_known.txt")
     bars = {}
     if os.path.exists(known_path):
         for line in open(known_path, encoding="utf-8"):
@@ -506,10 +506,10 @@ def known(root=ROOT):
 def check_layers(root=ROOT, update=False):
     now = counts(root=root)
     bars = known(root=root)
-    known_path = os.path.join(root, "scripts", "layers_known.txt")
+    known_path = os.path.join(root, "scripts", "desktop_layers_known.txt")
     if update:
         with open(known_path, "w", encoding="utf-8") as f:
-            f.write("# check_layers.py: what each file still breaks of the layer rule; only falls\n")
+            f.write("# check_desktop_layers.py: what each desktop file still breaks of the layer rule; only falls\n")
             for path, n in sorted(now.items()):
                 if n:
                     bar = bars.get(path, n) if bars else n
