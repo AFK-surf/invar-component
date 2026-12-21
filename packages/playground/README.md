@@ -2,7 +2,7 @@
 
 The web and desktop playground of Invar's component libraries: every Desktop and Mobile component (from this
 repository's `packages/desktop_*` and `packages/mobile_*`) on a card and a fully interactive detail, the
-sidebar's sections with the continuous hover preview, Mobile Preview with a live camera, six languages, light,
+sidebar's sections with the continuous hover preview, six languages, light,
 dark and liquid glass.
 
 Live: <https://afk-surf.github.io/invar-component/>
@@ -10,7 +10,7 @@ Live: <https://afk-surf.github.io/invar-component/>
 ## Pins
 
 - `AFK-surf/invar` `e7ee456b054c8af9b9f31346f9b8892c9581ceb4`, in every `invar.git` line of `pion.toml`.
-- `mobile_tokens`, `mobile_icon_pack`, `mobile_ui`, `mobile_pages`, `mobile_audit` and `desktop_*` are local path
+- `mobile_tokens`, `mobile_icon_pack`, `mobile_ui`, `mobile_audit` and `desktop_*` are local path
   dependencies within this repository.
 - Pion `PION_SHA` in `pion-env.sh`: the compiler the pinned Invar revision's CI builds with.
 
