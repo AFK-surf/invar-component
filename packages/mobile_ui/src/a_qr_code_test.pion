@@ -1,0 +1,163 @@
+///| Tests for `QrCode` (`a_qr_code.pion`): pure boolean matrix rendering, integer pixel snapping, horizontal run
+///| merging, high-contrast white paper in light and dark themes, empty-matrix placeholder safety, look-aware
+///| corners, iOS/Android native audit, and zero idle frames.
+
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Deterministic 21×21 sample QR-like matrix with standard 7×7 finder patterns in three corners.
+fn a_qr_test_sample(n : Int) -> (Int, Array[Bool]) {
+  let cells : Array[Bool] = []
+  for r = 0; r < n; r = r + 1 {
+    for c = 0; c < n; c = c + 1 {
+      let in_tl = r < 7 && c < 7
+      let in_tr = r < 7 && c >= n - 7
+      let in_bl = r >= n - 7 && c < 7
+      let dark = if in_tl || in_tr || in_bl {
+        let lr = if r >= n - 7 { r - (n - 7) } else { r }
+        let lc = if c >= n - 7 { c - (n - 7) } else { c }
+        lr == 0 || lr == 6 || lc == 0 || lc == 6 || (lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4)
+      } else if r == 6 || c == 6 {
+        (r + c) % 2 == 0
+      } else {
+        ((r * 7 + c * 13 + r * c) % 3) == 0
+      }
+      cells.push(dark)
+    }
+  }
+  (n, cells)
+}
+
+///|
+fn a_qr_test_tree(
+  build : (view::View) -> Unit,
+  w~ : Double = 390.0,
+  h~ : Double = 844.0,
+  dark~ : Bool = false,
+  platform~ : Int = 1,
+) -> ui::Tester {
+  let t = ui::Tester::tree(
+    fn(root : view::View) -> Unit {
+      mobile_tokens::provide_theme(root, fn() { dark })
+      mobile_tokens::provide_platform(root, if platform == 2 { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      let _ = Surface(root, kind=SurfaceKind::Canvas, children=fn(s : view::View) -> Unit {
+        let _ = s.fill().padding(view::Live::Is((mobile_tokens::page_x, mobile_tokens::sp_16, mobile_tokens::page_x, mobile_tokens::sp_16))).gap(view::Live::Is(mobile_tokens::sp_12))
+        build(s)
+      })
+    },
+    w~,
+    h~,
+    platform~,
+    dark~,
+  )
+  t.frames(5)
+  t
+}
+
+///|
+test "a_qr_code: pixel-snapped module rects, run merging, zero seams, empty and short arrays safe" {
+  // High-contrast scanning pair meets WCAG AAA (>= 20:1)
+  debug_assert(mobile_tokens::contrast(mobile_tokens::qr_code_ink, mobile_tokens::qr_code_paper) >= 20.0, "qr contrast >= 20:1")
+
+  // Empty / non-positive dimensions never panic or divide by zero
+  debug_assert(qr_code_module_rects(0, [], 176.0, 12.0, 3.0, mobile_tokens::qr_code_ink).length() == 0, "n=0 empty")
+  debug_assert(qr_code_module_rects(-5, [true, true], 176.0, 12.0, 3.0, mobile_tokens::qr_code_ink).length() == 0, "n<0 empty")
+  debug_assert(qr_code_module_rects(21, [], 176.0, 12.0, 3.0, mobile_tokens::qr_code_ink).length() == 0, "short array safe")
+  debug_assert(qr_code_module_rects(21, [true], 0.0, 12.0, 3.0, mobile_tokens::qr_code_ink).length() == 0, "box=0 safe")
+  debug_assert(qr_code_module_rects(21, [true], 20.0, 12.0, 3.0, mobile_tokens::qr_code_ink).length() == 0, "avail<=0 safe")
+
+  // 2×2 all-dark matrix merges each row into 1 rect (2 rects total) and aligns to integer device pixels at 1x/2x/3x
+  for scale in [1.0, 2.0, 3.0] {
+    let rects = qr_code_module_rects(2, [true, true, true, true], 176.0, 12.0, scale, mobile_tokens::qr_code_ink)
+    debug_assert(rects.length() == 2, "2 merged row rects at scale=\{scale}: \{rects.length()}")
+    let r0 = rects[0]
+    let r1 = rects[1]
+    // Exact integer device pixel coordinates
+    debug_assert((r0.x * scale - (r0.x * scale).round()).abs() < 0.0001, "x snapped at \{scale}")
+    debug_assert((r0.y * scale - (r0.y * scale).round()).abs() < 0.0001, "y snapped at \{scale}")
+    debug_assert((r0.w * scale - (r0.w * scale).round()).abs() < 0.0001, "w snapped at \{scale}")
+    debug_assert((r0.h * scale - (r0.h * scale).round()).abs() < 0.0001, "h snapped at \{scale}")
+    // Zero vertical seam between row 0 and row 1
+    debug_assert(((r0.y + r0.h) - r1.y).abs() < 0.0001, "zero vertical seam at \{scale}")
+    debug_assert((r0.w - 2.0 * r0.h).abs() < 0.0001, "2-module merged run width == 2*h")
+  }
+}
+
+///|
+test "a_qr_code: stays pure white paper in light and dark themes, reactive update and placeholder" {
+  for dark in [false, true] {
+    for platform in [1, 2] {
+      let mat = signals::signal(a_qr_test_sample(21))
+      let t = a_qr_test_tree(fn(s) {
+        let _ = QrCode(s, matrix=fn() { mat.get() }, label=fn() { "Device pairing QR" })
+      }, dark~, platform~)
+      // Find the 176×176 QR box
+      let mut found = false
+      for d in t.drawn() {
+        if (d.w - mobile_tokens::qr_code_size).abs() < 0.5 && (d.h - mobile_tokens::qr_code_size).abs() < 0.5 {
+          found = true
+          debug_assert(d.ground == mobile_tokens::qr_code_paper, "white paper in dark=\{dark}: \{d.ground}")
+          debug_assert((d.radius - mobile_tokens::qr_code_r).abs() < 0.01, "default radius r_m: \{d.radius}")
+          debug_assert(d.clips, "clips enabled")
+          debug_assert(d.rects.length() > 0, "dark modules painted: \{d.rects.length()}")
+        }
+      }
+      debug_assert(found, "qr box drawn")
+      mobile_audit::assert_mobile_native(t, label="qr_code dark=\{dark} p=\{platform}")
+      mobile_audit::assert_idle_quiet(t, label="qr_code idle")
+
+      // Switch to empty matrix: clean neutral placeholder, zero dark module rects, zero layout jitter
+      mat.set((0, []))
+      t.frames(3)
+      let th = mobile_tokens::Theme::of(dark)
+      let mut empty_found = false
+      for d in t.drawn() {
+        if (d.w - mobile_tokens::qr_code_size).abs() < 0.5 && (d.h - mobile_tokens::qr_code_size).abs() < 0.5 {
+          empty_found = true
+          debug_assert(d.ground == th.pill, "placeholder pill ground in dark=\{dark}: \{d.ground}")
+          debug_assert(d.rects.length() == 0, "no module rects when empty: \{d.rects.length()}")
+        }
+      }
+      debug_assert(empty_found, "placeholder box drawn")
+      mobile_audit::assert_idle_quiet(t, label="qr_code empty idle")
+      t.dispose()
+    }
+  }
+}
+
+///|
+test "a_qr_code: corner follows preset Roundness via Theme::corner with zero layout churn" {
+  let preset = signals::signal(mobile_tokens::MobilePreset::default())
+  let t = ui::Tester::tree(
+    fn(root : view::View) -> Unit {
+      mobile_tokens::provide_preset(root, fn() { preset.get() })
+      mobile_tokens::provide_platform(root, mobile_tokens::MobilePlatform::Ios)
+      let _ = Surface(root, kind=SurfaceKind::Canvas, children=fn(s : view::View) -> Unit {
+        let _ = s.fill().padding(view::Live::Is((mobile_tokens::page_x, mobile_tokens::sp_16, mobile_tokens::page_x, mobile_tokens::sp_16)))
+        let _ = QrCode(s, matrix=fn() { a_qr_test_sample(21) })
+      })
+    },
+    w=390.0,
+    h=844.0,
+    platform=1,
+  )
+  t.frames(3)
+  let crisp = mobile_tokens::MobilePreset::default().with_roundness(.Crisp)
+  preset.set(crisp)
+  let _ = t.frame(ms=16.0)
+  let perf = t.frame_perf()
+  debug_assert(perf.laid == 0 && perf.tree_laid == 0, "roundness switch lays nothing out: \{perf.laid} \{perf.tree_laid}")
+  let expected = mobile_tokens::Theme::from_preset(crisp).corner(mobile_tokens::qr_code_r)
+  let mut matched = false
+  for d in t.drawn() {
+    if (d.w - mobile_tokens::qr_code_size).abs() < 0.5 && (d.h - mobile_tokens::qr_code_size).abs() < 0.5 {
+      matched = (d.radius - expected).abs() < 0.01
+    }
+  }
+  debug_assert(matched, "corner followed Crisp preset to \{expected}")
+  mobile_audit::assert_idle_quiet(t, label="qr_code preset idle")
+  t.dispose()
+}
