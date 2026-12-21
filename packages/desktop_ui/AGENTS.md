@@ -45,7 +45,8 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 - A size, colour, radius, gap, shadow or spring goes into `desktop_tokens` first, never as a literal in `desktop_ui`.
 - One ladder per measure, said by name:
   - type `TextStyle`: Caption 11, Footnote 12, Body 13, Callout 14, Headline 16, Title3 18, Title2 20, Title1 24, in
-    Inter Variable, each at its own tracking (`TextStyle::tracking`); weights `w_regular` / `w_medium` / `w_semibold` /
+    Inter Variable, each at its own tracking (`TextStyle::tracking`), and two steps between them for a dense
+    workbench (`between_text_styles`: Subheadline 15/20, Title22 22/28), never a half point (`12.5`); weights `w_regular` / `w_medium` / `w_semibold` /
     `w_bold`, and `w_light` / `w_heavy` / `w_black` for a display weight's titles and figures alone (`DisplayWeight`);
     no prose under 11pt: the micro steps Micro9 9 and Micro10 10 are a chrome role's alone (`TextRole`: a badge, a tag,
     a key cap, a ruler's tick), said through `Label(..., role=)` and held by `desktop_audit` (`t_min_for`).
