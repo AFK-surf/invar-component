@@ -639,7 +639,7 @@ else startApp();
         ':root[data-route="lib"] .pg-ni[data-r="lib"],:root[data-route="saved"] .pg-ni[data-r="saved"],:root[data-route="device"] .pg-ni[data-r="device"],:root[data-route="dpreview"] .pg-ni[data-r="dpreview"],:root[data-route="styles"] .pg-ni[data-r="styles"],:root[data-route="create"] .pg-ni[data-r="create"],:root[data-route="desktop"] .pg-ni[data-r="desktop"]{background:var(--hv)}'
         '.pg-sc{margin-top:24px;display:flex;flex-direction:column;gap:1px}'
         f'.pg-ns{{height:29px;border-radius:8px;padding:0 8px;display:flex;align-items:center;font-size:13px;font-weight:500;letter-spacing:{TRACKING_EM[13]};color:var(--ik)}}'
-        ':root[data-route="desktop"] .pg-style,:root[data-route="dpreview"] .pg-style,:root[data-route="styles"] .pg-style,:root[data-route="create"] .pg-style{display:none}'
+        ':root[data-route="styles"] .pg-style,:root[data-route="create"] .pg-style{display:none}'
         '.pg-dk{margin:auto -10px 0;padding:6px 10px 10px;position:relative}'
         '.pg-dk:before{content:"";position:absolute;left:18px;right:18px;top:0;height:1px;background:var(--ed)}'
         ':root[data-route="desktop"] .pg-dk{margin:1px 0 0;padding:0}'

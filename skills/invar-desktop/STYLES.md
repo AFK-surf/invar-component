@@ -373,6 +373,7 @@ quietly fall back to the default look either.
 | The product's exact sidebar hex (`#3F0E40`) | no value passed to a component | `Sidebar(look=SidebarLook::Branded)` on the brand's seed: `#461147` from `#4A154B`, the brand's hue, deep, its words kept readable | "The sidebar is derived from your brand's colour, not copied: it lands a shade off your hex, and stays readable when the brand changes." |
 | A pure black shell in the light look too, or one look's greys in the other | a canvas tone is one look's: a dark tone draws only a dark look | say the tone with the look (`with_canvas_tone` beside `with_dark`), or make the product one look by nature (`.with_dark(true)`) | |
 | Quiet grey words on a gradient header | words read on what they stand on | the primary ink in the washed top (held to 4.5:1 there); quieter words under it | |
+| Equal left/right CSS padding on an icon+text pill or button | optical alignment & visual centre of gravity: an asymmetric glyph+words container must tighten the glyph side so visual weight stays centred | `capsule_sides(pad, lead_clear=, trail_clear=, lead_glyph=, trail_glyph=)` (`capsule_glyph_bias` 0.25, 3:4 optical ratio; pure-words ends stay symmetric) | "Icon ends are tightened optically so the pill's visual centre of gravity sits in the middle, never pulled toward the icon." |
 | A phone's look on the desktop (44pt rows, bottom tabs) | Desktop and Mobile never mix | the desktop ladders; `Maia` or `Luma` for the roominess | |
 
 ## 6 Recipes

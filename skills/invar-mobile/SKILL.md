@@ -270,7 +270,7 @@ way. Everything else is in [MOTION.md](MOTION.md).
 | A `Sheet` for a detail page, or a push for a form | Push = deeper; sheet = a task that ends |
 | Own tab bar, own back button, own bottom sheet | `MobileShell`, `NavBar(leading=IconButton("chevron-left"))`, `Sheet` |
 | Tab icon only recoloured when selected | Say `icon`; the shell draws the filled twin |
-| Glyph nudged with `dx` / `dy` | `Glyph(optical=true)` |
+| Glyph nudged with `dx` / `dy`, or equal left/right padding on an asymmetric icon+text capsule | `Glyph(optical=true)` for centroid centring; tighten the glyph end ~25% (3:4 optical ratio, pure-words ends symmetric) through shared tokens/atoms so visual centre of gravity stays centred |
 | Overlay layer built before the content | Build overlays last; one host per kind a screen |
 | `Toggle` for something that needs Save, `Checkbox` to agree | `Toggle` acts at once; confirm in a dialog |
 | Fading between two states | Let the component travel; pick the one that morphs |
@@ -300,7 +300,7 @@ way. Everything else is in [MOTION.md](MOTION.md).
    look").
 2. **Pictures**: 3x offscreen renders (Invar's `film::picture`, the native renderer), before and after, same size
    and data, light and dark. Never a simulator or browser screenshot. Look at them at full size in three passes.
-   Layer A, every look: lines, concentric corners, optical centring, nothing cut, nothing under 12pt, words that
+   Layer A, every look: lines, concentric corners, optical centring & visual centre of gravity (single-glyph `optical=true`, asymmetric icon+text capsules tightened ~25% on the glyph end, `words_trim(true)` vertical middle, first-line alignment beside wrapped text, baseline alignment across mixed type sizes), nothing cut, nothing under 12pt, words that
    read, one solid commit. The default look only: almost all neutral, one accent. A product's look only: every
    choice the brief named shows, the same screen beside its default-look picture (and beside the reference, where
    one was to be matched), the adaptation note with it.

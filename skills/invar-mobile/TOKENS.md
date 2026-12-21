@@ -440,6 +440,12 @@ never a literal `dx` / `dy`.
 | `optical_send_shift` | 0.75/24 | the paper plane |
 | `optical_logout_shift` | 1/24 | the door and arrow |
 
+**Optical alignment & visual centre of gravity (Layer A):**
+1. **Single-glyph centroid**: every glyph inside a disc, square or capsule passes `optical=true` (table above), never a local `dx` / `dy`.
+2. **Asymmetric glyph+words visual centre of gravity**: a capsule, pill button, chip, tag or segmented item with a glyph, `×` or chevron at one end and words at the other must never use equal geometric left/right padding. Trim the glyph's grid clear room and tighten the glyph end by ~25% (`3:4` optical ratio, floored so compact `×` discs stay concentric with the end arc) while keeping pure-words ends symmetric—visual weight sits dead centre instead of pulling toward the icon.
+3. **Vertical optical alignment**: single-line words inside a pill or control trim cap/baseline (`words_trim(true)`); a leading icon beside multi-line wrapped copy aligns with the first line's optical middle (never the full block's vertical middle); mixed-size inline figures and units share one baseline.
+4. **Global governance**: never hand-tune offsets inside a screen or page; express optical ratios in shared tokens and enforce them in audit gates.
+
 ## The reach of a finger
 
 | | iOS | Android | Token |

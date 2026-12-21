@@ -642,7 +642,10 @@ fn my_shot(dir : String, name : String, look : mobile_tokens::MobilePreset, dark
 ```
 
 Take every changed screen before and after, same size and data, in light and dark, and look at them at full size
-before calling the change done: alignment to the page's lines, concentric corners, nothing cut, nothing under 12pt,
+before calling the change done: alignment to the page's lines, concentric corners, optical alignment & visual centre of
+gravity (single glyphs centred with `optical=true`, asymmetric icon+text and text+chevron/close capsules visibly
+tighter on the glyph end in a ~3:4 optical ratio rather than geometrically equal, `words_trim(true)` vertical centring,
+first-line alignment beside wrapped text, baseline alignment across mixed type sizes), nothing cut, nothing under 12pt,
 words that read, one solid commit (Layer A, in every look); in the default look, one accent and almost all neutral;
 in a product's look, every choice its brief named, and beside the reference where one was to be matched
 ([STYLES.md](STYLES.md), "Review of a styled screen").
