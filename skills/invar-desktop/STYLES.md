@@ -4,14 +4,15 @@ How to dress the Desktop library for a product: turning what a person says about
 into one `SuitePreset` and a few role parameters, without touching what keeps a desktop screen sound. Read this as soon
 as a request names a look ("warm and bookish", "our brand is teal", "a trading terminal", "brutalist"). Every code
 block below is a complete source file, type-checked and formatted, and every screen in one was run under
-`desktop_audit`'s gates in light and dark, against `invar-component` `27e1ccdd8079efd7257b9ac1bbcacd6cae715c34` with the compiler its CI pins; every hex, ratio
-and code was measured by running the library's own functions there (`Theme::from_preset`, `contrast`, `brand_pair`,
-`SuitePreset::encode`).
+`desktop_audit`'s gates in light and dark, against `invar-component` `9766f847ba5216add2c3d3b87c936d9bad2ffa02`
+with the compiler its CI pins; every hex, ratio and code was measured by running the library's own functions there
+(`Theme::from_preset`, `contrast`, `brand_pair`, `field_fill`, `surface_wash`, `SuitePreset::encode`).
 
 Contents: [1 Default or adapted](#1-default-or-adapted-decide-first) · [2 The seven axes](#2-the-seven-axes) ·
 [3 Past the preset: by role](#3-past-the-preset-by-role-never-by-value) · [4 The protocol](#4-the-protocol-five-steps) ·
 [5 When a brief meets Layer A](#5-when-a-brief-meets-layer-a) · [6 Recipes](#6-recipes) ·
-[7 Proving a look](#7-proving-a-look) · [8 What an adapted look is never made of](#8-what-an-adapted-look-is-never-made-of)
+[7 A named product, matched](#7-a-named-product-matched) · [8 Proving a look](#8-proving-a-look) ·
+[9 What an adapted look is never made of](#9-what-an-adapted-look-is-never-made-of)
 
 ## 1 Default or adapted: decide first
 
@@ -27,28 +28,31 @@ Two layers (`SKILL.md` §1 has the whole table):
 | Says nothing about style, brand or product type | The default look, `SuitePreset::default()` (`d000tkb`), as `SKILL.md` §4 describes it. Do not invent a style nobody asked for. |
 | Names a style ("soft", "dense", "brutalist", "like a newspaper"), a brand (a colour, a font, "on brand"), or a product type whose look is part of the job ("trading terminal", "writing app", "consumer music app", "developer tool") | The protocol of §4. Delivering the default grey and white here is a failed task, however well it is built. |
 | Names one thing only ("make it rounder", "use our purple") | The protocol too, on that axis alone: every other axis stays at its default. |
+| Names a product to look like ("like our streaming player", "match this design tool", a screenshot, a brand guide with values) | The protocol, read from that product's own values (§7): its canvas and panel greys, its brand's fill and the ink on it, its fields, menus, corners and weights, each said as a preset choice or a role and then measured against the product. Never a hex copied into a screen. |
 
 When in doubt whether a product type implies a look, it does: say which axes you turned and why, so the person can
 turn them back.
 
 ## 2 The seven axes
 
-A look is seven independent choices. Each is a field of `SuitePreset` (`desktop_tokens/src/preset.pion`): a few closed
-choices and one seed colour, nothing continuous. `Theme::from_preset` derives every colour, width and shadow from them,
-in light and dark; `SuitePreset::normalized` corrects the one combination that cannot stand.
+A look is seven independent choices. Each is a few fields of `SuitePreset` (`desktop_tokens/src/preset.pion`): closed
+choices and two seed colours (a brand's colour and, where the brand has one, its own ink on it), nothing continuous.
+`Theme::from_preset` derives every colour, width and shadow from them, in light and dark; `SuitePreset::normalized`
+corrects the combinations that cannot stand.
 
 | Axis | The brief says | Field | Choices (default first) |
 |---|---|---|---|
-| 1 Canvas and neutrality | warm, cool, paper, clinical, "not pure white" | `base`, `neutral`, `contrast` | `BaseColor` `Neutral` · `Stone` · `Zinc` · `Mauve` · `Olive` · `Mist` · `Taupe`; `NeutralChroma` `Whisper` · `Soft` · `Paper`; `Contrast` `Standard` · `High` |
-| 2 Accent and main action | a brand colour, "our purple", "the button is the brand" | `accent`, `brand`, `cta`, `chart` | 18 `AccentColor`s, or any seed through `with_brand(0xRRGGBBFFL)`; `CtaSource` `Ink` · `Accent` |
-| 3 Edges | borderless, hairlines, outlined, heavy black borders | `edge` | `EdgeStyle` `Hairline` · `None` · `Line` · `Bold` |
-| 4 Finish and lift | flat, soft shadows, hard shadows, glass | `finish`, `material` | `Finish` `Keycap` · `Flat` · `Soft` · `Hard`; `SurfaceMaterial` `Solid` · `LiquidGlass` |
-| 5 Shape | square, sharp, round, pill buttons | `style` | `DesktopStyle` `Vega` · `Nova` · `Maia` · `Lyra` · `Mira` · `Luma` · `Sera` · `Rhea` |
-| 6 Density and type | compact, airy, serif headings, monospace, our typeface | `style`, `heading`, `body`, `icons` | the same eight styles; `FontChoice` `Inter` · `System` · `Mono` · `Brand`; `IconStyle` `Lucide` · `Tabler` · `Phosphor` · `Remix` |
+| 1 Canvas and neutrality | warm, cool, paper, clinical, "not pure white"; a pure black shell, lifted dark greys, a grey desk under white panels | `base`, `neutral`, `contrast`, `canvas_tone` | `BaseColor` `Neutral` · `Stone` · `Zinc` · `Mauve` · `Olive` · `Mist` · `Taupe`; `NeutralChroma` `Whisper` · `Soft` · `Paper`; `Contrast` `Standard` · `High`; `CanvasTone` `Standard` · `OledBlack` · `ElevatedDark` · `RecessedLight` · `Branded` |
+| 2 Accent and main action | a brand colour, "our purple", "the button is the brand", "our lime with our dark green on it" | `accent`, `brand`, `brand_on`, `cta`, `chart` | 18 `AccentColor`s, or any seed through `with_brand(0xRRGGBBFFL)`, its own ink through `with_brand_on(0xRRGGBBFFL)`; `CtaSource` `Ink` · `Accent` |
+| 3 Edges and fields | borderless, hairlines, outlined, heavy black borders; grey filled inputs, a blue frame round the field being typed in | `edge`, `field_style`, `focus_style` | `EdgeStyle` `Hairline` · `None` · `Line` · `Bold`; `FieldStyle` `Outlined` · `Filled`; `FocusRingStyle` `Ink` · `Accent` |
+| 4 Finish, lift and menus | flat, soft shadows, hard shadows, glass; dark menus on a light window, a solid highlight on the lit row | `finish`, `material`, `menu_look`, `menu_accent` | `Finish` `Keycap` · `Flat` · `Soft` · `Hard`; `SurfaceMaterial` `Solid` · `LiquidGlass`; `MenuLook` `Default` · `Inverted` · `Translucent`; `MenuAccent` `Subtle` · `Bold` |
+| 5 Shape | square, sharp, round, pill buttons, "round cards but compact rows" | `style`, `radius_override`, `control_shape` | `DesktopStyle` `Vega` · `Nova` · `Maia` · `Lyra` · `Mira` · `Luma` · `Sera` · `Rhea`; `RadiusOverride` `Auto` · `None` · `Small` · `Medium` · `Large`; `ControlShape` `Auto` · `Capsule` |
+| 6 Density and type | compact, airy, serif headings, monospace, our typeface, heavy headlines and figures | `style`, `heading`, `body`, `icons`, `display_weight` | the same eight styles; `FontChoice` `Inter` · `System` · `Mono` · `Brand`; `IconStyle` `Lucide` · `Tabler` · `Phosphor` · `Remix`; `DisplayWeight` `Semibold` · `Bold` · `Black` |
 | 7 Motion character | calm, snappy, no animation, playful | `feel` | `MotionFeel` `Restrained` · `Instant` · `Lively` |
 
 Light or dark is not an axis: it is the person's (`with_dark(ui::system_dark())`), unless the product is one look by
-nature (a terminal that is always dark says `.with_dark(true)`).
+nature (a terminal or a player that is always dark says `.with_dark(true)`). Two choices are one look's alone and are
+said together with it: a canvas tone (§2.1) and, where a product's menus are dark in both looks, the menus (§2.4).
 
 ### 2.1 Canvas and neutrality
 
@@ -72,29 +76,89 @@ nature (a terminal that is always dark says `.with_dark(true)`).
   for a terminal, an operations console, or wherever every word must meet AA.
 - The states (`danger`, `positive`, `warning`) are moved with the canvas so they still read as words on it (on warm
   paper the danger is `#CC2E30`, not the default's `#D03434`). Never write a state's hex.
+- `canvas_tone` says how bright the canvas is and how the panels and floating steps stand over it: grey levels, taken
+  through the same `base`, `neutral` and `contrast` as any other. Measured on the default base and contrast:
+
+| `CanvasTone` | Drawn in | Canvas | Sidebar | Dialog, sheet | Raised card, popover | Menu | Well (a filled field) | Pill | Ink / 2nd / 3rd on the canvas |
+|---|---|---|---|---|---|---|---|---|---|
+| `Standard` (default) | light and dark | `#FFFFFF` / `#121212` | `#EFEFEF` / `#090909` | `#FFFFFF` / `#1C1C1C` | `#FFFFFF` / `#262626` | `#FFFFFF` / `#292929` | `#F6F6F6` / `#2C2C2C` | `#EFEFEF` / `#323232` | 15.33, 6.79, 3.95 / 17.64, 6.41, 5.43 |
+| `OledBlack` | dark only | `#000000` | `#000000` | `#121212` | `#181818` | `#1C1C1C` | `#242424` | `#2C2C2C` | 19.77, 7.19, 6.08 |
+| `ElevatedDark` | dark only | `#1E1E1E` | `#2C2C2C` | `#282828` | `#2C2C2C` | `#303030` | `#383838` | `#3E3E3E` | 15.70, 5.71, 4.83 |
+| `RecessedLight` | light only | `#F0F0F0` | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#E8E8E8` | `#E2E2E2` | 13.45, 5.96, 3.47 |
+| `Branded` | dark, whatever `dark` says | the brand's hue, deep: `#461147` from the seed `#4A154B`, `#1D2362` from `#5865F2`, `#002B5B` from the default blue | the canvas | a step over it (`#521D52`) | `#582359` | `#5C285C` | `#602D60` | `#673767` | 13.76, 7.47, 5.92 (aubergine) |
+
+  - A dark tone draws only a dark look and a light one only a light look: in the other look the preset draws
+    `Standard`. A product that has both (a grey desk by day, lifted greys by night) says the tone with the look:
+    `p.with_dark(dark).with_canvas_tone(if dark { ElevatedDark } else { RecessedLight })` (§7.2).
+  - `OledBlack` is a black shell whose panels are told apart by their fill alone (`#121212`, `#181818`), each step a
+    little over the one before: put content on a `Card` or a `Surface`, not on the bare shell.
+  - `RecessedLight` turns the page grey and every panel, sidebar, card, menu and dialog white. The accent is held to
+    3:1 on the grey canvas too (the default blue reads 3.18:1 there).
+  - `Branded` takes every grey of the look into the brand's hue (the accent's where no brand is said), deep, at an
+    OKLCH chroma of at most 0.11, its inks kept readable as any look's are. It is a ground for a panel far more often
+    than for a window: a branded sidebar is `Sidebar(look=SidebarLook::Branded)` (§3), not a preset for the page. Its
+    `inverted()` is the standard light look.
+  - Switching the tone is colours alone: nothing is laid out.
 
 ### 2.2 Accent and main action
 
 - An `AccentColor` is a pair, light and dark, each at least 3:1 on its canvas (`TOKENS.md` §2.2). A brand's own colour
-  is one seed: `preset.with_brand(0x0F766EFFL)`. `brand_pair` makes its light and dark accents: in light the seed,
-  darkened only as far as it must be to read 3:1 on the canvas; in dark the seed at 0.9 of its chroma, lightened to
-  the same. The hue is kept. The seed is the only colour an app ever writes.
+  is one seed: `preset.with_brand(0x0F766EFFL)`. The seed is the only colour an app ever writes (with the brand's own
+  ink, where it has one).
+- The theme holds the accent in two roles, and a brand may differ between them:
+  - **`Theme::accent`**: the accent as words, a link, a chosen mark and the focus ring. `brand_pair` makes it: in
+    light the seed, darkened only as far as it must be to read 3:1 on the canvas; in dark the seed at 0.9 of its
+    chroma, lightened to the same. The hue is kept.
+  - **`Theme::accent_fill`**: the accent as a solid ground that holds words. It is the brand's own colour as it is,
+    though too light to be words, wherever it stands at least 1.25:1 off the canvas (`accent_fill_least`); else the
+    accent. `Theme::on_accent_fill` is what reads on it: the brand's own ink where the preset says one (`brand_on`,
+    held to 4.5:1); where the fill is the accent itself, what reads on the accent (white from 3:1, the control floor);
+    else white where white reads 4.5:1; else a deep ink of the fill's own hue at 4.5:1 or better.
+  - What stands on the fill: a filled button (`ButtonKind::Accent`, `IconButtonKind::Accent`,
+    `ButtonStyle::new(Tone::Accent, Emphasis::Solid)`), the call to action under `CtaSource::Accent`,
+    `SurfaceTone::Solid(Tone::Accent)`, a solid selection (`SelectionTone::Solid`), a bold menu row
+    (`MenuAccent::Bold`) and a scrubber's played part (`SliderLook::Scrubber`). Everything else (a link, a tinted
+    wash, an outline, a tab's underline, a standard slider, a `Badge`, the focus ring) is drawn in `Theme::accent`.
+- Measured on the default canvases, light then dark (ratio of the accent on the canvas; of the ink on the fill):
+
+| Seed | Accent, light | Fill and what reads on it, light | Accent, dark | Fill and what reads on it, dark |
+|---|---|---|---|---|
+| lime `#9FE870` | `#61A62A` 3.00 | `#9FE870`, `#163100` 9.67 | `#A4E67C` 12.66 | `#9FE870`, `#163100` 9.67 |
+| green `#1ED760` | `#00AC48` 3.00 | `#1ED760`, `#003310` 7.39 | `#42D46B` 9.69 | `#1ED760`, `#003310` 7.39 |
+| yellow `#FFD400` | `#B19200` 3.01 | `#FFD400`, `#322800` 10.19 | `#FBD53F` 13.11 | `#FFD400`, `#322800` 10.19 |
+| blue `#0D99FF` | `#0B98FE` 3.03 | `#0D99FF`, `#002A4D` 4.88 | `#2F9AF5` 6.30 | `#0D99FF`, `#002A4D` 4.88 |
+| coral `#F2545B` | `#F2545B` 3.39 | the accent, white 3.39 | `#EA5E61` 5.60 | `#F2545B`, `#4B0E13` 4.52 |
+| indigo `#5B5BD6` | `#5B5BD6` 5.37 | the accent, white 5.37 | `#5C5FCC` 3.54 | `#5B5BD6`, white 5.37 |
+| teal `#0F766E` | `#0F766E` 5.47 | the accent, white 5.47 | `#23756D` 3.42 | `#0F766E`, white 5.47 |
+| aubergine `#4A154B` | `#4A154B` 14.00 | the accent, white 14.00 | `#814F80` 3.00 | `#4A154B` (1.34:1 off the dark canvas), white 14.00 |
+
+  Read three things off it. A light brand (lime, green, yellow) keeps its own colour on every filled control and takes
+  a deep ink of its own hue: never white. A brand that already reads 3:1 on the canvas is its own fill there and keeps
+  white at the control floor (coral 3.39:1 in light), but in the other look it may take the deep ink instead (coral
+  in dark). A deep brand (aubergine) as the dark look's fill hardly leaves the canvas: keep the call to action in ink
+  (`CtaSource::Ink`) for such a brand, or look at the picture before you promise it.
+- `brand_on` is the brand's own ink on its fill: `with_brand_on(0x163300FFL)` on the lime keeps `#163300` (9.45:1),
+  black on the green reads 10.94:1. It is kept only where it reads 4.5:1 (`accent_fill_on_least`); an ink that does not
+  is moved along its lightness till it does: white said on the coral is drawn `#262525`. So it is for a brand's real
+  ink on a light fill, never a way to force white onto one.
 - `cta` says where the one main call to action takes its colour: `Ink` (default: `#0D0D0D` light, `#F5F5F5` dark) or
-  `Accent` (the brand leads). A component is not told: `Button(kind=Ink)` stays the main action, the preset draws it.
-- What reads on the accent (`on_accent`, and `on_cta` under `CtaSource::Accent`) is derived: white where white keeps
-  3:1 on it, near black otherwise, then held to 3:1 (`control_words_least`). Check the number for your accent before
+  `Accent` (the brand leads: `Theme::accent_fill` with `Theme::on_accent_fill` on it). A component is not told:
+  `Button(kind=Ink)` stays the main action, the preset draws it.
+- Without a brand the fill is the accent and what reads on it is derived as before: white where white keeps 3:1 on
+  it, near black otherwise, then held to 3:1 (`control_words_least`). Check the number for your accent before
   promising AA on the button (white on the accent, light look):
 
 | 4.5:1 or better | Under 4.5:1 (still at least 3:1) |
 |---|---|
 | `Indigo` 6.29 · `Violet` 5.70 · `Emerald` 5.48 · `Purple` 5.38 · `Cyan` 5.36 · `Amber` 5.02 · `Lime` 4.99 · `Yellow` 4.92 · `Red` 4.83 · `Fuchsia` 4.71 · `Rose` 4.70 · `Pink` 4.60 | `Sky` 4.10 · `Teal` 3.74 · `Blue` 3.62 · `Orange` 3.56 · `Green` 3.30 |
 
-  For a seed, measure it: `contrast(th.on_cta, th.cta)` with `th = Theme::from_preset(preset)`.
+  For a seed, measure it: `contrast(th.on_cta, th.cta)` and `contrast(th.on_accent_fill, th.accent_fill)` with
+  `th = Theme::from_preset(preset)`, in light and in dark.
 - `chart` is an accent of its own (charts draw five inks from it). With a brand seed, set `chart` to the nearest
   `AccentColor` so the charts stay in the family.
 - One accent. A second hue comes only from a state's tone or, for a subtree, another seed through `provide_look` (§3).
 
-### 2.3 Edges
+### 2.3 Edges and fields
 
 | `EdgeStyle` | Width | Colour | What changes with it |
 |---|---|---|---|
@@ -107,7 +171,21 @@ Every edge is drawn inside its box, so switching it lays nothing out. A control'
 where there is one (`Theme::outline_w`). One surface may say an edge of its own over the look's: `Surface(edge=…)`,
 `Card(edge=…)`.
 
-### 2.4 Finish and lift
+A text field has two choices of its own (every text control and field-like trigger: `Input`, `Textarea`,
+`SearchField`, a select's and a picker's face):
+
+| | At rest | With the keys in it |
+|---|---|---|
+| `FieldStyle::Outlined` (default) | the clean fill (white; `#181818` in dark) edged by the look's line | the same line turned as `focus_style` says |
+| `FieldStyle::Filled` | the well's grey with no edge (`#F6F6F6` / `#2C2C2C`; `#E8E8E8` on `RecessedLight`, `#383838` on `ElevatedDark`), its line coming only with the pointer and the keys | the same |
+| `FocusRingStyle::Ink` (default) | | the line a deep grey (the ink at 50% light, 45% dark), no wider: 3.11:1 on the white field, 4.31:1 in dark |
+| `FocusRingStyle::Accent` | | the line the focus colour (`Theme::focus`), 1.5pt (`field_accent_focus_w`), grown inside the box, held to 3:1 on the field's own fill: `#0285FF` 3.62:1 on white, 3.35:1 on the filled grey, `#0083FD` 3.03:1 on the grey of `RecessedLight` |
+
+Say both with `with_fields(field_style, focus_style)`. Nothing is laid out by either. A filled field's deep grey line
+is the quietest of the four (2.97:1 on `RecessedLight`'s `#E8E8E8`): pair `Filled` with `Accent`, as the tools that
+draw filled fields do. `EdgeStyle::None` fills fields whatever `field_style` says.
+
+### 2.4 Finish, lift and menus
 
 | `Finish` | Raised (a card, a key cap) | Floating (a popover, a menu) | Overlay (a dialog) | Key cap light |
 |---|---|---|---|---|
@@ -126,6 +204,24 @@ the `Keycap` and `Soft` lifts are drawn; a `Hard` lift under a key cap and under
 2pt edge was, with no drop under it), though `ui::Tester` reports it as drawn. Until a picture shows it, describe a
 `Hard` look by its bold edge and square corners.
 
+A menu (a `DropdownMenu`'s, a `ContextMenu`, a `Menubar`'s, an `EditMenu`'s, a `NavigationMenu`'s panel) has two
+choices of its own, said together with `with_menus(menu_look, menu_accent)`:
+
+| `MenuLook` | The menu is drawn |
+|---|---|
+| `Default` (default) | in the look of what opens it |
+| `Inverted` | in the other look: a dark menu over a light window, a light one over a dark window |
+| `Translucent` | of liquid glass whatever the suite's material; solid again where the system asks for less transparency |
+
+| `MenuAccent` | The lit row (the pointer on it, the keys on it) |
+|---|---|
+| `Subtle` (default) | a quiet wash of the press, its words as they are |
+| `Bold` | the accent's solid fill (`Theme::accent_fill`), its words, glyphs, ticks and shortcuts in what reads on it (`Theme::on_accent_fill`) |
+
+The library opens every menu in `SuitePreset::menu_preset()` of its holder; a submenu is never turned twice. A look
+whose menus are dark in both looks says `Inverted` in light and `Default` in dark (§7.2): `Inverted` on a dark window
+gives a light menu. Colours alone, and a lit row still turns on the frame the pointer reaches it.
+
 ### 2.5 Shape and density
 
 One `DesktopStyle` says both, each a move along a ladder (never off it):
@@ -142,9 +238,25 @@ One `DesktopStyle` says both, each a move along a ladder (never off it):
 | `Luma` | two steps rounder | capsules | a step roomier | capsule / 20 | 12 / 16 / 20 |
 
 Because a style moves gaps and corners, a screen reads them through the theme (`theme(v).gap(sp_12)`,
-`theme(v).corner(r_m)`): a bare `sp_12` ignores the style and the adapted look comes out half-dressed. One control
-may be a capsule whatever the style: `Button(shape=ControlShape::Capsule)` (square under `Lyra`, which squares
-everything).
+`theme(v).corner(r_m)`): a bare `sp_12` ignores the style and the adapted look comes out half-dressed.
+
+Where a product's corners and its density do not go together as one of the eight styles has them (compact rows with
+round cards, roomy rows with square ones), say the corners apart with `with_radius(…)`. It replaces the style's
+corners and leaves its gaps and its controls' shape alone; every corner stays a step of the ladder:
+
+| `RadiusOverride` | A role of 4 / 6 / 8 / 10 / 12 / 16 is drawn | A control's corner (a button at `M`) |
+|---|---|---|
+| `Auto` (default) | as the style says | as the style says |
+| `None` | 0 / 0 / 0 / 0 / 0 / 0 | 0 (and every round end: a pill, a switch, a badge) |
+| `Small` | 4 / 4 / 6 / 8 / 8 / 12 | 6 |
+| `Medium` | 4 / 6 / 8 / 10 / 12 / 16 (the roles as said, whatever the style) | 8 |
+| `Large` | 8 / 12 / 16 / 16 / 20 / 20 | 16 |
+
+`with_control_shape(ControlShape::Capsule)` makes every button, icon button and toggle of the suite round-ended,
+whatever its style and corners (with `RadiusOverride::None` too: square cards, pill buttons). A style that already
+rounds its controls (`Rhea`, `Maia`, `Luma`) keeps them capsules under `Small`, `Medium` and `Large`. One control
+alone may be a capsule: `Button(shape=ControlShape::Capsule)` (square in a look that squares every corner). Corners
+and shapes are drawn, never laid out.
 
 ### 2.6 Type and icons
 
@@ -169,6 +281,20 @@ pub fn provide_faces() -> Unit {
 The sizes stay on the type ladder (11 to 24pt) in every face; tracking is Inter's own table and is left at zero in any
 other face. `icons` picks one of the four open-source sets. Dense screens want `tabular=true` on every figure.
 
+`display_weight` says how heavy the display words are: the titles (`Title1`, `Title2`, `Title3`: `Title(level=1…3)`
+and any `Label` in those styles) and a metric's figures (`MetricCard`, `StatCard`, `KpiChart`).
+
+| `DisplayWeight` | Titles | A metric's figures |
+|---|---|---|
+| `Semibold` (default) | 600 (`w_semibold`) | 700 (`w_bold`) |
+| `Bold` | 700 (`w_bold`) | 800 (`w_heavy`) |
+| `Black` | 800 (`w_heavy`) | 900 (`w_black`) |
+
+A weight said on a word (`weight=`) is kept. Nothing else gets heavier: a `Headline`, a button's words and running
+words stay as they are, so a heavy look is heavy where a brand's own is (its headlines and its numbers), not
+everywhere. Inter Variable draws every one of these weights. Switching it sets those words anew: laid out once, then
+the window rests.
+
 ### 2.7 Motion character
 
 | `MotionFeel` | Every spring | A way that moves or sizes something | A colour or an opacity |
@@ -191,12 +317,15 @@ role into colours. An app passes no colour, width, radius or shadow to a compone
 | A button that is not one of the seven kinds: a tinted accent, an outlined danger, a solid positive | `Button(style=ButtonStyle::new(Tone::…, Emphasis::…))` | `Tone`: `Neutral` · `Ink` · `Accent` · `Danger` · `Positive` · `Warning`. `Emphasis`: `Solid` (the tone's ground, what reads on it) · `Tinted` (a wash of it, 12% light / 22% dark, its words in it) · `Outline` (a key cap edged in it) · `Quiet` (the well's grey) · `Plain` (no ground till the pointer comes). Its words keep 3:1 on its ground in every look. `kind` still says its role and haptic; a style a kind already has is drawn as that kind |
 | The same for a dialog's answer | `DialogAction::new(label, on_press=…, kind=…, style=…)` | as above |
 | One round control in a look whose controls are not | `Button(shape=ControlShape::Capsule)` | round ends |
-| A surface in a colour: a brand's card, a warning strip, a tinted note | `Surface(tone=…)`, `Card(tone=…)` with `SurfaceTone::Tinted(tone)` or `Solid(tone)` | `Tinted`: its kind's fill washed with the tone, its words in the theme's inks. `Solid`: the tone itself; every `Label`, `Glyph`, tab, ghost button and link inside reads in what reads on it (`ink_on`), a control with a ground of its own keeps the theme's inks. Pass no ink to what it holds |
+| A surface in a colour: a brand's card, a warning strip, a tinted note | `Surface(tone=…)`, `Card(tone=…)` with `SurfaceTone::Tinted(tone)` or `Solid(tone)` | `Tinted`: its kind's fill washed with the tone, its words in the theme's inks. `Solid`: the tone's fill (for `Tone::Accent` the brand's own colour, `Theme::accent_fill`); every `Label`, `Glyph`, tab, ghost button and link inside reads in what reads on it (`ink_on`), a control with a ground of its own keeps the theme's inks. Pass no ink to what it holds |
+| A colour fading down a surface: a cover's colour over a playlist's header, a brand's feature card | `Surface(tone=SurfaceTone::Wash(tone))`, `Card(tone=…)` | its kind's fill under the tone's fill at 32% (light) or 48% (dark) along its top, fading straight down to nothing at its foot, within its corners: the one gradient the library draws. The primary ink is held to 4.5:1 on the wash's top (the wash is thinned where it must be); the quieter inks are not (the secondary ink measured 2.68:1 on the default blue wash in dark), so set what stands in the washed top in the primary ink. A colour other than the look's accent or a state: another seed through `provide_look` on the box round it (§7.1) |
 | One surface with an edge the look does not draw | `Surface(edge=EdgeStyle::…)`, `Card(edge=…)` | that edge, in the theme's colours |
-| The sidebar's standing | `Sidebar(look=SidebarLook::…)` | `Recessed` (default: its own grey, a step under the page in light, darker in dark) · `Flush` (the page's canvas, one plane) · `Inverted` (the other look: dark beside a light page, light beside a dark one) |
+| The sidebar's standing | `Sidebar(look=SidebarLook::…)` | `Recessed` (default: its own grey, a step under the page in light, darker in dark) · `Flush` (the page's canvas, one plane) · `Inverted` (the other look: dark beside a light page, light beside a dark one) · `Branded` (the brand's deep colour, the accent's where no brand is said, in either look: `#461147` from the seed `#4A154B`, its words 13.76:1 on it, its chosen row `#521D52`; rows, tips and menus opened from it take it on) |
+| A face that is not a disc | `Avatar(shape=desktop_tokens::AvatarShape::Rounded)` | a rounded square, its corner by its size on the ladder (4 at 24pt, 8 at 32pt, 12 at 48pt), moved by the look's corners; `Circle` is the default |
+| A media player's progress line | `Slider(look=desktop_tokens::SliderLook::Scrubber)` | the same 4pt track, its played part in the accent's fill (`Theme::accent_fill`: a brand's own colour), a 12pt round knob for the standard 16pt one; pressed, dragged and stepped by the keys as any slider |
 | A tab strip that carries the accent | `Tabs(tone=Tone::Accent)` | the underline in the tone, or the chosen pill washed with it |
 | A badge heavier or lighter than its kind | `Badge(emphasis=Emphasis::Solid)` or a lighter one | a solid capsule, or a soft wash |
-| A whole part of the screen in another look: a dark hero, a high-contrast panel, a partner's card | `desktop_tokens::provide_look(v, fn(held) { held.inverted() })`, `.with_contrast(…)`, `.with_brand(seed)`, `.with_edge(…)` | the holder's preset changed and the theme made from it again, so its dark twin, contrast and presses come with it; a dialog or a menu opened inside takes it on. Call it before `v` holds anything |
+| A whole part of the screen in another look: a dark hero, a high-contrast panel, a partner's card, a panel on the brand's deep colour | `desktop_tokens::provide_look(v, fn(held) { held.inverted() })`, `.with_contrast(…)`, `.with_brand(seed)`, `.with_edge(…)`, `.branded()`, `.with_canvas_tone(…)` | the holder's preset changed and the theme made from it again, so its dark twin, contrast and presses come with it; a dialog or a menu opened inside takes it on. Call it before `v` holds anything |
 
 `provide_look` changes a preset, never a colour. If what you need cannot be said as a preset or a role, it is missing
 from the library: §4 step 3.
@@ -206,15 +335,18 @@ from the library: §4 step 3.
 1. **Read the brief into the seven axes.** Write one line an axis: what the person said (or what their product type
    implies), and the choice it lands on. An axis nobody spoke to stays at its default. Start from the nearest of the
    five product looks if one is close (`SuitePreset::warm_paper()`, `finance_high_contrast()`, `brand_saas()`,
-   `brutalist()`, `consumer_soft()`), then turn what differs.
+   `brutalist()`, `consumer_soft()`), then turn what differs. Where the brief names a product to match, read the axes
+   off that product's own values instead of its adjectives (§7).
 2. **Say it as one preset, in one place.** One function returns the app's `SuitePreset`; `provide_suite` gives it to
-   the window before the window holds anything. The brand seed is the only colour literal in the app. Keep its code
+   the window before the window holds anything. The brand seed (and the brand's own ink, where it has one) is the
+   only colour literal in the app. Keep its code
    (`preset.encode()`) beside it: it names the look in a review or a bug report.
 3. **Past the preset, by role.** Where a part must stand apart, use §3. If neither the preset nor a role can say it
-   (a gradient, a second brand hue on one button, a press that scales), do not draw it in a page and do not reach
+   (a gradient that is not a wash from the top, a second brand hue on one button, a press that scales), do not draw it
+   in a page and do not reach
    under the public components: build what the library can say, tell the person what is missing, and propose it to
    the library as a preset choice or a role (token first, then an atom; the repository's `AGENTS.md`).
-4. **Hold Layer A, in light and dark.** Run the gates of §7 on every adapted screen in both looks. They measure in the
+4. **Hold Layer A, in light and dark.** Run the gates of §8 on every adapted screen in both looks. They measure in the
    look's own style (its corners, gaps, focus ring and contrast), so a failure is a real fault, not the default's
    taste. Fix the screen, or step back along the axis that caused it (§5).
 5. **Show it and say it.** Offscreen pictures at 3x, the same screen and data in the default look and in the adapted
@@ -228,8 +360,8 @@ quietly fall back to the default look either.
 
 | The brief asks | Layer A holds | The nearest sound thing | Say |
 |---|---|---|---|
-| Pure brand yellow `#FFD400` as the accent on a white page | an accent reads 3:1 on its canvas (it is the focus ring and every chosen mark) | `with_brand(0xFFD400FFL)` draws `#B19200` in light (3.01:1) and `#FBD53F` in dark (13.11:1) | "In light the yellow is deepened so it can be seen on white; in dark it is yours as given." |
-| White words on a light brand button (coral `#F2545B`) | a control's words read 3:1 on its ground | white on it is 3.39:1: allowed, not AA | "The button meets the 3:1 floor for a control. For AA on its words, a deeper seed or `CtaSource::Ink`." |
+| Pure brand yellow `#FFD400` on a white page | the accent as words, a link and the focus ring reads 3:1 on its canvas; words on a brand's fill read 4.5:1 | `with_brand(0xFFD400FFL)`: every filled control and solid card is `#FFD400` as given, with `#322800` on it (10.19:1); as a link, a chosen mark and the focus ring it is `#B19200` in light (3.01:1) and `#FBD53F` in dark (13.11:1) | "Your yellow is kept as it is wherever it is a fill. As a link or a focus ring on white it is deepened so it can be seen." |
+| White words on a light brand's button (lime `#9FE870`, blue `#0D99FF`) | words on a brand's fill read 4.5:1, or 3:1 where the brand is itself the accent of that look | white on the lime is 1.47:1 and on the blue 2.99:1: the label is drawn in a deep ink of the brand's own hue (`#163100` 9.67:1, `#002A4D` 4.88:1). A brand already 3:1 on the canvas keeps white at the control floor in that look (coral `#F2545B`: white 3.39:1 in light, `#4B0E13` 4.52:1 in dark) | "White does not read on your colour. The label takes a deep ink of the colour's own hue; give your brand's own ink (`with_brand_on`) if it has one, or a deeper seed if the label must be white." |
 | 9pt type to fit more rows | nothing read under 11pt | `Caption` (11pt) with `Mira` or `Nova`, `ctl_xs` rows, tabular figures | "Density comes from gaps and row heights, not from type under 11pt." |
 | 20pt icon buttons, edge to edge | a pointer target is at least 24pt | `IconButtonSize::Compact` (24pt) | |
 | No focus rings, they spoil the look | the keyboard's focus is always seen: at least 1.5pt, 3:1 | the ring in the look's accent | "Focus rings stay; they take your accent." |
@@ -237,7 +369,10 @@ quietly fall back to the default look either.
 | Buttons that bounce or shrink when pressed | a press is shown at once, lays nothing out, reads `press_shown()` | the press stays a colour; `Lively` gives sliding and resizing things their give | "Press feedback is a colour in this library at this revision." |
 | No borders and no shadows at all | a surface must end somewhere | `EdgeStyle::None` + `Finish::Flat` is drawn `Soft`; a field is filled | "Cards keep a soft lift so they can be told from the page." |
 | Glass everywhere | glass in one atom, no blur at rest, solid where the system asks | `material: LiquidGlass`: floating chrome only | |
-| A gradient hero, a hex for one card | no value passed to a component; painting only in atoms | `SurfaceTone::Solid(Tone::Accent)`, or `provide_look` with another seed | "Not sayable in the library today; proposed as a role." |
+| A gradient hero, a hex for one card | no value passed to a component; painting only in atoms | a wash from the top in one tone (`SurfaceTone::Wash(Tone::Accent)`), a solid (`Solid(Tone::Accent)`), another seed through `provide_look` | "One colour fading down a surface is a role. Two hues, a diagonal or a mesh are not sayable in the library today; proposed as a role." |
+| The product's exact sidebar hex (`#3F0E40`) | no value passed to a component | `Sidebar(look=SidebarLook::Branded)` on the brand's seed: `#461147` from `#4A154B`, the brand's hue, deep, its words kept readable | "The sidebar is derived from your brand's colour, not copied: it lands a shade off your hex, and stays readable when the brand changes." |
+| A pure black shell in the light look too, or one look's greys in the other | a canvas tone is one look's: a dark tone draws only a dark look | say the tone with the look (`with_canvas_tone` beside `with_dark`), or make the product one look by nature (`.with_dark(true)`) | |
+| Quiet grey words on a gradient header | words read on what they stand on | the primary ink in the washed top (held to 4.5:1 there); quieter words under it | |
 | A phone's look on the desktop (44pt rows, bottom tabs) | Desktop and Mobile never mix | the desktop ladders; `Maia` or `Luma` for the roominess | |
 
 ## 6 Recipes
@@ -463,7 +598,7 @@ Brief: "Our brand is teal `#0F766E`. Modern SaaS. The main button is the brand. 
 | Axis | Choice | Why |
 |---|---|---|
 | 1 Canvas | default | |
-| 2 Accent | `with_brand(0x0F766EFFL)`, `CtaSource::Accent`, charts `Teal` | accent `#0F766E` light (5.47:1 on white, white words 5.47:1 on it), `#23756D` dark (3.42:1 on the canvas) |
+| 2 Accent | `with_brand(0x0F766EFFL)`, `CtaSource::Accent`, charts `Teal` | accent `#0F766E` light (5.47:1 on white, white words 5.47:1 on it), `#23756D` dark (3.42:1 on the canvas); a filled button in dark is the seed itself, white 5.47:1 on it |
 | 3, 4 Edge and finish | default | |
 | 5 Shape | `Vega`, the main actions capsules by `ControlShape::Capsule` | "pill buttons" without rounding every card |
 | 7 Motion | `Restrained` | |
@@ -602,7 +737,7 @@ Brief: "A friendly consumer music app. Coral brand `#F2545B`, big round shapes, 
 | Axis | Choice | Why |
 |---|---|---|
 | 1 Canvas | `Taupe`, `Soft` | a warm lean that shows (on `Neutral`, `Soft` is the default's greys) |
-| 2 Accent | `with_brand(0xF2545BFFL)`, `CtaSource::Accent` | white on the coral is 3.39:1: the control floor, not AA; said to the person (§5) |
+| 2 Accent | `with_brand(0xF2545BFFL)`, `CtaSource::Accent` | in light white on the coral is 3.39:1: the control floor, not AA; said to the person (§5). In dark the button is the coral as given under a deep ink of its hue, `#4B0E13`, 4.52:1 |
 | 3 Edge | `None` | no lines; a field is filled |
 | 4 Finish | `Soft` | wider, lower lifts |
 | 5, 6 Shape and density | `Luma` | two steps rounder (card 20), roomier, capsule controls |
@@ -732,9 +867,410 @@ pub fn LinedCard(parent : view::View, children~ : (view::View) -> Unit) -> view:
 }
 ```
 
-## 7 Proving a look
+## 7 A named product, matched
 
-Step 4 of the protocol, as a test. This file ran green over the five recipes:
+"Make it look like our player", "match this design tool", a screenshot, a brand guide. The answer is still one preset
+and a few roles, but every choice is read off the product's own values and then measured against them.
+
+What a match is, and is not:
+
+- It is the product's **style**: its canvas and panel greys, its brand's fill and the ink on it, how its fields,
+  menus, corners, faces and weights stand. Those are closed choices here, and the library lands on a product's own
+  numbers where its choices were made from them (a black shell's `#121212` and `#181818` panels, a design tool's
+  `#1E1E1E` / `#2C2C2C` / `#383838`, a brand's lime under its own deep green).
+- It is not the product's assets: its logo, its artwork, its licensed typeface. A face the app may ship is given once
+  (`FontChoice::Brand`, §2.6); one it may not is the nearest of `Inter`, `System`, `Mono`.
+- It is never a hex, a radius or a shadow copied into a screen. Where the library derives a value (a branded
+  sidebar's ground, a deepened link) it lands near the product's, not on it: say the difference (§5), do not patch it.
+
+### 7.0 Reading a product into choices
+
+Collect the product's values first (its style guide, its tokens, or a colour picker over a screenshot), then say each
+one:
+
+| The product shows | Say | What is drawn (measured) |
+|---|---|---|
+| A bright brand colour under dark words on its buttons (a lime, a mint, a yellow) | `with_brand(seed)`; `with_brand_on(ink)` where the brand has its own ink; `with_cta(CtaSource::Accent)` if the main button wears it | the seed as it is on every fill, the ink on it at 4.5:1 or better; links and the focus ring a deepened twin (§2.2) |
+| A pure black shell, panels a shade over it | `with_canvas_tone(CanvasTone::OledBlack)`, `.with_dark(true)` | `#000000`, panels `#121212`, cards `#181818`, wells and filled fields `#242424` |
+| Dark greys well off black, panels lighter than the canvas | `CanvasTone::ElevatedDark` in dark | `#1E1E1E`, panels and sidebar `#2C2C2C`, wells and filled fields `#383838` |
+| A grey desk under white panels | `CanvasTone::RecessedLight` in light | `#F0F0F0`, every panel, card and menu `#FFFFFF`, wells `#E8E8E8` |
+| A sidebar in the brand's deep colour beside a light or dark page | `Sidebar(look=SidebarLook::Branded)` | the brand's hue, deep (`#461147` from `#4A154B`), words 13.76:1 |
+| A header whose colour fades into the page | `Card(tone=SurfaceTone::Wash(tone))`; a colour that is not the look's own through `provide_look(…with_brand(seed))` round it | the tone at 32% / 48% along the top, nothing at the foot |
+| Grey inputs with no border; a coloured frame on the one being typed in | `with_fields(FieldStyle::Filled, FocusRingStyle::Accent)` | the well's grey at rest, a 1.5pt frame in the focus colour inside the box |
+| Dark menus over a light window; a solid highlight on the lit row | `with_menus(MenuLook::Inverted, MenuAccent::Bold)` (in dark: `MenuLook::Default`) | the menu in the other look, its lit row on the accent's fill |
+| Menus of frosted glass | `with_menus(MenuLook::Translucent, …)` | liquid glass on menus alone |
+| Faces drawn as rounded squares, not discs | `Avatar(shape=AvatarShape::Rounded)` | a rounded square, corner 4 / 8 / 12 by size |
+| A thin progress line in the brand's colour under a small knob | `Slider(look=SliderLook::Scrubber)` | the played part in the brand's own fill, a 12pt knob |
+| Pill buttons on square or lightly rounded cards | `with_control_shape(ControlShape::Capsule)`, `with_radius(…)` | capsule controls whatever the corners |
+| Corners rounder or squarer than its density suggests | `with_radius(RadiusOverride::…)` over the style that has its gaps | §2.5 |
+| Very heavy headlines and figures | `with_display_weight(DisplayWeight::Bold)` or `Black` | titles 700 or 800, a metric's figures 800 or 900 |
+
+Then hold the match to numbers, as §8 does: the values you promised are asserted against `Theme::from_preset`, in a
+test, beside the gates.
+
+### 7.1 A streaming player: a black shell, the brand's own green
+
+The product: always dark; a black shell with `#121212` panels and `#181818` cards; a green `#1ED760` under black
+words on its one main button; no lines; pill buttons; heavy titles; a playlist's header washed in its cover's colour;
+a thin green progress line.
+
+| Axis | Choice | Lands on |
+|---|---|---|
+| 1 Canvas | `OledBlack`, always dark | `#000000`, `#121212`, `#181818`: the product's own |
+| 2 Accent | `with_brand(0x1ED760FFL)`, `with_brand_on(0x000000FFL)`, `CtaSource::Accent`, charts `Green` | the button `#1ED760` with black on it, 10.94:1; links and the focus ring `#42D46B` (10.86:1 on black) |
+| 3 Edge | `None` | no lines; panels are told by their fill |
+| 4 Finish | `Soft` | (said, since no edge and no lift cannot stand, §2.4) |
+| 5 Shape | `Vega` corners, `ControlShape::Capsule` | pill buttons on 12pt cards |
+| 6 Type | `DisplayWeight::Bold` | titles 700 |
+
+Code `f05khw5gpk2.1ed760-000000`.
+
+```pion
+///| A music player matched to a streaming app: a black shell, the brand's green as it is, heavy titles, a scrubber.
+
+import "desktop_tokens"
+import "desktop_ui"
+import "signals"
+import "view"
+
+///| The brand's green: too light for words on white, kept as it is on every filled control.
+pub let player_seed : Int64 = 0x1ED760FFL
+
+///| What the brand sets on its green: black.
+pub let player_ink : Int64 = 0x000000FFL
+
+///| The colour of the cover of the playlist shown: a seed of its own, for its header's wash.
+pub let cover_seed : Int64 = 0xB5651DFFL
+
+///| The look, always dark: a black shell, no lines, capsule controls, titles a step heavier, the call to action on
+///| the brand's own green under the brand's own black.
+pub fn player_preset() -> desktop_tokens::SuitePreset {
+  desktop_tokens::SuitePreset::{
+    ..desktop_tokens::SuitePreset::default(),
+    chart: desktop_tokens::AccentColor::Green,
+    edge: desktop_tokens::EdgeStyle::None,
+    finish: desktop_tokens::Finish::Soft,
+  }
+  .with_brand(player_seed)
+  .with_brand_on(player_ink)
+  .with_cta(desktop_tokens::CtaSource::Accent)
+  .with_canvas_tone(desktop_tokens::CanvasTone::OledBlack)
+  .with_control_shape(desktop_tokens::ControlShape::Capsule)
+  .with_display_weight(desktop_tokens::DisplayWeight::Bold)
+  .with_dark(true)
+}
+
+///| The player's page.
+#render_thread
+pub fn PlayerHome(root : view::View, preset~ : signals::Signal[desktop_tokens::SuitePreset]) -> view::View {
+  let at = signals::signal(84.0)
+  StyledWindow(root, preset~, page=fn(p) {
+    // (the playlist's header: its cover's colour washed down a card from its top. The cover's seed is said as a
+    // preset on this box alone, so the page's own green is untouched)
+    let _ = p.box(fn(head : view::View) -> Unit {
+      desktop_tokens::provide_look(head, fn(held) { held.with_brand(cover_seed) })
+      let _ = head.fills_across(view::Live::Is(true))
+      let _ = desktop_ui::Card(head, style=desktop_ui::CardStyle::CardRaised, tone=desktop_ui::SurfaceTone::Wash(desktop_tokens::Tone::Accent), children=fn(c) {
+        // (what stands in the washed top is set in the primary ink: it is the one held readable there)
+        let _ = desktop_ui::Label(c, text=fn() { "Playlist" }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium)
+        let _ = desktop_ui::Title(c, text=fn() { "Late shift" })
+        let _ = desktop_ui::Label(c, text=fn() { "41 songs, 2 hr 38 min" })
+      })
+    })
+    let _ = StyledRow(p, children=fn(row) {
+      // (the call to action: `Ink` is its role; the preset draws it on the brand's green, the brand's black on it)
+      let _ = desktop_ui::Button(row, label=fn() { "Play" }, on_press=fn() { () }, icon="play")
+      let _ = desktop_ui::Button(row, label=fn() { "Follow" }, on_press=fn() { () }, kind=desktop_ui::ButtonKind::Outline)
+    })
+    // (the progress line: played in the brand's own green under a compact knob)
+    let _ = p.box(fn(bar : view::View) -> Unit {
+      let _ = bar.fills_across(view::Live::Is(true))
+      let _ = desktop_ui::Slider(bar, value=fn() { at.get() }, on_change=fn(v) { at.set(v) }, min=0.0, max=158.0, label="Playback", look=desktop_tokens::SliderLook::Scrubber)
+    })
+  })
+}
+```
+
+What the library held back, and what to say: the product's hover (its button swells) is a colour here; its typeface
+is its own (the nearest carried face is Inter, at 700); in a light look the same preset draws the standard light
+greys, the green still under black, with links deepened to `#00AC48` (the product has no light look to match).
+
+### 7.2 A design tool: a grey desk by day, lifted greys by night
+
+The product: in dark a `#1E1E1E` canvas, `#2C2C2C` panels and `#383838` fields; in light a grey desk under white
+panels; compact rows with small corners; grey filled fields framed in blue `#0D99FF` while typed in; menus that are
+dark in both looks, their lit row solid blue.
+
+| Axis | Choice | Lands on |
+|---|---|---|
+| 1 Canvas | `ElevatedDark` in dark, `RecessedLight` in light: said with the look | `#1E1E1E` / `#2C2C2C` / `#383838`; `#F0F0F0` under `#FFFFFF` |
+| 2 Accent | `with_brand(0x0D99FFFFL)`, `CtaSource::Accent` | fills `#0D99FF`; the focus colour `#008EF0` on the grey desk (3.01:1), `#2F9AF5` in dark |
+| 3 Fields | `Filled`, `Accent` | `#E8E8E8` / `#383838` at rest; with the keys a 1.5pt frame, `#0088E7` on the light field (3.02:1), `#2F9AF5` on the dark one (3.94:1) |
+| 4 Menus | `Inverted` in light, `Default` in dark; `Bold` | dark menus in both looks (`#292929` over the desk, `#303030` at night), the lit row `#0D99FF` under `#002A4D` |
+| 5 Shape | `RadiusOverride::Small` | a control 6, a card 8, a menu 8 |
+| 6 Density | `Nova` | 8 / 12 / 16 gaps become 6 / 8 / 12 |
+
+Codes `f1dqal1ctls.0d99ff` (light), `f1cuyadctl6.0d99ff` (dark).
+
+```pion
+///| A design tool matched to a canvas editor: a grey desk by day, lifted greys by night, filled fields framed in the
+///| accent, small corners, dark menus with a bold lit row.
+
+import "desktop_tokens"
+import "desktop_ui"
+import "signals"
+import "ui"
+import "view"
+
+///| The tool's blue.
+pub let tool_seed : Int64 = 0x0D99FFFFL
+
+///| The look in light or in dark. A canvas tone is one look's (a dark tone draws only a dark look) and this tool's
+///| menus are dark in both, so the two are said with the look: call it again when the person's look changes.
+pub fn tool_preset(dark : Bool) -> desktop_tokens::SuitePreset {
+  desktop_tokens::SuitePreset::{ ..desktop_tokens::SuitePreset::default(), style: desktop_tokens::DesktopStyle::Nova }
+  .with_brand(tool_seed)
+  .with_cta(desktop_tokens::CtaSource::Accent)
+  .with_canvas_tone(if dark { desktop_tokens::CanvasTone::ElevatedDark } else { desktop_tokens::CanvasTone::RecessedLight })
+  .with_radius(desktop_tokens::RadiusOverride::Small)
+  .with_fields(desktop_tokens::FieldStyle::Filled, desktop_tokens::FocusRingStyle::Accent)
+  .with_menus(if dark { desktop_tokens::MenuLook::Default } else { desktop_tokens::MenuLook::Inverted }, desktop_tokens::MenuAccent::Bold)
+  .with_dark(dark)
+}
+
+///| What a layer's menu holds.
+fn tool_layer_entries() -> Array[desktop_ui::MenuEntry] {
+  [
+    desktop_ui::MenuEntry::item("Rename", on_press=fn() { () }, icon="pencil"),
+    desktop_ui::MenuEntry::item("Duplicate", on_press=fn() { () }, icon="copy", mods=[desktop_tokens::KeyMod::Command], key="D"),
+    desktop_ui::MenuEntry::item("Delete", on_press=fn() { () }, icon="trash", destructive=true),
+  ]
+}
+
+///| One measure of the frame: a filled field, its letter before its figures.
+#render_thread
+fn ToolMeasure(parent : view::View, field~ : ui::Field, letter~ : String, label~ : String) -> view::View {
+  parent.box(fn(cell : view::View) -> Unit {
+    let _ = cell.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+    let _ = desktop_ui::Input(cell, field~, label~, size=desktop_tokens::FieldSize::S, mono=true, prefix=fn(v) {
+      let _ = desktop_ui::Label(v, text=fn() { letter }, ink=desktop_ui::Ink::Tertiary)
+    })
+  })
+}
+
+///| The tool's inspector.
+#render_thread
+pub fn ToolInspector(root : view::View, preset~ : signals::Signal[desktop_tokens::SuitePreset]) -> view::View {
+  let across = ui::Field::new(text="128")
+  let down = ui::Field::new(text="64")
+  StyledWindow(root, preset~, page=fn(p) {
+    // (the inspector: a white panel on the grey desk by day, a lifted grey on the dark canvas by night; as wide as a
+    // popover)
+    let _ = desktop_ui::Card(p, style=desktop_ui::CardStyle::CardRaised, children=fn(c) {
+      let _ = c.width(view::Live::Is(Some(desktop_tokens::popover_w)))
+      let _ = StyledRow(c, children=fn(head) {
+        let _ = desktop_ui::Label(head, text=fn() { "Frame" }, style=desktop_tokens::TextStyle::Headline).grow(view::Live::Is(1.0))
+        // (a menu of this look: dark over the grey desk as over the dark canvas, its lit row on the accent's fill)
+        let _ = desktop_ui::DropdownMenu(head, label=fn() { "Layer actions" }, entries=fn() { tool_layer_entries() }, feel=desktop_ui::PressFeel::RowWash, along=view::Along::End, trigger=fn(t) {
+          let _ = t.fixed(desktop_tokens::ctl_s, desktop_tokens::ctl_s).center()
+          let _ = desktop_ui::Glyph(t, name="more-horizontal", ink=desktop_ui::Ink::Secondary, optical=true)
+        })
+      })
+      // (filled fields: the well's grey with no edge at rest; with the keys in one, the accent's frame inside its box)
+      let _ = StyledRow(c, children=fn(row) {
+        let _ = ToolMeasure(row, field=across, letter="W", label="Width")
+        let _ = ToolMeasure(row, field=down, letter="H", label="Height")
+      })
+      let _ = StyledRow(c, children=fn(row) {
+        let _ = desktop_ui::Button(row, label=fn() { "Export" }, on_press=fn() { () }, size=desktop_ui::ButtonSize::S)
+      })
+    })
+  })
+}
+```
+
+What the library held back, and what to say: white on the tool's blue is 2.99:1, so a filled button's label is
+`#002A4D` (4.88:1), not the product's white (§5); running words smaller than 13pt stay 13pt (the type ladder is the
+library's); a corner between two steps of the ladder takes the nearer one (a 5pt control corner is drawn 6).
+
+### 7.3 A team chat: the sidebar on the brand's deep colour
+
+The product: a light page beside a sidebar in the brand's aubergine; faces drawn as rounded squares; heavy channel
+titles.
+
+| Axis | Choice | Lands on |
+|---|---|---|
+| 1 Canvas | default for the page; the sidebar `SidebarLook::Branded` | the sidebar `#461147`, derived from the seed (the product's own is `#3F0E40`), its words `#F9F7F9` 13.76:1, its chosen row `#521D52` |
+| 2 Accent | `with_brand(0x4A154BFFL)`, call to action in ink, charts `Purple` | links and the focus ring `#4A154B` on the page (14.00:1), `#945F92` inside the sidebar |
+| 6 Type | `DisplayWeight::Black` | titles 800 |
+| Roles | `Avatar(shape=Rounded)` | faces with a corner of 8 at 32pt |
+
+Code `f0a8uww8lk5.4a154b`.
+
+```pion
+///| A team chat matched to a messaging app: the sidebar on the brand's deep colour, rounded-square faces, heavy titles.
+
+import "desktop_tokens"
+import "desktop_ui"
+import "signals"
+import "ui"
+import "view"
+
+///| The brand's aubergine.
+pub let chat_seed : Int64 = 0x4A154BFFL
+
+///| The look: the default suite led by the brand, its titles heavy. The call to action stays ink: so deep a brand
+///| hardly leaves a dark canvas as a fill.
+pub fn chat_preset() -> desktop_tokens::SuitePreset {
+  desktop_tokens::SuitePreset::{ ..desktop_tokens::SuitePreset::default(), chart: desktop_tokens::AccentColor::Purple }
+  .with_brand(chat_seed)
+  .with_display_weight(desktop_tokens::DisplayWeight::Black)
+}
+
+///| Who said what: a name, its initials, their words, the hue of their face.
+fn chat_lines() -> Array[(String, String, String, Int)] {
+  [
+    ("Ada Lin", "AL", "The build is green again.", 2),
+    ("Bo Ray", "BR", "Shipping the notes at noon.", 5),
+    ("Cy Vale", "CV", "I will take the changelog.", 8),
+  ]
+}
+
+///| The channel's page.
+#render_thread
+pub fn ChatHome(root : view::View, preset~ : signals::Signal[desktop_tokens::SuitePreset]) -> view::View {
+  let draft = ui::Field::new()
+  // (the sidebar on the brand's deep colour, in light and in dark: a preset of its own, no colour said)
+  StyledWindow(root, preset~, look=desktop_ui::SidebarLook::Branded, page=fn(p) {
+    let _ = desktop_ui::Title(p, text=fn() { "Launch" }, level=3)
+    for line in chat_lines() {
+      let (who, initials, said, hue) = line
+      let _ = StyledRow(p, children=fn(row) {
+        // (a face as this product draws it: a rounded square, its corner by its size)
+        let _ = desktop_ui::Avatar(row, content=fn() { desktop_ui::AvatarContent::Initials(initials) }, tint=desktop_ui::AvatarTint::Hue(hue), shape=desktop_tokens::AvatarShape::Rounded)
+        let _ = row.box(fn(words : view::View) -> Unit {
+          let _ = desktop_ui::Label(words, text=fn() { who }, weight=desktop_tokens::w_semibold)
+          let _ = desktop_ui::Body(words, text=fn() { said })
+        })
+      })
+    }
+    let _ = p.box(fn(line : view::View) -> Unit {
+      let _ = line.fills_across(view::Live::Is(true))
+      let _ = desktop_ui::Input(line, field=draft, placeholder="Message the channel", label="Message")
+    })
+  })
+}
+```
+
+What the library held back, and what to say: the sidebar's ground is derived from the seed and lands a shade off the
+product's hex (§5); a second hue on one button (the product's green) is not sayable beside the brand: the nearest
+role is `ButtonStyle::new(Tone::Positive, Emphasis::Solid)`.
+
+Where the page is led by another colour than the sidebar's (the product's links are blue, its sidebar aubergine), the
+window's preset takes the page's seed and the box round the sidebar says the brand's first:
+
+```pion
+///| A sidebar on one brand's deep colour in a window led by another seed.
+
+import "desktop_tokens"
+import "desktop_ui"
+import "signals"
+import "view"
+
+///| `groups` down a sidebar on `seed`'s deep colour, whatever leads the window it stands in.
+#render_thread
+pub fn SeededSidebar(
+  parent : view::View,
+  seed~ : Int64,
+  groups~ : Array[desktop_ui::SidebarGroup],
+  selected~ : () -> String,
+  on_select~ : (String) -> Unit,
+  rail~ : signals::Signal[Bool],
+) -> view::View {
+  parent.box(fn(side : view::View) -> Unit {
+    // (said before the box holds anything; `SidebarLook::Branded` takes the brand from here)
+    desktop_tokens::provide_look(side, fn(held) { held.with_brand(seed) })
+    // (a row, so the sidebar in it stands the window's height)
+    let _ = side.row(view::Live::Is(true))
+    let _ = desktop_ui::Sidebar(side, groups~, selected~, on_select~, rail~, look=desktop_ui::SidebarLook::Branded)
+  })
+}
+```
+
+Measured in a window led by `#1264A3` with `seed=0x4A154BFFL`: the sidebar stands the window's height on `#461147`,
+the page's links stay `#1264A3` (`#21649D` in dark).
+
+### 7.4 A money app: the brand's lime under its own ink
+
+The product: white pages; a lime `#9FE870` under a deep green `#163300` on its buttons and its feature cards; pill
+buttons on large round cards; very heavy headlines and balances.
+
+| Axis | Choice | Lands on |
+|---|---|---|
+| 2 Accent | `with_brand(0x9FE870FFL)`, `with_brand_on(0x163300FFL)`, `CtaSource::Accent`, charts `Lime` | fills `#9FE870` under `#163300` (9.45:1): the product's own; links and the focus ring `#61A62A` (3.00:1 on white) |
+| 5 Shape | `RadiusOverride::Large`, `ControlShape::Capsule` | a card 20, a field 16, pill buttons |
+| 6 Type | `DisplayWeight::Black` | titles 800, balances 900 |
+
+Code `f0b0il1i9kp.9fe870-163300`.
+
+```pion
+///| A money app matched to its brand: a lime kept as it is under the brand's own deep green, round cards, heavy figures.
+
+import "desktop_tokens"
+import "desktop_ui"
+import "signals"
+import "view"
+
+///| The brand's lime: far too light for words on white, kept as it is on every filled control and solid card.
+pub let pay_seed : Int64 = 0x9FE870FFL
+
+///| The deep green the brand sets on its lime.
+pub let pay_ink : Int64 = 0x163300FFL
+
+///| The look: the brand's fill and its ink, capsule controls on large corners, titles and figures at their heaviest.
+pub fn pay_preset() -> desktop_tokens::SuitePreset {
+  desktop_tokens::SuitePreset::{ ..desktop_tokens::SuitePreset::default(), chart: desktop_tokens::AccentColor::Lime }
+  .with_brand(pay_seed)
+  .with_brand_on(pay_ink)
+  .with_cta(desktop_tokens::CtaSource::Accent)
+  .with_radius(desktop_tokens::RadiusOverride::Large)
+  .with_control_shape(desktop_tokens::ControlShape::Capsule)
+  .with_display_weight(desktop_tokens::DisplayWeight::Black)
+}
+
+///| The account's page.
+#render_thread
+pub fn PayHome(root : view::View, preset~ : signals::Signal[desktop_tokens::SuitePreset]) -> view::View {
+  StyledWindow(root, preset~, look=desktop_ui::SidebarLook::Flush, page=fn(p) {
+    let _ = desktop_ui::Title(p, text=fn() { "Good morning, Ada" }, level=2)
+    let _ = StyledRow(p, children=fn(row) {
+      // (a metric's figures take the look's display weight by themselves)
+      let _ = desktop_ui::StatCard(row, label="Balance", value=fn() { 2480.5 }, format=desktop_ui::figure_format(prefix="$", decimals=2))
+      let _ = desktop_ui::StatCard(row, label="Sent this month", value=fn() { 1320.0 }, format=desktop_ui::figure_format(prefix="$"), change=fn() { 0.08 })
+    })
+    let _ = StyledRow(p, children=fn(row) {
+      // (the call to action: the lime as it is, the brand's deep green on it)
+      let _ = desktop_ui::Button(row, label=fn() { "Send" }, on_press=fn() { () }, icon="send")
+      let _ = desktop_ui::Button(row, label=fn() { "Add money" }, on_press=fn() { () }, style=desktop_tokens::ButtonStyle::new(desktop_tokens::Tone::Accent, desktop_tokens::Emphasis::Tinted))
+      let _ = desktop_ui::Button(row, label=fn() { "Request" }, on_press=fn() { () }, kind=desktop_ui::ButtonKind::Outline)
+    })
+    // (the brand's card: the lime itself, every word on it in the brand's ink; no ink is passed)
+    let _ = desktop_ui::Card(p, tone=desktop_ui::SurfaceTone::Solid(desktop_tokens::Tone::Accent), children=fn(c) {
+      let _ = c.lines_up(view::Live::Is(Some(view::Along::Start)))
+      let _ = desktop_ui::Label(c, text=fn() { "Invite a friend" }, style=desktop_tokens::TextStyle::Headline)
+      let _ = desktop_ui::Label(c, text=fn() { "You both send your next transfer free." }, ink=desktop_ui::Ink::Secondary)
+      let _ = desktop_ui::Button(c, label=fn() { "Invite" }, on_press=fn() { () }, kind=desktop_ui::ButtonKind::Outline)
+    })
+  })
+}
+```
+
+What the library held back, and what to say: a link or a focus ring in the lime itself would be 1.47:1 on white, so
+as words and as the ring it is `#61A62A`; the brand's `#163300` is its ink on the lime, not a second accent.
+
+## 8 Proving a look
+
+Step 4 of the protocol, as a test. This file ran green over the nine recipes of §6 and §7:
 
 ```pion
 import "desktop_audit"
@@ -743,13 +1279,13 @@ import "signals"
 import "ui"
 import "view"
 
-///| A screen in `look` held to Layer A, light and dark.
-fn style_holds(name : String, look : desktop_tokens::SuitePreset, screen : (view::View, signals::Signal[desktop_tokens::SuitePreset]) -> Unit) -> Unit {
-  // (the code says the preset whole: it can be pasted into a settings file, a bug report, a URL)
-  debug_assert(desktop_tokens::SuitePreset::decode(look.encode()) == Some(look.with_dark(false)), "\{name}: code")
+///| A screen in the look `look` gives for light and for dark, held to Layer A in both.
+fn style_holds(name : String, look : (Bool) -> desktop_tokens::SuitePreset, screen : (view::View, signals::Signal[desktop_tokens::SuitePreset]) -> Unit) -> Unit {
   for dark in [false, true] {
     let tag = "\{name} \{if dark { "dark" } else { "light" }}"
-    let preset = signals::signal(look.with_dark(dark))
+    // (the code says the preset whole: it can be pasted into a settings file, a bug report, a URL)
+    debug_assert(desktop_tokens::SuitePreset::decode(look(dark).encode()) == Some(look(dark).with_dark(false)), "\{tag}: code")
+    let preset = signals::signal(look(dark))
     let t = ui::Tester::tree(fn(root : view::View) { screen(root, preset) }, w=1280.0, h=800.0, dark~, platform=0)
     let _ = t.frames(30, ms=16.0)
     // (targets, type size, scrolls, glass, corners, insets, optical centring: measured in the look's own style)
@@ -759,25 +1295,70 @@ fn style_holds(name : String, look : desktop_tokens::SuitePreset, screen : (view
     // (Tab draws a ring at least `focus_w_least` wide that reads 3:1 on this look's canvas, and takes it away)
     desktop_audit::assert_tab_focus_ring(t, label=tag)
     // (what words stand on: the theme's own inks on its own grounds)
-    let th = desktop_tokens::Theme::from_preset(look.with_dark(dark))
+    let th = desktop_tokens::Theme::from_preset(look(dark))
     for ground in [th.canvas, th.well, th.pill] {
       debug_assert(desktop_tokens::contrast(th.ink, ground) >= desktop_tokens::contrast_ink, "\{tag}: ink")
     }
     debug_assert(desktop_tokens::contrast(th.on_cta, th.cta) >= desktop_tokens::control_words_least, "\{tag}: call to action")
     debug_assert(desktop_tokens::contrast(th.accent, th.canvas) >= desktop_tokens::brand_least, "\{tag}: accent")
-    // (the other look of the same preset is colours alone: nothing laid out, then nothing drawn)
-    let _ = desktop_audit::assert_motion_composited(t, during=fn() { preset.set(look.with_dark(!dark)) }, exempt=0, label=tag)
+    // (what reads on the accent's fill: a brand's own colour never costs its words)
+    debug_assert(desktop_tokens::contrast(th.on_accent_fill, th.accent_fill) >= desktop_tokens::control_words_least, "\{tag}: on the fill")
+    // (the other look of the same product is colours alone: nothing laid out, then nothing drawn)
+    let _ = desktop_audit::assert_motion_composited(t, during=fn() { preset.set(look(!dark)) }, exempt=0, label=tag)
     desktop_audit::assert_idle_quiet(t, label=tag)
     t.dispose()
   }
 }
 
+///| A look that is one preset, turned light or dark.
+fn style_of(p : desktop_tokens::SuitePreset) -> (Bool) -> desktop_tokens::SuitePreset {
+  fn(dark) { p.with_dark(dark) }
+}
+
 test "styles: every recipe holds Layer A in light and dark" {
-  style_holds("paper", paper_preset(), fn(root, preset) { let _ = PaperEditor(root, preset~) })
-  style_holds("desk", desk_preset(), fn(root, preset) { let _ = TradingDesk(root, preset~) })
-  style_holds("brand", brand_preset(), fn(root, preset) { let _ = BrandHome(root, preset~) })
-  style_holds("brutal", brutal_preset(), fn(root, preset) { let _ = BrutalBoard(root, preset~) })
-  style_holds("soft", soft_preset(), fn(root, preset) { let _ = SoftHome(root, preset~) })
+  style_holds("paper", style_of(paper_preset()), fn(root, preset) { let _ = PaperEditor(root, preset~) })
+  style_holds("desk", style_of(desk_preset()), fn(root, preset) { let _ = TradingDesk(root, preset~) })
+  style_holds("brand", style_of(brand_preset()), fn(root, preset) { let _ = BrandHome(root, preset~) })
+  style_holds("brutal", style_of(brutal_preset()), fn(root, preset) { let _ = BrutalBoard(root, preset~) })
+  style_holds("soft", style_of(soft_preset()), fn(root, preset) { let _ = SoftHome(root, preset~) })
+}
+
+test "styles: every matched product holds Layer A in light and dark" {
+  style_holds("player", style_of(player_preset()), fn(root, preset) { let _ = PlayerHome(root, preset~) })
+  // (a look that says its canvas tone and its menus with light or dark)
+  style_holds("tool", tool_preset, fn(root, preset) { let _ = ToolInspector(root, preset~) })
+  style_holds("chat", style_of(chat_preset()), fn(root, preset) { let _ = ChatHome(root, preset~) })
+  style_holds("pay", style_of(pay_preset()), fn(root, preset) { let _ = PayHome(root, preset~) })
+}
+
+test "styles: a matched look lands on the product's own values where the library has them" {
+  // (the player: its black shell, its panels, its green under its black)
+  let player = desktop_tokens::Theme::from_preset(player_preset())
+  debug_assert(player.canvas == 0x000000FFL && player.sheet == 0x121212FFL && player.floating == 0x181818FFL, "player: greys")
+  debug_assert(player.accent_fill == player_seed && player.on_accent_fill == player_ink, "player: fill")
+  debug_assert(player.cta == player_seed && player.on_cta == player_ink, "player: call to action")
+  // (the tool: its canvas, panels and fields in dark; its grey desk under white panels in light)
+  let night = desktop_tokens::Theme::from_preset(tool_preset(true))
+  debug_assert(night.canvas == 0x1E1E1EFFL && night.floating == 0x2C2C2CFFL && night.sidebar == 0x2C2C2CFFL, "tool: dark greys")
+  debug_assert(desktop_tokens::field_fill(night) == 0x383838FFL, "tool: a dark field")
+  let day = desktop_tokens::Theme::from_preset(tool_preset(false))
+  debug_assert(day.canvas == 0xF0F0F0FFL && day.floating == 0xFFFFFFFFL && day.sidebar == 0xFFFFFFFFL, "tool: light greys")
+  debug_assert(day.accent_fill == tool_seed && night.accent_fill == tool_seed, "tool: fill")
+  // (its menus dark in both looks)
+  debug_assert(desktop_tokens::Theme::from_preset(tool_preset(false).menu_preset()).dark, "tool: a light window's menu")
+  debug_assert(desktop_tokens::Theme::from_preset(tool_preset(true).menu_preset()).dark, "tool: a dark window's menu")
+  // (the money app: its lime under its own ink, in light and in dark)
+  for dark in [false, true] {
+    let pay = desktop_tokens::Theme::from_preset(pay_preset().with_dark(dark))
+    debug_assert(pay.accent_fill == pay_seed && pay.on_accent_fill == pay_ink, "pay: fill")
+    debug_assert(desktop_tokens::contrast(pay.accent, pay.canvas) >= desktop_tokens::brand_least, "pay: its links read")
+  }
+  // (the chat's sidebar: derived, so held to what it must be, not to a hex: the brand's hue, deep, readable)
+  let side = desktop_tokens::Theme::from_preset(chat_preset().branded())
+  let (l, _, h) = desktop_tokens::oklch_of(side.sidebar)
+  let (_, _, seed_h) = desktop_tokens::oklch_of(chat_seed)
+  debug_assert(side.dark && l < 0.4 && (h - seed_h).abs() < 15.0, "chat: the sidebar")
+  debug_assert(desktop_tokens::contrast(side.ink, side.sidebar) >= desktop_tokens::contrast_ink, "chat: its words")
 }
 
 test "styles: switching to a product look while the window is up lays out once at most, then rests" {
@@ -787,10 +1368,16 @@ test "styles: switching to a product look while the window is up lays out once a
   // (a brand, a call to action, an edge, a finish, a contrast: colours, widths drawn inside a box and shadows)
   let _ = desktop_audit::assert_motion_composited(t, during=fn() { preset.set(brand_preset()) }, exempt=0, label="brand")
   let _ = desktop_audit::assert_motion_composited(t, during=fn() { preset.set(brand_preset().with_edge(desktop_tokens::EdgeStyle::Bold).with_finish(desktop_tokens::Finish::Hard)) }, exempt=0, label="edge and finish")
-  // (a style and a face move gaps and words: laid out on the frame of the switch, never after it)
-  let laid = desktop_audit::motion_laid(t, fn() { preset.set(soft_preset()) })
-  for i = 1; i < laid.length(); i = i + 1 {
-    debug_assert(laid[i] == 0, "soft: laid out on frame \{i}")
+  // (a brand's own fill and ink, a canvas tone, corners, capsules, menus and fields: colours and corners, nothing laid out)
+  let _ = desktop_audit::assert_motion_composited(t, during=fn() { preset.set(pay_preset().with_display_weight(desktop_tokens::DisplayWeight::Semibold)) }, exempt=0, label="fill, corners and capsules")
+  let desk = desktop_tokens::SuitePreset::{ ..tool_preset(false), style: desktop_tokens::DesktopStyle::Vega }
+  let _ = desktop_audit::assert_motion_composited(t, during=fn() { preset.set(desk) }, exempt=0, label="canvas, fields and menus")
+  // (a style, a face and a display weight move gaps and words: laid out on the frame of the switch, never after it)
+  for next in [soft_preset(), pay_preset()] {
+    let laid = desktop_audit::motion_laid(t, fn() { preset.set(next) })
+    for i = 1; i < laid.length(); i = i + 1 {
+      debug_assert(laid[i] == 0, "laid out on frame \{i}")
+    }
   }
   desktop_audit::assert_idle_quiet(t, label="after the switches")
   t.dispose()
@@ -802,13 +1389,19 @@ What it proves and what it cannot:
 - The gates measure the look's own style: an inset is on a line if it is on `theme.gap(…)`'s line, a corner is
   concentric against `theme.corner(…)`, a focus ring passes from 1.5pt if it reads 3:1 on this look's canvas, and a
   flat or hard-lifted menu still counts as floating.
-- Words on a `SurfaceTone::Solid` are held to 3:1 by the library whatever the tone; the library's own
-  `suite_switch_test.pion` walks every tone in three looks.
+- Words on a `SurfaceTone::Solid` are held to 3:1 by the library whatever the tone (4.5:1 on a brand's own fill); the
+  library's own `suite_switch_test.pion` walks every tone in three looks, and every later choice of the preset.
+- A match is held to numbers where the library has the product's own (a canvas tone's greys, a brand's fill and its
+  ink) and to what must be true where it derives (a branded ground: the brand's hue, deep, readable). Do not assert a
+  derived hex: it moves when the brand does.
+- With the keys in a text field the system's caret blinks; `assert_idle_quiet` allows the caret its frames
+  (`desktop_audit::caret_blink_frames`) and nothing more.
 - It does not judge taste. Look at the pictures (`PATTERNS.md` §7.2): the default and the adapted look side by side,
   light and dark, same data. Check that the brief's words are visible in them (is it warm? is it dense?), that one
-  main action still leads each view, and that nothing fell back to the default's grey.
+  main action still leads each view, and that nothing fell back to the default's grey. For a matched product, put the
+  product's own screen beside them.
 
-## 8 What an adapted look is never made of
+## 9 What an adapted look is never made of
 
 - A `Theme` written by hand, or `theme_ctx` provided directly: the dark twin, the contrast and the presses are lost.
   `Theme::from_preset` is the one derivation.
@@ -820,4 +1413,11 @@ What it proves and what it cannot:
   `Button(style=…)`.
 - A second preset function for one page: a subtree takes the holder's preset on through `provide_look`.
 - A copied component with its colours changed, or a `mobile_*` package for its roundness.
+- A product's hex picked off a screenshot and written into a screen: its black, its panel grey, its sidebar. A canvas
+  tone, a branded sidebar and a brand's seed say them; where they land a shade off, say so.
+- White forced onto a light brand's button (an `ink_by`, a `brand_on` of white): the library draws what reads, and a
+  `brand_on` that does not read is moved till it does.
+- A gradient built from boxes or `fill_by`: one tone fading down a surface is `SurfaceTone::Wash`; anything else is
+  missing from the library.
+- A dark tone expected in a light look, or `MenuLook::Inverted` left on in dark: both are said with the look.
 - The default look delivered with an apology. If an axis cannot be reached, say which and why; turn the rest.

@@ -25,7 +25,7 @@ Three numbers, held by tests on every component, in every feel:
 |---|---|---|
 | 240 Hz | `frame_budget_ms` = 1000 / 240 = 4.167 ms | every frame of a motion is drawn within it; what steps by the clock steps at least this often |
 | `laid == 0` | `desktop_audit::assert_motion_composited`, `assert_240hz_budget` | on a frame of motion nothing is laid out: only what the compositor draws changes (a place, a scale, an opacity, a colour, a ground's shape) |
-| `idle == 0` | `desktop_audit::assert_idle_quiet` (2000 ms) | at rest nothing is drawn and nothing asks for a frame |
+| `idle == 0` | `desktop_audit::assert_idle_quiet` (2000 ms) | at rest nothing is drawn and nothing asks for a frame (the one frame a screen at rest may draw is the system's caret blinking in the text field that has the keys) |
 
 And one about data: work never grows with how much a component holds. Lists are windowed (`DataTable`, `Command`,
 `Select`, `PeopleList`, `MessageScroller` make only the rows in sight), never walked.
@@ -432,7 +432,7 @@ test "deployment card: opens and folds on the compositor, turned back mid-way, a
 |---|---|
 | `assert_240hz_budget(t, during~, frames=120, exempt=1, opens=2, max_nodes?, max_insts?)` | at 4.167 ms a frame, every motion frame after the change's own first lays out nothing; at least one motion frame was drawn; optional node and instance caps |
 | `assert_motion_composited(t, during~, frames=60, exempt=1)` | the same at the Tester's own frame period |
-| `assert_idle_quiet(t, ms=2000.0, most=0)` | at rest no frame is drawn over 2 s |
+| `assert_idle_quiet(t, ms=2000.0, most=0)` | at rest no frame is drawn over 2 s, but the system's text caret blinking where the keys are in a text field (`caret_blink_frames`) |
 | `assert_host_driven_motion(t, act~, probe~)` | it moved, not jumped: at least 5 frames, 3 distinct values, 1pt of travel |
 | `assert_lands_near(t, act~, probe~)` | how a spring lands, in least steps |
 

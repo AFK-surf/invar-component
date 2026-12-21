@@ -2,7 +2,8 @@
 
 Whole recipes for the screens a desktop app is made of. Every block below is a complete source file that was
 type-checked (`pionc check`), formatted (`pionc fmt --check`) and, where a test or a picture is shown, run, against
-the library's pinned revision with the compiler its CI pins. Copy a file, rename its pieces, keep its structure.
+the library's pinned revision (`9766f847`) with the compiler its CI pins. Copy a file, rename its pieces, keep its
+structure.
 
 Contents: [0 Project setup](#0-project-setup) · [1 The window](#1-the-window-sidebar-page-palette-toasts) ·
 [2 A form that validates](#2-a-form-that-validates) · [3 Overlays](#3-overlays-layers-and-where-the-keys-go) ·
@@ -175,7 +176,8 @@ What makes this right:
   the preset says `CtaSource::Accent`). Everything beside it is `Outline`, `Secondary` or `Ghost`, or a look by role
   (`style=desktop_tokens::ButtonStyle::new(tone, emphasis)`).
 - The sidebar stands on its own grey by default; `look=desktop_ui::SidebarLook::Flush` puts it on the page's canvas,
-  `Inverted` in the other look (a dark sidebar beside a light page) with no colour said.
+  `Inverted` in the other look (a dark sidebar beside a light page), `Branded` on the brand's deep colour (the
+  accent's where the preset says no brand), each with no colour said.
 - A part of the window in another look (a dark hero, a high-contrast panel) is
   `desktop_tokens::provide_look(v, fn(held) { held.inverted() })` on that part's box before it holds anything, not a
   second preset.
@@ -268,6 +270,9 @@ What makes this right:
 - `Select` takes `value : () -> Option[String]` and tells the chosen option's `value`; group options with `group=`.
 - Sizes: `FieldSize::M` (32pt) by default; `S` (28pt) in a toolbar, a popover or a dialog's body; `L` (36pt) for a
   sign-in's lead field.
+- How a field stands and shows the keys is the preset's, never the form's: outlined with a deep grey line by default,
+  the well's grey with no edge where it says `FieldStyle::Filled`, the accent's 1.5pt frame inside the box where it
+  says `FocusRingStyle::Accent` (`STYLES.md` §2.3). The form above is dressed in either with no change.
 
 ## 3 Overlays: layers and where the keys go
 
@@ -375,6 +380,9 @@ What the library does for you, and what you must not undo:
   project"), never "OK" or "Yes". Prefer doing a reversible act at once and offering Undo in a toast.
 - A menu's row that opens something more ends in an ellipsis ("Rename…"); shortcuts are `mods` + `key`, written as the
   platform writes them; a destructive row is `destructive=true` and stands last under a rule.
+- A menu opens in the look the preset gives its menus: its opener's, the other one (`MenuLook::Inverted`: a dark menu
+  over a light window) or liquid glass, its lit row a quiet wash or the accent's fill (`MenuAccent::Bold`). The
+  library says it as a preset on the menu's own layer (`SuitePreset::menu_preset`); a page never dresses a menu.
 - Give the tips of one row of controls one `TipGroup`: after the first has shown (500 ms), the next shows at once.
 - Never build a floating card from a `Surface` and an absolute position: you lose placement, flipping, the layer,
   dismissal, focus return and the first-frame release.
@@ -461,7 +469,8 @@ What makes this right:
   `chart_data(key, values, label=…)`; colours come from the preset's chart colour (`ChartTone::C1 … C5`), never
   picked by hand. The axis takes the same `format` as the table.
 - `MetricCard` is a figure, its change and a sparkline; `change` is a share (0.124 is 12.4%), coloured by
-  `up_is_good`. `StatCard` is the same without the sparkline.
+  `up_is_good`. `StatCard` is the same without the sparkline. Their figures are as heavy as the preset's display
+  weight says (700 by default, 800 or 900 under `DisplayWeight::Bold` or `Black`): pass no weight.
 - A dozen static rows do not need a `DataTable`: write a `Table` part by part. Label and value pairs are a `DataList`.
 - Do not put a `DataTable` inside another vertical scroller: a scroll in a scroll fails `assert_desktop_native`. Give
   the table the page's remaining height (`body_h`) or let the page be the one scroller of short content.
@@ -712,14 +721,14 @@ test "overlays: Escape closes the innermost first and the keys go back to what o
 | `assert_aligned(t)` | a double indent, a corner that is not concentric with its holder's, content off its control's middle, a glyph not optically centred in its disc, a rounded ground sliced by a flatter clip, a rule off its row's words. Insets and corners are measured in the look's own style (`Theme::gap`, `Theme::corner`), and a flat or hard-lifted menu still counts as floating |
 | `assert_hover_hygiene(t)` | a faded-out control that still catches clicks, a hand pointer on what takes no press, a hover over a static region that lays anything out |
 | `assert_focus_ring(t)`, `assert_tab_focus_ring(t)` | a control with the keyboard's focus and no visible concentric ring (at least `focus_w_least` 1.5pt, half opaque, 3:1 on its look's canvas), or a stray ring after a pointer press |
-| `assert_idle_quiet(t)` | anything drawn at rest over 2 s |
+| `assert_idle_quiet(t)` | anything drawn at rest over 2 s (but the system's text caret blinking where the keys are in a field: `caret_blink_frames`) |
 | `assert_240hz_budget(t, during=…)`, `assert_motion_composited` | a motion frame that lays anything out, or no motion at all (`MOTION.md` §13) |
 
 Find controls by what they are called: `t.tap_by_name("Collapse sidebar")`, `t.click(view::Role::Button, label="Save")`,
 `t.query(role, label=…)`, `t.focused()`. A control you cannot find by name has no name: fix the `label`.
 
 Run them with `pionc test <dir>` (`--filter <words>` for one). The gates are Layer A: they pass or fail the same in
-any preset, so run them in the look the screen ships in, light and dark (`STYLES.md` §7 holds five product looks to
+any preset, so run them in the look the screen ships in, light and dark (`STYLES.md` §8 holds nine product looks to
 them).
 
 ### 7.2 Pictures
