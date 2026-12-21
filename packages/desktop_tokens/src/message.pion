@@ -152,3 +152,190 @@ pub let m_msg_reveal_in : motion::Spec = Motion::Micro.enter()
 
 ///|
 pub let m_msg_reveal_out : motion::Spec = Motion::Micro.exit()
+
+///| Analytic unit-mass spring parameters for one channel of the composer-to-bubble outgoing flight.
+#derive(Eq)
+pub struct MsgFlightSpring {
+  pub response : Double
+  pub damping : Double
+  pub v0 : Double
+  pub delay_ms : Double
+  pub max_overshoot : Double
+}
+
+///| Width morph spring of the outgoing bubble flight: fast initial release velocity with no overshoot.
+pub let msg_flight_width : MsgFlightSpring = MsgFlightSpring::{
+  response: 0.34,
+  damping: 0.86,
+  v0: 3.4,
+  delay_ms: 0.0,
+  max_overshoot: 0.0,
+}
+
+///| Position travel spring of the outgoing bubble flight: slight start delay with soft pixel-capped overshoot.
+pub let msg_flight_position : MsgFlightSpring = MsgFlightSpring::{
+  response: 0.44,
+  damping: 0.99,
+  v0: 0.0,
+  delay_ms: 20.0,
+  max_overshoot: 8.0,
+}
+
+///| Height morph spring of the outgoing bubble flight: soft pixel-capped overshoot and column glide curve.
+pub let msg_flight_height : MsgFlightSpring = MsgFlightSpring::{
+  response: 0.38,
+  damping: 0.96,
+  v0: 0.0,
+  delay_ms: 0.0,
+  max_overshoot: 4.0,
+}
+
+///| Surface pulse spring of the outgoing bubble flight: damped velocity impulse for brief squeeze and release.
+pub let msg_flight_pulse : MsgFlightSpring = MsgFlightSpring::{
+  response: 0.76,
+  damping: 0.93,
+  v0: 0.0,
+  delay_ms: 0.0,
+  max_overshoot: 0.0,
+}
+
+///| Maximum fractional squeeze of the surface pulse around its bottom-end pivot.
+pub let msg_flight_pulse_amount : Double = 0.3
+
+///| Duration (ms) over which the flying surface transitions from composer material to resting bubble material.
+pub let msg_flight_material_ms : Double = 150.0
+
+///| Upper bound (ms) on any channel settle search.
+pub let msg_flight_max_ms : Double = 3000.0
+
+///| Fallback vertical rise when a flight launches without a captured composer frame.
+pub let msg_flight_fallback_rise : Double = sp_16
+
+///|
+let msg_flight_pi : Double = 3.141592653589793
+
+///|
+let msg_flight_e : Double = 2.718281828459045
+
+///|
+fn msg_flight_exp(x : Double) -> Double {
+  msg_flight_e.pow(x)
+}
+
+///| Analytic unit-mass spring state `(progress, velocity)` at `t_sec` seconds without frame integration drift.
+///| Covers under-damped (`damping < 1`), critically damped (`|damping - 1| < 1e-5`) and over-damped (`damping > 1`).
+pub fn msg_flight_spring_state(spec : MsgFlightSpring, t_sec : Double) -> (Double, Double) {
+  if t_sec <= 0.0 {
+    return (0.0, spec.v0)
+  }
+  let omega = 2.0 * msg_flight_pi / spec.response
+  let damping = spec.damping
+  let v0 = spec.v0
+  if (damping - 1.0).abs() < 0.00001 {
+    let b = omega - v0
+    let decay = msg_flight_exp(-omega * t_sec)
+    (1.0 - (1.0 + b * t_sec) * decay, (omega * (1.0 + b * t_sec) - b) * decay)
+  } else if damping < 1.0 {
+    let a = damping * omega
+    let b = omega * (1.0 - damping * damping).sqrt()
+    let c = (a - v0) / b
+    let decay = msg_flight_exp(-a * t_sec)
+    let cs = (b * t_sec).cos()
+    let sn = (b * t_sec).sin()
+    let term = cs + c * sn
+    (1.0 - decay * term, decay * (a * term + b * (sn - c * cs)))
+  } else {
+    let root = (damping * damping - 1.0).sqrt()
+    let r1 = -omega * (damping - root)
+    let r2 = -omega * (damping + root)
+    let c1 = (-v0 - r2) / (r1 - r2)
+    let c2 = 1.0 - c1
+    let e1 = msg_flight_exp(r1 * t_sec)
+    let e2 = msg_flight_exp(r2 * t_sec)
+    (1.0 - c1 * e1 - c2 * e2, -c1 * r1 * e1 - c2 * r2 * e2)
+  }
+}
+
+///| Settle duration (ms, excluding `delay_ms`) sampled at 120 Hz until `|1 - p| <= 0.001` and `|v| <= 0.01`,
+///| capped at `msg_flight_max_ms` (`3000.0`).
+pub fn msg_flight_settle_ms(spec : MsgFlightSpring) -> Double {
+  for sample = 1; sample <= 360; sample = sample + 1 {
+    let (p, v) = msg_flight_spring_state(spec, sample.to_double() / 120.0)
+    if (1.0 - p).abs() <= 0.001 && v.abs() <= 0.01 {
+      return sample.to_double() / 120.0 * 1000.0
+    }
+  }
+  msg_flight_max_ms
+}
+
+///| Channel progress at `elapsed_ms` for a travel of `distance` points, applying a smooth hyperbolic overshoot cap
+///| `limit * o / (limit + o)` where `limit = max_overshoot / max(1, |distance|)`.
+pub fn msg_flight_channel_at(spec : MsgFlightSpring, distance : Double, elapsed_ms : Double) -> Double {
+  if elapsed_ms <= spec.delay_ms {
+    return 0.0
+  }
+  let end_ms = spec.delay_ms + msg_flight_settle_ms(spec)
+  if elapsed_ms >= end_ms {
+    return 1.0
+  }
+  let p = msg_flight_spring_state(spec, (elapsed_ms - spec.delay_ms) / 1000.0).0
+  if p <= 1.0 {
+    return p
+  }
+  let abs_d = distance.abs()
+  let denom = if abs_d > 1.0 { abs_d } else { 1.0 }
+  let limit = spec.max_overshoot / denom
+  let o = p - 1.0
+  if limit <= 0.0 {
+    1.0
+  } else {
+    1.0 + limit * o / (limit + o)
+  }
+}
+
+///| Peak step-response velocity of `msg_flight_pulse`, sampled at 120 Hz over `3s`.
+fn msg_flight_pulse_peak_v() -> Double {
+  let mut peak = 0.0
+  for sample = 0; sample <= 360; sample = sample + 1 {
+    let v = msg_flight_spring_state(msg_flight_pulse, sample.to_double() / 120.0).1
+    if v > peak {
+      peak = v
+    }
+  }
+  if peak > 0.0 { peak } else { 1.0 }
+}
+
+///|
+let msg_flight_pulse_peak : Double = msg_flight_pulse_peak_v()
+
+///|
+let msg_flight_pulse_end_ms : Double = msg_flight_pulse.delay_ms + msg_flight_settle_ms(msg_flight_pulse)
+
+///| Uniform surface pulse scale at `elapsed_ms`: `1.0 - amount * v(t) / peak_v`, squeezing briefly then rebounding to 1.0.
+pub fn msg_flight_pulse_scale(elapsed_ms : Double) -> Double {
+  if elapsed_ms <= msg_flight_pulse.delay_ms || elapsed_ms >= msg_flight_pulse_end_ms {
+    return 1.0
+  }
+  let v = msg_flight_spring_state(msg_flight_pulse, (elapsed_ms - msg_flight_pulse.delay_ms) / 1000.0).1
+  1.0 - msg_flight_pulse_amount * v / msg_flight_pulse_peak
+}
+
+///| Total outgoing bubble flight duration (ms): maximum settle end across width, position, height and pulse channels.
+pub fn msg_flight_duration_ms(dw : Double, dpos : Double, dh : Double) -> Double {
+  let _ = (dw, dpos, dh)
+  let w_end = msg_flight_width.delay_ms + msg_flight_settle_ms(msg_flight_width)
+  let p_end = msg_flight_position.delay_ms + msg_flight_settle_ms(msg_flight_position)
+  let h_end = msg_flight_height.delay_ms + msg_flight_settle_ms(msg_flight_height)
+  let pulse_end = if msg_flight_pulse_amount > 0.0 { msg_flight_pulse_end_ms } else { 0.0 }
+  let mut best = w_end
+  if p_end > best {
+    best = p_end
+  }
+  if h_end > best {
+    best = h_end
+  }
+  if pulse_end > best {
+    best = pulse_end
+  }
+  best
+}

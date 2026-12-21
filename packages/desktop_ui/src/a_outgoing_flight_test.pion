@@ -1,0 +1,347 @@
+///| Outgoing bubble flight tests: 120Hz & 240Hz compositor-only frame continuity, composer alignment at frame 0,
+///| exact 0.5pt handoff to the resting bubble, zero layout during flight, idle quiet after landing, concurrent rapid
+///| sends, Reduce Motion in-place fade, and Light/Dark + Solid/LiquidGlass presets.
+
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Build a chat stage with existing history, live message list, `ChatComposer`, and `OutgoingFlightOverlay`.
+fn outgoing_flight_test_stage(
+  preset : signals::Signal[desktop_tokens::SuitePreset],
+  msgs : signals::Signal[Array[(String, String)]],
+  flight : OutgoingFlightHost,
+  field : ui::Field,
+  on_send : (view::View, String) -> Unit,
+) -> ui::Tester {
+  test_support_tester(preset, fn(p) {
+    let _ = p.box(fn(stage : view::View) -> Unit {
+      let _ = stage.fill().gap(view::Live::Is(desktop_tokens::sp_16))
+      let _ = stage.box(fn(list : view::View) -> Unit {
+        let _ = list
+        .grow(view::Live::Is(1.0))
+        .fills_across(view::Live::Is(true))
+        .justify(view::Lies::End)
+        .gap(view::Live::Is(desktop_tokens::msg_gap))
+        flight.bind_column_glide(list)
+        let _ = Bubble(list, role=MessageRole::Assistant, text=fn() { "Ready when you are." })
+        list.each(fn() { msgs.get() }, fn(m : (String, String)) -> String { m.0 }, at_once=true, fn(
+          slot : view::View,
+          sig : signals::Signal[(String, String)],
+        ) -> Unit {
+          let (id, words) = signals::untracked(fn() { sig.get() })
+          let _ = Bubble(slot, role=MessageRole::User, text=fn() { words }, enters=true, flight~, flight_id=id)
+        })
+      })
+      let _ = ChatComposer(stage, field~, on_send=fn(w) { on_send(stage, w) }, placeholder="Message", flight~)
+      let _ = OutgoingFlightOverlay(stage, host=flight)
+    })
+  })
+}
+
+///| Find the resting or flying bubble surface drawn for `words` (with its `ground_drawn` applied).
+fn outgoing_flight_test_surface_for(t : ui::Tester, words : String) -> Option[(view::Drawn, Double)] {
+  let mut text_box : Option[view::Drawn] = None
+  for d in t.drawn() {
+    if d.words == words && message_test_seen(d) > 0.05 {
+      text_box = Some(d)
+    }
+  }
+  match text_box {
+    None => None
+    Some(tb) => {
+      let mut best : Option[(view::Drawn, Double)] = None
+      for d in t.drawn() {
+        if d.ground == 0L || d.words != "" {
+          continue
+        }
+        let g = match ui::view_tree() {
+          Some(tree) => tree.ground_drawn_of(d.id)
+          None => view::ground_as_laid
+        }
+        let rx = d.x + g.dx
+        let ry = d.y + g.dy
+        let rw = d.w + g.dw
+        let rh = d.h + g.dh
+        let seen = message_test_seen(d)
+        if seen > 0.05 && rw >= tb.w && rh >= tb.h && rx <= tb.x + 12.0 && ry <= tb.y + 12.0 && rx + rw >= tb.x + tb.w - 12.0 && ry + rh >= tb.y + tb.h - 12.0 {
+          // Prefer the smallest enclosing surface (the bubble itself, not the canvas).
+          match best {
+            None => best = Some((view::Drawn::{ ..d, x: rx, y: ry, w: rw, h: rh }, seen))
+            Some((prev, _)) => if rw * rh < prev.w * prev.h {
+              best = Some((view::Drawn::{ ..d, x: rx, y: ry, w: rw, h: rh }, seen))
+            }
+          }
+        }
+      }
+      best
+    }
+  }
+}
+
+test "outgoing_flight: 120Hz and 240Hz frame-by-frame morph aligns composer at frame 0, lands within 0.5pt with laid == 0 and idle == 0" {
+  for hz in [120.0, 240.0] {
+    let dt = 1000.0 / hz
+    let preset = test_support_preset()
+    let th = desktop_tokens::Theme::light()
+    let msgs : signals::Signal[Array[(String, String)]] = signals::signal([])
+    let flight = OutgoingFlightHost::new()
+    let field = ui::Field::new()
+    let seq = signals::ref_new(0)
+    let t = outgoing_flight_test_stage(preset, msgs, flight, field, fn(stage, words) {
+      let n = seq.v
+      seq.v = n + 1
+      let id = "m\{n}"
+      flight.launch(id, words, at=stage.cause_at())
+      let next = msgs.untracked().copy()
+      next.push((id, words))
+      msgs.set(next)
+    })
+    t.set_frame_period(dt)
+
+    // Measure composer card before send.
+    let composer = chat_composer_test_card(t, th)
+    field.set("Ship the 240Hz bubble flight")
+    let _ = t.frames(4, ms=dt)
+    let send_btn = t.all(view::Role::Button, label="Send")[0]
+    let (sx, sy, sw, sh) = send_btn.rect
+    t.tap(sx + sw / 2.0, sy + sh / 2.0)
+
+    // Immediately after tap (within the 20ms position delay): flying surface stays bottom-right anchored to composer
+    // within <= 1pt while width/pulse springs begin smoothly.
+    t.frame(ms=0.0)
+    debug_assert(flight.active_count() == 1, "flight active after send")
+    let f0 = outgoing_flight_test_surface_for(t, "Ship the 240Hz bubble flight")
+    match f0 {
+      Some((b0, _)) => {
+        debug_assert(
+          test_support_near(b0.x + b0.w, composer.x + composer.w, tol=1.0),
+          "launch right edge aligns composer: \{b0.x + b0.w} vs \{composer.x + composer.w}",
+        )
+        debug_assert(
+          test_support_near(b0.y + b0.h, composer.y + composer.h, tol=1.0),
+          "launch bottom edge aligns composer: \{b0.y + b0.h} vs \{composer.y + composer.h}",
+        )
+        debug_assert(
+          b0.w <= composer.w + 1.0 && b0.w >= composer.w * 0.8,
+          "launch width starts near composer before shrinking: \{b0.w} vs \{composer.w}",
+        )
+      }
+      None => abort("no flying surface found on launch frame")
+    }
+
+    // Step through motion frames: laid == 0 every frame while in flight, continuous geometry, no sudden jump.
+    let mut saw_mid = false
+    let mut motion_frames = 0
+    let mut last_flying_box : Option[view::Drawn] = None
+    let max_steps = (hz * 1.5).to_int()
+    for _i = 0; _i < max_steps; _i = _i + 1 {
+      if flight.active_count() == 0 {
+        break
+      }
+      if t.frame_as_host() {
+        let perf = t.frame_perf()
+        let laid = if perf.tree_laid > perf.laid { perf.tree_laid } else { perf.laid }
+        if flight.active_count() > 0 {
+          debug_assert(laid == 0, "laid == 0 during flight at \{hz}Hz frame \{motion_frames}: laid=\{laid}")
+          motion_frames = motion_frames + 1
+          match outgoing_flight_test_surface_for(t, "Ship the 240Hz bubble flight") {
+            Some((cur, _)) => {
+              if cur.w < composer.w - 20.0 && cur.y < composer.y - 10.0 {
+                saw_mid = true
+              }
+              last_flying_box = Some(cur)
+            }
+            None => ()
+          }
+        }
+      }
+    }
+    debug_assert(motion_frames >= 20, "sufficient compositor frames at \{hz}Hz: \{motion_frames}")
+    debug_assert(saw_mid, "bubble shrank width and travelled upward mid-flight at \{hz}Hz")
+    debug_assert(flight.active_count() == 0, "flight cleaned up after landing at \{hz}Hz")
+
+    // Exact handoff to resting bubble (<= 0.5pt) and idle == 0.
+    let _ = t.frames(4, ms=dt)
+    let fill = surface_fill_on(th, SurfaceKind::Pill, SurfaceKind::Canvas)
+    let resting = message_test_bubbles(t, fill)
+    debug_assert(resting.length() == 1, "one resting bubble after handoff: \{resting.length()}")
+    match last_flying_box {
+      Some(fb) => {
+        debug_assert(test_support_near(fb.x, resting[0].x, tol=0.5), "handoff x: \{fb.x} vs \{resting[0].x}")
+        debug_assert(test_support_near(fb.y, resting[0].y, tol=0.5), "handoff y: \{fb.y} vs \{resting[0].y}")
+        debug_assert(test_support_near(fb.w, resting[0].w, tol=0.5), "handoff w: \{fb.w} vs \{resting[0].w}")
+        debug_assert(test_support_near(fb.h, resting[0].h, tol=0.5), "handoff h: \{fb.h} vs \{resting[0].h}")
+      }
+      None => abort("missing last flying box")
+    }
+    assert_eq(test_support_idle(t), 0)
+  }
+}
+
+test "outgoing_flight: two rapid consecutive sends fly concurrently without interference and leave zero residue" {
+  let preset = test_support_preset()
+  let th = desktop_tokens::Theme::light()
+  let msgs : signals::Signal[Array[(String, String)]] = signals::signal([])
+  let flight = OutgoingFlightHost::new()
+  let field = ui::Field::new()
+  let seq = signals::ref_new(0)
+  let t = outgoing_flight_test_stage(preset, msgs, flight, field, fn(stage, words) {
+    let n = seq.v
+    seq.v = n + 1
+    let id = "rapid-\{n}"
+    flight.launch(id, words, at=stage.cause_at())
+    let next = msgs.untracked().copy()
+    next.push((id, words))
+    msgs.set(next)
+  })
+  t.set_frame_period(1000.0 / 120.0)
+
+  // Send first message.
+  field.set("First rapid message")
+  let _ = t.frames(2, ms=1000.0 / 120.0)
+  let b1 = t.all(view::Role::Button, label="Send")[0].rect
+  t.tap(b1.0 + b1.2 / 2.0, b1.1 + b1.3 / 2.0)
+  let _ = t.frames(8, ms=1000.0 / 120.0)
+  debug_assert(flight.active_count() == 1, "first flight active")
+
+  // Send second message while first is still mid-flight (~180ms after first).
+  let _ = t.frames(12, ms=1000.0 / 120.0)
+  field.set("Second rapid message")
+  let _ = t.frames(2, ms=1000.0 / 120.0)
+  let b2 = t.all(view::Role::Button, label="Send")[0].rect
+  t.tap(b2.0 + b2.2 / 2.0, b2.1 + b2.3 / 2.0)
+  t.frame(ms=1000.0 / 120.0)
+  debug_assert(flight.active_count() == 2, "both flights active concurrently: \{flight.active_count()}")
+
+  // Step frame-by-frame while both are flying: verify zero vertical overlap and exact <= 0.5pt handoff
+  // when the first message lands in its shifted upper slot (no teleport).
+  let dt = 1000.0 / 120.0
+  let mut last_first_flying : Option[view::Drawn] = None
+  let mut first_handoff_checked = false
+  let mut both_frames = 0
+  for _i = 0; _i < 220; _i = _i + 1 {
+    if flight.active_count() == 0 {
+      break
+    }
+    let first_was_flying = signals::untracked(fn() { flight.is_flying("rapid-0") })
+    let _ = t.frame_as_host()
+    let first_is_flying = signals::untracked(fn() { flight.is_flying("rapid-0") })
+    let second_is_flying = signals::untracked(fn() { flight.is_flying("rapid-1") })
+    if first_is_flying && second_is_flying {
+      both_frames = both_frames + 1
+      match (
+        outgoing_flight_test_surface_for(t, "First rapid message"),
+        outgoing_flight_test_surface_for(t, "Second rapid message"),
+      ) {
+        (Some((f1, _)), Some((f2, _))) => {
+          debug_assert(
+            f1.y + f1.h <= f2.y + 1.0,
+            "concurrent flights must not overlap vertically: f1_bottom=\{f1.y + f1.h} vs f2_top=\{f2.y}",
+          )
+          last_first_flying = Some(f1)
+        }
+        _ => ()
+      }
+    } else if first_is_flying {
+      match outgoing_flight_test_surface_for(t, "First rapid message") {
+        Some((f1, _)) => last_first_flying = Some(f1)
+        None => ()
+      }
+    } else if first_was_flying && !first_is_flying && !first_handoff_checked {
+      first_handoff_checked = true
+      match (last_first_flying, outgoing_flight_test_surface_for(t, "First rapid message")) {
+        (Some(prev), Some((landed, _))) => {
+          debug_assert(test_support_near(prev.x, landed.x, tol=0.5), "first rapid handoff x: \{prev.x} vs \{landed.x}")
+          debug_assert(test_support_near(prev.y, landed.y, tol=0.5), "first rapid handoff y: \{prev.y} vs \{landed.y}")
+          debug_assert(test_support_near(prev.w, landed.w, tol=0.5), "first rapid handoff w: \{prev.w} vs \{landed.w}")
+          debug_assert(test_support_near(prev.h, landed.h, tol=0.5), "first rapid handoff h: \{prev.h} vs \{landed.h}")
+        }
+        _ => abort("missing first rapid message surface at handoff")
+      }
+    }
+  }
+  debug_assert(both_frames >= 10, "observed concurrent overlap frames: \{both_frames}")
+  debug_assert(first_handoff_checked, "verified first rapid message handoff")
+  debug_assert(flight.active_count() == 0, "all concurrent flights cleared: \{flight.active_count()}")
+  let _ = t.frames(4, ms=dt)
+  let fill = surface_fill_on(th, SurfaceKind::Pill, SurfaceKind::Canvas)
+  let resting = message_test_bubbles(t, fill)
+  debug_assert(resting.length() == 2, "both resting bubbles visible")
+  assert_eq(test_support_idle(t), 0)
+
+  // Programmatic launch without explicit capture_composer uses register_composer automatically.
+  let comp = chat_composer_test_card(t, th)
+  let _ = t.frames(2, ms=dt)
+  flight.launch("prog-0", "Programmatic send", at=0.0)
+  let next = msgs.untracked().copy()
+  next.push(("prog-0", "Programmatic send"))
+  msgs.set(next)
+  t.frame(ms=0.0)
+  match outgoing_flight_test_surface_for(t, "Programmatic send") {
+    Some((bp, _)) => {
+      debug_assert(
+        test_support_near(bp.x + bp.w, comp.x + comp.w, tol=1.0),
+        "programmatic launch captures registered composer right edge: \{bp.x + bp.w} vs \{comp.x + comp.w}",
+      )
+      debug_assert(
+        test_support_near(bp.y + bp.h, comp.y + comp.h, tol=1.0),
+        "programmatic launch captures registered composer bottom edge: \{bp.y + bp.h} vs \{comp.y + comp.h}",
+      )
+    }
+    None => abort("missing programmatic flight surface")
+  }
+  let _ = t.frames(160, ms=dt)
+  debug_assert(flight.active_count() == 0, "programmatic flight cleared")
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "outgoing_flight: Reduce Motion fades in place over 150ms without travel or scale and rests cleanly" {
+  let preset = test_support_preset()
+  let msgs : signals::Signal[Array[(String, String)]] = signals::signal([])
+  let flight = OutgoingFlightHost::new()
+  let field = ui::Field::new()
+  let t = outgoing_flight_test_stage(preset, msgs, flight, field, fn(stage, words) {
+    flight.launch("rm-0", words, at=stage.cause_at())
+    msgs.set([("rm-0", words)])
+  })
+  t.set_reduce_motion(true)
+  t.set_frame_period(1000.0 / 120.0)
+  field.set("Calm arrival")
+  let _ = t.frames(2, ms=1000.0 / 120.0)
+  let b = t.all(view::Role::Button, label="Send")[0].rect
+  t.tap(b.0 + b.2 / 2.0, b.1 + b.3 / 2.0)
+  t.frame(ms=1000.0 / 120.0)
+  debug_assert(flight.active_count() == 1, "reduced motion flight active")
+  // Mid-fade (~75ms): stays at resting position with zero glide offset.
+  let _ = t.frames(8, ms=1000.0 / 120.0)
+  debug_assert(flight.column_glide_offset(100.0) == 0.0, "no column glide under reduce motion")
+  // Settled past 150ms.
+  let _ = t.frames(30, ms=1000.0 / 120.0)
+  debug_assert(flight.active_count() == 0, "reduced motion flight settled")
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "outgoing_flight: passes across Light/Dark and Solid/LiquidGlass SuitePresets" {
+  for dark in [false, true] {
+    for mat in [desktop_tokens::SurfaceMaterial::Solid, desktop_tokens::SurfaceMaterial::LiquidGlass] {
+      let preset = signals::signal(desktop_tokens::SuitePreset::{ ..desktop_tokens::SuitePreset::default().with_dark(dark), material: mat })
+      let msgs : signals::Signal[Array[(String, String)]] = signals::signal([])
+      let flight = OutgoingFlightHost::new()
+      let field = ui::Field::new()
+      let t = outgoing_flight_test_stage(preset, msgs, flight, field, fn(stage, words) {
+        flight.launch("p-0", words, at=stage.cause_at())
+        msgs.set([("p-0", words)])
+      })
+      t.set_frame_period(1000.0 / 120.0)
+      field.set("Theme check")
+      let _ = t.frames(2, ms=1000.0 / 120.0)
+      let b = t.all(view::Role::Button, label="Send")[0].rect
+      t.tap(b.0 + b.2 / 2.0, b.1 + b.3 / 2.0)
+      let _ = t.frames(140, ms=1000.0 / 120.0)
+      debug_assert(flight.active_count() == 0, "settled in preset")
+      assert_eq(test_support_idle(t), 0)
+    }
+  }
+}

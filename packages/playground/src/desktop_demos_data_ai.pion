@@ -1218,31 +1218,43 @@ fn ddai_chat_message(b : view::View, st : St, card : Bool) -> Unit {
     ]
   }
   let waiting : signals::Ref[Array[(String, () -> Unit)]] = signals::ref_new([])
-  let send = fn(at : view::View) {
-    let turns = ddai_convo_turns()
+  let flight = desktop_ui::OutgoingFlightHost::new()
+  let composer_field = ui::Field::new()
+  let send_words = fn(at : view::View, words : String, reply : Array[String]) {
     let n = sent.v
     sent.v = n + 1
-    let (ask, answer) = turns[n % turns.length()]
+    let uid = "u\{n}"
+    flight.launch(uid, words, at=at.cause_at())
     let next = convo.get().copy()
-    next.push(("u\{n}", desktop_ui::MessageRole::User, [ask]))
+    next.push((uid, desktop_ui::MessageRole::User, [words]))
     convo.set(next)
     log.set("Sent a message")
     // (the reply waited for, its wait let go of once it comes or as the stage goes)
     let id = "a\{n}"
-    let stop = at.at_moment(at.cause_at() + 450.0, fn() {
+    let stop = at.at_moment(at.cause_at() + 650.0, fn() {
       waiting.v = afilter(waiting.v, fn(w) { w.0 != id })
       let next = convo.get().copy()
-      next.push((id, desktop_ui::MessageRole::Assistant, answer))
+      next.push((id, desktop_ui::MessageRole::Assistant, reply))
       convo.set(next)
       log.set("The assistant replied")
     })
     waiting.v.push((id, stop))
   }
+  let send_sample = fn(at : view::View) {
+    let turns = ddai_convo_turns()
+    let (ask, answer) = turns[sent.v % turns.length()]
+    send_words(at, ask, answer)
+  }
   let thread = signals::signal(ddai_thread())
   let added = signals::ref_new(0)
   ddai_col(b, 16.0, width=600.0, fn(c) {
     ddai_panel(c, "Conversation", "", action=fn(h) {
-      let _ = desktop_ui::Button(h, label=fn() { "Send message" }, on_press=fn() { send(h) }, kind=desktop_ui::ButtonKind::Outline, size=desktop_ui::ButtonSize::S, icon="send")
+      let _ = desktop_ui::Button(h, label=fn() { "Fill sample" }, on_press=fn() {
+        let turns = ddai_convo_turns()
+        let (ask, _) = turns[sent.v % turns.length()]
+        composer_field.set(ask)
+      }, kind=desktop_ui::ButtonKind::Outline, size=desktop_ui::ButtonSize::S, icon="sparkles")
+      let _ = desktop_ui::Button(h, label=fn() { "Send message" }, on_press=fn() { send_sample(h) }, kind=desktop_ui::ButtonKind::Outline, size=desktop_ui::ButtonSize::S, icon="send")
       let _ = h.owns(fn() {
         for w in waiting.v {
           (w.1)()
@@ -1250,56 +1262,76 @@ fn ddai_chat_message(b : view::View, st : St, card : Bool) -> Unit {
         waiting.v = []
       })
     }, fn(p) {
-      let _ = p.box(fn(list : view::View) {
-        let _ = list.fills_across(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::msg_gap))
-        list.each(fn() { convo.get() }, fn(m) { m.0 }, at_once=true, fn(slot : view::View, m : signals::Signal[(String, desktop_ui::MessageRole, Array[String])]) {
-          let (k, role, texts) = signals::untracked(fn() { m.get() })
-          // (what was there as the page opened stands still; what is sent comes in)
-          let enters = !k.starts_with("c")
-          match role {
-            desktop_ui::MessageRole::Assistant => {
-              let version = signals::signal(0)
-              // (the first answer has two versions already: its `< 1 / 2 >` shows from the start)
-              let versions = signals::signal(if enters { 1 } else { texts.length() })
-              let rating = signals::signal(0)
-              let _ = desktop_ui::Message(
-                slot,
-                role~,
-                text=fn() { texts[version.get() % texts.length()] },
-                on_copy=fn() { log.set("Copied the reply") },
-                on_retry=fn() {
-                  let n = versions.get() + 1
-                  view::transition(fn() {
-                    versions.set(n)
-                    version.set(n - 1)
-                  })
-                  log.set("Asked again: version \{n}")
-                },
-                on_rate=fn(r) {
-                  rating.set(r)
-                  log.set(if r > 0 { "Marked as a good answer" } else if r < 0 { "Marked as a bad answer" } else { "Rating cleared" })
-                },
-                rating=fn() { rating.get() },
-                version=fn() { version.get() },
-                versions=fn() { versions.get() },
-                on_version=fn(v) {
-                  version.set(v)
-                  log.set("Showing version \{v + 1}")
-                },
-                more~,
-                reveal_on_hover=true,
-                always_show_actions=fn() { newest() == k },
-                enters~,
-              )
+      let _ = p.box(fn(stage : view::View) {
+        let _ = stage.fills_across(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::sp_16))
+        let _ = stage.box(fn(list : view::View) {
+          let _ = list.fills_across(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::msg_gap))
+          list.each(fn() { convo.get() }, fn(m) { m.0 }, at_once=true, fn(slot : view::View, m : signals::Signal[(String, desktop_ui::MessageRole, Array[String])]) {
+            let (k, role, texts) = signals::untracked(fn() { m.get() })
+            // (what was there as the page opened stands still; what is sent comes in)
+            let enters = !k.starts_with("c")
+            match role {
+              desktop_ui::MessageRole::Assistant => {
+                let version = signals::signal(0)
+                // (the first answer has two versions already: its `< 1 / 2 >` shows from the start)
+                let versions = signals::signal(if enters { 1 } else { texts.length() })
+                let rating = signals::signal(0)
+                let _ = desktop_ui::Message(
+                  slot,
+                  role~,
+                  text=fn() { texts[version.get() % texts.length()] },
+                  on_copy=fn() { log.set("Copied the reply") },
+                  on_retry=fn() {
+                    let n = versions.get() + 1
+                    view::transition(fn() {
+                      versions.set(n)
+                      version.set(n - 1)
+                    })
+                    log.set("Asked again: version \{n}")
+                  },
+                  on_rate=fn(r) {
+                    rating.set(r)
+                    log.set(if r > 0 { "Marked as a good answer" } else if r < 0 { "Marked as a bad answer" } else { "Rating cleared" })
+                  },
+                  rating=fn() { rating.get() },
+                  version=fn() { version.get() },
+                  versions=fn() { versions.get() },
+                  on_version=fn(v) {
+                    version.set(v)
+                    log.set("Showing version \{v + 1}")
+                  },
+                  more~,
+                  reveal_on_hover=true,
+                  always_show_actions=fn() { newest() == k },
+                  enters~,
+                )
+              }
+              desktop_ui::MessageRole::User => {
+                let _ = desktop_ui::Message(slot, role~, text=fn() { texts[0] }, time="10:14", enters~, flight~, flight_id=k)
+              }
+              desktop_ui::MessageRole::System => {
+                let _ = desktop_ui::Message(slot, role~, text=fn() { texts[0] }, enters~)
+              }
             }
-            desktop_ui::MessageRole::User => {
-              let _ = desktop_ui::Message(slot, role~, text=fn() { texts[0] }, time="10:14", enters~)
-            }
-            desktop_ui::MessageRole::System => {
-              let _ = desktop_ui::Message(slot, role~, text=fn() { texts[0] }, enters~)
-            }
-          }
+          })
         })
+        let _ = desktop_ui::ChatComposer(
+          stage,
+          field=composer_field,
+          on_send=fn(words) {
+            let trimmed = words.trim(" \t\n")
+            if trimmed != "" {
+              let turns = ddai_convo_turns()
+              let (_, answer) = turns[sent.v % turns.length()]
+              send_words(stage, trimmed, answer)
+            }
+          },
+          placeholder="Message… (Enter to send)",
+          label="Conversation message",
+          floating=false,
+          flight~,
+        )
+        let _ = desktop_ui::OutgoingFlightOverlay(stage, host=flight)
       })
     })
     ddai_panel(c, "Multi-part reply", "", fn(p) {
