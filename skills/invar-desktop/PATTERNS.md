@@ -19,6 +19,10 @@ Conventions used throughout:
   `Field`.
 - Every gap is `desktop_tokens::theme(v).gap(desktop_tokens::sp_*)` inside a `view::Live::By`: it follows the suite's
   density. No number, no colour, no radius is written in these files.
+- The recipes are drawn in the default look (`SuitePreset::default()`), and none of them names it: each takes its
+  preset from the window. Give the window another preset and every one of them is dressed in it whole. A look a
+  product asked for (a style, a brand, a product type) is `STYLES.md`: one preset, a few role parameters, the same
+  recipes.
 - Example data is invented and uses `example.com`.
 
 ## 0 Project setup
@@ -67,7 +71,8 @@ import "view"
 fn main() -> Int {
   host::install()
   ui::run("Workspace", fn(root : view::View) {
-    // (the one preset of the app: a settings page sets it, every surface turns at once)
+    // (the one preset of the app: the default look here, a product's own where one was asked for (`STYLES.md`); a
+    // settings page sets it, every surface turns at once)
     let preset = signals::signal(desktop_tokens::SuitePreset::default().with_dark(ui::system_dark()))
     let _ = AppShell(root, preset~)
   })
@@ -166,7 +171,14 @@ What makes this right:
   a Mac) itself (`shortcut=true`); it opens and closes with no animation. `SonnerHost::show` can be called from any
   handler and returns the toast's id (`id=` replaces a toast in place: "Uploading…" turning into "Uploaded").
 - A resizable sidebar: put `Sidebar` in `desktop_ui::SplitView(win, sidebar=fn(s) { … }, detail=fn(d) { … })`.
-- One `Ink` button per view: the main call to action. Everything beside it is `Outline`, `Secondary` or `Ghost`.
+- One `Ink` button per view: the main call to action (the default kind; drawn in ink by default, in the brand where
+  the preset says `CtaSource::Accent`). Everything beside it is `Outline`, `Secondary` or `Ghost`, or a look by role
+  (`style=desktop_tokens::ButtonStyle::new(tone, emphasis)`).
+- The sidebar stands on its own grey by default; `look=desktop_ui::SidebarLook::Flush` puts it on the page's canvas,
+  `Inverted` in the other look (a dark sidebar beside a light page) with no colour said.
+- A part of the window in another look (a dark hero, a high-contrast panel) is
+  `desktop_tokens::provide_look(v, fn(held) { held.inverted() })` on that part's box before it holds anything, not a
+  second preset.
 
 ## 2 A form that validates
 
@@ -216,10 +228,10 @@ pub fn MemberForm(parent : view::View, on_save~ : (String, String, String) -> Un
   }, children=fn(body) {
     let _ = desktop_ui::FieldGroup(body, title="Identity", description="Shown to the rest of the workspace.", children=fn(g) {
       let _ = desktop_ui::Field(g, label="Name", required=true, field=name, error=name_error, children=fn(slot) {
-        let _ = desktop_ui::Input(slot, field=name, label="Name", placeholder="Lin Wu", on_change=fn(s) { name_now.set(s) }, invalid=fn() { name_error() is Some(_) })
+        let _ = desktop_ui::Input(slot, field=name, label="Name", placeholder="Lin Wu", on_change=fn(s) { name_now.set(s) })
       })
       let _ = desktop_ui::Field(g, label="Email", required=true, description="Invitations go here.", field=mail, error=mail_error, children=fn(slot) {
-        let _ = desktop_ui::Input(slot, field=mail, label="Email", placeholder="lin@example.com", leading="mail", clear=true, on_change=fn(s) { mail_now.set(s) }, invalid=fn() { mail_error() is Some(_) })
+        let _ = desktop_ui::Input(slot, field=mail, label="Email", placeholder="lin@example.com", leading="mail", clear=true, on_change=fn(s) { mail_now.set(s) })
       })
     })
     let _ = desktop_ui::FieldGroup(body, title="Access", children=fn(g) {
@@ -239,13 +251,16 @@ What makes this right:
 - Every control stands in a `Field`: its label, a red `*` where `required`, one line under it that is the
   description or, while `error` gives `Some(words)`, the error in its place. The line's room is kept, so an error
   coming or going moves nothing round it.
-- The control is told it is wrong too (`invalid=`): its one hairline turns the danger red. `Field` shows the words,
-  the control shows the edge.
+- What a `Field` says of its control reaches the control by itself: while `error` gives words, the control's one line
+  (a hairline in the default look) turns the danger red, with no `invalid=` said again. `Field` shows the words, the
+  control shows the edge. A control outside a `Field` is told with its own `invalid=`.
 - Errors show after the first try to save (`tried`), not while a person is still typing their first character.
   An error says what to do ("Enter an address like …"), not what went wrong in the code.
 - `Form` counts the fields still wrong and says so at its foot, shows the `⌘Return` shortcut and calls `on_submit` on
   it (and on Return in a one-line field). It calls `on_submit` whether or not anything is wrong: checking is yours.
-- The foot's buttons: the commit last, in ink; Cancel before it as a key cap (`Outline`).
+- The foot's buttons: the commit last, as the main call to action (`Ink`); Cancel before it as a key cap (`Outline`).
+- Off works the same way: `disabled=` on a `Field` or on the `Form` reaches every control in it, the whole field
+  faded as one picture. Say it once, there or on the control, not both.
 - `FormLayout::Horizontal` puts the labels in a 160pt column; `Vertical` (the default) puts each over its control.
   Use `Horizontal` in a wide settings page, `Vertical` in a dialog, a sheet or a narrow column.
 - A `Switch` draws no words of its own (`label` is what a screen reader says). Give it a `Field`, or a row with a
@@ -443,8 +458,8 @@ What makes this right:
 - Amounts stand at the column's end (`TableAlign::End`) with a fixed width, formatted by one `figure_format`: digits
   are tabular, so a column lines up.
 - A chart stands in a `ChartContainer` (title, description, optional `end` and `foot`). Series are
-  `chart_data(key, values, label=…)`; colours come from the suite's chart colour (`ChartTone::C1 … C5`), never picked
-  by hand. The axis takes the same `format` as the table.
+  `chart_data(key, values, label=…)`; colours come from the preset's chart colour (`ChartTone::C1 … C5`), never
+  picked by hand. The axis takes the same `format` as the table.
 - `MetricCard` is a figure, its change and a sparkline; `change` is a share (0.124 is 12.4%), coloured by
   `up_is_good`. `StatCard` is the same without the sparkline.
 - A dozen static rows do not need a `DataTable`: write a `Table` part by part. Label and value pairs are a `DataList`.
@@ -694,16 +709,18 @@ test "overlays: Escape closes the innermost first and the keys go back to what o
 | Gate | Fails a screen that has |
 |---|---|
 | `assert_desktop_native(t)` | a vertical scroll inside another, glass nobody asked for, a pointer target under 24pt, words under 11pt, words crowding a corner, a cut shadow, a transparent control that still takes the click |
-| `assert_aligned(t)` | a double indent, a corner that is not concentric with its holder's, content off its control's middle, a glyph not optically centred in its disc, a rounded ground sliced by a flatter clip, a rule off its row's words |
+| `assert_aligned(t)` | a double indent, a corner that is not concentric with its holder's, content off its control's middle, a glyph not optically centred in its disc, a rounded ground sliced by a flatter clip, a rule off its row's words. Insets and corners are measured in the look's own style (`Theme::gap`, `Theme::corner`), and a flat or hard-lifted menu still counts as floating |
 | `assert_hover_hygiene(t)` | a faded-out control that still catches clicks, a hand pointer on what takes no press, a hover over a static region that lays anything out |
-| `assert_focus_ring(t)`, `assert_tab_focus_ring(t)` | a control with the keyboard's focus and no visible concentric ring, or a stray ring after a pointer press |
+| `assert_focus_ring(t)`, `assert_tab_focus_ring(t)` | a control with the keyboard's focus and no visible concentric ring (at least `focus_w_least` 1.5pt, half opaque, 3:1 on its look's canvas), or a stray ring after a pointer press |
 | `assert_idle_quiet(t)` | anything drawn at rest over 2 s |
 | `assert_240hz_budget(t, during=…)`, `assert_motion_composited` | a motion frame that lays anything out, or no motion at all (`MOTION.md` §13) |
 
 Find controls by what they are called: `t.tap_by_name("Collapse sidebar")`, `t.click(view::Role::Button, label="Save")`,
 `t.query(role, label=…)`, `t.focused()`. A control you cannot find by name has no name: fix the `label`.
 
-Run them with `pionc test <dir>` (`--filter <words>` for one).
+Run them with `pionc test <dir>` (`--filter <words>` for one). The gates are Layer A: they pass or fail the same in
+any preset, so run them in the look the screen ships in, light and dark (`STYLES.md` §7 holds five product looks to
+them).
 
 ### 7.2 Pictures
 
@@ -744,6 +761,8 @@ Run it from a program whose `main` calls `host::install()` first (as `packages/d
 with `pionc run <dir>`. The library's own sheets: `DESKTOP_SHOTS_OUT=<dir> DESKTOP_SHOTS_ONLY=<suite> pionc run
 packages/desktop_shots`.
 
-Before sending a picture, look at it in light and dark and check: nothing clipped or overlapping; one ink button;
-corners on the ladder and concentric; no doubled lines; every glyph centred in its disc; words on their lines; the
-same picture at a narrow width.
+Before sending a picture, look at it in light and dark and check: nothing clipped or overlapping; one main call to
+action (ink in the default look); corners on the ladder and concentric; no doubled lines; every glyph centred in its
+disc; words on their lines; the same picture at a narrow width. For a look a product asked for, draw the same screen
+and data in the default preset and in the product's and send both: the brief's words should be visible in the
+difference (`STYLES.md` §4, step 5).
