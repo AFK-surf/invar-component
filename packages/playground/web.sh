@@ -113,4 +113,8 @@ if [ -d "$pkg/assets/gradients" ]; then
   mkdir -p "$out/gradients"
   cp "$pkg/assets/gradients/"*.jpg "$out/gradients/"
 fi
+if [ -d "$pkg/assets/mobile_brands" ]; then
+  mkdir -p "$out/mobile_brands"
+  cp "$pkg/assets/mobile_brands/"*.png "$out/mobile_brands/"
+fi
 ls -la "$out"
