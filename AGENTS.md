@@ -9,6 +9,28 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 - A visible change comes with its 3x pictures from `packages/mobile_shots`, before and after, same size and data.
 - One component per file in `packages/mobile_ui/src/`, its tests beside it in `<file>_test.pion`, its pictures in `packages/mobile_shots/src/shots_<name>.pion`.
 
+## Two layers: what never moves, and the look a product chooses
+
+The rules below are of two kinds; tell them apart before changing anything.
+
+- **Layer A, engineering and the native floor (hard, every look).** Targets of `44pt` / `48dp`; one vertical scroll; no
+  bordered inputs or boxes in boxes; HIG text styles; words that read (`theme_contrast_test`); liquid glass drawn in one
+  atom; corners concentric, `r_sheet` / `r_display` and capsules as they are; a finger followed `1:1` and its speed
+  handed to the spring; every way interruptible, nothing laid out on a frame of motion or of a look switched
+  (`laid == 0`), zero frames at rest; the four layers; tokens before values. No preset moves any of it, and there is no
+  `EdgeStyle`, no density shift, no `Instant` motion and no general `Card` on mobile.
+- **Layer B, the look (a default, then a product's).** The library's own look (white paper, the blue accent, pure
+  greys, soft solid shadows, Inter, the native springs) is `MobilePreset::default()`, and `Theme::from_preset` of it is
+  `Theme::light()` / `dark()` value for value (`preset_test`). A product turns it only through a `MobilePreset`
+  (`provide_preset`) or, for a subtree, `provide_look(v, fn(p) { ... })`: its accent or brand seed, neutral chroma, its
+  commit's colour, roundness, finish, motion feel, faces, material. What a component draws comes of the theme by role
+  (`ButtonStyle`, `SurfaceTone`, `Theme::corner`, `motion_feel_ctx`), never a colour, a radius or a spring of its own:
+  no component takes a raw colour or number for its look, no theme is written as a struct literal, no state colour
+  (pressed, hovered) is said apart from `Theme::pressed` / `hovered`.
+
+Where a rule below names a colour, a shadow or a corner, it is Layer B's default: say it as the theme's role
+(`theme(v).accent`, `theme(v).corner(r_l)`), never as the default's value.
+
 ## Design rules (hard)
 
 - Values come from `mobile_tokens`. A new size, color, radius or spring goes into tokens first, never as a local literal.
@@ -33,6 +55,10 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 - No web idioms (CATALOG.md, "Never"): no select dropdowns, no in-place disclosure instead of a push, no bordered inputs or boxes in boxes, nothing only hover reaches (a `Tooltip` repeats what a control already says), no nested vertical scrolling, no checkbox instead of a confirmation, no hit target under 44pt / 48dp, no `·`-joined metadata, no full-width bars, rules or color strips.
 - Text: HIG text styles only, weights 400 / 500 / 600 / 700, nothing under 12pt.
 - Corners are concentric: inner radius = outer radius - inset.
+- Corners are drawn in the look (`scripts/check_arch.py`: `RADIUS_STATIC`, `RADIUS_CAPSULE_AS_R`): a role corner
+  (`r_xs` … `r_l`, or a token said as one) is set through a `SurfaceRadius` or `surface_corner_by` (`Theme::corner`,
+  followed), never `.radius(view::Live::Is(<role corner>))`; round ends said by a height are `SurfaceRadius::Half(h)`,
+  never `R(h / 2.0)`, so a crisper look never squares a capsule.
 - Corners come from one ladder (`mobile_tokens/src/metrics.pion`): `r_sheet` 38 floating off the screen's edges (sheet,
   dialog, alert), `r_l` 24 cards and what pops over (wells, menu, popover, carousel cards), `r_m` 16 a control's box
   (fields, choice tiles, media and action tiles), `r_s` 12 compact (thumbnails), `r_xs` 6 small marks, a capsule for
@@ -78,7 +104,10 @@ Every new or reworked component ships these with its first version, its tests in
 - Gestures: only through the primitives `GESTURES.md` names (`Pressable`, `pressable_hold`, `View::claims`,
   `rubber_band`, `base_overlay_modal`), with its contract held: a finger's reach, disabled mid-drag ending safely, the
   system's Back and `Escape` in stack order.
-- Springs from `mobile_tokens` (damping ratio + response). Press feedback on down, not up.
+- Springs from `mobile_tokens` (damping ratio + response). Press feedback on down, not up. A subtree's feel
+  (`MobileFeel`, `motion_feel_ctx`) turns them in one place only, `go_way` / `put_way_at` (`feel_spec`, read once as a
+  way sets out): `Snappy` a quicker response, `Lively` a place or a size let go at `0.8`, never a colour; a finger's
+  `1:1` and the speed it hands on are never touched, and there is no `Instant`.
 - Gestures follow the finger 1:1 and keep the grab offset; release hands the velocity to the spring.
 - Every animation is interruptible from its presented value.
 - Every moving `NodeWay` goes through `mobile_tokens::moved_by_way`, so on-demand hosts are woken by it. `assert_host_driven_motion` tests this.

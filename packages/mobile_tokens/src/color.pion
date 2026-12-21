@@ -1,0 +1,187 @@
+///| Colour as it is seen: OKLab / OKLCH (Björn Ottosson's, 2020) to move a colour's lightness while its hue holds, and
+///| WCAG 2 contrast to say how far apart two colours read. Pure functions on `0xRRGGBBAA` colours, used where a theme is
+///| worked out from its preset (`Theme::from_preset`): a brand's seed made readable on the canvas, a neutral ladder given
+///| a warm cast, a pressed ground. Lightness `0 … 1`, chroma `0 … ~0.37`, hue in degrees `0 … 360`.
+
+///| An sRGB channel (`0 … 1`) as linear light.
+fn color_linear(c : Double) -> Double {
+  if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).pow(2.4) }
+}
+
+///| Linear light (`0 … 1`) as an sRGB channel.
+fn color_gamma(x : Double) -> Double {
+  if x <= 0.0031308 { 12.92 * x } else { 1.055 * x.pow(1.0 / 2.4) - 0.055 }
+}
+
+///| `c`'s red, green and blue as linear light.
+fn color_linear_rgb(c : Int64) -> (Double, Double, Double) {
+  (
+    color_linear(((c >> 24) & 0xFFL).to_double() / 255.0),
+    color_linear(((c >> 16) & 0xFFL).to_double() / 255.0),
+    color_linear(((c >> 8) & 0xFFL).to_double() / 255.0),
+  )
+}
+
+///| OKLab `(L, a, b)` as linear red, green and blue (outside `0 … 1` where it is out of sRGB's gamut).
+fn color_oklab_linear(l : Double, a : Double, b : Double) -> (Double, Double, Double) {
+  let l_ = l + 0.3963377774 * a + 0.2158037573 * b
+  let m_ = l - 0.1055613458 * a - 0.0638541728 * b
+  let s_ = l - 0.0894841775 * a - 1.2914855480 * b
+  let ll = l_ * l_ * l_
+  let mm = m_ * m_ * m_
+  let ss = s_ * s_ * s_
+  (
+    4.0767416621 * ll - 3.3077115913 * mm + 0.2309699292 * ss,
+    -1.2684380046 * ll + 2.6097574011 * mm - 0.3413193965 * ss,
+    -0.0041960863 * ll - 0.7034186147 * mm + 1.7076147010 * ss,
+  )
+}
+
+///| Whether linear red, green and blue are within sRGB's gamut (a hair of rounding allowed).
+fn color_in_gamut(rgb : (Double, Double, Double)) -> Bool {
+  let e = 0.0001
+  rgb.0 >= -e && rgb.0 <= 1.0 + e && rgb.1 >= -e && rgb.1 <= 1.0 + e && rgb.2 >= -e && rgb.2 <= 1.0 + e
+}
+
+///| An 8-bit channel from linear light, kept in `0 … 255`.
+fn color_byte(x : Double) -> Int64 {
+  let v = color_gamma(if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }) * 255.0 + 0.5
+  let n = v.to_int64()
+  if n < 0L { 0L } else if n > 255L { 255L } else { n }
+}
+
+///| `c` (its alpha not read) as OKLCH: lightness, chroma, hue in degrees.
+pub fn oklch_of(c : Int64) -> (Double, Double, Double) {
+  let (r, g, b) = color_linear_rgb(c)
+  let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt()
+  let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt()
+  let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt()
+  let ll = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+  let aa = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+  let bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+  let chroma = (aa * aa + bb * bb).sqrt()
+  let h = bb.atan2(aa) * 180.0 / 3.141592653589793
+  (ll, chroma, if h < 0.0 { h + 360.0 } else { h })
+}
+
+///| The solid colour of OKLCH lightness `l`, chroma `c` and hue `h` (degrees); where it is out of sRGB's gamut its
+///| chroma comes down (by halves) till it is in, its lightness and hue held.
+pub fn from_oklch(l : Double, c : Double, h : Double) -> Int64 {
+  let ll = if l < 0.0 { 0.0 } else if l > 1.0 { 1.0 } else { l }
+  let rad = h * 3.141592653589793 / 180.0
+  let at = fn(chroma : Double) { color_oklab_linear(ll, chroma * rad.cos(), chroma * rad.sin()) }
+  let mut rgb = at(if c < 0.0 { 0.0 } else { c })
+  if !color_in_gamut(rgb) {
+    let mut lo = 0.0
+    let mut hi = c
+    for _ in 0..<24 {
+      let mid = (lo + hi) / 2.0
+      if color_in_gamut(at(mid)) {
+        lo = mid
+      } else {
+        hi = mid
+      }
+    }
+    rgb = at(lo)
+  }
+  (color_byte(rgb.0) << 24) | (color_byte(rgb.1) << 16) | (color_byte(rgb.2) << 8) | 0xFFL
+}
+
+///| `c` with its OKLCH lightness, chroma and hue said anew by `f`, its alpha kept.
+pub fn oklch_map(c : Int64, f : (Double, Double, Double) -> (Double, Double, Double)) -> Int64 {
+  let (l, ch, h) = oklch_of(c)
+  let (l2, c2, h2) = f(l, ch, h)
+  (from_oklch(l2, c2, h2) & 0xFFFFFF00L) | (c & 0xFFL)
+}
+
+///| WCAG 2's relative luminance of `c` (its alpha not read: a solid colour).
+pub fn luminance(c : Int64) -> Double {
+  let (r, g, b) = color_linear_rgb(c)
+  0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+///| WCAG 2's contrast ratio of two solid colours (`1` the same, `21` black on white), either way round.
+pub fn contrast(a : Int64, b : Int64) -> Double {
+  let la = luminance(a)
+  let lb = luminance(b)
+  if la > lb { (la + 0.05) / (lb + 0.05) } else { (lb + 0.05) / (la + 0.05) }
+}
+
+///| `fg` as near as it can stay to itself reading at least `least` on `bg`: its OKLCH lightness moved (away from
+///| `bg`'s: darker on a light ground, lighter on a dark one; the other way where that way cannot reach it), its hue
+///| and alpha kept; `fg` itself where it reads so already.
+pub fn ensure_contrast(fg : Int64, bg : Int64, least : Double) -> Int64 {
+  if contrast(fg, bg) >= least {
+    return fg
+  }
+  let (l, c, h) = oklch_of(fg)
+  let alpha = fg & 0xFFL
+  let paint = fn(x : Double) { (from_oklch(x, c, h) & 0xFFFFFF00L) | alpha }
+  let darker_first = luminance(bg) > 0.18
+  for darker in [darker_first, !darker_first] {
+    let end = if darker { 0.0 } else { 1.0 }
+    if contrast(paint(end), bg) >= least {
+      // (by halves between where it is and the end it reads at: the nearest lightness that reads)
+      let mut near = l
+      let mut far = end
+      for _ in 0..<24 {
+        let mid = (near + far) / 2.0
+        if contrast(paint(mid), bg) >= least {
+          far = mid
+        } else {
+          near = mid
+        }
+      }
+      return paint(far)
+    }
+  }
+  // (neither end reads so: the one that reads most)
+  if contrast(paint(0.0), bg) > contrast(paint(1.0), bg) { paint(0.0) } else { paint(1.0) }
+}
+
+///| A brand's seed made the light and the dark look's accent: in light, at least `3:1` on `light_canvas` (darkened
+///| where it is not); in dark, its chroma times `0.9` (a saturated colour on black shimmers) and lightened to at least
+///| `3:1` on `dark_canvas`. Never written by hand twice: the dark one always comes of the light one's seed.
+pub fn brand_pair(seed : Int64, light_canvas : Int64, dark_canvas : Int64) -> (Int64, Int64) {
+  let solid = seed | 0xFFL
+  let light = ensure_contrast(solid, light_canvas, accent_least)
+  let dark = ensure_contrast(oklch_map(solid, fn(l, c, h) { (l, c * 0.9, h) }), dark_canvas, accent_least)
+  (light, dark)
+}
+
+///| The least an accent reads on its canvas (WCAG 2's for a control's shape and large words).
+pub let accent_least : Double = 3.0
+
+///| The least words read on a solid ground of their own (a capsule's words on the accent): `2.75`, the library's own
+///| dark solids' white (the accent `#3D9BFF` at `2.84:1`, the danger `#FF6B6B` at `2.78:1`, as iOS draws its tinted
+///| capsules' words in dark). Where white reads less, the words go dark (`on_color`).
+pub let on_color_least : Double = 2.75
+
+///| The words a solid ground `c` takes: white where white reads at least `on_color_least` on it, else the light
+///| look's ink (near black).
+pub fn on_color(c : Int64) -> Int64 {
+  if contrast(0xFFFFFFFFL, c) >= on_color_least { 0xFFFFFFFFL } else { 0x0D0D0DFFL }
+}
+
+///| How much of a white or black wash a pressed ground takes (`Theme::pressed`); a hover takes `hover_share` of it.
+pub let pressed_wash : Double = 0.12
+
+///|
+pub let hover_share : Double = 0.5
+
+///| `base` pressed in this look: a dark ground (luminance under `0.18`) turned towards white, any other towards black,
+///| by `pressed_wash`; one rule for every solid ground (an ink, an accent, a danger capsule).
+pub fn Theme::pressed(self : Theme, base : Int64) -> Int64 {
+  color_washed(base, pressed_wash)
+}
+
+///| `base` under a hover (a pointer over it): `hover_share` of `pressed`'s wash.
+pub fn Theme::hovered(self : Theme, base : Int64) -> Int64 {
+  color_washed(base, pressed_wash * hover_share)
+}
+
+///| `base` washed by `k` of white (a dark ground) or black (a light one).
+fn color_washed(base : Int64, k : Double) -> Int64 {
+  let wash = if luminance(base) < 0.18 { 0xFFFFFF00L } else { 0x00000000L }
+  (over(base | 0xFFL, wash | (k * 255.0 + 0.5).to_int64()) & 0xFFFFFF00L) | (base & 0xFFL)
+}

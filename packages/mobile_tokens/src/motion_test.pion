@@ -1,0 +1,111 @@
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| Whether, from `ms` on (read every millisecond for 3 seconds), a spring stays within a least step of its end and
+///| moves less than one a frame, and the moment just before it did not (`spring_lands_ms`'s meaning, read the slow way).
+fn motion_test_lands_at(ratio : Double, k : Double, d : Double, v : Double, per : Double, ms : Double) -> Bool {
+  let at = fn(t : Double) { motion::spring_at(ratio, k, d, v, t / 1000.0).0 }
+  let mut t = ms
+  while t < ms + 3000.0 {
+    let before = t - land_frame_ms
+    let x0 = if before > 0.0 { at(before) } else { d }
+    if at(t).abs() * per >= 1.0 || (at(t) - x0).abs() * per >= 1.0 {
+      return false
+    }
+    t = t + 1.0
+  }
+  // (a frame before it lands it was still a step off, or moved one: it lands no later than it must)
+  let early = ms - land_frame_ms - 2.0
+  if early <= 0.0 {
+    return true
+  }
+  let e0 = early - land_frame_ms
+  let x0 = if e0 > 0.0 { at(e0) } else { d }
+  at(early).abs() * per >= 1.0 || (at(early) - x0).abs() * per >= 1.0
+}
+
+test "motion feel: spring_lands_ms lands an under-damped (0.8) spring right, past every overshoot, as fast as a critical one" {
+  for response in [0.17, 0.22, 0.30] {
+    let w = 2.0 * 3.141592653589793 / response
+    let k = w * w
+    for dv in [(1.0, 0.0), (-1.0, 0.0), (1.0, -8.0), (0.3, 4.0)] {
+      let (d, v) = dv
+      for per in [land_per(3.0, 300.0, 0.0), land_per(3.0, 24.0, 0.0), land_per(2.0, 1.0, 1.0)] {
+        let ms = spring_lands_ms(lively_ratio, k, d, v, per)
+        debug_assert(ms > 0.0 && ms < 3000.0, "lands at all: \{ms}")
+        debug_assert(motion_test_lands_at(lively_ratio, k, d, v, per, ms), "ratio 0.8 response \{response} d=\{d} v=\{v} per=\{per}: lands at \{ms}")
+        // (its threshold says the same: Invar runs it no shorter)
+        match landing(motion::Spec::Spring(lively_ratio, k, 0.001, 0.0), d, 0.0, v, 3.0, reach=if per > 1000.0 { 300.0 } else { 24.0 }, tint=0.0) {
+          motion::Spec::Spring(r, kk, thr, _) => debug_assert(r == lively_ratio && kk == k && thr > 0.0, "a spring of its own numbers")
+          _ => debug_assert(false, "a spring")
+        }
+      }
+    }
+  }
+}
+
+test "motion feel: Native as said, Snappy 0.85 the response, Lively 0.8 only for a place or a size, never a colour" {
+  let spec = m_move
+  debug_assert(feel_spec(MobileFeel::Native, spec, 300.0) == spec, "native: the token itself")
+  match (spec, feel_spec(MobileFeel::Snappy, spec, 300.0)) {
+    (motion::Spec::Spring(r0, k0, t0, d0), motion::Spec::Spring(r1, k1, t1, d1)) => {
+      debug_assert(r1 == r0 && t1 == t0 && d1 == d0, "snappy keeps its damping, threshold, delay")
+      // (response = 2π / sqrt(k): times 0.85)
+      let resp = 2.0 * 3.141592653589793 / k1.sqrt()
+      debug_assert((resp - move_response * snappy_response).abs() < 0.0001, "snappy response \{resp}")
+      ignore(k0)
+    }
+    _ => debug_assert(false, "springs")
+  }
+  match feel_spec(MobileFeel::Lively, spec, 300.0) {
+    motion::Spec::Spring(r, _, _, _) => debug_assert(r == lively_ratio, "lively: a place lands with give")
+    _ => debug_assert(false, "a spring")
+  }
+  debug_assert(feel_spec(MobileFeel::Lively, spec, 0.0) == spec, "lively: a colour or an opacity never overshoots")
+  debug_assert(feel_spec(MobileFeel::Lively, m_menu_open, 300.0) == m_menu_open, "lively: a spring already under-damped as said")
+  debug_assert(feel_spec(MobileFeel::Snappy, m_fade_out, 0.0) == m_fade_out, "a tween as it is")
+}
+
+test "motion feel: go_way reads the subtree's feel once as it sets out; a release's speed is handed on as it is" {
+  let feel = signals::signal(MobileFeel::Lively)
+  let node : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let way = motion::NodeWay::new(0.0)
+  let t = ui::Tester::tree(fn(root : view::View) {
+    motion_feel_ctx.provide_by(root, fn() { feel.get() })
+    let _ = root.box(fn(b : view::View) {
+      let _ = b.fixed(40.0, 40.0)
+      node.v = Some(b)
+    })
+  })
+  let _ = t.frame(ms=16.0)
+  match node.v {
+    Some(b) => {
+      go_way(way, b, 1.0, m_move, reach=300.0, velocity=6.0)
+      let _ = t.frames(4, ms=16.0)
+      // (under-damped: past its end before it lands)
+      let mut most = 0.0
+      for _ in 0..<60 {
+        let _ = t.frame(ms=8.0)
+        let x = way.value_at(b.cause_at())
+        most = if x > most { x } else { most }
+      }
+      debug_assert(most > 1.0, "lively: past its end, \{most}")
+      // (switching the feel draws nothing: it is read as a way sets out)
+      feel.set(MobileFeel::Native)
+      let _ = t.frame(ms=16.0)
+      debug_assert(t.frame_perf().laid == 0, "a feel switched lays nothing out")
+      go_way(way, b, 0.0, m_move, reach=300.0, velocity=-6.0)
+      let mut least = 1.0
+      for _ in 0..<80 {
+        let _ = t.frame(ms=8.0)
+        let x = way.value_at(b.cause_at())
+        least = if x < least { x } else { least }
+      }
+      debug_assert(least >= -0.0001, "native: critically damped, never past its end, \{least}")
+    }
+    None => abort("not built")
+  }
+  t.dispose()
+}

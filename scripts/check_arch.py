@@ -11,6 +11,11 @@ Enforces zero-tolerance rules (no baseline waiver file):
   5. Design ladders: component tokens say spacing, glyphs and corners by their ladder step (`TOKEN_LITERAL_SPACING`,
      `GLYPH_LADDER`, `RADIUS_LADDER`), `mobile_ui` keeps no local measure (`UI_LOCAL_VALUE`), a round button is one of
      two tiers (`ROUND_TIER`), words are set in named weights (`WEIGHT_LITERAL`).
+  7. Corners in the look: a role corner of the ladder (`r_xs` … `r_l`, or a token said as one) is never set static in
+     `mobile_ui` (`RADIUS_STATIC`: `.radius(view::Live::Is(<role corner>))`), so a preset's `Roundness` moves it
+     (`surface_corner_by`, a `SurfaceRadius`); round ends said by a height are `SurfaceRadius::Half(h)`, never an `R`
+     of half of it (`RADIUS_CAPSULE_AS_R`), so a crisper look never squares a capsule. `r_sheet`, `r_display` and
+     capsules stay as they are.
   6. Motion: one step of a card never fades in only once the one it leaves is gone (`STEP_FADE_GAP`: a delay of
      `tray_out_ms` in `mobile_ui`); the two cross over one another (`step_crossfade`).
   4. Production/test isolation: zero module-level mutable `Ref`/`Signal` state (including multiline bindings) or
@@ -74,6 +79,10 @@ CORE_TOKEN_FILES = {
     "scroll_edge.pion",
     "title_fold.pion",
     "a_surface.pion",
+    # (the look a theme is worked out of: its preset, its colour science, its role-styled controls)
+    "preset.pion",
+    "color.pion",
+    "control.pion",
 }
 
 IMPORT_RE = re.compile(r'^\s*import\s+"([^"]+)"', re.M)
@@ -684,6 +693,63 @@ def check_optical_governance(root):
     return faults
 
 
+ROLE_CORNERS = {"r_xs", "r_s", "r_m", "r_l"}
+TOKEN_DOUBLE_RE = re.compile(r"^pub\s+let\s+([a-z_0-9]+)\s*:\s*Double\s*=\s*(.+?)\s*$", re.M)
+ROLE_ALIAS_RE = re.compile(r"^(?:concentric\(\s*)?([a-z_0-9]+)\b")
+STATIC_RADIUS_RE = re.compile(r"\.radius\(\s*view::Live::Is\(")
+SURFACE_R_RE = re.compile(r"\bSurfaceRadius::R\(")
+HALF_HEIGHT_RE = re.compile(r"\br_capsule\s*\(|/\s*2\.0\b")
+
+
+def role_corner_tokens(root):
+    """The role corners of the ladder and every token said as one (or concentric with one), by name."""
+    defs = {}
+    for _name, _rel, path in cl.sources("packages/mobile_tokens/src", root=root):
+        with open(path, encoding="utf-8") as f:
+            stripped = cl.strip_pion_source(f.read())
+        for m in TOKEN_DOUBLE_RE.finditer(stripped):
+            defs[m.group(1)] = m.group(2)
+    roles = set(ROLE_CORNERS)
+    changed = True
+    while changed:
+        changed = False
+        for sym, expr in defs.items():
+            if sym in roles:
+                continue
+            m = ROLE_ALIAS_RE.match(expr)
+            if m and m.group(1) in roles:
+                roles.add(sym)
+                changed = True
+    return roles
+
+
+def check_radius_static(root):
+    faults = []
+    roles = role_corner_tokens(root)
+    for name, rel, path in cl.sources("packages/mobile_ui/src", root=root):
+        with open(path, encoding="utf-8") as f:
+            stripped = cl.strip_pion_source(f.read())
+        for m in STATIC_RADIUS_RE.finditer(stripped):
+            arg = _balanced_call(stripped, m.end() - 1)
+            for sym in TOKEN_REF_RE.findall(arg):
+                if sym in roles:
+                    lineno = stripped[: m.start()].count("\n") + 1
+                    faults.append(
+                        f"[RADIUS_STATIC] {rel}:{lineno}: role corner `mobile_tokens::{sym}` set static; say it through "
+                        f"the look (`surface_corner_by`, a `SurfaceRadius`) so a preset's `Roundness` moves it"
+                    )
+                    break
+        for m in SURFACE_R_RE.finditer(stripped):
+            arg = _balanced_call(stripped, m.end() - 1)
+            if HALF_HEIGHT_RE.search(arg):
+                lineno = stripped[: m.start()].count("\n") + 1
+                faults.append(
+                    f"[RADIUS_CAPSULE_AS_R] {rel}:{lineno}: round ends said as `SurfaceRadius::R({arg.strip()})`; say "
+                    f"`SurfaceRadius::Half(h)` so a crisper look never squares a capsule"
+                )
+    return faults
+
+
 def check_arch(root=cl.ROOT):
     faults = []
     faults.extend(check_package_deps(root))
@@ -698,6 +764,7 @@ def check_arch(root=cl.ROOT):
     faults.extend(check_step_fade_gaps(root))
     faults.extend(check_smooth_arcs_and_press(root))
     faults.extend(check_optical_governance(root))
+    faults.extend(check_radius_static(root))
     for f in faults:
         print("check_arch: " + f)
     if faults:

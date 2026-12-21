@@ -113,6 +113,8 @@ MOBILE_SHOTS_OUT=shots_out MOBILE_SHOTS_ONLY=sheet ./mobile_shots-*   # leave MO
 - organisms: `button`, `icon_button`, `navbar`, `tabbar`, `chips`, `list`, `menu`, `sheet`, `date_sheet`, `composer`,
   `search`, `amount_field`, `toggle`, `toast`, `empty`, `action_strip`, `agenda_row`, `time_span`;
 - the example pages and perf probes: `pages`, `travel`, `prints`, `trend_perf`, `bars_perf`;
+- the looks (`looks`: `looks-<preset>-<light|dark>`, one settings screen in the library's own look and the four
+  products' presets, `MobilePreset::warm_editorial` … `minimal_flat`, the same data);
 - the liquid glass material beside the solid one (`liquid_glass`: `liquid_glass-<scene>-<solid|glass>-<light|dark>`,
   over a page of colour bands and stripes: the bars at rest, the tab lens held and dragged, a sheet's head, a slider's
   and a switch's knob held, a popover).

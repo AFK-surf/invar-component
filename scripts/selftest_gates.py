@@ -892,6 +892,42 @@ def test_optical_governance_gate():
         assert rc == 0, f"expected good_disc to pass:\n{out}"
 
 
+def test_radius_static_gate():
+    tokens = (
+        "pub let r_xs : Double = 6.0\npub let r_m : Double = 16.0\npub let r_sheet : Double = 38.0\n"
+        "pub let field_r : Double = r_m\npub let inner_r : Double = concentric(field_r, 4.0)\n"
+    )
+
+    def arch(body):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            files = base_fixture()
+            files["packages/mobile_tokens/src/metrics.pion"] = "pub let rule_w : Double = 1.0\n" + tokens
+            files["packages/mobile_ui/src/a_corner.pion"] = body
+            write_tree(root, files)
+            return run_arch(root)
+
+    # (1) a role corner, an alias of one, a concentric one said static -> RED
+    for sym in ("r_m", "field_r", "inner_r"):
+        rc, out = arch(f"pub fn A(v : Int) -> Int {{ v.radius(view::Live::Is(mobile_tokens::{sym})) }}\n")
+        assert rc == 1 and "[RADIUS_STATIC]" in out and sym in out, f"expected RADIUS_STATIC for {sym}:\n{out}"
+    # (2) round ends as an `R` of half a height -> RED
+    for arg in ("mobile_tokens::r_capsule(h)", "d / 2.0"):
+        rc, out = arch(f"pub fn B(v : Int) -> Int {{ surface(v, Pill, radius=SurfaceRadius::R({arg})) }}\n")
+        assert rc == 1 and "[RADIUS_CAPSULE_AS_R]" in out, f"expected RADIUS_CAPSULE_AS_R for {arg}:\n{out}"
+    # (3) the screen's corners, a capsule, the look's corner, a comment, a role `R` -> GREEN
+    rc, out = arch(
+        "pub fn C(v : Int) -> Int {\n"
+        "  let _ = v.radius(view::Live::Is(mobile_tokens::r_sheet))\n"
+        "  let _ = v.radius(view::Live::Is(mobile_tokens::r_capsule(h)))\n"
+        "  let _ = v.radius(view::Live::By(fn() { mobile_tokens::theme(v).corner(mobile_tokens::r_m) }))\n"
+        "  // .radius(view::Live::Is(mobile_tokens::r_m))\n"
+        "  surface(v, Well, radius=SurfaceRadius::R(mobile_tokens::field_r))\n"
+        "}\n"
+    )
+    assert rc == 0, f"expected corners in the look to pass:\n{out}"
+
+
 def main():
     tests = [
         ("clean baseline (layers + arch)", test_clean_baseline),
@@ -911,6 +947,7 @@ def main():
         ("curves and presses: polyline arc / default or literal tol / Pen / fixed-step loop / optical ink / visual pressed / hover alone / held-gated press RED; arc_line / curve_tol / rect / press_shown / reacts / a_curve GREEN", test_smooth_arcs_and_press_gate),
         ("icon pack: open stub before HEAD GREEN; central / Iconists anywhere, open at HEAD, in a change or staged RED", test_hygiene_icon_pack_gate),
         ("optical governance: local optical_dx / literal Glyph dx / dark_disc without optical=true RED; optical=true GREEN", test_optical_governance_gate),
+        ("corners in the look: a role corner set static / round ends as R(h / 2) RED; r_sheet, capsule, theme corner, role R GREEN", test_radius_static_gate),
     ]
     print("selftest_gates: running counterexample suite")
     for name, fn in tests:
