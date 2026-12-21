@@ -94,8 +94,9 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   `a_curve.pion` for one built once), never a tolerance written as a number, never `paint::Pen`.
 - One line of words in a capsule, a disc or a key is trimmed to its cap height and baseline (`words_trim(true)`), never
   to its ink (`words_optical_ink`: `NO_OPTICAL_INK`); paragraphs and lines that must share a line height are not.
-- A capsule of a glyph and words stands the glyph's ink as far in as the words (`mobile_tokens::capsule_sides` with the
-  glyph's `glyph_clear`); `mobile_audit` measures the ink of every capsule a screen draws.
+- A capsule of a glyph and words balances optical center of gravity (`mobile_tokens::capsule_sides` with `glyph_clear`
+  and `lead_glyph`/`trail_glyph`, targeting `capsule_glyph_ink(pad)` = `0.75 * pad` with a `pad / 3` floor);
+  `mobile_audit` measures the ink of every capsule a screen draws and rejects geometric equality (`optical weight`).
 - Optical glyph alignment (`scripts/check_arch.py`: `OPTICAL_LOCAL_FN`, `OPTICAL_LITERAL_DX`, `OPTICAL_DISC_MISSING`;
   `mobile_audit`: `optical:`): every glyph inside a round disc, square button or pill uses `Glyph(..., optical=true)`
   (or `glyph_optical_offset`), scaled by `mobile_tokens::optical_*`; never define local `optical_dx` helpers or pass
