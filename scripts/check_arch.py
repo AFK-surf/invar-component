@@ -83,6 +83,7 @@ CORE_TOKEN_FILES = {
     "preset.pion",
     "color.pion",
     "control.pion",
+    "look.pion",
 }
 
 IMPORT_RE = re.compile(r'^\s*import\s+"([^"]+)"', re.M)

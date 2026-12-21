@@ -1,11 +1,11 @@
 """Builds the Inter faces invar-mobile carries (packages/mobile_tokens/fonts/Inter-*.ttf).
 
-From the four static Inter 4.1 fonts (https://github.com/rsms/inter, SIL Open Font License 1.1): the single-storey
+From the five static Inter 4.1 fonts (https://github.com/rsms/inter, SIL Open Font License 1.1): the single-storey
 `a` (cv11) and the open figures (ss01) made each font's own shapes, then only the Latin a UI sets kept (Basic Latin,
 Latin-1, Latin Extended-A, typographic punctuation, currency signs and a few marks), hinting dropped.
 
     pip install fonttools
-    python3 scripts/subset_inter.py <dir of Inter-{Regular,Medium,SemiBold,Bold}.ttf> packages/mobile_tokens/fonts
+    python3 scripts/subset_inter.py <dir of Inter-{Regular,Medium,SemiBold,Bold,Black}.ttf> packages/mobile_tokens/fonts
 """
 
 import copy
@@ -15,7 +15,7 @@ import sys
 from fontTools import subset
 from fontTools.ttLib import TTFont
 
-WEIGHTS = ["Regular", "Medium", "SemiBold", "Bold"]
+WEIGHTS = ["Regular", "Medium", "SemiBold", "Bold", "Black"]
 FROZEN = ["cv11", "ss01"]
 FEATURES = ["kern", "liga", "calt", "ccmp", "locl", "mark", "mkmk", "tnum", "pnum"]
 UNICODES = (

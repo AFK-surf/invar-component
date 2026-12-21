@@ -14,16 +14,23 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 The rules below are of two kinds; tell them apart before changing anything.
 
 - **Layer A, engineering and the native floor (hard, every look).** Targets of `44pt` / `48dp`; one vertical scroll; no
-  bordered inputs or boxes in boxes; HIG text styles; words that read (`theme_contrast_test`); liquid glass drawn in one
-  atom; corners concentric, `r_sheet` / `r_display` and capsules as they are; a finger followed `1:1` and its speed
+  box in a box (a crisp look's line goes round a card or a field on the page, never round one inside another); HIG text styles; words that read (`theme_contrast_test`); liquid glass drawn in one
+  atom; corners concentric, `r_sheet` / `r_display` and capsules as they are (a look's rounded keys are its buttons' own
+  shape, `key_corner`, never a roundness squaring a capsule); a finger followed `1:1` and its speed
   handed to the spring; every way interruptible, nothing laid out on a frame of motion or of a look switched
   (`laid == 0`), zero frames at rest; the four layers; tokens before values. No preset moves any of it, and there is no
-  `EdgeStyle`, no density shift, no `Instant` motion and no general `Card` on mobile.
+  free `EdgeStyle` (`MobileEdge::Crisp` is one fixed line of the well's grey), no density shift, no `Instant` motion and no general `Card` on mobile.
 - **Layer B, the look (a default, then a product's).** The library's own look (white paper, the blue accent, pure
   greys, soft solid shadows, Inter, the native springs) is `MobilePreset::default()`, and `Theme::from_preset` of it is
   `Theme::light()` / `dark()` value for value (`preset_test`). A product turns it only through a `MobilePreset`
   (`provide_preset`) or, for a subtree, `provide_look(v, fn(p) { ... })`: its accent or brand seed, neutral chroma, its
-  commit's colour, roundness, finish, motion feel, faces, material. What a component draws comes of the theme by role
+  commit's colour, roundness, finish, motion feel, faces, material, and (`look.pion`) how its accent's solid grounds
+  are drawn (`AccentFill::Vivid`: the brand's own colour, its words `4.5:1` on it), its canvas tone (`OledBlack`,
+  `Tinted`), its tab bar (`TabBarStyle::Docked`, `tab_labels`), its button shape (`MobileButtonShape::Rounded`), a crisp
+  line round cards and fields (`MobileEdge::Crisp`, never round one inside another), a tactile key's lip
+  (`MobileFinish::Tactile3D`) and how heavy its figures and titles stand (`DisplayWeight`, `w_black` for those alone).
+  Each is a product's opt-in: the rules below that name a capsule button, a borderless field, a floating tab bar or the
+  four weights say the library's own look, and a look that turns them keeps every Layer A rule. What a component draws comes of the theme by role
   (`ButtonStyle`, `SurfaceTone`, `Theme::corner`, `motion_feel_ctx`), never a colour, a radius or a spring of its own:
   no component takes a raw colour or number for its look, no theme is written as a struct literal, no state colour
   (pressed, hovered) is said apart from `Theme::pressed` / `hovered`.
@@ -56,8 +63,9 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   copies of its own picture (a backdrop behind it, the card's foot blurring towards the foot), by `View::blur`, never by
   glass; where the system draws glass solid (`View::glass_solid`) there is none of it. `scripts/gates.sh` allows `.blur(` in
   those two files and `amount_display.pion` only.
-- No web idioms (CATALOG.md, "Never"): no select dropdowns, no in-place disclosure instead of a push, no bordered inputs or boxes in boxes, nothing only hover reaches (a `Tooltip` repeats what a control already says), no nested vertical scrolling, no checkbox instead of a confirmation, no hit target under 44pt / 48dp, no `·`-joined metadata, no full-width bars, rules or color strips.
-- Text: HIG text styles only, weights 400 / 500 / 600 / 700, nothing under 12pt.
+- No web idioms (CATALOG.md, "Never"): no select dropdowns, no in-place disclosure instead of a push, no bordered inputs (a `MobileEdge::Crisp` look's one line aside) or boxes in boxes, nothing only hover reaches (a `Tooltip` repeats what a control already says), no nested vertical scrolling, no checkbox instead of a confirmation, no hit target under 44pt / 48dp, no `·`-joined metadata, no full-width bars, rules or color strips (a `TabBarStyle::Docked` look's system tab bar aside).
+- Text: HIG text styles only, weights 400 / 500 / 600 / 700 (a `DisplayWeight::Black` look's display figure and two
+  largest titles `900`), nothing under 12pt.
 - Corners are concentric: inner radius = outer radius - inset.
 - Corners are drawn in the look (`scripts/check_arch.py`: `RADIUS_STATIC`, `RADIUS_CAPSULE_AS_R`): a role corner
   (`r_xs` … `r_l`, or a token said as one) is set through a `SurfaceRadius` or `surface_corner_by` (`Theme::corner`,
@@ -71,7 +79,7 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   stands inside one takes `concentric(outer, inset)` (`Radius::inner`). No radius written as a number in a component.
 - One visual language: a dialog's or an alert's head is its title at the start (Title 3, 600) and a 32pt round quiet ×
   at its end; a sheet's head is balanced, its quiet × at the start, its title centred, an accent ✓ at the end; fields
-  are a soft solid fill with no border at rest; a chosen row shows an accent badge with a white tick, a chosen tile a
+  are a soft solid fill with no border at rest (in the library's own look); a chosen row shows an accent badge with a white tick, a chosen tile a
   2pt accent ring, a chosen period or segment a quiet capsule.
 - Curves are drawn round, never in a fixed count of pieces (`scripts/check_arch.py`: `POLYLINE_ARC`, `COARSE_CURVE_TOL`,
   `PEN_FIXED_TOL`, `FIXED_STEP_CURVE`): a ring or an arc stroked is `paint::arc_line`, a round corner a node's `radius` or
