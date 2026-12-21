@@ -1,17 +1,18 @@
 ---
 name: invar-desktop
-description: Build, review or debug desktop UI with the invar-component Desktop library (desktop_tokens + desktop_ui, 137 components on Invar, pure Pion). Use for any desktop window, sidebar, form, menu, dialog, sheet, table, chart or agent-chat screen written with these packages, when choosing a component, a token, a motion tempo or a SuitePreset, and when changing the library itself. Not for phone UI (invar-mobile).
+description: Build, review or debug desktop UI with the invar-component Desktop library (desktop_tokens + desktop_ui, 137 components on Invar, pure Pion). Use for any desktop window, sidebar, form, menu, dialog, sheet, table, chart or agent-chat screen written with these packages, when choosing a component, a token, a motion tempo or a SuitePreset, when a request names a UI style, a brand or a product type the look must follow (a warm editor, a dense trading terminal, a brand-led SaaS, brutalist, a soft consumer app), and when changing the library itself. Not for phone UI (invar-mobile).
 ---
 
 # invar-desktop
 
-The Desktop component library of `invar-component`: a calm, neutral, solid desktop language (Apple's macOS Human
-Interface Guidelines for behaviour, Linear's density and restraint for the look) on [Invar](https://github.com/AFK-surf/invar),
-in pure Pion, held to a 240 Hz frame budget. Written against `invar-component`
-`759b757ed6217f8357151ba2c960ab1c203ba8d1` (Invar `1b503741`): every signature and number was read from that source,
+The Desktop component library of `invar-component`: native desktop behaviour (Apple's macOS Human Interface
+Guidelines) on [Invar](https://github.com/AFK-surf/invar), in pure Pion, held to a 240 Hz frame budget, with a look
+that one preset turns. Its default look is calm, neutral and solid (Linear's density and restraint); a product that
+asks for another gets another (`STYLES.md`). Written against `invar-component`
+`27e1ccdd8079efd7257b9ac1bbcacd6cae715c34` (Invar `1b503741`): every signature and number was read from that source,
 every code block compiled against it. At another pin, the source wins.
 
-## 1 When to use, and the hard line
+## 1 When to use, the hard line, and the two layers
 
 Use it for anything a pointer and a keyboard drive in a resizable window: macOS, Windows, Linux, the web.
 
@@ -22,12 +23,35 @@ pointer's 24pt targets, 13pt body, hover and focus rings here. Never import a `m
 screen, never copy a mobile measure or component across, never share a token file. The only thing the two share is
 Invar itself. A narrow window does not make a desktop screen a phone screen.
 
+Every rule in this skill belongs to one of two layers. Know which before you follow or bend it.
+
+| | Layer A: engineering and native-desktop invariants | Layer B: the look |
+|---|---|---|
+| What | How a desktop screen works, whatever it looks like | What it looks like |
+| May a product change it | Never. No style, brand or deadline buys an exception | Yes: through the preset and role parameters, never by a value |
+| Motion | 240 Hz: `laid == 0` on a frame of motion, `idle == 0` at rest, work that never grows with the data; every way taken up from where it is drawn; Reduce Motion arrives at once or fades; nothing animated for what a key calls up or a pointer sweeps | The motion's feel: `Restrained` (default), `Lively`, `Instant` |
+| Structure | Four layers pointing down, painting only in atoms, zero bare values, one ladder a measure, glass in one atom; Desktop and Mobile never mixed | |
+| Reading | Words read on what they stand on: the ink at least 4.5:1 on the canvas, the well and the pill; the quieter inks, a control's words on its ground and the accent on the canvas at least 3:1 (`ensure_contrast`, `control_words_least`, `brand_least`); nothing under 11pt; figures that line up are tabular; a light and a dark twin of every colour | Which greys, how warm, how much contrast past the floor (`Contrast::High`: every ink AA or better), which accent or brand, which faces |
+| Pointer and keys | Targets at least 24pt; every press through `Pressable` (hover, press, focus ring, name, pointer shape); a focus ring always seen, at least 1.5pt and 3:1 on its canvas; the keyboard reaches everything; the right overlay for the job, Escape and focus return as the library does them | The ring's colour (it follows the accent) |
+| Geometry | Glyphs optically centred in a disc, a square or a capsule; corners concentric (inner = outer − inset); a floating surface told from its page; a flat fill never its holder's colour; a field's line the same width in every state | Where on the ladders a style puts each corner and gap; hairlines, lines, bold frames or none; flat, key-cap, soft or hard lifts |
+| Hierarchy | One main call to action a view; alerts only for decisions; words a person would write | Whether that action is drawn in ink (default) or in the brand |
+| Default | (there is none to choose) | **Nothing said about style: the default look** (§4, `SuitePreset::default()`), value for value. Do not invent a style |
+| When a style is said | Unchanged | **A UI style, a brand or a product type is named: the five-step protocol of `STYLES.md`.** Forcing the default grey and white onto such a request is a failed task |
+| Where they meet | Layer A wins; take the nearest value inside it and say so (`STYLES.md` §5) | |
+
+Three things look like Layer A in older text and are not: the 95% neutral grey, the ink call to action and the
+hairline-and-soft-shadow depth are the default look's, each one axis of the preset. And some of the default is not a
+preset choice at this revision (the type sizes, a button's medium weight, a press shown as a colour, a field's deep
+grey focus line, a solid menu opening at once): it is still Layer B, but changing it is a change to the library
+(a token or a preset choice first), never an override in a page.
+
 ## 2 Where to read
 
 | You need | Read |
 |---|---|
 | Which component, its arguments, when not to use it | `CATALOG.md` (137 components in 14 sections, constructors, hosts, enums) |
 | A number: a colour, a size, a gap, a corner, a shadow, a preset code | `TOKENS.md` |
+| A look someone asked for: a style, a brand, a product type; the seven axes, the protocol, five compiled recipes | `STYLES.md` |
 | How something should move, or whether it should | `MOTION.md` |
 | A whole screen to start from (window, form, overlays, data, agent chat, tests, pictures) | `PATTERNS.md` |
 | The rules for changing the library | the repository's `AGENTS.md` |
@@ -45,46 +69,59 @@ import "view"
 #render_thread
 pub fn Window(root : view::View, preset~ : signals::Signal[desktop_tokens::SuitePreset]) -> view::View {
   root.box(fn(win : view::View) -> Unit {
-    desktop_tokens::provide_suite(win, fn() { preset.get() })   // first: before `win` holds anything
+    desktop_tokens::provide_suite(win, fn() { preset.get() }) // first: before `win` holds anything
     let _ = win.fill().ground(view::Live::By(fn() { desktop_tokens::theme(win).canvas }))
     let _ = desktop_ui::Button(win, label=fn() { "Save" }, on_press=fn() { () })
   })
 }
 ```
 
-`SuitePreset` is the one source of a look (style, base grey, accent, chart colour, faces, icon set, material, dark);
-`SuitePreset::default()` is `Vega`, `Neutral`, `Blue`, Inter, Lucide, solid, light (code `d000tkb`). Dependencies and
-the entry point: `PATTERNS.md` §0.
+`SuitePreset` is the one source of a look: style, base grey, accent, chart colour, faces, icon set, material, dark,
+and since this revision the neutral's chroma, a brand's seed colour, where the call to action takes its colour, the
+edge, the finish, the motion's feel and the contrast (`TOKENS.md` §10). `SuitePreset::default()` is `Vega`, `Neutral`,
+`Blue`, Inter, Lucide, solid, light; whispered greys, an ink call to action, hairlines, key caps, restrained motion,
+standard contrast (code `d000tkb`). A part of a window takes its holder's preset on through
+`provide_look(v, fn(held) { held.inverted() })`; an app never writes a `Theme`. Dependencies and the entry point:
+`PATTERNS.md` §0.
 
-## 4 The design language, in numbers
+## 4 The default look, in numbers
 
-What the HIG asks of a Mac app, and how the library answers it:
+What a screen is when nobody asked for a style: what the HIG asks of a Mac app, and how `SuitePreset::default()`
+answers it. The last column says what of each row holds in every look (Layer A) and what a preset turns (Layer B, by
+the axis of `STYLES.md` §2).
 
-| Principle | In the library |
-|---|---|
-| Content first, chrome quiet | at least 95% neutral grey; one call to action in ink (`cta`: `#0D0D0D` light, `#F5F5F5` dark); one accent (`#0285FF` / `#3D9BFF`) only for what is chosen and what has the focus |
-| Depth by layers, not decoration | solid surfaces, a 0.5pt hairline (`hair_w`) and a soft shadow in three lifts; in dark each floating step is lighter (18 → 28 → 38 → 41 → 44 → 50) since a shadow does not show on black |
-| Dense, legible type | Inter Variable 4.1 on eight steps, 11 to 24pt, body 13pt as a Mac's; each step its own tracking (+0.004 to −0.025 em); nothing under 11pt; tabular figures where numbers line up |
-| Consistent controls | one control ladder (24, 28, 32, 36, 40pt), one glyph ladder (12, 14, 16, 20, 24pt) at a constant 1.5pt stroke, optically centred (`optical=true`) |
-| The pointer | an arrow over controls, a hand only over a link; hover is a quieter press (60% of it); a press is a colour, never a scale; targets at least 24pt |
-| The keyboard reaches everything | a 2pt focus ring 2pt out; one Tab stop per group with arrow keys inside; `⌘K` palette, `⌘B` sidebar, `⌘Return` submits a form; shortcuts written as the platform writes them |
-| Menus | groups set off by rules, shortcuts at the row's end, "…" on a row that asks for more, destructive rows marked (`destructive=true`); a solid menu opens with no animation |
-| Alerts only for decisions | `AlertDialog` for what cannot be undone: focus starts on Cancel, the scrim does nothing; everything else is a `Dialog`, a `Sheet`, or a toast with Undo |
-| Sidebars navigate, sheets and popovers scope | `Sidebar` for places, `Tabs` for views, `Sheet` for a longer task beside the page, `Popover` for a little content beside its control |
-| Respect the person's settings | light and dark twins of every colour; Reduce Motion arrives at once or fades; less transparency draws glass as solid; Dynamic Type scales size and line together |
+| Principle | In the default look | In every look (A) / turned by the preset (B) |
+|---|---|---|
+| Content first, chrome quiet | at least 95% neutral grey; one call to action in ink (`cta`: `#0D0D0D` light, `#F5F5F5` dark); one accent (`#0285FF` / `#3D9BFF`) only for what is chosen and what has the focus | A: one main action a view, a fill never its holder's colour, light and dark twins. B: the greys (axis 1), the accent or a brand's seed, the action in ink or in the brand (axis 2) |
+| Depth by layers, not decoration | solid surfaces, a 0.5pt hairline (`hair_w`) and a soft shadow in three lifts; in dark each floating step is lighter (18 → 28 → 38 → 41 → 44 → 50) since a shadow does not show on black | A: what floats is told from its page. B: the edge (axis 3), the finish and the material (axis 4) |
+| Dense, legible type | Inter Variable 4.1 on eight steps, 11 to 24pt, body 13pt as a Mac's; each step its own tracking (+0.004 to −0.025 em); tabular figures where numbers line up | A: nothing under 11pt, tabular figures. B: the faces (axis 6); the sizes are the library's at this revision |
+| Consistent controls | one control ladder (24, 28, 32, 36, 40pt), one glyph ladder (12, 14, 16, 20, 24pt) at a constant 1.5pt stroke, optically centred (`optical=true`) | A. B: the icon set |
+| The pointer | an arrow over controls, a hand only over a link; hover is a quieter press (60% of it); a press is a colour; targets at least 24pt | A (a press being a colour and not a scale is the library's at this revision) |
+| The keyboard reaches everything | a 2pt focus ring 2pt out, in the accent; one Tab stop per group with arrow keys inside; `⌘K` palette, `⌘B` sidebar, `⌘Return` submits a form; shortcuts written as the platform writes them | A: a ring never under 1.5pt or 3:1 on its canvas |
+| Menus | groups set off by rules, shortcuts at the row's end, "…" on a row that asks for more, destructive rows marked (`destructive=true`); a solid menu opens with no animation | A |
+| Alerts only for decisions | `AlertDialog` for what cannot be undone: focus starts on Cancel, the scrim does nothing; everything else is a `Dialog`, a `Sheet`, or a toast with Undo | A |
+| Sidebars navigate, sheets and popovers scope | `Sidebar` for places, `Tabs` for views, `Sheet` for a longer task beside the page, `Popover` for a little content beside its control | A. B: how the sidebar stands (`SidebarLook`) |
+| Respect the person's settings | light and dark twins of every colour; Reduce Motion arrives at once or fades; less transparency draws glass as solid; Dynamic Type scales size and line together | A |
 
-The atomic ladders (never a number off them):
+The atomic ladders (never a number off them, in any look):
 
-- Corners 0, 2, 4, 6, 8, 10, 12, 16, 20 and a capsule: a control 8, what floats over a control (menu, dropdown,
-  popover) 10, a card, a dialog, a sheet 12, a panel 16. Inner = outer − inset (`concentric`).
+- Corners 0, 2, 4, 6, 8, 10, 12, 16, 20 and a capsule. In the default style a control is 8, what floats over a
+  control (menu, dropdown, popover) 10, a card, a dialog, a sheet 12, a panel 16. Inner = outer − inset (`concentric`).
 - Spacing 0, 2, 4, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48 … 160.
-- A field is a clean solid box (white in light) with one 0.5pt hairline; with the keys in it the same line turns a
-  deep grey (the ink at 50%), never the accent, never a second ring; said wrong, the danger red.
+- In the default look a field is a clean solid box (white in light) with one 0.5pt hairline; with the keys in it the
+  same line turns a deep grey (the ink at 50%), not the accent and not a second ring; said wrong, the danger red.
+  Under another edge the line is the look's (1pt, 2pt), and under none the field is filled with the well's grey. In
+  every look the line keeps one width through every state, and rest, focus and error are told apart.
 - Solid is the default material. Liquid glass is opt-in per subtree (`SurfaceMaterial::LiquidGlass`), drawn by one
   atom; a desktop screen with glass nobody asked for fails `assert_desktop_native`.
 
 A suite style (`Vega`, `Nova`, `Maia`, `Lyra`, `Mira`, `Luma`, `Sera`, `Rhea`) moves every corner and gap along its
-ladder, so read them through the theme: `theme(v).gap(sp_12)`, `theme(v).corner(r_m)`.
+ladder, so read them through the theme: `theme(v).gap(sp_12)`, `theme(v).corner(r_m)`. A screen that does so is
+dressed whole by any preset; one that writes `sp_12` bare is not.
+
+When a request names a style, a brand or a product type, this section stops being the answer: read the brief into the
+seven axes, say it as one preset, style parts by role, hold Layer A in light and dark, and show the default and the
+adapted look side by side (`STYLES.md` §4).
 
 ## 5 Architecture: four layers, one direction
 
@@ -98,6 +135,10 @@ ladder, so read them through the theme: `theme(v).gap(sp_12)`, `theme(v).corner(
 Dependencies point down only. In an app the same holds: your screens are pages. Compose `desktop_ui` components; take
 values from `desktop_tokens`; if you need a ground, use `Surface`; a press, `Pressable`; words, `Label`; an icon,
 `Glyph`. A value or a look the library lacks is added to the library (token first, then an atom), not drawn in a page.
+A component is styled by role, never by value: `ButtonStyle` (a `Tone` and an `Emphasis`), `SurfaceTone`, an
+`EdgeStyle` on a surface, `SidebarLook`, `ControlShape`. The few parameters that take a value (`fill_by`,
+`shadow_by`, `ink_by`, `ring_by`) are for what an atom's own motion turns, never for an app to dress a component
+with; a new public parameter says a role.
 
 ## 6 Calling conventions
 
@@ -117,8 +158,10 @@ values from `desktop_tokens`; if you need a ground, use `Surface`; a press, `Pre
 
 - `frame_budget_ms` = 4.167 ms. On a frame of motion nothing is laid out (`laid == 0`); at rest nothing is drawn
   (`idle == 0`); work never grows with the data (lists are windowed).
-- Four tempos, critically damped, an exit at 70% of its entry: `Motion::Micro` 0.12 s (hover, press, colour),
-  `Small` 0.16 s (what pops over), `Medium` 0.22 s (what moves or reshapes in a panel), `Large` 0.26 s (dialog, sheet).
+- Four tempos, an exit at 70% of its entry: `Motion::Micro` 0.12 s (hover, press, colour), `Small` 0.16 s (what
+  pops over), `Medium` 0.22 s (what moves or reshapes in a panel), `Large` 0.26 s (dialog, sheet). Critically damped
+  in the default feel (`MotionFeel::Restrained`); a preset may say `Lively` (15% slower, a touch of give on what
+  moves) or `Instant` (`MOTION.md` §3). The feel changes how a way travels, never this contract.
 - No animation for what a key calls up or a pointer sweeps a hundred times a day: the `⌘K` palette, solid menus, a
   select's list, the highlighted row, a check box, a radio.
 - Never from nothing: entrances start at 0.96 (0.90 at the least) with a fade, grown from the side they stand off
@@ -130,8 +173,10 @@ Details, every spring and the test recipe: `MOTION.md`.
 
 ## 8 Picking a component
 
-- An act: one `Button(kind=Ink)` per view for the main one; `Outline` / `Secondary` beside it; `IconButton` + `Tooltip`
-  in chrome; `Toggle` for a flag that stays on; `DropdownMenu` for the rest.
+- An act: one `Button(kind=Ink)` per view for the main one (drawn in ink by default, in the brand where the preset
+  says `CtaSource::Accent`); `Outline` / `Secondary` beside it; `IconButton` + `Tooltip` in chrome; `Toggle` for a flag
+  that stays on; `DropdownMenu` for the rest. A look the seven kinds lack (a tinted accent, an outlined danger, a solid
+  positive) is `style=desktop_tokens::ButtonStyle::new(tone, emphasis)`, not a new component.
 - A choice: 2–5 visible and short → `Segmented` (a view mode) or `RadioGroup` (a setting); a known list → `Select`; a
   long list → `Combobox`; many of many → `CheckboxGroup`, `ChoiceChips`, `FilterMenu`; on or off now → `Switch`; on or
   off at Save → `Checkbox`.
@@ -147,13 +192,14 @@ Details, every spring and the test recipe: `MOTION.md`.
   `LineChart`; categories → `BarChart`; shares → `BreakdownChart` or `PieChart`. Charts stand in `ChartContainer`.
 - An agent: `MessageScroller` of `Message` and `AiAnswer` over an `AgentComposer`; `ModelPicker`, `QuestionCard`,
   `CodeBlock`, `InlineDiff`, `MarkdownView` beside them.
-- Layout: `Card` (`CardFilled` flat grey, `CardRaised` white with a hairline), `WellGroup` for settings rows,
-  `SplitView` / `ResizablePanelGroup`, `ScrollArea`, `Accordion`, `Separator` (a gap first, a line second).
+- Layout: `Card` (`CardFilled` flat grey, `CardRaised` white with the look's edge; `tone=` for a tinted or a solid
+  one whose words read on it by themselves), `WellGroup` for settings rows, `SplitView` / `ResizablePanelGroup`,
+  `ScrollArea`, `Accordion`, `Separator` (a gap first, a line second).
 
 ## 9 Pitfalls and the anti-slop checklist
 
-Gated: these fail `scripts/check_arch.py`, `check_layers.py` or `desktop_audit` inside the library, and are the same
-mistakes in an app.
+Gated (Layer A): these fail `scripts/check_arch.py`, `check_layers.py` or `desktop_audit` inside the library, and are
+the same mistakes in an app, in every look.
 
 - [ ] No bare value: no `0x…` colour, no radius, gap, size or weight as a number (`RAW_COLOR`, `RAW_RADIUS`,
       `RAW_SPACING`, `WEIGHT_LITERAL`). Tokens by name, through the theme.
@@ -169,13 +215,15 @@ mistakes in an app.
 - [ ] No scroll inside a scroll, no words under 11pt, no target under 24pt, nothing drawn at rest
       (`assert_desktop_native`, `assert_idle_quiet`).
 - [ ] No layout on a motion frame; steps cross, never one out then the other in (`assert_240hz_budget`,
-      `STEP_FADE_GAP`).
+      `STEP_FADE_GAP`). Inside the library every way is set going through `go_way` / `go_way_from` / `put_way_at`,
+      where its landing and the look's feel are said (`WAY_BYPASS`).
 
-Review: not gated, and what a reviewer sends back.
+Review (Layer A): not gated, and what a reviewer sends back in every look.
 
 - [ ] `provide_suite` is the first thing in the window's box; colours are read inside `view::Live::By`, so a look
-      switched live turns everything.
-- [ ] One ink button per view. The accent is not decoration: no accent headings, no coloured cards, no gradients.
+      switched live turns everything. No `Theme` written by hand, no colour, width, radius or shadow passed to a
+      component.
+- [ ] One main call to action per view (`Button(kind=Ink)`; the preset says whether it is drawn in ink or the brand).
 - [ ] A `Button` in a column is not stretched across the page (`lines_up(Start)`, or a row).
 - [ ] No card in a card, no doubled lines, no line on a surface's own edge; a gap before a `Separator`.
 - [ ] Metadata is laid as parts (`Item(meta=…, status=…)`, `AgentMeta(parts=[…])`, a `DataList`), not one string
@@ -187,15 +235,35 @@ Review: not gated, and what a reviewer sends back.
 - [ ] Overlays are the library's (placement, flipping, layer, Escape, focus return, first-frame release); the right
       one for the job (§8), not a `Dialog` for everything.
 - [ ] A scroller's parent is bounded; long lists use the windowed components.
-- [ ] Motion: a `Motion` tempo, no bounce on a control, no ease-in on what comes or goes, nothing from scale 0, a
-      reduced form, none at all on keyboard acts.
+- [ ] Motion: a `Motion` tempo or a named spring of `desktop_tokens`, no spring of your own to make a control bounce
+      (the look's feel gives what moves its give), no ease-in on what comes or goes, nothing from scale 0, a reduced
+      form, none at all on keyboard acts.
 - [ ] Icon names exist in the icon map; no emoji as icons.
+
+Review (Layer B, the default look): only when nobody asked for a style.
+
+- [ ] The accent is not decoration: it marks what is chosen and what has the focus. No accent headings, no toned or
+      coloured cards.
+- [ ] The call to action is ink, surfaces end in hairlines, lifts are the key cap's three, words are in Inter. (All
+      of it is `SuitePreset::default()`: if any of it is off, a value was written somewhere.)
+
+Review (Layer B, a look someone asked for): `STYLES.md`.
+
+- [ ] The brief was read into the seven axes and each turned axis is said; an axis nobody spoke to is at its default.
+- [ ] One preset function, given once by `provide_suite`; the brand seed is the only colour literal in the app;
+      parts that stand apart are styled by role (`ButtonStyle`, `SurfaceTone`, `SidebarLook`, `provide_look`).
+- [ ] The gates were run in light and dark in that look, and the pictures show the default and the adapted look
+      side by side with the same data.
+- [ ] Where the brief met Layer A, the nearest sound value was taken and said in words; nothing was bent silently,
+      and the screen did not fall back to the default grey and white.
 
 ## 10 Before you send
 
 - An app screen: `pionc check`, `pionc fmt --check`, a `ui::Tester` test with `desktop_audit`'s gates
   (`PATTERNS.md` §7.1), and pictures in light and dark drawn offscreen at 3x by Invar's renderer (`film::picture`,
   §7.2). Never a browser or simulator screenshot as evidence.
+- An adapted look: the same, in that look, in light and dark (`STYLES.md` §7), with the three lines of the protocol's
+  last step: the axes turned, what Layer A held back, what the library could not say.
 - A change to the library: `bash scripts/gates.sh` (format, check native and `wasm32`, every test, layers,
   architecture, hygiene); one component per file with its `_test.pion` in the same commit; same-size, same-data before
   and after pictures for anything visible (`packages/desktop_shots`); no private paths, names or addresses, and no

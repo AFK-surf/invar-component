@@ -13,7 +13,13 @@ Contents: [1 The contract](#1-the-contract) · [2 Should it move at all](#2-shou
 
 ## 1 The contract
 
-Three numbers, held by tests on every component:
+Two layers, as everywhere in this skill (`SKILL.md` §1). The contract of this section, no way at all for what a key
+calls up or a pointer sweeps (§2), interruption (§7), continuity (§8), landing (§10) and reduced motion (§11) are
+Layer A: they hold in every look.
+How a way travels (how fast, with or without a give) is the look's: the default feel is restrained and critically
+damped, and a preset may say another (`MotionFeel`, §3.1). The numbers below are the default feel's unless said.
+
+Three numbers, held by tests on every component, in every feel:
 
 | Rule | Token / gate | Meaning |
 |---|---|---|
@@ -30,7 +36,8 @@ Never animate a `width`, a `height`, a `padding` or a `gap`.
 ## 2 Should it move at all
 
 Decide by how often a person does it and whether the keyboard did it. What is done a hundred times a day, or called up
-by a key, is answered on the next frame with no way between.
+by a key, is answered on the next frame with no way between, in every feel. (A solid menu opens at once under the
+pointer as well: that part is the library's own at this revision, and no feel turns it.)
 
 | No animation (whole on the frame it changes) | Source |
 |---|---|
@@ -53,8 +60,8 @@ turns into its menu and back (`MenuMorph`).
 
 ## 3 The four tempos
 
-`desktop_tokens::Motion`: each a critically damped spring in and a quicker one out. `exit_share = 0.7`: an exit takes
-70% of its entry's response.
+`desktop_tokens::Motion`: each a spring in and a quicker one out, critically damped as said (the default feel).
+`exit_share = 0.7`: an exit takes 70% of its entry's response.
 
 | `Motion` | Response in (s) | Response out (s) | For |
 |---|---|---|---|
@@ -71,6 +78,26 @@ desktop_tokens::Motion::Small.toward(open)  // enter where `open`, else exit
 
 Every one is under 300 ms. Named uses: `m_hover_in` / `m_hover_out` (`Micro`), `float_tempo` (`Small`), `slide_tempo`
 and `sidebar_tempo` (`Medium`), `m_fold_open` / `m_fold_close` (`Medium`), `m_present` / `m_dialog` (`Large`).
+
+### 3.1 The feel (`MotionFeel`)
+
+A suite preset says how its motion feels (`SuitePreset::feel`, `with_feel`; a subtree's through `provide_look`). It is
+said over every spring in one place, as a way sets out (`feel_spec`, inside `go_way` / `go_way_from` / `put_way_at`):
+
+| `MotionFeel` | A spring | A way that moves or sizes something (`reach > 0`) | A colour or an opacity | For |
+|---|---|---|---|---|
+| `Restrained` (default) | as said | critically damped: lands without passing its end | the same | most products |
+| `Lively` | `feel_lively_slower` 1.15 times slower: `Micro` 0.14 s, `Small` 0.18, `Medium` 0.25, `Large` 0.30 | where it was critically damped, damping `feel_lively_ratio` 0.8: a touch of give past its end, settling back | never passes its end | a consumer product that wants a little play |
+| `Instant` | none: `motion::Spec::Snap`, there at once, no fade | at once | at once | a terminal, a console, a brutalist look |
+
+- The feel is read once, untracked, as each way sets out (`motion_feel(n)`), so switching it draws nothing at all; a
+  way already going finishes as it set out.
+- It changes how a way travels and nothing else. `laid == 0`, `idle == 0`, interruption from where it is drawn,
+  Reduce Motion, the entrance scales of §5 and the no-animation list of §2 are the same in every feel.
+- Anything but a spring (a tween by the clock) stays as said under `Lively`; a spring tuned to its look (a glass
+  menu's morph) keeps its own landing (`lands=false`).
+- Do not write a feel by hand: no spring of your own with a lower damping to make a control bounce. Say the feel in
+  the preset and every way of the subtree follows.
 
 ## 4 Springs and curves
 
@@ -93,7 +120,9 @@ threw it. Critical damping never passes its end, so it never draws frames that s
 | `m_select_pop` | 0.72 / 0.16 | a chosen mark popping (a thumb, a selection circle) |
 | `m_slider_lift_in` / `_out` | 0.95 / 0.16 · 1.0 / 0.12 | a slider's knob under the pointer |
 
-Only what a hand lifts or pops is under-damped. A button, a menu, a dialog never bounces.
+In the default feel only what a hand lifts or pops is under-damped: a button, a menu, a dialog does not bounce.
+Under `Lively` a way that moves or sizes something takes its small give from the feel, never from a spring of its
+own; a colour still never passes its end.
 
 The token file also defines springs no desktop component calls at this revision (`m_fling` 0.8 / 0.30, `m_push_pt`
 1.0 / 0.30, `m_toast` 1.0 / 0.20, `m_menu_open` 0.75 / 0.24, `m_menu` 1.0 / 0.19). Take one of them by name before
@@ -161,7 +190,11 @@ Every way goes on from where it is drawn when it is turned, as fast as it was go
 reverse", no snap to an end.
 
 - `go_way(way, n, to, spec, …)` reads the way's place and speed at the cause's moment (`way.value_at`,
-  `way.speed_at`) and sets out from there. `way_on(v, on, spec?, back?, …)` is one way from 0 to 1 that follows a
+  `way.speed_at`) and sets out from there, the subtree's feel said over `spec` first. `go_way_from(way, n, from, to,
+  spec, …)` puts it at `from`, still, and sets off anew; `put_way_at(way, n, from, to, spec, at, …)` puts it on a way
+  from the moment `at`. Inside the library these three are the only places a way is set going: a bare
+  `NodeWay::go` / `go_from` / `put_at` is a gate failure (`WAY_BYPASS`), since it would skip both the landing and the
+  feel. `way_on(v, on, spec?, back?, …)` is one way from 0 to 1 that follows a
   boolean, with `back` the quicker spring out.
 - A release hands its speed on: a segmented knob, a switch's knob and a drawer land where their speed would carry them.
   `move_handoff(speed, d)` caps a speed at what the spring can stop by its end (ω · |d|), and takes none of a speed
@@ -254,9 +287,12 @@ out. In each case the room is reserved first, and only an opacity, a turn or a p
 
 ## 9 Press and hover
 
-- A desktop's press is a colour, never a scale. The ground turns a little darker on `m_press_in` the moment the
-  pointer comes down (never as it lifts) and back on `m_press`. Nothing is shrunk, swelled or lifted. An ink ground
-  turns `press_ink_to_canvas` 18% towards the canvas instead (a darkening wash does not show on ink).
+- A press is shown at once, lays nothing out and reads `press_shown()`: that is Layer A. That it is shown as a colour
+  and not a scale is the library's own at this revision, in every look and every feel: the ground turns a little
+  darker on `m_press_in` the moment the pointer comes down (never as it lifts) and back on `m_press`; nothing is
+  shrunk, swelled or lifted. One rule for every ground (`Theme::pressed(base)`): the theme's `press` laid over it, or
+  where that wash would not show (ink, a near-white call to action in dark) the ground turned `press_ink_to_canvas`
+  18% towards the canvas. A brand's colour, a state's solid and a `ButtonStyle` of any tone press by the same rule.
 - Hover is a quieter press: `hover_share` 0.6 of the press's wash, on `m_hover_in` / `m_hover_out` (`Micro`). On rows
   a pointer sweeps (a menu, a table, a list) it is drawn on the very frame, with no way.
 - What a press shows reads `View::press_shown()`, never `pressed()` (`VISUAL_PRESSED`): `press_shown` is the press as
@@ -291,6 +327,8 @@ set again at each phase between pixels.
 ## 11 Reduced motion
 
 `ui::reduced_motion()` (the system's Reduce Motion). Nothing is removed: a state still changes, it stops travelling.
+It is the person's setting and holds over any feel. (`MotionFeel::Instant` is a look's choice and goes further:
+every way there at once with no fade, where reduced motion keeps the fades below.)
 
 | What | With motion reduced |
 |---|---|
@@ -352,7 +390,10 @@ Rules for every motion:
   ground's drawn shape.
 - From where it is drawn (`go_way`), an exit quicker than its entry (`back=`), a reduced form.
 - No way for what a key called up or a pointer sweeps.
-- Inside the library: every moving `NodeWay` through `moved_by_way`; molecules drive, atoms paint.
+- Say `reach` (points a unit of the way moves its farthest edge) and `tint` truthfully: they set where it lands (§10)
+  and whether a `Lively` feel gives it a give (only a way with `reach > 0` moves or sizes something).
+- Inside the library: every moving `NodeWay` through `moved_by_way`, every way set going through `go_way` /
+  `go_way_from` / `put_way_at` (`WAY_BYPASS`); molecules drive, atoms paint.
 
 ## 13 Testing a motion
 
@@ -397,3 +438,9 @@ test "deployment card: opens and folds on the compositor, turned back mid-way, a
 
 A change that should be at once (a highlight, a solid menu) is tested the other way round: at most one frame drawn,
 nothing laid out, then rest.
+
+A motion is tested in the feel it ships in and holds in the others. Give the Tester's window a preset with
+`with_feel(desktop_tokens::MotionFeel::Lively)` and `assert_240hz_budget` passes as it did; the way is slower and
+settles after its give, so step the Tester on (`t.frames(60, ms=16.0)`) before `assert_idle_quiet`. With `Instant`
+the change is whole on its first frames, so test it as a change at once (the card above was run in all three). Switching the feel itself
+lays nothing out and draws nothing (`desktop_ui/src/suite_switch_test.pion`, `desktop_tokens/src/motion_feel_test.pion`).
