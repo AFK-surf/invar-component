@@ -31,7 +31,8 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
      (`HOVER_CLICK_THROUGH`: no transparent control that still catches the click), a hand pointer only on what presses
      (`CURSOR_ON_STATIC`); the focus goes into an overlay and back by `headless::overlay` alone, never handed over in an
      overlay's file (`OVERLAY_FOCUS`); the window's keymap is the app's: no component calls `View::keymap`, which
-     replaces the whole of it (`WINDOW_KEYMAP`).
+     replaces the whole of it (`WINDOW_KEYMAP`); what the pointer chooses is `on_pointer_moved`, never a reaction to
+     `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`).
   8. Optical & multi-line alignment said once (`OPTICAL_LOCAL_FN`, `OPTICAL_LITERAL_DX`, `OPTICAL_DISC_MISSING`: a
      directional or asymmetric glyph alone in a disc or a square says its `optical=` decision, `OPTICAL_AUTO_STACKED`:
      an `Optical::Auto` glyph is never nudged by hand on top, `MULTILINE_MIDDLE_ALIGN`).
@@ -729,6 +730,37 @@ def check_window_keymap(root):
     return faults
 
 
+REACTS_RE = re.compile(r"\breacts\s*(\()")
+REACTS_POINTED_RE = re.compile(r"\(\s*fn\s*\(\s*\)\s*\{[^{}]*(?:\bpointed\s*\(\s*\)|\bpressable_hovered\s*\()")
+# (what only lets go as the pointer leaves: `fn(over) { if !over ...`)
+REACTS_LEAVING_RE = re.compile(r"fn\s*\(\s*(\w+)[^)]*\)\s*(?:->\s*Unit\s*)?\{\s*if\s*!\s*\1\b")
+# What a hover alone lights or tells, choosing nothing, by file.
+POINTER_STILL_LIT = {
+    "a_pressable.pion",  # the hover's own wash
+    "ai_answer.pion",  # a source lit with its words
+    "m_label_value.pion",  # whether the words are cut, for their tip
+    "sidebar_row.pion",  # `on_hover`: the app is told
+}
+
+
+def check_pointer_still(root):
+    """`pointed()` turns true as a row is scrolled under a pointer that stays still: nothing is chosen by it."""
+    faults = []
+    for name, rel, path in _library_sources(root):
+        if name in POINTER_STILL_LIT:
+            continue
+        stripped = cl.read_stripped(path)
+        for m in REACTS_RE.finditer(stripped):
+            call = _balanced_call(stripped, m.start(1))
+            if REACTS_POINTED_RE.match(call) and not REACTS_LEAVING_RE.search(call):
+                faults.append(
+                    f"[POINTER_STILL] {rel}:{_line_at(stripped, m.start())}: a reaction to `pointed()` runs too as the layout puts the "
+                    f"thing under a pointer that stays still; what the pointer chooses is `on_pointer_moved` (a look alone: "
+                    f"`POINTER_STILL_LIT`)"
+                )
+    return faults
+
+
 FIELD_CALL_RE = re.compile(r"\bui::field\s*(\()")
 FIELD_TYPE_ARGS = (("size_by", "field_size_of"), ("line_by", "field_line_of"))
 # (the system's size of words alone, a subtree's own unread: what is measured by it stands still as `WordSize` turns)
@@ -1028,6 +1060,7 @@ CHECKS = (
     check_way_bypass,
     check_overlay_focus,
     check_window_keymap,
+    check_pointer_still,
     check_field_type,
     check_curves_and_presses,
     check_optical_governance,

@@ -170,6 +170,9 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
 - Hover and press are two steps, both from `a_pressable.pion` (`pressable_wash`, `pressable_lift`, `pressable_lit`), never
   `pointed() || press_shown()` written by hand. What is chosen and cannot be chosen again (a radio, a tab, a list's row)
   shows neither.
+- What the pointer chooses (a highlight, a panel, the focus) is `on_pointer_moved`; `pointed()` says only whether a thing
+  itself is lit: it turns true too as a list scrolls or narrows a row under a pointer that stays still, which would take
+  the choice from the keys (`POINTER_STILL`).
 - The focus ring is always whole. A row filling what holds it (`PressFeel::RowWash`) is ringed inside its own box; any
   other control outside, and what clips round it leaves it `focus_ring_room` (or the ring goes on the part that is seen,
   `focus_ring_on`). In a menu or a listbox the active row's ground is the mark; in a text field the caret and its edge.

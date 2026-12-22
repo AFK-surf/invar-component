@@ -554,6 +554,10 @@ def test_window_key_gate():
     assert rc == 0, f"expected a comment and a function of that name to pass:\n{out}"
     rc, out = arch("../../mobile_pages/src/screen.pion", "pub fn Screen(r : view::View, m : view::Keymap) -> view::View { r.keymap(m) }\n")
     assert rc == 1 and "[WINDOW_KEYMAP]" in out, f"expected a page's keymap to fail:\n{out}"
+    rc, out = arch("rows.pion", "pub fn R(r : view::View, s : view::View) -> Unit { r.reacts(fn() { r.pointed() }, fn(now) { if now { s.focus() } }) }\n")
+    assert rc == 1 and "[POINTER_STILL]" in out, f"expected a choice by `pointed()` to fail:\n{out}"
+    rc, out = arch("rows.pion", "pub fn R(r : view::View, s : view::View) -> Unit { r.on_pointer_moved(fn() { s.focus() }) }\n")
+    assert rc == 0, f"expected the pointer's own moving to pass:\n{out}"
 
 
 def test_design_ladder_gates():

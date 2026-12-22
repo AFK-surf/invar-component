@@ -504,6 +504,8 @@ def test_motion_and_curves():
         ("OVERLAY_FOCUS", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int, f : Int) -> Unit { base_overlay_modal(v)\n f.focus() }\n"),
         ("WINDOW_KEYMAP", "packages/desktop_ui/src/tip.pion", "pub fn T(v : Int, m : Int) -> Int { v.keymap(m) }\n"),
         ("WINDOW_KEYMAP", "packages/desktop_ui/src/tip.pion", "pub fn T(v : Int, m : Int) -> Int {\n  v\n  .keymap (m)\n}\n"),
+        ("POINTER_STILL", "packages/desktop_ui/src/rows.pion", "pub fn R(r : Int, s : Int) -> Unit { r.reacts(fn() { r.pointed() }, at_start=false, fn(now : Bool) { if now { s.set(1) } }) }\n"),
+        ("POINTER_STILL", "packages/desktop_ui/src/rows.pion", "pub fn R(r : Int, s : Int) -> Unit {\n  r\n  .reacts (fn() { pressable_hovered(r) }, fn(over) { if over && s.on() { show(s) } })\n}\n"),
         ("FIELD_TYPE_SCALED", "packages/desktop_ui/src/entry.pion", "pub fn E(v : Int, s : Int) -> Int { ui::field(v, size_by=fn() { desktop_tokens::style_size_of(v, s) }, line_by=fn() { desktop_tokens::field_line_of(v, s) }) }\n"),
         ("FIELD_TYPE_SCALED", "packages/desktop_ui/src/entry.pion", "pub fn E(v : Int, s : Int) -> Int { ui::field(v, size_by=fn() { desktop_tokens::field_size_of(v, s) }) }\n"),
         ("FIELD_WEIGHT", "packages/desktop_ui/src/entry.pion", "pub fn E(v : Int, s : Int) -> Int { ui::field(v, size_by=fn() { desktop_tokens::field_size_of(v, s) }, line_by=fn() { desktop_tokens::field_line_of(v, s) }, weight=desktop_tokens::w_regular) }\n"),
@@ -524,6 +526,17 @@ def test_motion_and_curves():
         write_tree(root, files)
         rc, out = run_arch(root)
         assert rc == 0, f"expected a comment and on_key_first to pass:\n{out}"
+        files["packages/desktop_ui/src/rows.pion"] = (
+            "// r.reacts(fn() { r.pointed() }, fn(now) { s.set(1) })\n"
+            "pub fn R(r : Int, s : Int) -> Unit {\n"
+            "  r.on_pointer_moved(fn() { s.set(1) })\n"
+            "  r.reacts(fn() { r.pointed() }, fn(over : Bool) -> Unit { if !over { s.set(0) } })\n"
+            "  r.reacts(fn() { s.get() }, fn(now) { if r.pointed() { s.set(now) } })\n"
+            "}\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected the pointer's own moving, a letting go and another reaction to pass:\n{out}"
 
 
 def test_press_hover_cursor():
