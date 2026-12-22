@@ -742,7 +742,7 @@ test "command: the index's steps and look-ups are cmdk's, over ten thousand choi
   for i = 0; i < 10_000; i = i + 1 {
     items.push(CommandItem::new("k\{i}", "Item \{i}", group=if i < 5000 { "One" } else { "Two" }, disabled=i % 7 == 3 || i == 0 || i == 9999))
   }
-  let entries = headless::cmdk_filter(command_cmdk(items), "")
+  let entries = headless::cmdk_filter(command_cmdk(CommandChoices::of(None, items)), "")
   let ix = command_index_of(0, entries, false, fn(kind) { if kind == command_kind_choice { desktop_tokens::command_row_h } else if kind == command_kind_ruled { desktop_tokens::command_head_ruled_h } else { desktop_tokens::command_head_h } })
   // (two headings, the second after another group)
   assert_eq(ix.rows.length(), 10_002)
@@ -754,7 +754,7 @@ test "command: the index's steps and look-ups are cmdk's, over ten thousand choi
       assert_eq(ix.step(at, true, wraps), headless::cmdk_move(entries, at, headless::CmdkMove::NextItem, wraps~))
       assert_eq(ix.step(at, false, wraps), headless::cmdk_move(entries, at, headless::CmdkMove::PrevItem, wraps~))
     }
-    assert_eq(ix.keep(at), headless::cmdk_keep(entries, at))
+    assert_eq(ix.keep(ix, at), headless::cmdk_keep(entries, at))
   }
   // (a row's place and how far down it stands, looked up)
   match ix.row_at.get(5000) {
@@ -920,4 +920,96 @@ test "command: more choices than show run to the palette's own foot, never cut s
     if d.clips && d.w > 400.0 && d.radius == 0.0 && d.y + d.h > list { list = d.y + d.h }
   }
   debug_assert(test_support_near(list, card, tol=1.0), "the list ends at \{list}, the palette at \{card}")
+}
+
+///| A palette of `names` with scopes, what is chosen in `log`.
+fn command_test_palette(p : view::View, names : signals::Signal[Array[String]], log : signals::Ref[Array[String]]) -> Unit {
+  let within = signals::signal(0)
+  let _ = Command(
+    p,
+    items=fn() {
+      let out : Array[CommandItem] = []
+      for n in names.get() {
+        out.push(CommandItem::new(n, n))
+      }
+      out
+    },
+    on_select=fn(k) { log.v.push(k) },
+    scopes=CommandScopes::new(fn() { ["All", "Files", "People"] }, selected=fn() { within.get() }, on_select=fn(i) { within.set(i) }),
+  )
+}
+
+test "command: a choice held as it goes is nobody's as it is let go, though another came to its place, in a short list and in a long one scrolled down; the highlight stays on its own" {
+  test_support_both_ways(fn(dir, hold) {
+    for n in [3, 400] {
+      let all : Array[String] = []
+      for i in 0..<n {
+        all.push("Item \{i}")
+      }
+      let names = signals::signal(all)
+      let log : signals::Ref[Array[String]] = signals::ref_new([])
+      let t = test_support_scene(dir, fn(p) { command_test_palette(p, names, log) })
+      let held = if n == 3 { 1 } else { 200 }
+      if n > 3 {
+        t.wheel(test_support_words(t, "Item 3").x, test_support_words(t, "Item 3").y, desktop_tokens::command_row_h * 197.0)
+        desktop_audit::walk_on(t, 60)
+      }
+      let d = test_support_words(t, "Item \{held}")
+      let x = d.x + d.w / 2.0
+      t.press_at(x, d.y + 4.0)
+      let _ = t.frames(4, ms=16.0)
+      // (one comes just where it was: as many choices as before, the highlighted one still there)
+      let now = all.copy()
+      now[held] = "New"
+      names.set(now)
+      let _ = t.frames(4, ms=16.0)
+      hold(test_support_near(test_support_words(t, "New").y, d.y, tol=1.0), "\{n}: the new one is not in its place")
+      t.release(x, d.y + 4.0)
+      desktop_audit::walk_on(t, 20)
+      hold(log.v.length() == 0, "\{n}: \{log.v.join(", ")} chosen")
+      t.dispose()
+    }
+  })
+}
+
+test "command: the highlight goes with its choice as others come before it, and Return chooses it" {
+  let names = signals::signal(["Alpha", "Beta", "Gamma"])
+  let log : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = test_support_scene(TextDirection::Ltr, fn(p) { command_test_palette(p, names, log) })
+  test_support_tab_to(t, "Command")
+  t.key(ui::key_code_down)
+  names.set(["Aaron", "Alpha", "Alpha", "Beta", "Gamma"])
+  desktop_audit::walk_on(t, 20)
+  t.key(ui::key_code_enter)
+  assert_eq(log.v, ["Beta"])
+}
+
+test "command: typed with the keys on a scope, the words go to the search line and the keys with them; Space is the scope's" {
+  test_support_both_ways(fn(dir, hold) {
+    let log : signals::Ref[Array[String]] = signals::ref_new([])
+    let t = test_support_scene(dir, fn(p) { command_test_palette(p, signals::signal(["Alpha", "Beta", "Gamma"]), log) })
+    test_support_tab_to(t, "Radio")
+    t.key(ui::key_space)
+    hold(test_support_focus(t).contains("Radio"), "Space: on \{test_support_focus(t)}")
+    t.key(ui::key_of_char('g'), mods=ui::mod_shift_key)
+    t.type_text("am")
+    desktop_audit::walk_on(t, 30)
+    hold(test_support_focus(t).contains("TextField"), "typed: on \{test_support_focus(t)}")
+    hold(t.find("Gam") is Some(_) && t.find("Alpha") is None, "not narrowed by \"Gam\"")
+    t.tab()
+    t.key(ui::key_code_backspace)
+    desktop_audit::walk_on(t, 30)
+    hold(test_support_focus(t).contains("TextField"), "Backspace: on \{test_support_focus(t)}")
+    t.type_text("mma")
+    t.key(ui::key_code_enter)
+    hold(log.v == ["Gamma"], "chosen: \{log.v.join(", ")}")
+    t.dispose()
+  })
+}
+
+test "command: a choice's group and key are never taken for another's key said again" {
+  let items = [CommandItem::new("x", "One"), CommandItem::new("x", "Three"), CommandItem::new("1", "Two", group="x")]
+  let a = CommandChoices::of(None, items)
+  let b = CommandChoices::of(Some(a), [items[0], items[2]])
+  assert_eq(b.ids.ids, [a.ids.ids[0], a.ids.ids[2]])
 }

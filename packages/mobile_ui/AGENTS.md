@@ -196,6 +196,8 @@ Each component test covers, where it applies: sizes from `docs/mobile/CATALOG.md
   them `words~ : () -> XWords`. A sentence with a number or a name in it is a function, never joined from pieces. Turning
   the language lays out once. `m_words_language_test.pion` takes the rows of `m_words_follow_test.pion` in Chinese and
   fails any English left. The desktop has a table of its own: one thing said by both is said alike in both.
+- What a finger holds is known by its own key, never by its place: a list whose rows are taken again for others
+  (`scrolls_reused`) asks `follow_hand` which row the finger went down on; that one gone, letting go does nothing.
 - Anything pressable has a name (`headless::button`, or `.says(...)`).
 - Non-public top-level names carry their file's prefix, so files in one package never clash.
 

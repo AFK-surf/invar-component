@@ -59,7 +59,8 @@ pub struct CommandItem {
 
 ///| The scopes a palette looks through (All, Files, People…), a row of chips under its search line, one chosen: `names`
 ///| each one's words (followed), `selected` the one chosen (followed), `on_select` told another as it is chosen (the caller's
-///| `items` then say what it holds; the keys stay in the search line), `label` what a screen reader calls the row.
+///| `items` then say what it holds; the keys stay in the search line, and what is typed on a scope goes to it, the keys
+///| too), `label` what a screen reader calls the row.
 pub struct CommandScopes {
   names : () -> Array[String]
   selected : () -> Int
@@ -101,16 +102,44 @@ pub fn CommandItem::new(
 }
 
 ///| A row of the list: a group's heading (its name, and whether it comes after another group: the taller room),
-///| or a choice (where it is among the palette's choices).
+///| or a choice (its number: `CommandChoices`).
 #derive(Eq)
 enum CommandRow {
   CommandHead(String, Bool)
   CommandChoice(Int)
 }
 
-///| The key of row `i` of the list (`row`): a choice's where it is among the palette's choices (`0` on), a heading's
-///| below `0`, saying where it is among the rows and whether it comes after another group (so a key's kind, its height, never
-///| changes).
+///| A palette's choices, and the number each is known by (`FollowIds`: by its group and its key).
+struct CommandChoices {
+  items : Array[CommandItem]
+  ids : FollowIds
+}
+
+///| `items` as a palette's choices, `last` the ones it had.
+fn CommandChoices::of(last : Option[CommandChoices], items : Array[CommandItem]) -> CommandChoices {
+  let keys : Array[String] = Array::with_capacity(items.length())
+  for it in items {
+    // (parted by another mark than `FollowIds` tells the same key said again by)
+    keys.push(if it.group == "" { it.key } else { "\{it.group}\u{1}\{it.key}" })
+  }
+  let had = match last {
+    Some(l) => Some(l.ids)
+    None => None
+  }
+  CommandChoices::{ items, ids: FollowIds::of(had, keys) }
+}
+
+///| The choice numbered `id`, while it is there.
+fn CommandChoices::get(self : CommandChoices, id : Int) -> Option[CommandItem] {
+  match self.ids.at.get(id) {
+    Some(i) => Some(self.items[i])
+    None => None
+  }
+}
+
+///| The key of row `i` of the list (`row`): a choice's its number (`0` on), its own while it is there, so one pressed or
+///| lit is never taken for the one that comes to its place; a heading's below `0`, saying where it is among the rows and
+///| whether it comes after another group (so a key's kind, its height, never changes).
 fn command_key_of(i : Int, row : CommandRow) -> Int {
   match row {
     CommandChoice(k) => k
@@ -150,11 +179,11 @@ fn command_kind_h(v : view::View, kind : Int) -> Double {
   row_now(v, h)
 }
 
-///| `items` as cmdk scores them, each keyed by where it is.
-fn command_cmdk(items : Array[CommandItem]) -> Array[headless::CmdkItem[Int]] {
-  let out : Array[headless::CmdkItem[Int]] = Array::with_capacity(items.length())
-  for i, it in items {
-    out.push(headless::cmdk_item(i, it.label, keywords=it.keywords, group=it.group, disabled=it.disabled))
+///| `choices` as cmdk scores them, each keyed by its number.
+fn command_cmdk(choices : CommandChoices) -> Array[headless::CmdkItem[Int]] {
+  let out : Array[headless::CmdkItem[Int]] = Array::with_capacity(choices.items.length())
+  for i, it in choices.items {
+    out.push(headless::cmdk_item(choices.ids.ids[i], it.label, keywords=it.keywords, group=it.group, disabled=it.disabled))
   }
   out
 }
@@ -228,12 +257,18 @@ fn CommandIndex::first(self : CommandIndex) -> Option[Int] {
   if self.valid.length() > 0 { Some(self.valid[0]) } else { None }
 }
 
-///| Where the highlight is once the choices changed: `selected` while it still shows and can be chosen, else the first
-///| that can be (cmdk's `keep`).
-fn CommandIndex::keep(self : CommandIndex, selected : Option[Int]) -> Option[Int] {
+///| Where the highlight is once the choices changed from those of `was`: `selected` while it still shows and can be
+///| chosen; gone, the one now where it stood (the last, past them all), so a list scrolled far down stays there; none
+///| highlighted, the first.
+fn CommandIndex::keep(self : CommandIndex, was : CommandIndex, selected : Option[Int]) -> Option[Int] {
+  let n = self.valid.length()
   match selected {
     Some(k) if self.valid_at.contains(k) => selected
-    _ => self.first()
+    Some(k) => match was.valid_at.get(k) {
+      Some(i) if n > 0 => Some(self.valid[if i < n { i } else { n - 1 }])
+      _ => self.first()
+    }
+    None => self.first()
   }
 }
 
@@ -262,7 +297,7 @@ fn CommandIndex::step(self : CommandIndex, selected : Option[Int], forward : Boo
 ///| What a palette's parts share: its choices (worked out once as they change), what is typed, the index of what it
 ///| shows, the highlighted choice.
 struct CommandState {
-  choices : signals::Computed[Array[CommandItem]]
+  choices : signals::Computed[CommandChoices]
   field : ui::Field
   index : signals::Computed[CommandIndex]
   selected : signals::Signal[Option[Int]]
@@ -279,9 +314,9 @@ fn CommandState::move_by(self : CommandState, forward : Bool) -> Unit {
 ///| The choice highlighted now, where there is one and it can be chosen.
 fn CommandState::chosen(self : CommandState) -> Option[CommandItem] {
   match self.selected.untracked() {
-    Some(i) => {
-      let items = signals::untracked(fn() { self.choices.get() })
-      if i >= 0 && i < items.length() && !items[i].disabled { Some(items[i]) } else { None }
+    Some(id) => match signals::untracked(fn() { self.choices.get() }).get(id) {
+      Some(it) if !it.disabled => Some(it)
+      _ => None
     }
     None => None
   }
@@ -355,7 +390,7 @@ fn command_palette(
     let _ = root.clips(view::Live::Is(true)).shrink(view::Live::Is(0.0))
     said_group(root, label)
     // (the choices, and cmdk's reading of them, worked out once as they change: typing filters what is read already)
-    let choices = signals::computed_ref(fn(_last) { items() }, loc="command choices")
+    let choices = signals::computed_ref(fn(last : Option[CommandChoices]) { CommandChoices::of(last, items()) }, loc="command choices")
     let scored = signals::computed_ref(fn(_last) { command_cmdk(choices.get()) }, loc="command cmdk")
     let index = signals::computed_ref(fn(last : Option[CommandIndex]) {
       let typed = field.text()
@@ -383,10 +418,13 @@ fn command_palette(
       wraps,
     }
     // (what is typed changed: the highlight on the first that can be chosen, the list at its top; the choices changed
-    // else: the highlight kept where it still shows)
+    // else: the highlight kept on its own, or where that stood)
     let typed = signals::ref_new(signals::untracked(fn() { field.text() }))
+    let before = signals::ref_new(signals::untracked(fn() { index.get() }))
     root.reacts(fn() { index.get().seq }, at_start=false, fn(_seq : Int) {
       let ix = signals::untracked(fn() { index.get() })
+      let was = before.v
+      before.v = ix
       let now = signals::untracked(fn() { field.text() })
       if now != typed.v {
         typed.v = now
@@ -395,7 +433,7 @@ fn command_palette(
           st.scroll.put(0.0)
         }
       } else {
-        st.selected.set(ix.keep(st.selected.untracked()))
+        st.selected.set(ix.keep(was, st.selected.untracked()))
       }
     })
     let choose = fn() {
@@ -432,17 +470,22 @@ fn command_extra_h(scopes : Bool, foot : Bool) -> Double {
 fn command_scopes_row(root : view::View, st : CommandState, scopes : CommandScopes) -> Unit {
   let _ = root.box(fn(line : view::View) -> Unit {
     let _ = line.shrink(view::Live::Is(0.0)).height(view::Live::Is(Some(desktop_tokens::command_scopes_h))).lies_along(view::Live::Is(view::Lies::End))
-    let _ = ui::scroll_row(line, fn(row : view::View) -> Unit {
+    search_field_typed_beside(line, st.field)
+    // (a strip as a tab bar's: the chip the keys come to brought whole into sight, its ring with it; it
+    // reaches a ring's room out of what holds it, which is held that much inside the palette's sides)
+    let ring = desktop_tokens::focus_ring_room
+    let _ = line.padding(view::Live::Is((ring, 0.0, ring, 0.0)))
+    let _ = line.box(fn(strip : view::View) -> Unit { let _ = strip_across(strip, at=fn() { None }, fn(content) { let _ = content.box(fn(row : view::View) -> Unit {
       let _ = row.padding(view::Live::By(fn() {
         let p = desktop_tokens::command_pad + desktop_tokens::theme(row).gap(desktop_tokens::command_row_pad)
         (p, 0.0, p, 0.0)
-      }))
+      })).margin(view::Live::Is((-ring, 0.0, -ring, 0.0)))
       let _ = ChoiceChips(row, labels=scopes.names, selected=scopes.selected, on_select=fn(i : Int) {
         (scopes.on_select)(i)
         st.scroll.put(0.0)
         st.selected.set(signals::untracked(fn() { st.index.get().first() }))
       }, label=scopes.label.unwrap_or(fn() { words_here(row).menu.search_in }))
-    }, fill=false, bar=false)
+    }) }) })
   })
 }
 
@@ -519,8 +562,8 @@ fn command_search(
         label_by=label,
         colors_by=fn() { (ink_on(slot, Ink::Primary), ink_on(slot, Ink::Tertiary), desktop_tokens::theme(slot).accent) },
       )
-      // (the palette's one Tab stop: Tab keeps the keys on it, so the keyboard's focus shows as the theme's ring round
-      // its words, inside the palette's own corners, never on a pointer's press; its corner a step of the ladder)
+      // (the keyboard's focus shows as the theme's ring round its words, inside the palette's own corners, never on a
+      // pointer's press; its corner a step of the ladder)
       let _ = focus_ring_round(f, by=f, r=desktop_tokens::command_input_r)
       let _ = f
       .fills_across(view::Live::Is(true))
@@ -593,8 +636,8 @@ fn command_list(root : view::View, st : CommandState, rows : () -> Int, empty : 
   })
 }
 
-///| What a row of the list shows: a group's heading (its name, whether it comes after another group), a choice (where
-///| it is among the palette's choices, and what it is), or nothing (a row past the end, on its way out).
+///| What a row of the list shows: a group's heading (its name, whether it comes after another group), a choice (its
+///| number, and what it is), or nothing (a row past the end, on its way out).
 #derive(Eq)
 enum CommandShown {
   CommandShowsHead(String, Bool)
@@ -605,8 +648,10 @@ enum CommandShown {
 ///| The row keyed `key` of palette `st` as it shows now.
 fn command_shown(st : CommandState, key : Int) -> CommandShown {
   if key >= 0 {
-    let items = st.choices.get()
-    return if key < items.length() { CommandShowsChoice(key, items[key]) } else { CommandShowsNone }
+    return match st.choices.get().get(key) {
+      Some(it) => CommandShowsChoice(key, it)
+      None => CommandShowsNone
+    }
   }
   let rows = st.index.get().rows
   let n = (-key - 1) / 2

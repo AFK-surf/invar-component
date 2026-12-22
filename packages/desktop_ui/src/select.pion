@@ -190,9 +190,10 @@ let select_no_opt : SelectOption = SelectOption::{ value: "", label: "", icon: "
 
 ///| The rows `options` make, in order, of the options `shown` keeps (all where none is said), measured as `look` says:
 ///| a rule where a group changes (never first), the group's head where it has a name, each option. A row's key is the
-///| option's (`4i`), a head's or rule's the option's it stands over (`4i + 1`, `4i + 2`), so a row keeps its key as
-///| others are filtered out.
-pub fn select_rows(options : Array[SelectOption], shown? : Array[Int], look~ : SelectListLook) -> Array[SelectRow] {
+///| option's (`4k`, `k` its number in `ids`: where it is among them, unless said), a head's or rule's the option's it
+///| stands over (`4k + 1`, `4k + 2`), so a row keeps its key as others are filtered out and, its option's number its
+///| own (`select_ids`), as others come and go.
+pub fn select_rows(options : Array[SelectOption], shown? : Array[Int], ids? : Array[Int], look~ : SelectListLook) -> Array[SelectRow] {
   let rows : Array[SelectRow] = []
   let rule_h = select_rule_h(look)
   let mut top = 0.0
@@ -209,21 +210,39 @@ pub fn select_rows(options : Array[SelectOption], shown? : Array[Int], look~ : S
   }
   for i in each {
     let o = options[i]
+    let k = match ids {
+      Some(ids) => ids[i]
+      None => i
+    }
     if last_group != Some(o.group) {
       if last_group is Some(_) {
-        rows.push(SelectRow::{ kind: SelectRowKind::SelectRule, key: 4 * i + 2, top, h: rule_h, opt: select_no_opt })
+        rows.push(SelectRow::{ kind: SelectRowKind::SelectRule, key: 4 * k + 2, top, h: rule_h, opt: select_no_opt })
         top = top + rule_h
       }
       if o.group != "" {
-        rows.push(SelectRow::{ kind: SelectRowKind::SelectHead(o.group), key: 4 * i + 1, top, h: look.head_h, opt: select_no_opt })
+        rows.push(SelectRow::{ kind: SelectRowKind::SelectHead(o.group), key: 4 * k + 1, top, h: look.head_h, opt: select_no_opt })
         top = top + look.head_h
       }
       last_group = Some(o.group)
     }
-    rows.push(SelectRow::{ kind: SelectRowKind::SelectOpt(i), key: 4 * i, top, h: look.row_h, opt: o })
+    rows.push(SelectRow::{ kind: SelectRowKind::SelectOpt(i), key: 4 * k, top, h: look.row_h, opt: o })
     top = top + look.row_h
   }
   rows
+}
+
+///| The number each of `options` (followed) is known by, its own for as long as its value is there (`FollowIds`), let go
+///| with `v`.
+fn select_ids(v : view::View, options : () -> Array[SelectOption]) -> () -> Array[Int] {
+  let ids = signals::computed_ref(fn(last : Option[FollowIds]) {
+    let values : Array[String] = []
+    for o in options() {
+      values.push(o.value)
+    }
+    FollowIds::of(last, values)
+  }, loc="select ids")
+  let _ = v.owns(fn() { ids.dispose() })
+  fn() { ids.get().ids }
 }
 
 ///| How tall all of `rows` stand.
@@ -336,6 +355,26 @@ pub fn select_keep_active(options : Array[SelectOption], rows : Array[SelectRow]
     at
   } else {
     select_edge(options, rows)
+  }
+}
+
+///| `active` (a place among the rows `was`) kept on its row as they are `rows` now, wherever that stands; its row gone, or
+///| one that can no longer be chosen, as `select_keep_active` says.
+fn select_active_follows(options : Array[SelectOption], rows : Array[SelectRow], was : signals::Ref[Array[SelectRow]], active : signals::Signal[Int]) -> Unit {
+  let had = active.untracked()
+  let mut at = had
+  if had >= 0 && had < was.v.length() {
+    let key = was.v[had].key
+    for i, r in rows {
+      if r.key == key {
+        at = i
+      }
+    }
+  }
+  was.v = rows
+  let at = select_keep_active(options, rows, at)
+  if at != had {
+    active.set(at)
   }
 }
 
@@ -907,14 +946,11 @@ fn select_in(
         None => SelectListLook::classic(th)
       }
     }
-    let rows = root.memo(fn() { select_rows(options(), look=look()) })
-    // (its options changed under it: the keys kept on a row it holds)
-    root.reacts(rows, fn(rs : Array[SelectRow]) -> Unit {
-      let at = select_keep_active(signals::untracked(options), rs, active.untracked())
-      if at != active.untracked() {
-        active.set(at)
-      }
-    }, at_start=false)
+    let ids = select_ids(root, options)
+    let rows = root.memo(fn() { select_rows(options(), ids=ids(), look=look()) })
+    // (its options changed under it: the keys kept on the option they were on, else on one it holds)
+    let was = signals::ref_new(signals::untracked(rows))
+    root.reacts(rows, fn(rs : Array[SelectRow]) -> Unit { select_active_follows(signals::untracked(options), rs, was, active) }, at_start=false)
     let close = fn() { open.set(false) }
     // (turned off while it is open: its card goes at once, nothing chosen from it after)
     root.reacts(disabled, fn(off : Bool) -> Unit {
@@ -989,6 +1025,7 @@ fn select_in(
     let prepare = fn() {
       let rs = signals::untracked(rows)
       let at = start()
+      was.v = rs
       active.set(at)
       typeahead.reset()
       if aligned_on && at < 0 {
