@@ -258,8 +258,9 @@ Shadows (`Shadow { blur, dy, ink }`; `blur` is a sigma, half a CSS blur radius) 
 | `Lg` | `shadow_float` | blur 8, dy 4, black 6% | blur 4, dy 3, black 14% | a popover, a card that floats |
 | `Xl` | `shadow_overlay` | blur 18, dy 8, black 10% | blur 16, dy 4, black 19% | a menu, a select's list, a dialog, a palette, a toast |
 
-A surface of a product's own says a step: `Surface(lift=SurfaceLift::Step(ShadowStep::Sm))`; anything else reads
-`theme(v).shadow(step)`. No shadow is `Shadow::none()`. A state of one thing keeps a token of its own, off the ladder: a
+A component's set role reads the theme's name (`theme(v).shadow_float`); a product's own surface says a step:
+`Surface(lift=SurfaceLift::Step(ShadowStep::Sm))`, or `theme(v).shadow(step)`. `shadow_knob` and `SurfaceLift::Knob`
+stay as they are under every finish; `shadow(Md)` and `Step(Md)` turn with it. No shadow is `Shadow::none()`. A state of one thing keeps a token of its own, off the ladder: a
 switch's knob (`shadow_switch`: blur 3, dy 1.5, black 16% in both looks), a slider's knob held (`slider_knob_shadow`), a
 key cap's lip (`kbd_lip`), glass (`liquid_shadow`, `liquid_lens_shadow`).
 
@@ -272,8 +273,8 @@ finish alone. The other finishes (`ShadowStep::finished`), light look:
 | `Soft` (each 2 times as wide, 1.5 as low, 1.2 as deep) | blur 1.5, dy 1.125 | blur 2, dy 1.5 | blur 8, dy 1.5 | blur 16, dy 6 | blur 36, dy 12 | none |
 | `Hard` (no blur, the ink at 90%: `finish_hard_drop`, `finish_hard_ink_share`) | dy 2 | dy 2 | dy 3 | dy 3 | dy 4 | none |
 
-Read a lift from the theme (`theme(v).shadow_float`), never from the table (`ShadowStep::plain`): the finish is in the
-theme. `shadow_float_room` (22pt; `shadow_float_room_up` 10pt over its top: the largest `Lg` lift of any finish in
+Read a lift from the theme, by its name or its step as above, never from the table (`ShadowStep::plain`): the finish is
+in the theme. `shadow_float_room` (22pt; `shadow_float_room_up` 10pt over its top: the largest `Lg` lift of any finish in
 either look) is the room a clipping box leaves so a floating control's shadow inside it is drawn whole, so switching
 the finish lays nothing out. Modal scrim (`modal_scrim(th, tone)`): `ScrimTone::Dim` (the default)
 `modal_scrim_share = 0.7` of `Theme::scrim`; `ScrimTone::Soft` `Theme::scrim_soft()` as it is (a cool light grey in

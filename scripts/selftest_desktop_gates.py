@@ -177,6 +177,7 @@ def test_layer_painting_and_comments():
     for fname, body in [
         ("packages/desktop_tokens/src/bad_paint.pion", "pub fn P(v : Int) -> Int { v.ground(0) }\n"),
         ("packages/desktop_tokens/src/bad_shadow.pion", "pub fn P(v : Int) -> Int { v.shadow(view::Live::Is(1)) }\n"),
+        ("packages/desktop_tokens/src/bad_shadow_fn.pion", "pub fn P(v : Int) -> Int { view::View::shadow(v, view::Live::Is(1)) }\n"),
         ("packages/desktop_tokens/src/bad_jsx.pion", "pub fn P(p : Int, c : Int) -> Int { <ui::Box in={p} bg={c} /> }\n"),
     ]:
         with tempfile.TemporaryDirectory() as td:
@@ -194,6 +195,7 @@ def test_layer_painting_and_comments():
         files["packages/desktop_tokens/src/shadow.pion"] = (
             "pub fn Theme::shadow(self : Theme, step : ShadowStep) -> Shadow { self.shadows[step.index()] }\n"
             "pub fn low(th : Theme) -> Shadow { th.shadow(ShadowStep::Xs) }\n"
+            "pub fn dot(th : Theme, s : ShadowStep) -> Shadow { th.shadow(.Xs).or(th.shadow(s)) }\n"
         )
         write_tree(root, files)
         rc, out = run_layers(root)
@@ -358,6 +360,16 @@ def test_raw_measures_and_ladders():
         ("SHADOW_LADDER", "packages/desktop_tokens/src/m_card.pion", "pub let card_lift : Shadow = Shadow::{ blur: 1, dy: 1, ink: 0 }\n"),
         ("SHADOW_LADDER", "packages/desktop_tokens/src/kbd.pion", "pub let kbd_other : Shadow = Shadow::{ blur: 1, dy: 1, ink: 0 }\n"),
         ("SHADOW_LADDER", "packages/playground/src/desktop_page.pion", "fn a() -> Int { desktop_tokens::Shadow::{ blur: 1, dy: 1, ink: 0 } }\n"),
+        ("SHADOW_LADDER", "packages/desktop_ui/src/a_lift.pion", "fn a(v : Int) -> Int { cast(v, { blur: 8.0, dy: 4.0, ink: if v { 1 } else { 2 } }) }\n"),
+        ("SHADOW_LADDER", "packages/desktop_ui/src/a_lift.pion", "fn a(x : Int) -> Int { desktop_tokens::Shadow::{ ..x, blur: 12.0, dy: 6.0 } }\n"),
+        ("SHADOW_LADDER", "packages/desktop_ui/src/a_lift.pion", "fn a(x : Int) -> Int { cast({ ..x, dy: 6.0 }) }\n"),
+        ("SHADOW_LADDER", "packages/desktop_ui/src/a_lift.pion", "fn a(v : Int) -> Int { v.shadow(view::Live::Is((8.0, 4.0, 0))) }\n"),
+        ("SHADOW_LADDER", "packages/desktop_ui/src/base.pion", "fn other(v : Int) -> Int { v.shadow(view::Live::By(fn() { s })) }\n"),
+        ("SHADOW_LADDER", "packages/playground/src/desktop_page.pion", "fn a(v : Int) -> Int { v.shadow(view::Live::By(fn() { (24.0, 8.0, ink()) })) }\n"),
+        ("SHADOW_LADDER", "packages/playground/src/desktop_page.pion", "fn a(v : Int) -> Int { v.shadow(view::Live::Is((s.blur, 8.0, s.ink))) }\n"),
+        ("SHADOW_LADDER", "packages/playground/src/desktop_page.pion", "fn a(v : Int) -> Int { v.shadow(view::Live::Is((s.blur, -4.0, s.ink))) }\n"),
+        ("SHADOW_LADDER", "packages/playground/src/desktop_page.pion", "fn a(v : Int) -> Int { v.shadow(view::Live::Is((blur_of(th), 4.0, s.ink))) }\n"),
+        ("SHADOW_LADDER", "packages/desktop_ui/src/slider.pion", "fn slider_knob_shadow() -> Int { desktop_tokens::Shadow::{ blur: 1, dy: 1, ink: 0 } }\n"),
         ("WORDS_SCALE", "packages/desktop_ui/src/m_words.pion", "pub fn W(v : Int) -> Double { desktop_tokens::word_w * desktop_tokens::type_scale() }\n"),
     ]
     for code, fname, body in cases_fail:
@@ -410,9 +422,14 @@ def test_raw_measures_and_ladders():
         files["packages/desktop_tokens/src/kbd.pion"] = "pub fn kbd_lip() -> Shadow { Shadow::{ blur: 1, dy: 1, ink: 0 } }\n"
         files["packages/desktop_ui/src/a_ok.pion"] = (
             "fn a(s : Int) -> Int {\n  let f : desktop_tokens::Shadow = { ..s, ink: 0 }\n  let _ = desktop_tokens::Shadow::none()\n"
-            "  paint::DropShadow::{ blur: 1 }\n}\n"
+            "  paint::DropShadow::{ blur: 1 }\n  let _ = desktop_tokens::Shadow::{ ..s, ink: fade(0, 1) }\n"
+            "  pose({ dx: 1, dy: 2 })\n}\n"
         )
-        files["packages/playground/src/mobile_page.pion"] = "fn a() -> Int { mobile_tokens::Shadow::{ blur: 1, dy: 1, ink: 0 } }\n"
+        files["packages/desktop_ui/src/base.pion"] = "pub fn lift(v : Int) -> Int { v.shadow(view::Live::By(fn() { (s.blur, s.dy, s.ink) })) }\n"
+        files["packages/playground/src/mobile_page.pion"] = (
+            "fn a() -> Int { mobile_tokens::Shadow::{ blur: 1, dy: 1, ink: 0 } }\n"
+            "fn b(v : Int) -> Int { v.shadow(view::Live::Is((sh.blur, sh.dy, sh.ink))) }\n"
+        )
         write_tree(root, files)
         rc, out = run_arch(root)
         assert rc == 0, f"expected the shadow table, a named state and a faded shadow to pass:\n{out}"
