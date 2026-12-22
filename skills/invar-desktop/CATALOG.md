@@ -13,6 +13,10 @@ How to read a row:
   `disabled~ : () -> Bool`, `value~ : () -> T`), and so is every word it shows or says, even one that never changes
   (`title=fn() { "Billing" }`): a language chosen while the window is up turns them all. A plain `String` is an id, a
   key or a glyph's name. The signature in the source says which. An `on_*` argument is told the change: the caller owns the state.
+- What a component says of its own (`Close`, `No results`, a chart's names for a screen reader) comes from one table,
+  English unless the app says another: `desktop_ui::provide_words(root, fn() { desktop_ui::Words::zh() })` once at the
+  root, or round a part. One word changed is `{ ..Words::en(), common: { ..CommonWords::en(), close: "Done" } }`; one
+  component's own is its argument (`close_label`, or a group `words=fn() { … }`).
 - `label` is the name a screen reader says and a test finds (`t.tap_by_name`); it is required on anything pressable.
 - A `host` (`DialogHost`, `SheetHost`, `SonnerHost`, …) is made once by the caller and opened from anywhere;
   the component is put once in the window (§ Hosts below).
@@ -389,7 +393,7 @@ CopyWords::zh() -> CopyWords
 
 // command.pion
 CommandItem::new(key : String, label : String, group~ : String = "", glyph~ : String = "", keywords~ : Array[String] = [], mods~ : Array[desktop_tokens::KeyMod] = [], shortcut~ : String = "", disabled~ : Bool = false, detail~ : String = "", mark~ : (String, String) = ("", "")) -> CommandItem
-CommandScopes::new(names : () -> Array[String], selected~ : () -> Int, on_select~ : (Int) -> Unit, label~ : () -> String = fn() { "Scope" }) -> CommandScopes
+CommandScopes::new(names : () -> Array[String], selected~ : () -> Int, on_select~ : (Int) -> Unit, label? : () -> String) -> CommandScopes
 CommandFoot::new(hints~ : () -> Array[(String, String)] = fn() { [] }, tally~ : (Int) -> String = fn(_n) { "" }) -> CommandFoot
 
 // composer_extras.pion
@@ -437,9 +441,9 @@ Person::new(id : String, name : String, detail : String) -> Person
 agent_info(id : String, name : String, role~ : String = "", model~ : String = "", state~ : AgentState = AgentState::AgentIdle, task~ : String = "", load~ : Double = 0.0, beat~ : String = "", runs~ : Int = 0, lead~ : String = "") -> AgentInfo
 
 // m_menu_entry.pion
-MenuEntry::item(label : String, on_press~ : () -> Unit, icon~ : String = "", lead? : (view::View) -> Unit, lead_w~ : Double = desktop_tokens::menu_lead_w, mods~ : Array[desktop_tokens::KeyMod] = [], key~ : String = "", detail~ : String = "", destructive~ : Bool = false, disabled~ : () -> Bool = menu_entry_no) -> MenuEntry
+MenuEntry::item(label : String, on_press~ : () -> Unit, icon~ : String = "", lead? : (view::View) -> Unit, lead_w~ : Double = desktop_tokens::menu_lead_w, mods~ : Array[desktop_tokens::KeyMod] = [], key~ : String = "", detail~ : String = "", destructive~ : Bool = false, disabled~ : () -> Bool = menu_entry_no, note~ : String = "") -> MenuEntry
 MenuEntry::check(label : String, checked~ : () -> Bool, on_toggle~ : (Bool) -> Unit, mods~ : Array[desktop_tokens::KeyMod] = [], key~ : String = "", disabled~ : () -> Bool = menu_entry_no) -> MenuEntry
-MenuEntry::radio(label : String, chosen~ : () -> Bool, on_choose~ : () -> Unit, lead? : (view::View) -> Unit, lead_w~ : Double = desktop_tokens::menu_lead_w, detail~ : String = "", mods~ : Array[desktop_tokens::KeyMod] = [], key~ : String = "", disabled~ : () -> Bool = menu_entry_no) -> MenuEntry
+MenuEntry::radio(label : String, chosen~ : () -> Bool, on_choose~ : () -> Unit, lead? : (view::View) -> Unit, lead_w~ : Double = desktop_tokens::menu_lead_w, detail~ : String = "", mods~ : Array[desktop_tokens::KeyMod] = [], key~ : String = "", disabled~ : () -> Bool = menu_entry_no, note~ : String = "", face? : (view::View, () -> Bool, () -> Bool) -> Unit) -> MenuEntry
 MenuEntry::sub(label : String, entries~ : Array[MenuEntry], icon~ : String = "", lead? : (view::View) -> Unit, lead_w~ : Double = desktop_tokens::menu_lead_w, mods~ : Array[desktop_tokens::KeyMod] = [], key~ : String = "", disabled~ : () -> Bool = menu_entry_no) -> MenuEntry
 MenuEntry::header(title : String) -> MenuEntry
 MenuEntry::rule() -> MenuEntry
@@ -531,6 +535,12 @@ toolbar_separator() -> ToolbarItem
 // tree_view.pion
 TreeNode::new(id : String, title : String, glyph~ : String = "", children~ : Array[TreeNode] = [], accent? : desktop_tokens::AccentColor) -> TreeNode
 
+// words.pion
+provide_words(v : view::View, words : () -> Words) -> Unit
+words_here(v : view::View) -> Words
+Words::en() -> Words
+Words::zh() -> Words
+
 // wizard_stepper.pion
 WizardStep::new(id : String, title : String, detail~ : String = "") -> WizardStep
 ```
@@ -544,13 +554,13 @@ window's root wherever it is put, so nothing that clips its parent cuts it.
 ```pion
 // alert_dialog.pion
 AlertDialogHost::new() -> AlertDialogHost
-AlertDialogHost::show(self : AlertDialogHost, title~ : () -> String, message~ : () -> String = fn() { "" }, confirm_label~ : () -> String, on_confirm~ : () -> Unit, cancel_label~ : () -> String = fn() { "Cancel" }, on_cancel~ : () -> Unit = fn() { () }, destructive~ : Bool = true, icon? : String) -> Unit
+AlertDialogHost::show(self : AlertDialogHost, title~ : () -> String, message~ : () -> String = fn() { "" }, confirm_label~ : () -> String, on_confirm~ : () -> Unit, cancel_label? : () -> String, on_cancel~ : () -> Unit = fn() { () }, destructive~ : Bool = true, icon? : String) -> Unit
 AlertDialogHost::close(self : AlertDialogHost) -> Unit
 AlertDialogHost::is_open(self : AlertDialogHost) -> Bool
 
 // dialog.pion
 DialogHost::new() -> DialogHost
-DialogHost::show(self : DialogHost, title~ : () -> String, message~ : () -> String = fn() { "" }, detail~ : () -> Array[(String, String)] = fn() { [] }, actions~ : Array[DialogAction], close_label~ : () -> String = fn() { "Close" }, body? : (view::View) -> Unit, size~ : desktop_tokens::DialogSize = desktop_tokens::DialogSize::Standard) -> Unit
+DialogHost::show(self : DialogHost, title~ : () -> String, message~ : () -> String = fn() { "" }, detail~ : () -> Array[(String, String)] = fn() { [] }, actions~ : Array[DialogAction], close_label? : () -> String, body? : (view::View) -> Unit, size~ : desktop_tokens::DialogSize = desktop_tokens::DialogSize::Standard) -> Unit
 DialogHost::set_message(self : DialogHost, message : () -> String) -> Unit
 DialogHost::set_detail(self : DialogHost, detail : () -> Array[(String, String)]) -> Unit
 DialogHost::close(self : DialogHost) -> Unit
@@ -569,7 +579,7 @@ FloatLayer::new() -> FloatLayer
 FloatLayer::holds(self : FloatLayer, owner : view::View, make : (view::View) -> Unit) -> Unit
 
 // markdown_editor.pion
-MarkdownEditorHost::new(markdown~ : String = "", title~ : String = "", people~ : Array[MentionPerson] = [], words~ : MarkdownEditorWords = MarkdownEditorWords::en()) -> MarkdownEditorHost
+MarkdownEditorHost::new(markdown~ : String = "", title~ : String = "", people~ : Array[MentionPerson] = [], words? : () -> MarkdownEditorWords) -> MarkdownEditorHost
 MarkdownEditorHost::markdown(self : MarkdownEditorHost) -> String
 
 // message.pion
@@ -581,7 +591,7 @@ MessageScrollerHost::at_end(self : MessageScrollerHost) -> Bool
 // morph_tray.pion
 TrayStep::new(key : String, title~ : () -> String, wide~ : Bool = false, answers~ : Array[DialogAction] = [], build~ : (view::View, TrayHost) -> Unit) -> TrayStep
 TrayHost::new() -> TrayHost
-TrayHost::open(self : TrayHost, first : TrayStep, close_label~ : () -> String = fn() { "Close" }, back_label~ : () -> String = fn() { "Back" }) -> Unit
+TrayHost::open(self : TrayHost, first : TrayStep, close_label? : () -> String, back_label? : () -> String) -> Unit
 TrayHost::push(self : TrayHost, step : TrayStep) -> Unit
 TrayHost::replace(self : TrayHost, step : TrayStep) -> Unit
 TrayHost::back(self : TrayHost) -> Unit
@@ -591,7 +601,7 @@ TrayHost::step(self : TrayHost) -> Option[String]
 
 // share_dialog.pion
 ShareDialogHost::new() -> ShareDialogHost
-ShareDialogHost::show(self : ShareDialogHost, title~ : () -> String = fn() { "Share" }, message~ : () -> String = fn() { "" }, link~ : () -> String, actions~ : Array[ShareAction] = [], copy_label~ : () -> String = fn() { "Copy link" }) -> Unit
+ShareDialogHost::show(self : ShareDialogHost, title? : () -> String, message~ : () -> String = fn() { "" }, link~ : () -> String, actions~ : Array[ShareAction] = [], copy_label? : () -> String) -> Unit
 ShareDialogHost::close(self : ShareDialogHost) -> Unit
 ShareDialogHost::is_open(self : ShareDialogHost) -> Bool
 ShareDialogHost::copied(self : ShareDialogHost) -> Bool

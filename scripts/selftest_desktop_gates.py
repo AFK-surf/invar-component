@@ -55,9 +55,12 @@ def base_fixture():
         "packages/desktop_tokens/src/m_row.pion": "pub let row_gap : Double = sp_8\n",
         # (its words followed, what nobody reads plain: green under `WORDS_FOLLOW`)
         "packages/desktop_ui/src/worded.pion": (
-            "pub fn Worded(\n  parent : view::View,\n  label~ : () -> String = fn() { \"Close, now\" },\n  id~ : String,\n"
+            "pub fn Worded(\n  parent : view::View,\n  label~ : () -> String = fn() { words_here(parent).common.close },\n  id~ : String,\n"
             "  icon? : String,\n  chosen~ : () -> Array[String],\n  on_pick~ : (String) -> Unit,\n) -> view::View { parent }\n"
-            "pub fn worded_key(label : String) -> String { label }\n"
+            "pub fn worded_key(label : String) -> String { \"\\{label} last\" }\n"
+            "pub fn WordedWords::en() -> WordedWords {\n  WordedWords::{ close: \"Close\" }\n}\n"
+            "pub fn WordedWords::zh() -> WordedWords {\n  WordedWords::{ close: \"关闭\" }\n}\n"
+            "fn worded_seen(v : view::View) -> Unit { let _ = v.memo(fn() { 1 }, loc=\"worded made here\") }\n"
         ),
         "packages/desktop_ui/pion.toml": (
             '[package]\nname = "desktop_ui"\n[dependencies]\ndesktop_tokens = { workspace = true }\n'
@@ -523,6 +526,10 @@ def test_motion_and_curves():
         ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn CardHost::show(self : CardHost, message : String) -> Unit { () }\n"),
         ("WORDS_NONE_ONCE", "packages/desktop_ui/src/card.pion", 'pub fn Card(parent : view::View, note~ : () -> String) -> view::View { if signals::untracked(note) != "" { row(parent) }\n parent }\n'),
         ("WORDS_NONE_ONCE", "packages/desktop_ui/src/card.pion", 'fn card_note(row : view::View, note : () -> String) -> Unit { if untracked(note) == "" { return }\n () }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_close(parent : view::View) -> Unit { let _ = Button(parent, label=fn() { "Close" }) }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_count(n : Int) -> String { "\\{n} selected" }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_state(name : String) -> String { "\\{name}, required" }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'pub fn CardWords::en() -> CardWords {\n  CardWords::{ close: "Close" }\n}\n'),
         # (a name the list keeps for one component is no other's)
         ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn Card(parent : view::View, leading? : String) -> view::View { parent }\n"),
     ]
