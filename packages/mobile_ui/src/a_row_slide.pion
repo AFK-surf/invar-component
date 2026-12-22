@@ -8,12 +8,13 @@
 ///| their widths), and a change of its keys is worked out once for all of them (`O(n)` a change, not `O(n)` a cell).
 ///| A cell new to the row is not laid out yet as the change comes: those it moved wait for its width, then slide all
 ///| at once, so one put in front never sets the others off from a place it did not take. A key gone takes its width
-///| with it once the change it went in is worked out. Only the cells in sight and a screen's width each side of it are
-///| made (`row_slide_each`, by `AcrossSpans`), the first and the last of them standing off for those that are not, so a
-///| row of a thousand costs as one of a screenful. One come out otherwise than it was counted ahead of what is in sight
-///| moves nothing in sight (`RowSlide::off`); Invar carries a glide, a spring and a finger on over that down a column
-///| alone (`Scroll::grew_above`), so until a row has it a glide back to the very start over what was never laid out ends
-///| as far off it as that came out otherwise than counted. One being taken away (`leaving`) sets those after it off at once,
+///| with it once the change it went in is worked out. A row of `across_whole_most` or fewer is made whole; of a longer
+///| one only the cells in sight and a screen's width each side of it (`row_slide_each`, by `AcrossSpans`), the first and
+///| the last of them standing off for those that are not, so a row of a thousand costs as one of a screenful. One come
+///| out otherwise than it was counted ahead of what is in sight moves nothing in sight (`RowSlide::off`); Invar carries a
+///| glide, a spring and a finger on over that down a column alone (`Scroll::grew_above`), so until a row has it a glide
+///| back to the very start over what was never laid out ends as far off it as that came out otherwise than counted. One
+///| being taken away (`leaving`) sets those after it off at once,
 ///| while it shrinks, not once it has gone.
 
 import "mobile_tokens"
@@ -28,9 +29,10 @@ pub struct RowSlide {
   widths : Map[String, Double]
   ways : Map[String, (motion::NodeWay, view::View)]
   keys : signals::Ref[Array[String]]
-  // (where the cells stood before a change still waiting for a new cell's width, and how many it waits for)
-  stood : signals::Ref[Option[Map[String, Double]]]
-  waits : signals::Ref[Int]
+  // (the keys before a change still waiting for new cells' widths, as wide as those laid out were, and the keys it waits
+  // for)
+  stood : signals::Ref[Option[(Array[String], Map[String, Double])]]
+  waits : Map[String, Bool]
   // (what one not laid out yet is counted at: as wide as the first laid out come out one with another; before them, what
   // the row says one mostly is)
   wide : RowSlideWide
@@ -65,10 +67,11 @@ pub fn row_slide_xs(keys : Array[String], width_of : (String) -> Double, gap : D
   at
 }
 
-///| The things `items` says (followed) along `row` (what `sc` scrolls across), `gap` apart, each kept by its `key`:
-///| those in sight and within a screen's width of it made by `make` in a cell of their own, given the thing (followed),
-///| the row's slides (`RowSlide::cell` said once of what is drawn) and whether it has come since the row was made.
-///| `wide`: how wide they are.
+///| The things `items` says (followed) along `row` (what `sc` scrolls across), `gap` apart, each kept by its `key` (one
+///| said again is let be, as `View::each` does): all of them, or of more than `across_whole_most` those in sight and
+///| within a screen's width of it, made by `make` in a cell of their own, given the thing (followed), the row's slides
+///| (`RowSlide::cell` said once of what is drawn) and whether it has come since the row was made. `wide`: how wide they
+///| are.
 fn row_slide_each[T : Eq](
   row : view::View,
   sc : view::Scroll,
@@ -78,7 +81,7 @@ fn row_slide_each[T : Eq](
   wide~ : RowSlideWide,
   make~ : (view::View, signals::Signal[T], RowSlide, Bool) -> Unit,
 ) -> Unit {
-  let all = signals::computed_ref(fn(_was : Option[Array[T]]) -> Array[T] { items() })
+  let all = signals::computed_ref(fn(_was : Option[Array[T]]) -> Array[T] { row_slide_once(items(), key) })
   let keys = fn() -> Array[String] {
     let out : Array[String] = []
     for x in all.get() {
@@ -93,13 +96,16 @@ fn row_slide_each[T : Eq](
     ways: Map::new(),
     keys: signals::ref_new(signals::untracked(keys)),
     stood: signals::ref_new(None),
-    waits: signals::ref_new(0),
+    waits: Map::new(),
     wide,
     guess: signals::ref_new(None),
     off,
     measured: signals::signal(0),
     came: Map::new(),
-    window_of: fn(spans) { across_window_range(spans, sc.drawn_now() + off.v, 0.0, row.window_w()) },
+    window_of: fn(spans) {
+      let n = spans.count()
+      if n <= across_whole_most { (0, n) } else { across_window_range(spans, sc.drawn_now() + off.v, 0.0, row.window_w()) }
+    },
   }
   row.reacts(keys, at_start=false, fn(now : Array[String]) { s.changed(now) })
   // (how much of what it is off by has been put into the scroll, in all)
@@ -118,9 +124,10 @@ fn row_slide_each[T : Eq](
       }
       _ => ()
     }
-    // (none left: what comes next starts where the row does)
+    // (none left: what comes next starts where the row does, counted by its own)
     if now.length() == 0 {
       off.v = 0.0
+      s.guess.v = None
     }
     of_items.v = Some(now)
     sp
@@ -143,6 +150,18 @@ fn row_slide_each[T : Eq](
   // (the row laid out anew as far along as it is scrolled anew, in that one frame: nothing drawn elsewhere)
   let _ = row.lays_anew(view::Live::By(fn() { put.get() }))
   let window = row.memo(fn() { (s.window_of)(spans.get()) })
+  // (one waited for that is not to be made any more is not waited for)
+  row.reacts(window, at_start=false, fn(w : (Int, Int)) {
+    let made : Map[String, Bool] = Map::new()
+    for i = w.0; i < w.1 && i < s.keys.v.length(); i = i + 1 {
+      made.set(s.keys.v[i], true)
+    }
+    for k in s.waits.keys() {
+      if !made.contains(k) {
+        s.waited(k)
+      }
+    }
+  })
   // (the first and the last made stand off as far as those before and after them go)
   let ends = row.memo(fn() {
     let (lo, hi) = window()
@@ -179,6 +198,20 @@ fn row_slide_each[T : Eq](
   )
 }
 
+///| `items` with each `key` once, the first of it.
+fn row_slide_once[T](items : Array[T], key : (T) -> String) -> Array[T] {
+  let had : Map[String, Bool] = Map::new()
+  let out : Array[T] = []
+  for x in items {
+    let k = key(x)
+    if !had.contains(k) {
+      had.set(k, true)
+      out.push(x)
+    }
+  }
+  if out.length() == items.length() { items } else { out }
+}
+
 ///| How wide `key` was laid out last (before it was, as wide as it is counted: `RowSlide::guess`).
 pub fn RowSlide::width_of(self : RowSlide, key : String) -> Double {
   match self.wide {
@@ -213,8 +246,17 @@ fn RowSlide::knows(self : RowSlide, key : String) -> Bool {
 fn RowSlide::changed(self : RowSlide, now : Array[String]) -> Unit {
   // (a change while one waits keeps the first snapshot: where they were drawn from)
   let stood = match self.stood.v {
-    Some(m) => m
-    None => row_slide_xs(self.keys.v, fn(k) { self.width_of(k) }, self.gap)
+    Some(had) => had
+    None => {
+      let wide : Map[String, Double] = Map::new()
+      for k in self.keys.v {
+        match self.widths.get(k) {
+          Some(w) => wide.set(k, w)
+          None => ()
+        }
+      }
+      (self.keys.v, wide)
+    }
   }
   let before : Map[String, Bool] = Map::new()
   for k in self.keys.v {
@@ -234,31 +276,48 @@ fn RowSlide::changed(self : RowSlide, now : Array[String]) -> Unit {
   for k in gone {
     self.widths.remove(k) |> ignore
   }
-  // (what comes where it is made, and those of them waited for: never one out of sight, which is not laid out)
+  // (what comes where it is made, and those of them waited for, with those still waited for since the change before:
+  // never one that is not made, which is not laid out)
   self.came.clear()
-  let mut waits = 0
+  let waited = self.waits.keys()
+  self.waits.clear()
   let (lo, hi) = signals::untracked(fn() { (self.window_of)(self.spans_of(now)) })
   for i in lo..<hi {
     let k = now[i]
     if !before.contains(k) {
       self.came.set(k, true)
-      if !self.knows(k) {
-        waits = waits + 1
-      }
+    }
+    if !self.knows(k) && (!before.contains(k) || waited.contains(k)) {
+      self.waits.set(k, true)
     }
   }
-  if waits == 0 {
-    self.stood.v = None
-    self.waits.v = 0
-    self.slide(stood)
-  } else {
-    self.stood.v = Some(stood)
-    self.waits.v = waits
+  self.stood.v = Some(stood)
+  self.slide_once_known()
+}
+
+///| `key` is waited for no more: it is laid out, or will not be.
+fn RowSlide::waited(self : RowSlide, key : String) -> Unit {
+  if self.waits.contains(key) {
+    self.waits.remove(key) |> ignore
+    self.slide_once_known()
   }
 }
 
-///| Each cell that stood elsewhere in `stood` drawn from there, going home.
-fn RowSlide::slide(self : RowSlide, stood : Map[String, Double]) -> Unit {
+///| The cells a change moved set going, once none is waited for.
+fn RowSlide::slide_once_known(self : RowSlide) -> Unit {
+  match self.stood.v {
+    Some(stood) if self.waits.length() == 0 => {
+      self.stood.v = None
+      self.slide(stood)
+    }
+    _ => ()
+  }
+}
+
+///| Each cell that stood elsewhere among `had` (its keys, as wide as they were) drawn from there, going home. One laid out
+///| only since stood as wide as it came out: what is in sight was kept where it is over that already (`off`).
+fn RowSlide::slide(self : RowSlide, had : (Array[String], Map[String, Double])) -> Unit {
+  let stood = row_slide_xs(had.0, fn(k) { had.1.get(k).unwrap_or(self.width_of(k)) }, self.gap)
   let at = row_slide_xs(self.keys.v, fn(k) { self.width_of(k) }, self.gap)
   for k in self.keys.v {
     match (stood.get(k), at.get(k), self.ways.get(k)) {
@@ -320,26 +379,18 @@ pub fn RowSlide::cell(self : RowSlide, cell : view::View, key : String) -> Unit 
   })
   if self.wide is About(_) {
     let stop = cell.on_layout(fn(_x : Double, _y : Double, w : Double, _h : Double) {
-      let fresh = self.widths.get(key) is None
       if self.widths.get(key) != Some(w) {
         self.widths.set(key, w)
         self.measured.set(self.measured.untracked() + 1)
       }
       // (the last new cell laid out: those it moved slide now)
-      if fresh && self.waits.v > 0 {
-        self.waits.v = self.waits.v - 1
-        if self.waits.v == 0 {
-          match self.stood.v {
-            Some(stood) => {
-              self.stood.v = None
-              self.slide(stood)
-            }
-            None => ()
-          }
-        }
-      }
+      self.waited(key)
     })
     let _ = cell.owns(stop)
   }
-  let _ = mobile_tokens::moved_by_way(cell, way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (way.value_at(t), 0.0) })
+  let _ = mobile_tokens::moved_by_way(cell, way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+    // (along the row, whichever way it reads)
+    let x = way.value_at(t)
+    (if signals::untracked(fn() { cell.dir_is_rtl() }) { -x } else { x }, 0.0)
+  })
 }
