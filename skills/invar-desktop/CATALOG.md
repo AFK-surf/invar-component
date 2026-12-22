@@ -579,7 +579,7 @@ FloatLayer::new() -> FloatLayer
 FloatLayer::holds(self : FloatLayer, owner : view::View, make : (view::View) -> Unit) -> Unit
 
 // markdown_editor.pion
-MarkdownEditorHost::new(markdown~ : String = "", title~ : String = "", people~ : Array[MentionPerson] = [], words? : () -> MarkdownEditorWords) -> MarkdownEditorHost
+MarkdownEditorHost::new(markdown~ : String = "", title~ : String = "", people~ : () -> Array[MentionPerson] = fn() { [] }, words? : () -> MarkdownEditorWords) -> MarkdownEditorHost
 MarkdownEditorHost::markdown(self : MarkdownEditorHost) -> String
 
 // message.pion

@@ -63,8 +63,6 @@ ARRAYS_FOLLOW_NOT_DATA = {
         "Alert.actions", "Banner.actions", "DataTable.actions", "DialogHost::show.actions", "Drawer.actions", "Item.actions",
         "ShareDialogHost::show.actions", "Sheet.actions", "DatePicker.presets", "DateRangePicker.presets", "Calendar.presets", "RangeCalendar.presets",
         "InputGroup.start", "InputGroup.end",
-        # (data still read once here, where the mobile library's follows: to be `() -> Array[T]` too, and out of this list)
-        "VoiceBubble.levels", "MarkdownEditorHost::new.people",
         # (what moves with it)
         "slid_along.also", "reshape_go.inside", "reshape_go.lines",
         "FilterMenu.open",
