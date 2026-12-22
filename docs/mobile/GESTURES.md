@@ -145,9 +145,14 @@ Everything a finger does, a keyboard and a screen reader do too, from the shared
   arrows a step, Page Up and Page Down a larger one, Home and End the ends; a screen reader's swipe up or down a step.
   In a row of places (a wheel, an index, a carousel: `adjustable_places`) down and right go to the one drawn after, up
   and left to the one before; standing on none, any key but End goes to the first.
-- **A menu** has the focus each time it opens (a popover, the attach panel too), on its way out or from a row of another
-  menu as well, no row lit yet, and gives it back to what opened it as it sets out to go: up and down (left and right in a capsule) go round its rows, Home and End to the first and last, a letter
-  to the next row beginning with it, Return and Space press; right opens a row's own menu, left goes back.
+- **What opens over a screen** says where the focus goes each time it opens (`OverlayFocus`, which `base_overlay_modal` asks
+  for), and gives it back to what opened it as it sets out to go; the page under it never scrolls for that. `First`: the first in its card that takes it (a sheet, a
+  dialog, a popover, a tray's step, a photograph, a dock window), or the card itself where that is a field, so a finger's
+  opening brings up no keyboard. `This`: the one it names, a menu's card, the field an alert or an option form asks for.
+  `Keeps`: where it is (a list beside the field that narrows it).
+- **A menu** has it with no row lit yet: up and down (left and right in a capsule) go round its rows, Home and End to the
+  first and last, a letter to the next row beginning with it, Return and Space press; right opens a row's own menu, left
+  goes back.
 - **A swipe row**: the arrow the row moves along opens a side, its first action focused; `Escape`, the arrow back or an
   action closes it, the focus back on the row. A screen reader has a button a side, named by its actions.
 

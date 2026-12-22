@@ -128,8 +128,11 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   window's (`scripts/check_mobile_arch.py`: `WINDOW_KEY`): an overlay's Escape (`base.pion`), a docked window's, an
   open action button's and a showing tip's (`tooltip.pion`), no other. The window's keymap is the app's: `View::keymap`
   replaces all of it, so no component calls it (`WINDOW_KEYMAP`). What a pointer chooses is `on_pointer_moved`, never a
-  reaction to `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`). A menu's layer
-  gives it the focus each time it opens and gives it back as it sets out to go (`menu_keys`' `MenuFocus::Layer`). What a finger cannot see (a tray closed, a page not chosen) takes no focus.
+  reaction to `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`).
+  What opens over a screen says where the focus goes as it opens (`OverlayFocus`:
+  `First`, `This`, `Keeps`), an argument `base_overlay_modal` asks for; one modal on its own says it with
+  `base_overlay_focus` (`MODAL_FOCUS`). It is given back as that sets out to go. What a finger cannot see (a tray closed,
+  a page not chosen) takes no focus.
 - A raised thing in a row that scrolls across has room above and below for its shadow (`mobile_audit`: `shadow:`); an
   overlay takes presses only while it is not closing (`base_overlay_modal`'s `active`).
 
