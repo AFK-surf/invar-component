@@ -279,16 +279,15 @@ task_mobile_wasm_and_tools() {
 
 # All Python static gates and all 3 selftest suites always run regardless of --scope so no PR can bypass
 # cross-paradigm, glass/blur, layer/arch, hygiene, or monorepo selftest checks.
-task_static_gates_all() {
+# `check_cross_paradigm.py` already runs in batch-1 for every non-native-only scope.
+task_static_fast() {
   check_glass_and_blur
   python3 scripts/check_hygiene.py ${hygiene[@]+"${hygiene[@]}"}
   python3 scripts/check_layers.py --scope all
-  python3 scripts/check_arch.py --scope all
   python3 scripts/check_color.py
   python3 scripts/check_real_components.py
   python3 scripts/check_playground_waits.py
   python3 scripts/check_showcase.py
-  python3 scripts/selftest_gates.py
 }
 
 # On its own: with a cold compiler cache it builds the tokens (seconds), so it runs beside the script gates.
@@ -393,7 +392,12 @@ echo "[gates] batch-1 (preflight, scope=${scope}): $(( $(date +%s) - t1 ))s"
 
 # --- Batch 2: parallel read-only gates (full static python gates + scoped wasm32/tool/playground checks) ---
 t2="$(date +%s)"
-spawn_task "static_gates_all" task_static_gates_all
+spawn_task "static_fast" task_static_fast
+spawn_task "arch_desktop" python3 scripts/check_arch.py --scope all --part desktop
+spawn_task "arch_mobile" python3 scripts/check_arch.py --scope all --part mobile
+spawn_task "selftest_desktop" python3 scripts/selftest_gates.py --suite desktop
+spawn_task "selftest_mobile" python3 scripts/selftest_gates.py --suite mobile
+spawn_task "selftest_unified" python3 scripts/selftest_gates.py --suite unified
 spawn_task "doc_colors" task_doc_colors
 case "$scope" in
   all)

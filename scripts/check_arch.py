@@ -7,7 +7,7 @@ Always runs `scripts/check_cross_paradigm.py` (zero-waiver Desktop/Mobile isolat
 held to alike is here, once: the system is read in one file of each, `platform.pion` of its tokens (`PLATFORM_READ`: any
 other `ui::platform` or `ui::keys_system` in tokens, components or pages; a component asks `platform_now`).
 
-usage: python3 scripts/check_arch.py [--scope all|desktop|mobile] [--root DIR]
+usage: python3 scripts/check_arch.py [--scope all|desktop|mobile] [--part all|desktop|mobile] [--root DIR]
 """
 import argparse
 import os
@@ -43,20 +43,22 @@ def platform_read_faults(root, side):
     return faults
 
 
-def check_arch(root=ROOT, scope="all"):
+def check_arch(root=ROOT, scope="all", part="all"):
     rc = 0
-    if cross.check_cross_paradigm(root=root) != 0:
-        rc = 1
-    if followed.check_followed_size(root=root) != 0:
-        rc = 1
-    if scope in ("all", "desktop"):
+    if part == "all":
+        if cross.check_cross_paradigm(root=root) != 0:
+            rc = 1
+    if part in ("all", "mobile"):
+        if followed.check_followed_size(root=root) != 0:
+            rc = 1
+    if part in ("all", "desktop") and scope in ("all", "desktop"):
         if d_arch.check_arch(root=root) != 0:
             rc = 1
-    if scope in ("all", "mobile"):
+    if part in ("all", "mobile") and scope in ("all", "mobile"):
         if m_arch.check_arch(root=root) != 0:
             rc = 1
     for side in ("desktop", "mobile"):
-        if scope in ("all", side):
+        if part in ("all", side) and scope in ("all", side):
             for f in platform_read_faults(root, side):
                 print("check_arch: " + f)
                 rc = 1
@@ -66,9 +68,11 @@ def check_arch(root=ROOT, scope="all"):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--scope", choices=("all", "desktop", "mobile"), default="all")
+    parser.add_argument("--part", choices=("all", "desktop", "mobile"), default="all",
+                        help="Run one parallel slice of the gate (desktop or mobile; default all).")
     parser.add_argument("--root", default=ROOT)
     args = parser.parse_args()
-    return check_arch(root=os.path.abspath(args.root), scope=args.scope)
+    return check_arch(root=os.path.abspath(args.root), scope=args.scope, part=args.part)
 
 
 if __name__ == "__main__":
