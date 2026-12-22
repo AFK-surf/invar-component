@@ -92,7 +92,9 @@ it opens, and is back as what it opens opens or the finger lifts; the opening pl
   so nothing stops dead and jumps.
 - **Caught.** A finger put on something moving on its own catches it where it is drawn and holds it. Lifted with no
   drag, however long it was held and wherever along the way, it goes on to where it was going, as fast as it was caught;
-  dragged, it is the finger's from there (`caught_on_its_way`, the one place that says so).
+  dragged, it is the finger's from there (`caught_on_its_way`, the one place that says so). Held, and sent elsewhere by
+  what was pressed, it sets out there from its stand; tapped too short for a frame of a 60 Hz screen to show it held
+  (`press_seen_ms`), it never stood, and goes there as fast as it went.
 - **Gone or disabled mid-drag.** Called off at once, nothing committed; unmounted, its subscriptions and deadlines go
   with it (`View::owns`).
 
