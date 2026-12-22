@@ -210,7 +210,7 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   nobody said a direction, nothing says or follows one. `desktop_mirror_test.pion` in the playground holds every demo to its mirror.
 - The system is read in one place, `detect_platform` (`desktop_tokens/src/platform.pion`; a component asks
   `platform_now`): the host's, and in a browser the one under it (`ui::keys_system`), so a page on a Mac writes `⌘K`;
-  `Web` only where the browser does not say. Never `ui::platform()` in a component.
+  `Web` only where the browser does not say. Never `ui::platform()` in a component (`PLATFORM_READ`).
 
 ## Optical centring
 
