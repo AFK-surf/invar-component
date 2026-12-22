@@ -1,0 +1,136 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| What a node draws of its own, and where: its ground (a fill, an edge, a shadow, a ring) and its words.
+struct ReshapeStillMark {
+  said : String
+  ground : Option[(Double, Double, Double, Double)]
+  words : Option[(Double, Double, Double, Double)]
+}
+
+///| Whether `ink` is seen at all.
+fn m_reshape_still_seen(ink : Int64) -> Bool { (ink & 0xFFL) != 0L }
+
+///| All that is drawn on the last frame, by node.
+fn m_reshape_still_marks(t : ui::Tester) -> Map[Int, ReshapeStillMark] {
+  let out : Map[Int, ReshapeStillMark] = Map::new()
+  guard ui::view_tree() is Some(tree) else { return out }
+  for d in t.drawn() {
+    guard d.alpha > 0.0 else { continue }
+    let g = tree.ground_drawn_of(d.id)
+    let drawn = m_reshape_still_seen(d.ground) || d.edge.0 > 0.0 && m_reshape_still_seen(d.edge.1) || m_reshape_still_seen(d.shadow.2) || d.ring.1 > 0.0 && m_reshape_still_seen(d.ring.2)
+    let ground = if drawn { Some((d.x + g.dx, d.y + g.dy, d.x + g.dx + d.w + g.dw, d.y + g.dy + d.h + g.dh)) } else { None }
+    let words = if d.words != "" || d.runs.length() > 0 { Some((d.x, d.y, d.x + d.w, d.y + d.h)) } else { None }
+    if ground is Some(_) || words is Some(_) {
+      out.set(d.id.at, ReshapeStillMark::{ said: if d.words == "" { "a ground \{d.w} by \{d.h}" } else { "`\{d.words}`" }, ground, words })
+    }
+  }
+  out
+}
+
+///| How far words went whose box may be another width now, drawn from its start, about its middle or from its end: the least
+///| of the three. Wrapped anew, they are other lines: not told.
+fn m_reshape_still_words(a : (Double, Double, Double, Double), b : (Double, Double, Double, Double)) -> Double {
+  if (a.3 - a.1 - b.3 + b.1).abs() > 0.5 { return 0.0 }
+  let (at_start, at_end) = ((a.0 - b.0).abs(), (a.2 - b.2).abs())
+  let about = (a.0 + a.2 - b.0 - b.2).abs() / 2.0
+  let across = if at_start < at_end { at_start } else { at_end }
+  let across = if about < across { about } else { across }
+  let down = (a.1 - b.1).abs()
+  if across > down { across } else { down }
+}
+
+///| How far any edge of `a` is from `b`'s.
+fn m_reshape_still_apart(a : (Double, Double, Double, Double), b : (Double, Double, Double, Double)) -> Double {
+  let mut most = 0.0
+  for d in [(a.0 - b.0).abs(), (a.1 - b.1).abs(), (a.2 - b.2).abs(), (a.3 - b.3).abs()] { if d > most { most = d } }
+  most
+}
+
+///| Where the words `said` start on the last frame, among `marks`.
+fn m_reshape_still_at(marks : Map[Int, ReshapeStillMark], said : String) -> Double {
+  for k in marks.keys() {
+    if marks.get(k) is Some(m) && m.said == "`\{said}`" && m.words is Some(b) { return b.0 }
+  }
+  debug_assert(false, "`\{said}` not drawn")
+  0.0
+}
+
+///| What draws itself (`motion_owns`) among what is drawn by where it is laid out: one that takes its new place at once as a
+///| card beside it folds comes apart from the words on it. All of these fill the column they stand in, the last chosen.
+test "m_reshape: as a card beside them is pressed to fold, all that knobs, rings, wells, cards, tables and what floats beside a control draw is where it was still" {
+  let page = fn(p : view::View) {
+    let three = fn() { ["Day", "Week", "Month"] }
+    let _ = Segmented(p, labels=three, selected=fn() { 2 }, on_select=fn(_i) { () }, fill=true)
+    let _ = Segmented(p, labels=three, selected=fn() { 2 }, on_select=fn(_i) { () })
+    let _ = Tabs(p, labels=three, selected=fn() { 1 }, on_select=fn(_i) { () })
+    let _ = Slider(p, value=fn() { 60.0 }, on_change=fn(_x) { () }, min=0.0, max=100.0, label=fn() { "Volume" })
+    let _ = ChoiceTiles(p, options=fn() { [ChoiceTile::new("Light", glyph="sun"), ChoiceTile::new("Dark", glyph="moon"), ChoiceTile::new("System", glyph="monitor")] }, chosen=fn() { [2] }, on_change=fn(_xs) { () }, label=fn() { "Appearance" })
+    let _ = Carousel(p, count=fn() { 3 }, index=signals::signal(1), slide=fn(s, i) { let _ = Label(s, text=fn() { "Slide \{i}" }, centered=true) })
+    let _ = KanbanBoard(p, label=fn() { "Sprint" }, columns=fn() { [KanbanColumn::new("todo", "To do"), KanbanColumn::new("done", "Done")] }, cards=fn() { [] }, on_move=fn(_k, _c, _i) { () })
+    let _ = ReorderList(p, items=fn() { ["One", "Two"] }, on_move=fn(_i, _j) { () }, label=fn() { "Order" })
+    let _ = QuestionCard(p, questions=fn() { [Question::new("Which?", options=["This", "That"])] }, at=fn() { 0 }, on_answer=fn(_q, _a) { () }, on_step=fn(_i) { () })
+    let _ = DataTable(p, label=fn() { "Customers" }, count=fn() { 3 }, row_id=fn(i) { "\{i}" }, columns=fn() { [DataColumn::new("name", "Name", cell=fn(i) { "Customer \{i}" }), DataColumn::new("seats", "Seats", width=90.0, align=TableAlign::End, cell=fn(i) { "\{i * 7}" })] })
+  }
+  // (what floats beside a control of theirs, up as the card folds: it stands in a layer of its own)
+  let menu = MenuCard::new()
+  let floats = fn(p : view::View) {
+    let _ = p.center()
+    let up = fn() { signals::signal(true) }
+    let _ = Popover(p, open=up(), label=fn() { "Details" }, width=200.0, trigger=fn(c) { let _ = Label(c, text=fn() { "Popover" }) }, content=fn(c) { let _ = Label(c, text=fn() { "In it" }) })
+    let _ = NativeSelect(p, open=up(), label=fn() { "Size" }, options=fn() { [SelectOption::new("s", "Small"), SelectOption::new("l", "Large")] }, value=fn() { Some("s") }, on_change=fn(_x) { () })
+    let _ = Combobox(p, open=up(), label=fn() { "Fruit" }, options=fn() { [SelectOption::new("a", "Apple"), SelectOption::new("p", "Pear")] }, value=fn() { [] }, on_change=fn(_x) { () })
+    let _ = DropdownMenu(p, host=menu, label=fn() { "More" }, entries=fn() { [MenuEntry::item("Rename", on_press=fn() { () })] }, trigger=fn(c) { let _ = Label(c, text=fn() { "Menu" }) })
+    let field = ui::Field::new()
+    field.set("@")
+    let _ = RichComposer(p, field~, on_send=fn(_w) { () }, plugins=fn() { [ComposerPlugin::new("files", "Files", icon="folder")] }, on_plugin=fn(_x) { () })
+  }
+  for ltr in [true, false] { for floating in [false, true] {
+    let open = signals::signal(true)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = DirectionProvider(p, dir=fn() { if ltr { TextDirection::Ltr } else { TextDirection::Rtl } }, children=fn(row) {
+        let _ = row.row(view::Live::Is(true))
+        let _ = row.box(fn(card) {
+          let _ = card.shrink(view::Live::Is(0.0)).width(view::Live::By(fn() { Some(if open.get() { 240.0 } else { 48.0 }) })).clips(view::Live::Is(true))
+          reshape_follows(card, fn() { open.get() }, fn(_was : Bool, _now : Bool) { desktop_tokens::Motion::Medium.enter() })
+        })
+        let _ = row.box(fn(q) {
+          let _ = q.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0))).gap(view::Live::Is(desktop_tokens::sp_12)).clips(view::Live::Is(true))
+          if floating { floats(q) } else { page(q) }
+        })
+      })
+    }, w=760.0)
+    if floating { menu.show() }
+    desktop_audit::walk_on(t, 60)
+    for way in ["folded", "opened"] {
+      let was = m_reshape_still_marks(t)
+      view::transition(fn() { open.set(!open.untracked()) })
+      // (the frame of the press itself: nothing has gone anywhere yet)
+      let _ = t.frames(1, ms=0.01)
+      let now = m_reshape_still_marks(t)
+      let mut held = 0
+      for k in was.keys() {
+        guard was.get(k) is Some(a) && now.get(k) is Some(b) else { continue }
+        held = held + 1
+        let off = match (a.ground, b.ground) { (Some(x), Some(y)) => m_reshape_still_apart(x, y); _ => 0.0 }
+        let told = match (a.words, b.words) { (Some(x), Some(y)) => m_reshape_still_words(x, y); _ => 0.0 }
+        debug_assert(off <= 0.5 && told <= 0.5, "\{if ltr { "left to right" } else { "right to left" }}, \{way}: \{a.said} drawn \{if off > told { off } else { told }}pt from where it was")
+      }
+      debug_assert(held > (if floating { 20 } else { 60 }), "only \{held} looked at")
+      // (and part of the way there, what floats is as far from its control as it stood)
+      if floating {
+        let _ = t.frames(10, ms=8.0)
+        let mid = m_reshape_still_marks(t)
+        let (up, by) = (m_reshape_still_at(mid, "In it"), m_reshape_still_at(mid, "Popover"))
+        let (up_was, by_was) = (m_reshape_still_at(was, "In it"), m_reshape_still_at(was, "Popover"))
+        debug_assert((by - by_was).abs() > 5.0, "still not on its way")
+        debug_assert((up - by - up_was + by_was).abs() <= 0.5, "\{way}: a popover \{up - by}pt from its control, \{up_was - by_was}pt at rest")
+      }
+      desktop_audit::walk_on(t, 200)
+    }
+    t.dispose()
+  } }
+}

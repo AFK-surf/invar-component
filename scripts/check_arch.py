@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Unified architecture gate orchestrator for invar-component (Desktop + Mobile).
 
-Always runs `scripts/check_cross_paradigm.py` (zero-waiver Desktop/Mobile isolation) and
-`scripts/check_followed_size.py` (no size read where only what is followed may be), then dispatches to
+Always runs `scripts/check_cross_paradigm.py` (zero-waiver Desktop/Mobile isolation),
+`scripts/check_followed_size.py` (no size read where only what is followed may be) and `scripts/check_motion_owned.py`
+(a node drawn by a motion of its own says so), then dispatches to
 `scripts/check_desktop_arch.py` and/or `scripts/check_mobile_arch.py` according to `--scope`. What both libraries are
 held to alike is here, once: the system is read in one file of each, `platform.pion` of its tokens (`PLATFORM_READ`: any
 other `ui::platform` or `ui::keys_system` in tokens, components or pages; a component asks `platform_now`).
@@ -22,6 +23,7 @@ import check_cross_paradigm as cross
 import check_desktop_arch as d_arch
 import check_followed_size as followed
 import check_mobile_arch as m_arch
+import check_motion_owned as owned
 
 ROOT = os.path.dirname(SCRIPT_DIR)
 PLATFORM_READ_RE = re.compile(r"\bui::(?:platform|keys_system)\b")
@@ -50,6 +52,8 @@ def check_arch(root=ROOT, scope="all", part="all"):
             rc = 1
     if part in ("all", "mobile"):
         if followed.check_followed_size(root=root) != 0:
+            rc = 1
+        if owned.check_motion_owned(root=root) != 0:
             rc = 1
     if part in ("all", "desktop") and scope in ("all", "desktop"):
         if d_arch.check_arch(root=root) != 0:
