@@ -46,16 +46,19 @@ pub struct QuestionHost {
   answers : signals::Ref[Array[String]]
   // (told by the card as it is made: what takes it down from where it is drawn)
   steer : signals::Ref[Option[() -> Unit]]
+  // (how many times it was asked: asked on its way down, it is made anew and comes up from where it is drawn, `going`)
+  asked : signals::Signal[Int]
+  going : signals::Ref[Option[motion::NodeWay]]
 }
 
 ///|
 pub fn QuestionHost::new() -> QuestionHost {
-  QuestionHost::{ open: signals::signal(false), questions: ui::ref_new([]), at: signals::signal(0), answers: ui::ref_new([]), steer: ui::ref_new(None) }
+  QuestionHost::{ open: signals::signal(false), questions: ui::ref_new([]), at: signals::signal(0), answers: ui::ref_new([]), steer: ui::ref_new(None), asked: signals::signal(0), going: ui::ref_new(None) }
 }
 
-///| Ask `questions`, from the first; nothing while it is up or with none.
+///| Ask `questions`, from the first; on its way down too. Nothing while it is up or with none.
 pub fn QuestionHost::ask(self : QuestionHost, questions : Array[Question]) -> Unit {
-  if self.open.untracked() || questions.length() == 0 {
+  if (self.open.untracked() && self.going.v is None) || questions.length() == 0 {
     return
   }
   self.questions.v = questions
@@ -64,8 +67,11 @@ pub fn QuestionHost::ask(self : QuestionHost, questions : Array[Question]) -> Un
     none.push("")
   }
   self.answers.v = none
-  self.at.set(0)
-  self.open.set(true)
+  signals::batch(fn() {
+    self.at.set(0)
+    self.open.set(true)
+    self.asked.set(self.asked.untracked() + 1)
+  })
 }
 
 ///| Go to question `i` (kept to those there are).
@@ -114,8 +120,9 @@ pub fn QuestionCard(
   parent.box(fn(layer : view::View) -> Unit {
     let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
     let room = base_overlay_size(layer)
-    layer.show(fn() { host.open.get() }, at_once=true, fn(s : view::View) -> Unit {
-      question_card_up(s, host, field, placeholder, room, on_done, on_close)
+    layer.show(fn() { host.open.get() }, at_once=true, fn(o : view::View) -> Unit {
+      let _ = o.over(view::Live::Is(true)).points(view::Live::Is(false))
+      o.switch_by(fn() { host.asked.get() }, fn(s : view::View, mine : Int) -> Unit { question_card_up(s, host, mine, field, placeholder, room, on_done, on_close) })
     })
   })
 }
@@ -124,6 +131,7 @@ pub fn QuestionCard(
 fn question_card_up(
   s : view::View,
   host : QuestionHost,
+  mine : Int,
   field : ui::Field,
   placeholder : String,
   room : () -> (Double, Double),
@@ -132,7 +140,9 @@ fn question_card_up(
 ) -> Unit {
   let faded = signals::untracked(ui::reduced_motion)
   // (`shown`: `0` under the room's foot, `1` up; with motion reduced how opaque it is instead)
-  let shown = motion::NodeWay::new(0.0)
+  let was = host.going.v
+  host.going.v = None
+  let shown = was.unwrap_or(motion::NodeWay::new(0.0))
   // (how tall what rises is, a unit of `shown` moving it that far)
   let tall : signals::Ref[Double] = ui::ref_new(mobile_tokens::qc_tall_guess)
   // (how far it is drawn off where its foot is laid: the keyboard came or went, on to the new foot from there)
@@ -158,7 +168,7 @@ fn question_card_up(
   go(1.0)
   // (its card drawn from the frame after the one that makes and lays it out: asked as the screen is first built, its
   // room is laid out with it, and it is never drawn where that first layout put it)
-  let drawn = signals::signal(false)
+  let drawn = signals::signal(was is Some(_))
   let hook : signals::Ref[Int] = ui::ref_new(0)
   hook.v = ui::on_before_frame(fn() {
     ui::remove_before_frame(hook.v)
@@ -175,6 +185,7 @@ fn question_card_up(
     pending.v = Some(s.at_moment(out_at(), fn() {
       pending.v = None
       host.steer.v = None
+      host.going.v = None
       host.open.set(false)
     }))
   }
@@ -183,6 +194,7 @@ fn question_card_up(
       return
     }
     closing.set(true)
+    host.going.v = Some(shown)
     field.let_go()
     go(0.0)
     close_at()
@@ -193,7 +205,10 @@ fn question_card_up(
       Some(stop) => stop()
       None => ()
     }
-    host.steer.v = None
+    if host.asked.untracked() == mine {
+      host.steer.v = None
+      host.going.v = None
+    }
   })
   // (drawn `by` further off its foot than at `now`, then on to the foot from there as fast as it went)
   let drawn_off = fn(by : Double, now : Double) {

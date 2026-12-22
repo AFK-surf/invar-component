@@ -31,6 +31,10 @@ menus `press_scale_menu` 0.995, never more than `press_max_inset` 3.5pt a side; 
 `press`. Nested pressables never both sink. With Reduce Motion it washes without scaling. A control that is a button
 has a name (`.says`, `headless::button`).
 
+One of a few that stand together (a segment, a scope, a range, a chosen month) shows no press of its own: what a press
+does there is choose, and the chosen capsule setting out as the finger lifts is the answer. Everything else pressed
+answers the finger while it is held: a photograph and a star row sink, a legend's row washes.
+
 A press that takes something away is a `Pressable` named for it ("Remove <name>"): an `AttachmentCard` shrinks and
 fades where it stands on `m_move` and is told gone only as it ends (pressed again on its way, nothing more), an
 `AgentComposer` reference goes at once, as does the last one by Backspace with nothing typed before it.
@@ -93,6 +97,7 @@ it opens, and is back as what it opens opens or the finger lifts; the opening pl
 | Drags | Component |
 |---|---|
 | A voice message's played share, one to one across its waveform (called off back where it began) | `VoiceBubble` |
+| A value along a line, stepped or not, from wherever the finger takes it | `Slider`, `ColorPicker`'s tracks, `RatingIndicator`, `MoodPad` |
 | Either thumb of a range, never past the other by its least gap | `RangeSlider` |
 | Down an index, section by section, a tick each (the first chosen on the down) | `IndexBar` |
 | Across a pager of tabs' pages, one to one, a rubber band past the ends | `SwipeTabs` |
@@ -123,6 +128,21 @@ a pager's `decel_fast` (0.99). Past a speed, a flick commits whatever the distan
 | Down a photograph at `1×`, closed (past 18% of the screen or flicked; else back with its speed) | `ImageViewer` |
 | A docking window by its head (docked or open) or its body from its top, one to one, rubber-banded past the window and the docked head; let go, docked or opened (where it would land or where flicked) | `DockWindow` |
 | Down a list past its top, a refresh (let go past `refresh_pull`; held open while it runs) | `PullToRefresh` |
+
+## The keyboard and a screen reader
+
+Everything a finger does, a keyboard and a screen reader do too, from the shared pieces, never by a component of its own:
+
+- **Tab** stops at each control once, at a group of choices once (`choice_group`: the arrows go on and choose), at a
+  menu once (`menu_keys`), at a page of tabs once (`TabPage`). A row that scrolls across brings what Tab lands on into
+  sight. What is not in sight for a finger either (a swipe row's actions while it is closed) takes no focus. In a `MarkdownEditor`
+  Tab steps a block in while it can, else goes on; Shift+Command+U ticks a task from its words.
+- **A value along a range** (`adjustable`: a slider, a rating, a wheel, an index, a carousel, a pad's two ways): the
+  arrows a step, Page Up and Page Down a larger one, Home and End the ends; a screen reader's swipe up or down a step.
+- **A menu**: up and down (left and right in a capsule) go round its rows, Home and End to the first and last, a letter
+  to the next row beginning with it, Return and Space press; right opens a row's own menu, left goes back.
+- **A swipe row**: the arrow the row moves along opens a side, its first action focused; `Escape`, the arrow back or an
+  action closes it, the focus back on the row. A screen reader has a button a side, named by its actions.
 
 ## Pinch
 
