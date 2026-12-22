@@ -1,0 +1,403 @@
+///| A deck of cards thrown aside one by one (organism): the one on top follows a finger one to one, turning about where
+///| it is held, those under it coming up a place as it goes; let go past `swipe_deck_past` or flicked, it flies off as
+///| fast as it was thrown, let go short it springs home. Every card can be caught again where it is drawn, and the last
+///| one thrown brought back (`SwipeDeckHost::back`).
+///|
+///| - Each card is tilted in a space of its own on the graphics chip (`ui::perspective_3d`); nothing is laid out as it is
+///|   dragged or flies. Throwing one makes the one card that comes in at the back, unseen; the deck is never more than
+///|   six cards however many there are, and goes round when it has come to its last.
+///| - A finger going up or down stays the page's (`View::claims`): the deck takes one going across.
+///| - A drag is never the only way: an app puts buttons beside it that call the host (`throw_aside`, `back`), named.
+///| - Reduce Motion: thrown and brought back at once.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| Which way a card is thrown.
+#derive(Eq)
+pub enum SwipeDeckWay {
+  Leftward
+  Rightward
+}
+
+///| `-1` to the left, `1` to the right.
+fn SwipeDeckWay::sign(self : SwipeDeckWay) -> Double {
+  match self {
+    Leftward => -1.0
+    Rightward => 1.0
+  }
+}
+
+///| What throwing a card one way means, shown on it as it goes that way: a glyph and a word.
+pub struct SwipeDeckMark {
+  icon : String
+  label : () -> String
+}
+
+///|
+pub fn SwipeDeckMark::new(icon : String, label : () -> String) -> SwipeDeckMark {
+  SwipeDeckMark::{ icon, label }
+}
+
+///| Where a deck stands: how many have been thrown and which way each went. One host may be drawn more than once
+///| (each `SwipeDeck` of it moves alike).
+pub struct SwipeDeckHost {
+  at : signals::Signal[Int]
+  ways : Array[SwipeDeckWay]
+  ///| The speed the last card was let go at, shares of its width and points a second.
+  speed : signals::Ref[(Double, Double)]
+  on_throw : (Int, SwipeDeckWay) -> Unit
+  on_back : (Int, SwipeDeckWay) -> Unit
+}
+
+///| A deck at its first card. `on_throw` is told each card thrown (counted from the first, never going round) and which
+///| way; `on_back` the one brought back and which way it had gone.
+pub fn SwipeDeckHost::new(
+  on_throw~ : (Int, SwipeDeckWay) -> Unit = fn(_i, _w) { () },
+  on_back~ : (Int, SwipeDeckWay) -> Unit = fn(_i, _w) { () },
+) -> SwipeDeckHost {
+  SwipeDeckHost::{ at: signals::signal(0), ways: [], speed: signals::ref_new((0.0, 0.0)), on_throw, on_back }
+}
+
+///| How many have been thrown (followed): the card on top, counted from the first.
+pub fn SwipeDeckHost::thrown(self : SwipeDeckHost) -> Int {
+  self.at.get()
+}
+
+///| The card on top thrown `way`, as a button beside the deck does.
+pub fn SwipeDeckHost::throw_aside(self : SwipeDeckHost, way : SwipeDeckWay) -> Unit {
+  self.thrown_at(way, (0.0, 0.0))
+}
+
+///|
+fn SwipeDeckHost::thrown_at(self : SwipeDeckHost, way : SwipeDeckWay, speed : (Double, Double)) -> Unit {
+  let i = self.at.untracked()
+  self.ways.push(way)
+  self.speed.v = speed
+  signals::batch(fn() {
+    self.at.set(i + 1)
+    (self.on_throw)(i, way)
+  })
+}
+
+///| The last card thrown brought back on top; nothing where none was.
+pub fn SwipeDeckHost::back(self : SwipeDeckHost) -> Unit {
+  let i = self.at.untracked() - 1
+  guard i >= 0 else { return }
+  let way = self.ways[i]
+  signals::batch(fn() {
+    self.at.set(i)
+    (self.on_back)(i, way)
+  })
+  let _ = self.ways.pop()
+}
+
+///| How far across card `i` stands at rest when `at` have been thrown.
+fn SwipeDeckHost::rest_of(self : SwipeDeckHost, i : Int, at : Int) -> Double {
+  if i >= 0 && i < at && i < self.ways.length() { self.ways[i].sign() * mobile_tokens::swipe_deck_gone } else { 0.0 }
+}
+
+///| Which way a card `x` across (a share of its width) let go at `vx` (shares a ms) goes: `None`, home. A flick back
+///| towards the middle is never thrown.
+pub fn swipe_deck_goes(x : Double, vx : Double) -> Option[SwipeDeckWay] {
+  let end = x + vx * mobile_tokens::swipe_deck_carry_ms
+  if end >= mobile_tokens::swipe_deck_past && vx >= 0.0 {
+    Some(SwipeDeckWay::Rightward)
+  } else if end <= -mobile_tokens::swipe_deck_past && vx <= 0.0 {
+    Some(SwipeDeckWay::Leftward)
+  } else {
+    None
+  }
+}
+
+///| The size a card `d` places down is drawn at, how far up it stands to look out over the one on it (its height `h`)
+///| and how much of it is seen.
+pub fn swipe_deck_pose(d : Double, h : Double) -> (Double, Double, Double) {
+  let last = mobile_tokens::swipe_deck_shown.to_double()
+  let d = if d < 0.0 { 0.0 } else if d > last { last } else { d }
+  let seen = if d <= last - 1.0 { 1.0 } else { last - d }
+  // (its last place up taken ever slower, to a stop: one thrown while it still rises never stops dead)
+  let d = if d < 1.0 { d * d * (2.0 - d) } else { d }
+  let k = 1.0 - mobile_tokens::swipe_deck_shrink * d
+  (k, -(h * (1.0 - k) / 2.0 + mobile_tokens::swipe_deck_peek * d), seen)
+}
+
+///| The room over the card on top that those under it look out in.
+fn swipe_deck_head() -> Double {
+  mobile_tokens::swipe_deck_peek * (mobile_tokens::swipe_deck_shown - 1).to_double()
+}
+
+///| How many cards a deck is made of: those seen, one more coming up behind them, and the last two thrown, on their way
+///| out or waiting to be brought back.
+let swipe_deck_made : Int = mobile_tokens::swipe_deck_shown + 3
+
+///| The card the `k`th of them is, `at` having been thrown: under `0`, none yet.
+fn swipe_deck_index(k : Int, at : Int) -> Int {
+  let least = at - 2
+  let off = (k - least) % swipe_deck_made
+  least + (if off < 0 { off + swipe_deck_made } else { off })
+}
+
+///| One card of the deck: which it is now (`i`; given to another as the deck goes on, its node kept), across (a share of
+///| its width), down (points), and the side of its middle it is held on (`1` above, `-1` below: it turns the other way).
+struct SwipeDeckCard {
+  i : signals::Signal[Int]
+  x : motion::NodeWay
+  y : motion::NodeWay
+  held : signals::Signal[Double]
+}
+
+///| The deck of `host`, its cards `height` tall, as wide as what holds it: `count` of them gone round, card `i` drawn by
+///| `card`. `left`, `right`: what throwing one that way means. `label` names it.
+#render_thread
+pub fn SwipeDeck(
+  parent : view::View,
+  host~ : SwipeDeckHost,
+  count~ : Int,
+  height~ : Double,
+  label~ : () -> String,
+  left~ : SwipeDeckMark,
+  right~ : SwipeDeckMark,
+  card~ : (view::View, Int) -> Unit,
+) -> view::View {
+  let start = host.at.untracked()
+  // (how many have been thrown as it is drawn: between two as one goes and the rest come up)
+  let top = motion::NodeWay::new(start.to_double())
+  let cards : Array[SwipeDeckCard] = []
+  for k = 0; k < swipe_deck_made; k = k + 1 {
+    let i = swipe_deck_index(k, start)
+    cards.push(SwipeDeckCard::{ i: signals::signal(i), x: motion::NodeWay::new(host.rest_of(i, start)), y: motion::NodeWay::new(0.0), held: signals::signal(1.0) })
+  }
+  let card_of = fn(i : Int) -> Option[SwipeDeckCard] {
+    for c in cards {
+      if c.i.untracked() == i {
+        return Some(c)
+      }
+    }
+    None
+  }
+  let tall = height + swipe_deck_head()
+  parent.box(fn(v : view::View) -> Unit {
+    let _ = v.fills_across(view::Live::Is(true)).height(view::Live::Is(Some(tall))).shrink(view::Live::Is(0.0)).says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=label())) }))
+    let width = fn() -> Double {
+      let w = signals::untracked(fn() { v.laid_size().0 })
+      if w > 0.0 { w } else { 1.0 }
+    }
+    let _ = v.owns(fn() {
+      top.stop()
+      for c in cards {
+        c.x.stop()
+        c.y.stop()
+      }
+    })
+    let send = fn(c : SwipeDeckCard, x : Double, y : Double, spec : motion::Spec, vx : Double, vy : Double) {
+      mobile_tokens::go_way(c.x, v, x, spec, reach=width(), tint=1.0, velocity=vx)
+      mobile_tokens::go_way(c.y, v, y, spec, reach=1.0, tint=0.0, velocity=vy)
+    }
+    // (one thrown or brought back, by a finger or a button, on this deck or another drawn of the same host)
+    let was = signals::ref_new(start)
+    v.reacts(fn() { host.at.get() }, at_start=false, fn(at : Int) {
+      let before = was.v
+      was.v = at
+      mobile_tokens::go_way(top, v, at.to_double(), mobile_tokens::m_swipe_deck_rise, reach=height, tint=1.0)
+      // (a card come round to the back, or to be brought back: put where it stands before it goes anywhere, unseen)
+      for k = 0; k < swipe_deck_made; k = k + 1 {
+        let c = cards[k]
+        let i = swipe_deck_index(k, at)
+        if c.i.untracked() != i {
+          c.x.put(host.rest_of(i, before))
+          c.y.put(0.0)
+          c.i.set(i)
+        }
+      }
+      let (vx, vy) = host.speed.v
+      let (lo, hi) = if at > before { (before, at) } else { (at, before) }
+      for i = lo; i < hi; i = i + 1 {
+        if card_of(i) is Some(c) {
+          if at > before {
+            let on = c.y.value_at(v.cause_at()) + vy * mobile_tokens::swipe_deck_carry_ms / 1000.0
+            send(c, host.rest_of(i, at), on, mobile_tokens::m_swipe_deck_out, vx, vy)
+          } else {
+            send(c, 0.0, 0.0, mobile_tokens::m_swipe_deck_home, 0.0, 0.0)
+          }
+        }
+      }
+    })
+    // (the one furthest back first, the last thrown over them all)
+    let _ = v.each(fn() {
+      let at = host.at.get()
+      let out : Array[Int] = []
+      for i = at + mobile_tokens::swipe_deck_shown; i >= at - 2; i = i - 1 {
+        out.push((i + swipe_deck_made) % swipe_deck_made)
+      }
+      out
+    }, fn(k) { k }, at_once=true, fn(slot : view::View, item : signals::Signal[Int]) -> Unit {
+      swipe_deck_card(slot, cards[item.untracked()], top, height, left, right, fn(face, i) { card(face, if count > 0 { i % count } else { 0 }) })
+    })
+    swipe_deck_hand(v, host, top, card_of, width, height, fn(c) { send(c, 0.0, 0.0, mobile_tokens::m_swipe_deck_home, 0.0, 0.0) }, fn(c, sx, sy) { send(c, 0.0, 0.0, mobile_tokens::m_swipe_deck_home, sx, sy) })
+  })
+}
+
+///| Card `c` in `slot`, standing where it and the deck's `top` say, what it is of drawn by `body`.
+fn swipe_deck_card(slot : view::View, c : SwipeDeckCard, top : motion::NodeWay, height : Double, left : SwipeDeckMark, right : SwipeDeckMark, body : (view::View, Int) -> Unit) -> Unit {
+  let room = mobile_tokens::swipe_deck_room
+  let out = mobile_tokens::swipe_deck_gone
+  let place = fn() { c.i.get().to_double() }
+  let _ = slot.over(view::Live::Is(true), edges=(Some(-room), Some(swipe_deck_head() - room), Some(-room), None)).height(view::Live::Is(Some(height + 2.0 * room))).points(view::Live::Is(false))
+  let _ = mobile_tokens::moved_by_way(slot, c.x, also=[c.y, top], fn(w : Double, _h : Double, t : Double) {
+    let (_, up, _) = swipe_deck_pose(place() - top.value_at(t), height)
+    (c.x.value_at(t) * (w - 2.0 * room), c.y.value_at(t) + up)
+  })
+  let _ = slot.scale(view::Live::By(fn() { swipe_deck_pose(place() - top.shown(slot), height).0 }))
+  let _ = slot.alpha(view::Live::By(fn() {
+    let x = c.x.shown(slot).abs()
+    let from = mobile_tokens::swipe_deck_fade_from
+    let gone = if x <= from { 1.0 } else if x >= out - 0.01 { 0.0 } else { (out - x) / (out - from) }
+    if c.i.get() < 0 {
+      return 0.0
+    }
+    gone * swipe_deck_pose(place() - top.shown(slot), height).2
+  }))
+  // (tilted only while it is off its place: at home, and out of sight, it is drawn flat, in no layer)
+  ui::perspective_3d(slot, fn() {
+    let x = c.x.shown(slot)
+    if x.abs() < 0.0005 || x.abs() >= out - 0.01 {
+      ui::Perspective3D::of()
+    } else {
+      ui::Perspective3D::of(
+        rotate_z=mobile_tokens::swipe_deck_tilt * x * c.held.get(),
+        rotate_y=mobile_tokens::swipe_deck_yaw * x,
+        perspective=mobile_tokens::swipe_deck_depth,
+      )
+    }
+  })
+  let _ = slot.box(fn(inner : view::View) -> Unit {
+    let _ = inner.over(view::Live::Is(true), edges=(Some(room), Some(room), Some(room), Some(room)))
+    let _ = Surface(inner, kind=SurfaceKind::Raised, radius=SurfaceRadius::R(mobile_tokens::r_l), clips=true, children=fn(face : view::View) -> Unit {
+      let _ = face.fill()
+      let _ = face.switch_kept(fn() { c.i.get() }, fn(b : view::View, i : Int) -> Unit {
+        let _ = b.fill()
+        if i >= 0 {
+          body(b, i)
+        }
+      }, keeps=false)
+    })
+    swipe_deck_mark(inner, right, c.x, 1.0)
+    swipe_deck_mark(inner, left, c.x, -1.0)
+  })
+}
+
+///| What throwing the card to the side `sign` means, fading in on its other top corner as it goes there.
+fn swipe_deck_mark(inner : view::View, mark : SwipeDeckMark, x : motion::NodeWay, sign : Double) -> Unit {
+  let in_by = Some(mobile_tokens::sp_12)
+  let edges = if sign > 0.0 { (in_by, in_by, None, None) } else { (None, in_by, in_by, None) }
+  let _ = inner.box(fn(m : view::View) -> Unit {
+    let _ = m
+    .over(view::Live::Is(true), edges~)
+    .hides(view::Live::Is(true))
+    .alpha(view::Live::By(fn() {
+      let from = mobile_tokens::swipe_deck_mark_from
+      let p = (x.shown(m) * sign - from) / (mobile_tokens::swipe_deck_mark_whole - from)
+      if p <= 0.0 { 0.0 } else if p >= 1.0 { 1.0 } else { p }
+    }))
+    let _ = Surface(m, kind=SurfaceKind::Floating, radius=SurfaceRadius::Capsule, children=fn(s : view::View) -> Unit {
+      let sides = mobile_tokens::capsule_sides(mobile_tokens::sp_12, lead_glyph=true)
+      let _ = s
+      .row(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .gap(view::Live::Is(mobile_tokens::sp_6))
+      .height(view::Live::Is(Some(mobile_tokens::swipe_deck_mark_h)))
+      .padding(view::Live::Is(sides))
+      let _ = Glyph(s, name=mark.icon, size=mobile_tokens::g_16, optical=true)
+      let _ = Label(s, text=mark.label, style=mobile_tokens::TextStyle::Subheadline, weight=mobile_tokens::w_semibold)
+    })
+  })
+}
+
+///| A finger across the deck: the card on top taken where it is drawn, carried one to one, thrown or let home.
+fn swipe_deck_hand(
+  v : view::View,
+  host : SwipeDeckHost,
+  top : motion::NodeWay,
+  card_of : (Int) -> Option[SwipeDeckCard],
+  width : () -> Double,
+  height : Double,
+  home : (SwipeDeckCard) -> Unit,
+  home_at : (SwipeDeckCard, Double, Double) -> Unit,
+) -> Unit {
+  let grab = signals::ref_new((0.0, 0.0, 0.0, 0.0))
+  let lead = signals::ref_new(0.0)
+  let held : signals::Ref[Option[Int]] = signals::ref_new(None)
+  // (whether it has moved since it was taken: what it took to be taken (the touch slop) is no way of the card's)
+  let moved = signals::ref_new(false)
+  let settle = fn() {
+    mobile_tokens::go_way(top, v, host.at.untracked().to_double(), mobile_tokens::m_swipe_deck_rise, reach=height, tint=1.0)
+  }
+  let _ = v
+  .claims(fn(dx : Double, dy : Double) -> Bool { dx.abs() > ui::touch_slop() && dx.abs() > dy.abs() })
+  .on_drag(fn(d : view::Drag) -> Unit {
+    let i = match held.v {
+      Some(i) => i
+      None => host.at.untracked()
+    }
+    guard card_of(i) is Some(c) else { return }
+    match d.kind {
+      view::DragIs::Down => {
+        held.v = Some(i)
+        moved.v = false
+        let x = c.x.value_at(d.at)
+        grab.v = (d.wx, d.wy, x, c.y.value_at(d.at))
+        // (how far up the cards under it are already, taken on from there)
+        lead.v = top.value_at(d.at) - i.to_double() - swipe_deck_lead_of(x)
+        // (it turns about where it is held: said while it lies flat, so a card caught on its way keeps its turn)
+        if x.abs() < 0.01 {
+          c.held.set(if d.y - swipe_deck_head() > height / 2.0 { -1.0 } else { 1.0 })
+        }
+        c.x.put(x)
+        c.y.put(grab.v.3)
+      }
+      view::DragIs::Moved => {
+        guard held.v is Some(_) else { return }
+        if !moved.v {
+          moved.v = true
+          let by = d.wx - grab.v.0
+          let slop = ui::touch_slop()
+          grab.v = (grab.v.0 + (if by > slop { slop } else if by < -slop { -slop } else { by }), d.wy, grab.v.2, grab.v.3)
+        }
+        let (wx, wy, x, y) = grab.v
+        let x = x + (d.wx - wx) / width()
+        c.x.put(x)
+        c.y.put(y + (d.wy - wy))
+        let up = swipe_deck_lead_of(x) + lead.v
+        top.put(i.to_double() + (if up < 0.0 { 0.0 } else if up > 1.0 { 1.0 } else { up }))
+      }
+      view::DragIs::Up => {
+        guard held.v is Some(_) else { return }
+        held.v = None
+        let w = width()
+        match swipe_deck_goes(c.x.value_at(d.at), d.vx() / w) {
+          Some(way) => host.thrown_at(way, (d.vx() * 1000.0 / w, d.vy() * 1000.0))
+          None => {
+            home_at(c, d.vx() * 1000.0 / w, d.vy() * 1000.0)
+            settle()
+          }
+        }
+      }
+      view::DragIs::Off => {
+        guard held.v is Some(_) else { return }
+        held.v = None
+        home(c)
+        settle()
+      }
+    }
+  })
+}
+
+///| How far up a place the cards under one `x` across have come.
+fn swipe_deck_lead_of(x : Double) -> Double {
+  let p = x.abs() / mobile_tokens::swipe_deck_past
+  mobile_tokens::swipe_deck_lead * (if p > 1.0 { 1.0 } else { p })
+}
