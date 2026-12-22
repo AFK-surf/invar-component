@@ -4,7 +4,7 @@ How to dress the Desktop library for a product: turning what a person says about
 into one `SuitePreset` and a few role parameters, without touching what keeps a desktop screen sound. Read this as soon
 as a request names a look ("warm and bookish", "our brand is teal", "a trading terminal", "brutalist"). Every code
 block below is a complete source file, type-checked and formatted, and every screen in one was run under
-`desktop_audit`'s gates in light and dark, against `invar-component` `9766f847ba5216add2c3d3b87c936d9bad2ffa02`
+`desktop_audit`'s gates in light and dark, against `invar-component` `780b254`
 with the compiler its CI pins; every hex, ratio and code was measured by running the library's own functions there
 (`Theme::from_preset`, `contrast`, `brand_pair`, `field_fill`, `surface_wash`, `SuitePreset::encode`).
 
@@ -36,7 +36,7 @@ turn them back.
 ## 2 The seven axes
 
 A look is seven independent choices. Each is a few fields of `SuitePreset` (`desktop_tokens/src/preset.pion`): closed
-choices and two seed colours (a brand's colour and, where the brand has one, its own ink on it), nothing continuous.
+choices and three seed colours (a brand's colour and, where the brand has them, its own ink on it and a second one for the call to action), nothing continuous.
 `Theme::from_preset` derives every colour, width and shadow from them, in light and dark; `SuitePreset::normalized`
 corrects the combinations that cannot stand.
 

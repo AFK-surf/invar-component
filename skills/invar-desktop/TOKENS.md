@@ -5,7 +5,7 @@ name (`desktop_tokens::sp_8`, `desktop_tokens::theme(v).ink2`); a number or a `0
 gate failure (`RAW_COLOR`, `RAW_RADIUS`, `RAW_SPACING`, `WEIGHT_LITERAL`, `UI_LOCAL_VALUE` in `scripts/check_arch.py`).
 Contrast ratios, the styled corner and gap values and every preset's colours and code below were measured by running
 the library's own functions (`Theme::from_preset`, `contrast`, `brand_pair`, `Theme::corner`, `Theme::gap`,
-`field_fill`, `surface_wash`, `SuitePreset::encode`) at the pinned revision (`9766f847`, Invar `1b503741`; Invar `e7ee456b` since, which moves none of these).
+`field_fill`, `surface_wash`, `SuitePreset::encode`) at the pinned revision (`780b254`, Invar `f07ad4c7`).
 
 The numbers of §2 to §9 are the default look's (`SuitePreset::default()`), value for value
 (`desktop_tokens/src/theme_test.pion`). They are a default, not a law: a preset turns the greys and the canvas's
@@ -543,8 +543,8 @@ items, the bar's corner concentric round the well's (`toolbar_corner`).
 
 ## 10 The suite preset
 
-`SuitePreset` (`preset.pion`) is the one source of a look: a few closed choices and two seed colours (a brand's
-colour and its own ink on it), nothing continuous. Nothing else defines a preset, a code or a style table, and an
+`SuitePreset` (`preset.pion`) is the one source of a look: a few closed choices and three seed colours (a brand's
+colour, its own ink on it, a second one for the call to action), nothing continuous. Nothing else defines a preset, a code or a style table, and an
 app never writes a `Theme`: `Theme::from_preset` is the one derivation. How to choose each field for a product:
 `STYLES.md`.
 
@@ -581,6 +581,11 @@ pub fn default_preset_said() -> desktop_tokens::SuitePreset {
     display_weight: desktop_tokens::DisplayWeight::Semibold,
     field_style: desktop_tokens::FieldStyle::Outlined,
     focus_style: desktop_tokens::FocusRingStyle::Ink,
+    cta_brand: None,
+    leading: desktop_tokens::LineHeightScale::Standard,
+    optical_strength: desktop_tokens::OpticalStrength::Balanced,
+    metrics: desktop_tokens::MetricsProfile::Standard,
+    scrim_tone: desktop_tokens::ScrimTone::Dim,
   }
 }
 ```

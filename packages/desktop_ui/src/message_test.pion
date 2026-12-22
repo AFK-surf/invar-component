@@ -735,3 +735,102 @@ test "message_scroller: a batch put just after another the first layout made sti
   assert_eq(comes.v, [])
   assert_eq(test_support_idle(t), 0)
 }
+
+test "message_scroller: a message sent at the newest is laid out as it comes, never on a frame of its way; the column goes up to it on the compositor, never back, from where it was; another sent on its way goes on from where it is drawn" {
+  for role in [MessageRole::User, MessageRole::Assistant] {
+    let keys = signals::signal(message_test_keys(200))
+    let host = MessageScrollerHost::new()
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = MessageScroller(p, keys=fn() { keys.get() }, row=fn(r, k, enters) {
+        let _ = Message(r, role~, text=fn() { "Message " + k }, enters~)
+      }, host~)
+    })
+    t.set_frame_period(1000.0 / 240.0)
+    let send = fn(k : String) {
+      view::transition(fn() {
+        let next = keys.get().copy()
+        next.push(k)
+        keys.set(next)
+      })
+    }
+    let y = fn() { test_support_words(t, "Message m198").y }
+    let from = y()
+    let mut last = from
+    let laid : Array[Int] = []
+    let mut most_step = 0.0
+    send("s0")
+    for i = 0; i < 240; i = i + 1 {
+      if i == 20 {
+        send("s1")
+      }
+      if t.frame_as_host() {
+        let p = t.frame_perf()
+        laid.push(if p.tree_laid > p.laid { p.tree_laid } else { p.laid })
+        let now = y()
+        debug_assert(now <= last + 0.51, "never back down: \{last} → \{now} at frame \{i}")
+        most_step = if last - now > most_step { last - now } else { most_step }
+        last = now
+        // (what the button back to the newest is shown by: none while it goes there by itself)
+        debug_assert(signals::untracked(fn() { host.scroll.follows_now() }), "still with the newest, frame \{i}")
+      }
+    }
+    let mut frames_laid = 0
+    for n in laid {
+      frames_laid = frames_laid + (if n > 0 { 1 } else { 0 })
+    }
+    debug_assert(frames_laid <= 3, "laid out as each comes and as its row is made alone: " + test_support_say(laid))
+    debug_assert(laid.length() > 40, "gone up on a way: \{laid.length()} frames")
+    // (a step of its way, not a jump: under a tenth of how far it goes)
+    debug_assert(most_step < (from - last) / 8.0, "in steps of at most \{most_step} of \{from - last}")
+    let end = test_support_words(t, "Message s1")
+    let (_, fy, _, fh) = t.all(view::Role::Group, label="Conversation")[0].rect
+    debug_assert(end.y + end.h <= fy + fh && host.at_end(), "the newest in sight, at its end")
+    let idle = test_support_idle(t)
+    debug_assert(idle == 0, "\{idle} frames at rest: \{t.wanted_why()}")
+    t.dispose()
+  }
+}
+
+test "message_scroller: a message flying from the composer brings the column up by its flight alone, never twice as far" {
+  let keys = signals::signal(message_test_keys(200))
+  let flight = OutgoingFlightHost::new()
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = MessageScroller(p, keys=fn() { keys.get() }, flight~, row=fn(r, k, enters) {
+      let _ = Bubble(r, role=MessageRole::User, text=fn() { "Message " + k }, enters=enters && k != "s0", flight~, flight_id=k)
+    })
+  })
+  t.set_frame_period(1000.0 / 240.0)
+  let y = fn() { test_support_words(t, "Message m198").y }
+  let from = y()
+  view::transition(fn() {
+    flight.launch("s0", "Message s0", at=t.time())
+    let next = keys.get().copy()
+    next.push("s0")
+    keys.set(next)
+  })
+  let mut low = from
+  for _i = 0; _i < 400; _i = _i + 1 {
+    if t.frame_as_host() {
+      let now = y()
+      low = if now > low { now } else { low }
+    }
+  }
+  debug_assert(low <= from + 1.0, "pushed down from \{from} to \{low} before it goes up")
+  debug_assert(y() < from - 20.0, "gone up: \{y()}")
+}
+
+test "message_scroller: a message come outside a transition finds the column in its place at once, itself alone coming in" {
+  let keys = signals::signal(message_test_keys(200))
+  let t = test_support_tester(test_support_preset(), fn(p) { let _ = MessageScroller(p, keys=fn() { keys.get() }, row=message_test_row) })
+  t.set_frame_period(1000.0 / 240.0)
+  t.motion_unjudged(true)
+  let next = keys.get().copy()
+  next.push("m200")
+  keys.set(next)
+  let y = fn() { test_support_words(t, "Message m198").y }
+  let laid = test_support_laid(t, fn() { () }, frames=2)
+  let first = y()
+  let _ = t.frames(120, ms=16.0)
+  debug_assert(test_support_near(y(), first, tol=0.5), "in place on its first frame: \{first}, then \{y()}")
+  debug_assert(laid.length() == 2, "the message on its way in: \{laid.length()} frames")
+}

@@ -2,7 +2,7 @@
 
 Whole recipes for the screens a desktop app is made of. Every block below is a complete source file that was
 type-checked (`pionc check`), formatted (`pionc fmt --check`) and, where a test or a picture is shown, run, against
-the library's pinned revision (`9766f847`) with the compiler its CI pins. Copy a file, rename its pieces, keep its
+the library's pinned revision (`780b254`) with the compiler its CI pins. Copy a file, rename its pieces, keep its
 structure.
 
 Contents: [0 Project setup](#0-project-setup) · [1 The window](#1-the-window-sidebar-page-palette-toasts) ·

@@ -9,7 +9,7 @@ The Desktop component library of `invar-component`: native desktop behaviour (Ap
 Guidelines) on [Invar](https://github.com/AFK-surf/invar), in pure Pion, held to a 240 Hz frame budget, with a look
 that one preset turns. Its default look is calm, neutral and solid (Linear's density and restraint); a product that
 asks for another gets another (`STYLES.md`). Written against `invar-component`
-`9766f847ba5216add2c3d3b87c936d9bad2ffa02` (Invar `1b503741`, since moved to `e7ee456b`): every signature and number was read from that source,
+`780b254` (Invar `f07ad4c7`): every signature and number was read from that source,
 every code block compiled against it. At another pin, the source wins.
 
 ## 1 When to use, the hard line, and the two layers
