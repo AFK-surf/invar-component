@@ -308,7 +308,7 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 | `question_card.pion` | `OptionFormCard`(title, options, chosen, on_toggle, on_submit) |
 | `reaction_picker.pion` | `ReactionPicker`(open, on_pick, trigger) |
 | `resizable.pion` | `ResizablePanel`(children) · `ResizableHandle`() |
-| `review_center.pion` | `CommentThread`(thread, on_reply, on_resolve) · `CommentsPanel`(threads, on_reply, on_resolve) |
+| `review_center.pion` | `CommentThread`(thread, on_reply, on_resolve; reply) · `CommentsPanel`(threads, on_reply, on_resolve), scrolling in the room it is given |
 | `select.pion` | `NativeSelect`(label, options, value, on_change) |
 | `skeleton.pion` | `SkeletonCircle`() · `SkeletonText`() · `SkeletonCard`() · `SkeletonTable`() |
 | `sonner.pion` | `NotificationStack`(host) |
@@ -322,7 +322,9 @@ The atoms most pages reach for: `Label` / `Title` / `Body` / `Caption` / `Footno
 (every icon; `optical=.Auto` for a directional glyph alone in a disc, a square or a capsule's end, `.Off` by default), `Surface` (every ground: `SurfaceKind`,
 `SurfaceRadius`, `SurfaceLift`; `tone=` a `SurfaceTone`, `edge=` an `EdgeStyle` of its own), `Pressable` (every press), `Selection` (a chosen row's fill), `Separator`, `Gap`
 (a step of the spacing ladder as a spacer), `FieldFrame` (a field's box round a custom control). `FigureLabel` takes
-`weight_by` beside `weight` (a weight that follows the look: a metric's figures).
+`weight_by` beside `weight` (a weight that follows the look: a metric's figures); a figure past its format's room is
+never shown as another: it takes the digits it has (`whole` unsaid), or is written short (`12.4M`: `whole` said, or
+past 15 digits).
 
 ## Data types and constructors
 

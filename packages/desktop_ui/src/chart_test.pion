@@ -54,8 +54,6 @@ test "figure_parts: sign, whole and decimal digits as a format writes them" {
   assert_eq(figure_parts(-3.25, f), (2, [3], [3]))
   assert_eq(figure_parts(7.0, figure_format(signed=true)), (1, [7], []))
   assert_eq(figure_parts(0.0, figure_format(signed=true)), (0, [0], []))
-  // (past the room it keeps: the most it holds)
-  assert_eq(figure_parts(1234567.0, figure_format(whole=4)), (0, [9, 9, 9, 9], []))
   // (not a number: zero)
   assert_eq(figure_parts(0.0 / 0.0, f), (0, [0], [0]))
   assert_eq(figure_text(1234567.891, figure_format(decimals=2, prefix="$")), "$1,234,567.89")
@@ -64,27 +62,26 @@ test "figure_parts: sign, whole and decimal digits as a format writes them" {
   assert_eq(figure_text(1234.0, figure_format(group=false)), "1234")
 }
 
-test "figure_parts: extreme figures stay within the room, never past what a double or an Int64 holds" {
-  // (a room past what a double holds exactly is cut back to it: 15 digits in all)
-  let wide = figure_format(whole=20, decimals=4)
-  assert_eq(figure_digits(wide), (11, 4))
+test "figure_written: a figure past its room is never another: the digits it has, or short" {
+  // (room unsaid: every digit it has, as far as a double holds them exactly)
+  assert_eq(figure_text(9999999.0, figure_format()), "9,999,999")
+  assert_eq(figure_text(12400000.0, figure_format()), "12,400,000")
+  assert_eq(figure_text(-123456789.125, figure_format(decimals=2, prefix="$")), "−$123,456,789.13")
+  assert_eq(figure_text(999999999999999.0, figure_format()), "999,999,999,999,999")
+  // (a room said: short past it; under a thousand nothing is shorter)
+  assert_eq(figure_text(9999.0, figure_format(whole=4)), "9,999")
+  assert_eq(figure_text(12400000.0, figure_format(whole=4, suffix=" tokens")), "12.4M tokens")
+  assert_eq(figure_text(-1234.0, figure_format(whole=2, prefix="$")), "−$1.2K")
+  assert_eq(figure_text(120.0, figure_format(whole=2, suffix="%")), "120%")
+  // (rounded up past its unit: the next one's)
+  assert_eq(figure_text(999949.0, figure_format(whole=3)), "999.9K")
+  assert_eq(figure_text(999950.0, figure_format(whole=3)), "1.0M")
+  // (past what a double holds exactly: short, however large)
+  assert_eq(figure_text(1.0e15, figure_format()), "1.0e15")
+  assert_eq(figure_text(1.0e14, figure_format(decimals=2)), "100.0T")
+  assert_eq(figure_text(-1.0e299, figure_format(decimals=10)), "−100.0e297")
+  assert_eq(figure_digits(figure_format(whole=20, decimals=4)), (11, 4))
   assert_eq(figure_digits(figure_format(decimals=9)), (7, 6))
-  let (s1, w1, d1) = figure_parts(1.0e16, wide)
-  assert_eq(s1, 0)
-  assert_eq(w1.length(), 11)
-  for x in w1 {
-    assert_eq(x, 9)
-  }
-  assert_eq(d1, [9, 9, 9, 9])
-  // (at the most a double reaches: the most the room holds, every digit a figure)
-  let (_, w2, d2) = figure_parts(-1.0e299, figure_format(whole=7, decimals=10))
-  assert_eq(w2.length(), 7)
-  assert_eq(d2.length(), 6)
-  for x in d2 {
-    assert_true(x >= 0 && x <= 9)
-  }
-  assert_eq(figure_text(1.0e16, figure_format(decimals=2)), "9,999,999.99")
-  assert_eq(figure_text(123456789.125, figure_format(whole=13, decimals=2)), "123,456,789.13")
 }
 
 test "figure_room: fitted only where the room is unsaid, never by figures that are not there, and fitted once" {
@@ -98,6 +95,8 @@ test "figure_room: fitted only where the room is unsaid, never by figures that a
   assert_eq(fitted.whole, 5)
   assert_true(!fitted.fit)
   assert_eq(figure_room([3.0], fitted).whole, 5)
+  // (one longer than the room kept unsaid: its own)
+  assert_eq(figure_room([12400000.0], auto).whole, 8)
   // (a room said by the caller is kept)
   assert_eq(figure_room([3.0], figure_format(whole=6)).whole, 6)
 }
@@ -125,6 +124,32 @@ test "FigureLabel: a new figure swaps its marks in place, the short figure slid 
   assert_eq(test_support_idle(t), 0)
   debug_assert(chart_test_seen(t, box) == "−$5.0", "seen \{chart_test_seen(t, box)}")
   let _ = first
+}
+
+test "FigureLabel: a figure past its room is drawn and read out as it is, its cells made anew for it alone, then in place again" {
+  for rolls in [false, true] {
+    let value = signals::signal(950.0)
+    let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let short : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      held.v = Some(FigureLabel(p, value=fn() { value.get() }, label="Tokens", rolls~))
+      short.v = Some(FigureLabel(p, value=fn() { value.get() }, format=figure_format(whole=4), label="Short", rolls~))
+    })
+    value.set(12400000.0)
+    let _ = t.frames(60, ms=16.0)
+    let _ = t.get(view::Role::Text, label="Tokens 12,400,000")
+    let _ = t.get(view::Role::Text, label="Short 12.4M")
+    if !rolls {
+      let seen = chart_test_seen(t, test_support_drawn(t, test_support_node(held)))
+      debug_assert(seen == "12,400,000", "seen \{seen}")
+      let seen = chart_test_seen(t, test_support_drawn(t, test_support_node(short)))
+      debug_assert(seen == "12.4M", "seen \{seen}")
+    }
+    let laid = test_support_laid(t, fn() { value.set(98700000.0) }, frames=60)
+    debug_assert(test_support_most(laid) == 0, "as long a figure lays nothing out: \{test_support_say(laid)}")
+    let _ = t.get(view::Role::Text, label="Tokens 98,700,000")
+    assert_eq(test_support_idle(t), 0)
+  }
 }
 
 test "FigureLabel: lined up at its end, nothing moves as the figure changes" {
