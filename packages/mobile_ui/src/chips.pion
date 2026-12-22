@@ -187,19 +187,53 @@ pub fn segment_lit(pos : Double, i : Int) -> Double {
   if d >= 1.0 { 0.0 } else { 1.0 - d }
 }
 
+///| The leg a pill goes along a row of choices: from where, at what place and width it was drawn, to which choice. It
+///| goes straight from that place and width to the choice's, however many it passes, so its width never turns mid-way;
+///| past the choice, or on no leg, it is drawn between the two it stands between.
+struct ChipsLeg {
+  mut on : Option[(Double, Double, Double, Double)]
+}
+
+///| Where and how wide the pill is drawn at `pos` among choices starting at `starts`, `ws` wide.
+fn ChipsLeg::drawn(self : ChipsLeg, starts : Array[Double], ws : Array[Double], pos : Double) -> (Double, Double) {
+  guard self.on is Some((from, fx, fw, to)) && to != from else { return pill_at(starts, ws, pos) }
+  let k = (pos - from) / (to - from)
+  if k >= 1.0 {
+    return pill_at(starts, ws, pos)
+  }
+  let (tx, tw) = pill_at(starts, ws, to)
+  let k = if k > 0.0 { k } else { 0.0 }
+  // (dragged back past where it set out: on from there)
+  let (bx, bw) = if (pos - from) * (to - from) < 0.0 {
+    let (ax, aw) = pill_at(starts, ws, pos)
+    let (sx, sw) = pill_at(starts, ws, from)
+    (ax - sx, aw - sw)
+  } else {
+    (0.0, 0.0)
+  }
+  (fx + (tx - fx) * k + bx, fw + (tw - fw) * k + bw)
+}
+
+///| Off to choice `to` from where it is drawn at `pos`.
+fn ChipsLeg::sets_out(self : ChipsLeg, starts : Array[Double], ws : Array[Double], pos : Double, to : Double) -> Unit {
+  let (x, w) = self.drawn(starts, ws, pos)
+  self.on = Some((pos, x, w, to))
+}
+
 ///| A pill's way along a row of choices (a segmented switch's, the tab bar's), counted in choices: where it is drawn
 ///| (`at`) and, with motion reduced, how far the pill put at once in its new place has faded in (`fade`, `1` at rest)
-///| over the one it left at `from`, fading out.
+///| over the one it left at `from`, fading out; `leg` the leg it is on, where choices are not all as wide.
 struct ChipsSlide {
   at : motion::NodeWay
   fade : motion::NodeWay
   from : signals::Ref[Double]
+  leg : ChipsLeg
 }
 
 ///| At choice `i`, still.
 fn chips_slide(i : Int) -> ChipsSlide {
   let x = i.to_double()
-  ChipsSlide::{ at: motion::NodeWay::new(x), fade: motion::NodeWay::new(1.0), from: ui::ref_new(x) }
+  ChipsSlide::{ at: motion::NodeWay::new(x), fade: motion::NodeWay::new(1.0), from: ui::ref_new(x), leg: ChipsLeg::{ on: None } }
 }
 
 ///| Off to choice `to` on `spec` (`m_move` unless said) from where it is drawn at `v`'s cause's moment, as fast as it goes then or as
@@ -440,27 +474,12 @@ pub fn Segmented(
         }
       }
       let slide = chips_slide(signals::untracked(selected))
-      // (a slide's leg: from where, at what place and width the pill was drawn, to which segment. The pill goes straight
-      // from that place and width to the segment's, however many it passes, so its width never turns mid-way; held by a
-      // finger, none: it is drawn between the two segments it stands between)
-      let leg : signals::Ref[Option[(Double, Double, Double, Double)]] = ui::ref_new(None)
-      let drawn_at = fn(starts : Array[Double], ws : Array[Double], pos : Double) -> (Double, Double) {
-        match leg.v {
-          Some((from, fx, fw, to)) if !fill && to != from => {
-            let (tx, tw) = pill_at(starts, ws, to)
-            let k = (pos - from) / (to - from)
-            (fx + (tx - fx) * k, fw + (tw - fw) * k)
-          }
-          _ => pill_at(starts, ws, pos)
-        }
-      }
       let now_geometry = fn() { signals::untracked(fn() { geometry(row.laid_size().0) }) }
       // (from where it is drawn, as fast as it goes then or as `speed` says: a finger's, let go)
       let go = fn(to : Double, speed : Option[Double]) -> Unit {
         let (starts, ws) = now_geometry()
         let pos = slide.at.value_at(row.cause_at())
-        let (x, w) = drawn_at(starts, ws, pos)
-        leg.v = Some((pos, x, w, to))
+        slide.leg.sets_out(starts, ws, pos, to)
         let mut wide = 0.0
         for sw in ws {
           if sw > wide {
@@ -484,7 +503,7 @@ pub fn Segmented(
           .lines_up(view::Live::Is(Some(view::Along::Middle)))
           // (where and how wide this pill is drawn with the pill at `pos`)
           let drawn = fn(starts : Array[Double], ws : Array[Double], pos : Double) -> (Double, Double) {
-            if left { pill_at(starts, ws, slide.from.v) } else { drawn_at(starts, ws, pos) }
+            if left { pill_at(starts, ws, slide.from.v) } else { slide.leg.drawn(starts, ws, pos) }
           }
           let _ = mobile_tokens::moved_by_way(layer, if left { slide.fade } else { slide.at }, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
             let (starts, ws) = signals::untracked(fn() { geometry(w) })
@@ -527,59 +546,17 @@ pub fn Segmented(
       let _ = row.owns(fn() {
         dragging.v = false
         held.v = (0.0, 0.0)
-        leg.v = None
+        slide.leg.on = None
         slide.at.stop()
         slide.fade.stop()
       })
-      // (caught: a finger put down on the pill as it slides holds it where it is drawn from that moment (a drag takes it
-      // only past the slop, so this is told by the window's press); lifted with no drag taken, it goes on to the choice
-      // from there, a press on a segment choosing it as ever)
-      let caught = ui::ref_new(false)
-      // (how it went as it was caught: when, where it was drawn, how fast, where to, on which leg. Lifted on that same
-      // moment (a tap, no frame drawn held), it is put back on that way as it was, as if never caught, never stopped
-      // dead nor reshaped)
-      let was : signals::Ref[(Double, Double, Double, Double, Option[(Double, Double, Double, Double)])] = ui::ref_new((
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        None,
-      ))
-      row.reacts(fn() { row.window_downs() }, at_start=false, fn(_n : Int) {
-        let now = row.cause_at()
-        if dragging.v || signals::untracked(disabled) || !slide.at.goes_at(now) {
-          return
-        }
-        let (px, py) = signals::untracked(fn() { row.window_down_point() })
-        let (rx, ry, _rw, rh) = signals::untracked(fn() { row.rect() })
+      // (a finger put down on the pill as it slides holds it on its leg; lifted, it goes on to the choice)
+      let caught = caught_on_its_way(row, slide.at, over=fn(px : Double, py : Double, at : Double) -> Bool {
+        let (rx, ry, _rw, rh) = row.rect()
         let (starts, ws) = now_geometry()
-        let (x, w) = drawn_at(starts, ws, slide.at.value_at(now))
-        if py >= ry && py <= ry + rh && px >= rx + x && px <= rx + x + w {
-          // (between the segments it stands between from now on, as a drag's Down holds it)
-          let pos = pos_at(starts, x).0
-          was.v = (now, slide.at.value_at(now), slide.at.speed_at(now), slide.at.target(), leg.v)
-          leg.v = None
-          slide.hold(pos)
-          caught.v = true
-        }
-      })
-      row.reacts(fn() { row.window_held() }, at_start=false, fn(on : Bool) {
-        if on || !caught.v {
-          return
-        }
-        caught.v = false
-        if dragging.v {
-          return
-        }
-        let (at, value, speed, target, on_leg) = was.v
-        if row.cause_at() - at < 1.0 {
-          leg.v = on_leg
-          slide.at.put(value)
-          go(target, Some(speed))
-        } else {
-          go(signals::untracked(selected).to_double(), None)
-        }
-      })
+        let (x, w) = slide.leg.drawn(starts, ws, slide.at.value_at(at))
+        !dragging.v && !disabled() && py >= ry && py <= ry + rh && px >= rx + x && px <= rx + x + w
+      }, goes_on=fn(speed : Double) { go(signals::untracked(selected).to_double(), Some(speed)) })
       let _ = row
       .claims(fn(dx : Double, dy : Double) -> Bool {
         !signals::untracked(disabled) && dx.abs() > mobile_tokens::chips_drag_slop && dx.abs() > dy.abs()
@@ -588,7 +565,7 @@ pub fn Segmented(
           return false
         }
         let (starts, ws) = now_geometry()
-        let (px, pw) = drawn_at(starts, ws, slide.at.value_at(row.cause_at()))
+        let (px, pw) = slide.leg.drawn(starts, ws, slide.at.value_at(row.cause_at()))
         pw > 0.0 && x >= px && x < px + pw
       })
       .on_drag(whole=true, fn(d : view::Drag) -> Unit {
@@ -600,9 +577,10 @@ pub fn Segmented(
               return
             }
             dragging.v = true
+            caught.dragged()
             // (caught mid-slide: held where it is drawn, between the segments it stands between from now on)
-            let pos = pos_at(starts, drawn_at(starts, ws, slide.at.value_at(row.cause_at())).0).0
-            leg.v = None
+            let pos = pos_at(starts, slide.leg.drawn(starts, ws, slide.at.value_at(row.cause_at())).0).0
+            slide.leg.on = None
             slide.hold(pos)
             held.v = (d.wx, pill_at(starts, ws, pos).0)
           }
@@ -647,9 +625,10 @@ pub fn Segmented(
           } else {
             let _ = it.shrink(view::Live::Is(0.0)).width(view::Live::By(fn() { Some(widths(reach)[idx]) }))
           }
+          let pressed = choice_pressed(it, fn() { selected() == idx })
           let _ = Label(it, text=fn() { name }, style=text_style, weight=mobile_tokens::w_choice, shrinks=true, ink_by=fn() {
             let th = mobile_tokens::theme(it)
-            mobile_tokens::lerp_color(th.ink2, th.ink, slide.lit(it, idx))
+            mobile_tokens::lerp_color(th.ink2, th.ink, slide.lit(it, idx).max(pressed.shown(it)))
           }).words_trim(view::Live::Is(true))
         })
       }
@@ -678,6 +657,7 @@ pub fn ChipWrap(
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     .fills_across(view::Live::Is(true))
     .shrink(view::Live::Is(0.0))
+    strip_wraps_ctx.provide_is(v, true)
     if !flush {
       let _ = v.padding(page_x_padding(v))
     }

@@ -124,10 +124,14 @@ pub fn SwipeTabs(
     let held = signals::signal(false)
     let page_w : signals::Ref[Double] = ui::ref_new(0.0)
     let timer : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
-    // (where the finger took them: its x, the pages' place then, the page then, whether the slop is taken out yet,
-    // whether it caught them on their way and where they were going)
-    let grab : signals::Ref[(Double, Double, Int, Bool, Bool, Int)] = ui::ref_new((0.0, 0.0, 0, false, false, 0))
+    // (where the finger took them: its x, the pages' place then, the page then, whether the slop is taken out yet; and
+    // what it caught of them on their way)
+    let caught = caught_none()
+    let grab : signals::Ref[(Double, Double, Int, Bool)] = ui::ref_new((0.0, 0.0, 0, false))
     let rested : signals::Ref[(Int) -> Unit] = ui::ref_new(fn(_i : Int) { () })
+    // (the leg its capsule is on, and where each tab stands)
+    let leg = ChipsLeg::{ on: None }
+    let places : signals::Ref[() -> (Array[Double], Array[Double])] = ui::ref_new(fn() { ([], []) })
     let wide = fn() -> Double {
       if page_w.v > 1.0 {
         page_w.v
@@ -147,6 +151,7 @@ pub fn SwipeTabs(
     }
     let rest = fn(to : Int) -> Unit {
       moving.set(false)
+      leg.on = None
       win.set((to, to))
       (rested.v)(to)
     }
@@ -169,6 +174,8 @@ pub fn SwipeTabs(
         rest(to)
         return
       }
+      let (starts, ws) = (places.v)()
+      leg.sets_out(starts, ws, now, to.to_double())
       win.set((if to < lo { to } else { lo }, if to > hi { to } else { hi }))
       let v = match speed {
         Some(s) => Some(swipe_tabs_arriving(now, to.to_double(), s))
@@ -203,6 +210,7 @@ pub fn SwipeTabs(
     let let_go = fn() -> Unit {
       if held.untracked() {
         held.set(false)
+        caught.dragged()
         go(shown_sel(), None)
       }
     }
@@ -215,23 +223,26 @@ pub fn SwipeTabs(
       cancel_timer()
       pos.stop()
     })
-    let drag = fn(caught : Bool) -> (view::Drag) -> Unit {
+    let drag = fn(catches : Bool) -> (view::Drag) -> Unit {
       fn(d : view::Drag) -> Unit {
         match d.kind {
           view::DragIs::Down => {
             if signals::untracked(disabled) || n < 2 {
               return
             }
-            let going = pos.target().to_int()
             cancel_timer()
             let now = pos.value_at(d.at)
-            pos.put(now)
+            if catches {
+              caught.catches(pos, d.at)
+            } else {
+              pos.put(now)
+            }
             held.set(true)
             moving.set(false)
             win.set((swipe_tabs_floor(now, last), swipe_tabs_ceil(now, last)))
             // (caught on their way: from where they are drawn, one to one at once; else the slop is taken out at the
             // first move, so the pages set out from where they stand, however far that move went)
-            grab.v = (d.wx, now, swipe_tabs_clamp_i((now + 0.5).floor().to_int(), last), caught, caught && (going.to_double() - now).abs() > 0.001, going)
+            grab.v = (d.wx, now, swipe_tabs_clamp_i((now + 0.5).floor().to_int(), last), catches)
           }
           view::DragIs::Moved => {
             if !held.untracked() {
@@ -241,7 +252,7 @@ pub fn SwipeTabs(
               let_go()
               return
             }
-            let (x0, p0, from, slopped, was_going, going) = grab.v
+            let (x0, p0, from, slopped) = grab.v
             let mut x = x0
             if !slopped {
               let dx = d.wx - x0
@@ -249,8 +260,11 @@ pub fn SwipeTabs(
                 let s = ui::touch_slop()
                 let cut = if dx.abs() < s { dx.abs() } else { s }
                 x = x0 + (if dx > 0.0 { cut } else { -cut })
-                grab.v = (x, p0, from, true, was_going, going)
+                grab.v = (x, p0, from, true)
               }
+            }
+            if (d.wx - x0).abs() >= ui::touch_slop() {
+              caught.dragged()
             }
             let w = wide()
             let at = swipe_tabs_banded(p0 - (d.wx - x) / w, last, w)
@@ -262,14 +276,14 @@ pub fn SwipeTabs(
               return
             }
             held.set(false)
-            let (x0, _p0, from, _slopped, was_going, going) = grab.v
+            let (_x0, _p0, from, _slopped) = grab.v
             let now = pos.value_at(d.at)
-            // (caught and let go where it was caught, a tap: on where they were going)
-            let to = if was_going && (d.wx - x0).abs() < ui::touch_slop() {
-              swipe_tabs_clamp_i(going, last)
-            } else {
-              swipe_tabs_landing(now, d.vx(), from, last)
+            // (caught and let go where it was caught: on where they were going, as fast)
+            if caught.lifted() is Some(speed) {
+              go(shown_sel(), Some(speed))
+              return
             }
+            let to = swipe_tabs_landing(now, d.vx(), from, last)
             go(to, Some(-d.vx() * 1000.0 / wide()))
             choose(to)
             // (a page the app turned down: back to the chosen one from where they are drawn)
@@ -289,26 +303,21 @@ pub fn SwipeTabs(
       .shrink(view::Live::Is(0.0))
       .padding(view::Live::Is((0.0, 0.0, 0.0, mobile_tokens::swipe_tabs_gap)))
       let sc = view::Scroll::across()
-      let bar_w : signals::Ref[Double] = ui::ref_new(0.0)
-      let _ = head.on_layout(fn(_x, _y, w, _h) { bar_w.v = w })
+      let bar_w = signals::signal(0.0)
       let vp = ui::scroll_row(head, scroll=sc, fill=false, bar=false, fn(row : view::View) -> Unit {
         let _ = row.padding(view::Live::Is((mobile_tokens::swipe_tabs_x, 0.0, mobile_tokens::swipe_tabs_x, 0.0))).grow(view::Live::Is(1.0))
-        let geometry = swipe_tabs_row(row, tabs, pos, selected, choose, label, !scrolls, disabled)
-        // (the chosen tab into sight as its page comes to rest, the row's least way; never while a finger holds it)
-        rested.v = fn(i : Int) {
-          if sc.in_hand() {
-            return
-          }
+        let geometry = swipe_tabs_row(row, tabs, pos, leg, selected, choose, label, !scrolls, disabled)
+        places.v = geometry
+        // (the chosen tab in sight, brought there as its page comes to rest)
+        rested.v = across_keeps_sight(row, sc, wide=bar_w, chosen=shown_sel, margin=mobile_tokens::swipe_tabs_x, span=fn(i : Int, _w : Double) {
           let (starts, ws) = geometry()
-          if i < 0 || i >= starts.length() || bar_w.v <= 0.0 {
-            return
+          if i < 0 || i >= starts.length() {
+            return (0.0, 0.0)
           }
-          let x = starts[i] + mobile_tokens::swipe_tabs_x
-          if across_into_sight(x, x + ws[i], sc.drawn_now(), bar_w.v, sc.most(), mobile_tokens::swipe_tabs_x) is Some(to) {
-            sc.put(to)
-          }
-        }
+          (starts[i] + mobile_tokens::swipe_tabs_x, starts[i] + mobile_tokens::swipe_tabs_x + ws[i])
+        })
       })
+      across_told_wide(vp, bar_w)
       let _ = vp.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
     })
     // (the pages)
@@ -401,6 +410,7 @@ fn swipe_tabs_row(
   holder : view::View,
   tabs : Array[String],
   pos : motion::NodeWay,
+  leg : ChipsLeg,
   selected : () -> Int,
   choose : (Int) -> Unit,
   label : String,
@@ -474,7 +484,7 @@ fn swipe_tabs_row(
       .lines_up(view::Live::Is(Some(view::Along::Middle)))
       let _ = mobile_tokens::moved_by_way(layer, pos, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
         let (starts, ws) = signals::untracked(fn() { geometry(w, reach) })
-        (pill_at(starts, ws, pos.value_at(t)).0, 0.0)
+        (leg.drawn(starts, ws, pos.value_at(t)).0, 0.0)
       })
       let _ = layer.box(fn(pill : view::View) -> Unit {
         // (laid out as wide as a tab of a row shared alike, its ground drawn as wide as where it stands says)
@@ -486,7 +496,7 @@ fn swipe_tabs_row(
             None => row_w.v
           }
           let (starts, ws) = geometry(w, reach)
-          view::GroundShape::{ dx: 0.0, dy: 0.0, dw: pill_at(starts, ws, pos.shown(pill)).1 - w * share, dh: 0.0, corners: None }
+          view::GroundShape::{ dx: 0.0, dy: 0.0, dw: leg.drawn(starts, ws, pos.shown(pill)).1 - w * share, dh: 0.0, corners: None }
         }
         let _ = surface(pill, SurfaceKind::Pill, radius=SurfaceRadius::Half(mobile_tokens::swipe_tabs_pill_h), drawn_by=stretch)
         let _ = pill.height(view::Live::Is(Some(mobile_tokens::swipe_tabs_pill_h))).width_share(view::Live::Is(share))
@@ -501,9 +511,10 @@ fn swipe_tabs_row(
         } else {
           let _ = it.shrink(view::Live::Is(0.0)).width(view::Live::By(fn() { Some(widths(reach)[idx]) }))
         }
+        let pressed = choice_pressed(it, fn() { selected() == idx })
         let _ = Label(it, text=fn() { name }, weight=mobile_tokens::w_choice, shrinks=true, lines=Lines::One, ink_by=fn() {
           let th = mobile_tokens::theme(it)
-          mobile_tokens::lerp_color(th.ink2, th.ink, segment_lit(pos.shown(it), idx))
+          mobile_tokens::lerp_color(th.ink2, th.ink, segment_lit(pos.shown(it), idx).max(pressed.shown(it)))
         }).words_trim(view::Live::Is(true))
       })
     }

@@ -304,6 +304,8 @@ pub fn SwipeRow(
   let close_gen : signals::Ref[Int] = ui::ref_new(0)
   let row_id : signals::Ref[Int] = ui::ref_new(0)
   let root_ref : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  // (what a finger caught of it as it settled)
+  let caught_by : signals::Ref[Option[Caught]] = ui::ref_new(None)
   let close_timer : signals::Ref[() -> Unit] = ui::ref_new(fn() { () })
   let stop_close_timer = fn() -> Unit {
     (close_timer.v)()
@@ -372,7 +374,7 @@ pub fn SwipeRow(
           if side == headless_core::SwipeSide::Closed {
             close_timer.v = r.at_moment(slide_way.end(), fn() {
               close_timer.v = fn() { () }
-              if close_gen.v == gen && open_side.untracked() == headless_core::SwipeSide::Closed && !dragging.untracked() {
+              if close_gen.v == gen && open_side.untracked() == headless_core::SwipeSide::Closed && !dragging.untracked() && !(caught_by.v is Some(c) && c.holds()) {
                 shown_side.set(headless_core::SwipeSide::Closed)
               }
             })
@@ -537,50 +539,12 @@ pub fn SwipeRow(
       let _ = mobile_tokens::moved_by_way_on_pixels(fg, slide_way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
         (slide_way.value_at(t), 0.0)
       })
-      // (caught: a finger put down on it as it settles holds it where it is drawn from that moment (a drag takes it only
-      // past the slop, so this is told by the window's press); lifted with no drag taken, it settles from there as one
-      // let go still does)
-      let caught = ui::ref_new(false)
-      // (when it was caught, how fast it went then and where to: lifted on that same moment (a tap, no frame drawn
-      // held), it goes on as fast as it went, never stopped dead)
-      let caught_at = ui::ref_new((0.0, 0.0, 0.0))
-      fg.reacts(fn() { fg.window_downs() }, at_start=false, fn(_n : Int) {
-        let now = fg.cause_at()
-        if claimed.v || !slide_way.goes_at(now) {
-          return
-        }
-        let (px, py) = signals::untracked(fn() { fg.window_down_point() })
-        let (x, y, w, h) = signals::untracked(fn() { fg.rect() })
-        if px >= x && px <= x + w && py >= y && py <= y + h {
-          caught_at.v = (now, slide_way.speed_at(now), slide_way.target())
-          slide_way.put(slide_way.value_at(now))
-          caught.v = true
-        }
-      })
-      fg.reacts(fn() { fg.window_held() }, at_start=false, fn(held : Bool) {
-        if held || !caught.v {
-          return
-        }
-        caught.v = false
-        if !claimed.v {
-          let cur = slide_way.value_at(fg.cause_at())
-          let (at, speed, target) = caught_at.v
-          if fg.cause_at() - at < 1.0 {
-            // (a tap: let go on the moment it was caught, it goes on to where it went, as fast)
-            let side = if target > 0.0 {
-              headless_core::SwipeSide::Leading
-            } else if target < 0.0 {
-              headless_core::SwipeSide::Trailing
-            } else {
-              headless_core::SwipeSide::Closed
-            }
-            snap_to(side, speed, true)
-          } else {
-            let next = headless_core::swipe_resolve_horizontal(cur, 0.0, open_side.untracked(), leading_w, trailing_w, mobile_tokens::swipe_open_threshold, mobile_tokens::swipe_velocity_threshold)
-            snap_to(next, 0.0, true)
-          }
-        }
-      })
+      // (a finger put down on it as it settles holds it; lifted, it goes on to the side it was going to)
+      let caught = caught_on_its_way(fg, slide_way, over=fn(px : Double, py : Double, _at : Double) -> Bool {
+        let (x, y, w, h) = fg.rect()
+        !claimed.v && px >= x && px <= x + w && py >= y && py <= y + h
+      }, goes_on=fn(speed : Double) { snap_to(open_side.untracked(), speed, true) })
+      caught_by.v = Some(caught)
       let _ = fg
       .claims(fn(dx : Double, dy : Double) -> Bool {
         if signals::untracked(disabled) || (leading_w <= 0.0 && trailing_w <= 0.0) {
@@ -611,6 +575,7 @@ pub fn SwipeRow(
             start_side.v = open_side.untracked()
             past_tray.v = swipe_row_past_tray(grab_x.v, leading_w, trailing_w)
             claimed.v = true
+            caught.dragged()
             slop_shifted.v = false
             close_gen.v = close_gen.v + 1
             dragging.set(true)
@@ -711,6 +676,10 @@ pub fn SwipeRow(
           if needs_catch_now() { [(0.0, 0.0, w, h)] } else { [] }
         })
         .on_press(fn() {
+          // (a press that caught it on its way only lets it go on)
+          if caught.holds() {
+            return
+          }
           if open_side.untracked() != headless_core::SwipeSide::Closed {
             snap_to(headless_core::SwipeSide::Closed, 0.0, true)
           } else {

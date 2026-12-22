@@ -252,11 +252,9 @@ fn dock_window_up(
   content : (view::View) -> Unit,
 ) -> Unit {
   let faded = signals::untracked(ui::reduced_motion)
-  let room_size = base_overlay_size(s)
   // (the room and where the window's and the docked head's tops stand in it, followed)
   let room = fn() -> DockWindowRoom {
-    let (_, _, lw, lh) = laid()
-    let (w, h) = if lw > 0.0 && lh > 0.0 { (lw, lh) } else { room_size() }
+    let (_, _, w, h) = laid()
     let bar_top = h - mobile_tokens::safe_bottom(s) - head_h.get()
     DockWindowRoom::{ w, h, open_top: mobile_tokens::safe_top(s) + mobile_tokens::dock_open_gap, bar_top }
   }
@@ -277,6 +275,9 @@ fn dock_window_up(
   let swap = motion::NodeWay::new(if faded { 0.0 } else { 1.0 })
   let closing = signals::signal(false)
   let holding : signals::Ref[Bool] = ui::ref_new(false)
+  let caught : signals::Ref[Option[Caught]] = ui::ref_new(None)
+  // (a finger has it: a drag's, or caught on its way)
+  let in_hand = fn() -> Bool { holding.v || (caught.v is Some(c) && c.holds()) }
   let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
   let rose : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
   let stop_ref = fn(r : signals::Ref[Option[() -> Unit]]) {
@@ -301,12 +302,13 @@ fn dock_window_up(
   })
   // (the screen under it laid out short once the card is up over it: then, unseen, never while it moves)
   let lift_when_up = fn() {
-    if lifted.untracked() || rose.v is Some(_) {
+    stop_ref(rose)
+    if lifted.untracked() {
       return
     }
     rose.v = Some(s.at_moment(top.end(), fn() {
       rose.v = None
-      if !signals::untracked(fn() { closing.get() }) {
+      if !in_hand() && !signals::untracked(fn() { closing.get() }) {
         lift(true)
       }
     }))
@@ -381,7 +383,7 @@ fn dock_window_up(
   // (the room laid out anew (a phone turned, the keyboard, the head's words): where it goes there, from where it is
   // drawn if it moves, at once if it rests; held, it stays under the finger)
   s.reacts(room, at_start=false, fn(_g : DockWindowRoom) {
-    if holding.v || signals::untracked(fn() { closing.get() }) {
+    if in_hand() || signals::untracked(fn() { closing.get() }) {
       return
     }
     let now = s.cause_at()
@@ -412,9 +414,6 @@ fn dock_window_up(
   }
   // (a finger moving the card: taken from where it is drawn, its top following the finger; let go, on to the one it
   // lands at, the finger's speed handed on)
-  let caught : signals::Ref[Bool] = ui::ref_new(false)
-  // (when it was caught, and how fast it went then)
-  let flown : signals::Ref[(Double, Double)] = ui::ref_new((0.0, 0.0))
   let from_y : signals::Ref[Double] = ui::ref_new(0.0)
   let from_top : signals::Ref[Double] = ui::ref_new(0.0)
   let held_at = fn(d : view::Drag) { dock_window_held_top(geo(), from_top.v + d.wy - from_y.v) }
@@ -422,6 +421,13 @@ fn dock_window_up(
     holding.v = false
     go_to(dock_window_settle(geo(), at, speed), mobile_tokens::m_dock_snap_pt, Some(speed))
   }
+  // (a finger put down on the card as it moves holds it; lifted, it goes on to where the window stands)
+  caught.v = Some(caught_on_its_way(s, top, over=fn(px : Double, py : Double, at : Double) -> Bool {
+    let g = geo()
+    let (lx, ly, _, _) = laid()
+    let side = mobile_tokens::dock_side_in(g.w)
+    !holding.v && !closing.get() && px >= lx + side && px <= lx + g.w - side && py >= ly + top.value_at(at) && py <= ly + g.h
+  }, goes_on=fn(speed : Double) { go_to(host.state.untracked(), mobile_tokens::m_dock_pt, Some(speed)) }))
   let pull = fn(d : view::Drag) -> Unit {
     if signals::untracked(fn() { closing.get() }) {
       return
@@ -429,7 +435,9 @@ fn dock_window_up(
     match d.kind {
       view::DragIs::Down => {
         holding.v = true
-        caught.v = false
+        if caught.v is Some(c) {
+          c.dragged()
+        }
         from_y.v = d.wy
         from_top.v = top.value_at(d.at)
         top.put(from_top.v)
@@ -445,40 +453,6 @@ fn dock_window_up(
       _ => ()
     }
   }
-  // (caught: a finger put down on the card as it moves holds it where it is drawn from that moment (a drag takes it
-  // only past the slop); lifted with no drag taken, it goes on to the one it is nearest, from still; lifted on the moment
-  // it was caught (a tap, no frame drawn held), it goes on where it was going, as fast, never stopped dead)
-  s.reacts(fn() { s.window_downs() }, at_start=false, fn(_n : Int) {
-    let now = s.cause_at()
-    if holding.v || signals::untracked(fn() { closing.get() }) || !top.goes_at(now) {
-      return
-    }
-    let (px, py) = signals::untracked(fn() { s.window_down_point() })
-    let g = geo()
-    let at = top.value_at(now)
-    let (lx, ly, _, _) = signals::untracked(laid)
-    let side = mobile_tokens::dock_side_in(g.w)
-    if px >= lx + side && px <= lx + g.w - side && py >= ly + at && py <= ly + g.h {
-      flown.v = (now, top.speed_at(now))
-      top.put(at)
-      caught.v = true
-    }
-  })
-  s.reacts(fn() { s.window_held() }, at_start=false, fn(held : Bool) {
-    if held || !caught.v {
-      return
-    }
-    caught.v = false
-    if holding.v {
-      return
-    }
-    let now = s.cause_at()
-    if now - flown.v.0 < 1.0 {
-      go_to(host.state.untracked(), mobile_tokens::m_dock_pt, Some(flown.v.1))
-    } else {
-      settle(top.value_at(now), 0.0)
-    }
-  })
   let claims_drag = fn(dx : Double, dy : Double) -> Bool { dy.abs() > ui::touch_slop() && dy.abs() > dx.abs() }
   let back = fn() {
     if back_closes {
