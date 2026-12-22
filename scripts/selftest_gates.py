@@ -24,6 +24,7 @@ Runs:
        a red one there is RED; elsewhere they are said to be skipped
      - `gates.sh`: `--scope` / `--changed-from` CLI validation + `derive_scope` (including `--no-renames` cross-paradigm `git mv`)
 """
+import argparse
 import contextlib
 import io
 import os
@@ -661,14 +662,26 @@ esac
 
 
 def main():
-    print("=== [1/3] selftest_desktop_gates ===")
-    rc_d = selftest_desktop_gates.main()
-    if rc_d != 0:
-        return rc_d
-    print("=== [2/3] selftest_mobile_gates ===")
-    rc_m = selftest_mobile_gates.main()
-    if rc_m != 0:
-        return rc_m
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument(
+        "--suite",
+        choices=("all", "desktop", "mobile", "unified"),
+        default="all",
+        help="Run one selftest suite for parallel execution (default all).",
+    )
+    args = parser.parse_args()
+    if args.suite in ("all", "desktop"):
+        print("=== [1/3] selftest_desktop_gates ===")
+        rc_d = selftest_desktop_gates.main()
+        if rc_d != 0:
+            return rc_d
+    if args.suite in ("all", "mobile"):
+        print("=== [2/3] selftest_mobile_gates ===")
+        rc_m = selftest_mobile_gates.main()
+        if rc_m != 0:
+            return rc_m
+    if args.suite not in ("all", "unified"):
+        return 0
     print("=== [3/3] unified monorepo gates ===")
     unified = [
         ("one OKLCH palette (COLOR_PALETTE_DRIFT, COLOR_HEX)", test_color_gate),
