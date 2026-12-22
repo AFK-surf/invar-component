@@ -237,8 +237,12 @@ of it and fails any perceptual centre pushed past its holder's middle (`optical-
   component takes a row in `m_follow_test.pion`, which holds all of it.
 - A word a component shows or says is `() -> String`, one type and no alias, so it goes on with the language
   (`WORDS_FOLLOW`); a plain `String` is what nobody reads (an id, a key, a glyph's name: `WORDS_FOLLOW_NOT_WORDS` in
-  `check_desktop_arch.py`). Whether an optional word is there at all (`""`) may be read once. The component takes a row in
-  `m_words_follow_test.pion`.
+  `check_desktop_arch.py`). There is one way to say there is no word: `""`. It takes no room and no gap, is said to
+  nobody, and comes and goes with what it follows: laid out by `while_said` (a
+  label alone by `stands_while_said`), a name with another to fall back on by
+  `said_or`, never `untracked(word) != ""`. An `Option` of a word says which shape the component is made in (a toggle
+  of a glyph alone, or with words), once. The component takes a row in `m_words_follow_test.pion`, and what it may do
+  without a line in `words_come_and_go_words` there.
 - Non-public top-level names carry their file's prefix.
 
 ## Publishing hygiene

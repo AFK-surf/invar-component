@@ -37,7 +37,8 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
      directional or asymmetric glyph alone in a disc or a square says its `optical=` decision, `OPTICAL_AUTO_STACKED`:
      an `Optical::Auto` glyph is never nudged by hand on top, `MULTILINE_MIDDLE_ALIGN`).
   9. Words follow (`WORDS_FOLLOW`): a word a public component shows or says is given it as `() -> String`; a plain
-     `String` parameter is one of `WORDS_FOLLOW_NOT_WORDS` alone.
+     `String` parameter is one of `WORDS_FOLLOW_NOT_WORDS` alone. Whether there is one at all (`""`: no word) follows
+     too, never asked once as the component is made (`WORDS_NONE_ONCE`).
 
 usage: python3 scripts/check_arch.py [--root DIR]
 """
@@ -791,6 +792,9 @@ WORDS_FOLLOW_NOT_WORDS = {
 }
 WORDS_FOLLOW_COMPONENT_RE = re.compile(r"^pub fn ((?:\w+Host::)?\w+)(?:\[[^\]\n]*\])?\(", re.M)
 WORDS_FOLLOW_PARAM_RE = re.compile(r"^\s*(\w+)[~?]?\s*:\s*(.+?)\s*$", re.S)
+# (a word asked once whether it says anything: `untracked(word) != ""`; a string a signal holds is no word given)
+WORDS_NONE_ONCE_RE = re.compile(r'\buntracked\((\w+)\)\s*[!=]=\s*""')
+WORDS_NONE_GIVEN_RE = re.compile(r"\b(\w+)[~?]?\s*:\s*\(\)\s*->\s*String\b")
 
 
 def _params(text, open_paren_idx):
@@ -829,6 +833,14 @@ def check_words_follow(root):
                         f"[WORDS_FOLLOW] {rel}:{_line_at(text, m.start())}: `{m.group(1)}` takes `{said.group(1)} : {said.group(2)}`, read once; "
                         "what it shows or says is `() -> String` (what nobody reads: `WORDS_FOLLOW_NOT_WORDS`)"
                     )
+        given = set(WORDS_NONE_GIVEN_RE.findall(text))
+        said_whole = cl.read_stripped(path, keep_strings=True)
+        for m in WORDS_NONE_ONCE_RE.finditer(said_whole):
+            if m.group(1) in given:
+                faults.append(
+                    f"[WORDS_NONE_ONCE] {rel}:{_line_at(said_whole, m.start())}: `{m.group(1)}` asked once whether it says anything; "
+                    "a word comes and goes with what it follows (`while_said`, `said_or`)"
+                )
     return faults
 
 

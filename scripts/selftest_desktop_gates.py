@@ -521,6 +521,8 @@ def test_motion_and_curves():
         ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", 'pub fn Card(\n  parent : view::View,\n  on_go~ : (String) -> Unit,\n  title~ : String = "Card",\n) -> view::View { parent }\n'),
         ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", 'pub fn Card(parent : view::View, labels~ : (String, String) = ("Low", "High")) -> view::View { parent }\n'),
         ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn CardHost::show(self : CardHost, message : String) -> Unit { () }\n"),
+        ("WORDS_NONE_ONCE", "packages/desktop_ui/src/card.pion", 'pub fn Card(parent : view::View, note~ : () -> String) -> view::View { if signals::untracked(note) != "" { row(parent) }\n parent }\n'),
+        ("WORDS_NONE_ONCE", "packages/desktop_ui/src/card.pion", 'fn card_note(row : view::View, note : () -> String) -> Unit { if untracked(note) == "" { return }\n () }\n'),
         # (a name the list keeps for one component is no other's)
         ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn Card(parent : view::View, leading? : String) -> view::View { parent }\n"),
     ]
