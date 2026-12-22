@@ -19,7 +19,8 @@ Enforces zero-tolerance rules (no baseline waiver file):
   6. Motion: one step of a card never fades in only once the one it leaves is gone (`STEP_FADE_GAP`: a delay of
      `tray_out_ms` in `mobile_ui`); the two cross over one another (`step_crossfade`).
   8. Keys: a component's own keys are `View::on_focused_key`; `View::on_key`, the whole window's, only in the files of
-     `WINDOW_KEY_WHITELIST` (`WINDOW_KEY`).
+     `WINDOW_KEY_WHITELIST` (`WINDOW_KEY`). The window's keymap is the app's: no component calls `View::keymap`, which
+     replaces the whole of it (`WINDOW_KEYMAP`).
   4. Production/test isolation: zero module-level mutable `Ref`/`Signal` state (including multiline bindings) or
      undocumented test-only hooks in non-test `.pion` files.
 
@@ -130,9 +131,12 @@ WINDOW_SIZE_WHITELIST = {
 }
 
 # A component's own keys are `View::on_focused_key`, its keys only while the focus is in it; `View::on_key` hears every
-# key of the window: an overlay's Escape, a docked window's and an open action button's, no other.
+# key of the window: an overlay's Escape, a docked window's, an open action button's and a showing tip's, no other.
 WINDOW_KEY_RE = re.compile(r"\.on_key(?:_first)?\s*\(")
-WINDOW_KEY_WHITELIST = {"base.pion", "dock_window.pion", "fab.pion"}
+WINDOW_KEY_WHITELIST = {"base.pion", "dock_window.pion", "fab.pion", "tooltip.pion"}
+
+# A window has one keymap and `View::keymap` replaces the whole of it: it is the app's to say, in no file of ours.
+WINDOW_KEYMAP_RE = re.compile(r"\.keymap\s*\(")
 
 
 def parse_manifest_deps(toml_path):
@@ -335,12 +339,16 @@ def check_window_usage(root):
     rules = [
         (WINDOW_SIZE_RE, WINDOW_SIZE_WHITELIST, "OVERLAY_WINDOW_SIZE", "outside WINDOW_SIZE_WHITELIST (use `base_overlay_room` / `base_overlay_size`)"),
         (WINDOW_KEY_RE, WINDOW_KEY_WHITELIST, "WINDOW_KEY", "outside WINDOW_KEY_WHITELIST: a component's own keys are `on_focused_key`"),
+        (WINDOW_KEYMAP_RE, frozenset(), "WINDOW_KEYMAP", "replaces the app's own keys: `on_focused_key`, or an overlay's `on_key_first` on its own node"),
     ]
     faults = []
-    for name, rel, path in cl.sources("packages/mobile_ui/src", root=root):
+    sources = [(rules, s) for s in cl.sources("packages/mobile_ui/src", root=root)]
+    # (a page may read its window; the app's keys are no more its to replace than a component's)
+    sources += [(rules[-1:], s) for s in cl.sources("packages/mobile_pages/src", root=root)]
+    for held, (name, rel, path) in sources:
         with open(path, encoding="utf-8") as f:
             stripped = cl.strip_pion_source(f.read())
-        for pattern, allowed, code, why in rules:
+        for pattern, allowed, code, why in held:
             if name in allowed:
                 continue
             for m in pattern.finditer(stripped):

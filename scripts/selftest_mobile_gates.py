@@ -548,6 +548,12 @@ def test_window_key_gate():
     assert rc == 0, f"expected a callback called on_key to pass:\n{out}"
     rc, out = arch("fab.pion", own.replace("SwipeRow", "Fab"))
     assert rc == 0, f"expected a whole-window file to pass:\n{out}"
+    rc, out = arch("tooltip.pion", "pub fn Tooltip(r : view::View, m : view::Keymap) -> view::View { r.keymap(m) }\n")
+    assert rc == 1 and "[WINDOW_KEYMAP]" in out and "tooltip.pion:2" in out, f"expected the window's keymap to fail in any file:\n{out}"
+    rc, out = arch("tooltip.pion", "// r.keymap(m)\npub fn keymap(v : view::View) -> view::View { v }\npub fn Tooltip(r : view::View) -> view::View { keymap(r) }\n")
+    assert rc == 0, f"expected a comment and a function of that name to pass:\n{out}"
+    rc, out = arch("../../mobile_pages/src/screen.pion", "pub fn Screen(r : view::View, m : view::Keymap) -> view::View { r.keymap(m) }\n")
+    assert rc == 1 and "[WINDOW_KEYMAP]" in out, f"expected a page's keymap to fail:\n{out}"
 
 
 def test_design_ladder_gates():

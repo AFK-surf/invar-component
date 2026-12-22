@@ -192,7 +192,9 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
 - An open overlay never goes past its window, however that is made smaller while it is open: its sizes follow
   `base_overlay_size(layer)`, never read once; a card its caller places says how it is placed again (`realign`); more
   rows than there is room for scroll.
-- A control's own keys are `on_focused_key`: `on_key` is the whole window's, whatever has the focus.
+- A control's own keys are `on_focused_key`: `on_key` is the whole window's, whatever has the focus. The window's
+  keymap is the app's: `View::keymap` replaces all of it, so no component calls it (`WINDOW_KEYMAP`); what floats takes
+  `Escape` with `on_key_first` on a node of its own, while it shows alone (`tooltip.pion`).
 - Every slider goes through `m_slide.pion`: it answers on the press, not past a slop, a press on its knob moves nothing,
   the knob is carried by the point it was taken at; the arrows a step (or `slider_key_share`), Page Up / Down a tenth,
   Home and End its ends.

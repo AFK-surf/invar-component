@@ -30,7 +30,8 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
      look shows under a finger too (`HOVER_WITHOUT_PRESS`), what a hover fades in takes presses only while it is seen
      (`HOVER_CLICK_THROUGH`: no transparent control that still catches the click), a hand pointer only on what presses
      (`CURSOR_ON_STATIC`); the focus goes into an overlay and back by `headless::overlay` alone, never handed over in an
-     overlay's file (`OVERLAY_FOCUS`).
+     overlay's file (`OVERLAY_FOCUS`); the window's keymap is the app's: no component calls `View::keymap`, which
+     replaces the whole of it (`WINDOW_KEYMAP`).
   8. Optical & multi-line alignment said once (`OPTICAL_LOCAL_FN`, `OPTICAL_LITERAL_DX`, `OPTICAL_DISC_MISSING`: a
      directional or asymmetric glyph alone in a disc or a square says its `optical=` decision, `OPTICAL_AUTO_STACKED`:
      an `Optical::Auto` glyph is never nudged by hand on top, `MULTILINE_MIDDLE_ALIGN`).
@@ -712,6 +713,22 @@ def check_overlay_focus(root):
     return faults
 
 
+WINDOW_KEYMAP_RE = re.compile(r"\.keymap\s*\(")
+
+
+def check_window_keymap(root):
+    """A window has one keymap and `View::keymap` replaces the whole of it: it is the app's to say."""
+    faults = []
+    for _name, rel, path in _library_sources(root):
+        stripped = cl.read_stripped(path)
+        for m in WINDOW_KEYMAP_RE.finditer(stripped):
+            faults.append(
+                f"[WINDOW_KEYMAP] {rel}:{_line_at(stripped, m.start())}: `.keymap(` replaces the app's own keys; a control's keys are "
+                f"`on_focused_key`, an overlay's Escape `on_key_first` on its own node while it shows"
+            )
+    return faults
+
+
 FIELD_CALL_RE = re.compile(r"\bui::field\s*(\()")
 FIELD_TYPE_ARGS = (("size_by", "field_size_of"), ("line_by", "field_line_of"))
 # (the system's size of words alone, a subtree's own unread: what is measured by it stands still as `WordSize` turns)
@@ -1010,6 +1027,7 @@ CHECKS = (
     check_step_fade_gaps,
     check_way_bypass,
     check_overlay_focus,
+    check_window_keymap,
     check_field_type,
     check_curves_and_presses,
     check_optical_governance,

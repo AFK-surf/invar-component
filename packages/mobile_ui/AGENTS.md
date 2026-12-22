@@ -124,8 +124,9 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   `adjustable` a value along a range, `choice_group` one of a few, `menu_keys` / `menu_item` a menu (its keys, not its look: the
   attach menu's rows and an edit menu's actions are drawn their own way), `TabPage` a tab's
   page. A component's own keys are `on_focused_key` (its keys only while the focus is in it); `on_key` is the whole
-  window's (`scripts/check_mobile_arch.py`: `WINDOW_KEY`): an overlay's Escape (`base.pion`), a docked window's and an
-  open action button's, no other. A menu mounted as it opens takes the focus and gives it back as it goes
+  window's (`scripts/check_mobile_arch.py`: `WINDOW_KEY`): an overlay's Escape (`base.pion`), a docked window's, an
+  open action button's and a showing tip's (`tooltip.pion`), no other. The window's keymap is the app's: `View::keymap`
+  replaces all of it, so no component calls it (`WINDOW_KEYMAP`). A menu mounted as it opens takes the focus and gives it back as it goes
   (`menu_keys`). What a finger cannot see (a tray closed, a page not chosen) takes no focus.
 - A raised thing in a row that scrolls across has room above and below for its shadow (`mobile_audit`: `shadow:`); an
   overlay takes presses only while it is not closing (`base_overlay_modal`'s `active`).
