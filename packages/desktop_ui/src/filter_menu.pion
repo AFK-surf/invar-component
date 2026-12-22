@@ -4,11 +4,10 @@
 ///| head row (a chevron turning a quarter as it opens, the group's name, how many filters it holds, and at its end how
 ///| many of them are chosen) over its filters, each a row of a check box and its words. At its foot, the keys it takes.
 ///|
-///| The keyboard: the menu is one stop of Tab; `↓` and `↑` move the highlight along its rows (a group's head, then its
-///| filters while it is open), `Enter` or `Space` folds a group or turns a filter, `Escape` tells `on_close`. The
-///| pointer over a row highlights it as well. The highlight is the quiet grey a calm list shows (`selection_fill`,
-///| `Quiet`), never a coloured bar, drawn on the very frame it moves (`instant`: the keys step it too often to trail
-///| it): a colour, nothing laid out.
+///| The keyboard: its rows (a group's head, then its filters while it is open) are one stop of Tab, `↓` and `↑` (and
+///| `Home`, `End`) going along them (`headless::RovingFocus`), `Enter` or `Space` folding a group or turning a filter,
+///| `Escape` telling `on_close`; Clear all and the chips are stops of their own before them. Each row draws its press, its
+///| pointer and the keys' ring inside it as a list's rows do (`selection_fill`).
 ///|
 ///| A group folds as the accordion's sections do: laid out once, as it ends, the compositor alone drawing its way
 ///| there (`motion::moves_for`): its filters cut where the group is drawn and fading as its chevron turns, the card
@@ -16,6 +15,7 @@
 ///| motion reduced it folds at once. Closed, its filters take no press and are hidden from a screen reader.
 
 import "desktop_tokens"
+import "headless"
 import "motion"
 import "signals"
 import "ui"
@@ -87,99 +87,9 @@ pub fn filter_menu_count_words(n : Int) -> String {
   }
 }
 
-///| How far apart two groups' rows are keyed (a group's head keyed `group × stride`, its filters after it).
-let filter_menu_stride : Int = 4096
-
-///| The key of group `g`'s head.
-pub fn filter_menu_head_key(g : Int) -> Int {
-  g * filter_menu_stride
-}
-
-///| The key of filter `c` of group `g`.
-pub fn filter_menu_choice_key(g : Int, c : Int) -> Int {
-  g * filter_menu_stride + c + 1
-}
-
-///| The rows the keyboard walks of `groups` while those `open` says are open, in order: each group's head, then its
-///| filters while it is open.
-pub fn filter_menu_rows(groups : Array[FilterGroup], open : Array[String]) -> Array[Int] {
-  let out : Array[Int] = []
-  for g, group in groups {
-    out.push(filter_menu_head_key(g))
-    if open.contains(group.id) {
-      for c = 0; c < group.choices.length(); c = c + 1 {
-        out.push(filter_menu_choice_key(g, c))
-      }
-    }
-  }
-  out
-}
-
-///| The row `by` rows on from `at` among `rows` (held at either end); the first (`↓`) or the last (`↑`) where none is.
-pub fn filter_menu_step(rows : Array[Int], at : Option[Int], by : Int) -> Option[Int] {
-  let n = rows.length()
-  if n == 0 {
-    return None
-  }
-  let mut i = -1
-  if at is Some(k) {
-    for j, r in rows {
-      if r == k {
-        i = j
-      }
-    }
-  }
-  if i < 0 {
-    return Some(if by > 0 { rows[0] } else { rows[n - 1] })
-  }
-  let to = i + by
-  Some(rows[if to < 0 { 0 } else if to >= n { n - 1 } else { to }])
-}
-
-///| The row the keyboard goes to from `at` among `groups`' rows while `is_open` says which groups are open (as
-///| `filter_menu_step` by one: held at either end; the first (`forward`) or the last where `at` is none or not among
-///| them), found from where it is alone, never by walking the rows.
-pub fn filter_menu_next(groups : Array[FilterGroup], is_open : (String) -> Bool, at : Option[Int], forward : Bool) -> Option[Int] {
-  let n = groups.length()
-  if n == 0 {
-    return None
-  }
-  let shows = fn(g : Int) { is_open(groups[g].id) && groups[g].choices.length() > 0 }
-  // (the last row of group `g`: its last filter while it is open, else its head)
-  let last_of = fn(g : Int) {
-    if shows(g) { filter_menu_choice_key(g, groups[g].choices.length() - 1) } else { filter_menu_head_key(g) }
-  }
-  let edge = if forward { Some(filter_menu_head_key(0)) } else { Some(last_of(n - 1)) }
-  guard at is Some(k) && k >= 0 else { return edge }
-  let g = k / filter_menu_stride
-  let c = k % filter_menu_stride - 1
-  // (not a row now: a group gone, a filter past its group's end, or of one shut)
-  if g >= n || c >= groups[g].choices.length() || (c >= 0 && !shows(g)) {
-    return edge
-  }
-  if forward {
-    if c < 0 && shows(g) {
-      Some(filter_menu_choice_key(g, 0))
-    } else if c >= 0 && c + 1 < groups[g].choices.length() {
-      Some(filter_menu_choice_key(g, c + 1))
-    } else if g + 1 < n {
-      Some(filter_menu_head_key(g + 1))
-    } else {
-      at
-    }
-  } else if c > 0 {
-    Some(filter_menu_choice_key(g, c - 1))
-  } else if c == 0 {
-    Some(filter_menu_head_key(g))
-  } else if g > 0 {
-    Some(last_of(g - 1))
-  } else {
-    at
-  }
-}
-
 ///| What a menu's parts share: its groups, what is chosen (and as a set, `picked`: each filter told only as it turns),
-///| each filter by its id (`by_id`) and the group it is of (`group_of`), which groups are open, the highlighted row.
+///| each filter by its id (`by_id`) and the group it is of (`group_of`), which groups are open, and its
+///| rows as the keys go along them.
 struct FilterMenuState {
   groups : Array[FilterGroup]
   chosen : () -> Array[String]
@@ -188,7 +98,7 @@ struct FilterMenuState {
   group_of : Map[String, Int]
   on_toggle : (String) -> Unit
   open : signals::Signal[Array[String]]
-  lit : signals::Signal[Option[Int]]
+  rows : headless::RovingFocus
   // (what is said before a group folds: what rides it)
   riding : Array[() -> Unit]
 }
@@ -209,54 +119,21 @@ fn FilterMenuState::count(self : FilterMenuState, g : Int) -> Int {
   n
 }
 
-///| Group `g` folded open or shut (as one cause of the tree's motion), the highlight brought onto its head where it was
-///| on one of its filters now shut away.
+///| Group `g` folded open or shut (as one cause of the tree's motion).
 fn FilterMenuState::fold(self : FilterMenuState, g : Int) -> Unit {
   let id = self.groups[g].id
   let now = self.open.untracked()
-  let shutting = now.contains(id)
   for f in self.riding {
     f()
-  }
-  match self.lit.untracked() {
-    Some(k) if shutting && k > filter_menu_head_key(g) && k < filter_menu_head_key(g + 1) => self.lit.set(Some(filter_menu_head_key(g)))
-    _ => ()
   }
   accordion_change(fn() { self.open.set(accordion_toggled(now, id, multiple=true)) })
 }
 
-///| What `Enter` or `Space` does on the highlighted row: a head folds its group, a filter turns.
-fn FilterMenuState::act(self : FilterMenuState) -> Bool {
-  guard self.lit.untracked() is Some(k) else { return false }
-  let g = k / filter_menu_stride
-  let c = k % filter_menu_stride - 1
-  if g < 0 || g >= self.groups.length() {
-    return false
-  }
-  if c < 0 {
-    self.fold(g)
-  } else if c < self.groups[g].choices.length() {
-    (self.on_toggle)(self.groups[g].choices[c].id)
-  }
-  true
-}
-
-///| The highlight moved `by` rows.
-fn FilterMenuState::step(self : FilterMenuState, by : Int) -> Unit {
-  let open = self.open.untracked()
-  self.lit.set(filter_menu_next(self.groups, fn(id) { open.contains(id) }, self.lit.untracked(), by > 0))
-}
-
-///| A row's highlight (the quiet grey, concentric with the card's corners) and the pointer coming onto it highlighting
-///| it.
-fn filter_menu_lit_row(r : view::View, st : FilterMenuState, key : Int, lit : (Int) -> Bool) -> Unit {
-  let _ = r.focusable(view::Live::Is(false))
-  let _ = selection_fill(r, selected=fn() { lit(key) }, radius=SurfaceRadius::Concentric(desktop_tokens::filter_menu_r, desktop_tokens::filter_menu_inset), instant=true)
-  r.reacts(fn() { r.pointed() }, at_start=false, fn(now : Bool) {
-    if now {
-      st.lit.set(Some(key))
-    }
-  })
+///| A row of the menu, taking the keyboard's focus while `off` says it is not folded away: its press, its pointer and the
+///| keys' ring its own ground's, concentric with the card's corners.
+fn filter_menu_row(r : view::View, st : FilterMenuState, off~ : () -> Bool = fn() { false }) -> Unit {
+  let _ = selection_fill(r, selected=fn() { false }, radius=SurfaceRadius::Concentric(desktop_tokens::filter_menu_r, desktop_tokens::filter_menu_inset), instant=true, by=r)
+  st.rows.add(r, disabled=off)
 }
 
 ///| The head: the title, Clear all at its end (faded and taking no press while none is chosen), and the chosen filters
@@ -341,20 +218,18 @@ fn filter_menu_head(root : view::View, st : FilterMenuState, title : String, cle
 }
 
 ///| Group `g`'s head row: its chevron, name and count, how many of it are chosen at its end; pressed, it folds.
-fn filter_menu_group_head(col : view::View, st : FilterMenuState, g : Int, shown : motion::NodeWay, lit : (Int) -> Bool) -> Unit {
+fn filter_menu_group_head(col : view::View, st : FilterMenuState, g : Int, shown : motion::NodeWay) -> Unit {
   let group = st.groups[g]
   let is_open = fn() { st.open.get().contains(group.id) }
   let _ = col.box(fn(r : view::View) -> Unit {
-    let key = filter_menu_head_key(g)
     let _ = pressable(r, label=fn() { group.title }, on_press=fn() {
-      st.lit.set(Some(key))
       let at = r.cause_at()
       if shown.goes_at(at) {
         col.note_way_reversed(at)
       }
       st.fold(g)
     }, feel=PressFeel::None, haptic=Haptic::Tap)
-    filter_menu_lit_row(r, st, key, lit)
+    filter_menu_row(r, st)
     let _ = r
     .row(view::Live::Is(true))
     .shrink(view::Live::Is(0.0))
@@ -382,17 +257,15 @@ fn filter_menu_group_head(col : view::View, st : FilterMenuState, g : Int, shown
 }
 
 ///| Filter `c` of group `g`: its check box under the group's name and its words; pressed, it turns.
-fn filter_menu_choice(inner : view::View, st : FilterMenuState, g : Int, c : Int, lit : (Int) -> Bool) -> Unit {
+fn filter_menu_choice(inner : view::View, st : FilterMenuState, g : Int, c : Int) -> Unit {
   let choice = st.groups[g].choices[c]
   // (told only as this one turns)
   let chosen = inner.memo(fn() { st.is_chosen(choice.id) }, loc="filter chosen")
   let _ = inner.box(fn(r : view::View) -> Unit {
-    let key = filter_menu_choice_key(g, c)
     let _ = pressable(r, label=fn() { choice.label }, on_press=fn() {
-      st.lit.set(Some(key))
       (st.on_toggle)(choice.id)
     }, feel=PressFeel::None, haptic=Haptic::Select, role=view::Role::Checkbox, selected=chosen)
-    filter_menu_lit_row(r, st, key, lit)
+    filter_menu_row(r, st, off=fn() { !st.open.get().contains(st.groups[g].id) })
     let _ = r
     .row(view::Live::Is(true))
     .shrink(view::Live::Is(0.0))
@@ -442,7 +315,6 @@ fn filter_menu_list(holder : view::View, root : view::View, st : FilterMenuState
     let inset = desktop_tokens::filter_menu_inset
     let _ = col.shrink(view::Live::Is(0.0)).padding(view::Live::Is((inset, pad, inset, pad)))
     let _ = col.says(view::Live::Is(Some(view::said(view::Role::Group, label="Filter groups"))))
-    let lit = col.selected(fn() { st.lit.get() })
     let moves = motion::moves_for(root, fn() { st.open.get() }, spec=desktop_tokens::m_filter_menu_open, spec_of=fn(
       was : Array[String],
       now : Array[String],
@@ -491,7 +363,7 @@ fn filter_menu_list(holder : view::View, root : view::View, st : FilterMenuState
       let id = group.id
       let is_open = fn() { st.open.get().contains(id) }
       let shown = desktop_tokens::way_on(col, is_open, spec=desktop_tokens::m_filter_menu_open, back=desktop_tokens::m_filter_menu_close, reach=desktop_tokens::filter_menu_chevron, tint=1.0)
-      filter_menu_group_head(col, st, g, shown, lit)
+      filter_menu_group_head(col, st, g, shown)
       let _ = col.box(fn(cut : view::View) -> Unit {
         let _ = cut.shrink(view::Live::Is(0.0)).clips(view::Live::Is(true))
         moves.reshapes(motion_owns(cut), carry=fn() { true })
@@ -504,7 +376,7 @@ fn filter_menu_list(holder : view::View, root : view::View, st : FilterMenuState
         let _ = cut.box(fn(inner : view::View) -> Unit {
           let _ = inner.shrink(view::Live::Is(0.0)).fills_across(view::Live::Is(true))
           for c = 0; c < group.choices.length(); c = c + 1 {
-            filter_menu_choice(inner, st, g, c, lit)
+            filter_menu_choice(inner, st, g, c)
           }
         })
       })
@@ -575,38 +447,21 @@ pub fn FilterMenu(
           }
         }
       }
-      let st = FilterMenuState::{ groups, chosen, picked, by_id, group_of, on_toggle, open: signals::signal(open), lit: signals::signal(None), riding: [] }
+      let st = FilterMenuState::{ groups, chosen, picked, by_id, group_of, on_toggle, open: signals::signal(open), rows: headless::RovingFocus::new(), riding: [] }
       filter_menu_head(root, st, title, clear_label, empty_label, on_clear_all)
       let _ = Separator(root)
       filter_menu_list(holder, root, st)
       let _ = Separator(root)
       filter_menu_foot(root, navigate_label, select_label)
-      // (one stop of Tab: the arrows move the highlight, Enter and Space act on it, Escape closes)
-      let _ = root
-      .focusable(view::Live::Is(true), keys=0)
-      .on_focused_key(fn(k : view::Key) -> Bool {
+      let _ = root.on_focused_key(fn(k : view::Key) -> Bool {
         if k.mods != 0 {
           return false
         }
-        if k.code == ui::key_code_down {
-          st.step(1)
-          true
-        } else if k.code == ui::key_code_up {
-          st.step(-1)
-          true
-        } else if k.code == ui::key_code_enter || k.code == ui::key_space {
-          st.act()
-        } else if k.code == ui::key_escape {
-          match on_close {
-            Some(f) => {
-              f()
-              true
-            }
-            None => false
-          }
-        } else {
-          false
+        if k.code == ui::key_escape && on_close is Some(f) {
+          f()
+          return true
         }
+        st.rows.step(k.code) is Some(_)
       })
     })
   })

@@ -159,6 +159,23 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   width from `focus_w_least`, always at least `focus_contrast_least` on its canvas), the pointer an
   arrow over a control and a hand over a link only (`pressable_cursor`), nothing pressed through a control faded under
   `press_seen_least`, a disabled control takes no press and no focus. Targets are at least `hit` (24pt).
+- Hover and press are two steps, both from `a_pressable.pion` (`pressable_wash`, `pressable_lift`, `pressable_lit`), never
+  `pointed() || press_shown()` written by hand. What is chosen and cannot be chosen again (a radio, a tab, a list's row)
+  shows neither.
+- The focus ring is always whole. A row filling what holds it (`PressFeel::RowWash`) is ringed inside its own box; any
+  other control outside, and what clips round it leaves it `focus_ring_room` (or the ring goes on the part that is seen,
+  `focus_ring_on`). In a menu or a listbox the active row's ground is the mark; in a text field the caret and its edge.
+  What a pointer opened shows no ring till a key is used in it. `desktop_audit::focus_ring_faults` fails a ring cut by a
+  clip; `focus_sweep_test.pion` tabs through every holder that clips: put a new one in it.
+- One stop of Tab a group, the arrows inside it, Home and End to its ends, what they come to scrolled into sight: one of
+  a few is `one_of` (`m_one_of.pion`), a grid or several `choice_grid` (← / → round it in reading order, ↑ / ↓ round a
+  column), buttons `headless::toolbar`, anything else `headless::RovingFocus`; never hand-kept stops. A table's body is
+  one stop: ↑ / ↓ go row to row, Space chooses, Enter opens, a row's check box is no stop of its own. The button at a
+  field's end is a stop unless a key does the same (a stepper's `−` / `+`).
+- A control's own keys are `on_focused_key`: `on_key` is the whole window's, whatever has the focus.
+- Every slider goes through `m_slide.pion`: it answers on the press, not past a slop, a press on its knob moves nothing,
+  the knob is carried by the point it was taken at; the arrows a step (or `slider_key_share`), Page Up / Down a tenth,
+  Home and End its ends.
 - Anything pressable has a name.
 - The system is read in one place, `detect_platform` (`desktop_tokens/src/platform.pion`; a component asks
   `platform_now`): the host's, and in a browser the one under it (`ui::keys_system`), so a page on a Mac writes `⌘K`;

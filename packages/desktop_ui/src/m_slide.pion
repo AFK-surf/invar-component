@@ -1,0 +1,223 @@
+///| A hand on a track: which knob a press takes and where along the track it puts it (`SlideHand`), for everything that
+///| is slid (`Slider`, `RangeSlider`, a colour's hue, a voice message's progress), and a knob slid over a plane
+///| (`slide_plane`: a colour's saturation and brightness, a mood's pad). The behaviour is `headless::slider`'s: a press
+///| anywhere puts the value there at once and carries it on from there; ← ↓ and → ↑ a step, Page Up and Page Down ten,
+///| Home and End the ends; read out with its range and its value in words. A press on a knob, off its middle, never
+///| moves it: it is carried from where it is drawn, the grab kept. A molecule: it paints nothing.
+
+import "desktop_tokens"
+import "headless"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| `x` kept within `0 … 1` (anything not a number reads as `0`).
+pub fn slide_unit(x : Double) -> Double {
+  if x > 0.0 {
+    if x < 1.0 { x } else { 1.0 }
+  } else {
+    0.0
+  }
+}
+
+///| The knobs of one track standing on `ways` (`0 … 1` along it), each `knob` across, a pointer taking one within
+///| `reach` of its middle by the grab; the track `inset` in from its box at either end.
+pub struct SlideHand {
+  ways : Array[motion::NodeWay]
+  reach : Double
+  inset : Double
+  disabled : () -> Bool
+  // (the knob taken and how far past the pointer its middle stands, in shares of the track; `-1`: two on one point, the
+  // one the pointer goes towards, and where the press was; `-2`: none till the next press)
+  taken : signals::Ref[(Int, Double)]
+  held : signals::Signal[Int]
+}
+
+///|
+pub fn SlideHand::new(ways : Array[motion::NodeWay], reach~ : Double, inset~ : Double = 0.0, disabled~ : () -> Bool = fn() { false }) -> SlideHand {
+  SlideHand::{ ways, reach, inset, disabled, taken: signals::ref_new((-2, 0.0)), held: signals::signal(-1) }
+}
+
+///| The hand gone from what it has, till the next press.
+fn SlideHand::let_go(self : SlideHand) -> Unit {
+  self.taken.v = (-2, 0.0)
+  self.held.set(-1)
+}
+
+///| `slide_settle` for the knobs of the track `v`, `parts` (followed) where each value stands.
+pub fn SlideHand::settle(self : SlideHand, v : view::View, parts : Array[() -> Double]) -> Unit {
+  slide_settle(v, self.ways, parts, held=fn(i) { self.held.get() == i }, let_go=fn() { self.let_go() }, disabled=self.disabled)
+}
+
+///| Each of `ways` over `v` (`0 … 1` along it) brought to its value (`parts`, followed) from where it is drawn whenever
+///| no hand has it (`held`): the value told from elsewhere, or by a key; and as the hand lets go, whatever became of the
+///| value meanwhile (a step, a change refused or made from outside). Turned off under a hand, it is let go of
+///| (`let_go`). The one place anything slid comes to rest.
+fn slide_settle(
+  v : view::View,
+  ways : Array[motion::NodeWay],
+  parts : Array[() -> Double],
+  held~ : (Int) -> Bool,
+  let_go~ : () -> Unit,
+  disabled~ : () -> Bool,
+) -> Unit {
+  v.reacts(disabled, fn(off : Bool) -> Unit { if off { let_go() } }, at_start=false)
+  for k, w in ways {
+    let i = k
+    let way = w
+    v.reacts(fn() { (slide_unit(parts[i]()), held(i)) }, at_start=false, fn(now : (Double, Bool)) -> Unit {
+      let (p, on) = now
+      if !on && ((way.value_at(v.drawn_at()) - p).abs() > 1.0e-9 || way.target() != p) {
+        let (w, h) = v.laid_size()
+        desktop_tokens::go_way(way, v, p, desktop_tokens::m_move, reach=if w > h { w } else { h }, tint=0.0, marks_turn=true)
+      }
+    })
+  }
+}
+
+///| The knob the hand has now (followed), `-1` none.
+pub fn SlideHand::held(self : SlideHand) -> Int {
+  self.held.get()
+}
+
+///| How far a knob goes along the track `v`, in points.
+pub fn SlideHand::travel(self : SlideHand, v : view::View) -> Double {
+  let w = v.laid_size().0 - 2.0 * self.inset
+  if w > 1.0 { w } else { 1.0 }
+}
+
+///| What the event `d` of a hand on the track `v` asks: the knob it has and where along the track that is to be
+///| (`0 … 1`), or none (let go; two knobs on one point and no way gone yet).
+pub fn SlideHand::at(self : SlideHand, v : view::View, d : view::Drag) -> Option[(Int, Double)] {
+  if signals::untracked(self.disabled) {
+    self.let_go()
+    return None
+  }
+  let travel = if d.w - 2.0 * self.inset > 1.0 { d.w - 2.0 * self.inset } else { 1.0 }
+  let x = (d.x - self.inset) / travel
+  match d.kind {
+    view::DragIs::Down => {
+      let now = v.drawn_at()
+      let mut which = 0
+      let mut off = self.ways[0].value_at(now) - x
+      for i in 1..<self.ways.length() {
+        let o = self.ways[i].value_at(now) - x
+        if (o.abs() - off.abs()).abs() * travel < desktop_tokens::range_slider_tie && o.abs() * travel <= self.reach {
+          which = -1
+        } else if o.abs() < off.abs() || (o.abs() == off.abs() && o < 0.0) {
+          which = i
+          off = o
+        }
+      }
+      // (off every knob: the nearest brought to the pointer)
+      self.taken.v = (which, if which < 0 { x } else if off.abs() * travel <= self.reach { off } else { 0.0 })
+    }
+    view::DragIs::Moved => if self.taken.v.0 == -1 {
+      let pressed = self.taken.v.1
+      if x == pressed {
+        return None
+      }
+      // (its own grab: from where the press was to where it is drawn)
+      let i = if x > pressed { self.ways.length() - 1 } else { 0 }
+      self.taken.v = (i, self.ways[i].value_at(v.drawn_at()) - pressed)
+    }
+    _ => {
+      self.let_go()
+      return None
+    }
+  }
+  let (which, off) = self.taken.v
+  if which < 0 {
+    return None
+  }
+  if self.held.untracked() != which {
+    self.held.set(which)
+  }
+  Some((which, slide_unit(x + off)))
+}
+
+///| A plane in `parent` called `label`, one knob slid over it both ways: `value` (followed) where it stands across and
+///| up (`0 … 1` each), `on_change` told where a hand or a key puts it; ← and → go across, ↑ and ↓ up and down, a
+///| hundredth at a time. `said`: its value in words. `knob`: how wide the knob is drawn, `inset` how far in from the
+///| plane's sides its middle stops. `held` is told whether a hand has it, before `on_change` is. `look` makes what is
+///| drawn, given the plane's node and the two ways the knob stands on.
+pub fn slide_plane(
+  parent : view::View,
+  label~ : String,
+  value~ : () -> (Double, Double),
+  on_change~ : ((Double, Double)) -> Unit,
+  said~ : (Double, Double) -> String,
+  held~ : signals::Signal[Bool],
+  knob~ : Double,
+  inset~ : Double = 0.0,
+  disabled~ : () -> Bool = fn() { false },
+  look~ : (view::View, motion::NodeWay, motion::NodeWay) -> Unit,
+) -> view::View {
+  let (x0, y0) = signals::untracked(value)
+  let across = motion::NodeWay::new(slide_unit(x0))
+  let up = motion::NodeWay::new(slide_unit(y0))
+  let grab = signals::ref_new((0.0, 0.0))
+  let plane : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let go = fn(x : Double, y : Double) {
+    let to = (slide_unit(x), slide_unit(y))
+    if to != signals::untracked(value) {
+      on_change(to)
+    }
+  }
+  let hand = fn(d : view::Drag) {
+    guard plane.v is Some(p) else { return }
+    // (turned off under the hand, it is let go of till the next press)
+    if d.kind == view::DragIs::Up || d.kind == view::DragIs::Off || signals::untracked(disabled) || (d.kind == view::DragIs::Moved && !held.untracked()) {
+      held.set(false)
+      return
+    }
+    let tw = if d.w - 2.0 * inset > 1.0 { d.w - 2.0 * inset } else { 1.0 }
+    let th = if d.h - 2.0 * inset > 1.0 { d.h - 2.0 * inset } else { 1.0 }
+    let x = (d.x - inset) / tw
+    let y = 1.0 - (d.y - inset) / th
+    if d.kind == view::DragIs::Down {
+      let now = p.drawn_at()
+      let ox = across.value_at(now) - x
+      let oy = up.value_at(now) - y
+      let on = (ox * tw).abs() <= knob / 2.0 && (oy * th).abs() <= knob / 2.0
+      grab.v = if on { (ox, oy) } else { (0.0, 0.0) }
+      held.set(true)
+    }
+    let to = (slide_unit(x + grab.v.0), slide_unit(y + grab.v.1))
+    across.put(to.0)
+    up.put(to.1)
+    go(to.0, to.1)
+  }
+  // (`rtl=false`: the track and the hand on it go left to right; keys, hand and drawing turn round together, or none)
+  let v = headless::slider(parent, fn() { label }, fn() { slide_unit(value().0) }, min=0.0, max=1.0, step=0.0, fn(x) {
+    go(x, signals::untracked(value).1)
+  }, fn(p, _s) {
+    plane.v = Some(p)
+    slide_settle(p, [across, up], [fn() { value().0 }, fn() { value().1 }], held=fn(_i) { held.get() }, let_go=fn() { held.set(false) }, disabled~)
+    let _ = p.owns(fn() {
+      across.stop()
+      up.stop()
+    })
+    // (↑ and ↓ the plane's own, asked before the slider's keys take them for ← and →)
+    let _ = p.box(fn(keys : view::View) -> Unit {
+      let _ = keys
+      .over(view::Live::Is(true))
+      .points(view::Live::Is(false))
+      .on_key_first(fn(k : view::Key) -> Bool {
+        let by = if k.code == ui::key_code_up { 1.0 } else if k.code == ui::key_code_down { -1.0 } else { 0.0 }
+        if by == 0.0 || k.mods != 0 || !p.focused() || signals::untracked(disabled) {
+          return false
+        }
+        let (x, y) = signals::untracked(value)
+        go(x, y + by * desktop_tokens::slider_key_share)
+        true
+      })
+    })
+    look(p, across, up)
+  }, rtl=false, disabled~, drag=hand, value_text=fn(_x) {
+    let (x, y) = value()
+    said(slide_unit(x), slide_unit(y))
+  })
+  v.cursor(view::Live::Is(Some(view::Cursor::Arrow)))
+}
