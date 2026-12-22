@@ -208,8 +208,8 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   or a right (`LOGICAL_SIDES`); what only ever reads left to right (a figure, code, a plot, a clock) says so once, at its
   root (`reads_ltr`). `desktop_mirror_test.pion` holds each demo, what it opens and the states none shows to its mirror.
 - No component asks which way it reads (`ONE_DIRECTION`): what slides is pinned at its start and goes `slid_along`, a hand's
-  place is turned by `span_from_start`, an arrow key by `direction_step`, a glyph by `Glyph` alone (`chevron-right` is always
-  the next page). What slides or takes a hand has a row in `direction_motion_test.pion` or `direction_input_test.pion`.
+  place is `span_from_start`, its travel `along_reading`, an arrow `direction_step`, a glyph `Glyph` alone (`chevron-right`
+  is the next page). What slides or takes a hand has a row in `direction_motion_test.pion` or `direction_input_test.pion`.
 - The system is read in one place, `detect_platform` (`desktop_tokens/src/platform.pion`; a component asks
   `platform_now`): the host's, and in a browser the one under it (`ui::keys_system`), so a page on a Mac writes `⌘K`;
   `Web` only where the browser does not say. Never `ui::platform()` in a component (`PLATFORM_READ`).
