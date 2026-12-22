@@ -13,7 +13,7 @@ Construction helpers below compute points from proportions; no outline is copied
 """
 from math import cos, dist, hypot, pi, sin, sqrt, tan
 
-from icon_cut import HALO, SLASH, box, cut, ease, grow, plates, rail, rails, shell, trim
+from icon_cut import HALO, SLASH, box, cut, disc, ease, grow, plates, poly, rail, rails, shell, trim
 from icon_geom import (belt, chain, circle_arc, clockwise_shell, concentric_clip,
                        fillet_chain, line as segment, valley)
 
@@ -648,12 +648,12 @@ def draw(add):
         SLASH,
     )
     # A strike would run along the collar and leave two sticks that cross.
-    add('pin-off', 'square',
-        ('B', 0, 5, pin_body),
-        ('L', 0, 0, pin_needle),
-        ('L', 1, 0, [(10.75, 10.75), (14.25, 14.25)]),
-        ('L', 1, 0, [(10.75, 14.25), (14.25, 10.75)]),
+    # The cross takes a corner instead, and the collar gives way to it.
+    pin = ease(cut(poly(pin_body, .5), disc(12.5, 12.5, 4)), .25)
+    cross = [('L', 1, 0, [(10.75, 12.5 - s * 1.75), (14.25, 12.5 + s * 1.75)]) for s in (1, -1)]
+    add('pin-off', 'square', *shell(0, pin), ('L', 0, 0, pin_needle), *cross,
         pivots=[(8, 8), (12.5, 12.5)],
+        solid=(*plates(0, pin), ('L', 0, 0, pin_needle), *cross),
     )
     add('highlighter', 'square',
         ('B', 0, 5, _highlighter()[0]),

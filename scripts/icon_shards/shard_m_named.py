@@ -88,10 +88,10 @@ def wear(add):
     loop, pouch = bend([(5.75, 5.25), (5.75, 1.75), (10.25, 1.75), (10.25, 5.25)], [0, 2.25, 2.25, 0]), pen((6.25, 11.25), (9.75, 11.25))
     ties = [pen((8+s*6.25, 8.25), (8+s*4.25, 9.25)) for s in (1, -1)]
     add('apron', 'square', *shell(0, bib), loop, *ties, pouch, pivots=[(8, 2)], solid=(*plates(0, *engraved(bib, pouch)), loop, *ties))
-    buckle, tongue = box(4, 3.5, 12, 12.5, 1.75), pen((6.5, 8), (11.25, 8), part=1)
-    strap = [box(1, 5.5, 3.25, 10.5, .5), box(12.75, 5.5, 15, 10.5, .5)]
-    add('belt', 'square', *plates(0, *strap), *shell(1, buckle), tongue, pivots=[(8, 8)],
-        solid=(*plates(0, *strap), *plates(1, cut(buckle, box(6, 5.25, 10, 7.25, .5), box(6, 8.75, 10, 10.75, .5)))))
+    buckle, tongue = box(1, 2.75, 8.5, 13.25, 1.75), pen((3.75, 8), (7.75, 8), part=1)
+    strap = cut(box(9.25, 4.75, 15, 11.25, [.5, 3, 3, .5]), disc(12, 8, .75))
+    add('belt', 'square', *plates(0, strap), *shell(1, buckle), tongue, pivots=[(8, 8)],
+        solid=(*plates(0, strap), *plates(1, cut(buckle, box(3, 5, 6.5, 7.25, .5), box(3, 8.75, 6.5, 11, .5)))))
 
 
 def rides(add):
@@ -110,9 +110,9 @@ def around(add):
     lobes = [disc(8, 4.5, 3.5), disc(4.5, 9, 3.5), disc(11.5, 9, 3.5)]
     clover = ease(join(*lobes, poly([(8, 4), (11, 9), (5, 9)], 0), poly([(6.5, 8.5), (9.5, 8.5), (11, 15), (5, 15)], 0)), .5)
     add('club', 'upright', *shell(0, clover))
-    bag, fall = box(2.75, 1, 13.25, 12, [2, 2, 2.5, 2.5]), ease(join(disc(8, 7.75, 1.75), poly([(8, 4.5), (9.6, 7.05), (6.4, 7.05)], 0)), .25)
-    tubes = [pen((x, 11.5), (x, 14.25)) for x in (6, 10)]
-    add('blood-bag', 'upright', *shell(0, bag), *plates(0, fall), *tubes, solid=(*plates(0, cut(bag, fall)), *tubes))
+    bag, level = box(3, 1, 13, 11, [2, 2, 3.5, 3.5]), ease(box(4.5, 6, 11.5, 9.5, [0, 0, 2, 2]), .25)
+    tube = bend([(8, 10.5), (8, 14.25), (12.25, 14.25)], [0, 1.75, 0])
+    add('blood-bag', 'upright', *shell(0, bag), *plates(0, level), tube, solid=(*plates(0, *apart(ease(cut(bag, bar((0, 5.75), (16, 5.75))), .25))), tube))
     gem = poly([(8, .25), (15.75, 8), (8, 15.75), (.25, 8)], 1.75)
     core = poly([(8, 4.75), (11.25, 8), (8, 11.25), (4.75, 8)], .5)
     add('milestone', 'square', *shell(0, gem), *plates(1, core), pivots=[(8, 8)], solid=(*plates(0, cut(gem, core)), *plates(1)))
@@ -163,11 +163,9 @@ def small(add):
     case, grip = box(2.5, 5, 13.5, 14, 2), bend([(5.75, 5.75), (5.75, 1.75), (10.25, 1.75), (10.25, 5.75)], [0, 1, 1, 0], 1)
     strap_, feet = pen((5.75, 9.5), (10.25, 9.5)), [pen((x, 13.5), (x, 14.25)) for x in (5, 11)]
     add('luggage', 'upright', *shell(0, case), grip, strap_, *feet, solid=(*plates(0, *engraved(case, strap_)), grip, *feet))
-    # Two strands of circles that cross where they hand the line to each other.
-    lead = degrees(atan2(.75, sqrt(5**2-.75**2)))
-    strands = [('U', 0, 0, chain(circle_arc(8+s*.75, 8-2*sqrt(5**2-.75**2), 5, 90+s*42, 90+s*lead), circle_arc(8-s*.75, 8, 5, -90+s*lead, -90+s*(180-lead)),
-                                 circle_arc(8+s*.75, 8+2*sqrt(5**2-.75**2), 5, -90-s*lead, -90-s*42))) for s in (1, -1)]
-    add('dna', 'upright', *strands, *[pen((4.25, y), (11.75, y)) for y in (6.5, 9.5)])
+    # Two strands that cross once, with a rung in each half.
+    strands = [curve(0, fillet_chain([(8-s*4.25, 1.75), (8-s*4.25, 5.25), (8+s*4.25, 10.75), (8+s*4.25, 14.25)], [0, 3.25, 3.25, 0])) for s in (1, -1)]
+    add('dna', 'upright', *strands, *[pen((3.75, y), (12.25, y)) for y in (4, 12)])
     port = poly([(1.25, 2), (14.75, 2), (14.75, 11.5), (11.75, 11.5), (11.75, 14.25), (4.25, 14.25), (4.25, 11.5), (1.25, 11.5)], [1.75, 1.75, 1, .5, 1, 1, .5, 1])
     pins = [pen((x, 2.75), (x, 6)) for x in (5, 8, 11)]
     add('ethernet', 'square', *shell(0, port), *pins, solid=plates(0, *engraved(port, *pins)))
