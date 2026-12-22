@@ -21,7 +21,10 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 | Organisms and pages | `packages/desktop_ui/src/*.pion` past the above, `packages/desktop_pages` | Compose molecules; pages use public components only. |
 
 - Dependencies only point down: tokens import no `desktop_ui`; atoms read tokens; nothing imports Invar's `lg` or `glass`.
-- `packages/desktop_icon_pack` holds the four open-source glyph packs (Lucide ISC, Tabler MIT, Phosphor MIT, Remix
+- Invar icons follow the craft standard and motion vocabulary in `docs/invar-icons-spec.md`: a real silhouette, full and
+  shared corners, flowing lines, few marks, no crumbs. A new icon gets an `icon_gesture` or a reason to stay still, and
+  `python3 scripts/check_icon_ir.py --strict` must pass.
+- `packages/desktop_icon_pack` holds the original Invar drawings and four imported open-source packs (Lucide ISC, Tabler MIT, Phosphor MIT, Remix
   Icon 4.8.0 Apache-2.0) and precomputed mathematical optical offsets (`icon_pack`, `pack_shapes_in`,
   `optical_offset_in`). See `THIRD_PARTY_NOTICES.md`.
 
@@ -54,7 +57,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   - corners `Radius` (`0/2/4/6/8/10/12/16/20/9999`) by role `r_xs` … `r_dialog` (a menu, a dropdown, a popover
     `menu_r` / `float_r`, `r_ml` 10), concentric inside (`concentric`,
     `Radius::inner`); never a radius written as a number.
-  - glyphs `g_12` … `g_24`, stroked `glyph_stroke` (1.5pt) at every size; controls `ctl_xs` … `ctl_xl` (24 … 40), and
+  - glyphs `g_12` … `g_24`, stroked `glyph_stroke` (1.5pt) by default, with Invar scaling its 2.25-unit default stroke on the 24-unit grid; controls `ctl_xs` … `ctl_xl` (24 … 40), and
     a media app's `ctl_2xl` / `ctl_3xl` (48 / 56: a round top-bar button or search field, a play button).
 - Colour (Layer B by default): at least 95% neutral grey at the `Whisper` neutral (a `BaseColor` only whispers a tint;
   `Soft` and `Paper` keep their greys under `NeutralChroma::chroma_most`), the main call to action in ink (`cta`:
@@ -89,7 +92,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   leading) an 11-character `g` code, `+rrggbb` after those for the second brand colour; one past the default optical
   strength or metrics a 12-character `h` code, its colours as a `g` code's (the metrics its most significant place, so
   an `h` code written before them reads as it did); the `d`, `e`, `f` and `g` codes' tables are frozen, so
-  every code ever written reads as it did) and as Pion (`to_pion`). Nothing else in the repository defines a preset, a
+  a non-default icon variant uses revision `j`. Every code ever written reads as it did) and as Pion (`to_pion`). Nothing else in the repository defines a preset, a
   code or a style table: the playground and the create page read this one.
 - `Theme::from_preset` is the one derivation (contrast kept, dark twins, presses); a theme keeps its preset
   (`Theme::preset`). An app never writes a `Theme` literal.

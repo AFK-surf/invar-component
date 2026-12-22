@@ -1192,6 +1192,7 @@ pub enum IconStyle {{
   Tabler
   Phosphor
   Remix
+  Invar
 }}
 
 ///| Zero-allocation handle returned by `icon_pack(style, name)`, carrying the semantic index and precomputed
@@ -1206,7 +1207,7 @@ pub struct IconGlyph {{
 
 ///| All supported icon libraries in canonical display order.
 pub fn icon_style_all() -> Array[IconStyle] {{
-  [IconStyle::Lucide, IconStyle::Tabler, IconStyle::Phosphor, IconStyle::Remix]
+  [IconStyle::Lucide, IconStyle::Tabler, IconStyle::Phosphor, IconStyle::Remix, IconStyle::Invar]
 }}
 
 ///| Stable lowercase slug for `style` (preset serialization & URLs).
@@ -1216,6 +1217,7 @@ pub fn icon_style_slug(style : IconStyle) -> String {{
     Tabler => "tabler"
     Phosphor => "phosphor"
     Remix => "remix"
+    Invar => "invar"
   }}
 }}
 
@@ -1226,6 +1228,7 @@ pub fn icon_style_label(style : IconStyle) -> String {{
     Tabler => "Tabler"
     Phosphor => "Phosphor"
     Remix => "Remix"
+    Invar => "Invar"
   }}
 }}
 
@@ -1236,6 +1239,7 @@ pub fn icon_style_from_slug(slug : String) -> Option[IconStyle] {{
     "tabler" => Some(IconStyle::Tabler)
     "phosphor" => Some(IconStyle::Phosphor)
     "remix" => Some(IconStyle::Remix)
+    "invar" => Some(IconStyle::Invar)
     _ => None
   }}
 }}
@@ -1248,6 +1252,7 @@ pub fn pack_name_for(style : IconStyle) -> String {{
     Tabler => tabler_pack_name()
     Phosphor => phosphor_pack_name()
     Remix => remix_pack_name()
+    Invar => "invar"
   }}
 }}
 
@@ -1258,6 +1263,7 @@ pub fn pack_stroke_ratio_for(style : IconStyle) -> Double {{
     Tabler => tabler_stroke_ratio()
     Phosphor => phosphor_stroke_ratio()
     Remix => remix_stroke_ratio()
+    Invar => 2.25 / 1.5
   }}
 }}
 
@@ -1285,8 +1291,7 @@ pub fn icon_id(name : String) -> Int {{
 
 ///| Whether `name` exists in `style` (O(1), zero allocation).
 pub fn has_icon(style : IconStyle, name : String) -> Bool {{
-  let _ = style
-  icon_id(name) >= 0
+  style_id(style, name) >= 0
 }}
 
 fn dec_digit(c : Int) -> Int {{
@@ -1309,7 +1314,7 @@ fn dec3(s : String, i : Int) -> Int {{
 
 fn style_blob(style : IconStyle) -> String {{
   match style {{
-    Lucide => lucide_blob()
+    Lucide | Invar => lucide_blob()
     Tabler => tabler_blob()
     Phosphor => phosphor_blob()
     Remix => remix_blob()
@@ -1318,7 +1323,7 @@ fn style_blob(style : IconStyle) -> String {{
 
 fn style_index(style : IconStyle) -> String {{
   match style {{
-    Lucide => lucide_index()
+    Lucide | Invar => lucide_index()
     Tabler => tabler_index()
     Phosphor => phosphor_index()
     Remix => remix_index()
@@ -1327,7 +1332,7 @@ fn style_index(style : IconStyle) -> String {{
 
 fn style_optical(style : IconStyle) -> String {{
   match style {{
-    Lucide => lucide_optical()
+    Lucide | Invar => lucide_optical()
     Tabler => tabler_optical()
     Phosphor => phosphor_optical()
     Remix => remix_optical()
@@ -1335,18 +1340,20 @@ fn style_optical(style : IconStyle) -> String {{
 }}
 
 fn optical_dx_by_id(style : IconStyle, id : Int) -> Double {{
+  if style == IconStyle::Invar {{ return invar_offset(id).0 }}
   let table = style_optical(style)
   dec2(table, id * 4).to_double() / 900.0 - 2.0
 }}
 
 fn optical_dy_by_id(style : IconStyle, id : Int) -> Double {{
+  if style == IconStyle::Invar {{ return invar_offset(id).1 }}
   let table = style_optical(style)
   dec2(table, id * 4 + 2).to_double() / 900.0 - 2.0
 }}
 
 ///| O(1), zero-allocation lookup of `name` in `style`, returning its glyph handle and precomputed 24-grid optical offset.
 pub fn icon_pack(style : IconStyle, name : String) -> Option[IconGlyph] {{
-  let id = icon_id(name)
+  let id = style_id(style, name)
   if id < 0 {{
     return None
   }}
@@ -1355,19 +1362,19 @@ pub fn icon_pack(style : IconStyle, name : String) -> Option[IconGlyph] {{
 
 ///| Precomputed horizontal optical offset on the 24-unit grid (O(1), zero allocation; `0.0` if unknown).
 pub fn optical_dx(style : IconStyle, name : String) -> Double {{
-  let id = icon_id(name)
+  let id = style_id(style, name)
   if id < 0 {{ 0.0 }} else {{ optical_dx_by_id(style, id) }}
 }}
 
 ///| Precomputed vertical optical offset on the 24-unit grid (O(1), zero allocation; `0.0` if unknown).
 pub fn optical_dy(style : IconStyle, name : String) -> Double {{
-  let id = icon_id(name)
+  let id = style_id(style, name)
   if id < 0 {{ 0.0 }} else {{ optical_dy_by_id(style, id) }}
 }}
 
 ///| Precomputed optical centering offset `(dx, dy)` in points for a glyph rendered in a `size x size` box (O(1), zero allocation).
 pub fn optical_offset(style : IconStyle, name : String, size : Double) -> (Double, Double) {{
-  let id = icon_id(name)
+  let id = style_id(style, name)
   if id < 0 {{
     return (0.0, 0.0)
   }}
@@ -1610,6 +1617,7 @@ fn decode_range(blob : String, start : Int, end : Int, scale : Double, ink : Int
 
 ///| Decode a glyph handle returned by `icon_pack` into `paint::Shape` values at `scale` points per grid unit.
 pub fn icon_glyph_shapes(glyph : IconGlyph, scale : Double, ink : Int64, width : Double) -> Array[paint::Shape] {{
+  if glyph.style == IconStyle::Invar {{ return invar_shapes(glyph, scale, ink, width, false) }}
   if glyph.id < 0 || glyph.id >= {len(names)} {{
     return []
   }}
@@ -1621,10 +1629,11 @@ pub fn icon_glyph_shapes(glyph : IconGlyph, scale : Double, ink : Int64, width :
 
 ///| Decode `name` in `style` at `scale` points per grid unit, inked `ink`, stroked `width` wide; `None` if unknown.
 pub fn pack_shapes_style(style : IconStyle, name : String, scale : Double, ink : Int64, width : Double) -> Option[Array[paint::Shape]] {{
-  let id = icon_id(name)
+  let id = style_id(style, name)
   if id < 0 {{
     return None
   }}
+  if style == IconStyle::Invar {{ return Some(invar_draw(id, scale, ink, width, false, -1, 3, false, false)) }}
   let idx = style_index(style)
   let start = dec3(idx, id * 3)
   let end = dec3(idx, (id + 1) * 3)

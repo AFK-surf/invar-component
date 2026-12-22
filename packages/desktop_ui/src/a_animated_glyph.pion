@@ -1,0 +1,789 @@
+import "desktop_icon_pack"
+import "desktop_tokens"
+import "icons"
+import "paint"
+import "view"
+import "ui"
+import "signals"
+
+///| Prepare evenly spaced arc-length samples once and align the winding.
+fn animated_glyph_samples(sh : paint::Shape, n : Int) -> Array[(Double,Double)] {
+  let line = icon_morph_run(sh)
+  if line.length()<2 || n<2 { return [] }
+  if sh.outlines[0].1 {
+    // Start both contours at the upper left, with the same winding.
+    let mut first = 0
+    let mut area = 0.0
+    for i, pt in line {
+      let q = line[(i+1)%line.length()]
+      area = area + pt.0*q.1-pt.1*q.0
+      if pt.0+pt.1 < line[first].0+line[first].1 { first=i }
+    }
+    let original = line.copy()
+    for i in 0..<line.length() {
+      let j = if area>0.0 { first+i } else { first+line.length()-i }
+      line[i] = original[j%line.length()]
+    }
+    line.push(line[0])
+  }
+  let lengths = icon_morph_lengths(line)
+  let out : Array[(Double,Double)] = []
+  let mut j = 1
+  for i in 0..<n {
+    let at = lengths[line.length()-1]*i.to_double()/(n-1).to_double()
+    while j < line.length()-1 && lengths[j] < at { j = j+1 }
+    let d = lengths[j]-lengths[j-1]
+    out.push(icon_morph_mix(line[j-1],line[j],if d>0.0 { (at-lengths[j-1])/d } else { 0.0 }))
+  }
+  out
+}
+
+///| Split the same triangle used by Glyph. Both halves meet at a common seam.
+fn animated_glyph_half(sh : paint::Shape, left : Bool) -> Array[(Double,Double)] {
+  let line = icon_morph_run(sh)
+  if line.length()<3 { return [] }
+  let mut lo = line[0].0
+  let mut hi = lo
+  for p in line {
+    if p.0<lo { lo=p.0 }
+    if p.0>hi { hi=p.0 }
+  }
+  let mid = (lo+hi)*0.5
+  let pts : Array[Double] = []
+  for i,p in line {
+    let q=line[(i+1)%line.length()]
+    if (p.0<mid)==left { pts.push(p.0); pts.push(p.1) }
+    if (p.0<mid)!=(q.0<mid) {
+      pts.push(mid)
+      pts.push(p.1+(q.1-p.1)*(mid-p.0)/(q.0-p.0))
+    }
+  }
+  animated_glyph_open(pts,mid)
+}
+
+///| Traverse the exterior in the same direction on both sides of a split.
+///| The omitted edge is the vertical seam, never a diagonal through the bar.
+fn animated_glyph_open(pts : Array[Double], seam : Double) -> Array[(Double,Double)] {
+  let n=pts.length()/2
+  if n<3 {return []}
+  let mut area=0.0
+  let mut edge=0
+  let mut length=0.0
+  for i in 0..<n {
+    let j=(i+1)%n
+    area=area+pts[i*2]*pts[j*2+1]-pts[i*2+1]*pts[j*2]
+    let d=(pts[i*2+1]-pts[j*2+1]).abs()
+    if d>length && (pts[i*2]-seam).abs()<1.0e-5 && (pts[j*2]-seam).abs()<1.0e-5 {
+      length=d
+      edge=i
+    }
+  }
+  let out : Array[(Double,Double)]=[]
+  for j in 0..<n {
+    let i=if area>0.0 {(edge+1+j)%n}else{(edge+n-j)%n}
+    out.push((pts[i*2],pts[i*2+1]))
+  }
+  out
+}
+
+///| Merge the two cumulative-length partitions at mount. Every original
+///| corner is preserved, including the two corners on a square pause bar.
+fn animated_glyph_register(a : Array[(Double,Double)], b : Array[(Double,Double)]) -> Array[((Double,Double),(Double,Double))] {
+  let out : Array[((Double,Double),(Double,Double))]=[]
+  if a.length()<2 || b.length()<2 {return out}
+  let u=icon_morph_lengths(a)
+  let v=icon_morph_lengths(b)
+  let x=u[u.length()-1]
+  let y=v[v.length()-1]
+  if x<=0.0 || y<=0.0 {return out}
+  out.push((a[0],b[0]))
+  let mut i=1
+  let mut j=1
+  while i<a.length() && j<b.length() {
+    let t=u[i]/x
+    let r=v[j]/y
+    if t<=r {
+      if u[i]>u[i-1] && v[j]>v[j-1] {
+        out.push((a[i],icon_morph_mix(b[j-1],b[j],(t*y-v[j-1])/(v[j]-v[j-1]))))
+      }
+      i=i+1
+    } else {
+      if v[j]>v[j-1] && u[i]>u[i-1] {
+        out.push((icon_morph_mix(a[i-1],a[i],(r*x-u[i-1])/(u[i]-u[i-1])),b[j]))
+      }
+    }
+    if r<=t {j=j+1}
+  }
+  out
+}
+
+///| Merge the tangent orders of two convex halves, starting at their seam.
+///| A corner stays a corner until its matching edge begins. Interpolating
+///| these pairs gives a convex contour throughout, even for square bars.
+fn animated_glyph_convex(a : Array[(Double,Double)], b : Array[(Double,Double)], left : Bool) -> Array[((Double,Double),(Double,Double))] {
+  let out : Array[((Double,Double),(Double,Double))]=[]
+  if a.length()<2 || b.length()<2 {return out}
+  let angle=fn(p : (Double,Double),q : (Double,Double)){
+    let dx=q.0-p.0
+    let dy=q.1-p.1
+    let r=if left {(-dx).atan2(dy)} else {dx.atan2(-dy)}
+    if r<0.0 {r+desktop_tokens::icon_quarter*8.0} else {r}
+  }
+  let mut i=0
+  let mut j=0
+  out.push((a[i],b[j]))
+  while i+1<a.length() || j+1<b.length() {
+    if j+1>=b.length() || (i+1<a.length() && angle(a[i],a[i+1])<=angle(b[j],b[j+1])) { i=i+1 } else { j=j+1 }
+    out.push((a[i],b[j]))
+  }
+  out
+}
+
+fn animated_glyph_play(a : Array[paint::Shape], b : Array[paint::Shape], sharp : Bool) -> (Double) -> Array[paint::Shape] {
+  if a.is_empty() || b.length()<2 { return fn(_){a} }
+  let pairs : Array[Array[((Double,Double),(Double,Double))]]=[]
+  for i in 0..<2 {
+    if b[i].outlines.is_empty() {return fn(_){a}}
+    let p=b[i].outlines[0].0
+    if p.length()<6 {return fn(_){a}}
+    let mut seam=p[0]
+    for j in 1..<(p.length()/2) {
+      if (if i==0 {p[j*2]>seam}else{p[j*2]<seam}) {seam=p[j*2]}
+    }
+    let half=animated_glyph_half(a[0],i==0)
+    let bar=animated_glyph_open(p,seam)
+    // Miter expansion needs a non-degenerate tangent at each end cap.
+    let run=if sharp {animated_glyph_register(half,bar)} else {animated_glyph_convex(half,bar,i==0)}
+    if run.length()<2 {return fn(_){a}}
+    pairs.push(run)
+  }
+  let filled=a[0].stroke==0L
+  fn(k) {
+    let paths : Array[(Array[Double],Bool)] = []
+    for run in pairs {
+      let pts : Array[Double]=[]
+      if !filled {pts.push(0.0);pts.push(0.0)}
+      for pair in run {
+        let (x,y)=icon_morph_mix(pair.0,pair.1,k)
+        pts.push(x);pts.push(y)
+      }
+      if !filled {
+        // Grow the facing edges from both ends. Start tangent to the
+        // exterior so a square cap does not protrude at the first frame.
+        let last=pts.length()-2
+        let u=icon_morph_clamp(k/desktop_tokens::icon_slash_entry)
+        let extension=icon_morph_ease(k/desktop_tokens::icon_seam_span)
+        for axis in 0..<2 {
+          let lo=pts[axis+2]
+          let hi=pts[last+axis]
+          let reach=extension*u*(hi-lo)*0.5
+          pts[axis]=lo+reach+k*(1.0-u)*(lo-pts[axis+4])
+          pts.push(hi-reach+k*(1.0-u)*(hi-pts[last+axis-2]))
+        }
+      }
+      paths.push((pts,filled))
+    }
+    [paint::Shape::{ ..b[0], outlines: paths }]
+  }
+}
+
+///| Cut tests use sub-stroke samples. Interior samples on the same straight
+///| edge carry no extra information for the rasterizer. Preserve reversals.
+fn animated_glyph_compact(run : Array[(Double,Double)]) -> Array[Double] {
+  let pts : Array[Double]=Array::with_capacity(run.length()*2)
+  for i,p in run {
+    if i>0 && i+1<run.length() {
+      let a=run[i-1]
+      let b=run[i+1]
+      let x=p.0-a.0
+      let y=p.1-a.1
+      let u=b.0-p.0
+      let v=b.1-p.1
+      if (x*v-y*u).abs()<=1.0e-10 && x*u+y*v>=0.0 {continue}
+    }
+    pts.push(p.0)
+    pts.push(p.1)
+  }
+  pts
+}
+
+///| Only the ink reached by the travelling tip is removed.
+fn animated_glyph_slash(a : Array[paint::Shape], b : Array[paint::Shape], s : Double,sharp : Bool,gap : Double,source : String) -> (Double) -> Array[paint::Shape] {
+  if a.is_empty() || b.is_empty() { return fn(_){a} }
+  let slash=b[b.length()-1]
+  let line=icon_morph_run(slash)
+  if line.length()<2 { return fn(_){a} }
+  let runs : Array[Array[(Double,Double)]] = []
+  for sh in a {
+    if sh.outlines.is_empty() {return fn(_){a}}
+    let run=desktop_icon_pack::invar_cut_rail(sh.outlines[0].0,s,closed=sh.outlines[0].1)
+    if run.length()<2 { return fn(_){a} }
+    runs.push(run)
+  }
+  let mut anchor=line[0]
+  let mut best=s*s*desktop_tokens::g_24*desktop_tokens::g_24
+  for i,run in runs {
+    for p in run {
+      let u=p.0-line[0].0
+      let v=p.1-line[0].1
+      if u*u+v*v<best {best=u*u+v*v;anchor=p}
+    }
+  }
+  // The last solid may extend past the end cap. Sweep through its full
+  // projected extent before landing on the static, completely cut glyph.
+  let vx=line[1].0-line[0].0
+  let vy=line[1].1-line[0].1
+  let norm=vx*vx+vy*vy
+  let mut extent=1.0
+  for i,run in runs {
+    if a[i].fill==0L || norm<=0.0 {continue}
+    for q in run {
+      let d=((q.0-line[0].0)*vx+(q.1-line[0].1)*vy)/norm
+      if d>extent {extent=d}
+    }
+  }
+  let reach=extent+slash.width*0.5/(if norm>0.0 {norm.sqrt()}else{1.0})
+  let sweep=[line[0].0,line[0].1,line[0].0+vx*reach,line[0].1+vy*reach]
+  let contact=anchor
+  fn(k) {
+    let travel=icon_morph_ease(k/desktop_tokens::icon_slash_entry)
+    let start=icon_morph_mix(contact,line[0],travel)
+    let tip=icon_morph_mix(contact,icon_morph_mix(line[0],line[1],k),travel)
+    let on=travel
+    // Square end caps project beyond a cut. Until the travelling gap
+    // clears that projection the original rail is still fully covered.
+    let cap=if sharp {slash.width*0.5}else{0.0}
+    let depth=(slash.width+s*gap+cap*1.5)*on-cap
+    let out : Array[paint::Shape] = []
+    let paths : Array[(Array[Double],Bool)] = []
+    let clip : Array[(Array[Double],Bool)] = []
+    for i,base in runs {
+      let run=if source=="eye" && a[i].fill==0L {
+        let moving : Array[(Double,Double)]=[]
+        let scale=desktop_tokens::icon_eyelid(k)
+        for p in base {moving.push((p.0,(p.1-s*12.0)*scale+s*12.0))}
+        moving
+      } else {base}
+      if a[i].fill!=0L {
+        let distance=desktop_icon_pack::invar_strike_gap(slash.width*0.5,s*gap)*on
+        for edge in desktop_icon_pack::invar_strike(a[i].outlines[0].0,sweep,k,distance) {clip.push(edge)}
+        continue
+      }
+      if depth<=0.0 { out.push(a[i]); continue }
+      for part in desktop_icon_pack::invar_cut(run,start,tip,depth,closed=a[i].outlines[0].1) {
+        let pts=animated_glyph_compact(part.0)
+        if source=="wifi" {
+          // Pin both cut edges while the inside of each wave lifts.
+          let shift=desktop_tokens::icon_wave(k,i)*s
+          let last=pts.length()/2-1
+          for j in 1..<last {
+            // Spatial falloff along this clipped rail. The displacement
+            // over time comes from the same two damped steps for every vertex.
+            let u=2.0*j.to_double()/last.to_double()-1.0
+            pts[2*j+1]=pts[2*j+1]+shift*icon_morph_ease(1.0-u.abs())
+          }
+        }
+        paths.push((pts,part.1))
+      }
+    }
+    if !clip.is_empty() {out.push({ ..a[0], outlines:clip })}
+    let strike=([start.0,start.1,tip.0,tip.1],false)
+    // The slash shares the rails' paint as soon as its cap reaches full width.
+    if on>=1.0 {paths.push(strike)}
+    if !paths.is_empty() {out.push({ ..slash, outlines: paths })}
+    if on<1.0 {out.push({ ..slash, outlines: [strike],width: slash.width*on })}
+    out
+  }
+}
+
+fn animated_glyph_tick(a : Array[paint::Shape], b : Array[paint::Shape], copy : Bool, size : Double) -> (Double) -> Array[paint::Shape] {
+  if b.is_empty() { return fn(_){a} }
+  let tick=b[b.length()-1]
+  let line=icon_morph_run(tick)
+  if line.length()<2 || tick.outlines[0].1 { return fn(_){a} }
+  let lens=icon_morph_lengths(line)
+  let pages : Array[Array[(Double,Double)]] = []
+  if copy { for sh in a { pages.push(icon_morph_run(sh)) } }
+  fn(k) {
+    let out : Array[paint::Shape] = []
+    if copy {
+      let fade=icon_morph_ease(k/desktop_tokens::icon_page_exit)
+      if fade<1.0 {
+        for i,page in pages {
+          let pts=icon_morph_place(page,(size*0.5,size*0.5),1.0-desktop_tokens::icon_page_shrink*fade,1.0)
+          out.push({ ..a[i], outlines: [(pts,a[i].outlines[0].1)], width: a[i].width*(1.0-fade) })
+        }
+      }
+    } else {
+      for i in 0..<(b.length()-1) { out.push(b[i]) }
+    }
+    let t=if copy { icon_morph_ease((k-desktop_tokens::icon_tick_entry)/desktop_tokens::icon_tick_span) } else { desktop_tokens::icon_tick_draw(k) }
+    if t>=1.0 { return b }
+    if t>0.0 {
+      let pts=icon_morph_place(icon_morph_trim(line,lens,t),(0.0,0.0),1.0,1.0)
+      out.push({ ..tick, outlines: [(pts,false)],width: tick.width*icon_morph_clamp(t/desktop_tokens::icon_slash_entry) })
+    }
+    out
+  }
+}
+
+///| A moving disc cuts a crescent from a growing sun. Precompute both arc
+///| boundaries once. Each frame interpolates adjacent samples.
+fn animated_glyph_eclipse(a : Array[paint::Shape], b : Array[paint::Shape], size : Double) -> (Double) -> Array[paint::Shape] {
+  if a.is_empty() || b.is_empty() { return fn(_){a} }
+  let s=size/24.0
+  let n=desktop_tokens::icon_arc_steps
+  let count=curve_matched_circle(size*0.5)
+  let solid=a[0].fill!=0L
+  let depth=if solid { desktop_tokens::icon_solid_crescent_depth } else { desktop_tokens::icon_crescent_depth }
+  let poses : Array[Array[Double]] = []
+  let (dx,dy)=glyph_optical_offset_in(desktop_tokens::IconStyle::Invar,"moon",size,icons::IconWeight::Medium)
+  for j in 0..=n {
+    let k=j.to_double()/n.to_double()
+    let r=(desktop_tokens::icon_crescent_disc+desktop_tokens::icon_crescent_growth*k)*s-(if solid {0.0}else{a[0].width*0.5})
+    let d=r*(2.0-depth*k)
+    poses.push(curve_eclipse(size*0.5+dx*k,size*0.5+dy*k,r,d,count))
+  }
+  // The solid master includes the round ends of the two arcs. Register
+  // the last part of the eclipse to those actual ends, including sharp joins.
+  let last=n-n/4
+  let join : Array[((Double,Double),(Double,Double))]=if !b[0].outlines.is_empty() {
+    let q=icon_morph_run(b[0])
+    let p=poses[last]
+    let mut near=0
+    let mut best=size*size
+    for i,v in q {
+      let x=v.0-p[0]
+      let y=v.1-p[1]
+      if x*x+y*y<best {near=i;best=x*x+y*y}
+    }
+    let x : Array[(Double,Double)]=[]
+    let y : Array[(Double,Double)]=[]
+    let mut area=0.0
+    for i,v in q {
+      let w=q[(i+1)%q.length()]
+      area=area+v.0*w.1-v.1*w.0
+    }
+    for j in 0..=q.length() {
+      y.push(q[(if area>0.0 {near+j}else{near+q.length()-j})%q.length()])
+    }
+    for i in 0..<(p.length()/2) {x.push((p[2*i],p[2*i+1]))}
+    x.push(x[0])
+    animated_glyph_register(x,y)
+  }else{[]}
+  fn(k) {
+    let t=k*n.to_double()
+    if !join.is_empty() && t>=last.to_double() {
+      let pts : Array[Double]=[]
+      let u=(t-last.to_double())/(n-last).to_double()
+      for i,pair in join {
+        if i+1==join.length() {break}
+        let (x,y)=icon_morph_mix(pair.0,pair.1,u)
+        pts.push(x);pts.push(y)
+      }
+      return [{ ..b[0],outlines:[(pts,true)] }]
+    }
+    let j=t.to_int()
+    if j>=n { return b }
+    let pts=Array::make(count*4,0.0)
+    for i,x in poses[j] { pts[i]=x+(poses[j+1][i]-x)*(t-j.to_double()) }
+    let out : Array[paint::Shape]=[]
+    for i in 0..<a.length() {
+      if i<b.length() {
+        out.push({ ..a[i], outlines: [(pts,true)], width: a[i].width+(b[i].width-a[i].width)*k })
+      }
+    }
+    out
+  }
+}
+
+fn animated_glyph_sampler(name : String, size : Double, weight : icons::IconWeight, optical~ : desktop_tokens::Optical=desktop_tokens::Optical::Auto,strength~ : desktop_tokens::OpticalStrength=desktop_tokens::OpticalStrength::Balanced,variant~ : desktop_tokens::IconVariant = desktop_tokens::IconVariant::default(),separate~ : Bool=false) -> (Double) -> Array[paint::Shape] {
+  if !size.is_finite() || size<=0.0 { return fn(_){[]} }
+  let reverse=match name { "pause" | "eye-off" | "mic-off" | "video-off" | "wifi-off" | "link-off" | "chat-off" | "pin-off" | "network-off" | "moon" | "unlock" => true; _ => false }
+  let from=if name=="bell-off" { "bell" } else if reverse { desktop_tokens::icon_target(name) } else { name }
+  let to=desktop_tokens::icon_target(from)
+  let master=fn(key : String) { text_invar_shapes(key,size,weight,optical,strength,variant~).unwrap_or([]) }
+  let a=master(from)
+  if desktop_tokens::icon_motion(name)==desktop_tokens::IconMotion::Still {return fn(_){a}}
+  let b=if from==to { a } else if from=="lock-filled" { text_invar_shapes(to,size,weight,optical,strength,variant={ ..variant,fill:desktop_tokens::IconFill::Filled }).unwrap_or([]) } else { master(to) }
+  if a.is_empty() || b.is_empty() { return fn(_){a} }
+  if from==to && variant.fill==desktop_tokens::IconFill::Filled && from!="check" {return fn(_){a}}
+  // Expanding sharp joins destroys centreline information. Sample the
+  // square rails first, then expand only strokes in the travelling pose.
+  let sharp=variant.corner==desktop_tokens::IconCorner::R0Sharp
+  let rail=fn(n : String, shapes : Array[paint::Shape]){
+    if sharp {
+      text_invar_shapes(n,size,weight,optical,strength,variant~,rails=true).unwrap_or([])
+    } else { shapes }
+  }
+  let split=fn(shapes : Array[paint::Shape]){
+    let out : Array[paint::Shape]=[]
+    for sh in shapes {
+      for run in sh.outlines { out.push({ ..sh,outlines:[run] }) }
+    }
+    out
+  }
+  let solar=from=="sun" || from=="sun-filled"
+  let start=if solar {
+    text_invar_shapes(from,size,weight,optical,strength,variant~,part=0,rails=sharp).unwrap_or([])
+  } else if separate && from=="copy" { [] } else { split(rail(from,a)) }
+  let end=split(rail(to,b))
+  let rays=if solar && !separate {text_invar_shapes(from,size,weight,optical,strength,variant~,part=1).unwrap_or([])}else{[]}
+  let draw=match from {
+    "play" | "play-filled" => animated_glyph_play(start,end,sharp)
+    "eye" | "bell" | "mic" | "video" | "wifi" | "link" | "chat" | "pin" | "network" | "volume" => {
+      let gap=match desktop_icon_pack::icon_pack(desktop_icon_pack::IconStyle::Invar,to) {
+        Some(g)=>desktop_icon_pack::invar_clearance(g.id,level=variant.level())
+        None=>0.0
+      }
+      animated_glyph_slash(start,end,size/24.0,sharp,gap,from)
+    }
+    "sun" | "sun-filled" => animated_glyph_eclipse(start,end,size)
+    "status-done" | "copy" => animated_glyph_tick(start,end,from=="copy",size)
+    _ => fn(k : Double){ if k<0.5 { a } else { b } }
+  }
+  fn(t) {
+    let u=desktop_tokens::icon_progress(t)
+    let q=desktop_tokens::icon_transition(u)
+    let k=if reverse {1.0-q}else{q}
+    if k<=0.0 { return if separate {if sharp {desktop_icon_pack::invar_sharp(start)}else{start}}else{a} }
+    if k>=1.0 { return b }
+    let raw=draw(k)
+    let shapes=if sharp {desktop_icon_pack::invar_sharp(raw)}else{raw}
+    if solar && !separate && k<desktop_tokens::icon_ray_duration {
+      let out=shapes.copy()
+      for sh in rays {out.push(sh)}
+      return out
+    }
+    shapes
+  }
+}
+
+///| Resident decorations use the compositor's visibility test. A window
+///| losing focus also releases its clock, even when the view is still mounted.
+#render_thread
+fn animated_glyph_cycle(v : view::View,name : String,i : Int,runs : () -> Bool) -> Unit {
+  v.reacts(runs,fn(on){
+    if !on {ui::cycle_look_clear(v);return}
+    match name {
+      "status-updating" | "loader" | "progress-ring" => ui::cycle_spin(v,desktop_tokens::icon_update_period)
+      "status-busy" if i==1 => ui::cycle_look(v,desktop_tokens::icon_busy_period,fn(t){
+        ui::look(rot=t*desktop_tokens::icon_quarter*8.0,ox=0.0,oy=0.5)
+      })
+      "status-waiting" if i==0 => ui::cycle_turn(v,desktop_tokens::icon_wait_period,desktop_tokens::icon_wait_turn)
+      "status-stalled" if i==0 => ui::cycle_turn(v,desktop_tokens::icon_stall_period,desktop_tokens::icon_stall)
+      _ => ()
+    }
+  })
+}
+
+///| Rigid tracks own immutable geometry. The four placement readers share
+///| a computed sample, so the spring sum is evaluated once per part and frame.
+#render_thread
+fn animated_glyph_part(g : view::View, track : desktop_tokens::IconTrack, size : Double, shapes : view::Live[Array[paint::Shape]], tint : () -> Int64, held : () -> Double, phase : () -> Double, cycle : Option[() -> Bool], whole~ : () -> Bool) -> Unit {
+  let _=g.box(fn(v : view::View) {
+    let _=v.over(view::Live::Is(true),edges=(Some(0.0),Some(0.0),None,None)).fixed(size,size)
+    .points(view::Live::Is(false)).shapes(shapes).tint(view::Live::By(tint))
+    if cycle is Some(runs) {
+      animated_glyph_cycle(v,track.name,track.part,runs)
+      return
+    }
+    let sample=signals::computed(fn(_){if whole(){track.plate(held(),phase())}else{track.pose(held(),phase())}})
+    if track.name=="layers" && track.part==0 {
+      ui::perspective_3d(v,fn(){
+        ui::Perspective3D::of(origin_y=track.pivot.1/24.0,scale_y=desktop_tokens::icon_plate_height(held()))
+      })
+    } else if track.name=="folder" && track.part==1 {
+      ui::perspective_3d(v,fn(){
+        let t=held()
+        ui::Perspective3D::of(rotate_x=desktop_tokens::icon_lid_angle*t,origin_y=track.pivot.1/24.0,
+          perspective=size*2.0,scale_y=1.0-0.2*t)
+      })
+    }
+    let _=v.shift(view::Live::By(fn(){
+      let pose=sample.get()
+      (pose.x/24.0,pose.y/24.0)
+    })).turn(view::Live::By(fn(){sample.get().angle}))
+    .scale(view::Live::By(fn(){sample.get().scale}),about=view::Pivot::At(track.pivot.0/24.0,track.pivot.1/24.0))
+    .alpha(view::Live::By(fn(){sample.get().alpha}))
+  })
+}
+
+///| A struck pair is two finished drawings under one travelling cut. The struck
+///| one may leave out crumbs the open one has no reason to, so nothing is morphed.
+///| The eye deforms its iris and the bell its clapper: those two are sampled.
+fn animated_glyph_wiped(name : String) -> Bool {
+  let struck=name.ends_with("-off") || desktop_tokens::icon_target(name).ends_with("-off")
+  struck && name!="eye" && name!="eye-off" && name!="bell" && name!="bell-off"
+}
+
+///| Unbound semantic marks remain static. Sustained gestures follow their
+///| owner's hover, one-shot gestures consume only the rising edge.
+#render_thread
+pub fn AnimatedGlyph(
+  parent : view::View,
+  name~ : String,
+  size~ : Double = desktop_tokens::g_16,
+  ink~ : Ink = Ink::Primary,
+  ink_by? : () -> Int64,
+  weight~ : icons::IconWeight = icons::IconWeight::Medium,
+  by? : view::View,
+  hover? : () -> Bool,
+  press? : () -> Bool,
+  active? : () -> Bool,
+  progress? : () -> Double,
+  style? : desktop_tokens::IconStyle,
+  optical~ : desktop_tokens::Optical=desktop_tokens::Optical::Off,
+) -> view::View {
+  let size=if size.is_finite() && size>0.0 { size } else { 0.0 }
+  let motion=desktop_tokens::icon_motion(name)
+  let state=desktop_tokens::icon_state(name) || (active is Some(_) && desktop_tokens::icon_toggle(name))
+  let bound=active is Some(_) || progress is Some(_)
+  if motion==desktop_tokens::IconMotion::Still || ((state || motion==desktop_tokens::IconMotion::Cycle) && !bound) {
+    return Glyph(parent,name~,size~,ink~,ink_by?=ink_by,weight~,style?=style,optical~)
+  }
+  parent.box(fn(g : view::View) {
+    let _=g.fixed(size,size).shrink(view::Live::Is(0.0)).points(view::Live::Is(false))
+    if size<=0.0 { return }
+    let owner=by.unwrap_or(parent)
+    let hot=hover.unwrap_or(fn(){pressable_hovered(owner) || owner.focused()})
+    let down=press.unwrap_or(fn(){pressable_held(owner)})
+    let tint=ink_by.unwrap_or(fn(){ink_on(g,ink)})
+    let strength_of=fn(){if optical==desktop_tokens::Optical::Auto {desktop_tokens::optical_strength(g)}else{desktop_tokens::OpticalStrength::Balanced}}
+    let suite=fn(){ match style { Some(st)=>st; None=>desktop_tokens::icon_style(g) } }
+    let native=fn(){suite()==desktop_tokens::IconStyle::Invar}
+    let target=active.unwrap_or(fn(){false})
+    let external=fn(){
+      let on=state && match progress { Some(f)=>desktop_tokens::icon_progress(f())>=0.5; None=>target() }
+      let base=if name=="bell-off" && bound { "bell" } else { name }
+      text_glyph_shapes_opt(suite(),if state && on { desktop_tokens::icon_target(base) } else { base },size,weight,optical,strength_of())
+    }
+    let key=if name=="unlock" { "lock" } else { name }
+    let glyph=desktop_icon_pack::icon_pack(desktop_icon_pack::IconStyle::Invar,key)
+    let count=match glyph { Some(it)=>desktop_icon_pack::invar_parts(it.id); None=>0 }
+    if count==0 || (style is Some(_) && !native()) {
+      let _=g.shapes(view::Live::By(external)).tint(view::Live::By(tint))
+      return
+    }
+    guard glyph is Some(info) else { return }
+    let trigger=fn(){native() && (hot() || down() || target())}
+    let value=match progress {
+      Some(scrub)=>fn(){desktop_tokens::icon_progress(scrub())}
+      None if state=>{
+        // A colour-sized tolerance keeps lively presets from adding bounce
+        // to a topology change. A morph never travels beyond its last path.
+        let on=desktop_tokens::way_on(g,target,spec=desktop_tokens::icon_morph,back=desktop_tokens::icon_morph)
+        fn(){if ui::reduced_motion(){if target(){1.0}else{0.0}}else{on.shown(g)}}
+      }
+      None if motion==desktop_tokens::IconMotion::Hold && !desktop_tokens::icon_twist(name)=>{
+        let held=desktop_tokens::icon_hold(g,trigger,size,0.0)
+        fn(){if ui::reduced_motion(){0.0}else{held.shown(g)}}
+      }
+      None=>fn(){0.0}
+    }
+    let looped=motion==desktop_tokens::IconMotion::Cycle
+    let runs=fn(){native() && target() && !ui::reduced_motion() && ui::this_window_visible() && ui::this_window_focused()}
+    let cycle=if looped && progress is None {Some(runs)}else{None}
+    let timed=!state && (motion==desktop_tokens::IconMotion::Script || desktop_tokens::icon_twist(name) || name=="compose" || name=="folder")
+    let phase=if progress is Some(_) {
+      fn(){if native(){value()}else{0.0}}
+    } else if timed {
+      let clock=desktop_tokens::icon_script(g,trigger,desktop_tokens::icon_duration(name))
+      fn(){if !native() || ui::reduced_motion(){0.0}else{clock.shown(g)}}
+    }else{fn(){0.0}}
+    // Separate antialiased rails are not pixel-equivalent to a single
+    // stroke at a junction. Hand the exact resting pose back to the same
+    // master as Glyph. Only visibility changes when the clock starts.
+    let masked=name.ends_with("-off") && name!="bell-off" && name!="eye-off"
+    let split=if state {masked || key=="lock" || name=="copy"}else{!looped && count>1}
+    let stage=if !split {g}else{
+      let scripted=motion==desktop_tokens::IconMotion::Script || desktop_tokens::icon_twist(name)
+      let resting=signals::computed(fn(_){
+        let t=phase()
+        (!timed || t==0.0 || t==1.0) && (scripted || value()==0.0)
+      })
+      let _=g.box(fn(master){
+        let _=master.over(view::Live::Is(true),edges=(Some(0.0),Some(0.0),None,None))
+        .fixed(size,size).points(view::Live::Is(false))
+        .shapes(view::Live::By(fn(){
+          if !native(){return external()}
+          text_invar_shapes(name,size,weight,optical,strength_of(),variant=desktop_tokens::icon_variant(g)).unwrap_or([])
+        })).tint(view::Live::By(tint))
+        .alpha(view::Live::By(fn(){if resting.get(){1.0}else{0.0}}))
+      })
+      g.box(fn(layer){
+        let _=layer.over(view::Live::Is(true),edges=(Some(0.0),Some(0.0),None,None))
+        .fixed(size,size).points(view::Live::Is(false))
+        .alpha(view::Live::By(fn(){if resting.get(){0.0}else{1.0}}))
+      })
+    }
+    if state && key!="lock" {
+      // Both sides of a mute transition already exist in the suite.
+      // Advance a common cut across the two fixed images, keeping their
+      // geometry in place. The eye has a deforming iris and keeps its sampler.
+      let other=desktop_tokens::icon_target(name)
+      if animated_glyph_wiped(name) {
+        let reverse=name.ends_with("-off")
+        for mask_on in [false,true] {
+          let key=if mask_on==reverse {name}else{other}
+          let offset=fn(){
+            let q=if native(){value()}else{0.0}
+            let k=if reverse {1.0-q}else{q}
+            if mask_on {k-1.0}else{k}
+          }
+          let _=stage.box(fn(mask){
+            let _=mask.over(view::Live::Is(true),edges=(Some(0.0),Some(0.0),None,None))
+            .fixed(size,size).points(view::Live::Is(false)).clips(view::Live::Is(true))
+            .shift(view::Live::By(fn(){(offset(),0.0)}))
+            let _=mask.box(fn(c){
+              let _=c.fixed(size,size).points(view::Live::Is(false))
+              .shift(view::Live::By(fn(){(-offset(),0.0)}))
+              .shapes(view::Live::By(fn(){
+                if !native(){return if name==key {external()}else{[]}}
+                text_invar_shapes(key,size,weight,optical,strength_of(),variant=desktop_tokens::icon_variant(g)).unwrap_or([])
+              })).tint(view::Live::By(tint))
+            })
+          })
+        }
+        return
+      }
+      let pages=name=="copy"
+      let rays=name=="sun" || name=="moon" || name=="sun-filled" || name=="moon-filled"
+      let phase=fn(){ if !native(){1.0}else if name=="moon" || name=="moon-filled"{1.0-value()}else{value()} }
+      if pages {
+        // A moving viewport wipes away the sheets at their original weight.
+        // The counter-shift holds the ink still, with no shrinking or alpha blend.
+        for i in 0..<2 {
+          let _=stage.box(fn(mask){
+            let wipe=fn(){desktop_tokens::icon_exit(desktop_tokens::icon_transition(phase()),true,i)}
+            let _=mask.over(view::Live::Is(true),edges=(Some(0.0),Some(0.0),None,None))
+            .fixed(size,size).points(view::Live::Is(false)).clips(view::Live::Is(true))
+            .shift(view::Live::By(fn(){(wipe(),-wipe()*desktop_tokens::icon_page_slope)}))
+            let _=mask.box(fn(c){
+              let _=c.fixed(size,size).points(view::Live::Is(false))
+              .shift(view::Live::By(fn(){(-wipe(),wipe()*desktop_tokens::icon_page_slope)}))
+              .shapes(view::Live::By(fn(){
+                if !native(){return []}
+                text_invar_shapes(name,size,weight,optical,strength_of(),variant=desktop_tokens::icon_variant(c),part=i).unwrap_or([])
+              })).tint(view::Live::By(tint))
+            })
+          })
+        }
+      } else if rays {
+        let source=if name.ends_with("-filled") { "sun-filled" } else { "sun" }
+        let _=stage.box(fn(c){
+          let _=c.over(view::Live::Is(true),edges=(Some(0.0),Some(0.0),None,None)).fixed(size,size).points(view::Live::Is(false))
+          .shapes(view::Live::By(fn(){
+            if !native(){return []}
+            text_invar_shapes(source,size,weight,optical,strength_of(),variant=desktop_tokens::icon_variant(c),part=1).unwrap_or([])
+          })).tint(view::Live::By(tint))
+          let exit=fn(){desktop_tokens::icon_exit(desktop_tokens::icon_transition(phase()),false,0)}
+          let _=c.scale(view::Live::By(fn(){desktop_tokens::icon_ray_scale(exit())}),about=view::Pivot::At(0.5,0.5))
+          .alpha(view::Live::By(fn(){1.0-exit()}))
+        })
+      }
+      let memo : signals::Ref[Option[(desktop_tokens::IconVariant,desktop_tokens::OpticalStrength,(Double) -> Array[paint::Shape])]]=signals::ref_new(None)
+      let _=stage.shapes(view::Live::By(fn(){
+        if !native(){return external()}
+        let variant=desktop_tokens::icon_variant(g)
+        let strength=strength_of()
+        let draw=match memo.v {
+          Some((old,k,f)) if old==variant && k==strength=>f
+          _=>{
+            let f=animated_glyph_sampler(name,size,weight,optical~,strength~,variant~,separate=pages || rays)
+            memo.v=Some((variant,strength,f))
+            f
+          }
+        }
+        draw(value())
+      })).tint(view::Live::By(tint))
+      return
+    }
+    if name=="status-watch" {
+      let _=stage.box(fn(radar){
+        let _=radar.over(view::Live::Is(true),edges=(Some(0.0),Some(0.0),None,None)).fixed(size,size)
+        .points(view::Live::Is(false)).shapes(view::Live::By(fn(){
+          if !native() {return []}
+          text_invar_shapes(key,size,weight,optical,strength_of(),variant={ ..desktop_tokens::icon_variant(g), fill: desktop_tokens::IconFill::Outlined },part=0).unwrap_or([])
+        })).tint(view::Live::By(tint))
+        if progress is Some(_) {
+          let _=radar.scale(view::Live::By(fn(){desktop_tokens::icon_radar(phase()).0}),about=view::Pivot::At(0.5,0.5))
+          .alpha(view::Live::By(fn(){if phase()<=0.0 {0.0}else{desktop_tokens::icon_radar(phase()).1}}))
+        }else{
+          let _=radar.alpha(view::Live::By(fn(){if runs(){1.0}else{0.0}}))
+          radar.reacts(runs,fn(on){
+            if on {
+              ui::cycle_look(radar,desktop_tokens::icon_watch_period,fn(t){
+                let (z,a)=desktop_tokens::icon_radar(t)
+                ui::look(scale=z,alpha=a)
+              })
+            } else {ui::cycle_look_clear(radar)}
+          })
+        }
+      })
+    }
+    let _=stage.clips(view::Live::Is(true))
+    let grouped=fn(){key!="square-plus" && key!="trash" && desktop_icon_pack::invar_grouped(info.id,key.ends_with("-filled") || desktop_tokens::icon_variant(g).fill==desktop_tokens::IconFill::Filled)}
+    for i in 0..<count {
+      let shapes=view::Live::By(fn(){
+        if !native(){return if i==0{external()}else{[]}}
+        let whole=grouped()
+        if whole && i>0 {return []}
+        text_invar_shapes(key,size,weight,optical,strength_of(),variant=desktop_tokens::icon_variant(g),part=if whole{-1}else{i}).unwrap_or([])
+      })
+      let delay=desktop_tokens::icon_delay(key,i,count)
+      let held=if progress is None && delay>0.0 {
+        let second=desktop_tokens::icon_hold(g,trigger,size,delay)
+        fn(){if !native() || ui::reduced_motion(){0.0}else{second.shown(g)}}
+      }else{
+        fn(){if !native(){0.0}else if name=="unlock"{1.0-value()}else{value()}}
+      }
+      let pivot=desktop_icon_pack::invar_pivot(info.id,i)
+      let offset=if optical==desktop_tokens::Optical::Auto {(info.optical_dx,info.optical_dy)}else{(0.0,0.0)}
+      let anchor=(pivot.0+offset.0,pivot.1+offset.1)
+      let track=desktop_tokens::icon_track(key,i,count,anchor)
+      let drawn=key=="activity" || desktop_tokens::icon_drawn(key,i,count)
+      if drawn || (key=="compose" && i==2) {
+        // Reveal the fixed-width stroke with a translating viewport.
+        // Counter-translate the rail so its cap and weight never shrink.
+        let offset=fn(){
+          let d=track.pose(held(),phase()).x
+          if drawn{d}else{(d-16.5)/24.0}
+        }
+        let _=stage.box(fn(mask){
+          let _=mask.over(view::Live::Is(true),edges=(Some(0.0),Some(0.0),None,None))
+          .fixed(size,size).clips(view::Live::Is(true)).points(view::Live::Is(false))
+          .shift(view::Live::By(fn(){(offset(),0.0)}))
+          let _=mask.box(fn(line){
+            let _=line.fixed(size,size).shapes(shapes).tint(view::Live::By(tint))
+            .points(view::Live::Is(false)).shift(view::Live::By(fn(){(-offset(),0.0)}))
+            .alpha(view::Live::By(fn(){track.pose(held(),phase()).alpha}))
+          })
+        })
+      } else if key=="video" && i==1 {
+        // The lens slides behind the body. Clip at the hinge so neither
+        // round cap can cross the side rail and appear beside the REC dot.
+        let edge=anchor.0/24.0
+        let _=stage.box(fn(mask){
+          let _=mask.over(view::Live::Is(true),edges=(Some(0.0),Some(0.0),None,None))
+          .fixed(size,size).points(view::Live::Is(false)).clips(view::Live::Is(true))
+          .shift(view::Live::Is((edge,0.0)))
+          let _=mask.box(fn(lens){
+            let _=lens.fixed(size,size).points(view::Live::Is(false)).shift(view::Live::Is((-edge,0.0)))
+            animated_glyph_part(lens,track,size,shapes,tint,held,phase,cycle,whole=grouped)
+          })
+        })
+      } else if (key=="clapperboard" && i==1) || (key=="folder" && i==2) {
+        // The lid and card keep full ink. The opening alone reveals the card.
+        let _=stage.box(fn(mask){
+          let height=if key=="folder"{desktop_tokens::icon_paper_edge}else{desktop_tokens::icon_clap_height}
+          let _=mask.over(view::Live::Is(true),edges=(Some(0.0),Some(0.0),None,None))
+          .fixed(size,size*height).clips(view::Live::Is(true)).points(view::Live::Is(false))
+          animated_glyph_part(mask,track,size,shapes,tint,held,phase,cycle,whole=grouped)
+        })
+      } else {
+        animated_glyph_part(stage,track,size,shapes,tint,held,phase,cycle,whole=grouped)
+      }
+    }
+  })
+}

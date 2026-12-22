@@ -7,13 +7,23 @@
 ///| glyphs of that weight (`glyph_shapes`), round-capped and round-joined.
 
 import "icons"
+import "desktop_icon_pack"
 import "desktop_tokens"
 import "paint"
 import "view"
 
+///| One part's polyline in a coordinate system shared by both states.
+fn icon_morph_run(sh : paint::Shape) -> Array[(Double, Double)] {
+  if sh.outlines.is_empty() || sh.outlines[0].0.length()<4 { return [] }
+  let pts = sh.outlines[0].0
+  let out : Array[(Double, Double)] = []
+  for i in 0..<(pts.length()/2) { out.push((pts[i*2],pts[i*2+1])) }
+  out
+}
+
 ///| `t` clamped to `0 … 1`.
 fn icon_morph_clamp(t : Double) -> Double {
-  if t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t }
+  desktop_tokens::icon_progress(t)
 }
 
 ///| `t` clamped to `0 … 1` and eased in and out (smoothstep).
@@ -52,132 +62,34 @@ fn icon_morph_cubic(out : Array[(Double, Double)], a : (Double, Double), c1 : (D
   }
 }
 
-///| How far the point `p` is from the segment from `a` to `b` (from `a` where they meet).
-fn icon_morph_seg_dist(p : (Double, Double), a : (Double, Double), b : (Double, Double)) -> Double {
-  let (px, py) = p
-  let (ax, ay) = a
-  let (bx, by) = b
-  let (dx, dy) = (bx - ax, by - ay)
-  let l2 = dx * dx + dy * dy
-  if l2 < 1.0e-12 {
-    return icon_morph_dist(p, a)
-  }
-  let t = icon_morph_clamp(((px - ax) * dx + (py - ay) * dy) / l2)
-  icon_morph_dist(p, (ax + dx * t, ay + dy * t))
-}
-
-///| Where the way from `o` (at least `d` from the segment `a`–`b`) to `i` (nearer than that) first comes within `d` of
-///| it: found by halving (a point's distance from a segment is convex along a line, so the way crosses there once).
-fn icon_morph_crossing(o : (Double, Double), i : (Double, Double), a : (Double, Double), b : (Double, Double), d : Double) -> (Double, Double) {
-  let mut lo = 0.0
-  let mut hi = 1.0
-  for _ in 0..<24 {
-    let m = (lo + hi) / 2.0
-    if icon_morph_seg_dist(icon_morph_mix(o, i, m), a, b) >= d {
-      lo = m
-    } else {
-      hi = m
-    }
-  }
-  icon_morph_mix(o, i, (lo + hi) / 2.0)
-}
-
-///| The closed outline `poly` with what lies within `d` of the segment `a`–`b` taken out of it: itself, closed, where
-///| nothing of it is that near; otherwise the open runs left, each ending exactly where it meets that distance (so the
-///| ends move on without a jump as the segment grows).
-fn icon_morph_part(poly : Array[(Double, Double)], a : (Double, Double), b : (Double, Double), d : Double) -> Array[(Array[(Double, Double)], Bool)] {
-  let n = poly.length()
-  let out_of = fn(p : (Double, Double)) -> Bool { icon_morph_seg_dist(p, a, b) >= d }
-  let mut s = -1
-  let mut all_out = true
-  for i in 0..<n {
-    if out_of(poly[i]) {
-      if s < 0 {
-        s = i
-      }
-    } else {
-      all_out = false
-    }
-  }
-  if s < 0 {
-    return []
-  }
-  if all_out {
-    return [(poly, true)]
-  }
-  let runs : Array[Array[(Double, Double)]] = []
-  let mut cur : Array[(Double, Double)] = [poly[s]]
-  for j in 0..<n {
-    let p = poly[(s + j) % n]
-    let q = poly[(s + j + 1) % n]
-    let (po, qo) = (out_of(p), out_of(q))
-    if po && qo {
-      cur.push(q)
-    } else if po {
-      cur.push(icon_morph_crossing(p, q, a, b, d))
-      runs.push(cur)
-      cur = []
-    } else if qo {
-      cur = [icon_morph_crossing(q, p, a, b, d), q]
-    }
-  }
-  // (the last run ends where the first began: one run across the start)
-  if cur.length() > 0 && runs.length() > 0 {
-    let first = runs[0]
-    for i in 1..<first.length() {
-      cur.push(first[i])
-    }
-    runs[0] = cur
-  }
-  let out : Array[(Array[(Double, Double)], Bool)] = []
-  for r in runs {
-    if r.length() >= 2 {
-      out.push((r, false))
-    }
+///| Cumulative arc length, built once for each stroke.
+fn icon_morph_lengths(poly : Array[(Double, Double)]) -> Array[Double] {
+  let out : Array[Double] = [0.0]
+  for i in 1..<poly.length() {
+    out.push(out[i-1] + icon_morph_dist(poly[i-1],poly[i]))
   }
   out
 }
 
-///| The run of `poly` (open) from `from` to `to` along it (lengths, clamped to it), in `n` points evenly along it, its
-///| two ends among them: as many points however much of it is kept, each moving on without a jump as the ends do.
-fn icon_morph_trim(poly : Array[(Double, Double)], from : Double, to : Double, n : Int) -> Array[(Double, Double)] {
-  let lens : Array[Double] = [0.0]
+///| Retain all original vertices before the moving tip. Only that tip is interpolated.
+fn icon_morph_trim(poly : Array[(Double, Double)], lens : Array[Double], k : Double) -> Array[(Double, Double)] {
+  if poly.length()<2 || lens.length()!=poly.length() { return [] }
+  let at = lens[lens.length()-1]*icon_morph_clamp(k)
+  let out = [poly[0]]
   for i in 1..<poly.length() {
-    lens.push(lens[i - 1] + icon_morph_dist(poly[i - 1], poly[i]))
-  }
-  let total = lens[lens.length() - 1]
-  let from = if from < 0.0 { 0.0 } else if from > total { total } else { from }
-  let to = if to < from { from } else if to > total { total } else { to }
-  let out : Array[(Double, Double)] = []
-  let mut seg = 0
-  for i in 0..<n {
-    let at = from + (to - from) * i.to_double() / (n - 1).to_double()
-    for _ in 0..<poly.length() {
-      if seg < poly.length() - 2 && lens[seg + 1] < at {
-        seg = seg + 1
-      } else {
-        break
-      }
+    if lens[i] > at {
+      if at > lens[i-1] { out.push(icon_morph_mix(poly[i-1],poly[i],(at-lens[i-1])/(lens[i]-lens[i-1]))) }
+      break
     }
-    let l = lens[seg + 1] - lens[seg]
-    out.push(icon_morph_mix(poly[seg], poly[seg + 1], if l > 1.0e-12 { icon_morph_clamp((at - lens[seg]) / l) } else { 0.0 }))
+    out.push(poly[i])
   }
   out
-}
-
-///| How long the run `poly` is.
-fn icon_morph_length(poly : Array[(Double, Double)]) -> Double {
-  let mut l = 0.0
-  for i in 1..<poly.length() {
-    l = l + icon_morph_dist(poly[i - 1], poly[i])
-  }
-  l
 }
 
 ///| `pts` on the grid scaled about `c` by `k`, then to points (`s` a grid unit), flat (`x0 y0 x1 y1 …`).
 fn icon_morph_place(pts : Array[(Double, Double)], c : (Double, Double), k : Double, s : Double) -> Array[Double] {
   let (cx, cy) = c
-  let out : Array[Double] = []
+  let out : Array[Double] = Array::with_capacity(pts.length() * 2)
   for p in pts {
     let (x, y) = p
     out.push((cx + (x - cx) * k) * s)
@@ -213,7 +125,7 @@ fn icon_morph_circle(c : (Double, Double), r : Double, n : Int) -> Array[(Double
 
 ///| The eye glyph `k` of the way from open (`0`, `eye`) to struck through (`1`, `eye-off`), `size` points square,
 ///| stroked as `weight` is, in black (tinted when drawn). On the icon set's 24-point grid: the eye's outline (as `eye`
-///| draws) and its pupil stay where they are, the pupil grown a little (`2.6` to `2.9` across) as it is struck; a
+///| draws) and its pupil stay where they are, the pupil splitting on the diagonal; a
 ///| round-ended slash grows from `(3, 3)` towards `(21, 21)`, its end `k` of the way there, coming in from nothing (its
 ///| width grown over the first `0.12` of the way, so no dot appears at once); round it the outline parts, a clear gap
 ///| of `1.2` past the two strokes' edges on each side of it, its ends moving on with the slash (`icon_morph_part`); the
@@ -221,33 +133,43 @@ fn icon_morph_circle(c : (Double, Double), r : Double, n : Int) -> Array[(Double
 ///| the first half of the way, so it is open before the slash's end gets there.
 ///| `k` outside `0 … 1` is taken at its nearer end.
 pub fn eye_toggle_shapes(k : Double, size : Double, weight : icons::IconWeight) -> Array[paint::Shape] {
-  if !(size > 0.0) {
+  if !size.is_finite() || !(size > 0.0) {
     return []
   }
-  let k = icon_morph_clamp(k)
-  let s = size / 24.0
-  let w = glyph_stroke_w(weight)
-  // (the slash's width, grown in over the first of its way, and the gap parted round it with it)
-  let on = icon_morph_ease(k / 0.12)
-  let start = (3.0, 3.0)
-  let tip = icon_morph_mix(start, (21.0, 21.0), k)
-  let gap = on * (w / s + 1.2)
-  let lines : Array[(Array[Double], Bool)] = []
-  for part in icon_morph_part(icon_morph_eye_lids(), start, tip, gap) {
-    let (pts, closed) = part
-    lines.push((icon_morph_place(pts, (0.0, 0.0), 1.0, s), closed))
+  icon_morph_eye(size,weight)(k)
+}
+
+fn icon_morph_eye(size : Double, weight : icons::IconWeight) -> (Double) -> Array[paint::Shape] {
+  let lids = icon_morph_eye_lids()
+  let pupil = icon_morph_circle((12.0,12.0), 2.8, 96)
+  fn(k : Double) {
+    let k = icon_morph_clamp(k)
+    let s = size / 24.0
+    let w = glyph_stroke_w(weight)
+    // (the slash's width, grown in over the first of its way, and the gap parted round it with it)
+    let on = icon_morph_ease(k / desktop_tokens::icon_slash_entry)
+    let start = (3.0, 3.0)
+    let end = (21.0, 21.0)
+    let tip = icon_morph_mix(start, end, k)
+    let gap = on * (w / s + 1.2)
+    let lines : Array[(Array[Double], Bool)] = []
+    for part in desktop_icon_pack::invar_cut(lids, start, tip, gap) {
+      let (pts, closed) = part
+      lines.push((icon_morph_place(pts, (0.0, 0.0), 1.0, s), closed))
+    }
+    // (two arcs on either side of the slash)
+    // Keep the pupil intact until the tip arrives.
+    for part in desktop_icon_pack::invar_cut(pupil, start, tip, icon_morph_ease(k / 0.5) * (w / s + 0.3)) {
+      let (pts, closed) = part
+      lines.push((icon_morph_place(pts, (0.0, 0.0), 1.0, s), closed))
+    }
+    let out = [paint::shape_of(lines, stroke=0x000000FFL, width=w)]
+    if on > 0.0 {
+      out.push(paint::shape_of([(icon_morph_place([start, tip], (0.0, 0.0), 1.0, s), false)], stroke=0x000000FFL, width=w * on))
+    }
+    out
   }
-  // (the pupil grown a little as it is struck, so its two arcs read either side of the slash, parted only by a hair)
-  // (and parted along the whole diagonal over the first half of the way, open before the slash's end reaches it)
-  for part in icon_morph_part(icon_morph_circle((12.0, 12.0), 2.6 + 0.3 * k, 96), start, (21.0, 21.0), icon_morph_ease(k / 0.5) * (w / s + 0.3)) {
-    let (pts, closed) = part
-    lines.push((icon_morph_place(pts, (0.0, 0.0), 1.0, s), closed))
-  }
-  let out = [paint::shape_of(lines, stroke=0x000000FFL, width=w)]
-  if on > 0.0 {
-    out.push(paint::shape_of([(icon_morph_place([start, tip], (0.0, 0.0), 1.0, s), false)], stroke=0x000000FFL, width=w * on))
-  }
-  out
+
 }
 
 ///| `copy`'s back page on the grid (Lucide `copy.svg`): top edge from `(15, 2)`, round top-left corner (`r = 2`), down
@@ -305,42 +227,51 @@ fn icon_morph_tick_run() -> Array[(Double, Double)] {
 ///|   middle (`1` to `0.55` across) as their strokes thin to nothing, the back page a little sooner (by `0.38`), so
 ///|   one piece goes at a time and no dot is left behind;
 ///| - from `0.26` on the tick is drawn in along its run, from its short stroke's end through the bend to its long
-///|   stroke's tip (its run trimmed, as many points however much of it is drawn), coming in from no width over its
+///|   stroke's tip (its run trimmed along cumulative arc length), coming in from no width over its
 ///|   first sixth and growing from `0.84` of its size, lifting a little past it over the last fifth of the way and
 ///|   settling back as it lands.
 ///|
-///| No piece is bent from one shape into another, so nothing folds or hooks on its way; each is drawn in as many points
+///| No piece is bent from one shape into another, so nothing folds or hooks on its way; each follows the same path
 ///| at every `k`, so the figure moves on without a jump. `k` outside `0 … 1` is taken at its nearer end.
 pub fn copy_check_shapes(k : Double, size : Double, weight : icons::IconWeight) -> Array[paint::Shape] {
-  if !(size > 0.0) {
+  if !size.is_finite() || !(size > 0.0) {
     return []
   }
-  let k = icon_morph_clamp(k)
-  let s = size / 24.0
-  let w = glyph_stroke_w(weight)
-  let out : Array[paint::Shape] = []
-  // (the two pages, smaller about the glyph's middle as they thin out, the back one a little sooner)
-  let a_back = icon_morph_ease(k / 0.38)
-  if a_back < 1.0 {
-    let back = icon_morph_back_page()
-    let pts = icon_morph_trim(back, 0.0, icon_morph_length(back), 24)
-    out.push(paint::shape_of([(icon_morph_place(pts, (12.0, 12.0), 1.0 - 0.45 * a_back, s), false)], stroke=0x000000FFL, width=w * (1.0 - a_back)))
+  icon_morph_copy(size, weight)(k)
+}
+
+fn icon_morph_copy(size : Double, weight : icons::IconWeight) -> (Double) -> Array[paint::Shape] {
+  let back = icon_morph_back_page()
+  let front = icon_morph_front_page()
+  let run = icon_morph_tick_run()
+  let lens = icon_morph_lengths(run)
+  fn(k : Double) {
+    let k = icon_morph_clamp(k)
+    let s = size / 24.0
+    let w = glyph_stroke_w(weight)
+    let out : Array[paint::Shape] = []
+    // (the two pages, smaller about the glyph's middle as they thin out, the back one a little sooner)
+    let a_back = icon_morph_ease(k / desktop_tokens::icon_page_exit)
+    if a_back < 1.0 {
+      let pts = back
+      out.push(paint::shape_of([(icon_morph_place(pts, (12.0, 12.0), 1.0 - desktop_tokens::icon_page_shrink * a_back, s), false)], stroke=0x000000FFL, width=w * (1.0 - a_back)))
+    }
+    let a_front = icon_morph_ease(k / desktop_tokens::icon_page_exit)
+    if a_front < 1.0 {
+      out.push(paint::shape_of([(icon_morph_place(front, (12.0, 12.0), 1.0 - desktop_tokens::icon_page_shrink * a_front, s), true)], stroke=0x000000FFL, width=w * (1.0 - a_front)))
+    }
+    // (the tick drawn in along its run as the pages go, growing to its size, lifting a little as it lands)
+    if k > desktop_tokens::icon_tick_entry {
+      let b = icon_morph_clamp((k - desktop_tokens::icon_tick_entry) / desktop_tokens::icon_tick_span)
+      let pts = icon_morph_trim(run, lens, icon_morph_ease(b))
+      let pi = Double::from_bits(0x400921fb54442d18L)
+      let grow = 0.84 + 0.16 * icon_morph_ease(b / 0.6)
+      let lift = grow + 0.04 * (pi * icon_morph_clamp((k - 0.8) / 0.2)).sin()
+      out.push(paint::shape_of([(icon_morph_place(pts, (12.0, 11.5), lift, s), false)], stroke=0x000000FFL, width=w * icon_morph_clamp(b / 0.15)))
+    }
+    out
   }
-  let a_front = icon_morph_ease(k / 0.42)
-  if a_front < 1.0 {
-    out.push(paint::shape_of([(icon_morph_place(icon_morph_front_page(), (12.0, 12.0), 1.0 - 0.45 * a_front, s), false)], stroke=0x000000FFL, width=w * (1.0 - a_front)))
-  }
-  // (the tick drawn in along its run as the pages go, growing to its size, lifting a little as it lands)
-  if k > 0.26 {
-    let b = icon_morph_clamp((k - 0.26) / 0.74)
-    let run = icon_morph_tick_run()
-    let pts = icon_morph_trim(run, 0.0, icon_morph_length(run) * icon_morph_ease(b), 59)
-    let pi = Double::from_bits(0x400921fb54442d18L)
-    let grow = 0.84 + 0.16 * icon_morph_ease(b / 0.6)
-    let lift = grow + 0.04 * (pi * icon_morph_clamp((k - 0.8) / 0.2)).sin()
-    out.push(paint::shape_of([(icon_morph_place(pts, (12.0, 11.5), lift, s), false)], stroke=0x000000FFL, width=w * icon_morph_clamp(b / 0.15)))
-  }
-  out
+
 }
 
 ///| An open eye, `size` points square, stroked as `weight` is in `ink_by`'s colour (or `ink`'s), that is struck
@@ -358,13 +289,14 @@ fn eye_toggle_glyph(
 ) -> view::View {
   parent.box(fn(g : view::View) -> Unit {
     // (a unit of it moves the slash's end across most of the glyph, colours none)
+    let draw = icon_morph_eye(size, weight)
     let on = desktop_tokens::way_on(g, hidden, reach=size, tint=0.0)
     let _ = g
     .width(view::Live::Is(Some(size)))
     .height(view::Live::Is(Some(size)))
     .shrink(view::Live::Is(0.0))
     .points(view::Live::Is(false))
-    .shapes(view::Live::By(fn() { eye_toggle_shapes(on.shown(g), size, weight) }))
+    .shapes(view::Live::By(fn() { draw(on.shown(g)) }))
     .tint(view::Live::By(match ink_by { Some(f) => f; None => fn() { ink_of(desktop_tokens::theme(g), ink) } }))
   })
 }
@@ -384,13 +316,14 @@ fn copy_check_glyph(
 ) -> view::View {
   parent.box(fn(g : view::View) -> Unit {
     // (a unit of it moves the pages and the tick across most of the glyph, colours none)
+    let draw = icon_morph_copy(size, weight)
     let on = desktop_tokens::way_on(g, copied, reach=size, tint=0.0)
     let _ = g
     .width(view::Live::Is(Some(size)))
     .height(view::Live::Is(Some(size)))
     .shrink(view::Live::Is(0.0))
     .points(view::Live::Is(false))
-    .shapes(view::Live::By(fn() { copy_check_shapes(on.shown(g), size, weight) }))
+    .shapes(view::Live::By(fn() { draw(on.shown(g)) }))
     .tint(view::Live::By(match ink_by { Some(f) => f; None => fn() { ink_of(desktop_tokens::theme(g), ink) } }))
   })
 }

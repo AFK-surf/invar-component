@@ -634,9 +634,246 @@ def test_gates_cli():
         assert r.returncode == 2, f"expected exit 2 for {args}, got {r.returncode}: {r.stderr}"
 
 
+def test_icon_ir():
+    import check_icon_ir
+    data, engine, n = check_icon_ir.inputs()
+    assert not list(check_icon_ir.issues(data,engine,n))
+    for arm in ('"link" | "chat"', '"chat" |\n      "link"', '_'):
+        stub = f'pub fn icon_motion(name: String) {{\n  match name {{\n    {arm} => Still\n    "link" => StateMorph\n  }}\n}}'
+        assert 'icon_motion: unreachable action link' in check_icon_ir.shadowed_actions(stub)
+    for tail, error in [('if mode == 8 {}', 'drawing dispatch'),
+                        ('match id { 12 => 1 }', 'drawing dispatch'),
+                        ('let x=9.46875', 'coordinate in evaluator: 9.46875'),
+                        ('let p=[1.0,2.0,3.0]', 'embedded geometry')]:
+        assert error in check_icon_ir.issues(data,engine+'\n'+tail,n)
+    motion='pub fn icon_motion(name : String) {\n  "bell" => Script\n}'
+    gesture='pub fn icon_gesture(name : String) {\n  "bell" | "ghost" => Dip\n}'
+    assert list(check_icon_ir.stray_gestures(motion,gesture,["bell"]))==["icon_gesture: no icon called ghost","icon_gesture: bell already has a scene"]
+    assert 'rail budget' in check_icon_ir.issues(data,engine,check_icon_ir.LIMIT_POINTS+1)
+    assert 'source budget' in check_icon_ir.issues(' '*(check_icon_ir.LIMIT_BYTES+1),engine,n)
+    assert 'stale drawing stream' in check_icon_ir.issues(data+' ',engine,n)
+
+
+def test_icon_craft():
+    import gen_invar_icons as gen
+    import icon_quality as quality
+    for name,g in gen.masters().items():
+        assert not quality.craft(name,g), name
+    frame=[(1,1),(15,1),(15,15),(1,15)]
+    red={
+        "hard corner":[("B",0,4,frame)],
+        "no counter, draw it solid":[("B",0,4,[(1,1),(4,1),(4,15),(1,15)])],
+        "no counter, draw a solid dot":[("C",0,0,[(8,8),(1.75,0)])],
+        "dot radius":[("K",0,0,[(8,8),(.5,0)])],
+        "marks, at most":[("L",0,0,[(1.75,y),(14.25,y)]) for y in range(2,9)],
+    }
+    for message,parts in red.items():
+        assert any(message in e for e in quality.craft("probe",dict(parts=parts))), message
+    assert not quality.craft("probe",dict(parts=[("B",0,14,frame)]))
+    # A divider that reaches a wall is a seam. A mark in the open is not.
+    plate=("B",0,14,frame)
+    assert not gen.interior_run(("G",0,0,[(6,2),(6,14)]),[plate])
+    assert gen.interior_run(("G",0,0,[(6,8),(10,8)]),[plate])
+    diamond=("B",0,8,[(8,1),(15,8),(8,15),(1,8)])
+    assert not gen.interior_run(("G",0,0,[(5,5),(11,11)]),[diamond])
+
+
+def test_icon_classification():
+    import check_icon_similarity as similarity
+    import gen_invar_icons as gen
+
+    frame = ("B",0,0,[(1,1),(15,1),(15,15),(1,15)])
+    free = ("G",1,0,[(5,8),(11,8)])
+    joined = ("G",1,0,[(2,8),(11,8)])
+    assert gen.interior_run(free,[frame,free])
+    assert not gen.interior_run(joined,[frame,joined])
+    assert not gen.interior_run(free,[free])
+    rows = [dict(name=n,private=".85",oss=".50",generic="False",bucket="other",
+                 construction="original",passed="False") for n in gen.names()]
+    checked = similarity.triage(rows)
+    for row in checked:
+        assert row["raw_generic"]=="False" and row["raw_bucket"]=="other"
+        assert row["raw_construction"]=="original" and row["raw_passed"]=="False"
+        assert not row["passed"] and row["private"]==".85"
+        exempt = row["name"].removesuffix("-filled") in ("info","diff","status-online","history","clock","status-alert")
+        assert row["feature_pending"] != exempt and not row["review_required"]
+        assert (row["bucket"]=="spec-primitive") == exempt
+    # The name alone cannot grant an exception.
+    dial = ("C",0,0,[(8,8),(7,0)])
+    for endpoint in [(9.65,7.05), (11.3,9.9), (8,8)]:
+        hands = ("G",1,0,[(8,5),(8,8),endpoint])
+        assert not similarity.constrained("clock",dict(parts=[dial,hands]))
+    assert not similarity.constrained("info",dict(parts=[frame,free]))
+    assert not similarity.constrained("diff",dict(parts=[free]*3))
+    try:
+        similarity.triage(rows[:-1])
+        raise AssertionError("incomplete raster audit accepted")
+    except ValueError:
+        pass
+
+
+def test_circle_construction():
+    import math
+    from unittest.mock import patch
+    import gen_invar_icons as gen
+    import icon_geom as geom
+    import icon_quality as quality
+
+    def check(path):
+        assert len(path)%3 == 1
+        for i in range(0,len(path)-1,3):
+            assert quality.cubic_kind(path[i:i+4]) in ("circle", "line")
+            if i or path[0]==path[-1]:
+                prev = path[i-1] if i else path[-2]
+                u = quality._sub(path[i],prev)
+                v = quality._sub(path[i+1],path[i])
+                assert abs(quality._cross(u,v))<1e-8 and quality._dot(u,v)>0
+
+    for sweep in (-360,-125,45,90,180,270,360):
+        check(geom.circle_arc(8,8,4,30,30+sweep))
+    check(geom.stadium((4,4),(9,10),2))
+    check(geom.four_circle_star(8,8,7,.5))
+    check(geom.gear_from_circles(8,8,6,7.1,5.6,1.25,2.3))
+    check(geom.fillet_chain([(0,0),(0,4),(4,4),(4,0)],2,True))
+    check(geom.fillet_chain([(0,0),(3,4),(6,4),(7,2)],[.7,1]))
+    check(geom.concentric_clip(8,8,3,4))
+    check(geom.concentric_clip(8,8,2.5,3.25,outer_end=3.75))
+    shell = geom.gear_from_circles(8,8,6,7.1,5.78,1.12,2.12)
+    assert len(shell)==73 and geom.clockwise_shell(shell[::-1])==shell
+    drawings = gen.masters()
+    with patch.object(gen, "masters", return_value=drawings):
+        for kind in ("V", "P"):
+            drawings["settings"]["parts"] = [(kind,0,0,shell)]
+            forward = gen.compile_library()
+            drawings["settings"]["parts"] = [(kind,0,0,shell[::-1])]
+            assert gen.compile_library() == forward
+    for angle in (0,90,180,270):
+        symmetric = geom.ellipse_arc(8,8,6,2,angle-45,angle+45)
+        assert quality.cubic_kind(symmetric,True)=="ellipse"
+    for side in (-1,1):
+        p, angle = geom.circle_circle_intersect((0,0),5,(6,0),5,side)
+        assert math.dist(p,(3,4*side))<1e-8 and 73<angle<74
+        t = geom.circle_line_tangent((0,0),3,(5,0),side)
+        assert math.isclose(math.dist(t,(5,0)),4)
+        for inner in (False,True):
+            a,b = geom.two_circle_tangent((0,0),2,(7,0),1,side,inner=inner)
+            assert abs(quality._dot(a,quality._sub(b,a)))<1e-8
+            assert math.isclose(math.dist((7,0),b),1)
+            assert (a[1]*b[1]<0)==inner
+
+    for fn,args in [(geom.circle_arc,(0,0,0,0,45)),
+                    (geom.clockwise_shell, ([(0,0)]*4,)),
+                    (geom.clockwise_shell, (geom.circle_arc(8,8,6,0,90),)),
+                    (geom.circle_line_tangent,((0,0),3,(1,0),1)),
+                    (geom.two_circle_tangent,((0,0),3,(1,0),1,1)),
+                    (geom.circle_circle_intersect,((0,0),3,(8,0),2,1)),
+                    (geom.fillet_chain,([(0,0),(0,1),(1,1)],2))]:
+        try:
+            fn(*args)
+        except ValueError:
+            continue
+        raise AssertionError("invalid construction accepted")
+
+    arc = geom.ellipse_arc(8,8,6,2,20,90)
+    for op in "VUTPFQ":
+        sample = dict(parts=[(op,0,0,arc)])
+        assert quality.construction("other",sample)["violations"]==1
+        assert quality.construction("database",sample)["violations"]==0
+    assert quality.cubic_kind([(0,0),(1,1),(2,-1),(3,0)])=="inflection"
+    assert quality.cubic_kind([(0,0),(1,0),(-1,0),(3,0)])=="backtracking"
+    assert quality.cubic_kind([(0,0)]*4)=="degenerate"
+    for h in (.1,.8):
+        assert "kappa=" in quality.cubic_kind([(1,0),(1,h),(h,1),(0,1)])
+    polygon = [geom.polar(8,8,6,t) for t in range(0,180,15)]
+    for op in "BL":
+        assert quality.construction("sample",dict(parts=[(op,0,0,polygon)]))["violations"]==1
+
+
+def test_icon_quality():
+    import icon_quality as quality
+    import check_icon_similarity as similarity
+    import gen_invar_icons as gen
+
+    assert quality.contact_errors("git-branch",[12,12,30],set())
+    assert not quality.contact_errors("git-branch",[54],set())
+    for d in (.3,1.,1.5):
+        errors = quality.contact_errors("git-branch",[12,30],set(),[(0,1,d)])
+        assert any("open seam" in e for e in errors)
+    assert not quality.contact_errors("lock",[35,1],{1},[(0,1,.75)])
+    assert quality.contact_errors("clapperboard",[40,50],set())
+    assert not quality.contact_errors("archive",[57,5],set())
+    assert quality.contact_errors("other",[10,1.9],set())
+    assert not quality.contact_errors("other",[10,1.9],{1})
+    sample = dict(hero=True, name="x", base="x", pixels_ok=True, contact_ok=True,
+                  g1_ok=True, distinct_ok=True, gap_ok=True, stroke=1.5, corner="R3",
+                  raw_gap=True, joint_samples=0, gap_policy="pass")
+    assert quality.review_findings(sample)==dict(failed="", blocking="", advisory="")
+    for key in ("contact","g1","distinct","pixels"):
+        assert quality.review_findings({**sample,key+"_ok":False})["blocking"]==key
+    heavy = dict(sample, hero=False, stroke=2, raw_gap=False, joint_samples=3)
+    assert quality.review_findings(heavy)==dict(failed="", blocking="", advisory="gap")
+    sharp = dict(sample, hero=False, corner="R0Sharp", gap_ok=False, gap_policy="block")
+    assert quality.review_findings(sharp)==dict(failed="gap", blocking="", advisory="gap")
+    assert quality.review_findings(dict(sharp,pixels_ok=False))["blocking"]=="pixels"
+    assert quality.gap_policy(1.5,False,.3)=="block"
+    assert quality.gap_policy(2,False,.5)=="warn"
+    assert quality.gap_policy(2,False,None)=="warn"
+    assert quality.gap_policy(2,False,128/255)=="block"
+    assert quality.gap_policy(2,True,.9)=="pass"
+    for a,b in [("more","more-horizontal"),("git-pr","git-pull-request"),("check-circle","status-done"),("archive","status-archive")]:
+        hit, = quality.collisions({a:31,b:31})
+        assert hit["identical"] and hit["alias"] == (a!="archive")
+    assert not list(quality.collisions({"a":1023,"b":511}))
+    assert list(quality.collisions({"a":2047,"b":1023}))
+    assert gen.KINDS["F"] == ("Cubic","open-outline-closed-fill")
+    hit, = quality.collisions({"refresh":31,"rotate-cw":31})
+    hits = [dict(hit,size=pt,scale=scale) for pt in (16,20,24) for scale in ("1x","4x")]
+    quality.classify_collisions(hits)
+    assert all(h["policy"]=="block" for h in hits)
+    hits[0]["identical"]=False
+    quality.classify_collisions(hits)
+    assert all(h["policy"]=="warn" for h in hits)
+    line = ([(0,0),(4,0)],False)
+    for dy,angle,failed in [(0,0,False),(.5,0,True),(0,.5,True),(0,.2,False)]:
+        curve = ([(4,dy),(5,dy+angle),(6,dy+2*angle),(7,1)],False)
+        assert bool(quality.continuity("undo-dot",[line,curve]))==failed
+    frame = ("B",0,0,[(1,1),(15,1),(15,15),(1,15)])
+    dot = ("K",0,0,[(8,8),(1,0)])
+    assert gen.dotted_frame([frame,dot])
+    upper = ("B",0,0,[(1,1),(15,1),(15,6),(1,6)])
+    lower = ("B",0,0,[(1,7),(15,7),(15,15),(1,15)])
+    assert gen.dotted_frame([upper,lower,dot])
+    assert not gen.dotted_frame([upper,frame,dot])
+    assert not gen.dotted_frame([upper,dot,lower])
+    assert not gen.dotted_frame([upper,lower,("X",0,0,[(1,1),(15,15)]),dot])
+    assert not gen.dotted_frame([frame,dot,("U",0,0,[(3,3),(4,4)])])
+    rows = [dict(name=n,private=".85",oss=".50",generic="False",bucket="other",
+                 construction="original",passed="False") for n in gen.names()]
+    data = {r["name"]:r for r in rows}
+    for n in ("archive","archive-filled","server","checkpoint"):
+        for lib in similarity.LIBRARIES:
+            data[n][lib] = ".51"
+            data[n][lib+"_key"] = "outline/archive"
+    data["archive"]["remixicon_key"]="unrelated"
+    data["archive-filled"]["phosphor_key"]="unrelated"
+    data["archive-filled"]["remixicon_key"]="unrelated"
+    data["server"]["private_feature"]="distinctive nonstandard detail"
+    data["checkpoint"].update(private_feature="another detail",tabler=".80")
+    similarity.triage(rows)
+    assert data["archive"]["convention"] and not data["archive"]["review_required"]
+    assert not data["archive-filled"]["convention"] and data["archive-filled"]["feature_pending"]
+    assert data["server"]["review_required"] and not data["checkpoint"]["review_required"]
+    assert data["checkpoint"]["oss_max"]==.80 and data["checkpoint"]["raw_oss"]==".50"
+
+
 def main():
     tests = [
         ("clean baseline", test_clean_baseline),
+        ("icon budget and primitives", test_icon_ir),
+        ("icon craft", test_icon_craft),
+        ("circle construction and curve diagnostics", test_circle_construction),
+        ("icon construction and raw similarity", test_icon_classification),
+        ("icon joints, gaps, duplicate masks, G1 and reference evidence", test_icon_quality),
         ("layer painting & comments", test_layer_painting_and_comments),
         ("layer direction (atom/molecule/tokens)", test_layer_direction),
         ("layer ratchet", test_layer_ratchet),

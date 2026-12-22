@@ -1,0 +1,113 @@
+# Invar desktop icons
+
+Use `IconStyle::Invar` on the suite to select the drawings. The existing suite default stays Lucide. The catalog has **288 base names and 45 explicit filled aliases, 333 names in all**. Related names may share a construction. All 221 names in the public semantic map resolve to native drawings. A filled alias selects the solid partner even inside an outlined suite. The matrix shows each name's underlying construction under both fill choices. An alias therefore does not count as another independent design.
+
+## Browser
+
+Open **Desktop → Invar Icons** or go to `#/desktop/icons`. Search by name, choose a category, or filter by Motion. Hover a cell to preview a gesture. Click to toggle a state. The browser lists 288 base names and the fill selector chooses their solid variants. The Motion filter lists 109 base names. The preview strip keeps its own state while the catalog is filtered. Compare shows Invar, Tabler and Phosphor in that order. A dash marks a missing counterpart. Suite variants apply only to Invar. The size control uses fixed cells to prevent the grid from shifting.
+
+## Appearance
+
+Use `provide_look` to scope a variant to a subtree. For example, a view can draw compact square corners as follows.
+
+```pion
+desktop_tokens::provide_look(v, fn(p) {
+  { ..p, icons: desktop_tokens::IconStyle::Invar,
+    icon_variant: desktop_tokens::IconVariant::{
+      corner: desktop_tokens::IconCorner::R0Sharp,
+      stroke: desktop_tokens::IconStroke::S1_5,
+      fill: desktop_tokens::IconFill::Outlined,
+    } }
+})
+```
+
+The preset encodes the Cartesian product of five corners, three strokes and two fills. The default is R3, S1_5, Outlined. Revisions d through h keep their frozen tables, including the optical strength and metrics profile in h. Revision j appends a radix of 30 to i. It is emitted only for a non-default variant. The decoder rejects longer forms when a shorter revision can express the same choices.
+
+| Axis | Construction at 16 pt |
+| --- | --- |
+| S1, S1_5, S2 | 1, 1.5 and 2 pt respectively. Multiply by size / 16. |
+| R0Sharp | Square caps and continuous mitered outlines, bevel beyond four half-widths |
+| R0Round | Zero design radius, round joins and caps of radius half the stroke |
+| R1, R2, R3 | Outer radius 10%, 17% and 24% of the construction side, limited by available tangent lengths |
+| Outlined, Filled | Closed rail or its solid outer silhouette with semantic counters |
+
+The live diameter is 14 in a 16-unit em. Square frames shrink to 13.5 in R0 and R1. The drawing families and their shorter axes are in `FRAMES`. A closed rail records the outer edge. The renderer offsets the centerline inwards by half the stroke. The inner radius is the outer radius minus one stroke, clamped at zero. Open rails describe axes and round caps account for their projection. Pure line icons (including arrows, chevrons, plus, check and close) retain their stroke and geometry in either fill. Only the filled play and send constructions request a horizontal optical shift, recorded with their pivots.
+
+For a free internal mark inside a frame, increasing the stroke beyond 1.5 pulls its furthest point inward by half the additional width. The generator tags the rail once, before filtering by part. The renderer scales both axes about its local bounds, so a handle stays aligned to its drawer. A dot retains its center. Connected dividers keep their anchors. The outer frame and lighter weights are unaffected.
+
+### Solid silhouettes and optical alignment
+
+Holding the corner, size and optical decision fixed, a solid outer frame keeps its construction bounds when the stroke changes. The interior counter, isolated rails, cap projections and the minimum round join still depend on the stroke. A closed frame without counters or open attachments can have identical ink at several weights. The contract applies to the outer geometry, without promising identical pixels across weights. Round joins on acute tips, sampled curves and small details can change coverage. Compare outline and fill at the **same** corner and stroke, subtracting any declared optical offset first.
+
+Use `Optical::Off` for balanced artwork, `Auto` with the suite strength for directional glyphs in a holder, and `Measured` for an explicitly measured shift. The offset field represents Full. On the 16-unit grid the filled play and send triangles move right by 0.5 at Balanced and 1 at Full. The same decision applies to all parts. Components read the variant from the current look. The theme provider installs the lazy cache before any child paints. The tokens layer owns the slot because it defines the suite and its lifetime. It only supplies a lazy factory. The icon pack owns the data and the UI atom chooses whether the current glyph is eligible. Balanced defaults and unshifted Off glyphs share the same entry. Child paint never writes a provider into an ancestor.
+
+## Craft standard
+
+The bar is the calm of the best product icon sets, Linear's above all: an icon supports the words beside it and never competes with them. The rules are design principles only. Every shape is drawn here from scratch.
+
+- **An object has a silhouette.** A tray tapers, a box narrows towards its floor, a case flares. A plain rectangle is kept for things that are rectangles, such as a window or a table.
+- **Corners are full and share one softness.** The default corner is 24% of the construction side. A large four-sided frame reaches at least 30% of its short edge with its two corners, and nibs, points and tails are eased with it.
+- **Lines flow.** A step in a line is a slope with two arcs, never two tight right angles.
+- **One idea, few marks.** An object uses at most six separate marks. Sets of equal things (rays, keys, nodes) are listed by name in `MANY`.
+- **A counter is open or absent.** A box under four units, or a ring under 2.25 in radius, is drawn solid. A dot is at least 0.75 in radius and never loses weight as the pen grows.
+- **Equal weight, not equal width.** A full square stands on 13 units where a circle stands on 14.
+- **Weight sits low.** An object that stands on something may have shoulders at half the corner radius over a full base, written `(side, .5)` in a shard. A body that hangs from a lid is written `(side, 0)` and joins it without a waist.
+- **Marks join the frame.** A ridge, a lip or a divider runs from wall to wall. It does not float in the middle.
+- **Solid is built, not inverted.** A solid icon is never the outline with its lines turned white. It is plates with air between them: where the outline has a divider that joins the frame, the renderer parts the plates along a seam of 0.7 of a stroke that runs clean through the edge. A door or a portrait is a hole of its own shape. Only a true mark (a tick, a plus, a question mark) is carved in the pen's weight with round ends. Where the outline's parts cannot say this, the shard gives `solid=(...)`, a second list of parts, and a closed `Q` in it is a hole.
+- **A struck icon has no crumbs.** Pieces the strike would leave behind are taken out of the struck drawing.
+
+`icon_quality.craft` checks the measurable rules on the declared masters. `check_icon_ir.py --strict` runs it in the gates and `selftest_desktop_gates.py` keeps a failing example of each. Silhouette, flow and equal weight stay a matter for the eye: compare the whole sheet at 16 pt before and after.
+
+## Provenance and encoding
+
+The construction source is `scripts/gen_invar_icons.py`. It uses independently authored boxes, circular arcs, regular polygons and open rails. Comparisons informed the general design rules. No third-party path, coordinate tracing, per-reference width fitting or proprietary data is an input to generation. Shared names come from the public semantic map. Imported icon sets remain separate and retain their respective licenses. Similarity measurements are review aids and cannot establish legal clearance.
+
+Regenerate with `python3 scripts/gen_invar_icons.py`. Each ID addresses a fixed four-character index entry. Each base record stores its frame compensation, optical correction, cap span, part pivots, resting rotations and tagged runs. The five operations are Poly, Cubic, Arc, Circle and Cut. The paint role is independent of the operation. A cut processes every preceding fill and stroke in its scope, including open rails. A clipped ring has an open gap. A moving strike removes only the portion reached by its tip. A cubic stores its start and successive triples of controls and endpoints. Elliptical arcs store a center, two radii and a pair of angles, with an explicit bit for tangent legs and room for contiguous arcs. A polygon limits its corner radius to 0.45 times the shorter incident edge times the tangent of half the included angle. Cubic subdivision uses the second derivative bound on chord error. A coordinate takes two printable digits at 1/256 resolution in the 24-unit rendering grid. The evaluator uses 3–12 subdivisions per rounded corner and coalesces compatible contours. Overlapping knockout contours are united before a single even-odd subtraction from the shell. Expanded sharp outlines use the nonzero winding rule. Hidden rails belong only to an articulated part and are omitted from a complete resting drawing. The tested sizes are rendered from vectors directly at the requested resolution.
+
+Use the `F` paint role for an open cubic that needs a closed silhouette when filled. Supply the same centerline as `U` with a start point and one or more triples of control points and endpoints. Keep the ends distinct. The outline uses the normal caps. The solid silhouette follows the outside of that stroke and closes across its tips. Sharp caps retain their projected corners. An optional positive span fits the same rail before either operation.
+
+Each theme scope owns the cache. The first eligible medium-weight request (balanced Auto or zero-offset Off) at 16, 20 or 24 pt populates one slot. Repeated lookups return the same arrays in constant time. Treat the returned arrays as borrowed and read-only. The renderer checks their contents before and after drawing. Other sizes and variants are evaluated on demand. No process-wide table of paths is built on startup.
+
+## Animation
+
+`AnimatedGlyph` accepts the same name and appearance roles as `Glyph`. Use `by` or `hover` to listen to a parent row, `press` for press feedback and `active` for semantic changes. Explicit `progress` drives a preview. Reduced motion resolves the bound state immediately and suppresses decorative gestures. Icons that state a fact stay at rest.
+
+All but 21 of the 333 API names move. Icons with a scene of their own (the bell swings, the bin lifts its lid) are in `icon_motion`. Every other name takes one short gesture from the shared vocabulary in `icon_gesture`: Dip, Hop, Rock, Swell, Lean, Nudge, Apart, Twist, Bounce, Pulse, Blink, Sweep, Draw, Lines or Rise. A gesture moves the mark and leaves the frame still, lasts at most half a second and ends exactly on the drawing. Filled, the whole plate answers as one piece. The marks that stay still state a fact: a check, a priority, an online dot. A status that stirs under the pointer looks as if it changed. `loader` and `progress-ring` turn for as long as the work runs. A name may not be in both tables. A held gesture inherits velocity on exit. One-shot scripts ignore new entrances until they finish. Bound states interpolate topology or reveal a clipped contour. Resident status marks release their clocks when inactive, hidden, unfocused or under reduced motion. A dormant segmented mark uses the original unsplit geometry to preserve coverage at joins.
+
+The four analytic responses use damping ratio and natural frequency pairs of 0.42 and 7.5 Hz, 0.62 and 5 Hz, 0.85 and 6 Hz, and 1 and 4.5 Hz. Input progress is sanitized separately from spring displacement. The mounted audit takes 203 samples at 240 Hz through the longest script. The CSV preserves the original 60% minimum ink and 25% adjacent difference screen. For scripted exits, flashes and stroke reveals, check the absolute change against resting ink instead of dividing by two nearly blank frames. Endpoints must contain ink, every registered action must move and unregistered drawings must remain still.
+
+The review reel hovers one target at a time for 900 ms and leaves 400 ms between targets. Set `INVAR_LIGHT=1` for light, `INVAR_SIZE=24` for actual size and `INVAR_SCALE=1` for single density. `INVAR_CHAPTER` accepts up to nine space-separated names. A resident status runs for three periods, with a final two-second idle interval.
+
+## Reproduction
+
+Run the normal repository gates. For a native release build of desktop_shots, supply its binary and an output directory to the following command. The offline checks require Python, NumPy, OpenCV, Shapely 2 and Pillow. Film export also needs ffmpeg.
+
+```sh
+python3 scripts/bench_icons_visual.py --shots "$SHOTS" --out "$OUT" --film --verify
+python3 scripts/check_icon_motion.py --shots "$SHOTS" --out "$OUT/motion"
+python3 scripts/check_icon_budget.py --base "$BASE" --native arm64_apple --out "$BUDGET"
+DESKTOP_BENCH_DECODE=1 "$BENCH" > "$OUT/decode.csv"
+DESKTOP_BENCH_RUNS=5 DESKTOP_BENCH_FRAMES=all DESKTOP_BENCH_ONLY=icons_ DESKTOP_BENCH_OUT="$OUT/perf.json" "$BENCH"
+python3 scripts/check_icon_frames.py "$OUT/perf.json"
+```
+
+The visual audit compares the public view against direct evaluation on the same rasterizer. It checks all 30 variants at 16, 20 and 24 pt. A separate 1× pass samples coverage at the second percentile channel width. If several adjacent samples have that width, use the middle of the first run. The CSV also retains the first sample in scan order, which can fall on a cap. The distance transform uses 24 samples per design unit and requires opposed boundary normals. Unavailable ridges are left blank. For peer comparisons group by frame, outline or solid role, sorted rail types, number of parts and control point count. Compare to the arithmetic mean at identical size and variant, counting each base once. A single-member group has no peer evidence. Bare signs are reported separately. Outlined density limits scale with stroke. Solid area is measured against the convex hull. The audit reports geometric and pixel errors separately.
+
+A convex hull spans intentional air between rays, separate tracks and interrupted frames. These compound drawings have their own rows and retain raw ink fractions. For triangular frames at S1 and S2 the CSV keeps the linear extrapolation alongside a perimeter-based bound for the rim plus the area of any interior mark. The warning frame is a complete 14-unit triangle. Its internal mark has a shorter axis and smaller dot on the heaviest outline. All stroke settings record the same raw clearance measurements. The separate alpha-boundary table includes all samples whose coverage rounds to 128.
+
+Optional local comparisons use numbered slots `INVAR_REF_1_LABEL`, `INVAR_REF_2_LABEL` and per-name environment values. Keep reference adapters and outputs outside the checkout. Only numbers are needed for `--metrics`.
+
+Compare matched names for cold evaluation, warm lookup and first mounted frame separately. The size probe builds identical consumers, measures decimal KB and alternates process launches. Startup CPU and peak resident memory are process measurements, including runtime and loader costs. The 120 KB Wasm budget and unused-process startup guard are independent of the platform-neutral test gate.
+
+
+### Reading the audit reports
+
+Run `python3 scripts/check_icon_geometry.py "$OUT"` on the native captures. The offline audit is separate from the compiler and unit tests. The command exits with status 1 for any remaining measurement failure, including findings that need visual inspection. Read `blocking` for release failures and `advisory` for visual review. Keep the original measurements and review both columns even when the command succeeds. A pixel mismatch blocks at any size or variant.
+
+- `hero.csv` covers all 288 masters at S1.5 / R3 / Outlined at 16, 20 and 24 pt. Broken connections, unintended fragments below two square units and G1 discontinuities block release. A curve meeting a line fails at a turn above 20 degrees or a parallel step above one eighth of a design unit. Intentional dots and declared corners have separate rules.
+- `outlined-s2.csv` records heavy-stroke channels. For S2 or R0Sharp, treat tapers at measured welds and extreme acute corners as advisory warnings for visual inspection. High 1× coverage alone cannot identify a broken design. The `gap_policy` column grades the clearance measurement. For example, `block` marks a remaining S2 measurement failure above half coverage, including 128/255. It does not establish that the primary shape has lost a channel. Compare `clearance_p2`, `alpha_1x` and the raw coordinates with `remaining_p2`, `remaining_alpha` and the final coordinates after local exclusions. Inspect holes and independent channels separately. Preserve physical connections in the hero drawing even when a heavier or sharper variant narrows a gap.
+- `collisions.csv` compares registered binary masks at 1× and 4×. Overlap above 0.90 is a warning. Exact matches across all six samples block unless declared aliases. The aliases are `more` and `more-horizontal`, `git-pr` and `git-pull-request`, and `check-circle` and `status-done`.
+
+`check_icon_geometry.py` keeps the original result for each test in `raw_*`, plus the adjusted result and the rule used. A solid mark has no stroke ridge. A measured negative stroke within 0.25 of the requested width removes only the samples in that counter from the clearance test. The remaining channels still have to pass. Struck variants compare the uncut hull and the strike separately. Document marks compare normalized ink across sizes within their own typographic cohorts. The lower priority levels register to the three-column frame and baseline of the full scale. The single-wave speaker uses a compact ten-unit frame. Solid marks use the solid density range even in the outline setting.
+
+`python3 scripts/check_icon_similarity.py full-iou.csv ip-review.csv` expects the complete ordered list of names with numeric overlap scores. It preserves the input scores and original classification. The constrained constructions include the 14-unit status and information rings, the clock and history dials, the solid alert disk with its cross counter, and the aligned plus and minus of the difference sign. The script checks the drawing before assigning `spec-primitive`. A raw crossing stays visible even for those primitives. A common construction needs matching keys from at least three independent open libraries. A score more than 0.10 above the largest open-library score requires review when the input also identifies a distinctive private detail in `private_feature`. Unexplained non-generic differences are listed under `feature_pending`. Retain both counts when reporting results.
