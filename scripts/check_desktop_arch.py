@@ -794,6 +794,9 @@ WORDS_FOLLOW_COMPONENT_RE = re.compile(r"^pub fn ((?:\w+Host::)?\w+)(?:\[[^\]\n]
 WORDS_FOLLOW_PARAM_RE = re.compile(r"^\s*(\w+)[~?]?\s*:\s*(.+?)\s*$", re.S)
 # (a word asked once whether it says anything: `untracked(word) != ""`; a string a signal holds is no word given)
 WORDS_NONE_ONCE_RE = re.compile(r'\buntracked\((\w+)\)\s*[!=]=\s*""')
+# (a label out of its holder's line while it says nothing is said one way, `stands_while_said`, in the file that holds it)
+WORDS_NONE_STANDS_RE = re.compile(r'\.over\(\s*(?:view::Live::By\()?\s*fn\(\)\s*\{\s*(\w+)\(\)\s*==\s*""\s*\}')
+WORDS_NONE_STANDS_FILE = "base.pion"
 WORDS_NONE_GIVEN_RE = re.compile(r"\b(\w+)[~?]?\s*:\s*\(\)\s*->\s*String\b")
 
 
@@ -818,7 +821,7 @@ def _params(text, open_paren_idx):
 def check_words_follow(root):
     """A word a public component is given is `() -> String`, never a `String` read once (`WORDS_FOLLOW`)."""
     faults = []
-    for _name, rel, path in cl.sources(UI_SRC, root=root):
+    for name, rel, path in cl.sources(UI_SRC, root=root):
         text = cl.read_stripped(path)
         for m in WORDS_FOLLOW_COMPONENT_RE.finditer(text):
             params = _params(text, m.end() - 1)
@@ -840,6 +843,12 @@ def check_words_follow(root):
                 faults.append(
                     f"[WORDS_NONE_ONCE] {rel}:{_line_at(said_whole, m.start())}: `{m.group(1)}` asked once whether it says anything; "
                     "a word comes and goes with what it follows (`while_said`, `said_or`)"
+                )
+        if name != WORDS_NONE_STANDS_FILE:
+            for m in WORDS_NONE_STANDS_RE.finditer(said_whole):
+                faults.append(
+                    f"[WORDS_NONE_ONCE] {rel}:{_line_at(said_whole, m.start())}: `{m.group(1)}` put out of its line by hand while it says nothing; "
+                    "say `stands_while_said(label, words)`"
                 )
     return faults
 
