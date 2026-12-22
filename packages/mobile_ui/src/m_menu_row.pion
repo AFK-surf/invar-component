@@ -13,17 +13,37 @@ import "view"
 ///| The menu a row is made in.
 let menu_keys_ctx : ui_context::Context[Option[headless::Menu]] = ui_context::Context::new(fn() { None })
 
+///| What a menu does of the keyboard's focus. `Layer`: it takes it as it is made, no row of it lit till a key goes to one,
+///| and gives it back to what had it as it is let go of. `Fading` in the layer said while the last does not hold: the
+///| same, given back as it sets out to go, still drawn. `Beside`: it leaves the focus in the field whose words narrow it.
+enum MenuFocus {
+  Layer
+  Fading(view::View, () -> Bool)
+  Beside
+}
+
 ///| `v` made the menu called `label`: the rows made in it from now on (`menu_item`) are its items. `across`: they stand
 ///| side by side, gone along by the left and right arrows. `off` while it takes no key. `on_back`: what the arrow
-///| back (left) does, in a card opened out of another.
-fn menu_keys(v : view::View, label~ : () -> String, across~ : Bool = false, off~ : () -> Bool = fn() { false }, on_back? : () -> Unit) -> headless::Menu {
+///| back (left) does, in a card opened out of another (which gives the focus back for both).
+fn menu_keys(v : view::View, label~ : () -> String, across~ : Bool = false, off~ : () -> Bool = fn() { false }, on_back? : () -> Unit, focus~ : MenuFocus = MenuFocus::Layer) -> Option[headless::Menu] {
   let made : signals::Ref[Option[headless::Menu]] = ui::ref_new(None)
-  let _ = headless::menu(v, label~, disabled=off, roving=true, activates_opener=false, in_node=true, fn(n : view::View, m : headless::Menu) -> Unit {
+  let _ = headless::menu(v, label~, disabled=off, roving=true, takes_focus=!(focus is Beside), activates_opener=false, in_node=true, fn(n : view::View, m : headless::Menu) -> Unit {
     made.v = Some(m)
     menu_keys_ctx.provide_is(n, Some(m))
   })
-  guard made.v is Some(m) else { panic("a menu's look is run as it is made") }
-  let _ = v.on_key(fn(k : view::Key) -> Bool {
+  guard made.v is Some(m) else { return None }
+  if !(focus is Beside) {
+    let _ = v.focusable(view::Live::Is(true), keys=0, tab=false)
+  }
+  match focus {
+    Layer => { let _ = v.focus_opens(v) }
+    Fading(layer, closing) => if on_back is None {
+      menu_gives_back(layer, closing)
+      let _ = v.at_moment(v.cause_at(), fn() { let _ = menu_takes(v) })
+    }
+    Beside => ()
+  }
+  let _ = v.on_focused_key(fn(k : view::Key) -> Bool {
     let plain = k.mods == 0 && !off()
     if across && plain && (k.code == ui::key_code_left || k.code == ui::key_code_right) {
       let code = if k.code == ui::key_code_left { ui::key_code_up } else { ui::key_code_down }
@@ -37,17 +57,50 @@ fn menu_keys(v : view::View, label~ : () -> String, across~ : Bool = false, off~
       _ => m.handle_key(k)
     }
   })
-  m
+  Some(m)
+}
+
+///| The focus on menu `v` itself, no row of it lit; nothing brought into sight for it, which would lay it out before its
+///| first frame.
+fn menu_takes(v : view::View) -> Bool {
+  v.tree.focus_to(Some(v.id()), show_in_sight=false)
+}
+
+///| The focus in `layer` (or nowhere) given back as `closing` comes to what opened it: what had it, else what was
+///| pressed. Invar's own (`View::focus_opens`) gives it back only as the layer is let go of, a frame drawn for it past
+///| the end of its way out.
+fn menu_gives_back(layer : view::View, closing : () -> Bool) -> Unit {
+  let tree = layer.tree
+  let had = match tree.focused_now().0 { Some(n) => Some(n); None => tree.acted_on_now() }
+  layer.reacts(closing, at_start=false, fn(on : Bool) {
+    guard on && had is Some(n) else { return }
+    let _ = layer.at_moment(layer.cause_at(), fn() {
+      let ours = match tree.focused_now().0 { Some(f) => tree.holds(layer.id(), f); None => true }
+      if ours && tree.focus_back_takes(n) && tree.view_of(n) is Some(b) {
+        let _ = b.ask_focus()
+      }
+    })
+  })
 }
 
 ///| `v` (a target of `pressable`'s already) made an item of the menu it stands in, called `label` in `role`: its press,
-///| focus and keys the menu's. Nothing where it stands in none.
-fn menu_item(v : view::View, label : () -> String, act : () -> Unit, role~ : view::Role = view::Role::MenuItem, disabled~ : () -> Bool = fn() { false }, selected? : () -> Bool) -> Unit {
+///| focus and keys the menu's. `opens` a menu of its own: the arrow on (right) presses it too. Nothing where it stands
+///| in none.
+fn menu_item(v : view::View, label : () -> String, act : () -> Unit, role~ : view::Role = view::Role::MenuItem, disabled~ : () -> Bool = fn() { false }, selected? : () -> Bool, opens~ : Bool = false) -> Unit {
   guard menu_keys_ctx.untracked(v) is Some(m) else { return }
   let _ = m.item(v, label, fn(_v) { act() }, fn(_v, _it) { () }, disabled~, in_node=true)
   let _ = v.says(view::Live::By(fn() {
     Some(pressable_said(role, label(), "", match selected { Some(f) => Some(f()); None => None }))
   }))
+  if opens {
+    let _ = v.on_focused_key(fn(k : view::Key) -> Bool {
+      if k.mods != 0 || k.code != ui::key_code_right || signals::untracked(disabled) {
+        return false
+      }
+      act()
+      true
+    })
+  }
 }
 
 ///| The columns every row of a card keeps before its words: whether any is ticked, whether any has an icon.
@@ -93,8 +146,8 @@ fn menu_line_slot(r : view::View, w : Double, lies : view::Lies, build : (view::
 
 ///| One row in `col`, washed under the finger, as tall as a finger presses at the least (`44pt`, `48dp` on Android): the
 ///| columns `columns` says (`checked` ticked, `icon`), its words in `ink` (on one line as wide as the card lets it, cut
-///| at its end past that) and `detail` under them (two lines at the most), `end` at its end. Pressed, `act`. Gives the
-///| row.
+///| at its end past that) and `detail` under them (two lines at the most), `end` at its end. Pressed, `act` (`opens` a
+///| menu of its own). Gives the row.
 fn menu_row(
   col : view::View,
   label : String,
@@ -107,11 +160,12 @@ fn menu_row(
   weight~ : Int = mobile_tokens::w_regular,
   role~ : view::Role = view::Role::MenuItem,
   disabled~ : () -> Bool = fn() { false },
+  opens~ : Bool = false,
   end~ : (view::View) -> Unit = fn(_c) { () },
 ) -> view::View {
   col.box(fn(r : view::View) -> Unit {
     let _ = pressable(r, label=fn() { label }, on_press=act, feel=PressFeel::None, role~, disabled~)
-    menu_item(r, fn() { label }, act, role~, disabled~, selected?=if columns.ticked { Some(fn() { checked }) } else { None })
+    menu_item(r, fn() { label }, act, role~, disabled~, selected?=if columns.ticked { Some(fn() { checked }) } else { None }, opens~)
     pressable_wash(r, by=r, feel=PressFeel::RowWash, radius=SurfaceRadius::R(mobile_tokens::menu_row_r))
     let _ = r
     .row(view::Live::Is(true))

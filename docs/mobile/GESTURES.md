@@ -139,10 +139,15 @@ Everything a finger does, a keyboard and a screen reader do too, from the shared
   Tab steps a block in while it can, else goes on; Shift+Command+U ticks a task from its words.
 - **A value along a range** (`adjustable`: a slider, a rating, a wheel, an index, a carousel, a pad's two ways): the
   arrows a step, Page Up and Page Down a larger one, Home and End the ends; a screen reader's swipe up or down a step.
-- **A menu**: up and down (left and right in a capsule) go round its rows, Home and End to the first and last, a letter
+  In a row of places (a wheel, an index, a carousel: `adjustable_places`) down and right go to the one drawn after, up
+  and left to the one before; standing on none, any key but End goes to the first.
+- **A menu** has the focus as it opens, no row lit yet, and gives it back to what opened it as it goes: up and down (left and right in a capsule) go round its rows, Home and End to the first and last, a letter
   to the next row beginning with it, Return and Space press; right opens a row's own menu, left goes back.
 - **A swipe row**: the arrow the row moves along opens a side, its first action focused; `Escape`, the arrow back or an
   action closes it, the focus back on the row. A screen reader has a button a side, named by its actions.
+
+A component hears its keys only while the focus is in it (`on_focused_key`): with the focus on what stands beside it, an
+arrow is not its.
 
 ## Pinch
 

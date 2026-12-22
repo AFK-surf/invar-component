@@ -9,17 +9,13 @@ import "signals"
 import "ui_context"
 import "view"
 
-///| One of a group's choices: whether it is the chosen one, and what choosing it does.
-struct ChoiceGroupItem {
-  id : Int
-  on : () -> Bool
-  choose : () -> Unit
-}
-
-///| A group's choices as they come and go, and the group they join.
+///| A group, which of its choices is the chosen one (each says so of itself alone, by its id, `-1` none: a choice made
+///| tells the two it is between, however many there are), and what choosing each does.
 struct ChoiceGroupHeld {
   group : headless::RadioGroup[Int]
-  items : signals::Signal[Array[ChoiceGroupItem]]
+  chosen : signals::Signal[Int]
+  choose : Map[Int, () -> Unit]
+  some : signals::Signal[Bool]
   next : signals::Ref[Int]
 }
 
@@ -28,30 +24,16 @@ let choice_group_ctx : ui_context::Context[Option[ChoiceGroupHeld]] = ui_context
 
 ///| `v` made a radio group called `label`: the radios made in it from now on join it (a plain group while it has none).
 pub fn choice_group(v : view::View, label~ : () -> String) -> Unit {
-  let items : signals::Signal[Array[ChoiceGroupItem]] = signals::signal_by([], same=fn(_a, _b) { false })
-  let chosen = fn() -> Int {
-    for it in items.get() {
-      if (it.on)() {
-        return it.id
-      }
-    }
-    -1
-  }
-  let choose = fn(id : Int) {
-    for it in items.untracked() {
-      if it.id == id {
-        (it.choose)()
-        return
-      }
-    }
-  }
-  let _ = headless::radio_group(v, label, chosen, choose, axis=headless::GroupAxis::Both, in_node=true, fn(node : view::View, group : headless::RadioGroup[Int]) -> Unit {
-    choice_group_ctx.provide_is(node, Some(ChoiceGroupHeld::{ group, items, next: signals::ref_new(0) }))
+  let chosen = signals::signal(-1)
+  let choose : Map[Int, () -> Unit] = Map::new()
+  let some = signals::signal(false)
+  let _ = headless::radio_group(v, label, fn() { chosen.get() }, fn(id : Int) {
+    if choose.get(id) is Some(f) { f() }
+  }, axis=headless::GroupAxis::Both, in_node=true, fn(node : view::View, group : headless::RadioGroup[Int]) -> Unit {
+    choice_group_ctx.provide_is(node, Some(ChoiceGroupHeld::{ group, chosen, choose, some, next: signals::ref_new(0) }))
   })
   // (a group of anything else till a radio joins it)
-  let _ = v.says(view::Live::By(fn() {
-    Some(view::said(if items.get().length() > 0 { view::Role::RadioGroup } else { view::Role::Group }, label=label()))
-  }))
+  let _ = v.says(view::Live::By(fn() { Some(view::said(if some.get() { view::Role::RadioGroup } else { view::Role::Group }, label=label())) }))
 }
 
 ///| `v`, a radio called `label`, made one of the group it stands in: its press, its focus and its keys the group's.
@@ -60,17 +42,23 @@ fn choice_group_join(v : view::View, label : () -> String, on : () -> Bool, choo
   guard choice_group_ctx.untracked(v) is Some(g) else { return false }
   let id = g.next.v
   g.next.v = id + 1
-  let now = g.items.untracked()
-  now.push(ChoiceGroupItem::{ id, on, choose })
-  g.items.set(now)
-  let _ = v.owns(fn() {
-    let left : Array[ChoiceGroupItem] = []
-    for it in g.items.untracked() {
-      if it.id != id {
-        left.push(it)
-      }
+  g.choose.set(id, choose)
+  g.some.set(true)
+  v.reacts(on, fn(yes : Bool) {
+    if yes {
+      g.chosen.set(id)
+    } else if g.chosen.untracked() == id {
+      g.chosen.set(-1)
     }
-    g.items.set(left)
+  })
+  let _ = v.owns(fn() {
+    g.choose.remove(id)
+    if g.chosen.untracked() == id {
+      g.chosen.set(-1)
+    }
+    if g.choose.is_empty() {
+      g.some.set(false)
+    }
   })
   let _ = g.group.item(v, fn() { id }, label, fn(_v, _it) { () }, disabled~, in_node=true)
   true
