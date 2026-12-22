@@ -737,6 +737,10 @@ def test_icon_plates():
     else:
         raise AssertionError("a corner off the ladder")
 
+    # A line that shares an edge with the plate under it antialiases that row twice.
+    seam=lambda y: quality.seam(dict(parts=[*ic.plates(0,ic.box(1,4,12,12)),("L",0,0,[(6,y),(14,y)])],solid=[]))
+    assert seam(11.25) and not seam(11.) and not seam(12.75)
+
     probe=lambda *shapes: " ".join(quality.air(dict(parts=list(ic.plates(0,*shapes)),solid=[])))
     left=ic.box(1,1,7,15)
     assert not probe(left,ic.box(8,1,15,15))

@@ -104,7 +104,7 @@ def join_error(p, a, q, b):
 
 
 # Heads, serifs and forks meet the shaft at intentional corners.
-ANGULAR = {"tulip", "cherry", "refresh", "rotate-cw", "rotate-ccw", "cycle", "status-updating",
+ANGULAR = {"tulip", "cherry", "snail", "refresh", "rotate-cw", "rotate-ccw", "cycle", "status-updating",
            "history", "git-pr", "git-pull-request", "merge", "branch-plus",
            "download", "upload", "log-in", "log-out", "cloud-upload", "reply",
            "corner-down-left", "corner-up-left", "corner-up-right", "doc-bold"}
@@ -278,7 +278,8 @@ MANY = {"loader": "spokes", "status-waiting": "dashes", "status-stalled": "dashe
         "qr-code": "modules", "snowflake": "branches",
         "bike": "frame", "scale": "pans", "face-id": "face", "dice": "pips", "party": "confetti",
         "bank": "columns", "lifebuoy": "bands", "cloud-sun": "rays", "dog": "face",
-        "donut": "sprinkles", "masked": "face", "bus": "mirrors", "taxi": "sign", "bandage": "holes", "calculator": "keys", "bricks": "bricks"}
+        "donut": "sprinkles", "masked": "face", "bus": "mirrors", "taxi": "sign", "bandage": "holes", "calculator": "keys", "bricks": "bricks",
+        "grapes": "berries", "virus": "spikes", "ferris-wheel": "spokes"}
 
 
 def frame_radius(points, side, ratio=.25):
@@ -388,6 +389,42 @@ def air(drawing):
                 gap = min(segment(v,*e) for v in p for e in zip(edge,edge[1:]))-PEN
                 if .02 < gap < RIM-.02:
                     errors.append(f"{gap:.2f} between a mark and its frame near {p[0][0]:.1f},{p[0][1]:.1f}")
+    return errors
+
+
+def seam(drawing):
+    """A pen line whose straight edge lies on the edge of a plate it overlaps.
+    Both antialias the same row, so that stretch comes out darker than the rest."""
+    def straight(loop):
+        return [(a,b) for a,b in zip(loop,loop[1:]) if math.dist(a,b) > .5]
+
+    errors = []
+    for runs in {id(r): r for r in (drawing["parts"], drawing["solid"])}.values():
+        lines = []
+        for op,_,_,pts in runs:
+            if op in "LS":
+                lines += straight(pts)
+            elif op == "U":
+                lines += straight([p for i in range(0,len(pts)-1,3) if cubic_kind(pts[i:i+4]) == "line" for p in (pts[i],pts[i+3])])
+        for op,_,_,pts in runs:
+            if op != "P":
+                continue
+            loop = [cubic(pts[i:i+4],t/4) for i in range(0,len(pts)-1,3) for t in range(4)]
+            for i in range(0,len(pts)-1,3):
+                a,b = pts[i],pts[i+3]
+                size = math.dist(a,b)
+                if size < .5 or cubic_kind(pts[i:i+4]) != "line":
+                    continue
+                ux,uy = (b[0]-a[0])/size,(b[1]-a[1])/size
+                for p,q in lines:
+                    along = sorted((v[0]-a[0])*ux+(v[1]-a[1])*uy for v in (p,q))
+                    off = [(v[1]-a[1])*ux-(v[0]-a[0])*uy for v in (p,q)]
+                    lap = min(along[1],size)-max(along[0],0)
+                    if lap < .5 or abs(off[0]-off[1]) > .01 or abs(abs(off[0])-PEN/2) > .01:
+                        continue
+                    m = max(along[0],0)+lap/2
+                    if within((a[0]+m*ux-off[0]*uy*.5,a[1]+m*uy+off[0]*ux*.5),loop):
+                        errors.append(f"an edge painted twice near {a[0]+m*ux:.1f},{a[1]+m*uy:.1f}")
     return errors
 
 
