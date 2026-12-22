@@ -129,7 +129,7 @@ def travel(add):
     add('bed', 'square', head, *pillows, *shell(0, quilt), *feet(1.75, 14.25, y0=12), pivots=[(8, 10), (8, 7)],
         solid=(head, *pillows, *plates(0, quilt), *feet(1.75, 14.25, y0=12)))
     fly = poly([(8, 2), (15.25, 14), (.75, 14)], [.75, .75, .75])
-    add('tent', 'tray', *shell(0, fly), *plates(0, poly([(8, 7.75), (11, 13.25), (5, 13.25)], [.5, .25, .25])), solid=plates(0, ease(cut(fly, poly([(8, 7.75), (11.75, 15), (4.25, 15)], [.5, 0, 0])))))
+    add('tent', 'tray', *shell(0, fly), *plates(0, poly([(8, 7.75), (11.25, 13.75), (4.75, 13.75)], [.5, .25, .25])), solid=plates(0, ease(cut(fly, poly([(8, 7.75), (11.75, 15), (4.25, 15)], [.5, 0, 0])))))
     roof = poly([(8, 1), (15, 5), (15, 7), (1, 7), (1, 5)], [.75, .75, .25, .25, .75])
     add('bank', 'square', *shell(1, roof), *[('L', 0, 0, [(x, 8.75), (x, 11.75)]) for x in (3.25, 8, 12.75)], ('L', 0, 0, [(1.75, 14.25), (14.25, 14.25)]), pivots=[(8, 12), (8, 6)],
         solid=(*plates(1, cut(roof, disc(8, 4, .75))), *[('L', 0, 0, [(x, 8.75), (x, 11.75)]) for x in (3.25, 8, 12.75)], ('L', 0, 0, [(1.75, 14.25), (14.25, 14.25)])))
@@ -333,8 +333,8 @@ def objects(add):
     aerial = pen((4.5, 6.25), (9, 1.75), part=1)
     add('radio', 'square', *shell(0, wireless), aerial, *plates(0, ring(5.5, 10.25, 2.25), *slots), pivots=[(8, 10), (4.5, 6.25)],
         solid=(*plates(0, cut(wireless, cone_, *slots), disc(5.25, 10.25, 1)), aerial))
-    whole = poly([(1, 4.75), (6.75, 4.75), (12.25, 1.5), (12.25, 13), (6.75, 9.75), (1, 9.75)], [2, .25, .75, .75, .25, 2])
-    grip, voice = bend([(3, 9.5), (3, 14.25), (6, 14.25), (6, 9.5)], [0, 1.25, 1.25, 0]), pen((14.25, 6), (14.25, 8.5), part=1)
+    whole = poly([(1, 4.75), (6.75, 4.75), (12, 1.5), (12, 13), (6.75, 9.75), (1, 9.75)], [2, .25, .75, .75, .25, 2])
+    grip, voice = bend([(2.75, 9.5), (2.75, 14.25), (6.25, 14.25), (6.25, 9.5)], [0, 1.5, 1.5, 0]), pen((14.25, 6), (14.25, 8.5), part=1)
     add('megaphone', 'square', *shell(0, whole), grip, voice, pivots=[(4, 8), (12, 7.25)], solid=(*plates(0, whole), grip, voice))
     # The board is a line as well, so the cap ends on its axis and the tassel hangs from its corner.
     rhomb = [(8, 2.5), (14.25, 5.5), (8, 8.5), (1.75, 5.5)]
@@ -411,17 +411,17 @@ def devices(add):
     add('scan', 'square', *CORNER_MARKS, ('L', 1, 0, [(4.25, 8), (11.75, 8)]))
     add('face-id', 'square', *CORNER_MARKS, ('K', 1, 0, [(5.5, 5.5), (1, 0)]), ('K', 1, 0, [(10.5, 5.5), (1, 0)]), *plates(1, arc(8, 7.5, 3.25, 145, 35, PEN)))
     add('password', 'strip', *shell(0, box(1, 3.5, 15, 12.5, 2)), *[('K', i, 0, [(x, 8), (1, 0)]) for i, x in ((1, 4.75), (2, 8), (3, 11.25))])
-    page = box(1.5, 2.25, 14.5, 15, 2.25)
-    pegs = [('L', 0, 0, [(x, 1.75), (x, 3.5)]) for x in (5.25, 10.75)]
+    page = box(1.5, 3, 14.5, 15, 2.75)
+    pegs = [('L', 0, 0, [(x, 1.75), (x, 4)]) for x in (5.25, 10.75)]
     # The mark stands in the middle of the white under the band, not of the page.
-    sheet = box(1.5, 7, 14.5, 15, [.25, .25, 2.25, 2.25])
-    head = box(1.5, 2.25, 14.5, 6, [2.25, 2.25, .25, .25])
-    plus = ease(join(bar((5.75, 10), (10.25, 10), PEN, False), bar((8, 7.75), (8, 12.25), PEN, False)))
-    marks = {'calendar-plus': plus, 'calendar-check': ribbon(fillet_chain([(5.75, 10), (7.25, 11.5), (10.25, 8.5)], [0, .75, 0]), PEN),
-             'calendar-minus': bar((5.5, 10), (10.5, 10), PEN)}
+    sheet = box(1.5, 6.75, 14.5, 15, [.25, .25, 2.75, 2.75])
+    head = box(1.5, 3, 14.5, 5.75, [2.25, 2.25, .25, .25])
+    plus = ease(join(bar((5.75, 9.75), (10.25, 9.75), PEN, False), bar((8, 7.5), (8, 12), PEN, False)))
+    marks = {'calendar-plus': plus, 'calendar-check': ribbon(fillet_chain([(5.75, 9.75), (7.25, 11.25), (10.25, 8.25)], [0, .75, 0]), PEN),
+             'calendar-minus': bar((5.5, 9.75), (10.5, 9.75), PEN)}
     for name, mark in marks.items():
-        add(name, 'square', *shell(0, page), *plates(0, box(1.5, 2.25, 14.5, 6.5, [2.25, 2.25, .25, .25])), *pegs, *plates(1, mark), pivots=[(8, 8), (8, 10)],
-            solid=(*plates(0, head, cut(sheet, shift(mark, 0, 1))), *pegs, *plates(1)))
+        add(name, 'square', *shell(0, page), *plates(0, box(1.5, 3, 14.5, 6, [2.75, 2.75, .25, .25])), *pegs, *plates(1, mark), pivots=[(8, 8), (8, 9.75)],
+            solid=(*plates(0, head, cut(sheet, shift(mark, 0, .75))), *pegs, *plates(1)))
 
 
 def draw(add):

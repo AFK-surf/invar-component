@@ -50,9 +50,9 @@ SHARDS = (
 SEATED = SHARDS[4:]
 
 ROOT = Path(__file__).resolve().parents[1]
-# Twelve construction frames. The short edge determines the corner family.
+# Thirteen construction frames. The short edge determines the corner family.
 FRAMES = dict(square=(14,14), disc=(14,14), tray=(14,12), strip=(14,10),
-              upright=(12,14), narrow=(10,14), triangle=(13,12.4),
+              upright=(12,14), narrow=(10,14), triangle=(13,12.4), letter=(11,12),
               arrow=(10,7.5), tick=(10,8), cross=(10,10),
               chevron=(5.5,10), diagonal=(7.5,7.5))
 GROUPS = {
@@ -160,7 +160,7 @@ class Side(float):
 
 
 def fitted(family):
-    return family in ('arrow','tick','cross','chevron','diagonal')
+    return family in ('arrow','tick','cross','chevron','diagonal','letter')
 
 
 def masters():
@@ -303,7 +303,7 @@ def compile_library():
         batch=count==1 and not struck and not g['rotation'] and dotted_frame(g['parts'])
         flags=int(family=='square')+2*grouped+4*clipped+8*axes+16*struck+32*batch
         blob+=one(count)+one(len(g['parts'])+len(g['solid']))+one(flags)+coord(g['dx'])
-        span=max(FRAMES[family]) if family in ('arrow','tick','cross','chevron') else 10 if family=='diagonal' else 14
+        span=max(FRAMES[family]) if family in ('arrow','tick','cross','chevron','letter') else 10 if family=='diagonal' else 14
         blob+=coord(span/2)
         pivots=g['pivots'] or [(8,8)]*count
         assert len(pivots)==count,f"{name}: {len(pivots)} pivots for {count} parts"

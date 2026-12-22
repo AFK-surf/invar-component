@@ -50,12 +50,13 @@ pub fn invar_pivot(id : Int, part : Int) -> (Double,Double) {
 ///| How wide a pen of `width` (on the 24-unit grid) draws an icon `size` points across, in points. Beside words an icon
 ///| grows faster than its line may: drawn in proportion a 24-point icon has a 2.25-point line, three times a hairline
 ///| next to the same words. The line grows with the root of the size, from the icon's own at 16 points, and stays
-///| between one and two sixteenths of the icon, the pens every drawing is checked at.
+///| between one and two sixteenths of the icon, the pens every drawing is checked at. A line of a point or more is
+///| never drawn thinner than a point: under it, it has no whole pixel left and turns grey.
 pub fn invar_pen(width : Double,size : Double) -> Double {
   if !(size>0.0) { return 0.0 }
   let unit=size/16.0
   let rest=width/1.5
-  let least=if rest<1.0 { rest } else { 1.0 }
+  let least=if rest>=1.0 && unit<1.0 { 1.0/unit } else if rest<1.0 { rest } else { 1.0 }
   let pen=rest/unit.sqrt()
   unit*(if pen<least { least } else if pen>2.0 { 2.0 } else { pen })
 }
@@ -912,7 +913,7 @@ fn invar_union(cuts : Array[Array[Double]], fills : Array[(Array[Double],Bool)])
 ///| Pull a free internal rail inward by this amount at its furthest point.
 ///| Scale both axes together so curves, diagonals and crosses keep their
 ///| proportions. A ring keeps its centre and contracts at its perimeter.
-fn invar_inset_symbol(pts : Array[Double], delta : Double, circle : Bool) -> Unit {
+fn invar_inset_symbol(pts : Array[Double], delta : Double, circle : Bool,least~ : Double=0.0) -> Unit {
   if delta<=0.0 {return}
   if circle {
     if pts[2]>delta*2.0 {pts[2]=pts[2]-delta}
@@ -935,12 +936,96 @@ fn invar_inset_symbol(pts : Array[Double], delta : Double, circle : Bool) -> Uni
   let cx=(x+u)*0.5
   let cy=(y+v)*0.5
   let reach=if u-x>v-y {u-cx}else{v-cy}
-  if reach<=delta*2.0 {return}
-  let ratio=1.0-delta/reach
+  if reach<=delta*2.0 || reach<=least {return}
+  let ratio=if reach-delta<least {least/reach}else{1.0-delta/reach}
   for i in 0..<pts.length() {
     let center=if i%2==0 {cx}else{cy}
     pts[i]=center+(pts[i]-center)*ratio
   }
+}
+
+///| How much more than half of what a line loses each edge of a mass gives up beside it.
+let invar_mass_share : Double = 2.0
+
+///| The largest ring, by its outer radius, whose hole a heavy pen would close.
+let invar_ring : Double = 4.125
+
+///| The least hole a ring may keep, in pens. A narrower one is a pinhole.
+let invar_hole : Double = 0.75
+
+///| The widest dot, across, that keeps its size beside any pen: smaller it would be a speck.
+let invar_dot : Double = 3.0
+
+///| A piece up to this wide gives up an eighth of its width on each side at most, a wider one a fifth.
+let invar_slim_piece : Double = 3.75
+let invar_slim_least : Double = 0.125
+let invar_slim_most : Double = 0.2
+
+///| How much wider than a heavy pen half a dot is at the least, or it is a speck in the white of a heavy frame.
+let invar_heavy_dot : Double = 1.25
+
+///| A mass beside a hairline would be a blot, so under a thin pen every edge of it moves in as well. Each side of `p`
+///| is moved in by `by` and meets its neighbours again; a side too short for that is dropped. A slim piece gives up
+///| little of its own width (`invar_slim_piece`, in the units `grid` scales).
+fn invar_slim(p : Array[Double],by : Double,grid : Double) -> Array[Double] {
+  let n=p.length()/2
+  if n<3 || by<=0.0 {return p}
+  let mut area=0.0
+  let mut round=0.0
+  for i in 0..<n {
+    let j=(i+1)%n
+    area=area+p[2*i]*p[2*j+1]-p[2*i+1]*p[2*j]
+    let (a,b)=(p[2*j]-p[2*i],p[2*j+1]-p[2*i+1])
+    round=round+(a*a+b*b).sqrt()
+  }
+  if round<=0.0 {return p}
+  let sign=if area>0.0 {1.0}else{-1.0}
+  let across=2.0*area*sign/round
+  let by=invar_min(by,across*(if across>invar_slim_piece*grid {invar_slim_most}else{invar_slim_least}))
+  // Each side as a point on it and its direction.
+  let mut sides : Array[(Double,Double,Double,Double)]=[]
+  for i in 0..<n {
+    let j=(i+1)%n
+    let (a,b)=(p[2*j]-p[2*i],p[2*j+1]-p[2*i+1])
+    let d=(a*a+b*b).sqrt()
+    if d>1.0e-9 {sides.push((p[2*i]-sign*b/d*by,p[2*i+1]+sign*a/d*by,a/d,b/d))}
+  }
+  for _ in 0..<12 {
+    let m=sides.length()
+    if m<3 {return p}
+    let out : Array[Double]=[]
+    for i in 0..<m {
+      let (x,y,a,b)=sides[(i+m-1)%m]
+      let (u,v,c,d)=sides[i]
+      let cross=a*d-b*c
+      if cross.abs()<1.0e-6 {out.push(u);out.push(v)}
+      else {
+        let k=((u-x)*d-(v-y)*c)/cross
+        out.push(x+a*k);out.push(y+b*k)
+      }
+    }
+    let kept : Array[(Double,Double,Double,Double)]=[]
+    for i in 0..<m {
+      let j=(i+1)%m
+      let (_,_,a,b)=sides[i]
+      if (out[2*j]-out[2*i])*a+(out[2*j+1]-out[2*i+1])*b>=0.0 {kept.push(sides[i])}
+    }
+    if kept.length()==m {return out}
+    sides=kept
+  }
+  p
+}
+
+///| Whether the drawing at `slot` has a body when it is solid: a part of its own there, or a shell to fill. One without
+///| (a mark of lines and dots alone) is the same drawing solid or not, its masses beside the same lines.
+fn invar_has_body(b : String, slot : Int) -> Bool {
+  let mut i=slot+7+6*(b[slot]-35)
+  for _ in 0..<(b[slot+1]-35) {
+    let kind=b[i+1]-35
+    if kind/16==2 || kind%16==0 {return true}
+    i=i+6+4*invar_points(b,i)
+  }
+  false
 }
 
 ///| Evaluate the source rails at any scale. Sharp always selects level zero.
@@ -971,6 +1056,7 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
   let grid=scale*compensate
   let unit=invar_rung*grid
   let normal=grid*2.25/2.0
+  let slim=if half>=normal || (filled && invar_has_body(b,slot)) {0.0}else{(normal-half)*invar_mass_share}
   let span=invar_word(b,slot+5).to_double()/256.0*grid
   let mut i=slot+7+6*(b[slot]-35)
   for _ in 0..<(b[slot+1]-35) {
@@ -1006,11 +1092,23 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
       }
     }
     // A solid dot carries weight like a stroke does. It never shrinks as the
-    // pen grows, and it is never narrower than the pen.
+    // pen grows, and it is never narrower than the pen. Beside a thin pen a
+    // disc gives up what the lines do, and no more: a head smaller than that is
+    // a pin on its shoulders. A dot stays, and so does a hole.
     if primitive==Circle && role==Spot {
-      if pts[2]<half {pts[2]=half}
+      let least=invar_dot*0.5*grid
+      if slim>0.0 && pts[2]>least && !invar_within(fills,pts[0],pts[1]) {
+        let r=pts[2]-slim/invar_mass_share
+        pts[2]=if r<least {least}else{r}
+      }
+      // (a dot no wider than the usual pen is one of a row, a key or a rivet: it has no room to grow in)
+      let least=if half>normal && pts[2]>normal {half*invar_heavy_dot}else{half}
+      if pts[2]<least {pts[2]=least}
+    } else if primitive==Circle && role==Shell && tag<32 && !filled && half>normal && pts[2]<=invar_ring*grid {
+      // A small ring takes a heavy pen on both sides of its line, or its hole closes.
+      pts[2]=pts[2]+half-normal
     } else if tag>=32 && role!=Shell && width>scale*2.25 {
-      invar_inset_symbol(pts,half-scale*2.25*0.5,primitive==Circle)
+      invar_inset_symbol(pts,half-scale*2.25*0.5,primitive==Circle,least=if role==Spot {half}else{0.0})
     }
     if batch {
       if role==Shell {
@@ -1030,8 +1128,8 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
       let tight= !filled && half>normal
       let k=if role==InsetMark && pts.length()>=12 {if tight {8}else if sharp {4}else{0}}else if tight {4}else{0}
       if role==InsetDot {
-        let r=if half<pts[k+2] {half}else{pts[k+2]}
-        fills.push((invar_circle(pts[k],pts[k+1],r),true))
+        // A dot keeps its size under a thin pen: as slim as the line it would be a speck.
+        fills.push((invar_circle(pts[k],pts[k+1],pts[k+2]),true))
       } else {
         let axis=[pts[k],pts[k+1],pts[k+2],pts[k+3]]
         if tight || filled {
@@ -1103,7 +1201,9 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
           strokes.push(([pts[0]-d,pts[1],pts[0]+d,pts[1]],false))
         }
         strokes.push((invar_circle(pts[0],pts[1],r-half),true))
-      } else if role==Spot || filled || 2.0*r-2.0*width<width*0.5 {
+      } else if role==Spot || filled || 2.0*r-2.0*width<width*invar_hole {
+        // A hole is open or absent. A ring inside a frame closes to a dot of two pens.
+        let r=if role==Shell && !filled && tag>=32 && r>width {width}else{r}
         fills.push((invar_circle(pts[0],pts[1],r),true))
       } else if r>half {
         strokes.push((invar_circle(pts[0],pts[1],r-half),true))
@@ -1152,7 +1252,10 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
     if path.length()<4 { continue }
     let angle=invar_rotation(id,component)
     if angle!=0.0 {invar_rotate(path,invar_pivot(id,component),angle,scale)}
-    if role==Spot {fills.push((path,true))}
+    if role==Spot {
+      let hole=slim>0.0 && invar_within(fills,path[0],path[1])
+      fills.push((if hole {path}else{invar_slim(path,slim,grid)},true))
+    }
     else if role==OpenOutlineClosedFill && filled {
       fills.push((invar_open_fill(path,width,sharp),true))
     } else if fill {

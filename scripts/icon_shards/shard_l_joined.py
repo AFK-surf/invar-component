@@ -36,7 +36,7 @@ def food(add):
     add('pumpkin', 'square', *shell(0, mid), *rails(0, [r for s in lobes for r in moored(s, mid)]), stalk, solid=(*plates(0, mid, *[p for s in lobes for p in behind(s, mid)]), stalk))
     bulb = ease(join(disc(8, 9, 6), poly([(6.25, 4.5), (7.25, .75), (8.75, .75), (9.75, 4.5)], [0, .5, .5, 0])), 1.5)
     # The skins stand free, as in the solid. Run into the wall they crossed at both poles and pinched the white.
-    skins = [('Q', 0, 0, circle_arc(8+s*4.9, 9.25, 7, 90+s*62, 90+s*118)) for s in (1, -1)]
+    skins = [('Q', 0, 0, circle_arc(8+s*4.9, 9.25, 7, 90+s*67, 90+s*112)) for s in (1, -1)]
     add('onion', 'upright', *shell(0, bulb), *skins, solid=plates(0, cut(bulb, arc(12.9, 9.25, 7, 152, 208), arc(3.1, 9.25, 7, 28, -28))))
     root, tops = round_((9, 7, 3.25), (2.75, 13.25, 1)), [pen((11, 5), q, part=1) for q in ((11, 1.75), (13.5, 2.5), (14.25, 5))]
     add('carrot', 'diagonal', *shell(0, root), *tops, pivots=[(3, 13), (9, 7)], solid=(*plates(0, root), *tops))
@@ -175,10 +175,10 @@ def rides(add):
                                                                    poly([(7.5, 12), (11.25, 14.5), (11.25, 16), (7.5, 15.25)], [0, .5, .5, 0])) for f in (lambda q: q, mirror)]), .5), 0, -.75)
     add('plane', 'diagonal', *plates(0, lean(jet)), solid=plates(0, lean(jet)))
     hull = box(4.75, -.5, 11.25, 11.75, [3.25, 3.25, 1, 1])
-    fin = poly([(2.25, 8.5), (4.75, 6.5), (5.75, 6.5), (5.75, 10.25), (4.75, 10.25), (2.25, 12.25)], [1, .25, .25, .25, .25, .5])
-    tail = ease(cut(fin, box(3.75, 0, 16, 16, 0)), .25)
+    fin = poly([(2.25, 9.75), (4.75, 6.25), (5.75, 6.25), (5.75, 11), (4.75, 11), (2.25, 12.5)], [.5, .25, .25, .25, .25, .5])
+    tail = ease(cut(fin, box(4, 0, 16, 16, 0)), .5)
     port, flame = disc(8, 4.75, 1), leaned(1, (8, 13.75), (8, 15.5))
-    add('rocket', 'diagonal', *shell(0, lean(hull)), *plates(0, lean(fin), lean(mirror(fin)), lean(port)), flame, pivots=[(8, 8), (4.5, 11.5)],
+    add('rocket', 'diagonal', *shell(0, lean(hull)), *plates(0, lean(fin), lean(mirror(fin))), flame, pivots=[(8, 8), (4.5, 11.5)],
         solid=(*plates(0, lean(cut(hull, port)), lean(tail), lean(mirror(tail))), flame))
     keel, house, mast = poly([(1, 8), (15, 8), (12.75, 14.5), (3.25, 14.5)], [.75, .75, 2, 2]), box(4, 3.75, 12, 10, 1.25), pen((8, 1.75), (8, 4.5))
     add('ship', 'square', *shell(0, keel), *rails(0, moored(house, keel)), mast, solid=(*plates(0, keel, *behind(house, keel)), mast))

@@ -51,7 +51,9 @@ has 11 units inside: room for one line with white of 4.75 on each side, for two 
 is one too many, however well known the thing is by it. So a basketball has three seams and a rack two rods.
 
 Rows of pixels at 12 px are 1.33 units high, so a horizontal line centred on y = 8 falls between two of them and turns
-into two grey rows. Where a line may lie anywhere, try y = 7.25 or 8.75.
+into two grey rows. Where a line may lie anywhere, try y = 7.25 or 8.75. At 16 pt on a 2x screen a pixel is half a unit:
+the outer edge of a frame belongs on a half unit, the axis of a long line on .25 or .75, and a box is an even number of
+halves, because it is centred. `icon_space.py --only wall` lists the rest.
 
 ### Joints and white
 
@@ -69,6 +71,8 @@ needs an answer in a few words ("the home bar belongs at the bottom") or a mend.
   `held` takes care of ends that are a little short or a little long, at the wall as it is drawn with the lightest and the
   boldest pen (`icon_draw.Wall`). The raw contour is no measure: its corners are sharp and its slanted sides lie elsewhere.
 - Lines inside a body either reach the wall or stay about 1.5 off it. Two that run into a pole of the shape pinch the white there.
+- A mass that belongs to a rim (a fold, a band, a teat on its collar) reaches half a unit *under* it. Under a thin pen both
+  the wall and the mass shrink, and what only touched falls apart. `icon_pieces.py DIR` counts the pieces at all three pens.
 - Two filled plates never overlap in part: the overlap is filled even-odd and comes out white (`clash`). `join` them.
 - A round thing on a ground line sinks into it by one whole pen. Resting on it with a kiss, it leaves two needles.
 
@@ -175,15 +179,42 @@ pulses inside its own frame passed every measurement and looked broken.
 | A drawing hangs over the edge and stays there | the seat refused a step while the *other* edge was outside | `offset` in `icon_place` |
 | Rib, tile or key turns grey at 12 px | three thin marks where one would do | the drawing: one mark, or solid tiles |
 | A mark runs into its frame when it swells | `Pulse` on a mark without room | `swells` in `check_icon_ir` |
+| A solid mark is a blot beside hairlines | masses kept their size when the pen thinned | `invar_slim` in `invar.pion`: every edge gives up its share |
+| Pin-headed people in the light setting | the head gave up twice what its shoulders did | a disc gives up what a line does and no more |
+| Two dots instead of an exclamation mark in the bold setting | the bar shrank to the width of the dot | a form of its own for the heavy pen (`I`, `O`): a longer bar over a smaller dot |
+| Grey, soft frames at 16 pt although nothing is wrong with the drawing | walls at a quarter of a unit | `wall` in `icon_space.py`; the frames of the everyday icons moved to the half unit |
+| An arrowhead grows into the ring beside it | .75 of air holds for plates, not for a barb and a ring | at least 1.25 between an arrow and what it points at |
 | Leaning lines shrink with sharp corners | square ends were measured against the family's keyline | `invar_draw`; the test "square ends leave a drawing its size" |
 
-## 7 Review
+## 7 Icons in the interface
+
+An icon that is right on its sheet can still be wrong in a row. Judge it there: list, sidebar, menu, settings, toolbar,
+chips, in light and dark, at all three strokes (`DESKTOP_SHOTS_ONLY=icons-ui`, scenes and sets in
+`packages/desktop_shots/src/shots_icons_ui.pion`). Ask five things of each picture: proportion, detail, does one mark stand out, where is the
+weight, is it balanced. What went wrong there was nearly always a rule of the components and not a drawing.
+
+- **Measure the ink of the glyph that is drawn**, not of the default set: `glyph_clear` reads the suite's style and pen.
+- **A gap is counted from the ink** (`glyph_leads`), or a narrow bookmark stands further from its word than a wide folder.
+  Not in a column: there all words start on one line.
+- **One ink at rest, one when lit** (`glyph_rest_ink`, `glyph_lit_ink`, `glyph_lifted_ink`), the same in rows, buttons, menus and tabs. An icon beside
+  words is a step quieter than they are. Under a thin stroke it comes part of the way back, but never all the way: then
+  a glyph at rest is as bright as the chosen one.
+- **A state's mark follows the pen** of the icons beside it (`status_pen`). Its colour reads at 3:1 on the ground it stands
+  on, which is a tinted wash as often as the page (`status_on`, `tone_mark`).
+- **An empty state is quieter than a full one.** A ring that says "to do" and a send button with nothing to send are grey
+  outlines and pale discs, never the darkest thing in the picture.
+- **A title takes a heavier pen** (`glyph_weight_beside`): the usual one is a wire beside semibold letters of 22 pt.
+- **A capsule is balanced by its white**: before the glyph an eighth less than behind the words (`capsule_glyph_bias`). At a
+  quarter four readers out of six called the pair off centre.
+- **Two fills that lie on each other differ by a visible step** (`fill_apart`, 8 steps of lightness on dark).
+
+## 8 Review
 
 Review in rounds, one lens a round, the whole set each time. How to run a round, the size benchmark and the blind
 reader is in [REVIEW.md](REVIEW.md). Never call a set good on your own eye alone: you know what each drawing is meant
 to be.
 
-## 8 Before a commit
+## 9 Before a commit
 
 1. `python3 scripts/check_icon_ir.py --strict` and `python3 scripts/selftest_desktop_gates.py`. A new check comes with a
    failing example in the selftest.

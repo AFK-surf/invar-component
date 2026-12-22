@@ -321,7 +321,7 @@ def barbs(x, y, across, up):
     return [(x+across, y), (x, y), (x, y+up)]
 
 
-def chase(r=5.5, sweep=140, arm=3):
+def chase(r=6, sweep=135, arm=2.75):
     """Two arcs chasing each other round the middle, half-turn symmetric, and the head of each."""
     arcs = [circle_arc(8, 8, r, start, start+sweep) for start in (195, 15)]
     return arcs, [barbs(*run[-1], side, side) for run, side in zip(arcs, (-arm, arm))]

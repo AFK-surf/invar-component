@@ -82,6 +82,20 @@ Lay the light, hairline, heavy, sharp and solid renders of the same icons in fiv
 that only one row has is a fault of the renderer, not of the drawing: the haft of an axe lost a good part of its length in the
 sharp row, and eight more icons with leaning lines were bent. Mend it in `invar.pion`, with a test over every icon.
 
+## In the interface
+
+Render the same scenes with the same data from the old code and the new (an old checkout with the new
+`shots_icons_ui.pion`), throw the sides by lot per picture, and give each reader one stroke and one theme. Ask for five
+marks (proportion, detail, standout, gravity, balance) and for faults with a place, a measure in pixels and a mend.
+Beside another product, put both through the same compression, crop the same kind of row, and say that both are
+strangers to you.
+
+- Tell the reader the scale (pixels to a point) or every measure needs guessing.
+- A fault that readers of different pictures name on their own (the chips, four of six) goes first. Two readers who
+  want opposite things (a stronger warning, a quieter one) mean that it is near the middle: leave it.
+- Check a wish against what the user has already said. "The bold B should be bolder" came back in every wave, and the
+  set has one pen because a thicker B was the first thing they saw.
+
 ## Reporting
 
 Say per round what was looked at, what was found, what changed upstream, what was redrawn, and what is still weak or

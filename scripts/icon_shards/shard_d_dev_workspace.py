@@ -18,8 +18,8 @@ import icon_cut as C
 import icon_geom as G
 from icon_cut import SLASH
 
-NODE = 2.25
-WELD = 1.75
+NODE = 2.5
+WELD = 2
 
 
 def _p(x, y):
@@ -102,8 +102,8 @@ def draw(add):
     add('chart-bar', 'tray',
         ('A', 0, 8, [(1, 1.75), (1, 15), (14.25, 15)]),
         ('L', 1, 0, [(5.25, 11), (5.25, 8.25)]),
-        ('L', 2, 0, [(9, 11), (9, 2.75)]),
-        ('L', 3, 0, [(12.75, 11), (12.75, 5.5)]),
+        ('L', 2, 0, [(8.75, 11), (8.75, 2.75)]),
+        ('L', 3, 0, [(12.25, 11), (12.25, 5.5)]),
     )
     add('chart-line', 'tray',
         ('A', 0, 8, [(1, 1.75), (1, 15), (14.25, 15)]),
@@ -120,8 +120,8 @@ def draw(add):
     add('hash', 'square',
         ('L', 0, 0, [(6, 1.75), (4, 14.25)]),
         ('L', 0, 0, [(12, 1.75), (10, 14.25)]),
-        ('L', 0, 0, [(1.75, 5), (14.25, 5)]),
-        ('L', 0, 0, [(1.75, 11), (14.25, 11)]),
+        ('L', 0, 0, [(1.75, 4.75), (14.25, 4.75)]),
+        ('L', 0, 0, [(1.75, 11.25), (14.25, 11.25)]),
     )
     add('code', 'tray',
         ('L', 0, 0, [(5, 4.25), (1.75, 8), (5, 11.75)]),
@@ -137,9 +137,9 @@ def draw(add):
     # strokes in a 7-unit shell. The round head meets the back nearly square on,
     # so no needle of white is left beside it, and the legs mirror each other.
     def head(chin):
-        return C.common(C.disc(8, 5, 2.5), C.box(0, 0, 16, chin, 0))
+        return C.common(C.disc(8, 4.75, 2.25), C.box(0, 0, 16, chin, 0))
     legs = [('L', 0, 0, [(8 + s * a, y), (8 + s * b, z)]) for s in (-1, 1)
-            for a, y, b, z in ((3.75, 8.25, 6.25, 6.5), (3.75, 10.25, 6.25, 10.25), (3.75, 12.25, 6.25, 14))]
+            for a, y, b, z in ((3.75, 7.75, 6.25, 6), (3.75, 10.25, 6.25, 10.25), (3.75, 12.75, 6.25, 14.25))]
     add('bug', 'square',
         ('V', 0, 0, shell(G.stadium((8, 9.25), (8, 11), 4))), *C.plates(0, C.ease(head(6.25), .25)), *legs,
         solid=(*C.plates(0, C.ease(head(5.5), .5), C.ease(C.common(C.round_((8, 9.25, 4), (8, 11, 4)), C.box(0, 6.5, 16, 16, 0)), .25)), *legs),
@@ -147,14 +147,15 @@ def draw(add):
     # Git family: rings at the corners of the 14 frame, every connector
     # welded into the rings it joins, so each drawing is one piece. The branch
     # leaves the trunk half way: the white over it is the white under it.
-    a, b, c, d = (3.25, 3.25), (12.75, 3.25), (3.25, 12.75), (12.75, 12.75)
-    TRUNK = ('L', 0, 0, [(3.25, 3.25 + WELD), (3.25, 12.75 - WELD)])
+    near, far = 3.75, 12.25
+    a, b, c, d = (near, near), (far, near), (near, far), (far, far)
+    TRUNK = ('L', 0, 0, [(near, near + WELD), (near, far - WELD)])
     add('git-branch', 'square',
         ('C', 1, 0, [a, (NODE, 0)]),
         ('C', 0, 0, [c, (NODE, 0)]),
         ('C', 2, 0, [b, (NODE, 0)]),
         TRUNK,
-        ('U', 0, 0, G.fillet_chain([(12.75, 3.25 + WELD), (12.75, 8), (3.25, 8)], [2.0])),
+        ('U', 0, 0, G.fillet_chain([(far, near + WELD), (far, 7.75), (near, 7.75)], [2.0])),
     )
     # The request: the head on the right rises from its commit and turns
     # back towards the branch it targets, ending in an open arrow.
@@ -163,8 +164,8 @@ def draw(add):
         ('C', 0, 0, [c, (NODE, 0)]),
         TRUNK,
         ('C', 0, 0, [d, (NODE, 0)]),
-        ('U', 0, 0, G.fillet_chain([(12.75, 12.75 - WELD), (12.75, 3.25), (7.5, 3.25)], [2.0])),
-        ('L', 0, 0, chevron_at((7.5, 3.25), pi, 2.25, pi / 4)),
+        ('U', 0, 0, G.fillet_chain([(far, far - WELD), (far, 4.25), (8.25, 4.25)], [1.5])),
+        ('L', 0, 0, chevron_at((8.25, 4.25), pi, 2.5, pi / 4)),
     )
     # Two names, one drawing, so they move alike as well.
     for name in ('git-pull-request', 'git-pr'):
@@ -183,12 +184,12 @@ def draw(add):
         ('K', 0, 0, [(13.25, 13.25), (1.75, 0)]),
     )
     add('bot', 'square',
-        ('B', 0, 14, [(2, 4.75), (14, 4.75), (15, 15), (1, 15)]),
-        ('L', 0, 0, [(8, 4.75), (8, 2.25)]),
+        ('B', 0, 14, [(2, 5), (14, 5), (15, 15), (1, 15)]),
+        ('L', 0, 0, [(8, 5), (8, 2.25)]),
         ('K', 0, 0, [(8, 2.25), (1.25, 0)]),
-        ('K', 1, 0, [(5.75, 9.875), (1.25, 0)]),
-        ('K', 2, 0, [(10.25, 9.875), (1.25, 0)]),
-        pivots=[(8, 8), (5.75, 9.875), (10.25, 9.875)],
+        ('K', 1, 0, [(5.75, 10), (1.25, 0)]),
+        ('K', 2, 0, [(10.25, 10), (1.25, 0)]),
+        pivots=[(8, 8), (5.75, 10), (10.25, 10)],
     )
     # Two hemispheres, each four circles joined where they cross, mirrored
     # about the seam; one concentric fold in the middle of each half.
@@ -237,9 +238,9 @@ def draw(add):
         ('V', 0, 0, puzzle()),
     )
     add('sparkles', 'square',
-        ('V', 0, 0, shell(star(6.5, 9.5, 5, 0.75))),
-        ('P', 1, 0, shell(star(12.75, 3.25, 1.75, 0.5))),
-        pivots=[(6.5, 9.5), (12.9, 3.1)],
+        ('V', 0, 0, shell(star(6.75, 9, 5, 0.75))),
+        ('P', 1, 0, shell(star(12.75, 3.25, 2, 0.5))),
+        pivots=[(6.75, 9), (12.75, 3.25)],
     )
     # Each wave is held to its declared width, square ends included. Dot and
     # waves stand evenly apart.
@@ -267,9 +268,9 @@ def draw(add):
     add('git-merge', 'square',
         ('C', 1, 0, [a, (NODE, 0)]),
         ('C', 0, 0, [c, (NODE, 0)]),
-        ('C', 2, 0, [(12.75, 8), (NODE, 0)]),
+        ('C', 2, 0, [(far, 8), (NODE, 0)]),
         TRUNK,
-        ('U', 0, 0, G.fillet_chain([toward(a, (8, 8), WELD), (8, 8), (12.75 - WELD, 8)], [3.0])),
+        ('U', 0, 0, G.fillet_chain([toward(a, (8, 8), WELD), (8, 8), (far - WELD, 8)], [3.0])),
     )
     add('git-commit', 'strip',
         ('C', 0, 0, [(8, 8), (2.5, 0)]),
@@ -277,9 +278,9 @@ def draw(add):
         ('L', 0, 0, [(8 + 2.0, 8), (14.25, 8)]),
     )
     add('diff', 'upright',
-        ('L', 0, 0, [(8, 1.75), (8, 9.25)]),
-        ('L', 0, 0, [(4.25, 5.5), (11.75, 5.5)]),
-        ('L', 0, 0, [(4.25, 13.75), (11.75, 13.75)]),
+        ('L', 0, 0, [(8, 1.75), (8, 8.75)]),
+        ('L', 0, 0, [(4.5, 5.25), (11.5, 5.25)]),
+        ('L', 0, 0, [(4.5, 14.25), (11.5, 14.25)]),
     )
     add('sparkle-wand', 'square',
         ('L', 0, 0, [(1.75, 14.25), (8.25, 7.75)]),
@@ -341,10 +342,10 @@ def draw(add):
         ('C', 0, 0, [a, (NODE, 0)]),
         ('C', 0, 0, [c, (NODE, 0)]),
         TRUNK,
-        ('U', 0, 0, G.fillet_chain([(3.25, 8.5), (12.75, 8.5), (12.75, 7.25)], [1.25])),
-        ('L', 1, 0, [(11.25, 3.25), (14.25, 3.25)]),
-        ('L', 1, 0, [(12.75, 1.75), (12.75, 4.75)]),
-        pivots=[(8, 8), (12.75, 3.25)],
+        ('U', 0, 0, G.fillet_chain([(near, 8.25), (12.25, 8.25), (12.25, 7.25)], [1.0])),
+        ('L', 1, 0, [(10.75, 3.25), (13.75, 3.25)]),
+        ('L', 1, 0, [(12.25, 1.75), (12.25, 4.75)]),
+        pivots=[(8, 8), (12.25, 3.25)],
     )
     add('network-off', 'square',
         ('K', 0, 0, [(8, 2.75), (1.75, 0)]),
@@ -360,11 +361,12 @@ def draw(add):
     # Columns are thick strokes hung from one line.
     add('kanban', 'square',
         *[('P', i, 0, shell(G.fillet_chain([(x, 1.5), (x + 2.5, 1.5), (x + 2.5, y), (x, y)], 1, closed=True)))
-          for i, (x, y) in enumerate(((1.75, 14.5), (6.75, 8.5), (11.75, 11.5)))],
+          for i, (x, y) in enumerate(((1.75, 14.5), (6.75, 9.5), (11.75, 12)))],
     )
-    # Not started: the ring alone, in long dashes.
+    # Not started: the ring alone in eight dashes, the count and the share of a
+    # list's own mark. The air between two is a pen and a quarter wide.
     add('backlog', 'disc', *[
-        ('E', 0, 0, [(8, 8), (7, 7), (q * pi / 3 - 0.32, 0.64)]) for q in range(6)
+        ('E', 0, 0, [(8, 8), (7, 7), (q * pi / 4 - 0.125, 0.25)]) for q in range(8)
     ])
     # A centre dot tells the cycle from refresh.
     add('cycle', 'disc',
@@ -374,8 +376,8 @@ def draw(add):
     )
     # A funnel narrowing to a spout, and what passes through below it.
     add('triage', 'tray',
-        ('B', 0, 5, [(1, 1.75), (15, 1.75), (9.1, 8.25), (9.1, 10.75), (6.9, 10.75), (6.9, 8.25)]),
-        ('K', 0, 0, [(8, 13.75), (1.0, 0)]),
+        ('B', 0, 5, [(1, 1.5), (15, 1.5), (9.1, 8), (9.1, 10.5), (6.9, 10.5), (6.9, 8)]),
+        ('K', 0, 0, [(8, 13.5), (1.0, 0)]),
     )
     # A ticket: notched at both ends, a punched hole at its centre.
     def ticket(corner=2.5, notch=1.75, lip=0.75, top=2.25):
@@ -390,18 +392,19 @@ def draw(add):
         ('K', 1, 0, [(8, 8), (1.5, 0)]),
     )
     # Priority: one baseline, one column width, even steps. An idle step
-    # keeps its slot as a low stub on the baseline.
-    cols = (2.75, 8, 13.25)
-    tops = (9.5, 5.5, 1.5)
+    # keeps its slot as a low stub on the baseline. The same twelve units the
+    # list's own mark has: columns as tall as the box are the loudest of a menu.
+    cols = (3, 8, 13)
+    tops = (7.5, 4.5, 1.5)
 
     def slab(x, top):
-        return shell(G.fillet_chain([(x - 1.5, top), (x + 1.5, top), (x + 1.5, 14.5), (x - 1.5, 14.5)], 1, closed=True))
+        return shell(G.fillet_chain([(x - 1.5, top), (x + 1.5, top), (x + 1.5, 13.5), (x - 1.5, 13.5)], 1, closed=True))
 
     def column(i):
         return ('P', 0, 0, slab(cols[i], tops[i]))
 
     def idle(i):
-        return ('P', 0, 0, slab(cols[i], 12))
+        return ('P', 0, 0, slab(cols[i], 11))
     # Urgent: a bold exclamation in the rounded diamond shared with the
     # checkpoint, so it never reads as a square stop.
     add('priority-urgent', 'square',
@@ -428,11 +431,11 @@ def draw(add):
     # ground line runs on under the tower and fills the notch at its round corner.
     add('workspace', 'upright',
         ('B', 0, 8, [(1.5, 1), (10, 1), (10, 15), (1.5, 15)]),
-        ('A', 0, 8, [(9.25, 6.25), (14.5, 6.25), (14.5, 15), (5, 15)]),
-        *[('G', 0, 0, [(5, y), (6.5, y)]) for y in (4.75, 8, 11.25)],
-        solid=(('B', 0, 8, [(1.5, 1), (9.25, 1), (9.25, 15), (1.5, 15)]),
-               ('B', 0, 6, [(10.25, 6.25), (14.5, 6.25), (14.5, 15), (10.25, 15)]),
-               *[('G', 0, 0, [(4.625, y), (6.125, y)]) for y in (4.75, 8, 11.25)]),
+        ('A', 0, 8, [(9.25, 6.5), (14.5, 6.5), (14.5, 15), (5, 15)]),
+        *[('G', 0, 0, [(5, y), (6.5, y)]) for y in (5.75, 10.25)],
+        solid=(('B', 0, 8, [(1.5, 1), (9, 1), (9, 15), (1.5, 15)]),
+               ('B', 0, 6, [(10, 6.5), (14.5, 6.5), (14.5, 15), (10, 15)]),
+               *[('G', 0, 0, [(4.625, y), (6.125, y)]) for y in (5.75, 10.25)]),
     )
     # A team of three on the same bones as the single figure: a round head
     # over an open shoulder arch (seven points: feet, shoulders, crown);
@@ -454,12 +457,12 @@ def draw(add):
         ('T', 2, 0, joined(G.circle_arc(12.25, 12.25, 2, 310, 360), G.line((14.25, 12.25), (14.25, 14.25)), closed=False)),
     )
     add('target', 'disc',
-        ('C', 0, 0, [(8, 8), (6.0, 0)]),
+        ('C', 0, 0, [(8, 8), (5.5, 0)]),
         ('K', 0, 0, [(8, 8), (1.5, 0)]),
-        ('L', 0, 0, [(8, 1.75), (8, 4.25)]),
-        ('L', 0, 0, [(8, 14.25), (8, 11.75)]),
-        ('L', 0, 0, [(1.75, 8), (4.25, 8)]),
-        ('L', 0, 0, [(14.25, 8), (11.75, 8)]),
+        ('L', 0, 0, [(8, 1.75), (8, 3.25)]),
+        ('L', 0, 0, [(8, 14.25), (8, 12.75)]),
+        ('L', 0, 0, [(1.75, 8), (3.25, 8)]),
+        ('L', 0, 0, [(14.25, 8), (12.75, 8)]),
     )
     add('sprint', 'tray',
         ('L', 0, 0, [(5.75, 8), (14.25, 8)]),
@@ -477,10 +480,10 @@ def draw(add):
     )
     # From one end to the other by two even turns.
     add('route', 'square',
-        ('C', 0, 0, [(3.25, 12.5), (NODE, 0)]),
-        ('C', 1, 0, [(12.75, 3.5), (NODE, 0)]),
-        ('U', 0, 0, joined(G.line((3.25 + WELD, 12.5), (12, 12.5)), G.circle_arc(12, 10.25, 2.25, 90, -90),
+        ('C', 0, 0, [(3.5, 12.5), (NODE, 0)]),
+        ('C', 1, 0, [(12.5, 3.5), (NODE, 0)]),
+        ('U', 0, 0, joined(G.line((5.5, 12.5), (12, 12.5)), G.circle_arc(12, 10.25, 2.25, 90, -90),
                            G.line((12, 8), (4, 8)), G.circle_arc(4, 5.75, 2.25, 90, 270),
-                           G.line((4, 3.5), (12.75 - WELD, 3.5)), closed=False)),
-        pivots=[(3.25, 12.5), (12.75, 3.5)],
+                           G.line((4, 3.5), (10.5, 3.5)), closed=False)),
+        pivots=[(3.5, 12.5), (12.5, 3.5)],
     )

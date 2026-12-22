@@ -163,6 +163,16 @@ on top (`OPTICAL_AUTO_STACKED`); no local `dx` / `dy` numbers, no local optical 
 of it and fails any perceptual centre pushed past its holder's middle (`optical-overcomp`). When to use which:
 `skills/invar-desktop/SKILL.md` (optical weight boundaries).
 
+## Glyphs beside words
+
+- A glyph's ink is `glyph_rest_ink` at rest and `glyph_lit_ink` lit (`glyph_lifted_ink` on the way), never the words' own
+  ink: `Glyph(ink=.Primary / .Secondary)` takes them itself. A menu's row takes `menu_glyph_ink`.
+- The gap before a word is counted from the glyph's ink (`glyph_leads`), except in a column whose words start on one line.
+- What draws a glyph's shapes itself takes them from `glyph_shapes_on`, and measures them with `glyph_clear`, so the suite's
+  style, corners and stroke are kept. A mark that stands for a state takes its pen from `status_pen`.
+- A state's colour is asked for on the ground it stands on (`status_on`, `tone_mark`); a fill on a fill is `fill_apart`.
+- `DESKTOP_SHOTS_ONLY=icons-ui` draws icons in a list, a menu, settings, an item, a palette and controls at every stroke.
+
 ## Code
 
 - Pion-JSX components: first parameter `parent : view::View`, return `view::View`, `#render_thread`, `///|` doc comments.

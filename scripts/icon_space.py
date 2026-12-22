@@ -3,13 +3,14 @@
 
     python3 scripts/icon_space.py [names] [--shard shard_e_world] [--only nub,tip]
 
-Five things a drawing can get wrong without breaking any rule of the strict check:
+Six things a drawing can get wrong without breaking any rule of the strict check:
 
     nub    a line runs through a wall and its round end looks out on the other side
     tip    two edges meet at a sharp angle and pinch the white between them
     slit   a strip of white far thinner than the pen that runs beside a line
     seat   one mark, or one group, that does not stand in the middle of its white
     row    marks in a row that stand nearer to the wall than to each other, or the reverse
+    wall   a long straight edge between two rows of pixels: at 16 pt on a 2x screen a pixel is half a unit
 
 Each line gives the place in units of 16 and how large the fault is. A finding is a
 question: a phone's home bar belongs at the bottom, a car's lamps at the corners, and
@@ -34,7 +35,8 @@ SLIT = .7    # half a pen: thinner reads as a crack
 LONG = 1.25
 SEAT = .4    # off the middle by more than this and the eye sees it
 ROW = .55, 1.8  # space between marks against the space to the wall
-KINDS = "nub", "tip", "slit", "seat", "row"
+LEVEL = 4       # a straight edge this long is a wall
+KINDS = "nub", "tip", "slit", "seat", "row", "wall"
 
 
 def pieces(area):
@@ -139,6 +141,22 @@ def rows(area):
     return found
 
 
+def walls(drawing, solid=False):
+    """Straight edges that stand off the half unit. A line's axis is asked for where its edges come to stand."""
+    found = set()
+    for op, _, _, run in drawing["solid"] if solid else drawing["parts"]:
+        half = PEN/2 if op in "LSG" else 0 if op in "AB" else None
+        if half is None:
+            continue
+        for a, b in zip(run, run[1:]+run[:1] if op == "B" else run[1:]):
+            for k in (0, 1):
+                if abs(a[k]-b[k]) < 1e-6 and abs(a[1-k]-b[1-k]) >= LEVEL and not (half and abs(a[k]-8) < 1e-6):
+                    edge = (a[k]-half)*2
+                    if abs(edge-round(edge)) > .25:
+                        found.add(("across" if k else "down", round(a[k], 3)))
+    return sorted(found)
+
+
 def report(drawing, only=KINDS):
     out = []
     for face, solid in (("outline", False), ("solid", True)):
@@ -153,6 +171,8 @@ def report(drawing, only=KINDS):
             out += [f"{face} seat: marks {dx:+},{dy:+} off the middle ({m})" for dx, dy, m in seats(area)]
         if "row" in only and not solid:
             out += [f"{face} row: {a} between marks, {b} to the wall, {way}" for a, b, way in rows(area)]
+        if "wall" in only and (drawing["solid"] or not solid):
+            out += [f"{face} wall: {way} at {at}, off the half unit" for way, at in walls(drawing, solid)]
     return out
 
 

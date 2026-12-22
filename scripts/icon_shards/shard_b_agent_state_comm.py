@@ -68,7 +68,8 @@ def _bell():
 
 
 BELL = _bell()
-CLAPPER = ('E', 1, 0, [(8, 12.25), (2.75, 2.75), (radians(40), radians(100))])
+# A flat arc: a deep one turns its ends up into the lip.
+CLAPPER = ('E', 1, 0, [(8, 11.25), (3.75, 3.75), (radians(59), radians(62))])
 
 
 def _bang(top, bottom, dot, part=0):
@@ -102,16 +103,17 @@ def _chat_round():
 
 def _archive():
     """A lid that sits on the box: its lower edge is the box's upper edge,
-    a little wider at both ends. One handle slot in the box."""
-    return (('B', 1, 6, [(1, 1.25), (15, 1.25), (15, 6), (1, 6)]),
-            ('B', 0, (13, 0), [(2, 4.5), (14, 4.5), (14, 14.75), (2, 14.75)]),
-            ('G', 0, 0, [(6.75, 9.5), (9.25, 9.5)]))
+    a little wider at both ends. The box has no upper wall of its own, or a thin
+    pen would show two lines there. One handle slot in the box."""
+    return (('B', 1, 6, [(1, 1.5), (15, 1.5), (15, 7), (1, 7)]),
+            ('A', 0, 13, [(14, 6.5), (14, 14.5), (2, 14.5), (2, 6.5)]),
+            ('G', 0, 0, [(6.75, 9.75), (9.25, 9.75)]))
 
 
 def _archive_solid():
     """Solid, the lid is a slab of its own and the box hangs under it with air between."""
-    return (('B', 1, 6, [(1, 1.25), (15, 1.25), (15, 5.25), (1, 5.25)]),
-            ('B', 0, (13, 0), [(2, 6.25), (14, 6.25), (14, 14.75), (2, 14.75)]))
+    return (('B', 1, 6, [(1, 1.5), (15, 1.5), (15, 5.5), (1, 5.5)]),
+            ('B', 0, (13, 0), [(2, 6.5), (14, 6.5), (14, 14.5), (2, 14.5)]))
 
 
 def _bust_hole(r=4.25, y=13.75, rim=5.5):
@@ -259,13 +261,13 @@ def draw(add):
     )
     add('alert-circle', 'disc', RING, *_bang(4.5, 8.5, 11.25, 1))
     add('alert-triangle', 'triangle',
-        ('B', 0, 6, [(8, 1), (15, 15), (1, 15)]),
-        ('I', 1, 1.25, [(8, 7), (8, 9.25), (8, 7.5), (8, 9.25), (8, 7.75), (8, 9)]),
-        ('O', 1, 0, [(8, 11.625), (0.75, 0), (8, 11.375), (0.65, 0)]),
-        pivots=[(8, 9), (8, 9.25)],
+        ('B', 0, 6, [(8, 1), (15, 14.5), (1, 14.5)]),
+        ('I', 1, 1.25, [(8, 6.25), (8, 8.5), (8, 6.75), (8, 8.5), (8, 7), (8, 8.5)]),
+        ('O', 1, 0, [(8, 11.25), (1, 0), (8, 11), (.75, 0)]),
+        pivots=[(8, 8.25), (8, 8)],
     )
     add('help-circle', 'disc', RING,
-        ('Q', 1, 0, _hook(8, 6, 1.75, 1)),
+        ('Q', 1, 0, _hook(8, 6.25, 1.75, .75)),
         ('K', 1, 0, [(8, 11.5), (1, 0)]),
     )
     add('check-circle', 'disc', RING, ('G', 1, 0, TICK))
@@ -313,31 +315,31 @@ def draw(add):
     add('eye-off', 'strip', ('V', 0, 0, _lens()), ('K', 0, 0, [(8, 8), (1.75, 0)]),
         ('X', 2, *SLASH[2:]))
     add('zap', 'upright',
-        ('B', 0, 4, [(10, 1), (2.25, 9.25), (6.9, 9.25), (6, 15), (13.75, 6.75), (9.1, 6.75)]),
+        ('B', 0, 4, [(10, 1), (2, 9.5), (6.5, 9.5), (6, 15), (14, 6.5), (9.5, 6.5)]),
     )
     add('gauge', 'tray',
         ('E', 0, 0, [(8, 9), (7, 7), (radians(135), radians(270))]),
-        ('L', 1, 0, [(8, 9), (10.75, 6.25)]),
+        ('L', 1, 0, [(8, 9), (10.25, 6.75)]),
         ('K', 1, 0, [(8, 9), (1.5, 0)]),
         pivots=[(8, 9), (8, 9)],
     )
     add('activity', 'tray',
-        ('L', 0, 0, [(1.75, 8), (4.25, 8), (6.25, 3.25), (9.75, 12.75), (11.75, 8), (14.25, 8)]),
+        ('L', 0, 0, [(1.75, 8), (4, 8), (6, 2.25), (10, 13.75), (12, 8), (14.25, 8)]),
     )
     # The day grid hangs from one solid band; two rings never fit above a rule
     # at 16 pt. Three rails lap at the thinnest stroke. Filled, only the lowest cuts.
     add('calendar', 'square',
-        ('B', 0, 13, [(1.5, 2.25), (14.5, 2.25), (14.5, 15), (1.5, 15)]),
-        ('L', 0, 0, [(5.25, 1.75), (5.25, 3.5)]),
-        ('L', 0, 0, [(10.75, 1.75), (10.75, 3.5)]),
-        ('P', 0, 0, geo.fillet_chain([(1.5, 2.25), (14.5, 2.25), (14.5, 6.5), (1.5, 6.5)], [3.25, 3.25, 0, 0], closed=True)),
-        ('K', 1, 0, [(10.5, 11), (1, 0)]),
-        pivots=[(8, 8), (10.5, 11)],
-        solid=(('B', 0, 13, [(1.5, 2.25), (14.5, 2.25), (14.5, 15), (1.5, 15)]),
-               ('L', 0, 0, [(5.25, 1.75), (5.25, 3.5)]),
-               ('L', 0, 0, [(10.75, 1.75), (10.75, 3.5)]),
-               ('G', 0, 0, [(2.5, 6.75), (13.5, 6.75)]),
-               ('K', 1, 0, [(10.5, 11), (1, 0)])),
+        ('B', 0, 11, [(1.5, 3), (14.5, 3), (14.5, 15), (1.5, 15)]),
+        ('L', 0, 0, [(5.25, 1.75), (5.25, 4)]),
+        ('L', 0, 0, [(10.75, 1.75), (10.75, 4)]),
+        ('P', 0, 0, geo.fillet_chain([(1.5, 3), (14.5, 3), (14.5, 6), (1.5, 6)], [2.75, 2.75, 0, 0], closed=True)),
+        ('K', 1, 0, [(8, 9.75), (1, 0)]),
+        pivots=[(8, 8), (8, 9.75)],
+        solid=(('B', 0, 11, [(1.5, 3), (14.5, 3), (14.5, 15), (1.5, 15)]),
+               ('L', 0, 0, [(5.25, 1.75), (5.25, 4)]),
+               ('L', 0, 0, [(10.75, 1.75), (10.75, 4)]),
+               ('G', 0, 0, [(2.5, 6.25), (13.5, 6.25)]),
+               ('K', 1, 0, [(8, 10.5), (1, 0)])),
     )
     add('clock', 'disc', RING,
         ('G', 1, 0, [(8, 4.5), (8, 8), (9.95, 9.125)]),
@@ -369,15 +371,15 @@ def draw(add):
     # circle at the size of the stroke.
     add('user', 'upright', *_person(8, 2.75, 2.75, 13.25))
     add('user-plus', 'upright',
-        *_person(5.75, 2.5, 1.75, 9.75, legs=1),
-        ('L', 1, 0, [(10.75, 4.5), (14.25, 4.5)]),
-        ('L', 1, 0, [(12.5, 2.75), (12.5, 6.25)]),
-        pivots=[(8, 8), (12.5, 4.5)],
+        *_person(5.75, 2.25, 1.75, 9.75, base=14, legs=1),
+        ('L', 1, 0, [(10.25, 4.25), (14.25, 4.25)]),
+        ('L', 1, 0, [(12.25, 2.25), (12.25, 6.25)]),
+        pivots=[(8, 8), (12.25, 4.25)],
     )
     add('users', 'upright',
-        *_person(5.75, 2.5, 1.75, 9.75, legs=1),
-        ('K', 1, 0, [(11.25, 4.5), (2, 0)]),
-        ('T', 1, 0, geo.chain(geo.circle_arc(10.5, 12.75, 3.75, -72, 0), geo.line((14.25, 12.75), (14.25, 14.25)))),
+        *_person(5.75, 2.25, 1.75, 9.75, base=13.5, legs=1),
+        ('K', 1, 0, [(11.5, 4.25), (1.75, 0)]),
+        ('T', 1, 0, geo.chain(geo.circle_arc(10.5, 12, 3.75, -72, 0), geo.line((14.25, 12), (14.25, 13.5)))),
     )
     # One line: the outer arc turns in a half circle and dives into the inner ring.
     add('at-sign', 'disc',
@@ -402,7 +404,7 @@ def draw(add):
     # a full base, and a lip that crosses from wall to wall in one soft wave.
     # In the outline the lip is an axis, so it reaches the leaning walls at every pen.
     tray = ('B', 0, (14, .5), [(3.25, 1.5), (12.75, 1.5), (15, 14.5), (1, 14.5)])
-    lip, seam = (geo.fillet_chain([(x, 9), (5, 9), (6.375, 11), (9.625, 11), (11, 9), (16-x, 9)],
+    lip, seam = (geo.fillet_chain([(x, 9), (5, 9), (6.375, 10.625), (9.625, 10.625), (11, 9), (16-x, 9)],
                                   [0, 1.75, 1.5, 1.5, 1.75, 0]) for x in (2.5, 2.75))
     letter = ('S', 1, 0, [(5.75, 5.25), (10.25, 5.25)])
     add('inbox', 'square', tray, ('T', 0, 0, lip), letter, hidden=(1,),
@@ -418,8 +420,8 @@ def draw(add):
         ('K', 2, 0, [(6.25, 6), (1, 0)]),
         pivots=[(5, 8), (8.5, 8), (6.25, 6)],
         hidden=(2,),
-        solid=(('B', 0, 10, [(1, 3), (9.25, 3), (9.25, 13), (1, 13)]),
-               ('P', 1, 0, geo.clockwise_shell(geo.fillet_chain([(10.25, 6.25), (15, 3.25), (15, 12.75), (10.25, 9.75)], [0.5, 1, 1, 0.5], True))),
+        solid=(('B', 0, 10, [(1, 3), (9, 3), (9, 13), (1, 13)]),
+               ('P', 1, 0, geo.clockwise_shell(geo.fillet_chain([(10, 6.25), (15, 3.25), (15, 12.75), (10, 9.75)], [0.5, 1, 1, 0.5], True))),
                ('K', 2, 0, [(6.25, 6), (1, 0)])),
     )
     add('bell-ring', 'upright', BELL, CLAPPER,
@@ -466,9 +468,9 @@ def draw(add):
     )
     # A portrait: the same bust held inside a frame, its shoulders ending in the wall.
     add('circle-user', 'disc', RING,
-        ('K', 1, 0, [(8, 6.25), (2.25, 0)]),
-        ('U', 0, 0, geo.circle_arc(8, 15.25, 4.5, 215, 325)),
-        pivots=[(8, 8), (8, 6.25)],
+        ('K', 1, 0, [(8, 6), (2.25, 0)]),
+        ('U', 0, 0, geo.circle_arc(8, 15, 4.5, 212, 328)),
+        pivots=[(8, 8), (8, 6)],
         solid=(RING, ('K', 1, 0, [(8, 5.5), (2.25, 0)]), ('Q', 0, 0, _bust_hole())),
     )
     foot = degrees(asin(.75/3.5))  # where the shoulders reach the middle of the lower wall

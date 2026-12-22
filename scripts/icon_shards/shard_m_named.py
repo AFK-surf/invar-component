@@ -36,7 +36,7 @@ def fare(add):
     rind, pips = turn(ease(cut(half(7.75, 4), half(6.25, 3)), .5), -30), [turn(disc(x, y, .75), -30) for x, y in ((7, 6.25), (11, 6.25), (9, 8))]
     flesh = turn(ease(half(5.25, 4), .5), -30)
     add('watermelon', 'square', *plates(0, rind, cut(flesh, *pips)))
-    teat, collar = ease(common(join(disc(8, 2.25, 1.25), disc(8, 5.75, 2.5)), box(0, 0, 16, 6, 0)), .5), pen((3.25, 6.25), (12.75, 6.25))
+    teat, collar = ease(common(join(disc(8, 2.25, 1.25), disc(8, 5.75, 2.5)), box(0, 0, 16, 6, 0)), .5), pen((3.25, 6), (12.75, 6))
     bottle = box(3.5, 5.5, 12.5, 15, [.25, .25, 2.75, 2.75])
     marks, slots = [[bar((8.75, y), (x, y)) for y in ys] for x, ys in ((12.25, (9, 11.5)), (11.5, (9.5, 12)))]
     add('baby-bottle', 'upright', *rails(0, moored(bottle, box(3, 5, 13, 7.25, 0))), *plates(0, *marks), collar, *plates(1, teat), pivots=[(8, 15)], solid=(*plates(0, cut(box(3.5, 6.75, 12.5, 15, [.25, .25, 2.75, 2.75]), *slots)), collar, *plates(1, teat)))
@@ -113,7 +113,7 @@ def around(add):
     lobes = [disc(8, 4.5, 3.5), disc(4.5, 9, 3.5), disc(11.5, 9, 3.5)]
     clover = ease(join(*lobes, poly([(8, 4), (11, 9), (5, 9)], 0), poly([(6.5, 8.5), (9.5, 8.5), (11, 15), (5, 15)], 0)), .5)
     add('club', 'upright', *shell(0, clover))
-    bag, level = box(3, 1, 13, 11, [2, 2, 3.5, 3.5]), box(3.75, 6, 12.25, 10.25, [.25, .25, 2.75, 2.75])
+    bag, level = box(3, 1, 13, 11, [2, 2, 3.5, 3.5]), box(3.25, 6, 12.75, 10.75, [.25, .25, 3.25, 3.25])
     tube = bend([(8, 10.5), (8, 14.25), (12.25, 14.25)], [0, 1.75, 0])
     add('blood-bag', 'upright', *shell(0, bag), *plates(0, level), tube, solid=(*plates(0, *apart(ease(cut(bag, bar((0, 5.75), (16, 5.75))), .25))), tube))
     gem = poly([(8, .25), (15.75, 8), (8, 15.75), (.25, 8)], 1.75)
@@ -231,7 +231,7 @@ def roomy(add):
     add('bricks', 'square', *plates(0, *[box(a, y, b, y+3.25, .5) for y, r in rows_ for a, b in r]))
     knot, blade = poly([(5.25, 1), (10.75, 1), (9.5, 4.75), (6.5, 4.75)], .5), poly([(6.5, 5.75), (9.5, 5.75), (11, 11.75), (8, 15), (5, 11.75)], [.25, .25, .75, .75, .75])
     add('tie', 'upright', *plates(1, knot), *plates(0, blade), pivots=[(8, 2)])
-    lanes = [box(x, y, x+7.5, y+3, 1.5) for x, y in ((1, 1.75), (4.25, 6.5), (7.5, 11.25))]
+    lanes = [box(x, y, x+9, y+2.5, 1.25) for x, y in ((1, 2.25), (3.5, 6.75), (6, 11.25))]
     add('roadmap', 'square', *plates(0, *lanes))
 
 
