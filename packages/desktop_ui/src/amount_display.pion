@@ -91,7 +91,7 @@ fn amount_display_keyed(s : String, prefix : String) -> Array[AmountChar] {
 
 ///| A character in the amount, as it is drawn: `slide` how far across from its place, `pop` its way in (`0` not in yet,
 ///| `1` in its place) from `drop` of a figure's size lower. `grey`: the placeholder's. Another character in its place is
-///| another of these (`id`, the later the higher). `node`: what it is drawn as, once it is.
+///| another of these (`id`). `node`: what it is drawn as, once it is.
 struct AmountFigure {
   id : Int
   node : signals::Ref[Option[view::View]]
@@ -128,13 +128,13 @@ impl Eq for AmountGone {
   fn equal(a : AmountGone, b : AmountGone) -> Bool { a.id == b.id && a.from == b.from && a.ink == b.ink }
 }
 
-///| Where a character is drawn in the row: from `x`, `w` wide; who it is, whether it is on its way out, and how opaque it
-///| is by itself (`ink`, whatever is over it).
+///| Where a character is drawn in the row: from `x`, `w` wide; who it is, and how opaque it
+///| is by itself (`ink`, whatever is over it). `order`: its turn to be seen among those over each other, the least first.
 struct AmountPlace {
   id : Int
+  order : Int
   x : Double
   w : Double
-  leaving : Bool
   ink : Double
 }
 
@@ -155,10 +155,37 @@ fn amount_display_of(figures : Array[AmountFigure], key : String) -> Option[Amou
   None
 }
 
-///| Whether `a` gives way to `b` where they lie over each other: to whichever was there before it (one put on waits for
-///| what is on its way out of its place, and one taken out counts from when it was). One order for all of them, so of any
-///| number over each other one is always seen.
-fn amount_display_yields(a : AmountPlace, b : AmountPlace) -> Bool { a.id > b.id }
+///| The turns to be seen, first to last, once the amount changed: `was` as they were; `left` those taken out just now, as
+///| what they were known by and what they are on their way out; `here` whatever of the others is drawn still, and whether
+///| on its way out; `came` those put on, last (they wait for what is on its way out of their place). One order for all of
+///| them, so of any number over each other one is always seen; and none already over another changes turns with it, but
+///| one taken out lets by those that stay, which close up over it.
+fn amount_display_order(was : Array[Int], left : Map[Int, Int], here : Map[Int, Bool], came : Array[Int]) -> Array[Int] {
+  let out : Array[Int] = []
+  let held : Array[Int] = []
+  for id in was {
+    match (left.get(id), here.get(id)) {
+      (Some(now), _) => held.push(now)
+      (None, Some(leaving)) => {
+        if leaving {
+          for h in held {
+            out.push(h)
+          }
+          held.clear()
+        }
+        out.push(id)
+      }
+      _ => ()
+    }
+  }
+  for h in held {
+    out.push(h)
+  }
+  for id in came {
+    out.push(id)
+  }
+  out
+}
 
 ///| How much of its place each of `places` has to itself, as they are drawn now: whole till something it gives way to lies
 ///| over its clear sides (`amount_turn_slack` more than two characters side by side do, `side`), none from as much again;
@@ -168,7 +195,7 @@ fn amount_display_opens(places : Array[AmountPlace], side : Double) -> Array[Amo
   for a in places {
     let mut open = 1.0
     for b in places {
-      if a.id != b.id && amount_display_yields(a, b) {
+      if a.order > b.order {
         let start = if a.x > b.x { a.x } else { b.x }
         let end = if a.x + a.w < b.x + b.w { a.x + a.w } else { b.x + b.w }
         let apart = 2.0 - (end - start - side) / desktop_tokens::amount_turn_slack
@@ -334,17 +361,25 @@ pub fn AmountDisplay(
     })
     // (where each is drawn as its ways are read by `at`, the amount's own then those on their way out; and what that
     // leaves each of its place, worked out once a frame: no two are ever seen over each other, however fast they come)
+    let turns : signals::Ref[Array[Int]] = signals::ref_new([])
+    for f in figures.untracked() {
+      turns.v.push(f.id)
+    }
     let places = fn(at : (motion::NodeWay) -> Double) -> Array[AmountPlace] {
+      let order : Map[Int, Int] = Map::new()
+      for i, id in turns.v {
+        order.set(id, i)
+      }
       let out : Array[AmountPlace] = []
       let mut x = 0.0
       let wide = widths.get()
       for i, f in figures.get() {
         let w = wide[i]
-        out.push(AmountPlace::{ id: f.id, x: x + at(f.slide), w, leaving: false, ink: amount_display_ink_in(at(f.pop)) })
+        out.push(AmountPlace::{ id: f.id, order: order.get(f.id).unwrap_or(0), x: x + at(f.slide), w, ink: amount_display_ink_in(at(f.pop)) })
         x = x + w + tight()
       }
       for g in gone.get() {
-        out.push(AmountPlace::{ id: g.id, x: g.x, w: g.w, leaving: true, ink: amount_display_ink_out(g, at(g.way)) })
+        out.push(AmountPlace::{ id: g.id, order: order.get(g.id).unwrap_or(0), x: g.x, w: g.w, ink: amount_display_ink_out(g, at(g.way)) })
       }
       out
     }
@@ -433,10 +468,8 @@ pub fn AmountDisplay(
         acrosses.push(across)
         x = x + signals::untracked(fn() { width_of(c.char) + tight() })
       }
-      // (those taken out come before those put on, which wait for them)
-      let first_gone = ids.v + 1
-      ids.v = ids.v + old.length()
       let kept : Map[Int, Bool] = Map::new()
+      let came : Array[Int] = []
       let ways : Map[String, Double] = Map::new()
       let figures_now : Array[AmountFigure] = []
       for i, c in next {
@@ -444,7 +477,7 @@ pub fn AmountDisplay(
         let was = amount_display_of(old, c.key)
         let from = acrosses[i]
         if was is Some(f) && f.char == c.char {
-          kept.set(f.id, true)
+          kept.set(f.id, false)
           // (a way it is on already is not said again)
           if (from - f.slide.value_at(at)).abs() > 0.01 {
             if f.node.v is Some(node) {
@@ -463,6 +496,7 @@ pub fn AmountDisplay(
         let f = AmountFigure::{ id: new_id(), node: signals::ref_new(None), key: c.key, char: c.char, last: c.last, grey, slide: motion::NodeWay::new(from), pop: motion::NodeWay::new(0.0), drop: way * desktop_tokens::amount_pop_rise_em }
         desktop_tokens::go_way(f.pop, row, 1.0, desktop_tokens::m_amount_in, reach=signals::untracked(rise))
         desktop_tokens::put_way_at(f.slide, row, from, 0.0, desktop_tokens::m_amount_move, at, reach=1.0, lands=false)
+        came.push(f.id)
         figures_now.push(f)
       }
       // (those taken out go on from as far in and as opaque as they were drawn, one not seen yet never drawn at all)
@@ -472,9 +506,11 @@ pub fn AmountDisplay(
         let ink = signals::untracked(fn() { amount_display_seen(amount_display_ink_out(g, k), open[old.length() + i].open) })
         // (never seen again as what was drawn over it goes)
         if g.way.goes_at(at) && ink > desktop_tokens::amount_ink_least {
+          kept.set(g.id, true)
           left.push(AmountGone::{ ..g, ink, from: k })
         }
       }
+      let out : Map[Int, Int] = Map::new()
       for i, f in old {
         let k = f.pop.value_at(at)
         let ink = signals::untracked(fn() { amount_display_seen(amount_display_ink_in(k), open[i].open) })
@@ -490,9 +526,12 @@ pub fn AmountDisplay(
           }
           let way = motion::NodeWay::new(k)
           desktop_tokens::go_way_from(way, row, k, 0.0, desktop_tokens::m_amount_out, lands=false)
-          left.push(AmountGone::{ id: first_gone + i, char: f.char, grey: f.grey, x: stood[i].x, w: stood[i].w, way, from: k, ink, drop })
+          let id = new_id()
+          out.set(f.id, id)
+          left.push(AmountGone::{ id, char: f.char, grey: f.grey, x: stood[i].x, w: stood[i].w, way, from: k, ink, drop })
         }
       }
+      turns.v = amount_display_order(turns.v, out, kept, came)
       gone.set(left)
       figures.set(figures_now)
     }, at_start=false)
