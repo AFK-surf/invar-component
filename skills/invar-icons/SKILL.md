@@ -69,7 +69,7 @@ out of a body. Give no width: a width in a call is a second weight.
 | A body | `box`, `disc`, `poly` (radius per corner), `round_` (circles joined by tangents), `almond`, `oval` |
 | Combine | `join`, `cut`, `common`, then `ease` once at the end. `ease` takes hard corners off with circles |
 | Outline of a body | `shell(part, shape)`; solid: `plates(part, shape)` |
-| Lines | `pen(p, q)`, `bend(points, radii)`, `curve(part, *arcs)`; inside a body prefer `bar` or `arc` as a plate |
+| Lines | `pen(p, q)`, `bend(points, radii)`, `curve(part, *arcs)`; inside a body `plates` with a `bar` or an `arc`, because the same line then cuts the solid |
 | A part fixed to another | `rails(part, moored(shape, body))`: its line ends inside the body's wall. A gap says "two things" |
 | A part behind another | `behind(shape, front)` in the solid: an even slit keeps both readable |
 | Lines on a solid | `engraved(body, *lines)` |
