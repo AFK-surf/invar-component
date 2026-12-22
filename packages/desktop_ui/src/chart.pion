@@ -727,7 +727,7 @@ pub fn chart_legend_items(data : Array[ChartSeries]) -> Array[(String, ChartTone
 ///| side, and on its start side only where the end has no room for it; never nearer the plot's sides than
 ///| `chart_tip_inset`. It glides from point to point on the move tempo, and fades in and out on the hover tempo as the
 ///| pointer comes and goes (shown, it stands where it is to be at once); it takes no press. Its names and figures change
-///| in place at once: nothing on its way lays out.
+///| in place at once: nothing on its way lays out. `categories_by` (followed), where said, is `categories` that change.
 #render_thread
 pub fn ChartTooltip(
   parent : view::View,
@@ -736,6 +736,7 @@ pub fn ChartTooltip(
   categories~ : Array[String] = [],
   format~ : FigureFormat = figure_format(),
   slices? : Array[ChartTone],
+  categories_by? : () -> Array[String],
 ) -> view::View {
   let init = signals::untracked(data)
   // (room kept for the figures it will show: a digit more than the largest it holds now)
@@ -785,8 +786,20 @@ pub fn ChartTooltip(
       let _ = card
       .padding(view::Live::Is((desktop_tokens::chart_tip_pad_x, desktop_tokens::chart_tip_pad_y, desktop_tokens::chart_tip_pad_x, desktop_tokens::chart_tip_pad_y)))
       .gap(view::Live::Is(desktop_tokens::chart_tip_row_gap))
-      if categories.length() > 0 && categories.length() <= desktop_tokens::chart_tip_names_most {
-        let _ = NameLabel(card, names=categories, index~, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary)
+      let named = fn(n : Int) -> Bool { n > 0 && n <= desktop_tokens::chart_tip_names_most }
+      match categories_by {
+        Some(by) => {
+          // (its names set once each: made again only as they change)
+          card.each(fn() {
+            let now = by()
+            if named(now.length()) { [now] } else { [] }
+          }, fn(now : Array[String]) -> String { now.join("\n") }, at_once=true, fn(slot : view::View, now : signals::Signal[Array[String]]) -> Unit {
+            let _ = NameLabel(slot, names=now.untracked(), index~, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary)
+          })
+        }
+        None => if named(categories.length()) {
+          let _ = NameLabel(card, names=categories, index~, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary)
+        }
       }
       let row_of = fn(name : String, color : () -> Int64, value : () -> Double) -> Unit {
         let _ = card.box(fn(row : view::View) -> Unit {
@@ -861,16 +874,89 @@ fn chart_band_names(parent : view::View, categories : Array[String], across : Bo
     }
     for c in categories {
       let _ = names.box(fn(cell : view::View) -> Unit {
-        let _ = cell.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).min_width(view::Live::Is(Some(0.0)))
-        if across {
-          let _ = cell.lies_along(view::Live::Is(view::Lies::Middle)).lines_up(view::Live::Is(Some(view::Along::End)))
-        } else {
-          let _ = cell.lines_up(view::Live::Is(Some(view::Along::Middle)))
-        }
-        let _ = Caption(cell, text=fn() { c }, ink=Ink::Tertiary, lines=Lines::One, centered=!across)
+        chart_band_cell(cell, fn() { c }, across)
       })
     }
   })
+}
+
+///| `chart_band_names` of names that change (`names`, followed): the ones there fade out where they stand, then the new ones
+///| fade in, one after the other on one way (`words_turn_out`, `words_turn_in`), so two names are never seen over one
+///| another. Laid out once, at the change; then only opacities move, and the row that left is let go of. Changed back on its
+///| way it turns back from where it is drawn; changed to others before the new ones came, those take their place. With
+///| motion reduced they change at once.
+fn chart_band_names_turn(parent : view::View, names : () -> Array[String], across : Bool) -> Unit {
+  let _ = parent.box(fn(holder : view::View) -> Unit {
+    let _ = holder.shrink(view::Live::Is(0.0))
+    let way = motion::NodeWay::new(1.0)
+    let cur = signals::signal(signals::untracked(names))
+    let old : signals::Signal[Array[String]] = signals::signal([])
+    holder.reacts(names, fn(now : Array[String]) -> Unit {
+      let was = cur.untracked()
+      if now == was {
+        return
+      }
+      let t = holder.cause_at()
+      let k = way.value_at(t)
+      let back = now == old.untracked()
+      cur.set(now)
+      if signals::untracked(fn() { ui::reduced_motion() }) || !holder.was_placed() {
+        way.put(1.0)
+        return
+      }
+      // (the ones before still leaving: the ones coming, not seen yet, are these instead)
+      if k < 0.5 && !back {
+        return
+      }
+      old.set(was)
+      // (one unit of it: each of the two fades is half of it)
+      desktop_tokens::put_way_at(way, holder, 1.0 - k, 1.0, desktop_tokens::Motion::Small.enter(), t, tint=2.0)
+    }, at_start=false)
+    let _ = holder.owns(fn() { way.stop() })
+    let _ = holder.box(fn(row : view::View) -> Unit {
+      let _ = row.grow(view::Live::Is(1.0)).alpha(view::Live::By(fn() { words_turn_in(way.shown(row)) }))
+      chart_band_cells(row, fn() { cur.get() }, across)
+    })
+    holder.show(fn() { way.goes(holder) }, at_once=true, fn(gone : view::View) -> Unit {
+      // (names beside the bands stand against them, as wide as they were)
+      let _ = gone
+      .over(view::Live::Is(true), edges=(if across { None } else { Some(0.0) }, Some(0.0), Some(0.0), Some(0.0)))
+      .points(view::Live::Is(false))
+      .hides(view::Live::Is(true))
+      .alpha(view::Live::By(fn() { words_turn_out(way.shown(gone)) }))
+      chart_band_cells(gone, fn() { old.get() }, across)
+    })
+  })
+}
+
+///| The cells of `chart_band_names_turn` in `row`: one a name, an even share of the bands each.
+fn chart_band_cells(row : view::View, names : () -> Array[String], across : Bool) -> Unit {
+  let pad = desktop_tokens::graph_chart_pad
+  if across {
+    let _ = row.padding(view::Live::Is((0.0, pad, desktop_tokens::chart_axis_gap, pad)))
+  } else {
+    let _ = row.row(view::Live::Is(true)).padding(view::Live::Is((pad, desktop_tokens::chart_axis_gap, pad, 0.0)))
+  }
+  row.each(fn() {
+    let out : Array[(Int, String)] = []
+    for i, c in names() {
+      out.push((i, c))
+    }
+    out
+  }, fn(e : (Int, String)) -> Int { e.0 }, at_once=true, fn(cell : view::View, e : signals::Signal[(Int, String)]) -> Unit {
+    chart_band_cell(cell, fn() { e.get().1 }, across)
+  })
+}
+
+///| A band's name in its cell: in the middle of its share of the bands, against them where they lie `across`.
+fn chart_band_cell(cell : view::View, name : () -> String, across : Bool) -> Unit {
+  let _ = cell.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).min_width(view::Live::Is(Some(0.0)))
+  if across {
+    let _ = cell.lies_along(view::Live::Is(view::Lies::Middle)).lines_up(view::Live::Is(Some(view::Along::End)))
+  } else {
+    let _ = cell.lines_up(view::Live::Is(Some(view::Along::Middle)))
+  }
+  let _ = Caption(cell, text=name, ink=Ink::Tertiary, lines=Lines::One, centered=!across)
 }
 
 ///| Which of `n` points a plot names under it, at most `most`: every `step`th from the first (the least step that keeps
@@ -1148,7 +1234,7 @@ fn chart_value_names(parent : view::View, spec : () -> ChartSpec, height : Doubl
 ///| beside it as `axis` says (`0` none, `1` under its bands, `2` beside its bands, `3` under its points, spread evenly:
 ///| `chart_point_names`, of `point_names`' sets where said); a plot named under its bands or its points (`1`, `3`) has
 ///| its values named down its start (`chart_value_names`), but where its values are shares of a whole
-///| (`StackOffset::Expand`).
+///| (`StackOffset::Expand`). `categories_by`: the names of its bands where they change, `categories` then not read.
 fn chart_plot(
   parent : view::View,
   spec : () -> ChartSpec,
@@ -1164,7 +1250,14 @@ fn chart_plot(
   interactive : Bool,
   on_select : (ChartHover) -> Unit,
   point_names? : (Array[Array[String]], () -> Int),
+  categories_by? : () -> Array[String],
 ) -> view::View {
+  let bands = fn(p : view::View, across : Bool) -> Unit {
+    match categories_by {
+      Some(by) => chart_band_names_turn(p, by, across)
+      None => chart_band_names(p, categories, across)
+    }
+  }
   let values_named = (axis == 1 || axis == 3) && signals::untracked(spec).stack_offset != headless_core::StackOffset::Expand
   parent.box(fn(outer : view::View) -> Unit {
     let _ = outer.shrink(view::Live::Is(0.0))
@@ -1172,7 +1265,7 @@ fn chart_plot(
       let _ = outer.row(view::Live::Is(true))
     }
     if axis == 2 {
-      chart_band_names(outer, categories, true)
+      bands(outer, true)
     }
     if values_named {
       chart_value_names(outer, spec, height, format)
@@ -1192,11 +1285,11 @@ fn chart_plot(
           label=fn() { label },
         )
         if tooltip && interactive {
-          let _ = ChartTooltip(plot, hover=fn() { hover.get() }, data~, categories~, format~, slices?=slices)
+          let _ = ChartTooltip(plot, hover=fn() { hover.get() }, data~, categories~, format~, slices?=slices, categories_by?=categories_by)
         }
       })
       if axis == 1 {
-        chart_band_names(holder, categories, false)
+        bands(holder, false)
       } else if axis == 3 {
         match point_names {
           Some((sets, at)) => chart_point_names(holder, sets, at)
@@ -1224,7 +1317,9 @@ fn chart_plot_column(outer : view::View, apart : Bool, body : (view::View) -> Un
 ///| where `horizontal`, `height` tall, the names of `categories` under (or beside) its bands and, standing up, its values
 ///| named down its start on their faint reference lines (`chart_value_names`), a tooltip telling of the
 ///| bar under the pointer in figures `format` writes. The bars turn into a new set of values on the move tempo, from
-///| where they are drawn; `on_select` told of a bar pressed (or Enter on the one the arrows reached).
+///| where they are drawn; `on_select` told of a bar pressed (or Enter on the one the arrows reached). `categories_by`
+///| (followed) says the names where they change with `data` (a week to a quarter), in place of `categories`: the old
+///| names fade out, then the new ones in, under bars on their own way.
 #render_thread
 pub fn BarChart(
   parent : view::View,
@@ -1238,6 +1333,7 @@ pub fn BarChart(
   format~ : FigureFormat = figure_format(),
   label~ : String = "Bar chart",
   on_select~ : (ChartHover) -> Unit = fn(_) { () },
+  categories_by? : () -> Array[String],
 ) -> view::View {
   let tones = chart_series_tones(signals::untracked(data))
   let spec = fn() {
@@ -1249,8 +1345,8 @@ pub fn BarChart(
       domain_min=0.0,
     )
   }
-  let side = if !axis || categories.length() == 0 { 0 } else if horizontal { 2 } else { 1 }
-  chart_plot(parent, spec, data, tones, height, tooltip, categories, side, format, None, label, true, on_select)
+  let side = if !axis || (categories.length() == 0 && categories_by is None) { 0 } else if horizontal { 2 } else { 1 }
+  chart_plot(parent, spec, data, tones, height, tooltip, categories, side, format, None, label, true, on_select, categories_by?=categories_by)
 }
 
 ///| A line chart of `data` (a line a series, a point a category; a series said `dashed` drawn so), on `curve`, `height`
