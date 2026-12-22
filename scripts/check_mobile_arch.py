@@ -24,6 +24,9 @@ Enforces zero-tolerance rules (no baseline waiver file):
      `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`).
   9. Focus: what is modal says where the focus goes as it opens: `base_overlay_modal`, or a `.modal(` of its own with a
      `base_overlay_focus` in the same file for each (`MODAL_FOCUS`).
+  10. Words: what is shown or said is given `() -> String`, data `() -> Array[T]`, and what a component says of its own is
+     in `words.pion` in every language (`check_words.py`, held on the desktop alike, each library with its own list of
+     what follows nothing: `WORDS_FOLLOW`, `ARRAYS_FOLLOW`, `WORDS_NONE_ONCE`, `WORDS_TABLE`).
   4. Production/test isolation: zero module-level mutable `Ref`/`Signal` state (including multiline bindings) or
      undocumented test-only hooks in non-test `.pion` files.
 
@@ -39,6 +42,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import check_mobile_layers as cl
+import check_words
 
 TOOL_PACKAGES = {
     "mobile_playground",
@@ -804,6 +808,7 @@ def check_arch(root=cl.ROOT):
     faults.extend(check_smooth_arcs_and_press(root))
     faults.extend(check_optical_governance(root))
     faults.extend(check_radius_static(root))
+    faults.extend(check_words.words_faults(root, "mobile"))
     for f in faults:
         print("check_arch: " + f)
     if faults:

@@ -36,9 +36,9 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
   8. Optical & multi-line alignment said once (`OPTICAL_LOCAL_FN`, `OPTICAL_LITERAL_DX`, `OPTICAL_DISC_MISSING`: a
      directional or asymmetric glyph alone in a disc or a square says its `optical=` decision, `OPTICAL_AUTO_STACKED`:
      an `Optical::Auto` glyph is never nudged by hand on top, `MULTILINE_MIDDLE_ALIGN`).
-  9. Words follow (`WORDS_FOLLOW`): a word a public component shows or says is given it as `() -> String`; a plain
-     `String` parameter is one of `WORDS_FOLLOW_NOT_WORDS` alone. Whether there is one at all (`""`: no word) follows
-     too, never asked once as the component is made (`WORDS_NONE_ONCE`).
+  9. Words: what is shown or said is given `() -> String`, data `() -> Array[T]`, and what a component says of its own is
+     in `words.pion` in every language (`check_words.py`, held on mobile alike, each library with its own list of what
+     follows nothing: `WORDS_FOLLOW`, `ARRAYS_FOLLOW`, `WORDS_NONE_ONCE`, `WORDS_TABLE`).
 
 usage: python3 scripts/check_arch.py [--root DIR]
 """
@@ -52,6 +52,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import check_desktop_layers as cl
+import check_words
 
 TOKENS, UI, PAGES, AUDIT = "desktop_tokens", "desktop_ui", "desktop_pages", "desktop_audit"
 UI_SRC, TOKENS_SRC, PAGES_SRC = cl.UI_SRC, cl.TOKENS_SRC, cl.PAGES_SRC
@@ -855,130 +856,6 @@ FIELD_TYPE_ARGS = (("size_by", "field_size_of"), ("line_by", "field_line_of"))
 SYSTEM_SCALE_RE = re.compile(r"\btype_scale\b")
 
 
-# What a public component of `desktop_ui` may be given as a plain `String`: what no person reads in it, or what is a
-# person's own words, put into it once. All else it shows or says is `() -> String`, so it follows a change of language.
-# The one list of them: a name wherever it stands, or one component's own (`Component.param`).
-# Held: every public function that is given a `view::View`, and every method of a `*Host`. Not held: what makes one item of
-# the data a component is given (`SelectOption::new(value, label)`): its words may be plain, as the array that holds it
-# is `() -> Array[T]` and made again with the language. What is given once and kept (a button's `NoticeAction`, a
-# palette's `CommandFoot`) says its words as `() -> String` all the same.
-WORDS_FOLLOW_NOT_WORDS = {
-    # (what a thing is known by; where a piece of code stands)
-    "id", "key", "flight_id", "FilterMenu.open", "loc",
-    # (a glyph's name)
-    "control_capsule.lead", "control_capsule.trail", "capsule_at.lead", "capsule_at.trail", "glyph_clear.name", "glyph_ends.name",
-    "icon", "trailing_icon", "glyph", "glyphs", "chevron", "Glyph.name", "Input.leading", "Slider.leading", "Slider.trailing",
-    # (the caps of a shortcut, a place's decimal point, the faces of a reaction: the same in every language)
-    "keys", "chord_sep", "separator", "ReactionBar.choices", "ReactionPicker.choices",
-    # (words measured, not shown: how wide they are, what they may ever hold)
-    "words_width.text", "code_width.words", "code_widest.lines", "SteadyWords.glyphs", "SteadyWords.room",
-    # (a person's own words, put into a document or a conversation: theirs from then on)
-    "MarkdownEditorHost::new.markdown", "MarkdownEditorHost::new.title", "MarkdownEditorHost::type_in.words",
-    "MarkdownEditorHost::suggest.words", "MarkdownEditorHost::pick_person.handle", "OutgoingFlightHost::launch.text",
-}
-WORDS_FOLLOW_COMPONENT_RE = re.compile(r"^pub fn ((?:\w+Host::)?\w+)(?:\[[^\]\n]*\])?\(", re.M)
-WORDS_FOLLOW_PARAM_RE = re.compile(r"^\s*(\w+)[~?]?\s*:\s*(.+?)\s*$", re.S)
-# (a word asked once whether it says anything: `untracked(word) != ""`; a string a signal holds is no word given)
-WORDS_NONE_ONCE_RE = re.compile(r'\buntracked\((\w+)\)\s*[!=]=\s*""')
-# (a label out of its holder's line while it says nothing is said one way, `stands_while_said`, in the file that holds it)
-WORDS_NONE_STANDS_RE = re.compile(r'\.over\(\s*(?:view::Live::By\()?\s*fn\(\)\s*\{\s*(\w+)\(\)\s*==\s*""\s*\}')
-WORDS_NONE_STANDS_FILE = "base.pion"
-WORDS_NONE_GIVEN_RE = re.compile(r"\b(\w+)[~?]?\s*:\s*\(\)\s*->\s*String\b")
-
-
-def _params(text, open_paren_idx):
-    """The parameters of the declaration whose `(` stands at `open_paren_idx`, each as written."""
-    out, depth, at = [], 0, open_paren_idx + 1
-    for j in range(open_paren_idx, len(text)):
-        c = text[j]
-        if c in "([{":
-            depth += 1
-        elif c in ")]}":
-            depth -= 1
-            if depth == 0:
-                out.append(text[at:j])
-                break
-        elif c == "," and depth == 1:
-            out.append(text[at:j])
-            at = j + 1
-    return [p for p in out if p.strip()]
-
-
-def check_words_follow(root):
-    """A word a public component is given is `() -> String`, never a `String` read once (`WORDS_FOLLOW`)."""
-    faults = []
-    for name, rel, path in cl.sources(UI_SRC, root=root):
-        text = cl.read_stripped(path)
-        for m in WORDS_FOLLOW_COMPONENT_RE.finditer(text):
-            params = _params(text, m.end() - 1)
-            if "Host::" not in m.group(1) and not any("view::View" in p.split("->")[0] for p in params):
-                continue
-            for p in params:
-                said = WORDS_FOLLOW_PARAM_RE.match(p.split("=")[0])
-                if said is None or "->" in said.group(2) or not re.search(r"\bString\b", said.group(2)):
-                    continue
-                if not {said.group(1), f"{m.group(1)}.{said.group(1)}"} & WORDS_FOLLOW_NOT_WORDS:
-                    faults.append(
-                        f"[WORDS_FOLLOW] {rel}:{_line_at(text, m.start())}: `{m.group(1)}` takes `{said.group(1)} : {said.group(2)}`, read once; "
-                        "what it shows or says is `() -> String` (what nobody reads: `WORDS_FOLLOW_NOT_WORDS`)"
-                    )
-        given = set(WORDS_NONE_GIVEN_RE.findall(text))
-        said_whole = cl.read_stripped(path, keep_strings=True)
-        for m in WORDS_NONE_ONCE_RE.finditer(said_whole):
-            if m.group(1) in given:
-                faults.append(
-                    f"[WORDS_NONE_ONCE] {rel}:{_line_at(said_whole, m.start())}: `{m.group(1)}` asked once whether it says anything; "
-                    "a word comes and goes with what it follows (`while_said`, `said_or`)"
-                )
-        if name != WORDS_NONE_STANDS_FILE:
-            for m in WORDS_NONE_STANDS_RE.finditer(said_whole):
-                faults.append(
-                    f"[WORDS_NONE_ONCE] {rel}:{_line_at(said_whole, m.start())}: `{m.group(1)}` put out of its line by hand while it says nothing; "
-                    "say `stands_while_said(label, words)`"
-                )
-    return faults
-
-
-# (English in a literal: a word with a capital, or two words and more, holes and all)
-WORDS_TABLE_RE = re.compile(r"^\W*(?:[A-Z][a-z]+|OK\b)|[a-z]{2,} [a-z]{2,}|\x01,? [a-z]{2,}|[A-Za-z]{2,}:? \x01")
-WORDS_TABLE_FILE = "words.pion"
-# (alike in every language, whole files: a programming language and its keywords)
-WORDS_TABLE_SAME = {"code_core.pion", "markdown_model.pion"}
-# (a letter that shows a typeface)
-WORDS_TABLE_SAMPLES = {"Aa"}
-# (a group of words is defined in the table alone; a row's key is read to nobody)
-WORDS_TABLE_GROUP_RE = re.compile(r"^(?:pub )?fn (\w+)::(?:en|zh)\(", re.M)
-# (read by nobody, cut out of its line, what else the line says still looked at: a place in the code, a key, an assertion)
-WORDS_TABLE_NOT_SAID_RE = re.compile(
-    r'\bloc\s*=\s*"[^"]*"|\b(?:debug_assert|abort)\(.*|\bfollow_eq\(.*?-> String \{.*?\}, fn\('
-    r'|\bkey\s*[=:]\s*(?:if\b[^"]*"[^"]*"\s*\}\s*else\s*\{\s*)?"[^"]*"'
-)
-
-
-def check_words_table(root):
-    """What a component says of its own is in the one table, `words.pion`, in every language it knows (`WORDS_TABLE`)."""
-    faults = []
-    for name, rel, path in cl.sources(UI_SRC, root=root):
-        if name == WORDS_TABLE_FILE or name in WORDS_TABLE_SAME:
-            continue
-        text = cl.read_stripped(path, keep_strings=True)
-        unsaid = False
-        for m in WORDS_TABLE_GROUP_RE.finditer(text):
-            faults.append(f"[WORDS_TABLE] {rel}:{_line_at(text, m.start())}: `{m.group(1)}` says a language here; every group of words is in `words.pion`")
-        for lineno, line in enumerate(text.split("\n"), 1):
-            if re.match(r"\S", line) and line[0] != "}":
-                unsaid = bool(re.match(r"(?:pub )?fn \w+_key\(", line))
-            if unsaid:
-                continue
-            for lit in re.finditer(r'"((?:[^"\\]|\\.)*)"', WORDS_TABLE_NOT_SAID_RE.sub("", line)):
-                if lit.group(1) not in WORDS_TABLE_SAMPLES and WORDS_TABLE_RE.search(re.sub(r"\\\{[^}]*\}", "\x01", lit.group(1))):
-                    faults.append(
-                        f'[WORDS_TABLE] {rel}:{lineno}: "{lit.group(1)}" said in English alone; what a component says of its own is in '
-                        "`words.pion`, in every language it knows (`words_here(v)`)"
-                    )
-    return faults
-
-
 def _field_told(call, arg, told):
     """Whether a field's `arg` is followed by `desktop_tokens::told`."""
     said = re.search(r"\b" + arg + r"\s*=\s*fn\s*\(\s*\)\s*(\{)", call)
@@ -1275,8 +1152,7 @@ CHECKS = (
     check_pointer_still,
     check_one_direction,
     check_logical_sides,
-    check_words_follow,
-    check_words_table,
+    lambda root: check_words.words_faults(root, "desktop"),
     check_field_type,
     check_curves_and_presses,
     check_optical_governance,

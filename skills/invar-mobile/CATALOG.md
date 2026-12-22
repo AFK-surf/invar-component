@@ -7,8 +7,22 @@ source at the revision [SKILL.md](SKILL.md) names; `…` means more optional arg
 `///|` comment over the component says everything it does, its sizes and its motion.
 
 How to read a call: `Name(required~; optional, …)`. The first argument is always the parent `view::View` and is left
-out here. `label~ : () -> String` style arguments are functions (followed as they change); most optional arguments
+out here. `label~ : () -> String` style arguments are functions, followed as they change; most optional arguments
 have defaults. Enum arguments can be written whole (`mobile_ui::ButtonKind::Ink`) or leading-dot (`.Ink`).
+
+Every word a component shows or says is such a function, even one that never changes (`title=fn() { "Billing" }`): a
+language chosen while the window is up turns them all, and `""` is no word at all, as if it had not been given. An array
+of data is one too (`items=fn() { rows.get() }`). A plain `String` is an id, a key or a glyph's name.
+
+What a component says of its own (`Close`, `No results`, what a screen reader hears) comes from one table, English unless
+the app says another, once at the root or round a part:
+
+```pion
+mobile_ui::provide_words(p, fn() { mobile_ui::Words::zh() })
+```
+
+One component's own is its argument: a word (`label`), or its group (`words=fn() { mobile_ui::DateWords::zh() }`). The
+library never picks the system's language, nor guesses one from the words it is given.
 
 What a component is for, how it is called and what it measures are Layer A ([SKILL.md](SKILL.md), "Two layers"):
 the same in every look. Where a row names a colour ("accent", "grey", "white"), it is that role in the default
@@ -118,17 +132,17 @@ What a person does: buttons, menus opened by a press or a hold, quick actions an
 
 | Component | Call (required~; optional) | Use it for | Not for |
 |---|---|---|---|
-| **Action Strip** 操作条<br>`action_strip.pion` | `ActionStrip(actions~; more, menu, more_label, lead, label)`<br>with `StripAction` | A few labelled quick actions as tiles (two to four at best, any number stands), the first in ink, the rest grey, an optional More. | One commit (`Button`); glyph-only tools (`Toolbar`). |
+| **Action Strip** 操作条<br>`action_strip.pion` | `ActionStrip(actions~; more, menu, lead, label)`<br>with `StripAction` | A few labelled quick actions as tiles (two to four at best, any number stands), the first in ink, the rest grey, an optional More. | One commit (`Button`); glyph-only tools (`Toolbar`). |
 | **Button** 按钮<br>`button.pion` | `Button(label~, on_press~; kind, size, style, icon, trailing_icon, fill, disabled, loading, …)`<br>with `ButtonKind` (`style()`), `ButtonSize`, `mobile_tokens::ButtonStyle` | A capsule action (a rounded key where the look says `MobileButtonShape::Rounded`; on a hard lip it goes down into where the look is `Tactile3D`; its words 700 in a heavier `DisplayWeight`). `Primary` (the commit, the default kind: drawn in the look's `Theme::cta`, the accent's fill unless the preset says ink) or `Ink` (neutral, in every look) for the one commit; `Secondary`, `Tinted`, `Text` for the rest; `Destructive` / `DestructiveFilled` for what destroys. `style=ButtonStyle::new(tone, emphasis)` paints it by role in place of its kind's (`Neutral` / `Ink` / `Accent` / `Danger` / `Positive` / `Warning` x `Solid` / `Tinted` / `Quiet` / `Plain`); its kind still says its size, weight and haptic. | Two solid commits on a screen; navigation (a row); a glyph alone (`IconButton`); an outlined button (there is no such emphasis); an accent solid on a card in the accent's ground. |
 | **Context Menu** 上下文菜单<br>`menu.pion` | `ContextMenu(host~)`<br>with `MenuHost` (`show`, `close`), `MenuItem`, `ContextMenuTrigger` | The screen's anchored menu layer: a menu of up to about seven items growing out of the view it is shown from. | A long or searchable list (`SelectSheet`); a question (`ConfirmationDialog`). |
 | **Edit Menu** 编辑菜单<br>`edit_menu.pion` | `EditMenu(host~)`<br>with `EditMenuHost`, `EditAction` | Copy, paste and the like in a capsule over what a finger holds. | A general menu (`ContextMenu`). |
 | **Floating Action Button** 悬浮操作按钮<br>`fab.pion` | `FAB(icon~, label~; on_press, kind, extended, hidden, actions, dial, disabled)`<br>with `FabAction`, `FabDial`, `FabKind` | A screen's one main action as a disc over its foot; can extend with words or open a speed dial. `Accent` is the accent's fill (`Theme::accent_fill`: the brand's own colour in a vivid look; also where the preset's commit is in ink). | A shell that already has an action circle; more than one on a screen. |
 | **Icon Button** 图标按钮<br>`icon_button.pion` | `IconButton(icon~, label~, on_press~; kind, tier, size, glyph, badge, disabled, label_by, …)`<br>with `IconButtonKind`, `RoundTier`, `IconGroup` | A round glyph button: `Regular` 44 in a bar or head, `Compact` 32 in what floats; `IconGroup` joins several in one capsule. Always has a `label`. `kind=Accent` (a sheet's ✓) is drawn in the accent's fill (`Theme::accent_fill`, its glyph `on_accent_fill`). Round in every look: a rounded key and a lip are `Button`'s. | An action that needs words (`Button`); the main action (`FAB`). |
 | **Pop-up Button** 弹出按钮<br>`menu_button.pion` | `PopUpButton(host~, label~, options~, chosen~, on_choose~; kind, size, disabled)`<br>with `PullDownButton` | A capsule that chooses one of a few options and shows the choice (`PullDownButton`: a few actions). | Many options (`SelectField`); two or three always in sight (`Segmented`). |
-| **Share Sheet** 分享面板<br>`share_sheet.pion` | `ShareSheet(host~, title~, contacts~, on_contact~, quick~, actions~; subtitle, actions_label, people_label, quick_label, on_closed, presence)`<br>with `ShareContact`, `ShareAction` | Sharing something: people, quick tiles, then the rest of the actions. | A list of unrelated actions. |
+| **Share Sheet** 分享面板<br>`share_sheet.pion` | `ShareSheet(host~, title~, contacts~, on_contact~, quick~, actions~; subtitle, on_closed, presence)`<br>with `ShareContact`, `ShareAction` | Sharing something: people, quick tiles, then the rest of the actions. | A list of unrelated actions. |
 | **Slide Action** 滑动确认<br>`slide_action.pion` | `SlideAction(title~, on_confirm~; icon, disabled, label)` | A weighty commit confirmed by sliding (pay, send, start). | An everyday commit (`Button`); asking before destroying (`ConfirmationDialog`). |
 | **Stacked Menu** 级联菜单<br>`stacked_menu.pion` | `StackedMenu(host~)`<br>with `StackedMenuHost`, `StackedMenuItem` | A menu whose branches open in place as cards over their row. | A flat menu (`ContextMenu`). |
-| **Swipe Row** 滑动行<br>`swipe_row.pion` | `SwipeRow(children~; leading, trailing, host, disabled, label, open_label, close_label, on_open)`<br>with `SwipeHost`, `swipe_action`, `SwipeActionTone` | Actions revealed by swiping a row; one row open at a time. A `SwipeAccent` action is drawn in the accent's fill. | The only way to an action; an action that runs by the swipe alone. |
+| **Swipe Row** 滑动行<br>`swipe_row.pion` | `SwipeRow(children~; leading, trailing, host, disabled, label, on_open)`<br>with `SwipeHost`, `swipe_action`, `SwipeActionTone` | Actions revealed by swiping a row; one row open at a time. A `SwipeAccent` action is drawn in the accent's fill. | The only way to an action; an action that runs by the swipe alone. |
 
 ## Navigation and search (9)
 
@@ -141,10 +155,10 @@ Where a person goes and how they find things: bars, tabs, search and filters.
 | **Navigation Bar** 导航栏<br>`navbar.pion` | `NavBar(title~; subtitle, mode, scrolled, leading, trailing, backdrop, title_mark, …)`<br>with `TitleMode`, `nav_bar_room`, `nav_fold_room`, `EasingEdge` | The top bar: back at the start, the title (`Inline`, or `Large` folding as the page scrolls), up to two buttons or one group at the end. | Actions on what the screen shows (`Toolbar`); a coloured bar or a rule under it. |
 | **Page Dots** 分页圆点<br>`a_page_dots.pion` | `PageDots(count~, current~)` | Which page of a few is showing; looks only. | A control to press. |
 | **Scope Bar** 搜索范围栏<br>`scope_bar.pion` | `ScopeBar(scopes~, selected~, on_select~, shown~; label, disabled)` | A search's scopes under its field, coming in as the field takes the keyboard. | A general switch (`Segmented`). |
-| **Search Field** 搜索框<br>`search.pion` | `SearchField(field~; placeholder, label, cancel_label, on_submit, on_cancel, floating, disabled)` | A grey search field: clear while it holds words, Cancel sliding in on focus; `floating` for a capsule over content. | A field for anything but searching (`TextField`). |
+| **Search Field** 搜索框<br>`search.pion` | `SearchField(field~; placeholder, label, on_submit, on_cancel, floating, disabled)` | A grey search field: clear while it holds words, Cancel sliding in on focus; `floating` for a capsule over content. | A field for anything but searching (`TextField`). |
 | **Swipe Tabs** 滑动标签页<br>`swipe_tabs.pion` | `SwipeTabs(tabs~, selected~, on_select~, page~; label, scrolls, disabled)` | Tabs inside a screen over pages swiped across one to one. | Top-level places (`TabBar`). |
 | **Tab Bar** 标签栏<br>`tabbar.pion` | `TabBar(items~, selected~, on_select~; on_reselect, action, hidden, hidden_way, material, style, labels)`<br>with `TabItem`, `MobileShell` | Two to five top-level places; use it through `MobileShell`. A floating capsule of glyphs in the library's own look (on a narrow screen its sides come in and then its action circle is a finger's least, `tabbar_fit`, every tab 44 / 48 wide). Where the look says `TabBarStyle::Docked`, the system's bar across the foot: 49 over the home indicator, a rule over it, equal tabs, the chosen in the accent, the action an accent disc in a slot of its own; solid whatever the material. With `tab_labels`, each tab's name (Caption 1) under its glyph in either. `style` / `labels` say it here in place of the look; read once as the bar is made. | Actions; switching views inside one place (`Segmented`, `SwipeTabs`); a bar of your own drawing. |
-| **Toolbar** 工具栏<br>`toolbar.pion` | `Toolbar(leading, primary, trailing, more, menu, more_label, shown, …)`<br>with `ToolbarItem`, `ToolbarPlace` | Actions on what a screen shows: helpers in floating capsules (3 a side, the surplus under More), one main disc, the rest under More. | Navigation. |
+| **Toolbar** 工具栏<br>`toolbar.pion` | `Toolbar(leading, primary, trailing, more, menu, shown, …)`<br>with `ToolbarItem`, `ToolbarPlace` | Actions on what a screen shows: helpers in floating capsules (3 a side, the surplus under More), one main disc, the rest under More. | Navigation. |
 
 ## Presentation (11)
 
@@ -181,9 +195,9 @@ What a person sets or types: fields, switches, choices, sliders, pickers and the
 | **Color Picker** 取色器<br>`color_picker.pion` | `ColorPicker(host~; words)`<br>with `ColorPickerHost`, `ColorWell` | A colour chosen from a grid or sliders in the floating card; `ColorWell` is its trigger. | A few fixed colours (swatches in `OptionFormCard`). |
 | **Composer** 输入栏<br>`composer.pion` | `Composer(field~, on_add~, on_send~; placeholder, attachments, on_remove, on_voice, menu, add_items, on_add_from)`<br>with `Attachment` | A floating multi-line message input with attachments and send or voice; its `+` can turn into a menu. | An agent (`AgentComposer`); the full messaging kit (`RichComposer`). |
 | **Composer Attach Flow** 附件添加流程<br>`composer_attach_flow.pion` | `ComposerAttachFlow(host~, anchors~, photos~, on_attach~, on_take~, on_files~, on_plugins~, on_all~; words, grid_words, viewfinder)`<br>with `AttachHost`, `AttachStep` | What a composer's `+` opens: one card from the `+` into a menu, the camera or the photographs. | Outside a `ComposerCard` / `RichComposer`. |
-| **Composer Card** 输入卡片<br>`composer_card.pion` | `ComposerCard(field~, placeholder~, on_add~, on_send~; head_key, head, add_label, can_send, on_mic, drawer, anchors)`<br>with `ComposerAnchors` | The base of the messaging kit: a card whose `+` floats beside it and whose head holds an add-on. | A plain message input (`Composer`). |
+| **Composer Card** 输入卡片<br>`composer_card.pion` | `ComposerCard(field~, placeholder~, on_add~, on_send~; head_key, head, can_send, on_mic, drawer, anchors)`<br>with `ComposerAnchors` | The base of the messaging kit: a card whose `+` floats beside it and whose head holds an add-on. | A plain message input (`Composer`). |
 | **Composer Drawer** 输入抽屉<br>`composer_drawer.pion` | `ComposerDrawer(host~)`<br>with `DrawerHost`, `DrawerPane` | One card in the keyboard's place under a composer, a pane at a time. | A general sheet (`Sheet`). |
-| **Composer Plugins** 输入插件浮层<br>`composer_plugins.pion` | `ComposerPluginPopover(host~, items~, anchors~, on_pick~, on_settings~; title, none)`<br>with `PluginHost`, `PluginItem` | Plugins over a composer, by an `@` or the `+` menu. | A general menu (`ContextMenu`). |
+| **Composer Plugins** 输入插件浮层<br>`composer_plugins.pion` | `ComposerPluginPopover(host~, items~, anchors~, on_pick~, on_settings~; title)`<br>with `PluginHost`, `PluginItem` | Plugins over a composer, by an `@` or the `+` menu. | A general menu (`ContextMenu`). |
 | **Date Sheet** 日期面板<br>`date_sheet.pion` | `DateSheet(host~, value~, on_apply~, today~; mode, words, presets, min_date, max_date, is_disabled, spans_off, …)`<br>with `DatePickMode`, `DatePreset`, `DateWords` | A day or a span picked in a large sheet: quick periods, a month grid, one commit. | A time of day (`TimeSheet`); a start and end with times (`TimeSpanGroup`). |
 | **Date Wheel Drawer** 日期滚轮抽屉<br>`date_wheel_drawer.pion` | `DateWheelDrawer(when~, on_change~, today~, now~; words)`<br>with `SendTime` | Day, hour and minute wheels setting when a message is sent, in the drawer. | Picking a date elsewhere (`DateSheet`, `TimeSheet`). |
 | **Field Group** 表单字段组<br>`field_group.pion` | `FieldGroup(label~, children~; help, error, refused)` | A field's name over it and its help under it; refused, its error in the help's place. | A group of rows (`WellGroup`). |
@@ -194,11 +208,11 @@ What a person sets or types: fields, switches, choices, sliders, pickers and the
 | **Media Picker Field** 媒体选择字段<br>`media_picker_field.pion` | `MediaPickerField(title~, items~; max_items, pick_kind, hold, by_path, on_picked, on_pick, on_remove, …)`<br>with `MediaPickerItem`, `MediaUploadState` | Pictures or files added, uploading, failed and retried, removed, reordered; opens the host's picker. | Showing photographs (`CoverGrid`, `MediaStrip`). |
 | **Metric Selector** 指标选择器<br>`m_metric_selector.pion` | `MetricSelector(label~, metrics~, chosen~, on_choose~; since, start, end, now_label, compare_label)`<br>with `MetricSeries` | A row of metrics choosing what the one line under it shows. | One metric (`Metric`). |
 | **Mood Pad** 情绪板<br>`mood_pad.pion` | `MoodPad(value~, on_change~; on_end, words, motion, show_header)`<br>with `MoodPoint`, `MoodPadMotion` | A continuous two-way value chosen on a pad of dots. | One dimension (`Slider`). |
-| **Number Pad** 数字键盘<br>`number_pad.pion` | `NumberPad(on_key~; style, letters, decimal, mark, decimal_label, delete_label, can_delete, …)`<br>with `NumberKey`, `NumberPadStyle` | A keypad of its own for an amount or a code, under an `AmountDisplay`. | Ordinary numbers (the system's decimal keyboard: `AmountField`). |
+| **Number Pad** 数字键盘<br>`number_pad.pion` | `NumberPad(on_key~; style, letters, decimal, mark, can_delete, …)`<br>with `NumberKey`, `NumberPadStyle` | A keypad of its own for an amount or a code, under an `AmountDisplay`. | Ordinary numbers (the system's decimal keyboard: `AmountField`). |
 | **Option Form Card** 新增选项卡片<br>`option_form_card.pion` | `OptionFormCard(host~; words)`<br>with `OptionFormHost` | Adding one option to a list in the floating card: a name and a colour. | A longer form (`Sheet`). |
 | **OTP Field** 验证码输入<br>`otp_field.pion` | `OTPField(field~; length, label, secure, numeric, on_complete, error, disabled)` | A one-time code, a figure a cell; paste spreads; an error rings red and shakes. | A password. |
-| **Password Field** 密码输入框<br>`password_field.pion` | `PasswordField(field~, placeholder~; label, strength, strength_of, strength_label, strength_name, show_label, hide_label, …)` | A password, hidden or shown by its eye, with an optional strength meter. | Any other text. |
-| **Poll Draft Card** 投票草稿卡片<br>`poll_draft_card.pion` | `PollDraftCard(draft~, on_close~; label, close_label, choice)`<br>with `PollDraft` | A poll being written in a composer's head. | Showing a poll's results. |
+| **Password Field** 密码输入框<br>`password_field.pion` | `PasswordField(field~, placeholder~; label, strength, strength_of, strength_label, …)` | A password, hidden or shown by its eye, with an optional strength meter. | Any other text. |
+| **Poll Draft Card** 投票草稿卡片<br>`poll_draft_card.pion` | `PollDraftCard(draft~, on_close~; label, choice)`<br>with `PollDraft` | A poll being written in a composer's head. | Showing a poll's results. |
 | **Range Bar** 时间范围条<br>`m_range_bar.pion` | `RangeBar(options~, chosen~, on_choose~, label~; said)` | A chart's period in one line (`1H 1D 1W 1M 1Y`). | Views of content (`Segmented`). |
 | **Range Slider** 区间滑块<br>`range_slider.pion` | `RangeSlider(low~, high~, on_change~, label~; min, max, step, min_gap, low_label, high_label, disabled)` | A range between two thumbs on one track. | One value (`Slider`). |
 | **Rating Indicator** 评分<br>`rating_indicator.pion` | `RatingIndicator(value~; on_change, label, count, half, small, disabled)` | A rating in stars, shown or set by a tap or a scrub. | A measured value (`Gauge`). |
@@ -214,7 +228,7 @@ What a person sets or types: fields, switches, choices, sliders, pickers and the
 | **Time Sheet** 时间面板<br>`time_sheet.pion` | `TimeSheet(host~, value~, on_apply~; clock, words, minute_step, min_minutes, presence, on_closed)`<br>with `TimeClock`, `TimeWords` | A time of day on wheels in a fitted sheet. | A date (`DateSheet`). |
 | **Time Span Group** 起止时间组<br>`time_span.pion` | `TimeSpanGroup(value~, host~; clock, words, timezone, show_year)`<br>with `TimeSpanSheets`, `TimeSpanHost`, `TimeSpan` | A start and an end, date and time, in a grey group; the end never before the start. | One date (`DateSheet`). |
 | **Toggle** 开关<br>`toggle.pion` | `Toggle(label~, on~, on_change~; disabled)` | A switch: something on or off, taking effect at once. | A choice among several (`Segmented`, `RadioRow`); something that needs Save. |
-| **Token Field** 标记输入框<br>`token_field.pion` | `TokenField(tokens~, on_add~, on_remove~, field~, placeholder~, label~; remove_label, disabled)` | Names typed into a field, each becoming a chip. | Choosing from a fixed set (`Chip`). |
+| **Token Field** 标记输入框<br>`token_field.pion` | `TokenField(tokens~, on_add~, on_remove~, field~, placeholder~, label~; disabled)` | Names typed into a field, each becoming a chip. | Choosing from a fixed set (`Chip`). |
 
 ## Status (11)
 
@@ -337,7 +351,7 @@ a split view's detail, a pushed page, then the first tab.
 
 ### Generic primitives added after the playground's index
 
-Present on `main`, not in every older pin: `Waterfall(phases~, label~; summary, said)` (a multi-phase timing breakdown), `CodeBox(text~; placeholder, max_lines, on_copy, copy_label)` (a compact
+Present on `main`, not in every older pin: `Waterfall(phases~, label~; summary, said)` (a multi-phase timing breakdown), `CodeBox(text~; placeholder, max_lines, on_copy)` (a compact
 monospace block with copy), `WellJoin(label~)` (a logic connector between two wells), `StatStrip(items~, label~)` (2-4 summary figures),
 `LeadingCheckRow(title~, checked~; subtitle, on_toggle, check_label, value, trailing, …)`,
 `QrCode(matrix~; size_pt, quiet, radius, label)` (a code to scan from an `(n, cells)` matrix of dark modules: white paper and black modules in light and in dark, a neutral placeholder while `n` is 0),

@@ -238,13 +238,13 @@ of it and fails any perceptual centre pushed past its holder's middle (`optical-
 - Pion-JSX components: first parameter `parent : view::View`, return `view::View`, `#render_thread`, `///|` doc comments.
 - Read signals while building only through `untracked`; reactive reads live in `view::Live::By(...)` or `v.reacts(...)`.
 - What a component shows of its data always follows its source; only what belongs to the design (a glyph's name, a tone, a
-  size) may be read once. An array of data is `() -> Array[T]`, its items made through `follow` (`m_follow.pion`: known by
+  size) may be read once (`ARRAYS_FOLLOW_NOT_DATA` in `check_words.py`). An array of data is `() -> Array[T]` (`ARRAYS_FOLLOW`), its items made through `follow` (`m_follow.pion`: known by
   their `id` where they have one, else by their place; `follow_eq` where they can be told apart by what they hold). It is
   read once a change, through `follow_once` where the component asks in more than one place, and never at rest. The
   component takes a row in `m_follow_test.pion`, which holds all of it.
 - A word a component shows or says is `() -> String`, one type and no alias, so it goes on with the language
   (`WORDS_FOLLOW`); a plain `String` is what nobody reads (an id, a key, a glyph's name: `WORDS_FOLLOW_NOT_WORDS` in
-  `check_desktop_arch.py`). There is one way to say there is no word: `""`. It takes no room and no gap, is said to
+  `check_words.py`). There is one way to say there is no word: `""`. It takes no room and no gap, is said to
   nobody, and comes and goes with what it follows: laid out by `while_said` (a
   label alone by `stands_while_said`), a name with another to fall back on by
   `said_or`, never `untracked(word) != ""`. An `Option` of a word says which shape the component is made in (a toggle
