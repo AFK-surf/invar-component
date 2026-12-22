@@ -197,7 +197,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 | **`FrameMeter`**<br>`frame_meter.pion` | `scroll` | `label` | How long a scroll's frames really took, beside its title (`DataTable(scroll=)`). | A loading or progress state (`ProgressBar`, `Spinner`). |
 | **`DecisionTable`**<br>`decision_table.pion` | `label`, `conditions`, `actions`, `rules` | `selected`, `on_select`, `confidence`, `hits` | Rules as conditions × actions with confidence and hits. | Generic data. |
 | **`ReorderList`**<br>`reorder_list.pion` | `label`, `items`, `on_move` | `detail`, `disabled` | A list reordered by drag or keys; two rows may share a title. | A ranking with numbered badges (`RerankList`). |
-| **`KanbanBoard`**<br>`kanban.pion` | `label`, `columns`, `cards`, `on_move` | `rows`, `disabled` | Work moved from one state to the next: cards dragged (or moved by the keys) across columns; `kanban_moved` gives the cards as moved. | One list put in order (`ReorderList`). |
+| **`KanbanBoard`**<br>`kanban.pion` | `label`, `columns`, `cards`, `on_move` | `rows`, `disabled` | Work moved from one state to the next: cards dragged (or moved by the keys) across columns; `kanban_moved` gives the cards as moved. One Tab stop: the arrows, Home and End go card to card, Space takes one. | One list put in order (`ReorderList`). |
 | **`RerankList`**<br>`reorder_list.pion` | `label`, `items`, `on_move` | `detail`, `disabled` | A numbered ranking whose badges update in place. | Free ordering without rank (`ReorderList`). |
 
 ## Charts and metrics (15)
