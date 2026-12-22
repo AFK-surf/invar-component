@@ -117,3 +117,107 @@ test "focus_ring: where one round it would be cut (a row that scrolls, a card's 
   }
   t.dispose()
 }
+
+///| How round everything drawn is, by its node.
+fn focus_ring_test_corners(t : ui::Tester) -> Array[(view::NodeId, (Double, Double, Double, Double))] {
+  let out : Array[(view::NodeId, (Double, Double, Double, Double))] = []
+  for d in t.drawn() { out.push((d.id, d.corners.unwrap_or((d.radius, d.radius, d.radius, d.radius)))) }
+  out
+}
+
+test "focus_ring: whatever says corners of its own under a row's wash keeps them, before the focus, while it is on it and after" {
+  let nothing = fn() { () }
+  let pad = fn(style : NumberPadStyle) { fn(p : view::View) { let _ = NumberPad(p, on_key=fn(_k) { () }, style~) } }
+  let menu = MenuHost::new()
+  let note = MarkdownEditorHost::new(markdown="```\nlet a = 1\n```", title="Note")
+  let people = MarkdownEditorHost::new(markdown="Ask ", title="Note", people=[MentionPerson::new("sam", name="Sam Lee"), MentionPerson::new("ana", name="Ana Diaz")])
+  // (everything given `radius=` with `RowWash`: its name, how many of its controls are to be ringed at the least, what
+  // builds it, what is done to it by a finger before the keys)
+  let screens : Array[(String, Int, (view::View) -> Unit, (ui::Tester) -> Unit)] = [
+    ("NumberPad, Keypad", 11, pad(NumberPadStyle::Keypad), fn(_t) { () }),
+    ("NumberPad, Minimal", 11, pad(NumberPadStyle::Minimal), fn(_t) { () }),
+    ("DayMark", 1, fn(p) {
+      let _ = Pressable(p, label=fn() { "Friday 4" }, on_press=nothing, feel=PressFeel::None, children=fn(cell) {
+        let _ = cell.fixed(50.0, 44.0)
+        let _ = DayMark(cell, number=fn() { "4" }, state=fn() { DayState::new() }, by=cell)
+      })
+    }, fn(_t) { () }),
+    ("MenuRow", 2, fn(p) {
+      let from : signals::Ref[Option[view::View]] = ui::ref_new(None)
+      from.v = Some(Button(p, label=fn() { "Open" }, on_press=fn() { if from.v is Some(f) { menu.show(f, [MenuItem::new("Copy", on_press=nothing), MenuItem::new("Share", on_press=nothing)]) } }))
+      let _ = ContextMenu(p, host=menu)
+    }, fn(t) { t.click(view::Role::Button, label="Open") }),
+    ("MarkdownEditor, a language", 1, fn(p) { let _ = MarkdownEditor(p, host=note) }, fn(_t) { () }),
+    ("MarkdownEditor, people", 2, fn(p) { let _ = MarkdownEditorScreen(p, host=people) }, fn(t) {
+      people.put_caret(people.doc.untracked().blocks[0].id, 4)
+      mobile_audit::walk_on(t, 4)
+      t.type_text("@")
+    }),
+    ("MarkdownToolbar", 3, fn(p) { let _ = MarkdownToolbar(p, host=note) }, fn(_t) { () }),
+    ("Banner", 1, fn(p) { let _ = Banner(p, title=fn() { "Sync is paused" }, on_close=nothing) }, fn(_t) { () }),
+    ("MessageActions", 1, fn(p) { let _ = MessageActions(p, actions=[MessageAction::{ icon: "copy", label: "Copy", on_press: nothing }]) }, fn(_t) { () }),
+    ("AgentComposer", 1, fn(p) { let _ = AgentComposer(p, field=ui::Field::new(), on_add=nothing, on_send=nothing) }, fn(_t) { () }),
+  ]
+  let mut wrong = ""
+  for s in screens {
+    let (name, least, make, first) = s
+    let t = focus_ring_test_open(make)
+    first(t)
+    mobile_audit::walk_on(t, 60)
+    let before = focus_ring_test_corners(t)
+    let ringed : Array[view::NodeId] = []
+    let same = fn(when : String) {
+      for now in focus_ring_test_corners(t) {
+        if ringed.contains(now.0) {
+          for was in before {
+            if was.0 == now.0 && was.1 != now.1 { wrong = "\{wrong}\n\{name}, \{when}: \{was.1.0} round before, \{now.1.0} now" }
+          }
+        }
+      }
+    }
+    for i in 0..<16 {
+      if name == "MenuRow" { t.key(ui::key_code_down) } else { t.tab() }
+      mobile_audit::walk_on(t, 2)
+      for r in mobile_audit::focus_rings(t) {
+        if !ringed.contains(r.id) { ringed.push(r.id) }
+      }
+      same("stop \{i}")
+    }
+    t.touch(0, 2.0, 2.0)
+    t.touch(2, 2.0, 2.0)
+    mobile_audit::walk_on(t, 2)
+    same("let go of")
+    if ringed.length() < least { wrong = "\{wrong}\n\{name}: \{ringed.length()} ringed" }
+    t.dispose()
+  }
+  debug_assert(wrong == "", wrong)
+}
+
+test "focus_ring: in a card that clips and is drawn off on its way, as far off as what it holds, the ring is round its control" {
+  let t = focus_ring_test_open(fn(p) {
+    let _ = p.box(fn(card : view::View) -> Unit {
+      let _ = card.fills_across(view::Live::Is(true)).clip().padding(view::Live::Is((16.0, 16.0, 16.0, 16.0))).drawn_off(view::Live::Is((0.0, 300.0)))
+      let _ = Button(card, label=fn() { "Send" }, on_press=fn() { () })
+    })
+  })
+  guard ui::view_tree() is Some(tree) else { return }
+  t.tab()
+  mobile_audit::walk_on(t, 2)
+  debug_assert(!tree.ring_inset_of(focus_ring_test_one(t, "Send").id), "within its edge")
+  t.dispose()
+}
+
+test "focus_ring: a group's capsule is made as the keys first come to each of it, laid out on that frame alone: from the second time on nothing is" {
+  let at = signals::signal(0)
+  let t = focus_ring_test_open(fn(p) { let _ = Segmented(p, labels=["Day", "Week"], selected=fn() { at.get() }, on_select=fn(i) { at.set(i) }, fill=true) })
+  t.tab()
+  mobile_audit::walk_on(t, 240)
+  for i, k in [ui::key_code_right, ui::key_code_left, ui::key_code_right, ui::key_code_left] {
+    t.key(k)
+    let _ = t.frame_as_host()
+    if i > 0 { debug_assert(t.frame_perf().tree_laid == 0, "move \{i}: \{t.frame_perf().tree_laid} laid out") }
+    mobile_audit::walk_on(t, 240)
+    let _ = focus_ring_test_one(t, "move \{i}")
+  }
+  t.dispose()
+}
