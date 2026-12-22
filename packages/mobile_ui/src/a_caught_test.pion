@@ -6,13 +6,15 @@ import "ui"
 import "view"
 
 ///| One thing that moves on its own on a screen of its own: `go` sends it off, `at` where it is drawn (points along its
-///| way), `finger` a point of the window on it as drawn, `ended` what the app has been told by then.
+///| way), `finger` a point of the window on it as drawn, `ended` what the app has been told by then, `elsewhere` the app
+///| sending it to another end.
 struct CaughtTest {
   t : ui::Tester
   go : () -> Unit
   at : () -> Double
   finger : () -> (Double, Double)
   ended : () -> String
+  elsewhere : () -> Unit
 }
 
 ///| The seven things that move on their own under a finger.
@@ -24,7 +26,7 @@ fn caught_test_of(name : String) -> CaughtTest {
     "dock window" => {
       let host = DockWindowHost::new()
       let t = dock_window_test_phone(host)
-      CaughtTest::{ t, go: fn() { host.open() }, at: fn() { dock_window_test_now().1 }, finger: fn() { (200.0, 845.0) }, ended: fn() { if host.state() == DockWindowState::Expanded { "open" } else { "not" } } }
+      CaughtTest::{ t, go: fn() { host.open() }, at: fn() { dock_window_test_now().1 }, finger: fn() { (200.0, 845.0) }, ended: fn() { if host.state() == DockWindowState::Expanded { "open" } else { "not" } }, elsewhere: fn() { host.minimize() } }
     }
     "nav out" | "nav in" => {
       let nav = nav::NavController::new("root", "Inbox")
@@ -40,6 +42,7 @@ fn caught_test_of(name : String) -> CaughtTest {
         at: fn() { let x = nav_stack_test_x(t, "Detail page"); if x < 0.0 { 393.0 + mobile_tokens::page_x } else { x } },
         finger: fn() { (200.0, 400.0) },
         ended: fn() { "\{nav.depth()}" },
+        elsewhere: fn() { let _ = nav.pop() },
       }
     }
     "segmented" => {
@@ -54,10 +57,12 @@ fn caught_test_of(name : String) -> CaughtTest {
         at: fn() { pill(t).x },
         finger: fn() { let d = pill(t); (d.x + d.w / 2.0, d.y + d.h / 2.0) },
         ended: fn() { "" },
+        elsewhere: fn() { chosen.set(1) },
       }
     }
     "slide action" => {
-      let t = ui::Tester::tree(w=393.0, h=852.0, slide_action_test_screen(false, false, fn(p) { let _ = SlideAction(p, title=fn() { "Slide to pay" }, on_confirm=fn() { () }) }))
+      let paid = signals::signal(false)
+      let t = ui::Tester::tree(w=393.0, h=852.0, slide_action_test_screen(false, false, fn(p) { let _ = SlideAction(p, title=fn() { "Slide to pay" }, on_confirm=fn() { () }, pending=fn() { paid.get() }) }))
       let knob = fn() { let k = slide_action_test_parts(t, mobile_tokens::Theme::light()).1; (k.x + k.w / 2.0, k.y + k.h / 2.0) }
       CaughtTest::{
         t,
@@ -73,13 +78,16 @@ fn caught_test_of(name : String) -> CaughtTest {
         at: fn() { knob().0 },
         finger: knob,
         ended: fn() { "" },
+        elsewhere: fn() { paid.set(true) },
       }
     }
     "swipe row" => {
       let side = signals::signal("")
+      let rows = SwipeHost::new()
       let t = swipe_test_page(fn(col) {
         let _ = SwipeRow(
           col,
+          host=rows,
           trailing=[swipe_action(label="Archive", icon="archive", tone=SwipeActionTone::SwipeAccent, on_press=fn() { () })],
           on_open=fn(s) { side.set(if s == headless_core::SwipeSide::Trailing { "open" } else { "shut" }) },
           children=fn(r) { let _ = ListRow(r, title=fn() { "Quarterly Notes" }, icon="file-text") },
@@ -98,17 +106,18 @@ fn caught_test_of(name : String) -> CaughtTest {
         at: fn() { swipe_test_text_x(t, "Quarterly Notes").unwrap_or(-1000.0) },
         finger: fn() { (200.0, 96.0) },
         ended: fn() { side.untracked() },
+        elsewhere: fn() { rows.close_all() },
       }
     }
     "slider" => {
       let v = signals::signal(0.1)
       let t = m_slider_test_tree(v)
       let knob = fn() { let (_, _, k) = m_slider_test_parts(t, mobile_tokens::Theme::light()); (k.x + k.w / 2.0, k.y + k.h / 2.0) }
-      CaughtTest::{ t, go: fn() { v.set(0.9) }, at: fn() { knob().0 }, finger: knob, ended: fn() { "\{v.untracked()}" } }
+      CaughtTest::{ t, go: fn() { v.set(0.9) }, at: fn() { knob().0 }, finger: knob, ended: fn() { "\{v.untracked()}" }, elsewhere: fn() { v.set(0.3) } }
     }
     _ => {
       let ph = swipe_tabs_test_phone()
-      CaughtTest::{ t: ph.t, go: fn() { ph.chosen.set(2) }, at: fn() { swipe_tabs_test_pill(ph.t).0 }, finger: fn() { (200.0, 500.0) }, ended: fn() { "\{ph.chosen.untracked()}" } }
+      CaughtTest::{ t: ph.t, go: fn() { ph.chosen.set(2) }, at: fn() { swipe_tabs_test_pill(ph.t).0 }, finger: fn() { (200.0, 500.0) }, ended: fn() { "\{ph.chosen.untracked()}" }, elsewhere: fn() { ph.chosen.set(1) } }
     }
   }
 }
@@ -193,6 +202,44 @@ test "a_caught: whatever moves on its own, caught by a finger at its first frame
   }
 }
 
+test "a_caught: whatever moves on its own, sent elsewhere by the app while a finger holds it, tapped or held, ends where the app sent it" {
+  let ms = 16.0
+  for name in caught_test_names {
+    // (a page caught going out is taken back as it is caught: on the stack already, there is nowhere else to send it)
+    if name == "nav out" { continue }
+    // (`held` ms of a finger from midway; `None`: none)
+    let ends = fn(held : Option[Double]) {
+      let c = caught_test_of(name)
+      let t = c.t
+      t.set_frame_period(ms)
+      t.frames(3, ms~)
+      (c.go)()
+      t.frames(4, ms~)
+      let (x, y) = (c.finger)()
+      if held is Some(_) { t.touch_raw(0, 1, x, y, t.time()) }
+      (c.elsewhere)()
+      match held {
+        Some(h) => {
+          t.frames((h / ms).to_int(), ms~)
+          t.touch_raw(2, 1, x, y, t.time())
+        }
+        None => ()
+      }
+      t.frames(80, ms~)
+      let out = ((c.at)(), (c.ended)())
+      t.dispose()
+      out
+    }
+    let own = ends(None)
+    for held in [0.0, 160.0] {
+      // (a slider's knob sent off from under a finger that stays: lifted, it is a tap on the track there)
+      if name == "slider" && held > 0.0 { continue }
+      let by = ends(Some(held))
+      debug_assert((by.0 - own.0).abs() < 0.6 && by.1 == own.1, "\{name}, held \{held}ms: ends at \{by.0} \{by.1}, by itself \{own.0} \{own.1}")
+    }
+  }
+}
+
 test "a_caught: a button in a window caught on its way up docks it: what the press did is never fought, however long it was held" {
   for held in [0, 1, 30] {
     let host = DockWindowHost::new()
@@ -217,5 +264,112 @@ test "a_caught: a button in a window caught on its way up docks it: what the pre
     debug_assert(host.state() == DockWindowState::Docked && top > 700.0, "held \{held} frames: docked, its top at \{top}")
     mobile_audit::assert_idle_quiet(t, label="docked by its button")
     t.dispose()
+  }
+}
+
+///| A finger put down on `x`, `y` and lifted `held` ms later, frames drawn meanwhile as a host does (`p` ms apart).
+fn caught_test_press(t : ui::Tester, x : Double, y : Double, held : Double, p : Double) -> Unit {
+  t.touch_raw(0, 1, x, y, t.time())
+  let whole = (held / p).floor().to_int()
+  t.frames(whole, ms=p)
+  let left = held - whole.to_double() * p
+  t.advance(left)
+  t.touch_raw(2, 1, x, y, t.time())
+  t.frame(ms=p - left)
+}
+
+///| A window opening whose button docks (`"dock"`) or closes (`"close"`) it, or a segmented switch going to its last
+///| (`"segmented"`), at `hz`: part of the way there the button, or the middle segment, is pressed `held` ms, or, `None`,
+///| the app says the same itself at that moment. Where it stood the two frames before, then each frame from there; it
+///| ends where it was sent, still.
+fn caught_test_sent(kind : String, hz : Double, held : Option[Double]) -> Array[Double] {
+  let p = 1000.0 / hz
+  let host = DockWindowHost::new()
+  let chosen = signals::signal(0)
+  let put_away = fn() { if kind == "dock" { host.minimize() } else { host.close() } }
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) {
+    chips_test_screen(root, false, false, fn(r) {
+      if kind == "segmented" {
+        switch_of(r, chosen, ["Chats", "Sources", "Files"])
+      } else {
+        let _ = DockWindow(r, host~, title=fn() { "Notes" }, content=fn(v) { let _ = Button(v, label=fn() { "Put away" }, on_press=put_away) })
+      }
+    })
+  })
+  t.set_frame_period(p)
+  t.frames(3, ms=p)
+  let at = fn() { if kind == "segmented" { pill(t).x } else { host.seen.v.1 } }
+  let mut before = at()
+  if kind == "segmented" {
+    chosen.set(2)
+    // (till the capsule is over the middle one's middle)
+    let (mx, _) = middle_of(t, view::Role::Radio, "Sources")
+    while pill(t).x + pill(t).w < mx + 6.0 {
+      before = at()
+      t.frame(ms=p)
+    }
+  } else {
+    host.open()
+    for _i = 0; _i < (hz / 15.0).to_int(); _i = _i + 1 {
+      before = at()
+      t.frame(ms=p)
+    }
+  }
+  let out = [before, at()]
+  match held {
+    Some(ms) => {
+      let (x, y) = if kind == "segmented" { middle_of(t, view::Role::Radio, "Sources") } else { middle_of(t, view::Role::Button, "Put away") }
+      t.touch_raw(0, 1, x, y, t.time())
+      let whole = (ms / p).floor().to_int()
+      for _i = 0; _i < whole; _i = _i + 1 {
+        t.frame(ms=p)
+        out.push(at())
+      }
+      let left = ms - whole.to_double() * p
+      t.advance(left)
+      t.touch_raw(2, 1, x, y, t.time())
+      t.frame(ms=p - left)
+    }
+    None => {
+      if kind == "segmented" { chosen.set(1) } else { put_away() }
+      t.frame(ms=p)
+    }
+  }
+  out.push(at())
+  for _i = 0; _i < (hz * 1.2).to_int(); _i = _i + 1 {
+    t.frame(ms=p)
+    out.push(at())
+  }
+  let tag = "\{kind} \{hz}Hz held \{held.unwrap_or(-1.0)}ms"
+  match kind {
+    "dock" => debug_assert(host.state() == DockWindowState::Docked && host.is_open() && host.seen.v.1 > 700.0, "\{tag}: docked, its top at \{host.seen.v.1}")
+    "close" => debug_assert(!host.is_open(), "\{tag}: closed and gone")
+    _ => {
+      let s = t.all(view::Role::Radio, label="Sources")[0].rect
+      debug_assert(chosen.untracked() == 1 && (pill(t).x - s.0).abs() < 0.5, "\{tag}: under the one chosen: \{chosen.untracked()} \{pill(t).x}")
+    }
+  }
+  mobile_audit::assert_idle_quiet(t, label=tag)
+  t.dispose()
+  out
+}
+
+test "a_caught: a tap no frame of a 60Hz screen shows, on a control of what it catches that sends it elsewhere, sends it as the app would by itself, as fast as it went, never from a stand: a window docked or closed, a segment chosen, held 0, 2, 5 or 50 ms, at 60 and 240Hz" {
+  for kind in ["dock", "close", "segmented"] {
+    for hz in [60.0, 240.0] {
+      let own = caught_test_sent(kind, hz, None)
+      let speed = (own[1] - own[0]).abs()
+      debug_assert(speed > 1.0, "\{kind} \{hz}Hz: under way: \{speed} a frame")
+      for held in [0.0, 2.0, 5.0, 50.0] {
+        let by = caught_test_sent(kind, hz, Some(held))
+        if held > mobile_tokens::press_seen_ms { continue }
+        for i = 0; i < 8; i = i + 1 {
+          // (no farther off than it would have gone, twice over, while held)
+          let off = (by[i] - own[i]).abs()
+          let most = 2.0 * speed * held * hz / 1000.0 + 0.5
+          debug_assert(off <= most, "\{kind} \{hz}Hz held \{held}ms, frame \{i}: \{by[i]}, by itself \{own[i]} (\{most} off at most)")
+        }
+      }
+    }
   }
 }
