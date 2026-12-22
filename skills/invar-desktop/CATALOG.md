@@ -665,7 +665,7 @@ written leading-dot: `kind={.Outline}`.
 | `SonnerPosition` | `TopLeft` · `TopCenter` · `TopRight` · `BottomLeft` · `BottomCenter` · `BottomRight` |
 | `TableAlign` | `Start` · `Middle` · `End` |
 | `TabsLook` | `Underline` · `Pill` |
-| `Ink` | `Primary` · `Secondary` · `Tertiary` · `Accent` · `Danger` · `Positive` · `Warning` · `OnAccent` · `OnAccentFill` · `OnInk` |
+| `Ink` | `Primary` · `Secondary` · `Tertiary` · `Accent` · `Danger` · `Positive` · `Warning` · `OnAccent` · `OnDanger` · `OnPositive` · `OnWarning` · `OnMedia` · `OnChosen` · `OnAccentFill` · `OnInk` |
 | `Lines` | `One` · `Clip` · `Max(Int)` · `Wrap` |
 | `ToastKind` | `Plain` · `Info` · `Success` · `Warning` · `Danger` · `Loading` |
 | `ToggleVariant` | `Default` · `Outline` |

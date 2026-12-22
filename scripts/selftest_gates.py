@@ -10,8 +10,11 @@ Runs:
        PR commit with "open" is RED, all history rejects "iconists"
      - `check_invar_rev.py`: residual external `AFK-surf/invar-mobile` (with or without `.git`) in manifest or lock is RED
      - `check_color.py`: a palette kept two ways and a hex colour in the libraries are RED; black, white, seeds GREEN
+     - `check_doc_colors.py`: a stale, an unplaced and a lost figure and a WCAG ratio on an `Lc` floor are RED; `--write`
+       puts a stale one right
      - `gates.sh`: `--scope` / `--changed-from` CLI validation + `derive_scope` (including `--no-renames` cross-paradigm `git mv`)
 """
+import contextlib
 import io
 import os
 from pathlib import Path
@@ -26,6 +29,7 @@ if SCRIPT_DIR not in sys.path:
 
 import check_color
 import check_cross_paradigm
+import check_doc_colors
 import check_invar_rev
 import selftest_desktop_gates
 import selftest_mobile_gates
@@ -382,6 +386,39 @@ def test_color_gate():
                 assert len(found) == 1 and want in found[0], f"expected {want}, got {found}"
 
 
+def test_doc_color_gate():
+    ink, good = "0x1A2B3CFFL", "| `Ink` | `#1A2B3C`, Lc 98 | held to Lc 60; the seed is `#4A154B`\n"
+    rows = [
+        ("given", "", ["#4A154B"], 1),
+        ("floor", "", ["num(60.0)"], 2),
+        ("at", "| `Ink` |", [ink, "lc(a, b)"], 3),
+    ]
+    values = {ink: str(int(ink[:-1], 16)), "lc(a, b)": "97.6", "num(60.0)": "60"}
+    cases = [
+        (good, None),
+        (good.replace("1A2B3C", "1A2B3D"), "DOC_COLOR_STALE"),
+        (good.replace("98", "97"), "DOC_COLOR_STALE"),
+        (good + "and `#0285FF`\n", "DOC_COLOR_UNKNOWN"),
+        (good + "and Lc 75\n", "DOC_COLOR_UNKNOWN"),
+        (good.replace("| `Ink`", "| `Words`"), "DOC_COLOR_LOST"),
+        (good + "contrast(th.ink, th.canvas) >= contrast_ink\n", "DOC_COLOR_RATIO"),
+    ]
+    root = check_doc_colors.ROOT
+    try:
+        for text, want in cases:
+            with tempfile.TemporaryDirectory() as td:
+                check_doc_colors.ROOT = td
+                write_tree(Path(td), {"a.md": text})
+                found, _ = check_doc_colors.look_over("a.md", rows, values, False)
+                assert (want in found[0]) if want else not found, f"expected {want}, got {found}"
+                if want == "DOC_COLOR_STALE":
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        check_doc_colors.look_over("a.md", rows, values, True)
+                    assert (Path(td) / "a.md").read_text(encoding="utf-8") == good, "--write left a stale figure"
+    finally:
+        check_doc_colors.ROOT = root
+
+
 def main():
     print("=== [1/3] selftest_desktop_gates ===")
     rc_d = selftest_desktop_gates.main()
@@ -394,6 +431,7 @@ def main():
     print("=== [3/3] unified monorepo gates ===")
     unified = [
         ("one OKLCH palette (COLOR_PALETTE_DRIFT, COLOR_HEX)", test_color_gate),
+        ("doc colours (DOC_COLOR_STALE, _UNKNOWN, _LOST, _RATIO, --write)", test_doc_color_gate),
         ("cross-paradigm isolation (DEP_CROSS_PARADIGM, aliases, transitive bridge, no-.git)", test_cross_paradigm_gate),
         ("unified hygiene merge history (legacy tip, refs/pull/N/merge RED, iconists RED)", test_unified_hygiene_merge_history),
         ("invar_rev forbids retired invar-mobile (with and without .git)", test_invar_rev_forbids_retired_mobile_git),

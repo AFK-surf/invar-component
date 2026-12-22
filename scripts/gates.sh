@@ -278,6 +278,11 @@ task_static_gates_all() {
   python3 scripts/selftest_gates.py
 }
 
+# On its own: with a cold compiler cache it builds the tokens (seconds), so it runs beside the script gates.
+task_doc_colors() {
+  python3 scripts/check_doc_colors.py
+}
+
 task_playground_checks_only() {
   if [ -f packages/playground/registry.py ]; then
     echo "+ python3 packages/playground/registry.py"
@@ -373,6 +378,7 @@ echo "[gates] batch-1 (preflight, scope=${scope}): $(( $(date +%s) - t1 ))s"
 # --- Batch 2: parallel read-only gates (full static python gates + scoped wasm32/tool/playground checks) ---
 t2="$(date +%s)"
 spawn_task "static_gates_all" task_static_gates_all
+spawn_task "doc_colors" task_doc_colors
 case "$scope" in
   all)
     spawn_task "desktop_wasm_and_tools" task_desktop_wasm_and_tools
