@@ -25,6 +25,9 @@ FACES = {
     "nunito": {},
     "bricolage": {"opsz": 24, "wdth": 100},
 }
+# A word space wider than the face's own, where that is too narrow to tell words apart at an interface's sizes
+# (Plus Jakarta Sans: 0.17 em), in thousandths of an em.
+SPACE = {"jakarta": 240}
 KEPT = [*range(0x20, 0x7F), *range(0xA0, 0x100), 0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D,
         0x2022, 0x2026, 0x20AC, 0x2190, 0x2191, 0x2192, 0x2193, 0x2212, 0x00D7]
 
@@ -38,11 +41,16 @@ def main():
         weights = (max(400, axis.minValue), min(800, axis.maxValue))
         opts = subset.Options()
         opts.hinting = False
-        opts.layout_features = ["kern", "mark", "ccmp", "locl", "liga", "calt", "tnum"]
+        # (no `calt`: Plus Jakarta Sans turns a hyphen beside a figure into a minus, "30-day" set as "30 -day")
+        opts.layout_features = ["kern", "mark", "ccmp", "locl", "liga", "tnum"]
         opts.notdef_outline = True
         cut = subset.Subsetter(opts)
         cut.populate(unicodes=KEPT)
         cut.subset(font)
+        if name in SPACE:
+            for code in (0x20, 0xA0):
+                glyph = font.getBestCmap()[code]
+                font["hmtx"][glyph] = (SPACE[name] * font["head"].unitsPerEm // 1000, 0)
         font = instancer.instantiateVariableFont(font, {**held, "wght": weights})
         font.flavor = "woff2"
         font.save(out / f"{name}.woff2")
