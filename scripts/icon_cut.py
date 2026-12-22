@@ -14,6 +14,7 @@ from icon_geom import belt, chain, circle_arc, fillet_chain, line
 PEN = 1.5      # the line that draws the object
 AIR = 1.       # the gap between two plates, and the width of a fine line
 HALO = AIR+PEN/2  # the same gap, measured to the axis of a pen line
+SLASH = "X", 0, AIR, [(2.375, 2.375), (13.625, 13.625)]  # off: joined on the upper side, clear by AIR on the lower
 TIP = .5       # ink ends in a circle no smaller than the end of a fine line
 EASE = .25     # what is taken off a corner that a cut leaves behind
 
@@ -390,6 +391,18 @@ def almond(cx, cy, half, r, angle=0):
     """What two circles of radius r share: pointed, `half` long each way."""
     d = sqrt(r*r-half*half)
     return turn(common(disc(cx, cy-d, r), disc(cx, cy+d, r)), angle, (cx, cy))
+
+
+def oval(cx, cy, half, flat, r, tall=0.):
+    """A circle seen from the side: two arcs of radius flat, turned in at the ends by two of r.
+    With `tall` it is the drum that stands under that face."""
+    c = half-r
+    d = sqrt((flat-r)**2-c*c)
+    a = atan2(d, c)
+    top, low = cy, cy+tall
+    side = [[("L", (cx+half, top), (cx+half, low))], [("L", (cx-half, low), (cx-half, top))]] if tall else [[], []]
+    return [[("A", (cx-c, top), r, pi, a), ("A", (cx, top+d), flat, pi+a, pi-2*a), ("A", (cx+c, top), r, -a, a), *side[0],
+             ("A", (cx+c, low), r, 0., a), ("A", (cx, low-d), flat, a, pi-2*a), ("A", (cx-c, low), r, pi-a, a), *side[1]]]
 
 
 def grow(shape, d=AIR):

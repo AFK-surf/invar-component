@@ -13,7 +13,7 @@ Construction helpers below compute points from proportions; no outline is copied
 """
 from math import cos, dist, hypot, pi, sin, sqrt, tan
 
-from icon_cut import HALO, box, cut, ease, grow, plates, rail, rails, shell, trim
+from icon_cut import HALO, SLASH, box, cut, ease, grow, plates, rail, rails, shell, trim
 from icon_geom import (belt, chain, circle_arc, clockwise_shell, concentric_clip,
                        fillet_chain, line as segment, valley)
 
@@ -78,17 +78,21 @@ class _Bez:
         return [f(p) for p in self.p] if f else list(self.p)
 
 
-def _hooks(r=2.5, far=5.3, near=1.2, stub=-4.4, curl=60):
+def _hooks(r=2.5, far=5.3, near=1.2, stub=-4.4, curl=60, struck=False):
     """Two open links on the rising diagonal, built from circular arcs and straight runs.
     Each turns in at its inner end and leaves its other run short, so the openings
-    alternate across the axis and the two ends keep a full stroke of air between them."""
+    alternate across the axis and the two ends keep a full stroke of air between them.
+    Struck, neither turns in: both run into the strike."""
     a0 = 90 - curl
     # Split each outer turn where the grid axes touch it, so every cubic node at an
     # extremum carries an axis-aligned tangent and square caps fit the keyline.
-    a = chain(circle_arc(-near, 0.0, r, a0, 90), segment((-near, r), (-far, r)),
+    turned = [circle_arc(-near, 0.0, r, a0, 90), segment((-near, r), (-far, r))], [circle_arc(near, 0.0, r, 180 + a0, 270), segment((near, -r), (far, -r))]
+    if struck:
+        turned = [segment((0, r), (-far, r))], [segment((0, -r), (far, -r))]
+    a = chain(*turned[0],
               circle_arc(-far, 0.0, r, 90, 135), circle_arc(-far, 0.0, r, 135, 225),
               circle_arc(-far, 0.0, r, 225, 270), segment((-far, -r), (stub, -r)))
-    b = chain(circle_arc(near, 0.0, r, 180 + a0, 270), segment((near, -r), (far, -r)),
+    b = chain(*turned[1],
               circle_arc(far, 0.0, r, 270, 315), circle_arc(far, 0.0, r, 315, 405),
               circle_arc(far, 0.0, r, 405, 450), segment((far, r), (-stub, r)))
     return _diag(a), _diag(b)
@@ -121,8 +125,7 @@ def _star(inner=0.47):
 
 def _pin(lean=45, cap=3.4, waist=2.1, guard=4.4, plate=7.7, gap=0.05, flare=2.3, reach=5.8):
     """A push pin leaned onto the diagonal: a flat cap, a waist, a wide guard, and a needle
-    welded into the guard. The shared strike of "pin-off" crosses it square through the
-    guard, leaving two whole pieces, the head and the needle."""
+    welded into the guard."""
     body = [(8 - cap, 1.0), (8 + cap, 1.0), (8 + waist, 3.2), (8 + waist, plate - flare),
             (8 + guard, plate), (8 - guard, plate), (8 - waist, plate - flare), (8 - waist, 3.2)]
     needle = [(8.0, plate + gap), (8.0, plate + gap + reach)]
@@ -135,21 +138,6 @@ def _pin(lean=45, cap=3.4, waist=2.1, guard=4.4, plate=7.7, gap=0.05, flare=2.3,
         body = [(8 + (x - cx) * k, 8 + (y - cy) * k) for x, y in body]
         needle = [(8 + (x - cx) * k, 8 + (y - cy) * k) for x, y in needle]
     return body, needle
-
-
-def _above_strike(pts, clear=2):
-    """The part of a closed outline that lies clear of the shared strike on
-    its upper right, so a solid leaves no sliver on the other side."""
-    side = lambda p: (p[0] - p[1]) / _R2 - clear
-    out = []
-    for p, q in zip(pts, pts[1:] + pts[:1]):
-        u, v = side(p), side(q)
-        if u >= 0:
-            out.append(p)
-        if u * v < 0:
-            t = u / (u - v)
-            out.append((p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t))
-    return out
 
 
 def _quill(tip=(5.6, 10.4), end=(14, 2), taper=3.5):
@@ -625,10 +613,12 @@ def draw(add):
     )
     add('thumbs-up', 'square',
         ('V', 0, 0, _thumb()[0]),
+        ('G', 0, 0, _thumb()[1]),
         solid=(('V', 0, 0, _thumb()[0]), ('G', 0, 0, _thumb()[1])),
     )
     add('thumbs-down', 'square',
         ('V', 0, 0, _thumb(True)[0]),
+        ('G', 0, 0, _thumb(True)[1]),
         solid=(('V', 0, 0, _thumb(True)[0]), ('G', 0, 0, _thumb(True)[1])),
     )
     add('grip-vertical', 'strip',
@@ -651,15 +641,19 @@ def draw(add):
         pivots=[(8, 8), (10, 10)],
         solid=(*plates(0, ease(cut(back, grow(front)), .5)), ('V', 0, 0, rail(front[0], True)), ('G', 1, 0, [(7.75, 10.25), (9.25, 11.75), (12.25, 8.25)])),
     )
+    link_a, link_b = _hooks(struck=True)
     add('link-off', 'tray',
         ('T', 0, 0, link_a),
         ('T', 1, 0, link_b),
-        ('X', 0, 1.25, [(2.375, 2.375), (13.625, 13.625)]),
+        SLASH,
     )
+    # A strike would run along the collar and leave two sticks that cross.
     add('pin-off', 'square',
-        ('P', 0, 0, clockwise_shell(fillet_chain(_above_strike(pin_body), 0.5, True))),
+        ('B', 0, 5, pin_body),
         ('L', 0, 0, pin_needle),
-        ('X', 0, 1.25, [(2.375, 2.375), (13.625, 13.625)]),
+        ('L', 1, 0, [(11.75, 11.75), (14.25, 14.25)]),
+        ('L', 1, 0, [(11.75, 14.25), (14.25, 11.75)]),
+        pivots=[(8, 8), (13, 13)],
     )
     add('highlighter', 'square',
         ('B', 0, 5, _highlighter()[0]),

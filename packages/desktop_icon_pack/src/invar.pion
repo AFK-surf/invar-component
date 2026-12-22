@@ -422,11 +422,19 @@ fn invar_seg_dist(p : (Double, Double), a : (Double, Double), b : (Double, Doubl
   (x*x+y*y).sqrt()
 }
 
+///| How far `p` lies to the left of the line from `a` to `b`, on a grid whose y points down.
+fn invar_left(p : (Double, Double), a : (Double, Double), b : (Double, Double)) -> Double {
+  let dx=b.0-a.0
+  let dy=b.1-a.1
+  let l=(dx*dx+dy*dy).sqrt()
+  if l<1.0e-6 {-1.0e6}else{((p.0-a.0)*dy-(p.1-a.1)*dx)/l}
+}
+
 ///| Linear zero of the signed distances on one short, already sampled edge.
 ///| The intersection stays between its endpoints and varies continuously.
-fn invar_crossing(o : (Double, Double), i : (Double, Double), a : (Double, Double), b : (Double, Double), d : Double) -> (Double, Double) {
-  let outer = invar_seg_dist(o,a,b)
-  let inner = invar_seg_dist(i,a,b)
+fn invar_crossing(o : (Double, Double), i : (Double, Double), a : (Double, Double), b : (Double, Double), d : Double, held : Double) -> (Double, Double) {
+  let left=held<d && invar_left(o,a,b)>=held
+  let (outer,inner,d)=if left {(invar_left(o,a,b),invar_left(i,a,b),held)}else{(invar_seg_dist(o,a,b),invar_seg_dist(i,a,b),d)}
   let t=if outer > inner { (outer-d)/(outer-inner) } else { 0.0 }
   (o.0+t*(i.0-o.0),o.1+t*(i.1-o.1))
 }
@@ -434,14 +442,16 @@ fn invar_crossing(o : (Double, Double), i : (Double, Double), a : (Double, Doubl
 ///| The closed outline `poly` with what lies within `d` of the segment `a`–`b` taken out of it: itself, closed, where
 ///| nothing of it is that near; otherwise the open runs left, each ending exactly where it meets that distance (so the
 ///| ends move on without a jump as the segment grows).
-pub fn invar_cut(poly : Array[(Double, Double)], a : (Double, Double), b : (Double, Double), d : Double,closed~ : Bool=true) -> Array[(Array[(Double, Double)], Bool)] {
+///| `held` is the distance kept on the left hand of the segment, seen from `a`. At nothing, that side runs up to the
+///| segment and ends under its ink.
+pub fn invar_cut(poly : Array[(Double, Double)], a : (Double, Double), b : (Double, Double), d : Double,closed~ : Bool=true,held~ : Double=d) -> Array[(Array[(Double, Double)], Bool)] {
   let n = poly.length()
   if n<2 { return [] }
   let outside=Array::make(n,false)
   let mut s = -1
   let mut all_out = true
   for i in 0..<n {
-    outside[i]=invar_seg_dist(poly[i],a,b)>=d
+    outside[i]=invar_seg_dist(poly[i],a,b)>=d || (held<d && invar_left(poly[i],a,b)>=held)
     if outside[i] {
       if s < 0 {
         s = i
@@ -466,11 +476,11 @@ pub fn invar_cut(poly : Array[(Double, Double)], a : (Double, Double), b : (Doub
     if po && qo {
       cur.push(q)
     } else if po {
-      cur.push(invar_crossing(p, q, a, b, d))
+      cur.push(invar_crossing(p, q, a, b, d, held))
       runs.push(cur)
       cur = []
     } else if qo {
-      cur = [invar_crossing(q, p, a, b, d), q]
+      cur = [invar_crossing(q, p, a, b, d, held), q]
     }
   }
   // (the last run ends where the first began: one run across the start)
@@ -516,7 +526,8 @@ fn invar_side(path : Array[Double],slash : Array[Double],side : Double,distance 
 
 ///| Split only the portion behind the travelling line. Keep the front
 ///| and the two sides in a single even-odd shape to avoid antialias seams.
-pub fn invar_strike(body : Array[Double],slash : Array[Double],progress : Double,distance : Double) -> Array[(Array[Double],Bool)] {
+///| `held` is the distance kept on the left hand of the line.
+pub fn invar_strike(body : Array[Double],slash : Array[Double],progress : Double,distance : Double,held~ : Double=distance) -> Array[(Array[Double],Bool)] {
   if body.length()<6 || slash.length()<4 { return [] }
   let dx=slash[2]-slash[0]
   let dy=slash[3]-slash[1]
@@ -526,7 +537,7 @@ pub fn invar_strike(body : Array[Double],slash : Array[Double],progress : Double
   let out : Array[(Array[Double],Bool)]=[]
   let back=if progress>=1.0 {body}else{invar_side(body,plane,1.0,0.0)}
   for side in [-1.0,1.0] {
-    let half=invar_side(back,slash,side,distance)
+    let half=invar_side(back,slash,side,if side<0.0 {held}else{distance})
     if half.length()>=6 {out.push((half,true))}
   }
   if progress<1.0 {
@@ -573,8 +584,10 @@ fn invar_break(path : Array[Double], closed : Bool, blade : Array[Double], gap :
 }
 
 ///| Clip all previously emitted rails and contours, preserving even-odd
-///| holes. A later badge or strike cannot clip its own ink.
-fn invar_clip(strokes : Array[(Array[Double],Bool)], fills : Array[(Array[Double],Bool)], pts : Array[Double], corner : Bool, width : Double, gap : Double, sharp : Bool, scale : Double) -> Unit {
+///| holes. A later badge or strike cannot clip its own ink. An outline stays
+///| joined to the strike on one side, so half of the object is still whole. A
+///| solid keeps clear of it on both, or the strike would melt into the body.
+fn invar_clip(strokes : Array[(Array[Double],Bool)], fills : Array[(Array[Double],Bool)], pts : Array[Double], corner : Bool, width : Double, gap : Double, sharp : Bool, scale : Double, solid~ : Bool=true) -> Unit {
   if pts.length()<4 || (pts[0]==pts[2] && pts[1]==pts[3]) {return}
   let next : Array[(Array[Double],Bool)]=[]
   for run in fills {
@@ -582,7 +595,8 @@ fn invar_clip(strokes : Array[(Array[Double],Bool)], fills : Array[(Array[Double
       let kept=invar_side(run.0,pts,-1.0,gap)
       if kept.length()>=6 {next.push((kept,true))}
     } else {
-      for kept in invar_strike(run.0,pts,1.0,invar_strike_gap(width*0.5,gap)) {next.push(kept)}
+      let d=invar_strike_gap(width*0.5,gap)
+      for kept in invar_strike(run.0,pts,1.0,d,held=if solid {d}else{0.0}) {next.push(kept)}
     }
   }
   fills.clear()
@@ -594,7 +608,7 @@ fn invar_clip(strokes : Array[(Array[Double],Bool)], fills : Array[(Array[Double
     } else {
       let contour=invar_cut_rail(run.0,scale,closed=run.1)
       let d=width+gap+(if sharp {width*0.25}else{0.0})
-      for kept in invar_cut(contour,(pts[0],pts[1]),(pts[2],pts[3]),d,closed=run.1) {
+      for kept in invar_cut(contour,(pts[0],pts[1]),(pts[2],pts[3]),d,closed=run.1,held=if solid {d}else{invar_strike_held(width,sharp)}) {
         let xy : Array[Double]=[]
         for v in kept.0 {xy.push(v.0);xy.push(v.1)}
         next.push((xy,kept.1))
@@ -623,6 +637,12 @@ fn invar_primitive(tag : Int) -> InvarPrimitive {
 ///| Clearance between the centreline and the clipped solid silhouette.
 pub fn invar_strike_gap(half : Double,gap : Double) -> Double {
   half+gap
+}
+
+///| Where a line that runs into the strike ends: on its axis, or a little before
+///| it when the end is square and its corners would come out behind.
+pub fn invar_strike_held(width : Double,sharp : Bool) -> Double {
+  if sharp {width*0.25}else{0.0}
 }
 
 fn invar_grid_ratio(square : Bool, level : Int) -> Double {
@@ -927,6 +947,8 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
   let fills : Array[(Array[Double],Bool)]=[]
   let cuts : Array[Array[Double]]=[]
   let half=width*0.5
+  // A solid with a body of its own is struck clear on both sides.
+  let mut body=false
   // Disjoint fixed frames, dots and straight dividers share one winding mask.
   // Keep the source rails for cuts, articulation and sharp expansion.
   let batch=frame/32%2==1 && !filled && !sharp && !rails && width>0.0 && width<=3.0*scale
@@ -950,6 +972,7 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
     let base=i+6
     i=base+4*n
     if n<2 || when==(if filled {1}else{2}) || (tag%32>=16 && part<0) || (part>=0 && part!=component) { continue }
+    if filled && role==Shell {body=true}
     let pts=Array::make(2*n,0.0)
     let bias=if primitive==Cubic {3.0}else{0.0}
     for j in 0..<n {
@@ -1070,7 +1093,7 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
       // A struck drawing keeps one weight, so its strike cuts every line alike.
       for run in fine {strokes.push(run)}
       fine.clear()
-      invar_clip(strokes,fills,pts,role==BreakAt,width,side,sharp,scale)
+      invar_clip(strokes,fills,pts,role==BreakAt,width,side,sharp,scale,solid=body)
       continue
     }
     let closed=role==Shell || role==Ring || role==Spot

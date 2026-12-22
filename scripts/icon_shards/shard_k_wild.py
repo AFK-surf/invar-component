@@ -1,5 +1,5 @@
 """Nature, the street, health and play: the last third of the fourth round."""
-from icon_cut import (AIR, PEN, almond, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rails, shell,
+from icon_cut import (PEN, almond, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rails, shell,
                       shift, turn)
 from icon_geom import circle_arc, fillet_chain, polar
 
@@ -23,9 +23,9 @@ def nature(add):
     fluke = ease(join(almond(11.25, 2.75, 2, 2.75, 35), almond(13.75, 2.75, 2, 2.75, -35)), .5)
     tail = pen((12.5, 10.5), (12.5, 4), part=1)
     add('whale', 'square', *shell(0, hull_), *plates(0, look), tail, *plates(1, fluke), pivots=[(8, 14)], solid=(*plates(0, cut(hull_, look)), tail, *plates(1, fluke)))
-    snout = cut(box(4.75, 8, 11.25, 12, 2), disc(6.75, 10, .75), disc(9.25, 10, .75))
+    snout = cut(box(4.25, 7.5, 11.75, 11.75, 2), disc(6.5, 9.625, .75), disc(9.5, 9.625, .75))
     face = ease(join(disc(8, 8.75, 6.25), *[poly([(8+s*7.25, 1.5), (8+s*2, 3.5), (8+s*6, 8)], [1, 0, 0]) for s in (1, -1)]), .5)
-    marked(add, 'pig', 'square', face, snout, disc(6, 6.25, .75), disc(10, 6.25, .75))
+    marked(add, 'pig', 'square', face, snout, disc(6, 6, .75), disc(10, 6, .75))
     rock = disc(5.25, 10.75, 4.25)
     tails = [pen((9.5, 6.5), (14.25, 1.75), part=1), pen((6.5, 4.5), (9.25, 1.75), part=1), pen((11.5, 9.5), (14.25, 6.75), part=1)]
     add('comet', 'diagonal', *shell(0, rock), *tails, pivots=[(8, 8), (8, 8)], solid=(*plates(0, rock), *tails))
@@ -47,10 +47,6 @@ def street(add):
     lamp = box(4, 5.25, 12, 12, [4, 4, .25, .25])
     rays = [pen(polar(8, 9, 6.25, a), polar(8, 9, 7.25, a), part=1) for a in (-90, -45, -135)]
     add('siren', 'square', *shell(0, lamp), pen((2.25, 14.25), (13.75, 14.25)), *rays, *plates(0, bar((8, 7.5), (8, 9.75))), pivots=[(8, 14), (8, 9)], solid=(*plates(0, cut(lamp, bar((8, 7.5), (8, 9.75)))), pen((2.25, 14.25), (13.75, 14.25)), *rays))
-    hub, tower = (8, 5.75), poly([(6, 7.5), (10, 7.5), (12, 15), (4, 15)], [.5, .5, .75, .75])
-    sails = [pen(*q, part=1) for q in (((4, 9.75), (12, 1.75)), ((12, 9.75), (4, 1.75)))]
-    hold = join(turn(bar((1.5, 5.75), (14.5, 5.75), PEN), 45, hub), turn(bar((1.5, 5.75), (14.5, 5.75), PEN), 135, hub))
-    add('windmill', 'square', *plates(0, *apart(ease(cut(tower, grow(hold)), .25))), *sails, pivots=[(8, 14), hub])
     nest = poly([(8, 1), (14, 6.5), (13, 14.5), (3, 14.5), (2, 6.5)], [.75, 1, 1, 1, 1])
     marked(add, 'birdhouse', 'upright', nest, disc(8, 7.75, 1.75), bar((6.75, 11.5), (9.25, 11.5)))
     cart = bend([(1.75, 1.75), (4, 1.75), (6.5, 11)], [0, 1, 0])
@@ -67,21 +63,14 @@ def health(add):
 
 def play(add):
     ball = disc(8, 8, 7)
-    add('baseball', 'disc', *shell(0, ball), *[('Q', 0, 0, circle_arc(x, 8, 5, a, b)) for x, a, b in ((-.25, -49, 49), (16.25, 131, 229))], solid=plates(0, *apart(ease(cut(ball, *[arc(x, 8, 5, a, b, AIR, False) for x, a, b in ((-.25, -70, 70), (16.25, 110, 250))])))))
     eight, eyes_ = ease(join(disc(8, 5.75, 2), disc(8, 9.75, 2.5)), .25), [disc(8, 5.75, 1), disc(8, 9.75, 1.5)]
     add('billiard-ball', 'disc', *shell(0, ball), *plates(1, cut(eight, *eyes_)), pivots=[(8, 8), (8, 8)], solid=(*plates(0, cut(ball, eight)), *plates(1, *eyes_)))
     add('shuttlecock', 'diagonal', *plates(1, *[shift(lean(p), -1.5, 1.5) for p in apart(ease(cut(poly([(5.5, 10.5), (2.25, 1.5), (13.75, 1.5), (10.5, 10.5)], 0), bar((7, 12), (5.75, 0)), bar((9, 12), (10.25, 0))), .25))]), *plates(0, shift(lean(ease(half_down(8, 11.5, 2.75), .5)), -1.5, 1.5)), pivots=[(8, 8), (5, 11)])
     bow = circle_arc(4.75, 11.25, 8, -103, 13)
     add('bow-and-arrow', 'diagonal', ('U', 0, 0, bow), *plates(0, bar(bow[0], bow[-1])), pen((1.75, 14.25), (13, 3), part=1), *plates(1, poly([(15, 1), (15, 5.5), (10.5, 1)], .75)), pivots=[(8, 8), (8, 8)])
-    tile = box(3.5, 1, 12.5, 15, 2)
-    pips = [disc(x, y, .75) for x, y in ((6.5, 4), (9.5, 6), (8, 11.25))]
-    add('domino', 'upright', *shell(0, tile), *plates(0, bar((4.25, 8), (11.75, 8)), *pips), solid=plates(0, *apart(ease(cut(tile, bar((0, 8), (16, 8)), *pips)))))
     case, arm_ = poly([(5, 1), (11, 1), (13.75, 15), (2.25, 15)], [1.25, 1.25, 1, 1]), turn(ease(join(bar((8, 13), (8, 5.5)), disc(8, 5.75, .75)), .25), 7, (8, 11.25))
     add('metronome', 'upright', *shell(0, case), *plates(0, bar((3.75, 11.75), (12.25, 11.75))), ('G', 1, 0, [(8, 11.5), (8.75, 5.75)]), *plates(1, disc(8.75, 5.75, .75)), pivots=[(8, 15)],
         solid=(*plates(0, *[p if i else ease(cut(p, arm_), .25) for i, p in enumerate(apart(ease(cut(case, bar((0, 11.75), (16, 11.75))))))]), *plates(1)))
-    blocks = [box(x, y, x+4, y+4, .5) for x, y in ((1, 9), (6, 9), (11, 9), (6, 4))]
-    cells = [box(x, y, x+5.5, y+5.5, .75) for x, y in ((1.25, 7.25), (5.25, 7.25), (9.25, 7.25), (5.25, 3.25))]
-    add('tetromino', 'strip', *[r for c in cells for r in shell(0, c)], solid=plates(0, *blocks))
 
 
 def draw(add):

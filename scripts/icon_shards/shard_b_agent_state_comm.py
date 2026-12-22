@@ -6,14 +6,14 @@ Arc angles are radians. Filled names reuse their base outline.
 Shared skeletons are built once below and reused, so every bubble, ring,
 slash and badge in this shard has the same bones.
 """
-from math import atan2, cos, degrees, dist, sin, sqrt, pi, radians, tan
+from math import atan2, cos, degrees, sin, sqrt, pi, radians, tan
 
 import icon_geom as geo
+from icon_cut import SLASH
 
 # The ring every status sits in. Its outside is the 14-unit keyline.
 RING = ('C', 0, 0, [(8, 8), (7, 0)])
 # The one slash every "-off" shares, with its clearance.
-SLASH = ('X', 0, 1.25, [(2.375, 2.375), (13.625, 13.625)])
 # The speech bubble: a 14 x 11.5 body with 3.25-unit corners; its lower left
 # corner is drawn out into a tail by two straight sides meeting at a small
 # round tip, the foot entering the tail through a concave fillet.
@@ -339,7 +339,7 @@ def draw(add):
     )
     add('eye', 'strip', ('V', 0, 0, _lens()), ('K', 0, 0, [(8, 8), (1.75, 0)]))
     add('eye-off', 'strip', ('V', 0, 0, _lens()), ('K', 0, 0, [(8, 8), (1.75, 0)]),
-        ('X', 2, 1.5, [(2.375, 2.375), (13.625, 13.625)]))
+        ('X', 2, *SLASH[2:]))
     add('zap', 'upright',
         ('B', 0, 4, [(10, 1), (2.25, 9.25), (6.9, 9.25), (6, 15), (13.75, 6.75), (9.1, 6.75)]),
     )
@@ -391,7 +391,7 @@ def draw(add):
         ('E', 0, 0, [(8, 8), (7, 7), (-pi / 2, 2 * pi)]),
         ('K', 1, 0, [(8, 8), (3.5, 0)]),
     )
-    add('status-offline', 'disc', RING, ('X', 0, 2, [(2.375, 2.375), (13.625, 13.625)]))
+    add('status-offline', 'disc', RING, SLASH)
     # Communication
     # People: a solid head over open shoulders. A ring for a head is a second
     # circle at the size of the stroke.
@@ -436,7 +436,7 @@ def draw(add):
     )
     add('archive', 'tray', *_archive(), solid=(*_archive_solid(), ('G', 0, 0, [(6.75, 9.75), (9.25, 9.75)])))
     add('bell', 'upright', BELL, CLAPPER, pivots=[(8, 1.75), (8, 12.5)])
-    add('bell-off', 'upright', BELL, CLAPPER, ('X', 2, 1.25, [(2.625, 2.375), (13.875, 13.625)]),
+    add('bell-off', 'upright', BELL, CLAPPER, ('X', 2, *SLASH[2:]),
         pivots=[(8, 1.75), (8, 12.5), (8, 8)])
     add('phone', 'square', ('V', 0, 0, _phone_outline()))
     add('video', 'strip',
@@ -475,7 +475,7 @@ def draw(add):
     add('mail-check', 'tray',
         ('A', 0, 11, [(1, 1.75), (14.5, 1.75), (14.5, 12.25), (1, 12.25)]),
         ('Q', 0, 0, geo.fillet_chain([(2, 4.5), (7.75, 7.75), (13.5, 4.5)], [0, 1.5, 0])),
-        ('J', 0, 2.5, [(7.25, 15.75), (15.75, 7.25)]),
+        ('J', 0, 2.5, [(6.75, 15.5), (15.5, 6.75)]),
         ('L', 1, 0, [(9.25, 12), (11.25, 14), (14.25, 10.25)]),
         pivots=[(8, 8), (11.75, 12.25)],
         # Flap and pocket are two plates, and the pocket is cut back for the tick.

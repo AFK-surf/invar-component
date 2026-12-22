@@ -4,7 +4,7 @@ Everything is cut from circles and lines. A sign that is only a line has one
 drawing for both fills; a thing with a face fills it and cuts its marks out.
 """
 from icon_cut import (AIR, PEN, apart, arc, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, rails, ribbon, round_, shell,
-                      sill, turn)
+                      turn)
 from icon_geom import circle_arc, fillet_chain, polar
 
 from .shard_e_world import bend, ring
@@ -61,8 +61,6 @@ def devices(add):
     add('satellite-dish', 'square', *shell(0, dish), feed, *plates(1, disc(12, 3, 1.75)), *legs, pivots=[(5.5, 14), (5.5, 14)], solid=(*plates(0, dish), feed, *plates(1, disc(12, 3, 1.75)), *legs))
     card = poly([(3, 1), (9.25, 1), (13, 4.75), (13, 15), (3, 15)], [2, .75, .75, 2, 2])
     marked(add, 'sim-card', 'upright', card, *apart(ease(cut(box(5.25, 7.5, 10.75, 12.5, .75), bar((8, 0), (8, 16))), .25)))
-    port = poly([(4, 7.25), (5.75, 7.25), (5.75, 5), (10.25, 5), (10.25, 7.25), (12, 7.25), (12, 11.5), (4, 11.5)], .25)
-    add('ethernet', 'square', *shell(0, box(1.5, 1.5, 14.5, 14.5, 2.5)), *plates(1, sill(port)), solid=(*plates(0, cut(box(1.5, 1.5, 14.5, 14.5, 2.5), port)), *plates(1)))
     eye = turn(box(1, 2.5, 12.25, 8, 1.25), 15, (7, 5.5))
     arm = [bend([(8, 8.5), (9, 12), (14.25, 12)], [0, 1, 0]), pen((14.25, 9.75), (14.25, 14.25))]
     add('cctv', 'square', *shell(1, eye), *plates(1, turn(bar((4.5, 5.25), (6, 5.25)), 15, (7, 5.5))), *arm, pivots=[(14, 12), (8, 8.5)], solid=(*plates(1, cut(eye, turn(bar((3.5, 5.4), (6, 5.4)), 15, (7, 5.5)))), *arm))
@@ -90,10 +88,6 @@ def devices(add):
 
 
 def places(add):
-    ingot = lambda x, y: poly([(x+1.75, y), (x+5.25, y), (x+7, y+5), (x, y+5)], [.5, .5, .75, .75])
-    bars = [ingot(4.5, 2.5), ingot(.75, 8.5), ingot(8.25, 8.5)]
-    add('gold-bar', 'square', *shell(1, bars[0]), *shell(0, bars[1]), *shell(0, bars[2]), pivots=[(8, 13), (8, 7)], solid=(*plates(1, bars[0]), *plates(0, *bars[1:])))
-    marked(add, 'podium', 'square', poly([(1, 7.75), (5, 7.75), (5, 2.5), (11, 2.5), (11, 9.75), (15, 9.75), (15, 14), (1, 14)], [.75, .5, .75, .75, .5, .75, .75, .75]), bar((8, 5.25), (8, 8.75)))
     block = box(3, 1, 13, 15, [1.5, 1.5, .5, .5])
     panes = [box(x, y, x+1.5, y+1.5, .25) for x in (5.5, 9) for y in (4, 7.25)]
     add('apartment', 'upright', *shell(0, block), *plates(1, *panes), pen((8, 11.75), (8, 14.25)), pivots=[(8, 15), (8, 6)], solid=(*plates(0, ease(cut(block, *panes, box(6.75, 11, 9.25, 17, 0)), .25)), *plates(1)))

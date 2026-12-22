@@ -268,7 +268,7 @@ MARKS = 6           # separate marks a reader can still count as one object
 DOT = .75           # smallest solid dot, in the 16-unit em
 CORNER = .30        # least softness: corner reach as a part of a frame's short edge
 # Objects that are a set of equal things, or a letter form built from strokes.
-MANY = {"loader": "spokes", "helicopter": "rotor, tail and skid", "corn": "kernels", "laurel": "leaves", "comb": "teeth", "blinds": "slats", "octopus": "arms", "bee": "wings and feelers", "crab": "limbs", "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes",
+MANY = {"baseball": "stitches", "volleyball": "seams", "loader": "spokes", "helicopter": "rotor, tail and skid", "corn": "kernels", "laurel": "leaves", "comb": "teeth", "blinds": "slats", "octopus": "arms", "bee": "wings and feelers", "crab": "limbs", "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes",
         "backlog": "dashes", "sun": "rays", "bug": "legs", "cpu": "pins",
         "grip-vertical": "grip", "move": "four heads", "keyboard": "keys",
         "workspace": "windows", "smile-plus": "face", "airdrop": "waves",
@@ -574,6 +574,24 @@ def stand(drawing):
             elif gap < AIR-.06:
                 slits.append((gap,i,j,p))
         errors += [f"a slit of {gap:.2f} near {p[0]:.1f},{p[1]:.1f}" for gap,i,j,p in slits if root(i) != root(j)]
+    return errors
+
+
+def swells(drawing, grown=1.22):
+    """A mark that swells stays inside its frame: one that stood clear of the
+    line does not run into it, and one that is fixed to it does not come out."""
+    frames = [[cubic(pts[i:i+4],t/8) for i in range(0,len(pts)-1,3) for t in range(8)]
+              for op,part,_,pts in drawing["parts"] if op == "V" and part == 0]
+    errors = []
+    for part in sorted({r[1] for r in drawing["parts"]}-{0}):
+        ink = [p for op,k,_,pts in drawing["parts"] if k == part for p in outline(op,pts)]
+        x,y = drawing["pivots"][part] if part < len(drawing["pivots"]) else (8,8)
+        peak = [(x+grown*(a-x),y+grown*(b-y)) for a,b in ink]
+        for loop in frames:
+            depth = lambda cloud: min((1 if within(p,loop) else -1)*min(segment(p,*e) for e in zip(loop,loop[1:]+loop[:1])) for p in cloud)
+            rest,out = depth(ink),depth(peak)
+            if (rest >= PEN+.4 and out < PEN+.1) or (0 <= rest < PEN and out < -.1):
+                errors.append(f"part {part} swells through its frame: {rest:.2f} from its edge at rest, {out:.2f} at the peak")
     return errors
 
 

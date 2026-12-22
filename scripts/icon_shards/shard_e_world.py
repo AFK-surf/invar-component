@@ -125,13 +125,6 @@ def commerce(add):
     add('store', 'square', *shell(1, awning), ('A', 0, 6, [(2.25, 6), (2.25, 15), (13.75, 15), (13.75, 6)]),
         ('A', 0, 3, [(5.5, 14.25), (5.5, 9.5), (10.5, 9.5), (10.5, 14.25)]), pivots=[(8, 11), (8, 1)],
         solid=(*plates(1, awning), *plates(0, ease(cut(box(2.25, 4, 13.75, 15, [0, 0, 1.25, 1.25]), grow(awning), door)))))
-    stripes = [box(x, 2.5, x+w, 13.5, .25) for x, w in ((1, 1), (3, 2), (6, 1), (8, 1), (10, 2), (13, 2))]
-    add('barcode', 'tray', *plates(0, *stripes))
-    finder = [(1, 1), (9, 1), (1, 9)]
-    bits = plates(1, *[box(x, y, x+1.5, y+1.5, .25) for x, y in ((9, 9), (13.5, 9), (11.25, 11.25), (9, 13.5), (13.5, 13.5))])
-    add('qr-code', 'square', *[r for x, y in finder for r in shell(0, box(x, y, x+6, y+6, 1.25))],
-        *plates(0, *[box(x+2.5, y+2.5, x+3.5, y+3.5, .25) for x, y in finder]), *bits, pivots=[(8, 8), (12, 12)],
-        solid=(*plates(0, *[cut(box(x, y, x+6, y+6, 1.25), box(x+2, y+2, x+4, y+4, .5)) for x, y in finder]), *bits))
     tines = poly([(1, 2.5), (5, 6.75), (8, 1.25), (11, 6.75), (15, 2.5), (13.5, 11.5), (2.5, 11.5)], [.75, .5, .75, .5, .75, .75, .75])
     band = bar((2.5, 14.25), (13.5, 14.25), PEN)
     add('crown', 'tray', *shell(0, tines), *plates(0, band), solid=plates(0, tines, band))

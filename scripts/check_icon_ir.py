@@ -102,6 +102,8 @@ def loose_hinges(gesture, masters):
             yield f"{name}: rocks about {len(set(map(tuple,drawing['pivots'])))} hinges"
         if word in ("Nudge","Apart","Bounce","Pulse","Blink","Sweep") and count == 1:
             yield f"{name}: {word} has no mark of its own to move"
+        elif word == "Pulse":
+            yield from (f"{name}: {e}" for e in icon_quality.swells(drawing))
 
 
 def inputs():

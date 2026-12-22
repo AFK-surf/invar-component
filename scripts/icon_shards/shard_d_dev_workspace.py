@@ -12,10 +12,11 @@ Shared skeleton of this shard:
 - solid marks (stars, bars, the urgent tile) cut their counters as even-odd
   spots, one stroke width wide.
 """
-from math import asin, atan2, cos, degrees, dist, pi, sin, sqrt
+from math import atan2, cos, degrees, dist, pi, sin, sqrt
 
 import icon_cut as C
 import icon_geom as G
+from icon_cut import SLASH
 
 NODE = 2.25
 WELD = 1.75
@@ -116,10 +117,6 @@ def draw(add):
         lean = degrees(atan2(f, sqrt(run)))
         return G.belt((*c, r), (*G.polar(*c, r - f, a1 - lean), f), (*c, 0) if a1 - a0 > 180 else
                       (*G.polar(*c, f * sqrt(2), (a0 + a1) / 2), f), (*G.polar(*c, r - f, a0 + lean), f))
-    add('chart-pie', 'disc',
-        ('V', 0, 0, sector((7.5, 8.5), 6.5, 0, 270, 1)),
-        ('V', 0, 0, sector((9.5, 6.5), 5.5, 270, 360, 1)),
-    )
     add('hash', 'square',
         ('L', 0, 0, [(6, 1.75), (4, 14.25)]),
         ('L', 0, 0, [(12, 1.75), (10, 14.25)]),
@@ -286,13 +283,12 @@ def draw(add):
         ('P', 1, 0, shell(star(11.25, 4.75, 3, 0.5))),
         ('P', 1, 0, shell(star(4, 3.25, 1.5, 0.5))),
     )
-    # Struck, the near half of every wave falls to crumbs: one long arc each
-    # side of the slash and a whole source say the same thing.
+    # The inner wave starts on the strike: what is left of it below is a crumb.
     add('wifi-off', 'strip',
-        ('E', 0, 0, [(8, 11.75), (8.25, 8.25), (-0.47 * pi, 0.25 * pi)]),
-        ('E', 0, 0, [(8, 12.5), (5, 5), (-0.92 * pi, 0.24 * pi)]),
-        ('K', 0, 0, [(8, 12.875), (1, 0)]),
-        ('Z', 0, 1.25, [(2.375, 2.375), (13.625, 13.625)]),
+        ('E', 0, 0, [(8, 11.75), (8.75, 8.75), (-0.778 * pi, 0.556 * pi)]),
+        ('E', 0, 0, [(8, 11.75), (5.25, 5.25), (-0.548 * pi, 0.326 * pi)]),
+        ('K', 0, 0, [(8, 12.25), (1.25, 0)]),
+        ('Z', *SLASH[1:]),
     )
     add('code-xml', 'tray',
         ('L', 0, 0, [(4.25, 5), (1.75, 8), (4.25, 11)]),
@@ -344,18 +340,13 @@ def draw(add):
         ('L', 1, 0, [(12.5, 1.75), (12.5, 5.25)]),
         pivots=[(8, 8), (12.5, 3.5)],
     )
-    network = (
+    add('network-off', 'square',
         ('K', 0, 0, [(8, 2.75), (1.75, 0)]),
         ('L', 0, 0, [(8, 2.75), (8, 8)]),
-        ('L', 0, 0, [(2.75, 13.25), (2.75, 8), (13.25, 8), (13.25, 13.25)]),
+        ('U', 0, 0, G.fillet_chain([(2.75, 13.25), (2.75, 8), (12.5, 8), (12.5, 9)], [1.75, .75])),
         ('K', 0, 0, [(2.75, 13.25), (1.75, 0)]),
-        ('K', 0, 0, [(13.25, 13.25), (1.75, 0)]),
-    )
-    add('network-off', 'square',
-        ('K', 0, 0, [(8.25, 2.75), (1.75, 0)]),
-        ('U', 0, 0, G.fillet_chain([(2.75, 13.25), (2.75, 8), (8, 8)], [1.75])),
-        ('K', 0, 0, [(2.75, 13.25), (1.75, 0)]),
-        ('Z', 0, 1.25, [(2.375, 2.375), (13.625, 13.625)]),
+        ('L', 1, 0, [(11, 11.25), (14, 14.25)]),
+        ('L', 1, 0, [(11, 14.25), (14, 11.25)]),
     )
     # Three columns hung from one top line, each its own part; the corner
     # radius reaches half the width, so they read as stadia at R3.
@@ -365,7 +356,6 @@ def draw(add):
         *[('P', i, 0, shell(G.fillet_chain([(x, 1.5), (x + 2.5, 1.5), (x + 2.5, y), (x, y)], 1, closed=True)))
           for i, (x, y) in enumerate(((1.75, 14.5), (6.75, 8.5), (11.75, 11.5)))],
     )
-    dash = 0.42
     # Not started: the ring alone, in long dashes.
     add('backlog', 'disc', *[
         ('E', 0, 0, [(8, 8), (7, 7), (q * pi / 3 - 0.32, 0.64)]) for q in range(6)
@@ -382,15 +372,6 @@ def draw(add):
     add('cycle', 'disc',
         *cyc,
         ('K', 0, 0, [(8, 8), (1.0, 0)]),
-    )
-    add('roadmap', 'square',
-        ('L', 0, 0, [(1.75, 3.25), (8.25, 3.25)]),
-        ('L', 1, 0, [(4.75, 8), (11.25, 8)]),
-        ('L', 2, 0, [(7.75, 12.75), (14.25, 12.75)]),
-    )
-    add('milestone', 'square',
-        ('B', 0, 7, [(8, 1), (13.25, 6.25), (8, 11.5), (2.75, 6.25)]),
-        ('L', 0, 0, [(4.75, 14.25), (11.25, 14.25)]),
     )
     # A funnel narrowing to a spout, and what passes through below it.
     add('triage', 'tray',
@@ -490,12 +471,6 @@ def draw(add):
     add('checkpoint', 'square',
         ('B', 0, 9, [(8, 1), (15, 8), (8, 15), (1, 8)]),
         ('G', 1, 0, [(5.875, 8.25), (7.375, 9.75), (9.875, 6.75)]),
-    )
-    add('timeline', 'strip',
-        ('L', 0, 0, [(1.75, 8), (14.25, 8)]),
-        ('K', 0, 0, [(2.5, 8), (1.5, 0)]),
-        ('P', 0, 0, shell(G.fillet_chain([(8, 4.5), (11.5, 8), (8, 11.5), (4.5, 8)], 1, closed=True))),
-        ('K', 0, 0, [(13.5, 8), (1.5, 0)]),
     )
     add('diamond', 'square',
         ('B', 0, 9, [(8, 1), (15, 8), (8, 15), (1, 8)]),

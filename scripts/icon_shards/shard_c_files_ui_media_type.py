@@ -13,6 +13,7 @@ Shared skeletons, decided once and reused by every drawing below:
 from math import asin, atan2, cos, degrees, sin, tan, pi, radians
 
 import icon_cut as C
+from icon_cut import SLASH
 from icon_geom import (bearing, circle_circle_intersect, chain, circle_arc, circle_line_tangent, clockwise_shell, belt, valley,
                        fillet_chain, line, polar, stadium)
 
@@ -110,7 +111,6 @@ def _polar(cx, cy, r, deg):
 PAGE = [(2, 1), (9.5, 1), (14, 5.5), (14, 15), (2, 15)]
 FOLDER = [(1, 1.75), (6, 1.75), (8, 3.75), (15, 3.75), (15, 14.25), (1, 14.25)]
 FRAME = [(1, 2), (15, 2), (15, 14), (1, 14)]
-SLASH = ('X', 0, 1.25, [(2.375, 2.375), (13.625, 13.625)])
 SPEAKER = [(1, 5), (3.5, 5), (7.25, 2), (7.25, 14), (3.5, 11), (1, 11)]
 
 
@@ -129,8 +129,10 @@ def _wave(r, span, dx=0):
     return ('E', 0, 0, [(5.25 + dx, 8), (r + 0.75, r + 0.75), (radians(-span), radians(2 * span))])
 
 
-# The first wave keeps 1.5 of air from the cone in every member of the family.
-WAVES = (_wave(4.25, 32), _wave(6.5, 40), _wave(8.75, 42))
+# The first wave stands alike in every member of the family. One more keeps a
+# full pen of air from it, two more keep two thirds each.
+NEAR, FAR = _wave(4.25, 32), _wave(7.25, 42)
+LOUD = NEAR, _wave(6.75, 41), _wave(9.25, 43)
 
 
 def _pane(x0, x1, left):
@@ -539,12 +541,10 @@ def draw(add):
         ('L', 0, 0, [(6, 14.25), (10, 14.25)]),
     ]
     add('mic', 'upright', *((k, 1 if k == 'E' else part, side, pts) for k, part, side, pts in mic))
-    # The far side of the cradle would be a crumb past the strike: leave it out.
-    add('mic-off', 'upright', mic[0],
-        ('E', 0, 0, [(8, 6), (5.25, 5.25), (0.4 * pi, 0.6 * pi)]), *mic[2:], SLASH)
+    add('mic-off', 'upright', *mic, SLASH)
     add('volume', 'tray',
         _speaker(),
-        *((k, i + 1, side, pts) for i, (k, _, side, pts) in enumerate(WAVES[:2])),
+        *((k, i + 1, side, pts) for i, (k, _, side, pts) in enumerate((NEAR, FAR))),
     )
     # Muted is the driver with a cross where its waves were. A strike through
     # the waves leaves three crumbs.
@@ -619,11 +619,11 @@ def draw(add):
     )
     add('volume-high', 'tray',
         _speaker(),
-        *((k, min(i+1, 2), side, pts) for i, (k, _, side, pts) in enumerate(WAVES)),
+        *((k, min(i+1, 2), side, pts) for i, (k, _, side, pts) in enumerate(LOUD)),
     )
     add('volume-low', 'tray',
         _speaker(),
-        *((k, 1, side, pts) for k, _, side, pts in WAVES[:1]),
+        (NEAR[0], 1, *NEAR[2:]),
     )
     add('rewind', 'strip',
         ('B', 0, 5, [(15, 3), (8.5, 8), (15, 13)]),

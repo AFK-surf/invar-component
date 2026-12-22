@@ -26,6 +26,7 @@ from icon_shards import (
     shard_j_goods,
     shard_k_wild,
     shard_l_joined,
+    shard_m_named,
 )
 
 SHARDS = (
@@ -41,6 +42,7 @@ SHARDS = (
     shard_j_goods,
     shard_k_wild,
     shard_l_joined,
+    shard_m_named,
 )
 
 # Objects stand where the eye finds their middle; the generator seats them. The

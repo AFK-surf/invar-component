@@ -67,8 +67,6 @@ def food(add):
     leg = lean(round_((8, 3.75, 4.25), (8, 9.25, 1.75)))
     knuckle = lean(ease(join(box(7.25, 11.75, 8.75, 15, 0), disc(7, 15, 1.25), disc(9, 15, 1.25)), .25))
     add('drumstick', 'diagonal', *shell(0, leg), *plates(0, knuckle), solid=plates(0, cut(leg, lean(arc(8, 3.75, 2.5, 190, 280))), knuckle))
-    pop, stick = disc(8, 6, 5), ('L', 0, 0, [(8, 11), (8, 14.25)])
-    add('lollipop', 'upright', *shell(1, pop), ('Q', 1, 0, circle_arc(8, 6, 2, 180, 400)), stick, pivots=[(8, 15)], solid=(*plates(1, cut(pop, arc(8, 6, 2.25, 180, 400))), stick))
     cream = ease(join(box(1.75, 5, 14.25, 9.75, 2.25), disc(8, 5, 4)), .75)
     pleats = [bar((6.25, 10.5), (6.5, 14)), bar((9.75, 10.5), (9.5, 14))]
     add('cupcake', 'upright', *shell(1, cream), bend([(3.75, 9), (4.75, 14.25), (11.25, 14.25), (12.25, 9)], [0, 1, 1, 0]), *plates(0, *pleats), pivots=[(8, 15), (8, 9)],
@@ -91,8 +89,6 @@ def travel(add):
     fire, heart = round_((8, 7, 3), (8, 2, .75)), round_((8, 7.5, 1.25), (8, 5.5, .5))
     logs = [('L', 0, 0, [(2.5, 11.75), (13.5, 14.25)]), ('L', 0, 0, [(13.5, 11.75), (2.5, 14.25)])]
     add('campfire', 'square', *shell(1, fire), *logs, pivots=[(8, 14), (8, 10)], solid=(*plates(1, cut(fire, heart)), *logs))
-    hub = (8, 6.5)
-    add('wind-turbine', 'square', *plates(1, ease(join(disc(*hub, 1.25), *[turn(round_((8, 1.5, .5), (8, 5.5, 1)), a, hub) for a in (0, 120, 240)]))), pen((8, 9.5), (8, 14.25)), pen((5.5, 14.25), (10.5, 14.25)), pivots=[(8, 14), hub])
 
 
 def health(add):
@@ -117,16 +113,11 @@ def play(add):
     keys = box(1, 2, 15, 14, 2)
     marks = [join(box(x, 0, x+2.5, 8.75, 0), bar((x+1.25, 8), (x+1.25, 16), AIR, False)) for x in (4.25, 9.25)]
     add('piano', 'square', *shell(0, keys), *plates(0, *[ease(common(m, grow(keys, -.75))) for m in marks]), solid=plates(0, *apart(ease(cut(keys, *marks)))))
-    ball = disc(8, 8, 7)
-    add('volleyball', 'disc', *shell(0, ball), *[('Q', 0, 0, circle_arc(*polar(8, 8, 6.5, a), 6.5, a+122.5, a+180)) for a in (30, 150, 270)],
-        solid=plates(0, *apart(ease(cut(ball, *[arc(*polar(8, 8, 6.5, a), 6.5, a+80, a+184, AIR, False) for a in (30, 150, 270)])))))
     add('skateboard', 'strip', bend([(1.75, 5.25), (3.5, 7.25), (12.5, 7.25), (14.25, 5.25)], [0, 1.5, 1.5, 0]), *plates(1, disc(4.75, 10.5, 1.5), disc(11.25, 10.5, 1.5)), pivots=[(8, 8), (8, 10.5)])
     marked(add, 'whistle', 'square', ease(join(disc(5.75, 9.25, 4.75), poly([(5.75, 4.5), (15, 4.5), (15, 8), (9.5, 8), (8, 9)], [0, .5, .5, 0, 0]))), disc(5.75, 9.25, 1.75))
     stem = poly([(7.25, 6), (8.75, 6), (10.75, 15), (5.25, 15)], 0)
     leaf_, foot = round_((8, 1.5, .5), (11.25, 8.5, 3), (4.75, 8.5, 3)), poly([(7.25, 9.75), (8.75, 9.75), (10.75, 15), (5.25, 15)], .25)
     add('spade', 'upright', *shell(0, leaf_), *plates(0, foot), solid=plates(0, ease(join(leaf_, stem), .5)))
-    clover = ease(join(disc(8, 4.25, 3.25), disc(4.25, 9, 3.25), disc(11.75, 9, 3.25)), .5)
-    add('club', 'upright', *shell(0, clover), *plates(0, foot), solid=plates(0, ease(join(clover, stem), .5)))
     bag, tail_ = round_((8, 6.25, 5.25), (8, 10.75, 1)), fillet_chain([(8, 11.5), (8, 12.75), (9, 13.25), (8.75, 14.5)], [0, .5, .5, 0])
     add('balloon', 'upright', *shell(0, bag), ('Q', 1, 0, tail_), pivots=[(8, 7), (8, 12)], solid=plates(0, ease(join(cut(bag, arc(8, 6.25, 3.25, 190, 260)), ribbon(tail_)), .25)))
 

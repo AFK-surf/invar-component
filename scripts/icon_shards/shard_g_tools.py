@@ -118,10 +118,6 @@ def office(add):
     head = turn(box(4, 1.5, 12, 6.5, 1), 45)
     add('gavel', 'square', *shell(1, head), ('L', 1, 0, [along(-2.25), along(7)]), ('L', 0, 0, [(8.5, 14.25), (14.25, 14.25)]), pivots=[(3, 12)],
         solid=(*plates(1, gavel), ('L', 0, 0, [(8.5, 14.25), (14.25, 14.25)])))
-    wicks = [[(4.75, 1.75), (4.75, 4.5)], [(4.75, 11.5), (4.75, 13.25)], [(11.25, 2.75), (11.25, 4)], [(11.25, 9), (11.25, 14.25)]]
-    sticks = [box(2.5, 4, 7, 11.75, 1), box(9, 3.75, 13.5, 9.5, 1)]
-    add('chart-candles', 'square', *shell(0, sticks[0]), *shell(1, sticks[1]), *[('L', i//2, 0, w) for i, w in enumerate(wicks)],
-        solid=(*plates(0, sticks[0]), *plates(1, sticks[1]), *[('L', i//2, 0, w) for i, w in enumerate(wicks)]))
     axis = ('U', 0, 0, fillet_chain([(1.75, 1.75), (1.75, 14.25), (14.25, 14.25)], [0, 1.5, 0]))
     add('chart-scatter', 'square', axis, *[r for i, (x, y) in enumerate(((5.5, 10.25), (7.5, 5.75), (10.5, 9), (12.75, 3.5))) for r in plates(1+i//2, disc(x, y, 1.25))])
     for name, f in (('trending-up', lambda y: y), ('trending-down', lambda y: 16-y)):
@@ -134,8 +130,6 @@ def diagonal(*shapes):
 
 
 def tools(add):
-    edge = common(cut(box(1, 0, 10.5, 12.5, 0), disc(8.5, -2.5, 5.75), disc(8.5, 14.25, 5.75)), disc(8.75, 5.875, 7))
-    add('axe', 'diagonal', *shell(0, turn(ease(edge, .5), 45)), ('L', 0, 0, [along(.25), along(7.75)]), solid=plates(0, turn(ease(join(edge, box(7.25, .5, 8.75, 16.5, .75))), 45)))
     scoop = poly([(4.75, 9), (11.25, 9), (11.25, 13.5), (8, 17.75), (4.75, 13.5)], [.75, .75, 2, 1.25, 2])
     stem = ease(join(box(7.25, .5, 8.75, 9.5, 0), bar((5.75, .75), (10.25, .75), PEN)), .25)
     add('shovel', 'diagonal', *shell(0, turn(scoop, 45)), *plates(0, turn(ease(join(box(7.25, .5, 8.75, 9, 0), bar((5.75, .75), (10.25, .75), PEN)), .25), 45)),
