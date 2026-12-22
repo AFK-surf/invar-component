@@ -100,65 +100,126 @@ pub fn Tooltip(
     Some(f) => f
     None => fn() { text }
   }
-  let key = view::next_phys_id()
   parent.box(fn(wrap : view::View) -> Unit {
+    children(wrap)
     let g = match group {
       Some(g) => g
       None => tooltip_window_group(wrap)
     }
-    let off = fn() { disabled() || words() == "" }
-    let _ = wrap.keymap(view::Live::Is(view::Keymap::new(headless::tooltip_keys)))
-    children(wrap)
-    g.tips.trigger(wrap, key, within=true, disabled=off, open_delay_ms?=delay_ms)
-    let ways = FloatWays::new()
-    let reach = float_reach(ways, desktop_tokens::tooltip_max_w)
-    let open = fn() { g.is_open(key) }
-    wrap.reacts(open, at_start=false, fn(on : Bool) {
-      if on {
+    tip_line(wrap, g, side, layer).tells(wrap, words, disabled~, delay_ms?=delay_ms)
+  })
+}
+
+///| What a tip says of one control: its key in the group, the control, its words.
+struct TipOf {
+  key : Int
+  node : view::View
+  words : () -> String
+}
+
+///| One tip for any number of controls (a control's own, `Tooltip`; the one of all a sidebar's rail holds): the one
+///| pointed at says its words beside it. However many they are, one card is made (`tip_line`), and each is told to it
+///| (`TipLine::tells`).
+struct TipLine {
+  group : TipGroup
+  told : Map[Int, TipOf]
+  ///| The one it says now, or said last (as it goes).
+  at : signals::Signal[Option[TipOf]]
+  ways : FloatWays
+}
+
+///| The tip of the controls told to it, for as long as `owner` lives, on `side` of each, made in `layer` (else in a
+///| layer of its own over the whole window), one of what `g` shows at a time.
+fn tip_line(owner : view::View, g : TipGroup, side : TooltipSide, layer : Option[FloatLayer]) -> TipLine {
+  let ways = FloatWays::new()
+  let line = TipLine::{ group: g, told: Map::new(), at: signals::signal_ref(None), ways }
+  let reach = float_reach(ways, desktop_tokens::tooltip_max_w)
+  let shown = fn() -> Option[Int] {
+    match g.shown.get() {
+      Some(k) if line.told.contains(k) => Some(k)
+      _ => None
+    }
+  }
+  owner.reacts(shown, at_start=false, fn(now : Option[Int]) {
+    match now {
+      Some(k) => {
+        line.at.set(line.told.get(k))
         if g.tips.glided_from() is Some(_) {
           // (the pointer gone on from a neighbour's tip: this one whole in its place from its first frame, no way)
           ways.whole()
         } else {
-          ways.come(wrap, reach~)
+          ways.come(owner, reach~)
         }
-      } else if signals::untracked(fn() { g.shown.get() }) is Some(_) {
-        // (handed over to a neighbour, which shows at once: gone at once, never two)
-        ways.gone()
-      } else {
-        ways.go(wrap, reach~)
       }
-    })
-    // (a press anywhere while it shows closes it, as the pointer pressing its own control does)
-    wrap.reacts(fn() { wrap.window_downs() }, at_start=false, fn(_n : Int) {
-      if signals::untracked(open) {
-        g.tips.dismiss()
+      // (handed over to a neighbour, which shows at once: gone at once, never two)
+      None => if g.shown.untracked() is Some(_) { ways.gone() } else { ways.go(owner, reach~) }
+    }
+  })
+  // (a press anywhere while it shows closes it, as the pointer pressing its own control does)
+  owner.reacts(fn() { owner.window_downs() }, at_start=false, fn(_n : Int) {
+    if signals::untracked(shown) is Some(_) {
+      g.tips.dismiss()
+    }
+  })
+  let _ = owner.owns(fn() { ways.stop() })
+  // (made with what it is for and laid out once: coming and going lay nothing out)
+  float_host(owner, layer, fn(slot : view::View) -> Unit {
+    let words = fn() {
+      match line.at.get() {
+        Some(of) => (of.words)()
+        None => ""
       }
+    }
+    let _ = headless::tooltip_bubble(slot, words, fn(b : view::View) {
+      tooltip_card(b, fn() {
+        match line.at.get() {
+          Some(of) => of.node
+          None => owner
+        }
+      }, words, side, fn() { shown() is Some(_) }, ways)
     })
-    let _ = wrap.owns(fn() {
-      if g.shown.untracked() == Some(key) {
-        g.shown.set(None)
-      }
-      ways.stop()
-    })
-    // (made with its control and laid out once: coming and going lay nothing out)
-    float_host(wrap, layer, fn(slot : view::View) -> Unit {
-      let _ = headless::tooltip_bubble(slot, words, fn(b : view::View) {
-        tooltip_card(b, wrap, words, side, open, ways)
-      })
-    })
+  })
+  line
+}
+
+///| `node` told to the tip: pointed at (or what it holds), or the keyboard's focus on it, the tip says `words` beside
+///| it, unless `disabled` (followed) or there are none. Let go of with `node`.
+fn TipLine::tells(
+  self : TipLine,
+  node : view::View,
+  words : () -> String,
+  disabled~ : () -> Bool,
+  delay_ms? : Double,
+) -> Unit {
+  let of = TipOf::{ key: view::next_phys_id(), node, words }
+  self.told.set(of.key, of)
+  if self.at.untracked() is None {
+    self.at.set(Some(of))
+  }
+  let _ = node.keymap(view::Live::Is(view::Keymap::new(headless::tooltip_keys)))
+  self.group.tips.trigger(node, of.key, within=true, disabled=fn() { disabled() || words() == "" }, open_delay_ms?=delay_ms)
+  let _ = node.owns(fn() {
+    self.told.remove(of.key)
+    if self.group.shown.untracked() == Some(of.key) {
+      self.group.shown.set(None)
+    }
+    if self.at.untracked() is Some(now) && now.key == of.key {
+      self.ways.gone()
+      self.at.set(None)
+    }
   })
 }
 
-///| The card of a tip of `trigger` saying `words`, beside it on `side` where it has the room, drawn as `ways` say.
+///| The card of a tip of `trigger` (followed) saying `words`, beside it on `side` where it has the room, drawn as `ways` say.
 fn tooltip_card(
   b : view::View,
-  trigger : view::View,
+  trigger : () -> view::View,
   words : () -> String,
   side : TooltipSide,
   open : () -> Bool,
   ways : FloatWays,
 ) -> Unit {
-  let _ = float_beside(b, anchor=fn() { trigger.id() }, ways~, side=match side {
+  let _ = float_beside(b, anchor=fn() { trigger().id() }, ways~, side=match side {
     Above => view::Side::Top
     Below => view::Side::Bottom
     After => view::Side::Right
@@ -167,13 +228,13 @@ fn tooltip_card(
   // (whether it went under its control (beside it: past its end), as it is laid out: which way it rises toward it from)
   let under : signals::Ref[Bool] = signals::ref_new(side != TooltipSide::Above)
   let stop = b.on_layout(fn(x : Double, y : Double, w : Double, h : Double) {
-    let (ax, ay, aw, ah) = trigger.rect()
+    let (ax, ay, aw, ah) = signals::untracked(trigger).rect()
     under.v = if side == TooltipSide::After { x + w / 2.0 > ax + aw / 2.0 } else { y + h / 2.0 > ay + ah / 2.0 }
   })
   let _ = b.owns(stop)
   // (as wide as its words on a line, at most `tooltip_max_w` and the window less its edges: longer words wrap)
   let wide = fn() {
-    let most = trigger.window_w() - 2.0 * desktop_tokens::float_edge
+    let most = b.window_w() - 2.0 * desktop_tokens::float_edge
     let most = if most < desktop_tokens::tooltip_max_w { most } else { desktop_tokens::tooltip_max_w }
     let size = desktop_tokens::style_size_of(b, desktop_tokens::tooltip_style)
     let w = ui::measure_text_width(words(), size, weight=desktop_tokens::tooltip_weight).ceil() + 2.0 * desktop_tokens::tooltip_pad_x
