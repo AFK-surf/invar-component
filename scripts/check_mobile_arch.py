@@ -20,7 +20,8 @@ Enforces zero-tolerance rules (no baseline waiver file):
      `tray_out_ms` in `mobile_ui`); the two cross over one another (`step_crossfade`).
   8. Keys: a component's own keys are `View::on_focused_key`; `View::on_key`, the whole window's, only in the files of
      `WINDOW_KEY_WHITELIST` (`WINDOW_KEY`). The window's keymap is the app's: no component calls `View::keymap`, which
-     replaces the whole of it (`WINDOW_KEYMAP`).
+     replaces the whole of it (`WINDOW_KEYMAP`). What a pointer chooses is `on_pointer_moved`, never a reaction to
+     `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`).
   4. Production/test isolation: zero module-level mutable `Ref`/`Signal` state (including multiline bindings) or
      undocumented test-only hooks in non-test `.pion` files.
 
@@ -137,6 +138,9 @@ WINDOW_KEY_WHITELIST = {"base.pion", "dock_window.pion", "fab.pion", "tooltip.pi
 
 # A window has one keymap and `View::keymap` replaces the whole of it: it is the app's to say, in no file of ours.
 WINDOW_KEYMAP_RE = re.compile(r"\.keymap\s*\(")
+
+# `pointed()` turns true too as a row is scrolled under a pointer that stays still: nothing is chosen by it.
+POINTER_STILL_RE = re.compile(r"\breacts\s*\(\s*fn\s*\(\s*\)\s*\{[^{}]*\bpointed\s*\(\s*\)")
 
 
 def parse_manifest_deps(toml_path):
@@ -339,6 +343,7 @@ def check_window_usage(root):
     rules = [
         (WINDOW_SIZE_RE, WINDOW_SIZE_WHITELIST, "OVERLAY_WINDOW_SIZE", "outside WINDOW_SIZE_WHITELIST (use `base_overlay_room` / `base_overlay_size`)"),
         (WINDOW_KEY_RE, WINDOW_KEY_WHITELIST, "WINDOW_KEY", "outside WINDOW_KEY_WHITELIST: a component's own keys are `on_focused_key`"),
+        (POINTER_STILL_RE, frozenset(), "POINTER_STILL", "runs as the layout moves a thing under a still pointer: what the pointer chooses is `on_pointer_moved`"),
         (WINDOW_KEYMAP_RE, frozenset(), "WINDOW_KEYMAP", "replaces the app's own keys: `on_focused_key`, or an overlay's `on_key_first` on its own node"),
     ]
     faults = []
