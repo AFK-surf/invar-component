@@ -14,6 +14,14 @@ Live: <https://afk-surf.github.io/invar-component/>
   dependencies within this repository.
 - Pion `PION_SHA` in `pion-env.sh`: the compiler the pinned Invar revision's CI builds with.
 
+## Home
+
+- `src/home_page.pion`: `#/`, over the whole window: what the library is, its index by section, a few of the phone's
+  components, how to add it, questions. Its words stand on one type scale (`HomeType`), its title in Inter Variable's
+  display end (`fonts/InterVariableDisplay.ttf`, `scripts/subset_inter_variable.py --display`).
+- `src/home_wall.pion`: the live cards beside the title, turned by the look chosen (`home_looks`).
+- `#/components` is the Mobile library, `#/desktop` the Desktop one.
+
 ## Commands (from the repository root)
 
 ```sh

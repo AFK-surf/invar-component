@@ -360,7 +360,8 @@ SOFTWARE.
 
 ## 5. Bundled Fonts (SIL Open Font License 1.1)
 
-- **Inter**: `packages/desktop_tokens/fonts/OFL-Inter.txt`, `packages/mobile_tokens/fonts/OFL-Inter.txt`
+- **Inter**: `packages/desktop_tokens/fonts/OFL-Inter.txt`, `packages/mobile_tokens/fonts/OFL-Inter.txt`,
+  `packages/playground/fonts/OFL-Inter.txt`
   - Copyright 2016 The Inter Project Authors (<https://github.com/rsms/inter>), SIL Open Font License 1.1.
 - **Barlow**: `packages/desktop_ui/fonts/OFL-Barlow.txt`, `packages/mobile_ui/fonts/OFL-Barlow.txt`
   - Copyright 2017 The Barlow Project Authors (<https://github.com/jpt/barlow>), SIL Open Font License 1.1.

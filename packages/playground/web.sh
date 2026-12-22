@@ -12,6 +12,7 @@ trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/src"
 sed -e '/^\[link.macos\]/,$d' -e '/^film =/d' -e '/^mobile_audit =/d' -e 's@^host = @host_web = @' -e 's@packages/host"@packages/host_web"@' "$pkg/pion.toml" > "$stage/pion.toml"
 cp "$pkg/pion.lock" "$stage/pion.lock" 2>/dev/null || true
+cp -R "$pkg/fonts" "$stage/fonts"
 for source in "$pkg"/src/*.pion; do
   case "${source##*/}" in
     main.pion|bench.pion|*_test.pion) continue ;;

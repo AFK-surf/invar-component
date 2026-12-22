@@ -80,7 +80,7 @@ test("fresh load says the browser's language", async () => {
   const s = load({ localStorage: ls, indexedDB: fakeIndexedDB(null) });
   const rt = rtOf();
   s.module.exports.attachPlaygroundStorage(rt);
-  assert.strictEqual(rt.imports.pion_rt.mb_web_playground_load(), "lang -1 zh-CN");
+  assert.strictEqual(rt.imports.pion_rt.mb_web_playground_load(), "lang -1 zh-CN\nroute -1 #/");
   await tick();
   assert.strictEqual(ls.getItem(K.migrated), "1", "an empty IndexedDB is migrated");
 });

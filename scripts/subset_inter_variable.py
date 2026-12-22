@@ -9,6 +9,11 @@ few marks), hinting dropped. The `.woff2` is the same font for the playground's 
 
     pip install fonttools brotli
     python3 scripts/subset_inter_variable.py <InterVariable.ttf> packages/desktop_tokens/fonts
+
+With `--display`, the same font's display end instead (`opsz` 32: tighter, finer, for words set large), its weights
+400 to 600, the `.ttf` alone, for the playground's home page:
+
+    python3 scripts/subset_inter_variable.py --display <InterVariable.ttf> packages/playground/fonts
 """
 
 import copy
@@ -78,10 +83,10 @@ def freeze(font):
     return len(taken)
 
 
-def main(src, dst):
+def main(src, dst, display=False):
     os.makedirs(dst, exist_ok=True)
     font = TTFont(src)
-    font = instancer.instantiateVariableFont(font, {"opsz": 14})
+    font = instancer.instantiateVariableFont(font, {"opsz": 32, "wght": (400, 600)} if display else {"opsz": 14})
     swapped = freeze(font)
     options = subset.Options()
     options.layout_features = FEATURES
@@ -94,12 +99,14 @@ def main(src, dst):
     subsetter = subset.Subsetter(options)
     subsetter.populate(unicodes=UNICODES)
     subsetter.subset(font)
-    for flavor, ext in ((None, "ttf"), ("woff2", "woff2")):
+    name = "InterVariableDisplay" if display else "InterVariable"
+    for flavor, ext in ((None, "ttf"),) if display else ((None, "ttf"), ("woff2", "woff2")):
         font.flavor = flavor
-        out = os.path.join(dst, f"InterVariable.{ext}")
+        out = os.path.join(dst, f"{name}.{ext}")
         font.save(out)
         print(f"{out}: {os.path.getsize(out)} bytes, {len(font.getGlyphOrder())} glyphs, {swapped} alternates frozen")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    args = [a for a in sys.argv[1:] if a != "--display"]
+    main(args[0], args[1], display="--display" in sys.argv)
