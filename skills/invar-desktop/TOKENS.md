@@ -26,7 +26,7 @@ Contents: [1 Reading a token](#1-reading-a-token) · [2 Colour](#2-colour) · [3
 | A colour | `desktop_tokens::theme(v).ink` inside `view::Live::By(fn() { … })` | `theme(v)` is tracked: a look switched while the window is up redraws the node, nothing laid out |
 | A gap or padding | `desktop_tokens::theme(v).gap(desktop_tokens::sp_12)` | moved along the spacing ladder by the suite's density; a bare `sp_12` ignores the style |
 | A corner | `desktop_tokens::theme(v).corner(desktop_tokens::r_m)`, or `SurfaceRadius::Step(Radius::Md)` on a `Surface` | moved along the corner ladder by the suite's style, square under `Lyra` |
-| A control's corner | `theme(v).control_corner(desktop_tokens::btn_m_r)` or `SurfaceRadius::Control(r)` | a capsule where the style rounds controls |
+| A control's corner | `theme(v).control_corner(theme(v).control(step).r)` or `SurfaceRadius::ControlAt(step)` (`Control(r)` off the table) | a capsule where the style rounds controls |
 | A capsule | `theme(v).capsule(h)` or `SurfaceRadius::Capsule` | `h / 2`, square under `Lyra` |
 | An inner corner | `desktop_tokens::concentric(outer, inset)`, `Radius::inner(inset)`, `SurfaceRadius::Concentric(outer, inset)` | inner = outer − inset, never under 0 |
 | A text style | `desktop_ui::Label(parent, text=…, style=desktop_tokens::TextStyle::Footnote)` | size, line box, tracking, weight and face come with the style |
@@ -233,7 +233,7 @@ further off the canvas (`contrast_fill_times`).
 | `Sidebar` | `sidebar` | `Flat` | square | a sidebar |
 | `Pill` | `pill` | `Flat` | capsule | a chosen pill, a secondary button |
 | `Knob` | `knob` | `Knob` | capsule | a slider's knob |
-| `Field` | `field_fill` | `Flat` | `field_r` 8 | a field's box |
+| `Field` | `field_fill` | `Flat` | the step's 8 (`FieldAt(step)`; 6 at `Xs`) | a field's box |
 | `InsetPage` | `canvas` | `Crisp` | `inset_page_r` (`r_s` 6) | the page set into a grey shell (`CanvasTone::InsetLight`) |
 
 A `Floating`, `Raised`, `Sheet` or `Dialog` surface takes the look's edge as its rim (`Theme::edge_w`, `Theme::rim`:
@@ -391,7 +391,14 @@ below hold in every face; the tracking column is Inter's own and is zero in any 
   (`provide_type_scale(v, fn() { 0.92 })`, never under `t_min`). `tracking_at(size)` gives it for a size off the ladder.
 - Laid out round words, a height or a width said in points grows with them: `style_line_of(v, style)` is how tall a line
   is drawn now, `row_grown(v, h, lines)` a row holding such lines, `column_grown(v, w)` a column of words. A `ui::field` of
-  your own is told `field_size_of(v, style)` and `field_line_of(v, style)`, not what is drawn: it grows its words itself.
+  your own is told `field_size_of(v, style)` and `field_line_of(v, style)`, not what is drawn: it grows its words itself,
+  and `field_weight_of(v)`.
+- A person's own size of words is five closed steps, `WordSize::Smallest` 0.875, `Small` 0.9375, `Standard` 1, `Large`
+  1.125, `Largest` 1.25, given once at the window's root (`provide_word_size(v, fn() { size.get() })`). Put the choice in
+  your product's own settings page and keep it with the person's settings: no preset and no code says it. Words alone
+  grow; a control's height, glyph and gaps are the density's.
+- Running words are 400, or 450 under `BodyWeight::Book`, put on in one place (`BodyWeight::of`); `w_medium` and heavier
+  stay. A static face draws its nearest cut.
 - Atoms: `Label` (any style), `Title(level=1…4)` (24, 20, 18, 16), `Body`, `Footnote`, `Caption`. `Heading(level=1…9)`
   is 12, 14, 16, 18, 20, 24, then the display sizes 28, 35, 60 (Title1 set larger by a type scale).
 - Figures that line up or change: `tabular=true`. Lines: `Lines::One` (cut with an ellipsis, gives way first),
@@ -400,7 +407,7 @@ below hold in every face; the tracking column is Inter's own and is zero in any 
 
 ## 6 Spacing
 
-`Spacing` (18 steps) and the same points by number:
+`Spacing` (19 steps) and the same points by number:
 
 | Step | pt | Step | pt | Step | pt |
 |---|---|---|---|---|---|
@@ -410,14 +417,15 @@ below hold in every face; the tracking column is Inter's own and is zero in any 
 | `Sm` / `sp_6` | 6 | `X3l` / `sp_24` | 24 | `X9l` | 96 |
 | `Md` / `sp_8` | 8 | `X4l` / `sp_32` | 32 | `X10l` | 128 |
 | `Ml` / `sp_10` | 10 | `X5l` / `sp_40` | 40 | `X11l` | 160 |
+| `Lx` / `sp_14` | 14 | | | | |
 
-Every even step to 12 is on the ladder (0, 2, 4, 6, 8, 10, 12), then the 4pt grid. `sp_2` sits between two stacked
+Every even step to 16 is on the ladder (0, 2, 4, 6, 8, 10, 12, 14, 16), then the 4pt grid. `sp_2` sits between two stacked
 lines of one block, `sp_6` between a glyph and the words beside it in a compact control. `page_x` (24) is where words
 stand from a page's sides.
 
-A suite style's density moves a gap along `spacing_density_steps` (the ladder without the atomic `Ml`):
+A suite style's density moves a gap along `spacing_density_steps` (the ladder without the atomic `Ml` and `Lx`):
 `Theme::gap(pt)` = `Spacing::of_pt(pt).styled(density_shift)`. Measured: at density +1 (`Maia`, `Luma`) 8 → 12 and
-10 → 12; at −1 (`Nova`, `Mira`) 8 → 6, 12 → 8, 2 → 2. A gap off the ladder is kept as said, which is why a bare
+10 → 12, 14 → 16; at −1 (`Nova`, `Mira`) 8 → 6, 12 → 8, 2 → 2. A gap off the ladder is kept as said, which is why a bare
 number breaks a style.
 
 ## 7 Corners
@@ -443,7 +451,7 @@ corners are never rounded along the ladder by a style, only squared by a square 
 Rules:
 
 - Concentric inside: inner = outer − inset. A menu's row highlight is `menu_r − menu_pad` = 10 − 4 = 6 (`menu_row_r`);
-  a control inside a field stands `field_inner_inset` 4 in and takes 8 − 4 = 4; a palette's row takes
+  a control inside a field stands `control_inset` 4 in and takes 8 − 4 = 4; a palette's row takes
   `command_r − command_pad` = 16 − 8 = 8.
 - A style moves every role along `radius_style_steps` (4, 6, 8, 12, 16, 20; the atomic 2 and 10 go to the role step
   past them): `Theme::corner(r)`. Measured: `Maia` / `Rhea` (+1) 8 → 12, 10 → 12; `Luma` (+2) 8 → 16, 12 → 20, 16 → 20;
@@ -459,7 +467,9 @@ Rules:
 | Ladder | Steps | Use |
 |---|---|---|
 | glyphs | `g_12`, `g_14`, `g_16`, `g_20`, `g_24` | 12 a badge's mark, beside Caption; 14 beside Footnote and Body, in a compact control; 16 a regular control's and a row's lead; 20 a large control, a toolbar; 24 an empty state |
-| controls | `ctl_xs` 24, `ctl_s` 28, `ctl_m` 32, `ctl_l` 36, `ctl_xl` 40 | 24 a dense table or toolbar; 28 small, a menu's row; 32 the regular button, field, select; 36 large, a list row; 40 a palette's row |
+| controls | `ControlStep::Xs` 24, `S` 28, `M` 32, `L` 36, `Xl` 40 | 24 a dense table or panel, a chip; 28 a toolbar's, a small one; 32 the regular button, field, select; 36 a form's lead field; 40 a hero's |
+| rows | `row_xs` 24 … `row_xl` 40, read through `Theme::row_h` | 24 a dense inspector's; 28 a menu's, a sidebar's, a tree's; 36 a table's, a list's; 40 a palette's |
+| marks | `mark_24` … `mark_40`, `mark_48`, `mark_56` | what is neither a control nor a row (an avatar, a day, a disc): the same under every density |
 
 - Stroke: `glyph_stroke` 1.5pt at every glyph size (a 24-grid stroke scaled down would draw a hairline at 14).
 - Target: `hit(p)` = 24pt on every system (WCAG 2.2 target size); `press_hit` never gives less. A control faded under
@@ -494,24 +504,33 @@ Rules:
 
 Buttons (`buttons.pion`; words are `w_medium`):
 
-| `ButtonSize` | Height | Words | Side padding | Glyph | Gap | Corner role |
-|---|---|---|---|---|---|---|
-| `Xs` | 24 | Footnote | 6 | 12 | 4 | `r_s` 6 |
-| `S` | 28 | Footnote | 8 | 14 | 4 | `r_m` 8 |
-| `M` | 32 | Body | 12 | 16 | 6 | `r_m` 8 |
-| `L` | 36 | Callout | 16 | 16 | 8 | `r_m` 8 |
+Every control stands on one table (`controls.pion`: `ControlStep`), read through `Theme::control(step)`; no component
+keeps a table of its own, its public size only says a step:
 
-`IconButtonSize`: `Compact` 24 (glyph 14, corner 6), `Regular` 32 (glyph 16), `Large` 36 (glyph 20); `Round` is a
-capsule. A press is shown as a colour (not a scale, in every look at this revision), by one rule for the ink, the
+| `ControlStep` | Height | Words | Glyph | Side padding | Gap | Corner role |
+|---|---|---|---|---|---|---|
+| `Xs` | 24 | Footnote | 14 | 8 | 6 | `r_s` 6 |
+| `S` | 28 | Footnote | 14 | 10 | 6 | `r_m` 8 |
+| `M` | 32 | Body | 16 | 12 | 6 | `r_m` 8 |
+| `L` | 36 | Body | 16 | 14 | 6 | `r_m` 8 |
+| `Xl` | 40 | Callout | 16 | 16 | 8 | `r_m` 8 |
+
+The padding is one rule, `(height − 8) / 2`; a side a glyph ends is drawn in by its clear room (`capsule_sides`). The
+suite's style moves the padding and the gap along the spacing ladder. Steps by name: `ButtonSize` and `FieldSize` `Xs`,
+`S`, `M`, `L`; `IconButtonSize::Compact` `Xs`, `Small` `S`, `Regular` `M`, `Large` `L` (`Xl` and `Hero` are a media app's
+round marks, 48 and 56); `SelectSize::S1` `Xs`, `Compact` `S`, `S2` `M`, `S3` `Xl`; `SegmentedSize::Xs` `Xs`, `Compact` `S`,
+`Regular` `M`. `IconButtonShape::Round` is a capsule. Controls beside one another on a line are of one step.
+
+A press is shown as a colour (not a scale, in every look at this revision), by one rule for the ink, the
 accent, a state and a brand's colour alike (`Theme::pressed(base)`): the theme's `press` laid over the ground, or
 where that wash would not be seen on it (a black wash on ink) the ground turned 18% towards the canvas
 (`press_ink_to_canvas`); the pointer over it shows `hover_share` 0.6 of that (`Theme::hovered(base)`). A button by
 role: `ButtonStyle` (§2.3); round ends whatever the style: `ControlShape::Capsule`, on one control (`shape=`) or
 across the suite (the preset's `control_shape`).
 
-Fields (`FieldSize`): `S` 28, Footnote, padding 8, glyph 14; `M` 32, Body, padding 12, glyph 14; `L` 36, Callout,
-padding 12, glyph 16. A control inside a field is 20 / 24 / 28 tall. The clear button is a 16pt disc with a 12pt cross.
-An accent focus line is 1.5pt (`field_accent_focus_w`), inside the box.
+A control inside a field stands `control_inset` 4 in from its edge on every side (`ControlMetrics::inner`: 24 in a 32
+field). The clear button is a 16pt disc with a 12pt cross. An accent focus line is 1.5pt (`field_accent_focus_w`),
+inside the box.
 
 | Component | Measures |
 |---|---|
@@ -555,11 +574,11 @@ value. A component reads them through its theme, never as a number passed to it.
 
 | Profile | Toolbar (`ToolbarMetrics`) | Menu rows (`MenuMetrics`) | Tree (`TreeMetrics`) | Table (`TableMetrics`) | Segmented | Layered lift |
 |---|---|---|---|---|---|---|
-| `Standard` | items `ctl_s` 28, `sp_4` in, `sp_2` apart, rules `Inset(g_16)`, raised | `menu_row_h` 28, `menu_pad` 4 | `Standard` 28 / 16 | `Standard` 36 / 32 | regular | no |
-| `DesignTool` | floating, items `ctl_m` 32, `sp_8` in, `sp_4` apart, rules `Full`, groups on wells, a tool on in the accent | as `Standard` | `Spacious` 32 / 24, chosen row `Flush` | as `Standard` | compact | yes |
-| `Workspace` | as `Standard` | `ctl_m` 32, `sp_6`, a lit row's words lifted (`lit_lifts_ink`) | as `Standard` | `Spacious` 50 / 32 | regular | yes |
+| `Standard` | items `ControlStep::S` 28, `sp_4` in, `sp_2` apart, rules `Inset(g_16)`, raised | `menu_row_h` 28, `menu_pad` 4 | `Standard` 28 / 16 | `Standard` 36 / 32 | regular | no |
+| `DesignTool` | floating, items `ControlStep::M` 32, `sp_8` in, `sp_4` apart, rules `Full`, groups on wells, a tool on in the accent | as `Standard` | `Spacious` 32 / 24, chosen row `Flush` | as `Standard` | compact | yes |
+| `Workspace` | as `Standard` | `row_m` 32, `sp_6`, a lit row's words lifted (`lit_lifts_ink`) | as `Standard` | `Spacious` 50 / 32 | regular | yes |
 | `Media` | as `Standard` | as `Standard` | as `Standard` | `Media` 56 / 32, head `Upper(table_upper_tracking)` | regular | no |
-| `Dense` | as `Standard` | `ctl_xs` 24, `sp_4` | `Compact` 24 / 12 | `Compact` 28 / 24 | compact | no |
+| `Dense` | as `Standard` | `row_xs` 24, `sp_4` | `Compact` 24 / 12 | `Compact` 28 / 24 | compact | no |
 
 A toolbar's items' height, padding and gaps, a menu row's height and its card's padding, and the tone a tool that is on
 takes follow a switch of the profile (laid out once, then at rest; a colour alone redrawn, `laid == 0`). Whether a
@@ -568,10 +587,29 @@ toolbar floats, groups on wells and how its rules stand, and a tree's, a table's
 made. A density said by name stands as said whatever the suite: `TreeDensity::Spacious` (32 / 24), `TableDensity::Spacious`
 (`table_spacious_row_h` 50), `TableDensity::Media` (`table_media_row_h` 56).
 
-Other new measures: a split button's chevron part `split_chevron_w` (`ctl_xs` 24), its chevron `split_chevron_glyph`
+### 9.2 The suite's density (`Density`)
+
+`SuitePreset::density` (`with_density`) moves every control and every row one step along the ladder, and nothing else (no
+gap, corner, colour or mark), apart from the style's spacing and the metrics' kind of app:
+
+| | `Compact` | `Standard` (default) | `Comfortable` |
+|---|---|---|---|
+| button, icon button, field, select, picker (`M`) | 28, words 12, glyph 14 | 32, 13, 16 | 36, 13, 16 |
+| a toolbar's item (`S`) | 24 | 28 | 32 |
+| a menu's, a sidebar's, a tree's row | 28 | 28 | 32 |
+| a table's, a list's row | 32 | 36 | 40 |
+
+A control stops at the table's ends (24, 40); a row never goes under 28 by it. A row between two steps moves with the
+lower one and keeps its distance over it (38 → 42 under `Comfortable`); one at the ladder's end (40) or past it (a
+table's 50 or 56) stands as said. A finger's reach (`provide_reach`) is not moved by it. Switched, the window lays out
+once and rests; a part of it takes one of its own through `provide_look(v, fn(p) {
+p.with_density(desktop_tokens::Density::Compact) })`. A component of your own reads a control's step through
+`Theme::control` and a row through `Theme::row_h`, inside `view::Live::By`.
+
+Other new measures: a split button's chevron part `split_chevron_w` (24), its chevron `split_chevron_glyph`
 (`g_12`), its seam `split_divider_inset` (`sp_6`) in from its top and foot in `split_seam_share` (24%) of its own ink,
-the round under an open chevron `split_open_d` (`g_20`) at `split_open_r`; a document tab `tabs_doc_h` (`ctl_m`), its top
-corners `tabs_doc_top_r` and feet `tabs_doc_inverted_r` (`r_m` both), its words `tabs_doc_pad_x` in past its feet, a
+the round under an open chevron `split_open_d` (`g_20`) at `split_open_r`; a document tab `tabs_doc_step` (`M`, 32), its top
+corners `tabs_doc_top_r` and feet `tabs_doc_inverted_r` (`r_m` both), its words the step's padding in past its feet, a
 rule `tabs_doc_rule_h` between two not chosen; a chat bubble's words `bubble_pad_x` / `bubble_pad_y` in, its tail
 `bubble_tail_w` out and `bubble_tail_h` up; a popover's caret `caret_w` × `caret_h`, its tip `caret_tip_r`; a
 connector `connector_stroke_w` with `connector_handle_d` handles; a toolbar group's well `toolbar_group_pad` round its
@@ -622,6 +660,8 @@ pub fn default_preset_said() -> desktop_tokens::SuitePreset {
     optical_strength: desktop_tokens::OpticalStrength::Balanced,
     metrics: desktop_tokens::MetricsProfile::Standard,
     scrim_tone: desktop_tokens::ScrimTone::Dim,
+    density: desktop_tokens::Density::Standard,
+    body_weight: desktop_tokens::BodyWeight::Regular,
   }
 }
 ```
@@ -669,12 +709,14 @@ Its code is `d000tkb`.
 | `material` | 2: `Solid`, `LiquidGlass` | floating chrome solid or glass (§11; `Frosted` is a subtree's alone, coded `Solid`) |
 | `metrics` | 5: `MetricsProfile::Standard`, `DesignTool`, `Workspace`, `Media`, `Dense` | what its chrome is measured by (`Theme::metrics`, §9.1) |
 | `scrim_tone` | 2: `ScrimTone::Dim`, `Soft` | the scrim under every modal surface: the theme's dimming, or a cool light grey (§3) |
+| `density` | 3: `Density::Standard`, `Compact`, `Comfortable` | every control and row a step down or up the ladder (§9.2) |
+| `body_weight` | 2: `BodyWeight::Regular`, `Book` | running words at 400 or 450 (`w_book`), a field's with them; 500 and heavier stay (§5) |
 | `dark` | `false`, `true` | the look; the person's, said with `with_dark` |
 
 Builders, each returning a new preset: `with_dark`, `inverted` (the other look), `with_brand`, `with_brand_on`,
 `with_cta`, `with_edge`, `with_finish`, `with_feel`, `with_contrast`, `with_neutral`, `with_canvas_tone`,
 `with_radius`, `with_control_shape`, `with_menus(menu_look, menu_accent)`, `with_display_weight`,
-`with_fields(field_style, focus_style)`, `with_optical_strength`, `with_metrics`, `with_scrim_tone`; `branded()` (a panel of it on its brand's deep colour) and `menu_preset()`
+`with_fields(field_style, focus_style)`, `with_optical_strength`, `with_metrics`, `with_scrim_tone`, `with_density`, `with_body_weight`; `branded()` (a panel of it on its brand's deep colour) and `menu_preset()`
 (what a menu of it is drawn in); any other field through `SuitePreset::{ ..p, style: … }`.
 
 ### 10.3 What is derived
@@ -734,8 +776,9 @@ suite, not the look: light or dark is the person's.
   `+rrggbb`, a leading), and past the default optical strength or metrics an `h` code (12 characters: the `g` code's
   places, then the optical strength, then the metrics, the most significant, so an `h` code written before the metrics
   were counted, `h0khga680tk7`, reads as it did), and past the six canvas tones an `h` code counts
-  (`canvas_tones_g`, frozen) or past the default scrim an `i` code (13 characters: the `h` code's places, the canvas
-  tone counted over all seven, then the scrim tone, the most significant; its colours as a `g` code's).
+  (`canvas_tones_g`, frozen) or past the default scrim, density or body weight an `i` code (13 characters: the `h` code's places,
+  the canvas tone counted over all seven, then the scrim tone, the density and the body weight, the most significant, so
+  an `i` code written before those two were counted, `i04z8ofi80tke`, reads as it did; its colours as a `g` code's).
 - Every code ever written reads as it did: a `d` code reads every later choice at its default, an `e` code every
   choice past its own. `encode` writes the shortest that says the preset whole.
 - The check digit (a Damm fold) catches every single-character error and every adjacent swap; `decode` gives `None`

@@ -24,7 +24,8 @@ How to read a row:
   for" notes below describe the default look where they name a colour.
 - What a component takes from the suite's preset is not an argument: a field filled or outlined and how it shows the
   keys (`FieldStyle`, `FocusRingStyle`), a menu's look and its lit row (`MenuLook`, `MenuAccent`), a toolbar's, a menu
-  row's, a tree's, a table's and a segmented control's measures (`MetricsProfile`, `TOKENS.md` §9.1), every control a
+  row's, a tree's, a table's and a segmented control's measures (`MetricsProfile`, `TOKENS.md` §9.1), how close every control and row stands
+  (`Density`, §9.2), every control a
   capsule (`ControlShape`), corners (`RadiusOverride`), how heavy titles and a metric's figures are (`DisplayWeight`),
   the canvas's tone (`CanvasTone`), a brand's own fill and the ink on it. Say them once on the `SuitePreset`
   (`TOKENS.md` §10, `STYLES.md` §2).
@@ -38,7 +39,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 | **`Button`**<br>`button.pion` | `label`, `on_press` | `kind`, `size`, `icon`, `trailing_icon`, `fill`, `disabled`, `loading`, `liquid`, `said_by`, `haptic`, `style`, `shape` | Any labelled act. `Ink` is the one main call to action of a view (ink by default, the brand under `CtaSource::Accent`); `Accent` for the single accented commit (on the accent's fill: a brand's own colour as it is, what reads on it its words); `Outline`/`Secondary` beside it; `Ghost` in dense chrome; `Destructive` to delete; `Link` inline. `style`: a look by role over the kind's (a tinted accent, an outlined danger, a solid positive); `shape=Capsule`: round ends whatever the suite's style. | Two `Ink` buttons side by side; an icon with no words (`IconButton`); a state that stays on (`Toggle`). |
 | **`IconButton`**<br>`icon_button.pion` | `icon`, `label`, `on_press` | `kind`, `size`, `shape`, `disabled`, `liquid`, `haptic`, `compact_layout` | A glyph-only act in a toolbar, a row or a card head. Always wrap in `Tooltip`; `label` is its spoken name. | The main commit of a form; anything whose meaning needs words. |
 | **`ButtonGroup`**<br>`button_group.pion` | `label`, `children` | `vertical`, `size` | 2–5 related buttons joined on one seam (undo/redo, a range). | Mutually exclusive choices (`Segmented`, `ToggleGroup(single=true)`). |
-| **`SplitButton`**<br>`split_button.pion` | `label`, `on_press` | `menu_label`, `entries`, `on_menu`, `open`, `icon`, `kind`, `size`, `disabled` | A button and its menu's chevron joined into one control (a commit with its other ways to commit, a tool with its variants): a seam standing `split_divider_inset` in, the chevron `ctl_xs` wide, a soft round under it while its menu is open. `entries`: a menu of its own; otherwise `on_menu` and `open`. | Two separate acts side by side (`ButtonGroup`); a menu with no default act (`DropdownMenu`). |
+| **`SplitButton`**<br>`split_button.pion` | `label`, `on_press` | `menu_label`, `entries`, `on_menu`, `open`, `icon`, `kind`, `size`, `disabled` | A button and its menu's chevron joined into one control (a commit with its other ways to commit, a tool with its variants): a seam standing `split_divider_inset` in, the chevron 24 wide, a soft round under it while its menu is open. `entries`: a menu of its own; otherwise `on_menu` and `open`. | Two separate acts side by side (`ButtonGroup`); a menu with no default act (`DropdownMenu`). |
 | **`Toggle`**<br>`toggle.pion` | `label`, `on`, `on_change` | `icon`, `text`, `variant`, `size`, `disabled` | One formatting or view flag that stays on (bold, pin). | A setting that takes effect on its own (`Switch`); a choice among several (`ToggleGroup`). |
 | **`ToggleGroup`**<br>`toggle_group.pion` | `label`, `items`, `value`, `on_change` | `single`, `variant`, `size`, `vertical`, `joined`, `disabled` | A set of flags, single or multiple, with roving focus (alignment, text style). | Switching views of a page (`Segmented`, `Tabs`). |
 | **`Toolbar`**<br>`toolbar.pion` | `label`, `items` | `vertical`, `disabled`, `more_label` | A compact bar of buttons, toggles and links that is one Tab stop (`toolbar_button`, `toolbar_toggle`, `toolbar_link`, `toolbar_separator`, `toolbar_group`: items set together, on a well where the suite's metrics say). A design tool's suite floats it (`MetricsProfile::DesignTool`). A row wider than its holder moves its last items whole into a `⋯` menu (`more_label`). | Page navigation (`Tabs`, `TabNav`); more than one row of controls. |
@@ -656,7 +657,7 @@ written leading-dot: `kind={.Outline}`.
 | `TextDirection` | `Ltr` · `Rtl` |
 | `FormLayout` | `Vertical` · `Horizontal` |
 | `IconButtonKind` | `Floating` · `Ink` · `Accent` · `Secondary` · `Outline` · `Ghost` |
-| `IconButtonSize` | `Compact` · `Regular` · `Large` |
+| `IconButtonSize` | `Compact` · `Regular` · `Large` · `Xl` · `Hero` · `Small` |
 | `IconButtonShape` | `Square` · `Round` |
 | `DiffLayout` | `Unified` · `Split` |
 | `InputAddon` | `Text(String)` · `Icon(String)` · `Unit(String)` · `Button(String, () -> Unit)` · `IconButton(String, String, () -> Unit)` |
@@ -670,7 +671,7 @@ written leading-dot: `kind={.Outline}`.
 | `ReviewStatus` | `Waiting` · `Approved` · `ChangesAsked` · `Rejected` |
 | `ReviewDecision` | `Approve` · `AskChanges` · `Reject` |
 | `ScrollAxis` | `ScrollY` · `ScrollX` |
-| `SegmentedSize` | `Regular` · `Compact` |
+| `SegmentedSize` | `Regular` · `Compact` · `Xs` · `FromSuite` |
 | `SelectPosition` | `ItemAligned` · `Popper` |
 | `SheetSide` | `Right` · `Left` · `Top` · `Bottom` |
 | `SonnerPosition` | `TopLeft` · `TopCenter` · `TopRight` · `BottomLeft` · `BottomCenter` · `BottomRight` |

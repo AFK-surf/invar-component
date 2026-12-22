@@ -13,7 +13,11 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
      draws a glyph's shape in), no bare corner (`RAW_RADIUS`), no bare spacing (`RAW_SPACING`), no local measure in
      `desktop_ui` (`UI_LOCAL_VALUE`), no weight as a number (`WEIGHT_LITERAL`), component tokens said by their ladder
      step (`TOKEN_LITERAL_SPACING`, `GLYPH_LADDER`, `RADIUS_LADDER`); a field told its size and its line through
-     `field_size_of` / `field_line_of`, so it grows once with the size of words (`FIELD_TYPE_SCALED`).
+     `field_size_of` / `field_line_of`, so it grows once with the size of words (`FIELD_TYPE_SCALED`), its weight the
+     suite's running words' (`FIELD_WEIGHT`); what is measured by the size of words reads a subtree's with the system's
+     (`WORDS_SCALE`: `type_scale()` alone); a control's height read as a step of the one control table, never by the
+     ladder's own names, by measures written in place or, in the playground, as a mark's (`CONTROL_LADDER`), a row's
+     through the suite's density (`ROW_FIXED`: any row's height held still by `Live::Is`).
   4. Glass in one place: only `desktop_ui/src/a_liquid_glass.pion` calls `View::glass` / `Glass::` (`GLASS_OUTSIDE_ATOM`),
      nothing imports Invar's `lg` or `glass` (`GLASS_PACKAGE`).
   5. Motion: the next step never waits for the one it leaves to be gone (`STEP_FADE_GAP`: a delay of `tray_out_ms`);
@@ -84,6 +88,7 @@ CORE_TOKEN_FILES = {
     "a_surface.pion",
     "a_pressable.pion",
     "elevation.pion",
+    "controls.pion",
 }
 
 IMPORT_RE = cl.IMPORT_RE
@@ -481,6 +486,71 @@ def check_token_ladders(root):
     return faults
 
 
+# --- 3b. One control table --------------------------------------------------------------------------------------------
+CONTROL_TABLE = "controls.pion"
+CONTROL_STEP_RE = re.compile(r"\bctl_[a-z0-9]+\b")
+ROW_TOKEN_RE = re.compile(r"^(?:pub\s+)?let\s+([a-z_0-9]+)\s*:\s*Double\s*=\s*row_(?:xs|s|m|l|xl)\s*$", re.M)
+ROW_STEP_RE = re.compile(r"^row_(?:xs|s|m|l|xl)$")
+# (a row's height read where it is held still is read once: `Is(Some(th.row_h(...)))` is as fixed as the token itself)
+ROW_SAID_RE = re.compile(r"\b(row_h|row_now)\s*\(")
+# (measures of a control written in place; one step's with a pad or a height changed says `..` of it)
+CONTROL_LITERAL_RE = re.compile(r"\bControlMetrics::(\{)")
+PLAYGROUND_SRC = "packages/playground/src"
+MARK_REF_RE = re.compile(r"\bdesktop_tokens::(mark_[0-9]+)\b")
+MARK_AS_CONTROL = {"height", "min_height"}
+
+
+def _call_names(src, at):
+    """The bare names of the calls round `at`, the innermost first."""
+    return [name.split("::")[-1].split(".")[-1] for name, _at in _enclosing_calls(src, at)]
+
+
+def _control_literals(rel, stripped):
+    return [
+        f"[CONTROL_LADDER] {rel}:{_line_at(stripped, m.start())}: a control's measures written in place; they are a row of "
+        f"`{CONTROL_TABLE}`'s table (`Theme::control`)"
+        for m in CONTROL_LITERAL_RE.finditer(stripped)
+        if ".." not in _balanced_block(stripped, m.start(1))
+    ]
+
+
+def check_control_table(root):
+    """A control's height is a step of `controls.pion`'s table and a row's moves with the suite's density."""
+    faults = []
+    rows = set()
+    for name, rel, path in cl.sources(TOKENS_SRC, root=root):
+        stripped = cl.read_stripped(path)
+        rows.update(ROW_TOKEN_RE.findall(stripped))
+        if name == CONTROL_TABLE:
+            continue
+        for m in CONTROL_STEP_RE.finditer(stripped):
+            faults.append(f"[CONTROL_LADDER] {rel}:{_line_at(stripped, m.start())}: `{m.group(0)}` read outside `{CONTROL_TABLE}`; say a `ControlStep`, a `row_*` or a `mark_*`")
+        faults.extend(_control_literals(rel, stripped))
+    for _name, rel, path in _library_sources(root):
+        stripped = cl.read_stripped(path)
+        for m in CONTROL_STEP_RE.finditer(stripped):
+            faults.append(f"[CONTROL_LADDER] {rel}:{_line_at(stripped, m.start())}: `{m.group(0)}`; a control's height is `Theme::control(ControlStep)`'s")
+        faults.extend(_control_literals(rel, stripped))
+        for m in TOKEN_REF_RE.finditer(stripped):
+            if m.group(1) not in rows and not ROW_STEP_RE.match(m.group(1)):
+                continue
+            if "Is" in _call_names(stripped, m.start()):
+                faults.append(f"[ROW_FIXED] {rel}:{_line_at(stripped, m.start())}: `{m.group(1)}` held still; a row stands as tall as the suite's density says (`row_h`, `row_now`)")
+        for m in ROW_SAID_RE.finditer(stripped):
+            if "Is" in _call_names(stripped, m.start()):
+                faults.append(f"[ROW_FIXED] {rel}:{_line_at(stripped, m.start())}: `{m.group(1)}(...)` held still; a row stands as tall as the suite's density says (`row_h`, `row_now`)")
+    # (the playground lays out what a product would: a mark's size is a mark's, a square on a surface of its own (an icon's
+    # well) or an avatar's, never how tall a control or a row stands)
+    for _name, rel, path in cl.sources(PLAYGROUND_SRC, root=root):
+        stripped = cl.read_stripped(path)
+        faults.extend(_control_literals(rel, stripped))
+        for m in MARK_REF_RE.finditer(stripped):
+            calls = _call_names(stripped, m.start())
+            if MARK_AS_CONTROL.intersection(calls[:4]) or ("fixed" in calls[:1] and "Surface" not in calls):
+                faults.append(f"[CONTROL_LADDER] {rel}:{_line_at(stripped, m.start())}: `{m.group(1)}` as how tall a control or a row stands; say its step (`control_h`, `control_square`) or its row (`row_h`)")
+    return faults
+
+
 # --- 4. Glass in one place ------------------------------------------------------------------------------------------
 GLASS_ATOM = f"{UI_SRC}/a_liquid_glass.pion"
 GLASS_CALL_RE = re.compile(r"\bGlass::|\.glass\s*\(|\bView::glass\b")
@@ -575,6 +645,14 @@ def check_way_bypass(root):
 
 FIELD_CALL_RE = re.compile(r"\bui::field\s*(\()")
 FIELD_TYPE_ARGS = (("size_by", "field_size_of"), ("line_by", "field_line_of"))
+# (the system's size of words alone, a subtree's own unread: what is measured by it stands still as `WordSize` turns)
+SYSTEM_SCALE_RE = re.compile(r"\btype_scale\b")
+
+
+def _field_told(call, arg, told):
+    """Whether a field's `arg` is followed by `desktop_tokens::told`."""
+    said = re.search(r"\b" + arg + r"\s*=\s*fn\s*\(\s*\)\s*(\{)", call)
+    return bool(said) and f"desktop_tokens::{told}(" in _balanced_block(call, said.start(1))
 
 
 def check_field_type(root):
@@ -582,15 +660,25 @@ def check_field_type(root):
     faults = []
     for _name, rel, path in _library_sources(root):
         stripped = cl.read_stripped(path)
+        for lineno, line in enumerate(stripped.split("\n"), 1):
+            if SYSTEM_SCALE_RE.search(line) and "type_scale_here" not in line:
+                faults.append(
+                    f"[WORDS_SCALE] {rel}:{lineno}: `type_scale()` alone is the system's size of words, never a subtree's "
+                    f"(`WordSize`); say `type_scale_of(v)`, `style_size_of(v, style)` or `style_line_of(v, style)`"
+                )
         for m in FIELD_CALL_RE.finditer(stripped):
             call = _balanced_call(stripped, m.start(1))
             for arg, told in FIELD_TYPE_ARGS:
-                said = re.search(r"\b" + arg + r"\s*=\s*fn\s*\(\s*\)\s*(\{)", call)
-                if not said or f"desktop_tokens::{told}(" not in _balanced_block(call, said.start(1)):
+                if not _field_told(call, arg, told):
                     faults.append(
                         f"[FIELD_TYPE_SCALED] {rel}:{_line_at(stripped, m.start())}: `ui::field(...)` not told its `{arg}` by "
                         f"`desktop_tokens::{told}`; it grows its words by the size of words itself, so any other size grows twice"
                     )
+            if not _field_told(call, "weight_by", "field_weight_of"):
+                faults.append(
+                    f"[FIELD_WEIGHT] {rel}:{_line_at(stripped, m.start())}: `ui::field(...)` not told its weight; say "
+                    f"`weight_by=fn() {{ desktop_tokens::field_weight_of(v) }}`, the suite's running words'"
+                )
     return faults
 
 
@@ -847,6 +935,7 @@ CHECKS = (
     check_ui_local_values,
     check_weight_literals,
     check_token_ladders,
+    check_control_table,
     check_glass,
     check_step_fade_gaps,
     check_way_bypass,

@@ -644,7 +644,7 @@ else startApp();
         f'.pg-sh{{height:38px;padding:0 7.5px;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;letter-spacing:{TRACKING_EM[14]}}}'
         '.pg-mk{width:18px;height:18px;display:grid;place-items:center}'
         '.pg-mk i{width:12px;height:12px;border-radius:6px;background:var(--ik);display:block}.pg-hm .pg-mk{width:12px}'
-        f'.pg-sb{{margin-top:6px;height:32px;border-radius:16px;background:var(--sf);border:1px solid var(--ce);padding:0 10px 0 31px;display:flex;align-items:center;justify-content:space-between;font-size:13px;letter-spacing:{TRACKING_EM[13]};color:var(--i3)}}'
+        f'.pg-sb{{margin-top:6px;height:32px;border-radius:16px;background:var(--sf);border:1px solid var(--ce);padding:0 10px 0 33px;display:flex;align-items:center;justify-content:space-between;font-size:13px;letter-spacing:{TRACKING_EM[13]};color:var(--i3)}}'
         '.pg-nv{margin-top:10.5px;display:flex;flex-direction:column;gap:1px}'
         f'.pg-ni{{height:32px;border-radius:8px;padding:0 8px 0 32px;display:flex;align-items:center;font-size:13px;font-weight:500;letter-spacing:{TRACKING_EM[13]};color:var(--ik)}}'
         ':root[data-route="lib"] .pg-ni[data-r="lib"],:root[data-route="saved"] .pg-ni[data-r="saved"],:root[data-route="styles"] .pg-ni[data-r="styles"],:root[data-route="colors"] .pg-ni[data-r="colors"],:root[data-route="create"] .pg-ni[data-r="create"],:root[data-route="desktop"] .pg-ni[data-r="desktop"]{background:var(--hv)}'
