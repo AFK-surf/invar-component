@@ -774,7 +774,6 @@ LOGICAL_SIDES_SCREEN = {
     "chat_composer.pion",  # what leaves, where it was measured
     "m_words_turn.pion",  # what leaves, where it was measured
     "photo_loupe.pion",  # the photo under the pointer
-    "token_field.pion",  # what leaves, where it was measured
 }
 LOGICAL_SIDES_RE = re.compile(r"\.\s*(margin|padding|over_at|over)\s*(\()")
 
