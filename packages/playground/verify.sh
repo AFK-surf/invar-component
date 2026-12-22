@@ -116,7 +116,13 @@ step "real Chrome on WebGPU"
 serve=target/pg-serve
 rm -rf "$serve" && mkdir -p "$serve" && ln -s "$out/site" "$serve/invar-component"
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-python3 -m http.server "$port" --bind 127.0.0.1 --directory "$serve" > "$out/http.log" 2>&1 &
+# (`http.server` alone keeps 5 connections waiting and resets the rest: a page of photographs on a busy machine asks for more)
+python3 - "$port" "$serve" > "$out/http.log" 2>&1 <<'PY' &
+import functools, http.server, sys
+http.server.ThreadingHTTPServer.request_queue_size = 128
+handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[2])
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), handler).serve_forever()
+PY
 server=$!
 trap 'kill "$server" 2> /dev/null || true' EXIT
 sleep 1
