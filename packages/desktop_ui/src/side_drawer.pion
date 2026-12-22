@@ -1,0 +1,145 @@
+///| The side drawer (`SideDrawer`): what stands beside the page on a wide window (its sidebar) brought in over it on a
+///| narrow one. A panel `side_drawer_w` wide, as tall as the window and flush with its side at the start, on a
+///| sidebar's ground (`SurfaceKind::Sidebar`) with the overlay's shadow, over a scrim. It has no head and no
+///| padding of its own: what it holds is laid out as it would stand beside the page.
+///|
+///| It slides in on `m_present` as the scrim fades in, and out on the quicker `m_present_close`, on the compositor alone;
+///| turned back on its way, from where it is drawn, as fast. A finger or a pointer dragging it back towards its side takes
+///| it one to one, the scrim fading with it; let go past `side_drawer_close_share` of its width or flicked, it goes on out
+///| at that speed, else back in. `Escape` and a press on the scrim close it. While it is up it is modal: the keyboard's
+///| focus goes into it and back to what had it. With motion reduced it only fades, in place.
+
+import "desktop_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| A side drawer of `parent`'s window, up while `open` is on (its caller's: turned on to bring it in, turned off by it as
+///| it is closed), read out as `label`, its scrim as `close_label`, holding what `children` puts in it. Drawn in a layer of
+///| the window's root (`dialog_layer`). The node it leaves in `parent`, taking no room.
+#render_thread
+pub fn SideDrawer(
+  parent : view::View,
+  open~ : signals::Signal[Bool],
+  label~ : () -> String,
+  close_label~ : () -> String = fn() { "Close menu" },
+  scrim? : desktop_tokens::ScrimTone,
+  children~ : (view::View) -> Unit,
+) -> view::View {
+  let first = open.untracked()
+  let built = signals::signal(first)
+  let shown = motion::NodeWay::new(if first { 1.0 } else { 0.0 })
+  let landing : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  // (the speed a finger let it go out at: its next way out's alone)
+  let flung : signals::Ref[Option[Double]] = ui::ref_new(None)
+  dialog_layer(parent, fn(layer : view::View) -> Unit {
+    let unland = fn() {
+      match landing.v {
+        Some(stop) => {
+          landing.v = None
+          stop()
+        }
+        None => ()
+      }
+    }
+    layer.reacts(fn() { open.get() }, fn(on : Bool) -> Unit {
+      unland()
+      let speed = flung.v
+      flung.v = None
+      if on {
+        built.set(true)
+        side_drawer_go(shown, layer, 1.0, None)
+      } else {
+        side_drawer_go(shown, layer, 0.0, speed)
+        landing.v = Some(layer.at_moment(shown.end(), fn() {
+          landing.v = None
+          if !open.untracked() {
+            built.set(false)
+          }
+        }))
+      }
+    }, at_start=false)
+    let _ = layer.owns(fn() {
+      unland()
+      shown.stop()
+    })
+    layer.show(fn() { built.get() }, fn(s : view::View) -> Unit {
+      side_drawer_up(s, open, shown, flung, label, close_label, scrim, children)
+    }, at_once=true)
+  })
+}
+
+///| `shown` sent to `to` (`1` in, `0` out) from where it is drawn, at `speed` (of its width a second) where a finger let
+///| it go.
+fn side_drawer_go(shown : motion::NodeWay, n : view::View, to : Double, speed : Option[Double]) -> Unit {
+  let spec = if to == 0.0 { desktop_tokens::m_present_close } else { desktop_tokens::m_present }
+  desktop_tokens::go_way(shown, n, to, spec, reach=desktop_tokens::side_drawer_w, velocity?=speed, marks_turn=true, reduced_fade_ms=desktop_tokens::fade_out_ms)
+}
+
+///| The drawer, built in `s` while it is up or on its way out.
+fn side_drawer_up(
+  s : view::View,
+  open : signals::Signal[Bool],
+  shown : motion::NodeWay,
+  flung : signals::Ref[Option[Double]],
+  label : () -> String,
+  close_label : () -> String,
+  scrim : Option[desktop_tokens::ScrimTone],
+  children : (view::View) -> Unit,
+) -> Unit {
+  let faded = signals::untracked(ui::reduced_motion)
+  let close = fn() { open.set(false) }
+  let _ = base_overlay_modal(s.over(view::Live::Is(true)), fn() { open.get() }, on_dismiss=close)
+  dialog_scrim(s, fn(t) { shown.value_at(t) }, fn(t) { shown.goes_at(t) }, Some(close), scrim?=scrim, said=close_label)
+  let _ = s.box(fn(panel : view::View) -> Unit {
+    let _ = surface(panel, SurfaceKind::Sidebar, radius=SurfaceRadius::R(0.0), lift=SurfaceLift::Overlay)
+    let _ = panel
+    .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, Some(0.0)))
+    .width(view::Live::Is(Some(desktop_tokens::side_drawer_w)))
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Dialog, label=label())) }))
+    if faded {
+      let _ = panel.group_alpha(view::Live::By(fn() {
+        let a = shown.shown(panel)
+        if a < 0.0 { 0.0 } else if a > 1.0 { 1.0 } else { a }
+      }))
+    } else {
+      // (gone: its shadow out of sight too)
+      let _ = desktop_tokens::moved_by_way_on_pixels(panel, shown, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
+        (-(w + desktop_tokens::shadow_float_room) * (1.0 - shown.value_at(t)), 0.0)
+      })
+      side_drawer_drag(panel, open, shown, flung)
+    }
+    children(panel)
+  })
+  let _ = s.focus_opens_first()
+}
+
+///| `panel` taken by a drag back towards its side, more across than up or down: one to one from where it is drawn; let go,
+///| out or back at the speed it was let go at.
+fn side_drawer_drag(panel : view::View, open : signals::Signal[Bool], shown : motion::NodeWay, flung : signals::Ref[Option[Double]]) -> Unit {
+  let from : signals::Ref[(Double, Double)] = ui::ref_new((0.0, 1.0))
+  let _ = panel.claims(fn(dx : Double, dy : Double) -> Bool { dx < 0.0 && dx.abs() > dy.abs() }).on_drag(fn(d : view::Drag) -> Unit {
+    if !open.untracked() {
+      return
+    }
+    match d.kind {
+      view::DragIs::Down => from.v = (d.wx, shown.value_at(d.at))
+      view::DragIs::Moved => {
+        let k = from.v.1 + (d.wx - from.v.0) / desktop_tokens::side_drawer_w
+        shown.put(if k < 0.0 { 0.0 } else if k > 1.0 { 1.0 } else { k })
+      }
+      view::DragIs::Up => {
+        let gone = 1.0 - shown.value_at(d.at)
+        let speed = d.vx() * 1000.0 / desktop_tokens::side_drawer_w
+        if gone > desktop_tokens::side_drawer_close_share || d.vx() < -desktop_tokens::side_drawer_fling_speed {
+          flung.v = Some(speed)
+          open.set(false)
+        } else {
+          side_drawer_go(shown, panel, 1.0, Some(speed))
+        }
+      }
+      view::DragIs::Off => side_drawer_go(shown, panel, 1.0, Some(0.0))
+    }
+  })
+}
