@@ -186,6 +186,9 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   to `focus_returns(...).opened_by(...)`; a wrapper that takes no focus is `keeps`, never `anchor`. A menu of any kind is
   a `MenuCard`'s: `Tab` stays in it, ↑ ↓ Home End and a letter go round it, → and ← a submenu. A new overlay goes in the
   table of `overlay_focus_test.pion`.
+- Every overlay is drawn in the one layer `overlay_layer` makes (`base.pion`; a modal one through `dialog_layer`): over
+  the window, looking as what opened it looks. `overlay_look` is the one list of what that is; a new `provide_*` that
+  says how a subtree looks goes in it and in `overlay_layer_test.pion`, one that says what box a thing is in does not.
 - A control's own keys are `on_focused_key`: `on_key` is the whole window's, whatever has the focus.
 - Every slider goes through `m_slide.pion`: it answers on the press, not past a slop, a press on its knob moves nothing,
   the knob is carried by the point it was taken at; the arrows a step (or `slider_key_share`), Page Up / Down a tenth,

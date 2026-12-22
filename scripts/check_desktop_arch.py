@@ -692,7 +692,7 @@ def check_way_bypass(root):
 
 
 # (what makes a file an overlay's: the framework's overlay, or the layer over the window one stands in)
-OVERLAY_RE = re.compile(r"\b(?:headless::overlay|base_overlay_modal|dialog_layer|menu_layer|menu_card|float_host)\s*\(")
+OVERLAY_RE = re.compile(r"\b(?:headless::overlay|base_overlay_modal|dialog_layer|overlay_layer|menu_card|float_host)\s*\(")
 FOCUS_BY_HAND_RE = re.compile(r"\.(ask_focus\s*\(|focused_now\s*\(|focus\s*\(\s*\))")
 
 
