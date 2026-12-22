@@ -51,13 +51,14 @@ colour drawn as it over the page (for a wash or an edge on a coloured ground, a 
 | `S11`, `S12` | words, words that lead |
 
 A step is one OKLCH lightness whatever its hue. On its own `S2`, `S11` reads `Lc 60` at least and `S12` `Lc 90`; on
-`S9`, white reads `Lc 60` at least, but on `Amber`, `Yellow` and `Lime`, whose solids are light and take near black
+`S9`, white reads `Lc 60` at least, but on `Amber`, `Yellow` and `Lime`, whose solids are light and take dark words
 (`PaletteHue::bright`). Greys are `grey(l)` or, with a cast, `grey_cast(l, chroma, hue)`. No colour is written as hex in
 the libraries (`scripts/check_color.py`); a brand's own seed is the exception, given to the preset.
 
 **How far words read** is APCA's `Lc` (`apca(words, ground)`, 0 to about 108; the order matters: light on dark is not
-dark on light): `lc_body` 75 running words, `lc_text` 60 a control's or a secondary line's, `lc_solid` 50 words on a
-solid, `lc_large` 45 large words, a link or a chosen mark, `lc_mark` 30 what is not words, and a placeholder.
+dark on light): `lc_text` 60 words (running, a control's, on a solid ground: `on_fill_least`), `lc_solid` 50 the least
+`on_color` keeps white at, `lc_large` 45 large words, a link or a chosen mark, `lc_mark` 30 what is not words, and a
+placeholder.
 `contrast(a, b)` is still WCAG 2's ratio, for an app that must report it; the library holds nothing by it, and a pair at a
 floor above can read under WCAG's 4.5:1 (white on the blue solid is 3.5:1).
 
@@ -82,7 +83,7 @@ floor above can read under WCAG's 4.5:1 (white on the blue solid is 3.5:1).
 | `cta` | `#0E87FF` | `#0E87FF` | the ground of the one commit (`Button` `Primary`): the accent's fill, or the ink where the preset says `cta: Ink` |
 | `on_cta` | `#FFFFFF` | `#FFFFFF` | words on the commit |
 | `danger` | `#DF3639` | `#FF6361` | what destroys, an error |
-| `chosen` / `on_chosen` | `#0E87FF` / `#FFFFFF` | the same | what is chosen by its ground alone (a ticked box, a chosen day, a badge): the accent's fill, or the accent where a brand's own colour is too faint to be seen |
+| `chosen` / `on_chosen` | `#0E87FF` / `#FFFFFF` | the same | what is chosen by its ground alone (a ticked box, a chosen day, a badge): the accent's fill, or the accent where a brand's own colour is too faint to be seen (under `chosen_least` Lc 20 on the canvas or a well) |
 | `positive` | `#33BB5B` | `#33BB5B` | a switch turned on, income, success |
 | `warning` | `#FBAC16` | `#FFBB44` | a warning's mark (words in `warning_ink`: `#9E5D00` / `#FFBB44`) |
 | `press` | `#000000` 6% | `#FFFFFF` 8% | laid over a pressed surface |
@@ -169,22 +170,27 @@ must be to read `Lc 55` on a light canvas and `45` on a dark one; its solid is `
 | `Pink` | `#E43C92`, Lc 65 | `#FD63B0`, Lc 49 | `#E43C92` | white, Lc 71 |
 | `Red` | `#EB4344`, Lc 65 | `#FF6C69`, Lc 49 | `#EB4344` | white, Lc 70 |
 | `Orange` | `#DA5F00`, Lc 64 | `#F57918`, Lc 49 | `#DA5F00` | white, Lc 70 |
-| `Amber` | `#9E5D00`, Lc 76 | `#FFBB44`, Lc 73 | `#FBAC16` | `#0D0D0D`, Lc 68 |
+| `Amber` | `#9E5D00`, Lc 76 | `#FFBB44`, Lc 73 | `#FBAC16` | `#402800`, Lc 62 |
 | `Green` | `#00A541`, Lc 59 | `#33BB5B`, Lc 53 | `#00A541` | white, Lc 64 |
 | `Teal` | `#009F91`, Lc 60 | `#23B6A7`, Lc 53 | `#009F91` | white, Lc 65 |
-| `Graphite` | `#6E6E73`, Lc 75 | `#9C9DA2`, Lc 49 | `#6E6E73` / `#97979C` | white, Lc 80 |
+| `Graphite` | `#6E6E73`, Lc 75 | `#9C9DA2`, Lc 49 | `#6E6E73` / `#97979C` | white, Lc 80 / 61 |
 
 **A brand's seed** (`brand_pair`): in light, the seed darkened (hue and chroma kept) until it reads Lc 55 on the light
 canvas; in dark, its chroma x0.9 and lightened until it reads Lc 45 on the dark canvas. The dark twin always comes of
 the light one's seed, never a second literal. A seed that already reads is drawn as given (`#1A7F5A`, `#7C3AED`); a
-light one is not (`#58CC02` is `#49AC00` in light, `#64CA33` in dark; `#FFD400` is `#B49500` and `#FBD53F`). Words on a solid are white where white reads at least Lc 50 on it, else `#0D0D0D` (`on_color`).
+light one is not (`#58CC02` is `#49AC00` in light, `#64CA33` in dark; `#FFD400` is `#B49500` and `#FBD53F`).
+Words on the accent as words' colour (`on_accent`) are white where white reads at least Lc 50 on it, else `#0D0D0D`
+(`on_color`).
 
 **The accent's solid grounds** (`fill`, `look.pion`). `Readable`: `accent_fill` is the palette accent's solid step
-(`MobileAccent::fill`), or a brand's `accent` itself. `Vivid`: `accent_fill` is the palette's twin or the
-brand's seed as given, however light, and `accent` is still worked out to read, so a lime button and a lime-green
-link are two values of one seed. The words on a vivid fill (`vivid_on`) read at least `on_fill_least` Lc 60: the
-brand's own `brand_on` where it is said, else white where white reads Lc 50, else a deep ink of the fill's own hue (OKLCH lightness `on_fill_deep_l` 0.30, chroma at most
-`on_fill_deep_chroma` 0.11).
+(`MobileAccent::fill`), or a brand's `accent`, a middling one a little darker so that words read
+(`solid_fill`). `Vivid`: `accent_fill` is the brand's seed as given, however light (without a brand the
+palette's solid step, as in `Readable`), and `accent` is still worked out to read, so a lime button and a lime-green
+link are two values of one seed. The words on either (`vivid_on`) read at least `on_fill_least` Lc 60: white where white
+reads so, else a deep ink of the fill's own hue (OKLCH lightness `on_fill_deep_l` 0.30, chroma at most
+`on_fill_deep_chroma` 0.11). Two exceptions, both a brand's own doing on a `Vivid` fill: its `brand_on` is kept as said from
+`brand_declared_least` Lc 30, and a middling seed kept as said takes the one of the two that reads the more (the deep ink black
+at the deepest), from Lc 54 up to 60: `#F97316` 58, `#FF7A00` 55, `#14B8A6` 56.
 
 | Seed, `Vivid` | `accent_fill` | `on_accent_fill` | Reads (`Lc`) | `accent`, light / dark |
 |---|---|---|---|---|
@@ -234,7 +240,7 @@ tinted page and Lc 50 on the black one.
 
 **The commit.** `cta: Accent` draws `Button` `Primary` in the accent's fill with its words (`accent_fill` /
 `on_accent_fill`: the accent's own in a readable look, the brand's own colour in a vivid one); `cta: Ink` in the ink
-with the canvas as its words (Lc 101 and past in either look). Only `Theme::cta` / `on_cta` move:
+with the canvas as its words (Lc 100 or more in either look). Only `Theme::cta` / `on_cta` move:
 links, ticks and tints stay in the accent, and the accent discs (`IconButton(kind=Accent)`, a sheet's ✓, `FAB`)
 in the accent's fill.
 
@@ -248,7 +254,7 @@ to them):
 | `ink3` on the canvas (a placeholder, a hint: never the only carrier of anything) | 30 | `ink3_least` | 49 / 34 |
 | the accent on its canvas (a link, a mark, large words) | 55 in light, 45 in dark | `accent_light_least`, `accent_least` | 62 / 50 |
 | an accent's or a danger's words on a tinted or a quiet control | 45 | `accent_least` | lifted until they do (`tone_ink`) |
-| words on a solid ground of their own (a capsule's on the accent, a card's or a key's in a state, a vivid fill's) | 60 | `on_fill_least` | 68 on the blue; red 70, green 64, amber 67 |
+| words on a solid ground of their own (a capsule's on the accent, a card's or a key's in a state, a vivid fill's) | 60 | `on_fill_least` | 68 on the blue; red 70, green 64, amber 68 |
 | `ink` and `ink2` on a wash's head (`SurfaceTone::Wash`) | 60 | `ink_least` | the wash is thinned until they do |
 | positive and warning words on any ground they stand on | 60 | `tone_words_least` | made so by `tone_ink` |
 
@@ -275,8 +281,8 @@ is drawn by `ink_on`: `Ink::Primary` and `Ink::Accent` the tone's own words (`to
 it reads on its own ground again (`surface_tone_reset`). `Wash(tone)` is the tone's tint at the surface's head going
 down into the surface's own fill at its foot (`surface_wash(th, tone, base)`: the tint's share, 12% light and 22%
 dark, or as much less as `ink` and `ink2` still read Lc 60 on its head), the one linear gradient a surface draws;
-its words read as on its own fill. On a default well: head `#E7EDF3` light, `#2D353F` dark; on a true black look's
-card `#1F354C`.
+its words read as on its own fill. On a default well: head `#D6E5F4` light, `#2D3035` dark; on a true black look's
+card `#203144`.
 
 ### Surfaces
 
@@ -328,9 +334,9 @@ times `lifted_reach`), so a look switched lays nothing out and never cuts it.
 `shadow_switch` never change.
 
 **A tactile key's lip** (`Tactile3D`; `tactile(th)`, `lip_ink`, `lip_at`): a hard shadow with no blur straight under
-a button, `lip_depth` 4 deep at rest, in the key's own ground a step darker (OKLCH lightness -0.16 `lip_darker`,
-chroma x0.9 `lip_chroma`): `#58CC02` on `#3D9300`, `#9FE870` on `#73B248`, the default blue on `#0058AC`, a light
-pill's grey on `#BEBEBE`. Pressed, the key goes `lip_press` 3 down and the lip is that much shallower
+a button, `lip_depth` 4 deep at rest, in the key's own ground a step darker (OKLCH lightness -0.084 `lip_darker`,
+chroma 0.92 of it `lip_chroma`): `#58CC02` on `#4AAE00`, `#9FE870` on `#89CB5F`, the default blue on `#006ED5`, a light
+pill's grey on `#D6D6D6`. Pressed, the key goes `lip_press` 3 down and the lip is that much shallower
 (`lip_at(k)` = 4 - 3k), so its foot stays where it stood; the key does not shrink. Drawn as a shadow and an
 offset: nothing is laid out for it. Plain buttons (`Emphasis::Plain`), round buttons, a `FAB`, chips and rows have none.
 
