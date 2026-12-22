@@ -327,7 +327,7 @@ The atoms most pages reach for: `Label` / `Title` / `Body` / `Caption` / `Footno
 (a step of the spacing ladder as a spacer), `FieldFrame` (a field's box round a custom control). `FigureLabel` takes
 `weight_by` beside `weight` (a weight that follows the look: a metric's figures); a figure past its format's room is
 never shown as another: it takes the digits it has (`whole` unsaid), or is written short (`12.4M`: `whole` said, or
-past 15 digits).
+past 15 digits). No number (NaN, infinite) is a dash in the same room, read out as no data.
 
 ## Data types and constructors
 

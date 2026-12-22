@@ -274,13 +274,15 @@ fn chart_digits(v : Double, decimals : Int, signed : Bool) -> (Int, Array[Int], 
   (sign, chart_reversed(whole), chart_reversed(decs))
 }
 
-///| How `f` writes `value` and what it then shows: as `f` says where its room holds it; where not, with room for the
+///| How `f` writes `v` and what it then shows: as `f` says where its room holds it; where not, with room for the
 ///| digits it has (`grows`, or under a thousand: nothing is shorter), or written short, one decimal and its unit before
 ///| the suffix (`12.4M`; `K`, `M`, `B`, `T`, then `e15`, `e18` …). Never fewer digits than the figure has. What is no
-///| number is zero.
-fn chart_written(value : Double, f : FigureFormat) -> (FigureFormat, (Int, Array[Int], Array[Int])) {
-  let v = if (value - value) == 0.0 { value } else { 0.0 }
+///| number (NaN, infinite) has no digits, in the room `f` says.
+fn chart_written(v : Double, f : FigureFormat) -> (FigureFormat, (Int, Array[Int], Array[Int])) {
   let (room, decimals) = figure_digits(f)
+  if v - v != 0.0 {
+    return (FigureFormat::{ ..f, whole: room, decimals }, (0, [], []))
+  }
   let most = desktop_tokens::figure_whole_cap - decimals
   if v.abs() < chart_pow10(most) {
     let parts = chart_digits(v, decimals, f.signed)
@@ -310,7 +312,8 @@ fn chart_written(value : Double, f : FigureFormat) -> (FigureFormat, (Int, Array
 }
 
 ///| What a figure of `value` shows as `f` writes it (`chart_written`): whether a sign stands before it (`0` none, `1`
-///| plus, `2` minus), its whole digits (most significant first, no leading zeros, at least one) and its decimal ones.
+///| plus, `2` minus), its whole digits (most significant first, no leading zeros, at least one;
+///| none for what is no number) and its decimal ones.
 pub fn figure_parts(value : Double, f : FigureFormat) -> (Int, Array[Int], Array[Int]) {
   chart_written(value, f).1
 }
@@ -321,9 +324,12 @@ pub fn figure_text(value : Double, f : FigureFormat) -> String {
   figure_text_of(parts, written)
 }
 
-///| A figure's parts written out as the format they were `chart_written` in says.
+///| A figure's parts written out as the format they were `chart_written` in says: a dash where there is no number.
 pub fn figure_text_of(parts : (Int, Array[Int], Array[Int]), f : FigureFormat) -> String {
   let (sign, whole, decs) = parts
+  if whole.length() == 0 {
+    return desktop_tokens::figure_none
+  }
   let mut out = if sign == 2 { "−" } else if sign == 1 { "+" } else { "" }
   out = out + f.prefix
   let mut digits = ""
@@ -467,8 +473,13 @@ pub fn FigureLabel(
     }
     // (the figure's parts, told to its own cells as one: however many cells read them, a new value is one change of
     // this figure's, never a fan-out of whatever it is worked out from)
-    let now = signals::broadcast_signal(chart_written(signals::untracked(value), format))
-    holder.reacts(fn() { chart_written(value(), format) }, fn(w) { now.set(w) }, at_start=false)
+    // (no number: what it was written as last is kept, unseen, so its room is)
+    let (written, first) = chart_written(0.0, format)
+    let told = fn(w : (FigureFormat, (Int, Array[Int], Array[Int])), was : (FigureFormat, (Int, Array[Int], Array[Int]), Bool)) {
+      if w.1.1.length() > 0 { (w.0, w.1, true) } else { (was.0, was.1, false) }
+    }
+    let now = signals::broadcast_signal(told(chart_written(signals::untracked(value), format), (written, first, false)))
+    holder.reacts(fn() { chart_written(value(), format) }, fn(w) { now.set(told(w, now.untracked())) }, at_start=false)
     let parts = fn() { now.get().1 }
     // (lined up at its start, it gives up the room its empty cells would take past the end where its row is short of
     // it, what it shows slid up to its start and cut there; lined up at its end, never)
@@ -478,11 +489,15 @@ pub fn FigureLabel(
     .min_width(view::Live::Is(if end { None } else { Some(0.0) }))
     .clips(view::Live::Is(!end))
     .says(view::Live::By(fn() {
-      let (written, shown) = now.get()
-      let words = figure_text_of(shown, written)
+      let (written, shown, known) = now.get()
       let name = match label_by {
         Some(f) => f()
         None => label
+      }
+      let words = if known {
+        figure_text_of(shown, written)
+      } else {
+        desktop_tokens::figure_none_said
       }
       Some(view::said(view::Role::Text, label=if name == "" { words } else { name + " " + words }))
     }))
@@ -549,6 +564,12 @@ pub fn FigureLabel(
       // (its marks are kept from what is read out, the figure being said whole by its holder; what `after` puts in
       // it is read out as itself)
       let _ = art.row(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+      let line = fn() { desktop_tokens::style_line_of(art, style) }
+      let known = fn() { now.get().2 }
+      // (in the words' own face: the numeral one has no such dash)
+      let dash = fn(v : view::View) -> Unit {
+        let _ = Label(v, text=fn() { desktop_tokens::figure_none }, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, lines=Lines::Clip)
+      }
       if rolls {
         figure_roll(
           art,
@@ -561,7 +582,9 @@ pub fn FigureLabel(
           end~,
           centered~,
           rolls~,
-          line=fn() { desktop_tokens::style_line_of(art, style) },
+          line~,
+          known~,
+          dash~,
           mark=fn(v : view::View, text : String, kind : FigureRollMark, lines : Lines) -> view::View {
             let face = match kind {
               Prefix => lead_face
@@ -572,17 +595,9 @@ pub fn FigureLabel(
           },
         )
       }
-      if !end && !rolls {
-        let cells_way = motion::NodeWay::new(signals::untracked(empty_cells))
-        art.reacts(empty_cells, fn(to : Double) -> Unit {
-          desktop_tokens::go_way(cells_way, art, to, desktop_tokens::figure_spring(), reach=style.size(), tint=0.0)
-        }, at_start=false)
-        let _ = desktop_tokens::moved_by_way(art, cells_way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
-          let x = empty_w(cells_way.value_at(t))
-          (if centered { -x / 2.0 } else { -x }, 0.0)
-        })
-      }
       if !rolls {
+        // (its marks, in order)
+        let marks : Array[view::View] = []
         // (a digit a group of three closes carries its group mark in its own cell, `9,`: a cell a figure leaves empty
         // takes its mark with it, never leaving a gap between the figure and what stands before it)
         let marked_entries : Array[String] = []
@@ -605,22 +620,32 @@ pub fn FigureLabel(
           // or wider than a figure, stands against the figure after it: `$420`, never `$ 420`)
           let c = chart_swap_cell(art, entries, fn() { entry_at(p) }, style, weight, ink, ink_by, if p >= w { lead_face } else { figure_face }, view::Lies::End, size_by=if marked { marked_digits } else { digits }, weight_by?=weight_by)
           cells.push(c)
+          marks.push(c)
         }
         if decimals > 0 {
-          let _ = Label(art, text=fn() { "." }, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, tabular=true, lines=Lines::Clip, face?=figure_face)
-          .shrink(view::Live::Is(0.0))
-          .hides(view::Live::Is(true))
+          let point = Label(art, text=fn() { "." }, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, tabular=true, lines=Lines::Clip, face?=figure_face)
+          marks.push(point.shrink(view::Live::Is(0.0)).hides(view::Live::Is(true)))
           for k in 0..<decimals {
-            let _ = chart_swap_cell(art, decimal_entries, fn() {
+            marks.push(chart_swap_cell(art, decimal_entries, fn() {
               let ds = parts().2
               if k < ds.length() { ds[k] } else { 0 }
-            }, style, weight, ink, ink_by, figure_face, view::Lies::Middle, weight_by?=weight_by)
+            }, style, weight, ink, ink_by, figure_face, view::Lies::Middle, weight_by?=weight_by))
           }
         }
         if format.suffix != "" {
-          let _ = Label(art, text=fn() { format.suffix }, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, lines=Lines::Clip, face?=suffix_face)
-          .shrink(view::Live::Is(0.0))
-          .hides(view::Live::Is(true))
+          let unit = Label(art, text=fn() { format.suffix }, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, lines=Lines::Clip, face?=suffix_face)
+          marks.push(unit.shrink(view::Live::Is(0.0)).hides(view::Live::Is(true)))
+        }
+        let none = figure_dash(art, marks, known~, rolls~, line~, dash~)
+        if !end {
+          let cells_way = motion::NodeWay::new(signals::untracked(empty_cells))
+          art.reacts(empty_cells, fn(to : Double) -> Unit {
+            desktop_tokens::go_way(cells_way, art, to, desktop_tokens::figure_spring(), reach=style.size(), tint=0.0)
+          }, at_start=false)
+          let _ = desktop_tokens::moved_by_way(art, cells_way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+            let x = none.slid(empty_w(cells_way.value_at(t)), t)
+            (if centered { -x / 2.0 } else { -x }, 0.0)
+          }, also=[none.way])
         }
       }
       match after {
