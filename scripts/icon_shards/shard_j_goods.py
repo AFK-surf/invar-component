@@ -11,7 +11,7 @@ from .shard_h_life import lean
 
 def house(add):
     glass = disc(8, 6.5, 5.5)
-    add('mirror', 'upright', *shell(0, glass), *plates(1, arc(8, 6.5, 2.5, 190, 260)), pen((8, 12), (8, 14.25)), pen((4.5, 14.25), (11.5, 14.25)), pivots=[(8, 14), (8, 6.5)],
+    add('mirror', 'upright', *shell(0, glass), *plates(1, arc(8, 6.5, 2.5, 185, 265)), pen((8, 12), (8, 14.25)), pen((4.5, 14.25), (11.5, 14.25)), pivots=[(8, 14), (8, 6.5)],
         solid=(*plates(0, cut(glass, arc(8, 6.5, 3, 190, 260))), pen((8, 12), (8, 14.25)), pen((4.5, 14.25), (11.5, 14.25))))
 
     dish, haft = box(1, 8, 10.75, 13.5, [.25, .25, 3, 3]), pen((10.5, 8.75), (14.25, 8.75))
@@ -28,7 +28,7 @@ def house(add):
     pump = [pen((6.75, 1.75), (6.75, 6)), bend([(4.25, 1.75), (11, 1.75), (11, 3.75)], [0, 1, 0])]
     add('soap', 'upright', *shell(0, flask), *[(k, 1, s, p) for k, _, s, p in pump], *plates(2, round_((13.75, 5, .5), (13.75, 7.25, 1.25))), pivots=[(7, 15), (7, 7), (14, 7)], solid=(*plates(0, cut(flask, bar((4.5, 10.5), (9, 10.5)))), *[(k, 1, s, p) for k, _, s, p in pump], *plates(2, round_((13.75, 5, .5), (13.75, 7.25, 1.25)))))
     core, tail = lens_box(4.25, 1, 3.25, 10), rails(0, [fillet_chain([(4.25, 1.75), (14.25, 1.75), (14.25, 14.25), (8.5, 14.25), (8.5, 10.25), (4.25, 10.25)], [0, 4, .5, .5, .5, 0])])
-    add('toilet-paper', 'square', *shell(0, core), *plates(0, bar((4.25, 5), (4.25, 7))), *tail, solid=(*plates(0, cut(core, disc(4.25, 6, 1))), *tail))
+    add('toilet-paper', 'square', *shell(0, core), *plates(0, disc(4.25, 6, .75)), *tail, solid=(*plates(0, cut(core, disc(4.25, 6, 1))), *tail))
     case = ease(join(box(4.75, 2, 14.25, 7.5, [1.25, 1.25, .5, 1]), poly([(8.5, 6), (13, 6), (14.25, 15), (9.25, 15)], [0, 0, 1, 1])), .5)
     add('drill', 'square', *shell(0, case), pen((1.75, 4.75), (5, 4.75), part=1), pivots=[(11, 14), (3, 4.75)], solid=(*plates(0, cut(case, bar((7.25, 4.75), (11.25, 4.75)))), pen((1.75, 4.75), (5, 4.75), part=1)))
     pick = ease(cut(disc(8, 11, 11), disc(8, 14, 11.5)), .25)
@@ -67,7 +67,7 @@ def clothes(add):
 
 def food(add):
     lemon = lean(ease(join(disc(8, 8, 6.5), round_((8, 0, 1), (8, 6, 4.5)), round_((8, 16, 1), (8, 10, 4.5))), .75))
-    marked(add, 'lemon', 'diagonal', lemon, arc(8, 8, 3.5, 190, 260))
+    marked(add, 'lemon', 'diagonal', lemon, arc(8, 8, 3.25, 180, 270))
     # Rows of kernels in a husk that comes up both sides to a point.
     def husk(y, r, foot, bow):
         rise = foot-5

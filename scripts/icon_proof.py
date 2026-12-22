@@ -2,13 +2,15 @@
 
     python3 scripts/icon_proof.py anchor kettle --out proof.png
     python3 scripts/icon_proof.py --trial draft.py --out proof.png
+    python3 scripts/icon_proof.py --crowded
     python3 scripts/icon_proof.py --render overview-light.png --blind DIR [names]
 
 The first form draws masters from their geometry, outline and solid side by side
 and once at 16 px. `--trial` takes a file with a `draw(add)` of its own, so a new
 drawing can be judged beside others before it enters a shard. Both print what the
 gates would say, whites too small to survive (`holes`), and how far each drawing
-sits from its optical middle. The last form cuts a native overview into numbered
+sits from its optical middle. `--crowded` goes through the whole set and names the
+outlines with more small whites than 12 px can show. The last form cuts a native overview into numbered
 sheets and keeps the key in DIR/key.json, for a reader who has not seen the names.
 
 Needs numpy, OpenCV and shapely, like the other offline audits. The native render
@@ -38,6 +40,8 @@ import icon_quality as quality
 
 KINDS = "PVBCKDALSGUTQE"
 HOLE = 1.2       # the least disc an enclosed white must take, in units of 16
+PIXEL = 16/12    # one pixel at 12 px: two or more whites under it and the drawing is a grey patch
+WHEELS = "bike", # rings with a fork that ends on the hub, so the white goes round it
 MASS = .3, .9    # solid share between line and silhouette: half of each reads as neither
 ZOOM, SUPER = 6, 4
 PEN = quality.PEN
@@ -77,15 +81,22 @@ def ink(runs, solid=False):
     return unary_union([plates, *drawn])
 
 
-def holes(area):
-    """Enclosed whites that cannot take a disc of HOLE: grey smudges at 16 px."""
+def holes(area, least=HOLE):
+    """Enclosed whites that cannot take a disc of `least`: grey smudges at 16 px."""
     found = []
     for piece in getattr(area, "geoms", [area]):
         for ring in getattr(piece, "interiors", ()):
             white = Polygon(ring)
-            if white.area > .05 and white.buffer(-HOLE/2).is_empty:
+            if white.area > .05 and white.buffer(-least/2).is_empty:
                 found.append((white.centroid.x, white.centroid.y))
     return found
+
+
+def crowded(area):
+    """The small whites of an outline that has more than one. A single one, the slot
+    of a card or the eye of a hook, costs a detail. Two cost the drawing."""
+    small = holes(area, PIXEL+.01)
+    return small if len(small) > 1 else []
 
 
 def mass(area):
@@ -115,6 +126,8 @@ def judge(name, drawing):
     area = ink(drawing["parts"])
     if area is not None:
         out += [f"holes: a white under {HOLE:g} wide at {x:.1f},{y:.1f}" for x, y in holes(area)]
+        if small := crowded(area):
+            out.append(f"crowded: {len(small)} whites under one pixel at 12 px: draw fewer parts, each larger")
         if MASS[0] < mass(area) < MASS[1]:
             out.append(f"mass: {mass(area):.0%} of the outline is solid, neither a line drawing nor a silhouette")
     seat = icon_place.offset(drawing)
@@ -191,7 +204,13 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, help="where the proof sheet goes, outside the checkout")
     parser.add_argument("--render", type=Path, help="a native overview picture")
     parser.add_argument("--blind", type=Path, help="folder for numbered sheets cut from --render")
+    parser.add_argument("--crowded", action="store_true", help="name the outlines of the set that close up at 12 px")
     args = parser.parse_args()
+    if args.crowded:
+        close = {name: len(found) for name, drawing in gen.masters().items()
+                 if name not in WHEELS and (area := ink(drawing["parts"])) is not None and (found := crowded(area))}
+        print("\n".join(f"{name}: {n} whites under one pixel at 12 px" for name, n in close.items()) or "no outline is crowded at 12 px")
+        raise SystemExit(bool(close))
     if args.blind:
         if not args.render:
             parser.error("--blind needs --render")

@@ -44,9 +44,9 @@ def street(add):
     rim = disc(8, 8, 7)
     spokes = ease(join(bar((1.5, 8), (14.5, 8), PEN), bar((8, 8), (8, 14.5), PEN), disc(8, 8, 2)), .5)
     add('steering-wheel', 'disc', *shell(0, rim), *plates(0, spokes), solid=plates(0, cut(rim, *apart(ease(cut(disc(8, 8, 5), grow(spokes, .25)), .5)))))
-    lamp = box(4, 5.25, 12, 12, [4, 4, .25, .25])
-    rays = [pen(polar(8, 9, 6.25, a), polar(8, 9, 7.25, a), part=1) for a in (-90, -45, -135)]
-    add('siren', 'square', *shell(0, lamp), pen((2.25, 14.25), (13.75, 14.25)), *rays, *plates(0, bar((8, 7.5), (8, 9.75))), pivots=[(8, 14), (8, 9)], solid=(*plates(0, cut(lamp, bar((8, 7.5), (8, 9.75)))), pen((2.25, 14.25), (13.75, 14.25)), *rays))
+    lamp = box(3.25, 4.75, 12.75, 12, [4.75, 4.75, .25, .25])
+    rays = [pen(polar(8, 9.5, 7, a), polar(8, 9.5, 7.75, a), part=1) for a in (-90, -42, -138)]
+    add('siren', 'square', *shell(0, lamp), pen((2.25, 14.25), (13.75, 14.25)), *rays, *plates(0, bar((8, 7.5), (8, 10))), pivots=[(8, 14), (8, 9)], solid=(*plates(0, cut(lamp, bar((8, 7.5), (8, 10)))), pen((2.25, 14.25), (13.75, 14.25)), *rays))
     nest = poly([(8, 1), (14, 6.5), (13, 14.5), (3, 14.5), (2, 6.5)], [.75, 1, 1, 1, 1])
     marked(add, 'birdhouse', 'upright', nest, disc(8, 7.75, 1.75), bar((6.75, 11.5), (9.25, 11.5)))
     cart = bend([(1.75, 1.75), (4, 1.75), (6.5, 11)], [0, 1, 0])
@@ -64,7 +64,7 @@ def health(add):
 def play(add):
     add('shuttlecock', 'diagonal', *plates(1, *[shift(lean(p), -1.5, 1.5) for p in apart(ease(cut(poly([(5.5, 10.5), (2.25, 1.5), (13.75, 1.5), (10.5, 10.5)], 0), bar((7, 12), (5.75, 0)), bar((9, 12), (10.25, 0))), .25))]), *plates(0, shift(lean(ease(half_down(8, 11.5, 2.75), .5)), -1.5, 1.5)), pivots=[(8, 8), (5, 11)])
     bow = circle_arc(4.75, 11.25, 8, -103, 13)
-    add('bow-and-arrow', 'diagonal', ('U', 0, 0, bow), *plates(0, bar(bow[0], bow[-1])), pen((1.75, 14.25), (13, 3), part=1), *plates(1, poly([(15, 1), (15, 5.5), (10.5, 1)], .75)), pivots=[(8, 8), (8, 8)])
+    add('bow-and-arrow', 'square', ('U', 0, 0, bow), *plates(0, bar(bow[0], bow[-1])), pen((1.75, 14.25), (14.25, 1.75), part=1), bend([(10.75, 1.75), (14.25, 1.75), (14.25, 5.25)], [0, .25, 0], 1), pivots=[(8, 8), (8, 8)])
 
 
 def draw(add):

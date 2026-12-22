@@ -333,11 +333,12 @@ def draw(add):
         ('G', 2, 0, [(8, 8.75), (8, 10)]),
         pivots=[(8, 10), (8, 5.5), (8, 9.375)],
     )
-    # Two volumes upright, and the spine of one that leans on them.
-    row = _bar(1, 1, 9, 15, 1.25)
+    # One volume upright and one that leans on it.
+    row = _bar(1, 1, 7, 15, 1.25)
+    tilted = _tilt(_bar(10, 2.75, 14.5, 14.75, 1.25), (12, 15), -9)
     add('library', 'square',
-        ('V', 0, 0, row), ('G', 0, 0, [(5, 2), (5, 14)]), ('L', 1, 0, [(11.75, 1.75), (14.25, 14.25)]),
-        pivots=[(5, 15), (14.25, 14.25)],
+        ('V', 0, 0, row), ('V', 1, 0, tilted),
+        pivots=[(4, 15), (12.75, 15)],
     )
     add('folder-open', 'tray',
         ('A', 0, 10, [(1, 12.5), (1, 2), (6, 2), (8, 4), (13, 4), (13, 8.25)]),

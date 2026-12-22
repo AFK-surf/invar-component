@@ -8,7 +8,7 @@ of the square, as far as the margin of one unit lets it move.
 import math
 
 from icon_cut import _at, _length, _split, first, last, rail, segments
-from icon_quality import cubic, outline, segment, within
+from icon_quality import PEN, cubic, outline, segment, within
 
 STEP = .5  # a whole pixel at 2x, so an edge that was sharp stays sharp
 MARGIN = 1.
@@ -69,6 +69,7 @@ def moved(rows, dx, dy):
 
 
 INNER, OUTER = 1., .5
+TOUCHES = PEN+PEN/2-.05  # a round end this deep or less overlaps the wall
 
 
 def walls(rows):
@@ -92,7 +93,9 @@ def held(rows):
 
     A frame keeps its outer edge when the pen grows, and its wall is as thick as
     the pen. A round end that comes from inside stays covered at every pen from
-    1 to 2 only where it stops one unit deep, and half a unit from outside."""
+    1 to 2 only where it stops one unit deep, and half a unit from outside.
+    One that touches the wall but stops shallower comes off it in the light
+    setting, and the solid cannot tell whether it parts the plate: it goes on."""
     frames = list(walls(rows))
     out = []
     for op,part,side,pts in rows:
@@ -103,12 +106,25 @@ def held(rows):
                     now = deep(run[-1],wall)
                     inner = all(within(p,wall) for p in run[:-1])
                     goal = INNER if inner else OUTER
-                    if not (0 < now < goal-.01 if inner else goal+.01 < now < 1.5 and not within(run[0],wall)):
+                    short = inner and goal+.01 < now < TOUCHES
+                    if not (short or (0 < now < goal-.01 if inner else goal+.01 < now < 1.5 and not within(run[0],wall))):
                         continue
                     path = segments(run) if op in "UQ" else [("L",a,b) for a,b in zip(run,run[1:])]
                     s = path[-1]
                     spot = lambda t: _at(s[1],s[2],s[3]+t*s[4]) if s[0] == "A" else (s[1][0]+t*(s[2][0]-s[1][0]),s[1][1]+t*(s[2][1]-s[1][1]))
                     off = lambda t: deep(spot(t),wall)-goal
+                    if short:  # on along the same line or circle
+                        far = 1+1.5/_length(s)
+                        circle = s[0] == "L" or all(abs(math.dist(p,s[1])-s[2]) < .01 for p in (run[-1],cubic(run[-4:],.5)))
+                        if off(far) > 0 or not circle:
+                            continue
+                        lo,hi = 1.,far
+                        for _ in range(40):
+                            mid = (lo+hi)/2
+                            lo,hi = (mid,hi) if off(mid) > 0 else (lo,mid)
+                        path[-1] = (*s[:4],s[4]*lo) if s[0] == "A" else (s[0],s[1],spot(lo))
+                        run = rail(path) if op in "UQ" else [first(path[0])]+[last(x) for x in path]
+                        continue
                     turn = next((k/64 for k in range(63,-1,-1) if off(k/64)*off(1) < 0),None)  # the nearest place that is right
                     if turn is None:
                         continue

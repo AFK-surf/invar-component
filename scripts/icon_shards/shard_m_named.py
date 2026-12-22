@@ -3,14 +3,14 @@ that names them: the peel of a banana, the stitches of a ball, the teeth of a sa
 """
 from math import atan2, degrees, pi, sqrt
 
-from icon_cut import (AIR, PEN, apart, arc, bar, box, common, cut, disc, ease, grow, join, oval, pen, plates, poly, rails,
+from icon_cut import (PEN, apart, arc, bar, box, common, cut, disc, ease, grow, join, oval, pen, plates, poly, rails,
                       ribbon, round_, shell, turn)
 from icon_geom import chain, circle_arc, fillet_chain, line, polar, spin
 
 from .shard_e_world import bend, cloud
 from .shard_f_things import behind, engraved, moored
 from .shard_h_life import lean
-from .shard_l_joined import bead, curve, leaned, ring_
+from .shard_l_joined import curve, leaned, ring_
 
 # The slope of a wave made of two arcs of 2.5 whose centres are 4 apart.
 LEVEL = degrees(atan2(3, 4))
@@ -27,8 +27,7 @@ def fare(add):
     crumbs = [(lambda c, t: bar(polar(*c, 1, t), polar(*c, 1, t+180)))(polar(8, 8, 4, a), a+90) for a in (45, 125, 205)]
     add('donut', 'disc', *shell(0, dough), ring_(8, 8, 2.5), *plates(1, *crumbs), solid=(*plates(0, cut(dough, hole, *crumbs)), *plates(1)))
     tub, puff = poly([(2.25, 6.75), (13.75, 6.75), (12, 15), (4, 15)], [.5, .5, 1, 1]), cloud((3.75, 5, 2), (6.5, 3.25, 2), (10, 3, 2), (12.25, 5, 2), nick=.25)
-    folds = poly([(5.5, 7.5), (7.25, 7.5), (7.25, 14.25), (6, 14.25)], .25), poly([(8.75, 7.5), (10.5, 7.5), (10, 14.25), (8.75, 14.25)], .25)
-    add('popcorn', 'upright', *shell(0, tub), *plates(0, *folds), *rails(1, moored(puff, tub)), pivots=[(8, 14.5), (8, 6)],
+    add('popcorn', 'upright', *shell(0, tub), pen((8, 7.5), (8, 14)), *rails(1, moored(puff, tub)), pivots=[(8, 14.5), (8, 6)],
         solid=(*plates(0, *apart(ease(cut(tub, bar((5.75, 5), (6.25, 17)), bar((10.25, 5), (9.75, 17))), .25))), *plates(1, *behind(puff, tub))))
     chop, eye, fat = round_((5.5, 5.75, 4.5), (11.25, 7, 3.75), (8.5, 10.25, 4.75)), disc(6.25, 6.25, 1.5), arc(7, 6, 5, 25, 80)
     add('steak', 'square', *shell(0, chop), *plates(0, eye, fat), solid=plates(0, cut(chop, eye, fat)))
@@ -44,9 +43,7 @@ def fare(add):
     face = oval(8, 6, 7, 11, 2)
     roll = oval(8, 6, 7, 11, 2, 4.25)
     rice, filling = grow(face, -1), oval(8, 6, 2, 3, .5)
-    lean_ = degrees(atan2(sqrt(9*9-5*5), 5))
-    rim = ('U', 0, 0, chain(circle_arc(13, 6, 1.25, 0, lean_), circle_arc(8, 6-sqrt(9*9-5*5), 10.25, lean_, 180-lean_), circle_arc(3, 6, 1.25, 180-lean_, 180)))
-    add('sushi', 'square', *shell(0, roll), rim, *plates(1, filling), pivots=[(8, 8)], solid=(*plates(0, cut(roll, rice)), *plates(1, filling)))
+    add('sushi', 'square', *plates(0, cut(roll, rice)), *plates(1, filling), pivots=[(8, 8)])
     bars = [poly([(x+1, y), (x+5.5, y), (x+6.5, y+5), (x, y+5)], .75) for x, y in ((4.75, 2.25), (1, 8.25), (8.5, 8.25))]
     add('gold-bar', 'square', *plates(1, bars[0]), *plates(0, *bars[1:]), pivots=[(8, 13), (8, 7)])
 
@@ -106,9 +103,9 @@ def around(add):
     post = bend([(4.75, 14.25), (4.75, 1.75), (10, 1.75)], [0, 3.5, 0]), pen((2.75, 14.25), (6.75, 14.25))
     add('street-lamp', 'upright', *post, *plates(0, ease(common(disc(11.25, 4.25, 3.5), box(0, 1, 16, 4.25, 0)), .5)), pivots=[(4.75, 15)])
     ball = disc(8, 8, 7)
-    # One seam seen from the side: two of them leave no room for their stitches.
-    seams = [('Q', 0, 0, spin(circle_arc(-.5, 8, 8, -43.5, 43.5), -35))]
-    stitch = [('G', 0, 0, spin([polar(-.5, 8, r, a) for r in (6.5, 9.5)], -35)) for a in (-26, 0, 26)]
+    # Two seams, and stitches on the inner side only: across the seam they fill the gap to the rim.
+    seams = [('Q', 0, 0, circle_arc(8-s*8.5, 8, 5.75, (1-s)*90-38, (1-s)*90+38)) for s in (1, -1)]
+    stitch = [('G', 0, 0, [polar(8-s*8.5, 8, r, (1-s)*90+a) for r in (5.75, 7.75)]) for s in (1, -1) for a in (-22, 22)]
     add('baseball', 'disc', *shell(0, ball), *seams, *stitch)
     lobes = [disc(8, 4.5, 3.5), disc(4.5, 9, 3.5), disc(11.5, 9, 3.5)]
     clover = ease(join(*lobes, poly([(8, 4), (11, 9), (5, 9)], 0), poly([(6.5, 8.5), (9.5, 8.5), (11, 15), (5, 15)], 0)), .5)
@@ -156,8 +153,8 @@ def small(add):
     split = leaned(0, (4.5, 8), (11.5, 8))
     add('domino', 'diagonal', *shell(0, bone), split, *plates(1, *pips), solid=(*plates(0, *engraved(cut(bone, *pips), split)), *plates(1)))
     can = poly([(5, 1), (11, 1), (12.75, 3.5), (12.75, 12.5), (11, 15), (5, 15), (3.25, 12.5), (3.25, 3.5)], [.5, .5, 1, 1, .5, .5, 1, 1])
-    lid, wave = pen((4, 4.25), (12, 4.25)), ('U', 0, 0, chain(circle_arc(6, 11, 2.5, 180+LEVEL, 360-LEVEL), circle_arc(10, 8, 2.5, 180-LEVEL, LEVEL)))
-    add('soda-can', 'upright', *shell(0, can), lid, wave, solid=plates(0, *engraved(can, lid, wave)))
+    lid, wave = pen((4, 4.75), (12, 4.75)), ('U', 0, 0, chain(circle_arc(6, 11, 2.5, 180+LEVEL, 360-LEVEL), circle_arc(10, 8, 2.5, 180-LEVEL, LEVEL)))
+    add('soda-can', 'upright', *shell(0, can), lid, solid=plates(0, *engraved(can, lid, wave)))
     rise, fall = box(1.5, 4, 6.5, 11.5, 1), box(9.5, 5.25, 14.5, 12.5, 1)
     wicks = [pen((4, 1.75), (4, 4.5)), pen((4, 11), (4, 14.25))], [pen((12, 1.75), (12, 5.5)), pen((12, 12), (12, 14.25))]
     add('chart-candles', 'square', *shell(0, rise), *wicks[0], *plates(1, fall), *[(k, 1, s, p) for k, _, s, p in wicks[1]], pivots=[(8, 8)])
@@ -186,9 +183,9 @@ def small(add):
         bars_.append(bar((x+w/2, 2.25), (x+w/2, 13.75)) if w == PEN else box(x, 2.25, x+w, 13.75, .75))
         x += w+1.25
     add('barcode', 'square', *plates(0, *bars_))
-    pot = box(3.5, 4.5, 11.75, 14, [3.75, 3.75, 3, 3])
-    ear, spout = ('U', 0, 0, circle_arc(3.75, 9, 2, 90, 270)), bend([(11, 11.25), (13, 10), (14.25, 5.75)], [0, 1, 0])
-    add('teapot', 'square', *shell(0, pot), ear, spout, pen((7.625, 2.75), (7.625, 5)), solid=(*plates(0, pot), ear, spout, pen((7.625, 2.75), (7.625, 5))))
+    pot = box(4.25, 4.5, 12, 14, [3.75, 3.75, 3, 3])
+    ear, spout = ('U', 0, 0, circle_arc(4.25, 9, 2.5, 90, 270)), bend([(11.25, 11.25), (13.25, 10), (14.25, 5.75)], [0, 1, 0])
+    add('teapot', 'square', *shell(0, pot), ear, spout, pen((8.125, 2.75), (8.125, 5)), solid=(*plates(0, pot), ear, spout, pen((8.125, 2.75), (8.125, 5))))
     hub, base = (8, 6.5), (pen((8, 6.5), (8, 14.25)), pen((5.75, 14.25), (10.25, 14.25)))
     blades = [turn(round_((8, 1, .75), (8, 5, 1.25)), a, hub) for a in (0, 120, 240)]
     add('wind-turbine', 'square', *plates(1, ease(join(disc(*hub, 1.5), *blades), .25)), *base, pivots=[(8, 15), hub])

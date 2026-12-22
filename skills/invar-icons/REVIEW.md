@@ -58,6 +58,14 @@ What decides is a reader who has never seen the names.
    control. *How good is the set?* Icons drawn at random from the whole set beside the reference. A panel of weak icons
    answers only the first and makes the set look worse than it is.
 
+### Before against after
+
+For a change that touches many icons at once (a pen, a corner, a seat), marks are too coarse. Put the old and the new
+version side by side at 12 and at 20 px, the sides thrown by lot for every pair, and ask which one is better looking and
+which one is clearer, with "the same" allowed. Give the second reader the same pairs with the sides exchanged, so a liking
+for the left side cancels out. Count per size. A change that wins at 20 px and loses at 12 is not finished: one pen for all
+lines did that on its first day, and the crowded drawings had to lose a part each before it held at both sizes.
+
 Read the result with care. A reference cut from screenshots has been compressed and rescaled, which costs it marks. The
 larger sizes are read by someone who has seen the smaller ones. One reader is one opinion, so trust a pattern and not a
 decimal.

@@ -5,7 +5,7 @@ or whole bodies cut from circles; food and vehicles show one side only.
 """
 from math import sqrt
 
-from icon_cut import (AIR, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, ribbon, round_, shell,
+from icon_cut import (AIR, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, round_, shell,
                       shift, turn)
 from icon_geom import circle_arc, fillet_chain, polar, spin
 
@@ -48,7 +48,7 @@ def nature(add):
     pairs = [shift(turn(grain, 40, (8, 4.25)), 1.75, y) for y in (3, 6.75)]
     add('wheat', 'upright', *plates(0, shift(grain, 0, .75), *pairs, *[mirror(p) for p in pairs]), ('L', 0, 0, [(8, 7), (8, 14.25)]))
     fan = ease(join(common(disc(8, 7.75, 6.75), poly([(8, 16), (-2, 4), (-2, 0), (18, 0), (18, 4)], 0)), box(5.5, 12, 10.5, 15, 0)), .75)
-    marked(add, 'seashell', 'square', fan, bar((8, 4), (8, 10)), bar((5, 5.5), (5.75, 8.25)), bar((11, 5.5), (10.25, 8.25)))
+    marked(add, 'seashell', 'square', fan, bar((5.75, 1.75), (6.75, 9)), bar((10.25, 1.75), (9.25, 9)))
 
 
 
@@ -63,7 +63,7 @@ def food(add):
     knuckle = lean(ease(join(box(7.25, 11.75, 8.75, 15, 0), disc(7, 15, 1.25), disc(9, 15, 1.25)), .25))
     add('drumstick', 'diagonal', *shell(0, leg), *plates(0, knuckle), solid=plates(0, cut(leg, lean(arc(8, 3.75, 2.5, 190, 280))), knuckle))
     cream = ease(join(box(1.75, 5, 14.25, 9.75, 2.25), disc(8, 5, 4)), .75)
-    pleats = [bar((6.25, 10.5), (6.5, 14)), bar((9.75, 10.5), (9.5, 14))]
+    pleats = [bar((8, 9), (8, 14))]
     add('cupcake', 'upright', *shell(1, cream), bend([(3.75, 9), (4.75, 14.25), (11.25, 14.25), (12.25, 9)], [0, 1, 1, 0]), *plates(0, *pleats), pivots=[(8, 15), (8, 9)],
         solid=(*plates(1, cream), *plates(0, *apart(ease(cut(poly([(3.25, 10.75), (12.75, 10.75), (11.75, 15), (4.25, 15)], [.25, .25, 1, 1]), bar((6.5, 9), (6.75, 16)), bar((9.5, 9), (9.25, 16))))))))
     hood = ease(join(disc(4.25, 5.25, 3.25), disc(11.75, 5.25, 3.25), disc(8, 4.5, 3.5), box(3.5, 5, 12.5, 15, [0, 0, .75, .75])), .5)
@@ -77,7 +77,7 @@ def travel(add):
     add('submarine', 'square', *shell(0, boat), *plates(0, *ports), *rig, solid=(*plates(0, cut(boat, *ports)), *rig))
     gondola = box(2.5, 6.5, 13.5, 15, 2)
     hang = [('L', 0, 0, [(8, 3), (8, 7)]), ('L', 0, 0, [(1.75, 4), (14.25, 1.75)])]
-    add('cable-car', 'square', *shell(0, gondola), *plates(0, bar((3.25, 11.25), (12.75, 11.25))), *hang, solid=(*plates(0, cut(gondola, box(4, 8.25, 7.5, 11.25, .5), box(8.5, 8.25, 12, 11.25, .5))), *hang))
+    add('cable-car', 'square', *shell(0, gondola), pen((8, 7), (8, 14)), *hang, solid=(*plates(0, cut(gondola, box(4, 8.25, 7.5, 11.25, .5), box(8.5, 8.25, 12, 11.25, .5))), *hang))
     marked(add, 'passport', 'upright', box(2, 1, 14, 15, 2), cut(disc(8, 6.5, 2.75), disc(8, 6.5, 1.25)), bar((5.5, 11.75), (10.5, 11.75)))
     fire, heart = round_((8, 7, 3), (8, 2, .75)), round_((8, 7.5, 1.25), (8, 5.5, .5))
     logs = [('L', 0, 0, [(2.5, 11.75), (13.5, 14.25)]), ('L', 0, 0, [(13.5, 11.75), (2.5, 14.25)])]
@@ -111,8 +111,8 @@ def play(add):
     stem = poly([(7.25, 6), (8.75, 6), (10.75, 15), (5.25, 15)], 0)
     leaf_, foot = round_((8, 1.5, .5), (11.25, 8.5, 3), (4.75, 8.5, 3)), poly([(7.25, 9.75), (8.75, 9.75), (10.75, 15), (5.25, 15)], .25)
     add('spade', 'upright', *shell(0, leaf_), *plates(0, foot), solid=plates(0, ease(join(leaf_, stem), .5)))
-    bag, tail_ = round_((8, 6.25, 5.25), (8, 10.75, 1)), circle_arc(10.75, 11.5, 2.75, 180, 100)
-    add('balloon', 'upright', *shell(0, bag), ('Q', 1, 0, tail_), pivots=[(8, 7), (8, 12)], solid=plates(0, ease(join(cut(bag, arc(8, 6.25, 3.25, 190, 260)), ribbon(tail_)), .25)))
+    bag, knot, string = round_((8, 5.75, 4.75), (8, 7.25, 4.25)), poly([(8, 10.25), (9.75, 13), (6.25, 13)], [.25, .5, .5]), pen((8, 12.5), (8, 14.25), part=1)
+    add('balloon', 'upright', *shell(0, bag), *plates(0, knot, arc(8, 5.75, 1.75, 190, 270)), string, pivots=[(8, 7), (8, 12)], solid=(*plates(0, ease(join(cut(bag, arc(8, 5.75, 2.5, 190, 265)), knot), .25)), string))
 
 
 def draw(add):

@@ -68,10 +68,9 @@ def devices(add):
         *[('U', 1, 0, circle_arc(1.75, 13.25, r, 270, 360)) for r in (3.25, 6)], pivots=[(8, 8), (2, 13)])
     add('airplay', 'square', bend([(3.25, 11.75), (1.75, 11.75), (1.75, 2.5), (14.25, 2.5), (14.25, 11.75), (12.75, 11.75)], [0, 1.25, 2, 2, 1.25, 0]), *plates(1, poly([(8, 8.5), (13.25, 14.75), (2.75, 14.75)], [1, .75, .75])), pivots=[(8, 8), (8, 12)])
     face, eyelet = disc(8, 8, 7), disc(8, 8, 1.5)
-    shine = [arc(8, 8, 4, a, a+65) for a in (10, 190)]
-    marked(add, 'disc', 'disc', face, eyelet, *shine)
+    marked(add, 'disc', 'disc', face, eyelet, *[arc(8, 8, 3.75, a, a+70) for a in (10, 190)])
     add('waveform', 'square', *[pen((x, 8-h), (x, 8+h), part=i) for i, (x, h) in enumerate(((1.75, 1.25), (4.875, 4), (8, 6.25), (11.125, 3), (14.25, 1.25)))])
-    marked(add, 'subtitles', 'square', box(1, 2, 15, 14, 2.5), bar((3.75, 8), (6.25, 8)), bar((7.75, 8), (12.25, 8)), bar((3.75, 10.75), (8.25, 10.75)), bar((9.75, 10.75), (12.25, 10.75)))
+    marked(add, 'subtitles', 'square', box(1, 2, 15, 14, 2.5), bar((3.75, 10.5), (6.75, 10.5)), bar((8.25, 10.5), (12.25, 10.5)))
     add('voicemail', 'strip', *[('U', 0, 0, circle_arc(x, 8, 2.5, 90, 450)) for x in (4.25, 11.75)], pen((4.25, 10.5), (11.75, 10.5)))
     desk, tone = box(1, 1.5, 15, 14.5, 2.5), fillet_chain([(12.25, 4.75), (12.25, 9), (10.75, 11.75)], [1.5])
     add('turntable', 'square', *shell(0, desk), *plates(1, cut(disc(6.5, 8.25, 3.25), disc(6.5, 8.25, 1))), ('Q', 0, 0, tone), pivots=[(8, 8), (6.5, 8.25)],

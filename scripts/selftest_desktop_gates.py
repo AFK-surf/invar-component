@@ -799,7 +799,7 @@ def test_icon_ends():
     assert quality.pokes(drawn(*wall,("G",0,0,[(8,2.25),(8,13)])))
     assert not quality.pokes(drawn(*wall,("G",0,0,[(8,3),(8,13)]))) and not quality.pokes(drawn(*wall,("L",0,0,[(8,1),(8,13)])))
     # A line drawn a little short or a little deep is brought to its place in the wall.
-    for run,ends in (([(8,2.25),(8,13.75)],[(8,3),(8,13)]),([(8,1),(8,2.75)],[(8,1),(8,2.5)]),([(6,8),(10,8)],[(6,8),(10,8)])):
+    for run,ends in (([(8,2.25),(8,13.75)],[(8,3),(8,13)]),([(8,1),(8,2.75)],[(8,1),(8,2.5)]),([(4,8),(12,8)],[(3,8),(13,8)]),([(6,8),(10,8)],[(6,8),(10,8)])):
         got=held([*wall,("L",0,0,run)])[-1][3]
         assert all(abs(p-q)<.01 for a,b in zip(got,ends) for p,q in zip(a,b)),got
     # What rocks has one hinge, what moves a mark has a mark, and a mark that swells has room.

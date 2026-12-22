@@ -46,6 +46,12 @@ by the sausage longer than its bun, a brush by its bristles. Draw that part larg
 | Separate marks | 6 at most; sets of equal things are named in `MANY` |
 
 One pixel at 12 px is 1.33 units. Anything thinner turns grey there, and grey next to black is what readers call blotchy.
+Two enclosed whites narrower than that and the icon is a patch (`icon_proof.py --crowded`). A frame of 14 with a pen of 1.5
+has 11 units inside: room for one line with white of 4.75 on each side, for two with 2.7, for three with 1.6. A fourth line
+is one too many, however well known the thing is by it. So a basketball has three seams and a rack two rods.
+
+Rows of pixels at 12 px are 1.33 units high, so a horizontal line centred on y = 8 falls between two of them and turns
+into two grey rows. Where a line may lie anywhere, try y = 7.25 or 8.75.
 
 ## 3 Drawing
 
@@ -137,7 +143,9 @@ pulses inside its own frame passed every measurement and looked broken.
 | "Why is this line thinner?" | a second weight of 1 for details, in the renderer and in the line helpers | one pen in `invar.pion`, `Line` in `icon_cut`; `weight` refuses the rest |
 | One line stays thick in the light setting and thin in the bold one | it was cut as a plate of a fixed width | `plates` inks a `Line` along its axis with the pen, so all lines grow and thin together. Look at the hairline and heavy sheets of every changed icon |
 | Bumps on the outside of a ring, often only in the bold setting | a line ran on into its frame and its end came through | `held` in `icon_place.py` ends it one unit deep; `pokes` measures at the boldest pen |
-| Lines on an object crowd each other | too many of them for the pen | the drawing: one seam of a ball, two ticks and not three |
+| Lines on an object crowd each other | too many of them for the pen | the drawing: three seams of a ball and not four, two rows of text and not three; `--crowded` names them |
+| Lines stop short of the wall in the light setting | they ended just inside the wall of the usual pen, and a lighter pen has a thinner wall | `held` in `icon_place.py` carries them on along their own line or circle |
+| Better at 20 px, worse at 12 | a change of weight was judged at one size only | a blind before-and-after at 12 and 20 px, then fewer parts where 12 px lost |
 | Lines missing in the solid | carved where nothing lies under them | `carved` |
 | "Off" icons read as scribbles | the slash took a wide strip on both sides | the strike in `invar.pion`: joined on one side, one unit of air on the other |
 | Named right at 20 px, wrong at 12 | the telling part is under a pixel | the drawing: fewer, larger parts |

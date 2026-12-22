@@ -71,9 +71,9 @@ def office(add):
     hub = box(1, 8, 15, 14.5, 2)
     lights = [disc(4.5, 11.25, .75), disc(7, 11.25, .75)]
     add('router', 'square', *masts, *shell(0, hub), *plates(1, *lights), solid=(*masts, *plates(0, cut(hub, *lights)), *plates(1)))
-    drive = poly([(3.75, 2.5), (12.25, 2.5), (15, 9.5), (15, 13.5), (1, 13.5), (1, 9.5)], [1.5, 1.5, 1, 2, 2, 1])
-    add('hard-drive', 'tray', *shell(0, drive), *plates(0, bar((1.75, 8), (14.25, 8))), *plates(1, disc(11.5, 10.25, .75)),
-        solid=(*plates(0, ease(cut(drive, bar((0, 8.5), (16, 8.5)), disc(11.5, 10.75, .75)))), *plates(1)))
+    drive = poly([(3.75, 2), (12.25, 2), (15, 9), (15, 14), (1, 14), (1, 9)], [1.5, 1.5, 1, 2, 2, 1])
+    add('hard-drive', 'tray', *shell(0, drive), pen((1.75, 8.25), (14.25, 8.25)), *plates(1, disc(11.25, 10.75, .75)),
+        solid=(*plates(0, ease(cut(drive, bar((0, 7.75), (16, 7.75)), disc(11.25, 11, 1)))), *plates(1)))
     plug, stick = box(5.25, 1, 10.75, 5.5, [.75, .75, 0, 0]), box(3.5, 5.5, 12.5, 15, [.75, .75, 2, 2])
     add('usb-drive', 'upright', ('A', 1, 3, [(5.25, 6), (5.25, 1), (10.75, 1), (10.75, 6)]), *shell(0, stick), pivots=[(8, 10), (8, 6)],
         solid=(*plates(1, ease(cut(plug, box(0, 4.5, 16, 7, 0)))), *plates(0, stick)))
@@ -95,17 +95,18 @@ def office(add):
     add('rss', 'square', *plates(0, disc(2.75, 13.25, 1.75)), ('U', 1, 0, circle_arc(2.5, 13.5, 6.25, 270, 357)), ('U', 2, 0, circle_arc(2.5, 13.5, 11.75, 270, 357)))
     sheet = box(1, 2, 15, 14, 2)
     marked(add, 'newspaper', 'tray', sheet, box(3.5, 4.75, 7.5, 8.5, .5), bar((9, 5.25), (12.5, 5.25)), bar((9, 8), (12.5, 8)), bar((3.5, 11), (12.5, 11)))
-    marked(add, 'id-card', 'tray', box(1, 2.5, 15, 13.5, 2.25), disc(5.5, 6.25, 1.25), dome(5.5, 11, 2.25, .5), bar((9.5, 6.5), (12.5, 6.5)), bar((9.5, 9.5), (12.5, 9.5)))
+    marked(add, 'id-card', 'tray', box(1, 2.5, 15, 13.5, 2.25), disc(5.5, 6.25, 1.25), dome(5.5, 11, 2.25, .5), bar((9.5, 8), (12.5, 8)))
     easel = [('L', 0, 0, [(1.75, 1.75), (14.25, 1.75)]), ('L', 0, 0, [(6.5, 11), (5, 14.25)]), ('L', 0, 0, [(9.5, 11), (11, 14.25)])]
     trend = ribbon(fillet_chain([(5, 8), (7, 5.75), (8.75, 7.25), (11, 4.75)], 1))
     add('presentation', 'square', *easel, ('A', 0, 6, [(2, 2), (2, 11), (14, 11), (14, 2)]), *plates(1, trend),
         solid=(*easel, *plates(0, cut(box(2, 1.75, 14, 11, [.25, .25, 1.5, 1.5]), trend)), *plates(1)))
     note = poly([(1.5, 1.5), (14.5, 1.5), (14.5, 9.25), (9.25, 14.5), (1.5, 14.5)], [2.25, 2.25, 1, 1, 2.25])
     add('sticky-note', 'square', *shell(0, note), *plates(0, ease(common(note, box(8.5, 8.5, 16, 16, [1, 0, 0, 0])), .25)), solid=plates(0, ease(cut(note, ribbon(fillet_chain([(9.25, 16), (9.25, 9.25), (16, 9.25)], [0, 1, 0]))))))
-    paper = box(1, 1.5, 15, 12, 2)
-    seal = ease(join(disc(8, 9.25, 2.75), poly([(6, 9), (10, 9), (10, 15), (8, 13.75), (6, 15)], 0)), .25)
-    add('certificate', 'square', *rails(0, yielding(paper, seal)), *plates(0, bar((4.5, 5), (11.5, 5))), *plates(1, seal), pivots=[(8, 7), (8, 9.75)],
-        solid=(*plates(0, ease(cut(paper, grow(seal), bar((4.5, 4.25), (11.5, 4.25))))), *plates(1, seal)))
+    paper = box(1, 1.5, 15, 12.25, 2)
+    seal = ease(join(disc(12, 9.5, 2.5), poly([(10.25, 9), (13.75, 9), (13.75, 15), (12, 13.75), (10.25, 15)], 0)), .25)
+    lines = [bar((3.75, 5), (12.25, 5)), bar((3.75, 8), (7.25, 8))]
+    add('certificate', 'square', *rails(0, yielding(paper, seal)), *plates(0, *lines), *plates(1, seal), pivots=[(8, 7), (12, 9.5)],
+        solid=(*plates(0, ease(cut(paper, grow(seal), *lines))), *plates(1, seal)))
     vault, dial = box(1, 1, 15, 13.5, 2), disc(8, 7.25, 3)
     pads = [('L', 0, 0, [(x, 13), (x, 14.25)]) for x in (4, 12)]
     add('safe', 'square', *shell(0, vault), *plates(1, ring(8, 7.25, 2.75, PEN)), *pads, pivots=[(8, 8), (8, 7.25)],
