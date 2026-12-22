@@ -4,7 +4,7 @@
 
 import "desktop_tokens"
 import "desktop_ui"
-import "headless_core"
+import "motion"
 import "signals"
 import "ui"
 import "view"
@@ -50,18 +50,49 @@ let home_card_w : Double = 368.0
 ///|
 let home_card_gap : Double = 20.0
 
+///| A library's wall: its looks; its cards, each with about how tall it is, a column wide, in the default look (called, a
+///| card makes its state, what is typed, switched or chosen, and gives what lays it: laid twice, on the wall and on the
+///| one a new look comes in on, `HomePane`, it is the same card in both); how a subtree is dressed in a look (its place in `looks` and whether the page is
+///| dark, both followed), and the ground its cards stand on.
+struct HomeSet {
+  looks : Array[HomeLook]
+  cards : Array[(() -> (view::View) -> Unit, Double)]
+  wear : (view::View, () -> Int, () -> Bool) -> Unit
+  ground : (view::View, (view::View) -> Unit) -> Unit
+}
+
+///| The Desktop library's wall.
+fn home_desk() -> HomeSet {
+  HomeSet::{
+    looks: home_looks,
+    cards: home_cards,
+    wear: fn(v, at, dark) { desktop_tokens::provide_suite(v, fn() { home_looks[at()].on(dark()) }) },
+    ground: fn(v, body) {
+      let _ = desktop_ui::Surface(v, kind=desktop_ui::SurfaceKind::Sidebar, radius=desktop_ui::SurfaceRadius::Step(desktop_tokens::Radius::None), clips=true, children=body)
+    },
+  }
+}
+
 ///| Which look is worn, and whether the wall still goes from one to the next by itself: from the page's opening until
 ///| someone reaches for it (`HomeLooks::touched`), never under Reduce Motion.
 struct HomeLooks {
   at : signals::Signal[Int]
+  ///| Whether the wall is the Mobile library's.
+  mobile : signals::Signal[Bool]
   mut going : Bool
   ///| Lets the next look's moment go.
   mut unwait : () -> Unit
+  ///| The look the pointer is over in the list (`-1` none), made ready before it is pressed.
+  aimed : signals::Signal[Int]
+  ///| Where in the window a new look comes from, down: the row or the switch that chose it.
+  rows : Array[view::View]
+  mut switch_at : Option[view::View]
+  mut from_switch : Bool
 }
 
 ///|
 fn HomeLooks::new() -> HomeLooks {
-  HomeLooks::{ at: signals::signal(0), going: !ui::reduced_motion(), unwait: fn() { () } }
+  HomeLooks::{ at: signals::signal(0), mobile: signals::signal(false), going: !ui::reduced_motion(), unwait: fn() { () }, aimed: signals::signal(-1), rows: [], switch_at: None, from_switch: false }
 }
 
 ///| Someone reached for the wall or the looks: it stays in the look it wears until another is chosen.
@@ -73,7 +104,49 @@ fn HomeLooks::touched(self : HomeLooks) -> Unit {
 ///| Look `i` chosen by hand.
 fn HomeLooks::choose(self : HomeLooks, i : Int) -> Unit {
   self.touched()
+  self.from_switch = false
   self.at.set(i)
+}
+
+///| How far down the window what chose the look worn is.
+fn HomeLooks::from_y(self : HomeLooks) -> Double {
+  let i = self.at.untracked()
+  let v = if self.from_switch { self.switch_at } else if i < self.rows.length() { Some(self.rows[i]) } else { None }
+  match v {
+    Some(b) => {
+      let (_x, y, _w, h) = b.placed_window_now()
+      y + h / 2.0
+    }
+    None => 0.0
+  }
+}
+
+///| The library and look likeliest worn next: the one pointed at, else the next while they go by themselves.
+fn HomeLooks::likely(self : HomeLooks) -> (Bool, Int) {
+  let (mobile, at, aimed) = (self.mobile.untracked(), self.at.untracked(), self.aimed.untracked())
+  if aimed >= 0 {
+    (mobile, aimed)
+  } else if self.going {
+    (mobile, (at + 1) % signals::untracked(fn() { self.set().looks.length() }))
+  } else {
+    (mobile, at)
+  }
+}
+
+///| The wall of the library shown (followed).
+fn HomeLooks::set(self : HomeLooks) -> HomeSet {
+  if self.mobile.get() { home_phone_set() } else { home_desk() }
+}
+
+///| The Mobile library's wall, or the Desktop one's, from its first look.
+fn HomeLooks::show(self : HomeLooks, mobile : Bool) -> Unit {
+  if self.mobile.untracked() != mobile {
+    self.from_switch = true
+    signals::batch(fn() {
+      self.at.set(0)
+      self.mobile.set(mobile)
+    })
+  }
 }
 
 ///| `v` reached for (the pointer moved over any of it, a press or the keys in it) stops the looks where they are.
@@ -99,8 +172,15 @@ fn HomeLooks::stops_at(self : HomeLooks, v : view::View) -> Unit {
 ///| How long a look is worn before the next (`ms`).
 let home_look_ms : Double = 2800.0
 
-///| How much later (`ms`) a card takes a look than the one before it, across and down: the look sweeps over the wall.
-let home_sweep_ms : Double = 45.0
+///| How long (`ms`) a new look takes to come over the wall, and the curve it goes on: away at once,
+///| settling as it covers the last of it.
+let home_sweep_ms : Double = 620.0
+
+///|
+let home_sweep : motion::Spec = motion::tween_to(duration=home_sweep_ms, ease=motion::cubic_bezier(0.4, 0.0, 0.2, 1.0))
+
+///| How far apart (`ms`) cards are dressed out of sight, one at a time, so no frame carries the wall's whole work.
+let home_dress_ms : Double = 8.0
 
 ///| The looks gone through for as long as `page` is up and no one has reached for them, held while it is scrolled
 ///| away from its top (what is read below never moves under a reader).
@@ -110,7 +190,8 @@ fn HomeLooks::go(self : HomeLooks, page : view::View, scroll : view::Scroll) -> 
   }
   self.unwait = page.at_moment_active(page.cause_at() + home_look_ms, fn() {
     if self.going && !ui::reduced_motion() && signals::untracked(fn() { scroll.drawn_now() }) < 1.0 {
-      self.at.set((self.at.untracked() + 1) % home_looks.length())
+      self.from_switch = false
+      self.at.set((self.at.untracked() + 1) % signals::untracked(fn() { self.set().looks.length() }))
     }
     self.go(page, scroll)
   }, later=true)
@@ -141,53 +222,16 @@ fn home_columns(w : Double) -> (Int, Double) {
   (k, (w - 2.0 * home_wall_pad - (k - 1).to_double() * home_card_gap) / k.to_double())
 }
 
-///| The wall's cards in the order they are dealt, each about how tall it is in the default look.
-let home_cards : Array[((view::View) -> Unit, Double)] = [
-  (home_team, 315.0),
-  (home_deploys, 282.0),
-  (home_chat, 319.0),
-  (home_plan, 289.0),
-  (home_traffic, 275.0),
-  (home_jump, 311.0),
-  (home_account, 300.0),
-  (home_notices, 228.0),
-  (home_verify, 127.0),
-  (home_release, 367.0),
-  (home_feedback, 243.0),
-  (home_share, 167.0),
-  (home_quiet, 119.0),
-  (home_invoices, 263.0),
-  (home_todo, 163.0),
-  (home_player, 208.0),
-  (home_storage, 203.0),
-  (home_issue, 258.0),
-  (home_clocks, 227.0),
-  (home_appearance, 233.0),
-  (home_files, 284.0),
-  (home_trip, 238.0),
-  (home_services, 208.0),
-  (home_regions, 215.0),
-  (home_budget, 185.0),
-  (home_latency, 258.0),
-  (home_keys, 215.0),
-  (home_code, 226.5),
-  (home_activity, 222.0),
-  (home_key, 168.0),
-  (home_review, 216.0),
-  (home_colour, 360.0),
-  (home_notes, 206.0),
-]
-
-///| The cards dealt to `k` columns, each to the shortest so far: the column's cards (by their place in `home_cards`)
+///| `cards` dealt to `k` columns, each to the shortest so far: the column's cards (by their place in `cards`)
 ///| and how far down each starts.
-fn home_dealt(k : Int) -> Array[Array[(Int, Double)]] {
+fn home_dealt(cards : Array[(() -> (view::View) -> Unit, Double)], k : Int) -> Array[Array[(Int, Double)]] {
   let out : Array[Array[(Int, Double)]] = []
   let foot : Array[Double] = []
   for _x in 0..<k {
     out.push([])
     foot.push(home_wall_pad)
   }
-  for i, card in home_cards {
+  for i, card in cards {
     let mut at = 0
     for x in 1..<k {
       if foot[x] < foot[at] - 1.0 {
@@ -200,13 +244,13 @@ fn home_dealt(k : Int) -> Array[Array[(Int, Double)]] {
   out
 }
 
-///| How far down the shortest of `k` columns reaches: the wall is never taller, so its foot always cuts cards.
-fn home_reach(k : Int) -> Double {
+///| How far down the shortest of `k` columns of `cards` reaches: the wall is never taller, so its foot always cuts cards.
+fn home_reach(cards : Array[(() -> (view::View) -> Unit, Double)], k : Int) -> Double {
   let mut least = 1000000.0
-  for column in home_dealt(k) {
+  for column in home_dealt(cards, k) {
     let mut foot = home_wall_pad
     for c in column {
-      foot = c.1 + home_cards[c.0].1
+      foot = c.1 + cards[c.0].1
     }
     if foot < least {
       least = foot
@@ -224,642 +268,330 @@ let home_wall_h : Double = 840.0
 ///| The most it grows to, however tall the window.
 let home_wall_most : Double = 1500.0
 
-///| How tall a wall of `k` columns is in a window `h` high under a top line `top` tall: down to the window's foot, and
+///| How tall a wall of `k` columns of `cards` is in a window `h` high under a top line `top` tall: down to the window's foot, and
 ///| no further than its columns reach in every look.
-fn home_wall_height(h : Double, top : Double, k : Int) -> Double {
-  let reach = home_reach(k) * home_look_least
+fn home_wall_height(cards : Array[(() -> (view::View) -> Unit, Double)], h : Double, top : Double, k : Int) -> Double {
+  let reach = home_reach(cards, k) * home_look_least
   let most = if reach < home_wall_most { reach } else { home_wall_most }
   let room = if h - top > home_wall_h { h - top } else { home_wall_h }
   if room > most && most > home_wall_h { most } else { room }
 }
 
+///| How many cards a narrow page's wall holds.
+let home_narrow_cards : Int = 5
+
+///| One copy of the wall. There are two: the one people use, and one over it, unseen, that takes a new look out of sight a
+///| card at a time (`HomeTurn::dress`) and then comes over the first from where the look was chosen: a circle that grows,
+///| cut on the compositor, nothing laid out. The first takes the look under it, the second goes; what is typed, open or
+///| focused is always the first's own.
+struct HomePane {
+  mobile : signals::Signal[Bool]
+  ground : signals::Signal[Int]
+  ///| Each card's look, and whether it is made.
+  worn : Array[signals::Signal[Int]]
+  made : Array[signals::Signal[Bool]]
+}
+
+///|
+fn HomePane::new(mobile : Bool, look : Int, made : Bool) -> HomePane {
+  let worn : Array[signals::Signal[Int]] = []
+  let all : Array[signals::Signal[Bool]] = []
+  for _i in 0..<home_most_cards() {
+    worn.push(signals::signal(look))
+    all.push(signals::signal(made))
+  }
+  HomePane::{ mobile: signals::signal(mobile), ground: signals::signal(look), worn, made: all }
+}
+
+///|
+fn home_most_cards() -> Int {
+  let (a, b) = (home_desk().cards.length(), home_phone_set().cards.length())
+  if a > b { a } else { b }
+}
+
+///| Whether every card `shows` names is made and in `look` of the library `mobile` says.
+fn HomePane::wears(self : HomePane, mobile : Bool, look : Int, shows : Array[Int]) -> Bool {
+  let mut ok = self.mobile.untracked() == mobile && self.ground.untracked() == look
+  for i in shows {
+    ok = ok && self.made[i].untracked() && self.worn[i].untracked() == look
+  }
+  ok
+}
+
+///| The next piece of dressing `self` in `look`: the ground and what is out of sight at once, then a card a call. Whether
+///| there was any. `most`: how many of `shows` at most, the first of them.
+fn HomePane::step(self : HomePane, mobile : Bool, look : Int, shows : Array[Int], most~ : Int = 1000) -> Bool {
+  if self.mobile.untracked() != mobile {
+    signals::batch(fn() {
+      for m in self.made {
+        m.set(false)
+      }
+      self.mobile.set(mobile)
+      self.ground.set(look)
+      for w in self.worn {
+        w.set(look)
+      }
+    })
+    return true
+  }
+  if self.ground.untracked() != look {
+    signals::batch(fn() {
+      self.ground.set(look)
+      for i, w in self.worn {
+        if !self.made[i].untracked() || !shows.contains(i) {
+          w.set(look)
+        }
+      }
+    })
+    return true
+  }
+  for n, i in shows {
+    if n >= most {
+      break
+    }
+    if !self.made[i].untracked() {
+      self.made[i].set(true)
+      return true
+    }
+    if self.worn[i].untracked() != look {
+      self.worn[i].set(look)
+      return true
+    }
+  }
+  false
+}
+
+///| A wall's two copies and the way the upper comes over the lower.
+struct HomeTurn {
+  looks : HomeLooks
+  under : HomePane
+  over : HomePane
+  way : motion::NodeWay
+  ///| Whether the upper copy is seen, and where the circle it is cut to grows from (points, down the wall).
+  seen : signals::Signal[Bool]
+  from : signals::Signal[Double]
+  ///| The cards in sight, those the work is for: which, and where the middle of each is on the wall.
+  mut shows : Array[(Int, Double, Double)]
+  ///| Whether a piece of it is waited for or the way is going.
+  mut busy : Bool
+}
+
+///| What is to be worn now.
+fn HomeTurn::wanted(self : HomeTurn) -> (Bool, Int) {
+  (self.looks.mobile.untracked(), self.looks.at.untracked())
+}
+
+///| The cards in sight, the nearest to where a look comes from (`y` down the wall's left edge) first.
+fn HomeTurn::near(self : HomeTurn, y : Double) -> Array[Int] {
+  let by = amap(self.shows, fn(c) { (c.0, c.1 * c.1 + (c.2 - y) * (c.2 - y)) })
+  for i in 1..<by.length() {
+    let c = by[i]
+    let mut j = i - 1
+    while j >= 0 && by[j].1 > c.1 {
+      by[j + 1] = by[j]
+      j = j - 1
+    }
+    by[j + 1] = c
+  }
+  amap(by, fn(c) { c.0 })
+}
+
+///| How many cards are dressed before the look sets out: the rest as it comes to them, the nearest first.
+let home_dress_first : Int = 3
+
+///| Goes on to what is wanted: the upper copy dressed, brought over, the lower dressed under it, the upper let go; and,
+///| with nothing wanted, the upper dressed in the look likeliest next. One piece at a time.
+fn HomeTurn::run(self : HomeTurn, v : view::View) -> Unit {
+  if self.busy {
+    return
+  }
+  let (mobile, look) = self.wanted()
+  let (_x, top, _w, _h) = v.placed_window_now()
+  let y = self.looks.from_y() - top
+  let shows = self.near(if self.seen.untracked() { self.from.untracked() } else { y })
+  if ui::reduced_motion() || shows.length() == 0 {
+    // (nothing moves: the new look is there at once)
+    while self.under.step(mobile, look, shows) {
+    }
+    self.seen.set(false)
+    return
+  }
+  let later = fn(ms : Double) {
+    self.busy = true
+    // (after the frame being made now, so a slow one is never followed by one that makes up for it)
+    let _ = v.at_moment(ui::clock_now() + ms, fn() {
+      self.busy = false
+      self.run(v)
+    })
+  }
+  if self.seen.untracked() {
+    // (on its way: the cards it has yet to come to; then, over the wall whole, the wall under it takes what it wears,
+    // whatever was wanted meanwhile, and it goes)
+    let (m, l) = (self.over.mobile.untracked(), self.over.ground.untracked())
+    let left = self.way.end() - ui::clock_now()
+    if self.over.step(m, l, shows) {
+      later(home_dress_ms)
+    } else if left > 0.0 {
+      later(left)
+    } else if self.under.step(m, l, shows) {
+      later(home_dress_ms)
+    } else {
+      self.seen.set(false)
+      self.way.put(0.0)
+      later(home_dress_ms)
+    }
+    return
+  }
+  if self.under.wears(mobile, look, shows) {
+    let (m, l) = self.looks.likely()
+    if (m, l) != (mobile, look) && self.over.step(m, l, shows) {
+      later(home_dress_ms)
+    }
+    return
+  }
+  if self.over.step(mobile, look, shows, most=home_dress_first) {
+    later(home_dress_ms)
+    return
+  }
+  signals::batch(fn() {
+    self.from.set(y)
+    self.seen.set(true)
+  })
+  desktop_tokens::go_way_from(self.way, v, 0.0, 1.0, home_sweep, reach=2000.0, lands=false)
+  later(home_dress_ms)
+}
+
+///| How the upper copy, `w` by `h`, is cut with `p` of its way gone: to a circle about a point on its left edge, `y` down.
+fn home_cut(w : Double, h : Double, y : Double, p : Double) -> view::GroundShape {
+  if p >= 1.0 {
+    return view::ground_as_laid
+  }
+  let far = if y > h - y { y } else { h - y }
+  let r = p * (w * w + far * far).sqrt()
+  view::GroundShape::{ dx: -r, dy: y - r, dw: 2.0 * r - w, dh: 2.0 * r - h, corners: Some((r, r, r, r)) }
+}
+
 ///| The wall: its ground the look's own grey, its cards dealt to as many columns as it shows, cut by its right edge and
-///| its foot as by a window's (`phone`: the few a phone shows, one under another, whole).
-fn home_wall(parent : view::View, st : St, looks : HomeLooks, phone : Bool) -> Unit {
+///| its foot as by a window's (`narrow`: the few a narrow page shows, one under another, whole).
+fn home_wall(parent : view::View, st : St, looks : HomeLooks, narrow : Bool) -> Unit {
   let _ = parent.box(fn(env : view::View) {
     let _ = env.fills_across(view::Live::Is(true)).grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
     let wide = signals::signal(0.0)
     let _ = env.on_layout(fn(_x, _y, w, _h) { wide.set(w) })
     let laid = signals::computed(fn(_p) { home_columns(wide.get()) })
     let count = signals::computed(fn(_p) { laid.get().0 })
-    let tall = signals::computed(fn(_p) { home_wall_height(env.window_h(), home_top_h, count.get()) })
-    if !phone {
+    let tall_of = fn(set : HomeSet) -> Double { home_wall_height(set.cards, env.window_h(), home_top_h, count.get()) }
+    let tall = signals::computed(fn(_p) { tall_of(looks.set()) })
+    if !narrow {
       let _ = env.height(view::Live::By(fn() { Some(tall.get()) }))
     }
     looks.stops_at(env)
-    desktop_tokens::provide_suite(env, fn() { home_looks[looks.at.get()].on(st.dark.get()) })
-    let _ = desktop_ui::Surface(env, kind=desktop_ui::SurfaceKind::Sidebar, radius=desktop_ui::SurfaceRadius::Step(desktop_tokens::Radius::None), clips=true, children=fn(ground) {
-      let _ = ground.fills_across(view::Live::Is(true)).grow(view::Live::Is(1.0))
-      if phone {
-        let _ = ground.box(fn(col : view::View) {
-          let _ = col.padding(view::Live::Is((gutter_narrow, gutter_narrow, gutter_narrow, gutter_narrow))).gap(view::Live::Is(gutter_narrow))
-          for i, card in [home_team, home_deploys, home_notices, home_chat] {
-            home_worn(col, st, looks, i, card)
+    // (each library's cards made once, as it is first shown: what is typed in them is there as it is shown again)
+    let desk : signals::Ref[Array[(view::View) -> Unit]] = signals::ref_new([])
+    let phone : signals::Ref[Array[(view::View) -> Unit]] = signals::ref_new([])
+    let cards_of = fn(mobile : Bool) -> Array[(view::View) -> Unit] {
+      let kept = if mobile { phone } else { desk }
+      if kept.v.length() == 0 {
+        kept.v = amap((if mobile { home_phone_set() } else { home_desk() }).cards, fn(c) { (c.0)() })
+      }
+      kept.v
+    }
+    let (mobile, look) = (looks.mobile.untracked(), looks.at.untracked())
+    let turn = HomeTurn::{
+      looks,
+      under: HomePane::new(mobile, look, true),
+      over: HomePane::new(mobile, look, false),
+      way: motion::NodeWay::new(0.0),
+      seen: signals::signal(false),
+      from: signals::signal(0.0),
+      shows: [],
+      busy: false,
+    }
+    let shows = fn() -> Array[(Int, Double, Double)] {
+      let cards = looks.set().cards
+      let out : Array[(Int, Double, Double)] = []
+      if narrow {
+        for i in 0..<(if cards.length() < home_narrow_cards { cards.length() } else { home_narrow_cards }) {
+          out.push((i, 0.0, i.to_double() * home_card_w))
+        }
+      } else {
+        let h = tall.get()
+        let step = laid.get().1 + home_card_gap
+        for x, column in home_dealt(cards, count.get()) {
+          for c in column {
+            if c.1 * home_look_least < h {
+              out.push((c.0, home_wall_pad + (x.to_double() + 0.5) * step, c.1 + cards[c.0].1 / 2.0))
+            }
+          }
+        }
+      }
+      out
+    }
+    let pane = fn(at : view::View, p : HomePane) {
+      let tall = signals::computed(fn(_p) { tall.get() })
+      let dark = signals::computed(fn(_p) { st.dark.get() })
+      at.pick(fn() { p.mobile.get() }, fn(wall, mobile) {
+        let set = if mobile { home_phone_set() } else { home_desk() }
+        let cards = cards_of(mobile)
+        let worn = fn(slot : view::View, i : Int) {
+          slot.show(fn() { p.made[i].get() }, fn(env) {
+            (set.wear)(env, fn() { p.worn[i].get() }, fn() { dark.get() })
+            (cards[i])(env)
+          }, at_once=true)
+        }
+        let _ = wall.fills_across(view::Live::Is(true)).grow(view::Live::Is(1.0))
+        (set.wear)(wall, fn() { p.ground.get() }, fn() { dark.get() })
+        (set.ground)(wall, fn(ground) {
+          let _ = ground.fills_across(view::Live::Is(true)).grow(view::Live::Is(1.0))
+          if narrow {
+            let _ = ground.box(fn(col : view::View) {
+              let _ = col.padding(view::Live::Is((gutter_narrow, gutter_narrow, gutter_narrow, gutter_narrow))).gap(view::Live::Is(gutter_narrow))
+              for i in 0..<(if cards.length() < home_narrow_cards { cards.length() } else { home_narrow_cards }) {
+                worn(col, i)
+              }
+            })
+          } else {
+            let _ = desktop_ui::ScrollArea(ground, axis=desktop_ui::ScrollAxis::ScrollX, children=fn(sc) {
+              sc.pick(fn() { count.get() }, fn(row, k) {
+                let _ = row
+                .row(view::Live::Is(true))
+                .lines_up(view::Live::Is(Some(view::Along::Start)))
+                .gap(view::Live::Is(home_card_gap))
+                .padding(view::Live::Is((home_wall_pad, home_wall_pad, home_wall_pad, 0.0)))
+                .shrink(view::Live::Is(0.0))
+                for column in home_dealt(set.cards, k) {
+                  let _ = row.box(fn(c : view::View) {
+                    let _ = c.width(view::Live::By(fn() { Some(laid.get().1) })).shrink(view::Live::Is(0.0)).gap(view::Live::Is(home_card_gap))
+                    for dealt in column {
+                      // (made only where the wall, in its shortest look, may show it)
+                      c.show(fn() { dealt.1 * home_look_least < tall.get() }, fn(slot) { worn(slot, dealt.0) }, at_once=true)
+                    }
+                  })
+                }
+              }, at_once=true)
+            })
           }
         })
-      } else {
-        let _ = desktop_ui::ScrollArea(ground, axis=desktop_ui::ScrollAxis::ScrollX, children=fn(sc) {
-          sc.pick(fn() { count.get() }, fn(row, k) {
-            let _ = row
-            .row(view::Live::Is(true))
-            .lines_up(view::Live::Is(Some(view::Along::Start)))
-            .gap(view::Live::Is(home_card_gap))
-            .padding(view::Live::Is((home_wall_pad, home_wall_pad, home_wall_pad, 0.0)))
-            .shrink(view::Live::Is(0.0))
-            for x, column in home_dealt(k) {
-              let _ = row.box(fn(c : view::View) {
-                let _ = c.width(view::Live::By(fn() { Some(laid.get().1) })).shrink(view::Live::Is(0.0)).gap(view::Live::Is(home_card_gap))
-                for y, dealt in column {
-                  // (made only where the wall, in its shortest look, may show it)
-                  c.show(fn() { dealt.1 * home_look_least < tall.get() }, fn(slot) { home_worn(slot, st, looks, x + y, home_cards[dealt.0].0) }, at_once=true)
-                }
-              })
-            }
-          }, at_once=true)
-        })
-      }
-    })
-  })
-}
-
-///| `card` in a look of its own, the wall's taken `step` sweeps after the wall (at once under Reduce Motion): whichever
-///| is chosen by then, so a look chosen on the way of another is the one it ends in.
-fn home_worn(parent : view::View, st : St, looks : HomeLooks, step : Int, card : (view::View) -> Unit) -> Unit {
-  let worn = signals::signal(looks.at.untracked())
-  let _ = parent.box(fn(env : view::View) {
-    desktop_tokens::provide_suite(env, fn() { home_looks[worn.get()].on(st.dark.get()) })
-    env.reacts(fn() { looks.at.get() }, fn(i) {
-      if ui::reduced_motion() || step == 0 {
-        worn.set(i)
-      } else {
-        let _ = env.at_moment(env.cause_at() + step.to_double() * home_sweep_ms, fn() { worn.set(looks.at.untracked()) })
-      }
-    }, at_start=false)
-    card(env)
-  })
-}
-
-///| One card of the wall: its title and the line under it over what `body` lays.
-fn home_card(parent : view::View, title : String, line : String, body : (view::View) -> Unit, action? : (view::View) -> Unit) -> Unit {
-  let _ = desktop_ui::Card(parent, style=desktop_ui::CardStyle::CardRaised, children=fn(c) {
-    let _ = c.gap(view::Live::Is(desktop_tokens::sp_16)).shrink(view::Live::Is(0.0))
-    let _ = desktop_ui::CardHeader(c, title=fn() { title }, description=fn() { line }, action?=action)
-    body(c)
-  })
-}
-
-///| A row of `gap`, middles lined up.
-fn home_row(parent : view::View, gap : Double, body : (view::View) -> Unit) -> Unit {
-  let _ = parent.box(fn(r : view::View) {
-    let _ = r.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).gap(view::Live::Is(gap))
-    body(r)
-  })
-}
-
-///| What takes the room left in a row, drawing `body`.
-fn home_fill(parent : view::View, body : (view::View) -> Unit) -> Unit {
-  let _ = parent.box(fn(b : view::View) {
-    let _ = b.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).min_width(view::Live::Is(Some(0.0)))
-    body(b)
-  })
-}
-
-///| Someone on the team: name, address, role, picture (`""`: their initials).
-#derive(Eq)
-struct HomeMember {
-  name : String
-  email : String
-  role : String
-  picture : String
-}
-
-///| Your team: an address to invite, and the people already in it, each with their role to change.
-fn home_team(parent : view::View) -> Unit {
-  let people = signals::signal([
-    HomeMember::{ name: "Ada Park", email: "ada@example.com", role: "owner", picture: "./gradients/g03.jpg" },
-    HomeMember::{ name: "Lin Wu", email: "lin@example.com", role: "edit", picture: "./gradients/g07.jpg" },
-    HomeMember::{ name: "Mina Sato", email: "mina@example.com", role: "edit", picture: "./gradients/g11.jpg" },
-    HomeMember::{ name: "Jonas Weber", email: "jonas@example.com", role: "view", picture: "./gradients/g05.jpg" },
-  ])
-  let field = ui::Field::new()
-  let bad = signals::signal(false)
-  let invite = fn() {
-    let mail = field.text().trim().to_string()
-    let at = mail.split("@")
-    let now = people.untracked()
-    let mut known = false
-    for p in now {
-      known = known || p.email == mail
-    }
-    if at.length() != 2 || at[0] == "" || !at[1].contains(".") || known || now.length() >= 6 {
-      bad.set(true)
-      return
-    }
-    people.set(acat(now, [HomeMember::{ name: at[0], email: mail, role: "view", picture: "" }]))
-    field.set("")
-  }
-  home_card(parent, "Your team", "Invite people and choose what they can do.", fn(c) {
-    home_row(c, desktop_tokens::sp_8, fn(r) {
-      home_fill(r, fn(f) {
-        let _ = desktop_ui::Input(f, field~, placeholder="name@example.com", label="Email address", invalid=fn() { bad.get() }, on_change=fn(_s) { bad.set(false) }, on_submit=fn(_s) { invite() })
-      })
-      let _ = desktop_ui::Button(r, label=fn() { "Invite" }, on_press=invite)
-    })
-    let _ = c.box(fn(list : view::View) {
-      let _ = list.gap(view::Live::Is(desktop_tokens::sp_12))
-      list.pick(fn() { people.get().length() }, fn(l, n) {
-        let _ = l.gap(view::Live::Is(desktop_tokens::sp_12))
-        for i in 0..<n {
-          home_member(l, people, i)
-        }
       }, at_once=true)
-    })
-  })
-}
-
-///|
-fn home_member(parent : view::View, people : signals::Signal[Array[HomeMember]], i : Int) -> Unit {
-  let who = people.untracked()[i]
-  home_row(parent, desktop_tokens::sp_12, fn(r) {
-    let _ = desktop_ui::Avatar(r, content=fn() {
-      if who.picture == "" { desktop_ui::AvatarContent::Initials(desktop_ui::item_initials(who.name)) } else { desktop_ui::AvatarContent::Image(who.picture) }
-    }, tint=desktop_ui::AvatarTint::Neutral)
-    home_fill(r, fn(words) {
-      let _ = words.gap(view::Live::Is(desktop_tokens::sp_2))
-      let _ = desktop_ui::Label(words, text=fn() { who.name }, weight=desktop_tokens::w_medium, lines=desktop_ui::Lines::One)
-      let _ = desktop_ui::Label(words, text=fn() { who.email }, style=desktop_tokens::TextStyle::Footnote, ink=desktop_ui::Ink::Secondary, lines=desktop_ui::Lines::One)
-    })
-    let _ = desktop_ui::Select(r, label="Role of " + who.name, size=desktop_ui::SelectSize::S1, variant=desktop_ui::SelectTriggerVariant::Ghost, high_contrast=true, options=fn() {
-      [desktop_ui::SelectOption::new("owner", "Owner"), desktop_ui::SelectOption::new("edit", "Can edit"), desktop_ui::SelectOption::new("view", "Can view")]
-    }, value=fn() {
-      let now = people.get()
-      if i < now.length() { Some(now[i].role) } else { None }
-    }, on_change=fn(v) {
-      let next = people.untracked().copy()
-      next[i] = HomeMember::{ ..next[i], role: v }
-      people.set(next)
-    })
-  })
-}
-
-///| Notifications: three things one may hear of, each a switch.
-fn home_notices(parent : view::View) -> Unit {
-  home_card(parent, "Notifications", "What reaches you, and what waits.", fn(c) {
-    for row in [
-      ("Mentions", "When someone writes your name.", true),
-      ("Comments", "On anything you made or follow.", true),
-      ("Weekly digest", "Monday morning, one email.", false),
-    ] {
-      let on = signals::signal(row.2)
-      home_row(c, desktop_tokens::sp_16, fn(r) {
-        home_fill(r, fn(words) {
-          let _ = words.gap(view::Live::Is(desktop_tokens::sp_2))
-          let _ = desktop_ui::Label(words, text=fn() { row.0 }, weight=desktop_tokens::w_medium)
-          let _ = desktop_ui::Label(words, text=fn() { row.1 }, style=desktop_tokens::TextStyle::Footnote, ink=desktop_ui::Ink::Secondary, wrap=true)
-        })
-        let _ = desktop_ui::Switch(r, label=fn() { row.0 }, on=fn() { on.get() }, on_change=fn(v) { on.set(v) })
-      })
     }
-  })
-}
-
-///| Deploys: a week's or a quarter's bars.
-fn home_deploys(parent : view::View) -> Unit {
-  let span = signals::signal(0)
-  home_card(parent, "Deploys", "Production and preview.", action=fn(a) {
-    let _ = desktop_ui::Segmented(a, labels=["Week", "Quarter"], selected=fn() { span.get() }, on_select=fn(i) { span.set(i) }, label="Span")
-  }, fn(c) {
-    c.pick(fn() { span.get() }, fn(slot, s) {
-      let (cats, prod, prev) = if s == 0 {
-        (["Mon", "Tue", "Wed", "Thu", "Fri"], [8.0, 12.0, 9.0, 15.0, 11.0], [21.0, 26.0, 18.0, 31.0, 24.0])
-      } else {
-        (["Oct", "Nov", "Dec"], [142.0, 168.0, 121.0], [388.0, 421.0, 306.0])
-      }
-      let _ = desktop_ui::BarChart(slot, data=fn() {
-        [desktop_ui::chart_data("production", prod, label="Production"), desktop_ui::chart_data("preview", prev, label="Preview")]
-      }, categories=cats, height=168.0, label="Deploys")
-    }, at_once=true)
-  })
-}
-
-///| Create an account: an address, a password told how strong it is, and Create.
-fn home_account(parent : view::View) -> Unit {
-  let mail = ui::Field::new()
-  let pass = ui::Field::new()
-  let agreed = signals::signal(true)
-  home_card(parent, "Create an account", "Free for as long as you work alone.", fn(c) {
-    let _ = desktop_ui::Field(c, label="Email", field=mail, children=fn(f) {
-      let _ = desktop_ui::Input(f, field=mail, placeholder="name@example.com", label="Email")
+    pane(env, turn.under)
+    let _ = env.box(fn(over : view::View) {
+      let _ = over
+      .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+      .clips(view::Live::Is(true))
+      .presses(view::Live::Is(false))
+      .hides(view::Live::Is(true))
+      .alpha(view::Live::By(fn() { if turn.seen.get() { 1.0 } else { 0.0 } }))
+      .ground_drawn(view::Live::By(fn() {
+        let (_x, _y, w, h) = over.placed_now()
+        home_cut(w, h, turn.from.get(), turn.way.shown(over))
+      }))
+      pane(over, turn.over)
     })
-    let _ = desktop_ui::Field(c, label="Password", field=pass, children=fn(f) {
-      let _ = desktop_ui::PasswordField(f, field=pass, placeholder="At least 12 characters", label="Password")
+    env.reacts(shows, fn(now) {
+      turn.shows = now
+      turn.run(env)
     })
-    let _ = desktop_ui::Checkbox(c, label=fn() { "Send me release notes" }, checked=fn() { agreed.get() }, on_change=fn(v) { agreed.set(v) })
-    let _ = desktop_ui::Button(c, label=fn() { "Create account" }, on_press=fn() { mail.focus() }, fill=true)
-  })
-}
-
-///| A code to type.
-fn home_verify(parent : view::View) -> Unit {
-  let code = ui::Field::new()
-  let done = signals::signal(false)
-  home_card(parent, "Check your email", "Type the six digits we sent.", fn(c) {
-    let _ = desktop_ui::InputOTP(c, field=code, on_complete=fn(_s) { done.set(true) })
-  })
-}
-
-///| An answer, and the box to ask the next thing in.
-fn home_chat(parent : view::View) -> Unit {
-  let field = ui::Field::new()
-  let asked = signals::signal("Why does CI build slower than my laptop?")
-  let answers = [
-    "CI starts with an empty cache, so it compiles every package. Restore the cache first and it only builds what changed.",
-    "Yes. Keep the key on the lockfile, so a new dependency starts a new cache and nothing stale is restored.",
-  ]
-  let turn = signals::signal(0)
-  home_card(parent, "Assistant", "Knows this repository.", fn(c) {
-    c.pick(fn() { turn.get() }, fn(t, n) {
-      let _ = t.gap(view::Live::Is(desktop_tokens::sp_12))
-      let _ = desktop_ui::Message(t, role=desktop_ui::MessageRole::User, text=fn() { asked.get() })
-      let _ = desktop_ui::AiAnswer(t, text=fn() { answers[n % 2] }, seconds=fn() { 4 }, reasoning=fn() { ["Read the workflow file", "Compared two build logs"] })
-    }, at_once=true)
-    let _ = desktop_ui::ChatComposer(c, field~, placeholder="Ask a follow-up", label="Ask a follow-up", floating=false, on_send=fn(s) {
-      signals::batch(fn() {
-        asked.set(s)
-        turn.set(turn.untracked() + 1)
-      })
-    })
-  })
-}
-
-///| Schedule a release: a day of the month.
-fn home_release(parent : view::View) -> Unit {
-  let day = signals::signal(headless_core::CalDate::new(2027, 1, 14))
-  home_card(parent, "Schedule release", "Ships at 09:00 on the day you pick.", fn(c) {
-    let _ = c.box(fn(mid : view::View) {
-      let _ = mid.lines_up(view::Live::Is(Some(view::Along::Middle)))
-      let _ = desktop_ui::Calendar(mid, label="Release day", value=fn() { Some(day.get()) }, on_change=fn(d) { day.set(d) }, today=headless_core::CalDate::new(2027, 1, 6))
-    })
-  })
-}
-
-///| A plan: seats on a slider, what it comes to, Upgrade.
-fn home_plan(parent : view::View) -> Unit {
-  let plan = signals::signal("team")
-  let seats = signals::signal(12.0)
-  let each = fn() -> Int { if plan.get() == "team" { 8 } else { 14 } }
-  home_card(parent, "Plan", "Change it whenever the team does.", fn(c) {
-    let _ = desktop_ui::RadioGroup(c, label="Plan", value=fn() { plan.get() }, on_change=fn(v) { plan.set(v) }, choices=[
-      desktop_ui::RadioChoice::new("team", "Team", detail="$8 a seat, 30-day history"),
-      desktop_ui::RadioChoice::new("business", "Business", detail="$14 a seat, SSO, audit log"),
-    ])
-    home_row(c, desktop_tokens::sp_8, fn(r) {
-      home_fill(r, fn(f) { let _ = desktop_ui::Label(f, text=fn() { "\{seats.get().to_int()} seats" }, tabular=true) })
-      let _ = desktop_ui::Label(r, text=fn() { "$\{seats.get().to_int() * each()} a month" }, weight=desktop_tokens::w_medium, tabular=true)
-    })
-    let _ = desktop_ui::Slider(c, value=fn() { seats.get() }, on_change=fn(v) { seats.set(v) }, min=1.0, max=50.0, step=1.0, label="Seats")
-    let _ = desktop_ui::Button(c, label=fn() { "Upgrade to " + (if plan.get() == "team" { "Team" } else { "Business" }) }, on_press=fn() { () }, fill=true)
-  })
-}
-
-///| Before launch: what is left to do.
-fn home_todo(parent : view::View) -> Unit {
-  home_card(parent, "Before launch", "Three things left to tick.", fn(c) {
-    let _ = c.box(fn(list : view::View) {
-      let _ = list.gap(view::Live::Is(desktop_tokens::sp_2))
-      for row in [("Write the migration guide", false), ("Test on a 240 Hz display", false), ("Tag the release", false)] {
-        let on = signals::signal(row.1)
-        let _ = desktop_ui::Checkbox(list, label=fn() { row.0 }, checked=fn() { on.get() }, on_change=fn(v) { on.set(v) })
-      }
-    })
-  })
-}
-
-///| Quiet hours: when nothing may ring, and for whom it still may.
-fn home_quiet(parent : view::View) -> Unit {
-  let until = signals::signal(1)
-  home_card(parent, "Quiet hours", "Nothing rings until you are back.", fn(c) {
-    let _ = desktop_ui::Segmented(c, labels=["1 hour", "Tonight", "Weekend"], selected=fn() { until.get() }, on_select=fn(i) { until.set(i) }, label="Quiet until", fill=true)
-  })
-}
-
-///| Invoices: the last four, each what it came to and whether it is paid.
-fn home_invoices(parent : view::View) -> Unit {
-  home_card(parent, "Invoices", "The last four months.", fn(c) {
-    let _ = desktop_ui::Table(c, label="Invoices", children=fn(t) {
-      let _ = desktop_ui::TableHeader(t, children=fn(h) {
-        let _ = desktop_ui::TableRow(h, children=fn(r) {
-          let _ = desktop_ui::TableHead(r, text="Month")
-          let _ = desktop_ui::TableHead(r, text="Status")
-          let _ = desktop_ui::TableHead(r, text="Total", align=desktop_ui::TableAlign::End, width=80.0)
-        })
-      })
-      let _ = desktop_ui::TableBody(t, children=fn(b) {
-        for row in [("December", "Due", "$96"), ("November", "Paid", "$96"), ("October", "Paid", "$88"), ("September", "Paid", "$72")] {
-          let _ = desktop_ui::TableRow(b, children=fn(r) {
-            let _ = desktop_ui::TableCell(r, text=fn() { row.0 })
-            let _ = desktop_ui::TableCell(r, text=fn() { row.1 }, ink=if row.1 == "Paid" { desktop_ui::Ink::Secondary } else { desktop_ui::Ink::Warning })
-            let _ = desktop_ui::TableCell(r, text=fn() { row.2 }, align=desktop_ui::TableAlign::End, width=80.0)
-          })
-        }
-      })
-    })
-  })
-}
-
-///| Traffic: the year's requests, cached under all.
-fn home_traffic(parent : view::View) -> Unit {
-  home_card(parent, "Traffic", "Millions of requests a month.", fn(c) {
-    let _ = desktop_ui::AreaChart(c, data=fn() {
-      [desktop_ui::chart_data("cached", [18.0, 24.0, 22.0, 31.0, 38.0, 46.0], label="Cached"), desktop_ui::chart_data("origin", [12.0, 13.0, 11.0, 14.0, 13.0, 15.0], label="Origin")]
-    }, categories=["Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], stacked=true, height=168.0, label="Traffic")
-  })
-}
-
-///| Feedback: stars, words and Send.
-fn home_feedback(parent : view::View) -> Unit {
-  let stars = signals::signal(4.0)
-  let words = ui::Field::new()
-  let sent = signals::signal(false)
-  home_card(parent, "How did it go?", "Only the team reads this.", fn(c) {
-    let _ = desktop_ui::Rating(c, label="Rating", value=fn() { stars.get() }, on_change=fn(v) { stars.set(v) })
-    let _ = desktop_ui::Textarea(c, field=words, placeholder="What should we fix first?", label="Feedback", on_change=fn(_s) { sent.set(false) })
-    let _ = desktop_ui::Button(c, label=fn() { if sent.get() { "Thank you" } else { "Send feedback" } }, on_press=fn() { sent.set(true) }, fill=true)
-  })
-}
-
-///| Storage: what each kind of thing takes of its room.
-fn home_storage(parent : view::View) -> Unit {
-  home_card(parent, "Storage", "62 of 100 GB in use.", fn(c) {
-    for row in [("Build cache", 0.38, "38 GB"), ("Artifacts", 0.17, "17 GB"), ("Logs", 0.07, "7 GB")] {
-      let _ = c.box(fn(b : view::View) {
-        let _ = b.gap(view::Live::Is(desktop_tokens::sp_6))
-        home_row(b, desktop_tokens::sp_8, fn(r) {
-          home_fill(r, fn(f) { let _ = desktop_ui::Label(f, text=fn() { row.0 }) })
-          let _ = desktop_ui::Label(r, text=fn() { row.2 }, ink=desktop_ui::Ink::Secondary, tabular=true)
-        })
-        let _ = desktop_ui::ProgressBar(b, value=fn() { row.1 }, label=row.0)
-      })
-    }
-  })
-}
-
-///| Jump to: a command palette standing in the page.
-fn home_jump(parent : view::View) -> Unit {
-  let went = signals::signal("")
-  home_card(parent, "Jump to", "Type a few letters, press Return.", fn(c) {
-    let _ = desktop_ui::Command(c, items=fn() {
-      [
-        desktop_ui::CommandItem::new("inbox", "Inbox", glyph="inbox"),
-        desktop_ui::CommandItem::new("deploys", "Deploys", glyph="activity"),
-        desktop_ui::CommandItem::new("members", "Members", glyph="users"),
-        desktop_ui::CommandItem::new("settings", "Settings", glyph="settings"),
-      ]
-    }, on_select=fn(k) { went.set(k) }, rows=4)
-  })
-}
-
-///| Share: who may open the link.
-fn home_share(parent : view::View) -> Unit {
-  let who = signals::signal(1)
-  let done = signals::signal(false)
-  home_card(parent, "Share this report", "Anyone you choose can open the link.", fn(c) {
-    let _ = desktop_ui::Segmented(c, labels=["Only me", "Team", "Anyone"], selected=fn() { who.get() }, on_select=fn(i) {
-      who.set(i)
-      done.set(false)
-    }, label="Who can open it", fill=true)
-    let _ = desktop_ui::Button(c, label=fn() { if done.get() { "Copied" } else { "Copy link" } }, on_press=fn() { done.set(true) }, kind=desktop_ui::ButtonKind::Outline, icon="link", fill=true)
-  })
-}
-
-///| A trip to book: where, how many and how long.
-fn home_trip(parent : view::View) -> Unit {
-  let city = signals::signal("lisbon")
-  let people = signals::signal(2.0)
-  home_card(parent, "Team offsite", "Hold rooms, pay later.", fn(c) {
-    let _ = desktop_ui::Select(c, label="City", options=fn() {
-      [desktop_ui::SelectOption::new("lisbon", "Lisbon"), desktop_ui::SelectOption::new("kyoto", "Kyoto"), desktop_ui::SelectOption::new("oslo", "Oslo")]
-    }, value=fn() { Some(city.get()) }, on_change=fn(v) { city.set(v) })
-    let _ = desktop_ui::Field(c, label="Rooms", children=fn(r) {
-      let _ = desktop_ui::NumberInput(r, value=fn() { people.get() }, on_change=fn(v) { people.set(v) }, label="Rooms", min=1.0, max=20.0)
-    })
-    let _ = desktop_ui::Button(c, label=fn() { "Hold \{people.get().to_int()} rooms" }, on_press=fn() { () }, fill=true)
-  })
-}
-
-///| Appearance: light, dark or the system's, and how big words are.
-fn home_appearance(parent : view::View) -> Unit {
-  let look = signals::signal(2)
-  let size = signals::signal(14.0)
-  let calm = signals::signal(false)
-  home_card(parent, "Appearance", "Yours alone, on this device.", fn(c) {
-    let _ = desktop_ui::Segmented(c, labels=["Light", "Dark", "System"], selected=fn() { look.get() }, on_select=fn(i) { look.set(i) }, label="Theme", fill=true)
-    home_row(c, desktop_tokens::sp_8, fn(r) {
-      home_fill(r, fn(f) { let _ = desktop_ui::Label(f, text=fn() { "Text size" }) })
-      let _ = desktop_ui::Label(r, text=fn() { "\{size.get().to_int()} pt" }, ink=desktop_ui::Ink::Secondary, tabular=true)
-    })
-    let _ = desktop_ui::Slider(c, value=fn() { size.get() }, on_change=fn(v) { size.set(v) }, min=11.0, max=20.0, step=1.0, label="Text size")
-    let _ = desktop_ui::Checkbox(c, label=fn() { "Reduce motion" }, checked=fn() { calm.get() }, on_change=fn(v) { calm.set(v) })
-  })
-}
-
-///| New issue: what is wrong and how soon.
-fn home_issue(parent : view::View) -> Unit {
-  let title = ui::Field::new()
-  let soon = signals::signal("today")
-  home_card(parent, "New issue", "Goes to whoever is on call.", fn(c) {
-    let _ = desktop_ui::Field(c, label="Title", field=title, children=fn(f) {
-      let _ = desktop_ui::Input(f, field=title, placeholder="What went wrong?", label="Title")
-    })
-    let _ = desktop_ui::Field(c, label="Needed by", children=fn(f) {
-      let _ = desktop_ui::Select(f, label="Needed by", options=fn() {
-        [desktop_ui::SelectOption::new("today", "Today"), desktop_ui::SelectOption::new("week", "This week"), desktop_ui::SelectOption::new("later", "Later")]
-      }, value=fn() { Some(soon.get()) }, on_change=fn(v) { soon.set(v) })
-    })
-    let _ = desktop_ui::Button(c, label=fn() { "Create issue" }, on_press=fn() { title.focus() }, fill=true)
-  })
-}
-
-///| Where everyone is: each city's hour.
-fn home_clocks(parent : view::View) -> Unit {
-  home_card(parent, "Local time", "Where the team is right now.", fn(c) {
-    for row in [("Lisbon", "Ada, Jonas", "09:24"), ("Tokyo", "Mina", "18:24"), ("Vancouver", "Lin", "01:24")] {
-      home_row(c, desktop_tokens::sp_12, fn(r) {
-        home_fill(r, fn(words) {
-          let _ = words.gap(view::Live::Is(desktop_tokens::sp_2))
-          let _ = desktop_ui::Label(words, text=fn() { row.0 }, weight=desktop_tokens::w_medium)
-          let _ = desktop_ui::Label(words, text=fn() { row.1 }, style=desktop_tokens::TextStyle::Footnote, ink=desktop_ui::Ink::Secondary)
-        })
-        let _ = desktop_ui::Label(r, text=fn() { row.2 }, style=desktop_tokens::TextStyle::Headline, tabular=true)
-      })
-    }
-  })
-}
-
-///| Budget: the most a month may cost, and when to be told.
-fn home_budget(parent : view::View) -> Unit {
-  let most = signals::signal(400.0)
-  let told = signals::signal(true)
-  home_card(parent, "Budget", "We stop builds before you pass it.", fn(c) {
-    home_row(c, desktop_tokens::sp_8, fn(r) {
-      home_fill(r, fn(f) { let _ = desktop_ui::Label(f, text=fn() { "Monthly limit" }) })
-      let _ = desktop_ui::Label(r, text=fn() { "$\{most.get().to_int()}" }, weight=desktop_tokens::w_medium, tabular=true)
-    })
-    let _ = desktop_ui::Slider(c, value=fn() { most.get() }, on_change=fn(v) { most.set(v) }, min=100.0, max=1000.0, step=50.0, label="Monthly limit")
-    let _ = desktop_ui::Checkbox(c, label=fn() { "Tell me at 80%" }, checked=fn() { told.get() }, on_change=fn(v) { told.set(v) })
-  })
-}
-
-///| Regions: where the app runs.
-fn home_regions(parent : view::View) -> Unit {
-  home_card(parent, "Regions", "Closer to people, faster to load.", fn(c) {
-    let _ = c.box(fn(list : view::View) {
-      let _ = list.gap(view::Live::Is(desktop_tokens::sp_2))
-      for row in [("Frankfurt", true), ("Singapore", true), ("Virginia", true), ("São Paulo", false), ("Sydney", false)] {
-        let on = signals::signal(row.1)
-        let _ = desktop_ui::Checkbox(list, label=fn() { row.0 }, checked=fn() { on.get() }, on_change=fn(v) { on.set(v) })
-      }
-    })
-  })
-}
-
-///| Shortcuts worth knowing.
-fn home_keys(parent : view::View) -> Unit {
-  home_card(parent, "Shortcuts", "Four worth learning first.", fn(c) {
-    for row in [("Search", ["⌘", "K"]), ("New issue", ["C"]), ("Go to inbox", ["G", "I"]), ("Show all", ["?"])] {
-      home_row(c, desktop_tokens::sp_8, fn(r) {
-        home_fill(r, fn(f) { let _ = desktop_ui::Label(f, text=fn() { row.0 }) })
-        let _ = desktop_ui::Kbd(r, keys=row.1)
-      })
-    }
-  })
-}
-
-///| Now playing: a cover, where the song is, and its keys.
-fn home_player(parent : view::View) -> Unit {
-  let at = signals::signal(74.0)
-  let going = signals::signal(true)
-  let clock = fn(v : Double) -> String {
-    let n = v.to_int()
-    "\{n / 60}:" + (if n % 60 < 10 { "0" } else { "" }) + "\{n % 60}"
-  }
-  home_card(parent, "Now playing", "On the studio speakers.", fn(c) {
-    home_row(c, desktop_tokens::sp_12, fn(r) {
-      let _ = desktop_ui::Avatar(r, content=fn() { desktop_ui::AvatarContent::Image("./gradients/g09.jpg") }, size=desktop_ui::AvatarSize::L, shape=desktop_tokens::AvatarShape::Rounded)
-      home_fill(r, fn(w) {
-        let _ = w.gap(view::Live::Is(desktop_tokens::sp_2))
-        let _ = desktop_ui::Label(w, text=fn() { "Glass Harbor" }, weight=desktop_tokens::w_medium, lines=desktop_ui::Lines::One)
-        let _ = desktop_ui::Label(w, text=fn() { "Northbound" }, style=desktop_tokens::TextStyle::Footnote, ink=desktop_ui::Ink::Secondary, lines=desktop_ui::Lines::One)
-      })
-      r.pick(fn() { going.get() }, fn(slot, on) {
-        let _ = desktop_ui::IconButton(slot, icon=if on { "pause-filled" } else { "play-filled" }, label=fn() { if on { "Pause" } else { "Play" } }, on_press=fn() { going.set(!on) }, kind=desktop_ui::IconButtonKind::Ink, shape=desktop_ui::IconButtonShape::Round, size=desktop_ui::IconButtonSize::Large)
-      }, at_once=true)
-    })
-    let _ = desktop_ui::Slider(c, value=fn() { at.get() }, on_change=fn(v) { at.set(v) }, min=0.0, max=212.0, step=1.0, label="Position")
-    home_row(c, desktop_tokens::sp_8, fn(r) {
-      home_fill(r, fn(f) { let _ = desktop_ui::Label(f, text=fn() { clock(at.get()) }, style=desktop_tokens::TextStyle::Footnote, ink=desktop_ui::Ink::Secondary, tabular=true) })
-      let _ = desktop_ui::Label(r, text=fn() { "-" + clock(212.0 - at.get()) }, style=desktop_tokens::TextStyle::Footnote, ink=desktop_ui::Ink::Secondary, tabular=true)
-    })
-  })
-}
-
-///| Files: a small tree to open and close.
-fn home_files(parent : view::View) -> Unit {
-  let open = signals::signal(["app", "views"])
-  let chosen = signals::signal("inbox")
-  home_card(parent, "Files", "The branch you are on.", fn(c) {
-    let _ = desktop_ui::TreeView(c, label="Files", nodes=fn() {
-      [
-        desktop_ui::TreeNode::new("app", "app", children=[
-          desktop_ui::TreeNode::new("views", "views", children=[desktop_ui::TreeNode::new("inbox", "inbox.pion"), desktop_ui::TreeNode::new("thread", "thread.pion")]),
-          desktop_ui::TreeNode::new("main", "main.pion"),
-        ]),
-        desktop_ui::TreeNode::new("tests", "tests", children=[desktop_ui::TreeNode::new("inbox_test", "inbox_test.pion")]),
-        desktop_ui::TreeNode::new("toml", "pion.toml"),
-      ]
-    }, expanded=fn() { open.get() }, on_expand=fn(v) { open.set(v) }, selected=fn() { chosen.get() }, on_select=fn(v) { chosen.set(v) })
-  })
-}
-
-///| Services: how each is.
-fn home_services(parent : view::View) -> Unit {
-  home_card(parent, "Services", "Checked a minute ago.", fn(c) {
-    for row in [("API", "Healthy", desktop_ui::Ink::Positive), ("Builds", "Slow", desktop_ui::Ink::Warning), ("Webhooks", "Healthy", desktop_ui::Ink::Positive), ("Search", "Down", desktop_ui::Ink::Danger)] {
-      home_row(c, desktop_tokens::sp_8, fn(r) {
-        home_fill(r, fn(f) { let _ = desktop_ui::Label(f, text=fn() { row.0 }) })
-        let _ = desktop_ui::Badge(r, kind=fn() { desktop_ui::BadgeKind::Text(row.1) }, tone=row.2, emphasis=desktop_tokens::Emphasis::Tinted)
-      })
-    }
-  })
-}
-
-///| Latency: the middle and the slowest twentieth.
-fn home_latency(parent : view::View) -> Unit {
-  home_card(parent, "Latency", "Milliseconds, last six hours.", fn(c) {
-    let _ = desktop_ui::LineChart(c, data=fn() {
-      [desktop_ui::chart_data("p50", [42.0, 40.0, 44.0, 41.0, 39.0, 38.0], label="Median"), desktop_ui::chart_data("p95", [118.0, 96.0, 131.0, 104.0, 92.0, 88.0], label="95th", dashed=true)]
-    }, categories=["10", "11", "12", "13", "14", "15"], height=150.0, label="Latency")
-  })
-}
-
-///| A few lines of code to copy.
-fn home_code(parent : view::View) -> Unit {
-  home_card(parent, "Add a button", "Copy it into any view.", fn(c) {
-    let _ = desktop_ui::CodeBlock(c, title=fn() { "invite.pion" }, lang=fn() { "pion" }, numbers=false, code=fn() { "desktop_ui::Button(\n  parent,\n  label=fn() { \"Invite\" },\n  on_press=invite,\n)" })
-  })
-}
-
-///| Activity: who did what.
-fn home_activity(parent : view::View) -> Unit {
-  home_card(parent, "Activity", "Today, newest first.", fn(c) {
-    for row in [("Mina Sato", "merged the billing page", "2m", "./gradients/g11.jpg"), ("Ada Park", "asked for a review", "18m", "./gradients/g03.jpg"), ("Jonas Weber", "closed four issues", "1h", "./gradients/g05.jpg")] {
-      home_row(c, desktop_tokens::sp_12, fn(r) {
-        let _ = desktop_ui::Avatar(r, content=fn() { desktop_ui::AvatarContent::Image(row.3) }, size=desktop_ui::AvatarSize::S)
-        home_fill(r, fn(w) {
-          let _ = desktop_ui::Label(w, text=fn() { row.0 }, weight=desktop_tokens::w_medium, lines=desktop_ui::Lines::One)
-          let _ = desktop_ui::Label(w, text=fn() { row.1 }, style=desktop_tokens::TextStyle::Footnote, ink=desktop_ui::Ink::Secondary, lines=desktop_ui::Lines::One)
-        })
-        let _ = desktop_ui::Label(r, text=fn() { row.2 }, style=desktop_tokens::TextStyle::Footnote, ink=desktop_ui::Ink::Tertiary, tabular=true)
-      })
-    }
-  })
-}
-
-///| An access key: seen once, copied, made anew.
-fn home_key(parent : view::View) -> Unit {
-  let key = ui::Field::new(text="demo_4f9a_27c1_e80b")
-  home_card(parent, "Access key", "Shown once. Keep it somewhere safe.", fn(c) {
-    let _ = desktop_ui::PasswordField(c, field=key, label="Access key")
-    home_row(c, desktop_tokens::sp_8, fn(r) {
-      home_fill(r, fn(f) { let _ = desktop_ui::Button(f, label=fn() { "Copy" }, on_press=fn() { clip_copy(key.text()) }, icon="copy", kind=desktop_ui::ButtonKind::Outline, fill=true) })
-      home_fill(r, fn(f) { let _ = desktop_ui::Button(f, label=fn() { "Replace" }, on_press=fn() { key.set("demo_b1d3_90fe_5a62") }, icon="refresh", kind=desktop_ui::ButtonKind::Outline, fill=true) })
-    })
-  })
-}
-
-///| Book a review: a day and how long.
-fn home_review(parent : view::View) -> Unit {
-  let day = signals::signal(headless_core::CalDate::new(2027, 1, 8))
-  let long = signals::signal(1)
-  home_card(parent, "Book a review", "Ada is free most mornings.", fn(c) {
-    let _ = desktop_ui::DatePicker(c, label="Day", value=fn() { Some(day.get()) }, on_change=fn(d) { day.set(d) }, today=headless_core::CalDate::new(2027, 1, 6))
-    let _ = desktop_ui::Segmented(c, labels=["15 min", "30 min", "1 hour"], selected=fn() { long.get() }, on_select=fn(i) { long.set(i) }, label="Length", fill=true)
-    let _ = desktop_ui::Button(c, label=fn() { "Book it" }, on_press=fn() { () }, fill=true)
-  })
-}
-
-///| Brand colour: chosen on sliders.
-fn home_colour(parent : view::View) -> Unit {
-  let c0 = signals::signal(0x5B5BD6FFL)
-  home_card(parent, "Brand colour", "Buttons, links and charts follow it.", fn(c) {
-    let _ = desktop_ui::ColorPicker(c, color=fn() { c0.get() }, on_change=fn(v) { c0.set(v) }, label="Brand colour")
-  })
-}
-
-///| Notices, one of each tone that asks for something.
-fn home_notes(parent : view::View) -> Unit {
-  home_card(parent, "Needs a look", "Two things since yesterday.", fn(c) {
-    let _ = desktop_ui::Callout(c, text=fn() { "The certificate for example.com ends on Friday." }, glyph="alert-triangle", tone=fn() { desktop_ui::NoticeTone::Warning })
-    let _ = desktop_ui::Callout(c, text=fn() { "Backups finished without errors." }, glyph="check", tone=fn() { desktop_ui::NoticeTone::Positive })
+    env.reacts(fn() { (looks.mobile.get(), looks.at.get(), looks.aimed.get()) }, fn(_now) { turn.run(env) }, at_start=false)
   })
 }

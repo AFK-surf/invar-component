@@ -29,7 +29,7 @@ EXPECTED = {
 # The library's face (packages/desktop_tokens/fonts: Inter Variable 4.1, SIL OFL 1.1, the subset the wasm carries) as
 # WOFF2, served beside the boot page so its words are set in the face the app's then are, at the app's tracking.
 FACE_WOFF2 = Path(__file__).resolve().parent.parent / 'desktop_tokens' / 'fonts' / 'InterVariable.woff2'
-GRADIENTS_DIR = Path(__file__).resolve().parent / 'assets' / 'gradients'
+PHOTOS_DIR = Path(__file__).resolve().parent / 'assets' / 'photos'
 # The #/create Liquid Glass wallpaper (fixed filename matching web.sh; already JPEG-compressed, no .gz/.br twins).
 AQUA_WALLPAPER_JPG = Path(__file__).resolve().parent / 'assets' / 'os-x-panther-aqua.jpg'
 # The site's own icon and the picture a link to it is shown by.
@@ -678,8 +678,8 @@ else startApp();
         '.pg-hm{display:none}'
         ':root[data-route="home"] #pg-shell{background:var(--pn)}:root[data-route="home"] .pg-s,:root[data-route="home"] .pg-pn{display:none}:root[data-route="home"] .pg-hm{display:block;position:absolute;inset:0;overflow:hidden}'
         '.pg-hm .pg-sh{position:absolute;left:48px;top:21px;padding:0}'
-        '.pg-hw{position:absolute;left:524px;right:0;top:80px;height:clamp(840px,100vh - 80px,1500px);background:#EFEFEF}:root.d .pg-hw{background:#090909}'
-        '@media(max-width:959px){.pg-hw{display:none}}@media(max-width:860px){.pg-hm .pg-sh{left:16px;top:11px}}'
+        '.pg-hw{position:absolute;left:clamp(524px,29vw,820px);right:0;top:80px;height:clamp(840px,100vh - 80px,1500px);background:#EFEFEF}:root.d .pg-hw{background:#090909}'
+        '@media(max-width:1179px){.pg-hw{left:440px}}@media(max-width:959px){.pg-hw{display:none}}@media(max-width:860px){.pg-hm .pg-sh{left:16px;top:11px}}'
         '#pg-err{z-index:2;display:grid;place-items:center;background:var(--bg);padding:24px}'
         f'.pg-ec{{max-width:340px;text-align:center}}.pg-et{{font-size:16px;font-weight:600;margin-bottom:6px;letter-spacing:{TRACKING_EM[16]}}}'
         f'.pg-em{{font-size:13px;letter-spacing:{TRACKING_EM[13]};color:var(--i2);word-break:break-word;margin-bottom:16px}}'
@@ -765,14 +765,14 @@ def prepare_release(root: Path, d: Path, keep_font_preload: bool = False) -> dic
         (d / f'InterVariable.{h12}.woff2').write_bytes(raw)
         manifest['face'] = {'u': f'./InterVariable.{h12}.woff2', 'b': len(raw), 'h': h12}
 
-    # Static gradient JPEGs served beside the release (already compressed: no .gz/.br twins)
-    if GRADIENTS_DIR.is_dir():
-        grad_out = d / 'gradients'
-        grad_out.mkdir(parents=True, exist_ok=True)
-        for jpg in sorted(GRADIENTS_DIR.glob('*.jpg')):
-            dst_jpg = grad_out / jpg.name
-            if not dst_jpg.is_file():
-                shutil.copy2(jpg, dst_jpg)
+    # The demos' photos served beside the release (already compressed: no .gz/.br twins)
+    for jpg_dir in (PHOTOS_DIR,):
+        if jpg_dir.is_dir():
+            jpg_out = d / jpg_dir.name
+            jpg_out.mkdir(parents=True, exist_ok=True)
+            for jpg in sorted(jpg_dir.glob('*.jpg')):
+                if not (jpg_out / jpg.name).is_file():
+                    shutil.copy2(jpg, jpg_out / jpg.name)
 
     # The #/create Liquid Glass wallpaper (fixed filename matching web.sh; already JPEG-compressed, no .gz/.br twins)
     if AQUA_WALLPAPER_JPG.is_file() and not (d / 'os-x-panther-aqua.jpg').is_file():
@@ -912,12 +912,11 @@ def main() -> None:
         for name in EXPECTED:
             assert (src_dir / name).is_file(), f'missing {name} in {src_dir}'
             shutil.copy2(src_dir / name, d / name)
-        src_grad = src_dir / 'gradients'
-        if src_grad.is_dir():
-            dst_grad = d / 'gradients'
-            dst_grad.mkdir(parents=True, exist_ok=True)
-            for jpg in sorted(src_grad.glob('*.jpg')):
-                shutil.copy2(jpg, dst_grad / jpg.name)
+        for name in ('photos',):
+            if (src_dir / name).is_dir():
+                (d / name).mkdir(parents=True, exist_ok=True)
+                for jpg in sorted((src_dir / name).glob('*.jpg')):
+                    shutil.copy2(jpg, d / name / jpg.name)
         if (src_dir / 'os-x-panther-aqua.jpg').is_file():
             shutil.copy2(src_dir / 'os-x-panther-aqua.jpg', d / 'os-x-panther-aqua.jpg')
         src_brands = src_dir / 'brands'
