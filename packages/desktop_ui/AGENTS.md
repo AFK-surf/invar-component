@@ -153,6 +153,9 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   arrow over a control and a hand over a link only (`pressable_cursor`), nothing pressed through a control faded under
   `press_seen_least`, a disabled control takes no press and no focus. Targets are at least `hit` (24pt).
 - Anything pressable has a name.
+- The system is read in one place, `detect_platform` (`desktop_tokens/src/platform.pion`; a component asks
+  `platform_now`): the host's, and in a browser the one under it (`ui::keys_system`), so a page on a Mac writes `⌘K`;
+  `Web` only where the browser does not say. Never `ui::platform()` in a component.
 
 ## Optical centring
 

@@ -811,7 +811,7 @@ pub fn PresetWindow(root : view::View, code~ : String) -> view::View {
 ## 11 Platform and material
 
 - `DesktopPlatform`: `Mac`, `Windows`, `Linux`, `Web` (`detect_platform()`; `provide_platform(v, p)` to play another
-  in a test). One visual language on every system: what differs is the keys and the haptics. `KeyMod::Command` is `⌘`
+  in a test; in a browser it is the system under it, `Web` only where the browser does not say). One visual language on every system: what differs is the keys and the haptics. `KeyMod::Command` is `⌘`
   on a Mac and `Ctrl` elsewhere; `Shortcut(mods, key)` writes a shortcut in the system's order.
 - Haptics by meaning (`Haptic`: `Select`, `Tap`, `Rigid`, `Impact`, `Confirm`, `Reject`), played by `Pressable`; a
   trackpad's tick where the host has one, nothing elsewhere.
