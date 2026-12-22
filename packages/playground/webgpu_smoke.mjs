@@ -99,6 +99,8 @@ const shots = [
   ["03_webgpu_light_desktop_button_1280", 1280, 800, "#/desktop/button", ""],
   ["04_webgpu_light_create_1280", 1280, 800, "#/create", ""],
   ["09_webgpu_liquid_glass_1280", 1280, 800, "#/components/tab-bar", "glass"],
+  ["11_webgpu_light_colors_1280", 1280, 800, "#/colors", ""],
+  ["12_webgpu_dark_colors_390", 390, 844, "#/colors", "dark"],
 ];
 const report = { shots: [] };
 let first = true;
