@@ -82,7 +82,7 @@ def precompress_files(files: list[Path], skip_existing_gz: bool = True) -> None:
         gz = p.with_name(p.name + '.gz')
         if skip_existing_gz and gz.is_file() and gz.stat().st_mtime >= p.stat().st_mtime:
             continue
-        gz.write_bytes(gzip.compress(p.read_bytes(), compresslevel=9))
+        gz.write_bytes(gzip.compress(p.read_bytes(), compresslevel=9, mtime=0))
     node = shutil.which('node')
     br_targets = [
         p for p in targets
@@ -180,7 +180,7 @@ def generate_wasm_deltas(root: Path, release_dir: Path, wasm_path: Path, new_sha
                 print(f'warn: delta make wrote nothing for {old12}->{new12}', file=sys.stderr)
                 continue
         raw_delta = cached_delta.read_bytes()
-        gz_delta = gzip.compress(raw_delta, compresslevel=9)
+        gz_delta = gzip.compress(raw_delta, compresslevel=9, mtime=0)
         if len(gz_delta) >= DELTA_KEEP_RATIO * new_gz_len:
             continue
         out_deltas_dir.mkdir(parents=True, exist_ok=True)
@@ -798,7 +798,7 @@ def prepare_release(root: Path, d: Path, keep_font_preload: bool = False) -> dic
         hashed_name = f'{stem}.{h12}{ext}'
         hashed_p = d / hashed_name
         hashed_p.write_bytes(raw)
-        gz_bytes = gzip.compress(raw, compresslevel=9)
+        gz_bytes = gzip.compress(raw, compresslevel=9, mtime=0)
         # Write .gz (for standard Accept-Encoding) and .gzb (raw gzip for DecompressionStream + legacy serve.py)
         hashed_p.with_name(hashed_name + '.gz').write_bytes(gz_bytes)
         hashed_p.with_name(hashed_name + '.gzb').write_bytes(gz_bytes)
