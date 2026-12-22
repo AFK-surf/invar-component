@@ -502,6 +502,8 @@ def test_motion_and_curves():
         ("OVERLAY_FOCUS", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int) -> Unit { headless::overlay(v)\n v.ask_focus(visible=true) }\n"),
         ("OVERLAY_FOCUS", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int) -> Bool { overlay_layer(v)\n v.tree.focused_now().1 }\n"),
         ("OVERLAY_FOCUS", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int, f : Int) -> Unit { base_overlay_modal(v)\n f.focus() }\n"),
+        ("WINDOW_KEYMAP", "packages/desktop_ui/src/tip.pion", "pub fn T(v : Int, m : Int) -> Int { v.keymap(m) }\n"),
+        ("WINDOW_KEYMAP", "packages/desktop_ui/src/tip.pion", "pub fn T(v : Int, m : Int) -> Int {\n  v\n  .keymap (m)\n}\n"),
         ("FIELD_TYPE_SCALED", "packages/desktop_ui/src/entry.pion", "pub fn E(v : Int, s : Int) -> Int { ui::field(v, size_by=fn() { desktop_tokens::style_size_of(v, s) }, line_by=fn() { desktop_tokens::field_line_of(v, s) }) }\n"),
         ("FIELD_TYPE_SCALED", "packages/desktop_ui/src/entry.pion", "pub fn E(v : Int, s : Int) -> Int { ui::field(v, size_by=fn() { desktop_tokens::field_size_of(v, s) }) }\n"),
         ("FIELD_WEIGHT", "packages/desktop_ui/src/entry.pion", "pub fn E(v : Int, s : Int) -> Int { ui::field(v, size_by=fn() { desktop_tokens::field_size_of(v, s) }, line_by=fn() { desktop_tokens::field_line_of(v, s) }, weight=desktop_tokens::w_regular) }\n"),
@@ -515,6 +517,13 @@ def test_motion_and_curves():
             write_tree(root, files)
             rc, out = run_arch(root)
             assert rc == 1 and f"[{code}]" in out, f"expected [{code}] for {fname}:\n{out}"
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/desktop_ui/src/tip.pion"] = "// v.keymap(m)\npub fn T(v : Int, f : Int) -> Int { v.on_key_first(f) }\n"
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected a comment and on_key_first to pass:\n{out}"
 
 
 def test_press_hover_cursor():
