@@ -59,4 +59,7 @@ path data; they reach local builds only via `INVAR_DESKTOP_ICONS=central bash sc
 
 One Linux job (`Linux x86_64`) runs the full `scripts/gates.sh` and one macOS job (`macOS arm64`) runs `--native-only`,
 each with `timeout-minutes: 3`, a warning past 60 seconds, caches saved on `main` only, enforced by the org CI policy
-gate. Never raise the timeout and never split the job: keep the whole run fast.
+gate. Never raise the timeout and never split the job: keep the whole run fast. `scripts/gates.sh` prints where the tests' time
+goes (each package's, and the twenty slowest tests). A test waits for something to be over with `walk_on(t, n)`
+(`desktop_audit` / `mobile_audit`), which draws only the frames a host would, not `Tester::frames`, which draws every one;
+many cases of one component share one scene.
