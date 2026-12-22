@@ -31,6 +31,10 @@ menus `press_scale_menu` 0.995, never more than `press_max_inset` 3.5pt a side; 
 `press`. Nested pressables never both sink. With Reduce Motion it washes without scaling. A control that is a button
 has a name (`.says`, `headless::button`).
 
+What does something by where it is pressed (a value under the finger, a part of a chart) asks `pressable_point` in its
+`on_press`. Enter, Space and a screen reader's Activate press with no place, and it does nothing then: the arrows and a
+reader's steps are its own. `window_down_point` there is wherever a finger last went down, on it or not.
+
 One of a few that stand together (a segment, a scope, a range, a chosen month) shows no press of its own: what a press
 does there is choose, and the chosen capsule setting out as the finger lifts is the answer. Everything else pressed
 answers the finger while it is held: a photograph and a star row sink, a legend's row washes.
