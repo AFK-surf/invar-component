@@ -1,10 +1,12 @@
-///| A figure that changes in place (`FigureLabel`): a price, a total, what stands in a ring's middle. Its marks are laid out
-///| once, in room for the most its `FigureFormat` says, its figures one width, so a new value lays nothing out
-///| (`laid == 0`) and never shifts what stands beside it. `rolls`: each digit rolls to its new one on a wheel of its own
-///| (`a_figure_roll.pion`); a digit more comes once its room is made, a digit fewer goes before its room closes. Said
-///| again on the way, it goes on from where it is drawn; with motion reduced it changes at once; at rest nothing is drawn.
+///| A figure that changes in place (`FigureLabel`): a price, a total, what stands in a ring's middle. It is one line of words
+///| (`steady_line`) in room for the most its `FigureFormat` says, its figures one width, so a new value lays nothing out
+///| (`laid == 0`) and never shifts what stands beside it. `rolls`: each digit that changes rolls to its new one on a wheel
+///| of its own (`a_figure_roll.pion`), the line taken apart for as long as that takes; a digit more comes once its room is
+///| made, a digit fewer goes before its room closes. Said again on the way, it goes on from where it is drawn; with motion
+///| reduced it changes at once; at rest nothing is drawn.
 
 import "mobile_tokens"
+import "motion"
 import "signals"
 import "view"
 
@@ -174,6 +176,121 @@ pub fn figure_text_of(parts : (Int, Array[Int], Array[Int]), f : FigureFormat) -
   out + f.suffix
 }
 
+///| The marks of a figure in `art`, one line (`steady_line`) in room for the most digits `format` keeps, a sign and its
+///| prefix, standing at that room's end; its suffix, which never changes, a line of its own after it. `before` puts what
+///| stands before them all, just before what is shown and sliding with it. At its `end` the digits never move; else what
+///| is shown is slid up to the start of its room (`centered`: to its middle), on the move tempo as the figure changes, at
+///| once as its face or size does. Where there is no number (`known`, followed, is not so) a dash stands in their place.
+#render_thread
+fn figure_steady(
+  art : view::View,
+  parts : () -> (Int, Array[Int], Array[Int]),
+  format : FigureFormat,
+  style : mobile_tokens::TextStyle,
+  weight~ : Option[Int],
+  weight_by~ : Option[() -> Int],
+  ink~ : Ink,
+  ink_by~ : Option[() -> Int64],
+  end~ : Bool,
+  centered~ : Bool,
+  rolls~ : Bool,
+  known~ : () -> Bool,
+  before~ : Option[(view::View) -> Unit],
+) -> Unit {
+  let (whole, decimals) = figure_digits(format)
+  let line = fn() { mobile_tokens::style_line_of(art, style) }
+  let size = art.memo(fn() -> FigureRoom {
+    let wide = fn(words : String) -> Double {
+      let asked = match weight_by {
+        Some(f) => Some(f())
+        None => weight
+      }
+      steady_width(art, words, style, asked?=asked)
+    }
+    FigureRoom::{
+      digit: wide("0"),
+      comma: if format.group && whole > 3 { wide(",") } else { 0.0 },
+      point: if decimals > 0 { wide(".") } else { 0.0 },
+      plus: wide("+"),
+      minus: wide("−"),
+      prefix: if format.prefix == "" { 0.0 } else { wide(format.prefix) },
+      whole,
+      decimals,
+    }
+  })
+  // (where the first mark shown stands)
+  let shown_at = fn() -> Double {
+    let (sign, ws, _) = parts()
+    size().shown_at(ws.length(), sign)
+  }
+  let roll = figure_roll(art, parts, whole~, turns=rolls, line~)
+  let before_at = match before {
+    Some(f) => Some(art.box(fn(slot : view::View) -> Unit {
+      let _ = slot.row(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+      f(slot)
+    }))
+    None => None
+  }
+  let still = fn(at : view::View) -> view::View {
+    let words = fn() -> String { figure_text_of(parts(), FigureFormat::{ ..format, suffix: "" }) }
+    steady_line(at, words, fn() { size().all() }, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, gap=shown_at)
+  }
+  let marks : Array[view::View] = []
+  marks.push(art.box(fn(whole_of : view::View) -> Unit {
+    let _ = whole_of.shrink(view::Live::Is(0.0))
+    // (taken apart only while its digits roll or its room is made)
+    let v = still(whole_of)
+    let _ = v.alpha(view::Live::By(fn() { if roll.goes(v) { 0.0 } else { 1.0 } }))
+    whole_of.show(fn() { roll.goes(whole_of) }, at_once=true, fn(layer : view::View) -> Unit {
+      let _ = layer
+      .over(view::Live::Is(true), edges=(Some(0.0), None, None, Some(0.0)))
+      .row(view::Live::Is(true))
+      .shrink(view::Live::Is(0.0))
+      .hides(view::Live::Is(true))
+      // (the line stands on whole pixels: as far from where it is worked out to be stand its marks)
+      let _ = mobile_tokens::moved_by_way(layer, roll.room, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+        (roll.between(t, fn(n : Int, sign : Int) {
+          let x = size().shown_at(n, sign)
+          mobile_tokens::on_pixels(art, x) - x
+        }), 0.0)
+      }, also=[roll.signed])
+      roll.draws(layer, size~, group=format.group, prefix=format.prefix, line~, mark=fn(v : view::View, text : () -> String) -> view::View {
+        Label(v, text~, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, tabular=true, lines=Lines::Clip)
+      })
+    })
+  }))
+  let words = fn(v : view::View, said : String) -> view::View {
+    Label(v, text=fn() { said }, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, lines=Lines::Clip)
+  }
+  if format.suffix != "" {
+    marks.push(words(art, format.suffix).shrink(view::Live::Is(0.0)).hides(view::Live::Is(true)))
+  }
+  let none = figure_dash(
+    art,
+    marks,
+    known~,
+    rolls~,
+    line~,
+    dash=fn(v : view::View) -> Unit { let _ = words(v, mobile_tokens::figure_none) },
+    lead=fn() { if before_at is Some(slot) { figure_roll_wide(slot) } else { 0.0 } },
+  )
+  // (at rest a whole number of pixels, `centered` half of it: its marks and what stands beside it as crisp as any words)
+  let whole_px = fn(x : Double) -> Double { if centered { 2.0 * mobile_tokens::on_pixels(art, x / 2.0) } else { mobile_tokens::on_pixels(art, x) } }
+  // (how far what is shown is slid up: over the room left empty before it)
+  let slid = fn(t : Double) -> Double { none.slid(roll.between(t, fn(n : Int, sign : Int) { whole_px(size().shown_at(n, sign)) }), t) }
+  let also = [roll.signed, none.way]
+  if before_at is Some(slot) {
+    // (up to the first mark shown)
+    let _ = mobile_tokens::moved_by_way(slot, roll.room, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (slid(t), 0.0) }, also~)
+  }
+  if !end {
+    let _ = mobile_tokens::moved_by_way(art, roll.room, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+      let x = slid(t)
+      (if centered { -x / 2.0 } else { -x }, 0.0)
+    }, also~)
+  }
+}
+
 ///| A figure of `value` as `format` writes it, in `style` (its `weight` or `weight_by`, `ink` or `ink_by`). Lined up at its
 ///| start, `centered` in its room, or at its `end` (a column of totals: the digits never move); short of a digit it had,
 ///| it is slid up over the room left empty. `rolls`: its digits roll to a new value, else they change at once. What
@@ -231,26 +348,20 @@ pub fn FigureLabel(
     // there is room for or a short one)
     holder.pick(fn() { now.get().0 }, at_once=true, fn(art : view::View, format : FigureFormat) -> Unit {
       let _ = art.row(view::Live::Is(true)).shrink(view::Live::Is(0.0))
-      figure_roll(
+      figure_steady(
         art,
-        parts~,
-        whole=format.whole,
-        decimals=format.decimals,
-        group=format.group,
-        prefix=format.prefix,
-        suffix=format.suffix,
+        parts,
+        format,
+        style,
+        weight~,
+        weight_by~,
+        ink~,
+        ink_by~,
         end~,
         centered~,
         rolls~,
-        line=fn() { mobile_tokens::scaled_line_height(style, mobile_tokens::type_scale_here(art)) * mobile_tokens::type_scale() },
-        mark=fn(v : view::View, text : String, kind : FigureRollMark, lines : Lines) -> view::View {
-          Label(v, text=fn() { text }, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, tabular=kind != FigureRollMark::Suffix, lines~)
-        },
         known=fn() { now.get().2 },
-        dash=fn(v : view::View) -> Unit {
-          let _ = Label(v, text=fn() { mobile_tokens::figure_none }, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, lines=Lines::Clip)
-        },
-        before?=before,
+        before~,
       )
       match after {
         Some(f) => {

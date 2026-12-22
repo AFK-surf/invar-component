@@ -382,60 +382,110 @@ fn figure_steady(
   lead_face~ : Option[Int],
   suffix_face~ : Option[Int],
   centered~ : Bool,
+  rolls~ : Bool,
   known~ : () -> Bool,
   line~ : () -> Double,
   dash~ : (view::View) -> Unit,
 ) -> FigureSlide {
   let (whole, decimals) = figure_digits(format)
   let apart = format.prefix != "" && lead_face != figure_face
-  let wide = fn(words : String, face : Option[Int]) -> Double {
-    let asked = match weight_by {
-      Some(f) => Some(f())
-      None => weight
-    }
-    steady_width(art, words, style, asked?=asked, face?=face)
-  }
+  let sign_face = if format.prefix == "" { figure_face } else { lead_face }
   let lead = fn() -> String { figure_lead_of(parts().0, format) }
   let digits = fn() -> String {
     let (_, ws, ds) = parts()
     figure_digits_of(ws, ds, format)
   }
-  // (as wide as its room; how much of that the digits leave, then what stands before them too)
-  let fit = art.memo(fn() -> (Double, Double, Double) {
+  let size = art.memo(fn() -> FigureRoom {
+    let wide = fn(words : String, face : Option[Int]) -> Double {
+      let asked = match weight_by {
+        Some(f) => Some(f())
+        None => weight
+      }
+      steady_width(art, words, style, asked?=asked, face?=face)
+    }
     let digit = wide("0", figure_face)
-    let mark = wide(format.prefix, lead_face)
-    let before = digit + (if format.prefix == "" { 0.0 } else if mark > digit { mark } else { digit })
-    let room = before + wide(figure_digits_of(Array::make(whole, 0), Array::make(decimals, 0), format), figure_face)
-    if apart {
-      let left = room - wide(digits(), figure_face)
-      (room, left, left - wide(lead(), lead_face))
-    } else {
-      let left = room - wide(lead() + digits(), figure_face)
-      (room, left, left)
+    let signs = fn(s : String) -> Double { if apart { wide(s, sign_face) } else { wide(s, figure_face) } }
+    FigureRoom::{
+      digit,
+      comma: if format.group && whole > 3 { wide(",", figure_face) } else { 0.0 },
+      point: if decimals > 0 { wide(".", figure_face) } else { 0.0 },
+      plus: signs("+"),
+      minus: signs("−"),
+      prefix: if format.prefix == "" { 0.0 } else { wide(format.prefix, lead_face) },
+      whole,
+      decimals,
     }
   })
+  let room = fn() -> Double { size().all() }
+  // (where the digits start, and all that is shown)
+  let digits_at = fn() -> Double { size().digits_at(parts().1.length()) }
+  let shown_at = fn() -> Double {
+    let (sign, ws, _) = parts()
+    size().shown_at(ws.length(), sign)
+  }
+  let roll = if rolls { Some(figure_roll(art, parts, whole~, line~)) } else { None }
   let marks : Array[view::View] = []
-  let room = fn() -> Double { fit().0 }
-  if apart {
-    marks.push(art.box(fn(two : view::View) -> Unit {
-      let _ = two.shrink(view::Live::Is(0.0))
-      let _ = steady_line(two, digits, room, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, face?=figure_face, gap=fn() { fit().1 })
-      let _ = steady_line(two, lead, room, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, face?=lead_face, gap=fn() { fit().2 })
-      .over(view::Live::Is(true), edges=(Some(0.0), None, None, Some(0.0)))
+  let lines = fn(at : view::View) -> Array[view::View] {
+    if apart {
+      [
+        steady_line(at, digits, room, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, face?=figure_face, gap=digits_at),
+        steady_line(at, lead, room, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, face?=lead_face, gap=shown_at).over(view::Live::Is(true), edges=(Some(0.0), None, None, Some(0.0))),
+      ]
+    } else {
+      [steady_line(at, fn() { lead() + digits() }, room, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, face?=figure_face, gap=shown_at)]
+    }
+  }
+  if apart || rolls {
+    marks.push(art.box(fn(whole_of : view::View) -> Unit {
+      let _ = whole_of.shrink(view::Live::Is(0.0))
+      let still = lines(whole_of)
+      guard roll is Some(roll) else { return }
+      // (taken apart only while it rolls)
+      for v in still {
+        let _ = v.alpha(view::Live::By(fn() { if roll.goes(v) { 0.0 } else { 1.0 } }))
+      }
+      whole_of.show(fn() { roll.goes(whole_of) }, at_once=true, fn(layer : view::View) -> Unit {
+        let _ = layer
+        .over(view::Live::Is(true), edges=(Some(0.0), None, None, Some(0.0)))
+        .row(view::Live::Is(true))
+        .shrink(view::Live::Is(0.0))
+        .hides(view::Live::Is(true))
+        // (the line stands on whole pixels: as far from where it is worked out to be stand its marks)
+        let slip = fn(x : Double) -> Double { desktop_tokens::on_pixels(art, x) - x }
+        let shown_slip = fn(t : Double) -> Double { roll.between(t, fn(n : Int, sign : Int) { slip(size().shown_at(n, sign)) }) }
+        let digits_slip = fn(t : Double) -> Double { if apart { roll.between(t, fn(n : Int, _sign : Int) { slip(size().digits_at(n)) }) } else { shown_slip(t) } }
+        let _ = desktop_tokens::moved_by_way(layer, roll.room, fn(_w : Double, _h : Double, t : Double) { (digits_slip(t), 0.0) }, also=[roll.signed])
+        roll.draws(
+          layer,
+          size~,
+          group=format.group,
+          prefix=format.prefix,
+          off=fn(t : Double) -> Double { if apart { shown_slip(t) - digits_slip(t) } else { 0.0 } },
+          line~,
+          mark=fn(v : view::View, text : () -> String, leads : Bool) -> view::View {
+            Label(v, text~, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, tabular=true, lines=Lines::Clip, face?=if leads { sign_face } else { figure_face })
+          },
+        )
+      })
     }))
   } else {
-    marks.push(steady_line(art, fn() { lead() + digits() }, room, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, face?=figure_face, gap=fn() { fit().1 }))
+    marks.push(lines(art)[0])
   }
   if format.suffix != "" {
     let unit = Label(art, text=fn() { format.suffix }, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, lines=Lines::Clip, face?=suffix_face)
     marks.push(unit.shrink(view::Live::Is(0.0)).hides(view::Live::Is(true)))
   }
-  let none = figure_dash(art, marks, known~, rolls=false, line~, dash~)
+  let none = figure_dash(art, marks, known~, rolls~, line~, dash~)
   // (at rest a whole number of pixels, `centered` half of it: its marks and what stands after it as crisp as any words)
-  let left = fn() -> (Double, Double) {
-    let (room, _, x) = fit()
-    (room, if centered { 2.0 * desktop_tokens::on_pixels(art, x / 2.0) } else { desktop_tokens::on_pixels(art, x) })
+  let whole_px = fn(x : Double) -> Double { if centered { 2.0 * desktop_tokens::on_pixels(art, x / 2.0) } else { desktop_tokens::on_pixels(art, x) } }
+  if roll is Some(roll) {
+    return FigureSlide::{
+      way: roll.room,
+      also: [roll.signed, none.way],
+      by: fn(t : Double) { none.slid(roll.between(t, fn(n : Int, sign : Int) { whole_px(size().shown_at(n, sign)) }), t) },
+    }
   }
+  let left = fn() -> (Double, Double) { (room(), whole_px(shown_at())) }
   let first = signals::untracked(left)
   let was = signals::ref_new(first.0)
   let way = motion::NodeWay::new(first.1)
@@ -544,32 +594,7 @@ pub fn FigureLabel(
       let dash = fn(v : view::View) -> Unit {
         let _ = Label(v, text=fn() { desktop_tokens::figure_none }, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, lines=Lines::Clip)
       }
-      let slide = if rolls {
-        let (w, decimals) = figure_digits(format)
-        figure_roll(
-          art,
-          parts~,
-          whole=w,
-          decimals~,
-          group=format.group,
-          prefix=format.prefix,
-          suffix=format.suffix,
-          rolls~,
-          line~,
-          known~,
-          dash~,
-          mark=fn(v : view::View, text : String, kind : FigureRollMark, lines : Lines) -> view::View {
-            let face = match kind {
-              Prefix => lead_face
-              Suffix => suffix_face
-              _ => figure_face
-            }
-            Label(v, text=fn() { text }, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, tabular=kind != FigureRollMark::Suffix, lines~, face?=face)
-          },
-        )
-      } else {
-        figure_steady(art, parts, format, style, weight~, weight_by~, ink~, ink_by~, figure_face~, lead_face~, suffix_face~, centered~, known~, line~, dash~)
-      }
+      let slide = figure_steady(art, parts, format, style, weight~, weight_by~, ink~, ink_by~, figure_face~, lead_face~, suffix_face~, centered~, rolls~, known~, line~, dash~)
       let tail = match after {
         Some(f) => {
           Some(slot.box(fn(tail : view::View) -> Unit {
