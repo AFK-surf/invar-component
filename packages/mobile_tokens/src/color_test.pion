@@ -45,3 +45,144 @@ test "color: pressed and hovered: a dark ground towards white, a light one towar
   debug_assert(luminance(hov) < luminance(th.accent) && luminance(hov) > luminance(accent_pressed), "hover between")
   debug_assert((th.pressed(0x0285FF80L) & 0xFFL) == 0x80L, "alpha kept")
 }
+
+///| Reference OKLab-to-linear-sRGB conversion for bit-exact regression checks.
+fn color_test_ref_oklab_linear(l : Double, a : Double, b : Double) -> (Double, Double, Double) {
+  let l_ = l + 0.3963377774 * a + 0.2158037573 * b
+  let m_ = l - 0.1055613458 * a - 0.0638541728 * b
+  let s_ = l - 0.0894841775 * a - 1.2914855480 * b
+  let ll = l_ * l_ * l_
+  let mm = m_ * m_ * m_
+  let ss = s_ * s_ * s_
+  (
+    4.0767416621 * ll - 3.3077115913 * mm + 0.2309699292 * ss,
+    -1.2684380046 * ll + 2.6097574011 * mm - 0.3413193965 * ss,
+    -0.0041960863 * ll - 0.7034186147 * mm + 1.7076147010 * ss,
+  )
+}
+
+///|
+fn color_test_ref_in_gamut(rgb : (Double, Double, Double)) -> Bool {
+  let e = 0.0001
+  rgb.0 >= -e && rgb.0 <= 1.0 + e && rgb.1 >= -e && rgb.1 <= 1.0 + e && rgb.2 >= -e && rgb.2 <= 1.0 + e
+}
+
+///|
+fn color_test_ref_from_oklch(l : Double, c : Double, h : Double) -> Int64 {
+  let ll = if l < 0.0 { 0.0 } else if l > 1.0 { 1.0 } else { l }
+  let rad = h * 3.141592653589793 / 180.0
+  let at = fn(chroma : Double) { color_test_ref_oklab_linear(ll, chroma * rad.cos(), chroma * rad.sin()) }
+  let mut rgb = at(if c < 0.0 { 0.0 } else { c })
+  if !color_test_ref_in_gamut(rgb) {
+    let mut lo = 0.0
+    let mut hi = c
+    for _ in 0..<24 {
+      let mid = (lo + hi) / 2.0
+      if color_test_ref_in_gamut(at(mid)) {
+        lo = mid
+      } else {
+        hi = mid
+      }
+    }
+    rgb = at(lo)
+  }
+  (color_byte(rgb.0) << 24) | (color_byte(rgb.1) << 16) | (color_byte(rgb.2) << 8) | 0xFFL
+}
+
+///|
+fn color_test_ref_ensure_lc(words : Int64, ground : Int64, least : Double) -> Int64 {
+  if apca(words, ground) >= least {
+    return words
+  }
+  let (l, c, h) = oklch_of(words)
+  let alpha = words & 0xFFL
+  let paint = fn(x : Double) -> Int64 { (color_test_ref_from_oklch(x, c, h) & 0xFFFFFF00L) | alpha }
+  let darker_first = apca(0x000000FFL, ground) >= apca(0xFFFFFFFFL, ground)
+  for darker in [darker_first, !darker_first] {
+    let end = if darker { 0.0 } else { 1.0 }
+    if apca(paint(end), ground) >= least {
+      let mut near = l
+      let mut far = end
+      for _ in 0..<24 {
+        let mid = (near + far) / 2.0
+        if apca(paint(mid), ground) >= least {
+          far = mid
+        } else {
+          near = mid
+        }
+      }
+      return paint(far)
+    }
+  }
+  paint(if darker_first { 0.0 } else { 1.0 })
+}
+
+///|
+fn color_test_ref_solid_fill(fill : Int64) -> Int64 {
+  if apca(vivid_on(fill, None), fill) >= on_fill_least {
+    return fill
+  }
+  let (l, c, h) = oklch_of(fill)
+  let mut near = l
+  let mut far = 0.0
+  for _ in 0..<24 {
+    let mid = (near + far) / 2.0
+    if apca(0xFFFFFFFFL, color_test_ref_from_oklch(mid, c, h)) >= on_fill_least {
+      far = mid
+    } else {
+      near = mid
+    }
+  }
+  color_test_ref_from_oklch(far, c, h)
+}
+
+test "color: from_oklch, ensure_lc and solid_fill match reference implementation bit-for-bit" {
+  let mut checked_oklch = 0
+  for l in [-0.1, 0.0, 0.08, 0.25, 0.5, 0.72, 0.9, 0.99, 1.0, 1.15] {
+    for c in [-0.05, 0.0, 0.04, 0.14, 0.28, 0.42] {
+      for h in [-45.0, 0.0, 28.7, 62.6, 101.03, 147.4, 213.0, 257.4, 300.0, 339.2, 360.0, 405.0] {
+        let got = from_oklch(l, c, h)
+        let want = color_test_ref_from_oklch(l, c, h)
+        debug_assert(got == want, "from_oklch(\{l}, \{c}, \{h}): \{got} != \{want}")
+        checked_oklch = checked_oklch + 1
+      }
+    }
+  }
+  debug_assert(checked_oklch == 720, "720 OKLCH samples checked: \{checked_oklch}")
+
+  let words_samples = [
+    0x000000FFL, 0xFFFFFFFFL, 0x808080FFL, 0x777777FFL, 0x0285FF80L,
+    0xFF0000FFL, 0xFF7A00FFL, 0xFFD400FFL, 0xFFFF00FFL, 0x9BE300FFL,
+    0x00C853FFL, 0x00E5FFFFL, 0x00B8D4FFL, 0x2962FFFFL, 0x0A1F44FFL,
+    0x6200EAFFL, 0xD500F9FFL, 0xFF4081FFL, 0x800020FFL, 0x5B5BD6FFL,
+    0x14B8A6FFL, 0xF5F5DCFFL, 0x101010FFL, 0xB5651DFFL, 0x7FFFD4FFL,
+    0x3B0A45FFL, 0xFFE4E1FFL,
+  ]
+  let grounds = [0xFFFFFFFFL, 0xF5F5F5FFL, 0x808080FFL, 0x202020FFL, 0x0F0F0FFFL, 0x000000FFL]
+  let leasts = [lc_mark, lc_large, lc_solid, accent_light_least, lc_text, 99.0]
+  let mut checked_lc = 0
+  for w in words_samples {
+    for g in grounds {
+      for least in leasts {
+        let got = ensure_lc(w, g, least)
+        let want = color_test_ref_ensure_lc(w, g, least)
+        debug_assert(got == want, "ensure_lc(\{w}, \{g}, \{least}): \{got} != \{want}")
+        checked_lc = checked_lc + 1
+      }
+    }
+  }
+  debug_assert(checked_lc == words_samples.length() * grounds.length() * leasts.length(), "all ensure_lc pairs checked")
+
+  let fill_samples = [
+    0x000000FFL, 0xFFFFFFFFL, 0x808080FFL, 0x909090FFL, 0xA0A0A0FFL,
+    0xFF0000FFL, 0xFF7A00FFL, 0xFFD400FFL, 0xFFFF00FFL, 0x9BE300FFL,
+    0x00C853FFL, 0x00E5FFFFL, 0x00B8D4FFL, 0x2962FFFFL, 0x0A1F44FFL,
+    0x6200EAFFL, 0xD500F9FFL, 0xFF4081FFL, 0x800020FFL, 0x5B5BD6FFL,
+    0x14B8A6FFL, 0xB5651DFFL, 0x7FFFD4FFL, 0x3B0A45FFL, 0xFFE4E1FFL,
+  ]
+  for fill in fill_samples {
+    let got = solid_fill(fill)
+    let want = color_test_ref_solid_fill(fill)
+    debug_assert(got == want, "solid_fill(\{fill}): \{got} != \{want}")
+  }
+}
