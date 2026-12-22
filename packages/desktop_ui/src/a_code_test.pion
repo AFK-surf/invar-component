@@ -1,6 +1,7 @@
 import "desktop_tokens"
 import "hostapi"
 import "signals"
+import "ui"
 import "view"
 
 test "a_code: a line of code is one line of words, each piece in its kind's ink, those washed on it; a wash, a dot and a rail drawn as the theme says, switched with nothing laid out" {
@@ -47,14 +48,18 @@ test "a_code: a line of code is one line of words, each piece in its kind's ink,
   assert_eq(inks(drawn).length(), 4)
   assert_eq(drawn.words_look.size, desktop_tokens::code_style.size())
   // (`total` washed, and the last piece with the space it ends on: under their words, never over them)
-  let washed = fn(d : view::Drawn) -> Array[(String, Int64)] {
-    let out : Array[(String, Int64)] = []
-    for m in d.runs_marks {
-      out.push((d.words.slice(m.from, m.to).to_string(), m.ground))
+  let washed = fn(fill : Int64) {
+    let out : Array[(Double, Double, Double, Double)] = []
+    // (the wash of 40 beside it is not its own)
+    for r in a_code_test_rects(t, fill) {
+      if r.2 != 40.0 {
+        out.push(r)
+      }
     }
     out
   }
-  debug_assert(washed(drawn) == [(" total", th.pill), (" 12\u{00A0}", th.pill)], "\{washed(drawn).length()} washed, the first `\{washed(drawn)[0].0}`")
+  let under = [t.run_rects(" total")[0], t.run_rects(" 12\u{00A0}")[0]]
+  debug_assert(a_code_test_same(washed(th.pill), under), "washed \{a_code_test_say(washed(th.pill))}, their words \{a_code_test_say(under)}")
   assert_eq(drawn.rects.length(), 0)
   assert_eq(test_support_count(t, fn(d) { d.ground == th.pill && d.w == 40.0 }), 1)
   assert_eq(test_support_count(t, fn(d) { d.ground == th.accent && d.w == desktop_tokens::timeline_dot_d }), 1)
@@ -62,7 +67,88 @@ test "a_code: a line of code is one line of words, each piece in its kind's ink,
   test_support_composited(t, fn() { preset.set(preset.get().with_dark(true)) }, label="dark")
   let dark = desktop_tokens::Theme::dark()
   let turned = test_support_words(t, said)
-  debug_assert(inks(turned) == kinds(dark) && washed(turned)[0].1 == dark.pill, "dark")
+  debug_assert(inks(turned) == kinds(dark) && a_code_test_same(washed(dark.pill), under), "dark")
+}
+
+test "a_code: a wash lies under its own words and no others, whatever letters stand before them" {
+  // (what stands before, what is washed, what stands after)
+  let cases = [
+    ("let a = ", "1", "; b"),
+    ("const \u{540D}\u{79F0} = ", "1", ""),
+    ("s = \"caf\u{00E9} \u{1F389}\"; n = ", "42", "; // \u{65E5}\u{672C}"),
+    ("s = \"caf\u{00E9} ", "\u{1F680}", " \u{65E5}\u{672C}\""),
+    ("\"e\u{0301} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}\"; return ", "\u{65E7}\u{503C}", ""),
+    // (words read from right to left: the later one is drawn before the first)
+    ("m = \"\u{0645}\u{0631}\u{062D}\u{0628}\u{0627} ", "\u{0628}\u{0627}\u{0644}\u{0639}\u{0627}\u{0644}\u{0645}", "\"; let n = 1"),
+    ("\u{540D} = ", "1   ", ""),
+  ]
+  for c in cases {
+    let (before, words, after) = c
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = p.box(fn(row) {
+        let _ = row.row(view::Live::Is(true)).box(fn(v) {
+          let _ = code_line(v, pieces=fn() {
+            let out = [CodePiece::{ words: before, ink: desktop_tokens::CodeInk::Plain, washed: false }, CodePiece::{ words, ink: desktop_tokens::CodeInk::Keyword, washed: true }]
+            if after != "" {
+              out.push(CodePiece::{ words: after, ink: desktop_tokens::CodeInk::Plain, washed: false })
+            }
+            out
+          }, wash=fn() { desktop_tokens::theme(v).pill })
+        })
+      })
+    })
+    let th = desktop_tokens::Theme::light()
+    let washes = a_code_test_rects(t, th.pill)
+    let under = t.run_rects(if after == "" { a_code_kept_spaces(words) } else { words })
+    debug_assert(a_code_test_same(washes, under), "`\{before}[\{words}]\{after}` washed \{a_code_test_say(washes)}, its words \{a_code_test_say(under)}")
+    // (and the letters as they are drawn: those in the washed words' ink on it, every other one off it)
+    let (x, _, w, _) = washes[0]
+    let mut on = 0
+    for g in t.drawn_glyphs() {
+      let lies = g.0 > x - 0.5 && g.0 < x + w - 0.5
+      if g.2 == desktop_tokens::code_ink(th, desktop_tokens::CodeInk::Keyword) {
+        on = on + 1
+        debug_assert(lies, "`\{words}` a letter at \{g.0} off its wash \{a_code_test_say(washes)}")
+      } else {
+        debug_assert(!lies, "`\{before}[\{words}]\{after}` another letter at \{g.0} on the wash \{a_code_test_say(washes)}")
+      }
+    }
+    // (a picture of a letter is drawn in no ink)
+    debug_assert(on > 0 || words == "\u{1F680}", "`\{words}`: no letter drawn")
+  }
+}
+
+///| Where the rectangles of `fill` are drawn.
+fn a_code_test_rects(t : ui::Tester, fill : Int64) -> Array[(Double, Double, Double, Double)] {
+  let out : Array[(Double, Double, Double, Double)] = []
+  for r in t.drawn_rects() {
+    if r.4 == fill {
+      out.push((r.0, r.1, r.2, r.3))
+    }
+  }
+  out
+}
+
+///| Whether `a` and `b` are drawn at the same places, across and in width.
+fn a_code_test_same(a : Array[(Double, Double, Double, Double)], b : Array[(Double, Double, Double, Double)]) -> Bool {
+  if a.length() != b.length() || a.is_empty() {
+    return false
+  }
+  for i, r in a {
+    if (r.0 - b[i].0).abs() > 0.1 || (r.2 - b[i].2).abs() > 0.1 {
+      return false
+    }
+  }
+  true
+}
+
+///| Where `a` are, in words.
+fn a_code_test_say(a : Array[(Double, Double, Double, Double)]) -> String {
+  let sb = StringBuilder::new()
+  for r in a {
+    sb.write_string("[\{r.0} +\{r.2}]")
+  }
+  sb.to_string()
 }
 
 test "code_core: a line's pieces cover it, spaces taken into the piece after them, cut where a wash starts and ends" {
