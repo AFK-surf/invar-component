@@ -131,7 +131,9 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   reaction to `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`).
   What opens over a screen says where the focus goes as it opens (`OverlayFocus`:
   `First`, `This`, `Keeps`), an argument `base_overlay_modal` asks for; one modal on its own says it with
-  `base_overlay_focus` (`MODAL_FOCUS`). It is given back as that sets out to go. What a finger cannot see (a tray closed,
+  `base_overlay_focus` (`MODAL_FOCUS`). It is given back as that sets out to go. What a key's focus is on shows one
+  ring (`a_focus_ring.pion`, the only file that draws it), had from `pressable` / `adjustable` / `choice_pressed` with nothing
+  said; a part that draws its own look says `focus_ring_on`. None for a finger. What a finger cannot see (a tray closed,
   a page not chosen) takes no focus.
 - A raised thing in a row that scrolls across has room above and below for its shadow (`mobile_audit`: `shadow:`); an
   overlay takes presses only while it is not closing (`base_overlay_modal`'s `active`).
