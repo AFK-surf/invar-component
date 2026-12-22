@@ -22,12 +22,10 @@ def house(add):
     basin = ease(common(half_down(8, 7.75, 7), box(0, 7, 16, 13, 0)), .5)
     tap = bend([(8, 7.5), (8, 1.75), (11.25, 1.75), (11.25, 4)], [0, 1.5, 1.5, 0])
     add('sink', 'square', *shell(0, basin), tap, pen((8, 12.5), (8, 14.25)), pen((4.25, 5), (5.5, 5)), solid=(*plates(0, basin), tap, pen((8, 12.5), (8, 14.25)), pen((4.25, 5), (5.5, 5))))
-    tank = box(2, 1, 6.5, 8, [1, 1, .25, .25])
-    pan = ease(join(common(disc(8, 7.5, 6), box(2, 7.5, 16, 12, 0)), box(5, 11, 11, 15, 0)), .5)
-    add('toilet', 'square', *shell(0, tank), *shell(0, pan), solid=(*plates(0, box(2, 1, 6.5, 6.5, [1, 1, .25, .25])), *plates(0, pan)))
-    body = poly([(1, 3), (9.25, 3), (10.75, 12.25), (2.75, 12.25), (3.5, 6.5)], [.5, .5, .5, .5, 1.5])
-    grip = bend([(9.75, 4.25), (14.25, 4.25), (14.25, 10), (10.5, 10)], [0, 2, 2, 0])
-    add('kettle', 'square', *shell(0, body), grip, pen((2, 14.25), (11.5, 14.25)), solid=(*plates(0, body), grip, pen((2, 14.25), (11.5, 14.25))))
+    pan = ease(join(common(disc(8.5, 7, 6.25), box(2, 7, 16, 12, 0)), box(5.5, 11, 11.5, 15, 0)), .75)
+    add('toilet', 'square', *plates(0, box(2.25, 1, 5.25, 6, 1)), *shell(0, pan))
+    pot, bail, beak = box(2.25, 6.5, 13, 14.75, [4, 4, 1.5, 1.5]), ('U', 0, 0, circle_arc(7.625, 7, 4.25, 200, 340)), pen((12, 9.75), (14.25, 7.5))
+    add('kettle', 'square', *shell(0, pot), bail, beak, solid=(*plates(0, pot), bail, beak))
     dish, haft = box(1, 8, 10.75, 13.5, [.25, .25, 3, 3]), pen((10.5, 8.75), (14.25, 8.75))
     heat = [('U', 1, 0, circle_arc(x-1.5, 4.5, 1.5, -60, 0)+circle_arc(x+1.5, 4.5, 1.5, 180, 120)[1:]) for x in (3.75, 8)]
     add('frying-pan', 'square', *shell(0, dish), haft, *heat, pivots=[(8, 13), (6, 7)], solid=(*plates(0, dish), haft, *heat))
@@ -50,7 +48,7 @@ def house(add):
     add('toilet-paper', 'square', *shell(0, core), *plates(0, bar((4.25, 5), (4.25, 7))), *tail, solid=(*plates(0, cut(core, disc(4.25, 6, 1))), *tail))
     add('toothbrush', 'diagonal', *plates(0, ease(join(lean(box(6, .5, 8, 16.75, 1)), *[lean(box(7.25, y, 11, y+1.5, .5)) for y in (1.25, 3.75, 6.25)]))))
     blades, haft = box(1.75, 1, 14.25, 6.5, [1.5, 1.5, .5, .5]), ease(join(poly([(5.5, 7.5), (10.5, 7.5), (9, 10), (7, 10)], 0), box(6.75, 8, 9.25, 15, [0, 0, 1.25, 1.25])))
-    add('razor', 'upright', *shell(1, blades), *plates(1, bar((4, 3.75), (12, 3.75))), *plates(0, haft), pivots=[(8, 15), (8, 4)], solid=(*plates(1, cut(blades, bar((4, 3.75), (12, 3.75)))), *plates(0, haft)))
+    add('razor', 'upright', *shell(1, blades), *plates(0, haft), pivots=[(8, 15), (8, 4)], solid=(*plates(1, cut(blades, bar((4, 3.75), (12, 3.75)))), *plates(0, haft)))
     case = ease(join(box(4.75, 2, 14.25, 7.5, [1.25, 1.25, .5, 1]), poly([(8.5, 6), (13, 6), (14.25, 15), (9.25, 15)], [0, 0, 1, 1])), .5)
     add('drill', 'square', *shell(0, case), pen((1.75, 4.75), (5, 4.75), part=1), pivots=[(11, 14), (3, 4.75)], solid=(*plates(0, cut(case, bar((7.25, 4.75), (11.25, 4.75)))), pen((1.75, 4.75), (5, 4.75), part=1)))
     pick = ease(cut(disc(8, 11, 11), disc(8, 14, 11.5)), .25)
@@ -66,8 +64,8 @@ def house(add):
     cup = poly([(3.5, 1), (12.5, 1), (11, 10), (5, 10)], [.75, .75, .5, .5])
     add('blender', 'upright', *shell(0, cup), *plates(0, bar((8.75, 4), (11.5, 4)), bar((8.5, 6.75), (11, 6.75)), box(3.5, 11, 12.5, 15, [.75, .75, 1, 1])), solid=plates(0, cut(cup, bar((7.75, 4), (10, 4)), bar((7.75, 6.75), (9.5, 6.75))), cut(box(3.5, 11, 12.5, 15, [.75, .75, 1, 1]), disc(8, 13, .75))))
 
-    add('vacuum', 'square', *shell(0, ease(half(5.75, 13.5, 4.75), .75)), *plates(1, disc(5.75, 11.25, 1)), bend([(5.75, 9), (5.75, 2.25), (10.5, 2.25), (13, 13.25)], [0, 2.5, 2, 0]), pen((11.25, 14.25), (14.25, 14.25)), pivots=[(8, 14), (5.75, 11.25)],
-        solid=(*plates(0, cut(ease(half(5.75, 13.5, 4.75), .75), disc(5.75, 11.25, 1))), *plates(1), bend([(5.75, 9), (5.75, 2.25), (10.5, 2.25), (13, 13.25)], [0, 2.5, 2, 0]), pen((11.25, 14.25), (14.25, 14.25))))
+    can, hose = ease(half(5.75, 13.5, 4.75), .75), bend([(5.75, 9), (5.75, 2.25), (10.5, 2.25), (13, 13.25)], [0, 2.5, 2, 0])
+    add('vacuum', 'square', *plates(0, cut(can, disc(5.75, 11.25, 1))), hose, pen((11.25, 14.25), (14.25, 14.25)), pivots=[(8, 14)])
     stove, door = box(1.5, 1, 14.5, 15, 2), box(4, 7.25, 12, 12.5, .75)
     dials = [disc(x, 4.25, .75) for x in (4.75, 8, 11.25)]
     add('oven', 'square', *shell(0, stove), *plates(1, sill(door), *dials), solid=(*plates(0, cut(stove, door, *dials)), *plates(1)))
@@ -94,15 +92,14 @@ def lens_box(x, top, half_width, height):
 
 def clothes(add):
     trunks = poly([(2.25, 2), (13.75, 2), (15.25, 13.5), (9.5, 13.5), (8, 8.5), (6.5, 13.5), (.75, 13.5)], [.75, .75, .75, .75, .5, .75, .75])
-    add('shorts', 'square', *shell(0, trunks), *plates(0, bar((2.5, 5), (13.5, 5))), solid=plates(0, *apart(ease(cut(trunks, bar((0, 5.25), (16, 5.25)))))))
+    add('shorts', 'square', *shell(0, trunks), *plates(0, box(2, 2, 14, 4.75, [.75, .75, .25, .25])), solid=plates(0, *apart(ease(cut(trunks, bar((0, 5.25), (16, 5.25)))))))
     buckle, ends = box(4.75, 3.5, 11.25, 12.5, 1.5), [box(1, 5.5, 3.75, 10.5, [1, .25, .25, 1]), box(12.25, 5.5, 15, 10.5, [.25, 1, 1, .25])]
     add('belt', 'strip', *plates(0, *ends), *shell(1, buckle), pen((8, 8), (10.5, 8), part=1), pivots=[(8, 8), (8, 8)],
         solid=(*plates(0, *ends), *plates(1, cut(buckle, box(7, 6, 9, 10, .5)))))
     heel = poly([(1, 2), (4.5, 2), (9, 9.25), (13.75, 10.25), (15.25, 13.75), (9, 13.75), (3.75, 8.5), (3.25, 14.25), (1.5, 14.25)], [.75, .75, 2.5, 1.5, .75, 1.5, .75, .5, .5])
-    shoe = poly([(1, 2), (4.5, 2), (8.5, 7.75), (13.5, 9), (15.25, 13.75), (9.5, 13.75), (4.25, 9), (1, 7)], [.75, .75, 2.5, 1.5, .75, 1.5, 1.5, .25])
-    add('high-heel', 'square', *shell(0, shoe), pen((1.75, 5), (1.75, 13)), solid=plates(0, heel))
+    add('high-heel', 'square', *shell(0, heel), solid=plates(0, heel))
     boot = poly([(3.5, 1), (10, 1), (10, 7.5), (15, 9.5), (15, 14.5), (2.5, 14.5), (3.5, 8)], [.75, .75, 1.5, 2, 1, 1, 1])
-    add('boot', 'square', *shell(0, boot), *plates(0, bar((3, 11.75), (14.5, 11.75))), solid=plates(0, *apart(ease(cut(boot, bar((0, 11.75), (16, 11.75)))))))
+    add('boot', 'square', *shell(0, boot), solid=plates(0, *apart(ease(cut(boot, bar((0, 11.75), (16, 11.75)))))))
     add('sunglasses', 'strip', *plates(0, poly([(1, 5), (15, 5), (15, 11), (8.75, 11), (8.75, 6.75), (7.25, 6.75), (7.25, 11), (1, 11)], [.75, .75, 2.75, 2.75, .5, .5, 2.75, 2.75])))
 
     add('cowboy-hat', 'square', *shell(1, poly([(4.25, 10), (5, 2.5), (8, 3.75), (11, 2.5), (11.75, 10)], [.5, 1.5, 1.5, 1.5, .5])), bend([(1.75, 8.75), (4, 12.75), (12, 12.75), (14.25, 8.75)], [0, 2.5, 2.5, 0]), pivots=[(8, 13), (8, 12)], solid=(*plates(1, poly([(4.25, 10), (5, 2.5), (8, 3.75), (11, 2.5), (11.75, 10)], [.5, 1.5, 1.5, 1.5, .5])), bend([(1.75, 8.75), (4, 12.75), (12, 12.75), (14.25, 8.75)], [0, 2.5, 2.5, 0])))
@@ -111,9 +108,9 @@ def clothes(add):
     fist, cuff, thumb = box(3, 1, 14, 10.5, [4.5, 4.5, 2, 2]), box(5, 11.5, 13, 15, 1), [(8.5, 6.75), (8.5, 4)]
     add('boxing-glove', 'upright', *shell(1, fist), ('Q', 1, 0, fillet_chain([(3.75, 6.75), *thumb], [0, 1.5, 0])), *plates(0, cuff), pivots=[(9, 15), (9, 11.5)],
         solid=(*plates(1, *apart(ease(cut(fist, ribbon(fillet_chain([(2, 6.75), *thumb], [0, 1.5, 0]), AIR))))), *plates(0, cuff)))
-    bib = ease(join(box(5, 4, 11, 9, [.75, .75, 0, 0]), box(3, 8, 13, 15, [1, 1, 1.75, 1.75])), .75)
-    straps = [bend([(5.75, 5), (5.75, 1.75), (10.25, 1.75), (10.25, 5)], [0, 2.25, 2.25, 0]), *[pen((8-s*4.5, 8.75), (8-s*6.25, 7.5)) for s in (1, -1)]]
-    add('apron', 'upright', *shell(0, bib), *straps, *plates(1, bar((5.75, 10.25), (10.25, 10.25))), pivots=[(8, 2), (8, 2)], solid=(*plates(0, cut(bib, bar((5.75, 10.25), (10.25, 10.25)))), *plates(1), *straps))
+    bib, label = poly([(5, 5.5), (11, 5.5), (11.25, 7.5), (13.5, 9.5), (13.5, 15), (2.5, 15), (2.5, 9.5), (4.75, 7.5)], [.75, .75, 1.5, 1.5, 2, 2, 1.5, 1.5]), bar((6, 11), (10, 11))
+    strap = bend([(5.75, 6), (5.75, 1.75), (10.25, 1.75), (10.25, 6)], [0, 2.25, 2.25, 0])
+    add('apron', 'upright', *shell(0, bib), strap, *plates(1, label), pivots=[(8, 2), (8, 2)], solid=(*plates(0, cut(bib, label)), *plates(1), strap))
 
 
 def food(add):
@@ -166,10 +163,9 @@ def food(add):
     add('jar', 'upright', *shell(0, pot), cap_, *plates(0, bar((6, 9), (10, 9)), bar((6, 11.25), (10, 11.25))), pivots=[(8, 15), (8, 4)], solid=(*plates(0, cut(pot, tag)), *plates(1, lid)))
     bar_ = box(3, 1, 13, 15, 1.5)
     add('chocolate', 'upright', *shell(0, bar_), *plates(0, ease(join(bar((8, 1.5), (8, 14.5), AIR, False), bar((3.5, 5.5), (12.5, 5.5), AIR, False), bar((3.5, 10.5), (12.5, 10.5), AIR, False)))), solid=plates(0, *apart(ease(cut(bar_, bar((8, 0), (8, 16)), bar((0, 5.5), (16, 5.5)), bar((0, 10.5), (16, 10.5)))))))
-    tub = poly([(2.75, 7.5), (13.25, 7.5), (11.75, 15), (4.25, 15)], [.5, .5, 1, 1])
-    corns = ease(common(join(disc(4.5, 4.75, 2.25), disc(8, 3.5, 2.5), disc(11.5, 4.75, 2.25), box(4.5, 4.5, 11.5, 7.5, 0)), box(0, 0, 16, 6.5, 0)), .25)
-    stripes = apart(ease(cut(tub, bar((6.25, 6), (6.5, 16)), bar((9.75, 6), (9.5, 16)))))
-    add('popcorn', 'upright', *shell(1, corns), *shell(0, tub), *plates(0, bar((6.4, 8), (6.65, 14.5)), bar((9.6, 8), (9.35, 14.5))), pivots=[(8, 15), (8, 7)], solid=(*plates(1, corns), *plates(0, *stripes)))
+    tub, corns = poly([(2.75, 7.5), (13.25, 7.5), (11.75, 15), (4.25, 15)], [.5, .5, 1, 1]), [disc(x, y, 1.5) for x, y in ((4.5, 5), (8, 3), (11.5, 5))]
+    add('popcorn', 'upright', *shell(0, tub), *plates(0, bar((8, 8), (8, 14.5))), *plates(1, *corns), pivots=[(8, 15), (8, 7)],
+        solid=(*plates(0, *apart(ease(cut(tub, bar((6.25, 6), (6.5, 16)), bar((9.75, 6), (9.5, 16)))))), *plates(1, *corns)))
     can = poly([(4.5, 1), (11.5, 1), (12.75, 3.75), (12.75, 12.25), (11.5, 15), (4.5, 15), (3.25, 12.25), (3.25, 3.75)], .5)
     add('soda-can', 'upright', *shell(0, can), *plates(0, bar((3.75, 5), (12.25, 5)), bar((3.75, 11), (12.25, 11))), solid=plates(0, *apart(ease(cut(can, bar((0, 5), (16, 5)), bar((0, 11), (16, 11)))))))
     pine = box(3.5, 5.75, 12.5, 15, [3.5, 3.5, 3.75, 3.75])

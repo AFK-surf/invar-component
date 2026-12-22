@@ -5,7 +5,7 @@ drawing for both fills; a thing with a face fills it and cuts its marks out.
 """
 from icon_cut import (AIR, PEN, apart, arc, bar, box, common, cut, disc, ease, first, grow, join, mirror, pen, plates, poly, rail, rails,
                       ribbon, round_, shell, sill, turn)
-from icon_geom import circle_arc, fillet_chain, polar, spin
+from icon_geom import circle_arc, fillet_chain, polar
 
 from .shard_e_world import bend, ring
 from .shard_f_things import yielding
@@ -95,11 +95,9 @@ def devices(add):
     desk, tone = box(1, 1.5, 15, 14.5, 2.5), fillet_chain([(12.25, 4.75), (12.25, 9), (10.75, 11.75)], [1.5])
     add('turntable', 'square', *shell(0, desk), *plates(1, cut(disc(6.5, 8.25, 3.25), disc(6.5, 8.25, 1))), ('Q', 0, 0, tone), pivots=[(8, 8), (6.5, 8.25)],
         solid=(*plates(0, cut(desk, disc(6.5, 8.25, 3.75), ribbon(tone, AIR))), *plates(1, ring(6.5, 8.25, 2.75, AIR+.5))))
-    pod = (4.25, 4.5)
-    bud = ease(join(disc(*pod, 3.25), turn(box(4.5, 5, 7, 14.75, [0, 0, 1.25, 1.25]), 10, pod)), .5)
-    stalk, mesh = spin([(6, 6.25), (6, 13.75)], 10, pod), turn(bar((4.25, 3.625), (4.25, 5.375)), 10, pod)
-    add('earbuds', 'square', *shell(0, disc(*pod, 3.25)), pen(*stalk), *plates(0, mesh), *shell(1, disc(16-pod[0], pod[1], 3.25)), pen(*[(16-x, y) for x, y in stalk], part=1), *plates(1, mirror(mesh)),
-        pivots=[(5, 8), (11, 8)], solid=(*plates(0, bud), *plates(1, mirror(bud))))
+    pod = (4.25, 4)
+    bud = ease(join(disc(*pod, 2.75), turn(box(4.5, 4.5, 6.75, 14.75, [0, 0, 1, 1]), 10, pod)), .5)
+    add('earbuds', 'square', *plates(0, bud), *plates(1, mirror(bud)), pivots=[(5, 8), (11, 8)])
     board = box(2.5, 3.5, 15, 12, 1.5)
     fans = [cut(disc(8.75, 7.75, 2), disc(8.75, 7.75, 1))]
 
@@ -145,8 +143,8 @@ def places(add):
     stack = ease(cut(box(2, 6, 14, 15, 0), disc(-4.25, 8.5, 8.75), disc(20.25, 8.5, 8.75)), .5)
     puff = ease(join(disc(6, 3.25, 1.25), disc(8, 2.5, 1.5), disc(10, 3.25, 1.25), box(6, 3.25, 10, 4.5, 0)), .25)
     add('cooling-tower', 'square', *shell(0, stack), *plates(1, puff), pivots=[(8, 15), (8, 5)], solid=(*plates(0, stack), *plates(1, puff)))
-    load, frame_ = box(9.5, 8.25, 14.5, 12.75, .75), [pen((4.75, 1.75), (4.75, 14.25)), pen((1.75, 4.5), (14.25, 4.5)), pen((4.75, 1.75), (10.5, 4.5)), pen((1.75, 14.25), (7.75, 14.25)), pen((12, 4.5), (12, 9), part=1)]
-    add('crane', 'square', *frame_, *shell(1, load), pivots=[(5, 14), (12, 4.5)], solid=(*frame_, *plates(1, load)))
+    mast = [pen((4.5, 1.75), (4.5, 14.25)), pen((1.75, 4.5), (14.25, 4.5)), pen((1.75, 14.25), (7.25, 14.25))]
+    add('crane', 'square', *mast, pen((12, 4.5), (12, 9), part=1), *plates(1, box(9.75, 8.25, 14.25, 12.75, .75)), pivots=[(5, 14), (12, 4.5)])
 
 
 

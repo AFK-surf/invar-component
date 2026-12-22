@@ -1,6 +1,6 @@
 """Nature, the street, health and play: the last third of the fourth round."""
 from icon_cut import (AIR, PEN, almond, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rails, round_,
-                      shell, shift, sill, turn)
+                      shell, shift, turn)
 from icon_geom import circle_arc, fillet_chain, polar, spin
 
 from .shard_e_world import bend, dome
@@ -63,7 +63,7 @@ def street(add):
         solid=(*plates(0, ease(cut(van, box(0, 11.25, 16, 16, 0), *[grow(t) for t in tyres], plus_), .25)), *plates(1, *tyres), light))
     home_ = box(1, 3, 12.5, 12, [3, 1.5, 1, 1.5])
     wheel_, tow = disc(6.5, 12.25, 1.75), pen((11.5, 11.25), (14.25, 11.25))
-    add('caravan', 'square', *rails(0, yielding(home_, wheel_)), *plates(0, sill(box(3.75, 5.75, 9.75, 8.75, .5))), tow, *plates(1, wheel_), pivots=[(8, 8), (6.5, 12.25)],
+    add('caravan', 'square', *rails(0, yielding(home_, wheel_)), *plates(0, box(4, 6, 9.5, 8.25, .5)), tow, *plates(1, wheel_), pivots=[(8, 8), (6.5, 12.25)],
         solid=(*plates(0, ease(cut(home_, grow(wheel_), box(3.25, 5.5, 6.75, 8.5, .5), box(8.75, 5.5, 10.5, 12.5, 0)), .25)), tow, *plates(1, wheel_)))
     wheels = [disc(4, 11.25, 3), disc(12, 11.25, 3)]
     tank = ease(poly([(2.25, 4.75), (6, 5.75), (8.5, 4.25), (11, 4.25), (11.5, 6.75), (9, 8.75), (7.25, 8.75), (6, 7.25), (2.25, 6.5)], [.75, 1, 1, .5, .5, 1, 1, 1, .75]))
@@ -76,19 +76,17 @@ def street(add):
     rim = disc(8, 8, 7)
     spokes = ease(join(bar((1.5, 8), (14.5, 8), PEN), bar((8, 8), (8, 14.5), PEN), disc(8, 8, 2)), .5)
     add('steering-wheel', 'disc', *shell(0, rim), *plates(0, spokes), solid=plates(0, cut(rim, *apart(ease(cut(disc(8, 8, 5), grow(spokes, .25)), .5)))))
-    lid, plug_ = ('U', 0, 0, circle_arc(8, 6, 3.25, 180, 360)), disc(8, 10, 1.25)
-    rims = [pen((8, 1.75), (8, 2.75)), pen((3.25, 6), (12.75, 6)), pen((2.75, 14.25), (13.25, 14.25)), *[pen((8-s*5.75, 8.75), (8-s*5.75, 11.25)) for s in (1, -1)]]
-    arms_ = [pen((8-s*5.75, 10), (8-s*3, 10)) for s in (1, -1)]
-    add('fire-hydrant', 'upright', lid, *rims, *[pen((8-s*3, 6), (8-s*3, 14)) for s in (1, -1)], *arms_, *plates(0, plug_),
-        solid=(*rims, *arms_, *plates(0, cut(box(4, 2, 12, 14.25, [4, 4, .25, .25]), plug_))))
+    shaft, stubs = box(4.25, 2.75, 11.75, 14.75, [3.75, 3.75, .25, .25]), [box(1.25, 7.75, 4.75, 11.25, .75), box(11.25, 7.75, 14.75, 11.25, .75)]
+    rims = [pen((8, 1.75), (8, 3)), pen((2.75, 14.25), (13.25, 14.25))]
+    add('fire-hydrant', 'upright', *shell(0, shaft), *plates(0, *stubs, disc(8, 9.5, 1.25)), *rims, solid=(*plates(0, cut(ease(join(shaft, *stubs), .25), disc(8, 9.5, 1.5))), *rims))
     lamp = box(4, 5.25, 12, 12, [4, 4, .25, .25])
     rays = [pen(polar(8, 9, 6.25, a), polar(8, 9, 7.25, a), part=1) for a in (-90, -45, -135)]
     add('siren', 'square', *shell(0, lamp), pen((2.25, 14.25), (13.75, 14.25)), *rays, *plates(0, bar((8, 7.5), (8, 9.75))), pivots=[(8, 14), (8, 9)], solid=(*plates(0, cut(lamp, bar((8, 7.5), (8, 9.75)))), pen((2.25, 14.25), (13.75, 14.25)), *rays))
-    axis = (8, 5.75)
-    sails = [turn(box(9.25, 5.25, 13, 8, .5), a, axis) for a in (45, 135, 225, 315)]
-    add('windmill', 'square', *plates(1, *sails), *plates(0, poly([(7.25, 10.75), (8.75, 10.75), (10.5, 15), (5.5, 15)], [.5, .5, .75, .75])), pivots=[(8, 14), axis])
-    seats = [pen((1.75, y), (14.25, y)) for y in (3.5, 6.5, 10)]
-    add('bench', 'square', *seats, pen((3.75, 3.5), (3.75, 14)), pen((12.25, 3.5), (12.25, 14)))
+    hub, tower = (8, 5.75), poly([(6, 7.5), (10, 7.5), (12, 15), (4, 15)], [.5, .5, .75, .75])
+    sails = [pen(*q, part=1) for q in (((4, 9.75), (12, 1.75)), ((12, 9.75), (4, 1.75)))]
+    hold = join(turn(bar((1.5, 5.75), (14.5, 5.75), PEN), 45, hub), turn(bar((1.5, 5.75), (14.5, 5.75), PEN), 135, hub))
+    add('windmill', 'square', *plates(0, *apart(ease(cut(tower, grow(hold)), .25))), *sails, pivots=[(8, 14), hub])
+    add('bench', 'square', pen((2.75, 3.25), (13.25, 3.25)), pen((2.75, 6.25), (13.25, 6.25)), *plates(0, box(1, 9, 15, 11, 1)), *[pen((x, 3.25), (x, 14.25)) for x in (4, 12)])
     lane = poly([(4.5, 1.5), (11.5, 1.5), (15.5, 14.5), (.5, 14.5)], [1, 1, 1.25, 1.25])
     marked(add, 'road', 'square', lane, bar((8, 4), (8, 6)), bar((8, 7.25), (8, 9)), bar((8, 10.25), (8, 12.25)))
     add('street-lamp', 'square', pen((3.25, 14.25), (8.25, 14.25)), bend([(5.75, 14.25), (5.75, 1.75), (11, 1.75), (11, 4)], [0, 2.5, 1.5, 0]), *plates(0, dome(11, 7.25, 3.5, .5)), *plates(1, ease(half_down(11, 8.25, 1.75), .25)), pivots=[(6, 14), (11, 8)])
@@ -97,15 +95,12 @@ def street(add):
     cart = bend([(1.75, 1.75), (4, 1.75), (6.5, 11)], [0, 1, 0])
     crate, roller, lip = turn(box(7, 3.25, 13, 9, .75), -15, (10, 6)), disc(6.5, 12.75, 1.75), pen((9.75, 11.875), (14.25, 10.75))
     add('hand-truck', 'square', cart, *shell(0, crate), *plates(1, roller), lip, pivots=[(6.5, 12.75), (6.5, 12.75)], solid=(cart, *plates(0, crate), *plates(1, roller), lip))
-    fork = [pen((10.5, 1.75), (10.5, 12)), pen((10.5, 11.75), (14.25, 11.75))]
-    tyres = [disc(3, 13.25, 1.75), disc(7.5, 13.25, 1.75)]
-    hull_, cabin = box(1, 7.25, 9, 13, [1, 1, 0, 0]), bend([(2.5, 7.5), (2.5, 2.5), (6, 2.5), (7.75, 7.5)], [0, 1, 1, 0])
-    lift = [(k, 2, s, p) for k, _, s, p in fork]
-    add('forklift', 'square', *lift, *rails(0, yielding(hull_, *tyres)), cabin, *plates(1, *tyres), pivots=[(8, 8), (3, 13.25), (10.5, 12)],
-        solid=(*lift, *plates(0, ease(cut(hull_, *[grow(t) for t in tyres]), .25)), cabin, *plates(1, *tyres)))
+    fork = [pen((10.75, 1.75), (10.75, 11.75), part=2), pen((10.75, 11.75), (14.25, 11.75), part=2)]
+    cage, wheels = bend([(2.25, 7), (2.25, 2.5), (6, 2.5), (8, 7)], [0, 1, 1, 0]), [disc(3, 13.25, 1.75), disc(7.5, 13.25, 1.75)]
+    add('forklift', 'square', *plates(1, *wheels), cage, *plates(0, box(1, 6.25, 9, 10.5, 1)), *fork, pivots=[(8, 8), (3, 13.25), (10.5, 12)])
     jet = [('U', 1, 0, circle_arc(8+s*2.5, 5.25, 2.5, 180 if s > 0 else 360, 360 if s > 0 else 180)) for s in (-1, 1)]
-    basin = ease(common(half_down(8, 9, 7), box(0, 8, 16, 12.75, 0)), .5)
-    add('fountain', 'square', *jet, pen((8, 5.25), (8, 9.5)), *shell(0, basin), pen((5, 14.25), (11, 14.25)), pivots=[(8, 14), (8, 8)], solid=(*jet, pen((8, 5.25), (8, 9.5)), *plates(0, basin), pen((5, 14.25), (11, 14.25))))
+    basin = ease(common(half_down(8, 9, 7), box(0, 8, 16, 12.5, 0)), .5)
+    add('fountain', 'square', *jet, pen((8, 5.25), (8, 9.5)), *plates(0, basin), pen((5, 14.25), (11, 14.25)), pivots=[(8, 14), (8, 8)])
 
 
 def health(add):
@@ -134,7 +129,7 @@ def play(add):
     pips = [disc(x, y, .75) for x, y in ((6.5, 4), (9.5, 6), (8, 11.25))]
     add('domino', 'upright', *shell(0, tile), *plates(0, bar((4.25, 8), (11.75, 8)), *pips), solid=plates(0, *apart(ease(cut(tile, bar((0, 8), (16, 8)), *pips)))))
     top = poly([(1.5, 5.5), (14.5, 5.5), (8.5, 14.5), (7.5, 14.5)], [1.5, 1.5, .5, .5])
-    add('spinning-top', 'square', *shell(0, top), pen((8, 1.75), (8, 5.75)), pen((5.75, 1.75), (10.25, 1.75)), *plates(0, bar((3.5, 8.75), (12.5, 8.75))), solid=(*plates(0, *apart(ease(cut(top, bar((0, 8.75), (16, 8.75)))))), pen((8, 1.75), (8, 5.75)), pen((5.75, 1.75), (10.25, 1.75))), pivots=[(8, 14.5)])
+    add('spinning-top', 'square', *shell(0, top), pen((8, 1.75), (8, 5.75)), pen((5.75, 1.75), (10.25, 1.75)), solid=(*plates(0, *apart(ease(cut(top, bar((0, 8.75), (16, 8.75)))))), pen((8, 1.75), (8, 5.75)), pen((5.75, 1.75), (10.25, 1.75))), pivots=[(8, 14.5)])
     flare = ease(cut(box(9.5, 3, 15, 13, 0), disc(9.5, .25, 7), disc(9.5, 15.75, 7)), .5)
     pipes = [pen((1.75, 8), (10.5, 8)), bend([(3.5, 8), (3.5, 12.25), (9.5, 12.25), (9.5, 8)], [0, 2, 2, 0]), *[pen((x, 4.25), (x, 8)) for x in (4, 6.5, 9)]]
     add('trumpet', 'square', *pipes, *plates(1, flare), pivots=[(8, 8), (8, 8)])
@@ -152,11 +147,11 @@ def play(add):
     add('tetromino', 'strip', *[r for c in cells for r in shell(0, c)], solid=plates(0, *blocks))
     skate = poly([(2.5, 1.5), (8, 1.5), (8.5, 5.5), (13.5, 7), (13.5, 10.5), (2.5, 10.5)], [.75, .75, 1.5, 1.5, .5, 1])
     add('ice-skate', 'square', *shell(0, skate), pen((4.75, 10), (4.75, 13.5)), pen((11.25, 10), (11.25, 13.5)), bend([(1.75, 13.75), (13, 13.75), (14.25, 12)], [0, 1, 0]), solid=(*plates(0, skate), pen((4.75, 10), (4.75, 13.5)), pen((11.25, 10), (11.25, 13.5)), bend([(1.75, 13.75), (13, 13.75), (14.25, 12)], [0, 1, 0])))
-    cuffs = [r for i, x in enumerate((4.5, 11.5)) for r in (('U', i, 0, circle_arc(x, 10.75, 2.75, -90, 270)), *plates(i, box(x-1.5, 5, x+1.5, 8.5, .5)))]
-    add('handcuffs', 'square', *cuffs, ('U', 0, 0, circle_arc(8, 5.25, 3.5, -135, -45)), pivots=[(5, 7), (11, 7)])
+    cuffs = [r for i, x in enumerate((4.25, 11.75)) for r in (('U', i, 0, circle_arc(x, 11, 2.5, -90, 270)), *plates(i, box(x-1.5, 5.75, x+1.5, 9, .5)))]
+    add('handcuffs', 'square', *cuffs, bend([(4.25, 6.25), (4.25, 2), (11.75, 2), (11.75, 6.25)], [0, 3, 3, 0]), pivots=[(5, 7), (11, 7)])
     spool_, axle = disc(6.5, 9.25, 5.5), disc(6.5, 9.25, 1.5)
-    cord = [pen((11.25, 9.25), (11.25, 4.25)), ('U', 0, 0, circle_arc(11.25, 3, 1.25, 90, 450))]
-    add('yo-yo', 'square', *shell(1, spool_), *plates(1, axle), *cord, pivots=[(11.25, 3), (6.5, 9.25)], solid=(*plates(1, cut(spool_, axle)), *cord))
+    cord = pen((11.25, 9.25), (11.25, 1.75))
+    add('yo-yo', 'square', cord, *shell(1, spool_), *plates(1, axle), pivots=[(11.25, 3), (6.5, 9.25)], solid=(cord, *plates(1, cut(spool_, axle))))
 
 
 def draw(add):

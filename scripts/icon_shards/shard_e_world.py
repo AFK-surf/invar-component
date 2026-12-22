@@ -6,8 +6,8 @@ cut from circles and straight lines by `icon_cut`, so those measures are exact.
 """
 from math import acos, asin, degrees, pi, sin, sqrt
 
-from icon_cut import (AIR, HALO, PEN, almond, arc, bar, box, common, cut, disc, ease, grow, join, mirror, plates, poly, rail, rails, ribbon,
-                      round_, shell, solid, trim, turn)
+from icon_cut import (AIR, HALO, PEN, almond, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, plates, poly, rail, rails,
+                      ribbon, round_, shell, solid, trim, turn)
 from icon_geom import chain, circle_arc, fillet_chain, four_circle_star, line, polar, valley
 
 TAU = 2*pi
@@ -122,8 +122,7 @@ def commerce(add):
     lid, wrap = box(1, 5.75, 7.5, 9, [1, .25, .25, .5]), box(2, 10, 7.5, 15, [.25, .25, .25, 2])
     loop = [(8, 5), (3.75, 5), (3.75, 1.75), (6.5, 1.75), (8, 5)]
     bows = [('U', 1, 0, fillet_chain([(8+s*(x-8), y) for x, y in loop], [0, 1.5, 1.5, 1.25, 0])) for s in (1, -1)]
-    add('gift', 'square', ('B', 1, 4, [(1, 5), (15, 5), (15, 9), (1, 9)]), ('A', 0, 8, [(2.25, 8.25), (2.25, 15), (13.75, 15), (13.75, 8.25)]),
-        *plates(0, bar((8, 7.75), (8, 14.75))), *bows, pivots=[(8, 12), (8, 8.75)],
+    add('gift', 'square', *plates(1, box(1, 5, 15, 8.25, 1)), bend([(3, 7.5), (3, 14.25), (13, 14.25), (13, 7.5)], [0, 1.25, 1.25, 0]), ('G', 0, 0, [(8, 8), (8, 14)]), *bows, pivots=[(8, 12), (8, 8.75)],
         solid=(*plates(1, lid, mirror(lid)), *plates(0, wrap, mirror(wrap)), *bows))
     awning = fringe(1, 15, 1, 5.5, 4, 1, 1.25)
     door = box(6.25, 10.25, 9.75, 17, .75)
@@ -269,14 +268,10 @@ def nature(add):
     nose = bar((7.25, 11), (8.75, 11), PEN)
     add('cat', 'square', *shell(0, head), *plates(1, eyes[0]), *plates(2, eyes[1]), *plates(0, nose),
         pivots=[(8, 8), (5.25, 8.5), (10.75, 8.5)], solid=(*plates(0, cut(head, *eyes, nose)), *plates(1), *plates(2)))
-    face = common(poly([(3.5, 0), (12.5, 0), (13.5, 14.5), (2.5, 14.5)], [0, 0, 4.75, 4.75]), disc(8, 9.25, 7.75))
-    ear = poly([(1.25, 2.5), (3.75, 1.75), (3.75, 9.25), (1, 9.25)], [1, .5, 1.25, 1.25])
-    muzzle = poly([(6.5, 9.5), (9.5, 9.5), (8, 11.25)], .5)
-    ears = [ear, mirror(ear)]
-    looks = [disc(6.25, 6.75, .75), disc(9.75, 6.75, .75)]
-    add('dog', 'square', *rails(0, [r for r in trim(rail(grow(face, -.75)[0], True),
-                                                     grow(ears[0], .5)+grow(ears[1], .5))]), *plates(0, *ears, muzzle), *plates(1, *looks), pivots=[(8, 8), (8, 7)],
-        solid=(*plates(0, ease(cut(face, grow(ears[0]), grow(ears[1]), muzzle, *looks)), *ears), *plates(1)))
+    face, flap = box(3, 1.75, 13, 14.5, [4, 4, 5, 5]), round_((3.25, 3.75, 1.75), (2.5, 8, 1.5))
+    flaps, snout, looks = [flap, mirror(flap)], round_((7.25, 10.5, 1), (8.75, 10.5, 1)), [disc(x, 7.25, .75) for x in (6.25, 9.75)]
+    add('dog', 'square', *shell(0, face), *plates(0, *flaps, snout), *plates(1, *looks), pivots=[(8, 8), (8, 7.25)],
+        solid=(*plates(0, *apart(ease(cut(face, *[grow(f) for f in flaps], snout, *looks), .25)), *flaps), *plates(1)))
     trout = almond(6.5, 8, 5.75, 6.25)
     tail = poly([(10.5, 8), (15, 4.25), (15, 11.75)], [.25, .75, .75])
     body = ease(join(trout, tail), .5)
@@ -381,8 +376,8 @@ def food(add):
         *plates(1, ease(almond(11.75, 2.5, 2.75, 3))), pivots=[(8, 11), (8.5, 2.5)])
     root = poly([(4.75, 3.5), (12.5, 11.25), (1, 15)], [2.25, 2.25, .5])
     tops = [ease(join(*[almond(*polar(10.25, 5.75, 2.25, a), 2.25, 2.5, a) for a in (-80, -10)]))]
-    add('carrot', 'square', *shell(0, root), *plates(1, *tops), *plates(0, bar((3.5, 8), (6, 10.5))),
-        pivots=[(3, 13), (9, 7)], solid=(*plates(0, ease(cut(root, bar((1.5, 6), (6, 10.5)), bar((8.25, 15.25), (4.75, 11.75))), .25)), *plates(1, *tops)))
+    add('carrot', 'square', *shell(0, root), *plates(1, *tops), pivots=[(3, 13), (9, 7)],
+        solid=(*plates(0, ease(cut(root, bar((1.5, 6.5), (5.75, 10.75))), .25)), *plates(1, *tops)))
     pop = box(4, 1, 12, 11, [4, 4, 1, 1])
     add('popsicle', 'upright', *shell(0, pop), ('L', 0, 0, [(8, 10.5), (8, 14.25)]), *plates(1, bar((8, 4.25), (8, 7.75))),
         solid=(*plates(0, cut(pop, bar((6.5, 4.25), (6.5, 8.25)), bar((9.5, 4.25), (9.5, 8.25)))), ('L', 0, 0, [(8, 11), (8, 14.25)]), *plates(1)))
