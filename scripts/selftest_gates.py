@@ -12,6 +12,8 @@ Runs:
      - `check_color.py`: a palette kept two ways and a hex colour in the libraries are RED; black, white, seeds GREEN
      - `check_doc_colors.py`: a stale, an unplaced and a lost figure and a WCAG ratio on an `Lc` floor are RED; `--write`
        puts a stale one right
+     - `check_real_components.py`: a control drawn by hand in the playground is RED, waived with a reason GREEN, its list
+       only shrinks
      - `gates.sh`: `--scope` / `--changed-from` CLI validation + `derive_scope` (including `--no-renames` cross-paradigm `git mv`)
 """
 import contextlib
@@ -31,6 +33,7 @@ import check_color
 import check_cross_paradigm
 import check_doc_colors
 import check_invar_rev
+import check_real_components
 import selftest_desktop_gates
 import selftest_mobile_gates
 
@@ -419,6 +422,71 @@ def test_doc_color_gate():
         check_doc_colors.ROOT = root
 
 
+def test_real_components_gate():
+    src = "packages/playground/src"
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def git(root, *args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=root, env=env, check=True, capture_output=True)
+
+    def run(files):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write_tree(root, files)
+            buf = io.StringIO()
+            old = sys.stdout
+            sys.stdout = buf
+            try:
+                rc = check_real_components.check_real_components(root=str(root))
+            finally:
+                sys.stdout = old
+            return rc, buf.getvalue()
+
+    # RED: each way of making a control on the spot, in any page of the playground
+    for call in (
+        "press(row, st, go)", "press_hit(row, st, go)", "press_v(row, go)", "let _ = v.on_press(fn() { go() })",
+        "let it = headless::button(v, on_press=go)", "headless::toggle(v)", "headless::Listbox::new(v)",
+    ):
+        rc, out = run({f"{src}/any_page.pion": f"fn a() -> Unit {{\n  {call}\n}}\n"})
+        assert rc == 1 and "[HAND_DRAWN]" in out and "any_page.pion:2" in out, (call, out)
+    # GREEN: the library's component told what a press does, a definition, a comment, a string, a test, a waived line
+    rc, out = run({
+        f"{src}/page.pion": "\n".join([
+            "fn press(v : view::View) -> Unit {",
+            "  let _ = desktop_ui::Button(v, label=l, on_press=fn() { go() })",
+            '  // headless::button(v) said in a comment',
+            '  say("press(x)")',
+            "  let _ = v.on_press(go) // hand-drawn-ok: the window's own drag area, no control",
+            "  // hand-drawn-ok: the wallpaper let go of a menu",
+            "  let _ = v.on_press(go)",
+            "  st.press(key)",
+            "}",
+        ]),
+        f"{src}/page_test.pion": "test { press(a) }\n",
+    })
+    assert rc == 0, out
+    # RED: a waiver without a reason
+    rc, out = run({f"{src}/page.pion": "  v.on_press(go) // hand-drawn-ok:\n"})
+    assert rc == 1, out
+    # The list: as many as it says pass, one more fails, one fewer fails until its line is lowered
+    listed = {"scripts/playground_hand_drawn.txt": "# what is left\n2 page.pion\n"}
+    for n, want, said in ((2, 0, ""), (3, 1, "[HAND_DRAWN]"), (1, 1, "[HAND_DRAWN_STALE]"), (0, 1, "[HAND_DRAWN_STALE]")):
+        rc, out = run({f"{src}/page.pion": "press(v)\n" * n, **listed})
+        assert rc == want and said in out, (n, out)
+    # RED: a line raised over the one on main
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        write_tree(root, {f"{src}/page.pion": "press(v)\n" * 2, **listed})
+        git(root, "init", "-q", "-b", "main")
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "base")
+        git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+        assert check_real_components.check_real_components(root=str(root)) == 0
+        write_tree(root, {f"{src}/page.pion": "press(v)\n" * 3, "scripts/playground_hand_drawn.txt": "3 page.pion\n"})
+        assert check_real_components.check_real_components(root=str(root)) == 1
+
+
 def main():
     print("=== [1/3] selftest_desktop_gates ===")
     rc_d = selftest_desktop_gates.main()
@@ -436,6 +504,7 @@ def main():
         ("unified hygiene merge history (legacy tip, refs/pull/N/merge RED, iconists RED)", test_unified_hygiene_merge_history),
         ("invar_rev forbids retired invar-mobile (with and without .git)", test_invar_rev_forbids_retired_mobile_git),
         ("gates.sh --scope / --changed-from CLI & derive_scope (--no-renames)", test_gates_scope_cli_and_derive_scope),
+        ("real components in the playground (press*, .on_press, headless::*; a list that only shrinks)", test_real_components_gate),
     ]
     for name, fn in unified:
         fn()
