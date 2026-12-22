@@ -178,11 +178,13 @@ pub enum JoinedSeam {
   InsetBy(Double)
 }
 
-///| One part of a joined group: its key (the ring layer's), its node and whether it is outlined.
+///| One part of a joined group: its key (the ring layer's), its node, whether it is outlined, and where it stands
+///| (whether it is the first of them, whether the last).
 struct JoinedPart {
   key : Int
   node : view::View
   edged : Bool
+  ends : signals::Signal[(Bool, Bool)]
 }
 
 ///| A group joining what it holds into one (`joined_group`), as what it holds finds it (`joined_in`).
@@ -194,6 +196,8 @@ pub struct JoinedGroup {
   priv parts : signals::Ref[Array[JoinedPart]]
   priv told : signals::Signal[Int]
   priv next : signals::Ref[Int]
+  ///| Whether any of what it joins is outlined.
+  priv any_edged : signals::Signal[Bool]
 }
 
 ///| The joined group a node stands in (`None`: none).
@@ -223,6 +227,7 @@ pub fn joined_group(
     parts: signals::ref_new([]),
     told: signals::signal(0),
     next: signals::ref_new(0),
+    any_edged: signals::broadcast_signal(false),
   }
   let inset = seam != JoinedSeam::Full
   a_control_joined_ctx.provide_is(g, Some(jg))
@@ -251,89 +256,33 @@ pub fn joined_group(
   jg
 }
 
-///| What the group joins now, in the order the tree holds them (followed: as parts come and go, and as what holds them
-///| is reordered, `Tree::track_order_of`): a part shown again by a `show` or an `each` stands where it is said, never
-///| last for coming last.
-fn JoinedGroup::parts_now(self : JoinedGroup) -> Array[JoinedPart] {
-  let _ = self.told.get()
-  let placed : Array[(Array[Int], JoinedPart)] = []
+///| What the group joins, by their places among `parts`, in the order the tree holds them (followed: as parts come and
+///| go, and as what holds them is reordered, `Tree::track_order_of`): a part shown again by a `show` or an `each` stands
+///| where it is said, never last for coming last.
+fn JoinedGroup::ordered(self : JoinedGroup) -> (Int, Array[Int]) {
+  let told = self.told.get()
+  let ids : Array[view::NodeId] = []
   for p in self.parts.v {
     p.node.tree.track_order_of(p.node.id())
-    placed.push((self.path_of(p.node), p))
+    ids.push(p.node.id())
   }
-  // (a handful of parts, mostly made in order already: put each in its place from where it is)
-  for i = 1; i < placed.length(); i = i + 1 {
-    let mut j = i
-    while j > 0 && a_control_path_before(placed[j].0, placed[j - 1].0) {
-      let x = placed[j]
-      placed[j] = placed[j - 1]
-      placed[j - 1] = x
-      j = j - 1
-    }
+  // (sorted by where each is drawn, those drawn nowhere yet as they came)
+  let n = ids.length().to_int64()
+  let placed : Array[Int64] = []
+  for i, rank in self.node.tree.visual_ranks(ids) {
+    placed.push(rank.to_int64() * n + i.to_int64())
   }
-  let out : Array[JoinedPart] = []
-  for e in placed {
-    out.push(e.1)
+  placed.sort()
+  let order : Array[Int] = []
+  for at in placed {
+    order.push(((at + n) % n).to_int())
   }
-  out
-}
-
-///| Where `v` stands under the group's node: its index among its holder's kids, and theirs up to the group's, the
-///| group's own first.
-fn JoinedGroup::path_of(self : JoinedGroup, v : view::View) -> Array[Int] {
-  let up : Array[Int] = []
-  let mut at = v
-  let top = self.node.id()
-  while at.id() != top {
-    match at.parent() {
-      Some(p) => {
-        let kids = p.kids()
-        let mut i = 0
-        for k, kid in kids {
-          if kid.id() == at.id() {
-            i = k
-          }
-        }
-        up.push(i)
-        at = p
-      }
-      None => break
-    }
-  }
-  let path : Array[Int] = []
-  for i = up.length() - 1; i >= 0; i = i - 1 {
-    path.push(up[i])
-  }
-  path
-}
-
-///| Whether the path `a` stands before `b` in the tree (a holder before what it holds, what it holds before the one
-///| after it).
-fn a_control_path_before(a : Array[Int], b : Array[Int]) -> Bool {
-  let mut i = 0
-  while i < a.length() && i < b.length() {
-    if a[i] != b[i] {
-      return a[i] < b[i]
-    }
-    i = i + 1
-  }
-  a.length() < b.length()
-}
-
-///| `parts` made what the group joins, told.
-fn JoinedGroup::set_parts(self : JoinedGroup, parts : Array[JoinedPart]) -> Unit {
-  self.parts.v = parts
-  self.told.set(self.told.untracked() + 1)
+  (told, order)
 }
 
 ///| Whether any of what the group joins is outlined (followed).
 fn JoinedGroup::edged(self : JoinedGroup) -> Bool {
-  for p in self.parts_now() {
-    if p.edged {
-      return true
-    }
-  }
-  false
+  self.any_edged.get()
 }
 
 ///| The group's own outer corner in `th`: a control's along a row (a capsule where the style rounds controls), the role
@@ -359,12 +308,13 @@ pub fn joined_in(parent : view::View) -> Option[JoinedGroup] {
 ///| quietened), the hairline where none is said. Let go of with `v`.
 pub fn JoinedGroup::enlist(self : JoinedGroup, v : view::View, edged~ : Bool = false, seam_ink? : () -> Int64) -> Unit {
   let key = self.next.v
+  let ends = signals::signal((false, false))
   self.next.v = key + 1
   // (what it holds is no part of the group)
   a_control_joined_ctx.provide_is(v, None)
   // (its corners the group's: outer at its ends, square inside; the ring the group's, drawn over its neighbours)
   let _ = v
-  .corners(view::Live::By(fn() { Some(self.corners_of(key, desktop_tokens::theme(v))) }))
+  .corners(view::Live::By(fn() { Some(self.corners_at(ends.get(), desktop_tokens::theme(v))) }))
   .focus_ring(view::Live::Is(None))
   // (where the group is outlined, the rule of the seam before it, along its start inside it: over its wash)
   let _ = v.box(fn(seam : view::View) -> Unit {
@@ -389,12 +339,11 @@ pub fn JoinedGroup::enlist(self : JoinedGroup, v : view::View, edged~ : Bool = f
         Some(f) if inset => f()
         _ => th.hair
       }
-      if (self.edged() || inset) && self.place_of(key) > 0 { ink } else { desktop_tokens::with_alpha(ink, 0.0) }
+      if (self.edged() || inset) && !ends.get().0 { ink } else { desktop_tokens::with_alpha(ink, 0.0) }
     }))
   })
-  let parts = self.parts.v.copy()
-  parts.push(JoinedPart::{ key, node: v, edged })
-  self.set_parts(parts)
+  self.parts.v.push(JoinedPart::{ key, node: v, edged, ends })
+  self.told.set(self.told.untracked() + 1)
   let _ = v.owns(fn() {
     let kept : Array[JoinedPart] = []
     for p in self.parts.v {
@@ -402,28 +351,18 @@ pub fn JoinedGroup::enlist(self : JoinedGroup, v : view::View, edged~ : Bool = f
         kept.push(p)
       }
     }
-    self.set_parts(kept)
+    self.parts.v = kept
+    self.told.set(self.told.untracked() + 1)
   })
 }
 
-///| Where the part `key` stands among what the group joins (followed): `0` the first.
-fn JoinedGroup::place_of(self : JoinedGroup, key : Int) -> Int {
-  for i, p in self.parts_now() {
-    if p.key == key {
-      return i
-    }
-  }
-  0
-}
-
-///| The corners `(top left, top right, bottom right, bottom left)` the group gives its part `key` in `th`: the outer
-///| ones of its first and its last, the rest square; all four where it is alone.
-fn JoinedGroup::corners_of(self : JoinedGroup, key : Int, th : desktop_tokens::Theme) -> (Double, Double, Double, Double) {
-  let n = self.parts_now().length()
-  let at = self.place_of(key)
+///| The corners `(top left, top right, bottom right, bottom left)` the group gives a part standing at `ends` (whether the
+///| first of them, whether the last) in `th`: the outer ones of its first and its last, the rest square; all four where
+///| it is alone.
+fn JoinedGroup::corners_at(self : JoinedGroup, ends : (Bool, Bool), th : desktop_tokens::Theme) -> (Double, Double, Double, Double) {
   let r = self.corner(th)
-  let start = if at == 0 { r } else { 0.0 }
-  let end = if at == n - 1 { r } else { 0.0 }
+  let start = if ends.0 { r } else { 0.0 }
+  let end = if ends.1 { r } else { 0.0 }
   if self.vertical {
     (start, start, end, end)
   } else {
@@ -435,33 +374,43 @@ fn JoinedGroup::corners_of(self : JoinedGroup, key : Int, th : desktop_tokens::T
 ///| `focus_gap` out, the theme's `focus`), round its joined corners, drawn over its neighbours. Nothing laid out as the
 ///| focus comes and goes: a ring shown or not.
 pub fn JoinedGroup::rings(self : JoinedGroup) -> Unit {
+  // (each part told where it stands once a change of them, and it alone where that changed: never the whole group read by
+  // every part; followed from here, all of them made, never worked out again as each is)
+  self.node.reacts(fn() { self.ordered() }, fn(told) {
+    let (_, order) = told
+    for i, at in order {
+      self.parts.v[at].ends.set((i == 0, i == order.length() - 1))
+    }
+    let mut edged = false
+    for p in self.parts.v {
+      edged = edged || p.edged
+    }
+    self.any_edged.set(edged)
+  })
   let zero = (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
   let _ = self.node.box(fn(layer : view::View) -> Unit {
     let _ = layer.over(view::Live::Is(true), edges=zero).points(view::Live::Is(false))
-    layer.each(
-      fn() -> Array[Int] {
-        let keys : Array[Int] = []
-        for p in self.parts_now() {
-          keys.push(p.key)
-        }
-        keys
+    let size = fn(v : view::View) -> (Double, Double) {
+      match v.laid_size_told() {
+        Some(sz) => sz
+        None => signals::untracked(fn() { v.laid_size() })
+      }
+    }
+    // (counted up as anything of the group is laid out anew, its own size or a part's: read once here, by no ring itself)
+    let laid_anew = signals::broadcast_computed(fn(was : Option[Int]) -> Int {
+      let _ = self.told.get()
+      let _ = size(self.node)
+      for p in self.parts.v {
+        let _ = size(p.node)
+      }
+      was.unwrap_or(0) + 1
+    })
+    layer.each_of(
+      fn() -> Array[JoinedPart] {
+        let _ = self.told.get()
+        self.parts.v
       },
-      fn(k : Int) -> Int { k },
-      fn(row : view::View, key : signals::Signal[Int]) -> Unit {
-        let k = signals::untracked(fn() { key.get() })
-        let mut found : Option[JoinedPart] = None
-        for p in self.parts.v {
-          if p.key == k {
-            found = Some(p)
-          }
-        }
-        guard found is Some(part) else { return }
-        let size = fn(v : view::View) -> (Double, Double) {
-          match v.laid_size_told() {
-            Some(sz) => sz
-            None => signals::untracked(fn() { v.laid_size() })
-          }
-        }
+      fn(row : view::View, part : JoinedPart) -> Unit {
         // (laid at the layer's corner, as big as its part, drawn where its part is laid in the group: moved as anything
         // in the group is laid out anew, never kept inside the window as what floats beside an anchor is)
         let _ = motion_owns(row)
@@ -470,18 +419,14 @@ pub fn JoinedGroup::rings(self : JoinedGroup) -> Unit {
         .width(view::Live::By(fn() { Some(size(part.node).0) }))
         .height(view::Live::By(fn() { Some(size(part.node).1) }))
         .drawn_off(view::Live::By(fn() {
-          // (anything of the group laid out anew: its own size, and each part's)
-          let _ = size(self.node)
-          for p in self.parts_now() {
-            let _ = size(p.node)
-          }
+          let _ = laid_anew.get()
           signals::untracked(fn() {
             let (px, py, _, _) = part.node.laid_window_now()
             let (lx, ly, _, _) = layer.laid_window_now()
             (px - lx, py - ly)
           })
         }), exact=true)
-        .corners(view::Live::By(fn() { Some(self.corners_of(k, desktop_tokens::theme(row))) }))
+        .corners(view::Live::By(fn() { Some(self.corners_at(part.ends.get(), desktop_tokens::theme(row))) }))
         .ring(view::Live::By(fn() {
           if part.node.focus_shown() {
             (desktop_tokens::focus_w, desktop_tokens::focus_gap, desktop_tokens::theme(row).focus)
