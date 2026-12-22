@@ -8,6 +8,7 @@ usage: python3 scripts/selftest_gates.py
 import contextlib
 import io
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -703,6 +704,8 @@ def test_gates_arguments():
             r = subprocess.run(["bash", gates, *args], capture_output=True, text=True, env=env)
             return r, (log.read_text(encoding="utf-8").splitlines() if log.exists() else [])
 
+        # (the playground's own tests, on macOS alone: selftest_gates.py says both)
+        own = {"test --json --timings --only-pkg packages/playground"} if platform.system() == "Darwin" else set()
         r, calls = run("--native-only", "--scope", "mobile")
         assert r.returncode == 0, f"--native-only --scope mobile: rc={r.returncode} {r.stdout}{r.stderr}"
         native = {
@@ -710,16 +713,16 @@ def test_gates_arguments():
             "check --json packages/mobile_shots",
             "check --json packages/mobile_bench",
             "check --json packages/mobile_films",
-            "test --json --timings -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages",
         }
         if os.path.isdir(os.path.join(check_layers.ROOT, "packages", "playground")):
             native.add("check --json packages/playground")
+            native |= own
         assert set(calls) == native, f"--native-only --scope mobile ran {calls}"
 
         if os.path.isdir(os.path.join(check_layers.ROOT, "packages", "playground")):
             r_pg, calls_pg = run("--native-only", "--scope", "playground")
             assert r_pg.returncode == 0, f"--native-only --scope playground: rc={r_pg.returncode} {r_pg.stdout}{r_pg.stderr}"
-            assert set(calls_pg) == {"check --json packages/playground"}, f"--native-only --scope playground ran {calls_pg}"
+            assert set(calls_pg) == {"check --json packages/playground"} | own, f"--native-only --scope playground ran {calls_pg}"
 
         for args in (["--bogus"], ["--native-only", "--list"], ["--commits"], ["--native-only", "--commits", "HEAD"]):
             r, calls = run(*args)
@@ -991,7 +994,7 @@ def main():
         ("design ladders: spacing/glyph/radius literal, ui local measure, round tier, weight literal RED/GREEN", test_design_ladder_gates),
         ("step fade gap: a tray_out_ms delay in mobile_ui RED, way out/comment/string/test GREEN", test_step_fade_gap_gate),
         ("showcase: unreached/self-call/test/comment RED, showcase or component call GREEN, rule = one pass", test_showcase_gate),
-        ("gates.sh --native-only runs the native checks and tests alone; unknown or misplaced arguments exit 2", test_gates_arguments),
+        ("gates.sh --native-only runs the native checks and the playground's own tests alone; unknown or misplaced arguments exit 2", test_gates_arguments),
         ("curves and presses: polyline arc / default or literal tol / Pen / fixed-step loop / optical ink / visual pressed / hover alone / held-gated press RED; arc_line / curve_tol / rect / press_shown / reacts / a_curve GREEN", test_smooth_arcs_and_press_gate),
         ("icon pack: open stub before HEAD GREEN; central / Iconists anywhere, open at HEAD, in a change or staged RED", test_hygiene_icon_pack_gate),
         ("optical governance: local optical_dx / literal Glyph dx / dark_disc without optical=true RED; optical=true GREEN", test_optical_governance_gate),
