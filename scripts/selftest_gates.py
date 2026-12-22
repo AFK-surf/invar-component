@@ -17,6 +17,8 @@ Runs:
      - `check_real_components.py`: a control drawn by hand in the playground is RED, waived with a reason GREEN, its list
        only shrinks
      - `check_playground_waits.py`: a playground test that draws every frame is RED, waived with a reason GREEN
+     - `check_followed_size.py`: a size read straight in a followed function is RED in either library; in a handler, a
+       reaction's body, `untracked` or told GREEN
      - `gates.sh`: the playground's own tests run in every scope of `--native-only` on macOS, once and alone, and
        a red one there is RED; elsewhere they are said to be skipped
      - `gates.sh`: `--scope` / `--changed-from` CLI validation + `derive_scope` (including `--no-renames` cross-paradigm `git mv`)
@@ -38,6 +40,7 @@ import check_arch
 import check_color
 import check_cross_paradigm
 import check_doc_colors
+import check_followed_size
 import check_invar_rev
 import check_playground_waits
 import check_real_components
@@ -555,6 +558,38 @@ def test_playground_waits_gate():
     assert rc == 0, out
 
 
+def test_followed_size_gate():
+    def run(text, package="mobile_ui"):
+        with tempfile.TemporaryDirectory() as td:
+            write_tree(Path(td), {f"packages/{package}/src/card.pion": text})
+            return check_followed_size.size_faults(root=td)
+
+    # RED: read straight in what is asked again only as what it read changes, in either library, over lines too
+    for call in (
+        "v.min_height(view::Live::By(fn() { Some(b.laid_size().1) }))",
+        "v.width(view::Live::By(fn() -> Option[Double] {\n    let (_, _, w, _) = b.rect()\n    Some(w)\n  }))",
+        "p.reacts(fn() { (shown().rev, p.laid_size().0) }, fn(_n) { again() })",
+        "let k = v.memo_by(fn() { v.placed_window_now().2 })",
+        "Label(v, ink_by=fn() { tint(v.laid_place_now().0) })",
+        "v.width(view::Live::By(fn() { let _ = signals::untracked(fn() { b.laid_size() })\n b.laid_size().0 }))",
+    ):
+        for package in ("mobile_ui", "desktop_ui"):
+            faults = run(f"pub fn C(v : Int) -> Unit {{\n  {call}\n}}\n", package)
+            assert len(faults) == 1 and "[SIZE_NOT_FOLLOWED]" in faults[0] and f"{package}/src/card.pion:" in faults[0], (call, faults)
+    # GREEN: told, the room's, one moment's said so, a handler, what a reaction does, a comment, a string
+    faults = run("\n".join([
+        "v.min_height(view::Live::By(fn() { b.laid_size_told().map(fn(s) { s.1 }) }))",
+        "v.min_height(view::Live::By(fn() { room.height() }))",
+        "v.width(view::Live::By(fn() { signals::untracked(fn() { b.laid_size() }).0 }))",
+        "v.on_press(fn() { go(b.laid_size().0) })",
+        "v.reacts(fn() { on.get() }, fn(_now) { go(v.laid_size().0, v.rect()) })",
+        "v.width(view::Live::By(wide))",
+        "// v.width(view::Live::By(fn() { b.laid_size().0 }))",
+        'v.says(view::Live::By(fn() { "b.laid_size()" }))',
+    ]))
+    assert faults == [], faults
+
+
 def test_gates_run_the_playground_tests():
     """`gates.sh --native-only` over a compiler that writes down what it is asked and answers green or, as `red` says, with one test red ("1") or none run ("none")."""
     stub = """#!/bin/bash
@@ -627,6 +662,7 @@ def main():
         ("gates.sh --scope / --changed-from CLI & derive_scope (--no-renames)", test_gates_scope_cli_and_derive_scope),
         ("real components in the playground (press*, .on_press, headless::*; a list that only shrinks)", test_real_components_gate),
         ("the playground's tests wait as a host does (EVERY_FRAME)", test_playground_waits_gate),
+        ("a size read where only what is followed may be (SIZE_NOT_FOLLOWED)", test_followed_size_gate),
         ("gates.sh --native-only runs the playground's own tests in every scope on macOS and no others, red where one is", test_gates_run_the_playground_tests),
     ]
     for name, fn in unified:

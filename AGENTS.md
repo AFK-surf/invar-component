@@ -45,6 +45,10 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
 
 - Pion-JSX components: first parameter `parent : view::View`, return `view::View`, `#render_thread`, `///|` doc comments.
 - Read signals while building only through `untracked`; reactive reads live in `view::Live::By(...)` or `v.reacts(...)`.
+- In those, never `laid_size()`, `rect()` or another reading of how a thing is laid out now: nobody is told as it changes
+  (`scripts/check_followed_size.py`: `SIZE_NOT_FOLLOWED`). What the layout can work out is said to it (`grow`,
+  `min_height_share`), what is made by its room is made in it (`by_room`), what is left reads `laid_size_told()`. The gate
+  sees what is written straight in the followed function, not in a closure it calls: that one is yours to mind.
 - Anything pressable has a name (`headless::button`, or `.says(...)`).
 - Non-public top-level names carry their file's prefix, so files in one package never clash.
 
