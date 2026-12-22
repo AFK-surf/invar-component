@@ -322,3 +322,92 @@ test "a_waterfall_bar: lanes far apart (`0`, `1_000_000`, the largest `Int`) mak
     }
   }
 }
+
+test "a_waterfall_bar: a trace's names share one pool: each name some words, a span in sight keeps those it has, one more than there are goes unnamed" {
+  let pool = waterfall_names()
+  let spans : Array[WaterfallSpan] = []
+  for i in 0..<30 {
+    spans.push(waterfall_span("\{i}", 0, i.to_double(), i.to_double() + 0.5, label=if i % 3 == 0 { "read" } else { "write" }))
+  }
+  pool.hold(spans, 6)
+  assert_eq(pool.names, ["read", "write"])
+  assert_eq(pool.counts, [3, 3])
+  let word = fn(i : Int) -> (String, WaterfallWord) { ("\{i}", WaterfallWord::{ ..waterfall_word_none(), shown: true, name: spans[i].label }) }
+  let keys = fn(xs : Array[(String, WaterfallWord)]) -> Array[String] {
+    let out : Array[String] = []
+    for x in xs {
+      out.push(x.0)
+    }
+    out
+  }
+  assert_eq(keys(pool.deal([word(0), word(1), word(2)])), ["0:0", "1:0", "1:1"])
+  // (span 1 out of sight, 2 keeps its words though it is now the first of them; 4 takes the ones let go of)
+  assert_eq(keys(pool.deal([word(2), word(3), word(4), word(5)])), ["1:1", "0:0", "1:0", "1:2"])
+  assert_eq(keys(pool.deal([word(1), word(2), word(4), word(5), word(7)])), ["1:1", "1:0", "1:2"])
+  // (few enough: as many words as there are spans, more as more come, none let go of)
+  pool.hold(spans, 100)
+  assert_eq(pool.counts, [10, 20])
+  pool.hold([spans[0]], 100)
+  assert_eq(pool.counts, [10, 20])
+}
+
+test "a_waterfall_bar: far into a trace of thousands its spans are still named, and panning lays nothing out" {
+  let names = ["alpha", "bravo", "carol", "delta"]
+  let spans : Array[WaterfallSpan] = []
+  for i in 0..<2400 {
+    spans.push(waterfall_span("\{i}", 0, i.to_double(), i.to_double() + 0.9, label=names[i % 4]))
+  }
+  let at = signals::signal(waterfall_viewport(2000.0, 4.0))
+  let spec = waterfall_spec(spans)
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      let _ = p.fixed(600.0, 120.0)
+      let _ = WaterfallBar(p, spec=fn() { spec }, viewport=fn() { at.get() }, on_viewport_change=fn(v) { at.set(v) })
+    })
+  }, w=600.0, h=120.0)
+  let _ = t.frames(4, ms=16.0)
+  for n in names {
+    debug_assert(t.find(n) is Some(_), "\{n} unnamed")
+  }
+  let laid = signals::ref_new(0)
+  t.each_frame(Some(fn() {
+    let p = t.frame_perf()
+    laid.v = laid.v + (if p.tree_laid > p.laid { p.tree_laid } else { p.laid })
+  }))
+  t.drag(500.0, 30.0, 60.0, 30.0, steps=30)
+  t.each_frame(None)
+  debug_assert(laid.v == 0, "laid \{laid.v}")
+  debug_assert(at.untracked().t_start > 2002.0, "panned to \{at.untracked().t_start}")
+  t.dispose()
+}
+
+test "a_waterfall_bar: a wheel that moves nothing of it scrolls the page it is on; one that pans it does not" {
+  let spans = wf_test_make_spans(12, 20)
+  let scroll = view::Scroll::list()
+  let seen = signals::ref_new(waterfall_viewport(0.0, 0.0))
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = ui::scroll_box(root, scroll~, fn(page : view::View) {
+      let _ = page.box(fn(p : view::View) -> Unit {
+        let _ = p.fixed(600.0, 400.0)
+        let _ = WaterfallBar(p, spec=fn() { waterfall_spec(spans) }, zoom_wheel=false, on_viewport_change=fn(v) { seen.v = v })
+      })
+      let _ = page.box(fn(p : view::View) -> Unit { let _ = p.fixed(600.0, 900.0) })
+    })
+  }, w=600.0, h=400.0)
+  let _ = t.frames(4, ms=16.0)
+  // (every lane in sight: up and down moves none of it)
+  t.wheel(300.0, 200.0, 60.0)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(scroll.drawn_now() > 30.0, "the page stayed at \{scroll.drawn_now()}")
+  debug_assert(seen.v.t_span == 0.0, "the trace moved")
+  t.dispose()
+}
+
+test "a_waterfall_bar: a name its bar cannot hold is cut between two letters" {
+  let spans = [waterfall_span("a", 0, 0.0, 100.0, status=.Ok, label="a_rather_long_name")]
+  let spec = waterfall_spec(spans, mode=WaterfallMode::FlameGraph, padding_left=0.0, padding_right=0.0, padding_top=0.0, padding_bottom=0.0, show_grid=false)
+  let name = fn(s : String) -> Double { s.length().to_double() * 7.0 }
+  let b = waterfall_build_batch(waterfall_build_index(spans), spec, waterfall_viewport(0.0, 100.0), 100.0, 40.0, 3.0, -1, None, waterfall_palette_default(), words=waterfall_words(name~))
+  let room = 100.0 - 2.0 * desktop_tokens::graph_wf_words_pad
+  debug_assert(b.span_words[0].1.cut == Some((0.0, (room / 7.0).floor() * 7.0)), "cut to the letters that stand whole")
+}
