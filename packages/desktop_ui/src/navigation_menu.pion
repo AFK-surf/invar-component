@@ -11,8 +11,8 @@
 ///| from where it is drawn). The card comes and goes as a popover does (`FloatWays`: grown out of the bar and faded,
 ///| `laid == 0`), on the menu's surface (of liquid glass where its subtree is drawn of it). Nothing is drawn at rest.
 ///|
-///| Escape, a press outside the bar and its card, and a link chosen close it, the keys back on the trigger of the panel
-///| shown where they were in it. ← and → go along the triggers (round its ends; a panel open turns into the one
+///| Escape, a press outside the bar and its card, and a link chosen close it, the keys back on the trigger that
+///| took them into it. A panel turned to by the pointer moves no focus. ← and → go along the triggers (round its ends; a panel open turns into the one
 ///| reached), ↓ on a trigger opens its panel with the keys on its first link. Each trigger's chevron turns over as its
 ///| panel opens; every press goes through `a_pressable` (a row's wash, the focus ring; the pointer an arrow over a
 ///| trigger, a hand over a link). With motion reduced, it is there and gone at once and fades between panels.
@@ -123,14 +123,9 @@ pub fn NavigationMenu(parent : view::View, items~ : Array[NavMenuItem], label~ :
       open.set(true)
     }
   }
-  // (each trigger as made, in the bar's order; each panel's trigger and the first of its links: where the keys go)
+  // (each trigger as made, in the bar's order; the panel ↓ took the keys into, -1 for none)
   let triggers : Array[view::View] = []
-  let panel_trigger : Array[view::View] = []
-  let firsts : Array[signals::Ref[Option[view::View]]] = []
-  for _k = 0; _k < n; _k = _k + 1 {
-    firsts.push(signals::ref_new(None))
-  }
-  let held_card : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let entered = signals::signal(-1)
   parent.box(fn(bar : view::View) -> Unit {
     let _ = bar
     .row(view::Live::Is(true))
@@ -163,53 +158,39 @@ pub fn NavigationMenu(parent : view::View, items~ : Array[NavMenuItem], label~ :
           }
         })
         triggers.push(b)
-        panel_trigger.push(b)
       }
     }
     // (← and → go along the triggers, round its ends, a panel open turned into the one reached; ↓ on a trigger opens its
     // panel, the keys on its first link)
+    let rove = headless::RovingFocus::new(axis=headless::GroupAxis::Horizontal, roving=false, wraps=true)
     for i, b in triggers {
-      let at = i
       let k = panel_of[i]
+      rove.add(b)
       let _ = b.on_focused_key(fn(key : view::Key) -> Bool {
         if key.mods != 0 {
           return false
         }
-        let step = if key.code == ui::key_code_right { 1 } else if key.code == ui::key_code_left { -1 } else { 0 }
-        if step != 0 {
-          let to = (at + step + triggers.length()) % triggers.length()
-          let _ = triggers[to].ask_focus(visible=true)
-          if panel_of[to] >= 0 && signals::untracked(fn() { open.get() }) {
-            show(panel_of[to])
-          }
-          true
-        } else if key.code == ui::key_code_down && k >= 0 {
-          if !signals::untracked(fn() { open.get() && shown.get() == k }) {
-            show(k)
-          }
-          // (once the change that opens it is committed whole: its links take the keys from then)
-          let _ = bar.at_moment(bar.cause_at(), fn() {
-            match firsts[k].v {
-              Some(link) if signals::untracked(fn() { open.get() && shown.get() == k }) => {
-                let _ = link.ask_focus(visible=true)
+        if key.code == ui::key_code_down && k >= 0 {
+          show(k)
+          entered.set(k)
+          return true
+        }
+        match rove.step(key.code) {
+          Some(to) => {
+            for j, t in triggers {
+              if t.id() == to.id() && panel_of[j] >= 0 && open.untracked() {
+                show(panel_of[j])
               }
-              _ => ()
             }
-          }, later=true)
-          true
-        } else {
-          false
+            true
+          }
+          None => false
         }
       })
     }
     if n > 0 {
       menu_layer(bar, fn(layer : view::View) -> Unit {
-        navigation_menu_card(layer, bar, items, panel_of, open, shown, mark, starts, strip, label, firsts, held_card)
-      })
-      // (closed with the keys in it, by Escape or a link chosen: back on the trigger of the panel shown, where a
-      // trigger had them as it opened)
-      float_keys_back(bar, fn() { held_card.v.unwrap_or(bar) }, fn() { open.get() }, from=bar, to=fn() {
-        panel_trigger[signals::untracked(fn() { shown.get() })]
+        navigation_menu_card(layer, bar, items, panel_of, open, shown, mark, starts, strip, label, entered)
       })
     }
   })
@@ -268,8 +249,7 @@ fn navigation_menu_card(
   starts : signals::Ref[Array[Double]],
   strip_ref : signals::Ref[Option[view::View]],
   label : String,
-  firsts : Array[signals::Ref[Option[view::View]]],
-  held_card : signals::Ref[Option[view::View]],
+  entered : signals::Signal[Int],
 ) -> Unit {
   let ways = FloatWays::new()
   let room = base_overlay_size(layer)
@@ -285,7 +265,6 @@ fn navigation_menu_card(
     layer,
     fn(_how : headless::OverlayDismiss) { open.set(false) },
     fn(v : view::View, _o : headless::Overlay) {
-      held_card.v = Some(v)
       let _ = float_beside(v, anchor=fn() { bar.id() }, ways~, side=view::Side::Bottom, along=view::Along::Start, gap=desktop_tokens::nav_panel_drop)
       let _ = v.owns(fn() { ways.stop() })
       ways.follow(v, fn() { open.get() }, reach=fn() { float_reach(ways, most()) })
@@ -324,14 +303,16 @@ fn navigation_menu_card(
           for i, it in items {
             let k = panel_of[i]
             if k >= 0 {
-              navigation_menu_panel(strip, it, k, mark, starts, shown, open, firsts[k], room)
+              navigation_menu_panel(strip, it, k, mark, starts, shown, open, entered, room)
             }
           }
         })
       })
     },
     inert=fn() { !open.get() },
-    anchor=bar,
+    // (a press on the bar is none outside the card. The bar takes no focus, so it is no anchor: the keys go back to the
+    // trigger that opened the card, whichever panel it was turned to since)
+    keeps=fn() { [bar] },
     label=fn() { label },
   )
 }
@@ -389,14 +370,14 @@ fn navigation_menu_panel(
   starts : signals::Ref[Array[Double]],
   shown : signals::Signal[Int],
   open : signals::Signal[Bool],
-  first : signals::Ref[Option[view::View]],
+  entered : signals::Signal[Int],
   room : () -> (Double, Double),
 ) -> Unit {
   // (its slot stands still in the strip, where the mark is told it stands; the panel in it is what moves)
   let _ = strip.box(fn(slot : view::View) -> Unit {
     mark.item(slot, k)
     let _ = slot.shrink(view::Live::Is(0.0))
-    navigation_menu_pane(slot, item, k, mark, starts, shown, open, first, room)
+    navigation_menu_pane(slot, item, k, mark, starts, shown, open, entered, room)
   })
 }
 
@@ -409,7 +390,7 @@ fn navigation_menu_pane(
   starts : signals::Ref[Array[Double]],
   shown : signals::Signal[Int],
   open : signals::Signal[Bool],
-  first : signals::Ref[Option[view::View]],
+  entered : signals::Signal[Int],
   room : () -> (Double, Double),
 ) -> Unit {
   let _ = slot.box(fn(pane : view::View) -> Unit {
@@ -447,12 +428,17 @@ fn navigation_menu_pane(
     // (the panel left takes no press and is read out no more from the moment the card turns from it)
     .presses(view::Live::By(fn() { shown.get() == k }))
     .hides(view::Live::By(fn() { shown.get() != k }))
+    // (↓ on its trigger, that has the keys: they go to its first link, and back to the trigger as the card closes or turns
+    // to another panel)
+    let asked = fn() { open.get() && shown.get() == k && entered.get() == k }
+    let _ = pane.focus_opens_first(active=asked).focusable(view::Live::By(asked), keys=0, tab=false)
+    pane.reacts(fn() { asked() && pane.focus_within() }, at_start=false, fn(on : Bool) { if !on && entered.untracked() == k { entered.set(-1) } })
     for col in navigation_menu_columns(item.links.length(), item.columns) {
       let _ = pane.box(fn(c : view::View) -> Unit {
         let _ = c.width(view::Live::Is(Some(desktop_tokens::nav_column_w))).shrink(view::Live::Is(0.0))
         for li in col {
           let link = item.links[li]
-          let made = Pressable(c, label=fn() { link.title }, on_press=fn() {
+          let _ = Pressable(c, label=fn() { link.title }, on_press=fn() {
             open.set(false)
             (link.on_press)()
           }, feel=PressFeel::RowWash, role=view::Role::Link, radius_by=fn() { navigation_menu_link_r(desktop_tokens::theme(c)) }, children=fn(face : view::View) -> Unit {
@@ -479,9 +465,6 @@ fn navigation_menu_pane(
               }
             })
           })
-          if first.v is None {
-            first.v = Some(made)
-          }
         }
       })
     }
