@@ -14,6 +14,9 @@
 ///|   holds it among them, so nothing is carried twice; a part that changes height as it moves is cut by its ground
 ///|   where it is drawn, never across itself.
 ///|
+///| - what holds its own lines and moves them (a column of lines) says instead where its foot is drawn, on its one way
+///|   (`ReshapeFoot`): what that foot pushes as all is laid out goes with it, however much further its place moved.
+///|
 ///| A node takes one say of its drawn place, one of its ground and, held in a row said in `lines`, one of its group's
 ///| opacity (what it stood at is kept; one turning its own says it on what it holds): one a motion of its own moves (`motion_owns`) is left
 ///| be, and one moved for two acts at the same moment goes once.
@@ -27,10 +30,19 @@ import "view"
 
 ///| A node the window's reshapes move: how far off its place it is drawn across and down (`0`, `1`), how far off its
 ///| laid out shape its ground is drawn (left, top, width, height: `2` … `5`), each a way to `0`; and the moment of the
-///| act it last went for. Bound once.
+///| act it last went for; and the feet it goes with (`ReshapeFoot`), those that push it down and those that push its own
+///| foot. Bound once.
 struct ReshapeNode {
   v : view::View
   ways : Array[motion::NodeWay]
+  // (the tempo each was last sent on)
+  specs : Array[motion::Spec]
+  pushed : signals::Signal[Array[ReshapeFoot]]
+  grown : signals::Signal[Array[ReshapeFoot]]
+  // (the moment feet last took it, and how much of its move down and of its growth then is theirs)
+  mut taken : (Double, Double, Double)
+  // (the moment it was last sent down or up, and by how much then)
+  mut sent : (Double, Double)
   // (how far it is shown where it comes in on another line: made as it first does)
   mut comes : Option[motion::NodeWay]
   mut at : Double
@@ -52,9 +64,11 @@ fn m_reshape_node(v : view::View) -> ReshapeNode {
     Some(n) => return n
     None => ()
   }
-  let n = ReshapeNode::{ v, ways: [], comes: None, at: -1.0 }
+  let none : Array[ReshapeFoot] = []
+  let n = ReshapeNode::{ v, ways: [], specs: [], pushed: signals::signal_by(none, same=m_reshape_same_feet), grown: signals::signal_by(none, same=m_reshape_same_feet), taken: (-1.0, 0.0, 0.0), sent: (-1.0, 0.0), comes: None, at: -1.0 }
   for _i = 0; _i < 6; _i = _i + 1 {
     n.ways.push(motion::NodeWay::new(0.0))
+    n.specs.push(desktop_tokens::Motion::Medium.enter())
   }
   m_reshape_nodes.set(k, n)
   let _ = v.owns(fn() {
@@ -69,12 +83,12 @@ fn m_reshape_node(v : view::View) -> ReshapeNode {
       w.put(0.0)
     }
   }, at_start=false)
-  let _ = v.drawn_off(view::Live::By(fn() { (n.ways[0].shown(v), n.ways[1].shown(v)) }))
+  let _ = v.drawn_off(view::Live::By(fn() { (n.ways[0].shown(v), n.ways[1].shown(v) + m_reshape_feet_shown(n.pushed.get(), v)) }))
   let _ = v.ground_drawn(view::Live::By(fn() {
     let gx = n.ways[2].shown(v)
     let gy = n.ways[3].shown(v)
     let gw = n.ways[4].shown(v)
-    let gh = n.ways[5].shown(v)
+    let gh = n.ways[5].shown(v) + m_reshape_feet_shown(n.grown.get(), v)
     if gx == 0.0 && gy == 0.0 && gw == 0.0 && gh == 0.0 {
       view::ground_as_laid
     } else {
@@ -89,9 +103,58 @@ fn m_reshape_node(v : view::View) -> ReshapeNode {
         end = e
       }
     }
+    for feet in [n.pushed.get(), n.grown.get()] {
+      for f in feet {
+        let e = f.way.ends_at()
+        if e > end {
+          end = e
+        }
+      }
+    }
     end
   })
   n
+}
+
+///| The foot of `on`, which moves what it holds itself (a column of lines) and says where its foot is drawn as it does:
+///| how far off where that is laid out, one way. What the foot pushes reads it, so none of it is ever apart from it.
+pub struct ReshapeFoot {
+  on : view::View
+  way : motion::NodeWay
+  // (what reads it now, and whether its place is pushed (`1`) or its ground grown (`5`) by it; how far off it was as it
+  // was last told anew)
+  priv mut reads : Array[(ReshapeNode, Int)]
+  // (what read it till now, as it is told anew: not found again to be pushed yet)
+  priv mut left : Array[(ReshapeNode, Int)]
+  priv mut was : Double
+  priv mut spec : motion::Spec
+}
+
+///| The foot of `on`, where it is laid out.
+pub fn ReshapeFoot::new(on : view::View) -> ReshapeFoot {
+  ReshapeFoot::{ on, way: motion::NodeWay::new(0.0), reads: [], left: [], was: 0.0, spec: desktop_tokens::Motion::Medium.enter() }
+}
+
+///| Whether two lists of feet are the same feet.
+fn m_reshape_same_feet(a : Array[ReshapeFoot], b : Array[ReshapeFoot]) -> Bool {
+  if a.length() != b.length() {
+    return false
+  }
+  for i, f in a {
+    if f.on.id() != b[i].on.id() {
+      return false
+    }
+  }
+  true
+}
+
+///| How far off `feet` are all together, on the frame of `v`.
+fn m_reshape_feet_shown(feet : Array[ReshapeFoot], v : view::View) -> Double {
+  let mut off = 0.0
+  for f in feet {
+    off = off + f.way.shown(v)
+  }
+  off
 }
 
 ///| Whether `a` and `b` are further apart than a drawn half point.
@@ -105,6 +168,10 @@ fn m_reshape_way(n : ReshapeNode, i : Int, by : Double, spec : motion::Spec, at 
   // (turned on its way by the act, as fast as it goes: said as a turn, not a stop)
   if w.goes_at(at) {
     n.v.note_way_reversed(at)
+  }
+  n.specs[i] = spec
+  if i == 1 {
+    n.sent = (at, if n.sent.0 == at { n.sent.1 + by } else { by })
   }
   desktop_tokens::put_way_at(w, n.v, w.value_at(at) + by, 0.0, spec, at, reach=1.0, lands=false, felt=true)
 }
@@ -159,6 +226,13 @@ fn m_reshape_move(v : view::View, stood : ReshapeStood, went : Map[String, (Doub
     Some(n) => if n.at == at { return }
     None => ()
   }
+  // (what of it goes with a foot goes so)
+  let taken = match m_reshape_nodes.get(m_reshape_key(v)) {
+    Some(n) if n.taken.0 == at => n.taken
+    _ => (at, 0.0, 0.0)
+  }
+  let dy = dy + taken.1
+  let ph = ph + taken.2
   let moves = m_reshape_apart(dx, by.0) || m_reshape_apart(dy, by.1)
   let grows = m_reshape_apart(pw, lw) || m_reshape_apart(ph, lh)
   let listed = m_reshape_listed(v)
@@ -414,6 +488,447 @@ pub fn reshape_go(card : view::View, inside : Array[view::View], spec : motion::
       m_reshape_lines(row, stood, went, spec, at)
     }
   }
+}
+
+///| The feet told of in the change under way, not gone yet, by window.
+let m_reshape_feet : Array[ReshapeFoot] = []
+
+///| The foot drawn `off` where it is laid out, going `speed` (a second), from now on its way to `to` off it on `spec`, for
+///| the act that lays `on` out taller or shorter: what it pushes goes with it (`m_reshape_feet_go`, once all the feet
+///| that turn in this change have said so). `to`: other than `0` for a foot out of sight there, till `rests`.
+pub fn ReshapeFoot::goes(self : ReshapeFoot, off : Double, speed : Double, to : Double, spec : motion::Spec) -> Unit {
+  self.tells(spec)
+  self.way.put(off)
+  desktop_tokens::go_way(self.way, self.on, to, spec, velocity=speed, lands=false, gives=false)
+}
+
+///| The foot there at once, for a change that lays `on` out taller or shorter: what other feet push too goes with those.
+///| What it moved till now is there with it, but what goes for an act of its own just then (a section closing round it).
+pub fn ReshapeFoot::stands(self : ReshapeFoot) -> Unit {
+  self.tells(self.spec)
+  self.way.put(0.0)
+}
+
+///| The tempo the foot goes on, as it feels (never past its end): what goes along with it on a way of its own takes that.
+fn ReshapeFoot::felt(self : ReshapeFoot) -> motion::Spec {
+  desktop_tokens::feel_spec(desktop_tokens::motion_feel(self.on), self.spec, 0.0, 0.0)
+}
+
+///| The foot among those that turn in this change.
+fn ReshapeFoot::tells(self : ReshapeFoot, spec : motion::Spec) -> Unit {
+  self.spec = spec
+  self.was = self.way.value_at(self.on.cause_at())
+  m_reshape_feet.push(self)
+  if m_reshape_feet.length() == 1 {
+    signals::after_flush(m_reshape_feet_go)
+  }
+}
+
+///| The foot where it is laid out, and all it pushes.
+pub fn ReshapeFoot::rests(self : ReshapeFoot) -> Unit {
+  if self.way.target() != 0.0 || self.way.ends_at() >= 0.0 {
+    self.way.put(0.0)
+  }
+}
+
+///| A box round a foot, or what makes that foot: how much taller it came out, the feet its own foot goes with, and how
+///| much of that they are (the rest: something else in it grew too).
+struct ReshapeBox {
+  v : view::View
+  // (how many boxes hold it; whether it is what makes the foot)
+  deep : Int
+  makes : Bool
+  grew : Double
+  mut feet : Array[ReshapeFoot]
+  mut part : Double
+}
+
+///| A part of a box: where it is laid out in it, how much further down than it was placed and how much taller, the box
+///| it is itself (`-1`: none that holds a foot), and what pushes it.
+struct ReshapePart {
+  v : view::View
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+  down : Double
+  grew : Double
+  own : Int
+  mut feet : Array[ReshapeFoot]
+  mut part : Double
+}
+
+///| How much further down in what holds it `v` is laid out than it was placed, and how much taller.
+fn m_reshape_turned(v : view::View) -> (Double, Double) {
+  let (_, y0, _, h0) = v.placed_now()
+  let (_, y1, _, h1) = v.laid_place_now()
+  (y1 - y0, h1 - h0)
+}
+
+///| How many nodes hold `v`.
+fn m_reshape_deep(v : view::View) -> Int {
+  let mut deep = 0
+  let mut up = v.parent()
+  while up is Some(u) {
+    deep = deep + 1
+    up = u.parent()
+  }
+  deep
+}
+
+///| The box holding `v`, past what has none of its own.
+fn m_reshape_holder(v : view::View) -> Option[view::View] {
+  let mut up = v.parent()
+  while up is Some(u) {
+    if !m_reshape_boxless(u) {
+      return up
+    }
+    up = u.parent()
+  }
+  None
+}
+
+///| What pushes `p` among the `parts` of its box: the feet of those that stand over it, one under another (of those side
+///| by side the one that reaches furthest down), and how much of its move is theirs. None where it did not move for
+///| all that: it hangs on something else (a bar at the foot of what is as tall as it was).
+fn m_reshape_pushed_by(p : ReshapePart, parts : Array[ReshapePart], boxes : Array[ReshapeBox]) -> (Array[ReshapeFoot], Double) {
+  let near = desktop_tokens::lines_near_enough
+  // (in order down)
+  let over : Array[ReshapePart] = []
+  let mut others = 0.0
+  for o in parts {
+    if o.v.id() == p.v.id() || o.y + o.h > p.y + near {
+      continue
+    }
+    if o.own < 0 {
+      others = others + o.grew
+      continue
+    }
+    others = others + o.grew - boxes[o.own].part
+    let mut k = over.length()
+    while k > 0 && over[k - 1].y > o.y {
+      k = k - 1
+    }
+    over.insert(k, o)
+  }
+  let feet : Array[ReshapeFoot] = []
+  let mut all = 0.0
+  let mut n = 0
+  while n < over.length() {
+    let mut last = over[n]
+    let mut foot = last.y + last.h
+    n = n + 1
+    while n < over.length() && over[n].y < foot - near {
+      if over[n].y + over[n].h > last.y + last.h {
+        last = over[n]
+        foot = last.y + last.h
+      }
+      n = n + 1
+    }
+    feet.extend(boxes[last.own].feet)
+    all = all + boxes[last.own].part
+  }
+  if feet.length() == 0 || !m_reshape_apart(p.down, 0.0) && m_reshape_apart(all, 0.0) && m_reshape_apart(all + others, 0.0) {
+    ([], 0.0)
+  } else {
+    (feet, all)
+  }
+}
+
+///| The feet the foot of box `up` goes with, and how much of its growth they are: those that move the foot of the part
+///| that reaches furthest down in it. None where that is no foot's, or `up` is as tall whatever that does. `scrolls`: it
+///| scrolls its parts.
+fn m_reshape_foot_of(up : ReshapeBox, parts : Array[ReshapePart], boxes : Array[ReshapeBox], scrolls : Bool) -> (Array[ReshapeFoot], Double) {
+  let near = desktop_tokens::lines_near_enough
+  let none : (Array[ReshapeFoot], Double) = ([], 0.0)
+  let by = fn(p : ReshapePart) -> Bool { p.feet.length() > 0 || p.own >= 0 && boxes[p.own].feet.length() > 0 }
+  let mut last : Option[ReshapePart] = None
+  for p in parts {
+    if by(p) {
+      match last {
+        Some(l) if l.y + l.h >= p.y + p.h - near => ()
+        _ => last = Some(p)
+      }
+    }
+  }
+  guard last is Some(l) else { return none }
+  for p in parts {
+    // (past it, and not laid all round it: what is under it, or a longer one beside it)
+    let round = p.y <= l.y + near && p.x <= l.x + near && p.x + p.w >= l.x + l.w - near
+    if !by(p) && !round && p.y + p.h > l.y + l.h + near {
+      return none
+    }
+  }
+  // (as tall whatever that does; or its parts scrolled)
+  let moved = l.down + l.grew
+  if m_reshape_apart(moved, up.grew) {
+    let tall = up.v.laid_place_now().3
+    let foot = l.y + l.h
+    let mut head = l.y
+    for p in parts {
+      head = if p.y < head { p.y } else { head }
+    }
+    // (another reached furthest till now: it goes with this one from there. Not where that is cut short of its foot, now
+    // or till now, as a section closed is, nor where it leaves more under it than over it: as tall as what is beside it)
+    if scrolls || !m_reshape_apart(up.grew, 0.0) || foot > tall + near || foot - moved > tall - up.grew + near || tall - foot > head + near {
+      return none
+    }
+  }
+  let feet = l.feet.copy()
+  let mut part = l.part
+  if l.own >= 0 {
+    feet.extend(boxes[l.own].feet)
+    part = part + boxes[l.own].part
+  }
+  (feet, part)
+}
+
+///| `n`'s place (`i` `1`; its ground, `5`) moved by `d`, `part` of it with `feet`: that much read from them, the rest
+///| from where it was. Gone for the same act already by where it is laid out (`reshape_go`, `went`): what is theirs taken
+///| back.
+fn m_reshape_takes(n : ReshapeNode, i : Int, feet : Array[ReshapeFoot], part : Double, d : Double, went : Bool, spec : motion::Spec, at : Double) -> Unit {
+  let rest = d - part
+  let mut by = if went { part } else if m_reshape_apart(rest, 0.0) { 0.0 - rest } else { 0.0 }
+  if feet.length() > 0 {
+    let to = if i == 1 { n.pushed } else { n.grown }
+    let all = to.untracked().copy()
+    for f in feet {
+      all.push(f)
+      f.reads.push((n, i))
+      let left : Array[(ReshapeNode, Int)] = []
+      for e in f.left {
+        if e.1 != i || e.0.v.id() != n.v.id() {
+          left.push(e)
+        }
+      }
+      // (new to it, and it on its way for an act before: that much is none of this one's)
+      if left.length() == f.left.length() {
+        by = by - f.was
+      }
+      f.left = left
+    }
+    to.set(all)
+  }
+  if feet.length() > 0 || by != 0.0 {
+    m_reshape_taken(n, i, d, at)
+  }
+  if !went && m_reshape_apart(rest, 0.0) {
+    m_reshape_way(n, i, by, spec, at)
+  } else {
+    m_reshape_back(n, i, by, spec, at)
+  }
+}
+
+///| `d` of what `n` moved down (`i` `1`; of what it grew, `5`) for the act at `at` seen to.
+fn m_reshape_taken(n : ReshapeNode, i : Int, d : Double, at : Double) -> Unit {
+  let (y, h) = if n.taken.0 == at { (n.taken.1, n.taken.2) } else { (0.0, 0.0) }
+  n.taken = if i == 1 { (at, d, h) } else { (at, y, d) }
+}
+
+///| Way `i` of `n` from `by` further off than it is, for the feet it goes with or no more (`m_reshape_way`): on the tempo it
+///| goes on, else on `spec`, as it feels (`ReshapeFoot::felt`).
+fn m_reshape_back(n : ReshapeNode, i : Int, by : Double, spec : motion::Spec, at : Double) -> Unit {
+  let w = n.ways[i]
+  let to = w.value_at(at) + by
+  if by == 0.0 {
+    return
+  }
+  if !w.goes_at(at) {
+    n.specs[i] = spec
+  }
+  if m_reshape_apart(to, 0.0) || w.goes_at(at) && m_reshape_apart(by, 0.0) {
+    desktop_tokens::put_way_at(w, n.v, to, 0.0, n.specs[i], at, reach=1.0, lands=false, felt=true)
+  } else {
+    w.put(0.0)
+  }
+}
+
+///| What the feet that turned in this change push, each with them: up from each, box by box, as long as the box comes out
+///| another height. In each, what stands under one and moved as it grew goes with its foot, and so does the box's own
+///| foot where it grew as much; what stands beside it did not move, and stays; what moved otherwise (one centred beside
+///| it) goes from where it was, as for any act.
+fn m_reshape_feet_go() -> Unit {
+  let feet = m_reshape_feet.copy()
+  m_reshape_feet.clear()
+  // (all of them there at once: nothing sets out for them)
+  let mut goes = false
+  // (the tempo of what goes a way of its own for them: that of the first on its way)
+  let mut spec = feet[0].felt()
+  for f in feet {
+    if !goes && f.way.ends_at() >= 0.0 {
+      goes = true
+      spec = f.felt()
+    }
+  }
+  let boxes : Array[ReshapeBox] = []
+  let by : Map[String, Int] = Map::new()
+  // (how many of them each box holds: as tall as it was, one of two may have grown what the other shrank)
+  let holds : Map[String, Int] = Map::new()
+  for f in feet {
+    let mut up = f.on.parent()
+    while up is Some(u) {
+      let k = m_reshape_key(u)
+      holds.set(k, holds.get(k).unwrap_or(0) + 1)
+      up = u.parent()
+    }
+  }
+  for f in feet {
+    // (what it moved till now let go of: taken up again as it is found to be pushed)
+    for e in f.reads {
+      let (n, i) = e
+      let of = if i == 1 { n.pushed } else { n.grown }
+      let still : Array[ReshapeFoot] = []
+      for g in of.untracked() {
+        if g.on.id() != f.on.id() {
+          still.push(g)
+        }
+      }
+      of.set(still)
+    }
+    f.left = f.reads
+    f.reads = []
+    guard f.on.alive() && f.on.was_placed() else { continue }
+    // (the boxes round it, as far as they came out another height)
+    let round : Array[(view::View, Double)] = []
+    let mut node = Some(f.on)
+    while node is Some(v) {
+      let grew = m_reshape_turned(v).1
+      round.push((v, grew))
+      let goes_on = m_reshape_apart(grew, 0.0) || holds.get(m_reshape_key(v)).unwrap_or(0) > 1 && !m_reshape_scrolls(v, f.on)
+      node = if goes_on && !m_reshape_listed(v) { m_reshape_holder(v) } else { None }
+    }
+    for i, e in round {
+      let k = m_reshape_key(e.0)
+      if by.get(k) is None {
+        by.set(k, boxes.length())
+        boxes.push(ReshapeBox::{ v: e.0, deep: m_reshape_deep(e.0), makes: i == 0, grew: e.1, feet: if i == 0 { [f] } else { [] }, part: if i == 0 { e.1 } else { 0.0 } })
+      }
+    }
+  }
+  // (what is held before what holds it)
+  for i = 1; i < boxes.length(); i = i + 1 {
+    let b = boxes[i]
+    let mut j = i - 1
+    while j >= 0 && boxes[j].deep < b.deep {
+      boxes[j + 1] = boxes[j]
+      j = j - 1
+    }
+    boxes[j + 1] = b
+  }
+  for i, b in boxes {
+    by.set(m_reshape_key(b.v), i)
+  }
+  for up in boxes {
+    let at = up.v.cause_at()
+    let all : Array[view::View] = []
+    for k in up.v.kids() {
+      m_reshape_parts_of(k, all)
+    }
+    let parts : Array[ReshapePart] = []
+    let mut scrolls = false
+    let mut holds_one = false
+    for v in all {
+      let own = by.get(m_reshape_key(v)).unwrap_or(-1)
+      if own >= 0 {
+        holds_one = true
+        scrolls = scrolls || m_reshape_scrolls(up.v, v)
+      }
+      if v.was_placed() {
+        let (x, y, w, h) = v.laid_place_now()
+        let (down, grew) = m_reshape_turned(v)
+        parts.push(ReshapePart::{ v, x, y, w, h, down, grew, own, feet: [], part: 0.0 })
+      }
+    }
+    if !holds_one {
+      continue
+    }
+    for k, p in parts {
+      // (what it scrolls stands where it is scrolled to: no move)
+      let p = if scrolls { ReshapePart::{ ..p, down: 0.0 } } else { p }
+      let (feet, part) = m_reshape_pushed_by(p, parts, boxes)
+      p.feet = feet
+      p.part = part
+      parts[k] = p
+    }
+    if !up.makes {
+      let (feet, part) = m_reshape_foot_of(up, parts, boxes, scrolls)
+      up.feet = feet
+      up.part = part
+    }
+    for p in parts {
+      guard m_reshape_free(p.v) else { continue }
+      // (its own foot: that of the box it is, or of the one it is as tall as)
+      let (whose, theirs) = if p.own >= 0 {
+        (boxes[p.own].feet, boxes[p.own].part)
+      } else if m_reshape_apart(p.grew, 0.0) && !m_reshape_apart(p.grew, up.grew) {
+        (up.feet, up.part)
+      } else {
+        ([], 0.0)
+      }
+      if p.feet.length() == 0 && whose.length() == 0 && !m_reshape_apart(p.down, 0.0) && !m_reshape_apart(p.grew, 0.0) {
+        continue
+      }
+      let n = m_reshape_node(p.v)
+      let went = n.at == at
+      // (all of them there at once: nothing sets out for them)
+      if goes || went {
+        m_reshape_takes(n, 1, p.feet, p.part, p.down, went, spec, at)
+        m_reshape_takes(n, 5, whose, theirs, p.grew, went, spec, at)
+      }
+    }
+  }
+  // (what they push no more goes on from where it is)
+  for f in feet {
+    for e in f.left {
+      let (n, i) = e
+      let at = n.v.cause_at()
+      if n.v.alive() && (goes || n.at == at) {
+        m_reshape_back(n, i, f.was, f.felt(), at)
+      }
+    }
+    f.left = []
+  }
+}
+
+///| Whether `up` is what scrolls `v` next.
+fn m_reshape_scrolls(up : view::View, v : view::View) -> Bool {
+  v.scroll_holding() is Some(s) && s.shown_by() is Some(h) && h.id() == up.id()
+}
+
+///| How far off where it is laid out `v` is drawn down now for the acts under way round it (none of its own), up to what
+///| scrolls it, and when the last of them is over. `told`: asked as an act is told, `v` still where it was before it: what
+///| that act sent already is none of it.
+fn reshape_carried(v : view::View, told~ : Bool = false) -> (Double, Double) {
+  let mut off = 0.0
+  let mut ends = -1.0
+  let at = v.cause_at()
+  let top = match v.scroll_holding() {
+    Some(s) => s.shown_by()
+    None => None
+  }
+  let mut node = Some(v)
+  while node is Some(u) {
+    if top is Some(t) && t.id() == u.id() {
+      break
+    }
+    if m_reshape_nodes.get(m_reshape_key(u)) is Some(n) {
+      if told && n.sent.0 == at {
+        off = off - n.sent.1
+      }
+      let ways = [n.ways[1]]
+      for f in n.pushed.untracked() {
+        ways.push(f.way)
+      }
+      for w in ways {
+        if w.goes_at(at) {
+          off = off + w.value_at(at)
+          ends = if w.ends_at() > ends { w.ends_at() } else { ends }
+        }
+      }
+    }
+    node = u.parent()
+  }
+  (off, ends)
 }
 
 ///| How much wider than it is laid out `v`'s ground is drawn as it goes for an act, on the frame of the node asked for:

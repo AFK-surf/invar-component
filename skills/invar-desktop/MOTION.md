@@ -225,6 +225,10 @@ root at that moment:
   from where it was drawn to its place;
 - what the card holds and said to go with it (`Reshape::rides`) does the same.
 
+What moves the lines it holds itself (`LineColumn`, `m_lines.pion`) gives no card: it says where its foot is drawn,
+where that goes and how fast (`ReshapeFoot`). What stands under it, and the foot of each box round it, reads that one
+way, so none of it is ever apart from the last line; what the change did not push stays where it is.
+
 Nothing is laid out on a frame of its way, nothing is drawn at rest, a second change on its way goes on from where
 each node is drawn. This recipe compiles and passes `assert_240hz_budget` opened, folded and turned back mid-way:
 

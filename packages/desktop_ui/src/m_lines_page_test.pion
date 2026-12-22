@@ -1,0 +1,736 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A column in a page: groups of lines, a title and its own each, folding; what is made of each line.
+struct PageColumn {
+  lines : LineColumn
+  many : Array[Int]
+  folded : signals::Signal[Array[Int]]
+  turns : signals::Signal[Int]
+  made : Map[Int, view::View]
+  // (how many lines were ever made)
+  ever : signals::Ref[Int]
+}
+
+///| What stands down a page, each at the foot of the one before, `over` further: a box, or a column's lines.
+enum PageStands {
+  PageBox(String, view::View, Double)
+  PageLines(PageColumn, Double)
+}
+
+///| A page `240 × 600` in one scroll area: what is made in it, what stands down it in order, what stands still beside.
+struct LinesPage {
+  t : ui::Tester
+  tree : view::Tree
+  scroll : view::Scroll
+  card : view::View
+  stands : Array[PageStands]
+  mut still : Array[view::View]
+  // (how near each is to the foot of the one before: a pixel is half a point, each carried by whole ones)
+  mut near : Double
+}
+
+///| A column of `many` lines a group in `parent`.
+fn lines_page_column(parent : view::View, many : Array[Int]) -> PageColumn {
+  let folded : signals::Signal[Array[Int]] = signals::signal([])
+  let turns = signals::signal(0)
+  let made : Map[Int, view::View] = Map::new()
+  let ever = signals::ref_new(0)
+  let group : Array[Int] = []
+  for g, n in many {
+    for _i in 0..<(n + 1) {
+      group.push(g)
+    }
+  }
+  let table = fn() {
+    let out = LineTable::new()
+    for g, n in many {
+      let away = folded.get().contains(g)
+      out.line(if g > 0 { 32.0 } else { 20.0 })
+      for _i in 0..<n {
+        if away { out.folded() } else { out.line(30.0) }
+      }
+    }
+    out
+  }
+  let lines = LineColumn::new(table~, data=fn() { 0 }, act=fn() { if folded.get().length() == 0 { 0 } else { turns.get() } }, keys=LineKeys::{
+    key: fn(i) { "\{i}" },
+    find: fn(k) { k.to_int().unwrap_or(-1) },
+    takes: fn(_i) { true },
+    up: fn(_i) { -1 },
+    chosen: fn() { "" },
+    chosen_at: fn() { -1 },
+  })
+  let _ = parent.box(fn(all : view::View) -> Unit {
+    lines_in(all, lines, item=fn(i) { i }, key=fn(i) { "\{i}" }, part=fn(i) { "\{group[i]}" }, row=fn(slot, line) {
+      let i = line.untracked().of
+      ever.v = ever.v + 1
+      made.set(i, slot)
+      let _ = slot.owns(fn() { if made.get(i) is Some(v) && v.id() == slot.id() { made.remove(i) } })
+      lines.holds(slot, line)
+      let _ = focus_ring_on(slot, by=slot, inside=true).focusable(view::Live::Is(true)).ground(view::Live::By(fn() { desktop_tokens::theme(slot).canvas }))
+      lines.takes_keys(slot, line)
+    })
+  })
+  PageColumn::{ lines, many, folded, turns, made, ever }
+}
+
+///| A box `tall` (followed) in `parent`.
+fn lines_page_box(parent : view::View, tall : () -> Double) -> view::View {
+  parent.box(fn(b : view::View) -> Unit {
+    let _ = b.shrink(view::Live::Is(0.0)).height(view::Live::By(fn() { Some(tall()) })).ground(view::Live::By(fn() { desktop_tokens::theme(b).canvas }))
+  })
+}
+
+///| The page `build` makes, saying what stands down it. `listed`: one row of a windowed list. `cover`: how much of its
+///| top something of the page's lies over. `feel`: how its motion feels.
+fn lines_page(build : (view::View) -> Array[PageStands], listed~ : Bool = false, cover~ : Double = 0.0, rtl~ : Bool = false, feel~ : desktop_tokens::MotionFeel = desktop_tokens::MotionFeel::Restrained) -> LinesPage {
+  let scroll = view::Scroll::new()
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let stands : signals::Ref[Array[PageStands]] = signals::ref_new([])
+  let body = fn(p : view::View) -> Unit { stands.v = build(p) }
+  let page = fn(p : view::View) -> Unit {
+    desktop_tokens::motion_feel_ctx.provide(p, view::Live::Is(feel))
+    let _ = p.lines_up(view::Live::Is(Some(view::Along::Start)))
+    let _ = p.box(fn(card : view::View) -> Unit {
+      held.v = Some(card)
+      let _ = card.fixed(240.0, 600.0)
+      if listed {
+        let _ = card.box(fn(list : view::View) -> Unit {
+          let _ = list.fill().scrolls_window(scroll, fn() { [0, 1] }, fn(v : view::View, k : Int) -> Unit {
+            if k == 1 { body(v) } else { let _ = lines_page_box(v, fn() { 100.0 }) }
+          }, est=100.0)
+        })
+      } else if cover > 0.0 {
+        let _ = card.box(fn(area : view::View) -> Unit {
+          let _ = gives_way(area).scrolls(scroll, body, top_covered=fn() { cover })
+        })
+      } else {
+        let _ = ScrollArea(card, scroll~, children=body)
+      }
+    })
+  }
+  let preset = test_support_preset()
+  let t = ui::Tester::tree(test_support_window(preset, fn(p) {
+    if rtl { let _ = DirectionProvider(p, dir=fn() { TextDirection::Rtl }, children=page) } else { page(p) }
+  }), w=1280.0, h=800.0, dark=false, platform=0)
+  // (a header growing at once is one)
+  t.motion_unjudged(true)
+  let _ = t.frame_as_host()
+  t.set_frame_period(1000.0 / 240.0)
+  guard held.v is Some(card) && ui::view_tree() is Some(tree) else { abort("no page") }
+  LinesPage::{ t, tree, scroll, card, stands: stands.v, still: [], near: 0.6 }
+}
+
+///| A box `head` tall over a column of `many`, `700` under it.
+fn lines_page_plain(many : Array[Int], head~ : () -> Double = fn() { 300.0 }, listed~ : Bool = false, cover~ : Double = 0.0, rtl~ : Bool = false) -> (LinesPage, PageColumn) {
+  let held : signals::Ref[Option[PageColumn]] = signals::ref_new(None)
+  let s = lines_page(fn(p) {
+    let over = lines_page_box(p, head)
+    let c = lines_page_column(p, many)
+    held.v = Some(c)
+    let under = lines_page_box(p, fn() { 700.0 })
+    [PageStands::PageBox("head", over, 0.0), PageStands::PageLines(c, 0.0), PageStands::PageBox("under", under, 0.0)]
+  }, listed~, cover~, rtl~)
+  guard held.v is Some(c) else { abort("no column") }
+  (s, c)
+}
+
+///| Group `g` of each of `of` folded or opened, one act.
+fn lines_page_turn(of : Array[(PageColumn, Int)]) -> Unit {
+  view::transition(fn() {
+    for e in of {
+      let (c, g) = e
+      let out : Array[Int] = []
+      for k in c.folded.untracked() {
+        if k != g {
+          out.push(k)
+        }
+      }
+      if out.length() == c.folded.untracked().length() {
+        out.push(g)
+      }
+      c.folded.set(out)
+      c.turns.set(c.turns.untracked() + 1)
+    }
+  })
+}
+
+///| Scrolled `by` further.
+fn LinesPage::scrolls(self : LinesPage, by : Double) -> Unit {
+  self.scroll.put(signals::untracked(fn() { self.scroll.drawn_now() }) + by)
+}
+
+///| Where all that stands down the page is drawn in the last frame, by name, in order, and how far under the one before
+///| it is to stand; a box from its ground's top to its ground's foot.
+fn LinesPage::drawn(self : LinesPage) -> Array[(String, Double, Double, Double)] {
+  let at : Map[String, view::Drawn] = Map::new()
+  for d in self.t.drawn() {
+    at.set("\{d.id.at}:\{d.id.gen}", d)
+  }
+  let out : Array[(String, Double, Double, Double)] = []
+  let says = fn(name : String, v : view::View, over : Double) {
+    if at.get("\{v.id().at}:\{v.id().gen}") is Some(d) {
+      let g = self.tree.ground_drawn_of(d.id)
+      if d.h + g.dh > 0.0 {
+        out.push((name, d.y + g.dy, d.y + g.dy + d.h + g.dh, over))
+      }
+    }
+  }
+  for n, s in self.stands {
+    match s {
+      PageBox(name, v, over) => says(name, v, over)
+      PageLines(c, over) => {
+        let mut total = 0
+        for k in c.many {
+          total = total + k + 1
+        }
+        let mut first = true
+        for i in 0..<total {
+          if !(c.lines.apart is Some(a) && a.i == i) && c.made.get(i) is Some(v) {
+            says("\{n}.\{i}", v, if first { over } else { 0.0 })
+            first = false
+          }
+        }
+      }
+    }
+  }
+  out
+}
+
+///| All that is in sight of the page is filled, each at the foot of the one before.
+fn LinesPage::whole(self : LinesPage, label : String) -> Array[(String, Double, Double, Double)] {
+  let (_, cy, _, ch) = self.card.rect()
+  let all = self.drawn()
+  let mut foot = -1.0e9
+  let mut last = "nothing"
+  for e in all {
+    let (name, y0, y1, over) = e
+    if y1 <= cy || y0 >= cy + ch {
+      // (past what is in sight, on its own side of it)
+      if y1 <= cy {
+        foot = y1
+        last = name
+      }
+      continue
+    }
+    // (what a list's rows over the page hold is no part of it)
+    if foot > cy - 0.6 || last != "nothing" && y0 > cy + over + 0.6 {
+      debug_assert((y0 - foot - over).abs() < self.near, "\{label}: \{name} at \{y0}, \{last} over it ends at \{foot}")
+    }
+    foot = y1
+    last = name
+  }
+  debug_assert(foot > cy + ch - 0.6, "\{label}: nothing under \{last}, that ends at \{foot}")
+  all
+}
+
+///| `act`, then `n` frames, `each` before one, `after` once it is drawn: whole on every one, nothing laid out past the first (but `lays`), nothing
+///| in sight going further than `most` between two, what stands beside not at all, the picture at rest after.
+fn LinesPage::walk(self : LinesPage, label : String, act : () -> Unit, n~ : Int = 200, most~ : Double = 40.0, lays~ : Bool = false, each~ : (Int) -> Unit = fn(_f) { () }, after~ : () -> Unit = fn() { () }) -> Unit {
+  let (_, cy, _, ch) = self.card.rect()
+  let stood = fn() {
+    let out : Array[(Double, Double, Double, Double)] = []
+    for d in self.t.drawn() {
+      for v in self.still {
+        if d.id == v.id() {
+          let g = self.tree.ground_drawn_of(d.id)
+          out.push((d.x + g.dx, d.y + g.dy, d.w + g.dw, d.h + g.dh))
+        }
+      }
+    }
+    out
+  }
+  let still = stood()
+  let mut was = self.drawn()
+  act()
+  for f in 0..<n {
+    each(f)
+    if !self.t.frame_as_host() {
+      continue
+    }
+    let p = self.t.frame_perf()
+    debug_assert(f == 0 || lays || p.laid == 0 && p.tree_laid < 8, "\{label}: laid out on frame \{f}: \{p.laid} \{p.tree_laid}")
+    let now = self.whole("\{label}, frame \{f}")
+    let at : Map[String, Double] = Map::new()
+    for e in was {
+      at.set(e.0, e.1)
+    }
+    for e in now {
+      if at.get(e.0) is Some(y) && (y > cy && y < cy + ch || e.1 > cy && e.1 < cy + ch) {
+        debug_assert((e.1 - y).abs() < most, "\{label}: \{e.0} from \{y} to \{e.1} on frame \{f}")
+      }
+    }
+    debug_assert(stood() == still, "\{label}: what stands beside it moved on frame \{f}")
+    was = now
+    after()
+  }
+}
+
+test "lines in a page: those in sight alone are made, wherever the column stands in it, scrolled to, away from and back; a windowed list's row the same" {
+  for listed in [false, true] {
+    let (s, c) = lines_page_plain([1000, 4], listed~)
+    let _ = s.whole("first")
+    debug_assert(c.made.length() < 16, "\{c.made.length()} made at first")
+    debug_assert(c.ever.v < 40, "\{c.ever.v} ever made at first")
+    s.walk("scrolled", fn() { () }, n=240, lays=true, each=fn(_f) { s.scrolls(25.0) })
+    debug_assert(c.made.length() < 30, "\{c.made.length()} made scrolled")
+    s.walk("far", fn() { s.scrolls(20000.0) }, n=2, lays=true, most=1.0e9)
+    debug_assert(c.made.length() < 30, "\{c.made.length()} made far down")
+    s.walk("away from it", fn() { s.scrolls(1.0e6) }, n=2, lays=true, most=1.0e9)
+    debug_assert(c.made.length() < 6, "\{c.made.length()} made out of sight")
+    let ever = c.ever.v
+    s.walk("still away", fn() { () }, n=20, each=fn(_f) { s.scrolls(-1.0) })
+    assert_eq(c.ever.v, ever)
+    s.walk("back", fn() { s.scroll.put(0.0) }, n=2, lays=true, most=1.0e9)
+    assert_eq(test_support_idle(s.t), 0)
+  }
+}
+
+test "lines in a page: folding and opening, what stands under goes with the foot, at it on every frame, however many fold; again on the way, wheeled on the way; right to left too" {
+  for rtl in [false, true] {
+    let (s, c) = lines_page_plain([3, 4, 5], rtl~)
+    s.walk("a few", fn() { lines_page_turn([(c, 1)]) })
+    s.walk("opened", fn() { lines_page_turn([(c, 1)]) }, n=12)
+    s.walk("turned back", fn() { lines_page_turn([(c, 1)]) }, n=12)
+    s.walk("another meanwhile", fn() { lines_page_turn([(c, 2)]) }, n=9)
+    s.walk("all of it back", fn() { lines_page_turn([(c, 1), (c, 2)]) })
+    assert_eq(test_support_idle(s.t), 0)
+  }
+  let (s, c) = lines_page_plain([1000, 4])
+  s.walk("a thousand", fn() { lines_page_turn([(c, 0)]) })
+  s.walk("a thousand opened", fn() { lines_page_turn([(c, 0)]) })
+  s.walk("wheeled", fn() { lines_page_turn([(c, 0)]) }, most=80.0, lays=true, each=fn(f) { if f == 8 || f == 14 { s.scrolls(40.0) } })
+  assert_eq(test_support_idle(s.t), 0)
+}
+
+test "lines in a page: what folds over what is in sight moves none of that, nor where all of the column is over it" {
+  let (s, c) = lines_page_plain([40, 40, 40])
+  s.walk("down", fn() { s.scroll.put(2000.0) }, n=2, lays=true, most=1.0e9)
+  s.walk("folded over it", fn() { lines_page_turn([(c, 0)]) }, most=0.6)
+  s.walk("opened over it", fn() { lines_page_turn([(c, 0)]) }, most=0.6)
+  s.walk("past it", fn() { s.scroll.put(s.scroll.most()) }, n=2, lays=true, most=1.0e9)
+  s.walk("folded, gone by", fn() { lines_page_turn([(c, 0)]) }, most=0.6)
+  s.walk("opened, gone by", fn() { lines_page_turn([(c, 0)]) }, most=0.6)
+}
+
+test "lines in a page: a box over it grown at once, at rest and as it folds: filled on that very frame" {
+  let head = signals::signal(300.0)
+  let (s, c) = lines_page_plain([1000, 4], head=fn() { head.get() })
+  s.walk("down", fn() { s.scroll.put(6000.0) }, n=2, lays=true, most=1.0e9)
+  s.walk("grown", fn() { head.set(400.0) }, n=3, most=101.0)
+  s.walk("shrunk", fn() { head.set(100.0) }, n=3, most=301.0)
+  s.walk("up", fn() { s.scroll.put(0.0) }, n=2, lays=true, most=1.0e9)
+  s.walk("grown as it folds", fn() { lines_page_turn([(c, 0)]) }, lays=true, most=330.0, each=fn(f) { if f == 10 { head.set(300.0) } })
+}
+
+test "lines in a page: the keys go to lines not made, to its ends, each in sight, its ring whole; clear of what lies over the page's top" {
+  for cover in [0.0, 40.0] {
+    let (s, c) = lines_page_plain([1000, 4], cover~)
+    let (_, cy, _, ch) = s.card.rect()
+    let on = fn(want : Int, label : String) {
+      let _ = s.t.frame_as_host()
+      debug_assert(c.lines.on.untracked() == "\{want}", "\{label}: on \{c.lines.on.untracked()}")
+      guard c.made.get(want) is Some(v) else { abort("\{label}: not made") }
+      let (_, y, _, h) = v.rect()
+      debug_assert(signals::untracked(fn() { v.focused() }), "\{label}: no focus")
+      debug_assert(y > cy + cover - 0.6 && y + h < cy + ch + 0.6, "\{label}: at \{y}")
+      let bad = desktop_audit::focus_ring_faults(s.t)
+      debug_assert(bad.length() == 0, "\{label}: \{bad.join("; ")}")
+      let _ = s.whole(label)
+    }
+    s.t.tab()
+    on(0, "Tab")
+    for i in 1..<60 {
+      s.t.key(ui::key_code_down)
+      on(i, "down")
+    }
+    s.t.key(ui::key_code_end)
+    on(1005, "End")
+    for i in 1..<30 {
+      s.t.key(ui::key_code_up)
+      on(1005 - i, "up")
+    }
+    s.t.key(ui::key_code_home)
+    on(0, "Home")
+  }
+}
+
+test "lines in a page: in a card, its ground goes with the column's foot, and what stands under the card" {
+  for n in [4, 1000] {
+    let held : signals::Ref[Option[PageColumn]] = signals::ref_new(None)
+    let s = lines_page(fn(p) {
+      let head = lines_page_box(p, fn() { 60.0 })
+      let card = p.box(fn(card : view::View) -> Unit {
+        let _ = surface(card, SurfaceKind::Raised).padding(view::Live::Is((8.0, 8.0, 8.0, 8.0))).shrink(view::Live::Is(0.0))
+        let _ = card.box(fn(inner : view::View) -> Unit { held.v = Some(lines_page_column(inner, [3, n, 2])) })
+      })
+      let under = lines_page_box(p, fn() { 700.0 })
+      [PageStands::PageBox("head", head, 0.0), PageStands::PageBox("card", card, 0.0), PageStands::PageBox("under", under, 0.0)]
+    })
+    guard held.v is Some(c) else { abort("no column") }
+    // (the card's foot as far under the last line as it is laid out)
+    let foot = fn() {
+      let mut card = 0.0
+      let mut last = 0.0
+      for e in s.drawn() {
+        if e.0 == "card" {
+          card = e.2
+        }
+      }
+      let of = LinesPage::{ ..s, stands: [PageStands::PageLines(c, 0.0)] }
+      for e in of.drawn() {
+        last = if e.2 > last { e.2 } else { last }
+      }
+      debug_assert(card > 624.0 || (card - last - 8.0).abs() < 0.6, "the card ends at \{card}, its last line at \{last}")
+    }
+    s.walk("in a card of \{n}", fn() { lines_page_turn([(c, 1)]) }, after=foot)
+    s.walk("in a card of \{n}, opened", fn() { lines_page_turn([(c, 1)]) }, n=12, after=foot)
+    s.walk("in a card of \{n}, back", fn() { lines_page_turn([(c, 1)]) }, after=foot)
+    assert_eq(test_support_idle(s.t), 0)
+  }
+}
+
+test "lines in a page: what stands beside the column, over its foot and under it, stays; what stands under both goes" {
+  for n in [8, 1000] {
+    let held : signals::Ref[Option[PageColumn]] = signals::ref_new(None)
+    let beside : Array[view::View] = []
+    let s = lines_page(fn(p) {
+      let mut col = p
+      let row = p.box(fn(row : view::View) -> Unit {
+        let _ = row.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Start))).shrink(view::Live::Is(0.0))
+        col = row.box(fn(l : view::View) -> Unit {
+          let _ = l.width(view::Live::Is(Some(120.0)))
+          held.v = Some(lines_page_column(l, [1, n, 2]))
+        })
+        let _ = row.box(fn(side : view::View) -> Unit {
+          let _ = side.width(view::Live::Is(Some(80.0)))
+          for _i in 0..<3 {
+            beside.push(lines_page_box(side, fn() { 30.0 }))
+          }
+        })
+      })
+      let _ = row
+      let under = lines_page_box(p, fn() { 700.0 })
+      guard held.v is Some(c) else { abort("no column") }
+      [PageStands::PageLines(c, 0.0), PageStands::PageBox("under", under, 0.0)]
+    })
+    s.still = beside
+    guard held.v is Some(c) else { abort("no column") }
+    s.walk("beside \{n}", fn() { lines_page_turn([(c, 1)]) })
+    s.walk("beside \{n}, opened", fn() { lines_page_turn([(c, 1)]) })
+  }
+}
+
+test "lines in a page: two columns in one act and one after the other: each thing moved once, no gap nor overlap" {
+  for many in [[3, 4], [3, 1000]] {
+    let held : Array[PageColumn] = []
+    let s = lines_page(fn(p) {
+      let head = lines_page_box(p, fn() { 40.0 })
+      held.push(lines_page_column(p, many))
+      let between = lines_page_box(p, fn() { 50.0 })
+      held.push(lines_page_column(p, many))
+      let under = lines_page_box(p, fn() { 700.0 })
+      [
+        PageStands::PageBox("head", head, 0.0),
+        PageStands::PageLines(held[0], 0.0),
+        PageStands::PageBox("between", between, 0.0),
+        PageStands::PageLines(held[1], 0.0),
+        PageStands::PageBox("under", under, 0.0),
+      ]
+    })
+    // (one carried by the other, each by whole pixels)
+    s.near = 1.1
+    let (a, b) = (held[0], held[1])
+    let n = many[1]
+    // (what is under both goes as fast as the two together)
+    s.walk("both of \{n}", fn() { lines_page_turn([(a, 1), (b, 1)]) }, most=80.0)
+    s.walk("both of \{n}, opened", fn() { lines_page_turn([(a, 1), (b, 1)]) }, most=80.0)
+    s.walk("one of \{n}", fn() { lines_page_turn([(a, 1)]) }, n=10, most=80.0)
+    s.walk("then the other", fn() { lines_page_turn([(b, 1)]) }, most=80.0)
+    s.walk("one opened, on", fn() { lines_page_turn([(a, 1)]) }, n=10, most=80.0)
+    s.walk("one folded, one opened", fn() { lines_page_turn([(a, 1), (b, 1)]) }, most=80.0)
+    s.walk("a few of the one over", fn() { lines_page_turn([(a, 0)]) })
+    s.walk("a few of both", fn() { lines_page_turn([(a, 0), (b, 0)]) }, n=9, most=80.0)
+    s.walk("and back", fn() { lines_page_turn([(a, 0), (b, 0)]) }, most=80.0)
+    assert_eq(test_support_idle(s.t), 0)
+  }
+}
+
+test "lines in a page: a few folded at the head of a column longer than what is in sight: its foot, far down, goes by as much and no more; wheeled on the way" {
+  let held : signals::Ref[Option[PageColumn]] = signals::ref_new(None)
+  let seen : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let s = lines_page(fn(p) {
+    let card = p.box(fn(card : view::View) -> Unit {
+      let _ = surface(card, SurfaceKind::Raised).shrink(view::Live::Is(0.0))
+      held.v = Some(lines_page_column(card, [3, 100, 2]))
+    })
+    seen.v = Some(card)
+    let under = lines_page_box(p, fn() { 700.0 })
+    guard held.v is Some(c) else { abort("no column") }
+    [PageStands::PageLines(c, 0.0), PageStands::PageBox("under", under, 0.0)]
+  })
+  guard held.v is Some(c) && seen.v is Some(card) else { abort("no column") }
+  let foot = fn() {
+    for d in s.t.drawn() {
+      if d.id == card.id() {
+        return d.y + d.h + s.tree.ground_drawn_of(d.id).dh
+      }
+    }
+    abort("no card")
+  }
+  let mut was = foot()
+  let goes = fn(label : String) {
+    fn() {
+      let now = foot()
+      debug_assert((now - was).abs() < 40.0, "\{label}: the card's foot from \{was} to \{now}")
+      was = now
+    }
+  }
+  s.walk("folds", fn() { lines_page_turn([(c, 0)]) }, after=goes("folds"))
+  s.walk("opens", fn() { lines_page_turn([(c, 0)]) }, n=8, after=goes("opens"))
+  s.walk("turned back", fn() { lines_page_turn([(c, 0)]) }, after=goes("turned back"))
+  s.walk("opens, wheeled", fn() { lines_page_turn([(c, 0)]) }, lays=true, most=230.0, each=fn(f) { if f == 5 { s.scrolls(180.0) } })
+  s.walk("folds, wheeled to its foot", fn() { lines_page_turn([(c, 0)]) }, lays=true, most=1.0e9, each=fn(f) { if f == 5 { s.scrolls(2700.0) } })
+  assert_eq(test_support_idle(s.t), 0)
+}
+
+test "lines in a page: what is over a column grown, or folded, in the act that folds or opens it: all under it at its foot on every frame, however it feels" {
+  for e in [(false, desktop_tokens::MotionFeel::Restrained), (true, desktop_tokens::MotionFeel::Restrained), (false, desktop_tokens::MotionFeel::Lively), (true, desktop_tokens::MotionFeel::Lively)] {
+    let (section, feel) = e
+    let held : signals::Ref[Option[PageColumn]] = signals::ref_new(None)
+    let tall = signals::signal(200.0)
+    let open = signals::signal(true)
+    let s = lines_page(fn(p) {
+      let over = if section {
+        Collapsible(p, title=fn() { "Over it" }, open=fn() { open.get() }, on_toggle=fn(v) { open.set(v) }, children=fn(b : view::View) -> Unit { let _ = lines_page_box(b, fn() { 200.0 }) })
+      } else {
+        lines_page_box(p, fn() { tall.get() })
+      }
+      let c = lines_page_column(p, [2, 1000, 2])
+      held.v = Some(c)
+      let under = lines_page_box(p, fn() { 700.0 })
+      [PageStands::PageBox("over", over, 0.0), PageStands::PageLines(c, 0.0), PageStands::PageBox("under", under, 0.0)]
+    }, feel~)
+    // (a column at its foot carried by whole pixels, twice)
+    s.near = 1.1
+    guard held.v is Some(c) else { abort("no column") }
+    let turn = fn() { if section { open.set(!open.untracked()) } else { tall.set(300.0 - tall.untracked()) } }
+    let both = fn(g : Int) {
+      fn() {
+        view::transition(fn() {
+          turn()
+          lines_page_turn([(c, g)])
+        })
+      }
+    }
+    let label = (if section { "section" } else { "head" }) + (if feel == desktop_tokens::MotionFeel::Lively { ", lively" } else { "" })
+    s.walk("\{label}: folds a thousand", both(1), most=80.0)
+    s.walk("\{label}: opens them", both(1), most=80.0)
+    s.walk("\{label}: folds a few", both(0), n=12, most=80.0)
+    s.walk("\{label}: back on the way", both(0), most=80.0)
+    s.walk("\{label}: it alone, then the column on its way", fn() { view::transition(turn) }, n=10, most=if section { 80.0 } else { 101.0 })
+    s.walk("\{label}: then the column", fn() { lines_page_turn([(c, 1)]) }, n=10, most=80.0)
+    s.walk("\{label}: and back", fn() { lines_page_turn([(c, 1)]) }, most=80.0)
+    assert_eq(test_support_idle(s.t), 0)
+  }
+}
+
+test "lines in a page: two columns side by side: what is under them goes with the longer's foot, whatever the other does as much" {
+  let a : signals::Ref[Option[PageColumn]] = signals::ref_new(None)
+  let b : signals::Ref[Option[PageColumn]] = signals::ref_new(None)
+  let s = lines_page(fn(p) {
+    let head = lines_page_box(p, fn() { 40.0 })
+    let _ = p.box(fn(row : view::View) -> Unit {
+      let _ = row.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+      for e in [(a, [1, 4, 1]), (b, [1, 4, 8])] {
+        let (held, many) = e
+        let _ = row.box(fn(side : view::View) -> Unit {
+          let _ = side.width(view::Live::Is(Some(120.0)))
+          held.v = Some(lines_page_column(side, many))
+        })
+      }
+    })
+    let under = lines_page_box(p, fn() { 700.0 })
+    guard b.v is Some(long) else { abort("no column") }
+    [PageStands::PageBox("head", head, 0.0), PageStands::PageLines(long, 0.0), PageStands::PageBox("under", under, 0.0)]
+  })
+  guard a.v is Some(a) && b.v is Some(b) else { abort("no column") }
+  s.walk("the short one on its way", fn() { lines_page_turn([(a, 1)]) }, n=9)
+  s.walk("back, the long one too", fn() { lines_page_turn([(a, 1), (b, 1)]) }, n=9)
+  s.walk("both again", fn() { lines_page_turn([(a, 1), (b, 1)]) })
+  s.walk("one folded, one opened", fn() { lines_page_turn([(a, 1), (b, 1)]) }, n=9)
+  s.walk("the short one alone", fn() { lines_page_turn([(a, 0)]) })
+  assert_eq(test_support_idle(s.t), 0)
+}
+
+test "lines in a page: a column beside a block taller than it, opened past it and folded again: what is under both never over the column" {
+  for n in [12, 1000] {
+    let held : signals::Ref[Option[PageColumn]] = signals::ref_new(None)
+    let under : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let s = lines_page(fn(p) {
+      let _ = p.box(fn(row : view::View) -> Unit {
+        let _ = row.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+        let _ = row.box(fn(side : view::View) -> Unit {
+          let _ = side.width(view::Live::Is(Some(120.0)))
+          held.v = Some(lines_page_column(side, [1, n]))
+        })
+        let _ = lines_page_box(row, fn() { 300.0 }).width(view::Live::Is(Some(120.0)))
+      })
+      under.v = Some(lines_page_box(p, fn() { 700.0 }))
+      []
+    })
+    guard held.v is Some(c) && under.v is Some(v) else { abort("no column") }
+    let (_, cy, _, ch) = s.card.rect()
+    // (how far under the last line in sight what is under both is drawn: `-1` where neither is)
+    let gap = fn() -> Double {
+      let mut foot = -1.0e9
+      let mut top = 1.0e9
+      for d in s.t.drawn() {
+        let g = s.tree.ground_drawn_of(d.id)
+        if d.id == v.id() {
+          top = d.y + g.dy
+        }
+        for i in 0..<(n + 3) {
+          if c.made.get(i) is Some(line) && line.id() == d.id && d.h + g.dh > 0.0 && d.y + g.dy + d.h + g.dh > foot {
+            foot = d.y + g.dy + d.h + g.dh
+          }
+        }
+      }
+      if foot >= cy + ch || top > cy + ch { 1.0e9 } else { top - foot }
+    }
+    for k in 0..<3 {
+      lines_page_turn([(c, 1)])
+      for f in 0..<(if k == 1 { 9 } else { 200 }) {
+        let _ = s.t.frame_as_host()
+        debug_assert(gap() > -0.6, "\{n}, turn \{k}, frame \{f}: over the last line by \{0.0 - gap()}")
+      }
+    }
+    assert_eq(test_support_idle(s.t), 0)
+  }
+}
+
+test "lines in a page: a column folded shorter than the block beside it, on the way of a fold before: what is under both stops at the block, never past it, however it feels" {
+  for feel in [desktop_tokens::MotionFeel::Restrained, desktop_tokens::MotionFeel::Lively] {
+    let held : signals::Ref[Option[PageColumn]] = signals::ref_new(None)
+    let beside : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let under : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let s = lines_page(fn(p) {
+      let _ = p.box(fn(row : view::View) -> Unit {
+        let _ = row.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+        let _ = row.box(fn(side : view::View) -> Unit {
+          let _ = side.width(view::Live::Is(Some(120.0)))
+          held.v = Some(lines_page_column(side, [1, 15, 1]))
+        })
+        beside.v = Some(lines_page_box(row, fn() { 200.0 }).width(view::Live::Is(Some(120.0))))
+      })
+      under.v = Some(lines_page_box(p, fn() { 700.0 }))
+      []
+    }, feel~)
+    guard held.v is Some(c) && beside.v is Some(block) && under.v is Some(v) else { abort("no column") }
+    let mut last = 1.0e9
+    for e in [(0, 6), (1, 240)] {
+      let (g, n) = e
+      lines_page_turn([(c, g)])
+      for f in 0..<n {
+        let _ = s.t.frame_as_host()
+        let mut foot = 0.0
+        let mut top = 1.0e9
+        for d in s.t.drawn() {
+          let at = s.tree.ground_drawn_of(d.id)
+          if d.id == block.id() { foot = d.y + at.dy + d.h + at.dh }
+          if d.id == v.id() { top = d.y + at.dy }
+        }
+        debug_assert(top == 1.0e9 || top > foot - 0.6, "\{g}, frame \{f}: over the block by \{foot - top}")
+        // (one way up, at no time back down)
+        debug_assert(top < last + 0.6, "\{g}, frame \{f}: down again from \{last} to \{top}")
+        last = top
+      }
+    }
+    assert_eq(test_support_idle(s.t), 0)
+  }
+}
+
+test "lines in a page: in a section that unfolds: the section alone moves; folded as it unfolds, all still at its foot" {
+  let held : signals::Ref[Option[PageColumn]] = signals::ref_new(None)
+  let open = signals::signal(false)
+  let s = lines_page(fn(p) {
+    let fold = Collapsible(p, title=fn() { "Lines" }, open=fn() { open.get() }, on_toggle=fn(v) { open.set(v) }, children=fn(b : view::View) -> Unit {
+      held.v = Some(lines_page_column(b, [3, 6, 2]))
+    })
+    let under = lines_page_box(p, fn() { 700.0 })
+    [PageStands::PageBox("section", fold, 0.0), PageStands::PageBox("under", under, 0.0)]
+  })
+  let turn = fn() { view::transition(fn() { open.set(!open.untracked()) }) }
+  let lines_still = fn() {
+    guard held.v is Some(c) else { abort("no column") }
+    for m in c.lines.moves {
+      debug_assert(m.y.target() == 0.0 && m.y.ends_at() < 0.0, "line \{m.i} goes on its own")
+    }
+  }
+  // (the column made in the act that opens the section the first time)
+  s.walk("unfolds", turn, after=lines_still)
+  guard held.v is Some(c) else { abort("no column") }
+  debug_assert(c.made.length() > 10, "\{c.made.length()} made")
+  s.walk("folds", turn, n=10, after=lines_still)
+  s.walk("unfolds again", turn, n=10, after=lines_still)
+  s.walk("folded as it unfolds", fn() { lines_page_turn([(c, 1)]) }, n=10)
+  s.walk("and both at once", fn() {
+    view::transition(fn() {
+      open.set(false)
+      lines_page_turn([(c, 1)])
+    })
+  })
+  s.walk("and both back", fn() {
+    view::transition(fn() {
+      open.set(true)
+      lines_page_turn([(c, 1)])
+    })
+  })
+  assert_eq(test_support_idle(s.t), 0)
+}
+
+test "lines in a page: carried as a section over it folds and unfolds: none in sight on the way is missing" {
+  let held : signals::Ref[Option[PageColumn]] = signals::ref_new(None)
+  let open = signals::signal(true)
+  let s = lines_page(fn(p) {
+    let fold = Collapsible(p, title=fn() { "Over it" }, open=fn() { open.get() }, on_toggle=fn(v) { open.set(v) }, children=fn(b : view::View) -> Unit { let _ = lines_page_box(b, fn() { 320.0 }) })
+    let c = lines_page_column(p, [1000, 2])
+    held.v = Some(c)
+    let under = lines_page_box(p, fn() { 700.0 })
+    [PageStands::PageBox("section", fold, 0.0), PageStands::PageLines(c, 0.0), PageStands::PageBox("under", under, 0.0)]
+  })
+  guard held.v is Some(c) else { abort("no column") }
+  let turn = fn() { view::transition(fn() { open.set(!open.untracked()) }) }
+  s.walk("folds", turn)
+  s.walk("unfolds", turn, n=12)
+  s.walk("folds again", turn)
+  debug_assert(c.made.length() < 30, "\{c.made.length()} made at rest")
+  s.walk("unfolds", turn, n=12)
+  s.walk("its own fold meanwhile", fn() { lines_page_turn([(c, 0)]) })
+  assert_eq(test_support_idle(s.t), 0)
+}
+
+test "lines in a page: turned back on the way, each goes on from where it is drawn as fast as it went" {
+  let (s, c) = lines_page_plain([3, 12, 5])
+  let ys : Array[Double] = []
+  let y = fn() {
+    for e in s.drawn() {
+      if e.0 == "under" && e.1 < 624.0 {
+        ys.push(e.1)
+      }
+    }
+  }
+  for n in [12, 7, 9, 200] {
+    let from = ys.length()
+    s.walk("turned", fn() { lines_page_turn([(c, 1)]) }, n~, after=y)
+    // (a step to the next no more unlike the one before than a spring turns it)
+    for i = if from > 2 { from } else { 3 }; i < ys.length(); i = i + 1 {
+      let (a, b) = (ys[i] - ys[i - 1], ys[i - 1] - ys[i - 2])
+      debug_assert((a - b).abs() < 3.0, "a step of \{b}, then \{a}, at \{i} of \{from}")
+    }
+  }
+}
