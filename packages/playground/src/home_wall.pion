@@ -57,11 +57,13 @@ fn HomeFace::file(self : HomeFace) -> (Int, String) {
   }
 }
 
-///| Its file asked for, once: as a look set in it is likely next, never before the page is up.
+///| Its file asked for, once: as a look set in it is likely next, never before the page is up. Its figures of one width
+///| are a copy of the file of their own, loaded as some are first set: a line of them is set at once, so the copy comes
+///| with the file, not in the middle of the circle, where every word on the page was set and drawn over for it.
 fn HomeFace::ready(self : HomeFace) -> Unit {
   let (slot, name) = self.file()
-  if name != "" && !ui::face_given(slot) {
-    let _ = ui::face_add(slot, "./faces/\{name}.woff2", weight=0)
+  if name != "" && !ui::face_given(slot) && ui::face_add(slot, "./faces/\{name}.woff2", weight=0) {
+    let _ = ui::words_ahead("0123456789", view::words_plain, 0.0, 1.0, tabular=Some(true), face=slot)
   }
 }
 
@@ -485,7 +487,23 @@ struct HomeTurn {
   mut busy : Bool
   mut stop : () -> Unit
   mut frame : Int
+  ///| Draws the letters of the look likeliest next while nothing moves (`HomeTurn::draws_ahead`), and whose were asked for.
+  mut drawn : (Bool, Int)
+  mut undraw : () -> Unit
 }
+
+///| How long (`ms`) after a look's face is asked for its letters are, and between one round and the next: by then what
+///| was asked for is in, or the letters are drawn as they come.
+let home_ahead_ms : Double = 200.0
+
+///|
+let home_ahead_rounds : Int = 2
+
+///| The most lines of words drawn ahead: what a wall shows first.
+let home_ahead_most : Int = 160
+
+///| How many of them are laid out at once.
+let home_ahead_some : Int = 8
 
 ///| How many cards of a library not on the wall before are made before the circle sets out: made is more than dressed.
 let home_made_first : Int = 3
@@ -545,6 +563,57 @@ fn HomeTurn::cover(self : HomeTurn, v : view::View) -> Unit {
   }
 }
 
+///| The words now on the wall (`v`) laid out in the face of look `look` while nothing moves, so what a face is first worn
+///| costs is paid before it is, and the host draws its letters between frames. Done `home_ahead_rounds` times, as the
+///| face's file coming forgets what was drawn before it.
+fn HomeTurn::draws_ahead(self : HomeTurn, v : view::View, mobile : Bool, look : Int) -> Unit {
+  let face = home_set(mobile).looks[look].face
+  if self.drawn == (mobile, look) || face == HomeFace::Inter || !ui::words_ahead_able() {
+    return
+  }
+  self.drawn = (mobile, look)
+  self.draws_round(v, face.file().0, home_ahead_rounds)
+}
+
+///|
+fn HomeTurn::draws_round(self : HomeTurn, v : view::View, face : Int, rounds : Int) -> Unit {
+  (self.undraw)()
+  self.undraw = v.at_moment(ui::clock_now() + home_ahead_ms, fn() {
+    // (on its way to a look: its own words are drawn)
+    if self.picture is Some(_) {
+      return
+    }
+    let (left, _y, _w, _h) = v.placed_window_now()
+    let foot = signals::untracked(fn() { v.window_h() })
+    let lines : Array[(String, view::WordsLook, Double, Double, Double)] = []
+    v.tree.each_drawn_words_scaled(fn(_id) { false }, fn(id, x, y, w, _h, _a, _s, words, set, _kept) {
+      if x >= left && y < foot && words != "" && lines.length() < home_ahead_most {
+        lines.push((words, set, x, w, v.tree.words_scale_of(id)))
+      }
+    })
+    self.draws_some(v, face, rounds, lines, 0)
+  })
+}
+
+///| The lines from `from` on laid out, a few at a time, then the next round.
+fn HomeTurn::draws_some(self : HomeTurn, v : view::View, face : Int, rounds : Int, lines : Array[(String, view::WordsLook, Double, Double, Double)], from : Int) -> Unit {
+  if self.picture is Some(_) {
+    return
+  }
+  let mut at = from
+  while at < lines.length() && at < from + home_ahead_some {
+    let (words, set, x, w, scale) = lines[at]
+    let _ = ui::words_ahead(words, set, x, scale, width=w + 1.0, face=face)
+    at = at + 1
+  }
+  ui::words_ahead_flush()
+  if at < lines.length() {
+    self.undraw = v.at_moment(ui::clock_now() + home_dress_ms, fn() { self.draws_some(v, face, rounds, lines, at) })
+  } else if rounds > 1 {
+    self.draws_round(v, face, rounds - 1)
+  }
+}
+
 ///| Goes on to what is wanted, one piece at a time; at rest, asks for the face of the look likeliest next.
 fn HomeTurn::run(self : HomeTurn, v : view::View) -> Unit {
   let to = (self.looks.mobile.untracked(), self.looks.at.untracked())
@@ -558,8 +627,9 @@ fn HomeTurn::run(self : HomeTurn, v : view::View) -> Unit {
     home_set(mobile).looks[look].face.ready()
     self.first = if self.to.0 != mobile { home_made_first + 1 } else { 0 }
     self.to = to
-    // (whatever was waited for on the way to another)
+    // (whatever was waited for on the way to another, or drawn ahead)
     (self.stop)()
+    (self.undraw)()
     self.busy = false
   }
   let shows = self.near(self.from.untracked())
@@ -595,7 +665,11 @@ fn HomeTurn::run(self : HomeTurn, v : view::View) -> Unit {
       next()
     } else {
       self.busy = false
-      home_set(mobile).looks[self.looks.likely()].face.ready()
+      let next = self.looks.likely()
+      home_set(mobile).looks[next].face.ready()
+      if next != look {
+        self.draws_ahead(v, mobile, next)
+      }
     }
     return
   }
@@ -668,8 +742,11 @@ fn home_wall(parent : view::View, st : St, looks : HomeLooks, narrow : Bool, spl
       busy: false,
       stop: fn() { () },
       frame: -1,
+      drawn: (mobile, look),
+      undraw: fn() { () },
     }
     env.owns(fn() {
+      (turn.undraw)()
       turn.uncover()
       turn.release()
     })
