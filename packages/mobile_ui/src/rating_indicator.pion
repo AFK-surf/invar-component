@@ -2,10 +2,11 @@
 ///| rates by halves), the rest an outline in the tertiary ink. Given `on_change` it takes a finger: each star a finger's
 ///| reach wide (`44pt`, `48dp` on Android) in a row as tall; without, `small` stars (`16pt`, `2pt` apart) only show it.
 ///|
-///| A press on a star rates it as it shows (at once, a moment late in what scrolls; on its left half, half a star less
-///| where it rates by halves), and going on sideways past the slop (`View::claims`, the row's own axis) scrubs: the
-///| rating follows the star under the finger, however far it strays up or down meanwhile; a press that turns into what
-///| scrolls round it, or slides off, puts back the rating it found. Each new rating a finger
+///| A press on a star draws the rating it would make as the press shows (at once, a moment late in what scrolls; on its
+///| left half, half a star less where it rates by halves) and tells nothing; lifted there, it is told once; going on
+///| sideways past the slop (`View::claims`, the row's own axis) scrubs: the rating follows the star under the finger,
+///| told as it goes, however far it strays up or down meanwhile; a press that turns into what scrolls round it, or
+///| slides off, tells nothing, the stars back as they were (a slider's rule, `slider_hand`). Each new rating a finger
 ///| makes plays the selection tick and pops the star it comes to (it swells `rating_pop` from still and settles back
 ///| to still on one spring, `rating_pop_bump`; popped again on its way it goes on from as swollen as it is drawn, never
 ///| jumping); the stars fill along one way (`m_choose`) from where they are drawn, so a
@@ -57,6 +58,9 @@ pub fn RatingIndicator(
 ) -> view::View {
   let rates = on_change is Some(_) && !small
   let now = fn() { mobile_tokens::rating_snap(value(), count, half) }
+  // (the rating a press would make, drawn alone till it comes to something)
+  let landed : signals::Signal[Option[Double]] = signals::signal(None)
+  let drawn = fn() { landed.get().unwrap_or(now()) }
   let star = if small { mobile_tokens::rating_star_small } else { mobile_tokens::rating_star }
   // (each star's pop: at rest at `1`, its end; set off again from as swollen as it is drawn)
   let pops : Array[motion::NodeWay] = []
@@ -71,8 +75,8 @@ pub fn RatingIndicator(
     .gap(view::Live::Is(if rates { 0.0 } else { mobile_tokens::rating_gap_small }))
     .group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
     // (how many stars are drawn filled, `0 … count`: every star's fill from it, sprung from where it is drawn)
-    let level = motion::NodeWay::new(signals::untracked(now))
-    row.reacts(now, fn(v : Double) -> Unit {
+    let level = motion::NodeWay::new(signals::untracked(drawn))
+    row.reacts(drawn, fn(v : Double) -> Unit {
       if level.target() != v {
         mobile_tokens::go_way(level, row, v, mobile_tokens::m_choose, reach=star, tint=0.0)
       }
@@ -138,7 +142,7 @@ pub fn RatingIndicator(
         look,
       )
       row_of.v = Some(row)
-      rating_takes(row, count, half, now, tell, give, disabled)
+      rating_takes(row, count, half, now, landed, give, disabled)
       row
     }
     _ => {
@@ -151,71 +155,70 @@ pub fn RatingIndicator(
   }
 }
 
-///| `row` made to take a finger: `give` told each new rating it makes, `tell` the one it found, where the press comes
-///| to nothing.
+///| `row` made to take a finger: `landed` the rating a press would make, `give` told each new one a finger makes.
 fn rating_takes(
   row : view::View,
   count : Int,
   half : Bool,
   now : () -> Double,
-  tell : (Double) -> Unit,
+  landed : signals::Signal[Option[Double]],
   give : (Double) -> Unit,
   disabled : () -> Bool,
 ) -> Unit {
   pressable_sink(row)
   let off = fn() { signals::untracked(disabled) }
-  // (the rating a press found, till it is lifted)
-  let found : signals::Ref[Option[Double]] = signals::ref_new(None)
   let scrubbing = signals::ref_new(false)
-  let take = fn(wx : Double) {
-    let was = signals::untracked(now)
-    if found.v is None {
-      found.v = Some(was)
-    }
+  let at = fn(wx : Double) -> Double {
     let (rx, _, rw, _) = signals::untracked(fn() { row.rect() })
-    let next = rating_at(wx - rx, rw / count.to_double(), count, half)
-    if next != was {
+    rating_at(wx - rx, rw / count.to_double(), count, half)
+  }
+  let pressed_at = fn() -> Double { at(signals::untracked(fn() { row.window_down_point() }).0) }
+  let take = fn(next : Double) {
+    landed.set(None)
+    if next != signals::untracked(now) {
       give(next)
     }
   }
-  let drop = fn(back : Bool) {
-    let was = found.v
-    found.v = None
+  let let_go = fn() {
     scrubbing.v = false
-    if back && was is Some(v) && v != signals::untracked(now) {
-      tell(v)
-    }
+    landed.set(None)
   }
-  let _ = row.owns(fn() { found.v = None })
-  row.reacts(disabled, fn(is_off : Bool) -> Unit { if is_off { drop(false) } }, at_start=false)
+  row.reacts(disabled, fn(is_off : Bool) -> Unit { if is_off { let_go() } }, at_start=false)
+  // (the press gone with nothing made of it, the page's scroll or slid off, the stars go back)
   row.reacts(fn() { pressable_held(row) }, fn(on : Bool) -> Unit {
-    if on && !off() {
-      take(signals::untracked(fn() { row.window_down_point() }).0)
+    if !scrubbing.v {
+      landed.set(if on && !off() { Some(pressed_at()) } else { None })
     }
   }, at_start=false)
-  row.reacts(fn() { row.pressed() }, fn(down : Bool) -> Unit { if !down && !scrubbing.v { drop(true) } }, at_start=false)
   let _ = row
   .on_press(fn() {
     if !off() {
-      take(signals::untracked(fn() { row.window_down_point() }).0)
-      drop(false)
+      take(pressed_at())
     }
   })
   .claims(
-    fn(dx : Double, dy : Double) -> Bool { !off() && dx.abs() > mobile_tokens::press_slop() && dx.abs() > dy.abs() },
+    fn(dx : Double, dy : Double) -> Bool {
+      // (off the row, where lifting would make nothing of it: the stars as they were; on it again, as it would make them)
+      let (x, y) = row.window_down_point()
+      let shows = signals::untracked(fn() { pressable_held(row) }) && !off() && row.finger_target(x + dx, y + dy)
+      if !scrubbing.v && shows != (landed.untracked() is Some(_)) {
+        landed.set(if shows { Some(pressed_at()) } else { None })
+      }
+      !off() && dx.abs() > mobile_tokens::press_slop() && dx.abs() > dy.abs()
+    },
     from=fn(_x : Double, _y : Double) -> Bool { !off() },
   )
   .on_drag(whole=true, fn(d : view::Drag) -> Unit {
     match d.kind {
       view::DragIs::Down => scrubbing.v = !off()
-      view::DragIs::Moved => if scrubbing.v && !off() { take(d.wx) }
+      view::DragIs::Moved => if scrubbing.v && !off() { take(at(d.wx)) }
       view::DragIs::Up => {
         if scrubbing.v && !off() {
-          take(d.wx)
+          take(at(d.wx))
         }
-        drop(false)
+        let_go()
       }
-      view::DragIs::Off => drop(true)
+      view::DragIs::Off => let_go()
     }
   })
 }
