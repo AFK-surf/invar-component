@@ -298,6 +298,24 @@ if(de.dataset){{
   de.dataset.page=route==="lib"?"lib":"other";
 }}
 
+// Home's first screen as pictures of the page itself (shell_shots.mjs), up as soon as they are here: the words in this
+// language and the wall, each the nearest width taken to this window's. The wall is scaled to the room it has here; the
+// words are never scaled, the top line's end keeps to the window's right edge.
+let shellUp=false;
+if(route==="home"&&M.shell&&Y.innerWidth>0&&Y.Image){{
+  const S=M.shell,w=Y.innerWidth,th=isDark?"dark":"light",second=w=>w<960?w:w<1180?440:Math.min(820,Math.max(524,w*.29));
+  const near=(t,ok)=>{{let b=0;for(const k in t||{{}})if(ok(+k)&&(!b||Math.abs(k-w)<Math.abs(b-w)))b=+k;return b}};
+  const show=(name,u,vs)=>{{
+    const i=new Y.Image();i.fetchPriority="high";i.src=u;
+    const up=()=>{{de.style.setProperty(name,`url(${{u}})`);for(const k in vs)de.style.setProperty(k,vs[k]+"px");shellUp=true;p.shellMs=F(N())}};
+    (i.decode?i.decode():new Promise((a,b)=>{{i.onload=a;i.onerror=b}})).then(up,()=>{{}});
+  }};
+  const wt=S.words?.[lang]?.[th],wp=w>860&&w<960?0:near(wt,k=>(k>=960)===(w>=960)&&(k>=1180)===(w>=1180));
+  if(wp)show("--sw",`./shell/words-${{lang}}-${{th}}-${{wp}}.${{wt[wp]}}.webp`,{{"--sww":wp}});
+  const at=S.wall?.[th],ap=w<960?0:near(at,k=>(k>=1180)===(w>=1180));
+  if(ap){{const x=second(ap),z=(w-second(w))/(ap-x);show("--sa",`./shell/wall-${{th}}-${{ap}}.${{at[ap]}}.webp`,{{"--saw":ap*z,"--sax":-x*z,"--say":-S.bar*z}})}}
+}}
+
 const customWasm=cw&&/^\\.\\/(?!.*\\.\\.)[A-Za-z0-9._-]+\\.wasm$/.test(cw)?cw:null;
 const hasDS=typeof DecompressionStream==="function";
 const abs=u=>new URL(u,K.href).href;
@@ -497,8 +515,9 @@ async function loadWasm(){{
     }}
   }}
 
-  // 3. Cold load: direct compileStreaming(fetch(M.wasm.u)) at t=0 (native gzip/br + V8 WASM code cache)
-  const res=await fetch(M.wasm.u);
+  // 3. Cold load: direct compileStreaming(fetch(M.wasm.u)) at t=0 (native gzip/br + V8 WASM code cache), behind home's
+  // pictures on the line: a tenth of its size, and what is seen first
+  const res=await fetch(M.wasm.u,route==="home"&&M.shell?{{priority:"low"}}:undefined);
   if(!res.ok)throw Error("HTTP "+res.status);
   p.wasmSource="http";
   p.wireBytes+=M.wasm.gzB||M.wasm.b;
@@ -555,7 +574,7 @@ const HERO_DESK={{en:"Desktop Components",zh:"桌面组件库",ko:"데스크톱 
 const startApp=async()=>{{
   const heroEl=D.getElementById("pg-hero");
   if(heroEl){{const hm=route==="desktop"?HERO_DESK:HERO;if(hm[lang])heroEl.textContent=hm[lang];}}
-  const on=(t,f)=>Y.addEventListener(t,f),off=(t,f)=>Y.removeEventListener(t,f);
+  const on=(t,f,c)=>Y.addEventListener(t,f,c),off=(t,f,c)=>Y.removeEventListener(t,f,c);
   const C=Object.assign({{errorTitle:"Failed to load",stoppedTitle:"This page stopped after an error."}},Y.__invarBootConfig||{{}});
   const se=e=>{{if(Y.__invarReady)return;const m=""+(e?.message||e);Y.__bootError=""+(e?.stack||e);em({{phase:"error",message:m,error:e}});showErr(C.errorTitle,m)}};
   const stp=e=>{{showErr(C.stoppedTitle,""+(e?.message||e))}};
@@ -573,12 +592,35 @@ const startApp=async()=>{{
     const R=rtMod.createPionRuntime,B=bridgeMod.attachHostBridge;
     const rt=Y.__pionRt=R({{print:console.log,println:console.log,eprintln:console.error}});
     const mb=()=>F(rt.getMemory()?.buffer.byteLength/(1<<20)||0);
+    // (the photographs the app has asked for and not been given: the shell's picture stays over them till they are in)
+    const mh=Y.__mbhost,asked=[],load=mh.imageLoad,info=[0,0,0,0];
+    if(load)mh.imageLoad=(...a)=>{{const id=load.apply(mh,a);asked.push(id);return id}};
+    const waits=Y.__shellWaits=()=>asked.some(id=>mh.imageInfo(id,info)===0);
+    const dropShell=()=>{{
+      const el=D.getElementById("pg-shell");
+      if(!el)return;
+      if(!shellUp){{el.remove();return}}
+      const t=N(),evs=["pointerdown","wheel","keydown","touchstart"];
+      let gone=false,quiet=0;
+      const go=fade=>{{
+        if(gone)return;
+        gone=true;
+        for(const e of evs)off(e,now,true);
+        if(!fade){{el.remove();return}}
+        el.style.transition="opacity .16s linear";el.style.opacity="0";
+        setTimeout(()=>el.remove(),180);
+      }},now=()=>go(false);
+      for(const e of evs)on(e,now,true);
+      // (two frames past the last photograph; never as long as the first look is worn, `home_look_ms`)
+      const look=()=>{{if(gone)return;quiet=waits()?0:quiet+1;if(quiet>2||N()-t>2400)go(true);else requestAnimationFrame(look)}};
+      look();
+    }};
     const hb=Y.__hostBridge=B(rt,{{
       onFirstFrame(d){{
         p.firstFrameMs=d;p.navToFirstFrameMs=F(N());p.memoryMB=mb();
         Y.__invarReady=!0;delete Y.__bootError;
         off("error",oe);off("unhandledrejection",or);
-        D.getElementById("pg-shell")?.remove();
+        dropShell();
         em({{phase:"ready",firstFrameMs:d,navToFirstFrameMs:p.navToFirstFrameMs}});
         if(pendingCacheSave){{
           const fn=pendingCacheSave;pendingCacheSave=null;
@@ -681,15 +723,18 @@ else startApp();
         '.pg-hm{display:none}'
         ':root[data-route="home"] #pg-shell{background:var(--pn)}:root[data-route="home"] .pg-s,:root[data-route="home"] .pg-pn{display:none}:root[data-route="home"] .pg-hm{display:block;position:absolute;inset:0;overflow:hidden}'
         '.pg-hm .pg-sh{position:absolute;left:48px;top:21px;padding:0}'
-        '.pg-hw{position:absolute;left:clamp(524px,29vw,820px);right:0;top:80px;height:clamp(840px,100vh - 80px,1500px);background:#EFEFEF}:root.d .pg-hw{background:#090909}'
-        '@media(max-width:1179px){.pg-hw{left:440px}}@media(max-width:959px){.pg-hw{display:none}}@media(max-width:860px){.pg-hm .pg-sh{left:16px;top:11px}}'
+        '.pg-hw{position:absolute;left:clamp(524px,29vw,820px);right:0;top:80px;height:clamp(840px,100vh - 80px,1500px);background-color:#EFEFEF}:root.d .pg-hw{background-color:#090909}'
+        '.pg-hw{background-image:var(--sa,none);background-size:var(--saw,0) auto;background-position:var(--sax,0) var(--say,0);background-repeat:no-repeat}'
+        '.pg-hb,.pg-hn{position:absolute;top:0;background-image:var(--sw,none);background-size:var(--sww,0) auto;background-repeat:no-repeat}'
+        '.pg-hb{left:0;bottom:0;width:clamp(524px,29vw,820px)}.pg-hn{left:160px;right:0;height:80px;background-position:100% 0}'
+        '@media(max-width:1179px){.pg-hw{left:440px}.pg-hb{width:440px}}@media(max-width:959px){.pg-hw{display:none}.pg-hb{width:100%}}@media(max-width:860px){.pg-hn{height:60px}.pg-hm .pg-sh{left:16px;top:11px}}'
         '#pg-err{z-index:2;display:grid;place-items:center;background:var(--bg);padding:24px}'
         f'.pg-ec{{max-width:340px;text-align:center}}.pg-et{{font-size:16px;font-weight:600;margin-bottom:6px;letter-spacing:{TRACKING_EM[16]}}}'
         f'.pg-em{{font-size:13px;letter-spacing:{TRACKING_EM[13]};color:var(--i2);word-break:break-word;margin-bottom:16px}}'
         f'.pg-er{{height:32px;padding:0 16px;border-radius:999px;border:1px solid var(--ed);background:var(--cd);color:var(--ik);font-family:inherit;font-weight:500;font-size:13px;letter-spacing:{TRACKING_EM[13]};line-height:1;cursor:pointer}}'
         '</style></head><body><canvas id="c"></canvas><textarea id="ime"></textarea>'
         '<div id="pg-shell" aria-hidden="true">'
-        '<div class="pg-hm"><div class="pg-sh"><span class="pg-mk"><i></i></span><span>Invar</span></div><div class="pg-hw"></div></div>'
+        '<div class="pg-hm"><div class="pg-sh"><span class="pg-mk"><i></i></span><span>Invar</span></div><div class="pg-hw"></div><div class="pg-hb"></div><div class="pg-hn"></div></div>'
         '<aside class="pg-s"><div class="pg-sh"><span class="pg-mk"><i></i></span><span>Invar</span></div>'
         '<div class="pg-sb"><span>Search...</span><span>⌘K</span></div>'
         '<nav class="pg-nv"><div class="pg-ni" data-r="lib">Library</div><div class="pg-ni" data-r="saved">Saved</div><div class="pg-ni" data-r="styles">Product Styles<em>21</em></div><div class="pg-ni" data-r="colors">Colors<em>17</em></div><div class="pg-ni" data-r="create">Create</div></nav>'
@@ -811,6 +856,29 @@ def prepare_release(root: Path, d: Path, keep_font_preload: bool = False) -> dic
     return manifest
 
 
+def add_shell(d: Path, shots: Path) -> dict:
+    """Puts the pictures of home's first screen (shell_shots.mjs) in the release `d` and its boot page. The table the page
+    reads: kind, (language,) light or dark, width -> the picture's hash."""
+    said = json.loads((shots / 'shots.json').read_text('utf-8'))
+    out = d / 'shell'
+    if out.is_dir():
+        shutil.rmtree(out)
+    out.mkdir()
+    table: dict = {'bar': said['bar'], 'wall': {}, 'words': {}}
+    for shot in said['files']:
+        raw = (shots / shot['f']).read_bytes()
+        h12 = sha256_bytes(raw)[:12]
+        look = 'dark' if shot['d'] else 'light'
+        name = f'wall-{look}-{shot["w"]}' if shot['k'] == 'wall' else f'words-{shot["l"]}-{look}-{shot["w"]}'
+        assert raw[:4] == b'RIFF' and shot['f'] == f'{name}.{h12}.webp', shot['f']
+        shutil.copy2(shots / shot['f'], out / shot['f'])
+        at = table['wall'] if shot['k'] == 'wall' else table['words'].setdefault(shot['l'], {})
+        at.setdefault(look, {})[str(shot['w'])] = h12
+    manifest = json.loads((d / 'manifest.json').read_text('utf-8'))
+    manifest['shell'] = table
+    return manifest
+
+
 def link_or_copy(src: Path, dst: Path) -> None:
     if dst.exists():
         return
@@ -857,7 +925,7 @@ def own_assets(release_dir: Path) -> list[str]:
     except Exception:
         return []
     names: list[str] = []
-    entries = [v for k, v in manifest.items() if k != 'deltas' and isinstance(v, dict)]
+    entries = [v for k, v in manifest.items() if k not in ('deltas', 'shell') and isinstance(v, dict)]
     entries += [v for v in (manifest.get('deltas') or {}).values() if isinstance(v, dict)]
     for e in entries:
         for key in ('u', 'gz'):
@@ -904,6 +972,20 @@ def main() -> None:
     if len(args) == 2 and args[0] == '--register-base':
         sha = register_wasm_base(root, Path(args[1]))
         print('registered base:', sha[:12])
+        return
+
+    if len(args) == 2 and args[0] == '--shell':
+        # the release served now, with the pictures of its own first screen
+        d = (root / 'current').resolve()
+        manifest = add_shell(d, Path(args[1]))
+        (d / 'index.html').write_text(build_boot_html(manifest, root, keep_font_preload=keep_font), 'utf-8')
+        (d / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', 'utf-8')
+        for name in ('index.html', 'manifest.json'):
+            for twin in ('.gz', '.br'):
+                (d / (name + twin)).unlink(missing_ok=True)
+        precompress_files([d / 'index.html', d / 'manifest.json'])
+        verify_boot_html_syntax(d / 'index.html')
+        print('shell:', len(list((d / 'shell').iterdir())), 'pictures')
         return
 
     if len(args) == 3 and args[0] == '--from-dir':
