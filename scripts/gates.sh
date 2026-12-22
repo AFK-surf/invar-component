@@ -176,6 +176,14 @@ for warning in result.get("warnings", []):
     ]
     if sorted(warning.get("sources", [])) != sorted(expected):
         sys.exit(f"Unexpected duplicate sources for {package}")
+timings = result.get("timings")
+if timings:
+    # (where a run's time goes: the build, the run, and the tests that take the most of it)
+    print(f"  build {timings['build_ms'] / 1000:.1f}s, run {timings['run_ms'] / 1000:.1f}s, tests {timings['tests_us'] / 1e6:.1f}s in all")
+    for p in sorted(timings.get("packages", []), key=lambda p: -p["tests_us"])[:4]:
+        print(f"  {p['tests_us'] / 1e6:6.1f}s {p['package']} ({p['tests']} tests)")
+    for t in sorted(result.get("tests", []), key=lambda t: -t.get("duration_us", 0))[:20]:
+        print(f"  {t.get('duration_us', 0) / 1e6:6.2f}s {t.get('pkg')}: {t.get('name', '')[:120]}")
 only_pkg = len(sys.argv) > 4 and sys.argv[4] == "1"
 if sys.argv[1] == "test" and (result.get("failed") != 0 or (not only_pkg and result.get("deps_skipped") != 0) or result.get("passed") != result.get("total")):
     sys.exit("Workspace has failing or skipped tests")
@@ -240,7 +248,7 @@ desktop_test_pkgs() {
   if [ -d packages/desktop_pages ]; then
     args+=(-p desktop_pages)
   fi
-  gate test --json "${args[@]}"
+  gate test --json --timings "${args[@]}"
 }
 
 task_desktop_wasm_and_tools() {
@@ -318,7 +326,7 @@ if [ "$native_only" = 1 ]; then
       wait_tasks
       echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
       t1="$(date +%s)"
-      gate test --json
+      gate test --json --timings
       echo "[gates] native-test: $(( $(date +%s) - t1 ))s"
       ;;
     desktop)
@@ -345,7 +353,7 @@ if [ "$native_only" = 1 ]; then
       wait_tasks
       echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
       t1="$(date +%s)"
-      gate test --json -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
+      gate test --json --timings -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
       echo "[gates] native-test: $(( $(date +%s) - t1 ))s"
       ;;
     playground)
@@ -421,13 +429,13 @@ fi
 t3="$(date +%s)"
 case "$scope" in
   all)
-    gate test --json
+    gate test --json --timings
     ;;
   desktop)
     desktop_test_pkgs
     ;;
   mobile)
-    gate test --json -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
+    gate test --json --timings -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
     ;;
   playground)
     ;;
