@@ -118,6 +118,7 @@ a pager's `decel_fast` (0.99). Past a speed, a flick commits whatever the distan
 | Across a row, its actions revealed (never a full swipe that deletes by itself: an action runs only when pressed) | `SwipeRow` + `SwipeHost` (one row open at a time; scrolling closes it) |
 | Down a sheet, to its next detent or closed | `Sheet` |
 | Across a pager, to the next card | `SnapCarousel`, `DateSheet` (months), `SwipeTabs` (pages) |
+| Across a deck's top card, thrown aside (past 32% of its width or flicked; else home with its speed; up or down stays the page's) | `SwipeDeck` |
 | From the left edge, back from a detail to its list (folded) | `SplitView` (its `NavStack`) |
 | Down a photograph at `1×`, closed (past 18% of the screen or flicked; else back with its speed) | `ImageViewer` |
 | A docking window by its head (docked or open) or its body from its top, one to one, rubber-banded past the window and the docked head; let go, docked or opened (where it would land or where flicked) | `DockWindow` |
