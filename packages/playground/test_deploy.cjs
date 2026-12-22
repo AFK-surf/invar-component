@@ -203,10 +203,10 @@ function boot({ saved, search = "", hash = "", language = "en-US" }) {
     localStorage: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, v) },
     navigator: { language },
     performance: { now: () => 0 }, WebAssembly: {}, URL, URLSearchParams, CustomEvent: class {},
-    fetch: () => new Promise(() => {}), setTimeout: () => 0, clearTimeout() {}, dispatchEvent() {}, addEventListener() {},
+    fetch: () => new Promise(() => {}), imported: () => new Promise(() => {}), setTimeout: () => 0, clearTimeout() {}, dispatchEvent() {}, addEventListener() {},
   };
   sandbox.window = sandbox;
-  new (require("vm").Script)(script, { importModuleDynamically: () => new Promise(() => {}) }).runInNewContext(sandbox);
+  new (require("vm").Script)(script.replace(/\bimport\(/g, "imported(")).runInNewContext(sandbox);
   return { de, color: meta.getAttribute("content") };
 }
 check("boot: [key, line] pairs dark, sidebar folded, Chinese", () => {
@@ -259,6 +259,60 @@ check("boot: routes", () => {
     ["home", "home", "home", "desktop", "desktop", "create", "lib", "saved", "lib", "lib", "lib", "styles", "styles", "colors", "colors", "lib", "lib", "lib", "detail", "lib"]);
 });
 
+// What the boot script asks for, in order, on a window `innerWidth` wide: its pictures (`img`), and the program's scripts.
+function asked({ hash = "", innerWidth = 1440 }) {
+  const script = [...fs.readFileSync(path.join(root, "current", "index.html"), "utf8").matchAll(/<script(?:[^>]*)>([\s\S]*?)<\/script>/g)].map(m => m[1]).filter(s => s.trim())[0];
+  const seen = [], images = [], timers = [];
+  const de = { className: "", style: { setProperty() {} }, dataset: {} };
+  class Image {
+    constructor() { this.on = {}; images.push(this); }
+    set src(u) { seen.push("img"); }
+    addEventListener(k, f) { this.on[k] = f; }
+    decode() { return new Promise(() => {}); }
+  }
+  const sandbox = {
+    document: {
+      readyState: "loading", documentElement: de, head: { appendChild(l) { if (/preload$/.test(l.rel || "")) seen.push(l.rel); } },
+      addEventListener() {}, createElement: () => ({ remove() {} }), querySelector: () => null, getElementById: () => null,
+    },
+    location: { search: "", hash, href: "https://example.com/" + hash }, localStorage: { getItem: () => null, setItem() {} },
+    navigator: { language: "en-US" }, performance: { now: () => 0 }, WebAssembly: {}, URL, URLSearchParams, CustomEvent: class {},
+    fetch: () => new Promise(() => {}), imported: () => new Promise(() => {}), setTimeout: (f, ms) => { timers.push([f, ms]); return 0; }, clearTimeout() {}, dispatchEvent() {}, addEventListener() {},
+    innerWidth, innerHeight: 900, Image,
+  };
+  sandbox.window = sandbox;
+  new (require("vm").Script)(script.replace(/\bimport\(/g, "imported(")).runInNewContext(sandbox);
+  return { seen, images, timers };
+}
+const turned = () => new Promise(a => setImmediate(a));
+const scriptsOf = b => b.seen.filter(x => x !== "img").length;
+const later = async (name, fn) => { try { await fn(); console.log("PASS", name); } catch (e) { failed++; console.log("FAIL", name, "\n ", e.stack || e); } };
+(async () => {
+await later("boot: home's pictures are asked for first, the program's scripts once they are in, or have failed", async () => {
+  const b = asked({});
+  await turned();
+  assert.ok(b.images.length > 0, "home has pictures");
+  assert.strictEqual(scriptsOf(b), 0, "no script beside the pictures: " + b.seen);
+  b.images.forEach((i, k) => i.on[k ? "load" : "error"]());
+  await turned();
+  assert.strictEqual(scriptsOf(b), 3, "all three behind them: " + b.seen);
+});
+await later("boot: pictures that never come hold the scripts back 900 ms, no longer", async () => {
+  const b = asked({});
+  await turned();
+  const t = b.timers.filter(([, ms]) => ms === 900);
+  assert.strictEqual(t.length, 1);
+  t[0][0]();
+  await turned();
+  assert.strictEqual(scriptsOf(b), 3);
+});
+await later("boot: a page without home's pictures asks for the scripts at once", async () => {
+  const b = asked({ hash: "#/components" });
+  assert.strictEqual(b.images.length, 0);
+  assert.strictEqual(scriptsOf(b), 3);
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
+})();
