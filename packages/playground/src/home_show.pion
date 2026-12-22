@@ -122,3 +122,184 @@ fn home_board() -> (view::View) -> Unit {
     })
   }
 }
+
+///| How long the checkout took, in milliseconds.
+let home_trace_ms : Double = 3000.0
+
+///| What ran in it at each depth, by turns.
+let home_trace_names : Array[Array[String]] = [
+  ["POST /checkout"],
+  ["Validate cart", "Price items", "Reserve stock", "Charge card", "Send receipt"],
+  // (four to each of those above, in turn)
+  [
+    "cart.load", "coupon.check", "address.check", "cart.save", "price.list", "tax.quote", "discount.apply", "price.sum", "stock.read", "stock.count",
+    "stock.lock", "stock.write", "bank.token", "bank.risk", "bank.authorize", "bank.capture", "mail.render", "mail.queue", "push.send", "event.log",
+  ],
+  ["SELECT items", "GET /rates", "UPDATE stock", "GET /risk", "SELECT user"],
+  ["pool.wait", "encode", "send", "decode"],
+  ["read", "write", "poll"],
+  ["parse", "copy"],
+]
+
+///| A number from `0` to `1` for `k`, spread about, the same each time.
+fn home_trace_spread(k : Int) -> Double {
+  let x = (k % 9973 * 7919 + k % 101 * 1301 + 4177) % 10007
+  x.to_double() / 10007.0
+}
+
+///| Every span of the trace: each one's work cut up among those under it, down to the seventh depth; one of the queries
+///| far too slow.
+fn home_trace_spans() -> Array[desktop_ui::WaterfallSpan] {
+  let out = [desktop_ui::waterfall_span("0", 0, 0.0, home_trace_ms, label=home_trace_names[0][0])]
+  // (those of the depth before, by where they start and end)
+  let mut over : Array[(Double, Double)] = [(0.0, home_trace_ms)]
+  for depth in 1..<home_trace_names.length() {
+    let names = home_trace_names[depth]
+    let under : Array[(Double, Double)] = []
+    let n = if depth == 1 { 5 } else if depth == 2 { 4 } else { 3 }
+    for at in 0..<over.length() {
+      let (from, to) = over[at]
+      let step = (to - from) / n.to_double()
+      for i in 0..<n {
+        let k = out.length()
+        // (the first starts as what holds it does)
+        let a = from + step * (i.to_double() + (if i > 0 { 0.12 * home_trace_spread(k) } else { 0.0 }))
+        let b = a + step * (if k == home_trace_slow { 0.86 } else { 0.5 + 0.36 * home_trace_spread(k + 5000) })
+        let slow = depth == 3 && k == home_trace_slow
+        out.push(desktop_ui::waterfall_span(
+          "\{k}",
+          depth,
+          a,
+          b,
+          label=if slow { home_trace_slow_name } else { names[(at * n + i) % names.length()] },
+          status=if slow { desktop_ui::SpanStatus::Warning } else if depth == 1 { desktop_ui::SpanStatus::Running } else { desktop_ui::SpanStatus::Neutral },
+        ))
+        under.push((a, b))
+      }
+    }
+    over = under
+  }
+  out
+}
+
+///| The slow one: which, and what it is called.
+let home_trace_slow : Int = 56
+
+///|
+let home_trace_slow_name : String = "SELECT stock"
+
+///| How far in the trace can be zoomed: this many times.
+let home_trace_zoom_most : Double = 200.0
+
+///| `x` to the power `n`, for `n` from `0` to `1`: how a slider's way is a zoom's.
+fn home_trace_power(x : Double, n : Double) -> Double {
+  // (halved root by root: twenty of them are past what a slider's pixel tells)
+  let mut out = 1.0
+  let mut root = x
+  let mut left = n
+  for _k in 0..<20 {
+    root = root.sqrt()
+    left = left * 2.0
+    if left >= 1.0 {
+      out = out * root
+      left = left - 1.0
+    }
+  }
+  if n >= 1.0 { x } else { out }
+}
+
+///| A trace: every span of one slow checkout on one node, panned by hand, zoomed under a slider from all of it to a few
+///| milliseconds about what is in its middle, each span named as there is room to.
+fn home_trace() -> (view::View) -> Unit {
+  let spans = home_trace_spans()
+  let slow = spans[home_trace_slow]
+  // (what is looked at: the slow one, till it is panned)
+  let about = signals::ref_new((slow.start + slow.end) / 2.0)
+  let seen = signals::signal(desktop_ui::waterfall_viewport(0.0, home_trace_ms))
+  let over : signals::Signal[Option[desktop_ui::WaterfallHit]] = signals::signal(None)
+  let said = fn() -> String {
+    let i = match over.get() {
+      Some(h) if h.span_index >= 0 => h.span_index
+      _ => home_trace_slow
+    }
+    let s = spans[i]
+    "\{s.label}  \{home_trace_took(s.end - s.start)}"
+  }
+  let all = ["0123456789. ms"]
+  for names in home_trace_names {
+    for n in names {
+      all.push(n)
+    }
+  }
+  all.push(home_trace_slow_name)
+  let glyphs = desktop_ui::steady_glyphs(all)
+  let spec = desktop_ui::waterfall_spec(
+    spans,
+    mode=desktop_ui::WaterfallMode::FlameGraph,
+    show_connectors=false,
+    padding_left=0.0,
+    padding_right=0.0,
+    padding_top=home_trace_top,
+    padding_bottom=0.0,
+    axis_height=desktop_tokens::sp_20,
+  )
+  let zoom = signals::signal(0.0)
+  fn(parent) {
+    home_card(parent, "A slow checkout", "2,426 spans. Zoom in, drag along it.", fn(c) {
+      let _ = c.box(fn(b : view::View) {
+        let _ = desktop_ui::WaterfallBar(
+          b,
+          spec=fn() { spec },
+          // (the work in the chart's second colour, what the checkout itself does in its first)
+          palette=fn() {
+            let th = desktop_tokens::theme(b)
+            desktop_ui::WaterfallPalette::{ ..desktop_ui::waterfall_palette_of(th), neutral: th.chart.c2, running: th.chart.c1 }
+          },
+          viewport=fn() { seen.get() },
+          height=home_trace_h,
+          zoom_wheel=false,
+          follows=true,
+          on_viewport_change=fn(v) {
+            about.v = v.t_start + v.t_span / 2.0
+            seen.set(v)
+          },
+          on_hover=fn(h) { over.set(Some(h)) },
+          label=fn() { "Trace of a checkout" },
+        )
+      })
+      let _ = desktop_ui::SteadyWords(c, text=said, glyphs~, style=desktop_tokens::TextStyle::Footnote, ink=desktop_ui::Ink::Secondary)
+      let _ = desktop_ui::Slider(
+        c,
+        value=fn() { zoom.get() },
+        on_change=fn(z) {
+          let span = home_trace_ms / home_trace_power(home_trace_zoom_most, z)
+          let from = about.v - span / 2.0
+          let last = home_trace_ms - span
+          signals::batch(fn() {
+            zoom.set(z)
+            seen.set(desktop_ui::waterfall_viewport(if from < 0.0 { 0.0 } else if from > last { last } else { from }, span))
+          })
+        },
+        label="Zoom",
+        leading="zoom-out",
+        trailing="zoom-in",
+      )
+    })
+  }
+}
+
+///| The time over the trace, and what it stands off it.
+let home_trace_top : Double = desktop_tokens::sp_24
+
+///| Its seven depths and the time over them.
+let home_trace_h : Double = home_trace_top + 7.0 * desktop_tokens::graph_wf_lane_h + 6.0 * desktop_tokens::graph_wf_lane_gap
+
+///| `ms` as it is said: a figure after the point under a hundred.
+fn home_trace_took(ms : Double) -> String {
+  let tenths = (ms * 10.0).round().to_int()
+  if tenths >= 1000 {
+    "\{tenths / 10} ms"
+  } else {
+    "\{tenths / 10}.\{tenths % 10} ms"
+  }
+}
