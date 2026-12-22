@@ -60,9 +60,10 @@ ARRAYS_FOLLOW_NOT_DATA = {
         "glyphs", "keys", "mods", "tones", "ChartTooltip.slices", "Segmented.dots", "InputOTP.groups", "entry_words.leaves",
         "ColorPicker.presets", "ReactionBar.choices", "ReactionPicker.choices", "code_widest.lines",
         # (its buttons, each saying its words as `() -> String`)
-        "actions", "DatePicker.presets", "DateRangePicker.presets", "Calendar.presets", "RangeCalendar.presets",
+        "Alert.actions", "Banner.actions", "DataTable.actions", "DialogHost::show.actions", "Drawer.actions", "Item.actions",
+        "ShareDialogHost::show.actions", "Sheet.actions", "DatePicker.presets", "DateRangePicker.presets", "Calendar.presets", "RangeCalendar.presets",
         "InputGroup.start", "InputGroup.end",
-        # (a recording's, put into it once)
+        # (data still read once here, where the mobile library's follows: to be `() -> Array[T]` too, and out of this list)
         "VoiceBubble.levels", "MarkdownEditorHost::new.people",
         # (what moves with it)
         "slid_along.also", "reshape_go.inside", "reshape_go.lines",
