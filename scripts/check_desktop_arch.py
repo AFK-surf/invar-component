@@ -772,13 +772,17 @@ SYSTEM_SCALE_RE = re.compile(r"\btype_scale\b")
 # What a public component of `desktop_ui` may be given as a plain `String`: what no person reads in it, or what is a
 # person's own words, put into it once. All else it shows or says is `() -> String`, so it follows a change of language.
 # The one list of them: a name wherever it stands, or one component's own (`Component.param`).
+# Held: every public function that is given a `view::View`, and every method of a `*Host`. Not held: what makes one item of
+# the data a component is given (`SelectOption::new(value, label)`): its words may be plain, as the array that holds it
+# is `() -> Array[T]` and made again with the language. What is given once and kept (a button's `NoticeAction`, a
+# palette's `CommandFoot`) says its words as `() -> String` all the same.
 WORDS_FOLLOW_NOT_WORDS = {
     # (what a thing is known by; where a piece of code stands)
     "id", "key", "flight_id", "FilterMenu.open", "loc",
     # (a glyph's name)
     "icon", "trailing_icon", "glyph", "glyphs", "chevron", "Glyph.name", "Input.leading", "Slider.leading", "Slider.trailing",
     # (the caps of a shortcut, a place's decimal point, the faces of a reaction: the same in every language)
-    "keys", "chord_sep", "separator", "choices",
+    "keys", "chord_sep", "separator", "ReactionBar.choices", "ReactionPicker.choices",
     # (words measured, not shown: how wide they are, what they may ever hold)
     "words_width.text", "code_width.words", "code_widest.lines", "SteadyWords.glyphs", "SteadyWords.room",
     # (a person's own words, put into a document or a conversation: theirs from then on)
