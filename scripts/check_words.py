@@ -32,7 +32,7 @@ WORDS_FOLLOW_NOT_WORDS = {
         # (the caps of a shortcut, a place's decimal point, the faces of a reaction: the same in every language)
         "keys", "chord_sep", "separator", "ReactionBar.choices", "ReactionPicker.choices",
         # (words measured, not shown: how wide they are, what they may ever hold)
-        "words_width.text", "code_width.words", "code_widest.lines", "SteadyWords.glyphs", "SteadyWords.room",
+        "words_width.text", "code_width.words", "code_widest.lines", "SteadyWords.room",
         # (a person's own words, put into a document or a conversation: theirs from then on)
         "MarkdownEditorHost::new.markdown", "MarkdownEditorHost::new.title", "MarkdownEditorHost::type_in.words",
         "MarkdownEditorHost::suggest.words", "MarkdownEditorHost::pick_person.handle", "OutgoingFlightHost::launch.text",
