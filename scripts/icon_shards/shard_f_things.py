@@ -89,7 +89,7 @@ def travel(add):
     boards = [poly([(3, 1.75), (11.75, 1.75), (14.25, 4), (11.75, 6.25), (3, 6.25)], [.75, .5, .5, .5, .75]),
               poly([(13, 7.25), (4.25, 7.25), (1.75, 9.5), (4.25, 11.75), (13, 11.75)], [.75, .5, .5, .5, .75])]
     pole = plates(0, box(7.25, 12.75, 8.75, 15, [.25, .25, .5, .5]))
-    add('signpost', 'square', *shell(1, boards[0]), *shell(2, boards[1]), *pole, pivots=[(8, 14), (3, 4), (13, 9.5)],
+    add('signpost', 'square', *shell(1, boards[0]), *shell(2, boards[1]), *pole, pivots=[(8, 14)],
         solid=(*plates(1, boards[0]), *plates(2, boards[1]), *pole))
     trunk, straps = box(2.5, 4, 13.5, 13.5, 2), [bar((6, 6.75), (6, 10.75)), bar((10, 6.75), (10, 10.75))]
     grip = ('A', 1, 5, [(5.25, 4.5), (5.25, 1), (10.75, 1), (10.75, 4.5)])
@@ -103,7 +103,7 @@ def travel(add):
         pivots=[(8, 8), (8, 4.5), (8, 8), (8, 11.5)])
     cone = poly([(6.75, 1), (9.25, 1), (12.75, 12.5), (3.25, 12.5)], [.75, .75, .25, .25])
     bands = [bar((0, 4.75), (16, 4.75), AIR, False), bar((0, 8.75), (16, 8.75), AIR, False)]
-    add('traffic-cone', 'square', *shell(0, cone), *plates(0, bar((5.75, 5), (10.25, 5)), bar((4.5, 8.75), (11.5, 8.75))),
+    add('traffic-cone', 'square', *shell(0, cone), *plates(0, poly([(5.5, 5.75), (10.5, 5.75), (11.5, 8.75), (4.5, 8.75)], .25)),
         ('L', 0, 0, [(1.75, 14.25), (14.25, 14.25)]), solid=(*plates(0, ease(cut(cone, *bands))), ('L', 0, 0, [(1.75, 14.25), (14.25, 14.25)])))
     head = bend([(2.75, 6.25), (2.75, 2.75), (13.25, 2.75), (13.25, 6.25)], [0, 1.25, 1.25, 0])
     pillows = plates(1, box(4.5, 4.5, 7.5, 7, .75), box(8.5, 4.5, 11.5, 7, .75))
@@ -269,7 +269,7 @@ def play(add):
     add('bowling', 'disc', ('C', 0, 0, [(8, 8), (7, 0)]), *plates(1, disc(8.5, 4.75, .75), disc(11, 5.5, .75), disc(9.5, 7.5, .75)), solid=(*plates(0, cut(ball, *holes)), *plates(1)), pivots=[(8, 8), (9.75, 6)])
     blade, split = disc(6.5, 6.5, 5.5), turn(bar((0, 9.75), (13, 9.75), AIR, False), -45, (6.5, 6.5))
     stem, pong = turn(box(5.25, 11, 7.75, 17.25, [0, 0, 1, 1]), -45, (6.5, 6.5)), disc(2.75, 13.25, 1.5)
-    add('table-tennis', 'square', *shell(0, blade), *plates(0, ease(join(stem, common(disc(6.5, 6.5, 5), turn(box(0, 9.25, 13, 14, 0), -45, (6.5, 6.5)))))), *plates(1, pong), pivots=[(8, 8), (2.75, 13.25)],
+    add('table-tennis', 'square', *shell(0, blade), *plates(0, ease(join(stem, common(disc(6.5, 6.5, 5), turn(box(0, 9.25, 13, 14, 0), -45, (6.5, 6.5)))))), *plates(1, pong), pivots=[(8, 8)],
         solid=(*plates(0, *apart(ease(cut(join(blade, stem), split)))), *plates(1, pong)))
     vest = poly([(3.5, 1), (5.75, 1), (5.75, 4.75), (10.25, 4.75), (10.25, 1), (12.5, 1), (12.5, 5), (14, 7), (14, 15), (2, 15), (2, 7), (3.5, 5)], [.5, .5, 2, 2, .5, .5, 1, 1, .75, .75, 1, 1])
     one = poly([(9, 7.5), (9, 12.75), (7.5, 12.75), (7.5, 9.25), (6.5, 9.5), (6.5, 8.25)], .25)
@@ -299,7 +299,7 @@ def objects(add):
     glass = poly([(4, 1.5), (12, 1.5), (12, 4.5), (9.25, 8), (12, 11.5), (12, 14.5), (4, 14.5), (4, 11.5), (6.75, 8), (4, 4.5)], [.25, .25, 1.5, .5, 1.5, .25, .25, 1.5, .5, 1.5])
     sand = [poly([(4, 3.5), (12, 3.5), (12, 4.5), (9.25, 8), (12, 11.5), (12, 12.5), (4, 12.5), (4, 11.5), (6.75, 8), (4, 4.5)], [.25, .25, 1, .25, 1, .25, .25, 1, .25, 1])]
     pile = poly([(8, 10.5), (10, 13.5), (6, 13.5)], .5)
-    add('hourglass', 'upright', *shell(0, glass), *caps, *plates(1, pile), pivots=[(8, 8), (8, 12)], solid=(*plates(0, *sand), *caps))
+    add('hourglass', 'upright', *shell(0, glass), *caps, *plates(1, pile), pivots=[(8, 8)], solid=(*plates(0, *sand), *caps))
     lugs = [('L', 1, 0, [(1.75, 4), (4, 1.75)]), ('L', 1, 0, [(14.25, 4), (12, 1.75)])]
     dial = disc(8, 8.75, 6.25)
     hands = ribbon(fillet_chain([(8, 5.5), (8, 8.75), (10.5, 10)], [0, 1, 0]), PEN)
@@ -311,12 +311,13 @@ def objects(add):
     add('watch', 'upright', *shell(0, case), *plates(1, tick), *plates(0, *straps), solid=(*plates(0, cut(case, tick), *straps), *plates(1)))
     add('glasses', 'strip', ('C', 0, 0, [(4.25, 9.5), (3.25, 0)]), ('C', 0, 0, [(11.75, 9.5), (3.25, 0)]),
         ('U', 0, 0, circle_arc(8, 9.75, 1.25, 200, 340)), ('L', 0, 0, [(1.75, 8.75), (3.25, 3.75)]), ('L', 0, 0, [(14.25, 8.75), (12.75, 3.75)]))
-    bow = ribbon(chain(line((4.75, 3.25), (4.75, 10.75)), circle_arc(8, 10.75, 3.25, 180, 0), line((11.25, 10.75), (11.25, 3.25))), 3.5, False)
+    bow = ribbon(chain(line((4.75, 3.25), (4.75, 10.75)), circle_arc(8, 10.75, 3.25, 180, 0), line((11.25, 10.75), (11.25, 3.25))), 4.5, False)
     bow = turn(ease(bow), 45)
     joints = [bar((2, 6), (7.25, 6), AIR, False), bar((8.75, 6), (14, 6), AIR, False)]
     joints = [turn(j, 45) for j in joints]
     sparks = [turn(bar((x, 0), (x, 2)), 45) for x in (6.75, 9.25)]
-    add('magnet', 'square', *shell(0, bow), *plates(0, *[turn(box(x, 2.75, x+3.5, 6, .25), 45) for x in (3, 9.5)]), *plates(1, *sparks), pivots=[(5, 11), (12, 4)],
+    tips = apart(ease(common(bow, turn(box(0, 0, 16, 6, 0), 45)), .25))
+    add('magnet', 'square', *shell(0, bow), *plates(0, *tips), *plates(1, *sparks), pivots=[(5, 11), (12, 4)],
         solid=(*plates(0, ease(cut(bow, *joints))), *plates(1, *sparks)))
     jar = poly([(5.5, 1.5), (10.5, 1.5), (10.5, 6), (14.75, 15), (1.25, 15), (5.5, 6)], [.25, .25, .5, 1.75, 1.75, .5])
     lip = ('L', 0, 0, [(4.75, 1.75), (11.25, 1.75)])
@@ -404,7 +405,7 @@ def objects(add):
     brush = poly([(6.75, 1), (9.25, 1), (9.25, 5), (13, 5), (13, 8), (3, 8), (3, 5), (6.75, 5)], [1.25, 1.25, .5, .75, .25, .25, .75, .5])
     hair = poly([(3, 9), (13, 9), (13.75, 15), (2.25, 15)], [.25, .25, .5, .5])
     add('brush', 'upright', *shell(0, poly([(6.25, 1), (9.75, 1), (9.75, 5), (13, 5), (13, 9), (3, 9), (3, 5), (6.25, 5)], [1.5, 1.5, .5, 1, .25, .25, 1, .5])), ('A', 0, 2, [(3, 8.5), (2, 15), (14, 15), (13, 8.5)]), *plates(1, *[bar((x, 11.5), (x, 14.5)) for x in (6.5, 9.5)]),
-        pivots=[(8, 2), (8, 12)], solid=(*plates(0, brush, ease(cut(hair, *[bar((x, 11.5), (x, 18)) for x in (6.25, 9.75)]))), *plates(1)))
+        pivots=[(8, 2)], solid=(*plates(0, brush, ease(cut(hair, *[bar((x, 11.5), (x, 18)) for x in (6.25, 9.75)]))), *plates(1)))
     pail = poly([(2.5, 7.25), (13.5, 7.25), (12.25, 15), (3.75, 15)], [.25, .25, 1.5, 1.5])
     lift = ('U', 1, 0, circle_arc(8, 5.75, 4, 180, 360))
     add('bucket', 'upright', ('L', 0, 0, [(2.5, 6), (13.5, 6)]), ('A', 0, 5, [(2.75, 6), (3.75, 15), (12.25, 15), (13.25, 6)]), lift, pivots=[(8, 10), (8, 5.5)],
@@ -421,7 +422,7 @@ def objects(add):
         solid=(*plates(0, *glass, *map(mirror, glass), eye, mirror(eye)), ('L', 0, 0, [(7, 8), (9, 8)])))
     tank, spout = box(6, 5.75, 13.25, 15, [3, 3, 1, 1]), poly([(2.25, 7), (3.75, 7), (4.5, 10.5), (1.5, 10.5)], [.25, .25, .5, .5])
     valve = [pen((9.625, 1.75), (9.625, 5.5)), bend([(9.625, 4), (3, 4), (3, 7.5)], [0, 2, 0]), pen((7.25, 1.75), (13, 1.75), part=1)]
-    add('extinguisher', 'upright', *shell(0, tank), *valve, *plates(0, spout), pivots=[(9.5, 1.75), (9.5, 1.75)], solid=(*plates(0, tank, spout), *valve))
+    add('extinguisher', 'upright', *shell(0, tank), *valve, *plates(0, spout), pivots=[(9.5, 1.75)], solid=(*plates(0, tank, spout), *valve))
     lego = ease(join(box(1, 5.25, 15, 14.25, 1.25), box(3, 2.25, 7, 7, [.5, .5, 0, 0]), box(9, 2.25, 13, 7, [.5, .5, 0, 0])))
     add('toy-brick', 'square', *shell(0, box(1, 5, 15, 14.25, 1.25)), *plates(0, box(3, 2.25, 6.75, 6.25, [.75, .75, .25, .25]), box(9.25, 2.25, 13, 6.25, [.75, .75, .25, .25])), solid=plates(0, lego))
     wax = box(5, 6.75, 11, 12.5, [1, 1, .25, .25])

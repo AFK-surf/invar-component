@@ -171,6 +171,9 @@ def _drawn():
         parts,solid = ([(k,p,Side(*side) if isinstance(side,tuple) else side,pts) for k,p,side,pts in rows]
                        for rows in (parts,solid))
         assert all(k=="B" for k,_,side,_ in parts+solid if isinstance(side,Side)), name
+        # One hinge holds every part, so an object turns as one piece.
+        if len(pivots) == 1:
+            pivots = list(pivots)*(1+max(p for _,p,*_ in parts))
         assert {p for _,p,*_ in solid} <= {p for _,p,*_ in parts}, name
         drawing = dict(family=family, parts=parts, pivots=pivots, dx=dx, rotation=rotation, hidden=hidden, solid=solid)
         art[name] = placed(drawing) if shard in SEATED or name == "bug" else drawing

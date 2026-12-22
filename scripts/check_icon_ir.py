@@ -84,6 +84,26 @@ def stray_gestures(motion, gesture, catalog):
         yield f"icon_gesture: {name} already has a scene"
 
 
+def gestures(gesture):
+    """Which gesture each icon names."""
+    table = gesture.split("pub fn icon_gesture(",1)[1].split("\n}",1)[0]
+    return {name: word for names,word in re.findall(r'((?:"[^"]+"\s*\|?\s*)+)=>\s*(\w+)',table) for name in re.findall(r'"([^"]+)"',names)}
+
+
+def loose_hinges(gesture, masters):
+    """What rocks turns about one point. Two hinges tear the object apart, and a
+    gesture of the marks needs marks to move."""
+    for name,word in gestures(gesture).items():
+        if name not in masters:
+            continue
+        drawing = masters[name]
+        count = 1+max(part for _,part,*_ in drawing["parts"])
+        if word == "Rock" and len(set(map(tuple,drawing["pivots"]))) > 1:
+            yield f"{name}: rocks about {len(set(map(tuple,drawing['pivots'])))} hinges"
+        if word in ("Nudge","Apart","Bounce","Pulse","Blink","Sweep") and count == 1:
+            yield f"{name}: {word} has no mark of its own to move"
+
+
 def inputs():
     points = sum(len(points) for g in icons.masters().values() for *_,points in g["parts"]+g["solid"])
     return (SRC/"data_invar.pion").read_text(), (SRC/"invar.pion").read_text(), points
@@ -108,6 +128,7 @@ if __name__ == "__main__":
     tokens = SRC.parents[1]/"desktop_tokens/src"
     errors.extend(shadowed_actions("\n".join((tokens/f"{f}.pion").read_text() for f in ("icon_motion","icon_gesture"))))
     errors.extend(stray_gestures(*((tokens/f"{f}.pion").read_text() for f in ("icon_motion","icon_gesture")),icons.names()))
+    errors.extend(loose_hinges((tokens/"icon_gesture.pion").read_text(),icons.masters()))
     if args.strict:
         errors.extend(r["name"]+": "+r["details"] for r in records if r["violations"])
         for name,g in icons.masters().items():

@@ -29,7 +29,7 @@ def nature(add):
     hull_, look = poly([(1, 5.75), (9.5, 5.75), (13.25, 9.5), (13.25, 14), (1, 14)], [4, 1.5, .75, 3.75, 4]), disc(4.5, 9.25, .75)
     fluke = ease(join(almond(11.25, 2.75, 2, 2.75, 35), almond(13.75, 2.75, 2, 2.75, -35)), .5)
     tail = pen((12.5, 10.5), (12.5, 4), part=1)
-    add('whale', 'square', *shell(0, hull_), *plates(0, look), tail, *plates(1, fluke), pivots=[(8, 14), (12.5, 10)], solid=(*plates(0, cut(hull_, look)), tail, *plates(1, fluke)))
+    add('whale', 'square', *shell(0, hull_), *plates(0, look), tail, *plates(1, fluke), pivots=[(8, 14)], solid=(*plates(0, cut(hull_, look)), tail, *plates(1, fluke)))
     bug, wings = box(4.75, 3.5, 11.25, 15, 3.25), [round_((8-s*5.5, 5.75, 1.5), (8-s*4.75, 9.25, .5)) for s in (1, -1)]
     feel = [pen((8-s*1.25, 4), (8-s*2, 1.75)) for s in (1, -1)]
     add('bee', 'square', *shell(0, bug), *plates(0, *[bar((5.25, y), (10.75, y), PEN) for y in (7.75, 10.75)]), *feel, *plates(1, *wings), pivots=[(8, 8), (8, 6)],
@@ -140,7 +140,7 @@ def play(add):
     add('punching-bag', 'upright', *shell(1, sack), rope, pen((3, 1.75), (13, 1.75)), *plates(1, turn(bar((5.5, 9.25), (10.5, 9.25)), 12, hang)), pivots=[hang, hang],
         solid=(*plates(1, *apart(ease(cut(sack, turn(bar((0, 9), (16, 9)), 12, hang))))), rope, pen((3, 1.75), (13, 1.75))))
     case, arm_ = poly([(5, 1), (11, 1), (13.75, 15), (2.25, 15)], [1.25, 1.25, 1, 1]), turn(ease(join(bar((8, 13), (8, 5.5)), disc(8, 5.75, .75)), .25), 7, (8, 11.25))
-    add('metronome', 'upright', *shell(0, case), *plates(0, bar((3.75, 11.75), (12.25, 11.75))), ('G', 1, 0, [(8, 11.5), (8.75, 5.75)]), *plates(1, disc(8.75, 5.75, .75)), pivots=[(8, 15), (8, 11.5)],
+    add('metronome', 'upright', *shell(0, case), *plates(0, bar((3.75, 11.75), (12.25, 11.75))), ('G', 1, 0, [(8, 11.5), (8.75, 5.75)]), *plates(1, disc(8.75, 5.75, .75)), pivots=[(8, 15)],
         solid=(*plates(0, *[p if i else ease(cut(p, arm_), .25) for i, p in enumerate(apart(ease(cut(case, bar((0, 11.75), (16, 11.75))))))]), *plates(1)))
     blocks = [box(x, y, x+4, y+4, .5) for x, y in ((1, 9), (6, 9), (11, 9), (6, 4))]
     cells = [box(x, y, x+5.5, y+5.5, .75) for x, y in ((1.25, 7.25), (5.25, 7.25), (9.25, 7.25), (5.25, 3.25))]

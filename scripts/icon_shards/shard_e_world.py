@@ -373,7 +373,7 @@ def food(add):
         pivots=[(8, 8), (8, 10.75)], solid=(*plates(0, ease(cut(cheese, *slab))), *plates(1)))
     add('cherry', 'square', *[('C', 0, 0, [c, (3.25, 0)]) for c in ((4.25, 11.75), (11.75, 11.75))],
         ('U', 1, 0, circle_arc(11.25, 8.75, 7, 180, 245)), ('L', 1, 0, [polar(11.25, 8.75, 7, 245), (11.75, 8.75)]),
-        *plates(1, ease(almond(11.75, 2.5, 2.75, 3))), pivots=[(8, 11), (8.5, 2.5)])
+        *plates(1, ease(almond(11.75, 2.5, 2.75, 3))), pivots=[(8.5, 2.5)])
     root = poly([(4.75, 3.5), (12.5, 11.25), (1, 15)], [2.25, 2.25, .5])
     tops = [ease(join(*[almond(*polar(10.25, 5.75, 2.25, a), 2.25, 2.5, a) for a in (-80, -10)]))]
     add('carrot', 'square', *shell(0, root), *plates(1, *tops), pivots=[(3, 13), (9, 7)],

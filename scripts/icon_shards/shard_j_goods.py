@@ -30,7 +30,7 @@ def house(add):
     heat = [('U', 1, 0, circle_arc(x-1.5, 4.5, 1.5, -60, 0)+circle_arc(x+1.5, 4.5, 1.5, 180, 120)[1:]) for x in (3.75, 8)]
     add('frying-pan', 'square', *shell(0, dish), haft, *heat, pivots=[(8, 13), (6, 7)], solid=(*plates(0, dish), haft, *heat))
     wire = lean(round_((8, 3.25, 3.25), (8, 9.75, .75)))
-    add('whisk', 'diagonal', *shell(1, wire), *plates(1, lean(bar((8, .75), (8, 9.75)))), *plates(0, lean(box(6.75, 11.25, 9.25, 17, 1.25))), pivots=[(3, 13), (3, 13)],
+    add('whisk', 'diagonal', *shell(1, wire), *plates(1, lean(bar((8, .75), (8, 9.75)))), *plates(0, lean(box(6.75, 11.25, 9.25, 17, 1.25))), pivots=[(3, 13)],
         solid=(*plates(1, ease(cut(wire, lean(bar((8, 1.75), (8, 7.5)))), .25)), *plates(0, lean(box(6.75, 11.25, 9.25, 17, 1.25)))))
 
     blade, haft = lean(poly([(6.25, -1.5), (10.5, 3.5), (10.5, 9), (6.25, 9)], [.5, 4, .25, .25])), lean(box(6.25, 10, 9.25, 17.25, [.25, .25, 1.25, 1.25]))
@@ -110,7 +110,7 @@ def clothes(add):
         solid=(*plates(1, *apart(ease(cut(fist, ribbon(fillet_chain([(2, 6.75), *thumb], [0, 1.5, 0]), AIR))))), *plates(0, cuff)))
     bib, label = poly([(5, 5.5), (11, 5.5), (11.25, 7.5), (13.5, 9.5), (13.5, 15), (2.5, 15), (2.5, 9.5), (4.75, 7.5)], [.75, .75, 1.5, 1.5, 2, 2, 1.5, 1.5]), bar((6, 11), (10, 11))
     strap = bend([(5.75, 6), (5.75, 1.75), (10.25, 1.75), (10.25, 6)], [0, 2.25, 2.25, 0])
-    add('apron', 'upright', *shell(0, bib), strap, *plates(1, label), pivots=[(8, 2), (8, 2)], solid=(*plates(0, cut(bib, label)), *plates(1), strap))
+    add('apron', 'upright', *shell(0, bib), strap, *plates(1, label), pivots=[(8, 2)], solid=(*plates(0, cut(bib, label)), *plates(1), strap))
 
 
 def food(add):

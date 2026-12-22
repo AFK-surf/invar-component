@@ -57,12 +57,12 @@ def nature(add):
         solid=(*plates(1, cut(coil, arc(6.5, 8, 2.25, 180, 400))), foot, *horns))
     fronds = [(5, 5.25, 3, 360, 232), (5.6, 7.05, 3, 323.13, 215), (11, 5.25, 3, 180, 308), (10.4, 7.05, 3, 216.87, 325)]
     add('palm-tree', 'square', *[('U', 1, 0, circle_arc(*f)) for f in fronds], ('U', 0, 0, circle_arc(16.34, 9.25, 9.25, 205.62, 147.3)),
-        ('L', 0, 0, [(4.5, 14.25), (12.5, 14.25)]), pivots=[(8, 14), (8, 5.25)])
+        ('L', 0, 0, [(4.5, 14.25), (12.5, 14.25)]), pivots=[(8, 14)])
     blade = lens(8, 1, 9, 5)
     side = ease(cut(turn(lens(8, 2, 9.25, 4.75), 60, (8, 9.5)), grow(blade)))
     leaves = [ease(blade), side, mirror(side)]
     tub = poly([(3.75, 10.5), (12.25, 10.5), (11.25, 15), (4.75, 15)], [.5, .5, 1, 1])
-    add('potted-plant', 'upright', *shell(0, tub), *plates(1, *leaves), pivots=[(8, 15), (8, 10)], solid=(*plates(0, tub), *plates(1, *leaves)))
+    add('potted-plant', 'upright', *shell(0, tub), *plates(1, *leaves), pivots=[(8, 15)], solid=(*plates(0, tub), *plates(1, *leaves)))
     grain = ease(lens(8, 0, 4.25, 2.5))
     pairs = [shift(turn(grain, 40, (8, 4.25)), 1.75, y) for y in (3, 6.75)]
     add('wheat', 'upright', *plates(0, shift(grain, 0, .75), *pairs, *[mirror(p) for p in pairs]), ('L', 0, 0, [(8, 7), (8, 14.25)]))
@@ -79,7 +79,7 @@ def food(add):
     add('strawberry', 'upright', *rails(0, yielding(berry, leaf)), *plates(1, leaf), *plates(0, *pips), pivots=[(8, 15), (8, 4)],
         solid=(*plates(0, ease(cut(berry, grow(leaf), *pips))), *plates(1, leaf)))
     beads = [(4, 6.5), (8, 6.5), (12, 6.5), (6, 10), (10, 10), (8, 13.5)]
-    add('grapes', 'upright', *plates(0, *[disc(x, y, 1.5) for x, y in beads]), ('U', 1, 0, circle_arc(11, 3.75, 3, 188, 240)), pivots=[(8, 3), (8, 4)])
+    add('grapes', 'upright', *plates(0, *[disc(x, y, 1.5) for x, y in beads]), ('U', 1, 0, circle_arc(11, 3.75, 3, 188, 240)), pivots=[(8, 3)])
     marked(add, 'avocado', 'upright', round_((8, 4.25, 3.25), (8, 9.75, 5.25)), disc(8, 9.75, 2.25))
     pace = 4*sin(radians(50))
     sway = [circle_arc(8+side*2*cos(radians(50)), 8+k*pace, 2, *ends) for k, side, ends in ((-1, -1, (-50, 50)), (0, 1, (230, 130)), (1, -1, (-50, 50)))]
@@ -103,7 +103,7 @@ def food(add):
     twists = [turn(twist, -45), turn(mirror(twist), -45)]
     add('candy', 'diagonal', *shell(0, sweet), *plates(1, *twists), pivots=[(8, 8), (8, 8)], solid=(*plates(0, cut(sweet, turn(arc(8, 11.5, 3.5, 225, 315), -45))), *plates(1, *twists)))
     pop, stick = disc(8, 6, 5), ('L', 0, 0, [(8, 11), (8, 14.25)])
-    add('lollipop', 'upright', *shell(1, pop), ('Q', 1, 0, circle_arc(8, 6, 2, 180, 400)), stick, pivots=[(8, 15), (8, 6)], solid=(*plates(1, cut(pop, arc(8, 6, 2.25, 180, 400))), stick))
+    add('lollipop', 'upright', *shell(1, pop), ('Q', 1, 0, circle_arc(8, 6, 2, 180, 400)), stick, pivots=[(8, 15)], solid=(*plates(1, cut(pop, arc(8, 6, 2.25, 180, 400))), stick))
     cream = ease(join(box(1.75, 5, 14.25, 9.75, 2.25), disc(8, 5, 4)), .75)
     pleats = [bar((6.25, 10.5), (6.5, 14)), bar((9.75, 10.5), (9.5, 14))]
     add('cupcake', 'upright', *shell(1, cream), bend([(3.75, 9), (4.75, 14.25), (11.25, 14.25), (12.25, 9)], [0, 1, 1, 0]), *plates(0, *pleats), pivots=[(8, 15), (8, 9)],
@@ -176,7 +176,7 @@ def play(add):
     sail = lean(poly(corners, .75))
     panes = apart(ease(cut(lean(poly(corners, 0)), lean(bar((8, -3), (8, 16))), lean(bar((0, 4.5), (16, 4.5)))), .25))
     tail = ('U', 1, 0, fillet_chain(spin([(8, 8.75), (8, 11), (10, 12.5), (6, 15), (8, 17)], 45), [0, 1, 1, 1, 0]))
-    add('kite', 'diagonal', *shell(0, sail), *plates(0, lean(bar((8, 0), (8, 9)))), tail, pivots=[(8, 8), (8, 8)], solid=(*plates(0, *panes), tail))
+    add('kite', 'diagonal', *shell(0, sail), *plates(0, lean(bar((8, 0), (8, 9)))), tail, pivots=[(8, 8)], solid=(*plates(0, *panes), tail))
     body = ease(join(disc(8, 13, 3.75), disc(8, 8.5, 2.75), box(7.25, 0, 8.75, 7, 0), box(6.5, -.75, 9.5, 1.5, [.5, .5, 0, 0])))
     bout = lean(ease(join(disc(8, 12.75, 4), disc(8, 8.25, 3)), .75))
     add('guitar', 'diagonal', *shell(0, bout), ('L', 0, 0, [along(-7), along(-2)]), *plates(0, lean(box(6.25, -1, 9.75, 1.75, .5)), lean(disc(8, 11.5, 1))),

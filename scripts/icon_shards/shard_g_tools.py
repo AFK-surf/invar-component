@@ -83,7 +83,7 @@ def office(add):
     card = poly([(6.5, 1), (13.5, 1), (13.5, 15), (2.5, 15), (2.5, 5)], [1, 1.75, 1.75, 1.75, 1])
     marked(add, 'sd-card', 'upright', card, *[bar((x, 4.25), (x, 6.5)) for x in (6.75, 8.75, 10.75)])
     pad = box(1.5, 10, 14.5, 15, [2, 2, 1, 1])
-    add('joystick', 'upright', *shell(0, pad), ('L', 1, 0, [(8, 6), (8, 10.25)]), *shell(1, disc(8, 3.75, 2.75)), pivots=[(8, 12), (8, 11)],
+    add('joystick', 'upright', *shell(0, pad), ('L', 1, 0, [(8, 6), (8, 10.25)]), *shell(1, disc(8, 3.75, 2.75)), pivots=[(8, 12)],
         solid=(*plates(0, pad), ('L', 1, 0, [(8, 6), (8, 10.25)]), *plates(1, disc(8, 3.75, 2.75))))
     beamer, eye = box(1, 3.5, 15, 12, 2), disc(10.25, 7.75, 2.5)
     legs = [('L', 0, 0, [(x, 11.5), (x, 13.25)]) for x in (4, 12)]
@@ -121,7 +121,7 @@ def office(add):
     mallet = ease(join(box(4, 2.5, 12, 7.5, 1), box(7.25, 5, 8.75, 16.75, [0, 0, .75, .75])), .25)
     gavel = turn(shift(mallet, 0, -1), 45)
     head = turn(box(4, 1.5, 12, 6.5, 1), 45)
-    add('gavel', 'square', *shell(1, head), ('L', 1, 0, [along(-2.25), along(7)]), ('L', 0, 0, [(8.5, 14.25), (14.25, 14.25)]), pivots=[(11, 14), (3, 12)],
+    add('gavel', 'square', *shell(1, head), ('L', 1, 0, [along(-2.25), along(7)]), ('L', 0, 0, [(8.5, 14.25), (14.25, 14.25)]), pivots=[(3, 12)],
         solid=(*plates(1, gavel), ('L', 0, 0, [(8.5, 14.25), (14.25, 14.25)])))
     wicks = [[(4.75, 1.75), (4.75, 4.5)], [(4.75, 11.5), (4.75, 13.25)], [(11.25, 2.75), (11.25, 4)], [(11.25, 9), (11.25, 14.25)]]
     sticks = [box(2.5, 4, 7, 11.75, 1), box(9, 3.75, 13.5, 9.5, 1)]
@@ -151,7 +151,7 @@ def tools(add):
         solid=plates(0, turn(ease(join(scoop, stem)), 45)))
     handle, blade = box(1, 3.75, 5.75, 11.75, 2), poly([(6.75, 4.25), (15, 4.25), (15, 8.25), (13.6, 11.75), (12.25, 8.25), (10.9, 11.75), (9.5, 8.25), (8.1, 11.75), (6.75, 8.25)], [.25, .5, .5, .5, .25, .5, .25, .5, .5])
     add('saw', 'strip', *shell(0, handle), *plates(0, blade), solid=plates(0, cut(handle, box(2.75, 6, 4, 9.5, .5)), blade))
-    steel, hilt = diagonal(poly([(6.25, .5), (8, -1.75), (9.75, .5), (9.75, 10), (6.25, 10)], [.75, .5, .75, .25, .25]),
+    steel, hilt = diagonal(poly([(5.75, .5), (8, -1.75), (10.25, .5), (10.25, 10), (5.75, 10)], [.75, .5, .75, .25, .25]),
                            ease(join(bar((4.5, 11.75), (11.5, 11.75), PEN), box(7.25, 11.5, 8.75, 16, 0), disc(8, 15.75, 1.25))))
     add('sword', 'diagonal', *shell(0, steel), *plates(1, hilt), pivots=[(4, 12), (4, 12)], solid=(*plates(0, cut(steel, turn(bar((8, 2), (8, 7.5)), 45))), *plates(1, hilt)))
     ball, neck, fuse = disc(6.75, 9.25, 5.75), turn(box(5, 2, 8.5, 5, .5), 45, (6.75, 9.25)), ('U', 1, 0, circle_arc(12.5, 5.25, 2.25, 195, 300))
@@ -232,7 +232,7 @@ def clothes(add):
     knot = box(6.75, 5.5, 9.25, 10.5, .75)
     add('bow-tie', 'strip', *shell(0, wing), *shell(0, mirror(wing)), *plates(1, knot), solid=(*plates(0, wing, mirror(wing)), *plates(1, knot)))
     noose, silk = poly([(5.25, 1), (10.75, 1), (9.75, 4.5), (6.25, 4.5)], .5), poly([(6.5, 5.5), (9.5, 5.5), (11.5, 11.75), (8, 15.25), (4.5, 11.75)], [.25, .25, .75, .75, .75])
-    add('tie', 'upright', *plates(1, noose), *shell(0, silk), pivots=[(8, 5), (8, 3)], solid=(*plates(1, noose), *plates(0, silk)))
+    add('tie', 'upright', *plates(1, noose), *shell(0, silk), pivots=[(8, 3)], solid=(*plates(1, noose), *plates(0, silk)))
     crown = box(1, 3.25, 12, 12.75, [5.5, 5.5, .25, .25])
     peak = ('L', 0, 0, [(6.5, 12), (14.25, 12)])
     add('cap', 'strip', *shell(0, crown), peak, *plates(0, bar((6.5, 4), (6.5, 8))), solid=(*plates(0, cut(crown, bar((6.5, 5.25), (6.5, 8.5)))), ('L', 0, 0, [(12, 12), (14.25, 12)])))
