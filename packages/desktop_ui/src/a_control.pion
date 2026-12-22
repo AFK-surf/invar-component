@@ -26,10 +26,49 @@ import "view"
 ///| soft grey of a well, a step quieter than the chosen pill, so two neutral controls side by side share one grey.
 pub let secondary_surface : SurfaceKind = SurfaceKind::Well
 
-///| The ground a secondary control `face` rests on where it stands (followed): `secondary_surface`'s fill over what holds
-///| it, a step past it where it stands on its own grey.
+///| The ground a secondary control `face` rests on where it stands (followed): the quiet grey over what is drawn under it
+///| (`control_quiet_fill`, as every quiet control's), a translucent step over glass.
 pub fn secondary_fill(face : view::View) -> Int64 {
-  pressable_fill(face, secondary_surface)
+  let th = desktop_tokens::theme(face)
+  if surface_on_glass(face) && liquid_drawn(face) {
+    return desktop_tokens::liquid_pill_on_glass(th.dark)
+  }
+  // (what holds it: a face that is a surface of its own stands on that, never on itself)
+  desktop_tokens::control_quiet_fill(th, fill_under(face.parent().unwrap_or(face)))
+}
+
+///| Where a control with no ground of its own stands on the line of what is over or under it: `Inset`, its box (the
+///| default); `Start` or `End`, the ink of its words or glyph, its box's own room reaching out past what holds it, so a
+///| quiet button ending or leading a row lines up with that row's column and only its wash goes past it.
+#derive(Eq)
+pub enum ControlFlush {
+  Inset
+  Start
+  End
+}
+
+///| `b` pulled out past what holds it on the side `flush` says by the clear room it keeps there (`clear`, followed:
+///| before its ink, after it). `b` keeps reaching past what is seen of it, `h` tall and `w` wide (unsaid: as wide as what
+///| it holds), each followed, as far as a press needs (`pressable_seen`).
+pub fn control_flush(b : view::View, flush : ControlFlush, w? : () -> Double, h~ : () -> Double, clear : () -> (Double, Double)) -> Unit {
+  if flush == ControlFlush::Inset {
+    return
+  }
+  // (set after `pressable_seen`'s own margin, and again whenever that is: told of the same measures)
+  let _ = b.sets_together(fn() {
+    let reach = hit_of(b)
+    let past = fn(side : Double) -> Double { if reach > side { (reach - side) / 2.0 } else { 0.0 } }
+    let (start, end) = clear()
+    let seen_w = match w {
+      Some(f) => f()
+      None => reach
+    }
+    (seen_w, h(), past(seen_w), past(h()), start, end)
+  }, fn(at) {
+    let (_, _, dx, dy, start, end) = at
+    let sides = if flush == ControlFlush::Start { (-dy, -dx, -dy, -start - dx) } else { (-dy, -end - dx, -dy, -dx) }
+    let _ = b.margin_logical(view::Live::Is(sides))
+  })
 }
 
 ///| `face`'s ground: `rest` (followed, as the theme draws it) turned towards `pressed` (the theme's `press` laid over it,
@@ -140,7 +179,7 @@ pub fn styled_face(
   joined~ : Bool = false,
 ) -> Unit {
   let paint = fn(th : desktop_tokens::Theme) -> desktop_tokens::ControlPaint {
-    desktop_tokens::control_paint(th, style, surface_fill_here(face))
+    desktop_tokens::control_paint(th, style, fill_under(face))
   }
   match style.emphasis {
     // (no ground till the pointer comes over it: a clear wash, as a quiet one's)
@@ -183,12 +222,13 @@ pub enum JoinedSeam {
   InsetBy(Double)
 }
 
-///| One part of a joined group: its key (the ring layer's), its node, whether it is outlined, and where it stands
-///| (whether it is the first of them, whether the last).
+///| One part of a joined group: its key (the ring layer's), its node, whether it is outlined, whether it is a key cap (a
+///| ground of its own, lifted), and where it stands (whether it is the first of them, whether the last).
 struct JoinedPart {
   key : Int
   node : view::View
   edged : Bool
+  capped : Bool
   ends : signals::Signal[(Bool, Bool)]
 }
 
@@ -203,6 +243,8 @@ pub struct JoinedGroup {
   priv next : signals::Ref[Int]
   ///| Whether any of what it joins is outlined.
   priv any_edged : signals::Signal[Bool]
+  ///| Whether any of what it joins is a key cap.
+  priv any_capped : signals::Signal[Bool]
 }
 
 ///| The joined group a node stands in (`None`: none).
@@ -233,6 +275,7 @@ pub fn joined_group(
     told: signals::signal(0),
     next: signals::ref_new(0),
     any_edged: signals::broadcast_signal(false),
+    any_capped: signals::signal(false),
   }
   let inset = seam != JoinedSeam::Full
   a_control_joined_ctx.provide_is(g, Some(jg))
@@ -253,7 +296,9 @@ pub fn joined_group(
     let th = desktop_tokens::theme(g)
     if jg.edged() { (th.outline_w(), th.hair) } else { (0.0, 0L) }
   }))
-  a_control_lift(g, fn() { !jg.edged() })
+  // (lifted only where its parts are key caps: a shadow under parts with no ground, toggles that are off, would be seen
+  // through them, a grey the one that is on lacks)
+  a_control_lift(g, fn() { !jg.capped() })
   match ground_by {
     Some(f) => { let _ = g.ground(view::Live::By(f)) }
     None => ()
@@ -290,6 +335,11 @@ fn JoinedGroup::edged(self : JoinedGroup) -> Bool {
   self.any_edged.get()
 }
 
+///| Whether any of what the group joins is a key cap (followed).
+fn JoinedGroup::capped(self : JoinedGroup) -> Bool {
+  self.any_capped.get()
+}
+
 ///| The group's own outer corner in `th`: a control's along a row (a capsule where the style rounds controls), the role
 ///| down a column.
 fn JoinedGroup::outer(self : JoinedGroup, th : desktop_tokens::Theme) -> Double {
@@ -308,11 +358,12 @@ pub fn joined_in(parent : view::View) -> Option[JoinedGroup] {
   a_control_joined_ctx.untracked(parent)
 }
 
-///| `v`, one of what the group lays out, said to be a part of it: outlined where `edged` (the group draws its edge),
+///| `v`, one of what the group lays out, said to be a part of it: outlined where `edged` (the group draws its edge), a
+///| key cap where `capped` (an outlined one is unless said: the group draws its shadow),
 ///| its keyboard focus ring drawn by the group over its neighbours rather than by itself. `seam_ink` (followed), where
 ///| the group's seams stand in (`JoinedSeam::InsetBy`): the colour of the seam before it (what reads on its own ground,
 ///| quietened), the hairline where none is said. Let go of with `v`.
-pub fn JoinedGroup::enlist(self : JoinedGroup, v : view::View, edged~ : Bool = false, seam_ink? : () -> Int64) -> Unit {
+pub fn JoinedGroup::enlist(self : JoinedGroup, v : view::View, edged~ : Bool = false, capped~ : Bool = edged, seam_ink? : () -> Int64) -> Unit {
   let key = self.next.v
   let ends = signals::signal((false, false))
   self.next.v = key + 1
@@ -348,7 +399,7 @@ pub fn JoinedGroup::enlist(self : JoinedGroup, v : view::View, edged~ : Bool = f
       if (self.edged() || inset) && !ends.get().0 { ink } else { desktop_tokens::with_alpha(ink, 0.0) }
     }))
   })
-  self.parts.v.push(JoinedPart::{ key, node: v, edged, ends })
+  self.parts.v.push(JoinedPart::{ key, node: v, edged, capped, ends })
   self.told.set(self.told.untracked() + 1)
   let _ = v.owns(fn() {
     let kept : Array[JoinedPart] = []
@@ -388,10 +439,13 @@ pub fn JoinedGroup::rings(self : JoinedGroup) -> Unit {
       self.parts.v[at].ends.set((i == 0, i == order.length() - 1))
     }
     let mut edged = false
+    let mut capped = false
     for p in self.parts.v {
       edged = edged || p.edged
+      capped = capped || p.capped
     }
     self.any_edged.set(edged)
+    self.any_capped.set(capped)
   })
   let zero = (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
   let _ = self.node.box(fn(layer : view::View) -> Unit {

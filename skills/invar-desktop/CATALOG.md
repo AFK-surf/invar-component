@@ -36,8 +36,8 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
-| **`Button`**<br>`button.pion` | `label`, `on_press` | `kind`, `size`, `icon`, `trailing_icon`, `fill`, `disabled`, `loading`, `liquid`, `said_by`, `haptic`, `style`, `shape` | Any labelled act. `Ink` is the one main call to action of a view (ink by default, the brand under `CtaSource::Accent`); `Accent` for the single accented commit (on the accent's fill: a brand's own colour as it is, what reads on it its words); `Outline`/`Secondary` beside it; `Ghost` in dense chrome; `Destructive` to delete; `Link` inline. `style`: a look by role over the kind's (a tinted accent, an outlined danger, a solid positive); `shape=Capsule`: round ends whatever the suite's style. | Two `Ink` buttons side by side; an icon with no words (`IconButton`); a state that stays on (`Toggle`). |
-| **`IconButton`**<br>`icon_button.pion` | `icon`, `label`, `on_press` | `kind`, `size`, `shape`, `disabled`, `liquid`, `haptic`, `compact_layout` | A glyph-only act in a toolbar, a row or a card head. Always wrap in `Tooltip`; `label` is its spoken name. | The main commit of a form; anything whose meaning needs words. |
+| **`Button`**<br>`button.pion` | `label`, `on_press` | `kind`, `size`, `icon`, `trailing_icon`, `fill`, `disabled`, `loading`, `liquid`, `said_by`, `haptic`, `style`, `shape`, `flush` | Any labelled act. `Ink` is the one main call to action of a view (ink by default, the brand under `CtaSource::Accent`); `Accent` for the single accented commit (on the accent's fill: a brand's own colour as it is, what reads on it its words); `Outline`/`Secondary` beside it; `Ghost` in dense chrome; `Destructive` to delete; `Link` inline. `style`: a look by role over the kind's (a tinted accent, an outlined danger, a solid positive); `shape=Capsule`: round ends whatever the suite's style. `flush=ControlFlush::End` (`Start`): a clear button at a row's end, its words on the row's edge, its ground out past it. | Two `Ink` buttons side by side; an icon with no words (`IconButton`); a state that stays on (`Toggle`). |
+| **`IconButton`**<br>`icon_button.pion` | `icon`, `label`, `on_press` | `kind`, `size`, `shape`, `disabled`, `liquid`, `haptic`, `compact_layout`, `flush` | A glyph-only act in a toolbar, a row or a card head (`flush=ControlFlush::End`: its glyph on the head's edge). Always wrap in `Tooltip`; `label` is its spoken name. | The main commit of a form; anything whose meaning needs words. |
 | **`ButtonGroup`**<br>`button_group.pion` | `label`, `children` | `vertical`, `size` | 2–5 related buttons joined on one seam (undo/redo, a range). | Mutually exclusive choices (`Segmented`, `ToggleGroup(single=true)`). |
 | **`SplitButton`**<br>`split_button.pion` | `label`, `on_press` | `menu_label`, `entries`, `on_menu`, `open`, `icon`, `kind`, `size`, `disabled` | A button and its menu's chevron joined into one control (a commit with its other ways to commit, a tool with its variants): a seam standing `split_divider_inset` in, the chevron 24 wide, a soft round under it while its menu is open. `entries`: a menu of its own; otherwise `on_menu` and `open`. | Two separate acts side by side (`ButtonGroup`); a menu with no default act (`DropdownMenu`). |
 | **`Toggle`**<br>`toggle.pion` | `label`, `on`, `on_change` | `icon`, `text`, `variant`, `size`, `disabled` | One formatting or view flag that stays on (bold, pin). | A setting that takes effect on its own (`Switch`); a choice among several (`ToggleGroup`). |
@@ -63,7 +63,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 |---|---|---|---|---|
 | **`Input`**<br>`input.pion` | `field` | `placeholder`, `label`, `size`, `leading`, `prefix`, `suffix`, `clear`, `clear_label`, `mono`, `keyboard`, `max_length`, `on_submit`, `on_change`, `invalid`, `disabled` | One line of text: `FieldSize` S/M/L, a leading glyph, prefix/suffix, clear. Outlined or filled, its focus a deep grey line or the accent's frame, as the preset says. | Search (`SearchField`); several lines (`Textarea`); a secret (`PasswordField`). |
 | **`Textarea`**<br>`textarea.pion` | `field` | `placeholder`, `label`, `rows`, `max_rows`, `max_length`, `counter`, `on_change`, `on_submit`, `invalid`, `disabled` | Several lines that grow from `rows` to `max_rows`, optional counter. | Rich or Markdown text (`MarkdownEditor`); a chat box (`ChatComposer`). |
-| **`PasswordField`**<br>`password_field.pion` | `field` | `placeholder`, `label`, `size`, `strength`, `strength_of`, `strength_word`, `strength_name`, `show_label`, `hide_label`, `revealed`, `on_reveal`, `on_submit`, `on_change`, `invalid`, `disabled` | A secret with reveal and an optional strength meter. | A one-time code (`InputOTP`). |
+| **`PasswordField`**<br>`password_field.pion` | `field` | `placeholder`, `label`, `size`, `strength`, `strength_of`, `strength_word`, `strength_name`, `show_label`, `hide_label`, `revealed`, `on_reveal`, `on_submit`, `on_change`, `invalid`, `disabled` | A secret with reveal and an optional strength meter, its word on a line of its own under the bars. | A one-time code (`InputOTP`). |
 | **`InputGroup`**<br>`input_group.pion` | `field` | `placeholder`, `label`, `size`, `start`, `end`, `clear`, `clear_label`, `keyboard`, `on_submit`, `on_change`, `invalid`, `disabled` | An input with text, unit, icon or button add-ons inside one box (`InputAddon`). | A single leading glyph (`Input(leading=…)`). |
 | **`InputOTP`**<br>`input_otp.pion` | `field` | `length`, `groups`, `label`, `secure`, `numeric`, `on_complete`, `invalid`, `disabled` | A fixed-length code or PIN in grouped cells. | Free text. |
 | **`Field`**<br>`field.pion` | `label`, `children` | `required`, `description`, `error`, `disabled`, `field` | Label + control + one line of description or live error. Wrap every form control in it. | A control that already says its own label (a `Switch` row in a `WellGroup`). |
@@ -158,7 +158,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 |---|---|---|---|---|
 | **`Accordion`**<br>`accordion.pion` | `items`, `open`, `on_change`, `content` | `multiple`, `disabled` | Several titled sections, one or many open. | One section (`Collapsible`, `DisclosureGroup`). |
 | **`Collapsible`**<br>`accordion.pion` | `title`, `open`, `on_toggle`, `children` | `disabled` | One bare section that shows or hides. | A settings group in a well (`DisclosureGroup`). |
-| **`DisclosureGroup`**<br>`accordion.pion` | `title`, `open`, `on_toggle`, `children` | `disabled` | One section in a grey well with a turning triangle. | Several in a row (`Accordion`). |
+| **`DisclosureGroup`**<br>`accordion.pion` | `title`, `open`, `on_toggle`, `children` | `disabled` | One section in a grey well with a turning chevron. | Several in a row (`Accordion`). |
 | **`ResizablePanelGroup`**<br>`resizable.pion` | `children` | `direction`, `on_layout` | Panes with draggable handles and limits (`ResizablePanel`, `ResizableHandle`). | Sidebar + detail (`SplitView`). |
 | **`SplitView`**<br>`resizable.pion` | `sidebar`, `detail` | `width`, `default_width`, `least`, `most`, `label`, `disabled` | A sidebar and a detail with a draggable, double-click-reset divider. | More than two panes (`ResizablePanelGroup`). |
 | **`ScrollArea`**<br>`scroll_area.pion` | `children` | `axis`, `height`, `scroll`, `label` | A bounded box that scrolls with thin overlay bars. `label`: where nothing in it takes the keys, it is a Tab stop itself, scrolled by the arrows, Page Up / Down, Home and End. | A long uniform list (use the windowed `DataTable`, `PeopleList`, `MessageScroller`). |
@@ -208,14 +208,14 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 | **`LineChart`**<br>`chart.pion` | `data` | `categories`, `curve`, `height`, `tooltip`, `axis`, `format`, `label`, `on_select` | Trends over time, several series, solid or dashed. | Parts of a whole (`PieChart`, `BreakdownChart`). |
 | **`AreaChart`**<br>`chart.pion` | `data` | `categories`, `stacked`, `expand`, `curve`, `height`, `tooltip`, `axis`, `format`, `label`, `on_select` | Volume over time, stacked or normalised to 100%. | Precise comparison of series (`LineChart`). |
 | **`PieChart`**<br>`chart.pion` | `values` | `categories`, `tones`, `donut`, `height`, `tooltip`, `legend`, `name`, `format`, `label`, `on_select` | A few shares of a whole, pie or donut. | More than ~5 slices (`BreakdownChart`, `BarChart`). |
-| **`RadarChart`**<br>`chart.pion` | `data` | `categories`, `height`, `tooltip`, `format`, `label`, `on_select` | Several axes compared (`RadialBarChart` for progress rings). | Time series. |
+| **`RadarChart`**<br>`chart.pion` | `data` | `categories`, `height`, `legend`, `tooltip`, `format`, `label`, `on_select` | Several axes compared, each named round it (`RadialBarChart` for progress rings). | Time series. |
 | **`TrendLine`**<br>`chart.pion` | `values` | `tone`, `area`, `width`, `height`, `label` | A sparkline beside a figure (`FigureLabel`, `NameLabel`). | A chart a person reads values off. |
 | **`MetricCard`**<br>`metric_card.pion` | `label`, `value`, `trend` | `format`, `change`, `up_is_good`, `caption`, `glyph`, `tone` | A headline figure with its change and a sparkline (`StatCard` without one), its figures as heavy as the preset's display weight says. | A table of numbers. |
 | **`KpiChart`**<br>`metric_card.pion` | `label`, `periods` | `selected`, `on_select`, `format`, `up_is_good`, `tone`, `height` | One KPI with a period switch over a bar chart. | Several KPIs (a row of `MetricCard`). |
 | **`BreakdownChart`**<br>`breakdown_chart.pion` | `items` | `format`, `total_label`, `label` | Shares as one bar with a legend and totals (`ShareBar`, `CompactBreakdown`). | Change over time. |
 | **`CostWaterfall`**<br>`breakdown_chart.pion` | `steps` | `format`, `up_is_good`, `height`, `label`, `on_select` | How steps add to and take from a total (`MeteringChart` for quota). | Plain categories (`BarChart`). |
 | **`Gauge`**<br>`telemetry_meters.pion` | `value` | `most`, `format`, `tone`, `label`, `height` | One value against a limit with warning and danger thresholds (`UsageMeter` as a bar). | A history (`LineChart`). |
-| **`LatencyRange`**<br>`telemetry_meters.pion` | `samples` | `format`, `tone`, `label`, `on_select` | p50/p95/p99 bands per sample (`RangeBar` for min/max). | A single average. |
+| **`LatencyRange`**<br>`telemetry_meters.pion` | `samples` | `format`, `tone`, `label`, `on_select` | p50/p95/p99 bands per sample over the scale's figures (`RangeBar` for min/max). | A single average. |
 | **`TokenBudget`**<br>`telemetry_meters.pion` | `parts`, `budget` | `format`, `label` | A budget split into parts (`TokenForecast` for the run rate). | Money over time (`BillingSchedule`). |
 | **`BillingSchedule`**<br>`billing_schedule.pion` | `lines`, `items` | `cycle`, `today`, `invoices`, `start_name`, `end_name`, `label`, `on_select` | Billing cycles on lanes: paid, current, due, invoices. | Generic timelines. |
 | **`RateLimitPlanner`**<br>`billing_schedule.pion` | `limits` | `format`, `label` | Quota meters with their reset windows. | One meter (`UsageMeter`). |
@@ -285,7 +285,7 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 | `breakdown_chart.pion` | `ShareBar`(items) · `CompactBreakdown`(items) · `MeteringChart`(data, quota) |
 | `card.pion` | `CardHeader`(title) · `CardFooter`(children) · `WellGroup`(children) · `WellRow`(children) · `Section`(title, children) |
 | `change_summary.pion` | `ReviewTag`(words, tone) · `SummarySection`(title, rows) |
-| `chart.pion` | `FigureLabel`(value) · `NameLabel`(names, index) · `ChartContainer`(children) · `ChartLegend`(items) · `ChartTooltip`(hover, data) · `RadialBarChart`(values) |
+| `chart.pion` | `FigureLabel`(value) · `NameLabel`(names, index) · `ChartContainer`(children) · `ChartLegend`(items: `chart_legend_items` or `chart_legend_item`(name, tone, mark)) · `ChartTooltip`(hover, data) · `RadialBarChart`(values) |
 | `chat_composer.pion` | `AttachmentCard`(title) · `AttachmentStrip`(items) · `ComposerPlugins`(items, query, lit, on_pick) · `ChatComposer`(field, on_send) · `RichComposer`(field, on_send, plugins, on_plugin) |
 | `chips.pion` | `Chip`(label) · `ChipRow`(label, children) |
 | `choice_tiles.pion` | `ChoiceTiles`(options, chosen, on_change, label) |
@@ -652,6 +652,7 @@ written leading-dot: `kind={.Outline}`.
 | `ButtonSize` | `Xs` · `S` · `M` · `L` |
 | `CardStyle` | `CardFilled` · `CardRaised` |
 | `ChartTone` | `C1` · `C2` · `C3` · `C4` · `C5` · `Accent` · `Positive` · `Warning` · `Danger` · `Neutral` |
+| `ChartMark` | `Disc` (default) · `Stroke` · `Dashes` |
 | `ColorMode` | `Sliders` · `Grid` |
 | `ChatMarkerKind` | `Unread` · `Day` · `Session` |
 | `DataValue` | `Words(String)` · `Tag(String, Ink)` · `Linked(String, () -> Unit)` · `Copy(String)` |
@@ -661,6 +662,7 @@ written leading-dot: `kind={.Outline}`.
 | `IconButtonKind` | `Floating` · `Ink` · `Accent` · `Secondary` · `Outline` · `Ghost` |
 | `IconButtonSize` | `Compact` · `Regular` · `Large` · `Xl` · `Hero` · `Small` |
 | `IconButtonShape` | `Square` · `Round` |
+| `ControlFlush` | `Inset` (default) · `Start` · `End` |
 | `DiffLayout` | `Unified` · `Split` |
 | `InputAddon` | `Text(String)` · `Icon(String)` · `Unit(String)` · `Button(String, () -> Unit)` · `IconButton(String, String, () -> Unit)` |
 | `ItemLead` | `LeadNone` · `LeadGlyph(String)` · `LeadAvatar(String)` · `LeadCustom((view::View) -> Unit)` |
