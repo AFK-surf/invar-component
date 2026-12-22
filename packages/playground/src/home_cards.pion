@@ -73,6 +73,60 @@ fn HomeText::field(self : HomeText, v : view::View) -> ui::Field {
   field
 }
 
+///| How long (`ms`) what a button sends takes to be answered.
+let home_send_ms : Double = 700.0
+
+///| What a button sends: under way (its spinner turning where its words were), then done, its words saying so.
+struct HomeSend {
+  busy : signals::Signal[Bool]
+  done : signals::Signal[Bool]
+  ///| What is done as it is answered.
+  then : () -> Unit
+}
+
+///|
+fn home_send(then~ : () -> Unit = fn() { () }) -> HomeSend {
+  HomeSend::{ busy: signals::signal(false), done: signals::signal(false), then }
+}
+
+///| Sent, unless it is on its way.
+fn HomeSend::go(self : HomeSend) -> Unit {
+  if !self.busy.untracked() {
+    self.busy.set(true)
+  }
+}
+
+///| What was sent is no longer what is there.
+fn HomeSend::undone(self : HomeSend) -> Unit {
+  if self.done.untracked() {
+    self.done.set(false)
+  }
+}
+
+///| Answered a moment after it is sent, for as long as `v` stands: said in each copy of the wall, so one let go of while
+///| it is under way leaves no button turning for good.
+fn HomeSend::answered_in(self : HomeSend, v : view::View) -> Unit {
+  v.reacts(fn() { self.busy.get() }, fn(on) {
+    if on {
+      let _ = v.at_moment(v.cause_at() + home_send_ms, fn() {
+        if self.busy.untracked() {
+          signals::batch(fn() {
+            (self.then)()
+            self.done.set(true)
+            self.busy.set(false)
+          })
+        }
+      })
+    }
+  })
+}
+
+///| A button as wide as its card that sends: `label`, the spinner while it is under way, then `done`.
+fn home_send_button(parent : view::View, send : HomeSend, label~ : () -> String, done~ : () -> String, on_press~ : () -> Unit = fn() { send.go() }) -> Unit {
+  send.answered_in(parent)
+  let _ = desktop_ui::Button(parent, label=fn() { if send.done.get() { done() } else { label() } }, on_press~, loading=fn() { send.busy.get() }, fill=true)
+}
+
 ///| One card of the wall: its title and the line under it over what `body` lays.
 fn home_card(parent : view::View, title : String, line : String, body : (view::View) -> Unit, action? : (view::View) -> Unit) -> Unit {
   let _ = desktop_ui::Card(parent, style=desktop_ui::CardStyle::CardRaised, children=fn(c) {
@@ -109,32 +163,39 @@ struct HomeMember {
 
 ///| Your team: an address to invite, and the people already in it, each with their role to change.
 fn home_team() -> (view::View) -> Unit {
-  let people = signals::signal([
+  // (a place each, nobody's until someone is invited into it: one changed tells its own row alone)
+  let places = amap([
     HomeMember::{ name: "Ada Park", email: "ada@example.com", role: "owner", picture: "./gradients/g03.jpg" },
     HomeMember::{ name: "Lin Wu", email: "lin@example.com", role: "edit", picture: "./gradients/g07.jpg" },
     HomeMember::{ name: "Mina Sato", email: "mina@example.com", role: "edit", picture: "./gradients/g11.jpg" },
     HomeMember::{ name: "Jonas Weber", email: "jonas@example.com", role: "view", picture: "./gradients/g05.jpg" },
-  ])
+    HomeMember::{ name: "", email: "", role: "view", picture: "" },
+    HomeMember::{ name: "", email: "", role: "view", picture: "" },
+  ], fn(p) { signals::signal(p) })
+  let many = signals::signal(4)
   let field_said = home_text()
   let bad = signals::signal(false)
   let invite = fn() {
     let mail = field_said.said.untracked().trim().to_string()
     let at = mail.split("@")
-    let now = people.untracked()
+    let n = many.untracked()
     let mut known = false
-    for p in now {
-      known = known || p.email == mail
+    for p in places {
+      known = known || p.untracked().email == mail
     }
-    if at.length() != 2 || at[0] == "" || !at[1].contains(".") || known || now.length() >= 6 {
+    if at.length() != 2 || at[0] == "" || !at[1].contains(".") || known || n >= places.length() {
       bad.set(true)
       return
     }
-    people.set(acat(now, [HomeMember::{ name: at[0], email: mail, role: "view", picture: "" }]))
+    places[n].set(HomeMember::{ name: at[0], email: mail, role: "view", picture: "" })
+    many.set(n + 1)
     field_said.said.set("")
   }
   fn(parent) {
     let field = field_said.field(parent)
     home_card(parent, "Your team", "Invite people and choose what they can do.", fn(c) {
+      let grows = desktop_ui::reshape_for(c, fn() { many.get() }, motion=desktop_tokens::Motion::Small)
+      let invite = fn() { grows.change(invite) }
       home_row(c, desktop_tokens::sp_8, fn(r) {
         home_fill(r, fn(f) {
           let _ = desktop_ui::Input(f, field~, placeholder="name@example.com", label="Email address", invalid=fn() { bad.get() }, on_change=fn(_s) { bad.set(false) }, on_submit=fn(_s) { invite() })
@@ -143,39 +204,39 @@ fn home_team() -> (view::View) -> Unit {
       })
       let _ = c.box(fn(list : view::View) {
         let _ = list.gap(view::Live::Is(desktop_tokens::sp_12))
-        list.pick(fn() { people.get().length() }, fn(l, n) {
-          let _ = l.gap(view::Live::Is(desktop_tokens::sp_12))
-          for i in 0..<n {
-            home_member(l, people, i)
-          }
-        }, at_once=true)
+        // (someone invited: a row kept for them opens, laid out once, the card and what stands under it going to their
+        // places)
+        grows.card(list)
+        for i, place in places {
+          let _ = list.box(fn(row : view::View) {
+            grows.rides(row)
+            let _ = desktop_ui::reshape_hides(row, fn() { i >= many.get() }, gap=fn() { desktop_tokens::sp_12 })
+            home_member(row, place)
+          })
+        }
       })
     })
   }
 }
 
-///|
-fn home_member(parent : view::View, people : signals::Signal[Array[HomeMember]], i : Int) -> Unit {
-  let who = people.untracked()[i]
+///| The team's row of whoever `place` is.
+fn home_member(parent : view::View, place : signals::Signal[HomeMember]) -> Unit {
+  let who = fn() -> HomeMember { place.get() }
   home_row(parent, desktop_tokens::sp_12, fn(r) {
     let _ = desktop_ui::Avatar(r, content=fn() {
-      if who.picture == "" { desktop_ui::AvatarContent::Initials(desktop_ui::item_initials(who.name)) } else { desktop_ui::AvatarContent::Image(who.picture) }
+      let p = who()
+      if p.picture == "" { desktop_ui::AvatarContent::Initials(desktop_ui::item_initials(p.name)) } else { desktop_ui::AvatarContent::Image(p.picture) }
     }, tint=desktop_ui::AvatarTint::Neutral)
     home_fill(r, fn(words) {
       let _ = words.gap(view::Live::Is(desktop_tokens::sp_2))
-      let _ = desktop_ui::Label(words, text=fn() { who.name }, weight=desktop_tokens::w_medium, lines=desktop_ui::Lines::One)
-      let _ = desktop_ui::Label(words, text=fn() { who.email }, style=desktop_tokens::TextStyle::Footnote, ink=desktop_ui::Ink::Secondary, lines=desktop_ui::Lines::One)
+      let _ = desktop_ui::Label(words, text=fn() { who().name }, weight=desktop_tokens::w_medium, lines=desktop_ui::Lines::One)
+      let _ = desktop_ui::Label(words, text=fn() { who().email }, style=desktop_tokens::TextStyle::Footnote, ink=desktop_ui::Ink::Secondary, lines=desktop_ui::Lines::One)
     })
-    let _ = desktop_ui::Select(r, label="Role of " + who.name, size=desktop_ui::SelectSize::S1, variant=desktop_ui::SelectTriggerVariant::Ghost, high_contrast=true, options=fn() {
-      [desktop_ui::SelectOption::new("owner", "Owner"), desktop_ui::SelectOption::new("edit", "Can edit"), desktop_ui::SelectOption::new("view", "Can view")]
-    }, value=fn() {
-      let now = people.get()
-      if i < now.length() { Some(now[i].role) } else { None }
-    }, on_change=fn(v) {
-      let next = people.untracked().copy()
-      next[i] = HomeMember::{ ..next[i], role: v }
-      people.set(next)
-    })
+    r.pick(fn() { who().name }, fn(slot, name) {
+      let _ = desktop_ui::Select(slot, label="Role of " + name, size=desktop_ui::SelectSize::S1, variant=desktop_ui::SelectTriggerVariant::Ghost, high_contrast=true, options=fn() {
+        [desktop_ui::SelectOption::new("owner", "Owner"), desktop_ui::SelectOption::new("edit", "Can edit"), desktop_ui::SelectOption::new("view", "Can view")]
+      }, value=fn() { Some(who().role) }, on_change=fn(v) { place.set(HomeMember::{ ..place.untracked(), role: v }) })
+    }, at_once=true)
   })
 }
 
@@ -204,23 +265,18 @@ fn home_notices() -> (view::View) -> Unit {
   }
 }
 
-///| Deploys: a week's or a quarter's bars.
+///| Deploys: this week's bars or last week's, each going from one height to the other.
 fn home_deploys() -> (view::View) -> Unit {
   let span = signals::signal(0)
+  let prod = [[8.0, 12.0, 9.0, 15.0, 11.0], [13.0, 7.0, 14.0, 10.0, 6.0]]
+  let prev = [[21.0, 26.0, 18.0, 31.0, 24.0], [28.0, 17.0, 30.0, 22.0, 14.0]]
   fn(parent) {
     home_card(parent, "Deploys", "Production and preview.", action=fn(a) {
-      let _ = desktop_ui::Segmented(a, labels=["Week", "Quarter"], selected=fn() { span.get() }, on_select=fn(i) { span.set(i) }, label="Span")
+      let _ = desktop_ui::Segmented(a, labels=["This week", "Last week"], selected=fn() { span.get() }, on_select=fn(i) { span.set(i) }, label="Week")
     }, fn(c) {
-      c.pick(fn() { span.get() }, fn(slot, s) {
-        let (cats, prod, prev) = if s == 0 {
-          (["Mon", "Tue", "Wed", "Thu", "Fri"], [8.0, 12.0, 9.0, 15.0, 11.0], [21.0, 26.0, 18.0, 31.0, 24.0])
-        } else {
-          (["Oct", "Nov", "Dec"], [142.0, 168.0, 121.0], [388.0, 421.0, 306.0])
-        }
-        let _ = desktop_ui::BarChart(slot, data=fn() {
-          [desktop_ui::chart_data("production", prod, label="Production"), desktop_ui::chart_data("preview", prev, label="Preview")]
-        }, categories=cats, height=168.0, label="Deploys")
-      }, at_once=true)
+      let _ = desktop_ui::BarChart(c, data=fn() {
+        [desktop_ui::chart_data("production", prod[span.get()], label="Production"), desktop_ui::chart_data("preview", prev[span.get()], label="Preview")]
+      }, categories=["Mon", "Tue", "Wed", "Thu", "Fri"], height=168.0, label="Deploys")
     })
   }
 }
@@ -230,18 +286,28 @@ fn home_account() -> (view::View) -> Unit {
   let mail_said = home_text()
   let pass_said = home_text()
   let agreed = signals::signal(true)
+  let made = home_send()
   fn(parent) {
     let mail = mail_said.field(parent)
     let pass = pass_said.field(parent)
     home_card(parent, "Create an account", "Free for as long as you work alone.", fn(c) {
       let _ = desktop_ui::Field(c, label="Email", field=mail, children=fn(f) {
-        let _ = desktop_ui::Input(f, field=mail, placeholder="name@example.com", label="Email")
+        let _ = desktop_ui::Input(f, field=mail, placeholder="name@example.com", label="Email", on_change=fn(_s) { made.undone() })
       })
       let _ = desktop_ui::Field(c, label="Password", field=pass, children=fn(f) {
         let _ = desktop_ui::PasswordField(f, field=pass, placeholder="At least 12 characters", label="Password")
       })
       let _ = desktop_ui::Checkbox(c, label=fn() { "Send me release notes" }, checked=fn() { agreed.get() }, on_change=fn(v) { agreed.set(v) })
-      let _ = desktop_ui::Button(c, label=fn() { "Create account" }, on_press=fn() { mail.focus() }, fill=true)
+      // (what is missing is asked for first)
+      home_send_button(c, made, label=fn() { "Create account" }, done=fn() { "Account created" }, on_press=fn() {
+        if !mail_said.said.untracked().contains("@") {
+          mail.focus()
+        } else if pass_said.said.untracked() == "" {
+          pass.focus()
+        } else {
+          made.go()
+        }
+      })
     })
   }
 }
@@ -353,18 +419,26 @@ fn home_plan() -> (view::View) -> Unit {
   let plan = signals::signal("team")
   let seats = signals::signal(12.0)
   let each = fn() -> Int { if plan.get() == "team" { 8 } else { 14 } }
+  let bought = home_send()
   fn(parent) {
     home_card(parent, "Plan", "Change it whenever the team does.", fn(c) {
-      let _ = desktop_ui::RadioGroup(c, label="Plan", value=fn() { plan.get() }, on_change=fn(v) { plan.set(v) }, choices=[
+      let _ = desktop_ui::RadioGroup(c, label="Plan", value=fn() { plan.get() }, on_change=fn(v) {
+        plan.set(v)
+        bought.undone()
+      }, choices=[
         desktop_ui::RadioChoice::new("team", "Team", detail="$8 a seat, 30-day history"),
         desktop_ui::RadioChoice::new("business", "Business", detail="$14 a seat, SSO, audit log"),
       ])
       home_row(c, desktop_tokens::sp_8, fn(r) {
         home_fill(r, fn(f) { let _ = desktop_ui::Label(f, text=fn() { "\{seats.get().to_int()} seats" }, tabular=true) })
-        let _ = desktop_ui::Label(r, text=fn() { "$\{seats.get().to_int() * each()} a month" }, weight=desktop_tokens::w_medium, tabular=true)
+        let _ = desktop_ui::FigureLabel(r, value=fn() { (seats.get().to_int() * each()).to_double() }, format=desktop_ui::figure_format(whole=3, prefix="$", suffix=" a month"), weight=desktop_tokens::w_medium, end=true, label="Price")
       })
-      let _ = desktop_ui::Slider(c, value=fn() { seats.get() }, on_change=fn(v) { seats.set(v) }, min=1.0, max=50.0, step=1.0, label="Seats")
-      let _ = desktop_ui::Button(c, label=fn() { "Upgrade to " + (if plan.get() == "team" { "Team" } else { "Business" }) }, on_press=fn() { () }, fill=true)
+      let _ = desktop_ui::Slider(c, value=fn() { seats.get() }, on_change=fn(v) {
+        seats.set(v)
+        bought.undone()
+      }, min=1.0, max=50.0, step=1.0, label="Seats")
+      let name = fn() { if plan.get() == "team" { "Team" } else { "Business" } }
+      home_send_button(c, bought, label=fn() { "Upgrade to " + name() }, done=fn() { "You are on " + name() })
     })
   }
 }
@@ -437,13 +511,13 @@ fn home_traffic() -> (view::View) -> Unit {
 fn home_feedback() -> (view::View) -> Unit {
   let stars = signals::signal(4.0)
   let words_said = home_text()
-  let sent = signals::signal(false)
+  let sent = home_send()
   fn(parent) {
     let words = words_said.field(parent)
     home_card(parent, "How did it go?", "Only the team reads this.", fn(c) {
       let _ = desktop_ui::Rating(c, label="Rating", value=fn() { stars.get() }, on_change=fn(v) { stars.set(v) })
-      let _ = desktop_ui::Textarea(c, field=words, placeholder="What should we fix first?", label="Feedback", on_change=fn(_s) { sent.set(false) })
-      let _ = desktop_ui::Button(c, label=fn() { if sent.get() { "Thank you" } else { "Send feedback" } }, on_press=fn() { sent.set(true) }, fill=true)
+      let _ = desktop_ui::Textarea(c, field=words, placeholder="What should we fix first?", label="Feedback", on_change=fn(_s) { sent.undone() })
+      home_send_button(c, sent, label=fn() { "Send feedback" }, done=fn() { "Thank you" })
     })
   }
 }
@@ -486,14 +560,14 @@ fn home_jump() -> (view::View) -> Unit {
 ///| Share: who may open the link.
 fn home_share() -> (view::View) -> Unit {
   let who = signals::signal(1)
-  let done = signals::signal(false)
+  let links = ["example.com/r/8f2-me", "example.com/r/8f2", "example.com/p/8f2"]
   fn(parent) {
     home_card(parent, "Share this report", "Anyone you choose can open the link.", fn(c) {
-      let _ = desktop_ui::Segmented(c, labels=["Only me", "Team", "Anyone"], selected=fn() { who.get() }, on_select=fn(i) {
-        who.set(i)
-        done.set(false)
-      }, label="Who can open it", fill=true)
-      let _ = desktop_ui::Button(c, label=fn() { if done.get() { "Copied" } else { "Copy link" } }, on_press=fn() { done.set(true) }, kind=desktop_ui::ButtonKind::Outline, icon="link", fill=true)
+      let _ = desktop_ui::Segmented(c, labels=["Only me", "Team", "Anyone"], selected=fn() { who.get() }, on_select=fn(i) { who.set(i) }, label="Who can open it", fill=true)
+      home_row(c, desktop_tokens::sp_8, fn(r) {
+        home_fill(r, fn(f) { let _ = desktop_ui::Label(f, text=fn() { links[who.get()] }, ink=desktop_ui::Ink::Secondary, lines=desktop_ui::Lines::One) })
+        let _ = desktop_ui::CopyButton(r, text=fn() { "https://" + links[who.get()] }, words=desktop_ui::CopyWords::{ copy: "Copy link", copied: "Copied" }, labelled=true)
+      })
     })
   }
 }
@@ -502,15 +576,26 @@ fn home_share() -> (view::View) -> Unit {
 fn home_trip() -> (view::View) -> Unit {
   let city = signals::signal("lisbon")
   let people = signals::signal(2.0)
+  let held = home_send()
+  let rooms = fn() -> String {
+    let n = people.get().to_int()
+    if n == 1 { "1 room" } else { "\{n} rooms" }
+  }
   fn(parent) {
     home_card(parent, "Team offsite", "Hold rooms, pay later.", fn(c) {
       let _ = desktop_ui::Select(c, label="City", options=fn() {
         [desktop_ui::SelectOption::new("lisbon", "Lisbon"), desktop_ui::SelectOption::new("kyoto", "Kyoto"), desktop_ui::SelectOption::new("oslo", "Oslo")]
-      }, value=fn() { Some(city.get()) }, on_change=fn(v) { city.set(v) })
-      let _ = desktop_ui::Field(c, label="Rooms", children=fn(r) {
-        let _ = desktop_ui::NumberInput(r, value=fn() { people.get() }, on_change=fn(v) { people.set(v) }, label="Rooms", min=1.0, max=20.0)
+      }, value=fn() { Some(city.get()) }, on_change=fn(v) {
+        city.set(v)
+        held.undone()
       })
-      let _ = desktop_ui::Button(c, label=fn() { "Hold \{people.get().to_int()} rooms" }, on_press=fn() { () }, fill=true)
+      let _ = desktop_ui::Field(c, label="Rooms", children=fn(r) {
+        let _ = desktop_ui::NumberInput(r, value=fn() { people.get() }, on_change=fn(v) {
+          people.set(v)
+          held.undone()
+        }, label="Rooms", min=1.0, max=20.0)
+      })
+      home_send_button(c, held, label=fn() { "Hold " + rooms() }, done=fn() { rooms() + " held" })
     })
   }
 }
@@ -537,18 +622,21 @@ fn home_appearance() -> (view::View) -> Unit {
 fn home_issue() -> (view::View) -> Unit {
   let title_said = home_text()
   let soon = signals::signal("today")
+  let made = home_send()
   fn(parent) {
     let title = title_said.field(parent)
     home_card(parent, "New issue", "Goes to whoever is on call.", fn(c) {
       let _ = desktop_ui::Field(c, label="Title", field=title, children=fn(f) {
-        let _ = desktop_ui::Input(f, field=title, placeholder="What went wrong?", label="Title")
+        let _ = desktop_ui::Input(f, field=title, placeholder="What went wrong?", label="Title", on_change=fn(_s) { made.undone() })
       })
       let _ = desktop_ui::Field(c, label="Needed by", children=fn(f) {
         let _ = desktop_ui::Select(f, label="Needed by", options=fn() {
           [desktop_ui::SelectOption::new("today", "Today"), desktop_ui::SelectOption::new("week", "This week"), desktop_ui::SelectOption::new("later", "Later")]
         }, value=fn() { Some(soon.get()) }, on_change=fn(v) { soon.set(v) })
       })
-      let _ = desktop_ui::Button(c, label=fn() { "Create issue" }, on_press=fn() { title.focus() }, fill=true)
+      home_send_button(c, made, label=fn() { "Create issue" }, done=fn() { "Issue created" }, on_press=fn() {
+        if title_said.said.untracked().trim().to_string() == "" { title.focus() } else { made.go() }
+      })
     })
   }
 }
@@ -579,7 +667,7 @@ fn home_budget() -> (view::View) -> Unit {
     home_card(parent, "Budget", "We stop builds before you pass it.", fn(c) {
       home_row(c, desktop_tokens::sp_8, fn(r) {
         home_fill(r, fn(f) { let _ = desktop_ui::Label(f, text=fn() { "Monthly limit" }) })
-        let _ = desktop_ui::Label(r, text=fn() { "$\{most.get().to_int()}" }, weight=desktop_tokens::w_medium, tabular=true)
+        let _ = desktop_ui::FigureLabel(r, value=fn() { most.get() }, format=desktop_ui::figure_format(whole=4, prefix="$"), weight=desktop_tokens::w_medium, end=true, label="Monthly limit")
       })
       let _ = desktop_ui::Slider(c, value=fn() { most.get() }, on_change=fn(v) { most.set(v) }, min=100.0, max=1000.0, step=50.0, label="Monthly limit")
       let _ = desktop_ui::Checkbox(c, label=fn() { "Tell me at 80%" }, checked=fn() { told.get() }, on_change=fn(v) { told.set(v) })
@@ -635,9 +723,18 @@ fn home_player() -> (view::View) -> Unit {
           let _ = desktop_ui::Label(w, text=fn() { "Glass Harbor" }, weight=desktop_tokens::w_medium, lines=desktop_ui::Lines::One)
           let _ = desktop_ui::Label(w, text=fn() { "Northbound" }, style=desktop_tokens::TextStyle::Footnote, ink=desktop_ui::Ink::Secondary, lines=desktop_ui::Lines::One)
         })
-        r.pick(fn() { going.get() }, fn(slot, on) {
-          let _ = desktop_ui::IconButton(slot, icon=if on { "pause-filled" } else { "play-filled" }, label=fn() { if on { "Pause" } else { "Play" } }, on_press=fn() { going.set(!on) }, kind=desktop_ui::IconButtonKind::Ink, shape=desktop_ui::IconButtonShape::Round, size=desktop_ui::IconButtonSize::Large)
-        }, at_once=true)
+        // (one dissolving into the other on the one disc under both, which never pales)
+        let _ = r.box(fn(key : view::View) {
+          let d = desktop_tokens::icon_btn_large
+          let _ = key.width(view::Live::Is(Some(d))).height(view::Live::Is(Some(d))).shrink(view::Live::Is(0.0))
+          let _ = desktop_ui::Surface(key, kind=desktop_ui::SurfaceKind::Canvas, radius=desktop_ui::SurfaceRadius::Capsule, fill_by=fn() { desktop_tokens::theme(key).cta }, tells=false, children=fn(disc) {
+            let _ = disc.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).presses(view::Live::Is(false))
+          })
+          desktop_ui::step_crossfade(key, now=fn() { if going.get() { "Pause" } else { "Play" } }, ground=desktop_ui::SurfaceKind::Raised, fill_by=fn() { 0L }, pane=fn(slot, name, on, _crowded) {
+            let _ = slot.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None)).presses(view::Live::By(on)).hides(view::Live::By(fn() { !on() }))
+            let _ = desktop_ui::IconButton(slot, icon=if name == "Pause" { "pause-filled" } else { "play-filled" }, label=fn() { name }, on_press=fn() { going.set(name == "Play") }, kind=desktop_ui::IconButtonKind::Ink, shape=desktop_ui::IconButtonShape::Round, size=desktop_ui::IconButtonSize::Large)
+          })
+        })
       })
       let _ = desktop_ui::Slider(c, value=fn() { at.get() }, on_change=fn(v) { at.set(v) }, min=0.0, max=212.0, step=1.0, label="Position")
       home_row(c, desktop_tokens::sp_8, fn(r) {
@@ -723,13 +820,17 @@ fn home_activity() -> (view::View) -> Unit {
 ///| An access key: seen once, copied, made anew.
 fn home_key() -> (view::View) -> Unit {
   let key_said = home_text(text="demo_4f9a_27c1_e80b")
+  let anew = home_send(then=fn() {
+    key_said.said.set(if key_said.said.untracked() == "demo_b1d3_90fe_5a62" { "demo_4f9a_27c1_e80b" } else { "demo_b1d3_90fe_5a62" })
+  })
   fn(parent) {
     let key = key_said.field(parent)
     home_card(parent, "Access key", "Shown once. Keep it somewhere safe.", fn(c) {
       let _ = desktop_ui::PasswordField(c, field=key, label="Access key")
       home_row(c, desktop_tokens::sp_8, fn(r) {
-        home_fill(r, fn(f) { let _ = desktop_ui::Button(f, label=fn() { "Copy" }, on_press=fn() { clip_copy(key.text()) }, icon="copy", kind=desktop_ui::ButtonKind::Outline, fill=true) })
-        home_fill(r, fn(f) { let _ = desktop_ui::Button(f, label=fn() { "Replace" }, on_press=fn() { key.set("demo_b1d3_90fe_5a62") }, icon="refresh", kind=desktop_ui::ButtonKind::Outline, fill=true) })
+        anew.answered_in(r)
+        let _ = desktop_ui::CopyButton(r, text=fn() { key.text().to_string() }, labelled=true)
+        let _ = desktop_ui::Button(r, label=fn() { "Replace" }, on_press=fn() { anew.go() }, loading=fn() { anew.busy.get() }, icon="refresh", kind=desktop_ui::ButtonKind::Secondary, size=desktop_ui::ButtonSize::S)
       })
     })
   }
@@ -739,11 +840,18 @@ fn home_key() -> (view::View) -> Unit {
 fn home_review() -> (view::View) -> Unit {
   let day = signals::signal(headless_core::CalDate::new(2027, 1, 8))
   let long = signals::signal(1)
+  let booked = home_send()
   fn(parent) {
     home_card(parent, "Book a review", "Ada is free most mornings.", fn(c) {
-      let _ = desktop_ui::DatePicker(c, label="Day", value=fn() { Some(day.get()) }, on_change=fn(d) { day.set(d) }, today=headless_core::CalDate::new(2027, 1, 6))
-      let _ = desktop_ui::Segmented(c, labels=["15 min", "30 min", "1 hour"], selected=fn() { long.get() }, on_select=fn(i) { long.set(i) }, label="Length", fill=true)
-      let _ = desktop_ui::Button(c, label=fn() { "Book it" }, on_press=fn() { () }, fill=true)
+      let _ = desktop_ui::DatePicker(c, label="Day", value=fn() { Some(day.get()) }, on_change=fn(d) {
+        day.set(d)
+        booked.undone()
+      }, today=headless_core::CalDate::new(2027, 1, 6))
+      let _ = desktop_ui::Segmented(c, labels=["15 min", "30 min", "1 hour"], selected=fn() { long.get() }, on_select=fn(i) {
+        long.set(i)
+        booked.undone()
+      }, label="Length", fill=true)
+      home_send_button(c, booked, label=fn() { "Book it" }, done=fn() { "Booked, Ada is told" })
     })
   }
 }
