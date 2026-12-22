@@ -51,7 +51,7 @@ def shadowed_actions(source):
             continue
         body = source.split(header, 1)[1].split("\n}", 1)[0]
         body = re.sub(r"//[^\n]*", "", body)
-        dispatch = re.search(r"\bmatch\s+name\s*\{", body)
+        dispatch = re.search(r"\bmatch\s+(name|icon_outlined\(name\))\s*\{", body)
         if not dispatch:
             yield f"{name}: missing literal dispatch"
             continue
@@ -69,7 +69,8 @@ def shadowed_actions(source):
         for pattern in re.findall(r'(?:^|;)[ \t]*((?:"[^"]+"|_)(?:\s*\|\s*"[^"]+")*)\s*=>', body, re.M):
             for key in re.findall(r'"([^"]+)"|(_)', pattern):
                 value = key[0] or key[1]
-                if value in seen or "_" in seen:
+                # A solid sister answers with the word of its outline.
+                if value in seen or "_" in seen or value.endswith("-filled") and dispatch[1] != "name":
                     yield f"{name}: unreachable action {value}"
                 seen.add(value)
 
@@ -87,23 +88,51 @@ def stray_gestures(motion, gesture, catalog):
 def gestures(gesture):
     """Which gesture each icon names."""
     table = gesture.split("pub fn icon_gesture(",1)[1].split("\n}",1)[0]
+    # What floats without rolling has no hinge to speak of: it only goes up and down.
+    table = re.sub(r"Float\(([^)]*),\s*0(?:\.0)?\)", "Drift", table)
     return {name: word for names,word in re.findall(r'((?:"[^"]+"\s*\|?\s*)+)=>\s*(\w+)',table) for name in re.findall(r'"([^"]+)"',names)}
 
 
+# How many parts an act needs before it has anything to move against the rest.
+PARTS = {"Apart": 2, "Pass": 2, "Gape": 2, "Mark": 2, "Snip": 2, "Catch": 2, "Round": 2, "Globe": 4, "Knobs": 6, "Fold": 2, "Slosh": 2, "Breathe": 2, "Widen": 2, "Press": 2, "Scan": 2, "Signal": 3, "Twirl": 3, "Banks": 3}
+# Acts of marks one after the other: only these ask whether part zero is a frame.
+STAGGERED = {"Twinkle", "Emit", "Write", "Rise", "Grow", "Flow", "Shake", "Spray"}
+# What swings or tilts does it about a point that is written down. The middle of the box is nobody's hinge.
+HINGED = {"Talk", "Rock", "Slosh", "Sway", "Ring", "Dangle", "Tap", "Lid", "Strike", "Open", "Widen"}
+
+
 def loose_hinges(gesture, masters):
-    """What rocks turns about one point. Two hinges tear the object apart, and a
-    gesture of the marks needs marks to move."""
-    for name,word in gestures(gesture).items():
+    """What rocks turns about one point. Two hinges tear the object apart, and an
+    act of the marks needs marks to move."""
+    words = gestures(gesture)
+    turns = {name: angle for names,angle in re.findall(r'((?:"[^"]+"\s*\|?\s*)+)=>\s*Spin\(([-0-9.]+)\)',gesture) for name in re.findall(r'"([^"]+)"',names)}
+    for name,word in words.items():
         if name not in masters:
             continue
         drawing = masters[name]
         count = 1+max(part for _,part,*_ in drawing["parts"])
-        if word == "Rock" and len(set(map(tuple,drawing["pivots"]))) > 1:
-            yield f"{name}: rocks about {len(set(map(tuple,drawing['pivots'])))} hinges"
-        if word in ("Nudge","Apart","Bounce","Pulse","Blink","Sweep") and count == 1:
-            yield f"{name}: {word} has no mark of its own to move"
+        if word in ("Rock","Sway","Ring","Rattle","Float") and len(set(map(tuple,drawing["pivots"]))) > 1:
+            yield f"{name}: {word} about {len(set(map(tuple,drawing['pivots'])))} hinges"
+        if count < PARTS.get(word,1):
+            yield f"{name}: {word} needs {PARTS[word]} parts, not {count}"
+        elif word in HINGED and not drawing["pivots"]:
+            yield f"{name}: {word} without a hinge"
+        elif word in ("Twist","Spin"):
+            # What turns back onto itself must lie on itself.
+            angle = 90.0 if word == "Twist" else float(turns[name])
+            off = max(icon_quality.lands(drawing,part,angle) for part in range(1 if count > 1 else 0,count))
+            if off > .3:
+                yield f"{name}: turned by {angle:g} it is {off:.2f} beside itself"
         elif word == "Pulse":
             yield from (f"{name}: {e}" for e in icon_quality.swells(drawing))
+    if "pub fn icon_framed(" not in gesture:
+        return
+    framed = re.findall(r'"([^"]+)"',gesture.split("pub fn icon_framed(",1)[1].split("=> true",1)[0])
+    for name in framed:
+        if words.get(name) not in STAGGERED:
+            yield f"{name}: a frame for {words.get(name,'Rest')}, which does not ask for one"
+        elif name in masters and max(part for _,part,*_ in masters[name]["parts"]) == 0:
+            yield f"{name}: a frame with nothing in it"
 
 
 def inputs():

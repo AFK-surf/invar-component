@@ -28,12 +28,13 @@ fn invar_offset(id : Int) -> (Double,Double) {
 
 }
 
-///| A counter cannot subtract ink from another compositor layer.
+///| A counter cannot subtract ink from another compositor layer: where marks are cuts in a plate, all is one piece. A
+///| gap that is kept free in a frame belongs to the frame, so what stands in the gap is a part like any other.
 pub fn invar_grouped(id : Int, solid : Bool) -> Bool {
   let slot=invar_pos(id)
   if slot<0 {return false}
   let frame=invar_blob()[slot+2]-35
-  frame/4%2==1 || (solid && frame/2%2==1)
+  solid && frame/2%2==1
 }
 
 pub fn invar_parts(id : Int) -> Int {
@@ -43,8 +44,16 @@ pub fn invar_parts(id : Int) -> Int {
 
 pub fn invar_pivot(id : Int, part : Int) -> (Double,Double) {
   if part<0 || part>=invar_parts(id) { return (12.0,12.0) }
-  let i=invar_pos(id)+7+6*part
+  let i=invar_pos(id)+8+6*part
   (invar_word(invar_blob(),i).to_double()/256.0,invar_word(invar_blob(),i+2).to_double()/256.0)
+}
+
+///| Whether a part has white all round it. It may follow a moving body a beat late; a joined one would tear off.
+pub fn invar_loose(id : Int, part : Int) -> Bool {
+  if part<0 || part>5 || part>=invar_parts(id) { return false }
+  let mut mask=invar_blob()[invar_pos(id)+7]-35
+  for _ in 0..<part { mask=mask/2 }
+  mask%2==1
 }
 
 ///| How wide a pen of `width` (on the 24-unit grid) draws an icon `size` points across, in points. Beside words an icon
@@ -640,7 +649,7 @@ fn invar_clip(strokes : Array[(Array[Double],Bool)], fills : Array[(Array[Double
 
 pub fn invar_rotation(id : Int, part : Int) -> Double {
   if part<0 || part>=invar_parts(id) { return 0.0 }
-  (invar_word(invar_blob(),invar_pos(id)+11+6*part)-4096).to_double()/1024.0
+  (invar_word(invar_blob(),invar_pos(id)+12+6*part)-4096).to_double()/1024.0
 }
 
 #derive(Eq)
@@ -671,7 +680,7 @@ pub fn invar_clearance(id : Int, level~ : Int=3) -> Double {
   let slot=invar_pos(id)
   if slot<0 {return 0.0}
   let b=invar_blob()
-  let mut i=slot+7+6*(b[slot]-35)
+  let mut i=slot+8+6*(b[slot]-35)
   for _ in 0..<(b[slot+1]-35) {
     if invar_primitive(b[i]-35)==Cut {return invar_word(b,i+4).to_double()/256.0*invar_grid_ratio((b[slot+2]-35)%2==1,level)}
     i=i+6+4*invar_points(b,i)
@@ -1019,7 +1028,7 @@ fn invar_slim(p : Array[Double],by : Double,grid : Double) -> Array[Double] {
 ///| Whether the drawing at `slot` has a body when it is solid: a part of its own there, or a shell to fill. One without
 ///| (a mark of lines and dots alone) is the same drawing solid or not, its masses beside the same lines.
 fn invar_has_body(b : String, slot : Int) -> Bool {
-  let mut i=slot+7+6*(b[slot]-35)
+  let mut i=slot+8+6*(b[slot]-35)
   for _ in 0..<(b[slot+1]-35) {
     let kind=b[i+1]-35
     if kind/16==2 || kind%16==0 {return true}
@@ -1029,8 +1038,11 @@ fn invar_has_body(b : String, slot : Int) -> Bool {
 }
 
 ///| Evaluate the source rails at any scale. Sharp always selects level zero.
-///| A solid request without a dedicated partner fills closed components.
-pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical : Bool, part : Int, radius : Int, sharp : Bool, solid : Bool, rails~ : Bool=false) -> Array[paint::Shape] {
+///| A solid request without a dedicated partner fills closed components. A mark that is cut out of a plate cannot be a
+///| layer of its own. While it moves the plate is cut anew each time: `placed` says where a run of a part is now, given
+///| the part, the run and whether it is closed, and what share of the pen it has.
+pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical : Bool, part : Int, radius : Int, sharp : Bool, solid : Bool, rails~ : Bool=false,
+  placed? : (Int,Array[Double],Bool) -> (Array[Double],Double)) -> Array[paint::Shape] {
   if scale <= 0.0 || !scale.is_finite() || !width.is_finite() || width < 0.0 { return [] }
   let slot = invar_pos(id)
   if slot < 0 { return [] }
@@ -1058,7 +1070,7 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
   let normal=grid*2.25/2.0
   let slim=if half>=normal || (filled && invar_has_body(b,slot)) {0.0}else{(normal-half)*invar_mass_share}
   let span=invar_word(b,slot+5).to_double()/256.0*grid
-  let mut i=slot+7+6*(b[slot]-35)
+  let mut i=slot+8+6*(b[slot]-35)
   for _ in 0..<(b[slot+1]-35) {
     let tag=b[i]-35
     let primitive=invar_primitive(tag)
@@ -1073,8 +1085,9 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
     let side=invar_word(b,i+4).to_double()/256.0*grid
     let base=i+6
     i=base+4*n
-    if n<2 || when==(if filled {1}else{2}) || (tag%32>=16 && part<0) || (part>=0 && part!=component) { continue }
+    if n<2 || when==(if filled {1}else{2}) || (tag%32>=16 && part<0 && placed is None) || (part>=0 && part!=component) { continue }
     if filled && role==Shell {body=true}
+    let hold=fn(run : Array[Double],closed : Bool){match placed {Some(f)=>f(component,run,closed);None=>(run,1.0)}}
     let pts=Array::make(2*n,0.0)
     let bias=if primitive==Cubic {3.0}else{0.0}
     for j in 0..<n {
@@ -1193,7 +1206,8 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
       // Keep the real contour through clipping in both rendering modes.
       // A separate moving part must retain its own fill mask at rest.
       let single=b[slot]-35==1 && frame/4%2==0
-      if role==Spot && frame/16%2==0 && !sharp && !filled && r>half && (r<=width || (single && r<width+half)) {
+      // Drawn again on its way a dot may get larger than its ring covers, or as flat as a dash: there it is a disc.
+      if role==Spot && frame/16%2==0 && !rails && !sharp && !filled && r>half && (r<=width || (single && r<width+half)) {
         // Above one stroke width the uncovered core has radius r-width.
         // A round cap covers it, and the short segment stays inside the disk.
         if r>width {
@@ -1204,7 +1218,8 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
       } else if role==Spot || filled || 2.0*r-2.0*width<width*invar_hole {
         // A hole is open or absent. A ring inside a frame closes to a dot of two pens.
         let r=if role==Shell && !filled && tag>=32 && r>width {width}else{r}
-        fills.push((invar_circle(pts[0],pts[1],r),true))
+        let disc=hold(invar_circle(pts[0],pts[1],r),true).0
+        if !disc.is_empty() {fills.push((disc,true))}
       } else if r>half {
         strokes.push((invar_circle(pts[0],pts[1],r-half),true))
       }
@@ -1254,7 +1269,8 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
     if angle!=0.0 {invar_rotate(path,invar_pivot(id,component),angle,scale)}
     if role==Spot {
       let hole=slim>0.0 && invar_within(fills,path[0],path[1])
-      fills.push((if hole {path}else{invar_slim(path,slim,grid)},true))
+      let plate=hold(if hole {path}else{invar_slim(path,slim,grid)},true).0
+      if !plate.is_empty() {fills.push((plate,true))}
     }
     else if role==OpenOutlineClosedFill && filled {
       fills.push((invar_open_fill(path,width,sharp),true))
@@ -1269,14 +1285,21 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
       let m=pts.length()
       if primitive==Cubic && pts[0]==pts[m-2] && pts[1]==pts[m-1] {
         // A closed symbol is a hole of its own shape.
-        cuts.push(path)
+        let hole=hold(path,true).0
+        if !hole.is_empty() {cuts.push(hole)}
         continue
       }
-      let mark=path.copy()
-      if tag<32 && invar_seam(mark,fills,scale) {
-        for edge in invar_expand(mark,false,width*invar_seam_width) {cuts.push(edge.0)}
+      let mut mark=path.copy()
+      let joined=tag<32 && invar_seam(mark,fills,scale)
+      let (now,share)=hold(mark,false)
+      if now.length()<4 || share<=0.0 {continue}
+      mark=now
+      if joined {
+        for edge in invar_expand(mark,false,width*share*invar_seam_width) {cuts.push(edge.0)}
         continue
       }
+      let half=half*share
+      let width=width*share
       if sharp {
         for edge in invar_expand(mark,false,width) { cuts.push(edge.0) }
       } else {
@@ -1300,7 +1323,8 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
       let m=path.length()
       let round=!closed && m>=8 && path[0]==path[m-2] && path[1]==path[m-1]
       if round {path.truncate(m-2)}
-      strokes.push((path,closed || round))
+      let line=hold(path,closed || round).0
+      if line.length()>=4 {strokes.push((line,closed || round))}
     }
   }
   let out : Array[paint::Shape]=[]

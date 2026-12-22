@@ -23,7 +23,8 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 - Dependencies only point down: tokens import no `desktop_ui`; atoms read tokens; nothing imports Invar's `lg` or `glass`.
 - Invar icons follow the craft standard and motion vocabulary in `docs/invar-icons-spec.md`: shapes cut from true circles
   on one ladder of radii, tangent joints, a real silhouette, full and shared corners, flowing lines, few marks, no crumbs.
-  A new icon gets an `icon_gesture` or a reason to stay still, and `python3 scripts/check_icon_ir.py --strict` must pass.
+  A new icon moves only as the thing it shows moves in life (`icon_gesture`, on the beats of `icon_beat`); otherwise it
+  rests. `python3 scripts/check_icon_ir.py --strict` must pass.
 - `packages/desktop_icon_pack` holds the original Invar drawings and four imported open-source packs (Lucide ISC, Tabler MIT, Phosphor MIT, Remix
   Icon 4.8.0 Apache-2.0) and precomputed mathematical optical offsets (`icon_pack`, `pack_shapes_in`,
   `optical_offset_in`). See `THIRD_PARTY_NOTICES.md`.

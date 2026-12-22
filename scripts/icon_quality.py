@@ -599,6 +599,97 @@ def swells(drawing, grown=1.22):
     return errors
 
 
+def trace(op, pts):
+    """The line a part's edge or pen follows, as points close together."""
+    if op in "CHDKO":
+        path = [(pts[0][0]+pts[1][0]*math.cos(a*math.pi/12),pts[0][1]+pts[1][0]*math.sin(a*math.pi/12)) for a in range(25)]
+    elif op == "E":
+        (cx,cy),(r,_),(start,sweep) = pts[:3]
+        path = [(cx+(r-PEN/2)*math.cos(start+sweep*a/24),cy+(r-PEN/2)*math.sin(start+sweep*a/24)) for a in range(25)]
+    elif op in "PVUTQF":
+        path = [cubic(pts[i:i+4],t/6) for i in range(0,len(pts)-1,3) for t in range(6)]+[pts[-1]]
+    else:
+        path = [tuple(p) for p in pts]+([tuple(pts[0])] if op == "B" else [])
+    out = []
+    for a,b in zip(path,path[1:] or path):
+        n = math.ceil(math.dist(a,b)/.4) or 1
+        out.extend((a[0]+(b[0]-a[0])*k/n,a[1]+(b[1]-a[1])*k/n) for k in range(n))
+    return out+[tuple(path[-1])]
+
+
+def lands(drawing, part, angle):
+    """Whether a part turned about its hinge by this angle lies on itself again, and how far off it is if not."""
+    points = [p for op,q,_,pts in drawing["parts"] if q == part for p in trace(op,pts)]
+    cx,cy = (drawing["pivots"] or [(8,8)]*(part+1))[part]
+    c,s = math.cos(math.radians(angle)),math.sin(math.radians(angle))
+    turned = [(cx+(x-cx)*c-(y-cy)*s,cy+(x-cx)*s+(y-cy)*c) for x,y in points]
+    return max(min(math.dist(p,q) for q in points) for p in turned)
+
+
+def _within(p, rim):
+    x,y = p
+    crossings = [a[0]+(y-a[1])*(b[0]-a[0])/(b[1]-a[1]) for a,b in zip(rim,rim[1:]+rim[:1]) if (a[1]>y) != (b[1]>y)]
+    return sum(x < c for c in crossings)%2 == 1
+
+
+def owned(drawing):
+    """The rows of a solid drawing, each hole in a plate with the part whose mark it is in the line drawing.
+    Shards cut their plates with everything that is on them, so every hole arrives as a piece of the plate."""
+    solid = drawing["solid"]
+    rims = [trace(op,pts) if op == "P" else None for op,_,_,pts in solid]
+    marks = {}
+    for op,part,_,pts in drawing["parts"]:
+        if part and part not in drawing["hidden"]:
+            marks.setdefault(part,[]).extend(trace(op,pts))
+    out = []
+    for i,(op,part,side,pts) in enumerate(solid):
+        rim = rims[i]
+        if rim and any(j != i and other and _within(rim[0],other) for j,other in enumerate(rims)):
+            edge = AIR/4
+            box = min(x for x,_ in rim)-edge,max(x for x,_ in rim)+edge,min(y for _,y in rim)-edge,max(y for _,y in rim)+edge
+            for own,points in marks.items():
+                inside = [p for p in points if box[0] <= p[0] <= box[1] and box[2] <= p[1] <= box[3]]
+                # Its ink lies in the hole, and covers it from side to side.
+                if len(inside) > 2 and sum(_within(p,rim) or min(math.dist(p,q) for q in rim) < edge for p in inside) > .75*len(inside) and \
+                        max(max(p[k] for p in inside)-min(p[k] for p in inside) for k in (0,1)) > .4*max(box[1]-box[0],box[3]-box[2])-PEN/2:
+                    part = own
+                    break
+        out.append((op,part,side,pts))
+    return out
+
+
+def carries(drawing):
+    """Whether the filled icon has marks of one part on a plate of another, so that they are cuts in it and all is one piece."""
+    rows = drawing["solid"] or drawing["parts"]
+    plates = [(part,trace(op,pts)) for op,part,_,pts in rows if op in "BACVMPKHD"]
+    return any(part and any(part != other and any(_within(p,rim) for p in trace(op,pts)) for other,rim in plates)
+               for op,part,_,pts in rows if op in "GQPKDOC")
+
+
+def loose(drawing):
+    """The parts with white all round them. One of these may come a beat behind the body it belongs to,
+    as a thing that is carried does; a part that is joined to another would tear off."""
+    rows, near = drawing["parts"], 2.25
+    parts = {part for _,part,*_ in rows}-set(drawing.get("hidden",()))
+    if len(parts) < 2 or any(op in "XZJ" for op,*_ in rows):
+        return []
+    grid = {}
+    for op,part,_,pts in rows:
+        # An edge's ink lies on its inner side, a pen's on both. A mark outside a shell is that much freer.
+        ink = PEN if op in "BVAC" else PEN/2 if op in "LGQUTFES" else 0
+        for x,y in trace(op,pts):
+            grid.setdefault((int(x//near),int(y//near)),{}).setdefault(part,[]).append((x,y,ink))
+    joined = set()
+    for (u,v),cell in grid.items():
+        for du,dv in ((0,0),(1,0),(0,1),(1,1),(1,-1)):
+            for one,a in cell.items():
+                for two,b in grid.get((u+du,v+dv),{}).items():
+                    if one != two and not {one,two} <= joined and \
+                            min(math.dist(p[:2],q[:2])-p[2]-q[2] for p in a for q in b) < AIR-.1:
+                        joined |= {one,two}
+    return sorted(parts-joined)
+
+
 def seam(drawing):
     """A pen line whose straight edge lies on the edge of a plate it overlaps.
     Both antialias the same row, so that stretch comes out darker than the rest."""

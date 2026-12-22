@@ -137,21 +137,35 @@ middles misleads the rule. An object made of lines alone takes the family `squar
 
 ## 5 Motion
 
-A gesture is one idea taken from what the thing does in the hand, over within half a second. Pick a word in
-`packages/desktop_tokens/src/icon_gesture.pion`; a new icon needs a word, not a curve.
+First ask whether the thing moves at all in life. If not, or if its few lines cannot tell it, it rests: no motion is
+better than a doubtful one. Otherwise a gesture is one idea taken from what the thing does. Pick a word in
+`packages/desktop_tokens/src/icon_gesture.pion`; a new icon needs a word, not a curve. The words, the laws they keep and
+the beats are in `docs/invar-icons-spec.md`, Animation.
 
-| Word | For |
+| The thing | Words |
 |---|---|
-| `Rest` | states and priorities: a status that stirs looks changed |
-| `Dip`, `Hop` | things pressed, things picked up |
-| `Rock` | things that hang or are swung; exactly one pivot, on the hinge |
-| `Lean`, `Nudge` | the whole or the last part goes the way it points |
-| `Pulse`, `Bounce` | a mark inside; it must have room for 1.22 times its size (`swells`) |
-| `Twist`, `Spin` | what lands on itself again |
-| `Draw`, `Lines`, `Rise` | strokes, rows, bars |
+| a sign, a letter, a state, a building, furniture | `Rest`: a status that stirs looks changed |
+| hangs, or is swung by a handle | `Rock`, `Dangle`, `Ring`, `Sway`: exactly one pivot, on the hinge |
+| sits on an axle | `Spin` by an angle at which it lands on itself, `Round`, `Globe`, `Sweep` |
+| opens and shuts | `Lid`, `Open`, `Flap`, `Slide`, `Widen`, `Gape` for a box and its lid: stops where it is shut |
+| goes the way it points | `Lean` for the whole, `Nudge` for the last part, `Pass` for two that go opposite ways |
+| flows or sends | `Flow`, `Spray`, `Emit`: from the source outwards, never back |
+| is written, or stands in rows and bars | `Draw`, `Mark` with its pen, `Write`, `Grow`, `Rise` |
 
-Parts that touch at rest touch in every frame. Look at frames, not at the number that the audit prints: a lantern that
-pulses inside its own frame passed every measurement and looked broken.
+Three checks that measurements do not replace, each on frames 33 ms apart and once at 16 px:
+
+- Parts that touch at rest touch in every frame, and parts that do not touch at rest never do. Look also at the heaviest
+  pen and at sharp corners: a gap that holds at S1.5 closes at S2.
+- Look at the filled icon by itself. Its marks are cuts in a plate, and what works as a line can close a gap there.
+- Icons that stand side by side act in one language: the same word, amount and length, mirrored where they are mirrored.
+
+What a blind test against the older motion still found wrong, and the rule it left behind:
+
+- Fading in place says nothing. What is thrown, falls or rises goes somewhere (`Flow`), and one of it is always there.
+- A line that is wiped off must not slow down at its end, or its last crumb stands about for three frames.
+- What comes out of a disc starts clear of it. Out of the rim it makes a cog.
+- An arrow head on a ring that spins sits on the ring, with short arms.
+- A pen that stands still while its line is drawn is wrong. It goes with the end of the line.
 
 ## 6 Faults met so far, and where they were mended
 

@@ -31,27 +31,30 @@ def lean(shape):
 
 def nature(add):
     hill = poly([(4.75, 6.5), (6.5, 6.5), (8, 8), (9.5, 6.5), (11.25, 6.5), (15, 15), (1, 15)], [.75, .5, .5, .5, .75, 1.25, 1.25])
-    puffs = [('L', 1, 0, [(8, 1.75), (8, 4.5)]), ('L', 1, 0, [(4, 2.25), (5, 4)]), ('L', 1, 0, [(12, 2.25), (11, 4)])]
-    add('volcano', 'square', *shell(0, hill), *puffs, pivots=[(8, 15), (8, 5)], solid=(*plates(0, hill), *puffs))
+    # Written from the crater out: each flies on along its own line.
+    puffs = [('L', i, 0, [(8+a, y), (8+b, z)]) for i, (a, y, b, z) in enumerate(((0, 4.5, 0, 1.75), (-3, 4, -4, 2.25), (3, 4, 4, 2.25)), 1)]
+    add('volcano', 'square', *shell(0, hill), *puffs, pivots=[(8, 15), *[(8, 5)]*3], solid=(*plates(0, hill), *puffs))
     # An ear has no room for a white between two walls: it is solid and stands on the head.
     skull, look = disc(8, 10.5, 4.5), [disc(6.5, 10.25, .75), disc(9.5, 10.25, .75)]
     ears = [f(turn(poly([(4.75, 1), (7.25, 1), (7.25, 7.25), (4.75, 8.5)], [1.25, 1.25, .25, .25]), -4, (6, 8))) for f in (list, mirror)]
-    add('rabbit', 'upright', *shell(0, skull), *plates(0, *ears), *plates(1, *look),
-        solid=(*plates(0, cut(ease(join(skull, *ears), .5), *look)), *plates(1)))
+    add('rabbit', 'upright', *shell(0, skull), *plates(0, *ears, *look),
+        solid=plates(0, cut(ease(join(skull, *ears), .5), *look)))
     head = ease(join(disc(8, 9, 6), disc(3.25, 4, 2.25), disc(12.75, 4, 2.25)), .5)
-    marked(add, 'bear', 'square', head, disc(5.5, 7.5, .75), disc(10.5, 7.5, .75), round_((7.5, 10.5, 1), (8.5, 10.5, 1)))
+    look, nose = [disc(5.5, 7.5, .75), disc(10.5, 7.5, .75)], round_((7.5, 10.5, 1), (8.5, 10.5, 1))
+    add('bear', 'square', *shell(0, head), *plates(0, nose), *plates(1, *look), pivots=[(8, 14), (8, 7.5)], solid=(*plates(0, cut(head, *look, nose)), *plates(1)))
     # The coil sinks a full pen into the foot.
-    coil, foot = disc(6.5, 8.5, 4.75), bend([(1.75, 12.5), (13, 12.5), (13, 5.75)], [0, 2, 0])
-    horns = [('L', 0, 0, [(13, 5.75), (x, 3.75)]) for x in (11.75, 14.25)]
-    add('snail', 'square', *shell(1, coil), *plates(1, disc(6.5, 8.5, 1.25)), foot, *horns, pivots=[(8, 14), (6.5, 12.5)],
+    coil, foot = disc(6.5, 8.5, 4.75), bend([(1.75, 12.5), (13, 12.5), (13, 7.25)], [0, 2, 0])
+    # The feelers bring the upper end of the neck with them, so it can be drawn in and nothing stands in their fork.
+    horns = [bend([(13, 5.75), (13, 6.875), (13, 8)], 0, 2), *[('L', 2, 0, [(13, 5.75), (x, 3.75)]) for x in (11.75, 14.25)]]
+    add('snail', 'square', *shell(1, coil), *plates(1, disc(6.5, 8.5, 1.25)), foot, *horns, pivots=[(8, 14), (6.5, 12.5), (13, 5.75)],
         solid=(*plates(1, cut(coil, arc(6.5, 8.5, 2.25, 180, 400))), foot, *horns))
     # Two arcs a side leave the crown well apart, so the white between them stays open.
     fronds = [(11.24, 5.56, 3.25, -174.55, -39.31), (9.76, 7.98, 3.25, -122.75, -4.12), (4.76, 5.56, 3.25, -5.45, -140.69), (6.24, 7.98, 3.25, -57.25, -175.88)]
-    add('palm-tree', 'square', *[('U', 1, 0, circle_arc(*f)) for f in fronds], ('U', 0, 0, circle_arc(16.34, 9.25, 9.25, 205.62, 147.3)),
-        ('L', 0, 0, [(4.5, 14.25), (12.5, 14.25)]), pivots=[(8, 14)])
+    add('palm-tree', 'square', *[('U', 1, 0, circle_arc(*f)) for f in fronds], ('U', 1, 0, circle_arc(16.34, 9.25, 9.25, 205.62, 147.3)),
+        ('L', 0, 0, [(4.5, 14.25), (12.5, 14.25)]), pivots=[(8, 14), (8.56, 14.25)])
     grain = ease(lens(8, 0, 4.25, 2.5))
     pairs = [shift(turn(grain, 40, (8, 4.25)), 1.75, y) for y in (3, 6.75)]
-    add('wheat', 'upright', *plates(0, shift(grain, 0, .75), *pairs, *[mirror(p) for p in pairs]), ('L', 0, 0, [(8, 7), (8, 14.25)]))
+    add('wheat', 'upright', *plates(0, shift(grain, 0, .75), *pairs, *[mirror(p) for p in pairs]), ('L', 0, 0, [(8, 7), (8, 14.25)]), pivots=[(8, 14.25)])
     fan = ease(join(common(disc(8, 7.75, 6.75), poly([(8, 16), (-2, 4), (-2, 0), (18, 0), (18, 4)], 0)), box(5.5, 12, 10.5, 15, 0)), .75)
     # Both ribs share the white evenly. In the solid they stop a full pen below the rim.
     ribs = lambda y: [bar((5.5, y), (6.25, 9)), bar((10.5, y), (9.75, 9))]
@@ -60,7 +63,7 @@ def nature(add):
 
 def food(add):
     beads = [(4, 6.5), (8, 6.5), (12, 6.5), (6, 10), (10, 10), (8, 13.5)]
-    add('grapes', 'upright', *plates(0, *[disc(x, y, 1.5) for x, y in beads]), ('U', 1, 0, circle_arc(11, 3.75, 3, 188, 240)), pivots=[(8, 3)])
+    add('grapes', 'upright', ('U', 0, 0, circle_arc(11, 3.75, 3, 188, 240)), *plates(1, *[disc(x, y, 1.5) for x, y in beads]), pivots=[(9.5, 1.25)])
     marked(add, 'avocado', 'upright', round_((8, 4.25, 3.25), (8, 9.75, 5.25)), disc(8, 9.75, 2.25))
     husk = dome(8, 13.5, 5.25, .5)
     greens = apart(ease(cut(join(*[disc(*polar(8, 13.25, 5.5, a), 2.5) for a in (210, 240, 270, 300, 330)]), grow(husk))))
@@ -80,11 +83,11 @@ def travel(add):
     add('scooter', 'square', bend([(9.75, 2.5), (11.5, 2.5), (13, 12)], [0, .75, 0]), bend([(5, 12.75), (8.25, 12.75), (12.25, 7.75)], [0, 1.5, 0]), *plates(0, disc(3.25, 12.75, 2), disc(13, 12.75, 2)))
     # The propeller keeps a full pen of white from the hull, or its shaft is a stub between two walls.
     boat, ports = box(4, 6.5, 15, 13.5, 3.5), [disc(x, 10, 1) for x in (7.75, 11.25)]
-    rig = [bend([(9.5, 7), (9.5, 2.5), (11.75, 2.5)], [0, .75, 0]), ('L', 0, 0, [(1.75, 7.75), (1.75, 12.25)]), ('L', 0, 0, [(1.75, 10), (4.5, 10)])]
-    add('submarine', 'square', *shell(0, boat), *plates(0, *ports), *rig, solid=(*plates(0, cut(boat, *ports)), *rig))
+    rig = [bend([(9.5, 7), (9.5, 2.5), (11.75, 2.5)], [0, .75, 0], 1), ('L', 0, 0, [(1.75, 7.75), (1.75, 12.25)]), ('L', 0, 0, [(1.75, 10), (4.5, 10)])]
+    add('submarine', 'square', *shell(0, boat), *plates(0, *ports), *rig, solid=(*plates(0, cut(boat, *ports)), bend([(9.5, 8), (9.5, 2.5), (11.75, 2.5)], [0, .75, 0], 1), *rig[1:]))
     gondola = box(2.5, 6.5, 13.5, 15, 2)
-    hang = [('L', 0, 0, [(8, 3), (8, 7)]), ('L', 0, 0, [(1.75, 4), (14.25, 1.75)])]
-    add('cable-car', 'square', *shell(0, gondola), pen((8, 7), (8, 14)), *hang, solid=(*plates(0, cut(gondola, box(4, 8.25, 7.5, 11.25, .5), box(8.5, 8.25, 12, 11.25, .5))), *hang))
+    hang = [('L', 1, 0, [(8, 3), (8, 7)]), ('L', 0, 0, [(1.75, 4), (14.25, 1.75)])]
+    add('cable-car', 'square', *shell(1, gondola), pen((8, 7), (8, 14), part=1), *hang, pivots=[(8, 3), (8, 3)], solid=(*plates(1, cut(gondola, box(4, 8.25, 7.5, 11.25, .5), box(8.5, 8.25, 12, 11.25, .5))), *hang))
     marked(add, 'passport', 'upright', box(2, 1, 14, 15, 2), cut(disc(8, 6.5, 2.75), disc(8, 6.5, 1.25)), bar((5.5, 11.5), (10.5, 11.5)))
     fire, heart = round_((8, 6.75, 3), (8, 1.75, .75)), round_((8, 7.25, 1.25), (8, 5.25, .5))
     logs = [('L', 0, 0, [(3, 10.25), (13, 14.25)]), ('L', 0, 0, [(13, 10.25), (3, 14.25)])]
@@ -107,7 +110,7 @@ def play(add):
     # The lower half stays whole, so the tail has something to hang from.
     panes = apart(ease(cut(lean(poly(corners, 0)), lean(bar((8, -3), (8, 4.75))), lean(bar((0, 4.5), (16, 4.5)))), .25))
     tail = ('U', 1, 0, fillet_chain(spin([(8, 9.25), (8, 11.25), (10, 12.75), (6, 15.25), (8, 17.25)], 45), [0, 1, 1, 1, 0]))
-    add('kite', 'diagonal', *shell(0, sail), *plates(0, lean(bar((8, -.5), (8, 9.5)))), tail, pivots=[(8, 8)], solid=(*plates(0, *panes), tail))
+    add('kite', 'diagonal', *shell(0, sail), *plates(0, lean(bar((8, -.5), (8, 9.5)))), tail, pivots=[(8, 8), (7.25, 8.75)], solid=(*plates(0, *panes), tail))
     body = ease(join(disc(8, 13, 3.75), disc(8, 8.5, 2.75), box(7.25, 0, 8.75, 7, 0), box(6.5, -.75, 9.5, 1.5, [.5, .5, 0, 0])))
     bout = lean(ease(join(disc(8, 12.75, 4), disc(8, 8.25, 3)), .75))
     add('guitar', 'diagonal', *shell(0, bout), ('L', 0, 0, [along(-7), along(-2)]), *plates(0, lean(box(6.25, -1, 9.75, 1.75, .5)), lean(disc(8, 12.25, 1))),

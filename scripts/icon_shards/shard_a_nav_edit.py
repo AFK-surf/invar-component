@@ -278,8 +278,8 @@ def draw(add):
     add('arrow-up-down', 'square',
         ('L', 0, 0, _shaft((4.75, 14.25), (4.75, 1.75))),
         ('L', 0, 0, [(2.4, 4.1), (4.75, 1.75), (7.1, 4.1)]),
-        ('L', 0, 0, _shaft((11.25, 1.75), (11.25, 14.25))),
-        ('L', 0, 0, [(8.9, 11.9), (11.25, 14.25), (13.6, 11.9)]),
+        ('L', 1, 0, _shaft((11.25, 1.75), (11.25, 14.25))),
+        ('L', 1, 0, [(8.9, 11.9), (11.25, 14.25), (13.6, 11.9)]),
     )
     add('arrow-up-right', 'diagonal',
         ('L', 0, 0, _shaft((3.75, 12.25), (12.25, 3.75))),
@@ -298,12 +298,12 @@ def draw(add):
         ('L', 0, 0, [(3.75, 10), (8, 6), (12.25, 10)]),
     )
     add('chevrons-left', 'cross',
-        ('L', 0, 0, [(12.25, 11.25), (9, 8), (12.25, 4.75)]),
-        ('L', 1, 0, [(7, 11.25), (3.75, 8), (7, 4.75)]),
+        ('L', 1, 0, [(12.25, 11.25), (9, 8), (12.25, 4.75)]),
+        ('L', 0, 0, [(7, 11.25), (3.75, 8), (7, 4.75)]),
     )
     add('chevrons-right', 'cross',
-        ('L', 0, 0, [(3.75, 4.75), (7, 8), (3.75, 11.25)]),
-        ('L', 1, 0, [(9, 4.75), (12.25, 8), (9, 11.25)]),
+        ('L', 1, 0, [(3.75, 4.75), (7, 8), (3.75, 11.25)]),
+        ('L', 0, 0, [(9, 4.75), (12.25, 8), (9, 11.25)]),
     )
     add('chevrons-up-down', 'cross',
         ('L', 0, 0, [(5, 6.25), (8, 3.75), (11, 6.25)]),
@@ -424,12 +424,12 @@ def draw(add):
         ('L', 0, 0, [(3.75, 9.25), (3.75, 3.75), (9.25, 3.75)]),
     )
     add('chevrons-up', 'cross',
-        ('L', 0, 0, [(4.75, 12.25), (8, 9), (11.25, 12.25)]),
-        ('L', 1, 0, [(4.75, 7), (8, 3.75), (11.25, 7)]),
+        ('L', 1, 0, [(4.75, 12.25), (8, 9), (11.25, 12.25)]),
+        ('L', 0, 0, [(4.75, 7), (8, 3.75), (11.25, 7)]),
     )
     add('chevrons-down', 'cross',
-        ('L', 0, 0, [(11.25, 3.75), (8, 7), (4.75, 3.75)]),
-        ('L', 1, 0, [(11.25, 9), (8, 12.25), (4.75, 9)]),
+        ('L', 1, 0, [(11.25, 3.75), (8, 7), (4.75, 3.75)]),
+        ('L', 0, 0, [(11.25, 9), (8, 12.25), (4.75, 9)]),
     )
     add('corner-up-left', 'tray',
         ('T', 0, 0, _corner_path((14.25, 13.75), (14.25, 5.5), (1.75, 5.5), 3)),
@@ -456,13 +456,13 @@ def draw(add):
     )
     add('more', 'strip',
         ('K', 0, 0, [(3.25, 8), (1.25, 0)]),
-        ('K', 0, 0, [(8, 8), (1.25, 0)]),
-        ('K', 0, 0, [(12.75, 8), (1.25, 0)]),
+        ('K', 1, 0, [(8, 8), (1.25, 0)]),
+        ('K', 2, 0, [(12.75, 8), (1.25, 0)]),
     )
     add('more-horizontal', 'strip',
         ('K', 0, 0, [(3.25, 8), (1.25, 0)]),
-        ('K', 0, 0, [(8, 8), (1.25, 0)]),
-        ('K', 0, 0, [(12.75, 8), (1.25, 0)]),
+        ('K', 1, 0, [(8, 8), (1.25, 0)]),
+        ('K', 2, 0, [(12.75, 8), (1.25, 0)]),
     )
     add('more-vertical', 'strip',
         ('K', 0, 0, [(8, 3.25), (1.25, 0)]),
@@ -477,7 +477,7 @@ def draw(add):
     add('search', 'disc',
         ('C', 0, 0, [(6.75, 6.75), (5.75, 0)]),
         ('L', 1, 0, [(10.25, 10.25), (14.25, 14.25)]),
-        pivots=[(7, 7), (11, 11)],
+        pivots=[(14.25, 14.25)] * 2,
     )
     add('zoom-in', 'disc',
         ('C', 0, 0, [(6.75, 6.75), (5.75, 0)]),
@@ -497,20 +497,22 @@ def draw(add):
         ('L', 1, 0, [(4.25, 8), (11.75, 8)]),
         ('L', 2, 0, [(6.75, 12.25), (9.25, 12.25)]),
     )
-    # Rails break around two light rings; each ring is its own part.
+    # Rails break around two light rings. Each end of a rail turns about its outer end, so it can grow as its ring goes.
     add('sliders', 'tray',
         ('L', 0, 0, [(1.75, 4.25), (3.25, 4.25)]),
-        ('L', 0, 0, [(8.25, 4.25), (14.25, 4.25)]),
-        ('C', 1, 0, [(5.75, 4.25), (2.5, 0)]),
-        ('L', 0, 0, [(1.75, 11.75), (7.75, 11.75)]),
-        ('L', 0, 0, [(12.75, 11.75), (14.25, 11.75)]),
-        ('C', 2, 0, [(10.25, 11.75), (2.5, 0)]),
+        ('L', 1, 0, [(8.25, 4.25), (14.25, 4.25)]),
+        ('C', 2, 0, [(5.75, 4.25), (2.5, 0)]),
+        ('L', 3, 0, [(1.75, 11.75), (7.75, 11.75)]),
+        ('L', 4, 0, [(12.75, 11.75), (14.25, 11.75)]),
+        ('C', 5, 0, [(10.25, 11.75), (2.5, 0)]),
+        pivots=[(1.75, 4.25), (14.25, 4.25), (5.75, 4.25), (1.75, 11.75), (14.25, 11.75), (10.25, 11.75)],
     )
     # The front page leads; the page behind shows only its corner.
     # The sheet behind stops one unit short of the one in front.
     front, back = box(5, 5, 15, 15, 2.25), box(1, 1, 11, 11, 2.25)
     add('copy', 'square',
-        ('A', 0, 9, [(3.25, 11), (1, 11), (1, 1), (11, 1), (11, 3.25)]), *shell(1, front),
+        ('A', 0, 9, [(3.25, 11), (1, 11), (1, 1), (11, 1), (11, 3.25)]),
+        ('B', 1, 9, [(5, 5), (15, 5), (15, 15), (5, 15)]),
         solid=(*plates(0, ease(cut(back, grow(front)), .5)), *plates(1, front)),
     )
     # The clip is a solid bar: an outlined one leaves a counter thinner than its wall.
@@ -538,7 +540,8 @@ def draw(add):
     # A tapered pail closed by a light lid that overhangs it. The grip rises
     # little more than the line of the lid: taller, it is the darkest spot of a row.
     add('trash', 'upright',
-        ('B', 0, (11, 0), [(2.75, 3), (13.25, 3), (12.25, 15), (3.75, 15)]),
+        # The pail is open: its walls end on the lid, so that white is seen as soon as that is lifted.
+        ('A', 0, 11, [(2.75, 3.75), (3.75, 15), (12.25, 15), (13.25, 3.75)]),
         ('L', 1, 0, [(1.75, 3.75), (14.25, 3.75)]),
         ('P', 1, 0, fillet_chain([(5.75, 1), (10.25, 1), (10.25, 3.75), (5.75, 3.75)], [1.25, 1.25, 0, 0], True)),
         pivots=[(8, 8), (2.75, 3)],
@@ -548,41 +551,33 @@ def draw(add):
     )
     edit = _pencil(box=(1.0, 1.0, 12.4, 12.4))
     add('edit', 'square',
-        ('B', 0, 5, edit[0]),
+        ('B', 1, 5, edit[0]),
         ('L', 0, 0, [(8, 14.25), (14.25, 14.25)]),
-        ('S', 1, 0, [(7.5, 13.5), (12.5, 13.5)]),
-        hidden=(1,),
+        pivots=[(8, 14.25), (1.5, 11.9)],
         # At this size a band leaves no white beside it, so only the solid has one.
-        solid=(('B', 0, 5, edit[0]), ('G', 0, 0, edit[1]), ('L', 0, 0, [(8, 14.25), (14.25, 14.25)]),
-               ('S', 1, 0, [(7.5, 13.5), (12.5, 13.5)])),
+        solid=(('B', 1, 5, edit[0]), ('G', 1, 0, edit[1]), ('L', 0, 0, [(8, 14.25), (14.25, 14.25)])),
     )
     add('pencil', 'square',
         ('B', 0, 5, _pencil()[0]),
         ('G', 0, 0, _pencil()[1]),
-        ('S', 1, 0, [(7.5, 13.5), (12.5, 13.5)]),
-        hidden=(1,),
+        pivots=[(1.5, 14.5)],
     )
     # A slit to the point would leave two needles of white, so the nib shows its round hole.
     add('pen', 'square',
         ('B', 0, 5, _fountain()),
         ('K', 0, 0, [(6.25, 9.75), (1, 0)]),
-        ('S', 1, 0, [(7.5, 13.5), (12.5, 13.5)]),
-        hidden=(1,),
+        pivots=[(1.5, 14.5)],
     )
     # The frame steps back and breaks open at its corner; one slim pen rises out of it.
     add('compose', 'square',
         ('A', 0, 12, [(7, 2.5), (1, 2.5), (1, 15), (13.5, 15), (13.5, 9)]),
         ('P', 1, 0, _quill()),
-        ('S', 2, 0, [(5.25, 10.75), (9.25, 10.75)]),
-        pivots=[(8, 8), (5.6, 10.4), (5.25, 10.75)],
-        hidden=(2,),
+        pivots=[(8, 8), (5.25, 10.75)],
     )
     add('eraser', 'square',
-        ('B', 0, 6, _eraser()[0]),
-        ('G', 0, 0, _eraser()[1]),
+        ('B', 1, 6, _eraser()[0]),
+        ('G', 1, 0, _eraser()[1]),
         ('L', 0, 0, [(8.25, 14.25), (14.25, 14.25)]),
-        ('S', 1, 0, [(7.5, 13.5), (12.5, 13.5)]),
-        hidden=(1,),
     )
     link_a, link_b = _hooks()
     add('link', 'tray',
@@ -600,16 +595,19 @@ def draw(add):
     add('tag', 'square',
         ('B', 0, 7, [(1, 1), (8, 1), (15, 8), (8, 15), (1, 8)]),
         ('K', 0, 0, [(5.5, 5.5), (1, 0)]),
+        # It hangs from its hole.
+        pivots=[(5.5, 5.5)],
     )
     add('bookmark', 'upright',
         ('B', 0, 8, [(3, 1), (13, 1), (13, 15), (8, 12.67), (3, 15)]),
     )
     add('flag', 'square',
-        # Cloth and pole are one line from the foot of the pole round the cloth and
-        # back to it. The pole below the cloth is as tall as two thirds of the cloth.
-        ('A', 0, 6, [(2, 14.25), (2, 1), (14, 1), (11.5, 5), (14, 9), (2.75, 9)]),
-        pivots=[(2.75, 14.25)],
-        solid=(('B', 0, 6, [(2, 1), (14, 1), (11.5, 5), (14, 9), (2, 9)]), ('L', 0, 0, [(2.75, 6), (2.75, 14.25)])),
+        # The pole stands; the cloth is one line from the pole round and back to it, and
+        # turns about it. The pole below the cloth is as tall as two thirds of the cloth.
+        ('L', 0, 0, [(2.75, 2.75), (2.75, 14.25)]),
+        ('A', 1, 6, [(2, 8.25), (2, 1), (14, 1), (11.5, 5), (14, 9), (2.75, 9)]),
+        pivots=[(2.75, 14.25), (2.75, 5)],
+        solid=(('L', 0, 0, [(2.75, 2.75), (2.75, 14.25)]), ('B', 1, 6, [(2, 1), (14, 1), (11.5, 5), (14, 9), (2, 9)])),
     )
     add('heart', 'square',
         ('V', 0, 0, _heart()),
@@ -620,11 +618,14 @@ def draw(add):
     add('thumbs-up', 'square',
         ('V', 0, 0, _thumb()[0]),
         ('G', 0, 0, _thumb()[1]),
+        # The hand turns about its wrist.
+        pivots=[(1.75, 10.625)],
         solid=(('V', 0, 0, _thumb()[0]), ('G', 0, 0, _thumb()[1])),
     )
     add('thumbs-down', 'square',
         ('V', 0, 0, _thumb(True)[0]),
         ('G', 0, 0, _thumb(True)[1]),
+        pivots=[(1.75, 5.375)],
         solid=(('V', 0, 0, _thumb(True)[0]), ('G', 0, 0, _thumb(True)[1])),
     )
     add('grip-vertical', 'strip',
@@ -665,13 +666,11 @@ def draw(add):
     add('highlighter', 'square',
         ('B', 0, 5, _highlighter()[0]),
         ('G', 0, 0, _highlighter()[1]),
-        ('L', 0, 0, [(1.75, 14.25), (7.25, 14.25)]),
-        ('S', 1, 0, [(7.5, 13.5), (12.5, 13.5)]),
-        hidden=(1,),
+        ('L', 1, 0, [(1.75, 14.25), (7.25, 14.25)]),
     )
     add('crop', 'square',
         ('T', 0, 0, _corner_path((4, 1.75), (4, 12), (14.25, 12), 1.5, 0)),
-        ('T', 0, 0, _corner_path((1.75, 4), (12, 4), (12, 14.25), 1.5, 0)),
+        ('T', 1, 0, _corner_path((1.75, 4), (12, 4), (12, 14.25), 1.5, 0)),
     )
     add('undo-dot', 'tray',
         ('L', 0, 0, [(5.0, 2.75), (1.75, 6.0), (5.0, 9.25)]),

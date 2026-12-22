@@ -14,6 +14,10 @@ COLUMNS = 18
 SCALE = 4
 SIDE = 32 * SCALE
 STEPS = 202
+# A stroke that is written anew keeps 0.3 of its length and a wave as much of its ink, so nothing is ever gone.
+LEAST = 0.25
+# What may change from one frame of 240 to the next. The corner of a sheet that turns into a tick comes closest.
+MOST = 0.2
 
 
 def capture(binary, out):
@@ -44,7 +48,7 @@ def measure(out):
         return blocks.reshape(rows * COLUMNS, -1)[:n]
 
     ink, changes, distance = [], [], []
-    peak = np.zeros(n)
+    peak, most = np.zeros(n), np.zeros(n)
     for step in range(STEPS + 1):
         image = cv.imread(str(out / f"step-{step}.png"), cv.IMREAD_GRAYSCALE)
         if image is None or image.shape != (rows * SIDE, COLUMNS * SIDE):
@@ -62,7 +66,8 @@ def measure(out):
             delta = cells(cv.absdiff(image, previous)).sum(axis=1)
             changes.append(delta / np.maximum(1, mass + last_mass))
             distance.append(cells(np.maximum(dist * last_mask, last_dist * mask)).max(axis=1) / SCALE)
-        peak = np.maximum(peak, cells(cv.absdiff(image, start)).sum(axis=1))
+        off = cells(cv.absdiff(image, start))
+        peak, most = np.maximum(peak, off.sum(axis=1)), np.maximum(most, off.max(axis=1))
         previous, last_mass, last_mask, last_dist = image, mass, mask, dist
 
     ink, changes, distance = map(np.asarray, (ink, changes, distance))
@@ -71,27 +76,20 @@ def measure(out):
         active = set(actions) != {"Still"}
         ratio = ink[:, j].min() / max(1e-9, min(ink[0, j], ink[-1, j]))
         delta = changes[:, j].max()
-        moved = peak[j] > 0
-        # Departures can have two nearly transparent consecutive frames.
-        # Measure absolute change against resting ink for these scripts.
+        # One grey level is the renderer's own rounding: a settled icon can shift by it when a neighbour stops.
+        moved = most[j] > 1
         scripted = set(actions) == {"Script"}
-        # A shot must land on the drawing. One grey level is the renderer's own
-        # rounding: a settled icon can shift by it when a neighbour stops.
+        # A shot must land on the drawing.
         astray = scripted and end_lsb[j] > 1
         jumps = changes[:,j] * (ink[:-1,j]+ink[1:,j]) / (2*max(1e-9, ink[0,j]))
-        transient = scripted and name in {"send","send-filled","activity","upload","download",
-                                         "cloud-upload","external-link","mic","volume","volume-low","volume-high","zap",
-                                         # Strokes that are wiped and drawn again.
-                                         "check-double","doc-checklist"}
-        missing = not transient and ratio < 0.6
-        abrupt = jumps.max() > 0.25 if transient else delta > 0.25
+        missing, abrupt = ratio < LEAST, delta > MOST
         yield dict(name=name, parts="|".join(actions), active=active,
                    script_return_lsb=int(end_lsb[j]) if scripted else None,
                    ink_start=ink[0, j], ink_end=ink[-1, j], ink_min=ink[:, j].min(),
                    ink_fraction=ratio, max_changed_area=peak[j] / (255 * SCALE ** 2),
                    adjacent_delta=delta, delta_frame=1 + changes[:, j].argmax(),
                    threshold_distance=distance[:, j].max(), distance_frame=1 + distance[:, j].argmax(),
-                   peak_relative_to_rest=jumps.max(), raw_screen=bool(ratio < 0.6 or delta > 0.25),
+                   peak_relative_to_rest=jumps.max(),
                    failed=bool(missing or abrupt or astray or active != moved or min(ink[0,j],ink[-1,j]) <= 0))
 
 

@@ -57,16 +57,17 @@ def gear(add):
     haft, tip = lean(box(5, -.75, 11, 6.75, 1.25)), lean(poly([(6, 13.25), (10, 13.25), (9.25, 16.5), (6.75, 16.5)], .5))
     shank = leaned(0, (8, 6), (8, 14.5))
     add('screwdriver', 'diagonal', *shell(0, haft), shank, *plates(0, tip), solid=(*plates(0, haft), shank, *plates(0, tip)))
-    slab, sheet = box(1, 6, 15, 10, .75), bend([(4.25, 7), (4.25, 1.75), (11.75, 1.75), (11.75, 7)], [0, .25, .25, 0], 1)
-    strips = [pen((x, 9.5), (x, 14.25), part=2) for x in (3.5, 6.5, 9.5, 12.5)]
+    slab, sheet = box(1, 6, 15, 10, .75), bend([(4.25, 7), (4.25, 1.75), (11.75, 1.75), (11.75, 7)], [0, .25, .25, 0])
+    # They begin well inside the machine, so none of them tears off as it goes down.
+    strips = [pen((x, 8.25), (x, 14.25), part=1+i) for i, x in enumerate((3.5, 6.5, 9.5, 12.5))]
     add('shredder', 'square', *plates(0, slab), sheet, *strips, pivots=[(8, 8)])
     tank = box(5.5, 5.5, 13.5, 15, [3.25, 3.25, 1.25, 1.25])
-    lever = pen((9.5, 6), (9.5, 3.5)), bend([(13.5, 2), (9.5, 3.5), (2.75, 3.5), (2.75, 9)], [0, .5, 2.5, 0])
+    hose, lever = (pen((9.5, 6), (9.5, 3.5)), bend([(9.5, 3.5), (2.75, 3.5), (2.75, 9)], [0, 2.5, 0])), pen((9.5, 3.5), (13.5, 2), part=1)
     horn = poly([(2.25, 8), (3.25, 8), (4.5, 12), (1, 12)], [.25, .25, .5, .5])
-    add('extinguisher', 'upright', *shell(0, tank), *lever, *plates(0, horn), solid=(*plates(0, tank), *lever, *plates(0, horn)))
+    add('extinguisher', 'upright', *shell(0, tank), *hose, *plates(0, horn), lever, pivots=[(8, 15), (9.5, 3.5)], solid=(*plates(0, tank), *hose, *plates(0, horn), lever))
     bus, link = lean(box(5.75, 4.25, 10.25, 8.25, 1)), leaned(0, (4, 6.25), (12, 6.25))
     wings = [lean(box(x, 3.5, x+3.25, 9, .5)) for x in (1, 11.75)]
-    waves = [('U', 1, 0, spin(circle_arc(8, 8.25, r, 50, 130), 45)) for r in (3, 5.5)]
+    waves = [('U', i, 0, spin(circle_arc(8, 8.25, r, 50, 130), 45)) for i, r in ((1, 3), (2, 5.5))]
     add('satellite', 'diagonal', *plates(0, bus, *wings), link, *waves, pivots=[(8, 8)])
     jug = poly([(1, 3), (10.75, 3), (11.75, 12.5), (2.75, 12.5), (3.5, 6)], [.5, .75, 1, 1, .75])
     grip, plate, knob = bend([(11, 5), (14.25, 5), (14.25, 10.5), (11.5, 10.5)], [0, 1.75, 1.75, 0], 1), pen((2.25, 14.25), (12.25, 14.25)), pen((7.25, 1.75), (7.25, 3.5), part=1)
@@ -75,7 +76,7 @@ def gear(add):
     level = pen((8, 5.5), (10.75, 5.5))
     add('blender', 'upright', *shell(0, jug), *plates(0, cut(motor, dial)), level, solid=plates(0, *engraved(jug, pen((8, 5.5), (13, 5.5))), cut(motor, dial)))
     head = common(poly([(9, 4), (2.75, 4), (2.75, -1), (0, -1), (0, 14), (2.75, 14), (2.75, 9), (9, 9)], [0, 3.5, 0, 0, 0, 0, 3.5, 0]), disc(9.5, 6.5, 7))
-    add('axe', 'diagonal', *plates(0, lean(ease(head, .5))), leaned(0, (9, 2), (9, 15.75)))
+    add('axe', 'diagonal', *plates(0, lean(ease(head, .5))), leaned(0, (9, 2), (9, 15.75)), pivots=[(4.25, 13.25)])
     hairs, stick = [turn(bar((8.75+2.5*i, 5.25), (8.75+2.5*i, 8.5)), -45) for i in range(3)], leaned(0, (.5, 10.25), (15.5, 10.25), angle=-45)
     add('toothbrush', 'square', stick, *plates(0, *hairs))
 
@@ -121,9 +122,9 @@ def around(add):
     add('milestone', 'square', *shell(0, gem), *plates(1, core), pivots=[(8, 8)], solid=(*plates(0, cut(gem, core)), *plates(1)))
     lift, up = box(1.5, 1, 14.5, 15, 2.25), poly([(8, 3.75), (11.25, 7.25), (4.75, 7.25)], .5)
     down = turn(up, 180, (8, 8))
-    add('elevator', 'square', *shell(0, lift), *plates(1, up, down), pivots=[(8, 8)], solid=(*plates(0, cut(lift, up, down)), *plates(1)))
+    add('elevator', 'square', *shell(0, lift), *plates(1, up), *plates(2, down), pivots=[(8, 8)], solid=plates(0, cut(lift, up, down)))
     iron, hold = ease(common(disc(8, 10, 5.25), box(0, 0, 16, 14.75, 0)), 1), box(3.5, 1, 12.5, 9, [2.5, 2.5, 0, 0])
-    add('kettlebell', 'upright', *shell(0, iron), *rails(0, moored(hold, iron)), solid=(*plates(0, iron), *rails(0, moored(hold, iron))))
+    add('kettlebell', 'upright', *shell(0, iron), *rails(0, moored(hold, iron)), pivots=[(8, 1.75)], solid=(*plates(0, iron), *rails(0, moored(hold, iron))))
     towers, deck = [pen((x, 2.5), (x, 14.25)) for x in (3.5, 12.5)], pen((1.75, 10.75), (14.25, 10.75))
     add('bridge', 'square', *towers, deck, curve(0, circle_arc(8, 1.75, 5, 154, 26)))
     moon = ease(cut(disc(8, 8, 4.5), disc(10.75, 5.25, 4.75)), .5)
@@ -131,7 +132,7 @@ def around(add):
     pads, laths = [box(x, 1.5, x+3, 14.5, [1.5, 1.5, .5, .5]) for x in (1, 6.5, 12)], [pen((3, y), (13, y)) for y in (6, 11)]
     add('fence', 'square', *plates(0, *pads), *laths)
     house = ease(cut(poly([(8, 8.5), (11.75, 12.25), (12.25, 15), (3.75, 15), (4.25, 12.25)], [.25, .5, .75, .75, .5]), box(7, 12, 9, 17, [1, 1, 0, 0])), .25)
-    sails = [pen((8-s*4.25, 1.75), (8+s*4.25, 10.25), part=1) for s in (1, -1)]
+    sails = [pen((8-s*3.75, 2.25), (8+s*3.75, 9.75), part=1) for s in (1, -1)]
     add('windmill', 'upright', *plates(0, house), *sails, pivots=[(8, 14.5), (8, 6)])
     roll = ease(cut(disc(8, 9.75, 7), disc(8, 15.75, 5.75), box(0, 13.25, 16, 20, 0)), .75)
     seams_ = [('G', 0, 0, [polar(8, 14, 4.75, a), polar(8, 14, 10, a)]) for a in (-66, -114)]
@@ -139,7 +140,7 @@ def around(add):
     add('croissant', 'square', *shell(0, roll), *seams_, solid=plates(0, *apart(ease(cut(roll, *slits), .5))))
     wings = ease(join(*[disc(8+s*3.25, 5, 3.5) for s in (1, -1)], *[disc(8+s*2.75, 11.25, 3) for s in (1, -1)], box(5, 5, 11, 11, 0)), .5)
     trunk = pen((8, 4), (8, 12))
-    add('butterfly', 'square', *shell(0, wings), trunk, solid=plates(0, *apart(ease(cut(wings, bar((8, -2), (8, 18))), .25))))
+    add('butterfly', 'square', trunk, *shell(1, wings), pivots=[(8, 8)], solid=plates(1, *apart(ease(cut(wings, bar((8, -2), (8, 18))), .25))))
     hood, wheel = box(7.5, 7.5, 15, 15, [3.5, 3.5, 1, 1]), disc(11.25, 11.25, 1)
     wand = bend([(3, 14), (4.25, 1.75), (11.25, 1.75), (11.25, 8)], [0, 2.75, 2.75, 0]), pen((1.75, 14.25), (4.25, 14.25))
     add('vacuum', 'square', *shell(0, hood), *plates(0, wheel), *wand, solid=(*plates(0, cut(hood, wheel)), *wand))
@@ -191,7 +192,7 @@ def small(add):
     add('barcode', 'square', *plates(0, *bars_))
     pot = box(4.25, 4.5, 12, 14, [3.75, 3.75, 3, 3])
     ear, spout = curve(0, line((5.25, 11.5), (4.25, 11.5)), circle_arc(4.25, 9, 2.5, 90, 270), line((4.25, 6.5), (5.25, 6.5))), bend([(11.25, 11.25), (13.25, 10), (14.25, 5.75)], [0, 1, 0])
-    add('teapot', 'square', *shell(0, pot), ear, spout, pen((8.125, 2.75), (8.125, 5)), solid=(*plates(0, pot), ear, spout, pen((8.125, 2.75), (8.125, 5))))
+    add('teapot', 'square', *shell(0, pot), ear, spout, pen((8.125, 2.75), (8.125, 5)), pivots=[(8, 9)], solid=(*plates(0, pot), ear, spout, pen((8.125, 2.75), (8.125, 5))))
     # Caught in the turn: upright, three blades over a mast read as an aeroplane.
     hub, base = (8.5, 6), (pen((8.5, 6), (8.5, 14.25)), pen((6.25, 14.25), (10.75, 14.25)))
     blades = [pen(hub, polar(*hub, 5, a), part=1) for a in (-70, 50, 170)]
@@ -206,7 +207,7 @@ def roomy(add):
     add('qr-code', 'square', *[p for q in finders for p in shell(0, q)], *plates(1, *dots), pivots=[(8, 8)],
         solid=(*plates(0, *[cut(q, box(x+2, y+2, x+4, y+4, .25)) for q, (x, y) in zip(finders, corners)]), *plates(1, *dots)))
     stops = [disc(3.25, y, 1.75) for y in (4.75, 11.25)]
-    add('timeline', 'square', pen((3.25, 1.75), (3.25, 14.25)), *plates(1, *stops), pen((7.75, 4.75), (14.25, 4.75)), pen((7.75, 11.25), (12, 11.25)), pivots=[(3.25, 8)])
+    add('timeline', 'square', pen((3.25, 1.75), (3.25, 14.25)), *plates(0, *stops), pen((7.75, 4.75), (14.25, 4.75), part=1), pen((7.75, 11.25), (12, 11.25), part=2), pivots=[(3.25, 8)])
     yoke = ease(cut(box(1.5, 1.25, 14.5, 14.75, [6.5, 6.5, .5, .5]), box(6, 7.75, 10, 17, [2, 2, 0, 0])), .25)
     poles = [pen((x, 10.75), (x+3, 10.75)) for x in (2.25, 10.75)]
     add('magnet', 'square', *shell(0, yoke), *poles, solid=plates(0, *engraved(yoke, pen((0, 10.75), (16, 10.75)))))
@@ -217,7 +218,7 @@ def roomy(add):
     add('calculator', 'upright', *shell(0, desk), *plates(0, screen), *plates(1, *keys), pivots=[(8, 8)], solid=(*plates(0, cut(desk, screen, *keys)), *plates(1)))
     vessel, grip = box(2.5, 5, 13.5, 14.75, [.25, .25, 3, 3]), bend([(5.75, 5), (5.75, 2), (10.25, 2), (10.25, 5)], [0, 1.25, 1.25, 0], 1)
     brim = pen((1.75, 5.75), (14.25, 5.75), part=1)
-    add('pot', 'square', *rails(0, moored(vessel, box(1, 4, 15, 6.75, 0))), brim, grip, pivots=[(8, 15)], solid=(*plates(0, box(2.5, 5.75, 13.5, 14.75, [.25, .25, 3, 3])), brim, grip))
+    add('pot', 'square', *rails(0, moored(vessel, box(1, 4, 15, 6.75, 0))), brim, grip, pivots=[(8, 15), (1.75, 5.75)], solid=(*plates(0, box(2.5, 7.5, 13.5, 14.75, [.25, .25, 3, 3])), brim, grip))
     cover, ribbon_ = box(2.25, 1, 13.75, 15, [2.25, .75, .75, 2.25]), poly([(8, 1.25), (11, 1.25), (11, 8), (9.5, 6.75), (8, 8)], .25)
     pages = box(2.25, 10.5, 13.75, 15, [2.25, .75, .75, 2.25])
     add('book', 'upright', *shell(0, cover), *shell(0, pages), *plates(0, ribbon_), solid=plates(0, *engraved(cover, pen((3.5, 11.5), (15, 11.5)))))
@@ -230,7 +231,7 @@ def roomy(add):
     rows_ = (2, ((1, 6.5), (7.5, 15))), (6.25, ((1, 4), (5, 11), (12, 15))), (10.5, ((1, 8.5), (9.5, 15)))
     add('bricks', 'square', *plates(0, *[box(a, y, b, y+3.25, .5) for y, r in rows_ for a, b in r]))
     knot, blade = poly([(5.25, 1), (10.75, 1), (9.5, 4.75), (6.5, 4.75)], .5), poly([(6.5, 5.75), (9.5, 5.75), (11, 11.75), (8, 15), (5, 11.75)], [.25, .25, .75, .75, .75])
-    add('tie', 'upright', *plates(1, knot), *plates(0, blade), pivots=[(8, 2)])
+    add('tie', 'upright', *plates(0, knot), *plates(1, blade), pivots=[(8, 1), (8, 4.75)])
     lanes = [box(x, y, x+9, y+2.5, 1.25) for x, y in ((1, 2.25), (3.5, 6.75), (6, 11.25))]
     add('roadmap', 'square', *plates(0, *lanes))
 
@@ -251,8 +252,8 @@ def sparse(add):
     add('remote', 'upright', *shell(0, keys), *plates(1, *marks), pivots=[(8, 8)], solid=plates(0, cut(keys, *marks)))
     tower, lamp = poly([(5, 6), (11, 6), (12.5, 15), (3.5, 15)], [.25, .25, .75, .75]), box(5.5, 1, 10.5, 9, [2.5, 2.5, 0, 0])
     deck, band = pen((3.75, 6.75), (12.25, 6.75)), pen((5.25, 10.5), (10.75, 10.5))
-    beams = [pen((x, 3.75), (x+1.5, 3.75), part=1) for x in (1.75, 12.75)]
-    add('lighthouse', 'upright', *rails(0, [*moored(tower, box(2, 5, 14, 7.75, 0)), *moored(lamp, tower)]), deck, band, *beams, pivots=[(8, 15), (8, 3.75)],
+    beams = [pen((x, 3.75), (x+1.5, 3.75), part=i) for i, x in ((1, 1.75), (2, 12.75))]
+    add('lighthouse', 'upright', *rails(0, [*moored(tower, box(2, 5, 14, 7.75, 0)), *moored(lamp, tower)]), deck, band, *beams, pivots=[(8, 15), (8, 3.75), (8, 3.75)],
         solid=(*plates(0, *apart(ease(cut(tower, box(0, 0, 16, 8.5, 0), bar((0, 11.75), (16, 11.75)))))), deck, *plates(0, ease(cut(lamp, box(0, 5, 16, 16, 0)))), *beams))
     urn, slip, (tick, slot) = box(1, 9, 15, 15, 1.75), box(3.25, 1, 12.75, 11, 1.25), [curve(1, fillet_chain([(6.5, y+1), (7.5, y+2), (9.5, y)], .75)) for y in (5, 3.75)]
     add('ballot', 'square', *shell(0, urn), *rails(0, moored(slip, urn)), tick, pivots=[(8, 15), (8, 5)], solid=(*plates(0, urn, *[p for q in behind(slip, urn) for p in engraved(q, slot)]), *plates(1)))
@@ -266,14 +267,14 @@ def sparse(add):
     add('thermometer', 'square', *shell(0, tube), *plates(1, disc(6, 11.25, 1.25)), *marks, pivots=[(8, 8), (6, 11.25)],
         solid=(*plates(0, cut(tube, ease(join(disc(6, 11.25, 1.75), bar((6, 4), (6, 11)))))), *plates(1), *marks))
     case = poly([(5, 1), (11, 1), (13.75, 15), (2.25, 15)], [1.25, 1.25, 1, 1])
-    add('metronome', 'upright', *shell(0, case), pen((3.75, 11.25), (12.25, 11.25)), pen((7.25, 11.25), (8.75, 5.75), part=1), pivots=[(8, 15)],
-        solid=(*plates(0, *engraved(case, pen((0, 11.25), (16, 11.25)), pen((7.25, 11), (8.75, 5.75)))), *plates(1)))
+    add('metronome', 'upright', *shell(0, case), pen((3.75, 11.25), (12.25, 11.25)), pen((7.285, 11.12), (8.75, 5.75), part=1), pivots=[(8, 15), (7.25, 11.25)],
+        solid=(*plates(0, case), ('G', 0, 0, [(0, 11.25), (16, 11.25)]), ('G', 1, 0, [(7.25, 11.25), (8.75, 5.75)])))
     carton = poly([(5, 1), (11, 1), (11, 2.5), (13.25, 5), (13.25, 15), (2.75, 15), (2.75, 5), (5, 2.5)], [.25, .25, .5, .75, 1.5, 1.5, .75, .5])
     add('milk', 'upright', *shell(0, carton), *plates(0, ease(cut(carton, box(0, 6.5, 16, 16, 0)))), solid=plates(0, *apart(ease(cut(carton, bar((0, 6.25), (16, 6.25))), .25))))
-    tub, stem = poly([(3.5, 9.5), (12.5, 9.5), (11.5, 15), (4.5, 15)], [.5, .5, 1, 1]), pen((8, 9.5), (8, 6), part=1)
+    tub, stem = poly([(3.5, 9.5), (12.5, 9.5), (11.5, 15), (4.5, 15)], [.5, .5, 1, 1]), pen((8, 9.5), (8, 5.75), part=1)
     # The leaves stand a stem apart, so the white between them ends round and not in a needle.
     sprout = ease(join(*[common(disc(8+s*.75, 1.25, 5.25), disc(8+s*5.75, 6.25, 5.25)) for s in (1, -1)], box(7, 5.25, 9, 6, 0)), .5)
-    add('potted-plant', 'upright', *shell(0, tub), stem, *plates(1, sprout), pivots=[(8, 15)], solid=(*plates(0, tub), stem, *plates(1, sprout)))
+    add('potted-plant', 'upright', *shell(0, tub), stem, *plates(1, sprout), pivots=[(8, 15), (8, 9.5)], solid=(*plates(0, tub), stem, *plates(1, sprout)))
     ball, lids, yawn = disc(8, 8, 7), [arc(8+s*2.5, 5.25, 1.25, 38, 142, PEN) for s in (-1, 1)], disc(8, 10.75, 1.25)
     add('sleepy', 'disc', *shell(0, ball), *plates(1, *lids, yawn), pivots=[(8, 8)], solid=(*plates(0, cut(ball, *lids, yawn)), *plates(1)))
 

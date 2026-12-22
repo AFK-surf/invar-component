@@ -64,15 +64,15 @@ def spark(cx, cy, hollow):
     return solid(four_circle_star(cx, cy, sqrt((hollow+.5)**2-.25), .5))
 
 
-def steam(x):
+def steam(x, part=1):
     """One arc, 3 tall. An S in this pen reads as a dollar sign, and a straight stroke as a tick."""
-    return "U", 1, 0, circle_arc(x+1.75, 3.25, 2, 225, 135)
+    return "U", part, 0, circle_arc(x+1.75, 3.25, 2, 225, 135)
 
 
 def commerce(add):
     bag = poly([(2.25, 4.5), (13.75, 4.5), (14.5, 15), (1.5, 15)], [1, 1, 2, 2])
     strap = chain(line((5.5, 7.25), (5.5, 4.25)), circle_arc(8, 4.25, 2.5, 180, 360), line((10.5, 4.25), (10.5, 7.25)))
-    add('shopping-bag', 'square', *shell(0, bag), ('U', 1, 0, strap), pivots=[(8, 8), (8, 5)],
+    add('shopping-bag', 'square', *shell(0, bag), ('U', 1, 0, strap), pivots=[(8, 1.75)],
         solid=(*plates(0, cut(bag, disc(5.5, 7.5, .75), disc(10.5, 7.5, .75))),
                ('U', 1, 0, chain(line((5.5, 5.25), (5.5, 4.25)), circle_arc(8, 4.25, 2.5, 180, 360), line((10.5, 4.25), (10.5, 5.25))))))
     frame = bend([(1.75, 1.75), (3.25, 1.75), (4.75, 11.25), (13.25, 11.25)], [0, .75, .75, 0])
@@ -82,13 +82,13 @@ def commerce(add):
     tub = poly([(1, 6), (15, 6), (13.75, 15), (2.25, 15)], [.75, .75, 1.75, 1.75])
     slats = [bar((x, 8.75), (x, 12.25)) for x in (5.25, 8, 10.75)]
     grips = [('L', 1, 0, [(8+s*3.75, 6.5), (8+s*1.75, 1.75)]) for s in (-1, 1)]
-    add('basket', 'tray', *shell(0, tub), *grips, *plates(0, *slats), pivots=[(8, 10), (8, 6.75)],
+    add('basket', 'tray', *shell(0, tub), *grips, *plates(0, *slats), pivots=[(8, 1.75)],
         solid=(*plates(0, cut(tub, *slats)), *grips))
     slip = poly([(2.5, 1), (13.5, 1), (13.5, 15), (10.75, 13), (8, 15), (5.25, 13), (2.5, 15)],
                 [1.5, 1.5, .5, .75, .75, .75, .5])
     rows = [bar((5.25, 5.5), (10.75, 5.5)), bar((5.25, 9), (8.75, 9))]
-    add('receipt', 'upright', *shell(0, slip), *plates(1, rows[0]), *plates(2, rows[1]), pivots=[(8, 8), (8, 5.5), (7, 9)],
-        solid=(*plates(0, cut(slip, *rows)), *plates(1), *plates(2)))
+    add('receipt', 'upright', *shell(0, slip), *plates(1, rows[0]), *plates(0, rows[1]), pivots=[(8, 8), (8, 5.5)],
+        solid=(*plates(0, cut(slip, *rows)), *plates(1)))
     purse, clasp = box(1, 4.5, 15, 14.5, 2.25), box(10.5, 7.75, 15, 11.25, [1.5, .25, .25, 1.5])
     note = box(3, 1.5, 13, 3.5, [1, 1, .25, .25])
     add('wallet', 'tray', *shell(0, purse), bend([(14.25, 7.75), (10.5, 7.75), (10.5, 11.25), (14.25, 11.25)], [0, 1.75, 1.75, 0], 1),
@@ -107,7 +107,7 @@ def commerce(add):
     lid, wrap = box(1, 5, 7.5, 8.5, [1, .25, .25, .5]), box(2, 9.5, 7.5, 15, [.25, .25, .25, 2])
     loop = [(8, 5), (3.75, 5), (3.75, 1.75), (6.5, 1.75), (8, 5)]
     bows = [('U', 1, 0, fillet_chain([(8+s*(x-8), y) for x, y in loop], [0, 1.5, 1.5, 1.25, 0])) for s in (1, -1)]
-    add('gift', 'square', *plates(1, box(1, 5, 15, 8.25, 1)), bend([(3, 7.5), (3, 14.25), (13, 14.25), (13, 7.5)], [0, 1.25, 1.25, 0]), ('G', 0, 0, [(8, 8), (8, 14)]), *bows, pivots=[(8, 12), (8, 8.75)],
+    add('gift', 'square', *plates(1, box(1, 5, 15, 8.25, 1)), bend([(3, 8.25), (3, 14.25), (13, 14.25), (13, 8.25)], [0, 1.25, 1.25, 0]), ('G', 0, 0, [(8, 8.5), (8, 14)]), *bows, pivots=[(8, 12), (14.25, 8.25)],
         solid=(*plates(1, lid, mirror(lid)), *plates(0, wrap, mirror(wrap)), *bows))
     awning = fringe(1, 15, 1, 5, 3, 1, 1.25, r=2.5)
     door = box(6.25, 10.25, 9.75, 17, .75)
@@ -118,8 +118,8 @@ def commerce(add):
     band = bar((2.5, 14.25), (13.5, 14.25), PEN)
     add('crown', 'tray', *shell(0, tines), *plates(0, band), solid=plates(0, tines, band))
     tag = poly([(1, 1), (8, 1), (15, 8), (8, 15), (1, 8)], [2, 1.25, 1.5, 1.5, 1.25])
-    add('discount', 'square', *shell(0, tag), *plates(0, disc(4.75, 4.75, 1)), *plates(1, bar((9.5, 6.75), (6.75, 9.5))),
-        pivots=[(4.75, 4.75), (8, 8)], solid=(*plates(0, cut(tag, disc(4.75, 4.75, 1), bar((10, 7), (7, 10)))), *plates(1)))
+    add('discount', 'square', *shell(0, tag), *plates(0, disc(4.75, 4.75, 1)), *plates(0, bar((9.5, 6.75), (6.75, 9.5))),
+        pivots=[(4.75, 4.75)], solid=plates(0, cut(tag, disc(4.75, 4.75, 1), bar((10, 7), (7, 10)))))
     chart = fillet_chain([(1.75, 1.75), (1.75, 14.25), (14.25, 14.25)], [0, 1.5, 0])
     add('stocks', 'square', ('U', 0, 0, chart), bend([(5, 9.75), (7.75, 7), (9.25, 8.5), (14.25, 3.5)], .25, 1),
         ('L', 1, 0, [(10.75, 3.5), (14.25, 3.5), (14.25, 7)]))
@@ -147,7 +147,7 @@ def weather(add):
     add('wind', 'tray', ('T', 0, 0, gust(1.75, 6.25, 6, 1.75, True)), ('T', 1, 0, gust(1.75, 8.75, 12, 2.25, True)),
         ('T', 2, 0, gust(3.75, 11.25, 9.25, 1.75, False)))
     add('tornado', 'square', *[('L', i, 0, [(a, y), (b, y)]) for i, (a, b, y) in
-                               enumerate(((1.75, 14.25, 1.75), (4, 13.5, 4.875), (6.5, 12.25, 8), (6.5, 10, 11.125), (5.5, 7, 14.25)))])
+                               enumerate(((1.75, 14.25, 1.75), (4, 13.5, 4.875), (6.5, 12.25, 8), (6.5, 10, 11.125), (5.5, 7, 14.25)))], pivots=[(6.25, 14.25)])
     tear = drop(8, 9.5, 5.5, 1)
     add('droplet', 'upright', *shell(0, tear), solid=plates(0, cut(tear, arc(8, 9.5, 3, 95, 175))))
     add('droplets', 'square', *shell(0, drop(5.5, 10.25, 4.5, 2.5)), *plates(1, drop(12.75, 5.25, 2, 1)),
@@ -169,7 +169,7 @@ def weather(add):
     cloth = ease(solid(chain(*run, closed=True)))
     stick = ('U', 1, 0, fillet_chain([(8, 7.25), (8, 14.25), (11.5, 14.25), (11.5, 12.25)], [0, 1.75, 1.75, 0]))
     nib = bar((8, 1), (8, 3.5))
-    add('umbrella', 'square', *shell(0, cloth), *plates(0, nib), stick, pivots=[(8, 8), (8, 8)],
+    add('umbrella', 'square', *shell(0, cloth), *plates(0, nib), stick, pivots=[(8, 14)],
         solid=(*plates(0, ease(join(cloth, nib))), stick))
     arms = [('L', 0, 0, [polar(8, 8, 6.25, 30+60*i), polar(8, 8, 6.25, 210+60*i)]) for i in range(3)]
     # Barbs on one arm say snow. On all six they close up into a blot at 12 px.
@@ -177,14 +177,14 @@ def weather(add):
     add('snowflake', 'disc', *arms, *[('L', 0, 0, spin(barb, 180*i)) for i in range(2)])
     beams = [('L', 1, 0, [polar(8, 11, 5.75, a), polar(8, 11, 6.75, a)]) for a in (-150, -90, -30)]
     ground = ('L', 0, 0, [(1.75, 13.75), (14.25, 13.75)])
-    add('sunrise', 'tray', ('U', 0, 0, circle_arc(8, 11, 3.25, 180, 360)), *beams, ground, pivots=[(8, 11), (8, 11)],
-        solid=(*plates(0, dome(8, 12, 4, .25)), *beams, ground))
+    add('sunrise', 'tray', ('U', 1, 0, circle_arc(8, 11, 3.25, 180, 360)), *beams, ground, pivots=[(8, 11), (8, 11)],
+        solid=(*plates(1, dome(8, 12, 4, .25)), *beams, ground))
 
 
 def nature(add):
     leaf = poly([(3, 1), (15, 1), (15, 13), (3, 13)], [8, .75, 8, .75])
     stem = ('L', 1, 0, [(1.75, 14.25), (3.75, 12.25)])
-    add('leaf', 'square', *shell(0, leaf), ('L', 1, 0, [(1.75, 14.25), (10, 6)]), pivots=[(3, 13), (3, 13)],
+    add('leaf', 'square', *shell(0, leaf), ('L', 1, 0, [(1.75, 14.25), (10, 6)]), pivots=[(1.75, 14.25)],
         solid=(*plates(0, cut(leaf, bar((5, 11), (11.25, 4.75)))), stem))
     # Both leaves share the stem as their inner wall.
     leaf, bud = poly([(7.25, 1), (15, 1), (15, 8), (7.25, 8)], [4.5, .75, 4.5, .75]), poly([(1, 3.75), (8.75, 3.75), (8.75, 9.5), (1, 9.5)], [.75, 4, .5, 4])
@@ -212,8 +212,8 @@ def nature(add):
     # A tall tongue and a short one, each an easing between circles.
     fire = round_((8.75, 1.5, .5), (8, 9.5, 5.5), (3.5, 5, .5), (6.25, 5.5, -.75))
     core = drop(8, 11, 1.75, 6.75, .5)
-    add('flame', 'upright', *shell(0, fire), *plates(1, drop(8, 10.75, 1.25, 8.25, .5)), pivots=[(8, 15), (8, 12.25)],
-        solid=(*plates(0, cut(fire, core)), *plates(1)))
+    add('flame', 'upright', *shell(0, fire), *plates(0, drop(8, 10.75, 1.25, 8.25, .5)), pivots=[(8, 15)],
+        solid=plates(0, cut(fire, core)))
     range_ = ease(common(join(poly([(6, 2), (11.6875, 15), (.3125, 15)], 0), poly([(11.25, 5.75), (16.5, 15.5), (6, 15.5)], 0)), box(0, 0, 18, 14, 0)), .75)
     add('mountain', 'tray', *shell(0, range_), solid=plates(0, range_), pivots=[(8, 14)])
 
@@ -236,8 +236,8 @@ def nature(add):
     tail = poly([(10.5, 8), (15, 4.25), (15, 11.75)], [.25, .75, .75])
     body = ease(join(trout, tail), .5)
     fin = poly([(10.75, 8), (15, 4.5), (15, 11.5)], [.5, .75, .75])
-    add('fish', 'strip', *shell(0, ease(trout, .5)), *plates(0, fin), *plates(1, disc(5, 8, .75)),
-        solid=(*plates(0, cut(body, disc(4.25, 7.5, .75), arc(4, 8, 3.5, -38, 38))), *plates(1)))
+    add('fish', 'strip', *shell(0, ease(trout, .5)), *plates(0, fin, disc(5, 8, .75)),
+        solid=plates(0, cut(body, disc(4.25, 7.5, .75), arc(4, 8, 3.5, -38, 38))))
     ossa = turn(ease(join(box(5.875, 3, 10.125, 13, 0), *[disc(8+s*1.75, 8+t*5, 2.5) for s in (1, -1) for t in (1, -1)]), .75), 45)
     add('bone', 'square', *shell(0, ossa), solid=plates(0, ossa))
     cap = dome(8, 8.5, 7, .75)
@@ -250,10 +250,10 @@ def nature(add):
 
 def food(add):
     mug = box(2, 6.25, 11.5, 12.75, [.5, .5, 3, 3])
-    vapour = steam(5), steam(8.5)
+    vapour = steam(5), steam(8.5, 2)
     dish = ('L', 0, 0, [(1.75, 14.5), (11.75, 14.5)])
     grip = bend([(10.75, 7), (14.25, 7), (14.25, 10.75), (10.75, 10.75)], [0, 1.75, 1.75, 0])
-    add('coffee', 'square', *shell(0, mug), grip, dish, *vapour, pivots=[(6.75, 10), (6.75, 3)],
+    add('coffee', 'square', *shell(0, mug), grip, dish, *vapour, pivots=[(6.75, 10), (5, 3), (8.5, 3)],
         solid=(*plates(0, mug), grip, dish, *vapour))
     lid = box(2.25, 3.75, 13.75, 5.75, .5)
     straw = bend([(8, 4.5), (8.5, 1.75), (11.25, 1.75)], .75, 1)
@@ -263,7 +263,7 @@ def food(add):
     goblet = box(3.5, 1, 12.5, 9.5, [.5, .5, 4.25, 4.25])
     foot = [('L', 0, 0, [(8, 9.5), (8, 14.25)]), ('L', 0, 0, [(5, 14.25), (11, 14.25)])]
     add('wine', 'upright', *shell(0, goblet), *plates(1, bar((4.25, 5), (11.75, 5))), *foot,
-        pivots=[(8, 14), (8, 14)], solid=(*plates(0, cut(goblet, box(5, 2.5, 11, 4.75, .25))), *plates(1), *foot))
+        pivots=[(8, 14), (8, 5)], solid=(*plates(0, cut(goblet, box(5, 2.5, 11, 4.75, .25))), *plates(1), *foot))
     glass = poly([(1, 1), (15, 1), (8.75, 9), (7.25, 9)], [.75, .75, .25, .25])  # as wide as the stem at its foot
     foot = [('L', 0, 0, [(8, 8.5), (8, 14.25)]), foot[1]]
     add('cocktail', 'upright', *shell(0, glass), *foot, *plates(1, disc(8, 4.25, .75)), pivots=[(8, 14), (8, 14)],
@@ -284,7 +284,7 @@ def food(add):
     cleft = valley(lobe[0][:2], 4.25, lobe[1][:2], 4.25, .75, -1)
     fruit = round_(lobe[0], (*cleft, -.75), lobe[1], (9.75, 11.75, 3.25), (8, 11.75+sqrt(3.75**2-1.75**2), -.5), (6.25, 11.75, 3.25))
     frond = almond(9.75, 2.25, 2, 2.25, -40)
-    add('apple', 'upright', *shell(0, fruit), *plates(1, ease(frond)), pivots=[(8, 15), (8, 3.5)],
+    add('apple', 'upright', *shell(0, fruit), *plates(1, ease(frond)), pivots=[(8.25, 3.5)],
         solid=(*plates(0, cut(fruit, arc(5.5, 8.5, 2.25, 180, 255))), *plates(1, ease(frond))))
     ball = fringe(2.75, 13.25, 1, 5.75, 3, 4.75, r=2.25)
     cone = ease(cut(poly([(2.5, 4), (13.5, 4), (8, 15.5)], [0, 0, .75]), grow(ball)))
@@ -295,7 +295,7 @@ def food(add):
     candle, light = ('L', 0, 0, [(8, 5.25), (8, 7)]), plates(1, drop(8, 2.75, 1, 1, .5))
     run = ('T', 0, 0, fillet_chain([(3, 11.5), (5.5, 10.25), (8, 11.5), (10.5, 10.25), (13, 11.5)], [0, 1.5, 1.5, 1.5, 0]))
     add('cake', 'square', *shell(0, box(2, 6.75, 14, 15, [1.25, 1.25, 1, 1])), run, candle, *light,
-        pivots=[(8, 11), (8, 2.75)], solid=(*plates(0, icing, tier), candle, *light))
+        pivots=[(8, 11), (8, 3.75)], solid=(*plates(0, icing, tier), candle, *light))
     biscuit = ease(cut(disc(8, 8, 7), join(disc(12.75, 1.75, 3.25), disc(15.75, 5.5, 2.5))), .25)
     chips = [disc(5, 5.75, 1), disc(9, 8.25, 1), disc(5.25, 10.5, 1), disc(10.75, 12, 1)]
     add('cookie', 'disc', *shell(0, biscuit), *plates(1, disc(5.25, 6.25, .75), disc(9.75, 8.75, 1), disc(6.5, 10.75, .75)),
@@ -305,8 +305,8 @@ def food(add):
     set_ = (*plates(0, fork), ('L', 0, 0, [(4, 7), (4, 14.25)]), *plates(1, blade), ('L', 1, 0, [(12.75, 9), (12.75, 14.25)]))
     add('utensils', 'square', *set_, pivots=[(4, 14), (12.75, 14)], solid=set_)
     rim, deep = box(1, 6.25, 15, 8.25, 1), ease(common(disc(8, 8, 6.25), box(1, 9.25, 15, 13.5, 0)), .5)
-    add('soup', 'square', *shell(0, ease(common(disc(8, 7, 7), box(0, 6.25, 16, 13.5, 0)), .75)), steam(6), steam(10), pivots=[(8, 10), (8, 3)],
-        solid=(*plates(0, rim, deep), steam(6), steam(10)))
+    add('soup', 'square', *shell(0, ease(common(disc(8, 7, 7), box(0, 6.25, 16, 13.5, 0)), .75)), steam(6), steam(10, 2), pivots=[(8, 10), (6, 3), (10, 3)],
+        solid=(*plates(0, rim, deep), steam(6), steam(10, 2)))
     toast = ease(join(box(1, 1.5, 15, 7.5, 3), box(2.5, 4, 13.5, 15, [0, 0, 1.75, 1.75])), .5)
     add('bread', 'square', *shell(0, toast), solid=plates(0, cut(toast, *[bar((x, 5.25), (x-1.25, 7.75)) for x in (6, 8.75, 11.5)])))
     cheese = poly([(1, 7), (10, 1), (15, 7), (15, 14), (1, 14)], [.5, 1.5, .75, 1.5, 1.5])
@@ -320,10 +320,10 @@ def food(add):
     add('popsicle', 'upright', *shell(0, pop), ('L', 0, 0, [(8, 10.5), (8, 14.25)]), *plates(1, bar((8, 4.25), (8, 7.75))),
         solid=(*plates(0, cut(pop, bar((6.5, 4.25), (6.5, 8.25)), bar((9.5, 4.25), (9.5, 8.25)))), ('L', 0, 0, [(8, 11), (8, 14.25)]), *plates(1)))
     white = round_((8, 9.5, 5.5), (8, 4.5, 3.5))
-    add('egg', 'upright', *shell(0, white), *plates(1, arc(8, 9.5, 2.25, 80, 180)), pivots=[(8, 8), (8, 9.5)], solid=(*plates(0, cut(white, arc(8, 9.5, 3, 85, 175))), *plates(1)))
+    add('egg', 'upright', *shell(0, white), *plates(0, arc(8, 9.5, 2.25, 80, 180)), pivots=[(8, 9.5)], solid=plates(0, cut(white, arc(8, 9.5, 3, 85, 175))))
     flask = poly([(6, 1), (10, 1), (10, 5), (12, 7.5), (12, 15), (4, 15), (4, 7.5), (6, 5)], [.25, .25, 1, 1.75, 1.75, 1.75, 1.75, 1])
     add('bottle', 'upright', *shell(0, poly([(5.75, 1), (10.25, 1), (10.25, 5), (12.25, 7.75), (12.25, 15), (3.75, 15), (3.75, 7.75), (5.75, 5)], [.75, .75, 1, 1.75, 1.75, 1.75, 1.75, 1])),
-        *plates(0, bar((4.25, 10), (11.75, 10))),
+        *plates(1, bar((4.25, 10), (11.75, 10))), pivots=[(8, 8), (8, 10)],
         solid=plates(0, *apart(ease(cut(flask, bar((3, 3.75), (13, 3.75), AIR, False), bar((0, 10), (16, 10), AIR, False))))))
 
 

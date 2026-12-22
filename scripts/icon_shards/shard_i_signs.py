@@ -46,32 +46,34 @@ def signs(add):
     add('tally', 'square', *[pen((x, 2.25), (x, 13.75)) for x in (3, 6.25, 9.5, 12.75)], pen((1.75, 11.25), (14, 4.75), part=1), pivots=[(8, 8), (8, 8)])
     marked(add, 'keyhole', 'disc', disc(8, 8, 7), ease(join(disc(8, 6.5, 1.75), poly([(7.25, 6.5), (8.75, 6.5), (9.75, 11.5), (6.25, 11.5)], 0))))
     grip = ease(join(round_((8, 3.75, 2.75), (8, 7.75, 2)), box(2, 7.75, 14, 12, [1.5, 1.5, .5, .5])), .75)
-    add('stamp', 'square', *shell(0, grip), pen((2.75, 14.25), (13.25, 14.25)), solid=(*plates(0, grip), pen((2.75, 14.25), (13.25, 14.25))))
+    add('stamp', 'square', *shell(1, grip), pen((2.75, 14.25), (13.25, 14.25)), solid=(*plates(1, grip), pen((2.75, 14.25), (13.25, 14.25))))
     bulb = ease(join(box(5.75, -1, 10.25, 5, [2.25, 2.25, 0, 0]), bar((4, 5), (12, 5), PEN)))
     tube = poly([(5.75, 4.75), (10.25, 4.75), (10.25, 13), (8, 17.25), (5.75, 13)], [.25, .25, 1, .75, 1])
     add('pipette', 'diagonal', *plates(1, lean(bulb)), *shell(0, lean(tube)), pivots=[(4, 12), (10, 6)], solid=(*plates(1, lean(bulb)), *plates(0, lean(poly([(5.75, 6.75), (10.25, 6.75), (10.25, 13), (8, 17.25), (5.75, 13)], [.25, .25, 1, .75, 1])))))
 
 
 def devices(add):
-    add('podcast', 'disc', ('U', 1, 0, circle_arc(8, 7.75, 6, 128, 412)), ('U', 1, 0, circle_arc(8, 7.75, 3.25, 145, 395)), *plates(0, disc(8, 7.75, 1.25), round_((8, 11.25, 1.25), (8, 14.25, .75))), pivots=[(8, 8), (8, 7.75)])
-    add('antenna', 'square', *plates(0, disc(8, 6.5, 1.5)), pen((8, 6.5), (8, 14.25)), *[('U', 1, 0, circle_arc(8, 6.5, r, a-45, a+45)) for r in (3.5, 6.25) for a in (0, 180)], pivots=[(8, 14), (8, 6.5)])
+    add('podcast', 'disc', ('U', 2, 0, circle_arc(8, 7.75, 6, 128, 412)), ('U', 1, 0, circle_arc(8, 7.75, 3.25, 145, 395)), *plates(0, disc(8, 7.75, 1.25), round_((8, 11.25, 1.25), (8, 14.25, .75))), pivots=[(8, 8), (8, 7.75), (8, 7.75)])
+    add('antenna', 'square', *plates(0, disc(8, 6.5, 1.5)), pen((8, 6.5), (8, 14.25)), *[('U', i, 0, circle_arc(8, 6.5, r, a-45, a+45)) for i, r in ((1, 3.5), (2, 6.25)) for a in (0, 180)], pivots=[(8, 14), (8, 6.5), (8, 6.5)])
     axle, eye = (7.5, 6.75), disc(11.5, 2.75, 1.75)
     dish, feed = ease(turn(half(*axle, 5.5), 225, axle), .5), pen(axle, (11.5, 2.75), part=1)
     foot = pen((7.5, 11.75), (7.5, 14.25)), pen((4, 14.25), (11, 14.25))
-    add('satellite-dish', 'square', *shell(0, dish), feed, *plates(1, eye), *foot, pivots=[(7.5, 14), (7.5, 14)], solid=(*plates(0, dish), feed, *plates(1, eye), *foot))
+    add('satellite-dish', 'square', *foot, *shell(1, dish), feed, *plates(1, eye), pivots=[(7.5, 14), (7.5, 11.75)], solid=(*plates(1, dish), feed, *plates(1, eye), *foot))
     card = poly([(3, 1), (9.25, 1), (13, 4.75), (13, 15), (3, 15)], [2, .75, .75, 2, 2])
     marked(add, 'sim-card', 'upright', card, *apart(ease(cut(box(5.5, 7.5, 10.5, 12.5, .75), bar((8, 0), (8, 16))), .25)))
     eye, lens = (turn(s, 15, (7, 5.5)) for s in (box(1, 2.25, 12.25, 8.25, 1.25), disc(4, 5.25, .75)))
     arm = [bend([(7.75, 7.5), (9, 12), (14.25, 12)], [0, 1, 0]), pen((14.25, 9.75), (14.25, 14.25))]
-    add('cctv', 'square', *shell(1, eye), *plates(1, lens), *arm, pivots=[(14, 12), (8, 8.5)], solid=(*plates(1, cut(eye, lens)), *arm))
-    add('cast', 'square', bend([(1.75, 4.75), (1.75, 2.75), (14.25, 2.75), (14.25, 13.25), (10.25, 13.25)], [0, 2, 2, 2, 0]), *plates(1, disc(2, 13, 1)),
-        *[('U', 1, 0, circle_arc(1.75, 13.25, r, 270, 360)) for r in (3.25, 6)], pivots=[(8, 8), (2, 13)])
+    add('cctv', 'square', *shell(1, eye), *plates(1, lens), *arm, pivots=[(14, 12), (7.75, 7.5)], solid=(*plates(1, cut(eye, lens)), *arm))
+    add('cast', 'square', bend([(1.75, 4.75), (1.75, 2.75), (14.25, 2.75), (14.25, 13.25), (10.25, 13.25)], [0, 2, 2, 2, 0]), *plates(0, disc(2, 13, 1)),
+        *[('U', i, 0, circle_arc(1.75, 13.25, r, 270, 360)) for i, r in ((1, 3.25), (2, 6))], pivots=[(8, 8), (2, 13), (2, 13)])
     add('airplay', 'square', bend([(3.5, 11.75), (1.75, 11.75), (1.75, 2.5), (14.25, 2.5), (14.25, 11.75), (12.5, 11.75)], [0, 1.5, 2, 2, 1.5, 0]), *plates(1, poly([(8, 8.75), (12.5, 14.75), (3.5, 14.75)], [1, .75, .75])), pivots=[(8, 8), (8, 12)])
     face, eyelet = disc(8, 8, 7), disc(8, 8, 1.5)
-    near, far = ([arc(8, 8, r, a, a+70) for a in (10, 190)] for r in (3.5, 4))  # half way between hole and rim, which is further out in the solid
-    add('disc', 'disc', *shell(0, face), *plates(1, eyelet, *near), solid=plates(0, cut(face, eyelet, *far)))
+    # Half way between hole and rim, which is further out in the solid.
+    near = [arc(8, 8, 3.5, a, a+70) for a in (10, 190)]
+    add('disc', 'disc', *shell(0, face), *plates(1, eyelet, *near), solid=(*plates(0, cut(face, eyelet)), *[('Q', 1, 0, circle_arc(8, 8, 4, a, a+70)) for a in (10, 190)]))
     add('waveform', 'square', *[pen((x, 8-h), (x, 8+h), part=i) for i, (x, h) in enumerate(((1.75, 1.25), (4.875, 4), (8, 6.25), (11.125, 3), (14.25, 1.25)))])
-    marked(add, 'subtitles', 'square', box(1, 2, 15, 14, 2.5), bar((3.75, 10.5), (6.75, 10.5)), bar((8.25, 10.5), (12.25, 10.5)))
+    screen, said = box(1, 2, 15, 14, 2.5), [bar((3.75, 10.5), (6.75, 10.5)), bar((8.25, 10.5), (12.25, 10.5))]
+    add('subtitles', 'square', *shell(0, screen), *plates(1, said[0]), *plates(2, said[1]), solid=plates(0, cut(screen, *said)))
     add('voicemail', 'strip', *[('U', 0, 0, circle_arc(x, 8, 2.5, 90, 450)) for x in (4.25, 11.75)], pen((4.25, 10.5), (11.75, 10.5)))
     desk = box(1, 1.5, 15, 14.5, 2.5)
     tone, pick = (fillet_chain([(x, 4.75), (x, 9), (x-1.25, 11.25)], [1.5]) for x in (11.75, 12))

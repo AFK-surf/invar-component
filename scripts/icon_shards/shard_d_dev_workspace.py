@@ -138,7 +138,7 @@ def draw(add):
     # so no needle of white is left beside it, and the legs mirror each other.
     def head(chin):
         return C.common(C.disc(8, 4.75, 2.25), C.box(0, 0, 16, chin, 0))
-    legs = [('L', 0, 0, [(8 + s * a, y), (8 + s * b, z)]) for s in (-1, 1)
+    legs = [('L', 1 if s < 0 else 2, 0, [(8 + s * a, y), (8 + s * b, z)]) for s in (-1, 1)
             for a, y, b, z in ((3.75, 7.75, 6.25, 6), (3.75, 10.25, 6.25, 10.25), (3.75, 12.75, 6.25, 14.25))]
     add('bug', 'square',
         ('V', 0, 0, shell(G.stadium((8, 9.25), (8, 11), 4))), *C.plates(0, C.ease(head(6.25), .25)), *legs,
@@ -174,7 +174,7 @@ def draw(add):
     add('workflow', 'square',
         ('B', 0, 8, [(1, 1), (6.5, 1), (6.5, 6.5), (1, 6.5)]),
         ('B', 0, 8, [(9.5, 9.5), (15, 9.5), (15, 15), (9.5, 15)]),
-        ('U', 0, 0, G.fillet_chain([(3.75, 6), (3.75, 12.25), (10, 12.25)], [2.0])),
+        ('U', 1, 0, G.fillet_chain([(3.75, 6), (3.75, 12.25), (10, 12.25)], [2.0])),
     )
     add('network', 'square',
         ('K', 0, 0, [(8, 2.75), (1.75, 0)]),
@@ -223,7 +223,8 @@ def draw(add):
                   (0, 0, head), (side[0], -side[1], tip), (deep, 0, -jaw), (*side, tip)]
         u = 1 / sqrt(2)
         return G.belt(*[(10 + (x + y) * u, 6 + (y - x) * u, r) for x, y, r in wheels])
-    add('wrench', 'square', ('V', 0, 0, wrench()))
+    # It turns about its head, which holds the nut.
+    add('wrench', 'square', ('V', 0, 0, wrench()), pivots=[(10, 6)])
     # One square piece, left and bottom edges straight, a round tab from
     # the middle of the top and of the right edge, each standing a little
     # proud so its neck reads; corners all on one radius.
@@ -258,8 +259,8 @@ def draw(add):
     # Two waves open at the bottom around a source point, and the device
     # below them in the opening.
     add('airdrop', 'disc',
-        ('E', 0, 0, [(8, 8), (4.25, 4.25), (0.75 * pi, 1.5 * pi)]),
-        ('E', 0, 0, [(8, 8), (7, 7), (0.75 * pi, 1.5 * pi)]),
+        ('E', 1, 0, [(8, 8), (4.25, 4.25), (0.75 * pi, 1.5 * pi)]),
+        ('E', 2, 0, [(8, 8), (7, 7), (0.75 * pi, 1.5 * pi)]),
         ('K', 0, 0, [(8, 8), (1.25, 0)]),
         ('P', 0, 0, shell(G.belt((8, 12, 0.5), (10, 14.5, 0.5), (6, 14.5, 0.5)))),
     )
@@ -285,7 +286,8 @@ def draw(add):
     add('sparkle-wand', 'square',
         ('L', 0, 0, [(1.75, 14.25), (8.25, 7.75)]),
         ('P', 1, 0, shell(star(11.25, 4.75, 3, 0.5))),
-        ('P', 1, 0, shell(star(4, 3.25, 1.5, 0.5))),
+        ('P', 2, 0, shell(star(4, 3.25, 1.5, 0.5))),
+        pivots=[(8, 8), (11.25, 4.75), (4, 3.25)],
     )
     # The inner wave is wider than in `wifi`, so the white between it and the
     # strike stays open.
@@ -350,7 +352,8 @@ def draw(add):
     add('network-off', 'square',
         ('K', 0, 0, [(8, 2.75), (1.75, 0)]),
         ('L', 0, 0, [(8, 2.75), (8, 8)]),
-        ('U', 0, 0, G.fillet_chain([(2.75, 13.25), (2.75, 8), (12.5, 8), (12.5, 9)], [1.75, 1])),
+        # The line is the one of `network`, taken back as far as the bend.
+        ('U', 0, 0, [*G.fillet_chain([(2.75, 13.25), (2.75, 8), (11.5, 8)], [1.75]), *arc(11.5, 9.75, 1.75, 1.75, -pi / 2, -pi * .22, first=False)]),
         ('K', 0, 0, [(2.75, 13.25), (1.75, 0)]),
         ('L', 1, 0, [(10.75, 10.75), (14.25, 14.25)]),
         ('L', 1, 0, [(10.75, 14.25), (14.25, 10.75)]),
@@ -377,7 +380,7 @@ def draw(add):
     # A funnel narrowing to a spout, and what passes through below it.
     add('triage', 'tray',
         ('B', 0, 5, [(1, 1.5), (15, 1.5), (9.1, 8), (9.1, 10.5), (6.9, 10.5), (6.9, 8)]),
-        ('K', 0, 0, [(8, 13.5), (1.0, 0)]),
+        ('K', 1, 0, [(8, 13.5), (1.0, 0)]),
     )
     # A ticket: notched at both ends, a punched hole at its centre.
     def ticket(corner=2.5, notch=1.75, lip=0.75, top=2.25):
@@ -449,12 +452,12 @@ def draw(add):
     # The one in front whole, one each side showing a head and an outer shoulder.
     # The one in front whole; beside them a head and the outer shoulder each.
     add('team', 'square',
-        ('K', 0, 0, [(8, 3.5), (2.5, 0)]),
+        ('K', 1, 0, [(8, 3.5), (2.5, 0)]),
         ('F', 0, 0, joined(G.line((4.75, 14.25), (4.75, 11.75)), G.circle_arc(8, 11.75, 3.25, 180, 360), G.line((11.25, 11.75), (11.25, 14.25)), closed=False)),
-        ('K', 1, 0, [(3, 6.5), (1.75, 0)]),
-        ('K', 2, 0, [(13, 6.5), (1.75, 0)]),
-        ('T', 1, 0, joined(G.line((1.75, 14.25), (1.75, 12.25)), G.circle_arc(3.75, 12.25, 2, 180, 230), closed=False)),
-        ('T', 2, 0, joined(G.circle_arc(12.25, 12.25, 2, 310, 360), G.line((14.25, 12.25), (14.25, 14.25)), closed=False)),
+        ('K', 2, 0, [(3, 6.5), (1.75, 0)]),
+        ('K', 3, 0, [(13, 6.5), (1.75, 0)]),
+        ('T', 0, 0, joined(G.line((1.75, 14.25), (1.75, 12.25)), G.circle_arc(3.75, 12.25, 2, 180, 230), closed=False)),
+        ('T', 0, 0, joined(G.circle_arc(12.25, 12.25, 2, 310, 360), G.line((14.25, 12.25), (14.25, 14.25)), closed=False)),
     )
     add('target', 'disc',
         ('C', 0, 0, [(8, 8), (5.5, 0)]),
@@ -465,8 +468,8 @@ def draw(add):
         ('L', 0, 0, [(14.25, 8), (12.75, 8)]),
     )
     add('sprint', 'tray',
-        ('L', 0, 0, [(5.75, 8), (14.25, 8)]),
-        ('L', 0, 0, chevron_at((14.25, 8), 0, 4.25, pi / 4)),
+        ('L', 1, 0, [(5.75, 8), (14.25, 8)]),
+        ('L', 1, 0, chevron_at((14.25, 8), 0, 4.25, pi / 4)),
         ('L', 0, 0, [(1.75, 5.25), (5.25, 5.25)]),
         ('L', 0, 0, [(2.75, 10.75), (6.5, 10.75)]),
     )
@@ -481,8 +484,8 @@ def draw(add):
     # From one end to the other by two even turns.
     add('route', 'square',
         ('C', 0, 0, [(3.5, 12.5), (NODE, 0)]),
-        ('C', 1, 0, [(12.5, 3.5), (NODE, 0)]),
-        ('U', 0, 0, joined(G.line((5.5, 12.5), (12, 12.5)), G.circle_arc(12, 10.25, 2.25, 90, -90),
+        ('C', 0, 0, [(12.5, 3.5), (NODE, 0)]),
+        ('U', 1, 0, joined(G.line((5.5, 12.5), (12, 12.5)), G.circle_arc(12, 10.25, 2.25, 90, -90),
                            G.line((12, 8), (4, 8)), G.circle_arc(4, 5.75, 2.25, 90, 270),
                            G.line((4, 3.5), (10.5, 3.5)), closed=False)),
         pivots=[(3.5, 12.5), (12.5, 3.5)],

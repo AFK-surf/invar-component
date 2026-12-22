@@ -11,7 +11,7 @@ import json
 from gen_desktop_icons import read_map
 from icon_geom import clockwise_shell
 from icon_place import held, placed
-from icon_quality import carved
+from icon_quality import carries, carved, loose, owned
 
 from icon_shards import (
     shard_a_nav_edit,
@@ -191,6 +191,7 @@ def _drawn():
         # A sign of lines alone is fitted to the size of its frame; an object keeps the size it is drawn at.
         assert not (shard in SEATED and fitted(family) and all(k in "LSEUT" for k,*_ in parts+solid)), f"{name}: draw it in a square frame"
         drawing = dict(family=family, parts=parts, pivots=pivots, dx=dx, rotation=rotation, hidden=hidden, solid=solid)
+        drawing['solid'] = owned(drawing)
         art[name] = placed(drawing) if shard in SEATED or name == "bug" else drawing
 
     for shard in SHARDS:
@@ -292,19 +293,19 @@ def compile_library():
         count=1+max(p[1] for p in g['parts'])
         family=g['family']
         # Winding cuts must stay on the same even-odd shape as the shell.
-        grouped=any(k in "GQPKD" and part>0 and part not in g["hidden"]
-                    for k,part,_,_ in g["parts"]+g["solid"])
+        # A mark that stands beside the plates and not on one is a part like any other.
+        grouped=carries(g)
         clipped=any(k=="J" for k,_,_,_ in g['parts'])
         axes=count==1 and all(k in "LSEUTY" and not (k=="U" and side) for k,_,side,_ in g['parts']+g['solid'])
         # Keep dots as true disks on both sides of a travelling cut.
         strike_pair = drawings.get(name+'-off',g)
         struck=any(k in 'XZ' for drawing in (g,strike_pair) for k,_,_,_ in drawing['parts'])
-        grouped=grouped and any(k in 'BCMVHF' for k,_,_,_ in g['parts'])
+        grouped=grouped and (any(k in 'BCMVHF' for k,_,_,_ in g['parts']) or any(k in 'BCMVHFP' for k,_,_,_ in g['solid']))
         batch=count==1 and not struck and not g['rotation'] and dotted_frame(g['parts'])
         flags=int(family=='square')+2*grouped+4*clipped+8*axes+16*struck+32*batch
         blob+=one(count)+one(len(g['parts'])+len(g['solid']))+one(flags)+coord(g['dx'])
         span=max(FRAMES[family]) if family in ('arrow','tick','cross','chevron','letter') else 10 if family=='diagonal' else 14
-        blob+=coord(span/2)
+        blob+=coord(span/2)+one(sum(1<<part for part in loose(g) if part < 6))
         pivots=g['pivots'] or [(8,8)]*count
         assert len(pivots)==count,f"{name}: {len(pivots)} pivots for {count} parts"
         for i,(x,y) in enumerate(pivots):

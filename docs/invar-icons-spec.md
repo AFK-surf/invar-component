@@ -107,9 +107,53 @@ Each theme scope owns the cache. The first eligible medium-weight request (balan
 
 `AnimatedGlyph` accepts the same name and appearance roles as `Glyph`. Use `by` or `hover` to listen to a parent row, `press` for press feedback and `active` for semantic changes. Explicit `progress` drives a preview. Reduced motion resolves the bound state immediately and suppresses decorative gestures. Icons that state a fact stay at rest.
 
-All but 21 of the 810 API names move. Icons with a scene of their own (the bell swings, the bin lifts its lid) are in `icon_motion`. Every other name takes one short gesture from the shared vocabulary in `icon_gesture`: Dip, Hop, Rock, Swell, Lean, Nudge, Apart, Twist, Spin, Bounce, Pulse, Blink, Sweep, Draw, Lines or Rise. A gesture moves the mark and leaves the frame still, lasts at most half a second and ends exactly on the drawing. Filled, the whole plate answers as one piece. The marks that stay still state a fact: a check, a priority, an online dot. A status that stirs under the pointer looks as if it changed. `loader` and `progress-ring` turn for as long as the work runs. A name may not be in both tables. A held gesture inherits velocity on exit. One-shot scripts ignore new entrances until they finish. Bound states interpolate topology or reveal a clipped contour. Resident status marks release their clocks when inactive, hidden, unfocused or under reduced motion. A dormant segmented mark uses the original unsplit geometry to preserve coverage at joins.
+### What may move
 
-The four analytic responses use damping ratio and natural frequency pairs of 0.42 and 7.5 Hz, 0.62 and 5 Hz, 0.85 and 6 Hz, and 1 and 4.5 Hz. Input progress is sanitized separately from spring displacement. The mounted audit takes 203 samples at 240 Hz through the longest script. The CSV preserves the original 60% minimum ink and 25% adjacent difference screen. For scripted exits, flashes and stroke reveals, check the absolute change against resting ink instead of dividing by two nearly blank frames. Endpoints must contain ink, every registered action must move and unregistered drawings must remain still.
+An icon acts only if the thing it shows does so in life, and only if its few lines can tell it. Of the 810 API names 408 have a hover act, 25 change with the state of their owner and 6 run while something is at work. The rest stand still on purpose: signs and letters, priorities and states, buildings, furniture, and everything whose motion was drawn, looked at and said nothing about the thing. A status that stirs under the pointer looks as if it had changed. No motion is better than a doubtful one, so a name that is not in the table of `icon_gesture` rests. A `-filled` name does what its outline does.
+
+Each act is one word of `IconGesture`, and the word keeps the law of the thing:
+
+| The thing | Words | Law |
+| --- | --- | --- |
+| hangs, or is swung by a handle | `Rock`, `Dangle`, `Ring`, `Sway`, `Slosh` | turns about its hinge; the far end goes 2.3 units at most, so a long arm swings through fewer degrees |
+| sits on an axle | `Spin`, `Round`, `Rotor`, `Globe`, `Sweep` | sets off slowly, runs, runs out; never swings back, and ends where it lands on itself |
+| opens and shuts | `Lid`, `Gape`, `Open`, `Flap`, `Slide`, `Widen`, `Snip`, `Iris` | keeps its hinge or its rail, and stops where it is shut |
+| is pressed, hit or thrown | `Press`, `Strike`, `Tap`, `Toss`, `Hop`, `Catch` | falls faster than it rises; bounces off, never goes through |
+| is carried or drives | `Float`, `Drive`, `Lean`, `Nudge`, `Pass`, `Banks` | goes the way it points and comes back |
+| flows, sends, glows | `Flow`, `Spray`, `Emit`, `Flicker`, `Twinkle`, `Flash`, `Signal`, `Bolt` | one after the other from the source outwards; never flows back, and never all gone at once |
+| is written or counted | `Draw`, `Mark`, `Write`, `Grow`, `Rise`, `Scan` | one piece all the way; the edge it stands on stays, and a pen goes with the end of its line |
+| is soft or alive | `Dip`, `Talk`, `Beat`, `Breathe`, `Blink`, `Pulse`, `Fold` | what it loses in height it gains in width |
+
+### Beats
+
+The rhythm was measured frame by frame, at 60 frames a second, on the icon animations of Telegram for macOS. Only timing and technique are taken from there. No drawing, path or animation file of theirs is an input to this set. The values live in `icon_beat.pion`:
+
+| Beat | Times in ms | For |
+| --- | --- | --- |
+| `icon_act` | gather 150, crest 333, counter 467, rest 600 | what has a body |
+| `icon_go` | 83, 250, 383, 517 | arrows, parts that go a little way |
+| `icon_quick` | crest 167, counter 283, rest 400 | marks that answer at once |
+| `icon_shut` | out 267, shut 533 | doors, drawers, lids |
+| `icon_axle` | 717, cubic (.28, 0, .43, 1) | wheels, gears, hands |
+| `icon_quarter_turn` | 67 to 433, cubic (.69, 0, .68, 1) | a plus or a cross |
+| `icon_lift`, `icon_write` | 0 to 133, 133 to 350, cubic (.4, 0, .3, 1) | strokes written anew; rows keep 45 % of their length, a single stroke 30 % |
+| `icon_next_wisp` | 66 apart | rain, steam, confetti |
+
+Parts answer 33 to 100 ms apart, never the whole drawing at once. There are at most three swings, each smaller than the last. Only what has a body goes past its place; strokes and changes of state stop dead. The first and the last frame are the drawing at rest, the pen has its width in every frame, and an act that has begun is played to its end. A thicker pen leaves less white between the parts, so a part that goes a way goes that much less far (`IconTrack::spared`). Nothing that stood clear of its neighbour touches it on the way, except what is meant to: a stamp, a hammer, a letter in its tray.
+
+### Changes of state
+
+A change is made of the parts of both drawings and never fades one into the other. A strike is drawn in 217 ms and what it passes makes room for it as it passes. Play and pause, sun and moon, copy and check, pin and network take 317 ms: a triangle is divided by one line and its halves become the bars, the rays go in before the sun is bitten, a corner of the front sheet turns into the tick. A line is drawn slowly at first and wiped off fastest at its end, so that no last crumb of it stands about. The rays of the sun grow from their own feet, clear of the disc. A tick is written in 233 ms and leaves in 133. A lock opens in 317 ms and snaps shut in 217. There and back are told separately, and a change that is interrupted runs back the way it came. The clock is linear and each step has an ease of its own.
+
+### Filled icons
+
+In a solid the marks are cuts in one plate. A cut moves exactly as the same part of the line drawing does, and the plate is drawn anew around it in every frame (`a_glyph_cut.pion`), so the eyes of a filled face shut and the hands of a filled clock turn. Only ink can turn pale: where a line would dim, a dot closes and a word gets shorter. A part of the plate that lies apart, such as an arrow under a cloud, moves as a layer of its own. In the generator a cut that is baked into the plate belongs to the part whose line mark lies in it (`owned` in `icon_quality.py`). The flap of a filled folder and the level of a filled battery cannot be seen and do not move.
+
+### The rest
+
+`loader` and `progress-ring` turn for as long as the work runs. What runs round has its ink on its ring: a corner that stands outside swings out of the box. `icon_motion` lists the names that answer to a state or run on. Resident status marks release their clocks when inactive, hidden, unfocused or under reduced motion. A dormant segmented mark uses the original unsplit geometry to preserve coverage at joins.
+
+The mounted audit takes 203 samples at 240 Hz through the longest script. No icon may keep less than a quarter of its ink in any frame or change by more than a fifth between two of them, and there are no exceptions by name. A script has to land on its drawing to one grey level, every registered action must move and unregistered drawings must remain still.
 
 The review reel hovers one target at a time for 900 ms and leaves 400 ms between targets. Set `INVAR_LIGHT=1` for light, `INVAR_SIZE=24` for actual size and `INVAR_SCALE=1` for single density. `INVAR_CHAPTER` accepts up to nine space-separated names. A resident status runs for three periods, with a final two-second idle interval.
 

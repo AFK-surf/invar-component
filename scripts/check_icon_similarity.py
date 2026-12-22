@@ -24,21 +24,20 @@ def constrained(name, drawing):
         if (center==(8,8) and radius==(7,7) and abs(abs(arc[1])-math.tau)<1e-6
                 and parts[1][3]==[(8,8),(3.5,0)]):
             return "14-unit circular rail around a concentric 7-unit disk"
-    if name == "clock" and ops == "CG" and parts[0][3] == [(8,8),(7,0)]:
-        hands = parts[1][3]
-        if len(hands) == 3:
-            minute, center, hour = hands
-            dx, dy = hour[0]-8, hour[1]-8
-            if (center == (8,8) and minute[0] == 8 and dx > 0 and dy > 0
-                    and math.hypot(dx,dy) < 8-minute[1] < 7
-                    and abs(math.atan2(dy,dx)-math.pi/6) < math.radians(1)):
-                return "14-unit dial with a longer minute hand at twelve and a shorter hour hand at four"
-    if name == "history" and ops == "ELL":
+    if name == "clock" and ops == "CGG" and parts[0][3] == [(8,8),(7,0)]:
+        # Each hand turns about the centre, so each is a line that begins there.
+        (center, hour), (axle, minute) = parts[1][3], parts[2][3]
+        dx, dy = hour[0]-8, hour[1]-8
+        if (tuple(center) == tuple(axle) == (8,8) and minute[0] == 8 and dx > 0 and dy > 0
+                and math.hypot(dx,dy) < 8-minute[1] < 7
+                and abs(math.atan2(dy,dx)-math.pi/6) < math.radians(1)):
+            return "14-unit dial with a longer minute hand at twelve and a shorter hour hand at four"
+    if name == "history" and ops == "ELLL":
         center,radius,arc = parts[0][3]
-        arrow,hands = parts[1][3],parts[2][3]
+        arrow,(near,hour),(axle,minute) = parts[1][3],parts[2][3],parts[3][3]
         if (center==(8,8) and radius==(7,7) and abs(abs(math.degrees(arc[1]))-295)<.01
-                and all(x<8 and y<8 for x,y in arrow) and hands[1]==(8,8)
-                and hands[0][0]==8 and hands[0][1]<8 and hands[2][0]>8 and hands[2][1]>8):
+                and all(x<8 and y<8 for x,y in arrow) and tuple(near)==tuple(axle)==(8,8)
+                and minute[0]==8 and minute[1]<8 and hour[0]>8 and hour[1]>8):
             return "14-unit dial with a 65-degree opening, upper left return arrow and twelve/four hands"
     if name == "status-alert" and ops == "KP" and parts[0][3]==[(8,8),(7,0)]:
         # The four diagonal arms have quarter-turn symmetry about the disk.

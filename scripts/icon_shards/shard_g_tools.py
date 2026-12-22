@@ -35,8 +35,9 @@ def controls(add):
     tip = poly([(1.5, 1.5), (12.5, 8), (1.5, 14.5)], 1.25)
     for name, side in (('skip-forward', lambda s: s), ('skip-back', mirror)):
         x = 13.75 if name == 'skip-forward' else 2.25
-        add(name, 'square', *shell(0, side(tip)), ('L', 0, 0, [(x, 3.25), (x, 12.75)]),
-            solid=(*plates(0, side(tip)), ('L', 0, 0, [(x, 3.25), (x, 12.75)])))
+        # The bar is what one skips to: it stays.
+        add(name, 'square', *shell(1, side(tip)), ('L', 0, 0, [(x, 3.25), (x, 12.75)]),
+            solid=(*plates(1, side(tip)), ('L', 0, 0, [(x, 3.25), (x, 12.75)])))
     add('power', 'disc', ('U', 0, 0, circle_arc(8, 8.75, 5.5, -48, 228)), ('L', 1, 0, [(8, 1.75), (8, 7.5)]))
     marked(add, 'toggle', 'strip', box(1, 3.5, 15, 12.5, 4.5), disc(10.5, 8, 2.25), pivots=[(8, 8), (10.5, 8)])
     add('asterisk', 'square', *[('L', 0, 0, [polar(8, 8, 6.25, a), polar(8, 8, 6.25, a+180)]) for a in (30, 90, 150)])
@@ -46,21 +47,21 @@ def controls(add):
     beam = [(8, 8), (8, 1.75), (4.75, 1.75)], [(8, 8), (8, 1.75), (11.25, 1.75)], [(8, 8), (8, 14.25), (4.75, 14.25)], [(8, 8), (8, 14.25), (11.25, 14.25)]
     add('cursor-text', 'upright', *[bend(p, [0, 1.5, 0]) for p in beam])
     arrow = poly([(6, 6), (15, 9.25), (11.25, 11.25), (9.25, 15)], [.75, .5, .5, .5])
-    add('cursor-click', 'square', *shell(0, arrow), *[('L', 1, 0, [polar(6, 6, 3, a), polar(6, 6, 4.25, a)]) for a in (180, 225, 270)],
-        solid=(*plates(0, arrow), *[('L', 1, 0, [polar(6, 6, 3, a), polar(6, 6, 4.25, a)]) for a in (180, 225, 270)]))
+    add('cursor-click', 'square', *shell(1, arrow), *[('L', 0, 0, [polar(6, 6, 3, a), polar(6, 6, 4.25, a)]) for a in (180, 225, 270)],
+        solid=(*plates(1, arrow), *[('L', 0, 0, [polar(6, 6, 3, a), polar(6, 6, 4.25, a)]) for a in (180, 225, 270)]))
     needle = poly([(8, -.25), (15.25, 16), (8, 12.25), (.75, 16)], [1, 1, 1.5, 1])
     add('navigation', 'triangle', *shell(0, needle), solid=plates(0, needle))
     knots = [box(1, 10.5, 5.5, 15, 1), box(10.5, 1, 15, 5.5, 1)]
-    path = ('U', 0, 0, fillet_chain([(3.25, 11), (3.25, 3.25), (11, 3.25)], [0, 4.5, 0]))
-    add('vector', 'square', path, *shell(1, knots[0]), *shell(1, knots[1]), solid=(path, *plates(1, *knots)))
+    path = ('U', 1, 0, fillet_chain([(3.25, 11), (3.25, 3.25), (11, 3.25)], [0, 4.5, 0]))
+    add('vector', 'square', path, *shell(0, knots[0]), *shell(0, knots[1]), solid=(path, *plates(0, *knots)))
     screen, inset = box(1, 2, 15, 14, 2.5), box(8, 8.5, 15, 14, 1.25)
-    add('picture-in-picture', 'tray', *rails(0, yielding(screen, inset)), *plates(1, inset), pivots=[(8, 8), (11.5, 11.25)],
+    add('picture-in-picture', 'tray', *rails(0, yielding(screen, inset)), *plates(1, inset), pivots=[(8, 8), (15, 14)],
         solid=(*plates(0, ease(cut(screen, box(7, 7.5, 18, 17, [2.25, 0, 0, 0])), .5)), *plates(1, inset)))
     hexa = poly([polar(8, 8, 7.375, -90+60*i) for i in range(6)], 1.5)
     add('hexagon', 'disc', *shell(0, hexa), solid=plates(0, hexa))
     tri = poly([(8, 0), (16, 14), (0, 14)], 1.5)
     add('triangle', 'triangle', *shell(0, tri), solid=plates(0, tri))
-    add('nut', 'disc', *shell(0, hexa), *shell(1, disc(8, 8, 2.75)), solid=plates(0, cut(hexa, disc(8, 8, 2.75))))
+    add('nut', 'disc', *shell(0, hexa), *shell(0, disc(8, 8, 2.75)), solid=plates(0, cut(hexa, disc(8, 8, 2.75))))
 
 
 def office(add):
@@ -80,7 +81,7 @@ def office(add):
     card = poly([(6.5, 1), (13.5, 1), (13.5, 15), (2.5, 15), (2.5, 5)], [1, 1.75, 1.75, 1.75, 1])
     marked(add, 'sd-card', 'upright', card, *[bar((x, 3.75), (x, 6.75)) for x in (7.75, 10.25)])
     pad = box(1.5, 10, 14.5, 15, [2, 2, 1, 1])
-    add('joystick', 'upright', *shell(0, pad), ('L', 1, 0, [(8, 6), (8, 10.25)]), *shell(1, disc(8, 3.75, 2.75)), pivots=[(8, 12)],
+    add('joystick', 'upright', *shell(0, pad), ('L', 1, 0, [(8, 6), (8, 10.25)]), *shell(1, disc(8, 3.75, 2.75)), pivots=[(8, 10.75)],
         solid=(*plates(0, pad), ('L', 1, 0, [(8, 6), (8, 10.25)]), *plates(1, disc(8, 3.75, 2.75))))
     beamer, eye = box(1, 3, 15, 12.5, 2), disc(10, 7.75, 2.5)
     legs = [('L', 0, 0, [(x, 11.5), (x, 13.25)]) for x in (4, 12)]
@@ -96,12 +97,12 @@ def office(add):
     sheet = box(1, 2, 15, 14, 2)
     rows = [bar((8.75, 5.25), (12.5, 5.25)), bar((8.75, 8), (12.5, 8)), bar((3.5, 10.75), (12.5, 10.75))]
     # The picture is as high as the two rows beside it, in either weight of line.
-    add('newspaper', 'tray', *shell(0, sheet), *plates(1, box(3.5, 4.5, 7.5, 8.75, .5), *rows), solid=plates(0, cut(sheet, box(3.5, 4.75, 7.5, 8.5, .5), *rows)))
+    add('newspaper', 'tray', *shell(0, sheet), *plates(0, box(3.5, 4.5, 7.5, 8.75, .5)), *plates(0, *rows[:2]), *plates(1, rows[2]), solid=plates(0, cut(sheet, box(3.5, 4.75, 7.5, 8.5, .5), *rows)))
     marked(add, 'id-card', 'tray', box(1, 2.5, 15, 13.5, 2.25), disc(5.75, 6.25, 1.25), dome(5.75, 11, 2.25, .5), bar((9.5, 8), (12.5, 8)))
     easel = [('L', 0, 0, [(1.75, 1.75), (14.25, 1.75)]), ('L', 0, 0, [(6.75, 10.5), (5, 14.25)]), ('L', 0, 0, [(9.25, 10.5), (11, 14.25)])]
-    trend = ribbon(fillet_chain([(5.25, 7.5), (7, 5.5), (8.75, 7), (10.75, 4.5)], 1))
-    add('presentation', 'square', *easel, ('A', 0, 6, [(2, 2), (2, 11), (14, 11), (14, 2)]), *plates(1, trend),
-        solid=(*easel, *plates(0, cut(box(2, 1.75, 14, 11, [.25, .25, 1.5, 1.5]), trend)), *plates(1)))
+    trend = fillet_chain([(5.25, 7.5), (7, 5.5), (8.75, 7), (10.75, 4.5)], 1)
+    add('presentation', 'square', *easel, ('A', 0, 6, [(2, 2), (2, 11), (14, 11), (14, 2)]), *plates(1, ribbon(trend)),
+        solid=(*easel, *plates(0, box(2, 1.75, 14, 11, [.25, .25, 1.5, 1.5])), ('Q', 1, 0, trend)))
     note = poly([(1.5, 1.5), (14.5, 1.5), (14.5, 9.25), (9.25, 14.5), (1.5, 14.5)], [2.25, 2.25, 1, 1, 2.25])
     add('sticky-note', 'square', *shell(0, note), *plates(0, ease(common(note, box(8.5, 8.5, 16, 16, [1, 0, 0, 0])), .25)), solid=plates(0, ease(cut(note, ribbon(fillet_chain([(9.25, 16), (9.25, 9.25), (16, 9.25)], [0, 1, 0]))))))
     paper = box(1, 1, 15, 11.75, 2)
@@ -116,10 +117,10 @@ def office(add):
     mallet = ease(join(box(4, 2.5, 12, 7.5, 1), box(7.25, 5, 8.75, 16.75, [0, 0, .75, .75])), .25)
     gavel = turn(shift(mallet, 0, -1), 45)
     head = turn(box(4, 1.5, 12, 6.5, 1), 45)
-    add('gavel', 'square', *shell(1, head), ('L', 1, 0, [along(-2.25), along(7)]), ('L', 0, 0, [(8.5, 14.25), (14.25, 14.25)]), pivots=[(3, 12)],
+    add('gavel', 'square', *shell(1, head), ('L', 1, 0, [along(-2.25), along(7)]), ('L', 0, 0, [(8.5, 14.25), (14.25, 14.25)]), pivots=[along(7)],
         solid=(*plates(1, gavel), ('L', 0, 0, [(8.5, 14.25), (14.25, 14.25)])))
     axis = ('U', 0, 0, fillet_chain([(1.75, 1.75), (1.75, 14.25), (14.25, 14.25)], [0, 1.5, 0]))
-    add('chart-scatter', 'square', axis, *[r for i, (x, y) in enumerate(((5.5, 10.25), (7.5, 5.75), (10.5, 9), (12.75, 3.5))) for r in plates(1+i//2, disc(x, y, 1.25))])
+    add('chart-scatter', 'square', axis, *[r for i, (x, y) in enumerate(((5.5, 10.25), (7.5, 5.75), (10.5, 9), (12.75, 3.5))) for r in plates(1+i, disc(x, y, 1.25))])
     for name, f in (('trending-up', lambda y: y), ('trending-down', lambda y: 16-y)):
         add(name, 'tray', bend([(1.75, f(11.75)), (5.75, f(7.75)), (8.5, f(10.5)), (14, f(5))], .5), ('L', 0, 0, [(9.75, f(4.75)), (14.25, f(4.75)), (14.25, f(9.25))]))
 
@@ -144,8 +145,8 @@ def tools(add):
     add('barrel', 'upright', *shell(0, cask), *plates(0, bar((2, 5.25), (14, 5.25)), bar((2, 10.75), (14, 10.75))),
         solid=plates(0, ease(cut(cask, bar((0, 5.25), (16, 5.25)), bar((0, 10.75), (16, 10.75))))))
     tube = [turn(p, -20, (8, 6)) for p in (box(1.25, 4.75, 5, 8.25, .75), box(6, 4, 14.75, 9, [.75, 1, 1, .75]))]
-    tripod = [('L', 1, 0, [(9, 8), (x, 14.25)]) for x in (6, 12)]
-    add('telescope', 'square', *plates(0, tube[0]), *shell(0, tube[1]), *tripod, pivots=[(8, 8), (9, 8)], solid=(*plates(0, *tube), *tripod))
+    tripod = [('L', 0, 0, [(9, 8), (x, 14.25)]) for x in (6, 12)]
+    add('telescope', 'square', *tripod, *plates(1, tube[0]), *shell(1, tube[1]), pivots=[(8, 8), (9, 8)], solid=(*tripod, *plates(1, *tube)))
     hub = (8, 6.5)
     vanes = ease(join(disc(*hub, 1), *[turn(round_((8, 4.5, 1.25), (*hub, .5)), a, hub) for a in (15, 135, 255)]))
     stem = pen((8, 11.5), (8, 14.25)), pen((4.75, 14.25), (11.25, 14.25))

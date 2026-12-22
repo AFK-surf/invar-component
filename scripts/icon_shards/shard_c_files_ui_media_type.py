@@ -137,8 +137,9 @@ LOUD = NEAR, _wave(6.75, 41), _wave(9.25, 43)
 
 def _pane(x0, x1, left):
     """A solid side pane, round on the frame's side. It runs under the frame's line nearly to its outer edge: a mass
-    slims with a lighter pen, and one that stopped on the centreline would part from the frame."""
-    r = 3 - 0.25
+    slims with a lighter pen, and one that stopped on the centreline would part from the frame. Its corner is a little
+    tighter than the frame's, so that a square frame is filled to its corner too."""
+    r = 2.5
     top, bottom = 2.25, 13.75
     if left:
         p = _Pen(x1, top).line(x1, bottom).line(x0 + r, bottom)
@@ -229,10 +230,9 @@ def draw(add):
     )
     add('folder', 'tray',
         ('B', 0, 11, FOLDER),
-        ('A', 1, 6, [(1, 10.5), (1, 7.5), (15, 7.5), (15, 10.5)]),
-        ('S', 2, 0, [(5, 10.75), (5, 8.75), (11, 8.75), (11, 10.75)]),
-        pivots=[(8, 8), (8, 13.25), (8, 7)],
-        hidden=(2,),
+        # Its legs are short, so that they are still on straight walls when the flap has slid down.
+        ('A', 1, 6, [(1, 9), (1, 7.5), (15, 7.5), (15, 9)]),
+        pivots=[(8, 8), (8, 13.25)],
     )
     add('folder-plus', 'tray',
         ('B', 0, 11, FOLDER),
@@ -273,7 +273,7 @@ def draw(add):
     # Two units in a rack, each with one light. Slots beside them only add noise.
     add('server', 'square',
         *[('B', 0, 8, [(1.0, y), (15.0, y), (15.0, y + 6), (1.0, y + 6)]) for y in (1, 9)],
-        *[('K', 0, 0, [(4.5, y), (.75, 0)]) for y in (4, 12)],
+        *[('K', i, 0, [(4.5, y), (.75, 0)]) for i, y in ((1, 4), (2, 12))],
     )
     add('cloud', 'tray',
         ('V', 0, 0, _cloud()),
@@ -298,13 +298,17 @@ def draw(add):
     add('globe', 'disc',
         ('C', 0, 0, [(8, 8), (7, 0)]),
         ('G', 0, 0, [(2.5, 8), (13.5, 8)]),
-        ('Q', 0, 0, circle_arc(8 - lens_r + sag, 8, lens_r, -tip, tip)),
-        ('Q', 0, 0, circle_arc(8 + lens_r - sag, 8, lens_r, 180 + tip, 180 - tip)),
+        # The left one, then the right one: when the ball turns, one takes the place of the other.
+        ('Q', 1, 0, circle_arc(8 + lens_r - sag, 8, lens_r, 180 + tip, 180 - tip)),
+        ('Q', 2, 0, circle_arc(8 - lens_r + sag, 8, lens_r, -tip, tip)),
+        # The one that comes round from behind and takes the left place. At rest it is not there.
+        ('Q', 3, 0, circle_arc(8 + lens_r - sag, 8, lens_r, 180 + tip, 180 - tip)), hidden=(3,), pivots=[(8, 8)]*4,
         # Solid, the meridians meet just outside the poles, so no crumb is left there.
         solid=(('C', 0, 0, [(8, 8), (7, 0)]),
                ('G', 0, 0, [(2.5, 8), (13.5, 8)]),
-               ('Q', 0, 0, circle_arc(8 - 7.5, 8, 10.5, -44.41, 44.41)),
-               ('Q', 0, 0, circle_arc(8 + 7.5, 8, 10.5, 224.41, 135.59))),
+               ('Q', 3, 0, circle_arc(8 + 7.5, 8, 10.5, 224.41, 135.59)),
+               ('Q', 2, 0, circle_arc(8 - 7.5, 8, 10.5, -44.41, 44.41)),
+               ('Q', 1, 0, circle_arc(8 + 7.5, 8, 10.5, 224.41, 135.59))),
     )
     pin_c, pin_r, tip = (8, 6.75), 5.75, (8, 15.5)
     left, right = sorted((circle_line_tangent(pin_c, pin_r, tip, k) for k in (-1, 1)))
@@ -326,7 +330,7 @@ def draw(add):
         ('A', 0, 9, [(4.5, 12), (1, 12), (1, 5), (15, 5), (15, 12), (11.5, 12)]),
         ('A', 0, 9, [(4.5, 5), (4.5, 1), (11.5, 1), (11.5, 5)]),
         ('B', 1, 5, [(4.5, 8.5), (11.5, 8.5), (11.5, 15), (4.5, 15)]),
-        pivots=[(8, 8), (8, 12)],
+        pivots=[(8, 8), (8, 9.25)],
         # The sheet leaves through a notch with one unit of air around it.
         solid=(('B', 0, 6, [(4.5, 1), (11.5, 1), (11.5, 4), (4.5, 4)]),
                ('P', 0, 0, clockwise_shell(fillet_chain([(1, 5), (15, 5), (15, 12), (12.5, 12), (12.5, 8), (3.5, 8), (3.5, 12), (1, 12)],
@@ -336,8 +340,8 @@ def draw(add):
     add('briefcase', 'tray',
         ('B', 0, (13, .5), [(1.75, 4.5), (14.25, 4.5), (15, 14.5), (1, 14.5)]),
         ('A', 1, 7, [(5.25, 4.75), (5.25, 1.5), (10.75, 1.5), (10.75, 4.75)]),
-        ('G', 2, 0, [(8, 8.75), (8, 10)]),
-        pivots=[(8, 10), (8, 5.5), (8, 9.375)],
+        ('G', 0, 0, [(8, 8.75), (8, 10)]),
+        pivots=[(8, 1.75)] * 2,
     )
     # One volume upright and one that leans on it.
     row = _bar(1, 1, 6.5, 15, 1.25)
@@ -368,35 +372,29 @@ def draw(add):
     # sheet's edges flatter than its points say: .4, the slope of the layers.
     layer = lambda part, y: ('L', part, 0, [(1.75, y - 2.5), (8, y), (14.25, y - 2.5)])
     add('layers', 'tray',
-        ('B', 0, 3, [(1, 4.125), (8, 1), (15, 4.125), (8, 7.25)]),
-        layer(1, 10.375), layer(2, 14.25),
-        pivots=[(8, 4.125), (8, 10.375), (8, 14.25)],
+        ('B', 1, 3, [(1, 4.125), (8, 1), (15, 4.125), (8, 7.25)]),
+        layer(0, 10.375), layer(0, 14.25),
+        pivots=[(8, 12), (8, 4.125)],
     )
     add('panel-left', 'tray',
         ('B', 0, 12, FRAME),
         ('G', 1, 0, [(5.75, 3), (5.75, 13)]),
-        ('B', 2, 2, [(2.5, 3), (5, 3), (5, 13), (2.5, 13)]),
-        hidden=(2,),
     )
     add('panel-right', 'tray',
         ('B', 0, 12, FRAME),
         ('G', 1, 0, [(10.25, 3), (10.25, 13)]),
-        ('B', 2, 2, [(11, 3), (13.5, 3), (13.5, 13), (11, 13)]),
-        hidden=(2,),
     )
     add('sidebar', 'tray',
         ('B', 0, 12, FRAME),
-        ('G', 0, 0, [(9, 6.5), (11, 6.5)]),
-        ('G', 0, 0, [(9, 9.5), (11, 9.5)]),
+        # The wall pushes the rows along.
+        ('G', 1, 0, [(9, 6.5), (11, 6.5)]),
+        ('G', 1, 0, [(9, 9.5), (11, 9.5)]),
         ('G', 1, 0, [(5.75, 3), (5.75, 13)]),
-        ('B', 2, 2, [(2.5, 3), (5, 3), (5, 13), (2.5, 13)]),
-        hidden=(2,),
         # Without its wall the pane is wider, and the rows stand in the middle of it.
         solid=(('B', 0, 12, FRAME),
-               ('G', 0, 0, [(9.5, 6.5), (11.5, 6.5)]),
-               ('G', 0, 0, [(9.5, 9.5), (11.5, 9.5)]),
-               ('G', 1, 0, [(5.75, 3), (5.75, 13)]),
-               ('B', 2, 2, [(2.5, 3), (5, 3), (5, 13), (2.5, 13)])),
+               ('G', 1, 0, [(9.5, 6.5), (11.5, 6.5)]),
+               ('G', 1, 0, [(9.5, 9.5), (11.5, 9.5)]),
+               ('G', 1, 0, [(5.75, 3), (5.75, 13)])),
     )
     # A title bar says window; the three lights alone keep it apart from a panel.
     add('window', 'tray',
@@ -426,8 +424,8 @@ def draw(add):
                ('G', 2, 0, [(2, 10.25), (14, 10.25)])),
     )
     add('list', 'strip',
-        *[(k, i, 0, p) for i, y in enumerate((3.25, 8, 12.75))
-          for k, p in (('K', [(2.25, y), (1.25, 0)]), ('L', [(6, y), (14.25, y)]))],
+        *[(k, part, 0, p) for i, y in enumerate((3.25, 8, 12.75))
+          for k, part, p in (('K', 0, [(2.25, y), (1.25, 0)]), ('L', i + 1, [(6, y), (14.25, y)]))],
     )
     add('monitor', 'tray',
         ('B', 0, 10, [(1, 1.5), (15, 1.5), (15, 11), (1, 11)]),
@@ -493,8 +491,9 @@ def draw(add):
     )
     add('sidebar-right', 'tray',
         ('B', 0, 12, FRAME),
-        ('P', 0, 0, _pane(10, 14.75, False)),
-        solid=(('B', 0, 12, FRAME), ('Q', 0, 0, fillet_chain([(2.5, 3.5), (8.75, 3.5), (8.75, 12.5), (2.5, 12.5)], [1.5, 0, 0, 1.5], True))),
+        ('P', 1, 0, _pane(10, 14.75, False)),
+        pivots=[(8, 8), (14.75, 8)],
+        solid=(('B', 0, 12, FRAME), ('Q', 1, 0, fillet_chain([(2.5, 3.5), (8.75, 3.5), (8.75, 12.5), (2.5, 12.5)], [1.5, 0, 0, 1.5], True))),
     )
     add('split-view', 'tray',
         ('B', 0, 12, FRAME),
@@ -502,27 +501,24 @@ def draw(add):
     )
     add('sidebar-left', 'tray',
         ('B', 0, 12, FRAME),
-        ('P', 0, 0, _pane(1.25, 6, True)),
-        solid=(('B', 0, 12, FRAME), ('Q', 0, 0, fillet_chain([(7.25, 3.5), (13.5, 3.5), (13.5, 12.5), (7.25, 12.5)], [0, 1.5, 1.5, 0], True))),
+        ('P', 1, 0, _pane(1.25, 6, True)),
+        pivots=[(8, 8), (1.25, 8)],
+        solid=(('B', 0, 12, FRAME), ('Q', 1, 0, fillet_chain([(7.25, 3.5), (13.5, 3.5), (13.5, 12.5), (7.25, 12.5)], [0, 1.5, 1.5, 0], True))),
     )
     add('panel-top', 'tray',
         ('B', 0, 12, FRAME),
         ('G', 1, 0, [(2, 5.75), (14, 5.75)]),
-        ('B', 2, 2, [(2.5, 3.5), (13.5, 3.5), (13.5, 5.5), (2.5, 5.5)]),
-        hidden=(2,),
     )
     add('panel-bottom', 'tray',
         ('B', 0, 12, FRAME),
         ('G', 1, 0, [(2, 10.25), (14, 10.25)]),
-        ('B', 2, 2, [(2.5, 10.5), (13.5, 10.5), (13.5, 12.5), (2.5, 12.5)]),
-        hidden=(2,),
     )
     add('panel-close', 'tray',
         ('B', 0, 12, FRAME),
-        ('G', 0, 0, [(5.75, 3), (5.75, 13)]),
+        ('G', 1, 0, [(5.75, 3), (5.75, 13)]),
         ('G', 1, 0, [(11.25, 5.25), (8.5, 8), (11.25, 10.75)]),
         solid=(('B', 0, 12, FRAME),
-               ('G', 0, 0, [(5.75, 3), (5.75, 13)]),
+               ('G', 1, 0, [(5.75, 3), (5.75, 13)]),
                ('G', 1, 0, [(11.75, 5.25), (9, 8), (11.75, 10.75)])),
     )
     add('grid-rows', 'tray',
@@ -602,8 +598,8 @@ def draw(add):
     # Two slopes that leave the frame on its straight walls, under a small sun.
     ridge = fillet_chain([(2, 10.25), (5.25, 7), (9, 10.75), (11, 8.75), (14, 10.5)], [0, 1.25, 1, 1, 0])
     add('image', 'square',
-        ('B', 0, 13, [(1, 1.5), (15, 1.5), (15, 14.5), (1, 14.5)]), ('U', 0, 0, ridge), ('K', 0, 0, [(10.75, 5.75), (1.25, 0)]),
-        solid=(('B', 0, 13, [(1, 1.5), (15, 1.5), (15, 14.5), (1, 14.5)]), ('Q', 0, 0, ridge), ('K', 0, 0, [(11, 5.5), (1.25, 0)])),
+        ('B', 0, 13, [(1, 1.5), (15, 1.5), (15, 14.5), (1, 14.5)]), ('U', 0, 0, ridge), ('K', 1, 0, [(10.75, 5.75), (1.25, 0)]),
+        solid=(('B', 0, 13, [(1, 1.5), (15, 1.5), (15, 14.5), (1, 14.5)]), ('Q', 0, 0, ridge), ('K', 1, 0, [(11, 5.5), (1.25, 0)])),
     )
     # The board, and its striped arm open on a hinge at the left corner.
     arm = C.cut(C.box(1.25, 3.5, 14.75, 6, .75), *[C.poly([(x + 1.5, 3), (x + 2.75, 3), (x + 1, 6.5), (x - .25, 6.5)], 0) for x in (4.25, 9.25)])
@@ -617,13 +613,10 @@ def draw(add):
     add('video-off', 'strip',
         ('A', 0, 8, [(9, 8.5), (9, 3), (1, 3), (1, 13), (8.5, 13)]),
         ('U', 1, 0, fillet_chain([(8.5, 6.25), (14.25, 3.75), (14.25, 10.75), (12.5, 12.5)], [0, 0.75, 0.75, 0])),
-        ('K', 2, 0, [(6.25, 6), (1, 0)]),
         SLASH,
-        pivots=[(5, 8), (8.5, 8), (6.25, 6)],
-        hidden=(2,),
+        pivots=[(5, 8), (8.5, 8)],
         solid=(('B', 0, 10, [(1, 3), (9, 3), (9, 13), (1, 13)]),
                ('P', 1, 0, clockwise_shell(fillet_chain([(10, 6.25), (15, 3.25), (15, 12.75), (10, 9.75)], [0.5, 1, 1, 0.5], True))),
-               ('K', 2, 0, [(6.25, 6), (1, 0)]),
                SLASH),
     )
     add('music', 'square',
@@ -638,18 +631,18 @@ def draw(add):
     )
     add('volume-high', 'tray',
         _speaker(),
-        *((k, min(i+1, 2), side, pts) for i, (k, _, side, pts) in enumerate(LOUD)),
+        *((k, i+1, side, pts) for i, (k, _, side, pts) in enumerate(LOUD)),
     )
     add('volume-low', 'tray',
         _speaker(),
         (NEAR[0], 1, *NEAR[2:]),
     )
     add('rewind', 'strip',
-        ('B', 0, 5, [(15, 3), (8.5, 8), (15, 13)]),
+        ('B', 1, 5, [(15, 3), (8.5, 8), (15, 13)]),
         ('B', 0, 5, [(7.5, 3), (1, 8), (7.5, 13)]),
     )
     add('fast-forward', 'strip',
-        ('B', 0, 5, [(1, 3), (7.5, 8), (1, 13)]),
+        ('B', 1, 5, [(1, 3), (7.5, 8), (1, 13)]),
         ('B', 0, 5, [(8.5, 3), (15, 8), (8.5, 13)]),
     )
 
@@ -698,7 +691,7 @@ def draw(add):
         ('L', 0, 0, [(9, 4.25), (14.25, 4.25)]),
         ('L', 1, 0, [(1.75, 4.25), (3.25, 5.75), (6, 2.5)]),
         ('L', 0, 0, [(9, 11.75), (14.25, 11.75)]),
-        ('L', 1, 0, [(1.75, 11.75), (3.25, 13.25), (6, 10)]),
+        ('L', 2, 0, [(1.75, 11.75), (3.25, 13.25), (6, 10)]),
     )
     # A circular bowl, the tangent to the baseline's left end, then the base.
     two_c, two_r, foot = (3.75, 11), 1.5, (2, 14.25)
@@ -706,21 +699,21 @@ def draw(add):
     two = chain(circle_arc(*two_c, two_r, 215, 360 + bearing(two_c, touch) % 360),
                 line(touch, foot), line(foot, (5.5, 14.25)))
     add('doc-list-ordered', 'upright',
-        ('S', 0, 0, [(9.25, 4.25), (14.25, 4.25)]),
-        ('S', 0, 0, [(9.25, 11.75), (14.25, 11.75)]),
+        ('S', 1, 0, [(9.25, 4.25), (14.25, 4.25)]),
+        ('S', 2, 0, [(9.25, 11.75), (14.25, 11.75)]),
         ('S', 0, 0, [(1.75, 3.25), (3.75, 1.75), (3.75, 6.5)]),
         ('U', 0, 0, two),
     )
     add('doc-indent', 'upright',
         ('L', 0, 0, [(1.75, 2.75), (14.25, 2.75)]),
         ('L', 0, 0, [(1.75, 13.25), (14.25, 13.25)]),
-        ('L', 1, 0, [(8, 8), (14.25, 8)]),
+        ('L', 0, 0, [(8, 8), (14.25, 8)]),
         ('L', 1, 0, [(1.75, 5.75), (4.25, 8), (1.75, 10.25)]),
     )
     add('doc-outdent', 'upright',
         ('L', 0, 0, [(1.75, 2.75), (14.25, 2.75)]),
         ('L', 0, 0, [(1.75, 13.25), (14.25, 13.25)]),
-        ('L', 1, 0, [(8, 8), (14.25, 8)]),
+        ('L', 0, 0, [(8, 8), (14.25, 8)]),
         ('L', 1, 0, [(4.25, 5.75), (1.75, 8), (4.25, 10.25)]),
     )
     add('doc-align-start', 'upright', *_text((1.75, 14.25), (1.75, 9.75)))

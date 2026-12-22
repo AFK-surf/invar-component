@@ -646,6 +646,8 @@ def test_icon_ir():
                         ('let x=9.46875', 'coordinate in evaluator: 9.46875'),
                         ('let p=[1.0,2.0,3.0]', 'embedded geometry')]:
         assert error in check_icon_ir.issues(data,engine+'\n'+tail,n)
+    paired='pub fn icon_gesture(name : String) {\n  match icon_outlined(name) {\n    "bell" => Dip\n    "bell-filled" => Dip\n  }\n}'
+    assert list(check_icon_ir.shadowed_actions(paired))==["icon_gesture: unreachable action bell-filled"]
     motion='pub fn icon_motion(name : String) {\n  "bell" => Script\n}'
     gesture='pub fn icon_gesture(name : String) {\n  "bell" | "ghost" => Dip\n}'
     assert list(check_icon_ir.stray_gestures(motion,gesture,["bell"]))==["icon_gesture: no icon called ghost","icon_gesture: bell already has a scene"]
@@ -759,6 +761,18 @@ def test_icon_plates():
     assert not framed(4.25) and not framed(3)
     assert "a mark and its frame" in framed(3.75)
 
+    # A hole that a solid was cut with belongs to the part whose mark lies in it, and the rim of the plate to nobody.
+    face=ic.disc(8,8,7)
+    eyes,mouth=[ic.disc(5.5,6.5,1),ic.disc(10.5,6.5,1)],ic.box(5,10,11,12,1)
+    drawing=dict(parts=[*ic.shell(0,face),*ic.plates(1,*eyes),*ic.plates(2,mouth)],hidden=(),
+                 solid=ic.plates(0,ic.cut(face,*eyes,mouth)))
+    whose=lambda rows: sorted(part for _,part,_,_ in rows)
+    assert whose(drawing["solid"])==[0]*4 and whose(quality.owned(drawing))==[0,1,1,2]
+    # A part that is not there at rest owns nothing, and neither does a mark beside the hole.
+    assert whose(quality.owned(dict(drawing,hidden=(1,))))==[0,0,0,2]
+    beside=dict(drawing,parts=[*ic.shell(0,face),*ic.plates(1,ic.disc(8,3.5,1))])
+    assert whose(quality.owned(beside))==[0]*4
+
 
 def test_icon_ends():
     import icon_cut as ic
@@ -820,7 +834,12 @@ def test_icon_ends():
     said=lambda word,drawing: list(loose_hinges(f'pub fn icon_gesture(name) {{\n    "probe" => {word}\n}}',{"probe":drawing}))
     body,mark=ic.shell(0,ic.box(2,2,14,14)),lambda r: ic.plates(1,ic.disc(8,8,r))
     assert said("Rock",drawn(*body,pivots=[(8,2),(8,14)])) and not said("Rock",drawn(*body,pivots=[(8,2)]))
-    assert said("Nudge(1.0,0.0)",drawn(*body)) and not said("Nudge(1.0,0.0)",drawn(*body,*mark(2)))
+    assert "without a hinge" in said("Rock",drawn(*body,pivots=()))[0]
+    assert said("Slosh",drawn(*body)) and not said("Slosh",drawn(*body,*mark(2)))
+    # What turns once and stays turned looks as it did, or the last frame is another drawing.
+    long=ic.shell(0,ic.box(2,4,14,12))
+    assert "beside itself" in said("Twist",drawn(*long))[0] and not said("Twist",drawn(*body))
+    assert not said("Spin(180.0)",drawn(*long))
     assert said("Pulse",drawn(*body,*mark(3.75))) and not said("Pulse",drawn(*body,*mark(2.5)))
     # A line on an object is carved out of the body, and drawn with the pen where there is none.
     kinds=[op for op,*_ in quality.carved([*body,("G",0,0,[(5,8),(11,8)]),("G",0,0,[(0,1),(0,15)])])]
@@ -863,8 +882,8 @@ def test_icon_classification():
     # The name alone cannot grant an exception.
     dial = ("C",0,0,[(8,8),(7,0)])
     for endpoint in [(9.65,7.05), (11.3,9.9), (8,8)]:
-        hands = ("G",1,0,[(8,5),(8,8),endpoint])
-        assert not similarity.constrained("clock",dict(parts=[dial,hands]))
+        hands = [("G",1,0,[(8,8),endpoint]),("G",2,0,[(8,8),(8,5)])]
+        assert not similarity.constrained("clock",dict(parts=[dial,*hands]))
     assert not similarity.constrained("info",dict(parts=[frame,free]))
     assert not similarity.constrained("diff",dict(parts=[free]*3))
     try:
