@@ -14,6 +14,7 @@ import "view"
 let home_cards : Array[(() -> (view::View) -> Unit, Double)] = [
   (home_loupe, 352.0),
   (home_orders, 396.0),
+  (home_board, 363.0),
   (home_team, 315.0),
   (home_deploys, 282.0),
   (home_chat, 292.0),
@@ -50,7 +51,7 @@ let home_cards : Array[(() -> (view::View) -> Unit, Double)] = [
 ]
 
 ///| Those a phone's page shows: the team, the deploys, a chat, a plan, the traffic.
-let home_cards_narrow : Array[Int] = [2, 3, 4, 5, 6]
+let home_cards_narrow : Array[Int] = [3, 4, 5, 6, 7]
 
 ///| What is typed in a field of a card: said once, held by a field of its own in each copy of the wall (a `ui::Field` is one
 ///| editor's), each following the other.
@@ -345,40 +346,109 @@ struct HomeLine {
   words : String
 }
 
-///| How tall the conversation stands, and how long (`ms`) a question waits for its answer.
+///| How tall the conversation stands.
 let home_chat_h : Double = 144.0
 
-///|
-let home_answer_ms : Double = 900.0
+///| An answer on its way: the line it is said in, the words it is made of, how many have come (`-1`: asked, nothing of it
+///| there yet).
+#derive(Eq)
+struct HomeAnswer {
+  id : String
+  words : Array[String]
+  come : Int
+}
+
+///| How long (`ms`) after this the next of it comes: the line it stands in soon after it is asked, the first word once it
+///| has thought, then a word at a time, a breath after a sentence.
+fn HomeAnswer::wait(self : HomeAnswer) -> Double {
+  if self.come < 0 {
+    320.0
+  } else if self.come == 0 {
+    520.0
+  } else if self.words[self.come - 1].ends_with(".") {
+    260.0
+  } else {
+    84.0
+  }
+}
 
 ///| A conversation: what is asked flies out of the box into its bubble, what was said before it moving up, and is
-///| answered.
+///| answered a word at a time, the lines above going up as each new one is begun. Stopped at any word, what has come
+///| stays and the next question may be asked.
 fn home_chat() -> (view::View) -> Unit {
   let answers = [
-    "Yes. Keep the key on the lockfile, so a new dependency starts a new cache and nothing stale is restored.",
-    "Only the first run after a change. Every run after it starts from what that one saved.",
-    "About three minutes a run: compiling is most of the job, and most of it has not changed.",
+    "Yes. Keep the key on the lockfile: a new dependency starts a new cache, so nothing stale is ever restored. Everything else keeps the one it had.",
+    "Only the first run after a change. It compiles what is new and saves it, and every run after that one starts from there.",
+    "About three minutes a run. Compiling is most of the job, and most of what it compiles has not changed since the last one. Tests take as long as before.",
   ]
   let lines = signals::signal([
     HomeLine::{ id: "0", mine: true, words: "Why does CI build slower than my laptop?" },
     HomeLine::{ id: "1", mine: false, words: "CI starts with an empty cache, so it compiles every package. Restore the cache first and it only builds what changed." },
   ])
+  let coming : signals::Signal[Option[HomeAnswer]] = signals::signal(None)
   let made = signals::ref_new(2)
-  let say = fn(mine : Bool, words : String) -> String {
+  let asked = signals::ref_new(0)
+  let next_id = fn() -> String {
     let id = "\{made.v}"
     made.v = made.v + 1
-    lines.set(acat(lines.untracked(), [HomeLine::{ id, mine, words }]))
     id
+  }
+  // (one more of it come, `from` what it was as that was waited for: said once, whichever copy's moment comes first)
+  let more = fn(from : HomeAnswer) {
+    if coming.untracked() == Some(from) {
+      signals::batch(fn() {
+        let come = from.come + 1
+        if come == 0 {
+          lines.set(acat(lines.untracked(), [HomeLine::{ id: from.id, mine: false, words: "" }]))
+        } else {
+          let now = lines.untracked().copy()
+          for i, l in now {
+            if l.id == from.id {
+              now[i] = HomeLine::{ ..l, words: if come == 1 { from.words[0] } else { "\{l.words} \{from.words[come - 1]}" } }
+            }
+          }
+          lines.set(now)
+        }
+        coming.set(if come < from.words.length() { Some(HomeAnswer::{ ..from, come }) } else { None })
+      })
+    }
+  }
+  // (stopped: what has come stays said; where nothing had, its line goes)
+  let stop = fn() {
+    match coming.untracked() {
+      Some(a) =>
+      signals::batch(fn() {
+        if a.come == 0 {
+          let kept : Array[HomeLine] = []
+          for l in lines.untracked() {
+            if l.id != a.id {
+              kept.push(l)
+            }
+          }
+          lines.set(kept)
+        }
+        coming.set(None)
+      })
+      None => ()
+    }
   }
   let field_said = home_text()
   fn(parent) {
     let field = field_said.field(parent)
     // (each copy's own: a flight goes from its own composer to its own bubble)
     let flight = desktop_ui::OutgoingFlightHost::new()
-    // (how far under its place the conversation is still drawn as an answer comes up into it)
+    // (how far under its place the conversation is still drawn as a line of an answer comes up into it)
     let rise = motion::NodeWay::new(0.0)
     let answered = signals::ref_new(false)
     home_card(parent, "Assistant", "Knows this repository.", fn(c) {
+      c.reacts(fn() { coming.get() }, fn(now) {
+        // (a question sent goes up on its own transition)
+        answered.v = !(now is Some(a) && a.come < 0)
+        match now {
+          Some(a) => { let _ = c.at_moment(c.cause_at() + a.wait(), fn() { more(a) }) }
+          None => ()
+        }
+      })
       let _ = c.box(fn(talk : view::View) {
         // (as tall whatever is said in it: the oldest goes out at its top)
         let _ = talk.height(view::Live::Is(Some(home_chat_h))).clips(view::Live::Is(true)).fades(view::Live::Is((0.0, desktop_tokens::sp_8, 0.0, 0.0))).lies_along(view::Live::Is(view::Lies::End))
@@ -387,8 +457,9 @@ fn home_chat() -> (view::View) -> Unit {
           let _ = desktop_tokens::moved_by_way(up, rise, fn(_w, _h, t) { (0.0, rise.value_at(t)) })
           let tall = signals::ref_new(0.0)
           let _ = up.on_layout(fn(_x, _y, _w, h) {
-            // (an answer come: what is above it goes up from where it was, by as much as it takes)
-            if answered.v && tall.v > 0.0 && h > tall.v && !ui::reduced_motion() {
+            // (a line of an answer begun, or gone: what is above it goes from where it is drawn, by as much as that
+            // takes, as fast as it was going)
+            if answered.v && tall.v > 0.0 && h != tall.v && !ui::reduced_motion() {
               let t = up.cause_at()
               desktop_tokens::put_way_at(rise, up, rise.value_at(t) + h - tall.v, 0.0, desktop_tokens::m_move, t, reach=1.0, tint=0.0)
             }
@@ -398,29 +469,26 @@ fn home_chat() -> (view::View) -> Unit {
           let _ = up.box(fn(list : view::View) {
             let _ = list.gap(view::Live::Is(desktop_tokens::msg_gap))
             flight.bind_column_glide(list)
-            list.each(fn() { lines.get() }, fn(l : HomeLine) -> String { l.id }, fn(slot : view::View, l : signals::Signal[HomeLine]) {
-              let l = l.untracked()
-              let enters = l.id != "0" && l.id != "1"
+            list.each(fn() { lines.get() }, fn(l : HomeLine) -> String { l.id }, fn(slot : view::View, said : signals::Signal[HomeLine]) {
+              let l = said.untracked()
               if l.mine {
-                let _ = desktop_ui::Message(slot, role=desktop_ui::MessageRole::User, text=fn() { l.words }, enters~, flight~, flight_id=l.id)
+                let _ = desktop_ui::Message(slot, role=desktop_ui::MessageRole::User, text=fn() { l.words }, enters=l.id != "0", flight~, flight_id=l.id)
               } else {
-                let _ = desktop_ui::Message(slot, role=desktop_ui::MessageRole::Assistant, text=fn() { l.words }, enters~)
+                let _ = desktop_ui::ResponseStream(slot, text=fn() { said.get().words }, streaming=fn() { coming.get() is Some(a) && a.id == l.id })
               }
             }, at_once=true)
           })
         })
       })
-      let _ = desktop_ui::ChatComposer(c, field~, placeholder="Ask a follow-up", label="Ask a follow-up", floating=false, flight~, on_send=fn(said) {
+      let _ = desktop_ui::ChatComposer(c, field~, placeholder="Ask a follow-up", label="Ask a follow-up", floating=false, flight~, running=fn() { coming.get() is Some(_) }, on_stop=stop, on_send=fn(said) {
         let words = said.trim(" \t\n").to_string()
         if words != "" {
           view::transition(fn() {
-            let id = "\{made.v}"
+            let id = next_id()
             flight.launch(id, words, at=c.cause_at())
-            let _ = say(true, words)
-          })
-          let _ = c.at_moment(c.cause_at() + home_answer_ms, fn() {
-            answered.v = true
-            view::transition(fn() { let _ = say(false, answers[made.v / 2 % answers.length()]) })
+            lines.set(acat(lines.untracked(), [HomeLine::{ id, mine: true, words }]))
+            coming.set(Some(HomeAnswer::{ id: next_id(), words: desktop_ui::answer_words(answers[asked.v % answers.length()]), come: -1 }))
+            asked.v = asked.v + 1
           })
         }
       })
