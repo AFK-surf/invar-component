@@ -184,7 +184,8 @@ A control or a surface is coloured by role (`buttons.pion`), never by a colour:
   `Tone::on(th)` what reads on that ground.
 - `Emphasis`: `Solid` (the tone's fill, what reads on it, the key cap's shadow and top light), `Tinted` (a wash of
   it, `tinted`: 12% light / 22% dark, its words in it), `Outline` (a key cap edged in it: 48% / 56% of a coloured
-  tone, the hairline for a neutral one, `Theme::outline_w` wide), `Quiet` (the well's grey), `Plain` (no ground).
+  tone, the hairline for a neutral one, `Theme::outline_w` wide), `Quiet` (the well's grey, or a
+  step further where that would not show: on a well, a dark floating surface, a coloured wash), `Plain` (no ground).
 - `ButtonStyle::new(tone, emphasis)` is a control's whole look; `control_paint(th, style, under)` turns it into
   colours, its words kept at least `control_words_least` (Lc 45) on its ground in every look.
 - `desktop_ui::SurfaceTone`: `Kind` (the surface's own fill), `Tinted(tone)` (its fill washed with the tone),
