@@ -48,11 +48,10 @@ pub struct AttachHost {
   front : signals::Signal[Bool]
   // (the card as drawn in the window, for tests and what moves with it)
   seen : signals::Ref[(Double, Double, Double, Double)]
-  // (the photographs' tiles as they are made, their thumbnails in the composer's head where laid out, the thumbnail
-  // strip's visible viewport rect, and the photographs flying from the one to the other)
+  // (the photographs' tiles as they are made, where their thumbnails stand in the composer's head, and the photographs
+  // flying from the one to the other)
   tiles : signals::Ref[Array[(String, view::View)]]
-  slots : Map[String, (Double, Double, Double, Double)]
-  strip : signals::Ref[Option[(Double, Double, Double, Double)]]
+  seats : signals::Signal[Option[AttachSeats]]
   flights : signals::Ref[Array[AttachFlight]]
   flight_keys : signals::Signal[Array[String]]
   // (the photographs on their way, each told to the one tile and the one thumbnail that ask after it alone)
@@ -88,8 +87,7 @@ pub fn AttachHost::new() -> AttachHost {
     front: signals::signal(false),
     seen: ui::ref_new((0.0, 0.0, 0.0, 0.0)),
     tiles: ui::ref_new([]),
-    slots: Map::new(),
-    strip: ui::ref_new(None),
+    seats: signals::signal_by(None, same=fn(_a, _b) { false }),
     flights: ui::ref_new([]),
     flight_keys: signals::signal([]),
     flying_ids: signals::keyed(),
@@ -141,20 +139,17 @@ pub fn AttachHost::flight_of(self : AttachHost, id : String) -> Option[((Double,
   None
 }
 
-///| The thumbnail of `id` laid out at `r` in the window (`None`: gone; cancels any active flight for `id`).
-pub fn AttachHost::place_slot(self : AttachHost, id : String, r : Option[(Double, Double, Double, Double)]) -> Unit {
-  match r {
-    Some(x) => self.slots.set(id, x)
-    None => {
-      self.slots.remove(id) |> ignore
-      self.cancel(id)
-    }
-  }
+///| Where the photographs attached stand, as their strip says (`AttachedThumbs(seats=)`; `None`: it is gone).
+pub fn AttachHost::seated_in(self : AttachHost, seats : Option[AttachSeats]) -> Unit {
+  self.seats.set(seats)
 }
 
-///| The horizontal thumbnail strip's visible viewport rect in the window (`None`: unmounted).
-pub fn AttachHost::place_strip(self : AttachHost, r : Option[(Double, Double, Double, Double)]) -> Unit {
-  self.strip.v = r
+///| The part of the window their strip shows them in.
+fn AttachHost::strip(self : AttachHost) -> Option[(Double, Double, Double, Double)] {
+  match self.seats.untracked() {
+    Some(s) => s.shown_in()
+    None => None
+  }
 }
 
 ///| Cancel any active flight for photograph `id` so `flying(id)` never remains stuck when removed mid-flight.
@@ -181,9 +176,12 @@ pub fn AttachHost::cancel_all(self : AttachHost) -> Unit {
   })
 }
 
-///| Where the thumbnail of `id` is laid out in the window.
+///| Where the thumbnail of `id` stands in the window now, in sight or not (`None`: not attached).
 pub fn AttachHost::slot_of(self : AttachHost, id : String) -> Option[(Double, Double, Double, Double)] {
-  self.slots.get(id)
+  match self.seats.untracked() {
+    Some(s) => s.seat_of(id)
+    None => None
+  }
 }
 
 ///| The tile of `id` made as `v` (the one made last kept).
@@ -355,6 +353,21 @@ pub fn ComposerAttachFlow(
         }
       })
     })
+    // (one attached no more, however it was taken away: what flies to it let go of)
+    let had : signals::Ref[Array[String]] = ui::ref_new([])
+    layer.reacts(fn() {
+      match host.seats.get() {
+        Some(s) => s.order.get().keys()
+        None => []
+      }
+    }, fn(now : Array[String]) {
+      for f in host.flights.v {
+        if had.v.contains(f.photo.id) && !now.contains(f.photo.id) {
+          host.cancel(f.photo.id)
+        }
+      }
+      had.v = now
+    })
     let _ = layer.owns(fn() { host.cancel_all() })
   })
 }
@@ -405,7 +418,10 @@ fn composer_attach_flow_fly_in(
     let min_x = cx + inset
     let max_x = if cx + cw - inset - edge_s > min_x { cx + cw - inset - edge_s } else { min_x }
     let clamp_x = fn(v : Double) { if v < min_x { min_x } else if v > max_x { max_x } else { v } }
-    let prev = host.slots.length()
+    let prev = match host.seats.untracked() {
+      Some(s) => s.count()
+      None => 0
+    }
     let mut new_count = 0
     for p in got {
       if host.slot_of(p.id) is None {
@@ -435,7 +451,7 @@ fn composer_attach_flow_fly_in(
         None => ((cx + (cw - edge_s) / 2.0, cy + ch - inset - edge_s, edge_s, edge_s), true)
       }
       // Estimate frame-0 landing point so the photograph starts moving toward the composer immediately with zero pause.
-      let est = match host.strip.v {
+      let est = match host.strip() {
         Some((sx, sy, sw, _)) if sw > 0.0 => {
           let scroll_x = if prev > 0 && total_w > sw { total_w - sw } else { 0.0 }
           (sx + (prev + new_idx).to_double() * (d + gap) - scroll_x, sy)
@@ -496,7 +512,7 @@ fn composer_attach_flow_fly_in(
 
 ///| Horizontal visible bounds `(left, right)` of the composer's thumbnail strip in the window.
 fn composer_attach_flow_strip_bounds(host : AttachHost, anchors : ComposerAnchors) -> Option[(Double, Double)] {
-  match host.strip.v {
+  match host.strip() {
     Some((sx, _, sw, _)) if sw > 0.0 => Some((sx, sx + sw))
     _ => {
       let (cx, _, cw, _) = signals::untracked(fn() { anchors.card_at.get() })
@@ -539,7 +555,7 @@ fn composer_attach_flow_dest(host : AttachHost, anchors : ComposerAnchors, f : A
       Some((x, y)) => clamp_strip(x, y)
       None => {
         let inset = mobile_tokens::addon_inset
-        match host.strip.v {
+        match host.strip() {
           Some((sx, _sy, sw, _sh)) if sw > 0.0 => {
             let max_x = if sx + sw - d > sx { sx + sw - d } else { sx }
             let tx = if f.est.0 < sx { sx } else if f.est.0 > max_x { max_x } else { f.est.0 }
@@ -582,7 +598,7 @@ fn composer_attach_flow_flyer(
   let clamp01 = fn(v : Double) { if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v } }
   let fade = mobile_tokens::attach_fly_fade_share
   let alpha_now = fn(kc : Double, to_edge : Bool) -> Double {
-    if to_edge && host.strip.v is Some(_) {
+    if to_edge && host.strip() is Some(_) {
       if f.from_edge {
         return 0.0
       }
