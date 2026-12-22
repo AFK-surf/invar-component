@@ -181,7 +181,9 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
 - One stop of Tab a group, the arrows inside it, Home and End to its ends, what they come to scrolled into sight: one of
   a few is `one_of` (`m_one_of.pion`), a grid or several `choice_grid` (← / → round it in reading order, ↑ / ↓ round a
   column), buttons `headless::toolbar`, a column of buttons `one_of_column`, a column whose lines out of
-  sight are no nodes `LineKeys` (`m_lines.pion`), anything else `headless::RovingFocus`; never hand-kept stops. A table's body is
+  sight are no nodes `LineKeys` (`m_lines.pion`), what can be taken away by the keys `taken_row` (`m_taken_row.pion`: a mail's
+  people, attachments, pictures; the one taken gives the keys to the one in its place, else the one before, else what
+  comes after them all), anything else `headless::RovingFocus`; never hand-kept stops. A table's body is
   one stop: ↑ / ↓ go row to row, Space chooses, Enter opens, a row's check box is no stop of its own. The button at a
   field's end is a stop unless a key does the same (a stepper's `−` / `+`).
 - The focus goes into an overlay as it opens and back as it starts closing by `headless::overlay` alone
@@ -204,8 +206,8 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
 - What is not seen yet is not pressed: what comes to another line of a wrapping row (`reshape_turns`, its `lines`) takes no
   press under `press_seen_least`, what is drawn there does. The hand alone is kept from it (`View::takes`, never
   `View::presses`, which lets go of the keys): the keys go to it, and stay in it, on its way.
-- A key kept down takes one thing away, never one after another (`TokenField`): known by its going up (`ui::on_key_up`), as
-  a host counts each time it is told again as another going down (`ui::non_mod_key_down_seq`).
+- A key kept down takes one thing away, never one after another (`taken_row_kept`, `m_taken_row.pion`): known by its going
+  up, as a host counts each time it is told again as another going down (`ui::non_mod_key_down_seq`).
 - What holds nothing is not shown: a menu with nothing in it does not open (`MenuCard`'s `holds`), a card with nothing to
   say is not laid out.
 - A control's own keys are `on_focused_key`: `on_key` is the whole window's, whatever has the focus. The window's
