@@ -367,6 +367,9 @@ What the library does for you, and what you must not undo:
 - Hosts. A `Dialog`, `AlertDialog`, `Sheet`, `Drawer`, `MorphTray` or `ShareDialog` is put once and opened through its
   host from any handler, a menu's row included. It draws in a layer of the window's root, so where you put it does
   not matter and nothing that clips its parent cuts it.
+- A short window. What a panel holds between its title and its answers scrolls where the window is too short for it; the
+  title and the answers stay where they are, and a control the keys reach comes into sight. Put no scroll of your own
+  round a panel's body.
 - Stacking. A menu, a dropdown and the modal layers draw over the whole window. Floating cards (`Popover`,
   `HoverCard`, `Tooltip`, a reaction picker) are drawn in the order they are made; where a hover card must stay under
   a menu, give each kind a `FloatLayer` (`FloatLayerHost(page, layer~)`, the lower first) and pass it as `layer=`.
