@@ -32,7 +32,12 @@ UNIT = 1.27        # pixels per unit: the reference was captured 1512 points wid
 OFFSETS = (0, 0), (.5, 0), (0, .5), (.5, .5)
 CROWD = 68          # icons in the reference; a larger set has nearer neighbours
 TENTH = 10
-BARS = {}
+BARS = {
+    "detail 10": [0.761], "detail 12": [0.835], "detail 14": [0.879], "detail 16": [0.908], "detail 20": [0.942],
+    "vision 10": [0.475], "vision 12": [0.505], "vision 14": [0.526], "vision 16": [0.542], "vision 20": [0.561],
+    "identity 10": [0.1], "identity 12": [0.113], "identity 14": [0.116], "identity 16": [0.121], "identity 20": [0.126],
+    "long 0": [11.811, 15.472], "ink 0": [24.824, 102.35], "white 0": [3.15, 12.165],
+}
 
 
 def tiles(path, count, pitch=192, edge=80, columns=20):
@@ -110,7 +115,7 @@ def passed(seen, bar):
     out = {}
     for (what, size), values in seen.items():
         limit = bar[f"{what} {size}"]
-        out[what, size] = values >= limit[0] if size else (values >= limit[0]) & (values <= limit[1])
+        out[what, size] = values >= limit[0]-.001 if size else (values >= limit[0]-.001) & (values <= limit[1]+.001)  # the bars are rounded
     out["proportion", 0] = out.pop(("long", 0)) & out.pop(("ink", 0)) & out.pop(("white", 0))
     return out
 
