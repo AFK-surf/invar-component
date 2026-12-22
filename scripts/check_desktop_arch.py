@@ -854,14 +854,20 @@ def check_words_follow(root):
 
 
 # (English in a literal: a word with a capital, or two words and more, holes and all)
-WORDS_TABLE_RE = re.compile(r"^\W*[A-Z][a-z]{2,}|[a-z]{2,} [a-z]{2,}|\x01,? [a-z]{2,}|[A-Za-z]{2,}:? \x01")
+WORDS_TABLE_RE = re.compile(r"^\W*(?:[A-Z][a-z]+|OK\b)|[a-z]{2,} [a-z]{2,}|\x01,? [a-z]{2,}|[A-Za-z]{2,}:? \x01")
 WORDS_TABLE_FILE = "words.pion"
-# (alike in every language or English by name, whole files: a programming language and its keywords, a date written in
-# English by the function that says it is)
-WORDS_TABLE_SAME = {"calendar.pion", "code_core.pion", "date_picker.pion", "markdown_model.pion"}
+# (alike in every language, whole files: a programming language and its keywords)
+WORDS_TABLE_SAME = {"code_core.pion", "markdown_model.pion"}
+# (English by name: the days and months the functions that write a date in English read; a letter that shows a typeface)
+WORDS_TABLE_ENGLISH_RE = re.compile(r"let (?:calendar_weekdays_short|date_picker_months)\b")
+WORDS_TABLE_SAMPLES = {"Aa"}
 # (a group of words kept beside its component has its languages side by side; a row's key is read to nobody)
 WORDS_TABLE_GROUP_RE = re.compile(r"^(?:pub )?fn (\w+)::(?:en|zh)\(", re.M)
-WORDS_TABLE_NOT_SAID_RE = re.compile(r'\bloc\s*=\s*"|\bdebug_assert\(|\babort\(|\bkey\s*[=:]\s*(?:if\b[^"]*)?"|\bfollow_eq\(')
+# (read by nobody, cut out of its line, what else the line says still looked at: a place in the code, a key, an assertion)
+WORDS_TABLE_NOT_SAID_RE = re.compile(
+    r'\bloc\s*=\s*"[^"]*"|\b(?:debug_assert|abort)\(.*|\bfollow_eq\(.*?-> String \{.*?\}, fn\('
+    r'|\bkey\s*[=:]\s*(?:if\b[^"]*"[^"]*"\s*\}\s*else\s*\{\s*)?"[^"]*"'
+)
 
 
 def check_words_table(root):
@@ -878,10 +884,10 @@ def check_words_table(root):
         for lineno, line in enumerate(text.split("\n"), 1):
             if re.match(r"\S", line) and line[0] != "}":
                 unsaid = bool(WORDS_TABLE_GROUP_RE.match(line) or re.match(r"(?:pub )?fn \w+_key\(", line))
-            if unsaid or WORDS_TABLE_NOT_SAID_RE.search(line):
+            if unsaid or WORDS_TABLE_ENGLISH_RE.match(line):
                 continue
-            for lit in re.finditer(r'"((?:[^"\\]|\\.)*)"', line):
-                if WORDS_TABLE_RE.search(re.sub(r"\\\{[^}]*\}", "\x01", lit.group(1))):
+            for lit in re.finditer(r'"((?:[^"\\]|\\.)*)"', WORDS_TABLE_NOT_SAID_RE.sub("", line)):
+                if lit.group(1) not in WORDS_TABLE_SAMPLES and WORDS_TABLE_RE.search(re.sub(r"\\\{[^}]*\}", "\x01", lit.group(1))):
                     faults.append(
                         f'[WORDS_TABLE] {rel}:{lineno}: "{lit.group(1)}" said in English alone; what a component says of its own is in '
                         "`words.pion`, in every language it knows (`words_here(v)`)"

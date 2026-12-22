@@ -529,6 +529,13 @@ def test_motion_and_curves():
         ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_close(parent : view::View) -> Unit { let _ = Button(parent, label=fn() { "Close" }) }\n'),
         ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_count(n : Int) -> String { "\\{n} selected" }\n'),
         ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_state(name : String) -> String { "\\{name}, required" }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/date_picker.pion", 'fn date_picker_none() -> String { "No date" }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/calendar.pion", 'fn calendar_note() -> String { "Today" }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_to(parent : view::View) -> Unit { let _ = Label(parent, text=fn() { "To" }) }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_ok(parent : view::View) -> Unit { let _ = Button(parent, label=fn() { "OK" }) }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_held(parent : view::View) -> Unit { let _ = Label(parent, text=memo(fn() { "Held" }, loc="card held")) }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_send(parent : view::View) -> Unit { let _ = Shortcut(parent, key="Enter", label=fn() { "Send" }) }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_rows(row : view::View) -> Unit { follow_eq(row, rows, fn(i : Int, _r : Row) -> String { "\\{i} bare" }, fn(slot, _r, _at) { let _ = Label(slot, text=fn() { "Empty" }) }) }\n'),
         ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'pub fn CardWords::en() -> CardWords {\n  CardWords::{ close: "Close" }\n}\n'),
         ("WORDS_NONE_ONCE", "packages/desktop_ui/src/card.pion", 'fn card_note(row : view::View, note : () -> String) -> Unit { let _ = Label(row, text=note).over(view::Live::By(fn() { note() == "" })) }\n'),
         # (a name the list keeps for one component is no other's)
