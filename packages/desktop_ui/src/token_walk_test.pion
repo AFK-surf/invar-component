@@ -1,0 +1,405 @@
+import "desktop_audit"
+import "signals"
+import "ui"
+import "view"
+
+///| What a walk's people, by name, stand in: a `TokenField` over `field`, or a `MailCompose`'s line of people.
+struct TokenWalk {
+  t : ui::Tester
+  names : signals::Signal[Array[String]]
+  told : signals::Ref[Array[String]]
+  field : ui::Field
+}
+
+///| `names` without `name`.
+fn token_walk_less(names : Array[String], name : String) -> Array[String] {
+  let out : Array[String] = []
+  for n in names {
+    if n != name {
+      out.push(n)
+    }
+  }
+  out
+}
+
+///| `names` in a `MailCompose` (`mail`) or a `TokenField`, 480pt wide between two buttons, at 240 Hz, at rest.
+fn token_walk(dir : TextDirection, mail : Bool, held : Array[String]) -> TokenWalk {
+  let names = signals::signal(held)
+  let told : signals::Ref[Array[String]] = signals::ref_new([])
+  let field = ui::Field::new()
+  let subject = ui::Field::new()
+  let off = fn(name : String) {
+    told.v.push(name)
+    names.set(token_walk_less(names.untracked(), name))
+  }
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = DirectionProvider(p, dir=fn() { dir }, children=fn(d) {
+      let _ = d.fill().gap(view::Live::Is(12.0))
+      let _ = Button(d, label=fn() { "Before" }, on_press=fn() { () })
+      let _ = d.box(fn(col : view::View) -> Unit {
+        let _ = col.width(view::Live::Is(Some(480.0))).shrink(view::Live::Is(0.0))
+        if mail {
+          let _ = MailCompose(
+            col,
+            from=fn() { mail_person("lena", "Lena Hoffmann") },
+            to=fn() {
+              let out : Array[MailPerson] = []
+              for n in names.get() {
+                out.push(mail_person(n, n))
+              }
+              out
+            },
+            subject~,
+            body=fn() { [[MailWords("Hello")]] },
+            writer=fn() { MailReady("Draft ready") },
+            model=fn() { "Auto" },
+            on_add=fn() { told.v.push("Add") },
+            on_remove=off,
+            on_send=fn() { () },
+            on_discard=fn() { () },
+          )
+        } else {
+          let _ = TokenField(col, tokens=fn() { names.get() }, on_add=fn(_s) { () }, on_remove=off, field~, placeholder=fn() { "Add people" }, label=fn() { "To" })
+        }
+      })
+      let _ = Button(d, label=fn() { "After" }, on_press=fn() { () })
+    })
+  })
+  t.set_frame_period(1000.0 / 240.0)
+  desktop_audit::walk_on(t, 60)
+  TokenWalk::{ t, names, told, field }
+}
+
+fn TokenWalk::x(self : TokenWalk, name : String) -> (Double, Double) {
+  test_support_mid_of(self.t, view::Role::Button, "Remove \{name}")
+}
+
+let token_walk_ways : Array[TextDirection] = [TextDirection::Ltr, TextDirection::Rtl]
+
+test "token_walk: the last of a line's × pressed twice never takes away the one coming to its place before it is seen" {
+  let wrong : Array[String] = []
+  for dir in token_walk_ways {
+    for mail in [false, true] {
+      // (as wide as one another, so the next line's first comes where the one gone stood)
+      let held = if mail { ["Ada Park", "Eve Park", "Ivy Park", "Una Park"] } else { ["Ada Park", "Eve Park", "Ivy Park", "Una Park", "Ana Park", "Ida Park", "Amy Park"] }
+      let mut last = ""
+      let mut next = ""
+      let w = token_walk(dir, mail, held)
+      let (_, top) = w.x(held[0])
+      for n in held {
+        if (w.x(n).1 - top).abs() < 2.0 { last = n } else if next == "" { next = n }
+      }
+      w.t.dispose()
+      debug_assert(next != "", "two lines")
+      for frames in [0, 1, 6, 12, 24] {
+        let w = token_walk(dir, mail, held)
+        let (x, y) = w.x(last)
+        w.t.tap(x, y)
+        for _i in 0..<frames {
+          w.t.frame(ms=1000.0 / 240.0)
+        }
+        w.t.tap(x, y)
+        if w.told.v.length() != 1 {
+          wrong.push("\{dir.to_string()} mail \{mail}, \{frames} frames: told \{w.told.v.join(", ")}")
+        }
+        w.t.dispose()
+      }
+    }
+  }
+  debug_assert(wrong.length() == 0, "\n" + wrong.join("\n"))
+}
+
+test "token_walk: the × of one, then at once the next one's where it is drawn, is never the unseen Add's" {
+  let wrong : Array[String] = []
+  for dir in token_walk_ways {
+    for frames in [0, 1, 2, 6] {
+      let w = token_walk(dir, true, ["Noah Bennett", "Mara Lind", "Ada Park"])
+      let (x, y) = w.x("Noah Bennett")
+      w.t.tap(x, y)
+      for _i in 0..<frames {
+        w.t.frame(ms=1000.0 / 240.0)
+      }
+      let (x, y) = w.x("Mara Lind")
+      w.t.tap(x, y)
+      if w.told.v.join(", ") != "Noah Bennett, Mara Lind" {
+        wrong.push("\{dir.to_string()}, \{frames} frames: told \{w.told.v.join(", ")}")
+      }
+      w.t.dispose()
+    }
+  }
+  debug_assert(wrong.length() == 0, "\n" + wrong.join("\n"))
+}
+
+test "token_walk: a press on the field's box, off its input, gives it the keys and never takes them from it" {
+  let wrong : Array[String] = []
+  for dir in token_walk_ways {
+    let w = token_walk(dir, false, ["Lin Park", "Ada Wong"])
+    let d = test_support_words(w.t, "Lin Park")
+    for keys in [false, true] {
+      if keys { w.field.focus() } else { w.field.let_go() }
+      let _ = w.t.frames(2, ms=8.0)
+      w.t.tap(d.x + d.w / 2.0, d.y + d.h / 2.0)
+      let _ = w.t.frames(2, ms=8.0)
+      if !w.field.focused() {
+        wrong.push("\{dir.to_string()}, the keys in it before: \{keys}")
+      }
+    }
+    w.t.dispose()
+  }
+  debug_assert(wrong.length() == 0, "\n" + wrong.join("\n"))
+}
+
+///| Which token the keys are at, as who hears the field is told: its name, `""` for none.
+fn token_walk_at() -> String {
+  guard ui::view_tree() is Some(tree) else { abort("no tree") }
+  guard tree.focused_now().0 is Some(on) && tree.said_of(on) is Some(field) && field.active_descendant is Some(id) else { return "" }
+  match tree.said_of(id) {
+    Some(s) => s.label.slice("Remove ".length(), s.label.length())
+    None => "nobody"
+  }
+}
+
+///| `keys` pressed in a field of three tokens, reading `dir`, where the mark is after each and what was taken told.
+fn token_walk_keys(dir : TextDirection, keys : Array[Int], typed~ : String = "") -> String {
+  let w = token_walk(dir, false, ["Lin Park", "Ada Wong", "Sam Lee"])
+  w.field.focus()
+  let _ = w.t.frames(2, ms=8.0)
+  if typed != "" {
+    w.t.type_text(typed)
+    w.field.pick(0, 0)
+    let _ = w.t.frames(2, ms=8.0)
+  }
+  let at : Array[String] = []
+  for k in keys {
+    w.t.key(k)
+    at.push(token_walk_at())
+  }
+  assert_true(w.field.focused())
+  assert_eq(w.field.text(), typed)
+  desktop_audit::walk_on(w.t, 90)
+  assert_eq(token_walk_at(), at[at.length() - 1])
+  let out = "\{at.join(" > ")}; took \{w.told.v.join(", ")}"
+  w.t.dispose()
+  out
+}
+
+test "token_walk: the mark goes along the tokens by the arrows, past the last back to the input, and what is taken leaves it on the one in its place; right to left the arrows the other way" {
+  for dir in token_walk_ways {
+    let (back, on) = if dir == TextDirection::Ltr { (ui::key_code_left, ui::key_code_right) } else { (ui::key_code_right, ui::key_code_left) }
+    let bs = ui::key_code_backspace
+    let del = ui::key_code_delete
+    assert_eq(token_walk_keys(dir, [back, back, back, back]), "Sam Lee > Ada Wong > Lin Park > Lin Park; took ")
+    assert_eq(token_walk_keys(dir, [on, back, back, on, on, on]), " > Sam Lee > Ada Wong > Sam Lee >  > ; took ")
+    // (the middle one, by either key, then the one come to its place, the last: none marked, the next key marks again)
+    assert_eq(token_walk_keys(dir, [back, back, bs, del, bs]), "Sam Lee > Ada Wong > Sam Lee >  > Lin Park; took Ada Wong, Sam Lee")
+    assert_eq(token_walk_keys(dir, [back, back, back, del]), "Sam Lee > Ada Wong > Lin Park > Ada Wong; took Lin Park")
+    assert_eq(token_walk_keys(dir, [bs, bs, bs]), "Sam Lee >  > Ada Wong; took Sam Lee")
+    // (Delete marks nothing; Escape and a key of the field's let go)
+    assert_eq(token_walk_keys(dir, [del, bs, ui::key_escape, bs]), " > Sam Lee >  > Sam Lee; took ")
+    assert_eq(token_walk_keys(dir, [bs, ui::key_code_end, bs]), "Sam Lee >  > Sam Lee; took ")
+    // (words typed, the caret before them)
+    assert_eq(token_walk_keys(dir, [back, bs], typed="li"), "Sam Lee > ; took Sam Lee")
+  }
+}
+
+test "token_walk: typing, leaving and a press in the box let the mark go" {
+  let w = token_walk(TextDirection::Ltr, false, ["Lin Park", "Ada Wong"])
+  let mark = fn() {
+    w.field.focus()
+    let _ = w.t.frames(2, ms=8.0)
+    w.t.key(ui::key_code_backspace)
+    assert_eq(token_walk_at(), "Ada Wong")
+  }
+  mark()
+  w.t.type_text("l")
+  assert_eq(token_walk_at(), "")
+  w.field.set("")
+  mark()
+  w.t.tab()
+  assert_eq(token_walk_at(), "")
+  mark()
+  let d = test_support_words(w.t, "Lin Park")
+  w.t.tap(d.x + d.w / 2.0, d.y + d.h / 2.0)
+  assert_eq(token_walk_at(), "")
+  assert_true(w.field.focused())
+  assert_eq(w.told.v.length(), 0)
+}
+
+test "token_walk: a key kept down marks or takes one alone, and never goes on from what is typed to the tokens" {
+  let w = token_walk(TextDirection::Ltr, false, ["Lin Park", "Ada Wong", "Sam Lee"])
+  w.field.focus()
+  let _ = w.t.frames(2, ms=8.0)
+  w.t.type_text("li")
+  let mut down = 0
+  // (as every host tells it: each time told again counted as another going down, one going up at the end)
+  let hold = fn() {
+    w.t.set_non_mod_keys_held(1)
+    for _i in 0..<8 {
+      down = down + 1
+      w.t.set_non_mod_key_down_seq(down)
+      w.t.key(ui::key_code_backspace)
+    }
+    w.t.key_release(ui::key_code_backspace)
+  }
+  hold()
+  assert_eq(w.field.text(), "")
+  assert_eq(token_walk_at(), "")
+  hold()
+  assert_eq(token_walk_at(), "Sam Lee")
+  assert_eq(w.told.v.length(), 0)
+  hold()
+  assert_eq(w.told.v.join(", "), "Sam Lee")
+  assert_eq(token_walk_at(), "")
+  // (one whose going up was never heard, none down since)
+  w.t.key(ui::key_code_backspace)
+  w.t.set_non_mod_keys_held(0)
+  assert_eq(token_walk_at(), "Ada Wong")
+  w.t.key(ui::key_code_backspace)
+  assert_eq(w.told.v.join(", "), "Sam Lee, Ada Wong")
+}
+
+test "token_walk: a Backspace or a Delete with a modifier is the field's, marking and taking none" {
+  let w = token_walk(TextDirection::Ltr, false, ["Lin Park", "Ada Wong"])
+  w.field.focus()
+  let _ = w.t.frames(2, ms=8.0)
+  for mods in [ui::mod_shift_key, ui::mod_ctrl, ui::mod_alt, ui::mod_cmd] {
+    w.t.key(ui::key_code_backspace, mods~)
+    assert_eq(token_walk_at(), "")
+    w.t.key(ui::key_code_backspace)
+    assert_eq(token_walk_at(), "Ada Wong")
+    w.t.key(ui::key_code_delete, mods~)
+    assert_eq(token_walk_at(), "")
+  }
+  assert_eq(w.told.v.length(), 0)
+}
+
+test "token_walk: the arrows go to a person not seen on their new line yet, and one taken beside them leaves the keys on them" {
+  for dir in token_walk_ways {
+    let on = if dir == TextDirection::Ltr { ui::key_code_right } else { ui::key_code_left }
+    for take in [false, true] {
+      let w = token_walk(dir, true, ["Ada Park", "Eve Park", "Ivy Park", "Una Park", "Ana Park"])
+      test_support_tab_to(w.t, "Ada Park")
+      w.t.key(ui::key_code_backspace)
+      w.t.frame(ms=1000.0 / 240.0)
+      w.t.key(on)
+      assert_true(test_support_focus(w.t).contains("Ivy Park"))
+      w.t.key(if take { ui::key_code_backspace } else { on })
+      debug_assert(test_support_focus(w.t).contains("Una Park"), "\{dir.to_string()}, taken \{take}: \{test_support_focus(w.t)}")
+      desktop_audit::walk_on(w.t, 60)
+      assert_true(test_support_focus(w.t).contains("Una Park"))
+      w.t.dispose()
+    }
+  }
+}
+
+test "token_walk: the keys stay in the input as it goes to another line, and go to a person not seen there yet" {
+  for dir in token_walk_ways {
+    // (seven to a line and the input under them: one gone, it comes up beside them)
+    let w = token_walk(dir, false, ["Ada Park", "Eve Park", "Ivy Park", "Una Park", "Ana Park"])
+    w.field.focus()
+    let _ = w.t.frames(2, ms=8.0)
+    let y = w.t.get(view::Role::TextField, label="To").rect.1
+    w.t.key(ui::key_code_backspace)
+    w.t.key(ui::key_code_backspace)
+    for _i in 0..<60 {
+      assert_true(w.field.focused())
+      w.t.frame(ms=1000.0 / 240.0)
+    }
+    debug_assert(w.t.get(view::Role::TextField, label="To").rect.1 < y - 8.0, "the input went up a line")
+    w.t.type_text("x")
+    assert_eq(w.field.text(), "x")
+    w.t.dispose()
+    let w = token_walk(dir, true, ["Ada Park", "Eve Park", "Ivy Park", "Una Park"])
+    test_support_tab_to(w.t, "Ada Park")
+    w.t.key(ui::key_code_end)
+    w.t.key(if dir == TextDirection::Ltr { ui::key_code_left } else { ui::key_code_right })
+    assert_true(test_support_focus(w.t).contains("Ivy Park"))
+    w.t.key(ui::key_code_backspace)
+    assert_true(test_support_focus(w.t).contains("Una Park"))
+    desktop_audit::walk_on(w.t, 60)
+    assert_true(test_support_focus(w.t).contains("Una Park"))
+    w.t.dispose()
+  }
+}
+
+test "token_walk: Backspace while an input method composes is the composition's, never a token's" {
+  let w = token_walk(TextDirection::Ltr, false, ["Lin Park", "Ada Wong"])
+  w.field.focus()
+  let _ = w.t.frames(2, ms=8.0)
+  w.t.compose("li")
+  assert_true(w.field.composing())
+  w.t.key(ui::key_code_backspace)
+  w.t.key(ui::key_code_backspace)
+  debug_assert(w.told.v.length() == 0, "took \{w.told.v.join(", ")}")
+}
+
+test "token_walk: a person taken away by the keys leaves them on the one beside, or on Add as none is left" {
+  let wrong : Array[String] = []
+  for dir in token_walk_ways {
+    let on = if dir == TextDirection::Ltr { ui::key_code_right } else { ui::key_code_left }
+    for i, row in [("Noah Bennett", "Mara Lind"), ("Mara Lind", "Ada Park"), ("Ada Park", "Mara Lind")] {
+      for key in [ui::key_code_backspace, ui::key_code_delete, ui::key_code_enter, ui::key_space] {
+        let w = token_walk(dir, true, ["Noah Bennett", "Mara Lind", "Ada Park"])
+        test_support_tab_to(w.t, "Noah Bennett")
+        for _i in 0..<i {
+          w.t.key(on)
+        }
+        w.t.key(key)
+        desktop_audit::walk_on(w.t, 60)
+        if !test_support_focus(w.t).contains(row.1) {
+          wrong.push("\{dir.to_string()}, key \{key} on \{row.0}: the keys on <\{test_support_focus(w.t)}>")
+        }
+        w.t.dispose()
+      }
+    }
+    let w = token_walk(dir, true, ["Noah Bennett"])
+    test_support_tab_to(w.t, "Noah Bennett")
+    w.t.key(ui::key_code_backspace)
+    desktop_audit::walk_on(w.t, 60)
+    if !test_support_focus(w.t).contains("Add") {
+      wrong.push("\{dir.to_string()}, the only one: the keys on <\{test_support_focus(w.t)}>")
+    }
+    w.t.dispose()
+  }
+  debug_assert(wrong.length() == 0, "\n" + wrong.join("\n"))
+}
+
+test "token_walk: a mail's people are one stop of Tab and Add another; the arrows, Home and End among them, right to left the other way" {
+  for dir in token_walk_ways {
+    let w = token_walk(dir, true, ["Noah Bennett", "Mara Lind", "Ada Park"])
+    let (back, on) = if dir == TextDirection::Ltr { (ui::key_code_left, ui::key_code_right) } else { (ui::key_code_right, ui::key_code_left) }
+    test_support_tab_to(w.t, "Remove")
+    let on_it = fn(who : String) { debug_assert(test_support_focus(w.t).contains(who), "\{who}: \{test_support_focus(w.t)}") }
+    on_it("Noah Bennett")
+    w.t.key(on)
+    on_it("Mara Lind")
+    w.t.key(ui::key_code_end)
+    on_it("Ada Park")
+    w.t.key(on)
+    on_it("Ada Park")
+    w.t.key(back)
+    on_it("Mara Lind")
+    w.t.tab()
+    on_it("Add")
+    w.t.tab(back=true)
+    on_it("Mara Lind")
+    w.t.key(ui::key_code_home)
+    on_it("Noah Bennett")
+    assert_eq(desktop_audit::focus_ring_faults(w.t).length(), 0)
+    w.t.dispose()
+  }
+}
+
+test "token_walk: a token in the middle is reached and taken away by the keys" {
+  for dir in token_walk_ways {
+    let w = token_walk(dir, false, ["Lin Park", "Ada Wong", "Sam Lee"])
+    w.field.focus()
+    let _ = w.t.frames(2, ms=8.0)
+    let back = if dir == TextDirection::Ltr { ui::key_code_left } else { ui::key_code_right }
+    w.t.key(back)
+    w.t.key(back)
+    w.t.key(ui::key_code_backspace)
+    debug_assert(w.told.v.join(", ") == "Ada Wong", "took <\{w.told.v.join(", ")}>")
+    w.t.dispose()
+  }
+}
