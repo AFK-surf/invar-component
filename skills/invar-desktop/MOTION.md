@@ -269,7 +269,8 @@ What changes for no press of its own (an answer come, a list one longer, a tag t
 `reshape_turns(card, by)`: whatever turned `by`, everything round the card, and what it holds, goes to its place. Say it
 after what `by` turns is made, and cut a place that comes to hold more with `reshape_cuts(v)`, so the new words are never
 over what is still on its way. A row that wraps (chips) is said in `lines`: what stays on its line goes along it, what
-comes to another line fades in there once the rest have made way. `ContentSwap(by=, children=)` is both at once, for a place that holds this, then that: a
+comes to another line fades in there once the rest have made way (its opacity is the reshape's: a chip that turns its
+own says it on what it holds). `ContentSwap(by=, children=)` is both at once, for a place that holds this, then that: a
 skeleton and what it stood for, a chart lying down and standing up.
 
 ### 8.2 `SlideMark`: a chosen mark that slides
@@ -324,7 +325,8 @@ A spring is stopped when what it draws can no longer be told from its end, so it
 
 `go_way` works the threshold out for each way from how far it moves (`reach`, points a unit) and how much it turns a
 colour (`tint`: `turn_tint`, `fade_tint` of the theme's colours). Say them truthfully: a way with `reach` and `tint`
-left at their defaults lands as late as the widest change there is.
+left at their defaults lands as late as the widest change there is. What may never pass its end, whatever the
+feel (it stands on an edge there: a drawer's answers at the window's foot), says `gives=false`.
 
 A host may draw only the frames it is asked for. `moved_by_way(v, way, f)` subscribes to the way so a way said anew
 from rest moves `v` there too; every moving `NodeWay` goes through it. Something as big as the window (a sheet, a
