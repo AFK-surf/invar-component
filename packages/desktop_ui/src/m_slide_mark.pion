@@ -4,82 +4,130 @@
 ///| `drawn_by`) as a shape off its box (`GroundShape`): where and how big it is drawn moves, nothing is laid out for it
 ///| (`laid == 0` on every frame of its way). Where each choice stands is told as the row is laid out (`View::on_layout`),
 ///| never measured on a frame of motion, so a choice of any width is followed and a window resized puts it where it
-///| belongs at once. A slide goes straight from the place and size it is drawn at to the one it goes to, however many
-///| choices it passes; turned back on its way it goes on from where it is drawn, as fast. A finger or a pointer may hold
-///| it (`hold`) anywhere between two choices, drawn between their places and sizes as far as it has come. With motion
-///| reduced it is there at once.
+///| belongs at once.
+///|
+///| It is drawn at the rectangle of the choice it goes to, off it by what is left of its way there: four ways in points
+///| (its left, its top, its width, its height), each `0` at rest. Whatever a change turns (another chosen, choices come,
+///| gone or said otherwise), it is worked out once, as that change is over: from where it is drawn, as fast as it goes, to
+///| where its choice stands laid out by that change; so it goes on however often and wherever it is turned, straight past
+///| any choice between. At rest it goes wherever its own choice does, at once: the one at its place, or of its name. A
+///| finger or a pointer may hold it (`take`, `hold`) anywhere between two choices, drawn between their places and sizes.
+///| With motion reduced it is there at once.
 
 import "desktop_tokens"
 import "motion"
 import "signals"
 import "view"
 
-///| A row's mark: where it is drawn among the choices (a place counted in choices, `0` the first), the leg it is on, and
-///| where each choice stands in the row (`x`, `y`, `w`, `h` from the row's top left).
+///| A row's mark: the choice it is at or goes to (a place counted in choices, `0` the first; held, between two), how far
+///| off it it is drawn, and where each choice stands in the row (`x`, `y`, `w`, `h` from the row's top left).
 pub struct SlideMark {
-  at : motion::NodeWay
-  // (a leg: from which place, at what rectangle it was drawn there, to which choice)
-  leg : signals::Ref[Option[(Double, (Double, Double, Double, Double), Double)]]
-  // (where the row stands in the window, how big it is drawn there against how big it is laid out (a holder's
-  // `scale`), and each choice; the choices' rectangles in the row's terms, followed)
-  origin : signals::Ref[(Double, Double)]
-  zoom : signals::Ref[(Double, Double)]
-  // (whether the row has been told where it stands: till then no choice is said in its terms)
-  row_laid : signals::Ref[Bool]
-  wins : signals::Ref[Array[(Int, signals::Ref[(Double, Double, Double, Double)])]]
-  // (turned over as the row or a choice is told where it stands; how many times all were taken into the row's terms)
+  place : signals::Signal[Double]
+  // (what the choice at a place is called, `""` where nothing says; what that place's was called)
+  name : (Int) -> String
+  named : signals::Ref[String]
+  // (the rectangle it is drawn off, and its left, its top, its width and its height less that one's)
+  at : signals::Signal[(Double, Double, Double, Double)]
+  off : Array[motion::NodeWay]
+  held : signals::Ref[Bool]
+  turned : signals::Ref[Option[SlideMarkTurn]]
+  // (the row and its choices, each with whether it was laid out yet; how big the row is drawn against how big it is laid
+  // out (a holder's `scale`))
+  row_laid : signals::Ref[Option[view::View]]
+  items : signals::Ref[Array[SlideMarkItem]]
+  zoom : signals::Ref[Double]
+  // (turned over as the row or a choice is laid out; whether they are asked where the change under way lays them out,
+  // not where they were placed; how many times all were asked)
   turn : signals::Signal[Int]
+  ahead : signals::Ref[Bool]
   taken : signals::Ref[Int]
   rects : signals::Computed[Array[(Double, Double, Double, Double)]]
 }
 
-///| A mark standing still at choice `i` of a row, its choices told by `SlideMark::item` as they come and go.
-pub fn SlideMark::new(i : Int) -> SlideMark {
-  let origin = signals::ref_new((0.0, 0.0))
-  let zoom = signals::ref_new((1.0, 1.0))
-  let row_laid = signals::ref_new(false)
-  let told : signals::Ref[Array[(Int, signals::Ref[(Double, Double, Double, Double)])]] = signals::ref_new([])
+///| One choice of a row: its place (followed), its node, whether that was laid out yet.
+struct SlideMarkItem {
+  place : () -> Int
+  node : view::View
+  mut laid : Bool
+}
+
+///| What a change under way turns: the moment of it, where the mark was drawn then and how fast each side went, whether it
+///| stood still, whether a hand let it go at that speed, and the choice it goes to.
+struct SlideMarkTurn {
+  cause : Double
+  from : (Double, Double, Double, Double)
+  speeds : Array[Double]
+  still : Bool
+  thrown : Bool
+  mut to : Int
+}
+
+///| A mark standing still at choice `i` of a row, its choices told by `SlideMark::item` as they come and go. `name`
+///| (followed): what the choice at a place is called, so it is known for the same one at another place.
+pub fn SlideMark::new(i : Int, name~ : (Int) -> String = fn(_i) { "" }) -> SlideMark {
+  let row_laid : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let items : signals::Ref[Array[SlideMarkItem]] = signals::ref_new([])
   let turn = signals::signal(0)
+  let ahead = signals::ref_new(false)
   let taken = signals::ref_new(0)
   // (taken when asked for: once a layout, however many choices it told)
   let rects = signals::computed(fn(_was : Option[Array[(Double, Double, Double, Double)]]) -> Array[(Double, Double, Double, Double)] {
     let _ = turn.get()
-    if !row_laid.v {
-      return []
-    }
-    taken.v = taken.v + 1
-    let wins = Array::make(told.v.length(), (0.0, 0.0, -1.0, -1.0))
-    for w in told.v {
-      if w.0 < wins.length() {
-        wins[w.0] = w.1.v
+    match row_laid.v {
+      Some(row) => {
+        taken.v = taken.v + 1
+        signals::untracked(fn() { slide_mark_in_row(row, items.v, ahead.v) })
       }
+      None => []
     }
-    slide_mark_in_row(wins, origin.v, zoom.v)
   })
-  SlideMark::{ at: motion::NodeWay::new(i.to_double()), leg: signals::ref_new(None), origin, zoom, row_laid, wins: told, turn, taken, rects }
+  let off = [motion::NodeWay::new(0.0), motion::NodeWay::new(0.0), motion::NodeWay::new(0.0), motion::NodeWay::new(0.0)]
+  SlideMark::{
+    place: signals::signal(i.to_double()),
+    name,
+    named: signals::ref_new(signals::untracked(fn() { name(i) })),
+    at: signals::signal((0.0, 0.0, 0.0, 0.0)),
+    off,
+    held: signals::ref_new(false),
+    turned: signals::ref_new(None),
+    row_laid,
+    items,
+    zoom: signals::ref_new(1.0),
+    turn,
+    ahead,
+    taken,
+    rects,
+  }
 }
 
-///| `wins`, each choice as told in the window, in the terms of a row at `origin` drawn `zoom` as big, once every one has
-///| been laid out (none before): a holder's `scale` draws them bigger or smaller there, so they are taken back to the
-///| row's own points (the mark's shape is said in them).
-fn slide_mark_in_row(
-  wins : Array[(Double, Double, Double, Double)],
-  origin : (Double, Double),
-  zoom : (Double, Double),
-) -> Array[(Double, Double, Double, Double)] {
-  let out : Array[(Double, Double, Double, Double)] = []
-  for r in wins {
-    if r.2 < 0.0 {
+///| Where each of `items` stands in `row`, once every one has been laid out (none before): as they were placed, or as the
+///| change under way lays them out (`ahead`). In the row's own points, whatever a holder's `scale` draws them at.
+fn slide_mark_in_row(row : view::View, items : Array[SlideMarkItem], ahead : Bool) -> Array[(Double, Double, Double, Double)] {
+  let stands = fn(v : view::View) { if ahead { v.laid_window_now() } else { v.placed_window_now() } }
+  // (the row asked first: asking makes what the change is yet to make of it, choices too)
+  let (x0, y0, _, _) = stands(row)
+  let out = Array::make(items.length(), (0.0, 0.0, 0.0, 0.0))
+  for item in items {
+    if !ahead && !item.laid {
       return []
     }
-    out.push(((r.0 - origin.0) / zoom.0, (r.1 - origin.1) / zoom.1, r.2 / zoom.0, r.3 / zoom.1))
+    let i = (item.place)()
+    if i >= 0 && i < out.length() {
+      let (x, y, w, h) = stands(item.node)
+      out[i] = (x - x0, y - y0, w, h)
+    }
   }
   out
 }
 
-///| The row or a choice told anew where it stands.
+///| The row or a choice laid out anew.
 fn SlideMark::relaid(self : SlideMark) -> Unit {
   self.turn.set(signals::untracked(fn() { self.turn.get() }) + 1)
+}
+
+///| Word `i` of `words`, `""` past them.
+fn slide_mark_word(words : Array[String], i : Int) -> String {
+  if i >= 0 && i < words.length() { words[i] } else { "" }
 }
 
 ///| How big a box `laid` long is drawn as `drawn` long: `1` where either is none.
@@ -91,49 +139,57 @@ fn slide_mark_zoom(drawn : Double, laid : Double) -> Double {
   }
 }
 
-///| `row` followed as it is laid out: where it stands and how big it is drawn, so each choice is said in its terms.
+///| `row` followed as it is laid out: how big it is drawn, and where its choices stand, the mark with them.
 pub fn SlideMark::row(self : SlideMark, row : view::View) -> Unit {
-  let stop = row.on_layout(fn(x : Double, y : Double, w : Double, h : Double) {
-    let (lw, lh) = row.laid_size()
-    self.origin.v = (x, y)
-    self.zoom.v = (slide_mark_zoom(w, lw), slide_mark_zoom(h, lh))
-    self.row_laid.v = true
+  let stop = row.on_layout(fn(_x : Double, _y : Double, w : Double, _h : Double) {
+    self.zoom.v = slide_mark_zoom(w, row.laid_size().0)
+    self.row_laid.v = Some(row)
     self.relaid()
+  })
+  row.reacts(fn() { self.rects() }, fn(now : Array[(Double, Double, Double, Double)]) {
+    if now.length() > 0 && self.turned.v is None {
+      self.stands_on(row, slide_mark_at(now, self.place.untracked()))
+    }
+  })
+  // (its choice said otherwise, or another come to its place)
+  row.reacts(fn() { (self.name)(self.place.get().to_int()) }, at_start=false, fn(_name : String) {
+    if self.turned.v is None && !self.held.v { self.go(row, self.place.untracked().to_int()) }
   })
   let _ = row.owns(fn() {
     stop()
-    self.at.stop()
+    self.row_laid.v = None
+    for w in self.off {
+      w.stop()
+    }
   })
 }
 
 ///| How many of the window's points one of the row's own is drawn as across (a holder's `scale`; `1` where none): what
 ///| a pointer's travel and speed, told in the window's points, are divided by to be said in the row's.
 pub fn SlideMark::zoom_x(self : SlideMark) -> Double {
-  self.zoom.v.0
+  self.zoom.v
 }
 
-///| `item`, choice `i`, followed as it is laid out for as long as it is there.
-pub fn SlideMark::item(self : SlideMark, item : view::View, i : Int) -> Unit {
-  let win = signals::ref_new((0.0, 0.0, -1.0, -1.0))
-  self.wins.v.push((i, win))
-  let stop = item.on_layout(fn(x : Double, y : Double, w : Double, h : Double) {
-    win.v = (x, y, w, h)
+///| `item`, choice `i` (followed), followed as it is laid out for as long as it is there.
+pub fn SlideMark::item(self : SlideMark, item : view::View, i : () -> Int) -> Unit {
+  let it = SlideMarkItem::{ place: i, node: item, laid: false }
+  self.items.v.push(it)
+  let stop = item.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) {
+    it.laid = true
     self.relaid()
   })
   let _ = item.owns(fn() {
     stop()
-    for k, w in self.wins.v {
-      if physical_equal(w.1, win) {
-        let _ = self.wins.v.remove(k)
+    for k, other in self.items.v {
+      if physical_equal(other, it) {
+        let _ = self.items.v.remove(k)
         break
       }
     }
-    self.relaid()
   })
 }
 
-///| The rectangle of the mark held at place `pos` (between two choices, as far as it has come from one to the next),
-///| on none of its legs; nothing (`w`, `h` `0`) before the choices are laid out.
+///| The rectangle of place `pos` (between two choices, as far as it has come from one to the next); nothing (`w`, `h` `0`) before the choices are laid out.
 pub fn slide_mark_at(rects : Array[(Double, Double, Double, Double)], pos : Double) -> (Double, Double, Double, Double) {
   let n = rects.length()
   if n == 0 {
@@ -157,84 +213,213 @@ fn slide_mark_mix(
   (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k, a.2 + (b.2 - a.2) * k, a.3 + (b.3 - a.3) * k)
 }
 
-///| The rectangle the mark is drawn at at place `pos`, on its leg where it is on one (straight from where it set out to
-///| the choice it goes to), in the row's terms.
-pub fn SlideMark::rect_at(self : SlideMark, rects : Array[(Double, Double, Double, Double)], pos : Double) -> (Double, Double, Double, Double) {
-  match self.leg.v {
-    Some((from, fr, to)) if to != from && rects.length() > 0 => slide_mark_mix(fr, slide_mark_at(rects, to), self.leg_at(pos))
-    _ => slide_mark_at(rects, pos)
-  }
+///| `r` off by what `of` says of each of its ways.
+fn SlideMark::off_by(
+  self : SlideMark,
+  r : (Double, Double, Double, Double),
+  of : (motion::NodeWay) -> Double,
+) -> (Double, Double, Double, Double) {
+  (r.0 + of(self.off[0]), r.1 + of(self.off[1]), r.2 + of(self.off[2]), r.3 + of(self.off[3]))
 }
 
-///| How far along its leg it is at place `pos`, `0` where it set out to `1` at the choice it goes to, never past either
-///| (a spring handed a fling's speed passes its end and comes back: the mark stays between the two choices); `1` on no
-///| leg.
-pub fn SlideMark::leg_at(self : SlideMark, pos : Double) -> Double {
-  match self.leg.v {
-    Some((from, _, to)) if to != from => {
-      let k = (pos - from) / (to - from)
-      if k < 0.0 {
-        0.0
-      } else if k > 1.0 {
-        1.0
-      } else {
-        k
-      }
+///| The rectangle it is drawn at on `v`'s frame, in the row's terms (followed); nothing (`w`, `h` `0`) before the choices
+///| are laid out.
+pub fn SlideMark::drawn(self : SlideMark, v : view::View) -> (Double, Double, Double, Double) {
+  self.off_by(self.at.get(), fn(w) { w.shown(v) })
+}
+
+///| That rectangle at `v`'s cause's moment, read once (as a press or a drag starts).
+pub fn SlideMark::now(self : SlideMark, v : view::View) -> (Double, Double, Double, Double) {
+  let at = v.cause_at()
+  self.off_by(self.at.untracked(), fn(w) { w.value_at(at) })
+}
+
+///| Whether it stands still at a choice at `at`: on no way, in no hand.
+fn SlideMark::still(self : SlideMark, at : Double) -> Bool {
+  let mut still = !self.held.v
+  for w in self.off {
+    still = still && w.value_at(at) == 0.0 && w.speed_at(at) == 0.0
+  }
+  still
+}
+
+///| Its choice standing at `to` now: at rest it is there with it, on its way it goes on from where it is drawn, as fast.
+fn SlideMark::stands_on(self : SlideMark, v : view::View, to : (Double, Double, Double, Double)) -> Unit {
+  let was = self.at.untracked()
+  if was == to {
+    return
+  }
+  let at = v.cause_at()
+  if !self.held.v && !self.still(at) {
+    let moved = slide_mark_less(was, to)
+    for i, w in self.off {
+      slide_mark_runs_out(w, v, w.value_at(at) + moved[i], w.speed_at(at))
     }
-    _ => 1.0
   }
+  self.at.set(to)
 }
 
-///| The choice its leg goes to, and which way along the row (`1` on, `-1` back); none at rest or held.
-pub fn SlideMark::leg_to(self : SlideMark) -> Option[(Int, Double)] {
-  match self.leg.v {
-    Some((from, _, to)) if to != from => Some((to.to_int(), if to > from { 1.0 } else { -1.0 }))
-    _ => None
-  }
-}
-
-///| Off to choice `to` from where it is drawn at `v`'s cause's moment, as fast as it goes then (or `speed`, choices a
-///| second: a finger's, let go), on `slide_tempo`'s spring, landing within half a device pixel of the widest choice.
+///| Off to choice `to`, `v` holding what is drawn as it says, on `slide_tempo`'s spring, once the change under way is over
+///| (told more than once in one, to the last said); there or on its way there already, nothing. `speed`: let go by a hand
+///| at that many points a second along the row (`x`, or `y` down a column), its size turning with it; handed on never
+///| so fast it would pass the choice, or, let go on its way from it, the next one that way.
 pub fn SlideMark::go(self : SlideMark, v : view::View, to : Int, speed? : Double) -> Unit {
-  let rects = signals::untracked(fn() { self.rects.get() })
-  let pos = self.at.value_at(v.cause_at())
-  self.leg.v = Some((pos, self.rect_at(rects, pos), to.to_double()))
-  let mut wide = 0.0
-  for r in rects {
-    wide = if r.2 > wide { r.2 } else { wide }
-    wide = if r.3 > wide { r.3 } else { wide }
+  let cause = v.cause_at()
+  match self.turned.v {
+    Some(turn) if turn.cause == cause => {
+      turn.to = to
+      return
+    }
+    _ => ()
   }
-  desktop_tokens::go_way(
-    self.at,
-    v,
-    to.to_double(),
-    desktop_tokens::slide_tempo.enter(),
-    reach=wide,
-    tint=0.0,
-    velocity?=speed,
-    marks_turn=true,
-  )
+  let place = self.place.untracked()
+  if place == to.to_double() && !self.held.v && signals::untracked(fn() { (self.name)(to) }) == self.named.v {
+    return
+  }
+  let speeds = match speed {
+    Some(s) => slide_mark_speeds(signals::untracked(fn() { self.rects() }), place, s)
+    None => [self.off[0].speed_at(cause), self.off[1].speed_at(cause), self.off[2].speed_at(cause), self.off[3].speed_at(cause)]
+  }
+  self.turned.v = Some(SlideMarkTurn::{ cause, from: self.now(v), speeds, still: self.still(cause), thrown: speed is Some(_), to })
+  // (that moment again, all that the change makes made: where its choices stand is asked then, as it lays them out)
+  let _ = v.at_moment(cause, fn() { self.goes(v) })
 }
 
-///| Held at place `pos` (a finger on it): there at once, on no leg.
-pub fn SlideMark::hold(self : SlideMark, pos : Double) -> Unit {
-  self.leg.v = None
-  self.at.put(pos)
+///| What the change just over turned, worked out: from where the mark was drawn to where its choice stands now.
+fn SlideMark::goes(self : SlideMark, v : view::View) -> Unit {
+  guard self.turned.v is Some(turn) else { return }
+  self.turned.v = None
+  self.ahead.v = true
+  self.relaid()
+  let rects = signals::untracked(fn() { self.rects() })
+  self.ahead.v = false
+  let was = self.place.untracked()
+  let to = turn.to.to_double()
+  let name = signals::untracked(fn() { (self.name)(turn.to) })
+  // (the same choice: at its place still, or, that name being another's place now, by its name)
+  let same = to == was || (name != "" && name == self.named.v && signals::untracked(fn() { (self.name)(was.to_int()) }) != name)
+  self.named.v = name
+  self.place.set(to)
+  self.held.v = false
+  if rects.length() == 0 {
+    return
+  }
+  let at = slide_mark_at(rects, to)
+  self.at.set(at)
+  if turn.still && same {
+    return
+  }
+  let left = slide_mark_less(turn.from, at)
+  let speeds = if turn.thrown {
+    slide_mark_thrown(rects, was, turn.from, turn.speeds, left, desktop_tokens::spring_most_speed(v, desktop_tokens::slide_tempo.enter(), 1.0))
+  } else {
+    turn.speeds
+  }
+  for i, w in self.off {
+    slide_mark_runs_out(w, v, left[i], speeds[i])
+  }
 }
 
-///| Where it is drawn now on `v`'s frame, in choices (followed: a frame of its way asks again).
-pub fn SlideMark::shown(self : SlideMark, v : view::View) -> Double {
-  self.at.shown(v)
+///| How fast each side of a mark let go by a hand at place `was`, drawn `from` there and `left` off its choice, sets out:
+///| the hand's `speeds` say only how fast along the choices; the way is the straight one to its choice, or, going away from
+///| it, to the next one that way, all four sides in step, never faster than takes it there and no further (`per` for each
+///| point of the way: the spring's own frequency). So at every moment it is drawn at a mix of three true places,
+///| `at * (1 - A) + from * (A - B) + next * B`, `A >= B >= 0` (`at` its choice's, `next` the next one's): never past the
+///| track, never less wide than the least of them.
+fn slide_mark_thrown(
+  rects : Array[(Double, Double, Double, Double)],
+  was : Double,
+  from : (Double, Double, Double, Double),
+  speeds : Array[Double],
+  left : Array[Double],
+  per : Double,
+) -> Array[Double] {
+  // (along a row, or down a column)
+  let m = if speeds[0].abs() >= speeds[1].abs() { 0 } else { 1 }
+  let s = speeds[m]
+  let way = if left[m] * s <= 0.0 {
+    left
+  } else {
+    slide_mark_less(slide_mark_at(rects, if s > 0.0 { was.floor() + 1.0 } else { was.ceil() - 1.0 }), from)
+  }
+  if s == 0.0 || way[m] == 0.0 {
+    return [0.0, 0.0, 0.0, 0.0]
+  }
+  let k = s / way[m]
+  let k = if k > per { per } else if k < -per { -per } else { k }
+  [way[0] * k, way[1] * k, way[2] * k, way[3] * k]
 }
 
-///| Where it is drawn at `v`'s cause's moment, in choices (read once, as a press or a drag starts).
-pub fn SlideMark::now(self : SlideMark, v : view::View) -> Double {
-  self.at.value_at(v.cause_at())
+///| `w` from `left` off to `0`, setting out at `velocity` from `v`'s cause's moment.
+fn slide_mark_runs_out(w : motion::NodeWay, v : view::View, left : Double, velocity : Double) -> Unit {
+  // (going further off as it is turned: said as a turn, not a stop, where it comes back)
+  if left * velocity > 0.0 {
+    v.note_way_reversed(v.cause_at())
+  }
+  w.put(left)
+  desktop_tokens::go_way(w, v, 0.0, desktop_tokens::slide_tempo.enter(), reach=1.0, tint=0.0, velocity~, gives=false)
 }
 
-///| Whether it is on its way at `v`'s cause's moment.
-pub fn SlideMark::goes(self : SlideMark, v : view::View) -> Bool {
-  self.at.goes_at(v.cause_at())
+///| `a` less `b`, side by side.
+fn slide_mark_less(a : (Double, Double, Double, Double), b : (Double, Double, Double, Double)) -> Array[Double] {
+  [a.0 - b.0, a.1 - b.1, a.2 - b.2, a.3 - b.3]
+}
+
+///| How fast each side of a mark held at `pos` goes as its leading edge goes `speed` points a second along the choices.
+fn slide_mark_speeds(rects : Array[(Double, Double, Double, Double)], pos : Double, speed : Double) -> Array[Double] {
+  let n = rects.length()
+  if n < 2 {
+    return [0.0, 0.0, 0.0, 0.0]
+  }
+  let i = pos.floor().to_int()
+  let i = if i > n - 2 { n - 2 } else { i }
+  let d = slide_mark_less(rects[i + 1], rects[i])
+  let step = if d[0].abs() > d[1].abs() { d[0] } else { d[1] }
+  if step == 0.0 {
+    return [0.0, 0.0, 0.0, 0.0]
+  }
+  [d[0] / step * speed, d[1] / step * speed, d[2] / step * speed, d[3] / step * speed]
+}
+
+///| At choice `i` at once, on no way.
+pub fn SlideMark::stand(self : SlideMark, i : Int) -> Unit {
+  self.turned.v = None
+  self.held.v = false
+  for w in self.off {
+    w.put(0.0)
+  }
+  self.place.set(i.to_double())
+  self.named.v = signals::untracked(fn() { (self.name)(i) })
+  self.at.set(slide_mark_at(signals::untracked(fn() { self.rects() }), i.to_double()))
+}
+
+///| Taken hold of at `v`'s cause's moment where its leading edge is drawn: that edge stands still under the hand, and what
+///| else of it was on its way goes on to what it is there. Where that edge stands. Only a row's mark is held (`x`), never a
+///| column's.
+pub fn SlideMark::take(self : SlideMark, v : view::View) -> Double {
+  let was = self.now(v)
+  let at = v.cause_at()
+  let rects = signals::untracked(fn() { self.rects() })
+  let pos = slide_mark_pos_at(rects, was.0).0
+  let held = slide_mark_at(rects, pos)
+  let left = slide_mark_less(was, held)
+  self.turned.v = None
+  self.held.v = true
+  self.place.set(pos)
+  self.at.set(held)
+  self.off[0].put(0.0)
+  for i in 1..<4 {
+    slide_mark_runs_out(self.off[i], v, left[i], self.off[i].speed_at(at))
+  }
+  held.0
+}
+
+///| Held (`take`) with its leading edge at `x` along the row, between the first choice's and the last's.
+pub fn SlideMark::hold(self : SlideMark, x : Double) -> Unit {
+  let rects = signals::untracked(fn() { self.rects() })
+  let pos = slide_mark_pos_at(rects, x).0
+  self.place.set(pos)
+  self.at.set(slide_mark_at(rects, pos))
 }
 
 ///| Where each choice stands in the row now (followed).
@@ -249,15 +434,24 @@ pub fn SlideMark::stands(self : SlideMark, i : Int) -> Option[(Double, Double)] 
   if i >= 0 && i < rects.length() { Some((rects[i].0, rects[i].2)) } else { None }
 }
 
-///| How lit choice `i` is with the mark drawn on `v`'s frame: whole under it, none a choice or more away, in proportion
-///| between (its words' ink follows it).
+///| How lit choice `i` is with the mark drawn on `v`'s frame: as much as the mark covers of it, whole under it (its words'
+///| ink follows it).
 pub fn SlideMark::lit(self : SlideMark, v : view::View, i : Int) -> Double {
-  let d = (self.at.shown(v) - i.to_double()).abs()
-  if d >= 1.0 {
-    0.0
-  } else {
-    1.0 - d
+  let rects = self.rects()
+  if i >= rects.length() {
+    return if self.place.get() == i.to_double() { 1.0 } else { 0.0 }
   }
+  let (x, y, w, h) = rects[i]
+  let (mx, my, mw, mh) = self.drawn(v)
+  slide_mark_covers(x, w, mx, mw) * slide_mark_covers(y, h, my, mh)
+}
+
+///| How much of what is `w` long from `x` what is `mw` long from `mx` covers, `0` to `1`.
+fn slide_mark_covers(x : Double, w : Double, mx : Double, mw : Double) -> Double {
+  let before = if mx > x { mx - x } else { 0.0 }
+  let past = x + w - (mx + mw)
+  let bare = before + (if past > 0.0 { past } else { 0.0 })
+  if bare >= w { 0.0 } else { 1.0 - bare / w }
 }
 
 ///| Which place along the row puts the mark's leading edge at `x` (along `across`: `x`, else `y`), between the choices'
@@ -299,7 +493,7 @@ pub fn slide_mark_layer(
       if rects.length() == 0 || lw <= 0.0 {
         return view::GroundShape::{ dx: 0.0, dy: 0.0, dw: -lw, dh: -lh, corners: None }
       }
-      let (x, y, w, h) = fit(mark.rect_at(rects, mark.shown(layer)))
+      let (x, y, w, h) = fit(mark.drawn(layer))
       let r = corner(layer, w, h)
       view::GroundShape::{ dx: x, dy: y, dw: w - lw, dh: h - lh, corners: Some((r, r, r, r)) }
     }

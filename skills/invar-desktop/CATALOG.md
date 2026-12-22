@@ -476,8 +476,8 @@ calendar_today() -> headless_core::CalDate
 
 // navigation_menu.pion
 NavLink::new(title : String, on_press~ : () -> Unit, line~ : String = "", icon~ : String = "") -> NavLink
-NavMenuItem::menu(title : String, links~ : Array[NavLink], columns~ : Int = 1) -> NavMenuItem
-NavMenuItem::link(title : String, on_press~ : () -> Unit) -> NavMenuItem
+NavMenuItem::menu(title : String, links~ : Array[NavLink], columns~ : Int = 1, id~ : String = "") -> NavMenuItem
+NavMenuItem::link(title : String, on_press~ : () -> Unit, id~ : String = "") -> NavMenuItem
 
 // profile_menu.pion
 ProfileAccount::new(name : String, email~ : String, avatar? : AvatarContent) -> ProfileAccount

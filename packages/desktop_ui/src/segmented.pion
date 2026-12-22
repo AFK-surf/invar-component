@@ -96,7 +96,10 @@ pub fn Segmented(
     let n = segments.untracked().length()
     if n > 0 { (n - 1).to_double() } else { 0.0 }
   }
-  let mark = SlideMark::new(signals::untracked(selected))
+  let mark = SlideMark::new(signals::untracked(selected), name=fn(i) {
+    let all = segments.get()
+    if i >= 0 && i < all.length() { all[i].said } else { "" }
+  })
   let pick = fn(i : Int) -> Unit {
     if !signals::untracked(disabled) && i != signals::untracked(selected) {
       desktop_tokens::haptic_select()
@@ -126,12 +129,7 @@ pub fn Segmented(
     let _ = track.box(fn(row : view::View) -> Unit {
       let _ = row.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).grow(view::Live::Is(1.0))
       mark.row(row)
-      let go = fn(to : Int, speed : Option[Double]) -> Unit { mark.go(row, to, speed?=speed) }
-      row.reacts(selected, at_start=false, fn(i : Int) {
-        if mark.at.target() != i.to_double() {
-          go(i, None)
-        }
-      })
+      row.reacts(selected, at_start=false, fn(i : Int) { mark.go(row, i) })
       // (the knob as tall as a segment's face, never its taller target: an `Xs` segment's face is under a finger's
       // reach, its target reaching past it above and below)
       let _ = slide_mark_layer(row, mark, fit=fn(r) {
@@ -146,7 +144,7 @@ pub fn Segmented(
           desktop_tokens::seg_knob_fill(desktop_tokens::theme(layer))
         }, drawn_by=shape)
       })
-      segmented_drag(row, mark, last, selected, disabled, go, pick)
+      segmented_drag(row, mark, last, selected, disabled, pick)
       one_of(track, label~, selected~, on_select~, axis=headless::GroupAxis::Horizontal, disabled~, children=fn(group) {
         // (a segment given words, or left a glyph alone, is laid out as another: made again)
         follow_eq(row, fn() { segments.get() }, fn(i : Int, s : SegmentWords) -> String { if s.label != "" { "\{i}" } else { "\{i} bare" } }, fn(slot, segment, at) {
@@ -205,7 +203,7 @@ pub fn Segmented(
               1.0 - (if a > b { a } else { b })
             })
           }
-          mark.item(seg, idx)
+          mark.item(seg, fn() { idx })
           one_of_item(group, seg, idx, label=said)
         })
       })
@@ -214,7 +212,7 @@ pub fn Segmented(
 }
 
 ///| A pointer put down on the knob of `row` drags it one to one (past the press slop, across more than down), keeping
-///| where it took hold; let go, it goes (`go`) to the segment nearest where its speed would carry it, `pick` told it.
+///| where it took hold; let go, it goes to the segment nearest where its speed would carry it, `pick` told it.
 ///| Disabled while held, the drag is called off and the knob goes back to the choice made.
 fn segmented_drag(
   row : view::View,
@@ -222,7 +220,6 @@ fn segmented_drag(
   last : () -> Double,
   selected : () -> Int,
   disabled : () -> Bool,
-  go : (Int, Option[Double]) -> Unit,
   pick : (Int) -> Unit,
 ) -> Unit {
   let dragging = signals::ref_new(false)
@@ -231,7 +228,7 @@ fn segmented_drag(
   let held = signals::ref_new((0.0, 0.0))
   let back = fn() -> Unit {
     dragging.v = false
-    go(signals::untracked(selected), None)
+    mark.go(row, signals::untracked(selected))
   }
   let _ = row
   .claims(fn(dx : Double, dy : Double) -> Bool {
@@ -240,12 +237,10 @@ fn segmented_drag(
     if signals::untracked(disabled) {
       return false
     }
-    let rects = signals::untracked(fn() { mark.rects() })
-    let (kx, _, kw, _) = mark.rect_at(rects, mark.now(row))
+    let (kx, _, kw, _) = mark.now(row)
     kw > 0.0 && x >= kx && x < kx + kw
   })
   .on_drag(whole=true, fn(d : view::Drag) -> Unit {
-    let rects = signals::untracked(fn() { mark.rects() })
     match d.kind {
       view::DragIs::Down => {
         if signals::untracked(disabled) {
@@ -253,10 +248,7 @@ fn segmented_drag(
           return
         }
         dragging.v = true
-        let x = mark.rect_at(rects, mark.now(row)).0
-        let pos = slide_mark_pos_at(rects, x).0
-        mark.hold(pos)
-        held.v = (d.wx, slide_mark_at(rects, pos).0)
+        held.v = (d.wx, mark.take(row))
       }
       view::DragIs::Moved => {
         if !dragging.v {
@@ -266,7 +258,7 @@ fn segmented_drag(
           back()
           return
         }
-        mark.hold(slide_mark_pos_at(rects, held.v.1 + (d.wx - held.v.0) / mark.zoom_x()).0)
+        mark.hold(held.v.1 + (d.wx - held.v.0) / mark.zoom_x())
       }
       view::DragIs::Up => {
         if !dragging.v {
@@ -278,17 +270,15 @@ fn segmented_drag(
         }
         dragging.v = false
         let sx = mark.zoom_x()
-        let (pos, step) = slide_mark_pos_at(rects, held.v.1 + (d.wx - held.v.0) / sx)
-        // (the pointer's speed, the window's points a ms, in segments a second)
-        let speed = d.vx() / sx * 1000.0 / step
-        let landed = motion::project_landing(pos, speed, decel_rate=desktop_tokens::decel_fast) + 0.5
+        let (pos, step) = slide_mark_pos_at(signals::untracked(fn() { mark.rects() }), held.v.1 + (d.wx - held.v.0) / sx)
+        // (the pointer's speed, the window's points a ms, in the row's a second)
+        let speed = d.vx() / sx * 1000.0
+        let landed = motion::project_landing(pos, speed / step, decel_rate=desktop_tokens::decel_fast) + 0.5
         let to = if landed < 0.0 { 0.0 } else if landed.floor() > last() { last() } else { landed.floor() }
-        // (handed on toward where it lands only, and no faster than `seg_fling_most`)
-        let toward = to - pos
-        let most = desktop_tokens::seg_fling_most
-        let handed = if speed * toward <= 0.0 { 0.0 } else if speed > most { most } else if speed < 0.0 - most { 0.0 - most } else { speed }
-        go(to.to_int(), Some(handed))
+        mark.go(row, to.to_int(), speed~)
         pick(to.to_int())
+        // (one its app does not take: back to the one chosen, on from the hand)
+        mark.go(row, signals::untracked(selected))
       }
       view::DragIs::Off => if dragging.v { back() }
     }

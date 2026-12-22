@@ -285,8 +285,12 @@ it, going as the rows do (`spec=list_moves`: `CommentsPanel`).
 
 A tab's underline, a segmented knob, a navigation menu's panel: one node laid over the whole row once, drawn as a
 shape off its box. Where each choice stands is told as the row is laid out, never measured on a frame of motion. It
-goes straight from the place and size it is drawn at to the one it goes to, however many choices it passes, on
-`slide_tempo`. Use `Tabs`, `Segmented`, `TabNav`; do not move a highlight by animating a margin.
+is drawn at the choice it goes to, off it by what is left of its way there (`SlideMark::off`: points, `0` at rest), on
+`slide_tempo`: sent elsewhere on its way, or let go by a hand (`take`, `hold`), it goes straight on from where it is
+drawn, as fast as it goes, however many choices it passes. What one change turns (another chosen, choices come, gone or
+said otherwise) is worked out once, as that change is over, to where its choice stands laid out by it (`SlideMark::goes`);
+at rest it goes at once wherever its own choice does. Words are lit by as much as it covers of them. Use `Tabs`,
+`Segmented`, `TabNav`; do not move a highlight by animating a margin.
 
 ### 8.3 Steps that cross, never a gap
 
