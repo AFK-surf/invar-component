@@ -145,6 +145,12 @@ Everything a finger does, a keyboard and a screen reader do too, from the shared
   arrows a step, Page Up and Page Down a larger one, Home and End the ends; a screen reader's swipe up or down a step.
   In a row of places (a wheel, an index, a carousel: `adjustable_places`) down and right go to the one drawn after, up
   and left to the one before; standing on none, any key but End goes to the first.
+- **Where the keys are is seen.** Once a key has brought the focus to a control a ring goes round what is seen of it, not
+  the finger's reach: `focus_w` (2) wide, `focus_gap` (2) out, in the accent as far from the canvas as a mark must be
+  (`focus_ink`), concentric with its corners (`a_focus_ring.pion`). Where one round it would be cut (a row that scrolls,
+  a card's edge) it is within the control's edge, a band of the canvas inside it. It is paint: nothing is laid out, and it
+  is there or gone at once. A finger never brings it, and one put down takes it away. A field of words has its caret
+  instead. `mobile_audit::focus_walk_faults` walks a screen by Tab and the arrows and says where it fails.
 - **What opens over a screen** says where the focus goes each time it opens (`OverlayFocus`, which `base_overlay_modal` asks
   for), and gives it back to what opened it as it sets out to go; the page under it never scrolls for that. `First`: the first in its card that takes it (a sheet, a
   dialog, a popover, a tray's step, a photograph, a dock window), or the card itself where that is a field, so a finger's

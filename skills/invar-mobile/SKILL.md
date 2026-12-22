@@ -48,7 +48,7 @@ two sizes of one:
 
 | | Mobile (`mobile_*`) | Desktop (`desktop_*`) |
 |---|---|---|
-| Input | a finger: 44pt / 48dp targets, feedback on the down | a pointer: 24pt targets, hover wash, focus ring, cursors |
+| Input | a finger: 44pt / 48dp targets, feedback on the down; a focus ring once a key moves the focus | a pointer: 24pt targets, hover wash, focus ring, cursors |
 | Body text | 17pt (`Body`), nothing under 12 | 13pt (`Body`), nothing under 11 |
 | Going deeper | push a page, edge swipe back | panes, popovers, disclosure in place |
 | Choosing | a menu out of its control, a sheet | dropdowns, menus, command palette |

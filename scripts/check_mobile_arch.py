@@ -131,6 +131,8 @@ WINDOW_SIZE_WHITELIST = {
     # (insets that follow the window's width, as page_inset's: what a PageInset laid in, a grey group's group_x)
     "a_surface.pion",
     "mood_pad.pion",
+    # (whether a focus ring would run past the window's edge)
+    "a_focus_ring.pion",
 }
 
 # A component's own keys are `View::on_focused_key`, its keys only while the focus is in it; `View::on_key` hears every
