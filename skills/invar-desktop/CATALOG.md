@@ -292,6 +292,7 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 | `code_block.pion` | `CopyButton`(text) |
 | `color_picker.pion` | `ColorWell`(color, on_press) |
 | `command.pion` | `Command`(items, on_select) |
+| `content_swap.pion` | `ContentSwap`(by, children) |
 | `date_picker.pion` | `DateRangePicker`(label, value, on_change) |
 | `dropzone.pion` | `Dropzone`(on_files, on_browse) |
 | `field_label.pion` | `FieldLabel`(text) |

@@ -148,8 +148,8 @@ pub fn CommentThread(
 ) -> view::View {
   let resolved = fn() { thread().resolved }
   let reply = reply.unwrap_or(ui::Field::new())
-  // (resolved or reopened by a press: laid out once, then drawn to its new height on the compositor)
-  let reshape = reshape_for(parent, resolved)
+  // (resolved, reopened or replied to by a press: laid out once, then drawn to its new height on the compositor)
+  let reshape = reshape_for(parent, fn() { (resolved(), thread().comments.length()) })
   change_summary_card(parent, fn() { markdown_plain(markdown_spans(thread().quote)) }, fn(c : view::View) {
     reshape.card(c)
     change_summary_head(c, fn(hd : view::View) {
@@ -205,7 +205,7 @@ pub fn CommentThread(
       let send = fn() {
         let text = markdown_trim(reply.text())
         if text != "" {
-          on_reply(text)
+          reshape.change(fn() { on_reply(text) })
           reply.set("")
         }
       }
@@ -292,8 +292,10 @@ pub fn CommentsPanel(
     }
     // (what is written in each thread's field, by its key: kept while the thread is scrolled out of sight)
     let replies : Map[String, ui::Field] = Map::new()
+    let keyed = panel.keyed_by(these, fn(t : ReviewThread) -> String { t.key })
+    // (the cards made now: those in sight)
+    let cards : Map[String, view::View] = Map::new()
     let _ = panel.box(fn(area : view::View) -> Unit {
-      let keyed = area.keyed_by(these, fn(t : ReviewThread) -> String { t.key })
       let gap = fn() { desktop_tokens::theme(area).gap(desktop_tokens::review_card_gap) }
       // (room at each side for a card's lift, which the list would cut, given back by its margins)
       let shade = desktop_tokens::sp_4
@@ -304,6 +306,7 @@ pub fn CommentsPanel(
         view::Scroll::list(),
         fn() { keyed.keys() },
         fn(slot : view::View, key : String) -> Unit {
+          review_center_held(cards, slot)
           let _ = slot.padding(view::Live::Is((shade, shade, shade, shade)))
           let reply = match replies.get(key) {
             Some(f) => f
@@ -313,7 +316,15 @@ pub fn CommentsPanel(
               f
             }
           }
-          let thread = fn() { keyed.get(key).unwrap_or(ReviewThread::new(key, comments=[])) }
+          // (gone from these, it stays what it last was till its card is let go of: nothing in it turns as it goes)
+          let last = signals::ref_new(ReviewThread::new(key, comments=[]))
+          let thread = fn() {
+            match keyed.get(key) {
+              Some(t) => last.v = t
+              None => ()
+            }
+            last.v
+          }
           let _ = CommentThread(slot, thread~, on_reply=fn(w) { on_reply(key, w) }, on_resolve=fn(r) { on_resolve(key, r) }, words~, reply~)
         },
         est=desktop_tokens::comment_thread_h,
@@ -324,6 +335,11 @@ pub fn CommentsPanel(
     })
     panel.show(fn() { these().length() == 0 }, at_once=true, fn(e : view::View) {
       let _ = Label(e, text=fn() { words.none }, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Tertiary, lines=Lines::One)
+    })
+    // (other threads shown, or one more or fewer: those kept and what stands round it go to their places; told by the
+    // keys the list is made by, so it is laid out anew first)
+    reshape_turns(panel, fn() { keyed.keys() }, inside=fn() {
+      review_center_there(cards, panel.kids())
     })
   })
 }
@@ -446,6 +462,10 @@ pub fn ReviewCenter(
     .lines_up(view::Live::By(fn() { if across() { Some(view::Along::Start) } else { None } }))
     .min_width(view::Live::Is(Some(0.0)))
     .gap(view::Live::By(fn() { desktop_tokens::theme(center).gap(desktop_tokens::review_card_gap) }))
+    // (what goes as something is decided: a tag of longer words may take a line of its own in its row,
+    // and comes in there once the row is tall enough for it)
+    let goes : Array[view::View] = []
+    let lines : Map[String, view::View] = Map::new()
     // (the queue: its head and how far through it the person is, then its rows)
     let _ = change_summary_card(center, fn() { words.queue }, fn(q : view::View) {
       let _ = q.width(view::Live::By(fn() { if across() { Some(desktop_tokens::review_queue_w) } else { None } })).shrink(view::Live::Is(0.0))
@@ -471,12 +491,14 @@ pub fn ReviewCenter(
           if n == 0 { 0.0 } else { d.to_double() / n.to_double() }
         }, ink=Ink::Positive)
       })
+      goes.push(q)
       let _ = q.box(fn(list : view::View) -> Unit {
+        goes.push(list)
         let _ = list
         .gap(view::Live::By(fn() { desktop_tokens::theme(list).gap(desktop_tokens::review_row_between) }))
         one_of(list, label=words.queue, selected=chosen, on_select=on_choose, axis=headless::GroupAxis::Vertical, children=fn(group) {
           list.each(items, fn(it : ReviewItem) -> String { it.key }, fn(slot : view::View, it : signals::Signal[ReviewItem]) -> Unit {
-            review_center_queue_row(slot, fn() { it.get() }, chosen, words)
+            review_center_held(lines, review_center_queue_row(slot, fn() { it.get() }, chosen, words))
             one_of_item(group, slot, it.untracked().key, label=fn() { it.get().title })
           }, at_once=true)
         })
@@ -534,11 +556,45 @@ pub fn ReviewCenter(
         let _ = Button(acts, label=fn() { words.approve }, on_press=decide(ReviewDecision::Approve), kind=ButtonKind::Ink, size=ButtonSize::S, icon="check", disabled=none)
       })
     })
+    reshape_turns(center, fn() {
+      let stands : Array[ReviewStatus] = []
+      for it in items() {
+        stands.push(it.status)
+      }
+      stands
+    }, inside=fn() {
+      let all = center.kids()
+      for holder in goes {
+        for k in holder.kids() {
+          all.push(k)
+        }
+      }
+      all
+    }, lines=fn() { review_center_there(lines, []) })
   })
 }
 
+///| `v` among `all`, by its key, for as long as it is there.
+fn review_center_held(all : Map[String, view::View], v : view::View) -> Unit {
+  let k = m_reshape_key(v)
+  all.set(k, v)
+  let _ = v.owns(fn() { all.remove(k) })
+}
+
+///| `to`, and after it what `all` holds now (`review_center_held`).
+fn review_center_there(all : Map[String, view::View], to : Array[view::View]) -> Array[view::View] {
+  for k in all.keys() {
+    match all.get(k) {
+      Some(v) => to.push(v)
+      None => ()
+    }
+  }
+  to
+}
+
 ///| One row of the queue in `slot`: its glyph, its title over what it is, its tag; chosen, on the quiet selection fill.
-fn review_center_queue_row(slot : view::View, it : () -> ReviewItem, chosen : () -> String, words : ReviewWords) -> Unit {
+///| Returns what its words and its tag stand in, a row that wraps.
+fn review_center_queue_row(slot : view::View, it : () -> ReviewItem, chosen : () -> String, words : ReviewWords) -> view::View {
   let is_chosen = fn() { chosen() == it().key }
   let _ = pressable(slot, label=fn() { it().title }, on_press=one_of_press, feel=PressFeel::None, selected=is_chosen)
   let _ = selection_fill(slot, selected=is_chosen, by=slot)
@@ -552,7 +608,7 @@ fn review_center_queue_row(slot : view::View, it : () -> ReviewItem, chosen : ()
     (p, p, p, p)
   }))
   let _ = Glyph(slot, name=signals::untracked(it).icon, size=desktop_tokens::g_16, ink=Ink::Secondary)
-  let _ = slot.box(fn(line : view::View) -> Unit {
+  slot.box(fn(line : view::View) -> Unit {
     let _ = words_row(gives_way(line), gap=between, line_gap=fn() { desktop_tokens::theme(line).gap(desktop_tokens::sp_4) }, middle=true)
     let _ = row_words(line, fn(col : view::View) {
       let _ = col.gap(view::Live::Is(desktop_tokens::sp_2))
