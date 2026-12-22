@@ -1,0 +1,218 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A phone's window of what `body` puts in it, settled.
+fn a_row_slide_test_phone(body : (view::View) -> Unit) -> ui::Tester {
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      let _ = p.fill().padding(view::Live::Is((0.0, 80.0, 0.0, 40.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      body(p)
+    })
+  }, w=393.0, h=852.0, platform=1)
+  let _ = t.frames(30, ms=16.0)
+  t
+}
+
+///| The nodes of `n` attachments, photographs and filters, each in its own strip.
+fn a_row_slide_test_nodes(n : Int) -> Int {
+  let t = a_row_slide_test_phone(fn(p : view::View) {
+    let files : Array[AgentAttachment] = []
+    let photos : Array[AttachPhoto] = []
+    let filters : Array[FilterItem] = []
+    for i in 0..<n {
+      files.push(AgentAttachment::new("\{i}", "File \{i}"))
+      photos.push(AttachPhoto::new("\{i}", "Photo \{i}", tint=0xFF8899AAL))
+      filters.push(filter_item("\{i}", "Filter \{i}"))
+    }
+    let _ = AttachmentStrip(p, items=fn() { files }, on_remove=fn(_k) { () })
+    let _ = AttachedThumbs(p, items=fn() { photos }, on_remove=fn(_k) { () })
+    let _ = FilterBar(p, field=ui::Field::new(), items=fn() { filters }, active=fn() { [] }, on_toggle=fn(_k) { () }, on_clear_all=fn() { () })
+  })
+  mobile_audit::assert_idle_quiet(t)
+  match ui::view_tree() {
+    Some(tree) => tree.alive()
+    None => 0
+  }
+}
+
+test "a_row_slide: a strip of a thousand attachments, photographs or filters makes what a screenful does" {
+  let few = a_row_slide_test_nodes(40)
+  let many = a_row_slide_test_nodes(1000)
+  debug_assert(many <= few + 20, "40: \{few} nodes, 1000: \{many}")
+}
+
+///|
+struct ARowSlideTestStrip {
+  t : ui::Tester
+  sc : view::Scroll
+  cells : Map[String, view::View]
+  // (the keys of those let go of)
+  gone : Array[String]
+  rtl : Bool
+}
+
+///| A strip of `n` attachments of two widths across a phone's window, laid out right to left where `rtl`.
+fn a_row_slide_test_strip(n : Int, rtl~ : Bool = false) -> ARowSlideTestStrip {
+  let items : Array[AgentAttachment] = []
+  for i in 0..<n {
+    items.push(AgentAttachment::new("\{i}", if i % 3 == 0 { "File \{i}" } else { "A longer name of file \{i}" }))
+  }
+  let sc = view::Scroll::across()
+  let cells : Map[String, view::View] = Map::new()
+  let gone : Array[String] = []
+  let t = a_row_slide_test_phone(fn(p : view::View) {
+    let _ = p.dir(view::Live::Is(Some(if rtl { view::Direction::Rtl } else { view::Direction::Ltr })))
+    let _ = ui::scroll_row(p, scroll=sc, fill=false, bar=false, fn(row : view::View) -> Unit {
+      let _ = row.row(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::attach_gap))
+      row_slide_each(row, sc, fn() { items }, key=fn(a : AgentAttachment) -> String { a.key }, gap=mobile_tokens::attach_gap, about=mobile_tokens::attach_about, make=fn(
+        cell : view::View,
+        a : signals::Signal[AgentAttachment],
+        slide : RowSlide,
+        fresh : Bool,
+      ) -> Unit {
+        let key = a.untracked().key
+        debug_assert(!fresh, "\{key}: there from the start, only not made")
+        slide.cell(cell, key)
+        cells.set(key, cell)
+        let _ = cell.owns(fn() {
+          cells.remove(key) |> ignore
+          gone.push(key)
+        })
+        let _ = AttachmentCard(cell, title=fn() { a.get().title }, subtitle=fn() { "" }, icon="file-text")
+      })
+    })
+  })
+  ARowSlideTestStrip::{ t, sc, cells, gone, rtl }
+}
+
+test "a_row_slide: first drawn, it makes about what stays once its widths are known, not a window full of the narrowest" {
+  let s = a_row_slide_test_strip(1000)
+  debug_assert(s.cells.length() > 3 && s.gone.length() <= 2, "\{s.cells.length()} stand, \{s.gone.length()} made for nothing")
+}
+
+///| Every cell made stands a gap past the one made before it.
+fn ARowSlideTestStrip::closed_up(self : ARowSlideTestStrip, said : String) -> Unit {
+  for k in self.cells.keys() {
+    let i = k.to_int().unwrap_or(0)
+    match (self.cells.get(k), self.cells.get("\{i + 1}")) {
+      (Some(a), Some(b)) => {
+        let (ax, _, aw, _) = a.rect()
+        let (bx, _, bw, _) = b.rect()
+        let apart = if self.rtl { ax - bx - bw } else { bx - ax - aw }
+        debug_assert((apart - mobile_tokens::attach_gap).abs() < 0.6, "\{said}: \{i} at \{ax}, \{aw} wide, the next at \{bx}, \{bw} wide")
+      }
+      _ => ()
+    }
+  }
+}
+
+///| Where each cell in the window stands.
+fn ARowSlideTestStrip::seen(self : ARowSlideTestStrip) -> Map[String, Double] {
+  let out : Map[String, Double] = Map::new()
+  for k in self.cells.keys() {
+    match self.cells.get(k) {
+      Some(c) => {
+        let (x, _, w, _) = c.rect()
+        if x + w > 0.0 && x < 393.0 {
+          out.set(k, x)
+        }
+      }
+      None => ()
+    }
+  }
+  out
+}
+
+///| How far cell `i` stands in from the row's start (`end`: from its end).
+fn ARowSlideTestStrip::inset(self : ARowSlideTestStrip, i : Int, end~ : Bool) -> Double {
+  match self.cells.get("\{i}") {
+    Some(v) => {
+      let (x, _, w, _) = v.rect()
+      if self.rtl != end { 393.0 - x - w } else { x }
+    }
+    None => abort("\{i} is made")
+  }
+}
+
+test "a_row_slide: scrolled across a thousand cells of many widths, either way round, each stands a gap after the one before it, to the last" {
+  for rtl in [false, true] {
+    let s = a_row_slide_test_strip(1000, rtl~)
+    s.closed_up("rtl \{rtl}, at the start")
+    for _i in 0..<30 {
+      s.sc.put(s.sc.drawn_now() + 300.0)
+      let _ = s.t.frames(1, ms=16.0)
+      s.closed_up("rtl \{rtl}, scrolled")
+    }
+    for _i in 0..<2 {
+      s.sc.put(1.0e6)
+      let _ = s.t.frames(4, ms=16.0)
+    }
+    s.closed_up("rtl \{rtl}, at the end")
+    debug_assert(s.inset(999, end=true).abs() < 1.0, "rtl \{rtl}: the last ends at the window's side: \{s.inset(999, end=true)}")
+    debug_assert(s.cells.length() < 60, "\{s.cells.length()} cells made at the end")
+  }
+}
+
+test "a_row_slide: scrolled back from the end over what was never laid out, all in sight moves by just as much, to the first" {
+  for rtl in [false, true] {
+    let s = a_row_slide_test_strip(100, rtl~)
+    for _i in 0..<2 {
+      s.sc.put(1.0e6)
+      let _ = s.t.frames(4, ms=16.0)
+    }
+    let mut was = s.seen()
+    let mut left = 1000
+    while s.sc.drawn_now() > 0.0 && left > 0 {
+      left = left - 1
+      let by = if s.sc.drawn_now() < 40.0 { s.sc.drawn_now() } else { 40.0 }
+      s.sc.put(s.sc.drawn_now() - by)
+      let _ = s.t.frames(1, ms=16.0)
+      let now = s.seen()
+      for k in now.keys() {
+        match (was.get(k), now.get(k)) {
+          (Some(a), Some(b)) => {
+            let went = if rtl { a - b } else { b - a }
+            debug_assert((went - by).abs() < 0.5, "rtl \{rtl}: \{k} went \{went} of \{by}, \{s.sc.drawn_now()} along")
+          }
+          _ => ()
+        }
+      }
+      was = now
+    }
+    debug_assert(left > 0 && s.inset(0, end=false).abs() < 1.0, "rtl \{rtl}: the first at the start: \{s.inset(0, end=false)}")
+    s.closed_up("rtl \{rtl}, back at the start")
+  }
+}
+
+test "a_row_slide: a glide back over what was never laid out goes all its way, nothing in sight drawn off it" {
+  let s = a_row_slide_test_strip(100)
+  for _i in 0..<2 {
+    s.sc.put(1.0e6)
+    let _ = s.t.frames(4, ms=16.0)
+  }
+  s.sc.spring_to(s.sc.drawn_now() - 3000.0)
+  let mut was = s.seen()
+  let mut gone = 0.0
+  for _i in 0..<200 {
+    let _ = s.t.frames(1, ms=8.0)
+    let now = s.seen()
+    let mut by : Option[Double] = None
+    for k in now.keys() {
+      match (was.get(k), now.get(k)) {
+        (Some(a), Some(b)) => {
+          debug_assert((b - a - by.unwrap_or(b - a)).abs() < 0.5, "\{k} went \{b - a}, one before it \{by.unwrap_or(0.0)}")
+          by = Some(b - a)
+        }
+        _ => ()
+      }
+    }
+    gone = gone + by.unwrap_or(0.0)
+    was = now
+  }
+  debug_assert((gone - 3000.0).abs() < 2.0, "went \{gone} of 3000")
+  mobile_audit::assert_idle_quiet(s.t)
+}
