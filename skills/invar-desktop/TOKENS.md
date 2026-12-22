@@ -247,29 +247,33 @@ A surface may wear a tone and an edge of its own: `Surface(tone=SurfaceTone::Tin
 `Surface(edge=EdgeStyle::…)` (`edge_paint`), the same on `Card` (§2.3). The fills of the table are the theme's: a
 canvas tone other than `Standard` stands each of them at its own grey (§10.3).
 
-Shadows (`Shadow { blur, dy, ink }`; `blur` is a sigma, half a CSS blur radius), in the default finish
-(`Finish::Keycap`):
+Shadows (`Shadow { blur, dy, ink }`; `blur` is a sigma, half a CSS blur radius) are one ladder of five steps
+(`ShadowStep`, `shadow.pion`), in the default finish (`Finish::Keycap`):
 
-| Lift | Token | Light | Dark | Under |
+| Step | The theme's name | Light | Dark | Under |
 |---|---|---|---|---|
-| low | `shadow_raised` | blur 0.75, dy 0.75, black 5% | blur 0.5, dy 1, black 30% | a key cap, a chosen pill, a raised card |
-| medium | `shadow_float` | blur 8, dy 4, black 6% | blur 4, dy 3, black 14% | a popover, a menu, a select's list |
-| high | `shadow_overlay` | blur 18, dy 8, black 10% | blur 16, dy 4, black 19% | a dialog, a palette |
-| knob | `shadow_knob` | blur 4, dy 1, black 15% | blur 4, dy 1, black 25% | a slider's knob |
-| switch | `shadow_switch` | blur 3, dy 1.5, black 16% | the same | a switch's knob |
-| key cap | `Theme::shadow_key` (`btn_key_shadow`) | blur 1, dy 1, black 8% | blur 1, dy 1, black 40% | an outlined button, a filled control |
+| `Xs` | `shadow_raised` | blur 0.75, dy 0.75, black 5% | blur 0.5, dy 1, black 30% | a segmented control's pill, a raised card |
+| `Sm` | `shadow_key` | blur 1, dy 1, black 8% | blur 1, dy 1, black 40% | an outlined button, a filled control |
+| `Md` | `shadow_knob` | blur 4, dy 1, black 15% | blur 4, dy 1, black 25% | a slider's knob (this one under every finish) |
+| `Lg` | `shadow_float` | blur 8, dy 4, black 6% | blur 4, dy 3, black 14% | a popover, a card that floats |
+| `Xl` | `shadow_overlay` | blur 18, dy 8, black 10% | blur 16, dy 4, black 19% | a menu, a select's list, a dialog, a palette, a toast |
+
+A surface of a product's own says a step: `Surface(lift=SurfaceLift::Step(ShadowStep::Sm))`; anything else reads
+`theme(v).shadow(step)`. No shadow is `Shadow::none()`. A state of one thing keeps a token of its own, off the ladder: a
+switch's knob (`shadow_switch`: blur 3, dy 1.5, black 16% in both looks), a slider's knob held (`slider_knob_shadow`), a
+key cap's lip (`kbd_lip`), glass (`liquid_shadow`, `liquid_lens_shadow`).
 
 A filled control also takes a faint light along its top (`Theme::sheen`: white 12%, `btn_solid_sheen`) in the default
-finish alone. The other finishes (`finish_shadow`), light look:
+finish alone. The other finishes (`ShadowStep::finished`), light look:
 
-| `Finish` | low (`shadow_raised`, the key cap's) | medium (`shadow_float`) | high (`shadow_overlay`) | Top light |
-|---|---|---|---|---|
-| `Flat` | none | none | as `Keycap` | none |
-| `Soft` | each `Keycap` lift 2 times as wide, 1.5 as low, 1.2 as deep: blur 1.5, dy 1.125 | blur 16, dy 6 | blur 36, dy 12 | none |
-| `Hard` | no blur, dy 2, the ink at 90% (`finish_hard_drops`, `finish_hard_ink_share`) | no blur, dy 3 | no blur, dy 4 | none |
+| `Finish` | `Xs` | `Sm` | `Md` | `Lg` | `Xl` | Top light |
+|---|---|---|---|---|---|---|
+| `Flat` | none | none | none | none | as `Keycap` | none |
+| `Soft` (each 2 times as wide, 1.5 as low, 1.2 as deep) | blur 1.5, dy 1.125 | blur 2, dy 1.5 | blur 8, dy 1.5 | blur 16, dy 6 | blur 36, dy 12 | none |
+| `Hard` (no blur, the ink at 90%: `finish_hard_drop`, `finish_hard_ink_share`) | dy 2 | dy 2 | dy 3 | dy 3 | dy 4 | none |
 
-Read a lift from the theme (`theme(v).shadow_float`), never from the `shadow_*_light` constants: the finish is in the
-theme. `shadow_float_room` (22pt; `shadow_float_room_up` 10pt over its top: the largest medium lift of any finish in
+Read a lift from the theme (`theme(v).shadow_float`), never from the table (`ShadowStep::plain`): the finish is in the
+theme. `shadow_float_room` (22pt; `shadow_float_room_up` 10pt over its top: the largest `Lg` lift of any finish in
 either look) is the room a clipping box leaves so a floating control's shadow inside it is drawn whole, so switching
 the finish lays nothing out. Modal scrim (`modal_scrim(th, tone)`): `ScrimTone::Dim` (the default)
 `modal_scrim_share = 0.7` of `Theme::scrim`; `ScrimTone::Soft` `Theme::scrim_soft()` as it is (a cool light grey in
@@ -298,7 +302,7 @@ ground. It casts no soft shadow under it (`surface_shadow` gives none for `Crisp
 
 Every layer reaches no further than `shadow_float_room` (`Elevation::reach`), so turning a layered lift on lays nothing
 out. It is drawn by `elevate(v, by)` (`desktop_ui`'s `base.pion`, through `View::shadows` / `View::inset_shadows`), the
-one place one is said; `Surface` calls it for `Float`, `Overlay` and `Crisp` lifts, faded with the surface, none on
+one place one is said; `Surface` calls it for `Float`, `Overlay` (and `Step` `Lg` and `Xl`) and `Crisp` lifts, faded with the surface, none on
 liquid glass.
 `desktop_audit` holds a layered lift to the room a clipping box leaves as it holds a shadow (`Tree::shadows_of`).
 

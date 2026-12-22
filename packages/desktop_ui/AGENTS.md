@@ -60,6 +60,10 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   - corners `Radius` (`0/2/4/6/8/10/12/16/20/9999`) by role `r_xs` … `r_dialog` (a menu, a dropdown, a popover
     `menu_r` / `float_r`, `r_ml` 10), concentric inside (`concentric`,
     `Radius::inner`); never a radius written as a number.
+  - shadows `ShadowStep` `Xs` … `Xl` (`shadow.pion`: each one light and one dark, as the finish draws it), read through
+    `Theme::shadow` or the theme's names that stand on them (`shadow_raised`, `shadow_key`, `shadow_knob`,
+    `shadow_float`, `shadow_overlay`); a state of one thing keeps its own token (a switch's knob, a slider's knob held,
+    a key cap's lip, glass); never a `Shadow` written in place (`SHADOW_LADDER`).
   - glyphs `g_12` … `g_24`, stroked `glyph_stroke` (1.5pt) at every size; a control is a step of the one
     table `ControlStep` (`controls.pion`: 24 … 40, its words, glyph, padding `(h - 8) / 2`, gap and corner), read through
     `Theme::control`; a row a `row_*` step through `Theme::row_h`; what is neither (an avatar, a media app's 48 / 56

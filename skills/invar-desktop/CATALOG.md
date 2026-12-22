@@ -641,7 +641,7 @@ written leading-dot: `kind={.Outline}`.
 | `SelectionStyle` | `Check` · `Circle` |
 | `SurfaceKind` | `Canvas` · `Floating` · `Menu` · `Sheet` · `Well` · `Sidebar` · `Pill` · `Raised` · `Dialog` · `Knob` · `Field` · `InsetPage` |
 | `SurfaceRadius` | `Auto` · `Capsule` · `R(Double)` · `Concentric(Double, Double)` · `Step(desktop_tokens::Radius)` · `StepIn(desktop_tokens::Radius, desktop_tokens::Spacing)` · `Control(Double)` · `Keep` |
-| `SurfaceLift` | `Flat` · `Raised` · `Float` · `Overlay` · `Knob` · `Switch` · `Crisp` |
+| `SurfaceLift` | `Flat` · `Raised` · `Float` · `Overlay` · `Knob` · `Switch` · `Crisp` · `Step(desktop_tokens::ShadowStep)` |
 | `SurfaceTone` | `Kind` · `Tinted(desktop_tokens::Tone)` · `Solid(desktop_tokens::Tone)` · `Wash(desktop_tokens::Tone)` |
 | `SidebarLook` | `Recessed` · `Flush` · `Inverted` · `Branded` |
 | `AnswerPart` | `Words(String)` · `Cite(Int)` |

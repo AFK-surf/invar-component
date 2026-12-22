@@ -176,6 +176,7 @@ def test_layer_painting_and_comments():
     # Painting in desktop_tokens (method or JSX) must fail zero-tolerance.
     for fname, body in [
         ("packages/desktop_tokens/src/bad_paint.pion", "pub fn P(v : Int) -> Int { v.ground(0) }\n"),
+        ("packages/desktop_tokens/src/bad_shadow.pion", "pub fn P(v : Int) -> Int { v.shadow(view::Live::Is(1)) }\n"),
         ("packages/desktop_tokens/src/bad_jsx.pion", "pub fn P(p : Int, c : Int) -> Int { <ui::Box in={p} bg={c} /> }\n"),
     ]:
         with tempfile.TemporaryDirectory() as td:
@@ -185,6 +186,18 @@ def test_layer_painting_and_comments():
             write_tree(root, files)
             rc, out = run_layers(root)
             assert rc == 1 and "[LAYER_TOKENS_PAINT]" in out, f"expected LAYER_TOKENS_PAINT for {fname}:\n{out}"
+
+    # A step of the shadow ladder read off the theme paints nothing.
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/desktop_tokens/src/shadow.pion"] = (
+            "pub fn Theme::shadow(self : Theme, step : ShadowStep) -> Shadow { self.shadows[step.index()] }\n"
+            "pub fn low(th : Theme) -> Shadow { th.shadow(ShadowStep::Xs) }\n"
+        )
+        write_tree(root, files)
+        rc, out = run_layers(root)
+        assert rc == 0, f"expected a step read off the theme to pass:\n{out}"
 
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -340,6 +353,11 @@ def test_raw_measures_and_ladders():
         ("CONTROL_LADDER", "packages/desktop_ui/src/m_ctl.pion", "fn m() -> Int { desktop_tokens::ControlMetrics::{ h: 1, pad: 2 } }\n"),
         ("CONTROL_LADDER", "packages/playground/src/desktop_page.pion", "fn head(v : Int) -> Int { v.height(view::Live::Is(Some(desktop_tokens::mark_36))) }\n"),
         ("CONTROL_LADDER", "packages/playground/src/desktop_page.pion", "fn menu_face(t : Int) -> Int { t.fixed(desktop_tokens::mark_32, desktop_tokens::mark_32) }\n"),
+        ("SHADOW_LADDER", "packages/desktop_ui/src/a_lift.pion", "fn a() -> Int { desktop_tokens::Shadow::{ blur: 1, dy: 1, ink: 0 } }\n"),
+        ("SHADOW_LADDER", "packages/desktop_ui/src/a_lift.pion", "fn a() -> Int {\n  let s : desktop_tokens::Shadow = { blur: 1, dy: 1, ink: 0 }\n  s\n}\n"),
+        ("SHADOW_LADDER", "packages/desktop_tokens/src/m_card.pion", "pub let card_lift : Shadow = Shadow::{ blur: 1, dy: 1, ink: 0 }\n"),
+        ("SHADOW_LADDER", "packages/desktop_tokens/src/kbd.pion", "pub let kbd_other : Shadow = Shadow::{ blur: 1, dy: 1, ink: 0 }\n"),
+        ("SHADOW_LADDER", "packages/playground/src/desktop_page.pion", "fn a() -> Int { desktop_tokens::Shadow::{ blur: 1, dy: 1, ink: 0 } }\n"),
         ("WORDS_SCALE", "packages/desktop_ui/src/m_words.pion", "pub fn W(v : Int) -> Double { desktop_tokens::word_w * desktop_tokens::type_scale() }\n"),
     ]
     for code, fname, body in cases_fail:
@@ -383,6 +401,21 @@ def test_raw_measures_and_ladders():
         write_tree(root, files)
         rc, out = run_arch(root)
         assert rc == 0, f"expected a step's own pad, a mark's well and both scales to pass:\n{out}"
+
+    # The table itself, a named state's own shadow, one with its ink faded and the other library's pass.
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/desktop_tokens/src/shadow.pion"] = "fn step() -> Shadow { Shadow::{ blur: 1, dy: 1, ink: 0 } }\n"
+        files["packages/desktop_tokens/src/kbd.pion"] = "pub fn kbd_lip() -> Shadow { Shadow::{ blur: 1, dy: 1, ink: 0 } }\n"
+        files["packages/desktop_ui/src/a_ok.pion"] = (
+            "fn a(s : Int) -> Int {\n  let f : desktop_tokens::Shadow = { ..s, ink: 0 }\n  let _ = desktop_tokens::Shadow::none()\n"
+            "  paint::DropShadow::{ blur: 1 }\n}\n"
+        )
+        files["packages/playground/src/mobile_page.pion"] = "fn a() -> Int { mobile_tokens::Shadow::{ blur: 1, dy: 1, ink: 0 } }\n"
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected the shadow table, a named state and a faded shadow to pass:\n{out}"
 
     # Zero spacing/radius and symbolic token steps must pass.
     with tempfile.TemporaryDirectory() as td:
