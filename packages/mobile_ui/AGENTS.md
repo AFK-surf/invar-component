@@ -59,7 +59,10 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   weights (`w_*`), round buttons by `IconButton(tier=Regular|Compact)` (44 / 22, 32 / 16), capsules 50 / 44 / 36 and
   the compact 32. What only a mark draws inside itself is named one by one in `MARK_TOKENS`. A flat fill (a well, a
   pill) never takes its holder's colour (`surface_fill_on` steps it up `fill_ladder`).
-- One look on both platforms. `MobilePlatform` only changes hit size (44pt / 48dp), back behaviour and haptics.
+- One look on both platforms. `MobilePlatform` only changes hit size (44pt / 48dp), back behaviour and haptics. It is
+  read in one place, `detect_platform` (`mobile_tokens/src/platform.pion`; a component asks `platform_now`): the host's,
+  and in a browser the one under it (`ui::keys_system`), so a page on an Android phone is Android. Never
+  `ui::platform()` in a component.
 - Solid floating surfaces with solid shadows, by default. Liquid glass is a material a subtree switches its chrome to
   (`mobile_tokens::provide_material`, `SurfaceMaterial::LiquidGlass`, `Solid` unless said): only the chrome that floats
   over what scrolls under it says how it is glass (`surface`'s `liquid`: the tab bar, a page's round buttons and their

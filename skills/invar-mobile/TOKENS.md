@@ -495,7 +495,8 @@ never a literal `dx` / `dy`.
 A visual smaller than the reach extends its target transparently and pushes nothing beside it:
 `pressable_extend(v, visual=d)` (`wide=true` for a capsule of words: it reaches above and below only). A disabled
 control is drawn at 0.4 (`press_off_alpha`) and takes no press, no focus and no haptic. `MobilePlatform` changes only
-the hit size, how a person goes back and the haptics. Never the look: Android is not drawn as Material.
+the hit size, how a person goes back and the haptics (in a browser it is the system under it: a page on an Android
+phone is `Android`). Never the look: Android is not drawn as Material.
 
 ## Control sizes
 
