@@ -189,6 +189,9 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
 - Every overlay is drawn in the one layer `overlay_layer` makes (`base.pion`; a modal one through `dialog_layer`): over
   the window, looking as what opened it looks. `overlay_look` is the one list of what that is; a new `provide_*` that
   says how a subtree looks goes in it and in `overlay_layer_test.pion`, one that says what box a thing is in does not.
+- An open overlay never goes past its window, however that is made smaller while it is open: its sizes follow
+  `base_overlay_size(layer)`, never read once; a card its caller places says how it is placed again (`realign`); more
+  rows than there is room for scroll.
 - A control's own keys are `on_focused_key`: `on_key` is the whole window's, whatever has the focus.
 - Every slider goes through `m_slide.pion`: it answers on the press, not past a slop, a press on its knob moves nothing,
   the knob is carried by the point it was taken at; the arrows a step (or `slider_key_share`), Page Up / Down a tenth,
