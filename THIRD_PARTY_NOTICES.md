@@ -4,8 +4,8 @@
 
 The icon engines in `packages/desktop_icon_pack/` and `packages/mobile_icon_pack/` bundle vector glyph outlines
 extracted from permissively licensed open-source icon libraries (`scripts/gen_desktop_icons.py`,
-`scripts/desktop_icon_map.txt`, `scripts/gen_lucide_pack.py`, `scripts/lucide_map.txt`). Bundled Inter and Barlow
-font subsets live under `packages/{desktop,mobile}_{tokens,ui}/fonts/`. Each upstream library and font retains its own
+`scripts/desktop_icon_map.txt`, `scripts/gen_lucide_pack.py`, `scripts/lucide_map.txt`). The bundled Inter
+Variable subsets live under `packages/{desktop,mobile}_tokens/fonts/`. Each upstream library and font retains its own
 copyright notice and license below.
 
 > **Build-time private icon hooks (`INVAR_DESKTOP_ICONS=central`, `INVAR_MOBILE_ICONS=central`)**: No licensed or
@@ -363,5 +363,3 @@ SOFTWARE.
 - **Inter**: `packages/desktop_tokens/fonts/OFL-Inter.txt`, `packages/mobile_tokens/fonts/OFL-Inter.txt`,
   `packages/playground/fonts/OFL-Inter.txt`
   - Copyright 2016 The Inter Project Authors (<https://github.com/rsms/inter>), SIL Open Font License 1.1.
-- **Barlow**: `packages/desktop_ui/fonts/OFL-Barlow.txt`, `packages/mobile_ui/fonts/OFL-Barlow.txt`
-  - Copyright 2017 The Barlow Project Authors (<https://github.com/jpt/barlow>), SIL Open Font License 1.1.

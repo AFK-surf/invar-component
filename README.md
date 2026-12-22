@@ -103,7 +103,6 @@ bash scripts/gates.sh --changed-from origin/main
 
 MIT, see [LICENSE](LICENSE). Bundled fonts and icons keep their own licenses, see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md):
-Inter and Barlow (SIL Open Font License 1.1, `packages/desktop_tokens/fonts/OFL-Inter.txt`,
-`packages/desktop_ui/fonts/OFL-Barlow.txt`, `packages/mobile_tokens/fonts/OFL-Inter.txt`,
-`packages/mobile_ui/fonts/OFL-Barlow.txt`), Lucide (ISC / Feather MIT), Tabler Icons (MIT), Phosphor Icons (MIT),
+Inter (SIL Open Font License 1.1, `packages/desktop_tokens/fonts/OFL-Inter.txt`,
+`packages/mobile_tokens/fonts/OFL-Inter.txt`), Lucide (ISC / Feather MIT), Tabler Icons (MIT), Phosphor Icons (MIT),
 and Remix Icon 4.8.0 (Apache-2.0).
