@@ -15,6 +15,11 @@
 ///| a tool that is on takes are followed as the suite switches (laid out once, a colour drawn again); whether it floats,
 ///| groups on wells and how its rules stand are read as it is made.
 ///|
+///| A row wider than what holds it leaves out its last items, whole, and stands a `⋯` (called `more_label`) at its end that
+///| opens a menu of them (`View::fits`, `View::drops`: worked out in the one layout, no item ever cut short): a button and
+///| a link an action, a toggle a check, a line where a separator stood; a group on a well goes whole. As the room comes
+///| back so do they. (A column has its height from what it holds, and leaves none out.)
+///|
 ///| The keyboard: Tab stops once on the bar (the last item that had the focus, else the first that takes it), the arrow
 ///| keys along it (← → across a row, ↑ ↓ down a column) go to the item before and after, round its ends, `Home` and `End`
 ///| to its ends, passing a disabled one and the separators (`headless::RovingFocus`); a key held with a modifier is left
@@ -244,7 +249,8 @@ fn toolbar_face(v : view::View, item : ToolbarItem, off : () -> Bool, on : Optio
 }
 
 ///| A toolbar called `label` (said, not drawn) of `items`, along a row, or down a column where `vertical`. While
-///| `disabled` none of it takes a press or the focus. The bar's node.
+///| `disabled` none of it takes a press or the focus. `more_label`: what a screen reader calls the menu of what a row has
+///| not the room for. The bar's node.
 #render_thread
 pub fn Toolbar(
   parent : view::View,
@@ -252,14 +258,17 @@ pub fn Toolbar(
   items~ : Array[ToolbarItem],
   vertical~ : Bool = false,
   disabled~ : () -> Bool = fn() { false },
+  more_label~ : String = "More",
 ) -> view::View {
   // (concentric round its items as the look draws them: a style switched draws it again, nothing laid out)
   let corner = fn() { desktop_tokens::toolbar_corner(desktop_tokens::theme(parent)) }
-  // (as wide and as tall as its items: a row of its own round it, so a column holding it never stretches it)
+  // (as wide and as tall as its items: a row of its own round it, so a column holding it never stretches it; a row of
+  // items no wider than what holds it, the last of them in its menu)
   let made : signals::Ref[Option[view::View]] = signals::ref_new(None)
   let _ = parent.box(fn(holder : view::View) -> Unit {
-    let _ = holder.row(view::Live::Is(true)).shrink(view::Live::Is(0.0))
-    made.v = Some(toolbar_bar(holder, label, items, vertical, disabled, corner))
+    let _ = holder.row(view::Live::Is(true))
+    let _ = if vertical { holder.shrink(view::Live::Is(0.0)) } else { toolbar_gives_way(holder) }
+    made.v = Some(toolbar_bar(holder, label, items, vertical, disabled, corner, more_label))
   })
   match made.v {
     Some(v) => v
@@ -275,12 +284,12 @@ fn toolbar_bar(
   vertical : Bool,
   disabled : () -> Bool,
   corner : () -> Double,
+  more_label : String,
 ) -> view::View {
   let floating = signals::untracked(fn() { toolbar_metrics(holder).floating })
   Surface(holder, kind=if floating { SurfaceKind::Floating } else { SurfaceKind::Raised }, radius_by=corner, children=fn(bar : view::View) -> Unit {
     let _ = bar
     .row(view::Live::Is(!vertical))
-    .shrink(view::Live::Is(0.0))
     .padding(view::Live::By(fn() {
       let th = desktop_tokens::theme(bar)
       let m = th.metrics.toolbar
@@ -290,8 +299,10 @@ fn toolbar_bar(
     }))
     .gap(view::Live::By(fn() { desktop_tokens::theme(bar).gap(toolbar_metrics(bar).gap) }))
     .says(view::Live::Is(Some(view::said(view::Role::Toolbar, label~))))
-    if !vertical {
-      let _ = bar.lines_up(view::Live::Is(Some(view::Along::Middle)))
+    if vertical {
+      let _ = bar.shrink(view::Live::Is(0.0))
+    } else {
+      let _ = toolbar_gives_way(bar).lines_up(view::Live::Is(Some(view::Along::Middle))).fits(view::Live::Is(true))
     }
     let rove = headless::RovingFocus::new(
       axis=if vertical { headless::GroupAxis::Vertical } else { headless::GroupAxis::Horizontal },
@@ -305,19 +316,102 @@ fn toolbar_bar(
       }
       rove.step(k.code) is Some(_)
     })
-    toolbar_items(bar, items, vertical, disabled, rove)
+    // (what stands in the row, in its order, and what each is: the ones left out go into the menu)
+    let units : Array[(view::View, ToolbarItem)] = []
+    toolbar_items(bar, items, vertical, disabled, rove, fn(v, item) {
+      if !vertical {
+        let _ = v.drops(view::Live::Is(1))
+        units.push((v, item))
+      }
+    })
+    if !vertical {
+      toolbar_more(bar, units, more_label, disabled, rove)
+    }
   })
 }
 
-///| `items` laid in `bar` (the bar, or a group's well), each added to the bar's keys (`rove`).
-fn toolbar_items(bar : view::View, items : Array[ToolbarItem], vertical : Bool, disabled : () -> Bool, rove : headless::RovingFocus) -> Unit {
+///| `v` giving way across to what holds it, down to nothing, as wide as what it holds where there is the room.
+fn toolbar_gives_way(v : view::View) -> view::View {
+  v.shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+}
+
+///| The menu at the row's end of what it had not the room for (`units`, each its node and its item), there only while
+///| something is left out.
+fn toolbar_more(bar : view::View, units : Array[(view::View, ToolbarItem)], label : String, disabled : () -> Bool, rove : headless::RovingFocus) -> Unit {
+  let _ = bar.box(fn(slot : view::View) -> Unit {
+    let side = fn() { Some(toolbar_metrics(slot).item_h) }
+    let _ = slot.width(view::Live::By(side)).height(view::Live::By(side)).shrink(view::Live::Is(0.0)).drops(view::Live::Is(-1))
+    // (made only once it is there: a bar with the room for all of its items holds no menu)
+    slot.show(fn() { units.length() > 0 && !slot.left_out() }, at_once=true, contents=true, fn(at : view::View) -> Unit {
+      let b = DropdownMenu(
+        at,
+        label=fn() { label },
+        entries=fn() {
+          let left : Array[ToolbarItem] = []
+          for u in units {
+            if signals::untracked(fn() { u.0.left_out() }) {
+              left.push(u.1)
+            }
+          }
+          toolbar_entries(left, disabled)
+        },
+        feel=PressFeel::None,
+        along=view::Along::End,
+        disabled~,
+        trigger=fn(b : view::View) -> Unit { toolbar_face(b, toolbar_button(label~, icon="more-horizontal", on_press=fn() { () }), disabled, None) },
+      )
+      rove.add(b, disabled~)
+    })
+  })
+}
+
+///| `items` as a menu's entries: a rule between two groups, none before the first or after the last.
+fn toolbar_entries(items : Array[ToolbarItem], disabled : () -> Bool) -> Array[MenuEntry] {
+  let out : Array[MenuEntry] = []
+  let mut ruled = false
+  let put = fn(e : MenuEntry) {
+    if ruled && out.length() > 0 {
+      out.push(MenuEntry::rule())
+    }
+    ruled = false
+    out.push(e)
+  }
+  for it in items {
+    let item = it
+    let off = fn() { disabled() || (item.disabled)() }
+    match item.kind {
+      ToolbarItemKind::Separator => ruled = true
+      ToolbarItemKind::Group => {
+        ruled = true
+        for e in toolbar_entries(item.items, disabled) {
+          put(e)
+        }
+        ruled = true
+      }
+      ToolbarItemKind::Toggle => put(MenuEntry::check(item.label, checked=item.on, on_toggle=item.on_change, disabled=off))
+      ToolbarItemKind::Button | ToolbarItemKind::Link => put(MenuEntry::item(item.label, on_press=item.on_press, icon=item.icon.unwrap_or(""), disabled=off))
+    }
+  }
+  out
+}
+
+///| `items` laid in `bar` (the bar, or a group's well), each added to the bar's keys (`rove`), each that stands in it told
+///| to `laid` with its item.
+fn toolbar_items(
+  bar : view::View,
+  items : Array[ToolbarItem],
+  vertical : Bool,
+  disabled : () -> Bool,
+  rove : headless::RovingFocus,
+  laid : (view::View, ToolbarItem) -> Unit,
+) -> Unit {
   let m = signals::untracked(fn() { toolbar_metrics(bar) })
   for it in items {
     let item = it
     let off = fn() { disabled() || (item.disabled)() }
     match item.kind {
       ToolbarItemKind::Separator => {
-        let _ = if vertical {
+        let line = if vertical {
           Separator(bar, above=desktop_tokens::toolbar_sep_room, below=desktop_tokens::toolbar_sep_room)
         } else {
           // (centred and so long, or its items' whole height: as the suite's metrics say)
@@ -327,11 +421,12 @@ fn toolbar_items(bar : view::View, items : Array[ToolbarItem], vertical : Bool, 
           }
           Separator(bar, upright=len, above=desktop_tokens::toolbar_sep_room, below=desktop_tokens::toolbar_sep_room)
         }
+        laid(line, item)
       }
       ToolbarItemKind::Group =>
       if m.well_groups {
         // (a well of its own round its items, concentric inside the bar)
-        let _ = Surface(bar, kind=SurfaceKind::Well, radius_by=fn() {
+        let well = Surface(bar, kind=SurfaceKind::Well, radius_by=fn() {
           let th = desktop_tokens::theme(bar)
           desktop_tokens::concentric(desktop_tokens::toolbar_corner(th), th.gap(th.metrics.toolbar.pad_x))
         }, children=fn(well : view::View) -> Unit {
@@ -347,10 +442,11 @@ fn toolbar_items(bar : view::View, items : Array[ToolbarItem], vertical : Bool, 
           if !vertical {
             let _ = well.lines_up(view::Live::Is(Some(view::Along::Middle)))
           }
-          toolbar_items(well, item.items, vertical, disabled, rove)
+          toolbar_items(well, item.items, vertical, disabled, rove, fn(_v, _i) { () })
         })
+        laid(well, item)
       } else {
-        toolbar_items(bar, item.items, vertical, disabled, rove)
+        toolbar_items(bar, item.items, vertical, disabled, rove, laid)
       }
       ToolbarItemKind::Button => {
         let b = bar.box(fn(b : view::View) -> Unit {
@@ -364,6 +460,7 @@ fn toolbar_items(bar : view::View, items : Array[ToolbarItem], vertical : Bool, 
           )
           toolbar_face(b, item, off, None)
         })
+        laid(b, item)
         rove.add(b, disabled=off)
       }
       ToolbarItemKind::Toggle => {
@@ -385,6 +482,7 @@ fn toolbar_items(bar : view::View, items : Array[ToolbarItem], vertical : Bool, 
           },
           disabled=off,
         )
+        laid(t, item)
         rove.add(t, disabled=off)
       }
       ToolbarItemKind::Link => {
@@ -395,6 +493,7 @@ fn toolbar_items(bar : view::View, items : Array[ToolbarItem], vertical : Bool, 
           let x = desktop_tokens::theme(l).gap(button_metrics(ButtonSize::S).pad)
           (x, 0.0, x, 0.0)
         }))
+        laid(l, item)
         rove.add(l, disabled=off)
       }
     }
