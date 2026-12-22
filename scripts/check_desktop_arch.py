@@ -843,7 +843,7 @@ def check_one_direction(root):
                 + (
                     "ask `runs_rtl`, which follows nothing where nobody said a direction"
                     if name in ONE_DIRECTION_FILES
-                    else "say it along the reading (`slid_along`, `span_from_start`, `direction_step`, `*_logical`, `reads_ltr`)"
+                    else "say it along the reading (`slid_along`, `span_from_start`, `along_reading`, `start_side`, `direction_step`, `*_logical`, `reads_ltr`)"
                 )
             )
     return faults
