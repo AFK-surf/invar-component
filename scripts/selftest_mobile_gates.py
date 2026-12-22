@@ -694,7 +694,7 @@ def test_gates_arguments():
             "check --json packages/mobile_shots",
             "check --json packages/mobile_bench",
             "check --json packages/mobile_films",
-            "test --json -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages",
+            "test --json --timings -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages",
         }
         if os.path.isdir(os.path.join(check_layers.ROOT, "packages", "playground")):
             native.add("check --json packages/playground")
