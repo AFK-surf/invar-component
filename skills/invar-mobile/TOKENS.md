@@ -147,6 +147,7 @@ field is.
 | `button_shape` | `MobileButtonShape` | `Capsule` | `Capsule`, `Rounded` |
 | `edge` | `MobileEdge` | `None` | `None`, `Subtle` (1pt hairline), `Crisp` (2pt line) |
 | `row_dividers` | `Bool` | `true` | whether grouped rows are ruled |
+| `icons` | `MobileIcons` | `Pack` | whose drawing the glyphs are: `Pack` (Lucide), `Tabler`, `Phosphor`; a name a library lacks is the pack's |
 | `display_weight` | `DisplayWeight` | `Semibold` | `Semibold`, `Bold`, `Black` |
 
 Built with `MobilePreset::default()`, `warm_editorial()`, `brand_consumer(seed)`, `fintech_crisp()`,
@@ -154,7 +155,7 @@ Built with `MobilePreset::default()`, `warm_editorial()`, `brand_consumer(seed)`
 `with_brand`, `with_brand_ink(light, dark)`, `with_tones`, `with_switch_tint`, `with_brand_lip(lip)`, `with_neutral`, `with_cta`,
 `with_roundness`, `with_finish`, `with_feel`, `with_faces(heading~, body~)`, `with_material`, `with_dark`,
 `inverted()`, `with_fill(fill, on?)`, `with_canvas`, `with_tab_bar(style, labels~)`, `with_docked_tab`,
-`with_button_shape`, `with_edge`, `with_row_dividers`, `with_display_weight`; printed back as its literal
+`with_button_shape`, `with_edge`, `with_row_dividers`, `with_icons`, `with_display_weight`; printed back as its literal
 with `to_pion()`. Given to a subtree with `provide_preset(v, fn() { preset })` (its theme, its feel and
 its material, followed as the preset changes); turned for a subtree with `provide_look(v, fn(p) { ... })` (the look
 round `v`, read off what holds it); read with `preset_of(v)`. Both are called before `v` holds anything.

@@ -75,7 +75,7 @@ SOFTWARE.
 
 ## 2. Tabler Icons (`@tabler/icons@3.60.0`)
 
-- **Files**: `packages/desktop_icon_pack/src/data_tabler.pion`
+- **Files**: `packages/desktop_icon_pack/src/data_tabler.pion`, `packages/mobile_icon_pack/src/data_tabler.pion`
 - **Source**: <https://tabler.io/icons> / <https://github.com/tabler/tabler-icons> (npm `@tabler/icons@3.60.0`)
 - **License**: MIT License
 - **Copyright**: `Copyright (c) 2020-2026 Paweł Kuna`
@@ -110,7 +110,7 @@ SOFTWARE.
 
 ## 3. Phosphor Icons (`@phosphor-icons/core@2.1.1`)
 
-- **Files**: `packages/desktop_icon_pack/src/data_phosphor.pion`
+- **Files**: `packages/desktop_icon_pack/src/data_phosphor.pion`, `packages/mobile_icon_pack/src/data_phosphor.pion`
 - **Source**: <https://phosphoricons.com/> / <https://github.com/phosphor-icons/core> (npm `@phosphor-icons/core@2.1.1`)
 - **License**: MIT License
 - **Copyright**: `Copyright (c) 2023 Phosphor Icons`
@@ -362,4 +362,6 @@ SOFTWARE.
 
 - **Inter**: `packages/desktop_tokens/fonts/OFL-Inter.txt`, `packages/mobile_tokens/fonts/OFL-Inter.txt`,
   `packages/playground/fonts/OFL-Inter.txt`
+- **Newsreader, Geist Mono, Plus Jakarta Sans, Space Grotesk, Nunito, Bricolage Grotesque** (subsets, from
+  <https://github.com/google/fonts>): `packages/playground/assets/faces/OFL-*.txt`
   - Copyright 2016 The Inter Project Authors (<https://github.com/rsms/inter>), SIL Open Font License 1.1.

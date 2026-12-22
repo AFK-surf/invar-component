@@ -113,6 +113,9 @@ rm -f "$out/inter.woff2" "$out/inter.woff2.gz" "$out/inter.woff2.br"
 # (the demos' photos: each asked for as it is first drawn, none ahead)
 mkdir -p "$out/photos"
 cp "$pkg/assets/photos/"*.jpg "$out/photos/"
+# (the faces the home page sets its looks in: each asked for as its look is likely next)
+mkdir -p "$out/faces"
+cp "$pkg/assets/faces/"*.woff2 "$out/faces/"
 cp "$pkg/assets/os-x-panther-aqua.jpg" "$out/os-x-panther-aqua.jpg"
 if [ -d "$pkg/assets/brands" ]; then
   mkdir -p "$out/brands"

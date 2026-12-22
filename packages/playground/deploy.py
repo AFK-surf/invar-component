@@ -30,6 +30,8 @@ EXPECTED = {
 # WOFF2, served beside the boot page so its words are set in the face the app's then are, at the app's tracking.
 FACE_WOFF2 = Path(__file__).resolve().parent.parent / 'desktop_tokens' / 'fonts' / 'InterVariable.woff2'
 PHOTOS_DIR = Path(__file__).resolve().parent / 'assets' / 'photos'
+# The faces the home page sets its looks in (WOFF2, each asked for as its look is likely next).
+FACES_DIR = Path(__file__).resolve().parent / 'assets' / 'faces'
 # The #/create Liquid Glass wallpaper (fixed filename matching web.sh; already JPEG-compressed, no .gz/.br twins).
 AQUA_WALLPAPER_JPG = Path(__file__).resolve().parent / 'assets' / 'os-x-panther-aqua.jpg'
 # The site's own icon and the picture a link to it is shown by.
@@ -765,14 +767,14 @@ def prepare_release(root: Path, d: Path, keep_font_preload: bool = False) -> dic
         (d / f'InterVariable.{h12}.woff2').write_bytes(raw)
         manifest['face'] = {'u': f'./InterVariable.{h12}.woff2', 'b': len(raw), 'h': h12}
 
-    # The demos' photos served beside the release (already compressed: no .gz/.br twins)
-    for jpg_dir in (PHOTOS_DIR,):
-        if jpg_dir.is_dir():
-            jpg_out = d / jpg_dir.name
-            jpg_out.mkdir(parents=True, exist_ok=True)
-            for jpg in sorted(jpg_dir.glob('*.jpg')):
-                if not (jpg_out / jpg.name).is_file():
-                    shutil.copy2(jpg, jpg_out / jpg.name)
+    # The demos' photos and the looks' faces served beside the release (already compressed: no .gz/.br twins)
+    for src, kind in ((PHOTOS_DIR, '*.jpg'), (FACES_DIR, '*.woff2')):
+        if src.is_dir():
+            out = d / src.name
+            out.mkdir(parents=True, exist_ok=True)
+            for f in sorted(src.glob(kind)):
+                if not (out / f.name).is_file():
+                    shutil.copy2(f, out / f.name)
 
     # The #/create Liquid Glass wallpaper (fixed filename matching web.sh; already JPEG-compressed, no .gz/.br twins)
     if AQUA_WALLPAPER_JPG.is_file() and not (d / 'os-x-panther-aqua.jpg').is_file():
@@ -912,11 +914,11 @@ def main() -> None:
         for name in EXPECTED:
             assert (src_dir / name).is_file(), f'missing {name} in {src_dir}'
             shutil.copy2(src_dir / name, d / name)
-        for name in ('photos',):
+        for name, kind in (('photos', '*.jpg'), ('faces', '*.woff2')):
             if (src_dir / name).is_dir():
                 (d / name).mkdir(parents=True, exist_ok=True)
-                for jpg in sorted((src_dir / name).glob('*.jpg')):
-                    shutil.copy2(jpg, d / name / jpg.name)
+                for f in sorted((src_dir / name).glob(kind)):
+                    shutil.copy2(f, d / name / f.name)
         if (src_dir / 'os-x-panther-aqua.jpg').is_file():
             shutil.copy2(src_dir / 'os-x-panther-aqua.jpg', d / 'os-x-panther-aqua.jpg')
         src_brands = src_dir / 'brands'
