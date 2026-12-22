@@ -525,9 +525,12 @@ def test_playground_waits_gate():
 
 
 def test_gates_run_the_playground_tests():
-    """`gates.sh --native-only` over a compiler that writes down what it is asked and answers green, or red for one package."""
+    """`gates.sh --native-only` over a compiler that writes down what it is asked and answers green or, as `red` says, with one test red ("1") or none run ("none")."""
     stub = """#!/bin/bash
 echo "$*" >> "$STUB_LOG"
+case " $STUB_RED $* " in
+  *" none test "*) echo '{"ok":true,"passed":0,"failed":0,"total":0,"deps_skipped":0,"tests":[]}'; exit 0 ;;
+esac
 case " $* " in
   *" test "*"packages/playground "*) [ -z "$STUB_RED" ] || { echo '{"ok":false,"passed":1,"failed":1,"total":2,"tests":[{"name":"home: whole","ok":false,"output":"cut"}]}'; exit 1; } ;;
 esac
@@ -565,6 +568,9 @@ esac
         # RED: one of them red
         rc, asked, out = run(scope, red="1")
         assert rc != 0 and "FAIL home: whole" in out, (scope, rc, out)
+        # RED: none of them run
+        rc, asked, out = run(scope, red="none")
+        assert rc != 0 and "No test was run" in out, (scope, rc, out)
     # Elsewhere: not run, and said so
     rc, asked, out = run("all", system="Linux")
     assert rc == 0 and asked == [] and "playground tests: skipped on Linux" in out, (rc, asked, out)
