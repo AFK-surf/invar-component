@@ -56,7 +56,7 @@ def base_fixture():
         # (its words followed, what nobody reads plain: green under `WORDS_FOLLOW`)
         "packages/desktop_ui/src/worded.pion": (
             "pub fn Worded(\n  parent : view::View,\n  label~ : () -> String = fn() { words_here(parent).common.close },\n  id~ : String,\n"
-            "  icon? : String,\n  chosen~ : () -> Array[String],\n  on_pick~ : (String) -> Unit,\n) -> view::View { parent }\n"
+            "  icon? : String,\n  chosen~ : () -> Array[String],\n  picked~ : signals::Signal[Array[Int]],\n  tones~ : Array[ChartTone],\n  on_pick~ : (String) -> Unit,\n) -> view::View { parent }\n"
             "pub fn worded_key(label : String) -> String { \"\\{label} last\" }\n"
             "fn worded_seen(v : view::View) -> Unit { let _ = v.memo(fn() { 1 }, loc=\"worded made here\") }\n"
         ),
@@ -568,6 +568,12 @@ def test_motion_and_curves():
         ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'pub fn CardWords::en() -> CardWords {\n  CardWords::{ close: "Close" }\n}\n'),
         ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'pub fn CardWords::zh() -> CardWords {\n  CardWords::{ close: "关闭" }\n}\n'),
         ("WORDS_NONE_ONCE", "packages/desktop_ui/src/card.pion", 'fn card_note(row : view::View, note : () -> String) -> Unit { let _ = Label(row, text=note).over(view::Live::By(fn() { note() == "" })) }\n'),
+        ("WORDS_TABLE", "packages/desktop_tokens/src/a_card.pion", 'pub let card_none_said : String = "No data"\n'),
+        ("WORDS_TABLE", "packages/desktop_tokens/src/a_card.pion", 'pub fn card_said(c : Int) -> String { "\\{c}% opacity" }\n'),
+        ("ARRAYS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn Card(parent : view::View, rows~ : Array[CardRow]) -> view::View { parent }\n"),
+        # (what the mobile library may leave out is no leave for the desktop's)
+        ("ARRAYS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn Card(parent : view::View, detents~ : Array[Detent]) -> view::View { parent }\n"),
+        ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn Card(parent : view::View, active_icon~ : String) -> view::View { parent }\n"),
         # (a name the list keeps for one component is no other's)
         ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn Card(parent : view::View, leading? : String) -> view::View { parent }\n"),
     ]

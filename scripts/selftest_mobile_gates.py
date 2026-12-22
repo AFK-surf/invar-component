@@ -748,6 +748,14 @@ def test_smooth_arcs_and_press_gate():
         ("VISUAL_PRESSED", "pub fn A(v : view::View) -> Unit {\n  let _ = v.alpha(view::Live::By(fn() {\n    if v.pressed() { 0.5 } else { 1.0 }\n  }))\n}\n"),
         ("HOVER_WITHOUT_PRESS", "pub fn A(v : view::View) -> Unit { let _ = v.ground(view::Live::By(fn() { if v.hovered() { 1L } else { 0L } })) }\n"),
         ("HELD_GATES_PRESS_SHOWN", "pub fn A(v : view::View) -> Unit { let _ = mobile_tokens::way_on(v, fn() { v.window_held() && v.press_shown() }) }\n"),
+        ("WORDS_FOLLOW", "pub fn A(parent : view::View, label~ : String) -> view::View { parent }\n"),
+        ("WORDS_FOLLOW", "pub fn A(parent : view::View, chevron~ : String) -> view::View { parent }\n"),
+        ("ARRAYS_FOLLOW", "pub fn A(parent : view::View, rows~ : Array[ARow]) -> view::View { parent }\n"),
+        ("ARRAYS_FOLLOW", "pub fn A(parent : view::View, tones~ : Array[ATone]) -> view::View { parent }\n"),
+        ("WORDS_NONE_ONCE", 'fn a_note(row : view::View, word : () -> String) -> Unit { let _ = Label(row, text=word).over(view::Live::By(fn() { word() == "" })) }\n'),
+        ("WORDS_NONE_ONCE", 'fn a_note(row : view::View, note : () -> String) -> Unit { if untracked(note) == "" { return }\n () }\n'),
+        ("WORDS_TABLE", 'fn a_close(v : view::View) -> Unit { Label(v, text=fn() { "Close" }) }\n'),
+        ("WORDS_TABLE", "pub fn AWords::zh() -> AWords {\n  AWords::{ close: \"关闭\" }\n}\n"),
     ]
     for code, body in bad_cases:
         with tempfile.TemporaryDirectory() as td:
@@ -788,6 +796,9 @@ def test_smooth_arcs_and_press_gate():
             "}\n"
             "fn a_dashes(n : Int) -> Array[paint::Line] {\n  let out = []\n  for i in 0..<n {\n    out.push(paint::arc_line(0.0, 0.0, 4.0, from=i.to_double(), sweep=0.2, width=1.0, color=0L))\n  }\n  out\n}\n"
             "fn a_take(tol~ : Double) -> Double { tol }\n"
+            "fn a_row_fault(on : Bool) -> String { if on { \"\" } else { \"this row needs on_press\" } }\n"
+            "pub fn AItem::make_key(self : AItem) -> String { \"leaf \\{self.icon} last\" }\n"
+            "pub fn AWorded(parent : view::View, label~ : () -> String = fn() { words_here(parent).common.close }, id~ : String, rows~ : () -> Array[ARow], detents~ : Array[Detent]) -> view::View { parent }\n"
         )
         files[ui + "a_widget_test.pion"] = (
             'test "ok" { let _ = paint::arc(1.0, 1.0, 5.0, from=0.0, sweep=3.0)\n  for i in 0..=4 { let _ = i.to_double().cos() } }\n'

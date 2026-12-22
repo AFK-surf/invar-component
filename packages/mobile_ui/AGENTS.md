@@ -174,20 +174,28 @@ Each component test covers, where it applies: sizes from `docs/mobile/CATALOG.md
 - Pion-JSX components: first parameter `parent : view::View`, return `view::View`, `#render_thread`, `///|` doc comments.
 - Read signals while building only through `untracked`; reactive reads live in `view::Live::By(...)` or `v.reacts(...)`.
 - What a component shows of its data always follows its source; only what belongs to the design (a glyph's name, a tone, a
-  size) may be read once. An array of data is `() -> Array[T]`, its items made through `follow` (`m_follow.pion`: known by
+  size) may be read once (`ARRAYS_FOLLOW_NOT_DATA` in `check_words.py`). An array of data is `() -> Array[T]` (`ARRAYS_FOLLOW`), its items made through `follow` (`m_follow.pion`: known by
   their `id` where they have one, else by their place; `follow_eq` where they can be told apart by what they hold). It is
   read once a change, through `follow_once` where the component asks in more than one place, and never at rest. What
   opens over a screen goes out as it stood, whatever its source says by then (`follow_until`). The component takes a row
   in `m_follow_test.pion`, which holds all of it.
-- A word a component shows or says is `() -> String`, one type and no alias, so it goes on with the language; a plain
-  `String` is what nobody reads (an id, a key, a glyph's name), and a group of a component's own words is
-  `words~ : () -> XWords`. There is one way to say there is no word: `""`. It takes no room and no gap, is said to nobody,
-  and comes and goes with what it follows (`while_said`, `stands_while_said`); a name with another to fall back on is
-  `said_or`, never `untracked(word) != ""`. A word left out (`None`) and one that says `""` are drawn and said alike, to
-  the point, so what asks whether there is one asks `says_word`, never `is Some(_)`; only an `Option` with something to do
-  beside it (a bar's action, a promo's second button) says which shape the component is made in, once. What a host opens (a dialog, a toast) is given its words the same way and goes on with them while it is
-  up. The component takes a row in `m_words_follow_test.pion` (one for its own `XWords` too, in the states
-  that show them), and what it may do without a line in `words_come_and_go_words` there, given by `words_follow_may`.
+- A word a component shows or says is `() -> String`, one type and no alias, so it goes on with the language
+  (`WORDS_FOLLOW`); a plain `String` is what nobody reads (an id, a key, a glyph's name: `WORDS_FOLLOW_NOT_WORDS` in
+  `check_words.py`). There is one way to say there is no word: `""`. It takes no room and no gap, is said to nobody, and
+  comes and goes with what it follows (`while_said`, `stands_while_said`); a name with another to fall back on is
+  `said_or`, never `untracked(word) != ""` (`WORDS_NONE_ONCE`). A word left out (`None`) and one that says `""` are drawn
+  and said alike, to the point, so what asks whether there is one asks `says_word`, never `is Some(_)`; only an `Option`
+  with something to do beside it (a bar's action, a promo's second button) says which shape the component is made in,
+  once. What a host opens (a dialog, a toast) is given its words the same way and goes on with them while it is up. The
+  component takes a row in `m_words_follow_test.pion` (one for its own `XWords` too, in the states that show them), and
+  what it may do without a line in `words_come_and_go_words` there, given by `words_follow_may`.
+- What a component says of its own (`Close`, `No data`, what a screen reader hears) is in the one table `words.pion`, in
+  every language it knows, and is read `words_here(v)` where it is said, never written in the component (`WORDS_TABLE`).
+  An app says its language once at its root (`provide_words`); the library never picks the system's, nor guesses one from
+  the words it is given. A word an app may say itself is `label? : () -> String` with the table's behind it, a group of
+  them `words~ : () -> XWords`. A sentence with a number or a name in it is a function, never joined from pieces. Turning
+  the language lays out once. `m_words_language_test.pion` takes the rows of `m_words_follow_test.pion` in Chinese and
+  fails any English left. The desktop has a table of its own: one thing said by both is said alike in both.
 - Anything pressable has a name (`headless::button`, or `.says(...)`).
 - Non-public top-level names carry their file's prefix, so files in one package never clash.
 
