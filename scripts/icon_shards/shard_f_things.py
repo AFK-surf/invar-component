@@ -177,9 +177,9 @@ def health(add):
 def faces(add):
     ball, eyes = disc(8, 8, 7), [disc(5.5, 6.5, 1), disc(10.5, 6.5, 1)]
 
-    def face(name, mouth, look=eyes, over=()):
+    def face(name, mouth, look=eyes, over=(), gap=None):
         add(name, 'disc', ('C', 0, 0, [(8, 8), (7, 0)]), *plates(0, *look), *plates(1, *mouth), *plates(1, *over), pivots=[(8, 8), (8, 10.5)],
-            solid=(*plates(0, cut(ball, *look, *mouth)), *plates(1)))
+            solid=(*plates(0, cut(ball, *(gap or look), *mouth)), *plates(1)))
     grin = arc(8, 8, 3.25, 150, 30, PEN)
     sulk = arc(8, 13, 3.25, 217, 323, PEN)
     face('smile', [grin])
@@ -190,8 +190,8 @@ def faces(add):
     face('surprised', [disc(8, 11, 1.5)])
     face('angry', [sulk], [bar((8+s*1.25, 7), (8+s*4, 5.5), PEN) for s in (-1, 1)])
     face('star-eyes', [bowl(8, 10.25, 2.5, .5)], [spark(5.5, 6.5, 1.5), spark(10.5, 6.5, 1.5)])
-    shades = ease(join(bar((2, 5.5), (14, 5.5)), box(3.25, 5.5, 7.25, 8.5, [0, 0, 1.5, 1.5]), box(8.75, 5.5, 12.75, 8.5, [0, 0, 1.5, 1.5])))
-    face('cool', [arc(8, 8.25, 3.25, 140, 40, PEN)], [shades])
+    shades = [bar((1.75, 5.5), (14.25, 5.5)), box(3.25, 5.25, 7.25, 8.5, [.25, .25, 1.5, 1.5]), box(8.75, 5.25, 12.75, 8.5, [.25, .25, 1.5, 1.5])]
+    face('cool', [arc(8, 8.25, 3.25, 140, 40, PEN)], shades, gap=[ease(join(*shades))])
     lick = ease(join(bar((4.5, 9.5), (11.5, 9.5), PEN), box(7.5, 9.5, 10.25, 12.5, [0, 0, 1.25, 1.25])))
     face('tongue', [lick])
     hem = [(12, 13, 2), (8, 13, 2), (4, 13, 2)]
@@ -226,12 +226,12 @@ def play(add):
         add(name, 'disc', ('C', 0, 0, [(8, 8), (7, 0)]), *plates(0, *lines), solid=plates(0, ease(cut(ball, *runs))))
     ribs('basketball', [ease(join(bar((8, 1.5), (8, 14.5)), bar((1.5, 8), (14.5, 8)), arc(.5, 8, 4.5, -56, 56), arc(15.5, 8, 4.5, 124, 236)))],
          [bar((8, -1), (8, 17)), bar((-1, 8), (17, 8)), arc(.5, 8, 4.5, -80, 80), arc(15.5, 8, 4.5, 100, 260)])
-    ribs('tennis', [ease(common(arc(x, x, 5.5, a, a+170), disc(8, 8, 6.5))) for x, a in ((1.75, -40), (14.25, 140))], [arc(1.75, 1.75, 5.5, -40, 130), arc(14.25, 14.25, 5.5, 140, 310)])
+    ribs('tennis', [arc(1.75, 1.75, 5.5, 3, 87), arc(14.25, 14.25, 5.5, 183, 267)], [arc(1.75, 1.75, 5.5, -40, 130), arc(14.25, 14.25, 5.5, 140, 310)])
     skin = turn(ease(almond(8, 8, 9.25, 10.5), 1.5), -45)
     lace = ease(join(bar((4.25, 8), (11.75, 8)), *[bar((x, 6), (x, 10)) for x in (6.25, 9.75)]))
     add('football', 'square', *shell(0, skin), *plates(0, turn(lace, -45)), solid=plates(0, cut(skin, turn(lace, -45))))
     disks = [box(3.5, 3, 6.25, 13, .75), box(9.75, 3, 12.5, 13, .75)]
-    ends = [box(1, 5.25, 2.5, 10.75, .5), box(13.5, 5.25, 15, 10.75, .5)]
+    ends = [bar((x, 5.25), (x, 10.75), PEN) for x in (1.75, 14.25)]
     add('dumbbell', 'strip', ('L', 0, 0, [(6, 8), (10, 8)]), *plates(1, *disks, *ends))
     horn = poly([(5.25, 4), (12, 10.75), (1, 15)], [.75, .75, .75])
     bits = [disc(8.5, 2.25, 1), disc(13.75, 7.5, 1), disc(13.75, 2.25, 1)]
@@ -240,7 +240,7 @@ def play(add):
     pent = poly([polar(8, 8, 3, -90+72*i) for i in range(5)], .25)
     seams = [bar(polar(8, 8, 2.5, -90+72*i), polar(8, 8, 6.5, -90+72*i)) for i in range(5)]
     panels = ease(cut(ball, grow(pent), *[bar(polar(8, 8, 2.5, -90+72*i), polar(8, 8, 9, -90+72*i)) for i in range(5)]))
-    add('soccer', 'disc', ('C', 0, 0, [(8, 8), (7, 0)]), *plates(0, ease(join(pent, *seams))), solid=plates(0, pent, panels))
+    add('soccer', 'disc', ('C', 0, 0, [(8, 8), (7, 0)]), *plates(0, pent, *seams), solid=plates(0, pent, panels))
     pennant = poly([(9.5, 1), (15, 3.75), (9.5, 6.5)], [.5, .75, .5])
     add('golf', 'square', *rails(0, trim(chain(circle_arc(11.75, 12.5, 1.75, -90, 90), line((11.75, 14.25), (4.25, 14.25)), circle_arc(4.25, 12.5, 1.75, 90, 270), line((4.25, 10.75), (11.75, 10.75)), closed=True), grow(box(7.25, 1, 8.75, 12, 0), HALO))),
         ('L', 1, 0, [(8, 1.75), (8, 11.75)]), *plates(1, pennant), pivots=[(8, 13), (8, 12)],

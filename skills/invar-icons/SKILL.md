@@ -135,7 +135,8 @@ pulses inside its own frame passed every measurement and looked broken.
 | A plus or cross in a corner is a blot | arms too short | `badges`: a plus of 3, a cross of 3.5 |
 | Crowded or tiny icons in a row | no common size | `stature`, `icon_place` |
 | "Why is this line thinner?" | a second weight of 1 for details, in the renderer and in the line helpers | one pen in `invar.pion`, `Line` in `icon_cut`; `weight` refuses the rest |
-| Bumps on the outside of a ring | a line ran on into its frame and its end came through | `pokes` |
+| One line stays thick in the light setting and thin in the bold one | it was cut as a plate of a fixed width | `plates` inks a `Line` along its axis with the pen, so all lines grow and thin together. Look at the hairline and heavy sheets of every changed icon |
+| Bumps on the outside of a ring, often only in the bold setting | a line ran on into its frame and its end came through | `held` in `icon_place.py` ends it one unit deep; `pokes` measures at the boldest pen |
 | Lines on an object crowd each other | too many of them for the pen | the drawing: one seam of a ball, two ticks and not three |
 | Lines missing in the solid | carved where nothing lies under them | `carved` |
 | "Off" icons read as scribbles | the slash took a wide strip on both sides | the strike in `invar.pion`: joined on one side, one unit of air on the other |

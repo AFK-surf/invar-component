@@ -96,7 +96,7 @@ def house(add):
     add('bench', 'square', *shell(0, back), *planks, solid=(*plates(0, back), *planks))
     pan, tank = poly([(2, 7), (14.75, 7), (13, 11), (9.75, 12), (10.25, 15), (4, 15), (4, 11)], [.75, .75, 2.5, 1, .75, .75, 1]), box(2, 1, 6.75, 9, [1, 1, 0, 0])
     add('toilet', 'square', *shell(0, pan), *rails(0, moored(tank, pan)), solid=plates(0, pan, *behind(tank, pan)))
-    hood, door, post = box(1, 2.5, 15, 10.75, [4, 4, .75, .75]), bend([(4.5, 3.25), (8, 3.25), (8, 10)], [0, 3, 0]), pen((8, 10), (8, 14.25))
+    hood, door, post = box(1, 2.5, 15, 10.75, [4, 4, .75, .75]), bend([(4.75, 3.5), (8, 3.5), (8, 10)], [0, 2.75, 0]), pen((8, 10), (8, 14.25))
     flag = pen((10.75, 6.75), (12, 6.75), part=1)
     add('mailbox', 'square', *shell(0, hood), door, post, flag, pivots=[(8, 13.5), (11.5, 7.5)], solid=(*plates(0, *engraved(hood, flag)), post, *plates(1)))
 
@@ -321,8 +321,8 @@ def things(add):
     add('subtract', 'square', *shell(0, bite), *gone, pivots=[(8, 8), (10.25, 10.25)], solid=(*plates(0, bite), *gone))
     knot = ease(join(disc(4.75, 6.5, 3.75), disc(11.25, 6.5, 3.75), cut(round_((4.75, 6.5, 3.75), (11.25, 6.5, 3.75), (8, 9.5, 4.75)), box(0, 0, 16, 6.5, 0))), .5)
     # Each arm leaves its loop where the loop points at the other side of the ring.
-    a, b = polar(4.75, 6.5, 3, -22.3), (10.5, 12.625)
-    arm = chain(circle_arc(4.75, 6.5, 3, -60, -22.3), line(a, b))
+    a, b = polar(4.75, 6.5, 2.75, -24.1), (10.5, 12.625)
+    arm = chain(circle_arc(4.75, 6.5, 2.75, -55, -24.1), line(a, b))
     ends = [('U', 0, 0, q) for q in (arm, [(16-x, y) for x, y in arm])]
     add('pretzel', 'square', *shell(0, knot), *ends, solid=(*rails(0, moored(knot)), *ends))
     case = box(1.5, 1.5, 14.5, 14.5, 3)

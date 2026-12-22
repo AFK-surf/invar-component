@@ -7,7 +7,8 @@ of the square, as far as the margin of one unit lets it move.
 """
 import math
 
-from icon_quality import outline
+from icon_cut import _at, _length, _split, first, last, rail, segments
+from icon_quality import cubic, outline, segment, within
 
 STEP = .5  # a whole pixel at 2x, so an edge that was sharp stays sharp
 MARGIN = 1.
@@ -65,6 +66,63 @@ def offset(drawing):
 def moved(rows, dx, dy):
     """The same runs a step away. A circle keeps its radius, a ring its radius and its angles."""
     return [(op,part,side,[(x+dx,y+dy) if op not in "CKDHE" or not i else (x,y) for i,(x,y) in enumerate(pts)]) for op,part,side,pts in rows]
+
+
+INNER, OUTER = 1., .5
+
+
+def walls(rows):
+    """The outer edge of every closed frame, sampled."""
+    for op,_,_,pts in rows:
+        if op == "V":
+            yield [cubic(pts[i:i+4],t/12) for i in range(0,len(pts)-1,3) for t in range(12)]
+        elif op == "B":
+            yield list(pts)
+        elif op == "C":
+            yield [(pts[0][0]+pts[1][0]*math.cos(a*math.pi/36),pts[0][1]+pts[1][0]*math.sin(a*math.pi/36)) for a in range(72)]
+
+
+def deep(p, wall):
+    """How far a point lies inside the outer edge of a frame."""
+    return min(segment(p,a,b) for a,b in zip(wall,wall[1:]+wall[:1]))*(1 if within(p,wall) else -1)
+
+
+def held(rows):
+    """Lines end in the wall they meet, neither short of it nor through it.
+
+    A frame keeps its outer edge when the pen grows, and its wall is as thick as
+    the pen. A round end that comes from inside stays covered at every pen from
+    1 to 2 only where it stops one unit deep, and half a unit from outside."""
+    frames = list(walls(rows))
+    out = []
+    for op,part,side,pts in rows:
+        if op in "LGUQA" and pts[0] != pts[-1]:
+            for turned in (False,True):
+                run = pts[::-1] if turned else pts
+                for wall in frames:
+                    now = deep(run[-1],wall)
+                    inner = all(within(p,wall) for p in run[:-1])
+                    goal = INNER if inner else OUTER
+                    if not (0 < now < goal-.01 if inner else goal+.01 < now < 1.5 and not within(run[0],wall)):
+                        continue
+                    path = segments(run) if op in "UQ" else [("L",a,b) for a,b in zip(run,run[1:])]
+                    s = path[-1]
+                    spot = lambda t: _at(s[1],s[2],s[3]+t*s[4]) if s[0] == "A" else (s[1][0]+t*(s[2][0]-s[1][0]),s[1][1]+t*(s[2][1]-s[1][1]))
+                    off = lambda t: deep(spot(t),wall)-goal
+                    turn = next((k/64 for k in range(63,-1,-1) if off(k/64)*off(1) < 0),None)  # the nearest place that is right
+                    if turn is None:
+                        continue
+                    lo,hi = turn,1.
+                    for _ in range(40):
+                        mid = (lo+hi)/2
+                        lo,hi = (lo,mid) if off(mid)*off(1) > 0 else (mid,hi)
+                    if (1-lo)*_length(s) > 1.5:  # it runs along the wall, not into it
+                        continue
+                    path[-1] = _split(s,[lo])[0]
+                    run = rail(path) if op in "UQ" else [first(path[0])]+[last(x) for x in path]
+                pts = run[::-1] if turned else run
+        out.append((op,part,side,pts))
+    return out
 
 
 def placed(drawing):

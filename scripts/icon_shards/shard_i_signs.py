@@ -82,7 +82,7 @@ def devices(add):
         solid=(*plates(0, cut(board, *fans)), *plates(1), pen((1.75, 2.25), (1.75, 14.25)), pen((6, 12.5), (6, 13.75)), pen((11.5, 12.5), (11.5, 13.75))))
     case = box(1, 4.25, 15, 14, 1.5)
     poles = [pen((x, 2.5), (x+2, 2.5)) for x in (3, 11)]
-    signs_ = [bar((3.75, 9), (6.75, 9)), ease(join(bar((9.25, 9), (12.25, 9)), bar((10.75, 7.5), (10.75, 10.5))))]
+    signs_ = [bar((4, 9.125), (7, 9.125)), ease(join(bar((8.25, 9.125), (12.75, 9.125)), bar((10.5, 6.875), (10.5, 11.375))))]
     add('car-battery', 'square', *shell(0, case), *plates(1, *signs_), *poles, pivots=[(8, 14), (8, 9)], solid=(*plates(0, cut(case, *signs_)), *plates(1), *poles))
 
 

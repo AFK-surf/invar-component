@@ -114,30 +114,41 @@ def solid(points):
 
 
 class Line(list):
-    """A line as a shape. As a tool it cuts a gap of AIR; `plates` inks the same
-    line with the pen, so that no drawing has two weights of line."""
-    def __init__(self, gap, inked):
+    """A line as a shape. As a tool it cuts a gap of AIR. `plates` inks the same
+    line with the pen: `runs` are its axes, so it grows and thins with every
+    other line of the set. A line that has become part of a body has no axis
+    left; `inked` is that body with the line at the pen's width."""
+    def __init__(self, gap, inked, runs=None):
         super().__init__(gap)
-        self.inked = inked
+        self.inked, self.runs = inked, runs
 
 
 def inked(shape):
     return shape.inked() if isinstance(shape, Line) else shape
 
 
-def _weigh(w, draw):
-    return draw(w) if w else Line(draw(AIR), lambda: draw(PEN))
+def _weigh(w, draw, *runs):
+    """A line of no given width, or of the pen's, is a `Line`. Any other width is a plate."""
+    return draw(w) if w and w != PEN else Line(draw(w or AIR), lambda: draw(PEN), list(runs))
 
 
 def _lined(op):
-    """What is done to a line is done to its ink."""
+    """What is done to a line is done to its ink and to its axes."""
+    name = op.__name__
+
     @wraps(op)
     def run(shape, *rest, **named):
-        others = [inked(x) for x in rest] if op.__name__ == "join" else rest
+        others = [inked(x) for x in rest] if name == "join" else rest
         if not isinstance(shape, Line):  # a line joined to a body is ink as well
             return op(shape, *others, **named)
-        out = op(shape, *rest, **named)
-        return Line(out, lambda: op(shape.inked(), *others, **named))
+        runs = shape.runs
+        if name == "join":
+            runs = runs+[r for x in rest for r in x.runs] if runs and all(isinstance(x, Line) and x.runs for x in rest) else None
+        elif name in ("shift", "turn", "mirror"):
+            runs = runs and [(kind, [p if kind == "K" and i else op.at(p, *rest, **named) for i, p in enumerate(pts)]) for kind, pts in runs]
+        elif name != "ease":
+            runs = None
+        return Line(op(shape, *rest, **named), lambda: op(shape.inked(), *others, **named), runs)
     return run
 
 
@@ -184,12 +195,14 @@ def round_(*wheels):
 
 def ring(cx, cy, r, w=None):
     """A round line, r to its outside."""
-    return _weigh(w, lambda w: cut(disc(cx, cy, r), disc(cx, cy, r-w)))
+    return _weigh(w, lambda w: cut(disc(cx, cy, r), disc(cx, cy, r-w)), ("U", circle_arc(cx, cy, r-PEN/2, 90, 450)))
 
 
 def bar(p, q, w=None, round_ends=True):
     """A straight line. Its ends stop at p and q, caps included."""
-    return _weigh(w, lambda w: _bar(p, q, w, round_ends))
+    h = PEN/2/max(dist(p, q), PEN)
+    a, b = ((p[0]+t*(q[0]-p[0]), p[1]+t*(q[1]-p[1])) for t in (h, 1-h))
+    return _weigh(w, lambda w: _bar(p, q, w, round_ends), ("K", [a, (PEN/2, 0)]) if dist(a, b) < .01 else ("L", [a, b]))
 
 
 def _bar(p, q, w, round_ends):
@@ -211,7 +224,7 @@ def _bar(p, q, w, round_ends):
 
 def ribbon(points, w=None, round_ends=True):
     """A line along an open cubic chain with tangent joints."""
-    return _weigh(w, lambda w: _ribbon(points, w, round_ends))
+    return _weigh(w, lambda w: _ribbon(points, w, round_ends), ("U", list(points)))
 
 
 def _ribbon(points, w, round_ends):
@@ -259,22 +272,34 @@ def _map(shape, point, turn=0., flip=False):
     return out
 
 
-@_lined
+def _shifted(p, dx, dy=0.):
+    return p[0]+dx, p[1]+dy
+
+
+def _turned(p, angle, about=(8, 8)):
+    c, s = cos(angle*pi/180), sin(angle*pi/180)
+    return (about[0]+c*(p[0]-about[0])-s*(p[1]-about[1]), about[1]+s*(p[0]-about[0])+c*(p[1]-about[1]))
+
+
+def _mirrored(p, x=8.):
+    return 2*x-p[0], p[1]
+
+
 def shift(shape, dx, dy=0.):
-    return _map(shape, lambda p: (p[0]+dx, p[1]+dy))
+    return _map(shape, lambda p: _shifted(p, dx, dy))
 
 
-@_lined
 def turn(shape, angle, about=(8, 8)):
-    a = angle*pi/180
-    c, s = cos(a), sin(a)
-    return _map(shape, lambda p: (about[0]+c*(p[0]-about[0])-s*(p[1]-about[1]),
-                                  about[1]+s*(p[0]-about[0])+c*(p[1]-about[1])), a)
+    return _map(shape, lambda p: _turned(p, angle, about), angle*pi/180)
 
 
-@_lined
 def mirror(shape, x=8.):
-    return _map(shape, lambda p: (2*x-p[0], p[1]), flip=True)
+    return _map(shape, lambda p: _mirrored(p, x), flip=True)
+
+
+for _op, _at_point in ((shift, _shifted), (turn, _turned), (mirror, _mirrored)):
+    _op.at = _at_point
+shift, turn, mirror = _lined(shift), _lined(turn), _lined(mirror)
 
 
 # Cutting.
@@ -577,8 +602,14 @@ def rail(run, closed=False):
 
 
 def plates(part, *shapes):
-    """The loops of some shapes as solid runs of one moving part."""
-    return tuple(("P", part, 0, rail(loop, True)) for shape in shapes for loop in inked(shape))
+    """Some shapes as the ink of one moving part: a body is a solid run, a line is drawn with the pen."""
+    out = []
+    for shape in shapes:
+        if isinstance(shape, Line) and shape.runs:
+            out += [(kind, part, 0, pts) for kind, pts in shape.runs]
+        else:
+            out += [("P", part, 0, rail(loop, True)) for loop in inked(shape)]
+    return tuple(out)
 
 
 def sill(shape, w=None):

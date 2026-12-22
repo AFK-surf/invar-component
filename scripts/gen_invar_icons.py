@@ -10,7 +10,7 @@ from pathlib import Path
 import json
 from gen_desktop_icons import read_map
 from icon_geom import clockwise_shell
-from icon_place import placed
+from icon_place import held, placed
 from icon_quality import carved
 
 from icon_shards import (
@@ -183,6 +183,7 @@ def _drawn():
         filled = carved(solid or parts)
         if filled != (solid or parts):
             solid = filled
+        parts = held(parts)
         # One hinge holds every part, so an object turns as one piece.
         if len(pivots) == 1:
             pivots = list(pivots)*(1+max(p for _,p,*_ in parts))

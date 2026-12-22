@@ -77,8 +77,8 @@ def gear(add):
     add('blender', 'upright', *shell(0, jug), *plates(0, cut(motor, dial)), level, solid=plates(0, *engraved(jug, pen((8, 4.75), (13, 4.75))), cut(motor, dial)))
     wedge = common(poly([(9, 4), (6.5, 4), (0, .5), (0, 12.5), (6.5, 9), (9, 9)], 0), disc(9.5, 6.5, 7))
     add('axe', 'diagonal', *plates(0, lean(ease(cut(wedge, disc(6.25, .25, 3.5), disc(6.25, 12.75, 3.5)), .5))), leaned(0, (9, 2), (9, 15.75)))
-    hairs, stick = [turn(box(8+2.5*i, 5.75, 9.5+2.5*i, 8.75, [.5, .5, .25, .25]), -45) for i in range(3)], leaned(0, (.5, 10.25), (15.5, 10.25), angle=-45)
-    add('toothbrush', 'diagonal', stick, *plates(0, *hairs))
+    hairs, stick = [turn(bar((8.75+2.5*i, 5.5), (8.75+2.5*i, 8.75)), -45) for i in range(3)], leaned(0, (.5, 10.25), (15.5, 10.25), angle=-45)
+    add('toothbrush', 'square', stick, *plates(0, *hairs))
 
 
 def wear(add):
@@ -183,7 +183,7 @@ def small(add):
     add('podium', 'square', *shell(0, ease(steps, .25)), *risers, solid=plates(0, *engraved(ease(steps, .25), *[pen((x, 0), (x, 16)) for x in (5.25, 10.75)])))
     x, bars_ = 1, []
     for i, w in enumerate((1.5, 1.5, 3, 1.5, 1.5)):
-        bars_.append(box(x, 2.25, x+w, 13.75, .25))
+        bars_.append(bar((x+w/2, 2.25), (x+w/2, 13.75)) if w == PEN else box(x, 2.25, x+w, 13.75, .75))
         x += w+1.25
     add('barcode', 'square', *plates(0, *bars_))
     pot = box(3.5, 4.5, 11.75, 14, [3.75, 3.75, 3, 3])

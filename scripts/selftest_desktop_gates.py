@@ -763,6 +763,7 @@ def test_icon_plates():
 def test_icon_ends():
     import icon_cut as ic
     import icon_place
+    from icon_place import held
     import icon_quality as quality
     from check_icon_ir import loose_hinges
 
@@ -790,10 +791,17 @@ def test_icon_ends():
     slot=ic.cut(ic.box(2,2,14,14),rule)
     assert {s[2] for s in slot[1] if s[0]=="A"}=={.5} and quality.weight(drawn(*ic.plates(0,ic.bar((4,8),(12,8),1.))))
     assert not quality.weight(drawn(*ic.plates(0,ic.box(2,2,4,4),ic.box(6,6,7.5,7.5))))
+    # A line keeps its axes for the pen, so it is as bold or as light as the setting.
+    assert [op for op,*_ in ic.plates(0,ic.shift(ic.turn(rule,30),1),hoop,ic.disc(8,8,1))]==["L","U","P"]
+    assert ic.plates(0,rule)[0][3]==[(4.75,8),(11.25,8)] and ic.plates(0,ic.cut(rule,ic.disc(8,8,1)))[0][0]=="P"
     # A line stops inside the wall it meets, or its end is a bump on the outside.
     wall=ic.shell(0,ic.box(2,2,14,14))
-    assert quality.pokes(drawn(*wall,("G",0,0,[(8,2.25),(8,13.25)])))
-    assert not quality.pokes(drawn(*wall,("G",0,0,[(8,2.75),(8,13.25)]))) and not quality.pokes(drawn(*wall,("L",0,0,[(8,1),(8,13.25)])))
+    assert quality.pokes(drawn(*wall,("G",0,0,[(8,2.25),(8,13)])))
+    assert not quality.pokes(drawn(*wall,("G",0,0,[(8,3),(8,13)]))) and not quality.pokes(drawn(*wall,("L",0,0,[(8,1),(8,13)])))
+    # A line drawn a little short or a little deep is brought to its place in the wall.
+    for run,ends in (([(8,2.25),(8,13.75)],[(8,3),(8,13)]),([(8,1),(8,2.75)],[(8,1),(8,2.5)]),([(6,8),(10,8)],[(6,8),(10,8)])):
+        got=held([*wall,("L",0,0,run)])[-1][3]
+        assert all(abs(p-q)<.01 for a,b in zip(got,ends) for p,q in zip(a,b)),got
     # What rocks has one hinge, what moves a mark has a mark, and a mark that swells has room.
     said=lambda word,drawing: list(loose_hinges(f'pub fn icon_gesture(name) {{\n    "probe" => {word}\n}}',{"probe":drawing}))
     body,mark=ic.shell(0,ic.box(2,2,14,14)),lambda r: ic.plates(1,ic.disc(8,8,r))

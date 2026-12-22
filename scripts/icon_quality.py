@@ -270,7 +270,7 @@ MARKS = 6           # separate marks a reader can still count as one object
 DOT = .75           # smallest solid dot, in the 16-unit em
 CORNER = .30        # least softness: corner reach as a part of a frame's short edge
 # Objects that are a set of equal things, or a letter form built from strokes.
-MANY = {"baseball": "stitches", "volleyball": "seams", "loader": "spokes", "helicopter": "rotor, tail and skid", "corn": "kernels", "laurel": "leaves", "comb": "teeth", "blinds": "slats", "octopus": "arms", "bee": "wings and feelers", "crab": "limbs", "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes",
+MANY = {"baseball": "stitches", "soccer": "seams", "volleyball": "seams", "loader": "spokes", "helicopter": "rotor, tail and skid", "corn": "kernels", "laurel": "leaves", "comb": "teeth", "blinds": "slats", "octopus": "arms", "bee": "wings and feelers", "crab": "limbs", "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes",
         "backlog": "dashes", "sun": "rays", "bug": "legs", "cpu": "pins",
         "grip-vertical": "grip", "move": "four heads", "keyboard": "keys",
         "workspace": "windows", "smile-plus": "face", "airdrop": "waves",
@@ -329,6 +329,7 @@ CORNERS = {
 
 
 PEN = 1.5
+HEAVIEST = 2.  # the pen of the bold setting
 TIP = .5
 AIR = .75  # between two plates
 RIM = .75  # between a mark and the frame around it
@@ -748,10 +749,11 @@ def weight(drawing):
 
 
 def pokes(drawing):
-    """A line that ends in the wall around it stops inside that wall. Its round
-    end is half a pen long, so nearer the edge it comes out as a bump."""
+    """A line that ends in the wall around it stops inside that wall at every pen.
+    Its round end is half a pen long, so nearer the edge it comes out as a bump."""
     out = []
-    for runs in {id(r): r for r in (drawing["parts"], drawing["solid"])}.values():
+    # Filled, a line on the object is a gap, and a gap may run through the edge.
+    for runs,ink in ((drawing["parts"],"LGUQA"),(drawing["solid"],"LUA")):
         walls = []
         for op,_,_,pts in runs:
             if op == "V":
@@ -761,15 +763,15 @@ def pokes(drawing):
             elif op == "C":
                 walls.append([(pts[0][0]+pts[1][0]*math.cos(a*math.pi/36),pts[0][1]+pts[1][0]*math.sin(a*math.pi/36)) for a in range(72)])
         for index,(op,_,_,pts) in enumerate(runs):
-            if op not in "LGUQ" or pts[0] == pts[-1]:
+            if op not in ink or pts[0] == pts[-1]:
                 continue
             for end,rest in ((pts[0],pts[1:]),(pts[-1],pts[:-1])):
                 for wall in walls:
                     if not within(end,wall) or not all(within(p,wall) for p in rest):
                         continue
                     left = min(segment(end,p,q) for p,q in zip(wall,wall[1:]+wall[:1]))
-                    if left < PEN/2-.13:
-                        out.append(f"{op}{index} comes {PEN/2-left:.2f} through its frame at {end[0]:.1f},{end[1]:.1f}")
+                    if left < HEAVIEST/2-.15:
+                        out.append(f"{op}{index} comes {HEAVIEST/2-left:.2f} through its frame at {end[0]:.1f},{end[1]:.1f}")
     return out
 
 

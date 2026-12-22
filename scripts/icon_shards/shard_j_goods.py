@@ -36,8 +36,7 @@ def house(add):
     add('pickaxe', 'diagonal', *plates(0, shift(lean(ease(join(pick, box(7.25, 2, 8.75, 15.5, [0, 0, .75, .75])), .25)), -1, 1)))
     chest, clasp = box(1, 5, 15, 14, 1.5), box(6.75, 7.75, 9.25, 11.25, .5)
     handle = bend([(5, 5.5), (5, 2.25), (11, 2.25), (11, 5.5)], [0, 1.25, 1.25, 0])
-    seam = ease(join(bar((1.5, 9.5), (14.5, 9.5), None, False), clasp), .25)
-    add('toolbox', 'square', *shell(0, chest), handle, *plates(0, seam), solid=(*plates(0, *apart(ease(cut(chest, bar((0, 9.5), (6.5, 9.5), AIR, False), bar((9.5, 9.5), (16, 9.5), AIR, False), box(5.75, 6.75, 10.25, 12.25, .5))))), *plates(0, clasp), handle))
+    add('toolbox', 'square', *shell(0, chest), handle, pen((2, 9.5), (14, 9.5)), *plates(0, clasp), solid=(*plates(0, *apart(ease(cut(chest, bar((0, 9.5), (6.5, 9.5), AIR, False), bar((9.5, 9.5), (16, 9.5), AIR, False), box(5.75, 6.75, 10.25, 12.25, .5))))), *plates(0, clasp), handle))
 
     vase = ease(join(disc(8, 9.75, 5), box(5.5, 1.5, 10.5, 7, 0), box(5, 13, 11, 15, 0)), .75)
     add('vase', 'upright', *shell(0, vase), pen((4.5, 1.75), (11.5, 1.75)), *plates(0, bar((4.25, 9.75), (11.75, 9.75))), solid=(*plates(0, *apart(ease(cut(vase, bar((0, 9.75), (16, 9.75)))))), pen((4.5, 1.75), (11.5, 1.75))))
