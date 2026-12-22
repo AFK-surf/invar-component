@@ -29,7 +29,8 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
   7. Presses and pointers: a press shown reads `press_shown()` (`VISUAL_PRESSED`, `HELD_GATES_PRESS_SHOWN`), a hover's
      look shows under a finger too (`HOVER_WITHOUT_PRESS`), what a hover fades in takes presses only while it is seen
      (`HOVER_CLICK_THROUGH`: no transparent control that still catches the click), a hand pointer only on what presses
-     (`CURSOR_ON_STATIC`).
+     (`CURSOR_ON_STATIC`); the focus goes into an overlay and back by `headless::overlay` alone, never handed over in an
+     overlay's file (`OVERLAY_FOCUS`).
   8. Optical & multi-line alignment said once (`OPTICAL_LOCAL_FN`, `OPTICAL_LITERAL_DX`, `OPTICAL_DISC_MISSING`: a
      directional or asymmetric glyph alone in a disc or a square says its `optical=` decision, `OPTICAL_AUTO_STACKED`:
      an `Optical::Auto` glyph is never nudged by hand on top, `MULTILINE_MIDDLE_ALIGN`).
@@ -690,6 +691,27 @@ def check_way_bypass(root):
     return faults
 
 
+# (what makes a file an overlay's: the framework's overlay, or the layer over the window one stands in)
+OVERLAY_RE = re.compile(r"\b(?:headless::overlay|base_overlay_modal|dialog_layer|menu_layer|menu_card|float_host)\s*\(")
+FOCUS_BY_HAND_RE = re.compile(r"\.(ask_focus\s*\(|focused_now\s*\(|focus\s*\(\s*\))")
+
+
+def check_overlay_focus(root):
+    faults = []
+    for _name, rel, path in cl.sources(UI_SRC, root=root):
+        stripped = cl.read_stripped(path)
+        if not OVERLAY_RE.search(stripped):
+            continue
+        for m in FOCUS_BY_HAND_RE.finditer(stripped):
+            call = m.group(1).split("(")[0].strip()
+            faults.append(
+                f"[OVERLAY_FOCUS] {rel}:{_line_at(stripped, m.start())}: `.{call}(` in an overlay's file; `headless::overlay` hands "
+                f"the focus in and back on every opening (`auto_focus`, `return_focus`); where it is to go is said with "
+                f"`focus_opens` / `focus_opens_first`, whom it goes back to with `focus_returns(...).opened_by(...)`"
+            )
+    return faults
+
+
 FIELD_CALL_RE = re.compile(r"\bui::field\s*(\()")
 FIELD_TYPE_ARGS = (("size_by", "field_size_of"), ("line_by", "field_line_of"))
 # (the system's size of words alone, a subtree's own unread: what is measured by it stands still as `WordSize` turns)
@@ -987,6 +1009,7 @@ CHECKS = (
     check_glass,
     check_step_fade_gaps,
     check_way_bypass,
+    check_overlay_focus,
     check_field_type,
     check_curves_and_presses,
     check_optical_governance,
