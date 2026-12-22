@@ -141,7 +141,7 @@ pub fn AppShell(root : view::View, preset~ : signals::Signal[desktop_tokens::Sui
       .lines_up(view::Live::Is(Some(view::Along::Start)))
       let _ = desktop_ui::Title(page, text=fn() { if place.get() == "inbox" { "Inbox" } else { "Drafts" } }, level=3)
       let _ = desktop_ui::Button(page, label=fn() { "Save draft" }, on_press=fn() {
-        let _ = toasts.show("Draft saved", kind=desktop_ui::ToastKind::Success)
+        let _ = toasts.show(fn() { "Draft saved" }, kind=desktop_ui::ToastKind::Success)
       })
     })
     // (window layers last: each draws in the window's root layer, wherever it is put)
@@ -224,23 +224,23 @@ pub fn MemberForm(parent : view::View, on_save~ : (String, String, String) -> Un
       on_save(name.text(), mail.text(), role.get().unwrap_or("viewer"))
     }
   }
-  desktop_ui::Form(parent, label="Member", layout=desktop_ui::FormLayout::Horizontal, on_submit=submit, footer=fn(foot) {
+  desktop_ui::Form(parent, label=fn() { "Member" }, layout=desktop_ui::FormLayout::Horizontal, on_submit=submit, footer=fn(foot) {
     let _ = desktop_ui::Button(foot, label=fn() { "Cancel" }, on_press=fn() { () }, kind=desktop_ui::ButtonKind::Outline)
     let _ = desktop_ui::Button(foot, label=fn() { "Save member" }, on_press=submit)
   }, children=fn(body) {
-    let _ = desktop_ui::FieldGroup(body, title="Identity", description="Shown to the rest of the workspace.", children=fn(g) {
-      let _ = desktop_ui::Field(g, label="Name", required=true, field=name, error=name_error, children=fn(slot) {
-        let _ = desktop_ui::Input(slot, field=name, label="Name", placeholder="Lin Wu", on_change=fn(s) { name_now.set(s) })
+    let _ = desktop_ui::FieldGroup(body, title=fn() { "Identity" }, description=fn() { "Shown to the rest of the workspace." }, children=fn(g) {
+      let _ = desktop_ui::Field(g, label=fn() { "Name" }, required=true, field=name, error=name_error, children=fn(slot) {
+        let _ = desktop_ui::Input(slot, field=name, label=fn() { "Name" }, placeholder=fn() { "Lin Wu" }, on_change=fn(s) { name_now.set(s) })
       })
-      let _ = desktop_ui::Field(g, label="Email", required=true, description="Invitations go here.", field=mail, error=mail_error, children=fn(slot) {
-        let _ = desktop_ui::Input(slot, field=mail, label="Email", placeholder="lin@example.com", leading="mail", clear=true, on_change=fn(s) { mail_now.set(s) })
+      let _ = desktop_ui::Field(g, label=fn() { "Email" }, required=true, description=fn() { "Invitations go here." }, field=mail, error=mail_error, children=fn(slot) {
+        let _ = desktop_ui::Input(slot, field=mail, label=fn() { "Email" }, placeholder=fn() { "lin@example.com" }, leading="mail", clear=true, on_change=fn(s) { mail_now.set(s) })
       })
     })
-    let _ = desktop_ui::FieldGroup(body, title="Access", children=fn(g) {
-      let _ = desktop_ui::Field(g, label="Role", children=fn(slot) {
-        let _ = desktop_ui::Select(slot, label="Role", options=form_roles, value=fn() { role.get() }, on_change=fn(v) { role.set(Some(v)) })
+    let _ = desktop_ui::FieldGroup(body, title=fn() { "Access" }, children=fn(g) {
+      let _ = desktop_ui::Field(g, label=fn() { "Role" }, children=fn(slot) {
+        let _ = desktop_ui::Select(slot, label=fn() { "Role" }, options=form_roles, value=fn() { role.get() }, on_change=fn(v) { role.set(Some(v)) })
       })
-      let _ = desktop_ui::Field(g, label="Notifications", children=fn(slot) {
+      let _ = desktop_ui::Field(g, label=fn() { "Notifications" }, children=fn(slot) {
         let _ = desktop_ui::Switch(slot, label=fn() { "Email me about mentions" }, on=fn() { notify.get() }, on_change=fn(v) { notify.set(v) })
       })
     })
@@ -300,17 +300,17 @@ pub fn ProjectActions(parent : view::View, on_delete~ : () -> Unit) -> view::Vie
     [
       desktop_ui::MenuEntry::header("Project"),
       desktop_ui::MenuEntry::item("Rename…", icon="pencil", mods=[desktop_tokens::KeyMod::Command], key="R", on_press=fn() {
-        rename.show(title="Rename project", message="Links to it keep working.", actions=[
-          desktop_ui::DialogAction::new("Cancel", on_press=fn() { () }),
-          desktop_ui::DialogAction::new("Rename", on_press=fn() { () }, kind=desktop_ui::DialogActionKind::Primary),
+        rename.show(title=fn() { "Rename project" }, message=fn() { "Links to it keep working." }, actions=[
+          desktop_ui::DialogAction::new(fn() { "Cancel" }, on_press=fn() { () }),
+          desktop_ui::DialogAction::new(fn() { "Rename" }, on_press=fn() { () }, kind=desktop_ui::DialogActionKind::Primary),
         ], body=fn(v) {
-          let _ = desktop_ui::Input(v, field=name, label="Project name", size=desktop_tokens::FieldSize::S)
+          let _ = desktop_ui::Input(v, field=name, label=fn() { "Project name" }, size=desktop_tokens::FieldSize::S)
         })
       }),
       desktop_ui::MenuEntry::check("Show completed", checked=fn() { done.get() }, on_toggle=fn(v) { done.set(v) }),
       desktop_ui::MenuEntry::rule(),
       desktop_ui::MenuEntry::item("Delete…", icon="trash", destructive=true, on_press=fn() {
-        confirm.show(title="Delete “Launch plan”?", message="Its 24 files go for good. This can’t be undone.", confirm_label="Delete project", on_confirm=on_delete)
+        confirm.show(title=fn() { "Delete “Launch plan”?" }, message=fn() { "Its 24 files go for good. This can’t be undone." }, confirm_label=fn() { "Delete project" }, on_confirm=on_delete)
       }),
     ]
   }
@@ -320,10 +320,10 @@ pub fn ProjectActions(parent : view::View, on_delete~ : () -> Unit) -> view::Vie
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     .gap(view::Live::By(fn() { desktop_tokens::theme(row).gap(desktop_tokens::sp_8) }))
     // (a tip per control of one group: the next one's shows at once as the pointer goes along the row)
-    let _ = desktop_ui::Tooltip(row, text="Filters", group=tips, children=fn(w) {
+    let _ = desktop_ui::Tooltip(row, text=fn() { "Filters" }, group=tips, children=fn(w) {
       let _ = desktop_ui::IconButton(w, icon="filter", label=fn() { "Filters" }, on_press=fn() { filters.open() })
     })
-    let _ = desktop_ui::Popover(row, open=view_open, label="View options", trigger=fn(t) {
+    let _ = desktop_ui::Popover(row, open=view_open, label=fn() { "View options" }, trigger=fn(t) {
       let _ = desktop_ui::Button(t, label=fn() { "View" }, on_press=fn() { view_open.set(!view_open.get()) }, kind=desktop_ui::ButtonKind::Outline, icon="sliders")
     }, content=fn(card) {
       let _ = desktop_ui::Switch(card, label=fn() { "Show completed" }, on=fn() { done.get() }, on_change=fn(v) { done.set(v) })
@@ -334,11 +334,11 @@ pub fn ProjectActions(parent : view::View, on_delete~ : () -> Unit) -> view::Vie
     })
     // (the modal layers: one of each for the page, opened from anywhere through its host)
     let _ = desktop_ui::Sheet(row, host=filters, title=fn() { "Filters" }, description=fn() { "Narrow the board down." }, actions=[
-      desktop_ui::DialogAction::new("Reset", on_press=fn() { owner.set(None) }),
-      desktop_ui::DialogAction::new("Apply", on_press=fn() { filters.close() }, kind=desktop_ui::DialogActionKind::Primary),
+      desktop_ui::DialogAction::new(fn() { "Reset" }, on_press=fn() { owner.set(None) }),
+      desktop_ui::DialogAction::new(fn() { "Apply" }, on_press=fn() { filters.close() }, kind=desktop_ui::DialogActionKind::Primary),
     ], children=fn(v) {
       // (a select inside a sheet: its card floats over the sheet, Escape closes the card first, then the sheet)
-      let _ = desktop_ui::Select(v, label="Owner", placeholder="Anyone", options=fn() {
+      let _ = desktop_ui::Select(v, label=fn() { "Owner" }, placeholder=fn() { "Anyone" }, options=fn() {
         [desktop_ui::SelectOption::new("ada", "Ada Park"), desktop_ui::SelectOption::new("lin", "Lin Wu")]
       }, value=fn() { owner.get() }, on_change=fn(id) { owner.set(Some(id)) })
     })
@@ -442,23 +442,23 @@ pub fn InvoicesPage(parent : view::View, rows~ : Array[Invoice], weekly~ : () ->
     let _ = page.gap(gap(desktop_tokens::sp_16))
     let _ = page.box(fn(cards : view::View) -> Unit {
       let _ = cards.row(view::Live::Is(true)).gap(gap(desktop_tokens::sp_12))
-      let _ = desktop_ui::MetricCard(cards, label="Billed", value=total, trend=weekly, format=money, change=fn() { 0.124 }, caption="vs last week")
-      let _ = desktop_ui::StatCard(cards, label="Open invoices", value=fn() { rows.length().to_double() }, glyph="file-text")
+      let _ = desktop_ui::MetricCard(cards, label=fn() { "Billed" }, value=total, trend=weekly, format=money, change=fn() { 0.124 }, caption=fn() { "vs last week" })
+      let _ = desktop_ui::StatCard(cards, label=fn() { "Open invoices" }, value=fn() { rows.length().to_double() }, glyph="file-text")
     })
-    let _ = desktop_ui::ChartContainer(page, title="Billed by week", description="Last eight weeks", children=fn(body) {
+    let _ = desktop_ui::ChartContainer(page, title=fn() { "Billed by week" }, description=fn() { "Last eight weeks" }, children=fn(body) {
       let _ = desktop_ui::BarChart(body, data=fn() { [desktop_ui::chart_data("billed", weekly(), label="Billed")] }, categories=fn() { ["W1", "W2", "W3", "W4", "W5", "W6", "W7", "W8"] }, format=money)
     })
     let _ = desktop_ui::DataTable(
       page,
-      label="Invoices",
+      label=fn() { "Invoices" },
       columns=fn() { columns },
       count=fn() { rows.length() },
       row_id=fn(i) { rows[i].id },
       selected=fn() { chosen.get() },
       on_select=fn(ids) { chosen.set(ids) },
-      actions=[desktop_ui::DataTableAction::new("download", "Download", on_press=fn(_i) { () })],
+      actions=[desktop_ui::DataTableAction::new("download", fn() { "Download" }, on_press=fn(_i) { () })],
       page_size=20,
-      placeholder="Filter invoices",
+      placeholder=fn() { "Filter invoices" },
     )
   })
 }
@@ -574,7 +574,7 @@ pub fn AgentChat(
       on_mode=fn(i) { mode.set(i) },
       running~,
       on_stop~,
-      placeholder="Ask the agent",
+      placeholder=fn() { "Ask the agent" },
     )
   })
 }
@@ -619,8 +619,8 @@ pub fn RenameCard(parent : view::View, on_rename~ : (String) -> Unit) -> view::V
   let error = fn() -> Option[String] { if now.get() == "" { Some("Enter a name.") } else { None } }
   <desktop_ui::Card in={parent} style={.CardRaised}>
     <desktop_ui::CardHeader title=>{ "Rename project" } description=>{ "Links to it keep working." } />
-    <desktop_ui::Field label="Name" required field={name} error={error}>
-      <desktop_ui::Input field={name} label="Name" size={desktop_tokens::FieldSize::S} on_change={fn(s : String) { now.set(s) }} invalid=>{ error() is Some(_) } />
+    <desktop_ui::Field label=>{ "Name" } required field={name} error={error}>
+      <desktop_ui::Input field={name} label=>{ "Name" } size={desktop_tokens::FieldSize::S} on_change={fn(s : String) { now.set(s) }} invalid=>{ error() is Some(_) } />
     </desktop_ui::Field>
     <desktop_ui::CardFooter>
       <desktop_ui::Button label=>{ "Cancel" } on_press=>{ () } kind={.Outline} />

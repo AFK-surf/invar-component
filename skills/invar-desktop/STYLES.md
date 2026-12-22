@@ -587,8 +587,8 @@ pub fn TradingDesk(root : view::View, preset~ : signals::Signal[desktop_tokens::
     // (the chosen tab's pill washed with the accent: a role, not a colour)
     let _ = desktop_ui::Tabs(p, labels=fn() { ["Positions", "Orders", "Fills"] }, selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, look=desktop_ui::TabsLook::Pill, tone=desktop_tokens::Tone::Accent)
     let _ = StyledRow(p, children=fn(row) {
-      let _ = desktop_ui::StatCard(row, label="Net exposure", value=fn() { 1284500.0 }, format=desktop_ui::figure_format(prefix="$"), change=fn() { 0.021 })
-      let _ = desktop_ui::StatCard(row, label="Day P&L", value=fn() { -18240.0 }, format=desktop_ui::figure_format(prefix="$", signed=true), change=fn() { -0.014 })
+      let _ = desktop_ui::StatCard(row, label=fn() { "Net exposure" }, value=fn() { 1284500.0 }, format=desktop_ui::figure_format(prefix="$"), change=fn() { 0.021 })
+      let _ = desktop_ui::StatCard(row, label=fn() { "Day P&L" }, value=fn() { -18240.0 }, format=desktop_ui::figure_format(prefix="$", signed=true), change=fn() { -0.014 })
     })
     // (a standing warning: the warning's own solid, its words what reads on it)
     let _ = desktop_ui::Surface(p, kind=desktop_ui::SurfaceKind::Well, tone=desktop_ui::SurfaceTone::Solid(desktop_tokens::Tone::Warning), children=fn(w) {
@@ -874,10 +874,10 @@ import "view"
 
 ///| Asks before archiving, its commit a wash of the danger: a look `DialogActionKind` has no kind for.
 pub fn ask_archive(host : desktop_ui::DialogHost, on_archive~ : () -> Unit) -> Unit {
-  host.show(title="Archive project?", message="You can restore it for 30 days.", actions=[
-    desktop_ui::DialogAction::new("Cancel", on_press=fn() { host.close() }),
+  host.show(title=fn() { "Archive project?" }, message=fn() { "You can restore it for 30 days." }, actions=[
+    desktop_ui::DialogAction::new(fn() { "Cancel" }, on_press=fn() { host.close() }),
     desktop_ui::DialogAction::new(
-      "Archive",
+      fn() { "Archive" },
       on_press=on_archive,
       kind=desktop_ui::DialogActionKind::Primary,
       style=desktop_tokens::ButtonStyle::new(desktop_tokens::Tone::Danger, desktop_tokens::Emphasis::Tinted),
@@ -1024,7 +1024,7 @@ pub fn PlayerHome(root : view::View, preset~ : signals::Signal[desktop_tokens::S
     // (the progress line: played in the brand's own green under a compact knob)
     let _ = p.box(fn(bar : view::View) -> Unit {
       let _ = bar.fills_across(view::Live::Is(true))
-      let _ = desktop_ui::Slider(bar, value=fn() { at.get() }, on_change=fn(v) { at.set(v) }, min=0.0, max=158.0, label="Playback", look=desktop_tokens::SliderLook::Scrubber)
+      let _ = desktop_ui::Slider(bar, value=fn() { at.get() }, on_change=fn(v) { at.set(v) }, min=0.0, max=158.0, label=fn() { "Playback" }, look=desktop_tokens::SliderLook::Scrubber)
     })
   })
 }
@@ -1092,7 +1092,7 @@ fn tool_layer_entries() -> Array[desktop_ui::MenuEntry] {
 fn ToolMeasure(parent : view::View, field~ : ui::Field, letter~ : String, label~ : String) -> view::View {
   parent.box(fn(cell : view::View) -> Unit {
     let _ = cell.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
-    let _ = desktop_ui::Input(cell, field~, label~, size=desktop_tokens::FieldSize::S, mono=true, prefix=fn(v) {
+    let _ = desktop_ui::Input(cell, field~, label=fn() { label }, size=desktop_tokens::FieldSize::S, mono=true, prefix=fn(v) {
       let _ = desktop_ui::Label(v, text=fn() { letter }, ink=desktop_ui::Ink::Tertiary)
     })
   })
@@ -1196,7 +1196,7 @@ pub fn ChatHome(root : view::View, preset~ : signals::Signal[desktop_tokens::Sui
     }
     let _ = p.box(fn(line : view::View) -> Unit {
       let _ = line.fills_across(view::Live::Is(true))
-      let _ = desktop_ui::Input(line, field=draft, placeholder="Message the channel", label="Message")
+      let _ = desktop_ui::Input(line, field=draft, placeholder=fn() { "Message the channel" }, label=fn() { "Message" })
     })
   })
 }
@@ -1286,8 +1286,8 @@ pub fn PayHome(root : view::View, preset~ : signals::Signal[desktop_tokens::Suit
     let _ = desktop_ui::Title(p, text=fn() { "Good morning, Ada" }, level=2)
     let _ = StyledRow(p, children=fn(row) {
       // (a metric's figures take the look's display weight by themselves)
-      let _ = desktop_ui::StatCard(row, label="Balance", value=fn() { 2480.5 }, format=desktop_ui::figure_format(prefix="$", decimals=2))
-      let _ = desktop_ui::StatCard(row, label="Sent this month", value=fn() { 1320.0 }, format=desktop_ui::figure_format(prefix="$"), change=fn() { 0.08 })
+      let _ = desktop_ui::StatCard(row, label=fn() { "Balance" }, value=fn() { 2480.5 }, format=desktop_ui::figure_format(prefix="$", decimals=2))
+      let _ = desktop_ui::StatCard(row, label=fn() { "Sent this month" }, value=fn() { 1320.0 }, format=desktop_ui::figure_format(prefix="$"), change=fn() { 0.08 })
     })
     let _ = StyledRow(p, children=fn(row) {
       // (the call to action: the lime as it is, the brand's deep green on it)
@@ -1390,7 +1390,7 @@ pub fn PlayerAppShell(
       let _ = desktop_ui::Label(bar, text=fn() { "Late Shift — Studio Mix" }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium)
       let _ = bar.box(fn(track : view::View) -> Unit {
         let _ = track.grow(view::Live::Is(1.0))
-        let _ = desktop_ui::Slider(track, value=fn() { at.get() }, on_change=fn(v) { at.set(v) }, min=0.0, max=158.0, label="Now playing", look=desktop_tokens::SliderLook::Scrubber)
+        let _ = desktop_ui::Slider(track, value=fn() { at.get() }, on_change=fn(v) { at.set(v) }, min=0.0, max=158.0, label=fn() { "Now playing" }, look=desktop_tokens::SliderLook::Scrubber)
       })
       let _ = desktop_ui::Button(bar, label=fn() { "Play" }, on_press=fn() { () }, icon="play", size=desktop_ui::ButtonSize::S)
     })

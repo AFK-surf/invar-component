@@ -337,7 +337,7 @@ is optional.
 
 ```pion
 // a_notice.pion
-NoticeAction::new(label : String, run : () -> Unit, kind~ : NoticeActionKind = NoticeActionKind::Secondary) -> NoticeAction
+NoticeAction::new(label : () -> String, run : () -> Unit, kind~ : NoticeActionKind = NoticeActionKind::Secondary) -> NoticeAction
 
 // accordion.pion
 AccordionItem::new(id : String, title : String, disabled~ : Bool = false) -> AccordionItem
@@ -352,7 +352,7 @@ billing_item(key : String, line : Int, start : Double, end : Double, status~ : B
 breakdown_item(key : String, value : Double, label~ : String = "", tone? : ChartTone) -> BreakdownItem
 
 // calendar.pion
-CalendarPreset::new(label : String, range : (headless_core::CalDate) -> headless_core::DateRange) -> CalendarPreset
+CalendarPreset::new(label : () -> String, range : (headless_core::CalDate) -> headless_core::DateRange) -> CalendarPreset
 
 // change_summary.pion
 ChangeValue::new(title : String, detail~ : String = "", icon? : String) -> ChangeValue
@@ -388,8 +388,8 @@ CopyWords::zh() -> CopyWords
 
 // command.pion
 CommandItem::new(key : String, label : String, group~ : String = "", glyph~ : String = "", keywords~ : Array[String] = [], mods~ : Array[desktop_tokens::KeyMod] = [], shortcut~ : String = "", disabled~ : Bool = false, detail~ : String = "", mark~ : (String, String) = ("", "")) -> CommandItem
-CommandScopes::new(names : () -> Array[String], selected~ : () -> Int, on_select~ : (Int) -> Unit, label~ : String = "Scope") -> CommandScopes
-CommandFoot::new(hints~ : Array[(String, String)] = [], tally~ : (Int) -> String = fn(_n) { "" }) -> CommandFoot
+CommandScopes::new(names : () -> Array[String], selected~ : () -> Int, on_select~ : (Int) -> Unit, label~ : () -> String = fn() { "Scope" }) -> CommandScopes
+CommandFoot::new(hints~ : () -> Array[(String, String)] = fn() { [] }, tally~ : (Int) -> String = fn(_n) { "" }) -> CommandFoot
 
 // composer_extras.pion
 PollDraft::new(question~ : String = "", options~ : Array[String] = [], multiple~ : Bool = false) -> PollDraft
@@ -399,13 +399,13 @@ DataItem::new(label : String, value : DataValue) -> DataItem
 
 // data_table.pion
 DataColumn::new(id : String, title : String, cell~ : (Int) -> String, align~ : TableAlign = TableAlign::Start, width? : Double, grow~ : Double = 1.0, sortable~ : Bool = true, hideable~ : Bool = true, compare? : (Int, Int) -> Int) -> DataColumn
-DataTableAction::new(glyph : String, label : String, on_press~ : (Int) -> Unit) -> DataTableAction
+DataTableAction::new(glyph : String, label : () -> String, on_press~ : (Int) -> Unit) -> DataTableAction
 
 // decision_table.pion
 DecisionRule::new(id : String, conditions~ : Array[String], actions~ : Array[String], confidence~ : Double = 1.0, hits~ : Int = 0) -> DecisionRule
 
 // dialog.pion
-DialogAction::new(label : String, on_press~ : () -> Unit, kind~ : DialogActionKind = DialogActionKind::Secondary, style? : desktop_tokens::ButtonStyle) -> DialogAction
+DialogAction::new(label : () -> String, on_press~ : () -> Unit, kind~ : DialogActionKind = DialogActionKind::Secondary, style? : desktop_tokens::ButtonStyle) -> DialogAction
 
 // dropzone.pion
 MediaItem::new(id : String, name~ : String, src~ : String = "", progress~ : Double = -1.0) -> MediaItem
@@ -429,7 +429,7 @@ DiffWords::zh() -> DiffWords
 DiffRevision::new(key : String, title~ : String, author~ : String = "", when~ : String = "", added~ : Int = 0, removed~ : Int = 0) -> DiffRevision
 
 // item.pion
-ItemAction::new(glyph : String, label : String, on_press : () -> Unit) -> ItemAction
+ItemAction::new(glyph : String, label : () -> String, on_press : () -> Unit) -> ItemAction
 Person::new(id : String, name : String, detail : String) -> Person
 
 // m_agent.pion
@@ -506,7 +506,7 @@ EmailWords::zh() -> EmailWords
 SelectOption::new(value : String, label : String, icon~ : String = "", group~ : String = "", disabled~ : Bool = false) -> SelectOption
 
 // share_dialog.pion
-ShareAction::new(label : String, icon~ : String, on_press~ : () -> Unit) -> ShareAction
+ShareAction::new(label : () -> String, icon~ : String, on_press~ : () -> Unit) -> ShareAction
 
 // sidebar.pion
 SidebarItem::new(id : String, label : String, icon~ : String = "", badge~ : String = "", items~ : Array[SidebarItem] = [], unread~ : Bool = false, avatar? : AvatarContent, avatar_shape~ : desktop_tokens::AvatarShape = desktop_tokens::AvatarShape::Rounded, folded~ : Bool = false, guide~ : Bool = false) -> SidebarItem
@@ -543,15 +543,15 @@ window's root wherever it is put, so nothing that clips its parent cuts it.
 ```pion
 // alert_dialog.pion
 AlertDialogHost::new() -> AlertDialogHost
-AlertDialogHost::show(self : AlertDialogHost, title~ : String, message~ : String = "", confirm_label~ : String, on_confirm~ : () -> Unit, cancel_label~ : String = "Cancel", on_cancel~ : () -> Unit = fn() { () }, destructive~ : Bool = true, icon? : String) -> Unit
+AlertDialogHost::show(self : AlertDialogHost, title~ : () -> String, message~ : () -> String = fn() { "" }, confirm_label~ : () -> String, on_confirm~ : () -> Unit, cancel_label~ : () -> String = fn() { "Cancel" }, on_cancel~ : () -> Unit = fn() { () }, destructive~ : Bool = true, icon? : String) -> Unit
 AlertDialogHost::close(self : AlertDialogHost) -> Unit
 AlertDialogHost::is_open(self : AlertDialogHost) -> Bool
 
 // dialog.pion
 DialogHost::new() -> DialogHost
-DialogHost::show(self : DialogHost, title~ : String, message~ : String = "", detail~ : Array[(String, String)] = [], actions~ : Array[DialogAction], close_label~ : String = "Close", body? : (view::View) -> Unit, size~ : desktop_tokens::DialogSize = desktop_tokens::DialogSize::Standard) -> Unit
-DialogHost::set_message(self : DialogHost, message : String) -> Unit
-DialogHost::set_detail(self : DialogHost, detail : Array[(String, String)]) -> Unit
+DialogHost::show(self : DialogHost, title~ : () -> String, message~ : () -> String = fn() { "" }, detail~ : () -> Array[(String, String)] = fn() { [] }, actions~ : Array[DialogAction], close_label~ : () -> String = fn() { "Close" }, body? : (view::View) -> Unit, size~ : desktop_tokens::DialogSize = desktop_tokens::DialogSize::Standard) -> Unit
+DialogHost::set_message(self : DialogHost, message : () -> String) -> Unit
+DialogHost::set_detail(self : DialogHost, detail : () -> Array[(String, String)]) -> Unit
 DialogHost::close(self : DialogHost) -> Unit
 DialogHost::is_open(self : DialogHost) -> Bool
 
@@ -578,9 +578,9 @@ MessageScrollerHost::bring(self : MessageScrollerHost, key : String, glide~ : Bo
 MessageScrollerHost::at_end(self : MessageScrollerHost) -> Bool
 
 // morph_tray.pion
-TrayStep::new(key : String, title~ : String, wide~ : Bool = false, answers~ : Array[DialogAction] = [], build~ : (view::View, TrayHost) -> Unit) -> TrayStep
+TrayStep::new(key : String, title~ : () -> String, wide~ : Bool = false, answers~ : Array[DialogAction] = [], build~ : (view::View, TrayHost) -> Unit) -> TrayStep
 TrayHost::new() -> TrayHost
-TrayHost::open(self : TrayHost, first : TrayStep, close_label~ : String = "Close", back_label~ : String = "Back") -> Unit
+TrayHost::open(self : TrayHost, first : TrayStep, close_label~ : () -> String = fn() { "Close" }, back_label~ : () -> String = fn() { "Back" }) -> Unit
 TrayHost::push(self : TrayHost, step : TrayStep) -> Unit
 TrayHost::replace(self : TrayHost, step : TrayStep) -> Unit
 TrayHost::back(self : TrayHost) -> Unit
@@ -590,7 +590,7 @@ TrayHost::step(self : TrayHost) -> Option[String]
 
 // share_dialog.pion
 ShareDialogHost::new() -> ShareDialogHost
-ShareDialogHost::show(self : ShareDialogHost, title~ : String = "Share", message~ : String = "", link~ : String, actions~ : Array[ShareAction] = [], copy_label~ : String = "Copy link") -> Unit
+ShareDialogHost::show(self : ShareDialogHost, title~ : () -> String = fn() { "Share" }, message~ : () -> String = fn() { "" }, link~ : () -> String, actions~ : Array[ShareAction] = [], copy_label~ : () -> String = fn() { "Copy link" }) -> Unit
 ShareDialogHost::close(self : ShareDialogHost) -> Unit
 ShareDialogHost::is_open(self : ShareDialogHost) -> Bool
 ShareDialogHost::copied(self : ShareDialogHost) -> Bool
@@ -603,7 +603,7 @@ SheetHost::is_open(self : SheetHost) -> Bool
 
 // sonner.pion
 SonnerHost::new(key~ : String = "sonner") -> SonnerHost
-SonnerHost::show(self : SonnerHost, title : String, kind~ : ToastKind = ToastKind::Plain, description~ : String = "", action? : NoticeAction, ms? : Double, id~ : String = "") -> String
+SonnerHost::show(self : SonnerHost, title : () -> String, kind~ : ToastKind = ToastKind::Plain, description~ : () -> String = fn() { "" }, action? : NoticeAction, ms? : Double, id~ : String = "") -> String
 SonnerHost::dismiss(self : SonnerHost, id : String) -> Unit
 SonnerHost::dismiss_all(self : SonnerHost) -> Unit
 SonnerHost::all(self : SonnerHost) -> Array[ToastSpec]
