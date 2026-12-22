@@ -121,7 +121,7 @@ pub fn MyApp(parent : view::View) -> view::View {
         on_select=fn(i) { tab.set(i) },
         presence~,
         // (the action circle beside the tab capsule: the app's one main action, here a task in a sheet)
-        action=("plus", "New reminder", fn() { sheet.open() }),
+        action=("plus", fn() { "New reminder" }, fn() { sheet.open() }),
         page=fn(col : view::View, i : Int) -> Unit {
           scrolls[i].find(col)
           // (the room the large title takes; the shell's column already clears the status bar)
@@ -144,7 +144,7 @@ pub fn MyApp(parent : view::View) -> view::View {
       })
     }, page=fn(v : view::View, title : String) -> Unit { my_pushed_page(v, stack, title, dialog, toast) })
     // (overlays last: on top, and first in line for the system's Back)
-    my_edit_sheet(root, sheet, presence, menu, fn(name) { toast.show(mobile_ui::ToastKind::Success, "Saved \{name}") })
+    my_edit_sheet(root, sheet, presence, menu, fn(name) { toast.show(mobile_ui::ToastKind::Success, fn() { "Saved \{name}" }) })
     let _ = mobile_ui::ContextMenu(root, host=menu)
     let _ = mobile_ui::ConfirmationDialog(root, host=dialog)
     let _ = mobile_ui::ToastOverlay(root, host=toast)
@@ -191,7 +191,7 @@ fn my_pushed_page(v : view::View, stack : nav::NavController[String], title : St
     })
   })
   let _ = mobile_ui::NavBar(v, title=fn() { title }, mode=mobile_ui::TitleMode::Large, scrolled=fn() { sc.drawn_now() }, scroll=fn() { Some(sc) }, room~, leading=fn(l : view::View) -> Unit {
-    let _ = mobile_ui::IconButton(l, icon="chevron-left", label="Back", on_press=fn() { let _ = stack.pop() })
+    let _ = mobile_ui::IconButton(l, icon="chevron-left", label=fn() { "Back" }, on_press=fn() { let _ = stack.pop() })
   })
 }
 ```
@@ -216,14 +216,14 @@ fn my_edit_sheet(root : view::View, sheet : mobile_ui::SheetHost, presence : mob
   let repeat = signals::signal(0)
   let repeats = ["Never", "Daily", "Weekly"]
   let _ = mobile_ui::Sheet(root, host=sheet, presence~, head=fn(hd : view::View) -> Unit {
-    let _ = mobile_ui::SheetHead(hd, title=fn() { "New reminder" }, on_close=fn() { sheet.close() }, confirm=("Save", fn() {
+    let _ = mobile_ui::SheetHead(hd, title=fn() { "New reminder" }, on_close=fn() { sheet.close() }, confirm=(fn() { "Save" }, fn() {
       on_save(name.text())
       sheet.close()
     }))
   }, content=fn(c : view::View) -> Unit {
     let _ = mobile_ui::SheetGroups(c, children=fn(w : view::View) -> Unit {
-      let _ = mobile_ui::WellGroup(w, label="Reminder", children=fn(g : view::View) -> Unit {
-        let _ = mobile_ui::TextField(g, field=name, placeholder="Name", label="Name", style=mobile_ui::FieldStyle::InRow)
+      let _ = mobile_ui::WellGroup(w, label=fn() { "Reminder" }, children=fn(g : view::View) -> Unit {
+        let _ = mobile_ui::TextField(g, field=name, placeholder=fn() { "Name" }, label=fn() { "Name" }, style=mobile_ui::FieldStyle::InRow)
         let _ = mobile_ui::WellRow(g, title=fn() { "Notify me" }, icon="bell", trailing=fn(e : view::View) -> Unit {
           let _ = mobile_ui::Toggle(e, label=fn() { "Notify me" }, on=fn() { notify.get() }, on_change=fn(now) { notify.set(now) })
         })
@@ -255,10 +255,10 @@ a toast. A question that must be answered and cannot be waved off is an `Alert` 
 ```pion
 ///| Asks, then runs `gone` and says so.
 fn my_ask_delete(dialog : mobile_ui::DialogHost, toast : mobile_ui::ToastHost, gone : () -> Unit) -> Unit {
-  dialog.show(title="Delete this item?", message="This cannot be undone.", actions=fn() { [
+  dialog.show(title=fn() { "Delete this item?" }, message=fn() { "This cannot be undone." }, actions=fn() { [
     mobile_ui::DialogAction::new("Delete", destructive=true, on_press=fn() {
       gone()
-      toast.show(mobile_ui::ToastKind::Success, "Item deleted")
+      toast.show(mobile_ui::ToastKind::Success, fn() { "Item deleted" })
     }),
   ] })
 }
@@ -297,11 +297,11 @@ pub fn MyInbox(parent : view::View) -> view::View {
           r,
           host=swipes,
           label=fn() { "Conversation \{key()}" },
-          leading=fn() { [mobile_ui::swipe_action(label="Pin", icon="bookmark", tone=mobile_ui::SwipeActionTone::SwipePositive, on_press=fn() { toast.show(mobile_ui::ToastKind::Note, "Pinned") })] },
+          leading=fn() { [mobile_ui::swipe_action(label="Pin", icon="bookmark", tone=mobile_ui::SwipeActionTone::SwipePositive, on_press=fn() { toast.show(mobile_ui::ToastKind::Note, fn() { "Pinned" }) })] },
           trailing=fn() { [mobile_ui::swipe_action(label="Archive", icon="archive", tone=mobile_ui::SwipeActionTone::SwipeAccent, on_press=fn() {
             let gone = signals::untracked(key)
             ids.set(my_without(ids.untracked(), gone))
-            toast.show(mobile_ui::ToastKind::Success, "Archived")
+            toast.show(mobile_ui::ToastKind::Success, fn() { "Archived" })
           })] },
           children=fn(row : view::View) -> Unit {
             let _ = mobile_ui::ListRow(row, title=fn() { "Conversation \{key()}" }, subtitle=fn() { "Last message, one line" }, on_press=fn() { () })
@@ -312,7 +312,7 @@ pub fn MyInbox(parent : view::View) -> view::View {
     let _ = mobile_ui::PullToRefresh(root, scroll=sc, refreshing=fn() { refreshing.get() }, on_refresh=fn() {
       refreshing.set(true)
       let _ = root.at_moment(root.cause_at() + 1000.0, fn() { refreshing.set(false) })
-    }, top~, label="Refreshing conversations")
+    }, top~, label=fn() { "Refreshing conversations" })
     let _ = mobile_ui::NavBar(root, title=fn() { "Inbox" }, scrolled=fn() { sc.drawn_now() })
     let _ = mobile_ui::ToastOverlay(root, host=toast)
   })
@@ -355,9 +355,9 @@ fn my_menus(root : view::View, col : view::View) -> Unit {
   let menu = mobile_ui::MenuHost::new()
   let sort = signals::signal(0)
   let _ = mobile_ui::PageInset(col, children=fn(d : view::View) -> Unit {
-    let _ = mobile_ui::PopUpButton(d, host=menu, label="Sort by", options=fn() { ["Newest", "Oldest", "Name"] }, chosen=fn() { sort.get() }, on_choose=fn(i) { sort.set(i) })
+    let _ = mobile_ui::PopUpButton(d, host=menu, label=fn() { "Sort by" }, options=fn() { ["Newest", "Oldest", "Name"] }, chosen=fn() { sort.get() }, on_choose=fn(i) { sort.set(i) })
     let _ = mobile_ui::Gap(d, step=mobile_tokens::Spacing::Xl)
-    let _ = mobile_ui::ContextMenuTrigger(d, host=menu, label="Note", items=fn() {
+    let _ = mobile_ui::ContextMenuTrigger(d, host=menu, label=fn() { "Note" }, items=fn() {
       [
         mobile_ui::MenuItem::new("Copy", on_press=fn() { () }, icon="copy"),
         mobile_ui::MenuItem::new("Delete", on_press=fn() { () }, icon="trash", destructive=true, section=true),
@@ -394,7 +394,7 @@ pub fn MyChat(parent : view::View) -> view::View {
     })
     let _ = mobile_ui::NavBar(root, title=fn() { "Assistant" }, subtitle=fn() { "Quick answers" }, scrolled=fn() { sc.drawn_now() })
     let _ = mobile_ui::EasingEdge(root, top=false, height=0.0, reach=tail, past=fn() { mobile_ui::scroll_past_foot(sc) })
-    let _ = mobile_ui::Composer(root, field~, placeholder="Ask anything", on_add=fn() { () }, on_send=fn(s : String) {
+    let _ = mobile_ui::Composer(root, field~, placeholder=fn() { "Ask anything" }, on_add=fn() { () }, on_send=fn(s : String) {
       let all = said.untracked().copy()
       all.push(s)
       said.set(all)
