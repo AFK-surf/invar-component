@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Unified architecture gate orchestrator for invar-component (Desktop + Mobile).
 
-Always runs `scripts/check_cross_paradigm.py` (zero-waiver Desktop/Mobile isolation), then dispatches to
+Always runs `scripts/check_cross_paradigm.py` (zero-waiver Desktop/Mobile isolation) and
+`scripts/check_followed_size.py` (no size read where only what is followed may be), then dispatches to
 `scripts/check_desktop_arch.py` and/or `scripts/check_mobile_arch.py` according to `--scope`. What both libraries are
 held to alike is here, once: the system is read in one file of each, `platform.pion` of its tokens (`PLATFORM_READ`: any
 other `ui::platform` or `ui::keys_system` in tokens, components or pages; a component asks `platform_now`).
@@ -19,6 +20,7 @@ if SCRIPT_DIR not in sys.path:
 
 import check_cross_paradigm as cross
 import check_desktop_arch as d_arch
+import check_followed_size as followed
 import check_mobile_arch as m_arch
 
 ROOT = os.path.dirname(SCRIPT_DIR)
@@ -44,6 +46,8 @@ def platform_read_faults(root, side):
 def check_arch(root=ROOT, scope="all"):
     rc = 0
     if cross.check_cross_paradigm(root=root) != 0:
+        rc = 1
+    if followed.check_followed_size(root=root) != 0:
         rc = 1
     if scope in ("all", "desktop"):
         if d_arch.check_arch(root=root) != 0:
