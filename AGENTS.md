@@ -49,6 +49,8 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
   (`scripts/check_followed_size.py`: `SIZE_NOT_FOLLOWED`). What the layout can work out is said to it (`grow`,
   `min_height_share`), what is made by its room is made in it (`by_room`), what is left reads `laid_size_told()`. The gate
   sees what is written straight in the followed function, not in a closure it calls: that one is yours to mind.
+- In `on_layout`, never `laid_size()` or another that lays the tree out again to answer (`SIZE_LAID_AGAIN`): a page of
+  a hundred that ask so is laid out a hundred times. Follow `laid_size_told()`, or ask the desktop's `size_laid(v)`.
 - Anything pressable has a name (`headless::button`, or `.says(...)`).
 - Non-public top-level names carry their file's prefix, so files in one package never clash.
 

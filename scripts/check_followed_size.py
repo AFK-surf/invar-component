@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A size read where only what is followed may be: `[SIZE_NOT_FOLLOWED]`, desktop and mobile alike.
+"""How big a thing is, read where it may not be: `[SIZE_NOT_FOLLOWED]`, `[SIZE_LAID_AGAIN]`, desktop and mobile alike.
 
 `View::laid_size()`, `rect()`, `placed_window_now()` and `laid_place_now()` say how a thing is laid out at the moment they
 are asked, and tell nobody when that changes: right in an event's handler, wrong in what is asked again only as what it
@@ -10,6 +10,11 @@ Faulted: such a reading written straight in a followed function: `view::Live::By
 `.reacts(...)`, `memo_by(...)`, `signals::computed...(...)`, `ink_by=fn() { ... }`. Say instead what the layout works out
 by itself (`grow`, `min_height_share`), the room given (`by_room`: `Room::width`, `Room::height`), or `laid_size_told()`.
 A reading of one moment, meant so, is said so: `signals::untracked(fn() { v.laid_size() })`.
+
+`[SIZE_LAID_AGAIN]`: `laid_size()`, `laid_window_now()` or `laid_place_now()` written straight in what `.on_layout(...)`
+is told by. Each lays the tree out as it is now, so once another's `on_layout` has set what the layout reads, each that
+asks lays the whole tree out again: a page of a hundred, a hundred layouts. `untracked` is no way round it. Say instead
+what the layout just done told: `laid_size_told()`, followed in place of `on_layout`, or the desktop's `size_laid(v)`.
 
 Not seen: a reading in a closure or a function that a followed one calls (nothing in the text says who calls it).
 
@@ -31,6 +36,8 @@ FOLLOWED_RE = re.compile(
     r"(?:\bLive::By\s*\(|\.\s*reacts\s*\(|\bmemo_by\s*\(|\bsignals::computed\w*\s*\(|\bink_by\s*=)\s*(?=fn\s*\()"
 )
 READ_RE = re.compile(r"\.\s*(laid_size|rect|placed_window_now|laid_place_now)\s*\(\s*\)")
+ON_LAYOUT_RE = re.compile(r"\.\s*on_layout\s*\(\s*(?=fn\s*\()")
+LAYS_RE = re.compile(r"\.\s*(laid_size|laid_window_now|laid_place_now)\s*\(\s*\)")
 UNTRACKED_RE = re.compile(r"\buntracked\s*\(")
 PAIRS = {"(": ")", "[": "]", "{": "}"}
 
@@ -72,6 +79,17 @@ def size_faults(root=ROOT):
                 faults.append(
                     f"[SIZE_NOT_FOLLOWED] {rel}:{line}: `{read}()` in a followed function is never told again as it changes: "
                     f"`grow` / `min_height_share`, `by_room`, or `laid_size_told()` (one moment's, meant so: `signals::untracked`)"
+                )
+            again = set()
+            for m in ON_LAYOUT_RE.finditer(text):
+                body = text.find("{", _end(text, text.index("(", m.end())))
+                if body >= 0:
+                    again.update((r.start(), r.group(1)) for r in LAYS_RE.finditer(text, body, _end(text, body)))
+            for at, read in sorted(again):
+                line = text.count("\n", 0, at) + 1
+                faults.append(
+                    f"[SIZE_LAID_AGAIN] {rel}:{line}: `{read}()` in `on_layout` lays the whole tree out again, once for each "
+                    f"that asks: `laid_size_told()`, or the desktop's `size_laid(v)` made beside it"
                 )
     return faults
 
