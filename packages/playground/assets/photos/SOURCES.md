@@ -31,6 +31,7 @@ are listed so that each can be checked.
 | `face-sam.jpg` | Portrait of Mary Wise, c. 1774 | Thomas Gainsborough (British, 1727–1788) | <https://clevelandart.org/art/1944.82> | CC0 |
 | `fjord.jpg` | Beiarkjeften | Kefi | <https://commons.wikimedia.org/wiki/File:Beiarkjeften.jpg> | CC0 |
 | `glacier.jpg` | Rock Glacier (50324160972) | Glacier National Park (U.S. National Park Service) | <https://commons.wikimedia.org/wiki/File:Rock_Glacier_(50324160972).jpg> | Public domain (U.S. National Park Service) |
+| `glacier-large.jpg` | Rock Glacier (50324160972), larger | Glacier National Park (U.S. National Park Service) | <https://commons.wikimedia.org/wiki/File:Rock_Glacier_(50324160972).jpg> | Public domain (U.S. National Park Service) |
 | `hills.jpg` | Golden Gate Hills | Dimitrios Savva, Jarod Guest | <https://polyhaven.com/a/golden_gate_hills> | CC0 |
 | `lake.jpg` | Hebgen Lake at dawn 01 | Z3lvs | <https://commons.wikimedia.org/wiki/File:Hebgen_Lake_at_dawn_01.jpg> | CC0 |
 | `loft.jpg` | Photo Studio London Hall | Sergej Majboroda | <https://polyhaven.com/a/photo_studio_london_hall> | CC0 |
