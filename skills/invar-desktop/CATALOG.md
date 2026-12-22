@@ -187,7 +187,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
 | **`Table`**<br>`table.pion` | `children` | `label`, `density`, `rules`, `row_style` | A small structured table (`density` unsaid the suite's, `TableDensity::FromSuite`: a workspace's 50pt rows, a media app's 56pt under spaced capitals) written part by part (`TableHeader`, `TableBody`, `TableFooter`, `TableRow`, `TableHead`, `TableCell`, `TableCaption`). A column of a share is never under `table_share_least`: a narrower table pans across. | More than a screenful, sorting or selection (`DataTable`). |
-| **`DataTable`**<br>`data_table.pion` | `label`, `columns`, `count`, `row_id` | `selected`, `on_select`, `actions`, `page_size`, `body_h`, `search`, `placeholder` | Any real data set: windowed rows, sort, filter, column toggles, selection, row actions, paging. | A dozen static rows (`Table`); key/value facts (`DataList`). |
+| **`DataTable`**<br>`data_table.pion` | `label`, `columns`, `count`, `row_id` | `selected`, `on_select`, `actions`, `page_size`, `body_h`, `search`, `placeholder`, `scroll` | Any real data set: windowed rows, sort, filter, column toggles, selection, row actions, paging. | A dozen static rows (`Table`); key/value facts (`DataList`). |
 | **`DecisionTable`**<br>`decision_table.pion` | `label`, `conditions`, `actions`, `rules` | `selected`, `on_select`, `confidence`, `hits` | Rules as conditions × actions with confidence and hits. | Generic data. |
 | **`ReorderList`**<br>`reorder_list.pion` | `label`, `items`, `on_move` | `detail`, `disabled` | A list reordered by drag or keys. | A ranking with numbered badges (`RerankList`). |
 | **`RerankList`**<br>`reorder_list.pion` | `label`, `items`, `on_move` | `detail`, `disabled` | A numbered ranking whose badges update in place. | Free ordering without rank (`ReorderList`). |
@@ -288,6 +288,7 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 | `dropzone.pion` | `Dropzone`(on_files, on_browse) |
 | `field_label.pion` | `FieldLabel`(text) |
 | `form.pion` | `FieldGroup`(children) |
+| `frame_meter.pion` | `FrameMeter`(scroll, label): how long a scroll's frames took, beside its title (`DataTable(scroll=)`) |
 | `image_viewer.pion` | `CoverGrid`(photos, on_open) · `PhotoStack`(photos) |
 | `inline_diff.pion` | `DiffTimeline`(revisions, chosen, on_choose) |
 | `item.pion` | `AvatarGroup`(names) |
@@ -300,6 +301,7 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 | `model_picker.pion` | `ModelCascade`(models, state) · `ModelFit`(name, need_gb, have_gb) · `ModelPull`(name, size_gb, progress, state, on_cancel) · `ModelUsage`(used, limit) · `PromptHistory`(entries, on_pick) · `SmartRecommendation`(model, reason, on_accept, on_dismiss) |
 | `month_calendar.pion` | `RangeCalendar`(value, on_change) |
 | `number_input.pion` | `NumberInput`(value, on_change, label) |
+| `photo_loupe.pion` | `PhotoLoupe`(source, label, zoom, ratio, at): a round lens carried or thrown over a photograph |
 | `question_card.pion` | `OptionFormCard`(title, options, chosen, on_toggle, on_submit) |
 | `reaction_picker.pion` | `ReactionPicker`(open, on_pick, trigger) |
 | `resizable.pion` | `ResizablePanel`(children) · `ResizableHandle`() |
