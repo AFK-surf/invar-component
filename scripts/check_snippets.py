@@ -33,7 +33,7 @@ SNIPPET_SOURCES = (
     "desktop_demos_mail_filter.pion",
 )
 
-EXPECTED_MIN_SNIPPETS = 137
+EXPECTED_MIN_SNIPPETS = 139
 TMP_FILENAME = "__snippet_check_tmp.pion"
 
 

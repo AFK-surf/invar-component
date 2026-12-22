@@ -1,6 +1,6 @@
 # invar-mobile: catalog
 
-The 131 components the library's playground indexes, by Apple's seven HIG component categories, then the building
+The 132 components the library's playground indexes, by Apple's seven HIG component categories, then the building
 blocks every screen uses. Each row: the component (its Chinese name, its source file in
 `packages/mobile_ui/src/`), how it is called, what it is for and what it is not for. Signatures are read from the
 source at the revision [SKILL.md](SKILL.md) names; `…` means more optional arguments exist: open the file, whose
