@@ -138,6 +138,7 @@ pulses inside its own frame passed every measurement and looked broken.
 | A drawing hangs over the edge and stays there | the seat refused a step while the *other* edge was outside | `offset` in `icon_place` |
 | Rib, tile or key turns grey at 12 px | three thin marks where one would do | the drawing: one mark, or solid tiles |
 | A mark runs into its frame when it swells | `Pulse` on a mark without room | `swells` in `check_icon_ir` |
+| Leaning lines shrink with sharp corners | square ends were measured against the family's keyline | `invar_draw`; the test "square ends leave a drawing its size" |
 
 ## 7 Review
 

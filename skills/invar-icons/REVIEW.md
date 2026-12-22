@@ -54,10 +54,19 @@ What decides is a reader who has never seen the names.
 4. Sort what to redraw: named wrong at every size, then named wrong only at 12 px, then marks of 2 or less.
    Redraw the silhouette for the first group, enlarge the telling part for the second.
 5. Next round: a fresh reader, a new seed, the changed icons, a sample of unchanged ones as a control, and the reference.
+6. Two questions need two samples. *Did the redraw help?* The changed icons, before and after, with unchanged ones as a
+   control. *How good is the set?* Icons drawn at random from the whole set beside the reference. A panel of weak icons
+   answers only the first and makes the set look worse than it is.
 
 Read the result with care. A reference cut from screenshots has been compressed and rescaled, which costs it marks. The
 larger sizes are read by someone who has seen the smaller ones. One reader is one opinion, so trust a pattern and not a
 decimal.
+
+## Every stroke and corner
+
+Lay the light, hairline, heavy, sharp and solid renders of the same icons in five rows and read down the columns. A fault
+that only one row has is a fault of the renderer, not of the drawing: the haft of an axe lost a good part of its length in the
+sharp row, and eight more icons with leaning lines were bent. Mend it in `invar.pion`, with a test over every icon.
 
 ## Reporting
 
