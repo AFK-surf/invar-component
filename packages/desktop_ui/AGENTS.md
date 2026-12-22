@@ -157,7 +157,7 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   out (`exit_share`). Every animation goes on from where it is drawn when interrupted; Reduce Motion arrives at once or
   fades. Every moving `NodeWay` goes through `moved_by_way`; every way is set going through `go_way` / `go_way_from` /
   `put_way_at` (`WAY_BYPASS`), where its landing and the subtree's feel are said (`feel_spec`: `Restrained` as said,
-  `Lively` slower with a give for what moves or sizes alone, never a colour; `Instant` there at once), read once as
+  `Lively` slower with a give for what moves or sizes on its own, never a colour nor what makes way for another; `Instant` there at once), read once as
   it sets out.
 
 ## Interaction (desktop)

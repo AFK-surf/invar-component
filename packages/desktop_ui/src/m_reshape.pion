@@ -93,14 +93,14 @@ fn m_reshape_apart(a : Double, b : Double) -> Bool {
   (a - b).abs() > 0.5
 }
 
-///| Way `i` of `n` from where it is drawn at `at`, `by` further off, to `0`.
+///| Way `i` of `n` from where it is drawn at `at`, `by` further off, to `0`, on `spec` as the act feels (`reshape_go`).
 fn m_reshape_way(n : ReshapeNode, i : Int, by : Double, spec : motion::Spec, at : Double) -> Unit {
   let w = n.ways[i]
   // (turned on its way by the act, as fast as it goes: said as a turn, not a stop)
   if w.goes_at(at) {
     n.v.note_way_reversed(at)
   }
-  desktop_tokens::put_way_at(w, n.v, w.value_at(at) + by, 0.0, spec, at, reach=1.0, lands=false)
+  desktop_tokens::put_way_at(w, n.v, w.value_at(at) + by, 0.0, spec, at, reach=1.0, lands=false, felt=true)
 }
 
 ///| Whether `v` can be moved for an act: alive, staying, and its say not another motion's.
@@ -139,12 +139,20 @@ fn m_reshape_move(v : view::View, stood : ReshapeStood, went : Map[String, (Doub
   }
   let moves = m_reshape_apart(dx, by.0) || m_reshape_apart(dy, by.1)
   let grows = m_reshape_apart(pw, lw) || m_reshape_apart(ph, lh)
-  if !moves && !grows {
+  let listed = m_reshape_listed(v)
+  if !moves && !grows && !(listed && (m_reshape_apart(dx, 0.0) || m_reshape_apart(dy, 0.0))) {
     return
   }
   let n = m_reshape_node(v)
   n.at = at
-  if moves {
+  if listed {
+    // (a windowed list draws its rows from where they stood in the window: it stands still under them, not carried by
+    // what holds it, and what cuts them goes instead)
+    m_reshape_way(n, 0, 0.0 - by.0, spec, at)
+    m_reshape_way(n, 1, 0.0 - by.1, spec, at)
+    m_reshape_way(n, 2, dx, spec, at)
+    m_reshape_way(n, 3, dy, spec, at)
+  } else if moves {
     m_reshape_way(n, 0, dx - by.0, spec, at)
     m_reshape_way(n, 1, dy - by.1, spec, at)
   }
@@ -197,7 +205,7 @@ fn m_reshape_clear_ms(v : view::View, row : view::View, had : Double, stays : Ar
   let (vx, vy, vw, vh) = v.laid_window_now()
   let mut wait = 0.0
   let clear = fn(off : Double, speed : Double, room : Double) -> Unit {
-    let ms = desktop_tokens::spring_near_ms(v, spec, off, speed, room)
+    let ms = desktop_tokens::spring_near_ms(spec, off, speed, room)
     wait = if ms > wait { ms } else { wait }
   }
   for s in stays {
@@ -336,7 +344,7 @@ fn m_reshape_stands(card : view::View, inside : Array[view::View], lines : Array
 ///| moves it, or with motion reduced, nothing goes: all is where it is laid out at once. `stood`: where they stood, where
 ///| the change is laid out and placed already (`m_reshape_stands` before it was).
 pub fn reshape_go(card : view::View, inside : Array[view::View], spec : motion::Spec, lines~ : Array[view::View] = [], stood? : ReshapeStood) -> Unit {
-  guard card.alive() && card.transition_gate() && !m_reshape_in_list_ctx.untracked(card) else { return }
+  guard card.alive() && card.transition_gate() && !m_reshape_listed(card) else { return }
   if signals::untracked(ui::reduced_motion) {
     return
   }
@@ -344,6 +352,20 @@ pub fn reshape_go(card : view::View, inside : Array[view::View], spec : motion::
   let (path, parts) = m_reshape_round(card)
   let stood = stood.unwrap_or(m_reshape_stands(card, inside, lines))
   let went : Map[String, (Double, Double)] = Map::new()
+  // (all of them as long as the furthest of them, where how far says how long: each is carried by those that hold it)
+  let mut far = 0.0
+  let all = path.copy()
+  all.extend(parts)
+  for v in all {
+    if stood.of(v) is Some((px, py, _, _)) {
+      let (lx, ly, _, _) = v.laid_window_now()
+      for d in [(px - lx).abs(), (py - ly).abs()] {
+        far = if d > far { d } else { far }
+      }
+    }
+  }
+  // (in one feel, the card's, whatever looks they stand in; and never past their ends, as each stands against another)
+  let spec = desktop_tokens::feel_spec(desktop_tokens::motion_feel(card), spec, 0.0, 0.0).over(far)
   // (from the root down, so each goes by what holds it; then what stands beside the way, then what the card holds)
   for i = path.length() - 1; i >= 0; i = i - 1 {
     m_reshape_move(path[i], stood, went, spec, at)
@@ -379,7 +401,7 @@ pub fn reshape_follows[T : Eq](card : view::View, by : () -> T, spec_of : (T, T)
   let was : signals::Ref[Option[T]] = signals::ref_new(None)
   card.reacts(by, fn(now : T) {
     match was.v {
-      Some(w) => reshape_go(card, inside(), spec_of(w, now), lines=lines())
+      Some(w) => if !m_reshape_tells_list(card) { reshape_go(card, inside(), spec_of(w, now), lines=lines()) }
       None => ()
     }
     was.v = Some(now)
@@ -423,12 +445,16 @@ pub fn reshape_cuts(v : view::View) -> Unit {
 
 ///| `card` going for what `by` reads turning, whatever turned it (a press, a reply come, work done): a cause of its own,
 ///| so it goes where nothing else does (`view::transition`), with the nodes `inside` names then (what it holds unless
-///| said) and what the wrapping rows `lines` hold, on `Motion::Small`, from where each stood as `by` turned.
-pub fn reshape_turns[T : Eq](card : view::View, by : () -> T, inside~ : () -> Array[view::View] = fn() { card.kids() }, lines~ : () -> Array[view::View] = fn() { [] }) -> Unit {
+///| said) and what the wrapping rows `lines` hold, on `spec` (`Motion::Small` unless said), from where each stood as `by`
+///| turned. In a windowed list's row, that list is told instead (`reshape_list`).
+pub fn reshape_turns[T : Eq](card : view::View, by : () -> T, inside~ : () -> Array[view::View] = fn() { card.kids() }, lines~ : () -> Array[view::View] = fn() { [] }, spec~ : motion::Spec = desktop_tokens::Motion::Small.enter()) -> Unit {
   card.laid_before_moves()
   let from : signals::Ref[Option[ReshapeStood]] = signals::ref_new(None)
   card.reacts(by, at_start=false, fn(_now : T) {
     guard from.v is None else { return }
+    if m_reshape_tells_list(card) {
+      return
+    }
     from.v = Some(m_reshape_stands(card, inside(), lines()))
     // (that moment again, all that the change makes laid out and placed, before a frame draws it: a windowed list's new
     // rows are as tall as they come out only once laid out, reckoned till then)
@@ -436,7 +462,7 @@ pub fn reshape_turns[T : Eq](card : view::View, by : () -> T, inside~ : () -> Ar
       let stood = from.v
       from.v = None
       view::transition(fn() {
-        reshape_go(card, inside(), desktop_tokens::Motion::Small.enter(), lines=lines(), stood?=stood)
+        reshape_go(card, inside(), spec, lines=lines(), stood?=stood)
       }, within=card)
     })
   })
@@ -450,8 +476,6 @@ pub struct Reshape {
   priv said : Map[String, Bool]
   // (how many ride when those let go of are next cleared away: a card whose rows come and go as it is scrolled)
   priv mut clears_at : Int
-  // (the card, once made)
-  priv mut made : Option[view::View]
 }
 
 ///| How many nodes ride before those let go of are first cleared away.
@@ -483,37 +507,43 @@ pub fn reshape_for[T : Eq](parent : view::View, by : () -> T, motion~ : desktop_
   let follow = fn(card : view::View, inside : () -> Array[view::View]) {
     reshape_follows(card, by, fn(_was : T, now : T) { if now == first { motion.exit() } else { motion.enter() } }, inside~)
   }
-  Reshape::{ follow, inside: [], said: Map::new(), clears_at: m_reshape_few, made: None }
+  Reshape::{ follow, inside: [], said: Map::new(), clears_at: m_reshape_few }
 }
 
-///| Whether what is asked stands in a row a windowed list moves (`reshape_listed`).
-let m_reshape_in_list_ctx : ui_context::Context[Bool] = ui_context::Context::new(fn() { false })
+///| Whether what is asked is, or stands in, a windowed list that moves its rows (`reshape_list`).
+let m_reshape_list_ctx : ui_context::Context[Bool] = ui_context::Context::new(fn() { false })
 
-///| `slot`, a row of a windowed list (`View::scrolls_window`, said `flips`), is moved by that list alone: it alone knows
-///| where a row stood that comes into sight only with the change. A card in it changing shape says so to the list
-///| (`Reshape::change`), which draws it and the rows round it there on its one way; what stands round the list goes by
-///| `reshape_turns` of what holds it.
-pub fn reshape_listed(slot : view::View) -> Unit {
-  let _ = motion_owns(slot)
-  m_reshape_in_list_ctx.provide(slot, view::Live::Is(true))
+///| `area`, a windowed list (`View::scrolls_window`, said `flips`), moves its rows itself (each `motion_owns`): it alone
+///| knows where a row stood that comes into sight only with the change. A card in one changing shape says so to the list
+///| (`reshape_turns`), which draws it and the rows round it there on its one way; what stands round the list goes by
+///| `reshape_turns` of what holds it, as the rows go (`list_moves`).
+pub fn reshape_list(area : view::View) -> Unit {
+  m_reshape_list_ctx.provide(area, view::Live::Is(true))
+}
+
+///| Whether `v` is such a list, or stands in one.
+fn m_reshape_listed(v : view::View) -> Bool {
+  m_reshape_list_ctx.untracked(v)
+}
+
+///| `card` changing shape in such a list told to it, which moves it then: whether it stands in one.
+fn m_reshape_tells_list(card : view::View) -> Bool {
+  let listed = m_reshape_listed(card)
+  if listed {
+    view::transition(fn() { let _ = card.resizes() }, within=card)
+  }
+  listed
 }
 
 ///| `card` is what changes shape (call as it is made, before what it holds).
 pub fn Reshape::card(self : Reshape, card : view::View) -> Unit {
-  self.made = Some(card)
   (self.follow)(card, fn() { self.live() })
 }
 
 ///| `change` made for the cause (in a press), as a transition: the card makes its way to its new shape from where it is
 ///| drawn, and what moves with it from where each is drawn.
 pub fn Reshape::change(self : Reshape, change : () -> Unit) -> Unit {
-  view::transition(fn() {
-    match self.made {
-      Some(card) if card.alive() && m_reshape_in_list_ctx.untracked(card) => { let _ = card.resizes() }
-      _ => ()
-    }
-    change()
-  })
+  view::transition(change)
 }
 
 ///| `v` shown while `hidden` (followed) says not: hidden, it is laid as tall as nothing, cut there, kept from presses and
