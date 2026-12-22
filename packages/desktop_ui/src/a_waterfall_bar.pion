@@ -1700,10 +1700,10 @@ fn wf_words(
   for k in 0..<desktop_tokens::graph_wf_tick_slots {
     tick_keys.push("\{k}")
   }
-  // (the strip every slot holds and where each figure sets its glyphs: made again as the data or the faces change,
-  // numbered as it is, so a slot's glyphs are drawn again only as its figure or the strip changes)
+  // (the strip every slot holds and where each figure sets its glyphs: made again as the data, the faces
+  // or the size of words change, numbered as it is, so a slot's glyphs are drawn again only as its figure or the strip changes)
   let made = signals::ref_new(0)
-  // (read by every slot, made again only as the data or the faces change: told to them all at once, a broadcast)
+  // (read by every slot, made again only as those change: told to them all at once, a broadcast)
   let figures_c = signals::detached(fn() {
     signals::computed_by(fn(_) -> (Int, WaterfallFigures) {
       let face = desktop_tokens::theme(canvas).face_of(desktop_tokens::graph_words_detail)
@@ -1715,13 +1715,13 @@ fn wf_words(
         }
       }
       made.v = made.v + 1
-      (made.v, waterfall_figures(said, measure))
+      (made.v, waterfall_figures(said, measure, canvas.words_scale()))
     }, same=fn(a, b) { a.0 == b.0 })
   })
   figures_c.set_broadcast(true)
   canvas.owns(fn() { figures_c.dispose() })
   let figures = fn() { figures_c.get() }
-  let strip = canvas.memo(fn() { figures().1.strip })
+  let strip = canvas.memo(fn() { figures().1.strip.line })
   let _ = canvas_words_layer(canvas, fn(layer : view::View) -> Unit {
     layer.each(span_keys, fn(k : String) { k }, fn(row : view::View, key : signals::Signal[String]) -> Unit {
       let k = key.untracked()
@@ -1759,7 +1759,8 @@ fn wf_words(
           // (the figure it shows read out, not the strip it is drawn from)
           let _ = words
           .glyphs_by(view::Live::By(fn() { (fig.get(), figures().0) }), fn(s, at) {
-            waterfall_figure_glyph(signals::untracked(figures).1, s.0, at)
+            let figs = signals::untracked(figures).1
+            steady_look(if s.0 >= 0 && s.0 < figs.places.length() { figs.places[s.0] } else { [] }, at)
           })
           .says(view::Live::By(fn() {
             let f = fig.get()
@@ -1777,95 +1778,23 @@ fn wf_words(
 }
 
 ///| How the time axis' figures are drawn from a fixed pool of words that never change while the camera moves: each
-///| slot holds the same line of glyphs (`strip`: every grapheme any figure says, as many times as one says it most,
-///| spaces left out), laid out once as the data changes; a figure is shown by moving the glyphs it needs to where it
-///| sets them and fading the rest (`View::glyphs_by`, paint's). `lefts[k][g]`: where glyph `g` of the strip starts in
-///| figure `k` (from the figure's start), `-1` where figure `k` does not use it; `said[k]`: figure `k`'s words.
-pub struct WaterfallFigures {
-  pub strip : String
-  pub lefts : Array[Array[Double]]
-  pub said : Array[String]
+///| slot holds the same line of glyphs (`strip`, `a_steady_words.pion`), laid out once as the data changes, and draws
+///| its figure from it. `places[k]`: where figure `k` sets each of them; `said[k]`: figure `k`'s words.
+struct WaterfallFigures {
+  strip : SteadyStrip
+  places : Array[Array[Double]]
+  said : Array[String]
 }
 
 ///| A `WaterfallFigures` of `said` (each figure's words, by its index in `WaterfallIndex::ticks`), each grapheme
-///| `measure` wide (a figure's words set one after another, as tabular figures are).
-pub fn waterfall_figures(said : Array[String], measure : (String) -> Double) -> WaterfallFigures {
-  let order : Array[String] = []
-  let most : Map[String, Int] = Map::new()
-  let split = fn(words : String) -> Array[String] {
-    let out : Array[String] = []
-    let n = words.length()
-    let mut at = 0
-    while at < n {
-      let next = text::next_grapheme_utf8(words, at)
-      let stop = if next > at { next } else { n }
-      out.push(words.slice(at, stop))
-      at = stop
-    }
-    out
-  }
-  let blank = fn(g : String) -> Bool { g == " " || g == "\u{00A0}" || g == "\u{2009}" || g == "\u{202F}" }
-  let parts : Array[Array[String]] = []
+///| `measure` wide (a figure's words set one after another, as tabular figures are) and drawn at `scale`.
+fn waterfall_figures(said : Array[String], measure : (String) -> Double, scale : Double) -> WaterfallFigures {
+  let strip = steady_strip(steady_glyphs(said), measure)
+  let places : Array[Array[Double]] = []
   for words in said {
-    let gs = split(words)
-    parts.push(gs)
-    let here : Map[String, Int] = Map::new()
-    for g in gs {
-      if blank(g) {
-        continue
-      }
-      let c = here.get(g).unwrap_or(0) + 1
-      here.set(g, c)
-      match most.get(g) {
-        None => {
-          order.push(g)
-          most.set(g, c)
-        }
-        Some(m) => if c > m { most.set(g, c) }
-      }
-    }
+    places.push(strip.places(words, scale~))
   }
-  let start : Map[String, Int] = Map::new()
-  let mut strip = ""
-  let mut n = 0
-  for g in order {
-    start.set(g, n)
-    let m = most.get(g).unwrap_or(0)
-    for _i in 0..<m {
-      strip = strip + g
-    }
-    n = n + m
-  }
-  let lefts : Array[Array[Double]] = []
-  for gs in parts {
-    let at = Array::make(n, -1.0)
-    let used : Map[String, Int] = Map::new()
-    let mut x = 0.0
-    for g in gs {
-      if !blank(g) {
-        let j = used.get(g).unwrap_or(0)
-        used.set(g, j + 1)
-        at[start.get(g).unwrap_or(0) + j] = x
-      }
-      x = x + measure(g)
-    }
-    lefts.push(at)
-  }
-  WaterfallFigures::{ strip, lefts, said }
-}
-
-///| How glyph `at` of a slot's strip is drawn while the slot shows figure `k` of `figs`: moved to where the figure
-///| sets it, or faded out where the figure does not use it (or the slot shows none, `k < 0`).
-pub fn waterfall_figure_glyph(figs : WaterfallFigures, k : Int, at : view::GlyphAt) -> view::GlyphLook {
-  let hidden = view::GlyphLook::of(alpha=0.0)
-  if k < 0 || k >= figs.lefts.length() || at.index < 0 || at.index >= figs.lefts[k].length() {
-    return hidden
-  }
-  let left = figs.lefts[k][at.index]
-  if left < 0.0 {
-    return hidden
-  }
-  view::GlyphLook::of(dx=left - (at.cx - at.w * 0.5))
+  WaterfallFigures::{ strip, places, said }
 }
 
 ///| Pion-JSX tag facade for `a_waterfall_bar`.
