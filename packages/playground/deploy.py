@@ -32,6 +32,8 @@ FACE_WOFF2 = Path(__file__).resolve().parent.parent / 'desktop_tokens' / 'fonts'
 GRADIENTS_DIR = Path(__file__).resolve().parent / 'assets' / 'gradients'
 # The #/create Liquid Glass wallpaper (fixed filename matching web.sh; already JPEG-compressed, no .gz/.br twins).
 AQUA_WALLPAPER_JPG = Path(__file__).resolve().parent / 'assets' / 'os-x-panther-aqua.jpg'
+# The site's own icon and the picture a link to it is shown by.
+SITE_DIR = Path(__file__).resolve().parent / 'assets' / 'site'
 BRANDS_DIR = Path(__file__).resolve().parent / 'assets' / 'brands'
 # The boot page's letter spacing by size, in em: desktop_tokens' TextStyle::tracking (type.pion), the size's nearest
 # style at or under it (tracking_at).
@@ -285,7 +287,7 @@ de.className=isDark?"d":"l";
 if(de.style)de.style.colorScheme=isDark?"dark":"light";
 try{{D.querySelector?.('meta[name="theme-color"]')?.setAttribute("content",isDark?"#0F0F0F":"#F2F2F2")}}catch{{}}
 const hs=K.hash||"";
-const route=(!hs||hs==="#"||hs==="#/"||hs==="#/design-system"||hs==="#/device"||hs==="#/desktop-preview"||hs==="#/desktop-preview/"||hs==="#/cases"||hs.startsWith("#/cases/"))?"lib":(hs==="#/desktop"||hs.startsWith("#/desktop/"))?"desktop":(hs==="#/styles"||hs.startsWith("#/styles/"))?"styles":hs==="#/saved"?"saved":(hs==="#/create"||hs.startsWith("#/create/"))?"create":"detail";
+const route=(!hs||hs==="#"||hs==="#/")?"home":(hs==="#/components"||hs==="#/design-system"||hs==="#/device"||hs==="#/desktop-preview"||hs==="#/desktop-preview/"||hs==="#/cases"||hs.startsWith("#/cases/"))?"lib":(hs==="#/desktop"||hs.startsWith("#/desktop/"))?"desktop":(hs==="#/styles"||hs.startsWith("#/styles/"))?"styles":hs==="#/saved"?"saved":(hs==="#/create"||hs.startsWith("#/create/"))?"create":"detail";
 if(de.dataset){{
   de.dataset.side=sideOpen?"1":"0";
   de.dataset.lang=lang;
@@ -609,9 +611,16 @@ else startApp();
         '<html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
         '<meta name="theme-color" content="#F2F2F2">'
-        '<link rel="icon" href="data:,"><title>Invar Components</title>'
+        '<link rel="icon" href="./favicon.svg" type="image/svg+xml"><link rel="icon" href="./favicon.png" type="image/png" sizes="96x96">'
+        '<link rel="apple-touch-icon" href="./apple-touch-icon.png"><title>Invar Components</title>'
         '<meta name="description" content="Invar Components: native-feeling GPU components for Pion and Invar, Mobile and Desktop.">'
         '<meta property="og:title" content="Invar Components">'
+        '<meta property="og:type" content="website">'
+        '<meta property="og:description" content="Interfaces, redrawn. Desktop and mobile components for apps built with Invar, drawn on the GPU.">'
+        '<meta property="og:image" content="https://afk-surf.github.io/invar-component/og.png">'
+        '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">'
+        '<meta property="og:image:alt" content="Invar: interfaces, redrawn">'
+        '<meta name="twitter:card" content="summary_large_image">'
         '<meta property="og:url" content="https://afk-surf.github.io/invar-component/">'
         '<link rel="canonical" href="https://afk-surf.github.io/invar-component/">'
         f'{preloads}'
@@ -631,8 +640,8 @@ else startApp();
         '.pg-s{width:256px;flex:0 0 256px;padding:8px 10px 0;display:flex;flex-direction:column}'
         ':root[data-side="0"] .pg-s{display:none}'
         f'.pg-sh{{height:38px;padding:0 7.5px;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;letter-spacing:{TRACKING_EM[14]}}}'
-        '.pg-mk{width:18px;height:18px;border-radius:5px;background:var(--ac);display:grid;place-items:center}'
-        '.pg-mk i{width:6px;height:6px;border-radius:3px;background:#fff;display:block}'
+        '.pg-mk{width:18px;height:18px;display:grid;place-items:center}'
+        '.pg-mk i{width:12px;height:12px;border-radius:6px;background:var(--ik);display:block}.pg-hm .pg-mk{width:12px}'
         f'.pg-sb{{margin-top:6px;height:34px;border-radius:8px;background:var(--cd);border:1px solid var(--ce);padding:0 10px;display:flex;align-items:center;justify-content:space-between;font-size:13px;letter-spacing:{TRACKING_EM[13]};color:var(--i3)}}'
         '.pg-nv{margin-top:10.5px;display:flex;flex-direction:column;gap:1px}'
         f'.pg-ni{{height:32px;border-radius:8px;padding:0 8px;display:flex;align-items:center;font-size:13px;font-weight:500;letter-spacing:{TRACKING_EM[13]};color:var(--ik)}}'
@@ -665,12 +674,19 @@ else startApp();
         '@media(max-width:1200px){.pg-gr{grid-template-columns:repeat(2,minmax(0,1fr))}}'
         '@media(max-width:860px){.pg-s{display:none}.pg-pn{margin:0;border-radius:0;border:0}.pg-tb{height:46px;flex-basis:46px;padding:0 12px;border-bottom:1px solid var(--ed)}.pg-bd{padding:0 16px}}'
         '@media(max-width:760px){.pg-gr{grid-template-columns:1fr}}'
+        # (home, home_page.pion: no sidebar and no panel; its name where it stands and the wall's grey, home_wall.pion's)
+        '.pg-hm{display:none}'
+        ':root[data-route="home"] #pg-shell{background:var(--pn)}:root[data-route="home"] .pg-s,:root[data-route="home"] .pg-pn{display:none}:root[data-route="home"] .pg-hm{display:block;position:absolute;inset:0;overflow:hidden}'
+        '.pg-hm .pg-sh{position:absolute;left:48px;top:21px;padding:0}'
+        '.pg-hw{position:absolute;left:524px;right:0;top:80px;height:840px;background:#EFEFEF}:root.d .pg-hw{background:#090909}'
+        '@media(max-width:959px){.pg-hw{display:none}}@media(max-width:860px){.pg-hm .pg-sh{left:16px;top:11px}}'
         '#pg-err{z-index:2;display:grid;place-items:center;background:var(--bg);padding:24px}'
         f'.pg-ec{{max-width:340px;text-align:center}}.pg-et{{font-size:16px;font-weight:600;margin-bottom:6px;letter-spacing:{TRACKING_EM[16]}}}'
         f'.pg-em{{font-size:13px;letter-spacing:{TRACKING_EM[13]};color:var(--i2);word-break:break-word;margin-bottom:16px}}'
         f'.pg-er{{height:32px;padding:0 16px;border-radius:999px;border:1px solid var(--ed);background:var(--cd);color:var(--ik);font-family:inherit;font-weight:500;font-size:13px;letter-spacing:{TRACKING_EM[13]};line-height:1;cursor:pointer}}'
         '</style></head><body><canvas id="c"></canvas><textarea id="ime"></textarea>'
         '<div id="pg-shell" aria-hidden="true">'
+        '<div class="pg-hm"><div class="pg-sh"><span class="pg-mk"><i></i></span><span>Invar</span></div><div class="pg-hw"></div></div>'
         '<aside class="pg-s"><div class="pg-sh"><span class="pg-mk"><i></i></span><span>Invar</span></div>'
         '<div class="pg-sb"><span>Search...</span><span>⌘K</span></div>'
         '<nav class="pg-nv"><div class="pg-ni" data-r="lib">Library</div><div class="pg-ni" data-r="saved">Saved</div><div class="pg-ni" data-r="styles">Product Styles<em>21</em></div><div class="pg-ni" data-r="create">Create</div></nav>'
@@ -761,6 +777,10 @@ def prepare_release(root: Path, d: Path, keep_font_preload: bool = False) -> dic
     # The #/create Liquid Glass wallpaper (fixed filename matching web.sh; already JPEG-compressed, no .gz/.br twins)
     if AQUA_WALLPAPER_JPG.is_file() and not (d / 'os-x-panther-aqua.jpg').is_file():
         shutil.copy2(AQUA_WALLPAPER_JPG, d / 'os-x-panther-aqua.jpg')
+
+    # The site's icon and share picture (already compressed: no .gz/.br twins)
+    for f in sorted(SITE_DIR.iterdir()):
+        shutil.copy2(f, d / f.name)
 
     # Static brand logo PNGs served beside the release (already compressed: no .gz/.br twins)
     if BRANDS_DIR.is_dir():

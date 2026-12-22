@@ -197,7 +197,8 @@ function attachPlaygroundStorage(rt) {
       // (no language said yet: the browser's own, until one is chosen)
       const said = /(^|\n)lang -1 /.test(text);
       const lang = typeof navigator !== "undefined" && navigator.language ? navigator.language : "en";
-      const route = typeof location !== "undefined" && location.hash ? location.hash : "";
+      // (no hash is home's: said too, so that a state told no route is never taken for a page opened)
+      const route = typeof location !== "undefined" ? location.hash || "#/" : "";
       let out = said ? text : (text ? text + "\n" : "") + "lang -1 " + lang;
       if (route) out += "\nroute -1 " + route;
       // (a link's ?pg=dark,code,… : the look and pop-ups to open with)

@@ -93,7 +93,8 @@ function pngStats(buf) {
 }
 
 const shots = [
-  ["01_webgpu_light_library_1280", 1280, 800, "#/", ""],
+  ["01_webgpu_light_library_1280", 1280, 800, "#/components", ""],
+  ["10_webgpu_light_home_1280", 1280, 800, "#/", ""],
   ["02_webgpu_dark_desktop_1280", 1280, 800, "#/desktop", "dark"],
   ["03_webgpu_light_desktop_button_1280", 1280, 800, "#/desktop/button", ""],
   ["04_webgpu_light_create_1280", 1280, 800, "#/create", ""],

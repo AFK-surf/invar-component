@@ -1,7 +1,7 @@
 // node r17_verify.mjs <base url> <out dir>
 // Round 17 evidence in real Google Chrome WebGPU over CDP: a reload's first paint (index.html's instant shell, with the
 // wasm request held back so nothing else can paint) against the GPU's first frame once it is let go, for #/desktop and
-// #/ in light and in dark (dark saved by the page itself in localStorage, then a real reload). Per scene the colour at
+// #/components in light and in dark (dark saved by the page itself in localStorage, then a real reload). Per scene the colour at
 // the sidebar's ground (80, 300) and the panel's (700, 300) in both frames, their largest channel difference (gate:
 // <= 1 of 255), the chosen row's ground, where the Desktop page's Coming soon stands, and a side-by-side picture.
 import { spawn } from "node:child_process";
@@ -205,8 +205,8 @@ async function scene(name, hash, dark) {
 
 await scene("desktop_light", "#/desktop", false);
 await scene("desktop_dark", "#/desktop", true);
-await scene("library_light", "#/", false);
-await scene("library_dark", "#/", true);
+await scene("library_light", "#/components", false);
+await scene("library_dark", "#/components", true);
 report.errors = page.errors.slice();
 report.allPass = report.scenes.every(s => s.gatePass) && !report.errors.length;
 fs.writeFileSync(path.join(outDir, "r17_pixel_report.json"), JSON.stringify(report, null, 2));

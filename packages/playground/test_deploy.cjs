@@ -112,6 +112,15 @@ check("the boot page sets its words in the library's Inter Variable, hashed, pre
 
 // The instant shell's palette: affect_theme.pion's pal_of over mobile_tokens' theme.pion, byte for byte.
 const bootHtml = () => fs.readFileSync(path.join(root, "releases", "v4", "index.html"), "utf8");
+check("the page has its icon and its share picture, each served beside it", () => {
+  const html = bootHtml();
+  for (const f of ["favicon.svg", "favicon.png", "apple-touch-icon.png"]) assert.ok(html.includes(`href="./${f}"`), f);
+  assert.ok(html.includes('<meta property="og:image" content="https://afk-surf.github.io/invar-component/og.png">'));
+  assert.ok(html.includes('<meta name="twitter:card" content="summary_large_image">'));
+  for (const f of ["favicon.svg", "favicon.png", "apple-touch-icon.png", "og.png"]) assert.ok(fs.statSync(path.join(root, "releases", "v4", f)).size > 0, f);
+  const og = fs.readFileSync(path.join(root, "releases", "v4", "og.png"));
+  assert.deepStrictEqual([og.readUInt32BE(16), og.readUInt32BE(20)], [1200, 630], "og.png is as big as the page says");
+});
 check("the shell's palette is AffectUI's (affect_theme.pion + mobile_tokens theme.pion)", () => {
   const html = bootHtml();
   const light = html.match(/:root,:root\.l\{([^}]*)\}/)[1];
@@ -181,8 +190,8 @@ check("boot: [key, line] pairs dark, sidebar folded, Chinese", () => {
   assert.strictEqual(b.color, "#0F0F0F");
   assert.strictEqual(b.de.dataset.side, "0");
   assert.strictEqual(b.de.dataset.lang, "zh");
-  assert.strictEqual(b.de.dataset.route, "lib");
-  assert.strictEqual(b.de.dataset.page, "lib");
+  assert.strictEqual(b.de.dataset.route, "home");
+  assert.strictEqual(b.de.dataset.page, "other");
 });
 check("boot: light, an old pg zh 1 over the browser's, #/desktop", () => {
   const b = boot({ saved: [["pg dark", "pg dark 0"], ["pg zh", "pg zh 1"]], hash: "#/desktop", language: "de-DE" });
@@ -220,8 +229,8 @@ check("boot: ?pg= and ?dark= over localStorage", () => {
 });
 check("boot: routes", () => {
   const r = h => boot({ hash: h }).de.dataset.route;
-  assert.deepStrictEqual(["", "#", "#/", "#/desktop", "#/desktop/window", "#/create", "#/design-system", "#/saved", "#/device", "#/desktop-preview", "#/desktop-preview/", "#/styles", "#/styles/linear", "#/cases", "#/cases/roadmap", "#/cases/ios", "#/components/avatar"].map(r),
-    ["lib", "lib", "lib", "desktop", "desktop", "create", "lib", "saved", "lib", "lib", "lib", "styles", "styles", "lib", "lib", "lib", "detail"]);
+  assert.deepStrictEqual(["", "#", "#/", "#/desktop", "#/desktop/window", "#/create", "#/design-system", "#/saved", "#/device", "#/desktop-preview", "#/desktop-preview/", "#/styles", "#/styles/linear", "#/cases", "#/cases/roadmap", "#/cases/ios", "#/components/avatar", "#/components"].map(r),
+    ["home", "home", "home", "desktop", "desktop", "create", "lib", "saved", "lib", "lib", "lib", "styles", "styles", "lib", "lib", "lib", "detail", "lib"]);
 });
 
 fs.rmSync(root, { recursive: true, force: true });
