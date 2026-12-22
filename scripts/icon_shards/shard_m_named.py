@@ -68,8 +68,8 @@ def gear(add):
     waves = [('U', 1, 0, spin(circle_arc(8, 8.25, r, 50, 130), 45)) for r in (3.25, 5.5)]
     add('satellite', 'diagonal', *plates(0, bus, *wings), link, *waves, pivots=[(8, 8)])
     jug = poly([(1, 3), (10.75, 3), (11.75, 12.5), (2.75, 12.5), (3.5, 6)], [.5, .75, 1, 1, .75])
-    grip, plate, knob = bend([(11, 4.5), (14.25, 4.5), (14.25, 10), (11.5, 10)], [0, 1.75, 1.75, 0]), pen((2.25, 14.25), (12.25, 14.25)), pen((7.25, 1.75), (7.25, 3.5))
-    add('kettle', 'square', *shell(0, jug), grip, plate, knob, solid=(*plates(0, jug), grip, plate, knob))
+    grip, plate, knob = bend([(11, 4.5), (14.25, 4.5), (14.25, 10), (11.5, 10)], [0, 1.75, 1.75, 0], 1), pen((2.25, 14.25), (12.25, 14.25)), pen((7.25, 1.75), (7.25, 3.5), part=1)
+    add('kettle', 'square', plate, *shell(1, jug), grip, knob, pivots=[(8, 14.25), (8, 8)], solid=(plate, *plates(1, jug), grip, knob))
     jug, motor, dial = poly([(3.75, 1), (12.25, 1), (11, 10), (5, 10)], .75), box(3.5, 11, 12.5, 15, 1), disc(8, 13, .75)
     level = pen((8, 4.75), (10.75, 4.75))
     add('blender', 'upright', *shell(0, jug), *plates(0, cut(motor, dial)), level, solid=plates(0, *engraved(jug, pen((8, 4.75), (13, 4.75))), cut(motor, dial)))
