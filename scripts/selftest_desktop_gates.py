@@ -58,9 +58,11 @@ def base_fixture():
             "pub fn Worded(\n  parent : view::View,\n  label~ : () -> String = fn() { words_here(parent).common.close },\n  id~ : String,\n"
             "  icon? : String,\n  chosen~ : () -> Array[String],\n  on_pick~ : (String) -> Unit,\n) -> view::View { parent }\n"
             "pub fn worded_key(label : String) -> String { \"\\{label} last\" }\n"
+            "fn worded_seen(v : view::View) -> Unit { let _ = v.memo(fn() { 1 }, loc=\"worded made here\") }\n"
+        ),
+        "packages/desktop_ui/src/words.pion": (
             "pub fn WordedWords::en() -> WordedWords {\n  WordedWords::{ close: \"Close\" }\n}\n"
             "pub fn WordedWords::zh() -> WordedWords {\n  WordedWords::{ close: \"关闭\" }\n}\n"
-            "fn worded_seen(v : view::View) -> Unit { let _ = v.memo(fn() { 1 }, loc=\"worded made here\") }\n"
         ),
         "packages/desktop_ui/pion.toml": (
             '[package]\nname = "desktop_ui"\n[dependencies]\ndesktop_tokens = { workspace = true }\n'
@@ -181,6 +183,26 @@ def test_layer_painting_and_comments():
             write_tree(root, files)
             rc, out = run_layers(root)
             assert rc == 1 and os.path.basename(fname) in out, f"expected layer fail for {fname}:\n{out}"
+
+    # A type of an upper file, and what is said of it, are of that file's layer, as its functions are.
+    upper = "pub struct CardWords {\n  pub close : String\n}\n\npub fn CardWords::en() -> CardWords {\n  CardWords::{ close: \"Close\" }\n}\n"
+    for fname, body, code in [
+        ("packages/desktop_ui/src/a_bad.pion", "pub struct Table {\n  pub card : CardWords\n}\n", "LAYER_ATOM_UP"),
+        ("packages/desktop_ui/src/a_bad_method.pion", "pub fn bad() -> Int { let _ = CardWords::en()\n 0 }\n", "LAYER_ATOM_UP"),
+        ("packages/desktop_ui/src/m_bad.pion", "pub fn bad(w : CardWords) -> Int { 0 }\n", "LAYER_MOLECULE_UP"),
+        ("packages/desktop_ui/src/tray.pion", "pub fn Tray(w : CardWords) -> Int { 0 }\n", None),
+    ]:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            files = base_fixture()
+            files["packages/desktop_ui/src/card_words.pion"] = upper
+            files[fname] = body
+            write_tree(root, files)
+            rc, out = run_layers(root)
+            if code is None:
+                assert rc == 0, f"expected an organism on an organism's type to pass:\n{out}"
+            else:
+                assert rc == 1 and f"[{code}]" in out and "CardWords" in out, f"expected {code} for {fname}:\n{out}"
 
     # Painting in desktop_tokens (method or JSX) must fail zero-tolerance.
     for fname, body in [
@@ -537,6 +559,7 @@ def test_motion_and_curves():
         ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_send(parent : view::View) -> Unit { let _ = Shortcut(parent, key="Enter", label=fn() { "Send" }) }\n'),
         ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_rows(row : view::View) -> Unit { follow_eq(row, rows, fn(i : Int, _r : Row) -> String { "\\{i} bare" }, fn(slot, _r, _at) { let _ = Label(slot, text=fn() { "Empty" }) }) }\n'),
         ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'pub fn CardWords::en() -> CardWords {\n  CardWords::{ close: "Close" }\n}\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'pub fn CardWords::zh() -> CardWords {\n  CardWords::{ close: "关闭" }\n}\n'),
         ("WORDS_NONE_ONCE", "packages/desktop_ui/src/card.pion", 'fn card_note(row : view::View, note : () -> String) -> Unit { let _ = Label(row, text=note).over(view::Live::By(fn() { note() == "" })) }\n'),
         # (a name the list keeps for one component is no other's)
         ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn Card(parent : view::View, leading? : String) -> view::View { parent }\n"),
