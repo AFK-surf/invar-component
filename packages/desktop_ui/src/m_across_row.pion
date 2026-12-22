@@ -64,6 +64,8 @@ fn across_row_each[T : Eq](
   let off : signals::Ref[Double] = signals::ref_new(0.0)
   // (how much of it has been put into the scroll, in all)
   let put = signals::signal(0.0)
+  // (how far along the row what is in sight stands; laid out shorter, the row cuts its scroll short, which is no move)
+  let along : signals::Ref[Double] = signals::ref_new(0.0)
   let of_items : signals::Ref[Option[Array[T]]] = signals::ref_new(None)
   let starts = signals::computed_ref(fn(was : Option[Array[Double]]) -> Array[Double] {
     let _ = (measured.get(), put.get())
@@ -86,31 +88,62 @@ fn across_row_each[T : Eq](
     // (the same things counted otherwise: the first in sight stays where it is drawn)
     match (was, of_items.v) {
       (Some(before), Some(had)) if physical_equal(had, now) => {
-        let (i, _) = across_row_range(before, signals::untracked(fn() { sc.drawn_now() }) + off.v, 0.0)
-        off.v = off.v + out[i] - before[i]
+        let (i, _) = across_row_range(before, along.v, 0.0)
+        let by = out[i] - before[i]
+        off.v = off.v + by
+        along.v = along.v + by
       }
       _ => ()
     }
     // (none left: what comes next starts where the row does)
     if now.length() == 0 {
       off.v = 0.0
+      along.v = 0.0
     }
     of_items.v = Some(now)
     out
   })
-  // (put into the scroll once it rests, or is past the row's start; never under a finger that holds it)
+  // (the cells made, by their keys)
+  let cells : Map[String, view::View] = Map::new()
+  // (put into the scroll once it rests, or is past the row's start; never under a finger that holds it. Cut short, the
+  // scroll says so half way through a layout, its widths not told yet: `along` waits for them)
   row.reacts(
-    fn() -> Bool {
+    fn() -> (Double, Bool, Bool) {
       let _ = starts.get()
-      off.v.abs() > 0.01 && !sc.in_hand() && (sc.drawn_now() + off.v < 0.0 || !sc.goes_on())
+      let at = sc.drawn_now()
+      let owed = off.v.abs() > 0.01 && !sc.in_hand() && (at + off.v < 0.0 || !sc.goes_on())
+      (at + off.v, at >= sc.reach(), owed)
     },
-    at_start=false,
-    fn(owed : Bool) -> Unit {
+    fn(now : (Double, Bool, Bool)) -> Unit {
+      let (at, at_end, owed) = now
+      if !at_end || at > along.v {
+        along.v = at
+      }
       if owed {
-        sc.put(sc.drawn_now() + off.v)
+        along.v = if along.v > sc.reach() { sc.reach() } else { along.v }
+        sc.put(along.v)
         put.set(put.untracked() + off.v)
         off.v = 0.0
       }
+    },
+  )
+  // (the row or its viewport laid out otherwise, each width told: cut short or not, `along` goes on from where it is)
+  let vp = row.parent().unwrap_or(row)
+  row.reacts(
+    fn() {
+      let s = starts.get()
+      (row.laid_size_told(), vp.laid_size_told(), s[s.length() - 1])
+    },
+    fn(_now) {
+      if off.v.abs() > 0.01 {
+        return
+      }
+      for k in cells.keys() {
+        if cells.get(k) is Some(cell) && widths.get(k) != Some(cell.rect().2) {
+          return
+        }
+      }
+      along.v = sc.drawn_now()
     },
   )
   // (the row laid out anew as far along as it is scrolled anew, in that one frame: nothing drawn elsewhere)
@@ -155,12 +188,13 @@ fn across_row_each[T : Eq](
     signals::after_flush(fn() { came.clear() })
   })
   // (the one made that holds the keyboard focus, once it is out of the window: its place)
-  let cells : Map[String, view::View] = Map::new()
   let held = row.memo(fn() -> Option[Int] {
     let (lo, hi) = window()
     guard row.focus_within() else { return None }
     for k in cells.keys() {
       if cells.get(k) is Some(cell) && cell.has_focus_within() {
+        // (followed: the focus gone on to another of the row, it is let go of)
+        let _ = cell.focus_within()
         for i, a in all.get() {
           if key(a) == k {
             return if i < lo || i >= hi { Some(i) } else { None }
