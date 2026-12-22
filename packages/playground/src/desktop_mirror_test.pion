@@ -1,0 +1,229 @@
+///| Right to left the whole Desktop library is the mirror of what it is left to right: every component's detail laid out
+///| one way, then its window told the other way at rest, and on that one frame all it draws stands where the mirror puts
+///| it. A new component is held by being in the catalog.
+
+import "desktop_audit"
+import "desktop_ui"
+import "signals"
+import "ui"
+import "view"
+
+///| What is known not to stand in its mirror yet, by a component's id: each goes as it is fixed.
+let dmir_known : Array[String] = [
+  "button",
+  "button-group",
+  "toggle-group",
+  "switch",
+  "slider",
+  "range-slider",
+  "form",
+  "scope-bar",
+  "popover",
+  "tooltip",
+  "toast-stack",
+  "banner",
+  "callout",
+  "skeleton",
+  "sidebar",
+  "navigation-menu",
+  "tab-nav",
+  "accordion",
+  "disclosure-group",
+  "split-view",
+  "card",
+  "project-card",
+  "photo-loupe",
+  "setup-guide",
+  "data-list",
+  "data-table",
+  "frame-meter",
+  "decision-table",
+  "bar-chart",
+  "line-chart",
+  "area-chart",
+  "pie-chart",
+  "gauge",
+  "code-block",
+  "inline-diff",
+  "change-summary",
+  "markdown-editor",
+  "review-center",
+  "email-draft",
+  "agent-composer",
+  "ai-answer",
+  "model-routing",
+  "mood-pad",
+  "poll-composer",
+  "inline-camera",
+  "toolbar",
+  "checkbox-group",
+  "avatar",
+  "progress",
+  "spinner",
+  "aspect-ratio",
+  "mail-compose",
+]
+
+///| How far off its mirror a thing may stand (a device pixel's rounding of each of its sides).
+let dmir_slack : Double = 1.0
+
+///| One node as it is drawn: its box, and the part of it its ink takes across where it is a glyph.
+struct DmirSeen {
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+  ink : (Double, Double)
+  said : String
+  ///| Whether it shows anything of its own (words, a glyph, a line).
+  marks : Bool
+}
+
+///|
+fn dmir_seen(d : view::Drawn) -> DmirSeen {
+  let mut ink = (0.0, d.w)
+  if d.words == "" && d.shapes.length() > 0 {
+    let (before, after) = desktop_ui::shapes_clear(d.shapes, d.w)
+    ink = (before, d.w - after)
+  }
+  let said = if d.words != "" { "'\{d.words}'" } else if d.runs.length() > 0 { "runs" } else if d.shapes.length() > 0 { "glyph" } else if d.rects.length() > 0 { "rects" } else { "box" }
+  DmirSeen::{ x: d.x, y: d.y, w: d.w, h: d.h, ink, said, marks: said != "box" }
+}
+
+///| A window as it is drawn: what is seen in it by its node, in order, and what of it is faded out.
+struct DmirShot {
+  by : Map[Int, DmirSeen]
+  order : Array[view::NodeId]
+  out : Map[Int, Bool]
+}
+
+///| All that is drawn in `t` now.
+fn dmir_all(t : ui::Tester) -> DmirShot {
+  let by : Map[Int, DmirSeen] = Map::new()
+  let order : Array[view::NodeId] = []
+  let out : Map[Int, Bool] = Map::new()
+  for d in t.drawn() {
+    if d.alpha > 0.01 && d.w > 0.5 && d.h > 0.5 && !by.contains(d.id.at) {
+      by.set(d.id.at, dmir_seen(d))
+      order.push(d.id)
+    }
+    if d.alpha <= 0.01 {
+      out.set(d.id.at, true)
+    }
+  }
+  DmirShot::{ by, order, out }
+}
+
+///| The outermost of `v` and what holds it that reads left to right whatever its window does (`reads_ltr`), if one does.
+fn dmir_ltr_root(v : view::View) -> Option[view::View] {
+  signals::untracked(fn() {
+    let mut root : Option[view::View] = None
+    let mut at = v
+    while !at.dir_is_rtl() {
+      root = Some(at)
+      match at.parent() {
+        Some(p) => at = p
+        None => break
+      }
+    }
+    root
+  })
+}
+
+///| Whether a span `(at, w)` stands where `(was, w0)` would be put, both within the slack.
+fn dmir_near(a : Double, b : Double) -> Bool {
+  (a - b).abs() <= dmir_slack
+}
+
+///| How far across the marks seen in each of `roots` reach, by the root's node: from the first's start to the last's end.
+fn dmir_reach(tree : view::Tree, roots : Map[Int, view::View], all : DmirShot) -> Map[Int, (Double, Double)] {
+  let out : Map[Int, (Double, Double)] = Map::new()
+  for id in all.order {
+    guard roots.get(id.at) is Some(root) && all.by.get(id.at) is Some(d) && d.marks else { continue }
+    // (nothing between it and its root faded out)
+    let mut at = tree.view_of(id)
+    let mut seen = true
+    while at is Some(v) {
+      seen = seen && !all.out.contains(v.id().at)
+      at = if v.id().at == root.id().at { None } else { v.parent() }
+    }
+    if seen {
+      let (from, to) = out.get(root.id().at).unwrap_or((d.x, d.x + d.w))
+      out.set(root.id().at, (if d.x < from { d.x } else { from }, if d.x + d.w > to { d.x + d.w } else { to }))
+    }
+  }
+  out
+}
+
+///| What does not stand in its mirror in a window `w` wide, the first of each slip.
+fn dmir_slips(tree : view::Tree, w : Double, ltr : DmirShot, rtl : DmirShot) -> Array[String] {
+  let out : Array[String] = []
+  let told : Array[Int] = []
+  let roots : Map[Int, view::View] = Map::new()
+  for id in ltr.order {
+    if tree.view_of(id) is Some(v) && dmir_ltr_root(v) is Some(r) {
+      roots.set(id.at, r)
+    }
+  }
+  let reach = (dmir_reach(tree, roots, ltr), dmir_reach(tree, roots, rtl))
+  for id in ltr.order {
+    guard ltr.by.get(id.at) is Some(a) && rtl.by.get(id.at) is Some(b) else { continue }
+    let mut want = w - a.x - a.w
+    let mut whole = false
+    if roots.get(id.at) is Some(r) {
+      let root = r.id().at
+      if root != id.at {
+        // (held by what reads left to right: where it stood in that)
+        guard ltr.by.get(root) is Some(ra) && rtl.by.get(root) is Some(rb) else { continue }
+        want = rb.x + a.x - ra.x
+      } else if reach.0.get(root) is Some((from, to)) && reach.1.get(root) is Some((from2, to2)) {
+        // (itself, the mirror as a whole: its box, or what is seen of it)
+        whole = dmir_near(from2, w - to) && dmir_near(to2, w - from)
+      }
+    }
+    // (a glyph by its ink too, but in what reads left to right: one that is not turned round keeps its clear room on the sides it was drawn with)
+    let by_ink = a.said == "glyph" && roots.get(id.at) is None && dmir_near(b.x + b.ink.0, w - a.x - a.ink.1)
+    if !(dmir_near(b.x, want) || by_ink || whole) || !dmir_near(a.w, b.w) || !dmir_near(a.y, b.y) {
+      let slip = ((b.x - want) * 2.0).round().to_int()
+      if told.length() < 6 && !told.contains(slip) {
+        told.push(slip)
+        out.push("\{a.said} \{a72_r(a.w)}x\{a72_r(a.h)} at \{a72_r(a.x)} wants \{a72_r(want)} stands \{a72_r(b.x)}" + (if dmir_near(a.w, b.w) { "" } else { ", wide \{a72_r(b.w)}" }) + (if dmir_near(a.y, b.y) { "" } else { ", y \{a72_r(a.y)} > \{a72_r(b.y)}" }))
+      }
+    }
+  }
+  out
+}
+
+test "desktop catalog: right to left is the mirror of left to right, on the frame it turns" {
+  let w = 1100.0
+  let faults : Array[String] = []
+  let mended : Array[String] = []
+  for e in desktop_catalog() {
+    let st = St::new()
+    let dir = signals::signal(view::Direction::Ltr)
+    let t = ui::Tester::tree(fn(root : view::View) {
+      face_ready()
+      provide_desktop_env(root, st, fn() { false })
+      let _ = root.dir(view::Live::By(fn() { Some(dir.get()) }))
+      let _ = root.box(fn(p : view::View) {
+        let _ = p.fill().center().padding(view::Live::Is((16.0, 24.0, 16.0, 24.0)))
+        (e.build)(p, st, false)
+      })
+    }, w~, h=900.0, platform=0, fanout_limit=0)
+    desktop_audit::walk_on(t, 60)
+    let ltr = dmir_all(t)
+    dir.set(view::Direction::Rtl)
+    let _ = t.frames(1, ms=16.0)
+    let slips = dmir_slips(a72_tree(), w, ltr, dmir_all(t))
+    if dmir_known.contains(e.id) {
+      if slips.length() == 0 {
+        mended.push(e.id)
+      }
+    } else if slips.length() > 0 {
+      faults.push(e.id + ": " + slips.join(" ; "))
+    }
+    t.dispose()
+  }
+  debug_assert(faults.length() == 0, "not the mirror (\{faults.length()}):\n" + faults.join("\n"))
+  debug_assert(mended.length() == 0, "the mirror by now, take them off the list: " + mended.join(", "))
+}

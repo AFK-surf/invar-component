@@ -133,7 +133,7 @@ adapted look side by side (`STYLES.md` §4).
 | Layer | Where | May |
 |---|---|---|
 | Tokens | `packages/desktop_tokens` | hold every value; build no `view` node |
-| Atoms | `desktop_ui/src/a_*.pion`, `text.pion`, `base.pion` | the only files that paint: a ground, an ink, a radius, an edge, a shadow |
+| Atoms | `desktop_ui/src/a_*.pion`, `text.pion`, `base.pion`, `direction.pion` | the only files that paint: a ground, an ink, a radius, an edge, a shadow |
 | Molecules | `desktop_ui/src/m_*.pion` | lay atoms out and drive their motion; never paint |
 | Organisms, pages | the rest of `desktop_ui/src`, an app's screens | compose; pages use public components only |
 
@@ -214,6 +214,8 @@ the same mistakes in an app, in every look.
       and the keyboard's focus (`HOVER_WITHOUT_PRESS`).
 - [ ] No transparent click-through: a control a hover fades in takes no press while unseen (`HOVER_CLICK_THROUGH`). A
       hand pointer only on a link (`CURSOR_ON_STATIC`).
+- [ ] Every side that differs from the one across from it is said as a start or an end (`padding_logical`,
+      `margin_logical`, `over_logical`), and what is only read left to right says `reads_ltr` once at its own root (`LOGICAL_SIDES`).
 - [ ] Every directional or asymmetric glyph in a disc or a square says its decision (`optical=.Auto`, `.Off` or
       `.Measured(...)`), by the boundaries below; never `Auto` with a hand nudge on top; no local `dx` / `dy`
       (`OPTICAL_DISC_MISSING`, `OPTICAL_AUTO_STACKED`, `OPTICAL_LITERAL_DX`; `assert_aligned` `optical-overcomp`). Every asymmetric glyph+words or words+glyph/close/chevron capsule, button, chip, tab,
