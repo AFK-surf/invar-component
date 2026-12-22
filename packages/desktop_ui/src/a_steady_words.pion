@@ -1,188 +1,93 @@
-///| Words that change often without laying anything out: a read-out under the pointer, a colour's code as it is picked, an
-///| axis' figures as it is dragged. One line of glyphs, laid out once, holds every glyph any of the words needs
-///| (`steady_glyphs`); the words now said are drawn by moving the glyphs they use to where they set them and leaving the
-///| rest undrawn (`View::glyphs_by`, paint's). `SteadyWords` is the component; a canvas that deals its own slots takes
-///| `SteadyStrip`.
+///| Words that change often without laying anything out: a figure, a name under the pointer, a colour's code as it is
+///| picked, an axis' figures as it is dragged. One line in a box whose width and height are both said in points, so other
+///| words in it are drawn again and nothing is laid out. `steady_line` is that line, and every component whose words
+///| change so is made of it (`FigureLabel`, `NameLabel`, a plot's names, a time axis); `SteadyWords` is it on its own.
 
 import "desktop_tokens"
+import "hostapi"
 import "signals"
-import "text"
 import "ui"
 import "view"
 
-///| `words` a grapheme at a time.
-fn steady_words_split(words : String) -> Array[String] {
-  let out : Array[String] = []
-  let n = words.length()
-  let mut at = 0
-  while at < n {
-    let next = text::next_grapheme_utf8(words, at)
-    let stop = if next > at { next } else { n }
-    out.push(words.slice(at, stop).to_string())
-    at = stop
+///| How wide a `steady_line` of `text` is drawn in `v` (tracked, and measured again as a font comes in): in `face` where
+///| said, `asked` its weight.
+fn steady_width(v : view::View, text : String, style : desktop_tokens::TextStyle, asked? : Int, face? : Int, tracking? : Double) -> Double {
+  let _ = v.words_redone()
+  let th = desktop_tokens::theme(v)
+  let face = match face {
+    // (one no font was given for is drawn in the window's own)
+    Some(f) => if ui::face_given(f) { f } else { 0 }
+    None => th.face_of(style)
   }
-  out
-}
-
-///| Whether `g` is a space: room, and nothing to draw.
-fn steady_words_blank(g : String) -> Bool {
-  g == " " || g == "\u{00A0}" || g == "\u{2009}" || g == "\u{202F}"
-}
-
-///| The line that can draw any of `said`: each glyph as many times as one of them needs it, spaces left out. Work it out
-///| once and keep it. No glyph stands beside its own twin while another is left, so a face that joins two (`::`) never
-///| joins them here.
-pub fn steady_glyphs(said : Array[String]) -> String {
-  let order : Array[String] = []
-  let most : Map[String, Int] = Map::new()
-  for words in said {
-    let here : Map[String, Int] = Map::new()
-    for g in steady_words_split(words) {
-      if steady_words_blank(g) {
-        continue
-      }
-      let c = here.get(g).unwrap_or(0) + 1
-      here.set(g, c)
-      match most.get(g) {
-        None => {
-          // (kept in order as it is found)
-          order.push(g)
-          let mut i = order.length() - 1
-          while i > 0 && g < order[i - 1] {
-            order[i] = order[i - 1]
-            i = i - 1
-          }
-          order[i] = g
-          most.set(g, c)
-        }
-        Some(m) => if c > m { most.set(g, c) }
-      }
-    }
+  let size = desktop_tokens::style_size_of(v, style)
+  let bits = hostapi::style_face(face) | hostapi::style_tabular
+  let ems = match tracking {
+    Some(t) => t
+    None => style.tracking_in(face)
   }
-  let mut out = ""
-  let mut round = 0
-  let mut left = true
-  while left {
-    left = false
-    for g in order {
-      if most.get(g).unwrap_or(0) > round {
-        out = out + g
-        left = true
-      }
-    }
-    round = round + 1
+  ui::measure_text_width(text, size, weight=th.words_weight(style, asked?=asked), style_bits=bits, tracking=ems * size)
+}
+
+///| `text` (followed), its figures one width, on one line `room` wide (followed) and a line of `style` high, both said in
+///| points: other words are drawn again where they stand and lay nothing out. Words shorter than their room stand at its
+///| start, in its middle where `centered`, or as far from its start as `gap` says (followed; by whole pixels, so they are
+///| as crisp there). Kept from what is read out:
+///| what holds it says it. A new `room`, a face or a size of words lays it out once.
+#render_thread
+fn steady_line(
+  parent : view::View,
+  text : () -> String,
+  room : () -> Double,
+  style~ : desktop_tokens::TextStyle,
+  weight? : Int,
+  weight_by? : () -> Int,
+  ink~ : Ink = Ink::Primary,
+  ink_by? : () -> Int64,
+  face? : Int,
+  tracking? : Double,
+  gap? : () -> Double,
+  centered~ : Bool = false,
+  lines~ : Lines = Lines::Clip,
+) -> view::View {
+  // (never none: words come to a line that had none are laid out)
+  let words = fn() -> String {
+    let s = text()
+    if s == "" { " " } else { s }
   }
-  out
-}
-
-///| A line of `steady_glyphs` measured: `line` its words, `n` how many glyphs it holds.
-pub struct SteadyStrip {
-  pub line : String
-  pub n : Int
-  held : Map[String, Array[Int]]
-  measure : (String) -> Double
-}
-
-///| `glyphs` (`steady_glyphs`'s), each `measure` wide (`canvas_measure`'s, of the face the line is drawn in).
-pub fn steady_strip(glyphs : String, measure : (String) -> Double) -> SteadyStrip {
-  let held : Map[String, Array[Int]] = Map::new()
-  let mut n = 0
-  for g in steady_words_split(glyphs) {
-    match held.get(g) {
-      Some(at) => at.push(n)
-      None => held.set(g, [n])
-    }
-    n = n + 1
+  let v = Label(parent, text=words, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, tabular=true, centered~, lines~, face?=face, tracking?=tracking)
+  let _ = v
+  .width(view::Live::By(fn() { Some(room()) }))
+  .height(view::Live::By(fn() { Some(desktop_tokens::style_line_of(v, style)) }))
+  .hides(view::Live::Is(true))
+  // (`Lines::One` says itself how it gives way, and is cut with an ellipsis past its room)
+  if lines != Lines::One {
+    let _ = v.shrink(view::Live::Is(0.0))
   }
-  SteadyStrip::{ line: glyphs, n, held, measure }
-}
-
-///| How far from their start `words` set each glyph of the strip, drawn at `scale` (the size of words,
-///| `View::words_scale`); under `0` for one they do not use. A glyph the strip does not hold keeps its room and is not
-///| drawn.
-pub fn SteadyStrip::places(self : SteadyStrip, words : String, scale~ : Double = 1.0) -> Array[Double] {
-  let out = Array::make(self.n, -1.0)
-  let used : Map[String, Int] = Map::new()
-  let mut x = 0.0
-  for g in steady_words_split(words) {
-    match self.held.get(g) {
-      Some(at) => {
-        let j = used.get(g).unwrap_or(0)
-        if j < at.length() {
-          out[at[j]] = x
-          used.set(g, j + 1)
-        }
-      }
-      None => ()
-    }
-    x = x + (self.measure)(g) * scale
+  match gap {
+    Some(f) => { let _ = v.drawn_off(view::Live::By(fn() { (along_reading(v, f()), 0.0) })) }
+    None => ()
   }
-  out
+  v
 }
 
-///| The strip kept, measured again where the window's words were since (`redone`, `View::words_redone`: a font that comes
-///| in after the first frame has widths of its own) or its `face` is another (a look chosen).
-fn steady_kept(kept : signals::Ref[(Int, Int, SteadyStrip)], redone : Int, face : Int, measured : (Int) -> SteadyStrip) -> SteadyStrip {
-  if kept.v.0 != redone || kept.v.1 != face {
-    kept.v = (redone, face, measured(face))
-  }
-  kept.v.2
-}
-
-///| How glyph `at` of the strip is drawn for the words `places` were worked out of (`View::glyphs_by`'s): moved to where
-///| they set it, or not drawn. It is set by where it starts, as its width in the line is also what its neighbours there
-///| make it.
-pub fn steady_look(places : Array[Double], at : view::GlyphAt) -> view::GlyphLook {
-  let i = at.index
-  if i < 0 || i >= places.length() || places[i] < 0.0 {
-    view::GlyphLook::of(alpha=0.0)
-  } else {
-    view::GlyphLook::of(dx=places[i] - (at.cx - at.w * 0.5))
-  }
-}
-
-///| `text` (followed) on one line, drawn from `glyphs` (`steady_glyphs` of everything it may say): as it changes nothing is
-///| laid out, whatever stands beside it stays. As wide as it is given, words past that cut, and at least as wide as
-///| `room` (the widest it says, where nothing gives it a width). Its figures are tabular and no two
-///| letters are kerned: for figures, codes and names, not for prose. Read out as `text`.
+///| `text` (followed) on one line: as it changes nothing is laid out, whatever stands beside it stays. As wide as it is
+///| given, words past that cut, and at least as wide as `room` (the widest it says, where nothing gives it a width). Its
+///| figures are tabular: for figures, codes and names, not for prose. Read out as `text`.
 #render_thread
 pub fn SteadyWords(
   parent : view::View,
   text~ : () -> String,
-  glyphs~ : String,
   room~ : String = "0",
   style~ : desktop_tokens::TextStyle = desktop_tokens::TextStyle::Body,
   weight~ : Int = desktop_tokens::w_regular,
   ink~ : Ink = Ink::Primary,
   face? : Int,
 ) -> view::View {
-  let face_now = fn() -> Int {
-    match face {
-      Some(f) => f
-      None => desktop_tokens::theme(parent).face_of(style)
-    }
-  }
-  // (measured in the face it is drawn in: one no font was given for is drawn in the window's own)
-  let measured = fn(face : Int) -> SteadyStrip { steady_strip(glyphs, canvas_measure(style, weight, if ui::face_given(face) { face } else { 0 }, tabular=true)) }
-  let first = signals::untracked(face_now)
-  let kept = signals::ref_new((signals::untracked(fn() { parent.words_redone() }), first, measured(first)))
-  let line = fn(v : view::View, words : String) -> view::View {
-    Label(v, text=fn() { words }, style~, weight~, ink~, tabular=true, face?=face, tracking=0.0, lines=Lines::Clip)
-  }
   parent.box(fn(holder : view::View) -> Unit {
-    // (the line runs on past what it says, its glyphs there never drawn)
     let _ = reads_ltr(holder).clips(view::Live::Is(true)).says(view::Live::By(fn() {
       let words = text()
       if words == "" { None } else { Some(view::said(view::Role::Text, label=words)) }
     }))
-    // (the line's height held by words that are not drawn, so it grows with the size of words)
-    let _ = holder.box(fn(tall : view::View) -> Unit {
-      let _ = tall.alpha(view::Live::Is(0.0)).hides(view::Live::Is(true))
-      let _ = line(tall, room)
-    })
-    let _ = holder.box(fn(over : view::View) -> Unit {
-      let _ = over.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None)).hides(view::Live::Is(true))
-      let _ = line(over, glyphs).shrink(view::Live::Is(0.0)).glyphs_by(view::Live::By(fn() { steady_kept(kept, over.words_redone(), face_now(), measured).places(text(), scale=over.words_scale()) }), steady_look)
-    })
+    let _ = steady_line(holder, text, fn() { steady_width(holder, room, style, asked=weight, face?=face, tracking=0.0) }, style~, weight~, ink~, face?=face, tracking=0.0)
   })
 }

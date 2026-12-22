@@ -279,7 +279,7 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 | `a_progress.pion` | `ProgressRing`(value) |
 | `a_selection.pion` | `Selection`(selected, children) |
 | `a_status.pion` | `StatusIcon`(status) · `SelectionIndicator`(selected, style) · `StatusRing`(status) |
-| `a_steady_words.pion` | `SteadyWords`(text, glyphs) — `glyphs` is `steady_glyphs` of everything it may say: words that change under a pointer (a read-out, a code, a figure) with nothing laid out |
+| `a_steady_words.pion` | `SteadyWords`(text, room) — `room` is the widest it says: words that change under a pointer (a read-out, a code, a figure) with nothing laid out |
 | `a_step_mark.pion` | `StepMark`(number, d) |
 | `a_surface.pion` | `Surface`(kind, children) |
 | `a_swatch.pion` | `Swatch`(color) · `SwatchChip`(color) · `SwatchTrack`(stops, count) · `SwatchPlane`(hue) · `SwatchKnob`(color) |

@@ -4,12 +4,13 @@ import "signals"
 import "ui"
 import "view"
 
-///| What is seen drawn of the words of one line inside `box` (a node's place) now, left to right: each mark at least half
-///| seen, its cell's alpha with it.
+///| What is seen drawn of the words of one line inside `box` (a node's place) now, left to right: each run at least half
+///| seen.
 fn chart_test_seen(t : ui::Tester, box : view::Drawn) -> String {
   let marks : Array[(Double, String)] = []
   for d in t.drawn() {
-    if d.words != "" && !d.words.contains("\n") && d.alpha >= 0.5 && d.x >= box.x - 0.5 && d.x + d.w <= box.x + box.w + 0.5 && d.y >= box.y - 0.5 && d.y < box.y + box.h {
+    let d = test_support_set(d)
+    if d.words.trim() != "" && !d.words.contains("\n") && d.alpha >= 0.5 && d.x >= box.x - 0.5 && d.x + d.w <= box.x + box.w + 0.5 && d.y >= box.y - 0.5 && d.y < box.y + box.h {
       marks.push((d.x, d.words))
     }
   }
@@ -127,7 +128,6 @@ test "FigureLabel: a new figure swaps its marks in place, the short figure slid 
   desktop_audit::walk_on(t, 60)
   let box = test_support_drawn(t, test_support_node(held))
   debug_assert(chart_test_seen(t, box) == "$1,234.5", "seen \{chart_test_seen(t, box)}")
-  let first = test_support_words(t, "$")
   // (a shorter figure, a group mark gone with its digits: swapped and slid on the compositor alone)
   let laid = test_support_laid(t, fn() { value.set(98.7) }, frames=90)
   debug_assert(laid.length() > 0, "the slide drew frames")
@@ -139,7 +139,6 @@ test "FigureLabel: a new figure swaps its marks in place, the short figure slid 
   debug_assert(test_support_most(laid2) == 0, "a sign coming lays nothing out: \{test_support_say(laid2)}")
   assert_eq(test_support_idle(t), 0)
   debug_assert(chart_test_seen(t, box) == "−$5.0", "seen \{chart_test_seen(t, box)}")
-  let _ = first
 }
 
 test "FigureLabel: a figure past its room is drawn and read out as it is, its cells made anew for it alone, then in place again" {
@@ -529,18 +528,45 @@ test "FigureLabel: a prefix stands against its figure, never a figure's width of
   desktop_audit::walk_on(t, 60)
   let box = test_support_drawn(t, test_support_node(held))
   debug_assert(chart_test_seen(t, box) == "$420", "seen \{chart_test_seen(t, box)}")
-  let mut dollar = box
-  let mut four = box
-  for d in t.drawn() {
-    if d.alpha > 0.5 && d.words == "$" {
-      dollar = d
-    } else if d.alpha > 0.5 && d.words == "4" {
-      four = d
-    }
-  }
-  let gap = four.x - (dollar.x + dollar.w)
-  debug_assert(gap.abs() < 1.0, "the prefix stands against the figure after it (\{gap}pt apart)")
+  let (from, to) = chart_test_figure_span(t, box)
+  let own = test_support_set(test_support_words(t, "$420")).w
+  debug_assert(test_support_near(to - from, own, tol=1.0), "the prefix stands against the figure after it (\{from} to \{to}, \{own} wide)")
   t.dispose()
+}
+
+test "FigureLabel: one line of words however much room it keeps, two where the numeral face has no such prefix" {
+  // (the figure, its holder and what is made anew as it is written another way; a suffix one more)
+  for of in [
+    (figure_format(whole=9, decimals=4, prefix="$"), 3, "$1,234.5000"),
+    (figure_format(whole=4, suffix=" ms"), 4, "1,235 ms"),
+    (figure_format(whole=4, prefix="CHF "), 5, "CHF 1,235"),
+  ] {
+    let (format, most, said) = of
+    let value = signals::signal(1234.5)
+    let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let nodes = fn() -> Int { match ui::view_tree() { Some(tree) => tree.alive(); None => 0 } }
+    let made = signals::ref_new(0)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let was = nodes()
+      held.v = Some(FigureLabel(p, value=fn() { value.get() }, format~, numeral=true))
+      made.v = nodes() - was
+    })
+    desktop_audit::walk_on(t, 60)
+    debug_assert(made.v <= most, "\{said}: \{made.v} nodes")
+    let box = test_support_drawn(t, test_support_node(held))
+    debug_assert(chart_test_seen(t, box) == said, "seen \{chart_test_seen(t, box)}, not \{said}")
+    let (from, _) = chart_test_figure_span(t, box)
+    debug_assert(test_support_near(from, box.x, tol=1.0), "\{said}: starts at \{from}, its label at \{box.x}")
+    for v in [-7.0, 98.25, 1234.5] {
+      let laid = test_support_laid(t, fn() { value.set(v) }, frames=90)
+      debug_assert(test_support_most(laid) == 0, "\{said}, then \{v}: \{test_support_say(laid)}")
+      debug_assert(chart_test_seen(t, box) == figure_text(v, format), "seen \{chart_test_seen(t, box)} for \{v}")
+      let (from, _) = chart_test_figure_span(t, box)
+      debug_assert(test_support_near(from, box.x, tol=1.0), "\{v}: starts at \{from}, its label at \{box.x}")
+    }
+    assert_eq(test_support_idle(t), 0)
+    t.dispose()
+  }
 }
 
 test "chart_trend_domain: a sparkline spans its own values, its lowest a quarter of the span over its foot" {
@@ -695,6 +721,7 @@ test "chart_value_names_step: every name where they fit, every few on a short pl
 fn chart_test_names_seen(t : ui::Tester, names : Array[String]) -> Array[(String, Double, Double)] {
   let out : Array[(String, Double, Double)] = []
   for d in t.drawn() {
+    let d = test_support_set(d)
     if d.alpha >= 0.5 && names.contains(d.words) {
       out.push((d.words, d.x, d.w))
     }
@@ -887,7 +914,8 @@ fn chart_test_figure_span(t : ui::Tester, d : view::Drawn) -> (Double, Double) {
   let mut a = 1.0e9
   let mut b = -1.0e9
   for m in t.drawn() {
-    if m.words != "" && m.alpha > 0.5 && m.y >= d.y - 1.0 && m.y + m.h <= d.y + d.h + 1.0 && m.x + m.w > d.x - 40.0 && m.x < d.x + d.w + 40.0 && !m.words.contains("\n") {
+    let m = test_support_set(m)
+    if m.words.trim() != "" && m.alpha > 0.5 && m.y >= d.y - 1.0 && m.y + m.h <= d.y + d.h + 1.0 && m.x + m.w > d.x - 40.0 && m.x < d.x + d.w + 40.0 && !m.words.contains("\n") {
       a = if m.x < a { m.x } else { a }
       b = if m.x + m.w > b { m.x + m.w } else { b }
     }
