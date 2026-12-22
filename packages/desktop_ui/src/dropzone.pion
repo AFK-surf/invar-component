@@ -11,15 +11,13 @@
 ///| `×` at its top end corner, black at 70% over any picture) and, while it uploads, a progress ring alone in its middle
 ///| over it dimmed (no initial behind the ring);
 ///| then an add tile (a small drop well with a `+`) that takes a press or files let go on it. Added, a thumbnail grows in
-///| where it is laid (`media_from_scale`, fading in, on `m_media_in`) while the add tile slides over to make room;
-///| removed, it shrinks and fades where it stood (`m_media_out`) while every one after it slides over into its place
-///| together (`m_media_slide`, in parallel, from where each is drawn): the row is laid out once, as it changes, and each
-///| drawn going there from where it was, so no gap opens and nothing jumps (`laid == 0` on every frame after). Changed
-///| again on the way, each goes on from where it is drawn. With motion reduced they are there at once.
+///| where it is laid (from `media_from_scale`, fading in), seen up to where the add tile making way for it is drawn;
+///| removed, it goes back the same way where it stood, covered by those after it closing up over it (`reshape_turns`'s
+///| `lines`, on `m_media_slide`): the row is laid out once, as it changes, and nothing is drawn over anything else.
+///| Changed again on the way, each goes on from where it is drawn. With motion reduced they are there at once.
 
 import "desktop_tokens"
 import "hostapi"
-import "motion"
 import "signals"
 import "text"
 import "ui"
@@ -132,45 +130,6 @@ pub fn Dropzone(
   })
 }
 
-///| The way a thumbnail slides or grows in by, by key, made at `start` where it is first asked: found at once.
-fn dropzone_way(ways : Map[String, motion::NodeWay], key : String, start : Double) -> motion::NodeWay {
-  match ways.get(key) {
-    Some(w) => w
-    None => {
-      let w = motion::NodeWay::new(start)
-      ways.set(key, w)
-      w
-    }
-  }
-}
-
-///| The ways kept but those of `keep` (by key), the rest stopped and let go.
-fn dropzone_keep(ways : Map[String, motion::NodeWay], keep : Map[String, Int]) -> Unit {
-  for k in ways.keys() {
-    if !keep.contains(k) {
-      match ways.get(k) {
-        Some(w) => w.stop()
-        None => ()
-      }
-      ways.remove(k)
-    }
-  }
-}
-
-///| One removed, drawn going where it stood: the item, its place then, and which going of its key it is (`gen`: a key
-///| removed, put back and removed again goes as a new one, the one before called off).
-#derive(Eq)
-struct DropzoneGhost {
-  item : MediaItem
-  at : Int
-  gen : Int
-}
-
-///| The key a ghost is drawn by: its item's and which going it is.
-fn dropzone_ghost_key(g : DropzoneGhost) -> String {
-  "\{g.gen}:\{g.item.id}"
-}
-
 ///| The initial a thumbnail without a picture shows for `name`: its first character whole (a grapheme cluster, so a
 ///| `报` or an `é` is never cut to a byte), a lower-case Latin letter put in upper case.
 pub fn dropzone_initial(name : String) -> String {
@@ -237,93 +196,22 @@ pub fn MediaPickerField(
   add_label~ : () -> String = fn() { words_here(parent).form.add },
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
-  let pitch = desktop_tokens::media_tile + desktop_tokens::media_gap
-  // (each one's slide by key (in pitches, `0` at rest), its way in, and the add tile's slide)
-  let slides : Map[String, motion::NodeWay] = Map::new()
-  let pops : Map[String, motion::NodeWay] = Map::new()
-  let add_slide = motion::NodeWay::new(0.0)
-  // (those removed, drawn going where they stood, each by its key and which going of it it is)
-  let ghosts : signals::Signal[Array[DropzoneGhost]] = signals::signal([])
-  let gens = signals::ref_new(0)
-  let ready = signals::ref_new(false)
-  let keys_of = fn(xs : Array[MediaItem]) {
-    let out : Map[String, Int] = Map::new()
-    for i, x in xs {
-      if !out.contains(x.id) {
-        out.set(x.id, i)
-      }
-    }
-    out
-  }
-  let last : signals::Ref[Array[MediaItem]] = signals::ref_new(signals::untracked(items))
   let over = signals::signal(false)
   parent.box(fn(row : view::View) -> Unit {
     let _ = row.row(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::media_gap)).lines_up(view::Live::Is(Some(view::Along::Start)))
     said_group(row, label)
-    // (the row changed: laid out once, each drawn from where it stood)
-    row.reacts(items, fn(now : Array[MediaItem]) -> Unit {
-      let was = last.v
-      last.v = now
-      let at = row.cause_at()
-      let moves = !signals::untracked(ui::reduced_motion)
-      let old = keys_of(was)
-      let fresh = keys_of(now)
-      for i, x in now {
-        match old.get(x.id) {
-          Some(j) if j != i && moves => {
-            let w = dropzone_way(slides, x.id, 0.0)
-            desktop_tokens::put_way_at(w, row, w.value_at(at) + (j - i).to_double(), 0.0, desktop_tokens::m_media_slide, at, reach=pitch, tint=0.0)
-          }
-          _ => ()
-        }
-      }
-      if was.length() != now.length() && moves {
-        desktop_tokens::put_way_at(add_slide, row, add_slide.value_at(at) + (was.length() - now.length()).to_double(), 0.0, desktop_tokens::m_media_slide, at, reach=pitch, tint=0.0)
-      }
-      // (those gone: drawn where they stood, going, each a new going of its key; one come back calls its going off
-      // there and then, its timer with it, so a key removed, put back and removed again goes once, from the last)
-      let before = ghosts.untracked()
-      let gone : Array[DropzoneGhost] = []
-      for g in before {
-        if !fresh.contains(g.item.id) {
-          gone.push(g)
-        }
-      }
-      for j, x in was {
-        if !fresh.contains(x.id) && moves {
-          gens.v = gens.v + 1
-          gone.push(DropzoneGhost::{ item: x, at: j, gen: gens.v })
-        }
-      }
-      if gone.length() != before.length() || gone != before {
-        ghosts.set(gone)
-      }
-      dropzone_keep(slides, fresh)
-      dropzone_keep(pops, fresh)
-    }, at_start=false)
-    row.each(items, fn(x : MediaItem) -> String { x.id }, at_once=true, fn(slot : view::View, e : signals::Signal[MediaItem]) -> Unit {
-      let key = signals::untracked(fn() { e.get().id })
-      let slide = dropzone_way(slides, key, 0.0)
-      let pop = dropzone_way(pops, key, if ready.v { 0.0 } else { 1.0 })
+    row.each(items, fn(x : MediaItem) -> String { x.id }, at_once=true, leave=desktop_tokens::reshape_leave_ms, pop_leave=true, fn(slot : view::View, e : signals::Signal[MediaItem]) -> Unit {
       let _ = slot.fixed(desktop_tokens::media_tile, desktop_tokens::media_tile).shrink(view::Live::Is(0.0))
-      let _ = slid_along(slot, slide, fn(_w : Double, t : Double) -> Double { slide.value_at(t) * pitch })
       let _ = slot.box(fn(face : view::View) -> Unit {
         let _ = face.fixed(desktop_tokens::media_tile, desktop_tokens::media_tile)
-        let _ = face
-        .scale(view::Live::By(fn() {
-          if ui::reduced_motion() { 1.0 } else { desktop_tokens::media_from_scale + (1.0 - desktop_tokens::media_from_scale) * pop.shown(face) }
-        }), moves_besides=false)
-        .group_alpha(view::Live::By(fn() { pop.shown(face) }))
-        dropzone_thumb(face, fn() { e.get() }, on_remove, disabled)
+        // (added, it grows as it comes in; removed, it goes back the same way)
+        reshape_pops(slot, face, from=desktop_tokens::media_from_scale)
+        dropzone_thumb(face, fn() { e.get() }, fn(k) { view::transition(fn() { on_remove(k) }) }, disabled)
       })
-      if ready.v {
-        desktop_tokens::go_way(pop, slot, 1.0, desktop_tokens::m_media_in, reach=desktop_tokens::media_tile * (1.0 - desktop_tokens::media_from_scale))
-      }
     })
     // (the add tile)
     let _ = row.box(fn(cell : view::View) -> Unit {
       let _ = cell.fixed(desktop_tokens::media_tile, desktop_tokens::media_tile).shrink(view::Live::Is(0.0))
-      let _ = slid_along(cell, add_slide, fn(_w : Double, t : Double) -> Double { add_slide.value_at(t) * pitch })
       let _ = Pressable(cell, label=add_label, on_press=on_add, feel=PressFeel::Face, haptic=Haptic::Tap, disabled~, children=fn(b : view::View) -> Unit {
         let way = desktop_tokens::way_on(b, fn() { over.get() }, spec=desktop_tokens::m_drop_over_in, back=desktop_tokens::m_drop_over_out)
         let _ = drop_well(b, over=fn() { way.shown(b) }, by=b).fixed(desktop_tokens::media_tile, desktop_tokens::media_tile).center()
@@ -334,43 +222,12 @@ pub fn MediaPickerField(
         })
       })
     })
-    // (those removed, over the row where they stood, shrinking and fading; let go of once gone)
-    let _ = row.box(fn(layer : view::View) -> Unit {
-      let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
-      layer.each(fn() { ghosts.get() }, dropzone_ghost_key, at_once=true, fn(gv : view::View, g : signals::Signal[DropzoneGhost]) -> Unit {
-        let ghost = signals::untracked(fn() { g.get() })
-        let item = ghost.item
-        // (its own way, let go with it: a going called off takes its way and its timer with it)
-        let w = motion::NodeWay::new(1.0)
-        let _ = gv.owns(fn() { w.stop() })
-        let _ = gv.over(view::Live::Is(true)).over_logical(view::Live::Is((Some(0.0), None, None, Some(ghost.at.to_double() * pitch)))).fixed(desktop_tokens::media_tile, desktop_tokens::media_tile)
-        let _ = gv
-        .scale(view::Live::By(fn() {
-          if ui::reduced_motion() { 1.0 } else { desktop_tokens::media_from_scale + (1.0 - desktop_tokens::media_from_scale) * w.shown(gv) }
-        }), moves_besides=false)
-        .group_alpha(view::Live::By(fn() { let k = w.shown(gv); k * k }))
-        dropzone_thumb(gv, fn() { item }, fn(_k) { () }, fn() { true })
-        desktop_tokens::go_way(w, gv, 0.0, desktop_tokens::m_media_out, reach=desktop_tokens::media_tile * (1.0 - desktop_tokens::media_from_scale))
-        let end = w.end()
-        // (gone: this going alone let go, checked by its key and which going it is)
-        let _ = gv.at_moment(end, fn() {
-          let left : Array[DropzoneGhost] = []
-          for o in ghosts.untracked() {
-            if o.gen != ghost.gen || o.item.id != item.id {
-              left.push(o)
-            }
-          }
-          if left.length() != ghosts.untracked().length() {
-            ghosts.set(left)
-          }
-        })
-      })
-    })
-    let _ = row.owns(fn() {
-      add_slide.stop()
-      dropzone_keep(slides, Map::new())
-      dropzone_keep(pops, Map::new())
-    })
-    signals::after_flush(fn() { ready.v = true })
+    reshape_turns(row, fn() {
+      let ids : Array[String] = []
+      for x in items() {
+        ids.push(x.id)
+      }
+      ids
+    }, inside=fn() { [] }, lines=fn() { [row] }, spec=desktop_tokens::m_media_slide)
   })
 }

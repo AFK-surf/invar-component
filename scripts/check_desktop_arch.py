@@ -772,7 +772,6 @@ LOGICAL_SIDES_SCREEN = {
     "a_outgoing_flight.pion",  # a flight between two places measured on the screen
     "a_steady_words.pion",  # inside a line of marks, which reads left to right
     "chart.pion",  # inside a plot, which reads left to right
-    "chat_composer.pion",  # what leaves, where it was measured
     "m_words_turn.pion",  # what leaves, where it was measured
     "photo_loupe.pion",  # the photo under the pointer
 }
