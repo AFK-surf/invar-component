@@ -19,6 +19,7 @@ Runs:
      - `check_playground_waits.py`: a playground test that draws every frame is RED, waived with a reason GREEN
      - `check_followed_size.py`: a size read straight in a followed function is RED in either library; in a handler, a
        reaction's body, `untracked` or told GREEN
+     - `check_followed_size.py`: a size that lays the tree out again to answer, in `on_layout`, is RED; one told GREEN
      - `gates.sh`: the playground's own tests run in every scope of `--native-only` on macOS, once and alone, and
        a red one there is RED; elsewhere they are said to be skipped
      - `gates.sh`: `--scope` / `--changed-from` CLI validation + `derive_scope` (including `--no-renames` cross-paradigm `git mv`)
@@ -586,6 +587,23 @@ def test_followed_size_gate():
         "v.width(view::Live::By(wide))",
         "// v.width(view::Live::By(fn() { b.laid_size().0 }))",
         'v.says(view::Live::By(fn() { "b.laid_size()" }))',
+    ]))
+    assert faults == [], faults
+    # RED: laid out again to answer what `on_layout` tells, `untracked` or not, in either library
+    for call in (
+        "let told = v.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) { tell(v.laid_size().0) })",
+        "let _ = b.on_layout(fn(_x, _y, _w, _h) {\n    let (w, _) = signals::untracked(fn() { b.laid_size() })\n    wide.set(w)\n  })",
+        "let _ = b.on_layout(fn(_x, _y, _w, _h) { at.set(b.laid_window_now()) })",
+    ):
+        for package in ("mobile_ui", "desktop_ui"):
+            faults = run(f"pub fn C(v : Int) -> Unit {{\n  {call}\n}}\n", package)
+            assert len(faults) == 1 and "[SIZE_LAID_AGAIN]" in faults[0] and f"{package}/src/card.pion:" in faults[0], (call, faults)
+    # GREEN: what the layout just done told, where it was placed, a reading outside
+    faults = run("\n".join([
+        "let size = size_laid(v)\n  let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(size().0) })",
+        "let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(signals::untracked(fn() { v.laid_size_told() })) })",
+        "let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(v.placed_window_now(), v.rect()) })\n  go(v.laid_size())",
+        "let _ = v.on_layout(tell)",
     ]))
     assert faults == [], faults
 
