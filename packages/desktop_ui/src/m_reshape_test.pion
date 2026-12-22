@@ -249,3 +249,484 @@ test "m_reshape: what alone fills a chip and draws its ground by a motion of its
   assert_eq(test_support_idle(t), 0)
   t.dispose()
 }
+
+///| A page of cards, each `(what it opens on, what it closes on, whether it begins open)` with a line of its own height under it, all said to change in
+///| the order `said`: what is in it from its top down, where each is drawn a frame, how it goes.
+struct ReshapePage {
+  t : ui::Tester
+  open : Array[signals::Signal[Bool]]
+  parts : Array[view::View]
+}
+
+///|
+fn m_reshape_test_page(cards : Array[(motion::Spec, motion::Spec, Bool)], said : Array[Int], feel : desktop_tokens::MotionFeel, tall~ : Double = 200.0) -> ReshapePage {
+  let open : Array[signals::Signal[Bool]] = []
+  for c in cards {
+    open.push(signals::signal(c.2))
+  }
+  let parts : Array[view::View] = []
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    desktop_tokens::motion_feel_ctx.provide(p, view::Live::Is(feel))
+    let _ = p.box(fn(col) {
+      let _ = col.width(view::Live::Is(Some(200.0))).lies_along(view::Live::Is(view::Lies::Start))
+      let made : Array[view::View] = []
+      for i, _c in cards {
+        for of_card in [true, false] {
+          let v = col.box(fn(b) {
+            let _ = b.width(view::Live::Is(Some(200.0))).shrink(view::Live::Is(0.0)).height(view::Live::By(fn() { Some(if of_card && open[i].get() { tall } else { 40.0 }) }))
+            .ground(view::Live::By(fn() { desktop_tokens::theme(b).canvas }))
+          })
+          parts.push(v)
+          if of_card {
+            made.push(v)
+          }
+        }
+      }
+      // (none opens but on its own tempo's way in, none closes but on its way out)
+      for i in said {
+        reshape_follows(made[i], fn() { open[i].get() }, fn(_was, now) { if now { cards[i].0 } else { cards[i].1 } })
+      }
+    })
+  })
+  t.set_frame_period(1000.0 / 240.0)
+  ReshapePage::{ t, open, parts }
+}
+
+///| Where each part is drawn, its top and its foot.
+fn ReshapePage::drawn(self : ReshapePage) -> Array[(Double, Double)] {
+  let out : Array[(Double, Double)] = []
+  guard ui::view_tree() is Some(tree) else { abort("no page") }
+  for v in self.parts {
+    for d in self.t.drawn() {
+      if d.id == v.id() {
+        let g = tree.ground_drawn_of(d.id)
+        out.push((d.y + g.dy, d.y + g.dy + d.h + g.dh))
+      }
+    }
+  }
+  out
+}
+
+///| `turns`, each after so many frames: where all is drawn on every frame, each always at the foot of the one before it.
+fn ReshapePage::goes(self : ReshapePage, label : String, turns : Array[(Int, Array[Int])], late~ : Bool = false) -> Array[Array[(Double, Double)]] {
+  let out : Array[Array[(Double, Double)]] = []
+  for e in turns {
+    let (n, which) = e
+    let turn = fn(i : Int) { self.open[i].set(!self.open[i].untracked()) }
+    view::transition(fn() {
+      for k, i in which {
+        if !late || k == 0 {
+          continue
+        }
+        // (at the same moment, once the first has set out: as what a change makes for the first time is told)
+        let at = self.parts[2 * which[0]]
+        let told : signals::Ref[Bool] = signals::ref_new(false)
+        at.reacts(fn() { self.open[which[0]].get() }, at_start=false, fn(_now : Bool) {
+          if !told.v {
+            told.v = true
+            let _ = at.at_moment(at.cause_at(), fn() { view::transition(fn() { turn(i) }) })
+          }
+        })
+      }
+      for k, i in which {
+        if !late || k == 0 {
+          turn(i)
+        }
+      }
+    })
+    for f in 0..<n {
+      let _ = self.t.frame_as_host()
+      let now = self.drawn()
+      for i = 1; i < now.length(); i = i + 1 {
+        debug_assert(now[i].1 - now[i].0 >= 39.5, "\{label}, turn \{out.length()}, frame \{f}: \{i} is \{now[i].1 - now[i].0} tall, past its end")
+        debug_assert((now[i].0 - now[i - 1].1).abs() <= 0.5, "\{label}, turn \{out.length()}, frame \{f}: \{i} at \{now[i].0}, the one over it ends at \{now[i - 1].1}")
+      }
+      out.push(now)
+    }
+  }
+  out
+}
+
+test "m_reshape: two cards of two tempos in one change, or one on the way of another: what touches touches on every frame" {
+  let (medium, small) = (desktop_tokens::Motion::Medium, desktop_tokens::Motion::Small)
+  let cards = [(medium.enter(), medium.exit(), false), (small.enter(), small.exit(), true)]
+  for feel in [desktop_tokens::MotionFeel::Restrained, desktop_tokens::MotionFeel::Lively] {
+    for turns in [
+      [(200, [0, 1])],
+      [(8, [0]), (200, [1])],
+      [(8, [1]), (200, [0])],
+      [(8, [0, 1]), (24, [1]), (16, [0]), (200, [0, 1])],
+      [(7, [0]), (200, [0])],
+    ] {
+      let label = "\{turns.length()} turns, \{turns[0].1.length()} first" + (if feel == desktop_tokens::MotionFeel::Lively { ", lively" } else { "" })
+      let one = m_reshape_test_page(cards, [0, 1], feel)
+      let a = one.goes(label, turns)
+      assert_eq(test_support_idle(one.t), 0)
+      one.t.dispose()
+      // (said the other way round: the same, frame by frame)
+      let other = m_reshape_test_page(cards, [1, 0], feel)
+      let b = other.goes(label + ", said the other way round", turns)
+      other.t.dispose()
+      debug_assert(a == b, "\{label}: another way as they are said in another order")
+      // (the second told once the first has set out)
+      let after = m_reshape_test_page(cards, [0, 1], feel)
+      let c = after.goes(label + ", one told late", turns, late=true)
+      after.t.dispose()
+      debug_assert(a == c, "\{label}: another way as one is told late")
+    }
+  }
+}
+
+test "m_reshape: what still goes fast and is told to go slowly, or the other way round, never passes its end" {
+  let (quick, slow) = (desktop_tokens::Motion::Small.exit(), desktop_tokens::Motion::Large.enter())
+  for turns in [
+    // (the same card back, and another beside it, before the first is there)
+    [(11, [0]), (300, [0])],
+    [(11, [0]), (300, [1])],
+    [(11, [0]), (24, [1]), (300, [0])],
+    [(200, [0]), (11, [0]), (300, [0])],
+    [(200, [0, 1]), (11, [1]), (300, [0])],
+  ] {
+    let page = m_reshape_test_page([(slow, quick, true), (slow, quick, false)], [0, 1], desktop_tokens::MotionFeel::Restrained, tall=340.0)
+    let _ = page.goes("\{turns.length()} turns, \{turns[turns.length() - 1].1[0]} last", turns)
+    assert_eq(test_support_idle(page.t), 0)
+    page.t.dispose()
+  }
+}
+
+///| A card's rows, each `(id, height)`, `gap` apart, cut to itself and said to go with it, and what stands under the card;
+///| `second`: more of them in the same card, told by the card a step later (`late`) at the same moment.
+struct ReshapeRows {
+  t : ui::Tester
+  rows : signals::Signal[Array[(String, Double)]]
+  second : signals::Signal[Array[(String, Double)]]
+  made : Map[String, view::View]
+  gap : Double
+}
+
+///|
+fn m_reshape_test_rows(first : Array[(String, Double)], gap : Double, second~ : Array[(String, Double)] = [], late~ : Bool = false, comes_late~ : Bool = false, feel~ : desktop_tokens::MotionFeel = desktop_tokens::MotionFeel::Restrained, tall? : Double) -> ReshapeRows {
+  let rows = signals::signal(first)
+  let more = signals::signal(second)
+  let shown = signals::signal(second)
+  let made : Map[String, view::View] = Map::new()
+  let ids = fn(of : Array[(String, Double)]) { let ids : Array[String] = []; for r in of { ids.push(r.0) }; ids }
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    desktop_tokens::motion_feel_ctx.provide(p, view::Live::Is(feel))
+    let _ = p.box(fn(col) {
+      let _ = col.width(view::Live::Is(Some(200.0))).lies_along(view::Live::Is(view::Lies::Start))
+      let _ = col.box(fn(card) {
+        let _ = card.width(view::Live::Is(Some(200.0))).height(view::Live::Is(tall)).gap(view::Live::Is(gap)).shrink(view::Live::Is(0.0))
+        reshape_turns(card, fn() { ids(rows.get()) })
+        // (`late`: the card told a step after its rows are there; `comes_late`: they come and go only then)
+        if late {
+          card.reacts(fn() { more.get() }, at_start=false, fn(now : Array[(String, Double)]) {
+            let _ = card.at_moment(card.cause_at(), fn() { view::transition(fn() { shown.set(now) }) })
+          })
+        }
+        reshape_turns(card, fn() { ids(if late { shown.get() } else { more.get() }) })
+        let row = fn(v : view::View, r : (String, Double)) {
+          let _ = v.width(view::Live::Is(Some(200.0))).height(view::Live::Is(Some(r.1))).shrink(view::Live::Is(0.0)).clips(view::Live::Is(true))
+          let _ = v.box(fn(b) { let _ = b.width(view::Live::Is(Some(200.0))).height(view::Live::Is(Some(r.1))).ground(view::Live::By(fn() { desktop_tokens::theme(b).canvas })) })
+          made.set(r.0, v)
+        }
+        for of in [rows, if comes_late { shown } else { more }] {
+          card.each(fn() { of.get() }, fn(r : (String, Double)) { r.0 }, at_once=true, fn(v, r) { row(v, r.untracked()) })
+        }
+      })
+      made.set("under", col.box(fn(b) { let _ = b.width(view::Live::Is(Some(200.0))).height(view::Live::Is(Some(40.0))).shrink(view::Live::Is(0.0)).ground(view::Live::By(fn() { desktop_tokens::theme(b).canvas })) }))
+    })
+  })
+  t.set_frame_period(1000.0 / 240.0)
+  let _ = t.frame_as_host()
+  ReshapeRows::{ t, rows, second: more, made, gap }
+}
+
+///| Where `id` is drawn, its top and its foot.
+fn ReshapeRows::at(self : ReshapeRows, id : String) -> (Double, Double) {
+  guard ui::view_tree() is Some(tree) && self.made.get(id) is Some(v) else { abort("no page") }
+  for d in self.t.drawn() {
+    if d.id == v.id() {
+      let g = tree.ground_drawn_of(d.id)
+      return (d.y + g.dy, d.y + g.dy + d.h + g.dh)
+    }
+  }
+  abort("\{id} not drawn")
+}
+
+///| How far apart two that touch may be drawn: each is moved by whole points.
+let reshape_rows_apart : Double = 1.0
+
+///| `rows` as `now`, `n` frames of it: on each no row is over another nor over what is under the card, none is less than
+///| nothing tall, and one the change makes stands its gap from the ones beside it.
+fn ReshapeRows::turns(self : ReshapeRows, now : Array[(String, Double)], n : Int, label : String) -> Unit {
+  let had : Array[String] = []
+  for r in self.rows.untracked() {
+    had.push(r.0)
+  }
+  let mut said = "\{label}, gap \{self.gap}:"
+  for r in now {
+    said = said + " \{r.0} \{r.1}"
+  }
+  self.rows.set(now)
+  for f in 0..<n {
+    let _ = self.t.frame_as_host()
+    let mut foot = -1.0
+    let mut fresh = false
+    for r in now {
+      let (y, end) = self.at(r.0)
+      let new = !had.contains(r.0)
+      debug_assert(end >= y - 0.5, "\{said}, frame \{f}: \{r.0} from \{y} to \{end}")
+      debug_assert(foot < 0.0 || y >= foot - 0.5, "\{said}, frame \{f}: \{r.0} at \{y}, over the one ending at \{foot}")
+      debug_assert(foot < 0.0 || !(new || fresh) || y <= foot + self.gap + reshape_rows_apart, "\{said}, frame \{f}: \{r.0} at \{y}, away from the one ending at \{foot}")
+      foot = end
+      fresh = new
+    }
+    debug_assert(self.at("under").0 >= foot - 0.5, "\{said}, frame \{f}: the last ends at \{foot}, past what is under the card")
+  }
+}
+
+test "m_reshape: what a change makes sets out in the room there is: put in, it opens out of nothing; in another's place, it takes that place at once" {
+  let (a, b, c) = (("a", 28.0), ("b", 28.0), ("c", 28.0))
+  for gap in [0.0, 8.0] {
+    for turns in [
+      // (one put in; two; at the head; at the foot; in another's place, taller, shorter; two in the place of one)
+      [(1, [a, b]), (300, [a, ("n", 28.0), b])],
+      [(1, [a, b]), (300, [a, ("n", 28.0), ("m", 60.0), b])],
+      [(1, [a, b]), (300, [("n", 28.0), a, b])],
+      [(1, [a, b]), (300, [a, b, ("n", 28.0)])],
+      [(1, [a, b]), (300, [a, ("n", 260.0)])],
+      [(1, [a, b]), (300, [("n", 10.0), b])],
+      [(1, [a, b]), (300, [("n", 20.0), ("m", 90.0), b])],
+      [(1, [a, ("big", 200.0), c]), (300, [a, ("n", 60.0), c])],
+      [(1, [a, ("big", 200.0), c]), (300, [a, ("n", 60.0), ("m", 20.0), c])],
+      // (on the way of another: opening, closing, closing fast)
+      [(1, [a, b]), (9, [a, ("n", 128.0), b]), (300, [a, ("n", 128.0), ("m", 40.0), b])],
+      [(1, [a, b]), (9, [b]), (300, [("n", 70.0), b])],
+      [(1, [a, ("big", 200.0), ("b", 60.0), c]), (12, [a, ("b", 60.0), c]), (300, [a, ("n", 60.0), c])],
+      [(1, [("big", 300.0), b]), (15, [b]), (300, [("x", 28.0), ("n", 28.0), b])],
+      [(1, [a, ("big", 200.0), b]), (20, [a, b]), (300, [a, ("n", 40.0), b])],
+      [(1, [a, ("big", 200.0), b]), (20, [a, b]), (300, [a, ("n", 12.0), ("m", 12.0), ("o", 12.0), b])],
+    ] {
+      let page = m_reshape_test_rows(turns[0].1, gap)
+      for i in 1..<turns.length() {
+        page.turns(turns[i].1, turns[i].0, "turn \{i}")
+      }
+      assert_eq(test_support_idle(page.t), 0)
+      page.t.dispose()
+    }
+  }
+}
+
+test "m_reshape: one made as tall as the room that closes on it goes on the act's own spring, in a lively feel too" {
+  let (a, b) = (("a", 28.0), ("b", 28.0))
+  // (as tall as the room is on the frame it comes, within a drawn half point: where nothing but its speed sends it)
+  let probe = m_reshape_test_rows([a, ("big", 200.0), b], 0.0, feel=desktop_tokens::MotionFeel::Lively)
+  probe.turns([a, b], 20, "closing")
+  let room = probe.at("b").0 - probe.at("a").1
+  probe.t.dispose()
+  for off in [-0.35, 0.0, 0.35] {
+    let page = m_reshape_test_rows([a, ("big", 200.0), b], 0.0, feel=desktop_tokens::MotionFeel::Lively)
+    page.turns([a, b], 20, "closing")
+    page.turns([a, ("n", room + off), b], 300, "\{off} off")
+    assert_eq(test_support_idle(page.t), 0)
+    page.t.dispose()
+  }
+}
+
+test "m_reshape: what a change makes sets out the same though a card of it is told a step later" {
+  let goes = fn(late : Bool, flies : Bool) -> Array[(Double, Double)] {
+    // (`flies`: what the first card told finds under the new one goes up fast, and is let go of by the one told next)
+    let page = m_reshape_test_rows(if flies { [("a", 28.0), ("big", 200.0)] } else { [("a", 28.0)] }, 0.0, second=[("b", 28.0)], late~, comes_late=late && flies, tall?=if flies { Some(300.0) } else { None })
+    let out : Array[(Double, Double)] = []
+    if flies {
+      page.rows.set([("a", 28.0)])
+      for _f in 0..<15 { let _ = page.t.frame_as_host() }
+    }
+    view::transition(fn() {
+      // (the first card sets out before the other is told)
+      if flies { page.rows.set([("a", 28.0), ("x", 28.0)]) }
+      page.second.set(if flies { [] } else { [("n", 60.0)] })
+      if !flies { page.rows.set([("a", 28.0), ("x", 28.0)]) }
+    })
+    for _f in 0..<200 {
+      let _ = page.t.frame_as_host()
+      for id in ["a", "x", "under"] {
+        out.push(page.at(id))
+      }
+      if !flies { out.push(page.at("n")) }
+    }
+    page.t.dispose()
+    out
+  }
+  for flies in [false, true] {
+    let (at_once, late) = (goes(false, flies), goes(true, flies))
+    for i in 0..<at_once.length() {
+      debug_assert(at_once[i] == late[i], "\{flies}, \{i}: \{at_once[i].0} to \{at_once[i].1}, not \{late[i].0} to \{late[i].1}")
+    }
+  }
+}
+
+test "m_reshape: rows put in, taken away and put in another's place at any moment of the way of what was done before never stand over one another" {
+  let mut seed = 7
+  let next = fn(n : Int) -> Int {
+    seed = (seed * 171 + 11213) % 53125
+    seed / 7 % n
+  }
+  for walk in 0..<24 {
+    let mut name = 0
+    let row = fn() { name = name + 1; ("r\{name}", 8.0 + next(12).to_double() * 13.0) }
+    let mut now : Array[(String, Double)] = []
+    for _i in 0..<4 { now.push(row()) }
+    let page = m_reshape_test_rows(now, if walk % 2 == 0 { 0.0 } else { 8.0 }, feel=if walk % 3 == 0 { desktop_tokens::MotionFeel::Lively } else { desktop_tokens::MotionFeel::Restrained })
+    // (turned back time and again within a few frames, as nobody would: a shake to who judges how things go)
+    page.t.motion_unjudged(true)
+    for step in 0..<8 {
+      let then : Array[(String, Double)] = []
+      for r in now {
+        match next(5) {
+          0 => ()
+          1 => then.push(row())
+          2 => { then.push(row()); then.push(r) }
+          _ => then.push(r)
+        }
+      }
+      if then.length() == 0 { then.push(row()) }
+      page.turns(then, 1 + next(40), "walk \{walk}, step \{step}")
+      now = then
+    }
+    page.t.dispose()
+  }
+}
+
+///| What a walk over chips is made of: `wide` the row, `wider` it is once the card is open; `pops`: each comes out of nothing
+///| (`reshape_pops`); `twice`: the card names the row in its `lines` as well; `turns`: for how many frames, the chips held
+///| and whether the card is open.
+struct ReshapeChips {
+  wide : Double
+  wider : Double
+  pops : Bool
+  twice : Bool
+  first : Array[String]
+  turns : Array[(Int, Array[String], Bool)]
+}
+
+///| Chips on a wrapping row, some let go of and some come on their way there, and a card under them that opens in the same
+///| change, told with them or (`late`) at the same moment once they have set out: where all is drawn, frame by frame.
+fn m_reshape_test_chips(of : ReshapeChips, late : Bool) -> Array[String] {
+  let names = signals::signal(of.first)
+  let open = signals::signal(false)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(col) {
+      let _ = col.width(view::Live::Is(Some(400.0))).lies_along(view::Live::Is(view::Lies::Start))
+      let _ = col.box(fn(row) {
+        let told = signals::signal(false)
+        let by = fn() { if late { told.get() } else { open.get() } }
+        let _ = row.width(view::Live::By(fn() { Some(if by() { of.wider } else { of.wide }) })).shrink(view::Live::Is(0.0)).row(view::Live::Is(true)).wraps(view::Live::Is(Some(8.0))).gap(view::Live::Is(8.0))
+        row.each(fn() { names.get() }, fn(n : String) { n }, at_once=true, leave=desktop_tokens::reshape_leave_ms, pop_leave=true, fn(v : view::View, _n : signals::Signal[String]) {
+          let _ = v.box(fn(face) {
+            let _ = face.fixed(60.0, 20.0).shrink(view::Live::Is(0.0))
+            let _ = surface(face, SurfaceKind::Raised)
+            if of.pops { reshape_pops(v, face) }
+          })
+        })
+        reshape_turns(row, fn() { names.get() }, lines=fn() { [row] })
+        if late {
+          row.reacts(fn() { open.get() }, at_start=false, fn(now : Bool) {
+            let _ = row.at_moment(row.cause_at(), fn() { view::transition(fn() { told.set(now) }) })
+          })
+        }
+        let _ = col.box(fn(card) {
+          let _ = card.width(view::Live::Is(Some(300.0))).shrink(view::Live::Is(0.0)).height(view::Live::By(fn() { Some(if by() { 120.0 } else { 40.0 }) }))
+          .ground(view::Live::By(fn() { desktop_tokens::theme(card).canvas }))
+          reshape_follows(card, by, fn(_was, now) { desktop_tokens::Motion::Small.toward(now) }, lines=fn() { if of.twice { [row] } else { [] } })
+        })
+      })
+    })
+  })
+  t.set_frame_period(test_support_240)
+  t.motion_unjudged(true)
+  let out : Array[String] = []
+  for e in of.turns {
+    let (n, now, opens) = e
+    view::transition(fn() {
+      names.set(now)
+      open.set(opens)
+    })
+    for _i in 0..<n {
+      let _ = t.frame_as_host()
+      guard ui::view_tree() is Some(tree) else { abort("no page") }
+      let mut at = ""
+      for d in t.drawn() {
+        let g = tree.ground_drawn_of(d.id)
+        at = at + " \{d.x + g.dx} \{d.y + g.dy} \{d.w + g.dw} \{d.h + g.dh} \{d.alpha}"
+      }
+      out.push(at)
+    }
+  }
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+  out
+}
+
+///| `of` drawn the same on every frame, whether the card is told with the chips or a step later, and whether it says their
+///| row as well.
+fn m_reshape_test_chips_same(of : ReshapeChips, label : String) -> Unit {
+  let at_once = m_reshape_test_chips(of, false)
+  for twice in [false, true] {
+    for late in [false, true] {
+      if !twice && !late { continue }
+      let other = m_reshape_test_chips(ReshapeChips::{ ..of, twice }, late)
+      for i in 0..<at_once.length() {
+        debug_assert(at_once[i] == other[i], "\{label}, twice \{twice}, late \{late}, frame \{i}:\{at_once[i]}\nnot\{other[i]}")
+      }
+    }
+  }
+}
+
+test "m_reshape: chips on their way go as they would, whether what else changes with them is told with them or a step later" {
+  let (a, b, c, d, e) = ("a", "b", "c", "d", "e")
+  for pops in [false, true] {
+    let goes = fn(label : String, wide : Double, wider : Double, first : Array[String], turns : Array[(Int, Array[String], Bool)]) {
+      m_reshape_test_chips_same(ReshapeChips::{ wide, wider, pops, twice: false, first, turns }, "\{label}, \{pops}")
+    }
+    goes("on one line", 300.0, 300.0, [a, b, c, d], [(10, [b, c, d], true), (12, [b, d, e], false), (160, [a, b, d], true)])
+    // (`c` up from the second line, and up again while it comes in there)
+    goes("up a line", 150.0, 150.0, [a, b, c], [(160, [b, c], true)])
+    goes("up a line, on its way", 150.0, 150.0, [a, b, c, d, e], [(9, [b, c, d, e], true), (160, [c, d, e], false)])
+    // (put on another line by the chips, and back on its own by the row made wider)
+    goes("off its line and back", 150.0, 220.0, [a, b], [(160, [c, a, b], true)])
+    goes("off its line and back, on its way", 150.0, 220.0, [a, b, c], [(9, [b, c], false), (160, [d, b, c], true)])
+  }
+}
+
+test "m_reshape: chips put in, taken away and put on another line at any moment go the same, told together or a step later" {
+  let mut seed = 11
+  let next = fn(n : Int) -> Int {
+    seed = (seed * 171 + 11213) % 53125
+    seed / 7 % n
+  }
+  let names = ["a", "b", "c", "d", "e", "f"]
+  for walk in 0..<12 {
+    // (each time other chips than before: a row whose own never change goes only where a card says it)
+    let mut held : Array[String] = []
+    let some = fn() {
+      let was = held
+      while held == was {
+        held = []
+        for n in names {
+          if next(3) > 0 { held.push(n) }
+        }
+      }
+      held
+    }
+    let first = some()
+    let turns : Array[(Int, Array[String], Bool)] = []
+    let mut open = false
+    for i in 0..<6 {
+      open = !open
+      turns.push((if i == 5 { 160 } else { 1 + next(40) }, some(), open))
+    }
+    m_reshape_test_chips_same(ReshapeChips::{ wide: 150.0, wider: if walk % 2 == 0 { 220.0 } else { 150.0 }, pops: walk % 3 > 0, twice: false, first, turns }, "walk \{walk}")
+  }
+}
