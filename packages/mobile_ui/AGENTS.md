@@ -179,6 +179,14 @@ Each component test covers, where it applies: sizes from `docs/mobile/CATALOG.md
   read once a change, through `follow_once` where the component asks in more than one place, and never at rest. What
   opens over a screen goes out as it stood, whatever its source says by then (`follow_until`). The component takes a row
   in `m_follow_test.pion`, which holds all of it.
+- A word a component shows or says is `() -> String`, one type and no alias, so it goes on with the language; a plain
+  `String` is what nobody reads (an id, a key, a glyph's name), and a group of a component's own words is
+  `words~ : () -> XWords`. There is one way to say there is no word: `""`. It takes no room and no gap, is said to nobody,
+  and comes and goes with what it follows; a name with another to fall back on is `said_or`, never
+  `untracked(word) != ""`. An `Option` of a word says which shape the component is made in (a bar with an action, or
+  none), once. What a host opens (a dialog, a toast) is given its words the same way and goes on with them while it is
+  up. The component takes a row in `m_words_follow_test.pion`, and what it may do without a line in
+  `words_come_and_go_words` there.
 - Anything pressable has a name (`headless::button`, or `.says(...)`).
 - Non-public top-level names carry their file's prefix, so files in one package never clash.
 

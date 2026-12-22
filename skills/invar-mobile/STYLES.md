@@ -422,7 +422,7 @@ pub fn MyLearnHome(parent : view::View) -> view::View {
         let _ = MyToneCard(d, children=fn(c : view::View) -> Unit {
           let _ = mobile_ui::Label(c, text=fn() { "Unit 3: Travel" }, style=mobile_tokens::TextStyle::Headline)
           let _ = mobile_ui::Gap(c, step=mobile_tokens::Spacing::Md)
-          let _ = mobile_ui::ProgressBar(c, value=fn() { 0.6 }, label="Unit progress")
+          let _ = mobile_ui::ProgressBar(c, value=fn() { 0.6 }, label=fn() { "Unit progress" })
           let _ = mobile_ui::Gap(c, step=mobile_tokens::Spacing::Md)
           let _ = mobile_ui::Footnote(c, text=fn() { "6 of 10 lessons" }, ink=mobile_ui::Ink::Secondary)
         })
@@ -551,7 +551,7 @@ pub fn MyTasksToday(parent : view::View) -> view::View {
           let _ = MyToneCard(focus, tone=mobile_tokens::SurfaceTone::Tinted(.Accent), children=fn(c : view::View) -> Unit {
             let _ = mobile_ui::Label(c, text=fn() { "Focus: 25 minutes" }, style=mobile_tokens::TextStyle::Headline)
             let _ = mobile_ui::Gap(c, step=mobile_tokens::Spacing::Md)
-            let _ = mobile_ui::ProgressBar(c, value=fn() { 0.4 }, label="Focus time")
+            let _ = mobile_ui::ProgressBar(c, value=fn() { 0.4 }, label=fn() { "Focus time" })
           })
         })
       })
@@ -584,7 +584,7 @@ pub fn my_card_look() -> mobile_tokens::MobilePreset {
 fn my_card_home(col : view::View) -> Unit {
   let _ = mobile_ui::PageInset(col, children=fn(d : view::View) -> Unit {
     let _ = mobile_ui::Footnote(d, text=fn() { "Total balance" }, ink=mobile_ui::Ink::Secondary)
-    let _ = mobile_ui::AmountDisplay(d, text=fn() { "12480" }, prefix="$", label="Total balance")
+    let _ = mobile_ui::AmountDisplay(d, text=fn() { "12480" }, prefix=fn() { "$" }, label=fn() { "Total balance" })
   })
   let _ = mobile_ui::Gap(col, step=mobile_tokens::Spacing::Xl)
   let _ = mobile_ui::PageInset(col, side=mobile_ui::InsetSide::WellInset, children=fn(d : view::View) -> Unit {
@@ -592,7 +592,7 @@ fn my_card_home(col : view::View) -> Unit {
       let _ = mobile_ui::Label(c, text=fn() { "Savings goal" }, style=mobile_tokens::TextStyle::Headline)
       let _ = mobile_ui::Label(c, text=fn() { "Trip to Lisbon, 72% there" }, style=mobile_tokens::TextStyle::Subheadline, ink=mobile_ui::Ink::Secondary)
       let _ = mobile_ui::Gap(c, step=mobile_tokens::Spacing::Md)
-      let _ = mobile_ui::ProgressBar(c, value=fn() { 0.72 }, label="Savings goal")
+      let _ = mobile_ui::ProgressBar(c, value=fn() { 0.72 }, label=fn() { "Savings goal" })
     })
   })
   let _ = mobile_ui::Gap(col, step=mobile_tokens::Spacing::Xl)
@@ -661,7 +661,7 @@ pub fn MySendMoney(parent : view::View) -> view::View {
     let _ = mobile_ui::ScrollColumn(root, scroll=sc, top~, foot=my_commit_room, gap=mobile_tokens::sp_16, children=fn(col : view::View) -> Unit {
       let _ = mobile_ui::PageInset(col, children=fn(d : view::View) -> Unit {
         let _ = mobile_ui::Footnote(d, text=fn() { "You send" }, ink=mobile_ui::Ink::Secondary)
-        let _ = mobile_ui::AmountDisplay(d, text=fn() { "1000" }, prefix="$", label="You send")
+        let _ = mobile_ui::AmountDisplay(d, text=fn() { "1000" }, prefix=fn() { "$" }, label=fn() { "You send" })
       })
       let _ = mobile_ui::PageInset(col, side=mobile_ui::InsetSide::WellInset, children=fn(d : view::View) -> Unit {
         let _ = MyToneCard(d, children=fn(c : view::View) -> Unit {
@@ -671,12 +671,12 @@ pub fn MySendMoney(parent : view::View) -> view::View {
           let _ = mobile_ui::Label(c, text=fn() { "Guaranteed rate for 24 hours" }, style=mobile_tokens::TextStyle::Subheadline, ink=mobile_ui::Ink::Accent)
         })
       })
-      let _ = mobile_ui::WellGroup(col, label="Terms", children=fn(g : view::View) -> Unit {
+      let _ = mobile_ui::WellGroup(col, label=fn() { "Terms" }, children=fn(g : view::View) -> Unit {
         let _ = mobile_ui::ValueRow(g, title=fn() { "Fee" }, value=fn() { "$4.14" })
         let _ = mobile_ui::ValueRow(g, title=fn() { "Arrives" }, value=fn() { "Today" })
       })
       let _ = mobile_ui::PageInset(col, side=mobile_ui::InsetSide::WellInset, children=fn(d : view::View) -> Unit {
-        let _ = mobile_ui::TextField(d, field=note, placeholder="Reference", label="Reference")
+        let _ = mobile_ui::TextField(d, field=note, placeholder=fn() { "Reference" }, label=fn() { "Reference" })
       })
     })
     let _ = mobile_ui::EasingEdge(root, top=false, height=0.0, reach=my_commit_room, past=fn() { mobile_ui::scroll_past_foot(sc) })
@@ -718,11 +718,11 @@ pub fn MyQuiz(parent : view::View) -> view::View {
     let top = fn(col : view::View) -> Double { mobile_ui::nav_bar_room(col) }
     let _ = mobile_ui::ScrollColumn(root, scroll=sc, top~, foot=my_commit_room, gap=mobile_tokens::sp_16, children=fn(col : view::View) -> Unit {
       let _ = mobile_ui::PageInset(col, children=fn(d : view::View) -> Unit {
-        let _ = mobile_ui::ProgressBar(d, value=fn() { 0.4 }, label="Lesson progress")
+        let _ = mobile_ui::ProgressBar(d, value=fn() { 0.4 }, label=fn() { "Lesson progress" })
         let _ = mobile_ui::Gap(d, step=mobile_tokens::Spacing::X3l)
         let _ = mobile_ui::Title(d, text=fn() { "Which one is la manzana?" }, level=1, lines=mobile_ui::Lines::Wrap)
       })
-      let _ = mobile_ui::WellGroup(col, label="Answers", children=fn(g : view::View) -> Unit {
+      let _ = mobile_ui::WellGroup(col, label=fn() { "Answers" }, children=fn(g : view::View) -> Unit {
         for i = 0; i < 3; i = i + 1 {
           let n = i
           let _ = mobile_ui::RadioRow(g, title=fn() { answers[n] }, selected=fn() { chosen.get() == n }, on_select=fn() { chosen.set(n) })
@@ -735,7 +735,7 @@ pub fn MyQuiz(parent : view::View) -> view::View {
     let _ = mobile_ui::EasingEdge(root, top=false, height=0.0, reach=my_commit_room, past=fn() { mobile_ui::scroll_past_foot(sc) })
     my_commit(root, "Check", fn() { () })
     let _ = mobile_ui::NavBar(root, title=fn() { "Lesson 3" }, scrolled=fn() { sc.drawn_now() }, leading=fn(l : view::View) -> Unit {
-      let _ = mobile_ui::IconButton(l, icon="x", label="Close", on_press=fn() { () })
+      let _ = mobile_ui::IconButton(l, icon="x", label=fn() { "Close" }, on_press=fn() { () })
     })
   })
 }
