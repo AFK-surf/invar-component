@@ -1,7 +1,7 @@
-///| Colour as it is seen: Björn Ottosson's OKLab and its polar OKLCH (lightness `0 … 1`, chroma, hue in degrees), WCAG's
-///| contrast, and the few things a suite derives with them: a brand's seed colour made an accent that reads on both
-///| canvases (`brand_pair`), an ink kept readable on what it stands on (`ensure_contrast`, moving its lightness alone, its
-///| hue kept), and a ground's press and hover (`Theme::pressed`, `Theme::hovered`). Pure functions of opaque `0xRRGGBBAA`
+///| Colour as it is seen: Björn Ottosson's OKLab and its polar OKLCH (lightness `0 … 1`, chroma, hue in degrees), how far
+///| words read on a ground (APCA's `Lc`, `apca`), and the few things a suite derives with them: a brand's seed colour made
+///| an accent that reads on both canvases (`brand_pair`), an ink kept readable on what it stands on (`ensure_lc`, moving
+///| its lightness alone, its hue kept), and a ground's press and hover (`Theme::pressed`, `Theme::hovered`). Pure functions of opaque `0xRRGGBBAA`
 ///| colours; nothing here is drawn.
 
 ///| An sRGB channel (`0 … 255`) as linear light (`0 … 1`).
@@ -73,7 +73,13 @@ pub fn from_oklch(l : Double, c : Double, h : Double) -> Int64 {
   let rad = h * 3.141592653589793 / 180.0
   let ca = rad.cos()
   let sa = rad.sin()
-  let mut chroma = if c < 0.0 { 0.0 } else { c }
+  // (a grey: no hue to turn, no gamut to meet)
+  if c <= 0.0 {
+    let v = (color_srgb(ll * ll * ll) + 0.5).to_int64()
+    let n = if v < 0L { 0L } else if v > 255L { 255L } else { v }
+    return (n << 24) | (n << 16) | (n << 8) | 0xFFL
+  }
+  let mut chroma = c
   if !color_in_gamut(color_lab_lin(ll, chroma * ca, chroma * sa)) {
     let mut lo = 0.0
     let mut hi = chroma
@@ -95,55 +101,124 @@ pub fn from_oklch(l : Double, c : Double, h : Double) -> Int64 {
   (ch(r) << 24) | (ch(g) << 16) | (ch(b) << 8) | 0xFFL
 }
 
-///| WCAG's contrast of two opaque colours (`1` the same … `21` black on white).
+///| WCAG 2's contrast ratio of two opaque colours (`1` the same … `21` black on white): for an app that must report it. The
+///| library itself holds its words by `apca`.
 pub fn contrast(a : Int64, b : Int64) -> Double {
   let la = relative_luminance(a)
   let lb = relative_luminance(b)
   if la > lb { (la + 0.05) / (lb + 0.05) } else { (lb + 0.05) / (la + 0.05) }
 }
 
-///| `fg` kept at least `least` to one on `bg` (WCAG's contrast): as it is where it reads already, else its OKLCH
-///| lightness alone moved (its hue kept, its chroma brought into gamut) the least way that reads, away from `bg` (darker
-///| on a light ground, lighter on a dark one; the other way where that way cannot reach it). Its alpha kept.
-pub fn ensure_contrast(fg : Int64, bg : Int64, least : Double) -> Int64 {
-  let solid = fg | 0xFFL
-  if contrast(solid, bg) >= least {
-    return fg
+///| An 8-bit channel's light on a screen as APCA takes it (a plain `2.4` gamma), every level worked out once: a picture may
+///| ask how far a name reads on each of thousands of bars.
+let color_screen_levels : Array[Double] = color_screen_levels_made()
+
+///|
+fn color_screen_levels_made() -> Array[Double] {
+  let out : Array[Double] = []
+  for i in 0..<256 {
+    out.push((i.to_double() / 255.0).pow(2.4))
   }
-  let (l, c, h) = oklch_of(solid)
-  let alpha = fg & 0xFFL
-  // (the end lightness a way can go: black or white)
-  let reach = fn(to : Double) -> Option[Int64] {
-    if contrast(from_oklch(to, c, h), bg) < least {
-      return None
-    }
-    let mut near = l
-    let mut far = to
-    for _ in 0..<24 {
-      let mid = (near + far) / 2.0
-      if contrast(from_oklch(mid, c, h), bg) >= least {
-        far = mid
-      } else {
-        near = mid
-      }
-    }
-    Some(from_oklch(far, c, h))
-  }
-  let darker_first = relative_luminance(bg) > 0.18
-  let first = reach(if darker_first { 0.0 } else { 1.0 })
-  let found = match first {
-    Some(x) => Some(x)
-    None => reach(if darker_first { 1.0 } else { 0.0 })
-  }
-  match found {
-    Some(x) => (x & 0xFFFFFF00L) | alpha
-    // (nothing of its hue reads that far: black or white, whichever reads the more)
-    None => (if contrast(0x000000FFL, bg) > contrast(0xFFFFFFFFL, bg) { 0x000000FFL } else { 0xFFFFFFFFL } & 0xFFFFFF00L) | alpha
+  out
+}
+
+///| A colour's luminance as APCA sees it on a screen (APCA 0.0.98G-4g's sRGB coefficients), its blacks lifted a little
+///| (`0.022` and under: what a screen's glare does to them).
+fn color_screen_y(c : Int64) -> Double {
+  let ch = fn(shift : Int) -> Double { color_screen_levels[((c >> shift) & 0xFFL).to_int()] }
+  let y = 0.2126729 * ch(24) + 0.7151522 * ch(16) + 0.0721750 * ch(8)
+  if y < 0.022 { y + (0.022 - y).pow(1.414) } else { y }
+}
+
+///| How far `words` read on `ground` as APCA says it (`Lc`, both opaque, their alphas not read): positive for dark words
+///| on a light ground (to about `106`), negative for light words on a dark one (to about `-108`), `0` where nothing is
+///| seen. The order matters: unlike WCAG 2's ratio, it knows light words on dark from dark words on light.
+pub fn apca_signed(words : Int64, ground : Int64) -> Double {
+  let yw = color_screen_y(words)
+  let yg = color_screen_y(ground)
+  if (yg - yw).abs() < 0.0005 {
+    0.0
+  } else if yg > yw {
+    let s = (yg.pow(0.56) - yw.pow(0.57)) * 1.14
+    if s < 0.1 { 0.0 } else { (s - 0.027) * 100.0 }
+  } else {
+    let s = (yg.pow(0.65) - yw.pow(0.62)) * 1.14
+    if s > -0.1 { 0.0 } else { (s + 0.027) * 100.0 }
   }
 }
 
-///| The least contrast a brand's accent keeps on its look's canvas: WCAG's non-text `3:1` (a focus ring, a chosen mark).
-pub let brand_least : Double = 3.0
+///| `apca_signed`'s size: how far `words` read on `ground`, either way round (`0 … 108`).
+pub fn apca(words : Int64, ground : Int64) -> Double {
+  apca_signed(words, ground).abs()
+}
+
+///| The floors words and marks are held to (APCA's `Lc`): `lc_body` running words; `lc_text` a control's, a secondary
+///| line's or a state's words; `lc_solid` a control's words on a solid colour; `lc_large` large bold words, an accent
+///| as a link or a chosen mark; `lc_mark` what is not words (a focus ring, an icon's shape) and a placeholder.
+pub let lc_body : Double = 75.0
+
+///|
+pub let lc_text : Double = 60.0
+
+///|
+pub let lc_solid : Double = 50.0
+
+///|
+pub let lc_large : Double = 45.0
+
+///|
+pub let lc_mark : Double = 30.0
+
+///| The least the accent's fill is seen on the canvas and the well to stand as what is chosen (`Theme::chosen`); at
+///| high contrast it is `lc_mark`. Under
+///| `lc_mark`, for the words, the tick or the knob on that fill read by themselves (`on_chosen`); this only keeps the
+///| whole ground from melting into what is behind it, so a brand's deep colour stays its own in dark, one with its buttons.
+pub let chosen_least : Double = 20.0
+
+///| `words` kept reading at least `least` (APCA's `Lc`) on `ground`: as they are where they read already, else their OKLCH
+///| lightness alone moved (hue kept, chroma brought into gamut) the least way that reads, towards whichever of black and
+///| white reads the more on `ground` (the other way where that way cannot reach it). Their alpha kept.
+pub fn ensure_lc(words : Int64, ground : Int64, least : Double) -> Int64 {
+  if apca(words, ground) >= least {
+    return words
+  }
+  let (l, c, h) = oklch_of(words)
+  let alpha = words & 0xFFL
+  let paint = fn(x : Double) -> Int64 { (from_oklch(x, c, h) & 0xFFFFFF00L) | alpha }
+  let darker_first = apca(0x000000FFL, ground) >= apca(0xFFFFFFFFL, ground)
+  for darker in [darker_first, !darker_first] {
+    let end = if darker { 0.0 } else { 1.0 }
+    if apca(paint(end), ground) >= least {
+      // (by halves between where they are and the end they read at: the nearest lightness that reads)
+      let mut near = l
+      let mut far = end
+      for _ in 0..<24 {
+        let mid = (near + far) / 2.0
+        if apca(paint(mid), ground) >= least {
+          far = mid
+        } else {
+          near = mid
+        }
+      }
+      return paint(far)
+    }
+  }
+  // (neither end reads so: the one that reads the more)
+  paint(if darker_first { 0.0 } else { 1.0 })
+}
+
+///| How far apart two opaque colours are seen: their distance in OKLab (`0` the same, `1` black and white).
+pub fn oklab_apart(a : Int64, b : Int64) -> Double {
+  let (l0, a0, b0) = oklab_of(a)
+  let (l1, a1, b1) = oklab_of(b)
+  ((l1 - l0) * (l1 - l0) + (a1 - a0) * (a1 - a0) + (b1 - b0) * (b1 - b0)).sqrt()
+}
+
+///| The least a brand's accent reads on its look's canvas (`Lc`): a link, a chosen mark, a focus ring.
+pub let brand_least : Double = lc_large
+
+///| The same on a light canvas, where a thin link in a bright colour is lost sooner.
+pub let brand_light_least : Double = 55.0
 
 ///| How much of its chroma a brand's colour keeps in dark, so a saturated hue does not shimmer on black.
 pub let brand_dark_chroma : Double = 0.9
@@ -153,9 +228,9 @@ pub let brand_dark_chroma : Double = 0.9
 ///| lighter till it reads as much on `dark_canvas`. Its hue kept in both.
 pub fn brand_pair(seed : Int64, light_canvas : Int64, dark_canvas : Int64) -> (Int64, Int64) {
   let solid = seed | 0xFFL
-  let light = ensure_contrast(solid, light_canvas, brand_least)
+  let light = ensure_lc(solid, light_canvas, brand_light_least)
   let (l, c, h) = oklch_of(solid)
-  let dark = ensure_contrast(from_oklch(l, c * brand_dark_chroma, h), dark_canvas, brand_least)
+  let dark = ensure_lc(from_oklch(l, c * brand_dark_chroma, h), dark_canvas, brand_least)
   (light, dark)
 }
 

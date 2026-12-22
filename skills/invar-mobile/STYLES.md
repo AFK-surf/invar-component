@@ -45,7 +45,7 @@ never a colour, a width or a radius of the app's. They are what makes a look one
 
 | Opt-in | Field | Choices | What it turns | What it never turns |
 |---|---|---|---|---|
-| 7. The accent's solid grounds | `fill : AccentFill`, `brand_on : Option[Int64]` | `Readable` (the accent as it reads on the canvas), `Vivid` (the palette's or the brand's own colour as given, however light, its words `brand_on` or worked out) | `Theme::accent_fill` / `on_accent_fill`: the commit, a solid accent control, an accent disc (`IconButton(kind=Accent)`, a sheet's ✓), an accent `FAB`, an accent swipe action, a card in `Solid(.Accent)` | `Theme::accent`: words, glyphs, ticks, badges, tints and links in the accent still read 3:1 on the canvas; words on the fill read at least 4.5:1 |
+| 7. The accent's solid grounds | `fill : AccentFill`, `brand_on : Option[Int64]` | `Readable` (the accent as it reads on the canvas), `Vivid` (the palette's or the brand's own colour as given, however light, its words `brand_on` or worked out) | `Theme::accent_fill` / `on_accent_fill`: the commit, a solid accent control, an accent disc (`IconButton(kind=Accent)`, a sheet's ✓), an accent `FAB`, an accent swipe action, a card in `Solid(.Accent)` | `Theme::accent`: words, glyphs, ticks, badges, tints and links in the accent still read on the canvas (`Lc 55` light, `45` dark); words on the fill read at least `Lc 60` |
 | 8. Canvas tone | `canvas : CanvasTone` | `Standard`, `OledBlack` (dark: a true black page under cards a step over it), `Tinted` (light: a faint grey page under pure white cards), `PureWhite` (light: `#FFFFFF` page with bordered white-on-white cards) | the canvas, the fills over it and their order | the other of light and dark (`OledBlack` draws light as `Standard`, `Tinted`/`PureWhite` dark as `Standard`); ink contrast |
 | 9. Tab bar | `tab_bar : TabBarStyle`, `tab_labels : Bool`, `docked_tab : DockedTabSelection` | `Floating` (the capsule over the foot), `Docked` (the system's bar across the foot, `InkTint` or optional `DockedTabSelection::FramedBox` 42x36 frame); glyphs alone, or each tab's name under its glyph | what `MobileShell` draws at its foot and the room a page keeps under its last row | a tab 44pt / 48dp wide at least; two to five places and one action; read once as the shell is made |
 | 10. Button shape | `button_shape : MobileButtonShape` | `Capsule`, `Rounded` (a rounded key: `r_m` from 44 tall, `r_s` under, moved by the roundness) | the corners of every `Button`'s ground | heights and targets; round buttons, chips, segments, the tab bar and toasts stay round |
@@ -66,8 +66,8 @@ What each choice works out to (measured at this revision):
 | `MobileFinish::Lifted` | each shadow's blur, drop and ink x1.5 (float: sigma 24, down 6, black 12%) | the same factors (float: black 60%) |
 | `MobileFinish::Tactile3D` | shadows as `Soft`; under every `Button` with a ground a hard lip 4pt deep (`lip_depth`) in the key's own colour a step darker (`lip_ink`: `#58CC02` on `#3D9300`); pressed, the key goes 3pt down into it (`lip_press`) and does not shrink | the same |
 | `MobileCta::Ink` | commit `#0D0D0D`, its words the canvas | commit `#F5F5F5`, its words the canvas |
-| `AccentFill::Vivid` (seed `#9FE870`, `on=#163300`) | fill `#9FE870`, its words `#163300` (9.45:1); the accent as words `#57991A` on a white page (`#599C1D` on a `Tinted` one) | fill and words the same; the accent as words `#A4E67C` |
-| `AccentFill::Vivid` (seed `#58CC02`, no `on`) | fill `#58CC02`, its words `#123800` (6.32:1, worked out: a deep ink of its hue); the accent as words `#429C00` | fill and words the same; the accent as words `#64CA33` |
+| `AccentFill::Vivid` (seed `#9FE870`, `on=#163300`) | fill `#9FE870`, its words `#163300` (Lc 76); the accent as words `#63A92D` on a white page (`#599D1D` on a `Tinted` one) | fill and words the same; the accent as words `#A4E67C` |
+| `AccentFill::Vivid` (seed `#58CC02`, no `on`) | fill `#58CC02`, its words `#0B2900` (Lc 60, worked out: a deep ink of its hue); the accent as words `#49AC00` | fill and words the same; the accent as words `#64CA33` |
 | `CanvasTone::OledBlack` | as `Standard` | canvas `#000000`, sheet `#0E0F10`, cards `#16181A`, floating `#1D1F22`, menu `#222427`, pill `#2A2C30` |
 | `CanvasTone::Tinted` | canvas and sheet `#F5F6F7`, cards and menu `#FFFFFF`, pill `#EAEBED`, rule `#E4E5E7` | as `Standard` |
 | `MobileButtonShape::Rounded` | a 50 or 44 button's corner 16, a 36 or 28 one's 12 (`Roundness::Soft`: 20 and 16, never past round ends) | the same |
@@ -162,7 +162,7 @@ these off them, as values:
 |---|---|---|
 | the page's colour and a card's colour, light and dark | sample both; is the card darker than the page, or lighter? | a page of `#000000` in dark: `OledBlack`. A grey page under white cards in light: `Tinted`. Card darker than a white page: `Standard` |
 | whether the greys carry a hue | sample a card and a secondary word; compare with a pure grey | none: `Whisper`. Warm: `Soft` or `Paper`. The brand's own hue: `BrandTint` |
-| the main button's ground and the words on it | sample both, exactly | the seed is the ground. If it reads under 3:1 on the page (a lime, a yellow, a bright green), or its words are a dark ink of its own hue, the reference is a vivid fill: `with_fill(.Vivid, on=<its words>)`. The words are the brand's `on`, not black |
+| the main button's ground and the words on it | sample both, exactly | the seed is the ground. If it reads under Lc 55 on the page (a lime, a yellow, a bright green), or its words are a dark ink of its own hue, the reference is a vivid fill: `with_fill(.Vivid, on=<its words>)`. The words are the brand's `on`, not black |
 | the same brand colour used as words or a glyph on the page | sample a link or a chosen tab | it will be darker than the button's ground in light: that is `Theme::accent`, worked out; never a second literal |
 | the main button's corners and its foot | its corner against its height; is there a darker band under it? | half its height: `Capsule`. About 12 to 16: `Rounded`. A hard band of its own colour under it that it sinks into: `Tactile3D` |
 | a card's corner | against `r_l` 24 | about 20: `Crisp`. About 28: `Soft`. Else `Native` |
@@ -209,10 +209,10 @@ Layer A wins, the nearest thing inside it is done, and the note says so in plain
 
 | The brief asks | What holds | Do instead | Say |
 |---|---|---|---|
-| a light brand colour (a yellow, a lime, a sky blue) as the accent on a white page | an accent reads at least 3:1 on its canvas (`accent_least`) | Give the seed as it is. As words and glyphs the library moves only its lightness, hue kept: `#FFD400` is drawn `#A48700` in light and `#FBD53F` in dark, `#58CC02` `#429C00` and `#64CA33`. Where the brand's grounds must be the colour itself, add `with_fill(.Vivid)`: buttons and cards are then the seed, untouched | "Your yellow is itself on buttons and cards; as a link or a tick on white it is drawn darker so it can be seen" |
-| white words on a light brand fill | a solid's words read on it: at least `on_color_least` 2.75 on a readable fill, `on_fill_least` 4.5 on a vivid one | Nothing by hand. `Readable`: `on_color` turns the words near black where white reads less (`#64CA33` takes `#0D0D0D`). `Vivid`: the brand's own `on`, else a deep ink of the fill's hue (`#FFD400` takes `#382D00`); an `on` that does not read is moved until it does | "Words on the brand colour are the brand's dark green; white would not read" |
-| a bright fill with dark words as the commit, in light (the brand button as on the website) | nothing: this is `AccentFill::Vivid` | `with_brand(seed).with_fill(.Vivid, on=<the brand's ink>)`, or `vivid_money(seed, on=…)` | which ink is on the fill and what it reads (`#163300` on `#9FE870`: 9.45:1) |
-| a commit whose words must meet 4.5:1 | the readable fill's floor is `on_color_least` 2.75 (the default blue's own: 3.62 light, 2.86 dark) | `cta: MobileCta::Ink` (17:1 or more in every look), or `with_fill(.Vivid)`: a vivid fill's words are always 4.5:1 or more (the default blue then takes `#001F46`, not white) | which floor the product asked for and how the commit meets it |
+| a light brand colour (a yellow, a lime, a sky blue) as the accent on a white page | an accent reads at least Lc 55 on a light canvas, 45 on a dark one (`accent_light_least`, `accent_least`) | Give the seed as it is. As words and glyphs the library moves only its lightness, hue kept: `#FFD400` is drawn `#B49500` in light and `#FBD53F` in dark, `#58CC02` `#49AC00` and `#64CA33`. Where the brand's grounds must be the colour itself, add `with_fill(.Vivid)`: buttons and cards are then the seed, untouched | "Your yellow is itself on buttons and cards; as a link or a tick on white it is drawn darker so it can be seen" |
+| white words on a light brand fill | a solid's words read on it: at least `on_color_least` Lc 50 on a readable fill, `on_fill_least` 60 on a vivid one | Nothing by hand. `Readable`: `on_color` turns the words near black where white reads less (`#64CA33` takes `#0D0D0D`). `Vivid`: the brand's own `on`, else a deep ink of the fill's hue (`#FFD400` takes `#382D00`); an `on` that does not read is moved until it does | "Words on the brand colour are the brand's dark green; white would not read" |
+| a bright fill with dark words as the commit, in light (the brand button as on the website) | nothing: this is `AccentFill::Vivid` | `with_brand(seed).with_fill(.Vivid, on=<the brand's ink>)`, or `vivid_money(seed, on=…)` | which ink is on the fill and what it reads (`#163300` on `#9FE870`: Lc 76) |
+| a commit whose words must meet WCAG 2's 4.5:1 | the library holds words by APCA: white on the default blue reads Lc 68, 3.5:1 by WCAG 2 | `cta: MobileCta::Ink` (17:1 or more in every look), or a deeper brand seed; check it with `contrast` | which floor the product asked for and how the commit meets it |
 | smaller controls, denser rows, "fit more in" | 44pt / 48dp targets; row heights; no density axis | The compact visuals with a full reach: `Button(size=S)` 36, `Xs` 28, `IconButton(tier=Compact)` 32, `MetaChip` 32; a `WindowedList` for length | "Targets stay a finger wide; the visuals are the compact tier" |
 | smaller text (10 or 11pt captions, a 13pt body) | nothing a person reads under 12pt; HIG text styles | `Footnote` 13, `Caption1` 12; `provide_type_scale(v, fn() { 0.88 })` for a denser subtree (never under 12) | the smallest size used |
 | outlined inputs, bordered cards | a field is a filled well; no box in a box; no free edge | `with_edge(.Crisp)`: one 2pt line of the well's grey round each card, grey group and field that stands on the page. A field inside a card is told apart by its fill alone. `TextField(style=Filled)` or `InRow` as ever | "Cards and fields keep one clean line; a field inside a card has none, and no button is outlined" |
@@ -326,7 +326,7 @@ Rules of the file:
 | a hero card's glow | `Surface(kind=Well, tone=SurfaceTone::Wash(tone))` | the tone's tint at the card's head going down into the card's own fill at its foot, as faint as `ink` and `ink2` still read on it; the one gradient a surface draws |
 | another look for a subtree | `provide_look(v, fn(p) { ... })` | a theme, a feel and a material worked out again from the turned preset |
 
-Positive and warning words are darkened or lightened until they read 4.5:1 as words (`tone_ink`); their bright
+Positive and warning words are darkened or lightened until they read Lc 60 as words (`tone_ink`); their bright
 colours stay for marks, tracks and solid grounds. Three traps: in a `Solid(.Accent)` card the commit is
 `Button(kind=Ink)` or a quiet one, never the accent on itself (in a vivid look both are the brand's own colour: the
 same trap, brighter); under `cta: Ink` an `Ink` solid card would hide the commit the same way; and a docked tab
@@ -334,8 +334,8 @@ bar's action is an accent disc, so a shell that has one leaves its pages' commit
 
 ## Recipe 1: a money app (`fintech_crisp`)
 
-Brief: "a wallet; serious, precise, our green". Axes: neutrals `Whisper`; accent the bank's green `#1A7F5A` (4.97:1
-on white, drawn as given; `#459572` in dark), commit in `Ink`; depth `Soft`; corners `Crisp`; faces the system's;
+Brief: "a wallet; serious, precise, our green". Axes: neutrals `Whisper`; accent the bank's green `#1A7F5A` (Lc 74
+on white, drawn as given; `#5CAC88` in dark), commit in `Ink`; depth `Soft`; corners `Crisp`; faces the system's;
 feel `Snappy`. The balance stands in a card that is dark in both looks (`provide_look`), a notice in a positive tint,
 a risky action as a quiet danger.
 
@@ -389,7 +389,7 @@ the cards' corners are 20, `Add money` in the dark hero is the light commit, spr
 
 Brief: "a language-learning app; friendly, playful, our green `#58CC02`". Axes: neutrals `Soft`; accent the seed,
 commit in the accent; depth `Lifted`; corners `Soft`; heading the brand face; feel `Lively`. The conflict: `#58CC02`
-reads 2.1:1 on white, so it is drawn `#429C00` in light (3.51:1, white words) and `#64CA33` in dark (dark words). That
+reads Lc 40 on white, so it is drawn `#49AC00` in light (white words) and `#64CA33` in dark (dark words). That
 goes in the note. A paid plan's card stands in another brand's colour through `provide_look`. (Where the brief shows
 the green itself on the buttons, the look is Recipe 7's.)
 
@@ -640,7 +640,7 @@ The shell has no action here: a docked bar's action is an accent disc, and this 
 
 Reference, as measured: the main button `#9FE870` with words `#163300`; in light a page of faint grey under pure
 white cards, each card and field with a clean line round it; the amount in the heaviest weight. The lime reads
-1.47:1 on white, so it cannot be an accent as words: the fill is `Vivid` and the brand's ink is its `on` (9.45:1).
+Lc 22 on white, so it cannot be an accent as words: the fill is `Vivid` and the brand's ink is its `on` (Lc 76).
 Choices: brand `#9FE870`, fill `Vivid` with `on` `#163300`; canvas tone `Tinted`; edge `Crisp`; display weight
 `Black`; tab bar `Docked` with names. That is
 `vivid_money(seed, on=…).with_tab_bar(.Docked, labels=true)`.
@@ -696,7 +696,7 @@ none; the amount and the card's figure are 900.
 Reference, as measured: buttons in the brand's bright green `#58CC02` as it is, each a rounded key about 16 round
 standing on a darker band of its own colour that it sinks into when pressed; answer boxes with a clean line round
 them; titles in the heaviest weight; things land with a little give. Choices: brand `#58CC02`, fill `Vivid` (no ink
-of the brand's said: the library works out a deep green, `#123800`, 6.32:1); finish `Tactile3D`; button shape
+of the brand's said: the library works out a deep green, `#0B2900`, Lc 60); finish `Tactile3D`; button shape
 `Rounded`; edge `Crisp`; display weight `Black`; feel `Lively`. That is `playful_tactile(seed)`. (Recipe 2 is the
 same green in the consumer preset, darkened to read as an accent: take that one where the brief is "friendly, our
 green", and this one where the brief shows the green itself on the keys.)
@@ -1060,7 +1060,7 @@ Depth                 Soft            the reference's cards cast no more than a 
 Roundness             Native          cards measured 24
 Typeface              Inter / Inter   the reference's own face was not given
 Motion feel           Native
-Accent fill           Vivid           buttons and solid cards are #9FE870 itself, words #163300 (9.45:1)
+Accent fill           Vivid           buttons and solid cards are #9FE870 itself, words #163300 (Lc 76)
 Canvas tone           Tinted          light: page #F5F6F7 under #FFFFFF cards; dark: the standard page
 Tab bar               Docked, names   the system's bar, as the reference
 Button shape          Capsule         as measured
@@ -1068,7 +1068,7 @@ Edge                  Crisp           one 2pt line round cards, groups and field
 Display weight        Black           the amount and the two largest titles 900, buttons 700
 
 Held by the native floor, and what the library keeps its own:
-- #9FE870 reads 1.47:1 on white. As words and glyphs it is drawn #599C1D in light and #A4E67C in dark.
+- #9FE870 reads Lc 22 on white. As words and glyphs it is drawn #599D1D in light and #A4E67C in dark.
 - The reference's card border is 1pt. Drawn 2pt in the well's grey: the library's one crisp line.
 - The reference's rows are 44pt. Drawn 48 / 52: a finger's reach.
 - The reference's amount is in its own face. Drawn in the library's numeral face at 900.

@@ -44,6 +44,14 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
 
 ## Design rules (hard)
 
+- Colours come off the palette (`mobile_tokens/src/palette.pion`: seventeen hues, twelve OKLCH steps each for light and
+  dark, one job a step; the same file as the desktop's) or a `grey`, never a hex literal (`scripts/check_color.py`); words
+  are held by APCA (`apca`, `ensure_lc`, the `lc_*` floors).
+- A solid ground that holds words is `tone_fill` / `tone_solid` (the accent's fill, a state's `S9`, the same in both looks)
+  with `Lc 60` words worked out from it (`tone_on_color`, `Ink::Control` of a solid style, `solid_words`), never
+  `Ink::OnAccent` on another colour; `Theme::danger` / `positive` / `warning` are a mark's and a switch's brighter colours.
+  What is chosen by its ground alone is `Theme::chosen` with `on_chosen` (the accent's fill, or the accent where that is
+  fainter than `chosen_least`, `Lc 20`); over a picture words are `Ink::OnMedia`.
 - Values come from `mobile_tokens`. A new size, color, radius or spring goes into tokens first, never as a local literal.
 - One ladder per measure, said by name (`scripts/check_arch.py`): spacing `sp_*` or a `Spacing` step (`spacing.pion`:
   `None` 0 … `X11l` 160; `Gap`, `Padded` lay them out), glyphs `g_*`, corners `r_*` / `concentric` or a `Radius` step

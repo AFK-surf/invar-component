@@ -9,6 +9,7 @@ Runs:
      - `check_hygiene.py`: index/HEAD rejects "open", legacy-mobile-tip ancestor allows "open", GitHub refs/pull/N/merge
        PR commit with "open" is RED, all history rejects "iconists"
      - `check_invar_rev.py`: residual external `AFK-surf/invar-mobile` (with or without `.git`) in manifest or lock is RED
+     - `check_color.py`: a palette kept two ways and a hex colour in the libraries are RED; black, white, seeds GREEN
      - `gates.sh`: `--scope` / `--changed-from` CLI validation + `derive_scope` (including `--no-renames` cross-paradigm `git mv`)
 """
 import io
@@ -23,6 +24,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import check_color
 import check_cross_paradigm
 import check_invar_rev
 import selftest_desktop_gates
@@ -353,6 +355,33 @@ def test_gates_scope_cli_and_derive_scope():
             assert got == want, f"expected {path} => {want}, got {got}"
 
 
+def test_color_gate():
+    clean = {
+        "packages/desktop_tokens/src/palette.pion": "pub let x : Int = 1\n",
+        "packages/mobile_tokens/src/palette.pion": "pub let x : Int = 1\n",
+        "packages/desktop_tokens/src/a.pion": (
+            "///| `0x0285FFFFL` in a comment\npub let veil : Int64 = 0x0000004DL // 0x123456FFL\n"
+            "pub let acme_seed : Int64 = 0x5B5BD6FFL\nlet pi : Int64 = 0x400921fb54442d18L\n"
+        ),
+        "packages/mobile_ui/src/a_test.pion": "let c = 0x123456FFL\n",
+    }
+    cases = [
+        ({}, None),
+        ({"packages/mobile_tokens/src/palette.pion": "pub let x : Int = 2\n"}, "COLOR_PALETTE_DRIFT"),
+        ({"packages/desktop_ui/src/b.pion": "let c = 0x0285FFFFL\n"}, "COLOR_HEX packages/desktop_ui/src/b.pion:1"),
+        ({"packages/mobile_tokens/src/b.pion": "let c = [0xFFFFFFFFL, 0x1C1C1EFFL]\n"}, "0x1C1C1EFFL"),
+    ]
+    for extra, want in cases:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write_tree(root, {**clean, **extra})
+            found = check_color.faults(str(root))
+            if want is None:
+                assert not found, f"expected no fault, got {found}"
+            else:
+                assert len(found) == 1 and want in found[0], f"expected {want}, got {found}"
+
+
 def main():
     print("=== [1/3] selftest_desktop_gates ===")
     rc_d = selftest_desktop_gates.main()
@@ -364,6 +393,7 @@ def main():
         return rc_m
     print("=== [3/3] unified monorepo gates ===")
     unified = [
+        ("one OKLCH palette (COLOR_PALETTE_DRIFT, COLOR_HEX)", test_color_gate),
         ("cross-paradigm isolation (DEP_CROSS_PARADIGM, aliases, transitive bridge, no-.git)", test_cross_paradigm_gate),
         ("unified hygiene merge history (legacy tip, refs/pull/N/merge RED, iconists RED)", test_unified_hygiene_merge_history),
         ("invar_rev forbids retired invar-mobile (with and without .git)", test_invar_rev_forbids_retired_mobile_git),
