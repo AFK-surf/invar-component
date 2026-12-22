@@ -407,6 +407,8 @@ def test_motion_and_curves():
         ("WAY_BYPASS", "packages/desktop_ui/src/a_way.pion", "pub fn W(w : Int, n : Int) -> Unit { w.go(n, 1.0, m_choose, velocity=2.0) }\n"),
         ("WAY_BYPASS", "packages/desktop_ui/src/a_way.pion", "pub fn W(w : Int, n : Int) -> Unit { w.put_at(n, 0.0, 1.0, m_choose, 3.0) }\n"),
         ("WAY_BYPASS", "packages/desktop_ui/src/a_way.pion", "pub fn W(w : Int, n : Int) -> Unit { w.go_from(n, 0.0, 1.0, m_choose) }\n"),
+        ("FIELD_TYPE_SCALED", "packages/desktop_ui/src/entry.pion", "pub fn E(v : Int, s : Int) -> Int { ui::field(v, size_by=fn() { desktop_tokens::style_size_of(v, s) }, line_by=fn() { desktop_tokens::field_line_of(v, s) }) }\n"),
+        ("FIELD_TYPE_SCALED", "packages/desktop_ui/src/entry.pion", "pub fn E(v : Int, s : Int) -> Int { ui::field(v, size_by=fn() { desktop_tokens::field_size_of(v, s) }) }\n"),
     ]
     for code, fname, body in cases_fail:
         with tempfile.TemporaryDirectory() as td:

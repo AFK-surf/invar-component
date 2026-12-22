@@ -12,7 +12,8 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
   3. One ladder per measure: no bare colour (`RAW_COLOR`: a `0x...L` past `desktop_tokens`, but the mask ink an atom
      draws a glyph's shape in), no bare corner (`RAW_RADIUS`), no bare spacing (`RAW_SPACING`), no local measure in
      `desktop_ui` (`UI_LOCAL_VALUE`), no weight as a number (`WEIGHT_LITERAL`), component tokens said by their ladder
-     step (`TOKEN_LITERAL_SPACING`, `GLYPH_LADDER`, `RADIUS_LADDER`).
+     step (`TOKEN_LITERAL_SPACING`, `GLYPH_LADDER`, `RADIUS_LADDER`); a field told its size and its line through
+     `field_size_of` / `field_line_of`, so it grows once with the size of words (`FIELD_TYPE_SCALED`).
   4. Glass in one place: only `desktop_ui/src/a_liquid_glass.pion` calls `View::glass` / `Glass::` (`GLASS_OUTSIDE_ATOM`),
      nothing imports Invar's `lg` or `glass` (`GLASS_PACKAGE`).
   5. Motion: the next step never waits for the one it leaves to be gone (`STEP_FADE_GAP`: a delay of `tray_out_ms`);
@@ -572,6 +573,27 @@ def check_way_bypass(root):
     return faults
 
 
+FIELD_CALL_RE = re.compile(r"\bui::field\s*(\()")
+FIELD_TYPE_ARGS = (("size_by", "field_size_of"), ("line_by", "field_line_of"))
+
+
+def check_field_type(root):
+    """A field reads the host's size of words itself: told what a `Label` is drawn at, its words grow twice."""
+    faults = []
+    for _name, rel, path in _library_sources(root):
+        stripped = cl.read_stripped(path)
+        for m in FIELD_CALL_RE.finditer(stripped):
+            call = _balanced_call(stripped, m.start(1))
+            for arg, told in FIELD_TYPE_ARGS:
+                said = re.search(r"\b" + arg + r"\s*=\s*fn\s*\(\s*\)\s*(\{)", call)
+                if not said or f"desktop_tokens::{told}(" not in _balanced_block(call, said.start(1)):
+                    faults.append(
+                        f"[FIELD_TYPE_SCALED] {rel}:{_line_at(stripped, m.start())}: `ui::field(...)` not told its `{arg}` by "
+                        f"`desktop_tokens::{told}`; it grows its words by the size of words itself, so any other size grows twice"
+                    )
+    return faults
+
+
 # --- 6/7. Curves, presses, pointers ------------------------------------------------------------------------------------
 CURVE_HELPER_FILE = "a_curve.pion"
 # (what may lay a curve in a fixed count of pieces, and why: the eye morph lays its outlines point to point on one
@@ -828,6 +850,7 @@ CHECKS = (
     check_glass,
     check_step_fade_gaps,
     check_way_bypass,
+    check_field_type,
     check_curves_and_presses,
     check_optical_governance,
 )

@@ -50,6 +50,10 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
     `w_bold`, and `w_light` / `w_heavy` / `w_black` for a display weight's titles and figures alone (`DisplayWeight`);
     no prose under 11pt: the micro steps Micro9 9 and Micro10 10 are a chrome role's alone (`TextRole`: a badge, a tag,
     a key cap, a ruler's tick), said through `Label(..., role=)` and held by `desktop_audit` (`t_min_for`).
+  - the size of words (Dynamic Type): the host grows words itself, so a field is told its size and line through
+    `field_size_of` / `field_line_of` (`FIELD_TYPE_SCALED`) and a node of words its line through `type_told`, never what
+    is drawn (`style_size_of`, `style_line_of`), which would grow twice; a row of lines or a column of words said in
+    points grows with them (`row_grown`, `column_grown`). Tests: `desktop_ui/src/type_scale_test.pion`.
   - spacing `Spacing` (18 steps, `0` … `160`, every even step to `12`) or `sp_*`.
   - corners `Radius` (`0/2/4/6/8/10/12/16/20/9999`) by role `r_xs` … `r_dialog` (a menu, a dropdown, a popover
     `menu_r` / `float_r`, `r_ml` 10), concentric inside (`concentric`,
