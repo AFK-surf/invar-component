@@ -119,6 +119,8 @@ WINDOW_SIZE_WHITELIST = {
     "list_reorder.pion",
     "m_section.pion",
     "m_media_strip.pion",
+    # (a strip scrolled across makes a window's width each side of what shows, as m_media_strip's)
+    "a_row_slide.pion",
     "media_picker_field.pion",
     "composer.pion",
     "swipe_tabs.pion",
