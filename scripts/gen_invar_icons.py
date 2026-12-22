@@ -11,6 +11,7 @@ import json
 from gen_desktop_icons import read_map
 from icon_geom import clockwise_shell
 from icon_place import placed
+from icon_quality import carved
 
 from icon_shards import (
     shard_a_nav_edit,
@@ -24,6 +25,7 @@ from icon_shards import (
     shard_i_signs,
     shard_j_goods,
     shard_k_wild,
+    shard_l_joined,
 )
 
 SHARDS = (
@@ -38,6 +40,7 @@ SHARDS = (
     shard_i_signs,
     shard_j_goods,
     shard_k_wild,
+    shard_l_joined,
 )
 
 # Objects stand where the eye finds their middle; the generator seats them. The
@@ -171,6 +174,9 @@ def _drawn():
         parts,solid = ([(k,p,Side(*side) if isinstance(side,tuple) else side,pts) for k,p,side,pts in rows]
                        for rows in (parts,solid))
         assert all(k=="B" for k,_,side,_ in parts+solid if isinstance(side,Side)), name
+        filled = carved(solid or parts)
+        if filled != (solid or parts):
+            solid = filled
         # One hinge holds every part, so an object turns as one piece.
         if len(pivots) == 1:
             pivots = list(pivots)*(1+max(p for _,p,*_ in parts))
@@ -280,7 +286,7 @@ def compile_library():
         grouped=any(k in "GQPKD" and part>0 and part not in g["hidden"]
                     for k,part,_,_ in g["parts"]+g["solid"])
         clipped=any(k=="J" for k,_,_,_ in g['parts'])
-        axes=count==1 and all(k in "LSEUTY" and not (k=="U" and side) for k,_,side,_ in g['parts'])
+        axes=count==1 and all(k in "LSEUTY" and not (k=="U" and side) for k,_,side,_ in g['parts']+g['solid'])
         # Keep dots as true disks on both sides of a travelling cut.
         strike_pair = drawings.get(name+'-off',g)
         struck=any(k in 'XZ' for drawing in (g,strike_pair) for k,_,_,_ in drawing['parts'])

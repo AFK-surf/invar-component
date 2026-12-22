@@ -268,7 +268,7 @@ MARKS = 6           # separate marks a reader can still count as one object
 DOT = .75           # smallest solid dot, in the 16-unit em
 CORNER = .30        # least softness: corner reach as a part of a frame's short edge
 # Objects that are a set of equal things, or a letter form built from strokes.
-MANY = {"loader": "spokes", "microwave": "buttons", "corn": "kernels", "laurel": "leaves", "comb": "teeth", "blinds": "slats", "octopus": "arms", "bee": "wings and feelers", "crab": "limbs", "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes",
+MANY = {"loader": "spokes", "helicopter": "rotor, tail and skid", "corn": "kernels", "laurel": "leaves", "comb": "teeth", "blinds": "slats", "octopus": "arms", "bee": "wings and feelers", "crab": "limbs", "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes",
         "backlog": "dashes", "sun": "rays", "bug": "legs", "cpu": "pins",
         "grip-vertical": "grip", "move": "four heads", "keyboard": "keys",
         "workspace": "windows", "smile-plus": "face", "airdrop": "waves",
@@ -373,10 +373,38 @@ def outline(op, pts):
     """Points on the outside of one run of ink."""
     if op in "CHDKO":
         return [(pts[0][0]+pts[1][0]*math.cos(a*math.pi/12),pts[0][1]+pts[1][0]*math.sin(a*math.pi/12)) for a in range(24)]
+    if op == "E":  # the outside of an open ring, with its round ends
+        (cx,cy),(r,_),(start,sweep) = pts[:3]
+        pts = [(cx+(r-PEN/2)*math.cos(start+sweep*a/24),cy+(r-PEN/2)*math.sin(start+sweep*a/24)) for a in range(25)]
     if op in "PVUTQF":
         pts = [cubic(pts[i:i+4],t/6) for i in range(0,len(pts)-1,3) for t in range(6)]+[pts[-1]]
-    reach = {"G":FINE/2,"Q":FINE/2}.get(op,PEN/2) if op in "LGQUTF" else 0
+    reach = {"G":FINE/2,"Q":FINE/2}.get(op,PEN/2) if op in "LGQUTFE" else 0
     return [(x+reach*math.cos(a*math.pi/4),y+reach*math.sin(a*math.pi/4)) for x,y in pts for a in range(8 if reach else 1)]
+
+
+def carved(rows):
+    """The filled icon carves its fine lines out of whatever they cross. A line
+    with nothing under it would vanish, so there it is drawn with the pen."""
+    plates,shells = [],[]
+    for op,_,_,pts in rows:
+        if op == "P":
+            plates.append([cubic(pts[i:i+4],t/4) for i in range(0,len(pts)-1,3) for t in range(4)])
+        elif op in "VCH":
+            shells.append(outline(op,pts))
+        elif op == "B":
+            shells.append(list(pts))
+        elif op not in "LAGSUTQEKD":
+            return list(rows)  # a kind whose body is not known here
+    out = []
+    for op,part,side,pts in rows:
+        if op in "GQ" and tuple(pts[0]) != tuple(pts[-1]):
+            path = [cubic(pts[i:i+4],t/8) for i in range(0,len(pts)-1,3) for t in range(9)] if op == "Q" else \
+                [(a[0]+(b[0]-a[0])*t/8,a[1]+(b[1]-a[1])*t/8) for a,b in zip(pts,pts[1:]) for t in range(9)]
+            on = sum(sum(within(p,loop) for loop in plates)%2 or any(within(p,loop) for loop in shells) for p in path)
+            if 2*on < len(path):
+                op = {"G":"L","Q":"U"}[op]
+        out.append((op,part,side,pts))
+    return out
 
 
 def hull(cloud):
@@ -491,12 +519,15 @@ def stand(drawing):
         for op,part,_,pts in runs:
             if part in hidden:
                 continue
-            if op not in "PBVACKLGSUQ":
+            if op not in "PBVACKLGSUQE":
                 items = []
                 break
             if op in "CK":
                 r = pts[1][0]-(PEN/2 if op == "C" else 0)
                 path = [(pts[0][0]+r*math.cos(a*math.pi/16),pts[0][1]+r*math.sin(a*math.pi/16)) for a in range(33)]
+            elif op == "E":
+                (cx,cy),(r,_),(start,sweep) = pts[:3]
+                path = [(cx+(r-PEN/2)*math.cos(start+sweep*a/32),cy+(r-PEN/2)*math.sin(start+sweep*a/32)) for a in range(33)]
             elif op in "PVUQ":
                 path = [cubic(pts[i:i+4],t/8) for i in range(0,len(pts)-1,3) for t in range(8)]+[pts[-1]]
             else:

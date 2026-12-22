@@ -7,8 +7,8 @@ upright first, then turned as one.
 """
 from math import cos, radians, sin, sqrt
 
-from icon_cut import (PEN, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail, rails, ribbon,
-                      round_, shell, shift, sill, turn)
+from icon_cut import (PEN, apart, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail, rails, ribbon, round_,
+                      shell, shift, turn)
 from icon_geom import chain, circle_arc, fillet_chain, line, polar
 
 from .shard_e_world import bend, dome, ring
@@ -42,7 +42,6 @@ def controls(add):
     add('asterisk', 'square', *[('L', 0, 0, [polar(8, 8, 6.25, a), polar(8, 8, 6.25, a+180)]) for a in (30, 90, 150)])
     add('infinity', 'strip', ('U', 0, 0, rail(round_((11.5, 8, 2.75), (4.5, 8, -2.75))[0], True)))
     add('sigma', 'square', bend([(12.75, 4), (12.75, 1.75), (3.25, 1.75), (8.5, 8), (3.25, 14.25), (12.75, 14.25), (12.75, 12)], [0, .5, .75, .5, .75, .5, 0]))
-    add('pi', 'square', ('L', 0, 0, [(1.75, 3), (14.25, 3)]), ('L', 0, 0, [(5.25, 3), (5.25, 13.75)]), bend([(10.75, 3), (10.75, 13.75), (13.5, 13.75)], [0, 2, 0]))
     add('divide', 'square', ('L', 0, 0, [(1.75, 8), (14.25, 8)]), *plates(1, disc(8, 3.25, 1.25)), *plates(2, disc(8, 12.75, 1.25)))
     beam = [(8, 8), (8, 1.75), (4.75, 1.75)], [(8, 8), (8, 1.75), (11.25, 1.75)], [(8, 8), (8, 14.25), (4.75, 14.25)], [(8, 8), (8, 14.25), (11.25, 14.25)]
     add('cursor-text', 'upright', *[bend(p, [0, 1.5, 0]) for p in beam])
@@ -93,13 +92,9 @@ def office(add):
     band = ('U', 0, 0, chain(line((1.75, 9), (1.75, 8)), circle_arc(8, 8, 6.25, 180, 360), line((14.25, 8), (14.25, 9))))
     boom = bend([(13.25, 12.75), (13.25, 14.25), (8.5, 14.25)], [0, 1.25, 0], 1)
     add('headset', 'square', band, *plates(0, *cups), boom)
-    marked(add, 'remote', 'upright', box(3.75, 1, 12.25, 15, 2.5), disc(8, 5.25, 1.25), *[disc(x, y, .75) for y in (9.25, 12) for x in (6.75, 9.25)])
     goggles = ease(cut(box(1, 3.5, 15, 13, 3), poly([(8, 9.75), (11, 14), (5, 14)], [1.25, 0, 0])), .75)
     add('vr-headset', 'tray', *shell(0, goggles), solid=plates(0, ease(cut(goggles, bar((4.25, 6.5), (6.75, 6.5))))))
     add('rss', 'square', *plates(0, disc(2.75, 13.25, 1.75)), ('U', 1, 0, circle_arc(2.5, 13.5, 6.25, 270, 357)), ('U', 2, 0, circle_arc(2.5, 13.5, 11.75, 270, 357)))
-    trunk, stake = box(1, 3, 15, 11.5, [4, 4, .75, .75]), ('L', 0, 0, [(8, 11), (8, 14.25)])
-    add('mailbox', 'square', *shell(0, trunk), stake, *plates(0, bar((8, 3.5), (8, 11))), *plates(1, bar((11.5, 6.5), (11.5, 8.25))), pivots=[(8, 14), (11.5, 8)],
-        solid=(*plates(0, ease(cut(trunk, bar((8, 0), (8, 14)), bar((11.5, 6.5), (11.5, 8.25))))), stake, *plates(1)))
     sheet = box(1, 2, 15, 14, 2)
     marked(add, 'newspaper', 'tray', sheet, box(3.5, 4.75, 7.5, 8.5, .5), bar((9, 5.25), (12.5, 5.25)), bar((9, 8), (12.5, 8)), bar((3.5, 11), (12.5, 11)))
     marked(add, 'id-card', 'tray', box(1, 2.5, 15, 13.5, 2.25), disc(5.5, 6.25, 1.25), dome(5.5, 11, 2.25, .5), bar((9.5, 6.5), (12.5, 6.5)), bar((9.5, 9.5), (12.5, 9.5)))
@@ -139,24 +134,15 @@ def diagonal(*shapes):
 
 
 def tools(add):
-    grip, blade = diagonal(box(5.75, -1, 10.25, 7, [2.25, 2.25, 1, 1]), ease(join(box(7.25, 6.5, 8.75, 15, 0), box(6.25, 13.25, 9.75, 16.25, .25)), .25))
-    groove = diagonal(bar((8, 1.75), (8, 4.25)))
-    low = turn(ease(join(box(7.25, 8, 8.75, 15, .25), box(6.25, 13.25, 9.75, 16.25, .25)), .25), 45)
-    add('screwdriver', 'diagonal', *shell(0, grip), *plates(0, blade), solid=plates(0, cut(grip, *groove), low))
     edge = common(cut(box(1, 0, 10.5, 12.5, 0), disc(8.5, -2.5, 5.75), disc(8.5, 14.25, 5.75)), disc(8.75, 5.875, 7))
     add('axe', 'diagonal', *shell(0, turn(ease(edge, .5), 45)), ('L', 0, 0, [along(.25), along(7.75)]), solid=plates(0, turn(ease(join(edge, box(7.25, .5, 8.75, 16.5, .75))), 45)))
     scoop = poly([(4.75, 9), (11.25, 9), (11.25, 13.5), (8, 17.75), (4.75, 13.5)], [.75, .75, 2, 1.25, 2])
     stem = ease(join(box(7.25, .5, 8.75, 9.5, 0), bar((5.75, .75), (10.25, .75), PEN)), .25)
     add('shovel', 'diagonal', *shell(0, turn(scoop, 45)), *plates(0, turn(ease(join(box(7.25, .5, 8.75, 9, 0), bar((5.75, .75), (10.25, .75), PEN)), .25), 45)),
         solid=plates(0, turn(ease(join(scoop, stem)), 45)))
-    handle, blade = box(1, 3.75, 5.75, 11.75, 2), poly([(6.75, 4.25), (15, 4.25), (15, 8.25), (13.6, 11.75), (12.25, 8.25), (10.9, 11.75), (9.5, 8.25), (8.1, 11.75), (6.75, 8.25)], [.25, .5, .5, .5, .25, .5, .25, .5, .5])
-    add('saw', 'strip', *shell(0, handle), *plates(0, blade), solid=plates(0, cut(handle, box(2.75, 6, 4, 9.5, .5)), blade))
     steel, hilt = diagonal(poly([(5.75, .5), (8, -1.75), (10.25, .5), (10.25, 10), (5.75, 10)], [.75, .5, .75, .25, .25]),
                            ease(join(bar((4.5, 11.75), (11.5, 11.75), PEN), box(7.25, 11.5, 8.75, 16, 0), disc(8, 15.75, 1.25))))
     add('sword', 'diagonal', *shell(0, steel), *plates(1, hilt), pivots=[(4, 12), (4, 12)], solid=(*plates(0, cut(steel, turn(bar((8, 2), (8, 7.5)), 45))), *plates(1, hilt)))
-    ball, neck, fuse = disc(6.75, 9.25, 5.75), turn(box(5, 2, 8.5, 5, .5), 45, (6.75, 9.25)), ('U', 1, 0, circle_arc(12.5, 5.25, 2.25, 195, 300))
-    add('bomb', 'square', *shell(0, ball), *plates(0, neck), fuse, pivots=[(6.75, 9.25), (10, 5)],
-        solid=(*plates(0, cut(ease(join(ball, neck)), arc(6.75, 9.25, 3.25, 180, 262))), fuse))
     iron = poly([(1, 3), (15, 3), (15, 6), (11, 7.5), (11, 10), (13.5, 11.25), (13.5, 13.25), (3.5, 13.25), (3.5, 11.25), (6, 10), (6, 7.5), (3.5, 6.75)], [.5, .75, 1, .75, .75, .75, .5, .5, .75, .75, .75, 1.5])
     add('anvil', 'tray', *shell(0, iron), solid=plates(0, iron))
     cask = ease(common(common(box(1, 1, 15, 15, 0), disc(12.5, 8, 11)), disc(3.5, 8, 11)), 1)
@@ -165,23 +151,10 @@ def tools(add):
     tube = [turn(p, -20, (8, 6)) for p in (box(1.25, 4.75, 5, 8.25, .75), box(6, 4, 14.75, 9, [.75, 1, 1, .75]))]
     tripod = [('L', 1, 0, [(8, 9.5), (5, 14.25)]), ('L', 1, 0, [(8.5, 9.5), (11.5, 14.25)])]
     add('telescope', 'square', *plates(0, tube[0]), *shell(0, tube[1]), *tripod, pivots=[(8, 8), (8.25, 9)], solid=(*plates(0, *tube), *[('L', 1, 0, [(7.25, 11.25), (5.5, 14.25)]), ('L', 1, 0, [(9.75, 11.25), (11.5, 14.25)])]))
-    hoop, wick = ('U', 0, 0, circle_arc(8, 4, 2.25, 180, 360)), round_((8, 8, .5), (8, 10, 1.25))
-    lid, foot = box(3, 3.75, 13, 5.75, 1), box(2.5, 13, 13.5, 15, 1)
-    add('lantern', 'upright', hoop, *plates(0, lid, foot), pen((4, 5), (4, 14)), pen((12, 5), (12, 14)), *plates(1, wick), pivots=[(8, 15), (8, 11)],
-        solid=(hoop, *plates(0, lid, cut(box(3.25, 6.75, 12.75, 12, .5), wick), foot), *plates(1)))
     hub = (8, 6.75)
     vanes = ease(join(*[turn(round_((8.25, 4.5, 1.25), (8, 6.25, .5)), a, hub) for a in (0, 120, 240)], disc(*hub, 1)))
     stem = pen((8, 12.25), (8, 14.25)), pen((4.75, 14.25), (11.25, 14.25))
     add('fan', 'upright', ('C', 0, 0, [hub, (5.75, 0)]), *plates(1, vanes), *stem, pivots=[(8, 8), hub], solid=(*plates(0, cut(disc(*hub, 5.75), vanes)), *plates(1), *stem))
-    reel = box(1, 2, 15, 14, 2)
-    strips = [ease(join(bar((x, 2.75), (x, 13.25)), *[bar((a, y), (b, y)) for y in (6.25, 9.75)]), .25) for x, a, b in ((4.75, 1.75, 4.75), (11.25, 11.25, 14.25))]
-    add('film', 'square', *shell(0, reel), *plates(0, *strips),
-        solid=plates(0, cut(reel, *[box(x, y, x+1.5, y+1.75, .25) for x in (2.25, 12.25) for y in (3.75, 7.125, 10.5)])))
-    pales = [poly([(x, 4), (x+1.75, 1.75), (x+3.5, 4), (x+3.5, 15), (x, 15)], [.5, .5, .5, .25, .25]) for x in (1, 6.25, 11.5)]
-    slats = [bar((x, y), (x+3, y), PEN, False) for x in (4, 9) for y in (6.75, 11.5)]
-    planks = poly([(1.25, 4), (3.5, 1.5), (5.75, 4), (8, 1.5), (10.25, 4), (12.5, 1.5), (14.75, 4), (14.75, 14.75), (1.25, 14.75)], [.5, .75, .25, .75, .25, .75, .5, .75, .75])
-    add('fence', 'square', *shell(0, planks), *plates(0, ease(join(bar((5.75, 4.5), (5.75, 14.25)), bar((10.25, 4.5), (10.25, 14.25))), .25)),
-        solid=plates(0, ease(join(*pales, *slats))))
 
 
 def house(add):
@@ -195,10 +168,6 @@ def house(add):
     drum = box(1.5, 1, 14.5, 15, 2)
     add('washing-machine', 'square', *shell(0, drum), *plates(1, ring(8, 9, 3.25)), *plates(0, bar((4.5, 4), (6.5, 4)), disc(11, 4, .75)), pivots=[(8, 8), (8, 9)],
         solid=(*plates(0, cut(drum, disc(8, 9.25, 3.75), bar((4.5, 3.75), (6.5, 3.75)), disc(11, 3.75, .75))), *plates(1, ease(common(disc(8, 9.25, 2.75), box(0, 9.25, 16, 16, 0))))))
-    oven, pane = box(1, 3, 15, 12.5, 2), box(3.5, 5.5, 9.75, 10, .5)
-    legs = [('L', 0, 0, [(x, 12), (x, 13.25)]) for x in (4, 12)]
-    marked_ = [disc(12, y, .75) for y in (6, 9)]
-    add('microwave', 'tray', *shell(0, oven), *plates(1, sill(pane), *marked_), *legs, solid=(*plates(0, cut(oven, pane, *marked_)), *plates(1), *legs))
     tub, rim = box(1.75, 8, 14.25, 13.5, [.25, .25, 4, 4]), ('L', 0, 0, [(1.75, 8.25), (14.25, 8.25)])
     tap = bend([(3.5, 8), (3.5, 1.75), (6.75, 1.75), (6.75, 4)], [0, 1.5, 1.5, 0])
     pegs = [('L', 0, 0, [(4.25, 13), (3.75, 14.25)]), ('L', 0, 0, [(11.75, 13), (12.25, 14.25)])]
@@ -207,49 +176,20 @@ def house(add):
     rose = dome(9.25, 8, 4.25, .25)
     jets = [('L', i, 0, [(9.25+k, 10.25), (9.25+1.35*k, 14.25)]) for i, k in ((1, -3), (2, 0), (3, 3))]
     add('shower', 'square', pipe, *shell(0, rose), *jets, solid=(pipe, *plates(0, rose), *jets))
-    pole, straw = diagonal(ease(join(box(7.25, -1, 8.75, 8, [.75, .75, 0, 0]), box(5.75, 7, 10.25, 9.5, .25))),
-                                 ease(cut(poly([(5.75, 10.5), (10.25, 10.5), (12, 15.5), (4, 15.5)], [.25, .25, 1, 1]), bar((8, 13), (8, 18)))))
-    add('broom', 'diagonal', *plates(0, pole, straw))
-    jug = poly([(5.75, 6.5), (10.25, 6.5), (13, 10), (13, 15), (3.5, 15), (3.5, 10)], [.25, .25, 1.5, 1.5, 1.5, 1.5])
-    head = ease(join(box(4.5, 1, 11.5, 3.75, [1.5, .5, .25, .25]), box(6.5, 3, 9.5, 5.5, 0), poly([(4.5, 2.5), (6.5, 2.5), (4.75, 6), (3.25, 6)], 0)), .25)
-    mist = [('L', 1, 0, [(13.5, 1.75), (14.25, 1.75)]), ('L', 1, 0, [(13.5, 4.25), (14.25, 4.5)])]
-    add('spray-bottle', 'square', *shell(0, jug), *plates(0, head), *mist, pivots=[(8, 15), (12, 3)], solid=(*plates(0, cut(jug, box(5.75, 10.5, 10.75, 12.75, .5)), head), *mist))
-    tube, wax = box(3.25, 8, 12.75, 15, [.5, .5, 1.25, 1.25]), poly([(4.75, 3.75), (11.25, 1), (11.25, 7), (4.75, 7)], [1, 1, .25, .25])
-    add('lipstick', 'upright', *shell(0, tube), bend([(5.5, 8.5), (5.5, 4.25), (10.5, 2.125), (10.5, 8.5)], [0, .75, .75, 0], 1), pivots=[(8, 15), (8, 9)],
-        solid=(*plates(1, wax), *plates(0, tube)))
     stone = poly([(5, 1), (11, 1), (13, 3.25), (8, 7.75), (3, 3.25)], [.5, .5, .5, .5, .5])
     band = [('U', 0, 0, r) for r in [run for run in yielding(disc(8, 10, 5), stone)]]
     add('diamond-ring', 'upright', *band, *shell(1, stone), pivots=[(8, 14), (8, 4)], solid=(*band, *plates(1, stone)))
     gem = poly([(4, 1.75), (12, 1.75), (15.25, 6.25), (8, 15.25), (.75, 6.25)], [1, 1, 1, 1, 1])
     add('gem', 'square', *shell(0, gem), *plates(0, bar((2, 6.25), (14, 6.25))), solid=plates(0, poly([(4, 1.75), (12, 1.75), (14.25, 5.25), (1.75, 5.25)], [1, 1, .5, .5]), poly([(1, 6.25), (15, 6.25), (8, 15.25)], [.5, .5, 1])))
-    ends = [box(2.5, 1, 13.5, 4, .75), box(2.5, 12, 13.5, 15, .75)]
-    add('spool', 'upright', *plates(0, *ends), ('L', 0, 0, [(4.75, 4), (4.75, 12)]), ('L', 0, 0, [(11.25, 4), (11.25, 12)]), *plates(1, bar((5, 7.25), (11, 6.25)), bar((5, 9.75), (11, 8.75))),
-        solid=(*plates(0, *ends), *plates(1, ease(cut(box(4, 5, 12, 11, .25), bar((3, 7.5), (13, 6)), bar((3, 10), (13, 8.5)))))))
 
 
 def clothes(add):
-    wing = poly([(1, 3), (5.75, 5.75), (5.75, 10.25), (1, 13)], [1, .75, .75, 1])
-    knot = box(6.75, 5.5, 9.25, 10.5, .75)
-    add('bow-tie', 'strip', *shell(0, wing), *shell(0, mirror(wing)), *plates(1, knot), solid=(*plates(0, wing, mirror(wing)), *plates(1, knot)))
-    noose, silk = poly([(5.25, 1), (10.75, 1), (9.75, 4.5), (6.25, 4.5)], .5), poly([(6.5, 5.5), (9.5, 5.5), (11.5, 11.75), (8, 15.25), (4.5, 11.75)], [.25, .25, .75, .75, .75])
-    add('tie', 'upright', *plates(1, noose), *shell(0, silk), pivots=[(8, 3)], solid=(*plates(1, noose), *plates(0, silk)))
-    crown = box(1, 3.25, 12, 12.75, [5.5, 5.5, .25, .25])
-    peak = ('L', 0, 0, [(6.5, 12), (14.25, 12)])
-    add('cap', 'strip', *shell(0, crown), peak, *plates(0, bar((6.5, 4), (6.5, 8))), solid=(*plates(0, cut(crown, bar((6.5, 5.25), (6.5, 8.5)))), ('L', 0, 0, [(12, 12), (14.25, 12)])))
-    felt = poly([(3.75, 1.5), (12.25, 1.5), (11.5, 12), (4.5, 12)], [1, 1, .25, .25])
-    brim = ('L', 0, 0, [(1.75, 12.75), (14.25, 12.75)])
-    add('top-hat', 'square', *shell(0, felt), *plates(0, bar((4.75, 8), (11.25, 8))), brim, solid=(*plates(0, ease(cut(felt, bar((0, 8.5), (16, 8.5))))), brim))
     gown = ease(join(poly([(4, 1), (6, 1), (8, 4), (10, 1), (12, 1), (11, 7.5), (5, 7.5)], 0), poly([(5, 7), (11, 7), (14.25, 15), (1.75, 15)], 0)), .5)
     add('dress', 'upright', *shell(0, gown), solid=plates(0, ease(cut(gown, bar((0, 7.25), (16, 7.25))))))
     jeans = poly([(3.5, 1), (12.5, 1), (13.5, 15), (9.25, 15), (8.5, 6), (7.5, 6), (6.75, 15), (2.5, 15)], [.75, .75, .75, .5, .5, .5, .5, .75])
     add('pants', 'upright', *shell(0, jeans), solid=plates(0, *apart(ease(cut(jeans, bar((0, 3.75), (16, 3.75)))))))
     knit = poly([(6, 1), (12.75, 1), (12.75, 10.5), (6.5, 15), (1.5, 15), (1.5, 10), (6, 8)], [.75, .75, 2.5, 2, 2.25, 2.25, 1])
     add('sock', 'square', *shell(0, knit), *plates(0, bar((7.25, 4.5), (12.25, 4.5))), solid=plates(0, ease(cut(knit, bar((0, 4.5), (16, 4.5))))))
-    shoe = poly([(1, 3), (5.25, 3), (9, 6.75), (15, 8), (15, 13.25), (1, 13.25)], [.75, 1, 1.5, 1.5, 1, 1])
-    add('sneaker', 'tray', *shell(0, shoe), *plates(0, box(1, 10.25, 15, 13.25, [.25, .25, 1, 1])), solid=plates(0, *apart(ease(cut(shoe, bar((0, 10.25), (16, 10.25)))))))
-    palm = ease(join(box(5, 1, 13, 10.5, [4, 4, .25, .25]), turn(box(2.5, 3.5, 6.25, 10.25, 1.75), -30, (6, 9.25))), .5)
-    cuff = box(5, 12, 13, 15, .75)
-    add('mitten', 'upright', *shell(0, palm), *plates(1, cuff), solid=(*plates(0, palm), *plates(1, cuff)))
 
 
 def draw(add):

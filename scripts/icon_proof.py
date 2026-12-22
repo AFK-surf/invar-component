@@ -16,12 +16,15 @@ stays the reference: this one leaves out optical growth, and it skips the kinds
 only the oldest masters use.
 """
 import argparse
+import ast
 import importlib.util
+import inspect
 import json
 import math
 from pathlib import Path
 import random
 import sys
+import textwrap
 
 import cv2 as cv
 import numpy as np
@@ -35,6 +38,7 @@ import icon_quality as quality
 
 KINDS = "PVBCKDALSGUTQE"
 HOLE = 1.2       # the least disc an enclosed white must take, in units of 16
+MASS = .3, .9    # solid share between line and silhouette: half of each reads as neither
 ZOOM, SUPER = 6, 4
 PEN, FINE = quality.PEN, quality.FINE
 
@@ -63,8 +67,8 @@ def ink(runs, solid=False):
         elif op in "KD":
             drawn.append(Point(pts[0]).buffer(pts[1][0], 32))
         elif op == "E":
-            (cx, cy), (rx, ry), _ = pts
-            drawn.append(LineString([(cx+rx*math.cos(a*math.pi/32), cy+ry*math.sin(a*math.pi/32)) for a in range(65)]).buffer(PEN/2, 32))
+            (cx, cy), (r, _), (start, sweep) = pts[:3]  # the outside of the ring
+            drawn.append(LineString([(cx+(r-PEN/2)*math.cos(start+sweep*a/64), cy+(r-PEN/2)*math.sin(start+sweep*a/64)) for a in range(65)]).buffer(PEN/2, 32))
         elif op == "A":
             line = LineString(pts)
             drawn.append(min((line.parallel_offset(PEN/2, side) for side in ("left", "right")), key=lambda x: x.length).buffer(PEN/2, 32))
@@ -82,6 +86,11 @@ def holes(area):
             if white.area > .05 and white.buffer(-HOLE/2).is_empty:
                 found.append((white.centroid.x, white.centroid.y))
     return found
+
+
+def mass(area):
+    """How much of the ink is solid, which is what stays when no line of the pen fits."""
+    return area.buffer(-.95).buffer(.95).area/area.area
 
 
 def picture(area, size):
@@ -106,6 +115,8 @@ def judge(name, drawing):
     area = ink(drawing["parts"])
     if area is not None:
         out += [f"holes: a white under {HOLE:g} wide at {x:.1f},{y:.1f}" for x, y in holes(area)]
+        if MASS[0] < mass(area) < MASS[1]:
+            out.append(f"mass: {mass(area):.0%} of the outline is solid, neither a line drawing nor a silhouette")
     seat = icon_place.offset(drawing)
     if seat and any(seat[1]):
         out.append(f"seat: {seat[0][0]:+.2f},{seat[0][1]:+.2f} from the middle, move {seat[1][0]:+g},{seat[1][1]:+g}")
@@ -124,7 +135,13 @@ def trial(path):
 
     def add(name, family, *parts, pivots=(), solid=(), hidden=(), **_):
         art[name] = dict(family=family, parts=list(parts), solid=list(solid), pivots=list(pivots), hidden=hidden, dx=0, rotation=())
-    module.draw(add)
+    # Statement by statement, so one drawing that cannot be built hides no other.
+    body, scope = ast.parse(textwrap.dedent(inspect.getsource(module.draw))).body[0].body, {**vars(module), "add": add}
+    for step in body:
+        try:
+            exec(compile(ast.Module([step], []), str(path), "exec"), scope)
+        except (ValueError, NameError, IndexError, ZeroDivisionError) as error:
+            print(f"line {module.draw.__code__.co_firstlineno-1+step.lineno}: {error}")
     return art
 
 

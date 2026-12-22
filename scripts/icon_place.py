@@ -17,7 +17,7 @@ SWAY = .5
 
 def silhouette(drawing):
     """Box and centre of the tightest band around the ink, or None for a kind that is measured on the render."""
-    if any(op not in "BVPCKLGSUQA" for op,*_ in drawing["parts"]):
+    if any(op not in "BVPCKLGSUQAE" for op,*_ in drawing["parts"]):
         return None
     pts = sorted({p for op,part,_,run in drawing["parts"] if part not in drawing.get("hidden",()) for p in outline(op,run)})
     band = []
@@ -62,8 +62,8 @@ def offset(drawing):
 
 
 def moved(rows, dx, dy):
-    """The same runs a step away. A circle keeps its radius row."""
-    return [(op,part,side,[(x+dx,y+dy) if op not in "CK" or not i else (x,y) for i,(x,y) in enumerate(pts)]) for op,part,side,pts in rows]
+    """The same runs a step away. A circle keeps its radius, a ring its radius and its angles."""
+    return [(op,part,side,[(x+dx,y+dy) if op not in "CKDHE" or not i else (x,y) for i,(x,y) in enumerate(pts)]) for op,part,side,pts in rows]
 
 
 def placed(drawing):
