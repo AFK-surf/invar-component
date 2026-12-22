@@ -4,7 +4,7 @@ Use `IconStyle::Invar` on the suite to select the drawings. The existing suite d
 
 ## Browser
 
-Open **Desktop → Invar Icons** or go to `#/desktop/icons`. Search by name, choose a category, or filter by Motion. Hover a cell to preview a gesture. Click to toggle a state. The browser lists 288 base names and the fill selector chooses their solid variants. The Motion filter lists 109 base names. The preview strip keeps its own state while the catalog is filtered. Compare shows Invar, Tabler and Phosphor in that order. A dash marks a missing counterpart. Suite variants apply only to Invar. The size control uses fixed cells to prevent the grid from shifting.
+Open **Desktop → Invar Icons** or go to `#/desktop/icons`. Search by name, choose a category, or filter by Motion. Hover a cell to preview a gesture. Click to toggle a state. The browser lists 288 base names and the fill selector chooses their solid variants. The Motion filter lists 275 base names. The preview strip keeps its own state while the catalog is filtered. Compare shows Invar, Tabler and Phosphor in that order. A dash marks a missing counterpart. Suite variants apply only to Invar. The size control uses fixed cells to prevent the grid from shifting.
 
 ## Appearance
 
@@ -28,7 +28,7 @@ The preset encodes the Cartesian product of five corners, three strokes and two 
 | S1, S1_5, S2 | 1, 1.5 and 2 pt respectively. Multiply by size / 16. |
 | R0Sharp | Square caps and continuous mitered outlines, bevel beyond four half-widths |
 | R0Round | Zero design radius, round joins and caps of radius half the stroke |
-| R1, R2, R3 | Outer radius 10%, 17% and 24% of the construction side, limited by available tangent lengths |
+| R1, R2, R3 | Outer radius 10%, 17% and 25% of the construction side. A corner its edge cannot hold drops to the next quarter unit |
 | Outlined, Filled | Closed rail or its solid outer silhouette with semantic counters |
 
 The live diameter is 14 in a 16-unit em. Square frames shrink to 13.5 in R0 and R1. The drawing families and their shorter axes are in `FRAMES`. A closed rail records the outer edge. The renderer offsets the centerline inwards by half the stroke. The inner radius is the outer radius minus one stroke, clamped at zero. Open rails describe axes and round caps account for their projection. Pure line icons (including arrows, chevrons, plus, check and close) retain their stroke and geometry in either fill. Only the filled play and send constructions request a horizontal optical shift, recorded with their pivots.
@@ -46,7 +46,9 @@ Use `Optical::Off` for balanced artwork, `Auto` with the suite strength for dire
 The bar is the calm of the best product icon sets, Linear's above all: an icon supports the words beside it and never competes with them. The rules are design principles only. Every shape is drawn here from scratch.
 
 - **An object has a silhouette.** A tray tapers, a box narrows towards its floor, a case flares. A plain rectangle is kept for things that are rectangles, such as a window or a table.
-- **Corners are full and share one softness.** The default corner is 24% of the construction side. A large four-sided frame reaches at least 30% of its short edge with its two corners, and nibs, points and tails are eased with it.
+- **Shapes are cut from circles.** Every radius is a multiple of a quarter unit, so the whole set shares one ladder of circles. A round meets its neighbour on a tangent: `icon_geom.belt` draws an outline from circles joined only by their common tangents, and `valley` finds the circle that eases a cleft between two others. A corner that is meant to be hard is listed with its reason in `CORNERS`.
+- **One solid piece leads.** An outline drawn all in one pen is flat. Where an object has a part that is truly a mass, that part is solid and the rest stays open: a head, a calendar's header, the stripe of a card, the turned corner of a page.
+- **Corners are full and share one softness.** The default corner is 25% of the construction side. A large four-sided frame reaches at least 30% of its short edge with its two corners, and nibs, points and tails are eased with it.
 - **Lines flow.** A step in a line is a slope with two arcs, never two tight right angles.
 - **One idea, few marks.** An object uses at most six separate marks. Sets of equal things (rays, keys, nodes) are listed by name in `MANY`.
 - **A counter is open or absent.** A box under four units, or a ring under 2.25 in radius, is drawn solid. A dot is at least 0.75 in radius and never loses weight as the pen grows.
@@ -56,7 +58,7 @@ The bar is the calm of the best product icon sets, Linear's above all: an icon s
 - **Solid is built, not inverted.** A solid icon is never the outline with its lines turned white. It is plates with air between them: where the outline has a divider that joins the frame, the renderer parts the plates along a seam of 0.7 of a stroke that runs clean through the edge. A door or a portrait is a hole of its own shape. Only a true mark (a tick, a plus, a question mark) is carved in the pen's weight with round ends. Where the outline's parts cannot say this, the shard gives `solid=(...)`, a second list of parts, and a closed `Q` in it is a hole.
 - **A struck icon has no crumbs.** Pieces the strike would leave behind are taken out of the struck drawing.
 
-`icon_quality.craft` checks the measurable rules on the declared masters. `check_icon_ir.py --strict` runs it in the gates and `selftest_desktop_gates.py` keeps a failing example of each. Silhouette, flow and equal weight stay a matter for the eye: compare the whole sheet at 16 pt before and after.
+`icon_quality.craft` checks the measurable rules on the declared masters and `icon_quality.cut` checks the ladder and the tangents. `check_icon_ir.py --strict` runs both in the gates and `selftest_desktop_gates.py` keeps a failing example of each. Silhouette, flow and equal weight stay a matter for the eye: compare the whole sheet at 16 pt before and after.
 
 ## Provenance and encoding
 

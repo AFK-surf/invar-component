@@ -10,10 +10,10 @@ Shared skeletons, decided once and reused by every drawing below:
 - slash: the shared 45 degree slash of every -off drawing;
 - type: cap height from 2.5 to 13.5 on the centreline, one stroke throughout.
 """
-from math import atan2, cos, degrees, sin, tan, pi, radians
+from math import asin, atan2, cos, degrees, sin, tan, pi, radians
 
-from icon_geom import (bearing, chain, circle_arc, circle_line_tangent, clockwise_shell,
-                       fillet_chain, gear_from_circles, line, polar, stadium)
+from icon_geom import (bearing, circle_circle_intersect, chain, circle_arc, circle_line_tangent, clockwise_shell, belt, valley,
+                       fillet_chain, line, polar, stadium)
 
 
 # ---------------------------------------------------------------- helpers
@@ -89,14 +89,16 @@ def _meet(c1, r1, c2, r2):
 CLOUD = (((4.5, 10), 3.5), ((9, 7), 4.5), ((12, 10.5), 3))
 
 
-def _cloud(pen_at, inset):
-    (c1, r1), (c2, r2), (c3, r3) = [(c, r - inset) for c, r in CLOUD]
-    left, crown_in = _meet(c1, r1, c2, r2)
-    crown_out, right = _meet(c2, r2, c3, r3)
-    pen_at.arc(*c1, r1, 90, left)
-    pen_at.arc(*c2, r2, crown_in, crown_out + 360 * (crown_out < crown_in))
-    pen_at.arc(*c3, r3, right, 450)
-    return pen_at
+def _cloud(inset=0, ends=()):
+    """Three circles on one base line. Each cleft is a circle that touches
+    both lobes. An inset gives the centreline of the same cloud."""
+    lobes = [(*c, r - inset) for c, r in CLOUD]
+    cleft = 0.75 + inset
+    out = []
+    for a, b in zip(lobes, lobes[1:]):
+        out += [a, (*valley(a[:2], a[2], b[:2], b[2], cleft, -1), -cleft)]
+    out.append(lobes[-1])
+    return belt(ends[0], *out, ends[1], closed=False) if ends else belt(*out)
 
 
 def _polar(cx, cy, r, deg):
@@ -127,12 +129,12 @@ def _wave(r, span, dx=0):
 
 
 # The first wave keeps 1.5 of air from the cone in every member of the family.
-WAVES = (_wave(4.25, 32), _wave(6.625, 40), _wave(9, 42))
+WAVES = (_wave(4.25, 32), _wave(6.5, 40), _wave(8.75, 42))
 
 
 def _pane(x0, x1, left):
     """A solid side pane on the frame's centreline, round on the frame's side."""
-    r = 3.12 - 0.75
+    r = 3 - 0.75
     top, bottom = 2.75, 13.25
     if left:
         p = _Pen(x1, top).line(x1, bottom).line(x0 + r, bottom)
@@ -152,32 +154,15 @@ def _gear(teeth=6, outer=7.25, root=5.75, tip=15.0, base=19.0):
     return _r(pts)
 
 
-def _quote(cx, cy=5.125, r=2.75, tip=(-1.5, 8.5), seat=125):
-    """A solid closing mark: a disc whose tail sweeps down and left to a point.
-
-    The outer edge of the tail is a circle tangent inside the disc at its
-    rightmost point; the inner edge is a circle tangent outside the disc at
-    the seat angle. Both pass through the tip."""
-    tx, ty = cx + tip[0], cy + tip[1]
-    # Outer edge: centre on the horizontal through the disc centre.
-    dx, dy = tx - cx - r, ty - cy
-    big = (dx * dx + dy * dy) / (-2 * dx)
-    outer = (cx + r - big, cy)
-    # Inner edge: centre on the seat ray beyond the disc.
-    u = (cos(radians(seat)), sin(radians(seat)))
-    w = (tx - cx, ty - cy)
-    wu = w[0] * u[0] + w[1] * u[1]
-    small = (2 * r * wu - (w[0] ** 2 + w[1] ** 2) - r * r) / (2 * r - 2 * wu)
-    inner = (cx + (r + small) * u[0], cy + (r + small) * u[1])
-    a_tip_outer = bearing(outer, (tx, ty))
-    a_tip_inner = bearing(inner, (tx, ty))
-    a_seat_inner = bearing(inner, polar(cx, cy, r, seat))
-    sweep = (a_seat_inner - a_tip_inner + 180) % 360 - 180
-    return clockwise_shell(chain(
-        circle_arc(cx, cy, r, seat, 360),
-        circle_arc(*outer, big, 0, a_tip_outer),
-        circle_arc(*inner, small, a_tip_inner, a_tip_inner + sweep),
-        closed=True))
+def _quote(cx, cy=5.75, r=2.5, back=7, front=4.5, seat=140):
+    """A solid closing mark cut from three circles: a disc, the circle that
+    leaves its right side for the point, and the hollow that returns."""
+    outer = (cx + r - back, cy)
+    inner = polar(cx, cy, r + front, seat)
+    tip = max((circle_circle_intersect(outer, back, inner, front, k)[0] for k in (-1, 1)), key=lambda p: p[1])
+    start, end = bearing(inner, tip), seat + 180
+    return clockwise_shell(chain(circle_arc(cx, cy, r, seat, 360), circle_arc(*outer, back, 0, bearing(outer, tip)),
+                                 circle_arc(*inner, front, start, start + (end - start + 180) % 360 - 180), closed=True))
 
 
 def _cup(x0, y0, x1, y1, r):
@@ -192,6 +177,23 @@ def _bar(x0, y0, x1, y1, r=1.25):
     return clockwise_shell(fillet_chain([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], r, True))
 
 
+def _cog(cx, cy, n, tip, root, half_tip, half_root):
+    """A gear of square teeth: four corners a tooth, eased by the renderer."""
+    out = []
+    for i in range(n):
+        a = radians(360 / n * i - 90)
+        for r, w in ((root, -half_root), (tip, -half_tip), (tip, half_tip), (root, half_root)):
+            out.append((cx + r * cos(a) - w * sin(a), cy + r * sin(a) + w * cos(a)))
+    return out
+
+
+def _tilt(pts, about, angle):
+    """Turn a drawing about a point, clockwise in degrees."""
+    c, s = cos(radians(angle)), sin(radians(angle))
+    x0, y0 = about
+    return [(x0 + (x - x0) * c - (y - y0) * s, y0 + (x - x0) * s + (y - y0) * c) for x, y in pts]
+
+
 def _text(odd, even):
     """Four lines of a paragraph, each its own part."""
     return [('L', i, 0, [(a, y), (b, y)]) for i, (y, (a, b)) in enumerate(
@@ -200,21 +202,24 @@ def _text(odd, even):
 
 def draw(add):
     # ------------------------------------------------------------ Files
+    # The turned corner is the one solid piece of the page.
     add('file', 'upright',
-        ('B', 0, 9.5, PAGE),
+        ('B', 0, 10, PAGE),
+        ('P', 0, 0, clockwise_shell(fillet_chain([(8.5, 1), (9.5, 1), (14, 5.5), (14, 6.5), (8.5, 6.5)], [0, 0, 0, 0, 1.5], True))),
+        solid=(('B', 0, 10, PAGE),),
     )
     add('file-text', 'upright',
-        ('B', 0, 9.5, PAGE),
+        ('B', 0, 10, PAGE),
         ('G', 1, 0, [(5.5, 8), (8.5, 8)]),
         ('G', 2, 0, [(5.5, 11.25), (10.5, 11.25)]),
     )
     add('file-code', 'upright',
-        ('B', 0, 9.5, PAGE),
+        ('B', 0, 10, PAGE),
         ('G', 1, 0, [(6.5, 7.75), (5, 9.5), (6.5, 11.25)]),
         ('G', 2, 0, [(9.5, 7.75), (11, 9.5), (9.5, 11.25)]),
     )
     add('file-plus', 'upright',
-        ('B', 0, 9.5, PAGE),
+        ('B', 0, 10, PAGE),
         *_plus(1, 8, 9.25, 2),
         pivots=[(8, 8), (8, 9.25)],
     )
@@ -237,22 +242,24 @@ def draw(add):
         solid=(('B', 0, 9, [(1, 8), (8, 1), (15, 8), (15, 15), (1, 15)]),
                ('Q', 0, 0, fillet_chain([(6.25, 9.75), (9.75, 9.75), (9.75, 16), (6.25, 16)], [1.5, 1.5, 0, 0], True))),
     )
-    def _page_top(x0, x1, y=2.5, sag=0.5):
-        half = (x1 - x0) / 2
-        r = (half * half + sag * sag) / (2 * sag)
-        c = ((x0 + x1) / 2, y + sag - r)
-        return circle_arc(*c, r, bearing(c, (x0, y)), bearing(c, (x1, y)))
-    book = chain(_page_top(1, 8), _page_top(8, 15), line((15, 2.5), (15, 11.5)),
-                 circle_arc(13, 11.5, 2, 0, 90), line((13, 13.5), (3, 13.5)),
-                 circle_arc(3, 11.5, 2, 90, 180), line((1, 11.5), (1, 2.5)), closed=True)
+    # Two pages: each top edge is a shallow hollow between the corner and the spine.
+    corner, spine = (2, 3.25, 1), (8, 3.5, 0.75)
+    sag = valley(corner[:2], 1, spine[:2], 0.75, 9, -1)
+    mirror = lambda w: (16 - w[0], *w[1:])
+    page = [corner, (*sag, -9)]
+    book = belt(*page, spine, *[mirror(w) for w in reversed(page)], (13, 11.5, 2), (3, 11.5, 2))
     add('book-open', 'tray',
         ('V', 0, 0, clockwise_shell(book)),
         ('G', 1, 0, [(8, 3.5), (8, 12)]),
     )
     add('package', 'square',
-        ('B', 0, 7.5, [(8, 1), (14.5, 4.5), (14.5, 11.5), (8, 15), (1.5, 11.5), (1.5, 4.5)]),
+        ('B', 0, 7, [(8, 1), (14.5, 4.5), (14.5, 11.5), (8, 15), (1.5, 11.5), (1.5, 4.5)]),
         ('G', 0, 0, [(3.125, 5.375), (8, 8), (12.875, 5.375)]),
         ('G', 0, 0, [(8, 8), (8, 13.75)]),
+        ('S', 0, 0, [(5.6, 3.21), (11.25, 6.25)]),
+        solid=(('B', 0, 7, [(8, 1), (14.5, 4.5), (14.5, 11.5), (8, 15), (1.5, 11.5), (1.5, 4.5)]),
+               ('G', 0, 0, [(3.125, 5.375), (8, 8), (12.875, 5.375)]),
+               ('G', 0, 0, [(8, 8), (8, 13.75)])),
     )
     db = _Pen(2, 3.5)
     db.arc(8, 3.5, 6, 180, 270, ry=2.5).arc(8, 3.5, 6, 270, 360, ry=2.5)
@@ -269,21 +276,23 @@ def draw(add):
         *[('K', 0, 0, [(4.5, y), (1, 0)]) for y in (4.25, 11.75)],
     )
     add('cloud', 'tray',
-        ('V', 0, 0, _r(_cloud(_Pen(4.5, 13.5), 0).close())),
+        ('V', 0, 0, _cloud()),
     )
     # A 5-unit mouth in the base; the arrow rises through it into the cloud.
-    up = _Pen(5.5, 12.75).line(4.5, 12.75)
-    _cloud(up, 0.75).line(10.5, 12.75)
+    up = _cloud(0.75, ((5.5, 12.75, 0), (10.5, 12.75, 0)))
     add('cloud-upload', 'tray',
-        ('T', 0, 0, _r([(x, y - 1.25) for x, y in up.done()])),
+        ('T', 0, 0, [(x, y - 1.25) for x, y in up]),
         ('L', 1, 0, [(8, 14.25), (8, 8)]),
         ('L', 1, 0, [(6, 10), (8, 8), (10, 10)]),
         pivots=[(8, 8), (8, 11)],
+        solid=(('V', 0, 0, _cloud()),
+               ('G', 1, 0, [(8, 12.5), (8, 6.75)]),
+               ('G', 1, 0, [(6, 8.75), (8, 6.75), (10, 8.75)])),
     )
     # One meridian: two equal circle arcs make a lens whose tips meet the
     # poles at an open angle, so no sliver forms against the rim at any stroke.
-    pole, sag = 5.5, 2
-    lens_r = (pole * pole + sag * sag) / (2 * sag)
+    pole, lens_r = 5.5, 8.5
+    sag = lens_r - (lens_r ** 2 - pole ** 2) ** 0.5
     tip = degrees(atan2(pole, lens_r - sag))
     add('globe', 'disc',
         ('C', 0, 0, [(8, 8), (7, 0)]),
@@ -293,8 +302,8 @@ def draw(add):
         # Solid, the meridians meet just outside the poles, so no crumb is left there.
         solid=(('C', 0, 0, [(8, 8), (7, 0)]),
                ('G', 0, 0, [(2.5, 8), (13.5, 8)]),
-               ('Q', 0, 0, circle_arc(8 - 7.627, 8, 10.627, -44.13, 44.13)),
-               ('Q', 0, 0, circle_arc(8 + 7.627, 8, 10.627, 224.13, 135.87))),
+               ('Q', 0, 0, circle_arc(8 - 7.5, 8, 10.5, -44.41, 44.41)),
+               ('Q', 0, 0, circle_arc(8 + 7.5, 8, 10.5, 224.41, 135.59))),
     )
     pin_c, pin_r, tip = (8, 6.75), 5.75, (8, 15.5)
     left, right = sorted((circle_line_tangent(pin_c, pin_r, tip, k) for k in (-1, 1)))
@@ -306,14 +315,22 @@ def draw(add):
     )
     add('credit-card', 'strip',
         ('B', 0, 11, [(1, 2.5), (15, 2.5), (15, 13.5), (1, 13.5)]),
-        ('G', 0, 0, [(2, 6.5), (14, 6.5)]),
-        ('G', 0, 0, [(5, 9.5), (7.5, 9.5)]),
+        ('P', 0, 0, _bar(1, 5.25, 15, 8, 0)),
+        ('G', 0, 0, [(4.75, 10.75), (7, 10.75)]),
+        solid=(('B', 0, 11, [(1, 2.5), (15, 2.5), (15, 13.5), (1, 13.5)]),
+               ('G', 0, 0, [(2, 6.5), (14, 6.5)]),
+               ('G', 0, 0, [(5, 10), (7.5, 10)])),
     )
     add('printer', 'square',
         ('A', 0, 9, [(4.5, 11.75), (1, 11.75), (1, 4.75), (15, 4.75), (15, 11.75), (11.5, 11.75)]),
         ('A', 0, 9, [(4.5, 4.75), (4.5, 1.25), (11.5, 1.25), (11.5, 4.75)]),
         ('B', 1, 5, [(4.5, 8.5), (11.5, 8.5), (11.5, 14.75), (4.5, 14.75)]),
         pivots=[(8, 8), (8, 11.75)],
+        # The sheet leaves through a notch with one unit of air around it.
+        solid=(('B', 0, 6, [(4, 1.25), (12, 1.25), (12, 4), (4, 4)]),
+               ('P', 0, 0, clockwise_shell(fillet_chain([(1, 5), (15, 5), (15, 12), (12.25, 12), (12.25, 8.25), (3.75, 8.25), (3.75, 12), (1, 12)],
+                                                        [2.5, 2.5, 1.5, 0.5, 0.5, 0.5, 0.5, 1.5], True))),
+               ('B', 1, 5, [(4.75, 9.25), (11.25, 9.25), (11.25, 14.75), (4.75, 14.75)])),
     )
     add('briefcase', 'tray',
         ('B', 0, (13, .5), [(1.75, 4.5), (14.25, 4.5), (15, 14.25), (1, 14.25)]),
@@ -321,27 +338,27 @@ def draw(add):
         ('G', 2, 0, [(8, 8.75), (8, 10)]),
         pivots=[(8, 10), (8, 5.5), (8, 9.375)],
     )
+    # Two volumes upright and one leaning on them.
     add('library', 'upright',
-        ('L', 0, 0, [(2, 1.75), (2, 14.25)]),
-        ('L', 1, 0, [(5.25, 1.75), (5.25, 14.25)]),
-        ('L', 2, 0, [(8.5, 1.75), (8.5, 14.25)]),
-        ('L', 3, 0, [(11.75, 2.5), (14, 14)]),
-        pivots=[(2, 14.25), (5.25, 14.25), (8.5, 14.25), (14, 14)],
+        ('P', 0, 0, _bar(1.25, 1, 4, 15, 1)),
+        ('P', 2, 0, _bar(5.5, 3, 8.25, 15, 1)),
+        ('P', 3, 0, _tilt(_bar(11.25, 3.25, 14, 14.75, 1), (14, 14.75), -12)),
+        pivots=[(2.75, 15), (2.75, 15), (8.25, 15), (14, 14.75)],
     )
     add('folder-open', 'tray',
         ('A', 0, 10, [(1, 12.5), (1, 2), (6, 2), (8, 4), (13, 4), (13, 8.25)]),
         ('B', 1, 7, [(1, 14), (4.25, 7.75), (15, 7.75), (11.75, 14)]),
         solid=(('P', 0, 0, clockwise_shell(fillet_chain([(1, 2), (6, 2), (8, 4), (13, 4), (13, 6.5), (3.25, 6.5), (1, 10.8)],
-                                                        [1.75, 1, 1, 1.5, 0, 0.5, 0], True))),
+                                                        [1.75, 1, 1, 1.5, 0.5, 0.5, 0.25], True))),
                ('B', 1, 7, [(1, 14), (4.25, 7.75), (15, 7.75), (11.75, 14)])),
     )
 
     # -------------------------------------------------------- Interface
     add('layout-grid', 'square',
-        ('B', 0, 7.5, [(1.5, 1.5), (7, 1.5), (7, 7), (1.5, 7)]),
-        ('B', 1, 7.5, [(9, 1.5), (14.5, 1.5), (14.5, 7), (9, 7)]),
-        ('B', 2, 7.5, [(1.5, 9), (7, 9), (7, 14.5), (1.5, 14.5)]),
-        ('B', 3, 7.5, [(9, 9), (14.5, 9), (14.5, 14.5), (9, 14.5)]),
+        ('B', 0, 7, [(1.5, 1.5), (7, 1.5), (7, 7), (1.5, 7)]),
+        ('B', 1, 7, [(9, 1.5), (14.5, 1.5), (14.5, 7), (9, 7)]),
+        ('B', 2, 7, [(1.5, 9), (7, 9), (7, 14.5), (1.5, 14.5)]),
+        ('B', 3, 7, [(9, 9), (14.5, 9), (14.5, 14.5), (9, 14.5)]),
         pivots=[(4.25, 4.25), (11.75, 4.25), (4.25, 11.75), (11.75, 11.75)],
     )
     # A diamond 1.89:1 and two V layers parallel to its lower edges.
@@ -375,7 +392,7 @@ def draw(add):
     # A title bar says window; the three lights alone keep it apart from a panel.
     add('window', 'tray',
         ('B', 0, 12, FRAME),
-        *[('K', 0, 0, [(x, 5.25), (0.875, 0)]) for x in (4.5, 7.25, 10)],
+        *[('K', 0, 0, [(x, 5), (0.75, 0)]) for x in (4.25, 6.5, 8.75)],
     )
     add('table', 'tray',
         ('B', 0, 12, FRAME),
@@ -406,18 +423,18 @@ def draw(add):
         ('L', 0, 0, [(1.75, 13.5), (14.25, 13.5)]),
     )
     add('smartphone', 'narrow',
-        ('B', 0, 9.5, [(3, 1), (13, 1), (13, 15), (3, 15)]),
+        ('B', 0, 10, [(3, 1), (13, 1), (13, 15), (3, 15)]),
         ('G', 0, 0, [(7, 11), (9, 11)]),
     )
     # Three keys and a space bar are enough to say keyboard.
     # Four keys and a space bar are enough to say keyboard.
     add('keyboard', 'strip',
-        ('B', 0, 10.5, [(1, 2.75), (15, 2.75), (15, 13.25), (1, 13.25)]),
-        *[('K', 0, 0, [(x, 6.375), (0.8, 0)]) for x in (4.25, 6.75, 9.25, 11.75)],
+        ('B', 0, 10, [(1, 2.75), (15, 2.75), (15, 13.25), (1, 13.25)]),
+        *[('K', 0, 0, [(x, 6.375), (0.75, 0)]) for x in (4.25, 6.75, 9.25, 11.75)],
         ('G', 0, 0, [(5.25, 9.75), (10.75, 9.75)]),
     )
     add('mouse-pointer', 'square',
-        ('B', 0, 5, [(2.849, 1.0), (13.151, 9.717), (9.03, 9.981), (10.879, 13.838), (8.238, 15.0), (6.283, 10.351), (2.849, 13.151)]),
+        ('B', 0, 5, [(1.75, 1.75), (15, 6.75), (9, 9), (6.75, 15)]),
     )
     loops = [_r(_Pen(6, 4).arc(4, 4, 2, 0, -270).done()),
              _r(_Pen(10, 4).arc(12, 4, 2, 180, 450).done()),
@@ -435,7 +452,7 @@ def draw(add):
                     line((9.5, 12), (9.5, 13.5)), circle_arc(8, 13.5, 1.5, 0, 90), closed=True)
     add('palette', 'disc',
         ('V', 0, 0, clockwise_shell(palette)),
-        *[('K', 0, 0, [polar(8, 8, 3.3, a), (1.1, 0)]) for a in (180, 250, 320)],
+        *[('K', 0, 0, [polar(8, 8, 3.5, a), (1, 0)]) for a in (180, 250, 320)],
     )
     rays = []
     for i in range(8):
@@ -449,8 +466,8 @@ def draw(add):
         ('M', 0, 0, [(8, 8), (7, 7), (0.2617993877991494, 4.1887902047863905), (12.949747468305834, 3.050252531694168), (7, 7), (3.4033920413889427, -2.0943951023931953)]),
     )
     add('settings', 'disc',
-        ('V', 0, 0, gear_from_circles(8, 8, 6, 7.1, 5.78, 1.12, 2.12)),
-        ('H', 0, 0, [(8, 8), (2.65, 0)]),
+        ('B', 0, 3, _cog(8, 8, 6, 7, 5.25, 1.75, 2.1)),
+        ('H', 0, 0, [(8, 8), (2.5, 0)]),
     )
     add('square-plus', 'square',
         ('A', 0, 14, [(1, 1), (15, 1), (15, 15), (1, 15)]),
@@ -496,9 +513,9 @@ def draw(add):
         ('G', 2, 0, [(8, 3), (8, 13)]),
     )
     add('tiles', 'square',
-        ('B', 0, 7.5, [(1.5, 1.5), (7, 1.5), (7, 14.5), (1.5, 14.5)]),
-        ('B', 1, 7.5, [(9, 1.5), (14.5, 1.5), (14.5, 7), (9, 7)]),
-        ('B', 2, 7.5, [(9, 9), (14.5, 9), (14.5, 14.5), (9, 14.5)]),
+        ('B', 0, 7, [(1.5, 1.5), (7, 1.5), (7, 14.5), (1.5, 14.5)]),
+        ('B', 1, 7, [(9, 1.5), (14.5, 1.5), (14.5, 7), (9, 7)]),
+        ('B', 2, 7, [(9, 9), (14.5, 9), (14.5, 14.5), (9, 14.5)]),
         pivots=[(4.25, 8), (11.75, 4.25), (11.75, 11.75)],
     )
     # Solid bars on a hairline of air each side of nothing: an outlined bar
@@ -540,9 +557,8 @@ def draw(add):
     # A short head over the bar, then a falling stroke that leaves the bar
     # vertically and sweeps left along a tangent circle, crossed by the
     # rising one.
-    drop, reach = 5.25, 4.25
-    bend = 2 * degrees(atan2(reach, drop))
-    swing = drop / sin(radians(bend))
+    drop, swing = 5.25, 5.5
+    bend = degrees(asin(drop / swing))
     sweep = circle_arc(6.25 - swing, 3, swing, 0, bend)
     add('languages', 'square',
         ('L', 0, 0, [(5, 1.25), (5, 3)]),
@@ -558,7 +574,7 @@ def draw(add):
     )
     add('pause', 'upright',
         ('B', 0, 6, [(2, 1), (7, 1), (7, 15), (2, 15)]),
-        ('B', 1, 7.5, [(9, 1), (14, 1), (14, 15), (9, 15)]),
+        ('B', 1, 7, [(9, 1), (14, 1), (14, 15), (9, 15)]),
     )
     add('camera', 'tray',
         ('B', 0, 10, [(1, 3.25), (4.75, 3.25), (5.75, 1.75), (10.25, 1.75), (11.25, 3.25), (15, 3.25), (15, 14.25), (1, 14.25)]),
@@ -572,31 +588,22 @@ def draw(add):
         ('Q', 0, 0, fillet_chain([(2, 10.25), (5.25, 7), (9, 10.75), (11, 8.75), (14, 10.5)], [0, 1.25, 1, 1, 0])),
         ('K', 0, 0, [(10.75, 5.25), (1.25, 0)]),
     )
-    # The arm is hinged on the board's top-left corner and opened about 12 degrees.
-    # Its lower-left corner sits inside the board's top-left corner, so the two weld.
-    rise = 13.5 * tan(radians(12))
-    hinge = 8.5
-    arm = [(1, hinge - 4), (14.5, hinge - 4 - rise), (14.5, hinge - rise), (1, hinge)]
-    def on_arm(x, t):
-        # A point a share t of the way from the arm's lower rail to its upper rail.
-        y0 = hinge - (x - 1) * rise / 13.5 - 0.75
-        return (x, y0 - t * 2.5)
+    # The board, and its arm lifted off it: one solid piece with air below.
     add('clapperboard', 'tray',
-        ('B', 0, 10, [(1, 7.5), (15, 7.5), (15, 14.5), (1, 14.5)]),
-        ('B', 1, 4, _r(arm)),
-        *[('S', 1, 0, _r([on_arm(x, 0), on_arm(x + 1.25, 1)])) for x in (5, 9.5)],
-        pivots=[(8, 11), (1.75, 8.25)],
+        ('B', 0, 8, [(1, 8), (15, 8), (15, 14.75), (1, 14.75)]),
+        ('P', 1, 0, _tilt(_bar(1.55, 3.9, 15, 6.9, 0.75), (1.75, 6.5), -12)),
+        pivots=[(8, 11), (1.75, 6.5)],
     )
     add('video-off', 'strip',
         ('B', 0, 9, [(1, 3), (9, 3), (9, 13), (1, 13)]),
         ('U', 1, 0, fillet_chain([(8.5, 7), (14.25, 4), (14.25, 12), (8.5, 9)], [0, 0.75, 0.75, 0])),
-        ('K', 2, 0, [(6.25, 6), (0.875, 0)]),
+        ('K', 2, 0, [(6.25, 6), (1, 0)]),
         SLASH,
         pivots=[(5, 8), (8.5, 8), (6.25, 6)],
         hidden=(2,),
         solid=(('B', 0, 10, [(1, 3), (9.25, 3), (9.25, 13), (1, 13)]),
                ('P', 1, 0, clockwise_shell(fillet_chain([(10.25, 6.25), (15, 3.25), (15, 12.75), (10.25, 9.75)], [0.5, 1, 1, 0.5], True))),
-               ('K', 2, 0, [(6.25, 6), (0.875, 0)]),
+               ('K', 2, 0, [(6.25, 6), (1, 0)]),
                SLASH),
     )
     add('music', 'square',
@@ -606,8 +613,8 @@ def draw(add):
     )
     add('headphones', 'square',
         ('E', 0, 0, [(8, 8), (6.25, 6.25), (pi, pi)]),
-        ('P', 0, 0, clockwise_shell(stadium((2.5, 9.125), (2.5, 12.625), 1.625))),
-        ('P', 0, 0, clockwise_shell(stadium((13.5, 9.125), (13.5, 12.625), 1.625))),
+        ('P', 0, 0, clockwise_shell(stadium((2.5, 9.25), (2.5, 12.75), 1.5))),
+        ('P', 0, 0, clockwise_shell(stadium((13.5, 9.25), (13.5, 12.75), 1.5))),
     )
     add('volume-high', 'tray',
         _speaker(),
@@ -618,22 +625,24 @@ def draw(add):
         *((k, 1, side, pts) for k, _, side, pts in WAVES[:1]),
     )
     add('rewind', 'strip',
-        ('B', 0, 4.5, [(15, 3), (8, 8), (15, 13)]),
-        ('B', 0, 4.5, [(8, 3), (1, 8), (8, 13)]),
+        ('B', 0, 5, [(15, 3), (8, 8), (15, 13)]),
+        ('B', 0, 5, [(8, 3), (1, 8), (8, 13)]),
     )
     add('fast-forward', 'strip',
-        ('B', 0, 4.5, [(1, 3), (8, 8), (1, 13)]),
-        ('B', 0, 4.5, [(8, 3), (15, 8), (8, 13)]),
+        ('B', 0, 5, [(1, 3), (8, 8), (1, 13)]),
+        ('B', 0, 5, [(8, 3), (15, 8), (8, 13)]),
     )
 
     # ------------------------------------------------------- Typography
     # Letters are rails, so a solid variant draws them as they are. Each
     # letter is drawn on the cap height 2.5 to 13.5 and fitted to the frame.
     # Three runs that never cross themselves: the stem and two bowls.
-    top = _Pen(4, 2.5).line(8.5, 2.5).arc(8.5, 5.125, 2.625, -90, 90).line(4, 7.75)
-    low = _Pen(4, 7.75).line(9.25, 7.75).arc(9.25, 10.625, 2.875, -90, 90).line(4, 13.5)
+    top = _Pen(4, 2.5).line(8.75, 2.5).arc(8.75, 5, 2.5, -90, 90).line(4, 7.5)
+    low = _Pen(4, 7.5).line(9.25, 7.5).arc(9.25, 10.5, 3, -90, 90).line(4, 13.5)
     add('doc-bold', 'upright',
+        # Bold says so in its stem, which is two strokes wide.
         ('S', 0, 0, [(4, 2.5), (4, 13.5)]),
+        ('S', 0, 0, [(5.25, 2.5), (5.25, 13.5)]),
         ('U', 0, 0, _r(top.done())),
         ('U', 0, 0, _r(low.done())),
     )
@@ -664,8 +673,8 @@ def draw(add):
         ('S', 0, 0, [(4.25, 8), (11.75, 8)]),
     )
     add('doc-quote', 'upright',
-        ('P', 0, 0, _quote(4.25, 5.25, 2.5, (-1.25, 7.25))),
-        ('P', 1, 0, _quote(11.75, 5.25, 2.5, (-1.25, 7.25))),
+        ('P', 0, 0, _quote(4.25)),
+        ('P', 1, 0, _quote(11.75)),
         pivots=[(4.25, 5.25), (11.75, 5.25)],
     )
     add('doc-checklist', 'upright',
@@ -675,7 +684,7 @@ def draw(add):
         ('L', 1, 0, [(1.75, 11.5), (3.25, 13), (6, 9.75)]),
     )
     # A circular bowl, the tangent to the baseline's left end, then the base.
-    two_c, two_r, foot = (3.5, 10.875), 1.625, (1.75, 14.25)
+    two_c, two_r, foot = (3.5, 11), 1.75, (1.75, 14.25)
     touch = max((circle_line_tangent(two_c, two_r, foot, k) for k in (-1, 1)))
     two = chain(circle_arc(*two_c, two_r, 215, 360 + bearing(two_c, touch) % 360),
                 line(touch, foot), line(foot, (5.25, 14.25)))

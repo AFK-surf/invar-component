@@ -242,7 +242,11 @@ def construction(name, drawing):
             sequence = pts + pts[:2] if op=="B" else pts
             turns = [_cross(_sub(b,a),_sub(c,b)) for a,b,c in
                      zip(sequence,sequence[1:],sequence[2:])]
-            if not all(a*b<0 for a,b in zip(turns,turns[1:])):
+            # Real corners, a gear's teeth among them, turn by 45 degrees or more.
+            # No closed convex run of over eight points can, so a faked round fails.
+            sharp = all(abs(math.atan2(_cross(_sub(b,a),_sub(c,b)),_dot(_sub(b,a),_sub(c,b)))) >= math.pi/4-1e-9
+                        for a,b,c in zip(sequence,sequence[1:],sequence[2:]))
+            if not sharp and not all(a*b<0 for a,b in zip(turns,turns[1:])):
                 errors.append(f"{prefix} polygon approximation ({len(pts)} vertices)")
         elif op in "EYM":
             for i in range(int(op=="Y")+1,len(pts)-1,3):
@@ -273,7 +277,7 @@ MANY = {"loader": "spokes", "status-waiting": "dashes", "status-stalled": "dashe
         "git-pr": "nodes", "branch-plus": "nodes", "library": "books", "command": "loops"}
 
 
-def frame_radius(points, side, ratio=.24):
+def frame_radius(points, side, ratio=.25):
     """Reach of the default corner on the short edge of a four-sided frame."""
     short = min(math.dist(a,b) for a,b in zip(points,points[1:]+points[:1]))
     return 2*min(ratio*side,.45*short)/short
@@ -298,4 +302,45 @@ def craft(name, drawing):
                 errors.append(f"{op}{i} box {short:g} wide has no counter, draw it solid")
             if short >= 9 and frame_radius(pts,side) < CORNER:
                 errors.append(f"{op}{i} hard corner ({frame_radius(pts,side):.2f} of the short edge)")
+    return errors
+
+
+# The circle audit. A shape is cut from true circles of one ladder of radii,
+# and a round leaves its neighbour on a tangent. These corners are drawn on purpose.
+RUNG = .25
+CORNERS = {
+    "home": "door sill", "save": "slot sill", "trash": "handle on its lid", "clipboard": "clip seat",
+    "status-alert": "crossing bars", "calendar": "header edge", "credit-card": "stripe",
+    "file": "turned corner", "sidebar-left": "pane edge",
+    "sidebar-right": "pane edge", "chart-pie": "centre of the disc", "braces": "point",
+    "doc-quote": "point", "doc-list-ordered": "foot of the numeral", "status-busy": "half disc",
+    "status-stalled": "half disc", "circle-user": "shoulders on the rim", "square-user": "shoulders on the rim",
+}
+
+
+def cut(name, drawing):
+    """Radii off the ladder, and joints that are neither tangent nor declared."""
+    errors = []
+    for index,(op,_,_,pts) in enumerate(drawing["parts"]+drawing.get("solid",[])):
+        radii = []
+        if op in "PVUTFQ":
+            runs = [pts[j:j+4] for j in range(0,len(pts)-3,3)]
+            for a,b,c,d in runs:
+                if cubic_kind([a,b,c,d]) == "circle":
+                    turn = abs(math.atan2(_cross(_sub(b,a),_sub(d,c)),_dot(_sub(b,a),_sub(d,c))))
+                    radii.append(math.dist(a,d)/2/math.sin(turn/2))
+            joints = list(zip(runs,runs[1:]))
+            if math.dist(pts[0],pts[-1]) < 1e-6 and len(runs)>1:
+                joints.append((runs[-1],runs[0]))
+            for p,q in joints:
+                u,v = _sub(p[3],p[2]),_sub(q[1],q[0])
+                turn = abs(math.degrees(math.atan2(_cross(u,v),_dot(u,v))))
+                if turn > .5 and (turn < 40 or name not in CORNERS):
+                    errors.append(f"{op}{index} breaks its tangent by {turn:.1f} at {p[3][0]:.2f},{p[3][1]:.2f}")
+        elif op in "EYM" and name not in ELLIPSES:
+            radii = [pts[j][0] for j in range(int(op=="Y")+1,len(pts)-1,3)]
+        elif op in "CHDKO":
+            radii = [pts[1][0]]
+        errors.extend(f"{op}{index} radius {r:.3f} is off the {RUNG:g} ladder" for r in radii
+                      if abs(r/RUNG-round(r/RUNG)) > .05)
     return errors

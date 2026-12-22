@@ -20,7 +20,7 @@ cv.setNumThreads(1)
 BARE = {n for n,g in gen.masters().items() if g["family"] in {"arrow","chevron","cross","tick","diagonal"}}
 CORNERS = ["R0Sharp", "R0Round", "R1", "R2", "R3"]
 STROKES = [2., 1.5, 1.]
-LEVEL = [0., 0., .10, .17, .24]
+LEVEL = [0., 0., .10, .17, .25]
 SS = 24
 
 

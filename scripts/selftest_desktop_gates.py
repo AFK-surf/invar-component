@@ -678,6 +678,38 @@ def test_icon_craft():
     assert not gen.interior_run(("G",0,0,[(5,5),(11,11)]),[diamond])
 
 
+def test_icon_cut():
+    import gen_invar_icons as gen
+    import icon_geom as geo
+    import icon_quality as quality
+    for name,g in gen.masters().items():
+        assert not quality.cut(name,g), name
+    assert set(quality.CORNERS) <= set(gen.masters())
+    square=[(1,1),(15,1),(15,15),(1,15)]
+    probe=lambda op,pts: " ".join(quality.cut("probe",dict(parts=[(op,0,0,pts)])))
+    assert not probe("V",geo.fillet_chain(square,2.5,True))
+    assert "ladder" in probe("V",geo.fillet_chain(square,2.6,True))
+    assert "ladder" in probe("C",[(8,8),(6.9,0)])
+    assert "tangent" in probe("U",geo.chain(geo.circle_arc(8,8,3,180,270),geo.line((8,5),(12,6))))
+    # A polygon of true corners is a drawing. One of shallow turns fakes a round.
+    ring=lambda n,r: [geo.polar(8,8,r(i),360*i/n) for i in range(n)]
+    built=lambda pts: quality.construction("probe",dict(parts=[("B",0,3,pts)]))["violations"]
+    assert built(ring(16,lambda i:7)) and built(ring(24,lambda i:7-i%3*.1))
+    cog=[p for g in [gen.masters()["settings"]] for p in g["parts"][0][3]]
+    assert len(cog)==24 and not built(cog)
+    # Wheels on a belt join on tangents, whether they turn the same way or not.
+    left,right=(4.5,5,3.5),(11.5,5,3.5)
+    notch=geo.valley(left[:2],3.5,right[:2],3.5,.75,-1)
+    assert notch[1] < 5
+    assert not probe("V",geo.belt(left,(*notch,-.75),right,(8,13.5,1)))
+    try:
+        geo.belt((8,8,5),(8,9,1),(3,3,1))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a wheel inside another has no common tangent")
+
+
 def test_icon_classification():
     import check_icon_similarity as similarity
     import gen_invar_icons as gen
@@ -871,6 +903,7 @@ def main():
         ("clean baseline", test_clean_baseline),
         ("icon budget and primitives", test_icon_ir),
         ("icon craft", test_icon_craft),
+        ("icon circle cut", test_icon_cut),
         ("circle construction and curve diagnostics", test_circle_construction),
         ("icon construction and raw similarity", test_icon_classification),
         ("icon joints, gaps, duplicate masks, G1 and reference evidence", test_icon_quality),

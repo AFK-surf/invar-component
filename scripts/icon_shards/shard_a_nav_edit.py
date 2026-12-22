@@ -11,10 +11,10 @@ Shared skeletons, decided once and reused by every drawing below:
 - every "-off" shares one diagonal strike and its clearance.
 Construction helpers below compute points from proportions; no outline is copied.
 """
-from math import cos, hypot, pi, sin, sqrt, tan
+from math import cos, dist, hypot, pi, sin, sqrt, tan
 
-from icon_geom import (bearing, chain, circle_arc, circle_line_tangent, clockwise_shell,
-                       concentric_clip, fillet_chain, line as segment)
+from icon_geom import (bearing, belt, chain, circle_arc, circle_line_tangent, clockwise_shell,
+                       concentric_clip, fillet_chain, line as segment, valley)
 
 _R2 = sqrt(2)
 
@@ -113,32 +113,14 @@ def _hooks(r=2.5, far=5.3, near=1.2, stub=-4.4, curl=60):
 def _paperclip():
     """Three equally spaced runs on the diagonal joined by two half circles: a tight
     inner turn and a loose outer one whose diameter spans both other runs."""
-    return concentric_clip(8, 8, 3.15, 4.0, angle=-45, inner_end=2.6, tail=-4.4)
+    return concentric_clip(8, 8, 3, 4.0, angle=-45, inner_end=2.6, tail=-4.4)
 
 
-def _heart(r=3.6, apart=3.4, top=1.45, tip=15.15, cusp=0.75, point=0.75):
-    """Two equal circles that overlap at the top, two straight tangents down to the point,
-    and two small round fillets: one in the cleft, one at the point."""
-    cy = top + r
-    left, right = (8 - apart, cy), (8 + apart, cy)
-    # The cleft fillet touches both circles from outside.
-    fy = cy - sqrt((r + cusp) ** 2 - apart ** 2)
-    f = (8.0, fy)
-    on = lambda c: (c[0] + (f[0] - c[0]) * r / (r + cusp), c[1] + (f[1] - c[1]) * r / (r + cusp))
-    cl, cr = on(left), on(right)
-    # Tangents from the point, rounded where they meet.
-    t = (8.0, tip)
-    pr = circle_line_tangent(right, r, t, 1)
-    pl = circle_line_tangent(left, r, t, -1)
-    if pr[0] < 8:
-        pr = circle_line_tangent(right, r, t, -1)
-        pl = circle_line_tangent(left, r, t, 1)
-    bottom = fillet_chain([pr, t, pl], [0, point, 0])
-    up = lambda c, p, q: circle_arc(*c, r, bearing(c, p), bearing(c, p) + (bearing(c, q) - bearing(c, p)) % 360)
-    shell = chain(up(right, cr, pr), bottom, up(left, pl, cl),
-                  circle_arc(*f, cusp, bearing(f, cl), bearing(f, cl) - (bearing(f, cl) - bearing(f, cr)) % 360),
-                  closed=True)
-    return clockwise_shell(shell)
+def _heart(r=3.5, top=1.5, bottom=14.75, cleft=0.75, point=1):
+    """Two equal circles side by side, one in the cleft and one at the point."""
+    left, right = (8 - r, top + r, r), (8 + r, top + r, r)
+    notch = valley(left[:2], r, right[:2], r, cleft, -1)
+    return clockwise_shell(belt(left, (*notch, -cleft), right, (8, bottom - point, point)))
 
 
 def _star(inner=0.47):
@@ -171,6 +153,21 @@ def _pin(lean=45, cap=3.4, waist=2.1, guard=4.4, plate=7.7, gap=0.05, flare=2.3,
     return body, needle
 
 
+def _above_strike(pts, clear=2):
+    """The part of a closed outline that lies clear of the shared strike on
+    its upper right, so a solid leaves no sliver on the other side."""
+    side = lambda p: (p[0] - p[1]) / _R2 - clear
+    out = []
+    for p, q in zip(pts, pts[1:] + pts[:1]):
+        u, v = side(p), side(q)
+        if u >= 0:
+            out.append(p)
+        if u * v < 0:
+            t = u / (u - v)
+            out.append((p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t))
+    return out
+
+
 def _graphite(cx=8.0, cy=8.0, tail=7.2, tip=-9.9, half=2.7, cone=4.6, lead=2.0, air=1.5, band=2.9):
     """A pencil in three pieces on the diagonal: the barrel with its sharpened wood, then a
     clean gap and a solid graphite point that writes."""
@@ -184,16 +181,12 @@ def _graphite(cx=8.0, cy=8.0, tail=7.2, tip=-9.9, half=2.7, cone=4.6, lead=2.0, 
     return shell, lead_pts, mark
 
 
-def _quill(tip=(5.6, 10.4), end=(14.05, 1.95), half=1.0, taper=2.6):
-    """A slim solid pen on the diagonal: a round end, then a quick taper to its point."""
-    length = hypot(end[0] - tip[0], end[1] - tip[1])
-    ux, uy = (end[0] - tip[0]) / length, (end[1] - tip[1]) / length
-
-    def at(p):
-        return (tip[0] + p[0] * ux - p[1] * uy, tip[1] + p[0] * uy + p[1] * ux)
-
-    k = _Bez(0, 0).line(taper, -half).line(length, -half).arc(length, 0, half, -90, 90).line(taper, half).line(0, 0)
-    return k.done(at)
+def _quill(tip=(5.6, 10.4), end=(14, 2), taper=3.5):
+    """A slim solid pen on the diagonal, cut from three circles: a round end,
+    a barrel of the same circle and a fine round point."""
+    ux, uy = (end[0] - tip[0]) / dist(tip, end), (end[1] - tip[1]) / dist(tip, end)
+    barrel = (tip[0] + taper * ux, tip[1] + taper * uy, 1)
+    return clockwise_shell(belt((tip[0] + 0.25 * ux, tip[1] + 0.25 * uy, 0.25), barrel, (*end, 1), barrel))
 
 
 def _marker(half=3.3, front=-4.2, cut=-6.2, gap=1.8, top=11.6, end=5.3):
@@ -226,7 +219,7 @@ def _thumb(down=False):
     """A hand with its cuff, every turn a fillet on a straight-edged outline."""
     hand = fillet_chain([(1, 6.35), (5.1, 6.35), (7.25, 3.65), (7.95, 0.9), (10.7, 0.9), (10.7, 6.3),
                          (15.25, 6.3), (13.5, 14.6), (1, 14.6)],
-                        [1.25, 1.8, 1.4, 1.37, 1.55, 0.65, 2.1, 2.1, 1.25], True)
+                        [1.5, 1.5, 1.5, 1.25, 1.5, 0.75, 2, 2, 1.5], True)
     cuff = [(5.15, 7.0), (5.15, 13.85)]
     hand = [(x + 0.125, y + 0.25) for x, y in hand]
     cuff = [(x + 0.125, y + 0.25) for x, y in cuff]
@@ -314,7 +307,7 @@ def _fountain(w=3.5, tip=-8.4, widest=-1.6, neck=1.0, half=2.3, end=6.6):
     return shell, slit
 
 
-def _chase(r=5.6, sweep=140, arm=2.6, inner=1.8):
+def _chase(r=5.5, sweep=140, arm=2.6, inner=1.8):
     """Two arcs chasing each other round a circle, each ending in a chevron, half-turn symmetric."""
     arcs, heads = [], []
     for start in (195, 15):
@@ -494,9 +487,9 @@ def draw(add):
         dx=1,
     )
     add('share', 'square',
-        ('K', 0, 0, [(3.15, 8), (2.05, 0)]),
-        ('K', 0, 0, [(12.85, 3.15), (2.05, 0)]),
-        ('K', 0, 0, [(12.85, 12.85), (2.05, 0)]),
+        ('K', 0, 0, [(3.15, 8), (2, 0)]),
+        ('K', 0, 0, [(12.85, 3.15), (2, 0)]),
+        ('K', 0, 0, [(12.85, 12.85), (2, 0)]),
         ('L', 0, 0, _spoke((3.15, 8), (12.85, 3.15), 1.2)),
         ('L', 0, 0, _spoke((3.15, 8), (12.85, 12.85), 1.2)),
     )
@@ -609,10 +602,10 @@ def draw(add):
                ('P', 0, 0, clockwise_shell(fillet_chain([(5, 1), (11, 1), (11, 4.5), (5, 4.5)], 1.25, True)))),
     )
     add('scissors', 'square',
-        ('C', 0, 0, [(3.5, 3.5), (2.5, 0)]),
-        ('L', 0, 0, [(5, 3.5), (14, 12.5)]),
-        ('C', 1, 0, [(3.5, 12.5), (2.5, 0)]),
-        ('L', 1, 0, [(5, 12.5), (14, 3.5)]),
+        ('C', 0, 0, [(3.75, 3.75), (2.75, 0)]),
+        ('L', 0, 0, [(5.25, 5), (14, 12.75)]),
+        ('C', 1, 0, [(3.75, 12.25), (2.75, 0)]),
+        ('L', 1, 0, [(5.25, 11), (14, 3.25)]),
     )
     add('save', 'square',
         ('B', 0, 9, [(1.5, 1.5), (10.75, 1.5), (14.5, 5.25), (14.5, 14.5), (1.5, 14.5)]),
@@ -624,35 +617,38 @@ def draw(add):
     )
     # A tapered pail closed by a light lid that overhangs it, with a small arch.
     add('trash', 'upright',
-        ('B', 0, (11, 0), [(2.75, 4.25), (13.25, 4.25), (12.25, 15), (3.75, 15)]),
-        ('L', 1, 0, [(1.75, 5.0), (14.25, 5.0)]),
-        ('T', 1, 0, fillet_chain([(5.75, 5.0), (5.75, 1.75), (10.25, 1.75), (10.25, 5.0)], [0, 1.25, 1.25, 0])),
+        ('B', 0, (11, 0), [(2.75, 3.5), (13.25, 3.5), (12.25, 15), (3.75, 15)]),
+        ('L', 1, 0, [(1.75, 4.25), (14.25, 4.25)]),
+        ('P', 1, 0, fillet_chain([(5.5, 1.25), (10.5, 1.25), (10.5, 4.25), (5.5, 4.25)], [1.25, 1.25, 0, 0], True)),
         pivots=[(8, 8), (2.75, 3.5)],
+        solid=(('B', 0, (11, 0), [(2.75, 6), (13.25, 6), (12.25, 15), (3.75, 15)]),
+               ('L', 1, 0, [(1.75, 4.25), (14.25, 4.25)]),
+               ('B', 1, 5, [(5.5, 1.25), (10.5, 1.25), (10.5, 5), (5.5, 5)])),
     )
     edit = _pencil(box=(1.0, 1.0, 12.4, 12.4))
     add('edit', 'square',
-        ('B', 0, 4.5, edit[0]),
-        ('G', 0, 0, edit[1]),
+        ('B', 0, 5, edit[0]),
         ('L', 0, 0, [(8, 14.25), (14.25, 14.25)]),
         ('S', 1, 0, [(7.5, 13.5), (12.5, 13.5)]),
         hidden=(1,),
+        solid=(('B', 0, 5, edit[0]), ('G', 0, 0, edit[1]), ('L', 0, 0, [(8, 14.25), (14.25, 14.25)])),
     )
     add('pencil', 'square',
-        ('B', 0, 4.5, _pencil()[0]),
+        ('B', 0, 5, _pencil()[0]),
         ('G', 0, 0, _pencil()[1]),
         ('S', 1, 0, [(7.5, 13.5), (12.5, 13.5)]),
         hidden=(1,),
     )
     add('pen', 'square',
-        ('B', 0, 4.5, _fountain()[0]),
+        ('B', 0, 5, _fountain()[0]),
         ('G', 0, 0, _fountain()[1]),
         ('S', 1, 0, [(7.5, 13.5), (12.5, 13.5)]),
         hidden=(1,),
-        solid=(('B', 0, 4.5, _fountain()[0]), ('G', 0, 0, [(5, 11), _fountain()[1][1]])),
+        solid=(('B', 0, 5, _fountain()[0]), ('G', 0, 0, [(5, 11), _fountain()[1][1]])),
     )
     # The frame steps back and breaks open at its corner; one slim pen rises out of it.
     add('compose', 'square',
-        ('A', 0, 12.5, [(7, 2.5), (1, 2.5), (1, 15), (13.5, 15), (13.5, 9)]),
+        ('A', 0, 12, [(7, 2.5), (1, 2.5), (1, 15), (13.5, 15), (13.5, 9)]),
         ('P', 1, 0, _quill()),
         ('S', 2, 0, [(5.25, 11), (9.25, 11)]),
         pivots=[(8, 8), (5.6, 10.4), (5.25, 11)],
@@ -694,16 +690,16 @@ def draw(add):
         ('V', 0, 0, _heart()),
     )
     add('star', 'disc',
-        ('B', 0, 4.5, _star()),
+        ('B', 0, 4, _star()),
         pivots=[(8, _star()[0][1] + 7.0 / sin(72 * pi / 180))],
     )
     add('thumbs-up', 'square',
         ('V', 0, 0, _thumb()[0]),
-        ('G', 0, 0, _thumb()[1]),
+        solid=(('V', 0, 0, _thumb()[0]), ('G', 0, 0, _thumb()[1])),
     )
     add('thumbs-down', 'square',
         ('V', 0, 0, _thumb(True)[0]),
-        ('G', 0, 0, _thumb(True)[1]),
+        solid=(('V', 0, 0, _thumb(True)[0]), ('G', 0, 0, _thumb(True)[1])),
     )
     add('grip-vertical', 'strip',
         ('K', 0, 0, [(5.5, 2.25), (1.25, 0)]),
@@ -721,7 +717,7 @@ def draw(add):
     )
     add('copy-check', 'square',
         ('A', 0, 10, [(1, 11), (1, 1), (11, 1)]),
-        ('B', 0, 10.5, [(4.25, 4.25), (15, 4.25), (15, 15), (4.25, 15)]),
+        ('B', 0, 10, [(4.25, 4.25), (15, 4.25), (15, 15), (4.25, 15)]),
         ('G', 1, 0, [(7.375, 9.875), (8.875, 11.375), (11.875, 7.875)]),
         pivots=[(8, 8), (9.625, 9.625)],
     )
@@ -731,12 +727,12 @@ def draw(add):
         ('X', 0, 1.25, [(2.375, 2.375), (13.625, 13.625)]),
     )
     add('pin-off', 'square',
-        ('B', 0, 5, pin_body),
+        ('P', 0, 0, clockwise_shell(fillet_chain(_above_strike(pin_body), 0.5, True))),
         ('L', 0, 0, pin_needle),
         ('X', 0, 1.25, [(2.375, 2.375), (13.625, 13.625)]),
     )
     add('highlighter', 'square',
-        ('B', 0, 4.5, _highlighter()[0]),
+        ('B', 0, 5, _highlighter()[0]),
         ('G', 0, 0, _highlighter()[1]),
         ('L', 0, 0, [(1.75, 14.25), (7.25, 14.25)]),
         ('S', 1, 0, [(7.5, 13.5), (12.5, 13.5)]),

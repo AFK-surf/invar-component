@@ -30,7 +30,7 @@ def issues(source, engine, points):
         yield "embedded geometry"
     # Keep the hot loop limited to dimensionless geometry and grid/codec constants.
     draw = code.split("pub fn invar_draw(",1)[-1]
-    allowed = {"0.0","0.1","0.10","0.17","0.24","0.5","1.0","2.0","2.25",
+    allowed = {"0.0","0.1","0.10","0.17","0.25","0.5","1.0","2.0","2.25",
                "3.0","12.0","13.5","14.0","256.0","1920.0","3.141592653589793"}
     for number in sorted(set(re.findall(r'\b\d+\.\d+\b',draw))-allowed):
         yield "coordinate in evaluator: " + number
@@ -108,6 +108,7 @@ if __name__ == "__main__":
         errors.extend(r["name"]+": "+r["details"] for r in records if r["violations"])
         for name,g in icons.masters().items():
             errors.extend(f"{name}: craft: {e}" for e in icon_quality.craft(name,g))
+            errors.extend(f"{name}: cut: {e}" for e in icon_quality.cut(name,g))
     if errors:
         raise SystemExit("check_icon_ir: "+", ".join(errors))
     print(f"check_icon_ir: {len(data.encode())}/{LIMIT_BYTES} bytes, {points}/{LIMIT_POINTS} points")

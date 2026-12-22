@@ -255,3 +255,56 @@ def concentric_clip(cx, cy, gap, half_run, *, angle=-45, inner_end=None, tail=No
     path = chain(*runs)
     u = polar(0,0,1,angle)
     return [(cx+i*u[0]-j*u[1],cy+i*u[1]+j*u[0]) for i,j in path]
+
+
+def valley(c1, r1, c2, r2, f, side=1):
+    """Centre of the circle of radius f that touches two circles from outside.
+
+    With side=1 it lies on the clockwise normal of the line from c1 to c2.
+    """
+    return circle_circle_intersect(c1, r1+f, c2, r2+f, side)[0]
+
+
+def belt(*wheels, closed=True):
+    """Cut an outline from true circles, joined only by common tangents.
+
+    A wheel is (x, y, r). A positive radius is turned clockwise and makes a
+    convex round, a negative one is turned the other way and makes a hollow.
+    A zero radius is a declared corner. Wheels that touch pass straight from
+    one arc to the next, so no joint can break its tangent. An open belt
+    starts and ends at wheels of zero radius.
+    """
+    if len(wheels) < 2 or not closed and (wheels[0][2] or wheels[-1][2]):
+        raise ValueError("an open belt ends on points")
+    contacts = []
+    pairs = list(zip(wheels, wheels[1:]+wheels[:1] if closed else wheels[1:]))
+    for (x, y, r), (u, v, s) in pairs:
+        gap, k = complex(u-x, v-y), s-r
+        run = abs(gap)**2-k*k
+        if run < -1e-6:
+            raise ValueError(f"wheel inside its neighbour: {(x, y, r)} {(u, v, s)}")
+        way = gap/complex(sqrt(max(0., run)), k)
+        n = way*1j
+        a = (x-r*n.real, y-r*n.imag)
+        contacts.append((a, a if run < 1e-6 else (u-s*n.real, v-s*n.imag)))
+    parts = []
+    for i, (a, b) in enumerate(contacts):
+        if dist(a, b) > EPS:
+            parts.append(line(a, b))
+        j = (i+1) % len(wheels)
+        if not closed and j == len(wheels)-1:
+            break
+        x, y, r = wheels[j]
+        if r == 0:
+            continue
+        nxt = contacts[j][0]
+        t = bearing((x, y), b)
+        turn = (bearing((x, y), nxt)-t) % 360
+        turn = turn if r > 0 else turn-360
+        if min(abs(turn), 360-abs(turn)) < 1e-6:
+            continue
+        arc = circle_arc(x, y, abs(r), t, t+turn)
+        # Both contacts are analytic. Share the exact end so chains meet.
+        arc[0], arc[-1] = b, nxt
+        parts.append(arc)
+    return chain(*parts, closed=closed)
