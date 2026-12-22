@@ -22,6 +22,13 @@ Live: <https://afk-surf.github.io/invar-component/>
 - `src/home_wall.pion`: the live cards beside the title, turned by the look chosen (`home_looks`).
 - `#/components` is the Mobile library, `#/desktop` the Desktop one.
 
+## Colors
+
+- `src/colors_page.pion`: `#/colors`, the palette whole: seventeen hues of twelve steps, opaque or translucent, the
+  chosen colour's values to copy, and a few components drawn in its hue.
+- `src/colors_words.pion`: what is said of a colour, drawn from strips of glyphs laid out once, so another colour lays
+  nothing out.
+
 ## Commands (from the repository root)
 
 ```sh
