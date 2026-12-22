@@ -51,15 +51,20 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
     no prose under 11pt: the micro steps Micro9 9 and Micro10 10 are a chrome role's alone (`TextRole`: a badge, a tag,
     a key cap, a ruler's tick), said through `Label(..., role=)` and held by `desktop_audit` (`t_min_for`).
   - the size of words (Dynamic Type): the host grows words itself, so a field is told its size and line through
-    `field_size_of` / `field_line_of` (`FIELD_TYPE_SCALED`) and a node of words its line through `type_told`, never what
+    `field_size_of` / `field_line_of` (`FIELD_TYPE_SCALED`; its weight `field_weight_of`, `FIELD_WEIGHT`) and a node of words its line through `type_told`, never what
     is drawn (`style_size_of`, `style_line_of`), which would grow twice; a row of lines or a column of words said in
     points grows with them (`row_grown`, `column_grown`). Tests: `desktop_ui/src/type_scale_test.pion`.
-  - spacing `Spacing` (18 steps, `0` … `160`, every even step to `12`) or `sp_*`.
+  - a person's own size of words is `WordSize`, five closed steps given once at the window's root (`provide_word_size`); a
+    product keeps it in its own settings, no preset says it; words alone grow, never a control.
+  - spacing `Spacing` (19 steps, `0` … `160`, every even step to `16`) or `sp_*`.
   - corners `Radius` (`0/2/4/6/8/10/12/16/20/9999`) by role `r_xs` … `r_dialog` (a menu, a dropdown, a popover
     `menu_r` / `float_r`, `r_ml` 10), concentric inside (`concentric`,
     `Radius::inner`); never a radius written as a number.
-  - glyphs `g_12` … `g_24`, stroked `glyph_stroke` (1.5pt) at every size; controls `ctl_xs` … `ctl_xl` (24 … 40), and
-    a media app's `ctl_2xl` / `ctl_3xl` (48 / 56: a round top-bar button or search field, a play button).
+  - glyphs `g_12` … `g_24`, stroked `glyph_stroke` (1.5pt) at every size; a control is a step of the one
+    table `ControlStep` (`controls.pion`: 24 … 40, its words, glyph, padding `(h - 8) / 2`, gap and corner), read through
+    `Theme::control`; a row a `row_*` step through `Theme::row_h`; what is neither (an avatar, a media app's 48 / 56
+    round button) a `mark_*`. No component keeps a size table of its own; the ladder's own names never leave
+    `controls.pion` (`CONTROL_LADDER`, `ROW_FIXED`).
 - Colour (Layer B by default): at least 95% neutral grey at the `Whisper` neutral (a `BaseColor` only whispers a tint;
   `Soft` and `Paper` keep their greys under `NeutralChroma::chroma_most`), the main call to action in ink (`cta`:
   `#0D0D0D` light, `#F5F5F5` dark; the accent where the preset says `CtaSource::Accent`), one accent (the palette's blue
@@ -94,14 +99,16 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   brand colour for the call to action (`cta_brand`), the leading of running words (`LineHeightScale`), how far its
   `Optical::Auto` glyphs are moved (`OpticalStrength`) and what kind of app its chrome is measured for
   (`MetricsProfile`: a toolbar's, a menu's rows', a tree's, a table's, a segmented control's measures,
-  `Theme::metrics`): a few closed choices and three seed colours, nothing continuous.
+  `Theme::metrics`), its modal scrim (`ScrimTone`), how close its controls and rows stand (`Density`: one step along the
+  ladder, nothing else) and its running words' weight (`BodyWeight`: 400 or 450): a few closed choices and three seed colours, nothing continuous.
   `normalized` is the one place a combination that cannot stand is corrected. It is written as a code (`encode` /
   `decode`: a preset the first code says keeps its 7-character `d` code, one the second says its 8-character `e` code,
   `.rrggbb` after it for a brand colour; one the third says an 11-character `f` code, `.rrggbb` after it for a brand
   colour and `-rrggbb` for its ink; any other (a sixth canvas tone, a lighter display weight, a second brand colour, a
   leading) an 11-character `g` code, `+rrggbb` after those for the second brand colour; one past the default optical
   strength or metrics a 12-character `h` code, its colours as a `g` code's (the metrics its most significant place, so
-  an `h` code written before them reads as it did); the `d`, `e`, `f` and `g` codes' tables are frozen, so
+  an `h` code written before them reads as it did); one past an `h` code's canvas tones, the default scrim, density or
+  body weight a 13-character `i` code (density and body weight its most significant places); the `d`, `e`, `f` and `g` codes' tables are frozen, so
   every code ever written reads as it did) and as Pion (`to_pion`). Nothing else in the repository defines a preset, a
   code or a style table: the playground and the create page read this one.
 - `Theme::from_preset` is the one derivation (contrast kept, dark twins, presses); a theme keeps its preset
@@ -121,7 +128,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   band, `WashExtent`, too), the optical strength (only `Auto` glyphs draw again) or a layered lift (`Elevation`, drawn by
   `elevate` alone) lays nothing out (`laid == 0`; every edge is drawn inside its box and `shadow_float_room` is the
   largest lift of any finish, every layer of a layered lift within it); the motion feel draws nothing at all; density,
-  fonts, the display weight, the leading and the metrics lay out once, then the window rests (`idle == 0`). Tests
+  the style's spacing, fonts, the display and body weights, the leading and the metrics lay out once, then the window rests (`idle == 0`). Tests
   hold them all (`desktop_ui/src/suite_switch_test.pion`).
 
 ## Material

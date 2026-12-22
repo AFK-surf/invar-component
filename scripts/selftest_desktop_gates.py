@@ -332,6 +332,15 @@ def test_raw_measures_and_ladders():
         ("TOKEN_LITERAL_SPACING", "packages/desktop_tokens/src/m_card.pion", "pub let card_pad : Double = 12.0\n"),
         ("GLYPH_LADDER", "packages/desktop_tokens/src/m_card.pion", "pub let card_icon : Double = 16.0\n"),
         ("RADIUS_LADDER", "packages/desktop_tokens/src/m_card.pion", "pub let card_r : Double = 8.0\n"),
+        ("CONTROL_LADDER", "packages/desktop_ui/src/m_ctl.pion", "pub fn H() -> Double { desktop_tokens::ctl_m }\n"),
+        ("CONTROL_LADDER", "packages/desktop_tokens/src/m_card.pion", "pub let card_btn_h : Double = ctl_s\n"),
+        ("ROW_FIXED", "packages/desktop_ui/src/m_line.pion", "pub fn L(v : Int) -> Int { v.height(view::Live::Is(Some(desktop_tokens::row_m))) }\n"),
+        ("ROW_FIXED", "packages/desktop_ui/src/m_line.pion", "pub fn L(v : Int) -> Int { v.height(view::Live::Is(Some(row_now(v, h)))) }\n"),
+        ("CONTROL_LADDER", "packages/desktop_tokens/src/m_search.pion", "let search_large : ControlMetrics = ControlMetrics::{ h: mark_48, pad: sp_16 }\n"),
+        ("CONTROL_LADDER", "packages/desktop_ui/src/m_ctl.pion", "fn m() -> Int { desktop_tokens::ControlMetrics::{ h: 1, pad: 2 } }\n"),
+        ("CONTROL_LADDER", "packages/playground/src/desktop_page.pion", "fn head(v : Int) -> Int { v.height(view::Live::Is(Some(desktop_tokens::mark_36))) }\n"),
+        ("CONTROL_LADDER", "packages/playground/src/desktop_page.pion", "fn menu_face(t : Int) -> Int { t.fixed(desktop_tokens::mark_32, desktop_tokens::mark_32) }\n"),
+        ("WORDS_SCALE", "packages/desktop_ui/src/m_words.pion", "pub fn W(v : Int) -> Double { desktop_tokens::word_w * desktop_tokens::type_scale() }\n"),
     ]
     for code, fname, body in cases_fail:
         with tempfile.TemporaryDirectory() as td:
@@ -341,6 +350,39 @@ def test_raw_measures_and_ladders():
             write_tree(root, files)
             rc, out = run_arch(root)
             assert rc == 1 and f"[{code}]" in out, f"expected [{code}] for {fname}:\n{out}"
+
+    # A component's own row token is a row too; read through the density, or by its control step, it passes.
+    for body, held in [
+        ("pub fn L(v : Int) -> Int { v.height(view::Live::Is(Some(desktop_tokens::list_line_h))) }\n", True),
+        ("pub fn L(v : Int) -> Int { v.height(view::Live::By(fn() { Some(row_now(v, desktop_tokens::list_line_h)) })) }\n", False),
+        ("pub fn L(v : Int) -> Int { v.height(view::Live::Is(Some(th.row_h(desktop_tokens::list_line_h)))) }\n", True),
+        ("pub fn L(v : Int) -> Int { v.height(view::Live::Is(Some(density.row_h()))) }\n", True),
+        ("pub fn L(v : Int) -> Int { v.height(row_h(v, density.row_h())) }\n", False),
+    ]:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            files = base_fixture()
+            files["packages/desktop_tokens/src/controls.pion"] = "let ctl_m : Double = 32.0\npub let row_m : Double = ctl_m\n"
+            files["packages/desktop_tokens/src/m_list.pion"] = "pub let list_line_h : Double = row_m\n"
+            files["packages/desktop_ui/src/m_line.pion"] = body
+            write_tree(root, files)
+            rc, out = run_arch(root)
+            assert ("[ROW_FIXED]" in out) == held and rc == (1 if held else 0), f"ROW_FIXED {held}:\n{body}{out}"
+
+    # A step's measures with a pad of their own, a mark on a surface of its own and both sizes of words read pass.
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/desktop_ui/src/m_ok.pion"] = (
+            "fn m(at : Int) -> Int { desktop_tokens::ControlMetrics::{ ..at, pad: 2 } }\n"
+            "fn s(v : Int) -> Int { look(desktop_tokens::type_scale_here(v), desktop_tokens::type_scale()) }\n"
+        )
+        files["packages/playground/src/desktop_page.pion"] = (
+            "fn well(p : Int) -> Int { desktop_ui::Surface(p, children=fn(b) { b.fixed(desktop_tokens::mark_36, desktop_tokens::mark_36) }) }\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected a step's own pad, a mark's well and both scales to pass:\n{out}"
 
     # Zero spacing/radius and symbolic token steps must pass.
     with tempfile.TemporaryDirectory() as td:
@@ -409,6 +451,8 @@ def test_motion_and_curves():
         ("WAY_BYPASS", "packages/desktop_ui/src/a_way.pion", "pub fn W(w : Int, n : Int) -> Unit { w.go_from(n, 0.0, 1.0, m_choose) }\n"),
         ("FIELD_TYPE_SCALED", "packages/desktop_ui/src/entry.pion", "pub fn E(v : Int, s : Int) -> Int { ui::field(v, size_by=fn() { desktop_tokens::style_size_of(v, s) }, line_by=fn() { desktop_tokens::field_line_of(v, s) }) }\n"),
         ("FIELD_TYPE_SCALED", "packages/desktop_ui/src/entry.pion", "pub fn E(v : Int, s : Int) -> Int { ui::field(v, size_by=fn() { desktop_tokens::field_size_of(v, s) }) }\n"),
+        ("FIELD_WEIGHT", "packages/desktop_ui/src/entry.pion", "pub fn E(v : Int, s : Int) -> Int { ui::field(v, size_by=fn() { desktop_tokens::field_size_of(v, s) }, line_by=fn() { desktop_tokens::field_line_of(v, s) }, weight=desktop_tokens::w_regular) }\n"),
+        ("FIELD_WEIGHT", "packages/desktop_ui/src/entry.pion", "pub fn E(v : Int, s : Int) -> Int { ui::field(v, size_by=fn() { desktop_tokens::field_size_of(v, s) }, line_by=fn() { desktop_tokens::field_line_of(v, s) }) }\n"),
     ]
     for code, fname, body in cases_fail:
         with tempfile.TemporaryDirectory() as td:

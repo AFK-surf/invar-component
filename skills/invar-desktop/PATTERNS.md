@@ -329,7 +329,7 @@ pub fn ProjectActions(parent : view::View, on_delete~ : () -> Unit) -> view::Vie
       let _ = desktop_ui::Switch(card, label=fn() { "Show completed" }, on=fn() { done.get() }, on_change=fn(v) { done.set(v) })
     })
     let _ = desktop_ui::DropdownMenu(row, label=fn() { "More actions" }, entries~, feel=desktop_ui::PressFeel::RowWash, along=view::Along::End, trigger=fn(t) {
-      let _ = t.fixed(desktop_tokens::ctl_s, desktop_tokens::ctl_s).center()
+      let _ = t.fixed(desktop_tokens::mark_28, desktop_tokens::mark_28).center()
       let _ = desktop_ui::Glyph(t, name="more-horizontal", ink=desktop_ui::Ink::Secondary)
     })
     // (the modal layers: one of each for the page, opened from anywhere through its host)

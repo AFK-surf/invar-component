@@ -271,6 +271,11 @@ component:
 | `Media` | is a player or a catalogue | `56pt` track rows under a head in spaced capitals |
 | `Dense` | is an inspector, a terminal or a trading desk | `24pt` menu and tree rows, a compact table and segmented control |
 
+How close controls and rows stand is said apart from both: `with_density(Density::Compact)` for a dense workbench read all
+day (a button and a field 28, a table's row 32), `Density::Comfortable` for a roomy window or a touch screen (36, 40);
+`TOKENS.md` §9.2. A dense inspector in a calm window is `provide_look` on that part alone, never a smaller `size=` on
+each control in it.
+
 A layered lift (a contact shadow and a hairline ring over the one soft shadow, `Elevation`) comes with `DesignTool` and
 `Workspace` under a `Keycap` or `Soft` finish; a `Flat` or `Hard` finish keeps its own lift alone.
 
@@ -378,7 +383,7 @@ quietly fall back to the default look either.
 |---|---|---|---|
 | Pure brand yellow `#FFD400` on a white page | the accent as words, a link and the focus ring reads Lc 55 on a light canvas, 45 on a dark one; words on a brand's fill read Lc 60 | `with_brand(0xFFD400FFL)`: every filled control and solid card is `#FFD400` as given, with `#322800` on it (Lc 79); as a link, a chosen mark and the focus ring it is `#B49500` in light and `#FBD53F` in dark | "Your yellow is kept as it is wherever it is a fill. As a link or a focus ring on white it is deepened so it can be seen." |
 | White words on a light brand's button (lime `#9FE870`) | words on a brand's fill read Lc 60 | white on the lime is Lc 25: the label is drawn in a deep ink of the brand's own hue (`#163100`, Lc 76). A mid brand keeps white (blue `#0D99FF` Lc 61, coral `#F2545B` Lc 66) | "White does not read on your colour. The label takes a deep ink of the colour's own hue; give your brand's own ink (`with_brand_on`) if it has one, or a deeper seed if the label must be white." |
-| 9pt type to fit more rows | no prose under 11pt; a micro step (9, 10pt) is a chrome role's alone (`TextRole`) | `Caption` (11pt) with `Mira` or `Nova`, `ctl_xs` rows, tabular figures; 9–10pt only for a tag, a badge, a key cap, a ruler's tick (`Tag`, `Label(role=)`) | "Density comes from gaps and row heights, not from running words under 11pt." |
+| 9pt type to fit more rows | no prose under 11pt; a micro step (9, 10pt) is a chrome role's alone (`TextRole`) | `Caption` (11pt) with `Mira` or `Nova`, `with_density(Density::Compact)`, tabular figures; 9–10pt only for a tag, a badge, a key cap, a ruler's tick (`Tag`, `Label(role=)`) | "Density comes from gaps and row heights, not from running words under 11pt." |
 | A status block of a fixed width with words laid over it (`Exceeded limit 329%` in a 72pt block) | words stay inside their ground, `tag_pad_min` clear, held by it (`ink_in_ground_faults`, `sibling_text_ground_faults`) | `Tag(parts=fn() { [Words("Exceeded limit"), Strong("329%")] })`: as wide as its words, a `max_width` to cut a long one | "A tag grows with its words; it is never given a width they do not fit." |
 | 20pt icon buttons, edge to edge | a pointer target is at least 24pt | `IconButtonSize::Compact` (24pt) | |
 | No focus rings, they spoil the look | the keyboard's focus is always seen: at least 1.5pt, Lc 30 | the ring in the look's accent | "Focus rings stay; they take your accent." |
@@ -1107,7 +1112,7 @@ pub fn ToolInspector(root : view::View, preset~ : signals::Signal[desktop_tokens
         let _ = desktop_ui::Label(head, text=fn() { "Frame" }, style=desktop_tokens::TextStyle::Headline).grow(view::Live::Is(1.0))
         // (a menu of this look: dark over the grey desk as over the dark canvas, its lit row on the accent's fill)
         let _ = desktop_ui::DropdownMenu(head, label=fn() { "Layer actions" }, entries=fn() { tool_layer_entries() }, feel=desktop_ui::PressFeel::RowWash, along=view::Along::End, trigger=fn(t) {
-          let _ = t.fixed(desktop_tokens::ctl_s, desktop_tokens::ctl_s).center()
+          let _ = t.fixed(desktop_tokens::mark_28, desktop_tokens::mark_28).center()
           let _ = desktop_ui::Glyph(t, name="more-horizontal", ink=desktop_ui::Ink::Secondary)
         })
       })

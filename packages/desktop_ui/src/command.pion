@@ -138,15 +138,16 @@ fn command_kind(key : Int) -> Int {
   }
 }
 
-///| How tall a row of kind `kind` is.
-fn command_kind_h(kind : Int) -> Double {
-  if kind == command_kind_choice {
+///| How tall a row of kind `kind` stands on `v` now (tracked).
+fn command_kind_h(v : view::View, kind : Int) -> Double {
+  let h = if kind == command_kind_choice {
     desktop_tokens::command_row_h
   } else if kind == command_kind_ruled {
     desktop_tokens::command_head_ruled_h
   } else {
     desktop_tokens::command_head_h
   }
+  row_now(v, h)
 }
 
 ///| `items` as cmdk scores them, each keyed by where it is.
@@ -175,15 +176,16 @@ struct CommandIndex {
   row_at : Map[Int, Int]
 }
 
-///| Working out `seq` of the index of `entries` (cmdk's), `searching` while a word is typed (see `CommandIndex`): one
-///| walk.
-fn command_index_of(seq : Int, entries : Array[headless::CmdkEntry[Int]], searching : Bool) -> CommandIndex {
+///| Working out `seq` of the index of `entries` (cmdk's), `searching` while a word is typed (see `CommandIndex`), a row
+///| of each kind `tall`: one walk.
+fn command_index_of(seq : Int, entries : Array[headless::CmdkEntry[Int]], searching : Bool, tall : (Int) -> Double) -> CommandIndex {
   let rows : Array[CommandRow] = Array::with_capacity(entries.length())
   let keys : Array[Int] = Array::with_capacity(entries.length())
   let tops : Array[Double] = Array::with_capacity(entries.length() + 1)
   let valid : Array[Int] = []
   let valid_at : Map[Int, Int] = Map::new()
   let row_at : Map[Int, Int] = Map::new()
+  let talls = [tall(command_kind_choice), tall(command_kind_head), tall(command_kind_ruled)]
   let mut y = 0.0
   let mut rule = false
   for e in entries {
@@ -212,7 +214,7 @@ fn command_index_of(seq : Int, entries : Array[headless::CmdkEntry[Int]], search
         rows.push(r)
         keys.push(k)
         tops.push(y)
-        y = y + command_kind_h(command_kind(k))
+        y = y + talls[command_kind(k)]
       }
       None => ()
     }
@@ -291,7 +293,7 @@ fn CommandState::keep_in_sight(self : CommandState, list : view::View, vh : Doub
   guard self.selected.untracked() is Some(k) else { return }
   let ix = signals::untracked(fn() { self.index.get() })
   guard ix.row_at.get(k) is Some(i) else { return }
-  let h = desktop_tokens::command_row_h
+  let h = ix.tops[i + 1] - ix.tops[i]
   let y = ix.tops[i]
   // (a group's heading kept in sight with its first row where both fit: the choice itself whole first)
   let head = i > 0 && ix.rows[i - 1] is CommandHead(_, _)
@@ -361,7 +363,7 @@ fn command_palette(
         Some(ix) => ix.seq + 1
         None => 0
       }
-      command_index_of(seq, headless::cmdk_filter(scored.get(), typed), typed.trim() != "")
+      command_index_of(seq, headless::cmdk_filter(scored.get(), typed), typed.trim() != "", fn(kind) { command_kind_h(root, kind) })
     }, loc="command index")
     // (what typing changes reaches each row that shows, and no more: as many for ten thousand choices as for ten,
     // the list windowed; told to them as one broadcast)
@@ -509,6 +511,7 @@ fn command_search(
         placeholder~,
         size_by=fn() { desktop_tokens::field_size_of(slot, style) },
         line_by=fn() { desktop_tokens::field_line_of(slot, style) },
+        weight_by=fn() { desktop_tokens::field_weight_of(slot) },
         max_lines=1,
         enter_sends=true,
         submitted=fn(_text : String) { choose() },
@@ -547,9 +550,9 @@ fn command_search(
 
 ///| The list of palette `st`, `rows` rows tall (followed), `empty` said where nothing matches; a row pressed chooses.
 fn command_list(root : view::View, st : CommandState, rows : () -> Int, empty : String, choose : () -> Unit) -> Unit {
-  let h = desktop_tokens::command_row_h
+  let h = fn() { command_kind_h(root, command_kind_choice) }
   let pad = desktop_tokens::command_pad
-  let vh = fn() { rows().to_double() * h }
+  let vh = fn() { rows().to_double() * h() }
   let _ = root.box(fn(area : view::View) -> Unit {
     // (in from its top and foot alone: its rows in from its sides themselves, the highlight concentric with the palette)
     let _ = area.shrink(view::Live::Is(0.0)).height(view::Live::By(fn() { Some(vh() + 2.0 * pad) })).padding(view::Live::Is((0.0, pad, 0.0, pad)))
@@ -565,8 +568,8 @@ fn command_list(root : view::View, st : CommandState, rows : () -> Int, empty : 
         fn() { keys.get() },
         fn(row : view::View, key : () -> Int) -> Unit { command_row(row, st, key, lit, choose) },
         shape=command_kind,
-        est=h,
-        est_of=fn(key : Int) { Some(command_kind_h(command_kind(key))) },
+        est=signals::untracked(h),
+        est_of=fn(key : Int) { Some(signals::untracked(fn() { command_kind_h(root, command_kind(key)) })) },
         at_once=true,
       )
       // (the highlight kept in sight as the keys move it)
@@ -671,7 +674,7 @@ fn command_row(row : view::View, st : CommandState, key : () -> Int, lit : (Int)
   let kind = command_kind(signals::untracked(key))
   let pad = desktop_tokens::command_pad
   let _ = row.box(fn(r : view::View) -> Unit {
-    let _ = r.shrink(view::Live::Is(0.0)).height(view::Live::Is(Some(command_kind_h(kind))))
+    let _ = r.shrink(view::Live::Is(0.0)).height(view::Live::By(fn() { Some(command_kind_h(r, kind)) }))
     if kind == command_kind_choice {
       // (in from the palette's sides: its highlight concentric with its corners)
       let _ = r.margin(view::Live::Is((pad, 0.0, pad, 0.0)))
@@ -800,12 +803,12 @@ pub fn CommandDialog(
   })
 }
 
-///| How many rows a dialog's list shows in a window `wh` tall, at most `rows` (at least one): as many as leave the palette
-///| `float_edge` off the window's top and foot, `extra` tall past its search line and its list.
-fn command_dialog_rows(wh : Double, rows : Int, rule : Double, extra~ : Double = 0.0) -> Int {
+///| How many rows, each `row_h` tall, a dialog's list shows in a window `wh` tall, at most `rows` (at least one): as many
+///| as leave the palette `float_edge` off the window's top and foot, `extra` tall past its search line and its list.
+fn command_dialog_rows(wh : Double, rows : Int, rule : Double, row_h : Double, extra~ : Double = 0.0) -> Int {
   let chrome = extra + desktop_tokens::command_input_h + rule + 2.0 * desktop_tokens::command_pad + 2.0 * desktop_tokens::float_edge
   let most = if rows < 1 { 1 } else { rows }
-  let fit = ((wh - chrome) / desktop_tokens::command_row_h).floor().to_int()
+  let fit = ((wh - chrome) / row_h).floor().to_int()
   if fit < 1 { 1 } else if fit > most { most } else { fit }
 }
 
@@ -843,9 +846,10 @@ fn command_dialog_layer(
     if room < desktop_tokens::command_w { room } else { desktop_tokens::command_w }
   }
   let rule = desktop_tokens::command_rule_w
-  let shown_rows = fn() { command_dialog_rows(layer.window_h(), rows, rule, extra~) }
+  let row_h = fn() { command_kind_h(layer, command_kind_choice) }
+  let shown_rows = fn() { command_dialog_rows(layer.window_h(), rows, rule, row_h(), extra~) }
   let card_h = fn() {
-    extra + desktop_tokens::command_input_h + rule + 2.0 * desktop_tokens::command_pad + shown_rows().to_double() * desktop_tokens::command_row_h
+    extra + desktop_tokens::command_input_h + rule + 2.0 * desktop_tokens::command_pad + shown_rows().to_double() * row_h()
   }
   let close = fn() { view::transition(fn() { open.set(false) }) }
   let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
