@@ -94,6 +94,9 @@ said over every spring in one place, as a way sets out (`feel_spec`, inside `go_
   way already going finishes as it set out.
 - It changes how a way travels and nothing else. `laid == 0`, `idle == 0`, interruption from where it is drawn,
   Reduce Motion, the entrance scales of §5 and the no-animation list of §2 are the same in every feel.
+- What makes way for another never passes its end, in any feel, and all of it goes in one feel, the card's that
+  changed shape (every reshape): two things side by side on two springs close on each other and part. The give is for
+  what goes alone: a knob, a card that pops up, a glyph.
 - Anything but a spring (a tween by the clock) stays as said under `Lively`; a spring tuned to its look (a glass
   menu's morph) keeps its own landing (`lands=false`).
 - Do not write a feel by hand: no spring of your own with a lower damping to make a control bounce. Say the feel in
@@ -274,9 +277,9 @@ own says it on what it holds). `ContentSwap(by=, children=)` is both at once, fo
 skeleton and what it stood for, a chart lying down and standing up.
 
 The rows of a windowed list (`View::scrolls_window`) are that list's own to move: it alone knows where a row stood that
-comes into sight only with the change. Say `flips=true` of the list and `reshape_listed(slot)` in each row; a card in a
-row then changes through `Reshape::change` as anywhere, and what holds the list says `reshape_turns` for what stands
-round it (`CommentsPanel`).
+comes into sight only with the change. Say `flips=true` of the list, `reshape_list(area)` of where it is and `motion_owns(slot)`
+of each row; a card in a row then says `reshape_turns` as anywhere, and what holds the list says it for what stands round
+it, going as the rows do (`spec=list_moves`: `CommentsPanel`).
 
 ### 8.2 `SlideMark`: a chosen mark that slides
 
