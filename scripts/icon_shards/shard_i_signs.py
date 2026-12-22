@@ -3,11 +3,11 @@
 Everything is cut from circles and lines. A sign that is only a line has one
 drawing for both fills; a thing with a face fills it and cuts its marks out.
 """
-from icon_cut import (AIR, PEN, apart, arc, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, rails, ribbon, round_, shell,
+from icon_cut import (AIR, PEN, apart, arc, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, rails, ribbon, ring, round_, shell,
                       turn)
 from icon_geom import circle_arc, fillet_chain, polar
 
-from .shard_e_world import bend, ring
+from .shard_e_world import bend
 from .shard_f_things import yielding
 from .shard_g_tools import marked
 from .shard_h_life import half, lean
@@ -61,9 +61,9 @@ def devices(add):
     add('satellite-dish', 'square', *shell(0, dish), feed, *plates(1, disc(12, 3, 1.75)), *legs, pivots=[(5.5, 14), (5.5, 14)], solid=(*plates(0, dish), feed, *plates(1, disc(12, 3, 1.75)), *legs))
     card = poly([(3, 1), (9.25, 1), (13, 4.75), (13, 15), (3, 15)], [2, .75, .75, 2, 2])
     marked(add, 'sim-card', 'upright', card, *apart(ease(cut(box(5.25, 7.5, 10.75, 12.5, .75), bar((8, 0), (8, 16))), .25)))
-    eye = turn(box(1, 2.5, 12.25, 8, 1.25), 15, (7, 5.5))
+    eye = turn(box(1, 2.25, 12.25, 8.25, 1.25), 15, (7, 5.5))
     arm = [bend([(8, 8.5), (9, 12), (14.25, 12)], [0, 1, 0]), pen((14.25, 9.75), (14.25, 14.25))]
-    add('cctv', 'square', *shell(1, eye), *plates(1, turn(bar((4.5, 5.25), (6, 5.25)), 15, (7, 5.5))), *arm, pivots=[(14, 12), (8, 8.5)], solid=(*plates(1, cut(eye, turn(bar((3.5, 5.4), (6, 5.4)), 15, (7, 5.5)))), *arm))
+    add('cctv', 'square', *shell(1, eye), *plates(1, turn(disc(4.5, 5.25, .75), 15, (7, 5.5))), *arm, pivots=[(14, 12), (8, 8.5)], solid=(*plates(1, cut(eye, turn(disc(4.5, 5.25, .75), 15, (7, 5.5)))), *arm))
     add('cast', 'square', bend([(1.75, 4.75), (1.75, 2.75), (14.25, 2.75), (14.25, 13.25), (10.75, 13.25)], [0, 2, 2, 2, 0]), *plates(1, disc(2, 13, 1)),
         *[('U', 1, 0, circle_arc(1.75, 13.25, r, 270, 360)) for r in (3.25, 6)], pivots=[(8, 8), (2, 13)])
     add('airplay', 'square', bend([(3.25, 11.75), (1.75, 11.75), (1.75, 2.5), (14.25, 2.5), (14.25, 11.75), (12.75, 11.75)], [0, 1.25, 2, 2, 1.25, 0]), *plates(1, poly([(8, 8.5), (13.25, 14.75), (2.75, 14.75)], [1, .75, .75])), pivots=[(8, 8), (8, 12)])
@@ -76,11 +76,10 @@ def devices(add):
     desk, tone = box(1, 1.5, 15, 14.5, 2.5), fillet_chain([(12.25, 4.75), (12.25, 9), (10.75, 11.75)], [1.5])
     add('turntable', 'square', *shell(0, desk), *plates(1, cut(disc(6.5, 8.25, 3.25), disc(6.5, 8.25, 1))), ('Q', 0, 0, tone), pivots=[(8, 8), (6.5, 8.25)],
         solid=(*plates(0, cut(desk, disc(6.5, 8.25, 3.75), ribbon(tone, AIR))), *plates(1, ring(6.5, 8.25, 2.75, AIR+.5))))
-    board = box(2.5, 3.5, 15, 12, 1.5)
-    fans = [cut(disc(8.75, 7.75, 2), disc(8.75, 7.75, 1))]
-
-    add('graphics-card', 'square', *shell(0, board), *plates(1, *fans), pen((1.75, 2.25), (1.75, 14.25)), pen((6, 12), (6, 13.5)), pen((11.5, 12), (11.5, 13.5)), pivots=[(8, 8), (8.75, 7.75)],
-        solid=(*plates(0, cut(board, *fans)), *plates(1), pen((1.75, 2.25), (1.75, 14.25)), pen((6, 12), (6, 13.5)), pen((11.5, 12), (11.5, 13.5))))
+    board = box(2.5, 3, 15, 12.5, 1.5)
+    fans = [ring(8.75, 7.75, 2.25)]
+    add('graphics-card', 'square', *shell(0, board), *plates(1, *fans), pen((1.75, 2.25), (1.75, 14.25)), pen((6, 12.5), (6, 13.75)), pen((11.5, 12.5), (11.5, 13.75)), pivots=[(8, 8), (8.75, 7.75)],
+        solid=(*plates(0, cut(board, *fans)), *plates(1), pen((1.75, 2.25), (1.75, 14.25)), pen((6, 12.5), (6, 13.75)), pen((11.5, 12.5), (11.5, 13.75))))
     case = box(1, 4.25, 15, 14, 1.5)
     poles = [pen((x, 2.5), (x+2, 2.5)) for x in (3, 11)]
     signs_ = [bar((3.75, 9), (6.75, 9)), ease(join(bar((9.25, 9), (12.25, 9)), bar((10.75, 7.5), (10.75, 10.5))))]

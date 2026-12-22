@@ -24,13 +24,13 @@ def fare(add):
     cap, stem = box(5.75, 3, 13.25, 6, [1.5, 1.5, .5, .5]), bend([(9.5, 3.5), (9.5, 1.75), (12, 1.75)], [0, 1, 0], 1)
     add('pepper', 'square', *shell(0, pod), *plates(1, cap), stem, pivots=[(10, 3)], solid=(*plates(0, *behind(pod, cap)), *plates(1, cap), stem))
     dough, hole = ease(cut(disc(8, 8, 7), disc(14, 2.75, 3)), .5), disc(8, 8, 2)
-    crumbs = [(lambda c, t: bar(polar(*c, 1.125, t), polar(*c, 1.125, t+180), 1))(polar(8, 8, 4, a), a+t) for a, t in ((45, 72), (125, 108), (205, 72))]
+    crumbs = [(lambda c, t: bar(polar(*c, 1, t), polar(*c, 1, t+180)))(polar(8, 8, 4, a), a+90) for a in (45, 125, 205)]
     add('donut', 'disc', *shell(0, dough), ring_(8, 8, 2.5), *plates(1, *crumbs), solid=(*plates(0, cut(dough, hole, *crumbs)), *plates(1)))
     tub, puff = poly([(2.25, 6.75), (13.75, 6.75), (12, 15), (4, 15)], [.5, .5, 1, 1]), cloud((3.75, 5, 2), (6.5, 3.25, 2), (10, 3, 2), (12.25, 5, 2), nick=.25)
     folds = poly([(5.5, 7.5), (7.25, 7.5), (7.25, 14.25), (6, 14.25)], .25), poly([(8.75, 7.5), (10.5, 7.5), (10, 14.25), (8.75, 14.25)], .25)
     add('popcorn', 'upright', *shell(0, tub), *plates(0, *folds), *rails(1, moored(puff, tub)), pivots=[(8, 14.5), (8, 6)],
         solid=(*plates(0, *apart(ease(cut(tub, bar((5.75, 5), (6.25, 17)), bar((10.25, 5), (9.75, 17))), .25))), *plates(1, *behind(puff, tub))))
-    chop, eye, fat = round_((5.5, 5.75, 4.5), (11.25, 7, 3.75), (8.5, 10.25, 4.75)), disc(6.25, 6.25, 1.5), arc(7, 6, 5.25, 25, 80)
+    chop, eye, fat = round_((5.5, 5.75, 4.5), (11.25, 7, 3.75), (8.5, 10.25, 4.75)), disc(6.25, 6.25, 1.5), arc(7, 6, 5, 25, 80)
     add('steak', 'square', *shell(0, chop), *plates(0, eye, fat), solid=plates(0, cut(chop, eye, fat)))
     half = lambda r, y: common(disc(9, 4.5, r), box(-1, y+.5, 19, 17, 0))
     rind, pips = turn(ease(cut(half(7.75, 4), half(6.25, 3)), .5), -30), [turn(disc(x, y, .75), -30) for x, y in ((7, 6.25), (11, 6.25), (9, 8))]
@@ -44,7 +44,9 @@ def fare(add):
     face = oval(8, 6, 7, 11, 2)
     roll = oval(8, 6, 7, 11, 2, 4.25)
     rice, filling = grow(face, -1), oval(8, 6, 2, 3, .5)
-    add('sushi', 'square', *plates(0, cut(roll, rice)), *plates(1, filling), pivots=[(8, 8)])
+    lean_ = degrees(atan2(sqrt(9*9-5*5), 5))
+    rim = ('U', 0, 0, chain(circle_arc(13, 6, 1.25, 0, lean_), circle_arc(8, 6-sqrt(9*9-5*5), 10.25, lean_, 180-lean_), circle_arc(3, 6, 1.25, 180-lean_, 180)))
+    add('sushi', 'square', *shell(0, roll), rim, *plates(1, filling), pivots=[(8, 8)], solid=(*plates(0, cut(roll, rice)), *plates(1, filling)))
     bars = [poly([(x+1, y), (x+5.5, y), (x+6.5, y+5), (x, y+5)], .75) for x, y in ((4.75, 2.25), (1, 8.25), (8.5, 8.25))]
     add('gold-bar', 'square', *plates(1, bars[0]), *plates(0, *bars[1:]), pivots=[(8, 13), (8, 7)])
 
@@ -75,7 +77,7 @@ def gear(add):
     add('blender', 'upright', *shell(0, jug), *plates(0, cut(motor, dial)), level, solid=plates(0, *engraved(jug, pen((8, 4.75), (13, 4.75))), cut(motor, dial)))
     wedge = common(poly([(9, 4), (6.5, 4), (0, .5), (0, 12.5), (6.5, 9), (9, 9)], 0), disc(9.5, 6.5, 7))
     add('axe', 'diagonal', *plates(0, lean(ease(cut(wedge, disc(6.25, .25, 3.5), disc(6.25, 12.75, 3.5)), .5))), leaned(0, (9, 2), (9, 15.75)))
-    hairs, stick = [turn(box(8.25+2*i, 5.75, 9.5+2*i, 8.75, [.5, .5, .25, .25]), -45) for i in range(4)], leaned(0, (.5, 10.25), (15.5, 10.25), angle=-45)
+    hairs, stick = [turn(box(8+2.5*i, 5.75, 9.5+2.5*i, 8.75, [.5, .5, .25, .25]), -45) for i in range(3)], leaned(0, (.5, 10.25), (15.5, 10.25), angle=-45)
     add('toothbrush', 'diagonal', stick, *plates(0, *hairs))
 
 
@@ -104,8 +106,9 @@ def around(add):
     post = bend([(4.75, 14.25), (4.75, 1.75), (10, 1.75)], [0, 3.5, 0]), pen((2.75, 14.25), (6.75, 14.25))
     add('street-lamp', 'upright', *post, *plates(0, ease(common(disc(11.25, 4.25, 3.5), box(0, 1, 16, 4.25, 0)), .5)), pivots=[(4.75, 15)])
     ball = disc(8, 8, 7)
-    seams = [('Q', 0, 0, circle_arc(8-s*9.5, 8, 7, (1-s)*90-43, (1-s)*90+43)) for s in (1, -1)]
-    stitch = [('G', 0, 0, [polar(8-s*9.5, 8, 5.75, a), polar(8-s*9.5, 8, 8.25, a)]) for s in (1, -1) for a in ((1-s)*90-19, (1-s)*90+19)]
+    # One seam seen from the side: two of them leave no room for their stitches.
+    seams = [('Q', 0, 0, spin(circle_arc(-.5, 8, 8, -43.5, 43.5), -35))]
+    stitch = [('G', 0, 0, spin([polar(-.5, 8, r, a) for r in (6.5, 9.5)], -35)) for a in (-26, 0, 26)]
     add('baseball', 'disc', *shell(0, ball), *seams, *stitch)
     lobes = [disc(8, 4.5, 3.5), disc(4.5, 9, 3.5), disc(11.5, 9, 3.5)]
     clover = ease(join(*lobes, poly([(8, 4), (11, 9), (5, 9)], 0), poly([(6.5, 8.5), (9.5, 8.5), (11, 15), (5, 15)], 0)), .5)
@@ -173,15 +176,15 @@ def small(add):
     locks = [lean(box(6, 8-s*2.5-1, 10, 8-s*2.5+1.25, .5)) for s in (1, -1)]
     add('handcuffs', 'diagonal', *cuffs, *plates(0, *locks), leaned(0, (8, 5), (8, 11)), solid=(*rails(0, [r for s in (-1, 1) for r in moored(disc(8+s*3.5, 8-s*3.5, 3.5))]), *plates(0, *locks), leaned(0, (8, 5), (8, 11))))
     ball = disc(8, 8, 7)
-    seams = [('Q', 0, 0, spin(circle_arc(*c, r, a, b), t)) for t in (0, 120, 240) for c, r, a, b in ((polar(8, 8, 6, -26), 6, 154, 217), ((15.5, 4.25), 5.5, 128, 205))]
+    seams = [('Q', 0, 0, spin(circle_arc(*c, r, a, b), t)) for t in (0, 120, 240) for c, r, a, b in ((polar(8, 8, 6, -26), 6, 154, 209),)]
     add('volleyball', 'disc', *shell(0, ball), *seams)
     steps = poly([(1, 6.75), (5, 6.75), (5, 2), (11, 2), (11, 8.75), (15, 8.75), (15, 14), (1, 14)], [.75, 0, .75, .75, 0, .75, .75, .75])
     risers = [pen((x, y), (x, 13.25)) for x, y in ((5.75, 7.5), (10.25, 9.5))]
     add('podium', 'square', *shell(0, ease(steps, .25)), *risers, solid=plates(0, *engraved(ease(steps, .25), *[pen((x, 0), (x, 16)) for x in (5.25, 10.75)])))
     x, bars_ = 1, []
-    for i, w in enumerate((1.5, 1, 1.5, 1, 2, 1)):
+    for i, w in enumerate((1.5, 1.5, 3, 1.5, 1.5)):
         bars_.append(box(x, 2.25, x+w, 13.75, .25))
-        x += w+1.2
+        x += w+1.25
     add('barcode', 'square', *plates(0, *bars_))
     pot = box(3.5, 4.5, 11.75, 14, [3.75, 3.75, 3, 3])
     ear, spout = ('U', 0, 0, circle_arc(3.75, 9, 2, 90, 270)), bend([(11, 11.25), (13, 10), (14.25, 5.75)], [0, 1, 0])
@@ -238,7 +241,7 @@ def sparse(add):
     grains = [disc(x, y, .75) for x in (6.75, 9.25) for y in (3.5, 6.25)]
     add('corn', 'upright', *plates(1, husk), *plates(0, *behind(cut(cob, *grains), husk)), pivots=[(8, 15), (8, 12)])
     ball = disc(8, 8, 7)
-    eight, eyes = ease(join(disc(8, 5.75, 2.25), disc(8, 9.75, 2.75)), .25), [disc(8, 5.75, 1), disc(8, 9.75, 1.5)]
+    eight, eyes = ease(join(disc(8, 5.75, 2.25), disc(8, 9.75, 2.75)), .25), [disc(8, 5.75, .75), disc(8, 9.75, 1.25)]
     add('billiard-ball', 'disc', *shell(0, ball), *plates(1, cut(eight, *eyes)), pivots=[(8, 8)], solid=(*plates(0, cut(ball, eight)), *plates(1, *eyes)))
     keys, marks = box(3.75, 1, 12.25, 15, 3), [disc(8, 5.25, 1.5), *[disc(x, y, .75) for x in (6.75, 9.25) for y in (9, 11.5)]]
     add('remote', 'upright', *shell(0, keys), *plates(1, *marks), pivots=[(8, 8)], solid=plates(0, cut(keys, *marks)))

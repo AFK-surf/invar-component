@@ -778,13 +778,29 @@ def test_icon_ends():
     for reach, failed in ((1.25, True), (1.75, False)):
         cross = [("L",0,0,[(12-reach,12-s*reach),(12+reach,12+s*reach)]) for s in (1,-1)]
         assert bool(quality.badges("probe",drawn(*cross)))==failed
+    # One pen. The same line is wide as ink and narrow as a cut, whatever was done to it before.
+    rule,hoop=ic.bar((4,8),(12,8)),ic.ring(8,8,4)
+    for line in (rule,hoop,ic.arc(8,8,3,0,90),ic.turn(rule,30),ic.mirror(rule)):
+        assert not quality.weight(drawn(*ic.plates(0,line)))
+        assert quality.weight(drawn(*ic.plates(0,list(line))))
+    plus,cross=ic.join(rule,ic.bar((8,4),(8,12))),ic.join(ic.disc(8,8,3),ic.bar((8,2),(8,14)))
+    span=lambda shape: max(q[0]-p[0] for loop in shape for s in loop if s[0]=="A" for p,q in [sorted((ic.first(s),ic.last(s)))])
+    assert abs(span(plus)-1)<.01 and abs(span(ic.inked(plus))-1.5)<.01
+    assert any(s[0]=="A" and abs(s[2]-.75)<1e-6 for loop in cross for s in loop)
+    slot=ic.cut(ic.box(2,2,14,14),rule)
+    assert {s[2] for s in slot[1] if s[0]=="A"}=={.5} and quality.weight(drawn(*ic.plates(0,ic.bar((4,8),(12,8),1.))))
+    assert not quality.weight(drawn(*ic.plates(0,ic.box(2,2,4,4),ic.box(6,6,7.5,7.5))))
+    # A line stops inside the wall it meets, or its end is a bump on the outside.
+    wall=ic.shell(0,ic.box(2,2,14,14))
+    assert quality.pokes(drawn(*wall,("G",0,0,[(8,2.25),(8,13.25)])))
+    assert not quality.pokes(drawn(*wall,("G",0,0,[(8,2.75),(8,13.25)]))) and not quality.pokes(drawn(*wall,("L",0,0,[(8,1),(8,13.25)])))
     # What rocks has one hinge, what moves a mark has a mark, and a mark that swells has room.
     said=lambda word,drawing: list(loose_hinges(f'pub fn icon_gesture(name) {{\n    "probe" => {word}\n}}',{"probe":drawing}))
     body,mark=ic.shell(0,ic.box(2,2,14,14)),lambda r: ic.plates(1,ic.disc(8,8,r))
     assert said("Rock",drawn(*body,pivots=[(8,2),(8,14)])) and not said("Rock",drawn(*body,pivots=[(8,2)]))
     assert said("Nudge(1.0,0.0)",drawn(*body)) and not said("Nudge(1.0,0.0)",drawn(*body,*mark(2)))
     assert said("Pulse",drawn(*body,*mark(3.75))) and not said("Pulse",drawn(*body,*mark(2.5)))
-    # A fine line is carved out of the body, and drawn with the pen where there is none.
+    # A line on an object is carved out of the body, and drawn with the pen where there is none.
     kinds=[op for op,*_ in quality.carved([*body,("G",0,0,[(5,8),(11,8)]),("G",0,0,[(0,1),(0,15)])])]
     assert kinds==["V","G","L"]
     # A drawing stands where the eye finds its middle, at most one unit from where it was drawn.

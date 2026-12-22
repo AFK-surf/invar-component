@@ -15,7 +15,7 @@ def nature(add):
     legs = [pen((x, 12), (x, 14.25)) for x in (6.75, 9.75)]
     add('bird', 'square', *shell(0, trunk), *plates(1, disc(10.75, 5, .75)), *legs, pivots=[(8, 14), (10, 5)], solid=(*plates(0, cut(trunk, disc(10.75, 5, .75))), *plates(1), *legs))
     body = ease(join(disc(10.25, 4.75, 3.75), box(1.5, 7.5, 14, 14, [.5, 2, 3.25, 5]), poly([(12.5, 4), (15.5, 5.25), (12.5, 6.5)], 0)), .75)
-    marked(add, 'duck', 'square', body, disc(10.75, 4.75, .75), arc(6.5, 9.25, 2, 50, 150))
+    marked(add, 'duck', 'square', body, disc(10.75, 4.75, .75), arc(7, 8.5, 2.5, 55, 125))
     dome_, eyes = box(3.25, 1, 12.75, 10, [4.75, 4.75, 1.5, 1.5]), [disc(6.25, 6, .75), disc(9.75, 6, .75)]
     arms = [('U', 0, 0, fillet_chain([(8-s*a, 9), (8-s*a, y), (8-s*b, y)], [0, 1.25, 0])) for s in (1, -1) for a, y, b in ((3.75, 12, 6.25), (1.25, 14.25, 3.5))]
     add('octopus', 'square', *shell(0, dome_), *arms, *plates(1, *eyes), pivots=[(8, 8), (8, 6.25)], solid=(*plates(0, cut(dome_, *eyes)), *plates(1), *arms))
@@ -57,7 +57,7 @@ def street(add):
 def health(add):
     lobe = poly([(6.25, 4), (6.25, 14), (1.25, 15), (.75, 10), (3.5, 4)], [1, 1.75, 1.75, 4, 1.25])
     add('lungs', 'square', *shell(0, lobe), *shell(0, mirror(lobe)), pen((8, 1.75), (8, 7)), solid=(*plates(0, lobe, mirror(lobe)), pen((8, 1.75), (8, 7))))
-    body, dial = box(1.5, 1.5, 14.5, 14.5, 3), [arc(8, 9, 3.75, 195, 345), bar((8, 9.5), (9, 6.75))]
+    body, dial = box(1.5, 1.5, 14.5, 14.5, 3), [arc(8, 9, 3.5, 195, 345), bar((8, 10), (8.75, 7.25))]
     add('weight-scale', 'square', *shell(0, body), *plates(1, *dial), solid=(*plates(0, cut(body, *dial)), *plates(1)))
 
 

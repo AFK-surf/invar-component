@@ -40,7 +40,7 @@ KINDS = "PVBCKDALSGUTQE"
 HOLE = 1.2       # the least disc an enclosed white must take, in units of 16
 MASS = .3, .9    # solid share between line and silhouette: half of each reads as neither
 ZOOM, SUPER = 6, 4
-PEN, FINE = quality.PEN, quality.FINE
+PEN = quality.PEN
 
 
 def flat(points, n=24):
@@ -73,7 +73,7 @@ def ink(runs, solid=False):
             line = LineString(pts)
             drawn.append(min((line.parallel_offset(PEN/2, side) for side in ("left", "right")), key=lambda x: x.length).buffer(PEN/2, 32))
         else:
-            drawn.append(LineString(pts if op in "LSG" else flat(pts)).buffer(FINE/2 if op in "GQ" else PEN/2, 32))
+            drawn.append(LineString(pts if op in "LSG" else flat(pts)).buffer(PEN/2, 32))
     return unary_union([plates, *drawn])
 
 

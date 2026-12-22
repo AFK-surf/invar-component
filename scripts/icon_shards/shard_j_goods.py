@@ -11,7 +11,7 @@ from .shard_h_life import lean
 
 def house(add):
     glass = disc(8, 6.5, 5.5)
-    add('mirror', 'upright', *shell(0, glass), *plates(1, arc(8, 6.5, 2.75, 190, 260)), pen((8, 12), (8, 14.25)), pen((4.5, 14.25), (11.5, 14.25)), pivots=[(8, 14), (8, 6.5)],
+    add('mirror', 'upright', *shell(0, glass), *plates(1, arc(8, 6.5, 2.5, 190, 260)), pen((8, 12), (8, 14.25)), pen((4.5, 14.25), (11.5, 14.25)), pivots=[(8, 14), (8, 6.5)],
         solid=(*plates(0, cut(glass, arc(8, 6.5, 3, 190, 260))), pen((8, 12), (8, 14.25)), pen((4.5, 14.25), (11.5, 14.25))))
 
     dish, haft = box(1, 8, 10.75, 13.5, [.25, .25, 3, 3]), pen((10.5, 8.75), (14.25, 8.75))
@@ -36,7 +36,7 @@ def house(add):
     add('pickaxe', 'diagonal', *plates(0, shift(lean(ease(join(pick, box(7.25, 2, 8.75, 15.5, [0, 0, .75, .75])), .25)), -1, 1)))
     chest, clasp = box(1, 5, 15, 14, 1.5), box(6.75, 7.75, 9.25, 11.25, .5)
     handle = bend([(5, 5.5), (5, 2.25), (11, 2.25), (11, 5.5)], [0, 1.25, 1.25, 0])
-    seam = ease(join(bar((1.5, 9.5), (14.5, 9.5), AIR, False), clasp), .25)
+    seam = ease(join(bar((1.5, 9.5), (14.5, 9.5), None, False), clasp), .25)
     add('toolbox', 'square', *shell(0, chest), handle, *plates(0, seam), solid=(*plates(0, *apart(ease(cut(chest, bar((0, 9.5), (6.5, 9.5), AIR, False), bar((9.5, 9.5), (16, 9.5), AIR, False), box(5.75, 6.75, 10.25, 12.25, .5))))), *plates(0, clasp), handle))
 
     vase = ease(join(disc(8, 9.75, 5), box(5.5, 1.5, 10.5, 7, 0), box(5, 13, 11, 15, 0)), .75)
@@ -68,7 +68,7 @@ def clothes(add):
 
 def food(add):
     lemon = lean(ease(join(disc(8, 8, 6.5), round_((8, 0, 1), (8, 6, 4.5)), round_((8, 16, 1), (8, 10, 4.5))), .75))
-    marked(add, 'lemon', 'diagonal', lemon, arc(8, 8, 3.75, 190, 260))
+    marked(add, 'lemon', 'diagonal', lemon, arc(8, 8, 3.5, 190, 260))
     # Rows of kernels in a husk that comes up both sides to a point.
     def husk(y, r, foot, bow):
         rise = foot-5

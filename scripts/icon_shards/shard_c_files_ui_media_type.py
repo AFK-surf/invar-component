@@ -237,7 +237,7 @@ def draw(add):
         *_plus(1, 8, 9, 2),
         pivots=[(8, 8), (8, 9)],
     )
-    door = chain(line((6.25, 14), (6.25, 12)), circle_arc(8, 12, 1.75, 180, 360), line((9.75, 12), (9.75, 14)))
+    door = chain(line((6, 14), (6, 11.5)), circle_arc(8, 11.5, 2, 180, 360), line((10, 11.5), (10, 14)))
     add('home', 'square',
         ('B', 0, 9, [(1, 8), (8, 1), (15, 8), (15, 15), (1, 15)]),
         ('Q', 0, 0, door),
@@ -254,15 +254,8 @@ def draw(add):
         ('V', 0, 0, clockwise_shell(book)),
         ('G', 1, 0, [(8, 3.5), (8, 12)]),
     )
-    add('package', 'square',
-        ('B', 0, 7, [(8, 1), (14.5, 4.5), (14.5, 11.5), (8, 15), (1.5, 11.5), (1.5, 4.5)]),
-        ('G', 0, 0, [(3.125, 5.375), (8, 8), (12.875, 5.375)]),
-        ('G', 0, 0, [(8, 8), (8, 13.75)]),
-        ('G', 0, 0, [(4.875, 3.75), (10.5, 6.67)]),
-        solid=(('B', 0, 7, [(8, 1), (14.5, 4.5), (14.5, 11.5), (8, 15), (1.5, 11.5), (1.5, 4.5)]),
-               ('G', 0, 0, [(3.125, 5.375), (8, 8), (12.875, 5.375)]),
-               ('G', 0, 0, [(8, 8), (8, 13.75)])),
-    )
+    parcel = [('V', 0, 0, C.shell(0, C.poly([(4, 1.5), (12, 1.5), (15, 6), (15, 14.5), (1, 14.5), (1, 6)], [1, 1, .75, 2, 2, .75]))[0][3])]
+    add('package', 'square', *parcel, ('G', 0, 0, [(2, 6.75), (14, 6.75)]), ('G', 0, 0, [(8, 2.5), (8, 9.5)]))
     db = _Pen(2, 3.5)
     db.arc(8, 3.5, 6, 180, 270, ry=2.5).arc(8, 3.5, 6, 270, 360, ry=2.5)
     db.line(14, 12.5).arc(8, 12.5, 6, 0, 90, ry=2.5).arc(8, 12.5, 6, 90, 180, ry=2.5)
@@ -340,12 +333,11 @@ def draw(add):
         ('G', 2, 0, [(8, 8.75), (8, 10)]),
         pivots=[(8, 10), (8, 5.5), (8, 9.375)],
     )
-    # Two volumes upright and one leaning on them.
-    row = _bar(1, 1, 8, 15, 1.25)
-    tilted = _tilt(_bar(10.75, 3.25, 14.75, 15, 1), (10.75, 15), -9)
-    add('library', 'upright',
-        ('V', 0, 0, row), ('G', 0, 0, [(4.5, 2), (4.5, 14)]), ('V', 1, 0, tilted),
-        pivots=[(4.5, 15), (13, 14.75)],
+    # Two volumes upright, and the spine of one that leans on them.
+    row = _bar(1, 1, 9, 15, 1.25)
+    add('library', 'square',
+        ('V', 0, 0, row), ('G', 0, 0, [(5, 2), (5, 14)]), ('L', 1, 0, [(11.75, 1.75), (14.25, 14.25)]),
+        pivots=[(5, 15), (14.25, 14.25)],
     )
     add('folder-open', 'tray',
         ('A', 0, 10, [(1, 12.5), (1, 2), (6, 2), (8, 4), (13, 4), (13, 8.25)]),
@@ -637,13 +629,12 @@ def draw(add):
     # ------------------------------------------------------- Typography
     # Letters are rails, so a solid variant draws them as they are. Each
     # letter is drawn on the cap height 2.5 to 13.5 and fitted to the frame.
-    # Three runs that never cross themselves: the stem and two bowls.
+    # A stem and two bowls, in the pen of its neighbours: a stem of its own
+    # weight said "bold" and looked like a mistake beside them.
     top = _Pen(4, 2.5).line(8.75, 2.5).arc(8.75, 5, 2.5, -90, 90).line(4, 7.5)
     low = _Pen(4, 7.5).line(9.25, 7.5).arc(9.25, 10.5, 3, -90, 90).line(4, 13.5)
     add('doc-bold', 'upright',
-        # Bold says so in its stem, which is two strokes wide.
         ('S', 0, 0, [(4, 2.5), (4, 13.5)]),
-        ('S', 0, 0, [(5.25, 2.5), (5.25, 13.5)]),
         ('U', 0, 0, _r(top.done())),
         ('U', 0, 0, _r(low.done())),
     )

@@ -1,6 +1,6 @@
 """Nature, food, travel, health and play: the living half of the third round.
 
-Same pen, same fine line and same halo as `shard_g_tools`. Animals are heads
+Same pen, same air and same halo as `shard_g_tools`. Animals are heads
 or whole bodies cut from circles; food and vehicles show one side only.
 """
 from math import sqrt
@@ -48,7 +48,7 @@ def nature(add):
     pairs = [shift(turn(grain, 40, (8, 4.25)), 1.75, y) for y in (3, 6.75)]
     add('wheat', 'upright', *plates(0, shift(grain, 0, .75), *pairs, *[mirror(p) for p in pairs]), ('L', 0, 0, [(8, 7), (8, 14.25)]))
     fan = ease(join(common(disc(8, 7.75, 6.75), poly([(8, 16), (-2, 4), (-2, 0), (18, 0), (18, 4)], 0)), box(5.5, 12, 10.5, 15, 0)), .75)
-    marked(add, 'seashell', 'square', fan, bar((8, 4), (8, 10)), bar((4.75, 5.25), (6.25, 9.5)), bar((11.25, 5.25), (9.75, 9.5)))
+    marked(add, 'seashell', 'square', fan, bar((8, 4), (8, 10)), bar((5, 5.5), (5.75, 8.25)), bar((11, 5.5), (10.25, 8.25)))
 
 
 
@@ -94,11 +94,11 @@ def health(add):
 
 
 def play(add):
-    corners = [(8, -1), (12.75, 4.5), (8, 10), (3.25, 4.5)]
+    corners = [(8, -1.5), (13.25, 4.5), (8, 10.5), (2.75, 4.5)]
     sail = lean(poly(corners, .75))
     panes = apart(ease(cut(lean(poly(corners, 0)), lean(bar((8, -3), (8, 16))), lean(bar((0, 4.5), (16, 4.5)))), .25))
-    tail = ('U', 1, 0, fillet_chain(spin([(8, 8.75), (8, 11), (10, 12.5), (6, 15), (8, 17)], 45), [0, 1, 1, 1, 0]))
-    add('kite', 'diagonal', *shell(0, sail), *plates(0, lean(bar((8, 0), (8, 9)))), tail, pivots=[(8, 8)], solid=(*plates(0, *panes), tail))
+    tail = ('U', 1, 0, fillet_chain(spin([(8, 9.25), (8, 11.25), (10, 12.75), (6, 15.25), (8, 17.25)], 45), [0, 1, 1, 1, 0]))
+    add('kite', 'diagonal', *shell(0, sail), *plates(0, lean(bar((8, -.5), (8, 9.5)))), tail, pivots=[(8, 8)], solid=(*plates(0, *panes), tail))
     body = ease(join(disc(8, 13, 3.75), disc(8, 8.5, 2.75), box(7.25, 0, 8.75, 7, 0), box(6.5, -.75, 9.5, 1.5, [.5, .5, 0, 0])))
     bout = lean(ease(join(disc(8, 12.75, 4), disc(8, 8.25, 3)), .75))
     add('guitar', 'diagonal', *shell(0, bout), ('L', 0, 0, [along(-7), along(-2)]), *plates(0, lean(box(6.25, -1, 9.75, 1.75, .5)), lean(disc(8, 11.5, 1))),
@@ -111,7 +111,7 @@ def play(add):
     stem = poly([(7.25, 6), (8.75, 6), (10.75, 15), (5.25, 15)], 0)
     leaf_, foot = round_((8, 1.5, .5), (11.25, 8.5, 3), (4.75, 8.5, 3)), poly([(7.25, 9.75), (8.75, 9.75), (10.75, 15), (5.25, 15)], .25)
     add('spade', 'upright', *shell(0, leaf_), *plates(0, foot), solid=plates(0, ease(join(leaf_, stem), .5)))
-    bag, tail_ = round_((8, 6.25, 5.25), (8, 10.75, 1)), fillet_chain([(8, 11.5), (8, 12.75), (9, 13.25), (8.75, 14.5)], [0, .5, .5, 0])
+    bag, tail_ = round_((8, 6.25, 5.25), (8, 10.75, 1)), circle_arc(10.75, 11.5, 2.75, 180, 100)
     add('balloon', 'upright', *shell(0, bag), ('Q', 1, 0, tail_), pivots=[(8, 7), (8, 12)], solid=plates(0, ease(join(cut(bag, arc(8, 6.25, 3.25, 190, 260)), ribbon(tail_)), .25)))
 
 

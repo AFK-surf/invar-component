@@ -1,17 +1,17 @@
 """Travel, Health, Faces, Play and Objects on the 16-unit grid.
 
-The measures are those of Commerce and Nature: a pen of 1.5 for the object, a
-fine line of 1 for what is on it, and 1 of air between two plates. Vehicles
+The measures are those of Commerce and Nature: a pen of 1.5 for every
+line and 1 of air, between two plates or cut out of one. Vehicles
 face the reader and tools lean on the diagonal.
 """
 from math import acos, degrees, dist, sin
 
-from icon_cut import (AIR, HALO, PEN, almond, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail,
+from icon_cut import (AIR, HALO, PEN, almond, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail, ring,
                       rails, ribbon, round_, shell, shift, solid, trim, turn)
 from icon_geom import belt, chain, circle_arc, fillet_chain, line, polar, valley
 
 from .shard_a_nav_edit import _heart
-from .shard_e_world import TAU, bend, bowl, dome, drop, ring, spark, star
+from .shard_e_world import TAU, bend, bowl, dome, drop, spark, star
 
 CORNER_MARKS = [('A', 0, 11, c) for c in (
     [(1, 5), (1, 1), (5, 1)], [(11, 1), (15, 1), (15, 5)], [(15, 11), (15, 15), (11, 15)], [(5, 15), (1, 15), (1, 11)])]
@@ -65,17 +65,17 @@ def travel(add):
     def car(name, dy, *sign):
         body = ease(join(box(1, 6.5+dy, 15, 13.25, [1.5, 1.5, 1, 1]), poly([(2.75, 9), (4.5, 2+dy), (11.5, 2+dy), (13.25, 9)], [0, 1.5, 1.5, 0])), .25)
         glass = poly([(4.75, 7+dy), (5.5, 3.5+dy), (10.5, 3.5+dy), (11.25, 7+dy)], [.5, .5, .5, .5])
-        lamps = [bar((3.5, 9.5+dy*2/3), (5.25, 9.5+dy*2/3)), bar((10.75, 9.5+dy*2/3), (12.5, 9.5+dy*2/3))]
+        lamps = [bar((x-.875, 9.5+dy), (x+.875, 9.5+dy)) for x in (4.625, 11.375)]
         wheels = feet(3.25, 12.75, y0=12.5)
-        add(name, 'square', *shell(0, body), *plates(0, bar((3.5, 7+dy), (12.5, 7+dy))), *plates(1, *lamps), *wheels, *plates(1, *sign),
-            solid=(*plates(0, cut(body, glass, *lamps)), *plates(1), *wheels, *plates(1, *sign)))
+        add(name, 'square', *shell(0, body), *plates(0, bar((3.5, 7+dy/2), (12.5, 7+dy/2)), *sign), *plates(1, *lamps), *wheels,
+            solid=(*plates(0, cut(ease(join(body, *sign), .25), glass, *lamps)), *plates(1), *wheels))
     car('car', 0)
-    car('taxi', 1.5, box(6, 1, 10, 2.5, .5))
+    car('taxi', .75, box(6, 1, 10, 3.5, [.5, .5, .25, .25]))
 
     def coach(name, body, glass, marks, extra, legs):
         add(name, 'upright', *shell(0, body), *plates(0, *extra), *plates(1, *marks), *legs,
             solid=(*plates(0, cut(body, *glass, *marks)), *plates(0, *extra[1:]), *plates(1), *legs))
-    lamps = [bar((5.25, 10.25), (6.75, 10.25)), bar((9.25, 10.25), (10.75, 10.25))]
+    lamps = [disc(x, 10, .75) for x in (6, 10)]
     coach('bus', box(3, 1, 13, 13, 2), [box(4.25, 2.75, 11.75, 7.75, .75)], lamps,
           [bar((3.5, 7.75), (12.5, 7.75)), bar((1.5, 4), (1.5, 7)), bar((14.5, 4), (14.5, 7))], feet(4.5, 11.5))
     splay = [('L', 0, 0, [(5, 12.5), (3.75, 14.25)]), ('L', 0, 0, [(11, 12.5), (12.25, 14.25)])]
@@ -83,7 +83,7 @@ def travel(add):
     cab = poly([(3.5, 1), (12.5, 1), (13.75, 12.75), (2.25, 12.75)], [3, 3, 2.5, 2.5])
     coach('train', cab, [poly([(5, 3.25), (11, 3.25), (11.75, 7.75), (4.25, 7.75)], [1, 1, .75, .75])], lights,
           [bar((3.25, 7.5), (12.75, 7.5))], splay)
-    wire = [bar((3.25, 8), (12.75, 8)), bar((4.5, 1.5), (11.5, 1.5))]
+    wire = [bar((3.25, 7.75), (12.75, 7.75)), bar((4.5, 1.5), (11.5, 1.5))]
     add('tram', 'upright', *shell(0, box(3, 3.5, 13, 13, 2)), *plates(0, *wire), *plates(1, disc(8, 10, .75)), *splay,
         solid=(*plates(0, cut(box(3, 3.5, 13, 13, 2), box(4.5, 5, 7.5, 8.75, .5), box(8.5, 5, 11.5, 8.75, .5), disc(8, 11, .75)), wire[1]), *plates(1), *splay))
     sheets = [poly([(8.5, 1), (14, 9), (8.5, 9)], [.5, .75, .5]), poly([(7.5, 3), (7.5, 9), (2.75, 9)], [.5, .5, .75])]
@@ -120,9 +120,9 @@ def travel(add):
     add('castle', 'square', *plates(0, crown, box(6.25, 9.75, 9.75, 14.5, [1.75, 1.75, .25, .25])), bend([(3, 6), (3, 14), (13, 14), (13, 6)], [0, .5, .5, 0]), pivots=[(8, 14)],
         solid=plates(0, ease(cut(keep, box(6.25, 9.75, 9.75, 17, [1.75, 1.75, 0, 0])), .25)))
     air = ease(join(disc(8, 6.5, 5.5), poly([(4.5, 9), (11.5, 9), (9.5, 11.75), (6.5, 11.75)], 0)), .5)
-    car_, gores = box(6.25, 12.75, 9.75, 15, [.25, .25, 1, 1]), [(13, 143, 217), (3, -37, 37)]
-    add('hot-air-balloon', 'upright', *shell(0, air), *[('Q', 0, 0, circle_arc(x, 6.5, 7, a, b)) for x, a, b in gores], *plates(1, car_), pivots=[(8, 7), (8, 11)],
-        solid=(*plates(0, *apart(ease(cut(air, *[arc(x, 6.5, 7, a-23, b+23, AIR, False) for x, a, b in gores])))), *plates(1, car_)))
+    car_, gores = box(6.25, 12.75, 9.75, 15, [.25, .25, 1, 1]), [(13, 143, 214, 120, 240), (3, -34, 37, -60, 60)]
+    add('hot-air-balloon', 'upright', *shell(0, air), *[('Q', 0, 0, circle_arc(x, 6.5, 7, a, b)) for x, a, b, *_ in gores], *plates(1, car_), pivots=[(8, 7), (8, 11)],
+        solid=(*plates(0, *apart(ease(cut(air, *[arc(x, 6.5, 7, a, b, AIR, False) for x, *_, a, b in gores])))), *plates(1, car_)))
     pump = box(1.75, 1, 9.75, 15, [1.75, 1.75, .25, .25])
     hose = bend([(9.5, 8.25), (11.75, 8.25), (11.75, 12.25), (14.25, 12.25), (14.25, 5.5), (12, 3.25)], [0, 1, 1.25, 1.25, .75, 0])
     add('fuel', 'square', *shell(0, pump), hose, *plates(0, bar((2.25, 7), (9.25, 7))), solid=(*plates(0, cut(pump, box(3.5, 2.75, 8, 6.75, .5))), hose))
@@ -134,7 +134,7 @@ def travel(add):
 def health(add):
     heart = solid(_heart())
     beat = lambda x0, x1, w: ribbon(fillet_chain([(x0, 7.5), (5, 7.5), (6.5, 4.75), (9.5, 10.25), (11, 7.5), (x1, 7.5)], [0, 1, 1, 1, 1, 0]), w)
-    add('heart-pulse', 'square', ('V', 0, 0, _heart()), *plates(1, beat(3.75, 12.25, AIR)), pivots=[(8, 8), (8, 7.5)],
+    add('heart-pulse', 'square', ('V', 0, 0, _heart()), *plates(1, beat(3.75, 12.25, None)), pivots=[(8, 8), (8, 7.5)],
         solid=(*plates(0, ease(cut(heart, beat(-1, 17, AIR)))), *plates(1)))
     capsule = turn(bar((8, -.75), (8, 16.75), 7.5), 45)
     half = lambda y0, y1: turn(ease(common(bar((8, -.75), (8, 16.75), 7.5), box(0, y0, 16, y1, 0))), 45)
@@ -190,7 +190,7 @@ def faces(add):
     face('surprised', [disc(8, 11, 1.5)])
     face('angry', [sulk], [bar((8+s*1.25, 7), (8+s*4, 5.5), PEN) for s in (-1, 1)])
     face('star-eyes', [bowl(8, 10.25, 2.5, .5)], [spark(5.5, 6.5, 1.5), spark(10.5, 6.5, 1.5)])
-    shades = ease(join(bar((2, 5.5), (14, 5.5), AIR), box(3.25, 5.5, 7.25, 8.5, [0, 0, 1.5, 1.5]), box(8.75, 5.5, 12.75, 8.5, [0, 0, 1.5, 1.5])))
+    shades = ease(join(bar((2, 5.5), (14, 5.5)), box(3.25, 5.5, 7.25, 8.5, [0, 0, 1.5, 1.5]), box(8.75, 5.5, 12.75, 8.5, [0, 0, 1.5, 1.5])))
     face('cool', [arc(8, 8.25, 3.25, 140, 40, PEN)], [shades])
     lick = ease(join(bar((4.5, 9.5), (11.5, 9.5), PEN), box(7.5, 9.5, 10.25, 12.5, [0, 0, 1.25, 1.25])))
     face('tongue', [lick])
@@ -228,7 +228,7 @@ def play(add):
          [bar((8, -1), (8, 17)), bar((-1, 8), (17, 8)), arc(.5, 8, 4.5, -80, 80), arc(15.5, 8, 4.5, 100, 260)])
     ribs('tennis', [ease(common(arc(x, x, 5.5, a, a+170), disc(8, 8, 6.5))) for x, a in ((1.75, -40), (14.25, 140))], [arc(1.75, 1.75, 5.5, -40, 130), arc(14.25, 14.25, 5.5, 140, 310)])
     skin = turn(ease(almond(8, 8, 9.25, 10.5), 1.5), -45)
-    lace = ease(join(bar((4.75, 8), (11.25, 8)), *[bar((x, 6), (x, 10)) for x in (6.5, 9.5)]))
+    lace = ease(join(bar((4.25, 8), (11.75, 8)), *[bar((x, 6), (x, 10)) for x in (6.25, 9.75)]))
     add('football', 'square', *shell(0, skin), *plates(0, turn(lace, -45)), solid=plates(0, cut(skin, turn(lace, -45))))
     disks = [box(3.5, 3, 6.25, 13, .75), box(9.75, 3, 12.5, 13, .75)]
     ends = [box(1, 5.25, 2.5, 10.75, .5), box(13.5, 5.25, 15, 10.75, .5)]
@@ -302,7 +302,7 @@ def objects(add):
         solid=(*plates(0, cut(set_, box(3, 6.5, 10, 12.75, 1), *dials)), aerial))
     wireless = box(1, 5, 15, 14.75, 1.75)
     cone_, slots = disc(5.25, 9.875, 2.25), [bar((9.5, 8.5), (12.5, 8.5)), bar((9.5, 11.25), (12.5, 11.25))]
-    add('radio', 'square', *shell(0, wireless), ('L', 1, 0, [(4.25, 5.25), (12, 1.75)]), *plates(0, ring(5.5, 9.875, 2), *slots), pivots=[(8, 10), (4.25, 5.25)],
+    add('radio', 'square', *shell(0, wireless), ('L', 1, 0, [(4.25, 5.25), (12, 1.75)]), *plates(0, ring(5.5, 9.875, 2.25), *slots), pivots=[(8, 10), (4.25, 5.25)],
         solid=(*plates(0, cut(wireless, cone_, *slots), disc(5.25, 9.875, 1)), ('L', 1, 0, [(4.25, 5.25), (12, 1.75)])))
     whole = poly([(1, 4.75), (5.5, 4.75), (12.25, 1.5), (12.25, 13), (5.5, 9.75), (1, 9.75)], [2, .25, .75, .75, .25, 2])
     grip, voice = bend([(3.25, 9.5), (3.25, 14.25), (6.75, 14.25), (6.75, 10.5)], [0, 1.5, 1.5, 0]), pen((14.25, 6), (14.25, 8.5), part=1)
@@ -362,12 +362,12 @@ def objects(add):
 
 def devices(add):
     """Joined to the older groups: Interface and State."""
-    cell, pole = box(1, 3.75, 13, 12.25, 2), plates(0, box(14, 6.25, 15, 9.75, [.25, .5, .5, .25]))
+    cell, pole = box(1, 3.75, 12.75, 12.25, 2), pen((14.25, 6.75), (14.25, 9.25))
     def charge(name, x1):
         level = box(3.5, 6.25, x1, 9.75, .5)
-        add(name, 'strip', *shell(0, cell), *pole, *plates(1, level), pivots=[(8, 8), (3.5, 8)],
-            solid=(*plates(0, cell if x1 > 8 else cut(cell, box(3, 5.75, x1, 10.25, .5))), *pole, *plates(1)))
-    charge('battery', 10.5)
+        add(name, 'strip', *shell(0, cell), pole, *plates(1, level), pivots=[(8, 8), (3.5, 8)],
+            solid=(*plates(0, cell if x1 > 8 else cut(cell, box(3, 5.75, x1, 10.25, .5))), pole, *plates(1)))
+    charge('battery', 10.25)
     charge('battery-low', 5.5)
     socket = box(3, 5, 13, 11.5, [.75, .75, 4, 4])
     prongs = [('L', 0, 0, [(x, 1.75), (x, 5.5)]) for x in (5.75, 10.25)]

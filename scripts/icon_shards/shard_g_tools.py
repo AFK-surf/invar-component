@@ -1,17 +1,17 @@
 """Things of the desk, the workshop and the house.
 
-The same measures as the two shards before it: the pen is 1.5 and draws the
-object, a fine line is 1, plates stand 1 apart, and every outline is cut from
+The same measures as the two shards before it: the pen is 1.5, a line
+cut out of a plate is 1, plates stand 1 apart, and every outline is cut from
 circles and lines by `icon_cut`. Tools lean on the diagonal and are drawn
 upright first, then turned as one.
 """
 from math import cos, radians, sin, sqrt
 
-from icon_cut import (PEN, apart, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail, rails, ribbon, round_,
+from icon_cut import (PEN, apart, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail, rails, ribbon, ring, round_,
                       shell, shift, turn)
 from icon_geom import chain, circle_arc, fillet_chain, line, polar
 
-from .shard_e_world import bend, dome, ring
+from .shard_e_world import bend, dome
 from .shard_f_things import yielding
 
 
@@ -72,19 +72,19 @@ def office(add):
     lights = [disc(4.5, 11.25, .75), disc(7, 11.25, .75)]
     add('router', 'square', *masts, *shell(0, hub), *plates(1, *lights), solid=(*masts, *plates(0, cut(hub, *lights)), *plates(1)))
     drive = poly([(3.75, 2.5), (12.25, 2.5), (15, 9.5), (15, 13.5), (1, 13.5), (1, 9.5)], [1.5, 1.5, 1, 2, 2, 1])
-    add('hard-drive', 'tray', *shell(0, drive), *plates(0, bar((1.75, 8.5), (14.25, 8.5))), *plates(1, disc(11.5, 10.5, .75)),
+    add('hard-drive', 'tray', *shell(0, drive), *plates(0, bar((1.75, 8), (14.25, 8))), *plates(1, disc(11.5, 10.25, .75)),
         solid=(*plates(0, ease(cut(drive, bar((0, 8.5), (16, 8.5)), disc(11.5, 10.75, .75)))), *plates(1)))
     plug, stick = box(5.25, 1, 10.75, 5.5, [.75, .75, 0, 0]), box(3.5, 5.5, 12.5, 15, [.75, .75, 2, 2])
     add('usb-drive', 'upright', ('A', 1, 3, [(5.25, 6), (5.25, 1), (10.75, 1), (10.75, 6)]), *shell(0, stick), pivots=[(8, 10), (8, 6)],
         solid=(*plates(1, ease(cut(plug, box(0, 4.5, 16, 7, 0)))), *plates(0, stick)))
     card = poly([(6.5, 1), (13.5, 1), (13.5, 15), (2.5, 15), (2.5, 5)], [1, 1.75, 1.75, 1.75, 1])
-    marked(add, 'sd-card', 'upright', card, *[bar((x, 4.25), (x, 6.5)) for x in (6.75, 8.75, 10.75)])
+    marked(add, 'sd-card', 'upright', card, *[bar((x, 4), (x, 6.75)) for x in (8, 10.5)])
     pad = box(1.5, 10, 14.5, 15, [2, 2, 1, 1])
     add('joystick', 'upright', *shell(0, pad), ('L', 1, 0, [(8, 6), (8, 10.25)]), *shell(1, disc(8, 3.75, 2.75)), pivots=[(8, 12)],
         solid=(*plates(0, pad), ('L', 1, 0, [(8, 6), (8, 10.25)]), *plates(1, disc(8, 3.75, 2.75))))
-    beamer, eye = box(1, 3.5, 15, 12, 2), disc(10.25, 7.75, 2.5)
+    beamer, eye = box(1, 3, 15, 12.5, 2), disc(10.25, 7.75, 2.5)
     legs = [('L', 0, 0, [(x, 11.5), (x, 13.25)]) for x in (4, 12)]
-    add('projector', 'tray', *shell(0, beamer), *plates(1, ring(10.25, 7.75, 2)), *plates(0, bar((3.75, 7.75), (5.75, 7.75))), *legs, pivots=[(8, 8), (10.25, 7.75)],
+    add('projector', 'tray', *shell(0, beamer), *plates(1, ring(10.25, 7.75, 2.25)), *plates(0, bar((3.75, 7.75), (5.75, 7.75))), *legs, pivots=[(8, 8), (10.25, 7.75)],
         solid=(*plates(0, cut(beamer, eye, bar((3.75, 7.75), (5.75, 7.75)))), *plates(1, disc(10.25, 7.75, 1.25)), *legs))
     cups = [box(1, 7.5, 4.75, 13, 1.5), box(11.25, 7.5, 15, 13, 1.5)]
     band = ('U', 0, 0, chain(line((1.75, 9), (1.75, 8)), circle_arc(8, 8, 6.25, 180, 360), line((14.25, 8), (14.25, 9))))
@@ -97,12 +97,11 @@ def office(add):
     marked(add, 'newspaper', 'tray', sheet, box(3.5, 4.75, 7.5, 8.5, .5), bar((9, 5.25), (12.5, 5.25)), bar((9, 8), (12.5, 8)), bar((3.5, 11), (12.5, 11)))
     marked(add, 'id-card', 'tray', box(1, 2.5, 15, 13.5, 2.25), disc(5.5, 6.25, 1.25), dome(5.5, 11, 2.25, .5), bar((9.5, 6.5), (12.5, 6.5)), bar((9.5, 9.5), (12.5, 9.5)))
     easel = [('L', 0, 0, [(1.75, 1.75), (14.25, 1.75)]), ('L', 0, 0, [(6.5, 11), (5, 14.25)]), ('L', 0, 0, [(9.5, 11), (11, 14.25)])]
-    trend = ribbon(fillet_chain([(5, 8), (7, 5.75), (8.75, 7.25), (11, 4.75)], .75))
+    trend = ribbon(fillet_chain([(5, 8), (7, 5.75), (8.75, 7.25), (11, 4.75)], 1))
     add('presentation', 'square', *easel, ('A', 0, 6, [(2, 2), (2, 11), (14, 11), (14, 2)]), *plates(1, trend),
         solid=(*easel, *plates(0, cut(box(2, 1.75, 14, 11, [.25, .25, 1.5, 1.5]), trend)), *plates(1)))
     note = poly([(1.5, 1.5), (14.5, 1.5), (14.5, 9.25), (9.25, 14.5), (1.5, 14.5)], [2.25, 2.25, 1, 1, 2.25])
-    fold = fillet_chain([(9.25, 14), (9.25, 9.25), (14, 9.25)], [0, 1, 0])
-    add('sticky-note', 'square', *shell(0, note), ('Q', 0, 0, fold), solid=plates(0, ease(cut(note, ribbon(fillet_chain([(9.25, 16), (9.25, 9.25), (16, 9.25)], [0, 1, 0]))))))
+    add('sticky-note', 'square', *shell(0, note), *plates(0, ease(common(note, box(8.5, 8.5, 16, 16, [1, 0, 0, 0])), .25)), solid=plates(0, ease(cut(note, ribbon(fillet_chain([(9.25, 16), (9.25, 9.25), (16, 9.25)], [0, 1, 0]))))))
     paper = box(1, 1.5, 15, 12, 2)
     seal = ease(join(disc(8, 9.25, 2.75), poly([(6, 9), (10, 9), (10, 15), (8, 13.75), (6, 15)], 0)), .25)
     add('certificate', 'square', *rails(0, yielding(paper, seal)), *plates(0, bar((4.5, 5), (11.5, 5))), *plates(1, seal), pivots=[(8, 7), (8, 9.75)],
@@ -153,10 +152,10 @@ def house(add):
     back, seat = box(3.75, 1, 12.25, 8, [2, 2, .5, .5]), box(2.5, 9, 13.5, 11.5, .75)
     props = [('L', 0, 0, [(x, 11), (x, 14.25)]) for x in (3.75, 12.25)]
     add('chair', 'upright', *shell(0, back), *plates(0, seat), *props, solid=(*plates(0, cut(back, bar((8, 3.25), (8, 5.75))), seat), *props))
-    cold, pulls = box(2.75, 1, 13.25, 13.5, 2), [bar((5.5, 3.25), (5.5, 4.75)), bar((5.5, 8.25), (5.5, 10.25))]
+    cold, pulls = box(2.75, 1, 13.25, 13.5, 2), [bar((5.75, 3.25), (5.75, 5.25)), bar((5.75, 8.25), (5.75, 10.5))]
     pads = [('L', 0, 0, [(x, 13), (x, 14.25)]) for x in (5, 11)]
-    add('fridge', 'upright', *shell(0, cold), *plates(0, bar((3.5, 6.25), (12.5, 6.25))), *plates(1, *pulls), *pads,
-        solid=(*plates(0, ease(cut(cold, bar((0, 6.25), (16, 6.25)), *pulls))), *plates(1), *pads))
+    add('fridge', 'upright', *shell(0, cold), *plates(0, bar((3.5, 6.75), (12.5, 6.75))), *plates(1, *pulls), *pads,
+        solid=(*plates(0, ease(cut(cold, bar((0, 6.75), (16, 6.75)), *pulls))), *plates(1), *pads))
     drum = box(1.5, 1, 14.5, 15, 2)
     add('washing-machine', 'square', *shell(0, drum), *plates(1, ring(8, 9, 3.25)), *plates(0, bar((4.5, 4), (6.5, 4)), disc(11, 4, .75)), pivots=[(8, 8), (8, 9)],
         solid=(*plates(0, cut(drum, disc(8, 9.25, 3.75), bar((4.5, 3.75), (6.5, 3.75)), disc(11, 3.75, .75))), *plates(1, ease(common(disc(8, 9.25, 2.75), box(0, 9.25, 16, 16, 0))))))

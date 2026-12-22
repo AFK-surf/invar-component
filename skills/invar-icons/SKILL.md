@@ -36,8 +36,8 @@ by the sausage longer than its bun, a brush by its bristles. Draw that part larg
 
 | What | Units of 16 |
 |---|---|
-| Pen (`PEN`) | 1.5, round ends. The object is drawn with it |
-| Fine line, and the gap between plates (`AIR`) | 1. Never under .75 between two things that do not touch |
+| Pen (`PEN`) | 1.5, round ends. Every line of ink, on an object as well as round it. There is no finer line |
+| Gap between plates, and a line cut out of a plate (`AIR`) | 1. Never under .75 between two things that do not touch |
 | Cell or gap inside a frame | 1.5 where there is room. No room: fewer cells |
 | Radii | multiples of .25; a frame's corner is a quarter of its side |
 | Reach of the long side | 12.5 to 14.75. A full square stops at 13, a circle is 14 |
@@ -59,7 +59,10 @@ add('sushi', 'square', *plates(0, cut(roll, rice)), *plates(1, oval(8, 6, 2, 3, 
 ```
 
 `add(name, family, *parts, pivots=, solid=, hidden=, rotation=)`. Every part carries the number of the piece it moves
-with. `solid=` is the filled drawing; without it the shells are filled and the fine lines carved out of them.
+with. `solid=` is the filled drawing; without it the shells are filled and the `G` and `Q` lines are carved out of them.
+
+`bar`, `arc`, `ribbon` and `ring` are lines. The same line is 1.5 wide where `plates` inks it and 1 wide where `cut` takes it
+out of a body. Give no width: a width in a call is a second weight.
 
 | Need | Use |
 |---|---|
@@ -100,8 +103,8 @@ middles misleads the rule. An object made of lines alone takes the family `squar
 - The outline is not "less" than the solid. If a part is a mass in life (a chart's slice, a knot, a lamp's roof), it
   is solid in both.
 - Small repeated tiles (bricks, bars of gold, blocks) are solid in both. A frame with a pinhole is a smudge.
-- Ink stays even: no slab beside hairlines. If half of an icon is solid, the other half is drawn with the pen.
-- In the solid nothing gets lost: a fine line is carved out of the body, or drawn with the pen where no body is under it.
+- Ink stays even: one width of line, no slab beside lines. If half of an icon is solid, the other half is drawn with the pen.
+- In the solid nothing gets lost: a line on the object is carved out of the body, or drawn with the pen where no body is under it.
 
 ## 5 Motion
 
@@ -131,7 +134,10 @@ pulses inside its own frame passed every measurement and looked broken.
 | Crumbs, pinholes | cuts that leave a rest | `specks`, `HOLE`, `apart` |
 | A plus or cross in a corner is a blot | arms too short | `badges`: a plus of 3, a cross of 3.5 |
 | Crowded or tiny icons in a row | no common size | `stature`, `icon_place` |
-| Fine lines missing in the solid | carved where nothing lies under them | `carved` |
+| "Why is this line thinner?" | a second weight of 1 for details, in the renderer and in the line helpers | one pen in `invar.pion`, `Line` in `icon_cut`; `weight` refuses the rest |
+| Bumps on the outside of a ring | a line ran on into its frame and its end came through | `pokes` |
+| Lines on an object crowd each other | too many of them for the pen | the drawing: one seam of a ball, two ticks and not three |
+| Lines missing in the solid | carved where nothing lies under them | `carved` |
 | "Off" icons read as scribbles | the slash took a wide strip on both sides | the strike in `invar.pion`: joined on one side, one unit of air on the other |
 | Named right at 20 px, wrong at 12 | the telling part is under a pixel | the drawing: fewer, larger parts |
 | Two waves become a leaf | equal pens .75 apart | a full unit between parallel pens |

@@ -329,7 +329,6 @@ CORNERS = {
 
 
 PEN = 1.5
-FINE = 1.
 TIP = .5
 AIR = .75  # between two plates
 RIM = .75  # between a mark and the frame around it
@@ -380,12 +379,12 @@ def outline(op, pts):
         pts = [(cx+(r-PEN/2)*math.cos(start+sweep*a/24),cy+(r-PEN/2)*math.sin(start+sweep*a/24)) for a in range(25)]
     if op in "PVUTQF":
         pts = [cubic(pts[i:i+4],t/6) for i in range(0,len(pts)-1,3) for t in range(6)]+[pts[-1]]
-    reach = {"G":FINE/2,"Q":FINE/2}.get(op,PEN/2) if op in "LGQUTFE" else 0
+    reach = PEN/2 if op in "LGQUTFE" else 0
     return [(x+reach*math.cos(a*math.pi/4),y+reach*math.sin(a*math.pi/4)) for x,y in pts for a in range(8 if reach else 1)]
 
 
 def carved(rows):
-    """The filled icon carves its fine lines out of whatever they cross. A line
+    """The filled icon carves the lines on an object out of whatever they cross. A line
     with nothing under it would vanish, so there it is drawn with the pen."""
     plates,shells = [],[]
     for op,_,_,pts in rows:
@@ -557,7 +556,9 @@ def stand(drawing):
         # An edge's ink lies on its inner side, a pen's on both.
         def ink(i,p):
             op,path,_ = items[i]
-            return {"P":0,"K":0,"C":PEN/2,"G":FINE/2,"Q":FINE/2}.get(op, PEN*within(p,path) if op in "BVA" else PEN/2)
+            if op == "Q" and math.dist(path[0],path[-1]) < .01:  # a hole of its own shape
+                return 0
+            return {"P":0,"K":0,"C":PEN/2}.get(op, PEN*within(p,path) if op in "BVA" else PEN/2)
         home = list(range(len(items)))
         def root(i):
             while home[i] != i:
@@ -719,6 +720,57 @@ def badges(name, drawing):
             if reach < BADGES[kind]-.02:
                 small.append(f"a {kind} with arms of {reach:.2f}, at least {BADGES[kind]:g}")
     return small
+
+
+def weight(drawing):
+    """Every line of an outline is one pen wide, also a line that is drawn as a
+    plate. Area and rim give the width of a run with round ends (Steiner), and
+    no plate is thinner than they say (Bonnesen): only a suspect is measured."""
+    thin, plates = [], []
+    for index,(op,_,_,pts) in enumerate(drawing["parts"]):
+        if op != "P":
+            continue
+        loop = [cubic(pts[i:i+4],t/8) for i in range(0,len(pts)-1,3) for t in range(8)]
+        edges = list(zip(loop,loop[1:]+loop[:1]))
+        around = [shape for shape in plates if within(loop[0],shape) or within(shape[0],loop)]
+        plates.append(loop)
+        rim, room = sum(math.dist(*e) for e in edges), abs(sum(_cross(*e) for e in edges))/2
+        width = (rim-math.sqrt(max(0,rim*rim-4*math.pi*room)))/math.pi
+        if around:  # a plate and its hole are a ring where the wall is thin all round
+            width = min(max(min(math.dist(p,q) for q in shape) for p in loop) for shape in around)
+        elif width < PEN-.1:
+            x0,y0,x1,y1 = box(loop)
+            grid = [(x0+i/8,y0+j/8) for i in range(int((x1-x0)*8)+2) for j in range(int((y1-y0)*8)+2)]
+            width = 2*max((min(segment(p,*e) for e in edges) for p in grid if within(p,loop)),default=0)
+        if width < PEN-.1:
+            thin.append(f"P{index} is a line of {width:.2f}, the pen draws {PEN:g}")
+    return thin
+
+
+def pokes(drawing):
+    """A line that ends in the wall around it stops inside that wall. Its round
+    end is half a pen long, so nearer the edge it comes out as a bump."""
+    out = []
+    for runs in {id(r): r for r in (drawing["parts"], drawing["solid"])}.values():
+        walls = []
+        for op,_,_,pts in runs:
+            if op == "V":
+                walls.append([cubic(pts[i:i+4],t/8) for i in range(0,len(pts)-1,3) for t in range(8)])
+            elif op == "B":
+                walls.append(list(pts))
+            elif op == "C":
+                walls.append([(pts[0][0]+pts[1][0]*math.cos(a*math.pi/36),pts[0][1]+pts[1][0]*math.sin(a*math.pi/36)) for a in range(72)])
+        for index,(op,_,_,pts) in enumerate(runs):
+            if op not in "LGUQ" or pts[0] == pts[-1]:
+                continue
+            for end,rest in ((pts[0],pts[1:]),(pts[-1],pts[:-1])):
+                for wall in walls:
+                    if not within(end,wall) or not all(within(p,wall) for p in rest):
+                        continue
+                    left = min(segment(end,p,q) for p,q in zip(wall,wall[1:]+wall[:1]))
+                    if left < PEN/2-.13:
+                        out.append(f"{op}{index} comes {PEN/2-left:.2f} through its frame at {end[0]:.1f},{end[1]:.1f}")
+    return out
 
 
 def specks(name, drawing):

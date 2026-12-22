@@ -7,15 +7,16 @@ hole has it on the same side, so growing a shape moves every edge outwards.
 Joining, cutting and growing keep circles as circles: nothing is sampled except
 the test of which side of a loop a point is on.
 """
+from functools import wraps
 from math import acos, asin, atan2, cos, degrees, dist, hypot, pi, sin, sqrt
 
 from icon_geom import belt, chain, circle_arc, fillet_chain, line
 
-PEN = 1.5      # the line that draws the object
-AIR = 1.       # the gap between two plates, and the width of a fine line
+PEN = 1.5      # every line of ink
+AIR = 1.       # the gap between two plates, and a line cut out of one
 HALO = AIR+PEN/2  # the same gap, measured to the axis of a pen line
 SLASH = "X", 0, AIR, [(2.375, 2.375), (13.625, 13.625)]  # off: joined on the upper side, clear by AIR on the lower
-TIP = .5       # ink ends in a circle no smaller than the end of a fine line
+TIP = .5       # ink ends in a circle no smaller than this
 EASE = .25     # what is taken off a corner that a cut leaves behind
 
 
@@ -112,6 +113,34 @@ def solid(points):
     return [loop if area(loop) > 0 else [_back(s) for s in reversed(loop)]]
 
 
+class Line(list):
+    """A line as a shape. As a tool it cuts a gap of AIR; `plates` inks the same
+    line with the pen, so that no drawing has two weights of line."""
+    def __init__(self, gap, inked):
+        super().__init__(gap)
+        self.inked = inked
+
+
+def inked(shape):
+    return shape.inked() if isinstance(shape, Line) else shape
+
+
+def _weigh(w, draw):
+    return draw(w) if w else Line(draw(AIR), lambda: draw(PEN))
+
+
+def _lined(op):
+    """What is done to a line is done to its ink."""
+    @wraps(op)
+    def run(shape, *rest, **named):
+        others = [inked(x) for x in rest] if op.__name__ == "join" else rest
+        if not isinstance(shape, Line):  # a line joined to a body is ink as well
+            return op(shape, *others, **named)
+        out = op(shape, *rest, **named)
+        return Line(out, lambda: op(shape.inked(), *others, **named))
+    return run
+
+
 # Primitives.
 def disc(cx, cy, r):
     return [[("A", (cx, cy), r, -pi/2, 2*pi)]]
@@ -153,8 +182,17 @@ def round_(*wheels):
     return solid(belt(*wheels))
 
 
-def bar(p, q, w=AIR, round_ends=True):
-    """A straight fine line. Its ends stop at p and q, caps included."""
+def ring(cx, cy, r, w=None):
+    """A round line, r to its outside."""
+    return _weigh(w, lambda w: cut(disc(cx, cy, r), disc(cx, cy, r-w)))
+
+
+def bar(p, q, w=None, round_ends=True):
+    """A straight line. Its ends stop at p and q, caps included."""
+    return _weigh(w, lambda w: _bar(p, q, w, round_ends))
+
+
+def _bar(p, q, w, round_ends):
     d = dist(p, q)
     u = (q[0]-p[0])/d, (q[1]-p[1])/d
     h = w/2
@@ -171,8 +209,12 @@ def bar(p, q, w=AIR, round_ends=True):
     return [[("L", a, b) for a, b in zip(pts, pts[1:]+pts[:1])]]
 
 
-def ribbon(points, w=AIR, round_ends=True):
-    """A fine line along an open cubic chain with tangent joints."""
+def ribbon(points, w=None, round_ends=True):
+    """A line along an open cubic chain with tangent joints."""
+    return _weigh(w, lambda w: _ribbon(points, w, round_ends))
+
+
+def _ribbon(points, w, round_ends):
     run, h = segments(points), w/2
     sides = []
     for path in (run, [_back(s) for s in reversed(run)]):
@@ -196,8 +238,8 @@ def ribbon(points, w=AIR, round_ends=True):
     return [_wrap(sides)]
 
 
-def arc(cx, cy, r, a0, a1, w=AIR, round_ends=True):
-    """A fine line along a circle, in degrees."""
+def arc(cx, cy, r, a0, a1, w=None, round_ends=True):
+    """A line along a circle, in degrees."""
     return ribbon(circle_arc(cx, cy, r, a0, a1), w, round_ends)
 
 
@@ -217,10 +259,12 @@ def _map(shape, point, turn=0., flip=False):
     return out
 
 
+@_lined
 def shift(shape, dx, dy=0.):
     return _map(shape, lambda p: (p[0]+dx, p[1]+dy))
 
 
+@_lined
 def turn(shape, angle, about=(8, 8)):
     a = angle*pi/180
     c, s = cos(a), sin(a)
@@ -228,6 +272,7 @@ def turn(shape, angle, about=(8, 8)):
                                   about[1]+s*(p[0]-about[0])+c*(p[1]-about[1])), a)
 
 
+@_lined
 def mirror(shape, x=8.):
     return _map(shape, lambda p: (2*x-p[0], p[1]), flip=True)
 
@@ -336,6 +381,7 @@ def _stitch(pieces):
     return loops
 
 
+@_lined
 def cut(a, *tools):
     """What is left of a plate after the tools have gone through it."""
     for b in tools:
@@ -343,12 +389,14 @@ def cut(a, *tools):
     return a
 
 
+@_lined
 def join(a, *others):
     for b in others:
         a = _stitch(_pieces(a, b, False)+_pieces(b, a, False))
     return a
 
 
+@_lined
 def common(a, b):
     return _stitch(_pieces(a, b, True)+_pieces(b, a, True))
 
@@ -459,6 +507,7 @@ def _fillet(s, t, r):
     raise ValueError(f"no room to ease the corner at {last(s)[0]:.2f},{last(s)[1]:.2f}")
 
 
+@_lined
 def ease(shape, r=EASE):
     """Take every hard corner off with one small circle, a sharper one with a larger."""
     out = []
@@ -529,12 +578,12 @@ def rail(run, closed=False):
 
 def plates(part, *shapes):
     """The loops of some shapes as solid runs of one moving part."""
-    return tuple(("P", part, 0, rail(loop, True)) for shape in shapes for loop in shape)
+    return tuple(("P", part, 0, rail(loop, True)) for shape in shapes for loop in inked(shape))
 
 
-def sill(shape, w=AIR):
+def sill(shape, w=None):
     """A plate cut out to an even line along its edge, for a mark that is a window."""
-    return cut(shape, ease(grow(shape, -w), .25))
+    return _weigh(w, lambda w: cut(shape, ease(grow(shape, -w), .25)))
 
 
 def pen(*points, part=0):

@@ -8,7 +8,7 @@ that a row jumps. After each round ask what the rules could have caught, add tha
 | Round | Lens | Look at | Ask |
 |---|---|---|---|
 | 1 | Proportion | the whole sheet, blurred | which icon is larger, smaller, wider than its row? |
-| 2 | Vision | outline and solid at 16 px | which is darker or paler than its neighbours? |
+| 2 | Vision | outline and solid at 16 px | which is darker or paler than its neighbours? Is any line thinner or thicker than the next? |
 | 3 | Detail | eight times enlarged | is every gap even, every joint tangent, every corner on the ladder? |
 | 4 | Motion | rest and four frames of each gesture | does anything tear, collide, or move that should stand? |
 | 5 | Balance | centre lines over each icon | where does the weight pull? |
