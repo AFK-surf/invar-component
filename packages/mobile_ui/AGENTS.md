@@ -182,11 +182,12 @@ Each component test covers, where it applies: sizes from `docs/mobile/CATALOG.md
 - A word a component shows or says is `() -> String`, one type and no alias, so it goes on with the language; a plain
   `String` is what nobody reads (an id, a key, a glyph's name), and a group of a component's own words is
   `words~ : () -> XWords`. There is one way to say there is no word: `""`. It takes no room and no gap, is said to nobody,
-  and comes and goes with what it follows; a name with another to fall back on is `said_or`, never
-  `untracked(word) != ""`. An `Option` of a word says which shape the component is made in (a bar with an action, or
-  none), once. What a host opens (a dialog, a toast) is given its words the same way and goes on with them while it is
-  up. The component takes a row in `m_words_follow_test.pion`, and what it may do without a line in
-  `words_come_and_go_words` there.
+  and comes and goes with what it follows (`while_said`, `stands_while_said`); a name with another to fall back on is
+  `said_or`, never `untracked(word) != ""`. A word left out (`None`) and one that says `""` are drawn and said alike, to
+  the point, so what asks whether there is one asks `says_word`, never `is Some(_)`; only an `Option` with something to do
+  beside it (a bar's action, a promo's second button) says which shape the component is made in, once. What a host opens (a dialog, a toast) is given its words the same way and goes on with them while it is
+  up. The component takes a row in `m_words_follow_test.pion` (one for its own `XWords` too, in the states
+  that show them), and what it may do without a line in `words_come_and_go_words` there, given by `words_follow_may`.
 - Anything pressable has a name (`headless::button`, or `.says(...)`).
 - Non-public top-level names carry their file's prefix, so files in one package never clash.
 

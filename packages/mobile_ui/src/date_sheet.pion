@@ -818,7 +818,7 @@ fn date_sheet_presets_row(
   parent : view::View,
   ranges : Array[(DatePreset, headless_core::DateRange)],
   words : () -> DateWords,
-  core : headless_core::CalendarCore,
+  core : () -> headless_core::CalendarCore,
   pressed : signals::Signal[Option[Int]],
   lit : () -> Option[Int],
   quietly : (() -> Unit) -> Unit,
@@ -835,6 +835,7 @@ fn date_sheet_presets_row(
   // (the chip's own tick is its press's: the days' tick held back for what it chooses)
   let pick = fn(i : Int, r : headless_core::DateRange) -> Unit {
     quietly(fn() {
+      let core = signals::untracked(core)
       if core.set_range(Some(r)) {
         pressed.set(Some(i))
         core.focus_date(r.end)
@@ -916,34 +917,6 @@ pub fn DateSheet(
   presence? : SheetPresence,
   on_closed? : () -> Unit,
 ) -> view::View {
-  // (made anew for a language whose weeks start on another day)
-  parent.box(fn(layer : view::View) -> Unit {
-    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
-    layer.switch_by(fn() { words().week_start }, fn(s : view::View, week_start : Int) -> Unit {
-      let _ = s.over(view::Live::Is(true)).points(view::Live::Is(false))
-      let _ = date_sheet_in(s, host, value, on_apply, today, mode, words, week_start, presets, min_date, max_date, is_disabled, spans_off, presence, on_closed)
-    })
-  })
-}
-
-///| `DateSheet`, its weeks starting on `week_start`.
-fn date_sheet_in(
-  parent : view::View,
-  host : SheetHost,
-  value : () -> Option[headless_core::DateRange],
-  on_apply : (Option[headless_core::DateRange]) -> Unit,
-  today : headless_core::CalDate,
-  mode : DatePickMode,
-  words : () -> DateWords,
-  week_start : Int,
-  presets : Array[DatePreset],
-  min_date : Option[headless_core::CalDate],
-  max_date : Option[headless_core::CalDate],
-  is_disabled : Option[(headless_core::CalDate) -> Bool],
-  spans_off : Bool,
-  presence : Option[SheetPresence],
-  on_closed : Option[() -> Unit],
-) -> view::View {
   let draft : signals::Signal[Option[headless_core::DateRange]] = signals::signal_by(None, same=fn(a, b) { a == b })
   // (the chip pressed last; any other write of the draft lets it go)
   let pressed : signals::Signal[Option[Int]] = signals::signal_by(None, same=fn(a, b) { a == b })
@@ -955,36 +928,43 @@ fn date_sheet_in(
     Some(d) => d
     None => today
   }
-  let core = match mode {
-    Day =>
-    headless_core::CalendarCore::new(
-      from,
-      mode=headless_core::CalendarMode::Single,
-      today=today,
-      week_start=week_start,
-      min_date?=min_date,
-      max_date?=max_date,
-      is_disabled?=is_disabled,
-      allow_disabled_in_range=spans_off,
-      selected=fn() { date_sheet_first(draft.get()) },
-      on_selected=fn(d) { write(date_sheet_one(d)) },
-    )
-    Span =>
-    headless_core::CalendarCore::new(
-      from,
-      mode=headless_core::CalendarMode::Range,
-      today=today,
-      week_start=week_start,
-      min_date?=min_date,
-      max_date?=max_date,
-      is_disabled?=is_disabled,
-      allow_disabled_in_range=spans_off,
-      range=fn() { draft.get() },
-      on_range=fn(r) { write(r) },
-    )
+  let made = fn(week_start : Int) -> headless_core::CalendarCore {
+    match mode {
+      Day =>
+      headless_core::CalendarCore::new(
+        from,
+        mode=headless_core::CalendarMode::Single,
+        today=today,
+        week_start=week_start,
+        min_date?=min_date,
+        max_date?=max_date,
+        is_disabled?=is_disabled,
+        allow_disabled_in_range=spans_off,
+        selected=fn() { date_sheet_first(draft.get()) },
+        on_selected=fn(d) { write(date_sheet_one(d)) },
+      )
+      Span =>
+      headless_core::CalendarCore::new(
+        from,
+        mode=headless_core::CalendarMode::Range,
+        today=today,
+        week_start=week_start,
+        min_date?=min_date,
+        max_date?=max_date,
+        is_disabled?=is_disabled,
+        allow_disabled_in_range=spans_off,
+        range=fn() { draft.get() },
+        on_range=fn(r) { write(r) },
+      )
+    }
   }
+  // (a core holds the day its weeks start on: a language that starts them on another takes a core of its own, which goes
+  // on from the month, the day and the half-picked span of the one before; what is picked is the sheet's, not the core's)
+  let core_now : signals::Signal[headless_core::CalendarCore] = signals::signal_by(made(signals::untracked(words).week_start), same=fn(a, b) { physical_equal(a, b) })
+  let core = fn() -> headless_core::CalendarCore { core_now.get() }
   // (each opening starts from the caller's value, as the core takes it: the month of its first day, or today's)
   let restart = fn() {
+    let core = signals::untracked(core)
     write(None)
     let _ = core.cancel_pending()
     match signals::untracked(value) {
@@ -1003,10 +983,10 @@ fn date_sheet_in(
     core.focus_date(d)
   }
   let ready = fn() {
-    draft.get() is Some(_) && core.pending_start() is None
+    draft.get() is Some(_) && core().pending_start() is None
   }
   let summary = fn() {
-    match core.pending_start() {
+    match core().pending_start() {
       Some(_) => words().pick_end
       None =>
       match draft.get() {
@@ -1016,7 +996,7 @@ fn date_sheet_in(
     }
   }
   let summary_said = fn() {
-    match core.pending_start() {
+    match core().pending_start() {
       Some(_) => words().pick_end
       None =>
       match draft.get() {
@@ -1029,16 +1009,16 @@ fn date_sheet_in(
   if mode == DatePickMode::Span {
     for p in presets {
       match date_preset_range(p, today, min_date?=min_date, max_date?=max_date) {
-        Some(r) if date_sheet_takes(core, r, spans_off) => ranges.push((p, r))
+        Some(r) if date_sheet_takes(signals::untracked(core), r, spans_off) => ranges.push((p, r))
         _ => ()
       }
     }
   }
-  let lit = fn() { date_sheet_lit(ranges, draft.get(), core.pending_start() is Some(_), pressed.get()) }
+  let lit = fn() { date_sheet_lit(ranges, draft.get(), core().pending_start() is Some(_), pressed.get()) }
   // (a day pressed or keyed is a choice: the selection tick as what is chosen changes. What the sheet sets itself (its
   // opening) and what a preset chip sets (its own press ticks) change it quietly: `hush` while they run, `skip` the
   // key they leave, whichever way the change is told)
-  let chosen = fn() { date_sheet_chosen(draft.get(), core.pending_start()) }
+  let chosen = fn() { date_sheet_chosen(draft.get(), core().pending_start()) }
   let hush : signals::Ref[Bool] = signals::ref_new(false)
   let skip : signals::Ref[Option[String]] = signals::ref_new(None)
   let quietly = fn(f : () -> Unit) -> Unit {
@@ -1049,6 +1029,18 @@ fn date_sheet_in(
   }
   parent.box(fn(layer : view::View) -> Unit {
     let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    layer.reacts(fn() { words().week_start }, fn(week_start : Int) -> Unit {
+      let was = signals::untracked(core)
+      let next = signals::detached(fn() { made(week_start) })
+      let (y, m) = signals::untracked(fn() { was.view_month() })
+      next.go_to_month(y, m)
+      next.focus_date(signals::untracked(fn() { was.focused() }))
+      match signals::untracked(fn() { was.pending_start() }) {
+        Some(d) => quietly(fn() { let _ = next.select(d) })
+        None => ()
+      }
+      core_now.set(next)
+    }, at_start=false)
     layer.reacts(fn() { host.is_open() }, fn(on : Bool) { if on { quietly(restart) } }, at_start=false)
     quietly(restart)
     layer.reacts(chosen, fn(k : String) -> Unit {
@@ -1077,19 +1069,22 @@ fn date_sheet_in(
       if ranges.length() > 0 {
         date_sheet_presets_row(c, ranges, words, core, pressed, lit, quietly)
       }
-      let _ = headless::calendar(c, core, fn() { words().title }, fn(v : view::View, cal : headless::Calendar) {
-        date_sheet_month_bar(v, core, words)
-        let _ = cal.grid(v, 0, fn(gv : view::View, g : headless::CalendarGrid) {
-          gv.show(fn() { date_sheet_grid_fits(gv, layer_size().0) }, fn(box : view::View) {
-            let _ = box.padding(view::Live::Is((0.0, mobile_tokens::sp_8, 0.0, 0.0)))
-            date_sheet_grid(box, g, core, words)
-          }, at_once=true)
-          gv.show(fn() { !date_sheet_grid_fits(gv, layer_size().0) }, fn(box : view::View) {
-            let _ = box.padding(view::Live::Is((0.0, mobile_tokens::sp_8, 0.0, 0.0)))
-            date_sheet_list(box, g, words)
-          }, at_once=true)
-        }, label=fn() { let (y, m) = core.view_month(); (words().month_title)(y, m) })
-      }, day_label=fn(d, today) { date_sheet_day_name(words(), core, d, today) })
+      c.switch_by(fn() { core().week_start() }, contents=true, fn(c : view::View, _start : Int) -> Unit {
+        let core = signals::untracked(core)
+        let _ = headless::calendar(c, core, fn() { words().title }, fn(v : view::View, cal : headless::Calendar) {
+          date_sheet_month_bar(v, core, words)
+          let _ = cal.grid(v, 0, fn(gv : view::View, g : headless::CalendarGrid) {
+            gv.show(fn() { date_sheet_grid_fits(gv, layer_size().0) }, fn(box : view::View) {
+              let _ = box.padding(view::Live::Is((0.0, mobile_tokens::sp_8, 0.0, 0.0)))
+              date_sheet_grid(box, g, core, words)
+            }, at_once=true)
+            gv.show(fn() { !date_sheet_grid_fits(gv, layer_size().0) }, fn(box : view::View) {
+              let _ = box.padding(view::Live::Is((0.0, mobile_tokens::sp_8, 0.0, 0.0)))
+              date_sheet_list(box, g, words)
+            }, at_once=true)
+          }, label=fn() { let (y, m) = core.view_month(); (words().month_title)(y, m) })
+        }, day_label=fn(d, today) { date_sheet_day_name(words(), core, d, today) })
+      })
     })
   })
 }
