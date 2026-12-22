@@ -180,6 +180,12 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   column), buttons `headless::toolbar`, anything else `headless::RovingFocus`; never hand-kept stops. A table's body is
   one stop: ↑ / ↓ go row to row, Space chooses, Enter opens, a row's check box is no stop of its own. The button at a
   field's end is a stop unless a key does the same (a stepper's `−` / `+`).
+- The focus goes into an overlay as it opens and back as it starts closing by `headless::overlay` alone
+  (`auto_focus`, `return_focus`; a modal one through `base_overlay_modal`), its ring as it was; an overlay's file never
+  hands it over nor remembers who had it (`OVERLAY_FOCUS`). Where it lands is `focus_opens(target)`, whom it goes back
+  to `focus_returns(...).opened_by(...)`; a wrapper that takes no focus is `keeps`, never `anchor`. A menu of any kind is
+  a `MenuCard`'s: `Tab` stays in it, ↑ ↓ Home End and a letter go round it, → and ← a submenu. A new overlay goes in the
+  table of `overlay_focus_test.pion`.
 - A control's own keys are `on_focused_key`: `on_key` is the whole window's, whatever has the focus.
 - Every slider goes through `m_slide.pion`: it answers on the press, not past a slop, a press on its knob moves nothing,
   the knob is carried by the point it was taken at; the arrows a step (or `slider_key_share`), Page Up / Down a tenth,

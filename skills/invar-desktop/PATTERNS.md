@@ -377,7 +377,10 @@ What the library does for you, and what you must not undo:
   keys are back on the select; Escape again closes the sheet and the keys are back on the button that opened it
   (held by the test in §7).
 - Focus goes into a modal as it opens (its first control: a sheet's ×; an alert's Cancel) and is kept in it; nothing
-  under it takes a press, a key or the focus. As it closes the keys go back to what had them.
+  under it takes a press, a key or the focus. A popover, a palette and a menu take it as they open too (a hover card, a
+  tip and a navigation menu do not: ↓ goes into its panel). On the first frame any of them closes the focus is back on
+  what opened it, or on what had it before where code did; its ring shows only where the keys were used last. Never call
+  `ask_focus` for it, nor remember who had it.
 - From the first frame of its way out an overlay takes no press: a press on what is under the fading card reaches it.
 - `AlertDialog` starts on Cancel, so Return or Space cancels, never destroys. Name the act in the button ("Delete
   project"), never "OK" or "Yes". Prefer doing a reversible act at once and offering Undo in a toast.
