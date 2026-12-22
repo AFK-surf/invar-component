@@ -316,14 +316,12 @@ surface, or glass. `edge_crisp` is `(0, 0)` in every other look. There is no oth
 | Shadow | Blur (sigma) | Down | Ink, light / dark | Under |
 |---|---|---|---|---|
 | `shadow_raised` | 6 | 1 | black 5% / 25% | a raised tile, a banner over grey |
-| `shadow_float` | 16 | 4 | black 8% / 40% | round buttons, the tab capsule, the composer, a chosen chip |
+| `shadow_float` | 16 | 4 | black 8% / 40% | round buttons, the tab capsule, the composer |
 | `shadow_overlay` | 24 | 8 | black 12% / 50% | a menu, a toast, a lifted row |
 | `shadow_knob` | 8 | 3 | black 15% | a slider's knob (held: 14 / 6, black 20% / 25%) |
 | `shadow_switch` | 3 | 1.5 | black 16% | a switch's knob |
 
-A raised thing in a row that scrolls across needs room above and below for its shadow. A row of chips keeps the
-deepest finish's room in every look (`chip_row_shade_up` 18, `chip_row_shade_down` 30: the soft shadow's 12 and 20
-times `lifted_reach`), so a look switched lays nothing out and never cuts it.
+A raised thing in a row that scrolls across needs room above and below for its shadow.
 
 | `MobileFinish` | `shadow_raised` | `shadow_float` | `shadow_overlay` | Floating surfaces |
 |---|---|---|---|---|

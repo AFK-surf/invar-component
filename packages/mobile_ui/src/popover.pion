@@ -201,17 +201,25 @@ fn popover_ease_rest(k : motion::NodeWay, m : view::View, now : Double, reach : 
   mobile_tokens::go_way(k, m, cur + v * mobile_tokens::menu_response / (2.0 * 3.141592653589793), mobile_tokens::m_menu, reach~, tint=0.0, velocity=v)
 }
 
+///| The most a card kept in `room` is wide: `popover_edge` clear of each of its sides.
+fn popover_most_w(room : (Double, Double, Double, Double)) -> Double {
+  room.2 - 2.0 * mobile_tokens::popover_edge
+}
+
 ///| The popover of `host` built in `m`, kept in its layer's room (`room`).
 fn popover_up(m : view::View, host : PopoverHost, mine : Int, room : view::View) -> Unit {
   // (the focus in its card as it opens, back where it was as it goes)
   let _ = m.focus_opens_first()
-  let (_, _, room_w, _) = base_overlay_room(room)
-  let most = room_w - 2.0 * mobile_tokens::popover_edge
-  let card_w = if most > 0.0 && most < host.width.v { most } else { host.width.v }
+  let laid = base_overlay_laid(room)
+  let wide = host.width.v
+  let card_w = fn() {
+    let most = popover_most_w(laid())
+    if most > 0.0 && most < wide { most } else { wide }
+  }
   let body = host.body.v
   let current = fn() { signals::untracked(fn() { host.shown.get() }) == mine }
-  let close = popover_layer(m, card_w, host.keep, current, host.from.v, fn() { host.open.set(false) }, morph_radius=mobile_tokens::popover_r, yield_trigger=false, fn(fade : PopoverFade) {
-    popover_anchored(m, host.from.v, host.label.v, card_w, view::Side::Bottom, mobile_tokens::popover_r, fade, room=base_overlay_room(room), fn(card) {
+  let close = popover_layer(m, signals::untracked(card_w), host.keep, current, host.from.v, fn() { host.open.set(false) }, morph_radius=mobile_tokens::popover_r, yield_trigger=false, fn(fade : PopoverFade) {
+    popover_anchored(m, host.from.v, host.label.v, card_w, view::Side::Bottom, mobile_tokens::popover_r, fade, room=laid, fn(card) {
       let _ = card.padding(view::Live::Is((mobile_tokens::popover_pad, mobile_tokens::popover_pad, mobile_tokens::popover_pad, mobile_tokens::popover_pad)))
       // (a row in it stands on the card's own `popover_pad`, never in twice)
       row_side_ctx.provide_is(card, Some(0.0))
@@ -338,12 +346,12 @@ fn popover_anchored(
   m : view::View,
   from : Option[view::View],
   label : String,
-  card_w : Double,
+  card_w : () -> Double,
   side : view::Side,
   radius : Double,
   fade : PopoverFade,
   body : (view::View) -> Unit,
-  room~ : (Double, Double, Double, Double),
+  room~ : () -> (Double, Double, Double, Double),
 ) -> Unit {
   // (the arrow between card and control: its tip `popover_gap` off the control, its base a point into the card)
   let offset = mobile_tokens::popover_gap + mobile_tokens::popover_arrow_h - 1.0
@@ -351,34 +359,49 @@ fn popover_anchored(
   // `popover_edge` clear of the window's sides (as `view::place_beside` moves it), the arrow kept off its corners)
   // (kept `popover_edge` clear of its layer's sides, not the window's: a layer held in less of the window (a phone's
   // frame in a wide browser window) keeps it in that; placed from the control's start by as much as that moves it)
-  let (lx, _, lw, _) = room
-  let (arrow_now, along_off) = match from {
-    Some(a) => {
-      let (ax, _, aw, _) = a.placed_window_now()
-      let mid = ax + aw / 2.0
-      let most_x = lx + lw - mobile_tokens::popover_edge - card_w
-      let want = mid - card_w / 2.0
-      let x = if want > most_x { most_x } else { want }
-      let x = if x < lx + mobile_tokens::popover_edge { lx + mobile_tokens::popover_edge } else { x }
-      (popover_arrow_at(mid - x, card_w, radius), Some(x - ax))
+  // (all of it followed: the window turned or made narrower with the card up, the card stays in it)
+  let place = fn() -> (Double, Option[Double]) {
+    let (lx, _, lw, _) = room()
+    let card_w = card_w()
+    match from {
+      Some(a) => {
+        let (ax, _, aw, _) = a.placed_window_now()
+        let mid = ax + aw / 2.0
+        let most_x = lx + lw - mobile_tokens::popover_edge - card_w
+        let want = mid - card_w / 2.0
+        let x = if want > most_x { most_x } else { want }
+        let x = if x < lx + mobile_tokens::popover_edge { lx + mobile_tokens::popover_edge } else { x }
+        (popover_arrow_at(mid - x, card_w, radius), Some(x - ax))
+      }
+      None => (card_w / 2.0, None)
     }
-    None => (card_w / 2.0, None)
   }
+  let (arrow_now, _) = signals::untracked(place)
+  let pivot = arrow_now / signals::untracked(card_w)
   // (followed as the card is placed: its window turned, the control and the card moved, the arrow stays on the
   // control's middle)
   let arrow_at = signals::signal(arrow_now)
   // (whether it went under the control, as it is placed: told by where it is laid out, never by where it is drawn)
   let below = signals::signal(side == view::Side::Bottom)
   let _ = m.box(fn(pop : view::View) -> Unit {
-    let _ = match along_off {
-      Some(d) => pop.over(view::Live::Is(true)).beside_by(view::Live::By(fn() { fade.anchor.get() }), side~, along=view::Along::Start, along_offset=d, offset~, padding=mobile_tokens::popover_edge)
-      None => pop.over(view::Live::Is(true)).beside_by(view::Live::By(fn() { fade.anchor.get() }), side~, along=view::Along::Middle, offset~, padding=mobile_tokens::popover_edge)
-    }
+    let _ = pop.over(view::Live::Is(true))
+    let last : signals::Ref[Option[Double]] = ui::ref_new(None)
+    pop.reacts(fn() { (fade.anchor.get(), room(), card_w()) }, at_start=true, fn(_at) -> Unit {
+      // (its control gone: it stays along the stand-in as it stood along that)
+      if !fade.lost.untracked() {
+        last.v = signals::untracked(place).1
+      }
+      let anchor = fade.anchor.untracked()
+      let _ = match last.v {
+        Some(d) => pop.beside(anchor, side~, along=view::Along::Start, along_offset=d, offset~, padding=mobile_tokens::popover_edge)
+        None => pop.beside(anchor, side~, along=view::Along::Middle, offset~, padding=mobile_tokens::popover_edge)
+      }
+    })
     // (its own ground takes the focus: one of words alone holds it too)
-    let _ = pop.width(view::Live::Is(Some(card_w))).focusable(view::Live::Is(true), keys=0).says(view::Live::Is(Some(view::said(view::Role::Dialog, label~))))
+    let _ = pop.width(view::Live::By(fn() { Some(card_w()) })).focusable(view::Live::Is(true), keys=0).says(view::Live::Is(Some(view::said(view::Role::Dialog, label~))))
     match from {
       Some(a) => {
-        let stop = pop.on_layout(fn(x : Double, y : Double, _w : Double, h : Double) {
+        let stop = pop.on_layout(fn(x : Double, y : Double, w : Double, h : Double) {
           // (its control gone: it stays as it stood)
           if fade.lost.untracked() {
             return
@@ -388,7 +411,7 @@ fn popover_anchored(
           if under != below.untracked() {
             below.set(under)
           }
-          let at = popover_arrow_at(ax + aw / 2.0 - x, card_w, radius)
+          let at = popover_arrow_at(ax + aw / 2.0 - x, w, radius)
           if (at - arrow_at.untracked()).abs() > 0.01 {
             arrow_at.set(at)
           }
@@ -415,7 +438,7 @@ fn popover_anchored(
           let _ = card_box
           .scale(view::Live::By(fn() {
             if fade.faded { 1.0 } else { mobile_tokens::menu_from_scale + (1.0 - mobile_tokens::menu_from_scale) * fade.k.shown(card_box) }
-          }), about=view::Pivot::At(arrow_now / card_w, if under { 0.0 } else { 1.0 }))
+          }), about=view::Pivot::At(pivot, if under { 0.0 } else { 1.0 }))
           // (card, arrow and content one compositing group, fading as one)
           .group_alpha(view::Live::By(fn() { fade.shown.shown(card_box) }))
           // (of glass where its subtree is drawn of it: glass to read words on, its veil and blur keeping them readable on
