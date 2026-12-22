@@ -70,7 +70,8 @@ and glyphs still read on the canvas); `canvas` (`CanvasTone::Standard`, `OledBla
 is vivid); `tab_bar` / `tab_labels` (`TabBarStyle::Floating` the capsule, `Docked` the system's bar; read once as the
 shell is made; `docked_tab`: `DockedTabSelection::InkTint` the library's, `FramedBox` the chosen glyph in a 42 × 36 frame
 of `selection_wash` ringed 2 in `selection_edge`, a crisp look's own 2pt line over the bar); `button_shape` (`Capsule`,
-`Rounded`: `key_corner`, `r_m` / `r_s`); `edge` (`MobileEdge::None`, `Subtle` a 1pt hairline of the ink 8% over the well
+`Rounded`: `key_corner`, `r_m` / `r_s`; every key of the page follows it: a `Button`, an `IconButton` unless `round`, a chip, a chosen
+segment, a stepper, a slid knob, a composer and its send key, an extended round action); `edge` (`MobileEdge::None`, `Subtle` a 1pt hairline of the ink 8% over the well
 (12% dark), beside a `Lifted` shadow for white cards on a white page, `Crisp`: `edge_crisp`, 2pt round a card or a field
 standing on what is not one); `finish` `Tactile3D` (a button on a hard lip of its own colour a near step down,
 `lip_darker` 0.084 chroma ×0.92, `lip_depth` 4, going down `lip_press` 3 into it pressed, drawn by `View::shadows`, no

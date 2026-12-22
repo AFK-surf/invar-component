@@ -439,7 +439,7 @@ is the look's (Layer B): `Native` is the default, a preset's `Roundness` moves t
 | `r_s` | 12 | 16 | 8 | `Xl` | compact: thumbnails, a lifted row, a tooltip (24 − 12) |
 | `r_xs` | 6 | 8 | 4 | `Sm` | small marks: a checkbox, a skeleton line |
 | capsule | `h / 2` | `h / 2` | `h / 2` | `Full` | what is pressed or chosen: buttons, chips, tags, segments, the tab bar, toasts, switches |
-| a rounded key (`MobileButtonShape::Rounded`) | 16 from 44 tall, 12 under | 20, 16 (never past `h / 2`: a 28 button 14) | 12, 8 | | a `Button`'s ground where the look says keys, in place of its capsule (`key_corner(th, h)`) |
+| a rounded key (`MobileButtonShape::Rounded`) | 16 from 44 tall, 12 under | 20, 16 (never past `h / 2`: a 28 button 14) | 12, 8 | | a `Button`'s, an `IconButton`'s, a chip's, a chosen segment's, a stepper's and a slid knob's ground where the look says keys, in place of its capsule (`key_corner(th, h)`) |
 
 `Theme::corner(r)` is a corner as the look draws it: from `r_s` to `r_l` moved by the whole step, so what stands an
 inset in from a moved corner stays concentric with it (`corner(concentric(r_l, 8)) == concentric(corner(r_l), 8)`);

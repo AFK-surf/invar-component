@@ -16,7 +16,10 @@ The rules below are of two kinds; tell them apart before changing anything.
 - **Layer A, engineering and the native floor (hard, every look).** Targets of `44pt` / `48dp`; one vertical scroll; no
   box in a box (a crisp look's line goes round a card or a field on the page, never round one inside another); HIG text styles; words that read (`theme_contrast_test`); liquid glass drawn in one
   atom; corners concentric, `r_sheet` / `r_display` and capsules as they are (a look's rounded keys are its buttons' own
-  shape, `key_corner`, never a roundness squaring a capsule); a finger followed `1:1` and its speed
+  shape, `key_corner`, never a roundness squaring a capsule; every key of a page is of one family: what is pressed as a
+  button, an `IconButton`, a chip, a chosen segment, a stepper, a slid knob, a composer's send, takes
+  `SurfaceRadius::Key` and in a tactile look its lip, `pressable_key_lip` / `key_stands`; a switch, a slider's knob, an
+  avatar and the floating tab bar with the round button beside it stay round); a finger followed `1:1` and its speed
   handed to the spring; every way interruptible, nothing laid out on a frame of motion or of a look switched
   (`laid == 0`), zero frames at rest; the four layers; tokens before values. No preset moves any of it, and there is no
   free `EdgeStyle` (`MobileEdge::Subtle` and `Crisp` are two fixed lines worked out of the well), no density shift, no `Instant` motion and no general `Card` on mobile.
