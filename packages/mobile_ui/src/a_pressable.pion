@@ -140,11 +140,21 @@ fn pressable_target(v : view::View) -> view::View {
   }
 }
 
-///| Whether the finger held on a target is still over it (`pressable_follow`), plus its live `able` predicate, kept on
-///| the target with its id, so a target inside another never reads the outer one's.
-let pressable_over_ctx : ui_context::Context[Option[(view::NodeId, signals::Signal[Bool], () -> Bool)]] = ui_context::Context::new(fn() {
-  None
-})
+///| What a target keeps (`pressable_follow_able`), with its id, so a target inside another never reads the outer one's:
+///| whether the finger held on it is still over it (`over`), its live `able`, and its hand-over to what it opens
+///| (`MenuMorph`): while it is turning into its menu or back, `held` the owner (the menu's node, one each opening) and
+///| how opaque the target is drawn then (`0 … 1`, read as it is drawn), `told` counting each change. None at rest: the
+///| target drawn whole.
+struct PressableKept {
+  id : view::NodeId
+  over : signals::Signal[Bool]
+  able : () -> Bool
+  told : signals::Signal[Int]
+  held : signals::Ref[Option[(view::NodeId, (view::View) -> Double)]]
+}
+
+///| One each target: a context costs a screen of controls as it opens, so what is kept of one goes in this.
+let pressable_kept_ctx : ui_context::Context[Option[PressableKept]] = ui_context::Context::new(fn() { None })
 
 ///| Tracks active sink ownership in an ancestor subtree `(face_id, target_id, active_descendants)` so nested pressables
 ///| or duplicate sink bindings never double-shrink a parent and child at the same time.
@@ -158,26 +168,12 @@ let pressable_presented_ctx : ui_context::Context[Option[(view::NodeId, view::Vi
   None
 })
 
-///| A target's hand-over to what it opens (`MenuMorph`): on the target with its id, what holds, while the target is
-///| turning into its menu or back, the owner (the menu's node, one each opening) and how opaque the target is drawn
-///| then (`0 … 1`, read as it is drawn), and a count told each time that changes. None at rest: the target drawn whole.
-let pressable_yield_ctx : ui_context::Context[Option[(view::NodeId, PressableYield)]] = ui_context::Context::new(fn() {
-  None
-})
-
-///| What a target holds of its hand-over: a count told each time it changes, and the owner and the opacity while it is
-///| handed over.
-struct PressableYield {
-  told : signals::Signal[Int]
-  held : signals::Ref[Option[(view::NodeId, (view::View) -> Double)]]
-}
-
 ///| How opaque `v` (a `Button`, an `IconButton`, a `Pressable`, or what `pressable` makes) is drawn as it hands over to
 ///| the menu it turned into (`menu_trigger_yield_bind`): `1` at rest. Followed: read it in a `view::Live::By`.
 pub fn menu_trigger_alpha(v : view::View) -> Double {
   let target = pressable_target(v)
-  match pressable_yield_ctx.untracked(target) {
-    Some((id, y)) if id == target.id() => {
+  match pressable_kept_ctx.untracked(target) {
+    Some(y) if y.id == target.id() => {
       let _ = y.told.get()
       match y.held.v {
         Some((_, f)) => f(v)
@@ -192,8 +188,8 @@ pub fn menu_trigger_alpha(v : view::View) -> Double {
 ///| `Button`, an `IconButton`, a `Pressable`, what `pressable` makes).
 pub fn menu_trigger_yields(v : view::View) -> Bool {
   let target = pressable_target(v)
-  match pressable_yield_ctx.untracked(target) {
-    Some((id, _)) => id == target.id()
+  match pressable_kept_ctx.untracked(target) {
+    Some(k) => k.id == target.id()
     None => false
   }
 }
@@ -203,8 +199,8 @@ pub fn menu_trigger_yields(v : view::View) -> Bool {
 ///| (a newer opening's hand-over never undone by an older one let go). Nothing on what is no target.
 pub fn menu_trigger_yield_bind(v : view::View, owner : view::NodeId, alpha : Option[(view::View) -> Double]) -> Unit {
   let target = pressable_target(v)
-  match pressable_yield_ctx.untracked(target) {
-    Some((id, y)) if id == target.id() =>
+  match pressable_kept_ctx.untracked(target) {
+    Some(y) if y.id == target.id() =>
     match alpha {
       Some(f) => {
         y.held.v = Some((owner, f))
@@ -229,17 +225,16 @@ pub fn menu_trigger_yield_bind(v : view::View, owner : view::NodeId, alpha : Opt
 ///| past the slop. Once per target; `able` lets a control that becomes disabled mid-press release immediately.
 fn pressable_follow_able(v : view::View, able : () -> Bool) -> Unit {
   let target = pressable_target(v)
-  match pressable_over_ctx.untracked(target) {
-    Some((id, over, _)) if id == target.id() => {
-      pressable_over_ctx.provide_is(target, Some((target.id(), over, able)))
+  match pressable_kept_ctx.untracked(target) {
+    Some(k) if k.id == target.id() => {
+      pressable_kept_ctx.provide_is(target, Some(PressableKept::{ ..k, able }))
       return
     }
     _ => ()
   }
-  focus_ring(target)
+  let ring = focus_ring_held(target, followed=true)
   let over = signals::signal(true)
-  pressable_over_ctx.provide_is(target, Some((target.id(), over, able)))
-  pressable_yield_ctx.provide_is(target, Some((target.id(), PressableYield::{ told: signals::signal(0), held: ui::ref_new(None) })))
+  pressable_kept_ctx.provide_is(target, Some(PressableKept::{ id: target.id(), over, able, told: signals::signal(0), held: ui::ref_new(None) }))
   let _ = target.claims(fn(dx : Double, dy : Double) -> Bool {
     let (x0, y0) = target.window_down_point()
     let now = target.finger_target(x0 + dx, y0 + dy)
@@ -248,9 +243,13 @@ fn pressable_follow_able(v : view::View, able : () -> Bool) -> Unit {
     }
     false
   })
-  target.reacts(fn() { target.pressed() }, fn(down : Bool) -> Unit {
-    if !down && !over.untracked() {
+  // (one reaction for both: let go, over it again; a key's focus on it, its ring)
+  target.reacts(fn() { (target.pressed(), target.focus_shown()) }, fn(now : (Bool, Bool)) -> Unit {
+    if !now.0 && !over.untracked() {
       over.set(true)
+    }
+    if now.1 {
+      focus_ring_first(target, ring)
     }
   }, at_start=false)
 }
@@ -258,8 +257,8 @@ fn pressable_follow_able(v : view::View, able : () -> Bool) -> Unit {
 ///|
 fn pressable_follow(v : view::View) -> Unit {
   let target = pressable_target(v)
-  match pressable_over_ctx.untracked(target) {
-    Some((id, _, _)) if id == target.id() => return
+  match pressable_kept_ctx.untracked(target) {
+    Some(k) if k.id == target.id() => return
     _ => pressable_follow_able(target, fn() { true })
   }
 }
@@ -268,8 +267,8 @@ fn pressable_follow(v : view::View) -> Unit {
 ///| scrolls, so a scroll flashes nothing) while the finger is still over it and the target remains enabled.
 pub fn pressable_held(by : view::View) -> Bool {
   let target = pressable_target(by)
-  let (over, able) = match pressable_over_ctx.get(target) {
-    Some((id, s, a)) if id == target.id() => (s.get(), a())
+  let (over, able) = match pressable_kept_ctx.get(target) {
+    Some(k) if k.id == target.id() => (k.over.get(), (k.able)())
     _ => (true, true)
   }
   target.press_shown() && over && able
