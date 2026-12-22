@@ -285,7 +285,8 @@ pub struct WaterfallIndex {
 }
 
 ///| A named span's words as its canvas draws them this frame: standing at `(x, y)` (`y` its lane's top), cut across to
-///| `cut` in their own terms (`None`: whole), in `ink`; `shown` false: out of sight, or with no room.
+///| `cut` in their own terms (`None`: whole), in `ink`; `shown` false: out of sight, or with no room. `name` is what they
+///| say.
 #derive(Eq)
 pub struct WaterfallWord {
   pub x : Double
@@ -293,11 +294,12 @@ pub struct WaterfallWord {
   pub cut : Option[(Double, Double)]
   pub ink : Int64
   pub shown : Bool
+  pub name : String
 }
 
 ///|
 pub fn waterfall_word_none() -> WaterfallWord {
-  WaterfallWord::{ x: 0.0, y: 0.0, cut: None, ink: 0L, shown: false }
+  WaterfallWord::{ x: 0.0, y: 0.0, cut: None, ink: 0L, shown: false, name: "" }
 }
 
 ///| One of the time axis' figures this frame: standing at `x` along the axis band, shown or not.
@@ -1192,8 +1194,8 @@ pub fn waterfall_build_batch(
             let into = need_conn && idx.parent_idx[si] >= 0
             let key = "\{si}"
             let word = fn(x : Double, room : Double, ink : Int64) {
-              let cut = if room < tw { Some((0.0, room)) } else { None }
-              span_words.push((key, WaterfallWord::{ x, y: ly, cut, ink, shown: true }))
+              let cut = if room < tw { Some((0.0, canvas_width_within(sp.label, ws.name, room))) } else { None }
+              span_words.push((key, WaterfallWord::{ x, y: ly, cut, ink, shown: true, name: sp.label }))
               lane_reach = wf_max(lane_reach, x + wf_min(tw, room))
             }
             if tw <= inner {
@@ -1325,6 +1327,9 @@ pub fn waterfall_lerp_viewport(a : WaterfallViewport, b : WaterfallViewport, t :
 ///| Single-node 240Hz O(log N + K)-virtualized waterfall / flamegraph / timeline atom (`a_waterfall_bar`).
 ///| Supports 1000+ spans with `laid == 0` during hover, drag pan, wheel zoom, keyboard nav, selection,
 ///| async empty->loaded viewport autofit, and `idle_2s == 0` at rest.
+///| `zoom_wheel`: a wheel turned over it zooms at the pointer; without it the wheel pans, and only one held with a key
+///| (a pinch among them) zooms, for a trace on a page that scrolls. A `viewport` changed is gone to on `vp_spring`, or at
+///| once where it `follows` what a hand holds (a slider): one to one, never behind it.
 #render_thread
 pub fn a_waterfall_bar(
   parent : view::View,
@@ -1334,6 +1339,7 @@ pub fn a_waterfall_bar(
   height? : Double,
   interactive~ : Bool = true,
   zoom_wheel~ : Bool = true,
+  follows~ : Bool = false,
   vp_spring~ : motion::Spec = waterfall_viewport_spring(),
   on_viewport_change~ : (WaterfallViewport) -> Unit = fn(_) { () },
   on_hover~ : (WaterfallHit) -> Unit = fn(_) { () },
@@ -1424,7 +1430,7 @@ pub fn a_waterfall_bar(
           if next != to_vp.untracked() {
             from_vp.v = current_vp_untracked()
             to_vp.set(next)
-            if signals::untracked(ui::reduced_motion) {
+            if follows || signals::untracked(ui::reduced_motion) {
               vp_way.put(1.0)
             } else {
               desktop_tokens::go_way_from(vp_way, canvas, 0.0, 1.0, vp_spring, lands=false)
@@ -1541,20 +1547,22 @@ pub fn a_waterfall_bar(
           Up | Off => drag_prev.v = None
         }
       }, whole=true)
-      .on_wheel(fn(wh : view::Wheel) -> Unit {
+      // (what moves nothing, the trace whole or at its end that way, goes on to what holds it: a page keeps scrolling)
+      .on_wheel_moves(fn(wh : view::Wheel) -> Bool {
         let sp = signals::untracked(spec)
         let idx = get_index(sp)
         let vp = current_vp_untracked()
         let w = room.width()
-        let h = room_h()
-        if zoom_wheel && wh.dy != 0.0 && (wh.mods != 0 || wh.dx == 0.0) {
-          let factor = wf_zoom_factor(wh.dy)
-          let next = waterfall_zoom_at(vp, idx, sp, w, wh.x, factor)
-          set_vp_direct(next)
+        let next = if wh.dy != 0.0 && (wh.mods != 0 || (zoom_wheel && wh.dx == 0.0)) {
+          waterfall_zoom_at(vp, idx, sp, w, wh.x, wf_zoom_factor(wh.dy))
         } else {
-          let next = waterfall_pan_by(vp, idx, sp, w, h, -wh.dx, -wh.dy)
-          set_vp_direct(next)
+          waterfall_pan_by(vp, idx, sp, w, room_h(), -wh.dx, -wh.dy)
         }
+        if next == vp {
+          return false
+        }
+        set_vp_direct(next)
+        true
       })
 
       canvas.reacts(fn() { canvas.pointed() }, fn(over : Bool) -> Unit {
@@ -1654,8 +1662,105 @@ pub fn a_waterfall_bar(
   }
 }
 
-///| The words of a waterfall over it: each named span's own (made as it is first named, up to `graph_wf_words_most`,
-///| kept and hidden while out of sight) on its lane, and the time axis' figures in the axis band, drawn in a fixed pool
+///| A trace's names as they are drawn: a pool of words, some for each name (`names[g]` has `counts[g]`), made as the data
+///| comes and never let go; a span in sight takes one of its name's and keeps it till it is out of sight.
+struct WaterfallNames {
+  names : Array[String]
+  counts : Array[Int]
+  at : Map[String, Int]
+  mut held : Map[String, String]
+}
+
+///|
+fn waterfall_names() -> WaterfallNames {
+  WaterfallNames::{ names: [], counts: [], at: Map::new(), held: Map::new() }
+}
+
+///| Room in the pool for `spans`' names: as many words for each as it names spans while all of them come to `most` at the
+///| most; past that an equal share each, those first named first. What is in it stays.
+fn WaterfallNames::hold(self : WaterfallNames, spans : Array[WaterfallSpan], most : Int) -> Unit {
+  let want : Array[Int] = Array::make(self.names.length(), 0)
+  let mut named = 0
+  for s in spans {
+    if s.label != "" {
+      named = named + 1
+      match self.at.get(s.label) {
+        Some(g) => want[g] = want[g] + 1
+        None => {
+          self.at.set(s.label, self.names.length())
+          self.names.push(s.label)
+          self.counts.push(0)
+          want.push(1)
+        }
+      }
+    }
+  }
+  let share = if named <= most || self.names.length() == 0 { most } else { most / self.names.length() }
+  let share = if share < 1 { 1 } else { share }
+  let mut all = 0
+  for c in self.counts {
+    all = all + c
+  }
+  for g in 0..<self.names.length() {
+    let to = if want[g] < share { want[g] } else { share }
+    while self.counts[g] < to && all < most {
+      self.counts[g] = self.counts[g] + 1
+      all = all + 1
+    }
+  }
+}
+
+///| `words` (by span) dealt to the pool (by its words, `"g:n"`): a span goes on with those it had, one come into sight
+///| takes some of its name's no other has; past them it goes unnamed.
+fn WaterfallNames::deal(self : WaterfallNames, words : Array[(String, WaterfallWord)]) -> Array[(String, WaterfallWord)] {
+  let out : Array[(String, WaterfallWord)] = []
+  let held : Map[String, String] = Map::new()
+  let taken : Map[String, Bool] = Map::new()
+  let fresh : Array[(String, WaterfallWord)] = []
+  for w in words {
+    match self.held.get(w.0) {
+      Some(k) if taken.get(k) is None => {
+        taken.set(k, true)
+        held.set(w.0, k)
+        out.push((k, w.1))
+      }
+      _ => fresh.push(w)
+    }
+  }
+  // (how far through each name's words the free ones have been looked for)
+  let from : Array[Int] = Array::make(self.names.length(), 0)
+  for w in fresh {
+    match self.at.get(w.1.name) {
+      Some(g) => {
+        while from[g] < self.counts[g] {
+          let k = "\{g}:\{from[g]}"
+          from[g] = from[g] + 1
+          if taken.get(k) is None {
+            taken.set(k, true)
+            held.set(w.0, k)
+            out.push((k, w.1))
+            break
+          }
+        }
+      }
+      None => ()
+    }
+  }
+  self.held = held
+  out
+}
+
+///| The keys of a name's words in the pool: `(g, n)`, name `g` with `n` of them.
+fn waterfall_name_keys(of : (Int, Int)) -> Array[String] {
+  let out : Array[String] = []
+  for n in 0..<of.1 {
+    out.push("\{of.0}:\{n}")
+  }
+  out
+}
+
+///| The words of a waterfall over it: its spans' names on their lanes, drawn from a pool (`WaterfallNames`,
+///| `graph_wf_words_most` in all) however long the trace, and the time axis' figures in the axis band, drawn in a fixed pool
 ///| of `graph_wf_tick_slots` slots (`waterfall_tick_slot`) however long the trace: a slot says another time only as
 ///| another figure comes to stand in it. Each frame they are dealt where they stand, their ink and how much of them is
 ///| cut away (`batch`, followed): a pan, a zoom, a scroll or a hover moves and fades them and lays nothing out.
@@ -1669,30 +1774,22 @@ fn wf_words(
 ) -> Unit {
   let init = signals::untracked(spec)
   let lane_h = init.lane_height
-  // (what each says, by key, dealt as the data changes; where each stands, dealt as the frame changes: both through
-  // a signal of each one's own)
-  let named = canvas.memo(fn() -> Array[(String, String)] {
-    let idx = index()
-    let out : Array[(String, String)] = []
-    for i in 0..<idx.spans.length() {
-      if idx.spans[i].label != "" {
-        out.push(("\{i}", idx.spans[i].label))
-      }
+  let pool = waterfall_names()
+  // (each name in the pool with how many words it has: told again only as the data brings more)
+  let named = canvas.memo(fn() -> Array[(Int, Int)] {
+    pool.hold(index().spans, desktop_tokens::graph_wf_words_most)
+    let out : Array[(Int, Int)] = []
+    for g in 0..<pool.names.length() {
+      out.push((g, pool.counts[g]))
     }
     out
   })
-  let keys_of = fn(xs : () -> Array[(String, String)]) -> () -> Array[String] {
-    fn() {
-      let out : Array[String] = []
-      for x in xs() {
-        out.push(x.0)
-      }
-      out
-    }
-  }
-  let spans = canvas_deal(canvas, fn() { batch().span_words }, waterfall_word_none())
-  let span_names = canvas_deal(canvas, named, "")
-  let span_keys = canvas_keys(canvas, keys_of(named), desktop_tokens::graph_wf_words_most)
+  // (where each stands, dealt as the frame changes, through a signal of each one's own)
+  let dealt = canvas.memo(fn() -> Array[(String, WaterfallWord)] {
+    let _ = named()
+    pool.deal(batch().span_words)
+  })
+  let spans = canvas_deal(canvas, dealt, waterfall_word_none())
   let ticks = canvas_deal(canvas, fn() { batch().tick_words }, waterfall_tick_none())
   // (which figure each slot says: kept as the slot is hidden, so a figure that comes back to its slot says nothing anew)
   let tick_figures = canvas_deal(canvas, fn() { batch().tick_figures }, -1)
@@ -1723,24 +1820,26 @@ fn wf_words(
   let figures = fn() { figures_c.get() }
   let strip = canvas.memo(fn() { figures().1.strip.line })
   let _ = canvas_words_layer(canvas, fn(layer : view::View) -> Unit {
-    layer.each(span_keys, fn(k : String) { k }, fn(row : view::View, key : signals::Signal[String]) -> Unit {
-      let k = key.untracked()
-      let st = spans.slot(k)
-      let name = span_names.slot(k)
-      let _ = motion_owns(row)
-      .over_at(view::Live::Is((Some(0.0), Some(0.0), None, None)))
-      .height(view::Live::Is(Some(lane_h)))
-      .lies_along(view::Live::Is(view::Lies::Middle))
-      .clips(view::Live::Is(true))
-      .cut_across(view::Live::By(fn() { st.get().cut }))
-      .drawn_off(view::Live::By(fn() {
-        let w = st.get()
-        (w.x, w.y)
-      }))
-      .alpha(view::Live::By(fn() { if st.get().shown { 1.0 } else { 0.0 } }))
-      let _ = canvas_label(row, text=fn() { name.get() }, style=desktop_tokens::graph_words_name, weight=desktop_tokens::w_medium, ink_by=fn() {
-        st.get().ink
-      }, lines=Lines::Clip)
+    layer.each(named, fn(g : (Int, Int)) { "\{g.0}" }, fn(group : view::View, of : signals::Signal[(Int, Int)]) -> Unit {
+      let name = pool.names[of.untracked().0]
+      let _ = group.over_at(view::Live::Is((Some(0.0), Some(0.0), None, None)))
+      group.each(fn() { waterfall_name_keys(of.get()) }, fn(k : String) { k }, fn(row : view::View, key : signals::Signal[String]) -> Unit {
+        let st = spans.slot(key.untracked())
+        let _ = motion_owns(row)
+        .over_at(view::Live::Is((Some(0.0), Some(0.0), None, None)))
+        .height(view::Live::Is(Some(lane_h)))
+        .lies_along(view::Live::Is(view::Lies::Middle))
+        .clips(view::Live::Is(true))
+        .cut_across(view::Live::By(fn() { st.get().cut }))
+        .drawn_off(view::Live::By(fn() {
+          let w = st.get()
+          (w.x, w.y)
+        }))
+        .alpha(view::Live::By(fn() { if st.get().shown { 1.0 } else { 0.0 } }))
+        let _ = canvas_label(row, text=fn() { name }, style=desktop_tokens::graph_words_name, weight=desktop_tokens::w_medium, ink_by=fn() {
+          st.get().ink
+        }, lines=Lines::Clip)
+      }, at_once=true)
     }, at_once=true)
     if init.axis_height > 0.0 {
       for k in tick_keys {
@@ -1807,6 +1906,7 @@ pub fn WaterfallBar(
   height? : Double,
   interactive~ : Bool = true,
   zoom_wheel~ : Bool = true,
+  follows~ : Bool = false,
   vp_spring~ : motion::Spec = waterfall_viewport_spring(),
   on_viewport_change~ : (WaterfallViewport) -> Unit = fn(_) { () },
   on_hover~ : (WaterfallHit) -> Unit = fn(_) { () },
@@ -1822,6 +1922,7 @@ pub fn WaterfallBar(
     height?=height,
     interactive~,
     zoom_wheel~,
+    follows~,
     vp_spring~,
     on_viewport_change~,
     on_hover~,
