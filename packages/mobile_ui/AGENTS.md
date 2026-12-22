@@ -121,7 +121,8 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
 - Whatever is pressed shows it while held (a sink, a wash), but one of a group that only chooses (a segment, a scope, a
   range, a month): its chosen ground setting out as the finger lifts is the answer.
 - The keyboard and the screen reader come from the shared pieces, never a component's own (`docs/mobile/GESTURES.md`):
-  `adjustable` a value along a range, `choice_group` one of a few, `menu_keys` / `menu_item` a menu, `TabPage` a tab's
+  `adjustable` a value along a range, `choice_group` one of a few, `menu_keys` / `menu_item` a menu (its keys, not its look: the
+  attach menu's rows and an edit menu's actions are drawn their own way), `TabPage` a tab's
   page. A component's own keys are `on_focused_key` (its keys only while the focus is in it); `on_key` is the whole
   window's (`scripts/check_mobile_arch.py`: `WINDOW_KEY`): an overlay's Escape (`base.pion`), a docked window's and an
   open action button's, no other. A menu mounted as it opens takes the focus and gives it back as it goes
