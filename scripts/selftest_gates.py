@@ -6,6 +6,8 @@ Runs:
   2. `scripts/selftest_mobile_gates.py` (all Mobile layer, arch, showcase, hygiene, and CLI checks)
   3. Monorepo-level adversarial tests:
      - `check_cross_paradigm.py`: direct/alias/transitive neutral-bridge RED, no-.git retired repo RED, comments & playground GREEN
+     - `check_arch.py`: the system read past `platform.pion` of either library's tokens is RED, called or handed on; there,
+       in a comment, in a test GREEN
      - `check_hygiene.py`: index/HEAD rejects "open", legacy-mobile-tip ancestor allows "open", GitHub refs/pull/N/merge
        PR commit with "open" is RED, all history rejects "iconists"
      - `check_invar_rev.py`: residual external `AFK-surf/invar-mobile` (with or without `.git`) in manifest or lock is RED
@@ -29,6 +31,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import check_arch
 import check_color
 import check_cross_paradigm
 import check_doc_colors
@@ -163,6 +166,34 @@ def test_cross_paradigm_gate():
         })
         rc, out = run_cross(root)
         assert rc == 1 and "[DEP_CROSS_PARADIGM]" in out, f"expected no-.git retired repo RED:\n{out}"
+
+
+def test_platform_read_gate():
+    read = 'import "ui"\npub fn seen() -> Int { ui::platform() + ui::keys_system() }\n'
+    for side in ("desktop", "mobile"):
+        green = {
+            f"packages/{side}_tokens/src/platform.pion": read,
+            f"packages/{side}_ui/src/a_key.pion": f"// (never `ui::platform()` here)\npub fn key() -> Int {{ {side}_tokens::platform_now() }}\n",
+            f"packages/{side}_ui/src/a_key_test.pion": read,
+        }
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write_tree(root, green)
+            assert check_arch.platform_read_faults(str(root), side) == [], f"{side}: expected the one reader GREEN"
+        for rel, body, n in (
+            (f"packages/{side}_tokens/src/kbd.pion", read, 2),
+            (f"packages/{side}_ui/src/platform.pion", read, 2),
+            (f"packages/{side}_pages/src/home.pion", "pub fn home() -> Int { signals::untracked(ui::platform) }\n", 1),
+        ):
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                write_tree(root, {**green, rel: body})
+                faults = check_arch.platform_read_faults(str(root), side)
+                assert len(faults) == n and all(f"[PLATFORM_READ] {rel}:" in f for f in faults), f"expected {rel} RED:\n{faults}"
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = check_arch.check_arch(root=str(root), scope=side)
+                assert rc == 1 and "[PLATFORM_READ]" in buf.getvalue(), f"expected check_arch to fail:\n{buf.getvalue()}"
 
 
 def test_unified_hygiene_merge_history():
@@ -501,6 +532,7 @@ def main():
         ("one OKLCH palette (COLOR_PALETTE_DRIFT, COLOR_HEX)", test_color_gate),
         ("doc colours (DOC_COLOR_STALE, _UNKNOWN, _LOST, _RATIO, --write)", test_doc_color_gate),
         ("cross-paradigm isolation (DEP_CROSS_PARADIGM, aliases, transitive bridge, no-.git)", test_cross_paradigm_gate),
+        ("the system read in one file of each library (PLATFORM_READ)", test_platform_read_gate),
         ("unified hygiene merge history (legacy tip, refs/pull/N/merge RED, iconists RED)", test_unified_hygiene_merge_history),
         ("invar_rev forbids retired invar-mobile (with and without .git)", test_invar_rev_forbids_retired_mobile_git),
         ("gates.sh --scope / --changed-from CLI & derive_scope (--no-renames)", test_gates_scope_cli_and_derive_scope),

@@ -2,12 +2,15 @@
 """Unified architecture gate orchestrator for invar-component (Desktop + Mobile).
 
 Always runs `scripts/check_cross_paradigm.py` (zero-waiver Desktop/Mobile isolation), then dispatches to
-`scripts/check_desktop_arch.py` and/or `scripts/check_mobile_arch.py` according to `--scope`.
+`scripts/check_desktop_arch.py` and/or `scripts/check_mobile_arch.py` according to `--scope`. What both libraries are
+held to alike is here, once: the system is read in one file of each, `platform.pion` of its tokens (`PLATFORM_READ`: any
+other `ui::platform` or `ui::keys_system` in tokens, components or pages; a component asks `platform_now`).
 
 usage: python3 scripts/check_arch.py [--scope all|desktop|mobile] [--root DIR]
 """
 import argparse
 import os
+import re
 import sys
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -19,6 +22,23 @@ import check_desktop_arch as d_arch
 import check_mobile_arch as m_arch
 
 ROOT = os.path.dirname(SCRIPT_DIR)
+PLATFORM_READ_RE = re.compile(r"\bui::(?:platform|keys_system)\b")
+
+
+def platform_read_faults(root, side):
+    faults = []
+    for pkg in (f"{side}_tokens", f"{side}_ui", f"{side}_pages"):
+        for name, rel, path in d_arch.cl.sources(f"packages/{pkg}/src", root=root):
+            if pkg == f"{side}_tokens" and name == "platform.pion":
+                continue
+            stripped = d_arch.cl.read_stripped(path)
+            for m in PLATFORM_READ_RE.finditer(stripped):
+                lineno = stripped[: m.start()].count("\n") + 1
+                faults.append(
+                    f"[PLATFORM_READ] {rel}:{lineno}: `{m.group(0)}` read here; the system is `{side}_tokens::platform_now(v)` "
+                    f"(read in `{side}_tokens/src/platform.pion` alone)"
+                )
+    return faults
 
 
 def check_arch(root=ROOT, scope="all"):
@@ -31,6 +51,11 @@ def check_arch(root=ROOT, scope="all"):
     if scope in ("all", "mobile"):
         if m_arch.check_arch(root=root) != 0:
             rc = 1
+    for side in ("desktop", "mobile"):
+        if scope in ("all", side):
+            for f in platform_read_faults(root, side):
+                print("check_arch: " + f)
+                rc = 1
     return rc
 
 
