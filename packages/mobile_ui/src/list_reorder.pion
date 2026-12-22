@@ -142,6 +142,54 @@ let list_reorder_window_threshold : Int = 40
 ///| Overscan rows mounted above and below the visible window.
 let list_reorder_window_buf : Int = 4
 
+///| The key of the `nth` row (`0` the first) called `title`: rows of one name are told apart by which of them they are.
+fn list_reorder_key(title : String, nth : Int) -> String {
+  "\{nth} \{title}"
+}
+
+///| The title of the row `key`.
+fn list_reorder_title(key : String) -> String {
+  let mut i = 0
+  while i < key.length() && key.code_unit_at(i).to_int() != 0x20 {
+    i = i + 1
+  }
+  key.slice(i + 1, key.length())
+}
+
+///| The keys of rows called `titles`, in order, each its own however many share a name. A title takes the keys it has in
+///| `was` (the order shown) in the order they stand there, so rows of one name put in another order keep the rows that
+///| show them; one more of it takes a key of its own.
+fn list_reorder_keyed(was : Array[String], titles : Array[String]) -> Array[String] {
+  let had : Map[String, Array[String]] = Map::new()
+  for k in was {
+    let title = list_reorder_title(k)
+    match had.get(title) {
+      Some(ks) => ks.push(k)
+      None => had.set(title, [k])
+    }
+  }
+  let taken : Map[String, Int] = Map::new()
+  let out : Array[String] = []
+  for title in titles {
+    let i = taken.get(title).unwrap_or(0)
+    taken.set(title, i + 1)
+    let ks = had.get(title).unwrap_or([])
+    if i < ks.length() {
+      out.push(ks[i])
+    } else {
+      // (a number none of its name has: past how many there are, unless one gone left a gap)
+      let mut nth = i
+      while ks.contains(list_reorder_key(title, nth)) {
+        nth = nth + 1
+      }
+      ks.push(list_reorder_key(title, nth))
+      had.set(title, ks)
+      out.push(ks[i])
+    }
+  }
+  out
+}
+
 ///| One row's live handles kept by `ReorderList` so slot updates and long-press hit testing run without per-row global
 ///| signal subscriptions.
 struct ListReorderRow {
@@ -153,7 +201,7 @@ struct ListReorderRow {
   fall_back : () -> Unit
 }
 
-///| A grey group of rows to put in order: `items` by their titles (each title one row, its key), `icon` a row's glyph
+///| A grey group of rows to put in order: `items` by their titles (each a row, two of one name too), `icon` a row's glyph
 ///| and `badge` its count (`""`: none), by title. Dropping a row tells `on_move(from, to)`; the list shows the new order
 ///| at once and keeps to `items` as it changes.
 #render_thread
@@ -189,7 +237,7 @@ fn list_reorder_in(
     let rh = mobile_tokens::well_row_h
     // (the order shown: `items`, or a drop's ahead of it; a memoized `key -> index` map rebuilt only when `order`
     // changes; the row held, where it currently stands in `order`, where it would land, and its drag position)
-    let init_items = signals::untracked(items)
+    let init_items = list_reorder_keyed([], signals::untracked(items))
     let order = signals::signal(init_items)
     let last_slot : signals::Signal[Double] = signals::broadcast_signal((if init_items.length() > 0 { init_items.length() - 1 } else { 0 }).to_double())
     let index_map = signals::computed_ref(fn(_prev : Option[Map[String, Int]]) -> Map[String, Int] {
@@ -446,7 +494,8 @@ fn list_reorder_in(
       pressed_long.v = false
       hold(None)
     }
-    w.reacts(items, fn(now : Array[String]) -> Unit {
+    w.reacts(items, fn(titles : Array[String]) -> Unit {
+      let now = list_reorder_keyed(order.untracked(), titles)
       if now == order.untracked() {
         return
       }
@@ -550,6 +599,7 @@ fn list_reorder_in(
     })
     w.each(mounted_keys, fn(k : String) -> String { k }, at_once=true, fn(row : view::View, item : signals::Signal[String]) -> Unit {
       let key = item.untracked()
+      let title = list_reorder_title(key)
       let way = motion::NodeWay::new(slot_for(key))
       let lifted = fn() { lifting.has(key) }
       let lift = mobile_tokens::way_on(row, lifted, spec=mobile_tokens::m_press)
@@ -774,7 +824,7 @@ fn list_reorder_in(
       })
       // (the row itself, a well's `Row` in this node, its grip taking a drag the moment the finger goes down)
       let grip = RowGrip::new(
-        label=fn() { "Reorder " + item.get() },
+        label=fn() { "Reorder " + title },
         on_drag=fn(d : view::Drag) -> Unit {
           match d.kind {
             view::DragIs::Down => if held.v is None { take(d.wy) }
@@ -784,16 +834,16 @@ fn list_reorder_in(
           }
         },
         badge?=match badge {
-          Some(f) => Some(list_count_kind(fn() { f(item.get()) }))
+          Some(f) => Some(list_count_kind(fn() { f(title) }))
           None => None
         },
         on_made=fn(g) { grip_of.v = Some(g) },
       )
       let lead = match icon {
-        Some(f) => Leading::Glyph(f(key), Ink::Primary)
+        Some(f) => Leading::Glyph(f(title), Ink::Primary)
         None => Leading::NoLead
       }
-      let _ = as_row(row, title=fn() { item.get() }, leading=lead, trailing=Trailing::Grip(grip), density=RowDensity::Well)
+      let _ = as_row(row, title=fn() { title }, leading=lead, trailing=Trailing::Grip(grip), density=RowDensity::Well)
       // (the cut over every row but the first, gone while it is lifted: from the words' column the row says (every
       // row of the group led alike, so the upper row's start is this one's, wherever the rows are put), drawn last)
       separator_over(row, inset=SeparatorInset::Text, tone=SeparatorTone::Cut, ink_shown=fn() {
