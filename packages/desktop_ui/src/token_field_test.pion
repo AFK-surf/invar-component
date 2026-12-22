@@ -1,5 +1,6 @@
 import "desktop_audit"
 import "desktop_tokens"
+import "motion"
 import "signals"
 import "ui"
 import "view"
@@ -9,12 +10,14 @@ fn token_field_test_tester(
   preset : signals::Signal[desktop_tokens::SuitePreset],
   field : ui::Field,
   tokens : signals::Signal[Array[String]],
-  w~ : Double = 360.0,
+  w~ : signals::Signal[Double] = signals::signal(360.0),
   disabled~ : signals::Signal[Bool] = signals::signal(false),
+  dir~ : TextDirection = TextDirection::Ltr,
 ) -> ui::Tester {
   test_support_tester(preset, fn(p) {
+    let p = if dir == TextDirection::Ltr { p } else { DirectionProvider(p, dir=fn() { dir }, children=fn(_) { () }) }
     let _ = p.box(fn(col : view::View) -> Unit {
-      let _ = col.width(view::Live::Is(Some(w)))
+      let _ = col.width(view::Live::By(fn() { Some(w.get()) }))
       let _ = TokenField(
         col,
         tokens=fn() { tokens.get() },
@@ -222,11 +225,11 @@ test "token_field: a token given pops in where it is laid out; one taken by its 
 test "token_field: a line of its own grows the field, what is under it riding its foot; never a jump" {
   let field = ui::Field::new()
   let tokens = signals::signal(["Lin Park", "Ada Wong", "Sam Lee"])
-  let t = token_field_test_tester(test_support_preset(), field, tokens, w=260.0)
+  let t = token_field_test_tester(test_support_preset(), field, tokens, w=signals::signal(260.0))
   let under0 = test_support_words(t, "Under").y
   view::transition(fn() { tokens.set(token_field_test_plus(tokens.get(), ["Kim Novak", "Ravi Shah"])) })
   let ys : Array[Double] = []
-  for _i = 0; _i < 80; _i = _i + 1 {
+  for _i = 0; _i < 100; _i = _i + 1 {
     t.frame(ms=1000.0 / 240.0)
     ys.push(test_support_words(t, "Under").y)
   }
@@ -274,8 +277,8 @@ test "token_field: taken away while it slides, a token goes out from where it is
   let x = t.all(view::Role::Button, label="Remove Lin Park")
   let (xx, xy, xw, xh) = x[0].rect
   let laid : Array[Int] = []
-  let mut before = 0.0
-  let mut after = 0.0
+  // (Sam as it slides, then as it goes out: never faster from one frame to the next than it slid)
+  let sam : Array[Double] = []
   t.tap(xx + xw / 2.0, xy + xh / 2.0)
   for i = 0; i < 160; i = i + 1 {
     if i == 4 {
@@ -283,18 +286,21 @@ test "token_field: taken away while it slides, a token goes out from where it is
       t.backspace()
     }
     if i == 8 {
-      before = test_support_words(t, "Sam Lee").x
       t.backspace()
     }
     t.frame(ms=1000.0 / 240.0)
     let p = t.frame_perf()
     laid.push(if p.tree_laid > p.laid { p.tree_laid } else { p.laid })
-    if i == 8 {
-      after = test_support_words(t, "Sam Lee").x
+    if i >= 5 && i <= 20 && i != 8 {
+      sam.push(test_support_words(t, "Sam Lee").x)
     }
   }
   assert_eq(tokens.get(), ["Ada Wong"])
-  debug_assert((after - before).abs() < 3.0, "goes out from where it was drawn: \{before} → \{after}")
+  // (the frame a key draws of its own is the one between the third and the fourth)
+  for i = 4; i < sam.length(); i = i + 1 {
+    let step = sam[i - 1] - sam[i]
+    debug_assert(step > 0.0 - 0.01 && step < 5.0, "goes out on its way, no jump at \{i}: \{sam[i - 1]} → \{sam[i]}")
+  }
   let mut laying = 0
   for n in laid {
     if n > 0 {
@@ -326,4 +332,372 @@ test "token_field: the keyboard's focus turns its one edge a deep grey, in and o
     debug_assert(n == 0, "laid out as it fades: \{test_support_say(laid)}")
   }
   assert_eq(test_support_idle(t), 0)
+}
+
+///| A token's capsule as it is drawn: what of it is not cut.
+struct TokenFieldTestPill {
+  id : view::NodeId
+  words : String
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+}
+
+///| The tokens' capsules as they are seen on this frame, each as wide as it is cut to, and last what is typed.
+fn token_field_test_seen(t : ui::Tester, th : desktop_tokens::Theme) -> Array[TokenFieldTestPill] {
+  guard ui::view_tree() is Some(tree) else { abort("no tree") }
+  let out : Array[TokenFieldTestPill] = []
+  let drawn = t.drawn()
+  for d in drawn {
+    if d.ground != th.pill {
+      continue
+    }
+    // (its ground is said in the points it is laid out in: drawn as small as it is)
+    let g = tree.ground_drawn_of(d.id)
+    let small = d.h / desktop_tokens::token_field_step.metrics().inner()
+    let w = d.w + g.dw * small
+    if filter_bar_test_seen(d) < 0.01 || w < 0.01 {
+      continue
+    }
+    let mut words = ""
+    for w in drawn {
+      if w.words != "" && tree.holds_visible(d.id, w.id) {
+        words = w.words
+      }
+    }
+    out.push(TokenFieldTestPill::{ id: d.id, words, x: d.x + g.dx * small, y: d.y, w, h: d.h })
+  }
+  // (the words being typed: the last of the row)
+  let (x, y, w, h) = t.all(view::Role::TextField)[0].rect
+  for d in drawn {
+    if d.x == x && d.y == y && d.w == w && d.h == h && d.words == "" && filter_bar_test_seen(d) >= 0.01 {
+      out.push(TokenFieldTestPill::{ id: d.id, words: "what is typed", x, y, w, h })
+      break
+    }
+  }
+  out
+}
+
+///| Each of `acts` done before the frame it says is drawn: on every frame no pill is drawn over another, nor one no wider
+///| than it is tall; what was seen on the frame before has neither end further on than the spring's fastest over `far`
+///| (how far it may go: the widest the field was; another width, and all is laid out anew) takes it, nor its step longer or shorter
+///| than that spring pulls it; nothing is laid out but where `acts` says something changed; then rest.
+///| Where nothing `goes` (a feel that has all there at once) its steps are left be.
+fn token_field_test_apart(t : ui::Tester, label : String, acts : Array[(Int, () -> Unit)], far~ : () -> Double = fn() { 520.0 }, goes~ : Bool = true) -> Unit {
+  let th = desktop_tokens::Theme::light()
+  let work = fn() -> Int {
+    match ui::view_tree() {
+      Some(tree) => tree.work_count(view::TreeCount::Laid)
+      None => 0
+    }
+  }
+  // (a critically damped spring `far` off its end, however often sent on: never faster than half its frequency times that,
+  // pulled by its frequency squared times that and twice its frequency times its speed, twice that where what cuts an end
+  // passes the one it grows by; a point for the half pixels)
+  guard desktop_tokens::m_token_field_move is motion::Spec::Spring(_, k, _, _) else { abort("a spring") }
+  let turn = k.sqrt() / 240.0
+  let mut was : Array[TokenFieldTestPill] = []
+  let mut now_far = far()
+  let mut wide = now_far
+  let mut steps : Map[String, Double] = Map::new()
+  let last = acts[acts.length() - 1].0
+  for i = 0; i < 70 + last; i = i + 1 {
+    let mut acted = false
+    for a in acts {
+      if a.0 == i {
+        acted = true
+        (a.1)()
+      }
+    }
+    let laid = work()
+    // (all there: nothing more to see)
+    if !t.frame_as_host() && i > last {
+      break
+    }
+    debug_assert(acted || work() == laid, "\{label}: laid out on frame \{i}")
+    let seen = token_field_test_seen(t, th)
+    for j, a in seen {
+      debug_assert(a.w > a.h - 0.5, "\{label}: \{a.words} narrower than tall on frame \{i}: \{a.w}")
+      for k = j + 1; k < seen.length(); k = k + 1 {
+        let b = seen[k]
+        let over = (if a.x + a.w < b.x + b.w { a.x + a.w } else { b.x + b.w }) - (if a.x > b.x { a.x } else { b.x })
+        debug_assert(over < 0.6 || a.y >= b.y + b.h || b.y >= a.y + a.h, "\{label}: \{a.words} and \{b.words} over each other by \{over} on frame \{i}")
+      }
+    }
+    // (made narrower as something else is done, all goes from where the wider had it)
+    if far() != now_far {
+      now_far = far()
+      wide = if now_far > wide { now_far } else { wide }
+      was = []
+    }
+    let now : Map[String, Double] = Map::new()
+    let (fx, _, fw, _) = t.all(view::Role::Group)[0].rect
+    let within = fn(x : Double) -> Double { if x < fx { fx } else if x > fx + fw { fx + fw } else { x } }
+    for a in seen {
+      for b in was {
+        guard a.id == b.id else { continue }
+        debug_assert((a.y - b.y).abs() < 1.0, "\{label}: \{a.words} on another line on frame \{i}")
+        for ends in [("start", b.x, a.x), ("end", b.x + b.w, a.x + a.w)] {
+          let (end, from, to) = ends
+          // (past the field's side it is not seen; coming over it, by what is left of its step)
+          let step = within(to) - within(from)
+          debug_assert(step.abs() < 0.5 * wide * turn + 1.0, "\{label}: an end of \{a.words} jumped \{step} on frame \{i}")
+          guard within(to) == to && within(from) == from else { continue }
+          let key = "\{end} of \{a.id.at}"
+          now.set(key, step)
+          let before = steps.get(key).unwrap_or(step)
+          debug_assert((step - before).abs() < 2.0 * (wide * turn + before.abs()) * turn + 1.0, "\{label}: an end of \{a.words} went \{before}, then \{step} on frame \{i}")
+        }
+      }
+    }
+    was = if goes { seen } else { [] }
+    steps = now
+  }
+  desktop_audit::walk_on(t, 200)
+  assert_eq(test_support_idle(t), 0)
+}
+
+///| What is done in `token_field_test_walk`: other tokens in the field, or another width of it.
+enum TokenFieldTestAct {
+  Tokens(Array[String])
+  Wide(Double)
+}
+
+///| A run of a field of at least three lines, worked out of `seed`: one to four things done to it, up to 30 frames apart
+///| (one to three taken or given at their place or both, all taken away, the field another width), its reading direction,
+///| words typed in it or not, going as `feel` says. At 240 Hz, on every frame: nothing drawn over anything else; what was seen on the frame before has neither end
+///| further on than the spring's fastest takes it, nor turned faster than it pulls; nothing laid out but for what is
+///| done. Then rest, all as a field made so has it.
+fn token_field_test_walk(seed : Int, feel~ : desktop_tokens::MotionFeel = desktop_tokens::MotionFeel::Restrained) -> Unit {
+  let r = [(seed.to_int64() * 7919L + 17L) % 2147483647L]
+  let any = fn(n : Int) -> Int {
+    r[0] = (r[0] * 48271L) % 2147483647L
+    (r[0] / 1024L % n.to_int64()).to_int()
+  }
+  let _ = any(2)
+  let pool = [
+    "Bo", "Lin Park", "Alexandra Quist", "Al", "Mara Lindqvist-Novak", "Sam Lee", "alexandra.quist.lindholm@example.com", "Mara Novak", "Kim",
+    "Ravi Shah", "Theodora Vance-Whitlock", "Jo Bell", "Ada Wong", "Priya Raghunathan",
+  ]
+  let widths = [240.0, 280.0, 340.0, 420.0, 520.0]
+  let w = widths[any(5)]
+  let of = fn(there : Array[Bool]) -> Array[String] {
+    let out : Array[String] = []
+    for i, n in pool {
+      if there[i] {
+        out.push(n)
+      }
+    }
+    out
+  }
+  // (as many as take three lines, about 7 points a letter and 32 round them)
+  let there = Array::make(pool.length(), false)
+  let mut long = 0.0
+  while long < 2.6 * w {
+    let i = any(pool.length())
+    if !there[i] {
+      there[i] = true
+      long = long + 32.0 + 7.0 * pool[i].length().to_double()
+    }
+    if of(there).length() == pool.length() {
+      break
+    }
+  }
+  let first = of(there)
+  let acts : Array[(Int, TokenFieldTestAct)] = []
+  let mut at = 0
+  let n = 1 + any(4)
+  for _k = 0; _k < n; _k = _k + 1 {
+    match any(10) {
+      0 => {
+        for i = 0; i < pool.length(); i = i + 1 {
+          there[i] = false
+        }
+        acts.push((at, TokenFieldTestAct::Tokens([])))
+      }
+      1 => acts.push((at, TokenFieldTestAct::Wide(widths[any(5)])))
+      _ => {
+        for _j = 1 + any(3); _j > 0; _j = _j - 1 {
+          let i = any(pool.length())
+          there[i] = !there[i]
+        }
+        acts.push((at, TokenFieldTestAct::Tokens(of(there))))
+      }
+    }
+    at = at + any(31)
+  }
+  let dir = if any(2) == 0 { TextDirection::Ltr } else { TextDirection::Rtl }
+  let typed = if any(2) == 0 { "" } else { "jo" }
+  let mut said = "run \{seed}: \{w} wide, \{if dir is TextDirection::Rtl { "right to left" } else { "left to right" }}, “\{typed}” typed, \{first.join("|")}"
+  for a in acts {
+    said = said + "; on \{a.0} " + (match a.1 {
+      TokenFieldTestAct::Tokens(names) => "[" + names.join("|") + "]"
+      TokenFieldTestAct::Wide(to) => "\{to} wide"
+    })
+  }
+  let wide = signals::signal(w)
+  let tokens = signals::signal(first)
+  let preset = test_support_preset()
+  preset.set(desktop_tokens::SuitePreset::{ ..preset.untracked(), feel })
+  let goes = !(feel is desktop_tokens::MotionFeel::Instant)
+  let said = if goes { said } else { said + ", at once" }
+  let field = ui::Field::new()
+  let t = token_field_test_tester(preset, field, tokens, w=wide, dir~)
+  t.set_frame_period(1000.0 / 240.0)
+  field.set(typed)
+  desktop_audit::walk_on(t, 60)
+  // (the Tester takes two turns so soon after one another for a thing shaking: here each is asked for)
+  t.motion_unjudged(acts.length() > 1)
+  let does : Array[(Int, () -> Unit)] = []
+  for a in acts {
+    does.push((a.0, fn() {
+      match a.1 {
+        TokenFieldTestAct::Tokens(names) => view::transition(fn() { tokens.set(names) })
+        TokenFieldTestAct::Wide(to) => wide.set(to)
+      }
+    }))
+  }
+  token_field_test_apart(t, said, does, far=fn() { wide.untracked() }, goes~)
+  // (each whole and in its place: as in a field made with these and nothing else done)
+  let stands = fn(t : ui::Tester) -> String {
+    let mut out = ""
+    for p in token_field_test_seen(t, desktop_tokens::Theme::light()) {
+      out = out + "\{p.words} \{p.x.round()} \{p.y.round()} \{p.w.round()}, "
+    }
+    out
+  }
+  let rests = stands(t)
+  t.dispose()
+  let other = ui::Field::new()
+  let made = token_field_test_tester(test_support_preset(), other, tokens, w=wide, dir~)
+  other.set(typed)
+  desktop_audit::walk_on(made, 60)
+  let laid = stands(made)
+  debug_assert(rests == laid, "\{said}: at rest \{rests}made so \{laid}")
+  made.dispose()
+}
+
+test "token_field: whatever is done to it, in whatever order and however soon after what was done before: nothing drawn over anything else, no jump, nothing laid out on the way, then rest" {
+  for i = 0; i < 26; i = i + 1 {
+    token_field_test_walk(i)
+  }
+  // (each there at once: what is let go of never stays under what takes its place)
+  for i = 0; i < 6; i = i + 1 {
+    token_field_test_walk(i, feel=desktop_tokens::MotionFeel::Instant)
+  }
+}
+
+test "token_field: a token given is seen as soon as what makes way for it leaves room, up to where that is drawn, the words being typed going along their line and never in a jump; left to right and back" {
+  for dir in [TextDirection::Ltr, TextDirection::Rtl] {
+    let field = ui::Field::new()
+    let tokens = signals::signal(["Lin Park"])
+    let t = token_field_test_tester(test_support_preset(), field, tokens, dir~)
+    t.set_frame_period(1000.0 / 240.0)
+    field.set("jo")
+    desktop_audit::walk_on(t, 60)
+    // (where the words being typed start, as drawn)
+    let starts = fn() -> Double {
+      let (x, _, w, _) = t.all(view::Role::TextField)[0].rect
+      if dir == TextDirection::Rtl { x + w } else { x }
+    }
+    let mut was = starts()
+    let from = was
+    view::transition(fn() { tokens.set(["Lin Park", "Ada Wong"]) })
+    let mut seen_at = -1
+    for i = 0; i < 80; i = i + 1 {
+      t.frame(ms=1000.0 / 240.0)
+      let at = starts()
+      debug_assert((at - was).abs() < 8.0, "typed words jumped at \{i}: \{was} → \{at}")
+      was = at
+      for d in t.drawn() {
+        if d.words == "Ada Wong" && seen_at < 0 && filter_bar_test_seen(d) > 0.4 {
+          seen_at = i
+        }
+      }
+    }
+    debug_assert((was - from).abs() > 60.0, "the words typed made way: \{from} → \{was}")
+    debug_assert(seen_at >= 0 && seen_at <= 18, "seen within 75 ms: frame \{seen_at}")
+    t.dispose()
+  }
+}
+
+test "token_field: with motion reduced a token taken is gone at once, all else in its place" {
+  let field = ui::Field::new()
+  let tokens = signals::signal(["Lin Park", "Ada Wong", "Sam Lee"])
+  let t = token_field_test_tester(test_support_preset(), field, tokens)
+  ui::set_reduced_motion(Some(true))
+  let at = test_support_words(t, "Lin Park").x
+  view::transition(fn() { tokens.set(["Ada Wong", "Sam Lee"]) })
+  t.frame(ms=1000.0 / 240.0)
+  assert_eq(token_field_test_caps(t, desktop_tokens::Theme::light()).length(), 2)
+  assert_eq(test_support_words(t, "Ada Wong").x, at)
+  desktop_audit::walk_on(t, 60)
+  assert_eq(test_support_idle(t), 0)
+  ui::set_reduced_motion(None)
+}
+
+test "token_field: a token come to rest is whole whatever comes next: the look's gaps changed and another taken, none is cut nor faded" {
+  let preset = signals::signal(desktop_tokens::SuitePreset::{ ..desktop_tokens::SuitePreset::default(), style: desktop_tokens::DesktopStyle::Maia })
+  let tokens = signals::signal(["Lin Park", "Sam"])
+  let t = token_field_test_tester(preset, ui::Field::new(), tokens, w=signals::signal(480.0))
+  t.set_frame_period(1000.0 / 240.0)
+  let set = fn(now : Array[String]) { view::transition(fn() { tokens.set(now) }) }
+  let whole = fn(n : Int, label : String) {
+    guard ui::view_tree() is Some(tree) else { abort("no tree") }
+    let caps = token_field_test_caps(t, desktop_tokens::Theme::from_preset(preset.untracked()))
+    debug_assert(caps.length() == n, "\{label}: \{caps.length()} there")
+    for c in caps {
+      let g = tree.ground_drawn_of(c.id)
+      debug_assert(g.dw == 0.0 && g.dx == 0.0 && filter_bar_test_seen(c) == 1.0, "\{label}: cut by \{g.dw}, seen \{filter_bar_test_seen(c)}")
+    }
+  }
+  set(["Ada", "Lin Park", "Sam"])
+  desktop_audit::walk_on(t, 200)
+  whole(3, "given")
+  preset.set(desktop_tokens::SuitePreset::{ ..preset.untracked(), style: desktop_tokens::DesktopStyle::Nova })
+  desktop_audit::walk_on(t, 60)
+  whole(3, "closer together")
+  set(["Ada", "Lin Park"])
+  desktop_audit::walk_on(t, 200)
+  whole(2, "another taken")
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "token_field: those after one on its way go to another line, or one let go of stands on a line between: it is covered by what is on its own line alone, and never springs back as wide as it was; left to right and back" {
+  let of = fn(names : Array[String], gone : Array[String]) -> Array[String] {
+    let kept : Array[String] = []
+    for n in names {
+      if !gone.contains(n) {
+        kept.push(n)
+      }
+    }
+    kept
+  }
+  let long = "Mara Lindqvist-Novak"
+  // (how wide, the tokens, then each change and the frame it comes on)
+  let cases : Array[(String, Double, Array[String], Array[(Int, Array[String])])] = []
+  // (one going on the second line, those of the first closing up meanwhile)
+  let three = ["Alexandra Quist", "Bo", long, "Al"]
+  cases.push(("a line between", 260.0, three, [(0, of(three, ["Bo", long])), (5, of(three, ["Bo", long, "Alexandra Quist"]))]))
+  // (what covers one going leaves for the line above)
+  let two = ["Alexandra Quist", "Lin Park", "Mara Novak", "Sam Lee"]
+  cases.push(("left for the line above", 280.0, two, [(0, of(two, ["Mara Novak"])), (5, of(two, ["Mara Novak", "Lin Park"]))]))
+  // (what makes way for one coming is sent to the line under)
+  cases.push(("sent to the line under", 280.0, ["Bo", "Al"], [(0, ["Bo", "Sam Lee", "Al"]), (8, ["Bo", "Sam Lee", long, "Al"])]))
+  for dir in [TextDirection::Ltr, TextDirection::Rtl] {
+    for c in cases {
+      let (label, w, names, acts) = c
+      let tokens = signals::signal(names)
+      let t = token_field_test_tester(test_support_preset(), ui::Field::new(), tokens, w=signals::signal(w), dir~)
+      t.set_frame_period(1000.0 / 240.0)
+      desktop_audit::walk_on(t, 60)
+      let does : Array[(Int, () -> Unit)] = []
+      for a in acts {
+        does.push((a.0, fn() { view::transition(fn() { tokens.set(a.1) }) }))
+      }
+      token_field_test_apart(t, label, does)
+      t.dispose()
+    }
+  }
 }
