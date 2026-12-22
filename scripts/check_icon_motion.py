@@ -75,6 +75,9 @@ def measure(out):
         # Departures can have two nearly transparent consecutive frames.
         # Measure absolute change against resting ink for these scripts.
         scripted = set(actions) == {"Script"}
+        # A shot must land on the drawing. One grey level is the renderer's own
+        # rounding: a settled icon can shift by it when a neighbour stops.
+        astray = scripted and end_lsb[j] > 1
         jumps = changes[:,j] * (ink[:-1,j]+ink[1:,j]) / (2*max(1e-9, ink[0,j]))
         transient = scripted and name in {"send","send-filled","activity","upload","download",
                                          "cloud-upload","external-link","mic","volume","volume-low","volume-high","zap",
@@ -89,7 +92,7 @@ def measure(out):
                    adjacent_delta=delta, delta_frame=1 + changes[:, j].argmax(),
                    threshold_distance=distance[:, j].max(), distance_frame=1 + distance[:, j].argmax(),
                    peak_relative_to_rest=jumps.max(), raw_screen=bool(ratio < 0.6 or delta > 0.25),
-                   failed=bool(missing or abrupt or (scripted and end_lsb[j]) or active != moved or min(ink[0,j],ink[-1,j]) <= 0))
+                   failed=bool(missing or abrupt or astray or active != moved or min(ink[0,j],ink[-1,j]) <= 0))
 
 
 def main():

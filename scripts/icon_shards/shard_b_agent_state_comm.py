@@ -274,7 +274,7 @@ def draw(add):
         solid=(*_archive_solid(), ('G', 2, 0, [(5.75, 9.25), (8, 11.5), (10.25, 9.25)])),
     )
     # State
-    add('ban', 'disc', RING, ('G', 0, 0, [(3.6, 3.6), (12.4, 12.4)]))
+    add('ban', 'disc', RING, ('S', 0, 0, [(3.6, 3.6), (12.4, 12.4)]), solid=(RING, ('G', 0, 0, [(3.6, 3.6), (12.4, 12.4)])))
     add('loader', 'disc',
         *(('L', 0, 0, [geo.polar(8, 8, 3.5, a), geo.polar(8, 8, 6.25, a)]) for a in range(0, 360, 60)),
     )
@@ -493,14 +493,14 @@ def draw(add):
     # A portrait: the same bust held inside a frame, its shoulders ending in the wall.
     add('circle-user', 'disc', RING,
         ('K', 1, 0, [(8, 6.25), (2.25, 0)]),
-        ('Q', 0, 0, geo.circle_arc(8, 15.25, 4.5, 215, 325)),
+        ('U', 0, 0, geo.circle_arc(8, 15.25, 4.5, 215, 325)),
         pivots=[(8, 8), (8, 6.25)],
         solid=(RING, ('K', 1, 0, [(8, 6), (2.25, 0)]), ('Q', 0, 0, _bust_hole())),
     )
     add('square-user', 'square',
         ('B', 0, 13, [(1.5, 1.5), (14.5, 1.5), (14.5, 14.5), (1.5, 14.5)]),
         ('K', 1, 0, [(8, 6.25), (2.25, 0)]),
-        ('Q', 0, 0, geo.circle_arc(8, 15.25, 4.5, 207, 333)),
+        ('U', 0, 0, geo.circle_arc(8, 15.25, 4.5, 207, 333)),
         pivots=[(8, 8), (8, 6.25)],
         solid=(('B', 0, 13, [(1.5, 1.5), (14.5, 1.5), (14.5, 14.5), (1.5, 14.5)]),
                ('K', 1, 0, [(8, 6), (2, 0)]),

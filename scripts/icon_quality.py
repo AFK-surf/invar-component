@@ -104,7 +104,7 @@ def join_error(p, a, q, b):
 
 
 # Heads, serifs and forks meet the shaft at intentional corners.
-ANGULAR = {"refresh", "rotate-cw", "rotate-ccw", "cycle", "status-updating",
+ANGULAR = {"tulip", "cherry", "refresh", "rotate-cw", "rotate-ccw", "cycle", "status-updating",
            "history", "git-pr", "git-pull-request", "merge", "branch-plus",
            "download", "upload", "log-in", "log-out", "cloud-upload", "reply",
            "corner-down-left", "corner-up-left", "corner-up-right", "doc-bold"}
@@ -277,7 +277,8 @@ MANY = {"loader": "spokes", "status-waiting": "dashes", "status-stalled": "dashe
         "git-pr": "nodes", "branch-plus": "nodes", "library": "books", "command": "loops",
         "qr-code": "modules", "snowflake": "branches",
         "bike": "frame", "scale": "pans", "face-id": "face", "dice": "pips", "party": "confetti",
-        "bank": "columns", "lifebuoy": "bands"}
+        "bank": "columns", "lifebuoy": "bands", "cloud-sun": "rays", "dog": "face",
+        "donut": "sprinkles", "masked": "face", "bus": "mirrors", "taxi": "sign", "bandage": "holes", "calculator": "keys", "bricks": "bricks"}
 
 
 def frame_radius(points, side, ratio=.25):
@@ -319,8 +320,75 @@ CORNERS = {
     "doc-quote": "point", "doc-list-ordered": "foot of the numeral", "status-busy": "half disc",
     "status-stalled": "half disc", "circle-user": "shoulders on the rim", "square-user": "shoulders on the rim",
     "tent": "open door", "pill": "two halves", "backpack": "pocket on the floor", "calendar-plus": "header edge",
-    "calendar-check": "header edge", "calendar-minus": "header edge",
+    "calendar-check": "header edge", "gift": "knot of the ribbon", "calendar-minus": "header edge",
 }
+
+
+PEN = 1.5
+AIR = .75  # between two plates
+RIM = .5   # between a mark and the frame around it
+
+
+def box(loop):
+    xs,ys = zip(*loop)
+    return min(xs),min(ys),max(xs),max(ys)
+
+
+def cubic(run, t):
+    a,b,c,d = (1-t)**3,3*t*(1-t)**2,3*t*t*(1-t),t**3
+    return tuple(a*p+b*q+c*r+d*s for p,q,r,s in zip(*run))
+
+
+def within(p, loop):
+    odd = False
+    for (a,b),(c,d) in zip(loop,loop[1:]+loop[:1]):
+        if (b > p[1]) != (d > p[1]) and p[0] < a+(p[1]-b)*(c-a)/(d-b):
+            odd = not odd
+    return odd
+
+
+def segment(p, a, b):
+    """Distance from a point to a segment."""
+    u,v = _sub(b,a),_sub(p,a)
+    t = max(0,min(1,_dot(u,v)/_dot(u,u))) if _dot(u,u) else 0
+    return math.dist(p,(a[0]+t*u[0],a[1]+t*u[1]))
+
+
+def air(drawing):
+    """Plates stand one unit apart, or three quarters where a mark is tight.
+    Closer they fuse at 16 pt, and two that overlap cancel each other, since the fills of a part are even-odd."""
+    errors = []
+    for runs in {id(r): r for r in (drawing["parts"], drawing["solid"])}.values():
+        plates = []
+        for op,part,_,pts in runs:
+            if op == "P":
+                loop = [cubic(pts[i:i+4],t/4) for i in range(0,len(pts)-1,3) for t in range(4)]
+                plates.append((part,loop,box(loop)))
+        for i,(a,p,(px,py,pX,pY)) in enumerate(plates):
+            for b,q,(qx,qy,qX,qY) in plates[i+1:]:
+                if px-AIR > qX or qx-AIR > pX or py-AIR > qY or qy-AIR > pY:
+                    continue
+                inner = sum(within(v,q) for v in p), sum(within(v,p) for v in q)
+                if len(p) == inner[0] or len(q) == inner[1]:
+                    continue  # a hole
+                if any(inner):
+                    errors.append(f"two plates overlap near {p[0][0]:.1f},{p[0][1]:.1f}")
+                    continue
+                gap = min(min(segment(v,*e) for v in one for e in zip(two,two[1:]+two[:1]))
+                          for one,two in ((p,q),(q,p)))
+                if .02 < gap < AIR-.06:
+                    errors.append(f"{gap:.2f} between two plates near {q[0][0]:.1f},{q[0][1]:.1f}")
+        # A mark inside a frame either joins its line or keeps clear of it.
+        rims = [(loop+loop[:1],loop) for op,_,_,pts in runs if op == "V"
+                for loop in [[cubic(pts[i:i+4],t/4) for i in range(0,len(pts)-1,3) for t in range(4)]]]
+        for _,p,_ in plates:
+            for edge,loop in rims:
+                if not all(within(v,loop) for v in p):
+                    continue
+                gap = min(segment(v,*e) for v in p for e in zip(edge,edge[1:]))-PEN
+                if .02 < gap < RIM-.02:
+                    errors.append(f"{gap:.2f} between a mark and its frame near {p[0][0]:.1f},{p[0][1]:.1f}")
+    return errors
 
 
 def cut(name, drawing):

@@ -710,6 +710,45 @@ def test_icon_cut():
         raise AssertionError("a wheel inside another has no common tangent")
 
 
+def test_icon_plates():
+    from math import dist
+    import icon_cut as ic
+    import icon_quality as quality
+
+    near=lambda a,b: abs(a-b) < 1e-6
+    on=lambda p,c,r: near(dist(p,c),r)
+    # A bite is a circle, and what is left are still arcs of the two circles.
+    bitten=ic.cut(ic.disc(8,8,7),ic.disc(14,3,3))
+    assert len(bitten)==1 and near(sum(map(ic.area,bitten+ic.common(ic.disc(8,8,7),ic.disc(14,3,3)))),
+                                   ic.area(ic.disc(8,8,7)[0]))
+    assert all(on(p,(8,8),7) or on(p,(14,3),3) for s in bitten[0] for p in (ic.first(s),ic.last(s)))
+    # A halo is even: the edge of a grown disc stands one unit off all round.
+    assert all(on(ic.first(s),(8,8),4) for s in ic.grow(ic.disc(8,8,3))[0])
+    # Taking the corners off leaves rounds of the ladder and tangent joints.
+    eased=ic.plates(0,ic.ease(bitten,.5))
+    assert not quality.cut("probe",dict(parts=list(eased)))
+    assert ic.inside(ic.disc(8,8,3),(8,8)) and not ic.inside(ic.disc(8,8,3),(12,8))
+    # A corner steps down the ladder to fit, and a plate under a quarter is refused.
+    assert {s[2] for s in ic.ease(ic.box(1,1,3,3,0),2)[0] if s[0]=="A"}=={1}
+    try:
+        ic.ease(ic.box(1,1,1.4,1.4,0))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a corner off the ladder")
+
+    probe=lambda *shapes: " ".join(quality.air(dict(parts=list(ic.plates(0,*shapes)),solid=[])))
+    left=ic.box(1,1,7,15)
+    assert not probe(left,ic.box(8,1,15,15))
+    assert "between two plates" in probe(left,ic.box(7.5,1,15,15))
+    assert "overlap" in probe(left,ic.box(6,3,15,13))
+    assert not probe(ic.box(1,1,15,15),ic.disc(8,8,3))
+    # A mark joins its frame or keeps half a unit clear of it. It never grazes.
+    framed=lambda y: " ".join(quality.air(dict(parts=[*ic.shell(0,ic.box(1,1,15,15)),*ic.plates(1,ic.disc(8,y,1))],solid=[])))
+    assert not framed(4) and not framed(3)
+    assert "a mark and its frame" in framed(3.75)
+
+
 def test_icon_classification():
     import check_icon_similarity as similarity
     import gen_invar_icons as gen
@@ -904,6 +943,7 @@ def main():
         ("icon budget and primitives", test_icon_ir),
         ("icon craft", test_icon_craft),
         ("icon circle cut", test_icon_cut),
+        ("icon plates and air", test_icon_plates),
         ("circle construction and curve diagnostics", test_circle_construction),
         ("icon construction and raw similarity", test_icon_classification),
         ("icon joints, gaps, duplicate masks, G1 and reference evidence", test_icon_quality),

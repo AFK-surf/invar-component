@@ -4,6 +4,7 @@ A closed rail records the outside, never the centreline. Open rails denote axes.
 The two-byte printable fields encode 1/256 units on the 24-unit rendering grid.
 No input artwork, geometry library or network access is required.
 """
+from functools import cache
 from math import dist, pi
 from pathlib import Path
 import json
@@ -46,15 +47,15 @@ GROUPS = {
     "Typography": "doc-bold doc-italic doc-underline doc-strike doc-heading doc-quote doc-checklist doc-list-ordered doc-indent doc-outdent doc-align-start doc-align-centre doc-align-end doc-align-justify doc-type".split(),
     "Agent": "status-wait status-alert status-busy status-waiting status-stalled status-done status-done-filled status-updating status-watch status-need status-archive".split(),
     "Workspace": "kanban backlog cycle roadmap milestone triage issue priority-urgent priority-high priority-medium priority-low project workspace team target sprint checkpoint timeline diamond".split(),
-    "Commerce": "shopping-bag shopping-cart basket receipt wallet banknote coin coins percent gift store barcode qr-code crown".split(),
-    "Weather": "cloud-rain cloud-snow cloud-lightning cloud-fog cloud-sun wind droplet umbrella thermometer snowflake sunrise rainbow".split(),
-    "Nature": "leaf sprout tree pine flower flame mountain waves paw cat fish".split(),
-    "Food": "coffee drink wine burger pizza apple ice-cream cake cookie utensils soup".split(),
-    "Travel": "plane car bus train truck bike sailboat rocket compass signpost luggage anchor traffic-light bed tent bank factory".split(),
-    "Health": "heart-pulse pill bandage first-aid tooth stethoscope dna accessibility ear".split(),
-    "Faces": "smile frown meh laugh wink surprised sleepy angry".split(),
-    "Play": "trophy medal gamepad dice basketball tennis football dumbbell party".split(),
-    "Objects": "light-bulb hourglass alarm-clock watch glasses magnet flask hammer ruler scale armchair lamp tv radio megaphone graduation-cap shirt backpack lifebuoy paint-roller book notebook".split(),
+    "Commerce": "shopping-bag shopping-cart basket receipt wallet banknote coin coins percent gift store barcode qr-code crown discount stocks".split(),
+    "Weather": "cloud-rain cloud-snow cloud-lightning cloud-fog cloud-sun wind droplet umbrella thermometer snowflake sunrise rainbow cloud-moon tornado droplets".split(),
+    "Nature": "leaf sprout tree pine flower flame mountain waves paw cat fish tulip dog bone mushroom cactus".split(),
+    "Food": "coffee drink wine burger pizza apple ice-cream cake cookie utensils soup cocktail beer donut bread cheese cherry carrot popsicle egg bottle".split(),
+    "Travel": "plane car bus train truck bike sailboat rocket compass signpost luggage anchor traffic-light bed tent bank factory taxi tram traffic-cone castle hot-air-balloon fuel road-sign".split(),
+    "Health": "heart-pulse pill bandage first-aid tooth stethoscope dna accessibility ear hospital skull footprints syringe".split(),
+    "Faces": "smile frown meh laugh wink surprised sleepy angry heart-eyes star-eyes cool tongue masked ghost theater".split(),
+    "Play": "trophy medal gamepad dice basketball tennis football dumbbell party soccer golf bowling table-tennis jersey cards cassette chess ticket".split(),
+    "Objects": "light-bulb hourglass alarm-clock watch glasses magnet flask hammer ruler scale armchair lamp tv radio megaphone graduation-cap shirt backpack lifebuoy paint-roller book notebook calculator box-open hanger bricks garage crystal-ball brush bucket ladder flashlight binoculars extinguisher toy-brick candle door service-bell".split(),
 }
 PAIRS = {n[:-7] for group in GROUPS.values() for n in group if n.endswith("-filled")}
 # The low digit selects geometry. The next selects the paint operation.
@@ -107,6 +108,9 @@ MASTER_ORDER = (
     # Added by kind, after the original order.
     "shopping-bag shopping-cart basket receipt wallet banknote coin coins percent gift store barcode qr-code crown cloud-rain cloud-snow cloud-lightning cloud-fog cloud-sun wind droplet umbrella thermometer snowflake sunrise rainbow leaf sprout tree pine flower flame mountain waves paw cat fish coffee drink wine burger pizza apple ice-cream cake cookie utensils soup "
     "plane car bus train truck bike sailboat rocket compass signpost luggage anchor traffic-light bed tent bank factory heart-pulse pill bandage first-aid tooth stethoscope dna accessibility ear smile frown meh laugh wink surprised sleepy angry trophy medal gamepad dice basketball tennis football dumbbell party light-bulb hourglass alarm-clock watch glasses magnet flask hammer ruler scale armchair lamp tv radio megaphone graduation-cap shirt backpack lifebuoy paint-roller book notebook battery battery-low plug mouse speaker fingerprint scan face-id password calendar-plus calendar-check calendar-minus "
+    # The second round of kinds.
+    "discount stocks cloud-moon tornado droplets tulip dog bone mushroom cactus cocktail beer donut bread cheese cherry carrot popsicle egg bottle "
+    "taxi tram traffic-cone castle hot-air-balloon fuel road-sign hospital skull footprints syringe heart-eyes star-eyes cool tongue masked ghost theater soccer golf bowling table-tennis jersey cards cassette chess ticket calculator box-open hanger bricks garage crystal-ball brush bucket ladder flashlight binoculars extinguisher toy-brick candle door service-bell "
 ).split()
 
 
@@ -124,6 +128,12 @@ class Side(float):
 
 
 def masters():
+    """A fresh record for every drawing. The drawings are cut once."""
+    return {name: dict(g) for name,g in _drawn().items()}
+
+
+@cache
+def _drawn():
     art = {}
 
     def add(name, family, *parts, pivots=(), dx=0, rotation=(), hidden=(), solid=()):
@@ -272,7 +282,7 @@ def compile_library():
             crown = getattr(side,'crown',1)
             legs = legs or crown==.5
             internal = internal or crown==0
-            blob+=one(PRIMITIVES.index(primitive)+8*legs+16*(part in g["hidden"])+32*internal)+one(ROLES.index(role)+16*when)+one(part)+one(len(pts))+coord(side)
+            blob+=one(PRIMITIVES.index(primitive)+8*legs+16*(part in g["hidden"])+32*internal)+one(ROLES.index(role)+16*when)+one(part+16*(len(pts)//89))+one(len(pts)%89)+coord(side)
             for i,(x,y) in enumerate(pts):
                 if primitive=='Arc' and (i-int(legs))%3==2 and i>=int(legs):
                     blob+=word(round((x/pi+2)*1920))+word(round((y/pi+2)*1920))

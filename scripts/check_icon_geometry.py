@@ -182,6 +182,8 @@ def contacts(name, layers, ink, parts):
     islands = list(getattr(ink,"geoms",[ink]))
     # A small component must actually contain an authored dot centre.
     centers = [Point(points[0]) for kind,_,_,points in parts if kind in "KDO"]
+    # A plate drawn on its own is a mark, however small. Crumbs have no author.
+    centers.extend(Polygon(p[::3]).representative_point() for kind,_,_,p in parts if kind == "P")
     # An intentionally cap-only rail is also a dot.
     centers.extend(Point(p[0]) for kind,_,_,p in parts if kind in "GLS"
                    and len(p)==2 and np.linalg.norm(np.subtract(*p))<=1/64)

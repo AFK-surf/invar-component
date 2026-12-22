@@ -13,8 +13,9 @@ Construction helpers below compute points from proportions; no outline is copied
 """
 from math import cos, dist, hypot, pi, sin, sqrt, tan
 
-from icon_geom import (bearing, belt, chain, circle_arc, circle_line_tangent, clockwise_shell,
-                       concentric_clip, fillet_chain, line as segment, valley)
+from icon_cut import HALO, box, cut, ease, grow, plates, rail, rails, shell, trim
+from icon_geom import (belt, chain, circle_arc, clockwise_shell, concentric_clip,
+                       fillet_chain, line as segment, valley)
 
 _R2 = sqrt(2)
 
@@ -28,10 +29,6 @@ def _rot(pts, deg, cx=8.0, cy=8.0):
     a = deg * pi / 180
     c, s = cos(a), sin(a)
     return [(cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c) for x, y in pts]
-
-
-def _move(pts, dx, dy):
-    return [(x + dx, y + dy) for x, y in pts]
 
 
 class _Bez:
@@ -79,19 +76,6 @@ class _Bez:
 
     def done(self, f=None):
         return [f(p) for p in self.p] if f else list(self.p)
-
-
-def _flat(pts, n=6):
-    """Sample a cubic chain into a polyline, so a mitred variant measures the curve itself."""
-    out = [pts[0]]
-    for i in range(0, len(pts) - 1, 3):
-        p0, p1, p2, p3 = pts[i:i + 4]
-        for k in range(1, n + 1):
-            t = k / n
-            u = 1 - t
-            out.append(tuple(u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d
-                             for a, b, c, d in zip(p0, p1, p2, p3)))
-    return out
 
 
 def _hooks(r=2.5, far=5.3, near=1.2, stub=-4.4, curl=60):
@@ -168,40 +152,12 @@ def _above_strike(pts, clear=2):
     return out
 
 
-def _graphite(cx=8.0, cy=8.0, tail=7.2, tip=-9.9, half=2.7, cone=4.6, lead=2.0, air=1.5, band=2.9):
-    """A pencil in three pieces on the diagonal: the barrel with its sharpened wood, then a
-    clean gap and a solid graphite point that writes."""
-    wood = tip + lead + air
-    flat = half * (1 - (wood - tip) / cone)
-    shell = _diag([(wood, -flat), (tip + cone, -half), (tail, -half), (tail, half), (tip + cone, half), (wood, flat)], cx, cy)
-    point = tip + lead
-    tipw = half * (1 - (point - tip) / cone)
-    lead_pts = _Bez(tip, 0.0).line(point, -tipw).line(point, tipw).line(tip, 0.0).done(lambda q: _diag([q], cx, cy)[0])
-    mark = _diag([(band, 1.0 - half), (band, half - 1.0)], cx, cy)
-    return shell, lead_pts, mark
-
-
 def _quill(tip=(5.6, 10.4), end=(14, 2), taper=3.5):
     """A slim solid pen on the diagonal, cut from three circles: a round end,
     a barrel of the same circle and a fine round point."""
     ux, uy = (end[0] - tip[0]) / dist(tip, end), (end[1] - tip[1]) / dist(tip, end)
     barrel = (tip[0] + taper * ux, tip[1] + taper * uy, 1)
     return clockwise_shell(belt((tip[0] + 0.25 * ux, tip[1] + 0.25 * uy, 0.25), barrel, (*end, 1), barrel))
-
-
-def _marker(half=3.3, front=-4.2, cut=-6.2, gap=1.8, top=11.6, end=5.3):
-    """A chisel marker on the diagonal: a long barrel, a clean gap, then a solid chisel head
-    whose slanted cut faces the page, above the line it draws."""
-    body = [(-1.2, -half), (end, -half), (end, half), (-1.2, half)]
-    back = -1.2 - gap
-    head = (_Bez(back, -half).corner(front, -half, cut, half, 0.45)
-            .corner(cut, half, back, half, 0.45).line(back, half).line(back, -half).done())
-    body, head = _diag(body), _diag(head)
-    pts = body + head
-    xs, ys = [x for x, _ in pts], [y for _, y in pts]
-    k = min(14 / (max(xs) - min(xs)), (top - 1) / (max(ys) - min(ys)))
-    fit = lambda q: [(15 - (max(xs) - x) * k, 1 + (y - min(ys)) * k) for x, y in q]
-    return fit(body), fit(head)
 
 
 def _eraser(half=3.15, length=5.5, band=-0.9, top=12.6):
@@ -235,33 +191,6 @@ def _shaft(tail, tip, back=0.9):
     return [tail, (tip[0] - (tip[0] - tail[0]) * back / d, tip[1] - (tip[1] - tail[1]) * back / d)]
 
 
-def _fit_box(shell, *rest):
-    """Scale and centre an outer boundary (and what rides on it) to the 14-unit keyline."""
-    xs = [x for x, _ in shell]
-    ys = [y for _, y in shell]
-    k = 14 / max(max(xs) - min(xs), max(ys) - min(ys))
-    cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
-    return [[(8 + (x - cx) * k, 8 + (y - cy) * k) for x, y in pts] for pts in (shell, *rest)]
-
-
-def _nib(w=3.3, tip=-8.4, shoulder=0.5, seat=2.3, back=5.6, hole=-1.4, r=0.75, start=4.0, air=0.5, lead=3.0, spread=1.25):
-    """A fountain-pen nib, symmetric on the diagonal: a straight seat, square shoulders, sides
-    that curve in evenly to the point, and a slit from the point to a round breather."""
-    inner = w * 0.72
-    nib = (_Bez(tip, 0.0)
-           .curve((tip + lead, -spread), (shoulder - 3.6, -w), (shoulder, -w))
-           .line(shoulder + 0.8, -w).line(seat, -inner).line(back, -inner)
-           .line(back, inner).line(seat, inner).line(shoulder + 0.8, w).line(shoulder, w)
-           .curve((shoulder - 3.6, w), (tip + lead, spread), (tip, 0.0)).done())
-    slit = [(tip + start, 0.0), (hole - r - air, 0.0)]
-    parts = [_diag(q) for q in (nib, slit, [(hole, 0.0)])]
-    xs, ys = [x for x, _ in parts[0]], [y for _, y in parts[0]]
-    k = 14 / max(max(xs) - min(xs), max(ys) - min(ys))
-    cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
-    nib, slit, dot = [[(8 + (x - cx) * k, 8 + (y - cy) * k) for x, y in q] for q in parts]
-    return nib, slit, [dot[0], (r * k, 0)]
-
-
 def _fit(shells, rails=(), box=(1.0, 1.0, 15.0, 15.0), anchor=(0.5, 0.5)):
     """Scale outer boundaries and centrelines into a box by their ink, keeping proportions:
     a round cap stays half a stroke past its centreline whatever the scale. `anchor` places
@@ -279,7 +208,7 @@ def _fit(shells, rails=(), box=(1.0, 1.0, 15.0, 15.0), anchor=(0.5, 0.5)):
     return shells, rails
 
 
-def _pencil(tail=6.6, tip=-9.8, half=2.7, cone=5.0, band=5.2, box=(1.0, 1.0, 15.0, 15.0), anchor=(0.5, 0.5)):
+def _pencil(tail=6.6, tip=-9.8, half=2.7, cone=5.0, band=3.5, box=(1.0, 1.0, 15.0, 15.0), anchor=(0.5, 0.5)):
     """One-piece pencil on the diagonal: a sharpened point welded to the barrel, and a single
     band where the barrel meets its end."""
     shell = _diag([(tip, 0.0), (tip + cone, -half), (tail, -half), (tail, half), (tip + cone, half)])
@@ -483,7 +412,7 @@ def draw(add):
     # A dart on the diagonal; its fold runs from the tail notch towards the nose.
     add('send', 'triangle',
         ('B', 0, 6, [(14.75, 1.25), (10.25, 14.75), (7.0, 9.0), (1.25, 5.75)]),
-        ('G', 0, 0, [(7.6, 8.4), (8.55, 7.45)]),
+        ('G', 0, 0, [(7.6, 8.4), (10.25, 5.75)]),
         dx=1,
     )
     add('share', 'square',
@@ -589,9 +518,11 @@ def draw(add):
         ('C', 2, 0, [(10.25, 11.5), (2.5, 0)]),
     )
     # The front page leads; the page behind shows only its corner.
+    # The sheet behind stops one unit short of the one in front.
+    front, back = box(5, 5, 15, 15, 2.25), box(1, 1, 11, 11, 2.25)
     add('copy', 'square',
-        ('A', 0, 10, [(1.5, 11.5), (1.5, 1), (11.5, 1)]),
-        ('B', 1, 10, [(4.75, 4.5), (14.5, 4.5), (14.5, 15), (4.75, 15)]),
+        *rails(0, trim(rail(grow(back, -.75)[0], True), grow(front, HALO))), *shell(1, front),
+        solid=(*plates(0, ease(cut(back, grow(front)), .5)), *plates(1, front)),
     )
     # The clip is a solid bar: an outlined one leaves a counter thinner than its wall.
     add('clipboard', 'upright',
@@ -627,11 +558,10 @@ def draw(add):
     )
     edit = _pencil(box=(1.0, 1.0, 12.4, 12.4))
     add('edit', 'square',
-        ('B', 0, 5, edit[0]),
+        ('B', 0, 5, edit[0]), ('G', 0, 0, edit[1]),
         ('L', 0, 0, [(8, 14.25), (14.25, 14.25)]),
         ('S', 1, 0, [(7.5, 13.5), (12.5, 13.5)]),
         hidden=(1,),
-        solid=(('B', 0, 5, edit[0]), ('G', 0, 0, edit[1]), ('L', 0, 0, [(8, 14.25), (14.25, 14.25)])),
     )
     add('pencil', 'square',
         ('B', 0, 5, _pencil()[0]),
@@ -716,10 +646,10 @@ def draw(add):
         pivots=[(8, 8), (9.75, 8)],
     )
     add('copy-check', 'square',
-        ('A', 0, 10, [(1, 11), (1, 1), (11, 1)]),
-        ('B', 0, 10, [(4.25, 4.25), (15, 4.25), (15, 15), (4.25, 15)]),
-        ('G', 1, 0, [(7.375, 9.875), (8.875, 11.375), (11.875, 7.875)]),
-        pivots=[(8, 8), (9.625, 9.625)],
+        *rails(0, trim(rail(grow(back, -.75)[0], True), grow(front, HALO))), *shell(0, front),
+        ('G', 1, 0, [(7.75, 10.25), (9.25, 11.75), (12.25, 8.25)]),
+        pivots=[(8, 8), (10, 10)],
+        solid=(*plates(0, ease(cut(back, grow(front)), .5)), ('V', 0, 0, rail(front[0], True)), ('G', 1, 0, [(7.75, 10.25), (9.25, 11.75), (12.25, 8.25)])),
     )
     add('link-off', 'tray',
         ('T', 0, 0, link_a),
