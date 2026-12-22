@@ -331,6 +331,13 @@ pub struct WaterfallWords {
   figures : Array[Double]
 }
 
+///| The time axis' figures, by `WaterfallIndex::ticks`: what each says and how wide it is drawn.
+#derive(Eq)
+struct WaterfallFigures {
+  said : Array[String]
+  wide : Array[Double]
+}
+
 ///| A `WaterfallWords`, no name measured yet.
 pub fn waterfall_words(name~ : (String) -> Double, figures~ : Array[Double] = []) -> WaterfallWords {
   WaterfallWords::{ name, kept: Map::new(), figures }
@@ -784,13 +791,25 @@ pub fn waterfall_axis_ticks(extent : Double) -> Array[Double] {
   out
 }
 
+///| How far apart the time axis' lines stand at the least: room for the widest of their `figures` (how wide each is) and a
+///| gap on either side of it, never under `graph_wf_tick_least_px`.
+pub fn waterfall_ticks_apart(figures : Array[Double]) -> Double {
+  let mut most = desktop_tokens::graph_wf_tick_least_px - 2.0 * desktop_tokens::graph_wf_tick_gap
+  for w in figures {
+    if w > most {
+      most = w
+    }
+  }
+  most + 2.0 * desktop_tokens::graph_wf_tick_gap
+}
+
 ///| The times of the grid's lines over `[rel0, rel0 + t_span]` drawn `pw` wide: nice steps (`1`, `2` or `5` times a
-///| power of ten) aiming at `graph_wf_ticks` lines, fewer and wider on a narrow plot so lines stand at least
-///| `graph_wf_tick_least_px` apart and their figures never touch.
-pub fn waterfall_grid_ticks(rel0 : Double, t_span : Double, pw : Double) -> Array[Double] {
+///| power of ten) aiming at `graph_wf_ticks` lines, fewer and wider on a narrow plot so lines stand at least `apart`
+///| (`waterfall_ticks_apart`) and their figures never touch.
+pub fn waterfall_grid_ticks(rel0 : Double, t_span : Double, pw : Double, apart~ : Double) -> Array[Double] {
   let mut count = desktop_tokens::graph_wf_ticks
   let mut ticks = headless_core::nice_tick_values(rel0, rel0 + t_span, count~, mode=headless_core::NiceTicks::Snap125)
-  while count > 2 && ticks.length() > 1 && (ticks[1] - ticks[0]) / t_span * pw < desktop_tokens::graph_wf_tick_least_px {
+  while count > 1 && ticks.length() > 1 && (ticks[1] - ticks[0]) / t_span * pw < apart {
     count = count - 1
     ticks = headless_core::nice_tick_values(rel0, rel0 + t_span, count~, mode=headless_core::NiceTicks::Snap125)
   }
@@ -1042,7 +1061,11 @@ pub fn waterfall_build_batch(
   //    through it, each line's time just right of it (none hanging past the plot's end).
   if spec.show_grid {
     let rel0 = t0 - idx.t_min
-    let ticks = waterfall_grid_ticks(rel0, t_span, pw)
+    let figures = match words {
+      Some(ws) if spec.axis_height > 0.0 => ws.figures
+      _ => []
+    }
+    let ticks = waterfall_grid_ticks(rel0, t_span, pw, apart=waterfall_ticks_apart(figures))
     let top = py0 - spec.axis_height
     for v in ticks {
       let gx = px0 + (v - rel0) / t_span * pw
@@ -1587,8 +1610,25 @@ pub fn a_waterfall_bar(
 
     // The words' measures: made again as the suite's faces change, the names' widths kept for one index
     let name_style = desktop_tokens::graph_words_name
-    let figure_style = desktop_tokens::graph_words_detail
-    let words_faces : signals::Ref[(Int, Int)] = signals::ref_new((-1, -1))
+    // (what the time axis' figures say and how wide each is drawn: worked out again only as the data, their words, the
+    // face or the size of words change; read by every slot of theirs, told to them all at once, a broadcast)
+    let figures = signals::detached(fn() {
+      signals::computed(fn(_was : Option[WaterfallFigures]) -> WaterfallFigures {
+        let (said, wide) : (Array[String], Array[Double]) = ([], [])
+        let sp = spec()
+        if sp.axis_height > 0.0 {
+          for t in get_index(sp).ticks {
+            let words = tick_text(t)
+            said.push(words)
+            wide.push(steady_width(canvas, words, desktop_tokens::graph_words_detail, asked=desktop_tokens::w_regular))
+          }
+        }
+        WaterfallFigures::{ said, wide }
+      })
+    })
+    figures.set_broadcast(true)
+    canvas.owns(fn() { figures.dispose() })
+    let words_face = signals::ref_new(-1)
     let words_spans : signals::Ref[Array[WaterfallSpan]] = signals::ref_new([])
     let words_kept : signals::Ref[Option[WaterfallWords]] = signals::ref_new(None)
     let words_for = fn(sp : WaterfallSpec, idx : WaterfallIndex) -> Option[WaterfallWords] {
@@ -1596,17 +1636,13 @@ pub fn a_waterfall_bar(
         return None
       }
       let th = desktop_tokens::theme(canvas)
-      let faces = (th.face_of(name_style), th.face_of(figure_style))
+      let face = th.face_of(name_style)
+      let wide = figures.get().wide
       match words_kept.v {
-        Some(ws) if faces == words_faces.v && signals::same_ref(words_spans.v, idx.spans) => Some(ws)
+        Some(ws) if face == words_face.v && signals::same_ref(words_spans.v, idx.spans) => Some(WaterfallWords::{ ..ws, figures: wide })
         _ => {
-          let figure = canvas_measure(figure_style, desktop_tokens::w_regular, faces.1, tabular=true)
-          let figures : Array[Double] = []
-          for t in idx.ticks {
-            figures.push(canvas_width(tick_text(t), figure))
-          }
-          let ws = waterfall_words(name=canvas_measure(name_style, desktop_tokens::w_medium, faces.0), figures~)
-          words_faces.v = faces
+          let ws = waterfall_words(name=canvas_measure(name_style, desktop_tokens::w_medium, face), figures=wide)
+          words_face.v = face
           words_spans.v = idx.spans
           words_kept.v = Some(ws)
           Some(ws)
@@ -1633,7 +1669,7 @@ pub fn a_waterfall_bar(
     .rects(view::Live::By(fn() { base_batch_memo().rects }))
     .shapes(view::Live::By(fn() { base_batch_memo().shapes }))
     .lines(view::Live::By(fn() { base_batch_memo().lines }))
-    wf_words(canvas, spec, fn() { get_index(spec()) }, fn() { base_batch_memo() }, fn() { read_pal() }, tick_text)
+    wf_words(canvas, spec, fn() { get_index(spec()) }, fn() { base_batch_memo() }, fn() { read_pal() }, figures)
 
     // Dedicated zero-copy cursor hairline overlay (O(1) single rect, zero copying of base rects!)
     let _ = canvas.box(fn(cursor_ov : view::View) -> Unit {
@@ -1776,7 +1812,7 @@ fn wf_words(
   index : () -> WaterfallIndex,
   batch : () -> WaterfallBatch,
   palette : () -> WaterfallPalette,
-  tick_text : (Double) -> String,
+  figures : signals::Computed[WaterfallFigures],
 ) -> Unit {
   let init = signals::untracked(spec)
   let lane_h = init.lane_height
@@ -1803,26 +1839,10 @@ fn wf_words(
   for k in 0..<desktop_tokens::graph_wf_tick_slots {
     tick_keys.push("\{k}")
   }
-  // (what each figure says: made again only as the data changes; read by every slot, told to them all at once, a
-  // broadcast)
-  let figures = signals::detached(fn() {
-    signals::computed(fn(_was : Option[Array[String]]) -> Array[String] {
-      let said : Array[String] = []
-      if spec().axis_height > 0.0 {
-        for t in index().ticks {
-          said.push(tick_text(t))
-        }
-      }
-      said
-    })
-  })
-  figures.set_broadcast(true)
-  canvas.owns(fn() { figures.dispose() })
-  // (as wide as the widest of them, however far apart the lines stand)
+  // (as wide as the widest of them: the lines stand that far apart, `waterfall_ticks_apart`)
   let figure_room = canvas.memo(fn() -> Double {
-    let mut most = desktop_tokens::graph_wf_tick_least_px
-    for f in figures.get() {
-      let w = steady_width(canvas, f, desktop_tokens::graph_words_detail, asked=desktop_tokens::w_regular)
+    let mut most = 0.0
+    for w in figures.get().wide {
       if w > most {
         most = w
       }
@@ -1863,7 +1883,7 @@ fn wf_words(
           .drawn_off(view::Live::By(fn() { (st.get().x, 0.0) }))
           .alpha(view::Live::By(fn() { if st.get().shown { 1.0 } else { 0.0 } }))
           let said = fn() -> String {
-            let (all, k) = (figures.get(), fig.get())
+            let (all, k) = (figures.get().said, fig.get())
             if k >= 0 && k < all.length() { all[k] } else { "" }
           }
           let _ = steady_line(cell, said, figure_room, style=desktop_tokens::graph_words_detail, weight=desktop_tokens::w_regular, ink_by=fn() { palette().figures })
