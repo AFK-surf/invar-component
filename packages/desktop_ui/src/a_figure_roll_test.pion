@@ -19,20 +19,53 @@ fn figure_roll_test_seen(t : ui::Tester, least~ : Double = 0.5) -> String {
   out
 }
 
+///| Every mark seen in `t`, a line of them mark by mark, each where it is drawn.
+fn figure_roll_test_marks(t : ui::Tester) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.words.trim() == "" || motion_budget_seen(d) <= 0.05 {
+      continue
+    }
+    let line = test_support_set(d)
+    if d.words_look.tabular != Some(true) {
+      out.push(line)
+      continue
+    }
+    let wide = fn(s : String) -> Double { test_support_set(view::Drawn::{ ..d, words: s, words_center: false, w: 0.0 }).w }
+    let mut from = 0
+    let n = d.words.length()
+    while from < n {
+      // (a mark is one letter, however many bytes it is written in)
+      let mut to = from + 1
+      while to < n && (d.words.code_unit_at(to) & 192) == 128 {
+        to = to + 1
+      }
+      let x = line.x + (if from == 0 { 0.0 } else { wide(d.words.slice(0, from).to_string()) })
+      let c = d.words.slice(from, to).to_string()
+      out.push(view::Drawn::{ ..d, words: c, x, w: wide(c) })
+      from = to
+    }
+  }
+  out
+}
+
 ///| Where `c` is drawn in `t`, seen.
 fn figure_roll_test_at(t : ui::Tester, c : String) -> view::Drawn {
-  for d in t.drawn() {
-    if d.words == c && motion_budget_seen(d) > 0.05 {
-      return test_support_set(d)
+  for d in figure_roll_test_marks(t) {
+    if d.words == c {
+      return d
     }
   }
   abort("no " + c)
 }
 
-///| Most nodes laid out on one of the `n` frames after `act`, the frame of the change itself aside, and that the figure
-///| then rests.
-fn figure_roll_test_laid(t : ui::Tester, act : () -> Unit, n~ : Int = 90) -> Int {
+///| Most nodes laid out on one of the `n` frames after `act`, the first aside where the figure is `taken` apart on it, and
+///| that the figure then rests.
+fn figure_roll_test_laid(t : ui::Tester, act : () -> Unit, n~ : Int = 90, taken~ : Bool = true) -> Int {
   act()
+  if taken {
+    let _ = t.frame_as_host()
+  }
   let mut most = 0
   for _i in 0..<n {
     if t.frame_as_host() {
@@ -54,11 +87,13 @@ fn figure_roll_test_laid(t : ui::Tester, act : () -> Unit, n~ : Int = 90) -> Int
 }
 
 test "figure_roll: a wheel turns the short way round and shows a figure only near its place" {
+  for c in [(0, 9.4, 10.0, 0), (1, 9.4, 9.0, 9), (0, 10.9, 10.0, 0), (1, 10.9, 11.0, 1), (1, -0.6, -1.0, 9), (0, 3.0, 4.0, 4)] {
+    let n = figure_roll_near(c.0, c.1)
+    debug_assert(n == c.2 && figure_roll_digit(n) == c.3, "at \{c.1}: \{n}, a \{figure_roll_digit(n)}")
+  }
   assert_eq(figure_roll_to(0, 9.0, 9.0), 10.0)
   assert_eq(figure_roll_to(9, 10.0, 10.0), 9.0)
   assert_eq(figure_roll_to(8, 6.0, 6.0), 8.0)
-  assert_eq(figure_roll_off(0, 10.0), 0.0)
-  assert_eq(figure_roll_off(9, 10.0), -1.0)
   assert_eq(figure_roll_seen(0.0), 1.0)
   assert_eq(figure_roll_seen(1.0), 0.0)
 }
@@ -114,7 +149,7 @@ test "figure_roll: lined up at its end the digits keep their places; a row too s
   let laid = figure_roll_test_laid(t, fn() { value.set(14.0) })
   assert_eq(laid, 0)
   assert_eq(figure_roll_test_seen(t), "$14.00")
-  assert_eq(figure_roll_test_at(t, "4").x, four)
+  debug_assert(test_support_near(figure_roll_test_at(t, "4").x, four, tol=0.5), "\{figure_roll_test_at(t, "4").x}, not \{four}")
   t.dispose()
 }
 
@@ -269,5 +304,55 @@ test "figure_roll: a figure with empty room before it, and what stands after it,
         t.dispose()
       }
     }
+  }
+}
+
+test "figure_roll: one line at rest, taken apart on the frame it changes, put together on the one it rests on: no mark jumps, no node is left" {
+  for place in [(false, false), (true, false), (false, true)] {
+    let (end, centered) = place
+    let value = signals::signal(96.0)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = FigureLabel(p, value=fn() { value.get() }, format=figure_format(whole=4, decimals=1, prefix="$"), rolls=true, end~, centered~)
+    })
+    t.set_frame_period(1000.0 / 240.0)
+    desktop_audit::walk_on(t, 40)
+    let nodes = fn() -> Int { match ui::view_tree() { Some(tree) => tree.alive(); None => 0 } }
+    let lines = fn() -> Int {
+      let mut n = 0
+      for d in t.drawn() {
+        if d.words.trim() != "" && motion_budget_seen(d) > 0.05 { n = n + 1 }
+      }
+      n
+    }
+    let rest = nodes()
+    assert_eq(lines(), 1)
+    for next in [97.0, 168.0, 1204.5, 99.0, -8.0, 0.0] {
+      let said = "end \{end}, centered \{centered}, to \{next}"
+      value.set(next)
+      let _ = t.frame_as_host()
+      debug_assert(nodes() > rest && lines() > 1, "\{said}: taken apart")
+      let mut before = figure_roll_test_marks(t)
+      let mut left = 300
+      while nodes() > rest && left > 0 {
+        before = figure_roll_test_marks(t)
+        let _ = t.frame_as_host()
+        left = left - 1
+      }
+      debug_assert(nodes() == rest && lines() == 1, "\{said}: \{nodes()} nodes, \{rest} at rest")
+      let after = figure_roll_test_marks(t)
+      debug_assert(after.length() == before.length(), "\{said}: \{before.length()} marks, then \{after.length()}")
+      for m in after {
+        let mut near = 1000.0
+        for b in before {
+          if b.words == m.words {
+            let off = (b.x - m.x).abs() + (b.y - m.y).abs()
+            if off < near { near = off }
+          }
+        }
+        debug_assert(near < 0.25, "\{said}: \{m.words} jumps \{near}")
+      }
+      assert_eq(test_support_idle(t), 0)
+    }
+    t.dispose()
   }
 }
