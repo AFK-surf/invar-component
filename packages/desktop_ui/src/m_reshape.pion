@@ -14,7 +14,8 @@
 ///|   holds it among them, so nothing is carried twice; a part that changes height as it moves is cut by its ground
 ///|   where it is drawn, never across itself.
 ///|
-///| A node takes one say of its drawn place and one of its ground: one a motion of its own moves (`motion_owns`) is left
+///| A node takes one say of its drawn place, one of its ground and, held in a row said in `lines`, one of its group's
+///| opacity (what it stood at is kept; one turning its own says it on what it holds): one a motion of its own moves (`motion_owns`) is left
 ///| be, and one moved for two acts at the same moment goes once.
 
 import "desktop_tokens"
@@ -153,8 +154,8 @@ fn m_reshape_move(v : view::View, went : Map[String, (Double, Double)], spec : m
 }
 
 ///| What the wrapping `row` holds going for the act: what stays on its line goes along it, as `m_reshape_move`; what
-///| comes to stand on another line would cross what is on its way, so it comes in there once the rest have made way
-///| (`m_reshape_line_in`), and so does what is new to a row that makes way for it.
+///| comes to stand on another line would cross what is on its way, so it comes in there once those going along that line
+///| are clear of its place (`m_reshape_clear_ms`), and so does what is new to a row that makes way for it.
 fn m_reshape_lines(row : view::View, went : Map[String, (Double, Double)], spec : motion::Spec, at : Double) -> Unit {
   let held : Array[view::View] = []
   for k in row.kids() {
@@ -163,10 +164,11 @@ fn m_reshape_lines(row : view::View, went : Map[String, (Double, Double)], spec 
   let (px, py, _, _) = row.placed_window_now()
   let (lx, ly, _, _) = row.laid_window_now()
   let comes : Array[view::View] = []
+  let stays : Array[view::View] = []
   let mut makes_way = false
   for v in held {
     if !m_reshape_free(v) {
-      if v.alive() && !v.leaving_now() && !v.was_placed() {
+      if v.alive() && !v.leaving_now() && !v.was_placed() && !motion_owned(v) {
         comes.push(v)
       }
       continue
@@ -179,17 +181,44 @@ fn m_reshape_lines(row : view::View, went : Map[String, (Double, Double)], spec 
     } else {
       makes_way = makes_way || m_reshape_apart(vx - px, wx - lx)
       m_reshape_move(v, went, spec, at)
+      stays.push(v)
     }
   }
-  if makes_way {
-    for v in comes {
-      m_reshape_come_in(m_reshape_node(v), at)
+  for v in comes {
+    let wait = m_reshape_clear_ms(v, row, stays, spec, at)
+    if makes_way || wait > 0.0 {
+      m_reshape_come_in(m_reshape_node(v), wait, at)
     }
   }
 }
 
-///| `n` where it is laid out, coming in there on `m_reshape_line_in`.
-fn m_reshape_come_in(n : ReshapeNode, at : Double) -> Unit {
+///| How long after `at` `v`'s place in `row` is clear: each of `stays` on its way along its line on `spec` nearer its own
+///| place than the two stand apart; and, that line past the foot the row had, what stands under the row off it.
+fn m_reshape_clear_ms(v : view::View, row : view::View, stays : Array[view::View], spec : motion::Spec, at : Double) -> Double {
+  let (vx, vy, vw, vh) = v.laid_window_now()
+  let mut wait = 0.0
+  let clear = fn(off : Double, speed : Double, room : Double) -> Unit {
+    let ms = desktop_tokens::spring_near_ms(v, spec, off, speed, room)
+    wait = if ms > wait { ms } else { wait }
+  }
+  for s in stays {
+    let (x, y, w, h) = s.laid_window_now()
+    match m_reshape_nodes.get(m_reshape_key(s)) {
+      Some(n) if n.ways[0].goes_at(at) && y < vy + vh && vy < y + h =>
+      clear(n.ways[0].value_at(at), n.ways[0].speed_at(at), if x < vx { vx - x - w } else { x - vx - vw })
+      _ => ()
+    }
+  }
+  let (_, ry, _, rh) = row.laid_window_now()
+  let short = rh - row.placed_window_now().3
+  if short > 0.0 {
+    clear(short, 0.0, ry + rh - vy - vh + desktop_tokens::reshape_foot_room)
+  }
+  wait
+}
+
+///| `n` where it is laid out, coming in there on `m_reshape_line_in` after `wait` ms.
+fn m_reshape_come_in(n : ReshapeNode, wait : Double, at : Double) -> Unit {
   n.at = at
   for w in n.ways {
     w.put(0.0)
@@ -200,11 +229,12 @@ fn m_reshape_come_in(n : ReshapeNode, at : Double) -> Unit {
       let v = n.v
       let w = motion::NodeWay::new(1.0)
       n.comes = Some(w)
-      let _ = v.owns(fn() { w.stop() }).group_alpha(view::Live::By(fn() { w.shown(v) }))
+      let own = v.tree.group_alpha_of(v.id())
+      let _ = v.owns(fn() { w.stop() }).group_alpha(view::Live::By(fn() { own * w.shown(v) }))
       w
     }
   }
-  desktop_tokens::go_way_from(way, n.v, 0.0, 1.0, desktop_tokens::m_reshape_line_in)
+  desktop_tokens::go_way_from(way, n.v, 0.0, 1.0, desktop_tokens::m_reshape_line_in.delayed(wait))
 }
 
 ///| Whether `v` has no box of its own (View::contents, a slot of `show` or `pick` said so): what it holds is laid out by
