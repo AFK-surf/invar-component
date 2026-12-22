@@ -540,6 +540,7 @@ def test_motion_and_curves():
         ("ONE_DIRECTION", "packages/desktop_ui/src/text.pion", "pub fn C(v : Int, x : Double) -> Double { if v.dir_is_rtl() { -x } else { x } }\n"),
         ("ONE_DIRECTION", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int, x : Double) -> Double { if runs_rtl(v) { -x } else { x } }\n"),
         ("ONE_DIRECTION", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int, x : Double) -> Double { if direction_of(v) == TextDirection::Rtl { -x } else { x } }\n"),
+        ("ONE_DIRECTION", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int, x : Double) -> Double { match v.dir_said() { Some(_) => -x; None => x } }\n"),
         ("LOGICAL_SIDES", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int, x : Double) -> Int { v.padding(view::Live::Is((x, 0.0, 0.0, 0.0))) }\n"),
         ("LOGICAL_SIDES", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int, x : Double) -> Int {\n  v\n  .margin (view::Live::By(fn() { let y = f(x)\n (0.0, y, g(x, y), y) }))\n}\n"),
         ("LOGICAL_SIDES", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int) -> Int { v.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None)) }\n"),

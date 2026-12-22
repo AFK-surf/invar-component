@@ -774,7 +774,6 @@ LOGICAL_SIDES_SCREEN = {
     "chat_composer.pion",  # what leaves, where it was measured
     "m_words_turn.pion",  # what leaves, where it was measured
     "photo_loupe.pion",  # the photo under the pointer
-    "tab_nav.pion",  # the bar under a tab, where that is measured
     "token_field.pion",  # what leaves, where it was measured
 }
 LOGICAL_SIDES_RE = re.compile(r"\.\s*(margin|padding|over_at|over)\s*(\()")
@@ -816,7 +815,7 @@ def check_logical_sides(root):
     return faults
 
 
-ONE_DIRECTION_RE = re.compile(r"\b(dir_is_rtl|dir_now|runs_rtl|direction_of)\s*\(")
+ONE_DIRECTION_RE = re.compile(r"\b(dir_is_rtl|dir_now|dirs?_said|runs_rtl|direction_of)\s*\(")
 # Where the direction itself may be asked, and why: everything else says how far along the reading a thing goes.
 ONE_DIRECTION_FILES = {
     "direction.pion": "the one place it is asked, and what is worked out from it",
