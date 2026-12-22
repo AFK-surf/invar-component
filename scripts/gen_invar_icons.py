@@ -20,6 +20,9 @@ from icon_shards import (
     shard_f_things,
     shard_g_tools,
     shard_h_life,
+    shard_i_signs,
+    shard_j_goods,
+    shard_k_wild,
 )
 
 SHARDS = (
@@ -31,6 +34,9 @@ SHARDS = (
     shard_f_things,
     shard_g_tools,
     shard_h_life,
+    shard_i_signs,
+    shard_j_goods,
+    shard_k_wild,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,29 +47,29 @@ FRAMES = dict(square=(14,14), disc=(14,14), tray=(14,12), strip=(14,10),
               chevron=(5.5,10), diagonal=(7.5,7.5))
 GROUPS = {
     "Navigation": "arrow-down arrow-left arrow-right arrow-up arrow-up-down arrow-up-right chevron-down chevron-left chevron-right chevron-up chevrons-left chevrons-right chevrons-up-down corner-down-left external-link move maximize minimize redo undo refresh rotate-ccw rotate-cw reply sort-asc sort-desc download upload log-in log-out send share arrow-down-left arrow-down-right arrow-up-left chevrons-up chevrons-down corner-up-left corner-up-right".split(),
-    "Editing": "check close plus minus more more-horizontal more-vertical menu search search-filled zoom-in zoom-out filter sliders sliders-filled copy clipboard scissors save trash edit pencil pen compose eraser link paperclip pin tag bookmark bookmark-filled flag flag-filled heart heart-filled star star-filled thumbs-up thumbs-down grip-vertical delete-left delete-left-filled copy-check link-off pin-off highlighter crop undo-dot check-double list-filter".split(),
-    "State": "ban loader info info-filled alert-circle alert-circle-filled alert-triangle alert-triangle-filled help-circle check-circle check-circle-filled x-circle plus-circle minus-circle check-square circle circle-filled circle-dot square square-filled stop shield shield-check lock unlock key eye eye-off zap zap-filled gauge activity calendar calendar-filled clock timer history lock-filled shield-filled clock-filled check-square-filled alert-octagon shield-alert status-online status-offline progress-ring square-dot fingerprint scan face-id password calendar-plus calendar-check calendar-minus".split(),
-    "Communication": "user user-filled user-plus users users-filled at-sign chat chat-filled message-square mail mail-filled inbox inbox-filled archive bell bell-filled bell-off phone video bell-ring mail-open send-filled chat-plus chat-off message-circle message-dots mail-check circle-user square-user user-unassigned smile-plus".split(),
-    "Media": "mic mic-off volume volume-mute languages play play-filled pause pause-filled camera image clapperboard video-off camera-filled music headphones volume-high volume-low rewind fast-forward shuffle repeat skip-forward skip-back rss".split(),
+    "Editing": "check close plus minus more more-horizontal more-vertical menu search search-filled zoom-in zoom-out filter sliders sliders-filled copy clipboard scissors save trash edit pencil pen compose eraser link paperclip pin tag bookmark bookmark-filled flag flag-filled heart heart-filled star star-filled thumbs-up thumbs-down grip-vertical delete-left delete-left-filled copy-check link-off pin-off highlighter crop undo-dot check-double list-filter union subtract intersect axis bounding-box pipette funnel".split(),
+    "State": "ban loader info info-filled alert-circle alert-circle-filled alert-triangle alert-triangle-filled help-circle check-circle check-circle-filled x-circle plus-circle minus-circle check-square circle circle-filled circle-dot square square-filled stop shield shield-check lock unlock key eye eye-off zap zap-filled gauge activity calendar calendar-filled clock timer history lock-filled shield-filled clock-filled check-square-filled alert-octagon shield-alert status-online status-offline progress-ring square-dot fingerprint scan face-id password calendar-plus calendar-check calendar-minus keyhole".split(),
+    "Communication": "user user-filled user-plus users users-filled at-sign chat chat-filled message-square mail mail-filled inbox inbox-filled archive bell bell-filled bell-off phone video bell-ring mail-open send-filled chat-plus chat-off message-circle message-dots mail-check circle-user square-user user-unassigned smile-plus antenna satellite satellite-dish voicemail".split(),
+    "Media": "mic mic-off volume volume-mute languages play play-filled pause pause-filled camera image clapperboard video-off camera-filled music headphones volume-high volume-low rewind fast-forward shuffle repeat skip-forward skip-back rss podcast cast airplay disc waveform subtitles turntable earbuds".split(),
     "Files": "file file-text file-code file-plus folder folder-filled folder-plus home home-filled book-open package database server cloud cloud-upload globe map-pin credit-card printer briefcase library folder-open archive-filled file-filled folder-open-filled package-filled cloud-filled trash-filled tag-filled map route mailbox newspaper id-card presentation sticky-note certificate".split(),
-    "Interface": "layout-grid layers layers-filled panel-left panel-right sidebar window table columns rows list monitor laptop smartphone keyboard mouse-pointer command palette sun sun-filled moon moon-filled settings settings-filled layout-grid-filled square-plus sidebar-right split-view sidebar-left panel-top panel-bottom panel-close grid-rows tiles align-horizontal align-vertical battery battery-low plug mouse speaker power toggle cursor-text cursor-click navigation picture-in-picture tablet webcam router hard-drive usb-drive sd-card joystick projector headset remote vr-headset".split(),
-    "Development": "chart-bar chart-line chart-pie hash code terminal bug git-branch git-pull-request git-pr workflow network bot brain cpu wrench puzzle sparkles sparkles-filled wifi bluetooth airdrop git-merge git-commit diff sparkle-wand wifi-off code-xml brackets braces variable merge branch-plus network-off".split(),
-    "Typography": "doc-bold doc-italic doc-underline doc-strike doc-heading doc-quote doc-checklist doc-list-ordered doc-indent doc-outdent doc-align-start doc-align-centre doc-align-end doc-align-justify doc-type".split(),
+    "Interface": "layout-grid layers layers-filled panel-left panel-right sidebar window table columns rows list monitor laptop smartphone keyboard mouse-pointer command palette sun sun-filled moon moon-filled settings settings-filled layout-grid-filled square-plus sidebar-right split-view sidebar-left panel-top panel-bottom panel-close grid-rows tiles align-horizontal align-vertical battery battery-low plug mouse speaker power toggle cursor-text cursor-click navigation picture-in-picture tablet webcam router hard-drive usb-drive sd-card joystick projector headset remote vr-headset radar drone sim-card ethernet cctv memory graphics-card".split(),
+    "Development": "chart-bar chart-line chart-pie hash code terminal bug git-branch git-pull-request git-pr workflow network bot brain cpu wrench puzzle sparkles sparkles-filled wifi bluetooth airdrop git-merge git-commit diff sparkle-wand wifi-off code-xml brackets braces variable merge branch-plus network-off atom".split(),
+    "Typography": "doc-bold doc-italic doc-underline doc-strike doc-heading doc-quote doc-checklist doc-list-ordered doc-indent doc-outdent doc-align-start doc-align-centre doc-align-end doc-align-justify doc-type pilcrow superscript subscript".split(),
     "Agent": "status-wait status-alert status-busy status-waiting status-stalled status-done status-done-filled status-updating status-watch status-need status-archive".split(),
     "Workspace": "kanban backlog cycle roadmap milestone triage issue priority-urgent priority-high priority-medium priority-low project workspace team target sprint checkpoint timeline diamond".split(),
-    "Commerce": "shopping-bag shopping-cart basket receipt wallet banknote coin coins percent gift store barcode qr-code crown discount stocks safe gavel chart-candles chart-scatter trending-up trending-down".split(),
+    "Commerce": "shopping-bag shopping-cart basket receipt wallet banknote coin coins percent gift store barcode qr-code crown discount stocks safe gavel chart-candles chart-scatter trending-up trending-down gold-bar".split(),
     "Weather": "cloud-rain cloud-snow cloud-lightning cloud-fog cloud-sun wind droplet umbrella thermometer snowflake sunrise rainbow cloud-moon tornado droplets".split(),
-    "Nature": "leaf sprout tree pine flower flame mountain waves paw cat fish tulip dog bone mushroom cactus planet volcano butterfly rabbit bear turtle snail palm-tree potted-plant wheat seashell".split(),
-    "Food": "coffee drink wine burger pizza apple ice-cream cake cookie utensils soup cocktail beer donut bread cheese cherry carrot popsicle egg bottle watermelon strawberry grapes avocado hot-dog fries taco noodles drumstick candy lollipop cupcake chef-hat pot teapot milk".split(),
-    "Travel": "plane car bus train truck bike sailboat rocket compass signpost luggage anchor traffic-light bed tent bank factory taxi tram traffic-cone castle hot-air-balloon fuel road-sign helicopter scooter tractor ship submarine parachute cable-car bridge lighthouse ferris-wheel passport parking campfire wind-turbine".split(),
-    "Health": "heart-pulse pill bandage first-aid tooth stethoscope dna accessibility ear hospital skull footprints syringe microscope test-tube virus".split(),
+    "Nature": "leaf sprout tree pine flower flame mountain waves paw cat fish tulip dog bone mushroom cactus planet volcano butterfly rabbit bear turtle snail palm-tree potted-plant wheat seashell bird duck owl octopus crab whale bee ladybug pig spider log eclipse comet".split(),
+    "Food": "coffee drink wine burger pizza apple ice-cream cake cookie utensils soup cocktail beer donut bread cheese cherry carrot popsicle egg bottle watermelon strawberry grapes avocado hot-dog fries taco noodles drumstick candy lollipop cupcake chef-hat pot teapot milk banana lemon corn pepper broccoli pumpkin onion sushi croissant pretzel steak jar chocolate popcorn soda-can pineapple fried-egg onigiri".split(),
+    "Travel": "plane car bus train truck bike sailboat rocket compass signpost luggage anchor traffic-light bed tent bank factory taxi tram traffic-cone castle hot-air-balloon fuel road-sign helicopter scooter tractor ship submarine parachute cable-car bridge lighthouse ferris-wheel passport parking campfire wind-turbine car-battery apartment stairs elevator solar-panel utility-pole cooling-tower crane ambulance caravan motorbike ufo steering-wheel fire-hydrant siren windmill bench road street-lamp birdhouse hand-truck forklift fountain".split(),
+    "Health": "heart-pulse pill bandage first-aid tooth stethoscope dna accessibility ear hospital skull footprints syringe microscope test-tube virus lungs weight-scale blood-bag".split(),
     "Faces": "smile frown meh laugh wink surprised sleepy angry heart-eyes star-eyes cool tongue masked ghost theater".split(),
-    "Play": "trophy medal gamepad dice basketball tennis football dumbbell party soccer golf bowling table-tennis jersey cards cassette chess ticket kite guitar piano drum volleyball dart skateboard whistle spade club balloon piggy-bank".split(),
-    "Objects": "light-bulb hourglass alarm-clock watch glasses magnet flask hammer ruler scale armchair lamp tv radio megaphone graduation-cap shirt backpack lifebuoy paint-roller book notebook calculator box-open hanger bricks garage crystal-ball brush bucket ladder flashlight binoculars extinguisher toy-brick candle door service-bell".split(),
-    "Shapes": "hexagon triangle component vector asterisk infinity sigma pi divide".split(),
-    "Tools": "nut screwdriver axe shovel saw sword bomb anvil barrel telescope lantern fan film fence".split(),
-    "Home": "chair fridge washing-machine microwave bathtub shower broom spray-bottle spool".split(),
-    "Clothes": "bow-tie tie cap top-hat dress pants sock sneaker mitten lipstick diamond-ring gem".split(),
+    "Play": "trophy medal gamepad dice basketball tennis football dumbbell party soccer golf bowling table-tennis jersey cards cassette chess ticket kite guitar piano drum volleyball dart skateboard whistle spade club balloon piggy-bank boxing-glove baseball billiard-ball shuttlecock hockey kettlebell bow-and-arrow domino spinning-top trumpet laurel punching-bag metronome tetromino ice-skate handcuffs yo-yo".split(),
+    "Objects": "light-bulb hourglass alarm-clock watch glasses magnet flask hammer ruler scale armchair lamp tv radio megaphone graduation-cap shirt backpack lifebuoy paint-roller book notebook calculator box-open hanger bricks garage crystal-ball brush bucket ladder flashlight binoculars extinguisher toy-brick candle door service-bell stamp podium abacus shredder ballot".split(),
+    "Shapes": "hexagon triangle component vector asterisk infinity sigma pi divide pentagon trapezoid pyramid equal omega radical parentheses angle tally".split(),
+    "Tools": "nut screwdriver axe shovel saw sword bomb anvil barrel telescope lantern fan film fence drafting-compass drill pickaxe toolbox tape-measure".split(),
+    "Home": "chair fridge washing-machine microwave bathtub shower broom spray-bottle spool sofa mirror sink toilet kettle frying-pan whisk knife iron hair-dryer comb soap toilet-paper toothbrush razor vase blender vacuum oven baby-bottle stroller blinds".split(),
+    "Clothes": "bow-tie tie cap top-hat dress pants sock sneaker mitten lipstick diamond-ring gem shorts belt high-heel boot sunglasses cowboy-hat necklace apron".split(),
 }
 PAIRS = {n[:-7] for group in GROUPS.values() for n in group if n.endswith("-filled")}
 # The low digit selects geometry. The next selects the paint operation.
@@ -123,6 +129,10 @@ MASTER_ORDER = (
     "shuffle repeat skip-forward skip-back power toggle asterisk infinity sigma pi divide cursor-text cursor-click navigation component vector picture-in-picture hexagon triangle nut tablet webcam router hard-drive usb-drive sd-card joystick projector headset remote vr-headset rss mailbox newspaper id-card presentation sticky-note certificate safe gavel "
     "chart-candles chart-scatter trending-up trending-down screwdriver axe shovel saw sword bomb anvil barrel telescope lantern fan film fence chair fridge washing-machine microwave bathtub shower broom spray-bottle lipstick diamond-ring gem spool bow-tie tie cap top-hat dress pants sock sneaker mitten "
     "planet volcano butterfly rabbit bear turtle snail palm-tree potted-plant wheat seashell watermelon strawberry grapes avocado hot-dog fries taco noodles drumstick candy lollipop cupcake chef-hat pot teapot milk helicopter scooter tractor ship submarine parachute cable-car bridge lighthouse ferris-wheel passport parking campfire wind-turbine microscope test-tube virus kite guitar piano drum volleyball dart skateboard whistle spade club balloon piggy-bank "
+    # The fourth round: signs and devices, goods, then the wild half.
+    "pentagon trapezoid pyramid equal omega radical parentheses angle union subtract intersect drafting-compass pilcrow superscript subscript axis bounding-box funnel tally keyhole stamp pipette podcast antenna radar satellite satellite-dish drone sim-card ethernet cctv cast airplay atom memory disc waveform subtitles voicemail turntable earbuds graphics-card car-battery gold-bar podium abacus shredder ballot apartment stairs elevator solar-panel utility-pole cooling-tower crane "
+    "sofa mirror sink toilet kettle frying-pan whisk knife iron hair-dryer comb soap toilet-paper toothbrush razor drill pickaxe toolbox vase blender vacuum oven baby-bottle stroller blinds tape-measure shorts belt high-heel boot sunglasses cowboy-hat necklace boxing-glove apron banana lemon corn pepper broccoli pumpkin onion sushi croissant pretzel steak jar chocolate popcorn soda-can pineapple fried-egg onigiri "
+    "bird duck owl octopus crab whale bee ladybug pig spider log eclipse comet ambulance caravan motorbike ufo steering-wheel fire-hydrant siren windmill bench road street-lamp birdhouse hand-truck forklift fountain lungs weight-scale blood-bag baseball billiard-ball shuttlecock hockey kettlebell bow-and-arrow domino spinning-top trumpet laurel punching-bag metronome tetromino ice-skate handcuffs yo-yo "
 ).split()
 
 
@@ -272,7 +282,7 @@ def compile_library():
         span=max(FRAMES[family]) if family in ('arrow','tick','cross','chevron') else 10 if family=='diagonal' else 14
         blob+=coord(span/2)
         pivots=g['pivots'] or [(8,8)]*count
-        assert len(pivots)==count
+        assert len(pivots)==count,f"{name}: {len(pivots)} pivots for {count} parts"
         for i,(x,y) in enumerate(pivots):
             angle=g['rotation'][i] if g['rotation'] else 0.
             blob+=coord(x)+coord(y)+word(round(angle*1024)+4096)

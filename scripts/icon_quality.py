@@ -279,7 +279,8 @@ MANY = {"loader": "spokes", "status-waiting": "dashes", "status-stalled": "dashe
         "bike": "frame", "scale": "pans", "face-id": "face", "dice": "pips", "party": "confetti",
         "bank": "columns", "lifebuoy": "bands", "cloud-sun": "rays", "dog": "face",
         "donut": "sprinkles", "masked": "face", "bus": "mirrors", "taxi": "sign", "bandage": "holes", "calculator": "keys", "bricks": "bricks",
-        "grapes": "berries", "virus": "spikes", "ferris-wheel": "spokes"}
+        "grapes": "berries", "virus": "spikes", "ferris-wheel": "spokes",
+        "bounding-box": "handles", "abacus": "beads", "ladybug": "spots", "spider": "legs"}
 
 
 def frame_radius(points, side, ratio=.25):
