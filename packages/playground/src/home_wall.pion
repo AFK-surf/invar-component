@@ -80,19 +80,25 @@ struct HomeLooks {
   ///| Whether the wall is the Mobile library's.
   mobile : signals::Signal[Bool]
   mut going : Bool
+  ///| Whether the next look is made ready before its moment: not on a phone.
+  mut ahead : Bool
   ///| Lets the next look's moment go.
   mut unwait : () -> Unit
   ///| The look the pointer is over in the list (`-1` none), made ready before it is pressed.
   aimed : signals::Signal[Int]
+  ///| Whether the page is scrolled away from its top.
+  away : signals::Signal[Bool]
   ///| Where in the window a new look comes from, down: the row or the switch that chose it.
   rows : Array[view::View]
   mut switch_at : Option[view::View]
   mut from_switch : Bool
+  ///| How many cards the wall's unseen copy holds now.
+  mut copied : () -> Int
 }
 
 ///|
 fn HomeLooks::new() -> HomeLooks {
-  HomeLooks::{ at: signals::signal(0), mobile: signals::signal(false), going: !ui::reduced_motion(), unwait: fn() { () }, aimed: signals::signal(-1), rows: [], switch_at: None, from_switch: false }
+  HomeLooks::{ at: signals::signal(0), mobile: signals::signal(false), going: !ui::reduced_motion(), ahead: true, unwait: fn() { () }, aimed: signals::signal(-1), away: signals::signal(false), rows: [], switch_at: None, from_switch: false, copied: fn() { 0 } }
 }
 
 ///| Someone reached for the wall or the looks: it stays in the look it wears until another is chosen.
@@ -124,9 +130,11 @@ fn HomeLooks::from_y(self : HomeLooks) -> Double {
 ///| The library and look likeliest worn next: the one pointed at, else the next while they go by themselves.
 fn HomeLooks::likely(self : HomeLooks) -> (Bool, Int) {
   let (mobile, at, aimed) = (self.mobile.untracked(), self.at.untracked(), self.aimed.untracked())
-  if aimed >= 0 {
+  if self.away.untracked() {
+    (mobile, at)
+  } else if aimed >= 0 {
     (mobile, aimed)
-  } else if self.going {
+  } else if self.going && self.ahead {
     (mobile, (at + 1) % signals::untracked(fn() { self.set().looks.length() }))
   } else {
     (mobile, at)
@@ -189,6 +197,10 @@ fn HomeLooks::go(self : HomeLooks, page : view::View, scroll : view::Scroll) -> 
     return
   }
   self.unwait = page.at_moment_active(page.cause_at() + home_look_ms, fn() {
+    // (a phone's wall is under its first screen: no look goes by unseen there)
+    if page.window_w() <= narrow_at {
+      self.going = false
+    }
     if self.going && !ui::reduced_motion() && signals::untracked(fn() { scroll.drawn_now() }) < 1.0 {
       self.from_switch = false
       self.at.set((self.at.untracked() + 1) % signals::untracked(fn() { self.set().looks.length() }))
@@ -361,6 +373,17 @@ fn HomePane::step(self : HomePane, mobile : Bool, look : Int, shows : Array[Int]
   false
 }
 
+///| Lets one of its cards go: whether there was any.
+fn HomePane::undress(self : HomePane) -> Bool {
+  for m in self.made {
+    if m.untracked() {
+      m.set(false)
+      return true
+    }
+  }
+  false
+}
+
 ///| A wall's two copies and the way the upper comes over the lower.
 struct HomeTurn {
   looks : HomeLooks
@@ -444,7 +467,8 @@ fn HomeTurn::run(self : HomeTurn, v : view::View) -> Unit {
   }
   if self.under.wears(mobile, look, shows) {
     let (m, l) = self.looks.likely()
-    if (m, l) != (mobile, look) && self.over.step(m, l, shows) {
+    // (kept only while a look is likely next: a copy at rest is still walked by every frame the page scrolls)
+    if if (m, l) == (mobile, look) { self.over.undress() } else { self.over.step(m, l, shows) } {
       later(home_dress_ms)
     }
     return
@@ -472,10 +496,11 @@ fn home_cut(w : Double, h : Double, y : Double, p : Double) -> view::GroundShape
 }
 
 ///| The wall: its ground the look's own grey, its cards dealt to as many columns as it shows, cut by its right edge and
-///| its foot as by a window's (`narrow`: the few a narrow page shows, one under another, whole).
-fn home_wall(parent : view::View, st : St, looks : HomeLooks, narrow : Bool) -> Unit {
+///| its foot as by a window's (`narrow`: the few a narrow page shows, one under another, whole;
+///| `split`: beside the hero's words, whose room is said first).
+fn home_wall(parent : view::View, st : St, looks : HomeLooks, narrow : Bool, split : Bool) -> Unit {
   let _ = parent.box(fn(env : view::View) {
-    let _ = env.fills_across(view::Live::Is(true)).grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+    let _ = env.fills_across(view::Live::Is(true)).grow(view::Live::Is(1.0)).shrink(view::Live::Is(if split { 1.0 } else { 0.0 })).min_width(view::Live::Is(Some(0.0)))
     let wide = signals::signal(0.0)
     let _ = env.on_layout(fn(_x, _y, w, _h) { wide.set(w) })
     let laid = signals::computed(fn(_p) { home_columns(wide.get()) })
@@ -485,6 +510,7 @@ fn home_wall(parent : view::View, st : St, looks : HomeLooks, narrow : Bool) -> 
     if !narrow {
       let _ = env.height(view::Live::By(fn() { Some(tall.get()) }))
     }
+    looks.ahead = !narrow
     looks.stops_at(env)
     // (each library's cards made once, as it is first shown: what is typed in them is there as it is shown again)
     let desk : signals::Ref[Array[(view::View) -> Unit]] = signals::ref_new([])
@@ -506,6 +532,13 @@ fn home_wall(parent : view::View, st : St, looks : HomeLooks, narrow : Bool) -> 
       from: signals::signal(0.0),
       shows: [],
       busy: false,
+    }
+    looks.copied = fn() {
+      let mut n = 0
+      for m in turn.over.made {
+        n = n + (if m.untracked() { 1 } else { 0 })
+      }
+      n
     }
     let shows = fn() -> Array[(Int, Double, Double)] {
       let cards = looks.set().cards
@@ -592,6 +625,6 @@ fn home_wall(parent : view::View, st : St, looks : HomeLooks, narrow : Bool) -> 
       turn.shows = now
       turn.run(env)
     })
-    env.reacts(fn() { (looks.mobile.get(), looks.at.get(), looks.aimed.get()) }, fn(_now) { turn.run(env) }, at_start=false)
+    env.reacts(fn() { (looks.mobile.get(), looks.at.get(), looks.aimed.get(), looks.away.get()) }, fn(_now) { turn.run(env) }, at_start=false)
   })
 }
