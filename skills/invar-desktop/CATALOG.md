@@ -1,8 +1,8 @@
 # invar-desktop catalog
 
 All 137 components of `desktop_ui` in the 14 sections of `packages/playground/src/desktop_registry.pion`, generated
-from the public signatures at the library's pinned revision (`780b254`), and five since, not yet in the playground's
-registry (`SplitButton`; the vector atoms `ChatBubble`, `PopoverCaret`, `ConnectorCurve`, `ShapeCanvas`). Every component is called as
+from the public signatures at the library's pinned revision (`780b254`), and six since, not yet in the playground's
+registry (`SplitButton`; `MenuList`; the vector atoms `ChatBubble`, `PopoverCaret`, `ConnectorCurve`, `ShapeCanvas`). Every component is called as
 `desktop_ui::Name(parent, name=value, …)` (or as a Pion-JSX tag, `SKILL.md` §6) and returns its `view::View`.
 
 How to read a row:
@@ -99,6 +99,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 |---|---|---|---|---|
 | **`DropdownMenu`**<br>`dropdown_menu.pion` | `label`, `entries`, `trigger` | `feel`, `along`, `disabled`, `host` | Acts on what a control stands for: actions, checks, radios, submenus (`MenuEntry`). Opens in the look the preset gives its menus (`MenuLook`), its lit row quiet or on the accent's fill (`MenuAccent`), as every menu does. | Choosing a value (`Select`); navigation; the only way to a primary act. |
 | **`ContextMenu`**<br>`context_menu.pion` | `entries`, `children` | `label`, `disabled`, `host` | The same acts on a right click, a long hold or the menu key inside an area. | The only way to reach an act: every entry needs another route. |
+| **`MenuList`**<br>`menu_list.pion` | `entries` | `selected`, `label` | A menu standing in its page, never opened nor closed (an account's places beside its page, a settings pane's sections): a menu's own rows, in the look the preset gives its menus, the row called `selected` lit. | Acts on one thing (`DropdownMenu`); an app's whole navigation (`Sidebar`). |
 | **`Menubar`**<br>`menubar.pion` | `menus` | `label`, `host` | An application's menus in a bar; gliding along it swaps menus at once. | A page's local actions (`Toolbar`, `DropdownMenu`). |
 | **`EditMenu`**<br>`edit_menu.pion` | `label`, `actions`, `trigger` | `feel`, `disabled`, `host` | Cut, copy, paste beside selected text. | Anything but text editing acts. |
 | **`ProfileMenu`**<br>`profile_menu.pion` | `accounts` | `current`, `on_switch`, `entries`, `label`, `named`, `switch_title`, `host` | The account switcher and account acts behind an avatar. | General settings navigation (`Sidebar`). |
@@ -161,7 +162,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 | **`PopoverCaret`**<br>`a_shape.pion` | (none) | `side` | The small rounded caret a popover points with, its rim along the slanted edges alone. | A popover's own body (`Popover`). |
 | **`ConnectorCurve`**<br>`a_shape.pion` | `width`, `height`, `from`, `to`, `c1`, `c2` | `tone`, `handles` | A canvas's cubic between two nodes, handles at its ends. | A chart's line (`Chart`). |
 | **`ShapeCanvas`**<br>`a_shape.pion` | `width`, `height`, `build` | (none) | Any outline worked out of the theme (`ShapePath`: lines, quadratics, cubics, arcs cut within `paint::curve_tol(v.pixel_scale())`). | A glyph (`Glyph`); a corner (a node's `radius`). |
-| **`Card`**<br>`card.pion` | `children` | `style`, `padded`, `tone`, `edge` | A grouped surface: `CardFilled` (flat grey) or `CardRaised` (the floating fill, the look's edge and low lift); `tone=SurfaceTone::Tinted(…)` / `Solid(…)` for a toned one (what it holds reads on it by itself), `Wash(…)` for a tone fading down from its top, `edge` for an edge of its own; `CardHeader`, `CardFooter`, `WellGroup`, `WellRow`, `Section`. | Wrapping every block: a page is not a wall of cards. |
+| **`Card`**<br>`card.pion` | `children` | `style`, `padded`, `tone`, `edge`, `liquid` | A grouped surface: `CardFilled` (flat grey) or `CardRaised` (the floating fill, the look's edge and low lift); `liquid` for one over a wallpaper, of glass where the material is; `tone=SurfaceTone::Tinted(…)` / `Solid(…)` for a toned one (what it holds reads on it by itself), `Wash(…)` for a tone fading down from its top, `edge` for an edge of its own; `CardHeader`, `CardFooter`, `WellGroup`, `WellRow`, `Section`. | Wrapping every block: a page is not a wall of cards. |
 | **`ProjectCard`**<br>`card.pion` | `title`, `subtitle`, `on_press` | `cover`, `people`, `progress`, `disabled` | A project tile with cover, people and progress. | A generic card. |
 | **`Item`**<br>`item.pion` | `title` | `subtitle`, `lead`, `trailing`, `actions`, `selected`, `on_press`, `disabled`, `status`, `meta`, `lead_mark` | A list row: lead, title, second line, trailing, hover actions, `status`/`meta`. | A table's row (`TableRow`); a menu's row (`MenuEntry`). |
 | **`PeopleList`**<br>`item.pion` | `people` | `selected`, `on_select`, `scroll` | A windowed list of people with avatars and selection (`AvatarGroup` for a cluster). | A handful of rows (`Item`). |
