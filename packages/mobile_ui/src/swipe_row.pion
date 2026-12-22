@@ -226,14 +226,27 @@ pub fn swipe_row_actions_said(leading : Array[SwipeAction], trailing : Array[Swi
   out
 }
 
+///| What action `i` of a tray is made of besides its words.
+fn swipe_action_make_key(i : Int, a : SwipeAction) -> String {
+  let tone = match a.tone {
+    SwipeAccent => "accent"
+    SwipePositive => "positive"
+    SwipeWarning => "warning"
+    SwipeDanger => "danger"
+    SwipeNeutral => "neutral"
+  }
+  "\{i} \{a.icon} \{tone}"
+}
+
 ///| Build one revealed action button inside a swipe tray.
 #render_thread
 fn swipe_action_button(
   parent : view::View,
-  action : SwipeAction,
+  item : () -> SwipeAction,
   able : () -> Bool,
   on_fire : () -> Unit,
 ) -> view::View {
+  let action = signals::untracked(item)
   let ink = swipe_tone_ink(action.tone)
   parent.box(fn(btn : view::View) -> Unit {
     let _ = btn
@@ -250,7 +263,7 @@ fn swipe_action_button(
     )))
     let _ = pressable(
       btn,
-      label=fn() { action.label },
+      label=fn() { item().label },
       on_press=on_fire,
       feel=PressFeel::None,
       haptic=swipe_tone_haptic(action.tone),
@@ -260,7 +273,7 @@ fn swipe_action_button(
     let _ = Glyph(btn, name=action.icon, size=mobile_tokens::swipe_action_icon, ink=ink)
     let _ = Label(
       btn,
-      text=fn() { action.label },
+      text=fn() { item().label },
       style=mobile_tokens::TextStyle::Caption1,
       weight=mobile_tokens::w_semibold,
       ink=ink,
@@ -282,8 +295,8 @@ fn swipe_action_button(
 #render_thread
 pub fn SwipeRow(
   parent : view::View,
-  leading~ : Array[SwipeAction] = [],
-  trailing~ : Array[SwipeAction] = [],
+  leading~ : () -> Array[SwipeAction] = fn() { [] },
+  trailing~ : () -> Array[SwipeAction] = fn() { [] },
   host? : SwipeHost,
   disabled~ : () -> Bool = fn() { false },
   label~ : () -> String = fn() { "" },
@@ -292,15 +305,18 @@ pub fn SwipeRow(
   on_open? : (headless_core::SwipeSide) -> Unit,
   children~ : (view::View) -> Unit,
 ) -> view::View {
-  let leading_w = swipe_tray_width(leading)
-  let trailing_w = swipe_tray_width(trailing)
-  let actions_desc = swipe_row_actions_said(leading, trailing)
   let fg_surface = signals::untracked(fn() { surface_on(parent) })
 
   let slide_way = motion::NodeWay::new(0.0)
   let open_side : signals::Signal[headless_core::SwipeSide] = signals::signal(headless_core::SwipeSide::Closed)
   let shown_side : signals::Signal[headless_core::SwipeSide] = signals::signal(headless_core::SwipeSide::Closed)
   let dragging : signals::Signal[Bool] = signals::signal(false)
+  // (as they stood while the row goes back over them: an action done changes nothing of the tray on its way out)
+  let shutting = fn() { shown_side.get() != headless_core::SwipeSide::Closed && open_side.get() == headless_core::SwipeSide::Closed }
+  let leading = follow_until(leading, shutting)
+  let trailing = follow_until(trailing, shutting)
+  let leading_w = fn() { swipe_tray_width(leading()) }
+  let trailing_w = fn() { swipe_tray_width(trailing()) }
   let close_gen : signals::Ref[Int] = ui::ref_new(0)
   let row_id : signals::Ref[Int] = ui::ref_new(0)
   let root_ref : signals::Ref[Option[view::View]] = ui::ref_new(None)
@@ -327,8 +343,8 @@ pub fn SwipeRow(
   let snap_to = fn(side : headless_core::SwipeSide, velocity_ps : Double, notify_host : Bool) -> Unit {
     stop_close_timer()
     let target = match side {
-      headless_core::SwipeSide::Leading => leading_w
-      headless_core::SwipeSide::Trailing => -trailing_w
+      headless_core::SwipeSide::Leading => signals::untracked(leading_w)
+      headless_core::SwipeSide::Trailing => -signals::untracked(trailing_w)
       headless_core::SwipeSide::Closed => 0.0
     }
     let prev = open_side.untracked()
@@ -398,27 +414,26 @@ pub fn SwipeRow(
   let tray_key = fn(side : headless_core::SwipeSide) -> Int { if side == headless_core::SwipeSide::Leading { 0 } else { 1 } }
   // (its actions under the row's edge, there only while its side is open: neither pressed, read out nor gone to by Tab
   // before)
-  let tray = fn(trays : view::View, actions : Array[SwipeAction], side : headless_core::SwipeSide, w : Double) -> Unit {
+  let tray = fn(trays : view::View, actions : () -> Array[SwipeAction], side : headless_core::SwipeSide, w : () -> Double) -> Unit {
     let out = fn() { open_side.get() == side && !disabled() }
     let _ = trays.box(fn(tr : view::View) -> Unit {
       tray_of.set(tray_key(side), tr)
       let _ = tr
       .row(view::Live::Is(true))
-      .width(view::Live::Is(Some(w)))
+      .width(view::Live::By(fn() { Some(w()) }))
       .shrink(view::Live::Is(0.0))
-      .alpha(view::Live::By(fn() { if w > 0.0 && shown_side.get() == side { 1.0 } else { 0.0 } }))
+      .alpha(view::Live::By(fn() { if w() > 0.0 && shown_side.get() == side { 1.0 } else { 0.0 } }))
       .hides(view::Live::By(fn() { !out() }))
       .points(view::Live::By(out))
       .presses(view::Live::By(out))
-      for act in actions {
-        let a = act
-        let _ = swipe_action_button(tr, a, fn() { !disabled() }, fn() {
+      follow(tr, actions, swipe_action_make_key, fn(slot, item, _at) {
+        let _ = swipe_action_button(slot, item, fn() { !disabled() }, fn() {
           if signals::untracked(out) {
-            (a.on_press)()
+            (signals::untracked(item).on_press)()
             snap_to(headless_core::SwipeSide::Closed, 0.0, true)
           }
         })
-      }
+      })
     })
   }
   // (opened by a key or a screen reader: the focus to its first action, back where it was as it closes)
@@ -448,7 +463,7 @@ pub fn SwipeRow(
       Some(view::said(
         view::Role::Group,
         label=label(),
-        description=actions_desc,
+        description=swipe_row_actions_said(leading(), trailing()),
         expanded=open,
         disabled=dis,
       ))
@@ -476,19 +491,27 @@ pub fn SwipeRow(
       at_start=false,
     )
 
+    // (an action come or gone while they are out: the row at its tray's new edge, shut where none is left)
+    r.reacts(fn() { (leading_w(), trailing_w()) }, at_start=false, fn(w : (Double, Double)) -> Unit {
+      let side = open_side.untracked()
+      if side != headless_core::SwipeSide::Closed && !dragging.untracked() {
+        let left = if side == headless_core::SwipeSide::Leading { w.0 } else { w.1 }
+        snap_to(if left > 0.0 { side } else { headless_core::SwipeSide::Closed }, 0.0, true)
+      }
+    })
+
     // (closed, each side's actions said as one button named by them, no target of a finger or of Tab: a screen reader
     // opens them there; the keyboard by the arrow the row moves along)
-    let opener = fn(actions : Array[SwipeAction], side : headless_core::SwipeSide) {
-      if actions.length() == 0 {
-        return
-      }
-      let _ = r.box(fn(o : view::View) -> Unit {
-        let _ = o
-        .over(view::Live::Is(true))
-        .takes(fn(_w : Double, _h : Double, _t : Double) -> Array[(Double, Double, Double, Double)] { [] })
-        .hides(view::Live::By(fn() { open_side.get() != headless_core::SwipeSide::Closed || disabled() }))
-        .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label="\{open_label()}: \{swipe_row_actions_said(actions, [])}", actions=[view::Action::Activate])) }))
-        .on_press(fn() { open_by_hand(side) })
+    let opener = fn(actions : () -> Array[SwipeAction], side : headless_core::SwipeSide) {
+      while_any(r, actions, fn(r : view::View) -> Unit {
+        let _ = r.box(fn(o : view::View) -> Unit {
+          let _ = o
+          .over(view::Live::Is(true))
+          .takes(fn(_w : Double, _h : Double, _t : Double) -> Array[(Double, Double, Double, Double)] { [] })
+          .hides(view::Live::By(fn() { open_side.get() != headless_core::SwipeSide::Closed || disabled() }))
+          .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label="\{open_label()}: \{swipe_row_actions_said(actions(), [])}", actions=[view::Action::Activate])) }))
+          .on_press(fn() { open_by_hand(side) })
+        })
       })
     }
     opener(leading, headless_core::SwipeSide::Leading)
@@ -503,10 +526,10 @@ pub fn SwipeRow(
       if !shut && (k.code == ui::key_escape || k.code == back) {
         snap_to(headless_core::SwipeSide::Closed, 0.0, true)
         true
-      } else if shut && k.code == ui::key_code_right && leading_w > 0.0 {
+      } else if shut && k.code == ui::key_code_right && signals::untracked(leading_w) > 0.0 {
         open_by_hand(headless_core::SwipeSide::Leading)
         true
-      } else if shut && k.code == ui::key_code_left && trailing_w > 0.0 {
+      } else if shut && k.code == ui::key_code_left && signals::untracked(trailing_w) > 0.0 {
         open_by_hand(headless_core::SwipeSide::Trailing)
         true
       } else {
@@ -547,6 +570,7 @@ pub fn SwipeRow(
       caught_by.v = Some(caught)
       let _ = fg
       .claims(fn(dx : Double, dy : Double) -> Bool {
+        let (leading_w, trailing_w) = signals::untracked(fn() { (leading_w(), trailing_w()) })
         if signals::untracked(disabled) || (leading_w <= 0.0 && trailing_w <= 0.0) {
           return false
         }
@@ -559,6 +583,7 @@ pub fn SwipeRow(
         cur.abs() > 0.5 || (dx > 0.0 && leading_w > 0.0) || (dx < 0.0 && trailing_w > 0.0)
       })
       .on_drag(fn(d : view::Drag) -> Unit {
+        let (leading_w, trailing_w) = signals::untracked(fn() { (leading_w(), trailing_w()) })
         if signals::untracked(disabled) || (leading_w <= 0.0 && trailing_w <= 0.0) {
           if claimed.v {
             claimed.v = false

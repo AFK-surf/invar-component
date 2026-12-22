@@ -243,8 +243,9 @@ fn ChipsPill::moves(self : ChipsPill, layer : view::View, geometry : (Double) ->
     let (starts, ws) = signals::untracked(fn() { geometry(w) })
     (self.at(starts, ws, t).0, 0.0)
   }, until=fn() {
-    // (put on another choice, still: drawn there)
+    // (put on another choice, still, or its choices as wide as they were not: drawn there)
     let _ = self.on.get()
+    let _ = geometry(0.0)
     None
   })
 }
@@ -493,14 +494,15 @@ pub fn segment_widths(
   out
 }
 
-///| A segmented page switch: `labels` in Body 17/500, each segment its words `+32pt` wide and `8pt` apart (or, with
-///| `fill`, the room shared alike), `44pt` tall (`48dp` on Android) on no track. It is laid in the room it is given (a
-///| column's width, or its share of a row it grows in); where the words outgrow it, `segment_widths` gives up the sides
-///| first. One pill grey capsule (`r22`) stands under the chosen segment and slides on `m_move` as another is chosen,
-///| each label turning from secondary to ink as the capsule comes under it. A finger put down on the capsule drags it
-///| one to one, keeping where it took hold, and lets it go to the segment nearest where its speed would carry it,
-///| handing that speed on; one put down on another segment chooses that segment however far it slips. A choice ticks
-///| the selection haptic. With motion reduced the capsule never travels: it fades across.
+///| A segmented page switch: `labels` (followed) in Body 17/500, each segment its words `+32pt` wide and `8pt` apart
+///| (or, with `fill`, the room shared alike), `44pt` tall (`48dp` on Android) on no track. It is laid in the room
+///| it is given (a column's width, or its share of a row it grows in); where the words outgrow it,
+///| `segment_widths` gives up the sides first. One pill grey capsule (`r22`) stands under the chosen segment and
+///| slides on `m_move` as another is chosen, each label turning from secondary to ink as the capsule comes under
+///| it. A finger put down on the capsule drags it one to one, keeping where it took hold, and lets it go to the
+///| segment nearest where its speed would carry it, handing that speed on; one put down on another segment chooses
+///| that segment however far it slips. A choice ticks the selection haptic. With motion reduced the capsule never
+///| travels: it fades across.
 ///|
 ///| Every frame of its motion is the compositor's: the capsule is laid out once and moved (`moved_by_way`), its width
 ///| between two segments' drawn by its ground alone; each label is two runs of words laid one over the other, the
@@ -511,7 +513,7 @@ pub fn segment_widths(
 #render_thread
 pub fn Segmented(
   parent : view::View,
-  labels~ : Array[String],
+  labels~ : () -> Array[String],
   selected~ : () -> Int,
   on_select~ : (Int) -> Unit,
   label~ : String = "Segmented Control",
@@ -523,8 +525,8 @@ pub fn Segmented(
     Regular => (mobile_tokens::segment_h, mobile_tokens::TextStyle::Body, mobile_tokens::seg_pad_x, mobile_tokens::seg_pad_least, mobile_tokens::seg_gap)
     Compact => (mobile_tokens::segment_compact_h, mobile_tokens::TextStyle::Footnote, mobile_tokens::seg_compact_pad_x, mobile_tokens::seg_compact_pad_least, mobile_tokens::seg_compact_gap)
   }
-  let n = labels.length()
-  let last = if n > 0 { (n - 1).to_double() } else { 0.0 }
+  let labels = follow_once(labels)
+  let n = fn() { labels().length() }
   let pick = fn(i : Int) -> Unit {
     if !signals::untracked(disabled) && i != signals::untracked(selected) {
       mobile_tokens::haptic_select()
@@ -534,18 +536,19 @@ pub fn Segmented(
   let gap = if fill { 0.0 } else { seg_gap }
   parent.by_room(fn(inner : view::View, room : view::Room) -> Unit {
     // (each segment's width by its words at the size drawn now, Dynamic Type followed, in the room given; the words
-    // measured once a size, never as the pill goes)
-    let measured : signals::Ref[(Double, Array[Double])] = ui::ref_new((-1.0, []))
+    // measured once a size and once they change, never as the pill goes)
+    let measured : signals::Ref[(Double, Array[String], Array[Double])] = ui::ref_new((-1.0, [], []))
     let widths = fn(reach : Double) -> Array[Double] {
       let text_px = text_style.size() * mobile_tokens::type_scale()
-      if measured.v.0 != text_px {
+      let names = labels()
+      if measured.v.0 != text_px || !physical_equal(measured.v.1, names) {
         let words : Array[Double] = []
-        for s in labels {
+        for s in names {
           words.push(ui::measure_text_width(s, text_px, weight=mobile_tokens::w_choice).ceil())
         }
-        measured.v = (text_px, segment_widths(words, room.width(), gap, reach, pad_x~, pad_least~))
+        measured.v = (text_px, names, segment_widths(words, room.width(), gap, reach, pad_x~, pad_least~))
       }
-      measured.v.1
+      measured.v.2
     }
     let _ = headless::radio_group(inner, fn() { label }, selected, pick, disabled=disabled, fn(row : view::View, rg : headless::RadioGroup[Int]) -> Unit {
       let reach = hit_of(row)
@@ -562,6 +565,7 @@ pub fn Segmented(
       // (where each segment starts and how wide it is, the row `w` wide)
       let geometry = fn(w : Double) -> (Array[Double], Array[Double]) {
         if fill {
+          let n = n()
           let each = if n > 0 { w / n.to_double() } else { 0.0 }
           let starts : Array[Double] = []
           let ws : Array[Double] = []
@@ -640,7 +644,7 @@ pub fn Segmented(
             .height(view::Live::Is(Some(seg_h)))
             .alpha(view::Live::By(fn() { let k = fade.shown(pill); if left { 1.0 - k } else { k } }))
             if fill {
-              let _ = pill.width_share(view::Live::Is(if n > 0 { 1.0 / n.to_double() } else { 1.0 }))
+              let _ = pill.width_share(view::Live::By(fn() { if n() > 0 { 1.0 / n().to_double() } else { 1.0 } }))
             } else {
               let _ = pill.width(view::Live::By(fn() { Some(first()) }))
             }
@@ -652,8 +656,8 @@ pub fn Segmented(
       let lit = fn(it : view::View, i : Int) -> Double {
         let (starts, ws) = geometry(signals::untracked(fn() { row.laid_size() }).0)
         let (x, w) = pill_on.shown(it, starts, ws)
-        if ws[i] <= 0.0 {
-          // (not laid out yet)
+        if follow_size(ws, i) <= 0.0 {
+          // (not laid out yet, or just taken away)
           return if pill_on.on.get() == i { 1.0 } else { 0.0 }
         }
         let k = fade.shown(it)
@@ -735,7 +739,7 @@ pub fn Segmented(
             let (pos, step) = pos_at(starts, held.v.1 + d.wx - held.v.0)
             // (the finger's speed, points a ms, in segments a second)
             let speed = d.vx() * 1000.0 / step
-            let to = chips_landing(pos, speed, last)
+            let to = chips_landing(pos, speed, if n() > 0 { (n() - 1).to_double() } else { 0.0 })
             go(to.to_int(), Some(pill_on.held_speed(starts, ws, pos, speed)))
             pick(to.to_int())
             // (one the app turned down: back to the chosen one from where it is drawn)
@@ -750,23 +754,22 @@ pub fn Segmented(
           }
         }
       })
-      for i, name in labels {
-        let idx = i
-        let _ = rg.item(row, fn() { idx }, fn() { name }, fn(it : view::View, _ri : headless::RadioItem) -> Unit {
+      follow_words(row, labels, fn(slot, name, idx) {
+        let _ = rg.item(slot, fn() { idx }, name, fn(it : view::View, _ri : headless::RadioItem) -> Unit {
           let _ = it.height(view::Live::Is(Some(reach))).center()
           if fill {
             let _ = gives_way(it)
           } else {
-            let _ = it.shrink(view::Live::Is(0.0)).width(view::Live::By(fn() { Some(widths(reach)[idx]) }))
+            let _ = it.shrink(view::Live::Is(0.0)).width(view::Live::By(fn() { Some(follow_size(widths(reach), idx)) }))
           }
           focus_ring_capsule(it, seg_h, tall=reach, radius=SurfaceRadius::Key(seg_h))
           let pressed = choice_pressed(it, fn() { selected() == idx })
-          let _ = Label(it, text=fn() { name }, style=text_style, weight=mobile_tokens::w_choice, shrinks=true, ink_by=fn() {
+          let _ = Label(it, text=name, style=text_style, weight=mobile_tokens::w_choice, shrinks=true, ink_by=fn() {
             let th = mobile_tokens::theme(it)
             mobile_tokens::lerp_color(th.ink2, th.ink, lit(it, idx).max(pressed.shown(it)))
           }).words_trim(view::Live::Is(true))
         })
-      }
+      })
     })
   }).fills_across(view::Live::Is(true))
 }

@@ -134,16 +134,16 @@ fn my_thread(root : view::View, col : view::View) -> Unit {
   let start = signals::signal(0)
   let starts = ["My issues", "Inbox"]
   let _ = mobile_ui::MenuRow(col, title=fn() { "Start page" }, value=fn() { starts[start.get()] }, on_open=fn(row : view::View) {
-    menu.show(row, [
-      mobile_ui::MenuItem::new("My issues", on_press=fn() { start.set(0) }, checked=signals::untracked(fn() { start.get() }) == 0),
-      mobile_ui::MenuItem::new("Inbox", on_press=fn() { start.set(1) }, checked=signals::untracked(fn() { start.get() }) == 1),
-    ])
+    menu.show(row, fn() { [
+      mobile_ui::MenuItem::new("My issues", on_press=fn() { start.set(0) }, checked=start.get() == 0),
+      mobile_ui::MenuItem::new("Inbox", on_press=fn() { start.set(1) }, checked=start.get() == 1),
+    ] })
   })
   let _ = mobile_ui::MessageBubble(col, text=fn() { "Plan a day in Lisbon" }, on_long_press=fn(v : view::View) {
-    menu.show(v, [
+    menu.show(v, fn() { [
       mobile_ui::MenuItem::new("Copy", on_press=fn() { () }, icon="copy"),
       mobile_ui::MenuItem::new("Delete", on_press=fn() { () }, icon="trash", destructive=true, section=true),
-    ], long_press=true)
+    ] }, long_press=true)
   })
   let _ = mobile_ui::ContextMenu(root, host=menu)
 }

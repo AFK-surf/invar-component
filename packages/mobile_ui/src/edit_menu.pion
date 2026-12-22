@@ -29,7 +29,7 @@ pub fn EditAction::new(label : String, on_press~ : () -> Unit, destructive~ : Bo
 pub struct EditMenuHost {
   open : signals::Signal[Bool]
   from : signals::Ref[Option[view::View]]
-  actions : signals::Ref[Array[EditAction]]
+  actions : signals::Ref[() -> Array[EditAction]]
   closing : signals::Ref[Option[() -> Unit]]
   // (how many times it was shown: shown again on its way out, it is made anew)
   shown : signals::Signal[Int]
@@ -38,12 +38,12 @@ pub struct EditMenuHost {
 
 ///|
 pub fn EditMenuHost::new() -> EditMenuHost {
-  EditMenuHost::{ open: signals::signal(false), from: ui::ref_new(None), actions: ui::ref_new([]), closing: ui::ref_new(None), shown: signals::signal(0), keep: PopoverKeep::new() }
+  EditMenuHost::{ open: signals::signal(false), from: ui::ref_new(None), actions: ui::ref_new(fn() { [] }), closing: ui::ref_new(None), shown: signals::signal(0), keep: PopoverKeep::new() }
 }
 
 ///| Show `actions` (at least one) for `from`. `long_press`: shown by a hold, the menu's tick played.
-pub fn EditMenuHost::show(self : EditMenuHost, from~ : view::View, actions~ : Array[EditAction], long_press~ : Bool = false) -> Unit {
-  if actions.length() == 0 {
+pub fn EditMenuHost::show(self : EditMenuHost, from~ : view::View, actions~ : () -> Array[EditAction], long_press~ : Bool = false) -> Unit {
+  if signals::untracked(actions).length() == 0 {
     return
   }
   self.keep.shown_from(self.from.v, from, fn() {
@@ -138,21 +138,26 @@ pub fn EditMenu(parent : view::View, host~ : EditMenuHost) -> view::View {
 ///| The edit menu of `host` built in `m`, kept in its layer's room, not the window's, followed: its pages made anew where
 ///| that is made narrower.
 fn edit_menu_up(m : view::View, host : EditMenuHost, mine : Int, room : () -> (Double, Double, Double, Double)) -> Unit {
-  let actions = host.actions.v
+  // (as they stood from the moment it closes: an action done changes nothing on the way out)
+  let shut = signals::signal(false)
+  let actions = follow_until(host.actions.v, fn() { shut.get() })
   let reach = hit_of(m)
-  let widths : Array[Double] = []
-  for a in actions {
-    widths.push(edit_menu_action_w(a))
-  }
-  let pages_now = fn() {
+  let widths = follow_once(fn() {
+    let out : Array[Double] = []
+    for a in actions() {
+      out.push(edit_menu_action_w(a))
+    }
+    out
+  })
+  let pages_now = follow_once(fn() {
     let most = popover_most_w(room())
-    edit_menu_pages(widths, if most > 0.0 { most } else { 1.0e9 }, reach)
-  }
+    edit_menu_pages(widths(), if most > 0.0 { most } else { 1.0e9 }, reach)
+  })
   let page_w = fn(pages : Array[(Int, Int)], p : Int) {
-    let (from, upto) = pages[p]
+    let (from, upto) = if p < pages.length() { pages[p] } else { (0, 0) }
     let mut w = 0.0
     for i = from; i < upto; i = i + 1 {
-      w = w + widths[i] + (if i > from { mobile_tokens::rule_w } else { 0.0 })
+      w = w + follow_size(widths(), i) + (if i > from { mobile_tokens::rule_w } else { 0.0 })
     }
     if p > 0 {
       w = w + reach + mobile_tokens::rule_w
@@ -165,7 +170,7 @@ fn edit_menu_up(m : view::View, host : EditMenuHost, mine : Int, room : () -> (D
   let mut widest = 0.0
   let first = signals::untracked(pages_now)
   for p = 0; p < first.length(); p = p + 1 {
-    widest = widest.max(page_w(first, p))
+    widest = widest.max(signals::untracked(fn() { page_w(first, p) }))
   }
   let page = signals::signal(0)
   // (over what it acts on, unless that leaves it under the status bar: then under it)
@@ -179,49 +184,69 @@ fn edit_menu_up(m : view::View, host : EditMenuHost, mine : Int, room : () -> (D
   }
   let current = fn() { signals::untracked(fn() { host.shown.get() }) == mine }
   let close = popover_layer(m, widest, host.keep, current, host.from.v, fn() { host.open.set(false) }, yield_trigger=false, fn(fade) {
-    // (a page turned: the capsule made again as wide as the new page's actions, from where it is, grown and shown)
-    m.switch_by(fn() { (page.get(), pages_now()) }, fn(pv : view::View, now : (Int, Array[(Int, Int)])) -> Unit {
-      let (p, pages) = now
-      let p = if p < pages.length() { p } else { pages.length() - 1 }
-      let (from, upto) = pages[p]
-      let w = page_w(pages, p)
-      let _ = popover_anchored(pv, host.from.v, "Edit Menu", fn() { w }, side, reach / 2.0, fade, room~, fn(card : view::View) -> Unit {
+    // (a page turned: the capsule made again as wide as the new page's actions, from where it is, grown and shown; an
+    // action more or fewer on the same page: that action alone)
+    m.switch_by(fn() {
+      let pages = pages_now()
+      let p = if page.get() < pages.length() { page.get() } else { pages.length() - 1 }
+      (p, pages[p].0, p + 1 < pages.length())
+    }, fn(pv : view::View, now : (Int, Int, Bool)) -> Unit {
+      let (p, from, more) = now
+      let upto = fn() {
+        let pages = pages_now()
+        if p < pages.length() { pages[p].1 } else { from }
+      }
+      let _ = popover_anchored(pv, host.from.v, "Edit Menu", fn() { page_w(pages_now(), p) }, side, reach / 2.0, fade, room~, fn(card : view::View) -> Unit {
         let _ = card.row(view::Live::Is(true)).height(view::Live::Is(Some(reach))).lines_up(view::Live::Is(Some(view::Along::Middle)))
         let _ = menu_keys(card, label=fn() { "Edit Menu" }, across=true)
         base_overlay_focus(card, OverlayFocus::This(card), fade.up)
-        let rule = fn() { let _ = Separator(card, upright=reach) }
+        let rule = fn(v : view::View) { let _ = Separator(v, upright=reach) }
         if p > 0 {
           edit_menu_turner(card, "chevron-left", "Previous", reach, fn() { page.set(p - 1) })
-          rule()
+          rule(card)
         }
-        for i = from; i < upto; i = i + 1 {
-          if i > from {
-            rule()
+        let here = fn() {
+          let now = actions()
+          let out : Array[EditAction] = []
+          for i = from; i < upto() && i < now.length(); i = i + 1 {
+            out.push(now[i])
           }
-          let a = actions[i]
-          edit_menu_action(card, a, widths[i], reach, fn() {
-            host.close()
-            (a.on_press)()
-          })
+          out
         }
-        if p + 1 < pages.length() {
-          rule()
+        follow(card, here, fn(i : Int, a : EditAction) -> String { "\{i} \{a.destructive}" }, fn(slot, item, at) {
+          let k = signals::untracked(at)
+          if k > 0 {
+            rule(slot)
+          }
+          edit_menu_action(slot, item, fn() { follow_size(widths(), from + k) }, reach, fn() {
+            let run = signals::untracked(item).on_press
+            host.close()
+            run()
+          })
+        })
+        if more {
+          rule(card)
           edit_menu_turner(card, "chevron-right", "More", reach, fn() { page.set(p + 1) })
         }
       })
     })
     OverlayFocus::Keeps
   })
-  host.closing.v = Some(close)
+  host.closing.v = Some(fn() {
+    shut.set(true)
+    close()
+  })
 }
 
 ///| An action: its words in a target `w` wide and `reach` tall, washed under the finger.
-fn edit_menu_action(card : view::View, a : EditAction, w : Double, reach : Double, go : () -> Unit) -> Unit {
+fn edit_menu_action(card : view::View, a : () -> EditAction, w : () -> Double, reach : Double, go : () -> Unit) -> Unit {
+  let label = fn() { a().label }
+  let destructive = signals::untracked(a).destructive
   let _ = card.box(fn(r : view::View) -> Unit {
-    let _ = pressable(r, label=fn() { a.label }, on_press=go, feel=PressFeel::RowWash, role=view::Role::MenuItem)
-    menu_item(r, fn() { a.label }, go)
-    let _ = r.row(view::Live::Is(true)).width(view::Live::Is(Some(w))).height(view::Live::Is(Some(reach))).shrink(view::Live::Is(0.0)).center()
-    let lbl = Label(r, text=fn() { a.label }, style=mobile_tokens::TextStyle::Subheadline, ink=if a.destructive { Ink::Danger } else { Ink::Primary }).words_trim(view::Live::Is(true))
+    let _ = pressable(r, label~, on_press=go, feel=PressFeel::RowWash, role=view::Role::MenuItem)
+    menu_item(r, label, go)
+    let _ = r.row(view::Live::Is(true)).width(view::Live::By(fn() { Some(w()) })).height(view::Live::Is(Some(reach))).shrink(view::Live::Is(0.0)).center()
+    let lbl = Label(r, text=label, style=mobile_tokens::TextStyle::Subheadline, ink=if destructive { Ink::Danger } else { Ink::Primary }).words_trim(view::Live::Is(true))
     pressable_sink_of(lbl, by=r, scale=mobile_tokens::press_scale_menu)
   })
 }
