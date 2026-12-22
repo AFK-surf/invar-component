@@ -180,7 +180,8 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   clip; `focus_sweep_test.pion` tabs through every holder that clips: put a new one in it.
 - One stop of Tab a group, the arrows inside it, Home and End to its ends, what they come to scrolled into sight: one of
   a few is `one_of` (`m_one_of.pion`), a grid or several `choice_grid` (← / → round it in reading order, ↑ / ↓ round a
-  column), buttons `headless::toolbar`, anything else `headless::RovingFocus`; never hand-kept stops. A table's body is
+  column), buttons `headless::toolbar`, a column whose lines out of
+  sight are no nodes `LineKeys` (`m_lines.pion`), anything else `headless::RovingFocus`; never hand-kept stops. A table's body is
   one stop: ↑ / ↓ go row to row, Space chooses, Enter opens, a row's check box is no stop of its own. The button at a
   field's end is a stop unless a key does the same (a stepper's `−` / `+`).
 - The focus goes into an overlay as it opens and back as it starts closing by `headless::overlay` alone
