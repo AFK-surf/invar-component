@@ -10,8 +10,9 @@ How to read a row:
 - **Required** arguments have no default; **Optional** ones do (their defaults are in the source file named in the
   first column, under `packages/desktop_ui/src/`).
 - An argument that changes while the component is up is a closure the component follows (`label~ : () -> String`,
-  `disabled~ : () -> Bool`, `value~ : () -> T`); one fixed for its life is a plain value (`title~ : String`). The
-  signature in the source says which. An `on_*` argument is told the change: the caller owns the state.
+  `disabled~ : () -> Bool`, `value~ : () -> T`), and so is every word it shows or says, even one that never changes
+  (`title=fn() { "Billing" }`): a language chosen while the window is up turns them all. A plain `String` is an id, a
+  key or a glyph's name. The signature in the source says which. An `on_*` argument is told the change: the caller owns the state.
 - `label` is the name a screen reader says and a test finds (`t.tap_by_name`); it is required on anything pressable.
 - A `host` (`DialogHost`, `SheetHost`, `SonnerHost`, …) is made once by the caller and opened from anywhere;
   the component is put once in the window (§ Hosts below).

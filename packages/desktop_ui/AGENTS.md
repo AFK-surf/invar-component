@@ -234,6 +234,10 @@ of it and fails any perceptual centre pushed past its holder's middle (`optical-
   their `id` where they have one, else by their place; `follow_eq` where they can be told apart by what they hold). It is
   read once a change, through `follow_once` where the component asks in more than one place, and never at rest. The
   component takes a row in `m_follow_test.pion`, which holds all of it.
+- A word a component shows or says is `() -> String`, one type and no alias, so it goes on with the language
+  (`WORDS_FOLLOW`); a plain `String` is what nobody reads (an id, a key, a glyph's name: `WORDS_FOLLOW_NOT_WORDS` in
+  `check_desktop_arch.py`). Whether an optional word is there at all (`""`) may be read once. The component takes a row in
+  `m_words_follow_test.pion`.
 - Non-public top-level names carry their file's prefix.
 
 ## Publishing hygiene

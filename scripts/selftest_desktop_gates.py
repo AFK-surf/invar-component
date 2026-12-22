@@ -53,6 +53,12 @@ def base_fixture():
             "pub let badge_pad : Double = sp_8\n"
         ),
         "packages/desktop_tokens/src/m_row.pion": "pub let row_gap : Double = sp_8\n",
+        # (its words followed, what nobody reads plain: green under `WORDS_FOLLOW`)
+        "packages/desktop_ui/src/worded.pion": (
+            "pub fn Worded(\n  parent : view::View,\n  label~ : () -> String = fn() { \"Close, now\" },\n  id~ : String,\n"
+            "  icon? : String,\n  chosen~ : () -> Array[String],\n  on_pick~ : (String) -> Unit,\n) -> view::View { parent }\n"
+            "pub fn worded_key(label : String) -> String { label }\n"
+        ),
         "packages/desktop_ui/pion.toml": (
             '[package]\nname = "desktop_ui"\n[dependencies]\ndesktop_tokens = { workspace = true }\n'
             '[dev-dependencies]\ndesktop_audit = { workspace = true }\n'
@@ -510,6 +516,13 @@ def test_motion_and_curves():
         ("FIELD_TYPE_SCALED", "packages/desktop_ui/src/entry.pion", "pub fn E(v : Int, s : Int) -> Int { ui::field(v, size_by=fn() { desktop_tokens::field_size_of(v, s) }) }\n"),
         ("FIELD_WEIGHT", "packages/desktop_ui/src/entry.pion", "pub fn E(v : Int, s : Int) -> Int { ui::field(v, size_by=fn() { desktop_tokens::field_size_of(v, s) }, line_by=fn() { desktop_tokens::field_line_of(v, s) }, weight=desktop_tokens::w_regular) }\n"),
         ("FIELD_WEIGHT", "packages/desktop_ui/src/entry.pion", "pub fn E(v : Int, s : Int) -> Int { ui::field(v, size_by=fn() { desktop_tokens::field_size_of(v, s) }, line_by=fn() { desktop_tokens::field_line_of(v, s) }) }\n"),
+        ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", 'pub fn Card(parent : view::View, label~ : String) -> view::View { parent }\n'),
+        ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", 'pub fn Card(parent : view::View, hint? : String) -> view::View { parent }\n'),
+        ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", 'pub fn Card(\n  parent : view::View,\n  on_go~ : (String) -> Unit,\n  title~ : String = "Card",\n) -> view::View { parent }\n'),
+        ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", 'pub fn Card(parent : view::View, labels~ : (String, String) = ("Low", "High")) -> view::View { parent }\n'),
+        ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn CardHost::show(self : CardHost, message : String) -> Unit { () }\n"),
+        # (a name the list keeps for one component is no other's)
+        ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn Card(parent : view::View, leading? : String) -> view::View { parent }\n"),
     ]
     for code, fname, body in cases_fail:
         with tempfile.TemporaryDirectory() as td:

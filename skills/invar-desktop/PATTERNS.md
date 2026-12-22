@@ -636,7 +636,7 @@ pub fn RenameCard(parent : view::View, on_rename~ : (String) -> Unit) -> view::V
 | `label=fn() { "Save" }` (a closure the component follows) | `label=>{ "Save" }` |
 | `on_press=fn() { … }` | `on_press=>{ … }` |
 | `on_change=fn(s) { … }` (a closure with arguments), a closure held in a name | `on_change={fn(s : String) { … }}`, `error={error}` |
-| `title="Name"`, `required=true` | `label="Name"`, a bare `required` |
+| `icon="save"`, `required=true` | `icon="save"`, a bare `required` |
 | `kind=desktop_ui::ButtonKind::Outline` | `kind={.Outline}` |
 | `children=fn(c) { … }` | nested tags |
 
