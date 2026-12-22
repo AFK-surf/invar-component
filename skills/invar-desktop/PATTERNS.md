@@ -127,7 +127,7 @@ pub fn AppShell(root : view::View, preset~ : signals::Signal[desktop_tokens::Sui
     // (before `win` holds anything: every surface, glyph and word under it reads this one preset)
     desktop_tokens::provide_suite(win, fn() { preset.get() })
     let _ = win.fill().row(view::Live::Is(true)).ground(view::Live::By(fn() { desktop_tokens::theme(win).canvas }))
-    let _ = desktop_ui::Sidebar(win, groups=shell_groups(), selected=fn() { place.get() }, on_select=fn(id) { place.set(id) }, rail~)
+    let _ = desktop_ui::Sidebar(win, groups=fn() { shell_groups() }, selected=fn() { place.get() }, on_select=fn(id) { place.set(id) }, rail~)
     let _ = win.box(fn(page : view::View) -> Unit {
       let _ = page
       .grow(view::Live::Is(1.0))
@@ -171,6 +171,10 @@ What makes this right:
 - Window layers go last and once: one `CommandDialog`, one `Sonner`. `CommandDialog` listens for `⌘K` (`Ctrl` `K` off
   a Mac) itself (`shortcut=true`); it opens and closes with no animation. `SonnerHost::show` can be called from any
   handler and returns the toast's id (`id=` replaces a toast in place: "Uploading…" turning into "Uploaded").
+- The sidebar's `groups` is followed: read your own signals in it (`fn() { chats.get() }`) and a count, a row come or gone
+  or another order is drawn at once, what is folded, the keys' place and how far it is scrolled kept by each row's `id`.
+  It scrolls where its rows are taller than the window, and only the rows in sight are nodes: ten thousand cost what
+  thirty do. Never make the sidebar again because its data changed.
 - A resizable sidebar: put `Sidebar` in `desktop_ui::SplitView(win, sidebar=fn(s) { … }, detail=fn(d) { … })`.
 - One `Ink` button per view: the main call to action (the default kind; drawn in ink by default, in the brand where
   the preset says `CtaSource::Accent`). Everything beside it is `Outline`, `Secondary` or `Ghost`, or a look by role
