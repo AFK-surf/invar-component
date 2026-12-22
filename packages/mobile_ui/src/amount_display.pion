@@ -61,16 +61,29 @@ fn amount_display_turning(
   drop : () -> Double,
   from~ : Double = mobile_tokens::amount_pop_from,
   leaving~ : Bool = false,
+  slide? : motion::NodeWay,
+  turns? : () -> Double,
 ) -> () -> Double {
   let k = fn() { of(way.shown(v)) }
+  let across = fn(t : Double) -> Double {
+    match slide {
+      Some(s) => s.value_at(t)
+      None => 0.0
+    }
+  }
   let _ = mobile_tokens::moved_by_way(v, way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
-    if ui::reduced_motion() { (0.0, 0.0) } else { (0.0, (1.0 - of(way.value_at(t))) * signals::untracked(drop)) }
+    if ui::reduced_motion() { (0.0, 0.0) } else { (across(t), (1.0 - of(way.value_at(t))) * signals::untracked(drop)) }
+  }, also=match slide {
+    Some(s) => [s]
+    None => []
   })
   let _ = v.scale(view::Live::By(fn() { if ui::reduced_motion() { 1.0 } else { from + (1.0 - from) * k() } }), about=view::Pivot::At(0.5, 0.5), moves_besides=false)
   let _ = v.group_alpha(view::Live::By(fn() {
     let now = k()
     if ui::reduced_motion() {
       now
+    } else if turns is Some(seen_from) {
+      if leaving { amount_display_turn_ink(1.0 - now, None) } else { amount_display_turn_ink(now, Some(seen_from())) }
     } else if leaving {
       now * now
     } else if now >= mobile_tokens::amount_ink_by {
@@ -82,6 +95,29 @@ fn amount_display_turning(
     }
   }))
   k
+}
+
+///| How opaque a figure is drawn `k` of the way of one turning over in its place: the old one (`from` none) gone by
+///| `amount_turn_gone` of it, the new one seen only `from` there on, so the two are never drawn over each other.
+fn amount_display_turn_ink(k : Double, from : Option[Double]) -> Double {
+  let out = mobile_tokens::amount_turn_gone
+  let part = match from {
+    Some(f) => (k - f) / out
+    None => 1.0 - k / out
+  }
+  if part <= 0.0 { 0.0 } else if part >= 1.0 { 1.0 } else { part }
+}
+
+///| What a figure drawn `from` across from its place goes there on: room for a wider one before it made at once, closed
+///| up on a narrower one as the wide one has gone (`going`: already on its way, so never held).
+fn amount_display_slide(from : Double, going : Bool) -> motion::Spec {
+  if from < 0.0 {
+    mobile_tokens::m_amount_out
+  } else if going {
+    mobile_tokens::m_amount_move
+  } else {
+    mobile_tokens::m_amount_close
+  }
 }
 
 ///| A figure's blur `k` of its way along (`amount_display_turning`): none from `amount_blur_done` of it on, nor with
@@ -119,11 +155,11 @@ pub fn AmountDisplay(
   // (how much lower a figure coming in starts)
   let rise = fn() { size() * mobile_tokens::amount_pop_rise_em }
   // (as wide as its figures are drawn: each on its own (a figure a node, nothing kerned between them) in the numeral
-  // face, with the theme's figures, as its labels are set; measured in the system's face the row stood wider than its
+  // face, its own widths (never tabular), as its labels are set; measured in the system's face the row stood wider than its
   // figures, so a figure taken back was drawn off past a gap and the rest jumped as it went)
   let width_of = fn(s : String) {
     numeral_face_ready()
-    let bits = hostapi::style_face(mobile_tokens::numeral_face) | (if ui::tree_theme().tabular { hostapi::style_tabular } else { 0 })
+    let bits = hostapi::style_face(mobile_tokens::numeral_face)
     let mut w = 0.0
     let chars = amount_display_chars(s)
     for c in chars {
@@ -169,6 +205,13 @@ pub fn AmountDisplay(
     let ready = signals::ref_new(false)
     let ghost = signals::signal("")
     let ghost_way = motion::NodeWay::new(0.0)
+    // (how far across each figure is drawn from its place, the first first: from where it stood as those before it came
+    // to take more room or less; `slid_on`, how far one put on, or one taken back, starts)
+    let slides : Array[motion::NodeWay] = []
+    let ghost_slide = motion::NodeWay::new(0.0)
+    let slid_on = signals::ref_new(0.0)
+    // (from how much of its way a figure turned over is seen: later where one takes more room than the one it follows)
+    let seen_from = signals::signal(mobile_tokens::amount_turn_gone)
     let chars = signals::signal(signals::untracked(fn() { amount_display_chars(shown()) }))
     let row = inner.box(fn(row : view::View) -> Unit {
       let _ = numeral_face_on(row)
@@ -206,10 +249,17 @@ pub fn AmountDisplay(
         let old_grey = signals::signal(false)
         // (a figure put on after the first frame turns over into its place)
         let pop = motion::NodeWay::new(if ready.v { 0.0 } else { 1.0 })
-        let popped = amount_display_turning(slot, pop, fn(r : Double) { r }, rise)
+        let slide = motion::NodeWay::new(if ready.v { slid_on.v } else { 0.0 })
+        let place = signals::untracked(fn() { e.get().0 })
+        if place < slides.length() {
+          slides[place] = slide
+        } else {
+          slides.push(slide)
+        }
+        let popped = amount_display_turning(slot, pop, fn(r : Double) { r }, rise, slide~)
         let _ = slot.box(fn(glyph : view::View) -> Unit {
           let _ = glyph.shrink(view::Live::Is(0.0))
-          let turned = amount_display_turning(glyph, rolled, fn(r : Double) { r }, fn() { went.v * rise() })
+          let turned = amount_display_turning(glyph, rolled, fn(r : Double) { r }, fn() { went.v * rise() }, turns=fn() { seen_from.get() })
           let _ = glyph.box(fn(ink : view::View) -> Unit {
             let _ = ink.shrink(view::Live::Is(0.0)).blur(view::Live::By(fn() { amount_display_blur_of(popped, turned) }))
             let _ = Label(ink, text=fn() { e.get().1 }, style~, lines=Lines::Clip, ink_by=fn() { ink_of(placeholder_now()) })
@@ -218,12 +268,12 @@ pub fn AmountDisplay(
         let _ = slot.box(fn(g : view::View) -> Unit {
           let wide = signals::untracked(fn() { width_of("0") })
           let _ = g
-          .over(view::Live::Is(true), edges=(Some(-wide), Some(0.0), Some(-wide), Some(0.0)))
+          .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(-wide), Some(0.0)))
           .points(view::Live::Is(false))
-          .center()
+          .lines_up(view::Live::Is(Some(view::Along::Start)))
           let _ = g.box(fn(fig : view::View) -> Unit {
             let _ = fig.shrink(view::Live::Is(0.0))
-            let out = amount_display_turning(fig, rolled, fn(r : Double) { 1.0 - r }, fn() { -went.v * rise() }, from=mobile_tokens::amount_drop_to, leaving=true)
+            let out = amount_display_turning(fig, rolled, fn(r : Double) { 1.0 - r }, fn() { -went.v * rise() }, from=mobile_tokens::amount_drop_to, leaving=true, turns=fn() { seen_from.get() })
             let _ = fig.box(fn(ink : view::View) -> Unit {
               let _ = ink.shrink(view::Live::Is(0.0)).blur(view::Live::By(fn() { amount_display_blur(out()) }))
               let _ = Label(ink, text=fn() { old.get() }, style~, lines=Lines::Clip, ink_by=fn() { ink_of(old_grey.get()) })
@@ -243,9 +293,11 @@ pub fn AmountDisplay(
         }, at_start=false)
         if ready.v {
           mobile_tokens::go_way(pop, slot, 1.0, mobile_tokens::m_amount_in, reach=signals::untracked(rise))
+          mobile_tokens::go_way(slide, slot, 0.0, amount_display_slide(slid_on.v, false), reach=1.0)
         }
         let _ = slot.owns(fn() {
           pop.stop()
+          slide.stop()
           rolled.stop()
         })
       })
@@ -260,7 +312,7 @@ pub fn AmountDisplay(
         let _ = g.box(fn(fig : view::View) -> Unit {
           // (where it stood: as near the figure before it as figures are set)
           let _ = fig.shrink(view::Live::Is(0.0)).margin(view::Live::By(fn() { (tight(), 0.0, 0.0, 0.0) }))
-          let out = amount_display_turning(fig, ghost_way, fn(r : Double) { r }, fn() { size() * mobile_tokens::amount_sink_em }, from=mobile_tokens::amount_drop_to, leaving=true)
+          let out = amount_display_turning(fig, ghost_way, fn(r : Double) { r }, fn() { size() * mobile_tokens::amount_sink_em }, from=mobile_tokens::amount_drop_to, leaving=true, slide=ghost_slide)
           let _ = fig.box(fn(ink : view::View) -> Unit {
             let _ = ink.shrink(view::Live::Is(0.0)).blur(view::Live::By(fn() { amount_display_blur(out()) }))
             let _ = Label(ink, text=fn() { ghost.get() }, style~, lines=Lines::Clip)
@@ -286,12 +338,43 @@ pub fn AmountDisplay(
         shift.go_from(row, from, 0.0, mobile_tokens::m_amount_move)
       }
       mobile_tokens::go_way(fit, row, k, mobile_tokens::m_amount_move)
-      // (one taken back off the end: its ghost)
-      if now.length() < was.length() && headless_core::str_has_prefix(was, now) {
-        ghost.set(headless_core::str_slice_from(was, now.length()))
+      let old = amount_display_chars(was)
+      let new = amount_display_chars(now)
+      // (each figure still there glides from where it was drawn, those put on and taken back with the one before them, so
+      // no two are ever drawn over each other as figures of other widths take their places)
+      let mut off = 0.0
+      let mut last_slid = 0.0
+      let mut wider = false
+      let mut bytes = 0
+      if !signals::untracked(ui::reduced_motion) {
+        for i = 0; i < old.length() && i < new.length(); i = i + 1 {
+          let slide = slides[i]
+          last_slid = slide.value_at(at)
+          if off != 0.0 {
+            let spec = amount_display_slide(last_slid + off, slide.goes_at(at))
+            slide.put(last_slid + off)
+            mobile_tokens::go_way(slide, row, 0.0, spec, reach=1.0)
+          }
+          if old[i] != new[i] {
+            let more = width_of(new[i]) - width_of(old[i])
+            off = off - more
+            wider = wider || more > mobile_tokens::amount_turn_slack || off < -mobile_tokens::amount_turn_slack
+          }
+        }
+      }
+      slid_on.v = off + last_slid
+      seen_from.set(if wider { mobile_tokens::amount_turn_wide } else { mobile_tokens::amount_turn_gone })
+      // (those taken back off the end: their ghost)
+      if new.length() < old.length() {
+        for i in 0..<new.length() {
+          bytes = bytes + old[i].length()
+        }
+        ghost.set(headless_core::str_slice_from(was, bytes))
+        ghost_slide.put(slid_on.v)
+        mobile_tokens::go_way(ghost_slide, row, 0.0, amount_display_slide(slid_on.v, false), reach=1.0)
         ghost_way.go_from(row, 1.0, 0.0, mobile_tokens::m_amount_out)
       }
-      chars.set(amount_display_chars(now))
+      chars.set(new)
     }, at_start=false)
     inner.reacts(refused, fn(_n : Int) -> Unit {
       mobile_tokens::haptic_reject()
@@ -304,6 +387,7 @@ pub fn AmountDisplay(
       shift.stop()
       shake.stop()
       ghost_way.stop()
+      ghost_slide.stop()
       fit.stop()
     })
     signals::after_flush(fn() { ready.v = true })
