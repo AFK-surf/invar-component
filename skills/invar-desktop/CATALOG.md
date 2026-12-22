@@ -1,6 +1,6 @@
 # invar-desktop catalog
 
-All 142 components of `desktop_ui` in the 14 sections of `packages/playground/src/desktop_registry.pion`, generated
+All 143 components of `desktop_ui` in the 14 sections of `packages/playground/src/desktop_registry.pion`, generated
 from the public signatures at the library's pinned revision (`780b254`), and six since, not yet in the playground's
 registry (`SplitButton`; `MenuList`; the vector atoms `ChatBubble`, `PopoverCaret`, `ConnectorCurve`, `ShapeCanvas`). Every component is called as
 `desktop_ui::Name(parent, name=value, …)` (or as a Pion-JSX tag, `SKILL.md` §6) and returns its `view::View`.
@@ -193,10 +193,11 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
 | **`Table`**<br>`table.pion` | `children` | `label`, `density`, `rules`, `row_style` | A small structured table (`density` unsaid the suite's, `TableDensity::FromSuite`: a workspace's 50pt rows, a media app's 56pt under spaced capitals) written part by part (`TableHeader`, `TableBody`, `TableFooter`, `TableRow`, `TableHead`, `TableCell`, `TableCaption`). A column of a share is never under `table_share_least`: a narrower table pans across. | More than a screenful, sorting or selection (`DataTable`). |
-| **`DataTable`**<br>`data_table.pion` | `label`, `columns`, `count`, `row_id` | `selected`, `on_select`, `actions`, `page_size`, `body_h`, `search`, `placeholder`, `scroll` | Any real data set: windowed rows, sort, filter, column toggles, selection, row actions, paging. Its body is one Tab stop: ↑ / ↓, Page Up / Down, Home and End go row to row, Space chooses. | A dozen static rows (`Table`); key/value facts (`DataList`). |
+| **`DataTable`**<br>`data_table.pion` | `label`, `columns`, `count`, `row_id` | `selected`, `on_select`, `actions`, `page_size`, `body_h`, `search`, `placeholder`, `scroll` | Any real data set: windowed rows, sort, filter, column toggles, selection, row actions, paging; headings, words and footer start on one line with the search above. Its body is one Tab stop: ↑ / ↓, Page Up / Down, Home and End go row to row, Space chooses. | A dozen static rows (`Table`); key/value facts (`DataList`). |
 | **`FrameMeter`**<br>`frame_meter.pion` | `scroll` | `label` | How long a scroll's frames really took, beside its title (`DataTable(scroll=)`). | A loading or progress state (`ProgressBar`, `Spinner`). |
 | **`DecisionTable`**<br>`decision_table.pion` | `label`, `conditions`, `actions`, `rules` | `selected`, `on_select`, `confidence`, `hits` | Rules as conditions × actions with confidence and hits. | Generic data. |
 | **`ReorderList`**<br>`reorder_list.pion` | `label`, `items`, `on_move` | `detail`, `disabled` | A list reordered by drag or keys; two rows may share a title. | A ranking with numbered badges (`RerankList`). |
+| **`KanbanBoard`**<br>`kanban.pion` | `label`, `columns`, `cards`, `on_move` | `rows`, `disabled` | Work moved from one state to the next: cards dragged (or moved by the keys) across columns; `kanban_moved` gives the cards as moved. | One list put in order (`ReorderList`). |
 | **`RerankList`**<br>`reorder_list.pion` | `label`, `items`, `on_move` | `detail`, `disabled` | A numbered ranking whose badges update in place. | Free ordering without rank (`ReorderList`). |
 
 ## Charts and metrics (15)
