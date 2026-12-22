@@ -18,7 +18,10 @@
 ///| turning `rail` in a `view::transition`). Nothing is laid out on a frame of its way (`laid == 0`), and
 ///| at rest nothing is drawn (`idle == 0`). With motion reduced it is there at once.
 ///|
-///| Keys: the rows are one Tab stop (the chosen one), ↑ ↓ along them; Enter or Space presses the row the keys are on.
+///| Keys: its lines are one Tab stop (the chosen row, or the line the keys were last on): ↑ ↓ along the rows and the titles
+///| that fold, Home and End to its ends, → opens what folds (open: into it), ← folds it (folded, or a row that does not: to
+///| what it is under); Enter or Space presses the line the keys are on. It scrolls where its lines are taller than their
+///| room, the line the keys come to and the chosen row brought into sight; only the lines in sight are nodes (`m_lines`).
 ///|
 ///| Dense workspaces (`density`, `SidebarDensity`): `Compact` a narrower sidebar (`sidebar_compact_w`), `Spacious` half
 ///| a step taller rows. A group's or a row's disclosure may be a small solid triangle (`SidebarCaret::Triangle`,
@@ -27,7 +30,6 @@
 ///| search) and its foot a card of the app's (`foot`), under every group.
 
 import "desktop_tokens"
-import "headless"
 import "motion"
 import "signals"
 import "ui"
@@ -90,14 +92,26 @@ pub fn SidebarGroup::new(
   SidebarGroup::{ title, items, folds, disclosure, caret }
 }
 
-///| Whether `key` is among `keys`.
-fn sidebar_has(keys : Array[String], key : String) -> Bool {
+///| `keys` as a set.
+fn sidebar_set(keys : Array[String]) -> Map[String, Bool] {
+  let out : Map[String, Bool] = Map::new()
   for k in keys {
-    if k == key {
-      return true
+    out.set(k, true)
+  }
+  out
+}
+
+///| Whether `a` and `b` hold the same keys.
+fn sidebar_same(a : Map[String, Bool], b : Map[String, Bool]) -> Bool {
+  if a.length() != b.length() {
+    return false
+  }
+  for k in a.keys() {
+    if !b.contains(k) {
+      return false
     }
   }
-  false
+  true
 }
 
 ///| `keys` with `key` turned: taken out where it is there, put in where it is not.
@@ -158,9 +172,9 @@ fn sidebar_holds(item : SidebarItem, id : String) -> Bool {
   false
 }
 
-///| The key a group folds by (none for a group without a title).
-fn sidebar_group_key(g : SidebarGroup) -> String {
-  "group:" + g.title
+///| `key`, said `same` times before: told apart by that (as `follow` does).
+fn sidebar_said(key : String, same : Int) -> String {
+  if same > 0 { "\{key}\u{0}\{same}" } else { key }
 }
 
 ///| How a sidebar stands beside its page: `Recessed` (the default) on its own ground, a step under the page in light and
@@ -177,15 +191,397 @@ pub enum SidebarLook {
   Branded
 }
 
+///| A line of a sidebar as its groups say it: its group and which that is, and its row (none: the group's title), nested
+///| under line `under` (`-1`: the group's own); `of` its group's key, `part` the run of lines it is in (`lines_in`): its
+///| group's, the rows nested under a row and those past them each a run of their own.
+struct SidebarSpot {
+  group : SidebarGroup
+  of : String
+  part : String
+  nth : Int
+  item : Option[SidebarItem]
+  under : Int
+}
+
+///| Every line of a sidebar's groups, open or folded away, in order; `turn` counts the groups that came.
+struct SidebarPlan {
+  spots : Array[SidebarSpot]
+  turn : Int
+  ///| Its lines by the last words of their keys, made as one is first asked for.
+  ends : signals::Ref[Option[SidebarEnds]]
+}
+
+///| The lines of a plan by their last words (a row's id, a title's own key): the last line of each, the one before a line
+///| that ends as it does (`-1`: none), and how many rows of its id are before it where it is.
+struct SidebarEnds {
+  last : Map[String, Int]
+  before : Array[Int]
+  same : Array[Int]
+}
+
+///| The lines of `groups`.
+fn sidebar_plan(groups : Array[SidebarGroup], turn : Int) -> SidebarPlan {
+  let spots : Array[SidebarSpot] = []
+  // (the groups, and the rows that hold others, told apart where one is said again)
+  let said : Map[String, Int] = Map::new()
+  let one = fn(key : String) -> String {
+    let same = said.get(key).unwrap_or(0)
+    said.set(key, same + 1)
+    sidebar_said(key, same)
+  }
+  for nth, group in groups {
+    let of = one("group:" + group.title)
+    if group.title != "" {
+      spots.push(SidebarSpot::{ group, of, part: of, nth, item: None, under: -1 })
+    }
+    let mut part = of
+    for it in group.items {
+      let at = spots.length()
+      spots.push(SidebarSpot::{ group, of, part, nth, item: Some(it), under: -1 })
+      if it.items.length() > 0 {
+        let own = one(of + "/" + it.id)
+        part = own + ">"
+        for sub in it.items {
+          spots.push(SidebarSpot::{ group, of, part, nth, item: Some(sub), under: at })
+        }
+        part = own + "<"
+      }
+    }
+  }
+  SidebarPlan::{ spots, turn, ends: signals::ref_new(None) }
+}
+
+///| The lines of `self` by their last words.
+fn SidebarPlan::by_end(self : SidebarPlan) -> SidebarEnds {
+  if self.ends.v is Some(e) {
+    return e
+  }
+  let e = SidebarEnds::{ last: Map::new(), before: [], same: [] }
+  for i, spot in self.spots {
+    let end = match spot.item {
+      Some(it) => it.id
+      None => spot.of
+    }
+    let before = e.last.get(end).unwrap_or(-1)
+    e.last.set(end, i)
+    e.before.push(before)
+    // (the nearest of its id under what it is under: rows under one row stand together, so that is the one before or
+    // none; a group's own have those of its rows between them, never another group's)
+    let mut k = before
+    while spot.under < 0 && k >= 0 && self.spots[k].nth == spot.nth && self.spots[k].under >= 0 {
+      k = e.before[k]
+    }
+    let here = k >= 0 && self.spots[k].item is Some(_) && self.spots[k].nth == spot.nth && self.spots[k].under == spot.under
+    e.same.push(if here { e.same[k] + 1 } else { 0 })
+  }
+  self.ends.v = Some(e)
+  e
+}
+
+///| The line of `key` (`-1`: none): looked up by its last words, never walked for each looked for.
+fn SidebarPlan::find(self : SidebarPlan, key : String) -> Int {
+  let e = self.by_end()
+  let of = fn(end : String) -> Int {
+    let mut i = e.last.get(end).unwrap_or(-1)
+    while i >= 0 && sidebar_key(self, i) != key {
+      i = e.before[i]
+    }
+    i
+  }
+  // (a title's key is all of it; a row's its id after the last of those it is under: an id may hold a `/` of its own)
+  let parts = key.split("/")
+  let mut end = ""
+  for k = parts.length() - 1; k >= 0; k = k - 1 {
+    end = if k == parts.length() - 1 { parts[k] } else { parts[k] + "/" + end }
+    let i = of(end)
+    if i >= 0 {
+      return i
+    }
+    // (a row said again, by its id alone)
+    let cut = end.index_of("\u{0}")
+    let i = if cut >= 0 { of(end.slice(0, cut)) } else { -1 }
+    if i >= 0 {
+      return i
+    }
+  }
+  -1
+}
+
+///| What of a theme the places of a sidebar's lines come from: the gap between two, over a title, a title's and a row's
+///| height. Colours are none of it.
+#derive(Eq)
+struct SidebarMeasure {
+  gap : Double
+  above : Double
+  title : Double
+  row : Double
+}
+
+///| A sidebar's measures in `th`.
+fn sidebar_measure(th : desktop_tokens::Theme, density : desktop_tokens::SidebarDensity) -> SidebarMeasure {
+  SidebarMeasure::{
+    gap: th.gap(desktop_tokens::sidebar_row_between),
+    above: th.gap(desktop_tokens::sidebar_group_above),
+    title: th.row_h(desktop_tokens::sidebar_title_h),
+    row: th.row_h(density.row_h()),
+  }
+}
+
+///| What is left empty over a line, in its own height: nothing over the first, the gap between two lines, or a group's
+///| title clear of the group before it.
+#derive(Eq)
+enum SidebarOver {
+  Nothing
+  Gap
+  Group
+}
+
+///| What is left empty over line `i` of `plan`.
+fn sidebar_over(plan : SidebarPlan, i : Int) -> SidebarOver {
+  let spot = plan.spots[i]
+  if spot.item is None && spot.nth > 0 {
+    SidebarOver::Group
+  } else if i > 0 {
+    SidebarOver::Gap
+  } else {
+    SidebarOver::Nothing
+  }
+}
+
+///| How tall `over` is.
+fn SidebarMeasure::over(self : SidebarMeasure, over : SidebarOver) -> Double {
+  match over {
+    Nothing => 0.0
+    Gap => self.gap
+    Group => self.gap + self.above
+  }
+}
+
+///| What of a sidebar is folded away and opened, `turn` a count of its changes (`0` as it began).
+struct SidebarShape {
+  rail : Bool
+  folded : Map[String, Bool]
+  opened : Map[String, Bool]
+  turn : Int
+}
+
+///| Where each line of `plan` stands by `m`, folded as `shape` says, each with what is left empty over it (`SidebarOver`).
+fn sidebar_table(plan : SidebarPlan, shape : SidebarShape, m : SidebarMeasure) -> LineTable {
+  let out = LineTable::new()
+  let mut nth = -1
+  let mut away = false
+  let mut shut = false
+  for i, spot in plan.spots {
+    if spot.nth != nth {
+      nth = spot.nth
+      away = spot.group.folds && shape.folded.contains(spot.of)
+    }
+    let over = m.over(sidebar_over(plan, i))
+    match spot.item {
+      None => out.line(over + m.title)
+      Some(it) => {
+        if spot.under < 0 {
+          shut = shape.rail || (it.items.length() > 0 && !shape.opened.contains(it.id))
+        }
+        if away || (spot.under >= 0 && shut) {
+          out.folded()
+        } else {
+          out.line(over + m.row)
+        }
+      }
+    }
+  }
+  out
+}
+
+///| A line as it is made: which it is, its own key, and all it draws.
+#derive(Eq)
+struct SidebarLine {
+  at : Int
+  key : String
+  over : SidebarOver
+  label : String
+  id : String
+  icon : String
+  badge : String
+  unread : Bool
+  avatar : Option[AvatarContent]
+  avatar_shape : desktop_tokens::AvatarShape
+  folded : Bool
+  guide : Bool
+  nested : Bool
+  parent_row : Bool
+  title : Bool
+  folds : Bool
+  disclosure : desktop_tokens::DisclosureSide
+  caret : desktop_tokens::SidebarCaret
+}
+
+///| What stands in a row, past its words: what of it is made again as that turns.
+#derive(Eq)
+struct SidebarFace {
+  icon : String
+  badge : Bool
+  unread : Bool
+  avatar : Option[AvatarContent]
+  avatar_shape : desktop_tokens::AvatarShape
+  // (whose tint a person's face has: the row's words, `""` without one)
+  tint_of : String
+  folded : Bool
+  parent_row : Bool
+}
+
+///| What stands in the row `l`.
+fn sidebar_face(l : SidebarLine) -> SidebarFace {
+  SidebarFace::{
+    icon: l.icon,
+    badge: l.badge != "",
+    unread: l.unread,
+    avatar: l.avatar,
+    avatar_shape: l.avatar_shape,
+    tint_of: if l.avatar is Some(_) { l.label } else { "" },
+    folded: l.folded,
+    parent_row: l.parent_row,
+  }
+}
+
+///| Line `i` of `plan` as it is made.
+fn sidebar_line(plan : SidebarPlan, i : Int) -> SidebarLine {
+  let spot = plan.spots[i]
+  let g = spot.group
+  let key = sidebar_key(plan, i)
+  let over = sidebar_over(plan, i)
+  match spot.item {
+    None => SidebarLine::{
+      at: i,
+      key,
+      over,
+      label: g.title,
+      id: key,
+      icon: "",
+      badge: "",
+      unread: false,
+      avatar: None,
+      avatar_shape: desktop_tokens::AvatarShape::Rounded,
+      folded: false,
+      guide: false,
+      nested: false,
+      parent_row: false,
+      title: true,
+      folds: g.folds,
+      disclosure: g.disclosure,
+      caret: g.caret,
+    }
+    Some(it) => {
+      let up = if spot.under >= 0 { plan.spots[spot.under].item } else { None }
+      let guide = up is Some(u) && u.guide
+      SidebarLine::{
+        at: i,
+        key,
+        over,
+        label: it.label,
+        id: it.id,
+        icon: it.icon,
+        badge: it.badge,
+        unread: it.unread,
+        avatar: it.avatar,
+        avatar_shape: it.avatar_shape,
+        folded: it.folded,
+        guide,
+        nested: spot.under >= 0,
+        parent_row: it.items.length() > 0,
+        title: false,
+        folds: false,
+        disclosure: g.disclosure,
+        caret: g.caret,
+      }
+    }
+  }
+}
+
+///| The key of the node of `l`: its own, and what its node is made by for good.
+fn sidebar_made_as(l : SidebarLine) -> String {
+  if l.title {
+    let side = if l.disclosure == desktop_tokens::DisclosureSide::Leading { "<" } else { ">" }
+    let caret = if l.caret == desktop_tokens::SidebarCaret::Triangle { "t" } else { "c" }
+    if l.folds { l.key + side + caret } else { l.key }
+  } else if l.guide {
+    l.key + "|"
+  } else {
+    l.key
+  }
+}
+
+///| The key of line `i` of `plan`.
+fn sidebar_key(plan : SidebarPlan, i : Int) -> String {
+  let spot = plan.spots[i]
+  match spot.item {
+    None => spot.of
+    Some(it) => {
+      let of = if spot.under >= 0 { sidebar_key(plan, spot.under) } else { spot.of }
+      of + "/" + sidebar_said(it.id, plan.by_end().same[i])
+    }
+  }
+}
+
+///| How the keys go along the lines of `plan`: to its rows and the titles that fold (in the rail, to its rows alone).
+fn sidebar_keys(plan : signals::Computed[SidebarPlan], rail : signals::Signal[Bool], selected : () -> String) -> LineKeys {
+  LineKeys::{
+    key: fn(i) { sidebar_key(plan.get(), i) },
+    find: fn(key) { plan.get().find(key) },
+    takes: fn(i) {
+      let spot = plan.get().spots[i]
+      spot.item is Some(_) || (spot.group.folds && !rail.get())
+    },
+    up: fn(i) {
+      let p = plan.get()
+      let spot = p.spots[i]
+      if spot.item is None {
+        return -1
+      }
+      if spot.under >= 0 {
+        return spot.under
+      }
+      let mut k = i - 1
+      while k >= 0 && p.spots[k].nth == spot.nth {
+        if p.spots[k].item is None {
+          return k
+        }
+        k = k - 1
+      }
+      -1
+    },
+    chosen: selected,
+    chosen_at: fn() {
+      // (the first row of that id)
+      let p = plan.get()
+      let e = p.by_end()
+      let mut i = e.last.get(selected()).unwrap_or(-1)
+      let mut first = -1
+      while i >= 0 {
+        first = if p.spots[i].item is Some(_) { i } else { first }
+        i = e.before[i]
+      }
+      first
+    },
+  }
+}
+
 ///| What a sidebar shares with its rows: the reshape of its cause, the rail, what is folded and opened, the words' way.
 struct SidebarState {
   r : Reshape
   rail : signals::Signal[Bool]
   folded : signals::Signal[Array[String]]
   opened : signals::Signal[Array[String]]
+  // (its lines, what of them is folded away, and where each stands)
+  plan : signals::Computed[SidebarPlan]
+  shape : signals::Computed[SidebarShape]
+  lines : LineColumn
+  measure : signals::Computed[SidebarMeasure]
   // (how far its words are seen: `1` open, `0` a rail)
   wide : motion::NodeWay
-  rove : headless::RovingFocus
+  // (whether a row is drawn chosen, by its id: told to the row it leaves and the one it comes to alone)
+  is_chosen : (String) -> Bool
   // (the rail's one tip, said beside the row pointed at: over the whole window, never cut by the sidebar nor drawn
   // under the page)
   tip : TipLine
@@ -195,7 +591,7 @@ struct SidebarState {
   density : desktop_tokens::SidebarDensity
 }
 
-///| A sidebar of `groups` in `parent`, the place shown `selected` (by id, followed), `on_select` told a row pressed;
+///| A sidebar of `groups` (followed) in `parent`, the place shown `selected` (by id, followed), `on_select` told a row pressed;
 ///| folded into a rail of glyphs while `rail` says so (its button and `⌘B` turn it). Read out a navigation landmark
 ///| called `label`; its button `collapse` or `expand`. `shortcut`: `⌘B` (`Ctrl+B`) turns it from anywhere in its window.
 ///| `layer`: where the rail's tips are made (a page's `FloatLayer`); else a layer of its own over the whole window.
@@ -208,7 +604,7 @@ struct SidebarState {
 #render_thread
 pub fn Sidebar(
   parent : view::View,
-  groups~ : Array[SidebarGroup],
+  groups~ : () -> Array[SidebarGroup],
   selected~ : () -> String,
   on_select~ : (String) -> Unit,
   rail~ : signals::Signal[Bool],
@@ -225,25 +621,38 @@ pub fn Sidebar(
 ) -> view::View {
   let first = signals::untracked(selected)
   let opened0 : Array[String] = []
-  for g in groups {
+  for g in signals::untracked(groups) {
     for id in sidebar_opened_for(g.items, first) {
       opened0.push(id)
     }
   }
   let folded : signals::Signal[Array[String]] = signals::signal([])
   let opened : signals::Signal[Array[String]] = signals::signal(opened0)
-  // (the cause every shape in it changes for: the rail, a group folded, a row's nested rows opened)
-  let shape = fn() -> String {
-    let mut s = if rail.get() { "rail" } else { "open" }
-    for k in folded.get() {
-      s = s + "|" + k
+  let plan = signals::computed_ref(fn(last : Option[SidebarPlan]) {
+    sidebar_plan(groups(), match last {
+      Some(p) => p.turn + 1
+      None => 0
+    })
+  }, loc="sidebar plan")
+  // (the cause every shape in it changes for: the rail, a group folded, a row's nested rows opened; `0` again as it is
+  // turned back to where it began)
+  let began : signals::Ref[Option[SidebarShape]] = signals::ref_new(None)
+  let turns = signals::ref_new(0)
+  let shape = signals::computed_ref(fn(_last) {
+    let now = SidebarShape::{ rail: rail.get(), folded: sidebar_set(folded.get()), opened: sidebar_set(opened.get()), turn: 0 }
+    match began.v {
+      None => {
+        began.v = Some(now)
+        now
+      }
+      Some(b) if b.rail == now.rail && sidebar_same(b.folded, now.folded) && sidebar_same(b.opened, now.opened) => now
+      _ => {
+        turns.v = turns.v + 1
+        SidebarShape::{ ..now, turn: turns.v }
+      }
     }
-    for k in opened.get() {
-      s = s + "/" + k
-    }
-    s
-  }
-  let r = reshape_for(parent, shape, motion=desktop_tokens::sidebar_tempo)
+  }, loc="sidebar shape")
+  let r = reshape_for(parent, fn() { shape.get().turn }, motion=desktop_tokens::sidebar_tempo)
   let turn_rail = fn() { r.change(fn() { rail.set(!rail.untracked()) }) }
   parent.box(fn(side : view::View) -> Unit {
     // (inverted: the whole of it, its rows, tips and menus, in the other look, said as a preset, never a colour)
@@ -264,12 +673,11 @@ pub fn Sidebar(
     .gap(view::Live::By(fn() { desktop_tokens::theme(side).gap(desktop_tokens::sidebar_row_between) }))
     .padding(view::Live::By(fn() {
       let y = desktop_tokens::theme(side).gap(desktop_tokens::sidebar_inset)
-      (0.0, 0.0, 0.0, y)
+      (0.0, 0.0, 0.0, if foot is Some(_) { y } else { 0.0 })
     }))
     let _ = side.says(view::Live::By(fn() { Some(view::said(view::Role::Navigation, label=label())) }))
     let tempo = desktop_tokens::sidebar_tempo
     let wide = desktop_tokens::way_on(side, fn() { !rail.get() }, spec=tempo.enter(), back=tempo.exit())
-    let rove = headless::RovingFocus::new(axis=headless::GroupAxis::Vertical, roving=true, wraps=false)
     let tips = match layer {
       Some(l) => l
       None => {
@@ -278,18 +686,28 @@ pub fn Sidebar(
         l
       }
     }
-    let st = SidebarState::{ r, rail, folded, opened, wide, rove, tip: tip_line(side, tooltip_window_group(side), TooltipSide::After, Some(tips)), tone: selection_tone, density }
+    let keys = sidebar_keys(plan, rail, selected)
+    let measure = signals::computed(fn(_last) { sidebar_measure(desktop_tokens::theme(side), density) }, loc="sidebar measure")
+    let lines = LineColumn::new(table=fn() {
+      sidebar_table(plan.get(), shape.get(), measure.get())
+    }, data=fn() { plan.get().turn }, act=fn() { shape.get().turn }, pad=fn() {
+      if foot is Some(_) { 0.0 } else { desktop_tokens::theme(side).gap(desktop_tokens::sidebar_inset) }
+    }, motion=desktop_tokens::sidebar_tempo, keys~)
+    // (each row's tip and press read the rail: told to all in sight as it turns, seldom)
+    rail.set_broadcast(true)
+    // (the place shown, or in the rail the row its nested place shown is folded into)
+    let is_chosen = side.selected(fn() {
+      let p = plan.get()
+      let at = (keys.chosen_at)()
+      if rail.get() && at >= 0 && p.spots[at].under >= 0 && p.spots[p.spots[at].under].item is Some(up) { Some(up.id) } else { Some(selected()) }
+    })
+    let st = SidebarState::{ r, rail, folded, opened, plan, shape, lines, measure, wide, is_chosen, tip: tip_line(side, tooltip_window_group(side), TooltipSide::After, Some(tips)), tone: selection_tone, density }
     let _ = side.on_key(fn(k : view::Key) -> Bool {
       let p = desktop_tokens::platform_now(side)
       let mods = if p == desktop_tokens::DesktopPlatform::Mac { ui::mod_cmd } else { ui::mod_ctrl }
       if shortcut && k.code == ui::key_of_char(desktop_tokens::sidebar_toggle_key) && k.mods == mods {
         turn_rail()
         true
-      } else if k.mods == 0 {
-        match rove.step(k.code) {
-          Some(_) => true
-          None => false
-        }
       } else {
         false
       }
@@ -316,32 +734,27 @@ pub fn Sidebar(
         }
       }
     })
-    for gi, g in groups {
-      let group = g
-      let key = sidebar_group_key(group)
-      let folded_now = fn() { group.folds && sidebar_has(folded.get(), key) }
-      if group.title != "" {
-        sidebar_title(side, st, group, gi > 0, folded_now)
-      }
-      for it in group.items {
-        sidebar_row(side, st, it, 0, selected, on_select, folded_now)
-        let item = it
-        for sub in item.items {
-          sidebar_row(side, st, sub, 1, selected, on_select, fn() {
-            folded_now() || rail.get() || !sidebar_has(opened.get(), item.id)
-          }, guide=item.guide)
+    // (its lines: scrolled between its head and its foot, only those in sight made)
+    let _ = side.box(fn(area : view::View) -> Unit {
+      let _ = gives_way(area).basis(view::Live::Is(None))
+      r.rides(area)
+      lines_in(area, lines, item=fn(i) { sidebar_line(plan.get(), i) }, key=fn(l) { sidebar_made_as(l) }, part=fn(i) { plan.get().spots[i].part }, row=fn(slot, line) {
+        if line.untracked().of.title {
+          sidebar_title(slot, st, line)
+        } else {
+          sidebar_row(slot, st, line, on_select)
         }
-      }
-    }
+      })
+    })
     match foot {
-      // (at its foot: the room left over above it, then the app's card)
+      // (at its foot, under the room its lines leave: the app's card)
       Some(f) => {
-        let _ = side.box(fn(room : view::View) -> Unit { let _ = room.grow(view::Live::Is(1.0)) })
         let _ = side.box(fn(ft : view::View) -> Unit {
           // (the sidebar as tall as a page the rail lays out shorter: the foot goes with its end, never there at once)
           r.rides(ft)
           let _ = ft
           .shrink(view::Live::Is(0.0))
+          .margin(view::Live::By(fn() { (0.0, desktop_tokens::theme(ft).gap(desktop_tokens::sidebar_row_between), 0.0, 0.0) }))
           .clips(view::Live::Is(true))
           .padding(view::Live::By(fn() {
             let x = desktop_tokens::theme(ft).gap(desktop_tokens::sidebar_inset)
@@ -388,126 +801,131 @@ fn SidebarState::seen(self : SidebarState, v : view::View) -> Double {
   self.wide.shown(v)
 }
 
-///| A slot of the sidebar `side` for one of its rows or titles: hidden while `hidden` says (laid as tall as nothing,
-///| its gap taken back), riding to its place and reshaped as the sidebar's cause changes. `build` puts it in. `guide`: a
-///| nested row's guide down its side: the slot reaches up over the gap before it (that much more room at its top, taken
-///| back by as much margin, so the row stands where it stood) and the guide runs down the whole slot, so the pieces of
-///| rows one after another meet across the gaps between them, cut with the slot as it folds.
-fn sidebar_slot(side : view::View, st : SidebarState, hidden : () -> Bool, build : (view::View) -> Unit, guide~ : Bool = false) -> Unit {
-  let _ = side.box(fn(slot : view::View) -> Unit {
-    // (it goes with the sidebar's cause, once: moving, it is drawn whole where it goes; folding, cut by its ground where
-    // that is drawn, never across itself)
-    st.r.rides(slot)
-    let gap = fn() { desktop_tokens::theme(slot).gap(desktop_tokens::sidebar_row_between) }
-    let _ = reshape_hides(slot, hidden, gap~)
-    // (a guide's reach up over the gap before it, while it is shown)
-    let up = fn() { if guide && !hidden() { gap() } else { 0.0 } }
-    if guide {
-      let _ = slot.margin(view::Live::By(fn() { (0.0, if hidden() { 0.0 - gap() } else { 0.0 - up() }, 0.0, 0.0) }))
-    }
-    let _ = slot.padding(view::Live::By(fn() {
-      let x = desktop_tokens::theme(slot).gap(desktop_tokens::sidebar_inset)
-      (x, up(), x, 0.0)
-    }))
-    build(slot)
-    if guide {
-      // (under its parent's glyph's middle, down the whole slot; gone with its words in the rail)
-      indent_guide(slot, x=fn() {
-        let th = desktop_tokens::theme(slot)
-        th.gap(desktop_tokens::sidebar_inset) + th.gap(desktop_tokens::sidebar_row_pad) + desktop_tokens::sidebar_glyph / 2.0
-      }, shown=fn() { st.seen(slot) })
-    }
-  })
+///| `v`, what stands in the node of `line`: in from the sidebar's sides and under what is left empty over it, open or
+///| folded away alike. (A nested row's guide runs down the whole of the node, that too, so the pieces of rows one after
+///| another meet across the gaps between them, cut with the node as it folds.)
+fn sidebar_in_slot(v : view::View, st : SidebarState, line : signals::Signal[LineAt[SidebarLine]]) -> Unit {
+  let _ = v.margin(view::Live::By(fn() {
+    let x = desktop_tokens::theme(v).gap(desktop_tokens::sidebar_inset)
+    (x, st.measure.get().over(line.get().of.over), x, 0.0)
+  }))
 }
 
-///| A group's title in `side`, `above` the room over it (a group after the first), folding its rows where it folds.
-fn sidebar_title(side : view::View, st : SidebarState, g : SidebarGroup, above : Bool, folded : () -> Bool) -> Unit {
-  sidebar_slot(side, st, fn() { false }, fn(slot : view::View) -> Unit {
-    if above {
-      let _ = slot.margin(view::Live::By(fn() { (0.0, desktop_tokens::theme(slot).gap(desktop_tokens::sidebar_group_above), 0.0, 0.0) }))
+///| The guide down `slot`, a nested row's: under its parent's glyph's middle, gone with its words in the rail.
+fn sidebar_guide(slot : view::View, st : SidebarState) -> Unit {
+  indent_guide(slot, x=fn() {
+    let th = desktop_tokens::theme(slot)
+    th.gap(desktop_tokens::sidebar_inset) + th.gap(desktop_tokens::sidebar_row_pad) + desktop_tokens::sidebar_glyph / 2.0
+  }, shown=fn() { st.seen(slot) })
+}
+
+///| → and ← on `line`, what it folds `shut` or not, `turn` folding and opening it: opened, then into it; folded, then to
+///| what it is under. None in the rail, where nothing is under anything.
+fn SidebarState::opens(self : SidebarState, code : Int, line : signals::Signal[LineAt[SidebarLine]], shut : Bool, turn : () -> Unit) -> Bool {
+  if self.rail.untracked() || (code != ui::key_code_right && code != ui::key_code_left) {
+    return false
+  }
+  let l = line.untracked()
+  let holds = l.of.title || l.of.parent_row
+  if code == ui::key_code_right {
+    if holds && shut {
+      turn()
+    } else if holds {
+      let _ = self.lines.walks(ui::key_code_down)
     }
-    let face = fn(f : view::View) -> Unit {
-      // (cut at its sides where they are drawn as the sidebar folds or opens, as a row is)
-      st.r.also(f)
-      let _ = f
+  } else if holds && !shut {
+    turn()
+  } else {
+    let plan = self.plan.untracked()
+    let up = (self.lines.keys.up)(l.at)
+    if up >= 0 && (plan.spots[up].item is Some(_) || plan.spots[up].group.folds) {
+      self.lines.goes_to(up)
+    }
+  }
+  true
+}
+
+///| A group's title in `slot`, folding its rows where it folds.
+fn sidebar_title(slot : view::View, st : SidebarState, line : signals::Signal[LineAt[SidebarLine]]) -> Unit {
+  let g = line.untracked().of
+  let folded = fn() { st.shape.get().folded.contains(g.key) }
+  st.lines.holds(slot, line)
+  let face = fn(f : view::View) -> Unit {
+    st.lines.drawn_wide(f)
+    let _ = f
+    .row(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .height(row_h(f, desktop_tokens::sidebar_title_h))
+    .clips(view::Live::Is(true))
+    .padding(view::Live::By(fn() {
+      let x = desktop_tokens::theme(f).gap(desktop_tokens::sidebar_row_pad)
+      (x, 0.0, x, 0.0)
+    }))
+    let _ = f.box(fn(words : view::View) -> Unit {
+      let _ = words
       .row(view::Live::Is(true))
       .lines_up(view::Live::Is(Some(view::Along::Middle)))
-      .height(row_h(f, desktop_tokens::sidebar_title_h))
-      .clips(view::Live::Is(true))
-      .padding(view::Live::By(fn() {
-        let x = desktop_tokens::theme(f).gap(desktop_tokens::sidebar_row_pad)
-        (x, 0.0, x, 0.0)
+      .shrink(view::Live::Is(0.0))
+      .width(view::Live::By(fn() {
+        let th = desktop_tokens::theme(words)
+        Some(sidebar_words_w(th, st.density) + desktop_tokens::sidebar_glyph + th.gap(desktop_tokens::sidebar_row_gap))
       }))
-      let _ = f.box(fn(words : view::View) -> Unit {
-        let _ = words
-        .row(view::Live::Is(true))
-        .lines_up(view::Live::Is(Some(view::Along::Middle)))
-        .shrink(view::Live::Is(0.0))
-        .width(view::Live::By(fn() {
-          let th = desktop_tokens::theme(words)
-          Some(sidebar_words_w(th, st.density) + desktop_tokens::sidebar_glyph + th.gap(desktop_tokens::sidebar_row_gap))
-        }))
-        .group_alpha(view::Live::By(fn() { st.seen(words) }))
-        let chevron = fn() {
-          let open = desktop_tokens::way_on(words, fn() { !folded() }, spec=desktop_tokens::sidebar_tempo.enter(), back=desktop_tokens::sidebar_tempo.exit())
-          sidebar_caret(words, g.caret, fn() { open.shown(words) })
-        }
-        let leading = g.folds && g.disclosure == desktop_tokens::DisclosureSide::Leading
-        if leading {
-          // (before its title, in the room a row's glyph stands in, so the title lines up with the rows' words)
-          let _ = words.box(fn(lead : view::View) -> Unit {
-            let _ = lead.fixed(desktop_tokens::sidebar_glyph, desktop_tokens::sidebar_glyph).center()
-            let _ = lead.margin(view::Live::By(fn() { (0.0, 0.0, desktop_tokens::theme(lead).gap(desktop_tokens::sidebar_row_gap), 0.0) }))
-            let _ = lead.box(fn(c : view::View) -> Unit {
-              let _ = c.center()
-              let open = desktop_tokens::way_on(c, fn() { !folded() }, spec=desktop_tokens::sidebar_tempo.enter(), back=desktop_tokens::sidebar_tempo.exit())
-              sidebar_caret(c, g.caret, fn() { open.shown(c) })
-            })
+      .group_alpha(view::Live::By(fn() { st.seen(words) }))
+      let chevron = fn() {
+        let open = desktop_tokens::way_on(words, fn() { !folded() }, spec=desktop_tokens::sidebar_tempo.enter(), back=desktop_tokens::sidebar_tempo.exit())
+        sidebar_caret(words, g.caret, fn() { open.shown(words) })
+      }
+      let leading = g.folds && g.disclosure == desktop_tokens::DisclosureSide::Leading
+      if leading {
+        // (before its title, in the room a row's glyph stands in, so the title lines up with the rows' words)
+        let _ = words.box(fn(lead : view::View) -> Unit {
+          let _ = lead.fixed(desktop_tokens::sidebar_glyph, desktop_tokens::sidebar_glyph).center()
+          let _ = lead.margin(view::Live::By(fn() { (0.0, 0.0, desktop_tokens::theme(lead).gap(desktop_tokens::sidebar_row_gap), 0.0) }))
+          let _ = lead.box(fn(c : view::View) -> Unit {
+            let _ = c.center()
+            let open = desktop_tokens::way_on(c, fn() { !folded() }, spec=desktop_tokens::sidebar_tempo.enter(), back=desktop_tokens::sidebar_tempo.exit())
+            sidebar_caret(c, g.caret, fn() { open.shown(c) })
           })
-        }
-        let l = Label(words, text=fn() { g.title }, style=desktop_tokens::sidebar_title_style, weight=desktop_tokens::sidebar_title_weight, ink=Ink::Tertiary, lines=Lines::One)
-        let _ = l.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
-        if g.folds && !leading {
-          chevron()
-        }
-      })
+        })
+      }
+      let l = Label(words, text=fn() { line.get().of.label }, style=desktop_tokens::sidebar_title_style, weight=desktop_tokens::sidebar_title_weight, ink=Ink::Tertiary, lines=Lines::One)
+      let _ = l.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+      if g.folds && !leading {
+        chevron()
+      }
+    })
+  }
+  if g.folds {
+    let turn = fn() {
+      st.lines.stays(line.untracked().at)
+      st.r.change(fn() { st.folded.set(sidebar_turned(st.folded.untracked(), g.key)) })
     }
-    if g.folds {
-      let key = sidebar_group_key(g)
-      let _ = Pressable(slot, label=fn() { g.title }, on_press=fn() {
-        st.r.change(fn() { st.folded.set(sidebar_turned(st.folded.untracked(), key)) })
-      }, feel=PressFeel::RowWash, disabled=fn() { st.rail.get() }, children=face)
-    } else {
-      let _ = slot.box(face)
-    }
-  })
+    let b = Pressable(slot, label=fn() { line.get().of.label }, on_press=turn, feel=PressFeel::RowWash, disabled=fn() { st.rail.get() }, children=face)
+    sidebar_in_slot(b, st, line)
+    st.lines.takes_keys(b, line, more=fn(code) { st.opens(code, line, signals::untracked(folded), turn) })
+  } else {
+    sidebar_in_slot(slot.box(face), st, line)
+  }
 }
 
-///| A row of `item` in `side` at `depth` (`0` a group's, `1` nested under one), hidden while `hidden` says; `guide`: a
-///| nested row drawing a guide down its side, from under its parent's glyph.
+///| A row in `slot`: a group's, or nested under one.
 fn sidebar_row(
-  side : view::View,
+  slot : view::View,
   st : SidebarState,
-  item : SidebarItem,
-  depth : Int,
-  selected : () -> String,
+  line : signals::Signal[LineAt[SidebarLine]],
   on_select : (String) -> Unit,
-  hidden : () -> Bool,
-  guide~ : Bool = false,
 ) -> Unit {
-  let parent_row = item.items.length() > 0
-  let open_now = fn() { sidebar_has(st.opened.get(), item.id) }
-  // (chosen: the place shown, or in the rail the row its nested place shown is folded into)
-  let chosen = fn() {
-    let s = selected()
-    s == item.id || (parent_row && st.rail.get() && sidebar_holds(item, s))
-  }
+  let item = line.untracked().of
+  let depth = if item.nested { 1 } else { 0 }
+  let open_now = fn() { st.shape.get().opened.contains(item.id) }
+  let chosen = fn() { (st.is_chosen)(item.id) }
   let press = fn() {
-    if parent_row {
+    if line.untracked().of.parent_row {
+      st.lines.stays(line.untracked().at)
       if st.rail.untracked() {
         st.r.change(fn() {
           st.rail.set(false)
-          if !sidebar_has(st.opened.untracked(), item.id) {
+          if !st.shape.untracked().opened.contains(item.id) {
             st.opened.set(sidebar_turned(st.opened.untracked(), item.id))
           }
         })
@@ -518,53 +936,55 @@ fn sidebar_row(
       on_select(item.id)
     }
   }
-  sidebar_slot(side, st, hidden, guide=depth > 0 && guide, fn(slot : view::View) -> Unit {
-    let b = Pressable(slot, label=fn() { item.label }, on_press=press, feel=PressFeel::None, selected=chosen, children=fn(b : view::View) -> Unit {
-      st.r.also(b)
-      let _ = b.height(row_h(b, st.density.row_h())).shrink(view::Live::Is(0.0))
-      let _ = b.box(fn(sel : view::View) -> Unit {
-        // (the row of the place shown: its ground and what reads on it turning together, on its way)
-        let strong = st.tone == SelectionTone::Solid || st.tone == SelectionTone::Contrast
-        let chosen_ink = fn(v : view::View) { selection_ink_of(desktop_tokens::theme(v), st.tone, true) }
-        let shown = selection_fill(sel, selected=chosen, tone=st.tone, by=b, tint_also?=if strong {
-          Some(fn() {
-            let th = desktop_tokens::theme(sel)
-            desktop_tokens::turn_tint(selection_fill_of(th, st.tone, surface_fill_here(sel)), th.ink, chosen_ink(sel))
-          })
-        } else {
-          None
-        })
-        let on_chosen = fn(v : view::View, ink : Int64) -> Int64 {
-          if strong { desktop_tokens::lerp_color(ink, chosen_ink(v), shown()) } else { ink }
-        }
-        st.r.also(sel)
-        let _ = sel
-        .grow(view::Live::Is(1.0))
-        .row(view::Live::Is(true))
-        .lines_up(view::Live::Is(Some(view::Along::Middle)))
-        .clips(view::Live::Is(true))
-        .gap(view::Live::By(fn() { desktop_tokens::theme(sel).gap(desktop_tokens::sidebar_row_gap) }))
-        .padding(view::Live::By(fn() {
+  st.lines.holds(slot, line)
+  let b = Pressable(slot, label=fn() { line.get().of.label }, on_press=press, feel=PressFeel::None, selected=chosen, children=fn(b : view::View) -> Unit {
+    st.lines.drawn_wide(b)
+    let _ = b.height(row_h(b, st.density.row_h())).shrink(view::Live::Is(0.0))
+    let _ = b.box(fn(sel : view::View) -> Unit {
+      // (the row of the place shown: its ground and what reads on it turning together, on its way)
+      let strong = st.tone == SelectionTone::Solid || st.tone == SelectionTone::Contrast
+      let chosen_ink = fn(v : view::View) { selection_ink_of(desktop_tokens::theme(v), st.tone, true) }
+      let shown = selection_fill(sel, selected=chosen, tone=st.tone, by=b, tint_also?=if strong {
+        Some(fn() {
           let th = desktop_tokens::theme(sel)
-          let x = th.gap(desktop_tokens::sidebar_row_pad)
-          (if depth > 0 { x + desktop_tokens::sidebar_nest_in } else { x }, 0.0, x, 0.0)
-        }))
-        if depth == 0 && item.avatar is Some(face) {
+          desktop_tokens::turn_tint(selection_fill_of(th, st.tone, surface_fill_here(sel)), th.ink, chosen_ink(sel))
+        })
+      } else {
+        None
+      })
+      let on_chosen = fn(v : view::View, ink : Int64) -> Int64 {
+        if strong { desktop_tokens::lerp_color(ink, chosen_ink(v), shown()) } else { ink }
+      }
+      st.lines.drawn_wide(sel)
+      let _ = sel
+      .grow(view::Live::Is(1.0))
+      .row(view::Live::Is(true))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .clips(view::Live::Is(true))
+      .gap(view::Live::By(fn() { desktop_tokens::theme(sel).gap(desktop_tokens::sidebar_row_gap) }))
+      .padding(view::Live::By(fn() {
+        let th = desktop_tokens::theme(sel)
+        let x = th.gap(desktop_tokens::sidebar_row_pad)
+        (if depth > 0 { x + desktop_tokens::sidebar_nest_in } else { x }, 0.0, x, 0.0)
+      }))
+      // (what stands in it made again as that is another, its press and its focus kept)
+      sel.switch_by(fn() { sidebar_face(line.get().of) }, contents=true, fn(sel : view::View, face : SidebarFace) -> Unit {
+        if depth == 0 && face.avatar is Some(who) {
           // (a person's face in its glyph's room, its words where a glyph's row has theirs)
           let _ = sel.box(fn(lead : view::View) -> Unit {
             let _ = lead.fixed(desktop_tokens::sidebar_glyph, desktop_tokens::sidebar_glyph).center().shrink(view::Live::Is(0.0))
             let _ = lead.box(fn(a : view::View) -> Unit {
               let _ = a.fixed(desktop_tokens::sidebar_avatar, desktop_tokens::sidebar_avatar).center().points(view::Live::Is(false))
-              let _ = Avatar(a, content=fn() { face }, size=AvatarSize::Xs, tint=avatar_tint_of(item.label), shape=item.avatar_shape)
+              let _ = Avatar(a, content=fn() { who }, size=AvatarSize::Xs, tint=avatar_tint_of(face.tint_of), shape=face.avatar_shape)
             })
           })
-        } else if depth == 0 && item.icon != "" {
+        } else if depth == 0 && face.icon != "" {
           // (quiet at rest in the secondary ink, turning to the primary as the row is chosen, the pointer comes onto
           // it, it is held or the keys are on it: a colour drawn again, nothing laid out)
           let rest = fn() { desktop_tokens::theme(sel).ink2 }
           let lit = fn() { desktop_tokens::theme(sel).ink }
           let way = ink_lift(sel, by=b, rest~, lit~, also=chosen)
-          let _ = Glyph(sel, name=item.icon, size=desktop_tokens::sidebar_glyph, ink_by=fn() { on_chosen(sel, ink_lift_ink(way, rest(), lit())) }) // optical-exempt: on the row, in no disc
+          let _ = Glyph(sel, name=face.icon, size=desktop_tokens::sidebar_glyph, ink_by=fn() { on_chosen(sel, ink_lift_ink(way, rest(), lit())) }) // optical-exempt: on the row, in no disc
         } else if depth == 0 {
           // (a row without a glyph keeps its words where the glyphs' rows have theirs)
           let _ = sel.box(fn(gap : view::View) -> Unit {
@@ -579,26 +999,26 @@ fn sidebar_row(
           .shrink(view::Live::Is(0.0))
           .width(view::Live::By(fn() { Some(sidebar_words_w(desktop_tokens::theme(words), st.density)) }))
           .group_alpha(view::Live::By(fn() { st.seen(words) }))
-          let l = Label(words, text=fn() { item.label }, style=desktop_tokens::sidebar_row_style, weight?=if item.unread {
+          let l = Label(words, text=fn() { line.get().of.label }, style=desktop_tokens::sidebar_row_style, weight?=if face.unread {
             Some(desktop_tokens::sidebar_unread_weight)
           } else {
             None
           }, ink_by=fn() { on_chosen(words, desktop_tokens::theme(words).ink) }, lines=Lines::One)
           let _ = l.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
-          if item.badge != "" {
+          if face.badge {
             // (Linear's count: quiet tabular figures in the tertiary ink, no capsule round them)
             // (on a strong chosen row, what reads on its ground: never the tertiary ink lost on it)
-            let _ = Label(words, text=fn() { item.badge }, style=desktop_tokens::sidebar_count_style, ink_by=fn() {
+            let _ = Label(words, text=fn() { line.get().of.badge }, style=desktop_tokens::sidebar_count_style, ink_by=fn() {
               on_chosen(words, ink_on(words, Ink::Tertiary))
             }, tabular=true, lines=Lines::Clip).shrink(
               view::Live::Is(0.0),
             )
           }
-          if parent_row {
+          if face.parent_row {
             let open = desktop_tokens::way_on(words, open_now, spec=desktop_tokens::sidebar_tempo.enter(), back=desktop_tokens::sidebar_tempo.exit())
-            let caret = if item.folded { desktop_tokens::SidebarCaret::Triangle } else { desktop_tokens::SidebarCaret::Chevron }
+            let caret = if face.folded { desktop_tokens::SidebarCaret::Triangle } else { desktop_tokens::SidebarCaret::Chevron }
             sidebar_caret(words, caret, fn() { open.shown(words) }, ink=fn() { on_chosen(words, ink_on(words, Ink::Tertiary)) })
-          } else if item.folded {
+          } else if face.folded {
             // (a row standing for more, folded away: its triangle points at its words' end, never turning)
             sidebar_caret(words, desktop_tokens::SidebarCaret::Triangle, fn() { 0.0 }, ink=fn() {
               on_chosen(words, ink_on(words, Ink::Tertiary))
@@ -607,7 +1027,12 @@ fn sidebar_row(
         })
       })
     })
-    st.rove.add(b, disabled=hidden, preferred=fn() { selected() == item.id })
-    st.tip.tells(b, fn() { item.label }, disabled=fn() { !st.rail.get() || hidden() })
   })
+  let hidden = fn() { line.get().tall == 0.0 }
+  st.tip.tells(b, fn() { line.get().of.label }, disabled=fn() { !st.rail.get() || hidden() })
+  if item.guide {
+    sidebar_guide(slot, st)
+  }
+  sidebar_in_slot(b, st, line)
+  st.lines.takes_keys(b, line, more=fn(code) { st.opens(code, line, !signals::untracked(open_now), press) })
 }

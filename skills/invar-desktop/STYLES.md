@@ -440,7 +440,7 @@ pub fn StyledWindow(
     // (the one place the look is said: every colour, corner, edge, lift, face and spring under it follows)
     desktop_tokens::provide_suite(win, fn() { preset.get() })
     let _ = win.fill().row(view::Live::Is(true)).ground(view::Live::By(fn() { desktop_tokens::theme(win).canvas }))
-    let _ = desktop_ui::Sidebar(win, groups=style_frame_groups(), selected=fn() { place.get() }, on_select=fn(id) { place.set(id) }, rail~, look~)
+    let _ = desktop_ui::Sidebar(win, groups=fn() { style_frame_groups() }, selected=fn() { place.get() }, on_select=fn(id) { place.set(id) }, rail~, look~)
     let _ = win.box(fn(p : view::View) -> Unit {
       let _ = p
       .grow(view::Live::Is(1.0))
@@ -1223,7 +1223,7 @@ import "view"
 pub fn SeededSidebar(
   parent : view::View,
   seed~ : Int64,
-  groups~ : Array[desktop_ui::SidebarGroup],
+  groups~ : () -> Array[desktop_ui::SidebarGroup],
   selected~ : () -> String,
   on_select~ : (String) -> Unit,
   rail~ : signals::Signal[Bool],
@@ -1363,7 +1363,7 @@ pub fn PlayerAppShell(
         let _ = nav.row(view::Live::Is(true))
         let _ = desktop_ui::Sidebar(
           nav,
-          groups~,
+          groups=fn() { groups },
           selected=fn() { active },
           on_select=fn(_id) { () },
           rail=signals::signal(false),
