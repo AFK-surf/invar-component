@@ -126,14 +126,35 @@ pub fn BranchSpeech::where(self : BranchSpeech, place : BranchPlace) -> String {
   (self.place)(place.n, place.of)
 }
 
-///| The item keyed `key` of `items` (an empty one, drawn nowhere, while its row goes).
-fn branch_list_find(items : Array[BranchItem], key : String) -> BranchItem {
-  for it in items {
-    if it.key == key {
-      return it
-    }
+///| What an item's row draws and follows: where it stands, its words, whether it is chosen or taken away, and whether the
+///| line to the first chosen item comes into its row (`lit_in`) and runs on out of it (`lit_on`). What a press of it does
+///| and what ends it are asked of the items themselves, by its place.
+#derive(Eq)
+struct BranchLine {
+  place : BranchPlace
+  title : String
+  subtitle : String
+  selected : Bool
+  disabled : Bool
+  lit_in : Bool
+  lit_on : Bool
+}
+
+///| The lines of `items`, in their order.
+fn branch_list_lines(items : Array[BranchItem]) -> Array[BranchLine] {
+  let places = branch_places(items)
+  let chosen = branch_list_selected_index(items)
+  let out : Array[BranchLine] = []
+  for i, it in items {
+    out.push(BranchLine::{ place: places[i], title: it.title, subtitle: it.subtitle, selected: it.selected, disabled: it.disabled, lit_in: i < chosen, lit_on: i + 1 < chosen })
   }
-  BranchItem::new(key, "")
+  out
+}
+
+///| The item standing at `place` of `items`, or none (its row going, or another standing there by now: never what came in
+///| its place).
+fn branch_list_at(items : Array[BranchItem], place : BranchPlace) -> Option[BranchItem] {
+  if place.n <= items.length() && items[place.n - 1].key == place.key { Some(items[place.n - 1]) } else { None }
 }
 
 ///| How far in from the sides of the list's box (`v`) its title stands, and where its items' words end: the line a
@@ -255,13 +276,12 @@ fn branch_list_end(r : view::View, trailing : BranchTrailing, label : () -> Stri
   }
 }
 
-///| An item's row (`row`, laid out by its place `place` among `items`), its words and its end; standing `side` in
-///| from the list's start, where the line runs.
+///| An item's row (`row`), its words and its end, by its own `line` (followed) alone, however many items there are; what
+///| ends it and its press taken off `items`; standing `side` in from the list's start, where the line runs.
 fn branch_list_row(
   row : view::View,
   items : () -> Array[BranchItem],
-  place : () -> BranchPlace,
-  sel : () -> Int,
+  line : () -> BranchLine,
   side : () -> Double,
   wash_end : () -> Double,
   wash_r : Double,
@@ -270,13 +290,19 @@ fn branch_list_row(
   newly_added : Bool,
   open : () -> Bool,
 ) -> Unit {
-  let item = fn() { branch_list_find(items(), place().key) }
-  let first = signals::untracked(item)
-  let title = fn() { item().title }
-  let subtitle = fn() { item().subtitle }
+  let item = fn() { signals::untracked(fn() { branch_list_at(items(), line().place) }) }
+  let press_of = fn() -> Option[() -> Unit] {
+    match item() {
+      Some(it) => it.on_press
+      None => None
+    }
+  }
+  let place = fn() { line().place }
+  let title = fn() { line().title }
+  let subtitle = fn() { line().subtitle }
   let two = fn() { subtitle() != "" }
-  let is_selected = fn() { item().selected }
-  let disabled = fn() { item().disabled }
+  let is_selected = fn() { line().selected }
+  let disabled = fn() { line().disabled }
   let enter = if newly_added && signals::untracked(open) && !signals::untracked(ui::reduced_motion) {
     let w = motion::NodeWay::new(0.0)
     mobile_tokens::go_way(w, row, 1.0, mobile_tokens::m_branch, reach=mobile_tokens::branch_item_lift, tint=1.0)
@@ -316,9 +342,9 @@ fn branch_list_row(
     x=side,
     last=fn() { let p = place(); p.n == p.of },
     mid=fn() { mobile_tokens::branch_first_mid(two()) },
-    lit_top=fn() { let s = sel(); s > 0 && place().n <= s },
-    lit_twig=fn() { let s = sel(); s > 0 && place().n == s },
-    lit_bottom=fn() { let s = sel(); s > 0 && place().n < s },
+    lit_top=fn() { line().lit_in },
+    lit_twig=fn() { let l = line(); l.lit_in && !l.lit_on },
+    lit_bottom=fn() { line().lit_on },
     // (the fold's alone: coming in, its whole piece fades as one below, as the line running down to it does, never its
     // bend twice over, a paler piece under the line's foot)
     twig_alpha=fn() { fold_p(row) },
@@ -351,17 +377,18 @@ fn branch_list_row(
       let sub = Footnote(col, text=subtitle, lines=Lines::Wrap)
       let _ = sub.laid_nowhere(view::Live::By(fn() { !two() }))
     })
-    branch_list_end(b, first.trailing, title, disabled)
+    if item() is Some(it) {
+      branch_list_end(b, it.trailing, title, disabled)
+    }
   }
-  let body = match first.on_press {
+  let body = match press_of() {
     Some(_) => {
       let p = Pressable(
         row,
         label=title,
         on_press=fn() {
-          match signals::untracked(item).on_press {
-            Some(f) => f()
-            None => ()
+          if press_of() is Some(f) {
+            f()
           }
         },
         feel=PressFeel::RowWash,
@@ -485,7 +512,10 @@ pub fn BranchList(
       }
       None => None
     }
-    let sel = fn() { branch_list_selected_index(items()) }
+    // (the items asked for once a change of them: each row told its own line alone)
+    let items_now = signals::computed_ref(fn(_was) { items() })
+    let items = fn() { items_now.get() }
+    let lit = list.memo(fn() { branch_list_selected_index(items()) > 0 })
     let seen = fn() {
       let any = items().length() > 0
       match shown {
@@ -501,7 +531,7 @@ pub fn BranchList(
         x=fn() { side() - wash_end() },
         above=fn() { mobile_tokens::branch_row_pad(false) - mobile_tokens::branch_lead_in },
         shown=seen,
-        lit=fn() { sel() > 0 },
+        lit~,
       )
     }
     let on_head = match (on_toggle, on_title_press) {
@@ -546,11 +576,11 @@ pub fn BranchList(
         }))
       }
       let mounted = signals::ref_new(false)
-      body.each(fn() { branch_places(items()) }, fn(p : BranchPlace) -> String { p.key }, at_once=true, fn(
+      body.each(fn() { branch_list_lines(items()) }, fn(l : BranchLine) -> String { l.place.key }, at_once=true, fn(
         row : view::View,
-        p : signals::Signal[BranchPlace],
+        l : signals::Signal[BranchLine],
       ) -> Unit {
-        branch_list_row(row, items, fn() { p.get() }, sel, side, wash_end, wash_r, speech, shown, mounted.v, open)
+        branch_list_row(row, items, fn() { l.get() }, side, wash_end, wash_r, speech, shown, mounted.v, open)
       })
       mounted.v = true
     })
