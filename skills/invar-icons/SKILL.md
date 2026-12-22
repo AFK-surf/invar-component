@@ -129,6 +129,7 @@ pulses inside its own frame passed every measurement and looked broken.
 | Parts float beside each other | a gap where two parts are one object | `moored`; `stand` rejects slits |
 | Tips vanish at 16 px | corners sharper than the pen | `blunt`, `tips` |
 | Crumbs, pinholes | cuts that leave a rest | `specks`, `HOLE`, `apart` |
+| A plus or cross in a corner is a blot | arms too short | `badges`: a plus of 3, a cross of 3.5 |
 | Crowded or tiny icons in a row | no common size | `stature`, `icon_place` |
 | Fine lines missing in the solid | carved where nothing lies under them | `carved` |
 | "Off" icons read as scribbles | the slash took a wide strip on both sides | the strike in `invar.pion`: joined on one side, one unit of air on the other |

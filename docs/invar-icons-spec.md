@@ -80,6 +80,7 @@ The bar is the calm of the best product icon sets, Linear's above all: an icon s
 | `air`, `stand` | plates or parts closer than three quarters of a unit that do not touch |
 | `seam` | a pen line on the very edge of a plate, which darkens that row |
 | `tips`, `specks` | ink that ends in a point, a dot smaller than the pen |
+| `badges` | a plus under 3 units or a cross under 3.5, which close up at 12 px |
 | `slab`, `stature` | a heavy solid in an outline, an object too large or too small |
 | `loose_hinges`, `swells` | two hinges in one swing, a gesture without a mark to move, a mark that grows into its frame |
 

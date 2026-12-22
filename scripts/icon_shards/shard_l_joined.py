@@ -297,9 +297,10 @@ def things(add):
     add('lipstick', 'upright', *shell(0, case), *rails(1, moored(wax, case)), pivots=[(8, 14.5), (8, 8.5)], solid=(*plates(0, case), *plates(1, *behind(wax, case))))
     ram, chips = ease(cut(box(1, 3.75, 15, 12.5, 1.25), box(4.75, 10.75, 6.75, 14, 0)), .5), [pen((x, 6.75), (x, 8.25), part=1) for x in (4.75, 8, 11.25)]
     add('memory', 'tray', *shell(0, ram), *chips, pivots=[(8, 12.5), (8, 7)], solid=(*plates(0, *engraved(ram, *chips)), *plates(1)))
-    rack, beads = box(1.5, 1.5, 14.5, 14.5, 2.25), [(5.25, 6), (8, 6), (10.75, 10)]
-    rods = [('G', 0, 0, [(2.25, y), (13.75, y)]) for y in (6, 10)]
-    add('abacus', 'square', *shell(0, rack), *rods, *[bead(*b, 1.25, 1) for b in beads], pivots=[(8, 8)], solid=(*plates(0, cut(rack, box(3.25, 3.25, 12.75, 12.75, 1))), *[('G', 0, 0, [(3, y), (13, y)]) for y in (6, 10)], *[bead(*b, 1.25, 1) for b in beads]))
+    rack, rods = box(1.5, 1.5, 14.5, 14.5, 2.25), [('G', 0, 0, [(2.25, y), (13.75, y)]) for y in (5.75, 10.25)]
+    beads = [pen((x, y-.75), (x, y+.75), part=1) for x, y in ((5, 5.75), (7.5, 5.75), (11, 10.25))]
+    add('abacus', 'square', *shell(0, rack), *rods, *beads, pivots=[(8, 8)],
+        solid=(*plates(0, cut(rack, box(3.25, 3.25, 12.75, 12.75, 1))), *[('G', 0, 0, [(3, y), (13, y)]) for y in (5.75, 10.25)], *beads))
     add('radar', 'disc', ring_(8, 8, 7), ('U', 0, 0, circle_arc(8, 8, 3.25, 0, 270)), leaned(1, (8, 8), (14.25, 8), angle=-45), bead(8, 8, 1.25, 1), pivots=[(8, 8)],
         solid=(*plates(0, *apart(ease(cut(disc(8, 8, 7), arc(8, 8, 3.5, 0, 270), turn(bar((8, 8), (17, 8)), -45), disc(8, 8, 1.25)), .25))), *plates(1)))
     beam = [pen((3.5, 4), (12.5, 4), part=1), *[('G', 1, 0, q) for x in (3.75, 12.25) for q in ([(x-2.25, 9.5), (x, 4)], [(x, 4), (x+2.25, 9.5)])], *plates(1, *[bowl(x, 9, 2.75, .5) for x in (3.75, 12.25)])]

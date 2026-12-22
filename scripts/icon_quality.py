@@ -702,6 +702,25 @@ def tips(drawing):
     return found
 
 
+# The arms of a mark in a corner, from end to end of the pen's path.
+BADGES = {"plus": 3, "cross": 3.5}
+
+
+def badges(name, drawing):
+    """A plus or a cross whose arms are too short to leave white between them is a blot at 12 px."""
+    small = []
+    for solid in ("parts", "solid"):
+        lines = [pts for op,_,_,pts in drawing.get(solid) or () if op in "LG" and len(pts)==2]
+        for a, b in combinations(lines, 2):
+            if math.dist(*[[(p[i]+q[i])/2 for i in (0,1)] for p,q in (a,b)]) > .02:
+                continue
+            kind = "cross" if all(abs(p[0]-q[0])>.02 and abs(p[1]-q[1])>.02 for p,q in (a,b)) else "plus"
+            reach = max(max(abs(p[i]-q[i]) for i in (0,1)) for p,q in (a,b))
+            if reach < BADGES[kind]-.02:
+                small.append(f"a {kind} with arms of {reach:.2f}, at least {BADGES[kind]:g}")
+    return small
+
+
 def specks(name, drawing):
     """Dots smaller than the end of a pen: gone at 16 px."""
     small = []

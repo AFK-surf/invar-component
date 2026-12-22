@@ -141,6 +141,7 @@ if __name__ == "__main__":
             errors.extend(f"{name}: seam: {e}" for e in icon_quality.seam(g))
             errors.extend(f"{name}: tips: {e}" for e in icon_quality.tips(g))
             errors.extend(f"{name}: specks: {e}" for e in icon_quality.specks(name,g))
+            errors.extend(f"{name}: badges: {e}" for e in icon_quality.badges(name,g))
             errors.extend(f"{name}: slab: {e}" for e in icon_quality.slab(name,g))
             errors.extend(f"{name}: stature: {e}" for e in icon_quality.stature(name,g))
     if errors:
