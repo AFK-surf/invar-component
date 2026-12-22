@@ -92,8 +92,10 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   `on_accent` on another colour; over a picture it is `Ink::OnMedia`. A
   floating surface is solid with the look's edge (a hairline, `Theme::edge_w`, by default) and the finish's lift; in
   dark each floating step is lighter. A flat fill never takes its holder's colour (`surface_fill_on`, `fill_ladder`).
-  Colours are mixed premultiplied (`lerp_color`); a press and a hover are derived (`Theme::pressed`, `Theme::hovered`),
-  never said per component.
+  What a thing stands on is asked one way, `surface_fill_here(v)`: what draws another colour under what it holds (a
+  notice, a row, a surface in a tone or a fill of its own) says it (`provide_fill_under`), and works its own out from
+  what is round it (`surface_fill_round`). Colours are mixed premultiplied (`lerp_color`); a press and a hover are
+  derived (`Theme::pressed`, `Theme::hovered`), never said per component.
 
 ## The suite preset is the one source of a look
 
