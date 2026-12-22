@@ -136,3 +136,131 @@ test "inline diff: a hundred lines changed stand in an app's own tests as in a w
   desktop_audit::walk_on(t, 40)
   debug_assert(test_support_idle(t) == 0, "at rest")
 }
+
+test "inline_diff: the view not chosen and a fold's lines are made as each is first shown, and kept" {
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let layout = signals::signal(DiffLayout::Unified)
+  let n = 300
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    inline_diff_test_one(p, held, diff_core_test_text(n), diff_core_test_text(n, at=n / 2, with="changed"), layout)
+  })
+  let nodes = fn() -> Int { test_support_node(held).tree.alive() }
+  let _ = t.frames(4, ms=16.0)
+  // (two folds of some 146 lines each, neither open: what stands for them is two rows)
+  let shut = nodes()
+  debug_assert(shut < 2 * n, "\{shut} nodes with every fold shut")
+  let name = "\{n / 2 - desktop_tokens::diff_context} unchanged lines"
+  let after = fn(what : String, act : () -> Unit) {
+    let laid = test_support_laid(t, act, frames=40)
+    for i = 1; i < laid.length(); i = i + 1 {
+      debug_assert(laid[i] == 0, "\{what} laid out: \{test_support_say(laid)}")
+    }
+  }
+  after("opened", fn() { t.tap_by_name(name) })
+  let open = nodes()
+  debug_assert(open - shut > 4 * (n / 2 - desktop_tokens::diff_context), "\{open - shut} nodes for a fold opened")
+  after("split", fn() { t.tap_by_name("Split") })
+  let both = nodes()
+  debug_assert(both > open, "\{both} nodes with either view")
+  after("back", fn() { t.tap_by_name("Unified") })
+  after("split again", fn() { t.tap_by_name("Split") })
+  assert_eq(nodes(), both)
+  debug_assert(test_support_idle(t) == 0, "at rest")
+}
+
+test "inline_diff: at most so many lines tall, it makes the lines in sight alone, drawn as all of them made are, folds shut and open, unified and split" {
+  let n = 300
+  let most = 12
+  let before = diff_core_test_text(n)
+  let after = diff_core_test_text(n, at=n / 2, with="changed")
+  let folded = "\{n / 2 - desktop_tokens::diff_context} unchanged lines"
+  for split in [false, true] {
+    let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let made : Array[Int] = []
+    let seen = fn(whole : Bool) -> Array[Array[String]] {
+      let layout = fn() { if split { DiffLayout::Split } else { DiffLayout::Unified } }
+      let t = test_support_tester(test_support_preset(), fn(p) {
+        let _ = p.box(fn(room : view::View) -> Unit {
+          let _ = room.width(view::Live::Is(Some(560.0)))
+          held.v = Some(InlineDiff(room, before=fn() { before }, after=fn() { after }, layout~, max_lines=if whole { 0 } else { most }))
+        })
+      })
+      let _ = t.frames(4, ms=16.0)
+      let out : Array[Array[String]] = []
+      let look = fn() {
+        let words : Array[String] = []
+        for d in t.drawn() {
+          if d.words != "" && d.words != " " && d.alpha > 0.0 {
+            words.push(d.words)
+          }
+        }
+        out.push(words)
+      }
+      look()
+      let box = test_support_drawn(t, test_support_node(held))
+      t.tap_by_name(folded)
+      desktop_audit::walk_on(t, 60)
+      debug_assert(test_support_idle(t) == 0, "at rest")
+      if !whole {
+        let now = test_support_drawn(t, test_support_node(held))
+        debug_assert(now.h > box.h && now.h < 400.0, "\{box.h} tall, then \{now.h}")
+        t.wheel(now.x + 60.0, now.y + 120.0, 90000.0)
+        // (its bar faded too)
+        desktop_audit::walk_on(t, 150)
+        look()
+        let still = test_support_idle(t)
+        debug_assert(still == 0, "\{still} frames at rest, scrolled")
+      }
+      made.push(test_support_node(held).tree.alive())
+      t.dispose()
+      out
+    }
+    let few = seen(false)
+    let all = seen(true)
+    assert_eq(few[0].join("|"), all[0].join("|"))
+    debug_assert(few[1].contains("\{n}") && !few[1].contains(folded), "opened, and scrolled to its last line: \{few[1].join("|")}")
+    debug_assert(made[0] * 3 < made[1], "\{made[0]} nodes, \{made[1]} with all of them")
+  }
+}
+
+test "inline_diff: at most so many lines tall, the view not shown makes nothing as the one shown is scrolled" {
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let layout = signals::signal(DiffLayout::Unified)
+  let read = signals::ref_new(0)
+  let out : Array[String] = []
+  for i in 0..<400 {
+    out.push("let b\{i} = 2")
+  }
+  let after = out.join("\n")
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(room : view::View) -> Unit {
+      let _ = room.width(view::Live::Is(Some(560.0)))
+      // (the language is asked for each line made)
+      held.v = Some(InlineDiff(room, before=fn() { "" }, after=fn() { after }, lang=fn() {
+        read.v = read.v + 1
+        "rust"
+      }, layout=fn() { layout.get() }, max_lines=12))
+    })
+  })
+  let box = test_support_drawn(t, test_support_node(held))
+  let scrolled = fn(by : Double) -> Int {
+    let was = read.v
+    t.wheel(box.x + 60.0, box.y + 120.0, by)
+    desktop_audit::walk_on(t, 60)
+    read.v - was
+  }
+  let alone = scrolled(3000.0)
+  debug_assert(alone > 0, "nothing made as it is scrolled")
+  let _ = scrolled(-90000.0)
+  layout.set(DiffLayout::Split)
+  desktop_audit::walk_on(t, 60)
+  layout.set(DiffLayout::Unified)
+  desktop_audit::walk_on(t, 60)
+  assert_eq(scrolled(3000.0), alone)
+  // (chosen again, it shows where the other was scrolled to)
+  layout.set(DiffLayout::Split)
+  desktop_audit::walk_on(t, 60)
+  let at = (3000.0 / (desktop_tokens::code_style.line() + 2.0 * desktop_tokens::diff_line_lead)).to_int() + 4
+  debug_assert(test_support_count(t, fn(d) { d.words == "\{at}" && d.alpha > 0.0 }) > 0, "line \{at} is not in sight side by side")
+  debug_assert(test_support_idle(t) == 0, "at rest")
+}

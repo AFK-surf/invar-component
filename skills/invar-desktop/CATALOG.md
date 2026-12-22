@@ -225,7 +225,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
 | **`CodeBlock`**<br>`code_block.pion` | `code` | `lang`, `title`, `numbers`, `marked`, `max_lines`, `head`, `gives_way`, `copy_text`, `on_copied`, `words` | Highlighted code with line numbers, marked lines and a copy button (`CopyButton`). `gives_way` in a dialog: its lines scroll where the window is short. | A word of code in prose (`InlineCode`). |
-| **`InlineDiff`**<br>`inline_diff.pion` | `before`, `after` | `lang`, `layout`, `on_layout`, `file`, `numbers`, `context`, `words` | A unified or split diff with a revision timeline (`DiffTimeline`). | Structured before/after fields (`ChangeSummary`). |
+| **`InlineDiff`**<br>`inline_diff.pion` | `before`, `after` | `lang`, `layout`, `on_layout`, `file`, `numbers`, `context`, `max_lines`, `words` | A unified or split diff with a revision timeline (`DiffTimeline`). | Structured before/after fields (`ChangeSummary`). |
 | **`ChangeSummary`**<br>`change_summary.pion` | `entries` | `words` | Before/after rows with review tags (`ReviewTag`, `SummarySection`). | Source code changes (`InlineDiff`). |
 | **`MarkdownView`**<br>`markdown_view.pion` | `source` | `on_link`, `on_task`, `copy_text`, `on_copied`, `words` | Rendering Markdown natively: headings, tasks, tables, code. | Editing (`MarkdownEditor`). |
 | **`MarkdownEditor`**<br>`markdown_editor.pion` | `host` | `assistant` | A block editor with toolbar, @mentions and an assistant (`MarkdownEditorHost`). | One paragraph of plain text (`Textarea`). |
