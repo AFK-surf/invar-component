@@ -87,15 +87,35 @@ pub fn filter_menu_count_words(n : Int) -> String {
   }
 }
 
-///| What a menu's parts share: its groups, what is chosen (and as a set, `picked`: each filter told only as it turns),
-///| each filter by its id (`by_id`) and the group it is of (`group_of`), which groups are open, and its
+///| Each filter of a menu by its id, and the id of the group it is of (the first that says it).
+struct FilterMenuKnown {
+  by_id : Map[String, FilterChoice]
+  group_of : Map[String, String]
+}
+
+///|
+fn filter_menu_known(groups : Array[FilterGroup]) -> FilterMenuKnown {
+  let by_id : Map[String, FilterChoice] = Map::new()
+  let group_of : Map[String, String] = Map::new()
+  for group in groups {
+    for c in group.choices {
+      if !by_id.contains(c.id) {
+        by_id.set(c.id, c)
+        group_of.set(c.id, group.id)
+      }
+    }
+  }
+  FilterMenuKnown::{ by_id, group_of }
+}
+
+///| What a menu's parts share: its groups (followed), what is chosen (and as a set, `picked`: each filter told only as it turns),
+///| each filter by its id (`known`), which groups are open, and its
 ///| rows as the keys go along them.
 struct FilterMenuState {
-  groups : Array[FilterGroup]
+  groups : () -> Array[FilterGroup]
   chosen : () -> Array[String]
   picked : signals::KeyedList[String, String]
-  by_id : Map[String, FilterChoice]
-  group_of : Map[String, Int]
+  known : () -> FilterMenuKnown
   on_toggle : (String) -> Unit
   open : signals::Signal[Array[String]]
   rows : headless::RovingFocus
@@ -111,19 +131,32 @@ fn FilterMenuState::is_chosen(self : FilterMenuState, id : String) -> Bool {
 }
 
 ///| How many of group `g`'s filters are chosen now (followed): those chosen counted by the group each is of.
-fn FilterMenuState::count(self : FilterMenuState, g : Int) -> Int {
+fn FilterMenuState::count(self : FilterMenuState, g : String) -> Int {
+  let group_of = (self.known)().group_of
   let mut n = 0
   for id in (self.chosen)() {
-    if self.group_of.get(id) == Some(g) {
+    if group_of.get(id) == Some(g) {
       n = n + 1
     }
   }
   n
 }
 
-///| Group `g` folded open or shut (as one cause of the tree's motion).
-fn FilterMenuState::fold(self : FilterMenuState, g : Int) -> Unit {
-  let id = self.groups[g].id
+///| `v` goes with the card as it changes shape, for as long as it is there.
+fn FilterMenuState::rides(self : FilterMenuState, v : view::View) -> Unit {
+  self.riding.push(v)
+  let _ = v.owns(fn() {
+    for i, r in self.riding {
+      if r.id() == v.id() {
+        let _ = self.riding.remove(i)
+        break
+      }
+    }
+  })
+}
+
+///| Group `id` folded open or shut (as one cause of the tree's motion).
+fn FilterMenuState::fold(self : FilterMenuState, id : String) -> Unit {
   let now = self.open.untracked()
   accordion_change(fn() { self.open.set(accordion_toggled(now, id, multiple=true)) })
 }
@@ -181,9 +214,10 @@ fn filter_menu_head(root : view::View, st : FilterMenuState, title : String, cle
       })
       // (each chosen one found by its id at once)
       let tagged = fn() {
+        let by_id = (st.known)().by_id
         let out : Array[FilterChoice] = []
         for id in (st.chosen)() {
-          match st.by_id.get(id) {
+          match by_id.get(id) {
             Some(c) => out.push(c)
             None => ()
           }
@@ -220,14 +254,14 @@ fn filter_menu_head(root : view::View, st : FilterMenuState, title : String, cle
   })
 }
 
-///| Group `g`'s head row: its chevron, name and count, how many of it are chosen at its end; pressed, it folds.
-fn filter_menu_group_head(col : view::View, st : FilterMenuState, g : Int, shown : motion::NodeWay) -> Unit {
-  let group = st.groups[g]
-  let is_open = fn() { st.open.get().contains(group.id) }
-  let _ = col.box(fn(r : view::View) -> Unit {
-    st.riding.push(r)
-    let _ = pressable(r, label=fn() { group.title }, on_press=fn() {
-      st.fold(g)
+///| The head row of `group` (followed) in `slot`: its chevron, name and count, how many of it are chosen at its end; pressed, it folds.
+fn filter_menu_group_head(slot : view::View, st : FilterMenuState, group : () -> FilterGroup, shown : motion::NodeWay) -> Unit {
+  let id = signals::untracked(group).id
+  let is_open = fn() { st.open.get().contains(id) }
+  let _ = slot.box(fn(r : view::View) -> Unit {
+    st.rides(r)
+    let _ = pressable(r, label=fn() { group().title }, on_press=fn() {
+      st.fold(id)
     }, feel=PressFeel::None, haptic=Haptic::Tap)
     filter_menu_row(r, st)
     let _ = r
@@ -240,7 +274,7 @@ fn filter_menu_group_head(col : view::View, st : FilterMenuState, g : Int, shown
       (p, 0.0, p, 0.0)
     }))
     .gap(view::Live::By(fn() { desktop_tokens::theme(r).gap(desktop_tokens::filter_menu_mark_gap) }))
-    .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=group.title, expanded=is_open())) }))
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=group().title, expanded=is_open())) }))
     let _ = Glyph(r, name="chevron-right", size=desktop_tokens::filter_menu_chevron, ink=Ink::Tertiary, turn=fn() {
       desktop_tokens::fold_quarter * shown.shown(r)
     })
@@ -249,23 +283,23 @@ fn filter_menu_group_head(col : view::View, st : FilterMenuState, g : Int, shown
       .row(view::Live::Is(true))
       .lines_up(view::Live::Is(Some(view::Along::Middle)))
       .gap(view::Live::By(fn() { desktop_tokens::theme(words).gap(desktop_tokens::filter_menu_count_gap) }))
-      let _ = Label(words, text=fn() { group.title }, weight=desktop_tokens::w_medium, lines=Lines::One)
-      let _ = Label(words, text=fn() { group.choices.length().to_string() }, ink=Ink::Tertiary, tabular=true, lines=Lines::One)
+      let _ = Label(words, text=fn() { group().title }, weight=desktop_tokens::w_medium, lines=Lines::One)
+      let _ = Label(words, text=fn() { group().choices.length().to_string() }, ink=Ink::Tertiary, tabular=true, lines=Lines::One)
     })
-    let _ = Label(r, text=fn() { filter_menu_count_words(st.count(g)) }, ink=Ink::Tertiary, tabular=true, lines=Lines::One)
+    let _ = Label(r, text=fn() { filter_menu_count_words(st.count(id)) }, ink=Ink::Tertiary, tabular=true, lines=Lines::One)
   })
 }
 
-///| Filter `c` of group `g`: its check box under the group's name and its words; pressed, it turns.
-fn filter_menu_choice(inner : view::View, st : FilterMenuState, g : Int, c : Int) -> Unit {
-  let choice = st.groups[g].choices[c]
+///| The filter `now` says (followed) of group `g`: its check box under the group's name and its words; pressed, it turns.
+fn filter_menu_choice(inner : view::View, st : FilterMenuState, g : String, now : () -> FilterChoice) -> Unit {
+  let id = signals::untracked(now).id
   // (told only as this one turns)
-  let chosen = inner.memo(fn() { st.is_chosen(choice.id) }, loc="filter chosen")
+  let chosen = inner.memo(fn() { st.is_chosen(id) }, loc="filter chosen")
   let _ = inner.box(fn(r : view::View) -> Unit {
-    let _ = pressable(r, label=fn() { choice.label }, on_press=fn() {
-      (st.on_toggle)(choice.id)
+    let _ = pressable(r, label=fn() { now().label }, on_press=fn() {
+      (st.on_toggle)(id)
     }, feel=PressFeel::None, haptic=Haptic::Select, role=view::Role::Checkbox, selected=chosen)
-    filter_menu_row(r, st, off=fn() { !st.open.get().contains(st.groups[g].id) })
+    filter_menu_row(r, st, off=fn() { !st.open.get().contains(g) })
     let _ = r
     .row(view::Live::Is(true))
     .shrink(view::Live::Is(0.0))
@@ -281,7 +315,7 @@ fn filter_menu_choice(inner : view::View, st : FilterMenuState, g : Int, c : Int
     let _ = r.box(fn(b : view::View) -> Unit { let _ = check_box(b, chosen~, mixed=fn() { false }, by=r) })
     let _ = r.box(fn(words : view::View) -> Unit {
       let _ = gives_way(words).row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
-      let _ = Label(words, text=fn() { choice.label }, lines=Lines::One)
+      let _ = Label(words, text=fn() { now().label }, lines=Lines::One)
     })
   })
 }
@@ -303,13 +337,13 @@ fn filter_menu_list(root : view::View, st : FilterMenuState) -> Unit {
     let inset = desktop_tokens::filter_menu_inset
     let _ = col.shrink(view::Live::Is(0.0)).padding(view::Live::Is((inset, pad, inset, pad)))
     let _ = col.says(view::Live::Is(Some(view::said(view::Role::Group, label="Filter groups"))))
-    for g, group in st.groups {
-      let id = group.id
+    follow_eq(col, st.groups, fn(_i : Int, g : FilterGroup) -> String { g.id }, fn(slot, group, _at) {
+      let id = signals::untracked(group).id
       let is_open = fn() { st.open.get().contains(id) }
-      let shown = desktop_tokens::way_on(col, is_open, spec=desktop_tokens::m_filter_menu_open, back=desktop_tokens::m_filter_menu_close, reach=desktop_tokens::filter_menu_chevron, tint=1.0)
-      filter_menu_group_head(col, st, g, shown)
-      let _ = col.box(fn(cut : view::View) -> Unit {
-        st.riding.push(cut)
+      let shown = desktop_tokens::way_on(slot, is_open, spec=desktop_tokens::m_filter_menu_open, back=desktop_tokens::m_filter_menu_close, reach=desktop_tokens::filter_menu_chevron, tint=1.0)
+      filter_menu_group_head(slot, st, group, shown)
+      let _ = slot.box(fn(cut : view::View) -> Unit {
+        st.rides(cut)
         let _ = cut.shrink(view::Live::Is(0.0)).clips(view::Live::Is(true))
         let _ = cut
         .height(view::Live::By(fn() { if is_open() { None } else { Some(0.0) } }))
@@ -318,12 +352,12 @@ fn filter_menu_list(root : view::View, st : FilterMenuState) -> Unit {
         .group_alpha(view::Live::By(fn() { shown.shown(cut) }))
         let _ = cut.box(fn(inner : view::View) -> Unit {
           let _ = inner.shrink(view::Live::Is(0.0)).fills_across(view::Live::Is(true))
-          for c = 0; c < group.choices.length(); c = c + 1 {
-            filter_menu_choice(inner, st, g, c)
-          }
+          follow_eq(inner, fn() { group().choices }, fn(_i : Int, c : FilterChoice) -> String { c.id }, fn(inner, c, _at) {
+            filter_menu_choice(inner, st, id, c)
+          })
         })
       })
-    }
+    })
   })
 }
 
@@ -350,14 +384,14 @@ fn filter_menu_foot(root : view::View, navigate_label : String, select_label : S
   })
 }
 
-///| A filter menu of `groups` (each a `FilterGroup`), those filters `chosen` says (their ids) checked, a press or `Enter`
+///| A filter menu of `groups` (followed, each a `FilterGroup`), those filters `chosen` says (their ids) checked, a press or `Enter`
 ///| on one told `on_toggle` its id, Clear all told `on_clear_all`, `Escape` told `on_close` where said. `open`: the
 ///| groups open at first (their ids). `title`, `clear_label`, `empty_label` (said where the chips stand while none is
 ///| chosen), `navigate_label` and `select_label`: its words.
 #render_thread
 pub fn FilterMenu(
   parent : view::View,
-  groups~ : Array[FilterGroup],
+  groups~ : () -> Array[FilterGroup],
   chosen~ : () -> Array[String],
   on_toggle~ : (String) -> Unit,
   on_clear_all~ : () -> Unit,
@@ -380,17 +414,9 @@ pub fn FilterMenu(
       said_group(root, title)
       // (what is chosen as a set, each filter told only as it turns; each filter by its id and its group, once)
       let picked = root.keyed_by(chosen, fn(id : String) { id })
-      let by_id : Map[String, FilterChoice] = Map::new()
-      let group_of : Map[String, Int] = Map::new()
-      for g, group in groups {
-        for c in group.choices {
-          if !by_id.contains(c.id) {
-            by_id.set(c.id, c)
-            group_of.set(c.id, g)
-          }
-        }
-      }
-      let st = FilterMenuState::{ groups, chosen, picked, by_id, group_of, on_toggle, open: signals::signal(open), rows: headless::RovingFocus::new(), riding: [], chips: [] }
+      let groups = follow_once(groups)
+      let known = signals::computed_ref(fn(_was : Option[FilterMenuKnown]) -> FilterMenuKnown { filter_menu_known(groups()) })
+      let st = FilterMenuState::{ groups, chosen, picked, known: fn() { known.get() }, on_toggle, open: signals::signal(open), rows: headless::RovingFocus::new(), riding: [], chips: [] }
       filter_menu_head(root, st, title, clear_label, empty_label, on_clear_all)
       let _ = Separator(root)
       filter_menu_list(root, st)

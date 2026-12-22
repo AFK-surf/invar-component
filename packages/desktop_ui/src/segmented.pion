@@ -52,7 +52,23 @@ pub fn SegmentedSize::step(self : SegmentedSize) -> desktop_tokens::ControlStep 
   }
 }
 
-///| A segmented control of `labels` (each with the glyph `glyphs` says at its index, if any), the chosen one
+///| What a segment shows, and what it is said as.
+#derive(Eq)
+struct SegmentWords {
+  label : String
+  said : String
+}
+
+///| Each of `labels`, said as `names` says at its index, else as it is.
+fn segment_words(labels : Array[String], names : Array[String]) -> Array[SegmentWords] {
+  let out : Array[SegmentWords] = []
+  for i, label in labels {
+    out.push(SegmentWords::{ label, said: if i < names.length() { names[i] } else { label } })
+  }
+  out
+}
+
+///| A segmented control of `labels` (followed; each with the glyph `glyphs` says at its index, if any), the chosen one
 ///| `selected`'s, `on_select` told the one chosen by a press, a drag or a key. `fill`: its segments share the room it is
 ///| given alike (each as wide as the room over their count) instead of each as wide as its words. `dots`: a dot before
 ///| a segment's glyph and words in the tone at its index (`None`, or past its end: none). `dividers`: a hairline between
@@ -61,7 +77,7 @@ pub fn SegmentedSize::step(self : SegmentedSize) -> desktop_tokens::ControlStep 
 #render_thread
 pub fn Segmented(
   parent : view::View,
-  labels~ : Array[String],
+  labels~ : () -> Array[String],
   selected~ : () -> Int,
   on_select~ : (Int) -> Unit,
   size~ : SegmentedSize = SegmentedSize::FromSuite,
@@ -71,13 +87,16 @@ pub fn Segmented(
   disabled~ : () -> Bool = fn() { false },
   dots~ : Array[Option[desktop_tokens::Tone]] = [],
   dividers~ : Bool = false,
-  names~ : Array[String] = [],
+  names~ : () -> Array[String] = fn() { [] },
   shape~ : desktop_tokens::ControlShape = desktop_tokens::ControlShape::Auto,
 ) -> view::View {
   let step = size.resolved(signals::untracked(fn() { desktop_tokens::theme(parent) })).step()
-  let n = labels.length()
-  let last = if n > 0 { (n - 1).to_double() } else { 0.0 }
-  let mark = SlideMark::new(signals::untracked(selected), n)
+  let segments = signals::computed(fn(_was : Option[Array[SegmentWords]]) -> Array[SegmentWords] { segment_words(labels(), names()) })
+  let last = fn() -> Double {
+    let n = segments.untracked().length()
+    if n > 0 { (n - 1).to_double() } else { 0.0 }
+  }
+  let mark = SlideMark::new(signals::untracked(selected))
   let pick = fn(i : Int) -> Unit {
     if !signals::untracked(disabled) && i != signals::untracked(selected) {
       desktop_tokens::haptic_select()
@@ -129,18 +148,20 @@ pub fn Segmented(
       })
       segmented_drag(row, mark, last, selected, disabled, go, pick)
       one_of(track, label~, selected~, on_select~, axis=headless::GroupAxis::Horizontal, disabled~, children=fn(group) {
-        for i, name in labels {
-          let idx = i
+        // (a segment given words, or left a glyph alone, is laid out as another: made again)
+        follow_eq(row, fn() { segments.get() }, fn(i : Int, s : SegmentWords) -> String { if s.label != "" { "\{i}" } else { "\{i} bare" } }, fn(slot, segment, at) {
+          let idx = signals::untracked(at)
+          let worded = signals::untracked(segment).label != ""
           let glyph = if idx < glyphs.length() { glyphs[idx] } else { "" }
-          let said = fn() { if idx < names.length() { names[idx] } else { name } }
+          let said = fn() { segment().said }
           let seg = Pressable(
-            row,
+            slot,
             label=said,
             on_press=one_of_press,
             feel=PressFeel::None,
             disabled~,
             children=fn(face : view::View) -> Unit {
-              let _ = control_laid(face, step, sides=control_capsule(lead=if name != "" { glyph } else { "" }, weight=.Regular), gap=true, tall=false)
+              let _ = control_laid(face, step, sides=control_capsule(lead=if worded { glyph } else { "" }, weight=.Regular), gap=true, tall=false)
               .row(view::Live::Is(true))
               .lines_up(view::Live::Is(Some(view::Along::Middle)))
               .lies_along(view::Live::Is(view::Lies::Middle))
@@ -164,9 +185,9 @@ pub fn Segmented(
               if glyph != "" {
                 let _ = Glyph(face, name=glyph, size_by=control_glyph(face, step), ink_by=ink, optical=.Auto)
               }
-              if name != "" {
+              if worded {
                 // (trimmed to its capitals and baseline, so it stands on the segment's optical middle beside its glyph)
-                let _ = Label(face, text=fn() { name }, style_by=step_words(step), weight=desktop_tokens::seg_weight, ink_by=ink, lines=Lines::One).words_trim(view::Live::Is(true))
+                let _ = Label(face, text=fn() { segment().label }, style_by=step_words(step), weight=desktop_tokens::seg_weight, ink_by=ink, lines=Lines::One).words_trim(view::Live::Is(true))
               }
             },
           )
@@ -186,7 +207,7 @@ pub fn Segmented(
           }
           mark.item(seg, idx)
           one_of_item(group, seg, idx, label=said)
-        }
+        })
       })
     })
   })
@@ -198,7 +219,7 @@ pub fn Segmented(
 fn segmented_drag(
   row : view::View,
   mark : SlideMark,
-  last : Double,
+  last : () -> Double,
   selected : () -> Int,
   disabled : () -> Bool,
   go : (Int, Option[Double]) -> Unit,
@@ -261,7 +282,7 @@ fn segmented_drag(
         // (the pointer's speed, the window's points a ms, in segments a second)
         let speed = d.vx() / sx * 1000.0 / step
         let landed = motion::project_landing(pos, speed, decel_rate=desktop_tokens::decel_fast) + 0.5
-        let to = if landed < 0.0 { 0.0 } else if landed.floor() > last { last } else { landed.floor() }
+        let to = if landed < 0.0 { 0.0 } else if landed.floor() > last() { last() } else { landed.floor() }
         // (handed on toward where it lands only, and no faster than `seg_fling_most`)
         let toward = to - pos
         let most = desktop_tokens::seg_fling_most

@@ -388,7 +388,7 @@ CopyWords::zh() -> CopyWords
 
 // command.pion
 CommandItem::new(key : String, label : String, group~ : String = "", glyph~ : String = "", keywords~ : Array[String] = [], mods~ : Array[desktop_tokens::KeyMod] = [], shortcut~ : String = "", disabled~ : Bool = false, detail~ : String = "", mark~ : (String, String) = ("", "")) -> CommandItem
-CommandScopes::new(names : Array[String], selected~ : () -> Int, on_select~ : (Int) -> Unit, label~ : String = "Scope") -> CommandScopes
+CommandScopes::new(names : () -> Array[String], selected~ : () -> Int, on_select~ : (Int) -> Unit, label~ : String = "Scope") -> CommandScopes
 CommandFoot::new(hints~ : Array[(String, String)] = [], tally~ : (Int) -> String = fn(_n) { "" }) -> CommandFoot
 
 // composer_extras.pion

@@ -19,6 +19,7 @@ import "ui"
 import "view"
 
 ///| One look to choose: its name, its glyph and, where said, a quieter line under its name.
+#derive(Eq)
 pub struct ChoiceTile {
   title : String
   glyph : String
@@ -30,10 +31,10 @@ pub fn ChoiceTile::new(title : String, glyph~ : String, detail~ : String = "") -
   ChoiceTile::{ title, glyph, detail }
 }
 
-///| One tile: `o` in `cell`, chosen as `on` says; its target given to `held`.
+///| One tile: what `now` says (followed) in `cell`, chosen as `on` says; its target given to `held`.
 fn choice_tiles_tile(
   cell : view::View,
-  o : ChoiceTile,
+  now : () -> ChoiceTile,
   on : () -> Bool,
   multiple : Bool,
   disabled : () -> Bool,
@@ -41,7 +42,8 @@ fn choice_tiles_tile(
   tall : () -> Double,
   told : (Double) -> Unit,
 ) -> Unit {
-  let _ = Pressable(cell, label=fn() { o.title }, on_press=one_of_press, feel=PressFeel::None, role=view::Role::Checkbox, selected=on, disabled~, children=fn(b : view::View) -> Unit {
+  let o = signals::untracked(now)
+  let _ = Pressable(cell, label=fn() { now().title }, on_press=one_of_press, feel=PressFeel::None, role=view::Role::Checkbox, selected=on, disabled~, children=fn(b : view::View) -> Unit {
     held(b)
     let pad = desktop_tokens::choice_tile_pad
     pressable_wash(b, by=b, feel=PressFeel::Wash(SurfaceKind::Well), radius=SurfaceRadius::R(desktop_tokens::choice_tile_r))
@@ -64,9 +66,9 @@ fn choice_tiles_tile(
         let th = desktop_tokens::theme(words)
         if on() { th.accent } else { th.ink }
       }, optical=.Auto)
-      let _ = Label(words, text=fn() { o.title }, style=desktop_tokens::TextStyle::Body, weight=desktop_tokens::w_medium, centered=true, lines=Lines::Max(2))
+      let _ = Label(words, text=fn() { now().title }, style=desktop_tokens::TextStyle::Body, weight=desktop_tokens::w_medium, centered=true, lines=Lines::Max(2))
       if o.detail != "" {
-        let _ = Caption(words, text=fn() { o.detail }, centered=true, lines=Lines::Max(2))
+        let _ = Caption(words, text=fn() { now().detail }, centered=true, lines=Lines::Max(2))
       }
     })
     if multiple {
@@ -87,13 +89,13 @@ fn choice_tiles_tile(
   })
 }
 
-///| The tiles of `options` in a grid `columns` across, `chosen` (followed) the indices chosen, `on_change` told the
+///| The tiles of `options` (followed) in a grid `columns` across, `chosen` (followed) the indices chosen, `on_change` told the
 ///| indices chosen after a press or a key; `multiple`: several may be chosen (else one). `label`: what a screen reader
 ///| calls the group.
 #render_thread
 pub fn ChoiceTiles(
   parent : view::View,
-  options~ : Array[ChoiceTile],
+  options~ : () -> Array[ChoiceTile],
   chosen~ : () -> Array[Int],
   on_change~ : (Array[Int]) -> Unit,
   label~ : String,
@@ -101,9 +103,8 @@ pub fn ChoiceTiles(
   columns~ : Int = 3,
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
-  let n = options.length()
+  let options = follow_once(options)
   let cols = if columns < 1 { 1 } else { columns }
-  let rows = (n + cols - 1) / cols
   let gap = desktop_tokens::choice_tiles_gap
   // (the one ring of a single choice: where it is drawn, in tiles across and down; how big a tile is laid out)
   let first = if multiple {
@@ -117,20 +118,24 @@ pub fn ChoiceTiles(
   let seen = motion::NodeWay::new(if first >= 0 { 1.0 } else { 0.0 })
   let tile_size = signals::signal((0.0, 0.0))
   // (each tile's own height as laid out, and the tallest of them (never under `choice_tile_h`): every tile's)
-  let heights : Array[Double] = Array::make(n, 0.0)
+  let heights : Map[Int, Double] = Map::new()
   let tall = signals::signal(desktop_tokens::choice_tile_h)
+  let tallest = fn() {
+    let mut most = desktop_tokens::choice_tile_h
+    for i in heights.keys() {
+      let x = heights.get(i).unwrap_or(0.0)
+      if x > most {
+        most = x
+      }
+    }
+    if tall.untracked() != most {
+      tall.set(most)
+    }
+  }
   let told = fn(i : Int) -> (Double) -> Unit {
     fn(h : Double) {
-      heights[i] = h
-      let mut most = desktop_tokens::choice_tile_h
-      for x in heights {
-        if x > most {
-          most = x
-        }
-      }
-      if tall.untracked() != most {
-        tall.set(most)
-      }
+      heights.set(i, h)
+      tallest()
     }
   }
   parent.box(fn(grid : view::View) -> Unit {
@@ -138,17 +143,35 @@ pub fn ChoiceTiles(
     .fills_across(view::Live::Is(true))
     .gap(view::Live::Is(gap))
     .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
-    choice_grid(grid, label~, n~, cols=fn() { cols }, multiple~, chosen~, on_change~, disabled~, children=fn(item) {
-      for r in 0..<rows {
+    choice_grid(grid, label~, n=fn() { options().length() }, cols=fn() { cols }, multiple~, chosen~, on_change~, disabled~, children=fn(item) {
+      let rows = fn() -> Array[Int] {
+        let out : Array[Int] = []
+        for r in 0..<((options().length() + cols - 1) / cols) {
+          out.push(r)
+        }
+        out
+      }
+      grid.each(rows, fn(r : Int) -> Int { r }, at_once=true, contents=true, fn(grid : view::View, r : signals::Signal[Int]) -> Unit {
+        let r = r.untracked()
         let _ = grid.box(fn(row : view::View) -> Unit {
           let _ = row.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).gap(view::Live::Is(gap))
           for c in 0..<cols {
             let i = r * cols + c
             let _ = row.box(fn(cell : view::View) -> Unit {
               let _ = gives_way(cell).min_width(view::Live::Is(Some(desktop_tokens::choice_tile_w)))
-              if i < n {
-                choice_tiles_tile(cell, options[i], fn() { chosen().contains(i) }, multiple, disabled, fn(b) { item(b, i, fn() { options[i].title }) }, fn() { tall.get() }, told(i))
+              let mine = fn() -> Array[ChoiceTile] {
+                let all = options()
+                if i < all.length() { [all[i]] } else { [] }
               }
+              follow_eq(cell, mine, fn(_i : Int, o : ChoiceTile) -> String { "\{o.glyph}\{o.detail != ""}" }, fn(cell, now, _at) {
+                choice_tiles_tile(cell, now, fn() { chosen().contains(i) }, multiple, disabled, fn(b) {
+                  item(b, i, fn() { now().title })
+                  let _ = b.owns(fn() {
+                    heights.remove(i)
+                    tallest()
+                  })
+                }, fn() { tall.get() }, told(i))
+              })
               if i == 0 {
                 let told = cell.on_layout(fn(_x, _y, w, h) { if tile_size.untracked() != (w, h) { tile_size.set((w, h)) } })
                 let _ = cell.owns(told)
@@ -156,7 +179,7 @@ pub fn ChoiceTiles(
             })
           }
         })
-      }
+      })
     })
     if !multiple {
       // (the ring over the grid's first tile, moved to the chosen one: never laid out as it slides)

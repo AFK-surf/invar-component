@@ -158,9 +158,11 @@ fn toolbar_accented(v : view::View) -> Bool {
   toolbar_metrics(v).active_tone == desktop_tokens::ToolbarActiveTone::Accent
 }
 
-///| `v` (a button's or a toggle's target, its press already said) drawn as a toolbar item showing what `item` says,
+///| `v` (a button's or a toggle's target, its press already said) drawn as a toolbar item showing what `now` says (its
+///| words followed),
 ///| on while `on` says (a toggle), faded while `off`.
-fn toolbar_face(v : view::View, item : ToolbarItem, off : () -> Bool, on : Option[() -> Bool]) -> Unit {
+fn toolbar_face(v : view::View, now : () -> ToolbarItem, off : () -> Bool, on : Option[() -> Bool]) -> Unit {
+  let item = signals::untracked(now)
   let lift = button_glyph_lift(v)
   // (off to on, `0` to `1`: a toggle's fill and its ink turn on it, from where they are drawn)
   let chosen = match on {
@@ -189,10 +191,13 @@ fn toolbar_face(v : view::View, item : ToolbarItem, off : () -> Bool, on : Optio
       None => 0.0
     }
   }
-  let shows = match (item.icon, item.text) {
-    (None, None) => Some(item.label)
-    (_, words) => words
+  let words_of = fn(it : ToolbarItem) -> Option[String] {
+    match (it.icon, it.text) {
+      (None, None) => Some(it.label)
+      (_, words) => words
+    }
   }
+  let shows = words_of(item)
   let _ = v
   .row(view::Live::Is(true))
   .shrink(view::Live::Is(0.0))
@@ -240,8 +245,8 @@ fn toolbar_face(v : view::View, item : ToolbarItem, off : () -> Bool, on : Optio
     None => ()
   }
   match shows {
-    Some(words) => {
-      let _ = Label(v, text=fn() { words }, style_by=toolbar_item_words, weight=desktop_tokens::toolbar_weight, ink_by=ink, shrinks=true)
+    Some(_) => {
+      let _ = Label(v, text=fn() { words_of(now()).unwrap_or("") }, style_by=toolbar_item_words, weight=desktop_tokens::toolbar_weight, ink_by=ink, shrinks=true)
       .words_trim(view::Live::Is(true))
       .allow_ellipsis(view::Live::Is(true))
     }
@@ -249,14 +254,14 @@ fn toolbar_face(v : view::View, item : ToolbarItem, off : () -> Bool, on : Optio
   }
 }
 
-///| A toolbar called `label` (said, not drawn) of `items`, along a row, or down a column where `vertical`. While
+///| A toolbar called `label` (said, not drawn) of `items` (followed), along a row, or down a column where `vertical`. While
 ///| `disabled` none of it takes a press or the focus. `more_label`: what a screen reader calls the menu of what a row has
 ///| not the room for. The bar's node.
 #render_thread
 pub fn Toolbar(
   parent : view::View,
   label~ : String,
-  items~ : Array[ToolbarItem],
+  items~ : () -> Array[ToolbarItem],
   vertical~ : Bool = false,
   disabled~ : () -> Bool = fn() { false },
   more_label~ : String = "More",
@@ -279,7 +284,7 @@ pub fn Toolbar(
 fn toolbar_bar(
   holder : view::View,
   label : String,
-  items : Array[ToolbarItem],
+  items : () -> Array[ToolbarItem],
   vertical : Bool,
   disabled : () -> Bool,
   corner : () -> Double,
@@ -316,11 +321,19 @@ fn toolbar_bar(
       rove.step(k.code) is Some(_)
     })
     // (what stands in the row, in its order, and what each is: the ones left out go into the menu)
-    let units : Array[(view::View, ToolbarItem)] = []
+    let units : signals::Ref[Array[(view::View, () -> ToolbarItem)]] = signals::ref_new([])
     toolbar_items(bar, items, vertical, disabled, rove, fn(v, item) {
       if !vertical {
         let _ = v.drops(view::Live::Is(1))
-        units.push((v, item))
+        units.v.push((v, item))
+        let _ = v.owns(fn() {
+          for i, u in units.v {
+            if u.0.id() == v.id() {
+              let _ = units.v.remove(i)
+              break
+            }
+          }
+        })
       }
     })
     if !vertical {
@@ -336,20 +349,20 @@ fn toolbar_gives_way(v : view::View) -> view::View {
 
 ///| The menu at the row's end of what it had not the room for (`units`, each its node and its item), there only while
 ///| something is left out.
-fn toolbar_more(bar : view::View, units : Array[(view::View, ToolbarItem)], label : String, disabled : () -> Bool, rove : headless::RovingFocus) -> Unit {
+fn toolbar_more(bar : view::View, units : signals::Ref[Array[(view::View, () -> ToolbarItem)]], label : String, disabled : () -> Bool, rove : headless::RovingFocus) -> Unit {
   let _ = bar.box(fn(slot : view::View) -> Unit {
     let side = fn() { Some(toolbar_metrics(slot).item_h) }
     let _ = slot.width(view::Live::By(side)).height(view::Live::By(side)).shrink(view::Live::Is(0.0)).drops(view::Live::Is(-1))
     // (made only once it is there: a bar with the room for all of its items holds no menu)
-    slot.show(fn() { units.length() > 0 && !slot.left_out() }, at_once=true, contents=true, fn(at : view::View) -> Unit {
+    slot.show(fn() { !slot.left_out() && units.v.length() > 0 }, at_once=true, contents=true, fn(at : view::View) -> Unit {
       let b = DropdownMenu(
         at,
         label=fn() { label },
         entries=fn() {
           let left : Array[ToolbarItem] = []
-          for u in units {
+          for u in toolbar_in_order(bar, units.v) {
             if signals::untracked(fn() { u.0.left_out() }) {
-              left.push(u.1)
+              left.push(signals::untracked(u.1))
             }
           }
           toolbar_entries(left, disabled)
@@ -357,11 +370,33 @@ fn toolbar_more(bar : view::View, units : Array[(view::View, ToolbarItem)], labe
         feel=PressFeel::None,
         along=view::Along::End,
         disabled~,
-        trigger=fn(b : view::View) -> Unit { toolbar_face(b, toolbar_button(label~, icon="more-horizontal", on_press=fn() { () }), disabled, None) },
+        trigger=fn(b : view::View) -> Unit {
+          let more = toolbar_button(label~, icon="more-horizontal", on_press=fn() { () })
+          toolbar_face(b, fn() { more }, disabled, None)
+        },
       )
       rove.add(b, disabled~)
     })
   })
+}
+
+///| `units` in the order the bar holds them: one come since, before others, among them.
+fn toolbar_in_order(bar : view::View, units : Array[(view::View, () -> ToolbarItem)]) -> Array[(view::View, () -> ToolbarItem)] {
+  let ids : Array[view::NodeId] = []
+  for u in units {
+    ids.push(u.0.id())
+  }
+  let n = units.length()
+  let placed : Array[Int] = []
+  for i, rank in bar.tree.visual_ranks(ids) {
+    placed.push(rank * n + i)
+  }
+  placed.sort()
+  let out : Array[(view::View, () -> ToolbarItem)] = []
+  for at in placed {
+    out.push(units[(at + n) % n])
+  }
+  out
 }
 
 ///| `items` as a menu's entries: a rule between two groups, none before the first or after the last.
@@ -394,20 +429,20 @@ fn toolbar_entries(items : Array[ToolbarItem], disabled : () -> Bool) -> Array[M
   out
 }
 
-///| `items` laid in `bar` (the bar, or a group's well), each added to the bar's keys (`rove`), each that stands in it told
+///| `items` (followed) laid in `bar` (the bar, or a group's well), each added to the bar's keys (`rove`), each that stands in it told
 ///| to `laid` with its item.
 fn toolbar_items(
   bar : view::View,
-  items : Array[ToolbarItem],
+  items : () -> Array[ToolbarItem],
   vertical : Bool,
   disabled : () -> Bool,
   rove : headless::RovingFocus,
-  laid : (view::View, ToolbarItem) -> Unit,
+  laid : (view::View, () -> ToolbarItem) -> Unit,
 ) -> Unit {
   let m = signals::untracked(fn() { toolbar_metrics(bar) })
-  for it in items {
-    let item = it
-    let off = fn() { disabled() || (item.disabled)() }
+  follow(bar, items, fn(i : Int, it : ToolbarItem) -> String { "\{i} \{toolbar_item_shape(it)}" }, fn(bar, now, _at) {
+    let item = signals::untracked(now)
+    let off = fn() { disabled() || (now().disabled)() }
     match item.kind {
       ToolbarItemKind::Separator => {
         let line = if vertical {
@@ -423,7 +458,7 @@ fn toolbar_items(
             })
           }))
         }
-        laid(line, item)
+        laid(line, now)
       }
       ToolbarItemKind::Group =>
       if m.well_groups {
@@ -440,64 +475,77 @@ fn toolbar_items(
             (p, p, p, p)
           }))
           .gap(view::Live::By(fn() { desktop_tokens::theme(well).gap(toolbar_metrics(well).gap) }))
-          .says(view::Live::Is(Some(view::said(view::Role::Group, label=item.label))))
+          .says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=now().label)) }))
           if !vertical {
             let _ = well.lines_up(view::Live::Is(Some(view::Along::Middle)))
           }
-          toolbar_items(well, item.items, vertical, disabled, rove, fn(_v, _i) { () })
+          toolbar_items(well, fn() { now().items }, vertical, disabled, rove, fn(_v, _i) { () })
         })
-        laid(well, item)
+        laid(well, now)
       } else {
-        toolbar_items(bar, item.items, vertical, disabled, rove, laid)
+        toolbar_items(bar, fn() { now().items }, vertical, disabled, rove, laid)
       }
       ToolbarItemKind::Button => {
         let b = bar.box(fn(b : view::View) -> Unit {
           let _ = pressable(
             b,
-            label=fn() { item.label },
-            on_press=fn() { (item.on_press)() },
+            label=fn() { now().label },
+            on_press=fn() { (signals::untracked(now).on_press)() },
             feel=PressFeel::None,
             haptic=Haptic::Tap,
             disabled=off,
           )
-          toolbar_face(b, item, off, None)
+          toolbar_face(b, now, off, None)
         })
-        laid(b, item)
+        laid(b, now)
         rove.add(b, disabled=off)
       }
       ToolbarItemKind::Toggle => {
+        let on = fn() { (now().on)() }
         let t = headless::toggle(
           bar,
           headless::ToggleKind::Button,
-          fn() { item.label },
-          item.on,
+          fn() { now().label },
+          on,
           fn(to : Bool) -> Unit {
             if !signals::untracked(off) {
               pressable_play(Haptic::Select)
-              (item.on_change)(to)
+              (signals::untracked(now).on_change)(to)
             }
           },
           fn(v : view::View, _t : headless::Toggle) -> Unit {
             // (its press and its name the toggle's own, said after this: the target, the ring, the arrow and the wash here)
-            let _ = pressable(v, label=fn() { item.label }, on_press=fn() { () }, feel=PressFeel::None, disabled=off, selected=item.on)
-            toolbar_face(v, item, off, Some(item.on))
+            let _ = pressable(v, label=fn() { now().label }, on_press=fn() { () }, feel=PressFeel::None, disabled=off, selected=on)
+            toolbar_face(v, now, off, Some(on))
           },
           disabled=off,
         )
-        laid(t, item)
+        laid(t, now)
         rove.add(t, disabled=off)
       }
       ToolbarItemKind::Link => {
-        let l = Link(bar, text=fn() { item.label }, on_press=item.on_press, style_by=toolbar_item_words, disabled=off)
+        let l = Link(bar, text=fn() { now().label }, on_press=fn() { (signals::untracked(now).on_press)() }, style_by=toolbar_item_words, disabled=off)
         let _ = l
         .height(view::Live::By(fn() { Some(toolbar_metrics(l).item_h) }))
         .padding(view::Live::By(fn() {
           let x = toolbar_item_at(l).pad
           (x, 0.0, x, 0.0)
         }))
-        laid(l, item)
+        laid(l, now)
         rove.add(l, disabled=off)
       }
     }
+  })
+}
+
+///| What of `it` its node is made by: its words alone change on the one there.
+fn toolbar_item_shape(it : ToolbarItem) -> String {
+  let kind = match it.kind {
+    ToolbarItemKind::Button => "b"
+    ToolbarItemKind::Toggle => "t"
+    ToolbarItemKind::Link => "l"
+    ToolbarItemKind::Separator => "-"
+    ToolbarItemKind::Group => "g"
   }
+  "\{kind} \{it.icon.unwrap_or("")} \{it.text is Some(_)}"
 }

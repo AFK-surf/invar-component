@@ -585,7 +585,7 @@ pub fn TradingDesk(root : view::View, preset~ : signals::Signal[desktop_tokens::
   let tab = signals::signal(0)
   StyledWindow(root, preset~, page=fn(p) {
     // (the chosen tab's pill washed with the accent: a role, not a colour)
-    let _ = desktop_ui::Tabs(p, labels=["Positions", "Orders", "Fills"], selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, look=desktop_ui::TabsLook::Pill, tone=desktop_tokens::Tone::Accent)
+    let _ = desktop_ui::Tabs(p, labels=fn() { ["Positions", "Orders", "Fills"] }, selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, look=desktop_ui::TabsLook::Pill, tone=desktop_tokens::Tone::Accent)
     let _ = StyledRow(p, children=fn(row) {
       let _ = desktop_ui::StatCard(row, label="Net exposure", value=fn() { 1284500.0 }, format=desktop_ui::figure_format(prefix="$"), change=fn() { 0.021 })
       let _ = desktop_ui::StatCard(row, label="Day P&L", value=fn() { -18240.0 }, format=desktop_ui::figure_format(prefix="$", signed=true), change=fn() { -0.014 })
@@ -657,7 +657,7 @@ pub fn BrandHome(root : view::View, preset~ : signals::Signal[desktop_tokens::Su
   let tab = signals::signal(0)
   // (a dark sidebar beside a light page, and a light one beside a dark page: the other look, no colour said)
   StyledWindow(root, preset~, look=desktop_ui::SidebarLook::Inverted, page=fn(p) {
-    let _ = desktop_ui::Tabs(p, labels=["Overview", "Activity"], selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, look=desktop_ui::TabsLook::Pill, tone=desktop_tokens::Tone::Accent)
+    let _ = desktop_ui::Tabs(p, labels=fn() { ["Overview", "Activity"] }, selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, look=desktop_ui::TabsLook::Pill, tone=desktop_tokens::Tone::Accent)
     let _ = StyledRow(p, children=fn(row) {
       // (the call to action: `Ink` is its role; the preset draws it in the brand; round ends whatever the style)
       let _ = desktop_ui::Button(row, label=fn() { "New project" }, on_press=fn() { () }, icon="plus", shape=desktop_tokens::ControlShape::Capsule)
