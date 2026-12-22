@@ -5,7 +5,8 @@ are listed so that each can be checked.
 
 - Poly Haven: a photograph framed out of the author's panorama, its colour quietened.
 - Wikimedia Commons: cropped, its colour quietened.
-- `tote.jpg`: two brand labels and the arm holding the bag painted out, its white ground warmed.
+- `bowl.jpg`, `cup.jpg`: photographs of works in the Cleveland Museum of Art's Open Access collection, their grey ground
+  made one pale ground, their own shadows kept.
 - `face-*.jpg`: a face cropped from a painting in the Cleveland Museum of Art's Open Access collection. The names are
   the demos' own invented people, not the sitters.
 
@@ -14,7 +15,9 @@ are listed so that each can be checked.
 | `alps.jpg` | Alps Field | Andreas Mischok | <https://polyhaven.com/a/alps_field> | CC0 |
 | `bay.jpg` | Cannon | Greg Zaal | <https://polyhaven.com/a/cannon> | CC0 |
 | `beach.jpg` | Spiaggia di Mondello | Andreas Mischok | <https://polyhaven.com/a/spiaggia_di_mondello> | CC0 |
+| `bowl.jpg` | Sweets Bowl, 1893–1914 | Seifū Yohei III (Japanese, 1851–1914) | <https://clevelandart.org/art/2022.232> | CC0 |
 | `coast.jpg` | Simon's Town Rocks | Greg Zaal, Rico Cilliers | <https://polyhaven.com/a/simons_town_rocks> | CC0 |
+| `cup.jpg` | Cup, 1914–46 | Seifū Yohei IV (Japanese, 1872–1951) | <https://clevelandart.org/art/2022.217.5> | CC0 |
 | `desert.jpg` | Goegap | Greg Zaal | <https://polyhaven.com/a/goegap> | CC0 |
 | `desk.jpg` | Photo Studio Loft Hall | Sergej Majboroda | <https://polyhaven.com/a/photo_studio_loft_hall> | CC0 |
 | `dunes.jpg` | Sand dunes before sunset, Lençóis Maranhenses | Gerda Arendt | <https://commons.wikimedia.org/wiki/File:Sand_dunes_before_sunset,_Len%C3%A7%C3%B3is_Maranhenses.jpg> | CC0 |
@@ -38,5 +41,4 @@ are listed so that each can be checked.
 | `summit.jpg` | Table Mountain 1 | Greg Zaal, Rico Cilliers | <https://polyhaven.com/a/table_mountain_1> | CC0 |
 | `sunrise.jpg` | Umhlanga Sunrise | Greg Zaal | <https://polyhaven.com/a/umhlanga_sunrise> | CC0 |
 | `sunroom.jpg` | Glasshouse Interior | Dario Barresi | <https://polyhaven.com/a/glasshouse_interior> | CC0 |
-| `tote.jpg` | Baghashtag-Kanvas-Bez-Canta | Efkanakbiyik | <https://commons.wikimedia.org/wiki/File:Baghashtag-Kanvas-Bez-Canta.jpg> | CC0 |
 | `valley.jpg` | Champagne Castle 1 | Greg Zaal | <https://polyhaven.com/a/champagne_castle_1> | CC0 |
