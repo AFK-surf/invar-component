@@ -182,10 +182,6 @@ def weather(add):
     nib = bar((8, 1), (8, 3))
     add('umbrella', 'square', *shell(0, cloth), *plates(0, nib), stick, pivots=[(8, 8), (8, 8)],
         solid=(*plates(0, ease(join(cloth, nib))), stick))
-    dy = sqrt(4.5**2-3**2)
-    tube = round_((8, 3.25, 2.25), (11, 11.25-dy, -.75), (8, 11.25, 3.75), (5, 11.25-dy, -.75))
-    add('thermometer', 'upright', *shell(0, tube), *plates(1, disc(8, 11.25, 1.25)), pivots=[(8, 8), (8, 11.25)],
-        solid=(*plates(0, cut(tube, ease(join(disc(8, 11.25, 1.75), bar((8, 4), (8, 11)))))), *plates(1)))
     arms = [('L', 0, 0, [polar(8, 8, 6.25, 30+60*i), polar(8, 8, 6.25, 210+60*i)]) for i in range(3)]
     barb = ribbon(fillet_chain([polar(8, 4.25, 2, -140), (8, 4.25), polar(8, 4.25, 2, -40)], .75))
     twigs = [turn(barb, 60*i) for i in range(6)]

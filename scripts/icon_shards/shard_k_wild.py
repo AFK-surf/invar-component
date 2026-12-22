@@ -62,15 +62,9 @@ def health(add):
 
 
 def play(add):
-    ball = disc(8, 8, 7)
-    eight, eyes_ = ease(join(disc(8, 5.75, 2), disc(8, 9.75, 2.5)), .25), [disc(8, 5.75, 1), disc(8, 9.75, 1.5)]
-    add('billiard-ball', 'disc', *shell(0, ball), *plates(1, cut(eight, *eyes_)), pivots=[(8, 8), (8, 8)], solid=(*plates(0, cut(ball, eight)), *plates(1, *eyes_)))
     add('shuttlecock', 'diagonal', *plates(1, *[shift(lean(p), -1.5, 1.5) for p in apart(ease(cut(poly([(5.5, 10.5), (2.25, 1.5), (13.75, 1.5), (10.5, 10.5)], 0), bar((7, 12), (5.75, 0)), bar((9, 12), (10.25, 0))), .25))]), *plates(0, shift(lean(ease(half_down(8, 11.5, 2.75), .5)), -1.5, 1.5)), pivots=[(8, 8), (5, 11)])
     bow = circle_arc(4.75, 11.25, 8, -103, 13)
     add('bow-and-arrow', 'diagonal', ('U', 0, 0, bow), *plates(0, bar(bow[0], bow[-1])), pen((1.75, 14.25), (13, 3), part=1), *plates(1, poly([(15, 1), (15, 5.5), (10.5, 1)], .75)), pivots=[(8, 8), (8, 8)])
-    case, arm_ = poly([(5, 1), (11, 1), (13.75, 15), (2.25, 15)], [1.25, 1.25, 1, 1]), turn(ease(join(bar((8, 13), (8, 5.5)), disc(8, 5.75, .75)), .25), 7, (8, 11.25))
-    add('metronome', 'upright', *shell(0, case), *plates(0, bar((3.75, 11.75), (12.25, 11.75))), ('G', 1, 0, [(8, 11.5), (8.75, 5.75)]), *plates(1, disc(8.75, 5.75, .75)), pivots=[(8, 15)],
-        solid=(*plates(0, *[p if i else ease(cut(p, arm_), .25) for i, p in enumerate(apart(ease(cut(case, bar((0, 11.75), (16, 11.75))))))]), *plates(1)))
 
 
 def draw(add):

@@ -44,11 +44,6 @@ def nature(add):
     fronds = [(5, 5.25, 3, 360, 232), (5.6, 7.05, 3, 323.13, 215), (11, 5.25, 3, 180, 308), (10.4, 7.05, 3, 216.87, 325)]
     add('palm-tree', 'square', *[('U', 1, 0, circle_arc(*f)) for f in fronds], ('U', 0, 0, circle_arc(16.34, 9.25, 9.25, 205.62, 147.3)),
         ('L', 0, 0, [(4.5, 14.25), (12.5, 14.25)]), pivots=[(8, 14)])
-    blade = lens(8, 1, 9, 5)
-    side = ease(cut(turn(lens(8, 2, 9.25, 4.75), 60, (8, 9.5)), grow(blade)))
-    leaves = [ease(blade), side, mirror(side)]
-    tub = poly([(3.75, 10.5), (12.25, 10.5), (11.25, 15), (4.75, 15)], [.5, .5, 1, 1])
-    add('potted-plant', 'upright', *shell(0, tub), *plates(1, *leaves), pivots=[(8, 15)], solid=(*plates(0, tub), *plates(1, *leaves)))
     grain = ease(lens(8, 0, 4.25, 2.5))
     pairs = [shift(turn(grain, 40, (8, 4.25)), 1.75, y) for y in (3, 6.75)]
     add('wheat', 'upright', *plates(0, shift(grain, 0, .75), *pairs, *[mirror(p) for p in pairs]), ('L', 0, 0, [(8, 7), (8, 14.25)]))
@@ -73,8 +68,6 @@ def food(add):
         solid=(*plates(1, cream), *plates(0, *apart(ease(cut(poly([(3.25, 10.75), (12.75, 10.75), (11.75, 15), (4.25, 15)], [.25, .25, 1, 1]), bar((6.5, 9), (6.75, 16)), bar((9.5, 9), (9.25, 16))))))))
     hood = ease(join(disc(4.25, 5.25, 3.25), disc(11.75, 5.25, 3.25), disc(8, 4.5, 3.5), box(3.5, 5, 12.5, 15, [0, 0, .75, .75])), .5)
     add('chef-hat', 'square', *shell(0, hood), *plates(0, bar((4.25, 11.25), (11.75, 11.25))), solid=plates(0, *apart(ease(cut(hood, bar((0, 11.25), (16, 11.25)))))))
-    carton = poly([(5, 1), (11, 1), (11, 3.5), (13, 7), (13, 15), (3, 15), (3, 7), (5, 3.5)], [.5, .5, .75, 1, 1.5, 1.5, 1, .75])
-    add('milk', 'upright', *shell(0, carton), *plates(0, bar((3.75, 7), (12.25, 7))), solid=plates(0, *apart(ease(cut(carton, bar((0, 7), (16, 7)))))))
 
 
 def travel(add):

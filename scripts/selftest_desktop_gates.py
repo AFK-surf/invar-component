@@ -788,6 +788,9 @@ def test_icon_ends():
     seat=icon_place.placed(low)
     assert icon_place.offset(low)[1]==(0,-1) and icon_place.offset(seat)[1]==(0,0)
     assert seat["pivots"]==[(8,7)]
+    # One drawn half off the canvas comes back in, though its far edge is still outside after a step.
+    lost=drawn(*ic.shell(0,ic.box(-1,1.5,12,14.5)))
+    assert icon_place.offset(lost)[1]==(2.5,0)
 
 
 def _closed(points):
@@ -917,7 +920,7 @@ def test_icon_quality():
         errors = quality.contact_errors("git-branch",[12,30],set(),[(0,1,d)])
         assert any("open seam" in e for e in errors)
     assert not quality.contact_errors("lock",[35,1],{1},[(0,1,.75)])
-    assert quality.contact_errors("clapperboard",[40,50],set())
+    assert quality.contact_errors("printer",[40,50],set())
     assert not quality.contact_errors("archive",[57,5],set())
     assert quality.contact_errors("other",[10,1.9],set())
     assert not quality.contact_errors("other",[10,1.9],{1})

@@ -91,7 +91,9 @@ python3 scripts/check_icon_ir.py --strict
 ```
 
 Objects are seated by `icon_place`: the mean of the box's middle and the silhouette's middle goes to the centre of the
-square. Do not nudge by hand; if a drawing sits badly, find out which of the two middles misleads the rule.
+square, by at most what the margin allows. Do not nudge by hand; if a drawing sits badly, find out which of the two
+middles misleads the rule. An object made of lines alone takes the family `square`: in the families of signs
+(`arrow`, `tick`, `cross`, `chevron`, `diagonal`) lines are fitted to the size of an arrow.
 
 ## 4 Outline and solid
 
@@ -132,6 +134,8 @@ pulses inside its own frame passed every measurement and looked broken.
 | "Off" icons read as scribbles | the slash took a wide strip on both sides | the strike in `invar.pion`: joined on one side, one unit of air on the other |
 | Named right at 20 px, wrong at 12 | the telling part is under a pixel | the drawing: fewer, larger parts |
 | Two waves become a leaf | equal pens .75 apart | a full unit between parallel pens |
+| A drawing hangs over the edge and stays there | the seat refused a step while the *other* edge was outside | `offset` in `icon_place` |
+| Rib, tile or key turns grey at 12 px | three thin marks where one would do | the drawing: one mark, or solid tiles |
 | A mark runs into its frame when it swells | `Pulse` on a mark without room | `swells` in `check_icon_ir` |
 
 ## 7 Review

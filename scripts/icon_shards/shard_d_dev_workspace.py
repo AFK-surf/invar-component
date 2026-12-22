@@ -285,7 +285,8 @@ def draw(add):
     )
     # The inner wave starts on the strike: what is left of it below is a crumb.
     add('wifi-off', 'strip',
-        ('E', 0, 0, [(8, 11.75), (8.75, 8.75), (-0.778 * pi, 0.556 * pi)]),
+        # Each wave runs from the strike to its right end: what was left of it was a crumb.
+        ('E', 0, 0, [(8, 11.75), (8.75, 8.75), (-0.63 * pi, 0.408 * pi)]),
         ('E', 0, 0, [(8, 11.75), (5.25, 5.25), (-0.548 * pi, 0.326 * pi)]),
         ('K', 0, 0, [(8, 12.25), (1.25, 0)]),
         ('Z', *SLASH[1:]),

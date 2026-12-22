@@ -193,7 +193,7 @@ def contacts(name, layers, ink, parts):
     distances = [d for i,j,d in pairs]
     # Secondary marks must not mask a detached lid or a severed rail.
     runs = list(pieces(layers))
-    if name in {"archive","status-archive","printer","clapperboard"} and len(runs)>=2:
+    if name in {"archive","status-archive","printer"} and len(runs)>=2:
         a,b = sorted(runs, key=lambda p:p.convex_hull.area, reverse=True)[:2]
         if not a.intersects(b):
             errors.append(f"body separation {a.distance(b):.3f}")

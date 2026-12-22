@@ -44,8 +44,6 @@ def house(add):
 
     nest = ease(cut(disc(9, 6.5, 5.5), box(0, 0, 9, 6.5, 0)), .5)
     add('stroller', 'square', *shell(0, nest), bend([(1.75, 3), (2.75, 3), (4, 7.5)], [0, .75, 0]), *plates(1, disc(6, 13.75, 1.25), disc(12, 13.75, 1.25)), pivots=[(8, 14), (9, 13.75)], solid=(*plates(0, nest), bend([(1.75, 3), (2.75, 3), (4, 7.5)], [0, .75, 0]), *plates(1, disc(6, 13.75, 1.25), disc(12, 13.75, 1.25))))
-    slats = [pen((1.75, y), (10.25, y)) for y in (6, 8.75, 11.5, 14.25)]
-    add('blinds', 'square', *plates(0, box(1, 1, 15, 4, .75)), *slats, ('L', 1, 0, [(13.25, 3.5), (13.25, 10)]), *plates(1, disc(13.25, 11, 1.5)), pivots=[(8, 2), (13.25, 3)])
     reel = box(1, 2.5, 11.5, 13, 3)
     add('tape-measure', 'square', *shell(0, reel), *plates(1, disc(6.25, 7.75, 1.75)), pen((9, 12.25), (14.25, 12.25)), pen((14.25, 12.25), (14.25, 14.25)), pivots=[(8, 8), (6.25, 7.75)], solid=(*plates(0, cut(reel, disc(6.25, 7.75, 1.75))), *plates(1), pen((9, 12.25), (14.25, 12.25)), pen((14.25, 12.25), (14.25, 14.25))))
 

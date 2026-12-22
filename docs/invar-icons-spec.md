@@ -55,7 +55,11 @@ The bar is the calm of the best product icon sets, Linear's above all: an icon s
 - **Corners are full and share one softness.** The default corner is 25% of the construction side. A large four-sided frame reaches at least 30% of its short edge with its two corners, and nibs, points and tails are eased with it.
 - **Two weights, one air.** The pen is 1.5 units and draws the object. What is on the object is a fine line of 1: the crease of a letter, the fold of a map, a slat, a seam, a lace. The renderer draws any divider that joins its frame at two thirds of the stroke, so an outline and its solid part along the same line. Two plates stand 1 unit apart, and never under 0.75. A mark inside a frame joins its line or keeps at least half a unit clear.
 - **What lies behind gives way.** Where one thing stands in front of another, the one behind is cut back by an even halo of 1 unit around the one in front: the cloud around its bolt, the lower sheet of a copy, the body of a truck around its wheels. `icon_cut` computes this exactly: `grow` moves an edge outwards, `cut` takes the shape away, `ease` takes the corner off what is left. Circles stay circles through all three.
-- **Look at the thing.** Each everyday object carries one or two details that belong to it alone, such as the scalloped edge of an awning, the bite in a cookie or the mirrors of a bus. A box with a label is not a drawing.
+- **Name the thing, do not portray it.** Each object carries the one part it is known by, such as the scalloped edge of an awning or the bite in a donut, drawn large and abstract. Everything that only makes it look real is left out. A box with a label is not a drawing, and neither is an engraving.
+- **Nothing ends in a point.** A tip narrower than the pen is gone at 16 pt. `blunt` gives a sharp corner the circle a pen would leave, and a dot is as wide as a line.
+- **What belongs together touches.** A part that is fixed to another ends inside its wall (`moored`). A slit under three quarters of a unit is neither joined nor apart and is refused.
+- **One stature.** An object reaches 12.5 to 14.75 units on its long side. An outline holds no solid that a disc of 5.5 fits into: a part that large is drawn as an outline itself, or the icon is listed in `SOLID` with its reason.
+- **An object sits where the eye finds its middle.** `icon_place` takes the mean of the middle of the box and the middle of the silhouette to the centre of the square. Signs keep the box of the sign beside them.
 - **Small parts have small corners.** A plate eases its corners by 0.25 to 1. The full 25% corner belongs to frames.
 - **Lines flow.** A step in a line is a slope with two arcs, never two tight right angles.
 - **One idea, few marks.** An object uses at most six separate marks. Sets of equal things (rays, keys, nodes) are listed by name in `MANY`.
@@ -67,7 +71,19 @@ The bar is the calm of the best product icon sets, Linear's above all: an icon s
 - **A struck icon is still the icon.** The strike is a full diagonal (`SLASH`). The outline runs into it from the upper right and keeps one unit of air on the lower left, so the drawing loses one strip and not two. A solid body is parted on both sides. Pieces that would be crumbs are taken out of the struck drawing, and a drawing that runs along the diagonal itself (`pin-off`, `network-off`) stays whole and carries a small cross instead.
 - **Twelve pixels decide.** What only shows at 20 px is not a detail but a smudge at 12. A cell, a slot or a gap inside a frame is 1.5 units or more where the drawing has room, and where it has none there are fewer cells: three squares for the data of a QR code, four keys for a calculator. Small repeated tiles are solid, never frames with a pinhole. The one part that names the thing (the stitches of a ball, the bristles of a brush, the cap of a chili) comes before any other.
 
-`icon_quality.craft` checks the measurable rules on the declared masters, `icon_quality.cut` checks the ladder and the tangents, and `icon_quality.air` checks the space between plates. `check_icon_ir.py --strict` runs all three in the gates and `selftest_desktop_gates.py` keeps a failing example of each. Silhouette, flow and equal weight stay a matter for the eye: compare the whole sheet at 16 pt before and after.
+`check_icon_ir.py --strict` runs the measurable rules in the gates, and `selftest_desktop_gates.py` keeps a failing example of each.
+
+| Check | Refuses |
+| --- | --- |
+| `craft` | too many marks, a closed counter, a frame with small corners |
+| `cut` | a radius off the quarter ladder, a joint off its tangent |
+| `air`, `stand` | plates or parts closer than three quarters of a unit that do not touch |
+| `seam` | a pen line on the very edge of a plate, which darkens that row |
+| `tips`, `specks` | ink that ends in a point, a dot smaller than the pen |
+| `slab`, `stature` | a heavy solid in an outline, an object too large or too small |
+| `loose_hinges`, `swells` | two hinges in one swing, a gesture without a mark to move, a mark that grows into its frame |
+
+Silhouette, flow and likeness stay a matter for the eye. `scripts/icon_proof.py` shows a draft in outline, solid and at 16 px before it enters the set. `scripts/icon_bench.py` compares a version with another and with a reference set at 10 to 20 px and lays out sheets for a blind reader. How a review round is run is in [skills/invar-icons/REVIEW.md](../skills/invar-icons/REVIEW.md).
 
 ## Provenance and encoding
 

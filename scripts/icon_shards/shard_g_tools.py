@@ -50,8 +50,6 @@ def controls(add):
         solid=(*plates(0, arrow), *[('L', 1, 0, [polar(6, 6, 3, a), polar(6, 6, 4.25, a)]) for a in (180, 225, 270)]))
     needle = poly([(8, -.25), (15.25, 16), (8, 12.25), (.75, 16)], [1, 1, 1.5, 1])
     add('navigation', 'triangle', *shell(0, needle), solid=plates(0, needle))
-    gems = [poly([(x, y-3.125), (x+3.125, y), (x, y+3.125), (x-3.125, y)], .75) for x, y in ((8, 4.125), (11.875, 8), (8, 11.875), (4.125, 8))]
-    add('component', 'diagonal', *[r for i, p in enumerate(gems) for r in shell(i, p)], solid=tuple(r for i, p in enumerate(gems) for r in plates(i, p)))
     knots = [box(1, 10.5, 5.5, 15, 1), box(10.5, 1, 15, 5.5, 1)]
     path = ('U', 0, 0, fillet_chain([(3.25, 11), (3.25, 3.25), (11, 3.25)], [0, 4.5, 0]))
     add('vector', 'square', path, *shell(1, knots[0]), *shell(1, knots[1]), solid=(path, *plates(1, *knots)))

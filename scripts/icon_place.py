@@ -52,7 +52,8 @@ def offset(drawing):
         best = 0.
         for k in range(1,9):
             step = -math.copysign(k*STEP,seat)
-            if (abs(seat) <= SLACK or lo+step < MARGIN-.02 or hi+step > 16-MARGIN+.02
+            out = lo+step < MARGIN-.02 if step < 0 else hi+step > 16-MARGIN+.02  # the edge it moves towards
+            if (abs(seat) <= SLACK or out
                     or abs(box+step) > max(SWAY,abs(box))+.02 or abs(seat+step) > abs(seat+best)-.01):
                 break
             best = step

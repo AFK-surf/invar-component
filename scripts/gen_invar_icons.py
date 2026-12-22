@@ -159,6 +159,10 @@ class Side(float):
         return value
 
 
+def fitted(family):
+    return family in ('arrow','tick','cross','chevron','diagonal')
+
+
 def masters():
     """A fresh record for every drawing. The drawings are cut once."""
     return {name: dict(g) for name,g in _drawn().items()}
@@ -183,6 +187,8 @@ def _drawn():
         if len(pivots) == 1:
             pivots = list(pivots)*(1+max(p for _,p,*_ in parts))
         assert {p for _,p,*_ in solid} <= {p for _,p,*_ in parts}, name
+        # A sign of lines alone is fitted to the size of its frame; an object keeps the size it is drawn at.
+        assert not (shard in SEATED and fitted(family) and all(k in "LSEUT" for k,*_ in parts+solid)), f"{name}: draw it in a square frame"
         drawing = dict(family=family, parts=parts, pivots=pivots, dx=dx, rotation=rotation, hidden=hidden, solid=solid)
         art[name] = placed(drawing) if shard in SEATED or name == "bug" else drawing
 
@@ -311,7 +317,7 @@ def compile_library():
             if kind=='A' and any(r[0]=='J' and r[1]==part for r in g['parts']):
                 role='ring'
             if (role=='axis' and primitive!='Cut') or kind=='F' and not side:
-                side=0 if family in ('arrow','tick','cross','chevron','diagonal') else span*.32
+                side=0 if fitted(family) else span*.32
             legs = kind=='Y'
             if kind=='F' and (len(pts)<4 or (len(pts)-1)%3 or pts[0]==pts[-1]):
                 raise ValueError(f"{name}: expected an open chain of cubic segments")
