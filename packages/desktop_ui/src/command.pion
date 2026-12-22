@@ -40,7 +40,7 @@ import "ui"
 import "view"
 
 ///| A choice of a palette: `key` what choosing it tells (the same as long as it is the same choice), `label` what is
-///| shown and searched, `group` the heading it stands under (`""` none: before the groups), `glyph` the icon it leads
+///| shown and searched, `detail` quieter words at its end (not searched: what kind of thing it is), `group` the heading it stands under (`""` none: before the groups), `glyph` the icon it leads
 ///| with (`""` none), `keywords` searched but not shown, `mods` and `shortcut` its shortcut's caps (`""` none), and
 ///| whether it is `disabled` (shown, passed over by the keys, never chosen).
 #derive(Eq)
@@ -53,6 +53,34 @@ pub struct CommandItem {
   mods : Array[desktop_tokens::KeyMod]
   shortcut : String
   disabled : Bool
+  detail : String
+}
+
+///| The scopes a palette looks through (All, Files, People…), a row of chips under its search line, one chosen: `names`
+///| each one's words, `selected` the one chosen (followed), `on_select` told another as it is chosen (the caller's
+///| `items` then say what it holds; the keys stay in the search line), `label` what a screen reader calls the row.
+pub struct CommandScopes {
+  names : Array[String]
+  selected : () -> Int
+  on_select : (Int) -> Unit
+  label : String
+}
+
+///| The scopes `names`, the one `selected` says chosen.
+pub fn CommandScopes::new(names : Array[String], selected~ : () -> Int, on_select~ : (Int) -> Unit, label~ : String = "Scope") -> CommandScopes {
+  CommandScopes::{ names, selected, on_select, label }
+}
+
+///| A palette's foot: `hints`, keys and what each does (`("↵", "Open")`; drawn for a pointer's hand alone, a finger having
+///| no keys), and `tally`, what is said at its end of how many choices show.
+pub struct CommandFoot {
+  hints : Array[(String, String)]
+  tally : (Int) -> String
+}
+
+///| A foot saying `hints` and `tally`.
+pub fn CommandFoot::new(hints~ : Array[(String, String)] = [], tally~ : (Int) -> String = fn(_n) { "" }) -> CommandFoot {
+  CommandFoot::{ hints, tally }
 }
 
 ///| A choice keyed `key`, called `label` (the rest as `CommandItem` says).
@@ -65,8 +93,9 @@ pub fn CommandItem::new(
   mods~ : Array[desktop_tokens::KeyMod] = [],
   shortcut~ : String = "",
   disabled~ : Bool = false,
+  detail~ : String = "",
 ) -> CommandItem {
-  CommandItem::{ key, label, group, glyph, keywords, mods, shortcut, disabled }
+  CommandItem::{ key, label, group, glyph, keywords, mods, shortcut, disabled, detail }
 }
 
 ///| A row of the list: a group's heading (its name, and whether it comes after another group: the taller room),
@@ -278,7 +307,8 @@ fn CommandState::keep_in_sight(self : CommandState, list : view::View, vh : Doub
 ///| A palette of `items` (followed) in `parent`, `on_select` told the key of what is chosen. `label`: what a screen
 ///| reader calls it; `placeholder`: what its search line says while empty; `empty`: what it says where nothing
 ///| matches. `field` (where given): its search line's words, a caller's to read or set. `rows`: how many rows its list
-///| shows before it scrolls. `wraps`: `↓` past the last comes to the first. The node.
+///| shows before it scrolls. `wraps`: `↓` past the last comes to the first. `scopes`: a row of them under the search line;
+///| `foot`: its keys and how many answer, under the list. The node.
 #render_thread
 pub fn Command(
   parent : view::View,
@@ -290,12 +320,14 @@ pub fn Command(
   field? : ui::Field,
   rows~ : Int = desktop_tokens::command_rows,
   wraps~ : Bool = false,
+  scopes? : CommandScopes,
+  foot? : CommandFoot,
 ) -> view::View {
   let field = match field {
     Some(f) => f
     None => ui::Field::new()
   }
-  command_palette(parent, items, on_select, label, placeholder, empty, field, fn() { rows }, wraps, fn(_k) { false })
+  command_palette(parent, items, on_select, label, placeholder, empty, field, fn() { rows }, wraps, fn(_k) { false }, scopes, foot)
 }
 
 ///| A palette as `Command` says, its list `rows` rows tall (followed: a dialog's shows fewer in a short window),
@@ -311,6 +343,8 @@ fn command_palette(
   rows : () -> Int,
   wraps : Bool,
   key_first : (view::Key) -> Bool,
+  scopes : Option[CommandScopes],
+  foot : Option[CommandFoot],
 ) -> view::View {
   parent.box(fn(root : view::View) -> Unit {
     let _ = surface(root, SurfaceKind::Menu, radius=SurfaceRadius::R(desktop_tokens::command_r), liquid=LiquidLook::sheet(overlay=true))
@@ -330,6 +364,7 @@ fn command_palette(
     // (what typing changes reaches each row that shows, and no more: as many for ten thousand choices as for ten,
     // the list windowed; told to them as one broadcast)
     index.set_broadcast(true)
+    choices.set_broadcast(true)
     let _ = root.owns(fn() {
       index.dispose()
       scored.dispose()
@@ -368,7 +403,74 @@ fn command_palette(
     command_search(root, st, label, placeholder, choose, key_first)
     // (the one line in the palette: a hairline between the search line and the list)
     let _ = Separator(root, tone=SeparatorTone::RuleHair)
+    match scopes {
+      Some(s) => command_scopes_row(root, st, s)
+      None => ()
+    }
     command_list(root, st, rows, empty, choose)
+    match foot {
+      Some(f) => {
+        let _ = Separator(root, tone=SeparatorTone::RuleHair)
+        command_foot_row(root, st, f)
+      }
+      None => ()
+    }
+  })
+}
+
+///| How much taller than its search line and its list a palette with `scopes` and `foot` is.
+fn command_extra_h(scopes : Bool, foot : Bool) -> Double {
+  (if scopes { desktop_tokens::command_scopes_h } else { 0.0 }) + (if foot { desktop_tokens::command_foot_h + desktop_tokens::command_rule_w } else { 0.0 })
+}
+
+///| The scopes of palette `st`: chips on the headings' left edge, running on past its side; one chosen, the list goes to
+///| its top.
+fn command_scopes_row(root : view::View, st : CommandState, scopes : CommandScopes) -> Unit {
+  let _ = root.box(fn(line : view::View) -> Unit {
+    let _ = line.shrink(view::Live::Is(0.0)).height(view::Live::Is(Some(desktop_tokens::command_scopes_h))).lies_along(view::Live::Is(view::Lies::End))
+    let _ = ui::scroll_row(line, fn(row : view::View) -> Unit {
+      let _ = row.padding(view::Live::By(fn() {
+        let p = desktop_tokens::command_pad + desktop_tokens::theme(row).gap(desktop_tokens::command_row_pad)
+        (p, 0.0, p, 0.0)
+      }))
+      let _ = ChoiceChips(row, labels=scopes.names, selected=scopes.selected, on_select=fn(i : Int) {
+        (scopes.on_select)(i)
+        st.scroll.put(0.0)
+        st.selected.set(signals::untracked(fn() { st.index.get().first() }))
+      }, label=scopes.label)
+    }, fill=false, bar=false)
+  })
+}
+
+///| The foot of palette `st`: its keys at its start (a pointer's hand alone), how many choices show at its end.
+fn command_foot_row(root : view::View, st : CommandState, foot : CommandFoot) -> Unit {
+  let style = desktop_tokens::command_foot_style
+  let _ = root.box(fn(line : view::View) -> Unit {
+    let _ = line
+    .row(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .height(view::Live::Is(Some(desktop_tokens::command_foot_h)))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(line).gap(desktop_tokens::command_foot_gap) }))
+    .padding(view::Live::By(fn() {
+      let p = desktop_tokens::command_pad + desktop_tokens::theme(line).gap(desktop_tokens::command_row_pad)
+      (p, 0.0, p, 0.0)
+    }))
+    if signals::untracked(fn() { desktop_tokens::reach_now(line) }) == desktop_tokens::Reach::Pointer {
+      for h in foot.hints {
+        let _ = line.box(fn(k : view::View) -> Unit {
+          let _ = k
+          .row(view::Live::Is(true))
+          .shrink(view::Live::Is(0.0))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          .gap(view::Live::By(fn() { desktop_tokens::theme(k).gap(desktop_tokens::command_foot_key_gap) }))
+          let _ = Kbd(k, keys=[h.0], quiet=true)
+          let _ = Label(k, text=fn() { h.1 }, style~, ink=Ink::Tertiary, lines=Lines::One)
+        })
+      }
+    }
+    let _ = line.box(fn(room : view::View) -> Unit { let _ = room.grow(view::Live::Is(1.0)) })
+    let _ = Label(line, text=fn() { (foot.tally)(st.index.get().row_at.length()) }, style~, ink=Ink::Tertiary, tabular=true, lines=Lines::One)
   })
 }
 
@@ -512,6 +614,7 @@ struct CommandRowReads {
   key : () -> Int
   words : () -> String
   glyph : () -> String
+  detail : () -> String
   caps : () -> Option[(Array[desktop_tokens::KeyMod], String)]
   off : () -> Bool
   choice : () -> Bool
@@ -534,6 +637,7 @@ fn command_row_reads(row : view::View, shown : () -> CommandShown) -> CommandRow
     key: command_part(made, shown, fn(s : CommandShown) { match s { CommandShowsChoice(k, _) => k; _ => -1 } }),
     words: command_part(made, shown, fn(s : CommandShown) { match s { CommandShowsChoice(_, it) => it.label; _ => "" } }),
     glyph: command_part(made, shown, fn(s : CommandShown) { match s { CommandShowsChoice(_, it) => it.glyph; _ => "" } }),
+    detail: command_part(made, shown, fn(s : CommandShown) { match s { CommandShowsChoice(_, it) => it.detail; _ => "" } }),
     caps: command_part(made, shown, fn(s : CommandShown) {
       match s {
         CommandShowsChoice(_, it) if it.shortcut != "" => Some((it.mods, it.shortcut))
@@ -634,6 +738,11 @@ fn command_choice(r : view::View, st : CommandState, rd : CommandRowReads, lit :
     let _ = gives_way(w).lines_up(view::Live::Is(Some(view::Along::Middle))).row(view::Live::Is(true))
     let _ = Label(w, text=rd.words, style=desktop_tokens::command_row_style, lines=Lines::One)
   })
+  r.switch_by(rd.detail, fn(d : view::View, words : String) -> Unit {
+    if words != "" {
+      let _ = Label(d, text=fn() { words }, style=desktop_tokens::command_detail_style, ink=Ink::Tertiary, lines=Lines::One).shrink(view::Live::Is(0.0))
+    }
+  })
   r.switch_by(rd.caps, fn(k : view::View, caps : Option[(Array[desktop_tokens::KeyMod], String)]) -> Unit {
     match caps {
       Some((mods, key)) => { let _ = Shortcut(k, mods~, key~, quiet=true) }
@@ -644,8 +753,8 @@ fn command_choice(r : view::View, st : CommandState, rd : CommandRowReads, lit :
 
 ///| A palette of `items` in a dialog over `parent` (put it over a page's content, last), up while `open` says (`⌘K`
 ///| toggling it from anywhere in its window where `shortcut`), `on_select` told the key of what is chosen as it closes.
-///| `label`, `placeholder`, `empty`, `rows` (at most: fewer where its window is too short) and `wraps` as `Command`
-///| says. Drawn in a layer of the window's root (`menu_layer`, let go with what it is put in); the node it leaves in
+///| `label`, `placeholder`, `empty`, `rows` (at most: fewer where its window is too short), `wraps`, `scopes` and `foot` as
+///| `Command` says. Drawn in a layer of the window's root (`menu_layer`, let go with what it is put in); the node it leaves in
 ///| `parent`, taking no room.
 #render_thread
 pub fn CommandDialog(
@@ -659,6 +768,8 @@ pub fn CommandDialog(
   shortcut~ : Bool = true,
   rows~ : Int = desktop_tokens::command_rows,
   wraps~ : Bool = false,
+  scopes? : CommandScopes,
+  foot? : CommandFoot,
 ) -> view::View {
   let field = ui::Field::new()
   let ways = FloatWays::new(at_once=desktop_tokens::command_at_once)
@@ -675,14 +786,14 @@ pub fn CommandDialog(
         true
       })
     }
-    menu_layer(anchor, fn(layer : view::View) { command_dialog_layer(layer, open, items, on_select, label, placeholder, empty, shortcut, rows, wraps, field, ways) })
+    menu_layer(anchor, fn(layer : view::View) { command_dialog_layer(layer, open, items, on_select, label, placeholder, empty, shortcut, rows, wraps, field, ways, scopes, foot) })
   })
 }
 
 ///| How many rows a dialog's list shows in a window `wh` tall, at most `rows` (at least one): as many as leave the palette
-///| `float_edge` off the window's top and foot.
-fn command_dialog_rows(wh : Double, rows : Int, rule : Double) -> Int {
-  let chrome = desktop_tokens::command_input_h + rule + 2.0 * desktop_tokens::command_pad + 2.0 * desktop_tokens::float_edge
+///| `float_edge` off the window's top and foot, `extra` tall past its search line and its list.
+fn command_dialog_rows(wh : Double, rows : Int, rule : Double, extra~ : Double = 0.0) -> Int {
+  let chrome = extra + desktop_tokens::command_input_h + rule + 2.0 * desktop_tokens::command_pad + 2.0 * desktop_tokens::float_edge
   let most = if rows < 1 { 1 } else { rows }
   let fit = ((wh - chrome) / desktop_tokens::command_row_h).floor().to_int()
   if fit < 1 { 1 } else if fit > most { most } else { fit }
@@ -713,15 +824,18 @@ fn command_dialog_layer(
   wraps : Bool,
   field : ui::Field,
   ways : FloatWays,
+  scopes : Option[CommandScopes],
+  foot : Option[CommandFoot],
 ) -> Unit {
+  let extra = command_extra_h(scopes is Some(_), foot is Some(_))
   let card_w = fn() {
     let room = layer.window_w() - 2.0 * desktop_tokens::float_edge
     if room < desktop_tokens::command_w { room } else { desktop_tokens::command_w }
   }
   let rule = desktop_tokens::command_rule_w
-  let shown_rows = fn() { command_dialog_rows(layer.window_h(), rows, rule) }
+  let shown_rows = fn() { command_dialog_rows(layer.window_h(), rows, rule, extra~) }
   let card_h = fn() {
-    desktop_tokens::command_input_h + rule + 2.0 * desktop_tokens::command_pad + shown_rows().to_double() * desktop_tokens::command_row_h
+    extra + desktop_tokens::command_input_h + rule + 2.0 * desktop_tokens::command_pad + shown_rows().to_double() * desktop_tokens::command_row_h
   }
   let close = fn() { view::transition(fn() { open.set(false) }) }
   let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
@@ -800,7 +914,7 @@ fn command_dialog_layer(
               let _ = command_palette(slot, items, fn(key : String) {
                 close()
                 on_select(key)
-              }, label, placeholder, empty, field, shown_rows, wraps, close_key)
+              }, label, placeholder, empty, field, shown_rows, wraps, close_key, scopes, foot)
             }
           })
         })

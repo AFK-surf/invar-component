@@ -48,7 +48,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
 | **`Switch`**<br>`switch.pion` | `label`, `on`, `on_change` | `disabled` | A setting that applies at once (auto-save). | A choice that waits for Save (`Checkbox`); a formatting flag (`Toggle`). |
-| **`Checkbox`**<br>`checkbox.pion` | `label`, `checked`, `on_change` | `mixed`, `detail`, `disabled` | One independent option, also mixed (`mixed`), with a line of detail. | An immediate system setting (`Switch`); one of several exclusive (`RadioGroup`). |
+| **`Checkbox`**<br>`checkbox.pion` | `label`, `checked`, `on_change` | `mixed`, `detail`, `words`, `disabled` | One independent option, also mixed (`mixed`), with a line of detail. `words=false`: the box alone in a table's or a list's row, its label read out. | An immediate system setting (`Switch`); one of several exclusive (`RadioGroup`). |
 | **`RadioGroup`**<br>`radio_group.pion` | `label`, `value`, `on_change`, `choices` | `across`, `disabled` | 2–6 exclusive choices all visible, with details. | More than ~6 (`Select`); a view switch (`Segmented`). |
 | **`Slider`**<br>`slider.pion` | `value`, `on_change`, `label` | `min`, `max`, `step`, `leading`, `trailing`, `disabled`, `look` | A continuous or stepped value where the position matters more than the number. `look=desktop_tokens::SliderLook::Scrubber`: a media player's progress line, its played part in the accent's fill under a compact 12pt knob. | An exact number (`NumberInput`, `Stepper`). |
 | **`RangeSlider`**<br>`range_slider.pion` | `low`, `high`, `on_change`, `label` | `min`, `max`, `step`, `min_gap`, `low_label`, `high_label`, `disabled` | A low and a high bound on one track (`min_gap` keeps them apart). | A single value (`Slider`). |
@@ -74,6 +74,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
 | **`SearchField`**<br>`search_field.pion` | `field` | `placeholder`, `label`, `clear_label`, `shortcut`, `on_submit`, `floating`, `disabled`, `size`, `trailing` | The search of a page or a list, with clear and a shortcut badge. | A command launcher (`CommandDialog`); filtering a `DataTable` (built in). |
+| **`SearchButton`**<br>`search_button.pion` | `label`, `on_press` | `keys`, `size`, `said_by` | What looks like a search field and opens a palette (`CommandDialog`), its key caps at its end. | Typing in place (`SearchField`). |
 | **`ScopeBar`**<br>`scope_bar.pion` | `scopes`, `selected`, `on_select`, `shown` | `label`, `disabled` | The scopes of a search, shown while it is active. | Top-level navigation. |
 | **`FilterBar`**<br>`filter_bar.pion` | `items`, `active`, `on_toggle`, `on_clear_all` | `label`, `clear_label`, `disabled` | The active filters as pills with one Clear. | Choosing the filters (`FilterMenu`). |
 | **`ChoiceChips`**<br>`chips.pion` | `labels`, `selected`, `on_select`, `label` | `disabled`, `look`, `size` | `ChoiceChips`: one of a few short choices in a wrapping row; `Chip`/`ChipRow` for removable or custom chips. | More than ~8 choices (`Select`, `Combobox`). |
@@ -97,13 +98,13 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
-| **`DropdownMenu`**<br>`dropdown_menu.pion` | `label`, `entries`, `trigger` | `feel`, `along`, `disabled`, `host` | Acts on what a control stands for: actions, checks, radios, submenus (`MenuEntry`). Opens in the look the preset gives its menus (`MenuLook`), its lit row quiet or on the accent's fill (`MenuAccent`), as every menu does. | Choosing a value (`Select`); navigation; the only way to a primary act. |
+| **`DropdownMenu`**<br>`dropdown_menu.pion` | `label`, `entries`, `trigger` | `feel`, `along`, `disabled`, `host`, `place` | Acts on what a control stands for: actions, checks, radios, submenus (`MenuEntry`). `place`: beside its trigger or a panel (`MenuPlace`) in place of under it. Opens in the look the preset gives its menus (`MenuLook`), its lit row quiet or on the accent's fill (`MenuAccent`), as every menu does. | Choosing a value (`Select`); navigation; the only way to a primary act. |
 | **`ContextMenu`**<br>`context_menu.pion` | `entries`, `children` | `label`, `disabled`, `host` | The same acts on a right click, a long hold or the menu key inside an area. | The only way to reach an act: every entry needs another route. |
 | **`MenuList`**<br>`menu_list.pion` | `entries` | `selected`, `label` | A menu standing in its page, never opened nor closed (an account's places beside its page, a settings pane's sections): a menu's own rows, in the look the preset gives its menus, the row called `selected` lit. | Acts on one thing (`DropdownMenu`); an app's whole navigation (`Sidebar`). |
 | **`Menubar`**<br>`menubar.pion` | `menus` | `label`, `host` | An application's menus in a bar; gliding along it swaps menus at once. | A page's local actions (`Toolbar`, `DropdownMenu`). |
 | **`EditMenu`**<br>`edit_menu.pion` | `label`, `actions`, `trigger` | `feel`, `disabled`, `host` | Cut, copy, paste beside selected text. | Anything but text editing acts. |
 | **`ProfileMenu`**<br>`profile_menu.pion` | `accounts` | `current`, `on_switch`, `entries`, `label`, `named`, `switch_title`, `host` | The account switcher and account acts behind an avatar. | General settings navigation (`Sidebar`). |
-| **`CommandDialog`**<br>`command.pion` | `open`, `items`, `on_select` | `label`, `placeholder`, `empty`, `shortcut`, `rows`, `wraps` | Every act of the app by typing, on ⌘K. Opens and closes with no animation; Tab keeps the keys on its search line, ringed inside the palette. `Command` is the inline list. | A list search with results as pages (`SearchField`); fewer than ~10 commands. |
+| **`CommandDialog`**<br>`command.pion` | `open`, `items`, `on_select` | `label`, `placeholder`, `empty`, `shortcut`, `rows`, `wraps`, `scopes`, `foot` | Every act of the app by typing, on ⌘K. `scopes` (`CommandScopes`): a row of what it looks through, under its search line; `foot` (`CommandFoot`): its keys and how many it found; a choice's `detail` stands after its label. Opens and closes with no animation; Tab keeps the keys on its search line, ringed inside the palette. `Command` is the inline list. | A list search with results as pages (`SearchField`); fewer than ~10 commands. |
 | **`Popover`**<br>`popover.pion` | `open`, `label`, `trigger`, `content` | `side`, `along`, `width`, `pad`, `layer` | A little interactive content beside its control: quick settings, a small form. | Words only (`Tooltip`); a task that needs focus (`Dialog`, `Sheet`); a list of acts (`DropdownMenu`). |
 | **`HoverCard`**<br>`hover_card.pion` | `label`, `trigger`, `content` | `open_ms`, `close_ms`, `side`, `along`, `width`, `layer`, `open` | A preview of what a link, a name or an avatar stands for, on hover or focus. | Anything a person must be able to press on touch; essential information. |
 | **`Tooltip`**<br>`tooltip.pion` | `text`, `children` | `side`, `delay_ms`, `disabled`, `text_by`, `group`, `layer` | A control's name or shortcut after the pointer rests (500 ms; neighbours at once). | Information needed to use the control; interactive content (`Popover`). |
@@ -113,10 +114,11 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
-| **`Dialog`**<br>`dialog.pion` | `host` | `scrim` | A short modal task: a title, a message, review rows or a small body, answers at its foot. | A long or scrolling task (`Sheet`); a destructive confirmation (`AlertDialog`); a notice (`Toast`). |
+| **`Dialog`**<br>`dialog.pion` | `host` | `scrim`, `on_key` | A short modal task: a title, a message, review rows or a small body, answers at its foot. `size=DialogSize::Wide` (on `show`) for code or a table; `on_key`: an app's shortcut that holds over it. | A long or scrolling task (`Sheet`); a destructive confirmation (`AlertDialog`); a notice (`Toast`). |
 | **`AlertDialog`**<br>`alert_dialog.pion` | `host` | (none) | Confirming what cannot be undone: no ×, the scrim does nothing, focus starts on Cancel. | Anything undoable (do it, then offer Undo in a `Toast`); information. |
 | **`Sheet`**<br>`sheet.pion` | `host`, `title`, `children` | `side`, `description`, `actions`, `close_label`, `scrim` | A side panel for a longer task that keeps the page in view (filters, details, edit). | A two-button question (`Dialog`); permanent navigation (`Sidebar`). |
 | **`Drawer`**<br>`drawer.pion` | `host`, `title`, `children` | `description`, `actions`, `close_label`, `scrim` | A bottom panel a pointer drags between two rests or flings away. | A desktop form (`Sheet`): prefer it only where dragging matters. |
+| **`SideDrawer`**<br>`side_drawer.pion` | `open`, `label`, `close_label`, `children` | `scrim` | An app's navigation from a narrow window's start edge: dragged or flicked back, closed by its scrim or Escape. | A side panel with a task (`Sheet`); a wide window's navigation (`Sidebar`). |
 | **`MorphTray`**<br>`morph_tray.pion` | `host` | (none) | One card that goes step to step and opens out to a panel without closing. | A single step (`Dialog`); a linear form (`WizardStepper`). |
 | **`ShareDialog`**<br>`share_dialog.pion` | `host` | (none) | Sharing a link with copy feedback and destinations. | A generic dialog. |
 
@@ -140,6 +142,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
 | **`Sidebar`**<br>`sidebar.pion` | `groups`, `selected`, `on_select`, `rail` | `label`, `shortcut`, `collapse`, `expand`, `layer`, `look`, `selection_tone`, `density`, `head`, `foot` | The app's places down its side: groups, badges, nested rows, a rail on ⌘B. `look`: `Recessed` (its own grey), `Flush` (the page's canvas), `Inverted` (the other look), `Branded` (the brand's deep colour, the accent's where no brand is said, in either look). | Views of one page (`Tabs`); a tree of files (`TreeView`). |
+| **`SidebarRow`**<br>`sidebar_row.pion` | `label` | `on_press`, `kind`, `icon`, `lead`, `value`, `count`, `selected`, `open`, `entries`, `host`, `density`, `reused`, `on_hover` | One row of a navigation an app lays out itself (thousands of rows windowed, a menu among the places): `Place`, `Title`, `Nested`. | A whole navigation of known places (`Sidebar`). |
 | **`Tabs`**<br>`tabs.pion` | `labels`, `selected`, `on_select` | `look`, `glyphs`, `label`, `disabled`, `tone`, `size` | Views of one page: `Underline` for a document or settings pane (its hairline starts under the first tab's words), `Pill` for a toolbar, `Text` for a panel switch, `Document` for a browser's or an editor's open documents (the chosen tab rising out of a well's strip as one outline, its feet turned out). `tone`: the role its mark takes (the underline in the tone, the pill a wash of it). | Top-level places (`Sidebar`); 2–4 short choices of a control (`Segmented`). |
 | **`Segmented`**<br>`segmented.pion` | `labels`, `selected`, `on_select` | `size`, `glyphs`, `label`, `fill`, `disabled`, `dots`, `dividers` | 2–5 short choices or view modes with a gliding knob; `size` unsaid is the suite's (`SegmentedSize::FromSuite`). | Navigation between pages (`Tabs`, `TabNav`). |
 | **`NavigationMenu`**<br>`navigation_menu.pion` | `items` | `label` | A site-style top navigation whose one panel glides between triggers. | An app's main navigation (`Sidebar`). |
@@ -218,7 +221,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
-| **`CodeBlock`**<br>`code_block.pion` | `code` | `lang`, `title`, `numbers`, `marked`, `max_lines`, `head`, `copy_text`, `on_copied`, `words` | Highlighted code with line numbers, marked lines and a copy button (`CopyButton`). | A word of code in prose (`InlineCode`). |
+| **`CodeBlock`**<br>`code_block.pion` | `code` | `lang`, `title`, `numbers`, `marked`, `max_lines`, `head`, `gives_way`, `copy_text`, `on_copied`, `words` | Highlighted code with line numbers, marked lines and a copy button (`CopyButton`). `gives_way` in a dialog: its lines scroll where the window is short. | A word of code in prose (`InlineCode`). |
 | **`InlineDiff`**<br>`inline_diff.pion` | `before`, `after` | `lang`, `layout`, `on_layout`, `file`, `numbers`, `context`, `words` | A unified or split diff with a revision timeline (`DiffTimeline`). | Structured before/after fields (`ChangeSummary`). |
 | **`ChangeSummary`**<br>`change_summary.pion` | `entries` | `words` | Before/after rows with review tags (`ReviewTag`, `SummarySection`). | Source code changes (`InlineDiff`). |
 | **`MarkdownView`**<br>`markdown_view.pion` | `source` | `on_link`, `on_task`, `copy_text`, `on_copied`, `words` | Rendering Markdown natively: headings, tasks, tables, code. | Editing (`MarkdownEditor`). |
@@ -378,7 +381,9 @@ CopyWords::en() -> CopyWords
 CopyWords::zh() -> CopyWords
 
 // command.pion
-CommandItem::new(key : String, label : String, group~ : String = "", glyph~ : String = "", keywords~ : Array[String] = [], mods~ : Array[desktop_tokens::KeyMod] = [], shortcut~ : String = "", disabled~ : Bool = false) -> CommandItem
+CommandItem::new(key : String, label : String, group~ : String = "", glyph~ : String = "", keywords~ : Array[String] = [], mods~ : Array[desktop_tokens::KeyMod] = [], shortcut~ : String = "", disabled~ : Bool = false, detail~ : String = "") -> CommandItem
+CommandScopes::new(names : Array[String], selected~ : () -> Int, on_select~ : (Int) -> Unit, label~ : String = "Scope") -> CommandScopes
+CommandFoot::new(hints~ : Array[(String, String)] = [], tally~ : (Int) -> String = fn(_n) { "" }) -> CommandFoot
 
 // composer_extras.pion
 PollDraft::new(question~ : String = "", options~ : Array[String] = [], multiple~ : Bool = false) -> PollDraft
@@ -538,7 +543,7 @@ AlertDialogHost::is_open(self : AlertDialogHost) -> Bool
 
 // dialog.pion
 DialogHost::new() -> DialogHost
-DialogHost::show(self : DialogHost, title~ : String, message~ : String = "", detail~ : Array[(String, String)] = [], actions~ : Array[DialogAction], close_label~ : String = "Close", body? : (view::View) -> Unit) -> Unit
+DialogHost::show(self : DialogHost, title~ : String, message~ : String = "", detail~ : Array[(String, String)] = [], actions~ : Array[DialogAction], close_label~ : String = "Close", body? : (view::View) -> Unit, size~ : desktop_tokens::DialogSize = desktop_tokens::DialogSize::Standard) -> Unit
 DialogHost::set_message(self : DialogHost, message : String) -> Unit
 DialogHost::set_detail(self : DialogHost, detail : Array[(String, String)]) -> Unit
 DialogHost::close(self : DialogHost) -> Unit
