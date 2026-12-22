@@ -279,7 +279,7 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 | `a_surface.pion` | `Surface`(kind, children) |
 | `a_swatch.pion` | `Swatch`(color) · `SwatchChip`(color) · `SwatchTrack`(stops, count) · `SwatchPlane`(hue) · `SwatchKnob`(color) |
 | `a_tag.pion` | `Tag`() — `text` or `parts` (`TagPart`), `tone`, `size` (`TagSize`), `fill` (`TagFill`), `radius` (`TagRadius`), `role`, `max_width`: a compact face of a tone (`10 connected`, `Exceeded limit 329%`), as wide as its parts, never given a width |
-| `a_waterfall_bar.pion` | `WaterfallBar`(spec) |
+| `a_waterfall_bar.pion` | `WaterfallBar`(spec) — thousands of spans on one node, those in sight named; `zoom_wheel=false`: the wheel pans and never zooms, `follows=true`: it stands at `viewport` at once as another control turns it (a slider zooming it) |
 | `ai_answer.pion` | `ResponseStream`(text) · `CitedAnswer`(parts, sources) · `ThinkingLoader`() · `ThinkingState`(thinking) · `ReasoningSummary`(title, steps, open, on_toggle) |
 | `amount_field.pion` | `AmountField`(field, currency) · `AmountPair`(top, bottom, from, to, rate) |
 | `breakdown_chart.pion` | `ShareBar`(items) · `CompactBreakdown`(items) · `MeteringChart`(data, quota) |
