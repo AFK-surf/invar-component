@@ -394,7 +394,7 @@ def triage(row, cache, paths, master):
                    gap_exemption="measured counter" if row["negative_samples"] else "measured joint")
     policy = quality.gap_policy(row["stroke"],row["gap_ok"],row["remaining_alpha"])
     row.update(gap_policy=policy, gap_ok=policy!="block")
-    if name in ("stop","status-alert","priority-urgent","kanban") and ops <= set("KDP"):
+    if name in ("stop","status-alert","priority-urgent") and ops <= set("KDP"):
         row.update(ink_rule="solid construction",ink_ok=.58<=row["density"]<=1.0+1e-6)
     if name=="volume-low":
         # The single wave sits close to its speaker. Register the pair

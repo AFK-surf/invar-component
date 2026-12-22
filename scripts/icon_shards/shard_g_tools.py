@@ -7,9 +7,9 @@ upright first, then turned as one.
 """
 from math import cos, radians, sin, sqrt
 
-from icon_cut import (PEN, apart, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail, rails, ribbon, ring, round_,
+from icon_cut import (PEN, apart, bar, box, common, cut, disc, ease, fold, grow, join, mirror, pen, plates, poly, rail, rails, ribbon, ring, round_,
                       shell, shift, turn)
-from icon_geom import chain, circle_arc, fillet_chain, line, polar
+from icon_geom import arrowhead, chain, circle_arc, fillet_chain, line, polar
 
 from .shard_e_world import bend, dome
 from .shard_f_things import yielding
@@ -26,12 +26,12 @@ def along(d):
 
 
 def controls(add):
-    dx, dy = 2.58*cos(radians(51.84)), 2.58*sin(radians(51.84))
-    add('shuffle', 'square', bend([(1.75, 4.5), (4.5, 4.5), (10, 11.5), (13.75, 11.5)], [0, 1.5, 1.5, 0]),
-        bend([(1.75, 11.5), (4.5, 11.5), (7.25-dx, 8+dy)], [0, 1.5, 0]), bend([(7.25+dx, 8-dy), (10, 4.5), (13.75, 4.5)], [0, 1.5, 0]),
-        *[('L', 1, 0, [(12, y-2.25), (14.25, y), (12, y+2.25)]) for y in (4.5, 11.5)])
-    add('repeat', 'square', bend([(1.75, 7.25), (1.75, 4), (13.75, 4)], [0, 2, 0]), ('L', 0, 0, [(12, 1.75), (14.25, 4), (12, 6.25)]),
-        bend([(14.25, 8.75), (14.25, 12), (2.25, 12)], [0, 2, 0], 1), ('L', 1, 0, [(4, 9.75), (1.75, 12), (4, 14.25)]))
+    dx, dy = 2.58*cos(radians(53.75)), 2.58*sin(radians(53.75))
+    add('shuffle', 'square', bend([(1.75, 4.25), (4.5, 4.25), (10, 11.75), (13.5, 11.75)], [0, 1.5, 1.5, 0]),
+        bend([(1.75, 11.75), (4.5, 11.75), (7.25-dx, 8+dy)], [0, 1.5, 0]), bend([(7.25+dx, 8-dy), (10, 4.25), (13.5, 4.25)], [0, 1.5, 0]),
+        *[('L', 1, 0, arrowhead((14.25, y), 0, 2.5)) for y in (4.25, 11.75)])
+    add('repeat', 'square', bend([(1.75, 7.25), (1.75, 4.25), (13.5, 4.25)], [0, 2, 0]), ('L', 0, 0, arrowhead((14.25, 4.25), 0, 2.5)),
+        bend([(14.25, 8.75), (14.25, 11.75), (2.5, 11.75)], [0, 2, 0], 1), ('L', 1, 0, arrowhead((1.75, 11.75), 180, 2.5)))
     tip = poly([(1.5, 1.5), (12.5, 8), (1.5, 14.5)], 1.25)
     for name, side in (('skip-forward', lambda s: s), ('skip-back', mirror)):
         x = 13.75 if name == 'skip-forward' else 2.25
@@ -103,8 +103,9 @@ def office(add):
     trend = fillet_chain([(5.25, 7.5), (7, 5.5), (8.75, 7), (10.75, 4.5)], 1)
     add('presentation', 'square', *easel, ('A', 0, 6, [(2, 2), (2, 11), (14, 11), (14, 2)]), *plates(1, ribbon(trend)),
         solid=(*easel, *plates(0, box(2, 1.75, 14, 11, [.25, .25, 1.5, 1.5])), ('Q', 1, 0, trend)))
-    note = poly([(1.5, 1.5), (14.5, 1.5), (14.5, 9.25), (9.25, 14.5), (1.5, 14.5)], [2.25, 2.25, 1, 1, 2.25])
-    add('sticky-note', 'square', *shell(0, note), *plates(0, ease(common(note, box(8.5, 8.5, 16, 16, [1, 0, 0, 0])), .25)), solid=plates(0, ease(cut(note, ribbon(fillet_chain([(9.25, 16), (9.25, 9.25), (16, 9.25)], [0, 1, 0]))))))
+    # Its corner is turned down as that of a page is: a line, and as wide a white in it.
+    note = poly([(1.5, 1.5), (14.5, 1.5), (14.5, 10), (10, 14.5), (1.5, 14.5)], [2.25, 2.25, 1, 1, 2.25])
+    add('sticky-note', 'square', *shell(0, note), fold(0, 8.75, 8.75, 13.75, 13.75))
     paper = box(1, 1, 15, 11.75, 2)
     seal = ease(join(disc(12, 9.75, 2.5), poly([(10.25, 9), (13.75, 9), (13.75, 15.5), (12, 14.25), (10.25, 15.5)], 0)), .25)
     lines = [bar((3.75, 4.75), (12.25, 4.75)), bar((3.75, 8), (7.25, 8))]
@@ -122,7 +123,7 @@ def office(add):
     axis = ('U', 0, 0, fillet_chain([(1.75, 1.75), (1.75, 14.25), (14.25, 14.25)], [0, 1.5, 0]))
     add('chart-scatter', 'square', axis, *[r for i, (x, y) in enumerate(((5.5, 10.25), (7.5, 5.75), (10.5, 9), (12.75, 3.5))) for r in plates(1+i, disc(x, y, 1.25))])
     for name, f in (('trending-up', lambda y: y), ('trending-down', lambda y: 16-y)):
-        add(name, 'tray', bend([(1.75, f(11.75)), (5.75, f(7.75)), (8.5, f(10.5)), (14, f(5))], .5), ('L', 0, 0, [(9.75, f(4.75)), (14.25, f(4.75)), (14.25, f(9.25))]))
+        add(name, 'tray', bend([(1.75, f(11.75)), (5.75, f(7.75)), (8.5, f(10.5)), (13.6, f(5.4))], .5), ('L', 0, 0, [(9.75, f(4.75)), (14.25, f(4.75)), (14.25, f(9.25))]))
 
 
 def diagonal(*shapes):

@@ -300,7 +300,7 @@ fn glyph_state_piece(line : Array[(Double,Double)],from : Double,to : Double) ->
 
 ///| A triangle becomes two bars. A line divides it from the top, then two closed halves part along it and straighten.
 ///| Solid halves have no line to be divided by: they part at once.
-fn glyph_state_play(a : Array[paint::Shape],b : Array[paint::Shape]) -> (Double,Bool) -> Array[paint::Shape] {
+fn glyph_state_play(a : Array[paint::Shape],b : Array[paint::Shape],lap : Double) -> (Double,Bool) -> Array[paint::Shape] {
   if a.is_empty() || b.length()<2 { return fn(_,_){a} }
   let pairs : Array[Array[((Double,Double),(Double,Double))]]=[]
   for i in 0..<2 {
@@ -322,6 +322,28 @@ fn glyph_state_play(a : Array[paint::Shape],b : Array[paint::Shape]) -> (Double,
   let two=pairs[0][pairs[0].length()-1].0
   let (top,foot)=if one.1<two.1 {(one,two)}else{(two,one)}
   let whole=(0.0,desktop_tokens::icon_morph_ms)
+  // How steep the sides of the triangle are where it is divided.
+  let steep=fn(at : (Double,Double)){
+    for pair in pairs[0] {
+      let p=pair.0
+      if (p.0-at.0).abs()>1.0e-5 && icon_morph_dist(p,at)>0.0 {
+        let mut near=p
+        for other in pairs[0] {
+          let q=other.0
+          if (q.0-at.0).abs()>1.0e-5 && icon_morph_dist(q,at)<icon_morph_dist(near,at) {near=q}
+        }
+        return (at.1-near.1)/(at.0-near.0)
+      }
+    }
+    0.0
+  }
+  let slopes=(steep(top),steep(foot))
+  // How far apart the bars stand.
+  let wide=fn(run : Array[((Double,Double),(Double,Double))]){
+    for pair in run {if (pair.0.0-top.0).abs()<1.0e-5 {return pair.1.0}}
+    top.0
+  }
+  let room=wide(pairs[1])-wide(pairs[0])
   fn(ms,back) {
     let (line,part)=if back {desktop_tokens::icon_seam_off}else{desktop_tokens::icon_seam_on}
     let turn=desktop_tokens::icon_turned_to(ms,if filled {whole}else{part})
@@ -335,15 +357,23 @@ fn glyph_state_play(a : Array[paint::Shape],b : Array[paint::Shape]) -> (Double,
       return out
     }
     let paths : Array[(Array[Double],Bool)]=[]
-    for run in pairs {
+    // Two solid halves are one body for the last part of their way together, while that still takes its form. If they met
+    // only as they come to rest, a hair of ground would stand between them for a tenth of a second. Apart they go at once.
+    let joined=if back {desktop_tokens::icon_seam_joined}else{0.0}
+    let open=icon_morph_clamp((apart-joined)/(1.0-joined))
+    let nearer=if filled {room*(apart-open)*0.5}else{0.0}
+    for i,run in pairs {
       let pts : Array[Double]=[]
       for pair in run {
         let (x,y)=icon_morph_mix(pair.0,pair.1,apart)
-        pts.push(x);pts.push(y)
+        // Two soft edges that meet leave a grey line between them. As they meet, the left one of two solid halves goes on
+        // under the right one, along the sides it is of: straight across it would make a step in those.
+        let lap=if filled && i==0 && (pair.0.0-top.0).abs()<1.0e-5 {2.0*lap*icon_morph_clamp(1.0-12.0*open)}else{0.0}
+        pts.push(x+lap+(if i==0 {nearer}else{-nearer}));pts.push(y+(if (pair.0.1-top.1).abs()<(pair.0.1-foot.1).abs() {lap*slopes.0}else{lap*slopes.1}))
       }
       paths.push((pts,true))
     }
-    [paint::Shape::{ ..b[0],outlines:paths }]
+    [paint::Shape::{ ..b[0],outlines:paths,even_odd:false }]
   }
 }
 
@@ -399,8 +429,10 @@ fn glyph_state_waves(a : Array[paint::Shape],struck : Array[paint::Shape]) -> (D
 ///| A drawing is struck through from the upper left. What the tip has passed is the struck drawing, what lies ahead is
 ///| still the open one, and a gap runs ahead of the tip in the lines it is about to cross. Taken off, the strike
 ///| leaves the same way: its tail runs after the tip, and the gap closes behind it.
-fn glyph_state_strike(a : Array[paint::Shape],b : Array[paint::Shape],s : Double,gap : Double,sharp : Bool,solid : Bool,waves : Bool) -> (Double,Bool) -> Array[paint::Shape] {
+fn glyph_state_strike(a : Array[paint::Shape],b : Array[paint::Shape],s : Double,gap : Double,sharp : Bool,solid : Bool,name : String) -> (Double,Bool) -> Array[paint::Shape] {
   if a.is_empty() || b.is_empty() {return fn(_,_){a}}
+  let waves=name=="wifi"
+  let looks=name=="eye"
   let last=b[b.length()-1]
   if last.outlines.is_empty() || last.stroke==0L {return fn(_,_){a}}
   let line=icon_morph_run({ ..last,outlines:[last.outlines[last.outlines.length()-1]] })
@@ -431,24 +463,37 @@ fn glyph_state_strike(a : Array[paint::Shape],b : Array[paint::Shape],s : Double
     out
   }
   let still=rails(a)
-  let depth=last.width+s*gap+(if sharp {last.width*0.25}else{0.0})
-  let held=if solid {depth}else{desktop_icon_pack::invar_strike_held(last.width,sharp)}
   let wide=desktop_icon_pack::invar_strike_gap(last.width*0.5,s*gap)
+  let depth=wide+last.width*0.5+(if sharp {last.width*0.25}else{0.0})
+  let held=if solid {depth}else{desktop_icon_pack::invar_strike_held(last.width,sharp)}
   let close=if solid {wide}else{0.0}
   let lead=3.5*s
-  // The tip comes in before the ink begins and leaves behind it.
-  let over=1.5*s
-  let whole=(0.0,desktop_tokens::icon_strike_ms)
+  // The tip comes in before the ink begins and leaves behind it. A strike that ends in the bend of a corner has some of
+  // the drawing beyond it: without that much more way the corner would be missing until the last frame.
+  let mut beyond=0.0
+  for shapes in [a,rest] {
+    for sh in shapes {
+      for run in sh.outlines {
+        for i in 0..<(run.0.length()/2) {
+          let at=run.0[2*i]*way.0+run.0[2*i+1]*way.1-base
+          if at-long>beyond {beyond=at-long}
+          if -at>beyond {beyond= -at}
+        }
+      }
+    }
+  }
+  let over=1.5*s+beyond
   fn(ms,back) {
-    let k=if back {desktop_tokens::icon_wiped(ms,whole)}else{desktop_tokens::icon_drawn(ms,whole)}
+    let k=if back {desktop_tokens::icon_wiped(ms,(0.0,desktop_tokens::icon_strike_off_ms))}else{desktop_tokens::icon_drawn(ms,(0.0,desktop_tokens::icon_strike_ms))}
     let front=(long+2.0*over)*k-over
     let tip=long*k
-    // The gap grows out of the tip as that sets off, and has closed when the tail is gone.
-    let far=1.5*(if back {long-tip}else{tip})
+    // The gap grows out of the tip as that sets off, and has closed when the tail is gone: that is as its last dot is
+    // half a pen, and no longer drawn. A corner beside the end of the strike is whole by then.
+    let far=1.5*(if !back {tip}else if long-tip>last.width*0.5 {long-tip-last.width*0.5}else{0.0})
     let ahead=if far<lead {far}else{lead}
     let room=if back {(if tip>ahead {tip-ahead}else{0.0},tip)}else{(tip,if tip+ahead<long {tip+ahead}else{long})}
     let keep=if back {-1.0}else{1.0}
-    let moved=if !waves {0.0}else if back {1.0-desktop_tokens::icon_drawn(ms,(100.0,217.0))}else{desktop_tokens::icon_drawn(ms,(0.0,117.0))}
+    let moved=if !waves {0.0}else if back {1.0-desktop_tokens::icon_drawn(ms,(67.0,desktop_tokens::icon_strike_off_ms))}else{desktop_tokens::icon_drawn(ms,(0.0,117.0))}
     let open=glide(moved)
     let runs=if waves && moved>0.0 {rails(open)}else{still}
     let out : Array[paint::Shape]=[]
@@ -456,10 +501,37 @@ fn glyph_state_strike(a : Array[paint::Shape],b : Array[paint::Shape],s : Double
       let paths : Array[(Array[Double],Bool)]=[]
       for j,run in sh.outlines {
         if sh.fill!=0L {
+          let mut run=run
+          if looks {
+            // The strike runs through the pupil, and half a pupil would hang on it: it shuts from when the tip is before it
+            // to when the tip is past it, and opens again behind the tail.
+            let box=glyph_state_box(icon_morph_run({ ..sh,outlines:[run] }))
+            let wide=box.2-box.0
+            if wide<8.0*s {
+              let at=((box.0+box.2)*0.5-start.0)*way.0+((box.1+box.3)*0.5-start.1)*way.1
+              let past=icon_morph_clamp(if back {(tip-at)/(wide*1.5)}else{(tip-at+wide)/(wide*2.2)})
+              let seen=if back {past}else{1.0-past}
+              if seen<0.35 {continue}
+              run=(glyph_state_shrunk(run.0,seen),true)
+            }
+          }
           let (p,q)=(on(0.0),on(long))
           let halves=if back {desktop_icon_pack::invar_strike(run.0,[q.0,q.1,p.0,p.1],1.0-front/long,close,held=wide)}
           else {desktop_icon_pack::invar_strike(run.0,[p.0,p.1,q.0,q.1],front/long,wide,held=close)}
-          for half in halves {paths.push(half)}
+          for half in halves {
+            // (what is left of a solid beside the strike and is thinner than a pen is a splinter, and is not drawn)
+            if solid {
+              let mut near=1.0e9
+              let mut far= -1.0e9
+              for i in 0..<(half.0.length()/2) {
+                let off=half.0[2*i]*way.1-half.0[2*i+1]*way.0
+                if off<near {near=off}
+                if off>far {far=off}
+              }
+              if far-near<1.5*s {continue}
+            }
+            paths.push(half)
+          }
           continue
         }
         if room.1-room.0<0.01*s {paths.push(run);continue}
@@ -473,7 +545,10 @@ fn glyph_state_strike(a : Array[paint::Shape],b : Array[paint::Shape],s : Double
     }
     for sh in glyph_state_side(lines,way,base+front,-keep) {out.push(sh)}
     let (p,q)=if back {(on(tip),on(long))}else{(on(0.0),on(tip))}
-    out.push({ ..last,outlines:[([p.0,p.1,q.0,q.1],false)] })
+    // The last of a line that is taken away is a dot. It gets smaller, or it would be there and then not.
+    let left=(long-tip)/last.width
+    // (under half the pen it is dust, and is not drawn)
+    if !back || left>0.5 {out.push({ ..last,outlines:[([p.0,p.1,q.0,q.1],false)],width:if back && left<1.0 {last.width*left}else{last.width} })}
     out
   }
 }
@@ -633,7 +708,7 @@ fn glyph_state_minus(a : Array[(Double,Double)],b : Array[(Double,Double)]) -> A
 ///| back to the near one, and the angle that is left turns into the tick. A solid sheet is the same line with what it
 ///| closes in: that is taken away from the far corner to the near one.
 fn glyph_state_sheets(a : Array[paint::Shape],b : Array[paint::Shape],s : Double) -> (Double) -> Array[paint::Shape] {
-  let swap=fn(ms : Double){if ms*2.0<desktop_tokens::icon_morph_ms {a}else{b}}
+  let swap=fn(ms : Double){if ms*2.0<desktop_tokens::icon_copy_ms {a}else{b}}
   if a.length()<2 || b.is_empty() {return swap}
   let mark=b[b.length()-1]
   let tick=icon_morph_run(mark)
@@ -680,8 +755,11 @@ fn glyph_state_sheets(a : Array[paint::Shape],b : Array[paint::Shape],s : Double
     icon_morph_run({ ..sheet,outlines:[(glyph_state_shrunk(sheet.outlines[0].0,1.0+2.0*(size.0-wall)/(size.2-size.0)),true)] })
   }else{[]}
   let far=(under.0-size.0,under.1-size.1)
+  // The sheet in front keeps its room. The angle that is seen of the other one is drawn in to its corner on its way there:
+  // two lines side by side would be one of double width.
+  let hidden=if shift.0>5.25*s {1.0-2.625*s/shift.0}else{0.5}
   fn(ms) {
-    let slide=desktop_tokens::icon_turned_to(ms,desktop_tokens::icon_sheet)
+    let slide=if filled {desktop_tokens::icon_turned_to(ms,desktop_tokens::icon_sheet)}else{desktop_tokens::icon_drawn(ms,desktop_tokens::icon_sheet)}
     let cut=desktop_tokens::icon_drawn(ms,desktop_tokens::icon_corner)
     let bent=desktop_tokens::icon_turned_to(ms,desktop_tokens::icon_tick_turn)
     let out : Array[paint::Shape]=[]
@@ -692,15 +770,17 @@ fn glyph_state_sheets(a : Array[paint::Shape],b : Array[paint::Shape],s : Double
       if !seen.is_empty() {out.push({ ..a[0],outlines:[(seen,true)] })}
     } else if slide<1.0 {
       let paths : Array[(Array[Double],Bool)]=[]
+      let seen=0.5*(1.0-slide/hidden)
       for run in a[0].outlines {
-        let pts=run.0.copy()
+        if seen<=0.0 {continue}
+        let pts=if slide<=0.0 {run.0.copy()}else{glyph_state_piece(icon_morph_run({ ..a[0],outlines:[run] }),0.5-seen,0.5+seen)}
         for i in 0..<(pts.length()/2) {
           pts[2*i]=pts[2*i]+shift.0*slide
           pts[2*i+1]=pts[2*i+1]+shift.1*slide
         }
-        paths.push((pts,run.1))
+        paths.push((pts,false))
       }
-      out.push({ ..a[0],outlines:paths })
+      if !paths.is_empty() {out.push({ ..a[0],outlines:paths })}
     }
     if cut<=0.0 {out.push(sheet);return out}
     let one=round*0.5+(arms.0-round*0.5)*cut
@@ -816,6 +896,87 @@ fn glyph_state_shackle(lock : Array[paint::Shape],bow : Array[paint::Shape],pivo
   }
 }
 
+///| The middle of what a closed run holds: the point that lies furthest from its edge, and how far that is. What is brought
+///| together about it leaves its edge everywhere at once. The middle of the box is another point as soon as one side is
+///| longer than the other.
+fn glyph_state_heart(edge : Array[(Double,Double)]) -> ((Double,Double),Double) {
+  let far=fn(at : (Double,Double)){
+    let mut least=1.0e9
+    let mut inside=false
+    for i,p in edge {
+      let q=edge[(i+1)%edge.length()]
+      let (dx,dy)=(q.0-p.0,q.1-p.1)
+      let long=dx*dx+dy*dy
+      let k=if long>0.0 {icon_morph_clamp(((at.0-p.0)*dx+(at.1-p.1)*dy)/long)}else{0.0}
+      let d=icon_morph_dist(at,(p.0+dx*k,p.1+dy*k))
+      if d<least {least=d}
+      if (p.1>at.1)!=(q.1>at.1) && at.0<p.0+(at.1-p.1)/dy*dx {inside=!inside}
+    }
+    if inside {least}else{-least}
+  }
+  let box=glyph_state_box(edge)
+  let mut at=glyph_state_middle(edge)
+  let mut best=far(at)
+  let mut step=(box.2-box.0)*0.25
+  for _ in 0..<16 {
+    let from=at
+    for way in [(1.0,0.0),(-1.0,0.0),(0.0,1.0),(0.0,-1.0),(0.7,0.7),(-0.7,0.7),(0.7,-0.7),(-0.7,-0.7)] {
+      let next=(from.0+way.0*step,from.1+way.1*step)
+      let d=far(next)
+      if d>best+1.0e-6 {best=d;at=next}
+    }
+    if icon_morph_dist(from,at)<1.0e-9 {step=step*0.5}
+  }
+  (at,best)
+}
+
+///| A mark gets its body: its line grows inwards until the hollow in it is closed, and is at rest. Taken back, the hollow
+///| opens from its middle, and shorter. It is one shape all the way: a plate that grew in the middle of its line was a star
+///| in a star. Nothing swells: the mark is full, and the eye has moved on.
+fn glyph_state_fill(a : Array[paint::Shape],b : Array[paint::Shape]) -> (Double,Bool) -> Array[paint::Shape] {
+  let mut pen=0.0
+  for sh in a {if sh.stroke!=0L && sh.width>pen {pen=sh.width}}
+  // Each plate, the middle of what it holds, and how large the hollow is that its line still covers the edge of: from there
+  // it closes, and there it is as it has opened, so nothing jumps between the two and the line alone. Its own edge ends
+  // under the line: two soft edges over each other are a harder one, and the mark was seen a pixel larger until it was full.
+  let plates : Array[(paint::Shape,(Double,Double),Double)]=[]
+  for sh in b {
+    if sh.fill==0L || sh.outlines.is_empty() {continue}
+    let edge=icon_morph_run({ ..sh,outlines:[sh.outlines[0]] })
+    let (about,near)=glyph_state_heart(edge)
+    let mut far=near
+    for p in edge {
+      let d=icon_morph_dist(p,about)
+      if d>far {far=d}
+    }
+    let edge=sh.outlines[0].0.copy()
+    animated_glyph_turned_about(edge,about,0.0,(0.0,0.0),scale=1.0-pen*0.5/far)
+    let paths=sh.outlines.copy()
+    paths[0]=(edge,sh.outlines[0].1)
+    plates.push(({ ..sh,outlines:paths },about,if near>pen {(far-pen*0.9)/(far-pen*0.5)}else{0.0}))
+  }
+  if plates.is_empty() {return fn(_,_){a}}
+  fn(ms,back) {
+    let k=if back {1.0-desktop_tokens::icon_turned_to(ms,(0.0,desktop_tokens::icon_fill_ms.1))}else{desktop_tokens::icon_drawn(ms,(0.0,desktop_tokens::icon_fill_ms.0))}
+    let out : Array[paint::Shape]=[]
+    if k>0.0 {
+      for item in plates {
+        let (sh,middle,hollow)=item
+        let left=hollow*(1.0-k)
+        // (a hollow that is smaller than a dot is dust)
+        if left<0.12 {out.push(sh);continue}
+        let paths=sh.outlines.copy()
+        let edge=sh.outlines[0].0.copy()
+        animated_glyph_turned_about(edge,middle,0.0,(0.0,0.0),scale=left)
+        paths.push((edge,true))
+        out.push({ ..sh,outlines:paths,even_odd:true })
+      }
+    }
+    for sh in a {out.push(sh)}
+    out
+  }
+}
+
 ///| Everything between two states of an icon. From nought to one it goes from the drawing it is named after to its
 ///| other one, from one to two back again. The way back is not the way there run backwards.
 fn glyph_state(name : String,size : Double,weight : icons::IconWeight,optical~ : desktop_tokens::Optical=desktop_tokens::Optical::Auto,strength~ : desktop_tokens::OpticalStrength=desktop_tokens::OpticalStrength::Balanced,variant~ : desktop_tokens::IconVariant=desktop_tokens::IconVariant::default()) -> (Double) -> Array[paint::Shape] {
@@ -831,6 +992,10 @@ fn glyph_state(name : String,size : Double,weight : icons::IconWeight,optical~ :
   // What is not done yet is a ring, also where what is done is a disc.
   let read=fn(key : String,part : Int,rails : Bool){
     let look=if done && part==0 { { ..variant,fill:desktop_tokens::IconFill::Outlined } }else{variant}
+    // (a drawing that has no solid of its own is filled in as the solid suite does it)
+    if key==from+"-filled" && !desktop_icon_pack::has_icon(desktop_icon_pack::IconStyle::Invar,key) {
+      return text_invar_shapes(from,size,weight,optical,strength,variant={ ..variant,fill:desktop_tokens::IconFill::Filled },part~,rails~).unwrap_or([])
+    }
     text_invar_shapes(key,size,weight,optical,strength,variant=look,part~,rails~).unwrap_or([])
   }
   let a=read(from,if done {0}else{-1},false)
@@ -858,15 +1023,16 @@ fn glyph_state(name : String,size : Double,weight : icons::IconWeight,optical~ :
   let bare={ ..variant,fill:desktop_tokens::IconFill::Outlined }
   let solid=filled && lines(read(from,-1,true))<lines(text_invar_shapes(from,size,weight,optical,strength,variant=bare,rails=true).unwrap_or([]))
   let draw : (Double,Bool) -> Array[paint::Shape]=match from {
-    "play" | "play-filled" => glyph_state_play(split(start),split(end))
-    "eye" | "bell" | "mic" | "video" | "wifi" | "link" | "chat" => {
+    "play" | "play-filled" => glyph_state_play(split(start),split(end),0.5*s)
+    "eye" | "bell" | "mic" | "video" | "camera" | "wifi" | "link" | "chat" => {
       let gap=desktop_icon_pack::invar_clearance(id(to),level=variant.level())
-      glyph_state_strike(start,end,s,gap,sharp,solid,from=="wifi")
+      glyph_state_strike(start,end,s,gap,sharp,solid,from)
     }
-    "pin" | "network" => glyph_state_yield(start,end,s,from)
+    "network" => glyph_state_yield(start,end,s,from)
+    "star" | "heart" | "bookmark" | "pin" | "thumbs-up" | "thumbs-down" => glyph_state_fill(start,end)
     "copy" => {
       let turn=glyph_state_sheets(split(start),split(end),s)
-      fn(ms,back){turn(if back {desktop_tokens::icon_morph_ms-ms}else{ms})}
+      fn(ms,back){turn(if back {desktop_tokens::icon_copy_ms-ms}else{ms})}
     }
     "sun" | "sun-filled" => {
       let rays=read(from,1,sharp)

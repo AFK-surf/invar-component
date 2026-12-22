@@ -9,7 +9,8 @@ slash and badge in this shard has the same bones.
 from math import asin, atan2, cos, degrees, sin, sqrt, pi, radians, tan
 
 import icon_geom as geo
-from icon_cut import SLASH
+from icon_cut import SLASH, box, common, disc, ease, plates
+from icon_quality import HEAVIEST, HOLDS, PEN
 
 # The ring every status sits in. Its outside is the 14-unit keyline.
 RING = ('C', 0, 0, [(8, 8), (7, 0)])
@@ -75,9 +76,9 @@ CLAPPER = ('E', 1, 0, [(8, 11.25), (3.75, 3.75), (radians(59), radians(62))])
 
 def _bang(top, bottom, dot, part=0):
     """An exclamation mark: one tall stroke and a dot, with air between them.
-    At the heaviest weight the stroke keeps its own, shorter, slimmer form."""
+    The stroke is as thick as the pen, so it gets shorter as the pen grows."""
     tight = [(8, top + 0.5), (8, bottom - 0.375)]
-    return (('I', part, 1.5, [(8, top), (8, bottom), (8, top), (8, bottom)] + tight),
+    return (('I', part, HEAVIEST, [(8, top), (8, bottom), (8, top), (8, bottom)] + tight),
             ('K', part, 0, [(8, dot), (1, 0)]))
 
 
@@ -128,9 +129,16 @@ def _bust_hole(r=4.25, y=13.75, rim=5.5):
     return geo.chain(geo.circle_arc(8, y, r, 180 - a, 360 + a), geo.circle_arc(8, 8, rim, b, 180 - b), closed=True)
 
 
-def _pie(part, r=3.75):
-    """The right half of a disc: work under way."""
-    return ('P', part, 0, [(8, 8 - r)] + _arc(8, 8, r, -90, 90, 2) + _seg((8, 8 + r), (8, 8 - r)))
+def _pie(part, r=3.75, soft=.5):
+    """The right half of a disc: work under way. It is a state, so it has one size beside every pen.
+
+    Its two corners are as soft as those of a slice in `chart-pie`: hard ones were the only points among the states. Its
+    straight side stands on the middle, so the air between it and the ring is the same all round: moved back by half a
+    unit for the sake of its weight, it was seen to be off in every row. The list's own mark has the same measures
+    (`status_linear_pie_soft`).
+    """
+    half = ease(common(disc(8, 8, r), box(8, 0, 16, 16, 0)), soft)
+    return tuple((kind, part, HOLDS, pts) for kind, part, _, pts in plates(part, half))
 
 
 def _waiting(count=8, gap=32, phase=0):
@@ -182,11 +190,12 @@ def _lens(R=8, f=0.75, half=7):
     return geo.belt((8, 8 + drop, R), (8 + half - f, 8, f), (8, 8 - drop, R), (8 - half + f, 8, f))
 
 
-def _shield_outline(R=8, shoulder=2.5, tip=1):
-    """Flat top, round shoulders, then two equal circles that leave the
+def _shield_outline(R=8, shoulder=1.5, tip=1, crest=2, drop=1.75):
+    """A crest in the middle, two straight slopes down to round shoulders, then two equal circles that leave the
     sides on a tangent and close in a round point."""
     side = 15 - tip - sqrt((R - tip) ** 2 - (R - 6) ** 2)
-    return geo.belt((2 + shoulder, 1 + shoulder, shoulder), (14 - shoulder, 1 + shoulder, shoulder),
+    top = 1 + drop + shoulder
+    return geo.belt((2 + shoulder, top, shoulder), (8, 1 + crest, crest), (14 - shoulder, top, shoulder),
                     (14 - R, side, R), (8, 15 - tip, tip), (2 + R, side, R))
 
 
@@ -199,6 +208,16 @@ def _phone_outline(bump=1, hollow=1):
     turned = lambda w: (16 - w[1], 16 - w[0], w[2])
     ear = [(*half(183, 1.25, 12), 1.25), (4.75, 2, 1), (5.5, 4.25, 1), (*half(150, hollow, 8), -hollow)]
     return geo.belt((*c, 12), *ear, (*c, -8), *[turned(w) for w in reversed(ear)])
+
+
+def _phone_down():
+    """The same receiver hung up, on its ear and its mouth. Back and grip are the two circles of `_phone_outline`, now
+    about a centre right under it, and so are all the small rounds."""
+    c = (8, 15.75)
+    def on(r, x):
+        return 8 + x, c[1] - sqrt(r * r - x * x)
+    ear = [(*on(10.75, 6), 1.25), (13.25, 11.25, 1), (11.25, 11.25, 1), (*on(7, 1.5), -1)]
+    return geo.belt((*c, 12), *ear, (*c, -8), *[(16 - x, y, r) for x, y, r in reversed(ear)])
 
 
 def _keyhole():
@@ -215,8 +234,8 @@ def draw(add):
     # Agent
     add('status-wait', 'tray',
         BUBBLE_SHELL,
-        ('I', 1, 1.5, [(8, 4.25), (8, 6.5), (8, 4.25), (8, 6.5), (8, 4.75), (8, 6.375)]),
-        ('K', 1, 0, [(8, 9.25), (1, 0)]),
+        ('I', 1, HEAVIEST, [(8, 4.25), (8, 6.5), (8, 4.25), (8, 6.5), (8, 4.75), (8, 6)]),
+        ('O', 1, 0, [(8, 9.25), (1, 0), (8, 8.875), (1, 0)]),
     )
     add('status-alert', 'disc',
         ('K', 0, 0, [(8, 8), (7, 0)]),
@@ -224,18 +243,22 @@ def draw(add):
     )
     add('status-busy', 'disc',
         RING,
-        _pie(1),
+        *_pie(1),
     )
     add('status-waiting', 'disc', *_waiting(), ('K', 1, 0, [(8, 8), (1, 0)]))
     add('status-stalled', 'disc',
         *_waiting(8, 30),
-        _pie(0),
+        *_pie(0),
     )
     add('status-done', 'disc', RING, ('G', 1, 0, TICK))
-    add('status-updating', 'disc', 
-        # It runs round, so its head sits on the ring (3-4-5) and has short arms: a corner outside it would swing out of the box.
-        ('E', 0, 0, [(8, 8), (7, 7), (radians(15), radians(308.13))]),
-        ('L', 0, 0, geo.barbs(13, 4.25, -2.5, -2.5)),
+    spun = geo.round_arrow(4.75, 15, 12.98, 3.25)
+    add('status-updating', 'disc',
+        # It runs round, so the whole of it stays within 8 of the middle, the outer arm of its head too: a ring at the
+        # keyline would have its head outside, and that would swing out of the box and make the mark wobble. The ring is
+        # as small as that head asks for: one with shorter arms was a solid corner.
+        ('U', 0, 0, spun[0]),
+        ('S', 0, 0, spun[1]),
+        pivots=[(8, 8)],
     )
     add('status-watch', 'disc',
         ('E', 0, 0, [(8, 8), (7, 7), (radians(-38), radians(76))]),
@@ -260,13 +283,14 @@ def draw(add):
     )
     add('info', 'disc', RING,
         ('K', 1, 0, [(8, 5), (1, 0)]),
-        ('I', 1, 1.5, [(8, 7.75), (8, 11.25), (8, 7.75), (8, 11.25), (8, 8.125), (8, 11)]),
+        ('I', 1, HEAVIEST, [(8, 7.75), (8, 11.25), (8, 7.75), (8, 11.25), (8, 8.125), (8, 11)]),
     )
     add('alert-circle', 'disc', RING, *_bang(4.5, 8.5, 11.25, 1))
     add('alert-triangle', 'triangle',
         ('B', 0, 6, [(8, 1), (15, 14.5), (1, 14.5)]),
-        ('I', 1, 1.25, [(8, 6.25), (8, 8.5), (8, 6.75), (8, 8.5), (8, 7), (8, 8.5)]),
-        ('O', 1, 0, [(8, 11.25), (1, 0), (8, 11), (.75, 0)]),
+        # Under the peak there is room for the usual pen and no more: a heavy one leaves the mark as it is, a little shorter.
+        ('I', 1, PEN, [(8, 6.25), (8, 8.5), (8, 6.75), (8, 8.5), (8, 7), (8, 8.5)]),
+        ('O', 1, 0, [(8, 11.25), (1, 0), (8, 11), (1, 0)]),
         pivots=[(8, 8.25), (8, 8)],
     )
     add('help-circle', 'disc', RING,
@@ -292,7 +316,7 @@ def draw(add):
     add('stop', 'square', ('P', 0, 0, geo.fillet_chain([(1.5, 1.5), (14.5, 1.5), (14.5, 14.5), (1.5, 14.5)], 3.25, closed=True)))
     add('shield', 'upright', ('V', 0, 0, _shield_outline()))
     add('shield-check', 'upright', ('V', 0, 0, _shield_outline()),
-        ('G', 1, 0, [(5.625, 7.25), (7.25, 8.875), (10.25, 5.875)]))
+        ('G', 1, 0, [(5.625, 7.5), (7.25, 9.125), (10.25, 6.125)]))
     # A bolt in the body: a slot reads at 16 pt where a keyhole fills in.
     add('lock', 'upright',
         ('B', 0, 10, [(2, 6), (14, 6), (14, 15), (2, 15)]),
@@ -315,8 +339,8 @@ def draw(add):
         pivots=[(11, 5)],
     )
     add('eye', 'strip', ('V', 0, 0, _lens()), ('K', 0, 0, [(8, 8), (1.75, 0)]))
-    add('eye-off', 'strip', ('V', 0, 0, _lens()), ('K', 0, 0, [(8, 8), (1.75, 0)]),
-        ('X', 2, *SLASH[2:]))
+    # A shut eye has no pupil. The strike goes through its middle: half of it would hang on the strike as a dark lump.
+    add('eye-off', 'strip', ('V', 0, 0, _lens()), ('X', 2, *SLASH[2:]))
     add('zap', 'upright',
         ('B', 0, 4, [(10, 1), (2, 9.5), (6.5, 9.5), (6, 15), (14, 6.5), (9.5, 6.5)]),
     )
@@ -355,19 +379,20 @@ def draw(add):
         ('G', 1, 0, [(8, 9.5), (9.25, 8.25)]),
         pivots=[(8, 9.5), (8, 9.5)],
     )
+    back = geo.round_arrow(left=True)
     add('history', 'disc',
         # Time is turned back about hands that stand.
-        ('E', 1, 0, [(8, 8), (7, 7), (radians(144), radians(-295))]),
-        ('L', 1, 0, geo.barbs(1.75, 5.25, 3.5, -3.5)),
+        ('U', 1, 0, back[0]),
+        ('S', 1, 0, back[1]),
         ('L', 0, 0, [(8, 8), (9.95, 9.125)]),
-        ('L', 0, 0, [(8, 8), (8, 4.5)]),
+        ('L', 0, 0, [(8, 8), (8, 5)]),
         pivots=[(8, 8), (8, 8)],
     )
     add('alert-octagon', 'disc',
         ('B', 0, 6, [(15, 10.899494936611665), (10.899494936611665, 15), (5.100505063388335, 15), (1, 10.899494936611667), (1, 5.1005050633883355), (5.100505063388331, 1), (10.899494936611667, 1), (15, 5.10050506338833)]),
         *_bang(4.5, 8.5, 11.25, 1),
     )
-    add('shield-alert', 'upright', ('V', 0, 0, _shield_outline()), *_bang(4.5, 7.5, 10.25, 1))
+    add('shield-alert', 'upright', ('V', 0, 0, _shield_outline()), *_bang(4.75, 7.75, 10.5, 1))
     add('status-online', 'disc',
         ('E', 0, 0, [(8, 8), (7, 7), (-pi / 2, 2 * pi)]),
         ('K', 1, 0, [(8, 8), (3.5, 0)]),
@@ -416,16 +441,28 @@ def draw(add):
         solid=(tray, ('Q', 0, 0, seam), ('G', 1, 0, letter[3])))
     add('archive', 'tray', *_archive(), solid=(*_archive_solid(), ('G', 0, 0, [(6.75, 10.5), (9.25, 10.5)])))
     add('bell', 'upright', BELL, CLAPPER, pivots=[(8, 1.75)] * 2)
+    # The bell itself, with the strike over it. Its right foot runs into the strike and closes a small corner there. Open
+    # lines that end free of it are airier, and were another bell: the foot was seen to change as the strike was drawn.
     add('bell-off', 'upright', BELL, CLAPPER, ('X', 2, *SLASH[2:]),
         pivots=[(8, 1.75), (8, 12.5), (8, 8)])
     # It turns in the hand, about the middle of its grip.
     add('phone', 'square', ('V', 0, 0, _phone_outline()), pivots=[(7, 9)])
+    add('phone-down', 'strip', ('V', 0, 0, _phone_down()), pivots=[(8, 5.75)])
+    # The outline of the camera itself goes round and comes back to where it began, with the lens inside.
+    add('camera-switch', 'square',
+        # The floor is the arrow. It starts at the edge, so the head has long arms and the lens has air all round.
+        ('U', 0, 0, geo.fillet_chain([(1.75, 7.75), (1.75, 3.5), (5.2, 3.5), (6.2, 2), (9.8, 2), (10.8, 3.5), (14.25, 3.5), (14.25, 11.75), (3.15, 11.75)],
+                                     [0, 2, 0.5, 0.75, 0.75, 0.5, 2, 2, 0])),
+        ('L', 0, 0, geo.arrowhead((2.25, 11.75), 180, 2.5)),
+        ('K', 1, 0, [(8.25, 7.25), (1.75, 0)]),
+        pivots=[(8, 8), (8.25, 7.25)],
+    )
     add('video', 'strip',
-        ('B', 0, 8, [(1, 3), (9, 3), (9, 13), (1, 13)]),
-        ('U', 1, 0, geo.fillet_chain([(8.5, 6.25), (14.25, 3.75), (14.25, 12.25), (8.5, 9.75)], [0, 0.75, 0.75, 0])),
-        pivots=[(5, 8), (8.5, 8)],
-        solid=(('B', 0, 10, [(1, 3), (9, 3), (9, 13), (1, 13)]),
-               ('P', 1, 0, geo.clockwise_shell(geo.fillet_chain([(10, 6.25), (15, 3.25), (15, 12.75), (10, 9.75)], [0.5, 1, 1, 0.5], True)))),
+        ('B', 0, 8, [(1, 3), (9.5, 3), (9.5, 13), (1, 13)]),
+        ('U', 1, 0, geo.fillet_chain([(9, 6.25), (14.25, 3.75), (14.25, 12.25), (9, 9.75)], [0, 0.75, 0.75, 0])),
+        pivots=[(5.25, 8), (9, 8)],
+        solid=(('B', 0, 10, [(1, 3), (9.5, 3), (9.5, 13), (1, 13)]),
+               ('P', 1, 0, geo.clockwise_shell(geo.fillet_chain([(10.5, 6.25), (15, 3.25), (15, 12.75), (10.5, 9.75)], [0.5, 1, 1, 0.5], True)))),
     )
     add('bell-ring', 'upright', BELL, CLAPPER,
         ('E', 2, 0, [(8, 5.65), (7.25, 7.25), (radians(194), radians(20))]),

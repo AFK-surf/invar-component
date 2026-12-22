@@ -10,12 +10,12 @@ Shared skeletons, decided once and reused by every drawing below:
 - slash: the shared 45 degree slash of every -off drawing;
 - type: cap height from 2.5 to 13.5 on the centreline, one stroke throughout.
 """
-from math import asin, atan2, cos, degrees, sin, tan, pi, radians
+from math import asin, atan2, cos, degrees, sin, sqrt, tan, pi, radians
 
 import icon_cut as C
 from icon_cut import SLASH
-from icon_geom import (bearing, circle_circle_intersect, chain, circle_arc, circle_line_tangent, clockwise_shell, belt, valley,
-                       fillet_chain, line, polar, stadium, two_circle_tangent)
+from icon_geom import (arrowhead, bearing, circle_circle_intersect, chain, circle_arc, circle_line_tangent, clockwise_shell, belt, valley,
+                       fillet_chain, gear_from_circles, line, polar, stadium, two_circle_tangent)
 
 
 # ---------------------------------------------------------------- helpers
@@ -181,16 +181,6 @@ def _bar(x0, y0, x1, y1, r=1.25):
     return clockwise_shell(fillet_chain([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], r, True))
 
 
-def _cog(cx, cy, n, tip, root, half_tip, half_root):
-    """A gear of square teeth: four corners a tooth, eased by the renderer."""
-    out = []
-    for i in range(n):
-        a = radians(360 / n * i - 90)
-        for r, w in ((root, -half_root), (tip, -half_tip), (tip, half_tip), (root, half_root)):
-            out.append((cx + r * cos(a) - w * sin(a), cy + r * sin(a) + w * cos(a)))
-    return out
-
-
 def _tilt(pts, about, angle):
     """Turn a drawing about a point, clockwise in degrees."""
     c, s = cos(radians(angle)), sin(radians(angle))
@@ -204,15 +194,16 @@ def _text(odd, even):
         zip((2.75, 6.25, 9.75, 13.25), (odd, even, odd, even)))]
 
 
+# A strike half a unit nearer to the upper right, for what has a joint or a corner on the diagonal itself.
+HIGHER = 'X', 0, SLASH[2], [(2.875, 1.875), (13.625, 12.625)]
+
+
 def draw(add):
     # ------------------------------------------------------------ Files
-    # The turned corner is the one solid piece of the page. It ends inside the
-    # wall, so the page keeps its own round corners.
-    add('file', 'upright',
-        ('B', 0, 10, PAGE),
-        ('P', 0, 0, clockwise_shell(fillet_chain([(8.5, 1.25), (9.5, 1.25), (13.75, 5.5), (13.75, 6.5), (8.5, 6.5)], [0, 0, 0, 0, 1.5], True))),
-        solid=(('B', 0, 10, PAGE),),
-    )
+    # Every file is this one page, and what is on it says which. On a plain one that is its turned-down corner: with the
+    # corner only cut off, the page is the silhouette of `sim-card`. Beside words, code or a plus the fold would be one line
+    # too many (three whites under a pixel at 12), and they name the page as well as it does, so all four are equally grey.
+    add('file', 'upright', ('B', 0, 10, PAGE), C.fold(0, 8.25, 6.75, 13.25, 1.75))
     add('file-text', 'upright',
         ('B', 0, 10, PAGE),
         ('G', 1, 0, [(5.5, 6.75), (8.5, 6.75)]),
@@ -220,8 +211,8 @@ def draw(add):
     )
     add('file-code', 'upright',
         ('B', 0, 10, PAGE),
-        ('G', 1, 0, [(6.625, 6), (5.375, 8.25), (6.625, 10.5)]),
-        ('G', 2, 0, [(9.375, 6), (10.625, 8.25), (9.375, 10.5)]),
+        ('G', 1, 0, [(6.75, 6.25), (5, 8.25), (6.75, 10.25)]),
+        ('G', 2, 0, [(9.25, 6.25), (11, 8.25), (9.25, 10.25)]),
     )
     add('file-plus', 'upright',
         ('B', 0, 10, PAGE),
@@ -278,17 +269,18 @@ def draw(add):
     add('cloud', 'tray',
         ('V', 0, 0, _cloud()),
     )
-    # A 6-unit mouth in the base; the arrow rises through it into the cloud.
+    # A 6-unit mouth in the base; the arrow rises through it into the cloud, so far that its head is as large as any other
+    # and still clear of the two ends of the mouth.
     up = _cloud(0.75, ((5, 12.75, 0), (11, 12.75, 0)))
     add('cloud-upload', 'tray',
         ('T', 0, 0, [(x, y - 1.25) for x, y in up]),
-        ('L', 1, 0, [(8, 14.25), (8, 7.75)]),
-        ('L', 1, 0, [(6.25, 9.5), (8, 7.75), (9.75, 9.5)]),
+        ('L', 1, 0, [(8, 14.25), (8, 7.25)]),
+        ('L', 1, 0, arrowhead((8, 6.5), -90, 2.5)),
         pivots=[(8, 8), (8, 11)],
         solid=(('V', 0, 0, _cloud()),
                # A free arrow: a shaft that leaves the cloud would be a hairline under a bold head.
-               ('G', 1, 0, [(8, 10.75), (8, 6)]),
-               ('G', 1, 0, [(6, 8), (8, 6), (10, 8)])),
+               ('G', 1, 0, [(8, 11), (8, 6.5)]),
+               ('G', 1, 0, arrowhead((8, 5.75), -90, 2.5))),
     )
     # One meridian: two equal circle arcs make a lens whose tips meet the
     # poles at an open angle, so no sliver forms against the rim at any stroke.
@@ -368,13 +360,12 @@ def draw(add):
         ('B', 3, 8, [(9, 9), (15, 9), (15, 15), (9, 15)]),
         pivots=[(4, 4), (12, 4), (4, 12), (12, 12)],
     )
-    # A sheet and two V layers with one gap between them. Rounding makes the
-    # sheet's edges flatter than its points say: .4, the slope of the layers.
-    layer = lambda part, y: ('L', part, 0, [(1.75, y - 2.5), (8, y), (14.25, y - 2.5)])
+    # A sheet and the edge of the one under it. With a third there is no room for the white of the first. Rounding makes
+    # the sheet's edges flatter than its points say: one in two, the slope of the edge below.
     add('layers', 'tray',
-        ('B', 1, 3, [(1, 4.125), (8, 1), (15, 4.125), (8, 7.25)]),
-        layer(0, 10.375), layer(0, 14.25),
-        pivots=[(8, 12), (8, 4.125)],
+        ('B', 1, 4, [(1, 5.75), (8, 1.75), (15, 5.75), (8, 9.75)]),
+        ('L', 0, 0, [(1.75, 10.375), (8, 13.5), (14.25, 10.375)]),
+        pivots=[(8, 12), (8, 5.75)],
     )
     add('panel-left', 'tray',
         ('B', 0, 12, FRAME),
@@ -406,14 +397,12 @@ def draw(add):
         ('G', 1, 0, [(2, 5.75), (14, 5.75)]),
         ('G', 2, 0, [(6.25, 5.75), (6.25, 13)]),
     )
+    # The sister of `rows`. Three bars without a frame were three loose lines and read as a pause. The two lines stand on
+    # whole pixels at 16 points, and the white between them is two units and a half at least.
     add('columns', 'tray',
         ('B', 0, 12, FRAME),
         ('G', 1, 0, [(5.75, 3), (5.75, 13)]),
         ('G', 2, 0, [(10.25, 3), (10.25, 13)]),
-        # Three equal whites and three equal plates need lines of their own.
-        solid=(('B', 0, 12, FRAME),
-               ('G', 1, 0, [(5.5, 3), (5.5, 13)]),
-               ('G', 2, 0, [(10.5, 3), (10.5, 13)])),
     )
     add('rows', 'tray',
         ('B', 0, 12, FRAME),
@@ -423,8 +412,10 @@ def draw(add):
                ('G', 1, 0, [(2, 5.75), (14, 5.75)]),
                ('G', 2, 0, [(2, 10.25), (14, 10.25)])),
     )
+    # Three rows that are read one by one stand 4.5 apart, here and in the menu, the filter and the two orders. With the
+    # middle one on 8 its edges would fall between two pixels, and it alone would be soft.
     add('list', 'strip',
-        *[(k, part, 0, p) for i, y in enumerate((3.25, 8, 12.75))
+        *[(k, part, 0, p) for i, y in enumerate((3.75, 8.25, 12.75))
           for k, part, p in (('K', 0, [(2.25, y), (1.25, 0)]), ('L', i + 1, [(6, y), (14.25, y)]))],
     )
     add('monitor', 'tray',
@@ -478,9 +469,14 @@ def draw(add):
     add('moon', 'disc',
         ('M', 0, 0, [(8.5, 7.5), (6.75, 6.75), (0.2617993877991494, 4.1887902047863905), (13.273, 2.727), (6.75, 6.75), (3.4033920413889427, -2.0943951023931953)]),
     )
+    wheel = ('V', 0, 0, clockwise_shell(gear_from_circles(8, 8, 6, 7, 5.6, .5, 1.75)))
     add('settings', 'disc',
-        ('B', 0, 3, _cog(8, 8, 6, 7, 5.25, 1.75, 2.1)),
-        ('H', 0, 0, [(8, 8), (2.5, 0)]),
+        # It turns by one tooth, so every tooth is made of the same three circles. The valleys are wide and as deep as
+        # they can be: narrow ones make a flower of it, and deeper ones take the white between the rim and the hub, a
+        # unit even with the heavy pen. The hub is a line like the rim, round a hole that stays open there too.
+        wheel,
+        ('C', 0, 0, [(8, 8), (2.75, 0)]),
+        solid=(wheel, ('C', 0, 0, [(8, 8), (2.5, 0)])),
     )
     add('square-plus', 'square',
         ('A', 0, 14, [(1, 1), (15, 1), (15, 15), (1, 15)]),
@@ -548,13 +544,19 @@ def draw(add):
     # ------------------------------------------------------------ Media
     mic = [
         ('V', 0, 0, clockwise_shell(stadium((8, 3.75), (8, 6), 2.75))),
-        ('E', 0, 0, [(8, 6), (5.25, 5.25), (0, pi)]),
-        ('L', 0, 0, [(8, 11), (8, 14.25)]),
+        ('E', 0, 0, [(8, 6.25), (5.25, 5.25), (0, pi)]),
+        ('L', 0, 0, [(8, 11.25), (8, 14.25)]),
         ('L', 0, 0, [(6, 14.25), (10, 14.25)]),
     ]
     add('mic', 'upright', *((k, 1 if k == 'E' else part, side, pts) for k, part, side, pts in mic))
-    # The strike takes the foot of the cradle, so the post stands clear of what is left of it.
-    add('mic-off', 'upright', *mic[:2], ('L', 0, 0, [(8, 12.5), (8, 14.25)]), mic[3], SLASH)
+    # The strike lies a little nearer to the upper right than on most: so it passes the foot of the cradle, which runs
+    # into the post at a right angle as on the open microphone. On the middle it took that joint, and what was put in its
+    # place was a bend like the neck of a swan. The solid head is the half above the strike: of the other only a splinter
+    # was left.
+    gap = (C.AIR+C.PEN/2)*sqrt(2)
+    held = ('T', 0, 0, circle_arc(8, 6.25, 4.5, 180, 90)), ('L', 0, 0, [(8, 10.75), (8, 14.25)]), ('E', 0, 0, [*mic[1][3][:2], (0, radians(60))]), mic[3], ('X', 0, SLASH[2], [(3, 1.75), (13.75, 12.5)])
+    add('mic-off', 'upright', mic[0], *held,
+        solid=(*C.plates(0, C.ease(C.common(C.box(5.25, 1, 10.75, 9, [2.75, 2.75, 0, 0]), C.poly([(1.25+gap, 0), (15, 0), (15, 13.75-gap)], 0)), .25)), *held))
     add('volume', 'tray',
         _speaker(),
         *((k, i + 1, side, pts) for i, (k, _, side, pts) in enumerate((NEAR, FAR))),
@@ -586,8 +588,10 @@ def draw(add):
         dx=1,
     )
     add('pause', 'upright',
-        ('B', 0, 7, [(2, 1), (7, 1), (7, 15), (2, 15)]),
-        ('B', 1, 7, [(9, 1), (14, 1), (14, 15), (9, 15)]),
+        ('B', 0, 7, [(2, 1.5), (6.5, 1.5), (6.5, 14.5), (2, 14.5)]),
+        ('B', 1, 7, [(9.5, 1.5), (14, 1.5), (14, 14.5), (9.5, 14.5)]),
+        solid=(('B', 0, 6, [(2, 1.5), (6, 1.5), (6, 14.5), (2, 14.5)]),
+               ('B', 1, 6, [(10, 1.5), (14, 1.5), (14, 14.5), (10, 14.5)])),
     )
     add('camera', 'tray',
         ('B', 0, 10, [(1, 3.5), (4.75, 3.5), (5.75, 2), (10.25, 2), (11.25, 3.5), (15, 3.5), (15, 14), (1, 14)]),
@@ -611,12 +615,12 @@ def draw(add):
     # The strike is the lower edge of what is left of the lens: an edge of its own
     # would run beside it and close the white between them.
     add('video-off', 'strip',
-        ('A', 0, 8, [(9, 8.5), (9, 3), (1, 3), (1, 13), (8.5, 13)]),
-        ('U', 1, 0, fillet_chain([(8.5, 6.25), (14.25, 3.75), (14.25, 10.75), (12.5, 12.5)], [0, 0.75, 0.75, 0])),
+        ('A', 0, 8, [(9.5, 9), (9.5, 3), (1, 3), (1, 13), (8.5, 13)]),
+        ('U', 1, 0, fillet_chain([(9, 6.25), (14.25, 3.75), (14.25, 10.75), (12.5, 12.5)], [0, 0.75, 0.75, 0])),
         SLASH,
-        pivots=[(5, 8), (8.5, 8)],
-        solid=(('B', 0, 10, [(1, 3), (9, 3), (9, 13), (1, 13)]),
-               ('P', 1, 0, clockwise_shell(fillet_chain([(10, 6.25), (15, 3.25), (15, 12.75), (10, 9.75)], [0.5, 1, 1, 0.5], True))),
+        pivots=[(5.25, 8), (9, 8)],
+        solid=(('B', 0, 10, [(1, 3), (9.5, 3), (9.5, 13), (1, 13)]),
+               ('P', 1, 0, clockwise_shell(fillet_chain([(10.5, 6.25), (15, 3.25), (15, 12.75), (10.5, 9.75)], [0.5, 1, 1, 0.5], True))),
                SLASH),
     )
     add('music', 'square',
@@ -675,7 +679,8 @@ def draw(add):
     ess = chain(circle_arc(*top_c, bowl, 330, bearing(top_c, a)), line(a, b), circle_arc(*low_c, bowl, bearing(low_c, b), 150))
     add('doc-strike', 'letter',
         ('U', 0, 0, ess),
-        ('S', 0, 0, [(2.75, 8), (13.25, 8)]),
+        # As high as the bar of the heading beside it, where both its edges are on a pixel.
+        ('S', 0, 0, [(2.75, 7.75), (13.25, 7.75)]),
     )
     add('doc-heading', 'letter',
         ('S', 0, 0, [(4.25, 2.75), (4.25, 13.25)]),
@@ -731,3 +736,17 @@ def draw(add):
                           ('G', 0, 0, [(a, 3), (a, 11.25)]),
                           ('G', 0, 0, [(b, 5), (b, 13)]))
     add('map', 'square', *folds(5.75, 10.25), solid=folds(5.5, 10.5))
+    # The camera, off. The body is wider than high, so the strike lies half a unit higher than on the others: that way it
+    # ends in the bend of the lower right corner and the two run into one line. Of the lens the outline keeps the part
+    # below the strike, in the place it has on the camera and with air all round. The other half stood on the strike and
+    # left no white between them. The body is two open lines: the left wall ends straight below the strike, where the
+    # corner of a closed one left a hook. The solid has the whole body and the whole lens, each cut in two.
+    off = ('B', 0, 10, [(1, 3.5), (4.75, 3.5), (5.75, 2), (10.25, 2), (11.25, 3.5), (15, 3.5), (15, 14), (1, 14)])
+    add('camera-off', 'square',
+        ('A', 0, 10, [(1, 4.25), (1, 14), (12.5, 14)]),
+        ('A', 0, 10, [(3.5, 3.5), *off[3][1:7], (12.5, 14)]),
+        ('E', 1, 0, [(8, 8.25), (3, 3), (radians(80), radians(110))]),
+        HIGHER,
+        pivots=[(8, 8.25), (8, 8.25)],
+        solid=(off, ('C', 1, 0, [(8, 8.25), (3.25, 0)]), HIGHER),
+    )

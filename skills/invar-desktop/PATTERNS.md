@@ -509,7 +509,7 @@ pub fn AgentChat(
   let field = ui::Field::new()
   let mode = signals::signal(0)
   let scroller = desktop_ui::MessageScrollerHost::new()
-  let modes = [desktop_ui::ComposerMode::new("sparkles", "Plan"), desktop_ui::ComposerMode::new("code", "Build")]
+  let modes = [desktop_ui::ComposerMode::new("doc-checklist", "Plan"), desktop_ui::ComposerMode::new("code", "Build")]
   let turn_of = fn(key : String) -> Option[Turn] {
     for t in turns() {
       if t.key == key {

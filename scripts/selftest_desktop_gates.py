@@ -693,12 +693,20 @@ def test_icon_cut():
     assert "ladder" in probe("V",geo.fillet_chain(square,2.6,True))
     assert "ladder" in probe("C",[(8,8),(6.9,0)])
     assert "tangent" in probe("U",geo.chain(geo.circle_arc(8,8,3,180,270),geo.line((8,5),(12,6))))
+    # Half a disc has two points where its flat side meets the round one, and no name is excused from easing them.
+    from icon_cut import box, common, disc, ease, plates
+    half=common(disc(7.5,8,3.75),box(7.5,0,16,16,0))
+    states=[n for n in gen.masters() if n.startswith("status-")]
+    refused=lambda shape: [n for n in states if n!="status-alert" and quality.cut(n,dict(parts=list(plates(1,shape))))]
+    assert "status-busy" in refused(half) and "status-stalled" in refused(half)
+    assert not refused(ease(half,.5))
     # A polygon of true corners is a drawing. One of shallow turns fakes a round.
     ring=lambda n,r: [geo.polar(8,8,r(i),360*i/n) for i in range(n)]
     built=lambda pts: quality.construction("probe",dict(parts=[("B",0,3,pts)]))["violations"]
     assert built(ring(16,lambda i:7)) and built(ring(24,lambda i:7-i%3*.1))
-    cog=[p for g in [gen.masters()["settings"]] for p in g["parts"][0][3]]
-    assert len(cog)==24 and not built(cog)
+    # A wheel with square teeth is one, too: four corners a tooth, and all of them real.
+    cog=[geo.polar(8,8,r,60*i+a) for i in range(6) for r,a in ((5.25,-27),(7,-16),(7,16),(5.25,27))]
+    assert not built(cog)
     # Wheels on a belt join on tangents, whether they turn the same way or not.
     left,right=(4.5,5,3.5),(11.5,5,3.5)
     notch=geo.valley(left[:2],3.5,right[:2],3.5,.75,-1)
@@ -715,6 +723,7 @@ def test_icon_cut():
 def test_icon_plates():
     from math import dist
     import icon_cut as ic
+    import icon_geom as geo
     import icon_quality as quality
 
     near=lambda a,b: abs(a-b) < 1e-6
@@ -749,6 +758,27 @@ def test_icon_plates():
     # The outline of an object is not its solid.
     slab=lambda shape: quality.slab("probe",dict(parts=list(ic.plates(0,shape))))
     assert slab(ic.box(2,2,14,14)) and not slab(ic.box(1,5,15,10)) and not slab(ic.cut(ic.box(2,2,14,14),ic.disc(8,8,4)))
+    # A struck icon keeps at every pen what the usual one leaves beside the strike, and no dot is cut in two.
+    struck=lambda *row: quality.struck(dict(parts=[row,ic.SLASH]))
+    assert struck("K",0,0,[(8,8),(1.75,0)]) and struck("E",0,0,[(8,6),(4.5,4.5),(0,3.1416)])
+    assert not struck("E",0,0,[(8,6),(5.25,5.25),(0,3.1416)])
+    # No part of a mark is thinner beside a heavy pen.
+    mark=lambda wide,dot: quality.thicker(dict(parts=[("I",1,wide,[(8,6),(8,8)]*3),("O",1,0,[(8,11),(1,0),(8,11),(dot,0)])],solid=[]))
+    assert mark(1.25,1) and mark(1.5,.75) and not mark(1.5,1)
+    # What goes round stays in the box, the arms of its head too.
+    head=lambda x,y,a: quality.orbit(dict(parts=[("L",0,0,[(x-a,y),(x,y),(x,y-a)])],pivots=[]))
+    assert head(13,4.25,2.5) and not head(11.7,4.3,2.25)
+    # An arrow head has white in its mouth. On a ring that bends into it one side is narrower than the other.
+    arrow=lambda reach,way=0: quality.heads(dict(parts=[("L",0,0,[(2,8),(13.6,8)]),("L",0,0,geo.arrowhead((14.25,8),way,reach))]))
+    assert arrow(2) and not arrow(2.5) and not arrow(1.5,180)
+    # Its line stops before the tip: a square end at the tip pokes out beside the point.
+    assert "square" in quality.heads(dict(parts=[("L",0,0,[(2,8),(14.25,8)]),("L",0,0,geo.arrowhead((14.25,8),0))]))[0]
+    ring=geo.circle_arc(8,8,6.25,36,315)
+    bent=("L",0,0,geo.arrowhead(ring[-1],45,3.5/2**.5))
+    assert quality.heads(dict(parts=[("U",0,0,ring),bent])) and not quality.heads(dict(parts=[(op,0,0,p) for op,p in zip("US",geo.round_arrow())]))
+    # A strike that passes near the corner of a box finds no crumb there: the walls end where they meet.
+    box=("B",0,10,[(1,3.5),(15,3.5),(15,14),(1,14)])
+    assert not quality.struck(dict(parts=[box,("X",0,1.,[(2.875,1.875),(13.625,12.625)])]))
 
     probe=lambda *shapes: " ".join(quality.air(dict(parts=list(ic.plates(0,*shapes)),solid=[])))
     left=ic.box(1,1,7,15)
@@ -776,6 +806,7 @@ def test_icon_plates():
 
 def test_icon_ends():
     import icon_cut as ic
+    import icon_geom as geo
     import icon_place
     from icon_place import held
     import icon_quality as quality
@@ -840,6 +871,10 @@ def test_icon_ends():
     long=ic.shell(0,ic.box(2,4,14,12))
     assert "beside itself" in said("Twist",drawn(*long))[0] and not said("Twist",drawn(*body))
     assert not said("Spin(180.0)",drawn(*long))
+    # The renderer pulls a rounded wheel back to the reach of its points, so it is measured as it is drawn.
+    teeth=[p for a in range(0,360,60) for p in geo.spin(((6,2.75),(6,1),(10,1),(10,2.75)),a)]
+    assert "beside itself" in said("Spin(120.0)",drawn(("B",0,3,teeth)))[0] and not said("Spin(120.0)",drawn(("B",0,3,geo.reaching(teeth,3))))
+    assert "its hinge" in said("Spin(180.0)",drawn(*long,pivots=[(8,8.04)]))[0]
     assert said("Pulse",drawn(*body,*mark(3.75))) and not said("Pulse",drawn(*body,*mark(2.5)))
     # A line on an object is carved out of the body, and drawn with the pen where there is none.
     kinds=[op for op,*_ in quality.carved([*body,("G",0,0,[(5,8),(11,8)]),("G",0,0,[(0,1),(0,15)])])]

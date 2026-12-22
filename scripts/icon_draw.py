@@ -9,7 +9,7 @@ overview picture (needs numpy and OpenCV too) and names the icons that differ.
 import math
 
 from icon_geom import clockwise_shell
-from icon_quality import HEAVIEST, PEN, cubic, segment, within
+from icon_quality import HEAVIEST, HOLDS, PEN, brought, cubic, heavier, segment, strike_air, within
 
 LIGHTEST = 1.
 RATIO, RUNG = .25, .25  # corner radius of a frame against its side, one step of the radius ladder
@@ -157,6 +157,39 @@ def arcs(op, pts, half, closed):
     return out[:-1] if closed else out+([pts[-1]] if leg else [])
 
 
+def barred(area, by):
+    """A level or upright bar whose long sides move in by `by` while its tips stay: `invar_bar`."""
+    import numpy as np
+    from shapely import transform
+    x0, y0, x1, y1 = area.bounds
+    centre, reach = ((x0+x1)/2, (y0+y1)/2), ((x1-x0)/2, (y1-y0)/2)
+    thick = min(reach)
+    if not by or thick <= by:
+        return area
+    k = 1-by/thick
+
+    def moved(points):
+        out = points.copy()
+        for axis in (0, 1):
+            d, end = points[:, axis]-centre[axis], reach[axis]-thick
+            tip = abs(d) > end
+            out[tip, axis] = centre[axis]+(d*k if end <= 0 else np.sign(d)*(reach[axis]-(reach[axis]-abs(d))*k))[tip]
+        return out
+    return transform(area, moved)
+
+
+def slimmed(area, side, pen, solid):
+    """What a plate does as the pen changes: `invar_slim`, or what its `side` says (`HOLDS`, `BAR`)."""
+    thin = (PEN-pen)/2
+    if side:
+        return barred(area, (side-HOLDS)*thin)
+    if thin <= 0 or solid:
+        return area
+    # A mass beside a hairline gives up twice what a line does, a slim one little of its own width.
+    across = 4*area.area/area.length
+    return area.buffer(-min(2*thin, across*(.2 if across > 2.5 else .125)), join_style="mitre")
+
+
 def drawn(drawing, solid=False, pen=PEN):
     """The ink of one icon as an area."""
     from shapely import LineString, Point, Polygon
@@ -184,10 +217,14 @@ def drawn(drawing, solid=False, pen=PEN):
         inner = interior_run((op, part, side, pts), runs) or getattr(side, "crown", 1) == 0
         pts = reached(op, side, pts, pen, drawing["family"])
         if op in "KD":
-            r = max(pts[1][0], half)
-            fill(Point(pts[0]).buffer(r, 64))
+            r = pts[1][0]
+            if pen < PEN and not (solid and body) and not plates.contains(Point(pts[0])):  # a disc gives up what a line does
+                r = max(r-(PEN-pen)/2, min(r, 1.))
+            fill(Point(pts[0]).buffer(max(r, half*1.25 if pen > PEN and r > PEN/2 else half), 64))
             continue
-        if inner and op not in "BCVHM":
+        if op == "C" and not inner and not solid and pen > PEN and pts[1][0] <= 2.75:  # a small ring grows, or its hole closes
+            pts = [pts[0], (pts[1][0]+(pen-PEN)/2, 0)]
+        if inner and op not in "BCVHMP":  # a line draws in as it gets thicker, a mass keeps its size
             pts = shrunk(op, pts, half-PEN/2)
         if op in "CH":
             r = pts[1][0]
@@ -197,7 +234,9 @@ def drawn(drawing, solid=False, pen=PEN):
                 line = wall(op, side, pts, pen)
                 strokes.append(line+line[:1])
         elif op == "P":
-            fill(Polygon(curve(clockwise_shell(pts))).buffer(0))
+            area = Polygon(curve(clockwise_shell(pts))).buffer(0)
+            hole = not side and plates.contains(Point(pts[0]))
+            fill(area if hole else slimmed(area, side, pen, solid and body))
         elif op in "BVM":
             line = wall(op, side, pts, pen) if op != "M" else arcs(op, pts, half, True)
             if solid:
@@ -217,14 +256,14 @@ def drawn(drawing, solid=False, pen=PEN):
                 line = [(a+(x-a)*c-(y-b)*d, b+(x-a)*d+(y-b)*c) for x, y in line]
             strokes += fitted([line], side, pen, True) if op == "E" and side else [line]
         elif op in "IO":  # a mark with a second place for the bolder pens
-            tight = not solid and pen > PEN
-            k = 4 if tight and op == "I" else 2 if tight else 0
+            way = 0 if solid else heavier(pen)
+            mix = lambda a, b: tuple(u+(v-u)*way for u, v in zip(a, b))
             if op == "O":
-                fill(Point(pts[k]).buffer(max(pts[k+1][0], half), 64))
-            elif tight or solid:
-                fill(LineString(pts[k:k+2]).buffer((side if tight else pen)/2, 32))
+                (x, y), (r, _) = mix(pts[0], pts[2]), mix(pts[1], pts[3])
+                fill(Point(x, y).buffer(r, 64))
             else:
-                strokes.append(pts[:2])
+                line = [mix(a, b) for a, b in zip(pts[:2], pts[4:])]
+                fill(LineString(line).buffer((PEN+(side-PEN)*way if way else pen)/2, 32))
         elif op in "XZJ":
             carve()
             if op == "Z":
@@ -249,8 +288,7 @@ def drawn(drawing, solid=False, pen=PEN):
             line = list(pts) if op in "LSG" else curve(pts)
             strokes += fitted([line], side, pen) if op == "U" and side else [line]
     carve()
-    count = 1+max(p[1] for p in drawing["parts"])
-    if strokes and count == 1 and all(k in "LSEUTY" and not (k == "U" and s) for k, _, s, _ in drawing["parts"]+drawing["solid"]):
+    if strokes and brought(drawing):
         strokes = fitted(strokes, span, pen)
     return unary_union([plates, *(LineString(s).buffer(half, 32) for s in strokes)])
 
@@ -259,6 +297,7 @@ def struck(op, pts, side, pen, solid, body, strokes, plates):
     """`invar_clip`: a strike keeps the outline on its left as far as its own axis and leaves air on the right."""
     from shapely import LineString, Polygon
     a, b = pts[:2]
+    side = side if op == "J" else strike_air(pen, side)
     length = math.dist(a, b)
     ux, uy = (b[0]-a[0])/length, (b[1]-a[1])/length
     left = lambda p: (p[0]-a[0])*uy-(p[1]-a[1])*ux

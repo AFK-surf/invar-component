@@ -54,13 +54,6 @@ def toward(a, b, d):
     return _p(a[0] + (b[0] - a[0]) * d / l, a[1] + (b[1] - a[1]) * d / l)
 
 
-def chevron_at(tip, heading, leg, spread):
-    """Open chevron whose tip points along heading (radians)."""
-    back = heading + pi
-    return [_p(tip[0] + leg * cos(back + spread), tip[1] + leg * sin(back + spread)), _p(*tip),
-            _p(tip[0] + leg * cos(back - spread), tip[1] + leg * sin(back - spread))]
-
-
 def joined(*pieces, closed=True):
     """Join circular pieces end to start, bridging any gap with a straight run."""
     runs = []
@@ -133,20 +126,23 @@ def draw(add):
         ('G', 1, 0, [(9, 9.5), (11, 9.5)]),
         pivots=[(8, 8), (10, 9.5)],
     )
-    # Body, head and legs. A seam down the back and feelers were four more
-    # strokes in a 7-unit shell. The round head meets the back nearly square on,
-    # so no needle of white is left beside it, and the legs mirror each other.
-    def head(chin):
-        return C.common(C.disc(8, 4.75, 2.25), C.box(0, 0, 16, chin, 0))
-    legs = [('L', 1 if s < 0 else 2, 0, [(8 + s * a, y), (8 + s * b, z)]) for s in (-1, 1)
-            for a, y, b, z in ((3.75, 7.75, 6.25, 6), (3.75, 10.25, 6.25, 10.25), (3.75, 12.75, 6.25, 14.25))]
-    add('bug', 'square',
-        ('V', 0, 0, shell(G.stadium((8, 9.25), (8, 11), 4))), *C.plates(0, C.ease(head(6.25), .25)), *legs,
-        solid=(*C.plates(0, C.ease(head(5.5), .5), C.ease(C.common(C.round_((8, 9.25, 4), (8, 11, 4)), C.box(0, 6.5, 16, 16, 0)), .25)), *legs),
-    )
-    # Git family: rings at the corners of the 14 frame, every connector
-    # welded into the rings it joins, so each drawing is one piece. The branch
-    # leaves the trunk half way: the white over it is the white under it.
+    # A shell, a head and three pairs of legs, all in the pen. The head is an
+    # arch on the shell: solid, it was the darkest spot of a column and ran
+    # together with the front legs, and with feelers in its place the bug was
+    # a tick. The arch is a circle as far as the shell, with a unit of
+    # white in it: with straight sides it was a padlock. The legs spread as they go out, or their whites close with a
+    # heavy pen.
+    back = C.round_((8, 9.25, 4), (8, 11, 4))
+    limbs = [('L', part, 0, [(8 + s * a, y), (8 + s * 6.25, z)]) for part, s in ((1, -1), (2, 1))
+             for a, y, z in ((3.5, 7.75, 5.75), (3.75, 10.25, 10.25), (3.5, 12.75, 14.25))]
+    face = ('U', 0, 0, G.circle_arc(8, 5, 2.25, 158, 382))
+    add('bug', 'square', *C.shell(0, back), face, *limbs,
+        solid=(*C.plates(0, C.ease(C.cut(back, C.bar((8, 8.5), (8, 16))), .25)), face, *limbs))
+    # Git family: rings of one size at the corners of a square, every
+    # connector welded into the rings it joins, so nothing hangs loose. The
+    # branch leaves the trunk half way: the white over it is the white under
+    # it. A frame wider than it is high gives an arrow more air, but in a
+    # column these were wider than every icon over and under them.
     near, far = 3.75, 12.25
     a, b, c, d = (near, near), (far, near), (near, far), (far, far)
     TRUNK = ('L', 0, 0, [(near, near + WELD), (near, far - WELD)])
@@ -164,8 +160,9 @@ def draw(add):
         ('C', 0, 0, [c, (NODE, 0)]),
         TRUNK,
         ('C', 0, 0, [d, (NODE, 0)]),
-        ('U', 0, 0, G.fillet_chain([(far, far - WELD), (far, 4.25), (8.25, 4.25)], [1.5])),
-        ('L', 0, 0, chevron_at((8.25, 4.25), pi, 2.5, pi / 4)),
+        # Its tip stands level with the middle of the ring it asks for, and its arms end a unit from the line behind them.
+        ('U', 0, 0, G.fillet_chain([(far, far - WELD), (far, near), (8.65, near)], [1.5])),
+        ('L', 0, 0, G.arrowhead((7.75, near), 180, 2.25)),
     )
     # Two names, one drawing, so they move alike as well.
     for name in ('git-pull-request', 'git-pr'):
@@ -206,10 +203,11 @@ def draw(add):
         ('Q', 0, 0, G.circle_arc(4.25, 9.25, 1.25, -90, 0)),
         ('Q', 0, 0, G.circle_arc(11.75, 9.25, 1.25, 180, 270)),
     )
-    # Two pins a side. The die is one solid square: a ring there has no core.
+    # Two pins a side. The die is one solid square: a ring there has no core. It is two pens wide and leaves as much air
+    # round it as the frame is thick with a heavy pen: a wider one and its frame ran into a knot.
     add('cpu', 'square',
         ('B', 0, 10, [(3, 3), (13, 3), (13, 13), (3, 13)]),
-        ('P', 1, 0, shell(G.fillet_chain([(6.25, 6.25), (9.75, 6.25), (9.75, 9.75), (6.25, 9.75)], 1, closed=True))),
+        ('P', 1, 0, shell(G.fillet_chain([(6.5, 6.5), (9.5, 6.5), (9.5, 9.5), (6.5, 9.5)], .75, closed=True))),
         *[('L', 0, 0, p) for q in (6, 10) for p in (
             [(q, 1.75), (q, 3)], [(q, 14.25), (q, 13)], [(1.75, q), (3, q)], [(14.25, q), (13, q)])],
     )
@@ -227,14 +225,15 @@ def draw(add):
     add('wrench', 'square', ('V', 0, 0, wrench()), pivots=[(10, 6)])
     # One square piece, left and bottom edges straight, a round tab from
     # the middle of the top and of the right edge, each standing a little
-    # proud so its neck reads; corners all on one radius.
-    def puzzle(edge=4.25, tab=2.25, neck=0.75, mid=6.75):
+    # proud so its neck reads; corners all on one radius. The tabs sit left of and below the middle of their edges, so
+    # the corner between them is a corner like the others and not a step.
+    def puzzle(edge=4, tab=2, neck=0.75, mid=6, corner=2):
         # A neck wheel rests on the edge and touches the tab from outside.
         reach = ((tab + neck) ** 2 - (edge - neck - 1 - tab) ** 2) ** 0.5
         top = [(mid - reach, edge - neck, -neck), (mid, 1 + tab, tab), (mid + reach, edge - neck, -neck)]
         side = [(16 - y, 16 - x, r) for x, y, r in reversed(top)]
-        return G.belt((3.25, edge + 2.25, 2.25), *top, (14.75 - edge, edge + 1.25, 1.25), *side,
-                      (13.75 - edge, 12.75, 2.25), (3.25, 12.75, 2.25))
+        left, right, over, under = 1 + corner, 16 - edge - corner, edge + corner, 15 - corner
+        return G.belt((left, over, corner), *top, (right, over, corner), *side, (right, under, corner), (left, under, corner))
     add('puzzle', 'square',
         ('V', 0, 0, puzzle()),
     )
@@ -334,8 +333,8 @@ def draw(add):
         k = 14.25 - end[1]
         return joined(bend, G.line(end, (end[0] - side * k, 14.25)), closed=False)
     add('merge', 'square',
-        ('L', 0, 0, [(8, 1.75), (8, 7.5)]),
-        ('L', 0, 0, chevron_at((8, 1.75), -pi / 2, 3.25, pi / 4)),
+        ('L', 0, 0, [(8, 2.65), (8, 7.5)]),
+        ('L', 0, 0, G.arrowhead((8, 1.75), -90)),
         ('U', 0, 0, merge_arm(1)),
         ('U', 0, 0, merge_arm(-1)),
     )
@@ -344,10 +343,10 @@ def draw(add):
         ('C', 0, 0, [a, (NODE, 0)]),
         ('C', 0, 0, [c, (NODE, 0)]),
         TRUNK,
-        ('U', 0, 0, G.fillet_chain([(near, 8.25), (12.25, 8.25), (12.25, 7.25)], [1.0])),
-        ('L', 1, 0, [(10.75, 3.25), (13.75, 3.25)]),
-        ('L', 1, 0, [(12.25, 1.75), (12.25, 4.75)]),
-        pivots=[(8, 8), (12.25, 3.25)],
+        ('U', 0, 0, G.fillet_chain([(near, 8.25), (far, 8.25), (far, 7.25)], [1.0])),
+        ('L', 1, 0, [(far - 1.5, 3.25), (far + 1.5, 3.25)]),
+        ('L', 1, 0, [(far, 1.75), (far, 4.75)]),
+        pivots=[(8, 8), (far, 3.25)],
     )
     add('network-off', 'square',
         ('K', 0, 0, [(8, 2.75), (1.75, 0)]),
@@ -358,14 +357,11 @@ def draw(add):
         ('L', 1, 0, [(10.75, 10.75), (14.25, 14.25)]),
         ('L', 1, 0, [(10.75, 14.25), (14.25, 10.75)]),
     )
-    # Three columns hung from one top line, each its own part; the corner
-    # radius reaches half the width, so they read as stadia at R3.
-    # Columns of cards are solid. Outlined, each is two walls round a slit.
-    # Columns are thick strokes hung from one line.
-    add('kanban', 'square',
-        *[('P', i, 0, shell(G.fillet_chain([(x, 1.5), (x + 2.5, 1.5), (x + 2.5, y), (x, y)], 1, closed=True)))
-          for i, (x, y) in enumerate(((1.75, 14.5), (6.75, 9.5), (11.75, 12)))],
-    )
+    # Three columns hung from one top line, each its own part. They are lines
+    # of the pen, as in `list`, with which the board shares a switch: a third
+    # thicker they made it the bold one of the two. The short ones end two units
+    # apart, so that the board does not hang from its upper half.
+    add('kanban', 'square', *[C.pen((x, 2.25), (x, y), part=i) for i, (x, y) in enumerate(((2.25, 13.75), (8, 9.75), (13.75, 11.75)))])
     # Not started: the ring alone in eight dashes, the count and the share of a
     # list's own mark. The air between two is a pen and a quarter wide.
     add('backlog', 'disc', *[
@@ -373,8 +369,8 @@ def draw(add):
     ])
     # A centre dot tells the cycle from refresh.
     add('cycle', 'disc',
-        *[('T', 0, 0, arc) for arc in G.chase()[0]],
-        *[('L', 0, 0, head) for head in G.chase()[1]],
+        *[('U', 0, 0, arc) for arc in G.chase()[0]],
+        *[('S', 0, 0, head) for head in G.chase()[1]],
         ('K', 0, 0, [(8, 8), (1.0, 0)]),
     )
     # A funnel narrowing to a spout, and what passes through below it.
@@ -468,8 +464,8 @@ def draw(add):
         ('L', 0, 0, [(14.25, 8), (12.75, 8)]),
     )
     add('sprint', 'tray',
-        ('L', 1, 0, [(5.75, 8), (14.25, 8)]),
-        ('L', 1, 0, chevron_at((14.25, 8), 0, 4.25, pi / 4)),
+        ('L', 1, 0, [(5.75, 8), (13.35, 8)]),
+        ('L', 1, 0, G.arrowhead((14.25, 8), 0, 3)),
         ('L', 0, 0, [(1.75, 5.25), (5.25, 5.25)]),
         ('L', 0, 0, [(2.75, 10.75), (6.5, 10.75)]),
     )

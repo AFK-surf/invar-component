@@ -319,20 +319,35 @@ RUNG = .25
 CORNERS = {
     "home": "door sill", "save": "slot sill", "trash": "handle on its lid", "clipboard": "clip seat",
     "status-alert": "crossing bars", "calendar": "header edge", "credit-card": "stripe",
-    "file": "turned corner", "sidebar-left": "pane edge",
+    "sidebar-left": "pane edge",
     "sidebar-right": "pane edge", "chart-pie": "centre of the disc", "braces": "point",
-    "doc-quote": "point", "doc-list-ordered": "foot of the numeral", "status-busy": "half disc",
-    "status-stalled": "half disc", "circle-user": "shoulders on the rim", "square-user": "shoulders on the rim",
+    "doc-quote": "point", "doc-list-ordered": "foot of the numeral", "circle-user": "shoulders on the rim", "square-user": "shoulders on the rim",
     "tent": "open door", "pill": "two halves", "backpack": "pocket on the floor", "calendar-plus": "header edge",
     "calendar-check": "header edge", "gift": "knot of the ribbon", "calendar-minus": "header edge",
 }
 
 
+LIGHTEST = 1.  # the pen of the light setting
 PEN = 1.5
 HEAVIEST = 2.  # the pen of the bold setting
 TIP = .5
 AIR = .75  # between two plates
 RIM = .75  # between a mark and the frame around it
+# What the renderer does as the pen changes. The `side` of a plate (`P`) says it: 0 leaves the plate to the general rule,
+# that a mass beside a hairline loses a little on every side.
+HOLDS = 1.  # the plate keeps its size at every pen: a state is one mark, however thick the lines beside it are
+BAR = 1+4/3  # a bar that stands for a line, four thirds of the pen thick: it gets thicker and thinner with it, never longer
+
+
+def heavier(pen):
+    """How far a mark is on the way from its usual form to the one for the heaviest pen."""
+    return min(1.,max(0.,(pen-PEN)/(HEAVIEST-PEN)))
+
+
+def strike_air(pen, gap=1.):
+    """The white beside a strike (`invar_strike_gap`). A thicker pen takes half of what it gains out of it, or the strike
+    and its white together swallow the thin parts beside them."""
+    return min(gap,max(.75*gap,1.75*gap-pen/2))
 
 
 def box(loop):
@@ -617,13 +632,182 @@ def trace(op, pts):
     return out+[tuple(path[-1])]
 
 
-def lands(drawing, part, angle):
-    """Whether a part turned about its hinge by this angle lies on itself again, and how far off it is if not."""
-    points = [p for op,q,_,pts in drawing["parts"] if q == part for p in trace(op,pts)]
-    cx,cy = (drawing["pivots"] or [(8,8)]*(part+1))[part]
-    c,s = math.cos(math.radians(angle)),math.sin(math.radians(angle))
-    turned = [(cx+(x-cx)*c-(y-cy)*s,cy+(x-cx)*s+(y-cy)*c) for x,y in points]
-    return max(min(math.dist(p,q) for q in points) for p in turned)
+def nib(op, pts, pen):
+    """The axis of a line as this pen draws it. A line has it where it is written, a closed shape and an open ring have
+    their outer edge there, so their axis lies half a pen further in."""
+    if op in "CHE":
+        (cx,cy),(r,_) = pts[:2]
+        return trace(op,[(cx,cy),(r-(pen-PEN if op == "E" else pen)/2,0),*pts[2:]])
+    line = trace(op,pts)
+    if op not in "ABV":
+        return line
+    if op in "AB":
+        return _inset(pts,pen/2,op == "B")
+    step = [_sub(b,a) for a,b in zip(line,line[1:]) if math.dist(a,b) > 1e-9]
+    foot = [a for a,b in zip(line,line[1:]) if math.dist(a,b) > 1e-9]
+    turn = 1 if sum(_cross(a,b) for a,b in zip(foot,foot[1:]+foot[:1])) > 0 else -1
+    return [(x-v*turn*pen/2/math.hypot(u,v),y+u*turn*pen/2/math.hypot(u,v)) for (x,y),(u,v) in zip(foot,step)]
+
+
+def _inset(pts, by, closed):
+    """The edges of a box moved in by `by`, each as far as it meets the next: left at their own length they run on past the
+    corner, and a strike that passes near it finds a crumb there which is not in the drawing."""
+    turn = 1 if sum(_cross(a,b) for a,b in zip(pts,pts[1:]+pts[:1])) > 0 else -1
+    edges = []
+    for a,b in zip(pts,pts[1:]+pts[:1] if closed else pts[1:]):
+        u,v = _sub(b,a)
+        n = turn*by/math.hypot(u,v)
+        edges.append(((a[0]-v*n,a[1]+u*n),(u,v)))
+    def meet(one, two):
+        (p,d),(q,e) = one,two
+        way = _cross(d,e)
+        t = _cross(_sub(q,p),e)/way if abs(way) > 1e-9 else 0.
+        return p[0]+d[0]*t,p[1]+d[1]*t
+    ends = [meet(a,b) for a,b in zip(edges,edges[1:])]
+    if closed:
+        ends = [meet(edges[-1],edges[0]),*ends]
+        ends.append(ends[0])
+    else:
+        (p,_),(q,d) = edges[0],edges[-1]
+        ends = [p,*ends,(q[0]+d[0],q[1]+d[1])]
+    return [cubic((a,a,b,b),t/16) for a,b in zip(ends,ends[1:]) for t in range(16)]+([] if closed else ends[-1:])
+
+
+def severed(op, pts, pen, strike):
+    """The length of every piece that a strike leaves of a line on its clear side."""
+    _,_,gap,(a,b) = strike
+    way = _sub(b,a)
+    line = nib(op,pts,pen)
+    line = [cubic((p,p,q,q),t/4) for p,q in zip(line,line[1:]) for t in range(4)]+line[-1:]
+    loop = op in "CHBV"
+    clear = [_cross(way,_sub(p,a)) > 0 and segment(p,a,b) >= pen+strike_air(pen,gap) for p in line]
+    pieces,held = [],False
+    for i,p in enumerate(line):
+        if clear[i]:
+            if not held:
+                pieces.append(0.)
+            pieces[-1] += math.dist(p,line[i-1]) if held else 0
+        held = clear[i]
+    if loop and len(pieces) > 1 and clear[0] and clear[-1]:
+        pieces[0] += pieces.pop()
+    if op in "AB":  # the point of a corner that is round in the drawing
+        pieces = [length for length in pieces if length >= TIP]
+    return pieces
+
+
+HEAVY = 1.79  # the widest pen the heavy setting has beside words, which it has at 20 points (`invar_pen`)
+KEPT = .4  # the least part of a line that a strike leaves on its clear side with that pen, of what the thinnest leaves
+
+
+def struck(drawing):
+    """An icon that is struck through is the open one with a strike, at every pen: what the usual pen leaves beside the
+    strike a heavy one leaves too, and no crumb turns up under a thin one. A dot in the way is left out of the drawing:
+    half of it would hang on the strike as a lump."""
+    rows = drawing["parts"]
+    at = next((i for i,row in enumerate(rows) if row[0] in "XZ"),None)
+    if at is None:
+        return []
+    errors,strike = [],rows[at]
+    for op,part,_,pts in rows[:at]:
+        if op in "KDO":
+            if segment(pts[0],*strike[3]) < pts[1][0]+PEN/2+strike[2]-.05:
+                errors.append(f"a dot of part {part} hangs on the strike at {pts[0][0]:g},{pts[0][1]:g}: leave it out")
+            continue
+        if op not in "ACHBVELSUTQG":
+            continue
+        left = {pen: severed(op,pts,pen,strike) for pen in (LIGHTEST,PEN,HEAVY,HEAVIEST)}
+        for pen,pieces in left.items():
+            if len(pieces) != len(left[PEN]):
+                errors.append(f"a line of part {part} is left in {len(pieces)} pieces beside the strike with a pen of {pen:g}, in {len(left[PEN])} with the usual one")
+            elif any(length < pen/2 for length in pieces):  # with its round ends one and a half pens long
+                errors.append(f"a crumb of part {part} is left beside the strike with a pen of {pen:g}")
+        if sum(left[HEAVY]) < KEPT*sum(left[LIGHTEST]):
+            errors.append(f"of a line of part {part} the strike leaves {sum(left[HEAVY]):.2f} with a heavy pen, of {sum(left[LIGHTEST]):.2f}")
+    return errors
+
+
+def brought(drawing):
+    """Whether the renderer brings the lines to the reach of the frame as one: a sign of lines alone, in one part. A
+    disc with a hinge turns about it, so it stays where it is drawn."""
+    rows = drawing["parts"]+list(drawing.get("solid",()))
+    return (all(p == 0 for _,p,*_ in rows) and all(k in "LSEUTY" and not (k == "U" and side) for k,_,side,_ in rows)
+            and not (drawing.get("family") == "disc" and drawing.get("pivots")))
+
+
+def orbit(drawing, parts=None):
+    """What goes round and round stays in the box at every angle, with every pen, or the mark wobbles and is cut off."""
+    errors = ["the renderer brings it to its frame, off the middle: give it a hinge"] if "family" in drawing and brought(drawing) else []
+    for part in sorted({part for _,part,*_ in drawing["parts"]} if parts is None else parts):
+        cx,cy = drawing["pivots"][part] if part < len(drawing["pivots"]) else (8.,8.)
+        room = min(cx,cy,16-cx,16-cy)
+        far = 0.
+        for op,own,_,pts in drawing["parts"]:
+            if own != part or op in "XZJ":
+                continue
+            for pen in (LIGHTEST,PEN,HEAVIEST):
+                ink = 0 if op in "KDOP" else pen/2
+                far = max(far,max(math.dist(p,(cx,cy)) for p in nib(op,pts,pen))+ink)
+        if far > room+.05:
+            errors.append(f"part {part} reaches {far:.2f} from what it turns about and has room for {room:g}")
+    return errors
+
+
+MOUTH = AIR-.03  # the white inside an arrow head, at the ends of its arms: the air between two plates
+SHORT = HEAVIEST/2*(2-2**.5)  # how far before the tip a line ends, so that its square end stays inside a right-angled point
+
+
+def heads(drawing):
+    """An arrow head is open: between the end of each arm and the line that arrives in it there is white at the usual pen.
+    With less the head is a wedge, and with a heavy pen it is a solid corner. A head on an arc is measured to the arc as
+    it is, so a line that is still bending in its head has one side that is too narrow. And the line ends before the tip,
+    or the sharp setting shows the corners of its square end beside the point."""
+    return [error for side in ("parts","solid") for error in _wedges(drawing.get(side,()))]
+
+
+def _wedges(rows):
+    errors = []
+    lines = [(op,_run(op,pts)) for op,_,_,pts in rows if op in "LSGAUTQFEY"]
+    for i,(op,head) in enumerate(lines):
+        corners = [head[0],*_corners(head),head[-1]] if op in "LSG" else []
+        if len(corners) != 3:
+            continue
+        one,tip,two = corners
+        for j,(_,line) in enumerate(lines):
+            if j == i or min(math.dist(line[0],tip),math.dist(line[-1],tip)) > 1.3:
+                continue
+            back = line if math.dist(line[0],tip) < math.dist(line[-1],tip) else line[::-1]
+            far = next((p for p in back if math.dist(p,tip) > 2),back[-1])
+            way,arms = _sub(far,tip),(_sub(one,tip),_sub(two,tip))
+            if min(_dot(way,arm)/math.hypot(*way)/math.hypot(*arm) for arm in arms) < .5:
+                continue  # it does not arrive between the arms: a corner of something else
+            if math.dist(back[0],tip) < SHORT-.01:
+                errors.append(f"the line runs up to the tip of the head at {tip[0]:g},{tip[1]:g} and pokes out of it when its end is square: stop it {SHORT:.1f} before")
+            white = min(min(segment(end,a,b) for a,b in zip(line,line[1:])) for end in (one,two))-PEN
+            if white < MOUTH:
+                errors.append(f"the head at {tip[0]:g},{tip[1]:g} has {white:.2f} of white at its mouth: longer arms, or no line")
+    return errors
+
+
+def _run(op, pts):
+    if op == "Y":  # an arc between two straight legs, on its axis
+        (cx,cy),(r,_),(start,sweep) = pts[1:4]
+        return [pts[0],*((cx+r*math.cos(start+sweep*a/24),cy+r*math.sin(start+sweep*a/24)) for a in range(25)),pts[4]]
+    return trace(op,pts)
+
+
+def _corners(line):
+    return [b for a,b,c in zip(line,line[1:],line[2:]) if abs(_cross(_sub(b,a),_sub(c,b))) > 1e-3]
+
+
+def thicker(drawing):
+    """No part gets thinner as the pen gets thicker: a mark may get shorter to leave white, and nothing else."""
+    errors = []
+    for op,_,side,pts in drawing["parts"]+drawing["solid"]:
+        if op == "I" and side < PEN:
+            errors.append(f"a mark {side:g} thick beside a heavy pen, {PEN:g} beside the usual one")
+        if op == "O" and pts[3][0] < pts[1][0]:
+            errors.append(f"a dot of radius {pts[3][0]:g} beside a heavy pen, {pts[1][0]:g} beside the usual one")
+    return errors
 
 
 def _within(p, rim):

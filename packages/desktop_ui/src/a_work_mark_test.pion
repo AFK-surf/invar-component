@@ -1,0 +1,135 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| How far the ink that is seen goes from its left end to its right, the arc that turns not counted.
+fn work_mark_test_wide(t : ui::Tester) -> Double {
+  let mut lo=1000.0
+  let mut hi= -1000.0
+  for d in t.drawn() {
+    if d.alpha<=0.0 {continue}
+    for sh in d.shapes {
+      for run in sh.outlines {
+        for i in 0..<(run.0.length()/2) {
+          if run.0[2*i]<lo {lo=run.0[2*i]}
+          if run.0[2*i]>hi {hi=run.0[2*i]}
+        }
+      }
+    }
+  }
+  if hi>lo {hi-lo}else{0.0}
+}
+
+///| Whether an arc turns.
+fn work_mark_test_arcs(t : ui::Tester) -> Int {
+  test_support_count(t,fn(d){d.lines.length()>0 && d.alpha>0.0})
+}
+
+test "work mark: a tick is written once, from nothing, never whole first, and the arc is let go of" {
+  let done=signals::signal(false)
+  let t=test_support_tester(test_support_preset(),fn(p){
+    let _=WorkMark(p,glyph=fn(){if done.get() {"check"}else{"loader"}},size=24.0,ink_by=fn(){if done.get() {0x000000FFL}else{0x808080FFL}})
+  })
+  t.set_frame_period(1000.0/240.0)
+  debug_assert(work_mark_test_wide(t)==0.0 && work_mark_test_arcs(t)==1)
+  done.set(true)
+  let mut was=0.0
+  let mut first= -1.0
+  for _ in 0..<100 {
+    if t.frame_as_host() && first>=0.0 {debug_assert(t.frame_perf().laid==0)}
+    let now=work_mark_test_wide(t)
+    if first<0.0 {first=now}
+    debug_assert(now>=was-0.01,"never less than it was: \{was} \{now}")
+    was=now
+  }
+  debug_assert(first<6.0 && was>12.0 && work_mark_test_arcs(t)==0,"\{first} \{was}")
+  assert_eq(test_support_idle(t),0)
+  t.dispose()
+}
+
+test "work mark: the arc closes to the very ring of its mark, on the same line with the same pen" {
+  let done=signals::signal(false)
+  let nodes : Array[view::View]=[]
+  let t=test_support_tester(test_support_preset(),fn(p){
+    nodes.push(WorkMark(p,glyph=fn(){if done.get() {"check-circle"}else{"loader"}},ink_by=fn(){if done.get() {0x00FF00FFL}else{0x808080FFL}}))
+  })
+  t.set_frame_period(1000.0/240.0)
+  let (rad,pen)=a_spinner_ring(nodes[0],desktop_tokens::g_16)
+  done.set(true)
+  for _ in 0..<100 {let _=t.frame_as_host()}
+  let at=test_support_drawn(t,nodes[0])
+  assert_eq(at.tint,0x00FF00FFL)
+  let mut far=0.0
+  for sh in at.shapes {
+    for run in sh.outlines {
+      for i in 0..<(run.0.length()/2) {
+        let (x,y)=(run.0[2*i]-8.0,run.0[2*i+1]-8.0)
+        let d=(x*x+y*y).sqrt()+(if sh.stroke!=0L {sh.width*0.5}else{0.0})
+        if d>far {far=d}
+      }
+    }
+  }
+  debug_assert((far-(rad+pen*0.5)).abs()<0.06,"\{far} \{rad} \{pen}")
+  // (done from the start, it stands there and nothing is played; with motion reduced it is there at once)
+  t.set_reduce_motion(true)
+  done.set(false)
+  let _=t.frames(2)
+  done.set(true)
+  let _=t.frames(2)
+  debug_assert(test_support_drawn(t,nodes[0]).shapes==at.shapes)
+  assert_eq(test_support_idle(t),0)
+  t.dispose()
+}
+
+///| How many arcs and lines are seen.
+fn work_mark_test_ink(t : ui::Tester) -> Double {
+  let arcs=work_mark_test_arcs(t)
+  arcs.to_double()*10.0+work_mark_test_wide(t)
+}
+
+test "work mark: what stood in the ring is written over, the ring is there in every frame" {
+  let done=signals::signal(false)
+  let nodes : Array[view::View]=[]
+  let t=test_support_tester(test_support_preset(),fn(p){
+    nodes.push(WorkMark(p,glyph=fn(){if done.get() {"check-circle"}else{"circle"}},ink_by=fn(){0x000000FFL}))
+  })
+  t.set_frame_period(1000.0/240.0)
+  let ring=test_support_drawn(t,nodes[0]).shapes
+  done.set(true)
+  for _ in 0..<100 {
+    let _=t.frame_as_host()
+    debug_assert(work_mark_test_arcs(t)==1 || test_support_drawn(t,nodes[0]).shapes.length()>=ring.length())
+  }
+  debug_assert(work_mark_test_arcs(t)==0)
+  assert_eq(test_support_idle(t),0)
+  t.dispose()
+}
+
+test "work mark: waiting, at work, done, failed: never empty on the way, and it goes on from where it is when it turns early" {
+  let state=signals::signal("clock")
+  let t=test_support_tester(test_support_preset(),fn(p){
+    let _=WorkMark(p,glyph=fn(){state.get()},ink_by=fn(){if state.get()=="check" {0x00FF00FFL}else{0x000000FFL}})
+  })
+  t.set_frame_period(1000.0/240.0)
+  for name in ["loader","check","clock","loader","alert-circle","loader","pause","help-circle"] {
+    state.set(name)
+    for i in 0..<100 {
+      let _=t.frame_as_host()
+      debug_assert(work_mark_test_ink(t)>1.0,"\{name} \{i}")
+    }
+    debug_assert(work_mark_test_arcs(t)==(if name=="loader" {1}else{0}),name)
+  }
+  // (half way: the line that was being written is taken away from as far as it had come)
+  state.set("check")
+  for _ in 0..<40 {let _=t.frame_as_host()}
+  let half=work_mark_test_wide(t)
+  debug_assert(half>2.0)
+  state.set("loader")
+  let _=t.frame_as_host()
+  debug_assert((work_mark_test_wide(t)-half).abs()<1.5,"\{half} \{work_mark_test_wide(t)}")
+  state.set("check")
+  for _ in 0..<100 {let _=t.frame_as_host()}
+  assert_eq(test_support_idle(t),0)
+  t.dispose()
+}

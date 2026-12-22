@@ -161,7 +161,7 @@ test "message: one sent just now rises and fades in on the compositor (laid out 
   message_test_comes(t, fn() { on.set(true) }, label="comes")
 }
 
-test "message_actions: copy turns its mark into a tick by its shape on the compositor and back; a thumb chosen has its ink turning to the first and popping back on the compositor, pressed again it is let go" {
+test "message_actions: copy turns its mark into a tick by its shape on the compositor and back; a thumb chosen has its ink turning to the first as it fills, drawn only, pressed again it is let go" {
   let th = desktop_tokens::Theme::light()
   let copied = signals::ref_new(0)
   let rating = signals::signal(0)
@@ -209,7 +209,7 @@ test "message_actions: copy turns its mark into a tick by its shape on the compo
     }
     abort("no thumb drawn")
   }
-  // (chosen: its ink turned and its mark grown back on the compositor, never laid out, then rest)
+  // (chosen: its ink turned and its mark filled, never laid out, then rest)
   let laid = test_support_laid(t, fn() { t.tap(ux + uw / 2.0, uy + uh / 2.0) }, frames=60)
   debug_assert(test_support_most(laid) == 0, "chosen on the compositor: \{test_support_say(laid)}")
   assert_eq(rating.get(), 1)
@@ -217,6 +217,7 @@ test "message_actions: copy turns its mark into a tick by its shape on the compo
   let _ = t.frames(60, ms=16.0)
   let lit = thumb()
   assert_eq(lit.tint, th.ink)
+  debug_assert(lit.shapes[0].fill != 0L, "solid while it is chosen")
   assert_eq(test_support_idle(t), 0)
   t.tap(ux + uw / 2.0, uy + uh / 2.0)
   let _ = t.frames(20, ms=16.0)
@@ -359,34 +360,46 @@ test "message_scroller: one sent at the newest of ten thousand comes in and is f
   assert_eq(test_support_idle(t), 0)
 }
 
-test "message_actions: again turns its mark once round on the compositor (laid out never), pressed again a turn more from where it is drawn, then rests" {
+test "message_actions: again's mark goes round once each time it has been pressed, not as the finger goes down, laid out never, then it rests as it was" {
   let again = signals::ref_new(0)
   let t = test_support_tester(test_support_preset(), fn(p) {
     let _ = Message(p, role=MessageRole::Assistant, text=fn() { "Done." }, on_retry=fn() { again.v = again.v + 1 })
   })
   t.set_frame_period(1000.0 / 240.0)
   let (ax, ay, aw, ah) = t.all(view::Role::Button, label="Again")[0].rect
-  let turned = fn() -> Double {
+  let mark = fn() {
     for d in t.drawn() {
       if d.shapes.length() > 0 && d.x >= ax - 0.5 && d.x + d.w <= ax + aw + 0.5 {
-        return d.turn
+        return d.shapes
       }
     }
-    0.0
+    abort("no mark drawn")
   }
-  assert_eq(turned(), 0.0)
-  t.tap(ax + aw / 2.0, ay + ah / 2.0)
-  let turns : Array[Double] = []
-  for _i = 0; _i < 8; _i = _i + 1 {
-    t.frame(ms=1000.0 / 240.0)
-    turns.push(turned())
+  let rest = mark()
+  let (x, y) = (ax + aw / 2.0, ay + ah / 2.0)
+  t.move_to(x, y)
+  t.press_at(x, y)
+  for _ in 0..<40 {
+    let _ = t.frame_as_host()
+    debug_assert(mark() == rest, "held, not let go yet")
   }
-  debug_assert(turns[turns.length() - 1] > turns[0] && turns[0] > 0.0, "turning: \{turns[0]} → \{turns[turns.length() - 1]}")
-  message_test_comes(t, fn() { t.tap(ax + aw / 2.0, ay + ah / 2.0) }, label="again")
-  assert_eq(again.v, 2)
-  // (two whole turns, landed where it started)
-  let full = 4.0 * 3.141592653589793
-  debug_assert(test_support_near(turned(), full, tol=0.01), "two turns: \{turned()}")
+  // (dragged off: nothing has been asked for)
+  t.hold_move(1.0, 1.0)
+  t.release(1.0, 1.0)
+  for _ in 0..<40 {
+    let _ = t.frame_as_host()
+    debug_assert(mark() == rest, "dragged off")
+  }
+  for n in 1..=2 {
+    let laid = test_support_laid(t, fn() { t.tap(x, y) }, frames=240)
+    debug_assert(test_support_most(laid) == 0, test_support_say(laid))
+    assert_eq(again.v, n)
+    debug_assert(mark() == rest)
+    assert_eq(test_support_idle(t), 0)
+  }
+  t.tap(x, y)
+  let _ = t.frames(8, ms=16.0)
+  debug_assert(mark() != rest, "it goes round")
 }
 
 test "message_actions: an answer's versions `< 1 / 2 >` show while there are more than one, each arrow off at its end; turned, the words fade in anew on the compositor" {
@@ -574,64 +587,6 @@ test "message_actions: revealed on hover, two quick Tabs land on its first actio
   let _ = u.frames(30, ms=16.0)
   debug_assert(opened.v == 0 && test_support_count(u, fn(d) { d.words == "Branch from here" }) == 0, "nothing pressed through")
   u.assert_unseen_press(label="held out")
-}
-
-test "message_actions: a thumb chosen pops back from `msg_thumb_pop_from` and lands within half a device pixel; motion reduced on its way, its mark is drawn its size from the next frame, its ink alone turning" {
-  let rating = signals::signal(0)
-  let t = test_support_tester(test_support_preset(), fn(p) {
-    let _ = Message(p, role=MessageRole::Assistant, text=fn() { "Done." }, on_copy=fn() { () }, on_retry=fn() { () }, on_rate=fn(k) { rating.set(k) }, rating=fn() { rating.get() })
-  })
-  t.set_frame_period(1000.0 / 240.0)
-  let thumb_scale = fn(label : String) -> Double {
-    let (ux, uy, uw, uh) = t.all(view::Role::Button, label~)[0].rect
-    for d in t.drawn() {
-      if d.shapes.length() > 0 && d.x >= ux - 2.0 && d.x + d.w <= ux + uw + 2.0 && d.y >= uy - 2.0 && d.y + d.h <= uy + uh + 2.0 {
-        return match ui::view_tree() {
-          Some(tree) => tree.drawn_scale(d.id)
-          None => abort("no tree")
-        }
-      }
-    }
-    abort("no thumb drawn")
-  }
-  let tap = fn(label : String) {
-    let (ux, uy, uw, uh) = t.all(view::Role::Button, label~)[0].rect
-    t.tap(ux + uw / 2.0, uy + uh / 2.0)
-  }
-  tap("Good answer")
-  // (popping back from `msg_thumb_pop_from` (0.90: never from a fifth smaller), frame by frame at 240 Hz, landing
-  // within half a device pixel of its size (its edge `msg_action_glyph / 2` from its middle), never a step cut short)
-  let mut least = thumb_scale("Good answer")
-  let mut prev = least
-  let mut drawn_on = 0
-  for _i = 0; _i < 120; _i = _i + 1 {
-    t.frame(ms=1000.0 / 240.0)
-    let k = thumb_scale("Good answer")
-    least = if k < least { k } else { least }
-    if k != 1.0 {
-      drawn_on = drawn_on + 1
-    }
-    if k == 1.0 && prev != 1.0 {
-      debug_assert((1.0 - prev).abs() * desktop_tokens::msg_action_glyph * 0.5 <= desktop_tokens::land_px + 0.0001, "landed from \{prev}")
-    }
-    prev = k
-  }
-  assert_eq(rating.get(), 1)
-  assert_eq(prev, 1.0)
-  debug_assert(least < 1.0 && least >= desktop_tokens::msg_thumb_pop_from - 0.0001 && drawn_on >= 4, "popping back: \{least} over \{drawn_on} frames")
-  // (the other chosen, motion reduced on its way: its size from the next frame)
-  tap("Bad answer")
-  let _ = t.frames(2, ms=1000.0 / 240.0)
-  assert_eq(rating.get(), -1)
-  debug_assert(thumb_scale("Bad answer") < 1.0, "popping back: \{thumb_scale("Bad answer")}")
-  t.set_reduce_motion(true)
-  for _i = 0; _i < 40; _i = _i + 1 {
-    t.frame(ms=1000.0 / 240.0)
-    debug_assert(thumb_scale("Bad answer") == 1.0, "its size: \{thumb_scale("Bad answer")}")
-  }
-  t.move_to(1.0, 1.0)
-  let _ = t.frames(60, ms=16.0)
-  assert_eq(test_support_idle(t), 0)
 }
 
 test "message_scroller: a batch put after the newest comes in only as far as the first layout shows it; the rest, and what is scrolled to later, are simply there" {

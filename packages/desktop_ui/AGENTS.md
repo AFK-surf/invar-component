@@ -25,6 +25,10 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   on one ladder of radii, tangent joints, a real silhouette, full and shared corners, flowing lines, few marks, no crumbs.
   A new icon moves only as the thing it shows moves in life (`icon_gesture`, on the beats of `icon_beat`); otherwise it
   rests. `python3 scripts/check_icon_ir.py --strict` must pass.
+- An icon in a component moves when what it stands for happens, never because a pointer passes: `AnimatedGlyph` with
+  `active` for another state, `done` for an act that is done again and again, `act` with `brisk` and `place` where a place
+  is chosen (only what turns or opens acts there), `WorkMark` for the state of a piece of work. See "When an icon moves"
+  in the spec. `INVAR_UI_FILM=1 DESKTOP_SHOTS_ONLY=icons-ui` films all of them in one window.
 - `packages/desktop_icon_pack` holds the original Invar drawings and four imported open-source packs (Lucide ISC, Tabler MIT, Phosphor MIT, Remix
   Icon 4.8.0 Apache-2.0) and precomputed mathematical optical offsets (`icon_pack`, `pack_shapes_in`,
   `optical_offset_in`). See `THIRD_PARTY_NOTICES.md`.
@@ -168,7 +172,11 @@ of it and fails any perceptual centre pushed past its holder's middle (`optical-
 
 - A glyph's ink is `glyph_rest_ink` at rest and `glyph_lit_ink` lit (`glyph_lifted_ink` on the way), never the words' own
   ink: `Glyph(ink=.Primary / .Secondary)` takes them itself. A menu's row takes `menu_glyph_ink`.
-- The gap before a word is counted from the glyph's ink (`glyph_leads`), except in a column whose words start on one line.
+- The gap beside a word is counted from the glyph's ink: `glyph_leads` before it, `glyph_trails` after it, `glyph_ends` for
+  a glyph alone at a row's end. Not in a column whose words start on one line, and not at the end of a box the form makes
+  wide. A button in a field's suffix stands `FieldSize::control_in` from its end.
+- A sign among letters (`⌘`, an arrow on a key cap) is a letter: `glyph_letter_shapes`, as wide a line as their stem and
+  as tall as their capitals. A bare mark on a solid ground takes a semibold pen, an eighth fuller.
 - What draws a glyph's shapes itself takes them from `glyph_shapes_on`, and measures them with `glyph_clear`, so the suite's
   style, corners and stroke are kept. A mark that stands for a state takes its pen from `status_pen`.
 - A state's colour is asked for on the ground it stands on (`status_on`, `tone_mark`); a fill on a fill is `fill_apart`.

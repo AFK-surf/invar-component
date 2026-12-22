@@ -9,7 +9,7 @@ import "signals"
 pub enum IconMotion {
   ///| Nothing does.
   Still
-  ///| Its owner is pointed at: one act, and the icon is as it was.
+  ///| What it stands for happens: one act, and the icon is as it was.
   Script
   ///| Its owner's state changes, and the drawing with it.
   StateMorph
@@ -24,7 +24,7 @@ pub fn icon_motion(name : String) -> IconMotion {
     "lock" | "unlock" | "play" | "pause" | "eye" | "eye-off" | "copy" | "sun" | "moon" |
     "play-filled" | "pause-filled" | "sun-filled" | "moon-filled" |
     "bell-off" | "link-off" | "mic-off" | "video-off" | "wifi" | "wifi-off" |
-    "pin" | "pin-off" | "chat-off" | "network" | "network-off" | "status-done" => StateMorph
+    "chat-off" | "camera-off" | "network" | "network-off" | "status-done" => StateMorph
     "status-watch" | "status-updating" | "status-busy" | "status-waiting" | "loader" | "progress-ring" => Cycle
     _ => if icon_gesture(name)==Rest {Still}else{Script}
   }
@@ -33,7 +33,15 @@ pub fn icon_motion(name : String) -> IconMotion {
 pub fn icon_state(name : String) -> Bool { icon_motion(name)==StateMorph }
 
 pub fn icon_toggle(name : String) -> Bool {
-  icon_state(name) || name=="bell" || name=="mic" || name=="link" || name=="video" || name=="chat"
+  icon_state(name) || icon_fills(name) || name=="bell" || name=="mic" || name=="link" || name=="video" || name=="camera" || name=="chat"
+}
+
+///| Marks that are given to a thing and taken back. Given, they are solid: what has been turned on has to look it.
+pub fn icon_fills(name : String) -> Bool {
+  match name {
+    "star" | "heart" | "bookmark" | "pin" | "thumbs-up" | "thumbs-down" => true
+    _ => false
+  }
 }
 
 pub fn icon_target(name : String) -> String {
@@ -54,6 +62,8 @@ pub fn icon_target(name : String) -> String {
     "bell" => "bell-off"
     "mic" => "mic-off"
     "mic-off" => "mic"
+    "camera" => "camera-off"
+    "camera-off" => "camera"
     "video" => "video-off"
     "video-off" => "video"
     "wifi" => "wifi-off"
@@ -62,11 +72,9 @@ pub fn icon_target(name : String) -> String {
     "link-off" => "link"
     "chat" => "chat-off"
     "chat-off" => "chat"
-    "pin" => "pin-off"
-    "pin-off" => "pin"
     "network" => "network-off"
     "network-off" => "network"
-    _ => name
+    _ => if icon_fills(name) {name+"-filled"}else{name}
   }
 }
 
@@ -84,12 +92,14 @@ pub let icon_quarter : Double = 0.7853981633974483
 ///| How long a drawing takes to its other state and back. Its clock runs evenly: every step has an ease of its own.
 pub fn icon_state_ms(name : String) -> (Double,Double) {
   match name {
-    "eye" | "eye-off" | "bell" | "bell-off" | "mic" | "mic-off" | "video" | "video-off" | "wifi" | "wifi-off" |
-    "link" | "link-off" | "chat" | "chat-off" => (icon_strike_ms,icon_strike_ms)
+    // (a struck bell is asked for by its own name and still begins open)
+    "eye" | "bell" | "bell-off" | "mic" | "video" | "camera" | "wifi" | "link" | "chat" => (icon_strike_ms,icon_strike_off_ms)
+    "eye-off" | "mic-off" | "video-off" | "camera-off" | "wifi-off" | "link-off" | "chat-off" => (icon_strike_off_ms,icon_strike_ms)
     "status-done" => icon_tick_ms
+    "copy" => (icon_copy_ms,icon_copy_ms)
     "lock" => (icon_morph_ms,icon_strike_ms)
     "unlock" => (icon_strike_ms,icon_morph_ms)
-    _ => (icon_morph_ms,icon_morph_ms)
+    _ => if icon_fills(name) {icon_fill_ms}else{(icon_morph_ms,icon_morph_ms)}
   }
 }
 
@@ -113,6 +123,9 @@ pub let icon_wait_period : Double = 2000.0
 ///| A light goes round six spokes that stand still.
 pub let icon_load_period : Double = 1200.0
 pub let icon_busy_period : Double = 1200.0
+///| Where the middle of the ring is in the half disc that goes round in it, from its flat side, of its width: that side
+///| stands on the middle.
+pub let icon_busy_hinge : Double = 0.0
 pub let icon_update_period : Double = 1000.0
 
 ///| A normalized external scrub has no speed. Live springs never use this bound.
@@ -145,15 +158,46 @@ fn icon_late_parts(name : String) -> Int {
 }
 
 ///| Ignore repeated entrances until the entire shot has landed. A linear
-///| clock measures elapsed time only. Each track owns its physical response.
-pub fn icon_script(v : view::View, trigger : () -> Bool, duration : Double) -> motion::NodeWay {
+///| clock measures elapsed time only. Each track owns its physical response. `from`: where it
+///| starts, past 0 for what is not whole before it starts. `hurries`: let go of before its end, it is home at once, for the
+///| eye has gone to what was chosen instead.
+pub fn icon_script(v : view::View, trigger : () -> Bool, duration : Double, from~ : Double=0.0, hurries~ : Bool=false) -> motion::NodeWay {
   let clock=motion::NodeWay::new(0.0)
   v.reacts(trigger,fn(on){
-    if on && !signals::untracked(ui::reduced_motion) && !clock.goes(v) {
-      go_way_from(clock,v,0.0,1.0,motion::tween_to(duration~,ease=motion::linear),lands=false)
-    }
+    if on {icon_script_run(clock,v,duration,from)}
+    else if hurries && clock.goes(v) {go_way_from(clock,v,signals::untracked(fn(){clock.shown(v)}),1.0,motion::tween_to(duration=icon_hurry,ease=motion::linear),lands=false)}
   },at_start=false)
   clock
+}
+
+///| The same for what is done and not for what is: it runs each time the number `done` gives has gone up.
+pub fn icon_script_done(v : view::View, done : () -> Int, duration : Double) -> motion::NodeWay {
+  let clock=motion::NodeWay::new(0.0)
+  let was : signals::Ref[Int]=signals::ref_new(signals::untracked(done))
+  v.reacts(done,fn(n){
+    if n>was.v {icon_script_run(clock,v,duration,0.0)}
+    was.v=n
+  },at_start=false)
+  clock
+}
+
+///| The same for a mark that names its state: `clock` is set going each time `name` gives another one, also in the middle of
+///| a change. `leaves` is told first, and keeps what is drawn by then.
+pub fn icon_script_turned(v : view::View, clock : motion::NodeWay, name : () -> String, duration : Double, leaves : () -> Unit) -> Unit {
+  let was : signals::Ref[String]=signals::ref_new(signals::untracked(name))
+  v.reacts(name,fn(n){
+    if n==was.v {return}
+    was.v=n
+    leaves()
+    // (past nought, where nothing has begun yet and all is as it stood before)
+    if !signals::untracked(ui::reduced_motion) {go_way_from(clock,v,0.001,1.0,motion::tween_to(duration~,ease=motion::linear),lands=false)}
+  },at_start=false)
+}
+
+fn icon_script_run(clock : motion::NodeWay, v : view::View, duration : Double, from : Double) -> Unit {
+  if !signals::untracked(ui::reduced_motion) && !clock.goes(v) {
+    go_way_from(clock,v,from,1.0,motion::tween_to(duration~,ease=motion::linear),lands=false)
+  }
 }
 
 ///| A wave leaves its source, is there for a while, and is let go: its size and its ink. The period begins while the
@@ -275,6 +319,8 @@ pub fn IconTrack::pose(self : IconTrack, phase : Double) -> IconPose {
 ///| its place still has to arrive there, and a box that opens (`Gape`) has to show white with any pen.
 pub fn IconTrack::spared(self : IconTrack,pose : IconPose,thicker : Double) -> IconPose {
   if thicker==0.0 || self.name=="toggle" {return pose}
+  // A lid is thicker too, and so is the wall under it: it has to be opened further before white is seen between them.
+  if self.gesture is Lid(_) {return icon_hinge(self.pivot,pose.angle*45.0/icon_quarter*(1.0+icon_lid_more*thicker))}
   let (x,y)=match self.gesture {
     Nudge(x,y) | Slide(x,y) | Apart(x,y,_) | Pass(x,y,_) => (x,y)
     Shake(x) => (x,0.0)
@@ -288,7 +334,9 @@ pub fn IconTrack::spared(self : IconTrack,pose : IconPose,thicker : Double) -> I
 }
 
 ///| The least and the most that is left of a way.
-let icon_spare : (Double,Double) = (0.6,1.15)
+let icon_spare : (Double,Double) = (0.85,1.15)
+///| How much further a lid opens for every master unit the pen has more.
+let icon_lid_more : Double = 0.7
 
 ///| Remap the two endpoint tolerances to the exact static drawings.
 pub fn icon_handoff(t : Double) -> Double { icon_unit((t-0.02)/0.96) }

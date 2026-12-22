@@ -5,11 +5,13 @@ import re
 from collections import Counter
 from pathlib import Path
 
+import icon_draw
+import icon_geom
 import icon_quality
 
 import gen_invar_icons as icons
 
-# Totals for the whole catalog, raised when it grew to 765 drawings and the
+# Totals for the whole catalog, raised when it grew to 768 drawings and the
 # everyday ones were cut as plates. The first 288 average 22 points a drawing;
 # the rest 150, because both variants carry every corner as a real arc and the
 # outline of an object is never its solid.
@@ -101,6 +103,15 @@ STAGGERED = {"Twinkle", "Emit", "Write", "Rise", "Grow", "Flow", "Shake", "Spray
 HINGED = {"Talk", "Rock", "Slosh", "Sway", "Ring", "Dangle", "Tap", "Lid", "Strike", "Open", "Widen"}
 
 
+def pen_lines(drawing, part):
+    """The lines a part is drawn with at the usual pen. The renderer stretches a frame with round corners back to the
+    reach of its points, so the points alone do not say whether a wheel lies on itself after a turn."""
+    for op,q,side,pts in drawing["parts"]:
+        if q == part:
+            frame = icon_draw.wall(op,side,pts,icon_draw.PEN)
+            yield frame+frame[:1] if frame else icon_quality.trace(op,pts)
+
+
 def loose_hinges(gesture, masters):
     """What rocks turns about one point. Two hinges tear the object apart, and an
     act of the marks needs marks to move."""
@@ -120,9 +131,12 @@ def loose_hinges(gesture, masters):
         elif word in ("Twist","Spin"):
             # What turns back onto itself must lie on itself.
             angle = 90.0 if word == "Twist" else float(turns[name])
-            off = max(icon_quality.lands(drawing,part,angle) for part in range(1 if count > 1 else 0,count))
-            if off > .3:
-                yield f"{name}: turned by {angle:g} it is {off:.2f} beside itself"
+            for part in range(1 if count > 1 else 0,count):
+                off,miss = icon_geom.wheel(pen_lines(drawing,part),(drawing["pivots"] or [(8,8)]*count)[part],angle)
+                if miss > .1:
+                    yield f"{name}: turned by {angle:g} it is {miss:.2f} beside itself"
+                elif off > .02 and angle % 360:
+                    yield f"{name}: its hinge is {off:.2f} beside the middle of what turns"
         elif word == "Pulse":
             yield from (f"{name}: {e}" for e in icon_quality.swells(drawing))
     if "pub fn icon_framed(" not in gesture:
@@ -133,6 +147,17 @@ def loose_hinges(gesture, masters):
             yield f"{name}: a frame for {words.get(name,'Rest')}, which does not ask for one"
         elif name in masters and max(part for _,part,*_ in masters[name]["parts"]) == 0:
             yield f"{name}: a frame with nothing in it"
+
+
+def orbits(motion, masters):
+    """The marks of running work go round for as long as it runs: `IconTrack::pose` turns the whole of one, or one part."""
+    pose = motion.split("pub fn IconTrack::pose(",1)[-1].split("\n}",1)[0]
+    turned = re.findall(r'((?:"[^"]+"\s*\|?\s*)+)(?:if i==(\d+)\s*)?=>\s*icon_pose\(angle=',pose)
+    if not turned:
+        yield "icon_motion: no mark goes round, or its pose is written differently"
+    for names,part in turned:
+        for name in re.findall(r'"([^"]+)"',names):
+            yield from (f"{name}: goes round: {e}" for e in icon_quality.orbit(masters[name],[int(part)] if part else None))
 
 
 def inputs():
@@ -160,6 +185,7 @@ if __name__ == "__main__":
     errors.extend(shadowed_actions("\n".join((tokens/f"{f}.pion").read_text() for f in ("icon_motion","icon_gesture"))))
     errors.extend(stray_gestures(*((tokens/f"{f}.pion").read_text() for f in ("icon_motion","icon_gesture")),icons.names()))
     errors.extend(loose_hinges((tokens/"icon_gesture.pion").read_text(),icons.masters()))
+    errors.extend(orbits((tokens/"icon_motion.pion").read_text(),icons.masters()))
     if args.strict:
         errors.extend(r["name"]+": "+r["details"] for r in records if r["violations"])
         for name,g in icons.masters().items():
@@ -176,6 +202,9 @@ if __name__ == "__main__":
             errors.extend(f"{name}: clash: {e}" for e in icon_quality.clash(g))
             errors.extend(f"{name}: slab: {e}" for e in icon_quality.slab(name,g))
             errors.extend(f"{name}: stature: {e}" for e in icon_quality.stature(name,g))
+            errors.extend(f"{name}: strike: {e}" for e in icon_quality.struck(g))
+            errors.extend(f"{name}: pen: {e}" for e in icon_quality.thicker(g))
+            errors.extend(f"{name}: arrow: {e}" for e in icon_quality.heads(g))
     if errors:
         raise SystemExit("check_icon_ir: "+", ".join(errors))
     print(f"check_icon_ir: {len(data.encode())}/{LIMIT_BYTES} bytes, {points}/{LIMIT_POINTS} points")

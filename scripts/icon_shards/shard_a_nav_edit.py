@@ -5,6 +5,7 @@ Arc angles are radians. Filled names reuse their base outline.
 
 Shared skeletons, decided once and reused by every drawing below:
 - a bare arrow head opens at 90 degrees and its shaft stops short of the point;
+- the ends of an arrow's arms lie 2.5 units or more beside its line, so its mouth stays white (`icon_geom.arrowhead`);
 - an action leans on the 45 degree diagonal (link, send, pencils, nib, marker, pin, clip);
 - a container that lets its subject out breaks open where the subject leaves
   (compose, external link), the break about a stroke and a half wide;
@@ -13,9 +14,9 @@ Construction helpers below compute points from proportions; no outline is copied
 """
 from math import cos, dist, hypot, pi, sin, sqrt, tan
 
-from icon_cut import HALO, SLASH, bar, box, cut, ease, grow, plates, poly, rail, rails, shell, shift, trim
-from icon_geom import (barbs, belt, chain, chase, circle_arc, clockwise_shell, concentric_clip,
-                       fillet_chain, line as segment, valley)
+from icon_cut import HALO, SLASH, bar, box, cut, ease, grow, plates, poly, rail, rails, shell, trim
+from icon_geom import (arrowhead, belt, chain, chase, circle_arc, clockwise_shell, concentric_clip,
+                       fillet_chain, line as segment, polar, reaching, round_arrow, valley)
 
 _R2 = sqrt(2)
 
@@ -111,34 +112,19 @@ def _heart(r=3.5, top=1.5, bottom=14.75, cleft=0.75, point=1):
     return clockwise_shell(belt(left, (*notch, -cleft), right, (8, bottom - point, point)))
 
 
-def _star(inner=0.5):
-    r = 7.0 / sin(72 * pi / 180)
-    top = 8 - r * (1 + cos(36 * pi / 180)) / 2
-    cy = top + r
-    out = []
-    for i in range(10):
-        a = (-90 + 36 * i) * pi / 180
-        k = r if i % 2 == 0 else r * inner
-        out.append((8 + k * cos(a), cy + k * sin(a)))
-    return out
+def _star(hollow=.5, side=4):
+    """A star of five equal points, 14 across, and the middle it is turned about.
 
-
-def _round_star(point=1.5, hollow=.5):
-    """The star with its points rounded wider than its hollows, 14 across again."""
-    grown = 1.
+    Its hollows lie half way between the middle and the points. The points are then rounded by one unit and get shorter,
+    so in the end a hollow lies three fifths of the way out. Any fuller and the star is a flower at 12 points.
+    """
+    r = 7.
     for _ in range(12):
-        pts = [(8 + (x - 8) * grown, 8 + (y - 8) * grown) for x, y in _star()]
-        body = poly(pts, [point, hollow] * 5)
-        run = rail(body[0], True)
-        dots = []
-        for a, b, c, d in (run[i:i + 4] for i in range(0, len(run) - 1, 3)):
-            for t in (j / 16 for j in range(17)):
-                u = 1 - t
-                dots.append([u*u*u*a[k] + 3*u*u*t*b[k] + 3*u*t*t*c[k] + t*t*t*d[k] for k in (0, 1)])
-        xs, ys = zip(*dots)
-        left, top, right, bottom = min(xs), min(ys), max(xs), max(ys)
-        grown *= 14 / (right - left)
-    return shift(body, 8 - (left + right) / 2, 8 - (top + bottom) / 2)
+        edge = reaching([polar(8, 8, r * (hollow if i % 2 else 1), 36 * i - 90) for i in range(10)], side)
+        xs, ys = zip(*edge)
+        r *= 14 / (max(xs) - min(xs))
+    up = 8 - (min(ys) + max(ys)) / 2
+    return ('B', 0, side, [(x, y + up) for x, y in edge]), (8, 8 + up)
 
 
 def _pin(lean=45, cap=3.75, waist=2.5, guard=4.4, plate=7.7, gap=0.25, flare=2.3, reach=5.6):
@@ -158,12 +144,12 @@ def _pin(lean=45, cap=3.75, waist=2.5, guard=4.4, plate=7.7, gap=0.25, flare=2.3
     return body, needle
 
 
-def _quill(tip=(5.6, 10.4), end=(14, 2), taper=3.5):
-    """A slim solid pen on the diagonal, cut from three circles: a round end,
-    a barrel of the same circle and a fine round point."""
+def _quill(tip=(5.6, 10.4), end=(14, 2), taper=2.75, point=0.75):
+    """A slim solid pen on the diagonal, cut from three circles: a round end, a barrel of the same circle and a round
+    point, no finer than the end of a line: a needle is gone at 16."""
     ux, uy = (end[0] - tip[0]) / dist(tip, end), (end[1] - tip[1]) / dist(tip, end)
     barrel = (tip[0] + taper * ux, tip[1] + taper * uy, 1)
-    return clockwise_shell(belt((tip[0] + 0.5 * ux, tip[1] + 0.5 * uy, 0.5), barrel, (*end, 1), barrel))
+    return clockwise_shell(belt((tip[0] + point * ux, tip[1] + point * uy, point), barrel, (*end, 1), barrel))
 
 
 def _eraser(half=3.15, length=5.5, band=-0.9, top=12.6):
@@ -277,9 +263,9 @@ def draw(add):
     )
     add('arrow-up-down', 'square',
         ('L', 0, 0, _shaft((4.75, 14.25), (4.75, 1.75))),
-        ('L', 0, 0, [(2.4, 4.1), (4.75, 1.75), (7.1, 4.1)]),
+        ('L', 0, 0, arrowhead((4.75, 1.75), -90)),
         ('L', 1, 0, _shaft((11.25, 1.75), (11.25, 14.25))),
-        ('L', 1, 0, [(8.9, 11.9), (11.25, 14.25), (13.6, 11.9)]),
+        ('L', 1, 0, arrowhead((11.25, 14.25), 90)),
     )
     add('arrow-up-right', 'diagonal',
         ('L', 0, 0, _shaft((3.75, 12.25), (12.25, 3.75))),
@@ -319,13 +305,12 @@ def draw(add):
         ('L', 1, 0, _shaft((6.75, 9.25), (14.25, 1.75))),
         ('L', 1, 0, [(9.75, 1.75), (14.25, 1.75), (14.25, 6.25)]),
     )
+    # Four arrows from one crossing, the sign everybody knows. The arms are as long as four heads leave room for: the white
+    # in a mouth is small, and the ends of two neighbours stay a unit apart.
     add('move', 'square',
-        ('L', 0, 0, [(2.65, 8), (13.35, 8)]),
-        ('L', 0, 0, [(8, 2.65), (8, 13.35)]),
-        ('L', 0, 0, [(12.85, 6.18), (14.25, 8), (12.85, 9.82)]),
-        ('L', 0, 0, [(9.82, 12.85), (8, 14.25), (6.18, 12.85)]),
-        ('L', 0, 0, [(3.15, 9.82), (1.75, 8), (3.15, 6.18)]),
-        ('L', 0, 0, [(6.18, 3.15), (8, 1.75), (9.82, 3.15)]),
+        ('L', 0, 0, [(2.4, 8), (13.6, 8)]),
+        ('L', 0, 0, [(8, 2.4), (8, 13.6)]),
+        *[('L', 0, 0, arrowhead(polar(8, 8, 6.5, way), way, 2.25)) for way in (0, 90, 180, 270)],
     )
     # Frame corners are rims: they take the suite's corner like every box does.
     add('maximize', 'square',
@@ -342,37 +327,32 @@ def draw(add):
     )
     add('redo', 'tray',
         ('L', 0, 0, [(10.75, 3.25), (14, 6.5), (10.75, 9.75)]),
-        ('Y', 0, 0, [(14, 6.5), (6, 10), (3.5, 3.5), (-1.5707963267948966, -3.141592653589793), (11, 13.5)]),
+        ('Y', 0, 0, [(13.1, 6.5), (6, 10), (3.5, 3.5), (-1.5707963267948966, -3.141592653589793), (11, 13.5)]),
     )
     add('undo', 'tray',
         ('L', 0, 0, [(5.25, 3.25), (2, 6.5), (5.25, 9.75)]),
-        ('Y', 0, 0, [(2, 6.5), (10, 10), (3.5, 3.5), (-1.5707963267948966, 3.141592653589793), (5, 13.5)]),
+        ('Y', 0, 0, [(2.9, 6.5), (10, 10), (3.5, 3.5), (-1.5707963267948966, 3.141592653589793), (5, 13.5)]),
     )
     add('refresh', 'disc',
-        *[('T', 0, 0, arc) for arc in chase(arm=3)[0]],
-        *[('L', 0, 0, head) for head in chase(arm=3)[1]],
+        *[('U', 0, 0, arc) for arc in chase()[0]],
+        *[('S', 0, 0, head) for head in chase()[1]],
     )
-    add('rotate-ccw', 'disc',
-        ('E', 0, 0, [(8, 8), (7, 7), (2.5132741228718345, -5.15221195188726)]),
-        ('L', 0, 0, barbs(1.75, 5.25, 3.5, -3.5)),
-    )
-    add('rotate-cw', 'disc',
-        ('E', 0, 0, [(8, 8), (7, 7), (0.6283185307179586, 5.15221195188726)]),
-        ('L', 0, 0, barbs(14.25, 5.25, -3.5, -3.5)),
-    )
+    for name, left in (('rotate-ccw', True), ('rotate-cw', False)):
+        run, head = round_arrow(left=left)
+        add(name, 'disc', ('U', 0, 0, run), ('S', 0, 0, head))
     add('reply', 'tray',
         ('L', 0, 0, [(5.0, 2.5), (1.75, 5.75), (5.0, 9.0)]),
-        ('T', 0, 0, chain(segment((1.75, 5.75), (8.75, 5.75)), circle_arc(8.75, 11.25, 5.5, -90, 0),
+        ('T', 0, 0, chain(segment((2.65, 5.75), (8.75, 5.75)), circle_arc(8.75, 11.25, 5.5, -90, 0),
                           segment((14.25, 11.25), (14.25, 13.5)))),
     )
     add('sort-asc', 'tray',
-        ('L', 0, 0, [(1.75, 3.25), (5.25, 3.25)]),
-        ('L', 1, 0, [(1.75, 8), (9.75, 8)]),
+        ('L', 0, 0, [(1.75, 3.75), (5.25, 3.75)]),
+        ('L', 1, 0, [(1.75, 8.25), (9.75, 8.25)]),
         ('L', 2, 0, [(1.75, 12.75), (14.25, 12.75)]),
     )
     add('sort-desc', 'tray',
-        ('L', 0, 0, [(1.75, 3.25), (14.25, 3.25)]),
-        ('L', 1, 0, [(1.75, 8), (9.75, 8)]),
+        ('L', 0, 0, [(1.75, 3.75), (14.25, 3.75)]),
+        ('L', 1, 0, [(1.75, 8.25), (9.75, 8.25)]),
         ('L', 2, 0, [(1.75, 12.75), (5.25, 12.75)]),
     )
     add('download', 'square',
@@ -471,8 +451,8 @@ def draw(add):
     )
     add('menu', 'strip',
         ('L', 0, 0, [(1.75, 3.75), (14.25, 3.75)]),
-        ('L', 1, 0, [(1.75, 8), (14.25, 8)]),
-        ('L', 2, 0, [(1.75, 12.25), (14.25, 12.25)]),
+        ('L', 1, 0, [(1.75, 8.25), (14.25, 8.25)]),
+        ('L', 2, 0, [(1.75, 12.75), (14.25, 12.75)]),
     )
     add('search', 'disc',
         ('C', 0, 0, [(6.75, 6.75), (5.75, 0)]),
@@ -494,8 +474,8 @@ def draw(add):
     )
     add('filter', 'strip',
         ('L', 0, 0, [(1.75, 3.75), (14.25, 3.75)]),
-        ('L', 1, 0, [(4.25, 8), (11.75, 8)]),
-        ('L', 2, 0, [(6.75, 12.25), (9.25, 12.25)]),
+        ('L', 1, 0, [(4.25, 8.25), (11.75, 8.25)]),
+        ('L', 2, 0, [(6.75, 12.75), (9.25, 12.75)]),
     )
     # Rails break around two light rings. Each end of a rail turns about its outer end, so it can grow as its ring goes.
     add('sliders', 'tray',
@@ -537,17 +517,18 @@ def draw(add):
                ('Q', 0, 0, fillet_chain([(4.75, 9.25), (11.25, 9.25), (11.25, 16), (4.75, 16)], [1.25, 1.25, 0, 0], True)),
                ('G', 0, 0, [(6.5, 5.5), (9.5, 5.5)])),
     )
-    # A tapered pail closed by a light lid that overhangs it. The grip rises
-    # little more than the line of the lid: taller, it is the darkest spot of a row.
+    # A tapered pail closed by a light lid that overhangs it. The grip rises little more than the line of the lid, and it
+    # is solid: an arch with white under it needs two units more, and takes them from the pail. That was a basket, and
+    # with a heavy pen the white closed all the same.
     add('trash', 'upright',
         # The pail is open: its walls end on the lid, so that white is seen as soon as that is lifted.
-        ('A', 0, 11, [(2.75, 3.75), (3.75, 15), (12.25, 15), (13.25, 3.75)]),
+        ('A', 0, 11, [(2.8, 4.25), (3.75, 15), (12.25, 15), (13.2, 4.25)]),
         ('L', 1, 0, [(1.75, 3.75), (14.25, 3.75)]),
         ('P', 1, 0, fillet_chain([(5.75, 1), (10.25, 1), (10.25, 3.75), (5.75, 3.75)], [1.25, 1.25, 0, 0], True)),
         pivots=[(8, 8), (2.75, 3)],
         solid=(('B', 0, (11, 0), [(2.75, 5.5), (13.25, 5.5), (12.25, 15), (3.75, 15)]),
                ('L', 1, 0, [(1.75, 3.75), (14.25, 3.75)]),
-               ('B', 1, 5, [(5.75, 1), (10.25, 1), (10.25, 4.5), (5.75, 4.5)])),
+               ('B', 1, 5, [(5.75, 1), (10.25, 1), (10.25, 4), (5.75, 4)])),
     )
     edit = _pencil(box=(1.0, 1.0, 12.4, 12.4))
     add('edit', 'square',
@@ -614,7 +595,8 @@ def draw(add):
     )
     # The points take a wide round and the hollows a tight one: with one round for
     # both, the points are the sharp ones and fill to wedges.
-    add('star', 'disc', *shell(0, _round_star()), pivots=[(8, _star()[0][1] + 7.0 / sin(72 * pi / 180))])
+    star, middle = _star()
+    add('star', 'disc', star, pivots=[middle])
     add('thumbs-up', 'square',
         ('V', 0, 0, _thumb()[0]),
         ('G', 0, 0, _thumb()[1]),
@@ -642,6 +624,13 @@ def draw(add):
         ('G', 1, 0, [(7.5, 9.75), (11, 6.25)]),
         pivots=[(8, 8), (9.25, 8)],
     )
+    # Two signs of the keyboard: an arrow with a body to it, and a line that takes the other rail.
+    up = poly([(8, 1.25), (15, 8.25), (11.25, 8.25), (11.25, 14.75), (4.75, 14.75), (4.75, 8.25), (1, 8.25)], [1, .75, .25, 1.25, 1.25, .25, .75])
+    add('shift', 'square', *shell(0, up))
+    add('option', 'square',
+        ('U', 0, 0, fillet_chain([(1.75, 3.5), (5.25, 3.5), (10.75, 12.5), (14.25, 12.5)], [0, 1.5, 1.5, 0])),
+        ('L', 0, 0, [(10.75, 3.5), (14.25, 3.5)]),
+    )
     add('copy-check', 'square',
         *rails(0, trim(rail(grow(back, -.75)[0], True), grow(front, HALO))), *shell(0, front),
         ('G', 1, 0, [(8.25, 10.25), (9.5, 11.5), (11.75, 8.75)]),
@@ -656,12 +645,12 @@ def draw(add):
     )
     # A strike would run along the collar and leave two sticks that cross.
     # The cross takes a corner instead, and the whole pin steps back from it.
-    pin_body, pin_needle = ([(1 + .88 * (x - 1), 1 + .88 * (y - 1)) for x, y in run] for run in (pin_body, pin_needle))
+    pin_body, pin_needle = ([(1 + .84 * (x - 1), 1 + .84 * (y - 1)) for x, y in run] for run in (pin_body, pin_needle))
     add('pin-off', 'square',
         ('B', 0, 5, pin_body),
         ('L', 0, 0, pin_needle),
-        *[('L', 1, 0, [(10.75, 12.5 - s * 1.75), (14.25, 12.5 + s * 1.75)]) for s in (1, -1)],
-        pivots=[(8, 8), (12.5, 12.5)],
+        *[('L', 1, 0, [(10.25, 12.25 - s * 2), (14.25, 12.25 + s * 2)]) for s in (1, -1)],
+        pivots=[(8, 8), (12.25, 12.25)],
     )
     add('highlighter', 'square',
         ('B', 0, 5, _highlighter()[0]),
@@ -685,6 +674,6 @@ def draw(add):
     # Two names, one drawing: a list narrowing to what is left.
     add('list-filter', 'strip',
         ('L', 0, 0, [(1.75, 3.75), (14.25, 3.75)]),
-        ('L', 1, 0, [(4.25, 8), (11.75, 8)]),
-        ('L', 2, 0, [(6.75, 12.25), (9.25, 12.25)]),
+        ('L', 1, 0, [(4.25, 8.25), (11.75, 8.25)]),
+        ('L', 2, 0, [(6.75, 12.75), (9.25, 12.75)]),
     )

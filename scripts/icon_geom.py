@@ -316,12 +316,79 @@ def spin(points, angle, about=(8, 8)):
     return [(about[0]+(x-about[0])*c-(y-about[1])*s, about[1]+(x-about[0])*s+(y-about[1])*c) for x, y in points]
 
 
-def barbs(x, y, across, up):
-    """The head of an arrow that comes round a circle: equal arms on the grid, so the line comes in halfway between them."""
-    return [(x+across, y), (x, y), (x, y+up)]
+def arrowhead(tip, way, reach=2.75):
+    """The head of an arrow whose line arrives at `tip` in the direction `way`, in degrees (0 right, 90 down).
+
+    One rule for every arrow of the set: the arms stand at 45 degrees to the line, and their ends lie `reach` away from
+    it, from axis to axis. What is left of that beside a pen is the white at the mouth of the head, and it is the only
+    thing that says head and not wedge. 2.5 leaves one unit, the air between any two lines. An arrow that has the room
+    takes 2.75, a bare one 3.25. Under 2.25 the two sides are plates that touch, and `heads` refuses it. The line itself
+    ends .6 or more before the tip, or its square end pokes out beside the point in the sharp setting.
+    """
+    u, v = cos(radians(way)), sin(radians(way))
+    back = (tip[0]-reach*u, tip[1]-reach*v)
+    return [(back[0]-reach*v, back[1]+reach*u), tuple(tip), (back[0]+reach*v, back[1]-reach*u)]
 
 
-def chase(r=6, sweep=135, arm=2.75):
-    """Two arcs chasing each other round the middle, half-turn symmetric, and the head of each."""
-    arcs = [circle_arc(8, 8, r, start, start+sweep) for start in (195, 15)]
-    return arcs, [barbs(*run[-1], side, side) for run, side in zip(arcs, (-arm, arm))]
+def round_arrow(r=6.25, start=36, tip=14, arm=3.5, left=False):
+    """An arrow that comes round the middle with the clock from `start` degrees, and its head at the upper right.
+
+    The line leaves the circle at the upper right on its tangent and runs straight into the tip. A line that is still
+    bending there comes nearer to one arm than to the other, and that side of the head fills up first. The head stands on
+    the grid, so both of its arms are sharp. The line stops short of the point: its square end, in the sharp setting,
+    would come out beside it. It stands no further out than the circle does: a head that leaves the box of its circle turns
+    a round sign into a square one with two loud corners. `left` turns the arrow against the clock.
+    """
+    turn = circle_arc(8, 8, r, start, 315)
+    x, y = turn[-1]
+    end = (tip, y+tip-x)
+    stop = .9/sqrt(2)
+    run, head = chain(turn, line((x, y), (end[0]-stop, end[1]-stop))), arrowhead(end, 45, arm/sqrt(2))
+    return tuple([(16-x, y) for x, y in run] for run in (run, head)) if left else (run, head)
+
+
+def chase():
+    """Two arrows chasing each other round the middle, each the other turned by half a circle: the lines, then the heads."""
+    one = round_arrow(start=193)
+    two = [[(16-x, 16-y) for x, y in run] for run in one]
+    return tuple(zip(one, two))
+
+
+def reaching(points, side):
+    """The points of a box that is a wheel or a star, with the reach its shape has once its corners are round.
+
+    The renderer rounds the corners by a quarter of `side` and stretches the shape until it reaches as far as its points
+    do. A tooth that stands level on the page keeps its reach and one that leans loses some, so a wheel came out wider
+    than high and lay beside itself after a turn. With these points nothing is left to stretch.
+    """
+    edge = fillet_chain(points, side/4, True)
+    dots = [_cubic(edge[i:i+4], t/16) for i in range(0, len(edge)-1, 3) for t in range(17)]
+    out = [list(p) for p in points]
+    for k in (0, 1):
+        lo, hi = min(p[k] for p in points), max(p[k] for p in points)
+        a, b = min(p[k] for p in dots), max(p[k] for p in dots)
+        for p in out:
+            p[k] = a+(p[k]-lo)*(b-a)/(hi-lo)
+    return [tuple(p) for p in out]
+
+
+def _cubic(p, t):
+    a, b, c, d = (1-t)**3, 3*t*(1-t)**2, 3*t*t*(1-t), t**3
+    return tuple(a*p[0][k]+b*p[1][k]+c*p[2][k]+d*p[3][k] for k in (0, 1))
+
+
+def wheel(lines, hinge, angle):
+    """How well what turns by `angle` degrees about `hinge` can turn: how far the middle of its lines lies from the hinge,
+    and how far they lie beside themselves after the turn. `lines` are runs of points close to each other."""
+    lines = [list(run) for run in lines]
+    runs = [[(*a, *b, dist(a, b)) for a, b in zip(run, run[1:])] for run in lines]
+    whole = sum(d for run in runs for *_, d in run)
+    middle = [sum((e[k]+e[k+2])/2*e[4] for run in runs for e in run)/whole for k in (0, 1)]
+    turned = spin([p for run in lines for p in run], angle, hinge)
+    return dist(middle, hinge), max(min(_from(p, e) for run in runs for e in run) for p in turned)
+
+
+def _from(p, edge):
+    x, y, u, v, d = edge
+    t = 0 if d < EPS else min(1, max(0, ((p[0]-x)*(u-x)+(p[1]-y)*(v-y))/d**2))
+    return hypot(p[0]-x-t*(u-x), p[1]-y-t*(v-y))

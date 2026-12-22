@@ -622,6 +622,16 @@ def pen(*points, part=0):
     return 'L', part, 0, list(points)
 
 
+def fold(part, x, y, across, up, r=1.):
+    """The turned-down corner of a sheet, as a line: from the wall at `up` round the point (x, y) to the wall at `across`.
+
+    A solid fold is the darkest spot of its drawing. The line starts a unit or more before the sheet's cut corner does and
+    not where the cut begins, so the white in the fold is no thin triangle: a disc of two units lies in it at
+    the usual pen, and one of a unit and a quarter at the boldest.
+    """
+    return 'Q', part, 0, fillet_chain([(x, up), (x, y), (across, y)], [r])
+
+
 def shell(part, shape):
     """The same loops as closed rails of the pen's weight."""
     return tuple(("V", part, 0, rail(loop, True)) for loop in shape)

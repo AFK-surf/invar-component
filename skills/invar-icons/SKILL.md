@@ -98,6 +98,7 @@ out of a body. Give no width: a width in a call is a second weight.
 | A body | `box`, `disc`, `poly` (radius per corner), `round_` (circles joined by tangents), `almond`, `oval` |
 | Combine | `join`, `cut`, `common`, then `ease` once at the end. `ease` takes hard corners off with circles |
 | Outline of a body | `shell(part, shape)`; solid: `plates(part, shape)` |
+| A turned-down corner | `fold(part, x, y, across, up)`: a line, not a plate |
 | Lines | `pen(p, q)`, `bend(points, radii)`, `curve(part, *arcs)`; inside a body `plates` with a `bar` or an `arc`, because the same line then cuts the solid |
 | A part fixed to another | `rails(part, moored(shape, body))`: its line ends inside the body's wall. A gap says "two things" |
 | A part behind another | `behind(shape, front)` in the solid: an even slit keeps both readable |
@@ -164,8 +165,31 @@ What a blind test against the older motion still found wrong, and the rule it le
 - Fading in place says nothing. What is thrown, falls or rises goes somewhere (`Flow`), and one of it is always there.
 - A line that is wiped off must not slow down at its end, or its last crumb stands about for three frames.
 - What comes out of a disc starts clear of it. Out of the rim it makes a cog.
-- An arrow head on a ring that spins sits on the ring, with short arms.
+- An arrow head on a ring that spins stays in the box with both of its arms. The ring gives way for it and not the arms: a short
+  arm fills the mouth of the head.
+- What the strike takes off a drawing it takes in the same place on the open one, or the part jumps as the two change over.
 - A pen that stands still while its line is drawn is wrong. It goes with the end of the line.
+
+And what blind readers found in the components, where an icon stands beside words and other things move too:
+
+- Where a place is chosen, something moves there already. An icon that is written again beside it is a flicker. Only a
+  body that turns may act, and by the smallest amount that says it: one tooth. A lid that opens each time a place is
+  chosen was turned down twice.
+- Two pictures over each other are a fault for every frame they last, and so is a frame with none. Find the part both
+  drawings share (a ring, a corner, a shaft) and rebuild the rest from it.
+- A fill comes from the line inwards. Grown in the middle it is a second, smaller icon in the first. It closes about the
+  point furthest from its edge, or one side is thick before the others, and it ends when it is full: a swell after that
+  is motion for an eye that has moved on.
+- Two halves that meet do so in the last seventh of their way. Met at the very end, where every ease is slow, a hair of
+  ground stands between them for a tenth of a second. Met in the last third, their one body has dents in its sides, and
+  readers liked that less than the hair.
+- Two soft edges over each other are one hard edge. A plate that grows under its line ends under it, not on its rim, or
+  the mark is seen a pixel larger for as long as it moves. Measure the width of the ink in every frame of the film.
+- The struck drawing is the plain one with a strike. When a bell got a right wall of its own, airier beside the strike,
+  readers saw one bell turn into another, and took the old one in every pair.
+- A part goes when the thing that takes it arrives there: a pupil that shuts before the strike is an accident.
+- Two parallel lines that come nearer than the air of the set read as one of double width. Take one away before that.
+- A line shorter than half its pen is a dot nobody drew. Leave it out, at the start and at the end.
 
 ## 6 Faults met so far, and where they were mended
 
@@ -195,12 +219,35 @@ What a blind test against the older motion still found wrong, and the rule it le
 | A mark runs into its frame when it swells | `Pulse` on a mark without room | `swells` in `check_icon_ir` |
 | A solid mark is a blot beside hairlines | masses kept their size when the pen thinned | `invar_slim` in `invar.pion`: every edge gives up its share |
 | Pin-headed people in the light setting | the head gave up twice what its shoulders did | a disc gives up what a line does and no more |
-| Two dots instead of an exclamation mark in the bold setting | the bar shrank to the width of the dot | a form of its own for the heavy pen (`I`, `O`): a longer bar over a smaller dot |
+| Two dots instead of an exclamation mark in the bold setting, or a mark that is thinner there than in the usual one | the bar shrank to the width of the dot; its form for the heavy pen was slimmer | a form of its own for the heavy pen (`I`, `O`): a shorter bar, as thick as the usual one at least, over a dot as large. The mark goes there evenly with the pen; `thicker` refuses the rest |
 | Grey, soft frames at 16 pt although nothing is wrong with the drawing | walls at a quarter of a unit | `wall` in `icon_space.py`; the frames of the everyday icons moved to the half unit |
+| The small sizes close up in the bold setting: pinholes, wedges for arrowheads | the pen had 2 sixteenths of the icon at 16 pt and less | `invar_pen` holds it to 1.75 up to 16 pt; from 20 on it is as wide as before |
+| The microphone loses an arm when it is off, in the bold setting only | the strike and its air together grew faster than the parts beside them | `invar_strike_gap`: a heavy strike cuts where the usual one does; `struck` |
+| A dark lump in the middle of a struck eye | the strike goes through the pupil, and half of it stays on the strike | the drawing: what the strike would halve is left out; `struck` |
+| One state is drawn in two sizes at two pens | its solid gave up what a mass beside a hairline does | `HOLDS` as the `side` of the plate |
+| Bars that stand for lines stay as they are while the lines change | a plate has no pen | `BAR` as the `side` of the plate: 1.33 pens thick at every stroke |
+| A mark of running work wobbles, or its arrow is cut off | the head of the arrow lay outside its ring and swung out of the box | the drawing: a smaller ring; `orbit` measures every mark that goes round |
+| Heads of arrows are wedges, brackets or solid corners, first at 12 px and in the bold setting | arms of 2.25 to 3.5 units drawn by eye; on an arc the line was still bending in the head and came close to one arm | `arrowhead`, `round_arrow` in `icon_geom`; `heads` measures the white at the mouth |
+| A dash lies loose between the strike and the foot of a struck microphone | the strike took the end of the arm where it met the post square | the strike a little nearer to the upper right, so it passes the joint. Bending the arm down into the post kept the air too, and was a swan |
+| A dark corner where the strike of an "off" icon ends | strike, wall and rim met there | the drawing: the wall ends free beside the strike, or the strike ends in the bend of the corner |
+| A small hook at the end of a struck wall | the strike cut a closed body in the middle of a rounded corner | the drawing: open lines, the wall straight to its end (`camera-off`) |
+| Two small corners beside the point of an arrow in the sharp setting, a bump on it in the bold one | the line ran up to the tip, and its end was as wide as the pen there | the line ends 0.9 before the tip; `heads` measures it |
+| A crumb is reported where there is none | the edges of a box ran on past its corner when they were moved in | `_inset` in `icon_quality` |
 | An arrowhead grows into the ring beside it | .75 of air holds for plates, not for a barb and a ring | at least 1.25 between an arrow and what it points at |
+| A page is taken for a memory card, or its fold is the darkest spot of the column | the corner was only cut off, or folded as a solid | `fold`: a line, begun a unit before the cut, so that the white in it stays open |
+| Three bars are read as a pause, a timeline as a list | loose marks say what they are only by their number | the drawing: what holds them is drawn too, the frame of the table, the rail between two moments |
+| One of three views in a switch is the bold one | its marks were bars and the others were lines | the pen for all three; compare the ink of neighbours, not of icons alone |
+| The marks of a state end in two needles | half a disc, excused by name in `CORNERS` | `ease` by half a unit; a name is excused only for a corner that is meant |
+| An animal is a dark knot | a solid head, front legs and body meet in one place | the head as an arch on the shell, legs that spread as they go out. Without the head, and with feelers, it was a tick |
 | Leaning lines shrink with sharp corners | square ends were measured against the family's keyline | `invar_draw`; the test "square ends leave a drawing its size" |
 
 ## 7 Icons in the interface
+
+**Judge a redrawing in the scene before you keep it.** Eight icons were redrawn because each had a fault on its sheet, and
+every one got better there. In whole scenes the readers preferred the old ones 20 to 8: the pail had given its height to
+its handle and was a basket, the branch was wider than its column, the arrowheads left their circle, the half disc had
+been moved off the middle for the sake of its weight. A repair takes away one fault and keeps the size, the seat and the
+silhouette; if it cannot, the fault was the smaller one.
 
 An icon that is right on its sheet can still be wrong in a row. Judge it there: list, sidebar, menu, settings, toolbar,
 chips, in light and dark, at all three strokes (`DESKTOP_SHOTS_ONLY=icons-ui`, scenes and sets in
@@ -208,8 +255,16 @@ chips, in light and dark, at all three strokes (`DESKTOP_SHOTS_ONLY=icons-ui`, s
 weight, is it balanced. What went wrong there was nearly always a rule of the components and not a drawing.
 
 - **Measure the ink of the glyph that is drawn**, not of the default set: `glyph_clear` reads the suite's style and pen.
-- **A gap is counted from the ink** (`glyph_leads`), or a narrow bookmark stands further from its word than a wide folder.
-  Not in a column: there all words start on one line.
+- **A gap is counted from the ink**, on both sides of a word: `glyph_leads` for the glyph before it, `glyph_trails` for the
+  one after it, `glyph_ends` for one alone on a row's end. Left in, the empty third of a chevron's box is a second gap,
+  and the bigger the control the wider the hole. In a button, a chip, a quiet trigger that is 6 pt from word to ink,
+  before a notice's title 8. Not in a column: there all words start on one line. Nor where the glyph stands on the end
+  of a box as wide as the form makes it. The test "every control that hugs its words" measures those
+  a row of controls is made of.
+- **Marks that take turns in one place have one name for their room** (`circle` for a ring, a spinner and a tone's sign), or
+  the words move as one follows the other.
+- **A button in a field's end** stands as far in from it as from the field's top and foot (`FieldSize::control_in`), not by the
+  words' own pad: its box has clear room already. `Input` does it for whatever its `suffix` holds.
 - **One ink at rest, one when lit** (`glyph_rest_ink`, `glyph_lit_ink`, `glyph_lifted_ink`), the same in rows, buttons, menus and tabs. An icon beside
   words is a step quieter than they are. Under a thin stroke it comes part of the way back, but never all the way: then
   a glyph at rest is as bright as the chosen one.

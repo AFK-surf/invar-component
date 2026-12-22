@@ -5,7 +5,7 @@ drawing for both fills; a thing with a face fills it and cuts its marks out.
 """
 from icon_cut import (AIR, PEN, apart, arc, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, rails, ribbon, ring, round_, shell,
                       turn)
-from icon_geom import circle_arc, fillet_chain, polar
+from icon_geom import arrowhead, circle_arc, fillet_chain, polar
 
 from .shard_e_world import bend
 from .shard_f_things import yielding
@@ -39,9 +39,10 @@ def signs(add):
     for name, y, up in (('superscript', 6, 0), ('subscript', 2.25, 6.5)):
         add(name, 'square', pen((1.75, y), (8.25, y+7.75)), pen((8.25, y), (1.75, y+7.75)), ('U', 1, 0, circle_arc(12.25, 3.5+up, 1.75, 190, 405)),
             pen((13.49, 4.74+up), (10.75, 7.48+up), (14.25, 7.48+up), part=1), pivots=[(5, y+4), (12.5, 5+up)])
-    add('axis', 'square', pen((6, 10), (6, 1.75)), pen((3.5, 4), (6, 1.75), (8.5, 4)), pen((6, 10), (14.25, 10)), pen((12, 7.5), (14.25, 10), (12, 12.5)), pen((6, 10), (1.75, 14.25)))
-    grips = [box(x, y, x+3.5, y+3.5, .75) for x in (1, 11.5) for y in (1, 11.5)]
-    add('bounding-box', 'square', *[pen(p, q) for p, q in (((4, 2.75), (12, 2.75)), ((4, 13.25), (12, 13.25)), ((2.75, 4), (2.75, 12)), ((13.25, 4), (13.25, 12)))], *plates(1, *grips), pivots=[(8, 8), (8, 8)])
+    add('axis', 'square', pen((6, 10), (6, 2.65)), ('L', 0, 0, arrowhead((6, 1.75), -90, 2.5)), pen((6, 10), (13.35, 10)), ('L', 0, 0, arrowhead((14.25, 10), 0, 2.5)), pen((6, 10), (1.75, 14.25)))
+    # A grip is two pens wide and round, a knot in the line: larger squares made the frame the darkest of a row of tools.
+    grips = [box(x, y, x+3, y+3, 1) for x in (1, 12) for y in (1, 12)]
+    add('bounding-box', 'square', *[pen(p, q) for p, q in (((3, 2.75), (13, 2.75)), ((3, 13.25), (13, 13.25)), ((2.75, 3), (2.75, 13)), ((13.25, 3), (13.25, 13)))], *plates(1, *grips), pivots=[(8, 8), (8, 8)])
     plain(add, 'funnel', 'square', poly([(.25, 1.5), (15.75, 1.5), (10.25, 8.25), (10.25, 12.5), (5.75, 15.25), (5.75, 8.25)], [1, 1, .75, .75, .75, .75]))
     add('tally', 'square', *[pen((x, 2.25), (x, 13.75)) for x in (3, 6.25, 9.5, 12.75)], pen((1.75, 11.25), (14, 4.75), part=1), pivots=[(8, 8), (8, 8)])
     marked(add, 'keyhole', 'disc', disc(8, 8, 7), ease(join(disc(8, 6.5, 1.75), poly([(7.25, 6.5), (8.75, 6.5), (9.75, 11.5), (6.25, 11.5)], 0))))

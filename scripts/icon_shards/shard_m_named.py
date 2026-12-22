@@ -6,6 +6,7 @@ from math import atan2, degrees, pi, sqrt
 from icon_cut import (PEN, apart, arc, bar, box, common, cut, disc, ease, grow, join, oval, pen, plates, poly, rails,
                       ribbon, round_, shell, turn)
 from icon_geom import chain, circle_arc, fillet_chain, line, polar, spin
+from icon_quality import BAR
 
 from .shard_e_world import bend, cloud
 from .shard_f_things import behind, engraved, moored
@@ -206,8 +207,9 @@ def roomy(add):
     dots = [box(x, y, x+2.5, y+2.5, .5) for x, y in ((9, 9), (12.5, 12.5), (12.5, 9))]
     add('qr-code', 'square', *[p for q in finders for p in shell(0, q)], *plates(1, *dots), pivots=[(8, 8)],
         solid=(*plates(0, *[cut(q, box(x+2, y+2, x+4, y+4, .25)) for q, (x, y) in zip(finders, corners)]), *plates(1, *dots)))
-    stops = [disc(3.25, y, 1.75) for y in (4.75, 11.25)]
-    add('timeline', 'square', pen((3.25, 1.75), (3.25, 14.25)), *plates(0, *stops), pen((7.75, 4.75), (14.25, 4.75), part=1), pen((7.75, 11.25), (12, 11.25), part=2), pivots=[(3.25, 8)])
+    # Two events, the way from one to the other, and a row to each. The events are the rings of the git family and not the
+    # dots of `list`, and the rail is welded into both: with dots and a loose rail it was a list of five pieces.
+    add('timeline', 'square', *[('C', 0, 0, [(3.75, y), (2.5, 0)]) for y in (3.75, 12.25)], pen((3.75, 5.75), (3.75, 10.25)), pen((8.75, 3.75), (14.25, 3.75), part=1), pen((8.75, 12.25), (12, 12.25), part=2))
     yoke = ease(cut(box(1.5, 1.25, 14.5, 14.75, [6.5, 6.5, .5, .5]), box(6, 7.75, 10, 17, [2, 2, 0, 0])), .25)
     poles = [pen((x, 10.75), (x+3, 10.75)) for x in (2.25, 10.75)]
     add('magnet', 'square', *shell(0, yoke), *poles, solid=plates(0, *engraved(yoke, pen((0, 10.75), (16, 10.75)))))
@@ -232,8 +234,9 @@ def roomy(add):
     add('bricks', 'square', *plates(0, *[box(a, y, b, y+3.25, .5) for y, r in rows_ for a, b in r]))
     knot, blade = poly([(5.25, 1), (10.75, 1), (9.5, 4.75), (6.5, 4.75)], .5), poly([(6.5, 5.75), (9.5, 5.75), (11, 11.75), (8, 15), (5, 11.75)], [.25, .25, .75, .75, .75])
     add('tie', 'upright', *plates(0, knot), *plates(1, blade), pivots=[(8, 1), (8, 4.75)])
-    lanes = [box(x, y, x+9, y+2.5, 1.25) for x, y in ((1, 2.25), (3.5, 6.75), (6, 11.25))]
-    add('roadmap', 'square', *plates(0, *lanes))
+    # A lane stands for a line and is a third thicker than one, whatever the pen.
+    lanes = [box(x, y, x+9, y+2, 1) for x, y in ((1, 2.5), (3.5, 7), (6, 11.5))]
+    add('roadmap', 'square', *[(kind, part, BAR, pts) for kind, part, _, pts in plates(0, *lanes)])
 
 
 def sparse(add):

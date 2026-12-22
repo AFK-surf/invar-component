@@ -32,13 +32,14 @@ def constrained(name, drawing):
                 and math.hypot(dx,dy) < 8-minute[1] < 7
                 and abs(math.atan2(dy,dx)-math.pi/6) < math.radians(1)):
             return "14-unit dial with a longer minute hand at twelve and a shorter hour hand at four"
-    if name == "history" and ops == "ELLL":
-        center,radius,arc = parts[0][3]
+    if name == "history" and ops == "USLL":
+        # The line of the dial is a circle as far as the last joint, and from there it runs straight towards its head.
+        *dial,tip = parts[0][3][::3]
         arrow,(near,hour),(axle,minute) = parts[1][3],parts[2][3],parts[3][3]
-        if (center==(8,8) and radius==(7,7) and abs(abs(math.degrees(arc[1]))-295)<.01
+        if (all(abs(math.dist(p,(8,8))-6.25)<.01 for p in dial) and math.dist(tip,arrow[1])<1
                 and all(x<8 and y<8 for x,y in arrow) and tuple(near)==tuple(axle)==(8,8)
                 and minute[0]==8 and minute[1]<8 and hour[0]>8 and hour[1]>8):
-            return "14-unit dial with a 65-degree opening, upper left return arrow and twelve/four hands"
+            return "dial about the centre, open at the lower left, with an upper left return arrow and twelve/four hands"
     if name == "status-alert" and ops == "KP" and parts[0][3]==[(8,8),(7,0)]:
         # The four diagonal arms have quarter-turn symmetry about the disk.
         points={(round(x-8,3),round(y-8,3)) for x,y in parts[1][3]}

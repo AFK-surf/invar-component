@@ -8,7 +8,7 @@ from math import acos, degrees, pi, sin, sqrt
 
 from icon_cut import (AIR, HALO, PEN, almond, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail, rails, ring,
                       round_, shell, solid, trim, turn)
-from icon_geom import chain, circle_arc, fillet_chain, four_circle_star, line, polar, spin, valley
+from icon_geom import arrowhead, chain, circle_arc, fillet_chain, four_circle_star, line, polar, spin, valley
 
 TAU = 2*pi
 
@@ -121,8 +121,8 @@ def commerce(add):
     add('discount', 'square', *shell(0, tag), *plates(0, disc(4.75, 4.75, 1)), *plates(0, bar((9.5, 6.75), (6.75, 9.5))),
         pivots=[(4.75, 4.75)], solid=plates(0, cut(tag, disc(4.75, 4.75, 1), bar((10, 7), (7, 10)))))
     chart = fillet_chain([(1.75, 1.75), (1.75, 14.25), (14.25, 14.25)], [0, 1.5, 0])
-    add('stocks', 'square', ('U', 0, 0, chart), bend([(5, 9.75), (7.75, 7), (9.25, 8.5), (14.25, 3.5)], .25, 1),
-        ('L', 1, 0, [(10.75, 3.5), (14.25, 3.5), (14.25, 7)]))
+    add('stocks', 'square', ('U', 0, 0, chart), bend([(5, 9.75), (7.75, 7), (9.25, 8.5), (13.5, 4.25)], .25, 1),
+        ('L', 1, 0, arrowhead((14.25, 3.5), -45)))
 
 
 def weather(add):
