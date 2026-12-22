@@ -50,7 +50,8 @@ changing the library: [AGENTS.md](AGENTS.md) ([Desktop rules](packages/desktop_u
 [Mobile rules](packages/mobile_ui/AGENTS.md)).
 
 Building with the libraries (for people and agents): [skills/invar-desktop](skills/invar-desktop/SKILL.md) for desktop
-windows and [skills/invar-mobile](skills/invar-mobile/SKILL.md) for phone screens.
+windows and [skills/invar-mobile](skills/invar-mobile/SKILL.md) for phone screens. Drawing icons:
+[skills/invar-icons](skills/invar-icons/SKILL.md).
 
 ## Use
 

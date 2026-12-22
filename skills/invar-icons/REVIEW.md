@@ -1,0 +1,65 @@
+# Reviewing the icon set
+
+## Rounds
+
+Each round has one lens and looks at all icons with it. Mixed lenses miss things: whoever looks for beauty does not see
+that a row jumps. After each round ask what the rules could have caught, add that check, and run the set again.
+
+| Round | Lens | Look at | Ask |
+|---|---|---|---|
+| 1 | Proportion | the whole sheet, blurred | which icon is larger, smaller, wider than its row? |
+| 2 | Vision | outline and solid at 16 px | which is darker or paler than its neighbours? |
+| 3 | Detail | eight times enlarged | is every gap even, every joint tangent, every corner on the ladder? |
+| 4 | Motion | rest and four frames of each gesture | does anything tear, collide, or move that should stand? |
+| 5 | Balance | centre lines over each icon | where does the weight pull? |
+| 6 | Offset | rows of mixed icons beside words | does the icon stand on the line of the text? |
+| 7 | Accuracy | without names | what is it? |
+| 8 to 10 | the same again at 12 px, in every stroke and corner, in the solid | | what broke when something else was mended? |
+| 11, 12 | Beauty | beside the reference set | would it be accepted there? |
+
+## The benchmark by size
+
+`scripts/icon_bench.py` measures an overview sheet beside a reference set at 10, 12, 14, 16 and 20 px, through the same
+pipe and at four offsets to the pixel grid. The reference is an array of 32 x 32 tiles kept outside the checkout.
+
+```bash
+python3 scripts/icon_bench.py before.png after.png --reference tiles.npy
+```
+
+- `detail`: how much of the drawing can be read back from so few pixels
+- `vision`: how dark the ink stays
+- `proportion`: long side, ink and largest white within the reference's range
+- `identity`: distance from the most similar icon
+
+The bar is the weakest tenth of the reference, so an equally good set scores 90 %. The numbers find outliers. They do
+not see beauty and do not know what a thing is: a set whose drawings were half replaced scored the same.
+
+## The blind reader
+
+What decides is a reader who has never seen the names.
+
+1. Lay out the sheets. `--panel` mixes own icons with the reference, shuffled anew for every size, and writes the key
+   *beside* the folder. Move the key away before anyone opens the folder.
+
+   ```bash
+   python3 scripts/icon_bench.py overview-light.png --reference tiles.npy --panel DIR --count 124 --seed 7
+   ```
+
+2. Give the folder to a fresh reader (a person, or an agent without this conversation). Smallest size first, never back.
+   For each icon: what it is in one to three words, how certain (3 at once, 2 after thinking, 1 a guess), and marks from
+   1 to 5 for beauty, detail, proportion and weight. A reason in ten words for every mark of 2 or less.
+   Do not say which set is yours, what was changed or what you hope for.
+3. Join the answers with the key. Compare per size and per mark against the reference *read by the same reader*: marks
+   of two readers are not on one scale.
+4. Sort what to redraw: named wrong at every size, then named wrong only at 12 px, then marks of 2 or less.
+   Redraw the silhouette for the first group, enlarge the telling part for the second.
+5. Next round: a fresh reader, a new seed, the changed icons, a sample of unchanged ones as a control, and the reference.
+
+Read the result with care. A reference cut from screenshots has been compressed and rescaled, which costs it marks. The
+larger sizes are read by someone who has seen the smaller ones. One reader is one opinion, so trust a pattern and not a
+decimal.
+
+## Reporting
+
+Say per round what was looked at, what was found, what changed upstream, what was redrawn, and what is still weak or
+unchecked. Show old above new in one picture, all changed icons, not the best ones.

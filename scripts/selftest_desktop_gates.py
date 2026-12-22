@@ -760,6 +760,41 @@ def test_icon_plates():
     assert "a mark and its frame" in framed(3.75)
 
 
+def test_icon_ends():
+    import icon_cut as ic
+    import icon_place
+    import icon_quality as quality
+    from check_icon_ir import loose_hinges
+
+    drawn=lambda *parts,solid=(),pivots=((8,8),): dict(parts=list(parts),solid=list(solid),pivots=list(pivots))
+    # Two things that do not touch are three quarters apart, whatever draws them.
+    slit=lambda y: quality.stand(drawn(ic.pen((2,4),(14,4)),ic.pen((2,y),(14,y))))
+    assert slit(6) and not slit(6.25) and not slit(5)
+    # Ink ends in a circle, and a sharp corner takes a larger one by itself.
+    wedge=lambda r: quality.tips(drawn(*ic.plates(0,ic.poly([(2,7),(14,8),(2,9)],r))))
+    assert not wedge(.25) and "ends in a point" in quality.tips(drawn(("P",0,0,_closed([(2,7),(14,8),(2,9)]))))[0]
+    assert quality.specks("probe",drawn(*ic.plates(0,ic.disc(8,8,.5)))) and not quality.specks("probe",drawn(*ic.plates(0,ic.disc(8,8,.75))))
+    # What rocks has one hinge, what moves a mark has a mark, and a mark that swells has room.
+    said=lambda word,drawing: list(loose_hinges(f'pub fn icon_gesture(name) {{\n    "probe" => {word}\n}}',{"probe":drawing}))
+    body,mark=ic.shell(0,ic.box(2,2,14,14)),lambda r: ic.plates(1,ic.disc(8,8,r))
+    assert said("Rock",drawn(*body,pivots=[(8,2),(8,14)])) and not said("Rock",drawn(*body,pivots=[(8,2)]))
+    assert said("Nudge(1.0,0.0)",drawn(*body)) and not said("Nudge(1.0,0.0)",drawn(*body,*mark(2)))
+    assert said("Pulse",drawn(*body,*mark(3.75))) and not said("Pulse",drawn(*body,*mark(2.5)))
+    # A fine line is carved out of the body, and drawn with the pen where there is none.
+    kinds=[op for op,*_ in quality.carved([*body,("G",0,0,[(5,8),(11,8)]),("G",0,0,[(0,1),(0,15)])])]
+    assert kinds==["V","G","L"]
+    # A drawing stands where the eye finds its middle, at most one unit from where it was drawn.
+    low=drawn(*ic.shell(0,ic.box(2,3.5,14,15)))
+    seat=icon_place.placed(low)
+    assert icon_place.offset(low)[1]==(0,-1) and icon_place.offset(seat)[1]==(0,0)
+    assert seat["pivots"]==[(8,7)]
+
+
+def _closed(points):
+    from icon_geom import line,chain
+    return chain(*[line(a,b) for a,b in zip(points,points[1:]+points[:1])],closed=True)
+
+
 def test_icon_classification():
     import check_icon_similarity as similarity
     import gen_invar_icons as gen
@@ -955,6 +990,7 @@ def main():
         ("icon craft", test_icon_craft),
         ("icon circle cut", test_icon_cut),
         ("icon plates and air", test_icon_plates),
+        ("icon ends, hinges and seats", test_icon_ends),
         ("circle construction and curve diagnostics", test_circle_construction),
         ("icon construction and raw similarity", test_icon_classification),
         ("icon joints, gaps, duplicate masks, G1 and reference evidence", test_icon_quality),

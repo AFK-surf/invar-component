@@ -69,7 +69,7 @@ derive_scope() {
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     case "$f" in
-      packages/desktop_*|skills/invar-desktop|skills/invar-desktop/*)
+      packages/desktop_*|skills/invar-desktop|skills/invar-desktop/*|skills/invar-icons|skills/invar-icons/*)
         has_desktop=1 ;;
       packages/mobile_*|skills/invar-mobile|skills/invar-mobile/*|docs/mobile|docs/mobile/*)
         has_mobile=1 ;;

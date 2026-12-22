@@ -703,8 +703,6 @@ def tips(drawing):
 def specks(name, drawing):
     """Dots smaller than the end of a pen: gone at 16 px."""
     small = []
-    if name == "qr-code":  # its modules are one unit by definition
-        return small
     for index,(op,_,_,pts) in enumerate(drawing["parts"]+list(drawing.get("solid",[]))):
         if op in "BVPCK":
             size = max(max(axis)-min(axis) for axis in zip(*outline(op,pts)))

@@ -1,0 +1,153 @@
+---
+name: invar-icons
+description: Draw, redraw, animate or review icons of the Invar icon set in invar-component (scripts/icon_shards, desktop_icon_pack, icon_gesture). Use when an icon has to be added, looks ugly, is misread, blurs at 12 or 16 px, feels too literal, sits off centre, moves badly or falls behind the quality of Linear's icons, when a whole set needs a review round, and when a rule of the drawing language or a check changes. Not for choosing an existing icon in a screen (invar-desktop) and not for mobile icons (invar-mobile).
+---
+
+# invar-icons
+
+The set is drawn in code: Python describes each icon on a 16-unit square, a generator packs it into
+`packages/desktop_icon_pack/src/data_invar.pion`, and the renderer draws 30 variants of it (five corners, three
+strokes, two fills) and moves its parts. The bar is Linear's icon set: calm, abstract, exact at the edge, readable at
+12 px. The full specification is [docs/invar-icons-spec.md](../../docs/invar-icons-spec.md). This skill is how to work.
+
+Two rules stand above all others.
+
+1. **A fault goes upstream first.** When an icon looks wrong, ask which rule let it through: the kit
+   (`icon_cut`, `icon_geom`), the placement (`icon_place`), the checks (`icon_quality`, `check_icon_ir`), the renderer
+   (`invar.pion`) or the gesture. Mend it there, then see which other icons change. Redraw a single icon only when no
+   rule was at fault.
+2. **Every drawing is original.** Other sets are a list of ideas and a measure of quality. Never trace, never copy a
+   coordinate, never commit a picture of someone else's icon. No company logos and no known characters.
+
+## 1 Before drawing: the one part that names it
+
+Write one sentence: *a reader knows it is a ... by its ...*. A baseball by its stitches, a chili by its cap, a hot dog
+by the sausage longer than its bun, a brush by its bristles. Draw that part large enough for 12 px and leave the rest out.
+
+- One strong closed silhouette, at most one or two marks inside. The best read icons of the set (pill, bell, moon,
+  duck, wrench, piggy bank) are all built like this.
+- Abstract, not a likeness. A quotation is a bar with lines beside it, not two inked commas. No pointed tips: they are
+  gone at 16 px and look nervous above.
+- Say the silhouette aloud. If it is also the silhouette of something else, change the silhouette, not the marks. A
+  slice of melon standing on its rind is a traffic cone; lying on its side it is a melon.
+- Check for a neighbour in the set (`check_icon_similarity.py`, or the `identity` column of the size benchmark).
+
+## 2 The numbers
+
+| What | Units of 16 |
+|---|---|
+| Pen (`PEN`) | 1.5, round ends. The object is drawn with it |
+| Fine line, and the gap between plates (`AIR`) | 1. Never under .75 between two things that do not touch |
+| Cell or gap inside a frame | 1.5 where there is room. No room: fewer cells |
+| Radii | multiples of .25; a frame's corner is a quarter of its side |
+| Reach of the long side | 12.5 to 14.75. A full square stops at 13, a circle is 14 |
+| Smallest dot | 1.5 across. An enclosed white takes a disc of 1.2 (`HOLE`) |
+| Largest solid in an outline | takes no disc wider than 5.5 (`slab`) |
+| Separate marks | 6 at most; sets of equal things are named in `MANY` |
+
+One pixel at 12 px is 1.33 units. Anything thinner turns grey there, and grey next to black is what readers call blotchy.
+
+## 3 Drawing
+
+A shard is a function `draw(add)` in `scripts/icon_shards/`. New objects go into the newest file.
+
+```python
+face = oval(8, 6, 7, 11, 2)                       # a shape: loops of straight lines and true circles
+roll = oval(8, 6, 7, 11, 2, 4.25)
+rice = grow(face, -1)
+add('sushi', 'square', *plates(0, cut(roll, rice)), *plates(1, oval(8, 6, 2, 3, .5)), pivots=[(8, 8)])
+```
+
+`add(name, family, *parts, pivots=, solid=, hidden=, rotation=)`. Every part carries the number of the piece it moves
+with. `solid=` is the filled drawing; without it the shells are filled and the fine lines carved out of them.
+
+| Need | Use |
+|---|---|
+| A body | `box`, `disc`, `poly` (radius per corner), `round_` (circles joined by tangents), `almond`, `oval` |
+| Combine | `join`, `cut`, `common`, then `ease` once at the end. `ease` takes hard corners off with circles |
+| Outline of a body | `shell(part, shape)`; solid: `plates(part, shape)` |
+| Lines | `pen(p, q)`, `bend(points, radii)`, `curve(part, *arcs)`; inside a body prefer `bar` or `arc` as a plate |
+| A part fixed to another | `rails(part, moored(shape, body))`: its line ends inside the body's wall. A gap says "two things" |
+| A part behind another | `behind(shape, front)` in the solid: an even slit keeps both readable |
+| Lines on a solid | `engraved(body, *lines)` |
+| Something off or missing | `SLASH` behind the parts; for a drawing along that diagonal, the whole drawing and a small cross |
+| A leaning object | draw it upright, then `lean(shape)` and `leaned(part, ...)` |
+
+Look before you build:
+
+```bash
+python3 scripts/icon_proof.py --trial draft.py --out proof.png
+```
+
+It draws outline, solid and the 16 px size, and prints what the checks would say. Draft in a file outside the
+checkout, look at ten variants, and move the best one in. Then generate, check and render:
+
+```bash
+python3 scripts/gen_invar_icons.py
+```
+
+```bash
+python3 scripts/check_icon_ir.py --strict
+```
+
+Objects are seated by `icon_place`: the mean of the box's middle and the silhouette's middle goes to the centre of the
+square. Do not nudge by hand; if a drawing sits badly, find out which of the two middles misleads the rule.
+
+## 4 Outline and solid
+
+- The outline is not "less" than the solid. If a part is a mass in life (a chart's slice, a knot, a lamp's roof), it
+  is solid in both.
+- Small repeated tiles (bricks, bars of gold, blocks) are solid in both. A frame with a pinhole is a smudge.
+- Ink stays even: no slab beside hairlines. If half of an icon is solid, the other half is drawn with the pen.
+- In the solid nothing gets lost: a fine line is carved out of the body, or drawn with the pen where no body is under it.
+
+## 5 Motion
+
+A gesture is one idea taken from what the thing does in the hand, over within half a second. Pick a word in
+`packages/desktop_tokens/src/icon_gesture.pion`; a new icon needs a word, not a curve.
+
+| Word | For |
+|---|---|
+| `Rest` | states and priorities: a status that stirs looks changed |
+| `Dip`, `Hop` | things pressed, things picked up |
+| `Rock` | things that hang or are swung; exactly one pivot, on the hinge |
+| `Lean`, `Nudge` | the whole or the last part goes the way it points |
+| `Pulse`, `Bounce` | a mark inside; it must have room for 1.22 times its size (`swells`) |
+| `Twist`, `Spin` | what lands on itself again |
+| `Draw`, `Lines`, `Rise` | strokes, rows, bars |
+
+Parts that touch at rest touch in every frame. Look at frames, not at the number that the audit prints: a lantern that
+pulses inside its own frame passed every measurement and looked broken.
+
+## 6 Faults met so far, and where they were mended
+
+| Seen | Cause | Mended in |
+|---|---|---|
+| Edges look rough | a joint a few degrees off its tangent | `cut` in `icon_quality`; exact circles in `icon_cut` |
+| Parts float beside each other | a gap where two parts are one object | `moored`; `stand` rejects slits |
+| Tips vanish at 16 px | corners sharper than the pen | `blunt`, `tips` |
+| Crumbs, pinholes | cuts that leave a rest | `specks`, `HOLE`, `apart` |
+| Crowded or tiny icons in a row | no common size | `stature`, `icon_place` |
+| Fine lines missing in the solid | carved where nothing lies under them | `carved` |
+| "Off" icons read as scribbles | the slash took a wide strip on both sides | the strike in `invar.pion`: joined on one side, one unit of air on the other |
+| Named right at 20 px, wrong at 12 | the telling part is under a pixel | the drawing: fewer, larger parts |
+| Two waves become a leaf | equal pens .75 apart | a full unit between parallel pens |
+| A mark runs into its frame when it swells | `Pulse` on a mark without room | `swells` in `check_icon_ir` |
+
+## 7 Review
+
+Review in rounds, one lens a round, the whole set each time. How to run a round, the size benchmark and the blind
+reader is in [REVIEW.md](REVIEW.md). Never call a set good on your own eye alone: you know what each drawing is meant
+to be.
+
+## 8 Before a commit
+
+1. `python3 scripts/check_icon_ir.py --strict` and `python3 scripts/selftest_desktop_gates.py`. A new check comes with a
+   failing example in the selftest.
+2. The tests of `desktop_tokens`, `desktop_icon_pack` and `desktop_ui`.
+3. `python3 scripts/check_icon_motion.py --out DIR --shots BINARY` after any change of parts, pivots or gestures.
+4. `python3 scripts/bench_icons_visual.py --out DIR --shots BINARY --verify` after a change of the renderer or a new kind of part.
+5. Before and after of every changed icon in one picture, same size, from `packages/desktop_shots`.
+6. `bash scripts/gates.sh`. New names also change counts in the spec and in the Playground's tests.
+
+Outputs, reference pictures and drafts stay outside the checkout.
