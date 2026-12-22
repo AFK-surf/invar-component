@@ -10,7 +10,7 @@
 ///| pointer and the keys' ring inside it as a list's rows do (`selection_fill`).
 ///|
 ///| A group folds as the accordion's sections do: laid out once, as it ends, the compositor alone drawing its way
-///| there (`motion::moves_for`): its filters cut where the group is drawn and fading as its chevron turns, the card
+///| there (`reshape_follows`): its filters cut where the group is drawn and fading as its chevron turns, the card
 ///| growing round them and its foot riding along; pressed again on its way it turns back from where it is drawn. With
 ///| motion reduced it folds at once. Closed, its filters take no press and are hidden from a screen reader.
 
@@ -99,8 +99,10 @@ struct FilterMenuState {
   on_toggle : (String) -> Unit
   open : signals::Signal[Array[String]]
   rows : headless::RovingFocus
-  // (what is said before a group folds: what rides it)
-  riding : Array[() -> Unit]
+  // (what goes with the card inside it as it changes shape, past its own parts: the chips' room, the heads, the groups)
+  riding : Array[view::View]
+  // (the chips' row, wrapping)
+  chips : Array[view::View]
 }
 
 ///| Whether the filter `id` is chosen now (followed, told only as it turns): a look-up.
@@ -123,9 +125,6 @@ fn FilterMenuState::count(self : FilterMenuState, g : Int) -> Int {
 fn FilterMenuState::fold(self : FilterMenuState, g : Int) -> Unit {
   let id = self.groups[g].id
   let now = self.open.untracked()
-  for f in self.riding {
-    f()
-  }
   accordion_change(fn() { self.open.set(accordion_toggled(now, id, multiple=true)) })
 }
 
@@ -193,12 +192,16 @@ fn filter_menu_head(root : view::View, st : FilterMenuState, title : String, cle
       }
       // (wraps across lines so every chosen chip stays whole; only a single tag wider than the card clips)
       let _ = tags.box(fn(row : view::View) -> Unit {
+        // (one line more is cut at the foot of its room as that is drawn, never over the groups on their way)
+        st.riding.push(tags)
+        st.riding.push(row)
+        st.chips.push(row)
+        reshape_cuts(row)
         let gap = fn() { desktop_tokens::theme(row).gap(desktop_tokens::chip_gap) }
         let _ = row
         .row(view::Live::Is(true))
         .wraps(view::Live::By(fn() { Some(gap()) }))
         .gap(view::Live::By(gap))
-        .fills_across(view::Live::Is(true))
         .lines_up(view::Live::Is(Some(view::Along::Middle)))
         .shrink(view::Live::Is(0.0))
         .min_width(view::Live::Is(Some(0.0)))
@@ -222,11 +225,8 @@ fn filter_menu_group_head(col : view::View, st : FilterMenuState, g : Int, shown
   let group = st.groups[g]
   let is_open = fn() { st.open.get().contains(group.id) }
   let _ = col.box(fn(r : view::View) -> Unit {
+    st.riding.push(r)
     let _ = pressable(r, label=fn() { group.title }, on_press=fn() {
-      let at = r.cause_at()
-      if shown.goes_at(at) {
-        col.note_way_reversed(at)
-      }
       st.fold(g)
     }, feel=PressFeel::None, haptic=Haptic::Tap)
     filter_menu_row(r, st)
@@ -286,88 +286,31 @@ fn filter_menu_choice(inner : view::View, st : FilterMenuState, g : Int, c : Int
   })
 }
 
-///| Everything beside `from` and beside each node over it, up the tree, pushed once each into `riders` and given to
-///| `moves`: what moves as `from` grows where what holds it centres it.
-fn filter_menu_ride_round(from : view::View, moves : motion::Moves, riders : Map[String, Bool]) -> Unit {
-  let mut node = from
-  while node.parent() is Some(up) {
-    for k in up.kids() {
-      let key = filter_menu_node_key(k)
-      if k.id() != node.id() && !riders.contains(key) {
-        riders.set(key, true)
-        moves.moves_with(motion_owns(k))
-      }
+///| How the menu goes as the groups open turn from `was` to `now`: any closing on the quicker exit.
+fn filter_menu_spec(was : Array[String], now : Array[String]) -> motion::Spec {
+  for id in was {
+    if !now.contains(id) {
+      return desktop_tokens::m_filter_menu_close
     }
-    node = up
   }
-}
-
-///| `v`'s key among the nodes riding a fold: which node it is, and which of those made there.
-fn filter_menu_node_key(v : view::View) -> String {
-  let id = v.id()
-  "\{id.at}:\{id.gen}"
+  desktop_tokens::m_filter_menu_open
 }
 
 ///| The groups, each a head over its filters folding as the accordion's sections do.
-fn filter_menu_list(holder : view::View, root : view::View, st : FilterMenuState) -> Unit {
+fn filter_menu_list(root : view::View, st : FilterMenuState) -> Unit {
   let _ = root.box(fn(col : view::View) -> Unit {
     let pad = desktop_tokens::filter_menu_list_pad
     let inset = desktop_tokens::filter_menu_inset
     let _ = col.shrink(view::Live::Is(0.0)).padding(view::Live::Is((inset, pad, inset, pad)))
     let _ = col.says(view::Live::Is(Some(view::said(view::Role::Group, label="Filter groups"))))
-    let moves = motion::moves_for(root, fn() { st.open.get() }, spec=desktop_tokens::m_filter_menu_open, spec_of=fn(
-      was : Array[String],
-      now : Array[String],
-    ) -> motion::Spec {
-      let mut closes = false
-      for id in was {
-        if !now.contains(id) {
-          closes = true
-        }
-      }
-      if closes { desktop_tokens::m_filter_menu_close } else { desktop_tokens::m_filter_menu_open }
-    })
-    moves.reshapes(motion_owns(root))
-    // (what rides and what is cut, by node: each found at once)
-    let riders : Map[String, Bool] = Map::new()
-    let shapes : Map[String, Bool] = Map::new()
-    // (what a group folding moves rides it: its heads; the card's head, rules and foot; and, where what holds the
-    // menu centres it or stands it among others, everything round it up the tree, before it as well as after)
-    let ride = fn() {
-      let push = fn(k : view::View) {
-        let key = filter_menu_node_key(k)
-        if !riders.contains(key) && !shapes.contains(key) {
-          riders.set(key, true)
-          moves.moves_with(motion_owns(k))
-        }
-      }
-      for k in col.kids() {
-        push(k)
-        // (what a cut holds rides it too: a group that stays open moves with the card as another folds)
-        if shapes.contains(filter_menu_node_key(k)) {
-          for inner in k.kids() {
-            push(inner)
-          }
-        }
-      }
-      for k in root.kids() {
-        if k.id() != col.id() {
-          push(k)
-        }
-      }
-      filter_menu_ride_round(holder, moves, riders)
-    }
-    st.riding.push(ride)
-    signals::after_flush(fn() { ride() })
     for g, group in st.groups {
       let id = group.id
       let is_open = fn() { st.open.get().contains(id) }
       let shown = desktop_tokens::way_on(col, is_open, spec=desktop_tokens::m_filter_menu_open, back=desktop_tokens::m_filter_menu_close, reach=desktop_tokens::filter_menu_chevron, tint=1.0)
       filter_menu_group_head(col, st, g, shown)
       let _ = col.box(fn(cut : view::View) -> Unit {
+        st.riding.push(cut)
         let _ = cut.shrink(view::Live::Is(0.0)).clips(view::Live::Is(true))
-        moves.reshapes(motion_owns(cut), carry=fn() { true })
-        shapes.set(filter_menu_node_key(cut), true)
         let _ = cut
         .height(view::Live::By(fn() { if is_open() { None } else { Some(0.0) } }))
         .presses(view::Live::By(is_open))
@@ -447,12 +390,23 @@ pub fn FilterMenu(
           }
         }
       }
-      let st = FilterMenuState::{ groups, chosen, picked, by_id, group_of, on_toggle, open: signals::signal(open), rows: headless::RovingFocus::new(), riding: [] }
+      let st = FilterMenuState::{ groups, chosen, picked, by_id, group_of, on_toggle, open: signals::signal(open), rows: headless::RovingFocus::new(), riding: [], chips: [] }
       filter_menu_head(root, st, title, clear_label, empty_label, on_clear_all)
       let _ = Separator(root)
-      filter_menu_list(holder, root, st)
+      filter_menu_list(root, st)
       let _ = Separator(root)
       filter_menu_foot(root, navigate_label, select_label)
+      // (its parts, the heads, what each group is cut to, and everything round the card up to the window's root go for
+      // the same cause, each once: `m_reshape`; a group folding, or a filter turned, the chips along their lines)
+      let goes = fn() -> Array[view::View] {
+        let all = root.kids()
+        for v in st.riding {
+          all.push(v)
+        }
+        all
+      }
+      reshape_follows(root, fn() { st.open.get() }, filter_menu_spec, inside=goes)
+      reshape_turns(root, chosen, inside=goes, lines=fn() { st.chips })
       let _ = root.on_focused_key(fn(k : view::Key) -> Bool {
         if k.mods != 0 {
           return false

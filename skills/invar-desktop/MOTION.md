@@ -265,6 +265,13 @@ below then fails.
 `Accordion`, `Collapsible`, `TreeView`, `Sidebar`, `DataTable`'s column toggles, `ChatComposer` and `Dialog` already do
 this. Reach for `reshape_for` only for a card of your own.
 
+What changes for no press of its own (an answer come, a list one longer, a tag that takes a second line) goes by
+`reshape_turns(card, by)`: whatever turned `by`, everything round the card, and what it holds, goes to its place. Say it
+after what `by` turns is made, and cut a place that comes to hold more with `reshape_cuts(v)`, so the new words are never
+over what is still on its way. A row that wraps (chips) is said in `lines`: what stays on its line goes along it, what
+comes to another line fades in there once the rest have made way. `ContentSwap(by=, children=)` is both at once, for a place that holds this, then that: a
+skeleton and what it stood for, a chart lying down and standing up.
+
 ### 8.2 `SlideMark`: a chosen mark that slides
 
 A tab's underline, a segmented knob, a navigation menu's panel: one node laid over the whole row once, drawn as a

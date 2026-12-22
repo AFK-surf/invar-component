@@ -6,8 +6,10 @@
 ///| (`m_snap`), and it comes to rest at the place nearest to where that speed would take it (`drawer_project_ms` ahead),
 ///| or goes away past the middle of the way down or flung down (`drawer_fling_speed`). The grabber pressed (or Space or
 ///| Return on it) takes it all the way up or back. Its answers keep to the window's foot wherever it rests, on a ground
-///| of its own over what scrolls under them. Resting part of the way up, its body scrolls on by what the window's foot
-///| hides of it, so its last row is read there too; taken up from there, what is read stands still as the head goes up.
+///| of its own over what scrolls under them; as it comes up, goes on up or goes away they go with it, slowing to the
+///| foot as it slows, never stopped there while it goes on. Resting part of the way up, its body scrolls on by what the
+///| window's foot hides of it, so its last row is read there too; taken up from there, what is read stands still as the
+///| head goes up.
 ///|
 ///| It rises from under the window's foot on `m_present` and goes back down on `m_present_close` (or on its spring at
 ///| the pointer's speed): moved on the compositor alone, never laid out again on a frame of its motion or of a drag
@@ -28,8 +30,8 @@ pub struct DrawerHost {
   // (told by the drawer as it is made: what takes it to a rest (`Some(full)`) or down (`None`) from where it is drawn)
   steer : signals::Ref[Option[(Option[Bool]) -> Unit]]
   asked : signals::Signal[Int]
-  // (where a drawer on its way out is drawn, and how opaque: what one opened again goes on from)
-  going : signals::Ref[Option[(motion::NodeWay, motion::NodeWay)]]
+  // (where a drawer on its way out is drawn, its answers and how opaque: what one opened again goes on from)
+  going : signals::Ref[Option[(motion::NodeWay, motion::NodeWay, motion::NodeWay)]]
 }
 
 ///|
@@ -173,11 +175,13 @@ fn drawer_up(
   // (where it is drawn: points down from all the way up; and with motion reduced how opaque it is. Made far under the
   // window's foot till the window's height is known (nothing of it drawn before it sets out), or, opened again on its
   // way out, where that one is drawn)
+  // (its answers on a way of their own, points down from the window's foot: they come up with it and are at the foot as
+  // it is at its rest, whichever that is, and go down with it, never stopped there while it goes on)
   let carried = host.going.v
   host.going.v = None
-  let (pos, seen) = match carried {
+  let (pos, foot_pos, seen) = match carried {
     Some(ways) => ways
-    None => (motion::NodeWay::new(1.0e5), motion::NodeWay::new(0.0))
+    None => (motion::NodeWay::new(1.0e5), motion::NodeWay::new(1.0e5), motion::NodeWay::new(0.0))
   }
   let closing = signals::signal(false)
   let held : signals::Ref[Bool] = ui::ref_new(false)
@@ -211,6 +215,11 @@ fn drawer_up(
       rested_full.set(full)
     }
   }
+  // (its answers past the foot, the drawer drawn at `p` part of the way up or under that)
+  let foot_at = fn(p : Double) -> Double {
+    let past = p - signals::untracked(rest_at)
+    if past > 0.0 { past } else { 0.0 }
+  }
   let to_rest = fn(full : Bool, speed : Option[Double]) {
     if signals::untracked(fn() { closing.get() }) {
       return
@@ -220,10 +229,21 @@ fn drawer_up(
     pending_off()
     if faded {
       pos.put(at)
+      foot_pos.put(0.0)
       came(full)
     } else {
       let spec = if speed is Some(_) { desktop_tokens::m_snap } else { desktop_tokens::m_present }
       desktop_tokens::go_way(pos, s, at, spec, reach=1.0, tint=0.0, velocity?=speed, marks_turn=true)
+      // (never so fast that they would go up past the window's foot)
+      let foot_speed = match speed {
+        Some(v) => {
+          let left = foot_pos.value_at(s.cause_at())
+          let most = -desktop_tokens::snap_most_speed(left)
+          Some(if left <= 0.0 { 0.0 } else if v < most { most } else { v })
+        }
+        None => None
+      }
+      desktop_tokens::go_way(foot_pos, s, 0.0, spec, reach=1.0, tint=0.0, velocity?=foot_speed, marks_turn=true)
       pending.v = Some(s.at_moment(pos.end(), fn() {
         pending.v = None
         came(full)
@@ -235,11 +255,13 @@ fn drawer_up(
       return
     }
     closing.set(true)
-    host.going.v = Some((pos, seen))
+    host.going.v = Some((pos, foot_pos, seen))
     if faded {
       desktop_tokens::go_way(seen, s, 0.0, desktop_tokens::m_fade_out)
     } else {
-      desktop_tokens::go_way(pos, s, signals::untracked(gone_at), desktop_tokens::m_present_close, reach=1.0, tint=0.0, velocity?=speed, marks_turn=true)
+      let gone = signals::untracked(gone_at)
+      desktop_tokens::go_way(pos, s, gone, desktop_tokens::m_present_close, reach=1.0, tint=0.0, velocity?=speed, marks_turn=true)
+      desktop_tokens::go_way(foot_pos, s, foot_at(gone), desktop_tokens::m_present_close, reach=1.0, tint=0.0, velocity?=speed, marks_turn=true)
     }
     pending_off()
     let end = if faded { seen.end() } else { pos.end() }
@@ -273,7 +295,9 @@ fn drawer_up(
     }
     if !set_out.v {
       set_out.v = true
-      pos.put(if faded { signals::untracked(rest_at) } else { signals::untracked(gone_at) })
+      let from = if faded { signals::untracked(rest_at) } else { signals::untracked(gone_at) }
+      pos.put(from)
+      foot_pos.put(foot_at(from))
     }
     if !held.v {
       to_rest(signals::untracked(fn() { host.full.get() }), None)
@@ -291,6 +315,12 @@ fn drawer_up(
   // (the pointer on its head: taken from where it is drawn, following 1:1, let go to a rest or away at its speed)
   let from_y : signals::Ref[Double] = ui::ref_new(0.0)
   let from_pos : signals::Ref[Double] = ui::ref_new(0.0)
+  // (how much further past the foot its answers were than the drawer has them there, caught on its way up)
+  let foot_over : signals::Ref[Double] = ui::ref_new(0.0)
+  let hold = fn(p : Double) {
+    pos.put(p)
+    foot_pos.put(foot_at(p) + foot_over.v)
+  }
   let pull = fn(d : view::Drag) -> Unit {
     if signals::untracked(fn() { closing.get() }) {
       return
@@ -301,13 +331,15 @@ fn drawer_up(
         pending_off()
         from_y.v = d.wy
         from_pos.v = pos.value_at(d.at)
-        pos.put(from_pos.v)
+        let over = foot_pos.value_at(d.at) - foot_at(from_pos.v)
+        foot_over.v = over
+        hold(from_pos.v)
       }
-      view::DragIs::Moved if held.v => pos.put(drawer_held(from_pos.v + d.wy - from_y.v))
+      view::DragIs::Moved if held.v => hold(drawer_held(from_pos.v + d.wy - from_y.v))
       view::DragIs::Up if held.v => {
         held.v = false
         let at = drawer_held(from_pos.v + d.wy - from_y.v)
-        pos.put(at)
+        hold(at)
         let speed = if faded { 0.0 } else { d.vy() * 1000.0 }
         match drawer_settle(at, speed, signals::untracked(rest_at), signals::untracked(gone_at)) {
           Some(to) => to_rest(to == 0.0, Some(speed))
@@ -372,9 +404,8 @@ fn drawer_up(
         })
       })
       if actions.length() > 0 {
-        // (its answers at the window's foot wherever it rests: drawn up by as far as it is drawn down, at most as far
-        // as its rest part of the way; further down, on its way in or out or dragged down, going with it, so they
-        // never ride over its head; on their own ground)
+        // (its answers at the window's foot wherever it rests: drawn up by as far as it is drawn down, less how far
+        // past the foot they are on their own way (`foot_pos`); on their own ground)
         let _ = panel.box(fn(foot : view::View) -> Unit {
           tells(foot, foot_h)
           // (the drawer's own fill, as it is drawn where it stands: what scrolls under its answers is hidden by them;
@@ -398,10 +429,11 @@ fn drawer_up(
             (p, th.gap(desktop_tokens::dialog_foot_pad_y), p, p)
           }))
           separator_over(foot, tone=SeparatorTone::Rule)
-          let _ = desktop_tokens::moved_by_way_on_pixels(foot, pos, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+          let _ = desktop_tokens::moved_by_way_on_pixels(foot, pos, also=[foot_pos], fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
             let p = pos.value_at(t)
-            let most = signals::untracked(rest_at)
-            (0.0, -(if p < 0.0 { 0.0 } else if p > most { most } else { p }))
+            // (pulled past its top the drawer gives, its answers with it; each set on pixels as it is drawn, so what the
+            // two come to never steps back and forth between them)
+            (0.0, desktop_tokens::on_pixels(foot, foot_pos.value_at(t)) - desktop_tokens::on_pixels(foot, if p < 0.0 { 0.0 } else { p }))
           })
           let _ = dialog_foot(foot, dialog_inside(foot, wide, desktop_tokens::drawer_pad), actions, answer, keeps_foot=false, above=false, pad=desktop_tokens::drawer_pad)
         })
