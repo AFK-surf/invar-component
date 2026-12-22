@@ -45,7 +45,7 @@ filled glyph and the others their outline: that is the library's doing, say only
 a pushed page covers the tab bar, as a system push does.
 
 What the bar is belongs to the look, not to this code. Under a preset that says
-`with_tab_bar(mobile_tokens::TabBarStyle::Docked, labels=true)` (`oled_banking()` and `vivid_money(…)` do) the same
+`with_tab_bar(mobile_tokens::TabBarStyle::Docked, labels=true)` (none does by itself) the same
 `MobileShell` draws the system's bar across the foot: 49pt over the home indicator, a rule over it, each tab's name
 under its glyph, the chosen one in the accent, the action an accent disc in a slot at its end, no soft edge over it
 (nothing passes under a solid bar). Each page's room under its last row follows by itself. A `TabItem`'s label is
