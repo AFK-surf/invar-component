@@ -1,3 +1,4 @@
+import "desktop_audit"
 import "desktop_tokens"
 import "signals"
 import "ui"
@@ -38,6 +39,8 @@ struct AcrossRowTestStrip {
   come : Array[String]
   // (the keys of those let go of)
   gone : Array[String]
+  // (the keys of those taken away by their button)
+  taken : Array[String]
   rtl : Bool
 }
 
@@ -47,6 +50,7 @@ fn across_row_test_strip(items : signals::Signal[Array[ComposerAttachment]], rtl
   let cells : Map[String, view::View] = Map::new()
   let come : Array[String] = []
   let gone : Array[String] = []
+  let taken : Array[String] = []
   let t = test_support_tester(test_support_preset(), fn(p) {
     let _ = p.dir(view::Live::Is(Some(if rtl { view::Direction::Rtl } else { view::Direction::Ltr }))).box(fn(holder : view::View) -> Unit {
       let _ = holder.fills_across(view::Live::Is(true)).scrolls(sc, fn(row : view::View) -> Unit {
@@ -65,12 +69,12 @@ fn across_row_test_strip(items : signals::Signal[Array[ComposerAttachment]], rtl
             cells.remove(key)
             gone.push(key)
           })
-          let _ = AttachmentCard(cell, title=fn() { a.get().title })
+          let _ = AttachmentCard(cell, title=fn() { a.get().title }, on_remove=fn() { taken.push(key) })
         })
       })
     })
   })
-  AcrossRowTestStrip::{ t, sc, cells, come, gone, rtl }
+  AcrossRowTestStrip::{ t, sc, cells, come, gone, taken, rtl }
 }
 
 test "across_row: first drawn, it makes about what stays once its widths are known, not a window full of the narrowest" {
@@ -290,6 +294,99 @@ test "across_row: what the row is off by is never put into it under a finger tha
   }
   debug_assert(told > 20, "\{told} seen to move")
   s.t.touch(2, x, y)
-  let _ = s.t.frames(60, ms=16.0)
+  desktop_audit::walk_on(s.t, 60)
   s.closed_up("let go of")
+}
+
+///| Where the cell of `key` stands.
+fn AcrossRowTestStrip::at(self : AcrossRowTestStrip, key : String) -> Double {
+  match self.cells.get(key) {
+    Some(c) => c.rect().0
+    None => abort("\{key} is made")
+  }
+}
+
+test "across_row: twenty four are all made, in sight or not, kept as they are scrolled, Shift+Tab from past them coming to the last; one more and only those about the window are" {
+  for n in [24, 25] {
+    let s = across_row_test_strip(signals::signal(across_row_test_files(n)))
+    debug_assert(if n == 24 { s.cells.length() == n } else { s.cells.length() < n }, "\{s.cells.length()} of \{n} made")
+    for _i in 0..<2 {
+      s.sc.put(1.0e6)
+      let _ = s.t.frames(4, ms=16.0)
+    }
+    s.closed_up("\{n}, at the end")
+    if n == 24 {
+      assert_eq(s.gone, [])
+      s.sc.put(0.0)
+      let _ = s.t.frames(4, ms=16.0)
+      s.t.key(ui::key_tab, mods=ui::mod_shift_key)
+      desktop_audit::walk_on(s.t, 60)
+      debug_assert(s.cells.get("23") is Some(c) && c.has_focus_within(), "on \{test_support_focus(s.t)}")
+    }
+  }
+}
+
+test "across_row: the one that holds the focus stays made as it is scrolled out of sight either way, its keys working, and stands in its place as it is scrolled back to" {
+  for rtl in [false, true] {
+    let s = across_row_test_strip(signals::signal(across_row_test_files(200)), rtl~)
+    // (into the middle, one there focused, then away from it to each end)
+    s.sc.put(9000.0)
+    let _ = s.t.frames(4, ms=16.0)
+    s.t.tab()
+    desktop_audit::walk_on(s.t, 60)
+    let at = s.sc.drawn_now()
+    let mut on = ""
+    for k in s.cells.keys() {
+      if s.cells.get(k) is Some(c) && c.has_focus_within() {
+        on = k
+      }
+    }
+    debug_assert(on != "", "the focus is in the row")
+    let stood = s.at(on)
+    for to in [0.0, 1.0e6] {
+      s.sc.put(to)
+      let _ = s.t.frames(4, ms=16.0)
+      debug_assert(s.cells.get(on) is Some(c) && c.has_focus_within(), "rtl \{rtl}, scrolled to \{to}: \{on} holds the focus")
+      debug_assert(!s.gone.contains(on), "\{on} was let go of")
+      debug_assert(!s.seen().contains(on), "\{on} is out of sight")
+      assert_eq(test_support_idle(s.t), 0)
+      let had = s.taken.length()
+      s.t.key(ui::key_enter)
+      let _ = s.t.frames(4, ms=16.0)
+      debug_assert(s.taken.length() == had + 1 && s.taken[had] == on, "Enter takes \{on} away: \{s.taken.join(", ")}")
+      s.closed_up("rtl \{rtl}, scrolled to \{to}, \{on} held")
+    }
+    // (back to it: the same one, in its place in the row, over it no more)
+    s.sc.put(at)
+    let _ = s.t.frames(4, ms=16.0)
+    s.closed_up("rtl \{rtl}, scrolled back")
+    let now = s.at(on)
+    debug_assert((now - stood).abs() < 400.0, "\{on} at \{now}, from \{stood}")
+  }
+}
+
+test "across_row: one taken away of twenty five scrolled to the end, the row made whole as it is, stands closed up with its last at the end" {
+  for rtl in [false, true] {
+    let items = signals::signal(across_row_test_files(25))
+    let s = across_row_test_strip(items, rtl~)
+    for _i in 0..<2 {
+      s.sc.put(1.0e6)
+      let _ = s.t.frames(4, ms=16.0)
+    }
+    let left = across_row_test_files(25)
+    let _ = left.remove(0)
+    items.set(left)
+    desktop_audit::walk_on(s.t, 60)
+    s.closed_up("rtl \{rtl}, one fewer")
+    assert_eq(s.cells.length(), 24)
+    match s.cells.get("24") {
+      Some(v) => {
+        let (x, _, w, _) = v.rect()
+        let past = if rtl { desktop_tokens::sp_24 - x } else { x + w - 1280.0 + desktop_tokens::sp_24 }
+        debug_assert(past.abs() <= 1.0, "rtl \{rtl}: the last \{past} past the end")
+      }
+      None => abort("the last is made")
+    }
+    assert_eq(test_support_idle(s.t), 0)
+  }
 }
