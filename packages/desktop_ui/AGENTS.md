@@ -75,7 +75,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   `warning_mark` as what is no word (a bar, a ring, a dot, a glyph on its own) and what a wash is mixed from (`mark_of`,
   `mark_on`: in dark more colourful than the pale words), `danger_fill` / `positive_fill` / `warning_fill` as a solid
   ground (a destructive button, a solid badge: never lifted; white on the red and the green, near black on the amber).
-  What is chosen by its ground alone (a ticked box, a radio, a switch, a chosen day) is `Theme::chosen` with `on_chosen`
+  What is chosen by its ground alone (a ticked box, a radio, a switch, a chosen day, a badge's dot) is `Theme::chosen` with `on_chosen`
   on it: the accent's fill, or the accent where a brand's own colour is too faint to be seen (`chosen_least`, `Lc 20`; `lc_mark` at high contrast). What stands on a solid
   ground is worked out from that ground (`Tone::on`, `Ink::OnDanger`, `ink_on_color`), never the accent's
   `on_accent` on another colour; over a picture it is `Ink::OnMedia`. A
