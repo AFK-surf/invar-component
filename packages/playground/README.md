@@ -9,7 +9,7 @@ Live: <https://afk-surf.github.io/invar-component/>
 
 ## Pins
 
-- `AFK-surf/invar` `a1b326e7da117f13dc819eb1cefed6251da32138`, in every `invar.git` line of `pion.toml`.
+- `AFK-surf/invar` `eed91b0a73c716dc7fac5b90646717ab4202f3fa`, in every `invar.git` line of `pion.toml`.
 - `mobile_tokens`, `mobile_icon_pack`, `mobile_ui`, `mobile_audit` and `desktop_*` are local path
   dependencies within this repository.
 - Pion `PION_SHA` in `pion-env.sh`: the compiler the pinned Invar revision's CI builds with.
