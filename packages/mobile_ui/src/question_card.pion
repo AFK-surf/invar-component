@@ -40,7 +40,7 @@ pub fn Question::new(title : String, options~ : Array[String]) -> Question {
 ///| What asks a card's questions, takes it from one to another and closes it.
 pub struct QuestionHost {
   open : signals::Signal[Bool]
-  questions : signals::Ref[Array[Question]]
+  questions : signals::Ref[() -> Array[Question]]
   // (the question shown, followed)
   at : signals::Signal[Int]
   answers : signals::Ref[Array[String]]
@@ -53,17 +53,18 @@ pub struct QuestionHost {
 
 ///|
 pub fn QuestionHost::new() -> QuestionHost {
-  QuestionHost::{ open: signals::signal(false), questions: ui::ref_new([]), at: signals::signal(0), answers: ui::ref_new([]), steer: ui::ref_new(None), asked: signals::signal(0), going: ui::ref_new(None) }
+  QuestionHost::{ open: signals::signal(false), questions: ui::ref_new(fn() { [] }), at: signals::signal(0), answers: ui::ref_new([]), steer: ui::ref_new(None), asked: signals::signal(0), going: ui::ref_new(None) }
 }
 
 ///| Ask `questions`, from the first; on its way down too. Nothing while it is up or with none.
-pub fn QuestionHost::ask(self : QuestionHost, questions : Array[Question]) -> Unit {
-  if (self.open.untracked() && self.going.v is None) || questions.length() == 0 {
+pub fn QuestionHost::ask(self : QuestionHost, questions : () -> Array[Question]) -> Unit {
+  let now = signals::untracked(questions)
+  if (self.open.untracked() && self.going.v is None) || now.length() == 0 {
     return
   }
   self.questions.v = questions
   let none : Array[String] = []
-  for _q in questions {
+  for _q in now {
     none.push("")
   }
   self.answers.v = none
@@ -74,9 +75,14 @@ pub fn QuestionHost::ask(self : QuestionHost, questions : Array[Question]) -> Un
   })
 }
 
+///| How many questions there are (followed).
+fn QuestionHost::count(self : QuestionHost) -> Int {
+  (self.questions.v)().length()
+}
+
 ///| Go to question `i` (kept to those there are).
 pub fn QuestionHost::go(self : QuestionHost, i : Int) -> Unit {
-  let n = self.questions.v.length()
+  let n = signals::untracked(fn() { self.count() })
   let to = if i < 0 { 0 } else if i >= n { n - 1 } else { i }
   if to >= 0 && to != self.at.untracked() {
     self.at.set(to)
@@ -151,6 +157,9 @@ fn question_card_up(
   let morph = CardMorph::new()
   let closing = signals::signal(false)
   let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  // (read once a change however many ask, and on its way down as they stood)
+  let asked = host.questions.v
+  host.questions.v = follow_until(asked, fn() { closing.get() })
   let _ = s.over(view::Live::Is(true)).points(view::Live::Is(false))
   // (how far over the room's foot it stands: on the foot's room, or over the keyboard while it is up)
   let foot = fn() {
@@ -206,6 +215,7 @@ fn question_card_up(
       None => ()
     }
     if host.asked.untracked() == mine {
+      host.questions.v = asked
       host.steer.v = None
       host.going.v = None
     }
@@ -241,10 +251,14 @@ fn question_card_up(
       return
     }
     let all = host.answers.v
-    if i >= 0 && i < all.length() {
+    // (a question come since has its place in them too)
+    while all.length() <= i {
+      all.push("")
+    }
+    if i >= 0 {
       all[i] = words
     }
-    if i + 1 < host.questions.v.length() {
+    if i + 1 < signals::untracked(fn() { host.count() }) {
       host.go(i + 1)
     } else {
       down()
@@ -314,18 +328,18 @@ fn question_card_up(
 
 ///| What a screen reader calls the card: the question it is on, and where in them it is.
 fn question_card_said(host : QuestionHost) -> String {
-  let qs = host.questions.v
-  if qs.length() == 0 {
+  let n = signals::untracked(fn() { host.count() })
+  if n == 0 {
     return "Questions"
   }
-  "Question \{host.at.untracked() + 1} of \{qs.length()}"
+  "Question \{host.at.untracked() + 1} of \{n}"
 }
 
 ///| The head: the step switcher at its start, the quiet `×` at its end.
 fn question_card_head(c : view::View, host : QuestionHost, dismiss : () -> Unit) -> Unit {
   let _ = c.box(fn(h : view::View) -> Unit {
     let _ = h.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).shrink(view::Live::Is(0.0))
-    let n = fn() { host.questions.v.length() }
+    let n = fn() { host.count() }
     let _ = h.box(fn(sw : view::View) -> Unit {
       let _ = gives_way(sw).row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
       let _ = IconButton(sw, icon="chevron-left", label="Previous question", kind=IconButtonKind::Plain, disabled=fn() {
@@ -346,9 +360,8 @@ fn question_card_head(c : view::View, host : QuestionHost, dismiss : () -> Unit)
 fn question_card_panes(c : view::View, host : QuestionHost, morph : CardMorph, answer : (Int, String) -> Unit) -> Unit {
   let _ = c.box(fn(area : view::View) -> Unit {
     step_crossfade_flow(area, morph~, now=fn() { host.at.get().to_string() }, ground=SurfaceKind::Floating, pane=fn(pane : view::View, key : String, _on : () -> Bool, _crowded : () -> Bool) -> Unit {
-      let qs = host.questions.v
       let mut i = -1
-      for k = 0; k < qs.length(); k = k + 1 {
+      for k = 0; k < signals::untracked(fn() { host.count() }); k = k + 1 {
         if k.to_string() == key {
           i = k
         }
@@ -356,34 +369,39 @@ fn question_card_panes(c : view::View, host : QuestionHost, morph : CardMorph, a
       if i < 0 {
         return
       }
-      question_card_pane(pane, host, i, qs[i], answer)
+      question_card_pane(pane, host, i, answer)
     })
   })
 }
 
 ///| What question `i` holds: its words, then its answers, a rule between two.
-fn question_card_pane(pane : view::View, host : QuestionHost, i : Int, q : Question, answer : (Int, String) -> Unit) -> Unit {
+fn question_card_pane(pane : view::View, host : QuestionHost, i : Int, answer : (Int, String) -> Unit) -> Unit {
+  // (as asked now; nothing where it is asked no more)
+  let q = fn() {
+    let now = (host.questions.v)()
+    if i < now.length() { now[i] } else { Question::new("", options=[]) }
+  }
   let _ = pane.box(fn(t : view::View) -> Unit {
     let _ = t.fills_across(view::Live::Is(true)).margin(view::Live::Is((0.0, mobile_tokens::qc_title_gap, 0.0, mobile_tokens::qc_title_gap)))
-    let _ = Label(t, text=fn() { q.title }, style=mobile_tokens::TextStyle::Title3, weight=mobile_tokens::w_semibold, wrap=true)
+    let _ = Label(t, text=fn() { q().title }, style=mobile_tokens::TextStyle::Title3, weight=mobile_tokens::w_semibold, wrap=true)
   })
-  for k, words in q.options {
+  follow_words(pane, fn() { q().options }, fn(slot, words, k) {
     if k > 0 {
-      let _ = Separator(pane)
+      let _ = Separator(slot)
     }
-    question_card_option(pane, host, i, k, words, answer)
-  }
+    question_card_option(slot, host, i, k, words, answer)
+  })
 }
 
 ///| Answer `k` of question `i`: its number in a soft disc (an accent disc with a white tick once it is the answer
 ///| given), its words; pressed, it answers.
-fn question_card_option(pane : view::View, host : QuestionHost, i : Int, k : Int, words : String, answer : (Int, String) -> Unit) -> Unit {
+fn question_card_option(pane : view::View, host : QuestionHost, i : Int, k : Int, words : () -> String, answer : (Int, String) -> Unit) -> Unit {
   let given = fn() {
     let _ = host.at.get()
     let all = host.answers.v
-    i < all.length() && all[i] == words
+    i < all.length() && all[i] == words()
   }
-  let r = Pressable(pane, label=fn() { words }, on_press=fn() { answer(i, words) }, feel=PressFeel::RowWash, haptic=Haptic::Select, selected=given, children=fn(r : view::View) -> Unit {
+  let r = Pressable(pane, label=words, on_press=fn() { answer(i, signals::untracked(words)) }, feel=PressFeel::RowWash, haptic=Haptic::Select, selected=given, children=fn(r : view::View) -> Unit {
     let _ = r
     .row(view::Live::Is(true))
     .fills_across(view::Live::Is(true))
@@ -407,7 +425,7 @@ fn question_card_option(pane : view::View, host : QuestionHost, i : Int, k : Int
     })
     let _ = r.box(fn(wd : view::View) -> Unit {
       let _ = gives_way(wd)
-      let _ = Label(wd, text=fn() { words }, style=mobile_tokens::TextStyle::Body, wrap=true)
+      let _ = Label(wd, text=words, style=mobile_tokens::TextStyle::Body, wrap=true)
     })
   })
   ignore(r)

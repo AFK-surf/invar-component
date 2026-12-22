@@ -59,15 +59,23 @@ pub fn StackedMenuItem::icon(self : StackedMenuItem) -> String {
   }
 }
 
+///| What its row is made of besides its words: its kind, its glyph, whether it destroys, whether it is off.
+fn StackedMenuItem::make_key(self : StackedMenuItem) -> String {
+  match self {
+    Leaf(_, icon, destructive, off, _) => "leaf \{icon} \{destructive} \{off}"
+    Branch(_, icon, _) => "branch \{icon}"
+  }
+}
+
 ///| One card of the stack: the rows it holds, its branch's words and icon (`""` for the root), the row of the card
 ///| behind it it opened out of (and that row's place there), and the rows of its own that open branches.
 struct StackedMenuLevel {
-  title : String
+  title : () -> String
   icon : String
-  items : Array[StackedMenuItem]
+  items : () -> Array[StackedMenuItem]
   from_row : Int
   row : Option[view::View]
-  rows : Array[Option[view::View]]
+  rows : Map[Int, view::View]
 }
 
 ///| What the host says to a card's ways: come in (again, from where it is drawn), go out, step back `n` cards' worth,
@@ -119,12 +127,12 @@ pub fn StackedMenuHost::new() -> StackedMenuHost {
 
 ///| Open `items` growing out of `from` (its root card only). Opened again while closing out of the same control, it
 ///| goes on from where it is drawn.
-pub fn StackedMenuHost::open(self : StackedMenuHost, from : view::View, items : Array[StackedMenuItem]) -> Unit {
+pub fn StackedMenuHost::open(self : StackedMenuHost, from : view::View, items : () -> Array[StackedMenuItem]) -> Unit {
   self.keep.shown_from(self.from.v, from, fn() {
     self.keep.lose(signals::untracked(fn() { self.open.get() }), self.from.v, from, fn() { self.close() })
   })
   self.from.v = Some(from)
-  self.levels.v = [stacked_menu_level_of("", "", items, -1, None)]
+  self.levels.v = [stacked_menu_level_of(fn() { "" }, "", items, -1, None)]
   self.makes.v = self.makes.v + 1
   self.ways.v = [None]
   let again = signals::untracked(fn() { self.open.get() }) || self.keep.going.v is Some(_)
@@ -146,7 +154,7 @@ pub fn StackedMenuHost::push(self : StackedMenuHost, label : String) -> Bool {
   if !signals::untracked(fn() { self.open.get() }) || top >= self.levels.v.length() {
     return false
   }
-  for i, it in self.levels.v[top].items {
+  for i, it in signals::untracked(self.levels.v[top].items) {
     match it {
       Branch(l, _, _) if l == label => {
         self.push_from(top, i)
@@ -187,12 +195,8 @@ pub fn StackedMenuHost::depth(self : StackedMenuHost) -> Int {
 }
 
 ///| A card of `items` (a branch's: `title`, `icon`, out of row `from_row` of the card behind, `row`).
-fn stacked_menu_level_of(title : String, icon : String, items : Array[StackedMenuItem], from_row : Int, row : Option[view::View]) -> StackedMenuLevel {
-  let rows : Array[Option[view::View]] = []
-  for _ in items {
-    rows.push(None)
-  }
-  StackedMenuLevel::{ title, icon, items, from_row, row, rows }
+fn stacked_menu_level_of(title : () -> String, icon : String, items : () -> Array[StackedMenuItem], from_row : Int, row : Option[view::View]) -> StackedMenuLevel {
+  StackedMenuLevel::{ title, icon, items, from_row, row, rows: Map::new() }
 }
 
 ///| The ways of card `i`, where it is made.
@@ -213,10 +217,12 @@ fn StackedMenuHost::recede_all(self : StackedMenuHost, top : Int) -> Unit {
 ///| Open branch `at` of card `i` (the card in front) over its row. The same branch's card still made (on its way out)
 ///| comes back from where it is drawn; another's is made anew in its place.
 fn StackedMenuHost::push_from(self : StackedMenuHost, i : Int, at : Int) -> Unit {
-  guard i < self.levels.v.length() && at < self.levels.v[i].items.length() else { return }
-  guard self.levels.v[i].items[at] is Branch(title, icon, children) else { return }
+  guard i < self.levels.v.length() else { return }
+  let siblings = self.levels.v[i].items
+  let now = signals::untracked(siblings)
+  guard at < now.length() && now[at] is Branch(_, icon, _) else { return }
   let n = i + 1
-  let row = self.levels.v[i].rows[at]
+  let row = self.levels.v[i].rows.get(at)
   let kept = n < self.levels.v.length() && self.levels.v[n].from_row == at && (match self.ways_at(n) {
     Some(_) => true
     None => false
@@ -248,7 +254,12 @@ fn StackedMenuHost::push_from(self : StackedMenuHost, i : Int, at : Int) -> Unit
     while self.ways.v.length() > n {
       let _ = self.ways.v.pop()
     }
-    self.levels.v.push(stacked_menu_level_of(title, icon, children, at, row))
+    // (what it is called and holds, as the row it opened from says now; none once that row is gone)
+    let branch = fn() {
+      let all = siblings()
+      if at < all.length() { Some(all[at]) } else { None }
+    }
+    self.levels.v.push(stacked_menu_level_of(fn() { match branch() { Some(it) => it.label(); None => "" } }, icon, fn() { match branch() { Some(Branch(_, _, children)) => children; _ => [] } }, at, row))
     self.ways.v.push(None)
     self.makes.v = self.makes.v + 1
     let made = signals::untracked(fn() { self.made.get() })
@@ -289,8 +300,10 @@ fn StackedMenuHost::goes_front(self : StackedMenuHost, i : Int) -> Unit {
 
 ///| Row `at` of card `i` chosen: a branch opens over it; a choice runs as the menu closes.
 fn StackedMenuHost::choose(self : StackedMenuHost, i : Int, at : Int) -> Unit {
-  guard i < self.levels.v.length() && at < self.levels.v[i].items.length() else { return }
-  match self.levels.v[i].items[at] {
+  guard i < self.levels.v.length() else { return }
+  let now = signals::untracked(self.levels.v[i].items)
+  guard at < now.length() else { return }
+  match now[at] {
     Branch(_, _, _) => self.push_from(i, at)
     Leaf(_, _, _, off, run) =>
     if !off {
@@ -349,7 +362,7 @@ fn stacked_menu_up(m : view::View, host : StackedMenuHost, mine : Int, laid : ()
   let (k, shown) = host.keep.going.v.unwrap_or((motion::NodeWay::new(0.0), motion::NodeWay::new(0.0)))
   host.keep.going.v = None
   let gm = MenuMorph::new(m, host.from.v, radius=mobile_tokens::r_l, keep=host.keep.morph)
-  let root_items = if host.levels.v.length() > 0 { host.levels.v[0].items } else { [] }
+  let root_items = if host.levels.v.length() > 0 { signals::untracked(host.levels.v[0].items) } else { [] }
   let reach = stacked_menu_reach(root_items.length(), false, signals::untracked(fn() { run.at_most(mobile_tokens::menu_max_w) }), mobile_tokens::menu_from_scale)
   if gm.active {
     gm.open(m)
@@ -468,6 +481,8 @@ fn stacked_menu_card(
 ) -> Option[view::View] {
   guard i < host.levels.v.length() else { return None }
   let level = host.levels.v[i]
+  let items = follow_until(level.items, fn() { run.closing.get() })
+  let n = signals::untracked(items).length()
   let root = i == 0
   let made : signals::Ref[Option[view::View]] = ui::ref_new(None)
   // (`grow`: `0` where it grows from (the root its control's corner, a branch the row it opened from), `1` whole;
@@ -502,7 +517,7 @@ fn stacked_menu_card(
   let from = mobile_tokens::menu_from_scale
   // (a branch's growth moves its top from its row to its place and its foot from under its row to its own: never
   // farther a unit of it than it is tall)
-  let reach = if root { stacked_menu_reach(level.items.length(), false, most_w, from) } else { stacked_menu_tall(level.items.length(), true) }
+  let reach = if root { stacked_menu_reach(n, false, most_w, from) } else { stacked_menu_tall(n, true) }
   // (a branch drawn over its row: one row tall, the card's padding round it)
   let h0 = row_h + 2.0 * mobile_tokens::menu_pad_y
   // (how drawn a branch's growth is, motion reduced: whole)
@@ -519,7 +534,7 @@ fn stacked_menu_card(
     let most = lit_most.get()
     stacked_menu_melt(if g < most { g } else { most }, k)
   }
-  let back_reach = (1.0 - mobile_tokens::stack_back_scale) * stacked_menu_reach(level.items.length(), !root, most_w, 0.0) / 2.0
+  let back_reach = (1.0 - mobile_tokens::stack_back_scale) * stacked_menu_reach(n, !root, most_w, 0.0) / 2.0
   let back_tint = 1.0 - mobile_tokens::stack_back_shown
   let card = slot.box(fn(card : view::View) -> Unit {
     // (what the stack's state says of this card: in front, behind one, taken back; `top` and `closing` are read by
@@ -590,7 +605,7 @@ fn stacked_menu_card(
       .padding(view::Live::Is((mobile_tokens::menu_pad_x, mobile_tokens::menu_pad_y, mobile_tokens::menu_pad_x, mobile_tokens::menu_pad_y)))
       .clip()
       // (one card's keys at a time, the front one's: the arrow back takes a branch back to the row it opened from)
-      let keys = menu_keys(face, label=fn() { if root { "Menu" } else { level.title } }, off=fn() { !active() }, on_back?=if root { None } else { Some(fn() { host.pop_to(i - 1) }) })
+      let keys = menu_keys(face, label=fn() { if root { "Menu" } else { (level.title)() } }, off=fn() { !active() }, on_back?=if root { None } else { Some(fn() { host.pop_to(i - 1) }) })
       face.reacts(active, fn(on : Bool) {
         if on {
           let keyed = host.keyed.v
@@ -666,7 +681,13 @@ fn stacked_menu_card(
           1.0 - (1.0 - mobile_tokens::stack_back_scale) * behind.shown(face)
         }
       }))
-      let columns = MenuColumns::{ ticked: false, iconned: stacked_menu_iconned(level) }
+      let iconned = face.memo(fn() { stacked_menu_iconned(level.icon, items()) })
+      // (a row whose make changes (its glyph, its kind, the icons' column before its words) is made anew)
+      let rows = fn(v : view::View) -> Unit {
+        follow(v, items, fn(at : Int, it : StackedMenuItem) -> String { "\{at} \{iconned()} \{it.make_key()}" }, fn(slot, item, at) {
+          stacked_menu_row(slot, host, i, signals::untracked(at), item, MenuColumns::{ ticked: false, iconned: signals::untracked(iconned) }, active)
+        })
+      }
       let _ = face.box(fn(col : view::View) -> Unit {
         match morph {
           Some(gm) if root && gm.active => {
@@ -683,19 +704,17 @@ fn stacked_menu_card(
           }
         }
         if root {
-          for at, it in level.items {
-            stacked_menu_row(col, host, i, at, it, columns, active)
-          }
+          rows(col)
         } else {
-          stacked_menu_head(col, host, i, level, columns, fn() { mobile_tokens::disclosure_turn * grown(col) }, active)
+          col.pick(iconned, at_once=true, contents=true, fn(slot : view::View, iconned : Bool) -> Unit {
+            stacked_menu_head(slot, host, i, level, MenuColumns::{ ticked: false, iconned }, fn() { mobile_tokens::disclosure_turn * grown(col) }, active)
+          })
           // (its choices under its head: whole once it has grown `stack_rows_melt_k` out of its row, melted before it
           // is one row tall again)
           let _ = col.box(fn(body : view::View) -> Unit {
             let _ = body.group_alpha(view::Live::By(fn() { lit(body, mobile_tokens::stack_rows_melt_k) }))
             menu_rule(body)
-            for at, it in level.items {
-              stacked_menu_row(body, host, i, at, it, columns, active)
-            }
+            rows(body)
           })
         }
       })
@@ -705,7 +724,7 @@ fn stacked_menu_card(
         .over(view::Live::Is(true))
         .presses(view::Live::By(covered))
         .hides(view::Live::By(fn() { !covered() }))
-        .says(view::Live::Is(Some(view::said(view::Role::Button, label="Back to \{if root { "Menu" } else { level.title }}"))))
+        .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label="Back to \{if root { "Menu" } else { (level.title)() }}")) }))
         .on_press(fn() { host.pop_to(i) })
       })
     }))
@@ -775,11 +794,11 @@ fn stacked_menu_card(
 }
 
 ///| Whether any row of `level` (or its head) has an icon: then every row keeps the icon column.
-fn stacked_menu_iconned(level : StackedMenuLevel) -> Bool {
-  if level.icon != "" {
+fn stacked_menu_iconned(icon : String, items : Array[StackedMenuItem]) -> Bool {
+  if icon != "" {
     return true
   }
-  for it in level.items {
+  for it in items {
     if it.icon() != "" {
       return true
     }
@@ -804,17 +823,18 @@ fn stacked_menu_head(col : view::View, host : StackedMenuHost, i : Int, level : 
 }
 
 ///| One row of card `i`: a choice (off: in the tertiary ink, taking no press) or a branch with its chevron at its end.
-fn stacked_menu_row(col : view::View, host : StackedMenuHost, i : Int, at : Int, it : StackedMenuItem, columns : MenuColumns, active : () -> Bool) -> Unit {
+fn stacked_menu_row(col : view::View, host : StackedMenuHost, i : Int, at : Int, item : () -> StackedMenuItem, columns : MenuColumns, active : () -> Bool) -> Unit {
+  let it = signals::untracked(item)
   let (branch, off, ink) = match it {
     Leaf(_, _, d, o, _) => (false, o, if o { Ink::Tertiary } else if d { Ink::Danger } else { Ink::Primary })
     Branch(_, _, _) => (true, false, Ink::Primary)
   }
-  let r = menu_row(col, it.label(), fn() { host.choose(i, at) }, columns~, icon=it.icon(), ink~, disabled=fn() { off || !active() }, opens=branch, end=fn(c) {
+  let r = menu_row(col, fn() { item().label() }, fn() { host.choose(i, at) }, columns~, icon=it.icon(), ink~, disabled=fn() { off || !active() }, opens=branch, end=fn(c) {
     if branch {
       stacked_menu_chevron(c)
     }
   })
-  if branch && i < host.levels.v.length() && at < host.levels.v[i].rows.length() {
-    host.levels.v[i].rows[at] = Some(r)
+  if branch && i < host.levels.v.length() {
+    host.levels.v[i].rows.set(at, r)
   }
 }

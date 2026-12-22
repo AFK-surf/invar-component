@@ -54,16 +54,22 @@ pub fn MenuItem::new(
   MenuItem::{ label, on_press, icon, destructive, checked, section, header, detail }
 }
 
-///| Whether a rule stands before row `i` of `items`: where a group starts, never first.
-fn MenuItem::ruled(items : Array[MenuItem], i : Int) -> Bool {
-  i > 0 && (items[i].section || items[i].header != "")
+///| Whether a rule stands before it, the `i`th row: where a group starts, never first.
+fn MenuItem::ruled(self : MenuItem, i : Int) -> Bool {
+  i > 0 && (self.section || self.header != "")
+}
+
+///| What the `i`th row is made of besides its words, in a card whose rows keep `columns` (any ticked, any with an
+///| icon).
+fn MenuItem::make_key(self : MenuItem, i : Int, columns : (Bool, Bool)) -> String {
+  "\{i} \{columns.0} \{columns.1} \{self.icon} \{self.checked} \{self.destructive} \{self.section} \{self.header != ""} \{self.detail != ""}"
 }
 
 ///| The menu of a screen: what opens it says what it grows out of and what it holds; the `ContextMenu` layer draws
 ///| it.
 pub struct MenuHost {
   open : signals::Signal[Bool]
-  items : signals::Ref[Array[MenuItem]]
+  items : signals::Ref[() -> Array[MenuItem]]
   from : signals::Ref[Option[view::View]]
   // (what the card stands by at rest, when not `from` itself: the box `from` sits in, its near edges the card's)
   align_to : signals::Ref[Option[view::View]]
@@ -81,7 +87,7 @@ pub struct MenuHost {
 pub fn MenuHost::new() -> MenuHost {
   MenuHost::{
     open: signals::signal(false),
-    items: ui::ref_new([]),
+    items: ui::ref_new(fn() { [] }),
     from: ui::ref_new(None),
     align_to: ui::ref_new(None),
     lifted: ui::ref_new(0.0),
@@ -92,14 +98,14 @@ pub fn MenuHost::new() -> MenuHost {
   }
 }
 
-///| Open `items` growing out of `from`. `long_press`: the menu's tick, as one opened by holding. `align_to`: the box
-///| the card stands by at rest instead of `from` (a field's card or capsule `from` sits in, its corner the card's):
-///| over it, its near edges on that box's (`menu.left == box.left`, `menu.bottom == box.bottom` opening up), while it
-///| still turns out of `from` and back into it, and lines up by the third of that box `from` stands in (else of the
-///| room). Opened while
-///| one is closing on the same anchor, it continues from where that one is drawn; switched to a different anchor, it
-///| opens freshly out of the new anchor and cancels the old close deadline.
-pub fn MenuHost::show(self : MenuHost, from : view::View, items : Array[MenuItem], long_press~ : Bool = false, align_to? : view::View) -> Unit {
+///| Open `items` (followed till it closes) growing out of `from`. `long_press`: the menu's tick, as one opened by
+///| holding. `align_to`: the box the card stands by at rest instead of `from` (a field's card or capsule `from`
+///| sits in, its corner the card's): over it, its near edges on that box's (`menu.left == box.left`, `menu.bottom
+///| == box.bottom` opening up), while it still turns out of `from` and back into it, and lines up by the third of
+///| that box `from` stands in (else of the room). Opened while one is closing on the same anchor, it continues
+///| from where that one is drawn; switched to a different anchor, it opens freshly out of the new anchor and
+///| cancels the old close deadline.
+pub fn MenuHost::show(self : MenuHost, from : view::View, items : () -> Array[MenuItem], long_press~ : Bool = false, align_to? : view::View) -> Unit {
   self.keep.shown_from(self.from.v, from, fn() { self.close_now_from(from) })
   self.align_to.v = align_to
   // (opened by a finger's hold, `from` lifts toward the card as it grows (`pressable_hold`): the card is laid out
@@ -156,7 +162,7 @@ fn menu_reach(items : Array[MenuItem], most : Double) -> Double {
   let w = if mobile_tokens::menu_max_w < most { mobile_tokens::menu_max_w } else { most }
   let mut h = 2.0 * mobile_tokens::menu_pad_y
   for i, it in items {
-    if MenuItem::ruled(items, i) {
+    if it.ruled(i) {
       h = h + mobile_tokens::menu_rule_room
     }
     if it.header != "" {
@@ -319,16 +325,17 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int, laid : () -> (Double, Do
   // (turning out of its control, both materials, unless opened by a hold: then what was held stays as it is and the
   // card grows out of it as `menu_come` says)
   let gm = MenuMorph::new(m, host.from.v, radius=mobile_tokens::r_l, keep=host.keep.morph, long_press=host.long_press.v)
+  // (closing from the moment it starts: what is under it takes the system's Back and every press from then)
+  let closing = signals::signal(false)
   // (its scale's way moves no colour: it lands as its card's far corner comes within half a device pixel)
-  let reach = menu_reach(host.items.v, room_w - 2.0 * mobile_tokens::menu_gap)
+  let items = follow_until(host.items.v, fn() { closing.get() })
+  let reach = menu_reach(signals::untracked(items), room_w - 2.0 * mobile_tokens::menu_gap)
   if gm.active {
     gm.open(m)
   } else {
     // (reopened mid-close: on from the scale it is drawn at, never dipping smaller first on its closing speed)
     menu_come(k, shown, m, reach, faded)
   }
-  // (closing from the moment it starts: what is under it takes the system's Back and every press from then)
-  let closing = signals::signal(false)
   let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
   // (it stands by the box it is aligned to where one is said, else by what opened it)
   let stands_by = match host.align_to.v {
@@ -388,7 +395,6 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int, laid : () -> (Double, Do
     .says(view::Live::Is(Some(view::said(view::Role::Button, label="Dismiss Menu"))))
     .on_press(close)
   })
-  let items = host.items.v
   let at_most = fn(w : Double) -> Option[Double] { Some(w.min(laid().2 - 2.0 * mobile_tokens::menu_gap)) }
   let card = m.box(fn(card : view::View) -> Unit {
     let offset = menu_offset(m, host.from.v, host.long_press.v, host.lifted.v, at=host.align_to.v)
@@ -419,31 +425,38 @@ fn menu_up(m : view::View, host : MenuHost, mine : Int, laid : () -> (Double, Do
       // (ground, rim, shadow, icons, rules and words share one compositing group: always in lockstep phase)
       .group_alpha(view::Live::By(fn() { shown.shown(card) }))
     }
-    let mut ticked = false
-    let mut iconned = false
-    for it in items {
-      ticked = ticked || it.checked
-      iconned = iconned || it.icon != ""
-    }
-    let columns = MenuColumns::{ ticked, iconned }
+    let columns = card.memo(fn() {
+      let mut ticked = false
+      let mut iconned = false
+      for it in items() {
+        ticked = ticked || it.checked
+        iconned = iconned || it.icon != ""
+      }
+      (ticked, iconned)
+    })
     let _ = card.box(fn(col : view::View) -> Unit {
       if gm.active {
         // (carried with the morphing card, scaled to it, coming into focus: never cut by an edge standing still)
         gm.bind_rows(col, card)
       }
       // (words, icons and rules inherit `card`'s single `group_alpha` with zero threshold cutoff: never an empty shell)
-      for i, it in items {
-        if MenuItem::ruled(items, i) {
-          menu_rule(col)
+      // (a row whose make changes (its glyph, its tick, the columns before its words, what stands over it) is made anew)
+      follow(col, items, fn(i : Int, it : MenuItem) -> String { it.make_key(i, columns()) }, fn(slot, item, at) {
+        let it = signals::untracked(item)
+        let (ticked, iconned) = signals::untracked(columns)
+        let columns = MenuColumns::{ ticked, iconned }
+        if it.ruled(signals::untracked(at)) {
+          menu_rule(slot)
         }
         if it.header != "" {
-          menu_header(col, it.header, columns)
+          menu_header(slot, fn() { item().header }, columns)
         }
-        let _ = menu_row(col, it.label, fn() {
+        let _ = menu_row(slot, fn() { item().label }, fn() {
+          let run = signals::untracked(item).on_press
           close()
-          (it.on_press)()
-        }, columns~, checked=it.checked, icon=it.icon, detail=it.detail, ink=if it.destructive { Ink::Danger } else { Ink::Primary })
-      }
+          run()
+        }, columns~, checked=it.checked, icon=it.icon, detail?=if it.detail != "" { Some(fn() { item().detail }) } else { None }, ink=if it.destructive { Ink::Danger } else { Ink::Primary })
+      })
     })
   })
   let _ = base_overlay_modal(m, fn() { !closing.get() }, focus=OverlayFocus::This(card), on_dismiss=close)
@@ -457,7 +470,7 @@ fn menu_rule(col : view::View) -> Unit {
 }
 
 ///| A group's title: footnote in `ink2`, `28pt`, lined up with the rows' words (past their columns).
-fn menu_header(col : view::View, title : String, columns : MenuColumns) -> Unit {
+fn menu_header(col : view::View, title : () -> String, columns : MenuColumns) -> Unit {
   let _ = col.box(fn(h : view::View) -> Unit {
     let _ = h
     .row(view::Live::Is(true))
@@ -466,7 +479,7 @@ fn menu_header(col : view::View, title : String, columns : MenuColumns) -> Unit 
     .padding(view::Live::Is((columns.words_x(), 0.0, mobile_tokens::menu_edge_x - mobile_tokens::menu_pad_x, 0.0)))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     .points(view::Live::Is(false))
-    .says(view::Live::Is(Some(view::said(view::Role::Heading, label=title))))
-    let _ = Label(h, text=fn() { title }, style=mobile_tokens::TextStyle::Footnote, ink=Ink::Secondary, shrinks=true)
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Heading, label=title())) }))
+    let _ = Label(h, text=title, style=mobile_tokens::TextStyle::Footnote, ink=Ink::Secondary, shrinks=true)
   })
 }

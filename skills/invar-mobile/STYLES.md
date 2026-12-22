@@ -618,7 +618,7 @@ pub fn MyCardApp(parent : view::View) -> view::View {
     for i = 0; i < 4; i = i + 1 {
       tabs.push(mobile_ui::TabItem::new(names[i], icon=icons[i]))
     }
-    let _ = mobile_ui::MobileShell(root, tabs~, selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, presence=mobile_ui::SheetPresence::new(), page=fn(col : view::View, i : Int) -> Unit {
+    let _ = mobile_ui::MobileShell(root, tabs=fn() { tabs }, selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, presence=mobile_ui::SheetPresence::new(), page=fn(col : view::View, i : Int) -> Unit {
       let _ = mobile_ui::PageInset(col, children=fn(d : view::View) -> Unit {
         let _ = mobile_ui::Title(d, text=fn() { names[i] }, level=0)
       })

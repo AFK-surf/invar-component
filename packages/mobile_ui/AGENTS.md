@@ -173,6 +173,12 @@ Each component test covers, where it applies: sizes from `docs/mobile/CATALOG.md
 
 - Pion-JSX components: first parameter `parent : view::View`, return `view::View`, `#render_thread`, `///|` doc comments.
 - Read signals while building only through `untracked`; reactive reads live in `view::Live::By(...)` or `v.reacts(...)`.
+- What a component shows of its data always follows its source; only what belongs to the design (a glyph's name, a tone, a
+  size) may be read once. An array of data is `() -> Array[T]`, its items made through `follow` (`m_follow.pion`: known by
+  their `id` where they have one, else by their place; `follow_eq` where they can be told apart by what they hold). It is
+  read once a change, through `follow_once` where the component asks in more than one place, and never at rest. What
+  opens over a screen goes out as it stood, whatever its source says by then (`follow_until`). The component takes a row
+  in `m_follow_test.pion`, which holds all of it.
 - Anything pressable has a name (`headless::button`, or `.says(...)`).
 - Non-public top-level names carry their file's prefix, so files in one package never clash.
 

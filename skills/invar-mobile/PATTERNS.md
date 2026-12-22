@@ -112,11 +112,11 @@ pub fn MyApp(parent : view::View) -> view::View {
       let _ = mobile_ui::screen(base)
       let _ = mobile_ui::MobileShell(
         base,
-        tabs=[
+        tabs=fn() { [
           mobile_ui::TabItem::new("Home", icon="home"),
           mobile_ui::TabItem::new("Inbox", icon="inbox", badge=fn() { mobile_ui::BadgeKind::Count("3") }),
           mobile_ui::TabItem::new("Settings", icon="settings"),
-        ],
+        ] },
         selected=fn() { tab.get() },
         on_select=fn(i) { tab.set(i) },
         presence~,
@@ -228,12 +228,11 @@ fn my_edit_sheet(root : view::View, sheet : mobile_ui::SheetHost, presence : mob
           let _ = mobile_ui::Toggle(e, label=fn() { "Notify me" }, on=fn() { notify.get() }, on_change=fn(now) { notify.set(now) })
         })
         let _ = mobile_ui::MenuRow(g, title=fn() { "Repeat" }, value=fn() { repeats[repeat.get()] }, on_open=fn(row : view::View) {
-          let now = signals::untracked(fn() { repeat.get() })
-          menu.show(row, [
-            mobile_ui::MenuItem::new("Never", on_press=fn() { repeat.set(0) }, checked=now == 0),
-            mobile_ui::MenuItem::new("Daily", on_press=fn() { repeat.set(1) }, checked=now == 1),
-            mobile_ui::MenuItem::new("Weekly", on_press=fn() { repeat.set(2) }, checked=now == 2),
-          ])
+          menu.show(row, fn() { [
+            mobile_ui::MenuItem::new("Never", on_press=fn() { repeat.set(0) }, checked=repeat.get() == 0),
+            mobile_ui::MenuItem::new("Daily", on_press=fn() { repeat.set(1) }, checked=repeat.get() == 1),
+            mobile_ui::MenuItem::new("Weekly", on_press=fn() { repeat.set(2) }, checked=repeat.get() == 2),
+          ] })
         })
       })
     })
@@ -256,12 +255,12 @@ a toast. A question that must be answered and cannot be waved off is an `Alert` 
 ```pion
 ///| Asks, then runs `gone` and says so.
 fn my_ask_delete(dialog : mobile_ui::DialogHost, toast : mobile_ui::ToastHost, gone : () -> Unit) -> Unit {
-  dialog.show(title="Delete this item?", message="This cannot be undone.", actions=[
+  dialog.show(title="Delete this item?", message="This cannot be undone.", actions=fn() { [
     mobile_ui::DialogAction::new("Delete", destructive=true, on_press=fn() {
       gone()
       toast.show(mobile_ui::ToastKind::Success, "Item deleted")
     }),
-  ])
+  ] })
 }
 ```
 
@@ -298,12 +297,12 @@ pub fn MyInbox(parent : view::View) -> view::View {
           r,
           host=swipes,
           label=fn() { "Conversation \{key()}" },
-          leading=[mobile_ui::swipe_action(label="Pin", icon="bookmark", tone=mobile_ui::SwipeActionTone::SwipePositive, on_press=fn() { toast.show(mobile_ui::ToastKind::Note, "Pinned") })],
-          trailing=[mobile_ui::swipe_action(label="Archive", icon="archive", tone=mobile_ui::SwipeActionTone::SwipeAccent, on_press=fn() {
+          leading=fn() { [mobile_ui::swipe_action(label="Pin", icon="bookmark", tone=mobile_ui::SwipeActionTone::SwipePositive, on_press=fn() { toast.show(mobile_ui::ToastKind::Note, "Pinned") })] },
+          trailing=fn() { [mobile_ui::swipe_action(label="Archive", icon="archive", tone=mobile_ui::SwipeActionTone::SwipeAccent, on_press=fn() {
             let gone = signals::untracked(key)
             ids.set(my_without(ids.untracked(), gone))
             toast.show(mobile_ui::ToastKind::Success, "Archived")
-          })],
+          })] },
           children=fn(row : view::View) -> Unit {
             let _ = mobile_ui::ListRow(row, title=fn() { "Conversation \{key()}" }, subtitle=fn() { "Last message, one line" }, on_press=fn() { () })
           },
