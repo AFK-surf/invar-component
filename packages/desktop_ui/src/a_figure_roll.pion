@@ -30,9 +30,19 @@ fn figure_roll_off(i : Int, at : Double) -> Double {
   d - 10.0 * (d / 10.0 + 0.5).floor()
 }
 
-///| Where a wheel drawn at `at` goes to show `d`: the nearest turn of it.
-fn figure_roll_to(d : Int, at : Double) -> Double {
-  d.to_double() + 10.0 * ((at - d.to_double()) / 10.0).round()
+///| Where a wheel drawn at `at` goes to show `d`: the turn of it nearest where it was going (`to`; at rest, where it
+///| stands), so one said anew on its way goes on, never back the way it came for a turn a little nearer; never a whole
+///| turn or more off.
+fn figure_roll_to(d : Int, at : Double, to : Double) -> Double {
+  let next = d.to_double() + 10.0 * ((to - d.to_double()) / 10.0).round()
+  next - 10.0 * ((next - at) / 10.0).trunc()
+}
+
+///| How opaque a digit is with `room` of its own there (`1`: all): none of it seen while what stands before the digits
+///| would be over it.
+fn figure_roll_roomed(room : Double) -> Double {
+  let k = (room - desktop_tokens::figure_room_least) / (1.0 - desktop_tokens::figure_room_least)
+  if k <= 0.0 { 0.0 } else if k < 1.0 { k } else { 1.0 }
 }
 
 ///| How opaque a figure `off` lines from its place is drawn: whole there, none from `figure_roll_reach` on.
@@ -58,6 +68,7 @@ fn figure_roll_cell(
   digit : () -> Int,
   marked : Bool,
   rolls : Bool,
+  roomed : (view::View) -> Double,
   line : () -> Double,
   mark : (view::View, String, FigureRollMark, Lines) -> view::View,
 ) -> view::View {
@@ -66,8 +77,10 @@ fn figure_roll_cell(
     let wheel = motion::NodeWay::new((if first < 0 { 0 } else { first }).to_double())
     let seen = motion::NodeWay::new(if first < 0 { 0.0 } else { 1.0 })
     let _ = cell.row(view::Live::Is(true)).shrink(view::Live::Is(0.0)).hides(view::Live::Is(true)).height(view::Live::By(fn() { Some(line()) }))
+    // (when one come from none is due, its room made)
+    let due = signals::ref_new(0.0)
     let _ = cell.box(fn(hole : view::View) -> Unit {
-      let _ = hole.clips(view::Live::Is(true)).shrink(view::Live::Is(0.0)).height(view::Live::By(fn() { Some(line()) }))
+      let _ = hole.clips(view::Live::Is(true)).alpha(view::Live::By(fn() { roomed(hole) })).shrink(view::Live::Is(0.0)).height(view::Live::By(fn() { Some(line()) }))
       let _ = mark(hole, "0", FigureRollMark::Digit, Lines::Wrap).shrink(view::Live::Is(0.0)).alpha(view::Live::Is(0.0))
       for i in 0..<10 {
         let _ = hole.box(fn(slot : view::View) -> Unit {
@@ -83,7 +96,7 @@ fn figure_roll_cell(
     })
     if marked {
       let _ = cell.box(fn(slot : view::View) -> Unit {
-        let _ = slot.shrink(view::Live::Is(0.0)).alpha(view::Live::By(fn() { seen.shown(slot) }))
+        let _ = slot.shrink(view::Live::Is(0.0)).alpha(view::Live::By(fn() { seen.shown(slot) * roomed(slot) }))
         let _ = mark(slot, ",", FigureRollMark::Digit, Lines::Wrap)
       })
     }
@@ -97,13 +110,17 @@ fn figure_roll_cell(
       } else if d < 0 {
         desktop_tokens::go_way(seen, cell, 0.0, desktop_tokens::figure_leave())
       } else {
-        // (a digit where there was none: from the one before it, once its room is made)
+        // (a digit where there was none: from the one before it, once its room is made; another before it has come,
+        // when the first of them was due)
         let fresh = seen.value_at(at) <= 0.0
         if fresh {
+          if seen.end() <= at || signals::untracked(fn() { seen.target() }) <= 0.0 {
+            due.v = at + desktop_tokens::figure_room_ms
+          }
           wheel.put((d - 1).to_double())
         }
-        let spec = if fresh { desktop_tokens::figure_spring_after() } else { desktop_tokens::figure_spring() }
-        let to = if fresh { d.to_double() } else { figure_roll_to(d, wheel.value_at(at)) }
+        let spec = if fresh { desktop_tokens::figure_spring_after(wait=due.v - at) } else { desktop_tokens::figure_spring() }
+        let to = if fresh { d.to_double() } else { figure_roll_to(d, wheel.value_at(at), signals::untracked(fn() { wheel.target() })) }
         desktop_tokens::go_way(wheel, cell, to, spec, reach=signals::untracked(line))
         desktop_tokens::go_way(seen, cell, 1.0, spec)
       }
@@ -275,7 +292,7 @@ fn figure_roll(
     made.push(figure_roll_cell(art, fn() {
       let ws = parts().1
       if p < ws.length() { ws[ws.length() - 1 - p] } else { -1 }
-    }, group && p > 0 && p % 3 == 0, rolls, line, mark))
+    }, group && p > 0 && p % 3 == 0, rolls, fn(v : view::View) { figure_roll_roomed(room.shown(v) - p.to_double()) }, line, mark))
   }
   for j in 0..<whole {
     marks.push(made[j])
@@ -287,7 +304,7 @@ fn figure_roll(
       marks.push(figure_roll_cell(art, fn() {
         let ds = parts().2
         if k < ds.length() { ds[k] } else { 0 }
-      }, false, rolls, line, mark))
+      }, false, rolls, fn(_v : view::View) { 1.0 }, line, mark))
     }
   }
   if suffix != "" {
@@ -307,7 +324,7 @@ fn figure_roll(
   art.reacts(count, fn(to : Double) -> Unit {
     // (one digit fewer: the room closes once it is gone; never held up on a way already going)
     let at = art.cause_at()
-    let spec = if rolls && to < room.value_at(at) && !room.goes_at(at) { desktop_tokens::figure_spring_after() } else if rolls && to > room.value_at(at) { desktop_tokens::figure_make_room() } else { desktop_tokens::figure_spring() }
+    let spec = if rolls && to < room.value_at(at) && !room.goes_at(at) { desktop_tokens::figure_spring_after() } else if to > room.value_at(at) { desktop_tokens::figure_make_room() } else { desktop_tokens::figure_spring() }
     desktop_tokens::go_way(room, art, to, spec, reach=signals::untracked(line), tint=0.0)
   }, at_start=false)
   art.reacts(fn() { parts().0 }, fn(sign : Int) -> Unit {
