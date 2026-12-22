@@ -343,8 +343,9 @@ everything in Inter (the library's own face on every host; Chinese and Japanese 
   under keep theirs. Words are set again once as it turns, then still.
 - **Nothing a person reads is under 12pt** (`t_min`; `mobile_audit` holds every drawn word to it).
 - **Numbers in a column are tabular**: `Label(tabular=true)` (amounts, counters, timers, a chart's rules). A count in
-  a badge is not (it stands in no column). Large figures alone are set in the numeral face (Barlow: `AmountDisplay`,
-  `NumberPad`).
+  a badge is not (it stands in no column). Large figures alone are set in the numeral face (`AmountDisplay`,
+  `NumberPad`): Inter Variable's display end, proportional,
+  whatever face the words round them take.
 - **Text forms**: `Title(level=0..3)`, `Body` (`compact=true` for Callout), `Caption`, `Footnote`, or
   `Label(style=)`. `Lines`: `One` (ellipsis, gives way first), `Clip` (keeps its width), `Max(n)`, `Wrap`.
 - **A denser subtree**: `provide_type_scale(v, fn() { 0.88 })` sets its words smaller on top of Dynamic Type (Body

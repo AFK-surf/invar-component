@@ -21,7 +21,7 @@ The rules below are of two kinds; tell them apart before changing anything.
   (`laid == 0`), zero frames at rest; the four layers; tokens before values. No preset moves any of it, and there is no
   free `EdgeStyle` (`MobileEdge::Subtle` and `Crisp` are two fixed lines worked out of the well), no density shift, no `Instant` motion and no general `Card` on mobile.
 - **Layer B, the look (a default, then a product's).** The library's own look (white paper, the blue accent, pure
-  greys, soft solid shadows, Inter, the native springs) is `MobilePreset::default()`, and `Theme::from_preset` of it is
+  greys, soft solid shadows, Inter Variable, the native springs) is `MobilePreset::default()`, and `Theme::from_preset` of it is
   `Theme::light()` / `dark()` value for value (`preset_test`). A product turns it only through a `MobilePreset`
   (`provide_preset`) or, for a subtree, `provide_look(v, fn(p) { ... })`: its accent or brand seed, neutral chroma, its
   commit's colour, roundness, finish, motion feel, faces, material, and (`look.pion`) how its accent's solid grounds

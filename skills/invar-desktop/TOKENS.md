@@ -313,7 +313,7 @@ Two choices of the preset turn a field (`with_fields`, §10.2):
 ## 5 Type
 
 By default Inter Variable 4.1 (carried in the library, `wght` 100–900, optical size held at 14, `cv11` and `ss01` on)
-for words; Barlow (`numeral_face`, after `numeral_face_ready()`) for figures standing alone and large; the host's
+for words; its display end (`numeral_face`, after `numeral_face_ready()`) for figures standing alone and large; the host's
 monospaced face for code; the system's face for Chinese, Japanese and whatever Inter lacks. Given to the host once by
 `provide_theme` / `provide_suite` (`ui_face_ready`).
 
