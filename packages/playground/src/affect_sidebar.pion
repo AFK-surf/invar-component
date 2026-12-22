@@ -4,6 +4,7 @@
 
 import "desktop_tokens"
 import "desktop_ui"
+import "motion"
 import "signals"
 import "view"
 
@@ -72,7 +73,39 @@ pub fn sidebar(side : view::View, st : St, folds~ : Bool = true) -> Unit {
     // page opened from elsewhere)
     let shape_now = fn() { (st.comps_open.get(), desktop_ready() && st.desktop_open.get(), st.shows_material()) }
     let shape = signals::signal(signals::untracked(shape_now))
-    col.reacts(shape_now, fn(now) { view::transition(fn() { shape.set(now) }, within=col) }, at_start=false)
+    let lists = [SideList::new(), SideList::new()]
+    let going = motion::NodeWay::new(0.0)
+    let landing : signals::Ref[Option[() -> Unit]] = signals::ref_new(None)
+    let unland = fn() {
+      match landing.v {
+        Some(stop) => {
+          landing.v = None
+          stop()
+        }
+        None => ()
+      }
+    }
+    let _ = col.owns(fn() {
+      unland()
+      going.stop()
+    })
+    col.reacts(shape_now, fn(now) {
+      view::transition(fn() {
+        // (each list's rows kept as they stood till all has landed: cut where its foot is drawn, never gone before it)
+        for l in lists {
+          l.keep()
+        }
+        shape.set(now)
+      }, within=col)
+      unland()
+      desktop_tokens::go_way(going, col, 1.0 - going.target(), desktop_tokens::Motion::Small.enter(), reach=signals::untracked(fn() { col.laid_size().1 }))
+      landing.v = Some(col.at_moment(going.end(), fn() {
+        landing.v = None
+        for l in lists {
+          l.tall.set(0.0)
+        }
+      }))
+    }, at_start=false)
     let folds = desktop_ui::reshape_for(col, fn() { shape.get() }, motion=desktop_tokens::Motion::Small)
     // the material and the components
     let _ = col.box(fn(sec : view::View) {
@@ -100,8 +133,8 @@ pub fn sidebar(side : view::View, st : St, folds~ : Bool = true) -> Unit {
     let _ = col.box(fn(holder : view::View) {
       side_room(holder, fn() { shape.get().0 })
       folds.rides(holder)
-      holder.show(fn() { shape.get().0 }, fn(rest : view::View) {
-        let _ = rest.fill().padding(view::Live::Is((10.0, 2.0, 10.0, 0.0)))
+      side_list(holder, lists[0], fn() { shape.get().0 }, fn(rest : view::View) {
+        let _ = rest.padding(view::Live::Is((10.0, 2.0, 10.0, 0.0)))
         let _ = rest.box(fn(list : view::View) {
           let _ = list.fill()
           let sc = view::Scroll::list()
@@ -126,13 +159,13 @@ pub fn sidebar(side : view::View, st : St, folds~ : Bool = true) -> Unit {
             }, at_once=true)
           }, scroll=sc, est=30.0 + side_row_gap, foot=fn(f) { let _ = f.height(view::Live::Is(Some(12.0))) })
         })
-      }, at_once=true)
+      })
     })
     let _ = col.box(fn(foot : view::View) {
       side_room(foot, fn() { shape.get().1 })
       let _ = foot.ground(view::Live::By(fn() { st.p().bg }))
       folds.rides(foot)
-      side_desktop(foot, st, fn() { shape.get().0 }, fn() { shape.get().1 })
+      side_desktop(foot, st, lists[1], fn() { shape.get().0 }, fn() { shape.get().1 })
     })
     // (said last: what moves is measured once every part has taken the change)
     folds.card(col)
@@ -150,9 +183,50 @@ fn side_room(v : view::View, open : () -> Bool) -> Unit {
   .clips(view::Live::Is(true))
 }
 
+///| A list of the sidebar as what stands round it changes: `tall`, how tall it is kept laid out till that has landed (`0`
+///| at rest), and where it is drawn.
+struct SideList {
+  tall : signals::Signal[Double]
+  mut node : Option[view::View]
+}
+
+///|
+fn SideList::new() -> SideList {
+  SideList::{ tall: signals::signal(0.0), node: None }
+}
+
+///| It kept at least as tall as it is laid out now, its every row in sight still made.
+fn SideList::keep(self : SideList) -> Unit {
+  match self.node {
+    Some(v) if v.alive() => self.tall.set(signals::untracked(fn() { v.laid_size().1 }))
+    _ => ()
+  }
+}
+
+///| The list `body` makes in what is left of `parent` (a column) while `open` (followed), and folded till `kept` lets it
+///| go: over that room from its top, so what is made for a taller one takes none.
+fn side_list(parent : view::View, kept : SideList, open : () -> Bool, body : (view::View) -> Unit) -> Unit {
+  let _ = parent.box(fn(room : view::View) {
+    let _ = room
+    .grow(view::Live::By(fn() { if open() { 1.0 } else { 0.0 } }))
+    .shrink(view::Live::Is(1.0))
+    .basis(view::Live::Is(Some(0.0)))
+    .min_height(view::Live::Is(Some(0.0)))
+    room.show(fn() { open() || kept.tall.get() > 0.0 }, fn(rest : view::View) {
+      kept.node = Some(rest)
+      let _ = rest
+      .over(view::Live::Is(true))
+      .min_height(view::Live::By(fn() { Some(kept.tall.get()) }))
+      .presses(view::Live::By(open))
+      .hides(view::Live::By(fn() { !open() }))
+      body(rest)
+    }, at_once=true)
+  })
+}
+
 ///| Desktop, under Mobile's components: its glyph, its name and its component count (or Coming soon when empty), plus
 ///| collapsible Desktop sections and component rows with continuous hover preview when unfolded.
-fn side_desktop(col : view::View, st : St, listed : () -> Bool, open : () -> Bool) -> Unit {
+fn side_desktop(col : view::View, st : St, kept : SideList, listed : () -> Bool, open : () -> Bool) -> Unit {
   let _ = col.box(fn(sec : view::View) {
     let _ = sec.padding(view::Live::By(fn() { (10.0, if listed() { 6.0 } else { 1.0 }, 10.0, if open() { 2.0 } else { 10.0 }) })).shrink(view::Live::Is(0.0))
     // (the faint rule over it while the list scrolls above: inset as the rows are, never the sidebar's whole width)
@@ -186,8 +260,8 @@ fn side_desktop(col : view::View, st : St, listed : () -> Bool, open : () -> Boo
     }, density=desktop_tokens::SidebarDensity::Roomy)
   })
   // Desktop collapsible sections & components (with continuous hover preview)
-  col.show(open, fn(rest : view::View) {
-    let _ = rest.fill().padding(view::Live::Is((10.0, 2.0, 10.0, 0.0)))
+  side_list(col, kept, open, fn(rest : view::View) {
+    let _ = rest.padding(view::Live::Is((10.0, 2.0, 10.0, 0.0)))
     let _ = rest.box(fn(list : view::View) {
       let _ = list.fill()
       let sc = view::Scroll::list()
@@ -237,7 +311,7 @@ fn side_desktop(col : view::View, st : St, listed : () -> Bool, open : () -> Boo
         }, at_once=true)
       }, scroll=sc, est=30.0 + side_row_gap, foot=fn(f) { let _ = f.height(view::Live::Is(Some(12.0))) })
     })
-  }, at_once=true)
+  })
 }
 
 ///| Approximate Y offset of Desktop component `id` inside `desktop_sidebar_flat_keys`.

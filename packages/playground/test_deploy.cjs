@@ -140,7 +140,7 @@ check("the shell's palette is AffectUI's (affect_theme.pion + mobile_tokens them
   for (const old of ["#F2F2F7", "#090A0E", "#111217", "#17181E", "#007AFF", "#0A84FF"]) assert.ok(!html.includes(old), "no old " + old);
   assert.ok(html.includes('<meta name="theme-color" content="#F2F2F2">'));
   assert.ok(!/pg-ni on/.test(html), "no Library highlight written in: the route says it");
-  assert.ok(html.includes('data-r="desktop">Desktop<em>139</em>'));
+  assert.ok(html.includes('data-r="desktop">Desktop<em>142</em>'));
   assert.ok(html.includes('<div class="pg-ns pg-style">Style</div>'), "Style row tagged for desktop/create hide");
   assert.ok(html.includes('<span class="pg-pl pg-style" style="width:94px"></span><span class="pg-pl" style="width:32px"></span></header>'), "topbar Style pill tagged for desktop/create hide and followed by GitHub button");
   assert.ok(html.includes(':root[data-route="styles"] .pg-style,:root[data-route="colors"] .pg-style,:root[data-route="create"] .pg-style{display:none}'), "Product Styles, Colors and create routes hide Style controls");
