@@ -182,9 +182,10 @@ pub struct MarkdownEditorHost {
   rows : Map[Int, MarkdownEditorRow]
   // (the block held to be put elsewhere: its id, `-1` none)
   held : signals::Signal[Int]
-  // (its words where its app said them; else those said where the editor stands)
+  // (its words where its app said them; else those said where what says them stands)
   words : Option[() -> MarkdownEditorWords]
-  stands : signals::Ref[Option[view::View]]
+  // (whether its editor's card is up)
+  offered : signals::Signal[Bool]
 }
 
 ///| A host for `markdown` (read as `DocModel::from_markdown` reads it) under `title`, its `@` naming `people`.
@@ -214,27 +215,15 @@ pub fn MarkdownEditorHost::new(
     rows: Map::new(),
     held: signals::signal(-1),
     words,
-    stands: signals::ref_new(None),
+    offered: signals::signal(false),
   }
 }
 
-///| It stands in `v` till that is let go of: the words said there are its own.
-fn MarkdownEditorHost::stand(self : MarkdownEditorHost, v : view::View) -> Unit {
-  self.stands.v = Some(v)
-  let _ = v.owns(fn() {
-    match self.stands.v {
-      Some(now) => if now.id() == v.id() { self.stands.v = None }
-      None => ()
-    }
-  })
-}
-
-///| What it says (followed): its app's own words, else those said where its editor (or its toolbar, made before it) stands.
-fn MarkdownEditorHost::said(self : MarkdownEditorHost) -> MarkdownEditorWords {
-  match (self.words, self.stands.v) {
-    (Some(own), _) => own()
-    (None, Some(v)) => words_here(v).editor
-    (None, None) => words_default.editor
+///| What it says at `v` (followed): its app's own words, else those said where `v` stands.
+fn MarkdownEditorHost::said_at(self : MarkdownEditorHost, v : view::View) -> MarkdownEditorWords {
+  match self.words {
+    Some(own) => own()
+    None => words_here(v).editor
   }
 }
 
@@ -267,7 +256,7 @@ pub fn MarkdownEditorHost::chosen(self : MarkdownEditorHost) -> Array[Int] {
 
 ///| Whether the card is up: a person being named, a block's kind or a code block's language asked (followed).
 pub fn MarkdownEditorHost::asking(self : MarkdownEditorHost) -> Bool {
-  self.picks().length() > 0
+  self.offered.get()
 }
 
 ///| The field block `id` is written in (made the first time it is asked for, holding its words).
@@ -425,9 +414,21 @@ fn markdown_editor_lang_name(words : MarkdownEditorWords, lang : String) -> Stri
   if lang == "" || lang == doc_plain_lang { words.plain_code } else { lang }
 }
 
+///| The language code block `id` of `doc` is in; `""` for what is no code block.
+fn markdown_editor_lang(doc : DocModel, id : Int) -> String {
+  match doc.block(id) {
+    Some(b) =>
+    match b.kind {
+      DocCode(l) => if l == "" { doc_plain_lang } else { l }
+      _ => ""
+    }
+    None => ""
+  }
+}
+
 ///| The rows of the card as what is asked says (none asked: none): the people the `@` may name, the kinds the `/` may
-///| make (those whose name starts with what follows it), a code block's languages (its own ticked).
-fn MarkdownEditorHost::picks(self : MarkdownEditorHost) -> Array[MarkdownEditorPick] {
+///| make (those whose name starts with what follows it), a code block's languages (its own ticked), named as at `v`.
+fn MarkdownEditorHost::picks(self : MarkdownEditorHost, v : view::View) -> Array[MarkdownEditorPick] {
   let out : Array[MarkdownEditorPick] = []
   match self.ask.get() {
     MdAskMention(_, m, _) => {
@@ -444,23 +445,16 @@ fn MarkdownEditorHost::picks(self : MarkdownEditorHost) -> Array[MarkdownEditorP
     }
     MdAskSlash(_, q) => {
       for s in markdown_shapes {
-        let name = markdown_editor_shape_name(self.said(), s)
+        let name = markdown_editor_shape_name(self.said_at(v), s)
         if doc_mention_matches([name], q).length() > 0 {
           out.push(MarkdownEditorPick::{ key: markdown_shape_glyph(s), label: name, glyph: markdown_shape_glyph(s), initials: "", ticked: false })
         }
       }
     }
     MdAskLang(id) => {
-      let now = match self.doc.get().block(id) {
-        Some(b) =>
-        match b.kind {
-          DocCode(l) => if l == "" { doc_plain_lang } else { l }
-          _ => ""
-        }
-        None => ""
-      }
+      let now = markdown_editor_lang(self.doc.get(), id)
       for l in doc_code_langs {
-        out.push(MarkdownEditorPick::{ key: l, label: markdown_editor_lang_name(self.said(), l), glyph: "", initials: "", ticked: l == now })
+        out.push(MarkdownEditorPick::{ key: l, label: markdown_editor_lang_name(self.said_at(v), l), glyph: "", initials: "", ticked: l == now })
       }
     }
     MdAskNone => ()
@@ -511,8 +505,9 @@ pub fn MarkdownEditorHost::pick_shape(self : MarkdownEditorHost, shape : DocShap
 pub fn MarkdownEditorHost::ask_lang(self : MarkdownEditorHost, id : Int) -> Unit {
   self.markdown_editor_asked(if self.ask.untracked() == MdAskLang(id) { MdAskNone } else { MdAskLang(id) })
   // (the language it is in lit first, as a menu opens on its chosen row)
-  for i, p in signals::untracked(fn() { self.picks() }) {
-    if p.ticked {
+  let now = markdown_editor_lang(self.doc.untracked(), id)
+  for i, l in doc_code_langs {
+    if l == now {
       self.lit.set(i)
     }
   }
@@ -796,9 +791,9 @@ fn markdown_editor_word_sets(text : String, kind : DocKind, th : desktop_tokens:
   out
 }
 
-///| What a screen reader calls a block: its words, or what it is where it has none.
-fn markdown_editor_said(host : MarkdownEditorHost, b : DocBlock) -> String {
-  if b.text != "" { b.text } else { markdown_editor_shape_name(host.said(), b.kind.shape()) }
+///| What a screen reader calls a block at `v`: its words, or what it is where it has none.
+fn markdown_editor_said(v : view::View, host : MarkdownEditorHost, b : DocBlock) -> String {
+  if b.text != "" { b.text } else { markdown_editor_shape_name(host.said_at(v), b.kind.shape()) }
 }
 
 ///| The text style a block of `kind` is written in.
@@ -838,7 +833,7 @@ fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, ki
   let node = ui::field(
     w,
     f,
-    placeholder_by=fn() { if host.only_empty.get() == id { host.said().body } else { "" } },
+    placeholder_by=fn() { if host.only_empty.get() == id { host.said_at(w).body } else { "" } },
     size_by=fn() { desktop_tokens::field_size_of(w, style) },
     line_by=fn() { desktop_tokens::field_line_of(w, style) },
     weight_by=fn() { desktop_tokens::field_weight_of(w) },
@@ -853,7 +848,7 @@ fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, ki
       let th = desktop_tokens::theme(w)
       (ink_of(th, ink), th.ink3, th.accent)
     },
-    label_by=fn() { host.said().body },
+    label_by=fn() { host.said_at(w).body },
   )
   let _ = node.fills_across(view::Live::Is(true)).cursor(view::Live::Is(Some(view::Cursor::IBeam)))
   host.words_at.set(id, node)
@@ -873,7 +868,7 @@ fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, ki
     if !signals::untracked(fn() { f.focused() }) {
       return false
     }
-    let picks = signals::untracked(fn() { host.picks() })
+    let picks = signals::untracked(fn() { host.picks(w) })
     if picks.length() > 0 && k.mods == 0 {
       let lit = host.lit.untracked()
       if k.code == ui::key_code_down {
@@ -970,7 +965,7 @@ fn markdown_editor_block_body(b : view::View, host : MarkdownEditorHost, id : In
         }
       }
       markdown_editor_marker(b, desktop_tokens::TextStyle::Body, fn(m : view::View) {
-        let _ = Pressable(m, label=fn() { markdown_editor_said(host, block()) }, on_press=fn() {
+        let _ = Pressable(m, label=fn() { markdown_editor_said(m, host, block()) }, on_press=fn() {
           host.doc.set(host.doc.untracked().toggle_task(id))
         }, feel=PressFeel::None, role=view::Role::Checkbox, selected=done, haptic=Haptic::Select, children=fn(hit : view::View) -> Unit {
           // (its box at the column's start, the words a step after it, as a bullet's are)
@@ -988,8 +983,8 @@ fn markdown_editor_block_body(b : view::View, host : MarkdownEditorHost, id : In
     DocCode(_) => {
       let lang = fn() {
         match block().kind {
-          DocCode(l) => markdown_editor_lang_name(host.said(), l)
-          _ => markdown_editor_lang_name(host.said(), "")
+          DocCode(l) => markdown_editor_lang_name(host.said_at(b), l)
+          _ => markdown_editor_lang_name(host.said_at(b), "")
         }
       }
       // (drawn as a `CodeBlock` is: the well grey in a hairline at a control's corner, a head over a hairline rule, the
@@ -1012,7 +1007,7 @@ fn markdown_editor_block_body(b : view::View, host : MarkdownEditorHost, id : In
             (x, 0.0, x, 0.0)
           }))
           let btn = Button(hd, label=lang, on_press=fn() { host.ask_lang(id) }, kind=ButtonKind::Ghost, size=ButtonSize::Xs, trailing_icon="chevron-down", said_by=fn() {
-            host.said().languages + ", " + lang()
+            host.said_at(hd).languages + ", " + lang()
           })
           host.lang_at.set(id, btn)
           let _ = btn.owns(fn() {
@@ -1054,8 +1049,7 @@ fn markdown_editor_build_key(kind : DocKind) -> String {
 pub fn MarkdownEditor(parent : view::View, host~ : MarkdownEditorHost, assistant~ : () -> AssistantWords = fn() { words_here(parent).assistant }) -> view::View {
   parent.box(fn(col : view::View) -> Unit {
     let _ = col.min_width(view::Live::Is(Some(0.0)))
-    host.stand(col)
-    said_group(col, fn() { host.said().title })
+    said_group(col, fn() { host.said_at(col).title })
     // (while blocks are chosen: Backspace deletes them, Escape lets them go)
     let _ = col.on_key_first(fn(k : view::Key) -> Bool {
       if signals::untracked(fn() { host.chosen.get().length() }) == 0 {
@@ -1082,7 +1076,7 @@ pub fn MarkdownEditor(parent : view::View, host~ : MarkdownEditorHost, assistant
       let f = ui::field(
         t,
         host.title,
-        placeholder_by=fn() { host.said().title },
+        placeholder_by=fn() { host.said_at(col).title },
         size_by=fn() { desktop_tokens::field_size_of(t, style) },
         line_by=fn() { desktop_tokens::field_line_of(t, style) },
         weight_by=fn() { desktop_tokens::field_weight_of(t) },
@@ -1102,7 +1096,7 @@ pub fn MarkdownEditor(parent : view::View, host~ : MarkdownEditorHost, assistant
           let th = desktop_tokens::theme(t)
           (th.ink, th.ink3, th.accent)
         },
-        label_by=fn() { host.said().title },
+        label_by=fn() { host.said_at(col).title },
       )
       let _ = f.fills_across(view::Live::Is(true)).cursor(view::Live::Is(Some(view::Cursor::IBeam)))
     })
@@ -1294,7 +1288,7 @@ fn markdown_editor_blocks(list : view::View, host : MarkdownEditorHost, assistan
         let _ = lane.box(fn(h : view::View) -> Unit {
           let seen = fn() { slot.pointer_within() || chosen() || held() || h.focus_shown() }
           // (clicked, or Return or Space with the keys on it: its block chosen, Shift adding it to what is chosen)
-          let _ = pressable(h, label=fn() { host.said().handle }, on_press=fn() {
+          let _ = pressable(h, label=fn() { host.said_at(h).handle }, on_press=fn() {
             host.choose(id, adding=(ui::mods_held() & ui::mod_shift_key) != 0)
           }, feel=PressFeel::None)
           control_face(h, by=h, rest=fn(th) { desktop_tokens::with_alpha(th.press, 0.0) }, radius=SurfaceRadius::R(desktop_tokens::r_s))
@@ -1360,7 +1354,7 @@ fn markdown_editor_blocks(list : view::View, host : MarkdownEditorHost, assistan
 ///| The card the editor opens (`@`, `/`, a code block's language) in `col`, over what is under it, anchored under where
 ///| it is asked (see the file's head).
 fn markdown_editor_card(col : view::View, host : MarkdownEditorHost) -> Unit {
-  let up = fn() { host.picks().length() > 0 }
+  let up = fn() { host.picks(col).length() > 0 }
   let way = desktop_tokens::way_on(
     col,
     up,
@@ -1385,11 +1379,13 @@ fn markdown_editor_card(col : view::View, host : MarkdownEditorHost) -> Unit {
   })
   // (the rows as they were last asked, kept while the card goes)
   let rows : signals::Signal[Array[MarkdownEditorPick]] = signals::signal([])
-  col.reacts(fn() { host.picks() }, at_start=true, fn(p : Array[MarkdownEditorPick]) -> Unit {
+  col.reacts(fn() { host.picks(col) }, at_start=true, fn(p : Array[MarkdownEditorPick]) -> Unit {
     if p.length() > 0 {
       rows.set(p)
     }
+    host.offered.set(p.length() > 0)
   })
+  let _ = col.owns(fn() { host.offered.set(false) })
   col.show(fn() { up() || way.goes(col) }, at_once=true, fn(o : view::View) {
     let _ = o.over(view::Live::Is(true)).points(view::Live::Is(false))
     o.switch_by(fn() { last.get() }, fn(m : view::View, at : (Int, Int, Bool)) -> Unit {
@@ -1424,9 +1420,9 @@ fn markdown_editor_card(col : view::View, host : MarkdownEditorHost) -> Unit {
       .points(view::Live::By(up))
       .says(view::Live::By(fn() {
         let label = match host.ask.get() {
-          MdAskMention(_, _, _) => host.said().people
-          MdAskLang(_) => host.said().languages
-          _ => host.said().blocks
+          MdAskMention(_, _, _) => host.said_at(m).people
+          MdAskLang(_) => host.said_at(m).languages
+          _ => host.said_at(m).blocks
         }
         Some(view::said(view::Role::Listbox, label~))
       }))
@@ -1494,9 +1490,6 @@ pub fn MarkdownToolbar(parent : view::View, host~ : MarkdownEditorHost) -> view:
   // controls, its corner concentric with theirs)
   parent.box(fn(holder : view::View) -> Unit {
     let _ = holder.row(view::Live::Is(true)).min_width(view::Live::Is(Some(0.0)))
-    if host.stands.v is None {
-      host.stand(holder)
-    }
     let _ = Surface(holder, kind=SurfaceKind::Raised, radius=SurfaceRadius::R(desktop_tokens::md_toolbar_r), children=fn(bar : view::View) -> Unit {
       let _ = bar
       .row(view::Live::Is(true))
@@ -1507,7 +1500,7 @@ pub fn MarkdownToolbar(parent : view::View, host~ : MarkdownEditorHost) -> view:
         (p, p, p, p)
       }))
       .gap(view::Live::By(fn() { desktop_tokens::theme(bar).gap(desktop_tokens::md_toolbar_group_gap) }))
-      .says(view::Live::By(fn() { Some(view::said(view::Role::Toolbar, label=host.said().blocks)) }))
+      .says(view::Live::By(fn() { Some(view::said(view::Role::Toolbar, label=host.said_at(bar).blocks)) }))
       // (what each of its buttons does now, worked out once and told to them all: a broadcast, read by every part of each
       // button, changing only as the caret goes to another block or what is chosen changes)
       let said = fn(f : () -> Bool) -> signals::Computed[Bool] { signals::broadcast_computed(fn(_) { f() }) }
@@ -1523,7 +1516,7 @@ pub fn MarkdownToolbar(parent : view::View, host~ : MarkdownEditorHost) -> view:
         }
       })
       let items = fn() -> Array[ToggleItem] {
-        let words = host.said()
+        let words = host.said_at(bar)
         let out : Array[ToggleItem] = []
         for s in markdown_shapes {
           out.push(toggle_item(markdown_shape_glyph(s), label=markdown_editor_shape_name(words, s), icon=markdown_shape_glyph(s)))
@@ -1532,7 +1525,7 @@ pub fn MarkdownToolbar(parent : view::View, host~ : MarkdownEditorHost) -> view:
       }
       let _ = ToggleGroup(
         bar,
-        label=fn() { host.said().blocks },
+        label=fn() { host.said_at(bar).blocks },
         items~,
         value=fn() { shape_now.get() },
         on_change=fn(v : Array[String]) {
@@ -1564,7 +1557,7 @@ pub fn MarkdownToolbar(parent : view::View, host~ : MarkdownEditorHost) -> view:
         }))
       })
       let tool = fn(icon : String, label : (MarkdownEditorWords) -> String, on_press : () -> Unit, able : () -> Bool) {
-        let _ = IconButton(tools, icon~, label=fn() { label(host.said()) }, on_press~, size=IconButtonSize::Compact, disabled=fn() { !able() })
+        let _ = IconButton(tools, icon~, label=fn() { label(host.said_at(tools)) }, on_press~, size=IconButtonSize::Compact, disabled=fn() { !able() })
       }
       tool("doc-outdent", fn(w) { w.outdent }, fn() { host.outdent() }, fn() { can_out.get() })
       tool("doc-indent", fn(w) { w.indent }, fn() { host.indent() }, fn() { can_in.get() })
