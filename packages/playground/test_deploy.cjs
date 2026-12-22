@@ -134,12 +134,11 @@ check("the shell's palette is AffectUI's (affect_theme.pion + mobile_tokens them
   assert.ok(html.includes('data-r="desktop">Desktop<em>137</em>'));
   assert.ok(html.includes('<div class="pg-ns pg-style">Style</div>'), "Style row tagged for desktop/create hide");
   assert.ok(html.includes('<span class="pg-pl pg-style" style="width:94px"></span>'), "topbar Style pill tagged for desktop/create hide");
-  assert.ok(html.includes(':root[data-route="cases"] .pg-style,:root[data-route="styles"] .pg-style,:root[data-route="create"] .pg-style{display:none}'), "Cases, Product Styles and create routes hide Style controls");
-  assert.ok(html.includes('<nav class="pg-nv"><div class="pg-ni" data-r="lib">Library</div><div class="pg-ni" data-r="saved">Saved</div><div class="pg-ni" data-r="cases">Cases<em>20</em></div><div class="pg-ni" data-r="styles">Product Styles<em>21</em></div><div class="pg-ni" data-r="create">Create</div></nav>'), "sidebar nav has exactly Library, Saved, Cases, Product Styles, Create");
-  assert.ok(html.includes(':root[data-route="cases"] .pg-ni[data-r="cases"]'), "Cases' row lit on its route");
+  assert.ok(html.includes(':root[data-route="styles"] .pg-style,:root[data-route="create"] .pg-style{display:none}'), "Product Styles and create routes hide Style controls");
+  assert.ok(html.includes('<nav class="pg-nv"><div class="pg-ni" data-r="lib">Library</div><div class="pg-ni" data-r="saved">Saved</div><div class="pg-ni" data-r="styles">Product Styles<em>21</em></div><div class="pg-ni" data-r="create">Create</div></nav>'), "sidebar nav has exactly Library, Saved, Product Styles, Create");
+  assert.ok(!html.includes('data-r="cases"') && !html.includes('>Cases<'), "no removed Cases in instant shell");
   assert.ok(!html.includes("Mobile Preview") && !html.includes("Desktop Preview"), "no removed Mobile Preview or Desktop Preview in instant shell");
   assert.ok(html.includes(':root[data-route="styles"] .pg-ni[data-r="styles"]'), "Product Styles's row lit on its route");
-  assert.ok(html.includes(':root[data-route="cases"] .pg-ni[data-r="cases"]'), "Cases's row lit on its route");
 });
 check("the palette's values are the ones the Pion sources hold", () => {
   const src = fs.readFileSync(path.join(here, "src", "affect_theme.pion"), "utf8");
@@ -222,7 +221,7 @@ check("boot: ?pg= and ?dark= over localStorage", () => {
 check("boot: routes", () => {
   const r = h => boot({ hash: h }).de.dataset.route;
   assert.deepStrictEqual(["", "#", "#/", "#/desktop", "#/desktop/window", "#/create", "#/design-system", "#/saved", "#/device", "#/desktop-preview", "#/desktop-preview/", "#/styles", "#/styles/linear", "#/cases", "#/cases/roadmap", "#/cases/ios", "#/components/avatar"].map(r),
-    ["lib", "lib", "lib", "desktop", "desktop", "create", "lib", "saved", "lib", "lib", "lib", "styles", "styles", "cases", "cases", "cases", "detail"]);
+    ["lib", "lib", "lib", "desktop", "desktop", "create", "lib", "saved", "lib", "lib", "lib", "styles", "styles", "lib", "lib", "lib", "detail"]);
 });
 
 fs.rmSync(root, { recursive: true, force: true });
