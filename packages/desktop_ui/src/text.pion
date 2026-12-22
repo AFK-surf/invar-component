@@ -360,7 +360,9 @@ pub fn Footnote(
 }
 
 ///| A glyph of the icon set `size` points square that takes no press, drawn in one colour (a tint: a colour change
-///| draws it again without new outlines), turned by `turn` radians about its middle. `optical` says once how it is
+///| draws it again without new outlines), turned by `turn` radians about its middle. One that points along the reading
+///| (`desktop_tokens::glyph_mirrors`) is seen in a mirror right to left, its shape, its shift and its turn together: say
+///| the name of what it means left to right. `optical` says once how it is
 ///| centred (`desktop_tokens::Optical`): `Off` (the default) by its geometry, `Auto` moved from its ink box's middle
 ///| towards its perceptual centre by the subtree's `desktop_tokens::OpticalStrength` (`glyph_optical_shift`: a vector
 ///| drawn already off its grid's middle is never pushed twice), `Measured` by a shift measured off a reference. Its
@@ -394,7 +396,9 @@ pub fn Glyph(
     let _ = g.shrink(view::Live::Is(0.0)).points(view::Live::Is(false))
     // (what its shapes are made of: the suite's icon style or `style`, its size, and the strength an `Auto` glyph is
     // moved by, tracked; any other reads none, so a switch never reaches it)
-    let made_of = fn() -> (desktop_tokens::IconStyle, Double, desktop_tokens::OpticalStrength) {
+    // (one that points along the reading asks which way that is, `desktop_tokens::glyph_mirrors`; any other never does)
+    let turned = if desktop_tokens::glyph_mirrors(name) { fn() { runs_rtl(g) } } else { fn() { false } }
+    let made_of = fn() -> (desktop_tokens::IconStyle, Double, desktop_tokens::OpticalStrength, Bool) {
       let st = match style {
         Some(st) => st
         None => desktop_tokens::icon_style(g)
@@ -403,7 +407,7 @@ pub fn Glyph(
         desktop_tokens::Optical::Auto => desktop_tokens::optical_strength(g)
         _ => desktop_tokens::OpticalStrength::Balanced
       }
-      (st, match size_by { Some(f) => f(); None => size }, k)
+      (st, match size_by { Some(f) => f(); None => size }, k, turned())
     }
     match (size_by, sizes) {
       (Some(_), Some(s)) => s.also(fn(m) { let _ = g.width(view::Live::Is(Some(m.glyph))).height(view::Live::Is(Some(m.glyph))) })
@@ -415,14 +419,15 @@ pub fn Glyph(
       // shapes so switching styles never touches layout; made again only as one of the three switches: a theme turned
       // light or dark keeps the outlines it has)
       None => {
-        let made : signals::Ref[Option[((desktop_tokens::IconStyle, Double, desktop_tokens::OpticalStrength), Array[paint::Shape])]] = signals::ref_new(None)
+        let made : signals::Ref[Option[((desktop_tokens::IconStyle, Double, desktop_tokens::OpticalStrength, Bool), Array[paint::Shape])]] = signals::ref_new(None)
         let _ = g.shapes(view::Live::By(fn() {
           let of = made_of()
           match made.v {
             Some((was, p)) if was == of => p
             _ => {
-              let (st, d, k) = of
+              let (st, d, k, rtl) = of
               let p = text_glyph_shapes_opt(st, name, d, weight, optical, k)
+              let p = if rtl { text_mirrored(p, d) } else { p }
               made.v = Some((of, p))
               p
             }
@@ -432,7 +437,7 @@ pub fn Glyph(
       Some(is_filled) => {
         // (both made once per icon style, size and optical strength, with each variant's own optical shift; swapped as
         // the boolean flips, made again only as one of those switches, zero layout)
-        let made : signals::Ref[Option[((desktop_tokens::IconStyle, Double, desktop_tokens::OpticalStrength), (Array[paint::Shape], Array[paint::Shape]))]] = signals::ref_new(
+        let made : signals::Ref[Option[((desktop_tokens::IconStyle, Double, desktop_tokens::OpticalStrength, Bool), (Array[paint::Shape], Array[paint::Shape]))]] = signals::ref_new(
           None,
         )
         let _ = g.shapes(view::Live::By(fn() {
@@ -440,8 +445,9 @@ pub fn Glyph(
           let (outline_shapes, filled_shapes) = match made.v {
             Some((was, p)) if was == of => p
             _ => {
-              let (st, d, k) = of
+              let (st, d, k, rtl) = of
               let p = text_pair_shapes_opt(st, name, d, weight, optical, k)
+              let p = if rtl { (text_mirrored(p.0, d), text_mirrored(p.1, d)) } else { p }
               made.v = Some((of, p))
               p
             }
@@ -455,7 +461,8 @@ pub fn Glyph(
       None => g.tint(view::Live::By(fn() { ink_on(g, ink) }))
     }
     match turn {
-      Some(f) => { let _ = g.turn(view::Live::By(f)) }
+      // (a turn is seen in the mirror too: a `chevron-right` a quarter on points down either way)
+      Some(f) => { let _ = g.turn(view::Live::By(fn() { if turned() { -f() } else { f() } })) }
       None => ()
     }
   })
@@ -603,6 +610,27 @@ fn text_translate_shapes(shapes : Array[paint::Shape], odx : Double, ody : Doubl
         i = i + 2
       }
       outlines.push((moved, closed))
+    }
+    out.push(paint::Shape::{ ..sh, outlines: outlines })
+  }
+  out
+}
+
+///| `shapes`, drawn in a square `size` across, seen in a mirror: every point as far from its right as it was from its left.
+fn text_mirrored(shapes : Array[paint::Shape], size : Double) -> Array[paint::Shape] {
+  let out : Array[paint::Shape] = []
+  for sh in shapes {
+    let outlines : Array[(Array[Double], Bool)] = []
+    for o in sh.outlines {
+      let (pts, closed) = o
+      let seen : Array[Double] = []
+      let mut i = 0
+      while i + 1 < pts.length() {
+        seen.push(size - pts[i])
+        seen.push(pts[i + 1])
+        i = i + 2
+      }
+      outlines.push((seen, closed))
     }
     out.push(paint::Shape::{ ..sh, outlines: outlines })
   }
@@ -1369,9 +1397,18 @@ pub fn shapes_clear(shapes : Array[paint::Shape], size : Double) -> (Double, Dou
   (if lo > 0.0 { lo } else { 0.0 }, if size - hi > 0.0 { size - hi } else { 0.0 })
 }
 
-///| The clear room before and after the ink of the glyph `name` drawn `size` square at `weight` (`shapes_clear`).
-pub fn glyph_clear(name : String, size : Double, weight : icons::IconWeight) -> (Double, Double) {
-  shapes_clear(glyph_shapes(name, size, weight), size)
+///| The clear room at the start and at the end of the ink of the glyph `name` drawn `size` square at `weight` in `v`
+///| (`shapes_clear`, `glyph_ends`).
+pub fn glyph_clear(v : view::View, name : String, size : Double, weight : icons::IconWeight) -> (Double, Double) {
+  glyph_ends(v, name, shapes_clear(glyph_shapes(name, size, weight), size))
+}
+
+///| `sides`, the clear room the glyph `name` keeps at its left and its right as drawn left to right, as it has them at
+///| its start and its end in `v` (followed): the same for one seen in a mirror right to left (`Glyph`), the other way
+///| round there for any other. One as clear on both sides never asks which way `v` reads.
+pub fn glyph_ends(v : view::View, name : String, sides : (Double, Double)) -> (Double, Double) {
+  let (left, right) = sides
+  if (left - right).abs() < 1.0e-6 || desktop_tokens::glyph_mirrors(name) || !runs_rtl(v) { sides } else { (right, left) }
 }
 
 ///| Area-weighted centroid offset `(dx, dy)` of purely solid-fill shapes from the middle of a `size` square box.

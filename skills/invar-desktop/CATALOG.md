@@ -689,8 +689,8 @@ written leading-dot: `kind={.Outline}`.
 | `ScrollAxis` | `ScrollY` · `ScrollX` |
 | `SegmentedSize` | `Regular` · `Compact` · `Xs` · `FromSuite` |
 | `SelectPosition` | `ItemAligned` · `Popper` |
-| `SheetSide` | `Right` · `Left` · `Top` · `Bottom` |
-| `SonnerPosition` | `TopLeft` · `TopCenter` · `TopRight` · `BottomLeft` · `BottomCenter` · `BottomRight` |
+| `SheetSide` | `End` · `Start` · `Top` · `Bottom` |
+| `SonnerPosition` | `TopStart` · `TopCenter` · `TopEnd` · `BottomStart` · `BottomCenter` · `BottomEnd` |
 | `TableAlign` | `Start` · `Middle` · `End` |
 | `TabsLook` | `Underline` · `Pill` |
 | `Ink` | `Primary` · `Secondary` · `Tertiary` · `Accent` · `Danger` · `Positive` · `Warning` · `OnAccent` · `OnDanger` · `OnPositive` · `OnWarning` · `OnMedia` · `OnChosen` · `OnAccentFill` · `OnInk` |

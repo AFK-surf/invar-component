@@ -205,9 +205,11 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   Home and End its ends.
 - Anything pressable has a name.
 - A side is a start or an end (`padding_logical`, `margin_logical`, `over_logical`: top, end, bottom, start), never a left
-  or a right (`LOGICAL_SIDES`); what is only ever read left to right (a figure's marks, code, a plot, a clock) says so
-  once, at its own root (`reads_ltr`). What still has to ask which way it stands asks `runs_rtl` (`DIRECTION_READ`): where
-  nobody said a direction, nothing says or follows one. `desktop_mirror_test.pion` in the playground holds every demo to its mirror.
+  or a right (`LOGICAL_SIDES`); what only ever reads left to right (a figure, code, a plot, a clock) says so once, at its
+  root (`reads_ltr`). `desktop_mirror_test.pion` holds each demo, what it opens and the states none shows to its mirror.
+- No component asks which way it reads (`ONE_DIRECTION`): what slides is pinned at its start and goes `slid_along`, a hand's
+  place is turned by `span_from_start`, an arrow key by `direction_step`, a glyph by `Glyph` alone (`chevron-right` is always
+  the next page). What slides or takes a hand has a row in `direction_motion_test.pion` or `direction_input_test.pion`.
 - The system is read in one place, `detect_platform` (`desktop_tokens/src/platform.pion`; a component asks
   `platform_now`): the host's, and in a browser the one under it (`ui::keys_system`), so a page on a Mac writes `⌘K`;
   `Web` only where the browser does not say. Never `ui::platform()` in a component (`PLATFORM_READ`).

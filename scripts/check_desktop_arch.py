@@ -776,10 +776,6 @@ LOGICAL_SIDES_SCREEN = {
     "photo_loupe.pion",  # the photo under the pointer
     "tab_nav.pion",  # the bar under a tab, where that is measured
     "token_field.pion",  # what leaves, where it was measured
-    # (placed by how far it has gone along its track: turned with that)
-    "question_card.pion", "range_slider.pion", "side_drawer.pion", "slider.pion",
-    # (being rewritten)
-    "sidebar.pion",
 }
 LOGICAL_SIDES_RE = re.compile(r"\.\s*(margin|padding|over_at|over)\s*(\()")
 
@@ -820,20 +816,36 @@ def check_logical_sides(root):
     return faults
 
 
-DIRECTION_READ_RE = re.compile(r"\.\s*(dir_is_rtl|dir_now)\s*\(")
+ONE_DIRECTION_RE = re.compile(r"\b(dir_is_rtl|dir_now|runs_rtl|direction_of)\s*\(")
+# Where the direction itself may be asked, and why: everything else says how far along the reading a thing goes.
+ONE_DIRECTION_FILES = {
+    "direction.pion": "the one place it is asked, and what is worked out from it",
+    "text.pion": "`Glyph`: a glyph that points along the reading is turned round there, once",
+    "base.pion": "`overlay_look`: an overlay reads as what opened it does",
+    "a_tree_guide.pion": "a disclosure triangle points along the reading, as a chevron `Glyph` does",
+    "a_shape.pion": "a bubble's outline is drawn point by point, its tail at one end",
+    "a_control.pion": "a joined group's rings are placed again as its parts change places and none its size",
+}
 
 
-def check_direction_read(root):
-    """The direction is asked in `direction.pion` alone, where a window that says none is let off following one."""
+def check_one_direction(root):
+    """Which way a page reads is asked in a few places alone; a component says how far along the reading it goes."""
     faults = []
     for name, rel, path in _library_sources(root):
         if name == "direction.pion":
             continue
         stripped = cl.read_stripped(path)
-        for m in DIRECTION_READ_RE.finditer(stripped):
+        for m in ONE_DIRECTION_RE.finditer(stripped):
+            raw = m.group(1) in ("dir_is_rtl", "dir_now")
+            if name in ONE_DIRECTION_FILES and not raw:
+                continue
             faults.append(
-                f"[DIRECTION_READ] {rel}:{_line_at(stripped, m.start())}: `{m.group(1)}` follows a direction though none is said "
-                f"anywhere; ask `runs_rtl` (or `direction_of`, `span_from_start`)"
+                f"[ONE_DIRECTION] {rel}:{_line_at(stripped, m.start())}: `{m.group(1)}` asks which way it reads; "
+                + (
+                    "ask `runs_rtl`, which follows nothing where nobody said a direction"
+                    if name in ONE_DIRECTION_FILES
+                    else "say it along the reading (`slid_along`, `span_from_start`, `direction_step`, `*_logical`, `reads_ltr`)"
+                )
             )
     return faults
 
@@ -855,6 +867,7 @@ WORDS_FOLLOW_NOT_WORDS = {
     # (what a thing is known by; where a piece of code stands)
     "id", "key", "flight_id", "FilterMenu.open", "loc",
     # (a glyph's name)
+    "control_capsule.lead", "control_capsule.trail", "capsule_at.lead", "capsule_at.trail", "glyph_clear.name", "glyph_ends.name",
     "icon", "trailing_icon", "glyph", "glyphs", "chevron", "Glyph.name", "Input.leading", "Slider.leading", "Slider.trailing",
     # (the caps of a shortcut, a place's decimal point, the faces of a reaction: the same in every language)
     "keys", "chord_sep", "separator", "ReactionBar.choices", "ReactionPicker.choices",
@@ -1261,7 +1274,7 @@ CHECKS = (
     check_overlay_focus,
     check_window_keymap,
     check_pointer_still,
-    check_direction_read,
+    check_one_direction,
     check_logical_sides,
     check_words_follow,
     check_words_table,
