@@ -278,12 +278,12 @@ def draw(add):
     add('cloud', 'tray',
         ('V', 0, 0, _cloud()),
     )
-    # A 5-unit mouth in the base; the arrow rises through it into the cloud.
-    up = _cloud(0.75, ((5.5, 12.75, 0), (10.5, 12.75, 0)))
+    # A 6-unit mouth in the base; the arrow rises through it into the cloud.
+    up = _cloud(0.75, ((5, 12.75, 0), (11, 12.75, 0)))
     add('cloud-upload', 'tray',
         ('T', 0, 0, [(x, y - 1.25) for x, y in up]),
-        ('L', 1, 0, [(8, 14.25), (8, 8)]),
-        ('L', 1, 0, [(6, 10), (8, 8), (10, 10)]),
+        ('L', 1, 0, [(8, 14.25), (8, 7.75)]),
+        ('L', 1, 0, [(6.25, 9.5), (8, 7.75), (9.75, 9.5)]),
         pivots=[(8, 8), (8, 11)],
         solid=(('V', 0, 0, _cloud()),
                ('G', 1, 0, [(8, 12.5), (8, 6.75)]),
@@ -588,11 +588,11 @@ def draw(add):
         ('Q', 0, 0, fillet_chain([(2, 10.25), (5.25, 7), (9, 10.75), (11, 8.75), (14, 10.5)], [0, 1.25, 1, 1, 0])),
         ('K', 0, 0, [(10.75, 5.25), (1.25, 0)]),
     )
-    # The board, and its arm lifted off it: one solid piece with air below.
+    # The board, and its solid arm open on a hinge at the left corner.
     add('clapperboard', 'tray',
-        ('B', 0, 8, [(1, 8), (15, 8), (15, 14.75), (1, 14.75)]),
-        ('P', 1, 0, _tilt(_bar(1.55, 3.9, 15, 6.9, 0.75), (1.75, 6.5), -12)),
-        pivots=[(8, 11), (1.75, 6.5)],
+        ('B', 0, 8, [(1, 7.25), (15, 7.25), (15, 14.5), (1, 14.5)]),
+        ('P', 1, 0, _tilt(_bar(1, 4.75, 14.5, 7.75, 0.75), (1.75, 7), -12)),
+        pivots=[(8, 11), (1.75, 7)],
     )
     add('video-off', 'strip',
         ('B', 0, 9, [(1, 3), (9, 3), (9, 13), (1, 13)]),
