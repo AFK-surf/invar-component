@@ -16,7 +16,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 | Layer | Where | May |
 |---|---|---|
 | Tokens | `packages/desktop_tokens` | Hold every value: theme, suite preset, type, spacing, radius, shadows, springs, material, optical shifts, each component's own measures. No `view` node is built here. |
-| Atoms | `packages/desktop_ui/src/a_*.pion`, `text.pion`, `base.pion`, `words.pion` (the words components say) | The only files that paint: a ground, an ink, a radius, an edge, a shadow (and a layered lift, `elevate`), a tint, a shape, glass. |
+| Atoms | `packages/desktop_ui/src/a_*.pion`, `text.pion`, `base.pion`, `direction.pion`, `words.pion` (the words components say) | The only files that paint: a ground, an ink, a radius, an edge, a shadow (and a layered lift, `elevate`), a tint, a shape, glass. |
 | Molecules | `packages/desktop_ui/src/m_*.pion` | Lay atoms out and drive their motion; never paint. |
 | Organisms and pages | `packages/desktop_ui/src/*.pion` past the above, `packages/desktop_pages` | Compose molecules; pages use public components only. |
 
@@ -203,6 +203,10 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   the knob is carried by the point it was taken at; the arrows a step (or `slider_key_share`), Page Up / Down a tenth,
   Home and End its ends.
 - Anything pressable has a name.
+- A side is a start or an end (`padding_logical`, `margin_logical`, `over_logical`: top, end, bottom, start), never a left
+  or a right (`LOGICAL_SIDES`); what is only ever read left to right (a figure's marks, code, a plot, a clock) says so
+  once, at its own root (`reads_ltr`). What still has to ask which way it stands asks `runs_rtl` (`DIRECTION_READ`): where
+  nobody said a direction, nothing says or follows one. `desktop_mirror_test.pion` in the playground holds every demo to its mirror.
 - The system is read in one place, `detect_platform` (`desktop_tokens/src/platform.pion`; a component asks
   `platform_now`): the host's, and in a browser the one under it (`ui::keys_system`), so a page on a Mac writes `⌘K`;
   `Web` only where the browser does not say. Never `ui::platform()` in a component.

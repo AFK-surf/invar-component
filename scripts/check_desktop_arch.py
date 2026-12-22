@@ -764,6 +764,80 @@ def check_pointer_still(root):
     return faults
 
 
+# Where a side is said as the left or the right by hand though the two differ, by file.
+LOGICAL_SIDES_SCREEN = {
+    "a_control.pion",  # the rings' layer: a part's ring drawn where the part is measured on the screen
+    "a_figure_roll.pion",  # inside a figure, which reads left to right (`reads_ltr`)
+    "a_outgoing_flight.pion",  # a flight between two places measured on the screen
+    "a_steady_words.pion",  # inside a line of marks, which reads left to right
+    "chart.pion",  # inside a plot, which reads left to right
+    "chat_composer.pion",  # what leaves, where it was measured
+    "m_words_turn.pion",  # what leaves, where it was measured
+    "photo_loupe.pion",  # the photo under the pointer
+    "tab_nav.pion",  # the bar under a tab, where that is measured
+    "token_field.pion",  # what leaves, where it was measured
+    # (placed by how far it has gone along its track: turned with that)
+    "question_card.pion", "range_slider.pion", "side_drawer.pion", "slider.pion",
+    # (being rewritten)
+    "sidebar.pion",
+}
+LOGICAL_SIDES_RE = re.compile(r"\.\s*(margin|padding|over_at|over)\s*(\()")
+
+
+def _split_top(text):
+    """`text` cut at the commas that stand in no bracket of it."""
+    parts, depth, at = [], 0, 0
+    for i, ch in enumerate(text):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(text[at:i].strip())
+            at = i + 1
+    parts.append(text[at:].strip())
+    return [p for p in parts if p]
+
+
+def check_logical_sides(root):
+    """Sides that differ left and right are a start and an end: said as those, the direction turns them."""
+    faults = []
+    for name, rel, path in _library_sources(root):
+        if name in LOGICAL_SIDES_SCREEN:
+            continue
+        stripped = cl.read_stripped(path)
+        for m in LOGICAL_SIDES_RE.finditer(stripped):
+            call = _balanced_call(stripped, m.start(2))
+            for at in re.finditer(r"(?<![\w\])])\(", call[1:]):
+                sides = _split_top(_balanced_call(call, at.start() + 1)[1:-1])
+                if len(sides) == 4 and sides[0] != sides[2]:
+                    faults.append(
+                        f"[LOGICAL_SIDES] {rel}:{_line_at(stripped, m.start())}: `{m.group(1)}` says a left and a right that differ; say "
+                        f"its start and its end (`{'over' if m.group(1) == 'over_at' else m.group(1)}_logical`: top, end, bottom, start), "
+                        f"or, measured on the screen, `LOGICAL_SIDES_SCREEN` with why"
+                    )
+                    break
+    return faults
+
+
+DIRECTION_READ_RE = re.compile(r"\.\s*(dir_is_rtl|dir_now)\s*\(")
+
+
+def check_direction_read(root):
+    """The direction is asked in `direction.pion` alone, where a window that says none is let off following one."""
+    faults = []
+    for name, rel, path in _library_sources(root):
+        if name == "direction.pion":
+            continue
+        stripped = cl.read_stripped(path)
+        for m in DIRECTION_READ_RE.finditer(stripped):
+            faults.append(
+                f"[DIRECTION_READ] {rel}:{_line_at(stripped, m.start())}: `{m.group(1)}` follows a direction though none is said "
+                f"anywhere; ask `runs_rtl` (or `direction_of`, `span_from_start`)"
+            )
+    return faults
+
+
 FIELD_CALL_RE = re.compile(r"\bui::field\s*(\()")
 FIELD_TYPE_ARGS = (("size_by", "field_size_of"), ("line_by", "field_line_of"))
 # (the system's size of words alone, a subtree's own unread: what is measured by it stands still as `WordSize` turns)
@@ -1187,6 +1261,8 @@ CHECKS = (
     check_overlay_focus,
     check_window_keymap,
     check_pointer_still,
+    check_direction_read,
+    check_logical_sides,
     check_words_follow,
     check_words_table,
     check_field_type,

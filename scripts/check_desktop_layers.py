@@ -4,7 +4,7 @@
 The layers of `invar-component`, each reading only those under it:
 
 - `desktop_tokens`: values (colours, ladders, springs). Reads no component package.
-- atoms (`desktop_ui/src/a_*.pion`, `base.pion`, `text.pion`, and `words.pion`, the table of what components say): the only files that call `view`'s styling API
+- atoms (`desktop_ui/src/a_*.pion`, `base.pion`, `direction.pion`, `text.pion`, and `words.pion`, the table of what components say): the only files that call `view`'s styling API
   (`.ground(`, `.radius(`, `.edge(`, `.shadow(`, `.shadows(`, `.inset_shadows(`, `.gradient(`, `.tint(`, `.shapes(`,
   `.lines(`, ...). An atom calls atoms alone.
 - molecules (`desktop_ui/src/m_*.pion`): lay out and move what atoms drew; call atoms, the layout files
@@ -127,7 +127,7 @@ LAYOUT_FILES = {"gap.pion", "padded.pion", "spacer.pion", "stack.pion", "scroll_
 
 
 def is_atom(name):
-    return name.startswith("a_") or name in ("base.pion", "text.pion", "words.pion")
+    return name.startswith("a_") or name in ("base.pion", "direction.pion", "text.pion", "words.pion")
 
 
 def is_molecule(name):
