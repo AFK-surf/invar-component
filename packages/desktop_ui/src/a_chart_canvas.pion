@@ -128,7 +128,9 @@ pub fn chart_series(
   ChartSeriesData::{ id, values, lows, mids, is_total, color, stack_id, curve, stroke_width, bar_radius, dashed, fill_alpha }
 }
 
-///| Complete pure-data specification for a chart frame.
+///| Complete pure-data specification for a chart frame. `band_shares`: how much of a whole band each category of a bar
+///| chart takes (`1` a whole one, `0` none), said only while its bars turn into more or fewer of them (`chart_lerp_spec`);
+///| empty: every band whole.
 #derive(Eq)
 pub struct ChartSpec {
   pub kind : ChartKind
@@ -153,6 +155,7 @@ pub struct ChartSpec {
   pub gauge_value : Double
   pub gauge_max : Double
   pub gauge_thresholds : Array[(Double, Int64)]
+  pub band_shares : Array[Double]
 }
 
 ///| Construct a `ChartSpec` with token-backed desktop defaults.
@@ -203,6 +206,7 @@ pub fn chart_spec(
     gauge_value,
     gauge_max,
     gauge_thresholds,
+    band_shares: [],
   }
 }
 
@@ -649,7 +653,32 @@ fn cc_data_same(a : ChartSpec, b : ChartSpec) -> Bool {
   ChartSpec::{ ..a, series: [], active_index: None } == ChartSpec::{ ..b, series: [], active_index: None }
 }
 
+///| How much of a whole band category `i` of a bar chart of `m` takes: what its spec says, else a whole one.
+fn cc_band_share(spec : ChartSpec, i : Int) -> Double {
+  if i < spec.band_shares.length() { spec.band_shares[i] } else { 1.0 }
+}
+
+///| Where each of the `m` bands of a bar chart starts along `span` points of its plot, and how wide it is: the whole of
+///| `span` between them, each by its share (`ChartSpec::band_shares`).
+fn cc_bands(spec : ChartSpec, m : Int, span : Double) -> Array[(Double, Double)] {
+  let mut sum = 0.0
+  for i in 0..<m {
+    sum = sum + cc_band_share(spec, i)
+  }
+  let whole = if sum > 0.0 { span / sum } else { 0.0 }
+  let out : Array[(Double, Double)] = []
+  let mut before = 0.0
+  for i in 0..<m {
+    let share = cc_band_share(spec, i)
+    out.push((whole * before, whole * share))
+    before = before + share
+  }
+  out
+}
+
 ///| Interpolate two `ChartSpec` snapshots at progress `t`, pairing series by stable `id` (fallback to index when `id == ""`).
+///| Bars turning into more or fewer of them: each stays its own, one more growing out of the end of the plot from nothing,
+///| wide and tall, one fewer going the same way, the others drawing together or apart as it does (`band_shares`).
 pub fn chart_lerp_spec(from : ChartSpec, to : ChartSpec, t : Double) -> ChartSpec {
   if t >= 0.9999 || from.kind != to.kind {
     return to
@@ -658,6 +687,16 @@ pub fn chart_lerp_spec(from : ChartSpec, to : ChartSpec, t : Double) -> ChartSpe
     return ChartSpec::{ ..from, active_index: to.active_index }
   }
   let k = cc_clamp(t, 0.0, 1.0)
+  let shares : Array[Double] = []
+  if to.kind == ChartKind::Bar {
+    let from_m = cc_category_count(from.series)
+    let to_m = cc_category_count(to.series)
+    if from_m != to_m || from.band_shares.length() > 0 {
+      for i in 0..<(if from_m > to_m { from_m } else { to_m }) {
+        shares.push(cc_lerp(if i < from_m { cc_band_share(from, i) } else { 0.0 }, if i < to_m { 1.0 } else { 0.0 }, k))
+      }
+    }
+  }
   let out_series : Array[ChartSeriesData] = []
   for si in 0..<to.series.length() {
     let dst = to.series[si]
@@ -676,14 +715,14 @@ pub fn chart_lerp_spec(from : ChartSpec, to : ChartSpec, t : Double) -> ChartSpe
     let lows : Array[Double] = []
     let mids : Array[Double] = []
     let dst_n = dst.values.length()
-    for i in 0..<dst_n {
-      let b = dst.values[i]
+    for i in 0..<(if shares.length() > 0 { shares.length() } else { dst_n }) {
+      let b = if i < dst_n { dst.values[i] } else { 0.0 }
       let a = match src_opt {
         Some(src) => {
           let sn = src.values.length()
-          if sn == 0 {
+          if sn == 0 || (shares.length() > 0 && i >= sn) {
             0.0
-          } else if i < sn && sn == dst_n {
+          } else if i < sn && (sn == dst_n || shares.length() > 0) {
             if cc_finite(src.values[i]) { src.values[i] } else { 0.0 }
           } else {
             // Resample mismatched lengths smoothly along [0..1]
@@ -717,6 +756,7 @@ pub fn chart_lerp_spec(from : ChartSpec, to : ChartSpec, t : Double) -> ChartSpe
   }
   ChartSpec::{
     ..to,
+    band_shares: shares,
     series: out_series,
     gauge_value: cc_lerp(from.gauge_value, to.gauge_value, k),
     gauge_max: cc_lerp(from.gauge_max, to.gauge_max, k),
@@ -1042,6 +1082,7 @@ pub fn chart_hit_test(
     return chart_hover_none()
   }
   let m = cc_category_count(spec.series)
+  let bands = if spec.kind == ChartKind::Bar { cc_bands(spec, m, if spec.horizontal { ph } else { pw }) } else { [] }
   match spec.kind {
     Pie => {
       if spec.series.length() == 0 {
@@ -1149,7 +1190,14 @@ pub fn chart_hit_test(
       let is_horiz = spec.horizontal && (spec.kind == ChartKind::Bar || spec.kind == ChartKind::LatencyRange)
       let use_orig = (spec.kind == Line || spec.kind == Area) && sample_indices.length() == m && orig_count > 1
       let total_m = if use_orig { orig_count } else { m }
-      let idx = if is_horiz {
+      let idx = if spec.kind == Bar && spec.band_shares.length() > 0 {
+        let at = if is_horiz { py - pad.top } else { px - pad.left }
+        let mut i = 0
+        while i + 1 < m && at >= bands[i].0 + bands[i].1 {
+          i = i + 1
+        }
+        i
+      } else if is_horiz {
         let rel = cc_clamp((py - pad.top) / ph, 0.0, 0.999999)
         (rel * m.to_double()).floor().to_int()
       } else if spec.kind == Line || spec.kind == Area {
@@ -1196,10 +1244,10 @@ pub fn chart_hit_test(
       } else if spec.kind == Line || spec.kind == Area {
         if total_m == 1 { pad.left + pw } else { pad.left + pw * idx.to_double() / (total_m - 1).to_double() }
       } else {
-        pad.left + pw * (idx.to_double() + 0.5) / m.to_double()
+        pad.left + (if bands.length() > 0 { bands[idx].0 + bands[idx].1 * 0.5 } else { pw * (idx.to_double() + 0.5) / m.to_double() })
       }
       let cy = if is_horiz {
-        pad.top + ph * (idx.to_double() + 0.5) / m.to_double()
+        pad.top + (if bands.length() > 0 { bands[idx].0 + bands[idx].1 * 0.5 } else { ph * (idx.to_double() + 0.5) / m.to_double() })
       } else {
         match (domain_lo, domain_hi) {
           (Some(lo), Some(hi)) if hi > lo && si >= 0 => headless_core::LinearScale::new(lo, hi, pad.top + ph, pad.top).map(v_val)
@@ -1361,12 +1409,19 @@ pub fn chart_build_batch(
           }
         }
       }
-      let band = (if spec.horizontal { ph } else { pw }) / m.to_double()
-      let cat_pad = band * cc_clamp(spec.category_gap, 0.0, 0.7) * 0.5
-      let inner_band = cc_max(1.0, band - cat_pad * 2.0)
+      let bands = cc_bands(spec, m, if spec.horizontal { ph } else { pw })
       let ng = st.groups.length()
-      let gap = if ng > 1 { cc_min(spec.bar_gap, inner_band / (ng.to_double() * 2.0)) } else { 0.0 }
-      let bar_w = cc_max(1.0, (inner_band - gap * (ng - 1).to_double()) / ng.to_double())
+      // (where the bar of group `g` in band `i` starts along the plot and how wide it is: a point at least, less only of a
+      // band on its way in or out)
+      let bar_of = fn(i : Int, g : Int) -> (Double, Double) {
+        let (at, band) = bands[i]
+        let least = cc_min(1.0, cc_band_share(spec, i))
+        let cat_pad = band * cc_clamp(spec.category_gap, 0.0, 0.7) * 0.5
+        let inner_band = cc_max(least, band - cat_pad * 2.0)
+        let gap = if ng > 1 { cc_min(spec.bar_gap, inner_band / (ng.to_double() * 2.0)) } else { 0.0 }
+        let bar_w = cc_max(least, (inner_band - gap * (ng - 1).to_double()) / ng.to_double())
+        (at + cat_pad + g.to_double() * (bar_w + gap), bar_w)
+      }
 
       // (the category pointed at or stepped to is what a hover and a press report, whether or not its band is drawn:
       // `show_crosshair` says only whether the band under it is painted)
@@ -1374,14 +1429,15 @@ pub fn chart_build_batch(
       if active_i >= 0 && active_i < m {
         let (fsi, fv) = cc_first_finite_at(spec.series, st.hi, true, active_i)
         let rc = desktop_tokens::r_xs
+        let (band_at, band) = bands[active_i]
         if spec.horizontal {
-          let by = py0 + band * active_i.to_double()
+          let by = py0 + band_at
           if spec.show_crosshair {
             rects.push(paint::rect(px0, by, pw, band, color=palette.cursor_band, corners=(rc, rc, rc, rc)))
           }
           hover_out = ChartHover::{ index: active_i, series_index: if fsi >= 0 { fsi } else { 0 }, x: scale.map(fv), y: by + band * 0.5, value: fv }
         } else {
-          let bx = px0 + band * active_i.to_double()
+          let bx = px0 + band_at
           if spec.show_crosshair {
             rects.push(paint::rect(bx, py0, band, ph, color=palette.cursor_band, corners=(rc, rc, rc, rc)))
           }
@@ -1395,11 +1451,13 @@ pub fn chart_build_batch(
         let g = st.slot[si]
         let grp = st.groups[g]
         let is_top_in_grp = grp.length() > 0 && grp[grp.length() - 1] == si
-        let r = if is_top_in_grp { cc_min(s.bar_radius, bar_w * 0.5) } else { 0.0 }
         for i in 0..<m {
           let v0 = st.lo[si][i]
           let v1 = st.hi[si][i]
           if !(v1 != v0) { continue }
+          let (bar_at, bar_w) = bar_of(i, g)
+          if !(bar_w > 0.0) { continue }
+          let r = if is_top_in_grp { cc_min(s.bar_radius, bar_w * 0.5) } else { 0.0 }
           let dim = if active_i >= 0 && active_i != i { 1.0 - dim_share * lift } else { 1.0 }
           let col = if dim < 0.999 { desktop_tokens::with_alpha(base_col, dim) } else { base_col }
           if spec.horizontal {
@@ -1407,7 +1465,7 @@ pub fn chart_build_batch(
             let x1 = scale.map(v1)
             let rx = cc_min(x0, x1)
             let rw = cc_max(1.0, (x1 - x0).abs())
-            let ry = py0 + band * i.to_double() + cat_pad + g.to_double() * (bar_w + gap)
+            let ry = py0 + bar_at
             let cr = cc_min(r, rw * 0.5)
             let corners = if v1 >= v0 { (0.0, cr, cr, 0.0) } else { (cr, 0.0, 0.0, cr) }
             rects.push(paint::rect(rx, ry, rw, bar_w, color=col, corners=corners))
@@ -1416,7 +1474,7 @@ pub fn chart_build_batch(
             let y1 = scale.map(v1)
             let ry = cc_min(y0, y1)
             let rh = cc_max(1.0, (y1 - y0).abs())
-            let rx = px0 + band * i.to_double() + cat_pad + g.to_double() * (bar_w + gap)
+            let rx = px0 + bar_at
             let cr = cc_min(r, rh * 0.5)
             let corners = if v1 >= v0 { (cr, cr, 0.0, 0.0) } else { (0.0, 0.0, cr, cr) }
             rects.push(paint::rect(rx, ry, bar_w, rh, color=col, corners=corners))
@@ -1939,6 +1997,8 @@ pub fn chart_hover_spring() -> motion::Spec {
 ///| - Zero layout during hover, scrub, keyboard nav, range switch, SuitePreset switch, or spring morph (`laid == 0`).
 ///| - Zero idle frames at rest (`idle_2s == 0`).
 ///| - Interruptible O(cols) spring morphing preserving original indices & shared x coordinates; `active_index` never rebuilds base.
+///| - `lead` (followed): how far after its own start its plot is drawn to start for now (before it, under zero), its end where
+///|   it is: a canvas laid out anew beside names that took more room or less, drawn on its way there.
 #render_thread
 pub fn a_chart_canvas(
   parent : view::View,
@@ -1951,6 +2011,7 @@ pub fn a_chart_canvas(
   on_hover~ : (ChartHover) -> Unit = fn(_) { () },
   on_select~ : (ChartHover) -> Unit = fn(_) { () },
   label~ : () -> String = fn() { "Chart" },
+  lead? : (view::View) -> Double,
 ) -> view::View {
   let init_spec = signals::untracked(spec)
   let init_prep = cc_prepare_morph_spec(init_spec, 128)
@@ -2020,16 +2081,23 @@ pub fn a_chart_canvas(
     }, at_start=false)
 
     // Data-only shown snapshot (tracks ONLY `data_ver_sig` + `morph_way`, NEVER `spec().active_index`!)
+    let led = fn(sp : ChartSpec) -> ChartSpec {
+      let by = match lead {
+        Some(f) => f(canvas)
+        None => 0.0
+      }
+      if by == 0.0 { sp } else { ChartSpec::{ ..sp, padding: ChartPadding::{ ..sp.padding, left: sp.padding.left + by } } }
+    }
     let shown_data_memo = canvas.memo_by(fn() -> CcPreparedMorph {
       let _ = data_ver_sig.get()
       let t = morph_way.shown(canvas)
       if t >= 0.9999 {
         let d = curr_data.v
-        CcPreparedMorph::{ spec: ChartSpec::{ ..d, active_index: None }, orig_count: cc_category_count(d.series), indices: [], morph_t: 1.0 }
+        CcPreparedMorph::{ spec: led(ChartSpec::{ ..d, active_index: None }), orig_count: cc_category_count(d.series), indices: [], morph_t: 1.0 }
       } else {
         let cp = curr_prep.v
         CcPreparedMorph::{
-          spec: ChartSpec::{ ..chart_lerp_spec(from_prep.v.spec, cp.spec, t), active_index: None },
+          spec: led(ChartSpec::{ ..chart_lerp_spec(from_prep.v.spec, cp.spec, t), active_index: None }),
           orig_count: cp.orig_count,
           indices: cp.indices,
           morph_t: t,
@@ -2169,9 +2237,17 @@ pub fn a_chart_canvas(
         )
       } else {
         let b = signals::untracked(other_batch_memo)
-        chart_hit_test(sp, w, h, px, py, domain_lo=b.domain_lo, domain_hi=b.domain_hi, stack_hi=b.stack_hi)
+        let hit = chart_hit_test(sp, w, h, px, py, domain_lo=b.domain_lo, domain_hi=b.domain_hi, stack_hi=b.stack_hi)
+        // (a bar on its way out is no longer one to point at)
+        if hit.index < shown.orig_count || sp.band_shares.length() == 0 { hit } else { chart_hover_none() }
       }
     }
+    // (what was pointed at gone with the data: nothing is, till the pointer moves)
+    canvas.reacts(fn() { data_ver_sig.get() }, fn(_v : Int) -> Unit {
+      if curr_data.v.kind == ChartKind::Bar && hover_idx_sig.untracked() >= cc_category_count(curr_data.v.series) {
+        emit_hover(chart_hover_none())
+      }
+    }, at_start=false)
 
     if interactive {
       let _ = pressable(
@@ -2274,6 +2350,7 @@ pub fn ChartCanvas(
   on_hover~ : (ChartHover) -> Unit = fn(_) { () },
   on_select~ : (ChartHover) -> Unit = fn(_) { () },
   label~ : () -> String = fn() { "Chart" },
+  lead? : (view::View) -> Double,
 ) -> view::View {
-  a_chart_canvas(parent, spec~, palette?=palette, height?=height, interactive~, morph_spring~, hover_spring~, on_hover~, on_select~, label~)
+  a_chart_canvas(parent, spec~, palette?=palette, height?=height, interactive~, morph_spring~, hover_spring~, on_hover~, on_select~, label~, lead?=lead)
 }
