@@ -6,10 +6,12 @@
 ///| overlay shadow, drawn over every column) and follows the pointer one to one, across columns as along one, moved by the
 ///| compositor alone. Where it would land is a place kept in the well; the cards of that column make way round it and
 ///| those of the one it left close up, by places and not by points: only a middle passed (by more than
-///| `reorder_turn_slack`) sends any, and only those whose place it changes. Let go, it springs into its place from where
-///| it is drawn, as fast as the pointer went both ways, and `on_move(key, column, index)` is told; called off, it goes
-///| back. Taken again on its way, it goes on from there. With the keyboard: Space takes the focused card, the arrows move
-///| it (across columns too), Space or Return sets it down, Escape puts it back.
+///| `reorder_turn_slack`) sends any. Let go, it springs into its place from where it is drawn, as fast as the pointer went
+///| both ways, and `on_move(key, column, index)` is told; called off, it goes back. All that move at once are as far on
+///| their ways as each other, so the room between two cards never opens and closes again. Taken again on its way, it goes
+///| on from there. With the keyboard: Space takes the focused card, the arrows move it (across columns too), Space or
+///| Return sets it down; Escape, or the focus gone elsewhere, puts it back. The pointer dragging a card the keyboard holds
+///| takes it over.
 ///|
 ///| Every card stands at its place by ways of its own, one node all along whichever column it is in, so nothing is made
 ///| or laid out as it goes from one to another; the board is laid out once where a column comes to hold more than its
@@ -103,24 +105,33 @@ struct KanbanPiece {
   y : motion::NodeWay
 }
 
-///| `v` off to (`col`, `row`) on `m_reorder` from where it is drawn, as fast as `speed` (columns and places a second)
-///| where said; not said again to one that goes there already.
-fn KanbanPiece::sent(self : KanbanPiece, col : Double, row : Double, wide : Double, speed? : (Double, Double)) -> Unit {
+///| Off to (`col`, `row`) on `m_reorder` from where it is drawn, as fast as it goes, or as `across` and `down` say (in
+///| columns and places a second); not said again to a way that goes there already, unless told how fast.
+fn KanbanPiece::sent(self : KanbanPiece, col : Double, row : Double, wide : Double, across? : Double, down? : Double) -> Unit {
   let one = fn(way : motion::NodeWay, to : Double, reach : Double, v : Option[Double]) {
     if way.target() != to || v is Some(_) {
-      let p = way.value_at(self.slot.cause_at())
-      match v {
-        Some(s) => desktop_tokens::go_way(way, self.slot, to, desktop_tokens::m_reorder, reach~, tint=0.0, velocity=desktop_tokens::move_handoff(s, to - p), marks_turn=true)
-        None => desktop_tokens::go_way(way, self.slot, to, desktop_tokens::m_reorder, reach~, tint=0.0, marks_turn=true)
-      }
+      desktop_tokens::go_way(way, self.slot, to, desktop_tokens::m_reorder, reach~, tint=0.0, velocity?=v, marks_turn=true)
     }
   }
-  let (vx, vy) = match speed {
-    Some((a, b)) => (Some(a), Some(b))
-    None => (None, None)
+  one(self.x, col, wide, across)
+  one(self.y, row, kanban_pitch(), down)
+}
+
+///| How fast a card `left` places from its place goes `phase` of the way down its way (places a second): `0` setting out
+///| from rest, `1` as fast as it can go and stop there (`move_handoff`). None for one that is there.
+fn kanban_speed(left : Double, phase : Double) -> Option[Double] {
+  if left.abs() < desktop_tokens::kanban_there {
+    return None
   }
-  one(self.x, col, wide, vx)
-  one(self.y, row, kanban_pitch(), vy)
+  Some(phase * desktop_tokens::move_handoff(left * 1.0e9, left, response=desktop_tokens::reorder_response))
+}
+
+///| The phase of a card `left` places from its place, going at `speed`.
+fn kanban_phase(left : Double, speed : Double) -> Double {
+  match kanban_speed(left, 1.0) {
+    Some(most) => desktop_tokens::move_handoff(speed, left, response=desktop_tokens::reorder_response) / most
+    None => 0.0
+  }
 }
 
 ///| From one card's top to the next's.
@@ -212,16 +223,16 @@ pub fn KanbanBoard(
     let _ = board.box(fn(b : view::View) -> Unit {
       let _ = b.margin(view::Live::Is((-half, 0.0, -half, 0.0)))
       let _ = b.box(fn(heads : view::View) -> Unit {
-        let _ = heads.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).height(view::Live::Is(Some(desktop_tokens::kanban_head_h)))
+        let _ = heads.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).height(row_h(heads, desktop_tokens::kanban_head_h))
         for k, col in columns {
           let _ = heads.box(fn(h : view::View) -> Unit {
-            let side = half + desktop_tokens::kanban_inset
+            // (its name on the well's own edge)
             let _ = gives_way(h)
             .row(view::Live::Is(true))
             .basis(view::Live::Is(Some(0.0)))
             .lines_up(view::Live::Is(Some(view::Along::Middle)))
             .gap(view::Live::Is(desktop_tokens::sp_6))
-            .padding(view::Live::Is((side, 0.0, side, 0.0)))
+            .padding(view::Live::Is((half, 0.0, half, 0.0)))
             let _ = Label(h, text=fn() { col.title }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, lines=Lines::One)
             let _ = FigureLabel(h, value=fn() { others(k).to_double() + (if held.get() is Some(_) && at.get().col == k { 1.0 } else { 0.0 }) }, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Tertiary, label=col.title, rolls=true)
           })
@@ -253,8 +264,8 @@ pub fn KanbanBoard(
           let (_, _, ww, _) = w.rect()
           if n > 0 && ww > 0.0 { ww / n.to_double() } else { 1.0 }
         }
-        // (every card but the one taken to its place, round the gap that one keeps: those already going there untouched)
-        let settle = fn() {
+        // (every card but the one taken, and the place it goes to, round the gap that one keeps)
+        let each_other = fn(does : (KanbanPiece, Int, Int) -> Unit) {
           let counts = Array::make(n + 1, 0)
           let h = held.untracked()
           let a = at.untracked()
@@ -265,18 +276,37 @@ pub fn KanbanBoard(
             let k = col_of(c.column)
             let i = counts[k]
             counts[k] = i + 1
-            let row = if h is Some(_) && a.col == k && i >= a.row { i + 1 } else { i }
             match pieces.get(c.key) {
-              Some(p) => p.sent(k.to_double(), row.to_double(), wide())
+              Some(p) => does(p, k, if h is Some(_) && a.col == k && i >= a.row { i + 1 } else { i })
               None => ()
             }
           }
+        }
+        // (each of them to its place, all as far on their ways as the one farthest on, or as `at_least`: they close up
+        // together, the room between two of them never opened and closed again. One sent back the way it came turns as
+        // its spring does. Told: how far on they are)
+        let close_up = fn(at_least : Double) -> Double {
+          let mut phase = at_least
+          let left = fn(p : KanbanPiece, row : Int) -> Double { row.to_double() - p.y.value_at(p.slot.cause_at()) }
+          let speed = fn(p : KanbanPiece) -> Double { p.y.speed_at(p.slot.cause_at()) }
+          each_other(fn(p, _col, row) {
+            let on = kanban_phase(left(p, row), speed(p))
+            if on > phase {
+              phase = on
+            }
+          })
+          each_other(fn(p, col, row) {
+            let to = left(p, row)
+            let down = if speed(p) * to < 0.0 { None } else { kanban_speed(to, phase) }
+            p.sent(col.to_double(), row.to_double(), wide(), down?=down)
+          })
+          phase
         }
         // (where the one taken would land: said once for each middle it passes)
         let aim = fn(to : KanbanAt) {
           if to != at.untracked() {
             at.set(to)
-            settle()
+            let _ = close_up(0.0)
           }
         }
         let take = fn(key : String) {
@@ -285,34 +315,43 @@ pub fn KanbanBoard(
             held.set(Some(key))
           })
         }
-        let land = fn(key : String, to : KanbanAt, speed : (Double, Double)) {
-          match pieces.get(key) {
-            Some(p) => p.sent(to.col.to_double(), to.row.to_double(), wide(), speed~)
-            None => ()
-          }
+        // (the one held to its place `to`, going at `across` and `down`, the others closing up with it)
+        let land = fn(key : String, to : KanbanAt, across : Double, down : Double) {
+          guard pieces.get(key) is Some(p) else { return }
+          let t = p.slot.cause_at()
+          let left = to.row.to_double() - p.y.value_at(t)
+          let phase = close_up(kanban_phase(left, down))
+          p.sent(
+            to.col.to_double(),
+            to.row.to_double(),
+            wide(),
+            across=desktop_tokens::move_handoff(across, to.col.to_double() - p.x.value_at(t), response=desktop_tokens::reorder_response),
+            down=kanban_speed(left, phase).unwrap_or(0.0),
+          )
         }
-        let set_down = fn(key : String, speed : (Double, Double)) {
+        let set_down = fn(key : String, across : Double, down : Double) {
           let was = place_of(key)
           let to = at.untracked()
           by_keys.v = false
+          land(key, to, across, down)
           signals::batch(fn() {
             if to != was {
               shown.set(kanban_moved(shown.untracked(), key, columns[to.col].id, to.row))
             }
             held.set(None)
           })
-          land(key, to, speed)
-          settle()
           desktop_tokens::haptic_select()
           if to != was {
             on_move(key, columns[to.col].id, to.row)
           }
         }
+        // (back where it was taken from, the others' places round that one)
         let fall_back = fn(key : String) {
           by_keys.v = false
+          let to = place_of(key)
+          at.set(to)
+          land(key, to, 0.0, 0.0)
           held.set(None)
-          land(key, place_of(key), (0.0, 0.0))
-          settle()
         }
         // (moved by the keyboard: to a place that is there)
         let step = fn(key : String, col : Int, row : Int) {
@@ -335,7 +374,7 @@ pub fn KanbanBoard(
             None => ()
           }
           shown.set(now)
-          settle()
+          let _ = close_up(0.0)
         })
         // (the place kept for it)
         let _ = w.box(fn(slot : view::View) -> Unit {
@@ -394,6 +433,12 @@ pub fn KanbanBoard(
             .says(view::Live::By(fn() { Some(view::said(view::Role::ListItem, label=label_of())) }))
             .focusable(view::Live::By(fn() { !disabled() }), keys=0)
             let _ = focus_ring_on(face, by=face)
+            // (the keyboard gone elsewhere: what it held goes back)
+            face.reacts(fn() { face.focused() }, at_start=false, fn(on : Bool) -> Unit {
+              if !on && by_keys.v && held.untracked() == Some(key) {
+                fall_back(key)
+              }
+            })
             // (where it stood as it was taken, and the pointer then, in the window)
             let start = signals::ref_new((0.0, 0.0, 0.0, 0.0))
             let grab = fn(d : view::Drag) {
@@ -425,18 +470,22 @@ pub fn KanbanBoard(
                   if mine {
                     fall_back(key)
                   }
-                } else if mine {
+                } else if mine && !by_keys.v {
                   follow(d)
-                } else if held.untracked() is None && ((d.wx - start.v.2).abs() > desktop_tokens::press_slop() || (d.wy - start.v.3).abs() > desktop_tokens::press_slop()) {
+                } else if (mine || held.untracked() is None) && ((d.wx - start.v.2).abs() > desktop_tokens::press_slop() || (d.wy - start.v.3).abs() > desktop_tokens::press_slop()) {
                   // (from where it is drawn as it is taken, the slop it went through not jumped)
+                  // (one the keyboard holds is the hand's from here)
                   grab(d)
-                  take(key)
+                  by_keys.v = false
+                  if !mine {
+                    take(key)
+                  }
                   follow(d)
                 }
                 view::DragIs::Up =>
                 if mine && !by_keys.v {
                   let across = if direction_of(slot) == TextDirection::Rtl { -1.0 } else { 1.0 }
-                  set_down(key, (across * d.vx() * 1000.0 / wide(), d.vy() * 1000.0 / kanban_pitch()))
+                  set_down(key, across * d.vx() * 1000.0 / wide(), d.vy() * 1000.0 / kanban_pitch())
                 }
                 view::DragIs::Off => if mine && !by_keys.v { fall_back(key) }
               }
@@ -464,7 +513,7 @@ pub fn KanbanBoard(
               } else if direction_step(direction_of(slot), k.code) != 0 {
                 step(key, a.col + direction_step(direction_of(slot), k.code), a.row)
               } else if k.code == ui::key_space || k.code == ui::key_enter {
-                set_down(key, (0.0, 0.0))
+                set_down(key, 0.0, 0.0)
               } else if k.code == ui::key_escape {
                 fall_back(key)
               } else {
