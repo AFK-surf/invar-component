@@ -559,6 +559,12 @@ def test_window_key_gate():
     rc, out = arch("rows.pion", "pub fn R(r : view::View, s : view::View) -> Unit { r.on_pointer_moved(fn() { s.focus() }) }\n")
     assert rc == 0, f"expected the pointer's own moving to pass:\n{out}"
 
+    modal = "pub fn Panel(r : view::View) -> view::View { r.modal(view::Live::Is(true)) }\n"
+    rc, out = arch("panel.pion", modal)
+    assert rc == 1 and "MODAL_FOCUS" in out and "panel.pion:2" in out, f"expected a modal saying no focus to fail:\n{out}"
+    rc, out = arch("panel.pion", modal.replace("{ r.modal", "{ base_overlay_focus(r, OverlayFocus::Keeps, fn() { true })\n r.modal"))
+    assert rc == 0, f"expected a modal saying its focus to pass:\n{out}"
+
 
 def test_design_ladder_gates():
     red = {

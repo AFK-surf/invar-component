@@ -22,6 +22,8 @@ Enforces zero-tolerance rules (no baseline waiver file):
      `WINDOW_KEY_WHITELIST` (`WINDOW_KEY`). The window's keymap is the app's: no component calls `View::keymap`, which
      replaces the whole of it (`WINDOW_KEYMAP`). What a pointer chooses is `on_pointer_moved`, never a reaction to
      `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`).
+  9. Focus: what is modal says where the focus goes as it opens: `base_overlay_modal`, or a `.modal(` of its own with a
+     `base_overlay_focus` in the same file for each (`MODAL_FOCUS`).
   4. Production/test isolation: zero module-level mutable `Ref`/`Signal` state (including multiline bindings) or
      undocumented test-only hooks in non-test `.pion` files.
 
@@ -141,6 +143,10 @@ WINDOW_KEYMAP_RE = re.compile(r"\.keymap\s*\(")
 
 # `pointed()` turns true too as a row is scrolled under a pointer that stays still: nothing is chosen by it.
 POINTER_STILL_RE = re.compile(r"\breacts\s*\(\s*fn\s*\(\s*\)\s*\{[^{}]*\bpointed\s*\(\s*\)")
+# What is modal says where the keyboard's focus goes as it opens: `base_overlay_modal` asks for it; one modal on its own
+# says it by `base_overlay_focus`.
+MODAL_RE = re.compile(r"\.modal\s*\(")
+MODAL_FOCUS_RE = re.compile(r"\bbase_overlay_focus\s*\(")
 
 
 def parse_manifest_deps(toml_path):
@@ -359,6 +365,10 @@ def check_window_usage(root):
             for m in pattern.finditer(stripped):
                 lineno = stripped[: m.start()].count("\n") + 1
                 faults.append(f"[{code}] {rel}:{lineno}: direct `{m.group(0).strip()}` call {why}")
+        modals = list(MODAL_RE.finditer(stripped))
+        if len(modals) > len(MODAL_FOCUS_RE.findall(stripped)):
+            lineno = stripped[: modals[0].start()].count("\n") + 1
+            faults.append(f"[MODAL_FOCUS] {rel}:{lineno}: `.modal(` says nowhere for the focus to go as it opens (use `base_overlay_modal`, or `base_overlay_focus` beside it)")
     return faults
 
 
