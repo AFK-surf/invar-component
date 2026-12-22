@@ -18,6 +18,8 @@ Enforces zero-tolerance rules (no baseline waiver file):
      capsules stay as they are.
   6. Motion: one step of a card never fades in only once the one it leaves is gone (`STEP_FADE_GAP`: a delay of
      `tray_out_ms` in `mobile_ui`); the two cross over one another (`step_crossfade`).
+  8. Keys: a component's own keys are `View::on_focused_key`; `View::on_key`, the whole window's, only in the files of
+     `WINDOW_KEY_WHITELIST` (`WINDOW_KEY`).
   4. Production/test isolation: zero module-level mutable `Ref`/`Signal` state (including multiline bindings) or
      undocumented test-only hooks in non-test `.pion` files.
 
@@ -124,6 +126,11 @@ WINDOW_SIZE_WHITELIST = {
     "a_surface.pion",
     "mood_pad.pion",
 }
+
+# A component's own keys are `View::on_focused_key`, its keys only while the focus is in it; `View::on_key` hears every
+# key of the window: an overlay's Escape, a docked window's and an open action button's, no other.
+WINDOW_KEY_RE = re.compile(r"\.on_key(?:_first)?\s*\(")
+WINDOW_KEY_WHITELIST = {"base.pion", "dock_window.pion", "fab.pion"}
 
 
 def parse_manifest_deps(toml_path):
@@ -321,18 +328,22 @@ def check_test_isolation(root):
     return faults
 
 
-def check_window_size_usage(root):
+def check_window_usage(root):
+    """What reads the whole window, its size or its keys, outside the few files that may."""
+    rules = [
+        (WINDOW_SIZE_RE, WINDOW_SIZE_WHITELIST, "OVERLAY_WINDOW_SIZE", "outside WINDOW_SIZE_WHITELIST (use `base_overlay_room` / `base_overlay_size`)"),
+        (WINDOW_KEY_RE, WINDOW_KEY_WHITELIST, "WINDOW_KEY", "outside WINDOW_KEY_WHITELIST: a component's own keys are `on_focused_key`"),
+    ]
     faults = []
     for name, rel, path in cl.sources("packages/mobile_ui/src", root=root):
-        if name in WINDOW_SIZE_WHITELIST:
-            continue
         with open(path, encoding="utf-8") as f:
             stripped = cl.strip_pion_source(f.read())
-        for m in WINDOW_SIZE_RE.finditer(stripped):
-            lineno = stripped[: m.start()].count("\n") + 1
-            faults.append(
-                f"[OVERLAY_WINDOW_SIZE] {rel}:{lineno}: direct `{m.group(0).strip()}` call outside WINDOW_SIZE_WHITELIST (use `base_overlay_room` / `base_overlay_size`)"
-            )
+        for pattern, allowed, code, why in rules:
+            if name in allowed:
+                continue
+            for m in pattern.finditer(stripped):
+                lineno = stripped[: m.start()].count("\n") + 1
+                faults.append(f"[{code}] {rel}:{lineno}: direct `{m.group(0).strip()}` call {why}")
     return faults
 
 
@@ -757,7 +768,7 @@ def check_arch(root=cl.ROOT):
     faults.extend(check_foundation_tokens(root))
     faults.extend(check_atom_ui_calls(root))
     faults.extend(check_test_isolation(root))
-    faults.extend(check_window_size_usage(root))
+    faults.extend(check_window_usage(root))
     faults.extend(check_token_ladders(root))
     faults.extend(check_ui_local_values(root))
     faults.extend(check_round_tiers(root))

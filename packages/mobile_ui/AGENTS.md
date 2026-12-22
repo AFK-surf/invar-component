@@ -122,7 +122,10 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   range, a month): its chosen ground setting out as the finger lifts is the answer.
 - The keyboard and the screen reader come from the shared pieces, never a component's own (`docs/mobile/GESTURES.md`):
   `adjustable` a value along a range, `choice_group` one of a few, `menu_keys` / `menu_item` a menu, `TabPage` a tab's
-  page. What a finger cannot see (a tray closed, a page not chosen) takes no focus.
+  page. A component's own keys are `on_focused_key` (its keys only while the focus is in it); `on_key` is the whole
+  window's (`scripts/check_mobile_arch.py`: `WINDOW_KEY`): an overlay's Escape (`base.pion`), a docked window's and an
+  open action button's, no other. A menu mounted as it opens takes the focus and gives it back as it goes
+  (`menu_keys`). What a finger cannot see (a tray closed, a page not chosen) takes no focus.
 - A raised thing in a row that scrolls across has room above and below for its shadow (`mobile_audit`: `shadow:`); an
   overlay takes presses only while it is not closing (`base_overlay_modal`'s `active`).
 

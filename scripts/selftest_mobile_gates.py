@@ -528,6 +528,28 @@ def test_window_size_whitelist_gate():
         assert rc == 0, f"expected whitelisted base.pion + comments/strings to pass:\n{out}"
 
 
+def test_window_key_gate():
+    def arch(name, body):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            files = base_fixture()
+            files[f"packages/mobile_ui/src/{name}"] = 'import "view"\n' + body
+            write_tree(root, files)
+            return run_arch(root)
+
+    own = "pub fn SwipeRow(r : view::View) -> view::View { r.on_key(fn(_k) { true }) }\n"
+    rc, out = arch("swipe_row.pion", own)
+    assert rc == 1 and "WINDOW_KEY" in out and "swipe_row.pion:2" in out, f"expected a component's own on_key to fail:\n{out}"
+    rc, out = arch("swipe_row.pion", own.replace("on_key", "on_key_first"))
+    assert rc == 1 and "WINDOW_KEY" in out, f"expected on_key_first to fail:\n{out}"
+    rc, out = arch("swipe_row.pion", "// r.on_key(f)\n" + own.replace("on_key", "on_focused_key"))
+    assert rc == 0, f"expected on_focused_key and a comment to pass:\n{out}"
+    rc, out = arch("number_pad.pion", "pub fn NumberPad(v : view::View, on_key : (Int) -> Unit) -> view::View { on_key(1)\n v }\n")
+    assert rc == 0, f"expected a callback called on_key to pass:\n{out}"
+    rc, out = arch("fab.pion", own.replace("SwipeRow", "Fab"))
+    assert rc == 0, f"expected a whole-window file to pass:\n{out}"
+
+
 def test_design_ladder_gates():
     red = {
         "TOKEN_LITERAL_SPACING": ("packages/mobile_tokens/src/widget.pion", "pub let widget_gap : Double = 10.0\n"),
@@ -949,6 +971,7 @@ def main():
         ("playground strict registry.py (generic ctor, stale, no --partial, skip)", test_playground_strict_gate),
         ("gates.sh compiler non-zero exit with ok=true JSON RED, exit 0 GREEN", test_compiler_nonzero_exit_fails_gate),
         ("window_w()/window_h() overlay whitelist gate RED/GREEN", test_window_size_whitelist_gate),
+        ("keys: a component's own on_key RED; on_focused_key, a callback of that name, a whole-window file GREEN", test_window_key_gate),
         ("design ladders: spacing/glyph/radius literal, ui local measure, round tier, weight literal RED/GREEN", test_design_ladder_gates),
         ("step fade gap: a tray_out_ms delay in mobile_ui RED, way out/comment/string/test GREEN", test_step_fade_gap_gate),
         ("showcase: unreached/self-call/test/comment RED, showcase or component call GREEN, rule = one pass", test_showcase_gate),
