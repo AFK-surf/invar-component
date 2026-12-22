@@ -75,6 +75,29 @@ check("the two releases before keep their own assets, hard-linked", () => {
     }
   }
 });
+check("--shell puts home's pictures in the release served and in its boot page, whose script still parses", () => {
+  const shots = fs.mkdtempSync(path.join(os.tmpdir(), "pg-shots-"));
+  const files = [];
+  for (const [k, l, w] of [["wall", "", 1440], ["words", "en", 1440], ["words", "zh", 390]]) for (const d of [0, 1]) {
+    const raw = Buffer.concat([Buffer.from("RIFF"), Buffer.from([k, l, w, d].join())]);
+    const h = require("crypto").createHash("sha256").update(raw).digest("hex").slice(0, 12), look = d ? "dark" : "light";
+    const f = `${k === "wall" ? "wall" : "words-" + l}-${look}-${w}.${h}.webp`;
+    fs.writeFileSync(path.join(shots, f), raw);
+    files.push({ f, k, d, w, ...(l ? { l } : {}) });
+  }
+  fs.writeFileSync(path.join(shots, "shots.json"), JSON.stringify({ bar: 80, files }));
+  execFileSync("python3", [path.join(here, "deploy.py"), "--shell", shots], { env: { ...process.env, PG_DEPLOY_ROOT: root }, encoding: "utf8" });
+  const d = path.join(root, "current"), m = JSON.parse(fs.readFileSync(path.join(d, "manifest.json"), "utf8"));
+  for (const x of files) {
+    assert.ok(fs.existsSync(path.join(d, "shell", x.f)), x.f);
+    const t = x.k === "wall" ? m.shell.wall : m.shell.words[x.l];
+    assert.strictEqual(t[x.d ? "dark" : "light"][x.w], x.f.split(".")[1]);
+  }
+  const html = fs.readFileSync(path.join(d, "index.html"), "utf8");
+  new (require("vm").Script)([...html.matchAll(/<script(?:[^>]*)>([\s\S]*?)<\/script>/g)].map(x => x[1]).filter(x => x.trim())[0]);
+  assert.ok(html.includes(m.shell.wall.light[1440]) && html.includes('class="pg-hb"'));
+  assert.strictEqual(require("zlib").gunzipSync(fs.readFileSync(path.join(d, "index.html.gz"))).toString(), html, "its .gz is of the page as it is now");
+});
 check("never recursive: release 1's own wasm is not carried into release 4", () => {
   const w1 = own(1)[0];
   assert.ok(!own(2).includes(w1) && !own(3).includes(w1));

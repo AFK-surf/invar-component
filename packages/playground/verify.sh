@@ -127,6 +127,11 @@ server=$!
 trap 'kill "$server" 2> /dev/null || true' EXIT
 sleep 1
 base="http://127.0.0.1:$port/invar-component/"
+# (home's first screen pictured from this very site, for the boot page to show at once)
+node $D/shell_shots.mjs "$base" target/pg-shell 2>&1 | tee "$out/shell_shots.log"
+PG_DEPLOY_ROOT="$PWD/$root" python3 $D/deploy.py --shell target/pg-shell 2>&1 | tee -a "$out/shell_shots.log"
+rm -rf "$out/site/shell" && cp -R "$root/current/shell" "$out/site/shell"
+cp "$root"/current/index.html* "$root"/current/manifest.json* "$out/site/"
 node $D/webgpu_smoke.mjs "$base" "$out/webgpu" 2>&1 | tee "$out/webgpu_smoke.log"
 node $D/r17_verify.mjs "$base" "$out/r17" 2>&1 | tee "$out/r17_verify.log"
 
