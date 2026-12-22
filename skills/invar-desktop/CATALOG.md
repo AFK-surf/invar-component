@@ -1,7 +1,7 @@
 # invar-desktop catalog
 
 All 137 components of `desktop_ui` in the 14 sections of `packages/playground/src/desktop_registry.pion`, generated
-from the public signatures at the library's pinned revision (`9766f847`), and five since, not yet in the playground's
+from the public signatures at the library's pinned revision (`780b254`), and five since, not yet in the playground's
 registry (`SplitButton`; the vector atoms `ChatBubble`, `PopoverCaret`, `ConnectorCurve`, `ShapeCanvas`). Every component is called as
 `desktop_ui::Name(parent, name=value, …)` (or as a Pion-JSX tag, `SKILL.md` §6) and returns its `view::View`.
 
@@ -36,7 +36,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
 | **`Button`**<br>`button.pion` | `label`, `on_press` | `kind`, `size`, `icon`, `trailing_icon`, `fill`, `disabled`, `loading`, `liquid`, `said_by`, `haptic`, `style`, `shape` | Any labelled act. `Ink` is the one main call to action of a view (ink by default, the brand under `CtaSource::Accent`); `Accent` for the single accented commit (on the accent's fill: a brand's own colour as it is, what reads on it its words); `Outline`/`Secondary` beside it; `Ghost` in dense chrome; `Destructive` to delete; `Link` inline. `style`: a look by role over the kind's (a tinted accent, an outlined danger, a solid positive); `shape=Capsule`: round ends whatever the suite's style. | Two `Ink` buttons side by side; an icon with no words (`IconButton`); a state that stays on (`Toggle`). |
-| **`IconButton`**<br>`icon_button.pion` | `icon`, `label`, `on_press` | `kind`, `size`, `shape`, `disabled`, `liquid`, `haptic` | A glyph-only act in a toolbar, a row or a card head. Always wrap in `Tooltip`; `label` is its spoken name. | The main commit of a form; anything whose meaning needs words. |
+| **`IconButton`**<br>`icon_button.pion` | `icon`, `label`, `on_press` | `kind`, `size`, `shape`, `disabled`, `liquid`, `haptic`, `compact_layout` | A glyph-only act in a toolbar, a row or a card head. Always wrap in `Tooltip`; `label` is its spoken name. | The main commit of a form; anything whose meaning needs words. |
 | **`ButtonGroup`**<br>`button_group.pion` | `label`, `children` | `vertical`, `size` | 2–5 related buttons joined on one seam (undo/redo, a range). | Mutually exclusive choices (`Segmented`, `ToggleGroup(single=true)`). |
 | **`SplitButton`**<br>`split_button.pion` | `label`, `on_press` | `menu_label`, `entries`, `on_menu`, `open`, `icon`, `kind`, `size`, `disabled` | A button and its menu's chevron joined into one control (a commit with its other ways to commit, a tool with its variants): a seam standing `split_divider_inset` in, the chevron `ctl_xs` wide, a soft round under it while its menu is open. `entries`: a menu of its own; otherwise `on_menu` and `open`. | Two separate acts side by side (`ButtonGroup`); a menu with no default act (`DropdownMenu`). |
 | **`Toggle`**<br>`toggle.pion` | `label`, `on`, `on_change` | `icon`, `text`, `variant`, `size`, `disabled` | One formatting or view flag that stays on (bold, pin). | A setting that takes effect on its own (`Switch`); a choice among several (`ToggleGroup`). |
@@ -73,10 +73,10 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
-| **`SearchField`**<br>`search_field.pion` | `field` | `placeholder`, `label`, `clear_label`, `shortcut`, `on_submit`, `floating`, `disabled` | The search of a page or a list, with clear and a shortcut badge. | A command launcher (`CommandDialog`); filtering a `DataTable` (built in). |
+| **`SearchField`**<br>`search_field.pion` | `field` | `placeholder`, `label`, `clear_label`, `shortcut`, `on_submit`, `floating`, `disabled`, `size`, `trailing` | The search of a page or a list, with clear and a shortcut badge. | A command launcher (`CommandDialog`); filtering a `DataTable` (built in). |
 | **`ScopeBar`**<br>`scope_bar.pion` | `scopes`, `selected`, `on_select`, `shown` | `label`, `disabled` | The scopes of a search, shown while it is active. | Top-level navigation. |
 | **`FilterBar`**<br>`filter_bar.pion` | `items`, `active`, `on_toggle`, `on_clear_all` | `label`, `clear_label`, `disabled` | The active filters as pills with one Clear. | Choosing the filters (`FilterMenu`). |
-| **`ChoiceChips`**<br>`chips.pion` | `labels`, `selected`, `on_select`, `label` | `disabled` | `ChoiceChips`: one of a few short choices in a wrapping row; `Chip`/`ChipRow` for removable or custom chips. | More than ~8 choices (`Select`, `Combobox`). |
+| **`ChoiceChips`**<br>`chips.pion` | `labels`, `selected`, `on_select`, `label` | `disabled`, `look`, `size` | `ChoiceChips`: one of a few short choices in a wrapping row; `Chip`/`ChipRow` for removable or custom chips. | More than ~8 choices (`Select`, `Combobox`). |
 | **`TokenField`**<br>`token_field.pion` | `tokens`, `on_add`, `on_remove`, `field`, `placeholder`, `label` | `remove_label`, `disabled` | Typed entries that turn into removable chips (recipients, tags). | Choosing from a fixed list (`Combobox(multiple=true)`). |
 | **`FilterMenu`**<br>`filter_menu.pion` | `groups`, `chosen`, `on_toggle`, `on_clear_all` | `open`, `on_close`, `title`, `clear_label`, `empty_label`, `navigate_label`, `select_label` | A grouped filter panel with check boxes, folding groups and keys. | Two or three filters (`ChoiceChips`, `Select`). |
 
@@ -87,7 +87,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 | **`AmountDisplay`**<br>`amount_display.pion` | `text` | `prefix`, `placeholder`, `refused`, `label`, `fill`, `shrink_after` | A large tabular amount that shrinks as it grows and shakes off a refused key. | A figure in running text (`FigureLabel`). |
 | **`ColorPicker`**<br>`color_picker.pion` | `color`, `on_change` | `mode`, `presets`, `label`, `copy_text`, `on_copied` | Choosing a colour by sliders or grid, with presets and a copyable hex. `ColorWell` is its trigger. | Picking among a few brand colours (`Swatch` in a `RadioGroup`-like row). |
 | **`MediaPickerField`**<br>`dropzone.pion` | `items`, `on_remove`, `on_add` | `on_files`, `label`, `add_label`, `disabled` | Attachment tiles with progress, remove and a drop target. `Dropzone` is the bare drop area. | A chat's attachments (`ChatComposer(attachments=…)`). |
-| **`Select`**<br>`select.pion` | `label`, `options`, `value`, `on_change` | `placeholder`, `icon`, `disabled`, `size`, `variant`, `content_variant`, `position`, `radius`, `high_contrast`, `open` | One of a known list, 5–50 options, grouped. Opens with no animation; `ItemAligned` lays the chosen option over the trigger. | Fewer than 5 visible choices (`RadioGroup`, `Segmented`); searching (`Combobox`). |
+| **`Select`**<br>`select.pion` | `label`, `options`, `value`, `on_change` | `placeholder`, `icon`, `disabled`, `size`, `variant`, `content_variant`, `position`, `radius`, `high_contrast`, `open`, `lead` | One of a known list, 5–50 options, grouped. Opens with no animation; `ItemAligned` lays the chosen option over the trigger. | Fewer than 5 visible choices (`RadioGroup`, `Segmented`); searching (`Combobox`). |
 | **`Combobox`**<br>`combobox.pion` | `label`, `options`, `value`, `on_change` | `multiple`, `placeholder`, `search`, `empty`, `icon`, `disabled`, `open`, `query` | A long list filtered by typing, single or multiple. | A short list (`Select`); free entries (`TokenField`). |
 | **`Calendar`**<br>`month_calendar.pion` | `value`, `on_change` | `label`, `today`, `min_date`, `max_date`, `is_disabled`, `presets` | An inline month for a day (`Calendar`) or a range (`RangeCalendar`), with presets. | A field in a form (`DatePicker`). |
 | **`DatePicker`**<br>`date_picker.pion` | `label`, `value`, `on_change` | `placeholder`, `today`, `min_date`, `max_date`, `is_disabled`, `presets`, `disabled`, `open` | A form field that opens a calendar (`DateRangePicker` for a range). In a window too narrow for both, the presets stand over the month. | An always-visible calendar (`Calendar`). |
@@ -138,9 +138,9 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
-| **`Sidebar`**<br>`sidebar.pion` | `groups`, `selected`, `on_select`, `rail` | `label`, `shortcut`, `collapse`, `expand`, `layer`, `look` | The app's places down its side: groups, badges, nested rows, a rail on ⌘B. `look`: `Recessed` (its own grey), `Flush` (the page's canvas), `Inverted` (the other look), `Branded` (the brand's deep colour, the accent's where no brand is said, in either look). | Views of one page (`Tabs`); a tree of files (`TreeView`). |
+| **`Sidebar`**<br>`sidebar.pion` | `groups`, `selected`, `on_select`, `rail` | `label`, `shortcut`, `collapse`, `expand`, `layer`, `look`, `selection_tone`, `density`, `head`, `foot` | The app's places down its side: groups, badges, nested rows, a rail on ⌘B. `look`: `Recessed` (its own grey), `Flush` (the page's canvas), `Inverted` (the other look), `Branded` (the brand's deep colour, the accent's where no brand is said, in either look). | Views of one page (`Tabs`); a tree of files (`TreeView`). |
 | **`Tabs`**<br>`tabs.pion` | `labels`, `selected`, `on_select` | `look`, `glyphs`, `label`, `disabled`, `tone`, `size` | Views of one page: `Underline` for a document or settings pane (its hairline starts under the first tab's words), `Pill` for a toolbar, `Text` for a panel switch, `Document` for a browser's or an editor's open documents (the chosen tab rising out of a well's strip as one outline, its feet turned out). `tone`: the role its mark takes (the underline in the tone, the pill a wash of it). | Top-level places (`Sidebar`); 2–4 short choices of a control (`Segmented`). |
-| **`Segmented`**<br>`segmented.pion` | `labels`, `selected`, `on_select` | `size`, `glyphs`, `label`, `fill`, `disabled` | 2–5 short choices or view modes with a gliding knob; `size` unsaid is the suite's (`SegmentedSize::FromSuite`). | Navigation between pages (`Tabs`, `TabNav`). |
+| **`Segmented`**<br>`segmented.pion` | `labels`, `selected`, `on_select` | `size`, `glyphs`, `label`, `fill`, `disabled`, `dots`, `dividers` | 2–5 short choices or view modes with a gliding knob; `size` unsaid is the suite's (`SegmentedSize::FromSuite`). | Navigation between pages (`Tabs`, `TabNav`). |
 | **`NavigationMenu`**<br>`navigation_menu.pion` | `items` | `label` | A site-style top navigation whose one panel glides between triggers. | An app's main navigation (`Sidebar`). |
 | **`Breadcrumb`**<br>`breadcrumb.pion` | `crumbs`, `on_crumb` | `mark`, `glyphs`, `most`, `label`, `more` | The way down to the current page; folds its middle into a menu. | Sibling views (`Tabs`). |
 | **`Pagination`**<br>`pagination.pion` | `pages`, `current`, `on_page` | `label`, `previous`, `next`, `disabled` | Page numbers of a long result. | A `DataTable` (paging built in with `page_size`). |
@@ -176,8 +176,8 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 | **`RadioCards`**<br>`choice_cards.pion` | `options`, `chosen`, `on_change`, `label` | `columns`, `size`, `disabled` | Options as cards, one chosen (`ChoiceTiles` for glyph tiles). Fewer across where a card would be under `choice_card_least`. | Plain options (`RadioGroup`). |
 | **`Heading`**<br>`typography.pion` | `text` | `level`, `ink`, `weight`, `lines`, `centered` | Prose on the ladder: `Heading`, `Blockquote`, `Quote`, `Em`, `Strong`, `InlineCode`, `Link`, `Inset`; plus the atoms `Label`, `Title`, `Body`, `Caption`, `Footnote`. | A size or weight written by hand. |
 | **`DirectionProvider`**<br>`direction.pion` | `dir`, `children` | (none) | A subtree read right to left: rows, insets and arrow keys flip. | Mirroring one glyph. |
-| **`Avatar`**<br>`a_avatar.pion` | `content` | `size`, `tint`, `badge`, `ring_by`, `whole`, `shape` | Initials, a glyph or a picture in three sizes with a presence badge. `shape=desktop_tokens::AvatarShape::Rounded`: a rounded square for the disc. | A generic picture (`Photo`). |
-| **`Kbd`**<br>`a_kbd.pion` | `keys` | `quiet` | Key caps and shortcuts as the platform writes them (`Shortcut`, `PlainShortcut`). | Typing a shortcut as text ("Cmd+K"). |
+| **`Avatar`**<br>`a_avatar.pion` | `content` | `size`, `tint`, `badge`, `ring_by`, `whole`, `shape`, `presence`, `dashed` | Initials, a glyph or a picture in three sizes with a presence badge. `shape=desktop_tokens::AvatarShape::Rounded`: a rounded square for the disc. | A generic picture (`Photo`). |
+| **`Kbd`**<br>`a_kbd.pion` | `keys` | `quiet`, `look`, `chord_sep` | Key caps and shortcuts as the platform writes them (`Shortcut`, `PlainShortcut`). | Typing a shortcut as text ("Cmd+K"). |
 | **`Separator`**<br>`a_separator.pion` | (none) | `inset`, `tone`, `above`, `below`, `end`, `upright`, `shown` | A rule between groups or upright between items; tones `Rule`, `RuleHair`, `Cut`, `Hair`. | Space: use a gap (`Gap`, `Theme::gap`) before a line. |
 | **`AspectRatio`**<br>`card.pion` | `ratio`, `children` | (none) | A box that keeps a ratio for media and previews. | Fixed-size thumbnails. |
 
@@ -185,7 +185,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
-| **`Table`**<br>`table.pion` | `children` | `label`, `density`, `rules` | A small structured table (`density` unsaid the suite's, `TableDensity::FromSuite`: a workspace's 50pt rows, a media app's 56pt under spaced capitals) written part by part (`TableHeader`, `TableBody`, `TableFooter`, `TableRow`, `TableHead`, `TableCell`, `TableCaption`). A column of a share is never under `table_share_least`: a narrower table pans across. | More than a screenful, sorting or selection (`DataTable`). |
+| **`Table`**<br>`table.pion` | `children` | `label`, `density`, `rules`, `row_style` | A small structured table (`density` unsaid the suite's, `TableDensity::FromSuite`: a workspace's 50pt rows, a media app's 56pt under spaced capitals) written part by part (`TableHeader`, `TableBody`, `TableFooter`, `TableRow`, `TableHead`, `TableCell`, `TableCaption`). A column of a share is never under `table_share_least`: a narrower table pans across. | More than a screenful, sorting or selection (`DataTable`). |
 | **`DataTable`**<br>`data_table.pion` | `label`, `columns`, `count`, `row_id` | `selected`, `on_select`, `actions`, `page_size`, `body_h`, `search`, `placeholder` | Any real data set: windowed rows, sort, filter, column toggles, selection, row actions, paging. | A dozen static rows (`Table`); key/value facts (`DataList`). |
 | **`DecisionTable`**<br>`decision_table.pion` | `label`, `conditions`, `actions`, `rules` | `selected`, `on_select`, `confidence`, `hits` | Rules as conditions × actions with confidence and hits. | Generic data. |
 | **`ReorderList`**<br>`reorder_list.pion` | `label`, `items`, `on_move` | `detail`, `disabled` | A list reordered by drag or keys. | A ranking with numbered badges (`RerankList`). |
@@ -227,8 +227,8 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
-| **`AgentComposer`**<br>`chat_composer.pion` | `field`, `on_send`, `modes`, `mode`, `on_mode`, `running`, `on_stop` | `attachments`, `on_remove`, `on_attach`, `placeholder`, `label`, `floating`, `disabled` | The agent's input: modes, attachments, send that turns into stop while `running`. `ChatComposer` is the base, `RichComposer` adds @ plugins. | A plain form field (`Textarea`). |
-| **`Message`**<br>`message.pion` | `role`, `text` | `author`, `time`, `avatar`, `on_copy`, `on_retry`, `on_rate`, `rating`, `version`, `versions`, `on_version`, `more`, `reveal_on_hover`, `always_show_actions`, `enters` | A turn of a conversation with meta and hover actions; `Bubble`, `MessageGroup`, `MessageActions`, and the windowed `MessageScroller`. | A streaming assistant answer (`AiAnswer`). |
+| **`AgentComposer`**<br>`chat_composer.pion` | `field`, `on_send`, `modes`, `mode`, `on_mode`, `running`, `on_stop` | `attachments`, `on_remove`, `on_attach`, `placeholder`, `label`, `floating`, `disabled`, `flight` | The agent's input: modes, attachments, send that turns into stop while `running`. `ChatComposer` is the base, `RichComposer` adds @ plugins. | A plain form field (`Textarea`). |
+| **`Message`**<br>`message.pion` | `role`, `text` | `author`, `time`, `avatar`, `on_copy`, `on_retry`, `on_rate`, `rating`, `version`, `versions`, `on_version`, `more`, `reveal_on_hover`, `always_show_actions`, `enters`, `flight`, `flight_id` | A turn of a conversation with meta and hover actions; `Bubble`, `MessageGroup`, `MessageActions`, and the windowed `MessageScroller`. | A streaming assistant answer (`AiAnswer`). |
 | **`AiAnswer`**<br>`ai_answer.pion` | `text` | `streaming`, `thinking`, `seconds`, `reasoning`, `on_copy`, `on_retry` | An assistant's answer: thinking line, streamed words, actions (`ResponseStream`, `CitedAnswer`, `ThinkingState`, `ReasoningSummary`). | A person's own message (`Message`). |
 | **`VoiceSession`**<br>`voice_bubble.pion` | `state`, `on_mute`, `on_end` | `level`, `muted`, `seconds`, `label` | A live voice session's status bar (`VoiceBubble` for a recorded message). | Text chat. |
 | **`ModelPicker`**<br>`model_picker.pion` | `models`, `selected`, `on_select` | `label`, `disabled` | Choosing a model with provider metadata (`SmartRecommendation` banner). | A generic select (`Select`). |
@@ -239,7 +239,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 | **`MoodPad`**<br>`question_card.pion` | `value`, `on_change` | `label`, `labels`, `disabled` | A two-axis value dragged on a pad, with keys. | One axis (`Slider`). |
 | **`PollComposer`**<br>`composer_extras.pion` | `draft`, `on_change` | `label` | Drafting a poll with options and a multi-answer switch. | Voting UI. |
 | **`ScheduleSend`**<br>`composer_extras.pion` | `presets`, `value`, `on_change`, `custom`, `on_custom`, `on_schedule` | `label`, `custom_label`, `schedule_label`, `hour12` | Preset send times with a custom time. | A general date field (`DatePicker`). |
-| **`ChatMarker`**<br>`composer_extras.pion` | `text` | `kind` | A divider in a conversation: unread, a day, a session. | A generic rule (`Separator`). |
+| **`ChatMarker`**<br>`composer_extras.pion` | `text` | `kind`, `align`, `tone`, `outlined`, `trailing_icon` | A divider in a conversation: unread, a day, a session. | A generic rule (`Separator`). |
 | **`InlineCameraCard`**<br>`inline_camera.pion` | `on`, `front`, `photo`, `on_photo`, `on_clear` | `label`, `opens` | An inline viewfinder that takes a photo. | Choosing a file (`MediaPickerField`). |
 | **`MailCompose`**<br>`mail_compose.pion` | `from`, `to`, `subject`, `body`, `writer`, `model`, `on_add`, `on_remove`, `on_send`, `on_discard` | `on_attach`, `on_model`, `send_disabled`, `label`, `from_label`, `to_label`, `subject_label`, `subject_placeholder`, `add_label`, `discard_label`, `send_label` | A mail composer card with capsules, template fields and a writing status. | A generated draft to review (`EmailDraft`). |
 
@@ -494,8 +494,8 @@ SelectOption::new(value : String, label : String, icon~ : String = "", group~ : 
 ShareAction::new(label : String, icon~ : String, on_press~ : () -> Unit) -> ShareAction
 
 // sidebar.pion
-SidebarItem::new(id : String, label : String, icon~ : String = "", badge~ : String = "", items~ : Array[SidebarItem] = []) -> SidebarItem
-SidebarGroup::new(title : String, items~ : Array[SidebarItem], folds~ : Bool = false) -> SidebarGroup
+SidebarItem::new(id : String, label : String, icon~ : String = "", badge~ : String = "", items~ : Array[SidebarItem] = [], unread~ : Bool = false, avatar? : AvatarContent, avatar_shape~ : desktop_tokens::AvatarShape = desktop_tokens::AvatarShape::Rounded, folded~ : Bool = false, guide~ : Bool = false) -> SidebarItem
+SidebarGroup::new(title : String, items~ : Array[SidebarItem], folds~ : Bool = false, disclosure~ : desktop_tokens::DisclosureSide = desktop_tokens::DisclosureSide::Trailing, caret~ : desktop_tokens::SidebarCaret = desktop_tokens::SidebarCaret::Chevron) -> SidebarGroup
 
 // telemetry_meters.pion
 latency_sample(label : String, p50 : Double, p95 : Double, p99 : Double) -> LatencySample
@@ -513,7 +513,7 @@ toolbar_link(text~ : String, on_press~ : () -> Unit, disabled~ : () -> Bool = fn
 toolbar_separator() -> ToolbarItem
 
 // tree_view.pion
-TreeNode::new(id : String, title : String, glyph~ : String = "", children~ : Array[TreeNode] = []) -> TreeNode
+TreeNode::new(id : String, title : String, glyph~ : String = "", children~ : Array[TreeNode] = [], accent? : desktop_tokens::AccentColor) -> TreeNode
 
 // wizard_stepper.pion
 WizardStep::new(id : String, title : String, detail~ : String = "") -> WizardStep
