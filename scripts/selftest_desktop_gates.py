@@ -802,6 +802,20 @@ def test_icon_ends():
     for run,ends in (([(8,2.25),(8,13.75)],[(8,3),(8,13)]),([(8,1),(8,2.75)],[(8,1),(8,2.5)]),([(4,8),(12,8)],[(3,8),(13,8)]),([(6,8),(10,8)],[(6,8),(10,8)])):
         got=held([*wall,("L",0,0,run)])[-1][3]
         assert all(abs(p-q)<.01 for a,b in zip(got,ends) for p,q in zip(a,b)),got
+    # One that comes from outside and looks out as a nub in the white goes back. A short tick across the wall stays.
+    for run,end,bad in (([(8,-1),(8,4)],2.5,True),([(8,1),(8,3.5)],3.5,False),([(8,-1),(8,6)],6,False)):
+        line=("L",0,0,run)
+        assert bool(quality.pokes(drawn(*wall,line)))==bad
+        assert abs(held([*wall,line])[-1][3][-1][1]-end)<.01,held([*wall,line])[-1]
+    # The wall is measured as it is drawn. A line that comes to it slanting goes further in, or it leaves a nick.
+    roof=ic.shell(0,ic.poly([(8,1),(15,14),(1,14)],[.75,.75,.75]))
+    ends=[held([*frame,("L",0,0,[(8,9),(12.4,9)])])[-1][3][-1][0] for frame in (roof,)]
+    assert 11.4<ends[0]<12 and not quality.pokes(drawn(*roof,("L",0,0,[(8,9),(ends[0],9)]))),ends
+    assert quality.pokes(drawn(*roof,("L",0,0,[(8,9),(ends[0]+.6,9)])))
+    # Two plates that lie on each other in part cancel out where they meet. One inside the other is a hole on purpose.
+    disc=lambda x,r: ic.plates(0,ic.disc(x,8,r))
+    for other,part,bad in ((disc(10,4),0,True),(disc(6,1),0,False),(disc(13,1),0,False),(ic.plates(1,ic.disc(10,8,4)),1,False)):
+        assert bool(quality.clash(drawn(*disc(6,4),*other)))==bad,(other[0][3][0],part)
     # What rocks has one hinge, what moves a mark has a mark, and a mark that swells has room.
     said=lambda word,drawing: list(loose_hinges(f'pub fn icon_gesture(name) {{\n    "probe" => {word}\n}}',{"probe":drawing}))
     body,mark=ic.shell(0,ic.box(2,2,14,14)),lambda r: ic.plates(1,ic.disc(8,8,r))

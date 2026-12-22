@@ -10,12 +10,18 @@ that a row jumps. After each round ask what the rules could have caught, add tha
 | 1 | Proportion | the whole sheet, blurred | which icon is larger, smaller, wider than its row? |
 | 2 | Vision | outline and solid at 16 px | which is darker or paler than its neighbours? Is any line thinner or thicker than the next? |
 | 3 | Detail | eight times enlarged | is every gap even, every joint tangent, every corner on the ladder? |
+| 3b | Joints and white | eight times enlarged, twenty to a sheet, every icon, each pen | does a line end short, look out, or meet a wall flat? Is each mark in the middle of its white? |
 | 4 | Motion | rest and four frames of each gesture | does anything tear, collide, or move that should stand? |
 | 5 | Balance | centre lines over each icon | where does the weight pull? |
 | 6 | Offset | rows of mixed icons beside words | does the icon stand on the line of the text? |
 | 7 | Accuracy | without names | what is it? |
 | 8 to 10 | the same again at 12 px, in every stroke and corner, in the solid | | what broke when something else was mended? |
 | 11, 12 | Beauty | beside the reference set | would it be accepted there? |
+
+A set of hundreds is read in parts. Split it by source file, give each reader a copy of `scripts` of their own, and let every
+icon be looked at, not only what a tool lists. Merge the files in one place, render once with the real renderer and look at
+every changed icon again there: a filled icon with a white hole and a wrench closed to a lump were accepted by readers whose
+viewer drew them right.
 
 ## The benchmark by size
 

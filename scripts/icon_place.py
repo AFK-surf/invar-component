@@ -8,6 +8,7 @@ of the square, as far as the margin of one unit lets it move.
 import math
 
 from icon_cut import _at, _length, _split, first, last, rail, segments
+from icon_draw import Wall, depth
 from icon_quality import PEN, cubic, outline, segment, within
 
 STEP = .5  # a whole pixel at 2x, so an edge that was sharp stays sharp
@@ -68,53 +69,43 @@ def moved(rows, dx, dy):
     return [(op,part,side,[(x+dx,y+dy) if op not in "CKDHE" or not i else (x,y) for i,(x,y) in enumerate(pts)]) for op,part,side,pts in rows]
 
 
-INNER, OUTER = 1., .5
 TOUCHES = PEN+PEN/2-.05  # a round end this deep or less overlaps the wall
+THROUGH = PEN+1  # an end from outside this deep or less only looks out on the other side
 
 
 def walls(rows):
-    """The outer edge of every closed frame, sampled."""
-    for op,_,_,pts in rows:
-        if op == "V":
-            yield [cubic(pts[i:i+4],t/12) for i in range(0,len(pts)-1,3) for t in range(12)]
-        elif op == "B":
-            yield list(pts)
-        elif op == "C":
-            yield [(pts[0][0]+pts[1][0]*math.cos(a*math.pi/36),pts[0][1]+pts[1][0]*math.sin(a*math.pi/36)) for a in range(72)]
-
-
-def deep(p, wall):
-    """How far a point lies inside the outer edge of a frame."""
-    return min(segment(p,a,b) for a,b in zip(wall,wall[1:]+wall[:1]))*(1 if within(p,wall) else -1)
+    return [Wall(op,side,pts) for op,_,side,pts in rows if op in "VBC"]
 
 
 def held(rows):
     """Lines end in the wall they meet, neither short of it nor through it.
 
     A frame keeps its outer edge when the pen grows, and its wall is as thick as
-    the pen. A round end that comes from inside stays covered at every pen from
-    1 to 2 only where it stops one unit deep, and half a unit from outside.
+    the pen, so there is one depth at which a round end is covered from 1 to 2.
     One that touches the wall but stops shallower comes off it in the light
-    setting, and the solid cannot tell whether it parts the plate: it goes on."""
-    frames = list(walls(rows))
+    setting, and the solid cannot tell whether it parts the plate: it goes on.
+    One from outside that runs through and looks out as a round nub goes back."""
+    frames = walls(rows)
     out = []
     for op,part,side,pts in rows:
         if op in "LGUQA" and pts[0] != pts[-1]:
+            tick = sum(map(_length,segments(pts))) if op in "UQ" else sum(math.dist(a,b) for a,b in zip(pts,pts[1:]))
+            tick = tick < THROUGH+.01  # it crosses the wall on purpose, like the marks of a sight
             for turned in (False,True):
                 run = pts[::-1] if turned else pts
                 for wall in frames:
-                    now = deep(run[-1],wall)
-                    inner = all(within(p,wall) for p in run[:-1])
-                    goal = INNER if inner else OUTER
-                    short = inner and goal+.01 < now < TOUCHES
-                    if not (short or (0 < now < goal-.01 if inner else goal+.01 < now < 1.5 and not within(run[0],wall))):
+                    foot = first(segments(run)[-1]) if op in "UQ" else run[-2]
+                    inner = all(within(p,wall.edge) for p in run[:-1])
+                    now, goal = wall.deep(run[-1],inner), wall.goal(run[-1],run[-2],inner)
+                    short = inner and goal+.01 < now and depth(run[-1],wall.edge) < TOUCHES
+                    if not (short or (0 < now < goal-.01 if inner else goal+.01 < now < (1.5 if tick else THROUGH) and not within(foot,wall.edge))):
                         continue
                     path = segments(run) if op in "UQ" else [("L",a,b) for a,b in zip(run,run[1:])]
                     s = path[-1]
                     spot = lambda t: _at(s[1],s[2],s[3]+t*s[4]) if s[0] == "A" else (s[1][0]+t*(s[2][0]-s[1][0]),s[1][1]+t*(s[2][1]-s[1][1]))
-                    off = lambda t: deep(spot(t),wall)-goal
+                    off = lambda t: wall.deep(spot(t),inner)-goal
                     if short:  # on along the same line or circle
-                        far = 1+1.5/_length(s)
+                        far = 1+2/_length(s)
                         circle = s[0] == "L" or all(abs(math.dist(p,s[1])-s[2]) < .01 for p in (run[-1],cubic(run[-4:],.5)))
                         if off(far) > 0 or not circle:
                             continue
@@ -132,7 +123,7 @@ def held(rows):
                     for _ in range(40):
                         mid = (lo+hi)/2
                         lo,hi = (lo,mid) if off(mid)*off(1) > 0 else (mid,hi)
-                    if (1-lo)*_length(s) > 1.5:  # it runs along the wall, not into it
+                    if (1-lo)*_length(s) > max(1.5,1.4*(now-goal)):  # it runs along the wall, not into it
                         continue
                     path[-1] = _split(s,[lo])[0]
                     run = rail(path) if op in "UQ" else [first(path[0])]+[last(x) for x in path]

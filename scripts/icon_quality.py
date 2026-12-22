@@ -750,28 +750,46 @@ def weight(drawing):
 
 def pokes(drawing):
     """A line that ends in the wall around it stops inside that wall at every pen.
-    Its round end is half a pen long, so nearer the edge it comes out as a bump."""
+    Its round end is half a pen long, so nearer the edge it comes out as a bump.
+    One that meets the wall from outside stops in it too, and is no nub in the white."""
+    from icon_draw import Wall  # the wall as it is drawn, which builds on this module
     out = []
     # Filled, a line on the object is a gap, and a gap may run through the edge.
     for runs,ink in ((drawing["parts"],"LGUQA"),(drawing["solid"],"LUA")):
-        walls = []
-        for op,_,_,pts in runs:
-            if op == "V":
-                walls.append([cubic(pts[i:i+4],t/8) for i in range(0,len(pts)-1,3) for t in range(8)])
-            elif op == "B":
-                walls.append(list(pts))
-            elif op == "C":
-                walls.append([(pts[0][0]+pts[1][0]*math.cos(a*math.pi/36),pts[0][1]+pts[1][0]*math.sin(a*math.pi/36)) for a in range(72)])
+        walls = [Wall(op,side,pts) for op,_,side,pts in runs if op in "VBC"]
         for index,(op,_,_,pts) in enumerate(runs):
             if op not in ink or pts[0] == pts[-1]:
                 continue
-            for end,rest in ((pts[0],pts[1:]),(pts[-1],pts[:-1])):
+            crossing = sum(math.dist(p,q) for p,q in zip(pts,pts[1:])) > PEN+1.05  # shorter is a tick across the wall
+            for run in (pts,pts[::-1]):
+                end,near = run[-1],run[-2]
                 for wall in walls:
-                    if not within(end,wall) or not all(within(p,wall) for p in rest):
+                    inner = all(within(p,wall.edge) for p in run[:-1])
+                    left,goal = wall.deep(end,inner),wall.goal(end,near,inner)
+                    if left <= 0:
                         continue
-                    left = min(segment(end,p,q) for p,q in zip(wall,wall[1:]+wall[:1]))
-                    if left < HEAVIEST/2-.15:
-                        out.append(f"{op}{index} comes {HEAVIEST/2-left:.2f} through its frame at {end[0]:.1f},{end[1]:.1f}")
+                    if inner:
+                        if left < goal-.15:
+                            out.append(f"{op}{index} comes {goal-left:.2f} through its frame at {end[0]:.1f},{end[1]:.1f}")
+                        continue
+                    run_in = math.dist(near,end)*sum(within((near[0]+(end[0]-near[0])*k/32,near[1]+(end[1]-near[1])*k/32),wall.edge) for k in range(32))/32
+                    if crossing and not within(near,wall.edge) and goal+.15 < left < PEN+1 and run_in < 1.5*left+.3:
+                        out.append(f"{op}{index} looks {left-goal:.2f} out on the inside of the wall at {end[0]:.1f},{end[1]:.1f}")
+    return out
+
+
+def clash(drawing):
+    """Two plates that partly lie on each other. The overlap is filled even-odd, so it comes out white: join them."""
+    out = []
+    for runs in (drawing["parts"], drawing.get("solid", ())):
+        plates = [(i,part,outline(op,pts)) for i,(op,part,_,pts) in enumerate(runs) if op == "P"]
+        for k,(i,part,a) in enumerate(plates):
+            for j,other,b in plates[k+1:]:
+                if part != other or any(max(p[n] for p in x) <= min(p[n] for p in y) for n in (0,1) for x,y in ((a,b),(b,a))):
+                    continue
+                deep = [sum(within(p,y) and min(segment(p,u,v) for u,v in zip(y,y[1:]+y[:1])) > .05 for p in x)/len(x) for x,y in ((a,b),(b,a))]
+                if any(0 < d < 1 for d in deep):
+                    out.append(f"P{i} and P{j} lie on each other in part")
     return out
 
 

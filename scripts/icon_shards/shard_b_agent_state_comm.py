@@ -6,7 +6,7 @@ Arc angles are radians. Filled names reuse their base outline.
 Shared skeletons are built once below and reused, so every bubble, ring,
 slash and badge in this shard has the same bones.
 """
-from math import atan2, cos, degrees, sin, sqrt, pi, radians, tan
+from math import asin, atan2, cos, degrees, sin, sqrt, pi, radians, tan
 
 import icon_geom as geo
 from icon_cut import SLASH
@@ -46,22 +46,6 @@ def _arc(cx, cy, r, a0, a1, parts=1):
 def _cross(c=8, h=2.0):
     return (('G', 1, 0, [(c - h, c - h), (c + h, c + h)]),
             ('G', 1, 0, [(c - h, c + h), (c + h, c - h)]))
-
-
-def _spin(start, end, reach=2.875, spread=46, lead=0.25):
-    """An open ring travelling clockwise from start to end degrees, finished
-    by a chevron whose point runs a little past the end along the tangent."""
-    rc = 6.25
-    a = radians(end)
-    ex, ey = 8 + rc * cos(a), 8 + rc * sin(a)
-    tx, ty = -sin(a), cos(a)
-    nx, ny = cos(a), sin(a)
-    px, py = ex + tx * lead, ey + ty * lead
-    s = radians(spread)
-    arms = [(px - reach * (tx * cos(s) + nx * sin(s) * k), py - reach * (ty * cos(s) + ny * sin(s) * k))
-            for k in (1, -1)]
-    return (('E', 0, 0, [(8, 8), (7, 7), (radians(start), radians(end - start))]),
-            ('L', 0, 0, [arms[0], (px, py), arms[1]]))
 
 
 def _person(cx, head, left, right, base=14.25, legs=0):
@@ -121,7 +105,7 @@ def _archive():
     a little wider at both ends. One handle slot in the box."""
     return (('B', 1, 6, [(1, 1.25), (15, 1.25), (15, 6), (1, 6)]),
             ('B', 0, (13, 0), [(2, 4.5), (14, 4.5), (14, 14.75), (2, 14.75)]),
-            ('G', 0, 0, [(6.75, 9.25), (9.25, 9.25)]))
+            ('G', 0, 0, [(6.75, 9.5), (9.25, 9.5)]))
 
 
 def _archive_solid():
@@ -130,7 +114,7 @@ def _archive_solid():
             ('B', 0, (13, 0), [(2, 6.25), (14, 6.25), (14, 14.75), (2, 14.75)]))
 
 
-def _bust_hole(r=4.25, y=14.25, rim=5.5):
+def _bust_hole(r=4.25, y=13.75, rim=5.5):
     """Shoulders cut from a disc: a circle, closed below by an arc that keeps
     the disc's edge."""
     d = y - 8
@@ -139,19 +123,6 @@ def _bust_hole(r=4.25, y=14.25, rim=5.5):
     a = degrees(atan2(8 + drop - y, half))
     b = degrees(atan2(drop, half))
     return geo.chain(geo.circle_arc(8, y, r, 180 - a, 360 + a), geo.circle_arc(8, 8, rim, b, 180 - b), closed=True)
-
-
-def _chevron_at(a, rc, sign, reach=2.375, spread=45, lead=0.25):
-    """A chevron at angle a on a ring of centreline radius rc, pointing along
-    the tangent (sign 1 clockwise, -1 counter-clockwise)."""
-    t = radians(a)
-    ex, ey = 8 + rc * cos(t), 8 + rc * sin(t)
-    tx, ty = -sin(t) * sign, cos(t) * sign
-    nx, ny = cos(t), sin(t)
-    px, py = ex + tx * lead, ey + ty * lead
-    s_ = radians(spread)
-    return [(px - reach * (tx * cos(s_) + nx * sin(s_) * k), py - reach * (ty * cos(s_) + ny * sin(s_) * k))
-            for k in (1,)] + [(px, py)] + [(px - reach * (tx * cos(s_) - nx * sin(s_)), py - reach * (ty * cos(s_) - ny * sin(s_)))]
 
 
 def _pie(part, r=3.75):
@@ -176,6 +147,13 @@ def _hook(cx, cy, r, r2):
     c2 = (cx + r2, end[1] + end[0] - (cx + r2) + r2 * sqrt(2))
     tail = geo.circle_arc(*c2, r2, -135, -180)
     return geo.chain(hook, geo.line(end, tail[0]), tail)
+
+
+def _low_hook(cx, cy, r, a=60):
+    """The question hook for the low white of a bubble: its tangent ends on
+    the axis, without the turn into a stem."""
+    hook = geo.circle_arc(cx, cy, r, -155, a)
+    return geo.chain(hook, geo.line(hook[-1], (cx, cy + r / sin(radians(a)))))
 
 
 def _cross_cut(h=2.75, w=0.75):
@@ -230,12 +208,6 @@ def _keyhole():
                      geo.line((q[0], bottom), q), closed=True)
 
 
-def _at_turn():
-    """The inner letter's stem falls along the inner ring's tangent and turns
-    in a half circle that rises into the start of the outer arc."""
-    return geo.chain(geo.line((10.75, 6), (10.75, 8)), geo.circle_arc(12.5, 8, 1.75, 180, 0))
-
-
 def draw(add):
     # Agent
     add('status-wait', 'tray',
@@ -257,7 +229,10 @@ def draw(add):
         _pie(0),
     )
     add('status-done', 'disc', RING, ('G', 1, 0, TICK))
-    add('status-updating', 'disc', *_spin(10, 330, reach=2.75))
+    add('status-updating', 'disc', 
+        ('E', 0, 0, [(8, 8), (7, 7), (radians(15), radians(316))]),
+        ('L', 0, 0, geo.barbs(14.25, 5.25, -3.5, -3.5)),
+    )
     add('status-watch', 'disc',
         ('E', 0, 0, [(8, 8), (7, 7), (radians(-38), radians(76))]),
         ('E', 0, 0, [(8, 8), (7, 7), (radians(142), radians(76))]),
@@ -265,8 +240,8 @@ def draw(add):
     )
     add('status-need', 'tray',
         BUBBLE_SHELL,
-        ('Q', 1, 0, _hook(8, 5.5, 1.5, 1)),
-        ('K', 1, 0, [(8, 10.375), (0.75, 0)]),
+        ('Q', 1, 0, _low_hook(8, 5.5, 1.5)),
+        ('K', 1, 0, [(8, 9.5), (0.75, 0)]),
     )
     add('status-archive', 'tray',
         *_archive()[:2],
@@ -279,22 +254,19 @@ def draw(add):
         *(('L', 0, 0, [geo.polar(8, 8, 3.5, a), geo.polar(8, 8, 6.25, a)]) for a in range(0, 360, 60)),
     )
     add('info', 'disc', RING,
-        ('K', 1, 0, [(8, 4.875), (1, 0)]),
-        ('I', 1, 1.5, [(8, 7.75), (8, 10.75), (8, 7.75), (8, 10.75), (8, 8.125), (8, 10.5)]),
+        ('K', 1, 0, [(8, 5), (1, 0)]),
+        ('I', 1, 1.5, [(8, 7.75), (8, 11.25), (8, 7.75), (8, 11.25), (8, 8.125), (8, 11)]),
     )
-    add('alert-circle', 'disc', RING,
-        ('I', 1, 1.5, [(8, 4.5), (8, 8.75), (8, 4.5), (8, 8.75), (8, 5), (8, 8.5)]),
-        ('K', 1, 0, [(8, 11.25), (1, 0)]),
-    )
+    add('alert-circle', 'disc', RING, *_bang(4.5, 8.5, 11.25, 1))
     add('alert-triangle', 'triangle',
         ('B', 0, 6, [(8, 1), (15, 15), (1, 15)]),
-        ('I', 1, 1.25, [(8, 7.25), (8, 9.5), (8, 7.75), (8, 9.5), (8, 8), (8, 9.25)]),
-        ('O', 1, 0, [(8, 11.875), (0.75, 0), (8, 11.625), (0.65, 0)]),
-        pivots=[(8, 9), (8, 9.5)],
+        ('I', 1, 1.25, [(8, 7), (8, 9.25), (8, 7.5), (8, 9.25), (8, 7.75), (8, 9)]),
+        ('O', 1, 0, [(8, 11.625), (0.75, 0), (8, 11.375), (0.65, 0)]),
+        pivots=[(8, 9), (8, 9.25)],
     )
     add('help-circle', 'disc', RING,
-        ('Q', 1, 0, _hook(8, 6.25, 1.75, 1)),
-        ('K', 1, 0, [(8, 11.75), (1, 0)]),
+        ('Q', 1, 0, _hook(8, 6, 1.75, 1)),
+        ('K', 1, 0, [(8, 11.5), (1, 0)]),
     )
     add('check-circle', 'disc', RING, ('G', 1, 0, TICK))
     add('x-circle', 'disc', RING, *_cross())
@@ -315,20 +287,20 @@ def draw(add):
     add('stop', 'square', ('P', 0, 0, geo.fillet_chain([(1.5, 1.5), (14.5, 1.5), (14.5, 14.5), (1.5, 14.5)], 3.25, closed=True)))
     add('shield', 'upright', ('V', 0, 0, _shield_outline()))
     add('shield-check', 'upright', ('V', 0, 0, _shield_outline()),
-        ('G', 1, 0, [(5.75, 7.75), (7.375, 9.375), (10.375, 6.375)]))
+        ('G', 1, 0, [(5.625, 7.25), (7.25, 8.875), (10.25, 5.875)]))
     # A bolt in the body: a slot reads at 16 pt where a keyhole fills in.
     add('lock', 'upright',
         ('B', 0, 10, [(2, 6), (14, 6), (14, 15), (2, 15)]),
         ('G', 0, 0, [(8, 9.5), (8, 11.5)]),
         ('Y', 1, 1, [(5.25, 6), (8, 4.5), (2.75, 2.75), (pi, pi), (10.75, 6)]),
-        pivots=[(8, 10.5), (7, 6)],
+        pivots=[(8, 10.5), (6.5, 6)],
     )
     add('unlock', 'upright',
         ('B', 0, 10, [(2, 6), (14, 6), (14, 15), (2, 15)]),
         ('G', 0, 0, [(8, 9.5), (8, 11.5)]),
         ('Y', 1, 1, [(5.25, 6), (8, 4.5), (2.75, 2.75), (pi, pi), (10.75, 6)]),
-        pivots=[(8, 10.5), (7, 6)],
-        rotation=(0, -0.48),
+        pivots=[(8, 10.5), (6.5, 6)],
+        rotation=(0, -0.44),
     )
     # Ring, shaft and one tooth. Two short teeth close up into a comb at 16 pt.
     add('key', 'square',
@@ -350,7 +322,7 @@ def draw(add):
         pivots=[(8, 9), (8, 9)],
     )
     add('activity', 'tray',
-        ('L', 0, 0, [(1.75, 8.25), (4.25, 8.25), (6.25, 3.25), (9.75, 12.75), (11.75, 7.75), (14.25, 7.75)]),
+        ('L', 0, 0, [(1.75, 8), (4.25, 8), (6.25, 3.25), (9.75, 12.75), (11.75, 8), (14.25, 8)]),
     )
     # The day grid hangs from one solid band; two rings never fit above a rule
     # at 16 pt. Three rails lap at the thinnest stroke. Filled, only the lowest cuts.
@@ -358,14 +330,14 @@ def draw(add):
         ('B', 0, 13, [(1.5, 2.25), (14.5, 2.25), (14.5, 15), (1.5, 15)]),
         ('L', 0, 0, [(5.25, 1.75), (5.25, 3.5)]),
         ('L', 0, 0, [(10.75, 1.75), (10.75, 3.5)]),
-        ('P', 0, 0, geo.fillet_chain([(1.5, 2.25), (14.5, 2.25), (14.5, 6.75), (1.5, 6.75)], [3.25, 3.25, 0, 0], closed=True)),
-        ('K', 1, 0, [(10.75, 10.75), (1, 0)]),
-        pivots=[(8, 8), (10.75, 10.75)],
+        ('P', 0, 0, geo.fillet_chain([(1.5, 2.25), (14.5, 2.25), (14.5, 6.5), (1.5, 6.5)], [3.25, 3.25, 0, 0], closed=True)),
+        ('K', 1, 0, [(10.5, 11), (1, 0)]),
+        pivots=[(8, 8), (10.5, 11)],
         solid=(('B', 0, 13, [(1.5, 2.25), (14.5, 2.25), (14.5, 15), (1.5, 15)]),
                ('L', 0, 0, [(5.25, 1.75), (5.25, 3.5)]),
                ('L', 0, 0, [(10.75, 1.75), (10.75, 3.5)]),
                ('G', 0, 0, [(2.5, 6.75), (13.5, 6.75)]),
-               ('K', 1, 0, [(10.75, 10.75), (1, 0)])),
+               ('K', 1, 0, [(10.5, 11), (1, 0)])),
     )
     add('clock', 'disc', RING,
         ('G', 1, 0, [(8, 4.5), (8, 8), (9.95, 9.125)]),
@@ -378,13 +350,13 @@ def draw(add):
         pivots=[(8, 9.5), (8, 9.5)],
     )
     add('history', 'disc',
-        ('E', 0, 0, [(8, 8), (7, 7), (radians(150), radians(-300))]),
-        ('L', 0, 0, _chevron_at(210, 6.25, -1)),
+        ('E', 0, 0, [(8, 8), (7, 7), (radians(144), radians(-295))]),
+        ('L', 0, 0, geo.barbs(1.75, 5.25, 3.5, -3.5)),
         ('L', 1, 0, [(8, 4.5), (8, 8), (9.95, 9.125)]),
     )
     add('alert-octagon', 'disc',
         ('B', 0, 6, [(15, 10.899494936611665), (10.899494936611665, 15), (5.100505063388335, 15), (1, 10.899494936611667), (1, 5.1005050633883355), (5.100505063388331, 1), (10.899494936611667, 1), (15, 5.10050506338833)]),
-        *_bang(4.75, 8.5, 11.25, 1),
+        *_bang(4.5, 8.5, 11.25, 1),
     )
     add('shield-alert', 'upright', ('V', 0, 0, _shield_outline()), *_bang(4.5, 7.5, 10.25, 1))
     add('status-online', 'disc',
@@ -398,23 +370,24 @@ def draw(add):
     add('user', 'upright', *_person(8, 2.75, 2.75, 13.25))
     add('user-plus', 'upright',
         *_person(5.75, 2.5, 1.75, 9.75, legs=1),
-        ('L', 1, 0, [(10.75, 4.25), (14.25, 4.25)]),
-        ('L', 1, 0, [(12.5, 2.5), (12.5, 6)]),
-        pivots=[(8, 8), (12.5, 4.25)],
+        ('L', 1, 0, [(10.75, 4.5), (14.25, 4.5)]),
+        ('L', 1, 0, [(12.5, 2.75), (12.5, 6.25)]),
+        pivots=[(8, 8), (12.5, 4.5)],
     )
     add('users', 'upright',
         *_person(5.75, 2.5, 1.75, 9.75, legs=1),
-        ('K', 1, 0, [(11.25, 4), (2, 0)]),
-        ('U', 1, 0, geo.chain(geo.circle_arc(10.5, 12.75, 3.75, -72, 0), geo.line((14.25, 12.75), (14.25, 14.25)))),
+        ('K', 1, 0, [(11.25, 4.5), (2, 0)]),
+        ('T', 1, 0, geo.chain(geo.circle_arc(10.5, 12.75, 3.75, -72, 0), geo.line((14.25, 12.75), (14.25, 14.25)))),
     )
+    # One line: the outer arc turns in a half circle and dives into the inner ring.
     add('at-sign', 'disc',
-        ('E', 0, 0, [(8, 8), (7, 7), (0, radians(-310))]),
+        ('E', 0, 0, [(8, 8), (7, 7), (radians(50), radians(310)), (13, 8), (2, 2), (0, radians(155))]),
         ('C', 0, 0, [(8, 8), (3.5, 0)]),
-        ('U', 0, 0, _at_turn()),
     )
     add('chat', 'tray', BUBBLE_SHELL)
     add('message-square', 'tray',
-        ('B', 0, 12, [(1, 1), (15, 1), (15, 12.25), (8, 12.25), (4.75, 15), (4.75, 12.25), (1, 12.25)]))
+        ('V', 0, 0, geo.fillet_chain([(1, 1), (15, 1), (15, 12.25), (9, 12.25), (5.5, 15.25), (4.75, 12.25), (1, 12.25)],
+                                     [3, 3, 3, 1, 0.75, 0.5, 3], closed=True)))
     # The flap runs from wall to wall. Solid, it is a plate of its own.
     add('mail', 'tray',
         _envelope(),
@@ -427,21 +400,21 @@ def draw(add):
     # full, and the lip runs into both walls as one soft wave.
     # The tray of the reference: tight shoulders, walls that open downwards into
     # a full base, and a lip that crosses from wall to wall in one soft wave.
-    add('inbox', 'square',
-        ('B', 0, (14, .5), [(3.25, 1.5), (12.75, 1.5), (15, 14.5), (1, 14.5)]),
-        ('Q', 0, 0, geo.fillet_chain([(2.75, 9), (5, 9), (6.375, 11), (9.625, 11), (11, 9), (13.25, 9)],
-                                     [0, 1.75, 1.5, 1.5, 1.75, 0])),
-        ('S', 1, 0, [(5.75, 5.25), (10.25, 5.25)]),
-        hidden=(1,),
-    )
-    add('archive', 'tray', *_archive(), solid=(*_archive_solid(), ('G', 0, 0, [(6.75, 9.75), (9.25, 9.75)])))
+    # In the outline the lip is an axis, so it reaches the leaning walls at every pen.
+    tray = ('B', 0, (14, .5), [(3.25, 1.5), (12.75, 1.5), (15, 14.5), (1, 14.5)])
+    lip, seam = (geo.fillet_chain([(x, 9), (5, 9), (6.375, 11), (9.625, 11), (11, 9), (16-x, 9)],
+                                  [0, 1.75, 1.5, 1.5, 1.75, 0]) for x in (2.5, 2.75))
+    letter = ('S', 1, 0, [(5.75, 5.25), (10.25, 5.25)])
+    add('inbox', 'square', tray, ('T', 0, 0, lip), letter, hidden=(1,),
+        solid=(tray, ('Q', 0, 0, seam), letter))
+    add('archive', 'tray', *_archive(), solid=(*_archive_solid(), ('G', 0, 0, [(6.75, 10.5), (9.25, 10.5)])))
     add('bell', 'upright', BELL, CLAPPER, pivots=[(8, 1.75), (8, 12.5)])
     add('bell-off', 'upright', BELL, CLAPPER, ('X', 2, *SLASH[2:]),
         pivots=[(8, 1.75), (8, 12.5), (8, 8)])
     add('phone', 'square', ('V', 0, 0, _phone_outline()))
     add('video', 'strip',
         ('B', 0, 8, [(1, 3), (9, 3), (9, 13), (1, 13)]),
-        ('U', 1, 0, geo.fillet_chain([(8.5, 7), (14.25, 4), (14.25, 12), (8.5, 9)], [0, 0.75, 0.75, 0])),
+        ('U', 1, 0, geo.fillet_chain([(8.5, 6.25), (14.25, 3.75), (14.25, 12.25), (8.5, 9.75)], [0, 0.75, 0.75, 0])),
         ('K', 2, 0, [(6.25, 6), (1, 0)]),
         pivots=[(5, 8), (8.5, 8), (6.25, 6)],
         hidden=(2,),
@@ -456,52 +429,54 @@ def draw(add):
     )
     add('mail-open', 'tray',
         ('B', 0, 8, [(1, 6.25), (8, 1.25), (15, 6.25), (15, 14.75), (1, 14.75)]),
-        ('G', 1, 0, [(2.3, 7.75), (8, 10.5), (13.7, 7.75)]),
+        ('Q', 1, 0, geo.fillet_chain([(2.3, 7.75), (8, 10.5), (13.7, 7.75)], [0, 1.5, 0])),
         ('S', 2, 0, [(5, 7.75), (11, 7.75)]),
         pivots=[(8, 8), (8, 6), (8, 8)],
         hidden=(2,),
     )
     add('chat-plus', 'tray',
         BUBBLE_SHELL,
-        ('G', 1, 0, [(6, 7.125), (10, 7.125)]),
-        ('G', 1, 0, [(8, 5.125), (8, 9.125)]),
+        ('G', 1, 0, [(6, 6.875), (10, 6.875)]),
+        ('G', 1, 0, [(8, 4.875), (8, 8.875)]),
     )
-    add('chat-off', 'tray', BUBBLE_SHELL, SLASH)
+    # The slash starts on the line of the corner, so the two run into one.
+    add('chat-off', 'tray', BUBBLE_SHELL, ('X', 0, SLASH[2], [(2.625, 2.625), SLASH[3][1]]))
     add('message-circle', 'disc', ('V', 0, 0, _chat_round()))
     add('message-dots', 'tray',
         BUBBLE_SHELL,
-        *[('K', i, 0, [(x, 7.125), (1, 0)]) for i, x in ((1, 4.75), (2, 8), (3, 11.25))],
+        *[('K', i, 0, [(x, 6.875), (1, 0)]) for i, x in ((1, 4.75), (2, 8), (3, 11.25))],
     )
     add('mail-check', 'tray',
         ('A', 0, 11, [(1, 1.75), (14.5, 1.75), (14.5, 12.25), (1, 12.25)]),
         ('Q', 0, 0, geo.fillet_chain([(2, 4.5), (7.75, 7.75), (13.5, 4.5)], [0, 1.5, 0])),
-        ('J', 0, 2.5, [(6.75, 15.5), (15.5, 6.75)]),
+        ('J', 0, 2.5, [(7.75, 13.75), (15, 9.75)]),
         ('L', 1, 0, [(9.25, 12), (11.25, 14), (14.25, 10.25)]),
         pivots=[(8, 8), (11.75, 12.25)],
         # Flap and pocket are two plates, and the pocket is cut back for the tick.
         solid=(('P', 0, 0, geo.clockwise_shell(geo.fillet_chain([(1, 1.75), (14.5, 1.75), (14.5, 3.33), (7.75, 7.15), (1, 3.33)],
                                                                 [1.25, 1.25, 0.5, 1, 0.5], True))),
-               ('P', 0, 0, geo.clockwise_shell(geo.fillet_chain([(1, 4.53), (7.75, 8.35), (14.5, 4.53), (14.5, 6.45), (6.15, 12.25), (1, 12.25)],
-                                                                [0.5, 2, 0.5, 0.75, 1, 2.75], True))),
+               ('P', 0, 0, geo.clockwise_shell(geo.fillet_chain([(1, 4.53), (7.75, 8.35), (14.5, 4.53), (14.5, 7), (5.5, 12.25), (1, 12.25)],
+                                                                [0.5, 2, 0.5, 0.75, 1, 2.5], True))),
                ('L', 1, 0, [(9.25, 12), (11.25, 14), (14.25, 10.25)])),
     )
     add('user-unassigned', 'upright',
         *_person(5.75, 2.5, 1.75, 9.75, legs=1),
-        ('L', 1, 0, [(10.75, 4.25), (14.25, 4.25)]),
-        pivots=[(8, 8), (12.5, 4.25)],
+        ('L', 1, 0, [(10.75, 4.5), (14.25, 4.5)]),
+        pivots=[(8, 8), (12.5, 4.5)],
     )
     # A portrait: the same bust held inside a frame, its shoulders ending in the wall.
     add('circle-user', 'disc', RING,
         ('K', 1, 0, [(8, 6.25), (2.25, 0)]),
         ('U', 0, 0, geo.circle_arc(8, 15.25, 4.5, 215, 325)),
         pivots=[(8, 8), (8, 6.25)],
-        solid=(RING, ('K', 1, 0, [(8, 6), (2.25, 0)]), ('Q', 0, 0, _bust_hole())),
+        solid=(RING, ('K', 1, 0, [(8, 5.5), (2.25, 0)]), ('Q', 0, 0, _bust_hole())),
     )
+    foot = degrees(asin(.75/3.5))  # where the shoulders reach the middle of the lower wall
     add('square-user', 'square',
         ('B', 0, 13, [(1.5, 1.5), (14.5, 1.5), (14.5, 14.5), (1.5, 14.5)]),
-        ('K', 1, 0, [(8, 6.25), (2.25, 0)]),
-        ('U', 0, 0, geo.circle_arc(8, 15.25, 4.5, 207, 333)),
-        pivots=[(8, 8), (8, 6.25)],
+        ('K', 1, 0, [(8, 6.5), (2.25, 0)]),
+        ('U', 0, 0, geo.circle_arc(8, 14.25, 3.5, 180+foot, 360-foot)),
+        pivots=[(8, 8), (8, 6.5)],
         solid=(('B', 0, 13, [(1.5, 1.5), (14.5, 1.5), (14.5, 14.5), (1.5, 14.5)]),
                ('K', 1, 0, [(8, 6), (2, 0)]),
                ('Q', 0, 0, geo.chain(geo.circle_arc(8, 13, 3.75, 180, 360), geo.line((11.75, 13), (4.25, 13)), closed=True))),
@@ -509,12 +484,12 @@ def draw(add):
     # The ring opens where the plus stands, as the square does for its own.
     add('smile-plus', 'disc',
         ('E', 0, 0, [(8, 8), (7, 7), (radians(8), radians(254))]),
-        ('K', 0, 0, [(5.625, 6.75), (1, 0)]),
-        ('K', 0, 0, [(9.875, 6.75), (1, 0)]),
-        ('U', 0, 0, geo.circle_arc(7.75, 8.5, 2.75, 25, 155)),
-        ('L', 1, 0, [(11.25, 3), (14.25, 3)]),
-        ('L', 1, 0, [(12.75, 1.5), (12.75, 4.5)]),
-        pivots=[(8, 8), (12.75, 3)],
+        ('K', 0, 0, [(5.75, 6.5), (1, 0)]),
+        ('K', 0, 0, [(10.25, 6.5), (1, 0)]),
+        ('U', 0, 0, geo.circle_arc(8, 8.25, 2.75, 25, 155)),
+        ('L', 1, 0, [(11.25, 3.25), (14.25, 3.25)]),
+        ('L', 1, 0, [(12.75, 1.75), (12.75, 4.75)]),
+        pivots=[(8, 8), (12.75, 3.25)],
     )
     # How far along: the arc done, and two dots of what is left.
     add('progress-ring', 'disc',

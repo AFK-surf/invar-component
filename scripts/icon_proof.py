@@ -13,9 +13,8 @@ sits from its optical middle. `--crowded` goes through the whole set and names t
 outlines with more small whites than 12 px can show. The last form cuts a native overview into numbered
 sheets and keeps the key in DIR/key.json, for a reader who has not seen the names.
 
-Needs numpy, OpenCV and shapely, like the other offline audits. The native render
-stays the reference: this one leaves out optical growth, and it skips the kinds
-only the oldest masters use.
+Needs numpy, OpenCV and shapely, like the other offline audits. The ink comes from
+`icon_draw.py`, which follows the renderer and can be held against a native picture.
 """
 import argparse
 import ast
@@ -30,55 +29,20 @@ import textwrap
 
 import cv2 as cv
 import numpy as np
-from shapely import LineString, Point, Polygon
-from shapely.ops import unary_union
+from shapely import Polygon
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_invar_icons as gen
 import icon_place
 import icon_quality as quality
+from icon_draw import drawn as ink
 
-KINDS = "PVBCKDALSGUTQE"
 HOLE = 1.2       # the least disc an enclosed white must take, in units of 16
 PIXEL = 16/12    # one pixel at 12 px: two or more whites under it and the drawing is a grey patch
 WHEELS = "bike", # rings with a fork that ends on the hub, so the white goes round it
 MASS = .3, .9    # solid share between line and silhouette: half of each reads as neither
 ZOOM, SUPER = 6, 4
 PEN = quality.PEN
-
-
-def flat(points, n=24):
-    return [quality.cubic(points[i:i+4], t/n) for i in range(0, len(points)-1, 3) for t in range(n)]+[points[-1]]
-
-
-def ink(runs, solid=False):
-    """The area a run of parts covers, or None when a kind is not known here."""
-    plates, drawn = Polygon(), []
-
-    def shell(area):
-        drawn.append(area if solid else area.difference(area.buffer(-PEN, 32)))
-    for op, _, _, pts in runs:
-        if op not in KINDS:
-            return None
-        if op == "P":
-            plates = plates.symmetric_difference(Polygon(flat(pts)).buffer(0))
-        elif op == "V":
-            shell(Polygon(flat(pts)).buffer(0))
-        elif op == "B":
-            shell(Polygon(pts))
-        elif op == "C":
-            shell(Point(pts[0]).buffer(pts[1][0], 32))
-        elif op in "KD":
-            drawn.append(Point(pts[0]).buffer(pts[1][0], 32))
-        elif op == "E":
-            (cx, cy), (r, _), (start, sweep) = pts[:3]  # the outside of the ring
-            drawn.append(LineString([(cx+(r-PEN/2)*math.cos(start+sweep*a/64), cy+(r-PEN/2)*math.sin(start+sweep*a/64)) for a in range(65)]).buffer(PEN/2, 32))
-        elif op == "A":
-            line = LineString(pts)
-            drawn.append(min((line.parallel_offset(PEN/2, side) for side in ("left", "right")), key=lambda x: x.length).buffer(PEN/2, 32))
-        else:
-            drawn.append(LineString(pts if op in "LSG" else flat(pts)).buffer(PEN/2, 32))
-    return unary_union([plates, *drawn])
 
 
 def holes(area, least=HOLE):
@@ -123,13 +87,12 @@ def judge(name, drawing):
         out += [f"{rule}: {e}" for e in getattr(quality, rule)(name, drawing)]
     for rule in ("air", "stand", "seam", "tips"):
         out += [f"{rule}: {e}" for e in getattr(quality, rule)(drawing)]
-    area = ink(drawing["parts"])
-    if area is not None:
-        out += [f"holes: a white under {HOLE:g} wide at {x:.1f},{y:.1f}" for x, y in holes(area)]
-        if small := crowded(area):
-            out.append(f"crowded: {len(small)} whites under one pixel at 12 px: draw fewer parts, each larger")
-        if MASS[0] < mass(area) < MASS[1]:
-            out.append(f"mass: {mass(area):.0%} of the outline is solid, neither a line drawing nor a silhouette")
+    area = ink(drawing)
+    out += [f"holes: a white under {HOLE:g} wide at {x:.1f},{y:.1f}" for x, y in holes(area)]
+    if small := crowded(area):
+        out.append(f"crowded: {len(small)} whites under one pixel at 12 px: draw fewer parts, each larger")
+    if MASS[0] < mass(area) < MASS[1]:
+        out.append(f"mass: {mass(area):.0%} of the outline is solid, neither a line drawing nor a silhouette")
     seat = icon_place.offset(drawing)
     if seat and any(seat[1]):
         out.append(f"seat: {seat[0][0]:+.2f},{seat[0][1]:+.2f} from the middle, move {seat[1][0]:+g},{seat[1][1]:+g}")
@@ -163,12 +126,11 @@ def sheet(art, columns=8):
     page = np.full((high*math.ceil(len(art)/columns), cell*columns), 255, np.uint8)
     for i, (name, drawing) in enumerate(art.items()):
         x, y = i % columns*cell, i//columns*high
-        for j, (runs, solid) in enumerate(((drawing["parts"], False), (drawing["solid"] or drawing["parts"], True))):
-            area = ink(runs, solid)
-            if area is not None:
-                page[y+6:y+6+side, x+6+j*(side+6):x+6+j*(side+6)+side] = picture(area, side)
-                if not j:
-                    page[y+6:y+22, x+cell-22:x+cell-6] = picture(area, 16)
+        for j in (0, 1):
+            area = ink(drawing, solid=bool(j))
+            page[y+6:y+6+side, x+6+j*(side+6):x+6+j*(side+6)+side] = picture(area, side)
+            if not j:
+                page[y+6:y+22, x+cell-22:x+cell-6] = picture(area, 16)
         cv.putText(page, name, (x+8, y+high-10), cv.FONT_HERSHEY_SIMPLEX, .4, 90, 1, cv.LINE_AA)
     return page
 
@@ -208,7 +170,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.crowded:
         close = {name: len(found) for name, drawing in gen.masters().items()
-                 if name not in WHEELS and (area := ink(drawing["parts"])) is not None and (found := crowded(area))}
+                 if name not in WHEELS and (found := crowded(ink(drawing)))}
         print("\n".join(f"{name}: {n} whites under one pixel at 12 px" for name, n in close.items()) or "no outline is crowded at 12 px")
         raise SystemExit(bool(close))
     if args.blind:

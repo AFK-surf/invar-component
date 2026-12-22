@@ -82,11 +82,13 @@ The bar is the calm of the best product icon sets, Linear's above all: an icon s
 | `tips`, `specks` | ink that ends in a point, a dot smaller than the pen |
 | `badges` | a plus under 3 units or a cross under 3.5, which close up at 12 px |
 | `weight` | a line in an outline that is thinner than the pen, also one that is drawn as a plate |
-| `pokes` | a line that runs so far into its frame that its round end comes out on the other side at the boldest pen |
+| `pokes` | a line that runs so far into its frame that its round end comes out on the other side at the boldest pen, or that enters it from outside and looks out as a nub in the white |
 | `slab`, `stature` | a heavy solid in an outline, an object too large or too small |
 | `loose_hinges`, `swells` | two hinges in one swing, a gesture without a mark to move, a mark that grows into its frame |
 
-Silhouette, flow and likeness stay a matter for the eye. `scripts/icon_proof.py` shows a draft in outline, solid and at 16 px before it enters the set, and with `--crowded` names every outline that closes up at 12 px. `scripts/icon_bench.py` compares a version with another and with a reference set at 10 to 20 px and lays out sheets for a blind reader. How a review round is run is in [skills/invar-icons/REVIEW.md](../skills/invar-icons/REVIEW.md).
+`scripts/icon_draw.py` draws an icon the way the renderer does, at any pen and filled, so that the tools measure what is seen: corners are round, slanted sides stand a little off the drawing, and a wall is thinner in the light setting. Given an overview sheet, it says which icons differ from it. `held` and `pokes` use the same wall.
+
+Silhouette, flow and likeness stay a matter for the eye. `scripts/icon_proof.py` shows a draft in outline, solid and at 16 px before it enters the set, and with `--crowded` names every outline that closes up at 12 px. `scripts/icon_space.py` measures how the white is shared out: nubs, pinched corners, cracks, marks off the middle of their white, rows nearer to the wall than to each other. `scripts/icon_bench.py` compares a version with another and with a reference set at 10 to 20 px and lays out sheets for a blind reader. How a review round is run is in [skills/invar-icons/REVIEW.md](../skills/invar-icons/REVIEW.md).
 
 ## Provenance and encoding
 

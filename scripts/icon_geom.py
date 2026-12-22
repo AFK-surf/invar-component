@@ -314,3 +314,14 @@ def spin(points, angle, about=(8, 8)):
     """Points of a pen line turned about a centre, in degrees."""
     c, s = cos(radians(angle)), sin(radians(angle))
     return [(about[0]+(x-about[0])*c-(y-about[1])*s, about[1]+(x-about[0])*s+(y-about[1])*c) for x, y in points]
+
+
+def barbs(x, y, across, up):
+    """The head of an arrow that comes round a circle: equal arms on the grid, so the line comes in halfway between them."""
+    return [(x+across, y), (x, y), (x, y+up)]
+
+
+def chase(r=5.5, sweep=140, arm=3):
+    """Two arcs chasing each other round the middle, half-turn symmetric, and the head of each."""
+    arcs = [circle_arc(8, 8, r, start, start+sweep) for start in (195, 15)]
+    return arcs, [barbs(*run[-1], side, side) for run, side in zip(arcs, (-arm, arm))]

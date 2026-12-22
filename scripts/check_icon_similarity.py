@@ -36,10 +36,10 @@ def constrained(name, drawing):
     if name == "history" and ops == "ELL":
         center,radius,arc = parts[0][3]
         arrow,hands = parts[1][3],parts[2][3]
-        if (center==(8,8) and radius==(7,7) and abs(abs(math.degrees(arc[1]))-300)<.01
+        if (center==(8,8) and radius==(7,7) and abs(abs(math.degrees(arc[1]))-295)<.01
                 and all(x<8 and y<8 for x,y in arrow) and hands[1]==(8,8)
                 and hands[0][0]==8 and hands[0][1]<8 and hands[2][0]>8 and hands[2][1]>8):
-            return "14-unit dial with a 60-degree opening, upper left return arrow and twelve/four hands"
+            return "14-unit dial with a 65-degree opening, upper left return arrow and twelve/four hands"
     if name == "status-alert" and ops == "KP" and parts[0][3]==[(8,8),(7,0)]:
         # The four diagonal arms have quarter-turn symmetry about the disk.
         points={(round(x-8,3),round(y-8,3)) for x,y in parts[1][3]}

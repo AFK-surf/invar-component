@@ -53,6 +53,25 @@ is one too many, however well known the thing is by it. So a basketball has thre
 Rows of pixels at 12 px are 1.33 units high, so a horizontal line centred on y = 8 falls between two of them and turns
 into two grey rows. Where a line may lie anywhere, try y = 7.25 or 8.75.
 
+### Joints and white
+
+White is drawn as carefully as ink. `python3 scripts/icon_space.py [names]` measures it; each line it prints is a question that
+needs an answer in a few words ("the home bar belongs at the bottom") or a mend.
+
+- A mark stands in the middle of the white it is seen in, not of the frame: under a calendar's band that is half a unit
+  higher than under none, and in the solid, where the band is parted by a slit, the field is another one.
+- Marks in a row are about as far from each other as from the wall. Two strokes in a mug go towards the middle.
+- White has a least width of about 1 unit, .75 at the narrowest. A frame of outer width w has w-3 inside, so a chimney,
+  a handle or a spout is 4 wide, not 3.
+- Lines meet at 45 to 90 degrees or run on as a tangent. A flat angle leaves a hump on one side and a needle of white on
+  the other.
+- A line that comes to a wall stops inside it, and one that slants goes further in, or the shoulder of its cap leaves a nick.
+  `held` takes care of ends that are a little short or a little long, at the wall as it is drawn with the lightest and the
+  boldest pen (`icon_draw.Wall`). The raw contour is no measure: its corners are sharp and its slanted sides lie elsewhere.
+- Lines inside a body either reach the wall or stay about 1.5 off it. Two that run into a pole of the shape pinch the white there.
+- Two filled plates never overlap in part: the overlap is filled even-odd and comes out white (`clash`). `join` them.
+- A round thing on a ground line sinks into it by one whole pen. Resting on it with a kiss, it leaves two needles.
+
 ## 3 Drawing
 
 A shard is a function `draw(add)` in `scripts/icon_shards/`. New objects go into the newest file.
@@ -143,6 +162,9 @@ pulses inside its own frame passed every measurement and looked broken.
 | "Why is this line thinner?" | a second weight of 1 for details, in the renderer and in the line helpers | one pen in `invar.pion`, `Line` in `icon_cut`; `weight` refuses the rest |
 | One line stays thick in the light setting and thin in the bold one | it was cut as a plate of a fixed width | `plates` inks a `Line` along its axis with the pen, so all lines grow and thin together. Look at the hairline and heavy sheets of every changed icon |
 | Bumps on the outside of a ring, often only in the bold setting | a line ran on into its frame and its end came through | `held` in `icon_place.py` ends it one unit deep; `pokes` measures at the boldest pen |
+| A round nub inside a ring, a step where a scallop meets the side | a line came from outside, ran through the wall and looked out | `held` ends it half a unit deep, also when the line is a bend; `pokes` reports the rest |
+| A hump on a corner and a needle of white beside a line | the line meets the wall at a flat angle | the drawing: 45 degrees or more, or a tangent; `icon_space.py` lists every corner of white under 36 degrees |
+| Plus, tick or face sits low | it was centred on the frame, not on the white it stands in | the drawing; `icon_space.py` measures the four margins |
 | Lines on an object crowd each other | too many of them for the pen | the drawing: three seams of a ball and not four, two rows of text and not three; `--crowded` names them |
 | Lines stop short of the wall in the light setting | they ended just inside the wall of the usual pen, and a lighter pen has a thinner wall | `held` in `icon_place.py` carries them on along their own line or circle |
 | Better at 20 px, worse at 12 | a change of weight was judged at one size only | a blind before-and-after at 12 and 20 px, then fewer parts where 12 px lost |

@@ -13,8 +13,8 @@ Construction helpers below compute points from proportions; no outline is copied
 """
 from math import cos, dist, hypot, pi, sin, sqrt, tan
 
-from icon_cut import HALO, SLASH, box, cut, disc, ease, grow, plates, poly, rail, rails, shell, trim
-from icon_geom import (belt, chain, circle_arc, clockwise_shell, concentric_clip,
+from icon_cut import HALO, SLASH, bar, box, cut, ease, grow, plates, poly, rail, rails, shell, trim
+from icon_geom import (barbs, belt, chain, chase, circle_arc, clockwise_shell, concentric_clip,
                        fillet_chain, line as segment, valley)
 
 _R2 = sqrt(2)
@@ -123,9 +123,9 @@ def _star(inner=0.47):
     return out
 
 
-def _pin(lean=45, cap=3.4, waist=2.1, guard=4.4, plate=7.7, gap=0.05, flare=2.3, reach=5.8):
+def _pin(lean=45, cap=3.4, waist=2.1, guard=4.4, plate=7.7, gap=0.25, flare=2.3, reach=5.6):
     """A push pin leaned onto the diagonal: a flat cap, a waist, a wide guard, and a needle
-    welded into the guard."""
+    that ends inside the wall of the guard at every pen."""
     body = [(8 - cap, 1.0), (8 + cap, 1.0), (8 + waist, 3.2), (8 + waist, plate - flare),
             (8 + guard, plate), (8 - guard, plate), (8 - waist, plate - flare), (8 - waist, 3.2)]
     needle = [(8.0, plate + gap), (8.0, plate + gap + reach)]
@@ -160,13 +160,12 @@ def _eraser(half=3.15, length=5.5, band=-0.9, top=12.6):
 
 
 def _thumb(down=False):
-    """A hand with its cuff, every turn a fillet on a straight-edged outline."""
-    hand = fillet_chain([(1, 6.35), (5.1, 6.35), (7.25, 3.65), (7.95, 0.9), (10.7, 0.9), (10.7, 6.3),
-                         (15.25, 6.3), (13.5, 14.6), (1, 14.6)],
-                        [1.5, 1.5, 1.5, 1.25, 1.5, 0.75, 2, 2, 1.5], True)
-    cuff = [(5.15, 7.0), (5.15, 13.85)]
-    hand = [(x + 0.125, y + 0.25) for x, y in hand]
-    cuff = [(x + 0.125, y + 0.25) for x, y in cuff]
+    """A hand with its cuff. The thumb is one slant from the cuff to its round end,
+    wide enough to keep a unit of white inside, and starts where the cuff's seam ends."""
+    hand = fillet_chain([(1, 6.5), (5.75, 6.5), (7.5, 1), (11.25, 1), (11.25, 6.5),
+                         (15.25, 6.5), (13.75, 14.75), (1, 14.75)],
+                        [1.5, 0.75, 1.75, 1.75, 0.75, 1.75, 2, 1.5], True)
+    cuff = [(5.25, 7.25), (5.25, 14)]
     if down:
         hand = [(x, 16 - y) for x, y in hand]
         cuff = [(x, 16 - y) for x, y in cuff]
@@ -207,38 +206,19 @@ def _pencil(tail=6.6, tip=-9.8, half=2.7, cone=5.0, band=3.5, box=(1.0, 1.0, 15.
 
 def _highlighter(half=2.6, head=1.95, end=6.4, shoulder=-0.6, front=-3.4, cut=-5.4, box=(1.0, 1.0, 15.0, 12.2)):
     """One-piece chisel marker: a broad barrel whose end tapers into the head, the head cut
-    on a slant so its writing edge faces the line below; one band marks the cap seam."""
+    on a slant so its writing edge faces the line below; one band marks the cap seam and
+    ends where the taper begins."""
     shell = _diag([(cut, head), (front, -head), (shoulder, -half), (end, -half), (end, half), (shoulder, half)])
-    band = _diag([(shoulder + 1.4, 1.0 - half), (shoulder + 1.4, half - 1.0)])
+    band = _diag([(shoulder + 0.75, 1.0 - half), (shoulder + 0.75, half - 1.0)])
     (shell,), (band,) = _fit([shell], [band], box, (1.0, 0.5))
     return shell, band
 
 
 def _fountain(w=3.5, tip=-8.4, widest=-1.6, neck=1.0, half=2.3, end=6.6):
     """A fountain-pen nib welded to its barrel, symmetric on the diagonal: the point opens
-    to a broad diamond, steps in at the collar, then runs on as a straight barrel. One slit
-    runs from the middle of the diamond to the point."""
+    to a broad diamond, steps in at the collar, then runs on as a straight barrel."""
     shell = _diag([(tip, 0.0), (widest, -w), (neck, -half), (end, -half), (end, half), (neck, half), (widest, w)])
-    slit = _diag([(tip + 2.1, 0.0), (widest + 0.2, 0.0)])
-    (shell,), (slit,) = _fit([shell], [slit])
-    return shell, slit
-
-
-def _chase(r=5.5, sweep=140, arm=2.6, inner=1.8):
-    """Two arcs chasing each other round a circle, each ending in a chevron, half-turn symmetric."""
-    arcs, heads = [], []
-    for start in (195, 15):
-        a0, a1 = start, start + sweep
-        arcs.append(_Bez(8 + r * cos(a0 * pi / 180), 8 + r * sin(a0 * pi / 180)).arc(8, 8, r, a0, a1).done())
-        t = a1 * pi / 180
-        tip = (8 + r * cos(t), 8 + r * sin(t))
-        back = (sin(t), -cos(t))
-        side = (cos(t), sin(t))
-        # The inner arm runs beside the arc it ends, so keep it shorter than the outer one.
-        lean = hypot(0.6, 1.0)
-        heads.append([(tip[0] + inner * (0.6 * back[0] - side[0]) / lean, tip[1] + inner * (0.6 * back[1] - side[1]) / lean), tip,
-                      (tip[0] + arm * (back[0] + side[0]) / _R2, tip[1] + arm * (back[1] + side[1]) / _R2)])
-    return arcs, heads
+    return _fit([shell])[0][0]
 
 
 def _spoke(a, b, r):
@@ -337,10 +317,10 @@ def draw(add):
         ('A', 0, 12, [(5.75, 15), (1, 15), (1, 10.25)]),
     )
     add('minimize', 'square',
-        ('T', 0, 0, _corner_path((5.75, 1.75), (5.75, 5.75), (1.75, 5.75), 1.5)),
-        ('T', 0, 0, _corner_path((14.25, 5.75), (10.25, 5.75), (10.25, 1.75), 1.5)),
-        ('T', 0, 0, _corner_path((10.25, 14.25), (10.25, 10.25), (14.25, 10.25), 1.5)),
-        ('T', 0, 0, _corner_path((1.75, 10.25), (5.75, 10.25), (5.75, 14.25), 1.5)),
+        ('T', 0, 0, _corner_path((5.75, 1.75), (5.75, 5.75), (1.75, 5.75), 1.5, 0)),
+        ('T', 0, 0, _corner_path((14.25, 5.75), (10.25, 5.75), (10.25, 1.75), 1.5, 0)),
+        ('T', 0, 0, _corner_path((10.25, 14.25), (10.25, 10.25), (14.25, 10.25), 1.5, 0)),
+        ('T', 0, 0, _corner_path((1.75, 10.25), (5.75, 10.25), (5.75, 14.25), 1.5, 0)),
     )
     add('redo', 'tray',
         ('L', 0, 0, [(10.75, 3.25), (14, 6.5), (10.75, 9.75)]),
@@ -351,16 +331,16 @@ def draw(add):
         ('Y', 0, 0, [(2, 6.5), (10, 10), (3.5, 3.5), (-1.5707963267948966, 3.141592653589793), (5, 13.5)]),
     )
     add('refresh', 'disc',
-        *[('T', 0, 0, arc) for arc in _chase()[0]],
-        *[('L', 0, 0, head) for head in _chase()[1]],
+        *[('T', 0, 0, arc) for arc in chase()[0]],
+        *[('L', 0, 0, head) for head in chase()[1]],
     )
     add('rotate-ccw', 'disc',
         ('E', 0, 0, [(8, 8), (7, 7), (2.5132741228718345, -5.15221195188726)]),
-        ('L', 0, 0, [(6.875, 6.25), (1.75, 5.25), (2.375, 1.875)]),
+        ('L', 0, 0, barbs(1.75, 5.25, 3.5, -3.5)),
     )
     add('rotate-cw', 'disc',
         ('E', 0, 0, [(8, 8), (7, 7), (0.6283185307179586, 5.15221195188726)]),
-        ('L', 0, 0, [(9.125, 6.25), (14.25, 5.25), (13.625, 1.875)]),
+        ('L', 0, 0, barbs(14.25, 5.25, -3.5, -3.5)),
     )
     add('reply', 'tray',
         ('L', 0, 0, [(5.0, 2.5), (1.75, 5.75), (5.0, 9.0)]),
@@ -398,10 +378,13 @@ def draw(add):
         ('L', 1, 0, [(11.25, 5), (14.25, 8), (11.25, 11)]),
     )
     # A dart on the diagonal; its fold runs from the tail notch towards the nose.
+    # Its contour is exact, so the fold ends inside the very wall that is drawn.
+    dart = poly([(15.5, 0.5), (10.25, 16.25), (6.25, 9.75), (-0.25, 5.75)], [1.75, 1, 1.5, 1])
     add('send', 'triangle',
-        ('B', 0, 6, [(14.75, 1.25), (10.25, 14.75), (7.0, 9.0), (1.25, 5.75)]),
-        ('G', 0, 0, [(7.6, 8.4), (10.25, 5.75)]),
+        *shell(0, dart),
+        ('G', 0, 0, [(6.5, 9.5), (10.25, 5.75)]),
         dx=1,
+        solid=(*shell(0, dart), ('Q', 0, 0, rail(bar((4.75, 11.25), (10.5, 5.5))[0], True))),
     )
     add('share', 'square',
         ('K', 0, 0, [(3.15, 8), (2, 0)]),
@@ -515,10 +498,10 @@ def draw(add):
     # The clip is a solid bar: an outlined one leaves a counter thinner than its wall.
     add('clipboard', 'upright',
         ('A', 0, 10, [(5.5, 2.5), (2.25, 2.5), (2.25, 15), (13.75, 15), (13.75, 2.5), (10.5, 2.5)]),
-        ('P', 0, 0, clockwise_shell(fillet_chain([(5, 1), (11, 1), (11, 4.5), (5, 4.5)], 1.25, True))),
-        solid=(('P', 0, 0, clockwise_shell(fillet_chain([(2.25, 2.5), (4, 2.5), (4, 5.5), (12, 5.5), (12, 2.5), (13.75, 2.5), (13.75, 15), (2.25, 15)],
+        ('P', 0, 0, clockwise_shell(fillet_chain([(5, 1), (11, 1), (11, 5), (5, 5)], 1.25, True))),
+        solid=(('P', 0, 0, clockwise_shell(fillet_chain([(2.25, 2.5), (4, 2.5), (4, 6), (12, 6), (12, 2.5), (13.75, 2.5), (13.75, 15), (2.25, 15)],
                                                         [1.5, 0, 1.5, 1.5, 0, 1.5, 2.5, 2.5], True))),
-               ('P', 0, 0, clockwise_shell(fillet_chain([(5, 1), (11, 1), (11, 4.5), (5, 4.5)], 1.25, True)))),
+               ('P', 0, 0, clockwise_shell(fillet_chain([(5, 1), (11, 1), (11, 5), (5, 5)], 1.25, True)))),
     )
     add('scissors', 'square',
         ('C', 0, 0, [(3.75, 3.75), (2.75, 0)]),
@@ -529,10 +512,10 @@ def draw(add):
     add('save', 'square',
         ('B', 0, 9, [(1.5, 1.5), (10.75, 1.5), (14.5, 5.25), (14.5, 14.5), (1.5, 14.5)]),
         ('Q', 0, 0, fillet_chain([(5, 13.5), (5, 9.5), (11, 9.5), (11, 13.5)], [0, 1.25, 1.25, 0])),
-        ('G', 0, 0, [(5.5, 5.25), (8.5, 5.25)]),
+        ('G', 0, 0, [(6.5, 5.75), (9.5, 5.75)]),
         solid=(('B', 0, 9, [(1.5, 1.5), (10.75, 1.5), (14.5, 5.25), (14.5, 14.5), (1.5, 14.5)]),
                ('Q', 0, 0, fillet_chain([(4.75, 9.25), (11.25, 9.25), (11.25, 16), (4.75, 16)], [1.25, 1.25, 0, 0], True)),
-               ('G', 0, 0, [(5.5, 5.25), (8.5, 5.25)])),
+               ('G', 0, 0, [(6.5, 5.5), (9.5, 5.5)])),
     )
     # A tapered pail closed by a light lid that overhangs it, with a small arch.
     add('trash', 'upright',
@@ -560,12 +543,12 @@ def draw(add):
         ('S', 1, 0, [(7.5, 13.5), (12.5, 13.5)]),
         hidden=(1,),
     )
+    # A slit to the point would leave two needles of white, so the nib shows its round hole.
     add('pen', 'square',
-        ('B', 0, 5, _fountain()[0]),
-        ('G', 0, 0, _fountain()[1]),
+        ('B', 0, 5, _fountain()),
+        ('K', 0, 0, [(6.25, 9.75), (1, 0)]),
         ('S', 1, 0, [(7.5, 13.5), (12.5, 13.5)]),
         hidden=(1,),
-        solid=(('B', 0, 5, _fountain()[0]), ('G', 0, 0, [(5, 11), _fountain()[1][1]])),
     )
     # The frame steps back and breaks open at its corner; one slim pen rises out of it.
     add('compose', 'square',
@@ -603,7 +586,7 @@ def draw(add):
         ('B', 0, 8, [(2.95, 1), (13.05, 1), (13.05, 15), (8, 12.67), (2.95, 15)]),
     )
     add('flag', 'square',
-        ('B', 0, 8, [(1, 1.5), (15, 1.5), (12.25, 6), (15, 10.5), (1, 10.5)]),
+        ('B', 0, 6, [(1, 1.5), (15, 1.5), (12.25, 6), (15, 10.5), (1, 10.5)]),
         ('L', 0, 0, [(1.75, 8), (1.75, 14.25)]),
         pivots=[(1.75, 14.25)],
     )
@@ -634,15 +617,15 @@ def draw(add):
     )
     add('delete-left', 'tray',
         ('B', 0, 8, [(1, 8), (6, 2), (15, 2), (15, 14), (6, 14)]),
-        ('G', 1, 0, [(8, 6.25), (11.5, 9.75)]),
-        ('G', 1, 0, [(8, 9.75), (11.5, 6.25)]),
-        pivots=[(8, 8), (9.75, 8)],
+        ('G', 1, 0, [(7.5, 6.25), (11, 9.75)]),
+        ('G', 1, 0, [(7.5, 9.75), (11, 6.25)]),
+        pivots=[(8, 8), (9.25, 8)],
     )
     add('copy-check', 'square',
         *rails(0, trim(rail(grow(back, -.75)[0], True), grow(front, HALO))), *shell(0, front),
-        ('G', 1, 0, [(7.75, 10.25), (9.25, 11.75), (12.25, 8.25)]),
+        ('G', 1, 0, [(8.25, 10.25), (9.5, 11.5), (11.75, 8.75)]),
         pivots=[(8, 8), (10, 10)],
-        solid=(*plates(0, ease(cut(back, grow(front)), .5)), ('V', 0, 0, rail(front[0], True)), ('G', 1, 0, [(7.75, 10.25), (9.25, 11.75), (12.25, 8.25)])),
+        solid=(*plates(0, ease(cut(back, grow(front)), .5)), ('V', 0, 0, rail(front[0], True)), ('G', 1, 0, [(8.25, 10.25), (9.5, 11.5), (11.75, 8.75)])),
     )
     link_a, link_b = _hooks(struck=True)
     add('link-off', 'tray',
@@ -651,12 +634,13 @@ def draw(add):
         SLASH,
     )
     # A strike would run along the collar and leave two sticks that cross.
-    # The cross takes a corner instead, and the collar gives way to it.
-    pin = ease(cut(poly(pin_body, .5), disc(12.5, 12.5, 4)), .25)
-    cross = [('L', 1, 0, [(10.75, 12.5 - s * 1.75), (14.25, 12.5 + s * 1.75)]) for s in (1, -1)]
-    add('pin-off', 'square', *shell(0, pin), ('L', 0, 0, pin_needle), *cross,
+    # The cross takes a corner instead, and the whole pin steps back from it.
+    pin_body, pin_needle = ([(1 + .88 * (x - 1), 1 + .88 * (y - 1)) for x, y in run] for run in (pin_body, pin_needle))
+    add('pin-off', 'square',
+        ('B', 0, 5, pin_body),
+        ('L', 0, 0, pin_needle),
+        *[('L', 1, 0, [(10.75, 12.5 - s * 1.75), (14.25, 12.5 + s * 1.75)]) for s in (1, -1)],
         pivots=[(8, 8), (12.5, 12.5)],
-        solid=(*plates(0, pin), ('L', 0, 0, pin_needle), *cross),
     )
     add('highlighter', 'square',
         ('B', 0, 5, _highlighter()[0]),
@@ -666,8 +650,8 @@ def draw(add):
         hidden=(1,),
     )
     add('crop', 'square',
-        ('T', 0, 0, _corner_path((4, 1.75), (4, 12), (14.25, 12), 1.5)),
-        ('T', 0, 0, _corner_path((1.75, 4), (12, 4), (12, 14.25), 1.5)),
+        ('T', 0, 0, _corner_path((4, 1.75), (4, 12), (14.25, 12), 1.5, 0)),
+        ('T', 0, 0, _corner_path((1.75, 4), (12, 4), (12, 14.25), 1.5, 0)),
     )
     add('undo-dot', 'tray',
         ('L', 0, 0, [(5.0, 2.75), (1.75, 6.0), (5.0, 9.25)]),
@@ -676,8 +660,8 @@ def draw(add):
         ('K', 0, 0, [(3.25, 13.0), (1.25, 0)]),
     )
     add('check-double', 'strip',
-        ('L', 0, 0, [(1.75, 8.5), (4.25, 11.25), (9, 4.75)]),
-        ('L', 1, 0, [(8.5, 11.25), (14.25, 4.75)]),
+        ('L', 0, 0, [(1.75, 8.5), (4.5, 11.25), (10, 4.75)]),
+        ('L', 1, 0, [(8.75, 11.25), (14.25, 4.75)]),
     )
     # Two names, one drawing: a list narrowing to what is left.
     add('list-filter', 'strip',

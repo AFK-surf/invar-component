@@ -129,21 +129,24 @@ def draw(add):
     )
     add('terminal', 'tray',
         ('B', 0, 11, [(1, 2), (15, 2), (15, 14), (1, 14)]),
-        ('G', 0, 0, [(5.5, 6.5), (7, 8), (5.5, 9.5)]),
-        ('G', 1, 0, [(9.25, 9.5), (11.25, 9.5)]),
-        pivots=[(8, 8), (10.25, 9.5)],
+        ('G', 0, 0, [(5, 6.5), (6.5, 8), (5, 9.5)]),
+        ('G', 1, 0, [(9, 9.5), (11, 9.5)]),
+        pivots=[(8, 8), (10, 9.5)],
     )
     # Body, head and legs. A seam down the back and feelers were four more
-    # strokes in a 7-unit shell.
-    head = ('P', 0, 0, shell(G.belt((8, 5.5, 3), (8 + sqrt(6), 5, 0.5), (8 - sqrt(6), 5, 0.5))))
+    # strokes in a 7-unit shell. The round head meets the back nearly square on,
+    # so no needle of white is left beside it, and the legs mirror each other.
+    def head(chin):
+        return C.common(C.disc(8, 5, 2.5), C.box(0, 0, 16, chin, 0))
     legs = [('L', 0, 0, [(8 + s * a, y), (8 + s * b, z)]) for s in (-1, 1)
-            for a, y, b, z in ((3.75, 8.25, 6.25, 6.5), (3.75, 10.75, 6.25, 10.75), (3.25, 12.75, 5.5, 14.25))]
+            for a, y, b, z in ((3.75, 8.25, 6.25, 6.5), (3.75, 10.25, 6.25, 10.25), (3.75, 12.25, 6.25, 14))]
     add('bug', 'square',
-        ('V', 0, 0, shell(G.stadium((8, 9.25), (8, 11), 4))), head, *legs,
-        solid=(head, *C.plates(0, C.ease(C.common(C.round_((8, 9.25, 4), (8, 11, 4)), C.box(0, 6.5, 16, 16, 0)), .25)), *legs),
+        ('V', 0, 0, shell(G.stadium((8, 9.25), (8, 11), 4))), *C.plates(0, C.ease(head(6.25), .25)), *legs,
+        solid=(*C.plates(0, C.ease(head(5.5), .5), C.ease(C.common(C.round_((8, 9.25, 4), (8, 11, 4)), C.box(0, 6.5, 16, 16, 0)), .25)), *legs),
     )
     # Git family: rings at the corners of the 14 frame, every connector
-    # welded into the rings it joins, so each drawing is one piece.
+    # welded into the rings it joins, so each drawing is one piece. The branch
+    # leaves the trunk half way: the white over it is the white under it.
     a, b, c, d = (3.25, 3.25), (12.75, 3.25), (3.25, 12.75), (12.75, 12.75)
     TRUNK = ('L', 0, 0, [(3.25, 3.25 + WELD), (3.25, 12.75 - WELD)])
     add('git-branch', 'square',
@@ -151,7 +154,7 @@ def draw(add):
         ('C', 0, 0, [c, (NODE, 0)]),
         ('C', 2, 0, [b, (NODE, 0)]),
         TRUNK,
-        ('U', 0, 0, G.fillet_chain([(12.75, 3.25 + WELD), (12.75, 9.25), (3.25, 9.25)], [2.0])),
+        ('U', 0, 0, G.fillet_chain([(12.75, 3.25 + WELD), (12.75, 8), (3.25, 8)], [2.0])),
     )
     # The request: the head on the right rises from its commit and turns
     # back towards the branch it targets, ending in an open arrow.
@@ -183,12 +186,12 @@ def draw(add):
         ('B', 0, 14, [(2, 4.75), (14, 4.75), (15, 15), (1, 15)]),
         ('L', 0, 0, [(8, 4.75), (8, 2.25)]),
         ('K', 0, 0, [(8, 2.25), (1.25, 0)]),
-        ('K', 1, 0, [(5.25, 9.875), (1.25, 0)]),
-        ('K', 2, 0, [(10.75, 9.875), (1.25, 0)]),
-        pivots=[(8, 8), (5.25, 9.875), (10.75, 9.875)],
+        ('K', 1, 0, [(5.75, 9.875), (1.25, 0)]),
+        ('K', 2, 0, [(10.25, 9.875), (1.25, 0)]),
+        pivots=[(8, 8), (5.75, 9.875), (10.25, 9.875)],
     )
     # Two hemispheres, each four circles joined where they cross, mirrored
-    # about the seam; one concentric fold in each half.
+    # about the seam; one concentric fold in the middle of each half.
     def brain():
         half = [(10.25, 3.75, 2.75), (11.75, 8, 3.25), (10.25, 12.25, 2.75)]
         lobes = half + [(16 - x, y, r) for x, y, r in reversed(half)]
@@ -199,8 +202,8 @@ def draw(add):
     add('brain', 'square',
         ('V', 0, 0, brain()),
         ('G', 0, 0, [(8, 2.75), (8, 13.25)]),
-        ('Q', 0, 0, G.circle_arc(3.75, 9.75, 1.75, -90, 0)),
-        ('Q', 0, 0, G.circle_arc(12.25, 9.75, 1.75, 180, 270)),
+        ('Q', 0, 0, G.circle_arc(4.25, 9.25, 1.25, -90, 0)),
+        ('Q', 0, 0, G.circle_arc(11.75, 9.25, 1.25, 180, 270)),
     )
     # Two pins a side. The die is one solid square: a ring there has no core.
     add('cpu', 'square',
@@ -211,16 +214,15 @@ def draw(add):
     )
     # A forged open-end spanner: a circular head with a round-bottomed jaw
     # slot at 45 degrees and a stadium handle, one closed outline.
-    def wrench(head=4.5, grip=2, jaw=1.75, tip=0.75, neck=1.5):
+    def wrench(head=5, grip=2.25, jaw=2, tip=1, neck=1.5, deep=2.5):
+        """A shallow jaw, so the white of the grip runs into the head without a needle on either side."""
         side = [((head - tip) ** 2 - (jaw + tip) ** 2) ** 0.5, jaw + tip]
         fork = -((head + neck) ** 2 - (grip + neck) ** 2) ** 0.5
         wheels = [(0, 0, head), (fork, grip + neck, -neck), (-7.5 * sqrt(2), 0, grip), (fork, -grip - neck, -neck),
-                  (0, 0, head), (side[0], -side[1], tip), (0.25, 0, -jaw), (*side, tip)]
+                  (0, 0, head), (side[0], -side[1], tip), (deep, 0, -jaw), (*side, tip)]
         u = 1 / sqrt(2)
-        return G.belt(*[(10.5 + (x + y) * u, 5.5 + (y - x) * u, r) for x, y, r in wheels])
-    add('wrench', 'square',
-        ('V', 0, 0, wrench()),
-    )
+        return G.belt(*[(10 + (x + y) * u, 6 + (y - x) * u, r) for x, y, r in wheels])
+    add('wrench', 'square', ('V', 0, 0, wrench()))
     # One square piece, left and bottom edges straight, a round tab from
     # the middle of the top and of the right edge, each standing a little
     # proud so its neck reads; corners all on one radius.
@@ -239,10 +241,11 @@ def draw(add):
         ('P', 1, 0, shell(star(12.75, 3.25, 1.75, 0.5))),
         pivots=[(6.5, 9.5), (12.9, 3.1)],
     )
-    # Each wave is held to its declared width, square ends included.
+    # Each wave is held to its declared width, square ends included. Dot and
+    # waves stand evenly apart.
     wifi = (
         ('E', 0, 14, [(8, 11.75), (8.75, 8.75), (-0.778 * pi, 0.556 * pi)]),
-        ('E', 0, 8.4, [(8, 11.75), (5.25, 5.25), (-0.778 * pi, 0.556 * pi)]),
+        ('E', 0, 8, [(8, 11.75), (5, 5), (-0.778 * pi, 0.556 * pi)]),
         ('K', 0, 0, [(8, 11.75), (1.25, 0)]),
     )
     add('wifi', 'strip', *wifi)
@@ -283,11 +286,12 @@ def draw(add):
         ('P', 1, 0, shell(star(11.25, 4.75, 3, 0.5))),
         ('P', 1, 0, shell(star(4, 3.25, 1.5, 0.5))),
     )
-    # The inner wave starts on the strike: what is left of it below is a crumb.
+    # The inner wave is wider than in `wifi`, so the white between it and the
+    # strike stays open.
     add('wifi-off', 'strip',
         # Each wave runs from the strike to its right end: what was left of it was a crumb.
         ('E', 0, 0, [(8, 11.75), (8.75, 8.75), (-0.63 * pi, 0.408 * pi)]),
-        ('E', 0, 0, [(8, 11.75), (5.25, 5.25), (-0.548 * pi, 0.326 * pi)]),
+        ('E', 0, 0, [(8, 11.75), (6, 6), (-0.581 * pi, 0.359 * pi)]),
         ('K', 0, 0, [(8, 12.25), (1.25, 0)]),
         ('Z', *SLASH[1:]),
     )
@@ -332,19 +336,20 @@ def draw(add):
         ('U', 0, 0, merge_arm(1)),
         ('U', 0, 0, merge_arm(-1)),
     )
+    # The plus takes the place and the size of the second commit.
     add('branch-plus', 'square',
         ('C', 0, 0, [a, (NODE, 0)]),
         ('C', 0, 0, [c, (NODE, 0)]),
         TRUNK,
-        ('U', 0, 0, G.fillet_chain([(3.25, 9.25), (12.5, 9.25), (12.5, 7.75)], [1.5])),
-        ('L', 1, 0, [(10.75, 3.5), (14.25, 3.5)]),
-        ('L', 1, 0, [(12.5, 1.75), (12.5, 5.25)]),
-        pivots=[(8, 8), (12.5, 3.5)],
+        ('U', 0, 0, G.fillet_chain([(3.25, 8.5), (12.75, 8.5), (12.75, 7.25)], [1.25])),
+        ('L', 1, 0, [(11.25, 3.25), (14.25, 3.25)]),
+        ('L', 1, 0, [(12.75, 1.75), (12.75, 4.75)]),
+        pivots=[(8, 8), (12.75, 3.25)],
     )
     add('network-off', 'square',
         ('K', 0, 0, [(8, 2.75), (1.75, 0)]),
         ('L', 0, 0, [(8, 2.75), (8, 8)]),
-        ('U', 0, 0, G.fillet_chain([(2.75, 13.25), (2.75, 8), (12.5, 8), (12.5, 9)], [1.75, .75])),
+        ('U', 0, 0, G.fillet_chain([(2.75, 13.25), (2.75, 8), (12.5, 8), (12.5, 9)], [1.75, 1])),
         ('K', 0, 0, [(2.75, 13.25), (1.75, 0)]),
         ('L', 1, 0, [(10.75, 10.75), (14.25, 14.25)]),
         ('L', 1, 0, [(10.75, 14.25), (14.25, 10.75)]),
@@ -361,17 +366,10 @@ def draw(add):
     add('backlog', 'disc', *[
         ('E', 0, 0, [(8, 8), (7, 7), (q * pi / 3 - 0.32, 0.64)]) for q in range(6)
     ])
-    cyc = []
-    for q in (0, 1):
-        a0 = 0.11 * pi + q * pi
-        sweep = 0.78 * pi
-        end = a0 + sweep
-        tip = (8 + 5.75 * cos(end), 8 + 5.75 * sin(end))
-        cyc += [('E', 0, 0, [(8, 8), (6.5, 6.5), (a0, sweep)]),
-                ('L', 0, 0, chevron_at(tip, end + pi / 2, 2.25, 0.7))]
     # A centre dot tells the cycle from refresh.
     add('cycle', 'disc',
-        *cyc,
+        *[('T', 0, 0, arc) for arc in G.chase()[0]],
+        *[('L', 0, 0, head) for head in G.chase()[1]],
         ('K', 0, 0, [(8, 8), (1.0, 0)]),
     )
     # A funnel narrowing to a spout, and what passes through below it.
@@ -426,10 +424,11 @@ def draw(add):
     # An office block: two rows of three windows and an arched door cut
     # into its base.
     # An office block: two pairs of windows over an open door.
-    # A tower and the wing beside it. Its floors are the only marks.
+    # A tower and the wing beside it. Its floors are the only marks. The wing's
+    # ground line runs on under the tower and fills the notch at its round corner.
     add('workspace', 'upright',
         ('B', 0, 8, [(1.5, 1), (10, 1), (10, 15), (1.5, 15)]),
-        ('A', 0, 8, [(9.25, 6.25), (14.5, 6.25), (14.5, 15), (9.25, 15)]),
+        ('A', 0, 8, [(9.25, 6.25), (14.5, 6.25), (14.5, 15), (5, 15)]),
         *[('G', 0, 0, [(5, y), (6.5, y)]) for y in (4.75, 8, 11.25)],
         solid=(('B', 0, 8, [(1.5, 1), (9.25, 1), (9.25, 15), (1.5, 15)]),
                ('B', 0, 6, [(10.25, 6.25), (14.5, 6.25), (14.5, 15), (10.25, 15)]),
@@ -451,8 +450,8 @@ def draw(add):
         ('F', 0, 0, joined(G.line((4.75, 14.25), (4.75, 11.75)), G.circle_arc(8, 11.75, 3.25, 180, 360), G.line((11.25, 11.75), (11.25, 14.25)), closed=False)),
         ('K', 1, 0, [(3, 6.5), (1.75, 0)]),
         ('K', 2, 0, [(13, 6.5), (1.75, 0)]),
-        ('T', 1, 0, joined(G.line((1.75, 14.25), (1.75, 12.25)), G.circle_arc(3.75, 12.25, 2, 180, 240), closed=False)),
-        ('T', 2, 0, joined(G.circle_arc(12.25, 12.25, 2, 300, 360), G.line((14.25, 12.25), (14.25, 14.25)), closed=False)),
+        ('T', 1, 0, joined(G.line((1.75, 14.25), (1.75, 12.25)), G.circle_arc(3.75, 12.25, 2, 180, 230), closed=False)),
+        ('T', 2, 0, joined(G.circle_arc(12.25, 12.25, 2, 310, 360), G.line((14.25, 12.25), (14.25, 14.25)), closed=False)),
     )
     add('target', 'disc',
         ('C', 0, 0, [(8, 8), (6.0, 0)]),
