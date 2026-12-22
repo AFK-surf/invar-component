@@ -216,6 +216,8 @@ the same mistakes in an app, in every look.
       hand pointer only on a link (`CURSOR_ON_STATIC`).
 - [ ] Every side that differs from the one across from it is said as a start or an end (`padding_logical`,
       `margin_logical`, `over_logical`), and what is only read left to right says `reads_ltr` once at its own root (`LOGICAL_SIDES`).
+- [ ] Nothing asks which way it reads: what slides goes `slid_along` from its start, a hand's place through
+      `span_from_start`, an arrow key through `direction_step`; a glyph is named as it is left to right (`ONE_DIRECTION`).
 - [ ] Every directional or asymmetric glyph in a disc or a square says its decision (`optical=.Auto`, `.Off` or
       `.Measured(...)`), by the boundaries below; never `Auto` with a hand nudge on top; no local `dx` / `dy`
       (`OPTICAL_DISC_MISSING`, `OPTICAL_AUTO_STACKED`, `OPTICAL_LITERAL_DX`; `assert_aligned` `optical-overcomp`). Every asymmetric glyph+words or words+glyph/close/chevron capsule, button, chip, tab,
