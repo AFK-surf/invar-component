@@ -1,0 +1,692 @@
+///| A column of lines whose heights are known without laying any out (a sidebar's rows and titles, a tree's): where each
+///| stands is worked out (`LineTable`), and only the lines in sight are nodes, however many it holds. It scrolls, and as
+///| a person's act folds or opens some, those in sight before and after go together, each to its place.
+///|
+///| Where every line is drawn is worked out in one place, from numbers alone (`lines_go`): what is drawn now and what is
+///| to be in sight, one right at the foot of another, all on one spring, so whatever comes meanwhile (another act, a
+///| scroll however far, other lines) no two are ever over each other nor apart. The column looks at what turned once
+///| a change (`LineColumn::sees`), puts it there once (`LineColumn::applies`); a line's node only reads where it is
+///| (`LineMove`). Nothing is laid out on a frame of the way, and at rest it holds what is in sight.
+///|
+///| What holds it says which lines there are and how tall each stands (`table`), and what each looks like (`row`).
+
+import "desktop_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| How the keys go along a column, one stop of Tab: each line's own key (`key`) and the line of one (`find`, `-1`: none
+///| now), whether a line may be come to (`takes`), the line one is folded under (`up`, `-1`: none), and the line chosen
+///| (`chosen_at`, `-1`: none) with the word that says which (`chosen`).
+pub struct LineKeys {
+  pub key : (Int) -> String
+  pub find : (String) -> Int
+  pub takes : (Int) -> Bool
+  pub up : (Int) -> Int
+  pub chosen : () -> String
+  pub chosen_at : () -> Int
+}
+
+///| The stop of Tab: `on` the key of the line the keys were last on (`""`: the chosen one's), which line that is or was
+///| (`raw`), and the line it is on now (`to`: the nearest that shows, `-1`: none), with its key.
+#derive(Eq)
+struct LineStop {
+  on : String
+  raw : Int
+  to : Int
+  key : String
+}
+
+///| A line as its node is told it: which it is, where it stands (`tall` `0`: folded away) and what it is.
+#derive(Eq)
+pub struct LineAt[T] {
+  pub at : Int
+  pub top : Double
+  pub tall : Double
+  pub of : T
+}
+
+///| A line that is a node, as the column holds it: its own key, which it is, where it stands and how tall; what it is to
+///| set out from, worked out and not put there yet; and the ways it is drawn on, how far off its place (`y`) and how
+///| much taller than it stands (`h`). Its node only reads these.
+struct LineMove {
+  key : String
+  mut i : Int
+  mut top : Double
+  mut tall : Double
+  mut from : Option[LineDrawn]
+  y : motion::NodeWay
+  h : motion::NodeWay
+}
+
+///| The line as it is drawn at `t`.
+fn LineMove::drawn(self : LineMove, t : Double) -> LineDrawn {
+  match self.from {
+    Some(d) => LineDrawn::{ ..d, i: self.i }
+    None => LineDrawn::{
+      i: self.i,
+      y: self.top + self.y.value_at(t),
+      yv: self.y.speed_at(t),
+      h: self.tall + self.h.value_at(t),
+      hv: self.h.speed_at(t),
+    }
+  }
+}
+
+///| What a column last saw: its table, the counts of the acts and of the changes of its lines, how far it is scrolled in
+///| how tall a room, the keys' line, and how often it was told to look again.
+struct LineSeen {
+  table : LineTable
+  act : Int
+  data : Int
+  at : Double
+  room : Double
+  stop : Int
+  again : Int
+}
+
+///| A column of lines (`lines_in`).
+pub struct LineColumn {
+  priv table : signals::Computed[LineTable]
+  ///| The lines there are, by their count of changes: a table of others tells nothing of where these stood.
+  priv data : () -> Int
+  ///| The state an act changes, by its count of changes (`0`: as it began).
+  priv act : () -> Int
+  ///| The room left under the last line, and the tempo an act goes on.
+  priv pad : () -> Double
+  priv motion : desktop_tokens::Motion
+  ///| How the keys go along it, the line they were last on, its stop of Tab, and what of each line takes them.
+  priv keys : LineKeys
+  priv on : signals::Signal[String]
+  priv stop : signals::Computed[LineStop]
+  priv is_stop : signals::Ref[(String) -> Bool]
+  priv targets : Map[String, view::View]
+  ///| How far it is scrolled.
+  pub scroll : view::Scroll
+  ///| What shows it; how much wider that is drawn than it is laid out.
+  priv area : signals::Ref[Option[view::View]]
+  priv wide : signals::Ref[(view::View) -> Double]
+  ///| Told to look again: a way over (what is out of sight let go), or what shows it laid out taller.
+  priv again : signals::Signal[Int]
+  ///| What it last saw; the lines that are nodes, in order; and the keys' line where it is not in sight, a node still.
+  priv mut seen : LineSeen
+  priv mut moves : Array[LineMove]
+  priv mut apart : Option[LineMove]
+  ///| How far it is to be scrolled, not put there yet.
+  priv mut to : Option[Double]
+  ///| Whether the chosen line is to be brought into sight (`Some(true)`: gliding), and its last glide: when it ends, and where.
+  priv mut brings_chosen : Option[Bool]
+  priv mut glide : (Double, Double)
+  ///| When its way is over (`lines_not_put`: not put there yet), what lets that moment go, and the spring it is on.
+  priv mut ends : Double
+  priv mut off : () -> Unit
+  priv mut spec : motion::Spec
+  ///| The line to stand still for the next act (`-1`: the first in sight).
+  priv mut still : Int
+  ///| The key of the line that has the focus (`""`: none).
+  priv mut focus : String
+}
+
+///| `LineColumn::ends` of a way worked out and not put there yet: later than any moment.
+let lines_not_put : Double = 1.0e300
+
+///| A column of the lines `table` places, `pad` left under the last, going on `motion` (its quicker exit as it comes back
+///| to how it began) as `act` turns (a count of the changes a person's acts make, `0` as it began); `data`: a count of the
+///| changes of which lines there are; `keys`: how the keys go along it.
+pub fn LineColumn::new(
+  table~ : () -> LineTable,
+  data~ : () -> Int,
+  act~ : () -> Int,
+  pad~ : () -> Double = fn() { 0.0 },
+  motion~ : desktop_tokens::Motion = desktop_tokens::Motion::Medium,
+  keys~ : LineKeys,
+) -> LineColumn {
+  let table = signals::computed_ref(fn(_last) { table() }, loc="lines table")
+  let on = signals::signal("")
+  let stop = signals::computed_ref(fn(last : Option[LineStop]) {
+    lines_stop(keys, table.get(), data(), on.get(), last)
+  }, loc="lines stop")
+  LineColumn::{
+    table,
+    data,
+    act,
+    pad,
+    motion,
+    keys,
+    on,
+    stop,
+    is_stop: signals::ref_new(fn(_k) { false }),
+    targets: Map::new(),
+    scroll: view::Scroll::new(),
+    area: signals::ref_new(None),
+    wide: signals::ref_new(fn(_v) { 0.0 }),
+    again: signals::signal(0),
+    seen: LineSeen::{ table: table.untracked(), act: signals::untracked(act), data: signals::untracked(data), at: 0.0, room: 0.0, stop: -1, again: -1 },
+    moves: [],
+    apart: None,
+    to: None,
+    brings_chosen: None,
+    glide: (-1.0, 0.0),
+    ends: 0.0,
+    off: fn() { () },
+    spec: motion.enter(),
+    still: -1,
+    focus: "",
+  }
+}
+
+///| The stop of Tab in `t` for the line of key `on` (`last`: as it was before, of the lines there were): that line, or
+///| where it was once it is gone; folded away, what it is folded under; else the nearest that may be come to, below first.
+fn lines_stop(k : LineKeys, t : LineTable, _data : Int, on : String, last : Option[LineStop]) -> LineStop {
+  let n = t.length()
+  let found = if on == "" { -1 } else { (k.find)(on) }
+  let raw = if found >= 0 {
+    found
+  } else if on != "" && last is Some(l) && l.on == on && l.raw >= 0 {
+    if l.raw < n { l.raw } else { n - 1 }
+  } else {
+    (k.chosen_at)()
+  }
+  let to = lines_shown_for(k, t, raw)
+  LineStop::{ on, raw, to, key: if to >= 0 { (k.key)(to) } else { "" } }
+}
+
+///| Line `i` stands where it is on the screen for the act about to be told.
+pub fn LineColumn::stays(self : LineColumn, i : Int) -> Unit {
+  self.still = i
+}
+
+///| How tall what shows it is (`0`: not laid out yet).
+fn LineColumn::room(self : LineColumn) -> Double {
+  match self.area.v {
+    Some(a) if a.was_placed() => a.placed_now().3
+    _ => 0.0
+  }
+}
+
+///| `at` as far as the column of `t` scrolls in a room so tall.
+fn LineColumn::within(self : LineColumn, t : LineTable, at : Double, room : Double) -> Double {
+  let most = t.total + signals::untracked(self.pad) - room
+  let at = if at > most { most } else { at }
+  if at > 0.0 { at } else { 0.0 }
+}
+
+///| What turned looked at, once a change (followed): the lines that are to be nodes, where each goes and what it sets
+///| out from, put there by `applies` after it. Looked at again before that, it comes out the same.
+fn LineColumn::sees(self : LineColumn, area : view::View) -> Unit {
+  let was = self.seen
+  let win = area.window_h()
+  let room = self.room()
+  let drawn_at = self.scroll.drawn_now()
+  let now = LineSeen::{
+    table: self.table.get(),
+    act: (self.act)(),
+    data: (self.data)(),
+    at: self.to.unwrap_or(drawn_at),
+    // (not laid out yet: no taller than its window)
+    room: if room > 0.0 { room } else { win },
+    stop: self.stop.get().to,
+    again: self.again.get(),
+  }
+  let t = now.table
+  let placed = !physical_equal(t, was.table)
+  if !placed && now.act == was.act && now.data == was.data && now.at == was.at && now.room == was.room && now.stop == was.stop && now.again == was.again {
+    return
+  }
+  let moment = area.cause_at()
+  let acted = now.act != was.act
+  let going = moment < self.ends
+  // (an act said outside a transition is there at once, whatever was on its way: so is the room round the column)
+  let goes = self.moves.length() > 0 &&
+  !signals::untracked(ui::reduced_motion) &&
+  (if acted { area.transition_gate() } else { going })
+  // (as each is drawn till now, and how much is empty over and under them)
+  let drawn : Array[LineDrawn] = []
+  let mut blank = (0.0, 0.0)
+  if goes {
+    for m in self.moves {
+      drawn.push(m.drawn(moment))
+    }
+    let (a, b) = (drawn[0], drawn[drawn.length() - 1])
+    let (over, under) = (a.y - was.at, was.at + was.room - b.y - b.h)
+    blank = (if over > 0.0 { over } else { 0.0 }, if under > 0.0 { under } else { 0.0 })
+  }
+  // (each line that is a node, by which it is now; the one to stand still, before and now: the one said, else the first
+  // in sight; as others come, go and change places the one in sight that goes the least of those there yet, so that none
+  // goes with one sent elsewhere, and only with all of them gone the nearest made beside them; at the top none does:
+  // there they come in)
+  let said = if acted { self.still } else { -1 }
+  let mut still = (-1, -1)
+  let mut least = 1.0e300
+  if acted {
+    self.still = -1
+    if now.data == was.data {
+      let first = was.table.between(now.at, now.at + 1.0).0
+      let i = if said >= 0 {
+        said
+      } else if now.at > 0.0 && first < was.table.shown.length() {
+        was.table.shown[first]
+      } else {
+        -1
+      }
+      still = (i, i)
+    }
+  }
+  let held = self.moves.copy()
+  if self.apart is Some(m) {
+    held.push(m)
+  }
+  let by : Map[Int, LineMove] = Map::new()
+  let stood : Map[Int, Double] = Map::new()
+  for m in held {
+    if now.data != was.data {
+      let i = signals::untracked(fn() { (self.keys.find)(m.key) })
+      if i >= 0 && t.talls[i] > 0.0 {
+        let (top, tall) = (was.table.tops[m.i], was.table.talls[m.i])
+        let goes = if m.i == said {
+          -1.0
+        } else if now.at <= 0.0 || tall <= 0.0 || self.apart is Some(a) && a.i == m.i {
+          least
+        } else {
+          lines_strays(top, tall, t.tops[i], now.at, was.room)
+        }
+        if goes < least {
+          least = goes
+          still = (m.i, i)
+        }
+      }
+      m.i = i
+    }
+    if m.i >= 0 {
+      by.set(m.i, m)
+      stood.set(m.i, m.tall)
+    }
+  }
+  // (scrolled so that the line that stands still does, never past the column's end)
+  let to = if still.0 >= 0 && still.1 >= 0 { now.at + t.tops[still.1] - was.table.tops[still.0] } else { now.at }
+  let to = if placed { self.within(t, to, now.room) } else { to }
+  if to != now.at {
+    self.to = Some(to)
+  }
+  let (a, b) = t.between(to, to + now.room)
+  let spare = desktop_tokens::lines_spare
+  let a = if a > spare { a - spare } else { 0 }
+  let b = if b + spare < t.shown.length() { b + spare } else { t.shown.length() }
+  let out = if goes {
+    let there : Array[LineDrawn] = []
+    for n, m in self.moves {
+      if m.i >= 0 {
+        there.push(LineDrawn::{ ..drawn[n], i: m.i, y: drawn[n].y + to - now.at })
+      }
+    }
+    lines_in_order(there)
+    lines_go(t, fn(i) {
+      if now.data == was.data { was.table.talls[i] } else { stood.get(i).unwrap_or(t.talls[i]) }
+    }, lines_near(there, to, now.room), (a, b), to, now.room, blank, desktop_tokens::lines_past(self.motion))
+  } else {
+    None
+  }
+  // (its node bound to it as it was made: the same line keeps it as long as it is one)
+  let holds = fn(i : Int, top : Double, tall : Double, from : Option[LineDrawn]) -> LineMove {
+    let m = match by.get(i) {
+      Some(m) => m
+      None => {
+        let key = signals::untracked(fn() { (self.keys.key)(i) })
+        LineMove::{ key, i, top, tall, from: None, y: motion::NodeWay::new(0.0), h: motion::NodeWay::new(0.0) }
+      }
+    }
+    m.top = top
+    m.tall = tall
+    m.from = from
+    m
+  }
+  let rests = fn(i : Int) -> LineMove {
+    let (y, h) = (t.tops[i], t.talls[i])
+    holds(i, y, h, if going { Some(LineDrawn::{ i, y, yv: 0.0, h, hv: 0.0 }) } else { None })
+  }
+  let moves : Array[LineMove] = []
+  match out {
+    Some(of) => {
+      for g in of {
+        moves.push(holds(g.i, g.top, g.tall, Some(g.from)))
+      }
+      if acted {
+        self.spec = if now.act == 0 { self.motion.exit() } else { self.motion.enter() }
+      }
+      self.ends = lines_not_put
+    }
+    None => {
+      for k = a; k < b; k = k + 1 {
+        moves.push(rests(t.shown[k]))
+      }
+      self.ends = 0.0
+    }
+  }
+  self.moves = moves
+  // (looked for among those alone, never where it was kept till now)
+  self.apart = None
+  if now.stop >= 0 && self.found(now.stop) is None {
+    self.apart = Some(rests(now.stop))
+  }
+  self.seen = LineSeen::{ ..now, at: to }
+  // (the chosen line's place another while it is glided to: on to where it is now)
+  if placed && self.gliding() && self.brings_chosen is None {
+    self.brings_chosen = Some(true)
+  }
+  if going || goes || to != now.at || self.focus != "" || self.brings_chosen is Some(_) {
+    signals::after_flush(fn() { self.applies() })
+  }
+}
+
+///| Line `i` among those that are nodes.
+fn LineColumn::found(self : LineColumn, i : Int) -> Option[LineMove] {
+  for m in self.moves {
+    if m.i == i {
+      return Some(m)
+    }
+  }
+  match self.apart {
+    Some(m) if m.i == i => Some(m)
+    _ => None
+  }
+}
+
+///| What a change comes to, put there after it, in this order: how far it is scrolled, each line on its way, the end of
+///| that; the focus of a line folded away or gone, to the column's stop; and the line chosen brought into sight. Again
+///| after the same change, it does nothing.
+fn LineColumn::applies(self : LineColumn) -> Unit {
+  guard self.area.v is Some(area) && area.alive() else { return }
+  if self.to is Some(to) {
+    if to != signals::untracked(fn() { self.scroll.drawn_now() }) {
+      signals::batch(fn() { self.scroll.put(to) })
+    }
+    // (only now: told by that and before the column is laid out as tall as it comes to, `sees` goes by this)
+    self.to = None
+  }
+  let mut ends = 0.0
+  let sets = fn(way : motion::NodeWay, off : Double, speed : Double) {
+    way.put(off)
+    if off != 0.0 || speed != 0.0 {
+      desktop_tokens::go_way(way, area, 0.0, self.spec, velocity=speed, lands=false, gives=false)
+      ends = if way.ends_at() > ends { way.ends_at() } else { ends }
+    }
+  }
+  let held = self.moves.copy()
+  if self.apart is Some(m) {
+    held.push(m)
+  }
+  for m in held {
+    if m.from is Some(d) {
+      m.from = None
+      sets(m.y, d.y - m.top, d.yv)
+      sets(m.h, d.h - m.tall, d.hv)
+    }
+  }
+  if self.ends == lines_not_put || self.ends == 0.0 {
+    (self.off)()
+    self.off = fn() { () }
+  }
+  if self.ends == lines_not_put {
+    self.ends = ends
+    let over = fn() { self.again.set(self.again.untracked() + 1) }
+    if ends > area.cause_at() {
+      self.off = area.at_moment(ends, over, every=true)
+    } else {
+      over()
+    }
+  }
+  if self.focus != "" {
+    let key = self.focus
+    let stands = self.stands(key)
+    if !stands {
+      self.focus = ""
+    }
+    if area.tree.focused_now().0 is None || (!stands && area.has_focus_within()) {
+      self.focuses(if stands { key } else { self.stop.untracked().key }, shows=!stands && self.brings_chosen is None)
+    }
+  }
+  if self.brings_chosen is Some(glides) {
+    self.brings_chosen = None
+    self.brings(self.chosen_shown(), glides~)
+  }
+}
+
+///| Whether it is on the glide `brings` last sent it on.
+fn LineColumn::gliding(self : LineColumn) -> Bool {
+  self.scroll.glides_till() is Some(till) && till == self.glide.0
+}
+
+///| The line that shows for the one chosen (`-1`: none).
+fn LineColumn::chosen_shown(self : LineColumn) -> Int {
+  signals::untracked(fn() {
+    let i = (self.keys.chosen_at)()
+    if i >= 0 { lines_shown_for(self.keys, self.table.get(), i) } else { -1 }
+  })
+}
+
+///| Whether the line of `key` is one the keys may be on.
+fn LineColumn::stands(self : LineColumn, key : String) -> Bool {
+  signals::untracked(fn() {
+    let i = (self.keys.find)(key)
+    i >= 0 && self.table.get().talls[i] > 0.0 && (self.keys.takes)(i)
+  })
+}
+
+///| Line `i` in sight: where it is not whole, scrolled so far that it is, and as much as it is tall past it; gliding
+///| there (`glides`) or there at once. `room`: how tall what shows it is, where that is laid out only now.
+pub fn LineColumn::brings(self : LineColumn, i : Int, glides~ : Bool, room~ : Double = self.room()) -> Unit {
+  let t = self.table.untracked()
+  guard i >= 0 && i < t.length() && room > 0.0 else { return }
+  // (as it glides: gliding on, from where it comes to; at once, no further than where it is)
+  let going = self.gliding()
+  let at = if glides && going { self.glide.1 } else { self.to.unwrap_or(signals::untracked(fn() { self.scroll.drawn_now() })) }
+  let tall = t.talls[i]
+  let to = if t.tops[i] < at {
+    t.tops[i] - tall
+  } else if t.tops[i] + tall > at + room {
+    t.tops[i] + 2.0 * tall - room
+  } else if going && !glides {
+    at
+  } else {
+    return
+  }
+  let to = self.within(t, to, room)
+  if glides {
+    // (a glide goes no further than the column is laid out tall as it sets out: laid out first as this change leaves it;
+    // told as one, here and wherever it is put: a glide it stops is not looked at where that had set out from)
+    if self.area.v is Some(area) {
+      let _ = area.laid_window_now()
+    }
+    signals::batch(fn() { self.scroll.spring_to(to) })
+    self.glide = (self.scroll.glides_till().unwrap_or(-1.0), to)
+  } else {
+    // (over what the same change was to put it at)
+    self.to = if self.to is Some(_) { Some(to) } else { None }
+    signals::batch(fn() { self.scroll.put(to) })
+  }
+}
+
+///| The keys to line `i`: made where it is not, brought into sight, then given the focus.
+pub fn LineColumn::goes_to(self : LineColumn, i : Int) -> Unit {
+  guard i >= 0 else { return }
+  let key = signals::untracked(fn() { (self.keys.key)(i) })
+  self.on.set(key)
+  self.brings(i, glides=false)
+  signals::after_flush(fn() { self.focuses(key) })
+}
+
+///| The focus to the line of `key`, where it is made, and that into sight; not `shows`: wherever it is.
+fn LineColumn::focuses(self : LineColumn, key : String, shows~ : Bool = true) -> Unit {
+  if self.targets.get(key) is Some(v) && v.alive() {
+    if !shows {
+      let _ = v.tree.focus_to(Some(v.id()), visible=true, show_in_sight=false)
+    }
+    let _ = v.ask_focus(visible=true)
+  }
+}
+
+///| The keys along the column from the line they are on: ↑ ↓ to the next that takes them, Home and End to its ends.
+///| Whether `code` is one of these.
+pub fn LineColumn::walks(self : LineColumn, code : Int) -> Bool {
+  let k = self.keys
+  let t = self.table.untracked()
+  let on = self.stop.untracked().to
+  let to = signals::untracked(fn() { if code == ui::key_code_down {
+    t.walked(on + 1, true, k.takes)
+  } else if code == ui::key_code_up {
+    t.walked(on - 1, false, k.takes)
+  } else if code == ui::key_code_home {
+    t.walked(0, true, k.takes)
+  } else if code == ui::key_code_end {
+    t.walked(t.length() - 1, false, k.takes)
+  } else {
+    -2
+  } })
+  if to == -2 {
+    return false
+  }
+  if to >= 0 && to != on {
+    self.goes_to(to)
+  }
+  true
+}
+
+///| `v`, in the node of `line`, takes its keys: Tab stops on it as the column's stop is its; the focus on it followed.
+///| `more`: its other keys.
+pub fn LineColumn::takes_keys[T](self : LineColumn, v : view::View, line : signals::Signal[LineAt[T]], more~ : (Int) -> Bool = fn(_code) { false }) -> Unit {
+  let key = signals::untracked(fn() { (self.keys.key)(line.get().at) })
+  self.targets.set(key, v)
+  let _ = v.owns(fn() {
+    if self.targets.get(key) is Some(w) && w.id() == v.id() {
+      self.targets.remove(key)
+    }
+  })
+  let _ = v.tab_stop(view::Live::By(fn() { (self.is_stop.v)(key) }))
+  // (made anew, it has the focus only as `applies` gives it back)
+  v.reacts(fn() { v.focused() }, fn(on) {
+    if on {
+      self.focus = key
+      self.on.set(key)
+    } else if self.focus == key && self.stands(key) {
+      // (left by the person; folded away, or made anew, with the focus on it: `applies`)
+      self.focus = ""
+    }
+  }, at_start=false)
+  let _ = v.on_focused_key(fn(k : view::Key) -> Bool { k.mods == 0 && (self.walks(k.code) || more(k.code)) })
+}
+
+///| `slot`, the node of `line`: where the column has it, drawn on its way, as wide as the column; cut to it, kept from
+///| presses and from a screen reader folded away.
+pub fn LineColumn::holds[T](self : LineColumn, slot : view::View, line : signals::Signal[LineAt[T]]) -> Unit {
+  guard self.found(line.untracked().at) is Some(m) else { return }
+  let _ = slot
+  .over_at(view::Live::By(fn() { (Some(0.0), Some(line.get().top), Some(0.0), None) }))
+  .height(view::Live::By(fn() { Some(line.get().tall) }))
+  .clips(view::Live::Is(true))
+  .presses(view::Live::By(fn() { line.get().tall > 0.0 }))
+  .hides(view::Live::By(fn() { line.get().tall == 0.0 }))
+  .drawn_off(view::Live::By(fn() { (0.0, m.y.shown(slot)) }))
+  .carries_until(fn() { self.ends })
+  self.drawn_wide(slot, tall=fn() { m.h.shown(slot) })
+}
+
+///| `v`, as wide as a line, drawn as much wider than it is laid out as the column is (`tall`: and so much taller).
+pub fn LineColumn::drawn_wide(self : LineColumn, v : view::View, tall~ : () -> Double = fn() { 0.0 }) -> Unit {
+  let _ = v.ground_drawn(view::Live::By(fn() {
+    let (dw, dh) = ((self.wide.v)(v), tall())
+    if dw == 0.0 && dh == 0.0 { view::ground_as_laid } else { view::GroundShape::{ dx: 0.0, dy: 0.0, dw, dh, corners: None } }
+  }))
+}
+
+///| Lines next to one another said to be of one part, those of them that are nodes.
+#derive(Eq)
+struct LinePart[T] {
+  key : String
+  lines : Array[LineAt[T]]
+}
+
+///| `area` made the column of `l`: `item` what line `i` is (as it is now), `key` its own, `row` making it in its node.
+///| `part`: a key for each run of lines one after another, no run of them many in sight: each is a list of its own, so
+///| what goes out of sight and what comes into it for an act is not told for one list making more than it shows.
+///| A line whose run is another's now (the one before it come to hold lines of its own) is made anew, the keys on it kept.
+///| (Once Invar counts only what a list makes past a window's worth, one list does for all.)
+pub fn lines_in[T : Eq](
+  area : view::View,
+  l : LineColumn,
+  item~ : (Int) -> T,
+  key~ : (T) -> String,
+  part~ : (Int) -> String,
+  row~ : (view::View, signals::Signal[LineAt[T]]) -> Unit,
+) -> Unit {
+  l.area.v = Some(area)
+  l.wide.v = reshape_wide(area)
+  let k = l.keys
+  l.is_stop.v = area.selected(fn() { Some(l.stop.get().key) })
+  // (the line chosen in sight: as the column is made, scrolled there; chosen since, gliding there)
+  let had = signals::ref_new(signals::untracked(k.chosen_at) >= 0)
+  let opens = signals::ref_new(-1)
+  if had.v {
+    // (past the window's foot, so out of sight however tall what shows it is: in its middle; else seen to as that is
+    // laid out)
+    let i = l.chosen_shown()
+    opens.v = i
+    let t = l.table.untracked()
+    let win = signals::untracked(fn() { area.window_h() })
+    if win > 0.0 && i >= 0 && t.tops[i] + t.talls[i] > win {
+      l.scroll.put(l.within(t, t.tops[i] + t.talls[i] / 2.0 - win / 2.0, win))
+    }
+  }
+  area.reacts(fn() { ((k.chosen)(), (k.chosen_at)() >= 0) }, fn(now) {
+    let glides = had.v
+    had.v = now.1
+    if now.1 {
+      if !area.has_focus_within() {
+        l.on.set("")
+      }
+      l.brings_chosen = Some(glides)
+      signals::after_flush(fn() { l.applies() })
+    }
+  }, at_start=false)
+  let _ = area.on_layout(fn(_x : Double, _y : Double, _w : Double, h : Double) {
+    if h > l.seen.room {
+      l.again.set(l.again.untracked() + 1)
+    }
+    if opens.v >= 0 {
+      l.brings(opens.v, glides=false, room=h)
+      opens.v = -1
+    }
+  })
+  let _ = area.scrolls(l.scroll, fn(held : view::View) -> Unit {
+    let _ = held.box(fn(all : view::View) -> Unit {
+      let _ = all.shrink(view::Live::Is(0.0)).height(view::Live::By(fn() { Some(l.table.get().total + (l.pad)()) }))
+      all.each(fn() {
+        l.sees(area)
+        let out : Array[LinePart[T]] = []
+        let says = fn(m : LineMove) {
+          let of = part(m.i)
+          if out.length() == 0 || out[out.length() - 1].key != of {
+            out.push(LinePart::{ key: of, lines: [] })
+          }
+          out[out.length() - 1].lines.push(LineAt::{ at: m.i, top: m.top, tall: m.tall, of: item(m.i) })
+        }
+        let mut apart = l.apart
+        for m in l.moves {
+          if apart is Some(a) && a.i < m.i {
+            says(a)
+            apart = None
+          }
+          says(m)
+        }
+        if apart is Some(a) {
+          says(a)
+        }
+        out
+      }, fn(p) { p.key }, fn(slot, p) {
+        // (over all of it, as the next is: a line come or gone lays out none but itself)
+        let _ = slot.over_at(view::Live::Is((Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
+        slot.each(fn() { p.get().lines }, fn(line) { key(line.of) }, row, at_once=true)
+      }, at_once=true)
+    })
+  }, bar=scroll_bar_of(area))
+}
