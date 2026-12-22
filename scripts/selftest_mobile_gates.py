@@ -691,7 +691,7 @@ def test_gates_arguments():
         fake.write_text(
             "#!/usr/bin/env bash\n"
             f'echo "$*" >> "{log}"\n'
-            "echo '{\"ok\": true, \"total\": 0, \"passed\": 0, \"failed\": 0, \"deps_skipped\": 0}'\n",
+            "echo '{\"ok\": true, \"total\": 1, \"passed\": 1, \"failed\": 0, \"deps_skipped\": 0}'\n",
             encoding="utf-8",
         )
         fake.chmod(0o755)

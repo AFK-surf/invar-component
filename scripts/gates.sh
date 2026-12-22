@@ -186,6 +186,8 @@ if timings:
     for t in sorted(result.get("tests", []), key=lambda t: -t.get("duration_us", 0))[:20]:
         print(f"  {t.get('duration_us', 0) / 1e6:6.2f}s {t.get('pkg')}: {t.get('name', '')[:120]}")
 only_pkg = len(sys.argv) > 4 and sys.argv[4] == "1"
+if sys.argv[1] == "test" and not result.get("total"):
+    sys.exit("No test was run")
 if sys.argv[1] == "test" and (result.get("failed") != 0 or (not only_pkg and result.get("deps_skipped") != 0) or result.get("passed") != result.get("total")):
     sys.exit("Workspace has failing or skipped tests")
 PY
