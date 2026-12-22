@@ -118,11 +118,21 @@ fn across_row_each[T : Eq](
   }
   // (how far it was scrolled on so, in all)
   let grew = signals::signal(0.0)
-  row.reacts(fn() { (all.get(), starts.get()) }, at_start=false, fn(now : (Array[T], Array[Double])) -> Unit {
+  // (where what a finger is held on would have it scrolled, an end of the row or not, and the moment of the change that
+  // has: cut at an end by what a thing just come was counted at, it goes on from there once that is known, not from the end;
+  // past its end the row cuts it as it is laid out)
+  let wants : signals::Ref[Option[(Double, Double)]] = signals::ref_new(None)
+  let goes_on = fn(now : (Array[T], Array[Double])) -> Unit {
     let (had, before) = stood.v
     stood.v = now
     let by = match (held_at(had), held_at(now.0)) {
-      (Some(i), Some(j)) => now.1[j] - before[i]
+      (Some(i), Some(j)) => {
+        let t = row.cause_at()
+        let at = sc.drawn_now()
+        let to = (if wants.v is Some((then, to)) && then == t { to } else { at }) + now.1[j] - before[i]
+        wants.v = Some((t, to))
+        (if to > 0.0 { to } else { 0.0 }) - at
+      }
       _ if physical_equal(had, now.0) && had.length() > 0 => {
         let (i, _) = across_row_range(before, sc.drawn_now(), 0.0)
         now.1[i] - before[i]
@@ -133,6 +143,37 @@ fn across_row_each[T : Eq](
       sc.grew_above(by)
       grew.set(grew.untracked() + by)
     }
+  }
+  row.reacts(fn() { (all.get(), starts.get()) }, at_start=false, goes_on)
+  // (whether `cell` came out otherwise than it was known to be, known so from now)
+  let wide_told = fn(k : String, cell : view::View, w : Double) -> Bool {
+    let same = widths.get(k) is Some(known) && (known - w).abs() < desktop_tokens::across_same
+    if same || cell.leaving_now() {
+      return false
+    }
+    widths.set(k, w)
+    true
+  }
+  // (those just made, or come out otherwise, known as wide as they are before what moves for the change asks where all
+  // stand: the scroll gone along with them by then, never after, under what is on its way already)
+  reshape_learns(row, fn() {
+    let mut told = false
+    for k in cells.keys() {
+      if cells.get(k) is Some(cell) {
+        told = wide_told(k, cell, cell.laid_size().0) || told
+      }
+    }
+    if told {
+      measured.set(measured.untracked() + 1)
+      return true
+    }
+    // (told already by a frame's own layout, the scroll not gone along with it yet: now)
+    let now = (all.get(), starts.get())
+    if physical_equal(stood.v.1, now.1) {
+      return false
+    }
+    goes_on(now)
+    true
   })
   // (the row laid out anew as far along as it is scrolled on, in that one frame: nothing drawn elsewhere)
   let _ = row.lays_anew(view::Live::By(fn() { grew.get() }))
@@ -266,17 +307,14 @@ fn across_row_each[T : Eq](
         (0.0, 0.0, 0.0, 0.0)
       }))
       cells.set(k, cell)
-      hand.row(cell, fn() { Some(k) })
+      hand.row(cell, fn() { if cell.leaving_now() { None } else { Some(k) } })
       let _ = cell.owns(fn() { if cells.get(k) is Some(c) && c.id() == cell.id() { cells.remove(k) } })
       // (as wide as it is laid out: what `on_layout` tells is as big as it is drawn. A width is one edge off another, so
       // it comes out a hair otherwise wherever the row is scrolled to: counted anew for that, the row would be laid out
       // over and over)
       let size = size_laid(cell)
       let stop = cell.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) {
-        let w = size().0
-        let same = widths.get(k) is Some(known) && (known - w).abs() < desktop_tokens::across_same
-        if !same && !cell.leaving_now() {
-          widths.set(k, w)
+        if wide_told(k, cell, size().0) {
           measured.set(measured.untracked() + 1)
         }
       })
