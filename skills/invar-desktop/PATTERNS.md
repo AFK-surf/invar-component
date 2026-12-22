@@ -36,11 +36,11 @@ version = "0.1.0"
 [dependencies]
 desktop_tokens = { git = "https://github.com/AFK-surf/invar-component.git", rev = "<sha>", subdir = "packages/desktop_tokens" }
 desktop_ui = { git = "https://github.com/AFK-surf/invar-component.git", rev = "<sha>", subdir = "packages/desktop_ui" }
-signals = { git = "https://github.com/AFK-surf/invar.git", rev = "eed91b0a73c716dc7fac5b90646717ab4202f3fa", subdir = "packages/signals" }
-view = { git = "https://github.com/AFK-surf/invar.git", rev = "eed91b0a73c716dc7fac5b90646717ab4202f3fa", subdir = "packages/view" }
-ui = { git = "https://github.com/AFK-surf/invar.git", rev = "eed91b0a73c716dc7fac5b90646717ab4202f3fa", subdir = "packages/ui" }
-host = { git = "https://github.com/AFK-surf/invar.git", rev = "eed91b0a73c716dc7fac5b90646717ab4202f3fa", subdir = "packages/host" }
-film = { git = "https://github.com/AFK-surf/invar.git", rev = "eed91b0a73c716dc7fac5b90646717ab4202f3fa", subdir = "packages/film" }
+signals = { git = "https://github.com/AFK-surf/invar.git", rev = "dbbfbbb317fc72bf656830ca82918725e5e2dee9", subdir = "packages/signals" }
+view = { git = "https://github.com/AFK-surf/invar.git", rev = "dbbfbbb317fc72bf656830ca82918725e5e2dee9", subdir = "packages/view" }
+ui = { git = "https://github.com/AFK-surf/invar.git", rev = "dbbfbbb317fc72bf656830ca82918725e5e2dee9", subdir = "packages/ui" }
+host = { git = "https://github.com/AFK-surf/invar.git", rev = "dbbfbbb317fc72bf656830ca82918725e5e2dee9", subdir = "packages/host" }
+film = { git = "https://github.com/AFK-surf/invar.git", rev = "dbbfbbb317fc72bf656830ca82918725e5e2dee9", subdir = "packages/film" }
 
 [dev-dependencies]
 desktop_audit = { git = "https://github.com/AFK-surf/invar-component.git", rev = "<sha>", subdir = "packages/desktop_audit" }
