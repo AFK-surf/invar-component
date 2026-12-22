@@ -723,6 +723,27 @@ pub fn chart_lerp_spec(from : ChartSpec, to : ChartSpec, t : Double) -> ChartSpe
   }
 }
 
+///| `from` as it is drawn, its values said on the axis `to` (a low and a high) in place of its own `own`: each as far up the
+///| one as it was up the other, so a chart turning to values of another scale sets out from where it is drawn. Piled
+///| values are stretched alone, never moved: each stands on the one under it.
+fn cc_on_axis(from : ChartSpec, own : (Double, Double), to : (Double, Double)) -> ChartSpec {
+  let span = own.1 - own.0
+  if own == to || !(span > 0.0) || !(to.1 > to.0) {
+    return from
+  }
+  let k = (to.1 - to.0) / span
+  let shift = if cc_has_stack(from.series) { 0.0 } else { to.0 - own.0 * k }
+  let series : Array[ChartSeriesData] = []
+  for s in from.series {
+    let values : Array[Double] = []
+    for v in s.values {
+      values.push(v * k + shift)
+    }
+    series.push(ChartSeriesData::{ ..s, values })
+  }
+  ChartSpec::{ ..from, series }
+}
+
 ///| Group series by `stack_id` and compute stacked `[lo, hi]` arrays via `headless_core::stack`.
 struct CcStacked {
   groups : Array[Array[Int]]
@@ -1276,6 +1297,8 @@ pub fn chart_line_hover_overlay(
 ///| Pure-core batch builder: transforms `ChartSpec` + viewport + pixel_scale + hover state into
 ///| single-node GPU `rects`, `shapes`, `lines` using strictly adaptive `paint::curve_tol(pixel_scale)`.
 ///| Pass `suppress_active=true` when building the decoupled Line/Area base layer so controlled `active_index` is never drawn twice.
+///| `axis`: the value axis (`chart_value_ticks`) a bar chart, a line or an area is drawn on, in place of the one its values
+///| ask for (values on their way to others stand on the others' axis throughout).
 pub fn chart_build_batch(
   spec : ChartSpec,
   w : Double,
@@ -1287,6 +1310,7 @@ pub fn chart_build_batch(
   suppress_active~ : Bool = false,
   sample_indices~ : Array[Int] = [],
   orig_count~ : Int = 0,
+  axis? : (Double, Double, Array[Double]),
 ) -> ChartBatch {
   let rects : Array[paint::Rect] = []
   let shapes : Array[paint::Shape] = []
@@ -1319,7 +1343,10 @@ pub fn chart_build_batch(
         return ChartBatch::{ rects, shapes, lines, hover: chart_hover_none(), domain_lo: 0.0, domain_hi: 1.0, ticks: [], stack_hi: empty_stack }
       }
       let st = cc_stack_series(spec.series, m, spec.stack_offset)
-      let (d_lo, d_hi, ticks) = cc_domain_ticks(cc_min(0.0, st.min_v), cc_max(0.0, st.max_v), spec)
+      let (d_lo, d_hi, ticks) = match axis {
+        Some(a) => a
+        None => cc_domain_ticks(cc_min(0.0, st.min_v), cc_max(0.0, st.max_v), spec)
+      }
       let scale = if spec.horizontal {
         headless_core::LinearScale::new(d_lo, d_hi, px0, px0 + pw)
       } else {
@@ -1439,7 +1466,10 @@ pub fn chart_build_batch(
           if is_area && init { raw_lo = cc_min(0.0, raw_lo) }
         }
       }
-      let (d_lo, d_hi, ticks) = cc_domain_ticks(raw_lo, raw_hi, spec)
+      let (d_lo, d_hi, ticks) = match axis {
+        Some(a) => a
+        None => cc_domain_ticks(raw_lo, raw_hi, spec)
+      }
       let y_scale = headless_core::LinearScale::new(d_lo, d_hi, py0 + ph, py0)
       if spec.show_grid {
         for tk in ticks {
@@ -1929,6 +1959,8 @@ pub fn a_chart_canvas(
   let curr_data : signals::Ref[ChartSpec] = signals::ref_new(init_spec)
   let curr_prep : signals::Ref[CcPreparedMorph] = signals::ref_new(init_prep)
   let data_ver_sig : signals::Signal[Int] = signals::signal(0)
+  // (the value axis what is held now stands on, and all that turns into it; no ticks: none)
+  let curr_axis = signals::ref_new(chart_value_ticks(init_spec))
   let morph_way = motion::NodeWay::new(1.0)
   let hover_way = motion::NodeWay::new(0.0)
   let hover_idx_sig : signals::Signal[Int] = signals::signal(-1)
@@ -1963,6 +1995,16 @@ pub fn a_chart_canvas(
         } else {
           chart_lerp_spec(from_data.v, curr_data.v, cur_t)
         }
+        // (on the new values' axis from the start, set out from where it is drawn: an axis worked out again from the
+        // values on their way would jump a step as they pass it)
+        let axis = chart_value_ticks(next)
+        let was = curr_axis.v
+        curr_axis.v = axis
+        let base_from = if base_from.kind == next.kind && base_from.stack_offset == next.stack_offset && axis.2.length() > 0 && was.2.length() > 0 {
+          cc_on_axis(base_from, (was.0, was.1), (axis.0, axis.1))
+        } else {
+          base_from
+        }
         let (aligned_from, aligned_to) = cc_prepare_morph_pair(base_from, next, cols)
         from_data.v = base_from
         from_prep.v = aligned_from
@@ -1995,6 +2037,11 @@ pub fn a_chart_canvas(
       }
     }, fn(a, b) { signals::same_ref(a, b) })
 
+    // (the axis of what is on its way; at rest a batch works out its own)
+    let axis_of = fn(shown : CcPreparedMorph) -> Option[(Double, Double, Array[Double])] {
+      if shown.morph_t < 0.9999 && curr_axis.v.2.length() > 0 { Some(curr_axis.v) } else { None }
+    }
+
     let read_pal = fn() -> ChartPalette {
       match palette {
         Some(p_fn) => p_fn()
@@ -2020,6 +2067,7 @@ pub fn a_chart_canvas(
         suppress_active=true,
         sample_indices=shown.indices,
         orig_count=shown.orig_count,
+        axis?=axis_of(shown),
       )
     }, fn(a, b) { signals::same_ref(a, b) })
 
@@ -2044,7 +2092,7 @@ pub fn a_chart_canvas(
       // lift's way out with nothing pointed at rebuilds no batch on any of its frames)
       let lift = if shown_i >= 0 || sp0.kind == ChartKind::Gauge { hover_way.shown(canvas) } else { 0.0 }
       let sp = ChartSpec::{ ..sp0, active_index: act }
-      chart_build_batch(sp, room.width(), room_h(), canvas.pixel_scale(), hi, lift, read_pal())
+      chart_build_batch(sp, room.width(), room_h(), canvas.pixel_scale(), hi, lift, read_pal(), axis?=axis_of(shown))
     }, fn(a, b) { signals::same_ref(a, b) })
 
     // Zero-copy Line/Area hover/active overlay (never copies `base.rects` or `base.shapes`!)
