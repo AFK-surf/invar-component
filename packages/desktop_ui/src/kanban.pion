@@ -321,8 +321,8 @@ pub fn KanbanBoard(
           // (no column: the cards in one the board's width)
           if ww > 0.0 { ww / (if n > 1 { n.to_double() } else { 1.0 }) } else { 1.0 }
         }
-        // (every card but the one taken, and the place it goes to, round the gap that one keeps)
-        let each_other = fn(does : (KanbanPiece, Int, Int) -> Unit) {
+        // (every card but the one taken, by its key, and the place it goes to, round the gap that one keeps)
+        let seats = fn(does : (String, Int, Int) -> Unit) {
           let counts = Array::make(signals::untracked(n) + 1, 0)
           let h = held.untracked()
           let a = at.untracked()
@@ -333,11 +333,16 @@ pub fn KanbanBoard(
             let k = signals::untracked(fn() { col_of(c.column) })
             let i = counts[k]
             counts[k] = i + 1
-            match pieces.get(c.key) {
-              Some(p) => does(p, k, if h is Some(_) && a.col == k && i >= a.row { i + 1 } else { i })
+            does(c.key, k, if h is Some(_) && a.col == k && i >= a.row { i + 1 } else { i })
+          }
+        }
+        let each_other = fn(does : (KanbanPiece, Int, Int) -> Unit) {
+          seats(fn(key, col, row) {
+            match pieces.get(key) {
+              Some(p) => does(p, col, row)
               None => ()
             }
-          }
+          })
         }
         // (each of them to its place, all as far on their ways as the one farthest on, or as `at_least`: they close up
         // together, the room between two of them never opened and closed again. One sent back the way it came turns as
@@ -430,11 +435,32 @@ pub fn KanbanBoard(
           if now == shown.untracked() {
             return
           }
-          match held.untracked() {
-            Some(k) => fall_back(k)
-            None => ()
-          }
-          shown.set(now)
+          let still = held.untracked()
+          signals::batch(fn() {
+            shown.set(now)
+            match still {
+              // (the one held is there yet: held on, whatever came or went round it, its place one that is there)
+              Some(k) if card_of(k) is Some(_) => {
+                let a = at.untracked()
+                let most = signals::untracked(fn() { others(a.col) })
+                if a.row > most {
+                  at.set(KanbanAt::{ col: a.col, row: most })
+                }
+                if by_keys.v {
+                  match pieces.get(k) {
+                    Some(p) => p.sent(a.col.to_double(), at.untracked().row.to_double(), wide())
+                    None => ()
+                  }
+                }
+              }
+              // (it is the one gone: nothing is held)
+              Some(_) => {
+                by_keys.v = false
+                held.set(None)
+              }
+              None => ()
+            }
+          })
           let _ = close_up(0.0)
         })
         // (other columns: what is held goes back, and every card to where its own is now)
@@ -478,7 +504,15 @@ pub fn KanbanBoard(
         let made_all = signals::ref_new(false)
         w.each(fn() { shown.get() }, fn(c : KanbanCard) -> String { c.key }, at_once=true, fn(slot : view::View, card : signals::Signal[KanbanCard]) -> Unit {
           let key = card.untracked().key
-          let p0 = place_of(key)
+          // (come while another is held: its place round the gap that one keeps)
+          let mut p0 = place_of(key)
+          if held.untracked() is Some(_) {
+            seats(fn(k, col, row) {
+              if k == key {
+                p0 = KanbanAt::{ col, row }
+              }
+            })
+          }
           let x = motion::NodeWay::new(p0.col.to_double())
           let y = motion::NodeWay::new(p0.row.to_double())
           pieces.set(key, KanbanPiece::{ slot, x, y })
@@ -522,8 +556,10 @@ pub fn KanbanBoard(
                 fall_back(key)
               }
             })
-            // (where it stood as it was taken, and the pointer then, in the window)
+            // (where it stood as it was taken, and the pointer then, in the window; whether this hold has taken it: put
+            // back under it, it is not taken again by the same one)
             let start = signals::ref_new((0.0, 0.0, 0.0, 0.0))
+            let taken = signals::ref_new(false)
             let grab = fn(d : view::Drag) {
               let t = slot.cause_at()
               start.v = (x.value_at(t), y.value_at(t), d.wx, d.wy)
@@ -541,23 +577,25 @@ pub fn KanbanBoard(
             }
             let _ = face
             .claims(fn(dx : Double, dy : Double) -> Bool {
-              !signals::untracked(disabled) && (dx.abs() > desktop_tokens::press_slop() || dy.abs() > desktop_tokens::press_slop())
-            }, from=fn(_x : Double, _y : Double) -> Bool { !signals::untracked(disabled) })
+              dx.abs() > desktop_tokens::press_slop() || dy.abs() > desktop_tokens::press_slop()
+            })
+            // (disabled it takes no press, and one carried is let go of there and then: called off, it goes back)
+            .presses(view::Live::By(fn() { !disabled() }))
             .on_drag(whole=true, captures=true, fn(d : view::Drag) -> Unit {
               let mine = held.untracked() == Some(key)
               match d.kind {
-                view::DragIs::Down => grab(d)
+                view::DragIs::Down => {
+                  taken.v = false
+                  grab(d)
+                }
                 view::DragIs::Moved =>
-                if signals::untracked(disabled) {
-                  if mine {
-                    fall_back(key)
-                  }
-                } else if mine && !by_keys.v {
+                if mine && !by_keys.v {
                   follow(d)
-                } else if (mine || held.untracked() is None) && ((d.wx - start.v.2).abs() > desktop_tokens::press_slop() || (d.wy - start.v.3).abs() > desktop_tokens::press_slop()) {
+                } else if !taken.v && (mine || held.untracked() is None) && ((d.wx - start.v.2).abs() > desktop_tokens::press_slop() || (d.wy - start.v.3).abs() > desktop_tokens::press_slop()) {
                   // (from where it is drawn as it is taken, the slop it went through not jumped)
                   // (one the keyboard holds is the hand's from here)
                   grab(d)
+                  taken.v = true
                   by_keys.v = false
                   if !mine {
                     take(key)

@@ -180,7 +180,7 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   clip; `focus_sweep_test.pion` tabs through every holder that clips: put a new one in it.
 - One stop of Tab a group, the arrows inside it, Home and End to its ends, what they come to scrolled into sight: one of
   a few is `one_of` (`m_one_of.pion`), a grid or several `choice_grid` (← / → round it in reading order, ↑ / ↓ round a
-  column), buttons `headless::toolbar`, a column whose lines out of
+  column), buttons `headless::toolbar`, a column of buttons `one_of_column`, a column whose lines out of
   sight are no nodes `LineKeys` (`m_lines.pion`), anything else `headless::RovingFocus`; never hand-kept stops. A table's body is
   one stop: ↑ / ↓ go row to row, Space chooses, Enter opens, a row's check box is no stop of its own. The button at a
   field's end is a stop unless a key does the same (a stepper's `−` / `+`).
@@ -197,6 +197,12 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   `base_overlay_size(layer)`, never read once; a card its caller places says how it is placed again (`realign`); more
   rows than there is room for scroll. On its way out it stays where it stands, however its
   control moves (`float_stays`, the one place that says so).
+- What is held, lit or carried is known by its own key, never by its place: a list whose rows are numbered
+  (`scrolls_reused`) numbers them by `FollowIds`, one whose rows are known by their place (`list_uniform`) asks
+  `follow_hand` which row the hand went down on. The one held gone, letting go does nothing, whatever stands there now;
+  the one lit gone, the next to stand there is lit.
+- What holds nothing is not shown: a menu with nothing in it does not open (`MenuCard`'s `holds`), a card with nothing to
+  say is not laid out.
 - A control's own keys are `on_focused_key`: `on_key` is the whole window's, whatever has the focus. The window's
   keymap is the app's: `View::keymap` replaces all of it, so no component calls it (`WINDOW_KEYMAP`); what floats takes
   `Escape` with `on_key_first` on a node of its own, while it shows alone (`tooltip.pion`).
