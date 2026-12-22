@@ -353,6 +353,9 @@ below hold in every face; the tracking column is Inter's own and is zero in any 
   keep their own weight in every look.
 - Tracking is a share of the size as drawn, so it survives Dynamic Type (`ui::font_scale`) and a subtree's own scale
   (`provide_type_scale(v, fn() { 0.92 })`, never under `t_min`). `tracking_at(size)` gives it for a size off the ladder.
+- Laid out round words, a height or a width said in points grows with them: `style_line_of(v, style)` is how tall a line
+  is drawn now, `row_grown(v, h, lines)` a row holding such lines, `column_grown(v, w)` a column of words. A `ui::field` of
+  your own is told `field_size_of(v, style)` and `field_line_of(v, style)`, not what is drawn: it grows its words itself.
 - Atoms: `Label` (any style), `Title(level=1…4)` (24, 20, 18, 16), `Body`, `Footnote`, `Caption`. `Heading(level=1…9)`
   is 12, 14, 16, 18, 20, 24, then the display sizes 28, 35, 60 (Title1 set larger by a type scale).
 - Figures that line up or change: `tabular=true`. Lines: `Lines::One` (cut with an ellipsis, gives way first),
