@@ -353,3 +353,232 @@ test "copy_button: its words are the ink, as a secondary button's beside it" {
   let t = test_support_tester(test_support_preset(), fn(p) { let _ = CopyButton(p, text=fn() { "x" }, labelled=true) })
   assert_eq(test_support_words(t, "Copy").ink, desktop_tokens::Theme::light().ink)
 }
+
+///| `n` lines of code, the 700th far longer than the rest, the 40th in a script drawn full width.
+fn code_block_test_long(n : Int) -> String {
+  let out : Array[String] = []
+  for i in 0..<n {
+    out.push(
+      if i == 699 {
+        "let far = call(one, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve, thirteen, fourteen, fifteen)"
+      } else if i == 39 {
+        "// 这一行用全宽文字写成，说明下面几行在做什么"
+      } else {
+        "let a\{i} = step(\{i}, \"words\")"
+      },
+    )
+  }
+  out.join("\n")
+}
+
+test "CodeBlock: capped, it makes the lines in sight alone, drawn where all of them made would be, scrolled anywhere" {
+  let src = code_block_test_long(1000)
+  let cap = 12
+  for scale in [1.0, 1.3] {
+    let made : Array[Int] = []
+    // (what is drawn in the block's window, scrolled down: capped, and all of it made in a holder as tall that scrolls it)
+    let seen = fn(whole : Bool) -> Array[String] {
+      let out : Array[String] = []
+      let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+      let sc = view::Scroll::new()
+      let tall = (desktop_tokens::code_style.line() * scale + 2.0 * desktop_tokens::code_line_lead) * cap.to_double() + 2.0 * desktop_tokens::code_pad_y
+      let t = test_support_tester(test_support_preset(), fn(p) {
+        let _ = p.box(fn(room : view::View) -> Unit {
+          let _ = room.width(view::Live::Is(Some(460.0)))
+          held.v = Some(
+            if whole {
+              ScrollArea(room, height=tall, scroll=sc, children=fn(c) { let _ = CodeBlock(c, code=fn() { src }, lang=fn() { "rust" }, head=false) })
+            } else {
+              CodeBlock(room, code=fn() { src }, lang=fn() { "rust" }, head=false, max_lines=cap)
+            },
+          )
+        })
+      })
+      t.set_font_scale(scale)
+      let _ = t.frames(4, ms=16.0)
+      made.push(test_support_node(held).tree.alive())
+      let box = test_support_drawn(t, test_support_node(held))
+      for by in [0.0, 37.0, 700.0, 12000.0, 90000.0, -5000.0] {
+        t.wheel(box.x + 100.0, box.y + 60.0, by)
+        desktop_audit::walk_on(t, 40)
+        let words : Array[String] = []
+        for d in t.drawn() {
+          if d.words != "" && d.y + d.h > box.y + 1.0 && d.y < box.y + box.h - 1.0 {
+            words.push("\{d.words}@\{(d.x * 4.0).round()},\{(d.y * 4.0).round()}")
+          }
+        }
+        out.push(words.join(" | "))
+      }
+      t.dispose()
+      out
+    }
+    let few = seen(false)
+    let all = seen(true)
+    for i, s in all {
+      debug_assert(s.length() > 100, "\{scale}, \{i}: nothing in sight: \{s}")
+      let fs = few[i].split(" | ")
+      let ws = s.split(" | ")
+      debug_assert(fs.length() == ws.length(), "\{scale}, scrolled \{i}: \{fs.length()} runs capped, \{ws.length()} with all made")
+      for k, w in ws {
+        debug_assert(fs[k] == w, "\{scale}, scrolled \{i}: capped \{fs[k].to_string()}, all made \{w.to_string()}")
+      }
+    }
+    debug_assert(few[0] != few[3] && few[3] != few[4] && few[4] != few[5], "scrolled nowhere")
+    debug_assert(made[0] * 20 < made[1], "\{made[0]} nodes capped, \{made[1]} with all of them")
+  }
+}
+
+test "CodeBlock: capped, how far it pans is its widest line's, in sight or not, the same wherever it is scrolled" {
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let src = signals::signal(code_block_test_long(1000))
+  let widest = fn(max_lines : Int) -> Array[Double] {
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = p.box(fn(room : view::View) -> Unit {
+        let _ = room.width(view::Live::Is(Some(460.0)))
+        held.v = Some(CodeBlock(room, code=fn() { src.get() }, lang=fn() { "rust" }, marked=fn() { [3, 500] }, max_lines~))
+      })
+    })
+    let box = test_support_drawn(t, test_support_node(held))
+    let th = desktop_tokens::Theme::light()
+    let wash = desktop_tokens::code_mark_wash(th, th.well)
+    let out : Array[Double] = []
+    let read = fn() { for d in t.drawn() { if d.ground == wash { out.push(d.w) } } }
+    read()
+    if max_lines > 0 {
+      t.wheel(box.x + 100.0, box.y + 80.0, 498.0 * (desktop_tokens::code_style.line() + 2.0 * desktop_tokens::code_line_lead))
+      desktop_audit::walk_on(t, 40)
+      read()
+    }
+    t.dispose()
+    out
+  }
+  let all = widest(0)
+  let few = widest(12)
+  assert_eq(all.length(), 2)
+  debug_assert(few.length() == 2, "\{few.length()} washes")
+  for w in few {
+    debug_assert(all[0] > 600.0 && (w - all[0]).abs() < 1.0, "a marked line \{w} wide, \{all[0]} with every line made")
+  }
+}
+
+test "CodeBlock: scrolled down, its lines taken away and put back show what there is; in a column short of room it makes what is in sight alone" {
+  for gives_way in [false, true] {
+    let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let src = signals::signal(code_block_test_long(1000))
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = p.box(fn(room : view::View) -> Unit {
+        let _ = room.width(view::Live::Is(Some(460.0))).height(view::Live::Is(Some(300.0)))
+        held.v = Some(CodeBlock(room, code=fn() { src.get() }, max_lines=if gives_way { 0 } else { 12 }, gives_way~))
+      })
+    })
+    let shows = fn(w : String) -> Bool { test_support_count(t, fn(d) { d.words == w && d.alpha > 0.0 }) > 0 }
+    let box = test_support_drawn(t, test_support_node(held))
+    debug_assert(box.h <= 301.0, "\{box.h} tall")
+    let first = test_support_node(held).tree.alive()
+    debug_assert(first < 2500, "\{first} nodes")
+    t.wheel(box.x + 60.0, box.y + 80.0, 90000.0)
+    desktop_audit::walk_on(t, 60)
+    debug_assert(shows("1000") && !shows("2"), "gives way \{gives_way}: not at its end")
+    src.set(code_block_test_long(950))
+    desktop_audit::walk_on(t, 60)
+    debug_assert(shows("950") && shows("945") && !shows("1000"), "gives way \{gives_way}: at the end of those left")
+    src.set(code_block_test_long(1000))
+    desktop_audit::walk_on(t, 60)
+    debug_assert(shows("950") && !shows("1000"), "gives way \{gives_way}: where it was, more under it")
+    debug_assert(test_support_idle(t) == 0, "at rest")
+    t.dispose()
+  }
+}
+
+test "CodeBlock: one that gives way, given all the room it takes by what scrolls it, is drawn to its last line" {
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let src = signals::signal(code_block_test_long(100))
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(room : view::View) -> Unit {
+      let _ = room.width(view::Live::Is(Some(460.0)))
+      held.v = Some(ScrollArea(room, height=300.0, children=fn(c) { let _ = CodeBlock(c, code=fn() { src.get() }, max_lines=0, gives_way=true) }))
+    })
+  })
+  let shows = fn(w : String) -> Bool { test_support_count(t, fn(d) { d.words == w && d.alpha > 0.0 }) > 0 }
+  let box = test_support_drawn(t, test_support_node(held))
+  let ends = fn(n : Int) {
+    t.wheel(box.x + 60.0, box.y + 80.0, 90000.0)
+    desktop_audit::walk_on(t, 60)
+    for i = n - 8; i <= n; i = i + 1 {
+      debug_assert(shows("\{i}"), "\{n} lines, scrolled to the end: line \{i} is not there")
+    }
+  }
+  ends(100)
+  src.set(code_block_test_long(250))
+  let _ = t.frames(2, ms=100.0)
+  ends(250)
+  // (its bar faded too)
+  desktop_audit::walk_on(t, 150)
+  debug_assert(test_support_idle(t) == 0, "at rest")
+}
+
+test "CodeBlock: capped, the line it pans to the end of is the widest drawn, among rules, dashes, arrows, signs and full-width letters" {
+  let long = "let far = call(one, two, three, four, five, six, seven, eight, nine, ten)"
+  for odd in ["\u{2500}", "\u{2014}", "\u{2192}", "\u{2212}", "\u{4E2D}"] {
+    let sb = StringBuilder::new()
+    sb.write_string("// ")
+    for _i in 0..<50 {
+      sb.write_string(odd)
+    }
+    let odd = sb.to_string()
+    let lines : Array[String] = []
+    for i in 0..<200 {
+      lines.push(if i == 10 { odd } else if i == 150 { long } else { "let a\{i} = 1" })
+    }
+    let src = lines.join("\n")
+    let wide = fn(max_lines : Int) -> Double {
+      let t = test_support_tester(test_support_preset(), fn(p) {
+        let _ = p.box(fn(room : view::View) -> Unit {
+          let _ = room.width(view::Live::Is(Some(460.0)))
+          let _ = CodeBlock(room, code=fn() { src }, lang=fn() { "rust" }, marked=fn() { [1] }, max_lines~)
+        })
+      })
+      let th = desktop_tokens::Theme::light()
+      let wash = desktop_tokens::code_mark_wash(th, th.well)
+      let mut w = 0.0
+      for d in t.drawn() {
+        if d.ground == wash {
+          w = d.w
+        }
+      }
+      t.dispose()
+      w
+    }
+    let all = wide(0)
+    let few = wide(12)
+    debug_assert(all > 500.0 && (few - all).abs() < 1.0, "\{odd}: \{few} wide capped, \{all} with every line made")
+  }
+}
+
+test "CodeBlock: capped, a line is read into its colours as it is made, once, a comment open over it kept" {
+  let lines : Array[String] = []
+  for i in 0..<1000 {
+    lines.push(if i == 500 { "/* one" } else if i == 900 { "two */ let z = 1" } else { "let a\{i} = 1" })
+  }
+  let src = lines.join("\n")
+  let read = signals::ref_new(0)
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(room : view::View) -> Unit {
+      let _ = room.width(view::Live::Is(Some(460.0)))
+      // (the language is asked for each line read, and for the text and the head)
+      held.v = Some(CodeBlock(room, code=fn() { src }, lang=fn() {
+        read.v = read.v + 1
+        "rust"
+      }, head=false, max_lines=12))
+    })
+  })
+  debug_assert(read.v < 40, "\{read.v} reads for twelve lines in sight")
+  let box = test_support_drawn(t, test_support_node(held))
+  let line = desktop_tokens::code_style.line() + 2.0 * desktop_tokens::code_line_lead
+  t.wheel(box.x + 100.0, box.y + 60.0, 700.0 * line)
+  desktop_audit::walk_on(t, 60)
+  debug_assert(read.v < 120, "\{read.v} reads scrolled once")
+  let ink = desktop_tokens::code_ink(desktop_tokens::Theme::light(), desktop_tokens::CodeInk::Comment)
+  debug_assert(test_support_count(t, fn(d) { d.words == "let a705 = 1" && d.ink == ink }) == 1, "a line inside the comment is not one of it")
+}
