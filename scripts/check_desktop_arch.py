@@ -36,6 +36,8 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
   8. Optical & multi-line alignment said once (`OPTICAL_LOCAL_FN`, `OPTICAL_LITERAL_DX`, `OPTICAL_DISC_MISSING`: a
      directional or asymmetric glyph alone in a disc or a square says its `optical=` decision, `OPTICAL_AUTO_STACKED`:
      an `Optical::Auto` glyph is never nudged by hand on top, `MULTILINE_MIDDLE_ALIGN`).
+  9. Words follow (`WORDS_FOLLOW`): a word a public component shows or says is given it as `() -> String`; a plain
+     `String` parameter is one of `WORDS_FOLLOW_NOT_WORDS` alone.
 
 usage: python3 scripts/check_arch.py [--root DIR]
 """
@@ -767,6 +769,65 @@ FIELD_TYPE_ARGS = (("size_by", "field_size_of"), ("line_by", "field_line_of"))
 SYSTEM_SCALE_RE = re.compile(r"\btype_scale\b")
 
 
+# What a public component of `desktop_ui` may be given as a plain `String`: what no person reads in it, or what is a
+# person's own words, put into it once. All else it shows or says is `() -> String`, so it follows a change of language.
+# The one list of them: a name wherever it stands, or one component's own (`Component.param`).
+WORDS_FOLLOW_NOT_WORDS = {
+    # (what a thing is known by; where a piece of code stands)
+    "id", "key", "flight_id", "FilterMenu.open", "loc",
+    # (a glyph's name)
+    "icon", "trailing_icon", "glyph", "glyphs", "chevron", "Glyph.name", "Input.leading", "Slider.leading", "Slider.trailing",
+    # (the caps of a shortcut, a place's decimal point, the faces of a reaction: the same in every language)
+    "keys", "chord_sep", "separator", "choices",
+    # (words measured, not shown: how wide they are, what they may ever hold)
+    "words_width.text", "code_width.words", "code_widest.lines", "SteadyWords.glyphs", "SteadyWords.room",
+    # (a person's own words, put into a document or a conversation: theirs from then on)
+    "MarkdownEditorHost::new.markdown", "MarkdownEditorHost::new.title", "MarkdownEditorHost::type_in.words",
+    "MarkdownEditorHost::suggest.words", "MarkdownEditorHost::pick_person.handle", "OutgoingFlightHost::launch.text",
+}
+WORDS_FOLLOW_COMPONENT_RE = re.compile(r"^pub fn ((?:\w+Host::)?\w+)(?:\[[^\]\n]*\])?\(", re.M)
+WORDS_FOLLOW_PARAM_RE = re.compile(r"^\s*(\w+)[~?]?\s*:\s*(.+?)\s*$", re.S)
+
+
+def _params(text, open_paren_idx):
+    """The parameters of the declaration whose `(` stands at `open_paren_idx`, each as written."""
+    out, depth, at = [], 0, open_paren_idx + 1
+    for j in range(open_paren_idx, len(text)):
+        c = text[j]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+            if depth == 0:
+                out.append(text[at:j])
+                break
+        elif c == "," and depth == 1:
+            out.append(text[at:j])
+            at = j + 1
+    return [p for p in out if p.strip()]
+
+
+def check_words_follow(root):
+    """A word a public component is given is `() -> String`, never a `String` read once (`WORDS_FOLLOW`)."""
+    faults = []
+    for _name, rel, path in cl.sources(UI_SRC, root=root):
+        text = cl.read_stripped(path)
+        for m in WORDS_FOLLOW_COMPONENT_RE.finditer(text):
+            params = _params(text, m.end() - 1)
+            if "Host::" not in m.group(1) and not any("view::View" in p.split("->")[0] for p in params):
+                continue
+            for p in params:
+                said = WORDS_FOLLOW_PARAM_RE.match(p.split("=")[0])
+                if said is None or "->" in said.group(2) or not re.search(r"\bString\b", said.group(2)):
+                    continue
+                if not {said.group(1), f"{m.group(1)}.{said.group(1)}"} & WORDS_FOLLOW_NOT_WORDS:
+                    faults.append(
+                        f"[WORDS_FOLLOW] {rel}:{_line_at(text, m.start())}: `{m.group(1)}` takes `{said.group(1)} : {said.group(2)}`, read once; "
+                        "what it shows or says is `() -> String` (what nobody reads: `WORDS_FOLLOW_NOT_WORDS`)"
+                    )
+    return faults
+
+
 def _field_told(call, arg, told):
     """Whether a field's `arg` is followed by `desktop_tokens::told`."""
     said = re.search(r"\b" + arg + r"\s*=\s*fn\s*\(\s*\)\s*(\{)", call)
@@ -1061,6 +1122,7 @@ CHECKS = (
     check_overlay_focus,
     check_window_keymap,
     check_pointer_still,
+    check_words_follow,
     check_field_type,
     check_curves_and_presses,
     check_optical_governance,
