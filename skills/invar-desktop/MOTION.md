@@ -247,11 +247,11 @@ pub fn DeploymentCard(parent : view::View, open~ : signals::Signal[Bool]) -> vie
       // (hidden: as tall as nothing, cut, unpressable, unread, its gap taken back; laid out all along)
       let _ = desktop_ui::reshape_hides(more, fn() { !open.get() }, gap=fn() { desktop_tokens::theme(more).gap(desktop_tokens::card_gap) })
       reshape.rides(more)
-      let _ = desktop_ui::DataList(more, label="Deployment", items=[
+      let _ = desktop_ui::DataList(more, label="Deployment", items=fn() { [
         desktop_ui::DataItem::new("Commit", desktop_ui::DataValue::Copy("3f9c2ab")),
         desktop_ui::DataItem::new("Region", desktop_ui::DataValue::Words("eu-west")),
         desktop_ui::DataItem::new("Status", desktop_ui::DataValue::Tag("Healthy", desktop_ui::Ink::Positive)),
-      ])
+      ] })
     })
   })
 }

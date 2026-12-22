@@ -446,12 +446,12 @@ pub fn InvoicesPage(parent : view::View, rows~ : Array[Invoice], weekly~ : () ->
       let _ = desktop_ui::StatCard(cards, label="Open invoices", value=fn() { rows.length().to_double() }, glyph="file-text")
     })
     let _ = desktop_ui::ChartContainer(page, title="Billed by week", description="Last eight weeks", children=fn(body) {
-      let _ = desktop_ui::BarChart(body, data=fn() { [desktop_ui::chart_data("billed", weekly(), label="Billed")] }, categories=["W1", "W2", "W3", "W4", "W5", "W6", "W7", "W8"], format=money)
+      let _ = desktop_ui::BarChart(body, data=fn() { [desktop_ui::chart_data("billed", weekly(), label="Billed")] }, categories=fn() { ["W1", "W2", "W3", "W4", "W5", "W6", "W7", "W8"] }, format=money)
     })
     let _ = desktop_ui::DataTable(
       page,
       label="Invoices",
-      columns~,
+      columns=fn() { columns },
       count=fn() { rows.length() },
       row_id=fn(i) { rows[i].id },
       selected=fn() { chosen.get() },
@@ -569,7 +569,7 @@ pub fn AgentChat(
         on_send(words)
         scroller.to_end()
       },
-      modes~,
+      modes=fn() { modes },
       mode=fn() { mode.get() },
       on_mode=fn(i) { mode.set(i) },
       running~,

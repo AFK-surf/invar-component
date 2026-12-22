@@ -59,6 +59,12 @@ fn navigation_menu_nop() -> Unit {
   ()
 }
 
+///| An item of the bar and its panel's place among the panels (`-1`: a link, no panel).
+struct NavPlaced {
+  item : NavMenuItem
+  panel : Int
+}
+
 ///| The links of a panel of `n` links in `columns` columns, by column: each column the next run of them, the first
 ///| columns one longer where they do not share them evenly.
 pub fn navigation_menu_columns(n : Int, columns : Int) -> Array[Array[Int]] {
@@ -79,26 +85,33 @@ pub fn navigation_menu_columns(n : Int, columns : Int) -> Array[Array[Int]] {
   out
 }
 
-///| A navigation menu of `items` in `parent`, read out a navigation landmark called `label`. The bar's node.
+///| A navigation menu of `items` (followed) in `parent`, read out a navigation landmark called `label`. The bar's node.
 #render_thread
-pub fn NavigationMenu(parent : view::View, items~ : Array[NavMenuItem], label~ : String = "Main") -> view::View {
-  // (the panels, by trigger: the index of each trigger's panel among them, -1 for a link)
-  let panel_of : Array[Int] = []
-  let mut n = 0
-  for it in items {
-    if it.links.length() > 0 {
-      panel_of.push(n)
-      n = n + 1
-    } else {
-      panel_of.push(-1)
+pub fn NavigationMenu(parent : view::View, items~ : () -> Array[NavMenuItem], label~ : String = "Main") -> view::View {
+  // (each with its panel's place among the panels, -1 for a link)
+  let placed = follow_once(fn() {
+    let out : Array[NavPlaced] = []
+    let mut n = 0
+    for item in items() {
+      let panel = if item.links.length() > 0 { n } else { -1 }
+      out.push(NavPlaced::{ item, panel })
+      n = if panel < 0 { n } else { n + 1 }
     }
-  }
+    out
+  })
+  let panels = signals::computed(fn(_was : Option[Int]) -> Int {
+    let mut n = 0
+    for p in placed() {
+      n = if p.panel < 0 { n } else { n + 1 }
+    }
+    n
+  })
   let open = signals::signal(false)
   let shown = signals::signal(0)
-  let mark = SlideMark::new(0, n)
+  let mark = SlideMark::new(0)
   let strip : signals::Ref[Option[view::View]] = signals::ref_new(None)
   // (how far each panel was seen as the card last turned: what it fades on from)
-  let starts : signals::Ref[Array[Double]] = signals::ref_new(Array::make(n, 0.0))
+  let starts : signals::Ref[Array[Double]] = signals::ref_new([])
   // (to panel `k`: turned there from how it is drawn while the card is up, else put there as it opens)
   let show = fn(k : Int) -> Unit {
     if signals::untracked(fn() { open.get() }) {
@@ -108,7 +121,7 @@ pub fn NavigationMenu(parent : view::View, items~ : Array[NavMenuItem], label~ :
           Some(s) => {
             let pos = mark.now(s)
             let now : Array[Double] = []
-            for j = 0; j < n; j = j + 1 {
+            for j in 0..<panels.untracked() {
               now.push(navigation_menu_seen(mark, starts.v, j, pos))
             }
             starts.v = now
@@ -123,9 +136,10 @@ pub fn NavigationMenu(parent : view::View, items~ : Array[NavMenuItem], label~ :
       open.set(true)
     }
   }
-  // (each trigger as made, in the bar's order; the panel ↓ took the keys into, -1 for none)
-  let triggers : Array[view::View] = []
+  // (each trigger as made, by its place in the bar; the panel ↓ took the keys into, -1 for none)
+  let triggers : Map[Int, view::View] = Map::new()
   let entered = signals::signal(-1)
+  let rove = headless::RovingFocus::new(axis=headless::GroupAxis::Horizontal, roving=false, wraps=true)
   parent.box(fn(bar : view::View) -> Unit {
     let _ = bar
     .row(view::Live::Is(true))
@@ -133,23 +147,24 @@ pub fn NavigationMenu(parent : view::View, items~ : Array[NavMenuItem], label~ :
     .gap(view::Live::By(fn() { desktop_tokens::theme(bar).gap(desktop_tokens::nav_trigger_between) }))
     .shrink(view::Live::Is(0.0))
     let _ = bar.says(view::Live::Is(Some(view::said(view::Role::Navigation, label=label))))
-    for i, it in items {
-      let item = it
-      let k = panel_of[i]
-      if k < 0 {
-        triggers.push(Pressable(bar, label=fn() { item.title }, on_press=item.on_press, feel=PressFeel::RowWash, role=view::Role::Link, children=fn(face : view::View) -> Unit {
-          navigation_menu_trigger_face(face, item.title, None)
-        }))
+    follow(bar, placed, fn(i : Int, p : NavPlaced) -> String { "\{i} \{p.panel}" }, same=fn(a, b) { physical_equal(a.item, b.item) && a.panel == b.panel }, fn(bar, now, place) {
+      let at = signals::untracked(place)
+      let k = signals::untracked(now).panel
+      let title = fn() { now().item.title }
+      let b = if k < 0 {
+        Pressable(bar, label=title, on_press=fn() { (signals::untracked(now).item.on_press)() }, feel=PressFeel::RowWash, role=view::Role::Link, children=fn(face : view::View) -> Unit {
+          navigation_menu_trigger_face(face, title, None)
+        })
       } else {
         let up = fn() { open.get() && shown.get() == k }
-        let b = Pressable(bar, label=fn() { item.title }, on_press=fn() {
+        let b = Pressable(bar, label=title, on_press=fn() {
           if signals::untracked(up) {
             open.set(false)
           } else {
             show(k)
           }
         }, feel=PressFeel::RowWash, children=fn(face : view::View) -> Unit {
-          navigation_menu_trigger_face(face, item.title, Some(up))
+          navigation_menu_trigger_face(face, title, Some(up))
         })
         // (a panel open, the pointer on another trigger turns it into this one's)
         b.reacts(fn() { pressable_hovered(b) }, at_start=false, fn(over : Bool) {
@@ -157,15 +172,17 @@ pub fn NavigationMenu(parent : view::View, items~ : Array[NavMenuItem], label~ :
             show(k)
           }
         })
-        triggers.push(b)
+        b
       }
-    }
-    // (← and → go along the triggers, round its ends, a panel open turned into the one reached; ↓ on a trigger opens its
-    // panel, the keys on its first link)
-    let rove = headless::RovingFocus::new(axis=headless::GroupAxis::Horizontal, roving=false, wraps=true)
-    for i, b in triggers {
-      let k = panel_of[i]
+      triggers.set(at, b)
       rove.add(b)
+      let _ = b.owns(fn() {
+        if triggers.get(at) is Some(v) && v.id() == b.id() {
+          triggers.remove(at)
+        }
+      })
+      // (← and → go along the triggers, round its ends, a panel open turned into the one reached; ↓ on a trigger opens its
+      // panel, the keys on its first link)
       let _ = b.on_focused_key(fn(key : view::Key) -> Bool {
         if key.mods != 0 {
           return false
@@ -177,9 +194,9 @@ pub fn NavigationMenu(parent : view::View, items~ : Array[NavMenuItem], label~ :
         }
         match rove.step(key.code) {
           Some(to) => {
-            for j, t in triggers {
-              if t.id() == to.id() && panel_of[j] >= 0 && open.untracked() {
-                show(panel_of[j])
+            for j, p in signals::untracked(placed) {
+              if triggers.get(j) is Some(t) && t.id() == to.id() && p.panel >= 0 && open.untracked() {
+                show(p.panel)
               }
             }
             true
@@ -187,19 +204,27 @@ pub fn NavigationMenu(parent : view::View, items~ : Array[NavMenuItem], label~ :
           None => false
         }
       })
-    }
-    if n > 0 {
-      overlay_layer(bar, fn(layer : view::View) -> Unit {
-        navigation_menu_card(layer, bar, items, panel_of, open, shown, mark, starts, strip, label, entered)
+    })
+    // (the panel shown gone: closed)
+    bar.reacts(fn() { panels.get() }, at_start=false, fn(n : Int) {
+      if shown.untracked() >= n {
+        open.set(false)
+        shown.set(0)
+        mark.hold(0.0)
+      }
+    })
+    bar.show(fn() { panels.get() > 0 }, at_once=true, contents=true, fn(slot : view::View) -> Unit {
+      overlay_layer(slot, fn(layer : view::View) -> Unit {
+        navigation_menu_card(layer, bar, placed, open, shown, mark, starts, strip, label, entered)
       })
-    }
+    })
   })
 }
 
-///| A trigger's words on `face`, its chevron turning over while `up` says its panel is open (none: a link). Its words
+///| A trigger's words (`title`, followed) on `face`, its chevron turning over while `up` says its panel is open (none: a link). Its words
 ///| rest in the secondary ink and its chevron in the tertiary, each a step brighter as the pointer comes onto it or its
 ///| panel is open, it is held or the keys are on it (`ink_lift`: a colour drawn again, nothing laid out).
-fn navigation_menu_trigger_face(face : view::View, title : String, up : Option[() -> Bool]) -> Unit {
+fn navigation_menu_trigger_face(face : view::View, title : () -> String, up : Option[() -> Bool]) -> Unit {
   let _ = face
   .row(view::Live::Is(true))
   .lines_up(view::Live::Is(Some(view::Along::Middle)))
@@ -221,7 +246,7 @@ fn navigation_menu_trigger_face(face : view::View, title : String, up : Option[(
   let rest = fn() { ink_on(face, Ink::Secondary) }
   let lit = fn() { ink_on(face, Ink::Primary) }
   let way = ink_lift(face, by=face, rest~, lit~, also=is_up)
-  let _ = Label(face, text=fn() { title }, style_by=step_words(desktop_tokens::nav_trigger_step), weight=desktop_tokens::w_medium, ink_by=fn() {
+  let _ = Label(face, text=title, style_by=step_words(desktop_tokens::nav_trigger_step), weight=desktop_tokens::w_medium, ink_by=fn() {
     ink_lift_ink(way, rest(), lit())
   }, lines=Lines::One)
   match up {
@@ -237,12 +262,11 @@ fn navigation_menu_trigger_face(face : view::View, title : String, up : Option[(
   }
 }
 
-///| The card of the bar `bar`, in `layer`: its `n` panels side by side in a strip it cuts to the one `mark` stands at.
+///| The card of the bar `bar`, in `layer`: the panels of `placed` side by side in a strip it cuts to the one `mark` stands at.
 fn navigation_menu_card(
   layer : view::View,
   bar : view::View,
-  items : Array[NavMenuItem],
-  panel_of : Array[Int],
+  placed : () -> Array[NavPlaced],
   open : signals::Signal[Bool],
   shown : signals::Signal[Int],
   mark : SlideMark,
@@ -288,9 +312,9 @@ fn navigation_menu_card(
         .width(view::Live::By(fn() {
           let th = desktop_tokens::theme(card)
           let mut w = 0.0
-          for it in items {
-            if it.links.length() > 0 {
-              let pw = navigation_menu_panel_w(th, it.columns, room().0)
+          for p in placed() {
+            if p.panel >= 0 {
+              let pw = navigation_menu_panel_w(th, p.item.columns, room().0)
               w = if pw > w { pw } else { w }
             }
           }
@@ -300,12 +324,17 @@ fn navigation_menu_card(
           strip_ref.v = Some(strip)
           let _ = strip.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Start))).shrink(view::Live::Is(0.0))
           mark.row(strip)
-          for i, it in items {
-            let k = panel_of[i]
-            if k >= 0 {
-              navigation_menu_panel(strip, it, k, mark, starts, shown, open, entered, room)
+          follow(strip, fn() {
+            let out : Array[NavMenuItem] = []
+            for p in placed() {
+              if p.panel >= 0 {
+                out.push(p.item)
+              }
             }
-          }
+            out
+          }, fn(k : Int, _it : NavMenuItem) -> String { k.to_string() }, fn(strip, it, at) {
+            navigation_menu_panel(strip, it, signals::untracked(at), mark, starts, shown, open, entered, room)
+          })
         })
       })
     },
@@ -360,11 +389,11 @@ fn navigation_menu_columns_w(th : desktop_tokens::Theme, columns : Int) -> Doubl
   c * desktop_tokens::nav_column_w + (c - 1.0) * th.gap(desktop_tokens::nav_column_between) + 2.0 * th.gap(desktop_tokens::nav_panel_pad)
 }
 
-///| Panel `k` of `item` in `strip`: its links in columns, seen as far as `mark` stands at it, pressed while it is the
+///| Panel `k` of `item` (followed) in `strip`: its links in columns, seen as far as `mark` stands at it, pressed while it is the
 ///| one `shown`.
 fn navigation_menu_panel(
   strip : view::View,
-  item : NavMenuItem,
+  item : () -> NavMenuItem,
   k : Int,
   mark : SlideMark,
   starts : signals::Ref[Array[Double]],
@@ -384,7 +413,7 @@ fn navigation_menu_panel(
 ///| What panel `k` of `item` holds, in its `slot`: drawn at the card's start, seen as `navigation_menu_seen` says.
 fn navigation_menu_pane(
   slot : view::View,
-  item : NavMenuItem,
+  item : () -> NavMenuItem,
   k : Int,
   mark : SlideMark,
   starts : signals::Ref[Array[Double]],
@@ -416,7 +445,7 @@ fn navigation_menu_pane(
     .row(view::Live::Is(true))
     // (its columns in a window too narrow for them beside each other: the next under the one before, one list)
     .wraps(view::Live::Is(Some(0.0)))
-    .width(view::Live::By(fn() { Some(navigation_menu_panel_w(desktop_tokens::theme(pane), item.columns, room().0)) }))
+    .width(view::Live::By(fn() { Some(navigation_menu_panel_w(desktop_tokens::theme(pane), item().columns, room().0)) }))
     .lines_up(view::Live::Is(Some(view::Along::Start)))
     .shrink(view::Live::Is(0.0))
     .gap(view::Live::By(fn() { desktop_tokens::theme(pane).gap(desktop_tokens::nav_column_between) }))
@@ -433,14 +462,25 @@ fn navigation_menu_pane(
     let asked = fn() { open.get() && shown.get() == k && entered.get() == k }
     let _ = pane.focus_opens_first(active=asked).focusable(view::Live::By(asked), keys=0, tab=false)
     pane.reacts(fn() { asked() && pane.focus_within() }, at_start=false, fn(on : Bool) { if !on && entered.untracked() == k { entered.set(-1) } })
-    for col in navigation_menu_columns(item.links.length(), item.columns) {
+    // (a column holds the next run of the links: made again as it holds others)
+    pane.each(fn() { navigation_menu_columns(item().links.length(), item().columns) }, fn(col : Array[Int]) -> String { if col.length() > 0 { "\{col[0]} \{col.length()}" } else { "" } }, at_once=true, contents=true, fn(pane : view::View, col : signals::Signal[Array[Int]]) -> Unit {
+      let col = col.untracked()
       let _ = pane.box(fn(c : view::View) -> Unit {
         let _ = c.width(view::Live::Is(Some(desktop_tokens::nav_column_w))).shrink(view::Live::Is(0.0))
-        for li in col {
-          let link = item.links[li]
-          let _ = Pressable(c, label=fn() { link.title }, on_press=fn() {
+        follow(c, fn() {
+          let links = item().links
+          let out : Array[NavLink] = []
+          for li in col {
+            if li < links.length() {
+              out.push(links[li])
+            }
+          }
+          out
+        }, fn(i : Int, l : NavLink) -> String { "\{i} \{l.icon} \{l.line != ""}" }, fn(c, now, _at) {
+          let link = signals::untracked(now)
+          let _ = Pressable(c, label=fn() { now().title }, on_press=fn() {
             open.set(false)
-            (link.on_press)()
+            (signals::untracked(now).on_press)()
           }, feel=PressFeel::RowWash, role=view::Role::Link, radius_by=fn() { navigation_menu_link_r(desktop_tokens::theme(c)) }, children=fn(face : view::View) -> Unit {
             let _ = face
             .row(view::Live::Is(true))
@@ -459,14 +499,14 @@ fn navigation_menu_pane(
             }
             let _ = face.box(fn(words : view::View) -> Unit {
               let _ = words.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0))).gap(view::Live::Is(desktop_tokens::nav_link_line_gap))
-              let _ = Label(words, text=fn() { link.title }, style=desktop_tokens::TextStyle::Body, weight=desktop_tokens::w_medium, lines=Lines::One)
+              let _ = Label(words, text=fn() { now().title }, style=desktop_tokens::TextStyle::Body, weight=desktop_tokens::w_medium, lines=Lines::One)
               if link.line != "" {
-                let _ = Label(words, text=fn() { link.line }, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, lines=Lines::Max(2))
+                let _ = Label(words, text=fn() { now().line }, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, lines=Lines::Max(2))
               }
             })
           })
-        }
+        })
       })
-    }
+    })
   })
 }

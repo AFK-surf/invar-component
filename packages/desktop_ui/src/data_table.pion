@@ -307,7 +307,7 @@ fn data_table_row_keys(r : view::View, keys : DataTableKeys, at : () -> Int, cou
   })
 }
 
-///| A table of `count` rows called `label`, laid in `columns`, each row known by `row_id` (what `selected` holds and
+///| A table of `count` rows called `label`, laid in `columns` (followed, each known by its `id`), each row known by `row_id` (what `selected` holds and
 ///| `on_select` is told), the rows chosen as `selected` says. `actions`: what comes over a row's end as it is pointed
 ///| at. `page_size`: so many rows a page, the foot turning them (`0`: one page, the body scrolling through them all).
 ///| `body_h`: how tall the body is drawn at most. `search`: the toolbar's field, said `placeholder`. `scroll`: the
@@ -319,7 +319,7 @@ fn data_table_row_keys(r : view::View, keys : DataTableKeys, at : () -> Int, cou
 pub fn DataTable(
   parent : view::View,
   label~ : String,
-  columns~ : Array[DataColumn],
+  columns~ : () -> Array[DataColumn],
   count~ : () -> Int,
   row_id~ : (Int) -> String,
   selected~ : () -> Array[String] = fn() { [] },
@@ -332,6 +332,7 @@ pub fn DataTable(
   scroll? : view::Scroll,
   outdent~ : Bool = false,
 ) -> view::View {
+  let columns = follow_once(columns)
   let body_scroll = scroll.unwrap_or(view::Scroll::list())
   let query = signals::signal("")
   let sort_by = signals::signal("")
@@ -346,8 +347,8 @@ pub fn DataTable(
   let first_drawn = signals::signal(false)
   // (the rows the query keeps, in their order: worked out again as the data, the query, the columns or a cell it asks
   // change, never as the order does; then the rows shown, those sorted, worked out again as either changes)
-  let kept = signals::computed(fn(_was : Option[Array[Int]]) -> Array[Int] { data_table_kept(columns, hidden.get(), count(), query.get()) })
-  let rows = signals::computed(fn(_was : Option[Array[Int]]) -> Array[Int] { data_table_sorted(columns, kept.get(), sort_by.get(), sort.get()) })
+  let kept = signals::computed(fn(_was : Option[Array[Int]]) -> Array[Int] { data_table_kept(columns(), hidden.get(), count(), query.get()) })
+  let rows = signals::computed(fn(_was : Option[Array[Int]]) -> Array[Int] { data_table_sorted(columns(), kept.get(), sort_by.get(), sort.get()) })
   let pages = fn() { data_table_pages(rows.get().length(), page_size) }
   // (the page shown: the one asked for, kept within the pages there are as the rows shrink under it (a column hidden
   // while a query stands, fewer rows told), never a page past the last)
@@ -374,16 +375,26 @@ pub fn DataTable(
   shown.set_broadcast(true)
   // (whether each column is hidden: one cell a column, so a column toggled tells each of its cells once)
   let hidden_of : Map[String, signals::Computed[Bool]] = Map::new()
-  for c in columns {
-    let id = c.id
-    hidden_of.set(id, signals::computed(fn(_was : Option[Bool]) -> Bool { hidden.get().contains(id) }))
-  }
   let is_hidden = fn(id : String) -> () -> Bool {
-    match hidden_of.get(id) {
-      Some(h) => fn() { h.get() }
-      None => fn() { false }
+    let h = match hidden_of.get(id) {
+      Some(h) => h
+      None => {
+        let h = signals::computed(fn(_was : Option[Bool]) -> Bool { hidden.get().contains(id) })
+        hidden_of.set(id, h)
+        h
+      }
     }
+    fn() { h.get() }
   }
+  // (what of the columns a row's cells are made by: their words alone change on the cells there)
+  let shape = signals::computed(fn(_was : Option[Array[(String, TableAlign, Option[Double], Double)]]) -> Array[(String, TableAlign, Option[Double], Double)] {
+    let out : Array[(String, TableAlign, Option[Double], Double)] = []
+    for c in columns() {
+      out.push((c.id, c.align, c.width, c.grow))
+    }
+    out
+  })
+  shape.set_broadcast(true)
   // (the rows chosen as a set, made once as the choice changes: a row asks it in one look-up, however many are
   // chosen)
   let chosen_set = signals::computed_ref(fn(_was : Option[Map[String, Bool]]) -> Map[String, Bool] {
@@ -519,8 +530,9 @@ pub fn DataTable(
       shown.dispose()
       rows.dispose()
       kept.dispose()
-      for c in columns {
-        match hidden_of.get(c.id) {
+      shape.dispose()
+      for id in hidden_of.keys() {
+        match hidden_of.get(id) {
           Some(h) => h.dispose()
           None => ()
         }
@@ -580,10 +592,10 @@ pub fn DataTable(
       .row(view::Live::Is(true))
       .gap(view::Live::By(fn() { desktop_tokens::theme(toggles).gap(desktop_tokens::sp_16) }))
       toggles.show(fn() { columns_made.get() }, contents=true, fn(t : view::View) -> Unit {
-        for c in columns {
-          if c.hideable {
-            let col = c
-            let _ = Checkbox(t, label=fn() { col.title }, checked=fn() { !hidden.get().contains(col.id) }, on_change=fn(on) {
+        follow(t, columns, fn(_i : Int, c : DataColumn) -> String { "\{c.id}\n\{c.hideable}" }, fn(t, now, _at) {
+          let col = signals::untracked(now)
+          if col.hideable {
+            let _ = Checkbox(t, label=fn() { now().title }, checked=fn() { !hidden.get().contains(col.id) }, on_change=fn(on) {
               let now = hidden.untracked()
               let out : Array[String] = []
               for x in now {
@@ -600,7 +612,7 @@ pub fn DataTable(
               })
             })
           }
-        }
+        })
       })
     })
     let _ = Table(v, label~, children=fn(t : view::View) -> Unit {
@@ -611,11 +623,11 @@ pub fn DataTable(
             data_table_check_cell(c)
             let _ = data_table_check(c, label="Select all rows", checked=fn() { all_state().0 }, mixed=fn() { all_state().1 }, on_change=choose_all)
           })
-          for c in columns {
-            let col = c
+          follow(r, columns, fn(_i : Int, c : DataColumn) -> String { "\{c.id}\n\{c.align == TableAlign::End} \{c.align == TableAlign::Start} \{c.width.unwrap_or(-1.0)} \{c.grow} \{c.sortable}" }, fn(r, now, _at) {
+            let col = signals::untracked(now)
             let cell = TableHead(r, align=col.align, width?=col.width, grow=col.grow, children=fn(cell : view::View) -> Unit {
               if col.sortable {
-                data_table_sort_title(cell, col, made=fn() { first_drawn.get() }, sort=fn() { if sort_by.get() == col.id { sort.get() } else { DataSort::Unsorted } }, on_press=fn() {
+                data_table_sort_title(cell, now, made=fn() { first_drawn.get() }, sort=fn() { if sort_by.get() == col.id { sort.get() } else { DataSort::Unsorted } }, on_press=fn() {
                   let now = if sort_by.untracked() == col.id { sort.untracked() } else { DataSort::Unsorted }
                   signals::batch(fn() {
                     sort_by.set(col.id)
@@ -624,11 +636,11 @@ pub fn DataTable(
                   })
                 })
               } else {
-                let _ = Label(cell, text=fn() { col.title }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, ink=Ink::Tertiary, lines=Lines::One)
+                let _ = Label(cell, text=fn() { now().title }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, ink=Ink::Tertiary, lines=Lines::One)
               }
             })
             let _ = cell.laid_nowhere(view::Live::By(is_hidden(col.id)))
-          }
+          })
         })
       })
       let _ = TableBody(t, children=fn(b : view::View) -> Unit {
@@ -685,11 +697,17 @@ pub fn DataTable(
                 })
                 let _ = check.focusable(view::Live::Is(true), keys=view::focus_space, tab=false)
               })
-              for c in columns {
-                let col = c
-                let cell = TableCell(r, text=fn() { if index() >= 0 { (col.cell)(index()) } else { "" } }, align=col.align, width?=col.width, grow=col.grow)
-                let _ = cell.laid_nowhere(view::Live::By(is_hidden(col.id)))
-              }
+              r.pick(fn() { shape.get() }, at_once=true, contents=true, fn(r : view::View, cols : Array[(String, TableAlign, Option[Double], Double)]) -> Unit {
+                for k, col in cols {
+                  let (id, align, width, grow) = col
+                  let cell = TableCell(r, text=fn() {
+                    let all = columns()
+                    let i = index()
+                    if i >= 0 && k < all.length() { (all[k].cell)(i) } else { "" }
+                  }, align~, width?=width, grow~)
+                  let _ = cell.laid_nowhere(view::Live::By(is_hidden(id)))
+                }
+              })
               // (its actions, unseen until the row is lit: made, their bar and its ground too, once the table's first
               // frame is drawn)
               if actions.length() > 0 {
@@ -811,12 +829,12 @@ fn data_table_check(
 ///| take room only while the column sorts (laid out once as it starts or stops), so an unsorted column's title has all
 ///| its width and is not cut short for an arrow it does not show. A press (the pointer, or Space or Return with the
 ///| keyboard's focus on it) tells `on_press`.
-fn data_table_sort_title(cell : view::View, col : DataColumn, made~ : () -> Bool, sort~ : () -> DataSort, on_press~ : () -> Unit) -> Unit {
+fn data_table_sort_title(cell : view::View, now : () -> DataColumn, made~ : () -> Bool, sort~ : () -> DataSort, on_press~ : () -> Unit) -> Unit {
   let said = fn() {
     match sort() {
-      Ascending => col.title + ", sorted ascending"
-      Descending => col.title + ", sorted descending"
-      Unsorted => "Sort by " + col.title
+      Ascending => now().title + ", sorted ascending"
+      Descending => now().title + ", sorted descending"
+      Unsorted => "Sort by " + now().title
     }
   }
   let side = fn() { desktop_tokens::theme(cell).gap(desktop_tokens::table_cell_side) }
@@ -831,8 +849,8 @@ fn data_table_sort_title(cell : view::View, col : DataColumn, made~ : () -> Bool
     .gap(view::Live::By(fn() { if sort() != DataSort::Unsorted { desktop_tokens::theme(b).gap(desktop_tokens::data_table_sort_gap) } else { 0.0 } }))
     // (the arrow after the title, or before it where the column stands its words at its end, so the title lines up with
     // the column's figures)
-    let at_end = col.align == TableAlign::End
-    let title = fn() { let _ = Label(b, text=fn() { col.title }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, ink=Ink::Tertiary, lines=Lines::One) }
+    let at_end = signals::untracked(now).align == TableAlign::End
+    let title = fn() { let _ = Label(b, text=fn() { now().title }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, ink=Ink::Tertiary, lines=Lines::One) }
     if !at_end {
       title()
     }

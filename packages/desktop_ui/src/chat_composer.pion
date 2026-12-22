@@ -380,6 +380,7 @@ pub fn AttachmentStrip(
   ghosts? : AttachmentGhosts,
   remove_label~ : String = "Remove",
 ) -> view::View {
+  let items = follow_once(items)
   let slides : signals::Ref[Array[ChatComposerSlide]] = signals::ref_new([])
   // (its own ghosts over itself where it is given none to lay them over)
   let gh = match ghosts {
@@ -501,16 +502,17 @@ pub fn AttachmentStrip(
 #render_thread
 pub fn ComposerPlugins(
   parent : view::View,
-  items~ : Array[ComposerPlugin],
+  items~ : () -> Array[ComposerPlugin],
   query~ : () -> Option[String],
   lit~ : () -> Int,
   on_pick~ : (ComposerPlugin) -> Unit,
   label~ : String = "Plugins",
   anchor? : () -> view::NodeId,
 ) -> view::View {
+  let items = follow_once(items)
   let asked = fn() {
     match query() {
-      Some(q) => composer_plugins_matching(items, q)
+      Some(q) => composer_plugins_matching(items(), q)
       None => []
     }
   }
@@ -583,9 +585,11 @@ pub fn ComposerPlugins(
             (0.0, slide.value_at(t) * (row_now(band, desktop_tokens::plugin_row_h) + desktop_tokens::plugin_row_gap))
           })
         })
-        rows.each(shown, fn(it : ComposerPlugin) -> String { it.id }, at_once=true, fn(row : view::View, it : signals::Signal[ComposerPlugin]) -> Unit {
+        // (another glyph, or a hint where there was none: another row)
+        rows.each(shown, fn(it : ComposerPlugin) -> String { "\{it.id}\n\{it.icon} \{it.hint != ""}" }, at_once=true, fn(row : view::View, it : signals::Signal[ComposerPlugin]) -> Unit {
           let item = signals::untracked(fn() { it.get() })
-          let _ = Pressable(row, label=fn() { item.label }, on_press=fn() { on_pick(item) }, role=view::Role::MenuItem, feel=PressFeel::None, haptic=Haptic::Select, children=fn(
+          let label = fn() { it.get().label }
+          let _ = Pressable(row, label~, on_press=fn() { on_pick(it.untracked()) }, role=view::Role::MenuItem, feel=PressFeel::None, haptic=Haptic::Select, children=fn(
             b : view::View,
           ) -> Unit {
             let x = desktop_tokens::plugin_row_pad
@@ -598,9 +602,9 @@ pub fn ComposerPlugins(
             .gap(view::Live::Is(desktop_tokens::plugin_glyph_gap))
             .padding(view::Live::Is((x, 0.0, x, 0.0)))
             let _ = Glyph(b, name=item.icon, size=desktop_tokens::plugin_glyph, ink=Ink::Secondary)
-            let _ = Label(b, text=fn() { item.label }, lines=Lines::One)
+            let _ = Label(b, text=label, lines=Lines::One)
             if item.hint != "" {
-              let _ = Label(b, text=fn() { item.hint }, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Tertiary, lines=Lines::One)
+              let _ = Label(b, text=fn() { it.get().hint }, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Tertiary, lines=Lines::One)
             }
           })
         })
@@ -677,16 +681,17 @@ fn chat_composer_half(k : Double, second : Bool) -> Double {
   if u < 0.0 { 0.0 } else if u > 1.0 { 1.0 } else { u }
 }
 
-///| The mode capsule: the mode `modes[mode()]`'s glyph and name on the pill grey in the secondary ink, lifted to ink
+///| The mode capsule: the mode `modes()[mode()]`'s glyph and name on the pill grey in the secondary ink, lifted to ink
 ///| under the pointer and the press (a colour, nothing laid out), a press going on to the next.
-fn chat_composer_mode(parent : view::View, modes : Array[ComposerMode], mode : () -> Int, on_mode : (Int) -> Unit, disabled : () -> Bool) -> view::View {
+fn chat_composer_mode(parent : view::View, modes : () -> Array[ComposerMode], mode : () -> Int, on_mode : (Int) -> Unit, disabled : () -> Bool) -> view::View {
   let current = fn() {
+    let all = modes()
     let i = mode()
-    if i >= 0 && i < modes.length() { modes[i] } else { modes[0] }
+    if i >= 0 && i < all.length() { all[i] } else if all.length() > 0 { all[0] } else { ComposerMode::new("", "") }
   }
   Pressable(parent, label=fn() { "Mode, \{current().label}" }, on_press=fn() {
     let i = signals::untracked(mode)
-    on_mode(if i + 1 >= modes.length() { 0 } else { i + 1 })
+    on_mode(if i + 1 >= signals::untracked(modes).length() { 0 } else { i + 1 })
   }, feel=PressFeel::None, haptic=Haptic::Select, disabled~, capsule=true, children=fn(hit : view::View) -> Unit {
     let _ = hit.box(fn(face : view::View) -> Unit {
       control_face(face, by=hit, rest=fn(_th) { pressable_fill(face, SurfaceKind::Pill) }, radius=SurfaceRadius::Capsule)
@@ -749,9 +754,9 @@ pub fn ChatComposer(
   attachments~ : () -> Array[ComposerAttachment] = fn() { [] },
   on_remove? : (String) -> Unit,
   on_attach? : () -> Unit,
-  plugins~ : Array[ComposerPlugin] = [],
+  plugins~ : () -> Array[ComposerPlugin] = fn() { [] },
   on_plugin? : (ComposerPlugin) -> Unit,
-  modes~ : Array[ComposerMode] = [],
+  modes? : () -> Array[ComposerMode],
   mode~ : () -> Int = fn() { 0 },
   on_mode? : (Int) -> Unit,
   running~ : () -> Bool = fn() { false },
@@ -760,11 +765,16 @@ pub fn ChatComposer(
   disabled~ : () -> Bool = fn() { false },
   flight? : OutgoingFlightHost,
 ) -> view::View {
+  let plugins = follow_once(plugins)
+  let modes = match modes {
+    Some(all) => Some(follow_once(all))
+    None => None
+  }
   let card_ref : signals::Ref[Option[view::View]] = signals::ref_new(None)
   let field_ref : signals::Ref[Option[view::View]] = signals::ref_new(None)
   let able = fn() { !disabled() }
   // (the plugins: what the words ask, the row lit, and whether Escape put them away till the words change)
-  let asked = fn() { if plugins.length() == 0 { None } else { composer_plugin_query(field.text()) } }
+  let asked = fn() { if plugins().length() == 0 { None } else { composer_plugin_query(field.text()) } }
   let lit = signals::signal(0)
   let dismissed : signals::Signal[Option[String]] = signals::signal(None)
   let query = fn() {
@@ -775,7 +785,7 @@ pub fn ChatComposer(
   }
   let matches = fn() {
     match query() {
-      Some(q) => composer_plugins_matching(plugins, q)
+      Some(q) => composer_plugins_matching(plugins(), q)
       None => []
     }
   }
@@ -860,7 +870,7 @@ pub fn ChatComposer(
         let _ = AttachmentStrip(s, items=attachments, on_remove?=on_remove, ghosts~)
       })
       // (with no control but the send disc, the words and the disc share one row; else the controls stand under them)
-      let inline = on_attach is None && modes.length() == 0
+      let inline = on_attach is None && modes is None
       let words = fn(at : view::View) -> Unit {
         let ww = at.box(fn(w : view::View) -> Unit {
           let x = desktop_tokens::composer_words_inset
@@ -964,13 +974,15 @@ pub fn ChatComposer(
             Some(f) => { let _ = chat_composer_round(row, "plus", "Attach", fn() { view::transition(f) }, disabled) }
             None => ()
           }
-          if modes.length() > 0 {
-            let _ = chat_composer_mode(row, modes, mode, fn(i) {
-              match on_mode {
-                Some(f) => f(i)
-                None => ()
-              }
-            }, disabled)
+          if modes is Some(all) {
+            row.show(fn() { all().length() > 0 }, at_once=true, contents=true, fn(slot : view::View) -> Unit {
+              let _ = chat_composer_mode(slot, all, mode, fn(i) {
+                match on_mode {
+                  Some(f) => f(i)
+                  None => ()
+                }
+              }, disabled)
+            })
           }
           let _ = row.box(fn(s : view::View) -> Unit { let _ = gives_way(s) })
           send_disc(row)
@@ -990,11 +1002,11 @@ pub fn ChatComposer(
     })
     // (the plugins over the card's top, in the window's menu layer: as wide as the card, `plugin_gap` over it (under it
     // where the window has not the room over it), never cut by what clips the composer nor laid in its flow)
-    if plugins.length() > 0 {
-      overlay_layer(host, fn(layer : view::View) -> Unit {
+    host.show(fn() { plugins().length() > 0 }, at_once=true, contents=true, fn(slot : view::View) -> Unit {
+      overlay_layer(slot, fn(layer : view::View) -> Unit {
         let _ = ComposerPlugins(layer, items=plugins, query~, lit=fn() { lit.get() }, on_pick=pick, anchor=fn() { card.id() })
       })
-    }
+    })
   })
 }
 
@@ -1005,7 +1017,7 @@ pub fn RichComposer(
   parent : view::View,
   field~ : ui::Field,
   on_send~ : (String) -> Unit,
-  plugins~ : Array[ComposerPlugin],
+  plugins~ : () -> Array[ComposerPlugin],
   on_plugin~ : (ComposerPlugin) -> Unit,
   attachments~ : () -> Array[ComposerAttachment] = fn() { [] },
   on_remove? : (String) -> Unit,
@@ -1026,7 +1038,7 @@ pub fn AgentComposer(
   parent : view::View,
   field~ : ui::Field,
   on_send~ : (String) -> Unit,
-  modes~ : Array[ComposerMode],
+  modes~ : () -> Array[ComposerMode],
   mode~ : () -> Int,
   on_mode~ : (Int) -> Unit,
   running~ : () -> Bool,
