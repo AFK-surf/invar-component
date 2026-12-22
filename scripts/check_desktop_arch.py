@@ -858,10 +858,9 @@ WORDS_TABLE_RE = re.compile(r"^\W*(?:[A-Z][a-z]+|OK\b)|[a-z]{2,} [a-z]{2,}|\x01,
 WORDS_TABLE_FILE = "words.pion"
 # (alike in every language, whole files: a programming language and its keywords)
 WORDS_TABLE_SAME = {"code_core.pion", "markdown_model.pion"}
-# (English by name: the days and months the functions that write a date in English read; a letter that shows a typeface)
-WORDS_TABLE_ENGLISH_RE = re.compile(r"let (?:calendar_weekdays_short|date_picker_months)\b")
+# (a letter that shows a typeface)
 WORDS_TABLE_SAMPLES = {"Aa"}
-# (a group of words kept beside its component has its languages side by side; a row's key is read to nobody)
+# (a group of words is defined in the table alone; a row's key is read to nobody)
 WORDS_TABLE_GROUP_RE = re.compile(r"^(?:pub )?fn (\w+)::(?:en|zh)\(", re.M)
 # (read by nobody, cut out of its line, what else the line says still looked at: a place in the code, a key, an assertion)
 WORDS_TABLE_NOT_SAID_RE = re.compile(
@@ -878,13 +877,12 @@ def check_words_table(root):
             continue
         text = cl.read_stripped(path, keep_strings=True)
         unsaid = False
-        for group in sorted(set(WORDS_TABLE_GROUP_RE.findall(text))):
-            if not all(re.search(rf"^(?:pub )?fn {group}::{to}\(", text, re.M) for to in ("en", "zh")):
-                faults.append(f"[WORDS_TABLE] {rel}: `{group}` is in one language alone; it says `en()` and `zh()`")
+        for m in WORDS_TABLE_GROUP_RE.finditer(text):
+            faults.append(f"[WORDS_TABLE] {rel}:{_line_at(text, m.start())}: `{m.group(1)}` says a language here; every group of words is in `words.pion`")
         for lineno, line in enumerate(text.split("\n"), 1):
             if re.match(r"\S", line) and line[0] != "}":
-                unsaid = bool(WORDS_TABLE_GROUP_RE.match(line) or re.match(r"(?:pub )?fn \w+_key\(", line))
-            if unsaid or WORDS_TABLE_ENGLISH_RE.match(line):
+                unsaid = bool(re.match(r"(?:pub )?fn \w+_key\(", line))
+            if unsaid:
                 continue
             for lit in re.finditer(r'"((?:[^"\\]|\\.)*)"', WORDS_TABLE_NOT_SAID_RE.sub("", line)):
                 if lit.group(1) not in WORDS_TABLE_SAMPLES and WORDS_TABLE_RE.search(re.sub(r"\\\{[^}]*\}", "\x01", lit.group(1))):

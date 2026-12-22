@@ -361,6 +361,11 @@ def iter_jsx_tags(stripped):
 
 # --- Direction (zero tolerance) ---------------------------------------------------------------------------------
 TOP_FN_RE = re.compile(r"^(?:pub\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*\(", re.M)
+# (a type and what is said of it, `fn Type::method(`, stand in their file's layer as a function does)
+TOP_TYPE_RE = re.compile(r"^(?:pub(?:\(\w+\))?\s+)?(?:struct|enum|type|trait)\s+([A-Z][A-Za-z0-9_]*)", re.M)
+TOP_METHOD_RE = re.compile(r"^(?:pub\s+)?fn\s+([A-Z][A-Za-z0-9_]*::[A-Za-z_][A-Za-z0-9_]*)", re.M)
+TYPE_USE_RE = re.compile(r"(?<![:\w.])([A-Z][A-Za-z0-9_]*)\b(?!\s*[(~])")
+METHOD_USE_RE = re.compile(r"(?<![:\w.])([A-Z][A-Za-z0-9_]*::[a-z_][A-Za-z0-9_]*)\b")
 CALL_RE = re.compile(r"(?<![:\w.])([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*\(", re.S)
 LOCAL_BIND_RE = re.compile(r"\blet\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\b")
 LOCAL_TUPLE_BIND_RE = re.compile(r"\blet\s+\(([^)]+)\)")
@@ -408,9 +413,20 @@ def ui_functions(root):
     return defined
 
 
+def ui_types(root):
+    """The file of each type of `UI`, and of each `Type::method`."""
+    defined = {}
+    for name, _rel, path in sources(UI_SRC, root=root):
+        text = read_stripped(path)
+        for m in (*TOP_TYPE_RE.finditer(text), *TOP_METHOD_RE.finditer(text)):
+            defined.setdefault(m.group(1), name)
+    return defined
+
+
 def direction_faults(root=ROOT):
     faults = []
     defined = ui_functions(root)
+    types = ui_types(root)
     for name, rel, path in sources(UI_SRC, root=root):
         mine = layer_of(name)
         if mine not in ("atom", "molecule"):
@@ -437,6 +453,13 @@ def direction_faults(root=ROOT):
 
             for m in CALL_RE.finditer(block):
                 check_sym(m.group(1), m.start())
+            for m in (*TYPE_USE_RE.finditer(block), *METHOD_USE_RE.finditer(block)):
+                sym = m.group(1)
+                theirs = layer_of(types.get(sym, name))
+                if (mine == "atom" and theirs != "atom") or (mine == "molecule" and theirs == "organism"):
+                    line = start + block[: m.start()].count("\n")
+                    code = "LAYER_ATOM_UP" if mine == "atom" else "LAYER_MOLECULE_UP"
+                    faults.append(f"[{code}] {rel}:{line}: {mine} code stands on `{sym}` (of a {theirs}, {types[sym]}); what it stands on is of its own layer or under it")
             for tag_name, tag_start, _tag_end, _attrs in iter_jsx_tags(block):
                 if "::" in tag_name:
                     pkg_name, sym = tag_name.rsplit("::", 1)
