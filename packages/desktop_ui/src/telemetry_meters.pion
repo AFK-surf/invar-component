@@ -9,7 +9,9 @@
 
 import "desktop_tokens"
 import "headless_core"
+import "motion"
 import "signals"
+import "ui"
 import "view"
 
 ///| The tone a meter `share` of its limit full is drawn in: `tone` under `meter_warn_at`, the warning's from there,
@@ -102,19 +104,16 @@ pub fn UsageMeter(
   parent.box(fn(col : view::View) -> Unit {
     let _ = col.gap(view::Live::Is(desktop_tokens::chart_legend_gap))
     let _ = col.box(fn(head : view::View) -> Unit {
-      let _ = head
-      .row(view::Live::Is(true))
-      .gap(view::Live::Is(desktop_tokens::chart_legend_gap))
-      .lines_up(view::Live::Is(Some(view::Along::Middle)))
-      let _ = head.box(fn(n : view::View) -> Unit {
-        let _ = n.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
-        let _ = Footnote(n, text=fn() { label }, ink=Ink::Primary, lines=Lines::One)
+      let gap = fn() { desktop_tokens::chart_legend_gap }
+      let _ = words_row(head, gap~)
+      let _ = row_words(head, whole=fn() { words_width(head, label, desktop_tokens::TextStyle::Footnote, desktop_tokens::w_regular) }, fn(n : view::View) { let _ = Footnote(n, text=fn() { label }, ink=Ink::Primary, lines=Lines::One) })
+      let _ = row_end(head, gap~, fn(end : view::View) {
+        let _ = FigureLabel(end, value=used, format=room, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, end=true, label=label + " used")
+        let _ = Footnote(end, text=fn() { "/" }, lines=Lines::Clip)
+        // (the limit set as words just as wide as it is: it stands against the `/`, never a blank cell's width off it;
+        // a limit is set again only as a plan changes, the use swapped in place as it moves)
+        let _ = Label(end, text=fn() { figure_text(limit(), format) }, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, tabular=true, lines=Lines::Clip)
       })
-      let _ = FigureLabel(head, value=used, format=room, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, end=true, label=label + " used")
-      let _ = Footnote(head, text=fn() { "/" }, lines=Lines::Clip)
-      // (the limit set as words just as wide as it is: it stands against the `/`, never a blank cell's width off it;
-      // a limit is set again only as a plan changes, the use swapped in place as it moves)
-      let _ = Label(head, text=fn() { figure_text(limit(), format) }, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, tabular=true, lines=Lines::Clip)
     })
     let _ = col.box(fn(bar : view::View) -> Unit {
       let _ = FlowMeter(
@@ -143,8 +142,9 @@ pub fn UsageMeter(
 }
 
 ///| Where `value` stands in its range: a bar from `min` to `max` (the track), its span from `low` to `high` in `tone`,
-///| ticked at `value`, `range_bar_h` tall, with `low` and `high` (`format`) under its ends. A new reading slides it on
-///| the move tempo and swaps the figures in place.
+///| ticked at `value`, `range_bar_h` tall, with `low` and `high` (`format`) under it: the low's figure starting where the
+///| bar does, the high's ending where it ends (`range_bar_figures`). A new reading slides them all together on the move
+///| tempo and swaps the figures in place.
 #render_thread
 pub fn RangeBar(
   parent : view::View,
@@ -180,13 +180,62 @@ pub fn RangeBar(
       interactive=false,
       label=fn() { label },
     )
+    let share = fn(v : Double) -> Double {
+      let k = if max > min { (v - min) / (max - min) } else { 0.0 }
+      if k > 0.0 { if k < 1.0 { k } else { 1.0 } } else { 0.0 }
+    }
+    let from = motion::NodeWay::new(signals::untracked(fn() { share(low()) }))
+    let to = motion::NodeWay::new(signals::untracked(fn() { share(high()) }))
     let _ = col.box(fn(ends : view::View) -> Unit {
-      let _ = ends.row(view::Live::Is(true))
-      let _ = FigureLabel(ends, value=low, format=room, style=desktop_tokens::TextStyle::Caption, ink=Ink::Secondary, label="low")
-      let _ = ends.box(fn(gap : view::View) -> Unit { let _ = gap.grow(view::Live::Is(1.0)) })
-      let _ = FigureLabel(ends, value=high, format=room, style=desktop_tokens::TextStyle::Caption, ink=Ink::Secondary, end=true, label="high")
+      let _ = ends.fills_across(view::Live::Is(true))
+      // (how wide a figure may stand, worked out as the look or the size of words changes; how wide the bar is, as laid)
+      let widest = ui::ref_new(0.0)
+      ends.reacts(fn() {
+        let wide = fn(v : Double) -> Double { words_width(ends, figure_text(v, room), desktop_tokens::TextStyle::Caption, desktop_tokens::w_regular).ceil() }
+        let (a, b) = (wide(min), wide(max))
+        if a > b { a } else { b }
+      }, fn(w : Double) { widest.v = w })
+      let across = ui::ref_new(0.0)
+      let told = ends.on_layout(fn(_x : Double, _y : Double, w : Double, _h : Double) { across.v = w })
+      let go = fn(way : motion::NodeWay, now : () -> Double) {
+        ends.reacts(fn() { share(now()) }, fn(k : Double) { desktop_tokens::go_way(way, ends, k, chart_morph_spring(), reach=across.v, tint=0.0) }, at_start=false)
+      }
+      go(from, low)
+      go(to, high)
+      let _ = ends.owns(fn() {
+        told()
+        from.stop()
+        to.stop()
+      })
+      let at = fn(w : Double, t : Double) -> (Double, Double) { range_bar_figures(from.value_at(t) * w, to.value_at(t) * w, w, widest.v, desktop_tokens::range_bar_gap) }
+      let _ = ends.box(fn(slot : view::View) -> Unit {
+        let _ = slot.fills_across(view::Live::Is(true)).row(view::Live::Is(true))
+        let _ = desktop_tokens::moved_by_way(slot, from, fn(w : Double, _h : Double, t : Double) -> (Double, Double) { (at(w, t).0, 0.0) }, also=[to])
+        let _ = FigureLabel(slot, value=low, format=room, style=desktop_tokens::TextStyle::Caption, ink=Ink::Secondary, label="low")
+      })
+      let _ = ends.box(fn(slot : view::View) -> Unit {
+        let _ = slot.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None)).row(view::Live::Is(true)).lies_along(view::Live::Is(view::Lies::End))
+        let _ = desktop_tokens::moved_by_way(slot, to, fn(w : Double, _h : Double, t : Double) -> (Double, Double) { (at(w, t).1 - w, 0.0) }, also=[from])
+        let _ = FigureLabel(slot, value=high, format=room, style=desktop_tokens::TextStyle::Caption, ink=Ink::Secondary, end=true, label="high")
+      })
     })
   })
+}
+
+///| Where the figures of a range `low` to `high` along a track `w` wide stand, each at most `figure` wide: where the
+///| low's starts and where the high's ends. At the range's own ends where both have the room between them; else about
+///| its middle, `gap` apart, never past an end of the track.
+pub fn range_bar_figures(low : Double, high : Double, w : Double, figure : Double, gap : Double) -> (Double, Double) {
+  let need = 2.0 * figure + gap
+  if high - low >= need {
+    return (low, high)
+  }
+  if w <= need {
+    return (0.0, w)
+  }
+  let start = (low + high - need) / 2.0
+  let start = if start < 0.0 { 0.0 } else if start > w - need { w - need } else { start }
+  (start, start + need)
 }
 
 ///| One row of a `LatencyRange`: what is timed and its 50th, 95th and 99th percentiles.
@@ -278,21 +327,18 @@ pub fn TokenBudget(
       sum
     }
     let _ = col.box(fn(head : view::View) -> Unit {
-      let _ = head
-      .row(view::Live::Is(true))
-      .gap(view::Live::Is(desktop_tokens::chart_legend_gap))
-      .lines_up(view::Live::Is(Some(view::Along::Middle)))
-      let _ = head.box(fn(n : view::View) -> Unit {
-        let _ = n.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
-        let _ = Footnote(n, text=fn() { label }, ink=Ink::Primary, lines=Lines::One)
+      let gap = fn() { desktop_tokens::chart_legend_gap }
+      let _ = words_row(head, gap~)
+      let _ = row_words(head, whole=fn() { words_width(head, label, desktop_tokens::TextStyle::Footnote, desktop_tokens::w_regular) }, fn(n : view::View) { let _ = Footnote(n, text=fn() { label }, ink=Ink::Primary, lines=Lines::One) })
+      let _ = row_end(head, gap~, fn(end : view::View) {
+        let _ = FigureLabel(end, value=used, format=room, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, end=true, label="used")
+        let _ = Footnote(end, text=fn() { "/" }, lines=Lines::Clip)
+        let _ = Label(end, text=fn() { figure_text(budget(), format) }, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, tabular=true, lines=Lines::Clip)
+        let _ = FigureLabel(end, value=fn() { meter_share(used(), budget()) * 100.0 }, format=figure_format(whole=3, suffix="%"), style=desktop_tokens::TextStyle::Footnote, ink_by=fn() {
+          let th = desktop_tokens::theme(end)
+          chart_tone_color(th, meter_tone(meter_share(used(), budget()), ChartTone::Neutral))
+        }, end=true, label="of the budget")
       })
-      let _ = FigureLabel(head, value=used, format=room, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, end=true, label="used")
-      let _ = Footnote(head, text=fn() { "/" }, lines=Lines::Clip)
-      let _ = Label(head, text=fn() { figure_text(budget(), format) }, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, tabular=true, lines=Lines::Clip)
-      let _ = FigureLabel(head, value=fn() { meter_share(used(), budget()) * 100.0 }, format=figure_format(whole=3, suffix="%"), style=desktop_tokens::TextStyle::Footnote, ink_by=fn() {
-        let th = desktop_tokens::theme(head)
-        chart_tone_color(th, meter_tone(meter_share(used(), budget()), ChartTone::Neutral))
-      }, end=true, label="of the budget")
     })
     let _ = col.box(fn(bar : view::View) -> Unit {
       let _ = FlowMeter(

@@ -547,9 +547,10 @@ inside the box.
 | Hover card | 320 wide, padding 16, 8 off; opens after 500 ms, closes after 200 ms |
 | Tooltip | line 24 tall, Footnote 500, 8 side padding, corner 6, at most 240 wide, 6 off; delay 500 ms |
 | Dialog | at most 448 wide (alert 400, least 280), 32 off the window's sides, padding 20, corner 12; answers 32 tall, 8 apart; grows from 0.96 |
-| Sheet | at most 400 wide from a side, 8 off the window's edges, padding 20; from top or foot at most 60% of the window |
+| Sheet | at most 400 wide from a side, 8 off the window's edges, padding 24; from top or foot at most 60% of the window |
 | Drawer | at most 640 wide, rests at 55% or full, 40 left above it, grabber 36 × 4 |
 | Command palette | 560 wide, 18% down the window, corner 16, padding 8; search line 48 (the focus ring round its words cornered 6, `command_input_r`), rows 40 in Body, 8 rows shown, headings 24 (32 after another group) in Footnote 500 |
+| A row too narrow for all it holds | its words at least `row_words_least` 120 (grown with the size of words) beside what ends them, else the end goes under them; a label at most `label_share` 40% beside its value |
 | Sidebar | 244 wide, rail 48; rows 28 tall, 8 in, glyph 16, 2 between rows, nested rows 24 further in; group title 24 tall in Caption 500, 16 above a group; folds on `Motion::Medium`, key `B` with the command key |
 | Tabs | 32 tall, 12 side padding, 4 between, Body 500; underline 2pt over a hairline that starts under the first tab's words; pill inset 2 |
 | Segmented | `Regular` 32 / `Compact` 28, knob inset 2, corner 8, Body / Footnote 500 |

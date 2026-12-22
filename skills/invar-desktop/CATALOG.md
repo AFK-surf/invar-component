@@ -148,9 +148,9 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 | **`TabPanels`**<br>`tab_panels.pion` | `labels`, `selected`, `panel` | | What the `Tabs` over it show: a panel a tab, the chosen one's made and read out as its tab's (`TabPanel`). Given the same `labels` and `selected` as the strip. | Tabs that go to another page (`Breadcrumb`, `Sidebar`, `Link`). |
 | **`Segmented`**<br>`segmented.pion` | `labels`, `selected`, `on_select` | `size`, `glyphs`, `label`, `fill`, `disabled`, `dots`, `dividers` | 2–5 short choices or view modes with a gliding knob; `size` unsaid is the suite's (`SegmentedSize::FromSuite`). | Navigation between pages (`Tabs`, `TabNav`). |
 | **`NavigationMenu`**<br>`navigation_menu.pion` | `items` | `label` | A site-style top navigation whose one panel glides between triggers. | An app's main navigation (`Sidebar`). |
-| **`Breadcrumb`**<br>`breadcrumb.pion` | `crumbs`, `on_crumb` | `mark`, `glyphs`, `most`, `label`, `more` | The way down to the current page; folds its middle into a menu. | Sibling views (`Tabs`). |
-| **`Pagination`**<br>`pagination.pion` | `pages`, `current`, `on_page` | `label`, `previous`, `next`, `disabled` | Page numbers of a long result. | A `DataTable` (paging built in with `page_size`). |
-| **`TabNav`**<br>`tab_nav.pion` | `tabs`, `active`, `on_select` | `label`, `size`, `high_contrast`, `disabled` | A link bar between pages, in three sizes. | Views kept inside one page (`Tabs`). |
+| **`Breadcrumb`**<br>`breadcrumb.pion` | `crumbs`, `on_crumb` | `mark`, `glyphs`, `most`, `label`, `more` | The way down to the current page; folds its middle into a menu, and in a bar is cut before the buttons beside it. | Sibling views (`Tabs`). |
+| **`Pagination`**<br>`pagination.pion` | `pages`, `current`, `on_page` | `label`, `previous`, `next`, `disabled` | Page numbers of a long result, fewer of them where the room is narrow. | A `DataTable` (paging built in with `page_size`). |
+| **`TabNav`**<br>`tab_nav.pion` | `tabs`, `active`, `on_select` | `label`, `size`, `high_contrast`, `disabled` | A link bar between pages, in three sizes; scrolls across where its tabs do not fit. | Views kept inside one page (`Tabs`). |
 
 ## Layout and surfaces (30)
 

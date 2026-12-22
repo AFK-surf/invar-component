@@ -253,6 +253,10 @@ Review (Layer A): not gated, and what a reviewer sends back in every look.
 - [ ] One main call to action per view (`Button(kind=Ink)`; the preset says whether it is drawn in ink or the brand).
 - [ ] A `Button` in a column is not stretched across the page (`lines_up(Start)`, or a row).
 - [ ] No card in a card, no doubled lines, no line on a surface's own edge; a gap before a `Separator`.
+- [ ] A row too narrow for its words and what ends them: the end goes on to a line of its own under the words, at their
+      start (`words_row` of one `row_words` and one `row_end`), a button's word never cut; the least telling words (a
+      breadcrumb, a description, a source's site) are cut first (`cut_first`). A label beside a value is a `row_label`.
+      Nothing in the window is a fixed width wider than a 390pt window.
 - [ ] Metadata is laid as parts (`Item(meta=…, status=…)`, `AgentMeta(parts=[…])`, a `DataList`), not one string
       glued with "·"; figures that change or line up are `tabular`.
 - [ ] Words a person would write: a button names its act ("Delete project", not "OK"); an error says what to do; a
