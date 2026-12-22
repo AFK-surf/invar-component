@@ -235,13 +235,13 @@ def build_boot_html(manifest: dict, root: Path, keep_font_preload: bool = False)
         '@font-face{font-family:"Inter Variable";font-style:normal;font-weight:100 900;font-display:swap;'
         f'src:url({face["u"]}) format("woff2")}}' if face else ''
     )
-    preloads = (
-        f'{face_preload}'
+    # (with home's pictures the boot script asks for the program's scripts itself, once those are in: `clear`)
+    script_preloads = '' if manifest.get('shell') else (
         f'<link rel="preload" href="{manifest["host"]["u"]}" as="script">'
         f'<link rel="modulepreload" href="{manifest["rt"]["u"]}">'
         f'<link rel="modulepreload" href="{manifest["bridge"]["u"]}">'
-        f'{font_preload}'
     )
+    preloads = f'{face_preload}{script_preloads}{font_preload}'
 
     boot_js_raw = f"""(()=>{{
 const M={manifest_json};
@@ -302,11 +302,14 @@ if(de.dataset){{
 // language and the wall, each the nearest width taken to this window's. The wall is scaled to the room it has here; the
 // words are never scaled, the top line's end keeps to the window's right edge.
 let shellUp=false;
+const shots=[];
 if(route==="home"&&M.shell&&Y.innerWidth>0&&Y.Image){{
   const S=M.shell,w=Y.innerWidth,th=isDark?"dark":"light",second=w=>w<960?w:w<1180?440:Math.min(820,Math.max(524,w*.29));
   const near=(t,ok)=>{{let b=0;for(const k in t||{{}})if(ok(+k)&&(!b||Math.abs(k-w)<Math.abs(b-w)))b=+k;return b}};
   const show=(name,u,vs)=>{{
-    const i=new Y.Image();i.fetchPriority="high";i.src=u;
+    const i=new Y.Image();i.fetchPriority="high";
+    shots.push(new Promise(a=>{{i.addEventListener("load",a);i.addEventListener("error",a)}}));
+    i.src=u;
     const up=()=>{{de.style.setProperty(name,`url(${{u}})`);for(const k in vs)de.style.setProperty(k,vs[k]+"px");shellUp=true;p.shellMs=F(N())}};
     (i.decode?i.decode():new Promise((a,b)=>{{i.onload=a;i.onerror=b}})).then(up,()=>{{}});
   }};
@@ -539,12 +542,19 @@ async function loadWasm(){{
 }}
 
 // Start ALL resources in parallel at t=0 with zero caches.open blocking
-const bootPromise=Promise.all([
-  loadHostAndWgpu(),
-  import(M.rt.u),
-  import(M.bridge.u),
-  loadWasm(),
-]);
+// (but the scripts, on home, behind its pictures: on a slow line they are here long before the wasm all the same)
+const clear=shots.length?Promise.race([Promise.all(shots),new Promise(a=>setTimeout(a,900))]):null;
+const scripts=()=>{{
+  if(M.shell)for(const [rel,u] of [["preload",M.host.u],["modulepreload",M.rt.u],["modulepreload",M.bridge.u]]){{
+    const l=D.createElement("link");
+    l.rel=rel;
+    if(rel==="preload")l.as="script";
+    l.href=u;
+    (D.head||D.documentElement).appendChild(l);
+  }}
+  return Promise.all([loadHostAndWgpu(),import(M.rt.u),import(M.bridge.u)]);
+}};
+const bootPromise=Promise.all([clear?clear.then(scripts):scripts(),loadWasm()]).then(([a,w])=>[...a,w]);
 
 const HERO={{
   en:"Native-feeling GPU components for Pion and Invar.",
