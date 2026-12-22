@@ -95,6 +95,8 @@ pub struct StackedMenuHost {
   top : signals::Signal[Int]
   ways : signals::Ref[Array[Option[StackedMenuWays]]]
   closing : signals::Ref[Option[() -> Unit]]
+  // (whether the card in front changed by the keyboard: its focus goes along)
+  keyed : signals::Ref[Bool]
   keep : PopoverKeep
 }
 
@@ -110,6 +112,7 @@ pub fn StackedMenuHost::new() -> StackedMenuHost {
     top: { let s = signals::signal(0); s.set_broadcast(true); s },
     ways: ui::ref_new([]),
     closing: ui::ref_new(None),
+    keyed: ui::ref_new(false),
     keep: PopoverKeep::new(),
   }
 }
@@ -258,8 +261,7 @@ fn StackedMenuHost::push_from(self : StackedMenuHost, i : Int, at : Int) -> Unit
     next.push(self.makes.v)
     self.made.set(next)
   }
-  self.top.set(n)
-  self.recede_all(n)
+  self.goes_front(n)
 }
 
 ///| Take back every card in front of card `i`, together.
@@ -271,6 +273,15 @@ fn StackedMenuHost::pop_to(self : StackedMenuHost, i : Int) -> Unit {
       Some(w) => (w.go)()
       None => ()
     }
+  }
+  self.goes_front(i)
+}
+
+///| Card `i` in front, the keyboard's focus going along where it was shown.
+fn StackedMenuHost::goes_front(self : StackedMenuHost, i : Int) -> Unit {
+  self.keyed.v = match self.from.v {
+    Some(f) => f.tree.focused_now().1
+    None => false
   }
   self.top.set(i)
   self.recede_all(i)
@@ -565,7 +576,21 @@ fn stacked_menu_card(
       .fills_across(view::Live::Is(true))
       .padding(view::Live::Is((mobile_tokens::menu_pad_x, mobile_tokens::menu_pad_y, mobile_tokens::menu_pad_x, mobile_tokens::menu_pad_y)))
       .clip()
-      .says(view::Live::Is(Some(view::said(view::Role::Menu, label=if root { "Menu" } else { level.title }))))
+      // (one card's keys at a time, the front one's: the arrow back takes a branch back to the row it opened from)
+      let keys = menu_keys(face, label=fn() { if root { "Menu" } else { level.title } }, off=fn() { !active() }, on_back?=if root { None } else { Some(fn() { host.pop_to(i - 1) }) })
+      face.reacts(active, fn(on : Bool) {
+        if on && host.keyed.v {
+          host.keyed.v = false
+          // (come back to: the row of the card taken back; come to: its first)
+          let back = if i + 1 < host.levels.v.length() { host.levels.v[i + 1].row } else { None }
+          let _ = face.at_moment(face.cause_at(), fn() {
+            let _ = match back {
+              Some(row) => row.ask_focus(visible=true)
+              None => keys.focus_first(visible=true)
+            }
+          })
+        }
+      })
       // (the menu's card: its fill, `r_l` corners, rim and `overlay` shadow, stepped back about its middle)
       match morph {
         Some(gm) if root && gm.active => {
@@ -626,7 +651,7 @@ fn stacked_menu_card(
           1.0 - (1.0 - mobile_tokens::stack_back_scale) * behind.shown(face)
         }
       }))
-      let iconned = stacked_menu_iconned(level)
+      let columns = MenuColumns::{ ticked: false, iconned: stacked_menu_iconned(level) }
       let _ = face.box(fn(col : view::View) -> Unit {
         match morph {
           Some(gm) if root && gm.active => {
@@ -644,17 +669,17 @@ fn stacked_menu_card(
         }
         if root {
           for at, it in level.items {
-            stacked_menu_row(col, host, i, at, it, iconned, active)
+            stacked_menu_row(col, host, i, at, it, columns, active)
           }
         } else {
-          stacked_menu_head(col, host, i, level, iconned, fn() { mobile_tokens::disclosure_turn * grown(col) }, active)
+          stacked_menu_head(col, host, i, level, columns, fn() { mobile_tokens::disclosure_turn * grown(col) }, active)
           // (its choices under its head: whole once it has grown `stack_rows_melt_k` out of its row, melted before it
           // is one row tall again)
           let _ = col.box(fn(body : view::View) -> Unit {
             let _ = body.group_alpha(view::Live::By(fn() { lit(body, mobile_tokens::stack_rows_melt_k) }))
             menu_rule(body)
             for at, it in level.items {
-              stacked_menu_row(body, host, i, at, it, iconned, active)
+              stacked_menu_row(body, host, i, at, it, columns, active)
             }
           })
         }
@@ -746,95 +771,34 @@ fn stacked_menu_iconned(level : StackedMenuLevel) -> Bool {
   false
 }
 
-///| A row's insides in `content`: its icon in the icon column where the card has one, its words in `ink` (as `weight`),
-///| `end` at its end.
-fn stacked_menu_line(
-  content : view::View,
-  label : String,
-  icon : String,
-  iconned : Bool,
-  ink : Ink,
-  weight : Int,
-  end : (view::View) -> Unit,
-) -> Unit {
-  if iconned {
-    menu_line_slot(content, mobile_tokens::menu_icon + mobile_tokens::menu_icon_gap, view::Lies::Start, fn(s) {
-      if icon != "" {
-        let _ = Glyph(s, name=icon, size=mobile_tokens::menu_icon, ink=ink)
-      }
-    })
-  }
-  let _ = content.box(fn(w : view::View) -> Unit {
-    let _ = w.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
-    let _ = Label(w, text=fn() { label }, ink=ink, weight=weight, shrinks=true)
+///| A chevron at the end of a row or a head, turned by `turn`.
+fn stacked_menu_chevron(c : view::View, ink? : Ink, turn~ : () -> Double = fn() { 0.0 }) -> Unit {
+  let look = accessory_look(AccessoryKind::Chevron)
+  menu_line_slot(c, look.size, view::Lies::End, fn(s) {
+    let _ = Glyph(s, name=look.glyph, size=look.size, weight=look.weight, ink=ink.unwrap_or(look.ink), dx=look.dx, turn~)
   })
-  end(content)
-}
-
-///| The padding of a row of a card with or without the icon column.
-fn stacked_menu_pad(iconned : Bool) -> (Double, Double, Double, Double) {
-  ((if iconned { mobile_tokens::menu_edge_x } else { mobile_tokens::menu_text_x }) - mobile_tokens::menu_pad_x, mobile_tokens::menu_row_pad, mobile_tokens::menu_edge_x - mobile_tokens::menu_pad_x, mobile_tokens::menu_row_pad)
 }
 
 ///| A branch card's head: its icon, its words in bold, its chevron turning down as it comes (`turn`); pressed, it takes
 ///| back its card.
-fn stacked_menu_head(col : view::View, host : StackedMenuHost, i : Int, level : StackedMenuLevel, iconned : Bool, turn : () -> Double, active : () -> Bool) -> Unit {
-  let _ = col.box(fn(h : view::View) -> Unit {
-    let _ = pressable(h, label=fn() { level.title }, on_press=fn() { host.pop_to(i - 1) }, feel=PressFeel::None, role=view::Role::Button, disabled=fn() { !active() })
-    pressable_wash(h, by=h, feel=PressFeel::RowWash, radius=SurfaceRadius::R(mobile_tokens::menu_row_r))
-    let _ = h
-    .row(view::Live::Is(true))
-    .shrink(view::Live::Is(0.0))
-    .padding(view::Live::Is(stacked_menu_pad(iconned)))
-    .lines_up(view::Live::Is(Some(view::Along::Start)))
-    let _ = h.box(fn(content : view::View) -> Unit {
-      let _ = gives_way(content)
-      .row(view::Live::Is(true))
-      .lines_up(view::Live::Is(Some(view::Along::Start)))
-      .points(view::Live::Is(false))
-      pressable_sink_of(content, by=h, scale=mobile_tokens::press_scale_menu)
-      stacked_menu_line(content, level.title, level.icon, iconned, Ink::Primary, 600, fn(c) {
-        let look = accessory_look(AccessoryKind::Chevron)
-        menu_line_slot(c, look.size, view::Lies::End, fn(s) {
-          let _ = Glyph(s, name=look.glyph, size=look.size, weight=look.weight, ink=Ink::Primary, turn=turn)
-        })
-      })
-    })
+fn stacked_menu_head(col : view::View, host : StackedMenuHost, i : Int, level : StackedMenuLevel, columns : MenuColumns, turn : () -> Double, active : () -> Bool) -> Unit {
+  let _ = menu_row(col, level.title, fn() { host.pop_to(i - 1) }, columns~, icon=level.icon, weight=mobile_tokens::w_semibold, role=view::Role::Button, disabled=fn() { !active() }, end=fn(c) {
+    stacked_menu_chevron(c, ink=Ink::Primary, turn~)
   })
 }
 
-///| One row of card `i`: a choice (off: in the tertiary ink, taking no press) or a branch with its chevron at its end;
-///| as tall as a finger presses at the least.
-fn stacked_menu_row(col : view::View, host : StackedMenuHost, i : Int, at : Int, it : StackedMenuItem, iconned : Bool, active : () -> Bool) -> Unit {
+///| One row of card `i`: a choice (off: in the tertiary ink, taking no press) or a branch with its chevron at its end.
+fn stacked_menu_row(col : view::View, host : StackedMenuHost, i : Int, at : Int, it : StackedMenuItem, columns : MenuColumns, active : () -> Bool) -> Unit {
   let (branch, off, ink) = match it {
     Leaf(_, _, d, o, _) => (false, o, if o { Ink::Tertiary } else if d { Ink::Danger } else { Ink::Primary })
     Branch(_, _, _) => (true, false, Ink::Primary)
   }
-  let _ = col.box(fn(r : view::View) -> Unit {
-    let _ = pressable(r, label=fn() { it.label() }, on_press=fn() { host.choose(i, at) }, feel=PressFeel::None, role=view::Role::MenuItem, disabled=fn() { off || !active() })
-    pressable_wash(r, by=r, feel=PressFeel::RowWash, radius=SurfaceRadius::R(mobile_tokens::menu_row_r))
-    let _ = r
-    .row(view::Live::Is(true))
-    .shrink(view::Live::Is(0.0))
-    .padding(view::Live::Is(stacked_menu_pad(iconned)))
-    .lines_up(view::Live::Is(Some(view::Along::Start)))
-    if branch && i < host.levels.v.length() && at < host.levels.v[i].rows.length() {
-      host.levels.v[i].rows[at] = Some(r)
+  let r = menu_row(col, it.label(), fn() { host.choose(i, at) }, columns~, icon=it.icon(), ink~, disabled=fn() { off || !active() }, end=fn(c) {
+    if branch {
+      stacked_menu_chevron(c)
     }
-    let _ = r.box(fn(content : view::View) -> Unit {
-      let _ = gives_way(content)
-      .row(view::Live::Is(true))
-      .lines_up(view::Live::Is(Some(view::Along::Start)))
-      .points(view::Live::Is(false))
-      pressable_sink_of(content, by=r, scale=mobile_tokens::press_scale_menu)
-      stacked_menu_line(content, it.label(), it.icon(), iconned, ink, 400, fn(c) {
-        if branch {
-          let look = accessory_look(AccessoryKind::Chevron)
-          menu_line_slot(c, look.size, view::Lies::End, fn(s) {
-            let _ = Glyph(s, name=look.glyph, size=look.size, weight=look.weight, ink=look.ink, dx=look.dx)
-          })
-        }
-      })
-    })
   })
+  if branch && i < host.levels.v.length() && at < host.levels.v[i].rows.length() {
+    host.levels.v[i].rows[at] = Some(r)
+  }
 }
