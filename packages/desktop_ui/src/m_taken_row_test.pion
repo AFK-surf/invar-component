@@ -1,0 +1,192 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Which row of things that can be taken away a walk is on.
+#derive(Eq)
+enum TakenRowOf {
+  Strip
+  Composer
+  Pictures
+}
+
+///| A walk's row over `names`, each told in `told` as it is taken, between two buttons.
+struct TakenRowWalk {
+  t : ui::Tester
+  names : signals::Signal[Array[String]]
+  told : signals::Ref[Array[String]]
+}
+
+///| `names` in the row `of`, at 240 Hz, at rest.
+fn taken_row_walk(of : TakenRowOf, dir : TextDirection, held : Array[String]) -> TakenRowWalk {
+  let names = signals::signal(held)
+  let told : signals::Ref[Array[String]] = signals::ref_new([])
+  let field = ui::Field::new()
+  let off = fn(name : String) {
+    told.v.push(name)
+    names.set(token_walk_less(names.untracked(), name))
+  }
+  let files = fn() -> Array[ComposerAttachment] {
+    let out : Array[ComposerAttachment] = []
+    for n in names.get() {
+      out.push(ComposerAttachment::new(n, n))
+    }
+    out
+  }
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = DirectionProvider(p, dir=fn() { dir }, children=fn(d) {
+      let _ = d.fill().gap(view::Live::Is(12.0))
+      let _ = Button(d, label=fn() { "Before" }, on_press=fn() { () })
+      match of {
+        Strip => { let _ = AttachmentStrip(d, items=files, on_remove=off) }
+        Composer => { let _ = ChatComposer(d, field~, on_send=fn(_s) { () }, attachments=files, on_remove=off, placeholder=fn() { "Write" }) }
+        Pictures => {
+          let _ = MediaPickerField(d, items=fn() {
+            let out : Array[MediaItem] = []
+            for n in names.get() {
+              out.push(MediaItem::new(n, name=n))
+            }
+            out
+          }, on_remove=off, on_add=fn() { told.v.push("Add") })
+        }
+      }
+      let _ = Button(d, label=fn() { "After" }, on_press=fn() { () })
+    })
+  })
+  t.set_frame_period(1000.0 / 240.0)
+  desktop_audit::walk_on(t, 60)
+  TakenRowWalk::{ t, names, told }
+}
+
+///| The keys are on what is read out holding `words`.
+fn TakenRowWalk::on(self : TakenRowWalk, words : String, when~ : String) -> Unit {
+  debug_assert(test_support_focus(self.t).contains(words), "\{when}: on <\{test_support_focus(self.t)}>, not \{words}")
+}
+
+///| `key` pressed and let go of, a frame drawn.
+fn TakenRowWalk::press(self : TakenRowWalk, key : Int) -> Unit {
+  self.t.key(key)
+  self.t.frame(ms=1000.0 / 240.0)
+}
+
+let taken_row_all : Array[(TakenRowOf, String, String)] = [(Strip, "strip", "After"), (Composer, "composer", "Message"), (Pictures, "pictures", "Add")]
+
+///| `←` and `→` as they go back and on in `dir`.
+fn taken_row_arrows(dir : TextDirection) -> (Int, Int) {
+  if dir == TextDirection::Ltr { (ui::key_code_left, ui::key_code_right) } else { (ui::key_code_right, ui::key_code_left) }
+}
+
+test "taken_row: attachments and pictures are one stop of Tab; the arrows, Home and End among them, right to left the other way" {
+  for row in taken_row_all {
+    for dir in token_walk_ways {
+      let (back, on) = taken_row_arrows(dir)
+      let w = taken_row_walk(row.0, dir, ["alps", "beach", "city"])
+      let said = "\{row.1} \{dir.to_string()}"
+      test_support_tab_to(w.t, "alps")
+      for step in [(on, "beach"), (ui::key_code_end, "city"), (on, "city"), (back, "beach"), (ui::key_code_home, "alps"), (back, "alps"), (on, "beach")] {
+        w.press(step.0)
+        w.on(step.1, when="\{said}, key \{step.0}")
+      }
+      debug_assert(desktop_audit::focus_ring_faults(w.t).length() == 0, "\{said}: \{desktop_audit::focus_ring_faults(w.t).join("; ")}")
+      w.t.tab()
+      debug_assert(!test_support_focus(w.t).contains("Remove"), "\{said}: Tab goes past them, on \{test_support_focus(w.t)}")
+      w.t.tab(back=true)
+      w.on("beach", when="\{said}, Shift+Tab")
+      w.t.dispose()
+    }
+  }
+}
+
+test "taken_row: one taken by the keys leaves them on the one in its place, else the one before, else what comes after them" {
+  for row in taken_row_all {
+    for dir in token_walk_ways {
+      for key in [ui::key_code_backspace, ui::key_code_delete, ui::key_enter, ui::key_space] {
+        let (_, on) = taken_row_arrows(dir)
+        let w = taken_row_walk(row.0, dir, ["alps", "beach", "city"])
+        let said = "\{row.1} \{dir.to_string()} key \{key}"
+        test_support_tab_to(w.t, "alps")
+        // (at rest between them: right to left, a row that grows shorter while others go is read by Invar's steady rule as
+        // jumping, though nothing of it is drawn off its way)
+        let take = fn() {
+          w.press(key)
+          if dir == TextDirection::Rtl { desktop_audit::walk_on(w.t, 60) }
+        }
+        w.press(on)
+        take()
+        w.on("city", when="\{said}, beach taken")
+        take()
+        w.on("alps", when="\{said}, city taken")
+        take()
+        debug_assert(w.told.v.join(" ") == "beach city alps", "\{said}: told \{w.told.v.join(" ")}")
+        desktop_audit::walk_on(w.t, 90)
+        w.on(row.2, when="\{said}, the last taken")
+        assert_eq(desktop_audit::focus_ring_faults(w.t).length(), 0)
+        w.t.dispose()
+      }
+    }
+  }
+}
+
+test "taken_row: a key kept down on one takes it alone, whatever the keys come to; let go of and pressed again it takes the next" {
+  let hold = fn(t : ui::Tester, key : Int) {
+    t.set_non_mod_keys_held(1)
+    for i in 1..<9 {
+      t.set_non_mod_key_down_seq(i)
+      t.key(key)
+      t.frame(ms=1000.0 / 240.0)
+    }
+    t.key_release(key)
+    t.set_non_mod_keys_held(0)
+  }
+  for key in [ui::key_code_backspace, ui::key_code_delete, ui::key_enter, ui::key_space] {
+    for row in taken_row_all {
+      let w = taken_row_walk(row.0, TextDirection::Ltr, ["alps", "beach", "city"])
+      test_support_tab_to(w.t, "alps")
+      hold(w.t, key)
+      debug_assert(w.told.v.join(" ") == "alps", "\{row.1}, key \{key}: told \{w.told.v.join(" ")}")
+      hold(w.t, key)
+      debug_assert(w.told.v.join(" ") == "alps beach", "\{row.1}, key \{key} again: told \{w.told.v.join(" ")}")
+      w.t.dispose()
+    }
+    // (the last of a mail's people: never on to `Add`)
+    let m = token_walk(TextDirection::Ltr, true, ["Ada Park"])
+    test_support_tab_to(m.t, "Ada Park")
+    hold(m.t, key)
+    debug_assert(m.told.v.join(" ") == "Ada Park", "mail, key \{key}: told \{m.told.v.join(" ")}")
+    m.t.dispose()
+  }
+}
+
+test "taken_row: in a strip too long to be made whole the arrows, Home and End come to every one, made or not, and stay on it as it is scrolled to" {
+  let names : Array[String] = []
+  for i in 0..<200 {
+    names.push("n\{i}.md")
+  }
+  for dir in token_walk_ways {
+    let (back, on) = taken_row_arrows(dir)
+    let w = taken_row_walk(Strip, dir, names)
+    let go = fn(key : Int, to : String) {
+      w.press(key)
+      desktop_audit::walk_on(w.t, 60)
+      w.on(" \{to}.md", when="\{dir.to_string()}, key \{key}")
+      match w.t.focused() {
+        Some(f) => debug_assert(f.rect.0 >= -1.0 && f.rect.0 + f.rect.2 <= 1281.0, "\{dir.to_string()}: \{to} in sight, at \{f.rect.0}")
+        None => abort("no focus")
+      }
+    }
+    test_support_tab_to(w.t, " n0.md")
+    go(ui::key_code_end, "n199")
+    go(back, "n198")
+    go(ui::key_code_home, "n0")
+    for i in 1..<40 {
+      go(on, "n\{i}")
+    }
+    // (scrolled away from, it is gone on from where it stands)
+    go(ui::key_code_end, "n199")
+    go(ui::key_code_backspace, "n198")
+    assert_eq(test_support_idle(w.t), 0)
+    w.t.dispose()
+  }
+}
