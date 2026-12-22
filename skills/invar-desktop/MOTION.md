@@ -273,6 +273,11 @@ comes to another line fades in there once the rest have made way (its opacity is
 own says it on what it holds). `ContentSwap(by=, children=)` is both at once, for a place that holds this, then that: a
 skeleton and what it stood for, a chart lying down and standing up.
 
+The rows of a windowed list (`View::scrolls_window`) are that list's own to move: it alone knows where a row stood that
+comes into sight only with the change. Say `flips=true` of the list and `reshape_listed(slot)` in each row; a card in a
+row then changes through `Reshape::change` as anywhere, and what holds the list says `reshape_turns` for what stands
+round it (`CommentsPanel`).
+
 ### 8.2 `SlideMark`: a chosen mark that slides
 
 A tab's underline, a segmented knob, a navigation menu's panel: one node laid over the whole row once, drawn as a
