@@ -10,6 +10,7 @@ from pathlib import Path
 import json
 from gen_desktop_icons import read_map
 from icon_geom import clockwise_shell
+from icon_place import placed
 
 from icon_shards import (
     shard_a_nav_edit,
@@ -38,6 +39,10 @@ SHARDS = (
     shard_j_goods,
     shard_k_wild,
 )
+
+# Objects stand where the eye finds their middle; the generator seats them. The
+# signs of the first four files keep the box their neighbours in a toolbar have.
+SEATED = SHARDS[4:]
 
 ROOT = Path(__file__).resolve().parents[1]
 # Twelve construction frames. The short edge determines the corner family.
@@ -167,7 +172,8 @@ def _drawn():
                        for rows in (parts,solid))
         assert all(k=="B" for k,_,side,_ in parts+solid if isinstance(side,Side)), name
         assert {p for _,p,*_ in solid} <= {p for _,p,*_ in parts}, name
-        art[name] = dict(family=family, parts=parts, pivots=pivots, dx=dx, rotation=rotation, hidden=hidden, solid=solid)
+        drawing = dict(family=family, parts=parts, pivots=pivots, dx=dx, rotation=rotation, hidden=hidden, solid=solid)
+        art[name] = placed(drawing) if shard in SEATED or name == "bug" else drawing
 
     for shard in SHARDS:
         shard.draw(add)

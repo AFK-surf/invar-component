@@ -3,11 +3,11 @@
 Same pen, same fine line and same halo as `shard_g_tools`. Animals are heads
 or whole bodies cut from circles; food and vehicles show one side only.
 """
-from math import cos, radians, sin, sqrt
+from math import asin, cos, degrees, radians, sin, sqrt
 
-from icon_cut import (AIR, PEN, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, plates, poly, rails, ribbon, sill,
-                      round_, shell, shift, trim, turn)
-from icon_geom import circle_arc, polar
+from icon_cut import (AIR, PEN, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rails, ribbon, round_,
+                      shell, shift, turn)
+from icon_geom import circle_arc, fillet_chain, polar, spin
 
 from .shard_e_world import bend, bowl, dome, ring
 from .shard_f_things import yielding
@@ -31,14 +31,15 @@ def lean(shape):
 
 
 def nature(add):
-    globe, front = disc(8, 8, 5), circle_arc(*polar(8, 8, 14.5, -114), 16, 41, 91)
-    hoop = 'U', 1, 0, front
-    add('planet', 'square', *rails(0, yielding(globe, ribbon(front, PEN))), hoop, pivots=[(8, 8), (8, 8)],
-        solid=(*plates(0, *apart(ease(cut(globe, grow(ribbon(front, PEN)))))), hoop))
-    hill = poly([(5.5, 7), (10.5, 7), (15, 15), (1, 15)], [.75, .75, 1.25, 1.25])
-    lava = poly([(5, 6), (11, 6), (12.25, 9.25), (10.25, 11), (8.75, 9.25), (7.25, 11.75), (5.5, 9.25), (4, 9)], [0, 0, 0, .75, .75, .75, .75, 0])
-    puffs = [('L', 1, 0, [(8, 1.75), (8, 4)]), ('L', 1, 0, [(4.25, 2.5), (5, 4.5)]), ('L', 1, 0, [(11.75, 2.5), (11, 4.5)])]
-    add('volcano', 'square', *shell(0, hill), *puffs, pivots=[(8, 15), (8, 5)], solid=(*plates(0, ease(cut(hill, lava))), *puffs))
+    globe, wide, long = disc(8, 8, 5), 17, 6.75
+    rise, span = sqrt(wide*wide-long*long), degrees(asin(long/wide))
+    front, back = spin(circle_arc(8, 8-rise, wide, 90+span, 90-span), -25), spin(circle_arc(8, 8+rise, wide, -90-span, -90+span), -25)
+    hoop, behind = ribbon(front, PEN), apart(ease(cut(ribbon(back, PEN), grow(globe))))
+    add('planet', 'square', *rails(0, yielding(globe, hoop)), ('U', 1, 0, front), *plates(1, *behind), pivots=[(8, 8), (8, 8)],
+        solid=(*plates(0, *apart(ease(cut(globe, grow(hoop))))), ('U', 1, 0, front), *plates(1, *behind)))
+    hill = poly([(4.75, 6.5), (6.5, 6.5), (8, 8), (9.5, 6.5), (11.25, 6.5), (15, 15), (1, 15)], [.75, .5, .5, .5, .75, 1.25, 1.25])
+    puffs = [('L', 1, 0, [(8, 1.75), (8, 4.5)]), ('L', 1, 0, [(4, 2.25), (5, 4)]), ('L', 1, 0, [(12, 2.25), (11, 4)])]
+    add('volcano', 'square', *shell(0, hill), *puffs, pivots=[(8, 15), (8, 5)], solid=(*plates(0, hill), *puffs))
     wing = shift(ease(join(round_((4, 4, 2.5), (6.5, 7, .5)), round_((4.75, 12.25, 2), (6.5, 8.75, .5)))), -.5)
     body = bar((8, 3.5), (8, 13.5), PEN)
     add('butterfly', 'square', *shell(0, wing), *shell(0, mirror(wing)), *plates(1, body), pivots=[(8, 8), (8, 8)], solid=(*plates(0, wing, mirror(wing)), *plates(1, body)))
@@ -89,10 +90,9 @@ def food(add):
     add('hot-dog', 'diagonal', *rails(0, yielding(loaf, meat)), *plates(1, link), pivots=[(8, 8), (8, 8)], solid=(*plates(0, *apart(bun)), *plates(1, link)))
     pail, chips = poly([(2.5, 7), (13.5, 7), (12, 15), (4, 15)], [.5, .5, 1, 1]), [box(x, y, x+1.5, 6, .25) for x, y in ((3.5, 2.5), (6, 1), (8.5, 1.75), (11, 3))]
     add('fries', 'upright', *shell(0, pail), *plates(1, *chips), pivots=[(8, 15), (8, 7)], solid=(*plates(0, pail), *plates(1, *chips)))
-    husk = dome(8, 13, 6.5, .75)
-    greens = apart(ease(cut(join(disc(3.5, 6.25, 1.75), disc(8, 3.75, 2), disc(12.5, 6.25, 1.75)), grow(husk))))
-    add('taco', 'square', *shell(0, husk), *plates(1, *greens), pivots=[(8, 13), (8, 8)],
-        solid=(*plates(0, cut(husk, disc(5.5, 10.25, .75), disc(8.5, 9.25, .75), disc(10.75, 11, .75))), *plates(1, *greens)))
+    husk = dome(8, 13.5, 5.25, .5)
+    greens = apart(ease(cut(join(*[disc(*polar(8, 13.25, 5.5, a), 2) for a in (205, 237, 270, 303, 335)]), grow(husk))))
+    add('taco', 'square', *shell(0, husk), *plates(1, *greens), pivots=[(8, 13), (8, 8)], solid=(*plates(0, husk), *plates(1, *greens)))
     dish, base = bowl(8, 7.75, 6.5, .5), box(5, 13.25, 11, 15, .5)
     strands = [('L', 1, 0, [(4.25, 5.75), (4.25, 2)]), ('L', 1, 0, [(7.25, 5.75), (7.25, 2)]), ('L', 1, 0, [(2, 3.25), (14, 1.75)])]
     add('noodles', 'square', *shell(0, dish), *plates(0, base), *strands, pivots=[(8, 15), (8, 7)], solid=(*plates(0, ease(join(dish, box(5, 12, 11, 15, .5)))), *strands))
@@ -151,17 +151,17 @@ def travel(add):
     lamp = ease(join(half(8, 3.25, 2.25), box(6.75, 3, 9.25, 5, 0), box(5, 4.25, 11, 5.5, 0)), .25)
     beams = [('L', 1, 0, [(13, 3.5), (14.25, 3)]), ('L', 1, 0, [(3, 3.5), (1.75, 3)])]
     add('lighthouse', 'upright', *plates(0, lamp), *shell(0, tower), *beams, pivots=[(8, 15), (8, 4)], solid=(*plates(0, lamp, *apart(ease(cut(tower, bar((0, 10.75), (16, 10.75), PEN))))), *beams))
-    hub = (8, 7.25)
-    add('ferris-wheel', 'square', *plates(1, ease(join(ring(*hub, 5, PEN), *[disc(*polar(*hub, 5, a), 1.25) for a in range(30, 390, 60)],
-            disc(*hub, 1.25), *[bar(hub, polar(*hub, 4.5, a), AIR, False) for a in (210, 270, 330)]), .25)), *[('L', 0, 0, [hub, (x, 14.25)]) for x in (5, 11)], pivots=[(8, 14), hub])
+    axis = (8, 6.75)
+    add('ferris-wheel', 'square', *plates(1, ease(join(ring(*axis, 5, PEN), *[disc(*polar(*axis, 4.5, a), 1.25) for a in (30, -30, -90, -150, 150)]), .25)),
+        *[('L', 0, 0, [axis, (x, 14.25)]) for x in (4.75, 11.25)], pivots=[(8, 14), axis])
     marked(add, 'passport', 'upright', box(2, 1, 14, 15, 2), cut(disc(8, 6.5, 2.75), disc(8, 6.5, 1.25)), bar((5.5, 11.75), (10.5, 11.75)))
     letter = cut(poly([(5.5, 4), (11, 4), (11, 9.25), (7.25, 9.25), (7.25, 12), (5.5, 12)], [.25, 2.5, 2.5, .25, .25, .25]), box(7.25, 5.75, 9.5, 7.5, [.25, .75, .75, .25]))
     marked(add, 'parking', 'square', box(1.5, 1.5, 14.5, 14.5, 3), letter)
-    fire, heart = round_((8, 7, 3), (8, 1.75, .5)), round_((8, 7.75, 1), (8, 5.25, .25))
+    fire, heart = round_((8, 7, 3), (8, 2, .75)), round_((8, 7.5, 1.25), (8, 5.5, .5))
     logs = [('L', 0, 0, [(2.5, 11.75), (13.5, 14.25)]), ('L', 0, 0, [(13.5, 11.75), (2.5, 14.25)])]
     add('campfire', 'square', *shell(1, fire), *logs, pivots=[(8, 14), (8, 10)], solid=(*plates(1, cut(fire, heart)), *logs))
-    add('wind-turbine', 'square', *plates(1, *[turn(round_((8, 1.5, .5), (8, 4.25, 1)), a, hub) for a in (0, 120, 240)], disc(*hub, 1)),
-        ('L', 0, 0, [(8, 10), (8, 14.25)]), ('L', 0, 0, [(5.5, 14.25), (10.5, 14.25)]), pivots=[(8, 14), hub])
+    hub = (8, 6.5)
+    add('wind-turbine', 'square', *plates(1, ease(join(disc(*hub, 1.25), *[turn(round_((8, 1.5, .5), (8, 5.5, 1)), a, hub) for a in (0, 120, 240)]))), pen((8, 9.5), (8, 14.25)), pen((5.5, 14.25), (10.5, 14.25)), pivots=[(8, 14), hub])
 
 
 def health(add):
@@ -175,11 +175,11 @@ def health(add):
 
 
 def play(add):
-    corners = [(8, -.75), (13.5, 5.25), (8, 12.25), (2.5, 5.25)]
+    corners = [(8, -1), (12.75, 4.5), (8, 10), (3.25, 4.5)]
     sail = lean(poly(corners, .75))
-    panes = apart(ease(cut(lean(poly(corners, 0)), lean(bar((8, -3), (8, 16))), lean(bar((0, 5.25), (16, 5.25))))))
-    tail = ('L', 1, 0, [(4, 12), (1.75, 14.25)])
-    add('kite', 'diagonal', *shell(0, sail), *plates(0, lean(ease(join(bar((8, .25), (8, 11)), bar((3.5, 5.25), (12.5, 5.25))), .25))), tail, pivots=[(8, 8), (4.5, 11.5)], solid=(*plates(0, *panes), tail))
+    panes = apart(ease(cut(lean(poly(corners, 0)), lean(bar((8, -3), (8, 16))), lean(bar((0, 4.5), (16, 4.5)))), .25))
+    tail = ('U', 1, 0, fillet_chain(spin([(8, 8.75), (8, 11), (10, 12.5), (6, 15), (8, 17)], 45), [0, 1, 1, 1, 0]))
+    add('kite', 'diagonal', *shell(0, sail), *plates(0, lean(ease(join(bar((8, 0), (8, 9)), bar((4, 4.5), (12, 4.5))), .25))), tail, pivots=[(8, 8), (7, 9.5)], solid=(*plates(0, *panes), tail))
     body = ease(join(disc(8, 13, 3.75), disc(8, 8.5, 2.75), box(7.25, 0, 8.75, 7, 0), box(6.5, -.75, 9.5, 1.5, [.5, .5, 0, 0])))
     bout = lean(ease(join(disc(8, 12.75, 4), disc(8, 8.25, 3)), .75))
     add('guitar', 'diagonal', *shell(0, bout), ('L', 0, 0, [along(-7), along(-2)]), *plates(0, lean(box(6.25, -1, 9.75, 1.75, .5)), lean(disc(8, 11.5, 1))),
@@ -194,7 +194,7 @@ def play(add):
     add('volleyball', 'disc', *shell(0, ball), *[('Q', 0, 0, circle_arc(*polar(8, 8, 6.5, a), 6.5, a+122.5, a+180)) for a in (30, 150, 270)],
         solid=plates(0, *apart(ease(cut(ball, *[arc(*polar(8, 8, 6.5, a), 6.5, a+80, a+184, AIR, False) for a in (30, 150, 270)])))))
     board, barrel = disc(7, 9, 6), ('L', 1, 0, [(7, 9), (12.25, 3.75)])
-    vanes = poly([(11.25, 4.75), (11.25, 2.5), (13, .75), (13, 3), (15.25, 3), (13.5, 4.75)], .25)
+    vanes = poly([(10.5, 5.5), (10.5, 3.25), (13.25, .75), (13.25, 2.75), (15.25, 2.75), (12.75, 5.5)], .5)
     add('dart', 'square', *shell(0, board), barrel, *plates(1, vanes), pivots=[(7, 9), (7, 9)], solid=(*plates(0, ease(cut(board, grow(bar((6.5, 9.5), (15, 1), PEN))))), barrel, *plates(1, vanes)))
     add('skateboard', 'strip', bend([(1.75, 5.25), (3.5, 7.25), (12.5, 7.25), (14.25, 5.25)], [0, 1.5, 1.5, 0]), *plates(1, disc(4.75, 10.5, 1.5), disc(11.25, 10.5, 1.5)), pivots=[(8, 8), (8, 10.5)])
     marked(add, 'whistle', 'square', ease(join(disc(5.75, 9.25, 4.75), poly([(5.75, 4.5), (15, 4.5), (15, 8), (9.5, 8), (8, 9)], [0, .5, .5, 0, 0]))), disc(5.75, 9.25, 1.75))

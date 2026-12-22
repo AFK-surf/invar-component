@@ -308,3 +308,9 @@ def belt(*wheels, closed=True):
         arc[0], arc[-1] = b, nxt
         parts.append(arc)
     return chain(*parts, closed=closed)
+
+
+def spin(points, angle, about=(8, 8)):
+    """Points of a pen line turned about a centre, in degrees."""
+    c, s = cos(radians(angle)), sin(radians(angle))
+    return [(about[0]+(x-about[0])*c-(y-about[1])*s, about[1]+(x-about[0])*s+(y-about[1])*c) for x, y in points]

@@ -14,6 +14,7 @@ from icon_geom import belt, chain, circle_arc, fillet_chain, line
 PEN = 1.5      # the line that draws the object
 AIR = 1.       # the gap between two plates, and the width of a fine line
 HALO = AIR+PEN/2  # the same gap, measured to the axis of a pen line
+TIP = .5       # ink ends in a circle no smaller than the end of a fine line
 EASE = .25     # what is taken off a corner that a cut leaves behind
 
 
@@ -116,7 +117,31 @@ def disc(cx, cy, r):
 
 
 def poly(pts, r=EASE):
-    return solid(fillet_chain(pts, r, True))
+    """A plate with straight sides. A corner too sharp for its radius takes a
+    larger one where the sides leave room; zero stays a declared corner."""
+    n = len(pts)
+    given = [r]*n if isinstance(r, (float, int)) else list(r)
+    sides = [_line_way(pts[i], pts[(i+1) % n]) for i in range(n)]
+    way = 1 if sum(p[0]*q[1]-p[1]*q[0] for p, q in zip(pts, pts[1:]+pts[:1])) > 0 else -1
+    bends = [_turn(sides[i-1], sides[i]) for i in range(n)]
+    held = [blunt(b, k) if k and b*way > 0 else k for b, k in zip(bends, given)]
+    try:
+        return solid(fillet_chain(pts, held, True))
+    except ValueError:
+        return solid(fillet_chain(pts, given, True))
+
+
+def _line_way(p, q):
+    d = dist(p, q)
+    return (q[0]-p[0])/d, (q[1]-p[1])/d
+
+
+def blunt(bend, r):
+    """The least radius, on the quarter ladder, that keeps a corner from ending
+    in a point: ink half a pen wide reaches to within .12 of its tip."""
+    while r < TIP and (TIP-r)*(1/max(cos(min(abs(bend), 3.1)/2), .02)-1) > .12:
+        r += .25
+    return r
 
 
 def box(x0, y0, x1, y1, r=EASE):
@@ -361,6 +386,12 @@ def _carry(s, d):
     return ("A", s[1], r, s[3], s[4]) if r > 1e-6 else None
 
 
+def almond(cx, cy, half, r, angle=0):
+    """What two circles of radius r share: pointed, `half` long each way."""
+    d = sqrt(r*r-half*half)
+    return turn(common(disc(cx, cy-d, r), disc(cx, cy+d, r)), angle, (cx, cy))
+
+
 def grow(shape, d=AIR):
     """Every edge moved outwards by d. Rounds keep their centres."""
     out = []
@@ -416,7 +447,7 @@ def _fillet(s, t, r):
 
 
 def ease(shape, r=EASE):
-    """Take every hard corner off with one small circle."""
+    """Take every hard corner off with one small circle, a sharper one with a larger."""
     out = []
     for loop in shape:
         loop = list(loop)
@@ -424,8 +455,9 @@ def ease(shape, r=EASE):
         fillets = {}
         for i in range(n):
             s, t = loop[i], loop[(i+1) % n]
-            if n > 1 and abs(_turn(_way(s, 1), _way(t, 0))) >= .009:
-                fillets[i] = _fillet(s, t, r)
+            bend = _turn(_way(s, 1), _way(t, 0))
+            if n > 1 and abs(bend) >= .009:
+                fillets[i] = _fillet(s, t, blunt(bend, r) if bend > 0 else r)
         # Two corners share the edge between them. The larger gives way.
         while True:
             tight = [i for i in range(n) if i in fillets and (i-1) % n in fillets
@@ -490,6 +522,11 @@ def plates(part, *shapes):
 def sill(shape, w=AIR):
     """A plate cut out to an even line along its edge, for a mark that is a window."""
     return cut(shape, ease(grow(shape, -w), .25))
+
+
+def pen(*points, part=0):
+    """A straight run of the pen, given by the points its axis passes."""
+    return 'L', part, 0, list(points)
 
 
 def shell(part, shape):

@@ -155,15 +155,14 @@ def _gear(teeth=6, outer=7.25, root=5.75, tip=15.0, base=19.0):
     return _r(pts)
 
 
-def _quote(cx, cy=5.75, r=2.5, back=7, front=4.5, seat=140):
-    """A solid closing mark cut from three circles: a disc, the circle that
-    leaves its right side for the point, and the hollow that returns."""
-    outer = (cx + r - back, cy)
-    inner = polar(cx, cy, r + front, seat)
-    tip = max((circle_circle_intersect(outer, back, inner, front, k)[0] for k in (-1, 1)), key=lambda p: p[1])
-    start, end = bearing(inner, tip), seat + 180
-    return clockwise_shell(chain(circle_arc(cx, cy, r, seat, 360), circle_arc(*outer, back, 0, bearing(outer, tip)),
-                                 circle_arc(*inner, front, start, start + (end - start + 180) % 360 - 180), closed=True))
+def _quote(cx, cy=7, r=2.5, back=4.25, end=68):
+    """A closing mark: a disc, and a tail that keeps the width of the pen and
+    ends round. Its outer edge leaves the disc along one shared tangent."""
+    o, half = (cx + r - C.PEN/2 - back, cy), C.PEN/2
+    seat = max((circle_circle_intersect((cx, cy), r, o, back - half, k)[0] for k in (-1, 1)), key=lambda p: p[1])
+    mark = chain(circle_arc(cx, cy, r, bearing((cx, cy), seat), 360), circle_arc(*o, back + half, 0, end),
+                 circle_arc(*polar(*o, back, end), half, end, end + 180), circle_arc(*o, back - half, end, bearing(o, seat)), closed=True)
+    return C.plates(0, C.ease(C.solid(mark)))[0][3]
 
 
 def _cup(x0, y0, x1, y1, r):
@@ -350,7 +349,7 @@ def draw(add):
         ('A', 0, 10, [(1, 12.5), (1, 2), (6, 2), (8, 4), (13, 4), (13, 8.25)]),
         ('B', 1, 7, [(1, 14), (4.25, 7.75), (15, 7.75), (11.75, 14)]),
         solid=(('P', 0, 0, clockwise_shell(fillet_chain([(1, 2), (6, 2), (8, 4), (13, 4), (13, 6.5), (3.25, 6.5), (1, 10.8)],
-                                                        [1.75, 1, 1, 1.5, 0.5, 0.5, 0.25], True))),
+                                                        [1.75, 1, 1, 1.5, 0.5, 0.5, 0.5], True))),
                ('B', 1, 7, [(1, 14), (4.25, 7.75), (15, 7.75), (11.75, 14)])),
     )
 
@@ -675,9 +674,9 @@ def draw(add):
         ('S', 0, 0, [(4.25, 8), (11.75, 8)]),
     )
     add('doc-quote', 'upright',
-        ('P', 0, 0, _quote(4.25)),
-        ('P', 1, 0, _quote(11.75)),
-        pivots=[(4.25, 5.25), (11.75, 5.25)],
+        ('P', 0, 0, _quote(4)),
+        ('P', 1, 0, _quote(12)),
+        pivots=[(4, 7), (12, 7)],
     )
     add('doc-checklist', 'upright',
         ('L', 0, 0, [(9, 4.5), (14.25, 4.5)]),

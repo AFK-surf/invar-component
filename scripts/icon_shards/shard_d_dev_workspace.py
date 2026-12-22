@@ -238,8 +238,8 @@ def draw(add):
         ('V', 0, 0, puzzle()),
     )
     add('sparkles', 'square',
-        ('V', 0, 0, shell(star(6.5, 9.5, 5, 0.5))),
-        ('P', 1, 0, shell(star(12.75, 3.25, 2, 0.25))),
+        ('V', 0, 0, shell(star(6.5, 9.5, 5, 0.75))),
+        ('P', 1, 0, shell(star(12.75, 3.25, 1.75, 0.5))),
         pivots=[(6.5, 9.5), (12.9, 3.1)],
     )
     # Each wave is held to its declared width, square ends included.
@@ -283,8 +283,8 @@ def draw(add):
     )
     add('sparkle-wand', 'square',
         ('L', 0, 0, [(1.75, 14.25), (8.25, 7.75)]),
-        ('P', 1, 0, shell(star(11.5, 4.5, 3.25, 0.25))),
-        ('P', 1, 0, shell(star(4.25, 3.25, 1.5, 0.25))),
+        ('P', 1, 0, shell(star(11.25, 4.75, 3, 0.5))),
+        ('P', 1, 0, shell(star(4, 3.25, 1.5, 0.5))),
     )
     # Struck, the near half of every wave falls to crumbs: one long arc each
     # side of the slash and a whole source say the same thing.

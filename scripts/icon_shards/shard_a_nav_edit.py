@@ -157,7 +157,7 @@ def _quill(tip=(5.6, 10.4), end=(14, 2), taper=3.5):
     a barrel of the same circle and a fine round point."""
     ux, uy = (end[0] - tip[0]) / dist(tip, end), (end[1] - tip[1]) / dist(tip, end)
     barrel = (tip[0] + taper * ux, tip[1] + taper * uy, 1)
-    return clockwise_shell(belt((tip[0] + 0.25 * ux, tip[1] + 0.25 * uy, 0.25), barrel, (*end, 1), barrel))
+    return clockwise_shell(belt((tip[0] + 0.5 * ux, tip[1] + 0.5 * uy, 0.5), barrel, (*end, 1), barrel))
 
 
 def _eraser(half=3.15, length=5.5, band=-0.9, top=12.6):

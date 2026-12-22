@@ -268,7 +268,7 @@ MARKS = 6           # separate marks a reader can still count as one object
 DOT = .75           # smallest solid dot, in the 16-unit em
 CORNER = .30        # least softness: corner reach as a part of a frame's short edge
 # Objects that are a set of equal things, or a letter form built from strokes.
-MANY = {"loader": "spokes", "microwave": "buttons", "corn": "kernels", "crab": "limbs", "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes",
+MANY = {"loader": "spokes", "microwave": "buttons", "corn": "kernels", "laurel": "leaves", "comb": "teeth", "blinds": "slats", "octopus": "arms", "bee": "wings and feelers", "crab": "limbs", "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes",
         "backlog": "dashes", "sun": "rays", "bug": "legs", "cpu": "pins",
         "grip-vertical": "grip", "move": "four heads", "keyboard": "keys",
         "workspace": "windows", "smile-plus": "face", "airdrop": "waves",
@@ -328,6 +328,7 @@ CORNERS = {
 
 PEN = 1.5
 FINE = 1.
+TIP = .5
 AIR = .75  # between two plates
 RIM = .75  # between a mark and the frame around it
 
@@ -607,3 +608,57 @@ def cut(name, drawing):
         errors.extend(f"{op}{index} radius {r:.3f} is off the {RUNG:g} ladder" for r in radii
                       if abs(r/RUNG-round(r/RUNG)) > .05)
     return errors
+
+
+def tips(drawing):
+    """How far ink runs out past the last place half a pen wide fits, and where.
+
+    A tail that narrows to nothing is one grey pixel at 16 px. Ink ends the way
+    a pen ends: in a circle. The size is measured at every outward corner from
+    its radius and the angle it turns through."""
+    found = []
+    for index,(op,_,_,pts) in enumerate(drawing["parts"]+list(drawing.get("solid",[]))):
+        if op not in "BVP" or math.dist(pts[0],pts[-1]) > 1e-6:
+            continue
+        runs = [pts[j:j+4] for j in range(0,len(pts)-3,3)]
+        runs = [r for r in runs if math.dist(r[0],r[3]) > 1e-6]
+        way = 1 if sum(_cross(a[0],a[3]) for a in runs) > 0 else -1
+        corners = []  # turn, radius, place, position in the loop
+        for i,r in enumerate(runs):
+            u,v = _sub(r[1],r[0]),_sub(r[3],r[2])
+            bend = way*math.atan2(_cross(u,v),_dot(u,v))
+            radius = math.dist(r[0],r[3])/2/max(math.sin(abs(bend)/2),1e-9) if abs(bend) > .02 else 99
+            corners.append((bend,radius,cubic(r,.5)) if radius < TIP and bend > 0 else None)
+            w = _sub(runs[(i+1)%len(runs)][1],runs[(i+1)%len(runs)][0])
+            hard = way*math.atan2(_cross(v,w),_dot(v,w))
+            corners.append((hard,0.,r[3]) if hard > .1 else (0,0,None))
+        # Neighbouring small arcs are one end.
+        n,start = len(corners),next((i for i,c in enumerate(corners) if c is None),0)
+        run = []
+        for k in range(1,n+1):
+            c = corners[(start+k)%n]
+            if c is not None:
+                run.append(c)
+                continue
+            total = sum(c[0] for c in run)
+            if total > .1:
+                rho = min((c[1] for c in run if c[0] > .1),default=TIP)
+                reach = (TIP-rho)*(1/max(math.cos(min(total,3.1)/2),.02)-1)
+                if reach > .21:
+                    x,y = max(run,key=lambda c:c[0])[2]
+                    found.append(f"{op}{index} ends in a point {reach:.2f} long at {x:.2f},{y:.2f}")
+            run = []
+    return found
+
+
+def specks(name, drawing):
+    """Dots smaller than the end of a pen: gone at 16 px."""
+    small = []
+    if name == "qr-code":  # its modules are one unit by definition
+        return small
+    for index,(op,_,_,pts) in enumerate(drawing["parts"]+list(drawing.get("solid",[]))):
+        if op in "BVPCK":
+            size = max(max(axis)-min(axis) for axis in zip(*outline(op,pts)))
+            if size < PEN-.02:
+                small.append(f"{op}{index} is a dot of {size:.2f}, at least {PEN:g}")
+    return small
