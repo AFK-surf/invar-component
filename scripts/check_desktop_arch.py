@@ -844,6 +844,42 @@ def check_words_follow(root):
     return faults
 
 
+# (English in a literal: a word with a capital, or two words and more, holes and all)
+WORDS_TABLE_RE = re.compile(r"^\W*[A-Z][a-z]{2,}|[a-z]{2,} [a-z]{2,}|\x01,? [a-z]{2,}|[A-Za-z]{2,}:? \x01")
+WORDS_TABLE_FILE = "words.pion"
+# (alike in every language or English by name, whole files: a programming language and its keywords, a date written in
+# English by the function that says it is)
+WORDS_TABLE_SAME = {"calendar.pion", "code_core.pion", "date_picker.pion", "markdown_model.pion"}
+# (a group of words kept beside its component has its languages side by side; a row's key is read to nobody)
+WORDS_TABLE_GROUP_RE = re.compile(r"^(?:pub )?fn (\w+)::(?:en|zh)\(", re.M)
+WORDS_TABLE_NOT_SAID_RE = re.compile(r'\bloc\s*=\s*"|\bdebug_assert\(|\babort\(|\bkey\s*[=:]\s*(?:if\b[^"]*)?"|\bfollow_eq\(')
+
+
+def check_words_table(root):
+    """What a component says of its own is in the one table, `words.pion`, in every language it knows (`WORDS_TABLE`)."""
+    faults = []
+    for name, rel, path in cl.sources(UI_SRC, root=root):
+        if name == WORDS_TABLE_FILE or name in WORDS_TABLE_SAME:
+            continue
+        text = cl.read_stripped(path, keep_strings=True)
+        unsaid = False
+        for group in sorted(set(WORDS_TABLE_GROUP_RE.findall(text))):
+            if not all(re.search(rf"^(?:pub )?fn {group}::{to}\(", text, re.M) for to in ("en", "zh")):
+                faults.append(f"[WORDS_TABLE] {rel}: `{group}` is in one language alone; it says `en()` and `zh()`")
+        for lineno, line in enumerate(text.split("\n"), 1):
+            if re.match(r"\S", line) and line[0] != "}":
+                unsaid = bool(WORDS_TABLE_GROUP_RE.match(line) or re.match(r"(?:pub )?fn \w+_key\(", line))
+            if unsaid or WORDS_TABLE_NOT_SAID_RE.search(line):
+                continue
+            for lit in re.finditer(r'"((?:[^"\\]|\\.)*)"', line):
+                if WORDS_TABLE_RE.search(re.sub(r"\\\{[^}]*\}", "\x01", lit.group(1))):
+                    faults.append(
+                        f'[WORDS_TABLE] {rel}:{lineno}: "{lit.group(1)}" said in English alone; what a component says of its own is in '
+                        "`words.pion`, in every language it knows (`words_here(v)`)"
+                    )
+    return faults
+
+
 def _field_told(call, arg, told):
     """Whether a field's `arg` is followed by `desktop_tokens::told`."""
     said = re.search(r"\b" + arg + r"\s*=\s*fn\s*\(\s*\)\s*(\{)", call)
@@ -1139,6 +1175,7 @@ CHECKS = (
     check_window_keymap,
     check_pointer_still,
     check_words_follow,
+    check_words_table,
     check_field_type,
     check_curves_and_presses,
     check_optical_governance,

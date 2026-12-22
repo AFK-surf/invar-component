@@ -16,7 +16,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 | Layer | Where | May |
 |---|---|---|
 | Tokens | `packages/desktop_tokens` | Hold every value: theme, suite preset, type, spacing, radius, shadows, springs, material, optical shifts, each component's own measures. No `view` node is built here. |
-| Atoms | `packages/desktop_ui/src/a_*.pion`, `text.pion`, `base.pion` | The only files that paint: a ground, an ink, a radius, an edge, a shadow (and a layered lift, `elevate`), a tint, a shape, glass. |
+| Atoms | `packages/desktop_ui/src/a_*.pion`, `text.pion`, `base.pion`, `words.pion` (the words components say) | The only files that paint: a ground, an ink, a radius, an edge, a shadow (and a layered lift, `elevate`), a tint, a shape, glass. |
 | Molecules | `packages/desktop_ui/src/m_*.pion` | Lay atoms out and drive their motion; never paint. |
 | Organisms and pages | `packages/desktop_ui/src/*.pion` past the above, `packages/desktop_pages` | Compose molecules; pages use public components only. |
 
@@ -243,6 +243,13 @@ of it and fails any perceptual centre pushed past its holder's middle (`optical-
   `said_or`, never `untracked(word) != ""`. An `Option` of a word says which shape the component is made in (a toggle
   of a glyph alone, or with words), once. The component takes a row in `m_words_follow_test.pion`, and what it may do
   without a line in `words_come_and_go_words` there.
+- What a component says of its own (`Close`, a chart's `No data`, what a screen reader hears) is in the one table
+  `words.pion`, in every language it knows, and is read `words_here(v)` where it is said, never written in the component
+  (`WORDS_TABLE`). An app says its language once at its root (`provide_words`); the library never picks the system's. A
+  word an app may say itself is `label? : () -> String` with the table's behind it, a group of them
+  `words~ : () -> XWords`. A sentence with a number or a name in it is a function, never joined from pieces. Turning the
+  language lays out once. `m_words_language_test.pion` takes the rows of `m_words_follow_test.pion` in Chinese and fails
+  any English left.
 - Non-public top-level names carry their file's prefix.
 
 ## Publishing hygiene
