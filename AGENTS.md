@@ -51,6 +51,9 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
   sees what is written straight in the followed function, not in a closure it calls: that one is yours to mind.
 - In `on_layout`, never `laid_size()` or another that lays the tree out again to answer (`SIZE_LAID_AGAIN`): a page of
   a hundred that ask so is laid out a hundred times. Follow `laid_size_told()`, or ask the desktop's `size_laid(v)`.
+- A node takes one `drawn_off` and one `ground_drawn`, the last bound: one a component binds itself says so with
+  `motion_owns(v)` (its ground alone: `placed=false`), or what moves round a card takes its place
+  (`scripts/check_motion_owned.py`: `MOTION_NOT_OWNED`). A shift that only adds to where a node is drawn is `moved_by`.
 - Anything pressable has a name (`headless::button`, or `.says(...)`).
 - Non-public top-level names carry their file's prefix, so files in one package never clash.
 

@@ -43,6 +43,7 @@ import check_color
 import check_cross_paradigm
 import check_doc_colors
 import check_followed_size
+import check_motion_owned
 import check_invar_rev
 import check_playground_waits
 import check_real_components
@@ -609,6 +610,41 @@ def test_followed_size_gate():
     assert faults == [], faults
 
 
+def test_motion_owned_gate():
+    def run(text, package="mobile_ui", name="card.pion"):
+        with tempfile.TemporaryDirectory() as td:
+            write_tree(Path(td), {f"packages/{package}/src/{name}": text})
+            return check_motion_owned.owned_faults(root=td)
+
+    # RED: bound and not said, over lines too; said of another node, of one a closure of the chain makes, in another function, after it, or of its ground alone
+    for body in (
+        "let _ = v.drawn_off(view::Live::By(off))",
+        "let _ = v\n  .clips(view::Live::By(fn() { (on.get(), [1]) }))\n  // (why)\n  .ground_drawn(view::Live::By(shape))",
+        "let _ = motion_owns(w)\n  let _ = v.drawn_off(view::Live::By(off))",
+        "let _ = v.drawn_off(view::Live::By(off))\n  let _ = motion_owns(v)",
+        "let _ = motion_owns(v, placed=false).drawn_off(view::Live::By(off))",
+        "// motion_owns(v)\n  let _ = v.drawn_off(view::Live::By(off))",
+        "let _ = v.box(fn(k) { let _ = motion_owns(k) }).drawn_off(view::Live::By(off))",
+    ):
+        for package in ("mobile_ui", "desktop_ui"):
+            faults = run(f"fn a(v : Int) -> Unit {{ let _ = motion_owns(v) }}\n\nfn b(v : Int) -> Unit {{\n  {body}\n}}\n", package)
+            assert len(faults) == 1 and "[MOTION_NOT_OWNED]" in faults[0] and f"{package}/src/card.pion:" in faults[0], (body, faults)
+    # GREEN: said in the chain or before it, its ground alone where that alone is bound, a shift that only adds, a comment
+    for body in (
+        "let _ = motion_owns(v).clips(view::Live::Is(true)).drawn_off(view::Live::By(off))",
+        "let _ = motion_owns(Label(p, text=fn() { t() }))\n  .drawn_off(view::Live::By(off))",
+        "let _ = motion_owns(v)\n  let _ = v.box(fn(k) { let _ = v.ground_drawn(view::Live::By(shape)) })",
+        "let _ = motion_owns(v, placed=false).ground_drawn(view::Live::By(shape))",
+        "let _ = v.moved_by(view::Live::By(off))",
+        "// v.drawn_off(view::Live::By(off))",
+    ):
+        faults = run(f"fn b(v : Int) -> Unit {{\n  {body}\n}}\n")
+        assert faults == [], (body, faults)
+    # GREEN: what reads the marks, and a test
+    for name in ("m_reshape.pion", "card_test.pion"):
+        assert run("fn b(v : Int) -> Unit { let _ = v.drawn_off(view::Live::By(off)) }\n", name=name) == [], name
+
+
 def test_gates_run_the_playground_tests():
     """`gates.sh --native-only` over a compiler that writes down what it is asked and answers green or, as `red` says, with one test red ("1") or none run ("none")."""
     stub = """#!/bin/bash
@@ -694,6 +730,7 @@ def main():
         ("real components in the playground (press*, .on_press, headless::*; a list that only shrinks)", test_real_components_gate),
         ("the playground's tests wait as a host does (EVERY_FRAME)", test_playground_waits_gate),
         ("a size read where only what is followed may be (SIZE_NOT_FOLLOWED)", test_followed_size_gate),
+        ("a node drawn by a motion of its own that does not say so (MOTION_NOT_OWNED)", test_motion_owned_gate),
         ("gates.sh --native-only runs the playground's own tests in every scope on macOS and no others, red where one is", test_gates_run_the_playground_tests),
     ]
     for name, fn in unified:
