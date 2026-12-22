@@ -1,0 +1,213 @@
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| `n` attachments of two widths.
+fn across_row_test_files(n : Int) -> Array[ComposerAttachment] {
+  let out : Array[ComposerAttachment] = []
+  for i in 0..<n {
+    out.push(ComposerAttachment::new("\{i}", if i % 3 == 0 { "f\{i}.md" } else { "a longer name \{i}.md" }))
+  }
+  out
+}
+
+///| How many nodes a strip of `n` attachments holds.
+fn across_row_test_nodes(n : Int) -> Int {
+  let items = across_row_test_files(n)
+  let t = test_support_tester(test_support_preset(), fn(p) { let _ = AttachmentStrip(p, items=fn() { items }, on_remove=fn(_k) { () }) })
+  assert_eq(test_support_idle(t), 0)
+  match ui::view_tree() {
+    Some(tree) => tree.alive()
+    None => 0
+  }
+}
+
+test "across_row: a strip of a thousand attachments makes what a screenful does" {
+  let few = across_row_test_nodes(60)
+  let many = across_row_test_nodes(1000)
+  debug_assert(many <= few + 20, "60: \{few} nodes, 1000: \{many}")
+}
+
+///|
+struct AcrossRowTestStrip {
+  t : ui::Tester
+  sc : view::Scroll
+  cells : Map[String, view::View]
+  // (the keys of those made as ones just come)
+  come : Array[String]
+  // (the keys of those let go of)
+  gone : Array[String]
+  rtl : Bool
+}
+
+///| A strip of `items` across the window, laid out right to left where `rtl`.
+fn across_row_test_strip(items : signals::Signal[Array[ComposerAttachment]], rtl~ : Bool = false) -> AcrossRowTestStrip {
+  let sc = view::Scroll::across()
+  let cells : Map[String, view::View] = Map::new()
+  let come : Array[String] = []
+  let gone : Array[String] = []
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.dir(view::Live::Is(Some(if rtl { view::Direction::Rtl } else { view::Direction::Ltr }))).box(fn(holder : view::View) -> Unit {
+      let _ = holder.fills_across(view::Live::Is(true)).scrolls(sc, fn(row : view::View) -> Unit {
+        let _ = row.row(view::Live::Is(true))
+        across_row_each(row, sc, fn() { items.get() }, key=fn(a : ComposerAttachment) -> String { a.key }, gap=fn() { across_row_test_gap }, about=desktop_tokens::attach_w, make=fn(
+          cell : view::View,
+          a : signals::Signal[ComposerAttachment],
+          fresh : Bool,
+        ) -> Unit {
+          let key = a.untracked().key
+          if fresh {
+            come.push(key)
+          }
+          cells.set(key, cell)
+          let _ = cell.shrink(view::Live::Is(0.0)).owns(fn() {
+            cells.remove(key)
+            gone.push(key)
+          })
+          let _ = AttachmentCard(cell, title=fn() { a.get().title })
+        })
+      })
+    })
+  })
+  AcrossRowTestStrip::{ t, sc, cells, come, gone, rtl }
+}
+
+test "across_row: first drawn, it makes about what stays once its widths are known, not a window full of the narrowest" {
+  let s = across_row_test_strip(signals::signal(across_row_test_files(1000)))
+  debug_assert(s.cells.length() > 3 && s.gone.length() <= 2, "\{s.cells.length()} stand, \{s.gone.length()} made for nothing")
+}
+
+///|
+let across_row_test_gap : Double = desktop_tokens::sp_8
+
+///| Every cell made stands a gap past the one made before it.
+fn AcrossRowTestStrip::closed_up(self : AcrossRowTestStrip, said : String) -> Unit {
+  for k in self.cells.keys() {
+    let i = k.to_int().unwrap_or(0)
+    match (self.cells.get(k), self.cells.get("\{i + 1}")) {
+      (Some(a), Some(b)) => {
+        let (ax, _, aw, _) = a.rect()
+        let (bx, _, bw, _) = b.rect()
+        let apart = if self.rtl { ax - bx - bw } else { bx - ax - aw }
+        debug_assert(test_support_near(apart, across_row_test_gap, tol=0.6), "\{said}: \{i} at \{ax}, \{aw} wide, the next at \{bx}, \{bw} wide")
+      }
+      _ => ()
+    }
+  }
+}
+
+///| Where each cell in the window stands.
+fn AcrossRowTestStrip::seen(self : AcrossRowTestStrip) -> Map[String, Double] {
+  let out : Map[String, Double] = Map::new()
+  for k in self.cells.keys() {
+    match self.cells.get(k) {
+      Some(c) => {
+        let (x, _, w, _) = c.rect()
+        if x + w > 0.0 && x < 1280.0 {
+          out.set(k, x)
+        }
+      }
+      None => ()
+    }
+  }
+  out
+}
+
+test "across_row: scrolled across a thousand things of two widths, either way round, each stands a gap after the one before it, to the last; one come in sight later is no newcomer" {
+  for rtl in [false, true] {
+    let n = 1000
+    let items = signals::signal(across_row_test_files(n))
+    let s = across_row_test_strip(items, rtl~)
+    s.closed_up("rtl \{rtl}, at the start")
+    for _i in 0..<20 {
+      s.sc.put(s.sc.drawn_now() + 700.0)
+      let _ = s.t.frames(1, ms=16.0)
+      s.closed_up("rtl \{rtl}, scrolled")
+    }
+    // (one more given while it is scrolled away from: made as it is scrolled to, never as one just come)
+    items.set(across_row_test_files(n + 1))
+    for _i in 0..<2 {
+      s.sc.put(1.0e6)
+      let _ = s.t.frames(4, ms=16.0)
+    }
+    s.closed_up("rtl \{rtl}, at the end")
+    match s.cells.get("\{n}") {
+      Some(v) => {
+        let (x, _, w, _) = v.rect()
+        let past = if rtl { desktop_tokens::sp_24 - x } else { x + w - 1280.0 + desktop_tokens::sp_24 }
+        debug_assert(past <= 1.0, "rtl \{rtl}: the last ends in sight: \{past} past it")
+      }
+      None => abort("the last is made at the end")
+    }
+    assert_eq(s.come, [])
+  }
+}
+
+test "across_row: scrolled back from the end over what was never laid out, all in sight moves by just as much, to the first" {
+  for rtl in [false, true] {
+    let s = across_row_test_strip(signals::signal(across_row_test_files(200)), rtl~)
+    for _i in 0..<2 {
+      s.sc.put(1.0e6)
+      let _ = s.t.frames(4, ms=16.0)
+    }
+    let mut was = s.seen()
+    let mut left = 2000
+    while s.sc.drawn_now() > 0.0 && left > 0 {
+      left = left - 1
+      let by = if s.sc.drawn_now() < 40.0 { s.sc.drawn_now() } else { 40.0 }
+      s.sc.put(s.sc.drawn_now() - by)
+      let _ = s.t.frames(1, ms=16.0)
+      let now = s.seen()
+      for k in now.keys() {
+        match (was.get(k), now.get(k)) {
+          (Some(a), Some(b)) => {
+            let went = if rtl { a - b } else { b - a }
+            debug_assert(test_support_near(went, by, tol=0.5), "rtl \{rtl}: \{k} went \{went} of \{by}, \{s.sc.drawn_now()} along")
+          }
+          _ => ()
+        }
+      }
+      was = now
+    }
+    debug_assert(left > 0, "rtl \{rtl}: come to the start")
+    match s.cells.get("0") {
+      Some(v) => {
+        let (x, _, w, _) = v.rect()
+        let from = if rtl { 1280.0 - x - w } else { x }
+        debug_assert(test_support_near(from, desktop_tokens::sp_24, tol=1.0), "rtl \{rtl}: the first at the start: \{from}")
+      }
+      None => abort("the first is made at the start")
+    }
+    s.closed_up("rtl \{rtl}, back at the start")
+  }
+}
+
+test "across_row: a glide back over what was never laid out goes all its way, nothing in sight drawn off it" {
+  let s = across_row_test_strip(signals::signal(across_row_test_files(200)))
+  for _i in 0..<2 {
+    s.sc.put(1.0e6)
+    let _ = s.t.frames(4, ms=16.0)
+  }
+  s.sc.spring_to(s.sc.drawn_now() - 4000.0)
+  let mut was = s.seen()
+  let mut gone = 0.0
+  for _i in 0..<400 {
+    let _ = s.t.frames(1, ms=8.0)
+    let now = s.seen()
+    let mut by : Option[Double] = None
+    for k in now.keys() {
+      match (was.get(k), now.get(k)) {
+        (Some(a), Some(b)) => {
+          debug_assert(test_support_near(b - a, by.unwrap_or(b - a), tol=0.5), "\{k} went \{b - a}, one before it \{by.unwrap_or(0.0)}")
+          by = Some(b - a)
+        }
+        _ => ()
+      }
+    }
+    gone = gone + by.unwrap_or(0.0)
+    was = now
+  }
+  debug_assert(test_support_near(gone, 4000.0, tol=2.0), "went \{gone} of 4000")
+  assert_eq(test_support_idle(s.t), 0)
+}
