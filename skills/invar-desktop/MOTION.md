@@ -270,11 +270,13 @@ this. Reach for `reshape_for` only for a card of your own.
 
 What changes for no press of its own (an answer come, a list one longer, a tag that takes a second line) goes by
 `reshape_turns(card, by)`: whatever turned `by`, everything round the card, and what it holds, goes to its place. Say it
-after what `by` turns is made, and cut a place that comes to hold more with `reshape_cuts(v)`, so the new words are never
-over what is still on its way. A row that wraps (chips) is said in `lines`: what stays on its line goes along it, what
-comes to another line fades in there once the rest have made way (its opacity is the reshape's: a chip that turns its
-own says it on what it holds). `ContentSwap(by=, children=)` is both at once, for a place that holds this, then that: a
-skeleton and what it stood for, a chart lying down and standing up.
+after what `by` turns is made, and cut a place that comes to hold more with `reshape_cuts(v)`, so the new words are
+never over what is still on its way. Where `by` turns often and seldom changes the height (words written), say `closes`:
+taller goes on `spec`, shorter on `closes`, and as tall as it was nothing goes. A row that wraps (chips) is said in
+`lines`: what stays on its line goes along it, what comes to another line fades in there once the rest have made way
+(its opacity is the reshape's: a chip that turns its own says it on what it holds). `ContentSwap(by=, children=)` is
+both at once, for a place that holds this, then that: a skeleton and what it stood for, a chart lying down and standing
+up.
 
 The rows of a windowed list (`View::scrolls_window`) are that list's own to move: it alone knows where a row stood that
 comes into sight only with the change. Say `flips=true` of the list, `reshape_list(area)` of where it is and `motion_owns(slot)`
