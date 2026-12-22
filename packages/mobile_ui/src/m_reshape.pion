@@ -1,0 +1,214 @@
+///| A control that changes size in place (a button's words): laid out once, at the change, as big as it comes to; then the
+///| compositor alone draws it there, and what stands beside it with it. Nothing is laid out on a frame of its way
+///| (`laid == 0`), at rest nothing is drawn (`idle == 0`); changed again on its way, it goes on from where it is drawn;
+///| with motion reduced it is there at once.
+///|
+///| What moves is worked out at its moment (`reshape_go`), from the control up to the nearest box holding it the change
+///| leaves as it was:
+///|
+///| - the control and every box holding it that changes draw their ground, and what cuts what they hold, from the shape
+///|   they stood in to the one they are laid out in: never what they hold, which goes itself;
+///| - everything else those boxes hold goes from where it was drawn to its place, what it holds with it;
+///| - what the control holds and said to go (`inside`) does the same, by as far as it goes past what holds it.
+///|
+///| A node takes one say of its drawn place and one of its ground: one a motion of its own moves (`motion_owns`) is left
+///| be, and one moved for two changes at the same moment goes once.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| A node the window's reshapes move: how far off its place it is drawn across and down (`0`, `1`), how far off its
+///| laid out shape its ground is drawn (left, top, width, height: `2` … `5`), each a way to `0`; and the moment of the
+///| act it last went for. Bound once.
+struct ReshapeNode {
+  v : view::View
+  ways : Array[motion::NodeWay]
+  mut at : Double
+}
+
+///| The nodes the window's reshapes move, by window and node.
+let m_reshape_nodes : Map[String, ReshapeNode] = Map::new()
+
+///| `v`'s key among the nodes of every window.
+fn m_reshape_key(v : view::View) -> String {
+  let id = v.id()
+  "\{v.tree_id()}:\{id.at}:\{id.gen}"
+}
+
+///| The node `v` as the reshapes move it: bound once, its place drawn off and its ground drawn as its ways have them.
+fn m_reshape_node(v : view::View) -> ReshapeNode {
+  let k = m_reshape_key(v)
+  match m_reshape_nodes.get(k) {
+    Some(n) => return n
+    None => ()
+  }
+  let n = ReshapeNode::{ v, ways: [], at: -1.0 }
+  for _i = 0; _i < 6; _i = _i + 1 {
+    n.ways.push(motion::NodeWay::new(0.0))
+  }
+  m_reshape_nodes.set(k, n)
+  let _ = v.owns(fn() {
+    for w in n.ways {
+      w.stop()
+    }
+    m_reshape_nodes.remove(k)
+  })
+  let _ = v.drawn_off(view::Live::By(fn() { (n.ways[0].shown(v), n.ways[1].shown(v)) }))
+  let _ = v.ground_drawn(view::Live::By(fn() {
+    let gx = n.ways[2].shown(v)
+    let gy = n.ways[3].shown(v)
+    let gw = n.ways[4].shown(v)
+    let gh = n.ways[5].shown(v)
+    if gx == 0.0 && gy == 0.0 && gw == 0.0 && gh == 0.0 {
+      view::ground_as_laid
+    } else {
+      view::GroundShape::{ dx: gx, dy: gy, dw: gw, dh: gh, corners: None }
+    }
+  }))
+  n
+}
+
+///| Whether `a` and `b` are further apart than a drawn half point.
+fn m_reshape_apart(a : Double, b : Double) -> Bool {
+  (a - b).abs() > 0.5
+}
+
+///| Way `i` of `n` from where it is drawn at `at`, `by` further off, to `0`.
+fn m_reshape_way(n : ReshapeNode, i : Int, by : Double, spec : motion::Spec, at : Double) -> Unit {
+  let w = n.ways[i]
+  mobile_tokens::put_way_at(w, n.v, w.value_at(at) + by, 0.0, spec, at, reach=1.0, tint=0.0)
+}
+
+///| Whether `v` can be moved for an act: alive, staying, placed before, and its say not another motion's.
+fn m_reshape_free(v : view::View) -> Bool {
+  v.alive() && !v.leaving_now() && v.was_placed() && !motion_owned(v)
+}
+
+///| How far the nearest node holding `v` among those gone for the act (`went`, by key: where each stood less where it is
+///| laid out, in the window) moved: what `v` is carried by already (none: nothing).
+fn m_reshape_carried(v : view::View, went : Map[String, (Double, Double)]) -> (Double, Double) {
+  let mut up = v.parent()
+  while up is Some(u) {
+    match went.get(m_reshape_key(u)) {
+      Some(d) => return d
+      None => up = u.parent()
+    }
+  }
+  (0.0, 0.0)
+}
+
+///| `v` going for the act at `at` on `spec`: from where it was drawn to its place, what it holds with it, by as far as it
+///| moved past the nearest node holding it that goes (`went`, which it joins); its ground (and what cuts what it holds)
+///| from the size it had to the one it is laid out in.
+fn m_reshape_move(v : view::View, went : Map[String, (Double, Double)], spec : motion::Spec, at : Double) -> Unit {
+  guard m_reshape_free(v) else { return }
+  let (px, py, pw, ph) = v.placed_window_now()
+  let (lx, ly, lw, lh) = v.laid_window_now()
+  let dx = px - lx
+  let dy = py - ly
+  let by = m_reshape_carried(v, went)
+  went.set(m_reshape_key(v), (dx, dy))
+  // (moved for another act at this same moment: gone once, all of it)
+  match m_reshape_nodes.get(m_reshape_key(v)) {
+    Some(n) => if n.at == at { return }
+    None => ()
+  }
+  let moves = m_reshape_apart(dx, by.0) || m_reshape_apart(dy, by.1)
+  let grows = m_reshape_apart(pw, lw) || m_reshape_apart(ph, lh)
+  if !moves && !grows {
+    return
+  }
+  let n = m_reshape_node(v)
+  n.at = at
+  if moves {
+    m_reshape_way(n, 0, dx - by.0, spec, at)
+    m_reshape_way(n, 1, dy - by.1, spec, at)
+  }
+  if grows {
+    m_reshape_way(n, 4, pw - lw, spec, at)
+    m_reshape_way(n, 5, ph - lh, spec, at)
+  }
+}
+
+///| Whether `v` has no box of its own (View::contents, a slot of `show` or `pick` said so): what it holds is laid out by
+///| what holds it, and it draws nothing.
+fn m_reshape_boxless(v : view::View) -> Bool {
+  let kids = v.kids()
+  if kids.length() == 0 {
+    return false
+  }
+  match kids[0].box_holder() {
+    Some(h) => h.id() != v.id()
+    None => true
+  }
+}
+
+///| `v` as nodes going for the act, into `out`: itself, or where it has no box of its own what it holds; nothing of no
+///| size it was placed at (nothing drawn to go).
+fn m_reshape_parts_of(v : view::View, out : Array[view::View]) -> Unit {
+  if m_reshape_boxless(v) {
+    for k in v.kids() {
+      m_reshape_parts_of(k, out)
+    }
+  } else if v.kids().length() > 0 {
+    out.push(v)
+  } else {
+    let (_, _, w, h) = v.placed_now()
+    if w > 0.0 || h > 0.0 {
+      out.push(v)
+    }
+  }
+}
+
+///| What moves for a change of `v`'s size, at its moment, on `spec`: `v`, every box holding it up to the nearest the
+///| change leaves where and as big as it was (that one standing), everything else those boxes hold, and the nodes of
+///| `inside` (in `v`). Each goes from where it was drawn to its place by as far as it moved past the nearest of them
+///| holding it, so nothing is carried twice; its ground from the size it had. Outside a transition where only one moves
+///| it, or with motion reduced, nothing goes: all is where it is laid out at once.
+pub fn reshape_go(v : view::View, inside : Array[view::View], spec : motion::Spec) -> Unit {
+  guard v.alive() && v.transition_gate() else { return }
+  if signals::untracked(ui::reduced_motion) {
+    return
+  }
+  let at = v.cause_at()
+  let path : Array[view::View] = [v]
+  let parts : Array[view::View] = []
+  let mut node = v
+  while node.parent() is Some(up) {
+    for k in up.kids() {
+      if k.id() != node.id() {
+        m_reshape_parts_of(k, parts)
+      }
+    }
+    if up.parent() is None || (!m_reshape_boxless(up) && m_reshape_stands(up)) {
+      break
+    }
+    if !m_reshape_boxless(up) {
+      path.push(up)
+    }
+    node = up
+  }
+  let went : Map[String, (Double, Double)] = Map::new()
+  // (from the outside in, so each goes by what holds it; then what stands beside the way, then what it holds)
+  for i = path.length() - 1; i >= 0; i = i - 1 {
+    m_reshape_move(path[i], went, spec, at)
+  }
+  for p in parts {
+    m_reshape_move(p, went, spec, at)
+  }
+  for n in inside {
+    if n.alive() {
+      m_reshape_move(n, went, spec, at)
+    }
+  }
+}
+
+///| Whether the change leaves `v` where it was and as big: what holds it has nothing to move for it.
+fn m_reshape_stands(v : view::View) -> Bool {
+  let (px, py, pw, ph) = v.placed_window_now()
+  let (lx, ly, lw, lh) = v.laid_window_now()
+  v.was_placed() && !m_reshape_apart(px, lx) && !m_reshape_apart(py, ly) && !m_reshape_apart(pw, lw) && !m_reshape_apart(ph, lh)
+}
