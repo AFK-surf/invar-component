@@ -45,7 +45,7 @@ never a colour, a width or a radius of the app's. They are what makes a look one
 
 | Opt-in | Field | Choices | What it turns | What it never turns |
 |---|---|---|---|---|
-| 7. The accent's solid grounds | `fill : AccentFill`, `brand_on : Option[Int64]` | `Readable` (the accent as it reads on the canvas), `Vivid` (the palette's or the brand's own colour as given, however light, its words `brand_on` or worked out) | `Theme::accent_fill` / `on_accent_fill`: the commit, a solid accent control, an accent disc (`IconButton(kind=Accent)`, a sheet's ✓), an accent `FAB`, an accent swipe action, a card in `Solid(.Accent)` | `Theme::accent`: words, glyphs, ticks, badges, tints and links in the accent still read on the canvas (`Lc 55` light, `45` dark); words on the fill read at least `Lc 60` |
+| 7. The accent's solid grounds | `fill : AccentFill`, `brand_on : Option[Int64]` | `Readable` (the accent as it reads on the canvas; in dark a brand's own colour where that is seen there), `Vivid` (the palette's or the brand's own colour as given, however light, its words `brand_on` or worked out) | `Theme::accent_fill` / `on_accent_fill`: the commit, a solid accent control, an accent disc (`IconButton(kind=Accent)`, a sheet's ✓), an accent `FAB`, an accent swipe action, a card in `Solid(.Accent)` | `Theme::accent`: words, glyphs, ticks, badges, tints and links in the accent still read on the canvas (`Lc 55` light, `45` dark); words on the fill read at least `Lc 60` |
 | 8. Canvas tone | `canvas : CanvasTone` | `Standard`, `OledBlack` (dark: a true black page under cards a step over it), `Tinted` (light: a faint grey page under pure white cards), `PureWhite` (light: `#FFFFFF` page with bordered white-on-white cards) | the canvas, the fills over it and their order | the other of light and dark (`OledBlack` draws light as `Standard`, `Tinted`/`PureWhite` dark as `Standard`); ink contrast |
 | 9. Tab bar | `tab_bar : TabBarStyle`, `tab_labels : Bool`, `docked_tab : DockedTabSelection` | `Floating` (the capsule over the foot), `Docked` (the system's bar across the foot, `InkTint` or optional `DockedTabSelection::FramedBox` 42x36 frame); glyphs alone, or each tab's name under its glyph | what `MobileShell` draws at its foot and the room a page keeps under its last row | a tab 44pt / 48dp wide at least; two to five places and one action; read once as the shell is made |
 | 10. Button shape | `button_shape : MobileButtonShape` | `Capsule`, `Rounded` (a rounded key: `r_m` from 44 tall, `r_s` under, moved by the roundness) | the corners of every `Button`'s ground | heights and targets; round buttons, chips, segments, the tab bar and toasts stay round |
@@ -210,7 +210,7 @@ Layer A wins, the nearest thing inside it is done, and the note says so in plain
 | The brief asks | What holds | Do instead | Say |
 |---|---|---|---|
 | a light brand colour (a yellow, a lime, a sky blue) as the accent on a white page | an accent reads at least Lc 55 on a light canvas, 45 on a dark one (`accent_light_least`, `accent_least`) | Give the seed as it is. As words and glyphs the library moves only its lightness, hue kept: `#FFD400` is drawn `#B49500` in light and `#FBD53F` in dark, `#58CC02` `#49AC00` and `#64CA33`. Where the brand's grounds must be the colour itself, add `with_fill(.Vivid)`: buttons and cards are then the seed, untouched | "Your yellow is itself on buttons and cards; as a link or a tick on white it is drawn darker so it can be seen" |
-| white words on a light brand fill | a solid's words are worked out from its own ground (`solid_words`, `vivid_on`) and read at least `on_fill_least` Lc 60 on it | Nothing by hand. `Readable`: a deep ink of the fill's hue where white reads less (`#64CA33` takes `#0B2800`). `Vivid`: the brand's own `on`, else a deep ink of the fill's hue (`#FFD400` takes `#382D00`); an `on` that reads under Lc 30 on it is worked out as if unsaid | "Words on the brand colour are the brand's dark green; white would not read" |
+| white words on a light brand fill | a solid's words are worked out from its own ground (`solid_words`, `vivid_on`) and read at least `on_fill_least` Lc 60 on it | Nothing by hand. `Readable`: a deep ink of the fill's hue where white reads less (in dark `#58CC02` takes `#0B2900`). `Vivid`: the brand's own `on`, else a deep ink of the fill's hue (`#FFD400` takes `#382D00`); an `on` that reads under Lc 30 on it is worked out as if unsaid | "Words on the brand colour are the brand's dark green; white would not read" |
 | a bright fill with dark words as the commit, in light (the brand button as on the website) | nothing: this is `AccentFill::Vivid` | `with_brand(seed).with_fill(.Vivid, on=<the brand's ink>)`, or `vivid_money(seed, on=…)` | which ink is on the fill and what it reads (`#163300` on `#9FE870`: Lc 76) |
 | a commit whose words must meet WCAG 2's 4.5:1 | the library holds words by APCA: white on the default blue reads Lc 68, 3.5:1 by WCAG 2 | `cta: MobileCta::Ink` (17:1 or more in every look), or a deeper brand seed; check it with `contrast` | which floor the product asked for and how the commit meets it |
 | smaller controls, denser rows, "fit more in" | 44pt / 48dp targets; row heights; no density axis | The compact visuals with a full reach: `Button(size=S)` 36, `Xs` 28, `IconButton(tier=Compact)` 32, `MetaChip` 32; a `WindowedList` for length | "Targets stay a finger wide; the visuals are the compact tier" |
@@ -389,8 +389,8 @@ the cards' corners are 20, `Add money` in the dark hero is the light commit, spr
 
 Brief: "a language-learning app; friendly, playful, our green `#58CC02`". Axes: neutrals `Soft`; accent the seed,
 commit in the accent; depth `Lifted`; corners `Soft`; heading the brand face; feel `Lively`. The conflict: `#58CC02`
-reads Lc 40 on white, so it is drawn `#49AC00` in light (white words) and `#64CA33` in dark (dark words). That
-goes in the note. A paid plan's card stands in another brand's colour through `provide_look`. (Where the brief shows
+reads Lc 40 on white, so it is drawn `#49AC00` in light (white words) and, as words, `#64CA33` in dark, where its grounds are the
+green itself (dark words). That goes in the note. A paid plan's card stands in another brand's colour through `provide_look`. (Where the brief shows
 the green itself on the buttons, the look is Recipe 7's.)
 
 ```pion
@@ -875,12 +875,12 @@ test "the four looks: each preset drew what the brief asked, by role" {
     let t = my_look_phone(fn(p) { let _ = MyLearnHome(p) }, look=fn() { look })
     let _ = t.frames(30, ms=16.0)
     let streak = my_look_holder(t, "7 day streak")
-    debug_assert(streak.ground == th.accent && my_look_words(t, "7 day streak").ink == th.on_accent, "the streak in the brand's ground")
+    debug_assert(streak.ground == th.accent_fill && my_look_words(t, "7 day streak").ink == th.on_accent_fill, "the streak in the brand's ground")
     debug_assert(streak.radius == mobile_tokens::r_l + mobile_tokens::roundness_step, "a soft card: \{streak.radius}")
     debug_assert(my_look_holder(t, "Continue").ground == th.ink, "in it, an ink button")
-    debug_assert(my_look_holder(t, "Start lesson").ground == th.cta && th.cta == th.accent, "the commit in the brand")
+    debug_assert(my_look_holder(t, "Start lesson").ground == th.cta && th.cta == th.accent_fill, "the commit in the brand")
     let plus = mobile_tokens::Theme::from_preset(my_learn_plus(look))
-    debug_assert(my_look_holder(t, "Plus").ground == plus.accent && plus.accent != th.accent, "the plan's card in its own brand")
+    debug_assert(my_look_holder(t, "Plus").ground == plus.accent_fill && plus.accent_fill != th.accent_fill, "the plan's card in its own brand")
     t.dispose()
   }
   let learn = mobile_tokens::Theme::from_preset(my_learn_look())

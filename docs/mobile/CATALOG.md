@@ -60,7 +60,8 @@ lime's forest green `#163300`), `tones` (`BrandTones`: `positive`, `danger`, `wa
 words on their solid keys in a vivid look), `switch_tint` (`SwitchTint::Positive` the library's green, `Accent`,
 `AccentFill`: `Theme::switch_on`), `brand_lip` (the lip under its key's fill), `docked_tab`, `row_dividers`, `icons` (`MobileIcons`: Lucide, Tabler or Phosphor). `provide_preset(v, preset, brand?)` takes the
 face `MobileFace::Brand` is drawn in for that subtree. Past the
-colours (`look.pion`): `fill` (`AccentFill::Readable` the library's, `Vivid` the seed itself for every solid accent
+colours (`look.pion`): `fill` (`AccentFill::Readable` the library's: a brand's solid ground in dark is its own colour, or the paler accent where that
+is fainter than `chosen_least`; `Vivid` the seed itself for every solid accent
 ground: `Theme::accent_fill` / `on_accent_fill`, its words `vivid_on`: `brand_on` kept as said unless it would all but
 vanish (under `brand_declared_least` Lc 30), else white where it reads `on_fill_least` 60, else
 a deep ink of its hue that does; the tones' solid keys likewise of `tones.on_vivid`; the accent for words

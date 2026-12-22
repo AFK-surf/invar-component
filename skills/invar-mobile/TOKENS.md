@@ -184,7 +184,8 @@ Words on the accent as words' colour (`on_accent`) are white where white reads a
 (`on_color`).
 
 **The accent's solid grounds** (`fill`, `look.pion`). `Readable`: `accent_fill` is the palette accent's solid step
-(`MobileAccent::fill`), or a brand's `accent`, a middling one a little darker so that words read
+(`MobileAccent::fill`), or a brand's: in light its `accent`, in dark its seed as given (its `accent` where the seed is
+fainter than `chosen_least` Lc 20 on the canvas or the well), a middling one a little darker so that words read
 (`solid_fill`). `Vivid`: `accent_fill` is the brand's seed as given, however light (without a brand the
 palette's solid step, as in `Readable`), and `accent` is still worked out to read, so a lime button and a lime-green
 link are two values of one seed. The words on either (`vivid_on`) read at least `on_fill_least` Lc 60: white where white
