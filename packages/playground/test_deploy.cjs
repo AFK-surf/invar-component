@@ -133,7 +133,7 @@ check("the shell's palette is AffectUI's (affect_theme.pion + mobile_tokens them
   assert.ok(!/pg-ni on/.test(html), "no Library highlight written in: the route says it");
   assert.ok(html.includes('data-r="desktop">Desktop<em>137</em>'));
   assert.ok(html.includes('<div class="pg-ns pg-style">Style</div>'), "Style row tagged for desktop/create hide");
-  assert.ok(html.includes('<span class="pg-pl pg-style" style="width:94px"></span>'), "topbar Style pill tagged for desktop/create hide");
+  assert.ok(html.includes('<span class="pg-pl pg-style" style="width:94px"></span><span class="pg-pl" style="width:32px"></span></header>'), "topbar Style pill tagged for desktop/create hide and followed by GitHub button");
   assert.ok(html.includes(':root[data-route="styles"] .pg-style,:root[data-route="create"] .pg-style{display:none}'), "Product Styles and create routes hide Style controls");
   assert.ok(html.includes('<nav class="pg-nv"><div class="pg-ni" data-r="lib">Library</div><div class="pg-ni" data-r="saved">Saved</div><div class="pg-ni" data-r="styles">Product Styles<em>21</em></div><div class="pg-ni" data-r="create">Create</div></nav>'), "sidebar nav has exactly Library, Saved, Product Styles, Create");
   assert.ok(!html.includes('data-r="cases"') && !html.includes('>Cases<'), "no removed Cases in instant shell");
