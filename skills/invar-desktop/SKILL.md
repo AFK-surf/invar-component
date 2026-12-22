@@ -1,6 +1,6 @@
 ---
 name: invar-desktop
-description: Build, review or debug desktop UI with the invar-component Desktop library (desktop_tokens + desktop_ui, 139 components on Invar, pure Pion). Use for any desktop window, sidebar, form, menu, dialog, sheet, table, chart or agent-chat screen written with these packages, when choosing a component, a token, a motion tempo or a SuitePreset, when a request names a UI style, a brand or a product type the look must follow (a warm editor, a dense trading terminal, a brand-led SaaS, brutalist, a soft consumer app), when a screen must match a named product's look (a black-shelled player, a grey-desk design tool, a chat with a brand-coloured sidebar, a brand's light fill under its own ink), and when changing the library itself. Not for phone UI (invar-mobile).
+description: Build, review or debug desktop UI with the invar-component Desktop library (desktop_tokens + desktop_ui, 142 components on Invar, pure Pion). Use for any desktop window, sidebar, form, menu, dialog, sheet, table, chart or agent-chat screen written with these packages, when choosing a component, a token, a motion tempo or a SuitePreset, when a request names a UI style, a brand or a product type the look must follow (a warm editor, a dense trading terminal, a brand-led SaaS, brutalist, a soft consumer app), when a screen must match a named product's look (a black-shelled player, a grey-desk design tool, a chat with a brand-coloured sidebar, a brand's light fill under its own ink), and when changing the library itself. Not for phone UI (invar-mobile).
 ---
 
 # invar-desktop
@@ -49,7 +49,7 @@ change to the library (a token or a preset choice first), never an override in a
 
 | You need | Read |
 |---|---|
-| Which component, its arguments, when not to use it | `CATALOG.md` (139 components in 14 sections, constructors, hosts, enums) |
+| Which component, its arguments, when not to use it | `CATALOG.md` (142 components in 14 sections, constructors, hosts, enums) |
 | A number: a colour, a size, a gap, a corner, a shadow, a preset code | `TOKENS.md` |
 | A look someone asked for: a style, a brand, a product type, a named product to match; the seven axes, the protocol, nine compiled recipes | `STYLES.md` |
 | How something should move, or whether it should | `MOTION.md` |

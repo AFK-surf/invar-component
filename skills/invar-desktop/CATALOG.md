@@ -1,6 +1,6 @@
 # invar-desktop catalog
 
-All 139 components of `desktop_ui` in the 14 sections of `packages/playground/src/desktop_registry.pion`, generated
+All 142 components of `desktop_ui` in the 14 sections of `packages/playground/src/desktop_registry.pion`, generated
 from the public signatures at the library's pinned revision (`780b254`), and six since, not yet in the playground's
 registry (`SplitButton`; `MenuList`; the vector atoms `ChatBubble`, `PopoverCaret`, `ConnectorCurve`, `ShapeCanvas`). Every component is called as
 `desktop_ui::Name(parent, name=value, …)` (or as a Pion-JSX tag, `SKILL.md` §6) and returns its `view::View`.
@@ -184,7 +184,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 | **`Avatar`**<br>`a_avatar.pion` | `content` | `size`, `tint`, `badge`, `ring_by`, `whole`, `shape`, `presence`, `dashed` | Initials, a glyph or a picture in three sizes with a presence badge. `shape=desktop_tokens::AvatarShape::Rounded`: a rounded square for the disc. | A generic picture (`Photo`). |
 | **`Kbd`**<br>`a_kbd.pion` | `keys` | `quiet`, `look`, `chord_sep` | Key caps and shortcuts as the platform writes them (`Shortcut`, `PlainShortcut`). | Typing a shortcut as text ("Cmd+K"). |
 | **`Separator`**<br>`a_separator.pion` | (none) | `inset`, `tone`, `above`, `below`, `end`, `upright`, `shown` | A rule between groups or upright between items; tones `Rule`, `RuleHair`, `Cut`, `Hair`. | Space: use a gap (`Gap`, `Theme::gap`) before a line. |
-| **`AspectRatio`**<br>`card.pion` | `ratio`, `children` | (none) | A box that keeps a ratio for media and previews. | Fixed-size thumbnails. |
+| **`AspectRatio`**<br>`card.pion` | `children` | `ratio`, `ratio_by` | A box that keeps a ratio for media and previews. | Fixed-size thumbnails. |
 
 ## Data and tables (5)
 
@@ -381,7 +381,7 @@ CopyWords::en() -> CopyWords
 CopyWords::zh() -> CopyWords
 
 // command.pion
-CommandItem::new(key : String, label : String, group~ : String = "", glyph~ : String = "", keywords~ : Array[String] = [], mods~ : Array[desktop_tokens::KeyMod] = [], shortcut~ : String = "", disabled~ : Bool = false, detail~ : String = "") -> CommandItem
+CommandItem::new(key : String, label : String, group~ : String = "", glyph~ : String = "", keywords~ : Array[String] = [], mods~ : Array[desktop_tokens::KeyMod] = [], shortcut~ : String = "", disabled~ : Bool = false, detail~ : String = "", mark~ : (String, String) = ("", "")) -> CommandItem
 CommandScopes::new(names : Array[String], selected~ : () -> Int, on_select~ : (Int) -> Unit, label~ : String = "Scope") -> CommandScopes
 CommandFoot::new(hints~ : Array[(String, String)] = [], tally~ : (Int) -> String = fn(_n) { "" }) -> CommandFoot
 
