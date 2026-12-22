@@ -265,7 +265,8 @@ one to the other.
 | `ImageViewer` | a thumbnail and its photograph | grows out of the thumbnail and goes back into it on `m_viewer_fly`: place, size and corners |
 | `MessageBubble(arrives=true)` | a sent message | rises 72pt from the composer on `m_message_send` (0.99 / 0.44) |
 
-**Numbers that turn over** (`AmountDisplay`, laid out once per key, `laid == 0` after): a figure put on comes up from
+**Numbers that turn over** (`AmountDisplay`, laid out once per key, `laid == 0` after): a digit is known by its place
+in the figure, so it stays itself as separators come and go round it (`999` to `9,990`). A figure put on comes up from
 `amount_pop_rise_em` 0.26 of its size lower and `amount_pop_from` 0.88 its size, on `m_amount_in`, in ink by 45% of
 its way, blurred 4pt only on that figure and clean from 70% of its way on. A figure that changes in its place turns
 over: the new one in, the old one out the other way (up for a larger figure, down for a smaller). One taken back
