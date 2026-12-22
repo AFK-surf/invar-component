@@ -27,10 +27,10 @@ pub fn step_crossfade(
   area : view::View,
   now~ : () -> String,
   ground~ : SurfaceKind,
+  staged~ : Bool = false,
   fill_by? : () -> Int64,
   pane~ : (view::View, String, () -> Bool, () -> Bool) -> Unit,
 ) -> Unit {
-  let faded = signals::untracked(ui::reduced_motion)
   let first = signals::untracked(now)
   // (the steps drawn: the one shown last, so drawn over the ones it leaves)
   let mounted : signals::Signal[Array[String]] = signals::signal(if first == "" { [] } else { [first] })
@@ -67,7 +67,7 @@ pub fn step_crossfade(
   }
   area.reacts(now, at_start=false, fn(top : String) {
     let unseen = signals::untracked(fn() { area.laid_size().1 }) <= 0.0
-    let cut = faded || unseen
+    let cut = signals::untracked(ui::reduced_motion) || unseen
     let keep : Array[String] = []
     if !cut {
       for m in mounted.untracked() {
@@ -102,9 +102,9 @@ pub fn step_crossfade(
     for m in keep {
       let w = fade_of(m)
       if m == top {
-        w.go(area, 1.0, mobile_tokens::m_step_in)
+        w.go(area, 1.0, if staged { mobile_tokens::m_section_change } else { mobile_tokens::m_step_in })
       } else if w.target() != 0.0 {
-        w.go(area, 0.0, mobile_tokens::m_step_out)
+        w.go(area, 0.0, if staged { mobile_tokens::m_section_change } else { mobile_tokens::m_step_out })
         // (let go of once out of sight, unless shown again, or sent out anew, by then)
         let end = w.end()
         let _ = area.at_moment(end, fn() {
@@ -120,20 +120,23 @@ pub fn step_crossfade(
     let key = signals::untracked(fn() { st.get() })
     let w = fade_of(key)
     let on = fn() { now() == key }
-    let _ = p.group_alpha(view::Live::By(fn() { w.shown(p) }))
-    if !faded {
-      // (while another step is still there, the one shown now drawn on a ground of the card's own colour, inside its
-      // own opacity: it covers the one it leaves as it comes, one dissolving into the other, never words over words
-      // nor an empty card; let go of once it is alone)
-      p.show(fn() { mounted.get().length() > 1 }, at_once=true, fn(back : view::View) -> Unit {
-        let _ = surface(back.over(view::Live::Is(true)).presses(view::Live::Is(false)), SurfaceKind::Canvas, fill_by=fn() {
-          match fill_by {
-            Some(f) => f()
-            None => surface_fill(mobile_tokens::theme(back), ground)
-          }
-        }, tells=false)
+    if staged {
+      let _ = mobile_tokens::moved_by_way(p, w, fn(_width, _height, t) {
+        (0.0, mobile_tokens::sp_12 * (1.0 - w.value_at(t)))
       })
     }
+    let _ = p.group_alpha(view::Live::By(fn() { if staged { step_crossfade_opacity(w.shown(p)) } else { w.shown(p) } }))
+    // (while another step is still there, the one shown now drawn on a ground of the card's own colour, inside its
+    // own opacity: it covers the one it leaves as it comes, one dissolving into the other, never words over words
+    // nor an empty card; let go of once it is alone)
+    p.show(fn() { !staged && mounted.get().length() > 1 && !ui::reduced_motion() }, at_once=true, fn(back : view::View) -> Unit {
+      let _ = surface(back.over(view::Live::Is(true)).presses(view::Live::Is(false)), SurfaceKind::Canvas, fill_by=fn() {
+        match fill_by {
+          Some(f) => f()
+          None => surface_fill(mobile_tokens::theme(back), ground)
+        }
+      }, tells=false)
+    })
     pane(p, key, on, fn() { mounted.get().length() > 1 })
   })
 }
@@ -153,6 +156,7 @@ pub fn step_crossfade_flow(
   morph~ : CardMorph,
   now~ : () -> String,
   ground~ : SurfaceKind,
+  staged~ : Bool = false,
   bleed~ : Double = 0.0,
   pane~ : (view::View, String, () -> Bool, () -> Bool) -> Unit,
 ) -> Unit {
@@ -166,7 +170,7 @@ pub fn step_crossfade_flow(
   .shrink(view::Live::Is(0.0))
   .margin(view::Live::Is((-bleed, -bleed, -bleed, 0.0)))
   .padding(view::Live::Is((bleed, bleed, bleed, 0.0)))
-  .clips(view::Live::Is(true))
+  .clips(view::Live::Is(!staged))
   .ground_drawn(view::Live::By(fn() {
     let more = morph.way().shown(area)
     if more != 0.0 {
@@ -180,7 +184,7 @@ pub fn step_crossfade_flow(
     let _ = steps.box(fn(room : view::View) -> Unit {
       let _ = room.fills_across(view::Live::Is(true)).height(view::Live::By(fn() { Some(if crowded_now.get() { shown_h.get() } else { 0.0 }) }))
     })
-    step_crossfade_flow_panes(steps, now, ground, shown_h, crowded_now, pane)
+    step_crossfade_flow_panes(steps, now, ground, staged, shown_h, crowded_now, pane)
   })
 }
 
@@ -189,11 +193,12 @@ fn step_crossfade_flow_panes(
   steps : view::View,
   now : () -> String,
   ground : SurfaceKind,
+  staged : Bool,
   shown_h : signals::Signal[Double],
   crowded_now : signals::Signal[Bool],
   pane : (view::View, String, () -> Bool, () -> Bool) -> Unit,
 ) -> Unit {
-  step_crossfade(steps, now~, ground~, pane=fn(p : view::View, key : String, on : () -> Bool, crowded : () -> Bool) -> Unit {
+  step_crossfade(steps, now~, ground~, staged~, pane=fn(p : view::View, key : String, on : () -> Bool, crowded : () -> Bool) -> Unit {
     p.reacts(crowded, fn(c : Bool) {
       if signals::untracked(fn() { crowded_now.get() }) != c {
         crowded_now.set(c)
@@ -221,4 +226,10 @@ fn step_crossfade_flow_panes(
     p.reacts(on, at_start=false, fn(_o : Bool) { tell() })
     pane(p, key, on, crowded)
   })
+}
+
+///| Each pane is visible only in its own half of the move. Smooth the endpoints.
+fn step_crossfade_opacity(value : Double) -> Double {
+  let t = if value > 0.5 { 2.0 * value - 1.0 } else { 0.0 }
+  1.0 - (1.0 - t) * (1.0 - t)
 }
