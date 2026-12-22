@@ -3,16 +3,17 @@
 #
 # usage: bash scripts/gates.sh [--commits BASE] [--native-only] [--scope all|desktop|mobile|playground] [--changed-from BASE] [--print-scope]
 #   --commits BASE       also look over the commits since BASE (scripts/check_hygiene.py --commits).
-#   --native-only        only what depends on the machine: the native checks and the tests. A second CI platform runs
-#                        this, the format, wasm32 and script gates being the same on every machine.
+#   --native-only        only what the full run on Linux leaves out: the native checks and the playground's own tests. The
+#                        macOS job runs this, so that each test runs in CI once.
 #   --scope SCOPE        limit compiler checks/tests to all (default), desktop, mobile, or playground; all Python
 #                        static gates and selftests always run in full (non-native-only mode).
 #   --changed-from BASE  derive the minimal safe scope from `git diff --name-only --no-renames BASE...HEAD` (fail-open to all).
 #   --print-scope        print the resolved scope and exit 0 (useful for testing scope derivation).
 #
-# Note: packages/playground native unit tests (`pionc test --deps --json packages/playground`) are executed by
-# `packages/playground/verify.sh` rather than here, keeping single-job Linux/macOS CI under the 3-minute ceiling;
-# gates.sh still verifies playground formatting, registry completeness, native + wasm32 checks, and doc snippets.
+# The playground's own tests run on macOS alone, whatever the scope (every scope is something it shows): its app links the
+# system's windows, which on Linux are GTK 4 and libepoxy, not on the CI image. Elsewhere they are said to be
+# skipped. `--only-pkg`: what the playground depends on is tested on its own (in CI by the Linux job: those tests ask the
+# system for nothing, a Tester playing its host, and are the same on every machine).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -283,6 +284,7 @@ task_static_gates_all() {
   python3 scripts/check_arch.py --scope all
   python3 scripts/check_color.py
   python3 scripts/check_real_components.py
+  python3 scripts/check_playground_waits.py
   python3 scripts/check_showcase.py
   python3 scripts/selftest_gates.py
 }
@@ -310,6 +312,20 @@ task_playground_checks_all() {
   gate check --target wasm32 --json packages/playground
 }
 
+task_playground_tests() {
+  if [ ! -d packages/playground ]; then
+    return 0
+  fi
+  if [ "$(uname -s)" != Darwin ]; then
+    echo "[gates] playground tests: skipped on $(uname -s), run by the macOS job"
+    return 0
+  fi
+  local t
+  t="$(date +%s)"
+  gate test --json --timings --only-pkg packages/playground
+  echo "[gates] playground-test: $(( $(date +%s) - t ))s"
+}
+
 if [ "$native_only" = 1 ]; then
   t0="$(date +%s)"
   case "$scope" in
@@ -324,10 +340,6 @@ if [ "$native_only" = 1 ]; then
         spawn_task "playground_check" gate check --json packages/playground
       fi
       wait_tasks
-      echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
-      t1="$(date +%s)"
-      gate test --json --timings
-      echo "[gates] native-test: $(( $(date +%s) - t1 ))s"
       ;;
     desktop)
       gate check --json
@@ -337,10 +349,6 @@ if [ "$native_only" = 1 ]; then
         spawn_task "playground_check" gate check --json packages/playground
       fi
       wait_tasks
-      echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
-      t1="$(date +%s)"
-      desktop_test_pkgs
-      echo "[gates] native-test: $(( $(date +%s) - t1 ))s"
       ;;
     mobile)
       gate check --json
@@ -351,18 +359,15 @@ if [ "$native_only" = 1 ]; then
         spawn_task "playground_check" gate check --json packages/playground
       fi
       wait_tasks
-      echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
-      t1="$(date +%s)"
-      gate test --json --timings -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
-      echo "[gates] native-test: $(( $(date +%s) - t1 ))s"
       ;;
     playground)
       if [ -d packages/playground ]; then
         gate check --json packages/playground
       fi
-      echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
       ;;
   esac
+  echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
+  task_playground_tests
   echo "[gates] total (native-only, scope=${scope}): $(( $(date +%s) - TOTAL_START ))s"
   exit 0
 fi
@@ -440,5 +445,6 @@ case "$scope" in
   playground)
     ;;
 esac
+task_playground_tests
 echo "[gates] batch-3 (tests, scope=${scope}): $(( $(date +%s) - t3 ))s"
 echo "[gates] total (scope=${scope}): $(( $(date +%s) - TOTAL_START ))s"

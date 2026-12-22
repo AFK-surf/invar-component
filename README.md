@@ -92,10 +92,10 @@ enforces this across staged changes and commit history.
 ## Gates
 
 ```sh
-bash scripts/gates.sh                          # full gate (Desktop + Mobile + Playground checks/snippets)
+bash scripts/gates.sh                          # full gate (Desktop + Mobile + Playground; its own tests on macOS)
 bash scripts/gates.sh --scope desktop          # all static gates + desktop tests + desktop/playground checks/snippets
 bash scripts/gates.sh --scope mobile           # all static gates + mobile tests + mobile/playground checks
-bash scripts/gates.sh --scope playground       # all static gates + playground checks/snippets
+bash scripts/gates.sh --scope playground       # all static gates + playground checks/snippets and tests
 bash scripts/gates.sh --changed-from origin/main
 ```
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The playground's whole gate on macOS arm64, from the repository root:
 #   bash packages/playground/verify.sh [out_dir]
-# Unit tests (native check, wasm32 check, every test), the web storage / deploy tests, the WebGPU build, a release
-# published by deploy.py, and real Chrome on WebGPU against it (webgpu_smoke.mjs, r17_verify.mjs). Leaves the site to
-# publish in <out_dir>/site and every log in <out_dir>. DEPS=1 also runs the workspace mobile packages' own tests. Node and Chrome for Testing are fetched into
+# The playground's own tests (native check, wasm32 check, every test of its own: the packages it shows are tested by
+# scripts/gates.sh), the web storage / deploy tests, the WebGPU build, a release published by deploy.py, and real Chrome
+# on WebGPU against it (webgpu_smoke.mjs, r17_verify.mjs). Leaves the site to publish in <out_dir>/site and every log in
+# <out_dir>. DEPS=1 also runs the workspace mobile packages' own tests. Node and Chrome for Testing are fetched into
 # ~/.cache/invar-component-tools when they are not on the machine (CHROME / a node on PATH win).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -83,7 +84,7 @@ step "check (wasm32)"
 bash $D/tool.sh checkw 2>&1 | tee "$out/checkw.log" | tail -3
 grep -q '^exit=0$' "$out/checkw.log"
 step "unit tests"
-$PIONC test --json $D > "$out/test.json" || true
+$PIONC test --json --only-pkg $D > "$out/test.json" || true
 python3 $D/report.py "$out/test.json" > "$out/test.log"
 tail -1 "$out/test.log"
 python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r.get("ok") and r.get("failed")==0 and r.get("total",0)>0 else 1)' "$out/test.json"

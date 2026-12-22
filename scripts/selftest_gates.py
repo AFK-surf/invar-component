@@ -14,6 +14,9 @@ Runs:
        puts a stale one right
      - `check_real_components.py`: a control drawn by hand in the playground is RED, waived with a reason GREEN, its list
        only shrinks
+     - `check_playground_waits.py`: a playground test that draws every frame is RED, waived with a reason GREEN
+     - `gates.sh`: the playground's own tests run in every scope of `--native-only` on macOS, once and alone, and
+       a red one there is RED; elsewhere they are said to be skipped
      - `gates.sh`: `--scope` / `--changed-from` CLI validation + `derive_scope` (including `--no-renames` cross-paradigm `git mv`)
 """
 import contextlib
@@ -33,6 +36,7 @@ import check_color
 import check_cross_paradigm
 import check_doc_colors
 import check_invar_rev
+import check_playground_waits
 import check_real_components
 import selftest_desktop_gates
 import selftest_mobile_gates
@@ -487,6 +491,85 @@ def test_real_components_gate():
         assert check_real_components.check_real_components(root=str(root)) == 1
 
 
+def test_playground_waits_gate():
+    src = "packages/playground/src"
+
+    def run(text, name="page_test.pion"):
+        with tempfile.TemporaryDirectory() as td:
+            write_tree(Path(td), {f"{src}/{name}": text})
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = check_playground_waits.check_playground_waits(root=td)
+            return rc, buf.getvalue()
+
+    # RED: every frame drawn, however the window is called and the frames are said, or waived without a reason
+    for call in (
+        "let _ = t.frames(30, ms=16.0)", "let _ = t2.frames(n, ms~)", "let k = tp.frames(1)", "let f = ui::Tester::frames",
+        "let _ = t.frames(4) // every-frame-ok:",
+    ):
+        rc, out = run(f"test {{\n  {call}\n}}\n")
+        assert rc == 1 and "[EVERY_FRAME]" in out and "page_test.pion:2" in out, (call, out)
+    # GREEN: a host's frames, a count of them read, a comment, a string, a waived line, a file that is no test
+    rc, out = run("\n".join([
+        "  mobile_audit::walk_on(t, 30)",
+        "  let n = mobile_audit::host_frames_over(t, 1000.0) + m.frames",
+        "  // t.frames(3) said in a comment",
+        '  say("t.frames(3)")',
+        "  let _ = t.frames(3) // every-frame-ok: each looked at",
+        "  // every-frame-ok: each looked at",
+        "  let _ = t.frames(3)",
+    ]))
+    assert rc == 0, out
+    rc, out = run("  let _ = t.frames(60)\n", name="bench.pion")
+    assert rc == 0, out
+
+
+def test_gates_run_the_playground_tests():
+    """`gates.sh --native-only` over a compiler that writes down what it is asked and answers green, or red for one package."""
+    stub = """#!/bin/bash
+echo "$*" >> "$STUB_LOG"
+case " $* " in
+  *" test "*"packages/playground "*) [ -z "$STUB_RED" ] || { echo '{"ok":false,"passed":1,"failed":1,"total":2,"tests":[{"name":"home: whole","ok":false,"output":"cut"}]}'; exit 1; } ;;
+esac
+case " $* " in
+  *" test "*) echo '{"ok":true,"passed":2,"failed":0,"total":2,"deps_skipped":'"$([[ " $* " == *" --only-pkg "* ]] && echo 9 || echo 0)"',"tests":[]}' ;;
+  *) echo '{"ok":true}' ;;
+esac
+"""
+
+    def run(scope, system="Darwin", red=""):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write_tree(root, {
+                "pion.toml": f'invar = {{ git = "https://github.com/AFK-surf/invar.git", rev = "{"a" * 40}" }}\n',
+                "packages/playground/src/main.pion": "",
+                "bin/pionc": stub,
+                "bin/uname": f"#!/bin/bash\necho {system}\n",
+            })
+            (root / "scripts").mkdir()
+            shutil.copy2(os.path.join(SCRIPT_DIR, "gates.sh"), root / "scripts" / "gates.sh")
+            for name in ("pionc", "uname"):
+                (root / "bin" / name).chmod(0o755)
+            log = root / "asked"
+            env = {**os.environ, "PIONC": str(root / "bin" / "pionc"), "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
+                   "STUB_LOG": str(log), "STUB_RED": red}
+            r = subprocess.run(["bash", str(root / "scripts" / "gates.sh"), "--native-only", "--scope", scope],
+                               cwd=root, env=env, capture_output=True, text=True)
+            asked = [a for a in log.read_text().splitlines() if a.startswith("test ")]
+            return r.returncode, asked, r.stdout + r.stderr
+
+    for scope in ("all", "desktop", "mobile", "playground"):
+        # GREEN: asked for once, on its own, and no other package's tests (the Linux job's)
+        rc, asked, out = run(scope)
+        assert rc == 0 and asked == ["test --json --timings --only-pkg packages/playground"], (scope, rc, asked, out)
+        # RED: one of them red
+        rc, asked, out = run(scope, red="1")
+        assert rc != 0 and "FAIL home: whole" in out, (scope, rc, out)
+    # Elsewhere: not run, and said so
+    rc, asked, out = run("all", system="Linux")
+    assert rc == 0 and asked == [] and "playground tests: skipped on Linux" in out, (rc, asked, out)
+
+
 def main():
     print("=== [1/3] selftest_desktop_gates ===")
     rc_d = selftest_desktop_gates.main()
@@ -505,6 +588,8 @@ def main():
         ("invar_rev forbids retired invar-mobile (with and without .git)", test_invar_rev_forbids_retired_mobile_git),
         ("gates.sh --scope / --changed-from CLI & derive_scope (--no-renames)", test_gates_scope_cli_and_derive_scope),
         ("real components in the playground (press*, .on_press, headless::*; a list that only shrinks)", test_real_components_gate),
+        ("the playground's tests wait as a host does (EVERY_FRAME)", test_playground_waits_gate),
+        ("gates.sh --native-only runs the playground's own tests in every scope on macOS and no others, red where one is", test_gates_run_the_playground_tests),
     ]
     for name, fn in unified:
         fn()
