@@ -268,7 +268,7 @@ MARKS = 6           # separate marks a reader can still count as one object
 DOT = .75           # smallest solid dot, in the 16-unit em
 CORNER = .30        # least softness: corner reach as a part of a frame's short edge
 # Objects that are a set of equal things, or a letter form built from strokes.
-MANY = {"loader": "spokes", "status-waiting": "dashes", "status-stalled": "dashes",
+MANY = {"loader": "spokes", "microwave": "buttons", "corn": "kernels", "crab": "limbs", "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes",
         "backlog": "dashes", "sun": "rays", "bug": "legs", "cpu": "pins",
         "grip-vertical": "grip", "move": "four heads", "keyboard": "keys",
         "workspace": "windows", "smile-plus": "face", "airdrop": "waves",
@@ -327,8 +327,9 @@ CORNERS = {
 
 
 PEN = 1.5
+FINE = 1.
 AIR = .75  # between two plates
-RIM = .5   # between a mark and the frame around it
+RIM = .75  # between a mark and the frame around it
 
 
 def box(loop):
@@ -354,6 +355,91 @@ def segment(p, a, b):
     u,v = _sub(b,a),_sub(p,a)
     t = max(0,min(1,_dot(u,v)/_dot(u,u))) if _dot(u,u) else 0
     return math.dist(p,(a[0]+t*u[0],a[1]+t*u[1]))
+
+
+REACH = 12.5, 14.75
+SQUARE = 13.3
+
+
+def crossed(one, two):
+    """Do two lines cut each other?"""
+    side = lambda a,b,p: _cross(_sub(b,a),_sub(p,a)) > 0
+    return any(side(a,b,c) != side(a,b,d) and side(c,d,a) != side(c,d,b)
+               for a,b in zip(one,one[1:]) for c,d in zip(two,two[1:]))
+
+
+def outline(op, pts):
+    """Points on the outside of one run of ink."""
+    if op in "CHDKO":
+        return [(pts[0][0]+pts[1][0]*math.cos(a*math.pi/12),pts[0][1]+pts[1][0]*math.sin(a*math.pi/12)) for a in range(24)]
+    if op in "PVUTQF":
+        pts = [cubic(pts[i:i+4],t/6) for i in range(0,len(pts)-1,3) for t in range(6)]+[pts[-1]]
+    reach = {"G":FINE/2,"Q":FINE/2}.get(op,PEN/2) if op in "LGQUTF" else 0
+    return [(x+reach*math.cos(a*math.pi/4),y+reach*math.sin(a*math.pi/4)) for x,y in pts for a in range(8 if reach else 1)]
+
+
+def hull(cloud):
+    """Area of the tightest band around a cloud of points."""
+    pts = sorted(set(cloud))
+    chain = []
+    for sweep in (pts,pts[::-1]):
+        side = []
+        for p in sweep:
+            while len(side) > 1 and ((side[-1][0]-side[-2][0])*(p[1]-side[-2][1])
+                                     -(side[-1][1]-side[-2][1])*(p[0]-side[-2][0])) <= 0:
+                side.pop()
+            side.append(p)
+        chain += side[:-1]
+    return abs(sum(a[0]*b[1]-b[0]*a[1] for a,b in zip(chain,chain[1:]+chain[:1])))/2
+
+
+def stature(name, drawing):
+    """An object reaches 12.5 to 14.75 units on its long side, and a full square
+    frame stops at 13, since four corners weigh more than a circle as wide.
+    Signs (arrows, letters, levels) take the size of the sign beside them, and
+    a frame drawn with fitted rails is measured on the render instead."""
+    runs = drawing["parts"]
+    if any(op not in "BVPCKLGUQ" for op,*_ in runs) or all(op in "LGK" for op,*_ in runs):
+        return []
+    size = lambda cloud: [max(axis)-min(axis) for axis in zip(*cloud)]
+    errors = []
+    reach = max(size([p for op,_,_,pts in runs for p in outline(op,pts)]))
+    if not REACH[0] <= round(reach,2) <= REACH[1]:
+        errors.append(f"reaches {reach:.2f}, not {REACH[0]:g} to {REACH[1]:g}")
+    for op,_,_,pts in runs:
+        if op in "BV":
+            cloud = outline(op,pts)
+            w,h = size(cloud)
+            if min(w,h) > SQUARE and hull(cloud) > .93*w*h:
+                errors.append(f"a full square of {w:.2f} by {h:.2f}, at most 13")
+    return errors
+
+
+# Outlines that hold a large solid because the solid is what they say.
+SOLID = {"stop": "a filled key", "status-alert": "a lit lamp", "pill": "the full half", "eclipse": "the shadow", "sunglasses": "dark glass",
+         "status-online": "a lit lamp", "picture-in-picture": "the window on top"}
+SLAB = 2.75
+
+
+def slab(name, drawing):
+    """An outline is drawn with lines: no solid in it takes a disc wider than a head."""
+    if name in SOLID:
+        return []
+    errors = [f"a solid disc of radius {pts[1][0]:g}, at most {SLAB:g}" for op,_,_,pts in drawing["parts"]
+              if op in "KD" and pts[1][0] > SLAB]
+    loops = [outline("P",pts) for op,_,_,pts in drawing["parts"] if op == "P"]
+    edges = [(a,b) for loop in loops for a,b in zip(loop,loop[1:]+loop[:1])]
+    for loop in loops:
+        xs,ys = zip(*loop)
+        if min(max(xs)-min(xs),max(ys)-min(ys)) <= 2*SLAB:
+            continue
+        for i in range(int(min(xs)*2)+1,int(max(xs)*2)+1):
+            for j in range(int(min(ys)*2)+1,int(max(ys)*2)+1):
+                x,y = i/2,j/2+1e-6
+                inside = sum((a[1] > y) != (b[1] > y) and x < a[0]+(y-a[1])*(b[0]-a[0])/(b[1]-a[1]) for a,b in edges)%2
+                if inside and min(math.dist(p,(x,y)) for p,_ in edges) > SLAB:
+                    return errors+[f"a solid of radius over {SLAB:g} at {x:g},{y:.3g}; draw its outline"]
+    return errors
 
 
 def air(drawing):
@@ -382,14 +468,80 @@ def air(drawing):
                     errors.append(f"{gap:.2f} between two plates near {q[0][0]:.1f},{q[0][1]:.1f}")
         # A mark inside a frame either joins its line or keeps clear of it.
         rims = [(loop+loop[:1],loop) for op,_,_,pts in runs if op == "V"
-                for loop in [[cubic(pts[i:i+4],t/4) for i in range(0,len(pts)-1,3) for t in range(4)]]]
+                for loop in [[cubic(pts[i:i+4],t/9) for i in range(0,len(pts)-1,3) for t in range(9)]]]
         for _,p,_ in plates:
             for edge,loop in rims:
                 if not all(within(v,loop) for v in p):
                     continue
                 gap = min(segment(v,*e) for v in p for e in zip(edge,edge[1:]))-PEN
-                if .02 < gap < RIM-.02:
+                if .02 < gap < RIM-.06:
                     errors.append(f"{gap:.2f} between a mark and its frame near {p[0][0]:.1f},{p[0][1]:.1f}")
+    return errors
+
+
+def stand(drawing):
+    """Two things that do not touch stand three quarters apart, whatever they
+    are drawn with. A narrower slit closes at 16 pt and reads as a mistake."""
+    near = 2.25  # two pen halves and the slit between them
+    hidden = drawing.get("hidden",())
+    errors = []
+    for runs in {id(r): r for r in (drawing["parts"], drawing["solid"])}.values():
+        items = []
+        for op,part,_,pts in runs:
+            if part in hidden:
+                continue
+            if op not in "PBVACKLGSUQ":
+                items = []
+                break
+            if op in "CK":
+                r = pts[1][0]-(PEN/2 if op == "C" else 0)
+                path = [(pts[0][0]+r*math.cos(a*math.pi/16),pts[0][1]+r*math.sin(a*math.pi/16)) for a in range(33)]
+            elif op in "PVUQ":
+                path = [cubic(pts[i:i+4],t/8) for i in range(0,len(pts)-1,3) for t in range(8)]+[pts[-1]]
+            else:
+                path = [tuple(p) for p in pts]+([tuple(pts[0])] if op == "B" else [])
+            dense = [(a[0]+(b[0]-a[0])*k/n,a[1]+(b[1]-a[1])*k/n)
+                     for a,b in zip(path,path[1:]) for n in [math.ceil(math.dist(a,b)/.4) or 1] for k in range(n)]+path[-1:]
+            items.append((op,path,dense))
+        # Where any two of them come nearest.
+        grid = {}
+        for i,(_,_,dense) in enumerate(items):
+            for x,y in dense:
+                grid.setdefault((int(x//near),int(y//near)),{}).setdefault(i,[]).append((x,y))
+        best = {}
+        for (u,v),cell in grid.items():
+            for du,dv in ((0,0),(1,0),(0,1),(1,1),(1,-1)):
+                other = grid.get((u+du,v+dv),{})
+                for i,a in cell.items():
+                    for j,b in other.items():
+                        if i == j or (du == dv == 0 and i > j):
+                            continue
+                        d,p,q = min((math.dist(p,q),p,q) for p in a for q in b)
+                        key = (i,j) if i < j else (j,i)
+                        if d < best.get(key,(near,))[0]:
+                            best[key] = (d,p,q) if i < j else (d,q,p)
+        # An edge's ink lies on its inner side, a pen's on both.
+        def ink(i,p):
+            op,path,_ = items[i]
+            return {"P":0,"K":0,"C":PEN/2,"G":FINE/2,"Q":FINE/2}.get(op, PEN*within(p,path) if op in "BVA" else PEN/2)
+        home = list(range(len(items)))
+        def root(i):
+            while home[i] != i:
+                i = home[i]
+            return i
+        solid = [i for i,(op,*_) in enumerate(items) if op in "PK"]
+        slits = []
+        for (i,j),(d,p,q) in best.items():
+            gap = d-ink(i,q)-ink(j,p)
+            held = any(b in solid and items[a][0] not in "PK" and within(items[a][1][0],items[b][1]) for a,b in ((i,j),(j,i)))
+            if items[i][0] == items[j][0] == "P":  # a hole belongs to its plate
+                held = within(items[i][1][0],items[j][1]) != within(items[j][1][0],items[i][1]) and \
+                    sum(within(items[i if within(items[i][1][0],items[j][1]) else j][1][0],items[k][1]) for k in solid if items[k][0] == "P" and k not in (i,j))%2 == 0
+            if gap < .05 or held or (d < .4 and crossed(items[i][1],items[j][1])):
+                home[root(i)] = root(j)
+            elif gap < AIR-.06:
+                slits.append((gap,i,j,p))
+        errors += [f"a slit of {gap:.2f} near {p[0]:.1f},{p[1]:.1f}" for gap,i,j,p in slits if root(i) != root(j)]
     return errors
 
 

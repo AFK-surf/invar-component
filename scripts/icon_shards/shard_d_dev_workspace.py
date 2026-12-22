@@ -14,6 +14,7 @@ Shared skeleton of this shard:
 """
 from math import asin, atan2, cos, degrees, dist, pi, sin, sqrt
 
+import icon_cut as C
 import icon_geom as G
 
 NODE = 2.25
@@ -137,15 +138,12 @@ def draw(add):
     )
     # Body, head and legs. A seam down the back and feelers were four more
     # strokes in a 7-unit shell.
+    head = ('P', 0, 0, shell(G.belt((8, 5.5, 3), (8 + sqrt(6), 5, 0.5), (8 - sqrt(6), 5, 0.5))))
+    legs = [('L', 0, 0, [(8 + s * a, y), (8 + s * b, z)]) for s in (-1, 1)
+            for a, y, b, z in ((3.75, 8.25, 6.25, 6.5), (3.75, 10.75, 6.25, 10.75), (3.25, 12.75, 5.5, 14.25))]
     add('bug', 'square',
-        ('V', 0, 0, shell(G.stadium((8, 9.5), (8, 11), 4))),
-        ('P', 0, 0, shell(G.belt((8, 5.5, 3), (8 + sqrt(6), 5, 0.5), (8 - sqrt(6), 5, 0.5)))),
-        ('L', 0, 0, [(4.25, 8.25), (1.75, 6.5)]),
-        ('L', 0, 0, [(4.25, 10.75), (1.75, 10.75)]),
-        ('L', 0, 0, [(4.75, 12.75), (2.5, 14.25)]),
-        ('L', 0, 0, [(11.75, 8.25), (14.25, 6.5)]),
-        ('L', 0, 0, [(11.75, 10.75), (14.25, 10.75)]),
-        ('L', 0, 0, [(11.25, 12.75), (13.5, 14.25)]),
+        ('V', 0, 0, shell(G.stadium((8, 9.25), (8, 11), 4))), head, *legs,
+        solid=(head, *C.plates(0, C.ease(C.common(C.round_((8, 9.25, 4), (8, 11, 4)), C.box(0, 6.5, 16, 16, 0)), .25)), *legs),
     )
     # Git family: rings at the corners of the 14 frame, every connector
     # welded into the rings it joins, so each drawing is one piece.
@@ -204,8 +202,8 @@ def draw(add):
     add('brain', 'square',
         ('V', 0, 0, brain()),
         ('G', 0, 0, [(8, 2.5), (8, 13.5)]),
-        ('Q', 0, 0, G.circle_arc(3.5, 9.75, 1.75, -90, 0)),
-        ('Q', 0, 0, G.circle_arc(12.5, 9.75, 1.75, 180, 270)),
+        ('Q', 0, 0, G.circle_arc(3.75, 9.75, 1.75, -90, 0)),
+        ('Q', 0, 0, G.circle_arc(12.25, 9.75, 1.75, 180, 270)),
     )
     # Two pins a side. The die is one solid square: a ring there has no core.
     add('cpu', 'square',
@@ -491,7 +489,7 @@ def draw(add):
     # A diamond with the tick centred inside it, a clear gap all round.
     add('checkpoint', 'square',
         ('B', 0, 9, [(8, 1), (15, 8), (8, 15), (1, 8)]),
-        ('G', 1, 0, [(5.5, 8.125), (7.25, 9.75), (10.125, 6.5)]),
+        ('G', 1, 0, [(5.875, 8.25), (7.375, 9.75), (9.875, 6.75)]),
     )
     add('timeline', 'strip',
         ('L', 0, 0, [(1.75, 8), (14.25, 8)]),

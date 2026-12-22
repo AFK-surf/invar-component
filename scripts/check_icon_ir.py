@@ -11,8 +11,9 @@ import gen_invar_icons as icons
 
 # Totals for the whole catalog, raised when it grew to 765 drawings and the
 # everyday ones were cut as plates. The first 288 average 22 points a drawing;
-# the rest 150, because both variants carry every corner as a real arc.
-LIMIT_BYTES = 376832
+# the rest 150, because both variants carry every corner as a real arc and the
+# outline of an object is never its solid.
+LIMIT_BYTES = 380928
 LIMIT_POINTS = 71680
 SRC = icons.ROOT / "packages/desktop_icon_pack/src"
 
@@ -113,7 +114,10 @@ if __name__ == "__main__":
             errors.extend(f"{name}: craft: {e}" for e in icon_quality.craft(name,g))
             errors.extend(f"{name}: cut: {e}" for e in icon_quality.cut(name,g))
             errors.extend(f"{name}: air: {e}" for e in icon_quality.air(g))
+            errors.extend(f"{name}: stand: {e}" for e in icon_quality.stand(g))
             errors.extend(f"{name}: seam: {e}" for e in icon_quality.seam(g))
+            errors.extend(f"{name}: slab: {e}" for e in icon_quality.slab(name,g))
+            errors.extend(f"{name}: stature: {e}" for e in icon_quality.stature(name,g))
     if errors:
         raise SystemExit("check_icon_ir: "+", ".join(errors))
     print(f"check_icon_ir: {len(data.encode())}/{LIMIT_BYTES} bytes, {points}/{LIMIT_POINTS} points")

@@ -487,6 +487,11 @@ def plates(part, *shapes):
     return tuple(("P", part, 0, rail(loop, True)) for shape in shapes for loop in shape)
 
 
+def sill(shape, w=AIR):
+    """A plate cut out to an even line along its edge, for a mark that is a window."""
+    return cut(shape, ease(grow(shape, -w), .25))
+
+
 def shell(part, shape):
     """The same loops as closed rails of the pen's weight."""
     return tuple(("V", part, 0, rail(loop, True)) for loop in shape)
@@ -495,3 +500,8 @@ def shell(part, shape):
 def rails(part, runs):
     """Open pen lines, such as `trim` leaves."""
     return tuple(("U", part, 0, run) for run in runs)
+
+
+def apart(shape):
+    """The pieces of a shape without holes, each a shape of its own."""
+    return [[loop] for loop in shape]

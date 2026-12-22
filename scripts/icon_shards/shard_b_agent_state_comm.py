@@ -481,7 +481,7 @@ def draw(add):
         # Flap and pocket are two plates, and the pocket is cut back for the tick.
         solid=(('P', 0, 0, geo.clockwise_shell(geo.fillet_chain([(1, 1.75), (14.5, 1.75), (14.5, 3.33), (7.75, 7.15), (1, 3.33)],
                                                                 [1.25, 1.25, 0.25, 1, 0.25], True))),
-               ('P', 0, 0, geo.clockwise_shell(geo.fillet_chain([(1, 4.53), (7.75, 8.35), (14.5, 4.53), (14.5, 6.7), (6.4, 12.25), (1, 12.25)],
+               ('P', 0, 0, geo.clockwise_shell(geo.fillet_chain([(1, 4.53), (7.75, 8.35), (14.5, 4.53), (14.5, 6.45), (6.15, 12.25), (1, 12.25)],
                                                                 [0.25, 2, 0.5, 0.75, 1, 2.75], True))),
                ('L', 1, 0, [(9.25, 12), (11.25, 14), (14.25, 10.25)])),
     )

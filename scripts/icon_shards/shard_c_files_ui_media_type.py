@@ -12,6 +12,7 @@ Shared skeletons, decided once and reused by every drawing below:
 """
 from math import asin, atan2, cos, degrees, sin, tan, pi, radians
 
+import icon_cut as C
 from icon_geom import (bearing, circle_circle_intersect, chain, circle_arc, circle_line_tangent, clockwise_shell, belt, valley,
                        fillet_chain, line, polar, stadium)
 
@@ -273,7 +274,7 @@ def draw(add):
     # Two units in a rack, each with one light. Slots beside them only add noise.
     add('server', 'square',
         *[('B', 0, 8, [(1.0, y), (15.0, y), (15.0, y + 6), (1.0, y + 6)]) for y in (1.25, 8.75)],
-        *[('K', 0, 0, [(4.5, y), (1, 0)]) for y in (4.25, 11.75)],
+        *[('K', 0, 0, [(4.5, y), (.75, 0)]) for y in (4.25, 11.75)],
     )
     add('cloud', 'tray',
         ('V', 0, 0, _cloud()),
@@ -339,11 +340,11 @@ def draw(add):
         pivots=[(8, 10), (8, 5.5), (8, 9.375)],
     )
     # Two volumes upright and one leaning on them.
+    row = _bar(1, 1, 8, 15, 1.25)
+    tilted = _tilt(_bar(10.75, 3.25, 14.75, 15, 1), (10.75, 15), -9)
     add('library', 'upright',
-        ('P', 0, 0, _bar(1.25, 1, 4, 15, 1)),
-        ('P', 2, 0, _bar(5.5, 3, 8.25, 15, 1)),
-        ('P', 3, 0, _tilt(_bar(11.25, 3.25, 14, 14.75, 1), (14, 14.75), -12)),
-        pivots=[(2.75, 15), (2.75, 15), (8.25, 15), (14, 14.75)],
+        ('V', 0, 0, row), ('G', 0, 0, [(4.5, 2), (4.5, 14)]), ('V', 1, 0, tilted),
+        pivots=[(4.5, 15), (13, 14.75)],
     )
     add('folder-open', 'tray',
         ('A', 0, 10, [(1, 12.5), (1, 2), (6, 2), (8, 4), (13, 4), (13, 8.25)]),
@@ -588,11 +589,12 @@ def draw(add):
         ('B', 0, 13, [(1, 1.5), (15, 1.5), (15, 14.5), (1, 14.5)]), ('U', 0, 0, ridge), ('K', 0, 0, [(10.75, 5.25), (1.25, 0)]),
         solid=(('B', 0, 13, [(1, 1.5), (15, 1.5), (15, 14.5), (1, 14.5)]), ('Q', 0, 0, ridge), ('K', 0, 0, [(10.75, 5.25), (1.25, 0)])),
     )
-    # The board, and its solid arm open on a hinge at the left corner.
+    # The board, and its striped arm open on a hinge at the left corner.
+    arm = C.cut(C.box(1, 3.5, 14.5, 6, .75), *[C.poly([(x + 1.5, 3), (x + 2.75, 3), (x + 1, 6.5), (x - .25, 6.5)], 0) for x in (4, 9)])
     add('clapperboard', 'tray',
         ('B', 0, 8, [(1, 7.25), (15, 7.25), (15, 14.5), (1, 14.5)]),
-        ('P', 1, 0, _tilt(_bar(1, 4.75, 14.5, 7.75, 0.75), (1.75, 7), -12)),
-        pivots=[(8, 11), (1.75, 7)],
+        *C.plates(1, *C.apart(C.ease(C.turn(arm, -10, (1.75, 6)), .25))),
+        pivots=[(8, 11), (1.75, 6)],
     )
     add('video-off', 'strip',
         ('B', 0, 9, [(1, 3), (9, 3), (9, 13), (1, 13)]),
@@ -625,12 +627,12 @@ def draw(add):
         *((k, 1, side, pts) for k, _, side, pts in WAVES[:1]),
     )
     add('rewind', 'strip',
-        ('B', 0, 5, [(15, 3), (8, 8), (15, 13)]),
-        ('B', 0, 5, [(8, 3), (1, 8), (8, 13)]),
+        ('B', 0, 5, [(15, 3), (8.5, 8), (15, 13)]),
+        ('B', 0, 5, [(7.75, 3), (1, 8), (7.75, 13)]),
     )
     add('fast-forward', 'strip',
-        ('B', 0, 5, [(1, 3), (8, 8), (1, 13)]),
-        ('B', 0, 5, [(8, 3), (15, 8), (8, 13)]),
+        ('B', 0, 5, [(1, 3), (7.5, 8), (1, 13)]),
+        ('B', 0, 5, [(8.25, 3), (15, 8), (8.25, 13)]),
     )
 
     # ------------------------------------------------------- Typography
@@ -717,7 +719,7 @@ def draw(add):
     )
     # A sheet folded in three, each fold a wall of the zigzag.
     add('map', 'square',
-        ('B', 0, 5, [(1, 3.5), (5.5, 1.25), (10.5, 3.5), (15, 1.25), (15, 12.5), (10.5, 14.75), (5.5, 12.5), (1, 14.75)]),
-        ('G', 0, 0, [(5.5, 2.75), (5.5, 11.5)]),
-        ('G', 0, 0, [(10.5, 4.75), (10.5, 13.25)]),
+        ('B', 0, 5, [(1, 3.75), (5.5, 1.5), (10.5, 3.75), (15, 1.5), (15, 12.25), (10.5, 14.5), (5.5, 12.25), (1, 14.5)]),
+        ('G', 0, 0, [(5.5, 3), (5.5, 11.25)]),
+        ('G', 0, 0, [(10.5, 5), (10.5, 13)]),
     )

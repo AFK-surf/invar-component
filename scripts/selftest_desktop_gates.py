@@ -740,6 +740,13 @@ def test_icon_plates():
     # A line that shares an edge with the plate under it antialiases that row twice.
     seam=lambda y: quality.seam(dict(parts=[*ic.plates(0,ic.box(1,4,12,12)),("L",0,0,[(6,y),(14,y)])],solid=[]))
     assert seam(11.25) and not seam(11.) and not seam(12.75)
+    # A full square is a unit smaller than a circle, and nothing is a miniature.
+    stature=lambda shape: quality.stature("probe",dict(parts=list(ic.shell(0,shape))))
+    assert stature(ic.box(1,1,15,15,2)) and not stature(ic.box(1.5,1.5,14.5,14.5,2))
+    assert not stature(ic.disc(8,8,7)) and stature(ic.disc(8,8,6))
+    # The outline of an object is not its solid.
+    slab=lambda shape: quality.slab("probe",dict(parts=list(ic.plates(0,shape))))
+    assert slab(ic.box(2,2,14,14)) and not slab(ic.box(1,5,15,10)) and not slab(ic.cut(ic.box(2,2,14,14),ic.disc(8,8,4)))
 
     probe=lambda *shapes: " ".join(quality.air(dict(parts=list(ic.plates(0,*shapes)),solid=[])))
     left=ic.box(1,1,7,15)
@@ -747,9 +754,9 @@ def test_icon_plates():
     assert "between two plates" in probe(left,ic.box(7.5,1,15,15))
     assert "overlap" in probe(left,ic.box(6,3,15,13))
     assert not probe(ic.box(1,1,15,15),ic.disc(8,8,3))
-    # A mark joins its frame or keeps half a unit clear of it. It never grazes.
+    # A mark joins its frame or keeps three quarters clear of it. It never grazes.
     framed=lambda y: " ".join(quality.air(dict(parts=[*ic.shell(0,ic.box(1,1,15,15)),*ic.plates(1,ic.disc(8,y,1))],solid=[])))
-    assert not framed(4) and not framed(3)
+    assert not framed(4.25) and not framed(3)
     assert "a mark and its frame" in framed(3.75)
 
 
