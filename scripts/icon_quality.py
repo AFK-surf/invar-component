@@ -274,7 +274,10 @@ MANY = {"loader": "spokes", "status-waiting": "dashes", "status-stalled": "dashe
         "workspace": "windows", "smile-plus": "face", "airdrop": "waves",
         "target": "ticks", "doc-list-ordered": "numerals", "languages": "glyphs",
         "network": "nodes", "list": "bullets", "team": "people", "git-pull-request": "nodes",
-        "git-pr": "nodes", "branch-plus": "nodes", "library": "books", "command": "loops"}
+        "git-pr": "nodes", "branch-plus": "nodes", "library": "books", "command": "loops",
+        "qr-code": "modules", "snowflake": "branches",
+        "bike": "frame", "scale": "pans", "face-id": "face", "dice": "pips", "party": "confetti",
+        "bank": "columns", "lifebuoy": "bands"}
 
 
 def frame_radius(points, side, ratio=.25):
@@ -315,6 +318,8 @@ CORNERS = {
     "sidebar-right": "pane edge", "chart-pie": "centre of the disc", "braces": "point",
     "doc-quote": "point", "doc-list-ordered": "foot of the numeral", "status-busy": "half disc",
     "status-stalled": "half disc", "circle-user": "shoulders on the rim", "square-user": "shoulders on the rim",
+    "tent": "open door", "pill": "two halves", "backpack": "pocket on the floor", "calendar-plus": "header edge",
+    "calendar-check": "header edge", "calendar-minus": "header edge",
 }
 
 

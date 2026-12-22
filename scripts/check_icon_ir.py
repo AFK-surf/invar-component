@@ -9,8 +9,10 @@ import icon_quality
 
 import gen_invar_icons as icons
 
-LIMIT_BYTES = 65536
-LIMIT_POINTS = 6144
+# Totals for the whole catalog, raised when it grew from 288 to 413 drawings.
+# The first 288 average 21 points; the rest 36, since each corner there is a real arc.
+LIMIT_BYTES = 98304
+LIMIT_POINTS = 12288
 SRC = icons.ROOT / "packages/desktop_icon_pack/src"
 
 

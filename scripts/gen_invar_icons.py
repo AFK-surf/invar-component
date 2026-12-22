@@ -15,6 +15,8 @@ from icon_shards import (
     shard_b_agent_state_comm,
     shard_c_files_ui_media_type,
     shard_d_dev_workspace,
+    shard_e_world,
+    shard_f_things,
 )
 
 SHARDS = (
@@ -22,6 +24,8 @@ SHARDS = (
     shard_b_agent_state_comm,
     shard_c_files_ui_media_type,
     shard_d_dev_workspace,
+    shard_e_world,
+    shard_f_things,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,15 +37,24 @@ FRAMES = dict(square=(14,14), disc=(14,14), tray=(14,12), strip=(14,10),
 GROUPS = {
     "Navigation": "arrow-down arrow-left arrow-right arrow-up arrow-up-down arrow-up-right chevron-down chevron-left chevron-right chevron-up chevrons-left chevrons-right chevrons-up-down corner-down-left external-link move maximize minimize redo undo refresh rotate-ccw rotate-cw reply sort-asc sort-desc download upload log-in log-out send share arrow-down-left arrow-down-right arrow-up-left chevrons-up chevrons-down corner-up-left corner-up-right".split(),
     "Editing": "check close plus minus more more-horizontal more-vertical menu search search-filled zoom-in zoom-out filter sliders sliders-filled copy clipboard scissors save trash edit pencil pen compose eraser link paperclip pin tag bookmark bookmark-filled flag flag-filled heart heart-filled star star-filled thumbs-up thumbs-down grip-vertical delete-left delete-left-filled copy-check link-off pin-off highlighter crop undo-dot check-double list-filter".split(),
-    "State": "ban loader info info-filled alert-circle alert-circle-filled alert-triangle alert-triangle-filled help-circle check-circle check-circle-filled x-circle plus-circle minus-circle check-square circle circle-filled circle-dot square square-filled stop shield shield-check lock unlock key eye eye-off zap zap-filled gauge activity calendar calendar-filled clock timer history lock-filled shield-filled clock-filled check-square-filled alert-octagon shield-alert status-online status-offline progress-ring square-dot".split(),
+    "State": "ban loader info info-filled alert-circle alert-circle-filled alert-triangle alert-triangle-filled help-circle check-circle check-circle-filled x-circle plus-circle minus-circle check-square circle circle-filled circle-dot square square-filled stop shield shield-check lock unlock key eye eye-off zap zap-filled gauge activity calendar calendar-filled clock timer history lock-filled shield-filled clock-filled check-square-filled alert-octagon shield-alert status-online status-offline progress-ring square-dot fingerprint scan face-id password calendar-plus calendar-check calendar-minus".split(),
     "Communication": "user user-filled user-plus users users-filled at-sign chat chat-filled message-square mail mail-filled inbox inbox-filled archive bell bell-filled bell-off phone video bell-ring mail-open send-filled chat-plus chat-off message-circle message-dots mail-check circle-user square-user user-unassigned smile-plus".split(),
     "Media": "mic mic-off volume volume-mute languages play play-filled pause pause-filled camera image clapperboard video-off camera-filled music headphones volume-high volume-low rewind fast-forward".split(),
     "Files": "file file-text file-code file-plus folder folder-filled folder-plus home home-filled book-open package database server cloud cloud-upload globe map-pin credit-card printer briefcase library folder-open archive-filled file-filled folder-open-filled package-filled cloud-filled trash-filled tag-filled map route".split(),
-    "Interface": "layout-grid layers layers-filled panel-left panel-right sidebar window table columns rows list monitor laptop smartphone keyboard mouse-pointer command palette sun sun-filled moon moon-filled settings settings-filled layout-grid-filled square-plus sidebar-right split-view sidebar-left panel-top panel-bottom panel-close grid-rows tiles align-horizontal align-vertical".split(),
+    "Interface": "layout-grid layers layers-filled panel-left panel-right sidebar window table columns rows list monitor laptop smartphone keyboard mouse-pointer command palette sun sun-filled moon moon-filled settings settings-filled layout-grid-filled square-plus sidebar-right split-view sidebar-left panel-top panel-bottom panel-close grid-rows tiles align-horizontal align-vertical battery battery-low plug mouse speaker".split(),
     "Development": "chart-bar chart-line chart-pie hash code terminal bug git-branch git-pull-request git-pr workflow network bot brain cpu wrench puzzle sparkles sparkles-filled wifi bluetooth airdrop git-merge git-commit diff sparkle-wand wifi-off code-xml brackets braces variable merge branch-plus network-off".split(),
     "Typography": "doc-bold doc-italic doc-underline doc-strike doc-heading doc-quote doc-checklist doc-list-ordered doc-indent doc-outdent doc-align-start doc-align-centre doc-align-end doc-align-justify doc-type".split(),
     "Agent": "status-wait status-alert status-busy status-waiting status-stalled status-done status-done-filled status-updating status-watch status-need status-archive".split(),
     "Workspace": "kanban backlog cycle roadmap milestone triage issue priority-urgent priority-high priority-medium priority-low project workspace team target sprint checkpoint timeline diamond".split(),
+    "Commerce": "shopping-bag shopping-cart basket receipt wallet banknote coin coins percent gift store barcode qr-code crown".split(),
+    "Weather": "cloud-rain cloud-snow cloud-lightning cloud-fog cloud-sun wind droplet umbrella thermometer snowflake sunrise rainbow".split(),
+    "Nature": "leaf sprout tree pine flower flame mountain waves paw cat fish".split(),
+    "Food": "coffee drink wine burger pizza apple ice-cream cake cookie utensils soup".split(),
+    "Travel": "plane car bus train truck bike sailboat rocket compass signpost luggage anchor traffic-light bed tent bank factory".split(),
+    "Health": "heart-pulse pill bandage first-aid tooth stethoscope dna accessibility ear".split(),
+    "Faces": "smile frown meh laugh wink surprised sleepy angry".split(),
+    "Play": "trophy medal gamepad dice basketball tennis football dumbbell party".split(),
+    "Objects": "light-bulb hourglass alarm-clock watch glasses magnet flask hammer ruler scale armchair lamp tv radio megaphone graduation-cap shirt backpack lifebuoy paint-roller book notebook".split(),
 }
 PAIRS = {n[:-7] for group in GROUPS.values() for n in group if n.endswith("-filled")}
 # The low digit selects geometry. The next selects the paint operation.
@@ -91,6 +104,9 @@ MASTER_ORDER = (
     "status-stalled status-updating kanban backlog cycle roadmap milestone triage priority-urgent "
     "priority-high priority-medium priority-low project workspace sprint checkpoint timeline "
     "list-filter smile-plus circle-user user-unassigned map diamond progress-ring square-user square-dot route "
+    # Added by kind, after the original order.
+    "shopping-bag shopping-cart basket receipt wallet banknote coin coins percent gift store barcode qr-code crown cloud-rain cloud-snow cloud-lightning cloud-fog cloud-sun wind droplet umbrella thermometer snowflake sunrise rainbow leaf sprout tree pine flower flame mountain waves paw cat fish coffee drink wine burger pizza apple ice-cream cake cookie utensils soup "
+    "plane car bus train truck bike sailboat rocket compass signpost luggage anchor traffic-light bed tent bank factory heart-pulse pill bandage first-aid tooth stethoscope dna accessibility ear smile frown meh laugh wink surprised sleepy angry trophy medal gamepad dice basketball tennis football dumbbell party light-bulb hourglass alarm-clock watch glasses magnet flask hammer ruler scale armchair lamp tv radio megaphone graduation-cap shirt backpack lifebuoy paint-roller book notebook battery battery-low plug mouse speaker fingerprint scan face-id password calendar-plus calendar-check calendar-minus "
 ).split()
 
 
