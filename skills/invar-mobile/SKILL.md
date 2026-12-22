@@ -17,7 +17,7 @@ wins.
 |---|---|
 | this file | the two layers, the rules, the HIG map, the screen skeleton, the gates |
 | [STYLES.md](STYLES.md) | a product's style, brand or type: the twelve choices of a look, the five-step protocol, matching a reference 1:1, conflicts, seven compiled looks |
-| [CATALOG.md](CATALOG.md) | which component: all 131 by HIG category, calls, when to use and when not |
+| [CATALOG.md](CATALOG.md) | which component: all 132 by HIG category, calls, when to use and when not |
 | [PATTERNS.md](PATTERNS.md) | whole screens as compiled recipes: shell, push, sheet, lists, menus, composer, tests |
 | [TOKENS.md](TOKENS.md) | every value: colour and looks, type, spacing, corners, sizes, material, haptics |
 | [MOTION.md](MOTION.md) | every spring and threshold, gestures, morphs, the motion feel, the 240 Hz budget |

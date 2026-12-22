@@ -1,6 +1,6 @@
 # invar-desktop catalog
 
-All 137 components of `desktop_ui` in the 14 sections of `packages/playground/src/desktop_registry.pion`, generated
+All 139 components of `desktop_ui` in the 14 sections of `packages/playground/src/desktop_registry.pion`, generated
 from the public signatures at the library's pinned revision (`780b254`), and six since, not yet in the playground's
 registry (`SplitButton`; `MenuList`; the vector atoms `ChatBubble`, `PopoverCaret`, `ConnectorCurve`, `ShapeCanvas`). Every component is called as
 `desktop_ui::Name(parent, name=value, …)` (or as a Pion-JSX tag, `SKILL.md` §6) and returns its `view::View`.
@@ -167,6 +167,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 | **`Item`**<br>`item.pion` | `title` | `subtitle`, `lead`, `trailing`, `actions`, `selected`, `on_press`, `disabled`, `status`, `meta`, `lead_mark` | A list row: lead, title, second line, trailing, hover actions, `status`/`meta`. | A table's row (`TableRow`); a menu's row (`MenuEntry`). |
 | **`PeopleList`**<br>`item.pion` | `people` | `selected`, `on_select`, `scroll` | A windowed list of people with avatars and selection (`AvatarGroup` for a cluster). | A handful of rows (`Item`). |
 | **`ImageViewer`**<br>`image_viewer.pion` | `photos`, `open`, `index` | `label` | A cover grid that opens a zoomable viewer (`CoverGrid`, `PhotoStack`). | A single inline picture (`Photo`). |
+| **`PhotoLoupe`**<br>`photo_loupe.pion` | `source`, `label` | `zoom`, `ratio`, `at`, `fine` | A photograph looked at closely where it stands: a round lens dragged or thrown over it (`fine`: a larger copy, asked for after the photograph, for the lens alone). | A photograph opened whole and zoomed (`ImageViewer`). |
 | **`Carousel`**<br>`image_viewer.pion` | `count`, `index`, `slide` | `label`, `arrows` | Paged slides with arrows, dots, drag and keys. | Content a person must compare side by side. |
 | **`Walkthrough`**<br>`promo.pion` | `pages`, `index`, `on_finish` | `finish` | A paged welcome tour with a finishing call to action. | A single tip (`FeaturePromo`). |
 | **`FeaturePromo`**<br>`promo.pion` | `glyph`, `title`, `text`, `action` | `second`, `on_dismiss` | A dismissible card introducing one new feature. | A system notice (`Banner`). |
@@ -188,6 +189,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 |---|---|---|---|---|
 | **`Table`**<br>`table.pion` | `children` | `label`, `density`, `rules`, `row_style` | A small structured table (`density` unsaid the suite's, `TableDensity::FromSuite`: a workspace's 50pt rows, a media app's 56pt under spaced capitals) written part by part (`TableHeader`, `TableBody`, `TableFooter`, `TableRow`, `TableHead`, `TableCell`, `TableCaption`). A column of a share is never under `table_share_least`: a narrower table pans across. | More than a screenful, sorting or selection (`DataTable`). |
 | **`DataTable`**<br>`data_table.pion` | `label`, `columns`, `count`, `row_id` | `selected`, `on_select`, `actions`, `page_size`, `body_h`, `search`, `placeholder`, `scroll` | Any real data set: windowed rows, sort, filter, column toggles, selection, row actions, paging. | A dozen static rows (`Table`); key/value facts (`DataList`). |
+| **`FrameMeter`**<br>`frame_meter.pion` | `scroll` | `label` | How long a scroll's frames really took, beside its title (`DataTable(scroll=)`). | A loading or progress state (`ProgressBar`, `Spinner`). |
 | **`DecisionTable`**<br>`decision_table.pion` | `label`, `conditions`, `actions`, `rules` | `selected`, `on_select`, `confidence`, `hits` | Rules as conditions × actions with confidence and hits. | Generic data. |
 | **`ReorderList`**<br>`reorder_list.pion` | `label`, `items`, `on_move` | `detail`, `disabled` | A list reordered by drag or keys. | A ranking with numbered badges (`RerankList`). |
 | **`RerankList`**<br>`reorder_list.pion` | `label`, `items`, `on_move` | `detail`, `disabled` | A numbered ranking whose badges update in place. | Free ordering without rank (`ReorderList`). |
@@ -288,7 +290,6 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 | `dropzone.pion` | `Dropzone`(on_files, on_browse) |
 | `field_label.pion` | `FieldLabel`(text) |
 | `form.pion` | `FieldGroup`(children) |
-| `frame_meter.pion` | `FrameMeter`(scroll, label): how long a scroll's frames took, beside its title (`DataTable(scroll=)`) |
 | `image_viewer.pion` | `CoverGrid`(photos, on_open) · `PhotoStack`(photos) |
 | `inline_diff.pion` | `DiffTimeline`(revisions, chosen, on_choose) |
 | `item.pion` | `AvatarGroup`(names) |
@@ -301,7 +302,6 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 | `model_picker.pion` | `ModelCascade`(models, state) · `ModelFit`(name, need_gb, have_gb) · `ModelPull`(name, size_gb, progress, state, on_cancel) · `ModelUsage`(used, limit) · `PromptHistory`(entries, on_pick) · `SmartRecommendation`(model, reason, on_accept, on_dismiss) |
 | `month_calendar.pion` | `RangeCalendar`(value, on_change) |
 | `number_input.pion` | `NumberInput`(value, on_change, label) |
-| `photo_loupe.pion` | `PhotoLoupe`(source, label, zoom, ratio, at): a round lens carried or thrown over a photograph |
 | `question_card.pion` | `OptionFormCard`(title, options, chosen, on_toggle, on_submit) |
 | `reaction_picker.pion` | `ReactionPicker`(open, on_pick, trigger) |
 | `resizable.pion` | `ResizablePanel`(children) · `ResizableHandle`() |
