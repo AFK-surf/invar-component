@@ -86,7 +86,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles-7) · [Selection and slider
 
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
-| **`AmountDisplay`**<br>`amount_display.pion` | `text` | `prefix`, `placeholder`, `refused`, `label`, `fill`, `shrink_after` | A large tabular amount that shrinks as it grows and shakes off a refused key. | A figure in running text (`FigureLabel`). |
+| **`AmountDisplay`**<br>`amount_display.pion` | `text` | `prefix`, `placeholder`, `refused`, `label`, `fill`, `shrink_after`, `group` | A large amount, its whole digits grouped by three, that shrinks as it grows and shakes off a refused key. | A figure in running text (`FigureLabel`). |
 | **`ColorPicker`**<br>`color_picker.pion` | `color`, `on_change` | `mode`, `presets`, `label`, `copy_text`, `on_copied` | Choosing a colour by sliders or grid, with presets and a copyable hex. `ColorWell` is its trigger. | Picking among a few brand colours (`Swatch` in a `RadioGroup`-like row). |
 | **`MediaPickerField`**<br>`dropzone.pion` | `items`, `on_remove`, `on_add` | `on_files`, `label`, `add_label`, `disabled` | Attachment tiles with progress, remove and a drop target. `Dropzone` is the bare drop area. | A chat's attachments (`ChatComposer(attachments=…)`). |
 | **`Select`**<br>`select.pion` | `label`, `options`, `value`, `on_change` | `placeholder`, `icon`, `disabled`, `size`, `variant`, `content_variant`, `position`, `radius`, `high_contrast`, `open`, `lead` | One of a known list, 5–50 options, grouped. Opens with no animation; `ItemAligned` lays the chosen option over the trigger. | Fewer than 5 visible choices (`RadioGroup`, `Segmented`); searching (`Combobox`). |

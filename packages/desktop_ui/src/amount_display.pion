@@ -47,12 +47,107 @@ fn amount_display_figures(s : String) -> Int {
   n
 }
 
-///| `s` from its byte `k` on (`k` the end of a prefix of `s`, so on a character's start), whole characters kept.
-fn amount_display_from(s : String, k : Int) -> String {
-  if k >= s.length() {
-    return ""
+///| One character of an amount: the `key` it stays itself by, the character, whether it is the last.
+#derive(Eq)
+struct AmountChar {
+  key : Int
+  char : String
+  last : Bool
+}
+
+///| The first key past the prefix's.
+let amount_display_whole : Int = 1 << 24
+
+///| Which place a digit has among the characters after as many digits: past them all.
+let amount_display_digit : Int = 255
+
+///| `s`, a `prefix` and an amount after it, character by character, each known by its place in the figure: a whole digit
+///| by how many whole digits stand before it, a digit past the point by how many past it do, a separator by the digit it
+///| stands before. So `999` and `9,990` share their first three digits and `1,234` and `12,345` their first four, and
+///| the one figure a separator goes from and the next comes to are two separators. Keys rise from the first to the last.
+fn amount_display_keyed(s : String, prefix : String) -> Array[AmountChar] {
+  let out : Array[AmountChar] = []
+  let mut bytes = 0
+  let mut part = 0
+  let mut digits = 0
+  let mut marks = 0
+  let chars = amount_display_chars(s)
+  for i, c in chars {
+    if part == 0 && bytes >= prefix.length() {
+      part = amount_display_whole
+      marks = 0
+    }
+    bytes = bytes + c.length()
+    let is_digit = part > 0 && amount_display_figures(c) == 1
+    if part == amount_display_whole && c == "." {
+      part = 2 * amount_display_whole
+      digits = 0
+      marks = 0
+    }
+    out.push(AmountChar::{ key: part + digits * 256 + (if is_digit { amount_display_digit } else { marks }), char: c, last: i == chars.length() - 1 })
+    if is_digit {
+      digits = digits + 1
+      marks = 0
+    } else {
+      marks = marks + 1
+    }
   }
-  s.slice(if k < 0 { 0 } else { k }, s.length())
+  out
+}
+
+///| A character taken back, on its way out: where it stood in the row, whether what is left is drawn over that place
+///| (`crossed`: gone before it is), and its way (`1` as it stood, `0` gone).
+struct AmountGone {
+  id : Int
+  char : String
+  x : Double
+  crossed : Bool
+  way : motion::NodeWay
+}
+
+///|
+impl Eq for AmountGone {
+  fn equal(a : AmountGone, b : AmountGone) -> Bool { a.id == b.id }
+}
+
+///| How a character put on sets out: how far across from its place, and whether another is drawn there still.
+struct AmountStart {
+  across : Double
+  crossed : Bool
+}
+
+///| Where a character stands in its row: from `x`, `w` wide.
+struct AmountPlace {
+  key : Int
+  char : String
+  x : Double
+  w : Double
+}
+
+///| The place of `key` among `places`.
+fn amount_display_place(places : Array[AmountPlace], key : Int) -> Option[AmountPlace] {
+  for p in places {
+    if p.key == key {
+      return Some(p)
+    }
+  }
+  None
+}
+
+///| Whether any of `places` but `key`'s own lies over `[x, x + w]`.
+fn amount_display_taken(places : Array[AmountPlace], key : Int, x : Double, w : Double) -> Bool {
+  for p in places {
+    if p.key != key && amount_display_crosses(x, w, p.x, p.w) {
+      return true
+    }
+  }
+  false
+}
+
+///| Whether `[a, a + aw]` and `[b, b + bw]` lie over each other by more than the clear side of a figure.
+fn amount_display_crosses(a : Double, aw : Double, b : Double, bw : Double) -> Bool {
+  let slack = desktop_tokens::amount_turn_slack
+  a + aw > b + slack && b + bw > a + slack
 }
 
 ///| How much smaller an amount of `n` figures is drawn past `after` of them (`1` up to them; never under
@@ -162,7 +257,7 @@ fn amount_display_blur_of(k : () -> Double, m : () -> Double) -> Double {
 
 ///| The amount `text` (followed) with `prefix` before it, `placeholder` while it is empty, `refused` (followed)
 ///| counting the keys that changed nothing. `fill`: it takes what is left of its column's height, the figure in its
-///| middle.
+///| middle. `group`: its whole digits by three (`1280.5`: `1,280.5`), as every figure is; `false`: as `text` says it.
 #render_thread
 pub fn AmountDisplay(
   parent : view::View,
@@ -173,13 +268,12 @@ pub fn AmountDisplay(
   label~ : String = "Amount",
   fill~ : Bool = false,
   shrink_after~ : Int = desktop_tokens::amount_shrink_after,
+  group~ : Bool = true,
 ) -> view::View {
   let tight = fn() { figure_size(parent) * desktop_tokens::amount_tracking_em }
   let rise = fn() { figure_size(parent) * desktop_tokens::amount_pop_rise_em }
   let width_of = fn(s : String) { figure_width(s, face=desktop_tokens::theme(parent).figure_face(), size=figure_size(parent), tight=tight()) }
-  let shown = fn() { prefix + (if text() == "" { placeholder } else { text() }) }
-  // (the prefix's characters, not its bytes: a `€` is one figure's slot)
-  let prefix_chars = amount_display_chars(prefix).length()
+  let shown = fn() { prefix + (if text() == "" { placeholder } else if group { digits_grouped(text()) } else { text() }) }
   let room = parent.by_room(fn(inner : view::View, room : view::Room) -> Unit {
     let _ = inner
     .fills_across(view::Live::Is(true))
@@ -199,19 +293,21 @@ pub fn AmountDisplay(
     let shift = motion::NodeWay::new(0.0)
     let shake = motion::NodeWay::new(0.0)
     let ready = signals::ref_new(false)
-    let ghost = signals::signal("")
-    let ghost_way = motion::NodeWay::new(0.0)
-    // (how far across each figure is drawn from its place, the first first: from where it stood as those before it came
-    // to take more room or less; `slid_on`, how far one put on, or one taken back, starts)
-    let slides : Array[motion::NodeWay] = []
-    let ghost_slide = motion::NodeWay::new(0.0)
-    let slid_on = signals::ref_new(0.0)
+    // (the characters taken back, each on a way of its own)
+    let gone : signals::Signal[Array[AmountGone]] = signals::signal([])
+    let gone_n = signals::ref_new(0)
+    // (how far across each character is drawn from its place, by its key: from where it stood as those before it came to
+    // take more room or less; and how one put on sets out)
+    let slides : Map[Int, motion::NodeWay] = Map::new()
+    let starts : Map[Int, AmountStart] = Map::new()
     // (from how much of its way a figure turned over is seen: later where one takes more room than the one it follows)
     let seen_from = signals::signal(desktop_tokens::amount_turn_gone)
-    let chars = signals::signal(signals::untracked(fn() { amount_display_chars(shown()) }))
+    let chars = signals::signal(signals::untracked(fn() { amount_display_keyed(shown(), prefix) }))
     let row = inner.box(fn(row : view::View) -> Unit {
       // (laid out as wide as its figures are, whatever room it has: drawn smaller to fit, never squeezed)
+      // (a figure reads left to right in a page set either way)
       let _ = row
+      .dir(view::Live::Is(Some(view::Direction::Ltr)))
       .row(view::Live::Is(true))
       .shrink(view::Live::Is(0.0))
       .lines_up(view::Live::Is(Some(view::Along::End)))
@@ -223,16 +319,10 @@ pub fn AmountDisplay(
         let m = if over > 0.0 { -over / 2.0 } else { 0.0 }
         (m, 0.0, m, 0.0)
       }))
-      row.each(fn() {
-        let out : Array[(Int, String)] = []
-        for i, c in chars.get() {
-          out.push((i, c))
-        }
-        out
-      }, fn(e : (Int, String)) -> Int { e.0 }, at_once=true, fn(slot : view::View, e : signals::Signal[(Int, String)]) -> Unit {
+      row.each(fn() { chars.get() }, fn(e : AmountChar) -> Int { e.key }, at_once=true, fn(slot : view::View, e : signals::Signal[AmountChar]) -> Unit {
         // (nearer the next by `tight`: the last none, so the figure's ends are its own)
-        let _ = slot.shrink(view::Live::Is(0.0)).margin(view::Live::By(fn() { (0.0, 0.0, if e.get().0 < chars.get().length() - 1 { tight() } else { 0.0 }, 0.0) }))
-        let placeholder_now = fn() { text() == "" && e.get().0 >= prefix_chars }
+        let _ = slot.shrink(view::Live::Is(0.0)).margin(view::Live::By(fn() { (0.0, 0.0, if e.get().last { 0.0 } else { tight() }, 0.0) }))
+        let placeholder_now = fn() { text() == "" && e.get().key >= amount_display_whole }
         let ink_of_grey = fn(grey : Bool) {
           let th = desktop_tokens::theme(slot)
           if grey { th.ink3 } else { th.ink }
@@ -243,19 +333,16 @@ pub fn AmountDisplay(
         let old = signals::signal("")
         let old_grey = signals::signal(false)
         // (a figure put on after the first frame turns over into its place)
+        let key = e.untracked().key
+        let start = if ready.v { starts.get(key).unwrap_or(AmountStart::{ across: 0.0, crossed: false }) } else { AmountStart::{ across: 0.0, crossed: false } }
         let pop = motion::NodeWay::new(if ready.v { 0.0 } else { 1.0 })
-        let slide = motion::NodeWay::new(if ready.v { slid_on.v } else { 0.0 })
-        let place = signals::untracked(fn() { e.get().0 })
-        if place < slides.length() {
-          slides[place] = slide
-        } else {
-          slides.push(slide)
-        }
-        let popped = amount_display_turning(slot, pop, fn(r : Double) { r }, rise, slide~)
+        let slide = motion::NodeWay::new(start.across)
+        slides.set(key, slide)
+        let popped = amount_display_turning(slot, pop, fn(r : Double) { r }, rise, slide~, turns?=if start.crossed { Some(fn() { desktop_tokens::amount_turn_wide }) } else { None })
         let _ = slot.box(fn(glyph : view::View) -> Unit {
           let _ = glyph.shrink(view::Live::Is(0.0))
           let turned = amount_display_turning(glyph, rolled, fn(r : Double) { r }, fn() { went.v * rise() }, turns=fn() { seen_from.get() })
-          let _ = FigureInk(glyph, text=fn() { e.get().1 }, ink_by=fn() { ink_of_grey(placeholder_now()) }, blur=fn() {
+          let _ = FigureInk(glyph, text=fn() { e.get().char }, ink_by=fn() { ink_of_grey(placeholder_now()) }, blur=fn() {
             amount_display_blur_of(popped, turned)
           })
         })
@@ -271,8 +358,8 @@ pub fn AmountDisplay(
             let _ = FigureInk(fig, text=fn() { old.get() }, ink_by=fn() { ink_of_grey(old_grey.get()) }, blur=fn() { amount_display_blur(out()) })
           })
         })
-        let was_shown = signals::ref_new(signals::untracked(fn() { (e.get().1, placeholder_now()) }))
-        slot.reacts(fn() { (e.get().1, placeholder_now()) }, fn(now : (String, Bool)) -> Unit {
+        let was_shown = signals::ref_new(signals::untracked(fn() { (e.get().char, placeholder_now()) }))
+        slot.reacts(fn() { (e.get().char, placeholder_now()) }, fn(now : (String, Bool)) -> Unit {
           let (was, was_grey) = was_shown.v
           was_shown.v = now
           if now.0 != was {
@@ -283,27 +370,36 @@ pub fn AmountDisplay(
           }
         }, at_start=false)
         if ready.v {
-          desktop_tokens::go_way(pop, slot, 1.0, desktop_tokens::m_amount_in, reach=signals::untracked(rise))
-          desktop_tokens::go_way(slide, slot, 0.0, amount_display_slide(slid_on.v, false), reach=1.0)
+          desktop_tokens::go_way(pop, slot, 1.0, if start.crossed { desktop_tokens::m_amount_between } else { desktop_tokens::m_amount_in }, reach=signals::untracked(rise))
+          desktop_tokens::go_way(slide, slot, 0.0, amount_display_slide(start.across, false), reach=1.0)
         }
         let _ = slot.owns(fn() {
+          slides.remove(key)
           pop.stop()
           slide.stop()
           rolled.stop()
         })
       })
-      // (the figure taken back: drawn from the end where it stood, shrinking as it fades)
-      let _ = row.box(fn(g : view::View) -> Unit {
-        let _ = g
-        .over(view::Live::Is(true), edges=(None, Some(0.0), Some(-signals::untracked(fn() { width_of("0") })), Some(0.0)))
+      // (those taken back: each drawn from where it stood, shrinking as it fades)
+      row.each(fn() { gone.get() }, fn(g : AmountGone) -> Int { g.id }, at_once=true, fn(slot : view::View, e : signals::Signal[AmountGone]) -> Unit {
+        let g = e.untracked()
+        let _ = slot
+        .over(view::Live::Is(true), edges=(Some(g.x), Some(0.0), None, Some(0.0)))
         .points(view::Live::Is(false))
-        .width(view::Live::By(fn() { Some(width_of("0")) }))
-        .lines_up(view::Live::Is(Some(view::Along::Start)))
-        let _ = g.box(fn(fig : view::View) -> Unit {
-          let _ = fig.shrink(view::Live::Is(0.0)).margin(view::Live::By(fn() { (tight(), 0.0, 0.0, 0.0) }))
-          let out = amount_display_turning(fig, ghost_way, fn(r : Double) { r }, fn() { figure_size(parent) * desktop_tokens::amount_sink_em }, from=desktop_tokens::amount_drop_to, leaving=true, slide=ghost_slide)
-          let _ = FigureInk(fig, text=fn() { ghost.get() }, ink_by=fn() { desktop_tokens::theme(fig).ink }, blur=fn() { amount_display_blur(out()) })
+        let _ = slot.box(fn(fig : view::View) -> Unit {
+          let _ = fig.shrink(view::Live::Is(0.0))
+          let out = amount_display_turning(
+            fig,
+            g.way,
+            fn(r : Double) { r },
+            fn() { figure_size(parent) * desktop_tokens::amount_sink_em },
+            from=desktop_tokens::amount_drop_to,
+            leaving=true,
+            turns?=if g.crossed { Some(fn() { 0.0 }) } else { None },
+          )
+          let _ = FigureInk(fig, text=fn() { g.char }, ink_by=fn() { desktop_tokens::theme(fig).ink }, blur=fn() { amount_display_blur(out()) })
         })
+        let _ = slot.owns(fn() { g.way.stop() })
       })
     })
     let _ = desktop_tokens::moved_by_way(row, shift, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
@@ -324,42 +420,69 @@ pub fn AmountDisplay(
         desktop_tokens::go_way_from(shift, row, from, 0.0, desktop_tokens::m_amount_move, reach=1.0, lands=false)
       }
       desktop_tokens::go_way(fit, row, k, desktop_tokens::m_amount_move, reach=signals::untracked(fn() { width_of(now) }))
-      let old = amount_display_chars(was)
-      let new = amount_display_chars(now)
-      // (each figure still there glides from where it was drawn, those put on and taken back with the one before them, so
-      // no two are ever drawn over each other as figures of other widths take their places)
-      let mut off = 0.0
-      let mut last_slid = 0.0
+      let old = signals::untracked(fn() { chars.get() })
+      let new = amount_display_keyed(now, prefix)
+      starts.clear()
+      let still = signals::untracked(ui::reduced_motion)
+      // (where each stood, as drawn, and where each goes)
+      let laid = fn(cs : Array[AmountChar], drawn : Bool) -> Array[AmountPlace] {
+        let out : Array[AmountPlace] = []
+        let mut x = 0.0
+        for c in cs {
+          let w = width_of(c.char)
+          let off = match slides.get(c.key) {
+            Some(slide) if drawn => slide.value_at(at)
+            _ => 0.0
+          }
+          out.push(AmountPlace::{ key: c.key, char: c.char, x: x + off, w })
+          x = x + w + tight()
+        }
+        out
+      }
+      let stood = signals::untracked(fn() { laid(old, true) })
+      let goes = signals::untracked(fn() { laid(new, false) })
+      // (each still there glides from where it was drawn, one put on with the one before it, so no two are ever drawn
+      // over each other as others of other widths take their places)
+      let mut across = 0.0
       let mut wider = false
-      let mut bytes = 0
-      if !signals::untracked(ui::reduced_motion) {
-        for i = 0; i < old.length() && i < new.length(); i = i + 1 {
-          let slide = slides[i]
-          last_slid = slide.value_at(at)
-          if off != 0.0 {
-            let spec = amount_display_slide(last_slid + off, slide.goes_at(at))
-            slide.put(last_slid + off)
-            desktop_tokens::go_way(slide, row, 0.0, spec, reach=1.0)
+      for p in goes {
+        match (amount_display_place(stood, p.key), slides.get(p.key)) {
+          (Some(was), Some(slide)) => {
+            across = if still { 0.0 } else { was.x - p.x }
+            // (a way it is on already is not said again)
+            if (across - slide.value_at(at)).abs() > 0.01 {
+              let spec = amount_display_slide(across, slide.goes_at(at))
+              slide.put(across)
+              desktop_tokens::go_way(slide, row, 0.0, spec, reach=1.0)
+            }
+            if was.char != p.char {
+              wider = wider || p.w - was.w > desktop_tokens::amount_turn_slack || across < -desktop_tokens::amount_turn_slack
+            }
           }
-          if old[i] != new[i] {
-            let more = width_of(new[i]) - width_of(old[i])
-            off = off - more
-            wider = wider || more > desktop_tokens::amount_turn_slack || off < -desktop_tokens::amount_turn_slack
+          _ => {
+            // (one put on where another is drawn waits in its own place for that one to be gone)
+            let crossed = amount_display_taken(stood, p.key, p.x, p.w)
+            starts.set(p.key, AmountStart::{ across: if crossed { 0.0 } else { across }, crossed })
           }
         }
       }
-      slid_on.v = off + last_slid
       seen_from.set(if wider { desktop_tokens::amount_turn_wide } else { desktop_tokens::amount_turn_gone })
-      // (those taken back off the end: their ghost)
-      if new.length() < old.length() {
-        for i in 0..<new.length() {
-          bytes = bytes + old[i].length()
+      // (those taken back, each on its own, with those still on their way out)
+      let out : Array[AmountGone] = []
+      for g in gone.untracked() {
+        if g.way.goes_at(at) {
+          out.push(g)
         }
-        ghost.set(amount_display_from(was, bytes))
-        ghost_slide.put(slid_on.v)
-        desktop_tokens::go_way(ghost_slide, row, 0.0, amount_display_slide(slid_on.v, false), reach=1.0)
-        desktop_tokens::go_way_from(ghost_way, row, 1.0, 0.0, desktop_tokens::m_amount_out, lands=false)
       }
+      for p in stood {
+        if amount_display_place(goes, p.key) is None {
+          gone_n.v = gone_n.v + 1
+          let g = AmountGone::{ id: gone_n.v, char: p.char, x: p.x, crossed: amount_display_taken(goes, p.key, p.x, p.w), way: motion::NodeWay::new(1.0) }
+          desktop_tokens::go_way_from(g.way, row, 1.0, 0.0, desktop_tokens::m_amount_out, lands=false)
+          out.push(g)
+        }
+      }
+      gone.set(out)
       chars.set(new)
     }, at_start=false)
     inner.reacts(refused, fn(_n : Int) -> Unit {
@@ -372,8 +495,6 @@ pub fn AmountDisplay(
     let _ = row.owns(fn() {
       shift.stop()
       shake.stop()
-      ghost_way.stop()
-      ghost_slide.stop()
       fit.stop()
     })
     signals::after_flush(fn() { ready.v = true })
