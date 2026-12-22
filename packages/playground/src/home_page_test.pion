@@ -4,6 +4,10 @@ import "mobile_audit"
 import "ui"
 import "view"
 
+///| How many of the wall's controls may hear one thing (where the keys' focus is): both its copies' (`HomePane`), whatever
+///| page a window opens on.
+let home_test_heard : Int = 128
+
 ///| Home open in a window `w` by `h`, drawn.
 fn home_test_open(w~ : Double = 1440.0, h~ : Double = 900.0) -> (ui::Tester, St) {
   let (t, st) = pg_test_open(w~, h~)
@@ -45,7 +49,7 @@ fn home_test_looks(w : Double, h : Double) -> (ui::Tester, HomeLooks) {
     let looks = HomeLooks::new()
     kept.push(looks)
     home_page(root, St::new(), looks~)
-  }, w~, h~, platform=0)
+  }, w~, h~, platform=0, fanout_limit=home_test_heard)
   let _ = t.frames(20, ms=16.0)
   (t, kept[0])
 }
@@ -173,18 +177,21 @@ test "words read are picked with the pointer and copied, on home and on a compon
   t.dispose()
 }
 
-///| How tall each of the wall's cards is laid out, a column wide, in look `l`.
-fn home_test_heights(l : Int) -> Array[Double] {
-  let out : Array[Double] = Array::make(home_cards.length(), 0.0)
-  let st = St::new()
-  let looks = HomeLooks::new()
-  looks.choose(l)
+///| Both libraries' walls, by name.
+fn home_test_sets() -> Array[(String, Bool, HomeSet)] {
+  [("Desktop", false, home_desk()), ("Mobile", true, home_phone_set())]
+}
+
+///| How tall each of a wall's cards is laid out, a column wide, in look `l`.
+fn home_test_heights(set : HomeSet, l : Int) -> Array[Double] {
+  let out : Array[Double] = Array::make(set.cards.length(), 0.0)
   let t = ui::Tester::tree(fn(root : view::View) {
     face_ready()
-    for i, card in home_cards {
+    for i, card in set.cards {
       let _ = root.box(fn(b : view::View) {
         let _ = b.width(view::Live::Is(Some(home_card_w))).shrink(view::Live::Is(0.0)).on_layout(fn(_x, _y, _w, h) { out[i] = h })
-        home_worn(b, st, looks, 0, card.0)
+        (set.wear)(b, fn() { l }, fn() { false })
+        (card.0)()(b)
       })
     }
   }, w=400.0, h=900.0, platform=0)
@@ -193,15 +200,7 @@ fn home_test_heights(l : Int) -> Array[Double] {
   out
 }
 
-test "home: the wall's cards are as tall as they are dealt by, in every look" {
-  let said = home_test_heights(0)
-  let wrong : Array[String] = []
-  for i, card in home_cards {
-    if (said[i] - card.1).abs() > 8.0 {
-      wrong.push("\{i}: \{said[i]} for \{card.1}")
-    }
-  }
-  debug_assert(wrong.length() == 0, wrong.join("\n"))
+test "home: either wall's cards are as tall as they are dealt by, in every look" {
   let sum = fn(hs : Array[Double]) -> Double {
     let mut n = 0.0
     for h in hs {
@@ -209,10 +208,23 @@ test "home: the wall's cards are as tall as they are dealt by, in every look" {
     }
     n
   }
-  for l in 1..<home_looks.length() {
-    let part = sum(home_test_heights(l)) / sum(said)
-    debug_assert(part >= home_look_least, "\{home_looks[l].name}: \{part} of the default look")
+  let wrong : Array[String] = []
+  for lib in home_test_sets() {
+    let (name, _mobile, set) = lib
+    let said = home_test_heights(set, 0)
+    for i, card in set.cards {
+      if (said[i] - card.1).abs() > 8.0 {
+        wrong.push("\{name} \{i}: \{said[i]} for \{card.1}")
+      }
+    }
+    for l in 1..<set.looks.length() {
+      let part = sum(home_test_heights(set, l)) / sum(said)
+      if part < home_look_least {
+        wrong.push("\{name}, \{set.looks[l].name}: \{part} of the default look")
+      }
+    }
   }
+  debug_assert(wrong.length() == 0, wrong.join("\n"))
 }
 
 test "home: the wall is filled at every width, and its foot cuts a card in every column" {
@@ -224,11 +236,48 @@ test "home: the wall is filled at every width, and its foot cuts a card in every
     // (either ending its own room short of the edge, or run past it with enough of the last one to tell)
     debug_assert((end - (ww - home_wall_pad)).abs() < 0.01 || end > ww, "\{w}: \{k} columns end at \{end}")
   }
-  for k in 1..<(home_columns_most + 1) {
-    for h in 700..<2200 {
-      let tall = home_wall_height(h.to_double(), home_top_h, k)
-      debug_assert(home_reach(k) * home_look_least >= tall || tall == home_wall_h, "\{k} columns, \{h} high: \{home_reach(k)} for \{tall}")
+  for lib in home_test_sets() {
+    let (name, _mobile, set) = lib
+    for k in 1..<(home_columns_most + 1) {
+      let reach = home_reach(set.cards, k) * home_look_least
+      for h in 700..<2200 {
+        let tall = home_wall_height(set.cards, h.to_double(), home_top_h, k)
+        debug_assert(reach >= tall || tall == home_wall_h, "\{name}, \{k} columns, \{h} high: \{reach} for \{tall}")
+      }
     }
+    // (a tall window's foot is reached whichever library is shown)
+    debug_assert(home_wall_height(set.cards, 700.0, 80.0, 3) == home_wall_h && home_wall_height(set.cards, 1330.0, 80.0, 5) == 1250.0, "\{name}: \{home_wall_height(set.cards, 1330.0, 80.0, 5)}")
   }
-  debug_assert(home_wall_height(700.0, 80.0, 3) == home_wall_h && home_wall_height(1330.0, 80.0, 5) == 1250.0)
+}
+
+test "home: Mobile shows the Mobile library's wall and looks, Desktop the other again, and the looks stay where they are put" {
+  let (t, looks) = home_test_looks(1440.0, 1100.0)
+  let turn = fn(to : String) {
+    t.click(view::Role::Radio, label=to)
+    let _ = t.frames(160, ms=16.0)
+  }
+  debug_assert(t.all(view::Role::Button, label="Invite").length() == 1 && t.all(view::Role::Button, label="Vivid").length() == 0, "not the Desktop wall first")
+  turn("Mobile")
+  debug_assert(looks.mobile.untracked() && t.all(view::Role::Button, label="Invite").length() == 0, "the Desktop wall stayed")
+  for l in home_phone_set().looks {
+    t.click(view::Role::Button, label=l.name)
+    let _ = t.frames(90, ms=16.0)
+    debug_assert(mobile_audit::host_frames_over(t, 1000.0) == 0, "\{l.name}: still drawing at rest")
+  }
+  let at = looks.at.untracked()
+  home_test_ms(t, 2.0 * home_look_ms + 200.0)
+  debug_assert(at == home_mobile_looks.length() - 1 && looks.at.untracked() == at, "went on by themselves")
+  turn("Desktop")
+  debug_assert(!looks.mobile.untracked() && looks.at.untracked() == 0 && t.all(view::Role::Button, label="Invite").length() == 1, "the Desktop wall did not come back")
+  t.dispose()
+}
+
+test "home: what the sections hold starts on the wall's left edge, whatever the window's width" {
+  for w in [960.0, 1179.0, 1180.0, 1440.0, 1920.0, 2560.0, 3440.0] {
+    let (t, _st) = home_test_open(w~, h=3200.0)
+    let r = t.all(view::Role::Button, label="Charts and metrics")
+    debug_assert(r.length() > 0, "\{w}: the index is not in sight")
+    debug_assert((r[0].rect.0 - home_second(w)).abs() < 1.0, "\{w}: \{r[0].rect.0} for \{home_second(w)}")
+    t.dispose()
+  }
 }
