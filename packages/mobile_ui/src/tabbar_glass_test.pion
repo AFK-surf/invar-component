@@ -1,5 +1,6 @@
 import "mobile_audit"
 import "mobile_tokens"
+import "motion"
 import "signals"
 import "ui"
 import "view"
@@ -42,12 +43,97 @@ fn tabbar_glass_test_tree(chosen : signals::Signal[Int], w : Double, glass : Boo
   }, w~, h=852.0, platform=1)
 }
 
-///| The frames an on-demand host draws (`frame_as_host`: only those something asks for, at the display's rate) until two
-///| in a row draw nothing: every frame held to `sizes_steady` and `sizes_across` as the Tester draws it.
-fn tabbar_glass_test_settle(t : ui::Tester, what : String) -> Unit {
+///| A bar as it is watched, frame by frame: `n` tabs, and `way`, where its flight should be (in tabs),
+///| set going as the flight is, by the bar's own spring; none while a finger holds the lens, which is where the finger is.
+struct TabBarGlassTestWatch {
+  t : ui::Tester
+  n : Int
+  way : signals::Ref[Option[motion::Way]]
+  // (how far a tab was from the next as the flight set out)
+  tab : signals::Ref[Double]
+}
+
+///| How far off its way (points) the lens or the pill may be drawn: a hundredth of a tab is more, on the narrowest bar.
+let tabbar_glass_test_off : Double = 0.3
+
+///|
+fn TabBarGlassTestWatch::new(t : ui::Tester, n : Int, at : Int) -> TabBarGlassTestWatch {
+  TabBarGlassTestWatch::{ t, n, way: ui::ref_new(Some(motion::Way::new(at.to_double()))), tab: ui::ref_new(1.0e9) }
+}
+
+///| The middles of the first tab and the last, across.
+fn TabBarGlassTestWatch::ends(self : TabBarGlassTestWatch) -> (Double, Double) {
+  (tabbar_test_mid(self.t, tabbar_glass_test_label(0)).0, tabbar_test_mid(self.t, tabbar_glass_test_label(self.n - 1)).0)
+}
+
+///| The bar was told to fly to tab `to` now (from wherever it is, as fast as it goes).
+fn TabBarGlassTestWatch::flies(self : TabBarGlassTestWatch, to : Int) -> Unit {
+  let (first, last) = self.ends()
+  self.tab.v = (last - first) / (self.n - 1).to_double()
+  match self.way.v {
+    Some(way) => way.go(to.to_double(), mobile_tokens::m_tabbar_fly, at=self.t.time())
+    None => abort("a flight from a finger's hold is not watched")
+  }
+}
+
+///| The frame just drawn: the lens (of glass) and the pill, each where it is drawn, stand on one place, and that place
+///| is where the flight should be at this moment. So a shake, a jump, a lag or a step aside is seen in any one flight,
+///| on any frame, however small a part of a tab it is; `sizes_steady` sees it only where it makes an edge stop or turn.
+fn TabBarGlassTestWatch::look(self : TabBarGlassTestWatch, what : String) -> Unit {
+  let (first, last) = self.ends()
+  let aw = (last - first) / (self.n - 1).to_double()
+  let mid = tabbar_test_mid(self.t, tabbar_glass_test_label(0)).1
+  // (a flight ends within half a pixel of its tab: as much of a tab, on a window turned wider under it, is more points)
+  let off = if aw > self.tab.v { tabbar_glass_test_off * aw / self.tab.v } else { tabbar_glass_test_off }
+  let mut lens : Option[Double] = None
+  let mut pill = 0.0
+  let mut parts = 0
+  for d in self.t.drawn() {
+    let x = d.x + d.w / 2.0
+    // (what is as tall as the pill or the lens and about a tab wide, over the tabs: never the bar, nor the circle beside it)
+    if d.h > 40.0 && d.h < 90.0 && d.w > aw * 0.8 && d.w < aw * 1.7 && (d.y + d.h / 2.0 - mid).abs() < 2.0 && x > first - aw / 2.0 && x < last + aw / 2.0 && d.alpha > 0.02 {
+      if d.glass is Some(_) {
+        lens = Some(x)
+      } else if d.ground != 0L {
+        // (a pill stretched is two halves, as far to either side)
+        pill = pill + x
+        parts = parts + 1
+      }
+    }
+  }
+  debug_assert(parts > 0 || lens is Some(_), "\{what}: neither lens nor pill drawn")
+  let should = match self.way.v {
+    Some(way) => first + (last - first) * way.value_at(self.t.time()) / (self.n - 1).to_double()
+    None => match lens {
+      Some(x) => x
+      None => pill / parts.to_double()
+    }
+  }
+  if parts > 0 {
+    let x = pill / parts.to_double()
+    debug_assert((x - should).abs() < off, "\{what}: the pill at \{x}, not \{should}")
+  }
+  match lens {
+    Some(x) => debug_assert((x - should).abs() < off, "\{what}: the lens at \{x}, not \{should}")
+    None => ()
+  }
+}
+
+///| One frame as an on-demand host draws it (`frame_as_host`: only one something asks for, at the display's rate), held
+///| to `sizes_steady` and `sizes_across` as the Tester draws it, and looked at. Whether it was drawn.
+fn TabBarGlassTestWatch::frame(self : TabBarGlassTestWatch, what : String) -> Bool {
+  let drawn = self.t.frame_as_host()
+  if drawn {
+    self.look(what)
+  }
+  drawn
+}
+
+///| Such frames until two in a row draw nothing.
+fn TabBarGlassTestWatch::settle(self : TabBarGlassTestWatch, what : String) -> Unit {
   let mut quiet = 0
   for _i in 0..<240 {
-    if t.frame_as_host() {
+    if self.frame(what) {
       quiet = 0
     } else {
       quiet = quiet + 1
@@ -80,58 +166,58 @@ fn tabbar_glass_test_euler_walk(n : Int) -> Array[Int] {
   walk
 }
 
-///| Every flight between two of `n` tabs (each to each, near and far, either way), chosen from outside (as a window
-///| keeps the tab) and by a tap in turn, the turns changed about from one setting to the next (so each flight is asked for
-///| both ways, at every width and rate), on a bar with and without an action circle at 320, 390 and 430 wide, at 60Hz,
-///| 120Hz and 240Hz, walked as an on-demand host draws it till it rests: every frame steady, the bar drawing nothing at
-///| rest.
+///| The six bars a flight may be on: with an action circle or without, 320, 390 or 430 wide.
+let tabbar_glass_test_bars : Array[(Bool, Double)] = [(false, 320.0), (true, 390.0), (false, 430.0), (true, 320.0), (false, 390.0), (true, 430.0)]
+
+///| Every flight between two of `n` tabs (each to each, near and far, either way), flown three times: at 60Hz, 120Hz
+///| and 240Hz, each on another bar, by a tap and chosen from outside (as a window keeps the tab) in turn. The walk
+///| through them all is cut into six, one for each bar, and each frame of a flight is looked at as an on-demand host
+///| draws it, till it rests: steady (`sizes_steady`, `sizes_across`), the lens and the pill on one place and on their way.
+///| At rest the bar draws nothing.
 fn tabbar_glass_test_flights(glass : Bool, n : Int) -> Unit {
   let walk = tabbar_glass_test_euler_walk(n)
-  debug_assert(walk[0] == 0 && walk[walk.length() - 1] == 0, "closed walk from tab zero")
-  let mut setting = 0
+  let flights = walk.length() - 1
+  debug_assert(flights == n * (n - 1) && walk[0] == 0 && walk[flights] == 0, "a closed walk, one step for each flight")
   let tapped = Array::make(n * n, 0)
-  for action in [false, true] {
-    for w in [320.0, 390.0, 430.0] {
-      for hz in [60.0, 120.0, 240.0] {
-        let chosen = signals::signal(0)
-        let t = tabbar_glass_test_tree(chosen, w, glass, n~, action~)
-        t.set_frame_period(1000.0 / hz)
-        tabbar_glass_test_settle(t, "made")
-        let seen = Array::make(n * n, false)
-        for i in 1..<walk.length() {
-          let from = walk[i - 1]
-          let to = walk[i]
-          debug_assert(chosen.untracked() == from, "flight starts on the previous tab")
-          if (i + setting) % 2 == 0 {
-            t.click(view::Role::Tab, label=tabbar_glass_test_label(to))
-            tapped[from * n + to] = tapped[from * n + to] + 1
-          } else {
-            chosen.set(to)
-          }
-          tabbar_glass_test_settle(t, "\{w} \{hz}Hz \{from} to \{to}")
-          debug_assert(chosen.untracked() == to, "\{w} \{hz}Hz \{from} to \{to}: chosen")
-          seen[from * n + to] = true
+  let chosen_so = Array::make(n * n, 0)
+  for round, hz in [60.0, 120.0, 240.0] {
+    for part in 0..<6 {
+      let (action, w) = tabbar_glass_test_bars[(part + round) % 6]
+      let begin = part * flights / 6
+      let end = (part + 1) * flights / 6
+      let chosen = signals::signal(walk[begin])
+      let t = tabbar_glass_test_tree(chosen, w, glass, n~, action~)
+      t.set_frame_period(1000.0 / hz)
+      let bar = TabBarGlassTestWatch::new(t, n, walk[begin])
+      bar.settle("made")
+      for i in begin..<end {
+        let from = walk[i]
+        let to = walk[i + 1]
+        let what = "\{w} \{if action { "with" } else { "without" }} an action, \{hz}Hz, \{from} to \{to}"
+        bar.flies(to)
+        if (i + round) % 2 == 0 {
+          t.click(view::Role::Tab, label=tabbar_glass_test_label(to))
+          tapped[from * n + to] = tapped[from * n + to] + 1
+        } else {
+          chosen.set(to)
+          chosen_so[from * n + to] = chosen_so[from * n + to] + 1
         }
-        debug_assert(walk.length() - 1 == n * (n - 1), "one step per directed flight")
-        for from in 0..<n {
-          for to in 0..<n {
-            debug_assert(seen[from * n + to] == (from != to), "flight coverage: \{from} to \{to}")
-          }
-        }
-        mobile_audit::assert_idle_quiet(t, label="tab bar at rest")
-        t.dispose()
-        setting = setting + 1
+        bar.settle(what)
+        debug_assert(chosen.untracked() == to, "\{what}: chosen")
       }
+      mobile_audit::assert_idle_quiet(t, label="tab bar at rest")
+      t.dispose()
     }
   }
   for from in 0..<n {
     for to in 0..<n {
-      debug_assert(from == to || tapped[from * n + to] * 2 == setting, "tapped in half the settings: \{from} to \{to}")
+      let (a, b) = (tapped[from * n + to], chosen_so[from * n + to])
+      debug_assert(if from == to { a + b == 0 } else { a + b == 3 && a > 0 && b > 0 }, "\{from} to \{to}: tapped \{a} times, chosen \{b}")
     }
   }
 }
 
-test "tabbar glass: three tabs of liquid glass, every flight each way at 320, 390 and 430 wide, at 60Hz, 120Hz and 240Hz: every frame steady (sizes_steady, sizes_across)" {
+test "tabbar glass: three tabs of liquid glass, every flight each way, at 60Hz, 120Hz and 240Hz, over 320, 390 and 430 wide: every frame steady (sizes_steady, sizes_across), the lens and the pill as one and on their way" {
   tabbar_glass_test_flights(true, 3)
 }
 
@@ -161,9 +247,11 @@ test "tabbar glass: five tabs on a 320pt phone without an action, the next tab c
   let chosen = signals::signal(0)
   let t = tabbar_glass_test_tree(chosen, 320.0, true, n=5, action=false)
   t.set_frame_period(1000.0 / 60.0)
-  tabbar_glass_test_settle(t, "made")
+  let bar = TabBarGlassTestWatch::new(t, 5, 0)
+  bar.settle("made")
+  bar.flies(1)
   chosen.set(1)
-  tabbar_glass_test_settle(t, "0 to 1")
+  bar.settle("0 to 1")
   t.dispose()
 }
 
@@ -173,82 +261,94 @@ test "tabbar glass: five tabs on a 430pt phone without an action, the last to th
   let chosen = signals::signal(4)
   let t = tabbar_glass_test_tree(chosen, 430.0, true, n=5, action=false)
   t.set_frame_period(1000.0 / 60.0)
-  tabbar_glass_test_settle(t, "made")
+  let bar = TabBarGlassTestWatch::new(t, 5, 4)
+  bar.settle("made")
+  bar.flies(0)
   chosen.set(0)
-  tabbar_glass_test_settle(t, "4 to 0")
+  bar.settle("4 to 0")
   t.dispose()
 }
 
-test "tabbar glass: a tap turned back mid-flight, again and again, and the window turned mid-flight go on steady at 60Hz, 120Hz and 240Hz" {
-  for glass in [true, false] {
-    for w in [320.0, 390.0, 430.0] {
-      for hz in [60.0, 120.0, 240.0] {
-        let ms = 1000.0 / hz
-        let chosen = signals::signal(0)
-        let t = tabbar_glass_test_tree(chosen, w, glass)
-        t.set_frame_period(ms)
-        tabbar_glass_test_settle(t, "made")
-        // (turned back as it takes off, as it flies and as it lands, each tap on a host's frames)
-        for step in [(4, 75.0), (0, 100.0), (3, 40.0), (1, 160.0), (2, 220.0)] {
-          let (to, after) = step
-          t.click(view::Role::Tab, label=tabbar_glass_test_label(to))
-          let _ = mobile_audit::motion_laid(t, fn() { () }, frames=(after / ms).to_int())
+test "tabbar glass: a tap turned back mid-flight, again and again, and the window turned mid-flight go on steady and on their way at 60Hz, 120Hz and 240Hz" {
+  // (each width at each rate, once, of glass or solid by turns)
+  let mut glass = true
+  for w in [320.0, 390.0, 430.0] {
+    for hz in [60.0, 120.0, 240.0] {
+      let ms = 1000.0 / hz
+      let chosen = signals::signal(0)
+      let t = tabbar_glass_test_tree(chosen, w, glass)
+      t.set_frame_period(ms)
+      let bar = TabBarGlassTestWatch::new(t, 5, 0)
+      bar.settle("made")
+      // (turned back as it takes off, as it flies and as it lands, each tap on a host's frames; then a flight for the
+      // window to turn under)
+      for step in [(4, 75.0), (0, 100.0), (3, 40.0), (1, 160.0), (2, 220.0), (4, 60.0)] {
+        let (to, after) = step
+        bar.flies(to)
+        t.click(view::Role::Tab, label=tabbar_glass_test_label(to))
+        for _i in 0..<(after / ms).to_int() {
+          let _ = bar.frame("\{w} \{hz}Hz to \{to}")
         }
-        // (the window turned under a flight)
-        t.click(view::Role::Tab, label="Settings")
-        let _ = mobile_audit::motion_laid(t, fn() { () }, frames=(60.0 / ms).to_int())
-        t.resize(852.0, w)
-        tabbar_glass_test_settle(t, "\{w} \{hz}Hz turned")
-        debug_assert(chosen.untracked() == 4, "\{w} \{hz}Hz: the last chosen")
-        mobile_audit::assert_idle_quiet(t, label="tab bar at rest")
-        t.dispose()
       }
+      t.resize(852.0, w)
+      bar.settle("\{w} \{hz}Hz turned")
+      debug_assert(chosen.untracked() == 4, "\{w} \{hz}Hz: the last chosen")
+      mobile_audit::assert_idle_quiet(t, label="tab bar at rest")
+      t.dispose()
+      glass = !glass
     }
   }
 }
 
 test "tabbar glass: the lens dragged across and flicked, at 320, 390 and 430 wide, 60Hz, 120Hz and 240Hz, flies on steady and lands at rest" {
-  for w in [320.0, 390.0, 430.0] {
-    for n in [3, 4, 5] {
-      for hz in [60.0, 120.0, 240.0] {
-        let ms = 1000.0 / hz
-        let chosen = signals::signal(0)
-        let t = tabbar_glass_test_tree(chosen, w, true, n~)
-        t.set_frame_period(ms)
-        tabbar_glass_test_settle(t, "made")
-        let (x0, y) = tabbar_test_mid(t, tabbar_glass_test_label(0))
-        let (x1, _) = tabbar_test_mid(t, tabbar_glass_test_label(n - 1))
-        t.touch(0, x0, y)
+  // (each width with each number of tabs, each of them at each rate once)
+  for i, w in [320.0, 390.0, 430.0] {
+    for k, n in [3, 4, 5] {
+      let ms = 1000.0 / [60.0, 120.0, 240.0][(i + k) % 3]
+      let what = "\{w} \{n} \{(1000.0 / ms).round()}Hz"
+      let chosen = signals::signal(0)
+      let t = tabbar_glass_test_tree(chosen, w, true, n~)
+      t.set_frame_period(ms)
+      let bar = TabBarGlassTestWatch::new(t, n, 0)
+      bar.settle("made")
+      // (where a finger has it, and as it is let go: the lens and the pill as one)
+      bar.way.v = None
+      let frame = fn(said : String) {
         let _ = t.frame(ms~)
-        // (dragged half way over 100ms, whatever the rate)
-        let steps = (100.0 / ms).to_int()
-        for i = 1; i <= steps; i = i + 1 {
-          t.touch(1, x0 + (x1 - x0) * 0.5 * i.to_double() / steps.to_double(), y)
-          let _ = t.frame(ms~)
-        }
-        // (let go moving fast: it flies on to the last)
-        t.touch(1, x0 + (x1 - x0) * 0.7, y)
-        let _ = t.frame(ms~)
-        t.touch(2, x0 + (x1 - x0) * 0.8, y)
-        tabbar_glass_test_settle(t, "\{w} \{n} \{hz}Hz flicked")
-        debug_assert(chosen.untracked() == n - 1, "\{w} \{n} \{hz}Hz: flicked to the last: \{chosen.untracked()}")
-        // (and dragged back slowly, let go where it stands: it lands on the nearest)
-        let (xa, _) = tabbar_test_mid(t, tabbar_glass_test_label(n - 1))
-        t.touch(0, xa, y)
-        let _ = t.frame(ms~)
-        let back = (300.0 / ms).to_int()
-        for i = 1; i <= back; i = i + 1 {
-          t.touch(1, xa + (x0 - xa) * 0.6 * i.to_double() / back.to_double(), y)
-          let _ = t.frame(ms~)
-        }
-        for _i = 0; _i < 6; _i = _i + 1 {
-          let _ = t.frame(ms~)
-        }
-        t.touch(2, xa + (x0 - xa) * 0.6, y)
-        tabbar_glass_test_settle(t, "\{w} \{n} \{hz}Hz dragged back")
-        mobile_audit::assert_idle_quiet(t, label="tab bar at rest")
-        t.dispose()
+        bar.look(what + said)
       }
+      let (x0, y) = tabbar_test_mid(t, tabbar_glass_test_label(0))
+      let (x1, _) = tabbar_test_mid(t, tabbar_glass_test_label(n - 1))
+      t.touch(0, x0, y)
+      frame(" down")
+      // (dragged half way over 100ms, whatever the rate)
+      let steps = (100.0 / ms).to_int()
+      for i = 1; i <= steps; i = i + 1 {
+        t.touch(1, x0 + (x1 - x0) * 0.5 * i.to_double() / steps.to_double(), y)
+        frame(" dragged")
+      }
+      // (let go moving fast: it flies on to the last)
+      t.touch(1, x0 + (x1 - x0) * 0.7, y)
+      frame(" dragged")
+      t.touch(2, x0 + (x1 - x0) * 0.8, y)
+      bar.settle(what + " flicked")
+      debug_assert(chosen.untracked() == n - 1, "\{what}: flicked to the last: \{chosen.untracked()}")
+      // (and dragged back slowly, let go where it stands: it lands on the nearest)
+      let (xa, _) = tabbar_test_mid(t, tabbar_glass_test_label(n - 1))
+      t.touch(0, xa, y)
+      frame(" down again")
+      let back = (300.0 / ms).to_int()
+      for i = 1; i <= back; i = i + 1 {
+        t.touch(1, xa + (x0 - xa) * 0.6 * i.to_double() / back.to_double(), y)
+        frame(" dragged back")
+      }
+      for _i = 0; _i < 6; _i = _i + 1 {
+        frame(" held")
+      }
+      t.touch(2, xa + (x0 - xa) * 0.6, y)
+      bar.settle(what + " let go")
+      mobile_audit::assert_idle_quiet(t, label="tab bar at rest")
+      t.dispose()
     }
   }
 }
