@@ -67,21 +67,46 @@ pub fn follow_words(v : view::View, words : () -> Array[String], row : (view::Vi
   follow_eq(v, words, fn(i : Int, _s : String) -> String { i.to_string() }, fn(slot, word, at) { row(slot, word, signals::untracked(at)) })
 }
 
-///| Where the things along a row stand from `from`'s start and how wide each is, told only as a layout changes it.
+///| Where the things along a row stand from the row's start and how wide each is, asked once a layout that lays any of
+///| them out anew, however many (asked as each is told, the layout would be read again from its start for every one).
 struct RowSpots {
-  spots : Array[RowSpot]
-  told : signals::Signal[(Array[Double], Array[Double])]
-}
-
-///|
-struct RowSpot {
-  at : Int
-  place : signals::Ref[(Double, Double)]
+  row : signals::Ref[Option[view::View]]
+  spots : Map[Int, view::View]
+  // (turned over as one is laid out anew or is gone; how many times all were asked)
+  turn : signals::Signal[Int]
+  taken : signals::Ref[Int]
+  told : signals::Computed[(Array[Double], Array[Double])]
 }
 
 ///|
 fn RowSpots::new() -> RowSpots {
-  RowSpots::{ spots: [], told: signals::signal(([], [])) }
+  let row : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let spots : Map[Int, view::View] = Map::new()
+  let turn = signals::signal(0)
+  let taken = signals::ref_new(0)
+  let told = signals::computed(fn(_was : Option[(Array[Double], Array[Double])]) -> (Array[Double], Array[Double]) {
+    let _ = turn.get()
+    taken.v = taken.v + 1
+    signals::untracked(fn() { row_spots_in(row.v, spots) })
+  })
+  RowSpots::{ row, spots, turn, taken, told }
+}
+
+///| Each of `spots`' start from `row`'s and its width, as they are placed.
+fn row_spots_in(row : Option[view::View], spots : Map[Int, view::View]) -> (Array[Double], Array[Double]) {
+  let starts : Array[Double] = Array::make(spots.length(), 0.0)
+  let wide : Array[Double] = Array::make(spots.length(), 0.0)
+  if row is Some(row) {
+    let (x0, _, w0, _) = row.placed_window_now()
+    for i in 0..<starts.length() {
+      if spots.get(i) is Some(v) {
+        let (x, _, w, _) = v.placed_window_now()
+        starts[i] = span_from_start(row, x - x0, w, w0)
+        wide[i] = w
+      }
+    }
+  }
+  (starts, wide)
 }
 
 ///| Each one's start and each one's width, the first first (followed).
@@ -89,40 +114,20 @@ fn RowSpots::get(self : RowSpots) -> (Array[Double], Array[Double]) {
   self.told.get()
 }
 
-///|
-fn RowSpots::tell(self : RowSpots) -> Unit {
-  let starts : Array[Double] = Array::make(self.spots.length(), 0.0)
-  let wide : Array[Double] = Array::make(self.spots.length(), 0.0)
-  for s in self.spots {
-    if s.at < starts.length() {
-      starts[s.at] = s.place.v.0
-      wide[s.at] = s.place.v.1
-    }
-  }
-  self.told.set((starts, wide))
-}
-
 ///| `v`, the one at the place `at`, followed as it is laid out, from `from`'s start.
 fn RowSpots::hear(self : RowSpots, v : view::View, from : view::View, at : Int) -> Unit {
-  let spot = RowSpot::{ at, place: signals::ref_new((0.0, 0.0)) }
-  self.spots.push(spot)
-  let stop = v.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) {
-    let (x, _, w, _) = v.laid_window_now()
-    let (x0, _, w0, _) = from.laid_window_now()
-    let now = (signals::untracked(fn() { span_from_start(from, x - x0, w, w0) }), w)
-    if spot.place.v != now {
-      spot.place.v = now
-      self.tell()
-    }
-  })
+  self.row.v = Some(from)
+  self.spots.set(at, v)
+  let turned = fn() { self.turn.set(self.turn.untracked() + 1) }
+  let stop = v.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) { turned() })
   let _ = v.owns(fn() {
     stop()
-    for i, s in self.spots {
-      if physical_equal(s, spot) {
-        let _ = self.spots.remove(i)
-        break
-      }
+    if self.spots.get(at) is Some(there) && there.id() == v.id() {
+      self.spots.remove(at)
     }
-    self.tell()
+    // (the whole row going, nobody is left to be told)
+    if from.alive() {
+      turned()
+    }
   })
 }
