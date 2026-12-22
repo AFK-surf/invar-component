@@ -6,6 +6,7 @@
 ///| Every mark is laid out once, in cells that never change, so a new value lays nothing out (`laid == 0`); wheels, the
 ///| room and the sign each go on one way, said anew from where they are drawn, and at rest nothing is drawn. With motion
 ///| reduced the marks change at once. `rolls` false: the digits change at once, only the room slides.
+///| No number to show: a dash in the marks' place, in the room they keep (`FigureDash`).
 
 import "desktop_tokens"
 import "motion"
@@ -104,8 +105,98 @@ fn figure_roll_cell(
   })
 }
 
+///| What a figure shows where there is no number: its marks, gone but their room kept, and a dash at their end. Nothing of
+///| it is made until there is none for the first time: a figure that has one costs nothing for it.
+struct FigureDash {
+  ///| How much of the marks is there: `1` a number, `0` the dash.
+  way : motion::NodeWay
+  ///| How wide the marks' room is.
+  room : () -> Double
+  ///| The dash, once there was no number.
+  mut dash : Option[view::View]
+}
+
+///| How far a figure whose marks are slid up by `x` is at `t`: as far, or, showing its dash, up to that. There by the
+///| time its marks are seen, so what stands before them never crosses one.
+fn FigureDash::slid(self : FigureDash, x : Double, t : Double) -> Double {
+  match self.dash {
+    None => x
+    Some(d) => {
+      let u = figure_dash_seen(2.0 * self.way.value_at(t))
+      let k = u * u * (3.0 - 2.0 * u)
+      k * x + (1.0 - k) * ((self.room)() - d.laid_size().0)
+    }
+  }
+}
+
+///| `k` as an opacity, none under `0`.
+fn figure_dash_seen(k : Double) -> Double {
+  if k <= 0.0 { 0.0 } else if k < 1.0 { k } else { 1.0 }
+}
+
+///| The dash `dash` sets shown in the place of `marks` (a figure's in `art`, one after another, `lead` wide before them)
+///| unless there is a number (`known`, followed): at once, or, where it `rolls`, one fading out, then the other in.
+#render_thread
+fn figure_dash(
+  art : view::View,
+  marks : Array[view::View],
+  known~ : () -> Bool,
+  rolls~ : Bool,
+  line~ : () -> Double,
+  dash~ : (view::View) -> Unit,
+  lead~ : () -> Double = fn() { 0.0 },
+) -> FigureDash {
+  let there = signals::untracked(known)
+  let way = motion::NodeWay::new(if there { 1.0 } else { 0.0 })
+  let none = FigureDash::{
+    way,
+    room: fn() {
+      let mut w = 0.0
+      for m in marks {
+        w = w + m.laid_size().0
+      }
+      w
+    },
+    dash: None,
+  }
+  let make = fn() {
+    if none.dash is None {
+      // (`1` the marks whole, `-1` the dash: the one out before the other is in, never one drawn over the other)
+      let turned = fn(v : view::View) -> Double { 2.0 * way.shown(v) - 1.0 }
+      for m in marks {
+        let _ = m.alpha(view::Live::By(fn() { figure_dash_seen(turned(m)) }))
+      }
+      none.dash = Some(art.box(fn(v : view::View) -> Unit {
+        let _ = v
+        .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None))
+        .hides(view::Live::Is(true))
+        .alpha(view::Live::By(fn() { figure_dash_seen(-turned(v)) }))
+        let _ = desktop_tokens::moved_by_way(v, way, fn(w : Double, _h : Double, _t : Double) -> (Double, Double) { (lead() + (none.room)() - w, 0.0) })
+        dash(v)
+      }))
+    }
+  }
+  if !there {
+    make()
+  }
+  art.reacts(known, fn(there : Bool) -> Unit {
+    let to = if there { 1.0 } else { 0.0 }
+    if !there {
+      make()
+    }
+    if rolls {
+      desktop_tokens::go_way(way, art, to, desktop_tokens::figure_spring(), reach=signals::untracked(line))
+    } else {
+      way.put(to)
+    }
+  }, at_start=false)
+  let _ = art.owns(fn() { way.stop() })
+  none
+}
+
 ///| A figure's marks in `art`: `parts` (followed: its sign, whole digits and decimal ones, `figure_parts`) in `whole` and
 ///| `decimals` cells, a cell for a sign and one for the `prefix` (where there is one) before them, the `suffix` after.
+///| `dash` sets what stands in their place while there is no number (`known`, followed, is not so).
 ///| `mark` sets one mark (what gives a cell its width as `Lines::Wrap`, so a short row never squeezes it).
 ///| `end`: the digits never move; else what is shown is slid up to the start of its room (`centered`: to its middle).
 #render_thread
@@ -122,6 +213,8 @@ fn figure_roll(
   rolls~ : Bool,
   line~ : () -> Double,
   mark~ : (view::View, String, FigureRollMark, Lines) -> view::View,
+  known~ : () -> Bool,
+  dash~ : (view::View) -> Unit,
 ) -> Unit {
   let count = fn() { parts().1.length().to_double() }
   let (sign_first, whole_first, _) = signals::untracked(parts)
@@ -161,8 +254,10 @@ fn figure_roll(
     })
   }
   let sign_cell = lead(["−", "+"], FigureRollMark::Sign, fn(slot : view::View) { signed.shown(slot) })
+  // (its marks, in order)
+  let marks : Array[view::View] = [sign_cell]
   if prefix != "" {
-    let _ = lead([prefix], FigureRollMark::Prefix, fn(_slot : view::View) { 1.0 })
+    marks.push(lead([prefix], FigureRollMark::Prefix, fn(_slot : view::View) { 1.0 }))
   }
   let made : Array[view::View] = []
   for j in 0..<whole {
@@ -173,25 +268,31 @@ fn figure_roll(
     }, group && p > 0 && p % 3 == 0, rolls, line, mark))
   }
   for j in 0..<whole {
+    marks.push(made[j])
     cells.push(made[whole - 1 - j])
   }
   if decimals > 0 {
-    let _ = mark(art, ".", FigureRollMark::Digit, Lines::Wrap).shrink(view::Live::Is(0.0)).hides(view::Live::Is(true))
+    marks.push(mark(art, ".", FigureRollMark::Digit, Lines::Wrap).shrink(view::Live::Is(0.0)).hides(view::Live::Is(true)))
     for k in 0..<decimals {
-      let _ = figure_roll_cell(art, fn() {
+      marks.push(figure_roll_cell(art, fn() {
         let ds = parts().2
         if k < ds.length() { ds[k] } else { 0 }
-      }, false, rolls, line, mark)
+      }, false, rolls, line, mark))
     }
   }
   if suffix != "" {
-    let _ = mark(art, suffix, FigureRollMark::Suffix, Lines::Clip).shrink(view::Live::Is(0.0)).hides(view::Live::Is(true))
+    marks.push(mark(art, suffix, FigureRollMark::Suffix, Lines::Clip).shrink(view::Live::Is(0.0)).hides(view::Live::Is(true)))
+  }
+  let none = figure_dash(art, marks, known~, rolls~, line~, dash~)
+  // (how far what is shown is slid up: over the room of the digits and the sign there are none of)
+  let slid = fn(t : Double) -> Double {
+    none.slid(left_after(room.value_at(t)) + (1.0 - signed.value_at(t)) * sign_cell.laid_size().0, t)
   }
   if !end {
     let _ = desktop_tokens::moved_by_way(art, room, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
-      let x = left_after(room.value_at(t)) + (1.0 - signed.value_at(t)) * sign_cell.laid_size().0
+      let x = slid(t)
       (if centered { -x / 2.0 } else { -x }, 0.0)
-    }, also=[signed])
+    }, also=[signed, none.way])
   }
   art.reacts(count, fn(to : Double) -> Unit {
     // (one digit fewer: the room closes once it is gone; never held up on a way already going)
