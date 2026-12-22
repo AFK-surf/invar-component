@@ -602,10 +602,11 @@ const startApp=async()=>{{
     const R=rtMod.createPionRuntime,B=bridgeMod.attachHostBridge;
     const rt=Y.__pionRt=R({{print:console.log,println:console.log,eprintln:console.error}});
     const mb=()=>F(rt.getMemory()?.buffer.byteLength/(1<<20)||0);
-    // (the photographs the app has asked for and not been given: the shell's picture stays over them till they are in)
+    // (the photographs the app has asked for and not been given, and glass still compiling, drawn plain till it is: the
+    // shell's picture stays over them till they are in)
     const mh=Y.__mbhost,asked=[],load=mh.imageLoad,info=[0,0,0,0];
     if(load)mh.imageLoad=(...a)=>{{const id=load.apply(mh,a);asked.push(id);return id}};
-    const waits=Y.__shellWaits=()=>asked.some(id=>mh.imageInfo(id,info)===0);
+    const waits=Y.__shellWaits=()=>asked.some(id=>mh.imageInfo(id,info)===0)||!!mh.isShaderWaiting?.();
     const dropShell=()=>{{
       const el=D.getElementById("pg-shell");
       if(!el)return;
