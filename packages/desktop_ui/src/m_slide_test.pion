@@ -1,0 +1,167 @@
+import "desktop_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| What is slid in a test: its value `0 … 1`, whether a change asked for is taken, whether it is turned off, and how
+///| many changes were asked for.
+struct SlideTest {
+  value : signals::Signal[Double]
+  takes : signals::Ref[Bool]
+  off : signals::Signal[Bool]
+  told : signals::Ref[Int]
+}
+
+///|
+fn m_slide_test_new(at : Double) -> SlideTest {
+  SlideTest::{ value: signals::signal(at), takes: signals::ref_new(true), off: signals::signal(false), told: signals::ref_new(0) }
+}
+
+///| A change asked for: taken, or refused (the value left as it is).
+fn SlideTest::ask(self : SlideTest, to : Double) -> Unit {
+  self.told.v = self.told.v + 1
+  if self.takes.v {
+    self.value.set(to)
+  }
+}
+
+///| Each thing with a hand's way to its knob, `s` its value, by name: a window of it, its track or plane, and where its
+///| knob is drawn along it (`0 … 1`); what holds it runs `dir`.
+fn m_slide_test_each(dir~ : TextDirection = TextDirection::Ltr, run : (String, SlideTest, ui::Tester, (Double, Double, Double, Double), () -> Double) -> Unit) -> Unit {
+  let inset = desktop_tokens::slider_knob_w / 2.0
+  let shared = fn(name : String, make : (view::View, SlideTest) -> Unit, role : view::Role, label : String, at : (ui::Tester) -> Double) {
+    let s = m_slide_test_new(0.2)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = DirectionProvider(p, dir=fn() { dir }, children=fn(d) {
+        let _ = d.box(fn(col : view::View) -> Unit {
+          let _ = col.width(view::Live::Is(Some(300.0 + 2.0 * inset)))
+          make(col, s)
+        })
+      })
+    })
+    let (x, y, w, h) = t.all(role, label~)[0].rect
+    run(name, s, t, (x + inset, y, w - 2.0 * inset, h), fn() { at(t) })
+    t.dispose()
+  }
+  shared("slider", fn(col, s) {
+    let _ = Slider(col, value=fn() { s.value.get() }, on_change=fn(v) { s.ask(v) }, label="Volume", disabled=fn() { s.off.get() })
+  }, view::Role::Slider, "Volume", slider_test_at)
+  shared("range slider", fn(col, s) {
+    let _ = RangeSlider(col, low=fn() { s.value.get() }, high=fn() { 1.0 }, on_change=fn(l, _h) { s.ask(l) }, label="Price", disabled=fn() { s.off.get() })
+  }, view::Role::Group, "Price", fn(t) { range_slider_test_at(t, 0) })
+  let ways : signals::Ref[Option[(view::View, motion::NodeWay)]] = signals::ref_new(None)
+  shared("plane", fn(col, s) {
+    let _ = slide_plane(col, label="Pad", value=fn() { (s.value.get(), 0.5) }, on_change=fn(to) { s.ask(to.0) }, said=fn(x, _y) { "\{x}" }, held=signals::signal(false), knob=2.0 * inset, inset~, disabled=fn() { s.off.get() }, look=fn(p, across, _up) {
+      let _ = p.height(view::Live::Is(Some(100.0)))
+      ways.v = Some((p, across))
+    })
+  }, view::Role::Slider, "Pad", fn(_t) {
+    match ways.v {
+      Some((p, w)) => w.value_at(p.drawn_at())
+      None => abort("no plane")
+    }
+  })
+}
+
+test "m_slide: a value changed from outside, or a change refused, under the hand: the knob comes to the value as it is let go of" {
+  m_slide_test_each(fn(name, s, t, r, at) {
+    let (x, y, w, h) = r
+    let near = fn(want : Double, what : String) { debug_assert((at() - want).abs() < 0.01, "\{name}, \{what}: \{at()} for \{want}") }
+    let drag = fn() {
+      t.touch(0, x + 0.2 * w, y + h / 2.0)
+      t.touch(1, x + 0.4 * w, y + h / 2.0)
+      let _ = t.frames(4, ms=16.0)
+      near(0.4, "carried")
+    }
+    let let_go = fn() {
+      t.touch(2, x + 0.4 * w, y + h / 2.0)
+      let _ = t.frames(60, ms=16.0)
+    }
+    drag()
+    s.value.set(0.7)
+    let _ = t.frames(30, ms=16.0)
+    near(0.4, "still the hand's")
+    let_go()
+    near(0.7, "let go")
+    s.value.set(0.2)
+    let _ = t.frames(60, ms=16.0)
+    near(0.2, "told from elsewhere")
+    s.takes.v = false
+    drag()
+    let_go()
+    near(0.2, "refused")
+    debug_assert(s.value.get() == 0.2 && test_support_idle(t) == 0, "\{name}: at rest")
+  })
+}
+
+test "m_slide: turned off under the hand, it is let go of there and then, and takes nothing more till the next press" {
+  m_slide_test_each(fn(name, s, t, r, at) {
+    let (x, y, w, h) = r
+    t.touch(0, x + 0.2 * w, y + h / 2.0)
+    t.touch(1, x + 0.4 * w, y + h / 2.0)
+    let _ = t.frames(4, ms=16.0)
+    s.value.set(0.7)
+    s.off.set(true)
+    let _ = t.frames(60, ms=16.0)
+    debug_assert((at() - 0.7).abs() < 0.01, "\{name}: gone to its value: \{at()}")
+    let told = s.told.v
+    t.touch(1, x + 0.5 * w, y + h / 2.0)
+    s.off.set(false)
+    let _ = t.frames(4, ms=16.0)
+    t.touch(1, x + 0.6 * w, y + h / 2.0)
+    let _ = t.frames(30, ms=16.0)
+    debug_assert(s.told.v == told && (at() - 0.7).abs() < 0.01, "\{name}: the old hand's no more: \{at()}")
+    t.touch(2, x + 0.6 * w, y + h / 2.0)
+    t.touch(0, x + 0.3 * w, y + h / 2.0)
+    let _ = t.frames(4, ms=16.0)
+    debug_assert((s.value.get() - 0.3).abs() < 0.01 && (at() - 0.3).abs() < 0.01, "\{name}: a new press: \{s.value.get()}")
+    t.touch(2, x + 0.3 * w, y + h / 2.0)
+    let _ = t.frames(60, ms=16.0)
+    debug_assert(test_support_idle(t) == 0, "\{name}: at rest")
+  })
+}
+
+test "m_slide: of two knobs nearly on one point the one the hand goes towards is carried from where it is drawn, no jump" {
+  for way in [1.0, -1.0] {
+    let low = signals::signal(50.0)
+    let high = signals::signal(51.0)
+    let t = range_slider_test_scene(low, high, min_gap=0.0)
+    let (x, y, w, h) = range_slider_test_rect(t)
+    let r = desktop_tokens::slider_knob_w / 2.0
+    let travel = w - 2.0 * r
+    // (pressed on the middle of the one it does not take)
+    let px = x + r + (if way > 0.0 { 0.5 } else { 0.51 }) * travel
+    t.touch(0, px, y + h / 2.0)
+    assert_eq((low.get(), high.get()), (50.0, 51.0))
+    for i in 1..=5 { t.touch(1, px + way * 0.02 * i.to_double() * travel, y + h / 2.0) }
+    let _ = t.frames(4, ms=16.0)
+    let want = if way > 0.0 { (50.0, 61.0) } else { (40.0, 51.0) }
+    let who = if way > 0.0 { "Maximum" } else { "Minimum" }
+    debug_assert(test_support_focus(t).contains(who), "the keys on the one taken: \{test_support_focus(t)}")
+    debug_assert((low.get() - want.0).abs() < 0.01 && (high.get() - want.1).abs() < 0.01, "carried by its own grab: \{low.get()} \{high.get()}")
+    t.touch(2, px + way * 0.1 * travel, y + h / 2.0)
+    t.dispose()
+  }
+}
+
+test "m_slide: right to left, the keys, the hand and the knob still go one way: → and a drag to the right take the value up and the knob right" {
+  m_slide_test_each(dir=TextDirection::Rtl, fn(name, s, t, r, at) {
+    let (x, y, w, h) = r
+    t.tab()
+    let mut was = (s.value.get(), at())
+    let up = fn(what : String) {
+      let now = (s.value.get(), at())
+      debug_assert(now.0 > was.0 && now.1 > was.1, "\{name}, \{what}: \{was.0}, \{was.1} to \{now.0}, \{now.1}")
+      was = now
+    }
+    t.key(ui::key_code_right)
+    let _ = t.frames(60, ms=16.0)
+    up("→")
+    t.touch(0, x + was.1 * w, y + h / 2.0)
+    t.touch(1, x + (was.1 + 0.2) * w, y + h / 2.0)
+    let _ = t.frames(4, ms=16.0)
+    up("a drag")
+    t.touch(2, x + 0.4 * w, y + h / 2.0)
+  })
+}

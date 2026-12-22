@@ -313,6 +313,7 @@ liquid glass.
 | `menu_rim_w` | 0.5 | a menu's rim under hairlines (`Theme::menu_rim()`); the look's edge otherwise |
 | `chip_rim_width(th)`, `mark_rim_w(th)` | 0.5 at least | a chip's rim and the rim round a swatch: the look's edge where wider, never none |
 | `focus_w` / `focus_gap` | 2 / 2 | the keyboard focus ring: 2pt wide, 2pt out, concentric, in `Theme::focus`; a gate takes any ring from `focus_w_least` 1.5 that reads Lc 30 on its canvas |
+| `focus_ring_room` | 4 | what a holder that clips leaves round a control for its ring to be whole |
 | `tabs_underline_h` | 2 | the chosen tab's underline |
 | `glyph_stroke` | 1.5 | every glyph's stroke, at every size (`glyph_stroke_semibold` 1.75, `glyph_stroke_thin` 1.25) |
 

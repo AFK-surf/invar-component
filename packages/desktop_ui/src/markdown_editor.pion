@@ -9,7 +9,8 @@
 ///|
 ///| Writing: Enter splits a block at the caret (an empty item steps out, then is a paragraph; in code it is a line break,
 ///| a second on an empty last line leaves it); Backspace at a block's start steps it out, makes it a paragraph, or joins
-///| it to the block before; Tab steps it in (the toolbar steps it out); `- `, `[] `, `> `, `# ` and ```` ``` ```` at a
+///| it to the block before; Tab steps it in (the toolbar steps it out), and goes
+///| on where there is no step in; Escape goes from the words to the block's handle, where `↑` / `↓` go to the others'; `- `, `[] `, `> `, `# ` and ```` ``` ```` at a
 ///| paragraph's start make the block. An `@` after a space opens the people it may name in a card anchored under the
 ///| `@` itself (narrowed as the handle is written); a `/` on an empty line opens the kinds of block likewise; `↑` / `↓`
 ///| move through the card's rows, Return takes the one lit, Escape lets the card go, the words still written in as it
@@ -27,6 +28,7 @@
 ///| takes the block's words; dismissed, it goes.
 
 import "desktop_tokens"
+import "headless"
 import "motion"
 import "signals"
 import "text"
@@ -152,6 +154,7 @@ fn markdown_editor_shape_name(words : MarkdownEditorWords, s : DocShape) -> Stri
 ///| What moves one block: drawn down (`y`, points), lifted (`lift`, `0 … 1`), and its node.
 struct MarkdownEditorRow {
   slot : view::View
+  handle : signals::Ref[Option[view::View]]
   y : motion::NodeWay
   lift : motion::NodeWay
 }
@@ -776,6 +779,21 @@ fn markdown_editor_style(kind : DocKind) -> desktop_tokens::TextStyle {
   }
 }
 
+///| The keys from `words` (a field that keeps `Tab`) to the stop after it, as `Tab` would take them: past the last, the
+///| window's first. Whether they went.
+fn markdown_editor_goes_on(words : view::View) -> Bool {
+  let stops = words.tree.focus_order()
+  for i, at in stops {
+    if at.id == words.id() {
+      return match words.tree.view_of(stops[(i + 1) % stops.length()].id) {
+        Some(v) => v.ask_focus(visible=true)
+        None => false
+      }
+    }
+  }
+  false
+}
+
 ///| The field block `id` (`kind`) is written in, in `w`.
 fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, kind : DocKind, block : () -> DocBlock) -> Unit {
   let f = host.field_of(id)
@@ -851,10 +869,25 @@ fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, ki
         return true
       }
     }
+    // (a step in where there is one; else Tab goes on, never held in the block)
     if k.code == ui::key_tab && k.mods == 0 {
-      host.focus.set(id)
-      host.indent()
-      return true
+      if signals::untracked(fn() { host.doc.get().can_indent(id) }) {
+        host.focus.set(id)
+        host.indent()
+        return true
+      }
+      return markdown_editor_goes_on(node)
+    }
+    // (out of the words onto the block: its handle, from where the arrows go to the others')
+    if k.code == ui::key_escape && k.mods == 0 {
+      return match host.rows.get(id) {
+        Some(r) =>
+        match r.handle.v {
+          Some(h) => h.ask_focus(visible=true)
+          None => false
+        }
+        None => false
+      }
     }
     false
   })
@@ -1175,6 +1208,7 @@ fn markdown_editor_blocks(list : view::View, host : MarkdownEditorHost, assistan
     host.move_block(f, to)
     desktop_tokens::haptic_select()
   }
+  let rove = headless::RovingFocus::new(axis=headless::GroupAxis::Vertical, roving=true, wraps=false)
   list.each(fn() { host.doc.get().ids() }, fn(id : Int) -> Int { id }, at_once=true, fn(slot : view::View, item : signals::Signal[Int]) -> Unit {
     let id = item.untracked()
     // (what the row reads of the document, its chosen and its held, each its own: a keystroke in one block tells that
@@ -1188,7 +1222,7 @@ fn markdown_editor_blocks(list : view::View, host : MarkdownEditorHost, assistan
     let block = fn() { mine.get() }
     let is_chosen = signals::computed(fn(_) { host.chosen.get().contains(id) })
     let is_held = signals::computed(fn(_) { host.held.get() == id })
-    let row = MarkdownEditorRow::{ slot, y: motion::NodeWay::new(0.0), lift: motion::NodeWay::new(0.0) }
+    let row = MarkdownEditorRow::{ slot, handle: signals::ref_new(None), y: motion::NodeWay::new(0.0), lift: motion::NodeWay::new(0.0) }
     host.rows.set(id, row)
     let _ = slot.owns(fn() {
       match host.rows.get(id) {
@@ -1221,7 +1255,8 @@ fn markdown_editor_blocks(list : view::View, host : MarkdownEditorHost, assistan
         (0.0, th.gap(desktop_tokens::md_block_pad_y), th.gap(desktop_tokens::md_block_pad_x), th.gap(desktop_tokens::md_block_pad_y))
       }))
       // (the handle: seen while the pointer is over the block, it is chosen or held, or the keys are on the handle; a
-      // click chooses, a drag carries it. It takes the keys whether seen or not: Tab reaches every block's)
+      // click chooses, a drag carries it. The keys reach it whether seen or not: the handles are one stop of Tab, ↑ ↓
+      // going between them)
       let _ = face.box(fn(lane : view::View) -> Unit {
         let _ = lane.width(view::Live::Is(Some(desktop_tokens::md_handle_room))).shrink(view::Live::Is(0.0)).row(view::Live::Is(true)).justify(view::Lies::Middle)
         let _ = lane.box(fn(h : view::View) -> Unit {
@@ -1233,7 +1268,10 @@ fn markdown_editor_blocks(list : view::View, host : MarkdownEditorHost, assistan
           control_face(h, by=h, rest=fn(th) { desktop_tokens::with_alpha(th.press, 0.0) }, radius=SurfaceRadius::R(desktop_tokens::r_s))
           let _ = h.fixed(desktop_tokens::md_handle_d, desktop_tokens::md_handle_d).center()
           // (never pressed unseen: the pointer over it is over its block, which shows it)
-          let _ = h.group_alpha(view::Live::By(fn() { if seen() { 1.0 } else { 0.0 } }))
+          let _ = h.group_alpha(view::Live::By(fn() { if seen() { 1.0 } else { 0.0 } })).points(view::Live::By(seen))
+          rove.add(h, preferred=fn() { host.focus.get() == id })
+          row.handle.v = Some(h)
+          let _ = h.on_focused_key(fn(k : view::Key) -> Bool { k.mods == 0 && rove.step(k.code) is Some(_) })
           let _ = h.cursor(view::Live::By(fn() { Some(if held() { view::Cursor::Grabbing } else { view::Cursor::Grab }) }))
           let _ = Glyph(h, name="grip-vertical", size=desktop_tokens::md_handle_glyph, ink=Ink::Tertiary)
           // (dragged past the slop up or down: the block lifted and carried, the press called off)
