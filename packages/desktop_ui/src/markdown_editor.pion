@@ -118,9 +118,11 @@ pub struct MarkdownEditorHost {
   focus : signals::Signal[Int]
   chosen : signals::Signal[Array[Int]]
   ask : signals::Signal[MarkdownEditorAsk]
-  lit : signals::Signal[Int]
+  // (by its key, people coming or going never putting it on another, and where it stood last, for the next to stand
+  // there once it is gone; `""` while the keys chose none: the first)
+  lit : signals::Signal[(String, Int)]
   suggestion : signals::Signal[Option[(Int, String)]]
-  people : Array[MentionPerson]
+  people : () -> Array[MentionPerson]
   fields : Map[Int, ui::Field]
   words_at : Map[Int, view::View]
   lang_at : Map[Int, view::View]
@@ -133,11 +135,11 @@ pub struct MarkdownEditorHost {
   offered : signals::Signal[Bool]
 }
 
-///| A host for `markdown` (read as `DocModel::from_markdown` reads it) under `title`, its `@` naming `people`.
+///| A host for `markdown` (read as `DocModel::from_markdown` reads it) under `title`, its `@` naming `people` (followed).
 pub fn MarkdownEditorHost::new(
   markdown~ : String = "",
   title~ : String = "",
-  people~ : Array[MentionPerson] = [],
+  people~ : () -> Array[MentionPerson] = fn() { [] },
   words? : () -> MarkdownEditorWords,
 ) -> MarkdownEditorHost {
   let doc = signals::signal(DocModel::from_markdown(markdown))
@@ -151,9 +153,9 @@ pub fn MarkdownEditorHost::new(
     focus: signals::signal(-1),
     chosen: signals::signal([]),
     ask: signals::signal(MdAskNone),
-    lit: signals::signal(0),
+    lit: signals::signal(("", 0)),
     suggestion: signals::signal(None),
-    people,
+    people: follow_once(people),
     fields: Map::new(),
     words_at: Map::new(),
     lang_at: Map::new(),
@@ -279,7 +281,7 @@ fn MarkdownEditorHost::caret_in(self : MarkdownEditorHost, id : Int) -> Int {
 fn MarkdownEditorHost::markdown_editor_asked(self : MarkdownEditorHost, ask : MarkdownEditorAsk) -> Unit {
   if ask != self.ask.untracked() {
     self.ask.set(ask)
-    self.lit.set(0)
+    self.lit.set(("", 0))
   }
 }
 
@@ -323,8 +325,9 @@ fn MarkdownEditorHost::typed(self : MarkdownEditorHost, id : Int) -> Unit {
     self.doc.set(now)
   }
   let ask = match doc_mention_at(text, caret) {
-    Some(m) if self.people.length() > 0 => MdAskMention(id, m, caret)
-    _ =>
+    // (asked though there is nobody yet: the card opens as somebody comes)
+    Some(m) => MdAskMention(id, m, caret)
+    None =>
     match doc_slash_at(text, caret) {
       Some(q) if block.kind == DocKind::DocPara => MdAskSlash(id, q)
       _ => MdAskNone
@@ -377,12 +380,13 @@ fn MarkdownEditorHost::picks(self : MarkdownEditorHost, v : view::View) -> Array
   let out : Array[MarkdownEditorPick] = []
   match self.ask.get() {
     MdAskMention(_, m, _) => {
+      let people = (self.people)()
       let handles : Array[String] = []
-      for p in self.people {
+      for p in people {
         handles.push(p.handle)
       }
       let keep = doc_mention_matches(handles, m.query)
-      for p in self.people {
+      for p in people {
         if keep.contains(p.handle) && out.length() < desktop_tokens::md_pop_rows {
           out.push(MarkdownEditorPick::{ key: p.handle, label: p.handle, glyph: "", initials: markdown_editor_initials(p.name), ticked: false })
         }
@@ -450,12 +454,7 @@ pub fn MarkdownEditorHost::pick_shape(self : MarkdownEditorHost, shape : DocShap
 pub fn MarkdownEditorHost::ask_lang(self : MarkdownEditorHost, id : Int) -> Unit {
   self.markdown_editor_asked(if self.ask.untracked() == MdAskLang(id) { MdAskNone } else { MdAskLang(id) })
   // (the language it is in lit first, as a menu opens on its chosen row)
-  let now = markdown_editor_lang(self.doc.untracked(), id)
-  for i, l in doc_code_langs {
-    if l == now {
-      self.lit.set(i)
-    }
-  }
+  self.lit.set((markdown_editor_lang(self.doc.untracked(), id), 0))
 }
 
 ///| What is asked let go of (the card going).
@@ -807,6 +806,15 @@ fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, ki
       None => ()
     }
   })
+  // (left while what it asks has nothing to show: let go of, so no card opens where nobody writes any more)
+  let _ = node.reacts(fn() { f.focused() }, fn(in_it : Bool) -> Unit {
+    if !in_it && !host.offered.untracked() {
+      match host.ask.untracked() {
+        MdAskMention(at, _, _) | MdAskSlash(at, _) => if at == id { host.dismiss() }
+        _ => ()
+      }
+    }
+  })
   // (the card's keys while it is up, Backspace at the words' start, Tab: the block's own, before the field takes them
   // or the focus goes on)
   let _ = node.on_key_first(fn(k : view::Key) -> Bool {
@@ -815,17 +823,17 @@ fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, ki
     }
     let picks = signals::untracked(fn() { host.picks(w) })
     if picks.length() > 0 && k.mods == 0 {
-      let lit = host.lit.untracked()
+      let lit = markdown_editor_lit(picks, host.lit.untracked())
       if k.code == ui::key_code_down {
-        host.lit.set(if lit + 1 < picks.length() { lit + 1 } else { 0 })
+        host.light(picks, if lit + 1 < picks.length() { lit + 1 } else { 0 })
         return true
       }
       if k.code == ui::key_code_up {
-        host.lit.set(if lit > 0 { lit - 1 } else { picks.length() - 1 })
+        host.light(picks, if lit > 0 { lit - 1 } else { picks.length() - 1 })
         return true
       }
       if k.code == ui::key_code_enter {
-        host.take_pick(picks[if lit < picks.length() { lit } else { 0 }].key)
+        host.take_pick(picks[lit].key)
         return true
       }
       if k.code == ui::key_escape {
@@ -1327,10 +1335,14 @@ fn markdown_editor_card(col : view::View, host : MarkdownEditorHost) -> Unit {
   col.reacts(fn() { host.picks(col) }, at_start=true, fn(p : Array[MarkdownEditorPick]) -> Unit {
     if p.length() > 0 {
       rows.set(p)
+      if host.lit.untracked().0 != "" {
+        host.light(p, markdown_editor_lit(p, host.lit.untracked()))
+      }
     }
     host.offered.set(p.length() > 0)
   })
   let _ = col.owns(fn() { host.offered.set(false) })
+  let lit = signals::computed(fn(_was : Option[Int]) -> Int { markdown_editor_lit(rows.get(), host.lit.get()) })
   col.show(fn() { up() || way.goes(col) }, at_once=true, fn(o : view::View) {
     let _ = o.over(view::Live::Is(true)).points(view::Live::Is(false))
     o.switch_by(fn() { last.get() }, fn(m : view::View, at : (Int, Int, Bool)) -> Unit {
@@ -1380,18 +1392,43 @@ fn markdown_editor_card(col : view::View, host : MarkdownEditorHost) -> Unit {
           }
           out
         }, fn(p : (Int, MarkdownEditorPick)) -> String { p.1.key }, at_once=true, fn(r : view::View, p : signals::Signal[(Int, MarkdownEditorPick)]) -> Unit {
-          markdown_editor_pick_row(r, host, p)
+          markdown_editor_pick_row(r, host, p, fn() { lit.get() })
         })
       })
     })
   })
 }
 
+///| Which of `picks` is lit as `lit` says: the one of its key; that gone, the next to stand where it stood; the first
+///| while none was chosen.
+fn markdown_editor_lit(picks : Array[MarkdownEditorPick], lit : (String, Int)) -> Int {
+  for i, p in picks {
+    if p.key == lit.0 {
+      return i
+    }
+  }
+  if lit.1 < picks.length() {
+    lit.1
+  } else if picks.length() > 0 {
+    picks.length() - 1
+  } else {
+    0
+  }
+}
+
+///| The one at `at` of `picks` lit.
+fn MarkdownEditorHost::light(self : MarkdownEditorHost, picks : Array[MarkdownEditorPick], at : Int) -> Unit {
+  let now = (picks[at].key, at)
+  if now != self.lit.untracked() {
+    self.lit.set(now)
+  }
+}
+
 ///| One row of the card: its lead (an avatar, a glyph), its words, its tick where it is the one now; lit by the keys
 ///| at once, pressed as a menu's row is.
-fn markdown_editor_pick_row(r : view::View, host : MarkdownEditorHost, p : signals::Signal[(Int, MarkdownEditorPick)]) -> Unit {
+fn markdown_editor_pick_row(r : view::View, host : MarkdownEditorHost, p : signals::Signal[(Int, MarkdownEditorPick)], lit_at : () -> Int) -> Unit {
   let pick = fn() { p.get().1 }
-  let lit = fn() { host.lit.get() == p.get().0 }
+  let lit = fn() { lit_at() == p.get().0 }
   let _ = Pressable(r, label=fn() { pick().label }, on_press=fn() { host.take_pick(signals::untracked(pick).key) }, feel=PressFeel::None, role=view::Role::Option, selected=lit, children=fn(row : view::View) -> Unit {
     // (lit, the quiet selection fill, its corners concentric with the card's: the card's less the room round its rows;
     // moved by the keys, there on the next frame, never faded across: ↓ / ↑ held step as fast as the keys repeat)
@@ -1452,7 +1489,7 @@ pub fn MarkdownToolbar(parent : view::View, host~ : MarkdownEditorHost) -> view:
       let none_aimed = said(fn() { host.markdown_editor_aimed().length() == 0 })
       let can_in = said(fn() { host.can_indent() })
       let can_out = said(fn() { host.can_outdent() })
-      let can_name = said(fn() { host.focus.get() >= 0 && host.people.length() > 0 })
+      let can_name = said(fn() { host.focus.get() >= 0 && (host.people)().length() > 0 })
       let any_chosen = said(fn() { host.chosen.get().length() > 0 })
       let shape_now = signals::broadcast_computed(fn(_) {
         match host.shape_now() {
