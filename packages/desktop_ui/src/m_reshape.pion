@@ -27,17 +27,24 @@ import "view"
 
 ///| A node the window's reshapes move: how far off its place it is drawn across and down (`0`, `1`), how far off its
 ///| laid out shape its ground is drawn (left, top, width, height: `2` … `5`), each a way to `0` (one let go of in a row's
-///| line: to where its place closes); and the moment of the act it last went for. Bound once.
+///| line: to where its place closes). Bound once.
 struct ReshapeNode {
   v : view::View
   ways : Array[motion::NodeWay]
   // (how it is seen in a row said in `lines`, coming or going there: made as it first does)
   mut seen : Option[ReshapeSeen]
+  // (the moment of the act it last went for along a wrapping row holding it)
   mut at : Double
-  // (where that act laid it out in the wrapping row holding it, and how big)
+  // (where that act laid it out in that row, and how big)
   mut to : (Double, Double, Double, Double)
   // (a wrapping row said in `lines` that lets all go to where it is laid out as its width turns)
   mut settles : Bool
+  // (that row told to go, and not gone yet: its width turns with the act)
+  mut goes : Bool
+  // (the moment of the act that let go of it)
+  mut left : Option[Double]
+  // (the moment of the act it was last moved for, and how far off each way was put for it)
+  mut moved : Option[(Double, Array[Double])]
 }
 
 ///| How a node of a wrapping row is seen as it comes in on a line (`comes`: `0` … `1`); `narrows` once what draws it is
@@ -53,6 +60,27 @@ struct ReshapeSeen {
 ///| The nodes the window's reshapes move, by window and node.
 let m_reshape_nodes : Map[String, ReshapeNode] = Map::new()
 
+///| How far what an act moves is off where that act laid it out, in the window (`off`: its start, its top; `grows`: its
+///| width, its height), and where that is (`laid`: its start, its top, its width, its height); `at` that act's moment.
+struct ReshapeWent {
+  at : Double
+  off : (Double, Double)
+  grows : (Double, Double)
+  laid : (Double, Double, Double, Double)
+}
+
+///| What the acts of the last moment moved, by window and node.
+let m_reshape_went : Map[String, ReshapeWent] = Map::new()
+
+///| What the acts at the moment `at` moved so far: what those of a moment before did let go of.
+fn m_reshape_went_at(at : Double) -> Map[String, ReshapeWent] {
+  let keys = m_reshape_went.keys()
+  if keys.length() > 0 && m_reshape_went.get(keys[0]) is Some(g) && g.at != at {
+    m_reshape_went.clear()
+  }
+  m_reshape_went
+}
+
 ///| `v`'s key among the nodes of every window.
 fn m_reshape_key(v : view::View) -> String {
   let id = v.id()
@@ -66,7 +94,7 @@ fn m_reshape_node(v : view::View) -> ReshapeNode {
     Some(n) => return n
     None => ()
   }
-  let n = ReshapeNode::{ v, ways: [], seen: None, at: -1.0, to: (0.0, 0.0, 0.0, 0.0), settles: false }
+  let n = ReshapeNode::{ v, ways: [], seen: None, at: -1.0, to: (0.0, 0.0, 0.0, 0.0), settles: false, goes: false, left: None, moved: None }
   for _i = 0; _i < 6; _i = _i + 1 {
     n.ways.push(motion::NodeWay::new(0.0))
   }
@@ -185,11 +213,11 @@ fn m_reshape_free(v : view::View) -> Bool {
 
 ///| How far the nearest node holding `v` among those gone for the act (`went`, by key: where each stood less where it is
 ///| laid out, in the window) moved: what `v` is carried by already (none: nothing).
-fn m_reshape_carried(v : view::View, went : Map[String, (Double, Double)]) -> (Double, Double) {
+fn m_reshape_carried(v : view::View, went : Map[String, ReshapeWent]) -> (Double, Double) {
   let mut up = v.parent()
   while up is Some(u) {
     match went.get(m_reshape_key(u)) {
-      Some(d) => return d
+      Some(d) => return d.off
       None => up = u.parent()
     }
   }
@@ -200,43 +228,43 @@ fn m_reshape_carried(v : view::View, went : Map[String, (Double, Double)]) -> (D
 ///| moved past the nearest node holding it that goes (`went`, which it joins); its ground (and what cuts what it holds)
 ///| from the size it had to the one it is laid out in. Where it stood is `stood`'s to say (nowhere: it goes nowhere). One
 ///| `lined` goes along its line, and widens there, with that (`m_reshape_line_goes`).
-fn m_reshape_move(v : view::View, stood : ReshapeStood, went : Map[String, (Double, Double)], spec : motion::Spec, at : Double, lined~ : Bool = false) -> Unit {
+fn m_reshape_move(v : view::View, stood : ReshapeStood, went : Map[String, ReshapeWent], spec : motion::Spec, at : Double, lined~ : Bool = false) -> Unit {
   guard m_reshape_free(v) else { return }
   guard stood.of(v) is Some((px, py, pw, ph)) else { return }
   let (lx, ly, lw, lh) = v.laid_window_now()
   // (by its start: what stands there stays as it widens towards its end)
   let from = signals::untracked(fn() { start_side(v) })
-  let dx = px + from * pw - lx - from * lw
-  let dy = py - ly
-  let by = m_reshape_carried(v, went)
-  went.set(m_reshape_key(v), (dx, dy))
-  // (moved for another act at this same moment: gone once, all of it)
-  match m_reshape_nodes.get(m_reshape_key(v)) {
-    Some(n) => if n.at == at { return }
-    None => ()
+  let laid = (lx + from * lw, ly, lw, lh)
+  // (moved for another act at this same moment: as that had it, and as far again as this one lays it out from there)
+  let (off, grows) = match went.get(m_reshape_key(v)) {
+    Some(g) => ((g.off.0 + g.laid.0 - laid.0, g.off.1 + g.laid.1 - laid.1), (g.grows.0 + g.laid.2 - laid.2, g.grows.1 + g.laid.3 - laid.3))
+    None => ((px + from * pw - laid.0, py - laid.1), (pw - lw, ph - lh))
   }
-  let moves = m_reshape_apart(dx, by.0) || m_reshape_apart(dy, by.1)
-  let grows = m_reshape_apart(pw, lw) || m_reshape_apart(ph, lh)
+  let (dx, dy) = off
+  let (dw, dh) = grows
+  let by = m_reshape_carried(v, went)
+  went.set(m_reshape_key(v), ReshapeWent::{ at, off, grows, laid })
+  // (a windowed list draws its rows from where they stood in the window: it stands still under them, not carried by what
+  // holds it, and what cuts them goes instead)
   let listed = m_reshape_listed(v)
-  if !moves && !grows && !(listed && (m_reshape_apart(dx, 0.0) || m_reshape_apart(dy, 0.0))) {
+  let off = if listed { [0.0 - by.0, 0.0 - by.1, dx, dy, dw, dh] } else { [dx - by.0, dy - by.1, 0.0, 0.0, dw, dh] }
+  // (each way put for that act as far already: only by what is past it)
+  let had = match m_reshape_nodes.get(m_reshape_key(v)) {
+    Some(n) if n.moved is Some((when, had)) && when == at => had
+    _ => [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  }
+  let further = fn(i : Int) -> Bool { m_reshape_apart(off[i], had[i]) }
+  let moves = further(0) || further(1) || further(2) || further(3)
+  let sized = further(4) || further(5)
+  if !moves && !sized {
     return
   }
   let n = m_reshape_node(v)
-  n.at = at
-  if listed {
-    // (a windowed list draws its rows from where they stood in the window: it stands still under them, not carried by
-    // what holds it, and what cuts them goes instead)
-    m_reshape_way(n, 0, 0.0 - by.0, spec, at)
-    m_reshape_way(n, 1, 0.0 - by.1, spec, at)
-    m_reshape_way(n, 2, dx, spec, at)
-    m_reshape_way(n, 3, dy, spec, at)
-  } else if moves {
-    if !lined { m_reshape_way(n, 0, dx - by.0, spec, at) }
-    m_reshape_way(n, 1, dy - by.1, spec, at)
-  }
-  if grows {
-    if !lined { m_reshape_way(n, 4, pw - lw, spec, at) }
-    m_reshape_way(n, 5, ph - lh, spec, at)
+  n.moved = Some((at, off))
+  for i in 0..<6 {
+    if (if i < 4 { moves && (i < 2 || listed) } else { sized }) && !(lined && (i == 0 || i == 4)) {
+      m_reshape_way(n, i, off[i] - had[i], spec, at)
+    }
   }
 }
 
@@ -262,9 +290,15 @@ struct ReshapePart {
 ///| opens. So two side by side stay a gap apart, whatever changes and however often, and none looks at another on the way.
 ///| What comes to stand on another line would cross those: it comes in there once they are clear of its place
 ///| (`m_reshape_clear_ms`), and so does what is new and does not say so.
-fn m_reshape_lines(row : view::View, stood : ReshapeStood, went : Map[String, (Double, Double)], spec : motion::Spec, at : Double) -> Unit {
+fn m_reshape_lines(row : view::View, stood : ReshapeStood, went : Map[String, ReshapeWent], spec : motion::Spec, at : Double) -> Unit {
   guard stood.of(row) is Some(was) else { return }
   let now = row.laid_window_now()
+  // (how much wider it stood than the act before laid it out: at its end, left of where it starts reading right to left)
+  let grew = match m_reshape_nodes.get(m_reshape_key(row)) {
+    Some(n) if n.settles => was.2 - n.to.2
+    _ => 0.0
+  }
+  let grew = grew * signals::untracked(fn() { start_side(row) })
   m_reshape_settles(row, now.2)
   let starts = m_reshape_starts(row)
   let lines : Array[Array[ReshapePart]] = []
@@ -279,7 +313,14 @@ fn m_reshape_lines(row : view::View, stood : ReshapeStood, went : Map[String, (D
     let known = m_reshape_nodes.get(m_reshape_key(v))
     let leaves = v.leaving_now()
     // (one going since an earlier act stands where the row had it before that one: beside nobody)
-    let gone = leaves && signals::untracked(fn() { v.going() }) > 0.0
+    let gone = if leaves {
+      let n = m_reshape_node(v)
+      let left = n.left.unwrap_or(at)
+      n.left = Some(left)
+      left < at
+    } else {
+      false
+    }
     for k, box in [if gone { None } else { stood.of(v) }, if leaves { None } else { Some(to) }] {
       guard box is Some(b) else { continue }
       if beside[k] is Some(a) && m_reshape_beside(a, b) && starts(b) - starts(a) - a.2 is between && between >= 0.0 && between < gap {
@@ -296,7 +337,7 @@ fn m_reshape_lines(row : view::View, stood : ReshapeStood, went : Map[String, (D
     }
     // (gone for another act at this same moment: from where that one laid it out)
     let from = match (known, stood.of(v)) {
-      (Some(n), Some((_, _, w, h))) if n.at == at && !unseen => Some((was.0 + n.to.0, was.1 + n.to.1, w, h))
+      (Some(n), Some((_, _, w, h))) if n.at == at && !unseen => Some((was.0 + grew + n.to.0, was.1 + n.to.1, w, h))
       (_, f) => if unseen { None } else { f }
     }
     let stays = !leaves && from is Some(f) && !m_reshape_apart(f.1 - was.1, to.1 - now.1)
@@ -307,7 +348,6 @@ fn m_reshape_lines(row : view::View, stood : ReshapeStood, went : Map[String, (D
       continue
     }
     let n = m_reshape_node(v)
-    n.at = -1.0
     let place = starts(to) - starts(now)
     let start = if from is Some(f) { starts(f) - starts(was) } else { place }
     let part = ReshapePart::{
@@ -346,9 +386,10 @@ fn m_reshape_lines(row : view::View, stood : ReshapeStood, went : Map[String, (D
   let comes_in = fn(v : view::View, to : (Double, Double, Double, Double), clear : Double) {
     let (_, y, _, h) = to
     // (what stood elsewhere is not seen on the frame that puts it here; what comes past the foot the row had waits for what
-    // stands under the row, still on its way off it)
+    // stands under the row, still on its way off it; where the row had no room at all, what holds it cuts it as it opens:
+    // `reshape_cuts`)
     let mut wait = if stood.of(v) is Some(_) { desktop_tokens::frame_budget_ms } else { 0.0 }
-    if now.3 > was.3 {
+    if now.3 > was.3 && was.3 > 0.0 {
       let foot = desktop_tokens::spring_near_ms(spec, now.3 - was.3, 0.0, now.1 + now.3 - y - h + desktop_tokens::reshape_foot_room)
       wait = if foot > wait { foot } else { wait }
     }
@@ -390,7 +431,7 @@ fn m_reshape_settles(row : view::View, wide : Double) -> Unit {
   }
   n.settles = true
   row.reacts(fn() { row.laid_size_told().unwrap_or((n.to.2, 0.0)).0 }, at_start=false, fn(to : Double) -> Unit {
-    guard m_reshape_apart(to, n.to.2) else { return }
+    guard !n.goes && m_reshape_apart(to, n.to.2) else { return }
     n.to = (0.0, 0.0, to, 0.0)
     for v in m_reshape_held(row) {
       if m_reshape_nodes.get(m_reshape_key(v)) is Some(n) {
@@ -403,26 +444,33 @@ fn m_reshape_settles(row : view::View, wide : Double) -> Unit {
   })
 }
 
+///| Whether the wrapping `row` is told to go, and not gone yet (`m_reshape_settles`).
+fn m_reshape_goes(row : view::View, goes : Bool) -> Unit {
+  if m_reshape_nodes.get(m_reshape_key(row)) is Some(n) {
+    n.goes = goes
+  }
+}
+
 ///| The `line` of `row` set going, its parts in their order, `gap` apart.
 fn m_reshape_line_goes(row : view::View, line : Array[ReshapePart], gap : Double, spec : motion::Spec, at : Double) -> Unit {
   let end = line.length() - 1
-  // (where one new to it starts and how fast that goes: right after the one before it, as that is drawn; the first where
-  // the first that is drawn starts)
+  // (where one new to it starts and how fast that goes: where the next that is drawn does, be the gap between them told by
+  // nothing yet; with none after it, right after the one before it)
   let mut start = line[0].start
   let mut moves = 0.0
-  for p in line {
-    if !p.comes {
-      start = p.start
-      moves = p.moves
-      break
-    }
-  }
   // (where the next is to start: the first where the first that is not let go of is laid out)
   let mut next = line[0].place
   let mut last = -1
   for i, p in line {
     if p.comes {
       // (nothing of it yet; the last of a line comes whole)
+      for j = i + 1; j <= end; j = j + 1 {
+        if !line[j].comes {
+          start = line[j].start
+          moves = line[j].moves
+          break
+        }
+      }
       p.start = start
       p.moves = moves
       p.seen = if i < end { 0.0 - gap } else { p.to.2 }
@@ -705,7 +753,8 @@ pub fn reshape_go(card : view::View, inside : Array[view::View], spec : motion::
     Some(s) => s
     None => m_reshape_stands(card, inside, lines)
   }
-  let went : Map[String, (Double, Double)] = Map::new()
+  // (with what another act at this same moment moved: that carries what it holds still)
+  let went = m_reshape_went_at(at)
   // (all of them as long as the furthest of them, where how far says how long: each is carried by those that hold it)
   let mut far = 0.0
   let all = path.copy()
@@ -837,8 +886,9 @@ pub fn reshape_cuts(v : view::View) -> Unit {
 ///| so it goes where nothing else does (`view::transition`), with the nodes `inside` names then (what it holds unless
 ///| said) and what the wrapping rows `lines` hold, on `spec` (`Motion::Small` unless said), from where each stood as `by`
 ///| turned. `closes`, where said, is for what turns often and seldom changes its height (words written): judged once the
-///| change is over, a card grown shorter goes on it, a taller one on `spec`, and as tall as it was nothing goes, nor is
-///| anything round it read (so call it after what changes the height for `by` is made). Two that
+///| change is over, a card grown shorter goes on it, a taller one on `spec`, and as tall as it was nothing goes but what
+///| `lines` hold, on `Motion::Small`, and with none said nothing round it is read (so call it after what changes the
+///| height for `by` is made). Two that
 ///| tell of one change (a strip and the card it stands in) move what they both hold once. In a windowed list's row, that
 ///| list is told instead (`reshape_list`).
 pub fn reshape_turns[T : Eq](card : view::View, by : () -> T, inside~ : () -> Array[view::View] = fn() { card.kids() }, lines~ : () -> Array[view::View] = fn() { [] }, spec~ : motion::Spec = desktop_tokens::Motion::Small.enter(), closes? : motion::Spec) -> Unit {
@@ -850,23 +900,30 @@ pub fn reshape_turns[T : Eq](card : view::View, by : () -> T, inside~ : () -> Ar
       return
     }
     // (as tall as it was, whatever `by` changes made and laid out before this: nothing to go for, nothing round it read)
-    if closes is Some(_) && card.was_placed() && !m_reshape_apart(card.placed_window_now().3, card.laid_window_now().3) {
+    if closes is Some(_) && lines().length() == 0 && card.was_placed() && !m_reshape_apart(card.placed_window_now().3, card.laid_window_now().3) {
       return
     }
     from.v = Some(m_reshape_stands(card, inside(), lines()))
+    let told = lines()
+    for row in told {
+      m_reshape_goes(row, true)
+    }
     // (that moment again, all that the change makes laid out and placed, before a frame draws it: a windowed list's new
     // rows are as tall as they come out only once laid out, reckoned till then)
     let _ = card.at_moment(card.cause_at(), fn() {
       let stood = from.v
       from.v = None
+      for row in told {
+        m_reshape_goes(row, false)
+      }
       let mut spec = spec
       match (closes, stood) {
         (Some(closes), Some(all)) if all.of(card) is Some((_, _, _, was)) => {
           let (_, _, _, now) = card.laid_window_now()
           if !m_reshape_apart(was, now) {
-            return
-          }
-          if now < was {
+            guard lines().length() > 0 else { return }
+            spec = desktop_tokens::Motion::Small.enter()
+          } else if now < was {
             spec = closes
           }
         }
