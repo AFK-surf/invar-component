@@ -82,7 +82,6 @@ CORE_TOKEN_FILES = {
     "radius.pion",
     "shadow.pion",
     "spacing.pion",
-    "shadow.pion",
     "material.pion",
     "preset.pion",
     "face.pion",
@@ -555,46 +554,47 @@ def check_control_table(root):
 
 # --- 3b. One shadow ladder --------------------------------------------------------------------------------------------
 SHADOW_TABLE = "shadow.pion"
-# (a shadow that is a state of one thing, off the ladder: the token file, the top level name that says it)
-SHADOW_STATES = {
-    "a_surface.pion": {"shadow_switch"},
-    "kbd.pion": {"kbd_lip"},
-    "slider.pion": {"slider_knob_shadow"},
-    "liquid_glass.pion": {"liquid_shadow", "liquid_lens_shadow"},
+# (off the ladder, by file: a shadow that is a state of one thing, who gives a node its shadow, a phone's page)
+SHADOW_ALLOWED = {
+    f"{TOKENS_SRC}/a_surface.pion": "shadow_switch",
+    f"{TOKENS_SRC}/kbd.pion": "kbd_lip",
+    f"{TOKENS_SRC}/slider.pion": "slider_knob_shadow",
+    f"{TOKENS_SRC}/liquid_glass.pion": "liquid_shadow liquid_lens_shadow",
+    f"{UI_SRC}/base.pion": "lift",
+    f"{UI_SRC}/a_liquid_glass.pion": "liquid_lens_over",
+    f"{PLAYGROUND_SRC}/affect_overlays.pion": "hover_preview_layer",
 }
-# (named or typed; one shadow with its ink faded says `..` of it)
-SHADOW_LITERAL_RE = re.compile(r"(?<![A-Za-z0-9_])(?:Shadow::|:\s*(?:desktop_tokens::)?Shadow\s*=\s*)(\{)")
+# (a record that says a blur or a drop and nothing a `Shadow` has not, whether it names its type or not)
+SHADOW_RECORD_RE = re.compile(r"(struct\s+\w+\s*|(?:\w+::)*\w+::)?(\{)(?=\s*(?:\.\.|(?:blur|dy|ink)\s*[:,]))")
+SHADOW_PAINT_RE = re.compile(r"(?:\.|::)shadow(\()(?=\s*(?:\w+\s*,\s*)?(?:view::)?Live::)")
+SHADOW_NUMBERS_RE = re.compile(r"\((?:(?:[^(),]|\([^()]*\))+,)?\s*-?\d[\d.]*\s*,")
+NESTED_RE = re.compile(r"\{[^{}]*\}|\([^()]*\)|\[[^\[\]]*\]")
 TOP_NAME_RE = re.compile(r"^(?:pub\s+)?(?:let|fn)\s+([A-Za-z0-9_:]+)", re.M)
 
 
-def _shadow_literals(rel, stripped, states=frozenset(), qualified=False):
-    faults = []
-    for m in SHADOW_LITERAL_RE.finditer(stripped):
-        if ".." in _balanced_block(stripped, m.start(1)):
-            continue
-        # (the playground says either library's: a desktop's is told by its package)
-        if qualified and "desktop_tokens::" not in stripped[max(0, m.start() - 16) : m.end()]:
-            continue
-        said = [n.group(1) for n in TOP_NAME_RE.finditer(stripped, 0, m.start())]
-        if said and said[-1] in states:
-            continue
-        faults.append(
-            f"[SHADOW_LADDER] {rel}:{_line_at(stripped, m.start())}: a shadow written in place; it is a step of "
-            f"`{SHADOW_TABLE}`'s ladder (`Theme::shadow(ShadowStep)`) or `Shadow::none()`"
-        )
-    return faults
-
-
 def check_shadow_ladder(root):
-    """A lift is a step of `shadow.pion`'s table, or a named state's own token."""
+    """A lift is a step of `shadow.pion`'s table or a named state's own token, given to a node by `lift` alone."""
     faults = []
-    for name, rel, path in cl.sources(TOKENS_SRC, root=root):
-        if name != SHADOW_TABLE:
-            faults.extend(_shadow_literals(rel, cl.read_stripped(path), SHADOW_STATES.get(name, frozenset())))
-    for _name, rel, path in _library_sources(root):
-        faults.extend(_shadow_literals(rel, cl.read_stripped(path)))
-    for _name, rel, path in cl.sources(PLAYGROUND_SRC, root=root):
-        faults.extend(_shadow_literals(rel, cl.read_stripped(path), qualified=True))
+    files = [*cl.sources(TOKENS_SRC, root=root), *_library_sources(root), *cl.sources(PLAYGROUND_SRC, root=root)]
+    for name, rel, path in files:
+        stripped = cl.read_stripped(path)
+        found = []
+        for m in SHADOW_RECORD_RE.finditer(stripped):
+            body, n = _balanced_block(stripped, m.start(2))[1:-1], 1
+            while n:
+                body, n = NESTED_RE.subn("", body)
+            fields = {f.split(":")[0].strip() for f in body.split(",") if ".." not in f} - {""}
+            own = m.group(1) in (None, "Shadow::", "desktop_tokens::Shadow::")
+            if own and fields <= {"blur", "dy", "ink"} and fields & {"blur", "dy"}:
+                found.append((m.start(), "a shadow written in place"))
+        for m in SHADOW_PAINT_RE.finditer(stripped):
+            # (a page of the playground may draw the phone library's, never numbers of its own)
+            if not rel.startswith(PLAYGROUND_SRC) or SHADOW_NUMBERS_RE.search(_balanced_call(stripped, m.start(1))):
+                found.append((m.start(), "a node's shadow said past `lift`"))
+        for at, what in found:
+            top = [n.group(1) for n in TOP_NAME_RE.finditer(stripped, 0, at)][-1:]
+            if name != SHADOW_TABLE and not set(top) & set(SHADOW_ALLOWED.get(rel, "").split()):
+                faults.append(f"[SHADOW_LADDER] {rel}:{_line_at(stripped, at)}: {what}; it is a step of `{SHADOW_TABLE}`'s ladder (`Theme::shadow(ShadowStep)`) or `Shadow::none()`")
     return faults
 
 
