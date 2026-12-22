@@ -17,7 +17,8 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
      suite's running words' (`FIELD_WEIGHT`); what is measured by the size of words reads a subtree's with the system's
      (`WORDS_SCALE`: `type_scale()` alone); a control's height read as a step of the one control table, never by the
      ladder's own names, by measures written in place or, in the playground, as a mark's (`CONTROL_LADDER`), a row's
-     through the suite's density (`ROW_FIXED`: any row's height held still by `Live::Is`).
+     through the suite's density (`ROW_FIXED`: any row's height held still by `Live::Is`); a shadow a step of the one
+     shadow ladder, or one of the states that keep a token of their own (`SHADOW_LADDER`: a `Shadow` written in place).
   4. Glass in one place: only `desktop_ui/src/a_liquid_glass.pion` calls `View::glass` / `Glass::` (`GLASS_OUTSIDE_ATOM`),
      nothing imports Invar's `lg` or `glass` (`GLASS_PACKAGE`).
   5. Motion: the next step never waits for the one it leaves to be gone (`STEP_FADE_GAP`: a delay of `tray_out_ms`);
@@ -79,6 +80,7 @@ CORE_TOKEN_FILES = {
     "platform.pion",
     "metrics.pion",
     "radius.pion",
+    "shadow.pion",
     "spacing.pion",
     "shadow.pion",
     "material.pion",
@@ -551,6 +553,51 @@ def check_control_table(root):
     return faults
 
 
+# --- 3b. One shadow ladder --------------------------------------------------------------------------------------------
+SHADOW_TABLE = "shadow.pion"
+# (a shadow that is a state of one thing, off the ladder: the token file, the top level name that says it)
+SHADOW_STATES = {
+    "a_surface.pion": {"shadow_switch"},
+    "kbd.pion": {"kbd_lip"},
+    "slider.pion": {"slider_knob_shadow"},
+    "liquid_glass.pion": {"liquid_shadow", "liquid_lens_shadow"},
+}
+# (named or typed; one shadow with its ink faded says `..` of it)
+SHADOW_LITERAL_RE = re.compile(r"(?<![A-Za-z0-9_])(?:Shadow::|:\s*(?:desktop_tokens::)?Shadow\s*=\s*)(\{)")
+TOP_NAME_RE = re.compile(r"^(?:pub\s+)?(?:let|fn)\s+([A-Za-z0-9_:]+)", re.M)
+
+
+def _shadow_literals(rel, stripped, states=frozenset(), qualified=False):
+    faults = []
+    for m in SHADOW_LITERAL_RE.finditer(stripped):
+        if ".." in _balanced_block(stripped, m.start(1)):
+            continue
+        # (the playground says either library's: a desktop's is told by its package)
+        if qualified and "desktop_tokens::" not in stripped[max(0, m.start() - 16) : m.end()]:
+            continue
+        said = [n.group(1) for n in TOP_NAME_RE.finditer(stripped, 0, m.start())]
+        if said and said[-1] in states:
+            continue
+        faults.append(
+            f"[SHADOW_LADDER] {rel}:{_line_at(stripped, m.start())}: a shadow written in place; it is a step of "
+            f"`{SHADOW_TABLE}`'s ladder (`Theme::shadow(ShadowStep)`) or `Shadow::none()`"
+        )
+    return faults
+
+
+def check_shadow_ladder(root):
+    """A lift is a step of `shadow.pion`'s table, or a named state's own token."""
+    faults = []
+    for name, rel, path in cl.sources(TOKENS_SRC, root=root):
+        if name != SHADOW_TABLE:
+            faults.extend(_shadow_literals(rel, cl.read_stripped(path), SHADOW_STATES.get(name, frozenset())))
+    for _name, rel, path in _library_sources(root):
+        faults.extend(_shadow_literals(rel, cl.read_stripped(path)))
+    for _name, rel, path in cl.sources(PLAYGROUND_SRC, root=root):
+        faults.extend(_shadow_literals(rel, cl.read_stripped(path), qualified=True))
+    return faults
+
+
 # --- 4. Glass in one place ------------------------------------------------------------------------------------------
 GLASS_ATOM = f"{UI_SRC}/a_liquid_glass.pion"
 GLASS_CALL_RE = re.compile(r"\bGlass::|\.glass\s*\(|\bView::glass\b")
@@ -936,6 +983,7 @@ CHECKS = (
     check_weight_literals,
     check_token_ladders,
     check_control_table,
+    check_shadow_ladder,
     check_glass,
     check_step_fade_gaps,
     check_way_bypass,

@@ -42,9 +42,10 @@ COMPONENT_PACKAGES = {UI, PAGES, "desktop_audit", "desktop_shots", "desktop_benc
 ICON_PACK_SRC = "packages/desktop_icon_pack/src"
 
 # (a node's layered lift and its gradient too: `View::shadows`, `View::inset_shadows`, `View::gradient` and the paint
-# values they take, so no organism dresses a surface with shadows of its own past `elevate` and `a_surface.pion`)
+# values they take, so no organism dresses a surface with shadows of its own past `elevate` and `a_surface.pion`;
+# `Theme::shadow` reads a step of the shadow ladder, painting nothing)
 STYLE = re.compile(
-    r"(?:\.|::)(ground|ink|radius|corners|edge|shadow|shadows|inset_shadows|drop_shadow|inset_shadow|gradient|lift|words_look|"
+    r"(?:\.|::)(ground|ink|radius|corners|edge|shadow(?!\((?:self\b|step\)|(?:desktop_tokens::)?ShadowStep::))|shadows|inset_shadows|drop_shadow|inset_shadow|gradient|lift|words_look|"
     r"tint|group_tint|ring|focus_ring|shapes|lines)\(|(?:Drop|Inset)?Shadow::\{|0x[0-9A-Fa-f]{6,8}L\b"
 )
 LAYOUT = re.compile(
