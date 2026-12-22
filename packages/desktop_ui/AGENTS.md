@@ -31,7 +31,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   only in atoms, zero hard-coded values in `desktop_ui`, one ladder per measure, glass in one atom, `laid == 0` on a
   frame of motion and `idle == 0` at rest, every way through `go_way` / `go_way_from` / `put_way_at`, every press
   through `a_pressable.pion`, a focus ring always seen (at least `focus_w_least` wide, `focus_contrast_least` on its
-  canvas), words that read on what they stand on (`ensure_contrast`), hygiene. The gates hold these (`scripts/gates.sh`).
+  canvas), words that read on what they stand on (`ensure_lc`), hygiene. The gates hold these (`scripts/gates.sh`).
 - **Layer B, the visual baseline:** the default look below (Linear-like greys, an ink call to action, one blue accent,
   hairlines, key caps, restrained motion) is what `SuitePreset::default()` draws, value for value
   (`desktop_tokens/src/theme_test.pion`). It is a default, not a law: a product turns it only through the suite preset
@@ -62,14 +62,23 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
     a media app's `ctl_2xl` / `ctl_3xl` (48 / 56: a round top-bar button or search field, a play button).
 - Colour (Layer B by default): at least 95% neutral grey at the `Whisper` neutral (a `BaseColor` only whispers a tint;
   `Soft` and `Paper` keep their greys under `NeutralChroma::chroma_most`), the main call to action in ink (`cta`:
-  `#0D0D0D` light, `#F5F5F5` dark; the accent where the preset says `CtaSource::Accent`), one accent (`#0285FF` /
-  `#3D9BFF` by default, or a brand's seed made a light and a dark accent by `brand_pair`, never written by hand). The
-  accent as words, a link, a mark and the focus ring is `Theme::accent` (`3:1` on the canvas); as a solid ground that
+  `#0D0D0D` light, `#F5F5F5` dark; the accent where the preset says `CtaSource::Accent`), one accent (the palette's blue
+  by default, or a brand's seed made a light and a dark accent by `brand_pair`, never written by hand). The
+  accent as words, a link, a mark and the focus ring is `Theme::accent` (`brand_least` on the canvas); as a solid ground that
   holds words (a filled button, a solid badge or card, a solid selection, a bold menu row) it is `Theme::accent_fill`
-  (a brand's own colour as it is, though too light for words) with `Theme::on_accent_fill` on it (`4.5:1`); the
-  default look's fill is its accent (`Tone::fill`, `Tone::on`). The states are split the same way: `Theme::danger` /
-  `positive` / `warning` as words and marks (lifted to read on a branded or high-contrast ground), `danger_fill` /
-  `positive_fill` / `warning_fill` as a solid ground (a destructive button, a solid badge: never lifted, white on it). A
+  (a brand's own colour as it is, though too light for words) with `Theme::on_accent_fill` on it (`Lc 60`); without a
+  brand the fill is the accent's hue at `S9`, one solid in both looks (`Tone::fill`, `Tone::on`). Every colour comes off
+  the palette (`desktop_tokens/src/palette.pion`: seventeen hues, twelve OKLCH steps each for light and dark, one job a
+  step) or a `grey`, never a hex literal (`scripts/check_color.py`); words are held by APCA (`apca`, `ensure_lc`, the
+  `lc_*` floors), never WCAG 2's ratio. The states are split the same way: `Theme::danger` /
+  `positive` / `warning` as words (`Lc 60` on the canvas, a well and a pill), `danger_mark` / `positive_mark` /
+  `warning_mark` as what is no word (a bar, a ring, a dot, a glyph on its own) and what a wash is mixed from (`mark_of`,
+  `mark_on`: in dark more colourful than the pale words), `danger_fill` / `positive_fill` / `warning_fill` as a solid
+  ground (a destructive button, a solid badge: never lifted; white on the red and the green, near black on the amber).
+  What is chosen by its ground alone (a ticked box, a radio, a switch, a chosen day) is `Theme::chosen` with `on_chosen`
+  on it: the accent's fill, or the accent where a brand's own colour is too faint to be seen (`chosen_least`, `Lc 20`; `lc_mark` at high contrast). What stands on a solid
+  ground is worked out from that ground (`Tone::on`, `Ink::OnDanger`, `ink_on_color`), never the accent's
+  `on_accent` on another colour; over a picture it is `Ink::OnMedia`. A
   floating surface is solid with the look's edge (a hairline, `Theme::edge_w`, by default) and the finish's lift; in
   dark each floating step is lighter. A flat fill never takes its holder's colour (`surface_fill_on`, `fill_ladder`).
   Colours are mixed premultiplied (`lerp_color`); a press and a hover are derived (`Theme::pressed`, `Theme::hovered`),

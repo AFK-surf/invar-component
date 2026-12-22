@@ -20,11 +20,11 @@ A subtree sets its words smaller or larger than the ladder, on top of Dynamic Ty
 grows the line box as the size). `type_scale_of(v)`, `style_size_of(v, style)`, `style_line_of(v, style)` read it with
 Dynamic Type (a scaled line as the host draws it, `scaled_line_drawn`); at `1` each is exactly the ladder's value.
 
-**Colors** (`Theme`, light / dark): canvas `#FFFFFF / #0F0F0F`, floating `#FFFFFF / #212121`, menu `#F9F9F9 / #262626`,
-sheet `#FFFFFF / #1A1A1A`, well `#F2F2F2 / #262626`, pill `#F2F2F2 / #2E2E2E` (on a well `pill_on_well`
-`#E7E7E7 / #3A3A3C`), knob `#FFFFFF / #FFFFFF`, ink `#0D0D0D / #F5F5F5`, ink2 `#6B6B6B / #9C9C9C`, ink3
-`#A3A3A3 / #5E5E5E`, rule `#F2F2F2 / #262626`, accent `#0285FF / #3D9BFF`, on_accent white, danger `#DC3B3B / #FF6B6B`,
-positive `#34C759 / #30D158`, warning `#E3C24D`, press `#0000000F / #FFFFFF14`, rim `#FFFFFF / #FFFFFF14`, scrim
+**Colors** (`Theme`, light / dark; every one off the OKLCH palette, `palette.pion`, or a `grey`): canvas `#FFFFFF / #0F0F0F`, floating `#FFFFFF / #212121`, menu `#F9F9F9 / #262626`,
+sheet `#FFFFFF / #1A1A1A`, well `#F2F2F2 / #2C2C2E`, pill `#F2F2F2 / #363638` (on a well `pill_on_well`
+`#E7E7E7 / #424245`), knob `#FFFFFF / #FFFFFF`, ink `#0D0D0D / #F5F5F5`, ink2 `#6B6B6B / #BABABA`, ink3
+`#A3A3A3 / #808080`, rule `#F2F2F2 / #262626`, accent `#0E87FF / #4EA1FF` (its solid `#0E87FF` in both), on_accent white, danger `#DF3639 / #FF6361`,
+positive `#33BB5B`, warning `#FBAC16 / #FFBB44`, press `#0000000F / #FFFFFF14`, rim `#FFFFFF / #FFFFFF14`, scrim
 `#0000004D / #00000080`, toggle_off `#78788052 / #7878805C`, track `#78788033 / #78788052`. Dark lifts floating
 surfaces two steps and adds a 1px rim, since a shadow does not show on black.
 
@@ -41,8 +41,8 @@ menu, popover, carousel cards, banners); `r_m` 16 a control's box (fields, choic
 **Looks** (`preset.pion`, `color.pion`, `control.pion`): a product's look is one `MobilePreset` (a few finite
 choices) and a theme is only ever worked out of it (`Theme::from_preset`; `MobilePreset::default()` gives
 `Theme::light()` / `dark()` value for value). `accent` (`MobileAccent`: `Blue` the library's own, `Indigo`, `Purple`,
-`Pink`, `Red`, `Orange`, `Amber`, `Green`, `Teal`, `Graphite`) or `brand` (any seed `0xRRGGBBAA`, `brand_pair`: made
-`3:1` on both canvases, its dark twin chroma `0.9` lightened, hue kept; OKLCH lightness alone moved, `ensure_contrast`);
+`Pink`, `Red`, `Orange`, `Amber`, `Green`, `Teal`, `Graphite`) or `brand` (any seed `0xRRGGBBAA`, `brand_pair`: made to
+read `Lc 55` on the light canvas and `45` on the dark, its dark twin chroma `0.9` lightened, hue kept; OKLCH lightness alone moved, `ensure_lc`);
 `neutral` (`Whisper` the pure greys, `Soft` a warm breath, `Paper` a warm paper canvas, the fill ladder moved with it);
 `cta` (`Accent` / `Ink`: `Theme::cta` / `on_cta`, the commit's ground); `roundness` (`Native`, `Soft` +4, `Crisp` −4 on
 `r_s` … `r_l`, half on `r_xs`, `Sharp` `r_s` … `r_l` 2 and `r_xs` 0, `corner_sharp`: `Theme::corner`; `r_sheet`,
@@ -61,9 +61,9 @@ words on their solid keys in a vivid look), `switch_tint` (`SwitchTint::Positive
 `AccentFill`: `Theme::switch_on`), `brand_lip` (the lip under its key's fill), `docked_tab`, `row_dividers`. Past the
 colours (`look.pion`): `fill` (`AccentFill::Readable` the library's, `Vivid` the seed itself for every solid accent
 ground: `Theme::accent_fill` / `on_accent_fill`, its words `vivid_on`: `brand_on` kept as said unless it would all but
-vanish (under `brand_declared_least` 1.8), else white where it reads `large_aa_least` 3 as a key's large bold words, else
-a deep ink of its hue at `text_aa_least` 4.5; the tones' solid keys likewise of `tones.on_vivid`; the accent for words
-and glyphs still `3:1` on the canvas); `canvas` (`CanvasTone::Standard`, `OledBlack` a `#000000` canvas under `#16181A` cards in dark,
+vanish (under `brand_declared_least` Lc 30), else white where it reads `on_fill_least` 60, else
+a deep ink of its hue that does; the tones' solid keys likewise of `tones.on_vivid`; the accent for words
+and glyphs still read on the canvas); `canvas` (`CanvasTone::Standard`, `OledBlack` a `#000000` canvas under `#16181A` cards in dark,
 `Tinted` a `#F5F6F7` page under white cards in light); `neutral` `BrandTint` (a breath of the accent's hue, as far as it
 is vivid); `tab_bar` / `tab_labels` (`TabBarStyle::Floating` the capsule, `Docked` the system's bar; read once as the
 shell is made; `docked_tab`: `DockedTabSelection::InkTint` the library's, `FramedBox` the chosen glyph in a 42 × 36 frame
@@ -77,9 +77,8 @@ line's colour, `lip_for_surface`, no soft shadow beside it, a chosen chip's line
 going down with it; a `Surface(lip=RaisedLip)` the same at rest); `row_dividers` (whether rows in a group
 are cut apart, the room kept: `WellGroup` / `TransactionGroup`'s `dividers` say it over the look); `display_weight` (`Semibold`, `Bold`, `Black`: the display figure, Large Title, Title 1 and a commit's words
 heavier, set again once). Every choice but the faces draws without laying out (`suite_switch_test`); every combination and 24
-brand seeds read (`theme_contrast_test`: ink and ink2 `4.5:1`, ink3 `2.4:1`, accent `3:1`, a solid's words
-`on_color_least` 2.75, the library's own dark solids' floor; a vivid key's words `vivid_on_least`: the brand's own 1.8,
-white worked out 3, a deep ink 4.5). A control is styled by role, never by colour
+brand seeds read (`theme_contrast_test`, APCA's `Lc`: ink and ink2 `60`, ink3 `30`, accent `45`, the words on an
+accent's, a state's or a vivid solid ground `on_fill_least` 60, a brand's own on its vivid key `brand_declared_least` 30). A control is styled by role, never by colour
 (`ButtonStyle { tone: Tone, emphasis: Emphasis }`: `Neutral`, `Ink`, `Accent`, `Danger`, `Positive`, `Warning` ×
 `Solid`, `Tinted`, `Quiet`, `Plain`; no `Outline`), `control_paint(th, style, under)` its ground, words and pressed
 ground (`Theme::pressed` / `hovered`).
@@ -94,7 +93,7 @@ regular glass (veil `0x67` light / dark, its band `min(side/4, 20)` and bend `mi
 side, a control's sharp from 64 down, a panel's blurred σ6.8 from 160 up, its own shadow σ`4 + 20·panel` dy8, one
 copy of the page shared by a bar's glass): the tab bar's capsule and circle, a page's floating and quiet round buttons
 and an `IconGroup`'s capsule, a sheet's × and ✓ (a commit's glass: the accent all but solid), a menu's and a popover's
-card (glass to read words on whatever its size: veil `0xD9` and blur σ16, its secondary words 4.5:1 on a vivid page;
+card (glass to read words on whatever its size: veil `0xD9` and blur σ16, its secondary words readable on a vivid page;
 no arrow on glass).
 A pressed glass button lights under the finger and turns white (`0.75` light, `0.16` dark),
 never darker. A knob a finger lifts turns into Invar's measured clear lens as it lifts (a slider's and a range
@@ -151,7 +150,7 @@ What a screen shows: words, pictures, people, numbers and charts, messages and r
 | Component | Layer | Use | Measures |
 |---|---|---|---|
 | `Avatar(content~, size~, tint~, badge~)` | atom | `Initials`, `Glyph` or `Image`; tint `Accent`, `Neutral`, `Hue(n)` (`avatar_tint_of(name)` keeps a name's colour) | S 24, M 40, L 64; initials 600; corner badge ringed in what is under it |
-| `Label(text~, style~, …, lines?, mono~)`, `Title`, `Body`, `Caption`, `Footnote(…, mono~)`, `Glyph(name~, size~, filled?)` | atom | Every run of text and every glyph. `Ink`: `Primary`, `Secondary`, `Tertiary`, `Accent`, `Danger`, `Positive`, `Warning`, `WarningText` (WCAG AA readable amber ink via `mobile_tokens::warning_ink(th)`), `PositiveText` (the positive made words, 4.5:1, or the brand's own `tones.positive`: a money in), `Informative` (`Theme::info`), `Vivid(tone)` (a tone's own colour as given, for a large bold figure or a badge alone), `OnAccent`, `OnInk`. `SpanLabel(spans~, style~, tabular~)` sets pieces of several styles and inks on one baseline in one node (`TextSpan`, `View::words_runs`); `SplitAmount(major~, minor~)` a figure's whole part in Large Title and its cents or unit in Title 2 grey, tabular. `mono=true` renders monospace spans obeying `type_scale_of` and `t_min`. `Lines`: `One` (one line that gives way first in a row, cut with an ellipsis), `Clip` (one line that keeps its width: it does not give way in a row), `Max(n)`, `Wrap`. `Glyph(optical=true)` moves a glyph so the middle of its solid ink is on its box's middle (`glyph_optical_dx`: a solid play triangle in a disc); library-drawn solids `play-filled`, `pause-filled`, `delete-left-filled`. `Glyph` with `filled` prepares outline and filled shapes once at build time and swaps on the same node only when the boolean flips (explicit paired table + custom `inbox-filled` / `check-circle-filled` / `search-filled` and the solid twins `home-filled`, `chat-filled`, `user-filled`, `users-filled`, `bell-filled`, `folder-filled`, `calendar-filled`, `mail-filled` on their outlines' own silhouettes, heavier stroke for `hash`, graceful fallback for unpaired names) | `Title(level~)` 0 = LargeTitle, 1 = Title1, 2 = Title2, 3 = Title3, one line unless said; `Body` (Callout with `compact`), `Caption`, `Footnote` wrap unless said. `Clip` as drawn today: where its holder is narrower than its words it is cut last, after what gives way beside it, and its line still ends in `…` (a banner's action, a section header's link and counter) |
+| `Label(text~, style~, …, lines?, mono~)`, `Title`, `Body`, `Caption`, `Footnote(…, mono~)`, `Glyph(name~, size~, filled?)` | atom | Every run of text and every glyph. `Ink`: `Primary`, `Secondary`, `Tertiary`, `Accent`, `Danger`, `Positive`, `Warning`, `WarningText` (readable amber ink via `mobile_tokens::warning_ink(th)`), `PositiveText` (the positive made words, `Lc 60`, or the brand's own `tones.positive`: a money in), `Informative` (`Theme::info`), `Vivid(tone)` (a tone's own colour as given, for a large bold figure or a badge alone), `OnAccent`, `OnInk`. `SpanLabel(spans~, style~, tabular~)` sets pieces of several styles and inks on one baseline in one node (`TextSpan`, `View::words_runs`); `SplitAmount(major~, minor~)` a figure's whole part in Large Title and its cents or unit in Title 2 grey, tabular. `mono=true` renders monospace spans obeying `type_scale_of` and `t_min`. `Lines`: `One` (one line that gives way first in a row, cut with an ellipsis), `Clip` (one line that keeps its width: it does not give way in a row), `Max(n)`, `Wrap`. `Glyph(optical=true)` moves a glyph so the middle of its solid ink is on its box's middle (`glyph_optical_dx`: a solid play triangle in a disc); library-drawn solids `play-filled`, `pause-filled`, `delete-left-filled`. `Glyph` with `filled` prepares outline and filled shapes once at build time and swaps on the same node only when the boolean flips (explicit paired table + custom `inbox-filled` / `check-circle-filled` / `search-filled` and the solid twins `home-filled`, `chat-filled`, `user-filled`, `users-filled`, `bell-filled`, `folder-filled`, `calendar-filled`, `mail-filled` on their outlines' own silhouettes, heavier stroke for `hash`, graceful fallback for unpaired names) | `Title(level~)` 0 = LargeTitle, 1 = Title1, 2 = Title2, 3 = Title3, one line unless said; `Body` (Callout with `compact`), `Caption`, `Footnote` wrap unless said. `Clip` as drawn today: where its holder is narrower than its words it is cut last, after what gives way beside it, and its line still ends in `…` (a banner's action, a section header's link and counter) |
 | `Thumbnail(size~, radius~, ring~, rimmed~, lifted~)`, `Ringed` (atom `a_thumbnail`) | atom | A photograph cut to a fixed box (aspect-fill): `Box(w, h)`, `Tall(h, aspect)`, `Fill(aspect)`, `Laid`; optional press (sink) and name | r16 (`thumb_r`) or concentric; the pill grey (on a well `pill_on_well`) while loading, where missing or undecodable, no glyph; there at once, no fade; ring 2 of the ground it stands on, outer corner r + 2; `rimmed`: a hairline `rim_w` of the `track` grey round it, `lifted`: `shadow_float` under it |
 | `DayMark` (atom `a_day`) | atom | One calendar day cell in `DateSheet` | Target = `hit` square, number Body 17 tabular on a 40 disc (accent when chosen), range band 40 tall in pill grey |
 | `BranchLead`, `BranchRail`, `branch_lead`, `branch_rail`, `branch_dot` (atom `a_branch`) | atom | A branch list's tree: the line's first piece under the title, each item's piece (its twig one smooth round turn out of the line, the line running on past it, or stopping there beside the last: `└─`), and a state dot on a glyph's lower right corner | Line 1.5 (`branch_stroke`), the tertiary ink at 0.7 laid solid over what it lies on (no darker overlaps); straight pieces a node's ground following the row's height edge to edge (no seam); every twig is the lower left corner of a box edged 1.5, its corner the smooth round of r12 (`r_s`, `superellipse(1.5)` as the grey group's corners, drawn by the renderer), nothing straight after it, out of the line onto the first line's middle, cut where it leaves the line and at 12 on (`branch_elbow_reach`), a dot there its round end (tip 12.75); beside the last item the bend's own edge is the line from the row's top; the first piece's top round; nothing under the last twig; dot 6 ringed 2 in what is under it |

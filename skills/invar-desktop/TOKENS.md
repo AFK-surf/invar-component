@@ -38,20 +38,44 @@ Contents: [1 Reading a token](#1-reading-a-token) · [2 Colour](#2-colour) · [3
 
 Colours are `Int64` as `0xRRGGBBAA`. Mix them with `lerp_color(a, b, k)` (alpha-premultiplied, so a clear wash turning
 into a solid never passes through grey), lay a translucent one over a solid with `over(under, top)`, scale an alpha
-with `with_alpha(c, k)`, tint a ground with `tinted(th, under, c)` (12% of `c` in light, 22% in dark). `contrast(a, b)`
-is WCAG's ratio; `ensure_contrast(fg, bg, least)` moves `fg`'s OKLCH lightness alone (hue kept) the least way that
-reads; `Theme::pressed(base)` and `Theme::hovered(base)` are a ground pressed and under the pointer. A press, a hover,
+with `with_alpha(c, k)`, tint a ground with `tinted(th, under, c)` (12% of `c` in light, 22% in dark). `apca(words, ground)`
+is how far words read (`Lc`, §2.1); `ensure_lc(words, ground, least)` moves the words' OKLCH lightness alone (hue kept)
+the least way that reads; `Theme::pressed(base)` and `Theme::hovered(base)` are a ground pressed and under the pointer. A press, a hover,
 a dark twin and what reads on a colour are always derived, never said per component.
 
 ## 2 Colour
 
 ### 2.1 The palette (`Theme`, default preset: `Neutral` base, `Blue` accent)
 
-Greys are `preset_grey(preset, dark, level)` with `level` 0–255: `base_grey(base, level)` at the default neutral
-(`NeutralChroma::Whisper`), where a base colour other than `Neutral` leans each channel by at most
-`base_tint_most = 4` levels, strongest at the middle grey and zero at black and white, so the canvas stays at least
-95% grey. `Soft` doubles the lean; `Paper` keeps it at the ends too and takes the light canvas to level 246 (§10.2).
-Hex below is the default preset: the `Neutral` base at `Whisper`.
+**The scales** (`palette.pion`, the same file in the desktop and the mobile tokens). Seventeen hues (`PaletteHue`), each twelve steps
+(`PaletteStep::S1 … S12`) for light and twelve for dark, all said in OKLCH; the composition is Radix Colors', the values
+are the library's own. `palette(hue, step, dark)` is a step, `palette_alpha(hue, step, dark)` the most see-through
+colour drawn as it over the page (for a wash or an edge on a coloured ground, a picture or glass).
+
+| Step | For |
+|---|---|
+| `S1`, `S2` | a page's ground, a subtle ground |
+| `S3`, `S4`, `S5` | a control's ground: at rest, under the pointer, pressed or chosen |
+| `S6`, `S7`, `S8` | a quiet edge or a rule, a control's edge, a stronger one |
+| `S9`, `S10` | a solid ground (`S9` the same in light and dark), and it under the pointer; `S10` is also the accent as a mark in dark |
+| `S11`, `S12` | words, words that lead |
+
+A step is one OKLCH lightness whatever its hue. On its own `S2`, `S11` reads `Lc 60` at least and `S12` `Lc 90`; on
+`S9`, white reads `Lc 60` at least, but on `Amber`, `Yellow` and `Lime`, whose solids are light and take near black
+(`PaletteHue::bright`). Greys are `grey(l)` or, with a cast, `grey_cast(l, chroma, hue)`. No colour is written as hex in
+the libraries (`scripts/check_color.py`); a brand's own seed is the exception, given to the preset.
+
+**How far words read** is APCA's `Lc` (`apca(words, ground)`, 0 to about 108; the order matters: light on dark is not
+dark on light): `lc_body` 75 running words, `lc_text` 60 a control's or a secondary line's, `lc_solid` 50 words on a
+solid, `lc_large` 45 large words, a link or a chosen mark, `lc_mark` 30 what is not words, and a placeholder.
+`contrast(a, b)` is still WCAG 2's ratio, for an app that must report it; the library holds nothing by it, and a pair at a
+floor above can read under WCAG's 4.5:1 (white on the blue solid is 3.5:1).
+
+Greys are `preset_grey(preset, dark, l)` with `l` an OKLCH lightness: `base_grey(base, l)` at the default neutral
+(`NeutralChroma::Whisper`), where a base colour other than `Neutral` casts a grey towards its hue by at most
+`base_tint_most = 0.0105` of chroma, most at the middle grey and none at black and white. `Soft` doubles the cast;
+`Paper` keeps it at the ends too and takes the light canvas to lightness 0.979 (§10.2). Hex below is the default preset:
+the `Neutral` base at `Whisper` (its 8-bit level in brackets).
 
 | Field | Role | Light | Dark |
 |---|---|---|---|
@@ -63,18 +87,20 @@ Hex below is the default preset: the `Neutral` base at `Whisper`.
 | `sidebar` | a sidebar's ground | `#EFEFEF` (239) | `#090909` (9) |
 | `pill` | a chosen pill, a secondary button | `#EFEFEF` (239) | `#323232` (50) |
 | `pill_on_well` | a pill on a well | `#E8E8E8` (232) | `#3C3C3C` (60) |
-| `ink` | primary words | `#252525` (37), 15.33:1 | `#F8F8F8` (248), 17.64:1 |
-| `ink2` | secondary words | `#5B5B5B` (91), 6.79:1 | `#979797` (151), 6.41:1 |
-| `ink3` | tertiary: a placeholder, a hint | `#808080` (128), 3.95:1 | `#8A8A8A` (138), 5.43:1 (3.71:1 on `pill`) |
+| `ink` | primary words | `#252525` (37), Lc 102 | `#F8F8F8` (248), Lc 103 |
+| `ink2` | secondary words | `#5B5B5B` (91), Lc 83 | `#B7B7B7` (183), Lc 63 |
+| `ink3` | tertiary: a placeholder, a hint | `#808080` (128), Lc 67 | `#8A8A8A` (138), Lc 39 (34 on `pill`) |
 | `rule` | a `1pt` rule between groups | `#E2E2E2` (226) | `#222222` (34) |
 | `rim`, `hair` | a hairline edge | `#00000016` (black 8.6%) | `#FFFFFF1A` (white 10.2%) |
-| `cta` / `on_cta` | the main call to action: ink by default (`CtaSource::Ink`), the accent where the preset says `CtaSource::Accent` | `#0D0D0D` / `#FFFFFF`, 19.44:1 | `#F5F5F5` / `#0F0F0F`, 17.18:1 |
-| `accent` / `on_accent` | the accent as words, a link, a chosen mark and the focus ring | `#0285FF` / `#FFFFFF`, 3.62:1 | `#3D9BFF` / `#0D0D0D`, 6.54:1 |
-| `accent_fill` / `on_accent_fill` | the accent as a solid ground that holds words (a filled button, a solid card, a solid selection, a bold menu row), and what reads on it | the accent and what reads on it: `#0285FF` / `#FFFFFF` | `#3D9BFF` / `#0D0D0D` |
+| `cta` / `on_cta` | the main call to action: ink by default (`CtaSource::Ink`), the accent where the preset says `CtaSource::Accent` | `#0D0D0D` / `#FFFFFF`, Lc 108 | `#F5F5F5` / `#0F0F0F`, Lc 100 |
+| `accent` / `on_accent` | the accent as words, a link, a chosen mark and the focus ring | `#0E87FF` (`S9`) / `#FFFFFF`, Lc 62 | `#4EA1FF` (`S10`) / `#FFFFFF`, Lc 50 |
+| `accent_fill` / `on_accent_fill` | the accent as a solid ground that holds words (a filled button, a solid card, a solid selection, a bold menu row), and what reads on it | its hue's `S9`, the same in both looks: `#0E87FF` / `#FFFFFF` | `#0E87FF` / `#FFFFFF` |
 | `focus` | the keyboard focus ring | the accent | the accent |
-| `danger` | | `#D03434`, 4.97:1 | `#FF6B6B`, 6.75:1 |
-| `positive` | | `#248A3D`, 4.40:1 | `#30D158`, 9.27:1 |
-| `warning` | | `#9F6A18`, 4.62:1 | `#E3C24D`, 10.79:1 |
+| `danger` | red `S11` as words, in dark raised to read on a pill; `danger_fill` red `S9` `#EB4344` in both | `#C7272C`, Lc 76 | `#FFA29D`, Lc 65 |
+| `positive` | green `S11`; `positive_fill` green `S9` `#00A541` | `#008636`, Lc 72 | `#7AD28D`, Lc 68 |
+| `warning` | amber `S11` as words, `S10` in dark; `warning_fill` amber `S9` `#FBAC16`, near-black words | `#9E5D00`, Lc 76 | `#FFBB44`, Lc 72 |
+| `danger_mark`, `positive_mark`, `warning_mark` | a state as what is no word (a bar, a ring, a dot, a glyph on its own) and what its washes are mixed from; in dark `S10`, more colourful than the words | the words' own | red, green, amber `S10` |
+| `chosen` / `on_chosen` | what is chosen by its ground alone (a ticked box, a radio, a switch, a chosen day) | `accent_fill` / `on_accent_fill`; the accent where a brand's own colour is too faint to be seen | the same |
 | `press` | laid over a pressed surface | `#0000000F` (5.9%) | `#FFFFFF14` (7.8%) |
 | `hover` | laid over a surface under the pointer | `#00000008` (3.1%) | `#FFFFFF0A` (3.9%) |
 | `scrim` | under a dialog or a sheet | `#0000004D` (30%) | `#00000080` (50%) |
@@ -83,10 +109,8 @@ Hex below is the default preset: the `Neutral` base at `Whisper`.
 | `track` | a progress track | `#78788033` (20%) | `#78788052` (32%) |
 | `knob` | a slider's or a switch's knob | `#FFFFFF` | `#FFFFFF` |
 
-Ratios are WCAG contrast against `canvas`. What reads on the accent is `#FFFFFF` at 3.62:1 in light and `#0D0D0D` at
-6.78:1 in dark; on the call to action 19.44:1 and 17.58:1. In the default look, and under any `AccentColor`, the
-accent's fill is the accent. They part only under a brand's seed, in a look where the seed itself cannot be the
-accent as words (§10.3).
+Each `Lc` is read on `canvas`. White on the accent's solid reads Lc 68 in both looks. Under a brand's seed the solid is
+the seed itself where it stands apart from the canvas (§10.3).
 
 The default look's own choices (Layer B: each is one field of the preset, §10):
 
@@ -104,30 +128,40 @@ What the palette holds in every look (Layer A):
   A `CardFilled` on a well is drawn a step darker by itself: do not pick its colour by hand.
 - Words use an `Ink` (`desktop_ui`): `Primary` → `ink`, `Secondary` → `ink2`, `Tertiary` → `ink3`, `Accent`, `Danger`,
   `Positive`, `Warning`, `OnAccent`, `OnAccentFill` (what reads on the accent's fill: a filled accent button's words),
+  `OnDanger`, `OnPositive`, `OnWarning` (on a state's solid ground), `OnChosen`, `OnMedia` (white over a picture),
   `OnInk` (what reads on the call to action). On a `SurfaceTone::Solid` the first
   four are drawn in what reads on that tone (`ink_on`): pass no ink of your own.
 - The contrast floors of §2.4.
 
 ### 2.2 Accents and chart colours (`AccentColor::pair`: light, dark)
 
-Each is at least 3:1 against its look's canvas. A preset picks one as `accent` and one as `chart`, or leads with a
-brand's own seed (`with_brand`, §10.3) in place of `accent`.
+Each is its hue's scale: `S9` in light (`S11` for `Amber`, `Yellow` and `Lime`, whose `S9` is too light for a mark on
+white), `S10` in dark, each at least Lc 45 on its canvas (55 in light). `AccentColor::fill` is its solid ground, `S9` in both
+looks. A preset picks one as `accent` and one as `chart`, or leads with a brand's own seed (`with_brand`, §10.3) in place
+of `accent`.
 
-| | Light | Dark | | Light | Dark | | Light | Dark |
-|---|---|---|---|---|---|---|---|---|
-| `Neutral` | `#0D0D0D` | `#F5F5F5` | `Indigo` | `#4F46E5` | `#818CF8` | `Rose` | `#E11D48` | `#FB7185` |
-| `Blue` | `#0285FF` | `#3D9BFF` | `Lime` | `#4D7C0F` | `#A3E635` | `Sky` | `#0284C7` | `#38BDF8` |
-| `Amber` | `#B45309` | `#FBBF24` | `Orange` | `#EA580C` | `#FB923C` | `Teal` | `#0D9488` | `#2DD4BF` |
-| `Cyan` | `#0E7490` | `#22D3EE` | `Pink` | `#DB2777` | `#F472B6` | `Violet` | `#7C3AED` | `#A78BFA` |
-| `Emerald` | `#047857` | `#34D399` | `Purple` | `#9333EA` | `#C084FC` | `Yellow` | `#A16207` | `#FACC15` |
-| `Fuchsia` | `#C026D3` | `#E879F9` | `Red` | `#DC2626` | `#F87171` | | | |
-| `Green` | `#16A34A` | `#4ADE80` | | | | | | |
+| | Light | Dark | Solid | Words on the solid |
+|---|---|---|---|---|
+| `Neutral` | `#0D0D0D` | `#F5F5F5` | its look's | the canvas's white, near black |
+| `Amber` | `#9E5D00` | `#FFBB44` | `#FBAC16` | near black, Lc 68 |
+| `Blue` | `#0E87FF` | `#4EA1FF` | `#0E87FF` | white, Lc 68 |
+| `Cyan` | `#009AB2` | `#00B2CB` | `#009AB2` | white, Lc 66 |
+| `Emerald` | `#00A26F` | `#0ABB83` | `#00A26F` | white, Lc 65 |
+| `Fuchsia` | `#CD3DD8` | `#E15FEC` | `#CD3DD8` | white, Lc 72 |
+| `Green` | `#00A541` | `#33BB5B` | `#00A541` | white, Lc 64 |
+| `Indigo` | `#6A77FF` | `#8393FF` | `#6A77FF` | white, Lc 70 |
+| `Lime` | `#557D00` | `#B6E749` | `#A7DD29` | near black, Lc 76 |
+| `Orange` | `#DA5F00` | `#F27613` | `#DA5F00` | white, Lc 70 |
+| `Pink` | `#E43C92` | `#F75DAA` | `#E43C92` | white, Lc 71 |
+| `Purple` | `#AB56F5` | `#BC77FF` | `#AB56F5` | white, Lc 71 |
+| `Red` | `#EB4344` | `#FF6361` | `#EB4344` | white, Lc 70 |
+| `Rose` | `#EC3D61` | `#FF5E7C` | `#EC3D61` | white, Lc 70 |
+| `Sky` | `#0093D3` | `#1EAAED` | `#0093D3` | white, Lc 67 |
+| `Teal` | `#009F91` | `#23B6A7` | `#009F91` | white, Lc 65 |
+| `Violet` | `#8E66FF` | `#A187FF` | `#8E66FF` | white, Lc 71 |
+| `Yellow` | `#8D6800` | `#FCE049` | `#F5D31C` | near black, Lc 81 |
 
-`on_accent` is `ink_on_color(accent)`: white where white keeps at least `ink_on_least = 3.0` on it, else `#0D0D0D`
-(then held to 3:1 by `ensure_contrast`). White on the light accents, as a button's words: `Indigo` 6.29, `Violet`
-5.70, `Emerald` 5.48, `Purple` 5.38, `Cyan` 5.36, `Amber` 5.02, `Lime` 4.99, `Yellow` 4.92, `Red` 4.83, `Fuchsia`
-4.71, `Rose` 4.70, `Pink` 4.60; under AA's 4.5: `Sky` 4.10, `Teal` 3.74, `Blue` 3.62, `Orange` 3.56, `Green` 3.30.
-In dark every accent takes `#0D0D0D` words at 6.5:1 or better.
+`on_accent` is `ink_on_color(accent)`: white where white reads at least `ink_on_least` (Lc 50) on it, else `#0D0D0D`.
 
 A chart's five inks (`Theme::chart`, `ChartTone::C1 … C5`) come from the one chart colour `c`: `c1 = c`,
 `c2 = lerp_color(c, canvas, 0.45)`, `c3 = lerp_color(c, ink, 0.3)`, `c4 = lerp_color(c, ink, 0.6)`,
@@ -150,33 +184,33 @@ A control or a surface is coloured by role (`buttons.pion`), never by a colour:
   it, `tinted`: 12% light / 22% dark, its words in it), `Outline` (a key cap edged in it: 48% / 56% of a coloured
   tone, the hairline for a neutral one, `Theme::outline_w` wide), `Quiet` (the well's grey), `Plain` (no ground).
 - `ButtonStyle::new(tone, emphasis)` is a control's whole look; `control_paint(th, style, under)` turns it into
-  colours, its words kept at least `control_words_least = 3.0` on its ground in every look.
+  colours, its words kept at least `control_words_least` (Lc 45) on its ground in every look.
 - `desktop_ui::SurfaceTone`: `Kind` (the surface's own fill), `Tinted(tone)` (its fill washed with the tone),
   `Solid(tone)` (the tone's fill), `Wash(tone)` (its own fill under the tone's fill fading from its top to nothing at
   its foot). On a solid tone the secondary and tertiary inks are 72% and 52% of what reads on it at the least
   (`surface_tone_secondary`, `surface_tone_tertiary`), more where that would not read (`solid_tone_inks`); a chosen
   pill on it is washed 20% (`surface_tone_pill_share`). A wash lays the tone at 32% in light and 48% in dark along
   its top (`surface_wash_light`, `surface_wash_dark`; straight down, `surface_wash_angle` 180°), thinned where the
-  primary ink would read under 4.5:1 on it (`surface_wash`). Measured tops on the canvas: the default blue `#AED8FF`
-  in light (ink 10.27:1) and `#275483` in dark (ink 7.37:1, the secondary ink 2.68:1: only the primary ink is held
-  there); a lime `#9FE870` on a dark raised card is thinned to 44%. It is the one gradient the library draws.
+  primary ink would read under Lc 75 on it (`surface_wash`). Measured tops on the canvas: the default blue `#B2D8FF`
+  in light (ink Lc 77) and `#104A83` in dark (ink Lc 90, the secondary ink 50: only the primary ink is held
+  there). It is the one gradient the library draws.
 
 ### 2.4 Contrast floors (every look)
 
-`Theme::from_preset` keeps these whatever the preset says, by moving a colour's lightness alone (`ensure_contrast`):
+`Theme::from_preset` keeps these whatever the preset says, by moving a colour's lightness alone (`ensure_lc`). All are APCA's `Lc`:
 
 | What | On | `Contrast::Standard` | `Contrast::High` |
 |---|---|---|---|
-| `ink` | the canvas, the well, the pill | 4.5:1 (`contrast_ink`) | 7:1 |
-| `ink2` | the same | 3:1 (`contrast_ink2`; the default draws 6.79:1) | 7:1 |
-| `ink3` | the same | 3:1 (`contrast_ink3`; the default draws 3.95:1) | 4.5:1 |
-| `danger`, `positive`, `warning` as words | the same | never less than the default look's own, 4.5:1 at most (`contrast_state`) | 4.5:1 |
-| `on_cta` on `cta`, `on_accent` on `accent`, a control's words on its ground | | 3:1 (`ink_on_least`, `control_words_least`) | 3:1 |
-| `on_accent_fill` on a brand's own fill (one that is not the accent itself, or whose ink the preset says) | | 4.5:1 (`accent_fill_on_least`) | 4.5:1 |
-| A brand's own colour as the accent's fill | the canvas | 1.25:1 (`accent_fill_least`); under it the fill is the accent | the same |
-| A field's accent focus line (`FocusRingStyle::Accent`) | the field's own fill | 3:1 (`focus_contrast_least`) | 3:1 |
-| The accent, a brand's light and dark accents | the canvas | 3:1 (`brand_least`) | 3:1 |
-| The focus ring | the canvas | 3:1, at least 1.5pt wide and half opaque (`focus_contrast_least`, `focus_w_least`, `focus_alpha_least`) | the same |
+| `ink` | the canvas, the well, the pill | 75 (`contrast_ink`) | 80 |
+| `ink2` | the same | 55 (`contrast_ink2`; the default draws 83 on the canvas in light, 63 in dark) | 75 |
+| `ink3` | the same | 30 (`contrast_ink3`; the default draws 67 in light, 39 in dark) | 60 |
+| `danger`, `positive`, `warning` as words | the same | 60 (`contrast_state`) | 60 |
+| `on_cta` on `cta`, `on_accent` on `accent`, a control's words on its ground | | 50 (`ink_on_least`), a control's words 45 (`control_words_least`) | the same |
+| `on_accent_fill` on the accent's fill | | 60 (`accent_fill_on_least`); a middling colour a brand says and keeps (`#F97316`) takes the more readable of white and a deep ink, 58 there | 60 |
+| A brand's own colour as the accent's fill | the canvas | 0.08 apart in OKLab (`accent_fill_least`, `oklab_apart`); under it the fill is the accent | the same |
+| A field's accent focus line (`FocusRingStyle::Accent`) | the field's own fill | 30 (`focus_contrast_least`) | 30 |
+| The accent, a brand's light and dark accents | the canvas | 55 in light (`brand_light_least`), 45 in dark (`brand_least`) | the same |
+| The focus ring | the canvas | 30, at least 1.5pt wide and half opaque (`focus_contrast_least`, `focus_w_least`, `focus_alpha_least`) | the same |
 
 At `High` a hairline is also twice as strong (`contrast_edge_times`) and each step of the fill ladder stands 1.5 times
 further off the canvas (`contrast_fill_times`).
@@ -276,7 +310,7 @@ liquid glass.
 | `Theme::outline_w()` | 1 by default | a control's outline (a key cap, an outlined button, a joined group): the edge, never under `btn_outline_w` (1) where there is one, none under `EdgeStyle::None` |
 | `menu_rim_w` | 0.5 | a menu's rim under hairlines (`Theme::menu_rim()`); the look's edge otherwise |
 | `chip_rim_width(th)`, `mark_rim_w(th)` | 0.5 at least | a chip's rim and the rim round a swatch: the look's edge where wider, never none |
-| `focus_w` / `focus_gap` | 2 / 2 | the keyboard focus ring: 2pt wide, 2pt out, concentric, in `Theme::focus`; a gate takes any ring from `focus_w_least` 1.5 that reads 3:1 on its canvas |
+| `focus_w` / `focus_gap` | 2 / 2 | the keyboard focus ring: 2pt wide, 2pt out, concentric, in `Theme::focus`; a gate takes any ring from `focus_w_least` 1.5 that reads Lc 30 on its canvas |
 | `tabs_underline_h` | 2 | the chosen tab's underline |
 | `glyph_stroke` | 1.5 | every glyph's stroke, at every size (`glyph_stroke_semibold` 1.75, `glyph_stroke_thin` 1.25) |
 
@@ -306,9 +340,9 @@ Two choices of the preset turn a field (`with_fields`, §10.2):
 
 | Choice | Fill at rest | Edge at rest | Edge with the keys in it |
 |---|---|---|---|
-| `FieldStyle::Outlined`, `FocusRingStyle::Ink` (default) | as above | as above | the ink at 50% / 45%, `field_line_w` wide: 3.11:1 on the white field, 4.31:1 in dark |
-| `FieldStyle::Filled` | the well: `#F6F6F6` / `#2C2C2C` (`#E8E8E8` on `CanvasTone::RecessedLight`, `#383838` on `ElevatedDark`) | clear (`field_edge`), coming with the pointer | as `focus_style` says (the ink's line reads 3.07:1 on the light well, 3.94:1 on the dark one, 2.97:1 on `RecessedLight`'s) |
-| `FocusRingStyle::Accent` | | | `Theme::focus`, held to 3:1 on the field's own fill (`field_edge_focus`), `field_focus_line_w` wide: 1.5pt (`field_accent_focus_w`), or the look's edge where that is wider, grown inside the box. `#0285FF` 3.62:1 on the white field, 3.35:1 on the filled one; `#3D9BFF` 6.20:1 and 4.88:1 in dark |
+| `FieldStyle::Outlined`, `FocusRingStyle::Ink` (default) | as above | as above | the ink at 50% / 45%, `field_line_w` wide: Lc 58 on the white field, 32 in dark |
+| `FieldStyle::Filled` | the well: `#F6F6F6` / `#2C2C2C` (`#E8E8E8` on `CanvasTone::RecessedLight`, `#383838` on `ElevatedDark`) | clear (`field_edge`), coming with the pointer | as `focus_style` says (the ink's line reads Lc 55 on the light well, 34 on the dark one) |
+| `FocusRingStyle::Accent` | | | `Theme::focus`, held to Lc 30 on the field's own fill (`field_edge_focus`), `field_focus_line_w` wide: 1.5pt (`field_accent_focus_w`), or the look's edge where that is wider, grown inside the box. `#0E87FF` on a light field, `#4EA1FF` on a dark one |
 
 ## 5 Type
 
@@ -611,10 +645,10 @@ Its code is `d000tkb`.
 |---|---|---|
 | `style` | 8 (above) | every corner and gap along its ladder, whether controls are capsules |
 | `base` | 7: `Neutral`, `Stone`, `Zinc`, `Mauve`, `Olive`, `Mist`, `Taupe` | the hue the greys lean to |
-| `neutral` | 3: `NeutralChroma::Whisper`, `Soft`, `Paper` | how far they lean: at most 4 levels a channel at the middle greys; twice that; twice that and kept at the ends, the light canvas at level 246. OKLCH chroma at most 0.012 / 0.024 / 0.036 (`chroma_most`). `Soft` on the `Neutral` base changes nothing; `Paper` on it takes `Stone`'s warm lean |
+| `neutral` | 3: `NeutralChroma::Whisper`, `Soft`, `Paper` | how far they lean: at most 0.0105 of chroma at the middle greys; twice that; twice that and kept at the ends, the light canvas at lightness 0.979. OKLCH chroma at most 0.012 / 0.024 / 0.036 (`chroma_most`). `Soft` on the `Neutral` base changes nothing; `Paper` on it takes `Stone`'s warm lean |
 | `accent`, `chart` | 18 each (§2.2) | what is chosen and focused; a chart's five inks |
 | `brand` | `None`, or `Some(0xRRGGBBFFL)` through `with_brand(seed)` | a brand's seed said over `accent`: its light and dark accents made by `brand_pair`, its own colour kept as the accent's fill (§10.3) |
-| `brand_on` | `None`, or `Some(0xRRGGBBFFL)` through `with_brand_on(ink)` | the brand's own ink on its fill (`Theme::on_accent_fill`), held to 4.5:1 on it |
+| `brand_on` | `None`, or `Some(0xRRGGBBFFL)` through `with_brand_on(ink)` | the brand's own ink on its fill (`Theme::on_accent_fill`), held to Lc 60 on it |
 | `cta` | 2: `CtaSource::Ink`, `Accent` | where the main call to action takes its colour (`Theme::cta`, `Theme::on_cta`): the ink, or the accent's fill and what reads on it |
 | `edge` | 4: `EdgeStyle::Hairline`, `None`, `Line`, `Bold` | `Theme::edge_w` 0.5 / 0 / 1 / 2 and the colour of every rim and hairline (§4) |
 | `finish` | 4: `Finish::Keycap`, `Flat`, `Soft`, `Hard` | the three lifts, the key cap's shadow and the top light (§3) |
@@ -646,36 +680,34 @@ Builders, each returning a new preset: `with_dark`, `inverted` (the other look),
 - `Theme::from_preset(p)` reads `p.normalized()`, the one place a combination that cannot stand is corrected:
   `EdgeStyle::None` with `Finish::Flat` (a surface with neither an edge nor a lift would be lost) is lifted `Soft`; a
   brand colour and its ink are made opaque; a `Branded` canvas is drawn dark.
-- `brand_pair(seed, light_canvas, dark_canvas)`: in light the seed, darkened only till it reads 3:1 on the canvas; in
-  dark the seed at 0.9 of its chroma (`brand_dark_chroma`), lightened till it reads as much; the hue kept. Measured on
-  the default canvases: `#5B5BD6` → `#5B5BD6` / `#5C5FCC`; `#0F766E` → `#0F766E` / `#23756D`; `#F2545B` → `#F2545B` /
-  `#EA5E61`; a yellow `#FFD400` → `#B19200` (3.01:1 on white) / `#FBD53F`; a lime `#9FE870` → `#61A62A` (3.00:1) /
-  `#A4E67C`; a green `#1ED760` → `#00AC48` / `#42D46B`; a blue `#0D99FF` → `#0B98FE` / `#2F9AF5`.
-- The accent's fill (`Theme::accent_fill`) is the brand's seed as it is wherever it stands 1.25:1 off the canvas
+- `brand_pair(seed, light_canvas, dark_canvas)`: in light the seed, darkened only till it reads Lc 55 on the canvas; in
+  dark the seed at 0.9 of its chroma (`brand_dark_chroma`), lightened till it reads Lc 45; the hue kept. Measured on
+  the default canvases: `#5B5BD6` → `#5B5BD6` / `#838BFC`; `#0F766E` → `#0F766E` / `#55A39A`; `#F2545B` → `#F2545B` /
+  `#F46769`; a yellow `#FFD400` → `#B49500` / `#FBD53F`; a lime `#9FE870` → `#63A92D` / `#A4E67C`; a green `#1ED760` →
+  `#00AE49` / `#42D46B`; a blue `#0D99FF` → `#0D99FF` / `#2F9AF5`.
+- The accent's fill (`Theme::accent_fill`) is the brand's seed as it is wherever it stands 0.08 off the canvas in OKLab
   (`accent_fill_least`), else the accent. What reads on it (`accent_fill_ink`): the brand's ink where the preset says
-  one, held to 4.5:1 (`accent_fill_on_least`); where the fill is the accent itself, `on_accent`; else white where
-  white reads 4.5:1; else a deep ink of the fill's own hue (OKLCH lightness 0.28, chroma at most 0.09), held to
-  4.5:1. Measured: the lime takes `#163100` (9.67:1; its own `#163300` 9.45:1 where said), the green `#003310`
-  (7.39:1), the yellow `#322800` (10.19:1), the blue `#002A4D` (4.88:1); the coral `#F2545B` keeps white in light
-  (it is the accent there, 3.39:1) and takes `#4B0E13` in dark (4.52:1). Under `CtaSource::Accent` these are the call
+  one, held to Lc 60 (`accent_fill_on_least`); where the fill is the accent itself, `on_accent`; else white where
+  white reads Lc 60; else a deep ink of the fill's own hue (OKLCH lightness 0.28, chroma at most 0.09), held to
+  Lc 60. Measured: the lime takes `#163100` (76), the green `#003310` (62), the yellow `#322800` (79); the blue `#0D99FF`
+  (61) and the coral `#F2545B` (66) keep white in both looks. Under `CtaSource::Accent` these are the call
   to action's colours.
 - A canvas tone stands the greys at its own levels (`preset_levels`), then the base, the neutral and the contrast
   tint them as any other. Measured on the default base and contrast:
 
-| `CanvasTone` | `canvas` | `sidebar` | `sheet` | `floating` | `menu` | `well` | `pill` | `pill_on_well` | `rule` | `ink` / `ink2` / `ink3` on the canvas |
+| `CanvasTone` | `canvas` | `sidebar` | `sheet` | `floating` | `menu` | `well` | `pill` | `pill_on_well` | `rule` | `ink` / `ink2` / `ink3` on the canvas (`Lc`) |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `OledBlack` (dark) | `#000000` | `#000000` | `#121212` | `#181818` | `#1C1C1C` | `#242424` | `#2C2C2C` | `#363636` | `#1E1E1E` | 19.77 / 7.19 / 6.08 |
-| `ElevatedDark` (dark) | `#1E1E1E` | `#2C2C2C` | `#282828` | `#2C2C2C` | `#303030` | `#383838` | `#3E3E3E` | `#484848` | `#323232` | 15.70 / 5.71 / 4.83 |
-| `RecessedLight` (light) | `#F0F0F0` | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#E8E8E8` | `#E2E2E2` | `#D8D8D8` | `#DEDEDE` | 13.45 / 5.96 / 3.47 |
-| `InsetLight` (light) | `#FCFCFC` | `#F2F2F2` | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#F3F3F3` | `#EFEFEF` | `#E8E8E8` | `#E6E6E6` | 14.94 / 6.62 / 3.85 |
-| `Branded`, seed `#4A154B` | `#461147` | `#461147` | `#521D52` | `#582359` | `#5C285C` | `#602D60` | `#673767` | `#724572` | `#5A265B` | 13.76 / 7.47 / 5.92 |
-| `Branded`, no brand (the default blue) | `#002B5B` | `#002B5B` | `#00356D` | `#083B73` | `#104077` | `#17447A` | `#224D80` | `#33598A` | `#0C3D75` | 13.18 / 7.25 / 5.77 |
+| `OledBlack` (dark) | `#000000` | `#000000` | `#121212` | `#181818` | `#1C1C1C` | `#242424` | `#2C2C2C` | `#363636` | `#1E1E1E` | 103 / 63 / 40 |
+| `ElevatedDark` (dark) | `#1E1E1E` | `#2C2C2C` | `#282828` | `#2C2C2C` | `#303030` | `#383838` | `#3E3E3E` | `#484848` | `#323232` | 101 / 62 / 38 |
+| `RecessedLight` (light) | `#F0F0F0` | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#E8E8E8` | `#E2E2E2` | `#D8D8D8` | `#DEDEDE` | 93 / 75 / 58 |
+| `InsetLight` (light) | `#FCFCFC` | `#F2F2F2` | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#F3F3F3` | `#EFEFEF` | `#E8E8E8` | `#E6E6E6` | 100 / 82 / 65 |
+| `Branded`, seed `#4A154B` | `#38023A` | `#48134A` | `#521D52` | `#582359` | `#5C285C` | `#602D60` | `#673767` | `#724572` | `#5A265B` | 101 / 66 / 51 |
 
   `Standard` is §2.1's. In the look a tone does not draw (`preset_canvas_tone`) the theme is `Standard`'s. A
   `Branded` ground takes each grey into the brand's hue at its own OKLCH lightness, the brand's chroma (0.11 at the
   most, `branded_chroma_most`) whole at and under a lightness of 0.35 and less as it lightens, so its inks stay near
-  white. On a tone of its own the accent is held to 3:1 on that canvas too (the default blue reads 3.18:1 on the
-  grey desk, 5.82:1 on `ElevatedDark`).
+  white. On a tone of its own the accent is held to the same floor on that canvas too (the default blue is drawn
+  `#0483FB` on the grey desk).
 - The inks, the states and what reads on the accent are held to §2.4's floors on the preset's own canvas, well and
   pill. At standard contrast every default look already reads, so none of the default's colours moves.
 - A theme keeps the preset it was made from (`Theme::preset`); `preset_at(v)` is the whole preset a node is drawn in.
@@ -714,11 +746,11 @@ Each is one preset and nothing more (`product_presets()`); `packages/desktop_sho
 
 | | Code | Says | Measured, light look |
 |---|---|---|---|
-| `SuitePreset::warm_paper()` | `e3zu3new` | `Maia`, `Stone`, `Amber`, heading `Brand`, `Paper`, `Flat` | canvas `#FAF8F4`, ink `#282622` 14.24:1, accent `#B45309`; dark canvas `#161410` |
-| `SuitePreset::finance_high_contrast()` | `ebitcto7` | `Mira`, `Line`, `Flat`, `Instant`, `High` | ink2 `#4B4B4B` 8.72:1, ink3 `#686868` 5.57:1, edges 1pt; dark ink2 13.06:1 |
-| `SuitePreset::brand_saas()` | `e4ydctka.5b5bd6` | default, `CtaSource::Accent`, brand `#5B5BD6` (`brand_saas_seed`) | call to action `#5B5BD6`, white on it 5.37:1, in dark too (its fill is the seed; the dark accent is `#5C5FCC`) |
-| `SuitePreset::brutalist()` | `eeip5yjo` | `Lyra`, `Yellow`, heading `Mono`, `Bold`, `Hard`, `Instant`, `High` | edges 2pt of the ink, every corner 0, accent `#A16207` light / `#FACC15` dark |
-| `SuitePreset::consumer_soft()` | `e9djmtpu.f2545b` | `Luma`, faces `Brand`, `Soft`, `CtaSource::Accent`, `EdgeStyle::None`, finish `Soft`, `Lively`, brand `#F2545B` (`consumer_soft_seed`) | no edges, a field filled `#F6F6F6`, card corner 20, white on the coral 3.39:1; in dark the coral as given under `#4B0E13`, 4.52:1 |
+| `SuitePreset::warm_paper()` | `e3zu3new` | `Maia`, `Stone`, `Amber`, heading `Brand`, `Paper`, `Flat` | canvas `#FAF8F4`, accent `#9E5D00`, its solid `#FBAC16` under near black; dark canvas `#161410` |
+| `SuitePreset::finance_high_contrast()` | `ebitcto7` | `Mira`, `Line`, `Flat`, `Instant`, `High` | every ink past the high floors of §2.4, edges 1pt |
+| `SuitePreset::brand_saas()` | `e4ydctka.5b5bd6` | default, `CtaSource::Accent`, brand `#5B5BD6` (`brand_saas_seed`) | call to action `#5B5BD6`, white on it Lc 82, in dark too (its fill is the seed; the dark accent is `#838BFC`) |
+| `SuitePreset::brutalist()` | `eeip5yjo` | `Lyra`, `Yellow`, heading `Mono`, `Bold`, `Hard`, `Instant`, `High` | edges 2pt of the ink, every corner 0, accent `#8D6800` light / `#FCE049` dark, its solid `#F5D31C` in both |
+| `SuitePreset::consumer_soft()` | `e9djmtpu.f2545b` | `Luma`, faces `Brand`, `Soft`, `CtaSource::Accent`, `EdgeStyle::None`, finish `Soft`, `Lively`, brand `#F2545B` (`consumer_soft_seed`) | no edges, a field filled `#F6F6F6`, card corner 20, white on the coral Lc 66, in dark too |
 
 ### 10.6 Giving it, and taking it on
 

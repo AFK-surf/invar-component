@@ -129,11 +129,11 @@ check("the shell's palette is AffectUI's (affect_theme.pion + mobile_tokens them
   const vars = s => Object.fromEntries(s.split(";").filter(Boolean).map(kv => kv.split(":")));
   assert.deepStrictEqual(vars(light), {
     "--bg": "#F2F2F2", "--pn": "#FFFFFF", "--ed": "#E8E8E8", "--cd": "#FFFFFF", "--ce": "rgba(13,13,13,.055)", "--pv": "#F9F9F9",
-    "--hv": "#E7E7E7", "--mt": "#F2F2F2", "--ik": "#0D0D0D", "--i2": "#6B6B6B", "--i3": "#A3A3A3", "--ac": "#0285FF", "color-scheme": "light",
+    "--hv": "#E7E7E7", "--mt": "#F2F2F2", "--ik": "#0D0D0D", "--i2": "#6B6B6B", "--i3": "#A3A3A3", "--ac": "#0E87FF", "color-scheme": "light",
   });
   const want = {
     "--bg": "#0F0F0F", "--pn": "#1A1A1A", "--ed": "#262626", "--cd": "#212121", "--ce": "rgba(255,255,255,.07)", "--pv": "#2C2C2E",
-    "--hv": "#363638", "--mt": "#262626", "--ik": "#F5F5F5", "--i2": "#9C9C9C", "--i3": "#5E5E5E", "--ac": "#3D9BFF", "color-scheme": "dark",
+    "--hv": "#363638", "--mt": "#262626", "--ik": "#F5F5F5", "--i2": "#BABABA", "--i3": "#808080", "--ac": "#4EA1FF", "color-scheme": "dark",
   };
   assert.deepStrictEqual(vars(dark), want);
   assert.deepStrictEqual(vars(media), want);
@@ -151,13 +151,15 @@ check("the shell's palette is AffectUI's (affect_theme.pion + mobile_tokens them
 });
 check("the palette's values are the ones the Pion sources hold", () => {
   const src = fs.readFileSync(path.join(here, "src", "affect_theme.pion"), "utf8");
-  // (mobile_tokens lives in this repository; INVAR_MOBILE_ROOT may still override the root path)
-  const mobile = process.env.INVAR_MOBILE_ROOT || path.resolve(here, "../..");
-  const tok = fs.readFileSync(path.join(mobile, "packages", "mobile_tokens", "src", "theme.pion"), "utf8");
   for (const v of ["0x262626FFL", "0xFFFFFF12L", "0xE8E8E8FFL", "0x0D0D0D0EL"]) assert.ok(src.includes(v), v);
-  for (const v of ["0xF2F2F2FFL", "0xF9F9F9FFL", "0xE7E7E7FFL", "0x0D0D0DFFL", "0x6B6B6BFFL", "0xA3A3A3FFL", "0x0285FFFFL",
-    "0x0F0F0FFFL", "0x1A1A1AFFL", "0x212121FFL", "0x2C2C2EFFL", "0x363638FFL", "0xF5F5F5FFL", "0x9C9C9CFFL", "0x5E5E5EFFL", "0x3D9BFFFFL"]) {
-    assert.ok(tok.includes(v), "theme.pion " + v);
+  // (mobile_tokens says its colours in OKLCH: boot_palette_test.pion holds each of these against the theme it works out)
+  const held = fs.readFileSync(path.join(here, "src", "boot_palette_test.pion"), "utf8");
+  const css = bootHtml();
+  for (const look of [css.match(/:root,:root\.l\{([^}]*)\}/)[1], css.match(/:root\.d\{([^}]*)\}/)[1]]) {
+    for (const name of ["bg", "pv", "hv", "ik", "i2", "i3", "ac"]) {
+      const v = look.match(new RegExp("--" + name + ":#([0-9A-F]{6})"))[1];
+      assert.ok(held.includes("0x" + v + "FFL"), "boot_palette_test.pion " + name + " " + v);
+    }
   }
 });
 

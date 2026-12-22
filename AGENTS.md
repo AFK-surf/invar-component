@@ -28,7 +28,7 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
 
 - `bash scripts/gates.sh` passes: format, native and `wasm32` checks, single Invar rev, cross-paradigm isolation,
   four-layer direction and atom-only painting (`scripts/check_layers.py`), architecture and design-language gates
-  (`scripts/check_arch.py`), showcase reach (`scripts/check_showcase.py`), hygiene (`scripts/check_hygiene.py`),
+  (`scripts/check_arch.py`), one OKLCH palette (`scripts/check_color.py`), showcase reach (`scripts/check_showcase.py`), hygiene (`scripts/check_hygiene.py`),
   red/green gate selftests (`scripts/selftest_gates.py`), every workspace test, and Playground checks/snippets
   (Playground native tests run in `packages/playground/verify.sh`).
 - During iteration you may scope gates with `--scope desktop|mobile|playground` (or `--changed-from origin/main`);

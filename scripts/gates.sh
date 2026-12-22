@@ -273,6 +273,7 @@ task_static_gates_all() {
   python3 scripts/check_hygiene.py ${hygiene[@]+"${hygiene[@]}"}
   python3 scripts/check_layers.py --scope all
   python3 scripts/check_arch.py --scope all
+  python3 scripts/check_color.py
   python3 scripts/check_showcase.py
   python3 scripts/selftest_gates.py
 }

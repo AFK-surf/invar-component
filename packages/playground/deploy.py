@@ -627,9 +627,9 @@ else startApp();
         f'<script>{boot_js}</script>'
         '<style>'
         # (the panel's palette, AffectUI's, as affect_theme.pion's pal_of reads mobile_tokens' theme.pion: one byte for one)
-        ':root,:root.l{--bg:#F2F2F2;--pn:#FFFFFF;--ed:#E8E8E8;--cd:#FFFFFF;--ce:rgba(13,13,13,.055);--pv:#F9F9F9;--hv:#E7E7E7;--mt:#F2F2F2;--ik:#0D0D0D;--i2:#6B6B6B;--i3:#A3A3A3;--ac:#0285FF;color-scheme:light}'
-        '@media(prefers-color-scheme:dark){:root:not(.l){--bg:#0F0F0F;--pn:#1A1A1A;--ed:#262626;--cd:#212121;--ce:rgba(255,255,255,.07);--pv:#2C2C2E;--hv:#363638;--mt:#262626;--ik:#F5F5F5;--i2:#9C9C9C;--i3:#5E5E5E;--ac:#3D9BFF;color-scheme:dark}}'
-        ':root.d{--bg:#0F0F0F;--pn:#1A1A1A;--ed:#262626;--cd:#212121;--ce:rgba(255,255,255,.07);--pv:#2C2C2E;--hv:#363638;--mt:#262626;--ik:#F5F5F5;--i2:#9C9C9C;--i3:#5E5E5E;--ac:#3D9BFF;color-scheme:dark}'
+        ':root,:root.l{--bg:#F2F2F2;--pn:#FFFFFF;--ed:#E8E8E8;--cd:#FFFFFF;--ce:rgba(13,13,13,.055);--pv:#F9F9F9;--hv:#E7E7E7;--mt:#F2F2F2;--ik:#0D0D0D;--i2:#6B6B6B;--i3:#A3A3A3;--ac:#0E87FF;color-scheme:light}'
+        '@media(prefers-color-scheme:dark){:root:not(.l){--bg:#0F0F0F;--pn:#1A1A1A;--ed:#262626;--cd:#212121;--ce:rgba(255,255,255,.07);--pv:#2C2C2E;--hv:#363638;--mt:#262626;--ik:#F5F5F5;--i2:#BABABA;--i3:#808080;--ac:#4EA1FF;color-scheme:dark}}'
+        ':root.d{--bg:#0F0F0F;--pn:#1A1A1A;--ed:#262626;--cd:#212121;--ce:rgba(255,255,255,.07);--pv:#2C2C2E;--hv:#363638;--mt:#262626;--ik:#F5F5F5;--i2:#BABABA;--i3:#808080;--ac:#4EA1FF;color-scheme:dark}'
         f'{face_css}'
         '*{box-sizing:border-box}'
         'html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ik);font-family:"Inter Variable","Inter",-apple-system,BlinkMacSystemFont,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}'

@@ -73,7 +73,7 @@ Everything in this skill is of one of two kinds. Tell them apart before writing 
 | 1:1 gestures | a drag follows the finger and keeps its grab point; a release hands its speed to a spring; every animation is interruptible from where it is drawn; feedback on the down | `GESTURES.md`, the motion tests |
 | Four layers | tokens, atoms (the only code that paints), molecules, organisms; pages call components and style nothing; zero bare values | `check_layers.py`, `check_arch.py` |
 | Mobile and desktop apart | `mobile_*` and `desktop_*` never in one subtree, never one's tokens with the other's components | imports |
-| Words that read | `ink` and `ink2` at least 4.5:1 on the canvas and a well (WCAG AA); positive and warning words 4.5:1; an accent at least 3:1 on its canvas; words on a solid ground at least `on_color_least` 2.75 (the default blue's own floor; a commit that must be 4.5:1 is said `cta: Ink`), on a vivid fill at least `on_fill_least` 4.5; `ink3` is a hint's grey (2.4:1) and never the only carrier of anything; state never colour alone; nothing under 12pt; Dynamic Type 1.3 | `theme_contrast_test` (every preset choice and 24 brand seeds), `assert_mobile_native` |
+| Words that read | measured by APCA (`apca`, its `Lc`): `ink` and `ink2` at least 60 on the canvas and a well; positive and warning words 60; an accent at least 55 on a light canvas, 45 on a dark one; words on a solid ground at least `on_color_least` 50 (white on the default blue reads 68; a commit that must meet WCAG 2's 4.5:1 is said `cta: Ink`), on a vivid fill at least `on_fill_least` 60; `ink3` is a hint's grey (30) and never the only carrier of anything; state never colour alone; nothing under 12pt; Dynamic Type 1.3 | `theme_contrast_test` (every preset choice and 24 brand seeds), `assert_mobile_native` |
 | Optical centring | a glyph in a disc, square or capsule is `Glyph(optical=true)`; never a literal `dx` / `dy`; glyph+label capsules balance optical center of gravity via `capsule_sides` (`capsule_glyph_ink(pad) = 0.75 * pad`, `pad / 3` floor) | `check_arch.py`, `mobile_audit` |
 | Concentric corners | inner = outer - inset; capsules for what is pressed or chosen (a look's rounded keys are its buttons' own shape, `key_corner`, never a roundness squaring a capsule); a sheet concentric with the display (`r_sheet` 38, `r_sheet_foot` 47) | `check_arch.py`, `Theme::corner` |
 | Reduce Motion | travel becomes arriving at once or a 120ms fade; every gesture still works | the motion tests |
@@ -83,14 +83,14 @@ Everything in this skill is of one of two kinds. Tell them apart before writing 
 
 | The person | The look | How |
 |---|---|---|
-| said nothing about style | the library's own: `MobilePreset::default()` (white paper, the blue accent `#0285FF` / `#3D9BFF`, pure greys, soft solid shadows, Inter, the native springs, capsule buttons, borderless fields, the floating tab capsule) | nothing to do; do not invent a style nobody asked for |
+| said nothing about style | the library's own: `MobilePreset::default()` (white paper, the palette's blue `#0E87FF` / `#4EA1FF`, pure greys, soft solid shadows, Inter, the native springs, capsule buttons, borderless fields, the floating tab capsule) | nothing to do; do not invent a style nobody asked for |
 | named a UI style, a brand or a kind of product | theirs. **The five-step protocol in [STYLES.md](STYLES.md) is mandatory**: read the brief into the twelve choices, say it once as a `MobilePreset`, say the rest by role, run Layer A again in the look, show pictures with the adaptation note | handing back the default grey and white is a failed task |
 | gave a product to match (screenshots, an existing app, "1:1") | that product's. **"Matching a reference 1:1" in [STYLES.md](STYLES.md)**: measure the reference into the twelve choices (its own brand fill and the ink on it, its canvas tone, its tab bar, its button shape and lip, its edges, its display weight), write the literal, compare pictures side by side, say what stays the library's | the brand's colour dropped into the default look is a failed match |
 
 A look is twelve closed choices and two seed colours, no more. Six axes every look has: canvas and neutrals, brand
 accent and the commit, depth, roundness, typeface, motion feel. Six a product opts into, each the library's own
 unless said: how the accent's solid grounds are drawn (`AccentFill::Vivid`: the brand's own colour, however light,
-its words 4.5:1 on it), the canvas tone (`CanvasTone::OledBlack`, `Tinted`), the tab bar (`TabBarStyle::Docked`,
+its words `Lc 60` on it), the canvas tone (`CanvasTone::OledBlack`, `Tinted`), the tab bar (`TabBarStyle::Docked`,
 named tabs), the button shape (`MobileButtonShape::Rounded`), a crisp line round cards and fields
 (`MobileEdge::Crisp`), and the display weight (`DisplayWeight::Bold`, `Black`); with them a tactile key's lip
 (`MobileFinish::Tactile3D`) and a breath of the brand's hue in the greys (`NeutralChroma::BrandTint`). There is no
@@ -284,7 +284,7 @@ way. Everything else is in [MOTION.md](MOTION.md).
 | An accent button on a card in the accent's solid ground | `Button(kind=Ink)` or a quiet style there |
 | Outlines, small targets or square buttons painted in because the brand "needs" them | Layer A holds; do the nearest thing inside it (`with_edge(.Crisp)`, the compact tiers, `with_button_shape(.Rounded)`) and say so in the adaptation note |
 | A bright brand colour (a lime, a yellow) came back darkened on the buttons when the reference shows it as it is | `with_fill(.Vivid, on=<the brand's ink>)`: solid grounds are the seed itself; only words and glyphs in the accent are worked out to read |
-| Black or white words written onto a brand fill | `Ink::OnAccentFill` / `Theme::on_accent_fill`: the brand's own `on`, or a deep ink of its hue, 4.5:1 |
+| Black or white words written onto a brand fill | `Ink::OnAccentFill` / `Theme::on_accent_fill`: the brand's own `on`, or a deep ink of its hue, `Lc 60` |
 | A reference "matched" by eye: the default look with a new accent | Measure it into the twelve choices ([STYLES.md](STYLES.md), "Matching a reference 1:1"); canvas tone, button shape, edge, tab bar and display weight are what an eye recognises first |
 | A border, a lip, a gradient or a labelled tab bar built in a page to get nearer a reference | Each is one preset choice (`with_edge`, `with_finish(.Tactile3D)`, `with_tab_bar`) or one role (`SurfaceTone::Wash`), or not drawn |
 | `with_dark(ui::system_dark())` on a look that is dark by design | Provide `oled_banking()` as it is; `OledBlack` only shows in dark |
