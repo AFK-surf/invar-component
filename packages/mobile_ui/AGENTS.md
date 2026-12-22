@@ -118,6 +118,11 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   literal `dx`/`dy` numbers in `mobile_ui`.
 - What a press shows reads `press_shown()`, never `pressed()`, never gated by `window_held()`, and a hover's look shows
   under a finger too (`VISUAL_PRESSED`, `HELD_GATES_PRESS_SHOWN`, `HOVER_WITHOUT_PRESS`).
+- Whatever is pressed shows it while held (a sink, a wash), but one of a group that only chooses (a segment, a scope, a
+  range, a month): its chosen ground setting out as the finger lifts is the answer.
+- The keyboard and the screen reader come from the shared pieces, never a component's own (`docs/mobile/GESTURES.md`):
+  `adjustable` a value along a range, `choice_group` one of a few, `menu_keys` / `menu_item` a menu, `TabPage` a tab's
+  page. What a finger cannot see (a tray closed, a page not chosen) takes no focus.
 - A raised thing in a row that scrolls across has room above and below for its shadow (`mobile_audit`: `shadow:`); an
   overlay takes presses only while it is not closing (`base_overlay_modal`'s `active`).
 

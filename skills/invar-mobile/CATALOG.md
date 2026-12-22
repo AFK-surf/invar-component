@@ -128,7 +128,7 @@ What a person does: buttons, menus opened by a press or a hold, quick actions an
 | **Share Sheet** 分享面板<br>`share_sheet.pion` | `ShareSheet(host~, title~, contacts~, on_contact~, quick~, actions~; subtitle, actions_label, people_label, quick_label, on_closed, presence)`<br>with `ShareContact`, `ShareAction` | Sharing something: people, quick tiles, then the rest of the actions. | A list of unrelated actions. |
 | **Slide Action** 滑动确认<br>`slide_action.pion` | `SlideAction(title~, on_confirm~; icon, disabled, label)` | A weighty commit confirmed by sliding (pay, send, start). | An everyday commit (`Button`); asking before destroying (`ConfirmationDialog`). |
 | **Stacked Menu** 级联菜单<br>`stacked_menu.pion` | `StackedMenu(host~)`<br>with `StackedMenuHost`, `StackedMenuItem` | A menu whose branches open in place as cards over their row. | A flat menu (`ContextMenu`). |
-| **Swipe Row** 滑动行<br>`swipe_row.pion` | `SwipeRow(children~; leading, trailing, host, disabled, label, close_label, on_open)`<br>with `SwipeHost`, `swipe_action`, `SwipeActionTone` | Actions revealed by swiping a row; one row open at a time. A `SwipeAccent` action is drawn in the accent's fill. | The only way to an action; an action that runs by the swipe alone. |
+| **Swipe Row** 滑动行<br>`swipe_row.pion` | `SwipeRow(children~; leading, trailing, host, disabled, label, open_label, close_label, on_open)`<br>with `SwipeHost`, `swipe_action`, `SwipeActionTone` | Actions revealed by swiping a row; one row open at a time. A `SwipeAccent` action is drawn in the accent's fill. | The only way to an action; an action that runs by the swipe alone. |
 
 ## Navigation and search (9)
 

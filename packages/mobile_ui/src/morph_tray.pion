@@ -40,8 +40,10 @@ pub struct TrayHost {
   // (the steps up, first first; `keys` their keys, followed, told as they change)
   steps : signals::Ref[Array[TrayStep]]
   keys : signals::Signal[Array[String]]
-  // (told by the tray as it is made: what closes it, sent down from where it is drawn)
-  steer : signals::Ref[Option[() -> Unit]]
+  // (told by the tray as it is made: what sends it up (`true`) or down (`false`) from where it is drawn)
+  steer : signals::Ref[Option[(Bool) -> Unit]]
+  // (whether it is on its way down)
+  leaves : signals::Ref[Bool]
   // (where its card was last drawn in the window: left, top, width, height; for what checks it)
   seen : signals::Ref[(Double, Double, Double, Double)]
   // (last step transition direction: +1 push, -1 back, 0 neutral/initial/whole transition)
@@ -55,6 +57,7 @@ pub fn TrayHost::new() -> TrayHost {
     steps: ui::ref_new([]),
     keys: signals::signal([]),
     steer: ui::ref_new(None),
+    leaves: ui::ref_new(false),
     seen: ui::ref_new((0.0, 1.0e5, 0.0, 0.0)),
     nav_dir: ui::ref_new(0),
   }
@@ -70,12 +73,19 @@ fn TrayHost::set_steps(self : TrayHost, next : Array[TrayStep]) -> Unit {
   self.keys.set(keys)
 }
 
-///| Open it at `first`; nothing while it is up.
+///| Open it at `first`, on its way down too: up again from where it is drawn. Nothing while it is up.
 pub fn TrayHost::open(self : TrayHost, first : TrayStep) -> Unit {
   if !self.open.untracked() {
     self.nav_dir.v = 0
     self.set_steps([first])
     view::transition(fn() { self.open.set(true) })
+  } else if self.leaves.v {
+    self.nav_dir.v = 0
+    self.set_steps([first])
+    match self.steer.v {
+      Some(go) => go(true)
+      None => ()
+    }
   }
 }
 
@@ -106,7 +116,7 @@ pub fn TrayHost::back(self : TrayHost) -> Unit {
 ///| Close it, down from where it is drawn; closed once out of sight.
 pub fn TrayHost::close(self : TrayHost) -> Unit {
   match self.steer.v {
-    Some(go) if self.open.untracked() => go()
+    Some(go) if self.open.untracked() => go(false)
     _ => self.open.set(false)
   }
 }
@@ -304,7 +314,6 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
       None => ()
     }
   })
-  mobile_tokens::go_way(shown, s, 1.0, mobile_tokens::m_present, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
   let end_of = fn() {
     let mut end = shown.end()
     for w in [el, et, er, eb, ec] {
@@ -312,30 +321,45 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
     }
     end
   }
-  let close = fn() {
-    if signals::untracked(fn() { closing.get() }) {
+  let halt = fn() {
+    match pending.v {
+      Some(stop) => {
+        pending.v = None
+        stop()
+      }
+      None => ()
+    }
+  }
+  // (up or down from where it is drawn, whichever was asked last; gone once down)
+  let go = fn(up : Bool) {
+    if host.leaves.v == !up {
       return
     }
-    closing.set(true)
+    halt()
+    host.leaves.v = !up
+    closing.set(!up)
     match signals::untracked(target) {
       Some(edges) => go_to(edges)
       None => ()
     }
-    mobile_tokens::go_way(shown, s, 0.0, mobile_tokens::m_present_close, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
-    pending.v = Some(s.at_moment(end_of(), fn() {
-      pending.v = None
-      host.steer.v = None
-      host.set_steps([])
-      host.open.set(false)
-    }))
-  }
-  host.steer.v = Some(close)
-  let _ = s.owns(fn() {
-    match pending.v {
-      Some(stop) => stop()
-      None => ()
+    mobile_tokens::go_way(shown, s, if up { 1.0 } else { 0.0 }, if up { mobile_tokens::m_present } else { mobile_tokens::m_present_close }, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+    if !up {
+      pending.v = Some(s.at_moment(end_of(), fn() {
+        pending.v = None
+        host.steer.v = None
+        host.leaves.v = false
+        host.set_steps([])
+        host.open.set(false)
+      }))
     }
+  }
+  mobile_tokens::go_way(shown, s, 1.0, mobile_tokens::m_present, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+  let close = fn() { go(false) }
+  host.steer.v = Some(go)
+  let _ = s.owns(fn() {
+    halt()
     host.steer.v = None
+    host.leaves.v = false
   })
   let back = fn() {
     if !signals::untracked(fn() { closing.get() }) {
