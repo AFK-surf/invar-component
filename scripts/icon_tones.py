@@ -67,7 +67,7 @@ def tones(drawing):
     loops.sort(key=lambda row: row[0])
     taken = []
     for _, i, op, area, shut in loops:
-        own = [(w, s) for w, s in whites if w.representative_point().within(area) and not any(w is t for t in taken)]
+        own = [(w, s) for w, s in whites if not any(w is t for t in taken) and w.intersection(area).area > .5*w.area]
         taken += [w for w, _ in own]
         if op == "F":
             inside = area.difference(ink)
