@@ -485,7 +485,7 @@ Rules:
 - Stroke: `glyph_stroke` 1.5pt at every glyph size (a 24-grid stroke scaled down would draw a hairline at 14).
 - Target: `hit(p)` = 24pt on every system (WCAG 2.2 target size); `press_hit` never gives less. A control faded under
   `press_seen_least` 0.5 takes no press; a disabled one is drawn at `press_off_alpha` 0.5.
-- Icons: four open-source sets (`IconStyle::Lucide`, `Tabler`, `Phosphor`, `Remix`), 240 semantic names
+- Icons: four open-source sets (`IconStyle::Lucide`, `Tabler`, `Phosphor`, `Remix`), 241 semantic names
   (`scripts/desktop_icon_map.txt`), one name in every set, Lucide where a set lacks it.
 - Optical centring & visual centre of gravity:
   1. **Single glyph, said once** (`Glyph(…, optical=)`, `Optical`): `Off` (default) centres by geometry; `Auto` moves
@@ -579,7 +579,7 @@ inside the box.
 | Skeleton | line 12 tall, corner 4, breathing to 55% over 1600 ms |
 | Scroll bar | thumb 6 wide, 2 in, at least 24 long; holds 900 ms, fades in 200 ms |
 | Split view | sidebar 240 wide, 180 to 400, detail at least 320 |
-| Video | its frame (`video_frame`) on a page at most 556 × 560, 9:16 to 21:9, corner 12, no edge; in a message at most 480 × 384, 3:4 to 21:9, corner 8, a 0.5 edge its picture and its bar stand in from; both at least 288 wide where there is the room, 16:9 till anyone knows, no ground of their own; its bar 12 in from the sides and the foot, 12 lower while out of sight. Over the whole window: at most 1120 wide, 48 clear all round, grown from 0.94 on `Motion::Large`; corner 12, black behind the picture; close button 32 round, 40 in from the top end; scrim 80%, blurred 8 (`video.pion`) |
+| Video | its frame (`video_frame`) on a page at most 556 × 560, 9:16 to 21:9, corner 12, no edge; in a message at most 480 × 384, 3:4 to 21:9, corner 8, a 0.5 edge its picture and its bar stand in from; both at least 288 wide where there is the room, 16:9 till anyone knows, no ground of their own; its bar 12 in from the sides and the foot, 12 lower while out of sight. Over the whole window: at most 1120 wide, 48 clear all round, grown from 0.94 on `Motion::Large`; corner 12, black behind the picture; close button 32 round, 40 in from the top end; scrim 80%, blurred 8. Its small picture (`video_float_size`): at most 384 × 216, at least 288 wide, corner 12, black, a hair round it, `ShadowStep::Lg`; 16 in from the top end till it is carried, at least 8 from the sides and from what is kept clear; comes once its frame is 48 out of sight; its own bar 12 in, 4 round and between its buttons, corner 10 (`video.pion`) |
 
 ### 9.1 The suite's metrics (`SuiteMetrics`, `suite_metrics.pion`)
 
