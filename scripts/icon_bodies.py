@@ -54,6 +54,11 @@ def cloud_line(inset=0, ends=()):
     return belt(ends[0], *out, ends[1], closed=False) if ends else belt(*out)
 
 
+def basket():
+    """What a shopping cart holds, to the middle of the lines round it."""
+    return plates(0, poly([(3.75, 4.5), (14.25, 4.5), (13.25, 11.25), (4.75, 11.25)], [0, .75, .75, .75]))
+
+
 def person(cx, head, left, right, base=14.25, legs=0, nod=0):
     """A solid head over open shoulders, one stroke of air between them. The
     head is the one mass of the drawing. Filled, the shoulders close. `nod` is

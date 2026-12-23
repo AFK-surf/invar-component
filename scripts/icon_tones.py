@@ -3,7 +3,7 @@
 A toned icon is its outline over its own body in a paler ink. What is body is not said again by hand: the solid drawing
 says it. Every white that the outline closes in is body where the solid has ink and a hole where it has none, and a line
 goes by the whites that no line further in has. A line that is open counts where ink closes it, or where the solid
-spans its ends.
+spans its ends. Where neither says it a drawing gives its `body` itself, or none (`gen_invar_icons.drawing`).
 """
 from multiprocessing import Pool
 
@@ -44,7 +44,9 @@ def tones(drawing):
     """`PLAIN`, `BODY` or `HOLE` for every line of the outline. All plain, where the lines cannot say what the solid does."""
     parts = drawing["parts"]
     answer = [PLAIN]*len(parts)
-    if drawing.get("dark"):
+    if drawing.get("body") == []:
+        return [HOLE, *answer[1:]]      # a hole in nothing: the lines have it that there is no body
+    if drawing.get("dark") or drawing.get("body"):
         return answer
     bare = dict(drawing, parts=[r for r in parts if r[0] not in CUTS], solid=[r for r in drawing["solid"] if r[0] not in CUTS])
     ink, full = drawn(bare), drawn(bare, solid=True)

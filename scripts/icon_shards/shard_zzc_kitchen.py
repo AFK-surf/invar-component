@@ -80,8 +80,8 @@ def tools(add):
     # Hook, shaft and bowl are one line, and the rim closes it.
     ladle = curve(0, circle_arc(12.25, 3.25, 1.5, 0, -180), line((10.75, 3.25), (10.75, 9.75)), circle_arc(6.25, 9.75, 4.5, 0, 180),
                   line((1.75, 9.75), (1.75, 8.75)), circle_arc(2.25, 8.75, .5, 180, 270), line((2.25, 8.25), (10.75, 8.25)))
-    add('ladle', 'square', ladle, pivots=[(10.75, 3.25)],
-        solid=(ladle, *plates(0, poly([(1.75, 8.25), (10.75, 8.25), (10.75, 14.25), (1.75, 14.25)], [.25, .25, 4.5, 4.5]))))
+    bowl = plates(0, poly([(1.75, 8.25), (10.75, 8.25), (10.75, 14.25), (1.75, 14.25)], [.25, .25, 4.5, 4.5]))
+    add('ladle', 'square', ladle, pivots=[(10.75, 3.25)], solid=(ladle, *bowl), body=bowl)
     # A board alone is a bag or a weight: the knife beside it says what it is for. The handle is so wide that a whole unit of white stands round
     # its hole: with less the neck was grey at 16 px.
     edge = [(2.75, 1), (9.25, 1), (9.25, 5.5), (11, 5.5), (11, 15), (1, 15), (1, 5.5), (2.75, 5.5)], [2.5, 2.5, .5, 1.25, 1.75, 1.75, 1.25, .5]

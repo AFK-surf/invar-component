@@ -1,7 +1,7 @@
 """Bags, carts and shops, and the way of a parcel."""
 from math import dist
 
-from icon_bodies import Body, CORNER, LID, PARCEL, TYRE, arrow, carved, cross, hours, little_heart, loupe, minus, padlock, parcel, plus, tick
+from icon_bodies import Body, CORNER, LID, PARCEL, TYRE, arrow, basket, carved, cross, hours, little_heart, loupe, minus, padlock, parcel, plus, tick
 from icon_cut import PEN, SLASH, apart, bar, box, cut, disc, ease, grow, join, pen, plates, poly, rail, rails, shell, solid, trim
 from icon_geom import arrowhead, belt, circle_arc, line, polar
 from icon_parts import bend, curve, moored, ring_, yielding
@@ -36,7 +36,7 @@ def cart(add, name, mark):
     k, aside = .75 if mark in (plus, minus) else 1, .5 if mark is tick else 0
     low = [(kind, part, side, [(x+aside+k*a, y+k*b) for a, b in run]) for kind, part, side, run in mark(0, 0)]
     add(name, 'square', bend([*RUN, (14.25, 4.5)], [0, .75, .75, .75, 0]), *wheels, *mark(x-aside, y), pivots=[(8, 8), (x, y)],
-        solid=(bend(RUN, [0, .75, .75, 0]), *wheels, *plates(0, LOAD), *carved(low, True)))
+        solid=(bend(RUN, [0, .75, .75, 0]), *wheels, *plates(0, LOAD), *carved(low, True)), body=basket())
 
 
 def shop(add, name, mark, edge, turn=CORNER):
@@ -167,7 +167,7 @@ def draw_shopping(add):
     low, wheels = bend([(4, 6.5), (4.75, 11.25), (9, 11.25)], [0, .75, 0]), plates(0, disc(5.5, 14, 1), disc(9.5, 14, 1))
     rim = bend([(5, 4.5), (14.25, 4.5), (13.5, 9.5)], [0, .75, 0])
     load = poly([(6.5, 4), (15, 4), (14, 9.5), (12, 9.5)], [.5, .75, .75, .5])
-    add('shopping-cart-off', 'square', low, rim, *wheels, SLASH, solid=(low, *plates(0, load), *wheels, SLASH))
+    add('shopping-cart-off', 'square', low, rim, *wheels, SLASH, solid=(low, *plates(0, load), *wheels, SLASH), body=basket())
 
     for name, mark in (('plus', plus), ('minus', minus), ('check', tick)):
         BASKET.holds(add, 'basket-'+name, *mark(*BASKET.middle))

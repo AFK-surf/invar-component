@@ -37,8 +37,9 @@ def people(add):
     # The child stands before the other, whose shoulder gives way: two whole people side by side were as narrow as pegs.
     adult, child = ('K', 0, 0, [(5.75, 4), (2.5, 0)]), person(12, 1.75, 9.75, 14.25, base=14.25, legs=.5)
     kid = torso(12, 13.75, 3, 18)
+    behind = lambda r, foot: max(apart(ease(cut(torso(5.75, 12.75, r, foot), grow(kid)), .75)), key=lambda s: area(s[0]))
     add('family', 'square', adult, *rails(0, trim(arch(5.75, 12.75, 4, 14.25), grow(kid, 1.5+PEN/2))[:1]), *child,
-        solid=(adult, *plates(0, max(apart(ease(cut(torso(5.75, 12.75, 4.75, 15), grow(kid)), .75)), key=lambda s: area(s[0]))), *child))
+        solid=(adult, *plates(0, behind(4.75, 15)), *child), body=plates(0, behind(4, 14.25), torso(12, 13.75, 2.25, 14.25)))
     # An upright key on the ground of the person, shorter than they are. The ring stays open in the solid, or it is a second head.
     # The head is as high as that of `user-check`.
     add('passkey', 'square', *person(5.25, 2.25, 1.75, 8.75, base=13.25, legs=1), curve(1, circle_arc(11.75, 6, 2.25, 90, 450)),

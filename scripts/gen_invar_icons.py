@@ -14,7 +14,7 @@ from icon_corners import corners
 from icon_draw import FIT
 from icon_geom import clockwise_shell
 from icon_place import held, placed, standing
-from icon_tones import told
+from icon_tones import BODY, PLAIN, told
 from icon_quality import brought, carries, carved, lines_alone, loose, owned
 
 from icon_shards import (
@@ -263,10 +263,12 @@ def masters():
     return {name: dict(g) for name,g in _drawn().items()}
 
 
-def drawing(name, family, *parts, pivots=(), dx=0, hidden=(), solid=(), seated=True, dark=False, soft=False):
+def drawing(name, family, *parts, pivots=(), dx=0, hidden=(), solid=(), seated=True, dark=False, soft=False, body=None):
     """What a call of `add` in a shard comes to: the lines end in the walls they meet, and an object is on its seat.
     What is `dark` is a plate in the outline too, and what is cut out of it is cut out of both.
-    What is `soft`, as a bow or a string, has no corners that the setting could make hard (`icon_corners`)."""
+    What is `soft`, as a bow or a string, has no corners that the setting could make hard (`icon_corners`).
+    `body` is what lies in the paler ink when it is toned, where its lines and its solid do not say it (`icon_tones`): shells
+    and plates, or an empty row for a drawing that goes round nothing."""
     if not parts or family not in FRAMES:
         raise ValueError(name)
     # `solid` replaces the parts when the icon is filled. A closed Q in it
@@ -285,7 +287,7 @@ def drawing(name, family, *parts, pivots=(), dx=0, hidden=(), solid=(), seated=T
     # A sign of lines alone is fitted to the size of its frame; an object keeps the size it is drawn at.
     assert not (seated and fitted(family) and all(k in "LSEUT" for k,*_ in parts+solid)), f"{name}: draw it in a square frame"
     assert not dark or not solid and all(k in "PGQ" for k,*_ in parts), name
-    g = dict(family=family, parts=parts, pivots=pivots, dx=dx, hidden=hidden, solid=solid, dark=dark, soft=soft)
+    g = dict(family=family, parts=parts, pivots=pivots, dx=dx, hidden=hidden, solid=solid, dark=dark, soft=soft, body=body if body is None else list(body))
     g['solid'] = owned(g)
     return placed(g) if seated else g
 
@@ -417,19 +419,20 @@ def compile_library():
         grouped=grouped and (g['dark'] or any(k in 'BCMVHF' for k,_,_,_ in g['parts']) or any(k in 'BCMVHFP' for k,_,_,_ in g['solid']))
         batch=not struck and dotted_frame(g['parts'])
         flags=int(family=='square')+2*grouped+4*clipped+8*axes+16*struck+32*batch+64*g['dark']
-        blob+=one(count)+one(len(g['parts'])+len(g['solid']))+one(flags)+coord(g['dx'])
+        blob+=one(count)+one(len(g['parts'])+len(g['solid'])+len(g['body'] or ()))+one(flags)+coord(g['dx'])
         span=FIT.get(family,14)
         blob+=coord(span/2)+one(sum(1<<part for part in loose(g) if part < 6))
         pivots=g['pivots'] or [(8,8)]*count
         assert len(pivots)==count,f"{name}: {len(pivots)} pivots for {count} parts"
         for x,y in pivots:
             blob+=coord(x+2)+coord(y+2)    # it may lie outside: what the wind brings comes from there
-        rows=[(g['parts'],bool(g['solid']),run) for run in g['parts']]+[(g['solid'],2,run) for run in g['solid']]
-        looks=[[(k,part,side,clockwise_shell(pts) if k in 'VP' else pts) for k,part,side,pts in look] for look in (g['parts'],g['solid'])]
+        under=g['body'] or ()    # (first, so that what is cut out of the drawing is cut out of it)
+        rows=[(look,when,run) for look,when in ((under,2),(g['parts'],bool(g['solid'])),(g['solid'],2)) for run in look]
+        looks=[[(k,part,side,clockwise_shell(pts) if k in 'VP' else pts) for k,part,side,pts in look] for look in (g['parts'],g['solid'],under)]
         soft=g['soft'] or GROUP[name] in SOFT
-        bends=[*corners(looks[0],looks[1],soft),*corners(looks[1],looks[0],soft)]
+        bends=[*corners(looks[2],(),soft),*corners(looks[0],looks[1],soft),*corners(looks[1],looks[0],soft)]
         alone={when: lines_alone(runs) for runs,when in ((g['parts'],bool(g['solid'])),(g['solid'],2))}
-        for (siblings,when,(kind,part,side,pts)),bent,tone in zip(rows,bends,[*tones[name],*[0]*len(g['solid'])]):
+        for (siblings,when,(kind,part,side,pts)),bent,tone in zip(rows,bends,[*[BODY]*len(under),*tones[name],*[PLAIN]*len(g['solid'])]):
             if alone[when]:    # every line of such a sign keeps to the box by one rule, wherever it lies
                 kind={'S':'L','U':'T'}.get(kind,kind)
             primitive,role=KINDS[kind]

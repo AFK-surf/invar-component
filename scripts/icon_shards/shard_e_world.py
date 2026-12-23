@@ -8,6 +8,7 @@ from math import asin, cos, degrees, radians, sqrt
 
 from icon_cut import (AIR, HALO, PEN, almond, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly,
                       rail, rails, round_, shell, trim, turn)
+from icon_bodies import basket
 from icon_geom import arrowhead, chain, circle_arc, circle_circle_intersect, fillet_chain, line, polar, spin, valley
 from icon_parts import TAU, behind, bend, cloud, curve, dome, drop, gust, moored, steady, steam
 
@@ -66,7 +67,7 @@ def commerce(add):
     frame = bend([(1.75, 1.75), (3.25, 1.75), (4.75, 11.25), (13.25, 11.25)], [0, .75, .75, 0])
     wheels = plates(0, disc(5.75, 14, 1), disc(12.25, 14, 1))
     add('shopping-cart', 'square', frame, bend([(3.75, 4.5), (14.25, 4.5), (13.25, 11.25)], [0, .75, 0]), *wheels,
-        solid=(frame, *plates(0, poly([(5.25, 4), (15, 4), (14, 9.5), (6.25, 9.5)], [.25, .75, .75, .25])), *wheels))
+        solid=(frame, *plates(0, poly([(5.25, 4), (15, 4), (14, 9.5), (6.25, 9.5)], [.25, .75, .75, .25])), *wheels), body=basket())
     tub = poly([(1, 6), (15, 6), (13.75, 15), (2.25, 15)], [.75, .75, 1.75, 1.75])
     slats = [bar((x, 8.75), (x, 12.25)) for x in (5.25, 8, 10.75)]
     grips = [('L', 1, 0, [(8+s*3.75, 6.5), (8+s*1.75, 1.75)]) for s in (-1, 1)]

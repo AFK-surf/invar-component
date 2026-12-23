@@ -90,7 +90,7 @@ def controls(add):
     key, less = box(1, 3.5, 7.5, 12.5, [3, .5, .5, 3]), box(2, 7.25, 6.5, 8.75, .75)
     more = ease(join(mirror(less), box(11, 5.75, 12.5, 10.25, .75)), .25)
     add('stepper', 'square', pen((8, 4.25), (8, 11.75)), *minus(3.5, 8, 1.75, 0), *plus(12.5, 8, 1.75), pivots=[(8, 8), (12.5, 8)],
-        solid=(*plates(0, cut(key, less)), *plates(1, cut(mirror(key), more))))
+        solid=(*plates(0, cut(key, less)), *plates(1, cut(mirror(key), more))), body=())
     # The scale is a line, as that of `gauge` is: with dots round it the knob was `brightness-low`. The knob is a mass, and its mark is cut out
     # of it as wide as the pen, for the usual cut is lost between so much ink.
     knob = cut(disc(8, 8, 4), inked(bar(polar(8, 8, .25, -45), polar(8, 8, 3, -45))))

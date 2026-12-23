@@ -58,7 +58,8 @@ def travel(add):
           [bar((3, 7), (13, 7))], splay)
     wire = [bar((3.25, 7.75), (12.75, 7.75)), bar((4.5, 1.5), (11.5, 1.5))]
     add('tram', 'upright', *shell(0, box(3, 3.5, 13, 13, 2)), *plates(0, *wire), *plates(1, disc(8, 10, .75)), *splay,
-        solid=(*plates(0, cut(box(3, 3.5, 13, 13, 2), box(4.5, 5, 7.5, 8.75, .5), box(8.5, 5, 11.5, 8.75, .5), disc(8, 11, .75)), wire[1]), *plates(1), *splay))
+        solid=(*plates(0, cut(box(3, 3.5, 13, 13, 2), box(4.5, 5, 7.5, 8.75, .5), box(8.5, 5, 11.5, 8.75, .5), disc(8, 11, .75)), wire[1]), *plates(1), *splay),
+        body=plates(0, box(3.75, 7.75, 12.25, 12.25, [0, 0, 1.25, 1.25])))
     # The hull is deep enough for a white field under the heavy pen, and the sails keep their size under the light one.
     sheets = [poly([(8.5, 1), (14, 8.5), (8.5, 8.5)], [.5, .75, .5]), poly([(7.5, 3), (7.5, 8.5), (2.75, 8.5)], [.5, .5, .75])]
     keel = poly([(1, 9.5), (15, 9.5), (12.75, 15), (3.25, 15)], [.75, .75, 2, 2])

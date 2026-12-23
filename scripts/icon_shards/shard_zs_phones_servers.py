@@ -204,7 +204,8 @@ def lamps(add):
     tilt = degrees(atan2(back[1]-elbow[1], back[0]-elbow[0]))
     near, far, *mouth = [(back[0]+x, back[1]+y) for x, y in spin([(-1.25, 0), (1.25, 0), (3.75, 4.5), (-3.75, 4.5)], tilt, (0, 0))]
     whole = bend([foot, elbow, far, *mouth, near], [0, .5, .5, .5, .5, 0])
-    add('desk-lamp', 'square', stand, whole, pivots=[foot], solid=(stand, whole, *plates(0, grow(poly([near, far, *mouth], .5), .25))))
+    add('desk-lamp', 'square', stand, whole, pivots=[foot], solid=(stand, whole, *plates(0, grow(poly([near, far, *mouth], .5), .25))),
+        body=plates(0, poly([near, far, *mouth], .5)))
 
 
 def carried(add):
