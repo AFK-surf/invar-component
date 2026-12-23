@@ -82,6 +82,16 @@ def cars(add):
         pivots=[(8, 8), spin([(8, 6.5)], 45)[0], spin([(8, 5.5)], 45)[0]], solid=(*plates(0, cut(lean(fob), lean(button))), *plates(1), *blade, wave))
 
 
+def car_seat():
+    """A seat from the side: its body, its head rest, and the spot at the top of the back that the head rest nods about."""
+    # The back leans by 11.5 degrees about its foot, and the head rest with it. That is as wide as the back: smaller, it was a crumb.
+    tilt = lambda points: spin(points, -11.5, (3.25, 15))
+    a, b, c = tilt([(3.25, 4.5), (7.75, 4.5), (7.75, 14)])
+    lap = b[0]+(10.5-b[1])/(c[1]-b[1])*(c[0]-b[0]), 10.5
+    body = poly([a, b, lap, (15, 10.5), (15, 14.75), (3.25, 14.75)], [1.5, 1.5, .5, 1.75, 1.75, 1.75])
+    return body, poly(tilt([(3.25, .5), (7.75, .5), (7.75, 3.5), (3.25, 3.5)]), 1.25), a
+
+
 def inside(add):
     # The waves stand in the glass. Coming through its lower edge, as on a switch, they left crumbs of it. The glass is a third
     # wider than it is high: nearly square, it was a slice of toast.
@@ -101,12 +111,7 @@ def inside(add):
                 [0, 1.25, 3, 1.5, 1.5, 3, 1.25, 0])
     add('tire-pressure', 'square', wall, *[pen((x, 12.5), (x, 14.25)) for x in (4.5, 8, 11.5)], *bang(4, 6.75, 9.5, 1), pivots=[(8, 8)])
 
-    # The back leans by 11.5 degrees about its foot, and the head rest with it. That is as wide as the back: smaller, it was a crumb.
-    tilt = lambda points: spin(points, -11.5, (3.25, 15))
-    a, b, c = tilt([(3.25, 4.5), (7.75, 4.5), (7.75, 14)])
-    lap = b[0]+(10.5-b[1])/(c[1]-b[1])*(c[0]-b[0]), 10.5
-    body = poly([a, b, lap, (15, 10.5), (15, 14.75), (3.25, 14.75)], [1.5, 1.5, .5, 1.75, 1.75, 1.75])
-    head = poly(tilt([(3.25, .5), (7.75, .5), (7.75, 3.5), (3.25, 3.5)]), 1.25)
+    body, head, a = car_seat()
     add('seat', 'square', *shell(0, body), *plates(1, head), pivots=[(8, 8), a])
     add('seat-heated', 'square', *shell(0, body), *plates(0, head), wisp(9.25, 5), wisp(13, 5, 2), pivots=[(8, 8), (9.25, 11), (13, 11)])
 

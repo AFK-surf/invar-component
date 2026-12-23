@@ -273,7 +273,7 @@ CORNER = .30        # least softness: corner reach as a part of a frame's short 
 # Objects that are a set of equal things, or a letter form built from strokes.
 MANY = {
     "keyboard-light-low": "keys and dots", "keyboard-light-high": "keys and rays", "keyboard-off": "keys and cross", "number-pad": "keys",
-    "double-decker-bus": "decks", "baseball": "stitches", "soccer": "seams", "laurel": "leaves", "crab": "limbs",
+    "double-decker-bus": "decks", "bus-stop": "sign", "baseball": "stitches", "soccer": "seams", "laurel": "leaves", "crab": "limbs",
     "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes", "backlog": "dashes", "sun": "rays", "bug": "legs",
     "cpu": "pins", "branch-plus": "nodes", "forklift": "mast and fork", "command": "loops", "face-id": "face", "taxi": "sign", "police-car": "lamp",
     "grapes": "berries", "virus": "spikes", "ferris-wheel": "spokes", "bounding-box": "handles", "abacus": "beads", "dice-6": "pips", "ladybug": "spots",
