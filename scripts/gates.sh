@@ -118,7 +118,15 @@ TOTAL_START="$(date +%s)"
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
 
+# Of the frames a motion paints alone, Invar's Tester builds again whole and compares the first, every such one after it and
+# the last: here and nowhere else, so a run on a machine and in CI is the same. INVAR_LOOKS_EVERY=1 compares every frame.
+looks_every="${INVAR_LOOKS_EVERY:-4}"
+
 gate() {
+  if [ "$1" = test ]; then
+    shift
+    set -- test -D "INVAR_LOOKS_EVERY=$looks_every" "$@"
+  fi
   echo "+ pionc $*"
   local out
   out="$(mktemp)"

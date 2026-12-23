@@ -756,7 +756,7 @@ def test_gates_arguments():
         )
         fake.chmod(0o755)
         gates = os.path.join(check_layers.ROOT, "scripts", "gates.sh")
-        env = dict(os.environ, PIONC=str(fake))
+        env = dict(os.environ, PIONC=str(fake), INVAR_LOOKS_EVERY="7")
 
         def run(*args):
             if log.exists():
@@ -765,7 +765,7 @@ def test_gates_arguments():
             return r, (log.read_text(encoding="utf-8").splitlines() if log.exists() else [])
 
         # (the playground's own tests, on macOS alone: selftest_gates.py says both)
-        own = {"test --json --timings --only-pkg packages/playground"} if platform.system() == "Darwin" else set()
+        own = {"test -D INVAR_LOOKS_EVERY=7 --json --timings --only-pkg packages/playground"} if platform.system() == "Darwin" else set()
         r, calls = run("--native-only", "--scope", "mobile")
         assert r.returncode == 0, f"--native-only --scope mobile: rc={r.returncode} {r.stdout}{r.stderr}"
         native = {
