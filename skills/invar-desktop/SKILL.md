@@ -82,9 +82,9 @@ the neutral's chroma, a brand's seed colour, where the call to action takes its 
 motion's feel and the contrast, and since this revision the canvas's tone, a brand's own ink on its fill, corners
 apart from density, every control a capsule, how menus stand and how their lit row is drawn, how heavy titles and
 figures are, and how fields stand and show the keys (`TOKENS.md` §10). `SuitePreset::default()` is `Vega`, `Neutral`,
-`Blue`, Inter, Lucide, solid, light; whispered greys, an ink call to action, hairlines, key caps, restrained motion,
-standard contrast; the standard canvas, the style's corners and controls, menus in their opener's look with a quiet
-lit row, semibold titles, outlined fields (code `d000tkb`). A part of a window takes its holder's preset on through
+`Blue`, Inter, Invar's own icons, solid, light; whispered greys, an ink call to action, hairlines, key caps, restrained
+motion, standard contrast; the standard canvas, the style's corners and controls, menus in their opener's look with a
+quiet lit row, semibold titles, outlined fields (code `d0s0tkr`). A part of a window takes its holder's preset on through
 `provide_look(v, fn(held) { held.inverted() })`; an app never writes a `Theme`. Dependencies and the entry point:
 `PATTERNS.md` §0.
 
@@ -99,7 +99,7 @@ the axis of `STYLES.md` §2).
 | Content first, chrome quiet | at least 95% neutral grey; one call to action in ink (`cta`: `#0D0D0D` light, `#F5F5F5` dark); one accent (the palette's blue, `#0E87FF` / `#4EA1FF`) only for what is chosen and what has the focus | A: one main action a view, a fill never its holder's colour, light and dark twins. B: the greys and the canvas's tone (axis 1), the accent or a brand's seed (its own colour kept wherever it is a fill, a readable twin of it wherever it is words), the action in ink or in the brand (axis 2) |
 | Depth by layers, not decoration | solid surfaces, a 0.5pt hairline (`hair_w`) and a soft shadow in three lifts; in dark each floating step is lighter (18 → 28 → 38 → 41 → 44 → 50) since a shadow does not show on black | A: what floats is told from its page. B: the edge (axis 3), the finish and the material (axis 4); the levels themselves are the canvas tone's (a black shell, lifted greys, a grey desk under white panels: axis 1) |
 | Dense, legible type | Inter Variable 4.1 on eight steps, 11 to 24pt, and two micro steps (9, 10pt) a chrome role alone takes, body 13pt as a Mac's; each step its own tracking (+0.004 to −0.025 em); tabular figures where numbers line up | A: no prose under 11pt (Micro 9 / Micro 10 for a chrome role alone: a badge, a tag, a key cap, a ruler's tick), tabular figures. B: the faces and how heavy titles and a metric's figures are (axis 6); the sizes are the library's at this revision |
-| Consistent controls | one control ladder (24, 28, 32, 36, 40pt), one glyph ladder (12, 14, 16, 20, 24pt) at a constant 1.5pt stroke, a directional glyph alone in a control optically centred half way (`optical=.Auto`, `Balanced`) | A. B: the icon set and its optical strength |
+| Consistent controls | one control ladder (24, 28, 32, 36, 40pt), one glyph ladder (12, 14, 16, 20, 24pt) at one stroke (1.5pt at 16), a directional glyph alone in a control optically centred half way (`optical=.Auto`, `Balanced`) | A. B: the icon set and its optical strength |
 | The pointer | an arrow over controls, a hand only over a link; hover is a quieter press (60% of it); a press is a colour; targets at least 24pt | A (a press being a colour and not a scale is the library's at this revision) |
 | The keyboard reaches everything | a 2pt focus ring 2pt out, in the accent; one Tab stop per group with arrow keys inside; `⌘K` palette, `⌘B` sidebar, `⌘Return` submits a form; shortcuts written as the platform writes them | A: a ring never under 1.5pt or Lc 30 on its canvas |
 | Menus | groups set off by rules, shortcuts at the row's end, "…" on a row that asks for more, destructive rows marked (`destructive=true`); a menu the pointer opens grows out of its control, one a key opens is there at once | A. B: a menu in its opener's look, the other one or glass, its lit row a quiet wash or the accent's fill (axis 4) |
@@ -158,7 +158,8 @@ dress a component with; a new public parameter says a role.
 - Modals and stacks are a host plus a component: `let host = desktop_ui::DialogHost::new()`, put
   `desktop_ui::Dialog(win, host~)` once, call `host.show(…)` from anywhere.
 - Text input is Invar's `ui::Field`, made once and handed to the control.
-- Icons are semantic names (`"search"`, `"file-plus"`: `scripts/desktop_icon_map.txt`), drawn in the suite's set.
+- Icons are semantic names (`"search"`, `"file-plus"`: `scripts/desktop_icon_map.txt`), drawn in the suite's set. A name
+  past that map is one of Invar's own set alone (`docs/invar-icons-spec.md`).
 
 ## 7 The 240 Hz contract
 

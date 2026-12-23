@@ -20,7 +20,7 @@ each other (`scripts/check_cross_paradigm.py`, zero waivers). Only `packages/pla
 | Package | What it holds |
 |---|---|
 | `packages/desktop_tokens` | Every desktop value: theme, `SuitePreset`, type, spacing, corner, glyph and control ladders, shadows, four motion tempos, liquid glass, optical shifts |
-| `packages/desktop_icon_pack` | Multi-library vector icon engine: Lucide (`lucide-static@1.94.0`, ISC), Tabler (`@tabler/icons@3.60.0`, MIT), Phosphor (`@phosphor-icons/core@2.1.1`, MIT), and Remix Icon (`remixicon@4.8.0`, Apache-2.0) across 241 semantic glyphs (964 total) with precomputed mathematical optical offsets |
+| `packages/desktop_icon_pack` | [Original Invar icons and motion](docs/invar-icons-spec.md) alongside Lucide (`lucide-static@1.94.0`, ISC), Tabler (`@tabler/icons@3.60.0`, MIT), Phosphor (`@phosphor-icons/core@2.1.1`, MIT), and Remix Icon (`remixicon@4.8.0`, Apache-2.0) across 241 semantic glyphs (964 total) with precomputed mathematical optical offsets |
 | `packages/desktop_ui` | Desktop components in layers: atoms (`a_*.pion`, `text.pion`, `base.pion`) are the only files that paint; molecules (`m_*.pion`) and organisms lay them out |
 | `packages/desktop_audit` | Desktop test assertions and visual/motion/optical/contrast audits |
 | `packages/desktop_shots` | Off-screen pictures of desktop components (native renderer; tool package outside workspace members) |
@@ -50,7 +50,8 @@ changing the library: [AGENTS.md](AGENTS.md) ([Desktop rules](packages/desktop_u
 [Mobile rules](packages/mobile_ui/AGENTS.md)).
 
 Building with the libraries (for people and agents): [skills/invar-desktop](skills/invar-desktop/SKILL.md) for desktop
-windows and [skills/invar-mobile](skills/invar-mobile/SKILL.md) for phone screens.
+windows and [skills/invar-mobile](skills/invar-mobile/SKILL.md) for phone screens. Drawing icons:
+[skills/invar-icons](skills/invar-icons/SKILL.md).
 
 ## Use
 
@@ -83,9 +84,10 @@ mobile_tokens::provide_preset(root, fn() { preset.get() })
 
 ## Icons
 
-Only open-source icons are committed to this repository (`lucide` by default for both Desktop and Mobile, plus Tabler,
-Phosphor and Remix Icon for Desktop). Licensed icon sets (Central Icons by Iconists) are never committed; internal
-builds swap them in locally via `INVAR_DESKTOP_ICONS=central bash scripts/deps_desktop_icons.sh` or
+Only Invar's own icons (the default of Desktop) and open-source ones are committed to this repository (`lucide` by default
+for Mobile and in the Desktop pack's own slot, plus Tabler, Phosphor and Remix Icon). Licensed icon sets (Central Icons
+by Iconists) are never committed; internal builds swap them in locally via
+`INVAR_DESKTOP_ICONS=central bash scripts/deps_desktop_icons.sh` or
 `INVAR_MOBILE_ICONS=central bash scripts/deps_mobile_icons.sh` and restore with `=lucide`. `scripts/check_hygiene.py`
 enforces this across staged changes and commit history.
 

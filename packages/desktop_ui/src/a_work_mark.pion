@@ -1,0 +1,158 @@
+///| A mark that says how a piece of work stands: the glyph of its state, or, while it goes on, an arc that turns
+///| (`spinner`). It is one thing that becomes another, made of real parts and never two pictures over each other. The arc
+///| is a piece of the very ring that round glyphs stand in: it closes to that ring, a ring opens to it, and where the next
+///| glyph has none its tail catches up with its head. What stood in the ring is wiped off from its start, and what stands
+///| there next is written. It goes on from where it is drawn when the state turns again on the way, lays nothing out, and
+///| asks for no frame at rest but the arc's.
+
+import "desktop_tokens"
+import "icons"
+import "motion"
+import "paint"
+import "signals"
+import "ui"
+import "view"
+
+///| The name of work that goes on: the arc turns.
+let work_mark_goes : String = "loader"
+
+///| A glyph in its parts: the ring it stands in, if that is the spinner's, and the lines and dots in it.
+struct WorkMarkGlyph {
+  ringed : Bool
+  inner : Array[paint::Shape]
+}
+
+///| Where a change sets out from: the ring's share that is drawn, from its tail to its head, and how much of the glyph.
+struct WorkMarkLeft {
+  name : String
+  ink : Int64
+  arc : (Double,Double)
+  written : Double
+}
+
+///| The share of its ring a mark has at rest, `was` the one it is drawn with. Without a ring it goes where its head is.
+fn work_mark_arc(name : String,ringed : Bool,was : (Double,Double)) -> (Double,Double) {
+  if name==work_mark_goes {(0.0,desktop_tokens::spinner_arc)}else if ringed {(0.0,1.0)}else{(was.1,was.1)}
+}
+
+///| Lines and dots between two shares of their length. A dot has no length: it grows and shrinks. A line that is shorter
+///| than half its pen is not drawn: it would be a dot that the glyph does not have.
+fn work_mark_part(shapes : Array[paint::Shape],from : Double,to : Double,out : Array[paint::Shape]) -> Unit {
+  if to-from<=0.0 {return}
+  for sh in shapes {
+    for run in sh.outlines {
+      if sh.stroke==0L || run.1 {
+        out.push({ ..sh,outlines:[(glyph_state_shrunk(run.0,to-from),run.1)] })
+        continue
+      }
+      let line=icon_morph_run({ ..sh,outlines:[run] })
+      let lens=icon_morph_lengths(line)
+      if to-from<1.0 && lens[lens.length()-1]*(to-from)<0.5*sh.width {continue}
+      out.push({ ..sh,outlines:[(glyph_state_piece(line,from,to),false)] })
+    }
+  }
+}
+
+///| The state's mark, `size` square: `glyph` (followed) names it, `"loader"` while the work goes on, in `ink_by` (followed).
+#render_thread
+pub fn WorkMark(parent : view::View, glyph~ : () -> String, size~ : Double = desktop_tokens::g_16, ink_by~ : () -> Int64) -> view::View {
+  parent.box(fn(g : view::View) -> Unit {
+    let _ = g.fixed(size,size).shrink(view::Live::Is(0.0)).points(view::Live::Is(false))
+    let master = fn(name : String) {
+      if name==work_mark_goes || name=="" { [] } else { glyph_shapes_on(g,name,size,icons::IconWeight::Medium,optical=desktop_tokens::Optical::Auto) }
+    }
+    let native = fn() { desktop_tokens::icon_style(g)==desktop_tokens::IconStyle::Invar && desktop_tokens::icon_variant(g).fill==desktop_tokens::IconFill::Outlined }
+    // (a glyph is taken apart once a change, not once a frame)
+    let made : Map[String,WorkMarkGlyph] = Map::new()
+    let look : signals::Ref[desktop_tokens::IconVariant] = signals::ref_new(signals::untracked(fn() { desktop_tokens::icon_variant(g) }))
+    let parts = fn(name : String) -> WorkMarkGlyph {
+      let variant = desktop_tokens::icon_variant(g)
+      if variant!=look.v { made.clear(); look.v = variant }
+      match made.get(name) {
+        Some(it) => it
+        None => {
+          let ring = a_spinner_ring(g,size).0
+          let mut ringed = false
+          let inner : Array[paint::Shape] = []
+          let count = if name==work_mark_goes { 0 } else { match desktop_icon_pack::icon_pack(desktop_icon_pack::IconStyle::Invar,name) { Some(it)=>desktop_icon_pack::invar_parts(it.id);None=>0 } }
+          for i in 0..<count {
+            for sh in text_invar_shapes(name,size,icons::IconWeight::Medium,desktop_tokens::Optical::Auto,desktop_tokens::optical_strength(g),variant~,part=i,rails=true).unwrap_or([]) {
+              for run in sh.outlines {
+                let one = { ..sh,outlines:[run] }
+                let box = glyph_state_box(icon_morph_run(one))
+                if sh.stroke!=0L && run.1 && ((box.2-box.0)*0.5-ring).abs()<ring*0.05 { ringed = true } else { inner.push(one) }
+              }
+            }
+          }
+          let it = WorkMarkGlyph::{ ringed,inner }
+          made.set(name,it)
+          it
+        }
+      }
+    }
+    let first = signals::untracked(glyph)
+    let now = signals::signal(first)
+    let drawn : signals::Ref[Int64] = signals::ref_new(signals::untracked(ink_by))
+    let left : signals::Ref[WorkMarkLeft] = signals::ref_new(WorkMarkLeft::{ name:first,ink:drawn.v,arc:(0.0,0.0),written:0.0 })
+    let clock = motion::NodeWay::new(0.0)
+    // How far it is into its change, in ms; past its end at rest.
+    let since = fn() {
+      let t = clock.shown(g)
+      if t<=0.0 || t>=1.0 || ui::reduced_motion() { desktop_tokens::icon_work_ms } else { t*desktop_tokens::icon_work_ms }
+    }
+    let arc_at = fn(ms : Double) {
+      let name = now.get()
+      let to = work_mark_arc(name,parts(name).ringed,left.v.arc)
+      let k = if to.1<=to.0 { desktop_tokens::icon_wiped(ms,desktop_tokens::icon_work_lost) } else { desktop_tokens::icon_turned_to(ms,desktop_tokens::icon_work_ring) }
+      icon_morph_mix(left.v.arc,to,k)
+    }
+    let written = fn(ms : Double) {
+      let ringed = parts(now.get()).ringed
+      desktop_tokens::icon_turned_to(ms,if ringed { desktop_tokens::icon_work_mark } else { desktop_tokens::icon_tick_bare })
+    }
+    desktop_tokens::icon_script_turned(g,clock,glyph,desktop_tokens::icon_work_ms,fn() {
+      let ms = signals::untracked(since)
+      let name = signals::untracked(fn() { now.get() })
+      let still = ms>=desktop_tokens::icon_work_ms
+      left.v = signals::untracked(fn() {
+        WorkMarkLeft::{ name,ink:drawn.v,arc:if still { work_mark_arc(name,parts(name).ringed,(0.0,0.0)) } else { arc_at(ms) },written:if still { 1.0 } else { written(ms) } }
+      })
+      now.set(signals::untracked(glyph))
+    })
+    // (its ink is the next state's as soon as that is said, so it waits for the change to set out)
+    let ink = fn() {
+      let next = ink_by()
+      if glyph()!=now.get() { return drawn.v }
+      drawn.v = desktop_tokens::lerp_color(left.v.ink,next,desktop_tokens::icon_turned_to(since(),desktop_tokens::icon_work_ring))
+      drawn.v
+    }
+    let _ = g.shapes(view::Live::By(fn() {
+      let ms = since()
+      let name = now.get()
+      if ms>=desktop_tokens::icon_work_ms { return master(name) }
+      // (another suite, or a solid one: the one is there as the other has gone)
+      if !native() { return master(if ms<desktop_tokens::icon_work_lost.1 { left.v.name } else { name }) }
+      let out : Array[paint::Shape] = []
+      let gone = desktop_tokens::icon_wiped(ms,desktop_tokens::icon_work_wiped)
+      work_mark_part(parts(left.v.name).inner,left.v.written*gone,left.v.written,out)
+      work_mark_part(parts(name).inner,0.0,written(ms),out)
+      out
+    })).tint(view::Live::By(ink))
+    let there = g.memo(fn() {
+      let ms = since()
+      let name = now.get()
+      if ms>=desktop_tokens::icon_work_ms { return name==work_mark_goes }
+      if !native() { return (if ms<desktop_tokens::icon_work_lost.1 { left.v.name } else { name })==work_mark_goes }
+      let (from,to) = arc_at(ms)
+      to-from>0.01
+    })
+    // (it is there all the time, so that nothing is laid out as work begins; unseen it asks for no frame)
+    let _ = g.box(fn(arc : view::View) -> Unit {
+      let _ = arc.over(view::Live::Is(true)).over_logical(view::Live::Is((Some(0.0),None,None,Some(0.0))))
+      let _ = spinner(arc,size~,ink_by=ink,arc=fn() {
+        let ms = since()
+        if ms>=desktop_tokens::icon_work_ms || !native() { (0.0,desktop_tokens::spinner_arc) } else { arc_at(ms) }
+      }).alpha(view::Live::By(fn() { if there() { 1.0 } else { 0.0 } }))
+    })
+  })
+}

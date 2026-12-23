@@ -325,7 +325,7 @@ liquid glass.
 | `focus_w` / `focus_gap` | 2 / 2 | the keyboard focus ring: 2pt wide, 2pt out, concentric, in `Theme::focus`; a gate takes any ring from `focus_w_least` 1.5 that reads Lc 30 on its canvas |
 | `focus_ring_room` | 4 | what a holder that clips leaves round a control for its ring to be whole |
 | `tabs_underline_h` | 2 | the chosen tab's underline |
-| `glyph_stroke` | 1.5 | every glyph's stroke, at every size (`glyph_stroke_semibold` 1.75, `glyph_stroke_thin` 1.25) |
+| `glyph_stroke` | 1.5 | an open-source glyph's stroke, at every size (`glyph_stroke_semibold` 1.75, `glyph_stroke_thin` 1.25); Invar's own is 1.5 at `g_16` and grows with the root of the size |
 
 `Separator` tones: `Rule` (the 1pt rule), `RuleHair`, `Hair` (the 0.5pt full-bleed line of a table), `Cut` (between a
 well's rows). Never two lines together, never a line on a surface's own edge.
@@ -482,11 +482,13 @@ Rules:
 | rows | `row_xs` 24 … `row_xl` 40, read through `Theme::row_h` | 24 a dense inspector's; 28 a menu's, a sidebar's, a tree's; 36 a table's, a list's; 40 a palette's |
 | marks | `mark_24` … `mark_40`, `mark_48`, `mark_56` | what is neither a control nor a row (an avatar, a day, a disc): the same under every density |
 
-- Stroke: `glyph_stroke` 1.5pt at every glyph size (a 24-grid stroke scaled down would draw a hairline at 14).
+- Stroke: `glyph_stroke` 1.5pt at every glyph size in the open-source sets (a 24-grid stroke scaled down would draw a
+  hairline at 14); Invar's own icons are 1.5pt at 16 and their pen grows with the root of the size.
 - Target: `hit(p)` = 24pt on every system (WCAG 2.2 target size); `press_hit` never gives less. A control faded under
   `press_seen_least` 0.5 takes no press; a disabled one is drawn at `press_off_alpha` 0.5.
-- Icons: four open-source sets (`IconStyle::Lucide`, `Tabler`, `Phosphor`, `Remix`), 241 semantic names
-  (`scripts/desktop_icon_map.txt`), one name in every set, Lucide where a set lacks it.
+- Icons: Invar's own set (`IconStyle::Invar`, the default: `docs/invar-icons-spec.md`) and four open-source ones (`Lucide`,
+  `Tabler`, `Phosphor`, `Remix`), 241 semantic names (`scripts/desktop_icon_map.txt`), one name in every set, Lucide
+  where a set lacks it. `IconVariant` turns the corners, the stroke and the fill of Invar's.
 - Optical centring & visual centre of gravity:
   1. **Single glyph, said once** (`Glyph(…, optical=)`, `Optical`): `Off` (default) centres by geometry; `Auto` moves
      the glyph's ink box `OpticalStrength::factor()` of the way from its holder's middle towards where its full
@@ -651,7 +653,8 @@ pub fn default_preset_said() -> desktop_tokens::SuitePreset {
     chart: desktop_tokens::AccentColor::Blue,
     heading: desktop_tokens::HeadingFont::{ font: desktop_tokens::FontChoice::Inter },
     body: desktop_tokens::BodyFont::{ font: desktop_tokens::FontChoice::Inter },
-    icons: desktop_tokens::IconStyle::Lucide,
+    icons: desktop_tokens::IconStyle::Invar,
+    icon_variant: desktop_tokens::IconVariant::default(),
     material: desktop_tokens::SurfaceMaterial::Solid,
     dark: false,
     neutral: desktop_tokens::NeutralChroma::Whisper,
@@ -681,7 +684,7 @@ pub fn default_preset_said() -> desktop_tokens::SuitePreset {
 }
 ```
 
-Its code is `d000tkb`.
+Its code is `d0s0tkr`.
 
 ### 10.1 Styles
 
@@ -720,7 +723,8 @@ Its code is `d000tkb`.
 | `field_style` | 2: `FieldStyle::Outlined`, `Filled` | a text field at rest (§4) |
 | `focus_style` | 2: `FocusRingStyle::Ink`, `Accent` | how a text field shows the keys are in it (§4) |
 | `heading`, `body` | 4 each: `FontChoice::Inter`, `System`, `Mono`, `Brand` | the faces (§5) |
-| `icons` | 4: `Lucide`, `Tabler`, `Phosphor`, `Remix` | the glyph set |
+| `icons` | 5: `IconStyle::Invar`, `Lucide`, `Tabler`, `Phosphor`, `Remix` | the glyph set |
+| `icon_variant` | 30: `IconVariant` of `corner` (`R0Sharp`, `R0Round`, `R1`, `R2`, `R3`), `stroke` (`S1`, `S1_5`, `S2`) and `fill` (`Outlined`, `Filled`) | how Invar's own set is drawn (`R3`, `S1_5`, `Outlined` by default) |
 | `material` | 2: `Solid`, `LiquidGlass` | floating chrome solid or glass (§11; `Frosted` is a subtree's alone, coded `Solid`) |
 | `metrics` | 5: `MetricsProfile::Standard`, `DesignTool`, `Workspace`, `Media`, `Dense` | what its chrome is measured by (`Theme::metrics`, §9.1) |
 | `scrim_tone` | 2: `ScrimTone::Dim`, `Soft` | the scrim under every modal surface: the theme's dimming, or a cool light grey (§3) |
@@ -777,7 +781,7 @@ A preset is written as a code (`encode` / `decode`) and as the Pion that makes i
 suite, not the look: light or dark is the person's.
 
 - A preset the first code can say whole (every later choice at its default, no brand, no brand face) keeps its
-  7-character `d` code: the tag `d`, five base-36 digits and one check digit. There are 1 306 368 of them
+  7-character `d` code: the tag `d`, five base-36 digits and one check digit. There are 1 632 960 of them
   (`preset_count()`).
 - One the second code can say whole (every choice past the contrast at its default, no brand ink) keeps its `e` code:
   the tag `e`, six base-36 digits and a check digit, and where it has a brand colour `.` followed by 6 hex digits for
@@ -796,6 +800,10 @@ suite, not the look: light or dark is the person's.
   (`canvas_tones_g`, frozen) or past the default scrim, density or body weight an `i` code (13 characters: the `h` code's places,
   the canvas tone counted over all seven, then the scrim tone, the density and the body weight, the most significant, so
   an `i` code written before those two were counted, `i04z8ofi80tke`, reads as it did; its colours as a `g` code's).
+- Past the default `icon_variant`, a `j` code (14 characters: the `i` code's places, then the variant, the most
+  significant, its colours as a `g` code's): `j1hxrz7l7k0tkc` is the default with Invar's icons cut square.
+- The icon set counts in every one of them: the four open-source sets in the place they always had, Invar's in a block
+  above every other place, so a code written before it reads as the set it said (`d000tkb` is the default with `Lucide`).
 - Every code ever written reads as it did: a `d` code reads every later choice at its default, an `e` code every
   choice past its own. `encode` writes the shortest that says the preset whole.
 - The check digit (a Damm fold) catches every single-character error and every adjacent swap; `decode` gives `None`
@@ -823,7 +831,7 @@ import "desktop_tokens"
 import "signals"
 import "view"
 
-///| The codes of the default preset and of one led by a brand: `("d000tkb", "e4ydctka.5b5bd6")`.
+///| The codes of the default preset and of one led by a brand: `("d0s0tkr", "end1ctkf.5b5bd6")`.
 pub fn preset_codes() -> (String, String) {
   let led = desktop_tokens::SuitePreset::default().with_brand(0x5B5BD6FFL).with_cta(desktop_tokens::CtaSource::Accent)
   (desktop_tokens::SuitePreset::default().encode(), led.encode())

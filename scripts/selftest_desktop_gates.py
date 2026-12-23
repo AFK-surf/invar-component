@@ -822,9 +822,500 @@ def test_gates_cli():
         assert r.returncode == 2, f"expected exit 2 for {args}, got {r.returncode}: {r.stderr}"
 
 
+def test_icon_ir():
+    import check_icon_ir
+    data, engine, n = check_icon_ir.inputs()
+    assert not list(check_icon_ir.issues(data,engine,n))
+    for arm in ('"link" | "chat"', '"chat" |\n      "link"', '_'):
+        stub = f'pub fn icon_motion(name: String) {{\n  match name {{\n    {arm} => Still\n    "link" => StateMorph\n  }}\n}}'
+        assert 'icon_motion: unreachable action link' in check_icon_ir.shadowed_actions(stub)
+    for tail, error in [('if mode == 8 {}', 'drawing dispatch'),
+                        ('match id { 12 => 1 }', 'drawing dispatch'),
+                        ('let x=9.46875', 'coordinate in evaluator: 9.46875'),
+                        ('let p=[1.0,2.0,3.0]', 'embedded geometry')]:
+        assert error in check_icon_ir.issues(data,engine+'\n'+tail,n)
+    paired='pub fn icon_gesture(name : String) {\n  match icon_outlined(name) {\n    "bell" => Dip\n    "bell-filled" => Dip\n  }\n}'
+    assert list(check_icon_ir.shadowed_actions(paired))==["icon_gesture: unreachable action bell-filled"]
+    motion='pub fn icon_motion(name : String) {\n  "bell" => Script\n}'
+    gesture='pub fn icon_gesture(name : String) {\n  "bell" | "ghost" => Dip\n}'
+    assert list(check_icon_ir.stray_gestures(motion,gesture,["bell"]))==["icon_gesture: no icon called ghost","icon_gesture: bell already has a scene"]
+    assert 'rail budget' in check_icon_ir.issues(data,engine,check_icon_ir.LIMIT_POINTS+1)
+    assert 'source budget' in check_icon_ir.issues(' '*(check_icon_ir.LIMIT_BYTES+1),engine,n)
+    assert 'stale drawing stream' in check_icon_ir.issues(data+' ',engine,n)
+
+
+def test_icon_list():
+    import check_icon_ir
+    import gen_invar_icons as gen
+    import icon_catalog as catalog
+    head='[Food] lemon\n'
+    icons=lambda text: catalog.read(text).icons
+    rows=icons(head+'# fruit\nlemon  2026-01  citrus sour\nheart*  2026-02\n')
+    assert catalog.names(rows)==['lemon','heart','heart-filled'] and rows[0].words==('citrus','sour')
+    # The set as it began is not news, and neither is the month before the last.
+    assert catalog.latest(rows)==['heart'] and not catalog.latest(rows[:1])
+    for text,why in {
+        'lemon 2026-01':'stands in no category',
+        head+'lemon 2026-01\nlemon 2026-01':'there already',
+        head+'lemon-filled 2026-01':'write `lemon*`',
+        head+'lemon 2026-13':'is not `name',
+        head+'Lemon 2026-01':'is not `name',
+        head+'lemon':'is not `name',
+        head+'lemon 2026-01 lemon':'search word',
+        head+'lemon 2026-01 sour sour':'search word',
+        head+'lemon 2026-01\n'+head:'is there twice',
+        '[Food]\nlemon 2026-01':'is not `[Category] icon`',
+        head+'heart 2026-01':'none of its icons',
+    }.items():
+        try: catalog.read(text)
+        except ValueError as e: assert why in str(e), (text,str(e))
+        else: raise AssertionError(text)
+    # A renamed icon is a lost one, and so is a solid name that is no longer given.
+    assert catalog.gone(icons(head+'lemon 2026-01\nheart 2026-02'),rows)==['heart-filled']
+    now=gen.browsing()
+    assert not list(check_icon_ir.listed(now)) and not list(check_icon_ir.listed(now,gen.CATALOG))
+    assert 'stale list' in ' '.join(check_icon_ir.listed(now+' '))
+    assert 'lemon-pie: a public name' in ' '.join(check_icon_ir.listed(now,icons('[Food] lemon-pie\nlemon-pie 2026-01')))
+
+
+def test_icon_craft():
+    import gen_invar_icons as gen
+    import icon_quality as quality
+    for name,g in gen.masters().items():
+        assert not quality.craft(name,g), name
+    frame=[(1,1),(15,1),(15,15),(1,15)]
+    red={
+        "hard corner":[("B",0,4,frame)],
+        "no counter, draw it solid":[("B",0,4,[(1,1),(4,1),(4,15),(1,15)])],
+        "no counter, draw a solid dot":[("C",0,0,[(8,8),(1.75,0)])],
+        "dot radius":[("K",0,0,[(8,8),(.5,0)])],
+        "marks, at most":[("L",0,0,[(1.75,y),(14.25,y)]) for y in range(2,9)],
+    }
+    for message,parts in red.items():
+        assert any(message in e for e in quality.craft("probe",dict(parts=parts))), message
+    assert not quality.craft("probe",dict(parts=[("B",0,14,frame)]))
+    # A divider that reaches a wall is a seam. A mark in the open is not.
+    plate=("B",0,14,frame)
+    assert not gen.interior_run(("G",0,0,[(6,2),(6,14)]),[plate])
+    assert gen.interior_run(("G",0,0,[(6,8),(10,8)]),[plate])
+    diamond=("B",0,8,[(8,1),(15,8),(8,15),(1,8)])
+    assert not gen.interior_run(("G",0,0,[(5,5),(11,11)]),[diamond])
+
+
+def test_icon_cut():
+    import gen_invar_icons as gen
+    import icon_geom as geo
+    import icon_quality as quality
+    for name,g in gen.masters().items():
+        assert not quality.cut(name,g), name
+    assert set(quality.CORNERS) <= set(gen.masters())
+    square=[(1,1),(15,1),(15,15),(1,15)]
+    probe=lambda op,pts: " ".join(quality.cut("probe",dict(parts=[(op,0,0,pts)])))
+    assert not probe("V",geo.fillet_chain(square,2.5,True))
+    assert "ladder" in probe("V",geo.fillet_chain(square,2.6,True))
+    assert "ladder" in probe("C",[(8,8),(6.9,0)])
+    assert "tangent" in probe("U",geo.chain(geo.circle_arc(8,8,3,180,270),geo.line((8,5),(12,6))))
+    # Half a disc has two points where its flat side meets the round one, and no name is excused from easing them.
+    from icon_cut import box, common, disc, ease, plates
+    half=common(disc(7.5,8,3.75),box(7.5,0,16,16,0))
+    states=[n for n in gen.masters() if n.startswith("status-")]
+    refused=lambda shape: [n for n in states if n!="status-alert" and quality.cut(n,dict(parts=list(plates(1,shape))))]
+    assert "status-busy" in refused(half) and "status-stalled" in refused(half)
+    assert not refused(ease(half,.5))
+    # A polygon of true corners is a drawing. One of shallow turns fakes a round.
+    ring=lambda n,r: [geo.polar(8,8,r(i),360*i/n) for i in range(n)]
+    built=lambda pts: quality.construction("probe",dict(parts=[("B",0,3,pts)]))["violations"]
+    assert built(ring(16,lambda i:7)) and built(ring(24,lambda i:7-i%3*.1))
+    # A wheel with square teeth is one, too: four corners a tooth, and all of them real.
+    cog=[geo.polar(8,8,r,60*i+a) for i in range(6) for r,a in ((5.25,-27),(7,-16),(7,16),(5.25,27))]
+    assert not built(cog)
+    # Wheels on a belt join on tangents, whether they turn the same way or not.
+    left,right=(4.5,5,3.5),(11.5,5,3.5)
+    notch=geo.valley(left[:2],3.5,right[:2],3.5,.75,-1)
+    assert notch[1] < 5
+    assert not probe("V",geo.belt(left,(*notch,-.75),right,(8,13.5,1)))
+    try:
+        geo.belt((8,8,5),(8,9,1),(3,3,1))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a wheel inside another has no common tangent")
+
+
+def test_icon_plates():
+    from math import dist
+    import icon_cut as ic
+    import icon_geom as geo
+    import icon_quality as quality
+
+    near=lambda a,b: abs(a-b) < 1e-6
+    on=lambda p,c,r: near(dist(p,c),r)
+    # A bite is a circle, and what is left are still arcs of the two circles.
+    bitten=ic.cut(ic.disc(8,8,7),ic.disc(14,3,3))
+    assert len(bitten)==1 and near(sum(map(ic.area,bitten+ic.common(ic.disc(8,8,7),ic.disc(14,3,3)))),
+                                   ic.area(ic.disc(8,8,7)[0]))
+    assert all(on(p,(8,8),7) or on(p,(14,3),3) for s in bitten[0] for p in (ic.first(s),ic.last(s)))
+    # A halo is even: the edge of a grown disc stands one unit off all round.
+    assert all(on(ic.first(s),(8,8),4) for s in ic.grow(ic.disc(8,8,3))[0])
+    # Taking the corners off leaves rounds of the ladder and tangent joints.
+    eased=ic.plates(0,ic.ease(bitten,.5))
+    assert not quality.cut("probe",dict(parts=list(eased)))
+    assert ic.inside(ic.disc(8,8,3),(8,8)) and not ic.inside(ic.disc(8,8,3),(12,8))
+    # A corner steps down the ladder to fit, and a plate under a quarter is refused.
+    assert {s[2] for s in ic.ease(ic.box(1,1,3,3,0),2)[0] if s[0]=="A"}=={1}
+    try:
+        ic.ease(ic.box(1,1,1.4,1.4,0))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a corner off the ladder")
+
+    # A line that shares an edge with the plate under it antialiases that row twice.
+    seam=lambda y: quality.seam(dict(parts=[*ic.plates(0,ic.box(1,4,12,12)),("L",0,0,[(6,y),(14,y)])],solid=[]))
+    assert seam(11.25) and not seam(11.) and not seam(12.75)
+    # A full square is a unit smaller than a circle, and nothing is a miniature.
+    stature=lambda shape: quality.stature("probe",dict(parts=list(ic.shell(0,shape))))
+    assert stature(ic.box(1,1,15,15,2)) and not stature(ic.box(1.5,1.5,14.5,14.5,2))
+    assert not stature(ic.disc(8,8,7)) and stature(ic.disc(8,8,6))
+    # The outline of an object is not its solid.
+    slab=lambda shape: quality.slab("probe",dict(parts=list(ic.plates(0,shape))))
+    assert slab(ic.box(2,2,14,14)) and not slab(ic.box(1,5,15,10)) and not slab(ic.cut(ic.box(2,2,14,14),ic.disc(8,8,4)))
+    # A struck icon keeps at every pen what the usual one leaves beside the strike, and no dot is cut in two.
+    struck=lambda *row: quality.struck(dict(parts=[row,ic.SLASH]))
+    assert struck("K",0,0,[(8,8),(1.75,0)]) and struck("E",0,0,[(8,6),(4.5,4.5),(0,3.1416)])
+    assert not struck("E",0,0,[(8,6),(5.25,5.25),(0,3.1416)])
+    # No part of a mark is thinner beside a heavy pen.
+    mark=lambda wide,dot: quality.thicker(dict(parts=[("I",1,wide,[(8,6),(8,8)]*3),("O",1,0,[(8,11),(1,0),(8,11),(dot,0)])],solid=[]))
+    assert mark(1.25,1) and mark(1.5,.75) and not mark(1.5,1)
+    # What goes round stays in the box, the arms of its head too.
+    head=lambda x,y,a: quality.orbit(dict(parts=[("L",0,0,[(x-a,y),(x,y),(x,y-a)])],pivots=[]))
+    assert head(13,4.25,2.5) and not head(11.7,4.3,2.25)
+    # An arrow head has white in its mouth. On a ring that bends into it one side is narrower than the other.
+    arrow=lambda reach,way=0: quality.heads(dict(parts=[("L",0,0,[(2,8),(13.6,8)]),("L",0,0,geo.arrowhead((14.25,8),way,reach))]))
+    assert arrow(2) and not arrow(2.5) and not arrow(1.5,180)
+    # Its line stops before the tip: a square end at the tip pokes out beside the point.
+    assert "square" in quality.heads(dict(parts=[("L",0,0,[(2,8),(14.25,8)]),("L",0,0,geo.arrowhead((14.25,8),0))]))[0]
+    ring=geo.circle_arc(8,8,6.25,36,315)
+    bent=("L",0,0,geo.arrowhead(ring[-1],45,3.5/2**.5))
+    assert quality.heads(dict(parts=[("U",0,0,ring),bent])) and not quality.heads(dict(parts=[(op,0,0,p) for op,p in zip("US",geo.round_arrow())]))
+    # A strike that passes near the corner of a box finds no crumb there: the walls end where they meet.
+    box=("B",0,10,[(1,3.5),(15,3.5),(15,14),(1,14)])
+    assert not quality.struck(dict(parts=[box,("X",0,1.,[(2.875,1.875),(13.625,12.625)])]))
+
+    probe=lambda *shapes: " ".join(quality.air(dict(parts=list(ic.plates(0,*shapes)),solid=[])))
+    left=ic.box(1,1,7,15)
+    assert not probe(left,ic.box(8,1,15,15))
+    assert "between two plates" in probe(left,ic.box(7.5,1,15,15))
+    assert "overlap" in probe(left,ic.box(6,3,15,13))
+    assert not probe(ic.box(1,1,15,15),ic.disc(8,8,3))
+    # A mark joins its frame or keeps three quarters clear of it. It never grazes.
+    framed=lambda y: " ".join(quality.air(dict(parts=[*ic.shell(0,ic.box(1,1,15,15)),*ic.plates(1,ic.disc(8,y,1))],solid=[])))
+    assert not framed(4.25) and not framed(3)
+    assert "a mark and its frame" in framed(3.75)
+
+    # A hole that a solid was cut with belongs to the part whose mark lies in it, and the rim of the plate to nobody.
+    face=ic.disc(8,8,7)
+    eyes,mouth=[ic.disc(5.5,6.5,1),ic.disc(10.5,6.5,1)],ic.box(5,10,11,12,1)
+    drawing=dict(parts=[*ic.shell(0,face),*ic.plates(1,*eyes),*ic.plates(2,mouth)],hidden=(),
+                 solid=ic.plates(0,ic.cut(face,*eyes,mouth)))
+    whose=lambda rows: sorted(part for _,part,_,_ in rows)
+    assert whose(drawing["solid"])==[0]*4 and whose(quality.owned(drawing))==[0,1,1,2]
+    # A part that is not there at rest owns nothing, and neither does a mark beside the hole.
+    assert whose(quality.owned(dict(drawing,hidden=(1,))))==[0,0,0,2]
+    beside=dict(drawing,parts=[*ic.shell(0,face),*ic.plates(1,ic.disc(8,3.5,1))])
+    assert whose(quality.owned(beside))==[0]*4
+
+
+def test_icon_ends():
+    import icon_cut as ic
+    import icon_geom as geo
+    import icon_place
+    from icon_place import held
+    import icon_quality as quality
+    from check_icon_ir import loose_hinges
+
+    drawn=lambda *parts,solid=(),pivots=((8,8),): dict(parts=list(parts),solid=list(solid),pivots=list(pivots))
+    # Two things that do not touch are three quarters apart, whatever draws them.
+    slit=lambda y: quality.stand(drawn(ic.pen((2,4),(14,4)),ic.pen((2,y),(14,y))))
+    assert slit(6) and not slit(6.25) and not slit(5)
+    # Ink ends in a circle, and a sharp corner takes a larger one by itself.
+    wedge=lambda r: quality.tips(drawn(*ic.plates(0,ic.poly([(2,7),(14,8),(2,9)],r))))
+    assert not wedge(.25) and "ends in a point" in quality.tips(drawn(("P",0,0,_closed([(2,7),(14,8),(2,9)]))))[0]
+    assert quality.specks("probe",drawn(*ic.plates(0,ic.disc(8,8,.5)))) and not quality.specks("probe",drawn(*ic.plates(0,ic.disc(8,8,.75))))
+    # A cross of 2.5 units is a blot at 12 px, one of 3.5 has white between its arms.
+    for reach, failed in ((1.25, True), (1.75, False)):
+        cross = [("L",0,0,[(12-reach,12-s*reach),(12+reach,12+s*reach)]) for s in (1,-1)]
+        assert bool(quality.badges("probe",drawn(*cross)))==failed
+    # One pen. The same line is wide as ink and narrow as a cut, whatever was done to it before.
+    rule,hoop=ic.bar((4,8),(12,8)),ic.ring(8,8,4)
+    for line in (rule,hoop,ic.arc(8,8,3,0,90),ic.turn(rule,30),ic.mirror(rule)):
+        assert not quality.weight(drawn(*ic.plates(0,line)))
+        assert quality.weight(drawn(*ic.plates(0,list(line))))
+    plus,cross=ic.join(rule,ic.bar((8,4),(8,12))),ic.join(ic.disc(8,8,3),ic.bar((8,2),(8,14)))
+    span=lambda shape: max(q[0]-p[0] for loop in shape for s in loop if s[0]=="A" for p,q in [sorted((ic.first(s),ic.last(s)))])
+    assert abs(span(plus)-1)<.01 and abs(span(ic.inked(plus))-1.5)<.01
+    assert any(s[0]=="A" and abs(s[2]-.75)<1e-6 for loop in cross for s in loop)
+    slot=ic.cut(ic.box(2,2,14,14),rule)
+    assert {s[2] for s in slot[1] if s[0]=="A"}=={.5} and quality.weight(drawn(*ic.plates(0,ic.bar((4,8),(12,8),1.))))
+    assert not quality.weight(drawn(*ic.plates(0,ic.box(2,2,4,4),ic.box(6,6,7.5,7.5))))
+    # A line keeps its axes for the pen, so it is as bold or as light as the setting.
+    assert [op for op,*_ in ic.plates(0,ic.shift(ic.turn(rule,30),1),hoop,ic.disc(8,8,1))]==["L","U","P"]
+    assert ic.plates(0,rule)[0][3]==[(4.75,8),(11.25,8)] and ic.plates(0,ic.cut(rule,ic.disc(8,8,1)))[0][0]=="P"
+    # A line stops inside the wall it meets, or its end is a bump on the outside.
+    wall=ic.shell(0,ic.box(2,2,14,14))
+    assert quality.pokes(drawn(*wall,("G",0,0,[(8,2.25),(8,13)])))
+    assert not quality.pokes(drawn(*wall,("G",0,0,[(8,3),(8,13)]))) and not quality.pokes(drawn(*wall,("L",0,0,[(8,1),(8,13)])))
+    # A line drawn a little short or a little deep is brought to its place in the wall.
+    for run,ends in (([(8,2.25),(8,13.75)],[(8,3),(8,13)]),([(8,1),(8,2.75)],[(8,1),(8,2.5)]),([(4,8),(12,8)],[(3,8),(13,8)]),([(6,8),(10,8)],[(6,8),(10,8)])):
+        got=held([*wall,("L",0,0,run)])[-1][3]
+        assert all(abs(p-q)<.01 for a,b in zip(got,ends) for p,q in zip(a,b)),got
+    # One that comes from outside and looks out as a nub in the white goes back. A short tick across the wall stays.
+    for run,end,bad in (([(8,-1),(8,4)],2.5,True),([(8,1),(8,3.5)],3.5,False),([(8,-1),(8,6)],6,False)):
+        line=("L",0,0,run)
+        assert bool(quality.pokes(drawn(*wall,line)))==bad
+        assert abs(held([*wall,line])[-1][3][-1][1]-end)<.01,held([*wall,line])[-1]
+    # The wall is measured as it is drawn. A line that comes to it slanting goes further in, or it leaves a nick.
+    roof=ic.shell(0,ic.poly([(8,1),(15,14),(1,14)],[.75,.75,.75]))
+    ends=[held([*frame,("L",0,0,[(8,9),(12.4,9)])])[-1][3][-1][0] for frame in (roof,)]
+    assert 11.4<ends[0]<12 and not quality.pokes(drawn(*roof,("L",0,0,[(8,9),(ends[0],9)]))),ends
+    assert quality.pokes(drawn(*roof,("L",0,0,[(8,9),(ends[0]+.6,9)])))
+    # Two plates that lie on each other in part cancel out where they meet. One inside the other is a hole on purpose.
+    disc=lambda x,r: ic.plates(0,ic.disc(x,8,r))
+    for other,part,bad in ((disc(10,4),0,True),(disc(6,1),0,False),(disc(13,1),0,False),(ic.plates(1,ic.disc(10,8,4)),1,False)):
+        assert bool(quality.clash(drawn(*disc(6,4),*other)))==bad,(other[0][3][0],part)
+    # What rocks has one hinge, what moves a mark has a mark, and a mark that swells has room.
+    said=lambda word,drawing: list(loose_hinges(f'pub fn icon_gesture(name) {{\n    "probe" => {word}\n}}',{"probe":drawing}))
+    body,mark=ic.shell(0,ic.box(2,2,14,14)),lambda r: ic.plates(1,ic.disc(8,8,r))
+    assert said("Rock",drawn(*body,pivots=[(8,2),(8,14)])) and not said("Rock",drawn(*body,pivots=[(8,2)]))
+    assert "without a hinge" in said("Rock",drawn(*body,pivots=()))[0]
+    assert said("Slosh",drawn(*body)) and not said("Slosh",drawn(*body,*mark(2)))
+    # What turns once and stays turned looks as it did, or the last frame is another drawing.
+    long=ic.shell(0,ic.box(2,4,14,12))
+    assert "beside itself" in said("Twist",drawn(*long))[0] and not said("Twist",drawn(*body))
+    assert not said("Spin(180.0)",drawn(*long))
+    # The renderer pulls a rounded wheel back to the reach of its points, so it is measured as it is drawn.
+    teeth=[p for a in range(0,360,60) for p in geo.spin(((6,2.75),(6,1),(10,1),(10,2.75)),a)]
+    assert "beside itself" in said("Spin(120.0)",drawn(("B",0,3,teeth)))[0] and not said("Spin(120.0)",drawn(("B",0,3,geo.reaching(teeth,3))))
+    assert "its hinge" in said("Spin(180.0)",drawn(*long,pivots=[(8,8.04)]))[0]
+    assert said("Pulse",drawn(*body,*mark(3.75))) and not said("Pulse",drawn(*body,*mark(2.5)))
+    # A line on an object is carved out of the body, and drawn with the pen where there is none.
+    kinds=[op for op,*_ in quality.carved([*body,("G",0,0,[(5,8),(11,8)]),("G",0,0,[(0,1),(0,15)])])]
+    assert kinds==["V","G","L"]
+    # A drawing stands where the eye finds its middle, at most one unit from where it was drawn.
+    low=drawn(*ic.shell(0,ic.box(2,3.5,14,15)))
+    seat=icon_place.placed(low)
+    assert icon_place.offset(low)[1]==(0,-1) and icon_place.offset(seat)[1]==(0,0)
+    assert seat["pivots"]==[(8,7)]
+    # One drawn half off the canvas comes back in, though its far edge is still outside after a step.
+    lost=drawn(*ic.shell(0,ic.box(-1,1.5,12,14.5)))
+    assert icon_place.offset(lost)[1]==(2.5,0)
+
+
+def _closed(points):
+    from icon_geom import line,chain
+    return chain(*[line(a,b) for a,b in zip(points,points[1:]+points[:1])],closed=True)
+
+
+def test_icon_classification():
+    import check_icon_similarity as similarity
+    import gen_invar_icons as gen
+
+    frame = ("B",0,0,[(1,1),(15,1),(15,15),(1,15)])
+    free = ("G",1,0,[(5,8),(11,8)])
+    joined = ("G",1,0,[(2,8),(11,8)])
+    assert gen.interior_run(free,[frame,free])
+    assert not gen.interior_run(joined,[frame,joined])
+    assert not gen.interior_run(free,[free])
+    rows = [dict(name=n,private=".85",oss=".50",generic="False",bucket="other",
+                 construction="original",passed="False") for n in gen.names()]
+    checked = similarity.triage(rows)
+    for row in checked:
+        assert row["raw_generic"]=="False" and row["raw_bucket"]=="other"
+        assert row["raw_construction"]=="original" and row["raw_passed"]=="False"
+        assert not row["passed"] and row["private"]==".85"
+        exempt = row["name"].removesuffix("-filled") in ("info","diff","status-online","history","clock","status-alert")
+        assert row["feature_pending"] != exempt and not row["review_required"]
+        assert (row["bucket"]=="spec-primitive") == exempt
+    # The name alone cannot grant an exception.
+    dial = ("C",0,0,[(8,8),(7,0)])
+    for endpoint in [(9.65,7.05), (11.3,9.9), (8,8)]:
+        hands = [("G",1,0,[(8,8),endpoint]),("G",2,0,[(8,8),(8,5)])]
+        assert not similarity.constrained("clock",dict(parts=[dial,*hands]))
+    assert not similarity.constrained("info",dict(parts=[frame,free]))
+    assert not similarity.constrained("diff",dict(parts=[free]*3))
+    try:
+        similarity.triage(rows[:-1])
+        raise AssertionError("incomplete raster audit accepted")
+    except ValueError:
+        pass
+
+
+def test_circle_construction():
+    import math
+    from unittest.mock import patch
+    import gen_invar_icons as gen
+    import icon_geom as geom
+    import icon_quality as quality
+
+    def check(path):
+        assert len(path)%3 == 1
+        for i in range(0,len(path)-1,3):
+            assert quality.cubic_kind(path[i:i+4]) in ("circle", "line")
+            if i or path[0]==path[-1]:
+                prev = path[i-1] if i else path[-2]
+                u = quality._sub(path[i],prev)
+                v = quality._sub(path[i+1],path[i])
+                assert abs(quality._cross(u,v))<1e-8 and quality._dot(u,v)>0
+
+    for sweep in (-360,-125,45,90,180,270,360):
+        check(geom.circle_arc(8,8,4,30,30+sweep))
+    check(geom.stadium((4,4),(9,10),2))
+    check(geom.four_circle_star(8,8,7,.5))
+    check(geom.gear_from_circles(8,8,6,7.1,5.6,1.25,2.3))
+    check(geom.fillet_chain([(0,0),(0,4),(4,4),(4,0)],2,True))
+    check(geom.fillet_chain([(0,0),(3,4),(6,4),(7,2)],[.7,1]))
+    check(geom.concentric_clip(8,8,3,4))
+    check(geom.concentric_clip(8,8,2.5,3.25,outer_end=3.75))
+    shell = geom.gear_from_circles(8,8,6,7.1,5.78,1.12,2.12)
+    assert len(shell)==73 and geom.clockwise_shell(shell[::-1])==shell
+    drawings = gen.masters()
+    with patch.object(gen, "masters", return_value=drawings):
+        for kind in ("V", "P"):
+            drawings["settings"]["parts"] = [(kind,0,0,shell)]
+            forward = gen.compile_library()
+            drawings["settings"]["parts"] = [(kind,0,0,shell[::-1])]
+            assert gen.compile_library() == forward
+    for angle in (0,90,180,270):
+        symmetric = geom.ellipse_arc(8,8,6,2,angle-45,angle+45)
+        assert quality.cubic_kind(symmetric,True)=="ellipse"
+    for side in (-1,1):
+        p, angle = geom.circle_circle_intersect((0,0),5,(6,0),5,side)
+        assert math.dist(p,(3,4*side))<1e-8 and 73<angle<74
+        t = geom.circle_line_tangent((0,0),3,(5,0),side)
+        assert math.isclose(math.dist(t,(5,0)),4)
+        for inner in (False,True):
+            a,b = geom.two_circle_tangent((0,0),2,(7,0),1,side,inner=inner)
+            assert abs(quality._dot(a,quality._sub(b,a)))<1e-8
+            assert math.isclose(math.dist((7,0),b),1)
+            assert (a[1]*b[1]<0)==inner
+
+    for fn,args in [(geom.circle_arc,(0,0,0,0,45)),
+                    (geom.clockwise_shell, ([(0,0)]*4,)),
+                    (geom.clockwise_shell, (geom.circle_arc(8,8,6,0,90),)),
+                    (geom.circle_line_tangent,((0,0),3,(1,0),1)),
+                    (geom.two_circle_tangent,((0,0),3,(1,0),1,1)),
+                    (geom.circle_circle_intersect,((0,0),3,(8,0),2,1)),
+                    (geom.fillet_chain,([(0,0),(0,1),(1,1)],2))]:
+        try:
+            fn(*args)
+        except ValueError:
+            continue
+        raise AssertionError("invalid construction accepted")
+
+    arc = geom.ellipse_arc(8,8,6,2,20,90)
+    for op in "VUTPFQ":
+        sample = dict(parts=[(op,0,0,arc)])
+        assert quality.construction("other",sample)["violations"]==1
+        assert quality.construction("database",sample)["violations"]==0
+    assert quality.cubic_kind([(0,0),(1,1),(2,-1),(3,0)])=="inflection"
+    assert quality.cubic_kind([(0,0),(1,0),(-1,0),(3,0)])=="backtracking"
+    assert quality.cubic_kind([(0,0)]*4)=="degenerate"
+    for h in (.1,.8):
+        assert "kappa=" in quality.cubic_kind([(1,0),(1,h),(h,1),(0,1)])
+    polygon = [geom.polar(8,8,6,t) for t in range(0,180,15)]
+    for op in "BL":
+        assert quality.construction("sample",dict(parts=[(op,0,0,polygon)]))["violations"]==1
+
+
+def test_icon_quality():
+    import icon_quality as quality
+    import check_icon_similarity as similarity
+    import gen_invar_icons as gen
+
+    assert quality.contact_errors("git-branch",[12,12,30],set())
+    assert not quality.contact_errors("git-branch",[54],set())
+    for d in (.3,1.,1.5):
+        errors = quality.contact_errors("git-branch",[12,30],set(),[(0,1,d)])
+        assert any("open seam" in e for e in errors)
+    assert not quality.contact_errors("lock",[35,1],{1},[(0,1,.75)])
+    assert quality.contact_errors("printer",[40,50],set())
+    assert not quality.contact_errors("archive",[57,5],set())
+    assert quality.contact_errors("other",[10,1.9],set())
+    assert not quality.contact_errors("other",[10,1.9],{1})
+    sample = dict(hero=True, name="x", base="x", pixels_ok=True, contact_ok=True,
+                  g1_ok=True, distinct_ok=True, gap_ok=True, stroke=1.5, corner="R3",
+                  raw_gap=True, joint_samples=0, gap_policy="pass")
+    assert quality.review_findings(sample)==dict(failed="", blocking="", advisory="")
+    for key in ("contact","g1","distinct","pixels"):
+        assert quality.review_findings({**sample,key+"_ok":False})["blocking"]==key
+    heavy = dict(sample, hero=False, stroke=2, raw_gap=False, joint_samples=3)
+    assert quality.review_findings(heavy)==dict(failed="", blocking="", advisory="gap")
+    sharp = dict(sample, hero=False, corner="R0Sharp", gap_ok=False, gap_policy="block")
+    assert quality.review_findings(sharp)==dict(failed="gap", blocking="", advisory="gap")
+    assert quality.review_findings(dict(sharp,pixels_ok=False))["blocking"]=="pixels"
+    assert quality.gap_policy(1.5,False,.3)=="block"
+    assert quality.gap_policy(2,False,.5)=="warn"
+    assert quality.gap_policy(2,False,None)=="warn"
+    assert quality.gap_policy(2,False,128/255)=="block"
+    assert quality.gap_policy(2,True,.9)=="pass"
+    for a,b in [("more","more-horizontal"),("git-pr","git-pull-request"),("check-circle","status-done"),("archive","status-archive")]:
+        hit, = quality.collisions({a:31,b:31})
+        assert hit["identical"] and hit["alias"] == (a!="archive")
+    assert not list(quality.collisions({"a":1023,"b":511}))
+    assert list(quality.collisions({"a":2047,"b":1023}))
+    assert gen.KINDS["F"] == ("Cubic","open-outline-closed-fill")
+    hit, = quality.collisions({"refresh":31,"rotate-cw":31})
+    hits = [dict(hit,size=pt,scale=scale) for pt in (16,20,24) for scale in ("1x","4x")]
+    quality.classify_collisions(hits)
+    assert all(h["policy"]=="block" for h in hits)
+    hits[0]["identical"]=False
+    quality.classify_collisions(hits)
+    assert all(h["policy"]=="warn" for h in hits)
+    line = ([(0,0),(4,0)],False)
+    for dy,angle,failed in [(0,0,False),(.5,0,True),(0,.5,True),(0,.2,False)]:
+        curve = ([(4,dy),(5,dy+angle),(6,dy+2*angle),(7,1)],False)
+        assert bool(quality.continuity("undo-dot",[line,curve]))==failed
+    frame = ("B",0,0,[(1,1),(15,1),(15,15),(1,15)])
+    dot = ("K",0,0,[(8,8),(1,0)])
+    assert gen.dotted_frame([frame,dot])
+    upper = ("B",0,0,[(1,1),(15,1),(15,6),(1,6)])
+    lower = ("B",0,0,[(1,7),(15,7),(15,15),(1,15)])
+    assert gen.dotted_frame([upper,lower,dot])
+    assert not gen.dotted_frame([upper,frame,dot])
+    assert not gen.dotted_frame([upper,dot,lower])
+    assert not gen.dotted_frame([upper,lower,("X",0,0,[(1,1),(15,15)]),dot])
+    assert not gen.dotted_frame([frame,dot,("U",0,0,[(3,3),(4,4)])])
+    rows = [dict(name=n,private=".85",oss=".50",generic="False",bucket="other",
+                 construction="original",passed="False") for n in gen.names()]
+    data = {r["name"]:r for r in rows}
+    for n in ("archive","archive-filled","server","checkpoint"):
+        for lib in similarity.LIBRARIES:
+            data[n][lib] = ".51"
+            data[n][lib+"_key"] = "outline/archive"
+    data["archive"]["remixicon_key"]="unrelated"
+    data["archive-filled"]["phosphor_key"]="unrelated"
+    data["archive-filled"]["remixicon_key"]="unrelated"
+    data["server"]["private_feature"]="distinctive nonstandard detail"
+    data["checkpoint"].update(private_feature="another detail",tabler=".80")
+    similarity.triage(rows)
+    assert data["archive"]["convention"] and not data["archive"]["review_required"]
+    assert not data["archive-filled"]["convention"] and data["archive-filled"]["feature_pending"]
+    assert data["server"]["review_required"] and not data["checkpoint"]["review_required"]
+    assert data["checkpoint"]["oss_max"]==.80 and data["checkpoint"]["raw_oss"]==".50"
+
+
 def main():
     tests = [
         ("clean baseline", test_clean_baseline),
+        ("icon budget and primitives", test_icon_ir),
+        ("icon list", test_icon_list),
+        ("icon craft", test_icon_craft),
+        ("icon circle cut", test_icon_cut),
+        ("icon plates and air", test_icon_plates),
+        ("icon ends, hinges and seats", test_icon_ends),
+        ("circle construction and curve diagnostics", test_circle_construction),
+        ("icon construction and raw similarity", test_icon_classification),
+        ("icon joints, gaps, duplicate masks, G1 and reference evidence", test_icon_quality),
         ("layer painting & comments", test_layer_painting_and_comments),
         ("layer direction (atom/molecule/tokens)", test_layer_direction),
         ("layer ratchet", test_layer_ratchet),

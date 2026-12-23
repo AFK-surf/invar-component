@@ -1,0 +1,150 @@
+import "desktop_icon_pack"
+import "desktop_tokens"
+import "desktop_ui"
+import "film"
+import "host"
+import "paint"
+import "signals"
+import "view"
+
+///| Baseline: the old optical pass made a translated copy unless centred.
+fn bench_icon_original(g : desktop_icon_pack::IconGlyph, s : Double) -> Array[paint::Shape] {
+  let a = desktop_icon_pack::icon_glyph_shapes(g,s,0x000000FFL,1.5)
+  if g.optical_dx == 0.0 && g.optical_dy == 0.0 { return a }
+  let dx = g.optical_dx * s
+  let dy = g.optical_dy * s
+  let out : Array[paint::Shape] = []
+  for sh in a {
+    let paths : Array[(Array[Double],Bool)] = []
+    for o in sh.outlines {
+      let moved : Array[Double] = []
+      let mut i = 0
+      while i + 1 < o.0.length() {
+        moved.push(o.0[i] + dx)
+        moved.push(o.0[i + 1] + dy)
+        i = i + 2
+      }
+      paths.push((moved,o.1))
+    }
+    out.push(paint::Shape::{ ..sh, outlines: paths })
+  }
+  out
+}
+
+///| Compare two production routes for the same name when both exist. IDs are
+///| resolved before the clock starts. Both measurements consume the result.
+fn bench_icon_ns(g : desktop_icon_pack::IconGlyph, cache : desktop_icon_pack::InvarCache, table : Bool, count : Int) -> Double {
+  let cpu=host::native_host().thread_cpu_ms
+  let mut sample=0.0
+  let start=cpu()
+  for i in 0..<count {
+    let size=16.0+4.0*(i%3).to_double()
+    let out=if table {
+      guard cache.template(g.id,size) is Some(shapes) else { abort("no template") }
+      shapes
+    } else if g.style==desktop_icon_pack::IconStyle::Invar { desktop_icon_pack::invar_shapes(g,size/24.0,255L,2.25*(size/24.0),true) } else { bench_icon_original(g,size/24.0) }
+    sample=sample+out[0].outlines[0].0[0]+out.length().to_double()
+  }
+  let elapsed=cpu()-start
+  if !sample.is_finite() || sample<=0.0 || start<0.0 { abort("invalid measurement") }
+  elapsed*1000000.0/count.to_double()
+}
+
+fn bench_decode() -> Int {
+  film::say("name,trial,original_ns,template_ns,cold_ns")
+  let cache=desktop_icon_pack::InvarCache::new()
+  for name in desktop_icon_pack::invar_names() {
+    guard desktop_icon_pack::icon_pack(desktop_icon_pack::IconStyle::Invar,name) is Some(g) else { return 2 }
+    let old=desktop_icon_pack::icon_pack(desktop_icon_pack::IconStyle::Lucide,name)
+    let _=bench_icon_ns(g,cache,true,900)
+    let original=fn(){
+      match old { Some(base)=>bench_icon_ns(base,cache,false,900).to_string(); None=>"" }
+    }
+    let _=original()
+    for i in 0..<5 {
+      let first=if i%2==0 { original() } else { "" }
+      let ns=bench_icon_ns(g,cache,true,90000)
+      let ns0=if i%2==0 { first } else { original() }
+      let cold=bench_icon_ns(g,cache,false,900)
+      film::say("\{name},\{i},\{ns0},\{ns},\{cold}")
+    }
+  }
+  0
+}
+
+fn bench_icons_mount(matched~ : Bool=false, old~ : Bool=false) -> Bench {
+  let names : Array[String]=[]
+  for name in desktop_icon_pack::invar_names() {
+    if !matched || desktop_icon_pack::icon_id(name)>=0 { names.push(name) }
+  }
+  let title=if old { "icons_mount_lucide" } else if matched { "icons_mount_invar" } else { "icons_mount" }
+  let style=if old { desktop_tokens::IconStyle::Lucide } else { desktop_tokens::IconStyle::Invar }
+  let b=Bench::open(title,"icons",bench_window(fn(p){
+    for i in 0..<((names.length()+21)/22) {
+      let _=p.box(fn(row){
+        let _=row.as_row()
+        for j in 0..<22 {
+          if 22*i+j>=names.length() { break }
+          let _=desktop_ui::Glyph(row,name=names[22*i+j],size=desktop_tokens::g_24,style~,optical=desktop_tokens::Optical::Auto)
+        }
+      })
+    }
+  }))
+  b.idle()
+  b
+}
+
+fn bench_icons(mixed : Bool,count~ : Int=24,locks~ : Bool=false) -> Bench {
+  let names=["compose","library","folder","clapperboard","briefcase","square-plus","layout-grid","layers","trash","settings","send","heart","refresh","sliders","star","bookmark"]
+  let states=["lock","eye","copy","link-off","play","sun","bell-off","network-off","status-watch","video-off","mic-off","volume-high","wifi","status-updating","status-busy","status-waiting","status-done","status-alert","status-need","status-stalled","status-wait"]
+  let phase=signals::signal(0.0)
+  let name=if locks { "icons_lock_240hz" } else if count==64 { "icons_stress64_240hz" } else if mixed { "icons_mixed_240hz" } else { "icons_rigid_240hz" }
+  let b=Bench::open(name,"icons",bench_window(fn(p){
+    for row in 0..<((count+15)/16) {
+      let _=p.box(fn(r){
+        let _=r.as_row().gap(view::Live::Is(desktop_tokens::sp_12))
+        for j in 0..<16 {
+          let i=16*row+j
+          if i>=count { break }
+          let glyph=if locks { "lock" } else if mixed && i%3==2 { states[(i/3)%states.length()] } else { names[(if mixed { i-i/3 } else { i })%16] }
+          let _=desktop_ui::AnimatedGlyph(r,name=glyph,size=desktop_tokens::g_24,style=desktop_tokens::IconStyle::Invar,progress=fn(){
+            let t=phase.get()
+            // Repeated symbols in the larger scene traverse different samples
+            // with the same endpoints and cadence.
+            t+(i.to_double()/count.to_double())*t*(1.0-t)*0.37
+          })
+        }
+      })
+    }
+  }))
+  // Vary both offset and period. A repeated display cadence must not turn
+  // the geometry benchmark into a replay of a warmed sequence of bitmaps.
+  let cycle=fn(prime : Int){
+    let ms=260.0+prime.to_double()
+    let dt=bench_frame_period()
+    for i in 0..<(((ms*2.0-prime.to_double())/dt).to_int()) {
+      let k=(i.to_double()*dt+prime.to_double())/ms
+      phase.set(if k>1.0 { (2.0-k).abs() } else { k })
+      let _=b.t.frame_as_host()
+    }
+    phase.set(0.0)
+    let _=b.t.frame_as_host()
+  }
+  b.run("first_cycle",fn(){cycle(3)})
+  b.run("animate",fn(){for prime in [7,13,23] { cycle(prime) }})
+  b.idle()
+  for run in b.phases {
+    if run.name=="animate" || run.name=="first_cycle" {
+      b.check("active",run.frames.length()>0,"frames")
+      let mut laid=0
+      for f in run.frames { laid=laid+f.laid+f.tree_laid }
+      b.check("no layout",laid==0,"\{laid}")
+    }
+    if run.name=="animate" && !mixed {
+      b.check("warm rigid geometry",run.counts.shape_rasterized==0 && run.counts.shape_atlas_puts==0,"\{run.counts.shape_rasterized} rasters")
+    }
+    if run.name=="animate" && mixed { b.check("changing geometry",run.counts.shape_rasterized>0,"raster activity") }
+    if run.name=="idle" { b.check("at rest",run.frames.length()==0,"idle frames") }
+  }
+  b
+}

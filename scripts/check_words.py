@@ -28,6 +28,7 @@ WORDS_FOLLOW_NOT_WORDS = {
         "id", "key", "flight_id", "FilterMenu.open", "loc",
         # (a glyph's name)
         "control_capsule.lead", "control_capsule.trail", "capsule_at.lead", "capsule_at.trail", "glyph_clear.name", "glyph_ends.name",
+        "glyph_leads.name", "glyph_trails.name", "glyph_sides.name", "glyph_shapes_on.name", "glyph_letter_shapes.name", "AnimatedGlyph.name",
         "icon", "trailing_icon", "glyph", "glyphs", "chevron", "Glyph.name", "Input.leading", "Slider.leading", "Slider.trailing",
         # (the caps of a shortcut, a place's decimal point, the faces of a reaction: the same in every language)
         "keys", "chord_sep", "separator", "ReactionBar.choices", "ReactionPicker.choices",
@@ -151,8 +152,8 @@ def words_follow_faults(root, side):
 # (English in a literal: a word with a capital, or two words and more, holes and all)
 WORDS_TABLE_RE = re.compile(r"^\W*(?:[A-Z][a-z]+|OK\b)|[a-z]{2,} [a-z]{2,}|\x01,? [a-z]{2,}|[A-Za-z]{2,}:? \x01")
 WORDS_TABLE_FILE = "words.pion"
-# (alike in every language, whole files: a programming language and its keywords)
-WORDS_TABLE_SAME = {"code_core.pion", "markdown_model.pion", "doc_model.pion"}
+# (alike in every language, whole files: a programming language and its keywords, a file format and its tags)
+WORDS_TABLE_SAME = {"code_core.pion", "markdown_model.pion", "doc_model.pion", "glyph_svg.pion", "glyph_svg_motion.pion"}
 # (a letter that shows a typeface)
 WORDS_TABLE_SAMPLES = {"Aa"}
 # (a group of words is defined in the table alone)
