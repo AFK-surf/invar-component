@@ -1,6 +1,7 @@
 """Fast data, reproducibility and evaluator checks. Does not build a consumer."""
 import argparse
 import csv
+import multiprocessing
 import re
 import subprocess
 from collections import Counter
@@ -198,6 +199,17 @@ def orbits(motion, masters):
             yield from (f"{name}: goes round: {e}" for e in icon_quality.orbit(masters[name],[int(part)] if part else None))
 
 
+def held(name):
+    return [f"{name}: {fault}" for fault in icon_quality.faults(name,icons.masters()[name])]
+
+
+def faults(masters):
+    """What the eye finds in each drawing. No drawing asks about another, so every core takes some of them: forked, a core
+    has them all as they are."""
+    with multiprocessing.get_context("fork").Pool() as pool:
+        return [fault for found in pool.map(held,masters,32) for fault in found]
+
+
 def inputs():
     points = sum(icons.written(kind,points) for g in icons.masters().values() for kind,*_,points in g["parts"]+g["solid"])
     return (SRC/"data.pion").read_text(), (SRC/"draw.pion").read_text(), points
@@ -229,8 +241,7 @@ if __name__ == "__main__":
     errors.extend(orbits((tokens/"icon_motion.pion").read_text(),icons.masters()))
     if args.strict:
         errors.extend(r["name"]+": "+r["details"] for r in records if r["violations"])
-        for name,g in icons.masters().items():
-            errors.extend(f"{name}: {fault}" for fault in icon_quality.faults(name,g))
+        errors.extend(faults(icons.masters()))
     if errors:
         raise SystemExit("check_icon_ir: "+", ".join(errors))
     print(f"check_icon_ir: {drawings} drawings, {len(data.encode())/drawings:.0f} of {MOST_BYTES} bytes and {points/drawings:.0f} of {MOST_POINTS} points each")
