@@ -25,7 +25,7 @@
 ///| The option the pointer is over and the one the keys are on are one (`active`), highlighted as `content_variant`
 ///| says (`SelectContentVariant`: `Solid` the accent, `Soft` its light wash; `high_contrast` in ink); `↑` / `↓` move it
 ///| over the options that can be chosen (past labels, rules and disabled ones), `Home` / `End` to the first and last,
-///| `Page Up` / `Page Down` a card's worth; letters typed go to the next option whose words begin with them (typed
+///| `Page Up` / `Page Down` a card's worth (what is read between its arrows, a row of it kept); letters typed go to the next option whose words begin with them (typed
 ///| within `select_typeahead_ms` of each other, together; the same letter again, on to the next). `Enter` or `Space`
 ///| chooses it, a press the row pressed; either closes the card and hands the option's value to `on_change`. The keys
 ///| stay on the list while it is open: no option is a Tab stop, Tab and Shift+Tab are held (nothing chosen, the focus
@@ -350,6 +350,30 @@ pub fn select_step(options : Array[SelectOption], rows : Array[SelectRow], from 
   found
 }
 
+///| The row `Page Down` (`Page Up` where `up`) goes to from row `from` of a list whose rows are read `room` tall at a
+///| time (what its arrows leave of it): the farthest that can be chosen with both it and `from` whole in that room, so
+///| no row between them is passed unseen, and the next one at the least (`select_step`).
+pub fn select_page(options : Array[SelectOption], rows : Array[SelectRow], from : Int, room : Double, up~ : Bool = false) -> Int {
+  let dir = if up { -1 } else { 1 }
+  let mut to = select_step(options, rows, from, dir)
+  if from < 0 || from >= rows.length() {
+    return to
+  }
+  let at = rows[from]
+  let mut i = to
+  while i >= 0 && i < rows.length() {
+    let r = rows[i]
+    if (if up { at.top + at.h - r.top } else { r.top + r.h - at.top }) > room + 0.01 {
+      break
+    }
+    if select_can(options, r) {
+      to = i
+    }
+    i = i + dir
+  }
+  to
+}
+
 ///| The active row kept to `rows`: where its options changed under it (shrunk, refreshed) and it no longer stands on an
 ///| option that can be chosen, the first that can (`-1` of none).
 pub fn select_keep_active(options : Array[SelectOption], rows : Array[SelectRow], at : Int) -> Int {
@@ -404,13 +428,14 @@ pub fn select_row_of(options : Array[SelectOption], rows : Array[SelectRow], val
 }
 
 ///| Where a list `view_h` tall scrolled to `at` goes to keep row `r` in sight: as it is where the row is, else just far
-///| enough to show it whole (`total`: all the rows' height).
-pub fn select_scroll_for(r : SelectRow, at : Double, view_h : Double, total : Double) -> Double {
+///| enough to show it whole (`total`: all the rows' height), `cap` in from either end, the room of the arrow there: at the
+///| list's own top and foot there is none, and its first and last rows go right to the edge.
+pub fn select_scroll_for(r : SelectRow, at : Double, view_h : Double, total : Double, cap~ : Double = 0.0) -> Double {
   let most = if total > view_h { total - view_h } else { 0.0 }
-  let to = if r.top < at {
-    r.top
-  } else if r.top + r.h > at + view_h {
-    r.top + r.h - view_h
+  let to = if r.top - cap < at {
+    r.top - cap
+  } else if r.top + r.h + cap > at + view_h {
+    r.top + r.h + cap - view_h
   } else {
     at
   }
@@ -880,8 +905,8 @@ fn select_scroll_arrows(card : view::View, list : view::View, sc : view::Scroll,
   }
   // (which of the two scrolls the list now: `true` the top's)
   let going : signals::Ref[Option[Bool]] = ui::ref_new(None)
-  // (each arrow's share of its end, for the glass card's list to fade softly under it: glass is never covered by a
-  // solid band)
+  // (each arrow's share of its end, for the glass card's list to end where it starts: glass is never covered by a solid
+  // band)
   let ends : Array[() -> Double] = []
   for up in [true, false] {
     let _ = card.box(fn(cap : view::View) -> Unit {
@@ -934,9 +959,7 @@ fn select_scroll_arrows(card : view::View, list : view::View, sc : view::Scroll,
       .alpha(view::Live::By(shown))
     })
   }
-  // (on glass the list fades out under each arrow and as deep again past it, so the words under its chevron are all
-  // but gone and none is read through it)
-  select_scroll_fades(list, top=ends[0], foot=ends[1], room=m.scroll_h + m.scroll_h)
+  select_scroll_cuts(list, top=ends[0], foot=ends[1], room=m.scroll_h)
 }
 
 ///| Whether `k` is a letter (or a figure, a sign) typed with no modifier but Shift: what typeahead takes.
@@ -997,9 +1020,7 @@ fn select_in(
     }
     let ids = select_ids(root, options)
     let rows = root.memo(fn() { select_rows(options(), ids=ids(), look=look()) })
-    // (its options changed under it: the keys kept on the option they were on, else on one it holds)
     let was = signals::ref_new(signals::untracked(rows))
-    root.reacts(rows, fn(rs : Array[SelectRow]) -> Unit { select_active_follows(signals::untracked(options), rs, was, active) }, at_start=false)
     let close = fn() { open.set(false) }
     // (turned off while it is open: its card goes at once, nothing chosen from it after)
     root.reacts(disabled, fn(off : Bool) -> Unit {
@@ -1022,6 +1043,18 @@ fn select_in(
       }
     }
     let trigger_ref : signals::Ref[Option[view::View]] = ui::ref_new(None)
+    // (how far in from an end with an arrow the keys' row is kept: past the arrow, and a row's worth at the least, so the
+    // list comes to rest on whole rows and the one at its other end is never cut through its words)
+    let cap = fn() -> Double {
+      match style {
+        Some(st) => {
+          let row = signals::untracked(look).row_h
+          let arrow = st.size.measures().scroll_h
+          if row > arrow { row } else { arrow }
+        }
+        None => 0.0
+      }
+    }
     // (an item-aligned card's option `at` laid over the trigger: the card drawn off its base, its list scrolled)
     let align = fn(at : Int) {
       match (style, trigger_ref.v, held.v) {
@@ -1051,7 +1084,7 @@ fn select_in(
             vw~,
             vh~,
             edge=desktop_tokens::dropdown_edge,
-            cap=st.size.measures().scroll_h,
+            cap=cap(),
           )
           aligned_at.set(Some((from_start(x, cw), y)))
           sc.put(s)
@@ -1085,7 +1118,7 @@ fn select_in(
         align(at)
       } else if at >= 0 {
         let view_h = select_view_h(rs, look=signals::untracked(look))
-        sc.put(select_scroll_for(rs[at], 0.0, view_h, select_rows_h(rs)))
+        sc.put(select_scroll_for(rs[at], 0.0, view_h, select_rows_h(rs), cap=cap()))
       }
     }
     // (opened by its caller's `open` while it is off (its own say or its field's or form's): closed again)
@@ -1201,12 +1234,28 @@ fn select_in(
         active.set(to)
         let view_h = select_view_h(rs, look=signals::untracked(look))
         let at = signals::untracked(fn() { sc.drawn_now() })
-        let want = select_scroll_for(rs[to], at, view_h, select_rows_h(rs))
+        let want = select_scroll_for(rs[to], at, view_h, select_rows_h(rs), cap=cap())
         if (want - at).abs() > 0.25 {
           sc.put(want)
         }
       }
     }
+    // (its options changed under it: the keys kept on the option they were on, else on one it holds, and that row in
+    // sight where it was, clear of an arrow that comes with them; a list scrolled away from it by hand stays where it is)
+    root.reacts(rows, fn(rs : Array[SelectRow]) -> Unit {
+      let had = active.untracked()
+      let old = was.v
+      let seen = open.untracked() && had >= 0 && had < old.length() && {
+        let at = signals::untracked(fn() { sc.drawn_now() })
+        let view_h = select_view_h(old, look=signals::untracked(look))
+        (select_scroll_for(old[had], at, view_h, select_rows_h(old), cap=cap()) - at).abs() <= 0.25
+      }
+      select_active_follows(signals::untracked(options), rs, was, active)
+      if seen {
+        // (once the list holds its rows where they were)
+        let _ = root.after_layout(fn() { go(active.untracked()) })
+      }
+    }, at_start=false)
     // (how much room the widest of its options' leads takes, known once they are laid out)
     let lead_w = signals::signal(0.0)
     let d = dropdown(
@@ -1245,7 +1294,17 @@ fn select_in(
         let os = signals::untracked(options)
         let rs = signals::untracked(rows)
         let cur = active.untracked()
-        let page = signals::untracked(look).rows_shown - 1
+        // (a card's worth: what is read of it between its arrows where it has them, a row of it kept)
+        let page = fn(up : Bool) -> Int {
+          let l = signals::untracked(look)
+          let view_h = select_view_h(rs, look=l)
+          let ends = cap()
+          if ends > 0.0 && select_rows_h(rs) > view_h {
+            select_page(os, rs, cur, view_h - 2.0 * ends, up~)
+          } else {
+            select_step(os, rs, cur, if up { 1 - l.rows_shown } else { l.rows_shown - 1 })
+          }
+        }
         let typed = select_typed(k) && (k.code != ui::key_space || typing(k))
         if !typed {
           // (any other key ends what was being typed: a Space after it chooses)
@@ -1272,10 +1331,10 @@ fn select_in(
           go(select_edge(os, rs, last=true))
           true
         } else if k.code == ui::key_code_page_down {
-          go(select_step(os, rs, cur, page))
+          go(page(false))
           true
         } else if k.code == ui::key_code_page_up {
-          go(select_step(os, rs, cur, -page))
+          go(page(true))
           true
         } else if k.code == ui::key_code_enter || k.code == ui::key_space {
           pick(cur)
