@@ -271,7 +271,7 @@ def draw(add):
     # it is a magnifier or a fork. The solid keeps the hole: without it, it is a paddle.
     blade = ('L', 0, 0, [(8.7, 7.3), (1.75, 14.25)]), *[('S', 0, 0, [(x, 16-x), (x+1.75, 17.75-x)]) for x in (3.5, 5.75)]
     add('key', 'square', ('C', 0, 0, [(11, 5), (4, 0)]), *blade, pivots=[(11, 5)],
-        solid=(*plates(0, cut(disc(11, 5, 4), disc(11, 5, 1.5))), *blade))
+        solid=(*plates(0, cut(disc(11, 5, 4), disc(11, 5, 1.5))), *blade), body=())
     add('eye', 'strip', ('V', 0, 0, _lens()), ('K', 0, 0, [(8, 8), (1.75, 0)]))
     # A shut eye has no pupil. The strike goes through its middle: half of it would hang on the strike as a dark lump.
     add('eye-off', 'strip', ('V', 0, 0, _lens()), ('X', 2, *SLASH[2:]))

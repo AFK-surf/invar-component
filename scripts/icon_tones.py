@@ -26,7 +26,7 @@ PLAIN, BODY, HOLE = range(3)
 KEPT = Path(__file__).with_suffix(".txt")
 INKED = .62     # so much of the way round a line has to be ink, or its white is open
 SPECK = .15     # a white smaller than this has no tone to show
-FILLED = .3     # so much of a white has to be ink in the solid, or it is a window in it
+FILLED = .57     # so much of a white has to be ink in the solid, or it is a window in it
 SEAM = .3       # half of what is too slim to part two masses
 MARK = 12       # a hole no larger, with a mark of the outline in it, is only the room of that mark
 ROOM = .9       # half of the widest seam that parts one thing into plates
@@ -153,7 +153,10 @@ def body(drawing):
     from shapely.ops import unary_union
     ink = drawn(drawing)
     mass = whole(drawn(dict(drawing, solid=[r for r in drawing["solid"] if not carved(r)]), solid=True), ink)
-    whites = [Polygon(ring) for piece in pieces(ink) for ring in piece.interiors]
+    # (a white is as far as what stands in it: the hole of a nut is a white of its own)
+    lines = pieces(ink)
+    whites = [p for at, line in enumerate(lines) for ring in line.interiors
+              for p in pieces(Polygon(ring).difference(unary_union([Polygon(q.exterior) for i, q in enumerate(lines) if i != at])))]
     shut = [w for w in whites if mass.intersection(w).area >= FILLED*w.area]
     holes = unary_union(whites).buffer(PEN/2-PAST)
     mass = mass.union(holes).buffer(SEAM).buffer(-SEAM-PEN/2+PAST).difference(holes)

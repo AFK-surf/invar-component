@@ -320,7 +320,7 @@ def objects(add):
     aerial = bend([(5, 1.75), (8, 4.75), (11, 1.75)], .25, 1)
     dials = lambda x: [disc(x, 8, .75), disc(x, 11, .75)]
     add('tv', 'square', *shell(0, set_), aerial, *plates(0, *dials(11.5)), pivots=[(8, 10), (8, 4.75)],
-        solid=(*plates(0, cut(set_, box(3, 6.5, 10, 12.75, 1), *dials(12.25))), aerial))
+        solid=(*plates(0, cut(set_, box(3, 6.5, 10, 12.75, 1), *dials(12.25))), aerial), body=plates(0, set_))
     wireless = box(1, 5.75, 15, 14.75, 1.75)
     cone_, slot = disc(5.75, 10.25, 1.75), bar((9.5, 10.25), (12.25, 10.25))
     aerial = pen((4.5, 6.25), (9, 1.75), part=1)

@@ -138,7 +138,7 @@ def ward(add):
     vials = [bend([(x, 2), (x, 14.25), (x+4, 14.25), (x+4, 2)], [0, 2, 2, 0]) for x in (2.25, 9.75)]
     lips = [pen((x, 1.75), (x+5, 1.75)) for x in (1.75, 9.25)]
     full = [cut(box(x, 1.25, x+5.5, 15, [.25, .25, 2.75, 2.75]), box(x+2, 4.25, x+3.5, y, .75)) for x, y in ((1.5, 12.5), (9, 9.25))]
-    add('test-tubes', 'square', *vials, *lips, *plates(0, box(9.75, 9.75, 13.75, 14.25, [.25, .25, 2, 2])), solid=(*plates(0, *full), *lips))
+    add('test-tubes', 'square', *vials, *lips, *plates(0, box(9.75, 9.75, 13.75, 14.25, [.25, .25, 2, 2])), solid=(*plates(0, *full), *lips), body=())
 
 
 def senses(add):
