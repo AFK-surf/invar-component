@@ -167,7 +167,7 @@ Each act is one word of `IconGesture`, and the word keeps the law of the thing:
 | The thing | Words | Law |
 | --- | --- | --- |
 | hangs, or is swung by a handle | `Rock`, `Dangle`, `Ring`, `Sway`, `Slosh` | turns about its hinge; the far end goes 2.3 units at most, so a long arm swings through fewer degrees |
-| sits on an axle | `Spin`, `Round`, `Rotor`, `Globe`, `Sweep` | sets off slowly, runs, runs out; never swings back, and ends where it lands on itself |
+| sits on an axle | `Spin`, `Round`, `Rotor`, `Globe`, `Wring`, `Sweep` | sets off slowly, runs, runs out; never swings back, and ends where it lands on itself |
 | opens and shuts | `Lid`, `Gape`, `Open`, `Flap`, `Slide`, `Widen`, `Snip`, `Iris` | keeps its hinge or its rail, and stops where it is shut |
 | is pressed, hit or thrown | `Press`, `Strike`, `Tap`, `Toss`, `Hop`, `Catch` | falls faster than it rises; bounces off, never goes through |
 | is carried or drives | `Float`, `Drive`, `Lean`, `Nudge`, `Pass`, `Banks` | goes the way it points and comes back |
@@ -186,6 +186,7 @@ The rhythm was measured frame by frame, at 60 frames a second, on the icon anima
 | `icon_quick` | crest 167, counter 283, rest 400 | marks that answer at once |
 | `icon_shut` | out 267, shut 533 | doors, drawers, lids |
 | `icon_axle` | 717, cubic (.28, 0, .43, 1) | wheels, gears, hands |
+| `icon_wring` | `icon_axle`, the last end two rows (166) after the first | a band that is twisted half round |
 | `icon_quarter_turn` | 67 to 433, cubic (.69, 0, .68, 1) | a plus or a cross |
 | `icon_lift`, `icon_write` | 0 to 133, 133 to 350, cubic (.4, 0, .3, 1) | strokes written anew; rows keep 45 % of their length, a single stroke 30 % |
 | `icon_next_wisp` | 66 apart | rain, steam, confetti |
@@ -202,7 +203,7 @@ In a solid the marks are cuts in one plate. A cut moves exactly as the same part
 
 ### The rest
 
-`loader` and `progress-ring` turn for as long as the work runs. What runs round has its ink on its ring: a corner that stands outside swings out of the box. `icon_motion` lists the names that answer to a state or run on. Resident status marks release their clocks when inactive, hidden or under reduced motion. In a window behind another they go on: the work does too. A dormant segmented mark uses the original unsplit geometry to preserve coverage at joins.
+`loader` and `progress-ring` turn for as long as the work runs. The arrow of `arrow-up-circle` stands for 283 of its 1000 ms, takes 717 (`icon_axle`) to leave through the top of its ring, and is followed by the next one from below: what has left lies under the line of the ring, and in a solid the rim stays whole. The ring is never empty. What runs round has its ink on its ring: a corner that stands outside swings out of the box. `icon_motion` lists the names that answer to a state or run on. Resident status marks release their clocks when inactive, hidden or under reduced motion. In a window behind another they go on: the work does too. A dormant segmented mark uses the original unsplit geometry to preserve coverage at joins.
 
 The mounted audit takes 203 samples at 240 Hz through the longest script. No icon may keep less than a quarter of its ink in any frame or change by more than a fifth between two of them, and there are no exceptions by name. A script has to land on its drawing to one grey level, every registered action must move and unregistered drawings must remain still.
 
