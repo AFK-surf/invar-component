@@ -90,6 +90,40 @@ fn share_sheet_cell(row : view::View, room_w : Double, text : String, least : Do
   (w, need > w)
 }
 
+///| Where the contacts stand in a long strip, which names are cut, and the height of its tallest contact.
+#derive(Eq)
+struct ShareSheetPeopleLayout {
+  spans : AcrossSpans
+  cut : Array[Bool]
+  height : Double
+}
+
+fn share_sheet_people_layout(row : view::View, people : Array[(Int, ShareContact)], room_w : Double) -> ShareSheetPeopleLayout {
+  let caption = mobile_tokens::TextStyle::Caption1
+  let scale = mobile_tokens::type_scale()
+  let own_scale = mobile_tokens::type_scale_here(row)
+  let line = mobile_tokens::style_line_of(row, caption)
+  let look = view::WordsLook::of(mobile_tokens::scaled_font_size(caption, own_scale), weight=caption.weight(), line=mobile_tokens::type_told(line, scale), max_lines=2, tabular=Some(false))
+  let widths : Array[Double] = []
+  let cut : Array[Bool] = []
+  let mut name_height = 0.0
+  for entry in people {
+    let (_, person) = entry
+    let (width, over) = share_sheet_cell(row, room_w, person.name, mobile_tokens::share_person_w, 0.0, caption.weight())
+    widths.push(width)
+    cut.push(over)
+    if name_height < 2.0 * line && person.name != "" {
+      let h = if over { line } else { ui::host_words_measure(person.name, look, width, scale).1 }
+      name_height = name_height.max(h)
+    }
+  }
+  ShareSheetPeopleLayout::{
+    spans: across_sums(widths, gap=mobile_tokens::share_person_gap),
+    cut,
+    height: mobile_tokens::avatar_l + mobile_tokens::share_name_gap + name_height,
+  }
+}
+
 ///| The people across the sheet's top, `group_x` in from its sides, scrolling across alone.
 fn share_sheet_people(g : view::View, contacts : () -> Array[ShareContact], on_contact : (Int) -> Unit, label : () -> String, room_w : () -> Double) -> Unit {
   let listed = signals::computed_ref(fn(_) {
@@ -99,22 +133,63 @@ fn share_sheet_people(g : view::View, contacts : () -> Array[ShareContact], on_c
     }
     out
   })
-  let vp = ui::scroll_row(g, fill=false, bar=false, fn(row : view::View) -> Unit {
+  let room_w = g.memo(room_w)
+  let scroll = view::Scroll::across()
+  let vp = ui::scroll_row(g, scroll~, fill=false, bar=false, fn(row : view::View) -> Unit {
+    let side = fn() { mobile_tokens::group_x(room_w()) }
+    let layout = row.memo(fn() {
+      let people = listed.get()
+      if people.length() > across_whole_most {
+        Some(share_sheet_people_layout(row, people, room_w()))
+      } else {
+        None
+      }
+    })
+    let range = row.memo(fn() {
+      match layout() {
+        None => (0, listed.get().length())
+        Some(lay) => {
+          let width = match row.parent().unwrap_or(row).laid_size_told() {
+            Some((w, _)) if w > 0.0 => w
+            _ => room_w()
+          }
+          across_window_range(lay.spans, scroll.drawn_now(), side(), width)
+        }
+      }
+    })
+    let ends = row.memo(fn() {
+      if layout() is Some(lay) && range() is (first, after) && first < after {
+        let last = after - 1
+        (first, lay.spans.start(first), last, lay.spans.end() - lay.spans.start(last) - lay.spans.width(last))
+      } else {
+        (-1, 0.0, -1, 0.0)
+      }
+    })
     let _ = row
     .row(view::Live::Is(true))
     .gap(view::Live::Is(mobile_tokens::share_person_gap))
     .lines_up(view::Live::Is(Some(view::Along::Start)))
-    .padding(view::Live::By(fn() {
-      let x = mobile_tokens::group_x(room_w())
-      (x, 0.0, x, 0.0)
-    }))
-    row.each(fn() { listed.get() }, fn(p : (Int, ShareContact)) -> String { "\{p.0}:\{p.1.name}" }, fn(
-      cell : view::View,
-      p : signals::Signal[(Int, ShareContact)],
-    ) -> Unit {
+    .padding(view::Live::By(fn() { let x = side(); (x, 0.0, x, 0.0) }))
+    .min_width(view::Live::By(fn() { if layout() is Some(lay) { Some(lay.spans.end() + 2.0 * side()) } else { None } }))
+    .min_height(view::Live::By(fn() { if layout() is Some(lay) { Some(lay.height) } else { None } }))
+    let key = fn(p : (Int, ShareContact)) -> String { "\{p.0}:\{p.1.name}" }
+    let make = fn(cell : view::View, p : signals::Signal[(Int, ShareContact)], windowed : Bool) {
       let first = p.untracked()
+      if windowed {
+        let _ = cell.margin_logical(view::Live::By(fn() {
+          let (lo, before, hi, after) = ends()
+          (0.0, if first.0 == hi { after } else { 0.0 }, 0.0, if first.0 == lo { before } else { 0.0 })
+        }))
+      }
       let _ = Pressable(cell, label=fn() { p.get().1.name }, on_press=fn() { on_contact(p.untracked().0) }, haptic=Haptic::Tap, children=fn(face : view::View) -> Unit {
-        let size = face.memo(fn() { share_sheet_cell(face, room_w(), p.get().1.name, mobile_tokens::share_person_w, 0.0, mobile_tokens::TextStyle::Caption1.weight()) })
+        let size = face.memo(fn() {
+          let (i, person) = p.get()
+          if windowed && layout() is Some(lay) && i < lay.cut.length() {
+            (lay.spans.width(i), lay.cut[i])
+          } else {
+            share_sheet_cell(face, room_w(), person.name, mobile_tokens::share_person_w, 0.0, mobile_tokens::TextStyle::Caption1.weight())
+          }
+        })
         let _ = face
         .width(view::Live::By(fn() { Some(size().0) }))
         .gap(view::Live::Is(mobile_tokens::share_name_gap))
@@ -124,7 +199,20 @@ fn share_sheet_people(g : view::View, contacts : () -> Array[ShareContact], on_c
         })
         let _ = Label(face, text=fn() { p.get().1.name }, style=mobile_tokens::TextStyle::Caption1, centered=true, lines_by=fn() { if size().1 { Lines::One } else { Lines::Max(2) } })
       })
-    }, along_row=true)
+    }
+    row.pick(fn() { listed.get().length() > across_whole_most }, at_once=true, contents=true, fn(group : view::View, windowed : Bool) {
+      if windowed {
+        group.each(fn() {
+          let all = listed.get()
+          let (lo, hi) = range()
+          let shown : Array[(Int, ShareContact)] = []
+          for i in lo..<hi { shown.push(all[i]) }
+          shown
+        }, key, fn(cell, p) { make(cell, p, true) }, at_once=true)
+      } else {
+        group.each(fn() { listed.get() }, key, fn(cell, p) { make(cell, p, false) }, along_row=true)
+      }
+    })
   })
   let _ = vp.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
   said_group(vp, label)
