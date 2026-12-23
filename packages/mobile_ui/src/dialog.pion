@@ -37,18 +37,13 @@ pub fn DialogAction::new(label : String, on_press~ : () -> Unit, destructive~ : 
 
 ///| A screen's confirmation: what it asks, and whether it is up.
 pub struct DialogHost {
-  open : signals::Signal[Bool]
+  presentation : DialogPresentation
   title : signals::Ref[() -> String]
   message : signals::Ref[() -> String]
   icon : signals::Ref[Option[(String, Ink)]]
   actions : signals::Ref[() -> Array[DialogAction]]
   cancel_label : signals::Ref[Option[() -> String]]
   show_close : signals::Ref[Bool]
-  closing : signals::Ref[Option[() -> Unit]]
-  // (how many times it was asked: asked on its way down, it is made anew)
-  asked : signals::Signal[Int]
-  // (the ways of the one on its way down, for the one asked then to go on from)
-  going : signals::Ref[Option[DialogGoing]]
 }
 
 ///| What a floating card on its way down hands the one asked then: how far up it is (`shown`), how far it is drawn
@@ -60,19 +55,141 @@ struct DialogGoing {
   tall : Double
 }
 
+///| The lifetime shared by the five floating dialog hosts. An ask remakes the card in its current layer. A new layer
+///| takes over even when the host has received no new ask.
+struct DialogPresentation {
+  opened : signals::Signal[Bool]
+  asked : signals::Signal[Int]
+  owner : OverlayOwner
+  closing : signals::Ref[Option[() -> Unit]]
+  going : signals::Ref[Option[DialogGoing]]
+}
+
+///| The last mounted layer is the host's owner. An older card can release its own resources while the replacement
+///| waits for its controls to leave the tree.
+struct OverlayOwner {
+  layer : signals::Signal[Int]
+  mounted : signals::Signal[Option[(Int, Int)]]
+  finish : signals::Ref[Option[() -> Unit]]
+}
+
+///|
+fn OverlayOwner::new() -> OverlayOwner {
+  OverlayOwner::{ layer: signals::signal(0), mounted: signals::signal(None), finish: ui::ref_new(None) }
+}
+
+///|
+fn OverlayOwner::claim(self : OverlayOwner) -> Int {
+  let finish = self.finish.v
+  self.finish.v = None
+  match finish {
+    Some(close) => close()
+    None => ()
+  }
+  let mine = self.layer.untracked() + 1
+  self.layer.set(mine)
+  mine
+}
+
+///| The layer may build its contents after the older layer's card has released them.
+fn OverlayOwner::can_build(self : OverlayOwner, mine : Int) -> Bool {
+  let can_build = match self.mounted.get() {
+    Some((owner, _)) => owner == mine
+    None => true
+  }
+  self.layer.get() == mine && can_build
+}
+
+///|
+fn OverlayOwner::owns(self : OverlayOwner, mine : Int) -> Bool {
+  self.layer.untracked() == mine
+}
+
+///| Register a card and let it hold the slot through the release of any field it contains.
+fn OverlayOwner::hold(self : OverlayOwner, card : view::View, mine : Int, asked~ : Int = 0) -> Unit {
+  let mounted = Some((mine, asked))
+  self.mounted.set(mounted)
+  let _ = card.owns(fn() {
+    let release = fn() {
+      if self.mounted.untracked() == mounted { self.mounted.set(None) }
+    }
+    if self.owns(mine) { release() } else { ui::after_frame(release) }
+  })
+}
+
+///|
+fn DialogPresentation::new() -> DialogPresentation {
+  DialogPresentation::{
+    opened: signals::signal(false),
+    asked: signals::signal(0),
+    owner: OverlayOwner::new(),
+    closing: ui::ref_new(None),
+    going: ui::ref_new(None),
+  }
+}
+
+///| A second ask while the card is out starts a new presentation from where the former one is drawn.
+fn DialogPresentation::can_open(self : DialogPresentation) -> Bool {
+  !self.opened.untracked() || self.going.v is Some(_)
+}
+
+///|
+fn DialogPresentation::open(self : DialogPresentation) -> Unit {
+  self.opened.set(true)
+  self.asked.set(self.asked.untracked() + 1)
+}
+
+///|
+fn DialogPresentation::close(self : DialogPresentation) -> Unit {
+  match self.closing.v {
+    Some(close) => close()
+    None => self.opened.set(false)
+  }
+}
+
+///| What a card needs to verify it still owns the host.
+struct DialogMount {
+  host : DialogPresentation
+  layer : Int
+  ask : Int
+  room_w : () -> Double
+}
+
+///| Claim a new layer, letting the old card release its field before an overlapping replacement draws its own.
+fn dialog_host_layer(parent : view::View, host : DialogPresentation, make : (view::View, DialogMount) -> Unit) -> view::View {
+  parent.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    let replaces = host.closing.v is Some(_)
+    let giving_up = host.going.v is Some(_) && host.owner.mounted.untracked() is Some((_, ask)) && ask == host.asked.untracked()
+    let mine = host.owner.claim()
+    if replaces {
+      host.closing.v = None
+      if giving_up {
+        host.going.v = None
+        host.opened.set(false)
+      }
+    }
+    let room_size = base_overlay_size(layer)
+    let room_w = fn() { room_size().0 }
+    layer.show(fn() { host.owner.can_build(mine) && host.opened.get() }, fn(o : view::View) -> Unit {
+      let _ = o.over(view::Live::Is(true))
+      o.switch_by(fn() { host.asked.get() }, fn(s : view::View, ask : Int) -> Unit {
+        make(s, DialogMount::{ host, layer: mine, ask, room_w })
+      })
+    }, at_once=true)
+  })
+}
+
 ///|
 pub fn DialogHost::new() -> DialogHost {
   DialogHost::{
-    open: signals::signal(false),
+    presentation: DialogPresentation::new(),
     title: ui::ref_new(fn() { "" }),
     message: ui::ref_new(fn() { "" }),
     icon: ui::ref_new(None),
     actions: ui::ref_new(fn() { [] }),
     cancel_label: ui::ref_new(None),
     show_close: ui::ref_new(true),
-    closing: ui::ref_new(None),
-    asked: signals::signal(0),
-    going: ui::ref_new(None),
   }
 }
 
@@ -90,7 +207,7 @@ pub fn DialogHost::show(
   icon? : String,
   icon_ink~ : Ink = Ink::Primary,
 ) -> Unit {
-  if signals::untracked(fn() { self.open.get() }) && self.going.v is None {
+  if !self.presentation.can_open() {
     return
   }
   self.title.v = title
@@ -103,39 +220,26 @@ pub fn DialogHost::show(
   self.cancel_label.v = cancel_label
   self.show_close.v = show_close
   view::transition(fn() {
-    self.open.set(true)
-    self.asked.set(self.asked.untracked() + 1)
+    self.presentation.open()
   })
 }
 
 ///| Send it down as a cancel would; it is closed once out of sight.
 pub fn DialogHost::close(self : DialogHost) -> Unit {
-  match self.closing.v {
-    Some(f) => f()
-    None => self.open.set(false)
-  }
+  self.presentation.close()
 }
 
 ///| Whether it is up (followed): from its showing till it is out of sight (on its way down too, though the system's
 ///| Back and presses are no longer its own then).
 pub fn DialogHost::is_open(self : DialogHost) -> Bool {
-  self.open.get()
+  self.presentation.opened.get()
 }
 
 ///| The layer the confirmation of `host` is drawn in: put it over everything it may open over (over a sheet's layer,
 ///| so the system's Back closes it first).
 #render_thread
 pub fn ConfirmationDialog(parent : view::View, host~ : DialogHost) -> view::View {
-  parent.box(fn(layer : view::View) -> Unit {
-    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
-    let room_size = base_overlay_size(layer)
-    let room_w = fn() { room_size().0 }
-    layer.show(fn() { host.open.get() }, fn(o : view::View) -> Unit {
-      // (made anew as it is asked on its way down: View::switch_by, the one before let go at once)
-      let _ = o.over(view::Live::Is(true))
-      o.switch_by(fn() { host.asked.get() }, fn(s : view::View, mine : Int) -> Unit { dialog_up(s, host, mine, room_w) })
-    })
-  })
+  dialog_host_layer(parent, host.presentation, fn(s, mount) { dialog_up(s, host, mount) })
 }
 
 ///| One answer of a floating dialog card: its words, its capsule, what it does.
@@ -154,8 +258,8 @@ fn DialogAnswer::kind_key(self : DialogAnswer) -> String {
   }
 }
 
-///| The confirmation `host` asks, the `mine`th time it is asked, built in `s`.
-fn dialog_up(s : view::View, host : DialogHost, mine : Int, room_w : () -> Double) -> Unit {
+///| The confirmation `host` asks, built in `s`.
+fn dialog_up(s : view::View, host : DialogHost, mount : DialogMount) -> Unit {
   let title = host.title.v
   let message = host.message.v
   let icon = host.icon.v
@@ -179,15 +283,9 @@ fn dialog_up(s : view::View, host : DialogHost, mine : Int, room_w : () -> Doubl
     answers
   }
   let said = said_or(title, said_or(message, fn() { words_here(s).common.confirm }))
-  let close = dialog_present(s, host.going, fn() { host.open.set(false) }, fn() {
-    if signals::untracked(fn() { host.asked.get() }) == mine {
-      host.closing.v = None
-      host.going.v = None
-    }
-  }, view::Role::Dialog, said, true, fn() { true }, fn() { () }, fn(col, answer, cancel, closing) {
-    dialog_card(col, room_w, icon, title, message, fn() { if show_close { Some(cancel_label()) } else { None } }, cancel, None, follow_until(answers, closing), answer)
+  dialog_present(mount, s, view::Role::Dialog, said, true, fn() { true }, fn() { () }, fn(col, answer, cancel, closing) {
+    dialog_card(col, mount.room_w, icon, title, message, fn() { if show_close { Some(cancel_label()) } else { None } }, cancel, None, follow_until(answers, closing), answer)
   })
-  host.closing.v = Some(close)
 }
 
 ///| The floating card rising in `s` over a scrim, modal from then till it starts down, said as `role` `said`;
@@ -198,17 +296,26 @@ fn dialog_up(s : view::View, host : DialogHost, mine : Int, room_w : () -> Doubl
 ///| down to the one asked then; `closed` is told once it is out of sight, `let_go` as it is let go of. Gives what
 ///| cancels it.
 fn dialog_present(
+  self : DialogMount,
   s : view::View,
-  going : signals::Ref[Option[DialogGoing]],
-  closed : () -> Unit,
-  let_go : () -> Unit,
   role : view::Role,
   said : () -> String,
   scrim_cancels : Bool,
   can_cancel : () -> Bool,
   cancel_run : () -> Unit,
   card : (view::View, (() -> Unit) -> Unit, () -> Unit, () -> Bool) -> OverlayFocus,
-) -> () -> Unit {
+) -> Unit {
+  let host = self.host
+  let going = host.going
+  host.owner.hold(s, self.layer, asked=self.ask)
+  let owns = fn() { host.owner.owns(self.layer) && host.asked.untracked() == self.ask }
+  let closed = fn() {
+    if owns() {
+      host.closing.v = None
+      going.v = None
+      host.opened.set(false)
+    }
+  }
   // (`shown`: `0` below the window's foot, `1` up. With motion reduced it says how opaque it is instead, a fade in
   // place. Asked on the way down of the one before, it goes on from that one's way: where it is drawn, as fast)
   let faded = signals::untracked(ui::reduced_motion)
@@ -262,7 +369,6 @@ fn dialog_present(
   let close_at = fn() {
     pending.v = Some(s.at_moment(out_at(), fn() {
       pending.v = None
-      going.v = None
       closed()
     }))
   }
@@ -287,7 +393,7 @@ fn dialog_present(
     }
   }
   let answer = fn(run : () -> Unit) {
-    if pending.v is Some(_) {
+    if !owns() || pending.v is Some(_) {
       return
     }
     down()
@@ -338,7 +444,12 @@ fn dialog_present(
       drawn_off(d, now)
     }
   }
-  let _ = s.owns(let_go)
+  let _ = s.owns(fn() {
+    if owns() {
+      host.closing.v = None
+      if going.v is Some(_) { closed() }
+    }
+  })
   let _ = s
   .over(view::Live::Is(true))
   .lines_up(view::Live::Is(Some(view::Along::Middle)))
@@ -390,7 +501,7 @@ fn dialog_present(
     card_morph_ctx.provide_is(col, Some(morph))
     let _ = base_overlay_modal(s, fn() { !closing.get() }, focus=card(col, answer, cancel, fn() { closing.get() }), on_dismiss=cancel)
   })
-  cancel
+  host.closing.v = Some(cancel)
 }
 
 ///| How far the card in `col` stands in from its room's sides (`room_w` wide: `dialog_side_in`) and up from its foot (the

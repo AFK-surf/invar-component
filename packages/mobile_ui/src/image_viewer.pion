@@ -36,6 +36,7 @@ import "view"
 ///| A screen's photograph viewer: what opens and closes it.
 pub struct ImageViewerHost {
   open : signals::Signal[Bool]
+  owner : OverlayOwner
   gen : signals::Signal[Int]
   going : signals::Ref[Bool]
   steer : signals::Ref[Option[() -> Unit]]
@@ -47,7 +48,7 @@ pub struct ImageViewerHost {
 
 ///|
 pub fn ImageViewerHost::new() -> ImageViewerHost {
-  ImageViewerHost::{ open: signals::signal(false), gen: signals::signal(0), going: ui::ref_new(false), steer: ui::ref_new(None), from: ui::ref_new(None), lifted: signals::signal(None) }
+  ImageViewerHost::{ open: signals::signal(false), owner: OverlayOwner::new(), gen: signals::signal(0), going: ui::ref_new(false), steer: ui::ref_new(None), from: ui::ref_new(None), lifted: signals::signal(None) }
 }
 
 ///| Open it, the photograph at `1×`; replaces one already closing or flying home, ignored while steady open.
@@ -227,14 +228,17 @@ pub fn ImageViewer(
   let most = if zoom_most > least { zoom_most } else { least }
   parent.box(fn(layer : view::View) -> Unit {
     let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    let layer_owner = host.owner.claim()
+    host.steer.v = None
     // (the room it shows in: its own layer's place in the window and size, not the window's (a phone's frame in a wide
     // browser window); followed as that is laid out again)
     let laid = base_overlay_laid(layer)
-    layer.pick(fn() { if host.open.get() { host.gen.get() } else { 0 } }, fn(s : view::View, my_gen : Int) -> Unit {
+    layer.pick(fn() { if host.owner.can_build(layer_owner) && host.open.get() { host.gen.get() } else { 0 } }, fn(s : view::View, my_gen : Int) -> Unit {
       if my_gen == 0 {
         let _ = s.points(view::Live::Is(false))
         return
       }
+      host.owner.hold(s, layer_owner, asked=my_gen)
       // (the five ways: shown (the fade in and out), zoom, pan across and down, pull across and down)
       let shown = motion::NodeWay::new(0.0)
       let zoom = motion::NodeWay::new(least)
@@ -261,9 +265,10 @@ pub fn ImageViewer(
       // (gone: closed, told; skipped if a newer `open` already replaced this instance)
       let gone = fn() {
         pending.v = None
-        if host.gen.untracked() != my_gen {
+        if !host.owner.owns(layer_owner) || host.gen.untracked() != my_gen {
           return
         }
+        host.owner.finish.v = None
         host.going.v = false
         host.lifted.set(None)
         host.from.v = None
@@ -274,6 +279,15 @@ pub fn ImageViewer(
         }
       }
       let wait_gone = fn(at : Double) { pending.v = Some(s.at_moment(at, gone)) }
+      let finish_close = fn() {
+        match pending.v {
+          Some(stop) => {
+            stop()
+            gone()
+          }
+          None => ()
+        }
+      }
       // (out of a thumbnail and back: the photograph's middle off the screen's (`fx`, `fy`), its scale against `1×`
       // (`fs`), and how far its cut has opened from the thumbnail's to the photograph's whole (`fc`, `0 … 1`))
       let fx = motion::NodeWay::new(0.0)
@@ -437,7 +451,9 @@ pub fn ImageViewer(
         wait_gone(py.end())
       }
       host.steer.v = Some(fade_out)
+      host.owner.finish.v = Some(finish_close)
       let _ = s.owns(fn() {
+        let was_closing = pending.v is Some(_)
         match pending.v {
           Some(stop) => {
             pending.v = None
@@ -445,11 +461,12 @@ pub fn ImageViewer(
           }
           None => ()
         }
-        if host.gen.untracked() == my_gen {
+        if host.owner.owns(layer_owner) && host.gen.untracked() == my_gen {
+          host.owner.finish.v = None
           host.steer.v = None
           // (taken down before it had gone (the viewer itself unmade on its way home, or up): what it held of the host let
           // go, the thumbnail drawn again and the host ready to open anew)
-          host.let_go()
+          if was_closing { gone() } else { host.let_go() }
         }
       })
       let active = fn() { host.open.get() && !closing.get() }
